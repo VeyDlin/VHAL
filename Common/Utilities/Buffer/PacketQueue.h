@@ -1,7 +1,10 @@
 #pragma once
-#include <VHAL.h>
+#include <System/System.h>
 #include <Utilities/Buffer/RingIndexes.h>
+#include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -226,7 +229,8 @@ public:
 	}
 
 
-	// Empties the queue. It is the reset path: a reset must not keep the bytes of the old session.
+	// Empties the queue by resetting its cursor. The bytes and the lengths of the packets stay in the storage and are not zeroed: nothing
+	// reads a slot the cursor does not hold.
 	void Clear() {
 		static_assert(
 			Access != RingAccess::singleWriter,

@@ -1,5 +1,5 @@
 #pragma once
-#include <VHAL.h>
+#include <Utilities/DataTypes.h>
 #include <atomic>
 #include <cstddef>
 #include <type_traits>

@@ -1,7 +1,10 @@
 #pragma once
-#include <VHAL.h>
+#include <System/System.h>
 #include <Utilities/Buffer/RingIndexes.h>
+#include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
 #include <limits>
