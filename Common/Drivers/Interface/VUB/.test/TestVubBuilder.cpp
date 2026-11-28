@@ -33,7 +33,7 @@ static_assert(VUB::Builder().Transform<XorTransform>().Link<StreamEnd>().LastIs<
 // A chain with no stored block: its storage is an empty type, and the stack takes no room for it. Without [[no_unique_address]] the
 // empty storage takes a byte, and the padding after it can add 8 bytes to the stack (on a 64-bit host, with a receive queue of 3, the
 // stack is 448 bytes instead of 440). The chain has no drop counters and, a packet link with no Ready() taking one packet, a send queue of
-// one: 149 bytes less than the same chain with the send queue of four and the counters, which is 435 rounded up to 440.
+// one: 149 bytes less than the same chain with the send queue of four and the counters: 435, which rounded up to 440 with the spare slot of the old queues, and to 392 now.
 using NoBlockStack = VUB::Stack<+[] {
 	return VUB::Builder()
 		.Link<PacketEnd>()
@@ -48,7 +48,7 @@ static_assert(std::is_empty_v<NoBlockStack::Storage>);
 
 
 void TestNoBlockStorageTakesNoRoom() {
-	SIM_EXPECT(sizeof(NoBlockStack) == 440);
+	SIM_EXPECT(sizeof(NoBlockStack) == 392);
 }
 
 
