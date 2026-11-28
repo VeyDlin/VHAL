@@ -224,7 +224,7 @@ In locked mode the caller makes sure that no other context pops or drops the ele
 
 ### Cost of the Modes
 
-Measured with the size table of the module (`-Os`), with the ring's critical section stubbed, so the locked row excludes the section of a port. The text is the cost over a program that makes the same call with no ring, and RAM is the data and bss of the image over that program. Each program pushes 32 bytes and reads them back: a ring pushes each byte and reads it in place with `Front()` and `Drop(1)`, and a packet queue pushes 4-byte packets and reads them the same way. The rows of a program make the same calls. The VUB row is the single-core ring of VUB, which has its own operations (a push and a pop of a byte), so it is not a row of the same calls.
+Measured with the size table of the module (`-Os`), with the ring's critical section stubbed, so the locked row excludes the section of a port. The text is the cost over a program that makes the same call with no ring, and RAM is the data and bss of the image over that program. Each program pushes 32 bytes and reads them back: a ring pushes each byte and reads it in place with `Front()` and `Drop(1)`, and a packet queue pushes 4-byte packets and reads them the same way. The rows of a program make the same calls.
 
 | Program | Cortex-M0+ text | Cortex-M4 text | RAM |
 |---|---:|---:|---:|
@@ -234,7 +234,6 @@ Measured with the size table of the module (`-Os`), with the ring's critical sec
 | `PacketQueue<64, 8>`, `locked` | 220 | 156 | 540 |
 | `PacketQueue<64, 8>`, `singleWriter` | 288 | 232 | 604 |
 | `PacketQueue<64, 8>`, `callerLocked` | 220 | 156 | 540 |
-| VUB single-core ring form, 64 slots (VUB's own operations) | 92 | 88 | 68 |
 
 The singleWriter mode costs the most text of the three modes: its operations load the other context's index with an acquire load and publish with a release store. A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
 
