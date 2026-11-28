@@ -154,6 +154,17 @@ what the application gives it and sends from its own `Process`. A chain whose fr
 rate: `stack.Find<VUB::Gap>().SetBaud(19200)`. A chain without that block does not compile the call. A chain with two blocks of that type
 is allowed, but `Find` does not compile for it: it cannot tell the two apart, and the message says so.
 
+### Rings, queues and the shared parts
+
+The storage of a stack is built from the shared parts of `Utilities`, and each ring or queue is in the access mode of the contexts that use it (see `Utilities/Buffer`):
+
+- The receive ring of a byte-stream link is a `RingBuffer` in `singleWriter` mode: the receive interrupt (`Feed`) writes it, and `Process` reads it. It holds `ReceiveRing(bytes)` bytes, with one spare slot in its storage. A chain whose framing uses time keeps the time of each byte in a second array on the same index core, in the same mode.
+- The receive queue of a packet link is a `PacketQueue` in `singleWriter` mode: `FeedPacket` writes it, and `Process` reads it.
+- The control queue and the own queue are `PacketQueue`s in `callerLocked` mode. They are written and read by the main context, which is the one that calls `Send` and `Process`, so the caller serializes them. The staging queue of `StageQueue(n)` is `callerLocked` as well: another task's `Send` pushes into it inside the stack's critical section, and `Process` pops it inside its own.
+- `DropFlagged` reads the queue's head once and writes its count once, at the end of the call. A push that completes before the read is kept, and so is one that completes after the write. In `callerLocked` mode a push during the call has no lock to wait for: the caller must not make one.
+
+Deadlines and timeouts are compared with the wrap-safe `Ticks` of `Utilities/Time`. The little-endian fields of the headers use `ByteConverter`, and the drop counters add with the saturating `AddDrops`.
+
 ## Receiving from a link
 
 A link hands its received data to the stack in one of three ways. The stack has code only for the way its link uses:

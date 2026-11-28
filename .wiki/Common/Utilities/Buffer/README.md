@@ -257,6 +257,7 @@ The singleWriter mode costs the most text of the three modes: its operations loa
 | `Size()` | `uint16` | Current number of elements. |
 | `MaxSize()` | `uint16` | Buffer capacity (template parameter). |
 | `GetFreeSpace()` | `uint16` | Number of elements that can still be pushed. |
+| `Ready()` | `bool` | Whether the storage has its memory: always for `Memory::Inside`, once the heap gave the block for `Memory::FromHeap`, and when the span holds the capacity for `Memory::External`. A ring that is not ready refuses its writes and holds no elements. |
 | `Clear()` | `void` | Remove all elements and marks. Not offered in singleWriter mode. |
 | `MarkRead(count)` | `ResultStatus` | Mark `count` elements as tentatively read. Returns `ResultStatus::error` (nothing marked) if `count` exceeds the unmarked elements. |
 | `CommitReads()` | `void` | Remove all elements marked by `MarkRead`. |
@@ -298,7 +299,8 @@ packets.Pop();
 | `Drop(count)` | `uint16` | Remove up to `count` oldest packets and return how many. |
 | `DropFlagged(flag)` | `uint16` | Remove every packet whose flags have the bit `flag`, keep the others in their order, and return how many were removed. Not offered in singleWriter mode. |
 | `Count()`, `Full()`, `Empty()` | `uint16`, `bool`, `bool` | The number of packets held, and whether there are none or the maximum. |
-| `Clear()` | `void` | Remove all packets. Not offered in singleWriter mode. |
+| `Clear()` | `void` | Remove all packets by resetting the cursor; the bytes stay in the storage. Not offered in singleWriter mode. |
+| `Ready()` | `bool` | Whether the three arrays have their memory (see `RingBuffer`'s `Ready()`). A queue that is not ready refuses its pushes and holds no packets. |
 
 `DropFlagged` rewrites the packets and the count of the queue, which the producer must not change during the call. It is offered in locked mode, where the call holds a critical section for its whole run, and in callerLocked mode, where the caller keeps any push out during the call. In singleWriter mode the producer owns the head, so the consumer drops packets with `Drop`.
 
