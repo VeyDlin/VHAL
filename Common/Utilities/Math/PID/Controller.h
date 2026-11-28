@@ -5,6 +5,7 @@
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/PID/Builder.h>
 #include <Utilities/Math/PID/GainTable.h>
+#include <algorithm>
 #include <cstddef>
 
 
@@ -91,37 +92,49 @@ struct EventState {
 };
 
 
-// The gain of a column (0 proportional, 1 integral, 2 derivative) at the schedule value x, from a table of rows that rise in x.
+// The column of a gain in a table row.
+enum class GainColumn {
+	Proportional,
+	Integral,
+	Derivative
+};
+
+
+// The gain of one row in a column.
 template<typename Type, std::size_t Rows>
-Type ScheduledGain(const Table<Type, Rows>& table, Type x, int column) {
+Type PickGain(const typename Table<Type, Rows>::Row& row, GainColumn column) {
+	if (column == GainColumn::Proportional) {
+		return row.proportional;
+	}
+	if (column == GainColumn::Integral) {
+		return row.integral;
+	}
+	return row.derivative;
+}
+
+
+// The gain of a column at the schedule value x, from a table of rows that rise in x.
+template<typename Type, std::size_t Rows>
+Type ScheduledGain(const Table<Type, Rows>& table, Type x, GainColumn column) {
 	using Row = typename Table<Type, Rows>::Row;
 
-	auto pick = [column](const Row& row) -> Type {
-		if (column == 0) {
-			return row.proportional;
-		}
-		if (column == 1) {
-			return row.integral;
-		}
-		return row.derivative;
-	};
-
 	if (x <= table.rows[0].x) {
-		return pick(table.rows[0]);
+		return PickGain<Type, Rows>(table.rows[0], column);
 	}
 	if (x >= table.rows[Rows - 1].x) {
-		return pick(table.rows[Rows - 1]);
+		return PickGain<Type, Rows>(table.rows[Rows - 1], column);
 	}
 
 	for (std::size_t index = 1; index < Rows; ++index) {
 		if (x <= table.rows[index].x) {
 			const Row& low = table.rows[index - 1];
 			const Row& high = table.rows[index];
-			return MathUtilities::Interpolation<Type>(low.x, pick(low), high.x, pick(high), x);
+			return MathUtilities::Interpolation<Type>(low.x, PickGain<Type, Rows>(low, column), high.x,
+				PickGain<Type, Rows>(high, column), x);
 		}
 	}
 
-	return pick(table.rows[Rows - 1]);
+	return PickGain<Type, Rows>(table.rows[Rows - 1], column);
 }
 
 
@@ -615,16 +628,14 @@ private:
 
 
 	static Type Clamp(Type value, Type minimum, Type maximum) {
-		using std::min;
-		using std::max;
-		return min(max(value, minimum), maximum);
+		return std::clamp(value, minimum, maximum);
 	}
 
 
 	// The gains: the constant of the module, or the value of the schedule at the schedule value.
 	Type ProportionalGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
-			return ScheduledGain(configSchedule, scheduleValue.value, 0);
+			return ScheduledGain(configSchedule, scheduleValue.value, GainColumn::Proportional);
 		} else {
 			return proportional.value;
 		}
@@ -633,7 +644,7 @@ private:
 
 	Type IntegralGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
-			return ScheduledGain(configSchedule, scheduleValue.value, 1);
+			return ScheduledGain(configSchedule, scheduleValue.value, GainColumn::Integral);
 		} else {
 			return integralGain.value;
 		}
@@ -642,7 +653,7 @@ private:
 
 	Type DerivativeGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
-			return ScheduledGain(configSchedule, scheduleValue.value, 2);
+			return ScheduledGain(configSchedule, scheduleValue.value, GainColumn::Derivative);
 		} else {
 			return derivativeGain.value;
 		}

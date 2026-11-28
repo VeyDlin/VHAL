@@ -195,7 +195,7 @@ With sampling time `Ts` (the reciprocal of the rate), reference `r`, feedback `y
 `Inverted`), and output `u`:
 
 - Proportional: `P = Kp (b r - y)` with set-point weight `b` (1 without `SetpointWeights`).
-- Integral: `I(k) = I(k-1) + Ki e(k) Ts`, clamped by the integrator limits.
+- Integral: `I(k) = I(k-1) + Ki e(k) Ts` (the rectangular rule), clamped by the integrator limits.
 - Derivative: `D = Kd (s(k) - s(k-1)) / Ts`, with `s` the derivative source (`c r - y`, or `-y` for `DerivativeOnMeasurement`). With
   `CyclicInput`, the difference `s(k) - s(k-1)` is wrapped into half a cycle before it is used.
 - Filtered derivative: `D(k) = p/(1+p) Kd (s(k) - s(k-1)) / Ts + D(k-1)/(1+p)`, with `p = N Ts`. This is a first-order low-pass of
