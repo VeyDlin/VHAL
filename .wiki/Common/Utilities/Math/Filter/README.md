@@ -9,6 +9,9 @@ A collection of lightweight signal filtering utilities for embedded systems.
 - [KalmanFilter](#kalmanfilter)
 - [LowPassFilter](#lowpassfilter)
 - [ComplementaryFilter](#complementaryfilter)
+- [Second-order sections](#second-order-sections): [Discretize](Discretize.md), [Biquad](Biquad.md), [BiquadCascade](BiquadCascade.md), [FirstOrderSection](FirstOrderSection.md)
+- [Median and moving average](#median-and-moving-average): [MedianFilter](MedianFilter.md), [MovingAverage](MovingAverage.md)
+- [Signal utilities](Signal/README.md): [DeadZone](Signal/DeadZone.md), [TimeProportional](Signal/TimeProportional.md), [BurstFiring](Signal/BurstFiring.md)
 - [API Reference](#api-reference)
 
 ## Quick Start
@@ -40,6 +43,22 @@ float pitch = attitude.GetPitchDeg();
 KalmanFilter<iq16> kfIQ(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
 LowPassFilter<iq16> lpfIQ(10.0f, 1.0f);
 ```
+
+## Second-order sections
+
+The biquad (RBJ cookbook shapes: low-pass, high-pass, band-pass, notch, peaking) is built with `BiquadDesign` and runs as a `Biquad`, a `FixedBiquad` (constant coefficients, computed by the compiler), or a cascade (`BiquadCascade`, `FixedBiquadCascade`). A floating-point section is the trapezoidal state-variable filter; an IQ section is direct form I with a 64-bit sum. `FirstOrderSection` is the Tustin first-order section, with input history, which `LowPassFilter` is not. See [Biquad](Biquad.md) for the measured accuracy and size, and [Discretize](Discretize.md) for the pre-warped tangent.
+
+```cpp
+#include <Utilities/Math/Filter/Biquad.h>
+
+Biquad<float> filter;
+filter.Set(BiquadDesign<float>().LowPass().CutoffHz(100.0).SampleHz(1000.0).Coefficients());
+float smooth = filter.Process(raw);
+```
+
+## Median and moving average
+
+`MedianFilter<T, Count>` (odd `Count`) and `MovingAverage<T, Count>` are the non-linear and the boxcar filters for float and IQ. The moving average's float sum is recomputed once per `Count` samples, so it does not drift; the IQ sum is exact. See [MedianFilter](MedianFilter.md) and [MovingAverage](MovingAverage.md).
 
 ## Hysteresis
 
