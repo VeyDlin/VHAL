@@ -1,6 +1,7 @@
 #pragma once
 #include "IClimateControl.h"
-#include <Utilities/Math/PID/PidController.h>
+#include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/PID/Controller.h>
 
 
 template <RealType Type = float>
@@ -23,46 +24,45 @@ public:
 
 
 private:
-    PidController<Type> pidController;
+	// The modules of the loop are fixed here; the coefficients, the limits and the stabilization band are set at run time.
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<Type>()
+			.Proportional(1.0f)
+			.Integral(0.1f)
+			.Derivative(0.05f)
+			.OutputLimits(-1.0f, 1.0f)
+			.IntegratorLimits(-0.5f, 0.5f)
+			.Settled(-0.5f, 0.5f, 0.0f)
+			.VariableRate();
+	}>;
+
+
+    Pid pidController;
     bool stabilizationEnabled = false;  // When true, the stabilization event is the only trigger for onHold
 
 
 public:
-    PidClimateControl() {
-        pidController.SetCoefficients({Type(1.0f), Type(0.1f), Type(0.05f)});
-        pidController.SetOuput({Type(1.0f), Type(-1.0f), false});
-        pidController.SetIntegratorLimit({true, Type(0.5f), Type(-0.5f)});
-    }
-
-
     void SetPidCoefficients(Type p, Type i, Type d) {
-        pidController.SetCoefficients({p, i, d});
+        pidController.SetProportional(p).SetIntegral(i).SetDerivative(d);
     }
 
 
     void SetOutputLimits(Type min, Type max) {
-        pidController.SetOuput({max, min, false});
+        pidController.SetOutputLimits(min, max);
     }
 
 
     void SetIntegratorLimit(bool enable, Type limit) {
-        pidController.SetIntegratorLimit({enable, limit, -limit});
+        // A disabled limit is the largest value of the number type, so the limit does not act.
+        Type bound = enable ? limit : RealFrom<Type>(NumberRange<Type>::maxAbs);
+        pidController.SetIntegratorLimits(-bound, bound);
     }
 
 
     void SetStabilizationDetection(Type errorTolerance, uint32 timeMs) {
         stabilizationEnabled = true;
-        pidController.SetStabilizedEvent({
-            .enable = true,
-            .errorMax = errorTolerance,
-            .errorMin = -errorTolerance,
-            .timeMs = Type(static_cast<int>(timeMs)),
-            .onStabilized = [this](PidController<Type>&) {
-                if (!waitHold) {
-                    NotifyHold();
-                }
-            }
-        });
+        pidController.SetSettledBand(-errorTolerance, errorTolerance, Type(static_cast<int>(timeMs)) / Type(1000));
+        pidController.SetSettledHandler(Pid::Handler::template Bind<PidClimateControl, &PidClimateControl::OnStabilized>(this));
     }
 
 
@@ -80,8 +80,8 @@ public:
             // A zero period has no frequency; the PID then keeps its previous output.
             std::chrono::milliseconds::rep periodMs = timeStep.count();
             uint32 frequency = periodMs > 0 ? static_cast<uint32>(1000 / periodMs) : 0;
-            pidController.SetFeedback(currentTemp, frequency);
-            pidController.Resolve();
+            pidController.SetSamplingFrequency(frequency);
+            pidController.SetFeedback(currentTemp).Resolve();
 
             Type pidOutput = pidController.Get();
             Type controlOutput = ApplyControlMode(pidOutput);
@@ -96,6 +96,13 @@ public:
 
 
 private:
+    void OnStabilized(Pid&) {
+        if (!waitHold) {
+            NotifyHold();
+        }
+    }
+
+
     Type ApplyControlMode(Type pidOutput) {
         using std::max;
         using std::min;

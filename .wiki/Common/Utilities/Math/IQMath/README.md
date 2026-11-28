@@ -333,19 +333,22 @@ void ProcessFixed(T value);
 
 // RealType — matches float, double, or any IQ<Q, L>
 template<RealType T>
-class PidController { ... };
+class Loop { ... };
 ```
 
-Usage in template classes:
+Usage in template classes: the PID controller takes its number type from its builder, `PID::Builder<Type>`, and the other control blocks follow the same pattern.
 
 ```cpp
-template <RealType Type = float>
-class PidController {
-    // Works with float (default), double, iq16, iq24, etc.
-};
+#include <Utilities/Math/PID/Controller.h>
 
-PidController pid;           // float
-PidController<iq24> pid;     // IQ<24>
+// Works with float, double, iq16, iq24, etc.
+using FloatPid = PID::Controller<+[] {
+	return PID::Builder<float>().Proportional(1.0f).FixedRate(1000);
+}>;
+
+using Iq24Pid = PID::Controller<+[] {
+	return PID::Builder<iq24>().Proportional(1.0f).FixedRate(1000);
+}>;
 ```
 
 ## Number Range
@@ -465,22 +468,23 @@ void FOC_ISR() {
 ### IQ in PID
 
 ```cpp
-#include <Utilities/Math/IQMath/IQMath.h>
-#include <Utilities/Math/PID/PidController.h>
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/PID/Controller.h>
 
-PidController<iq24> speedPid;
-speedPid.SetCoefficients({iq24(0.5f), iq24(0.01f), iq24(0.0f)});
-speedPid.SetOuput({.max = iq24(10.0f), .min = iq24(-10.0f)});
+// The speed loop in iq24: the output is limited to +-10. A cyclic input does not fit iq24, which holds magnitudes up to 128.
+using SpeedPid = PID::Controller<+[] {
+	return PID::Builder<iq24>()
+		.Proportional(0.5f)
+		.Integral(0.01f)
+		.OutputLimits(-10.0f, 10.0f)
+		.FixedRate(1000);
+}>;
+
+SpeedPid speedPid;
 
 // In the control loop:
-iq24 output = speedPid
-    .SetInpit({
-        .feedback  = currentSpeed,
-        .reference = targetSpeed,
-        .frequency = 1000
-    })
-    .Resolve()
-    .Get();
+speedPid.SetFeedback(currentSpeed).SetReference(targetSpeed).Resolve();
+iq24 output = speedPid.Get();
 ```
 
 ## Format Reference

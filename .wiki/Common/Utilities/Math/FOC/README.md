@@ -655,7 +655,7 @@ If the MCU cannot keep up, you can divide: PWM at 20 kHz, FOC on every 2nd or 4t
 #include <Utilities/Math/FOC/ClarkeTransformation.h>
 #include <Utilities/Math/FOC/ParkTransformation.h>
 #include <Utilities/Math/FOC/SpaceVectorGenerator.h>
-#include <Utilities/Math/PID/PidController.h>
+#include <Utilities/Math/PID/Controller.h>
 
 // ===== Motor parameters =====
 const float Vdc = 24.0f;          // DC bus voltage [V] (or measure via ADC)
@@ -668,35 +668,30 @@ ParkTransformation<float> park;
 ParkTransformation<float> invPark;
 SpaceVectorGenerator<float> svg;
 
-// PI controller for d-axis current: keeps Id = 0 (for SPM motors)
-PidController<float> pidId({
-    .proportional = 5.0f,    // Kp — tune: start with Ls * bandwidth
-    .integral = 500.0f,      // Ki — tune: start with Rs * bandwidth
-    .derivative = 0.0f       // D not used in current loop
-}, {
-    .max = Vdc / 2.0f,       // Output limit [V] — no more than half-bus
-    .min = -Vdc / 2.0f
-});
+// PI controller for d-axis current: keeps Id = 0 (for SPM motors). The output is the voltage, limited to half the bus (24 V).
+using CurrentPid = PID::Controller<+[] {
+    return PID::Builder<float>()
+        .Proportional(5.0f)              // Kp — tune: start with Ls * bandwidth
+        .Integral(500.0f)                // Ki — tune: start with Rs * bandwidth
+        .OutputLimits(-12.0f, 12.0f)     // Output limit [V] — no more than half-bus
+        .FixedRate(PWM_FREQ);
+}>;
+
+CurrentPid pidId;
 
 // PI controller for q-axis current: controls torque
-PidController<float> pidIq({
-    .proportional = 5.0f,
-    .integral = 500.0f,
-    .derivative = 0.0f
-}, {
-    .max = Vdc / 2.0f,
-    .min = -Vdc / 2.0f
-});
+CurrentPid pidIq;
 
 // PI speed controller (outer loop, can be called less frequently)
-PidController<float> pidSpeed({
-    .proportional = 0.5f,
-    .integral = 10.0f,
-    .derivative = 0.0f
-}, {
-    .max = 3.5f,              // Limit = rated current [A]
-    .min = -3.5f
-});
+using SpeedPid = PID::Controller<+[] {
+    return PID::Builder<float>()
+        .Proportional(0.5f)
+        .Integral(10.0f)
+        .OutputLimits(-3.5f, 3.5f)      // Limit = rated current [A]
+        .FixedRate(PWM_FREQ / 10);      // Called every 10th time
+}>;
+
+SpeedPid pidSpeed;
 
 float IqRef = 0;  // q-axis current reference [A] — from speed loop
 
@@ -740,18 +735,12 @@ void FOC_ISR() {
     //
     // reference = current setpoint [A]
     // feedback  = measured current [A] (from Park)
-    // frequency = Resolve call frequency [Hz] (= PWM frequency)
-    float Vd = pidId.SetInpit({
-        .feedback  = dq.dAxis,
-        .reference = 0.0f,       // Id = 0 for SPM
-        .frequency = PWM_FREQ
-    }).Resolve().Get();           // Output [V]
+    // The rate is the PWM frequency of the builder (FixedRate(PWM_FREQ)).
+    pidId.SetFeedback(dq.dAxis).SetReference(0.0f).Resolve();    // Id = 0 for SPM
+    float Vd = pidId.Get();                                      // Output [V]
 
-    float Vq = pidIq.SetInpit({
-        .feedback  = dq.qAxis,
-        .reference = IqRef,      // From speed loop [A]
-        .frequency = PWM_FREQ
-    }).Resolve().Get();           // Output [V]
+    pidIq.SetFeedback(dq.qAxis).SetReference(IqRef).Resolve();   // From speed loop [A]
+    float Vq = pidIq.Get();                                      // Output [V]
 
     // --- 3. Actuation: dq → αβ → PWM duty cycles ---
     invPark.SetPark({Vd, Vq, electricalAngle});
@@ -776,11 +765,8 @@ void FOC_ISR() {
 
 // ===== Speed loop (can be called less frequently — e.g., every 10th FOC call) =====
 void SpeedLoop_Update(float targetSpeedRPM, float measuredSpeedRPM) {
-    IqRef = pidSpeed.SetInpit({
-        .feedback  = measuredSpeedRPM,
-        .reference = targetSpeedRPM,
-        .frequency = PWM_FREQ / 10   // If called every 10th time
-    }).Resolve().Get();              // Output = IqRef [A]
+    pidSpeed.SetFeedback(measuredSpeedRPM).SetReference(targetSpeedRPM).Resolve();
+    IqRef = pidSpeed.Get();   // Output = IqRef [A]
 }
 ```
 
@@ -880,7 +866,7 @@ via Sliding Mode Observer. **Requires current sensors, does not require encoder.
 #include <Utilities/Math/FOC/SlidingModeObserver.h>
 #include <Utilities/Math/FOC/VoltageCalculator.h>
 #include <Utilities/Math/FOC/SpeedCalculator.h>
-#include <Utilities/Math/PID/PidController.h>
+#include <Utilities/Math/PID/Controller.h>
 
 // ===== Motor parameters (from datasheet or measurements) =====
 const float Rs = 0.4f;       // Stator resistance [Ohm] (measure with multimeter between phases / 2)
@@ -903,8 +889,12 @@ VoltageCalculator<float> voltCalc;
 SpaceVectorGenerator<float> svg;
 
 // Current PI controllers (same as FOC for PMSM example)
-PidController<float> pidId({.proportional = 5.0f, .integral = 500.0f}, {.max = Vdc/2, .min = -Vdc/2});
-PidController<float> pidIq({.proportional = 5.0f, .integral = 500.0f}, {.max = Vdc/2, .min = -Vdc/2});
+using SensorlessCurrentPid = PID::Controller<+[] {
+    return PID::Builder<float>().Proportional(5.0f).Integral(500.0f).OutputLimits(-12.0f, 12.0f).FixedRate(PWM_FREQ);
+}>;
+
+SensorlessCurrentPid pidId;
+SensorlessCurrentPid pidIq;
 
 float IqRef = 0;  // From speed loop [A]
 
@@ -982,13 +972,8 @@ void SensorlessFOC_ISR() {
     auto dq = park.GetPark();
 
     // --- 6. Current PI controllers ---
-    float Vd = pidId.SetInpit({
-        .feedback = dq.dAxis, .reference = 0.0f, .frequency = PWM_FREQ
-    }).Resolve().Get();
-
-    float Vq = pidIq.SetInpit({
-        .feedback = dq.qAxis, .reference = IqRef, .frequency = PWM_FREQ
-    }).Resolve().Get();
+    float Vd = pidId.SetFeedback(dq.dAxis).SetReference(0.0f).Resolve().Get();
+    float Vq = pidIq.SetFeedback(dq.qAxis).SetReference(IqRef).Resolve().Get();
 
     // --- 7. Inverse Park + SVGEN → duty cycles ---
     invPark.SetPark({Vd, Vq, estAngle});
@@ -1022,7 +1007,7 @@ to the q-axis (via Vd=0, Vq=amplitude). Current is not controlled — limited on
 ```cpp
 #include <Utilities/Math/FOC/ParkTransformation.h>
 #include <Utilities/Math/FOC/SpaceVectorGenerator.h>
-#include <Utilities/Math/PID/PidController.h>
+#include <Utilities/Math/PID/Controller.h>
 
 // ===== Parameters =====
 const uint32 POLE_PAIRS = 16;    // Pole pairs
@@ -1033,29 +1018,21 @@ ParkTransformation<float> invPark;
 SpaceVectorGenerator<float> svg;
 
 // Position PID — output = voltage amplitude [V]
-// Roll enabled: correct handling of 359° → 1° transition
-PidController<float> positionPID;
+// The cyclic input 0..360°: the error takes the short way across the 0/360 crossover, so 359° → 1° is a step of +2°.
+using PositionPid = PID::Controller<+[] {
+    return PID::Builder<float>()
+        .Proportional(5.0f)
+        .Integral(0.5f)
+        .Derivative(0.01f)
+        .OutputLimits(-5.0f, 5.0f)      // Maximum amplitude [V] (indirectly limits current)
+        .CyclicInput(0.0f, 360.0f)      // Cyclic data 0..360°
+        .FixedRate(ISR_FREQ);
+}>;
+
+PositionPid positionPID;
 
 float encoderOffset = 0;         // From calibration (see CalibrateEncoder above)
 float targetAngleDeg = 0;        // Target angle [degrees]
-
-void VoltageFOC_Init() {
-    positionPID
-        .SetCoefficients({
-            .proportional = 5.0f,
-            .integral = 0.5f,
-            .derivative = 0.01f
-        })
-        .SetOuput({
-            .max = 5.0f,             // Maximum amplitude [V] (indirectly limits current)
-            .min = -5.0f
-        })
-        .SetRoll({
-            .enable = true,
-            .maxInput = 360.0f,      // Cyclic data 0..360°
-            .minInput = 0.0f
-        });
-}
 
 // ===== PWM timer interrupt (same timer that drives the switches) =====
 // Frequency: 1-5 kHz is sufficient, since position loop bandwidth
@@ -1069,12 +1046,9 @@ void VoltageFOC_ISR() {
     // elecAngle [rad] — electrical angle for Park
 
     // --- Position PID → voltage amplitude ---
-    // Roll automatically handles the 0°/360° crossover
-    float amplitude = positionPID.SetInpit({
-        .feedback  = mechAngleDeg,       // Current angle [degrees]
-        .reference = targetAngleDeg,     // Target angle [degrees]
-        .frequency = ISR_FREQ
-    }).Resolve().Get();
+    // The cyclic input handles the 0°/360° crossover
+    positionPID.SetFeedback(mechAngleDeg).SetReference(targetAngleDeg).Resolve();   // Current and target angle [degrees]
+    float amplitude = positionPID.Get();
     // amplitude [V] — sign determines direction: + = forward, - = reverse
 
     // --- Inverse Park: all amplitude on q-axis ---
