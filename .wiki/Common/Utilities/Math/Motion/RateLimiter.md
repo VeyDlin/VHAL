@@ -1,0 +1,172 @@
+# RateLimiter
+
+`Common/Utilities/Math/Motion/RateLimiter.h`: a slew-rate limiter. It moves a value toward a target by at most a slope times the period in one step, with a separate slope for a rising and for a falling target. The step is `MoveToward` in `RateKernel.h`, the same function that `RampController::Ramper` in the field oriented control calls.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+```
+
+Equation, the definition of the limiter (`R` the rising slope, `F` the falling slope, both in units per second):
+
+```
+y[k+1] = y[k] + clamp(u[k] - y[k], -F dt, +R dt)
+```
+
+With `R = F` this is the symmetric slew of `RampController::Ramper` with `rampDelta = R dt`.
+
+---
+
+## Configuration
+
+A limiter is configured by a captureless lambda that returns a `RateLimiterBuilder`. The number type is written once, in the builder. The builder accepts its calls in any order.
+
+| Builder member | Does |
+|---|---|
+| `RateLimiterBuilder<T>()` | An empty configuration. `T` is `RealType`: `float`, `double` or `IQ<Q>` |
+| `Symmetric(slope)` | The same slope in both directions |
+| `Rising(slope)` | The slope of a rising target, with `Falling` |
+| `Falling(slope)` | The slope of a falling target, with `Rising` |
+| `Period(seconds)` | The fixed period of `Step(target)`. Without it, `Step` takes the period as an argument |
+
+A configuration needs `Symmetric`, or both `Rising` and `Falling`. `Symmetric` cannot be combined with `Rising` or `Falling`. A slope cannot be negative, and a period must be positive. The message of a broken configuration names the limiter.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+// Rising at 2 units per second and falling at 4, one step per millisecond.
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.001f);
+}>;
+
+
+
+
+void Use() {
+	Limit limit;
+}
+```
+
+The forms of the limiter:
+
+| Builder | `Step` | Setters | Storage |
+|---|---|---|---|
+| `Symmetric(s)` | `Step(target, period)` | `SetSymmetric` | one slope |
+| `Symmetric(s).Period(p)` | `Step(target)` | `SetSymmetric` | one slope, no period argument |
+| `Rising(r).Falling(f)` | `Step(target, period)` | `SetRising`, `SetFalling` | two slopes |
+| `Rising(r).Falling(f).Period(p)` | `Step(target)` | `SetRising`, `SetFalling` | two slopes, no period argument |
+
+A setter of another form is not declared: a call to `SetRising` on a symmetric limiter does not compile.
+
+---
+
+## Use
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
+}>;
+
+
+
+
+void Use() {
+	Limit limit;
+	limit.Reset(0.0f);
+	limit.Step(1.0f, 0.1f);
+	// Get() is 0.2: the slope 2.0 times the period 0.1.
+}
+```
+
+A target within one step is reached in that step, and the limiter then holds the target.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
+}>;
+
+
+
+
+void Use() {
+	Limit limit;
+	limit.Reset(0.0f);
+	limit.Step(0.1f, 0.1f);
+	// Get() is 0.1: the target is inside one step of 0.2, so the limiter reaches it.
+}
+```
+
+A fixed period is the builder's, and the call takes the target only. A call with the target alone on a configuration without `Period` does not compile.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.1f);
+}>;
+
+
+
+
+void Use() {
+	Limit limit;
+	limit.Reset(0.0f);
+	limit.Step(10.0f);
+	// Get() is 0.2: the rising slope 2.0 times the period 0.1.
+}
+```
+
+---
+
+## Methods
+
+| Member | Does |
+|---|---|
+| `Get()` | The value |
+| `Reset(value)` | Sets the value without a step |
+| `Step(target)` | One step toward the target, with the builder's period. Exists when the builder has a `Period` |
+| `Step(target, period)` | One step toward the target over `period` seconds. Exists when the builder has no `Period` |
+| `SetSymmetric(slope)` | Sets the slope of a symmetric limiter. Exists for `Symmetric` only |
+| `SetRising(slope)` | Sets the rising slope. Exists for `Rising` and `Falling` only |
+| `SetFalling(slope)` | Sets the falling slope. Exists for `Rising` and `Falling` only |
+
+The slope setters take effect at the next step. The value after a step is never more than the slope times the period away from the value before it.
+
+---
+
+## Number types
+
+`T` is `float`, `double` or `IQ<Q>`. For an IQ, the period and the slope are IQ values: a period of 0.001 s is written `IQ<16>::FromFloat(0.001f)`, and the product `slope * period` rounds to the nearest raw value of `T`. The limiter's step has an error of up to half a raw value per step in `T`.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+#include <Utilities/Math/IQMath/IQ.h>
+
+
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<IQ<16>>().Symmetric(IQ<16>(2.0f));
+}>;
+
+
+
+
+void Use() {
+	Limit limit;
+	limit.Reset(IQ<16>::FromFloat(0.0f));
+	limit.Step(IQ<16>::FromFloat(1.0f), IQ<16>::FromFloat(0.125f));
+	// Get() is 0.25: the slope times the period is exact in IQ<16>.
+}
+```
+
+---
+
+## Cost
+
+The symmetric limiter has one slope field, and the asymmetric one two. A limiter with a builder `Period` has no period field. The size rows of the module give the measured cost (`SizeProfiles.cmake`).
