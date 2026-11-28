@@ -90,11 +90,21 @@ struct NoTable {
 };
 
 
+// True when a constant given to a method fits the number type: its magnitude is at most the largest magnitude of Type.
+template<typename Type, std::floating_point F>
+constexpr bool FitsType(F value) {
+	F magnitude = value < F(0) ? -value : value;
+	return static_cast<double>(magnitude) <= NumberRange<Type>::maxAbs;
+}
+
+
 // A chain of module calls. The methods of a module return the builder with that module added. The number type is given once,
 // here; a float literal of a method is converted to Type by RealFrom.
 template<typename Type, typename ScheduleT = NoTable, typename... Tags>
 class Builder {
 public:
+	static_assert(HasRange<Type>, "PID: the number type has no range");
+
 	using ValueType = Type;
 	using ScheduleType = ScheduleT;
 
@@ -153,6 +163,7 @@ public:
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::Proportional> Proportional(F value) const {
 		Require<"PID: Proportional is given twice">(!Has<Tag::Proportional>);
+		Require<"PID: Proportional gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.proportional = RealFrom<Type>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Proportional>(next, schedule);
@@ -162,6 +173,7 @@ public:
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::Integral> Integral(F value) const {
 		Require<"PID: Integral is given twice">(!Has<Tag::Integral>);
+		Require<"PID: Integral gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.integral = RealFrom<Type>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Integral>(next, schedule);
@@ -171,6 +183,7 @@ public:
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::Derivative> Derivative(F value) const {
 		Require<"PID: Derivative is given twice">(!Has<Tag::Derivative>);
+		Require<"PID: Derivative gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.derivative = RealFrom<Type>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Derivative>(next, schedule);
@@ -182,6 +195,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::DerivativeFilter> DerivativeFilter(F frequency) const {
 		Require<"PID: DerivativeFilter is given twice">(!Has<Tag::DerivativeFilter>);
 		Require<"PID: DerivativeFilter needs a positive corner frequency">(frequency > 0.0f);
+		Require<"PID: DerivativeFilter corner is beyond the range of the number type">(FitsType<Type>(frequency));
 		Settings<Type> next = settings;
 		next.filterFrequency = RealFrom<Type>(frequency);
 		return Builder<Type, ScheduleT, Tags..., Tag::DerivativeFilter>(next, schedule);
@@ -198,6 +212,8 @@ public:
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::SetpointWeights> SetpointWeights(F proportional, F derivative) const {
 		Require<"PID: SetpointWeights is given twice">(!Has<Tag::SetpointWeights>);
+		Require<"PID: SetpointWeights value is beyond the range of the number type">(
+			FitsType<Type>(proportional) && FitsType<Type>(derivative));
 		Settings<Type> next = settings;
 		next.setpointProportional = RealFrom<Type>(proportional);
 		next.setpointDerivative = RealFrom<Type>(derivative);
@@ -222,6 +238,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::OutputLimits> OutputLimits(F minimum, F maximum) const {
 		Require<"PID: OutputLimits is given twice">(!Has<Tag::OutputLimits>);
 		Require<"PID: OutputLimits minimum is above its maximum">(minimum <= maximum);
+		Require<"PID: OutputLimits bound is beyond the range of the number type">(FitsType<Type>(minimum) && FitsType<Type>(maximum));
 		Settings<Type> next = settings;
 		next.outputMin = RealFrom<Type>(minimum);
 		next.outputMax = RealFrom<Type>(maximum);
@@ -234,6 +251,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::OutputRateLimit> OutputRateLimit(F rate) const {
 		Require<"PID: OutputRateLimit is given twice">(!Has<Tag::OutputRateLimit>);
 		Require<"PID: OutputRateLimit needs a positive rate">(rate > 0.0f);
+		Require<"PID: OutputRateLimit rate is beyond the range of the number type">(FitsType<Type>(rate));
 		Settings<Type> next = settings;
 		next.rateLimit = RealFrom<Type>(rate);
 		return Builder<Type, ScheduleT, Tags..., Tag::OutputRateLimit>(next, schedule);
@@ -244,6 +262,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::IntegratorLimits> IntegratorLimits(F minimum, F maximum) const {
 		Require<"PID: IntegratorLimits is given twice">(!Has<Tag::IntegratorLimits>);
 		Require<"PID: IntegratorLimits minimum is above its maximum">(minimum <= maximum);
+		Require<"PID: IntegratorLimits bound is beyond the range of the number type">(FitsType<Type>(minimum) && FitsType<Type>(maximum));
 		Settings<Type> next = settings;
 		next.integratorMin = RealFrom<Type>(minimum);
 		next.integratorMax = RealFrom<Type>(maximum);
@@ -263,6 +282,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::BackCalculation> BackCalculation(F gain) const {
 		Require<"PID: BackCalculation is given twice">(!Has<Tag::BackCalculation>);
 		Require<"PID: BackCalculation needs a gain of zero or more">(gain >= 0.0f);
+		Require<"PID: BackCalculation gain is beyond the range of the number type">(FitsType<Type>(gain));
 		Settings<Type> next = settings;
 		next.backCalculation = RealFrom<Type>(gain);
 		return Builder<Type, ScheduleT, Tags..., Tag::BackCalculation>(next, schedule);
@@ -298,6 +318,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::DeadZone> DeadZone(F start, F end) const {
 		Require<"PID: DeadZone is given twice">(!Has<Tag::DeadZone>);
 		Require<"PID: DeadZone start must be below its end">(start < end);
+		Require<"PID: DeadZone bound is beyond the range of the number type">(FitsType<Type>(start) && FitsType<Type>(end));
 		Settings<Type> next = settings;
 		next.zoneStart = RealFrom<Type>(start);
 		next.zoneEnd = RealFrom<Type>(end);
@@ -310,6 +331,7 @@ public:
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::DeadZoneClamped> DeadZoneClamped(F start, F end) const {
 		Require<"PID: DeadZoneClamped is given twice">(!Has<Tag::DeadZoneClamped>);
 		Require<"PID: DeadZoneClamped start must be below its end">(start < end);
+		Require<"PID: DeadZoneClamped bound is beyond the range of the number type">(FitsType<Type>(start) && FitsType<Type>(end));
 		Settings<Type> next = settings;
 		next.zoneStart = RealFrom<Type>(start);
 		next.zoneEnd = RealFrom<Type>(end);
@@ -323,6 +345,8 @@ public:
 		Require<"PID: Settled is given twice">(!Has<Tag::Settled>);
 		Require<"PID: Settled minimum is above its maximum">(minimum <= maximum);
 		Require<"PID: Settled needs a time of zero or more">(seconds >= 0.0f);
+		Require<"PID: Settled band is beyond the range of the number type">(FitsType<Type>(minimum) && FitsType<Type>(maximum));
+		Require<"PID: Settled time is beyond the range of the number type">(FitsType<Type>(seconds));
 		Settings<Type> next = settings;
 		next.settledMin = RealFrom<Type>(minimum);
 		next.settledMax = RealFrom<Type>(maximum);
@@ -337,6 +361,8 @@ public:
 		Require<"PID: Unsettled is given twice">(!Has<Tag::Unsettled>);
 		Require<"PID: Unsettled minimum is above its maximum">(minimum <= maximum);
 		Require<"PID: Unsettled needs a time of zero or more">(seconds >= 0.0f);
+		Require<"PID: Unsettled band is beyond the range of the number type">(FitsType<Type>(minimum) && FitsType<Type>(maximum));
+		Require<"PID: Unsettled time is beyond the range of the number type">(FitsType<Type>(seconds));
 		Settings<Type> next = settings;
 		next.unsettledMin = RealFrom<Type>(minimum);
 		next.unsettledMax = RealFrom<Type>(maximum);
@@ -347,16 +373,26 @@ public:
 
 	// The gains are read from the table at the schedule value (SetScheduleValue), interpolated between the rows. The constant gains
 	// given with the modules are the initial values of the setters, and they are not used while the table is in the builder.
-	template<std::size_t Rows>
-	constexpr Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule> GainSchedule(Table<Type, Rows> table) const {
+	template<std::floating_point F, std::size_t Rows>
+	constexpr Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule> GainSchedule(Table<F, Rows> table) const {
 		Require<"PID: GainSchedule is given twice">(!Has<Tag::GainSchedule>);
 		Require<"PID: GainSchedule needs at least one row">(Rows > 0);
-		for (std::size_t row = 1; row < Rows; ++row) {
-			Require<"PID: GainSchedule rows must rise in their first column">(table.rows[row - 1].x < table.rows[row].x);
+		Table<Type, Rows> converted;
+		for (std::size_t row = 0; row < Rows; ++row) {
+			Require<"PID: GainSchedule value is beyond the range of the number type">(
+				FitsType<Type>(table.rows[row].x) && FitsType<Type>(table.rows[row].proportional) &&
+				FitsType<Type>(table.rows[row].integral) && FitsType<Type>(table.rows[row].derivative));
+			if (row > 0) {
+				Require<"PID: GainSchedule rows must rise in their first column">(table.rows[row - 1].x < table.rows[row].x);
+			}
+			converted.rows[row].x = RealFrom<Type>(table.rows[row].x);
+			converted.rows[row].proportional = RealFrom<Type>(table.rows[row].proportional);
+			converted.rows[row].integral = RealFrom<Type>(table.rows[row].integral);
+			converted.rows[row].derivative = RealFrom<Type>(table.rows[row].derivative);
 		}
 		Settings<Type> next = settings;
-		next.scheduleValue = table.rows[0].x;
-		return Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule>(next, table);
+		next.scheduleValue = converted.rows[0].x;
+		return Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule>(next, converted);
 	}
 
 
