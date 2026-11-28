@@ -1,10 +1,11 @@
 #include <VHAL.h>
 #include <Utilities/Math/Signal/TimeProportional.h>
+#include <cmath>
 #include <VhalCheck.h>
 
 
 // Host tests of the time-proportional output with 100 ticks: the on-count of each window is round(duty * 100) exactly, the on-run is one
-// contiguous run from the window start, a duty change takes effect at the next window start, and the IQ count equals the float count.
+// contiguous run from the window start, a duty change takes effect at the next window start, and the IQ count equals round(duty * 100) in double.
 
 
 namespace {
@@ -67,23 +68,20 @@ void CheckDutyChangeAtWindowStart() {
 }
 
 
-void CheckIqCountsEqualFloat() {
+// The on-count of a window for a duty in double: round(duty * 100), ties up, which is the closed form of the window.
+void CheckIqCountsAgainstClosedForm() {
 	const float duties[] = {0.0f, 0.25f, 0.5f, 0.333f, 0.75f, 1.0f};
 	bool same = true;
 	for (float duty : duties) {
-		TimeProportional<float, 100> reference;
 		TimeProportional<IQ<16>, 100> fixedPoint;
-		int referenceCount = 0;
 		int fixedCount = 0;
 		for (int tick = 0; tick < 100; ++tick) {
-			if (reference.Tick(duty)) {
-				++referenceCount;
-			}
 			if (fixedPoint.Tick(IQ<16>::FromFloat(duty))) {
 				++fixedCount;
 			}
 		}
-		if (referenceCount != fixedCount) {
+		int expectedCount = static_cast<int>(std::floor(static_cast<double>(IQ<16>::FromFloat(duty).ToFloat()) * 100.0 + 0.5));
+		if (fixedCount != expectedCount) {
 			same = false;
 		}
 	}
@@ -97,6 +95,6 @@ void CheckIqCountsEqualFloat() {
 int main() {
 	CheckCountsAndRuns();
 	CheckDutyChangeAtWindowStart();
-	CheckIqCountsEqualFloat();
+	CheckIqCountsAgainstClosedForm();
 	return VhalCheck::Finish("TestTimeProportional");
 }

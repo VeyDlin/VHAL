@@ -1,10 +1,11 @@
 #include <VHAL.h>
 #include <Utilities/Math/Signal/BurstFiring.h>
 #include <VhalCheck.h>
+#include <cmath>
 
 
 // Host tests of the burst firing with 40 half-cycles: the on-count of each window is 2 round(duty * 20), which is even, and the on-run is
-// one contiguous run from the window start, so the load starts and ends on the same polarity.
+// one contiguous run from the window start, so the positive and the negative half-cycles are equal in number and the load carries no DC.
 
 
 namespace {
@@ -38,23 +39,20 @@ void CheckWholeCycleCounts() {
 }
 
 
-void CheckIqCountsEqualFloat() {
+// The on-count of a window for a duty in double: 2 round(duty * 20), ties up, which is the closed form of the whole-cycle window.
+void CheckIqCountsAgainstClosedForm() {
 	const float duties[] = {0.0f, 0.25f, 0.5f, 0.333f, 0.9f, 1.0f};
 	bool same = true;
 	for (float duty : duties) {
-		BurstFiring<float, 40> reference;
 		BurstFiring<IQ<16>, 40> fixedPoint;
-		int referenceCount = 0;
 		int fixedCount = 0;
 		for (int tick = 0; tick < 40; ++tick) {
-			if (reference.Tick(duty)) {
-				++referenceCount;
-			}
 			if (fixedPoint.Tick(IQ<16>::FromFloat(duty))) {
 				++fixedCount;
 			}
 		}
-		if (referenceCount != fixedCount) {
+		int expectedCount = 2 * static_cast<int>(std::floor(static_cast<double>(IQ<16>::FromFloat(duty).ToFloat()) * 20.0 + 0.5));
+		if (fixedCount != expectedCount) {
 			same = false;
 		}
 	}
@@ -67,6 +65,6 @@ void CheckIqCountsEqualFloat() {
 
 int main() {
 	CheckWholeCycleCounts();
-	CheckIqCountsEqualFloat();
+	CheckIqCountsAgainstClosedForm();
 	return VhalCheck::Finish("TestBurstFiring");
 }
