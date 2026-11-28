@@ -441,14 +441,19 @@ void OnStabilized(EventPid& self) {
 }
 
 
+// The stabilized event on a segment input: the reference is zero, and the feedback is inside the band [-0.1, 0.1] for 80 steps (0.06 times
+// Wave(k, 25, -1, 1)) and outside it for 80 steps (0.5 plus 0.1 times Wave(k, 26, -1, 1)), alternating. The event fires once per inside run
+// that holds 50 steps: at steps 49 and 209. The error is the feedback reversed.
 void CheckStabilizedEvent() {
 	EventPid pid;
 	pid.SetSettledHandler(EventPid::Handler::Bind<&OnStabilized>());
-	Sequences s = Replay(pid, { -0.05f, 0.05f, -0.2f, 0.2f, 21, 22, false, false });
-	CheckSequence(s.output, PidGolden::stabilized_eventOutput, Absolute, "stabilized_event");
-	CheckSequence(s.error, PidGolden::stabilized_eventError, Absolute, "stabilized_event error");
 	for (int k = 0; k < PidGolden::steps; ++k) {
-		VHAL_CHECK_EQ(s.fires[k], PidGolden::stabilizedFires[k]);
+		float feedback = (k / 80) % 2 == 0 ? 0.06f * PidGolden::Wave(k, 25, -1.0f, 1.0f) : 0.5f + 0.1f * PidGolden::Wave(k, 26, -1.0f, 1.0f);
+		int callsBefore = eventCalls;
+		pid.SetReference(0.0f).SetFeedback(feedback).Resolve();
+		VHAL_CHECK_NEAR(pid.Get(), PidGolden::stabilizedSegmentOutput[k], Absolute);
+		VHAL_CHECK_NEAR(pid.GetLastError(), -feedback, Absolute);
+		VHAL_CHECK_EQ(eventCalls - callsBefore, PidGolden::stabilizedSegmentFires[k]);
 	}
 }
 
