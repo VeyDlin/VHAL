@@ -1,0 +1,727 @@
+#pragma once
+#include <Utilities/Callback/Delegate.h>
+#include <Utilities/Math/FOC/RampController.h>
+#include <Utilities/Math/Filter/LowPassFilter.h>
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/MathUtilities.h>
+#include <Utilities/Math/PID/Builder.h>
+#include <Utilities/Math/PID/GainTable.h>
+#include <cstddef>
+
+
+// A PID controller whose modules are chosen by its configuration (PID::Builder). Controller<Make> takes a function that returns the
+// builder: Controller<+[] { return PID::Builder<float>().Proportional(1.0f).Integral(2.0f).FixedRate(1000); }>. A module that is not
+// in the builder has no code, no field and no setter.
+//
+// Equations: Astrom and Hagglund, PID Controllers: Theory, Design and Tuning, 2nd ed., ISA 1995 (the set-point weighting, the
+// integral, the filtered derivative and the anti-windup sections). The discrete forms are in the wiki page Common/Utilities/Math/PID.
+namespace PID {
+
+
+// The state of one module. A module that is not in the builder has an empty Part, so it takes no space in the controller.
+template<typename Module, bool On, typename Payload>
+struct Part {
+	Payload value{};
+};
+
+
+template<typename Module, typename Payload>
+struct Part<Module, false, Payload> {
+};
+
+
+// Empty state of a module that has no run-time value.
+struct NoState {
+};
+
+
+template<typename Type>
+struct IntegralState {
+	Type gain = Type(0);
+	Type integrator = Type(0);
+};
+
+
+template<typename Type>
+struct DerivativeState {
+	Type gain = Type(0);
+	Type previous = Type(0);
+};
+
+
+template<typename Type>
+struct FilterState {
+	LowPassFilter<Type> lowPass;
+};
+
+
+template<typename Type>
+struct Range {
+	Type minimum = Type(0);
+	Type maximum = Type(0);
+};
+
+
+template<typename Type>
+struct TrackState {
+	bool active = false;
+	Type value = Type(0);
+};
+
+
+template<typename Type>
+struct RateState {
+	uint32 frequency = 0;
+	Type time = Type(1);
+};
+
+
+struct FreezeState {
+	bool frozen = false;
+};
+
+
+template<typename Type>
+struct VelocityState {
+	Type previous = Type(0);
+	Type beforePrevious = Type(0);
+};
+
+
+template<typename Type, typename Owner>
+struct EventState {
+	Callback::Delegate<void(Owner&)> handler;
+	uint32 count = 0;
+	bool fired = false;
+};
+
+
+// The gain of a column (0 proportional, 1 integral, 2 derivative) at the schedule value x, from a table of rows that rise in x.
+template<typename Type, std::size_t Rows>
+Type ScheduledGain(const Table<Type, Rows>& table, Type x, int column) {
+	using Row = typename Table<Type, Rows>::Row;
+
+	auto pick = [column](const Row& row) -> Type {
+		if (column == 0) {
+			return row.proportional;
+		}
+		if (column == 1) {
+			return row.integral;
+		}
+		return row.derivative;
+	};
+
+	if (x <= table.rows[0].x) {
+		return pick(table.rows[0]);
+	}
+	if (x >= table.rows[Rows - 1].x) {
+		return pick(table.rows[Rows - 1]);
+	}
+
+	for (std::size_t index = 1; index < Rows; ++index) {
+		if (x <= table.rows[index].x) {
+			const Row& low = table.rows[index - 1];
+			const Row& high = table.rows[index];
+			return MathUtilities::Interpolation<Type>(low.x, pick(low), high.x, pick(high), x);
+		}
+	}
+
+	return pick(table.rows[Rows - 1]);
+}
+
+
+template<auto (*Make)()>
+class Controller {
+public:
+	using Config = decltype(Make());
+	using Type = typename Config::ValueType;
+	using Handler = Callback::Delegate<void(Controller&)>;
+
+
+	template<typename Module>
+	static constexpr bool Has = Config::template Has<Module>;
+
+
+private:
+	static constexpr Config built = Make();
+	static_assert(Config::Check(), "PID: the builder does not pass its rules");
+
+
+	Type reference = Type(0);
+	Type feedback = Type(0);
+	Type output = Type(0);
+
+	[[no_unique_address]] Part<Tag::Proportional, Has<Tag::Proportional>, Type> proportional;
+	[[no_unique_address]] Part<Tag::Integral, Has<Tag::Integral>, IntegralState<Type>> integral;
+	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, DerivativeState<Type>> derivative;
+	[[no_unique_address]] Part<Tag::DerivativeFilter, Has<Tag::DerivativeFilter>, FilterState<Type>> derivativeFilter;
+	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
+	[[no_unique_address]] Part<Tag::IntegratorLimits, Has<Tag::IntegratorLimits>, Range<Type>> integratorLimits;
+	[[no_unique_address]] Part<Tag::Feedforward, Has<Tag::Feedforward>, Type> feedforward;
+	[[no_unique_address]] Part<Tag::Tracking, Has<Tag::Tracking>, TrackState<Type>> tracking;
+	[[no_unique_address]] Part<Tag::GainSchedule, Has<Tag::GainSchedule>, Type> scheduleValue;
+	[[no_unique_address]] Part<Tag::VariableRate, Has<Tag::VariableRate>, RateState<Type>> rate;
+	[[no_unique_address]] Part<Tag::Freezable, Has<Tag::Freezable>, FreezeState> freeze;
+	[[no_unique_address]] Part<Tag::TrackError, Has<Tag::TrackError>, Type> trackError;
+	[[no_unique_address]] Part<Tag::Velocity, Has<Tag::Velocity>, VelocityState<Type>> velocity;
+	[[no_unique_address]] Part<Tag::Settled, Has<Tag::Settled>, EventState<Type, Controller>> settled;
+	[[no_unique_address]] Part<Tag::Unsettled, Has<Tag::Unsettled>, EventState<Type, Controller>> unsettled;
+
+
+public:
+	Controller() {
+		if constexpr (Has<Tag::Proportional>) {
+			proportional.value = built.settings.proportional;
+		}
+		if constexpr (Has<Tag::Integral>) {
+			integral.value.gain = built.settings.integral;
+		}
+		if constexpr (Has<Tag::Derivative>) {
+			derivative.value.gain = built.settings.derivative;
+		}
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			derivativeFilter.value.lowPass = LowPassFilter<Type>(Type(1) / built.settings.filterFrequency, InitialSamplingTime());
+		}
+		if constexpr (Has<Tag::OutputLimits>) {
+			outputLimits.value.minimum = built.settings.outputMin;
+			outputLimits.value.maximum = built.settings.outputMax;
+		}
+		if constexpr (Has<Tag::IntegratorLimits>) {
+			integratorLimits.value.minimum = built.settings.integratorMin;
+			integratorLimits.value.maximum = built.settings.integratorMax;
+		}
+		if constexpr (Has<Tag::Feedforward>) {
+			feedforward.value = built.settings.feedforward;
+		}
+		if constexpr (Has<Tag::GainSchedule>) {
+			scheduleValue.value = built.settings.scheduleValue;
+		}
+		if constexpr (Has<Tag::VariableRate>) {
+			rate.value.frequency = 0;
+			rate.value.time = Type(1);
+		}
+	}
+
+
+	// The reference is clamped by the dead zone at this call: a reference inside the zone is moved to its nearer edge (DeadZone) or
+	// held at the edge of the zone it is on (DeadZoneClamped).
+	Controller& SetReference(Type value) {
+		reference = ClampDeadZone(value);
+		return *this;
+	}
+
+
+	Controller& SetFeedback(Type value) {
+		feedback = value;
+		return *this;
+	}
+
+
+	// One step of the controller. A frozen controller and a variable rate of zero keep their output and state.
+	Controller& Resolve() {
+		if constexpr (Has<Tag::Freezable>) {
+			if (freeze.value.frozen) {
+				return *this;
+			}
+		}
+		if constexpr (Has<Tag::VariableRate>) {
+			if (rate.value.frequency == 0) {
+				return *this;
+			}
+		}
+
+		Type dt = SamplingTime();
+		Type wrapped = WrappedError();
+		Type error = Signed(wrapped);
+
+		if constexpr (Has<Tag::Velocity>) {
+			ResolveVelocity(error, dt);
+		} else {
+			ResolvePosition(wrapped, error, dt);
+		}
+
+		if constexpr (Has<Tag::TrackError>) {
+			trackError.value = error;
+		}
+
+		ProcessEvents(error, dt);
+		return *this;
+	}
+
+
+	Type Get() const {
+		return output;
+	}
+
+
+	Type GetLastError() const requires (Has<Tag::TrackError>) {
+		return trackError.value;
+	}
+
+
+	// Clears the integrator, the derivative and filter state, the velocity history and the output. The events start again.
+	Controller& Reset() {
+		output = Type(0);
+		if constexpr (Has<Tag::Integral>) {
+			integral.value.integrator = Type(0);
+		}
+		if constexpr (Has<Tag::Derivative>) {
+			derivative.value.previous = Type(0);
+		}
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			derivativeFilter.value.lowPass = LowPassFilter<Type>(Type(1) / built.settings.filterFrequency, SamplingTime());
+		}
+		if constexpr (Has<Tag::TrackError>) {
+			trackError.value = Type(0);
+		}
+		if constexpr (Has<Tag::Velocity>) {
+			velocity.value = VelocityState<Type>{};
+		}
+		if constexpr (Has<Tag::Settled>) {
+			settled.value.count = 0;
+			settled.value.fired = false;
+		}
+		if constexpr (Has<Tag::Unsettled>) {
+			unsettled.value.count = 0;
+			unsettled.value.fired = false;
+		}
+		return *this;
+	}
+
+
+	Controller& SetProportional(Type value) requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
+		proportional.value = value;
+		return *this;
+	}
+
+
+	Controller& SetIntegral(Type value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
+		integral.value.gain = value;
+		return *this;
+	}
+
+
+	Controller& SetDerivative(Type value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
+		derivative.value.gain = value;
+		return *this;
+	}
+
+
+	Controller& SetOutputLimits(Type minimum, Type maximum) requires (Has<Tag::OutputLimits>) {
+		outputLimits.value.minimum = minimum;
+		outputLimits.value.maximum = maximum;
+		return *this;
+	}
+
+
+	Controller& SetIntegratorLimits(Type minimum, Type maximum) requires (Has<Tag::IntegratorLimits>) {
+		integratorLimits.value.minimum = minimum;
+		integratorLimits.value.maximum = maximum;
+		return *this;
+	}
+
+
+	Controller& SetFeedforward(Type value) requires (Has<Tag::Feedforward>) {
+		feedforward.value = value;
+		return *this;
+	}
+
+
+	// While tracking is on, the output is value and the integrator follows it, so the output does not step when tracking ends.
+	Controller& SetTracking(bool active, Type value) requires (Has<Tag::Tracking>) {
+		tracking.value.active = active;
+		tracking.value.value = value;
+		return *this;
+	}
+
+
+	Controller& SetScheduleValue(Type value) requires (Has<Tag::GainSchedule>) {
+		scheduleValue.value = value;
+		return *this;
+	}
+
+
+	// The sampling rate of a variable-rate loop. Zero stops the loop: Resolve keeps the output.
+	Controller& SetSamplingFrequency(uint32 hertz) requires (Has<Tag::VariableRate>) {
+		rate.value.frequency = hertz;
+		if (hertz > 0) {
+			rate.value.time = RealFrom<Type>(1.0f / static_cast<float>(hertz));
+			if constexpr (Has<Tag::DerivativeFilter>) {
+				derivativeFilter.value.lowPass.SetSamplingTime(rate.value.time);
+			}
+		}
+		return *this;
+	}
+
+
+	Controller& SetSettledHandler(Handler handler) requires (Has<Tag::Settled>) {
+		settled.value.handler = handler;
+		return *this;
+	}
+
+
+	Controller& SetUnsettledHandler(Handler handler) requires (Has<Tag::Unsettled>) {
+		unsettled.value.handler = handler;
+		return *this;
+	}
+
+
+	Controller& SetFrozen(bool frozen) requires (Has<Tag::Freezable>) {
+		freeze.value.frozen = frozen;
+		return *this;
+	}
+
+
+private:
+	// The sampling time of the loop: a constant for a fixed rate, the stored value for a variable one.
+	Type SamplingTime() const {
+		if constexpr (Has<Tag::VariableRate>) {
+			return rate.value.time;
+		} else {
+			return RealFrom<Type>(1.0f / static_cast<float>(built.settings.frequency));
+		}
+	}
+
+
+	// A variable-rate filter is built with a time of one until the first rate is set; the rate of zero skips every step anyway.
+	static Type InitialSamplingTime() {
+		if constexpr (Has<Tag::VariableRate>) {
+			return Type(1);
+		} else {
+			return RealFrom<Type>(1.0f / static_cast<float>(built.settings.frequency));
+		}
+	}
+
+
+	// The error with the sign of the controller: feedback minus reference for an inverted plant, reference minus feedback otherwise.
+	Type Signed(Type value) const {
+		if constexpr (Has<Tag::Inverted>) {
+			return -value;
+		} else {
+			return value;
+		}
+	}
+
+
+	// The reference minus the feedback, wrapped into half a cycle on either side for a cyclic input. A dead zone changes the path that
+	// the error takes around the zone. The clamped form of a dead zone does not wrap the error.
+	Type WrappedError() const {
+		Type error = reference - feedback;
+
+		if constexpr (!Has<Tag::CyclicInput> || Has<Tag::DeadZoneClamped>) {
+			return error;
+		} else {
+			using std::min;
+			using std::max;
+
+			Type full = FullCycle();
+			Type half = full / Type(2);
+
+			if (error > half) {
+				error -= full;
+			} else if (error < -half) {
+				error += full;
+			}
+
+			if constexpr (Has<Tag::DeadZone>) {
+				Type zoneStart = built.settings.zoneStart;
+				Type zoneEnd = built.settings.zoneEnd;
+
+				if (feedback >= zoneStart && feedback <= zoneEnd) {
+					return error;
+				}
+
+				Type endFeedback = error + feedback;
+				Type pathStart = min(endFeedback, feedback);
+				Type pathEnd = max(endFeedback, feedback);
+
+				Type deadStart = zoneStart;
+				Type deadEnd = zoneEnd;
+
+				// The path can leave the cyclic range on either side; the zone repeats one cycle further out on that side.
+				if (pathEnd > built.settings.cycleMax) {
+					deadStart += full;
+					deadEnd += full;
+				} else if (pathStart < built.settings.cycleMin) {
+					deadStart -= full;
+					deadEnd -= full;
+				}
+
+				if (deadStart < pathEnd && deadEnd > pathStart) {
+					if (error < Type(0)) {
+						error += full;
+					} else {
+						error -= full;
+					}
+				}
+			}
+
+			return error;
+		}
+	}
+
+
+	// The change of an angle-like signal between two steps, wrapped into half a cycle.
+	Type WrapChange(Type change) const {
+		Type full = FullCycle();
+		Type half = full / Type(2);
+		if (change > half) {
+			return change - full;
+		}
+		if (change < -half) {
+			return change + full;
+		}
+		return change;
+	}
+
+
+	static Type FullCycle() {
+		return built.settings.cycleMax - built.settings.cycleMin;
+	}
+
+
+	Type ClampDeadZone(Type value) const {
+		if constexpr (Has<Tag::DeadZone>) {
+			if (value >= built.settings.zoneStart && value <= built.settings.zoneEnd) {
+				using std::abs;
+				if (abs(built.settings.zoneStart - value) > abs(built.settings.zoneEnd - value)) {
+					return built.settings.zoneEnd;
+				}
+				return built.settings.zoneStart;
+			}
+		} else if constexpr (Has<Tag::DeadZoneClamped>) {
+			if (value >= built.settings.cycleMin && value <= built.settings.zoneStart) {
+				return built.settings.zoneStart;
+			}
+			if (value >= built.settings.zoneEnd && value <= built.settings.cycleMax) {
+				return built.settings.zoneEnd;
+			}
+		}
+		return value;
+	}
+
+
+	static Type Clamp(Type value, Type minimum, Type maximum) {
+		using std::min;
+		using std::max;
+		return min(max(value, minimum), maximum);
+	}
+
+
+	// The gains: the constant of the module, or the value of the schedule at the schedule value.
+	Type ProportionalGain() const {
+		if constexpr (Has<Tag::GainSchedule>) {
+			return ScheduledGain(built.schedule, scheduleValue.value, 0);
+		} else {
+			return proportional.value;
+		}
+	}
+
+
+	Type IntegralGain() const {
+		if constexpr (Has<Tag::GainSchedule>) {
+			return ScheduledGain(built.schedule, scheduleValue.value, 1);
+		} else {
+			return integral.value.gain;
+		}
+	}
+
+
+	Type DerivativeGain() const {
+		if constexpr (Has<Tag::GainSchedule>) {
+			return ScheduledGain(built.schedule, scheduleValue.value, 2);
+		} else {
+			return derivative.value.gain;
+		}
+	}
+
+
+	// The output of the output limits, or the value itself without them.
+	Type Saturate(Type value) const {
+		if constexpr (Has<Tag::OutputLimits>) {
+			return Clamp(value, outputLimits.value.minimum, outputLimits.value.maximum);
+		} else {
+			return value;
+		}
+	}
+
+
+	// The derivative term of this step. The source is the error (with the set-point weight c), or the measurement with its sign
+	// reversed for DerivativeOnMeasurement. Without a filter the term is Kd times the difference over the sampling time. With a
+	// filter it is N (Kd s - LPF(Kd s)), a first-order high-pass of corner N.
+	Type DerivativeTerm(Type wrapped, Type error, Type dt) {
+		if constexpr (!Has<Tag::Derivative>) {
+			return Type(0);
+		} else {
+			Type source = error;
+			if constexpr (Has<Tag::DerivativeOnMeasurement>) {
+				source = Signed(Type(0) - feedback);
+			} else if constexpr (Has<Tag::SetpointWeights>) {
+				source = Signed(wrapped - (Type(1) - built.settings.setpointDerivative) * reference);
+			}
+
+			Type gain = DerivativeGain();
+
+			if constexpr (Has<Tag::DerivativeFilter>) {
+				Type scaled = gain * source;
+				Type filtered = derivativeFilter.value.lowPass.Set(scaled).Resolve().Get();
+				return built.settings.filterFrequency * (scaled - filtered);
+			} else {
+				Type change = source - derivative.value.previous;
+				derivative.value.previous = source;
+				if constexpr (Has<Tag::CyclicInput>) {
+					change = WrapChange(change);
+				}
+				return gain * change / dt;
+			}
+		}
+	}
+
+
+	// The position form: u = P + I + D + ff, saturated and rate-limited. The integrator is updated with the anti-windup of the builder.
+	void ResolvePosition(Type wrapped, Type error, Type dt) {
+		Type base = Type(0);
+
+		if constexpr (Has<Tag::Proportional>) {
+			Type proportionalError = error;
+			if constexpr (Has<Tag::SetpointWeights>) {
+				proportionalError = Signed(wrapped - (Type(1) - built.settings.setpointProportional) * reference);
+			}
+			base = ProportionalGain() * proportionalError;
+		}
+
+		base += DerivativeTerm(wrapped, error, dt);
+
+		if constexpr (Has<Tag::Feedforward>) {
+			base += feedforward.value;
+		}
+
+		if constexpr (Has<Tag::Tracking>) {
+			if (tracking.value.active) {
+				output = tracking.value.value;
+				if constexpr (Has<Tag::Integral>) {
+					integral.value.integrator = tracking.value.value - base;
+				}
+				return;
+			}
+		}
+
+		Type next = base;
+		if constexpr (Has<Tag::Integral>) {
+			Type gain = IntegralGain();
+			Type integrator = integral.value.integrator;
+			Type candidate = integrator + (gain * error) * dt;
+
+			if constexpr (Has<Tag::ConditionalIntegration>) {
+				Type unsaturated = base + candidate;
+				bool aboveMaximum = unsaturated > outputLimits.value.maximum && error > Type(0);
+				bool belowMinimum = unsaturated < outputLimits.value.minimum && error < Type(0);
+				if (aboveMaximum || belowMinimum) {
+					candidate = integrator;
+				}
+			}
+
+			if constexpr (Has<Tag::IntegratorLimits>) {
+				candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
+			}
+
+			if constexpr (Has<Tag::BackCalculation>) {
+				Type unsaturated = base + candidate;
+				Type excess = Saturate(unsaturated) - unsaturated;
+				candidate += (built.settings.backCalculation * excess) * dt;
+				if constexpr (Has<Tag::IntegratorLimits>) {
+					candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
+				}
+			}
+
+			integral.value.integrator = candidate;
+			next = base + candidate;
+		}
+
+		next = Saturate(next);
+
+		if constexpr (Has<Tag::OutputRateLimit>) {
+			next = RampController<Type>::Ramper(next, output, built.settings.rateLimit * dt);
+		}
+
+		output = next;
+	}
+
+
+	// The velocity form: u(k) = u(k-1) + Kp (e - e1) + Ki dt e + Kd (e - 2 e1 + e2) / dt, saturated and rate-limited.
+	void ResolveVelocity(Type error, Type dt) {
+		Type change = Type(0);
+
+		if constexpr (Has<Tag::Proportional>) {
+			change += ProportionalGain() * (error - velocity.value.previous);
+		}
+		if constexpr (Has<Tag::Integral>) {
+			change += (IntegralGain() * error) * dt;
+		}
+		if constexpr (Has<Tag::Derivative>) {
+			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;
+			change += DerivativeGain() * second / dt;
+		}
+
+		Type next = Saturate(output + change);
+
+		if constexpr (Has<Tag::OutputRateLimit>) {
+			next = RampController<Type>::Ramper(next, output, built.settings.rateLimit * dt);
+		}
+
+		output = next;
+		velocity.value.beforePrevious = velocity.value.previous;
+		velocity.value.previous = error;
+	}
+
+
+	// Settled: the error inside the band for the hold time fires once, and the event is armed again when the error leaves the band.
+	// Unsettled: the error outside the band for the hold time fires once.
+	void ProcessEvents(Type error, Type dt) {
+		if constexpr (Has<Tag::Settled>) {
+			bool inside = error >= built.settings.settledMin && error <= built.settings.settledMax;
+			if (inside) {
+				if (!settled.value.fired) {
+					settled.value.count++;
+					if (HeldFor(settled.value.count, built.settings.settledSeconds, dt)) {
+						settled.value.fired = true;
+						if (settled.value.handler) {
+							settled.value.handler(*this);
+						}
+					}
+				}
+			} else {
+				settled.value.count = 0;
+				settled.value.fired = false;
+			}
+		}
+
+		if constexpr (Has<Tag::Unsettled>) {
+			bool outside = error >= built.settings.unsettledMax || error <= built.settings.unsettledMin;
+			if (outside) {
+				if (!unsettled.value.fired) {
+					unsettled.value.count++;
+					if (HeldFor(unsettled.value.count, built.settings.unsettledSeconds, dt)) {
+						unsettled.value.fired = true;
+						if (unsettled.value.handler) {
+							unsettled.value.handler(*this);
+						}
+					}
+				}
+			} else {
+				unsettled.value.count = 0;
+				unsettled.value.fired = false;
+			}
+		}
+	}
+
+
+	// True when count steps of the sampling time reach the hold time.
+	static bool HeldFor(uint32 count, Type seconds, Type dt) {
+		Type elapsed = Type(static_cast<int>(count)) * dt;
+		return elapsed >= seconds;
+	}
+};
+
+
+}

@@ -1,0 +1,402 @@
+#pragma once
+#include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/PID/GainTable.h>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+
+
+// The configuration of a PID controller. A builder is a chain of module calls: its type is the set of the modules it holds, and
+// the controller of Controller<Make> has a member, or a run-time setter, only for the modules of that set. A module that is not
+// chosen has no code and no field in the image.
+//
+// The rules between modules (a module that needs another one, two modules that exclude each other) are checked on the finished
+// builder, so the modules can be given in any order. Every message starts with "PID: ".
+namespace PID {
+
+
+// The modules. Each is a type, so the set of a builder is a list of types.
+namespace Tag {
+
+
+struct Proportional {};
+struct Integral {};
+struct Derivative {};
+struct DerivativeFilter {};
+struct DerivativeOnMeasurement {};
+struct SetpointWeights {};
+struct Feedforward {};
+struct Inverted {};
+struct OutputLimits {};
+struct OutputRateLimit {};
+struct IntegratorLimits {};
+struct ConditionalIntegration {};
+struct BackCalculation {};
+struct Tracking {};
+struct CyclicInput {};
+struct DeadZone {};
+struct DeadZoneClamped {};
+struct Settled {};
+struct Unsettled {};
+struct GainSchedule {};
+struct FixedRate {};
+struct VariableRate {};
+struct Freezable {};
+struct TrackError {};
+struct Velocity {};
+
+
+}
+
+
+// The constants of a builder: the values the controller reads when it is built. A value a setter changes at run time has its
+// initial value here; the setter is declared only when its module is in the builder.
+template<typename Type>
+struct Settings {
+	Type proportional = Type(0);
+	Type integral = Type(0);
+	Type derivative = Type(0);
+	Type filterFrequency = Type(1);
+	Type backCalculation = Type(0);
+	Type outputMin = Type(0);
+	Type outputMax = Type(1);
+	Type rateLimit = Type(0);
+	Type integratorMin = Type(0);
+	Type integratorMax = Type(0);
+	Type setpointProportional = Type(1);
+	Type setpointDerivative = Type(1);
+	Type cycleMin = Type(0);
+	Type cycleMax = Type(0);
+	Type zoneStart = Type(0);
+	Type zoneEnd = Type(0);
+	Type settledMin = Type(0);
+	Type settledMax = Type(0);
+	Type settledSeconds = Type(0);
+	Type unsettledMin = Type(0);
+	Type unsettledMax = Type(0);
+	Type unsettledSeconds = Type(0);
+	Type feedforward = Type(0);
+	Type trackValue = Type(0);
+	Type scheduleValue = Type(0);
+	uint32 frequency = 0;
+};
+
+
+// The schedule of a builder without GainSchedule.
+struct NoTable {
+};
+
+
+// A chain of module calls. The methods of a module return the builder with that module added. The number type is given once,
+// here; a float literal of a method is converted to Type by RealFrom.
+template<typename Type, typename ScheduleT = NoTable, typename... Tags>
+class Builder {
+public:
+	using ValueType = Type;
+	using ScheduleType = ScheduleT;
+
+
+	// True when the builder holds the module.
+	template<typename Module>
+	static constexpr bool Has = (std::is_same_v<Module, Tags> || ...);
+
+
+	Settings<Type> settings;
+	ScheduleT schedule;
+
+
+	constexpr Builder() = default;
+
+
+	constexpr Builder(Settings<Type> values, ScheduleT table) : settings(values), schedule(table) {
+	}
+
+
+	// The rules between the modules, on the finished builder. Each Require names the module that is missing or in the way.
+	static constexpr bool Check() {
+		Require<"PID: choose one sampling rate: FixedRate(hz) or VariableRate()">(Has<Tag::FixedRate> != Has<Tag::VariableRate>);
+
+		Require<"PID: DeadZone needs CyclicInput(min, max)">(!Has<Tag::DeadZone> || Has<Tag::CyclicInput>);
+		Require<"PID: DeadZoneClamped needs CyclicInput(min, max)">(!Has<Tag::DeadZoneClamped> || Has<Tag::CyclicInput>);
+		Require<"PID: choose one dead zone form: DeadZone or DeadZoneClamped">(!Has<Tag::DeadZone> || !Has<Tag::DeadZoneClamped>);
+
+		Require<"PID: IntegratorLimits needs Integral">(!Has<Tag::IntegratorLimits> || Has<Tag::Integral>);
+		Require<"PID: ConditionalIntegration needs Integral">(!Has<Tag::ConditionalIntegration> || Has<Tag::Integral>);
+		Require<"PID: BackCalculation needs Integral">(!Has<Tag::BackCalculation> || Has<Tag::Integral>);
+		Require<"PID: ConditionalIntegration needs OutputLimits">(!Has<Tag::ConditionalIntegration> || Has<Tag::OutputLimits>);
+		Require<"PID: choose one anti-windup method: ConditionalIntegration or BackCalculation">(
+			!Has<Tag::ConditionalIntegration> || !Has<Tag::BackCalculation>);
+
+		Require<"PID: DerivativeFilter needs Derivative">(!Has<Tag::DerivativeFilter> || Has<Tag::Derivative>);
+		Require<"PID: DerivativeOnMeasurement needs Derivative">(!Has<Tag::DerivativeOnMeasurement> || Has<Tag::Derivative>);
+		Require<"PID: SetpointWeights needs Proportional">(!Has<Tag::SetpointWeights> || Has<Tag::Proportional>);
+		Require<"PID: OutputRateLimit needs OutputLimits">(!Has<Tag::OutputRateLimit> || Has<Tag::OutputLimits>);
+
+		Require<"PID: Velocity has no IntegratorLimits: remove it">(!Has<Tag::Velocity> || !Has<Tag::IntegratorLimits>);
+		Require<"PID: Velocity has no ConditionalIntegration: remove it">(!Has<Tag::Velocity> || !Has<Tag::ConditionalIntegration>);
+		Require<"PID: Velocity has no BackCalculation: remove it">(!Has<Tag::Velocity> || !Has<Tag::BackCalculation>);
+		Require<"PID: Velocity has no Tracking: remove it">(!Has<Tag::Velocity> || !Has<Tag::Tracking>);
+		Require<"PID: Velocity has no Feedforward: remove it">(!Has<Tag::Velocity> || !Has<Tag::Feedforward>);
+		Require<"PID: Velocity has no DerivativeFilter: remove it">(!Has<Tag::Velocity> || !Has<Tag::DerivativeFilter>);
+		Require<"PID: Velocity has no DerivativeOnMeasurement: remove it">(!Has<Tag::Velocity> || !Has<Tag::DerivativeOnMeasurement>);
+		Require<"PID: Velocity has no CyclicInput: remove it">(!Has<Tag::Velocity> || !Has<Tag::CyclicInput>);
+		Require<"PID: Velocity has no SetpointWeights: remove it">(!Has<Tag::Velocity> || !Has<Tag::SetpointWeights>);
+
+		return true;
+	}
+
+
+	// Each module, given once. A second call of a module is refused in the call itself.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Proportional> Proportional(F value) const {
+		Require<"PID: Proportional is given twice">(!Has<Tag::Proportional>);
+		Settings<Type> next = settings;
+		next.proportional = RealFrom<Type>(value);
+		return Builder<Type, ScheduleT, Tags..., Tag::Proportional>(next, schedule);
+	}
+
+
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Integral> Integral(F value) const {
+		Require<"PID: Integral is given twice">(!Has<Tag::Integral>);
+		Settings<Type> next = settings;
+		next.integral = RealFrom<Type>(value);
+		return Builder<Type, ScheduleT, Tags..., Tag::Integral>(next, schedule);
+	}
+
+
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Derivative> Derivative(F value) const {
+		Require<"PID: Derivative is given twice">(!Has<Tag::Derivative>);
+		Settings<Type> next = settings;
+		next.derivative = RealFrom<Type>(value);
+		return Builder<Type, ScheduleT, Tags..., Tag::Derivative>(next, schedule);
+	}
+
+
+	// The derivative filter corner N in 1/s: D = N (Kd e - LPF(Kd e)), a first-order filter of time constant 1/N.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::DerivativeFilter> DerivativeFilter(F frequency) const {
+		Require<"PID: DerivativeFilter is given twice">(!Has<Tag::DerivativeFilter>);
+		Require<"PID: DerivativeFilter needs a positive corner frequency">(frequency > 0.0f);
+		Settings<Type> next = settings;
+		next.filterFrequency = RealFrom<Type>(frequency);
+		return Builder<Type, ScheduleT, Tags..., Tag::DerivativeFilter>(next, schedule);
+	}
+
+
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::DerivativeOnMeasurement> DerivativeOnMeasurement() const {
+		Require<"PID: DerivativeOnMeasurement is given twice">(!Has<Tag::DerivativeOnMeasurement>);
+		return Builder<Type, ScheduleT, Tags..., Tag::DerivativeOnMeasurement>(settings, schedule);
+	}
+
+
+	// The set-point weights b (proportional) and c (derivative): P = Kp (b r - y), D from c r - y.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::SetpointWeights> SetpointWeights(F proportional, F derivative) const {
+		Require<"PID: SetpointWeights is given twice">(!Has<Tag::SetpointWeights>);
+		Settings<Type> next = settings;
+		next.setpointProportional = RealFrom<Type>(proportional);
+		next.setpointDerivative = RealFrom<Type>(derivative);
+		return Builder<Type, ScheduleT, Tags..., Tag::SetpointWeights>(next, schedule);
+	}
+
+
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Feedforward> Feedforward() const {
+		Require<"PID: Feedforward is given twice">(!Has<Tag::Feedforward>);
+		return Builder<Type, ScheduleT, Tags..., Tag::Feedforward>(settings, schedule);
+	}
+
+
+	// The error is feedback minus reference: the output sign is flipped for a plant with a reversed gain.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Inverted> Inverted() const {
+		Require<"PID: Inverted is given twice">(!Has<Tag::Inverted>);
+		return Builder<Type, ScheduleT, Tags..., Tag::Inverted>(settings, schedule);
+	}
+
+
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::OutputLimits> OutputLimits(F minimum, F maximum) const {
+		Require<"PID: OutputLimits is given twice">(!Has<Tag::OutputLimits>);
+		Require<"PID: OutputLimits minimum is above its maximum">(minimum <= maximum);
+		Settings<Type> next = settings;
+		next.outputMin = RealFrom<Type>(minimum);
+		next.outputMax = RealFrom<Type>(maximum);
+		return Builder<Type, ScheduleT, Tags..., Tag::OutputLimits>(next, schedule);
+	}
+
+
+	// The output moves at most rate units per second toward the saturated output.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::OutputRateLimit> OutputRateLimit(F rate) const {
+		Require<"PID: OutputRateLimit is given twice">(!Has<Tag::OutputRateLimit>);
+		Require<"PID: OutputRateLimit needs a positive rate">(rate > 0.0f);
+		Settings<Type> next = settings;
+		next.rateLimit = RealFrom<Type>(rate);
+		return Builder<Type, ScheduleT, Tags..., Tag::OutputRateLimit>(next, schedule);
+	}
+
+
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::IntegratorLimits> IntegratorLimits(F minimum, F maximum) const {
+		Require<"PID: IntegratorLimits is given twice">(!Has<Tag::IntegratorLimits>);
+		Require<"PID: IntegratorLimits minimum is above its maximum">(minimum <= maximum);
+		Settings<Type> next = settings;
+		next.integratorMin = RealFrom<Type>(minimum);
+		next.integratorMax = RealFrom<Type>(maximum);
+		return Builder<Type, ScheduleT, Tags..., Tag::IntegratorLimits>(next, schedule);
+	}
+
+
+	// The integrator stops while the output is saturated in the direction of the error.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::ConditionalIntegration> ConditionalIntegration() const {
+		Require<"PID: ConditionalIntegration is given twice">(!Has<Tag::ConditionalIntegration>);
+		return Builder<Type, ScheduleT, Tags..., Tag::ConditionalIntegration>(settings, schedule);
+	}
+
+
+	// The integrator adds Kb times the saturation excess of the step.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::BackCalculation> BackCalculation(F gain) const {
+		Require<"PID: BackCalculation is given twice">(!Has<Tag::BackCalculation>);
+		Require<"PID: BackCalculation needs a gain of zero or more">(gain >= 0.0f);
+		Settings<Type> next = settings;
+		next.backCalculation = RealFrom<Type>(gain);
+		return Builder<Type, ScheduleT, Tags..., Tag::BackCalculation>(next, schedule);
+	}
+
+
+	// The output can be held at a value set at run time (SetTracking): bumpless transfer.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Tracking> Tracking() const {
+		Require<"PID: Tracking is given twice">(!Has<Tag::Tracking>);
+		return Builder<Type, ScheduleT, Tags..., Tag::Tracking>(settings, schedule);
+	}
+
+
+	// A cyclic input with the range [minimum, maximum). The error is wrapped into half a cycle on either side.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::CyclicInput> CyclicInput(F minimum, F maximum) const {
+		Require<"PID: CyclicInput is given twice">(!Has<Tag::CyclicInput>);
+		Require<"PID: CyclicInput needs minimum below maximum">(minimum < maximum);
+		double lowest = static_cast<double>(minimum < F(0) ? -minimum : minimum);
+		double highest = static_cast<double>(maximum < F(0) ? -maximum : maximum);
+		Require<"PID: CyclicInput range is beyond the range of the number type">(
+			lowest <= NumberRange<Type>::maxAbs && highest <= NumberRange<Type>::maxAbs);
+		Settings<Type> next = settings;
+		next.cycleMin = RealFrom<Type>(minimum);
+		next.cycleMax = RealFrom<Type>(maximum);
+		return Builder<Type, ScheduleT, Tags..., Tag::CyclicInput>(next, schedule);
+	}
+
+
+	// A dead zone inside the cyclic range: a reference in [start, end] moves to the nearer edge, and the error path is chosen so that
+	// it does not cross the zone.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::DeadZone> DeadZone(F start, F end) const {
+		Require<"PID: DeadZone is given twice">(!Has<Tag::DeadZone>);
+		Require<"PID: DeadZone start must be below its end">(start < end);
+		Settings<Type> next = settings;
+		next.zoneStart = RealFrom<Type>(start);
+		next.zoneEnd = RealFrom<Type>(end);
+		return Builder<Type, ScheduleT, Tags..., Tag::DeadZone>(next, schedule);
+	}
+
+
+	// The other dead zone form: a reference below the zone is held at start, one above it at end, and the error is not wrapped.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::DeadZoneClamped> DeadZoneClamped(F start, F end) const {
+		Require<"PID: DeadZoneClamped is given twice">(!Has<Tag::DeadZoneClamped>);
+		Require<"PID: DeadZoneClamped start must be below its end">(start < end);
+		Settings<Type> next = settings;
+		next.zoneStart = RealFrom<Type>(start);
+		next.zoneEnd = RealFrom<Type>(end);
+		return Builder<Type, ScheduleT, Tags..., Tag::DeadZoneClamped>(next, schedule);
+	}
+
+
+	// The error stays in [minimum, maximum] for seconds: the settled handler runs once, and again after the error leaves the band.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Settled> Settled(F minimum, F maximum, F seconds) const {
+		Require<"PID: Settled is given twice">(!Has<Tag::Settled>);
+		Require<"PID: Settled minimum is above its maximum">(minimum <= maximum);
+		Require<"PID: Settled needs a time of zero or more">(seconds >= 0.0f);
+		Settings<Type> next = settings;
+		next.settledMin = RealFrom<Type>(minimum);
+		next.settledMax = RealFrom<Type>(maximum);
+		next.settledSeconds = RealFrom<Type>(seconds);
+		return Builder<Type, ScheduleT, Tags..., Tag::Settled>(next, schedule);
+	}
+
+
+	// The error stays outside [minimum, maximum] for seconds: the unsettled handler runs once.
+	template<std::floating_point F>
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Unsettled> Unsettled(F minimum, F maximum, F seconds) const {
+		Require<"PID: Unsettled is given twice">(!Has<Tag::Unsettled>);
+		Require<"PID: Unsettled minimum is above its maximum">(minimum <= maximum);
+		Require<"PID: Unsettled needs a time of zero or more">(seconds >= 0.0f);
+		Settings<Type> next = settings;
+		next.unsettledMin = RealFrom<Type>(minimum);
+		next.unsettledMax = RealFrom<Type>(maximum);
+		next.unsettledSeconds = RealFrom<Type>(seconds);
+		return Builder<Type, ScheduleT, Tags..., Tag::Unsettled>(next, schedule);
+	}
+
+
+	// The gains are read from the table at the schedule value (SetScheduleValue), interpolated between the rows. The constant gains
+	// given with the modules are the initial values of the setters, and they are not used while the table is in the builder.
+	template<std::size_t Rows>
+	constexpr Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule> GainSchedule(Table<Type, Rows> table) const {
+		Require<"PID: GainSchedule is given twice">(!Has<Tag::GainSchedule>);
+		Require<"PID: GainSchedule needs at least one row">(Rows > 0);
+		for (std::size_t row = 1; row < Rows; ++row) {
+			Require<"PID: GainSchedule rows must rise in their first column">(table.rows[row - 1].x < table.rows[row].x);
+		}
+		Settings<Type> next = settings;
+		next.scheduleValue = table.rows[0].x;
+		return Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule>(next, table);
+	}
+
+
+	// The sampling rate of the loop, in hertz.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::FixedRate> FixedRate(uint32 hertz) const {
+		Require<"PID: FixedRate is given twice">(!Has<Tag::FixedRate>);
+		Require<"PID: FixedRate needs a rate above zero">(hertz > 0);
+		Settings<Type> next = settings;
+		next.frequency = hertz;
+		return Builder<Type, ScheduleT, Tags..., Tag::FixedRate>(next, schedule);
+	}
+
+
+	// The sampling rate is set at run time (SetSamplingFrequency). A rate of zero skips the step.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::VariableRate> VariableRate() const {
+		Require<"PID: VariableRate is given twice">(!Has<Tag::VariableRate>);
+		return Builder<Type, ScheduleT, Tags..., Tag::VariableRate>(settings, schedule);
+	}
+
+
+	// The controller can be frozen (SetFrozen): the output is held and the state does not change.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Freezable> Freezable() const {
+		Require<"PID: Freezable is given twice">(!Has<Tag::Freezable>);
+		return Builder<Type, ScheduleT, Tags..., Tag::Freezable>(settings, schedule);
+	}
+
+
+	// The last error is kept for GetLastError.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::TrackError> TrackError() const {
+		Require<"PID: TrackError is given twice">(!Has<Tag::TrackError>);
+		return Builder<Type, ScheduleT, Tags..., Tag::TrackError>(settings, schedule);
+	}
+
+
+	// The incremental form: the output changes by a sum of the error terms each step. It has no integrator of its own.
+	constexpr Builder<Type, ScheduleT, Tags..., Tag::Velocity> Velocity() const {
+		Require<"PID: Velocity is given twice">(!Has<Tag::Velocity>);
+		return Builder<Type, ScheduleT, Tags..., Tag::Velocity>(settings, schedule);
+	}
+};
+
+
+}
