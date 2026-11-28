@@ -141,7 +141,6 @@ void SpaceVectorChecks(const char* name, double bound) {
 	SpaceVectorGenerator<T> svg;
 	double maxSvpwm = 0;
 	double maxCommon = 0;
-	double maxDiscontinuous = 0;
 
 	for (int k = 0; k < generatorSteps; k++) {
 		double angle = 2 * pi * 0.01 * k;
@@ -159,10 +158,6 @@ void SpaceVectorChecks(const char* name, double bound) {
 		maxCommon = std::fmax(maxCommon, std::fabs(FOCCheck::ToDouble(svg.Get().phaseA) - referenceSvg.Get().phaseA));
 		maxCommon = std::fmax(maxCommon, std::fabs(FOCCheck::ToDouble(svg.Get().phaseB) - referenceSvg.Get().phaseB));
 
-		svg.ResolveDiscontinuousPwmMode();
-		referenceSvg.ResolveDiscontinuousPwmMode();
-		maxDiscontinuous = std::fmax(maxDiscontinuous, std::fabs(FOCCheck::ToDouble(svg.Get().phaseA) - referenceSvg.Get().phaseA));
-		maxDiscontinuous = std::fmax(maxDiscontinuous, std::fabs(FOCCheck::ToDouble(svg.Get().phaseC) - referenceSvg.Get().phaseC));
 	}
 
 	char label[96];
@@ -170,8 +165,60 @@ void SpaceVectorChecks(const char* name, double bound) {
 	FOCCheck::Report(label, maxSvpwm, bound, __LINE__);
 	std::snprintf(label, sizeof label, "SpaceVectorGenerator common mode %s", name);
 	FOCCheck::Report(label, maxCommon, bound, __LINE__);
-	std::snprintf(label, sizeof label, "SpaceVectorGenerator discontinuous %s", name);
-	FOCCheck::Report(label, maxDiscontinuous, bound, __LINE__);
+}
+
+
+// Discontinuous PWM (the 60-degree clamp) against an independent reference written here, in the convention of the common mode:
+// phase a = alpha, b = -alpha/2 + sqrt3/2 beta, c = -alpha/2 - sqrt3/2 beta. The larger magnitude phase is clamped: the shift is
+// max - 1 when max + min >= 0, else min + 1, and each output is phase - shift. The input amplitude is 0.5, so the outputs are
+// inside [-1, 1] and the rail is reached by one phase in every sample. The bound is three roundings of the type's arithmetic.
+template<typename T>
+void DiscontinuousChecks(const char* name, double bound) {
+	SpaceVectorGenerator<T> svg;
+	double maxError = 0;
+	double maxRail = 0;
+
+	for (int k = 0; k < generatorSteps; k++) {
+		double angle = 2 * pi * k / generatorSteps;
+		double alpha = FOCCheck::Quantized<T>(0.5 * std::cos(angle));
+		double beta = FOCCheck::Quantized<T>(0.5 * std::sin(angle));
+
+		double a = alpha;
+		double b = -alpha / 2 + (sqrt3 / 2) * beta;
+		double c = -alpha / 2 - (sqrt3 / 2) * beta;
+		double high = std::fmax(a, std::fmax(b, c));
+		double low = std::fmin(a, std::fmin(b, c));
+		// The two clamps: the maximum to +1 (shift high - 1) or the minimum to -1 (shift low + 1). They differ in the sign of
+		// high + low, and at a tie (|high + low| within the bound) the rounding of the type may pick either, so the output is
+		// compared with the nearer of the two candidates there.
+		double shiftHigh = high - 1;
+		double shiftLow = low + 1;
+		double chosen = (high + low) < 0 ? shiftLow : shiftHigh;
+		bool tie = std::fabs(high + low) <= bound;
+
+		svg.Set(FOCCheck::FromDouble<T>(alpha), FOCCheck::FromDouble<T>(beta)).ResolveDiscontinuousPwmMode();
+		double outputs[3] = {FOCCheck::ToDouble(svg.Get().phaseA), FOCCheck::ToDouble(svg.Get().phaseB), FOCCheck::ToDouble(svg.Get().phaseC)};
+		double phases[3] = {a, b, c};
+		double sampleError = 0;
+		for (int phase = 0; phase < 3; phase++) {
+			double errorChosen = std::fabs(outputs[phase] - (phases[phase] - chosen));
+			double errorOther = std::fabs(outputs[phase] - (phases[phase] - (chosen == shiftHigh ? shiftLow : shiftHigh)));
+			sampleError = std::fmax(sampleError, tie ? std::fmin(errorChosen, errorOther) : errorChosen);
+		}
+		maxError = std::fmax(maxError, sampleError);
+
+		double largest = 0;
+		for (int phase = 0; phase < 3; phase++) {
+			largest = std::fmax(largest, std::fabs(outputs[phase]));
+		}
+		maxRail = std::fmax(maxRail, std::fabs(largest - 1.0));
+	}
+
+	char label[96];
+	std::snprintf(label, sizeof label, "SpaceVectorGenerator discontinuous reference %s", name);
+	FOCCheck::Report(label, maxError, bound, __LINE__);
+	std::snprintf(label, sizeof label, "SpaceVectorGenerator discontinuous clamps one phase to the rail %s", name);
+	FOCCheck::Report(label, maxRail, bound, __LINE__);
 }
 
 
@@ -249,6 +296,10 @@ int main() {
 	SpaceVectorChecks<IQ<16>>("IQ16", 1e-4);
 	SpaceVectorChecks<IQ<20>>("IQ20", 5e-6);
 	SpaceVectorChecks<IQ<24>>("IQ24", 5e-7);
+	DiscontinuousChecks<float>("float", 1e-6);
+	DiscontinuousChecks<IQ<16>>("IQ16", 1e-4);
+	DiscontinuousChecks<IQ<20>>("IQ20", 5e-6);
+	DiscontinuousChecks<IQ<24>>("IQ24", 5e-7);
 	SVGenMFChecks<float>("float", 1e-4);
 	SVGenMFChecks<IQ<20>>("IQ20", 2.5e-3);
 	SVGenMFChecks<IQ<24>>("IQ24", 1.5e-4);
