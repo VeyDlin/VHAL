@@ -24,7 +24,7 @@
 //   OutNtbSize  the largest NTB the host sends to the device, dwNtbOutMaxSize. 2048 to 65535 bytes.
 //   TxFrames    frames queued by SendFrame() for the next NTB.
 //   RxFrames    frames received and waiting for ReceiveFrame().
-// The buffers take InNtbSize + OutNtbSize bytes and (TxFrames + RxFrames) frame slots, 1520 bytes each on the 32-bit target. The object
+// The buffers take InNtbSize + OutNtbSize bytes and (TxFrames + RxFrames) frame slots, 1517 bytes each on the 32-bit target: 1514 bytes of data, a 2-byte length and a 1-byte flags field. The object
 // holds more than the buffers: the counters, the delegates, the control reply and notification buffers, and the NTB builder's entry
 // tables. The buffer sizes do not count those.
 //
