@@ -113,11 +113,11 @@ For a distance `D > 0`, with the velocity limit `v`, the acceleration limit `a` 
 | Case | Condition | `t_J` | `t_A` | `t_V` | Peak | Total |
 |---|---|---|---|---|---|---|
 | Full | `v >= a^2/j` and `D >= v (v/a + t_J)` | `a/j` | `v/a - t_J` | `D/v - (t_A + 2 t_J)` | `v` | `D/v + v/a + a/j` |
-| Velocity-limited | `v < a^2/j` and `D >= 2 v t_J'` | `sqrt(v/j)` | 0 | `D/v - 2 t_J` | `v` | `D/v + 2 sqrt(v/j)` |
+| Velocity-limited | `v < a^2/j` and `D >= 2 v sqrt(v/j)` | `sqrt(v/j)` | 0 | `D/v - 2 t_J` | `v` | `D/v + 2 sqrt(v/j)` |
 | No cruise, acceleration reached | the peak `vp >= a^2/j` | `a/j` | `vp/a - t_J` | 0 | `vp` | `2 (vp/a + t_J)` |
 | No cruise, acceleration not reached | otherwise | `cbrt(D / (2j))` | 0 | 0 | `j t_J^2` | `4 t_J` |
 
-Here `vp = a/2 (sqrt(t_J^2 + 4 D / a) - t_J)` with `t_J = a/j`, the peak of the no-cruise case. The two formulas at each boundary give the same total. Sources: Lambrechts, Boerlage and Steinbuch, Trajectory planning and feedforward design for electromechanical motion systems, Control Engineering Practice 13(2), 2005; Biagiotti and Melchiorri, Trajectory Planning for Automatic Machines and Robots, Springer, 2008.
+Here `vp = 2 D / (sqrt(t_J^2 + 4 D / a) + t_J)` with `t_J = a/j`, the peak of the no-cruise case. It equals `a/2 (sqrt(t_J^2 + 4 D / a) - t_J)`, and the form with the sum has no subtraction of close values. The two formulas at each boundary give the same total. Sources: Lambrechts, Boerlage and Steinbuch, Trajectory planning and feedforward design for electromechanical motion systems, Control Engineering Practice 13(2), 2005; Biagiotti and Melchiorri, Trajectory Planning for Automatic Machines and Robots, Springer, 2008.
 
 ---
 

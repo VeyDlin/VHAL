@@ -160,8 +160,9 @@ constexpr TrapezoidTimes<R> PlanTrapezoid(R distance, R velocity, R acceleration
 // The segments are jerk +j for tJ, hold for tA, jerk -j for tJ, cruise for tV, jerk -j for tJ, hold for tA, jerk +j for tJ.
 // The four cases are listed on the SCurveProfile wiki page: the full case reaches the velocity and the acceleration;
 // the velocity-limited case reaches the velocity and not the acceleration; the no-cruise cases reach the peak without a cruise, with the
-// acceleration reached or not. The peak of the no-cruise case is a/2 (sqrt(tJ^2 + 4 D / a) - tJ), written as 2 D / (sqrt(tJ^2 + 4 D / a) + tJ),
-// which has no subtraction of close values. Sources: Lambrechts, Boerlage and Steinbuch, Trajectory planning and feedforward design
+// acceleration reached or not. The peak of the no-cruise case is a/2 (sqrt(tJ^2 + 4 D / a) - tJ), written as
+// 2 D / (sqrt(tJ^2 + 4 D / a) + tJ), which has no subtraction of close values.
+// Sources: Lambrechts, Boerlage and Steinbuch, Trajectory planning and feedforward design
 // for electromechanical motion systems, Control Engineering Practice 13(2), 2005; Biagiotti and Melchiorri, Trajectory Planning for
 // Automatic Machines and Robots, Springer, 2008.
 //
