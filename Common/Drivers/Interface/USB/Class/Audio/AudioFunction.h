@@ -585,7 +585,7 @@ private:
 			if (selector == USBAudioMuteSelector) {
 				controlSend[0] = state.muted ? 1 : 0;
 			} else {
-				PutLe16(controlSend, static_cast<uint16>(state.volume));
+				ByteConverter::Put<uint16, ByteOrder::little>(controlSend, 0, static_cast<uint16>(state.volume));
 			}
 
 			return context.ControlSendData(std::span<const uint8>(controlSend).first(ReplySize(setup, size)));
@@ -598,11 +598,11 @@ private:
 		}
 
 		if (setup.request == USBAudioGetMin) {
-			PutLe16(controlSend, static_cast<uint16>(MinVolume));
+			ByteConverter::Put<uint16, ByteOrder::little>(controlSend, 0, static_cast<uint16>(MinVolume));
 		} else if (setup.request == USBAudioGetMax) {
-			PutLe16(controlSend, static_cast<uint16>(MaxVolume));
+			ByteConverter::Put<uint16, ByteOrder::little>(controlSend, 0, static_cast<uint16>(MaxVolume));
 		} else {
-			PutLe16(controlSend, static_cast<uint16>(VolumeResolution));
+			ByteConverter::Put<uint16, ByteOrder::little>(controlSend, 0, static_cast<uint16>(VolumeResolution));
 		}
 
 		return context.ControlSendData(std::span<const uint8>(controlSend).first(ReplySize(setup, 2)));
@@ -718,12 +718,6 @@ private:
 		}
 
 		return false;
-	}
-
-
-	// Writes a 16-bit value little endian into the first two bytes of the buffer.
-	static void PutLe16(std::array<uint8, ControlBytes>& buffer, uint16 value) {
-		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 0, value);
 	}
 
 

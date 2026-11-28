@@ -435,7 +435,7 @@ public:
 				return ResultStatus::notSupported;
 			}
 
-			USBNcmPut16(ntbFormatBytes, 0, USBCdcNtbFormat16);
+			ByteConverter::Put<uint16, ByteOrder::little>(ntbFormatBytes, 0, USBCdcNtbFormat16);
 			return context.ControlSendData(ntbFormatBytes);
 		}
 
@@ -452,9 +452,9 @@ public:
 				return ResultStatus::notSupported;
 			}
 
-			USBNcmPut32(ntbInputSizeBytes, 0, inputSize);
-			USBNcmPut16(ntbInputSizeBytes, 4, inputDatagrams);
-			USBNcmPut16(ntbInputSizeBytes, 6, 0);
+			ByteConverter::Put<uint32, ByteOrder::little>(ntbInputSizeBytes, 0, inputSize);
+			ByteConverter::Put<uint16, ByteOrder::little>(ntbInputSizeBytes, 4, inputDatagrams);
+			ByteConverter::Put<uint16, ByteOrder::little>(ntbInputSizeBytes, 6, 0);
 			return context.ControlSendData(ntbInputSizeBytes);
 		}
 
@@ -495,7 +495,7 @@ public:
 		}
 
 		inputSize = size;
-		inputDatagrams = data.size() == 8 ? USBNcmRead16(data, 4) : static_cast<uint16>(0);
+		inputDatagrams = data.size() == 8 ? ByteConverter::Get<uint16, ByteOrder::little>(data, 4) : static_cast<uint16>(0);
 		return ResultStatus::ok;
 	}
 
