@@ -33,9 +33,9 @@ Measured on a Cortex-M4 with `-Os` (`Matrix/.test/size/Size.cmake`, the text of 
 | `MatrixCore` | 6 | float | 828 | 0 |
 | `MatrixCore` | 6 | double | 1164 | 0 |
 | `LuFactor` | 3 | float | 1592 | 0 |
-| `LuFactor` | 3 | double | 2116 | 0 |
-| `LuFactor` | 6 | float | 1628 | 0 |
-| `LuFactor` | 6 | double | 2144 | 0 |
+| `LuFactor` | 3 | double | 2112 | 0 |
+| `LuFactor` | 6 | float | 1624 | 0 |
+| `LuFactor` | 6 | double | 2140 | 0 |
 | `CholeskyFactor` | 6 | float | 1836 | 392 |
 | `CholeskyFactor` | 6 | double | 2608 | 392 |
 
