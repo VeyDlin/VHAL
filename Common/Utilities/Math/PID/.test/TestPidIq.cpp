@@ -46,10 +46,43 @@ void CheckIqFollowsFloat() {
 }
 
 
+using DoubleFilteredDerivative = PID::Controller<+[] {
+	return PID::Builder<double>().Derivative(0.02).DerivativeFilter(5.0f).FixedRate(1000);
+}>;
+
+using IqFilteredDerivative = PID::Controller<+[] {
+	return PID::Builder<iq24>().Derivative(0.02f).DerivativeFilter(5.0f).FixedRate(1000);
+}>;
+
+
+// Bound from the analysis: each input is rounded to iq24 by about 3e-8, and the derivative divides the difference of two inputs by
+// the sampling time 0.001 (a factor of 1000) and multiplies it by Kd = 0.02, so one rounding gives 6e-7. The filter multiplies the
+// difference of its input and output by N = 5, so a step's error is about 6e-6. The bound is 1e-4 for the output.
+void CheckFilteredDerivativeFollowsDouble() {
+	DoubleFilteredDerivative reference64;
+	IqFilteredDerivative reference24;
+
+	double largest = 0.0;
+	for (int step = 0; step < 400; ++step) {
+		double reference = 0.3 * std::sin(0.02 * static_cast<double>(step));
+		reference64.SetReference(reference).SetFeedback(0.0).Resolve();
+		reference24.SetReference(iq24::FromFloat(static_cast<float>(reference))).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+
+		double difference = std::fabs(reference64.Get() - static_cast<double>(reference24.Get().ToFloat()));
+		if (difference > largest) {
+			largest = difference;
+		}
+	}
+
+	VHAL_CHECK(largest <= 1e-4);
+}
+
+
 }
 
 
 int main() {
 	CheckIqFollowsFloat();
+	CheckFilteredDerivativeFollowsDouble();
 	return VhalCheck::Finish("TestPidIq");
 }

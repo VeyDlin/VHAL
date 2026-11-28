@@ -1,7 +1,6 @@
 #pragma once
 #include <Utilities/Callback/Delegate.h>
 #include <Utilities/Math/FOC/RampController.h>
-#include <Utilities/Math/Filter/LowPassFilter.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/PID/Builder.h>
@@ -49,9 +48,13 @@ struct DerivativeState {
 };
 
 
+// The derivative filter: a first-order low-pass of the scaled error, y = gain x + feedback y1, with gain = p/(1+p) and
+// feedback = 1/(1+p), p = N Ts. The coefficients are set up in the real type of the setup, so no time constant is formed in Type.
 template<typename Type>
 struct FilterState {
-	LowPassFilter<Type> lowPass;
+	Type gain = Type(0);
+	Type feedback = Type(0);
+	Type output = Type(0);
 };
 
 
@@ -186,7 +189,7 @@ public:
 			derivative.value.gain = built.settings.derivative;
 		}
 		if constexpr (Has<Tag::DerivativeFilter>) {
-			derivativeFilter.value.lowPass = LowPassFilter<Type>(Type(1) / built.settings.filterFrequency, InitialSamplingTime());
+			SetFilterSampling(InitialSamplingTime());
 		}
 		if constexpr (Has<Tag::OutputLimits>) {
 			outputLimits.value.minimum = built.settings.outputMin;
@@ -300,7 +303,7 @@ public:
 			derivative.value.previous = Type(0);
 		}
 		if constexpr (Has<Tag::DerivativeFilter>) {
-			derivativeFilter.value.lowPass = LowPassFilter<Type>(Type(1) / built.settings.filterFrequency, SamplingTime());
+			derivativeFilter.value.output = Type(0);
 		}
 		if constexpr (Has<Tag::TrackError>) {
 			trackError.value = Type(0);
@@ -378,7 +381,7 @@ public:
 		if (hertz > 0) {
 			rate.value.time = RealFrom<Type>(1.0f / static_cast<float>(hertz));
 			if constexpr (Has<Tag::DerivativeFilter>) {
-				derivativeFilter.value.lowPass.SetSamplingTime(rate.value.time);
+				SetFilterSampling(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz));
 			}
 		}
 		UpdateHolds();
@@ -435,11 +438,24 @@ private:
 
 
 	// A variable-rate filter is built with a time of one until the first rate is set; the rate of zero skips every step anyway.
-	static Type InitialSamplingTime() {
+	static SetupReal<Type> InitialSamplingTime() {
 		if constexpr (Has<Tag::VariableRate>) {
-			return Type(1);
+			return SetupReal<Type>(1);
 		} else {
-			return RealFrom<Type>(1.0f / static_cast<float>(built.settings.frequency));
+			return SetupReal<Type>(1) / static_cast<SetupReal<Type>>(built.settings.frequency);
+		}
+	}
+
+
+	// The coefficients of the derivative filter at a sampling time, p = N Ts: gain = p/(1+p) and feedback = 1/(1+p), set up in the real
+	// type. The filter state is kept.
+	void SetFilterSampling(SetupReal<Type> samplingTime) {
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			using Real = SetupReal<Type>;
+			Real p = static_cast<Real>(built.settings.filterFrequency) * samplingTime;
+			Real denominator = Real(1) + p;
+			derivativeFilter.value.gain = RealFrom<Type>(p / denominator);
+			derivativeFilter.value.feedback = RealFrom<Type>(Real(1) / denominator);
 		}
 	}
 
@@ -615,7 +631,8 @@ private:
 
 			if constexpr (Has<Tag::DerivativeFilter>) {
 				Type scaled = gain * source;
-				Type filtered = derivativeFilter.value.lowPass.Set(scaled).Resolve().Get();
+				Type filtered = derivativeFilter.value.gain * scaled + derivativeFilter.value.feedback * derivativeFilter.value.output;
+				derivativeFilter.value.output = filtered;
 				return built.settings.filterFrequency * (scaled - filtered);
 			} else {
 				Type change = source - derivative.value.previous;
