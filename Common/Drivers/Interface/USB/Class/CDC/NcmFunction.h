@@ -6,77 +6,13 @@
 #include <Drivers/Interface/USB/Device/USBFunction.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
 #include <System/System.h>
+#include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Callback/Delegate.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
-
-
-namespace USBNcmDetail {
-
-
-// A fixed queue of Ethernet frames, with room for Depth frames of the largest size. The storage is inside the queue, so it needs no
-// allocation. The queue is not thread safe: NcmFunction touches each queue from thread context only.
-template<std::size_t Depth>
-class FrameQueue {
-	static_assert(Depth >= 1, "a frame queue holds at least one frame");
-
-
-private:
-	struct Entry {
-		std::array<uint8, USBCdcMaxSegmentSize> data{};
-		std::size_t length = 0;
-	};
-
-
-	std::array<Entry, Depth> entries{};
-	std::size_t head = 0;
-	std::size_t count = 0;
-
-
-public:
-	std::size_t Count() const {
-		return count;
-	}
-
-
-	// Appends a copy of the frame. False, and nothing is stored, when the queue is full or the frame is longer than a frame.
-	bool Push(std::span<const uint8> frame) {
-		if (count == Depth || frame.size() > USBCdcMaxSegmentSize) {
-			return false;
-		}
-
-		Entry& entry = entries[(head + count) % Depth];
-		std::copy(frame.begin(), frame.end(), entry.data.begin());
-		entry.length = frame.size();
-		count++;
-		return true;
-	}
-
-
-	// The frame at index, counted from the oldest. index must be below Count().
-	std::span<const uint8> Peek(std::size_t index) const {
-		const Entry& entry = entries[(head + index) % Depth];
-		return std::span<const uint8>(entry.data.data(), entry.length);
-	}
-
-
-	// Removes the oldest n frames. n must not exceed Count().
-	void Drop(std::size_t n) {
-		head = (head + n) % Depth;
-		count -= n;
-	}
-
-
-	void Clear() {
-		head = 0;
-		count = 0;
-	}
-};
-
-
-}
 
 
 // A CDC-NCM function: an Ethernet link. The host sees a network adapter, and each side moves whole Ethernet frames inside network
@@ -186,8 +122,10 @@ private:
 	std::array<uint8, InNtbSize> inBuffer{};
 	std::array<uint8, OutNtbSize> outBuffer{};
 	USBNcmNtb16Builder<> builder;
-	USBNcmDetail::FrameQueue<TxFrames> txQueue;
-	USBNcmDetail::FrameQueue<RxFrames> rxQueue;
+	// The frame queues belong to thread context (see the Context paragraph): every access comes from a thread call, so the queues need
+	// no section of their own.
+	PacketQueue<USBCdcMaxSegmentSize, TxFrames, Memory::Inside, RingAccess::callerLocked> txQueue;
+	PacketQueue<USBCdcMaxSegmentSize, RxFrames, Memory::Inside, RingAccess::callerLocked> rxQueue;
 	// Session state. The interrupt writes it, thread context reads it inside a section or as a single flag.
 	bool configured = false;
 	bool dataPathActive = false;
@@ -249,15 +187,6 @@ private:
 		values.inMaxSize = InNtbSize;
 		values.outMaxSize = OutNtbSize;
 		return values;
-	}
-
-
-	// Reads a little-endian 32-bit value at offset. The caller checks that four bytes are there.
-	static uint32 ReadUInt32(std::span<const uint8> bytes, std::size_t offset) {
-		return static_cast<uint32>(bytes[offset])
-			| (static_cast<uint32>(bytes[offset + 1]) << 8)
-			| (static_cast<uint32>(bytes[offset + 2]) << 16)
-			| (static_cast<uint32>(bytes[offset + 3]) << 24);
 	}
 
 
@@ -352,7 +281,7 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		if (!txQueue.Push(frame)) {
+		if (txQueue.Push(frame, 0) != ResultStatus::ok) {
 			return ResultStatus::busy;
 		}
 
@@ -372,7 +301,10 @@ public:
 			return 0;
 		}
 
-		return static_cast<uint16>(rxQueue.Peek(0).size());
+		std::span<const uint8> head;
+		uint8 flags = 0;
+		static_cast<void>(rxQueue.Peek(0, head, flags));
+		return static_cast<uint16>(head.size());
 	}
 
 
@@ -388,14 +320,16 @@ public:
 			return 0;
 		}
 
-		std::span<const uint8> head = rxQueue.Peek(0);
+		std::span<const uint8> head;
+		uint8 flags = 0;
+		static_cast<void>(rxQueue.Peek(0, head, flags));
 		if (frame.size() < head.size()) {
 			return 0;
 		}
 
 		std::copy(head.begin(), head.end(), frame.begin());
 		uint16 length = static_cast<uint16>(head.size());
-		rxQueue.Drop(1);
+		static_cast<void>(rxQueue.Pop());
 		return length;
 	}
 
@@ -555,7 +489,7 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		uint32 size = ReadUInt32(data, 0);
+		uint32 size = ByteConverter::Get<uint32, ByteOrder::little>(data, 0);
 		if (size < USBNcmMinNtbSize || size > InNtbSize) {
 			return ResultStatus::notSupported;
 		}
@@ -935,7 +869,14 @@ private:
 			return 0;
 		}
 
-		while (frames < txQueue.Count() && builder.TryAdd(txQueue.Peek(frames))) {
+		while (frames < txQueue.Count()) {
+			std::span<const uint8> frame;
+			uint8 flags = 0;
+			static_cast<void>(txQueue.Peek(static_cast<uint16>(frames), frame, flags));
+			if (!builder.TryAdd(frame)) {
+				break;
+			}
+
 			frames++;
 		}
 
@@ -1002,7 +943,7 @@ private:
 		bool current = dataPathActive && !sessionResetPending && snapshotEpoch == sessionEpoch && !inHalted && !inFlight && !inReady
 			&& BlockFits(length, frames);
 		if (current) {
-			txQueue.Drop(frames);
+			txQueue.Drop(static_cast<uint16>(frames));
 			counters.framesSent += frames;
 			counters.ntbsSent++;
 			inNtbLength = length;
@@ -1072,7 +1013,7 @@ private:
 		limits.maxDatagrams = 0;
 		limits.maxDatagramSize = USBCdcMaxSegmentSize;
 		auto push = [this, &queued, &dropped](std::span<const uint8> frame) {
-			if (rxQueue.Push(frame)) {
+			if (rxQueue.Push(frame, 0) == ResultStatus::ok) {
 				queued++;
 			} else {
 				dropped++;

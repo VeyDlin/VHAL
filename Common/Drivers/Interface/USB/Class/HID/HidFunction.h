@@ -3,6 +3,7 @@
 #include <Drivers/Interface/USB/Device/USBFunction.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
 #include <System/System.h>
+#include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Callback/Delegate.h>
 #include <algorithm>
 #include <array>
@@ -83,13 +84,6 @@ private:
 	static constexpr uint64 IdleUnitMs = 4;
 
 
-	struct QueuedReport {
-		std::array<uint8, MaxReportLength> data{};
-		std::size_t length = 0;
-		uint8 reportId = 0;
-	};
-
-
 	struct ReportSlot {
 		uint8 reportId = 0;
 		bool hasInput = false;
@@ -113,9 +107,9 @@ private:
 	std::size_t bootLength = 0;
 	std::array<ReportSlot, MaxReportIds> slots{};
 	std::size_t slotCount = 0;
-	std::array<QueuedReport, QueueDepth> queue{};
-	std::size_t queueHead = 0;
-	std::size_t queueCount = 0;
+	// The reports to send, in order. Each slot keeps its report ID in the flags byte. The queue has no section of its own: thread context
+	// takes one around each access, and the interrupt is the consumer that the section keeps out, so the caller serializes the accesses.
+	PacketQueue<MaxReportLength, QueueDepth, Memory::Inside, RingAccess::callerLocked> queue;
 	bool configured = false;
 	bool inFlight = false;
 	bool inHalted = false;
@@ -260,7 +254,7 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		if (queueCount == QueueDepth) {
+		if (queue.Full()) {
 			System::CriticalSection(false);
 			return ResultStatus::busy;
 		}
@@ -280,7 +274,7 @@ public:
 	// Free places in the report queue. A report in flight holds its place until its transfer completes.
 	std::size_t FreeSlots() {
 		System::CriticalSection(true);
-		std::size_t free = QueueDepth - queueCount;
+		std::size_t free = QueueDepth - queue.Count();
 		System::CriticalSection(false);
 		return free;
 	}
@@ -472,8 +466,7 @@ public:
 			}
 
 			inFlight = false;
-			queueHead = (queueHead + 1) % QueueDepth;
-			queueCount--;
+			static_cast<void>(queue.Pop());
 			if (CanStart()) {
 				inFlight = true;
 				SubmitHead(context);
@@ -667,17 +660,16 @@ private:
 	// switch applies to every report that has not gone out. The caller holds the section, or is the interrupt, and checked that
 	// there is room.
 	void Enqueue(uint8 reportId, std::span<const uint8> data) {
-		QueuedReport& entry = queue[(queueHead + queueCount) % QueueDepth];
-		std::copy_n(data.begin(), data.size(), entry.data.begin());
-		entry.length = data.size();
-		entry.reportId = reportId;
-		queueCount++;
+		static_cast<void>(queue.Push(data, reportId));
 	}
 
 
 	bool QueuedFor(uint8 reportId) const {
-		for (std::size_t index = 0; index < queueCount; index++) {
-			if (queue[(queueHead + index) % QueueDepth].reportId == reportId) {
+		for (uint16 index = 0; index < queue.Count(); index++) {
+			std::span<const uint8> report;
+			uint8 flags = 0;
+			static_cast<void>(queue.Peek(index, report, flags));
+			if (flags == reportId) {
 				return true;
 			}
 		}
@@ -687,8 +679,7 @@ private:
 
 
 	void ClearQueue() {
-		queueHead = 0;
-		queueCount = 0;
+		queue.Clear();
 	}
 
 
@@ -710,7 +701,7 @@ private:
 	// The head may start: configured, nothing in flight, not halted, not suspended, and a report queued. The caller holds the section,
 	// or is the interrupt.
 	bool CanStart() const {
-		return configured && !inFlight && !inHalted && !suspended && queueCount > 0;
+		return configured && !inFlight && !inHalted && !suspended && !queue.Empty();
 	}
 
 
@@ -718,13 +709,15 @@ private:
 	// clears inFlight again, and the head stays queued.
 	// The boot protocol cut is applied here, so the report that goes out is the one the current protocol asks for.
 	void SubmitHead(USBDeviceContext& context) {
-		const QueuedReport& head = queue[queueHead];
-		std::size_t length = head.length;
+		std::span<const uint8> head;
+		uint8 flags = 0;
+		static_cast<void>(queue.Front(head, flags));
+		std::size_t length = head.size();
 		if (BootActive() && length > bootLength) {
 			length = bootLength;
 		}
 
-		ResultStatus status = context.StartInTransfer(inAddress, std::span<const uint8>(head.data.data(), length), false);
+		ResultStatus status = context.StartInTransfer(inAddress, head.first(length), false);
 		if (status != ResultStatus::ok) {
 			inFlight = false;
 		}
@@ -749,7 +742,7 @@ private:
 	// own resume.
 	void RequestWakeup(USBDeviceContext& context) {
 		System::CriticalSection(true);
-		bool request = configured && suspended && queueCount > 0 && !wakeRequested;
+		bool request = configured && suspended && !queue.Empty() && !wakeRequested;
 		if (request) {
 			wakeRequested = true;
 		}
@@ -768,7 +761,7 @@ private:
 		if (configured) {
 			for (std::size_t index = 0; index < slotCount; index++) {
 				ReportSlot& slot = slots[index];
-				if (slot.idle == 0 || !slot.hasInput || now < slot.nextIdleTick || queueCount == QueueDepth || QueuedFor(slot.reportId)) {
+				if (slot.idle == 0 || !slot.hasInput || now < slot.nextIdleTick || queue.Full() || QueuedFor(slot.reportId)) {
 					continue;
 				}
 
