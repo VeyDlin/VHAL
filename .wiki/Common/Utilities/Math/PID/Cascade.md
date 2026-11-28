@@ -13,8 +13,8 @@ output of its innermost level.
 using Drive = PID::Cascade<Position, PID::Cascade<Speed, Current, 4>, 10>;
 ```
 
-This is three levels: `Level<0>()` is `Position`, `Level<1>()` is `Speed` and `Level<2>()` is `Current`. `Speed` runs once every four calls
-of the inner cascade, which is every call of the drive.
+This is three levels: `Level<0>()` is `Position`, `Level<1>()` is `Speed` and `Level<2>()` is `Current`. `Position` runs once every ten calls
+of the drive, `Speed` once every four calls of the drive, and `Current` at every call.
 
 ## Rates
 

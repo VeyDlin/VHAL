@@ -28,7 +28,8 @@ The rules are checked on the finished chain, so the modules may come in any orde
 | `SetpointWeights` is refused with `CyclicInput` | `PID: SetpointWeights is refused with CyclicInput: remove one of them` |
 | `OutputRateLimit` needs `OutputLimits` | `PID: OutputRateLimit needs OutputLimits` |
 | `Velocity` takes no integrator limits, anti-windup, `Tracking`, `Feedforward`, `DerivativeFilter`, `DerivativeOnMeasurement`, `CyclicInput` or `SetpointWeights` | `PID: Velocity has no Tracking: remove it` (and so on) |
-| `CyclicInput` range fits the number type | `PID: CyclicInput range is beyond the range of the number type` |
+| `CyclicInput` range, its span and twice its span fit the number type | `PID: CyclicInput range is beyond the range of the number type` (and the span, and the doubled span) |
+| Every gain, limit, band, rate, time and filter corner fits the number type | `PID: Integral gain is beyond the range of the number type` (and so on, one message per constant) |
 
 A module given twice, a minimum above its maximum, and a rate of zero are refused in the call.
 
@@ -41,7 +42,7 @@ difference of the derivative source over `Ts`. A `GainSchedule` gives the gains 
 
 ### DerivativeFilter, DerivativeOnMeasurement
 
-`DerivativeFilter(n)` filters the derivative with a first-order low-pass of corner `n` Hz, so a step of the error gives a derivative that
+`DerivativeFilter(n)` filters the derivative with a first-order low-pass of corner `n` in 1/s (a time constant of `1 / n` seconds), so a step of the error gives a derivative that
 decays as `alpha^k` with `alpha = 1 / (1 + n Ts)`. `DerivativeOnMeasurement()` differentiates the feedback with the sign reversed.
 
 ```cpp
