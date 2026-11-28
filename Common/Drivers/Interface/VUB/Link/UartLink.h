@@ -6,6 +6,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -128,7 +129,7 @@ public:
 			return static_cast<std::size_t>(0);
 		}
 
-		CopyBytes(bytes.data(), count, txBuffer.data());
+		std::copy_n(bytes.data(), count, txBuffer.data());
 
 		if (!hooked) {
 			InstallCallbacks();

@@ -6,6 +6,8 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
+#include <algorithm>
 #include <cstddef>
 #include <span>
 
@@ -137,7 +139,7 @@ public:
 			return ResultStatus::messageTooLong;
 		}
 
-		CopyBytes(in.data(), in.size(), out.data());
+		std::copy_n(in.data(), in.size(), out.data());
 		return in.size();
 	}
 
@@ -209,7 +211,7 @@ public:
 		}
 
 		uint32 start = nowUs;
-		if (haveTx && Due(txEndUs, nowUs)) {
+		if (haveTx && Ticks::Reached(txEndUs, nowUs)) {
 			start = txEndUs;
 		}
 

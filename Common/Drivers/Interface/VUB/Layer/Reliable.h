@@ -8,6 +8,8 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -430,8 +432,8 @@ public:
 				return ResultStatus::invalidParameter;
 			}
 
-			CopyBytes(head.data(), headLength, out.data());
-			CopyBytes(in.data(), in.size(), out.data() + headLength);
+			std::copy_n(head.data(), headLength, out.data());
+			std::copy_n(in.data(), in.size(), out.data() + headLength);
 			if (piggyback) {
 				PopOwed();
 			}
@@ -479,9 +481,9 @@ public:
 		slot->dueUs = lastNowUs + TimeoutUs(1);
 		slot->state = SlotState::pending;
 		peer.inFlight++;
-		CopyBytes(in.data(), in.size(), slot->bytes.data() + header);
-		CopyBytes(head.data(), headLength, out.data());
-		CopyBytes(in.data(), in.size(), out.data() + headLength);
+		std::copy_n(in.data(), in.size(), slot->bytes.data() + header);
+		std::copy_n(head.data(), headLength, out.data());
+		std::copy_n(in.data(), in.size(), out.data() + headLength);
 		if (piggyback) {
 			PopOwed();
 		}
@@ -744,11 +746,11 @@ private:
 	// The timeout ahead of try number attempts. It doubles after each try up to the backoff cap, when there is one. Without a cap the
 	// timeout is fixed, and the code of the backoff is not in the layer.
 	uint32 TimeoutUs(uint16 attempts) const {
-		uint32 timeout = static_cast<uint32>(options.timeoutMs) * UsPerMs;
+		uint32 timeout = static_cast<uint32>(options.timeoutMs) * Ticks::usPerMs;
 		if constexpr (options.backoffMaxMs == 0) {
 			return timeout;
 		} else {
-			uint32 cap = static_cast<uint32>(options.backoffMaxMs) * UsPerMs;
+			uint32 cap = static_cast<uint32>(options.backoffMaxMs) * Ticks::usPerMs;
 			for (uint16 index = 1; index < attempts && timeout < cap; index++) {
 				uint32 doubled = timeout * 2u;
 				timeout = doubled > cap ? cap : doubled;
@@ -1189,7 +1191,7 @@ private:
 		}
 
 		std::size_t slot = (static_cast<std::size_t>(held.head) + ahead) % WindowCapacity;
-		CopyBytes(payload.data(), payload.size(), held.payloads[slot].data());
+		std::copy_n(payload.data(), payload.size(), held.payloads[slot].data());
 		held.lengths[slot] = static_cast<uint16>(payload.size());
 		peer.seen |= bit;
 		return false;
@@ -1355,7 +1357,7 @@ private:
 				found = &peer.slots[index];
 			}
 
-			if (found == nullptr || found->state != SlotState::pending || !Due(nowUs, found->dueUs)) {
+			if (found == nullptr || found->state != SlotState::pending || !Ticks::Reached(nowUs, found->dueUs)) {
 				continue;
 			}
 
@@ -1422,7 +1424,7 @@ private:
 		std::array<uint8, header> head{};
 		std::size_t headLength = PutHeader(head, fields);
 		std::size_t at = header - headLength;
-		CopyBytes(head.data(), headLength, slot.bytes.data() + at);
+		std::copy_n(head.data(), headLength, slot.bytes.data() + at);
 		Meta meta{};
 		if constexpr (resendsWanted) {
 			meta.flags = Meta::ResentBelowFlag;

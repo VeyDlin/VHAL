@@ -14,6 +14,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <tuple>
@@ -1193,7 +1194,7 @@ private:
 		}
 
 		if constexpr (hasBulk) {
-			CopyBytes(packet.data(), packet.size(), held.Span().data());
+			std::copy_n(packet.data(), packet.size(), held.Span().data());
 			heldState.Get().length = static_cast<uint16>(packet.size());
 			heldState.Get().flags = meta.flags;
 			heldState.Get().slot = HeldState::heldSlot;
@@ -1340,7 +1341,7 @@ private:
 			while (QueueFront(rxQueue.indexes, rxQueue.View(), packet, flags)) {
 				std::size_t length = packet.size();
 				std::span<uint8> slot = rx.Span();
-				CopyBytes(packet.data(), length, slot.data());
+				std::copy_n(packet.data(), length, slot.data());
 				QueuePop(rxQueue.indexes, receiveSlots);
 				ReceivePacket(slot.first(length));
 			}
@@ -1433,7 +1434,7 @@ private:
 		}
 
 		std::span<uint8> slot = self->rx.Span();
-		CopyBytes(packet.data(), packet.size(), slot.data());
+		std::copy_n(packet.data(), packet.size(), slot.data());
 		return self->template ReceiveBelow<Index>(slot.first(packet.size()));
 	}
 

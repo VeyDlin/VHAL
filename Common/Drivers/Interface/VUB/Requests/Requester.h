@@ -14,6 +14,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -296,8 +297,8 @@ public:
 		if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
 				bool timed = TimedSlot(slot);
-				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Due(nowUs, slot.deadlineUs)) {
-					slot.Settle(DeadlineResultOf(slot));
+				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs)) {
+slot.Settle(DeadlineResultOf(slot));
 				}
 			}
 		} else {
@@ -959,10 +960,10 @@ private:
 	void SendBuiltIn(Slot& slot, uint32 nowUs, const Outbox& outbox) {
 		if (slot.armNeeded) {
 			slot.armNeeded = false;
-			slot.deadlineUs = nowUs + Plan::builtInTimeoutMs * UsPerMs;
+			slot.deadlineUs = nowUs + Plan::builtInTimeoutMs * Ticks::usPerMs;
 		}
 
-		if (Due(nowUs, slot.deadlineUs)) {
+		if (Ticks::Reached(nowUs, slot.deadlineUs)) {
 			slot.result = DeadlineResultOf(slot);
 			slot.stage = RequestStage::ready;
 			return;
@@ -1168,7 +1169,7 @@ private:
 
 
 	uint32 TimeoutUsOf(uint8 command) const {
-		return Commands::commandTable[command].replyTimeoutMs * UsPerMs;
+		return Commands::commandTable[command].replyTimeoutMs * Ticks::usPerMs;
 	}
 
 

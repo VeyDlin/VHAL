@@ -10,6 +10,7 @@
 #include <Drivers/Interface/VUB/Requests/Wire.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -365,7 +366,7 @@ public:
 			for (Slot& slot : tickets) {
 				if (slot.stage == TicketStage::open && slot.rearm) {
 					slot.rearm = false;
-					slot.deadlineUs = nowUs + Commands::commandTable[slot.command].ticketTimeoutMs * UsPerMs;
+					slot.deadlineUs = nowUs + Commands::commandTable[slot.command].ticketTimeoutMs * Ticks::usPerMs;
 				}
 			}
 		} else {
@@ -382,7 +383,7 @@ public:
 				bool due = false;
 				{
 					RequestSection<Plan::concurrent> section;
-					due = slot.stage == TicketStage::open && Due(nowUs, slot.deadlineUs);
+					due = slot.stage == TicketStage::open && Ticks::Reached(nowUs, slot.deadlineUs);
 				}
 
 				if (due) {
@@ -562,7 +563,7 @@ public:
 		if constexpr (Plan::answerHealth) {
 			if (this->builtInReply.held && this->builtInReply.length == 0) {
 				uint8* at = this->builtInReply.bytes.data() + RequestWire::FinalHeader;
-				CopyBytes(reinterpret_cast<const uint8*>(&counters), BuiltInWire::StackCountersBytes, at);
+				std::copy_n(reinterpret_cast<const uint8*>(&counters), BuiltInWire::StackCountersBytes, at);
 				PutLe16(at + BuiltInWire::StackCountersBytes, refused);
 				PutLe16(at + BuiltInWire::StackCountersBytes + 2, lateReplies);
 				PutLe16(at + BuiltInWire::StackCountersBytes + 4, eventsLost);

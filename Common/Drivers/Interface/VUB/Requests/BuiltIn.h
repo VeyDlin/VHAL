@@ -105,7 +105,7 @@ void RunHealth(ResultStatus result, uint8 status, std::span<const uint8> body) {
 		if (status != 0 || body.size() < BuiltInWire::CountersBytes) {
 			report.result = ResultStatus::invalidData;
 		} else {
-			CopyBytes(body.data(), BuiltInWire::CountersBytes, reinterpret_cast<uint8*>(&report.counters));
+			std::copy_n(body.data(), BuiltInWire::CountersBytes, reinterpret_cast<uint8*>(&report.counters));
 			ResultStatus decoded = Decode(body.subspan(BuiltInWire::CountersBytes), report.user);
 			if (decoded != ResultStatus::ok) {
 				report.result = decoded;
