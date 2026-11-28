@@ -68,17 +68,17 @@ constexpr BiquadCoefficients<float> DirectFormLowPass() {
 
 
 #if SIZE_CASE == 1 || SIZE_CASE == 3
-constexpr BiquadDetail::Section<Sample, Sample> kSection = BiquadDesign<Sample>()
-	.LowPass()
-	.CutoffHz(100.0)
-	.SampleHz(1000.0)
-	.Quality(0.70710678)
-	.ExactCoefficients();
+using ConstantSection = FixedBiquad<+[] {
+	return BiquadDesign<Sample>()
+		.LowPass()
+		.CutoffHz(100.0)
+		.SampleHz(1000.0)
+		.Quality(0.70710678);
+}>;
 
-Biquad<Sample> section;
+ConstantSection section;
 
 void Setup() {
-	section.Set(kSection);
 }
 
 Sample Process(Sample value) {
@@ -109,7 +109,7 @@ volatile double runCutoff = 100.0;
 Biquad<float> runTimeSection;
 
 void Setup() {
-	runTimeSection.Set(BiquadDesign<float>().LowPass().CutoffHz(runCutoff).SampleHz(1000.0).Quality(0.70710678).Coefficients());
+	runTimeSection.Set(BiquadDesign<float>().LowPass().CutoffHz(runCutoff).SampleHz(1000.0).Quality(0.70710678));
 }
 
 Sample Process(Sample value) {
@@ -121,7 +121,7 @@ volatile double runCutoff = 100.0;
 Biquad<float> runTimeSection;
 
 void Setup() {
-	runTimeSection.Set(BiquadDesign<float>().Peaking().CutoffHz(runCutoff).SampleHz(1000.0).Quality(1.0).GainDb(6.0).Coefficients());
+	runTimeSection.Set(BiquadDesign<float>().Peaking().CutoffHz(runCutoff).SampleHz(1000.0).Quality(1.0).GainDb(6.0));
 }
 
 Sample Process(Sample value) {

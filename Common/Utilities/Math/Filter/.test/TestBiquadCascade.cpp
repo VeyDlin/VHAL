@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
 
 
@@ -93,8 +94,8 @@ void CheckRunTimeMatchesConstant() {
 	// The run-time cascade (float setup) against the constant cascade (double): the coefficients differ by float rounding. Bound 1e-5
 	// on the response at the design frequencies, which the Butterworth poles (radius 0.94) do not amplify much.
 	BiquadCascade<float, 2> runTime;
-	runTime.Set(0, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ1).Coefficients());
-	runTime.Set(1, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ2).Coefficients());
+	VHAL_CHECK(runTime.Set(0, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ1)) == BiquadStatus::Applied);
+	VHAL_CHECK(runTime.Set(1, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ2)) == BiquadStatus::Applied);
 	ButterworthDouble constant;
 	double worst = 0.0;
 	for (int step = 0; step < 1000; ++step) {
@@ -130,10 +131,32 @@ void CheckIqCascadeAgainstDouble() {
 }
 
 
+void CheckRunTimeRefusalAndReset() {
+	// A section design that does not fit (a 20 dB peak at 200 Hz with Q = 0.25 in IQ<24>, numerator term 7.51, see TestBiquad) is refused and
+	// keeps the section it had. A NaN in the float cascade stays in its states until Reset clears them.
+	BiquadCascade<IQ<24>, 2, IQ<27>> cascade;
+	VHAL_CHECK(cascade.Set(0, BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ1)) == BiquadStatus::Applied);
+	VHAL_CHECK(cascade.Set(1, BiquadDesign<IQ<24>, IQ<27>>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0))
+		== BiquadStatus::CoefficientOutOfRange);
+
+	BiquadCascade<float, 2> floatCascade;
+	VHAL_CHECK(floatCascade.Set(0, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ1)) == BiquadStatus::Applied);
+	VHAL_CHECK(floatCascade.Set(1, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ2)) == BiquadStatus::Applied);
+	floatCascade.Process(std::numeric_limits<float>::quiet_NaN());
+	VHAL_CHECK(std::isnan(floatCascade.Process(0.0f)));
+	floatCascade.Reset();
+	BiquadCascade<float, 2> fresh;
+	VHAL_CHECK(fresh.Set(0, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ1)) == BiquadStatus::Applied);
+	VHAL_CHECK(fresh.Set(1, BiquadDesign<float>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(butterworthQ2)) == BiquadStatus::Applied);
+	VHAL_CHECK(floatCascade.Process(1.0f) == fresh.Process(1.0f));
+}
+
+
 int main() {
 	CheckButterworthAtCutoff();
 	CheckButterworthMagnitude();
 	CheckRunTimeMatchesConstant();
 	CheckIqCascadeAgainstDouble();
+	CheckRunTimeRefusalAndReset();
 	return VhalCheck::Finish("TestBiquadCascade");
 }

@@ -17,12 +17,13 @@ public:
 
 private:
 	std::array<Section, Count> sections{};
+	BiquadDetail::FitTrace<double> trace;
 
 public:
 	constexpr CascadeDesign() = default;
 
 
-	// Appends a section, computed in double; the section count grows in the type.
+	// Appends a section, computed in double; the section count grows in the type. The first section that does not fit is in the trace.
 	template<BiquadShape Shape>
 	constexpr CascadeDesign<T, Coefficient, Count + 1> Add(BiquadDesign<T, Coefficient, Shape> section) const {
 		std::array<Section, Count + 1> extended{};
@@ -30,7 +31,8 @@ public:
 			extended[index] = sections[index];
 		}
 		extended[Count] = section.ExactCoefficients();
-		return CascadeDesign<T, Coefficient, Count + 1>(extended);
+		BiquadDetail::FitTrace<double> merged = trace.fits ? section.ExactTrace() : trace;
+		return CascadeDesign<T, Coefficient, Count + 1>(extended, merged);
 	}
 
 
@@ -39,8 +41,13 @@ public:
 	}
 
 
+	constexpr BiquadDetail::FitTrace<double> Trace() const {
+		return trace;
+	}
+
+
 private:
-	constexpr explicit CascadeDesign(std::array<Section, Count> value) : sections(value) {}
+	constexpr explicit CascadeDesign(std::array<Section, Count> value, BiquadDetail::FitTrace<double> traceValue) : sections(value), trace(traceValue) {}
 
 
 	template<RealType OtherSignal, RealType OtherCoefficient, std::size_t OtherCount>
@@ -48,18 +55,25 @@ private:
 };
 
 
-// A cascade with run-time sections. A section index out of range stops the program (SystemAssert).
+// A cascade with run-time sections. A section index out of range stops the program (SystemAssert). Set applies a section design when it
+// fits and otherwise keeps the section it had.
 template<RealType T, std::size_t Sections, RealType Coefficient = T>
 requires (Sections > 0) && FilterArithmetic::CoefficientOfSignal<T, Coefficient> && RangeAtLeast<T, 20.0> && RangeAtLeast<Coefficient, 4.0>
 class BiquadCascade {
+	static_assert(FilterArithmetic::ProductSumFits<Coefficient>(), "an IQ coefficient type has at most 27 fraction bits");
+
 private:
 	std::array<BiquadDetail::Section<T, Coefficient>, Sections> coefficients{};
 	std::array<BiquadDetail::State<T>, Sections> states{};
 
 public:
-	void Set(std::size_t index, const BiquadDetail::Section<T, Coefficient>& value) {
+	template<BiquadShape Shape>
+	BiquadStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>& design) {
 		SystemAssert(index < Sections);
-		coefficients[index] = value;
+		if (!design.TryCoefficients(coefficients[index])) {
+			return BiquadStatus::CoefficientOutOfRange;
+		}
+		return BiquadStatus::Applied;
 	}
 
 
@@ -70,11 +84,18 @@ public:
 		}
 		return value;
 	}
+
+
+	// Clears the history of every section.
+	void Reset() {
+		states.fill(BiquadDetail::State<T>{});
+	}
 };
 
 
 // A cascade whose sections are constants of its type, computed by the compiler in double from the design function Make. The state is
-// the only data of the object.
+// the only data of the object. A section whose coefficient does not fit the coefficient type is a compile error that names its shape
+// and value.
 template<auto Make>
 class FixedBiquadCascade {
 public:
@@ -87,7 +108,10 @@ private:
 	static_assert(FilterArithmetic::CoefficientOfSignal<SignalType, CoefficientType>, "the coefficients of a biquad are of its signal type");
 	static_assert(RangeAtLeast<SignalType, 20.0>, "the signal type of a biquad holds magnitudes up to 20");
 	static_assert(RangeAtLeast<CoefficientType, 4.0>, "the coefficient type of a biquad holds magnitudes up to 4");
+	static_assert(FilterArithmetic::ProductSumFits<CoefficientType>(), "an IQ coefficient type has at most 27 fraction bits");
 
+	static constexpr BiquadDetail::FitTrace<double> fit = Make().Trace();
+	static_assert(BiquadDetail::FitCheck<fit.shape, fit.value, fit.fits>::fits);
 	static constexpr std::array<BiquadDetail::Section<SignalType, CoefficientType>, Design::sectionCount> coefficients = Make().Coefficients();
 
 	std::array<BiquadDetail::State<SignalType>, Design::sectionCount> states{};
@@ -99,5 +123,11 @@ public:
 			value = BiquadDetail::Step<SignalType, CoefficientType>(coefficients[index], states[index], value);
 		}
 		return value;
+	}
+
+
+	// Clears the history of every section.
+	void Reset() {
+		states.fill(BiquadDetail::State<SignalType>{});
 	}
 };

@@ -3,5 +3,7 @@
 
 
 // A cascade with no section is refused.
-using Rejected = FixedBiquadCascade<+[] { return CascadeDesign<float>(); }>;
+using Rejected = FixedBiquadCascade<+[] {
+	return CascadeDesign<float>();
+}>;
 Rejected rejectedCascade;

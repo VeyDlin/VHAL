@@ -6,6 +6,7 @@
 #include <Utilities/Math/Filter/Arithmetic.h>
 #include <Utilities/Math/Filter/Discretize.h>
 #include <algorithm>
+#include <limits>
 #include <type_traits>
 
 
@@ -17,6 +18,13 @@ enum class BiquadShape {
 	BandPass,
 	Notch,
 	Peaking
+};
+
+
+// The result of a run-time setter. A refused design leaves the coefficients of the section as they were.
+enum class BiquadStatus {
+	Applied,
+	CoefficientOutOfRange
 };
 
 
@@ -105,9 +113,42 @@ constexpr C ToCoefficient(M value) {
 }
 
 
+// The first coefficient of a design that does not fit its coefficient type, with the shape of the design. fits stays true while every
+// coefficient fits. The value is the one computed before the conversion, so a saturated value cannot hide a refusal.
+// It is held in the arithmetic type M of the computation, so a run-time design (float) has no double code.
+template<std::floating_point M>
+struct FitTrace {
+	bool fits = true;
+	M value = M(0);
+	BiquadShape shape = BiquadShape::Unset;
+};
+
+
+// Whether a coefficient of value fits the coefficient type C. An IQ coefficient fits when its magnitude is at most 4, the range that
+// FilterArithmetic::ProductSumFits bounds the 64-bit sum for. A floating-point coefficient fits when it is finite.
+template<RealType C, std::floating_point M>
+constexpr bool CoefficientFits(M value) {
+	if constexpr (IQType<C>) {
+		return value >= M(-4) && value <= M(4);
+	} else {
+		constexpr M largest = static_cast<M>(std::numeric_limits<C>::max());
+		return value >= -largest && value <= largest;
+	}
+}
+
+
+// A refused design, named in the diagnostic: the shape and the value are template arguments, so the instantiation shows them.
+template<BiquadShape Shape, double Value, bool Fits>
+struct FitCheck {
+	static constexpr bool fits = Fits;
+	static_assert(Fits, "a coefficient of this biquad does not fit its coefficient type (the instantiation names the shape and the value)");
+};
+
+
 // One sample through one section; the state is updated in place. A floating-point section is the linear trapezoidal state-variable
 // filter. An IQ section forms its five products and the carried remainder in 64 bits, and rounds once (ties toward +infinity) to the
-// signal's format. The 64-bit sum holds the products of signals up to 2^(T::q + 1) times coefficients up to 4 for the largest design.
+// signal's format. The 64-bit sum does not overflow for coefficients of magnitude at most 4 when the coefficient type has at most 27
+// fraction bits (FilterArithmetic::ProductSumFits); the bound is in arithmetic.h.
 template<RealType T, RealType Coefficient>
 constexpr T Step(const Section<T, Coefficient>& coefficients, State<T>& state, T input) {
 	if constexpr (IQType<T> && IQType<Coefficient>) {
@@ -152,8 +193,10 @@ struct DesignValues {
 
 
 // The design of a biquad. Each shape is a type: a setter that the shape does not have is not declared, so GainDb exists only on
-// Peaking. A design is a value. Coefficients() computes the section in the setup type (SetupReal<Coefficient>), which is the run-time
-// path of a setter. ExactCoefficients() computes it in double; a FixedBiquad uses it, so a constant design costs nothing at run time.
+// Peaking. A design is a value. Fits() computes the section in the setup type (SetupReal<Coefficient>) and tells whether every
+// coefficient fits the coefficient type; the run-time setter of a section applies a design only when it fits. Coefficients() is the
+// section in the setup type without that check, and ExactCoefficients() the section in double, which a FixedBiquad uses after
+// ExactTrace() has passed, so a constant design costs nothing at run time.
 //
 // The IQ section (direct form I) takes its numerator from the denominator as stored in the coefficient type: 1 + a1 + a2 is formed as
 // (a1 + 2) + (a2 - 1), which is exact in the integer raw values, so the DC gain of the stored section is exact for every shape here.
@@ -226,15 +269,44 @@ public:
 	}
 
 
-	// The section in the setup type of the coefficients: the run-time design.
+	// Computes the section in the setup type when every coefficient fits the coefficient type, and returns true. A design that does not fit
+	// returns false and leaves value unchanged. The section is computed once, so the run-time setter has one copy of the design code.
+	constexpr bool TryCoefficients(Section& value) const requires (Shape != BiquadShape::Unset) {
+		BiquadDetail::FitTrace<SetupReal<Coefficient>> trace;
+		Section computed = Compute<SetupReal<Coefficient>>(trace);
+		if (trace.fits) {
+			value = computed;
+		}
+		return trace.fits;
+	}
+
+
+	// True when every coefficient of the run-time design fits the coefficient type.
+	constexpr bool Fits() const requires (Shape != BiquadShape::Unset) {
+		Section ignored;
+		return TryCoefficients(ignored);
+	}
+
+
+	// The section in the setup type of the coefficients. The coefficients are not checked: call Fits first.
 	constexpr Section Coefficients() const requires (Shape != BiquadShape::Unset) {
-		return Compute<SetupReal<Coefficient>>();
+		BiquadDetail::FitTrace<SetupReal<Coefficient>> ignored;
+		return Compute<SetupReal<Coefficient>>(ignored);
+	}
+
+
+	// The fit of the constant design, computed in double. A FixedBiquad refuses a design whose trace does not fit.
+	constexpr BiquadDetail::FitTrace<double> ExactTrace() const requires (Shape != BiquadShape::Unset) {
+		BiquadDetail::FitTrace<double> trace;
+		Compute<double>(trace);
+		return trace;
 	}
 
 
 	// The section in double: the constant design, for a FixedBiquad or a cascade.
 	constexpr Section ExactCoefficients() const requires (Shape != BiquadShape::Unset) {
-		return Compute<double>();
+		BiquadDetail::FitTrace<double> ignored;
+		return Compute<double>(ignored);
 	}
 
 
@@ -246,8 +318,20 @@ private:
 	friend class BiquadDesign;
 
 
+	// A coefficient of the design, converted to the coefficient type. A value that does not fit is recorded in the trace first.
 	template<std::floating_point M>
-	constexpr Section Compute() const {
+	static constexpr Coefficient Store(M value, BiquadDetail::FitTrace<M>& trace) {
+		if (trace.fits && !BiquadDetail::CoefficientFits<Coefficient>(value)) {
+			trace.fits = false;
+			trace.value = value;
+			trace.shape = Shape;
+		}
+		return BiquadDetail::ToCoefficient<Coefficient>(value);
+	}
+
+
+	template<std::floating_point M>
+	constexpr Section Compute(BiquadDetail::FitTrace<M>& trace) const {
 		if (values.sampleHz <= 0.0) {
 			BiquadDetail::SampleHzNotSet();
 		}
@@ -267,9 +351,9 @@ private:
 		}
 
 		if constexpr (IQType<T>) {
-			return DirectForm<M>(k, inverseQ, amplitude);
+			return DirectForm<M>(k, inverseQ, amplitude, trace);
 		} else {
-			return StateVariableForm<M>(k, inverseQ, amplitude);
+			return StateVariableForm<M>(k, inverseQ, amplitude, trace);
 		}
 	}
 
@@ -277,7 +361,7 @@ private:
 	// The linear trapezoidal state-variable section. The damping is 1/Q, or 1/(A Q) for the peak, whose denominator is that of the
 	// analogue prototype at the pre-warped frequency. The mixes are the prototype's numerator in v1 and v2.
 	template<std::floating_point M>
-	static constexpr SvfCoefficients<Coefficient> StateVariableForm(M g, M inverseQ, M amplitude) {
+	static constexpr SvfCoefficients<Coefficient> StateVariableForm(M g, M inverseQ, M amplitude, BiquadDetail::FitTrace<M>& trace) {
 		M damping = inverseQ;
 		M m0 = M(0);
 		M m1 = M(0);
@@ -304,12 +388,12 @@ private:
 		M a3 = g * a2;
 
 		SvfCoefficients<Coefficient> result;
-		result.a1 = BiquadDetail::ToCoefficient<Coefficient>(a1);
-		result.a2 = BiquadDetail::ToCoefficient<Coefficient>(a2);
-		result.a3 = BiquadDetail::ToCoefficient<Coefficient>(a3);
-		result.m0 = BiquadDetail::ToCoefficient<Coefficient>(m0);
-		result.m1 = BiquadDetail::ToCoefficient<Coefficient>(m1);
-		result.m2 = BiquadDetail::ToCoefficient<Coefficient>(m2);
+		result.a1 = Store(a1, trace);
+		result.a2 = Store(a2, trace);
+		result.a3 = Store(a3, trace);
+		result.m0 = Store(m0, trace);
+		result.m1 = Store(m1, trace);
+		result.m2 = Store(m2, trace);
 		return result;
 	}
 
@@ -320,7 +404,7 @@ private:
 	// type. The stored a1 and a2 are then the constants plus those offsets, exact on the coefficient grid. The numerator is then derived
 	// from the stored denominator, so the DC gain of the stored section is 1 (up to the rounding of the numerator).
 	template<std::floating_point M>
-	static constexpr BiquadCoefficients<Coefficient> DirectForm(M g, M inverseQ, M amplitude) {
+	static constexpr BiquadCoefficients<Coefficient> DirectForm(M g, M inverseQ, M amplitude, BiquadDetail::FitTrace<M>& trace) {
 		M kSquared = g * g;
 		M kOverQ = g * inverseQ;
 		M damping = kOverQ;
@@ -328,8 +412,8 @@ private:
 			damping = kOverQ / amplitude;
 		}
 		M norm = M(1) / (M(1) + damping + kSquared);
-		Coefficient offsetA1 = BiquadDetail::ToCoefficient<Coefficient>(M(2) * norm * (M(2) * kSquared + damping));
-		Coefficient offsetA2 = BiquadDetail::ToCoefficient<Coefficient>(M(-2) * damping * norm);
+		Coefficient offsetA1 = Store(M(2) * norm * (M(2) * kSquared + damping), trace);
+		Coefficient offsetA2 = Store(M(-2) * damping * norm, trace);
 
 		BiquadCoefficients<Coefficient> result;
 		result.a1 = Coefficient(-2) + offsetA1;
@@ -337,7 +421,7 @@ private:
 		if constexpr (Shape == BiquadShape::Peaking) {
 			Coefficient dc = DenominatorAtDc(result.a1, result.a2);
 			Coefficient sum = dc - result.a1;
-			Coefficient difference = BiquadDetail::ToCoefficient<Coefficient>(M(2) * kOverQ * amplitude * norm);
+			Coefficient difference = Store(M(2) * kOverQ * amplitude * norm, trace);
 			result.b0 = (sum + difference) / 2;
 			result.b1 = result.a1;
 			result.b2 = (sum - difference) / 2;
@@ -348,11 +432,11 @@ private:
 				result.b1 = result.b0 * 2;
 				result.b2 = result.b0;
 			} else if constexpr (Shape == BiquadShape::HighPass) {
-				result.b0 = BiquadDetail::ToCoefficient<Coefficient>(norm);
+				result.b0 = Store(norm, trace);
 				result.b1 = -(result.b0 * 2);
 				result.b2 = result.b0;
 			} else if constexpr (Shape == BiquadShape::BandPass) {
-				result.b0 = BiquadDetail::ToCoefficient<Coefficient>(kOverQ * norm);
+				result.b0 = Store(kOverQ * norm, trace);
 				result.b1 = Coefficient(0);
 				result.b2 = -result.b0;
 			} else {
@@ -374,29 +458,44 @@ private:
 
 
 // A second-order section with run-time coefficients. A floating-point section is the state-variable form (two states); an IQ section is
-// direct form I with the input and output history and the carried remainder. The signal type of an IQ section holds magnitudes up to
-// 20, the largest partial sum for |x| <= 1 and coefficients up to 4, and the coefficient type holds magnitudes up to 4.
+// direct form I with the input and output history and the carried remainder. The signal type holds magnitudes up to 20, so a section
+// of a Q up to 20 keeps its resonance for an input of magnitude 1. The coefficient type holds magnitudes up to 4, which is the range an
+// IQ coefficient may take (CoefficientFits) and the range the 64-bit sum is bounded for (FilterArithmetic::ProductSumFits).
 template<RealType T, RealType Coefficient = T>
 requires FilterArithmetic::CoefficientOfSignal<T, Coefficient> && RangeAtLeast<T, 20.0> && RangeAtLeast<Coefficient, 4.0>
 class Biquad {
+	static_assert(FilterArithmetic::ProductSumFits<Coefficient>(), "an IQ coefficient type has at most 27 fraction bits");
+
 private:
 	BiquadDetail::Section<T, Coefficient> coefficients;
 	BiquadDetail::State<T> state;
 
 public:
-	void Set(const BiquadDetail::Section<T, Coefficient>& value) {
-		coefficients = value;
+	// Applies the design when every coefficient fits; otherwise the coefficients stay as they were and the status says so.
+	template<BiquadShape Shape>
+	BiquadStatus Set(const BiquadDesign<T, Coefficient, Shape>& design) {
+		if (!design.TryCoefficients(coefficients)) {
+			return BiquadStatus::CoefficientOutOfRange;
+		}
+		return BiquadStatus::Applied;
 	}
 
 
 	T Process(T input) {
 		return BiquadDetail::Step<T, Coefficient>(coefficients, state, input);
 	}
+
+
+	// Clears the history of the section. A NaN in the state would otherwise stay in it for the rest of the run.
+	void Reset() {
+		state = BiquadDetail::State<T>{};
+	}
 };
 
 
 // A section whose coefficients are constants of its type, computed by the compiler in double from the design function Make. The state
-// is the only data of the object.
+// is the only data of the object. A design whose coefficient does not fit the coefficient type is a compile error that names its shape
+// and value.
 template<auto Make>
 class FixedBiquad {
 public:
@@ -408,7 +507,10 @@ private:
 	static_assert(FilterArithmetic::CoefficientOfSignal<SignalType, CoefficientType>, "the coefficients of a biquad are of its signal type");
 	static_assert(RangeAtLeast<SignalType, 20.0>, "the signal type of a biquad holds magnitudes up to 20");
 	static_assert(RangeAtLeast<CoefficientType, 4.0>, "the coefficient type of a biquad holds magnitudes up to 4");
+	static_assert(FilterArithmetic::ProductSumFits<CoefficientType>(), "an IQ coefficient type has at most 27 fraction bits");
 
+	static constexpr BiquadDetail::FitTrace<double> fit = Make().ExactTrace();
+	static_assert(BiquadDetail::FitCheck<fit.shape, fit.value, fit.fits>::fits);
 	static constexpr BiquadDetail::Section<SignalType, CoefficientType> coefficients = Make().ExactCoefficients();
 
 	BiquadDetail::State<SignalType> state;

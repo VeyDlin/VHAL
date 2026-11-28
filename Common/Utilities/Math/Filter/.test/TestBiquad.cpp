@@ -4,12 +4,14 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
 
 
 // Host tests of the biquad. The reference of every response is the RBJ cookbook transfer function, written out here in double, so it
 // does not depend on the library's coefficients. The responses of the filters are measured from their output (a steady sine over a
-// whole number of cycles). The bounds are those stated in the comments, set from the analysis before the run.
+// whole number of cycles). The bounds are those stated in the comments, set from the analysis before the run. Every accuracy check of
+// an IQ or float section compares with a double section of the same design.
 
 
 namespace {
@@ -79,12 +81,36 @@ Complex CookbookResponse(const Cookbook& c, double frequency, double rate) {
 }
 
 
-// The steady response of a filter at frequency f: a cosine of amplitude 1 after 2000 warm-up samples, correlated over 1000 samples. A
-// whole number of cycles in the window keeps the correlation exact (f is an integer and the rate is 1000 Hz).
+// Sets a filter to the design of a shape. The design is refused when a coefficient does not fit, so the status is checked.
+template<RealType Signal, RealType Coefficient = Signal>
+void SetShape(Biquad<Signal, Coefficient>& filter, BiquadShape shape, double cutoff, double rate, double quality, double dB) {
+	BiquadDesign<Signal, Coefficient> design;
+	switch (shape) {
+		case BiquadShape::LowPass:
+			VHAL_CHECK(filter.Set(design.LowPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			break;
+		case BiquadShape::HighPass:
+			VHAL_CHECK(filter.Set(design.HighPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			break;
+		case BiquadShape::BandPass:
+			VHAL_CHECK(filter.Set(design.BandPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			break;
+		case BiquadShape::Notch:
+			VHAL_CHECK(filter.Set(design.Notch().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			break;
+		default:
+			VHAL_CHECK(filter.Set(design.Peaking().CutoffHz(cutoff).SampleHz(rate).Quality(quality).GainDb(dB)) == BiquadStatus::Applied);
+			break;
+	}
+}
+
+
+// The steady response of a filter of a shape at frequency f: a cosine of amplitude 1 after 2000 warm-up samples, correlated over 1000
+// samples. A whole number of cycles in the window keeps the correlation exact (f is an integer and the rate is 1000 Hz).
 template<RealType T>
-Complex MeasureResponse(const BiquadDetail::Section<T, T>& section, double frequency) {
+Complex MeasureResponse(BiquadShape shape, double cutoff, double quality, double dB, double frequency) {
 	Biquad<T> filter;
-	filter.Set(section);
+	SetShape<T>(filter, shape, cutoff, sampleHz, quality, dB);
 	const int warmUp = 2000;
 	const int window = 1000;
 	double cosSum = 0.0;
@@ -101,45 +127,13 @@ Complex MeasureResponse(const BiquadDetail::Section<T, T>& section, double frequ
 }
 
 
-BiquadDetail::Section<float, float> FloatSection(BiquadShape shape) {
-	switch (shape) {
-		case BiquadShape::LowPass:
-			return BiquadDesign<float>().LowPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		case BiquadShape::HighPass:
-			return BiquadDesign<float>().HighPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		case BiquadShape::BandPass:
-			return BiquadDesign<float>().BandPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		case BiquadShape::Notch:
-			return BiquadDesign<float>().Notch().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		default:
-			return BiquadDesign<float>().Peaking().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(1.0).GainDb(peakDb).Coefficients();
-	}
-}
-
-
-BiquadDetail::Section<double, double> DoubleSection(BiquadShape shape) {
-	switch (shape) {
-		case BiquadShape::LowPass:
-			return BiquadDesign<double>().LowPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		case BiquadShape::HighPass:
-			return BiquadDesign<double>().HighPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		case BiquadShape::BandPass:
-			return BiquadDesign<double>().BandPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		case BiquadShape::Notch:
-			return BiquadDesign<double>().Notch().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(lowQ).Coefficients();
-		default:
-			return BiquadDesign<double>().Peaking().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(1.0).GainDb(peakDb).Coefficients();
-	}
-}
-
-
-// The largest difference between the measured response and the cookbook, over 10, 100 and 300 Hz.
+// The largest difference between the measured response and the cookbook, over 10, 100 and 300 Hz, at the cut-off of 100 Hz.
 template<RealType T>
-double MaxResponseError(BiquadShape shape, const BiquadDetail::Section<T, T>& section, double quality, double dB) {
+double MaxResponseError(BiquadShape shape, double quality, double dB) {
 	Cookbook reference = CookbookSection(shape, cutoffHz, sampleHz, quality, dB);
 	double worst = 0.0;
 	for (double frequency : {10.0, 100.0, 300.0}) {
-		double error = std::abs(MeasureResponse<T>(section, frequency) - CookbookResponse(reference, frequency, sampleHz));
+		double error = std::abs(MeasureResponse<T>(shape, cutoffHz, quality, dB, frequency) - CookbookResponse(reference, frequency, sampleHz));
 		worst = std::max(worst, error);
 	}
 	return worst;
@@ -148,32 +142,31 @@ double MaxResponseError(BiquadShape shape, const BiquadDetail::Section<T, T>& se
 
 // Bound 1e-5 for float (the rounding of the state-variable sums over 1000 samples is about 1e-7), 1e-9 for double.
 void CheckFloatAgainstCookbook() {
-	VHAL_CHECK(MaxResponseError<float>(BiquadShape::LowPass, FloatSection(BiquadShape::LowPass), lowQ, 0.0) <= 1e-5);
-	VHAL_CHECK(MaxResponseError<float>(BiquadShape::HighPass, FloatSection(BiquadShape::HighPass), lowQ, 0.0) <= 1e-5);
-	VHAL_CHECK(MaxResponseError<float>(BiquadShape::BandPass, FloatSection(BiquadShape::BandPass), lowQ, 0.0) <= 1e-5);
-	VHAL_CHECK(MaxResponseError<float>(BiquadShape::Notch, FloatSection(BiquadShape::Notch), lowQ, 0.0) <= 1e-5);
-	VHAL_CHECK(MaxResponseError<float>(BiquadShape::Peaking, FloatSection(BiquadShape::Peaking), 1.0, peakDb) <= 1e-5);
+	VHAL_CHECK(MaxResponseError<float>(BiquadShape::LowPass, lowQ, 0.0) <= 1e-5);
+	VHAL_CHECK(MaxResponseError<float>(BiquadShape::HighPass, lowQ, 0.0) <= 1e-5);
+	VHAL_CHECK(MaxResponseError<float>(BiquadShape::BandPass, lowQ, 0.0) <= 1e-5);
+	VHAL_CHECK(MaxResponseError<float>(BiquadShape::Notch, lowQ, 0.0) <= 1e-5);
+	VHAL_CHECK(MaxResponseError<float>(BiquadShape::Peaking, 1.0, peakDb) <= 1e-5);
 }
 
 
 void CheckDoubleAgainstCookbook() {
-	VHAL_CHECK(MaxResponseError<double>(BiquadShape::LowPass, DoubleSection(BiquadShape::LowPass), lowQ, 0.0) <= 1e-9);
-	VHAL_CHECK(MaxResponseError<double>(BiquadShape::HighPass, DoubleSection(BiquadShape::HighPass), lowQ, 0.0) <= 1e-9);
-	VHAL_CHECK(MaxResponseError<double>(BiquadShape::BandPass, DoubleSection(BiquadShape::BandPass), lowQ, 0.0) <= 1e-9);
-	VHAL_CHECK(MaxResponseError<double>(BiquadShape::Notch, DoubleSection(BiquadShape::Notch), lowQ, 0.0) <= 1e-9);
-	VHAL_CHECK(MaxResponseError<double>(BiquadShape::Peaking, DoubleSection(BiquadShape::Peaking), 1.0, peakDb) <= 1e-9);
+	VHAL_CHECK(MaxResponseError<double>(BiquadShape::LowPass, lowQ, 0.0) <= 1e-9);
+	VHAL_CHECK(MaxResponseError<double>(BiquadShape::HighPass, lowQ, 0.0) <= 1e-9);
+	VHAL_CHECK(MaxResponseError<double>(BiquadShape::BandPass, lowQ, 0.0) <= 1e-9);
+	VHAL_CHECK(MaxResponseError<double>(BiquadShape::Notch, lowQ, 0.0) <= 1e-9);
+	VHAL_CHECK(MaxResponseError<double>(BiquadShape::Peaking, 1.0, peakDb) <= 1e-9);
 }
 
 
 void CheckGainsAtCutoff() {
 	// Closed forms at f0: low-pass and high-pass |H| = Q, band-pass |H| = 1, notch |H| = 0, peaking |H| = 10^(dB/20). Bound 1e-5.
 	const double quality = 2.0;
-	Complex low = MeasureResponse<double>(BiquadDesign<double>().LowPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(quality).Coefficients(), cutoffHz);
-	Complex high = MeasureResponse<double>(BiquadDesign<double>().HighPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(quality).Coefficients(), cutoffHz);
-	Complex band = MeasureResponse<double>(BiquadDesign<double>().BandPass().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(quality).Coefficients(), cutoffHz);
-	Complex notch = MeasureResponse<double>(BiquadDesign<double>().Notch().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(quality).Coefficients(), cutoffHz);
-	Complex peak = MeasureResponse<double>(
-		BiquadDesign<double>().Peaking().CutoffHz(cutoffHz).SampleHz(sampleHz).Quality(quality).GainDb(peakDb).Coefficients(), cutoffHz);
+	Complex low = MeasureResponse<double>(BiquadShape::LowPass, cutoffHz, quality, 0.0, cutoffHz);
+	Complex high = MeasureResponse<double>(BiquadShape::HighPass, cutoffHz, quality, 0.0, cutoffHz);
+	Complex band = MeasureResponse<double>(BiquadShape::BandPass, cutoffHz, quality, 0.0, cutoffHz);
+	Complex notch = MeasureResponse<double>(BiquadShape::Notch, cutoffHz, quality, 0.0, cutoffHz);
+	Complex peak = MeasureResponse<double>(BiquadShape::Peaking, cutoffHz, quality, peakDb, cutoffHz);
 
 	VHAL_CHECK(std::fabs(std::abs(low) - quality) <= 1e-5);
 	VHAL_CHECK(std::fabs(std::abs(high) - quality) <= 1e-5);
@@ -186,7 +179,7 @@ void CheckGainsAtCutoff() {
 // The final value of a unit step through a low-pass of Q = 1/sqrt(2), for one cut-off. Bound 1e-5.
 float StepFinalError(double cutoff) {
 	Biquad<float> filter;
-	filter.Set(BiquadDesign<float>().LowPass().CutoffHz(cutoff).SampleHz(1000.0).Quality(lowQ).Coefficients());
+	SetShape<float>(filter, BiquadShape::LowPass, cutoff, 1000.0, lowQ, 0.0);
 	float output = 0.0f;
 	for (int step = 0; step < 20000; ++step) {
 		output = filter.Process(1.0f);
@@ -206,7 +199,7 @@ void CheckLowPassStepOvershoot() {
 	// Q = 1 / sqrt(2) at fc / fs = 0.005: the continuous overshoot is exp(-pi) = 4.32 %. The pre-warped design keeps it within 0.3
 	// percentage points.
 	Biquad<float> filter;
-	filter.Set(BiquadDesign<float>().LowPass().CutoffHz(5.0).SampleHz(1000.0).Quality(lowQ).Coefficients());
+	SetShape<float>(filter, BiquadShape::LowPass, 5.0, 1000.0, lowQ, 0.0);
 	double peak = 0.0;
 	for (int step = 0; step < 4000; ++step) {
 		peak = std::max(peak, static_cast<double>(filter.Process(1.0f)));
@@ -236,9 +229,9 @@ void CheckFixedAndRunTimeAgainstDouble() {
 
 	FixedNotch fixed;
 	Biquad<float> runTime;
-	runTime.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0).Coefficients());
+	VHAL_CHECK(runTime.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == BiquadStatus::Applied);
 	Biquad<double> reference;
-	reference.Set(BiquadDesign<double>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0).Coefficients());
+	VHAL_CHECK(reference.Set(BiquadDesign<double>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == BiquadStatus::Applied);
 	double worstFixed = 0.0;
 	double worstRunTime = 0.0;
 	for (int step = 0; step < 500; ++step) {
@@ -257,8 +250,7 @@ void CheckNotchRemovesResonance() {
 	// taken from 2 s, where the residue is below 1e-4 of the input. Both tones are whole cycles in the 1 s window.
 	// Bound: the 50 Hz amplitude at most 1e-3; the 120 Hz amplitude within 1e-3 of the cookbook gain.
 	Biquad<float> filter;
-	BiquadDetail::Section<float, float> section = BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0).Coefficients();
-	filter.Set(section);
+	VHAL_CHECK(filter.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == BiquadStatus::Applied);
 
 	const int windowStart = 2000;
 	const int windowLength = 1000;
@@ -288,39 +280,15 @@ void CheckNotchRemovesResonance() {
 }
 
 
-// The section of a shape in the design type of the signal and coefficient types (the run-time design), and in double.
-template<RealType Signal, RealType Coefficient>
-BiquadDetail::Section<Signal, Coefficient> IqSectionOf(BiquadShape shape, double cutoff, double rate, double quality, double dB) {
-	BiquadDesign<Signal, Coefficient> design;
-	switch (shape) {
-		case BiquadShape::LowPass:
-			return design.LowPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
-		case BiquadShape::HighPass:
-			return design.HighPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
-		case BiquadShape::BandPass:
-			return design.BandPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
-		case BiquadShape::Notch:
-			return design.Notch().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
-		default:
-			return design.Peaking().CutoffHz(cutoff).SampleHz(rate).Quality(quality).GainDb(dB).Coefficients();
-	}
-}
-
-
-BiquadDetail::Section<double, double> DoubleSectionOf(BiquadShape shape, double cutoff, double rate, double quality, double dB) {
-	return IqSectionOf<double, double>(shape, cutoff, rate, quality, dB);
-}
-
-
-// The largest output difference of an IQ section from the double design of the same shape, over a multitone. The input is the
+// The largest output difference of an IQ section from the double section of the same shape, over a multitone. The input is the
 // IQ-quantized value, so both sections see the same samples (an IQ value is exact in double).
 template<RealType IqType, RealType Coefficient>
 double MaxIqDifference(BiquadShape shape, double cutoff, double rate, int samples, double quality, double dB) {
 	Biquad<double> reference;
-	reference.Set(DoubleSectionOf(shape, cutoff, rate, quality, dB));
+	SetShape<double>(reference, shape, cutoff, rate, quality, dB);
 
 	Biquad<IqType, Coefficient> fixedPoint;
-	fixedPoint.Set(IqSectionOf<IqType, Coefficient>(shape, cutoff, rate, quality, dB));
+	SetShape<IqType, Coefficient>(fixedPoint, shape, cutoff, rate, quality, dB);
 
 	double worst = 0.0;
 	for (int step = 0; step < samples; ++step) {
@@ -339,8 +307,8 @@ double MaxIqDifference(BiquadShape shape, double cutoff, double rate, int sample
 
 
 void CheckIq24AgainstDouble() {
-	// fc / fs = 0.01, IQ<24> signal and coefficients, multitone of amplitude 0.75 over 2000 samples. Analysis of the bound: the
-	// coefficients are rounded to 2^-25 each. The DC gain of the low-pass is b0 * 4 / dc with b0 = K^2 n = 9.6e-4, and one unit of b0 is
+	// fc / fs = 0.01, IQ<24> signal and coefficients, multitone of amplitude 0.75 over 2000 samples. Analysis of the bound: each coefficient
+	// is rounded to the grid of 2^-24 (an error of at most 2^-25). The DC gain of the low-pass is b0 * 4 / dc with b0 = K^2 n = 9.6e-4, and one unit of b0 is
 	// 6.0e-8, so the rounding of b0 moves the gain by at most 0.5 * 6.0e-8 / 9.6e-4 = 3.1e-5, which is 2.3e-5 for the amplitude 0.75.
 	// Bound 1e-4 covers that and the output rounding. Measured 8.5e-6.
 	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<24>>(BiquadShape::LowPass, 10.0, 1000.0, 2000, lowQ, 0.0) <= 1e-4));
@@ -369,13 +337,64 @@ void CheckIqShapesAgainstDouble() {
 }
 
 
+void CheckRunTimeRefusalKeepsCoefficients() {
+	// A peak of 20 dB at 200 Hz, fs = 1000 Hz and Q = 0.25 in IQ<24> with IQ<27> coefficients: K = tan(pi 0.2) = 0.7265, A = 3.162,
+	// the damping K / Q = 2.906, and n = 1 / (1 + K/(AQ) + K^2) = 0.4087. The numerator term 2 (K/Q) A n = 7.51 is above 4, so the design
+	// does not fit and is refused. The refused section keeps the coefficients of the earlier design, so the output is the same as
+	// a filter that never saw the refused design. A float section takes the same design, since a float coefficient fits when finite.
+	const int samples = 500;
+	Biquad<IQ<24>, IQ<27>> kept;
+	VHAL_CHECK(kept.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(lowQ)) == BiquadStatus::Applied);
+	Biquad<IQ<24>, IQ<27>> refused;
+	VHAL_CHECK(refused.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(lowQ)) == BiquadStatus::Applied);
+	BiquadDesign<IQ<24>, IQ<27>, BiquadShape::Peaking> peak =
+		BiquadDesign<IQ<24>, IQ<27>>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0);
+	VHAL_CHECK(!peak.Fits());
+	VHAL_CHECK(refused.Set(peak) == BiquadStatus::CoefficientOutOfRange);
+
+	bool same = true;
+	for (int step = 0; step < samples; ++step) {
+		IQ<24> input = IQ<24>::FromFloat(static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * 3.0 * step / 1000.0)));
+		if (kept.Process(input).raw != refused.Process(input).raw) {
+			same = false;
+		}
+	}
+	VHAL_CHECK(same);
+
+	Biquad<float> floatPeak;
+	VHAL_CHECK(floatPeak.Set(BiquadDesign<float>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0)) == BiquadStatus::Applied);
+}
+
+
+void CheckResetClearsNan() {
+	// A NaN input makes the state of a floating-point section NaN for every later output. Reset clears the state, so the output after it is the
+	// output of a new filter.
+	Biquad<float> filter;
+	SetShape<float>(filter, BiquadShape::LowPass, 10.0, 1000.0, lowQ, 0.0);
+	filter.Process(std::numeric_limits<float>::quiet_NaN());
+	VHAL_CHECK(std::isnan(filter.Process(0.0f)));
+	filter.Reset();
+
+	Biquad<float> fresh;
+	SetShape<float>(fresh, BiquadShape::LowPass, 10.0, 1000.0, lowQ, 0.0);
+	bool same = true;
+	for (int step = 0; step < 100; ++step) {
+		float input = static_cast<float>(std::sin(0.1 * step));
+		if (filter.Process(input) != fresh.Process(input)) {
+			same = false;
+		}
+	}
+	VHAL_CHECK(same);
+}
+
+
 void CheckSquareWaveAgainstDouble() {
 	// Q = 2 at 10 Hz with a 10 Hz square wave of amplitude 1: the fundamental sits at the resonance, so the output reaches about 2.5.
-	// The IQ<24> section is compared with the double design sample by sample. Bound 1e-3.
+	// The IQ<24> section is compared with the double section of the same design sample by sample. Bound 1e-3.
 	Biquad<double> reference;
-	reference.Set(BiquadDesign<double>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(2.0).Coefficients());
+	SetShape<double>(reference, BiquadShape::LowPass, 10.0, 1000.0, 2.0, 0.0);
 	Biquad<IQ<24>, IQ<27>> fixedPoint;
-	fixedPoint.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(2.0).Coefficients());
+	SetShape<IQ<24>, IQ<27>>(fixedPoint, BiquadShape::LowPass, 10.0, 1000.0, 2.0, 0.0);
 	double worst = 0.0;
 	for (int step = 0; step < 1000; ++step) {
 		IQ<24> input = IQ<24>::FromFloat(((step / 50) % 2) == 0 ? 1.0f : -1.0f);
@@ -402,5 +421,7 @@ int main() {
 	CheckIq20Coefficients27AgainstDouble();
 	CheckIqShapesAgainstDouble();
 	CheckSquareWaveAgainstDouble();
+	CheckRunTimeRefusalKeepsCoefficients();
+	CheckResetClearsNan();
 	return VhalCheck::Finish("TestBiquad");
 }
