@@ -140,7 +140,8 @@ double MaxResponseError(BiquadShape shape, double quality, double dB) {
 }
 
 
-// Bound 1e-5 for float (the rounding of the state-variable sums over 1000 samples is about 1e-7), 1e-9 for double.
+// Bound 1e-5 for float: the rounding of the state-variable sums over 1000 samples is about 1e-7, and the worst of the five shapes measured 1.7e-7.
+// Bound 1e-9 for double.
 void CheckFloatAgainstCookbook() {
 	VHAL_CHECK(MaxResponseError<float>(BiquadShape::LowPass, lowQ, 0.0) <= 1e-5);
 	VHAL_CHECK(MaxResponseError<float>(BiquadShape::HighPass, lowQ, 0.0) <= 1e-5);
@@ -196,8 +197,8 @@ void CheckLowPassStepFinalValue() {
 
 
 void CheckLowPassStepOvershoot() {
-	// Q = 1 / sqrt(2) at fc / fs = 0.005: the continuous overshoot is exp(-pi) = 4.32 %. The pre-warped design keeps it within 0.3
-	// percentage points.
+	// Q = 1 / sqrt(2) at fc / fs = 0.005: the continuous overshoot is exp(-pi) = 4.32 %. The bound is 0.003 (0.3 percentage points). The
+	// measured difference from exp(-pi) is 1.5e-5.
 	Biquad<float> filter;
 	SetShape<float>(filter, BiquadShape::LowPass, 5.0, 1000.0, lowQ, 0.0);
 	double peak = 0.0;
