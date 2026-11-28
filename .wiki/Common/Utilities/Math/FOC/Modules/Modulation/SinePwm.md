@@ -4,6 +4,8 @@ Centred sine PWM: the modulator that turns the voltage vector into the three dut
 `Common/Utilities/Math/FOC/Modules/Modulation/SinePwm.h`.
 
 ```cpp
+#include <Utilities/Math/FOC/Loop.h>
+
 using Drive = FOC::Loop<+[] {
 	return FOC::LoopBuilder<IQ<24, 64>>().AbsoluteSensor(4).VoltageMode().SinePwm();
 }>;

@@ -4,12 +4,17 @@ The voltage torque path: the d-axis voltage is zero and the q-axis voltage is th
 `Common/Utilities/Math/FOC/Modules/Torque/VoltageMode.h`.
 
 ```cpp
+#include <Utilities/Math/FOC/Loop.h>
+
 using Drive = FOC::Loop<+[] {
 	return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
 }>;
 
 Drive drive;
-drive.SetMechanicalAngle(0.0f).SetCommand(0.25f).Resolve();
+
+void Step() {
+	drive.SetMechanicalAngle(0.0f).SetCommand(0.25f).Resolve();
+}
 ```
 
 ## Method

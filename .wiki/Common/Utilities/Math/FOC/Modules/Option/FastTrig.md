@@ -4,6 +4,8 @@ An option for the float path of the modulator: `FastSin` and `FastCos` of `IQMat
 Header: `Common/Utilities/Math/FOC/Modules/Option/FastTrig.h`.
 
 ```cpp
+#include <Utilities/Math/FOC/Loop.h>
+
 using Smallest = FOC::Loop<+[] {
 	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().VoltageMode().SinePwm();
 }>;

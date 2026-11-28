@@ -4,12 +4,17 @@ The angle source of a loop with an absolute sensor of the mechanical angle (a ma
 Header: `Common/Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h`.
 
 ```cpp
+#include <Utilities/Math/FOC/Loop.h>
+
 using Servo = FOC::Loop<+[] {
 	return FOC::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
 }>;
 
 Servo servo;
-servo.SetMechanicalAngle(0.25f).SetCommand(0.2f).Resolve();
+
+void Step() {
+	servo.SetMechanicalAngle(0.25f).SetCommand(0.2f).Resolve();
+}
 ```
 
 ## Methods

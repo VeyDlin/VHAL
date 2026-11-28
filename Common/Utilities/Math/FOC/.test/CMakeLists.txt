@@ -8,6 +8,8 @@ vhal_test(
 
 vhal_size(size/Size.cmake)
 
+vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS FOC)
+
 vhal_fail(
   CompileFail
   INCLUDES

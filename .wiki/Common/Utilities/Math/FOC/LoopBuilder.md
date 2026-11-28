@@ -5,7 +5,13 @@
 every module method is on it. The header is `Utilities/Math/FOC/FOC.h`, which [Loop.h](Loop.md) includes.
 
 ```cpp
-FOC::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
+#include <Utilities/Math/FOC/Loop.h>
+
+using Servo = FOC::Loop<+[] {
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
+}>;
+
+Servo servo;
 ```
 
 ## Rules
