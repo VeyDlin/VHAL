@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/Filter/Arithmetic.h>
 #include <concepts>
 #include <cstdint>
 
@@ -24,7 +25,7 @@ constexpr std::uint32_t RoundedUnits(T duty, std::uint32_t units) {
 		if (raw >= T::one) {
 			return units;
 		}
-		int64 scaled = (raw * static_cast<int64>(units) + (int64(1) << (T::q - 1))) >> T::q;
+		int64 scaled = FilterArithmetic::RoundShift(raw * static_cast<int64>(units), T::q);
 		return static_cast<std::uint32_t>(scaled);
 	} else {
 		if (!(duty > T(0))) {

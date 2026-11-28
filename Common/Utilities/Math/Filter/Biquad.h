@@ -118,8 +118,7 @@ constexpr T Step(const Section<T, Coefficient>& coefficients, State<T>& state, T
 			- static_cast<int64>(state.y1.raw) * coefficients.a1.raw
 			- static_cast<int64>(state.y2.raw) * coefficients.a2.raw
 			+ state.carry;
-		int64 rounded = (sum + (int64(1) << (shift - 1))) >> shift;
-		T output = T::FromRaw(IQDetail::SaturateRaw(rounded));
+		T output = T::FromRaw(IQDetail::SaturateRaw(FilterArithmetic::RoundShift(sum, shift)));
 		int64 remainder = sum - static_cast<int64>(output.raw) * (int64(1) << shift);
 		int64 half = int64(1) << (shift - 1);
 		state.carry = std::clamp(remainder, -half, half);
