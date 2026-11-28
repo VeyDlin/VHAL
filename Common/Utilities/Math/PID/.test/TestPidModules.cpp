@@ -338,6 +338,28 @@ void CheckBackCalculationSetter() {
 }
 
 
+// An inverted plant with a dead zone [85, 95] on [0, 360), Kp = 1. The values are worked out from the rules before the run.
+// r = 200, y = 50: e = 150 stays, but its path 50 -> 200 crosses the zone, so the error takes the other way, 150 - 360 = -210, and
+// inverted it is +210. r = 50, y = 200: e = -150, the path 200 -> 50 crosses the zone, so the error is -150 + 360 = 210 and inverted -210.
+// r = 300, y = 20: e = 280 wraps to -80; the path -60 -> 20 does not reach the zone or its copy one cycle lower (-275 to -265), so the
+// error stays -80 and inverted it is +80.
+void CheckInvertedDeadZone() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1.0f).Inverted().CyclicInput(0.0f, 360.0f).DeadZone(85.0f, 95.0f).FixedRate(1000);
+	}>;
+
+	Pid pid;
+	pid.SetReference(200.0f).SetFeedback(50.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), 210.0, 1e-4);
+
+	pid.SetReference(50.0f).SetFeedback(200.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), -210.0, 1e-4);
+
+	pid.SetReference(300.0f).SetFeedback(20.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), 80.0, 1e-4);
+}
+
+
 // Derivative on measurement with a cyclic input over [0, 360): the measurement moves from 350 to 0, which is +10 degrees. The change of
 // -y is 350 and wraps to -10, so D = -Kd dy/dt = -0.5 * 10 / 0.001 = -5000. The unfiltered term gives that at once.
 void CheckDerivativeOnMeasurementWraps() {
@@ -672,6 +694,7 @@ int main() {
 	CheckTrackError();
 	CheckCyclicInput();
 	CheckBackCalculationSetter();
+	CheckInvertedDeadZone();
 	CheckDerivativeOnMeasurementWraps();
 	CheckDerivativeOnMeasurementWrapsFiltered();
 	CheckDerivativeAcrossAntipode();
