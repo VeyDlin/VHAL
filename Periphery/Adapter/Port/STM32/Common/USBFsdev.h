@@ -2,6 +2,7 @@
 #include <Adapter/USBDeviceAdapter.h>
 #include <Adapter/Utilities/USBTypes.h>
 #include <System/System.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <concepts>
 #include <cstdint>
 #include <span>
@@ -1041,9 +1042,9 @@ protected:
 	// Packet memory is written as 16-bit elements, the first byte in the low half, as the controller expects.
 	void CopyToPma(uint32 offset, std::span<const uint8> data) const {
 		for (uint32 index = 0; index < data.size(); index += 2) {
-			uint16 low = data[index];
-			uint16 high = index + 1 < data.size() ? data[index + 1] : static_cast<uint16>(0);
-			WritePma(offset + index, static_cast<uint16>(low | (high << 8)));
+			uint8 low = data[index];
+			uint8 high = index + 1 < data.size() ? data[index + 1] : static_cast<uint8>(0);
+			WritePma(offset + index, ByteConverter::Create(high, low));
 		}
 	}
 
@@ -1051,9 +1052,9 @@ protected:
 	void CopyFromPma(uint32 offset, std::span<uint8> target) const {
 		for (uint32 index = 0; index < target.size(); index += 2) {
 			uint16 value = ReadPma(offset + index);
-			target[index] = static_cast<uint8>(value & 0xFF);
+			target[index] = ByteConverter::GetLow(value);
 			if (index + 1 < target.size()) {
-				target[index + 1] = static_cast<uint8>(value >> 8);
+				target[index + 1] = ByteConverter::GetHigh(value);
 			}
 		}
 	}
