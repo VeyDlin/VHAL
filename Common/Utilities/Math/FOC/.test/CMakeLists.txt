@@ -5,3 +5,9 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Common")
+
+vhal_fail(
+  CompileFail
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Common")
