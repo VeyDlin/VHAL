@@ -615,7 +615,9 @@ private:
 
 	// The derivative term of this step. The source is the error (with the set-point weight c), or the measurement with its sign
 	// reversed for DerivativeOnMeasurement. Without a filter the term is Kd times the difference over the sampling time. With a
-	// filter it is N (Kd s - LPF(Kd s)), a first-order high-pass of corner N.
+	// filter it is the first-order low-pass of that term, corner N (1/s), in backward Euler: p/(1+p) times the term plus 1/(1+p) times
+	// the previous output, p = N Ts. The change is wrapped before it is filtered, so a cyclic filtered derivative is the filter of the
+	// unwrapped signal.
 	Type DerivativeTerm(Type wrapped, Type error, Type dt) {
 		if constexpr (!Has<Tag::Derivative>) {
 			return Type(0);
@@ -629,18 +631,19 @@ private:
 
 			Type gain = DerivativeGain();
 
+			Type change = source - derivative.value.previous;
+			derivative.value.previous = source;
+			if constexpr (Has<Tag::CyclicInput>) {
+				change = WrapChange(change);
+			}
+			Type rate = gain * change / dt;
+
 			if constexpr (Has<Tag::DerivativeFilter>) {
-				Type scaled = gain * source;
-				Type filtered = derivativeFilter.value.gain * scaled + derivativeFilter.value.feedback * derivativeFilter.value.output;
+				Type filtered = derivativeFilter.value.gain * rate + derivativeFilter.value.feedback * derivativeFilter.value.output;
 				derivativeFilter.value.output = filtered;
-				return built.settings.filterFrequency * (scaled - filtered);
+				return filtered;
 			} else {
-				Type change = source - derivative.value.previous;
-				derivative.value.previous = source;
-				if constexpr (Has<Tag::CyclicInput>) {
-					change = WrapChange(change);
-				}
-				return gain * change / dt;
+				return rate;
 			}
 		}
 	}

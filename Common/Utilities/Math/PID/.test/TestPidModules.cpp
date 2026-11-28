@@ -304,6 +304,74 @@ void CheckCyclicInput() {
 }
 
 
+// Derivative on measurement with a cyclic input over [0, 360): the measurement moves from 350 to 0, which is +10 degrees. The change of
+// -y is 350 and wraps to -10, so D = -Kd dy/dt = -0.5 * 10 / 0.001 = -5000. The unfiltered term gives that at once.
+void CheckDerivativeOnMeasurementWraps() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Derivative(0.5f).DerivativeOnMeasurement().CyclicInput(0.0f, 360.0f).FixedRate(1000);
+	}>;
+
+	Pid pid;
+	for (int step = 0; step < 10; ++step) {
+		pid.SetReference(0.0f).SetFeedback(350.0f).Resolve();
+	}
+	pid.SetReference(0.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), -5000.0, 1e-2);
+}
+
+
+// The same step through the filter with N = 50 1/s: the filter is settled at zero after the steady measurement, so the first step gives
+// p/(1+p) times the term, p = N Ts = 0.05: -5000 * 0.05 / 1.05.
+void CheckDerivativeOnMeasurementWrapsFiltered() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>()
+			.Derivative(0.5f)
+			.DerivativeOnMeasurement()
+			.DerivativeFilter(50.0f)
+			.CyclicInput(0.0f, 360.0f)
+			.FixedRate(1000);
+	}>;
+
+	Pid pid;
+	for (int step = 0; step < 2000; ++step) {
+		pid.SetReference(0.0f).SetFeedback(350.0f).Resolve();
+	}
+	pid.SetReference(0.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), -5000.0 * 0.05 / 1.05, 1e-2);
+}
+
+
+// Derivative on the error with a cyclic input: the reference 0 and the feedback 179 give the error -179; the feedback 181 gives -181,
+// which wraps to +179. The change 358 wraps to -2, so D = Kd (-2) / Ts = -1000 for Kd = 0.5.
+void CheckDerivativeAcrossAntipode() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Derivative(0.5f).CyclicInput(0.0f, 360.0f).FixedRate(1000);
+	}>;
+
+	Pid pid;
+	for (int step = 0; step < 10; ++step) {
+		pid.SetReference(0.0f).SetFeedback(179.0f).Resolve();
+	}
+	pid.SetReference(0.0f).SetFeedback(181.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), -1000.0, 1e-2);
+}
+
+
+// The same crossing through the filter, after it has settled: p/(1+p) times -1000 with N = 50 1/s.
+void CheckDerivativeAcrossAntipodeFiltered() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Derivative(0.5f).DerivativeFilter(50.0f).CyclicInput(0.0f, 360.0f).FixedRate(1000);
+	}>;
+
+	Pid pid;
+	for (int step = 0; step < 2000; ++step) {
+		pid.SetReference(0.0f).SetFeedback(179.0f).Resolve();
+	}
+	pid.SetReference(0.0f).SetFeedback(181.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), -1000.0 * 0.05 / 1.05, 1e-2);
+}
+
+
 // A dead zone [85, 95] on [0, 360): a reference in the zone moves to the nearer edge, and a tie goes to the start. A reference of 92 is
 // moved to 95, and the path 0 -> 95 crosses the zone, so the error goes the other way: 95 - 360 = -265.
 void CheckDeadZone() {
@@ -570,6 +638,10 @@ int main() {
 	CheckFreezable();
 	CheckTrackError();
 	CheckCyclicInput();
+	CheckDerivativeOnMeasurementWraps();
+	CheckDerivativeOnMeasurementWrapsFiltered();
+	CheckDerivativeAcrossAntipode();
+	CheckDerivativeAcrossAntipodeFiltered();
 	CheckDeadZone();
 	CheckDeadZoneClamped();
 	CheckSettled();

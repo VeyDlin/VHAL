@@ -199,10 +199,11 @@ With sampling time `Ts` (the reciprocal of the rate), reference `r`, feedback `y
 
 - Proportional: `P = Kp (b r - y)` with set-point weight `b` (1 without `SetpointWeights`).
 - Integral: `I(k) = I(k-1) + Ki e(k) Ts`, clamped by the integrator limits.
-- Derivative: `D = Kd (s(k) - s(k-1)) / Ts`, with `s` the derivative source (`c r - y`, or `-y` for `DerivativeOnMeasurement`). An
-  angle difference is wrapped into half a cycle with `CyclicInput`.
-- Filtered derivative: `D = N (Kd s - LPF(Kd s))`, where `LPF` is a first-order low-pass with time constant `1 / N`, discretised
-  backward Euler.
+- Derivative: `D = Kd (s(k) - s(k-1)) / Ts`, with `s` the derivative source (`c r - y`, or `-y` for `DerivativeOnMeasurement`). With
+  `CyclicInput`, the difference `s(k) - s(k-1)` is wrapped into half a cycle before it is used.
+- Filtered derivative: `D(k) = p/(1+p) Kd (s(k) - s(k-1)) / Ts + D(k-1)/(1+p)`, with `p = N Ts`. This is a first-order low-pass of
+  corner `N` (in 1/s) applied to the unfiltered derivative, discretised backward Euler. With `CyclicInput` the difference is wrapped
+  first, so the result is the filter of the unwrapped signal.
 - Output: `u = P + I + D + ff`, limited by `OutputLimits`, then rate-limited by `OutputRateLimit` toward the limited value.
 
 The sources of the forms are Astrom and Hagglund, *PID Controllers: Theory, Design and Tuning*, 2nd ed., ISA 1995.
