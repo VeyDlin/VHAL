@@ -109,6 +109,11 @@ public:
 // Only the setter of the configured form is declared.
 template<RealType T, bool symmetric>
 class RateSlopes {
+private:
+	T risingSlope{};
+	T fallingSlope{};
+
+
 public:
 	constexpr RateSlopes(T rising, T falling) : risingSlope(rising), fallingSlope(falling) {
 	}
@@ -133,16 +138,15 @@ protected:
 	constexpr T FallStep(T period) const {
 		return fallingSlope * period;
 	}
-
-
-private:
-	T risingSlope{};
-	T fallingSlope{};
 };
 
 
 template<RealType T>
 class RateSlopes<T, true> {
+private:
+	T symmetricSlope{};
+
+
 public:
 	// The second argument is the falling slope of the asymmetric form; a symmetric limiter has only the one slope.
 	constexpr RateSlopes(T slope, T) : symmetricSlope(slope) {
@@ -163,10 +167,6 @@ protected:
 	constexpr T FallStep(T period) const {
 		return symmetricSlope * period;
 	}
-
-
-private:
-	T symmetricSlope{};
 };
 
 
@@ -200,6 +200,7 @@ public:
 private:
 	static constexpr decltype(Make()) config = Make();
 	static constexpr bool fixedPeriod = config.HasPeriod();
+	Real value{};
 
 	static_assert(
 		config.HasSymmetric() || (config.HasRising() && config.HasFalling()),
@@ -251,10 +252,6 @@ public:
 	void Step(Real target, Real period) requires (!fixedPeriod) {
 		value = Motion::MoveToward<Real>(value, target, this->RiseStep(period), this->FallStep(period));
 	}
-
-
-private:
-	Real value{};
 };
 
 
