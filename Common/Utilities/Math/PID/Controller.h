@@ -613,7 +613,7 @@ private:
 			Type candidate = integrator + (gain * error) * dt;
 
 			if constexpr (Has<Tag::ConditionalIntegration>) {
-				Type unsaturated = base + candidate;
+				Type unsaturated = base + integrator;
 				bool aboveMaximum = unsaturated > outputLimits.value.maximum && error > Type(0);
 				bool belowMinimum = unsaturated < outputLimits.value.minimum && error < Type(0);
 				if (aboveMaximum || belowMinimum) {
