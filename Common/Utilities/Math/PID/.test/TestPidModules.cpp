@@ -181,6 +181,43 @@ void CheckBackCalculation() {
 }
 
 
+// The one known difference of back-calculation from the old class. The old filter form added the excess of the previous step
+// (PidController.h:568, I(k) = I(k-1) + (Ki e + Kb excess(k-1)) Ts); the new form adds the excess of this step. In the saturated case of
+// CheckBackCalculation, the old form gives I = 5, 9.8, 14.36 after three steps and the new form 4.8, 9.36, 13.692. The integrator states
+// differ by 0.668 at step 3. The difference is not lost: the old form applies the excess one step later, so the output at step 4 (limits
+// widened, the excess is zero) is the same, 18.692, in both forms.
+void CheckBackCalculationOldFormDifference() {
+	double kb = 50.0;
+	double ts = 0.001;
+	double c = 1000.0 * 5.0 * ts;
+
+	// The old form, simulated: the increment of step k carries the excess of step k - 1; the saturated output is 1.
+	double oldIntegrator = 0.0;
+	double previousExcess = 0.0;
+	for (int step = 1; step <= 3; ++step) {
+		oldIntegrator = oldIntegrator + c + kb * ts * previousExcess;
+		previousExcess = 1.0 - oldIntegrator;
+	}
+	VHAL_CHECK_NEAR(oldIntegrator, 14.36, 1e-6);
+
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Integral(1000.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(50.0f).FixedRate(1000);
+	}>;
+
+	Pid pid;
+	for (int step = 0; step < 3; ++step) {
+		pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
+	}
+	pid.SetOutputLimits(-1000.0f, 1000.0f);
+	pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
+
+	// The output at step 4 is the integrator of step 3 plus c, so it reveals the new integrator state.
+	double newIntegrator = static_cast<double>(pid.Get()) - c;
+	VHAL_CHECK_NEAR(newIntegrator, 13.692, 1e-3);
+	VHAL_CHECK_NEAR(oldIntegrator - newIntegrator, 0.668, 1e-3);
+}
+
+
 // The feedforward term is added to the sum: with the error zero the output is the feedforward value.
 void CheckFeedforward() {
 	using Pid = PID::Controller<+[] {
@@ -454,6 +491,7 @@ int main() {
 	CheckIntegratorLimits();
 	CheckConditionalIntegration();
 	CheckBackCalculation();
+	CheckBackCalculationOldFormDifference();
 	CheckFeedforward();
 	CheckInverted();
 	CheckTracking();
