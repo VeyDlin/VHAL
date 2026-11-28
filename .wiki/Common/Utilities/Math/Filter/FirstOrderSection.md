@@ -28,7 +28,7 @@ IQ<24> FilterIq(IQ<24> input) {
 
 | Member | Description |
 |---|---|
-| `void Set(const Discretize::FirstOrderCoefficients<T>&)` | Sets the coefficients; the state is kept. |
+| `SectionStatus Set(const Discretize::FirstOrderCoefficients<T>&)` | Applies the coefficients; the state is kept. Returns `SectionStatus::CoefficientOutOfRange` and keeps the previous coefficients when one of `b0`, `b1`, `a1` does not fit: an IQ coefficient has magnitude at most 4, a float coefficient is finite. |
 | `T Process(T input)` | One sample. |
 | `void Reset()` | Clears the history. A NaN in the state would otherwise stay there. |
 

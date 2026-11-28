@@ -21,13 +21,6 @@ enum class BiquadShape {
 };
 
 
-// The result of a run-time setter. A refused design leaves the coefficients of the section as they were.
-enum class BiquadStatus {
-	Applied,
-	CoefficientOutOfRange
-};
-
-
 // The coefficients of the direct form I section of an IQ type: H(z) = (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2).
 template<RealType C>
 struct BiquadCoefficients {
@@ -473,11 +466,11 @@ private:
 public:
 	// Applies the design when every coefficient fits; otherwise the coefficients stay as they were and the status says so.
 	template<BiquadShape Shape>
-	BiquadStatus Set(const BiquadDesign<T, Coefficient, Shape>& design) {
+	SectionStatus Set(const BiquadDesign<T, Coefficient, Shape>& design) {
 		if (!design.TryCoefficients(coefficients)) {
-			return BiquadStatus::CoefficientOutOfRange;
+			return SectionStatus::CoefficientOutOfRange;
 		}
-		return BiquadStatus::Applied;
+		return SectionStatus::Applied;
 	}
 
 

@@ -87,19 +87,19 @@ void SetShape(Biquad<Signal, Coefficient>& filter, BiquadShape shape, double cut
 	BiquadDesign<Signal, Coefficient> design;
 	switch (shape) {
 		case BiquadShape::LowPass:
-			VHAL_CHECK(filter.Set(design.LowPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			VHAL_CHECK(filter.Set(design.LowPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == SectionStatus::Applied);
 			break;
 		case BiquadShape::HighPass:
-			VHAL_CHECK(filter.Set(design.HighPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			VHAL_CHECK(filter.Set(design.HighPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == SectionStatus::Applied);
 			break;
 		case BiquadShape::BandPass:
-			VHAL_CHECK(filter.Set(design.BandPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			VHAL_CHECK(filter.Set(design.BandPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == SectionStatus::Applied);
 			break;
 		case BiquadShape::Notch:
-			VHAL_CHECK(filter.Set(design.Notch().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == BiquadStatus::Applied);
+			VHAL_CHECK(filter.Set(design.Notch().CutoffHz(cutoff).SampleHz(rate).Quality(quality)) == SectionStatus::Applied);
 			break;
 		default:
-			VHAL_CHECK(filter.Set(design.Peaking().CutoffHz(cutoff).SampleHz(rate).Quality(quality).GainDb(dB)) == BiquadStatus::Applied);
+			VHAL_CHECK(filter.Set(design.Peaking().CutoffHz(cutoff).SampleHz(rate).Quality(quality).GainDb(dB)) == SectionStatus::Applied);
 			break;
 	}
 }
@@ -230,9 +230,9 @@ void CheckFixedAndRunTimeAgainstDouble() {
 
 	FixedNotch fixed;
 	Biquad<float> runTime;
-	VHAL_CHECK(runTime.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == BiquadStatus::Applied);
+	VHAL_CHECK(runTime.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == SectionStatus::Applied);
 	Biquad<double> reference;
-	VHAL_CHECK(reference.Set(BiquadDesign<double>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == BiquadStatus::Applied);
+	VHAL_CHECK(reference.Set(BiquadDesign<double>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == SectionStatus::Applied);
 	double worstFixed = 0.0;
 	double worstRunTime = 0.0;
 	for (int step = 0; step < 500; ++step) {
@@ -251,7 +251,7 @@ void CheckNotchRemovesResonance() {
 	// taken from 2 s, where the residue is below 1e-4 of the input. Both tones are whole cycles in the 1 s window.
 	// Bound: the 50 Hz amplitude at most 1e-3; the 120 Hz amplitude within 1e-3 of the cookbook gain.
 	Biquad<float> filter;
-	VHAL_CHECK(filter.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == BiquadStatus::Applied);
+	VHAL_CHECK(filter.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0)) == SectionStatus::Applied);
 
 	const int windowStart = 2000;
 	const int windowLength = 1000;
@@ -345,13 +345,13 @@ void CheckRunTimeRefusalKeepsCoefficients() {
 	// a filter that never saw the refused design. A float section takes the same design, since a float coefficient fits when finite.
 	const int samples = 500;
 	Biquad<IQ<24>, IQ<27>> kept;
-	VHAL_CHECK(kept.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(lowQ)) == BiquadStatus::Applied);
+	VHAL_CHECK(kept.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(lowQ)) == SectionStatus::Applied);
 	Biquad<IQ<24>, IQ<27>> refused;
-	VHAL_CHECK(refused.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(lowQ)) == BiquadStatus::Applied);
+	VHAL_CHECK(refused.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(10.0).SampleHz(1000.0).Quality(lowQ)) == SectionStatus::Applied);
 	BiquadDesign<IQ<24>, IQ<27>, BiquadShape::Peaking> peak =
 		BiquadDesign<IQ<24>, IQ<27>>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0);
 	VHAL_CHECK(!peak.Fits());
-	VHAL_CHECK(refused.Set(peak) == BiquadStatus::CoefficientOutOfRange);
+	VHAL_CHECK(refused.Set(peak) == SectionStatus::CoefficientOutOfRange);
 
 	bool same = true;
 	for (int step = 0; step < samples; ++step) {
@@ -363,7 +363,7 @@ void CheckRunTimeRefusalKeepsCoefficients() {
 	VHAL_CHECK(same);
 
 	Biquad<float> floatPeak;
-	VHAL_CHECK(floatPeak.Set(BiquadDesign<float>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0)) == BiquadStatus::Applied);
+	VHAL_CHECK(floatPeak.Set(BiquadDesign<float>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0)) == SectionStatus::Applied);
 }
 
 

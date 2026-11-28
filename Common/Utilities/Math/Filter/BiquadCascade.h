@@ -68,12 +68,12 @@ private:
 
 public:
 	template<BiquadShape Shape>
-	BiquadStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>& design) {
+	SectionStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>& design) {
 		SystemAssert(index < Sections);
 		if (!design.TryCoefficients(coefficients[index])) {
-			return BiquadStatus::CoefficientOutOfRange;
+			return SectionStatus::CoefficientOutOfRange;
 		}
-		return BiquadStatus::Applied;
+		return SectionStatus::Applied;
 	}
 
 

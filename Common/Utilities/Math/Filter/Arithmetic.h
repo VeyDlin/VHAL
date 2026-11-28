@@ -13,6 +13,20 @@ template<typename T, typename Coefficient>
 concept CoefficientOfSignal = (std::floating_point<T> && std::is_same_v<T, Coefficient>) || (IQType<T> && IQType<Coefficient>);
 
 
+// Whether a stored coefficient fits its type C: an IQ coefficient when its magnitude is at most 4 (the range of ProductSumFits), a
+// floating-point coefficient when it is finite. A refused coefficient is not stored.
+template<RealType C>
+constexpr bool FitsCoefficient(C value) {
+	if constexpr (IQType<C>) {
+		return static_cast<int64>(value.raw) <= int64(4) * int64(C::one) && static_cast<int64>(value.raw) >= -int64(4) * int64(C::one);
+	} else {
+		return value - value == C(0);
+	}
+}
+
+
+
+
 // The 64-bit sum of a section with IQ coefficients of type C cannot overflow for a raw input of any value of its signal type (|raw| up to
 // 2^31) and coefficients of magnitude at most 4 (|raw| up to 4 * 2^C::q). A sum of five such products and the carried remainder (at most
 // 2^(C::q - 1)) is below 5 * 2^31 * 4 * 2^C::q + 2^C::q, which is below 2^63 for C::q <= 27. The check is true for floating-point C.
@@ -48,3 +62,10 @@ constexpr T Scale(T signal, Coefficient coefficient) {
 
 
 }
+
+
+// The result of a run-time setter of a section. A refused set leaves the coefficients of the section as they were.
+enum class SectionStatus {
+	Applied,
+	CoefficientOutOfRange
+};

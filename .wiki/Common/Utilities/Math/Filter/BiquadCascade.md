@@ -47,7 +47,7 @@ float Filter(float input) {
 
 | Member | Description |
 |---|---|
-| `BiquadStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>&)` | Applies a run-time design to one section. An index out of range stops the program (`SystemAssert`). A refused design returns `CoefficientOutOfRange` and keeps the section it had. |
+| `SectionStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>&)` | Applies a run-time design to one section. An index out of range stops the program (`SystemAssert`). A refused design returns `CoefficientOutOfRange` and keeps the section it had. |
 | `T Process(T input)` | One sample through all sections in order. |
 | `void Reset()` | Clears the history of every section. |
 

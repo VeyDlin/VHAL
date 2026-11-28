@@ -35,8 +35,13 @@ private:
 	State state;
 
 public:
-	void Set(const Discretize::FirstOrderCoefficients<T>& value) {
+	// Applies the coefficients when each of them fits the type; otherwise they stay as they were and the status says so.
+	SectionStatus Set(const Discretize::FirstOrderCoefficients<T>& value) {
+		if (!FilterArithmetic::FitsCoefficient(value.b0) || !FilterArithmetic::FitsCoefficient(value.b1) || !FilterArithmetic::FitsCoefficient(value.a1)) {
+			return SectionStatus::CoefficientOutOfRange;
+		}
 		coefficients = value;
+		return SectionStatus::Applied;
 	}
 
 

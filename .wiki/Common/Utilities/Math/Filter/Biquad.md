@@ -53,7 +53,7 @@ A coefficient fits when it is within the range the number type holds for the 64-
 
 | Member | Description |
 |---|---|
-| `BiquadStatus Set(const BiquadDesign<T, Coefficient, Shape>&)` | Applies a run-time design. Returns `BiquadStatus::Applied`, or `BiquadStatus::CoefficientOutOfRange` when a coefficient does not fit; the coefficients then stay as they were. The state is kept. |
+| `SectionStatus Set(const BiquadDesign<T, Coefficient, Shape>&)` | Applies a run-time design. Returns `SectionStatus::Applied`, or `SectionStatus::CoefficientOutOfRange` when a coefficient does not fit; the coefficients then stay as they were. The state is kept. |
 | `T Process(T input)` | One sample. |
 | `void Reset()` | Clears the history. A NaN in a floating-point state would otherwise stay there. |
 
@@ -62,8 +62,8 @@ A coefficient fits when it is within the range the number type holds for the 64-
 
 float Filter(float input) {
 	Biquad<float> filter;
-	BiquadStatus status = filter.Set(BiquadDesign<float>().LowPass().CutoffHz(5.0).SampleHz(1000.0).Quality(0.70710678));
-	if (status != BiquadStatus::Applied) {
+	SectionStatus status = filter.Set(BiquadDesign<float>().LowPass().CutoffHz(5.0).SampleHz(1000.0).Quality(0.70710678));
+	if (status != SectionStatus::Applied) {
 		return 0.0f;
 	}
 	return filter.Process(input);
@@ -91,7 +91,7 @@ A refused design keeps the previous section:
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Filter/Biquad.h>
 
-BiquadStatus Refuse(Biquad<IQ<24>, IQ<27>>& filter) {
+SectionStatus Refuse(Biquad<IQ<24>, IQ<27>>& filter) {
 	// A 20 dB peak at 200 Hz with Q = 0.25: the numerator coefficient is 7.51, above the magnitude 4 of an IQ coefficient.
 	return filter.Set(BiquadDesign<IQ<24>, IQ<27>>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0));
 }
