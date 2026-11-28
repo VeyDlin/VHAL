@@ -79,7 +79,7 @@ void ExpectRejected(std::span<const uint8> input, const USBNcmNtbLimits& limits,
 	USBNcmNtb16Status actual = USBNcmNtb16ForEachDatagram(input, limits, count);
 	bool matches = actual == expected && delivered == 0 && USBNcmNtb16Check(input, limits) == expected;
 	if (!matches) {
-		std::fprintf(stderr, "%s:%d: status %d, expected %d, %u datagram(s) delivered\n", file, line, static_cast<int>(actual), static_cast<int>(expected), delivered);
+		std::fprintf(stderr, "%s:%d: status %d, expected %d, %u datagram(s) delivered\n", file, line, static_cast<int>(actual), static_cast<int>(expected), static_cast<unsigned>(delivered));
 		SimTest::failureCount++;
 	}
 }
