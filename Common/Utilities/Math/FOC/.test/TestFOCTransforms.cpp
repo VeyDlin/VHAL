@@ -72,12 +72,14 @@ void ParkChecks(const char* name, double bound) {
 	double maxInverse = 0;
 
 	for (int k = 0; k < sweepSteps; k++) {
-		double angle = FOCCheck::Quantized<T>(2 * pi * k / sweepSteps);
+		// The angle is in turns; the references take the same angle in radians.
+		double turns = FOCCheck::Quantized<T>(static_cast<double>(k) / sweepSteps);
+		double angle = 2 * pi * turns;
 		double alpha = FOCCheck::Quantized<T>(1.1 * std::cos(3 * angle) - 0.2);
 		double beta = FOCCheck::Quantized<T>(0.9 * std::sin(3 * angle));
 
 		ParkTransformation<T> park;
-		typename ParkTransformation<T>::Axis axis{FOCCheck::FromDouble<T>(alpha), FOCCheck::FromDouble<T>(beta), FOCCheck::FromDouble<T>(angle)};
+		typename ParkTransformation<T>::Axis axis{FOCCheck::FromDouble<T>(alpha), FOCCheck::FromDouble<T>(beta), FOCCheck::FromDouble<T>(turns)};
 		park.SetAxis(axis).Resolve();
 
 		double d = alpha * std::cos(angle) + beta * std::sin(angle);
@@ -85,7 +87,7 @@ void ParkChecks(const char* name, double bound) {
 		maxForward = std::fmax(maxForward, std::fabs(FOCCheck::ToDouble(park.GetPark().dAxis) - d));
 		maxForward = std::fmax(maxForward, std::fabs(FOCCheck::ToDouble(park.GetPark().qAxis) - q));
 
-		typename ParkTransformation<T>::Park pk{FOCCheck::FromDouble<T>(d), FOCCheck::FromDouble<T>(q), FOCCheck::FromDouble<T>(angle)};
+		typename ParkTransformation<T>::Park pk{FOCCheck::FromDouble<T>(d), FOCCheck::FromDouble<T>(q), FOCCheck::FromDouble<T>(turns)};
 		park.SetPark(pk).ResolveInverse();
 		maxInverse = std::fmax(maxInverse, std::fabs(FOCCheck::ToDouble(park.GetAxis().alpha) - (d * std::cos(angle) - q * std::sin(angle))));
 		maxInverse = std::fmax(maxInverse, std::fabs(FOCCheck::ToDouble(park.GetAxis().beta) - (d * std::sin(angle) + q * std::cos(angle))));

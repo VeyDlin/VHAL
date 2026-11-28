@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <VHAL.h>
+#include <Utilities/Math/IQMath/IQTrig.h>
 #include <cmath>
 
 
@@ -12,13 +13,13 @@ public:
 	struct Axis {
 		T alpha = 0; // stationary d-axis stator variable
 		T beta = 0;  // stationary q-axis stator variable
-		T angle = 0; // rotating angle
+		T angle = 0; // rotating angle, in turns
 	};
 
 	struct Park {
 		T dAxis = 0; // rotating d-axis stator variable
 		T qAxis = 0; // rotating q-axis stator variable
-		T angle = 0; // rotating angle
+		T angle = 0; // rotating angle, in turns
 	};
 
 
@@ -47,10 +48,10 @@ public:
 
 
 	ParkTransformation& Resolve() {
-		using std::cos;
-		using std::sin;
-		park.dAxis = (axis.alpha * cos(axis.angle)) + (axis.beta * sin(axis.angle));
-		park.qAxis = (axis.beta * cos(axis.angle))  - (axis.alpha * sin(axis.angle));
+		T sinAngle = Sine(axis.angle);
+		T cosAngle = Cosine(axis.angle);
+		park.dAxis = (axis.alpha * cosAngle) + (axis.beta * sinAngle);
+		park.qAxis = (axis.beta * cosAngle) - (axis.alpha * sinAngle);
 
 		return *this;
 	}
@@ -58,10 +59,10 @@ public:
 
 
 	ParkTransformation& ResolveInverse() {
-		using std::cos;
-		using std::sin;
-		axis.alpha = (park.dAxis * cos(park.angle)) - (park.qAxis * sin(park.angle));
-		axis.beta = (park.dAxis * sin(park.angle))  + (park.qAxis * cos(park.angle));
+		T sinAngle = Sine(park.angle);
+		T cosAngle = Cosine(park.angle);
+		axis.alpha = (park.dAxis * cosAngle) - (park.qAxis * sinAngle);
+		axis.beta = (park.dAxis * sinAngle) + (park.qAxis * cosAngle);
 
 		return *this;
 	}
@@ -76,6 +77,29 @@ public:
 
 	Axis GetAxis() {
 		return axis;
+	}
+
+
+
+private:
+	// sin and cos of an angle in turns. The float path converts to radians once and calls the library. The IQ path shifts
+	// the raw value to a binary phase (2^32 is one turn), so it takes no multiply and no division.
+	static T Sine(T turns) {
+		if constexpr (IQType<T>) {
+			return SinPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
+		} else {
+			return static_cast<T>(std::sin(turns * static_cast<T>(2.0 * 3.14159265358979323846)));
+		}
+	}
+
+
+
+	static T Cosine(T turns) {
+		if constexpr (IQType<T>) {
+			return CosPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
+		} else {
+			return static_cast<T>(std::cos(turns * static_cast<T>(2.0 * 3.14159265358979323846)));
+		}
 	}
 
 };

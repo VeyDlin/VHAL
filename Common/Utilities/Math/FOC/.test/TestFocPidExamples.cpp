@@ -9,12 +9,6 @@
 #include <cmath>
 
 
-// The strict C++23 mode does not define M_PI, which the examples use.
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
-
 // The PID examples of the FOC wiki page, with their logic unchanged, and run once. The examples call board helpers that the page does not
 // define. They are defined here as stand-ins that return zero, so the examples link and run: the ISR functions run once each, with
 // zero currents and zero angles. Each example sits in its own namespace because the examples reuse names (encoderOffset, Vdc, ...).
@@ -146,7 +140,7 @@ namespace CurrentLoopExample {
 	//   Ia = (ADC_raw - 2048) * (Vref / 4096) / (R_shunt * amplifier_gain) [A]
 	//
 	// electricalAngle — from encoder:
-	//   elecAngle = (encoderCount / CPR) * 2π * polePairs [rad]
+	//   elecAngle = (encoderCount / CPR) * polePairs [turns]
 	//
 	void FOC_ISR() {
 		// --- Get input data ---
@@ -155,7 +149,7 @@ namespace CurrentLoopExample {
 		float Ib = AdcToAmps(ADC_ReadPhaseB());
 		float Ic = -(Ia + Ib);  // If only 2 shunts
 
-		// Electrical angle: encoder → radians
+		// Electrical angle: encoder → turns
 		float electricalAngle = GetElectricalAngle(
 			TIM_GetEncoderCount(), encoderCPR, POLE_PAIRS, encoderOffset
 		);
@@ -306,7 +300,7 @@ namespace SensorlessExample {
 		).Resolve();
 
 		float thetaNorm = smo.Get().theta;                  // Angle [0..1]
-		float estAngle  = thetaNorm * 2.0f * M_PI;          // Angle [rad] — for Park
+		float estAngle  = thetaNorm;                        // Angle [turns] — for Park
 
 		// --- 4. Speed estimation ---
 		speedCalc.Set(thetaNorm).Resolve();
@@ -375,9 +369,9 @@ namespace VoltageModeExample {
 		// --- Electrical angle ---
 		// Example: absolute magnetic encoder (AS5048A) returns 0..360°
 		float mechAngleDeg = ReadAbsoluteEncoder();  // 0..360 [degrees]
-		float mechAngleRad = (mechAngleDeg - encoderOffset) * (M_PI / 180.0f);
-		float elecAngle = mechAngleRad * POLE_PAIRS;
-		// elecAngle [rad] — electrical angle for Park
+		float mechAngleTurns = (mechAngleDeg - encoderOffset) / 360.0f;
+		float elecAngle = mechAngleTurns * POLE_PAIRS;
+		// elecAngle [turns] — electrical angle for Park
 
 		// --- Position PID → voltage amplitude ---
 		// Roll automatically handles the 0°/360° crossover
