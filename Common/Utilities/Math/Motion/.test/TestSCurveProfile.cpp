@@ -20,7 +20,11 @@ using Curve = Motion::SCurveProfile<+[] {
 // is the first difference of the acceleration over the tick. Returns false when a check failed.
 bool RunChecked(Curve& move, float velocityLimit, float accelerationLimit, float jerkLimit, float dt, float distance, float target) {
 	const float eps = 1e-4f;
-	const float jerkEps = 2e-3f;
+	// The jerk is the first difference of the acceleration divided by the tick. The clock is a float sum, and a float time near t has a
+	// rounding of 2^-23 t, which moves the acceleration by jerk times that rounding. The bound is that error over one tick, twice (both
+	// samples), for the duration of the move.
+	const float timeRounding = 1.1920929e-7f * move.Duration();
+	const float jerkEps = 2.0f * jerkLimit * timeRounding / dt + 2.0f * accelerationLimit * 1.1920929e-7f / dt + 1e-4f;
 	float previousAcceleration = 0.0f;
 	float summed = 0.0f;
 	int ticks = 0;

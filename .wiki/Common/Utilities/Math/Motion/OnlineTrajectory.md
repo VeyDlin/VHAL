@@ -1,0 +1,145 @@
+# OnlineTrajectory
+
+`Common/Utilities/Math/Motion/OnlineTrajectory.h`: a third-order trajectory for one axis, under a velocity, an acceleration and a jerk limit. The target may change at any tick. A change plans a new move from the state the axis is in at that tick, so the velocity and the acceleration do not jump. The plan is "brake, then move". It is not time-optimal.
+
+```cpp
+#include <Utilities/Math/Motion/OnlineTrajectory.h>
+```
+
+---
+
+## Configuration
+
+The configuration is a captureless lambda that returns a `ProfileBuilder`. `Velocity`, `Acceleration` and `Jerk` are required. `Retarget` is what selects this class in `Profile` (Profile.md); a builder without it can still name `OnlineTrajectory` directly.
+
+```cpp
+#include <Utilities/Math/Motion/OnlineTrajectory.h>
+
+
+using Axis = Motion::OnlineTrajectory<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
+}>;
+
+
+Axis axis;
+```
+
+A builder without `Jerk` is refused: the message names the missing limit.
+
+---
+
+## Use
+
+```cpp
+#include <Utilities/Math/Motion/OnlineTrajectory.h>
+
+
+using Axis = Motion::OnlineTrajectory<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
+}>;
+
+
+void Run() {
+	Axis axis;
+	axis.Reset(0.0f);
+	axis.SetTarget(10.0f);
+
+	for (int tick = 0; tick < 1000; ++tick) {
+		axis.Step(0.001f);
+		float reference = axis.Position();
+		float feedforward = axis.Acceleration();
+		(void)reference;
+		(void)feedforward;
+	}
+}
+```
+
+A target changed at a later tick is a call to `SetTarget` at that tick. The plan is made from the state at that tick, so the next positions continue from it.
+
+```cpp
+#include <Utilities/Math/Motion/OnlineTrajectory.h>
+
+
+using Axis = Motion::OnlineTrajectory<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
+}>;
+
+
+void Change() {
+	Axis axis;
+	axis.Reset(0.0f);
+	axis.SetTarget(10.0f);
+	axis.Step(1.5f);
+	axis.SetTarget(-5.0f);
+	axis.Step(0.001f);
+}
+```
+
+A call with the target the axis already has keeps the plan, so a setpoint given at every tick does not restart the move each time.
+
+---
+
+## Methods
+
+| Member | Does |
+|---|---|
+| `Reset(position)` | Sets the state at rest at `position`, with no motion planned |
+| `SetTarget(target)` | Plans a move from the current state to `target`. The same target as the current one keeps the plan. With a non-positive limit it does nothing |
+| `Step(period)` | Advances the clock by `period`. A profile at its target stays there |
+| `Position()` | The position at the clock |
+| `Velocity()` | The velocity at the clock |
+| `Acceleration()` | The acceleration at the clock |
+| `Done()` | `true` once the plan has ended, at the target and at rest |
+| `SetVelocityLimit(limit)` | Sets the velocity limit of the next `SetTarget` |
+| `SetAccelerationLimit(limit)` | Sets the acceleration limit of the next `SetTarget` |
+| `SetJerkLimit(limit)` | Sets the jerk limit of the next `SetTarget` |
+
+The limit setters take effect at the next `SetTarget`. A limit lowered while a plan runs is not applied to it, so the plan may exceed the new limit until it ends; the limits are honoured at the next target change.
+
+---
+
+## The plan
+
+A target change plans at most eleven segments, each a duration and a jerk of `+j`, `0` or `-j`:
+
+1. **Zero the acceleration.** A jerk of `-sign(a) j` for `|a| / j`. After it the velocity is `v + a t0 / 2` and the position is `x + v t0 + a t0^2 / 3`.
+2. **Brake to rest** from that velocity, with zero acceleration at its start and its end. The brake is the first half of the seven-segment shape of SCurveProfile.md: a jerk for `t_J`, a hold at the acceleration limit, and a jerk back. A brake from a velocity below `a^2 / j` has no hold, and its jerk time is `sqrt(v / j)`.
+3. **Move from rest** to the target with the seven-segment S-curve of SCurveProfile.md, from the position where the brake ends.
+
+The state at the clock is the walk of these segments from the state at the start of the plan. The walk takes at most eleven segment updates per call. The state at the end of the plan is the target, at rest.
+
+The velocity and the acceleration stay within their limits at every tick, because the state at the start of a plan lies on a trajectory that respects them, and each segment does. The brake may travel past the target and then return, which is why the plan is not time-optimal.
+
+---
+
+## Number types
+
+`T` is `float`, `double` or `IQ<Q>`. The plan is made in `float` for an IQ, and the segment times and the positions are stored as `T`. The clock sums the periods, so for a period that is not exact in `T` the clock drifts by up to half a raw value per step.
+
+```cpp
+#include <Utilities/Math/Motion/OnlineTrajectory.h>
+#include <Utilities/Math/IQMath/IQ.h>
+
+
+using Axis = Motion::OnlineTrajectory<+[] {
+	return Motion::ProfileBuilder<IQ<24>>()
+		.Velocity(IQ<24>(2.0f))
+		.Acceleration(IQ<24>(4.0f))
+		.Jerk(IQ<24>(20.0f))
+		.Retarget();
+}>;
+
+
+void Run() {
+	Axis axis;
+	axis.Reset(IQ<24>(0.0f));
+	axis.SetTarget(IQ<24>(10.0f));
+	axis.Step(IQ<24>::FromFloat(0.001f));
+}
+```
+
+---
+
+## Cost
+
+The plan keeps eleven segment durations and eleven jerk signs, its start state, its target and the limits. The size rows of the module give the measured cost (`SizeProfiles.cmake`).
