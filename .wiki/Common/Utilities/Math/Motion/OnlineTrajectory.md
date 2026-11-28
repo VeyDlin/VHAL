@@ -140,6 +140,15 @@ void Run() {
 
 ---
 
+---
+
 ## Cost
 
-The plan keeps eleven segment durations and eleven jerk signs, its start state, its target and the limits. The size rows of the module give the measured cost (`SizeProfiles.cmake`).
+The linked cost of the online trajectory, in bytes, from `SizeProfiles.cmake`: the image minus the baseline image. Cortex-M4 has the hard-float ABI and `-Os`.
+
+| Row | Text | RAM |
+|---|---|---|
+| `m4_online`: `Reset`, `SetTarget` (two targets), `Step`, `Position`, `Velocity`, `Acceleration` | 1552 | 392 |
+| `m0_iq_online`: `IQ<24>`, the replanning in float (soft-float on Cortex-M0+) | 8484 | 392 |
+
+The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The instance holds the eleven segment durations and jerk signs of a plan, its start state, its target and its limits; it is not in the image's data.

@@ -138,3 +138,16 @@ void Run() {
 	move.Step(IQ<24>::FromFloat(0.001f));
 }
 ```
+
+---
+
+## Cost
+
+The linked cost of the trapezoid, in bytes, from `SizeProfiles.cmake`: the image minus the baseline image. Cortex-M4 has the hard-float ABI and `-Os`.
+
+| Row | Text | RAM |
+|---|---|---|
+| `m4_trapezoid`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 544 | 392 |
+| `m0_iq_trapezoid`: `IQ<24>`, the planning in float (soft-float on Cortex-M0+) | 6532 | 392 |
+
+The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The planning calls `sqrt` in the triangle case. On Cortex-M0+ the IQ form pays for the float planning in software, which is most of its text.

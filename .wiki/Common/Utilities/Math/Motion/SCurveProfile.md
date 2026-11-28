@@ -141,3 +141,16 @@ void Run() {
 	move.Step(IQ<24>::FromFloat(0.001f));
 }
 ```
+
+---
+
+## Cost
+
+The linked cost of the S-curve, in bytes, from `SizeProfiles.cmake`: the image minus the baseline image. Cortex-M4 has the hard-float ABI and `-Os`.
+
+| Row | Text | RAM |
+|---|---|---|
+| `m4_scurve`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 1152 | 392 |
+| `m0_iq_scurve`: `IQ<24>`, the planning in float (soft-float on Cortex-M0+) | 7844 | 392 |
+
+The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The S-curve adds the cube root and the seven-segment walk to the trapezoid's code.

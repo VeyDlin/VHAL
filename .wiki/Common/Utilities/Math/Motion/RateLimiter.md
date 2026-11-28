@@ -167,6 +167,17 @@ void Use() {
 
 ---
 
+---
+
 ## Cost
 
-The symmetric limiter has one slope field, and the asymmetric one two. A limiter with a builder `Period` has no period field. The size rows of the module give the measured cost (`SizeProfiles.cmake`).
+The linked cost of each configuration, in bytes, from `SizeProfiles.cmake`: the image minus the baseline image. Cortex-M4 has the hard-float ABI and `-Os`; the Cortex-M0+ row is the IQ<16> limiter.
+
+| Row | Text | RAM |
+|---|---|---|
+| `m4_rate_symmetric_fixed`: `Symmetric`, `Period`, `Step(target)` | 40 | 0 |
+| `m4_rate_symmetric_dt`: `Symmetric`, `Step(target, period)`, `SetSymmetric` | 48 | 0 |
+| `m4_rate_asymmetric_dt`: `Rising`, `Falling`, `Step(target, period)`, both setters | 56 | 0 |
+| `m0_iq_rate_symmetric_dt`: `IQ<16>`, `Symmetric`, `Step(target, period)` | 120 | 0 |
+
+A symmetric limiter keeps one slope field and an asymmetric one two. A limiter with a builder `Period` has no period argument.

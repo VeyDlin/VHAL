@@ -9,8 +9,9 @@ once per tick, and each is selected by a builder, so a block that is not configu
 | `TrapezoidalProfile` | [TrapezoidalProfile](TrapezoidalProfile.md) | A rest-to-rest move with a velocity and an acceleration limit: accelerate, cruise, decelerate |
 | `SCurveProfile` | [SCurveProfile](SCurveProfile.md) | A rest-to-rest move with a jerk limit as well: seven segments, with the reduced cases |
 | `OnlineTrajectory` | [OnlineTrajectory](OnlineTrajectory.md) | A third-order trajectory whose target may change at any tick: brake, then move; not time-optimal |
+| `Profile` | [Profile](Profile.md) | Selects the profile of a builder: the trapezoid, the S-curve or the online trajectory |
 
-The configuration is a captureless lambda that returns a builder. The number type is `RealType`: `float`, `double` or `IQ<Q>`.
+The configuration is a captureless lambda that returns a builder. The number type is `RealType`: `float`, `double` or `IQ<Q>`. The size of each configuration is measured by `SizeProfiles.cmake` and given on its page.
 
 ```cpp
 #include <Utilities/Math/Motion/RateLimiter.h>
