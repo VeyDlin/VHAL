@@ -1,0 +1,84 @@
+# CholeskyDecomposition
+
+`Utilities/Math/Matrix/Cholesky.h`: the Cholesky decomposition A = L L^T of a symmetric positive definite matrix (Golub and Van Loan, Matrix Computations, 4th ed., section 4.2).
+
+```cpp
+#include <Utilities/Math/Matrix/Cholesky.h>
+```
+
+## Template parameters
+
+| Parameter | Meaning |
+|---|---|
+| `N` | the size of the square matrix, `std::size_t` |
+| `T` | `float` or `double` |
+
+## Input
+
+Only the lower triangle of the input is read: the upper triangle may hold anything. A matrix that is not symmetric gives a result for its lower triangle.
+
+## Positive definiteness
+
+A diagonal value of L that would be zero or negative means the matrix is not positive definite. `Factor` then returns `ResultStatus::singular`. The check also rejects a NaN.
+
+## Members
+
+### Factor
+
+Returns `Result<CholeskyDecomposition<N, T>, ResultStatus>`.
+
+```cpp
+Matrix<2, 2, double> system;
+system(0, 0) = 4.0;
+system(0, 1) = 99.0;
+system(1, 0) = 2.0;
+system(1, 1) = 3.0;
+Result<CholeskyDecomposition<2, double>, ResultStatus> factored = CholeskyDecomposition<2, double>::Factor(system);
+```
+
+The upper element 99 is not read.
+
+### Solve
+
+Solves A x = rhs: forward substitution with L, then backward with L^T.
+
+```cpp
+ColumnVector<2, double> rhs;
+rhs.elements[0] = 6.0;
+rhs.elements[1] = 5.0;
+ColumnVector<2, double> solution = factored.Value().Solve(rhs);
+```
+
+The solution is (1, 1).
+
+### Inverse
+
+The inverse of A, column by column.
+
+```cpp
+Matrix<2, 2, double> inverse = factored.Value().Inverse();
+```
+
+For this matrix the inverse is [[0.375, -0.25], [-0.25, 0.5]].
+
+### Determinant
+
+The square of the product of the diagonal of L, which is the determinant of A. For the matrix above it is 8.
+
+```cpp
+double determinant = factored.Value().Determinant();
+```
+
+## Example: a rejected matrix
+
+[[1, 2], [2, 1]] is indefinite: the second diagonal value of L would be 1 - 4 = -3.
+
+```cpp
+Matrix<2, 2, double> indefinite;
+indefinite(0, 0) = 1.0;
+indefinite(0, 1) = 2.0;
+indefinite(1, 0) = 2.0;
+indefinite(1, 1) = 1.0;
+Result<CholeskyDecomposition<2, double>, ResultStatus> refused = CholeskyDecomposition<2, double>::Factor(indefinite);
+bool isSingular = refused.IsErr() && refused.Error() == ResultStatus::singular;
+```
