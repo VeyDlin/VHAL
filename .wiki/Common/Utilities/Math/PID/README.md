@@ -56,14 +56,14 @@ Builder methods take a `float` or a `double` (converted to the number type); an 
 The table is measured with `vhal_size` (the test `PID.size.Size`), at `-Os`, as the controller's text and its RAM (the controller object)
 minus a program that has no controller. Cortex-M4 is built without the floating-point unit flags of the test frame, so its float rows
 include the soft-float library calls. With the hard-FPU flags (`-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard`), measured by a probe at
-`-Os` against the same baseline, the smallest PI costs 120 bytes of text and 32 of RAM, and the largest configuration 1428 bytes of text
+`-Os` against the same baseline, the smallest PI costs 120 bytes of text and 32 of RAM, and the largest configuration 1412 bytes of text
 and 152 of RAM.
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---------------|--------:|-------:|---------:|--------:|
 | Smallest PI, `FixedRate` | 1088 | 32 | 3324 | 32 |
 | PI with integrator limit, output limits and output rate limit | 1476 | 44 | 4008 | 44 |
-| Largest configuration: every module, variable rate | 3104 | 152 | 6148 | 152 |
+| Largest configuration: every module, variable rate | 3072 | 152 | 6128 | 152 |
 | IQ PI (`iq24`), `FixedRate` | 1656 | 32 | 3164 | 32 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
