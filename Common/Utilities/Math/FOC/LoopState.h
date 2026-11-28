@@ -10,7 +10,6 @@ namespace FOC {
 template<RealType T>
 struct LoopState {
 	T mechanical = T(0);          // mechanical angle of the shaft, turns
-	T zeroOffset = T(0);          // mechanical angle at electrical angle zero, turns (the zero of the angle source)
 	T command = T(0);             // torque command, per unit of the bus
 	T theta = T(0);               // electrical angle, turns in [0, 1)
 	T vd = T(0);                  // d-axis voltage, per unit of the bus

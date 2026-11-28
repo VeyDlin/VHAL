@@ -65,8 +65,8 @@ struct SinePwm : ModuleTag<Role::modulation, SinePwm> {
 	}
 
 
-	template<RealType T>
-	static constexpr void Step(const Settings<T>& settings, LoopState<T>& state) {
+	template<RealType T, typename Storage>
+	static constexpr void Step(const Settings<T>& settings, LoopState<T>& state, Storage&) {
 		T sinTheta = Sine<T>(settings, state.theta);
 		T cosTheta = Cosine<T>(settings, state.theta);
 		T alpha = (state.vd * cosTheta) - (state.vq * sinTheta);

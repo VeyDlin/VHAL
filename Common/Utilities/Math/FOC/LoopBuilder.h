@@ -7,13 +7,14 @@
 
 
 // The configuration of a loop (FOC::LoopBuilder). A builder is a chain of module calls: its type is the set of the modules it
-// holds, and the loop of Loop<Make> has the methods, the setters and the steps of those modules only. A module that is not chosen
-// has no code and no field in the image.
+// holds, and the loop of Loop<Make> has the methods, the setters, the data and the steps of those modules only. A module that is
+// not chosen has no code and no field in the image.
 //
 // A module is one header. Its tag (a struct in namespace FOC::Tag, derived from ModuleTag) carries its role, its checks on the
-// finished builder (Validate), its tick (Step), and two nested templates: Builder<Self>, the builder methods of the module, and
-// Runtime<Self, T>, the setters of the loop that the module declares (T is the number type). The builder methods of every module are listed once in
-// FOC.h (ModuleList); the setters and the steps come from the modules that are in the chain, so Loop.h names no module.
+// finished builder (Validate), its initial data (Init), its tick (Step), and four nested templates: Builder<Self>, the builder
+// methods of the module; Runtime<Self, T>, the setters of the loop that the module declares; and Data<T, Config>, the run-time
+// values of the module, which the loop holds as a protected base. The builder methods of every module are listed once in FOC.h
+// (ModuleList); the setters, the data and the steps come from the modules that are in the chain, so Loop.h names no module.
 namespace FOC {
 
 
@@ -30,17 +31,18 @@ enum class Role {
 };
 
 
-// The constants of a builder: the values the loop reads when it is built, and the initial value of each run-time value.
+// The constants of a builder: the values the loop reads when it is built. They are constants of the loop type, not data of an object.
 template<RealType T>
 struct Settings {
 	uint32 polePairs = 1;
-	T zeroOffset = T(0); // mechanical angle at electrical angle zero, turns: the initial value of SetZeroOffset
+	T zeroOffset = T(0); // mechanical angle at electrical angle zero, turns: the initial value of the zero
 	bool fastTrig = false; // the float sine and cosine of FastTrig.h instead of the library
 };
 
 
-// The base of every module tag: its role, its checks on the finished builder (none by default), its tick (none by default), and its
-// methods (none by default). Module is the tag itself: each base is then its own type, so a loop can hold several tags of one role.
+// The base of every module tag: its role, its checks on the finished builder, its initial data, its tick, its methods and its
+// run-time values. The defaults do nothing and hold nothing. Module is the tag itself: each base is then its own type, so a loop can
+// hold several tags of one role.
 template<Role PlayedRole, typename Module>
 struct ModuleTag {
 	static constexpr Role role = PlayedRole;
@@ -51,8 +53,13 @@ struct ModuleTag {
 	}
 
 
-	template<RealType T>
-	static constexpr void Step(const Settings<T>&, LoopState<T>&) {
+	template<RealType T, typename Storage>
+	static constexpr void Init(const Settings<T>&, Storage&) {
+	}
+
+
+	template<RealType T, typename Storage>
+	static constexpr void Step(const Settings<T>&, LoopState<T>&, Storage&) {
 	}
 
 
@@ -64,12 +71,34 @@ struct ModuleTag {
 	template<typename Self, typename Value>
 	struct Runtime {
 	};
+
+
+	template<RealType T, typename Config>
+	struct Data {
+	};
 };
 
 
 // The builder methods of all modules, as bases of LoopBuilder. Defined in FOC.h, which lists the modules.
 template<typename Self>
 struct BuilderApis;
+
+
+// The access of the module APIs and of the builder to the state and the data of a loop. The loop befriends it, so no other code
+// reaches the protected and private members of a loop.
+struct LoopAccess {
+	template<typename Loop>
+	static constexpr LoopState<typename Loop::ValueType>& State(Loop& loop) {
+		return loop.state;
+	}
+
+
+	// The data of one module, a protected base of the loop.
+	template<typename Module, typename Loop>
+	static constexpr typename Module::template Data<typename Loop::ValueType, typename Loop::Config>& DataOf(Loop& loop) {
+		return loop;
+	}
+};
 
 
 // A chain of module calls. Each module method returns the builder with that module added. The number type is given once,
@@ -120,29 +149,43 @@ public:
 	}
 
 
+	// The initial data of the modules, when a loop is built.
+	template<typename Loop>
+	static constexpr void InitData(Loop& loop, const Settings<T>& values) {
+		(InitModule<Modules>(loop, values), ...);
+	}
+
+
 	// One tick of the chain: the steps of the modules, in the order of the roles.
-	static void RunTick(const Settings<T>& values, LoopState<T>& state) {
-		RunRole<Role::angleSource>(values, state);
-		RunRole<Role::sensing>(values, state);
-		RunRole<Role::loops>(values, state);
-		RunRole<Role::torque>(values, state);
-		RunRole<Role::modulation>(values, state);
-		RunRole<Role::bus>(values, state);
+	template<typename Loop>
+	static void RunTick(Loop& loop, const Settings<T>& values, LoopState<T>& state) {
+		RunRole<Role::angleSource>(loop, values, state);
+		RunRole<Role::sensing>(loop, values, state);
+		RunRole<Role::loops>(loop, values, state);
+		RunRole<Role::torque>(loop, values, state);
+		RunRole<Role::modulation>(loop, values, state);
+		RunRole<Role::bus>(loop, values, state);
 	}
 
 
 private:
-	template<Role Played, typename Module>
-	static void RunModule(const Settings<T>& values, LoopState<T>& state) {
+	template<typename Module, typename Loop>
+	static constexpr void InitModule(Loop& loop, const Settings<T>& values) {
+		Module::template Init<T>(values, LoopAccess::template DataOf<Module>(loop));
+	}
+
+
+	template<Role Played, typename Module, typename Loop>
+	static void RunModule(Loop& loop, const Settings<T>& values, LoopState<T>& state) {
 		if constexpr (Module::role == Played) {
-			Module::template Step<T>(values, state);
+			Module::template Step<T>(values, state, LoopAccess::template DataOf<Module>(loop));
 		}
 	}
 
 
-	template<Role Played>
-	static void RunRole(const Settings<T>& values, LoopState<T>& state) {
-		(RunModule<Played, Modules>(values, state), ...);
+	template<Role Played, typename Loop>
+	static void RunRole(Loop& loop, const Settings<T>& values, LoopState<T>& state) {
+		(RunModule<Played, Modules>(loop, values, state), ...);
 	}
 };
 
@@ -154,6 +197,16 @@ struct RuntimeBases;
 
 template<typename Self, RealType T, typename... Modules>
 struct RuntimeBases<Self, LoopBuilder<T, Modules...>> : Modules::template Runtime<Self, T>... {
+};
+
+
+// The run-time values of a loop, from the modules in its configuration. The loop holds them as a protected base.
+template<typename Config>
+struct DataBases;
+
+
+template<RealType T, typename... Modules>
+struct DataBases<LoopBuilder<T, Modules...>> : Modules::template Data<T, LoopBuilder<T, Modules...>>... {
 };
 
 

@@ -6,14 +6,18 @@
 
 // A field oriented loop whose modules are chosen by its configuration (FOC::LoopBuilder). Loop<Make> takes a function that
 // returns the builder: Loop<+[] { return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm(); }>. A module that
-// is not in the builder has no code, no field, no step and no setter: the setters come from the modules of the configuration.
+// is not in the builder has no code, no field, no step and no setter: the setters and the data come from the modules of the
+// configuration, and the state of the tick is reached only through LoopAccess.
 //
-// This file names no module. The builder methods come from FOC.h, and the steps and setters from the tags of the configuration.
+// This file names no module. The builder methods come from FOC.h, and the steps, setters and data from the tags of the configuration.
 namespace FOC {
 
 
 template<auto (*Make)()>
-class Loop : public RuntimeBases<Loop<Make>, decltype(Make())> {
+class Loop : public RuntimeBases<Loop<Make>, decltype(Make())>, protected DataBases<decltype(Make())> {
+	friend struct LoopAccess;
+
+
 public:
 	using Config = decltype(Make());
 	using ValueType = typename Config::ValueType;
@@ -30,8 +34,9 @@ private:
 
 
 public:
-	Loop() {
-		state.zeroOffset = settings.zeroOffset;
+	// Constant when every module's initial data is constant, so a loop of global scope needs no start-up code.
+	constexpr Loop() {
+		Config::InitData(*this, settings);
 	}
 
 
@@ -51,7 +56,7 @@ public:
 			return *this;
 		}
 
-		Config::RunTick(settings, state);
+		Config::RunTick(*this, settings, state);
 
 		for (ValueType& duty : state.duty) {
 			if (duty < ValueType(0)) {
@@ -95,12 +100,6 @@ public:
 		state.command = ValueType(0);
 		state.theta = ValueType(0);
 		return *this;
-	}
-
-
-	// The values of the tick. The run-time setters of the modules write them; the values are for the modules and the tests.
-	LoopState<ValueType>& State() {
-		return state;
 	}
 };
 

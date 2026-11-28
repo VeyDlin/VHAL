@@ -33,8 +33,8 @@ namespace Tag {
 
 
 struct VoltageMode : ModuleTag<Role::torque, VoltageMode> {
-	template<RealType T>
-	static constexpr void Step(const Settings<T>&, LoopState<T>& state) {
+	template<RealType T, typename Storage>
+	static constexpr void Step(const Settings<T>&, LoopState<T>& state, Storage&) {
 		state.vd = T(0);
 		state.vq = state.command;
 	}

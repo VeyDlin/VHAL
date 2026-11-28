@@ -2,6 +2,7 @@
 #include <Utilities/Math/FOC/Loop.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <cmath>
+#include <limits>
 #include <type_traits>
 
 
@@ -92,10 +93,17 @@ void ZeroSetterChecks(const char* name, double bound) {
 
 	// A float has NaN and infinity; an IQ has no NaN, so the refusal is checked for float only.
 	if constexpr (std::is_floating_point_v<T>) {
-		T before = loop.State().zeroOffset;
+		FOC::LoopOut<T> before = loop.Get();
 		FOCCheck::Expect(loop.SetZeroOffset(std::nan("")) == ResultStatus::invalidParameter,
 			"SetZeroOffset refuses NaN with invalidParameter", __LINE__);
-		FOCCheck::Expect(loop.State().zeroOffset == before, "SetZeroOffset keeps the previous zero after a refusal", __LINE__);
+		FOCCheck::Expect(loop.SetZeroOffset(std::numeric_limits<T>::infinity()) == ResultStatus::invalidParameter,
+			"SetZeroOffset refuses infinity with invalidParameter", __LINE__);
+		loop.Resolve();
+		bool kept = true;
+		for (int phase = 0; phase < 3; phase++) {
+			kept = kept && loop.Get().duty[phase] == before.duty[phase];
+		}
+		FOCCheck::Expect(kept, "SetZeroOffset keeps the previous zero after a refusal", __LINE__);
 	}
 }
 
