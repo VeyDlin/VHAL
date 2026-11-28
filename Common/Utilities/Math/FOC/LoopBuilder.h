@@ -1,39 +1,47 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <cstdint>
 #include <type_traits>
 
 
 // The configuration of a loop (FOC::LoopBuilder). A builder is a chain of module calls: its type is the set of the modules it
-// holds, and the loop of Loop<Make> has a member, or a step, only for the modules of that set. A module that is not chosen has
-// no code and no field in the image.
+// holds, and the loop of Loop<Make> has the methods, the setters and the steps of those modules only. A module that is not chosen
+// has no code and no field in the image.
 //
-// The methods of a module are declared in the module's own header, as a template Api<Self> with one method per call. Loop.h
-// lists the Api templates as the bases of Apis<Self>, which the builder derives from. The rules between modules are checked on
-// the finished builder by each module's Validate, so the modules can be given in any order. Every message starts with "FOC: ".
+// A module is one header. Its tag (a struct in namespace FOC::Tag, derived from ModuleTag) carries its role, its checks on the
+// finished builder (Validate), its tick (Step), and two nested templates: Builder<Self>, the builder methods of the module, and
+// Runtime<Self, T>, the setters of the loop that the module declares (T is the number type). The builder methods of every module are listed once in
+// FOC.h (ModuleList); the setters and the steps come from the modules that are in the chain, so Loop.h names no module.
 namespace FOC {
 
 
-// The part a module plays in the loop. A loop has one angle source, one torque path and one modulator; an option has none of these.
+// The part a module plays in the loop. The steps run in the order of the roles: the angle source first, then sensing, the loops,
+// the torque path, the modulation and the bus. An option has no step of its own.
 enum class Role {
-	angle,
+	angleSource,
+	sensing,
+	loops,
 	torque,
-	modulator,
+	modulation,
+	bus,
 	option
 };
 
 
-// The constants of a builder: the values the loop reads when it is built.
+// The constants of a builder: the values the loop reads when it is built, and the initial value of each run-time value.
 template<RealType T>
 struct Settings {
 	uint32 polePairs = 1;
-	T zeroOffset = T(0); // mechanical angle at electrical angle zero, turns
+	T zeroOffset = T(0); // mechanical angle at electrical angle zero, turns: the initial value of SetZeroOffset
+	bool fastTrig = false; // the float sine and cosine of FastTrig.h instead of the library
 };
 
 
-// The base of every module tag: its role, and the checks of the module on the finished builder (none by default).
-template<Role PlayedRole>
+// The base of every module tag: its role, its checks on the finished builder (none by default), its tick (none by default), and its
+// methods (none by default). Module is the tag itself: each base is then its own type, so a loop can hold several tags of one role.
+template<Role PlayedRole, typename Module>
 struct ModuleTag {
 	static constexpr Role role = PlayedRole;
 
@@ -41,18 +49,33 @@ struct ModuleTag {
 	template<typename Config>
 	static constexpr void Validate(const Config&) {
 	}
+
+
+	template<RealType T>
+	static constexpr void Step(const Settings<T>&, LoopState<T>&) {
+	}
+
+
+	template<typename Self>
+	struct Builder {
+	};
+
+
+	template<typename Self, typename Value>
+	struct Runtime {
+	};
 };
 
 
-// Declared here, defined in Loop.h as the list of the module Api templates.
+// The builder methods of all modules, as bases of LoopBuilder. Defined in FOC.h, which lists the modules.
 template<typename Self>
-struct Apis;
+struct BuilderApis;
 
 
 // A chain of module calls. Each module method returns the builder with that module added. The number type is given once,
 // here; a float literal of a method is converted to T by RealFrom.
 template<RealType T, typename... Modules>
-class LoopBuilder : public Apis<LoopBuilder<T, Modules...>> {
+class LoopBuilder : public BuilderApis<LoopBuilder<T, Modules...>> {
 public:
 	using ValueType = T;
 
@@ -84,9 +107,9 @@ public:
 		// The module rules come first, so that a module's message is the first one a refused chain shows.
 		(Modules::Validate(*this), ...);
 
-		constexpr int angles = (0 + ... + (Modules::role == Role::angle ? 1 : 0));
+		constexpr int angles = (0 + ... + (Modules::role == Role::angleSource ? 1 : 0));
 		constexpr int torques = (0 + ... + (Modules::role == Role::torque ? 1 : 0));
-		constexpr int modulators = (0 + ... + (Modules::role == Role::modulator ? 1 : 0));
+		constexpr int modulators = (0 + ... + (Modules::role == Role::modulation ? 1 : 0));
 
 		Require<"FOC: the loop needs one angle source">(angles >= 1);
 		Require<"FOC: one angle source">(angles <= 1);
@@ -95,6 +118,42 @@ public:
 		Require<"FOC: one modulator">(modulators <= 1);
 		return true;
 	}
+
+
+	// One tick of the chain: the steps of the modules, in the order of the roles.
+	static void RunTick(const Settings<T>& values, LoopState<T>& state) {
+		RunRole<Role::angleSource>(values, state);
+		RunRole<Role::sensing>(values, state);
+		RunRole<Role::loops>(values, state);
+		RunRole<Role::torque>(values, state);
+		RunRole<Role::modulation>(values, state);
+		RunRole<Role::bus>(values, state);
+	}
+
+
+private:
+	template<Role Played, typename Module>
+	static void RunModule(const Settings<T>& values, LoopState<T>& state) {
+		if constexpr (Module::role == Played) {
+			Module::template Step<T>(values, state);
+		}
+	}
+
+
+	template<Role Played>
+	static void RunRole(const Settings<T>& values, LoopState<T>& state) {
+		(RunModule<Played, Modules>(values, state), ...);
+	}
+};
+
+
+// The setters of a loop, from the modules in its configuration.
+template<typename Self, typename Config>
+struct RuntimeBases;
+
+
+template<typename Self, RealType T, typename... Modules>
+struct RuntimeBases<Self, LoopBuilder<T, Modules...>> : Modules::template Runtime<Self, T>... {
 };
 
 

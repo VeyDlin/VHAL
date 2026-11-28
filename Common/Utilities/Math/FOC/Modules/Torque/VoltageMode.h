@@ -12,18 +12,13 @@ namespace FOC {
 namespace Tag {
 
 
-struct VoltageMode : ModuleTag<Role::torque> {
-	template<RealType T>
-	static constexpr void Step(const Settings<T>&, LoopState<T>& state) {
-		state.vd = T(0);
-		state.vq = state.command;
-	}
-};
+struct VoltageMode;
 
 
 }
 
 
+// The builder method of the voltage path.
 template<typename Self>
 struct VoltageModeApi {
 	constexpr auto VoltageMode() const {
@@ -32,6 +27,25 @@ struct VoltageModeApi {
 		return self.template Add<Tag::VoltageMode>(self.settings);
 	}
 };
+
+
+namespace Tag {
+
+
+struct VoltageMode : ModuleTag<Role::torque, VoltageMode> {
+	template<RealType T>
+	static constexpr void Step(const Settings<T>&, LoopState<T>& state) {
+		state.vd = T(0);
+		state.vq = state.command;
+	}
+
+
+	template<typename Self>
+	using Builder = VoltageModeApi<Self>;
+};
+
+
+}
 
 
 }

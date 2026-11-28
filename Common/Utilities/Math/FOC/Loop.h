@@ -1,33 +1,19 @@
 #pragma once
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
-#include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
-#include <Utilities/Math/FOC/Modules/Modulation/SinePwm.h>
-#include <Utilities/Math/FOC/Modules/Option/FastTrig.h>
-#include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
+#include <Utilities/Math/FOC/FOC.h>
 
 
 // A field oriented loop whose modules are chosen by its configuration (FOC::LoopBuilder). Loop<Make> takes a function that
 // returns the builder: Loop<+[] { return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm(); }>. A module that
-// is not in the builder has no code, no field and no setter.
+// is not in the builder has no code, no field, no step and no setter: the setters come from the modules of the configuration.
 //
-// Registration: a module adds its Api template to Apis (the methods of the builder) and its Step to Resolve (the tick). Those are
-// the only lines of this file that name a module.
+// This file names no module. The builder methods come from FOC.h, and the steps and setters from the tags of the configuration.
 namespace FOC {
 
 
-// The method sets of the modules. The builder derives from Apis<Self>.
-template<typename Self>
-struct Apis : AbsoluteSensorApi<Self>, VoltageModeApi<Self>, SinePwmApi<Self>, FastTrigApi<Self> {
-};
-
-
-template<typename Config>
-concept AbsoluteSensorPresent = Config::template Has<Tag::AbsoluteSensor>;
-
-
 template<auto (*Make)()>
-class Loop {
+class Loop : public RuntimeBases<Loop<Make>, decltype(Make())> {
 public:
 	using Config = decltype(Make());
 	using ValueType = typename Config::ValueType;
@@ -44,13 +30,8 @@ private:
 
 
 public:
-	constexpr Loop() = default;
-
-
-	// The mechanical angle of the shaft, in turns. It is read by the angle source.
-	Loop& SetMechanicalAngle(ValueType turns) requires AbsoluteSensorPresent<Config> {
-		state.mechanical = turns;
-		return *this;
+	Loop() {
+		state.zeroOffset = settings.zeroOffset;
 	}
 
 
@@ -61,7 +42,7 @@ public:
 	}
 
 
-	// One tick: the angle source, the torque path, then the modulator. The duties are clamped to [0, 1] at the end.
+	// One tick: the steps of the configured modules in the order of their roles, then the clamp of the duties to [0, 1].
 	Loop& Resolve() {
 		if (!state.running) {
 			state.duty[0] = ValueType(0.5);
@@ -70,15 +51,7 @@ public:
 			return *this;
 		}
 
-		if constexpr (Config::template Has<Tag::AbsoluteSensor>) {
-			Tag::AbsoluteSensor::Step<ValueType>(settings, state);
-		}
-		if constexpr (Config::template Has<Tag::VoltageMode>) {
-			Tag::VoltageMode::Step<ValueType>(settings, state);
-		}
-		if constexpr (Config::template Has<Tag::SinePwm>) {
-			Tag::SinePwm::Step<ValueType, Config::template Has<Tag::FastTrig>>(state);
-		}
+		Config::RunTick(settings, state);
 
 		for (ValueType& duty : state.duty) {
 			if (duty < ValueType(0)) {
@@ -116,12 +89,18 @@ public:
 	}
 
 
-	// The inputs back to zero. The running state is kept.
+	// The inputs back to zero. The running state and the zero offset are kept.
 	Loop& Reset() {
 		state.mechanical = ValueType(0);
 		state.command = ValueType(0);
 		state.theta = ValueType(0);
 		return *this;
+	}
+
+
+	// The values of the tick. The run-time setters of the modules write them; the values are for the modules and the tests.
+	LoopState<ValueType>& State() {
+		return state;
 	}
 };
 

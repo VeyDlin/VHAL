@@ -12,26 +12,42 @@ namespace FOC {
 namespace Tag {
 
 
-struct FastTrig : ModuleTag<Role::option> {
-	template<typename Config>
-	static constexpr void Validate(const Config&) {
-		using T = typename Config::ValueType;
-		Require<"FOC: FastTrig is for float: IQ has its own sine table">(!IQType<T>);
-	}
-};
+struct FastTrig;
 
 
 }
 
 
+// The builder method of the option.
 template<typename Self>
 struct FastTrigApi {
 	constexpr auto FastTrig() const {
 		const Self& self = static_cast<const Self&>(*this);
 		Require<"FOC: FastTrig is given twice">(!Self::template Has<Tag::FastTrig>);
-		return self.template Add<Tag::FastTrig>(self.settings);
+		Settings<typename Self::ValueType> next = self.settings;
+		next.fastTrig = true;
+		return self.template Add<Tag::FastTrig>(next);
 	}
 };
+
+
+namespace Tag {
+
+
+struct FastTrig : ModuleTag<Role::option, FastTrig> {
+	template<typename Config>
+	static constexpr void Validate(const Config&) {
+		using T = typename Config::ValueType;
+		Require<"FOC: FastTrig is for float: IQ has its own sine table">(!IQType<T>);
+	}
+
+
+	template<typename Self>
+	using Builder = FastTrigApi<Self>;
+};
+
+
+}
 
 
 }

@@ -19,13 +19,33 @@ namespace FOC {
 namespace Tag {
 
 
-struct SinePwm : ModuleTag<Role::modulator> {
-	// Sine of an angle in turns. Only the float path reads FastTrig: IQ has its own table.
-	template<RealType T, bool FastTrig>
-	static constexpr T Sine(T turns) {
+struct SinePwm;
+
+
+}
+
+
+// The builder method of the modulator.
+template<typename Self>
+struct SinePwmApi {
+	constexpr auto SinePwm() const {
+		const Self& self = static_cast<const Self&>(*this);
+		Require<"FOC: SinePwm is given twice">(!Self::template Has<Tag::SinePwm>);
+		return self.template Add<Tag::SinePwm>(self.settings);
+	}
+};
+
+
+namespace Tag {
+
+
+struct SinePwm : ModuleTag<Role::modulation, SinePwm> {
+	// Sine and cosine of an angle in turns. IQ uses its table; a float angle uses FastSin when the option is chosen.
+	template<RealType T>
+	static T Sine(const Settings<T>& settings, T turns) {
 		if constexpr (IQType<T>) {
 			return SinPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
-		} else if constexpr (FastTrig) {
+		} else if (settings.fastTrig) {
 			return static_cast<T>(FastSin(static_cast<float>(turns) * 6.28318530717958647692f));
 		} else {
 			return static_cast<T>(std::sin(turns * static_cast<T>(6.28318530717958647692)));
@@ -33,11 +53,11 @@ struct SinePwm : ModuleTag<Role::modulator> {
 	}
 
 
-	template<RealType T, bool FastTrig>
-	static constexpr T Cosine(T turns) {
+	template<RealType T>
+	static T Cosine(const Settings<T>& settings, T turns) {
 		if constexpr (IQType<T>) {
 			return CosPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
-		} else if constexpr (FastTrig) {
+		} else if (settings.fastTrig) {
 			return static_cast<T>(FastCos(static_cast<float>(turns) * 6.28318530717958647692f));
 		} else {
 			return static_cast<T>(std::cos(turns * static_cast<T>(6.28318530717958647692)));
@@ -45,10 +65,10 @@ struct SinePwm : ModuleTag<Role::modulator> {
 	}
 
 
-	template<RealType T, bool FastTrig>
-	static constexpr void Step(LoopState<T>& state) {
-		T sinTheta = Sine<T, FastTrig>(state.theta);
-		T cosTheta = Cosine<T, FastTrig>(state.theta);
+	template<RealType T>
+	static constexpr void Step(const Settings<T>& settings, LoopState<T>& state) {
+		T sinTheta = Sine<T>(settings, state.theta);
+		T cosTheta = Cosine<T>(settings, state.theta);
 		T alpha = (state.vd * cosTheta) - (state.vq * sinTheta);
 		T beta = (state.vd * sinTheta) + (state.vq * cosTheta);
 		T halfAlpha = alpha * T(0.5);
@@ -58,20 +78,14 @@ struct SinePwm : ModuleTag<Role::modulator> {
 		state.duty[1] = T(0.5) - halfAlpha + (sqrt3Half * beta);
 		state.duty[2] = T(0.5) - halfAlpha - (sqrt3Half * beta);
 	}
+
+
+	template<typename Self>
+	using Builder = SinePwmApi<Self>;
 };
 
 
 }
-
-
-template<typename Self>
-struct SinePwmApi {
-	constexpr auto SinePwm() const {
-		const Self& self = static_cast<const Self&>(*this);
-		Require<"FOC: SinePwm is given twice">(!Self::template Has<Tag::SinePwm>);
-		return self.template Add<Tag::SinePwm>(self.settings);
-	}
-};
 
 
 }
