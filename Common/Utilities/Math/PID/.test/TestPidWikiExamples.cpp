@@ -339,7 +339,6 @@ using Loop = PID::Controller<+[] {
 		.OutputRateLimit(50.0f)
 		.IntegratorLimits(-5.0f, 5.0f)
 		.BackCalculation(0.5f)
-		.SetpointWeights(0.8f, 0.2f)
 		.Feedforward()
 		.Inverted()
 		.CyclicInput(0.0f, 360.0f)

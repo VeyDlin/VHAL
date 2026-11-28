@@ -148,6 +148,8 @@ public:
 		Require<"PID: DerivativeFilter needs Derivative">(!Has<Tag::DerivativeFilter> || Has<Tag::Derivative>);
 		Require<"PID: DerivativeOnMeasurement needs Derivative">(!Has<Tag::DerivativeOnMeasurement> || Has<Tag::Derivative>);
 		Require<"PID: SetpointWeights needs Proportional">(!Has<Tag::SetpointWeights> || Has<Tag::Proportional>);
+		Require<"PID: SetpointWeights is refused with CyclicInput: remove one of them">(
+			!Has<Tag::SetpointWeights> || !Has<Tag::CyclicInput>);
 		Require<"PID: OutputRateLimit needs OutputLimits">(!Has<Tag::OutputRateLimit> || Has<Tag::OutputLimits>);
 
 		Require<"PID: Velocity has no IntegratorLimits: remove it">(!Has<Tag::Velocity> || !Has<Tag::IntegratorLimits>);

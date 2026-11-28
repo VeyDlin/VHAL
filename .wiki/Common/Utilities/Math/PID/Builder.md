@@ -24,6 +24,7 @@ The rules are checked on the finished chain, so the modules may come in any orde
 | `BackCalculation` gain below `2 / Ts` at a fixed rate | `PID: BackCalculation gain must be below 2 / Ts` |
 | `DerivativeFilter`, `DerivativeOnMeasurement` need `Derivative` | `PID: DerivativeFilter needs Derivative` |
 | `SetpointWeights` needs `Proportional` | `PID: SetpointWeights needs Proportional` |
+| `SetpointWeights` is refused with `CyclicInput` | `PID: SetpointWeights is refused with CyclicInput: remove one of them` |
 | `OutputRateLimit` needs `OutputLimits` | `PID: OutputRateLimit needs OutputLimits` |
 | `Velocity` takes no integrator limits, anti-windup, `Tracking`, `Feedforward`, `DerivativeFilter`, `DerivativeOnMeasurement`, `CyclicInput` or `SetpointWeights` | `PID: Velocity has no Tracking: remove it` (and so on) |
 | `CyclicInput` range fits the number type | `PID: CyclicInput range is beyond the range of the number type` |
