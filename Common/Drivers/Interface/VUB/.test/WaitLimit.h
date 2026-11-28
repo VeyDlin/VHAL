@@ -30,6 +30,29 @@ private:
 };
 
 
+// The limit of the waits of the PC link tests. Windows refuses a connect to a closed port only after its SYN retries (about a second per
+// address), so a count of 1 ms steps does not bound these waits; real time does.
+inline constexpr std::chrono::seconds PcLimit{10};
+
+
+// The end of one PC wait, taken when the wait starts, with the PC limit.
+class PcWaitLimit {
+public:
+	PcWaitLimit()
+		: end(std::chrono::steady_clock::now() + PcLimit) {
+	}
+
+
+	bool Passed() const {
+		return std::chrono::steady_clock::now() >= end;
+	}
+
+
+private:
+	std::chrono::steady_clock::time_point end;
+};
+
+
 // A wait that cannot end (a defect) stops the program at once: the run fails with this message and does not hang.
 [[noreturn]] inline void StopOnHang(const char* what) {
 	std::printf("FAILED, the run stopped: %s\n", what);
