@@ -82,7 +82,7 @@ inline ResultStatus Control(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup
 	}
 
 	// The status stage of an IN request with data is an OUT (0x00). Every other request ends with an IN status (0x80).
-	uint16 length = static_cast<uint16>(setup.bytes[6] | (setup.bytes[7] << 8));
+	uint16 length = ByteConverter::Get<uint16, ByteOrder::little>(setup.bytes, 6);
 	bool inWithData = (setup.bytes[0] & 0x80) != 0 && length > 0;
 	uint8 statusAddress = inWithData ? USBEndpoint::ControlOut : USBEndpoint::ControlIn;
 	SimUSBDeviceAdapter::ControlCompletion last = sim.GetLastControlCompletion();

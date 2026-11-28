@@ -348,14 +348,8 @@ inline std::array<uint8, MscCbwLength> HandCbw(uint32 tag, uint32 length, uint8 
 	cbw[1] = 0x53;
 	cbw[2] = 0x42;
 	cbw[3] = 0x43;
-	cbw[4] = static_cast<uint8>(tag & 0xFF);
-	cbw[5] = static_cast<uint8>((tag >> 8) & 0xFF);
-	cbw[6] = static_cast<uint8>((tag >> 16) & 0xFF);
-	cbw[7] = static_cast<uint8>((tag >> 24) & 0xFF);
-	cbw[8] = static_cast<uint8>(length & 0xFF);
-	cbw[9] = static_cast<uint8>((length >> 8) & 0xFF);
-	cbw[10] = static_cast<uint8>((length >> 16) & 0xFF);
-	cbw[11] = static_cast<uint8>((length >> 24) & 0xFF);
+	ByteConverter::Put<uint32, ByteOrder::little>(cbw, 4, tag);
+	ByteConverter::Put<uint32, ByteOrder::little>(cbw, 8, length);
 	cbw[12] = flags;
 	cbw[13] = lun;
 	cbw[14] = commandLength;
