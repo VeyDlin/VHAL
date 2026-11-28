@@ -11,6 +11,8 @@ vhal_test(
 
 vhal_check(RejectAngleRange.cmake)
 
+vhal_size(size/Size.cmake)
+
 vhal_fail(
   BuilderErrors
   INCLUDES
