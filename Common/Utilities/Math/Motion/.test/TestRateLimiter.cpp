@@ -166,6 +166,21 @@ void CheckIQRise() {
 }
 
 
+// A negative period counts as zero: the value does not move toward the target, in either direction, and a positive period after it
+// still steps.
+void CheckNegativePeriodIsZero() {
+	Asymmetric limit;
+	limit.Reset(1.0f);
+	limit.Step(5.0f, -0.1f);
+	VHAL_CHECK(limit.Get() == 1.0f);
+	limit.Step(-5.0f, -0.1f);
+	VHAL_CHECK(limit.Get() == 1.0f);
+
+	limit.Step(5.0f, 0.1f);
+	VHAL_CHECK_NEAR(limit.Get(), 1.2f, 1e-6);
+}
+
+
 }
 
 
@@ -178,6 +193,7 @@ int main() {
 	CheckFixedPeriodForm();
 	CheckSetters();
 	CheckIQRise();
+	CheckNegativePeriodIsZero();
 
 	return VhalCheck::Finish("Motion.TestRateLimiter");
 }

@@ -248,9 +248,11 @@ public:
 	}
 
 
-	// One step toward the target over period seconds. Exists when the builder has no Period().
+	// One step toward the target over period seconds. Exists when the builder has no Period(). A negative period counts as zero, so the
+	// value does not move: the kernel takes non-negative steps only.
 	void Step(Real target, Real period) requires (!fixedPeriod) {
-		value = Motion::MoveToward<Real>(value, target, this->RiseStep(period), this->FallStep(period));
+		Real elapsed = period < Real(0) ? Real(0) : period;
+		value = Motion::MoveToward<Real>(value, target, this->RiseStep(elapsed), this->FallStep(elapsed));
 	}
 };
 
