@@ -177,6 +177,9 @@ void DiscontinuousChecks(const char* name, double bound) {
 	SpaceVectorGenerator<T> svg;
 	double maxError = 0;
 	double maxRail = 0;
+	int ties = 0;
+	int clear = 0;
+	int indistinct = 0;
 
 	for (int k = 0; k < generatorSteps; k++) {
 		double angle = 2 * pi * k / generatorSteps;
@@ -200,12 +203,24 @@ void DiscontinuousChecks(const char* name, double bound) {
 		double outputs[3] = {FOCCheck::ToDouble(svg.Get().phaseA), FOCCheck::ToDouble(svg.Get().phaseB), FOCCheck::ToDouble(svg.Get().phaseC)};
 		double phases[3] = {a, b, c};
 		double sampleError = 0;
+		double otherError = 0;
 		for (int phase = 0; phase < 3; phase++) {
 			double errorChosen = std::fabs(outputs[phase] - (phases[phase] - chosen));
 			double errorOther = std::fabs(outputs[phase] - (phases[phase] - (chosen == shiftHigh ? shiftLow : shiftHigh)));
 			sampleError = std::fmax(sampleError, tie ? std::fmin(errorChosen, errorOther) : errorChosen);
+			otherError = std::fmax(otherError, errorOther);
 		}
 		maxError = std::fmax(maxError, sampleError);
+
+		// Away from a tie the required clamp is exact and the other clamp is far outside the bound, so the test tells them apart.
+		if (tie) {
+			ties++;
+		} else {
+			clear++;
+			if (otherError <= bound) {
+				indistinct++;
+			}
+		}
 
 		double largest = 0;
 		for (int phase = 0; phase < 3; phase++) {
@@ -219,6 +234,8 @@ void DiscontinuousChecks(const char* name, double bound) {
 	FOCCheck::Report(label, maxError, bound, __LINE__);
 	std::snprintf(label, sizeof label, "SpaceVectorGenerator discontinuous clamps one phase to the rail %s", name);
 	FOCCheck::Report(label, maxRail, bound, __LINE__);
+	std::snprintf(label, sizeof label, "discontinuous clamp exact off ties %s (%d ties, %d clear)", name, ties, clear);
+	FOCCheck::Expect(clear > 0 && indistinct == 0, label, __LINE__);
 }
 
 
