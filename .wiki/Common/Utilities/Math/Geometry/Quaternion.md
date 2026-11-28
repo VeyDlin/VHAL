@@ -65,7 +65,8 @@ double squared = target.NormSquared();
 
 ### Norm
 
-The length, the square root of `NormSquared`.
+The length. It is the square root of `NormSquared` computed from the components divided by the largest magnitude, so a quaternion
+with components near the underflow limit keeps its length.
 
 ```cpp
 double length = target.Norm();
@@ -96,7 +97,8 @@ With the identity the vector is unchanged.
 
 ### FromAxisAngle
 
-The unit quaternion of a rotation by `angle` radians about `axis`. The axis is normalized first; a zero axis gives the identity.
+The unit quaternion of a rotation by `angle` radians about `axis`. The axis is normalized first, from its components divided by the
+largest magnitude, so a tiny axis keeps its direction; a zero axis gives the identity.
 
 ```cpp
 ColumnVector<3, double> up;

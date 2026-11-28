@@ -16,6 +16,16 @@ Quaternion<double> Make(double w, double x, double y, double z) {
 }
 
 
+template<typename T>
+ColumnVector<3, T> Axis(T x, T y, T z) {
+	ColumnVector<3, T> result;
+	result.elements[0] = x;
+	result.elements[1] = y;
+	result.elements[2] = z;
+	return result;
+}
+
+
 ColumnVector<3, double> Vector3(double x, double y, double z) {
 	ColumnVector<3, double> result;
 	result.elements[0] = x;
@@ -185,6 +195,34 @@ void CheckAxisAngleTiny() {
 }
 
 
+// The norm of components of 1e-23 in float and 1e-160 in double: their squares underflow, so the norm is scaled by the largest
+// component. The norm of the pair (1e-23, 1e-23) is sqrt(2) times 1e-23.
+void CheckNormTiny() {
+	Quaternion<float> tinyFloat{0.0f, 1e-23f, 0.0f, 0.0f};
+	VHAL_CHECK_NEAR(static_cast<double>(tinyFloat.Norm()) / 1e-23, 1.0, 1e-6);
+
+	Quaternion<float> tinyPair{0.0f, 1e-23f, 1e-23f, 0.0f};
+	VHAL_CHECK_NEAR(static_cast<double>(tinyPair.Norm()) / 1e-23, std::sqrt(2.0), 1e-6);
+
+	Quaternion<double> tinyDouble = Make(0.0, 0.0, 1e-160, 0.0);
+	VHAL_CHECK_NEAR(tinyDouble.Norm() / 1e-160, 1.0, 1e-12);
+}
+
+
+// The turn about an axis of 1e-23 in float or 1e-160 in double: the axis has the same direction as its unit vector, so the turn is
+// the one by 1.0 radian about that direction, with the half angle 0.5.
+void CheckFromAxisAngleTiny() {
+	Quaternion<float> turnFloat = Quaternion<float>::FromAxisAngle(Axis<float>(1e-23f, 0.0f, 0.0f), 1.0f);
+	VHAL_CHECK_NEAR(static_cast<double>(turnFloat.w), std::cos(0.5), 1e-6);
+	VHAL_CHECK_NEAR(static_cast<double>(turnFloat.x), std::sin(0.5), 1e-6);
+	VHAL_CHECK_NEAR(static_cast<double>(turnFloat.y), 0.0, 1e-7);
+
+	Quaternion<double> turnDouble = Quaternion<double>::FromAxisAngle(Axis<double>(0.0, 0.0, 1e-160), 1.0);
+	VHAL_CHECK_NEAR(turnDouble.w, std::cos(0.5), 1e-12);
+	VHAL_CHECK_NEAR(turnDouble.z, std::sin(0.5), 1e-12);
+}
+
+
 }
 
 
@@ -193,6 +231,8 @@ int main() {
 	CheckNormalized();
 	CheckNormalizedTiny();
 	CheckAxisAngleTiny();
+	CheckNormTiny();
+	CheckFromAxisAngleTiny();
 	CheckProductComposes();
 	CheckRotations();
 	CheckAxisAngle();
