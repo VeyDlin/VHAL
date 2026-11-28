@@ -414,12 +414,12 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 | (b) with CRC-16, SendQueue(4) and CountDrops() | 988 | 604 | 1252 | 604 |
 | (d) (b) + CRC-16/MODBUS, table engine named | 1228 | 392 | 1472 | 392 |
 | (e) stream link, length prefix 1, CRC-8 bitwise | 652 | 404 | 908 | 404 |
-| (f) stream link, gap framing, CRC-16 table | 2292 | 1448 | 2392 | 1448 |
+| (f) stream link, gap framing, CRC-16 table | 2308 | 1448 | 2392 | 1448 |
 | (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3512 | 796 | 3996 | 796 |
 | (h) (g) with the in-order option | 3980 | 932 | 4512 | 932 |
 | (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 3120 | 592 | 3576 | 592 |
 | breakdown of (i): the same without VUB::ReliableOf | 692 | 392 | 944 | 392 |
-| CompactStreamingProtocol<20, 4> (bootloader use) | 2056 | 1116 | 2636 | 1116 |
+| CompactStreamingProtocol<20, 4> (bootloader use) | 2040 | 1096 | 2092 | 1096 |
 | (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1444 | 460 | 1776 | 460 |
 | (k) (g) + VUB::KeepAlive (default times) | 4280 | 820 | 4796 | 820 |
 
@@ -430,7 +430,8 @@ Measured with `arm-none-eabi-g++.exe (Arm GNU Toolchain 15.2.Rel1 (Build arm-15.
 with `Common/Drivers/Interface/VUB/.test/size/Size.cmake`.
 
 The flags of each compile are `-std=c++23 -mcpu=cortex-m4 -mthumb -Os -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti
--Wall -Wextra -Werror`, with `-mcpu=cortex-m0plus` for the M0+. Each program is linked with `-Wl,--gc-sections --specs=nano.specs
+-Wall -Wextra -Werror`, with `-mfpu=fpv4-sp-d16 -mfloat-abi=hard` added to the Cortex-M4 compiles and link, and `-mcpu=cortex-m0plus`
+alone for the M0+. Each program is linked with `-Wl,--gc-sections --specs=nano.specs
 --specs=nosys.specs`, and `arm-none-eabi-size --format=berkeley` reads it. The include paths are the script's `shim` folder (a
 stand-in for the VHAL umbrella header), the script's folder, `Common` and `Periphery`.
 
