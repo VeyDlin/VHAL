@@ -5,6 +5,7 @@
 #include <Adapter/Utilities/USBTypes.h>
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorUtility.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Constants and descriptor helpers of the CDC-ACM function: the Communications Device Class (class 0x02, subclass 0x02 for the
@@ -70,10 +71,7 @@ struct USBCdcLineCoding {
 // Encodes the 7-byte line coding block: dwDTERate little-endian, then the three one-byte fields.
 constexpr std::array<uint8, USBCdcLineCodingSize> USBCdcEncodeLineCoding(const USBCdcLineCoding& coding) {
 	std::array<uint8, USBCdcLineCodingSize> bytes{};
-	bytes[0] = static_cast<uint8>(coding.dteRate & 0xFF);
-	bytes[1] = static_cast<uint8>((coding.dteRate >> 8) & 0xFF);
-	bytes[2] = static_cast<uint8>((coding.dteRate >> 16) & 0xFF);
-	bytes[3] = static_cast<uint8>((coding.dteRate >> 24) & 0xFF);
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, 0, coding.dteRate);
 	bytes[4] = coding.stopBits;
 	bytes[5] = coding.parity;
 	bytes[6] = coding.dataBits;
@@ -84,7 +82,7 @@ constexpr std::array<uint8, USBCdcLineCodingSize> USBCdcEncodeLineCoding(const U
 // Decodes the 7-byte line coding block that SET_LINE_CODING carries.
 constexpr USBCdcLineCoding USBCdcDecodeLineCoding(std::span<const uint8> bytes) {
 	USBCdcLineCoding coding;
-	coding.dteRate = static_cast<uint32>(bytes[0]) | (static_cast<uint32>(bytes[1]) << 8) | (static_cast<uint32>(bytes[2]) << 16) | (static_cast<uint32>(bytes[3]) << 24);
+	coding.dteRate = ByteConverter::Get<uint32, ByteOrder::little>(bytes, 0);
 	coding.stopBits = bytes[4];
 	coding.parity = bytes[5];
 	coding.dataBits = bytes[6];
@@ -153,8 +151,7 @@ constexpr std::array<uint8, USBCdcSerialStateSize> MakeUSBCdcSerialStateNotifica
 	bytes[5] = 0;
 	bytes[6] = 2;
 	bytes[7] = 0;
-	bytes[8] = static_cast<uint8>(uartState & 0xFF);
-	bytes[9] = static_cast<uint8>(uartState >> 8);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 8, uartState);
 	return bytes;
 }
 
@@ -231,15 +228,6 @@ constexpr std::array<uint8, USBCdcNcmDescriptorLength> MakeUSBCdcNcmDescriptor(u
 }
 
 
-// Writes a 32-bit value little-endian at offset.
-constexpr void USBCdcPut32(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-	bytes[offset] = static_cast<uint8>(value & 0xFF);
-	bytes[offset + 1] = static_cast<uint8>((value >> 8) & 0xFF);
-	bytes[offset + 2] = static_cast<uint8>((value >> 16) & 0xFF);
-	bytes[offset + 3] = static_cast<uint8>((value >> 24) & 0xFF);
-}
-
-
 // NETWORK_CONNECTION (NCM 1.0 section 6.3.1): bmRequestType 0xA1, bNotificationCode 0, wValue 1 when connected and 0 when not, wIndex
 // the communication interface, wLength 0. The packet is 8 bytes.
 constexpr std::array<uint8, USBCdcNetworkConnectionSize> MakeUSBCdcNetworkConnectionNotification(uint8 communicationInterface, bool connected) {
@@ -272,7 +260,7 @@ constexpr std::array<uint8, USBCdcConnectionSpeedChangeSize> MakeUSBCdcConnectio
 	bytes[5] = 0;
 	bytes[6] = 8;
 	bytes[7] = 0;
-	USBCdcPut32(bytes, 8, downRate);
-	USBCdcPut32(bytes, 12, upRate);
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, 8, downRate);
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, 12, upRate);
 	return bytes;
 }

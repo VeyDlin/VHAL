@@ -1,6 +1,7 @@
 #pragma once
 #include <Adapter/Utilities/USBTypes.h>
 #include <System/System.h>
+#include <Utilities/Data/ByteConverter.h>
 
 // USB 2.0 chapter 9 values for the device core and the classes. Enumerator values are the wire values. bRequest stays a
 // plain uint8 in the setup packet, because class and vendor request codes belong to the application.
@@ -142,9 +143,9 @@ struct USBSetupPacket {
 		packet.type = static_cast<USBRequestType>((requestType >> 5) & 0x03);
 		packet.recipient = static_cast<USBRecipient>(requestType & 0x1F);
 		packet.request = bytes.bytes[1];
-		packet.value = static_cast<uint16>(bytes.bytes[2] | (bytes.bytes[3] << 8));
-		packet.index = static_cast<uint16>(bytes.bytes[4] | (bytes.bytes[5] << 8));
-		packet.length = static_cast<uint16>(bytes.bytes[6] | (bytes.bytes[7] << 8));
+		packet.value = ByteConverter::Get<uint16, ByteOrder::little>(bytes.bytes, 2);
+		packet.index = ByteConverter::Get<uint16, ByteOrder::little>(bytes.bytes, 4);
+		packet.length = ByteConverter::Get<uint16, ByteOrder::little>(bytes.bytes, 6);
 		return packet;
 	}
 
@@ -155,12 +156,9 @@ struct USBSetupPacket {
 		uint8 directionBit = direction == USBDirection::In ? 0x80 : 0x00;
 		bytes.bytes[0] = static_cast<uint8>(directionBit | (static_cast<uint8>(type) << 5) | static_cast<uint8>(recipient));
 		bytes.bytes[1] = request;
-		bytes.bytes[2] = static_cast<uint8>(value & 0xFF);
-		bytes.bytes[3] = static_cast<uint8>(value >> 8);
-		bytes.bytes[4] = static_cast<uint8>(index & 0xFF);
-		bytes.bytes[5] = static_cast<uint8>(index >> 8);
-		bytes.bytes[6] = static_cast<uint8>(length & 0xFF);
-		bytes.bytes[7] = static_cast<uint8>(length >> 8);
+		ByteConverter::Put<uint16, ByteOrder::little>(bytes.bytes, 2, value);
+		ByteConverter::Put<uint16, ByteOrder::little>(bytes.bytes, 4, index);
+		ByteConverter::Put<uint16, ByteOrder::little>(bytes.bytes, 6, length);
 		return bytes;
 	}
 

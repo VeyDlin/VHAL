@@ -5,6 +5,7 @@
 #include <Drivers/Memory/BlockDevice/IBlockDevice.h>
 #include <System/System.h>
 #include <Utilities/Callback/Delegate.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -978,9 +979,7 @@ private:
 		data[3] = 8;
 		StoreU32Be(data, 4, presentCache ? blockCount : 0);
 		data[8] = presentCache ? 0x02 : 0x03;
-		data[9] = static_cast<uint8>((blockSize >> 16) & 0xFF);
-		data[10] = static_cast<uint8>((blockSize >> 8) & 0xFF);
-		data[11] = static_cast<uint8>(blockSize & 0xFF);
+		ByteConverter::Put<3, ByteOrder::big>(data, 9, blockSize);
 		Answer(std::min<uint32>(allocation, static_cast<uint32>(ReadFormatCapacitiesLength)));
 	}
 
@@ -1295,30 +1294,26 @@ private:
 
 
 	static uint32 LoadU32Le(std::span<const uint8> bytes, std::size_t offset) {
-		return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) | (static_cast<uint32>(bytes[offset + 2]) << 16) | (static_cast<uint32>(bytes[offset + 3]) << 24);
+		return ByteConverter::Get<uint32, ByteOrder::little>(bytes, offset);
 	}
 
 
 	static uint32 LoadU32Be(std::span<const uint8> bytes, std::size_t offset) {
-		return (static_cast<uint32>(bytes[offset]) << 24) | (static_cast<uint32>(bytes[offset + 1]) << 16) | (static_cast<uint32>(bytes[offset + 2]) << 8) | static_cast<uint32>(bytes[offset + 3]);
+		return ByteConverter::Get<uint32, ByteOrder::big>(bytes, offset);
 	}
 
 
 	static uint32 LoadU16Be(std::span<const uint8> bytes, std::size_t offset) {
-		return (static_cast<uint32>(bytes[offset]) << 8) | static_cast<uint32>(bytes[offset + 1]);
+		return ByteConverter::Get<uint16, ByteOrder::big>(bytes, offset);
 	}
 
 
 	static void StoreU32Le(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-		for (std::size_t index = 0; index < 4; index++) {
-			bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-		}
+		ByteConverter::Put<uint32, ByteOrder::little>(bytes, offset, value);
 	}
 
 
 	static void StoreU32Be(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-		for (std::size_t index = 0; index < 4; index++) {
-			bytes[offset + index] = static_cast<uint8>((value >> (8 * (3 - index))) & 0xFF);
-		}
+		ByteConverter::Put<uint32, ByteOrder::big>(bytes, offset, value);
 	}
 };

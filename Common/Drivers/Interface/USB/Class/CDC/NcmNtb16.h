@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -122,20 +123,17 @@ enum class USBNcmNtb16Status : uint8 {
 // Little-endian field helpers. Put writes into bytes that the caller has sized. Read16 expects offset + 2 to be inside bytes; the parser
 // checks that before it reads, so a hostile length cannot reach it.
 constexpr void USBNcmPut16(std::span<uint8> bytes, uint32 offset, uint32 value) {
-	bytes[offset] = static_cast<uint8>(value & 0xFF);
-	bytes[offset + 1] = static_cast<uint8>((value >> 8) & 0xFF);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, offset, static_cast<uint16>(value));
 }
 
 
 constexpr void USBNcmPut32(std::span<uint8> bytes, uint32 offset, uint32 value) {
-	for (uint32 index = 0; index < 4; index++) {
-		bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-	}
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, offset, value);
 }
 
 
 constexpr uint16 USBNcmRead16(std::span<const uint8> bytes, uint32 offset) {
-	return static_cast<uint16>(bytes[offset] | (bytes[offset + 1] << 8));
+	return ByteConverter::Get<uint16, ByteOrder::little>(bytes, offset);
 }
 
 
