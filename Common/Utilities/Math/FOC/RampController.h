@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Math/Motion/RateKernel.h>
 #include <algorithm>
 #include <cmath>
 
@@ -99,16 +100,8 @@ public:
 
 
 
-	// Slew programmable ramper
+	// Slew programmable ramper: moves out toward in by at most rampDelta. The step is the rate limiter's kernel.
 	static inline T Ramper(T in, T out, T rampDelta) {
-		T err = in - out;
-
-		if (err > rampDelta) {
-			return out + rampDelta;
-		} else if (err < -rampDelta) {
-	  		return out - rampDelta;
-		}
-
-	    return in;
+		return Motion::MoveToward<T>(out, in, rampDelta, rampDelta);
 	}
 };
