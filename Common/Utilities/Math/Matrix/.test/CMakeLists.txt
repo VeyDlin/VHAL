@@ -9,3 +9,5 @@ vhal_headers(
   ../Lu.h
   ../Cholesky.h
   INCLUDES "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)
