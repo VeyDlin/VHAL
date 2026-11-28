@@ -34,6 +34,7 @@ voltage, and the duties are per unit in [0, 1]. A phase amplitude of 1/2 is the 
 | Member | Present | Meaning |
 |---|---|---|
 | `SetMechanicalAngle(T turns)` | when an angle source is in the chain | the shaft angle read by the source, returns `Loop&` |
+| `SetZeroOffset(T turns)` | when `Zero` is in the chain | the zero of the sensor at run time; the builder's `Zero` is the initial value. Returns `ResultStatus`: `ok`, or `invalidParameter` for a NaN, which keeps the previous zero |
 | `SetCommand(T command)` | always | the torque command (per unit of the bus with `VoltageMode`), returns `Loop&` |
 | `Resolve()` | always | one tick: the angle source, the torque path, the modulator, then the clamp of the duties to [0, 1]. Returns `Loop&` |
 | `Get() const` | always | the duties of the last tick, as `LoopOut<T>` with `T duty[3]` |
@@ -57,6 +58,9 @@ voltage, and the duties are per unit in [0, 1]. A phase amplitude of 1/2 is the 
 The equations are the inverse Park and inverse Clarke transformations (Krause, Wasynczuk, Sudhoff and Pekarek, *Analysis of
 Electric Machinery and Drive Systems*, 3rd ed.), and the linear sine PWM of Holtz, "Pulsewidth modulation for electronic power
 conversion", Proc. IEEE 1994.
+
+The setters of a module are present only when the module is in the chain: a loop without `AbsoluteSensor` has no
+`SetMechanicalAngle`, and a call of it is a compile error (`has no member named 'SetMechanicalAngle'`).
 
 ## Modules in this version
 

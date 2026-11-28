@@ -1,7 +1,8 @@
 # FOC::LoopBuilder
 
 `FOC::LoopBuilder<T, Modules...>` is the chain of module calls of a loop. Its type holds the modules, so the loop of
-[Loop](Loop.md) has code only for the modules of the chain. `LoopBuilder<T>()` is the empty chain: every module method is on it.
+[Loop](Loop.md) has the methods, the setters and the steps of the modules of the chain only. `LoopBuilder<T>()` is the empty chain:
+every module method is on it. The header is `Utilities/Math/FOC/FOC.h`, which [Loop.h](Loop.md) includes.
 
 ```cpp
 FOC::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
@@ -19,19 +20,45 @@ FOC::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
   `2^(31 - Q)`.
 - The methods are `constexpr` and return a new chain, so the chain is built at compile time.
 
-## Extension: a module in its own header
+## The roles and the order of the steps
 
-A module is a header under `Common/Utilities/Math/FOC/Modules/<Folder>/`, with three parts:
+Each module has one role. The steps of one tick run in the order of the roles:
 
-1. A tag in `namespace FOC::Tag`, derived from `ModuleTag<Role>` with `Role::angle`, `Role::torque`, `Role::modulator` or
-   `Role::option`. The tag has the module's `Step` (its tick, a static template over `RealType T`) and, when needed, its
-   `Validate(const Config&)` (its rules on the finished chain).
-2. An `Api` template, `template<typename Self> struct XApi`, with one method per call. Each method checks the call (given twice),
-   sets the settings it changes, and returns `self.template Add<Tag::X>(settings)`.
-3. Two registration lines in `Loop.h`: the `XApi<Self>` base of `Apis<Self>`, and one `if constexpr` in `Resolve` that calls the
-   step. No other file names the module.
+| Order | Role | Module in this version |
+|---|---|---|
+| 1 | `angleSource` | `AbsoluteSensor` |
+| 2 | `sensing` | (none yet) |
+| 3 | `loops` | (none yet) |
+| 4 | `torque` | `VoltageMode` |
+| 5 | `modulation` | `SinePwm` |
+| 6 | `bus` | (none yet) |
 
-The rules of a new module go in its `Validate`; the loop's rules (one angle source, one torque path, one modulator) are in
-`LoopBuilder::Check` and count the roles of the tags.
+A module of role `option` (`ZeroOffset`, `FastTrig`) has no step of its own. A new module is placed by its role, not by the order of
+the calls.
 
-Settings a module reads at build time are in `Settings<T>` (`LoopBuilder.h`): add a field there when a module needs one.
+## Adding a module
+
+A new module is one header under `Common/Utilities/Math/FOC/Modules/<Folder>/` and one line in the umbrella header `FOC.h`. Loop.h
+does not change.
+
+1. In the header, a tag in `namespace FOC::Tag`, derived from `ModuleTag<Role, Tag>` (the role, and the tag itself, so every base is a
+   distinct type). The tag may define:
+   - `Step<T>(const Settings<T>&, LoopState<T>&)`, the tick of the module (none by default);
+   - `Validate(const Config&)`, its rules on the finished chain (none by default);
+   - `template<typename Self> using Builder = XApi<Self>;`, the builder methods, which are on every builder;
+   - `template<typename Self, typename T> using Runtime = XRuntime<Self, T>;`, the setters of a loop that has the module.
+2. The builder methods are a template `XApi<Self>`: each checks its call (given twice), sets the settings it changes, and returns
+   `self.template Add<Tag::X>(settings)`.
+3. The setters are a template `XRuntime<Self, T>`: each writes `static_cast<Self&>(*this).State()`, and returns `Self&` or a
+   `ResultStatus`. A loop has a setter only when its module is in the chain.
+4. In `FOC.h`, add `Tag::X` to `ModuleList`. That list is the only place where the builder learns the module's name.
+
+The loop's own rules (one angle source, one torque path, one modulator) are in `LoopBuilder::Check`, and they count the roles of the
+tags. A module's constants that are read at build time are in `Settings<T>` (`LoopBuilder.h`): add a field there when a module needs
+one.
+
+## Modules of this version
+
+The three modules of the smallest loop and the option were moved to this mechanism: `AbsoluteSensor` and `ZeroOffset` in
+`Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`, `SinePwm` in `Modulation/SinePwm.h`, `FastTrig`
+in `Option/FastTrig.h`. `FOC.h` lists them in `ModuleList`, and `Loop.h` names none of them.

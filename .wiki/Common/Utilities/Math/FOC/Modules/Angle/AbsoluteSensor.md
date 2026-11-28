@@ -17,12 +17,13 @@ servo.SetMechanicalAngle(0.25f).SetCommand(0.2f).Resolve();
 - `AbsoluteSensor(uint32 polePairs)`: the electrical turns per mechanical turn. At least 1. For IQ<Q> the pole pairs must be below
   `2^(31 - Q)`, so `IQ<24>` takes up to 127 pole pairs.
 - `Zero(turns)`: the mechanical angle at electrical angle zero, in turns. Its value is converted to the number type at build time
-  (the value must be within the range of the type). It needs `AbsoluteSensor`. The zero is a build-time value: this version has no
-  run-time setter for it.
+  (the value must be within the range of the type). It needs `AbsoluteSensor`. It is the initial value of the zero.
 
 ## Setter
 
 - `SetMechanicalAngle(T turns)` on the loop: the shaft angle in turns. The loop declares it only when `AbsoluteSensor` is in the chain.
+- `SetZeroOffset(T turns)` on the loop: the zero at run time, declared only when `Zero` is in the chain. It returns `ResultStatus`:
+  `ok`, or `invalidParameter` for a NaN, which keeps the previous zero.
 
 ## Equation
 
