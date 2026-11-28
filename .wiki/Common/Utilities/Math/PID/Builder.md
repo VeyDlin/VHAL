@@ -20,7 +20,8 @@ The rules are checked on the finished chain, so the modules may come in any orde
 | One dead-zone form | `PID: choose one dead zone form: DeadZone or DeadZoneClamped` |
 | `IntegratorLimits`, `ConditionalIntegration`, `BackCalculation` need `Integral` | `PID: IntegratorLimits needs Integral` |
 | One anti-windup method: `ConditionalIntegration` or `BackCalculation` | `PID: choose one anti-windup method: ConditionalIntegration or BackCalculation` |
-| `ConditionalIntegration` needs `OutputLimits` | `PID: ConditionalIntegration needs OutputLimits` |
+| `ConditionalIntegration` and `BackCalculation` need `OutputLimits` | `PID: ConditionalIntegration needs OutputLimits`, `PID: BackCalculation needs OutputLimits` |
+| `BackCalculation` gain below `2 / Ts` at a fixed rate | `PID: BackCalculation gain must be below 2 / Ts` |
 | `DerivativeFilter`, `DerivativeOnMeasurement` need `Derivative` | `PID: DerivativeFilter needs Derivative` |
 | `SetpointWeights` needs `Proportional` | `PID: SetpointWeights needs Proportional` |
 | `OutputRateLimit` needs `OutputLimits` | `PID: OutputRateLimit needs OutputLimits` |
@@ -139,7 +140,12 @@ void ExampleLimits() {
 ### ConditionalIntegration, BackCalculation
 
 `ConditionalIntegration()` stops the integral while the output is saturated in the direction of the error. `BackCalculation(kb)` adds
-`kb` times the saturation excess of the step to the integral.
+`kb` times the saturation excess of the step to the integral. Both need `OutputLimits`.
+
+The discrete pole of the integrator under back-calculation is `1 - kb Ts`. It is stable for `0 < kb Ts < 2`, and it does not oscillate
+for `kb Ts <= 1`. At a fixed rate the builder refuses a gain outside `(0, 2 / Ts)`. The run-time setter `SetBackCalculation(kb)` applies
+the same bound at the current rate: it returns `false` and keeps the old gain when the bound fails. With a variable rate the bound is
+the caller's to keep: a rate change that makes `kb Ts` reach 2 is not checked.
 
 ```cpp
 using Conditional = PID::Controller<+[] {

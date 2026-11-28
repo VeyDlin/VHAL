@@ -304,6 +304,40 @@ void CheckCyclicInput() {
 }
 
 
+// The back-calculation gain at a fixed rate of 1 kHz: 0 < Kb Ts < 2 means 0 < Kb < 2000. A refused gain returns false and leaves the old
+// gain, so the controller runs as the one that never received it: the same outputs step by step.
+void CheckBackCalculationSetter() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1.0f).Integral(1.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(0.5f).FixedRate(1000);
+	}>;
+
+	using Pid1500 = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1.0f).Integral(1.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(1500.0f).FixedRate(1000);
+	}>;
+
+	Pid refused;
+	Pid plain;
+	VHAL_CHECK(!refused.SetBackCalculation(2000.0f));
+	VHAL_CHECK(!refused.SetBackCalculation(0.0f));
+	VHAL_CHECK(!refused.SetBackCalculation(-1.0f));
+
+	Pid accepted;
+	VHAL_CHECK(accepted.SetBackCalculation(1500.0f));
+	Pid1500 built1500;
+
+	for (int step = 0; step < 50; ++step) {
+		float feedback = step < 25 ? 0.0f : 3.0f;
+		refused.SetReference(2.0f).SetFeedback(feedback).Resolve();
+		plain.SetReference(2.0f).SetFeedback(feedback).Resolve();
+		VHAL_CHECK_NEAR(refused.Get(), plain.Get(), 0.0);
+
+		accepted.SetReference(2.0f).SetFeedback(feedback).Resolve();
+		built1500.SetReference(2.0f).SetFeedback(feedback).Resolve();
+		VHAL_CHECK_NEAR(accepted.Get(), built1500.Get(), 0.0);
+	}
+}
+
+
 // Derivative on measurement with a cyclic input over [0, 360): the measurement moves from 350 to 0, which is +10 degrees. The change of
 // -y is 350 and wraps to -10, so D = -Kd dy/dt = -0.5 * 10 / 0.001 = -5000. The unfiltered term gives that at once.
 void CheckDerivativeOnMeasurementWraps() {
@@ -638,6 +672,7 @@ int main() {
 	CheckFreezable();
 	CheckTrackError();
 	CheckCyclicInput();
+	CheckBackCalculationSetter();
 	CheckDerivativeOnMeasurementWraps();
 	CheckDerivativeOnMeasurementWrapsFiltered();
 	CheckDerivativeAcrossAntipode();

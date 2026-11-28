@@ -60,6 +60,7 @@ builder is not callable.
 | `SetOutputLimits(Type min, Type max)` | `OutputLimits` | |
 | `SetIntegratorLimits(Type min, Type max)` | `IntegratorLimits` | |
 | `SetFeedforward(Type)` | `Feedforward` | Added to the sum of the terms. |
+| `bool SetBackCalculation(Type kb)` | `BackCalculation` | Sets the gain. Returns `false` and keeps the old gain when `kb` is outside `0 < kb Ts < 2`. |
 | `SetTracking(bool active, Type value)` | `Tracking` | While active, the output is `value`. |
 | `SetScheduleValue(Type)` | `GainSchedule` | The schedule value that selects the gains. |
 | `SetSamplingFrequency(uint32 hertz)` | `VariableRate` | Zero stops the loop. |

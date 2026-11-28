@@ -153,7 +153,7 @@ public:
 
 private:
 	static constexpr Config built = Make();
-	static_assert(Config::Check(), "PID: the builder does not pass its rules");
+	static_assert(built.Check(), "PID: the builder does not pass its rules");
 
 
 	Type reference = Type(0);
@@ -167,6 +167,7 @@ private:
 	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
 	[[no_unique_address]] Part<Tag::IntegratorLimits, Has<Tag::IntegratorLimits>, Range<Type>> integratorLimits;
 	[[no_unique_address]] Part<Tag::Feedforward, Has<Tag::Feedforward>, Type> feedforward;
+	[[no_unique_address]] Part<Tag::BackCalculation, Has<Tag::BackCalculation>, Type> backCalculation;
 	[[no_unique_address]] Part<Tag::Tracking, Has<Tag::Tracking>, TrackState<Type>> tracking;
 	[[no_unique_address]] Part<Tag::GainSchedule, Has<Tag::GainSchedule>, Type> scheduleValue;
 	[[no_unique_address]] Part<Tag::VariableRate, Has<Tag::VariableRate>, RateState<Type>> rate;
@@ -201,6 +202,9 @@ public:
 		}
 		if constexpr (Has<Tag::Feedforward>) {
 			feedforward.value = built.settings.feedforward;
+		}
+		if constexpr (Has<Tag::BackCalculation>) {
+			backCalculation.value = built.settings.backCalculation;
 		}
 		if constexpr (Has<Tag::GainSchedule>) {
 			scheduleValue.value = built.settings.scheduleValue;
@@ -361,6 +365,17 @@ public:
 	}
 
 
+	// The back-calculation gain Kb. A gain outside 0 < Kb Ts < 2 at the current rate is refused: the call returns false and the old gain
+	// stays. A variable rate of zero accepts any gain above zero, since the loop does not run.
+	bool SetBackCalculation(Type gain) requires (Has<Tag::BackCalculation>) {
+		if (!BackCalculationStable(gain)) {
+			return false;
+		}
+		backCalculation.value = gain;
+		return true;
+	}
+
+
 	// While tracking is on, the output is value and the integrator follows it, so the output does not step when tracking ends.
 	Controller& SetTracking(bool active, Type value) requires (Has<Tag::Tracking>) {
 		tracking.value.active = active;
@@ -427,6 +442,19 @@ public:
 
 
 private:
+	// True when the back-calculation gain keeps the integrator stable at the current rate: 0 < Kb Ts < 2, with Ts = 1 / rate.
+	bool BackCalculationStable(Type gain) const {
+		if (!(gain > Type(0))) {
+			return false;
+		}
+		if (CurrentHertz() == 0) {
+			return true;
+		}
+		using Real = SetupReal<Type>;
+		return static_cast<Real>(gain) < Real(2) * static_cast<Real>(CurrentHertz());
+	}
+
+
 	// The sampling time of the loop: a constant for a fixed rate, the stored value for a variable one.
 	Type SamplingTime() const {
 		if constexpr (Has<Tag::VariableRate>) {
@@ -699,7 +727,7 @@ private:
 			if constexpr (Has<Tag::BackCalculation>) {
 				Type unsaturated = base + candidate;
 				Type excess = Saturate(unsaturated) - unsaturated;
-				candidate += (built.settings.backCalculation * excess) * dt;
+				candidate += (backCalculation.value * excess) * dt;
 				if constexpr (Has<Tag::IntegratorLimits>) {
 					candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
 				}

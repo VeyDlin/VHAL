@@ -126,7 +126,7 @@ public:
 
 
 	// The rules between the modules, on the finished builder. Each Require names the module that is missing or in the way.
-	static constexpr bool Check() {
+	constexpr bool Check() const {
 		Require<"PID: choose one sampling rate: FixedRate(hz) or VariableRate()">(Has<Tag::FixedRate> != Has<Tag::VariableRate>);
 
 		Require<"PID: DeadZone needs CyclicInput(min, max)">(!Has<Tag::DeadZone> || Has<Tag::CyclicInput>);
@@ -136,6 +136,11 @@ public:
 		Require<"PID: IntegratorLimits needs Integral">(!Has<Tag::IntegratorLimits> || Has<Tag::Integral>);
 		Require<"PID: ConditionalIntegration needs Integral">(!Has<Tag::ConditionalIntegration> || Has<Tag::Integral>);
 		Require<"PID: BackCalculation needs Integral">(!Has<Tag::BackCalculation> || Has<Tag::Integral>);
+		Require<"PID: BackCalculation needs OutputLimits">(!Has<Tag::BackCalculation> || Has<Tag::OutputLimits>);
+		// The discrete pole of the integrator is 1 - Kb Ts. It is stable for 0 < Kb Ts < 2, and a fixed rate fixes Ts here.
+		Require<"PID: BackCalculation gain must be below 2 / Ts">(
+			!Has<Tag::BackCalculation> || !Has<Tag::FixedRate> ||
+			static_cast<double>(static_cast<SetupReal<Type>>(settings.backCalculation)) < 2.0 * settings.frequency);
 		Require<"PID: ConditionalIntegration needs OutputLimits">(!Has<Tag::ConditionalIntegration> || Has<Tag::OutputLimits>);
 		Require<"PID: choose one anti-windup method: ConditionalIntegration or BackCalculation">(
 			!Has<Tag::ConditionalIntegration> || !Has<Tag::BackCalculation>);
@@ -277,11 +282,13 @@ public:
 	}
 
 
-	// The integrator adds Kb times the saturation excess of the step.
+	// The integrator adds Kb times the saturation excess of the step. The discrete pole is 1 - Kb Ts: the integrator is stable for
+	// 0 < Kb Ts < 2 and does not oscillate for Kb Ts <= 1. A fixed rate checks the bound here; a variable rate checks it when the gain is
+	// set (SetBackCalculation).
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::BackCalculation> BackCalculation(F gain) const {
 		Require<"PID: BackCalculation is given twice">(!Has<Tag::BackCalculation>);
-		Require<"PID: BackCalculation needs a gain of zero or more">(gain >= 0.0f);
+		Require<"PID: BackCalculation needs a gain above zero">(gain > 0.0f);
 		Require<"PID: BackCalculation gain is beyond the range of the number type">(FitsType<Type>(gain));
 		Settings<Type> next = settings;
 		next.backCalculation = RealFrom<Type>(gain);
