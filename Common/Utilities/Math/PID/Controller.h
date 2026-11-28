@@ -5,7 +5,9 @@
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/PID/Builder.h>
 #include <Utilities/Math/PID/GainTable.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 
 
@@ -16,6 +18,34 @@
 // Equations: Astrom and Hagglund, PID Controllers: Theory, Design and Tuning, 2nd ed., ISA 1995 (the set-point weighting, the
 // integral, the filtered derivative and the anti-windup sections). The discrete forms are in the wiki page Common/Utilities/Math/PID.
 namespace PID {
+
+
+// A value a setter takes: a float or a double, which is checked against the range of the number type, or the number type itself.
+template<typename F, typename Type>
+concept SetterValue = std::floating_point<F> || std::same_as<F, Type>;
+
+
+// True when a setter's value fits the number type. A value of the number type always does.
+template<typename Type, typename F>
+constexpr bool ValueFits(F value) {
+	if constexpr (std::floating_point<F>) {
+		F magnitude = value < F(0) ? -value : value;
+		return static_cast<double>(magnitude) <= NumberRange<Type>::maxAbs;
+	} else {
+		return true;
+	}
+}
+
+
+// A setter's value converted to the number type. The caller has checked that it fits.
+template<typename Type, typename F>
+constexpr Type ToNumber(F value) {
+	if constexpr (std::floating_point<F>) {
+		return RealFrom<Type>(value);
+	} else {
+		return value;
+	}
+}
 
 
 // The state of one module. A module that is not in the builder has an empty Part, so it takes no space in the controller.
@@ -35,8 +65,9 @@ struct NoState {
 };
 
 
-// The derivative filter: a first-order low-pass of the scaled error, y = gain x + feedback y1, with gain = p/(1+p) and
-// feedback = 1/(1+p), p = N Ts. The coefficients are set up in the real type of the setup, so no time constant is formed in Type.
+// The derivative filter: D(k) = gain (s(k) - s(k-1)) + feedback D(k-1), with gain = Kd N / (1 + p), feedback = 1 / (1 + p) and p = N Ts.
+// The coefficients are set up in the real type of the setup, and the change is multiplied by the stored gain alone, so no Kd change / Ts
+// intermediate is formed.
 template<typename Type>
 struct FilterState {
 	Type gain = Type(0);
@@ -223,9 +254,6 @@ public:
 		if constexpr (constantDerivative) {
 			derivativeGain.value = configDerivative;
 		}
-		if constexpr (Has<Tag::DerivativeFilter>) {
-			SetFilterSampling(InitialSamplingTime());
-		}
 		if constexpr (Has<Tag::OutputLimits>) {
 			outputLimits.value.minimum = configOutputMin;
 			outputLimits.value.maximum = configOutputMax;
@@ -256,6 +284,10 @@ public:
 			unsettled.value.minimum = configUnsettledMin;
 			unsettled.value.maximum = configUnsettledMax;
 			unsettled.value.seconds = configUnsettledSeconds;
+		}
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			// The constructor takes the coefficients as they are; a value beyond the range was refused at compile time (fixed rate).
+			FilterCoefficientsAt(InitialSamplingTime(), derivativeFilter.value.gain, derivativeFilter.value.feedback);
 		}
 		UpdateHolds();
 	}
@@ -373,9 +405,23 @@ public:
 	}
 
 
-	Controller& SetDerivative(Type value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
-		derivativeGain.value = value;
-		return *this;
+	// The derivative gain. With a derivative filter the stored coefficient is recomputed: a gain whose coefficient is beyond the range of the
+	// number type is refused with outOfRange, and the old gain stays.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetDerivative(F value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
+		if (!ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+		Type previous = derivativeGain.value;
+		derivativeGain.value = ToNumber<Type>(value);
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			ResultStatus status = StoreFilterCoefficients(SamplingTimeReal());
+			if (status != ResultStatus::ok) {
+				derivativeGain.value = previous;
+				return status;
+			}
+		}
+		return ResultStatus::ok;
 	}
 
 
@@ -399,14 +445,19 @@ public:
 	}
 
 
-	// The back-calculation gain Kb. A gain outside 0 < Kb Ts < 2 at the current rate is refused: the call returns false and the old gain
-	// stays. A variable rate of zero accepts any gain above zero, since the loop does not run.
-	bool SetBackCalculation(Type gain) requires (Has<Tag::BackCalculation>) {
-		if (!BackCalculationStable(gain)) {
-			return false;
+	// The back-calculation gain Kb. A value beyond the range of the number type is refused with outOfRange; a gain outside 0 < Kb Ts < 2 at
+	// the current rate with invalidParameter. The old gain stays on a refusal. A variable rate of zero accepts any gain above zero.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetBackCalculation(F value) requires (Has<Tag::BackCalculation>) {
+		if (!ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+		Type gain = ToNumber<Type>(value);
+		if (!BackCalculationStableAt(gain, CurrentHertz())) {
+			return ResultStatus::invalidParameter;
 		}
 		backCalculation.value = gain;
-		return true;
+		return ResultStatus::ok;
 	}
 
 
@@ -418,23 +469,55 @@ public:
 	}
 
 
-	Controller& SetScheduleValue(Type value) requires (Has<Tag::GainSchedule>) {
-		scheduleValue.value = value;
-		return *this;
+	// The schedule value that selects the gains. With a derivative filter the stored coefficient follows the gain of the row: a value whose
+	// coefficient is beyond the range is refused with outOfRange, and the old value stays.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetScheduleValue(F value) requires (Has<Tag::GainSchedule>) {
+		if (!ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+		Type previous = scheduleValue.value;
+		scheduleValue.value = ToNumber<Type>(value);
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			ResultStatus status = StoreFilterCoefficients(SamplingTimeReal());
+			if (status != ResultStatus::ok) {
+				scheduleValue.value = previous;
+				return status;
+			}
+		}
+		return ResultStatus::ok;
 	}
 
 
-	// The sampling rate of a variable-rate loop. Zero stops the loop: Resolve keeps the output.
-	Controller& SetSamplingFrequency(uint32 hertz) requires (Has<Tag::VariableRate>) {
+	// The sampling rate of a variable-rate loop. Zero stops the loop: Resolve keeps the output. A rate at which the derivative filter's
+	// coefficient is beyond the range (outOfRange), or the back-calculation gain reaches Kb Ts = 2 (invalidParameter), is refused, and the
+	// rate stays as it was.
+	ResultStatus SetSamplingFrequency(uint32 hertz) requires (Has<Tag::VariableRate>) {
+		using Real = SetupReal<Type>;
+		Type filterGain = Type(0);
+		Type filterFeedback = Type(0);
+		if (hertz > 0) {
+			if constexpr (Has<Tag::DerivativeFilter>) {
+				if (!FilterCoefficientsAt(Real(1) / static_cast<Real>(hertz), filterGain, filterFeedback)) {
+					return ResultStatus::outOfRange;
+				}
+			}
+			if constexpr (Has<Tag::BackCalculation>) {
+				if (!BackCalculationStableAt(backCalculation.value, hertz)) {
+					return ResultStatus::invalidParameter;
+				}
+			}
+		}
 		rate.value.frequency = hertz;
 		if (hertz > 0) {
-			rate.value.time = RealFrom<Type>(1.0f / static_cast<float>(hertz));
+			rate.value.time = RealFrom<Type>(Real(1) / static_cast<Real>(hertz));
 			if constexpr (Has<Tag::DerivativeFilter>) {
-				SetFilterSampling(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz));
+				derivativeFilter.value.gain = filterGain;
+				derivativeFilter.value.feedback = filterFeedback;
 			}
 		}
 		UpdateHolds();
-		return *this;
+		return ResultStatus::ok;
 	}
 
 
@@ -476,16 +559,57 @@ public:
 
 
 private:
-	// True when the back-calculation gain keeps the integrator stable at the current rate: 0 < Kb Ts < 2, with Ts = 1 / rate.
-	bool BackCalculationStable(Type gain) const {
+	// True when the back-calculation gain keeps the integrator stable at a rate: 0 < Kb Ts < 2, with Ts = 1 / rate. A rate of zero
+	// accepts any gain above zero, since the loop does not run.
+	bool BackCalculationStableAt(Type gain, uint32 hertz) const {
 		if (!(gain > Type(0))) {
 			return false;
 		}
-		if (CurrentHertz() == 0) {
+		if (hertz == 0) {
 			return true;
 		}
 		using Real = SetupReal<Type>;
-		return static_cast<Real>(gain) < Real(2) * static_cast<Real>(CurrentHertz());
+		return static_cast<Real>(gain) < Real(2) * static_cast<Real>(hertz);
+	}
+
+
+	// The sampling time of the loop in the real type of the setup: 1 / rate for a variable rate (one until a rate is set), 1 / hertz for a
+	// fixed one.
+	SetupReal<Type> SamplingTimeReal() const {
+		using Real = SetupReal<Type>;
+		if constexpr (Has<Tag::VariableRate>) {
+			return rate.value.frequency > 0 ? Real(1) / static_cast<Real>(rate.value.frequency) : Real(1);
+		} else {
+			return Real(1) / static_cast<Real>(configFrequency);
+		}
+	}
+
+
+	// The derivative filter's coefficients at a sampling time, set up in the real type: gain = Kd N / (1 + p) and feedback = 1 / (1 + p),
+	// with p = N Ts. Returns false when the gain is beyond the range of the number type; the coefficients are then the rounded values.
+	bool FilterCoefficientsAt(SetupReal<Type> samplingTime, Type& gain, Type& feedback) const {
+		using Real = SetupReal<Type>;
+		Real corner = static_cast<Real>(configFilterFrequency);
+		Real denominator = Real(1) + corner * samplingTime;
+		Real coefficient = static_cast<Real>(DerivativeGain()) * corner / denominator;
+		gain = RealFrom<Type>(coefficient);
+		feedback = RealFrom<Type>(Real(1) / denominator);
+		return ValueFits<Type>(coefficient);
+	}
+
+
+	// Stores the filter's coefficients at a sampling time, or refuses with outOfRange and keeps the stored ones.
+	ResultStatus StoreFilterCoefficients(SetupReal<Type> samplingTime) {
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			Type gain = Type(0);
+			Type feedback = Type(0);
+			if (!FilterCoefficientsAt(samplingTime, gain, feedback)) {
+				return ResultStatus::outOfRange;
+			}
+			derivativeFilter.value.gain = gain;
+			derivativeFilter.value.feedback = feedback;
+		}
+		return ResultStatus::ok;
 	}
 
 
@@ -505,19 +629,6 @@ private:
 			return SetupReal<Type>(1);
 		} else {
 			return SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency);
-		}
-	}
-
-
-	// The coefficients of the derivative filter at a sampling time, p = N Ts: gain = p/(1+p) and feedback = 1/(1+p), set up in the real
-	// type. The filter state is kept.
-	void SetFilterSampling(SetupReal<Type> samplingTime) {
-		if constexpr (Has<Tag::DerivativeFilter>) {
-			using Real = SetupReal<Type>;
-			Real p = static_cast<Real>(configFilterFrequency) * samplingTime;
-			Real denominator = Real(1) + p;
-			derivativeFilter.value.gain = RealFrom<Type>(p / denominator);
-			derivativeFilter.value.feedback = RealFrom<Type>(Real(1) / denominator);
 		}
 	}
 
@@ -672,9 +783,8 @@ private:
 
 	// The derivative term of this step. The source is the error (with the set-point weight c), or the measurement with its sign
 	// reversed for DerivativeOnMeasurement. Without a filter the term is Kd times the difference over the sampling time. With a
-	// filter it is the first-order low-pass of that term, corner N (1/s), in backward Euler: p/(1+p) times the term plus 1/(1+p) times
-	// the previous output, p = N Ts. The change is wrapped before it is filtered, so a cyclic filtered derivative is the filter of the
-	// unwrapped signal.
+	// filter it is D(k) = Kd N (s(k) - s(k-1)) / (1 + p) + D(k-1) / (1 + p), p = N Ts (the low-pass of corner N, in backward Euler, of the
+	// derivative). The change is wrapped first, so a cyclic filtered derivative is the filter of the unwrapped signal.
 	Type DerivativeTerm(Type wrapped, Type error, Type dt) {
 		if constexpr (!Has<Tag::Derivative>) {
 			return Type(0);
@@ -686,21 +796,19 @@ private:
 				source = Signed(wrapped - (Type(1) - configSetpointDerivative) * reference);
 			}
 
-			Type gain = DerivativeGain();
-
 			Type change = source - previousSource.value;
 			previousSource.value = source;
 			if constexpr (Has<Tag::CyclicInput>) {
 				change = WrapChange(change);
 			}
-			Type rate = gain * change / dt;
 
 			if constexpr (Has<Tag::DerivativeFilter>) {
-				Type filtered = derivativeFilter.value.gain * rate + derivativeFilter.value.feedback * derivativeFilter.value.output;
+				// The stored gain multiplies the change alone, and the previous output is weighted by the feedback.
+				Type filtered = derivativeFilter.value.gain * change + derivativeFilter.value.feedback * derivativeFilter.value.output;
 				derivativeFilter.value.output = filtered;
 				return filtered;
 			} else {
-				return rate;
+				return DerivativeGain() * change / dt;
 			}
 		}
 	}

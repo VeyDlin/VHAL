@@ -78,11 +78,49 @@ void CheckFilteredDerivativeFollowsDouble() {
 }
 
 
+using DoubleStepDerivative = PID::Controller<+[] {
+	return PID::Builder<double>().Derivative(0.5).DerivativeFilter(50.0f).FixedRate(1000);
+}>;
+
+using IqStepDerivative = PID::Controller<+[] {
+	return PID::Builder<iq24>().Derivative(0.5f).DerivativeFilter(50.0f).FixedRate(1000);
+}>;
+
+
+// The case whose rate of change overflowed iq24 before the stored gain: Kd 0.5 and a step of 0.256 at 1 kHz, held for 50 steps, then back.
+// The stored gain Kd N / (1 + N Ts) is 23.8, so the term is 23.8 * 0.256 = 6.095 at the step (the double value). Bound from the analysis:
+// the inputs round by 3e-8 each, the change by 6e-8, so one step's term is off by 23.8 * 6e-8 = 1.4e-6; the output recursion carries
+// the error with the feedback 1 / 1.05, whose sum is at most 21 times a step, so 3e-5, and the rounding of the feedback adds about 1e-5.
+// The bound is 1e-4.
+void CheckFilteredStepBeyondRateRange() {
+	DoubleStepDerivative reference64;
+	IqStepDerivative reference24;
+
+	double largest = 0.0;
+	for (int step = 0; step < 200; ++step) {
+		double reference = (step / 50) % 2 == 0 ? 0.0 : 0.256;
+		reference64.SetReference(reference).SetFeedback(0.0).Resolve();
+		reference24.SetReference(iq24::FromFloat(static_cast<float>(reference))).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+
+		if (step == 50) {
+			VHAL_CHECK_NEAR(reference64.Get(), 0.5 * 50.0 / 1.05 * 0.256, 1e-3);
+		}
+		double difference = std::fabs(reference64.Get() - static_cast<double>(reference24.Get().ToFloat()));
+		if (difference > largest) {
+			largest = difference;
+		}
+	}
+
+	VHAL_CHECK(largest <= 1e-4);
+}
+
+
 }
 
 
 int main() {
 	CheckIqFollowsFloat();
 	CheckFilteredDerivativeFollowsDouble();
+	CheckFilteredStepBeyondRateRange();
 	return VhalCheck::Finish("TestPidIq");
 }

@@ -40,7 +40,9 @@ int SizeRun(int step) {
 	if (step == 0) {
 		pid.SetSettledHandler(Pid::Handler::Bind<&OnSettled>());
 	}
-	pid.SetFeedforward(0.0f).SetScheduleValue(40.0f).SetSamplingFrequency(1000);
+	pid.SetFeedforward(0.0f);
+	pid.SetScheduleValue(40.0f);
+	pid.SetSamplingFrequency(1000);
 	pid.SetFrozen(false).SetTracking(false, 0.0f);
 	pid.SetReference(static_cast<float>(step)).SetFeedback(0.25f).Resolve();
 	return static_cast<int>(pid.Get() + pid.GetLastError());

@@ -271,7 +271,9 @@ using Rated = PID::Controller<+[] {
 
 void ExampleScheduleAndRate() {
 	Scheduled scheduled;
-	scheduled.SetSamplingFrequency(1000).SetScheduleValue(50.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(scheduled.SetSamplingFrequency(1000) == ResultStatus::ok);
+	VHAL_CHECK(scheduled.SetScheduleValue(50.0f) == ResultStatus::ok);
+	scheduled.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(scheduled.Get(), 2.0, 1e-6);
 
 	Rated rated;
@@ -377,7 +379,9 @@ void ExampleLargestConfiguration() {
 
 	Loop loop;
 	loop.SetSettledHandler(Loop::Handler::Bind<&OnLoopSettled>());
-	loop.SetFeedforward(0.0f).SetScheduleValue(40.0f).SetSamplingFrequency(1000);
+	loop.SetFeedforward(0.0f);
+	VHAL_CHECK(loop.SetScheduleValue(40.0f) == ResultStatus::ok);
+	VHAL_CHECK(loop.SetSamplingFrequency(1000) == ResultStatus::ok);
 	loop.SetOutputLimits(-10.0f, 10.0f).SetIntegratorLimits(-5.0f, 5.0f);
 	loop.SetTracking(false, 0.0f).SetFrozen(false);
 	loop.SetSettledBand(-0.1f, 0.1f, 0.5f).SetUnsettledBand(-0.5f, 0.5f, 0.3f);

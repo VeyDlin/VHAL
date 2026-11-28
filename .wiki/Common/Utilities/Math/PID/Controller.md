@@ -60,10 +60,11 @@ builder is not callable.
 | `SetOutputLimits(Type min, Type max)` | `OutputLimits` | |
 | `SetIntegratorLimits(Type min, Type max)` | `IntegratorLimits` | |
 | `SetFeedforward(Type)` | `Feedforward` | Added to the sum of the terms. |
-| `bool SetBackCalculation(Type kb)` | `BackCalculation` | Sets the gain. Returns `false` and keeps the old gain when `kb` is outside `0 < kb Ts < 2`. |
+| `ResultStatus SetBackCalculation(F kb)` | `BackCalculation` | Sets the gain. `outOfRange` when `kb` does not fit the number type, `invalidParameter` when `kb Ts` is outside `(0, 2)`. The old gain stays on a refusal. |
+| `ResultStatus SetDerivative(F kd)` | `Derivative` | With a `DerivativeFilter`, `outOfRange` when `kd N / (1 + N Ts)` does not fit the number type; the old gain stays. |
+| `ResultStatus SetScheduleValue(F x)` | `GainSchedule` | The schedule value that selects the gains. With a `DerivativeFilter`, `outOfRange` when the row's coefficient does not fit. |
+| `ResultStatus SetSamplingFrequency(uint32 hertz)` | `VariableRate` | Zero stops the loop. `outOfRange` for a rate at which the filter's coefficient does not fit, `invalidParameter` for a rate at which `kb Ts` reaches 2; the rate stays. |
 | `SetTracking(bool active, Type value)` | `Tracking` | While active, the output is `value`. |
-| `SetScheduleValue(Type)` | `GainSchedule` | The schedule value that selects the gains. |
-| `SetSamplingFrequency(uint32 hertz)` | `VariableRate` | Zero stops the loop. |
 | `SetSettledHandler(Handler)`, `SetUnsettledHandler(Handler)` | `Settled`, `Unsettled` | Handlers are `Controller::Handler`, a `Callback::Delegate`. |
 | `SetSettledBand(Type min, Type max, Type seconds)` | `Settled` | The error inside the band for the hold time. |
 | `SetUnsettledBand(Type min, Type max, Type seconds)` | `Unsettled` | The error outside the band for the hold time. |
@@ -111,7 +112,9 @@ void ExampleLargestConfiguration() {
 
 	Loop loop;
 	loop.SetSettledHandler(Loop::Handler::Bind<&OnLoopSettled>());
-	loop.SetFeedforward(0.0f).SetScheduleValue(40.0f).SetSamplingFrequency(1000);
+	loop.SetFeedforward(0.0f);
+	VHAL_CHECK(loop.SetScheduleValue(40.0f) == ResultStatus::ok);
+	VHAL_CHECK(loop.SetSamplingFrequency(1000) == ResultStatus::ok);
 	loop.SetOutputLimits(-10.0f, 10.0f).SetIntegratorLimits(-5.0f, 5.0f);
 	loop.SetTracking(false, 0.0f).SetFrozen(false);
 	loop.SetSettledBand(-0.1f, 0.1f, 0.5f).SetUnsettledBand(-0.5f, 0.5f, 0.3f);

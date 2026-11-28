@@ -70,22 +70,28 @@ void CheckScheduleInterpolation() {
 	}>;
 
 	Pid pid;
-	pid.SetScheduleValue(0.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(0.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
-	pid.SetScheduleValue(50.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(50.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 2.0, 1e-6);
 
-	pid.SetScheduleValue(25.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(25.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.5, 1e-6);
 
-	pid.SetScheduleValue(75.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(75.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 3.0, 1e-6);
 
-	pid.SetScheduleValue(-40.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(-40.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
-	pid.SetScheduleValue(500.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(500.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 4.0, 1e-6);
 }
 

@@ -303,12 +303,12 @@ void CheckBackCalculationSetter() {
 
 	Pid refused;
 	Pid plain;
-	VHAL_CHECK(!refused.SetBackCalculation(2000.0f));
-	VHAL_CHECK(!refused.SetBackCalculation(0.0f));
-	VHAL_CHECK(!refused.SetBackCalculation(-1.0f));
+	VHAL_CHECK(refused.SetBackCalculation(2000.0f) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetBackCalculation(0.0f) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetBackCalculation(-1.0f) == ResultStatus::invalidParameter);
 
 	Pid accepted;
-	VHAL_CHECK(accepted.SetBackCalculation(1500.0f));
+	VHAL_CHECK(accepted.SetBackCalculation(1500.0f) == ResultStatus::ok);
 	Pid1500 built1500;
 
 	for (int step = 0; step < 50; ++step) {
@@ -343,6 +343,49 @@ void CheckInvertedDeadZone() {
 
 	pid.SetReference(300.0f).SetFeedback(20.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 80.0, 1e-4);
+}
+
+
+// The setters that refuse return a status and keep the old value. With iq24 at 1 kHz and N = 50, the derivative filter's gain is
+// Kd 50 / 1.05: 2 gives 95.2 and 3 gives 142.9, which is beyond the range (128). A variable rate has a rate-dependent gain: Kd 2.9 gives
+// 138 at 1 kHz, beyond the range, and 97 at 100 Hz.
+void CheckSetterRefusals() {
+	using FilterIq = PID::Controller<+[] {
+		return PID::Builder<iq24>().Derivative(2.0f).DerivativeFilter(50.0f).FixedRate(1000);
+	}>;
+
+	// SetDerivative beyond the range is refused with outOfRange, and the gain of 2 stays: the step response is that of Kd 2.
+	FilterIq kept;
+	FilterIq reference;
+	VHAL_CHECK(kept.SetDerivative(3.0f) == ResultStatus::outOfRange);
+	kept.SetReference(iq24::FromFloat(0.1f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	reference.SetReference(iq24::FromFloat(0.1f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	VHAL_CHECK(kept.Get() == reference.Get());
+
+	// SetBackCalculation: a value that does not fit iq24 is outOfRange (500 > 128), before the bound on Kb Ts is looked at.
+	using BackIq = PID::Controller<+[] {
+		return PID::Builder<iq24>().Integral(1.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(0.5f).FixedRate(1000);
+	}>;
+	BackIq back;
+	VHAL_CHECK(back.SetBackCalculation(500.0f) == ResultStatus::outOfRange);
+	VHAL_CHECK(back.SetBackCalculation(0.0f) == ResultStatus::invalidParameter);
+
+	// SetSamplingFrequency: a rate at which the coefficient is beyond the range is outOfRange, and the rate stays; a lower one is accepted.
+	using RatedIq = PID::Controller<+[] {
+		return PID::Builder<iq24>().Derivative(2.0f).DerivativeFilter(50.0f).VariableRate();
+	}>;
+	RatedIq rated;
+	VHAL_CHECK(rated.SetDerivative(2.9f) == ResultStatus::ok);
+	VHAL_CHECK(rated.SetSamplingFrequency(1000) == ResultStatus::outOfRange);
+	VHAL_CHECK(rated.SetSamplingFrequency(100) == ResultStatus::ok);
+
+	// SetSamplingFrequency: a rate at which Kb Ts reaches 2 is invalidParameter (1500 * 0.002 = 3 at 500 Hz).
+	using BackRated = PID::Controller<+[] {
+		return PID::Builder<float>().Integral(1.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(1500.0f).VariableRate();
+	}>;
+	BackRated backRated;
+	VHAL_CHECK(backRated.SetSamplingFrequency(500) == ResultStatus::invalidParameter);
+	VHAL_CHECK(backRated.SetSamplingFrequency(1000) == ResultStatus::ok);
 }
 
 
@@ -606,13 +649,16 @@ void CheckGainSchedule() {
 	}>;
 
 	Pid pid;
-	pid.SetScheduleValue(50.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(50.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 2.0, 1e-6);
 
-	pid.SetScheduleValue(-10.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(-10.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
-	pid.SetScheduleValue(200.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(pid.SetScheduleValue(200.0f) == ResultStatus::ok);
+	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(pid.Get(), 3.0, 1e-6);
 }
 
@@ -681,6 +727,7 @@ int main() {
 	CheckCyclicInput();
 	CheckBackCalculationSetter();
 	CheckInvertedDeadZone();
+	CheckSetterRefusals();
 	CheckDerivativeOnMeasurementWraps();
 	CheckDerivativeOnMeasurementWrapsFiltered();
 	CheckDerivativeAcrossAntipode();

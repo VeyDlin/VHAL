@@ -98,6 +98,35 @@ constexpr bool FitsType(F value) {
 }
 
 
+// True when the derivative filter's coefficient Kd N / (1 + N Ts) fits the number type, for a derivative gain, a corner N in 1/s and a
+// rate in hertz. The coefficient is the one the controller stores (Controller::SetupFilter), so the builder checks the same value.
+template<typename Type>
+constexpr bool FilterGainFits(double derivative, double corner, double hertz) {
+	double gain = derivative * corner / (1.0 + corner / hertz);
+	double magnitude = gain < 0.0 ? -gain : gain;
+	return magnitude <= NumberRange<Type>::maxAbs;
+}
+
+
+// The rows of a schedule: each row's derivative gain must give a coefficient that fits. Without a schedule there is nothing to check.
+template<typename Type>
+constexpr bool ScheduleFilterFits(const NoTable&, double corner, double hertz) {
+	return true;
+}
+
+
+template<typename Type, std::size_t Rows>
+constexpr bool ScheduleFilterFits(const Table<Type, Rows>& table, double corner, double hertz) {
+	for (std::size_t row = 0; row < Rows; ++row) {
+		double derivative = static_cast<double>(static_cast<SetupReal<Type>>(table.rows[row].derivative));
+		if (!FilterGainFits<Type>(derivative, corner, hertz)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+
 // A chain of module calls. The methods of a module return the builder with that module added. The number type is given once,
 // here; a float literal of a method is converted to Type by RealFrom.
 template<typename Type, typename ScheduleT = NoTable, typename... Tags>
@@ -126,6 +155,19 @@ public:
 
 
 	// The rules between the modules, on the finished builder. Each Require names the module that is missing or in the way.
+	// The derivative filter's coefficient at the fixed rate: from the constant Kd, or from each row of the schedule.
+	constexpr bool FilterCoefficientsFit() const {
+		using Real = SetupReal<Type>;
+		double corner = static_cast<double>(static_cast<Real>(settings.filterFrequency));
+		double hertz = static_cast<double>(settings.frequency);
+		if constexpr (Has<Tag::GainSchedule>) {
+			return ScheduleFilterFits<Type>(schedule, corner, hertz);
+		} else {
+			return FilterGainFits<Type>(static_cast<double>(static_cast<Real>(settings.derivative)), corner, hertz);
+		}
+	}
+
+
 	constexpr bool Check() const {
 		Require<"PID: choose one sampling rate: FixedRate(hz) or VariableRate()">(Has<Tag::FixedRate> != Has<Tag::VariableRate>);
 
@@ -146,6 +188,9 @@ public:
 			!Has<Tag::ConditionalIntegration> || !Has<Tag::BackCalculation>);
 
 		Require<"PID: DerivativeFilter needs Derivative">(!Has<Tag::DerivativeFilter> || Has<Tag::Derivative>);
+		// The stored coefficient Kd N / (1 + N Ts) of a fixed rate is checked here; a variable rate checks it when the rate is set.
+		Require<"PID: DerivativeFilter gain Kd N / (1 + N Ts) is beyond the range of the number type">(
+			!Has<Tag::DerivativeFilter> || !Has<Tag::FixedRate> || FilterCoefficientsFit());
 		Require<"PID: DerivativeOnMeasurement needs Derivative">(!Has<Tag::DerivativeOnMeasurement> || Has<Tag::Derivative>);
 		Require<"PID: SetpointWeights needs Proportional">(!Has<Tag::SetpointWeights> || Has<Tag::Proportional>);
 		Require<"PID: SetpointWeights is refused with CyclicInput: remove one of them">(

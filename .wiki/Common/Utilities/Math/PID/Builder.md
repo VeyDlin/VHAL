@@ -42,8 +42,12 @@ difference of the derivative source over `Ts`. A `GainSchedule` gives the gains 
 
 ### DerivativeFilter, DerivativeOnMeasurement
 
-`DerivativeFilter(n)` filters the derivative with a first-order low-pass of corner `n` in 1/s (a time constant of `1 / n` seconds), so a step of the error gives a derivative that
-decays as `alpha^k` with `alpha = 1 / (1 + n Ts)`. `DerivativeOnMeasurement()` differentiates the feedback with the sign reversed.
+`DerivativeFilter(n)` filters the derivative with a first-order low-pass of corner `n` in 1/s (a time constant of `1 / n` seconds), so a step of
+the error gives a derivative that decays as `alpha^k` with `alpha = 1 / (1 + n Ts)`. The stored gain is `Kd n / (1 + n Ts)`, and the
+change of the source is multiplied by it alone (no `Kd change / Ts` is formed). On `iq`, that gain and the change must each fit the
+number type: with `iq24` at 1 kHz and `n = 50`, `Kd = 0.5` gives a gain of 23.8, and a change of the source of up to 5.3 (128 / 23.8) keeps
+the term within the range; a larger change saturates it. A constant whose gain does not fit is refused at compile time; with a variable
+rate the gain is checked when the rate or the gain is set. `DerivativeOnMeasurement()` differentiates the feedback with the sign reversed.
 
 ```cpp
 using Filtered = PID::Controller<+[] {
@@ -147,8 +151,8 @@ void ExampleLimits() {
 
 The discrete pole of the integrator under back-calculation is `1 - kb Ts`. It is stable for `0 < kb Ts < 2`, and it does not oscillate
 for `kb Ts <= 1`. At a fixed rate the builder refuses a gain outside `(0, 2 / Ts)`. The run-time setter `SetBackCalculation(kb)` applies
-the same bound at the current rate: it returns `false` and keeps the old gain when the bound fails. With a variable rate the bound is
-the caller's to keep: a rate change that makes `kb Ts` reach 2 is not checked.
+the same bound at the current rate: it returns `invalidParameter` and keeps the old gain when the bound fails, and `outOfRange` when the
+value does not fit the number type. `SetSamplingFrequency` refuses (`invalidParameter`) a rate at which `kb Ts` would reach 2.
 
 ```cpp
 using Conditional = PID::Controller<+[] {
@@ -281,7 +285,9 @@ using Rated = PID::Controller<+[] {
 
 void ExampleScheduleAndRate() {
 	Scheduled scheduled;
-	scheduled.SetSamplingFrequency(1000).SetScheduleValue(50.0f).SetReference(1.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK(scheduled.SetSamplingFrequency(1000) == ResultStatus::ok);
+	VHAL_CHECK(scheduled.SetScheduleValue(50.0f) == ResultStatus::ok);
+	scheduled.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(scheduled.Get(), 2.0, 1e-6);
 
 	Rated rated;
