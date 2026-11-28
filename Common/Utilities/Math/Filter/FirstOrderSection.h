@@ -58,4 +58,10 @@ public:
 			return output;
 		}
 	}
+
+
+	// Clears the history of the section. A NaN in the state would otherwise stay in it for the rest of the run.
+	void Reset() {
+		state = State{};
+	}
 };

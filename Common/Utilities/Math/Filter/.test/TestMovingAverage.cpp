@@ -2,6 +2,7 @@
 #include <Utilities/Math/Filter/MovingAverage.h>
 #include <VhalCheck.h>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <deque>
 
@@ -75,6 +76,26 @@ void CheckFloatDrift() {
 }
 
 
+void CheckResetClearsNan() {
+	// A NaN enters the running sum and stays there for Count samples; Reset clears the window and the sum, so the output after it is
+	// the output of a new average.
+	MovingAverage<float, 4> average;
+	average.Process(std::numeric_limits<float>::quiet_NaN());
+	VHAL_CHECK(std::isnan(average.Process(1.0f)));
+	average.Reset();
+
+	MovingAverage<float, 4> fresh;
+	bool same = true;
+	for (int step = 0; step < 20; ++step) {
+		float input = static_cast<float>(step) * 0.25f;
+		if (average.Process(input) != fresh.Process(input)) {
+			same = false;
+		}
+	}
+	VHAL_CHECK(same);
+}
+
+
 }
 
 
@@ -83,5 +104,6 @@ int main() {
 	CheckIqExact<8>();
 	CheckIqExact<64>();
 	CheckFloatDrift();
+	CheckResetClearsNan();
 	return VhalCheck::Finish("TestMovingAverage");
 }

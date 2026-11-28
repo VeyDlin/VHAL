@@ -43,4 +43,12 @@ public:
 			return sum / static_cast<T>(Count);
 		}
 	}
+
+
+	// Clears the window and the sum, so the next output is that of a new filter.
+	void Reset() {
+		window.fill(T(0));
+		sum = Sum(0);
+		head = 0;
+	}
 };

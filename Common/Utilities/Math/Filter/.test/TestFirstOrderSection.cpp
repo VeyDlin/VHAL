@@ -2,6 +2,7 @@
 #include <Utilities/Math/Filter/FirstOrderSection.h>
 #include <VhalCheck.h>
 #include <cmath>
+#include <limits>
 
 
 // Host tests of the first-order Tustin section: the step response of a low-pass against its closed form, and the IQ form against the
@@ -80,6 +81,28 @@ void CheckIqAgainstDouble() {
 }
 
 
+void CheckResetClearsNan() {
+	// A NaN input makes the state NaN for every later output; Reset returns the section to the output of a new one.
+	const Discretize::FirstOrderCoefficients<float> design = Discretize::TustinFirstOrder<float>(1.0f, 0.0f, 1.0f, 1.0f, Discretize::Prewarp(10.0f, 1000.0f));
+	FirstOrderSection<float> section;
+	section.Set(design);
+	section.Process(std::numeric_limits<float>::quiet_NaN());
+	VHAL_CHECK(std::isnan(section.Process(0.0f)));
+	section.Reset();
+
+	FirstOrderSection<float> fresh;
+	fresh.Set(design);
+	bool same = true;
+	for (int step = 0; step < 100; ++step) {
+		float input = static_cast<float>(std::sin(0.1 * step));
+		if (section.Process(input) != fresh.Process(input)) {
+			same = false;
+		}
+	}
+	VHAL_CHECK(same);
+}
+
+
 }
 
 
@@ -87,5 +110,6 @@ int main() {
 	CheckStepSettlesToOne();
 	CheckCutoffGainIsOneOverRootTwo();
 	CheckIqAgainstDouble();
+	CheckResetClearsNan();
 	return VhalCheck::Finish("TestFirstOrderSection");
 }
