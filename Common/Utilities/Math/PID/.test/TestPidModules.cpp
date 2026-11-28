@@ -412,6 +412,78 @@ void CheckUnsettled() {
 }
 
 
+// A hold of 0.2 s at 1 kHz is 200 samples, more than the range of iq24 (128). The settled and the unsettled event of the float and the
+// iq24 controllers fire at the same step: the 200th step of the hold, index 199.
+template<typename Num>
+struct HoldRecord {
+	static inline int step = 0;
+	static inline int settledStep = -1;
+	static inline int unsettledStep = -1;
+};
+
+
+template<typename Num>
+using HoldPid = PID::Controller<+[] {
+	return PID::Builder<Num>().Proportional(1.0f).Settled(-0.1f, 0.1f, 0.2f).Unsettled(-0.5f, 0.5f, 0.2f).FixedRate(1000);
+}>;
+
+
+template<typename Num>
+void OnHoldSettled(HoldPid<Num>& self) {
+	(void)self;
+	if (HoldRecord<Num>::settledStep < 0) {
+		HoldRecord<Num>::settledStep = HoldRecord<Num>::step;
+	}
+}
+
+
+template<typename Num>
+void OnHoldUnsettled(HoldPid<Num>& self) {
+	(void)self;
+	if (HoldRecord<Num>::unsettledStep < 0) {
+		HoldRecord<Num>::unsettledStep = HoldRecord<Num>::step;
+	}
+}
+
+
+// The step at which the settled event fires with the error held at zero.
+template<typename Num>
+int SettledStepOf() {
+	HoldRecord<Num>::step = 0;
+	HoldRecord<Num>::settledStep = -1;
+	HoldPid<Num> pid;
+	pid.SetSettledHandler(HoldPid<Num>::Handler::template Bind<&OnHoldSettled<Num>>());
+	for (int step = 0; step < 300; ++step) {
+		HoldRecord<Num>::step = step;
+		pid.SetReference(Num(0.0f)).SetFeedback(Num(0.0f)).Resolve();
+	}
+	return HoldRecord<Num>::settledStep;
+}
+
+
+// The step at which the unsettled event fires with the error held at one, outside the band [-0.5, 0.5].
+template<typename Num>
+int UnsettledStepOf() {
+	HoldRecord<Num>::step = 0;
+	HoldRecord<Num>::unsettledStep = -1;
+	HoldPid<Num> pid;
+	pid.SetUnsettledHandler(HoldPid<Num>::Handler::template Bind<&OnHoldUnsettled<Num>>());
+	for (int step = 0; step < 300; ++step) {
+		HoldRecord<Num>::step = step;
+		pid.SetReference(Num(1.0f)).SetFeedback(Num(0.0f)).Resolve();
+	}
+	return HoldRecord<Num>::unsettledStep;
+}
+
+
+void CheckHoldAcrossNumberTypes() {
+	VHAL_CHECK_EQ(SettledStepOf<float>(), 199);
+	VHAL_CHECK_EQ(SettledStepOf<iq24>(), 199);
+	VHAL_CHECK_EQ(UnsettledStepOf<float>(), 199);
+	VHAL_CHECK_EQ(UnsettledStepOf<iq24>(), 199);
+}
+
+
 // The gains of the schedule at the schedule value: P = 2 at 50 (the midpoint of 1 at 0 and 3 at 100), and the end gains outside the table.
 void CheckGainSchedule() {
 	using Pid = PID::Controller<+[] {
@@ -502,6 +574,7 @@ int main() {
 	CheckDeadZoneClamped();
 	CheckSettled();
 	CheckUnsettled();
+	CheckHoldAcrossNumberTypes();
 	CheckGainSchedule();
 	CheckVariableRate();
 	CheckVelocityMatchesPosition();

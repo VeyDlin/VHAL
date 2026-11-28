@@ -88,12 +88,15 @@ struct VelocityState {
 };
 
 
+// The band and the hold of an event. The hold is kept as a count of samples: holdSamples is the smallest count whose time reaches the
+// hold time, and count is the number of steps the condition has held.
 template<typename Type, typename Owner>
 struct EventState {
 	Callback::Delegate<void(Owner&)> handler;
 	Type minimum = Type(0);
 	Type maximum = Type(0);
 	Type seconds = Type(0);
+	uint32 holdSamples = 0;
 	uint32 count = 0;
 	bool fired = false;
 };
@@ -213,6 +216,7 @@ public:
 			unsettled.value.maximum = built.settings.unsettledMax;
 			unsettled.value.seconds = built.settings.unsettledSeconds;
 		}
+		UpdateHolds();
 	}
 
 
@@ -271,7 +275,7 @@ public:
 			trackError.value = error;
 		}
 
-		ProcessEvents(error, dt);
+		ProcessEvents(error);
 		return *this;
 	}
 
@@ -377,6 +381,7 @@ public:
 				derivativeFilter.value.lowPass.SetSamplingTime(rate.value.time);
 			}
 		}
+		UpdateHolds();
 		return *this;
 	}
 
@@ -392,6 +397,7 @@ public:
 		settled.value.minimum = minimum;
 		settled.value.maximum = maximum;
 		settled.value.seconds = seconds;
+		UpdateHolds();
 		return *this;
 	}
 
@@ -400,6 +406,7 @@ public:
 		unsettled.value.minimum = minimum;
 		unsettled.value.maximum = maximum;
 		unsettled.value.seconds = seconds;
+		UpdateHolds();
 		return *this;
 	}
 
@@ -721,49 +728,70 @@ private:
 
 	// Settled: the error inside the band for the hold time fires once, and the event is armed again when the error leaves the band.
 	// Unsettled: the error outside the band for the hold time fires once.
-	void ProcessEvents(Type error, Type dt) {
+	void ProcessEvents(Type error) {
 		if constexpr (Has<Tag::Settled>) {
 			bool inside = error >= settled.value.minimum && error <= settled.value.maximum;
-			if (inside) {
-				if (!settled.value.fired) {
-					settled.value.count++;
-					if (HeldFor(settled.value.count, settled.value.seconds, dt)) {
-						settled.value.fired = true;
-						if (settled.value.handler) {
-							settled.value.handler(*this);
-						}
-					}
-				}
-			} else {
-				settled.value.count = 0;
-				settled.value.fired = false;
-			}
+			ProcessEvent(settled.value, inside);
 		}
 
 		if constexpr (Has<Tag::Unsettled>) {
 			bool outside = error >= unsettled.value.maximum || error <= unsettled.value.minimum;
-			if (outside) {
-				if (!unsettled.value.fired) {
-					unsettled.value.count++;
-					if (HeldFor(unsettled.value.count, unsettled.value.seconds, dt)) {
-						unsettled.value.fired = true;
-						if (unsettled.value.handler) {
-							unsettled.value.handler(*this);
-						}
-					}
-				}
-			} else {
-				unsettled.value.count = 0;
-				unsettled.value.fired = false;
+			ProcessEvent(unsettled.value, outside);
+		}
+	}
+
+
+	// One step of an event: a condition that holds for holdSamples steps runs the handler once. The condition going false arms it again.
+	void ProcessEvent(EventState<Type, Controller>& event, bool holds) {
+		if (!holds) {
+			event.count = 0;
+			event.fired = false;
+			return;
+		}
+		if (event.fired) {
+			return;
+		}
+		event.count++;
+		if (event.count >= event.holdSamples) {
+			event.fired = true;
+			if (event.handler) {
+				event.handler(*this);
 			}
 		}
 	}
 
 
-	// True when count steps of the sampling time reach the hold time.
-	static bool HeldFor(uint32 count, Type seconds, Type dt) {
-		Type elapsed = Type(static_cast<int>(count)) * dt;
-		return elapsed >= seconds;
+	// The hold of each event in samples at the current rate. A variable rate of zero gives no samples, and the loop does not run anyway.
+	void UpdateHolds() {
+		if constexpr (Has<Tag::Settled>) {
+			settled.value.holdSamples = HoldSamples(settled.value.seconds, CurrentHertz());
+		}
+		if constexpr (Has<Tag::Unsettled>) {
+			unsettled.value.holdSamples = HoldSamples(unsettled.value.seconds, CurrentHertz());
+		}
+	}
+
+
+	// The sampling rate in hertz of the loop as it runs now.
+	uint32 CurrentHertz() const {
+		if constexpr (Has<Tag::VariableRate>) {
+			return rate.value.frequency;
+		} else {
+			return built.settings.frequency;
+		}
+	}
+
+
+	// The smallest count of samples whose time reaches seconds at hertz. The product is set up in the real type of the setup, so a hold
+	// that is beyond the range of Type (200 samples in iq24) is still counted.
+	static uint32 HoldSamples(Type seconds, uint32 hertz) {
+		using Real = SetupReal<Type>;
+		Real samples = static_cast<Real>(seconds) * static_cast<Real>(hertz);
+		uint32 whole = static_cast<uint32>(samples);
+		if (static_cast<Real>(whole) < samples) {
+			return whole + 1;
+		}
+		return whole;
 	}
 };
 
