@@ -23,19 +23,10 @@ set(filterSizeLinkFlags -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs
 set(filterSizeIncludes -I "${vhalSizeDir}/shim" -I "${VHAL_ROOT}/Periphery" -I "${VHAL_ROOT}/Common")
 
 
-# The CPU flags: the M4 has the single-precision FPU, the M0+ has none.
-function(filterSizeCpu resultVar cpu)
-  if(cpu STREQUAL "cortex-m4")
-    set(${resultVar} -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16 PARENT_SCOPE)
-  else()
-    set(${resultVar} -mcpu=cortex-m0plus -mfloat-abi=soft PARENT_SCOPE)
-  endif()
-endfunction()
-
-
 # Builds one image: the main, then the case with the defines given after the source. Sets resultVar to "text ram", or to "failed".
 function(filterSizeImage resultVar cpu name source)
-  filterSizeCpu(cpuFlags "${cpu}")
+  vhalSizeFloatFlags(floatFlags "${cpu}")
+  set(cpuFlags -mcpu=${cpu} ${floatFlags})
   set(mainObject "${VHAL_WORK_DIR}/main-${cpu}.o")
   set(objectFile "${VHAL_WORK_DIR}/${name}.o")
   set(image "${VHAL_WORK_DIR}/${name}.elf")
