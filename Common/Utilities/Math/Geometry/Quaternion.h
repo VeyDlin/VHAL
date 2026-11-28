@@ -47,8 +47,19 @@ struct Quaternion {
 		return Dot(*this);
 	}
 
+	// The Euclidean norm. The components are divided by the largest magnitude before their squares are summed, so a quaternion with tiny
+	// components does not underflow.
 	T Norm() const {
-		return std::sqrt(NormSquared());
+		T largest = std::max(std::max(std::abs(w), std::abs(x)), std::max(std::abs(y), std::abs(z)));
+		if (largest == T{0}) {
+			return T{0};
+		}
+
+		T scaledW = w / largest;
+		T scaledX = x / largest;
+		T scaledY = y / largest;
+		T scaledZ = z / largest;
+		return largest * std::sqrt(scaledW * scaledW + scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
 	}
 
 	// The unit quaternion in the direction of this one. The zero quaternion gives the identity. The components are divided by the largest
@@ -86,18 +97,26 @@ struct Quaternion {
 	}
 
 	// The unit quaternion for a rotation by angle about the axis. A zero axis gives the identity.
+	// The axis is normalized from its components divided by the largest magnitude, so a tiny axis does not underflow.
 	static Quaternion FromAxisAngle(const ColumnVector<3, T>& axis, T angle) {
-		T length = std::sqrt(
-			axis.elements[0] * axis.elements[0] +
-			axis.elements[1] * axis.elements[1] +
-			axis.elements[2] * axis.elements[2]);
-		if (length == T{0}) {
+		T largest = std::max(std::max(std::abs(axis.elements[0]), std::abs(axis.elements[1])), std::abs(axis.elements[2]));
+		if (largest == T{0}) {
 			return Quaternion{};
 		}
 
+		T scaledX = axis.elements[0] / largest;
+		T scaledY = axis.elements[1] / largest;
+		T scaledZ = axis.elements[2] / largest;
+		T scaledLength = std::sqrt(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
+
 		T halfAngle = angle / T{2};
-		T scale = std::sin(halfAngle) / length;
-		return Quaternion{std::cos(halfAngle), axis.elements[0] * scale, axis.elements[1] * scale, axis.elements[2] * scale};
+		T sine = std::sin(halfAngle);
+		return Quaternion{
+			std::cos(halfAngle),
+			sine * scaledX / scaledLength,
+			sine * scaledY / scaledLength,
+			sine * scaledZ / scaledLength
+		};
 	}
 
 	// The rotation as an angle and an axis. The sign is chosen with w >= 0, so the angle is in [0, pi] and the short arc is taken.
