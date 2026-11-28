@@ -100,6 +100,23 @@ void CheckSO3ExpNearZero() {
 }
 
 
+// A float angle of 2e-4 is below the square root of the float epsilon, so the series is used, and it agrees with the double exponential
+// within single precision.
+void CheckSO3ExpFloatBelowThreshold() {
+	ColumnVector<3, float> singleOmega;
+	singleOmega.elements[0] = 2e-4f;
+	singleOmega.elements[1] = 0.0f;
+	singleOmega.elements[2] = 0.0f;
+	Quaternion<float> single = SO3Exp(singleOmega);
+
+	Quaternion<double> reference = SO3Exp(Vector3(2e-4, 0.0, 0.0));
+	VHAL_CHECK_NEAR(single.w, reference.w, 1e-7);
+	VHAL_CHECK_NEAR(single.x, reference.x, 1e-7);
+	VHAL_CHECK_NEAR(single.y, reference.y, 1e-7);
+	VHAL_CHECK_NEAR(single.z, reference.z, 1e-7);
+}
+
+
 // A vector part of 1e-160 in double, or 1e-23 in float, has a square that underflows, and the logarithm still gives twice the vector part.
 void CheckSO3LogTinyVectorPart() {
 	ColumnVector<3, double> tiny = SO3Log(Make(1.0, 0.0, 0.0, 1e-160));
@@ -121,5 +138,6 @@ int main() {
 	CheckSO3ExpAndLog();
 	CheckSO3ExpNearZero();
 	CheckSO3LogTinyVectorPart();
+	CheckSO3ExpFloatBelowThreshold();
 	return VhalCheck::Finish("Rotation");
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 
@@ -70,14 +71,15 @@ Quaternion<T> FromRotationMatrix(const Matrix<3, 3, T>& rotation) {
 
 
 // The unit quaternion of a rotation vector omega: the angle is |omega| and the axis is omega / |omega| (Murray, Li and Sastry, A
-// Mathematical Introduction to Robotic Manipulation, 1994, chapter 2). Below an angle of 1e-6 radians the series (1, omega / 2) is used.
+// Mathematical Introduction to Robotic Manipulation, 1994, chapter 2). Below an angle of the square root of the machine epsilon of T the
+// series (1, omega / 2) is used: there the cosine is one and sin(angle / 2) / angle is one half to the precision of T.
 template<MatrixScalar T>
 Quaternion<T> SO3Exp(const ColumnVector<3, T>& omega) {
 	T angle = std::sqrt(
 		omega.elements[0] * omega.elements[0] +
 		omega.elements[1] * omega.elements[1] +
 		omega.elements[2] * omega.elements[2]);
-	if (angle < static_cast<T>(1e-6)) {
+	if (angle < std::sqrt(std::numeric_limits<T>::epsilon())) {
 		return Quaternion<T>{
 			T{1},
 			omega.elements[0] / T{2},

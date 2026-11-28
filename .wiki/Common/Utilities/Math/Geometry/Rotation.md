@@ -30,7 +30,7 @@ The matrix must be a rotation matrix. A matrix that is not one gives no meaningf
 
 ## SO3Exp
 
-The unit quaternion of a rotation vector `omega`: the angle is the length of `omega`, the axis is `omega` divided by that length (Murray, Li and Sastry, A Mathematical Introduction to Robotic Manipulation, 1994, chapter 2). Below an angle of 1e-6 radians the series (1, omega / 2) is returned.
+The unit quaternion of a rotation vector `omega`: the angle is the length of `omega`, the axis is `omega` divided by that length (Murray, Li and Sastry, A Mathematical Introduction to Robotic Manipulation, 1994, chapter 2). Below an angle of the square root of the machine epsilon of `T` (about 1.5e-8 for double and 3.4e-4 for float) the series (1, omega / 2) is returned.
 
 ```cpp
 ColumnVector<3, double> omega;
