@@ -99,7 +99,7 @@ inline void CommandWriteEvent(Print& out, const CommandEvent& event) {
 		case CommandEventKind::CommandFailed:
 			out.Write(event.command);
 			out.Write(": ");
-			out.Write(CommandStatusNames[static_cast<std::size_t>(event.status)]);
+			out.Write(CommandStatusName(event.status));
 			out.Line();
 			return;
 		case CommandEventKind::UnknownCommand:

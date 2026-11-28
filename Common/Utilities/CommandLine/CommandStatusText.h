@@ -7,7 +7,7 @@
 
 // The name of each result status, indexed by its value. The standard default handler prints a failed command's status with it. Only
 // that handler refers to this table, so a console whose set has its own Default() does not link it.
-inline constexpr std::array<std::string_view, static_cast<std::size_t>(ResultStatus::high) + 1> CommandStatusNames = {{
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(lastResultStatus) + 1> CommandStatusNames = {{
 	"ok",
 	"error",
 	"unknownError",
@@ -168,5 +168,17 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(ResultSta
 	"lowSignalStrength",
 	"clockSyncError",
 	"low",
-	"high"
+	"high",
+	"singular"
 }};
+
+
+// The name of a status, or "unknown" when the value is above the table, as a status cast from a number outside the enumeration is.
+inline std::string_view CommandStatusName(ResultStatus status) {
+	std::size_t index = static_cast<std::size_t>(status);
+	if (index >= CommandStatusNames.size()) {
+		return "unknown";
+	}
+
+	return CommandStatusNames[index];
+}

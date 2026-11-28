@@ -163,7 +163,11 @@ enum class ResultStatus : uint8 {
     lowSignalStrength,                          // Low signal strength
     clockSyncError,                             // Clock synchronization error
     low,                                        // Low
-    high                                        // High
+    high,                                       // High
+    singular                                    // Matrix is singular, or not positive definite where that is required
 };
+
+// The last enumerator. A table indexed by status is sized from it, so a status added after it must move this constant too.
+inline constexpr ResultStatus lastResultStatus = ResultStatus::singular;
 
 #define StatusAssert(__e) if((__e) != ResultStatus::ok) return (__e)
