@@ -125,6 +125,31 @@ void DropFlaggedKeepsOrder() {
 }
 
 
+// A push before DropFlagged and a push after it: the call reads the queue once and writes its count at the end, so both pushes keep their
+// place and order, and the flagged packet between them is the only one dropped.
+template<RingAccess Access>
+void PushesAroundDropFlagged() {
+	PacketQueue<4, 4, Memory::Inside, Access> queue;
+	const uint8 flagged[] = {1};
+	const uint8 before[] = {2, 3};
+	const uint8 after[] = {4};
+	VHAL_CHECK_EQ(queue.Push(std::span<const uint8>(flagged, 1), 0x01), ResultStatus::ok);
+	VHAL_CHECK_EQ(queue.Push(std::span<const uint8>(before, 2), 0x00), ResultStatus::ok);
+	VHAL_CHECK_EQ(queue.DropFlagged(0x01), static_cast<uint16>(1));
+	VHAL_CHECK_EQ(queue.Push(std::span<const uint8>(after, 1), 0x00), ResultStatus::ok);
+	VHAL_CHECK_EQ(queue.Count(), static_cast<uint16>(2));
+
+	std::span<const uint8> packet;
+	uint8 flags = 0;
+	VHAL_CHECK_EQ(queue.Front(packet, flags), ResultStatus::ok);
+	VHAL_CHECK(SameBytes(packet, {2, 3}));
+	VHAL_CHECK_EQ(queue.Peek(1, packet, flags), ResultStatus::ok);
+	VHAL_CHECK(SameBytes(packet, {4}));
+	VHAL_CHECK_EQ(queue.Drop(2), static_cast<uint16>(2));
+	VHAL_CHECK(queue.Empty());
+}
+
+
 void LockedDropFlaggedTakesOneSection() {
 	PacketQueue<4, 4> queue;
 	const uint8 one[] = {1};
@@ -347,6 +372,8 @@ int main() {
 
 	DropFlaggedKeepsOrder<RingAccess::locked>();
 	DropFlaggedKeepsOrder<RingAccess::callerLocked>();
+	PushesAroundDropFlagged<RingAccess::locked>();
+	PushesAroundDropFlagged<RingAccess::callerLocked>();
 	LockedDropFlaggedTakesOneSection();
 	CallerLockedDropFlaggedUnderHeldSection();
 
