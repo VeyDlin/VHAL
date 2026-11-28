@@ -49,13 +49,17 @@ does not change.
 
 1. In the header, a tag in `namespace FOC::Tag`, derived from `ModuleTag<Role, Tag>` (the role, and the tag itself, so every base is a
    distinct type). The tag may define:
-   - `Step<T>(const Settings<T>&, LoopState<T>&)`, the tick of the module (none by default);
+   - `Step<T>(const Settings<T>&, LoopState<T>&, Storage&)`, the tick of the module, with the module's own data (none by default);
+   - `Init<T>(const Settings<T>&, Storage&)`, the initial value of the module's data, set by the loop's constructor (none by default);
+   - `template<RealType T, typename Config> struct Data`, the run-time values of the module, a protected base of the loop, which
+     exists only in a loop whose chain makes it so (empty by default);
    - `Validate(const Config&)`, its rules on the finished chain (none by default);
    - `template<typename Self> using Builder = XApi<Self>;`, the builder methods, which are on every builder;
    - `template<typename Self, typename T> using Runtime = XRuntime<Self, T>;`, the setters of a loop that has the module.
 2. The builder methods are a template `XApi<Self>`: each checks its call (given twice), sets the settings it changes, and returns
    `self.template Add<Tag::X>(settings)`.
-3. The setters are a template `XRuntime<Self, T>`: each writes `static_cast<Self&>(*this).State()`, and returns `Self&` or a
+3. The setters are a template `XRuntime<Self, T>`: each reaches the loop's state or data through `LoopAccess`, which the loop
+   befriends (the loop has no public state), and returns `Self&` or a
    `ResultStatus`. A loop has a setter only when its module is in the chain.
 4. In `FOC.h`, add `Tag::X` to `ModuleList`. That list is the only place where the builder learns the module's name.
 
