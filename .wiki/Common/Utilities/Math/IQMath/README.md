@@ -211,7 +211,7 @@ The test `.test/TestTrig.cpp` uses coarser steps than the table: step 1009 over 
 
 **Cost.** On a Cortex-M4 at `-O2`, with `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16`, `SinPhase<24>` is 36 instructions and `sin(iq24)` is 44, both with no call. On a Cortex-M0+ the 64-bit products become `__aeabi_lmul`: `SinPhase<24>` is 95 instructions with 7 calls, and `sin(iq24)` is 106 with 8. The sine path calls no `__aeabi_ldivmod`; IQ division (`DivideRaw`) does, because it divides 64-bit values, and on a Cortex-M0+ that is a library call. The table is 1 KB of flash for `LutSize` 256.
 
-**Binary angles.** `SinPhase<Q>(uint32 phase)` and `CosPhase<Q>(uint32 phase)` take the phase directly, for code that keeps an integer angle (FOC, wave generators, oscillators). They return `IQ<Q>` with the default table size. `RadiansToPhase(double)` is a `constexpr` helper that converts an angle in radians to a phase, rounded to the nearest unit:
+**Binary angles.** `SinPhase<Q, L>(uint32 phase)` and `CosPhase<Q, L>(uint32 phase)` take the phase directly, for code that keeps an integer angle (FOC, wave generators, oscillators). They return `IQ<Q, L>`; the table size `L` defaults to 256. A table of 64 entries is within one LSB up to Q24 and costs 768 bytes less on Cortex-M4 (`IQ<24, 64>` in the FOC loop). An IQ turn value `t` converts to a phase with `static_cast<uint32>(t.raw) << (32 - Q)`, which is how the FOC Park transformation takes its angle in turns. `RadiansToPhase(double)` is a `constexpr` helper that converts an angle in radians to a phase, rounded to the nearest unit:
 
 ```cpp
 constexpr uint32 quarterTurn = RadiansToPhase(3.14159265358979 / 2.0);  // 0x40000000

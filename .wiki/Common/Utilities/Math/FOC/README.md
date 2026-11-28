@@ -39,7 +39,7 @@ Every block that does arithmetic is a template on its number type `T`: `float` (
 | `Impulse` | none (integer period) | the period is a `uint32` count of calls, in the constructor and in `SetPeriod`; a float argument does not compile (`use of deleted function 'Impulse::Impulse(F) [with F = float]'`) |
 | `CommutationTrigger<T>` | `float`, `IQ<Q>` for the voltages | the counters are integers; the decisions are signs, and IQ matches the double instance exactly. The nested types depend on `T`: write `CommutationTrigger<T>::Input`, not `CommutationTrigger::Input` (does not compile). `CommutationTrigger cmtn;` uses the float default |
 | `ClarkeTransformation<T>` | `float`, `IQ<Q>` | max error against the formulas 1.7e-5 at Q16, 1.3e-6 at Q20 and 7e-8 at Q24 |
-| `ParkTransformation<T>` | `float`, `IQ<Q>` | 2.3e-5 at Q16, 1.9e-6 at Q20 and 1.2e-7 at Q24. Sine and cosine take radians |
+| `ParkTransformation<T>` | `float`, `IQ<Q>` | 2.3e-5 at Q16, 1.9e-6 at Q20 and 1.2e-7 at Q24. The angle is in turns |
 | `VoltageCalculator<T>` | `float`, `IQ<Q>` | 2e-5 at Q16, 9e-7 at Q20 and 9e-8 at Q24 |
 | `SpaceVectorGenerator<T>` | `float`, `IQ<Q>` | 3e-5 at Q16, 2e-6 at Q20 and 1e-7 at Q24 (SVPWM output) |
 | `SVGenMF<T>` | `float`, `IQ<Q>` | needs Q24 for 1e-4 (5.6e-5) and Q20 or higher in general: 1.8e-3 at Q20, 1.4e-2 at Q16. The step `freq * freqMax` is rounded each call and the bias adds up over the calls |
@@ -178,12 +178,15 @@ float Vc = clarke.GetPhase().c;
 
 #### ParkTransformation — αβ → dq
 
+The angle is in turns (one electrical turn is 1). The float path converts to radians inside the block; the IQ path shifts the raw
+value to a binary phase and takes no multiply. Before this change the angle was in radians.
+
 ```cpp
 #include <Utilities/Math/FOC/ParkTransformation.h>
 
 ParkTransformation<float> park;
 
-// Forward: αβ → dq (requires electrical angle in radians)
+// Forward: αβ → dq (the electrical angle in turns)
 park.SetAxis({iAlpha, iBeta, electricalAngle});
 park.Resolve();
 float Id = park.GetPark().dAxis;
@@ -195,6 +198,11 @@ park.ResolveInverse();
 float vAlpha = park.GetAxis().alpha;
 float vBeta  = park.GetAxis().beta;
 ```
+
+#### Loop — the configured loop
+
+`FOC::Loop<Make>` assembles the blocks of this folder that a loop needs, from the modules chosen in `FOC::LoopBuilder<T>`. The smallest
+loop is an absolute angle sensor, a voltage torque path and a sine modulator: [Loop](Loop.md) and [LoopBuilder](LoopBuilder.md).
 
 
 ### 3. PWM Generation
@@ -542,17 +550,17 @@ float Ic = -(Ia + Ib);  // Third current from KCL: Ia + Ib + Ic = 0
 float GetElectricalAngle(uint32 encoderCount, uint32 cpr, uint32 polePairs, int32 offsetCount) {
     int32 adjusted = (int32)(encoderCount - offsetCount);
 
-    // Mechanical angle in radians
-    float mechAngle = ((float)(adjusted % (int32)cpr) / (float)cpr) * 2.0f * M_PI;
+    // Mechanical angle in turns
+    float mechAngle = (float)(adjusted % (int32)cpr) / (float)cpr;
 
     // Electrical = mechanical × polePairs
     float elecAngle = mechAngle * polePairs;
 
-    // Normalize to [0, 2π)
-    elecAngle = fmodf(elecAngle, 2.0f * M_PI);
-    if (elecAngle < 0) elecAngle += 2.0f * M_PI;
+    // Normalize to [0, 1)
+    elecAngle = fmodf(elecAngle, 1.0f);
+    if (elecAngle < 0) elecAngle += 1.0f;
 
-    return elecAngle;  // [rad] — directly into ParkTransformation
+    return elecAngle;  // [turns] — directly into ParkTransformation
 }
 ```
 
@@ -562,10 +570,10 @@ float GetElectricalAngle(uint32 encoderCount, uint32 cpr, uint32 polePairs, int3
 
 float GetElectricalAngleFromAbsEncoder(uint16 rawAngle, uint16 polePairs, uint16 offsetRaw) {
     uint16 adjusted = rawAngle - offsetRaw;
-    float mechAngle = ((float)adjusted / 16384.0f) * 2.0f * M_PI;
-    float elecAngle = fmodf(mechAngle * polePairs, 2.0f * M_PI);
-    if (elecAngle < 0) elecAngle += 2.0f * M_PI;
-    return elecAngle;  // [rad]
+    float mechAngle = (float)adjusted / 16384.0f;
+    float elecAngle = fmodf(mechAngle * polePairs, 1.0f);
+    if (elecAngle < 0) elecAngle += 1.0f;
+    return elecAngle;  // [turns]
 }
 ```
 
@@ -704,7 +712,7 @@ float IqRef = 0;  // q-axis current reference [A] — from speed loop
 //   Ia = (ADC_raw - 2048) * (Vref / 4096) / (R_shunt * amplifier_gain) [A]
 //
 // electricalAngle — from encoder:
-//   elecAngle = (encoderCount / CPR) * 2π * polePairs [rad]
+//   elecAngle = (encoderCount / CPR) * polePairs [turns]
 //
 void FOC_ISR() {
     // --- Get input data ---
@@ -713,7 +721,7 @@ void FOC_ISR() {
     float Ib = AdcToAmps(ADC_ReadPhaseB());
     float Ic = -(Ia + Ib);  // If only 2 shunts
 
-    // Electrical angle: encoder → radians
+    // Electrical angle: encoder → turns
     float electricalAngle = GetElectricalAngle(
         TIM_GetEncoderCount(), encoderCPR, POLE_PAIRS, encoderOffset
     );
@@ -827,7 +835,7 @@ void VHz_ISR() {
     // frequency=freqRef → at freqRef=1.0 angle increases at maximum rate
     rampGen.Set(freqRef, 1.0f, 0.0f);
     rampGen.Resolve();
-    float angle = rampGen.Get() * 2.0f * M_PI;  // 0..1 → 0..2π [rad]
+    float angle = rampGen.Get();  // 0..1 [turns]
 
     // Voltage amplitude from V/Hz profile
     vhz.Set(freqRef).Resolve();
@@ -960,7 +968,7 @@ void SensorlessFOC_ISR() {
     ).Resolve();
 
     float thetaNorm = smo.Get().theta;                  // Angle [0..1]
-    float estAngle  = thetaNorm * 2.0f * M_PI;          // Angle [rad] — for Park
+    float estAngle  = thetaNorm;                        // Angle [turns] — for Park
 
     // --- 4. Speed estimation ---
     speedCalc.Set(thetaNorm).Resolve();
@@ -1041,9 +1049,9 @@ void VoltageFOC_ISR() {
     // --- Electrical angle ---
     // Example: absolute magnetic encoder (AS5048A) returns 0..360°
     float mechAngleDeg = ReadAbsoluteEncoder();  // 0..360 [degrees]
-    float mechAngleRad = (mechAngleDeg - encoderOffset) * (M_PI / 180.0f);
-    float elecAngle = mechAngleRad * POLE_PAIRS;
-    // elecAngle [rad] — electrical angle for Park
+    float mechAngleTurns = (mechAngleDeg - encoderOffset) / 360.0f;
+    float elecAngle = mechAngleTurns * POLE_PAIRS;
+    // elecAngle [turns] — electrical angle for Park
 
     // --- Position PID → voltage amplitude ---
     // The cyclic input handles the 0°/360° crossover
