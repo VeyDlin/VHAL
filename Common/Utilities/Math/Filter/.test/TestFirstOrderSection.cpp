@@ -5,7 +5,7 @@
 
 
 // Host tests of the first-order Tustin section: the step response of a low-pass against its closed form, and the IQ form against the
-// float form with the same coefficients.
+// double form of the same design.
 
 
 namespace {
@@ -49,30 +49,34 @@ void CheckCutoffGainIsOneOverRootTwo() {
 }
 
 
-void CheckIqAgainstFloat() {
-	// The IQ<24> section with the same design, on a multitone of amplitude 0.75: the coefficient rounding is 2^-24 relative, and the
-	// bound is 1e-5 (the state rounding adds a few 2^-24 per step).
-	FirstOrderSection<float> reference;
-	reference.Set(Discretize::TustinFirstOrder<float>(1.0f, 0.0f, 1.0f, 1.0f, Discretize::Prewarp(10.0f, 1000.0f)));
+void CheckIqAgainstDouble() {
+	// The IQ<24> section with the Tustin design of a 10 Hz low-pass at 1000 Hz, against the double section of the same design, on a
+	// multitone of amplitude 0.75 over 2000 samples. The input is the IQ-quantized value, so both sections see the same samples.
+	// Analysis of the bound: the coefficients are rounded to IQ<24>, by at most 2^-25 = 3.0e-8 each. The DC gain of the section is 1 and
+	// its sensitivity to each coefficient is 1 / (1 + A1), about 16 here (A1 = -0.94), so the three coefficient roundings move the steady
+	// output by at most 3 * 16 * 3.0e-8 = 1.5e-6 per unit of input, and by 1.1e-6 for amplitude 0.75. The carried remainder keeps the
+	// output rounding to one unit (6.0e-8). Bound 2e-6.
+	FirstOrderSection<double> reference;
+	reference.Set(Discretize::TustinFirstOrder<double>(1.0, 0.0, 1.0, 1.0, Discretize::Prewarp(10.0, 1000.0)));
 
 	FirstOrderSection<IQ<24>> fixedPoint;
-	fixedPoint.Set(Discretize::TustinFirstOrder<IQ<24>>(1.0f, 0.0f, 1.0f, 1.0f, Discretize::Prewarp(10.0f, 1000.0f)));
+	fixedPoint.Set(Discretize::TustinFirstOrder<IQ<24>>(1.0, 0.0, 1.0, 1.0, Discretize::Prewarp(10.0, 1000.0)));
 
 	double worst = 0.0;
 	for (int step = 0; step < 2000; ++step) {
 		double t = static_cast<double>(step) / 1000.0;
-		float input = static_cast<float>(
+		IQ<24> input = IQ<24>::FromFloat(static_cast<float>(
 			0.25 * std::sin(2.0 * 3.14159265358979323846 * 2.0 * t)
 			+ 0.25 * std::sin(2.0 * 3.14159265358979323846 * 5.0 * t)
-			+ 0.25 * std::sin(2.0 * 3.14159265358979323846 * 30.0 * t));
-		float expected = reference.Process(input);
-		float actual = fixedPoint.Process(IQ<24>::FromFloat(input)).ToFloat();
-		double difference = std::fabs(static_cast<double>(actual) - static_cast<double>(expected));
+			+ 0.25 * std::sin(2.0 * 3.14159265358979323846 * 30.0 * t)));
+		double expected = reference.Process(static_cast<double>(input.ToFloat()));
+		double actual = static_cast<double>(fixedPoint.Process(input).ToFloat());
+		double difference = std::fabs(actual - expected);
 		if (difference > worst) {
 			worst = difference;
 		}
 	}
-	VHAL_CHECK(worst <= 1e-5);
+	VHAL_CHECK(worst <= 2e-6);
 }
 
 
@@ -82,6 +86,6 @@ void CheckIqAgainstFloat() {
 int main() {
 	CheckStepSettlesToOne();
 	CheckCutoffGainIsOneOverRootTwo();
-	CheckIqAgainstFloat();
+	CheckIqAgainstDouble();
 	return VhalCheck::Finish("TestFirstOrderSection");
 }

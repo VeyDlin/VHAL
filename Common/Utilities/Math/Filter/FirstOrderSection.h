@@ -3,17 +3,22 @@
 #include <Utilities/Math/Filter/Arithmetic.h>
 #include <Utilities/Math/Filter/Discretize.h>
 #include <Utilities/Math/NumberRange.h>
+#include <algorithm>
 #include <type_traits>
 
 
 // A first-order section, y[n] = b0 x[n] + b1 x[n-1] - a1 y[n-1], with the coefficients of a Tustin (bilinear) design. It is the
 // first-order filter that keeps the input history; LowPassFilter is the backward-Euler one-pole, which has no input history.
-// A floating-point section keeps one sum (the transposed direct form II), an IQ section keeps the input and output history (the
-// direct form I).
+// A floating-point section keeps one sum (the transposed direct form II). An IQ section keeps the input and output history (the direct
+// form I) and forms its three products in 64 bits: it rounds the sum once, ties toward +infinity, and carries the rounding remainder
+// into the next sum, as the biquad does. The 64-bit sum does not overflow for coefficients of magnitude at most 4 and any input of T,
+// because T has at most 27 fraction bits (FilterArithmetic::ProductSumFits).
 template<RealType T>
 requires RangeAtLeast<T, 20.0>
 class FirstOrderSection {
 private:
+	static_assert(FilterArithmetic::ProductSumFits<T>(), "an IQ section has at most 27 fraction bits, so its 64-bit sum fits");
+
 	struct TransposedState {
 		T w = T(0);
 	};
@@ -21,6 +26,7 @@ private:
 	struct DirectState {
 		T x1 = T(0);
 		T y1 = T(0);
+		int64 carry = 0;
 	};
 
 	using State = std::conditional_t<IQType<T>, DirectState, TransposedState>;
@@ -36,8 +42,13 @@ public:
 
 	T Process(T input) {
 		if constexpr (IQType<T>) {
-			T output = FilterArithmetic::Scale(input, coefficients.b0) + FilterArithmetic::Scale(state.x1, coefficients.b1)
-				- FilterArithmetic::Scale(state.y1, coefficients.a1);
+			constexpr int shift = T::q;
+			int64 sum = static_cast<int64>(input.raw) * coefficients.b0.raw + static_cast<int64>(state.x1.raw) * coefficients.b1.raw
+				- static_cast<int64>(state.y1.raw) * coefficients.a1.raw + state.carry;
+			T output = T::FromRaw(IQDetail::SaturateRaw(FilterArithmetic::RoundShift(sum, shift)));
+			int64 remainder = sum - static_cast<int64>(output.raw) * (int64(1) << shift);
+			int64 half = int64(1) << (shift - 1);
+			state.carry = std::clamp(remainder, -half, half);
 			state.x1 = input;
 			state.y1 = output;
 			return output;

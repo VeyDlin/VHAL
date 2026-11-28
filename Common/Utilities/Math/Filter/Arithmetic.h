@@ -13,6 +13,19 @@ template<typename T, typename Coefficient>
 concept CoefficientOfSignal = (std::floating_point<T> && std::is_same_v<T, Coefficient>) || (IQType<T> && IQType<Coefficient>);
 
 
+// The 64-bit sum of a section with IQ coefficients of type C cannot overflow for a raw input of any value of its signal type (|raw| up to
+// 2^31) and coefficients of magnitude at most 4 (|raw| up to 4 * 2^C::q). A sum of five such products and the carried remainder (at most
+// 2^(C::q - 1)) is below 5 * 2^31 * 4 * 2^C::q + 2^C::q, which is below 2^63 for C::q <= 27. The check is true for floating-point C.
+template<typename C>
+constexpr bool ProductSumFits() {
+	if constexpr (IQType<C>) {
+		return C::q <= 27;
+	} else {
+		return true;
+	}
+}
+
+
 // value / 2^shift rounded to the nearest integer, a tie going toward +infinity, for shift >= 1. A value of raw units is divided by the
 // scale of its format, so the rounding of the filters and of the duty windows is this one function.
 constexpr int64 RoundShift(int64 value, int shift) {
