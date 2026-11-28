@@ -4,6 +4,8 @@ vhal_test(GLOB Test*.cpp INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_fail(Fail INCLUDES "${VHAL_ROOT}/Common")
 
+vhal_size(size/Size.cmake)
+
 vhal_headers(
   ../Quaternion.h
   ../Rotation.h
