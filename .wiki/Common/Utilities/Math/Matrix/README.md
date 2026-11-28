@@ -28,17 +28,17 @@ Measured on a Cortex-M4 with `-Os` (`Matrix/.test/size/Size.cmake`, the text of 
 
 | Operation | Size | Scalar | Text (bytes) | RAM (bytes) |
 |---|---:|---|---:|---:|
-| `MatrixCore` | 3 | float | 824 | 0 |
+| `MatrixCore` | 3 | float | 440 | 0 |
 | `MatrixCore` | 3 | double | 1148 | 0 |
-| `MatrixCore` | 6 | float | 828 | 0 |
-| `MatrixCore` | 6 | double | 1164 | 0 |
-| `LuFactor` | 3 | float | 1592 | 0 |
-| `LuFactor` | 3 | double | 2112 | 0 |
-| `LuFactor` | 6 | float | 1624 | 0 |
-| `LuFactor` | 6 | double | 2140 | 0 |
-| `CholeskyFactor` | 6 | float | 1836 | 392 |
-| `CholeskyFactor` | 6 | double | 2608 | 392 |
+| `MatrixCore` | 6 | float | 448 | 0 |
+| `MatrixCore` | 6 | double | 1168 | 0 |
+| `LuFactor` | 3 | float | 680 | 0 |
+| `LuFactor` | 3 | double | 2188 | 0 |
+| `LuFactor` | 6 | float | 692 | 0 |
+| `LuFactor` | 6 | double | 2168 | 0 |
+| `CholeskyFactor` | 6 | float | 620 | 392 |
+| `CholeskyFactor` | 6 | double | 2680 | 392 |
 
 `MatrixCore` is the sum, difference, scalar product, product and transpose of two square matrices. `LuFactor` and `CholeskyFactor` are the factor and the inverse of one matrix. The 392 bytes of RAM in the Cholesky rows are the C library's impure data and stdio streams (`_impure_data`), which the square root reaches through `errno` on its error path. Any image that calls `sqrt` pays them once, whichever function calls it first.
 
-Double costs more than float on a single-precision FPU, which has no double unit: the compiler calls software routines for each double operation.
+Double costs more than float on a single-precision FPU, which has no double unit: the arithmetic is in the C library, and the calls move each operand between the register files.
