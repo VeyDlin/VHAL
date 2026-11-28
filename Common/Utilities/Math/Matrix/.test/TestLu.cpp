@@ -7,7 +7,8 @@
 
 // Host tests of LuDecomposition: the classic 3x3 system with its hand-computed solution and determinant, a matrix that needs a row
 // exchange, the singular report of an exactly singular matrix, a nearly singular matrix that is factored by default and reported
-// singular with a larger tolerance, and the inverse against the identity, in float and double.
+// singular with a larger tolerance, and the inverse against the identity, in float and double. Also the verdict at two scales, the
+// rank-deficient matrix reported singular, and a NaN pivot reported singular.
 
 
 namespace {
@@ -121,7 +122,9 @@ void CheckNearlySingularBothWays() {
 
 	Result<LuDecomposition<2, double>, ResultStatus> factored = LuDecomposition<2, double>::Factor(nearly);
 	VHAL_CHECK(factored.IsOk());
-	VHAL_CHECK_NEAR(factored.Value().Determinant(), 1e-9, 1e-12);
+
+	// The second pivot is 1 + 1e-9 minus 1, so its rounding is relative to 1, not to 1e-9: the check is relative to the determinant.
+	VHAL_CHECK_NEAR(factored.Value().Determinant() / 1e-9, 1.0, 1e-6);
 
 	Result<LuDecomposition<2, double>, ResultStatus> refused = LuDecomposition<2, double>::Factor(nearly, 1e7);
 	VHAL_CHECK(refused.IsErr());
@@ -159,6 +162,47 @@ void CheckInverse() {
 			VHAL_CHECK_NEAR(singleProduct(row, column), expected, 1e-5);
 		}
 	}
+}
+
+
+// The verdict does not depend on the scale: the tolerance is relative to the largest element, so the nearly singular matrix is factored by
+// default and refused with the scale 1e7 at 1e10 and at 1e-10 alike.
+void CheckScaleInvariant() {
+	double scales[] = { 1e10, 1e-10 };
+	for (double scale : scales) {
+		Matrix<2, 2, double> nearly;
+		nearly(0, 0) = scale;
+		nearly(0, 1) = scale;
+		nearly(1, 0) = scale;
+		nearly(1, 1) = scale * (1.0 + 1e-9);
+
+		Result<LuDecomposition<2, double>, ResultStatus> factored = LuDecomposition<2, double>::Factor(nearly);
+		VHAL_CHECK(factored.IsOk());
+
+		Result<LuDecomposition<2, double>, ResultStatus> refused = LuDecomposition<2, double>::Factor(nearly, 1e7);
+		VHAL_CHECK(refused.IsErr());
+		VHAL_CHECK(refused.Error() == ResultStatus::singular);
+	}
+}
+
+
+// [[1, 2, 3], [4, 5, 6], [7, 8, 9]] has rank two. Its elimination leaves a last pivot of rounding size, which the default tolerance
+// takes as zero, in float and in double.
+void CheckRankDeficient() {
+	Matrix<3, 3, double> rankDouble;
+	Matrix<3, 3, float> rankFloat;
+	for (std::size_t index = 0; index < 9; index++) {
+		rankDouble.elements[index] = static_cast<double>(index + 1);
+		rankFloat.elements[index] = static_cast<float>(index + 1);
+	}
+
+	Result<LuDecomposition<3, double>, ResultStatus> refusedDouble = LuDecomposition<3, double>::Factor(rankDouble);
+	VHAL_CHECK(refusedDouble.IsErr());
+	VHAL_CHECK(refusedDouble.Error() == ResultStatus::singular);
+
+	Result<LuDecomposition<3, float>, ResultStatus> refusedFloat = LuDecomposition<3, float>::Factor(rankFloat);
+	VHAL_CHECK(refusedFloat.IsErr());
+	VHAL_CHECK(refusedFloat.Error() == ResultStatus::singular);
 }
 
 
@@ -217,6 +261,8 @@ int main() {
 	CheckExactlySingular();
 	CheckNearlySingularBothWays();
 	CheckInverse();
+	CheckScaleInvariant();
+	CheckRankDeficient();
 	CheckNaNIsSingular();
 	return VhalCheck::Finish("Lu");
 }
