@@ -167,7 +167,7 @@ void CheckNormalizedTiny() {
 	Quaternion<double> tinyDouble = Make(0.0, 0.0, 1e-160, 0.0);
 	Quaternion<double> unitDouble = tinyDouble.Normalized();
 	VHAL_CHECK_NEAR(unitDouble.Norm(), 1.0, 1e-12);
-	VHAL_CHECK_NEAR(unitDouble.z, 1.0, 1e-12);
+	VHAL_CHECK_NEAR(unitDouble.y, 1.0, 1e-12);
 }
 
 
