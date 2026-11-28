@@ -517,8 +517,7 @@ public:
 		static_cast<DropCounts&>(snapshot) = state;
 		snapshot.ringFull = state.ringFullIsr;
 		snapshot.queueFull = state.queueFullIsr;
-		uint32 tooLongTotal = static_cast<uint32>(state.tooLong) + state.tooLongIsr;
-		snapshot.tooLong = tooLongTotal > 65535 ? 65535 : static_cast<uint16>(tooLongTotal);
+		AddDrops(snapshot.tooLong, state.tooLongIsr);
 		snapshot.linkDown = state.linkDown;
 		return snapshot;
 	}
