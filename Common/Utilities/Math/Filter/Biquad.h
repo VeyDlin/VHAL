@@ -519,4 +519,10 @@ public:
 	SignalType Process(SignalType input) {
 		return BiquadDetail::Step<SignalType, CoefficientType>(coefficients, state, input);
 	}
+
+
+	// Clears the history of the section.
+	void Reset() {
+		state = BiquadDetail::State<SignalType>{};
+	}
 };

@@ -389,6 +389,26 @@ void CheckResetClearsNan() {
 }
 
 
+void CheckFixedResetClearsNan() {
+	// The constant notch of CheckFixedAndRunTimeAgainstDouble: a NaN stays in its state until Reset, and after Reset the output is that of a
+	// new section, bit for bit.
+	FixedNotch used;
+	used.Process(std::numeric_limits<float>::quiet_NaN());
+	VHAL_CHECK(std::isnan(used.Process(0.0f)));
+	used.Reset();
+
+	FixedNotch fresh;
+	bool same = true;
+	for (int step = 0; step < 200; ++step) {
+		float input = static_cast<float>(std::sin(0.3 * step));
+		if (used.Process(input) != fresh.Process(input)) {
+			same = false;
+		}
+	}
+	VHAL_CHECK(same);
+}
+
+
 void CheckSquareWaveAgainstDouble() {
 	// Q = 2 at 10 Hz with a 10 Hz square wave of amplitude 1: the fundamental sits at the resonance, so the output reaches about 2.5.
 	// The IQ<24> section is compared with the double section of the same design sample by sample. Bound 1e-3.
@@ -424,5 +444,6 @@ int main() {
 	CheckSquareWaveAgainstDouble();
 	CheckRunTimeRefusalKeepsCoefficients();
 	CheckResetClearsNan();
+	CheckFixedResetClearsNan();
 	return VhalCheck::Finish("TestBiquad");
 }
