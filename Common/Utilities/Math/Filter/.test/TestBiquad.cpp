@@ -221,9 +221,11 @@ using FixedNotch = FixedBiquad<+[] {
 }>;
 
 
-void CheckFixedMatchesRunTime() {
-	// The coefficients differ by the float rounding of the run-time design, about 1e-7 relative, which the notch's poles (radius 0.995)
-	// amplify by about 200 into the output. Bound 1e-4 on the samples of a 50 Hz and a 200 Hz input over 500 samples.
+void CheckFixedAndRunTimeAgainstDouble() {
+	// The constant notch (double design, float state) and the run-time notch (float design, float state) against the double design, on a
+	// 50 Hz and a 200 Hz input of amplitude 1 over 500 samples. Analysis of the bound: the float rounding of each coefficient is about
+	// 6e-8 absolute (the state-variable a1 is near 1). The poles have radius 0.995, so the output sensitivity to a coefficient is about
+	// 1 / (1 - 0.995) = 200, and the two tones add up to an amplitude of 2. The sum of these terms is about 2.4e-5, and the bound is 1e-4.
 	constexpr BiquadDetail::Section<float, float> constant = BiquadDesign<float>()
 		.Notch()
 		.CutoffHz(50.0)
@@ -235,14 +237,18 @@ void CheckFixedMatchesRunTime() {
 	FixedNotch fixed;
 	Biquad<float> runTime;
 	runTime.Set(BiquadDesign<float>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0).Coefficients());
-	double worst = 0.0;
+	Biquad<double> reference;
+	reference.Set(BiquadDesign<double>().Notch().CutoffHz(50.0).SampleHz(1000.0).Quality(30.0).Coefficients());
+	double worstFixed = 0.0;
+	double worstRunTime = 0.0;
 	for (int step = 0; step < 500; ++step) {
 		float input = static_cast<float>(std::sin(2.0 * std::numbers::pi * 50.0 * step / 1000.0) + std::sin(2.0 * std::numbers::pi * 200.0 * step / 1000.0));
-		float a = fixed.Process(input);
-		float b = runTime.Process(input);
-		worst = std::max(worst, static_cast<double>(std::fabs(a - b)));
+		double expected = reference.Process(static_cast<double>(input));
+		worstFixed = std::max(worstFixed, std::fabs(static_cast<double>(fixed.Process(input)) - expected));
+		worstRunTime = std::max(worstRunTime, std::fabs(static_cast<double>(runTime.Process(input)) - expected));
 	}
-	VHAL_CHECK(worst <= 1e-4);
+	VHAL_CHECK(worstFixed <= 1e-4);
+	VHAL_CHECK(worstRunTime <= 1e-4);
 }
 
 
@@ -282,19 +288,39 @@ void CheckNotchRemovesResonance() {
 }
 
 
+// The section of a shape in the design type of the signal and coefficient types (the run-time design), and in double.
+template<RealType Signal, RealType Coefficient>
+BiquadDetail::Section<Signal, Coefficient> IqSectionOf(BiquadShape shape, double cutoff, double rate, double quality, double dB) {
+	BiquadDesign<Signal, Coefficient> design;
+	switch (shape) {
+		case BiquadShape::LowPass:
+			return design.LowPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
+		case BiquadShape::HighPass:
+			return design.HighPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
+		case BiquadShape::BandPass:
+			return design.BandPass().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
+		case BiquadShape::Notch:
+			return design.Notch().CutoffHz(cutoff).SampleHz(rate).Quality(quality).Coefficients();
+		default:
+			return design.Peaking().CutoffHz(cutoff).SampleHz(rate).Quality(quality).GainDb(dB).Coefficients();
+	}
+}
+
+
+BiquadDetail::Section<double, double> DoubleSectionOf(BiquadShape shape, double cutoff, double rate, double quality, double dB) {
+	return IqSectionOf<double, double>(shape, cutoff, rate, quality, dB);
+}
+
+
 // The largest output difference of an IQ section from the double design of the same shape, over a multitone. The input is the
 // IQ-quantized value, so both sections see the same samples (an IQ value is exact in double).
 template<RealType IqType, RealType Coefficient>
-double MaxIqDifference(double cutoff, double rate, int samples) {
+double MaxIqDifference(BiquadShape shape, double cutoff, double rate, int samples, double quality, double dB) {
 	Biquad<double> reference;
-	reference.Set(BiquadDesign<double>().LowPass().CutoffHz(cutoff).SampleHz(rate).Coefficients());
+	reference.Set(DoubleSectionOf(shape, cutoff, rate, quality, dB));
 
 	Biquad<IqType, Coefficient> fixedPoint;
-	fixedPoint.Set(BiquadDesign<IqType, Coefficient>()
-		.LowPass()
-		.CutoffHz(cutoff)
-		.SampleHz(rate)
-		.Coefficients());
+	fixedPoint.Set(IqSectionOf<IqType, Coefficient>(shape, cutoff, rate, quality, dB));
 
 	double worst = 0.0;
 	for (int step = 0; step < samples; ++step) {
@@ -313,14 +339,33 @@ double MaxIqDifference(double cutoff, double rate, int samples) {
 
 
 void CheckIq24AgainstDouble() {
-	// fc / fs = 0.01, IQ<24> signal and coefficients, multitone of amplitude 0.75 over 2000 samples. Bound 1e-4 (measured 8e-6).
-	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<24>>(10.0, 1000.0, 2000) <= 1e-4));
+	// fc / fs = 0.01, IQ<24> signal and coefficients, multitone of amplitude 0.75 over 2000 samples. Analysis of the bound: the
+	// coefficients are rounded to 2^-25 each. The DC gain of the low-pass is b0 * 4 / dc with b0 = K^2 n = 9.6e-4, and one unit of b0 is
+	// 6.0e-8, so the rounding of b0 moves the gain by at most 0.5 * 6.0e-8 / 9.6e-4 = 3.1e-5, which is 2.3e-5 for the amplitude 0.75.
+	// Bound 1e-4 covers that and the output rounding. Measured 8.5e-6.
+	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<24>>(BiquadShape::LowPass, 10.0, 1000.0, 2000, lowQ, 0.0) <= 1e-4));
 }
 
 
 void CheckIq20Coefficients27AgainstDouble() {
-	// fc / fs = 1e-3, IQ<20> signal and IQ<27> coefficients. Bound 1e-3 (measured 9.7e-4 with the previous structure).
-	VHAL_CHECK((MaxIqDifference<IQ<20>, IQ<27>>(1.0, 1000.0, 4000) <= 1e-3));
+	// fc / fs = 1e-3, IQ<20> signal and IQ<27> coefficients, multitone of amplitude 0.75 over 4000 samples. The run-time design forms
+	// the denominator offsets directly, so its coefficients are those of the constant design, each rounded once to 2^-27. Analysis of
+	// the bound: the gain of the low-pass at DC is 4 b0 / dc with b0 = K^2 n = 9.8e-6 and dc = 4 b0. One unit of b0 is 7.5e-9, so the
+	// rounding of b0 changes that gain by at most 0.5 * 7.5e-9 / 9.8e-6 = 3.8e-4, which is 2.9e-4 at amplitude 0.75. The bound is 1e-3,
+	// which covers that term with a margin for the tones away from DC. Measured 2.0e-5 for both the run-time and the constant design.
+	VHAL_CHECK((MaxIqDifference<IQ<20>, IQ<27>>(BiquadShape::LowPass, 1.0, 1000.0, 4000, lowQ, 0.0) <= 1e-3));
+}
+
+
+void CheckIqShapesAgainstDouble() {
+	// IQ<24> signal and IQ<27> coefficients, every shape at 10 Hz and 1000 Hz (Q = 1 / sqrt(2), and Q = 1 with 6 dB for the peak), multitone
+	// of amplitude 0.75 over 2000 samples. Analysis of the bound: the rounding of the low-pass b0 = 9.6e-4 to 2^-27 costs at most 3.9e-6 in
+	// gain, and the output rounding of IQ<24> is 6.0e-8 per sample. Bound 1e-5. Measured 1.2e-6 at the largest (low-pass and 6 dB peak).
+	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<27>>(BiquadShape::LowPass, 10.0, 1000.0, 2000, lowQ, 0.0) <= 1e-5));
+	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<27>>(BiquadShape::HighPass, 10.0, 1000.0, 2000, lowQ, 0.0) <= 1e-5));
+	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<27>>(BiquadShape::BandPass, 10.0, 1000.0, 2000, lowQ, 0.0) <= 1e-5));
+	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<27>>(BiquadShape::Notch, 10.0, 1000.0, 2000, lowQ, 0.0) <= 1e-5));
+	VHAL_CHECK((MaxIqDifference<IQ<24>, IQ<27>>(BiquadShape::Peaking, 10.0, 1000.0, 2000, 1.0, 6.0) <= 1e-5));
 }
 
 
@@ -351,10 +396,11 @@ int main() {
 	CheckGainsAtCutoff();
 	CheckLowPassStepFinalValue();
 	CheckLowPassStepOvershoot();
-	CheckFixedMatchesRunTime();
+	CheckFixedAndRunTimeAgainstDouble();
 	CheckNotchRemovesResonance();
 	CheckIq24AgainstDouble();
 	CheckIq20Coefficients27AgainstDouble();
+	CheckIqShapesAgainstDouble();
 	CheckSquareWaveAgainstDouble();
 	return VhalCheck::Finish("TestBiquad");
 }
