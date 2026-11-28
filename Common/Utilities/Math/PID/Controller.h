@@ -144,8 +144,35 @@ public:
 
 
 private:
-	static constexpr Config built = Make();
-	static_assert(built.Check(), "PID: the builder does not pass its rules");
+	// The configured values, each read from the builder as a constant expression. A value becomes an immediate in the code or the
+	// initial value of a field, and the builder object is not in the image. A value of a module that is not in the builder is never read.
+	static constexpr Type configProportional = Make().settings.proportional;
+	static constexpr Type configIntegral = Make().settings.integral;
+	static constexpr Type configDerivative = Make().settings.derivative;
+	static constexpr Type configFilterFrequency = Make().settings.filterFrequency;
+	static constexpr Type configBackCalculation = Make().settings.backCalculation;
+	static constexpr Type configOutputMin = Make().settings.outputMin;
+	static constexpr Type configOutputMax = Make().settings.outputMax;
+	static constexpr Type configRateLimit = Make().settings.rateLimit;
+	static constexpr Type configIntegratorMin = Make().settings.integratorMin;
+	static constexpr Type configIntegratorMax = Make().settings.integratorMax;
+	static constexpr Type configSetpointProportional = Make().settings.setpointProportional;
+	static constexpr Type configSetpointDerivative = Make().settings.setpointDerivative;
+	static constexpr Type configCycleMin = Make().settings.cycleMin;
+	static constexpr Type configCycleMax = Make().settings.cycleMax;
+	static constexpr Type configZoneStart = Make().settings.zoneStart;
+	static constexpr Type configZoneEnd = Make().settings.zoneEnd;
+	static constexpr Type configSettledMin = Make().settings.settledMin;
+	static constexpr Type configSettledMax = Make().settings.settledMax;
+	static constexpr Type configSettledSeconds = Make().settings.settledSeconds;
+	static constexpr Type configUnsettledMin = Make().settings.unsettledMin;
+	static constexpr Type configUnsettledMax = Make().settings.unsettledMax;
+	static constexpr Type configUnsettledSeconds = Make().settings.unsettledSeconds;
+	static constexpr Type configFeedforward = Make().settings.feedforward;
+	static constexpr Type configScheduleValue = Make().settings.scheduleValue;
+	static constexpr uint32 configFrequency = Make().settings.frequency;
+	static constexpr auto configSchedule = Make().schedule;
+	static_assert(Make().Check(), "PID: the builder does not pass its rules");
 
 
 	Type reference = Type(0);
@@ -175,57 +202,55 @@ private:
 public:
 	Controller() {
 		if constexpr (constantProportional) {
-			proportional.value = built.settings.proportional;
+			proportional.value = configProportional;
 		}
 		if constexpr (constantIntegral) {
-			integralGain.value = built.settings.integral;
+			integralGain.value = configIntegral;
 		}
 		if constexpr (constantDerivative) {
-			derivativeGain.value = built.settings.derivative;
+			derivativeGain.value = configDerivative;
 		}
 		if constexpr (Has<Tag::DerivativeFilter>) {
 			SetFilterSampling(InitialSamplingTime());
 		}
 		if constexpr (Has<Tag::OutputLimits>) {
-			outputLimits.value.minimum = built.settings.outputMin;
-			outputLimits.value.maximum = built.settings.outputMax;
+			outputLimits.value.minimum = configOutputMin;
+			outputLimits.value.maximum = configOutputMax;
 		}
 		if constexpr (Has<Tag::IntegratorLimits>) {
-			integratorLimits.value.minimum = built.settings.integratorMin;
-			integratorLimits.value.maximum = built.settings.integratorMax;
+			integratorLimits.value.minimum = configIntegratorMin;
+			integratorLimits.value.maximum = configIntegratorMax;
 		}
 		if constexpr (Has<Tag::Feedforward>) {
-			feedforward.value = built.settings.feedforward;
+			feedforward.value = configFeedforward;
 		}
 		if constexpr (Has<Tag::BackCalculation>) {
-			backCalculation.value = built.settings.backCalculation;
+			backCalculation.value = configBackCalculation;
 		}
 		if constexpr (Has<Tag::GainSchedule>) {
-			scheduleValue.value = built.settings.scheduleValue;
+			scheduleValue.value = configScheduleValue;
 		}
 		if constexpr (Has<Tag::VariableRate>) {
 			rate.value.frequency = 0;
 			rate.value.time = Type(1);
 		}
 		if constexpr (Has<Tag::Settled>) {
-			settled.value.minimum = built.settings.settledMin;
-			settled.value.maximum = built.settings.settledMax;
-			settled.value.seconds = built.settings.settledSeconds;
+			settled.value.minimum = configSettledMin;
+			settled.value.maximum = configSettledMax;
+			settled.value.seconds = configSettledSeconds;
 		}
 		if constexpr (Has<Tag::Unsettled>) {
-			unsettled.value.minimum = built.settings.unsettledMin;
-			unsettled.value.maximum = built.settings.unsettledMax;
-			unsettled.value.seconds = built.settings.unsettledSeconds;
+			unsettled.value.minimum = configUnsettledMin;
+			unsettled.value.maximum = configUnsettledMax;
+			unsettled.value.seconds = configUnsettledSeconds;
 		}
 		UpdateHolds();
 	}
 
 
-	// The reference is clamped by the dead zone at this call: a reference inside the zone is moved to its nearer edge (DeadZone) or
-	// held at the edge of the zone it is on (DeadZoneClamped).
 	// The sampling rate of a fixed-rate controller in hertz, and zero for a variable rate. A cascade checks its levels with it.
 	static constexpr uint32 FixedRate() {
-		return built.settings.frequency;
+		return configFrequency;
 	}
 
 
@@ -237,6 +262,8 @@ public:
 	}
 
 
+	// The reference is clamped by the dead zone at this call: a reference inside the zone is moved to its nearer edge (DeadZone) or
+	// held at the edge of the zone it is on (DeadZoneClamped).
 	Controller& SetReference(Type value) {
 		reference = ClampDeadZone(value);
 		return *this;
@@ -454,7 +481,7 @@ private:
 		if constexpr (Has<Tag::VariableRate>) {
 			return rate.value.time;
 		} else {
-			return RealFrom<Type>(1.0f / static_cast<float>(built.settings.frequency));
+			return RealFrom<Type>(1.0f / static_cast<float>(configFrequency));
 		}
 	}
 
@@ -464,7 +491,7 @@ private:
 		if constexpr (Has<Tag::VariableRate>) {
 			return SetupReal<Type>(1);
 		} else {
-			return SetupReal<Type>(1) / static_cast<SetupReal<Type>>(built.settings.frequency);
+			return SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency);
 		}
 	}
 
@@ -474,7 +501,7 @@ private:
 	void SetFilterSampling(SetupReal<Type> samplingTime) {
 		if constexpr (Has<Tag::DerivativeFilter>) {
 			using Real = SetupReal<Type>;
-			Real p = static_cast<Real>(built.settings.filterFrequency) * samplingTime;
+			Real p = static_cast<Real>(configFilterFrequency) * samplingTime;
 			Real denominator = Real(1) + p;
 			derivativeFilter.value.gain = RealFrom<Type>(p / denominator);
 			derivativeFilter.value.feedback = RealFrom<Type>(Real(1) / denominator);
@@ -513,10 +540,7 @@ private:
 			}
 
 			if constexpr (Has<Tag::DeadZone>) {
-				Type zoneStart = built.settings.zoneStart;
-				Type zoneEnd = built.settings.zoneEnd;
-
-				if (feedback >= zoneStart && feedback <= zoneEnd) {
+				if (feedback >= configZoneStart && feedback <= configZoneEnd) {
 					return error;
 				}
 
@@ -524,14 +548,14 @@ private:
 				Type pathStart = min(endFeedback, feedback);
 				Type pathEnd = max(endFeedback, feedback);
 
-				Type deadStart = zoneStart;
-				Type deadEnd = zoneEnd;
+				Type deadStart = configZoneStart;
+				Type deadEnd = configZoneEnd;
 
 				// The path can leave the cyclic range on either side; the zone repeats one cycle further out on that side.
-				if (pathEnd > built.settings.cycleMax) {
+				if (pathEnd > configCycleMax) {
 					deadStart += full;
 					deadEnd += full;
-				} else if (pathStart < built.settings.cycleMin) {
+				} else if (pathStart < configCycleMin) {
 					deadStart -= full;
 					deadEnd -= full;
 				}
@@ -565,25 +589,25 @@ private:
 
 
 	static Type FullCycle() {
-		return built.settings.cycleMax - built.settings.cycleMin;
+		return configCycleMax - configCycleMin;
 	}
 
 
 	Type ClampDeadZone(Type value) const {
 		if constexpr (Has<Tag::DeadZone>) {
-			if (value >= built.settings.zoneStart && value <= built.settings.zoneEnd) {
+			if (value >= configZoneStart && value <= configZoneEnd) {
 				using std::abs;
-				if (abs(built.settings.zoneStart - value) > abs(built.settings.zoneEnd - value)) {
-					return built.settings.zoneEnd;
+				if (abs(configZoneStart - value) > abs(configZoneEnd - value)) {
+					return configZoneEnd;
 				}
-				return built.settings.zoneStart;
+				return configZoneStart;
 			}
 		} else if constexpr (Has<Tag::DeadZoneClamped>) {
-			if (value >= built.settings.cycleMin && value <= built.settings.zoneStart) {
-				return built.settings.zoneStart;
+			if (value >= configCycleMin && value <= configZoneStart) {
+				return configZoneStart;
 			}
-			if (value >= built.settings.zoneEnd && value <= built.settings.cycleMax) {
-				return built.settings.zoneEnd;
+			if (value >= configZoneEnd && value <= configCycleMax) {
+				return configZoneEnd;
 			}
 		}
 		return value;
@@ -600,7 +624,7 @@ private:
 	// The gains: the constant of the module, or the value of the schedule at the schedule value.
 	Type ProportionalGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
-			return ScheduledGain(built.schedule, scheduleValue.value, 0);
+			return ScheduledGain(configSchedule, scheduleValue.value, 0);
 		} else {
 			return proportional.value;
 		}
@@ -609,7 +633,7 @@ private:
 
 	Type IntegralGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
-			return ScheduledGain(built.schedule, scheduleValue.value, 1);
+			return ScheduledGain(configSchedule, scheduleValue.value, 1);
 		} else {
 			return integralGain.value;
 		}
@@ -618,7 +642,7 @@ private:
 
 	Type DerivativeGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
-			return ScheduledGain(built.schedule, scheduleValue.value, 2);
+			return ScheduledGain(configSchedule, scheduleValue.value, 2);
 		} else {
 			return derivativeGain.value;
 		}
@@ -648,7 +672,7 @@ private:
 			if constexpr (Has<Tag::DerivativeOnMeasurement>) {
 				source = Signed(Type(0) - feedback);
 			} else if constexpr (Has<Tag::SetpointWeights>) {
-				source = Signed(wrapped - (Type(1) - built.settings.setpointDerivative) * reference);
+				source = Signed(wrapped - (Type(1) - configSetpointDerivative) * reference);
 			}
 
 			Type gain = DerivativeGain();
@@ -678,7 +702,7 @@ private:
 		if constexpr (Has<Tag::Proportional>) {
 			Type proportionalError = error;
 			if constexpr (Has<Tag::SetpointWeights>) {
-				proportionalError = Signed(wrapped - (Type(1) - built.settings.setpointProportional) * reference);
+				proportionalError = Signed(wrapped - (Type(1) - configSetpointProportional) * reference);
 			}
 			base = ProportionalGain() * proportionalError;
 		}
@@ -734,7 +758,7 @@ private:
 		next = Saturate(next);
 
 		if constexpr (Has<Tag::OutputRateLimit>) {
-			next = RampController<Type>::Ramper(next, output, built.settings.rateLimit * dt);
+			next = RampController<Type>::Ramper(next, output, configRateLimit * dt);
 		}
 
 		output = next;
@@ -759,7 +783,7 @@ private:
 		Type next = Saturate(output + change);
 
 		if constexpr (Has<Tag::OutputRateLimit>) {
-			next = RampController<Type>::Ramper(next, output, built.settings.rateLimit * dt);
+			next = RampController<Type>::Ramper(next, output, configRateLimit * dt);
 		}
 
 		output = next;
@@ -819,7 +843,7 @@ private:
 		if constexpr (Has<Tag::VariableRate>) {
 			return rate.value.frequency;
 		} else {
-			return built.settings.frequency;
+			return configFrequency;
 		}
 	}
 
