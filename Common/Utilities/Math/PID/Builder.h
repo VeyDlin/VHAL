@@ -169,6 +169,7 @@ public:
 	// Each module, given once. A second call of a module is refused in the call itself.
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::Proportional> Proportional(F value) const {
+		Require<"PID: GainSchedule replaces Proportional: remove the Proportional call">(!Has<Tag::GainSchedule>);
 		Require<"PID: Proportional is given twice">(!Has<Tag::Proportional>);
 		Require<"PID: Proportional gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
@@ -179,6 +180,7 @@ public:
 
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::Integral> Integral(F value) const {
+		Require<"PID: GainSchedule replaces Integral: remove the Integral call">(!Has<Tag::GainSchedule>);
 		Require<"PID: Integral is given twice">(!Has<Tag::Integral>);
 		Require<"PID: Integral gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
@@ -189,6 +191,7 @@ public:
 
 	template<std::floating_point F>
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::Derivative> Derivative(F value) const {
+		Require<"PID: GainSchedule replaces Derivative: remove the Derivative call">(!Has<Tag::GainSchedule>);
 		Require<"PID: Derivative is given twice">(!Has<Tag::Derivative>);
 		Require<"PID: Derivative gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
@@ -384,11 +387,15 @@ public:
 	}
 
 
-	// The gains are read from the table at the schedule value (SetScheduleValue), interpolated between the rows. The constant gains
-	// given with the modules are the initial values of the setters, and they are not used while the table is in the builder.
+	// The gains are read from the table at the schedule value (SetScheduleValue), interpolated between the rows. The table gives the
+	// proportional, integral and derivative gains, so the three terms are in the builder and no constant gain is.
 	template<std::floating_point F, std::size_t Rows>
-	constexpr Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule> GainSchedule(Table<F, Rows> table) const {
+	constexpr Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule, Tag::Proportional, Tag::Integral, Tag::Derivative> GainSchedule(
+		Table<F, Rows> table) const {
 		Require<"PID: GainSchedule is given twice">(!Has<Tag::GainSchedule>);
+		Require<"PID: GainSchedule replaces Proportional: remove the Proportional call">(!Has<Tag::Proportional>);
+		Require<"PID: GainSchedule replaces Integral: remove the Integral call">(!Has<Tag::Integral>);
+		Require<"PID: GainSchedule replaces Derivative: remove the Derivative call">(!Has<Tag::Derivative>);
 		Require<"PID: GainSchedule needs at least one row">(Rows > 0);
 		Table<Type, Rows> converted;
 		for (std::size_t row = 0; row < Rows; ++row) {
@@ -405,7 +412,8 @@ public:
 		}
 		Settings<Type> next = settings;
 		next.scheduleValue = converted.rows[0].x;
-		return Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule>(next, converted);
+		return Builder<Type, Table<Type, Rows>, Tags..., Tag::GainSchedule, Tag::Proportional, Tag::Integral, Tag::Derivative>(
+			next, converted);
 	}
 
 

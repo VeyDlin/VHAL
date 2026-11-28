@@ -24,6 +24,7 @@ The rules are checked on the finished chain, so the modules may come in any orde
 | `BackCalculation` gain below `2 / Ts` at a fixed rate | `PID: BackCalculation gain must be below 2 / Ts` |
 | `DerivativeFilter`, `DerivativeOnMeasurement` need `Derivative` | `PID: DerivativeFilter needs Derivative` |
 | `SetpointWeights` needs `Proportional` | `PID: SetpointWeights needs Proportional` |
+| `GainSchedule` replaces `Proportional`, `Integral` and `Derivative` | `PID: GainSchedule replaces Proportional: remove the Proportional call` (and so on) |
 | `SetpointWeights` is refused with `CyclicInput` | `PID: SetpointWeights is refused with CyclicInput: remove one of them` |
 | `OutputRateLimit` needs `OutputLimits` | `PID: OutputRateLimit needs OutputLimits` |
 | `Velocity` takes no integrator limits, anti-windup, `Tracking`, `Feedforward`, `DerivativeFilter`, `DerivativeOnMeasurement`, `CyclicInput` or `SetpointWeights` | `PID: Velocity has no Tracking: remove it` (and so on) |
@@ -254,13 +255,14 @@ run time too (see [Controller](Controller.md)).
 
 ### GainSchedule, FixedRate, VariableRate
 
-`GainSchedule(table)` takes the gains from the table at the schedule value (see [GainTable](GainTable.md)). `FixedRate(hz)` is the sampling
+`GainSchedule(table)` takes the gains from the table at the schedule value (see [GainTable](GainTable.md)). The table gives the
+proportional, integral and derivative gains, so the schedule takes the place of those three modules: a `Proportional`, `Integral` or
+`Derivative` call with a schedule is refused. `FixedRate(hz)` is the sampling
 rate; `VariableRate()` takes it from `SetSamplingFrequency`, and a rate of zero keeps the output.
 
 ```cpp
 using Scheduled = PID::Controller<+[] {
 	return PID::Builder<float>()
-		.Proportional(0.0f)
 		.GainSchedule(PID::Table<float, 2>{{
 			{0.0f, 1.0f, 0.0f, 0.0f},
 			{100.0f, 3.0f, 0.0f, 0.0f}

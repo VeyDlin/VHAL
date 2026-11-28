@@ -590,7 +590,6 @@ void CheckHoldAcrossNumberTypes() {
 void CheckGainSchedule() {
 	using Pid = PID::Controller<+[] {
 		return PID::Builder<float>()
-			.Proportional(0.0f)
 			.GainSchedule(PID::Table<float, 2>{{
 				{0.0f, 1.0f, 0.0f, 0.0f},
 				{100.0f, 3.0f, 0.0f, 0.0f}

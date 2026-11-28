@@ -61,7 +61,6 @@ void CheckModuleSetIsOrderFree() {
 void CheckScheduleInterpolation() {
 	using Pid = PID::Controller<+[] {
 		return PID::Builder<float>()
-			.Proportional(0.0f)
 			.GainSchedule(PID::Table<float, 3>{{
 				{0.0f, 1.0f, 0.0f, 0.0f},
 				{50.0f, 2.0f, 0.0f, 0.0f},

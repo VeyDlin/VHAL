@@ -254,7 +254,6 @@ void ExampleSettledEvents() {
 
 using Scheduled = PID::Controller<+[] {
 	return PID::Builder<float>()
-		.Proportional(0.0f)
 		.GainSchedule(PID::Table<float, 2>{{
 			{0.0f, 1.0f, 0.0f, 0.0f},
 			{100.0f, 3.0f, 0.0f, 0.0f}
@@ -330,9 +329,6 @@ void ExampleRunTimeSetters() {
 
 using Loop = PID::Controller<+[] {
 	return PID::Builder<float>()
-		.Proportional(2.0f)
-		.Integral(0.5f)
-		.Derivative(0.1f)
 		.DerivativeFilter(50.0f)
 		.DerivativeOnMeasurement()
 		.OutputLimits(-10.0f, 10.0f)

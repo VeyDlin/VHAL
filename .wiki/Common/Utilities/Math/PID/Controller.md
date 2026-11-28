@@ -74,9 +74,6 @@ A setter returns the controller, so the calls chain:
 ```cpp
 using Loop = PID::Controller<+[] {
 	return PID::Builder<float>()
-		.Proportional(2.0f)
-		.Integral(0.5f)
-		.Derivative(0.1f)
 		.DerivativeFilter(50.0f)
 		.DerivativeOnMeasurement()
 		.OutputLimits(-10.0f, 10.0f)

@@ -4,9 +4,6 @@
 // Every module of the builder at once, at a variable rate: the largest configuration the controller can hold.
 using Pid = PID::Controller<+[] {
 	return PID::Builder<float>()
-		.Proportional(2.0f)
-		.Integral(0.5f)
-		.Derivative(0.1f)
 		.DerivativeFilter(50.0f)
 		.DerivativeOnMeasurement()
 		.OutputLimits(-10.0f, 10.0f)

@@ -34,20 +34,6 @@ struct NoState {
 };
 
 
-template<typename Type>
-struct IntegralState {
-	Type gain = Type(0);
-	Type integrator = Type(0);
-};
-
-
-template<typename Type>
-struct DerivativeState {
-	Type gain = Type(0);
-	Type previous = Type(0);
-};
-
-
 // The derivative filter: a first-order low-pass of the scaled error, y = gain x + feedback y1, with gain = p/(1+p) and
 // feedback = 1/(1+p), p = N Ts. The coefficients are set up in the real type of the setup, so no time constant is formed in Type.
 template<typename Type>
@@ -151,6 +137,12 @@ public:
 	static constexpr bool Has = Config::template Has<Module>;
 
 
+	// A gain is a constant of its module only without a GainSchedule, which supplies the gains of all three terms.
+	static constexpr bool constantProportional = Has<Tag::Proportional> && !Has<Tag::GainSchedule>;
+	static constexpr bool constantIntegral = Has<Tag::Integral> && !Has<Tag::GainSchedule>;
+	static constexpr bool constantDerivative = Has<Tag::Derivative> && !Has<Tag::GainSchedule>;
+
+
 private:
 	static constexpr Config built = Make();
 	static_assert(built.Check(), "PID: the builder does not pass its rules");
@@ -160,9 +152,11 @@ private:
 	Type feedback = Type(0);
 	Type output = Type(0);
 
-	[[no_unique_address]] Part<Tag::Proportional, Has<Tag::Proportional>, Type> proportional;
-	[[no_unique_address]] Part<Tag::Integral, Has<Tag::Integral>, IntegralState<Type>> integral;
-	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, DerivativeState<Type>> derivative;
+	[[no_unique_address]] Part<Tag::Proportional, constantProportional, Type> proportional;
+	[[no_unique_address]] Part<Tag::Integral, constantIntegral, Type> integralGain;
+	[[no_unique_address]] Part<Tag::Integral, Has<Tag::Integral>, Type> integrator;
+	[[no_unique_address]] Part<Tag::Derivative, constantDerivative, Type> derivativeGain;
+	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, Type> previousSource;
 	[[no_unique_address]] Part<Tag::DerivativeFilter, Has<Tag::DerivativeFilter>, FilterState<Type>> derivativeFilter;
 	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
 	[[no_unique_address]] Part<Tag::IntegratorLimits, Has<Tag::IntegratorLimits>, Range<Type>> integratorLimits;
@@ -180,14 +174,14 @@ private:
 
 public:
 	Controller() {
-		if constexpr (Has<Tag::Proportional>) {
+		if constexpr (constantProportional) {
 			proportional.value = built.settings.proportional;
 		}
-		if constexpr (Has<Tag::Integral>) {
-			integral.value.gain = built.settings.integral;
+		if constexpr (constantIntegral) {
+			integralGain.value = built.settings.integral;
 		}
-		if constexpr (Has<Tag::Derivative>) {
-			derivative.value.gain = built.settings.derivative;
+		if constexpr (constantDerivative) {
+			derivativeGain.value = built.settings.derivative;
 		}
 		if constexpr (Has<Tag::DerivativeFilter>) {
 			SetFilterSampling(InitialSamplingTime());
@@ -301,10 +295,10 @@ public:
 	Controller& Reset() {
 		output = Type(0);
 		if constexpr (Has<Tag::Integral>) {
-			integral.value.integrator = Type(0);
+			integrator.value = Type(0);
 		}
 		if constexpr (Has<Tag::Derivative>) {
-			derivative.value.previous = Type(0);
+			previousSource.value = Type(0);
 		}
 		if constexpr (Has<Tag::DerivativeFilter>) {
 			derivativeFilter.value.output = Type(0);
@@ -334,13 +328,13 @@ public:
 
 
 	Controller& SetIntegral(Type value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
-		integral.value.gain = value;
+		integralGain.value = value;
 		return *this;
 	}
 
 
 	Controller& SetDerivative(Type value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
-		derivative.value.gain = value;
+		derivativeGain.value = value;
 		return *this;
 	}
 
@@ -617,7 +611,7 @@ private:
 		if constexpr (Has<Tag::GainSchedule>) {
 			return ScheduledGain(built.schedule, scheduleValue.value, 1);
 		} else {
-			return integral.value.gain;
+			return integralGain.value;
 		}
 	}
 
@@ -626,7 +620,7 @@ private:
 		if constexpr (Has<Tag::GainSchedule>) {
 			return ScheduledGain(built.schedule, scheduleValue.value, 2);
 		} else {
-			return derivative.value.gain;
+			return derivativeGain.value;
 		}
 	}
 
@@ -659,8 +653,8 @@ private:
 
 			Type gain = DerivativeGain();
 
-			Type change = source - derivative.value.previous;
-			derivative.value.previous = source;
+			Type change = source - previousSource.value;
+			previousSource.value = source;
 			if constexpr (Has<Tag::CyclicInput>) {
 				change = WrapChange(change);
 			}
@@ -699,7 +693,7 @@ private:
 			if (tracking.value.active) {
 				output = tracking.value.value;
 				if constexpr (Has<Tag::Integral>) {
-					integral.value.integrator = tracking.value.value - base;
+					integrator.value = tracking.value.value - base;
 				}
 				return;
 			}
@@ -708,15 +702,15 @@ private:
 		Type next = base;
 		if constexpr (Has<Tag::Integral>) {
 			Type gain = IntegralGain();
-			Type integrator = integral.value.integrator;
-			Type candidate = integrator + (gain * error) * dt;
+			Type previous = integrator.value;
+			Type candidate = previous + (gain * error) * dt;
 
 			if constexpr (Has<Tag::ConditionalIntegration>) {
-				Type unsaturated = base + integrator;
+				Type unsaturated = base + previous;
 				bool aboveMaximum = unsaturated > outputLimits.value.maximum && error > Type(0);
 				bool belowMinimum = unsaturated < outputLimits.value.minimum && error < Type(0);
 				if (aboveMaximum || belowMinimum) {
-					candidate = integrator;
+					candidate = previous;
 				}
 			}
 
@@ -733,7 +727,7 @@ private:
 				}
 			}
 
-			integral.value.integrator = candidate;
+			integrator.value = candidate;
 			next = base + candidate;
 		}
 
