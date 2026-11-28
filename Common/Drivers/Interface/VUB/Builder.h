@@ -4,6 +4,7 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
 #include <array>
@@ -192,17 +193,14 @@ struct StoredOf<Entry, Value, true> {
 };
 
 
-// The position of the first block of type Block in the entries of a chain, or the number of entries when there is none.
-template<typename Tuple, typename Block, std::size_t Index = 0>
-constexpr std::size_t BlockIndexOf() {
-	if constexpr (Index >= std::tuple_size_v<Tuple>) {
-		return Index;
-	} else if constexpr (std::is_same_v<typename std::tuple_element_t<Index, Tuple>::BlockType, Block>) {
-		return Index;
-	} else {
-		return BlockIndexOf<Tuple, Block, Index + 1>();
+// The predicate of TypeList searches for the entry of a chain whose block is Block.
+template<typename Block>
+struct BlockIs {
+	template<typename Entry>
+	static constexpr bool Holds() {
+		return std::is_same_v<typename Entry::BlockType, Block>;
 	}
-}
+};
 
 
 // The element of a storage at index, or None when the index is past the storage: Find reports a block that is not in the chain.

@@ -8,6 +8,7 @@
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Drivers/Interface/VUB/Ring.h>
 #include <Drivers/Interface/VUB/Storage.h>
 #include <System/System.h>
@@ -478,10 +479,10 @@ public:
 	// type: a chain with two of them is a compile error, since Find would have to pick one. Only a block that is in the chain has a member
 	// here, so a chain without it has no code.
 	template<typename Block>
-	StoredElement<BlockIndexOf<Tuple, Block>(), Storage>& Find() {
-		constexpr std::size_t index = BlockIndexOf<Tuple, Block>();
+	StoredElement<TypeList::IndexWhere<Tuple>(BlockIs<Block>{}), Storage>& Find() {
+		constexpr std::size_t index = TypeList::IndexWhere<Tuple>(BlockIs<Block>{});
 		static_assert(index < count, "the chain has no block of this type");
-		static_assert(CountBlocksOf<Block>(std::make_index_sequence<count>{}) <= 1,
+		static_assert(TypeList::CountWhere<Tuple>(BlockIs<Block>{}) <= 1,
 			"the chain has more than one block of this type: Find cannot tell them apart, so the chain holds each type once");
 		return std::get<index>(blocks);
 	}
@@ -1323,13 +1324,6 @@ private:
 		} else {
 			return typename Entry::BlockType(OptionsAt<Index>);
 		}
-	}
-
-
-	// The number of blocks of type Block in the chain.
-	template<typename Block, std::size_t... Index>
-	static constexpr std::size_t CountBlocksOf(std::index_sequence<Index...>) {
-		return (0 + ... + (std::is_same_v<typename std::tuple_element_t<Index, Tuple>::BlockType, Block> ? 1 : 0));
 	}
 
 

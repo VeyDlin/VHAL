@@ -11,6 +11,7 @@
 #include <Drivers/Interface/VUB/Requests/Handlers.h>
 #include <Drivers/Interface/VUB/Requests/Ticket.h>
 #include <Drivers/Interface/VUB/Requests/Wire.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -1007,13 +1008,9 @@ private:
 	template<auto Id>
 	static constexpr std::size_t CommandIndexOf() {
 		constexpr uint8 value = static_cast<uint8>(Id);
-		for (std::size_t index = 0; index < Commands::commandCount; index++) {
-			if (Commands::commandTable[index].id == value) {
-				return index;
-			}
-		}
-
-		return Commands::commandCount;
+		return TypeList::IndexWhereItem(Commands::commandTable, [value](const CommandInfo& command) {
+			return command.id == value;
+		});
 	}
 
 
