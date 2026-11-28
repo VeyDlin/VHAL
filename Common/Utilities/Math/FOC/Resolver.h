@@ -32,7 +32,7 @@ public:
 	Resolver& Resolve() {
 		// Compute the mechanical angle in Q24
 		out.mechTheta = in.rawTheta - parameters.initTheta;
-		out.mechTheta = ((int64)parameters.mechScaler * (int16)out.mechTheta) >> 1; // Q15 = Q30*Q0
+		out.mechTheta = ((int64)parameters.mechScaler * (int32)out.mechTheta) >> 1; // Q15 = Q30*Q0
 		out.mechTheta &= 0x7FFF;       // Wrap around
 		out.mechTheta <<= 9;           // Q15 -> Q24
 
