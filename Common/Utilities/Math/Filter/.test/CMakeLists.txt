@@ -10,3 +10,11 @@ vhal_test(
     "${VHAL_ROOT}/Common")
 
 vhal_check(RejectAngleRange.cmake)
+
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    shim
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
