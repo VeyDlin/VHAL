@@ -55,9 +55,9 @@ endfunction()
 
 
 # The limits of each row, in bytes of text and of RAM. A row above a limit fails the script.
-set(vhalSizeLimit_QuaternionProduct_float 744)
+set(vhalSizeLimit_QuaternionProduct_float 188)
 set(vhalSizeLimit_QuaternionProduct_double 1136)
-set(vhalSizeLimit_QuaternionRotate_float 724)
+set(vhalSizeLimit_QuaternionRotate_float 180)
 set(vhalSizeLimit_QuaternionRotate_double 1104)
 
 message("")

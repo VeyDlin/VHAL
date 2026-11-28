@@ -16,8 +16,9 @@ endif()
 file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
+vhalSizeFloatFlags(presetFloatFlags cortex-m4)
 set(presetFlags
-  -std=c++23 -mcpu=cortex-m4 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
+  -std=c++23 -mcpu=cortex-m4 -mthumb ${presetFloatFlags} -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
 set(presetIncludes -I "${VHAL_ROOT}/Common")
 
 
@@ -41,7 +42,7 @@ function(presetMeasure resultVar opt source name)
   endif()
 
   execute_process(
-    COMMAND "${VHAL_ARM_CXX}" -mcpu=cortex-m4 -mthumb "-${opt}" -nostdlib -Wl,--gc-sections -Wl,-e,SizePresetsEntry
+    COMMAND "${VHAL_ARM_CXX}" -mcpu=cortex-m4 -mthumb ${presetFloatFlags} "-${opt}" -nostdlib -Wl,--gc-sections -Wl,-e,SizePresetsEntry
       -o "${image}" "${object}"
     RESULT_VARIABLE linkResult
     ERROR_VARIABLE linkErr

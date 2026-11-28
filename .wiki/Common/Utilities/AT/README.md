@@ -191,9 +191,9 @@ The argument declaration (`CommandArgument.h`), the name tree (`CommandNameTree.
 - A set that lists no module, dialect item or URC handler has no code for them. A server with no dialect options has no echo, verbose, quiet, CME or register code. See [AtDialect](AtDialect.md) for the measured sizes.
 - A set that declares no record and no row has no row code, and no reply separator code unless one of its reply prefixes does not end in a colon.
 - Each reply type costs its own code, since the handlers are template arguments.
-- The ranges of a set's arguments are a table in flash, one entry for each argument. A five-command set with one URC (`SizeSet.h`), at -Os for Cortex-M4, has a server text of 6144 bytes and a client text of 4267 bytes.
+- The ranges of a set's arguments are a table in flash, one entry for each argument. A five-command set with one URC (`SizeSet.h`), at -Os for Cortex-M4, has a server text of 6145 bytes and a client text of 4268 bytes.
 - `AtStatus` is 4 bytes: the status, the failure code (one byte) and the CME code. Every server and client returns it, in one register. A set without `.FailureCode()` has no code for the code line and no table of prefixes. A set with `.FailureCode()` keeps one table entry for each command that declares it.
-- The ESP-AT client, at -Os for Cortex-M4 (text, data, bss; bss is 32 bytes in each): 11237 bytes with `AtEcho` and `AtRows<8>`, 12979 with `AtAwait` as well, and 9551 with neither module. The client object is 1160 bytes plain, 1752 with echo and rows, and 2792 with await. The sizes and the calls behind them are on the [EspAt](Descriptions/EspAt.md#sizes) page.
+- The ESP-AT client, at -Os for Cortex-M4 (text, data, bss; bss is 32 bytes in each): 11238 bytes with `AtEcho` and `AtRows<8>`, 12980 with `AtAwait` as well, and 9552 with neither module. The client object is 1160 bytes plain, 1752 with echo and rows, and 2792 with await. The sizes and the calls behind them are on the [EspAt](Descriptions/EspAt.md#sizes) page.
 - RAM, server: a 64-byte input ring, the largest command's values, and the URC queue (4 entries by default).
 - RAM, client: a 64-byte input ring, a line buffer as long as the longest line of the set, and per queued request its text and its reply value (a record counts its size). A client with `AtRows<N>` holds N rows.
 

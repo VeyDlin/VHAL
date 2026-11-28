@@ -27,7 +27,8 @@ endif()
 
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
-set(atTargetFlags -std=gnu++23 -fno-rtti -fno-exceptions -Os -mcpu=cortex-m4 -mthumb -Wall -Wextra -Werror)
+vhalSizeFloatFlags(atFloatFlags cortex-m4)
+set(atTargetFlags -std=gnu++23 -fno-rtti -fno-exceptions -Os -mcpu=cortex-m4 -mthumb ${atFloatFlags} -Wall -Wextra -Werror)
 set(atFailures 0)
 
 foreach(name IN ITEMS SizeEspAtRows SizeEspAtAwait SizeEspAtPlain)

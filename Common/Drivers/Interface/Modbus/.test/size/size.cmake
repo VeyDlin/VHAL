@@ -17,7 +17,8 @@ endif()
 file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
-set(probeFlags -std=gnu++23 -mcpu=cortex-m4 -mthumb -fno-rtti -fno-exceptions -Os -Wall -Wextra -Werror)
+vhalSizeFloatFlags(probeFloatFlags cortex-m4)
+set(probeFlags -std=gnu++23 -mcpu=cortex-m4 -mthumb ${probeFloatFlags} -fno-rtti -fno-exceptions -Os -Wall -Wextra -Werror)
 set(probeIncludes
   -I "${sizeDir}/shim"
   -I "${sizeDir}"

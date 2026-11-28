@@ -248,9 +248,9 @@ The client objects at -Os for Cortex-M4 (from `.test/size/EspAt.cmake`). Each ho
 
 | Object | text | data | bss |
 |---|---|---|---|
-| client with `AtEcho` and `AtRows<8>` | 11237 | 4 | 32 |
-| the same with `AtAwait` | 12979 | 4 | 32 |
-| client with neither module | 9551 | 4 | 32 |
+| client with `AtEcho` and `AtRows<8>` | 11238 | 4 | 32 |
+| the same with `AtAwait` | 12980 | 4 | 32 |
+| client with neither module | 9552 | 4 | 32 |
 
 - `AtRows<8>` and `AtEcho` add 1686 bytes of text to the plain client.
 - `AtAwait` adds 1742 bytes of text to the client with rows.
