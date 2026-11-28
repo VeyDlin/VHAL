@@ -51,7 +51,8 @@ public:
 			}
 
 			T pivot = decomposition.factors(column, column);
-			if (std::abs(pivot) <= tolerance) {
+			// The negated comparison also rejects a NaN, which compares false against the tolerance.
+			if (!(std::abs(pivot) > tolerance)) {
 				return ResultStatus::singular;
 			}
 

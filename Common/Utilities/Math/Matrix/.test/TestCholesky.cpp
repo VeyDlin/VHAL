@@ -2,6 +2,7 @@
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <limits>
 
 
 // Host tests of CholeskyDecomposition: the 2x2 factor through its determinant and solution, the reading of the lower triangle only, the
@@ -115,6 +116,45 @@ void CheckSixBySixFloat() {
 }
 
 
+// A NaN diagonal value is not positive, so the factor is refused, in float and in double. A NaN in the lower triangle reaches the second
+// diagonal value through the first column and is refused the same way.
+void CheckNaNIsSingular() {
+	Matrix<2, 2, double> onDiagonal;
+	onDiagonal(0, 0) = std::numeric_limits<double>::quiet_NaN();
+	onDiagonal(1, 1) = 1.0;
+
+	Result<CholeskyDecomposition<2, double>, ResultStatus> refusedDiagonal = CholeskyDecomposition<2, double>::Factor(onDiagonal);
+	VHAL_CHECK(refusedDiagonal.IsErr());
+	VHAL_CHECK(refusedDiagonal.Error() == ResultStatus::singular);
+
+	Matrix<2, 2, double> lowerNaN;
+	lowerNaN(0, 0) = 4.0;
+	lowerNaN(1, 0) = std::numeric_limits<double>::quiet_NaN();
+	lowerNaN(1, 1) = 3.0;
+
+	Result<CholeskyDecomposition<2, double>, ResultStatus> refusedLower = CholeskyDecomposition<2, double>::Factor(lowerNaN);
+	VHAL_CHECK(refusedLower.IsErr());
+	VHAL_CHECK(refusedLower.Error() == ResultStatus::singular);
+
+	Matrix<2, 2, float> singleOnDiagonal;
+	singleOnDiagonal(0, 0) = std::numeric_limits<float>::quiet_NaN();
+	singleOnDiagonal(1, 1) = 1.0f;
+
+	Result<CholeskyDecomposition<2, float>, ResultStatus> singleRefused = CholeskyDecomposition<2, float>::Factor(singleOnDiagonal);
+	VHAL_CHECK(singleRefused.IsErr());
+	VHAL_CHECK(singleRefused.Error() == ResultStatus::singular);
+
+	Matrix<2, 2, float> singleLower;
+	singleLower(0, 0) = 4.0f;
+	singleLower(1, 0) = std::numeric_limits<float>::quiet_NaN();
+	singleLower(1, 1) = 3.0f;
+
+	Result<CholeskyDecomposition<2, float>, ResultStatus> singleLowerRefused = CholeskyDecomposition<2, float>::Factor(singleLower);
+	VHAL_CHECK(singleLowerRefused.IsErr());
+	VHAL_CHECK(singleLowerRefused.Error() == ResultStatus::singular);
+}
+
+
 }
 
 
@@ -123,5 +163,6 @@ int main() {
 	CheckIndefinite();
 	CheckSixBySix();
 	CheckSixBySixFloat();
+	CheckNaNIsSingular();
 	return VhalCheck::Finish("Cholesky");
 }

@@ -15,7 +15,7 @@
 
 ## Singularity
 
-`Factor` takes the largest magnitude in each column as the pivot. A pivot whose magnitude is at most the tolerance gives `ResultStatus::singular`.
+`Factor` takes the largest magnitude in each column as the pivot. A pivot whose magnitude is at most the tolerance gives `ResultStatus::singular`. A NaN pivot also gives `singular`.
 
 The tolerance is `toleranceScale * epsilon * N * largest`, where `epsilon` is the machine epsilon of `T`, `N` the size, and `largest` the largest magnitude of any element of the input. A matrix whose scale is small is therefore judged against its own size, not against an absolute value. The default `toleranceScale` is 1. Raise it to call a nearly singular matrix singular; lower it to keep one.
 

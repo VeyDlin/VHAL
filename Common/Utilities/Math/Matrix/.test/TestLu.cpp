@@ -2,6 +2,7 @@
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <limits>
 
 
 // Host tests of LuDecomposition: the classic 3x3 system with its hand-computed solution and determinant, a matrix that needs a row
@@ -161,6 +162,51 @@ void CheckInverse() {
 }
 
 
+// A NaN pivot is singular, in float and in double: a NaN on the diagonal of the first column, and a NaN that reaches the last pivot
+// through the elimination.
+void CheckNaNIsSingular() {
+	Matrix<2, 2, double> onDiagonal;
+	onDiagonal(0, 0) = std::numeric_limits<double>::quiet_NaN();
+	onDiagonal(0, 1) = 1.0;
+	onDiagonal(1, 0) = 1.0;
+	onDiagonal(1, 1) = 1.0;
+
+	Result<LuDecomposition<2, double>, ResultStatus> refusedDiagonal = LuDecomposition<2, double>::Factor(onDiagonal);
+	VHAL_CHECK(refusedDiagonal.IsErr());
+	VHAL_CHECK(refusedDiagonal.Error() == ResultStatus::singular);
+
+	Matrix<2, 2, double> lastPivot;
+	lastPivot(0, 0) = 1.0;
+	lastPivot(0, 1) = 1.0;
+	lastPivot(1, 0) = 1.0;
+	lastPivot(1, 1) = std::numeric_limits<double>::quiet_NaN();
+
+	Result<LuDecomposition<2, double>, ResultStatus> refusedLast = LuDecomposition<2, double>::Factor(lastPivot);
+	VHAL_CHECK(refusedLast.IsErr());
+	VHAL_CHECK(refusedLast.Error() == ResultStatus::singular);
+
+	Matrix<2, 2, float> singleOnDiagonal;
+	singleOnDiagonal(0, 0) = std::numeric_limits<float>::quiet_NaN();
+	singleOnDiagonal(0, 1) = 1.0f;
+	singleOnDiagonal(1, 0) = 1.0f;
+	singleOnDiagonal(1, 1) = 1.0f;
+
+	Result<LuDecomposition<2, float>, ResultStatus> singleRefused = LuDecomposition<2, float>::Factor(singleOnDiagonal);
+	VHAL_CHECK(singleRefused.IsErr());
+	VHAL_CHECK(singleRefused.Error() == ResultStatus::singular);
+
+	Matrix<2, 2, float> singleLast;
+	singleLast(0, 0) = 1.0f;
+	singleLast(0, 1) = 1.0f;
+	singleLast(1, 0) = 1.0f;
+	singleLast(1, 1) = std::numeric_limits<float>::quiet_NaN();
+
+	Result<LuDecomposition<2, float>, ResultStatus> singleLastRefused = LuDecomposition<2, float>::Factor(singleLast);
+	VHAL_CHECK(singleLastRefused.IsErr());
+	VHAL_CHECK(singleLastRefused.Error() == ResultStatus::singular);
+}
+
+
 }
 
 
@@ -171,5 +217,6 @@ int main() {
 	CheckExactlySingular();
 	CheckNearlySingularBothWays();
 	CheckInverse();
+	CheckNaNIsSingular();
 	return VhalCheck::Finish("Lu");
 }
