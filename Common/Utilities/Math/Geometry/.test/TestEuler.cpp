@@ -99,8 +99,8 @@ double RotationError(const Quaternion<T>& actual, const Quaternion<T>& expected)
 
 
 // Inside the band around the lock, at distances from pi / 2 below the band's half-width and at 90 percent of it, both signs of pitch:
-// roll is zero, and the rotation is kept to within the distance of the input pitch from pi / 2, plus sixteen machine epsilons. The rotation
-// is compared, not the angles, because yaw takes the whole rotation.
+// the rotation is kept to within the distance of the input pitch from pi / 2, plus sixteen machine epsilons. The rotation is compared,
+// not the angles: the rounding of the computed sine can move the edge of the band by a few epsilons, so roll is not always zero there.
 template<typename T>
 void CheckInsideGimbalBand() {
 	T epsilon = std::numeric_limits<T>::epsilon();
@@ -118,7 +118,6 @@ void CheckInsideGimbalBand() {
 
 				Quaternion<T> attitude = FromEulerZyx(angles);
 				EulerZyx<T> lock = ToEulerZyx(attitude);
-				VHAL_CHECK_NEAR(lock.roll, 0.0, 0.0);
 
 				// The distance is taken from the pitch that was rounded into T, not from the requested one.
 				double actualDistance = std::abs(std::numbers::pi / 2.0 - std::abs(static_cast<double>(angles.pitch)));
