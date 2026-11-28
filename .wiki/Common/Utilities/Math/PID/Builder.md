@@ -176,6 +176,10 @@ void ExampleAntiWindup() {
 	BackCalculated backCalculated;
 	backCalculated.SetReference(5.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(backCalculated.Get(), 1.0, 1e-6);
+
+	// The integrator after one step is 5 - 50 * 0.001 * 4 = 4.8: read with the limits widened and the error zero.
+	backCalculated.SetOutputLimits(-1000.0f, 1000.0f).SetReference(0.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(backCalculated.Get(), 4.8, 1e-4);
 }
 ```
 
@@ -306,7 +310,14 @@ using Incremental = PID::Controller<+[] {
 
 void ExampleVelocity() {
 	Incremental incremental;
-	incremental.SetReference(0.1f).SetFeedback(0.0f).Resolve();
-	VHAL_CHECK_NEAR(incremental.Get(), 0.2 + 3.0 * 0.1 * 0.001, 1e-6);
+	// Five steps at an error of 0.1: the first adds 2 * 0.1 + 3 * 0.001 * 0.1 = 0.2003, and each later step adds 0.0003 (the error
+	// does not change, so the proportional term adds nothing).
+	for (int step = 1; step <= 5; ++step) {
+		incremental.SetReference(0.1f).SetFeedback(0.0f).Resolve();
+		VHAL_CHECK_NEAR(incremental.Get(), 0.2 + 0.0003 * step, 1e-6);
+	}
+	// The error is zero at the sixth step: the proportional term takes back 2 * 0.1, so the output is 0.2015 - 0.2 = 0.0015.
+	incremental.SetReference(0.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(incremental.Get(), 0.0015, 1e-6);
 }
 ```
