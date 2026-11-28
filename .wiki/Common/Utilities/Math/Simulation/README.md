@@ -9,7 +9,7 @@ fixed-step classic Runge-Kutta of order four with a substep count chosen by the 
 - [Plant](Plant.md): the builder, the chain of blocks and the plant that integrates it
 - [Integrator](Integrator.md) and [Angles](Angles.md): the RK4 step, the angle and sign helpers
 - [Noise](Noise.md): the seeded generator of the sensor errors
-- Motors: [Pmsm](Motors/Pmsm.md), [BrushedDc](Motors/BrushedDc.md)
+- Motors: [Pmsm](Motors/Pmsm.md), [BrushedDc](Motors/BrushedDc.md), and the sourced set [MaxonEc45Flat251601](Motors/MaxonEc45Flat251601.md)
 - Mechanics: [Rotor](Mechanics/Rotor.md), [TwoMassShaft](Mechanics/TwoMassShaft.md), [RoadLoad](Mechanics/RoadLoad.md),
   [Loads](Mechanics/Loads.md), [MassSpringDamper](Mechanics/MassSpringDamper.md), [CartPendulum](Mechanics/CartPendulum.md)
 - Electrical: [Inverter](Electrical/Inverter.md)
@@ -53,8 +53,9 @@ checked on the finished chain), and an `IQ` number type.
 
 ## Parameter sets
 
-The library holds no motor parameter set. A parameter set is added only with its source, and any value derived from a source is given
-with its formula in a comment. The examples on these pages use test values chosen for the checks; they are not motor parameters.
+The module holds one sourced parameter set, [MaxonEc45Flat251601](Motors/MaxonEc45Flat251601.md). A parameter set is added only with
+its source, and any value derived from a source is given with its formula in a comment. The examples on the other pages use test
+values chosen for the checks; they are not motor parameters.
 
 ## Equations and sources
 
@@ -70,7 +71,8 @@ The equation of each block is in its page, with the source it follows:
   Equations I*;
 - the noise: the xorshift32 generator of Marsaglia, "Xorshift RNGs", *Journal of Statistical Software*, 2003, and the Box-Muller
   transform of Box and Muller, *Annals of Mathematical Statistics*, 1958;
-- the standard gravity, 9.80665 m/s^2: the value adopted by the General Conference on Weights and Measures in 1901.
+- the standard gravity, 9.80665 m/s^2: the value adopted by the General Conference on Weights and Measures in 1901;
+- the sourced motor set: maxon catalogue page 263, April 2019 edition, part 251601.
 
 ## Costs
 
