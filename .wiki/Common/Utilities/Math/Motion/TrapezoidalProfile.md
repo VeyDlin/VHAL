@@ -151,3 +151,54 @@ The linked cost of the trapezoid, in bytes, from `SizeProfiles.cmake`: the image
 | `m0_iq_trapezoid`: `IQ<24>`, the planning in float (soft-float on Cortex-M0+) | 6532 | 392 |
 
 The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The planning calls `sqrt` in the triangle case. On Cortex-M0+ the IQ form pays for the float planning in software, which is most of its text.
+
+---
+
+## Members, each in a compiled example
+
+```cpp
+#include <Utilities/Math/Motion/TrapezoidalProfile.h>
+
+
+using Move = Motion::TrapezoidalProfile<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
+}>;
+
+
+void Members() {
+	Move move;
+	move.SetVelocityLimit(2.0f);
+	move.SetAccelerationLimit(4.0f);
+	move.Plan(0.0f, 10.0f);
+	move.Step(0.001f);
+	float position = move.Position();
+	float velocity = move.Velocity();
+	float acceleration = move.Acceleration();
+	bool done = move.Done();
+	float duration = move.Duration();
+	Move::PhaseTimes phases = move.Phases();
+	static_cast<void>(position);
+	static_cast<void>(velocity);
+	static_cast<void>(acceleration);
+	static_cast<void>(done);
+	static_cast<void>(duration);
+	static_cast<void>(phases);
+}
+```
+
+The builder has the same members for the other profiles: `Velocity`, `Acceleration`, `Jerk` and `Retarget` (Profile.md), and `HasVelocity()`, `HasAcceleration()`, `HasJerk()`, `Retargets()`, `VelocityLimit()`, `AccelerationLimit()` and `JerkLimit()`, all `constexpr`.
+
+```cpp
+#include <Utilities/Math/Motion/ProfileBuilder.h>
+
+
+constexpr Motion::ProfileBuilder<float> Configured = Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
+
+
+static_assert(Configured.HasVelocity());
+static_assert(Configured.HasAcceleration());
+static_assert(!Configured.HasJerk());
+static_assert(!Configured.Retargets());
+static_assert(Configured.VelocityLimit() == 2.0f);
+static_assert(Configured.AccelerationLimit() == 4.0f);
+```

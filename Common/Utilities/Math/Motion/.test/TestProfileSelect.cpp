@@ -10,15 +10,17 @@
 namespace {
 
 
-constexpr auto trapezoidMake = +[] {
+using MakeBuilder = Motion::ProfileBuilder<float> (*)();
+
+constexpr MakeBuilder trapezoidMake = +[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
 };
 
-constexpr auto curveMake = +[] {
+constexpr MakeBuilder curveMake = +[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
 };
 
-constexpr auto onlineMake = +[] {
+constexpr MakeBuilder onlineMake = +[] {
 	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
 };
 

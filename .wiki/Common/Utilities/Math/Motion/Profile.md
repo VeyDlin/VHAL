@@ -81,3 +81,29 @@ void Run() {
 	move.Step(IQ<24>::FromFloat(0.001f));
 }
 ```
+
+---
+
+## Members, each in a compiled example
+
+```cpp
+#include <Utilities/Math/Motion/Profile.h>
+
+
+using Move = Motion::Profile<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f);
+}>;
+
+
+void Members() {
+	Move move;
+	move.SetVelocityLimit(2.0f);
+	move.SetAccelerationLimit(4.0f);
+	move.Plan(0.0f, 1.0f);
+	move.Step(0.001f);
+	float position = move.Position();
+	bool done = move.Done();
+	static_cast<void>(position);
+	static_cast<void>(done);
+}
+```

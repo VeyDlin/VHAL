@@ -154,3 +154,38 @@ The linked cost of the S-curve, in bytes, from `SizeProfiles.cmake`: the image m
 | `m0_iq_scurve`: `IQ<24>`, the planning in float (soft-float on Cortex-M0+) | 7844 | 392 |
 
 The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The S-curve adds the cube root and the seven-segment walk to the trapezoid's code.
+
+---
+
+## Members, each in a compiled example
+
+```cpp
+#include <Utilities/Math/Motion/SCurveProfile.h>
+
+
+using Move = Motion::SCurveProfile<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f);
+}>;
+
+
+void Members() {
+	Move move;
+	move.SetVelocityLimit(2.0f);
+	move.SetAccelerationLimit(4.0f);
+	move.SetJerkLimit(20.0f);
+	move.Plan(0.0f, 10.0f);
+	move.Step(0.001f);
+	float position = move.Position();
+	float velocity = move.Velocity();
+	float acceleration = move.Acceleration();
+	bool done = move.Done();
+	float duration = move.Duration();
+	Move::PhaseTimes phases = move.Phases();
+	static_cast<void>(position);
+	static_cast<void>(velocity);
+	static_cast<void>(acceleration);
+	static_cast<void>(done);
+	static_cast<void>(duration);
+	static_cast<void>(phases);
+}
+```

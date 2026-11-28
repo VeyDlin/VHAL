@@ -181,3 +181,80 @@ The linked cost of each configuration, in bytes, from `SizeProfiles.cmake`: the 
 | `m0_iq_rate_symmetric_dt`: `IQ<16>`, `Symmetric`, `Step(target, period)` | 120 | 0 |
 
 A symmetric limiter keeps one slope field and an asymmetric one two. A limiter with a builder `Period` has no period argument.
+
+---
+
+## Members, each in a compiled example
+
+The builder members and the limiter members, in one block for each form. Each block compiles with the module's wiki check.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+void Builders() {
+	auto symmetric = Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
+	auto asymmetric = Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f);
+	auto periodic = Motion::RateLimiterBuilder<float>().Period(0.001f).Symmetric(2.0f);
+	static_cast<void>(symmetric);
+	static_cast<void>(asymmetric);
+	static_cast<void>(periodic);
+}
+```
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<float>().Symmetric(2.0f);
+}>;
+
+
+void Members() {
+	Limit limit;
+	limit.Reset(0.0f);
+	limit.SetSymmetric(3.0f);
+	limit.Step(1.0f, 0.1f);
+	float value = limit.Get();
+	static_cast<void>(value);
+}
+```
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+using Limit = Motion::RateLimiter<+[] {
+	return Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.1f);
+}>;
+
+
+void Members() {
+	Limit limit;
+	limit.Reset(0.0f);
+	limit.SetRising(3.0f);
+	limit.SetFalling(5.0f);
+	limit.Step(1.0f);
+	float value = limit.Get();
+	static_cast<void>(value);
+}
+```
+
+The builder reports its configuration with `HasSymmetric()`, `HasRising()`, `HasFalling()`, `HasPeriod()`, `SymmetricSlope()`, `RisingSlope()`, `FallingSlope()` and `PeriodValue()`, all `constexpr`.
+
+```cpp
+#include <Utilities/Math/Motion/RateLimiter.h>
+
+
+constexpr Motion::RateLimiterBuilder<float> Configured = Motion::RateLimiterBuilder<float>().Rising(2.0f).Falling(4.0f).Period(0.1f);
+
+
+static_assert(Configured.HasRising());
+static_assert(Configured.HasFalling());
+static_assert(Configured.HasPeriod());
+static_assert(!Configured.HasSymmetric());
+static_assert(Configured.RisingSlope() == 2.0f);
+static_assert(Configured.FallingSlope() == 4.0f);
+static_assert(Configured.PeriodValue() == 0.1f);
+```

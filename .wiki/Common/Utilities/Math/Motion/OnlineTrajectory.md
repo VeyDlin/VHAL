@@ -152,3 +152,35 @@ The linked cost of the online trajectory, in bytes, from `SizeProfiles.cmake`: t
 | `m0_iq_online`: `IQ<24>`, the replanning in float (soft-float on Cortex-M0+) | 8484 | 392 |
 
 The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The instance holds the eleven segment durations and jerk signs of a plan, its start state, its target and its limits; it is not in the image's data.
+
+---
+
+## Members, each in a compiled example
+
+```cpp
+#include <Utilities/Math/Motion/OnlineTrajectory.h>
+
+
+using Axis = Motion::OnlineTrajectory<+[] {
+	return Motion::ProfileBuilder<float>().Velocity(2.0f).Acceleration(4.0f).Jerk(20.0f).Retarget();
+}>;
+
+
+void Members() {
+	Axis axis;
+	axis.SetVelocityLimit(2.0f);
+	axis.SetAccelerationLimit(4.0f);
+	axis.SetJerkLimit(20.0f);
+	axis.Reset(0.0f);
+	axis.SetTarget(1.0f);
+	axis.Step(0.001f);
+	float position = axis.Position();
+	float velocity = axis.Velocity();
+	float acceleration = axis.Acceleration();
+	bool done = axis.Done();
+	static_cast<void>(position);
+	static_cast<void>(velocity);
+	static_cast<void>(acceleration);
+	static_cast<void>(done);
+}
+```
