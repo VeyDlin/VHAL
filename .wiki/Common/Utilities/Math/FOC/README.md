@@ -23,8 +23,8 @@ Rewritten from TI C28x DMC Library (IQmath macros) into modern C++ header-only s
 
 All blocks are header-only. They use `VHAL.h` (types `uint8`, `int32`, etc.), the standard `<cmath>`, `<algorithm>`, `<limits>`, `<type_traits>` and `<concepts>`, and, for the blocks with a range requirement, `Utilities/Math/NumberRange.h` (which pulls in `IQ.h`).
 
-Common API pattern:
-```cpp
+Common API pattern, as a sketch (a block's own names and arguments replace `block`):
+```text
 block.Set(...)     // Set inputs
      .Resolve();   // Compute
 auto result = block.Get();  // Get result
@@ -87,9 +87,11 @@ SpeedPeriodCalculator<IQ<16>> speedPr;   // timer counts fit in IQ16
 Impulse impulse(1000);  // Period = 1000 calls, a uint32 count; impulse.SetPeriod(500) takes a uint32 too
 
 // In timer interrupt:
-impulse.Resolve();
-if (impulse.IsImpulse()) {
-    // Perform action every 1000 ticks
+void TimerInterrupt() {
+    impulse.Resolve();
+    if (impulse.IsImpulse()) {
+        // Perform action every 1000 ticks
+    }
 }
 ```
 
@@ -105,12 +107,13 @@ RampController<float> ramp(
     0.001f   // resolution — step size
 );
 
-ramp.SetTargetPosition(0.8f);
-
 // In control loop:
-ramp.Resolve();
-float smoothRef = ramp.Get().position;   // Smoothly ramps up to 0.8
-bool reached    = ramp.Get().equalFlag;  // true when target is reached
+void ControlStep() {
+    ramp.SetTargetPosition(0.8f);
+    ramp.Resolve();
+    [[maybe_unused]] float smoothRef = ramp.Get().position;   // Smoothly ramps up to 0.8
+    [[maybe_unused]] bool reached    = ramp.Get().equalFlag;  // true when target is reached
+}
 ```
 
 #### RampGenerator — sawtooth angle generator
@@ -119,19 +122,24 @@ bool reached    = ramp.Get().equalFlag;  // true when target is reached
 #include <Utilities/Math/FOC/RampGenerator.h>
 
 RampGenerator<float> rampGen;
-rampGen.stepAngleMax = 0.001f;  // Maximum angle step per call
-rampGen.outputMin = 0.0f;
-rampGen.outputMax = 1.0f;
 
-rampGen.Set(
-    1.0f,   // frequency (pu) — 1.0 = base frequency
-    1.0f,   // gain
-    0.0f    // offset
-);
+void Configure() {
+    rampGen.stepAngleMax = 0.001f;  // Maximum angle step per call
+    rampGen.outputMin = 0.0f;
+    rampGen.outputMax = 1.0f;
+
+    rampGen.Set(
+        1.0f,   // frequency (pu) — 1.0 = base frequency
+        1.0f,   // gain
+        0.0f    // offset
+    );
+}
 
 // In loop:
-rampGen.Resolve();
-float angle = rampGen.Get();  // 0.0 → 1.0, then reset
+void Step() {
+    rampGen.Resolve();
+    [[maybe_unused]] float angle = rampGen.Get();  // 0.0 → 1.0, then reset
+}
 ```
 
 #### CounterTrigger — sector counter (modulo 6)
@@ -142,9 +150,11 @@ float angle = rampGen.Get();  // 0.0 → 1.0, then reset
 CounterTrigger counter(CounterTrigger::Direction::Forward);
 
 // Upon receiving commutation signal:
-counter.SetTrigger(true);
-counter.Resolve();
-int sector = counter.Get().step;  // 0, 1, 2, 3, 4, 5, 0, ...
+void OnCommutation() {
+    counter.SetTrigger(true);
+    counter.Resolve();
+    [[maybe_unused]] int sector = counter.Get().step;  // 0, 1, 2, 3, 4, 5, 0, ...
+}
 ```
 
 
@@ -157,23 +167,25 @@ int sector = counter.Get().step;  // 0, 1, 2, 3, 4, 5, 0, ...
 
 ClarkeTransformation<float> clarke;
 
-// Option 1: from two currents (third = -(Ia + Ib))
-clarke.SetPhase({Ia, Ib, 0});
-clarke.Resolve(ClarkeTransformation<float>::CurrentsMode::C2);
+void Transform(float Ia, float Ib, float Ic, float vAlpha, float vBeta) {
+    // Option 1: from two currents (third = -(Ia + Ib))
+    clarke.SetPhase({Ia, Ib, 0});
+    clarke.Resolve(ClarkeTransformation<float>::CurrentsMode::C2);
 
-// Option 2: from three currents
-clarke.SetPhase({Ia, Ib, Ic});
-clarke.Resolve(ClarkeTransformation<float>::CurrentsMode::C3);
+    // Option 2: from three currents
+    clarke.SetPhase({Ia, Ib, Ic});
+    clarke.Resolve(ClarkeTransformation<float>::CurrentsMode::C3);
 
-float iAlpha = clarke.GetClarke().alpha;
-float iBeta  = clarke.GetClarke().beta;
+    [[maybe_unused]] float iAlpha = clarke.GetClarke().alpha;
+    [[maybe_unused]] float iBeta  = clarke.GetClarke().beta;
 
-// Inverse transform (αβ → abc):
-clarke.SetClarke({vAlpha, vBeta});
-clarke.ResolveInverse();
-float Va = clarke.GetPhase().a;
-float Vb = clarke.GetPhase().b;
-float Vc = clarke.GetPhase().c;
+    // Inverse transform (αβ → abc):
+    clarke.SetClarke({vAlpha, vBeta});
+    clarke.ResolveInverse();
+    [[maybe_unused]] float Va = clarke.GetPhase().a;
+    [[maybe_unused]] float Vb = clarke.GetPhase().b;
+    [[maybe_unused]] float Vc = clarke.GetPhase().c;
+}
 ```
 
 #### ParkTransformation — αβ → dq
@@ -186,17 +198,19 @@ value to a binary phase and takes no multiply. Before this change the angle was 
 
 ParkTransformation<float> park;
 
-// Forward: αβ → dq (the electrical angle in turns)
-park.SetAxis({iAlpha, iBeta, electricalAngle});
-park.Resolve();
-float Id = park.GetPark().dAxis;
-float Iq = park.GetPark().qAxis;
+void Rotate(float iAlpha, float iBeta, float Vd, float Vq, float electricalAngle) {
+    // Forward: αβ → dq (the electrical angle in turns)
+    park.SetAxis({iAlpha, iBeta, electricalAngle});
+    park.Resolve();
+    [[maybe_unused]] float Id = park.GetPark().dAxis;
+    [[maybe_unused]] float Iq = park.GetPark().qAxis;
 
-// Inverse: dq → αβ
-park.SetPark({Vd, Vq, electricalAngle});
-park.ResolveInverse();
-float vAlpha = park.GetAxis().alpha;
-float vBeta  = park.GetAxis().beta;
+    // Inverse: dq → αβ
+    park.SetPark({Vd, Vq, electricalAngle});
+    park.ResolveInverse();
+    [[maybe_unused]] float vAlpha = park.GetAxis().alpha;
+    [[maybe_unused]] float vBeta  = park.GetAxis().beta;
+}
 ```
 
 #### Loop — the configured loop
@@ -214,20 +228,22 @@ loop is an absolute angle sensor, a voltage torque path and a sine modulator: [L
 
 SpaceVectorGenerator<float> svg;
 
-// Inputs: normalized αβ voltages (relative to Vdc/2)
-svg.Set(vAlpha_norm, vBeta_norm);
+void Modulate(float vAlpha_norm, float vBeta_norm) {
+    // Inputs: normalized αβ voltages (relative to Vdc/2)
+    svg.Set(vAlpha_norm, vBeta_norm);
 
-// Mode 1: Standard sector SVPWM
-svg.Resolve();
+    // Mode 1: Standard sector SVPWM
+    svg.Resolve();
 
-// Mode 2: Common-mode SVPWM (centered, minimal harmonics)
-svg.ResolveCommonMode();
+    // Mode 2: Common-mode SVPWM (centered, minimal harmonics)
+    svg.ResolveCommonMode();
 
-// Mode 3: Discontinuous PWM (DPWM, one phase always clamped)
-svg.ResolveDiscontinuousPwmMode();
+    // Mode 3: Discontinuous PWM (DPWM, one phase always clamped)
+    svg.ResolveDiscontinuousPwmMode();
 
-auto pwm = svg.Get();
-// pwm.phaseA, pwm.phaseB, pwm.phaseC — duty cycles for PWM
+    [[maybe_unused]] SpaceVectorGenerator<float>::Out pwm = svg.Get();
+    // pwm.phaseA, pwm.phaseB, pwm.phaseC — switching functions in [-1, 1]
+}
 ```
 
 #### SVGenMF — medium-frequency SVPWM
@@ -236,18 +252,23 @@ auto pwm = svg.Get();
 #include <Utilities/Math/FOC/SVGenMF.h>
 
 SVGenMF<float> svmf;
-svmf.freqMax = 6.0f * baseFreq * Ts;  // Maximum angle step
 
-svmf.Set(
-    1.0f,   // frequency (pu)
-    0.9f,   // gain (modulation depth)
-    0.0f    // offset
-);
+void Configure(float baseFreq, float Ts) {
+    svmf.freqMax = 6.0f * baseFreq * Ts;  // Maximum angle step
+
+    svmf.Set(
+        1.0f,   // frequency (pu)
+        0.9f,   // gain (modulation depth)
+        0.0f    // offset
+    );
+}
 
 // In PWM loop:
-svmf.Resolve();
-auto pwm = svmf.Get();
-SetPWM(pwm.phaseA, pwm.phaseB, pwm.phaseC);
+void PwmStep(void (*SetPWM)(float, float, float)) {
+    svmf.Resolve();
+    SVGenMF<float>::Out pwm = svmf.Get();
+    SetPWM(pwm.phaseA, pwm.phaseB, pwm.phaseC);
+}
 ```
 
 #### VoltageCalculator — modulation → phase voltages
@@ -256,19 +277,22 @@ SetPWM(pwm.phaseA, pwm.phaseB, pwm.phaseC);
 #include <Utilities/Math/FOC/VoltageCalculator.h>
 
 VoltageCalculator<float> voltCalc;
-voltCalc.outputOfPhase = true;  // true if PWM is inverted
 
-voltCalc.Set(
-    dcBusVoltage,      // DC bus voltage
-    modulationA,       // Phase A duty cycle (from SVGEN)
-    modulationB,       // Phase B duty cycle
-    modulationC        // Phase C duty cycle
-);
-voltCalc.Resolve();
+void Reconstruct(float dcBusVoltage, float modulationA, float modulationB, float modulationC) {
+    voltCalc.outputOfPhase = true;  // true if PWM is inverted
 
-auto v = voltCalc.Get();
-// v.phaseA, v.phaseB, v.phaseC — phase voltages
-// v.alpha, v.beta — αβ voltages (for observers)
+    voltCalc.Set(
+        dcBusVoltage,      // DC bus voltage
+        modulationA,       // Phase A duty cycle (from SVGEN)
+        modulationB,       // Phase B duty cycle
+        modulationC        // Phase C duty cycle
+    );
+    voltCalc.Resolve();
+
+    [[maybe_unused]] VoltageCalculator<float>::Out v = voltCalc.Get();
+    // v.phaseA, v.phaseB, v.phaseC — phase voltages
+    // v.alpha, v.beta — αβ voltages (for observers)
+}
 ```
 
 
@@ -280,20 +304,25 @@ auto v = voltCalc.Get();
 #include <Utilities/Math/FOC/SpeedCalculator.h>
 
 SpeedCalculator<float> speedCalc;
-speedCalc.baseSpeedRpm = 3600;  // Base speed for normalization
 
-// Differentiator and LPF coefficients
-// K1 = 1 / (fb * Ts), where fb — base frequency, Ts — sampling period.
-// ComputeK1 works in SetupReal<T> and rounds once; for IQ<Q> K1 must be below 2^(31 - Q)
-speedCalc.K1 = SpeedCalculator<float>::ComputeK1(60.0, 0.001);  // fb=60Hz, Ts=1ms
-// K2, K3 — LPF coefficients: K2 + K3 = 1
-speedCalc.K2 = 0.95f;   // Previous value weight (higher = stronger filtering)
-speedCalc.K3 = 0.05f;   // New value weight
+void Configure() {
+    speedCalc.baseSpeedRpm = 3600;  // Base speed for normalization
+
+    // Differentiator and LPF coefficients
+    // K1 = 1 / (fb * Ts), where fb — base frequency, Ts — sampling period.
+    // ComputeK1 works in SetupReal<T> and rounds once; for IQ<Q> K1 must be below 2^(31 - Q)
+    speedCalc.K1 = SpeedCalculator<float>::ComputeK1(60.0, 0.001);  // fb=60Hz, Ts=1ms
+    // K2, K3 — LPF coefficients: K2 + K3 = 1
+    speedCalc.K2 = 0.95f;   // Previous value weight (higher = stronger filtering)
+    speedCalc.K3 = 0.05f;   // New value weight
+}
 
 // In loop (angle normalized 0..1):
-speedCalc.Set(electricalAngleNorm).Resolve();
-float speedPU  = speedCalc.Get().speed;      // Speed in pu (-1..1)
-int   speedRPM = speedCalc.Get().speedRpm;   // Speed in RPM
+void Step(float electricalAngleNorm) {
+    speedCalc.Set(electricalAngleNorm).Resolve();
+    [[maybe_unused]] float speedPU  = speedCalc.Get().speed;      // Speed in pu (-1..1)
+    [[maybe_unused]] int   speedRPM = speedCalc.Get().speedRpm;   // Speed in RPM
+}
 ```
 
 #### SpeedPeriodCalculator — speed via period
@@ -310,10 +339,12 @@ SpeedPeriodCalculator<float> speedPr(
 );
 
 // On event (Hall/encoder):
-speedPr.SetEventPeriod(measuredPeriod);
-speedPr.Resolve();
-float speedPU  = speedPr.Get().speed;
-float speedRPM = speedPr.Get().speedRpm;
+void OnEvent(uint32 measuredPeriod) {
+    speedPr.SetEventPeriod(measuredPeriod);
+    speedPr.Resolve();
+    [[maybe_unused]] float speedPU  = speedPr.Get().speed;
+    [[maybe_unused]] float speedRPM = speedPr.Get().speedRpm;
+}
 ```
 
 
@@ -337,16 +368,21 @@ auto smoConst = SlidingModeObserver<float>::ComputeConstants({
 
 // Step 2: Configure observer
 SlidingModeObserver<float> smo;
-smo.constants = smoConst;
-smo.Kslide = 0.1f;    // Sliding mode gain
-smo.Kslf   = 0.05f;   // Back-EMF filter constant
-smo.E0     = 0.5f;    // Saturation boundary
+
+void Configure() {
+    smo.constants = smoConst;
+    smo.Kslide = 0.1f;    // Sliding mode gain
+    smo.Kslf   = 0.05f;   // Back-EMF filter constant
+    smo.E0     = 0.5f;    // Saturation boundary
+}
 
 // Step 3: In control loop (inputs normalized to base values)
-smo.Set(vAlpha_pu, vBeta_pu, iAlpha_pu, iBeta_pu);
-smo.Resolve();
+void Step(float vAlpha_pu, float vBeta_pu, float iAlpha_pu, float iBeta_pu) {
+    smo.Set(vAlpha_pu, vBeta_pu, iAlpha_pu, iBeta_pu);
+    smo.Resolve();
 
-float rotorAngle = smo.Get().theta;  // Estimated rotor angle (0..1)
+    [[maybe_unused]] float rotorAngle = smo.Get().theta;  // Estimated rotor angle (0..1)
+}
 ```
 
 #### CurrentModel — rotor current model (for ACI)
@@ -362,16 +398,21 @@ auto cmConst = CurrentModel<float>::ComputeConstants({
 });
 
 CurrentModel<float> curModel;
-curModel.constants = cmConst;
+
+void Configure() {
+    curModel.constants = cmConst;
+}
 
 // In loop (all inputs in pu):
-curModel.Set(
-    Id,    // d-axis stator current
-    Iq,    // q-axis stator current
-    Wr     // Electrical angular speed of rotor
-).Resolve();
+void Step(float Id, float Iq, float Wr) {
+    curModel.Set(
+        Id,    // d-axis stator current
+        Iq,    // q-axis stator current
+        Wr     // Electrical angular speed of rotor
+    ).Resolve();
 
-float thetaFlux = curModel.Get().theta;  // Rotor flux angle (0..1)
+    [[maybe_unused]] float thetaFlux = curModel.Get().theta;  // Rotor flux angle (0..1)
+}
 ```
 
 #### VHzProfile — V/Hz profile
@@ -380,16 +421,21 @@ float thetaFlux = curModel.Get().theta;  // Rotor flux angle (0..1)
 #include <Utilities/Math/FOC/VHzProfile.h>
 
 VHzProfile<float> vhz;
-vhz.parameters = {
-    .lowFreq  = 10.0f,   // Lower frequency boundary [pu]
-    .highFreq = 50.0f,   // Frequency at rated voltage [pu]
-    .voltMax  = 1.0f,    // Voltage at highFreq [pu]
-    .voltMin  = 0.1f     // Voltage at lowFreq [pu]
-};
+
+void Configure() {
+    vhz.parameters = {
+        .lowFreq  = 10.0f,   // Lower frequency boundary [pu]
+        .highFreq = 50.0f,   // Frequency at rated voltage [pu]
+        .voltMax  = 1.0f,    // Voltage at highFreq [pu]
+        .voltMin  = 0.1f     // Voltage at lowFreq [pu]
+    };
+}
 
 // In loop:
-vhz.Set(currentFrequency).Resolve();
-float voltage = vhz.Get().voltage;
+void Step(float currentFrequency) {
+    vhz.Set(currentFrequency).Resolve();
+    [[maybe_unused]] float voltage = vhz.Get().voltage;
+}
 // Below lowFreq → voltMin (boost)
 // lowFreq..highFreq → linear interpolation
 // Above highFreq → voltMax (constant). Resolve() reads only the four fields above.
@@ -401,17 +447,22 @@ float voltage = vhz.Get().voltage;
 #include <Utilities/Math/FOC/Resolver.h>
 
 Resolver resolver;
-resolver.parameters = {
-    .stepsPerTurn = 4096,   // Encoder resolution
-    .mechScaler   = 16384,  // 0.9999/totalCount in Q30
-    .polePairs    = 4,      // Number of pole pairs
-    .initTheta    = 0       // Offset between index and phase A
-};
+
+void Configure() {
+    resolver.parameters = {
+        .stepsPerTurn = 4096,      // Encoder resolution
+        .mechScaler   = 262118,    // 0.9999 / stepsPerTurn in Q30: 0.9999 * 2^30 / 4096
+        .polePairs    = 4,         // Number of pole pairs
+        .initTheta    = 0          // Offset between index and phase A
+    };
+}
 
 // When reading position:
-resolver.Set(rawEncoderValue).Resolve();
-int32 elecAngle = resolver.Get().elecTheta;  // Electrical angle (Q24)
-int32 mechAngle = resolver.Get().mechTheta;  // Mechanical angle (Q24)
+void Step(int32 rawEncoderValue) {
+    resolver.Set(rawEncoderValue).Resolve();
+    [[maybe_unused]] int32 elecAngle = resolver.Get().elecTheta;  // Electrical angle (Q24)
+    [[maybe_unused]] int32 mechAngle = resolver.Get().mechTheta;  // Mechanical angle (Q24)
+}
 ```
 
 
@@ -436,16 +487,21 @@ auto feConst = ACIFluxEstimator<float>::ComputeConstants({
 });
 
 ACIFluxEstimator<float> fluxEst;
-fluxEst.constants = feConst;
-fluxEst.piGains = { .Kp = 0.01f, .Ki = 0.001f };
+
+void Configure() {
+    fluxEst.constants = feConst;
+    fluxEst.piGains = { .Kp = 0.01f, .Ki = 0.001f };
+}
 
 // In loop (αβ currents and voltages in pu):
-fluxEst.Set(idsS, iqsS, udsS, uqsS).Resolve();
+void Step(float idsS, float iqsS, float udsS, float uqsS) {
+    fluxEst.Set(idsS, iqsS, udsS, uqsS).Resolve();
 
-auto flux = fluxEst.Get();
-float thetaFlux = flux.thetaFlux;  // Rotor flux angle (0..1)
-float psiDr     = flux.psiDrS;     // Rotor d-flux (pu)
-float psiQr     = flux.psiQrS;     // Rotor q-flux (pu)
+    ACIFluxEstimator<float>::Out flux = fluxEst.Get();
+    [[maybe_unused]] float thetaFlux = flux.thetaFlux;  // Rotor flux angle (0..1)
+    [[maybe_unused]] float psiDr     = flux.psiDrS;     // Rotor d-flux (pu)
+    [[maybe_unused]] float psiQr     = flux.psiQrS;     // Rotor q-flux (pu)
+}
 ```
 
 #### ACISpeedEstimator — speed estimation
@@ -462,14 +518,19 @@ auto seConst = ACISpeedEstimator<float>::ComputeConstants({
 });
 
 ACISpeedEstimator<float> speedEst;
-speedEst.constants = seConst;
-speedEst.baseRpm = 1800;
+
+void Configure() {
+    speedEst.constants = seConst;
+    speedEst.baseRpm = 1800;
+}
 
 // In loop (inputs from ACIFluxEstimator):
-speedEst.Set(iqsS, idsS, psiDrS, psiQrS, thetaFlux).Resolve();
+void Step(float iqsS, float idsS, float psiDrS, float psiQrS, float thetaFlux) {
+    speedEst.Set(iqsS, idsS, psiDrS, psiQrS, thetaFlux).Resolve();
 
-float speedPU  = speedEst.Get().speed;      // Speed in pu
-int   speedRPM = speedEst.Get().speedRpm;   // Speed in RPM
+    [[maybe_unused]] float speedPU  = speedEst.Get().speed;      // Speed in pu
+    [[maybe_unused]] int   speedRPM = speedEst.Get().speedRpm;   // Speed in RPM
+}
 ```
 
 
@@ -480,32 +541,43 @@ int   speedRPM = speedEst.Get().speedRpm;   // Speed in RPM
 ```cpp
 #include <Utilities/Math/FOC/CommutationTrigger.h>
 
+#include <Utilities/Math/FOC/CounterTrigger.h>
+#include <Utilities/Math/FOC/CommutationTrigger.h>
+#include <Utilities/DataTypes.h>
+
 CommutationTrigger<float> cmtn;   // the voltages are T; CommutationTrigger<IQ<20>> takes IQ voltages
+CounterTrigger counter(CounterTrigger::Direction::Forward);
 
-cmtn.SetWindowsNoise({
-    .delta = 2,
-    .dynamicThreshold = 10
-});
+void ApplyCommutation(int32 step);   // the reader supplies: switches the bridge to the step's pattern
 
-cmtn.SetOptions({
-    .maxOutput = 0x0000FFFF
-});
+void Configure() {
+    cmtn.SetWindowsNoise({
+        .delta = 2,
+        .dynamicThreshold = 10
+    });
+
+    cmtn.SetOptions({
+        .maxOutput = 0x0000FFFF
+    });
+}
 
 // In ADC interrupt (after measuring phase voltages):
-cmtn.SetInput({
-    .Va = phaseA_voltage,
-    .Vb = phaseB_voltage,
-    .Vc = phaseC_voltage,
-    .commutationPointer = currentSector,   // 0..5
-    .virtualTimer = timerCount
-});
-cmtn.Resolve();
+void AdcInterrupt(float phaseA_voltage, float phaseB_voltage, float phaseC_voltage, uint8 currentSector, uint32 timerCount) {
+    cmtn.SetInput({
+        .Va = phaseA_voltage,
+        .Vb = phaseB_voltage,
+        .Vc = phaseC_voltage,
+        .commutationPointer = currentSector,   // 0..5
+        .virtualTimer = timerCount
+    });
+    cmtn.Resolve();
 
-if (cmtn.Get().trigger) {
-    // Switch to next commutation
-    counter.SetTrigger(true);
-    counter.Resolve();
-    ApplyCommutation(counter.Get().step);
+    if (cmtn.Get().trigger) {
+        // Switch to next commutation
+        counter.SetTrigger(true);
+        counter.Resolve();
+        ApplyCommutation(counter.Get().step);
+    }
 }
 ```
 
@@ -522,6 +594,8 @@ if (cmtn.Get().trigger) {
 Measured by ADC through shunt resistors (inline shunt) or current sensors (ACS712, hall).
 
 ```cpp
+#include <Utilities/DataTypes.h>
+
 // Example: 12-bit ADC, Vref=3.3V, 10mOhm shunt, x20 amplifier, 1.65V offset
 float AdcToAmps(uint16 adcRaw) {
     float voltage = (adcRaw / 4095.0f) * 3.3f;  // ADC → voltage
@@ -533,14 +607,23 @@ float AdcToAmps(uint16 adcRaw) {
 
 If only 2 phases are measured (shunts on low-side switches):
 ```cpp
-float Ia = AdcToAmps(adcA);
-float Ib = AdcToAmps(adcB);
-float Ic = -(Ia + Ib);  // Third current from KCL: Ia + Ib + Ic = 0
+#include <Utilities/DataTypes.h>
+
+float AdcToAmps(uint16 adcRaw);   // the function above
+
+void Currents(uint16 adcA, uint16 adcB) {
+    float Ia = AdcToAmps(adcA);
+    float Ib = AdcToAmps(adcB);
+    [[maybe_unused]] float Ic = -(Ia + Ib);  // Third current from KCL: Ia + Ib + Ic = 0
+}
 ```
 
 #### Electrical angle from encoder
 
 ```cpp
+#include <Utilities/DataTypes.h>
+#include <cmath>
+
 // Incremental encoder (connected to timer in encoder mode)
 // encoderCount — current timer counter value
 // cpr — counts per revolution (for 1000 PPR encoder: 4000 in x4 mode)
@@ -565,6 +648,9 @@ float GetElectricalAngle(uint32 encoderCount, uint32 cpr, uint32 polePairs, int3
 ```
 
 ```cpp
+#include <Utilities/DataTypes.h>
+#include <cmath>
+
 // Absolute magnetic encoder (AS5048A, MA730, etc.) — SPI/I2C
 // Returns 0..16383 (14-bit) per revolution
 
@@ -583,13 +669,22 @@ On first startup you need to find `offsetCount` / `offsetRaw` — align the elec
 with phase A:
 
 ```cpp
+#include <Utilities/Math/FOC/ParkTransformation.h>
+#include <Utilities/DataTypes.h>
+
+// The readers of the encoder and the bus: the board supplies them.
+int32 ReadEncoder();
+uint16 ReadSPI();
+int32 offsetCount = 0;
+uint16 offsetRaw = 0;
+
 void CalibrateEncoder() {
     // 1. Apply voltage vector at angle 0 (phase A)
     //    This is Vd=amplitude, Vq=0, theta=0
     ParkTransformation<float> invPark;
     invPark.SetPark({5.0f, 0.0f, 0.0f});  // Vd=5V, Vq=0, angle=0
     invPark.ResolveInverse();
-    auto ab = invPark.GetAxis();
+    [[maybe_unused]] ParkTransformation<float>::Axis ab = invPark.GetAxis();
     // ... write ab.alpha, ab.beta to PWM ...
 
     // 2. Wait 2-3 seconds for the rotor to align
@@ -603,6 +698,8 @@ void CalibrateEncoder() {
 #### DC Bus Voltage (Vdc)
 
 ```cpp
+#include <Utilities/DataTypes.h>
+
 // Voltage divider + ADC. Example: 24V bus, 10:1 divider, Vref=3.3V
 float GetVdc(uint16 adcRaw) {
     return (adcRaw / 4095.0f) * 3.3f * 10.0f;  // [V]
@@ -664,6 +761,20 @@ If the MCU cannot keep up, you can divide: PWM at 20 kHz, FOC on every 2nd or 4t
 #include <Utilities/Math/FOC/ParkTransformation.h>
 #include <Utilities/Math/FOC/SpaceVectorGenerator.h>
 #include <Utilities/Math/PID/Controller.h>
+
+#include <Utilities/DataTypes.h>
+
+// The readers and writers of the board: the ADC, the encoder timer and the PWM timer. The board supplies them.
+float AdcToAmps(uint16 adcRaw);                 // the shunt example above
+uint16 ADC_ReadPhaseA();
+uint16 ADC_ReadPhaseB();
+uint32 TIM_GetEncoderCount();
+float GetElectricalAngle(uint32 encoderCount, uint32 cpr, uint32 polePairs, int32 offsetCount);   // the encoder example above
+void TIM_SetDutyA(float duty);
+void TIM_SetDutyB(float duty);
+void TIM_SetDutyC(float duty);
+const uint32 encoderCPR = 4096;
+int32 encoderOffset = 0;
 
 // ===== Motor parameters =====
 const float Vdc = 24.0f;          // DC bus voltage [V] (or measure via ADC)
@@ -799,6 +910,13 @@ Frequency = PWM frequency (10-20 kHz), or a divider of it.
 #include <Utilities/Math/FOC/ParkTransformation.h>
 
 // ===== Parameters =====
+#include <Utilities/DataTypes.h>
+
+void TIM_SetDutyA(float duty);     // the PWM timer's compare registers: the board supplies them
+void TIM_SetDutyB(float duty);
+void TIM_SetDutyC(float duty);
+float freqRef = 0.0f;              // frequency reference in pu, set from the main loop
+
 const float Vdc = 300.0f;          // DC bus voltage [V]
 const float PWM_FREQ = 10000.0f;   // 10 kHz
 const float Ts = 1.0f / PWM_FREQ;  // 100 us
@@ -875,6 +993,18 @@ via Sliding Mode Observer. **Requires current sensors, does not require encoder.
 #include <Utilities/Math/FOC/VoltageCalculator.h>
 #include <Utilities/Math/FOC/SpeedCalculator.h>
 #include <Utilities/Math/PID/Controller.h>
+
+#include <Utilities/DataTypes.h>
+
+// The readers and writers of the board. The board supplies them.
+float AdcToAmps(uint16 adcRaw);                 // the shunt example above
+uint16 ADC_ReadPhaseA();
+uint16 ADC_ReadPhaseB();
+uint16 ADC_ReadVbus();
+float GetVdc(uint16 adcRaw);                    // the bus example above
+void TIM_SetDutyA(float duty);
+void TIM_SetDutyB(float duty);
+void TIM_SetDutyC(float duty);
 
 // ===== Motor parameters (from datasheet or measurements) =====
 const float Rs = 0.4f;       // Stator resistance [Ohm] (measure with multimeter between phases / 2)
@@ -1017,6 +1147,15 @@ to the q-axis (via Vd=0, Vq=amplitude). Current is not controlled — limited on
 #include <Utilities/Math/FOC/SpaceVectorGenerator.h>
 #include <Utilities/Math/PID/Controller.h>
 
+#include <Utilities/DataTypes.h>
+
+// The reader and the writers of the board. The board supplies them.
+float ReadAbsoluteEncoder();                    // degrees, 0..360
+void TIM_SetDutyA(float duty);
+void TIM_SetDutyB(float duty);
+void TIM_SetDutyC(float duty);
+float encoderOffset = 0;                        // the calibrated zero, degrees (see CalibrateEncoder above)
+
 // ===== Parameters =====
 const uint32 POLE_PAIRS = 16;    // Pole pairs
 const float Vdc = 24.0f;         // DC bus voltage [V]
@@ -1039,7 +1178,6 @@ using PositionPid = PID::Controller<+[] {
 
 PositionPid positionPID;
 
-float encoderOffset = 0;         // From calibration (see CalibrateEncoder above)
 float targetAngleDeg = 0;        // Target angle [degrees]
 
 // ===== PWM timer interrupt (same timer that drives the switches) =====
