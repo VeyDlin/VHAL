@@ -84,24 +84,34 @@ endfunction()
 # The rows: case | sample type (float or iq) | label. Case 0 is the baseline of its sample type.
 set(filterSizeRows
   "1|float|Biquad section, float (trapezoidal state-variable, constant coefficients)"
-  "2|float|Biquad section, float (direct form II, constant coefficients, the former structure)"
+  "2|float|Biquad section, float (direct form II, constant coefficients, for comparison)"
   "4|float|Biquad design at run time, low-pass (Tangent)"
   "5|float|Biquad design at run time, peaking (Tangent and Exponential)"
+  "15|float|BiquadCascade of two run-time low-pass sections"
+  "14|float|FirstOrderSection, float (Tustin, constant coefficients)"
   "6|float|MedianFilter, 5 samples"
+  "17|float|MedianFilter, 3 samples"
+  "18|float|MedianFilter, 15 samples"
   "7|float|MovingAverage, 8 samples (float re-summation)"
-  "9|float|DeadZone, asymmetric window"
+  "9|float|DeadZone, asymmetric window (-0.2, 1.0)"
   "10|float|TimeProportional, 100 ticks"
+  "13|float|BurstFiring, 40 half-cycles"
   "3|iq|Biquad section, IQ<24> (direct form I, constant coefficients)"
+  "16|iq|Biquad design at run time, IQ<24> signal and IQ<27> coefficients, low-pass"
+  "19|iq|FirstOrderSection, IQ<24> (direct form I, Tustin, constant coefficients)"
   "8|iq|MovingAverage, IQ<24>, 8 samples"
   "11|iq|MedianFilter, IQ<24>, 5 samples"
-  "12|iq|TimeProportional, IQ<24>, 100 ticks")
+  "12|iq|TimeProportional, IQ<24>, 100 ticks"
+  "20|iq|BurstFiring, IQ<24>, 40 half-cycles")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The RAM of a row is its state, which the rows print and do not limit.
-set(vhalSizeLimit_1_cortex_m4 144)
-set(vhalSizeLimit_1_cortex_m0plus 2520)
+set(vhalSizeLimit_1_cortex_m4 104)
+set(vhalSizeLimit_1_cortex_m0plus 2452)
 set(vhalSizeLimit_2_cortex_m4 84)
 set(vhalSizeLimit_2_cortex_m0plus 2408)
+set(vhalSizeLimit_3_cortex_m4 228)
+set(vhalSizeLimit_3_cortex_m0plus 376)
 set(vhalSizeLimit_4_cortex_m4 1036)
 set(vhalSizeLimit_4_cortex_m0plus 5320)
 set(vhalSizeLimit_5_cortex_m4 1240)
@@ -110,18 +120,32 @@ set(vhalSizeLimit_6_cortex_m4 176)
 set(vhalSizeLimit_6_cortex_m0plus 1024)
 set(vhalSizeLimit_7_cortex_m4 84)
 set(vhalSizeLimit_7_cortex_m0plus 2360)
-set(vhalSizeLimit_9_cortex_m4 44)
-set(vhalSizeLimit_9_cortex_m0plus 2868)
-set(vhalSizeLimit_10_cortex_m4 104)
-set(vhalSizeLimit_10_cortex_m0plus 2960)
-set(vhalSizeLimit_3_cortex_m4 260)
-set(vhalSizeLimit_3_cortex_m0plus 444)
 set(vhalSizeLimit_8_cortex_m4 188)
 set(vhalSizeLimit_8_cortex_m0plus 312)
+set(vhalSizeLimit_9_cortex_m4 56)
+set(vhalSizeLimit_9_cortex_m0plus 2872)
+set(vhalSizeLimit_10_cortex_m4 104)
+set(vhalSizeLimit_10_cortex_m0plus 2960)
 set(vhalSizeLimit_11_cortex_m4 128)
-set(vhalSizeLimit_11_cortex_m0plus 416)
+set(vhalSizeLimit_11_cortex_m0plus 412)
 set(vhalSizeLimit_12_cortex_m4 76)
 set(vhalSizeLimit_12_cortex_m0plus 176)
+set(vhalSizeLimit_13_cortex_m4 100)
+set(vhalSizeLimit_13_cortex_m0plus 2960)
+set(vhalSizeLimit_14_cortex_m4 72)
+set(vhalSizeLimit_14_cortex_m0plus 2360)
+set(vhalSizeLimit_15_cortex_m4 2288)
+set(vhalSizeLimit_15_cortex_m0plus 6936)
+set(vhalSizeLimit_16_cortex_m4 1460)
+set(vhalSizeLimit_16_cortex_m0plus 6728)
+set(vhalSizeLimit_17_cortex_m4 240)
+set(vhalSizeLimit_17_cortex_m0plus 1080)
+set(vhalSizeLimit_18_cortex_m4 176)
+set(vhalSizeLimit_18_cortex_m0plus 1024)
+set(vhalSizeLimit_19_cortex_m4 232)
+set(vhalSizeLimit_19_cortex_m0plus 364)
+set(vhalSizeLimit_20_cortex_m4 80)
+set(vhalSizeLimit_20_cortex_m0plus 180)
 
 set(filterSizeFailures 0)
 set(filterSizeBaselines)

@@ -1,8 +1,12 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/Filter/Biquad.h>
+#include <Utilities/Math/Filter/BiquadCascade.h>
+#include <Utilities/Math/Filter/Discretize.h>
+#include <Utilities/Math/Filter/FirstOrderSection.h>
 #include <Utilities/Math/Filter/MedianFilter.h>
 #include <Utilities/Math/Filter/MovingAverage.h>
+#include <Utilities/Math/Signal/BurstFiring.h>
 #include <Utilities/Math/Signal/DeadZone.h>
 #include <Utilities/Math/Signal/TimeProportional.h>
 #include <cstddef>
@@ -11,8 +15,8 @@
 // One program per case: SIZE_CASE selects the section or filter, and SIZE_IQ = 1 selects the IQ sample type (the float cases use float).
 // Every case runs the same loop over the buffer: the sample is converted, passed through the case, and its bits are summed. The baseline
 // (case 0) is the loop with the case replaced by the identity, so the difference is the case's own code and state. The state is static
-// and so counted as RAM (data plus bss). Every design that is constant is computed at compile time in double (ExactCoefficients), except
-// the run-time designs of cases 4 and 5, which take the cut-off from a volatile value and compute in the setup type.
+// and so counted as RAM (data plus bss). The constant designs are computed by the compiler, in double for the biquads (FixedBiquad) and
+// in the setup type for the first-order section. The run-time designs of cases 4, 5, 15 and 16 take the cut-off from a volatile value.
 
 
 #ifndef SIZE_CASE
@@ -150,7 +154,7 @@ void Setup() {
 }
 
 Sample Process(Sample value) {
-	return DeadZone<Sample>(value, Sample(-0.5), Sample(0.5));
+	return DeadZone<Sample>(value, Sample(-0.2), Sample(1.0));
 }
 #elif SIZE_CASE == 10 || SIZE_CASE == 12
 TimeProportional<Sample, 100> output;
@@ -160,6 +164,71 @@ void Setup() {
 
 Sample Process(Sample value) {
 	return output.Tick(value) ? Sample(1) : Sample(0);
+}
+#elif SIZE_CASE == 13 || SIZE_CASE == 20
+BurstFiring<Sample, 40> burst;
+
+void Setup() {
+}
+
+Sample Process(Sample value) {
+	return burst.Tick(value) ? Sample(1) : Sample(0);
+}
+#elif SIZE_CASE == 14 || SIZE_CASE == 19
+constexpr Discretize::FirstOrderCoefficients<Sample> kFirstOrder =
+	Discretize::TustinFirstOrder<Sample>(1.0f, 0.0f, 1.0f, 1.0f, Discretize::Prewarp(10.0f, 1000.0f));
+
+FirstOrderSection<Sample> firstOrder;
+
+void Setup() {
+	firstOrder.Set(kFirstOrder);
+}
+
+Sample Process(Sample value) {
+	return firstOrder.Process(value);
+}
+#elif SIZE_CASE == 15
+volatile double runCutoff = 100.0;
+
+BiquadCascade<Sample, 2> cascade;
+
+void Setup() {
+	cascade.Set(0, BiquadDesign<Sample>().LowPass().CutoffHz(runCutoff).SampleHz(1000.0).Quality(0.5411961));
+	cascade.Set(1, BiquadDesign<Sample>().LowPass().CutoffHz(runCutoff).SampleHz(1000.0).Quality(1.3065630));
+}
+
+Sample Process(Sample value) {
+	return cascade.Process(value);
+}
+#elif SIZE_CASE == 16
+volatile double runCutoff = 100.0;
+
+Biquad<IQ<24>, IQ<27>> runTimeIq;
+
+void Setup() {
+	runTimeIq.Set(BiquadDesign<IQ<24>, IQ<27>>().LowPass().CutoffHz(runCutoff).SampleHz(1000.0).Quality(0.70710678));
+}
+
+Sample Process(Sample value) {
+	return runTimeIq.Process(value);
+}
+#elif SIZE_CASE == 17
+MedianFilter<Sample, 3> median;
+
+void Setup() {
+}
+
+Sample Process(Sample value) {
+	return median.Process(value);
+}
+#elif SIZE_CASE == 18
+MedianFilter<Sample, 15> median;
+
+void Setup() {
+}
+
+Sample Process(Sample value) {
+	return median.Process(value);
 }
 #else
 void Setup() {
