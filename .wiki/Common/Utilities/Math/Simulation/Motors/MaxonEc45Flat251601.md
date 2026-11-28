@@ -32,6 +32,13 @@ Header: `Utilities/Math/Simulation/Motors/MaxonEc45Flat251601.h`. The constants 
 `FluxLinkage` is derived under one assumption: the supply voltage is the peak line-to-line back-EMF, sqrt(3) p wm psi. The catalogue
 rates the block-commutated motor this way. The value of psi is therefore a derivation under that assumption.
 
+## Currents
+
+The catalogue's currents (no load, stall) are supply currents of block commutation, with two phases in series. The dq model's iq is a
+phase-current amplitude. With psi = ke / (sqrt(3) p) the dq torque 1.5 p psi iq equals (sqrt(3) / 2) ke iq, so the same torque needs
+iq = (2 / sqrt(3)) I. The same factor gives equal copper loss, 1.5 iq^2 Rs = 2 I^2 Rs. The supply voltage V maps to vq = V / sqrt(3), a
+line-to-line amplitude of V.
+
 ## Example
 
 ```cpp
@@ -56,5 +63,7 @@ Simulation::Pmsm<double> motor{ parameters };
   tolerance is 2 %, the catalogue's own spread.
 - The slow pole of the speed after a voltage step, without friction. The model's slow root is 84.69 1/s (a time constant of 11.81 ms).
   The quasi-static time constant `J R / ke^2` with the terminal resistance is 12.39 ms, which matches the catalogue's 12.4 ms.
-- The stall current. The catalogue's 23.3 A is `V / R` with the terminal resistance (23.30 A). At standstill the model's current is
-  `(V / sqrt(3)) / Rs` = 26.91 A, which the single-resistance dq model gives with this voltage mapping.
+- The no-load current. The model's iq0 is 0.2136 A, which is `(2 / sqrt(3)) * 0.185 A` within the rounding of 0.185 A.
+- The stall current. The catalogue's 23.3 A is `V / R` with the terminal resistance (23.30 A), a supply current. The model's stall iq is
+  `(V / sqrt(3)) / Rs` = 26.91 A, which is `(2 / sqrt(3)) * 23.3 A` within the rounding of 23.3 A. Its input power `1.5 vq iq` is
+  `V^2 / R` = 559.2 W.

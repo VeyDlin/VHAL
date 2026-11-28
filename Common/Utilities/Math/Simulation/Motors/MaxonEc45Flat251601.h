@@ -9,6 +9,11 @@
 // linkage is derived, not catalogued: psi = ke / (sqrt(3) p), with ke the torque constant in SI units (V s/rad). This assumes that
 // the supply voltage is the peak line-to-line back-EMF, sqrt(3) p wm psi, which is how the catalogue rates the block-commutated motor.
 // psi is derived under that assumption.
+//
+// Currents. The catalogue's currents (no load, stall) are supply currents of block commutation, with two phases in series. The dq
+// model's iq is a phase-current amplitude. With psi = ke / (sqrt(3) p) the dq torque 1.5 p psi iq equals (sqrt(3) / 2) ke iq, so the
+// same torque needs iq = (2 / sqrt(3)) I. The same factor gives equal copper loss, 1.5 iq^2 Rs = 2 I^2 Rs. The supply voltage V maps
+// to vq = V / sqrt(3), a line-to-line amplitude of V.
 namespace Simulation::MaxonEc45Flat251601 {
 
 

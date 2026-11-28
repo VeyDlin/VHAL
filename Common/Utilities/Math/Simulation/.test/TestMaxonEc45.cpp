@@ -68,8 +68,8 @@ struct PmsmBus : Simulation::Pmsm<double>::Signals {
 
 
 // (a) No-load speed at 24 V with the no-load current as a constant (Coulomb) friction torque Tf = Kt I0 = 6.20 mN m.
-// The steady state of the model: the torque 1.5 p psi iq balances Tf, so iq0 = Tf / (1.5 p psi) = 0.2136 A (the model's torque
-// constant 1.5 p psi is 0.866 Kt, so the model needs more current than the catalogue's 0.185 A). The voltage balance vq = Rs iq0 +
+// The steady state of the model: the torque 1.5 p psi iq balances Tf, so iq0 = Tf / (1.5 p psi) = (2 / sqrt(3)) I0 = 0.2136 A, where
+// I0 = 0.185 A is the catalogue's supply current (see the currents in MaxonEc45Flat251601.h). The voltage balance vq = Rs iq0 +
 // p psi wm gives wm = (V / sqrt(3) - Rs iq0) / (p psi) = 710.73 rad/s, which is 6787.0 rpm. The ideal V / ke is 716.42 rad/s, 6841.3 rpm.
 // The catalogue's 6710 rpm is 1.96 % below the ideal, and the model is 1.15 % above the catalogue. The tolerance of 2 % is that
 // spread of the catalogue (its no-load speed against its own speed constant), so the catalogue's data does not decide it.
@@ -89,6 +89,9 @@ void CheckNoLoadSpeed() {
 	const double expected = (voltageQ - Sourced::StatorResistance * iq0) / k;
 	VHAL_CHECK_NEAR(speed, expected, 1.0e-6 * expected);
 
+	// The no-load iq is (2 / sqrt(3)) I0, within the rounding of 0.185 A (half of its last digit, 0.0005 A).
+	VHAL_CHECK_NEAR(plant.Get<Simulation::Pmsm>().CurrentQ(), 2.0 / std::sqrt(3.0) * Sourced::NoLoadCurrent, 0.0005 * 2.0 / std::sqrt(3.0));
+
 	const double rpm = speed * 60.0 / (2.0 * std::numbers::pi);
 	VHAL_CHECK_NEAR(rpm, Sourced::NoLoadSpeedRpm, 0.02 * Sourced::NoLoadSpeedRpm);
 }
@@ -98,8 +101,10 @@ void CheckNoLoadSpeed() {
 // J dw/dt = Kt i, with R = 1.03 ohm and L = 0.572 mH (the terminal values, lines 10 and 11). The characteristic equation is
 // lambda^2 + (R / L) lambda + Kt ke / (J L) = 0. Its slow root is 84.69 1/s, a time constant of 11.81 ms. The quasi-static time
 // constant J R / ke^2 is 12.39 ms, the catalogue's 12.4 ms (line 15). The 4.7 % difference is the electrical lag L / R = 0.56 ms.
-// The PMSM dq model with the stator values has the same two roots, since its R / Ls and ke^2 / (2 J Ls) equal R / L and ke^2 / (J L).
-// The brushed form is used here because its voltage command needs no cross-coupling feed-forward. The slow rate is measured from the
+// The PMSM dq model with the stator values has the same two roots: its quasi-static constant J Rs / (1.5 p^2 psi^2) equals 2 J Rs / ke^2
+// = J R / ke^2, and its characteristic equation has R / Ls and ke^2 / (2 J Ls), which equal R / L and ke^2 / (J L). The brushed form is
+// used here because the PMSM feed-forward of the d-axis voltage is sampled one period late, so it is not exact in a voltage step. The
+// brushed model needs no feed-forward. The slow rate is measured from the
 // decay of the error between 10 ms and 20 ms, when the fast root (-1716 1/s) has decayed by e^-17, and the speed at the end is V / ke.
 void CheckStepPole() {
 	Brushed plant;
@@ -141,10 +146,10 @@ void CheckStepPole() {
 }
 
 
-// (c) The stall current. The catalogue's 23.3 A is V / R with the terminal (phase-to-phase) resistance, 24 / 1.03 = 23.30 A, which is
-// the data check below. The model at standstill has no cross-coupling, so its current is vq / Rs with vq = V / sqrt(3) and the
-// stator resistance Rs = R / 2: 13.856 / 0.515 = 26.91 A. That is 2 / sqrt(3) (1.155) times the catalogue value, so the single-resistance
-// dq model with this voltage mapping does not reproduce the catalogue's stall current. The model value is asserted, not the catalogue's.
+// (c) The stall current. The catalogue's 23.3 A is the supply current of block commutation, two phases in series, so V / R with the
+// terminal (phase-to-phase) resistance is 24 / 1.03 = 23.30 A (checked first). The dq iq is a phase-current amplitude. At standstill
+// iq = vq / Rs = (V / sqrt(3)) / (R / 2) = (2 / sqrt(3)) V / R = (2 / sqrt(3)) 23.3 A = 26.91 A. The stall input power 1.5 vq iq equals
+// V^2 / R = 559.2 W exactly, since 1.5 (V^2 / 3) (2 / R) = V^2 / R; its tolerance is the solver's.
 void CheckStallCurrent() {
 	VHAL_CHECK_NEAR(Sourced::NominalVoltage / Sourced::TerminalResistance, Sourced::StallCurrent, 0.05);
 
@@ -166,6 +171,14 @@ void CheckStallCurrent() {
 	const double expected = (Sourced::NominalVoltage / std::sqrt(3.0)) / Sourced::StatorResistance;
 	VHAL_CHECK_NEAR(run.state[1], expected, 1.0e-6 * expected);
 	VHAL_CHECK_NEAR(run.state[0], 0.0, 1.0e-9);
+
+	// The stall iq is (2 / sqrt(3)) times the catalogue's 23.3 A, within the rounding of 23.3 (half of its last digit, 0.05 A).
+	VHAL_CHECK_NEAR(run.state[1], 2.0 / std::sqrt(3.0) * Sourced::StallCurrent, 0.05 * 2.0 / std::sqrt(3.0));
+
+	// The input power at standstill is V^2 / R (phase to phase), with the tolerance of the solver.
+	const double power = 1.5 * (Sourced::NominalVoltage / std::sqrt(3.0)) * run.state[1];
+	const double supplyPower = Sourced::NominalVoltage * Sourced::NominalVoltage / Sourced::TerminalResistance;
+	VHAL_CHECK_NEAR(power, supplyPower, 1.0e-6 * supplyPower);
 }
 
 
