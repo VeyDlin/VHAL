@@ -205,6 +205,20 @@ public:
 
 	// The reference is clamped by the dead zone at this call: a reference inside the zone is moved to its nearer edge (DeadZone) or
 	// held at the edge of the zone it is on (DeadZoneClamped).
+	// The sampling rate of a fixed-rate controller in hertz, and zero for a variable rate. A cascade checks its levels with it.
+	static constexpr uint32 FixedRate() {
+		return built.settings.frequency;
+	}
+
+
+	// A controller on its own is one level of a cascade: level 0 is the controller itself.
+	template<std::size_t Index>
+	Controller& Level() {
+		static_assert(Index == 0, "PID: a controller has one level");
+		return *this;
+	}
+
+
 	Controller& SetReference(Type value) {
 		reference = ClampDeadZone(value);
 		return *this;
