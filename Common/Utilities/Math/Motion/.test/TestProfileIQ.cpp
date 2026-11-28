@@ -10,8 +10,8 @@
 // IQ clock differs from the float clock by at most half a raw value of IQ<24>, which is h = 2^-25 seconds.
 //
 // The bound, from analysis. Let k be the number of ticks so far. The two clocks differ by at most k (h + r), where r is
-// the half ulp of the float clock: the float clock adds 0.001f to a value below 8 s, so its rounding is at most 2^-24 = 2.4e-7 per tick
-// (r = 2.4e-7, the half ulp of float in [4, 8)). A clock error of e seconds moves a profile by at most the largest velocity times e,
+// the half ulp of the float clock: the float clock adds 0.001f to a value below 8 s, so its rounding is at most the half ulp of float
+// in [4, 8), which is 2^-22 = 2.4e-7 per tick (r = 2^-22). A clock error of e seconds moves a profile by at most the largest velocity times e,
 // which is 2 here. The rounding of the stored plan and of the evaluation adds at most 64 raw values, 64 * 2^-24. So the bound at tick k is
 //   2 * k * (h + r) + 64 * 2^-24.
 // The test checks every tick against that bound. A profile further off fails the test; the bound is not widened to fit it.
@@ -38,7 +38,7 @@ using CurveIQ = Motion::SCurveProfile<+[] {
 
 
 constexpr double halfRawValue = 1.0 / 33554432.0;   // 2^-25, half of one raw value of IQ<24>
-constexpr double floatHalfUlp = 1.0 / 16777216.0;    // 2^-24, the half ulp of float in [4, 8)
+constexpr double floatHalfUlp = 1.0 / 4194304.0;     // 2^-22, the half ulp of float in [4, 8)
 constexpr double bound64Raw = 64.0 / 16777216.0;    // 64 raw values of IQ<24>, 64 * 2^-24
 
 
