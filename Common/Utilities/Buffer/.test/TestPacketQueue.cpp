@@ -1,6 +1,7 @@
 #include <VHAL.h>
 #include <VhalCheck.h>
 #include <Utilities/Buffer/PacketQueue.h>
+#include <Utilities/Memory/Heap.h>
 #include <Utilities/Memory/Storage.h>
 #include <algorithm>
 #include <cstddef>
@@ -203,6 +204,30 @@ void ExternalArraysInCallerLocked() {
 		std::span<uint8>(lengthMemory),
 		std::span<uint8>(flagMemory)};
 	VHAL_CHECK_EQ(notReady.Push(std::span<const uint8>(one, 2), 0), ResultStatus::notReady);
+	VHAL_CHECK(queue.Ready());
+	VHAL_CHECK(!notReady.Ready());
+}
+
+
+// Ready() per policy of a packet queue: Inside is always ready; FromHeap is ready when the heap gave its block, and not when it did not.
+alignas(8) uint8 queueTestArena[1024];
+Memory::Heap<> queueTestHeap(queueTestArena, sizeof(queueTestArena));
+
+alignas(8) uint8 queueTinyArena[16];
+Memory::Heap<> queueTinyHeap(queueTinyArena, sizeof(queueTinyArena));
+
+
+void ReadyPerPolicy() {
+	PacketQueue<4, 2> inside;
+	VHAL_CHECK(inside.Ready());
+
+	PacketQueue<4, 2, Memory::FromHeap<queueTestHeap>> heap;
+	VHAL_CHECK(heap.Ready());
+
+	PacketQueue<4, 2, Memory::FromHeap<queueTinyHeap>> exhausted;
+	VHAL_CHECK(!exhausted.Ready());
+	const uint8 one[] = {1};
+	VHAL_CHECK_EQ(exhausted.Push(std::span<const uint8>(one, 1), 0), ResultStatus::notReady);
 }
 
 
@@ -330,6 +355,7 @@ int main() {
 	LengthsTakeTheSlotSize<RingAccess::callerLocked>();
 
 	ExternalArraysInCallerLocked();
+	ReadyPerPolicy();
 
 	RunModel<RingAccess::locked, 1>(11, 3000);
 	RunModel<RingAccess::locked, 5>(12, 3000);

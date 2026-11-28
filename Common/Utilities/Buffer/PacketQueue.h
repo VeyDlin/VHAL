@@ -71,6 +71,12 @@ public:
 	}
 
 
+	// Whether the three arrays have their memory: see RingBuffer::Ready. A queue that is not ready refuses its writes and holds no packets.
+	bool Ready() const {
+		return bytes.Ready() && lengths.Ready() && flags.Ready();
+	}
+
+
 	// Producer: puts a packet at the back. messageTooLong when the packet is longer than a slot, busy when the queue is full.
 	ResultStatus Push(std::span<const uint8> packet, uint8 packetFlags) {
 		if (packet.size() > SlotBytes) {
@@ -248,11 +254,6 @@ private:
 	LengthStorage lengths;
 	FlagStorage flags;
 	Cursor cursor;
-
-
-	bool Ready() const {
-		return bytes.Ready() && lengths.Ready() && flags.Ready();
-	}
 
 
 	// The packet of a slot, in place. The slot must hold a packet.

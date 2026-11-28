@@ -70,6 +70,13 @@ public:
 	}
 
 
+	// Whether the storage has its memory: always for Memory::Inside, once the heap has given the block for Memory::FromHeap, and when the
+	// span holds Capacity elements for Memory::External. A ring that is not ready refuses its writes and holds no elements.
+	bool Ready() const {
+		return storage.Ready();
+	}
+
+
 	// Producer: pushes one element at the back.
 	ResultStatus Push(const ElementType inElement) {
 		if (!storage.Ready()) {
