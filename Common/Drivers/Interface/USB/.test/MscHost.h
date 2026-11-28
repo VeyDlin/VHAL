@@ -6,6 +6,7 @@
 #include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
 #include <Drivers/Interface/USB/Device/USBDevice.h>
 #include <Drivers/Memory/BlockDevice/RamBlockDevice.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/FileSystem/Fat12ImageBuilder.h>
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -220,14 +221,12 @@ public:
 
 private:
 	static void Put32(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-		for (std::size_t index = 0; index < 4; index++) {
-			bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-		}
+		ByteConverter::Put<uint32, ByteOrder::little>(bytes, offset, value);
 	}
 
 
 	static uint32 Get32(std::span<const uint8> bytes, std::size_t offset) {
-		return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) | (static_cast<uint32>(bytes[offset + 2]) << 16) | (static_cast<uint32>(bytes[offset + 3]) << 24);
+		return ByteConverter::Get<uint32, ByteOrder::little>(bytes, offset);
 	}
 
 

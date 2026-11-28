@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include "MscCdb.h"
 #include "MscHost.h"
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -32,20 +33,6 @@ constexpr uint32 Tag = 0x12345678;
 inline constexpr std::array<uint8, 6> TestUnitReady{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 inline constexpr std::array<uint8, 6> Inquiry{ 0x12, 0x00, 0x00, 0x00, 36, 0x00 };
 inline constexpr std::array<uint8, 6> RequestSense{ 0x03, 0x00, 0x00, 0x00, 18, 0x00 };
-
-
-// READ(10) and WRITE(10): opcode, the block address (big endian) and the transfer length in blocks (big endian).
-constexpr std::array<uint8, 10> Cdb10(uint8 opcode, uint32 lba, uint16 count) {
-	std::array<uint8, 10> cdb{};
-	cdb[0] = opcode;
-	cdb[2] = static_cast<uint8>((lba >> 24) & 0xFF);
-	cdb[3] = static_cast<uint8>((lba >> 16) & 0xFF);
-	cdb[4] = static_cast<uint8>((lba >> 8) & 0xFF);
-	cdb[5] = static_cast<uint8>(lba & 0xFF);
-	cdb[7] = static_cast<uint8>((count >> 8) & 0xFF);
-	cdb[8] = static_cast<uint8>(count & 0xFF);
-	return cdb;
-}
 
 
 inline constexpr std::array<uint8, 10> Read1 = Cdb10(0x28, 0, 1);

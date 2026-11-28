@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Adapter/Utilities/USBTypes.h>
+#include <Utilities/Data/ByteConverter.h>
 #include "SimUSBDeviceAdapter.h"
 #include <span>
 
@@ -15,12 +16,9 @@ inline USBSetupBytes MakeSetup(uint8 requestType, uint8 request, uint16 value, u
 	USBSetupBytes setup;
 	setup.bytes[0] = requestType;
 	setup.bytes[1] = request;
-	setup.bytes[2] = static_cast<uint8>(value & 0xFF);
-	setup.bytes[3] = static_cast<uint8>(value >> 8);
-	setup.bytes[4] = static_cast<uint8>(index & 0xFF);
-	setup.bytes[5] = static_cast<uint8>(index >> 8);
-	setup.bytes[6] = static_cast<uint8>(length & 0xFF);
-	setup.bytes[7] = static_cast<uint8>(length >> 8);
+	ByteConverter::Put<uint16, ByteOrder::little>(setup.bytes, 2, value);
+	ByteConverter::Put<uint16, ByteOrder::little>(setup.bytes, 4, index);
+	ByteConverter::Put<uint16, ByteOrder::little>(setup.bytes, 6, length);
 	return setup;
 }
 
