@@ -181,40 +181,26 @@ void CheckBackCalculation() {
 }
 
 
-// The one known difference of back-calculation from PidController. Its filter form added the excess of the previous step
-// (PidController.h:568, I(k) = I(k-1) + (Ki e + Kb excess(k-1)) Ts); the new form adds the excess of this step. In the saturated case of
-// CheckBackCalculation, the PidController form gives I = 5, 9.8, 14.36 after three steps and the new form 4.8, 9.36, 13.692. The integrator
-// states differ by 0.668 at step 3. The difference is not lost: the PidController form applies the excess one step later, so the output at
-// step 4 (limits widened, the excess is zero) is the same, 18.692, in both forms.
-void CheckBackCalculationOldFormDifference() {
-	double kb = 50.0;
-	double ts = 0.001;
-	double c = 1000.0 * 5.0 * ts;
-
-	// The PidController form, simulated: the increment of step k carries the excess of step k - 1; the saturated output is 1.
-	double oldIntegrator = 0.0;
-	double previousExcess = 0.0;
-	for (int step = 1; step <= 3; ++step) {
-		oldIntegrator = oldIntegrator + c + kb * ts * previousExcess;
-		previousExcess = 1.0 - oldIntegrator;
-	}
-	VHAL_CHECK_NEAR(oldIntegrator, 14.36, 1e-6);
-
+// The back-calculation integrator, one and two steps, by hand from the module's formula. Each step adds Ki e Ts = 1000 * 5 * 0.001 = 5
+// to the integrator, then adds Kb Ts (sat(u) - u) with u the integrator, Kb Ts = 0.05 and sat the limits [-1, 1]:
+// step 1: u = 5, the excess is 1 - 5 = -4, so the integrator is 5 - 0.2 = 4.8, and the output is the limit 1;
+// step 2: u = 4.8 + 5 = 9.8, the excess is 1 - 9.8 = -8.8, so the integrator is 9.8 - 0.44 = 9.36, and the output is the limit 1.
+// The integrator is read at step 3 with the limits widened and the error zero: the excess is zero, and the output is 9.36.
+void CheckBackCalculationOneAndTwoSteps() {
 	using Pid = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1000.0f).OutputLimits(-1.0f, 1.0f).BackCalculation(50.0f).FixedRate(1000);
 	}>;
 
 	Pid pid;
-	for (int step = 0; step < 3; ++step) {
-		pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
-	}
-	pid.SetOutputLimits(-1000.0f, 1000.0f);
 	pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
 
-	// The output at step 4 is the integrator of step 3 plus c, so it reveals the new integrator state.
-	double newIntegrator = static_cast<double>(pid.Get()) - c;
-	VHAL_CHECK_NEAR(newIntegrator, 13.692, 1e-3);
-	VHAL_CHECK_NEAR(oldIntegrator - newIntegrator, 0.668, 1e-3);
+	pid.SetReference(5.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), 1.0, 1e-6);
+
+	pid.SetOutputLimits(-1000.0f, 1000.0f);
+	pid.SetReference(0.0f).SetFeedback(0.0f).Resolve();
+	VHAL_CHECK_NEAR(pid.Get(), 9.36, 1e-4);
 }
 
 
@@ -686,7 +672,7 @@ int main() {
 	CheckIntegratorLimits();
 	CheckConditionalIntegration();
 	CheckBackCalculation();
-	CheckBackCalculationOldFormDifference();
+	CheckBackCalculationOneAndTwoSteps();
 	CheckFeedforward();
 	CheckInverted();
 	CheckTracking();
