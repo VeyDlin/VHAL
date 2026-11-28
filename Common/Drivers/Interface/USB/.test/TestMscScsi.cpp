@@ -238,6 +238,22 @@ void ReadFormatCapacitiesAnswers() {
 }
 
 
+// The block length of the READ FORMAT CAPACITIES answer is three bytes, big endian. A 66048-byte block is 0x010200, so its bytes are
+// 01 02 00; a field written in the other order gives 00 02 01, and a 512-byte block (00 02 00) would not show that.
+void FormatCapacityBlockLengthIsBigEndianThreeBytes() {
+	MscTest::MscDevice<66048, RamBlockDevice<66048, 2>> fixture;
+	SIM_EXPECT_EQ(fixture.Attach(), ResultStatus::ok);
+	BotHost host(fixture.sim, fixture.device);
+
+	std::array<uint8, 12> answer{};
+	Outcome outcome = host.Command(0x300, ReadFormatCapacitiesCdb, 12, true, {}, answer);
+	SIM_EXPECT_EQ(outcome.csw.status, MscStatusPassed);
+	SIM_EXPECT_EQ(answer[9], 0x01);
+	SIM_EXPECT_EQ(answer[10], 0x02);
+	SIM_EXPECT_EQ(answer[11], 0x00);
+}
+
+
 void ModeSenseAnswers() {
 	Session session;
 	session.Attach();
@@ -400,6 +416,7 @@ void ReadBeyondTheEndIsRefused() {
 
 
 int main() {
+	FormatCapacityBlockLengthIsBigEndianThreeBytes();
 	TestUnitReadyAnswers();
 	RequestSenseKeepsTheErrorUntilTheNextCommand();
 	InquiryAnswers();

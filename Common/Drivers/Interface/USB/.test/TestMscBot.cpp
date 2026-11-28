@@ -495,7 +495,40 @@ void ShortCommandBlockIsInvalidField() {
 }
 
 
+// The two wrappers as literal bytes, written from the Mass Storage Bulk-Only Transport 1.0 specification. The command block wrapper
+// (section 5.1) is 31 bytes: dCBWSignature "USBC" (55 53 42 43), dCBWTag, dCBWDataTransferLength, bmCBWFlags, bCBWLUN, bCBWCBLength,
+// then the 16-byte command block area. The command status wrapper (section 5.2) is 13 bytes: dCSWSignature "USBS" (55 53 42 53),
+// dCSWTag, dCSWDataResidue, bCSWStatus. The fields are little-endian. The device takes the literal CBW and answers with a CSW at the
+// offsets of section 5.2.
+void CaseLiteralWrappers() {
+	Device fixture;
+	Attach(fixture);
+	BotHost host(fixture.sim, fixture.device);
+
+	// Tag 0x12345678, 36 bytes expected in the data stage with flags 0x80 (device to host), LUN 0, a 6-byte TEST UNIT READY
+	// and ten zero bytes of the command block area.
+	constexpr std::array<uint8, MscCbwLength> wire = {
+		0x55, 0x53, 0x42, 0x43,
+		0x78, 0x56, 0x34, 0x12,
+		0x24, 0x00, 0x00, 0x00,
+		0x80,
+		0x00,
+		0x06,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+	};
+	Outcome outcome = host.RawCbw(wire);
+	SIM_EXPECT_EQ(outcome.cbw, ResultStatus::ok);
+	SIM_EXPECT_EQ(outcome.cswStatus, ResultStatus::ok);
+	SIM_EXPECT(outcome.csw.valid);
+	SIM_EXPECT_EQ(outcome.csw.tag, 0x12345678u);
+	SIM_EXPECT_EQ(outcome.csw.residue, 36u);
+	SIM_EXPECT_EQ(outcome.csw.status, MscStatusPassed);
+}
+
+
 int main() {
+	CaseLiteralWrappers();
 	CaseOneHnEqualsDn();
 	CaseTwoHnLessThanDi();
 	CaseThreeHnLessThanDo();
