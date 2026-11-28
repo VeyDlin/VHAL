@@ -91,6 +91,9 @@ struct VelocityState {
 template<typename Type, typename Owner>
 struct EventState {
 	Callback::Delegate<void(Owner&)> handler;
+	Type minimum = Type(0);
+	Type maximum = Type(0);
+	Type seconds = Type(0);
 	uint32 count = 0;
 	bool fired = false;
 };
@@ -199,6 +202,16 @@ public:
 		if constexpr (Has<Tag::VariableRate>) {
 			rate.value.frequency = 0;
 			rate.value.time = Type(1);
+		}
+		if constexpr (Has<Tag::Settled>) {
+			settled.value.minimum = built.settings.settledMin;
+			settled.value.maximum = built.settings.settledMax;
+			settled.value.seconds = built.settings.settledSeconds;
+		}
+		if constexpr (Has<Tag::Unsettled>) {
+			unsettled.value.minimum = built.settings.unsettledMin;
+			unsettled.value.maximum = built.settings.unsettledMax;
+			unsettled.value.seconds = built.settings.unsettledSeconds;
 		}
 	}
 
@@ -370,6 +383,23 @@ public:
 
 	Controller& SetSettledHandler(Handler handler) requires (Has<Tag::Settled>) {
 		settled.value.handler = handler;
+		return *this;
+	}
+
+
+	// The band of the settled event and its hold time in seconds: the error inside [minimum, maximum] for seconds.
+	Controller& SetSettledBand(Type minimum, Type maximum, Type seconds) requires (Has<Tag::Settled>) {
+		settled.value.minimum = minimum;
+		settled.value.maximum = maximum;
+		settled.value.seconds = seconds;
+		return *this;
+	}
+
+
+	Controller& SetUnsettledBand(Type minimum, Type maximum, Type seconds) requires (Has<Tag::Unsettled>) {
+		unsettled.value.minimum = minimum;
+		unsettled.value.maximum = maximum;
+		unsettled.value.seconds = seconds;
 		return *this;
 	}
 
@@ -693,11 +723,11 @@ private:
 	// Unsettled: the error outside the band for the hold time fires once.
 	void ProcessEvents(Type error, Type dt) {
 		if constexpr (Has<Tag::Settled>) {
-			bool inside = error >= built.settings.settledMin && error <= built.settings.settledMax;
+			bool inside = error >= settled.value.minimum && error <= settled.value.maximum;
 			if (inside) {
 				if (!settled.value.fired) {
 					settled.value.count++;
-					if (HeldFor(settled.value.count, built.settings.settledSeconds, dt)) {
+					if (HeldFor(settled.value.count, settled.value.seconds, dt)) {
 						settled.value.fired = true;
 						if (settled.value.handler) {
 							settled.value.handler(*this);
@@ -711,11 +741,11 @@ private:
 		}
 
 		if constexpr (Has<Tag::Unsettled>) {
-			bool outside = error >= built.settings.unsettledMax || error <= built.settings.unsettledMin;
+			bool outside = error >= unsettled.value.maximum || error <= unsettled.value.minimum;
 			if (outside) {
 				if (!unsettled.value.fired) {
 					unsettled.value.count++;
-					if (HeldFor(unsettled.value.count, built.settings.unsettledSeconds, dt)) {
+					if (HeldFor(unsettled.value.count, unsettled.value.seconds, dt)) {
 						unsettled.value.fired = true;
 						if (unsettled.value.handler) {
 							unsettled.value.handler(*this);
