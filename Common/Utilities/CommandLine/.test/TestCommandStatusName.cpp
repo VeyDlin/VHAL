@@ -8,7 +8,8 @@
 
 
 // Host tests of the status names of a failed command: the last status of the table prints its name, an ordinary status prints its
-// name, and a status above the table prints "unknown", whether it is given as a value or cast from a number outside the enumeration.
+// name, a status above the table prints "unknown", whether it is given as a value or cast from a number outside the enumeration, and
+// every entry of the table is a non-empty name.
 
 
 namespace {
@@ -60,6 +61,14 @@ void CheckTopOfByte() {
 }
 
 
+// Every status from zero to the last one has a name, so no entry of the table is left empty.
+void CheckEveryNameNonEmpty() {
+	for (std::size_t index = 0; index <= static_cast<std::size_t>(lastResultStatus); index++) {
+		CommandExpect(!CommandStatusNames[index].empty());
+	}
+}
+
+
 }
 
 
@@ -68,5 +77,6 @@ int main() {
 	CheckOrdinaryStatusName();
 	CheckJustAboveTable();
 	CheckTopOfByte();
+	CheckEveryNameNonEmpty();
 	return CommandSim::Finish("CommandStatusName");
 }
