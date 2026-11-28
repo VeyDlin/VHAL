@@ -12,84 +12,84 @@ concept MatrixScalar = std::same_as<T, float> || std::same_as<T, double>;
 // does not compile. The product and the transpose follow Golub and Van Loan, Matrix Computations, 4th ed., section 1.1.
 template<std::size_t Rows, std::size_t Cols, MatrixScalar T>
 struct Matrix {
-    T elements[Rows * Cols] = {};
+	T elements[Rows * Cols] = {};
 
-    static constexpr Matrix Zero() {
-        return Matrix{};
-    }
+	static constexpr Matrix Zero() {
+		return Matrix{};
+	}
 
-    static constexpr Matrix Identity() requires (Rows == Cols) {
-        Matrix result;
-        for (std::size_t index = 0; index < Rows; index++) {
-            result(index, index) = T{1};
-        }
+	static constexpr Matrix Identity() requires (Rows == Cols) {
+		Matrix result;
+		for (std::size_t index = 0; index < Rows; index++) {
+			result(index, index) = T{1};
+		}
 
-        return result;
-    }
+		return result;
+	}
 
-    constexpr T& operator()(std::size_t row, std::size_t column) {
-        return elements[row * Cols + column];
-    }
+	constexpr T& operator()(std::size_t row, std::size_t column) {
+		return elements[row * Cols + column];
+	}
 
-    constexpr const T& operator()(std::size_t row, std::size_t column) const {
-        return elements[row * Cols + column];
-    }
+	constexpr const T& operator()(std::size_t row, std::size_t column) const {
+		return elements[row * Cols + column];
+	}
 
-    constexpr Matrix<Cols, Rows, T> Transposed() const {
-        Matrix<Cols, Rows, T> result;
-        for (std::size_t row = 0; row < Rows; row++) {
-            for (std::size_t column = 0; column < Cols; column++) {
-                result(column, row) = (*this)(row, column);
-            }
-        }
+	constexpr Matrix<Cols, Rows, T> Transposed() const {
+		Matrix<Cols, Rows, T> result;
+		for (std::size_t row = 0; row < Rows; row++) {
+			for (std::size_t column = 0; column < Cols; column++) {
+				result(column, row) = (*this)(row, column);
+			}
+		}
 
-        return result;
-    }
+		return result;
+	}
 
-    constexpr Matrix operator+(const Matrix& other) const {
-        Matrix result;
-        for (std::size_t index = 0; index < Rows * Cols; index++) {
-            result.elements[index] = elements[index] + other.elements[index];
-        }
+	constexpr Matrix operator+(const Matrix& other) const {
+		Matrix result;
+		for (std::size_t index = 0; index < Rows * Cols; index++) {
+			result.elements[index] = elements[index] + other.elements[index];
+		}
 
-        return result;
-    }
+		return result;
+	}
 
-    constexpr Matrix operator-(const Matrix& other) const {
-        Matrix result;
-        for (std::size_t index = 0; index < Rows * Cols; index++) {
-            result.elements[index] = elements[index] - other.elements[index];
-        }
+	constexpr Matrix operator-(const Matrix& other) const {
+		Matrix result;
+		for (std::size_t index = 0; index < Rows * Cols; index++) {
+			result.elements[index] = elements[index] - other.elements[index];
+		}
 
-        return result;
-    }
+		return result;
+	}
 
-    constexpr Matrix operator*(T factor) const {
-        Matrix result;
-        for (std::size_t index = 0; index < Rows * Cols; index++) {
-            result.elements[index] = elements[index] * factor;
-        }
+	constexpr Matrix operator*(T factor) const {
+		Matrix result;
+		for (std::size_t index = 0; index < Rows * Cols; index++) {
+			result.elements[index] = elements[index] * factor;
+		}
 
-        return result;
-    }
+		return result;
+	}
 
-    // The product of a Rows by Cols matrix and a Cols by Columns matrix. A product whose inner sizes differ has no overload.
-    template<std::size_t Columns>
-    constexpr Matrix<Rows, Columns, T> operator*(const Matrix<Cols, Columns, T>& other) const {
-        Matrix<Rows, Columns, T> result;
-        for (std::size_t row = 0; row < Rows; row++) {
-            for (std::size_t column = 0; column < Columns; column++) {
-                T sum = T{0};
-                for (std::size_t inner = 0; inner < Cols; inner++) {
-                    sum += (*this)(row, inner) * other(inner, column);
-                }
+	// The product of a Rows by Cols matrix and a Cols by Columns matrix. A product whose inner sizes differ has no overload.
+	template<std::size_t Columns>
+	constexpr Matrix<Rows, Columns, T> operator*(const Matrix<Cols, Columns, T>& other) const {
+		Matrix<Rows, Columns, T> result;
+		for (std::size_t row = 0; row < Rows; row++) {
+			for (std::size_t column = 0; column < Columns; column++) {
+				T sum = T{0};
+				for (std::size_t inner = 0; inner < Cols; inner++) {
+					sum += (*this)(row, inner) * other(inner, column);
+				}
 
-                result(row, column) = sum;
-            }
-        }
+				result(row, column) = sum;
+			}
+		}
 
-        return result;
-    }
+		return result;
+	}
 };
 
 
