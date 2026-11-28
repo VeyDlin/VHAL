@@ -60,7 +60,7 @@ private:
 template<RealType T, std::size_t Sections, RealType Coefficient = T>
 requires (Sections > 0) && FilterArithmetic::CoefficientOfSignal<T, Coefficient> && RangeAtLeast<T, 20.0> && RangeAtLeast<Coefficient, 4.0>
 class BiquadCascade {
-	static_assert(FilterArithmetic::ProductSumFits<Coefficient>(), "an IQ coefficient type has at most 27 fraction bits");
+	static_assert(FilterArithmetic::ProductSumFits<Coefficient>(), "the coefficient type holds magnitudes up to 4 in the 64-bit sum bound");
 
 private:
 	std::array<BiquadDetail::Section<T, Coefficient>, Sections> coefficients{};
@@ -68,12 +68,12 @@ private:
 
 public:
 	template<BiquadShape Shape>
-	SectionStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>& design) {
+	ResultStatus Set(std::size_t index, const BiquadDesign<T, Coefficient, Shape>& design) {
 		SystemAssert(index < Sections);
 		if (!design.TryCoefficients(coefficients[index])) {
-			return SectionStatus::CoefficientOutOfRange;
+			return ResultStatus::outOfRange;
 		}
-		return SectionStatus::Applied;
+		return ResultStatus::ok;
 	}
 
 
@@ -108,7 +108,7 @@ private:
 	static_assert(FilterArithmetic::CoefficientOfSignal<SignalType, CoefficientType>, "the coefficients of a biquad are of its signal type");
 	static_assert(RangeAtLeast<SignalType, 20.0>, "the signal type of a biquad holds magnitudes up to 20");
 	static_assert(RangeAtLeast<CoefficientType, 4.0>, "the coefficient type of a biquad holds magnitudes up to 4");
-	static_assert(FilterArithmetic::ProductSumFits<CoefficientType>(), "an IQ coefficient type has at most 27 fraction bits");
+	static_assert(FilterArithmetic::ProductSumFits<CoefficientType>(), "the coefficient type holds magnitudes up to 4 in the 64-bit sum bound");
 
 	static constexpr BiquadDetail::FitTrace<double> fit = Make().Trace();
 	static_assert(BiquadDetail::FitCheck<fit.shape, fit.value, fit.fits>::fits);

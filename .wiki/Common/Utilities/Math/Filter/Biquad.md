@@ -45,7 +45,7 @@ bool DesignFits() {
 
 A missing sample rate, a cut-off outside (0, SampleHz / 4), and a quality of zero or less stop a constant design at compile time with a named refusal (`SampleHzNotSet`, `CutoffHzOutOfRange`, `QualityNotPositive`). At run time they stop the program.
 
-A coefficient fits when it is within the range the number type holds for the 64-bit sum: an IQ coefficient has magnitude at most 4 (`FilterArithmetic::ProductSumFits` bounds the sum for that range and for coefficient types with at most 27 fraction bits). A floating-point coefficient fits when it is finite. The check runs on the value computed before the conversion, so a value that would saturate is refused, not clipped.
+A coefficient fits when the 64-bit sum of a section stays below 2^63 with it. An IQ coefficient fits when its raw value is at most `FilterArithmetic::CoefficientRawLimit<C>()` = 858993459 raw units, which is 51.2 in value for IQ<24> and 6.4 for IQ<27>. The derivation is in `Arithmetic.h`: five products of a raw input (at most 2^31) and a raw coefficient, plus a carry below 2^(q-1), stay below 2^63 when the coefficient is at most (2^63 - 2^(q-1)) / (5 * 2^31) raw units. A floating-point coefficient fits when it is finite. A coefficient type must have a limit of at least 4 (`FilterArithmetic::ProductSumFits`), which is the case for up to 27 fraction bits. The check runs on the value computed before the conversion, so a value that would saturate is refused, not clipped.
 
 ## Biquad
 
@@ -53,7 +53,7 @@ A coefficient fits when it is within the range the number type holds for the 64-
 
 | Member | Description |
 |---|---|
-| `SectionStatus Set(const BiquadDesign<T, Coefficient, Shape>&)` | Applies a run-time design. Returns `SectionStatus::Applied`, or `SectionStatus::CoefficientOutOfRange` when a coefficient does not fit; the coefficients then stay as they were. The state is kept. |
+| `ResultStatus Set(const BiquadDesign<T, Coefficient, Shape>&)` | Applies a run-time design. Returns `ResultStatus::ok`, or `ResultStatus::outOfRange` when a coefficient does not fit; the coefficients then stay as they were. The state is kept. |
 | `T Process(T input)` | One sample. |
 | `void Reset()` | Clears the history. A NaN in a floating-point state would otherwise stay there. |
 
@@ -62,8 +62,8 @@ A coefficient fits when it is within the range the number type holds for the 64-
 
 float Filter(float input) {
 	Biquad<float> filter;
-	SectionStatus status = filter.Set(BiquadDesign<float>().LowPass().CutoffHz(5.0).SampleHz(1000.0).Quality(0.70710678));
-	if (status != SectionStatus::Applied) {
+	ResultStatus status = filter.Set(BiquadDesign<float>().LowPass().CutoffHz(5.0).SampleHz(1000.0).Quality(0.70710678));
+	if (status != ResultStatus::ok) {
 		return 0.0f;
 	}
 	return filter.Process(input);
@@ -83,7 +83,7 @@ IQ<24> Filter(IQ<24> input) {
 }
 ```
 
-The signal type must hold magnitudes up to 20 (`RangeAtLeast<T, 20>`), and the coefficient type up to 4. `Biquad<IQ<27>>` does not compile: IQ<27> holds magnitudes up to 16.
+The signal type must hold magnitudes up to 20 (`RangeAtLeast<T, 20>`), and the coefficient type a limit of at least 4 (`RangeAtLeast<C, 4>` and `ProductSumFits`). `Biquad<IQ<27>>` does not compile: IQ<27> holds magnitudes up to 16.
 
 A refused design keeps the previous section:
 
@@ -91,8 +91,8 @@ A refused design keeps the previous section:
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Filter/Biquad.h>
 
-SectionStatus Refuse(Biquad<IQ<24>, IQ<27>>& filter) {
-	// A 20 dB peak at 200 Hz with Q = 0.25: the numerator coefficient is 7.51, above the magnitude 4 of an IQ coefficient.
+ResultStatus Refuse(Biquad<IQ<24>, IQ<27>>& filter) {
+	// A 20 dB peak at 200 Hz with Q = 0.25: the numerator coefficient is 7.51, above the 6.4 of IQ<27> and below the 51.2 of IQ<24>.
 	return filter.Set(BiquadDesign<IQ<24>, IQ<27>>().Peaking().CutoffHz(200.0).SampleHz(1000.0).Quality(0.25).GainDb(20.0));
 }
 ```
@@ -191,6 +191,6 @@ Measured on Cortex-M4 (hard FPU) and Cortex-M0+, -Os, against a loop with no sec
 | IQ<24>, direct form I, constant coefficients | 228 | 28 | 376 | 28 |
 | run-time design, float low-pass (Tangent) | 1036 | 40 | 5320 | 40 |
 | run-time design, float peaking (Tangent and Exponential) | 1240 | 40 | 5608 | 40 |
-| run-time design, IQ<24> signal and IQ<27> coefficients, low-pass | 1460 | 56 | 6728 | 56 |
+| run-time design, IQ<24> signal and IQ<27> coefficients, low-pass | 1488 | 56 | 6748 | 56 |
 
 The fit check and the status of the setter cost 116 bytes of text on M4 and 148 on M0+ in a run-time low-pass, measured against the same build without them. The float text on M0+ is the soft-float library.

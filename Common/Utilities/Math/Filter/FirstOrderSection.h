@@ -11,13 +11,13 @@
 // first-order filter that keeps the input history; LowPassFilter is the backward-Euler one-pole, which has no input history.
 // A floating-point section keeps one sum (the transposed direct form II). An IQ section keeps the input and output history (the direct
 // form I) and forms its three products in 64 bits: it rounds the sum once, ties toward +infinity, and carries the rounding remainder
-// into the next sum, as the biquad does. The 64-bit sum does not overflow for coefficients of magnitude at most 4 and any input of T,
-// because T has at most 27 fraction bits (FilterArithmetic::ProductSumFits).
+// into the next sum, as the biquad does. The 64-bit sum does not overflow for coefficients within FilterArithmetic::CoefficientRawLimit of T,
+// and the coefficient type must hold magnitudes up to 4 (FilterArithmetic::ProductSumFits).
 template<RealType T>
 requires RangeAtLeast<T, 20.0>
 class FirstOrderSection {
 private:
-	static_assert(FilterArithmetic::ProductSumFits<T>(), "an IQ section has at most 27 fraction bits, so its 64-bit sum fits");
+	static_assert(FilterArithmetic::ProductSumFits<T>(), "the coefficient type holds magnitudes up to 4 in the 64-bit sum bound");
 
 	struct TransposedState {
 		T w = T(0);
@@ -36,12 +36,12 @@ private:
 
 public:
 	// Applies the coefficients when each of them fits the type; otherwise they stay as they were and the status says so.
-	SectionStatus Set(const Discretize::FirstOrderCoefficients<T>& value) {
+	ResultStatus Set(const Discretize::FirstOrderCoefficients<T>& value) {
 		if (!FilterArithmetic::FitsCoefficient(value.b0) || !FilterArithmetic::FitsCoefficient(value.b1) || !FilterArithmetic::FitsCoefficient(value.a1)) {
-			return SectionStatus::CoefficientOutOfRange;
+			return ResultStatus::outOfRange;
 		}
 		coefficients = value;
-		return SectionStatus::Applied;
+		return ResultStatus::ok;
 	}
 
 

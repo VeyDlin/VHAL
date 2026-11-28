@@ -117,12 +117,17 @@ struct FitTrace {
 };
 
 
-// Whether a coefficient of value fits the coefficient type C. An IQ coefficient fits when its magnitude is at most 4, the range that
-// FilterArithmetic::ProductSumFits bounds the 64-bit sum for. A floating-point coefficient fits when it is finite.
+// Whether a coefficient of value fits the coefficient type C: an IQ coefficient fits when its raw value, rounded to nearest, is within
+// FilterArithmetic::CoefficientRawLimit; a floating-point coefficient fits when it is finite. A NaN never fits. The rounding is the one
+// the conversion applies, so a value that fits is stored within the limit.
 template<RealType C, std::floating_point M>
 constexpr bool CoefficientFits(M value) {
 	if constexpr (IQType<C>) {
-		return value >= M(-4) && value <= M(4);
+		if (!(value == value)) {
+			return false;
+		}
+		int32 raw = IQDetail::RealToRaw(value * static_cast<M>(C::one));
+		return raw <= FilterArithmetic::CoefficientRawLimit<C>() && raw >= -FilterArithmetic::CoefficientRawLimit<C>();
 	} else {
 		constexpr M largest = static_cast<M>(std::numeric_limits<C>::max());
 		return value >= -largest && value <= largest;
@@ -140,8 +145,8 @@ struct FitCheck {
 
 // One sample through one section; the state is updated in place. A floating-point section is the linear trapezoidal state-variable
 // filter. An IQ section forms its five products and the carried remainder in 64 bits, and rounds once (ties toward +infinity) to the
-// signal's format. The 64-bit sum does not overflow for coefficients of magnitude at most 4 when the coefficient type has at most 27
-// fraction bits (FilterArithmetic::ProductSumFits); the bound is in arithmetic.h.
+// signal's format. The 64-bit sum does not overflow for coefficients within FilterArithmetic::CoefficientRawLimit of their type (the derivation
+// is in Arithmetic.h).
 template<RealType T, RealType Coefficient>
 constexpr T Step(const Section<T, Coefficient>& coefficients, State<T>& state, T input) {
 	if constexpr (IQType<T> && IQType<Coefficient>) {
@@ -452,12 +457,12 @@ private:
 
 // A second-order section with run-time coefficients. A floating-point section is the state-variable form (two states); an IQ section is
 // direct form I with the input and output history and the carried remainder. The signal type holds magnitudes up to 20, so a section
-// of a Q up to 20 keeps its resonance for an input of magnitude 1. The coefficient type holds magnitudes up to 4, which is the range an
-// IQ coefficient may take (CoefficientFits) and the range the 64-bit sum is bounded for (FilterArithmetic::ProductSumFits).
+// of a Q up to 20 keeps its resonance for an input of magnitude 1. The coefficient type must hold magnitudes up to 4, which is the range
+// the ProductSumFits check requires; the fit of each coefficient is CoefficientFits, bounded by FilterArithmetic::CoefficientRawLimit.
 template<RealType T, RealType Coefficient = T>
 requires FilterArithmetic::CoefficientOfSignal<T, Coefficient> && RangeAtLeast<T, 20.0> && RangeAtLeast<Coefficient, 4.0>
 class Biquad {
-	static_assert(FilterArithmetic::ProductSumFits<Coefficient>(), "an IQ coefficient type has at most 27 fraction bits");
+	static_assert(FilterArithmetic::ProductSumFits<Coefficient>(), "the coefficient type holds magnitudes up to 4 in the 64-bit sum bound");
 
 private:
 	BiquadDetail::Section<T, Coefficient> coefficients;
@@ -466,11 +471,11 @@ private:
 public:
 	// Applies the design when every coefficient fits; otherwise the coefficients stay as they were and the status says so.
 	template<BiquadShape Shape>
-	SectionStatus Set(const BiquadDesign<T, Coefficient, Shape>& design) {
+	ResultStatus Set(const BiquadDesign<T, Coefficient, Shape>& design) {
 		if (!design.TryCoefficients(coefficients)) {
-			return SectionStatus::CoefficientOutOfRange;
+			return ResultStatus::outOfRange;
 		}
-		return SectionStatus::Applied;
+		return ResultStatus::ok;
 	}
 
 
@@ -500,7 +505,7 @@ private:
 	static_assert(FilterArithmetic::CoefficientOfSignal<SignalType, CoefficientType>, "the coefficients of a biquad are of its signal type");
 	static_assert(RangeAtLeast<SignalType, 20.0>, "the signal type of a biquad holds magnitudes up to 20");
 	static_assert(RangeAtLeast<CoefficientType, 4.0>, "the coefficient type of a biquad holds magnitudes up to 4");
-	static_assert(FilterArithmetic::ProductSumFits<CoefficientType>(), "an IQ coefficient type has at most 27 fraction bits");
+	static_assert(FilterArithmetic::ProductSumFits<CoefficientType>(), "the coefficient type holds magnitudes up to 4 in the 64-bit sum bound");
 
 	static constexpr BiquadDetail::FitTrace<double> fit = Make().ExactTrace();
 	static_assert(BiquadDetail::FitCheck<fit.shape, fit.value, fit.fits>::fits);

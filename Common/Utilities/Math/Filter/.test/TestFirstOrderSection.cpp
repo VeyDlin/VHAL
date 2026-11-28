@@ -82,18 +82,18 @@ void CheckIqAgainstDouble() {
 
 
 void CheckRefusalKeepsCoefficients() {
-	// A coefficient of magnitude 5 does not fit IQ<24> (the range is 4), so the set is refused and the section keeps the earlier coefficients.
+	// A coefficient of magnitude 60 does not fit IQ<24> (the limit is 51.2), so the set is refused and the section keeps the earlier coefficients.
 	// The output of the refused section is then that of the section that never saw the refused set, bit for bit. An infinite float
 	// coefficient is refused the same way.
 	const Discretize::FirstOrderCoefficients<IQ<24>> good = Discretize::TustinFirstOrder<IQ<24>>(1.0f, 0.0f, 1.0f, 1.0f, Discretize::Prewarp(10.0f, 1000.0f));
 	Discretize::FirstOrderCoefficients<IQ<24>> bad = good;
-	bad.b0 = IQ<24>::FromFloat(5.0f);
+	bad.b0 = IQ<24>::FromFloat(60.0f);
 
 	FirstOrderSection<IQ<24>> kept;
-	VHAL_CHECK(kept.Set(good) == SectionStatus::Applied);
+	VHAL_CHECK(kept.Set(good) == ResultStatus::ok);
 	FirstOrderSection<IQ<24>> refused;
-	VHAL_CHECK(refused.Set(good) == SectionStatus::Applied);
-	VHAL_CHECK(refused.Set(bad) == SectionStatus::CoefficientOutOfRange);
+	VHAL_CHECK(refused.Set(good) == ResultStatus::ok);
+	VHAL_CHECK(refused.Set(bad) == ResultStatus::outOfRange);
 
 	bool same = true;
 	for (int step = 0; step < 200; ++step) {
@@ -107,7 +107,7 @@ void CheckRefusalKeepsCoefficients() {
 	FirstOrderSection<float> floatSection;
 	Discretize::FirstOrderCoefficients<float> infinite;
 	infinite.a1 = std::numeric_limits<float>::infinity();
-	VHAL_CHECK(floatSection.Set(infinite) == SectionStatus::CoefficientOutOfRange);
+	VHAL_CHECK(floatSection.Set(infinite) == ResultStatus::outOfRange);
 }
 
 
