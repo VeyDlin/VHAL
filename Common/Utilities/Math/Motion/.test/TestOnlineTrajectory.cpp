@@ -153,6 +153,55 @@ void CheckSameTargetKeepsPlan() {
 }
 
 
+// A velocity limit lowered during a motion from 2 to 0.5. The running plan keeps the limit it was planned with: the speed stays within
+// the old limit and is still above the new one while the plan runs. A SetTarget with the target the profile already has keeps the plan
+// and applies no new limit, so the speed does not change at it. A SetTarget with a new target plans from the current state with the new
+// limit: the brake takes the speed from 2 to rest, and after the brake the speed stays within 0.5 and reaches it.
+void CheckLoweredLimitDuringMotion() {
+	Online profile;
+	profile.Reset(0.0f);
+	profile.SetTarget(10.0f);
+
+	float previous = 0.0f;
+	RunChecked(profile, previous, 1000);
+	VHAL_CHECK_NEAR(profile.Velocity(), 2.0, 1e-3);
+
+	profile.SetVelocityLimit(0.5f);
+	bool withinOldLimit = true;
+	for (int step = 0; step < 500; ++step) {
+		StepChecked(profile, previous);
+		withinOldLimit = withinOldLimit && profile.Velocity() <= 2.0f + 1e-3f;
+	}
+	VHAL_CHECK(withinOldLimit);
+	VHAL_CHECK(profile.Velocity() > 0.5f + 1e-3f);
+
+	const float speedBefore = profile.Velocity();
+	profile.SetTarget(10.0f);
+	VHAL_CHECK(profile.Velocity() == speedBefore);
+
+	bool brakeEnded = false;
+	bool duringBrakeWithinOld = true;
+	bool afterBrakeWithinNew = true;
+	float highestAfterBrake = 0.0f;
+	profile.SetTarget(12.0f);
+	for (int step = 0; step < 2000; ++step) {
+		StepChecked(profile, previous);
+		const float speed = profile.Velocity();
+		if (!brakeEnded) {
+			brakeEnded = speed <= 1e-3f;
+			duringBrakeWithinOld = duringBrakeWithinOld && speed <= 2.0f + 1e-3f;
+		} else {
+			afterBrakeWithinNew = afterBrakeWithinNew && speed <= 0.5f + 1e-3f;
+			highestAfterBrake = std::fmax(highestAfterBrake, speed);
+		}
+	}
+	VHAL_CHECK(brakeEnded);
+	VHAL_CHECK(duringBrakeWithinOld);
+	VHAL_CHECK(afterBrakeWithinNew);
+	VHAL_CHECK(highestAfterBrake >= 0.49f);
+}
+
+
 // A limit set to zero does not plan: the profile keeps its state and does not move toward the new target.
 void CheckNonPositiveLimitDoesNotPlan() {
 	Online profile;
@@ -174,6 +223,7 @@ int main() {
 	CheckTargetChangedAtManyTicks();
 	CheckSameTargetKeepsPlan();
 	CheckNonPositiveLimitDoesNotPlan();
+	CheckLoweredLimitDuringMotion();
 
 	return VhalCheck::Finish("Motion.TestOnlineTrajectory");
 }

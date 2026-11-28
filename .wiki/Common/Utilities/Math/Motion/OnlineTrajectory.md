@@ -84,7 +84,7 @@ A call with the target the axis already has keeps the plan, so a setpoint given 
 | Member | Does |
 |---|---|
 | `Reset(position)` | Sets the state at rest at `position`, with no motion planned |
-| `SetTarget(target)` | Plans a move from the current state to `target`. The same target as the current one keeps the plan. With a non-positive limit it does nothing |
+| `SetTarget(target)` | Plans a move from the current state to `target` and returns a `ResultStatus`. The same target as the current one keeps the plan. With a non-positive limit it does nothing. An intermediate out of range of an IQ gives `outOfRange`, and the plan stays as it was |
 | `Step(period)` | Advances the clock by `period`. A profile at its target stays there |
 | `Position()` | The position at the clock |
 | `Velocity()` | The velocity at the clock |
@@ -94,7 +94,7 @@ A call with the target the axis already has keeps the plan, so a setpoint given 
 | `SetAccelerationLimit(limit)` | Sets the acceleration limit of the next `SetTarget` |
 | `SetJerkLimit(limit)` | Sets the jerk limit of the next `SetTarget` |
 
-The limit setters take effect at the next `SetTarget`. A limit lowered while a plan runs is not applied to it, so the plan may exceed the new limit until it ends; the limits are honoured at the next target change.
+The limit setters take effect at the next `SetTarget`, which plans from the state the profile is in. A plan made under a limit keeps that limit while it runs: a limit lowered during the motion does not brake the running plan, so the speed stays above the new limit until the next target change is made. That change plans its brake from the current state, and a start state outside the lowered limit is not brought inside it until that brake has ended. A `SetTarget` with the target the profile already has keeps the plan and applies no new limit. The test `Motion.TestOnlineTrajectory` checks a velocity limit lowered from 2 to 0.5 during a move: the speed stays within 2 while the plan runs, and after the brake of the next target change it stays within 0.5.
 
 ---
 
@@ -114,7 +114,7 @@ The velocity and the acceleration stay within their limits at every tick, becaus
 
 ## Number types
 
-`T` is `float`, `double` or `IQ<Q>`. The plan is made in `float` for an IQ, and the segment times and the positions are stored as `T`. The clock sums the periods, so for a period that is not exact in `T` the clock drifts by up to half a raw value per step.
+`T` is `float`, `double` or `IQ<Q>`. The plan is made in `T`: for an IQ the square roots are those of `IQSqrt.h` and the cube root is six Newton steps, so no float code is in the image. The builder limits are checked against the range of `T` at compile time, and an intermediate of a plan that leaves the range of an IQ is refused at run time (`outOfRange`). The segment times and the positions are stored as `T`. The clock sums the periods, so for a period that is not exact in `T` the clock drifts by up to half a raw value per step.
 
 ```cpp
 #include <Utilities/Math/Motion/OnlineTrajectory.h>
@@ -140,18 +140,16 @@ void Run() {
 
 ---
 
----
-
 ## Cost
 
 The linked cost of the online trajectory, in bytes, from `SizeProfiles.cmake`: the image minus the baseline image. Cortex-M4 has the hard-float ABI and `-Os`.
 
 | Row | Text | RAM |
 |---|---|---|
-| `m4_online`: `Reset`, `SetTarget` (two targets), `Step`, `Position`, `Velocity`, `Acceleration` | 1552 | 392 |
-| `m0_iq_online`: `IQ<24>`, the replanning in float (soft-float on Cortex-M0+) | 8484 | 392 |
+| `m4_online`: `Reset`, `SetTarget` (two targets), `Step`, `Position`, `Velocity`, `Acceleration` | 1596 | 392 |
+| `m0_iq_online`: `IQ<24>`, the replanning in IQ (Cortex-M0+) | 3816 | 0 |
 
-The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The instance holds the eleven segment durations and jerk signs of a plan, its start state, its target and its limits; it is not in the image's data.
+The RAM is the data and bss of the probe image. The 392 bytes of the float row are the C library's reent state that its square root and cube root calls pull in (its `__sf` and impure data); the IQ row and the rate limiter call no library function, so their RAM is 0. The instance holds the eleven segment durations and jerk signs of a plan, its start state, its target and its limits; it is not in the image's data.
 
 ---
 
