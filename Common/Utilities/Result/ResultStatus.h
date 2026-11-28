@@ -163,7 +163,8 @@ enum class ResultStatus : uint8 {
     lowSignalStrength,                          // Low signal strength
     clockSyncError,                             // Clock synchronization error
     low,                                        // Low
-    high                                        // High
+    high,                                       // High
+    singular                                    // Matrix is singular, or not positive definite where that is required
 };
 
 #define StatusAssert(__e) if((__e) != ResultStatus::ok) return (__e)
