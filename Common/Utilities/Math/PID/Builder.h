@@ -305,6 +305,10 @@ public:
 		double highest = static_cast<double>(maximum < F(0) ? -maximum : maximum);
 		Require<"PID: CyclicInput range is beyond the range of the number type">(
 			lowest <= NumberRange<Type>::maxAbs && highest <= NumberRange<Type>::maxAbs);
+		// The wrap takes the span of the range, and a dead zone shifts its path by one span: the span and twice the span must fit.
+		double span = static_cast<double>(maximum) - static_cast<double>(minimum);
+		Require<"PID: CyclicInput span is beyond the range of the number type">(span <= NumberRange<Type>::maxAbs);
+		Require<"PID: CyclicInput doubled span is beyond the range of the number type">(2.0 * span <= NumberRange<Type>::maxAbs);
 		Settings<Type> next = settings;
 		next.cycleMin = RealFrom<Type>(minimum);
 		next.cycleMax = RealFrom<Type>(maximum);
