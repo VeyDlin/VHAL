@@ -154,12 +154,45 @@ void CheckSlerpNearlyEqual() {
 }
 
 
+// The components of 1e-23 have squares that underflow in float, and the components of 1e-160 have subnormal squares in double. The
+// unit quaternion keeps the direction, and the norm of the result is one.
+void CheckNormalizedTiny() {
+	Quaternion<float> tinyFloat{0.0f, 1e-23f, 0.0f, 0.0f};
+	Quaternion<float> unitFloat = tinyFloat.Normalized();
+	VHAL_CHECK_NEAR(unitFloat.w, 0.0, 1e-7);
+	VHAL_CHECK_NEAR(unitFloat.x, 1.0, 1e-6);
+	VHAL_CHECK_NEAR(unitFloat.y, 0.0, 1e-7);
+	VHAL_CHECK_NEAR(unitFloat.z, 0.0, 1e-7);
+
+	Quaternion<double> tinyDouble = Make(0.0, 0.0, 1e-160, 0.0);
+	Quaternion<double> unitDouble = tinyDouble.Normalized();
+	VHAL_CHECK_NEAR(unitDouble.Norm(), 1.0, 1e-12);
+	VHAL_CHECK_NEAR(unitDouble.z, 1.0, 1e-12);
+}
+
+
+// The axis and angle of a tiny vector part: the angle is twice the vector length, about the axis of that part.
+void CheckAxisAngleTiny() {
+	Quaternion<float> tinyFloat{1.0f, 1e-23f, 0.0f, 0.0f};
+	AxisAngle<float> recoveredFloat = tinyFloat.ToAxisAngle();
+	VHAL_CHECK_NEAR(static_cast<double>(recoveredFloat.angle) / 2e-23, 1.0, 1e-6);
+	VHAL_CHECK_NEAR(recoveredFloat.axis.elements[0], 1.0, 1e-6);
+
+	Quaternion<double> tinyDouble = Make(1.0, 0.0, 0.0, 1e-160);
+	AxisAngle<double> recoveredDouble = tinyDouble.ToAxisAngle();
+	VHAL_CHECK_NEAR(recoveredDouble.angle / 2e-160, 1.0, 1e-12);
+	VHAL_CHECK_NEAR(recoveredDouble.axis.elements[2], 1.0, 1e-12);
+}
+
+
 }
 
 
 int main() {
 	CheckConjugateProduct();
 	CheckNormalized();
+	CheckNormalizedTiny();
+	CheckAxisAngleTiny();
 	CheckProductComposes();
 	CheckRotations();
 	CheckAxisAngle();

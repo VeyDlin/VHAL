@@ -100,6 +100,18 @@ void CheckSO3ExpNearZero() {
 }
 
 
+// A vector part of 1e-160 in double, or 1e-23 in float, has a square that underflows, and the logarithm still gives twice the vector part.
+void CheckSO3LogTinyVectorPart() {
+	ColumnVector<3, double> tiny = SO3Log(Make(1.0, 0.0, 0.0, 1e-160));
+	VHAL_CHECK_NEAR(tiny.elements[2] / 2e-160, 1.0, 1e-12);
+	VHAL_CHECK_NEAR(tiny.elements[0], 0.0, 1e-300);
+
+	Quaternion<float> tinyFloat{1.0f, 0.0f, 0.0f, 1e-23f};
+	ColumnVector<3, float> singleTiny = SO3Log(tinyFloat);
+	VHAL_CHECK_NEAR(static_cast<double>(singleTiny.elements[2]) / 2e-23, 1.0, 1e-6);
+}
+
+
 }
 
 
@@ -108,5 +120,6 @@ int main() {
 	CheckRoundTripBranches();
 	CheckSO3ExpAndLog();
 	CheckSO3ExpNearZero();
+	CheckSO3LogTinyVectorPart();
 	return VhalCheck::Finish("Rotation");
 }

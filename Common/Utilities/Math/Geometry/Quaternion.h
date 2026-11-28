@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <Utilities/Math/Matrix/Matrix.h>
@@ -50,14 +51,17 @@ struct Quaternion {
 		return std::sqrt(NormSquared());
 	}
 
-	// The unit quaternion in the direction of this one. The zero quaternion gives the identity.
+	// The unit quaternion in the direction of this one. The zero quaternion gives the identity. The components are divided by the largest
+	// magnitude before their squares are summed, so a quaternion with tiny components does not underflow.
 	Quaternion Normalized() const {
-		T length = Norm();
-		if (length == T{0}) {
+		T largest = std::max(std::max(std::abs(w), std::abs(x)), std::max(std::abs(y), std::abs(z)));
+		if (largest == T{0}) {
 			return Quaternion{};
 		}
 
-		return Quaternion{w / length, x / length, y / length, z / length};
+		Quaternion scaled{w / largest, x / largest, y / largest, z / largest};
+		T length = scaled.Norm();
+		return Quaternion{scaled.w / length, scaled.x / length, scaled.y / length, scaled.z / length};
 	}
 
 	// The vector rotated by this unit quaternion, computed as v + 2w (u x v) + 2u x (u x v) with u = (x, y, z).
@@ -100,7 +104,16 @@ struct Quaternion {
 	// For the identity the axis is the zero vector and the angle is zero.
 	AxisAngle<T> ToAxisAngle() const {
 		T sign = w < T{0} ? T{-1} : T{1};
-		T vectorLength = std::sqrt(x * x + y * y + z * z);
+		T largest = std::max(std::max(std::abs(x), std::abs(y)), std::abs(z));
+
+		// The length of the vector part is taken from the components divided by the largest, so a tiny vector part does not underflow.
+		T vectorLength = T{0};
+		if (largest > T{0}) {
+			T scaledX = x / largest;
+			T scaledY = y / largest;
+			T scaledZ = z / largest;
+			vectorLength = largest * std::sqrt(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
+		}
 
 		AxisAngle<T> result;
 		result.angle = T{2} * std::atan2(vectorLength, sign * w);
