@@ -17,32 +17,30 @@ A collection of lightweight signal filtering utilities for embedded systems.
 ## Quick Start
 
 ```cpp
+#include <Utilities/Math/Filter/ComplementaryFilter.h>
+#include <Utilities/Math/Filter/Hysteresis.h>
 #include <Utilities/Math/Filter/KalmanFilter.h>
 #include <Utilities/Math/Filter/LowPassFilter.h>
-#include <Utilities/Math/Filter/Hysteresis.h>
+#include <Utilities/Math/IQMath/IQ.h>
 
-// Smooth a noisy sensor reading with a Kalman filter
-KalmanFilter kf(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
-float filtered = kf.Filter(rawSensorValue, 0.0f);
+float QuickStart(float rawSensorValue, float rawValue) {
+	// Smooth a noisy sensor reading with a Kalman filter
+	KalmanFilter<float> kf(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
+	float filtered = kf.Filter(rawSensorValue, 0.0f);
 
-// Simple low-pass filter
-LowPassFilter lpf(10.0f, 1.0f);
-float smooth = lpf.Set(rawValue).Resolve().Get();
+	// Simple low-pass filter
+	LowPassFilter<float> lpf(10.0f, 1.0f);
+	float smooth = lpf.Set(rawValue).Resolve().Get();
 
-// Hysteresis to suppress jitter
-Hysteresis<float> hyst(5.0f);
-float stable = hyst.Get(rawValue);
+	// Hysteresis to suppress jitter
+	Hysteresis<float> hyst(5.0f);
+	float stable = hyst.Get(rawValue);
 
-// Pitch and roll from an accelerometer and a gyroscope
-ComplementaryFilter<> attitude;
-attitude.Reset(firstSample);
-attitude.Update(sample, dtSec);
-float pitch = attitude.GetPitchDeg();
-
-// With IQ fixed-point math
-KalmanFilter<iq16> kfIQ(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
-LowPassFilter<iq16> lpfIQ(10.0f, 1.0f);
+	return filtered + smooth + stable;
+}
 ```
+
+The same filters with IQ fixed-point math take the IQ type as their template argument, for example `KalmanFilter<IQ<16>>` and `LowPassFilter<IQ<16>>`. The attitude filter takes its sample from the sensor (`ComplementaryFilter<>::Sample`, see [ComplementaryFilter](#complementaryfilter)).
 
 ## Second-order sections
 
@@ -51,14 +49,16 @@ The biquad (RBJ cookbook shapes: low-pass, high-pass, band-pass, notch, peaking)
 ```cpp
 #include <Utilities/Math/Filter/Biquad.h>
 
-Biquad<float> filter;
-filter.Set(BiquadDesign<float>().LowPass().CutoffHz(100.0).SampleHz(1000.0).Coefficients());
-float smooth = filter.Process(raw);
+float Smooth(float raw) {
+	Biquad<float> filter;
+	filter.Set(BiquadDesign<float>().LowPass().CutoffHz(100.0).SampleHz(1000.0));
+	return filter.Process(raw);
+}
 ```
 
 ## Median and moving average
 
-`MedianFilter<T, Count>` (odd `Count`) and `MovingAverage<T, Count>` are the non-linear and the boxcar filters for float and IQ. The moving average's float sum is recomputed once per `Count` samples, so it does not drift; the IQ sum is exact. See [MedianFilter](MedianFilter.md) and [MovingAverage](MovingAverage.md).
+`MedianFilter<T, Count>` (odd `Count`) and `MovingAverage<T, Count>` are the non-linear and the boxcar filters for float and IQ. The moving average's float sum is recomputed once per `Count` samples, so its drift is bounded per window rather than growing; the IQ sum is exact. See [MedianFilter](MedianFilter.md) and [MovingAverage](MovingAverage.md).
 
 ## Hysteresis
 
@@ -77,29 +77,33 @@ A template class that implements adaptive hysteresis with an adjustable window. 
 ### Usage
 
 ```cpp
-// Basic hysteresis with a half-gap of 2.0 (total dead-band of 4.0)
-Hysteresis<float> hyst(2.0f);
+#include <Utilities/Math/Filter/Hysteresis.h>
 
-hyst.Get(10.0f);  // Initializes window to [8, 12], returns 10
-hyst.Get(11.0f);  // Within window, returns 10 (unchanged)
-hyst.Get(13.0f);  // Exceeds upper bound, window shifts to [9, 13], returns 13
+void Examples() {
+	// Basic hysteresis with a half-gap of 2.0 (total dead-band of 4.0)
+	Hysteresis<float> hyst(2.0f);
 
-// Pull-up mode: tracks every upward change
-Hysteresis<int> hystUp(3, Hysteresis<int>::PullType::PullUp);
-hystUp.Get(50);   // returns 50
-hystUp.Get(51);   // pulled up immediately, returns 51
-hystUp.Get(49);   // within window, returns 51
+	hyst.Get(10.0f);  // Initializes window to [8, 12], returns 10
+	hyst.Get(11.0f);  // Within window, returns 10 (unchanged)
+	hyst.Get(13.0f);  // Exceeds upper bound, window shifts to [9, 13], returns 13
 
-// Pull-down mode: tracks every downward change
-Hysteresis<float> hystDown(1.0f, Hysteresis<float>::PullType::PullDown);
-hystDown.Get(100.0f);  // returns 100
-hystDown.Get(99.5f);   // pulled down immediately, returns 99.5
-hystDown.Get(100.5f);  // within window, returns 99.5
+	// Pull-up mode: tracks every upward change
+	Hysteresis<int> hystUp(3, Hysteresis<int>::PullType::PullUp);
+	hystUp.Get(50);   // returns 50
+	hystUp.Get(51);   // pulled up immediately, returns 51
+	hystUp.Get(49);   // within window, returns 51
+
+	// Pull-down mode: tracks every downward change
+	Hysteresis<float> hystDown(1.0f, Hysteresis<float>::PullType::PullDown);
+	hystDown.Get(100.0f);  // returns 100
+	hystDown.Get(99.5f);   // pulled down immediately, returns 99.5
+	hystDown.Get(100.5f);  // within window, returns 99.5
+}
 ```
 
 ### Constructor
 
-```cpp
+```text
 Hysteresis(ValueType halfGap, PullType pull = PullType::NoPull);
 ```
 
@@ -120,7 +124,7 @@ A scalar (1D) Kalman filter suitable for smoothing noisy sensor data with an opt
 
 ### Constructor
 
-```cpp
+```text
 KalmanFilter(
     Type processNoise,        // R - process noise covariance
     Type measurementNoise,    // Q - measurement noise covariance
@@ -133,22 +137,27 @@ KalmanFilter(
 ### Usage
 
 ```cpp
-// Typical sensor filtering (no control input)
-KalmanFilter kf(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
+#include <Utilities/Math/Filter/KalmanFilter.h>
 
-// In a periodic loop:
-float filtered = kf.Filter(readADC(), 0.0f);
+float Track(float readADC, float encoderReading, float appliedVoltage) {
+	// Typical sensor filtering (no control input)
+	KalmanFilter<float> kf(0.01f, 3.0f, 1.0f, 0.0f, 1.0f);
 
-// With control input (e.g., motor model with known acceleration)
-KalmanFilter motorFilter(0.02f, 1.0f, 1.0f, 0.5f, 1.0f);
-float state = motorFilter.Filter(encoderReading, appliedVoltage);
+	// In a periodic loop:
+	float filtered = kf.Filter(readADC, 0.0f);
 
-// Retrieve last estimate without new measurement
-float last = kf.GetLastStateEstimate();
+	// With control input (e.g., motor model with known acceleration)
+	KalmanFilter<float> motorFilter(0.02f, 1.0f, 1.0f, 0.5f, 1.0f);
+	float state = motorFilter.Filter(encoderReading, appliedVoltage);
 
-// Tune noise parameters at runtime
-kf.SetProcessNoise(0.05f);
-kf.SetMeasurementNoise(2.0f);
+	// Tune noise parameters at runtime
+	kf.SetProcessNoise(0.05f);
+	kf.SetMeasurementNoise(2.0f);
+
+	// Retrieve last estimate without new measurement
+	float last = kf.GetLastStateEstimate();
+	return filtered + state + last;
+}
 ```
 
 ### Methods
@@ -170,7 +179,7 @@ A first-order IIR (infinite impulse response) low-pass filter. Configured by a f
 
 ### Constructor
 
-```cpp
+```text
 LowPassFilter(Type frequencyTime, Type samplingTime);
 ```
 
@@ -182,23 +191,19 @@ The default constructor uses `frequencyTime = 10` and `samplingTime = 10`. It co
 ### Usage
 
 ```cpp
-// Create filter: frequencyTime=10, samplingTime=1
-LowPassFilter lpf(10.0f, 1.0f);
+#include <Utilities/Math/Filter/LowPassFilter.h>
 
-// Process a single sample (fluent API)
-float result = lpf.Set(newSample).Resolve().Get();
+float Smooth(float newSample) {
+	// Create filter: frequencyTime=10, samplingTime=1
+	LowPassFilter<float> lpf(10.0f, 1.0f);
 
-// Or step-by-step
-lpf.Set(newSample);
-lpf.Resolve();
-float result = lpf.Get();
+	// Process a single sample (fluent API)
+	float result = lpf.Set(newSample).Resolve().Get();
 
-// Continuous loop example
-while (running) {
-    float raw = readSensor();
-    lpf.Set(raw).Resolve();
-    float smoothed = lpf.Get();
-    applyOutput(smoothed);
+	// Or step-by-step
+	lpf.Set(newSample);
+	lpf.Resolve();
+	return result + lpf.Get();
 }
 ```
 
@@ -268,23 +273,24 @@ integrating across the gap. The caller decides which gap counts, for example one
 ```cpp
 #include <Utilities/Math/Filter/ComplementaryFilter.h>
 
-ComplementaryFilter<> filter;
-ComplementaryFilter<>::Tuning tuning;
-tuning.timeConstantSec = 1.0f;
-filter.SetTuning(tuning);
+float Attitude(float ax, float ay, float az, float gx, float gy, float gz, float dtSec) {
+	ComplementaryFilter<> filter;
+	ComplementaryFilter<>::Tuning tuning;
+	tuning.timeConstantSec = 1.0f;
+	filter.SetTuning(tuning);
 
-ComplementaryFilter<>::Sample sample;
-sample.accelX = ax;       // g
-sample.accelY = ay;
-sample.accelZ = az;
-sample.gyroX = gx;        // deg/s, bias removed
-sample.gyroY = gy;
-sample.gyroZ = gz;
+	ComplementaryFilter<>::Sample sample;
+	sample.accelX = ax;       // g
+	sample.accelY = ay;
+	sample.accelZ = az;
+	sample.gyroX = gx;        // deg/s, bias removed
+	sample.gyroY = gy;
+	sample.gyroZ = gz;
 
-filter.Reset(firstSample);      // the first sample, and the first sample after a gap
-filter.Update(sample, dtSec);   // every later sample; dtSec > 0
-float pitch = filter.GetPitchDeg();
-float roll = filter.GetRollDeg();
+	filter.Reset(sample);           // the first sample, and the first sample after a gap
+	filter.Update(sample, dtSec);   // every later sample; dtSec > 0
+	return filter.GetPitchDeg() + filter.GetRollDeg();
+}
 ```
 
 ### Tuning

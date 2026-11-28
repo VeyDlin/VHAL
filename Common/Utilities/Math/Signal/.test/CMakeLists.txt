@@ -15,3 +15,5 @@ vhal_fail(
     "${VHAL_TEST_DIR}/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
+
+vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Signal)

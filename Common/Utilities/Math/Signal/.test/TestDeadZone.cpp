@@ -62,7 +62,7 @@ void CheckContinuity() {
 
 void CheckIqAgainstDouble() {
 	// IQ<16> bounds and inputs are the quantized values; the output is compared with the double closed form of the same quantized values.
-	// The subtractions of IQ<16> values are exact, so the bound is the output resolution of IQ<16>.
+	// The subtractions of IQ<16> values are exact, so the error is zero; the bound is 1e-6.
 	IQ<16> lower = IQ<16>::FromFloat(-0.5f);
 	IQ<16> upper = IQ<16>::FromFloat(0.5f);
 	double worst = 0.0;
