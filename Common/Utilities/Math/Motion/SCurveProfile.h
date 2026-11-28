@@ -2,6 +2,8 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Motion/ProfileBuilder.h>
 #include <Utilities/Math/Motion/ProfileMath.h>
+#include <Utilities/Math/NumberRange.h>
+#include <Utilities/Result/ResultStatus.h>
 
 
 namespace Motion {
@@ -16,8 +18,8 @@ namespace Motion {
 //   }>;
 //
 // The state of the move is the walk over the seven segments at the clock. The clock sums the periods, so its rounding grows with the
-// number of steps; Position() is the target once the move is done. Plan(from, to) sets the move; Step(period) advances the clock. SetJerkLimit,
-// SetVelocityLimit and SetAccelerationLimit take effect at the next Plan.
+// number of steps; Position() is the target once the move is done. Plan(from, to) sets the move; Step(period) advances the clock.
+// SetJerkLimit, SetVelocityLimit and SetAccelerationLimit take effect at the next Plan.
 template<auto Make>
 requires ProfileBuilderType<decltype(Make())>
 class SCurveProfile {
@@ -33,6 +35,10 @@ public:
 
 private:
 	static constexpr decltype(Make()) config = Make();
+	static constexpr double planNeed = PlanLimitNeed(
+		LimitValue<Real>(config.VelocityLimit()),
+		LimitValue<Real>(config.AccelerationLimit()),
+		LimitValue<Real>(config.JerkLimit()));
 
 	static_assert(config.HasVelocity(), "SCurveProfile: the velocity limit is not set (call Velocity)");
 	static_assert(config.HasAcceleration(), "SCurveProfile: the acceleration limit is not set (call Acceleration)");
@@ -41,6 +47,9 @@ private:
 	static_assert(Real(0) < config.VelocityLimit(), "SCurveProfile: the velocity limit must be positive");
 	static_assert(Real(0) < config.AccelerationLimit(), "SCurveProfile: the acceleration limit must be positive");
 	static_assert(Real(0) < config.JerkLimit(), "SCurveProfile: the jerk limit must be positive");
+	static_assert(
+		RangeAtLeast<Real, planNeed>,
+		"SCurveProfile: a limit, a square or a ratio of the limits is out of range of the number type (the planning is in that type)");
 
 	Real velocityLimit = config.VelocityLimit();
 	Real accelerationLimit = config.AccelerationLimit();
@@ -57,8 +66,9 @@ private:
 
 public:
 	// Plans the rest-to-rest move from `from` to `to` and starts the clock at zero. With a non-positive limit the plan is empty: the
-	// profile is done at once and stays at `from`.
-	void Plan(Real from, Real to) {
+	// profile is done at once and stays at `from`. A distance, or an intermediate of the plan, that is out of range of the number type
+	// gives ResultStatus::outOfRange, and the profile is left empty.
+	ResultStatus Plan(Real from, Real to) {
 		Real difference = to - from;
 		origin = from;
 		direction = difference < Real(0) ? Real(-1) : Real(1);
@@ -69,21 +79,24 @@ public:
 		cruiseTime = Real(0);
 		planJerk = jerkLimit;
 
+		if (!PlanFits<Real>(difference)) {
+			return ResultStatus::outOfRange;
+		}
 		Real magnitude = direction * difference;
 		if (!(Real(0) < velocityLimit) || !(Real(0) < accelerationLimit) || !(Real(0) < jerkLimit) || !(Real(0) < magnitude)) {
-			return;
+			return ResultStatus::ok;
 		}
 
-		SCurveTimes<SetupReal<Real>> times = PlanSCurve<SetupReal<Real>>(
-			ToSetup<Real>(magnitude),
-			ToSetup<Real>(velocityLimit),
-			ToSetup<Real>(accelerationLimit),
-			ToSetup<Real>(jerkLimit));
+		SCurveTimes<Real> times = PlanSCurve<Real>(magnitude, velocityLimit, accelerationLimit, jerkLimit);
+		if (!times.fits) {
+			return ResultStatus::outOfRange;
+		}
 
 		distance = magnitude;
-		jerkTime = FromSetup<Real>(times.jerkTime);
-		holdTime = FromSetup<Real>(times.holdTime);
-		cruiseTime = FromSetup<Real>(times.cruiseTime);
+		jerkTime = times.jerkTime;
+		holdTime = times.holdTime;
+		cruiseTime = times.cruiseTime;
+		return ResultStatus::ok;
 	}
 
 

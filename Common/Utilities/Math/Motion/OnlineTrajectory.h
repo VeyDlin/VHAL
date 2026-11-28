@@ -3,8 +3,9 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Motion/ProfileBuilder.h>
 #include <Utilities/Math/Motion/ProfileMath.h>
+#include <Utilities/Math/NumberRange.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <array>
-#include <cmath>
 #include <cstddef>
 
 
@@ -23,8 +24,10 @@ namespace Motion {
 // tick, because the state at the start of a plan is on a trajectory that respects them, and each segment respects them.
 //
 // A call of SetTarget with the target the profile already has keeps the plan. A call with a non-positive limit does nothing: the
-// limits must be positive for the plan to exist. The limit setters take effect at the next SetTarget, so a limit lowered at run time
-// is not applied to a plan already running.
+// limits must be positive for the plan to exist. The limit setters take effect at the next SetTarget. A plan starts from the state the
+// profile is in, so a start state outside a lowered limit is not brought inside it until the brake of the plan has ended.
+//
+// An intermediate of a plan that is out of range of the number type (IQ) gives ResultStatus::outOfRange, and the plan stays as it was.
 //
 // The source of the S-curve part is listed on the SCurveProfile wiki page; the brake is the half of the same seven-segment shape.
 template<auto Make>
@@ -37,6 +40,10 @@ public:
 private:
 	static constexpr std::size_t segmentCount = 11;
 	static constexpr decltype(Make()) config = Make();
+	static constexpr double planNeed = PlanLimitNeed(
+		LimitValue<Real>(config.VelocityLimit()),
+		LimitValue<Real>(config.AccelerationLimit()),
+		LimitValue<Real>(config.JerkLimit()));
 
 	static_assert(config.HasVelocity(), "OnlineTrajectory: the velocity limit is not set (call Velocity)");
 	static_assert(config.HasAcceleration(), "OnlineTrajectory: the acceleration limit is not set (call Acceleration)");
@@ -44,6 +51,9 @@ private:
 	static_assert(Real(0) < config.VelocityLimit(), "OnlineTrajectory: the velocity limit must be positive");
 	static_assert(Real(0) < config.AccelerationLimit(), "OnlineTrajectory: the acceleration limit must be positive");
 	static_assert(Real(0) < config.JerkLimit(), "OnlineTrajectory: the jerk limit must be positive");
+	static_assert(
+		RangeAtLeast<Real, planNeed>,
+		"OnlineTrajectory: a limit, a square or a ratio of the limits is out of range of the number type (the planning is in that type)");
 
 	Real velocityLimit = config.VelocityLimit();
 	Real accelerationLimit = config.AccelerationLimit();
@@ -74,15 +84,28 @@ public:
 
 
 	// Plans a move to next from the state the profile is in now. A call with the target the profile already has keeps the plan.
-	void SetTarget(Real next) {
+	ResultStatus SetTarget(Real next) {
 		if (next == target || !LimitsValid()) {
-			return;
+			return ResultStatus::ok;
 		}
 
-		start = StateNow();
+		ProfileState<Real> from = StateNow();
+		std::array<Real, segmentCount> times{};
+		std::array<int8, segmentCount> signs{};
+		Real duration{};
+		ResultStatus status = Replan(from, next, times, signs, duration);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		start = from;
 		target = next;
 		elapsed = Real(0);
-		Replan();
+		planJerk = jerkLimit;
+		segmentTime = times;
+		segmentSign = signs;
+		total = duration;
+		return ResultStatus::ok;
 	}
 
 
@@ -161,70 +184,81 @@ private:
 	}
 
 
-	// Builds the eleven segments from start to target with the current limits.
-	void Replan() {
-		using Setup = SetupReal<Real>;
-
-		planJerk = jerkLimit;
-		Setup jerk = ToSetup<Real>(jerkLimit);
-		Setup maxVelocity = ToSetup<Real>(velocityLimit);
-		Setup maxAcceleration = ToSetup<Real>(accelerationLimit);
-		Setup position = ToSetup<Real>(start.position);
-		Setup velocity = ToSetup<Real>(start.velocity);
-		Setup acceleration = ToSetup<Real>(start.acceleration);
+	// Builds the eleven segments from `from` to `to` with the current limits, into times, signs and duration. The plan is built in the
+	// planning type: each intermediate is checked, and an out-of-range one gives ResultStatus::outOfRange without a result.
+	ResultStatus Replan(
+		ProfileState<Real> from,
+		Real to,
+		std::array<Real, segmentCount>& times,
+		std::array<int8, segmentCount>& signs,
+		Real& duration) const
+	{
+		PlanCheck<Real> check;
+		Real jerk = jerkLimit;
+		Real maxVelocity = velocityLimit;
+		Real maxAcceleration = accelerationLimit;
 
 		// Step 1: zero the acceleration. The jerk opposes the acceleration for |a| / j; the velocity and the position after it follow.
-		Setup zeroMagnitude = acceleration < Setup(0) ? Setup(0) - acceleration : acceleration;
-		Setup zeroTime = zeroMagnitude / jerk;
-		int zeroSign = acceleration > Setup(0) ? -1 : (acceleration < Setup(0) ? 1 : 0);
-		Setup afterVelocity = velocity + acceleration * zeroTime / 2;
-		Setup afterPosition = position + velocity * zeroTime + acceleration * zeroTime * zeroTime / 3;
+		Real zeroMagnitude = from.acceleration < Real(0) ? Real(0) - from.acceleration : from.acceleration;
+		Real zeroTime = check.Keep(zeroMagnitude / jerk);
+		int zeroSign = from.acceleration > Real(0) ? -1 : (from.acceleration < Real(0) ? 1 : 0);
+		Real accelerationTime = check.Keep(from.acceleration * zeroTime);
+		Real afterVelocity = check.Keep(from.velocity + accelerationTime / 2);
+		Real afterPosition = check.Keep(
+			check.Keep(from.position + check.Keep(from.velocity * zeroTime)) + check.Keep(accelerationTime * zeroTime) / 3);
 
 		// Step 2: brake to rest from afterVelocity. The brake is the first half of the seven-segment shape, from rest to the velocity.
-		Setup speed = afterVelocity < Setup(0) ? Setup(0) - afterVelocity : afterVelocity;
-		int brakeSign = afterVelocity > Setup(0) ? -1 : (afterVelocity < Setup(0) ? 1 : 0);
-		Setup brakeJerkTime = Setup(0);
-		Setup brakeHoldTime = Setup(0);
-		Setup brakeDistance = Setup(0);
-		if (speed >= maxAcceleration * maxAcceleration / jerk) {
-			brakeJerkTime = maxAcceleration / jerk;
-			brakeHoldTime = speed / maxAcceleration - brakeJerkTime;
-			brakeDistance = speed * speed / (2 * maxAcceleration) + speed * brakeJerkTime / 2;
+		Real speed = afterVelocity < Real(0) ? Real(0) - afterVelocity : afterVelocity;
+		int brakeSign = afterVelocity > Real(0) ? -1 : (afterVelocity < Real(0) ? 1 : 0);
+		Real brakeJerkTime = Real(0);
+		Real brakeHoldTime = Real(0);
+		Real brakeDistance = Real(0);
+		if (speed >= check.Keep(check.Keep(maxAcceleration * maxAcceleration) / jerk)) {
+			brakeJerkTime = check.Keep(maxAcceleration / jerk);
+			brakeHoldTime = check.Keep(check.Keep(speed / maxAcceleration) - brakeJerkTime);
+			brakeDistance = check.Keep(
+				check.Keep(check.Keep(speed * speed) / check.Keep(2 * maxAcceleration)) + check.Keep(speed * brakeJerkTime) / 2);
 		} else {
-			brakeJerkTime = std::sqrt(speed / jerk);
-			brakeDistance = speed * brakeJerkTime;
+			brakeJerkTime = PlanSqrt<Real>(check.Keep(speed / jerk));
+			brakeDistance = check.Keep(speed * brakeJerkTime);
 		}
-		Setup restPosition = afterPosition - Setup(brakeSign) * brakeDistance;
+		Real restPosition = check.Keep(afterPosition - Real(brakeSign) * brakeDistance);
 
 		// Step 3: move from rest at restPosition to the target with the S-curve.
-		Setup remaining = ToSetup<Real>(target) - restPosition;
-		int moveSign = remaining < Setup(0) ? -1 : 1;
-		Setup distance = remaining < Setup(0) ? Setup(0) - remaining : remaining;
-		SCurveTimes<Setup> curve = PlanSCurve<Setup>(distance, maxVelocity, maxAcceleration, jerk);
+		Real remaining = check.Keep(to - restPosition);
+		int moveSign = remaining < Real(0) ? -1 : 1;
+		Real distance = remaining < Real(0) ? Real(0) - remaining : remaining;
+		if (!check.ok) {
+			return ResultStatus::outOfRange;
+		}
+		SCurveTimes<Real> curve = PlanSCurve<Real>(distance, maxVelocity, maxAcceleration, jerk);
+		if (!curve.fits) {
+			return ResultStatus::outOfRange;
+		}
 
-		segmentTime[0] = FromSetup<Real>(zeroTime);
-		segmentSign[0] = static_cast<int8>(zeroSign);
-		segmentTime[1] = FromSetup<Real>(brakeJerkTime);
-		segmentSign[1] = static_cast<int8>(brakeSign);
-		segmentTime[2] = FromSetup<Real>(brakeHoldTime);
-		segmentSign[2] = 0;
-		segmentTime[3] = FromSetup<Real>(brakeJerkTime);
-		segmentSign[3] = static_cast<int8>(-brakeSign);
+		times[0] = zeroTime;
+		signs[0] = static_cast<int8>(zeroSign);
+		times[1] = brakeJerkTime;
+		signs[1] = static_cast<int8>(brakeSign);
+		times[2] = brakeHoldTime;
+		signs[2] = 0;
+		times[3] = brakeJerkTime;
+		signs[3] = static_cast<int8>(-brakeSign);
 
-		const Real jerkTime = FromSetup<Real>(curve.jerkTime);
-		const Real holdTime = FromSetup<Real>(curve.holdTime);
-		const Real cruiseTime = FromSetup<Real>(curve.cruiseTime);
-		const std::array<Real, 7> moveTime = { jerkTime, holdTime, jerkTime, cruiseTime, jerkTime, holdTime, jerkTime };
+		const std::array<Real, 7> moveTime = {
+			curve.jerkTime, curve.holdTime, curve.jerkTime, curve.cruiseTime, curve.jerkTime, curve.holdTime, curve.jerkTime };
 		const std::array<int, 7> moveDirection = { 1, 0, -1, 0, -1, 0, 1 };
 		for (std::size_t index = 0; index < 7; ++index) {
-			segmentTime[4 + index] = moveTime[index];
-			segmentSign[4 + index] = static_cast<int8>(moveDirection[index] * moveSign);
+			times[4 + index] = moveTime[index];
+			signs[4 + index] = static_cast<int8>(moveDirection[index] * moveSign);
 		}
 
-		total = Real(0);
+		Real sum = Real(0);
 		for (std::size_t index = 0; index < segmentCount; ++index) {
-			total = total + segmentTime[index];
+			sum = check.Keep(sum + times[index]);
 		}
+		duration = sum;
+		return check.ok ? ResultStatus::ok : ResultStatus::outOfRange;
 	}
 };
 

@@ -2,6 +2,8 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Motion/ProfileBuilder.h>
 #include <Utilities/Math/Motion/ProfileMath.h>
+#include <Utilities/Math/NumberRange.h>
+#include <Utilities/Result/ResultStatus.h>
 
 
 namespace Motion {
@@ -31,6 +33,10 @@ public:
 
 private:
 	static constexpr decltype(Make()) config = Make();
+	static constexpr double planNeed = PlanLimitNeed(
+		LimitValue<Real>(config.VelocityLimit()),
+		LimitValue<Real>(config.AccelerationLimit()),
+		0.0);
 
 	static_assert(config.HasVelocity(), "TrapezoidalProfile: the velocity limit is not set (call Velocity)");
 	static_assert(config.HasAcceleration(), "TrapezoidalProfile: the acceleration limit is not set (call Acceleration)");
@@ -38,6 +44,9 @@ private:
 	static_assert(!config.Retargets(), "TrapezoidalProfile: Retarget is set: use OnlineTrajectory, or Profile, which selects the class");
 	static_assert(Real(0) < config.VelocityLimit(), "TrapezoidalProfile: the velocity limit must be positive");
 	static_assert(Real(0) < config.AccelerationLimit(), "TrapezoidalProfile: the acceleration limit must be positive");
+	static_assert(
+		RangeAtLeast<Real, planNeed>,
+		"TrapezoidalProfile: a limit, a square or a ratio of the limits is out of range of the number type (the planning is in that type)");
 
 	Real velocityLimit = config.VelocityLimit();
 	Real accelerationLimit = config.AccelerationLimit();
@@ -53,8 +62,9 @@ private:
 
 public:
 	// Plans the rest-to-rest move from `from` to `to` and starts the clock at zero. With a non-positive limit the plan is empty: the
-	// profile is done at once and stays at `from`.
-	void Plan(Real from, Real to) {
+	// profile is done at once and stays at `from`. A distance, or an intermediate of the plan, that is out of range of the number type
+	// gives ResultStatus::outOfRange, and the profile is left empty.
+	ResultStatus Plan(Real from, Real to) {
 		Real difference = to - from;
 		origin = from;
 		direction = difference < Real(0) ? Real(-1) : Real(1);
@@ -65,20 +75,24 @@ public:
 		cruiseTime = Real(0);
 		planAcceleration = accelerationLimit;
 
+		if (!PlanFits<Real>(difference)) {
+			return ResultStatus::outOfRange;
+		}
 		Real magnitude = direction * difference;
 		if (!(Real(0) < velocityLimit) || !(Real(0) < accelerationLimit) || !(Real(0) < magnitude)) {
-			return;
+			return ResultStatus::ok;
 		}
 
-		TrapezoidTimes<SetupReal<Real>> times = PlanTrapezoid<SetupReal<Real>>(
-			ToSetup<Real>(magnitude),
-			ToSetup<Real>(velocityLimit),
-			ToSetup<Real>(accelerationLimit));
+		TrapezoidTimes<Real> times = PlanTrapezoid<Real>(magnitude, velocityLimit, accelerationLimit);
+		if (!times.fits) {
+			return ResultStatus::outOfRange;
+		}
 
 		distance = magnitude;
-		accelerateTime = FromSetup<Real>(times.accelerateTime);
-		cruiseTime = FromSetup<Real>(times.cruiseTime);
-		peak = FromSetup<Real>(times.peak);
+		accelerateTime = times.accelerateTime;
+		cruiseTime = times.cruiseTime;
+		peak = times.peak;
+		return ResultStatus::ok;
 	}
 
 
