@@ -458,7 +458,7 @@ void ExampleReadme() {
 }
 
 
-// ----- Migration.md: the current loop of the FOC example -----
+// ----- The loop of the FOC example -----
 
 using CurrentPid = PID::Controller<+[] {
 	return PID::Builder<float>().Proportional(5.0f).Integral(500.0f).OutputLimits(-12.0f, 12.0f).FixedRate(20000);

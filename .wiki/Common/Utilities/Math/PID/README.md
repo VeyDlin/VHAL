@@ -9,7 +9,6 @@ code, no field and no setter in the image.
 | [Builder](Builder.md) | The builder: every module with its equation and its rule |
 | [GainTable](GainTable.md) | The gain schedule rows |
 | [Cascade](Cascade.md) | Outer and inner levels at different rates |
-| [Migration](Migration.md) | Moving from `PidController` |
 
 ## Smallest controller
 
