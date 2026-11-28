@@ -1,5 +1,6 @@
 #pragma once
 #include "IClimateControl.h"
+#include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/PID/Controller.h>
 
 
@@ -35,9 +36,6 @@ private:
 			.VariableRate();
 	}>;
 
-	// The integrator limit when it is disabled: far beyond any integrator value, so the limit does not act.
-	static constexpr float unlimitedIntegrator = 1.0e9f;
-
 
     Pid pidController;
     bool stabilizationEnabled = false;  // When true, the stabilization event is the only trigger for onHold
@@ -55,7 +53,8 @@ public:
 
 
     void SetIntegratorLimit(bool enable, Type limit) {
-        Type bound = enable ? limit : RealFrom<Type>(unlimitedIntegrator);
+        // A disabled limit is the largest value of the number type, so the limit does not act.
+        Type bound = enable ? limit : RealFrom<Type>(NumberRange<Type>::maxAbs);
         pidController.SetIntegratorLimits(-bound, bound);
     }
 
