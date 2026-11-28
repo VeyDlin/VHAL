@@ -10,16 +10,50 @@
 // jerk 20 (the trapezoid has no jerk). The tick is 0.001 s. The IQ tick is the nearest IQ<24> value of that tick, so every tick of the
 // IQ clock differs from the float clock by at most half a raw value of IQ<24>, which is h = 2^-25 seconds.
 //
-// The bound, from analysis. Let k be the number of ticks so far. The two clocks differ by at most k (h + r), where r is the half ulp of
-// the float clock: the float clock adds 0.001f to a value below 8 s, so its rounding is at most the half ulp of float in [4, 8), which
-// is 2^-22 = 2.4e-7 per tick (r = 2^-22). A clock error of e seconds moves a profile by at most the largest velocity times e, which is
-// 2 here. The term 64 * 2^-24 is the float reference's own evaluation error near positions of 10: the reference adds its positions in
-// float eight times per evaluation (the origin and the seven segments of the walk), and a float sum of values in [8, 16) rounds by at
-// most half an ulp, 2^-21, so the term is 8 * 2^-21 = 64 * 2^-24. The bound at tick k is
-//   2 * k * (h + r) + 64 * 2^-24.
-// The rounding of the IQ evaluation is not in this bound: its analysis is not finished, so the test does not claim a complete bound
-// for the position. The test checks every tick against the bound above; a profile further off fails the test, and the bound is not
-// widened to fit it.
+// The bound, from analysis. Let e = 2^-25 (half a raw value of IQ<24>, the rounding of one IQ product or quotient) and let k be the
+// number of ticks so far. The bound at tick k is
+//   2 k (h + r) + T_plan + T_IQ + T_float,
+// with the four terms derived below. Units of e are used for the last three.
+//
+// The clock. The two clocks differ by at most k (h + r): the IQ tick is off by h = 2^-25 per tick, and the float clock adds 0.001f to a
+// value below 8 s, so its rounding is at most the half ulp of float in [4, 8), r = 2^-22 per tick. A clock error moves a profile by at
+// most the largest velocity (2) times the clock error.
+//
+// T_plan, the planning times. The phase times of the IQ plan differ from those of the float plan (the move of this test is the full
+// case of the planning tests). Per phase, the IQ time is within e of its closed form (the planning test). The float time is within
+//   jerk tJ = a / j: fl(0.2) has error 2^-27 = e/4;
+//   hold tA = v/a - tJ: fl(0.2) gives e/4, the subtraction rounds at ulp 2^-25 (half 2e): 2.25 e;
+//   cruise tV = D/v - (tA + 2 tJ): the sum 0.7 carries 2.25e + e/2 and its rounding (half ulp 2^-24 = e): 3.75 e; then 5 - 0.7 = 4.3
+//     rounds at the half ulp of [4, 8), 2^-22 = 8e: 11.75 e in all.
+// So the phase times differ by at most 1.25 e (jerk), 3.25 e (hold) and 12.75 e (cruise). The shifts of the boundaries after m segments
+// are the sums of the segment differences: 1.25, 4.5, 5.75, 18.5, 19.75, 23.0 and 24.25 e for m = 1..7, which total 97.0 e. A shift of
+// a boundary moves the position by at most the largest velocity (2) times the shift, so T_plan = 2 * 97.0 e = 194 e.
+//
+// T_IQ, the IQ evaluation of the walk (Evaluate, SCurveAt, AdvanceConstantJerk). One advance on a segment of duration d with jerk J
+// has these roundings: squared = d d (e); position v d, a squared, the halving of it, J squared, times d, the sixth (six roundings);
+// velocity a d, J squared and its halving (three); acceleration J d (one). Sums are exact. The errors (P, V, A) after an advance
+// follow from
+//   P' = P + d V + (d^2 / 2) A + Lp,   V' = V + d A + Lv,   A' = A + La,
+// where the rounding of squared also reaches the velocity with sensitivity J / 2 (10 in a jerk segment) and the position with
+// sensitivity a / 2 + J d / 6. In a jerk segment (d = 0.2, |J| = 20, |a| <= 4): Lp = 6.4 e, Lv = 12.5 e, La = e. In a hold (d = 0.3,
+// J = 0, a = 4): Lp = 4.5 e, Lv = e, La = 0. In the cruise (d = 4.3, J = 0, a = 0): Lp = e, Lv = 0, La = 0. Starting from rest, the
+// seven segments (jerk, hold, jerk, cruise, jerk, hold, jerk) give P = 206.1 e after the walk; the partial last segment is bounded by
+// the full one, since the errors grow with the duration. So T_IQ = 207 e.
+//
+// T_float, the float reference evaluated the same way. Its roundings are those of float: a sum of positions in [8, 16) rounds at half
+// an ulp 2^-21 = 16 e, the velocities (up to 2 and 4) at 2 e to 4 e, the accelerations (up to 4) at 4 e to 8 e, and the products
+// near zero at their own small half ulps. Per advance the position takes 56 e (three additions at 16 e and the products), the velocity
+// 10 e and the acceleration 8 e (jerk segments only). The same recursion gives P = 778 e after the walk, so T_float = 778 e. The
+// earlier term 64 * 2^-24 = 128 e counted only the position additions and is replaced by this.
+//
+// The total of the three planning and evaluation terms is 194 + 207 + 778 = 1179 e, which is 1179 * 2^-25.
+//
+// The trapezoid has no jerk and no walk: its phase times are exact in both types (0.5, 4.5 and 2), so T_plan is 0. Its position is a
+// closed form of the phase at the clock, with about five IQ roundings in the evaluation (T_IQ = 5 e). The float evaluation adds two
+// sums of positions up to 10 at half an ulp 16 e, and the products at small half ulps (about 4 e), so T_float = 36 e and the trapezoid
+// walk term is 41 e.
+//
+// The test checks every tick against the bound; a profile further off fails the test, and the bound is not widened to fit it.
 //
 // The planning times of IQ<24> are checked against the double closed form, with bounds that follow from the rounding of each planning
 // operation, in the comments of CheckCurveCases and CheckCubeRootCase.
@@ -47,7 +81,13 @@ using CurveIQ = Motion::SCurveProfile<+[] {
 
 constexpr double halfRawValue = 1.0 / 33554432.0;   // 2^-25, half of one raw value of IQ<24>
 constexpr double floatHalfUlp = 1.0 / 4194304.0;     // 2^-22, the half ulp of float in [4, 8)
-constexpr double bound64Raw = 64.0 / 16777216.0;    // 64 raw values of IQ<24>, 64 * 2^-24, the float reference's evaluation
+// The walk terms of the bound (see the comment at the top): the S-curve plan's planning difference, its IQ evaluation and the float
+// reference's evaluation, and the trapezoid's IQ and float evaluations.
+constexpr double curvePlanningTerm = 194.0 * halfRawValue;
+constexpr double curveIQTerm = 207.0 * halfRawValue;
+constexpr double curveFloatTerm = 778.0 * halfRawValue;
+constexpr double curveWalkBound = curvePlanningTerm + curveIQTerm + curveFloatTerm;
+constexpr double trapezoidWalkBound = (5.0 + 36.0) * halfRawValue;
 
 
 // The value of an IQ<24> as a double: the raw value divided by 2^24, which is exact.
@@ -64,7 +104,7 @@ IQ<24> ExactIQ(double value) {
 
 // Runs the float profile and the IQ profile on the same move and checks the positions at every tick against the bound above.
 template<typename FloatProfile, typename IQProfile>
-void CheckAgainstFloat(FloatProfile& reference, IQProfile& fixed) {
+void CheckAgainstFloat(FloatProfile& reference, IQProfile& fixed, double walkBound) {
 	const float tickFloat = 0.001f;
 	const IQ<24> tickIQ = IQ<24>::FromFloat(tickFloat);
 	const int ticks = 6000;
@@ -74,7 +114,7 @@ void CheckAgainstFloat(FloatProfile& reference, IQProfile& fixed) {
 		fixed.Step(tickIQ);
 
 		double difference = std::fabs(static_cast<double>(fixed.Position().ToFloat()) - static_cast<double>(reference.Position()));
-		double bound = 2.0 * tick * (halfRawValue + floatHalfUlp) + bound64Raw;
+		double bound = 2.0 * tick * (halfRawValue + floatHalfUlp) + walkBound;
 		bool within = difference <= bound;
 		VHAL_CHECK(within);
 		if (!within) {
@@ -93,7 +133,7 @@ void CheckTrapezoidIQAgainstFloat() {
 	reference.Plan(0.0f, 10.0f);
 	fixed.Plan(IQ<24>(0.0f), IQ<24>(10.0f));
 
-	CheckAgainstFloat(reference, fixed);
+	CheckAgainstFloat(reference, fixed, trapezoidWalkBound);
 	VHAL_CHECK_NEAR(fixed.Position().ToFloat(), 10.0, 1e-4);
 }
 
@@ -104,7 +144,7 @@ void CheckCurveIQAgainstFloat() {
 	reference.Plan(0.0f, 10.0f);
 	fixed.Plan(IQ<24>(0.0f), IQ<24>(10.0f));
 
-	CheckAgainstFloat(reference, fixed);
+	CheckAgainstFloat(reference, fixed, curveWalkBound);
 	VHAL_CHECK_NEAR(fixed.Position().ToFloat(), 10.0, 1e-4);
 }
 
