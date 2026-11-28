@@ -37,4 +37,4 @@ For NaN, the test has two checks. A window of three fed with a NaN, then 1, 2, 3
 
 ## Size
 
-Median of five, float: 176 bytes of text and 44 of RAM on Cortex-M4, 1024 bytes and 44 on Cortex-M0+. IQ<24>, five samples: 128 and 44 on M4, 412 and 44 on M0+. Median of three, float: 240 bytes and 28 of RAM on M4, 1080 bytes on M0+. Median of fifteen, float: 176 bytes and 124 of RAM on M4, 1024 bytes on M0+ (`Filter/.test/size/Size.cmake`, cases 6, 11, 17 and 18).
+Median of five, float: 176 bytes of text and 44 of RAM on Cortex-M4, 1024 bytes and 44 on Cortex-M0+. IQ<24>, five samples: 128 and 44 on M4, 412 and 44 on M0+. Median of three, float: 200 bytes and 28 of RAM on M4, 1048 bytes on M0+. Median of fifteen, float: 176 bytes and 124 of RAM on M4, 1024 bytes on M0+ (`Filter/.test/size/Size.cmake`, cases 6, 11, 17 and 18). The insertion loop carries `#pragma GCC unroll 1`: without it the compiler peeled that loop for a window of three and repeated the NaN checks of each step, which cost 40 bytes of text on M4.

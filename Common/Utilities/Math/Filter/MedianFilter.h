@@ -50,6 +50,8 @@ public:
 		}
 
 		std::size_t position = Count - 1;
+		// Without the pragma the compiler peels this loop for a small window, and each copy repeats the NaN checks of Before.
+#pragma GCC unroll 1
 		while (position > 0 && Before(input, ring[order[position - 1]])) {
 			order[position] = order[position - 1];
 			--position;
