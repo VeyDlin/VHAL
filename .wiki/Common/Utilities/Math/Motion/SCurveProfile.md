@@ -88,7 +88,7 @@ void Times() {
 
 | Member | Does |
 |---|---|
-| `Plan(from, to)` | Plans the move and starts the clock. With a non-positive limit, or `from == to`, the profile is done at once and stays at `from` |
+| `Plan(from, to)` | Plans the move, starts the clock and returns a `ResultStatus`. With a non-positive limit, or `from == to`, the profile is done at once and stays at `from`. A distance or an intermediate out of range of an IQ gives `outOfRange`, and the profile is left empty |
 | `Step(period)` | Advances the clock by `period`. A done profile stays done |
 | `Position()` | The position at the clock. Once the move is done it is `to`, to the rounding of the sum |
 | `Velocity()` | The velocity at the clock, signed by the direction of the move |
@@ -150,10 +150,10 @@ The linked cost of the S-curve, in bytes, from `SizeProfiles.cmake`: the image m
 
 | Row | Text | RAM |
 |---|---|---|
-| `m4_scurve`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 1152 | 392 |
-| `m0_iq_scurve`: `IQ<24>`, the planning in float (soft-float on Cortex-M0+) | 7844 | 392 |
+| `m4_scurve`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 1012 | 392 |
+| `m0_iq_scurve`: `IQ<24>`, the planning in IQ (Cortex-M0+) | 3184 | 0 |
 
-The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The S-curve adds the cube root and the seven-segment walk to the trapezoid's code.
+The RAM is the data and bss of the probe image. The 392 bytes of the float row are the C library's reent state that its square root and cube root calls pull in (its `__sf` and impure data); the IQ row and the rate limiter call no library function, so their RAM is 0. The IQ row has the square root of `IQSqrt.h`, six Newton steps for the cube root and the seven-segment walk, and no float code.
 
 ---
 

@@ -89,7 +89,7 @@ void Times() {
 
 | Member | Does |
 |---|---|
-| `Plan(from, to)` | Plans the move and starts the clock. With a non-positive limit, or `from == to`, the profile is done at once and stays at `from` |
+| `Plan(from, to)` | Plans the move, starts the clock and returns a `ResultStatus`. With a non-positive limit, or `from == to`, the profile is done at once and stays at `from`. A distance or an intermediate out of range of an IQ gives `outOfRange`, and the profile is left empty |
 | `Step(period)` | Advances the clock by `period`. A done profile stays done |
 | `Position()` | The position at the clock. Once the move is done it is `to`, to the rounding of the sum |
 | `Velocity()` | The velocity at the clock, signed by the direction of the move |
@@ -148,9 +148,9 @@ The linked cost of the trapezoid, in bytes, from `SizeProfiles.cmake`: the image
 | Row | Text | RAM |
 |---|---|---|
 | `m4_trapezoid`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 544 | 392 |
-| `m0_iq_trapezoid`: `IQ<24>`, the planning in float (soft-float on Cortex-M0+) | 6532 | 392 |
+| `m0_iq_trapezoid`: `IQ<24>`, the planning in IQ (Cortex-M0+) | 2028 | 0 |
 
-The RAM is the data and bss of the probe image. The 392 bytes of a profile that takes a square root or a cube root are the C library's reent state that the math calls pull in (its `__sf` and impure data); the rate limiter calls no library function, so its RAM is 0. The planning calls `sqrt` in the triangle case. On Cortex-M0+ the IQ form pays for the float planning in software, which is most of its text.
+The RAM is the data and bss of the probe image. The 392 bytes of the float row are the C library's reent state that its square root call pulls in (its `__sf` and impure data); the IQ row and the rate limiter call no library function, so their RAM is 0. The planning takes the square root only in the triangle case, and an IQ profile takes it from `IQSqrt.h`.
 
 ---
 

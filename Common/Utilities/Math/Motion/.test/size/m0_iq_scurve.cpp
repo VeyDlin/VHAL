@@ -1,4 +1,4 @@
-// IQ S-curve, Cortex-M0+: the seven-segment plan in float, the walk in IQ<24>. The inputs are raw values of IQ<24>.
+// IQ S-curve, Cortex-M0+: the seven-segment plan and the walk in IQ<24>. The inputs are raw values of IQ<24>.
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Motion/SCurveProfile.h>
 

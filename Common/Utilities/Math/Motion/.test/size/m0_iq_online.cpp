@@ -1,4 +1,4 @@
-// IQ online trajectory, Cortex-M0+: the brake-then-move plan in float, the state in IQ<24>. The inputs are raw values of IQ<24>.
+// IQ online trajectory, Cortex-M0+: the brake-then-move plan and the state in IQ<24>. The inputs are raw values of IQ<24>.
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Motion/OnlineTrajectory.h>
 

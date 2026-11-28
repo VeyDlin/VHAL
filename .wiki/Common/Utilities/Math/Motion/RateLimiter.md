@@ -132,7 +132,7 @@ void Use() {
 | `Get()` | The value |
 | `Reset(value)` | Sets the value without a step |
 | `Step(target)` | One step toward the target, with the builder's period. Exists when the builder has a `Period` |
-| `Step(target, period)` | One step toward the target over `period` seconds. Exists when the builder has no `Period` |
+| `Step(target, period)` | One step toward the target over `period` seconds. Exists when the builder has no `Period`. A negative `period` counts as zero, so the value does not move |
 | `SetSymmetric(slope)` | Sets the slope of a symmetric limiter. Exists for `Symmetric` only |
 | `SetRising(slope)` | Sets the rising slope. Exists for `Rising` and `Falling` only |
 | `SetFalling(slope)` | Sets the falling slope. Exists for `Rising` and `Falling` only |
@@ -176,9 +176,9 @@ The linked cost of each configuration, in bytes, from `SizeProfiles.cmake`: the 
 | Row | Text | RAM |
 |---|---|---|
 | `m4_rate_symmetric_fixed`: `Symmetric`, `Period`, `Step(target)` | 40 | 0 |
-| `m4_rate_symmetric_dt`: `Symmetric`, `Step(target, period)`, `SetSymmetric` | 48 | 0 |
-| `m4_rate_asymmetric_dt`: `Rising`, `Falling`, `Step(target, period)`, both setters | 56 | 0 |
-| `m0_iq_rate_symmetric_dt`: `IQ<16>`, `Symmetric`, `Step(target, period)` | 120 | 0 |
+| `m4_rate_symmetric_dt`: `Symmetric`, `Step(target, period)`, `SetSymmetric` | 60 | 0 |
+| `m4_rate_asymmetric_dt`: `Rising`, `Falling`, `Step(target, period)`, both setters | 68 | 0 |
+| `m0_iq_rate_symmetric_dt`: `IQ<16>`, `Symmetric`, `Step(target, period)` | 72 | 0 |
 
 A symmetric limiter keeps one slope field and an asymmetric one two. A limiter with a builder `Period` has no period argument.
 

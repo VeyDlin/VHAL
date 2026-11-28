@@ -1,4 +1,4 @@
-// IQ trapezoid, Cortex-M0+: the planning runs in float, the steps in IQ<24>. The inputs are raw values of IQ<24>.
+// IQ trapezoid, Cortex-M0+: the planning and the steps in IQ<24>. The inputs are raw values of IQ<24>.
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Motion/TrapezoidalProfile.h>
 
