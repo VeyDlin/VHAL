@@ -156,7 +156,7 @@ public:
 		out.psiQrS = constants.K7 * psiQsS - constants.K8 * in.iqsS;
 
 		// Compute the rotor flux angle
-		out.thetaFlux = atan2(out.psiQrS, out.psiDrS) / TWO_PI;
+		out.thetaFlux = atan2(out.psiQrS, out.psiDrS) * T(0.159154943091895); // 1 / (2 pi)
 		if (out.thetaFlux < T(0)) {
 			out.thetaFlux += T(1);
 		}

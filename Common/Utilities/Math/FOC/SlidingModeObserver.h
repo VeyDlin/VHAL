@@ -105,8 +105,8 @@ public:
 		eBeta  = eBeta  + Kslf * (zBeta  - eBeta);
 
 		// Rotor angle calculator -> Theta = atan(-Ealpha, Ebeta)
-		constexpr T twoPi = T(6.28318530717958);
-		out.theta = atan2(-eAlpha, eBeta) / twoPi;
+		constexpr T inverseTwoPi = T(0.159154943091895); // 1 / (2 pi), a multiply instead of a divide
+		out.theta = atan2(-eAlpha, eBeta) * inverseTwoPi;
 		if (out.theta < T(0)) {
 			out.theta += T(1);
 		}

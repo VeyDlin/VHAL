@@ -36,7 +36,7 @@ public:
 		constexpr T SQRT3_D2 = T(0.8660254037844386); // sqrt(3) / 2
 
 		T tmp1 = in.beta;
-		T tmp2 = (in.beta / T(2)) + (SQRT3_D2 * in.alpha);
+		T tmp2 = (in.beta * T(0.5)) + (SQRT3_D2 * in.alpha);
 		T tmp3 = tmp2 - tmp1;
 
 		// sector determination
@@ -77,13 +77,13 @@ public:
 		constexpr T SQRT3_D2 = T(0.8660254037844386); // sqrt(3) / 2
 
 		T Va = in.alpha; // Inv Clarke
-		T Vb = -(in.alpha / T(2)) + (SQRT3_D2 * in.beta);
-		T Vc = -(in.alpha / T(2)) - (SQRT3_D2 * in.beta);
+		T Vb = -(in.alpha * T(0.5)) + (SQRT3_D2 * in.beta);
+		T Vc = -(in.alpha * T(0.5)) - (SQRT3_D2 * in.beta);
 
 		T Vmax = max(max(Va, Vb), Vc);
 		T Vmin = min(min(Va, Vb), Vc);
 
-		T Vcommon = (Vmax + Vmin) / T(2);
+		T Vcommon = (Vmax + Vmin) * T(0.5);
 
 		out.phaseA = Va - Vcommon;
 		out.phaseB = Vb - Vcommon;
@@ -97,7 +97,7 @@ public:
 		constexpr T SQRT3_D2 = T(0.8660254037844386); // sqrt(3) / 2
 
 		T Va = in.beta;
-		T Vb = (in.beta / T(2)) + (SQRT3_D2 * in.alpha);
+		T Vb = (in.beta * T(0.5)) + (SQRT3_D2 * in.alpha);
 		T Vc = Vb - Va;
 
 		// sector determination
