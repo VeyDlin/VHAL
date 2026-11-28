@@ -4,6 +4,7 @@
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorSet.h>
 #include <Drivers/Interface/USB/Device/USBFunction.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
@@ -1234,7 +1235,7 @@ private:
 
 	// Reads a little-endian 16-bit field. The caller checks that both bytes exist.
 	static uint16 ReadUInt16(std::span<const uint8> bytes, std::size_t offset) {
-		return static_cast<uint16>(bytes[offset] | (bytes[offset + 1] << 8));
+		return ByteConverter::Get<uint16, ByteOrder::little>(bytes, offset);
 	}
 
 

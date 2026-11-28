@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include "MscCdb.h"
 #include "MscHost.h"
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -32,20 +33,6 @@ constexpr uint32 Tag = 0x12345678;
 inline constexpr std::array<uint8, 6> TestUnitReady{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 inline constexpr std::array<uint8, 6> Inquiry{ 0x12, 0x00, 0x00, 0x00, 36, 0x00 };
 inline constexpr std::array<uint8, 6> RequestSense{ 0x03, 0x00, 0x00, 0x00, 18, 0x00 };
-
-
-// READ(10) and WRITE(10): opcode, the block address (big endian) and the transfer length in blocks (big endian).
-constexpr std::array<uint8, 10> Cdb10(uint8 opcode, uint32 lba, uint16 count) {
-	std::array<uint8, 10> cdb{};
-	cdb[0] = opcode;
-	cdb[2] = static_cast<uint8>((lba >> 24) & 0xFF);
-	cdb[3] = static_cast<uint8>((lba >> 16) & 0xFF);
-	cdb[4] = static_cast<uint8>((lba >> 8) & 0xFF);
-	cdb[5] = static_cast<uint8>(lba & 0xFF);
-	cdb[7] = static_cast<uint8>((count >> 8) & 0xFF);
-	cdb[8] = static_cast<uint8>(count & 0xFF);
-	return cdb;
-}
 
 
 inline constexpr std::array<uint8, 10> Read1 = Cdb10(0x28, 0, 1);
@@ -508,7 +495,40 @@ void ShortCommandBlockIsInvalidField() {
 }
 
 
+// The two wrappers as literal bytes, written from the Mass Storage Bulk-Only Transport 1.0 specification. The command block wrapper
+// (section 5.1) is 31 bytes: dCBWSignature "USBC" (55 53 42 43), dCBWTag, dCBWDataTransferLength, bmCBWFlags, bCBWLUN, bCBWCBLength,
+// then the 16-byte command block area. The command status wrapper (section 5.2) is 13 bytes: dCSWSignature "USBS" (55 53 42 53),
+// dCSWTag, dCSWDataResidue, bCSWStatus. The fields are little-endian. The device takes the literal CBW and answers with a CSW at the
+// offsets of section 5.2.
+void CaseLiteralWrappers() {
+	Device fixture;
+	Attach(fixture);
+	BotHost host(fixture.sim, fixture.device);
+
+	// Tag 0x12345678, 36 bytes expected in the data stage with flags 0x80 (device to host), LUN 0, a 6-byte TEST UNIT READY
+	// and ten zero bytes of the command block area.
+	constexpr std::array<uint8, MscCbwLength> wire = {
+		0x55, 0x53, 0x42, 0x43,
+		0x78, 0x56, 0x34, 0x12,
+		0x24, 0x00, 0x00, 0x00,
+		0x80,
+		0x00,
+		0x06,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+	};
+	Outcome outcome = host.RawCbw(wire);
+	SIM_EXPECT_EQ(outcome.cbw, ResultStatus::ok);
+	SIM_EXPECT_EQ(outcome.cswStatus, ResultStatus::ok);
+	SIM_EXPECT(outcome.csw.valid);
+	SIM_EXPECT_EQ(outcome.csw.tag, 0x12345678u);
+	SIM_EXPECT_EQ(outcome.csw.residue, 36u);
+	SIM_EXPECT_EQ(outcome.csw.status, MscStatusPassed);
+}
+
+
 int main() {
+	CaseLiteralWrappers();
 	CaseOneHnEqualsDn();
 	CaseTwoHnLessThanDi();
 	CaseThreeHnLessThanDo();

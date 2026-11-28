@@ -5,6 +5,7 @@
 #include <Adapter/Utilities/USBTypes.h>
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorUtility.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Device Firmware Upgrade 1.1: the interface codes, the class requests, the states and status codes of the state machine
@@ -137,8 +138,8 @@ constexpr USBDfuFunctional ParseUSBDfuFunctional(std::span<const uint8> descript
 		if (descriptors[offset + 1] == DfuFunctionalDescriptorType && length == DfuFunctionalDescriptorLength) {
 			functional.found = true;
 			functional.attributes = descriptors[offset + 2];
-			functional.detachTimeoutMs = static_cast<uint16>(descriptors[offset + 3] | (descriptors[offset + 4] << 8));
-			functional.transferSize = static_cast<uint16>(descriptors[offset + 5] | (descriptors[offset + 6] << 8));
+			functional.detachTimeoutMs = ByteConverter::Get<uint16, ByteOrder::little>(descriptors, offset + 3);
+			functional.transferSize = ByteConverter::Get<uint16, ByteOrder::little>(descriptors, offset + 5);
 			return functional;
 		}
 
@@ -198,9 +199,7 @@ constexpr std::array<uint8, 6> MakeUSBDfuStatusResponse(DfuStatus status, uint32
 	std::array<uint8, 6> bytes{};
 	uint32 poll = pollTimeoutMs > 0xFFFFFF ? 0xFFFFFF : pollTimeoutMs;
 	bytes[0] = static_cast<uint8>(status);
-	bytes[1] = static_cast<uint8>(poll & 0xFF);
-	bytes[2] = static_cast<uint8>((poll >> 8) & 0xFF);
-	bytes[3] = static_cast<uint8>((poll >> 16) & 0xFF);
+	ByteConverter::Put<3, ByteOrder::little>(bytes, 1, poll);
 	bytes[4] = static_cast<uint8>(state);
 	bytes[5] = 0;
 	return bytes;

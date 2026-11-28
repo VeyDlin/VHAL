@@ -7,6 +7,7 @@
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorUtility.h>
 #include <System/System.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Shared pieces of the fluent builder. A chain is evaluated in a constant expression: the application writes it inside a
@@ -34,8 +35,7 @@ struct USBBuildBuffer {
 
 
 	constexpr void Put16(uint16 value) {
-		Put(static_cast<uint8>(value & 0xFF));
-		Put(static_cast<uint8>(value >> 8));
+		Append(ByteConverter::ToBytes<uint16, ByteOrder::little>(value));
 	}
 
 

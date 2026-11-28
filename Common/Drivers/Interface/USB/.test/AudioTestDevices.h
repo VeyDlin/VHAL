@@ -9,6 +9,7 @@
 #include <Drivers/Interface/USB/Class/Audio/USBAudioBuilder.h>
 #include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
 #include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -282,9 +283,7 @@ template<std::size_t Count>
 std::array<uint8, Count * 2> SamplesToBytes(const std::array<int16, Count>& samples) {
 	std::array<uint8, Count * 2> bytes{};
 	for (std::size_t index = 0; index < Count; index++) {
-		uint16 value = static_cast<uint16>(samples[index]);
-		bytes[2 * index] = static_cast<uint8>(value & 0xFF);
-		bytes[2 * index + 1] = static_cast<uint8>(value >> 8);
+		ByteConverter::Put<uint16, ByteOrder::little>(bytes, 2 * index, static_cast<uint16>(samples[index]));
 	}
 
 	return bytes;

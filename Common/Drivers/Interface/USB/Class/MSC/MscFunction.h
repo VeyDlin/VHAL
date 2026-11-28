@@ -5,6 +5,7 @@
 #include <Drivers/Memory/BlockDevice/IBlockDevice.h>
 #include <System/System.h>
 #include <Utilities/Callback/Delegate.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -578,9 +579,9 @@ private:
 		}
 
 		uint32 residue = command.transferred <= command.hostLength ? command.hostLength - command.transferred : 0;
-		StoreU32Le(csw, 0, MscCswSignature);
-		StoreU32Le(csw, 4, command.tag);
-		StoreU32Le(csw, 8, residue);
+		ByteConverter::Put<uint32, ByteOrder::little>(csw, 0, MscCswSignature);
+		ByteConverter::Put<uint32, ByteOrder::little>(csw, 4, command.tag);
+		ByteConverter::Put<uint32, ByteOrder::little>(csw, 8, residue);
 		csw[12] = command.status;
 
 		cswPending = false;
@@ -604,7 +605,7 @@ private:
 	// Takes a CBW: checks it, reads the command block, decides the command and starts its data stage.
 	void HandleCbw(USBDeviceContext& context, uint32 byteCount) {
 		std::span<const uint8> wrapper(cbw.data(), MscPacketSize);
-		if (byteCount != MscCbwLength || LoadU32Le(wrapper, 0) != MscCbwSignature) {
+		if (byteCount != MscCbwLength || ByteConverter::Get<uint32, ByteOrder::little>(wrapper, 0) != MscCbwSignature) {
 			Invalid(context);
 			return;
 		}
@@ -618,8 +619,8 @@ private:
 		bool meaningful = (flags & 0x7F) == 0 && lun == 0 && (commandLength & 0xE0) == 0 && commandLength >= 1 && commandLength <= MscCommandLength;
 
 		command = Command();
-		command.tag = LoadU32Le(wrapper, 4);
-		command.hostLength = LoadU32Le(wrapper, 8);
+		command.tag = ByteConverter::Get<uint32, ByteOrder::little>(wrapper, 4);
+		command.hostLength = ByteConverter::Get<uint32, ByteOrder::little>(wrapper, 8);
 		command.hostIn = (flags & MscFlagDataIn) != 0;
 		stage = Stage::Command;
 
@@ -965,22 +966,20 @@ private:
 			return;
 		}
 
-		StoreU32Be(data, 0, blockCount - 1);
-		StoreU32Be(data, 4, blockSize);
+		ByteConverter::Put<uint32, ByteOrder::big>(data, 0, blockCount - 1);
+		ByteConverter::Put<uint32, ByteOrder::big>(data, 4, blockSize);
 		Answer(static_cast<uint32>(ReadCapacityLength));
 	}
 
 
 	// Current/maximum capacity list: one descriptor of the block count, the code (formatted media, or no media), and the block length.
 	void DecodeReadFormatCapacities(std::span<const uint8> cdb) {
-		uint32 allocation = LoadU16Be(cdb, 7);
+		uint32 allocation = ByteConverter::Get<uint16, ByteOrder::big>(cdb, 7);
 		std::fill_n(data.begin(), ReadFormatCapacitiesLength, static_cast<uint8>(0));
 		data[3] = 8;
-		StoreU32Be(data, 4, presentCache ? blockCount : 0);
+		ByteConverter::Put<uint32, ByteOrder::big>(data, 4, presentCache ? blockCount : 0);
 		data[8] = presentCache ? 0x02 : 0x03;
-		data[9] = static_cast<uint8>((blockSize >> 16) & 0xFF);
-		data[10] = static_cast<uint8>((blockSize >> 8) & 0xFF);
-		data[11] = static_cast<uint8>(blockSize & 0xFF);
+		ByteConverter::Put<3, ByteOrder::big>(data, 9, blockSize);
 		Answer(std::min<uint32>(allocation, static_cast<uint32>(ReadFormatCapacitiesLength)));
 	}
 
@@ -1006,7 +1005,7 @@ private:
 			return;
 		}
 
-		uint32 allocation = LoadU16Be(cdb, 7);
+		uint32 allocation = ByteConverter::Get<uint16, ByteOrder::big>(cdb, 7);
 		std::fill_n(data.begin(), ModeSense10Length, static_cast<uint8>(0));
 		data[1] = static_cast<uint8>(ModeSense10Length - 2);
 		data[3] = readOnlyCache ? 0x80 : 0x00;
@@ -1037,8 +1036,8 @@ private:
 
 	// READ(10) and WRITE(10): the block range and the transfer length in blocks. A write to a protected medium fails before any data moves.
 	void DecodeMediumTransfer(std::span<const uint8> cdb, bool write) {
-		uint32 firstBlock = LoadU32Be(cdb, 2);
-		uint32 count = LoadU16Be(cdb, 7);
+		uint32 firstBlock = ByteConverter::Get<uint32, ByteOrder::big>(cdb, 2);
+		uint32 count = ByteConverter::Get<uint16, ByteOrder::big>(cdb, 7);
 
 		if (!presentCache) {
 			Refuse(MscSenseNotPresent);
@@ -1081,8 +1080,8 @@ private:
 			return;
 		}
 
-		uint32 firstBlock = LoadU32Be(cdb, 2);
-		uint32 count = LoadU16Be(cdb, 7);
+		uint32 firstBlock = ByteConverter::Get<uint32, ByteOrder::big>(cdb, 2);
+		uint32 count = ByteConverter::Get<uint16, ByteOrder::big>(cdb, 7);
 		if (!presentCache) {
 			Refuse(MscSenseNotPresent);
 			return;
@@ -1291,34 +1290,4 @@ private:
 		for (std::size_t index = 0; index < target.size(); index++) {
 			target[index] = index < text.size() ? static_cast<uint8>(text[index]) : static_cast<uint8>(' ');
 		}
-	}
-
-
-	static uint32 LoadU32Le(std::span<const uint8> bytes, std::size_t offset) {
-		return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) | (static_cast<uint32>(bytes[offset + 2]) << 16) | (static_cast<uint32>(bytes[offset + 3]) << 24);
-	}
-
-
-	static uint32 LoadU32Be(std::span<const uint8> bytes, std::size_t offset) {
-		return (static_cast<uint32>(bytes[offset]) << 24) | (static_cast<uint32>(bytes[offset + 1]) << 16) | (static_cast<uint32>(bytes[offset + 2]) << 8) | static_cast<uint32>(bytes[offset + 3]);
-	}
-
-
-	static uint32 LoadU16Be(std::span<const uint8> bytes, std::size_t offset) {
-		return (static_cast<uint32>(bytes[offset]) << 8) | static_cast<uint32>(bytes[offset + 1]);
-	}
-
-
-	static void StoreU32Le(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-		for (std::size_t index = 0; index < 4; index++) {
-			bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-		}
-	}
-
-
-	static void StoreU32Be(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-		for (std::size_t index = 0; index < 4; index++) {
-			bytes[offset + index] = static_cast<uint8>((value >> (8 * (3 - index))) & 0xFF);
-		}
-	}
-};
+	}};
