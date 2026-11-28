@@ -1,7 +1,7 @@
 #include <Utilities/Math/PID/Controller.h>
 
 
-// A PI with an integrator limit, output limits and an output rate limit, at a fixed rate: the current loop of the design.
+// A PI with an integrator limit, output limits and an output rate limit, at a fixed rate: the shape of a current loop.
 using Pid = PID::Controller<+[] {
 	return PID::Builder<float>()
 		.Proportional(5.0f)

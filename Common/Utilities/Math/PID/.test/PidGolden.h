@@ -1,8 +1,8 @@
 #pragma once
-// Golden sequences of the PID controller before the PID modules: the outputs and the last errors of the old class
-// (PidController, removed by the PID track) on the inputs of Wave, recorded by a host program. The new controller must
-// reproduce them within the tolerances of TestPidGolden.cpp. The events column counts the stabilized events of a step.
-// Regenerating this file needs the old class; the cases and their parameters are in TestPidGolden.cpp.
+// Golden sequences of PidController, the class that the PID modules replaced: the outputs and the last errors on the inputs of
+// Wave, recorded by a host program. The PID::Controller configurations must reproduce them within the tolerances of TestPidGolden.cpp.
+// The events column counts the stabilized events of a step. Regenerating this file needs PidController; the cases and their
+// parameters are in TestPidGolden.cpp.
 
 namespace PidGolden {
 

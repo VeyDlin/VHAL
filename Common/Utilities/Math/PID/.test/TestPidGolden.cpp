@@ -5,16 +5,16 @@
 #include <cstdio>
 
 
-// The new controller, configured to the old class's cases, reproduces the golden sequences of PidGolden.h within the tolerances below.
+// The PID::Controller configurations of the PidController cases reproduce the golden sequences of PidGolden.h within the tolerances below.
 // The sampling time is 1 ms in every case.
 //
 // Tolerance of the cases without a derivative filter: 1e-4 absolute. Outputs and errors are within 180 in magnitude, where a float ulp
-// is 1.5e-5. The new arithmetic differs from the old one in rounding only (the sampling time multiplies where the old class divided by
+// is 1.5e-5. The new arithmetic differs from PidController in rounding only (the sampling time multiplies where PidController divided by
 // the frequency), and the integrator, the only accumulator, takes at most 240 such roundings.
 //
-// Tolerance of the filter case: the old filter (PidController.h:553-584) differs in two ways, and the bound is the sum of both. (a) Its
-// integral lags one step: the integral of step k holds the error of step k - 1, so the difference is Ki Ts |e| at most. (b) Its filter is
-// forward Euler on the state, the new one backward Euler (the LowPassFilter of the filter track), so the filtered derivative differs by
+// Tolerance of the filter case: the filter of PidController (PidController.h:553-584) differs in two ways, and the bound is the sum of
+// both. (a) Its integral lags one step: the integral of step k holds the error of step k - 1, so the difference is Ki Ts |e| at most.
+// (b) Its filter is forward Euler on the state, the new one backward Euler (the LowPassFilter of the filter module), so the filtered derivative differs by
 // about 2 N Ts of its bound 2 N Kd max|e|. The bound is 2 N Ts (2 N Kd max|e|) + Ki Ts max|e|, with max|e| the largest golden error.
 
 

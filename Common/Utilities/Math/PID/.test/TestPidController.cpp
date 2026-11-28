@@ -3,8 +3,8 @@
 #include <cmath>
 
 
-// Host tests of the controller, kept from the class it replaces: a cyclic range that does not start at zero, the dead zone of a cyclic range
-// across the wrap point, the integrator limit, and a sampling frequency of zero, which keeps the output and stays finite.
+// Host tests of the controller, on the cases of the PidController tests: a cyclic range that does not start at zero, the dead zone of a
+// cyclic range across the wrap point, the integrator limit, and a sampling frequency of zero, which keeps the output and stays finite.
 
 
 namespace {

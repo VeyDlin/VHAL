@@ -181,17 +181,17 @@ void CheckBackCalculation() {
 }
 
 
-// The one known difference of back-calculation from the old class. The old filter form added the excess of the previous step
+// The one known difference of back-calculation from PidController. Its filter form added the excess of the previous step
 // (PidController.h:568, I(k) = I(k-1) + (Ki e + Kb excess(k-1)) Ts); the new form adds the excess of this step. In the saturated case of
-// CheckBackCalculation, the old form gives I = 5, 9.8, 14.36 after three steps and the new form 4.8, 9.36, 13.692. The integrator states
-// differ by 0.668 at step 3. The difference is not lost: the old form applies the excess one step later, so the output at step 4 (limits
-// widened, the excess is zero) is the same, 18.692, in both forms.
+// CheckBackCalculation, the PidController form gives I = 5, 9.8, 14.36 after three steps and the new form 4.8, 9.36, 13.692. The integrator
+// states differ by 0.668 at step 3. The difference is not lost: the PidController form applies the excess one step later, so the output at
+// step 4 (limits widened, the excess is zero) is the same, 18.692, in both forms.
 void CheckBackCalculationOldFormDifference() {
 	double kb = 50.0;
 	double ts = 0.001;
 	double c = 1000.0 * 5.0 * ts;
 
-	// The old form, simulated: the increment of step k carries the excess of step k - 1; the saturated output is 1.
+	// The PidController form, simulated: the increment of step k carries the excess of step k - 1; the saturated output is 1.
 	double oldIntegrator = 0.0;
 	double previousExcess = 0.0;
 	for (int step = 1; step <= 3; ++step) {
