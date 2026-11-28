@@ -315,29 +315,34 @@ private:
 	}
 
 
-	// The direct form I section for an IQ coefficient type. The denominator is rounded to the coefficient type first; the numerator is
-	// then derived from the stored denominator, so the DC gain of the stored section is 1 (up to the rounding of the numerator).
+	// The direct form I section for an IQ coefficient type. With K = tan(pi fc / fs), the damping d is K / Q (K / (A Q) for the peak)
+	// and n = 1 / (1 + d + K^2), the denominator is a1 = -2 + 2 n (2 K^2 + d) and a2 = 1 - 2 d n. The offsets from the constants are
+	// formed directly, so no subtraction of two nearly equal values takes place, and each offset is rounded once to the coefficient
+	// type. The stored a1 and a2 are then the constants plus those offsets, exact on the coefficient grid. The numerator is then derived
+	// from the stored denominator, so the DC gain of the stored section is 1 (up to the rounding of the numerator).
 	template<std::floating_point M>
 	static constexpr BiquadCoefficients<Coefficient> DirectForm(M g, M inverseQ, M amplitude) {
 		M kSquared = g * g;
 		M kOverQ = g * inverseQ;
-		M norm = M(1) / (M(1) + kOverQ + kSquared);
+		M damping = kOverQ;
+		if constexpr (Shape == BiquadShape::Peaking) {
+			damping = kOverQ / amplitude;
+		}
+		M norm = M(1) / (M(1) + damping + kSquared);
+		Coefficient offsetA1 = BiquadDetail::ToCoefficient<Coefficient>(M(2) * norm * (M(2) * kSquared + damping));
+		Coefficient offsetA2 = BiquadDetail::ToCoefficient<Coefficient>(M(-2) * damping * norm);
 
 		BiquadCoefficients<Coefficient> result;
+		result.a1 = Coefficient(-2) + offsetA1;
+		result.a2 = Coefficient(1) + offsetA2;
 		if constexpr (Shape == BiquadShape::Peaking) {
-			M kOverAQ = kOverQ / amplitude;
-			M peakNorm = M(1) / (M(1) + kOverAQ + kSquared);
-			result.a1 = BiquadDetail::ToCoefficient<Coefficient>(M(2) * (kSquared - M(1)) * peakNorm);
-			result.a2 = BiquadDetail::ToCoefficient<Coefficient>((M(1) - kOverAQ + kSquared) * peakNorm);
 			Coefficient dc = DenominatorAtDc(result.a1, result.a2);
 			Coefficient sum = dc - result.a1;
-			Coefficient difference = BiquadDetail::ToCoefficient<Coefficient>(M(2) * kOverQ * amplitude * peakNorm);
+			Coefficient difference = BiquadDetail::ToCoefficient<Coefficient>(M(2) * kOverQ * amplitude * norm);
 			result.b0 = (sum + difference) / 2;
 			result.b1 = result.a1;
 			result.b2 = (sum - difference) / 2;
 		} else {
-			result.a1 = BiquadDetail::ToCoefficient<Coefficient>(M(2) * (kSquared - M(1)) * norm);
-			result.a2 = BiquadDetail::ToCoefficient<Coefficient>((M(1) - kOverQ + kSquared) * norm);
 			Coefficient dc = DenominatorAtDc(result.a1, result.a2);
 			if constexpr (Shape == BiquadShape::LowPass) {
 				result.b0 = dc / 4;
@@ -361,8 +366,8 @@ private:
 	}
 
 
-	// 1 + a1 + a2 of the stored coefficients. (a1 + 2) and (a2 - 1) are exact for a1 near -2 and a2 near 1, so the sum keeps its small
-	// value; for IQ the sums are exact integers.
+	// 1 + a1 + a2 of the stored coefficients, as (a1 + 2) + (a2 - 1). For IQ the stored a1 is -2 plus its offset and a2 is 1 plus its
+	// offset, so both sums are exact integers and the result is the sum of the two stored offsets.
 	static constexpr Coefficient DenominatorAtDc(Coefficient a1, Coefficient a2) {
 		return (a1 + Coefficient(2)) + (a2 - Coefficient(1));
 	}
