@@ -2,11 +2,13 @@
 #include <Utilities/Math/Geometry/Rotation.h>
 #include <VhalCheck.h>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 
 // Host tests of the ZYX angles: a round trip of (30, -20, 10) degrees through the quaternion, the single-axis angles, the gimbal lock at
-// pitch pi / 2 and -pi / 2 (roll zero, the same rotation), and the float conversion within single precision.
+// pitch pi / 2 and -pi / 2 (roll zero, the same rotation), the rotation kept inside the band around the lock, and the float conversion
+// within single precision.
 
 
 namespace {
@@ -75,6 +77,59 @@ void CheckGimbalLock() {
 }
 
 
+// The angle of the relative rotation of two quaternions, in double. The vector part is used, so the angle is accurate near zero.
+template<typename T>
+double RotationError(const Quaternion<T>& actual, const Quaternion<T>& expected) {
+	Quaternion<double> left{
+		static_cast<double>(actual.w),
+		static_cast<double>(actual.x),
+		static_cast<double>(actual.y),
+		static_cast<double>(actual.z)
+	};
+	Quaternion<double> right{
+		static_cast<double>(expected.w),
+		static_cast<double>(expected.x),
+		static_cast<double>(expected.y),
+		static_cast<double>(expected.z)
+	};
+	Quaternion<double> relative = left.Conjugate() * right;
+	double vectorNorm = std::sqrt(relative.x * relative.x + relative.y * relative.y + relative.z * relative.z);
+	return 2.0 * std::atan2(vectorNorm, std::abs(relative.w));
+}
+
+
+// Inside the band around the lock, at distances from pi / 2 below the band's half-width and at 90 percent of it, both signs of pitch:
+// roll is zero, and the rotation is kept to within the distance of the input pitch from pi / 2, plus sixteen machine epsilons. The rotation
+// is compared, not the angles, because yaw takes the whole rotation.
+template<typename T>
+void CheckInsideGimbalBand() {
+	T epsilon = std::numeric_limits<T>::epsilon();
+	double band = 2.0 * std::sqrt(static_cast<double>(epsilon));
+	double distances[] = { 0.0, band / 4.0, band / 2.0, band * 0.9 };
+	double signs[] = { 1.0, -1.0 };
+	T rolls[] = { static_cast<T>(-2.5), static_cast<T>(-0.5), static_cast<T>(0.7), static_cast<T>(2.0) };
+	for (double distance : distances) {
+		for (double sign : signs) {
+			for (T roll : rolls) {
+				EulerZyx<T> angles;
+				angles.yaw = static_cast<T>(0.3);
+				angles.pitch = static_cast<T>(sign * (std::numbers::pi / 2.0 - distance));
+				angles.roll = roll;
+
+				Quaternion<T> attitude = FromEulerZyx(angles);
+				EulerZyx<T> lock = ToEulerZyx(attitude);
+				VHAL_CHECK_NEAR(lock.roll, 0.0, 0.0);
+
+				// The distance is taken from the pitch that was rounded into T, not from the requested one.
+				double actualDistance = std::abs(std::numbers::pi / 2.0 - std::abs(static_cast<double>(angles.pitch)));
+				double error = RotationError(FromEulerZyx(lock), attitude);
+				VHAL_CHECK(error <= actualDistance + 16.0 * static_cast<double>(epsilon));
+			}
+		}
+	}
+}
+
+
 // The conversion in float: the round trip holds within single precision.
 void CheckFloatRoundTrip() {
 	EulerZyx<float> angles;
@@ -97,6 +152,8 @@ int main() {
 	CheckRoundTrip();
 	CheckYawAlone();
 	CheckGimbalLock();
+	CheckInsideGimbalBand<double>();
+	CheckInsideGimbalBand<float>();
 	CheckFloatRoundTrip();
 	return VhalCheck::Finish("Euler");
 }

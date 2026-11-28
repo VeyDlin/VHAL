@@ -46,7 +46,7 @@ Quaternion<double> fromAngles = FromEulerZyx(angles);
 
 ## Gimbal lock
 
-At a pitch of plus or minus pi / 2 the roll and the yaw turn about the same axis, so only their combination is defined. When the pitch is within two machine epsilons of pi / 2, `ToEulerZyx` sets `roll` to zero and gives the whole rotation to `yaw`. The rotation is kept; the caller can compare `pitch` with pi / 2 to see that the lock occurred.
+At a pitch of plus or minus pi / 2 the roll and the yaw turn about the same axis, so only their combination is defined. When `|sin(pitch)| >= 1 - 2 eps`, where `eps` is the machine epsilon of `T`, the pitch is within about `2 sqrt(eps)` of pi / 2 (about 3e-8 for double and 7e-4 for float). `ToEulerZyx` then sets `roll` to zero and gives the whole rotation to `yaw`. The rotation is kept to within the distance of `pitch` from pi / 2, plus a few machine epsilons; the caller can compare `pitch` with pi / 2 to see that the lock occurred.
 
 ```cpp
 EulerZyx<double> lockAngles;

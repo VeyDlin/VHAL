@@ -16,8 +16,9 @@ struct EulerZyx {
 };
 
 
-// The ZYX angles of a unit quaternion. Near gimbal lock (|pitch| within two machine epsilons of pi / 2) roll is set to zero and the
-// whole rotation is given to yaw, so the rotation is kept; the caller can compare pitch with pi / 2 to see the lock.
+// The ZYX angles of a unit quaternion. Near gimbal lock (|sin(pitch)| >= 1 - 2 eps, so |pitch| is within about 2 sqrt(eps) of pi / 2)
+// roll is set to zero and the whole rotation is given to yaw. The rotation is kept to within the distance of pitch from pi / 2, plus a
+// few machine epsilons; the caller can compare pitch with pi / 2 to see the lock.
 template<MatrixScalar T>
 EulerZyx<T> ToEulerZyx(const Quaternion<T>& q) {
 	T sinePitch = std::clamp(T{2} * (q.w * q.y - q.z * q.x), T{-1}, T{1});
