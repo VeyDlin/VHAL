@@ -56,8 +56,8 @@ endfunction()
 
 
 # The limits of each row, in bytes of text and of RAM. A row above a limit fails the script. The RAM of the Cholesky rows is the C
-# library's errno block (_impure_data, 392 bytes), which the square root references on its error path; it is paid once per image,
-# not per factor.
+# library's impure data and stdio streams (_impure_data, 392 bytes), which the square root reaches through errno on its error path;
+# any image that calls sqrt pays it once, not per factor.
 set(vhalSizeLimit_MatrixCore_3_float 824)
 set(vhalSizeLimit_MatrixCore_3_double 1148)
 set(vhalSizeLimit_MatrixCore_6_float 828)

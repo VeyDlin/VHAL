@@ -39,6 +39,6 @@ Measured on a Cortex-M4 with `-Os` (`Matrix/.test/size/Size.cmake`, the text of 
 | `CholeskyFactor` | 6 | float | 1836 | 392 |
 | `CholeskyFactor` | 6 | double | 2608 | 392 |
 
-`MatrixCore` is the sum, difference, scalar product, product and transpose of two square matrices. `LuFactor` and `CholeskyFactor` are the factor and the inverse of one matrix. The 392 bytes of RAM in the Cholesky rows are the C library's `errno` block, which the square root references; the image pays it once, whichever function first uses a square root.
+`MatrixCore` is the sum, difference, scalar product, product and transpose of two square matrices. `LuFactor` and `CholeskyFactor` are the factor and the inverse of one matrix. The 392 bytes of RAM in the Cholesky rows are the C library's impure data and stdio streams (`_impure_data`), which the square root reaches through `errno` on its error path. Any image that calls `sqrt` pays them once, whichever function calls it first.
 
 Double costs more than float on a single-precision FPU, which has no double unit: the compiler calls software routines for each double operation.

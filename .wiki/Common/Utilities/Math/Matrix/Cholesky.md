@@ -21,6 +21,8 @@ Only the lower triangle of the input is read: the upper triangle may hold anythi
 
 A diagonal value of L that would be zero or negative means the matrix is not positive definite. `Factor` then returns `ResultStatus::singular`. The check also rejects a NaN.
 
+The check has no tolerance, unlike `LuDecomposition`. A singular positive semidefinite matrix can have a diagonal value that rounding leaves positive, and `Factor` then accepts it; `Solve` then divides by a value of rounding size. When the matrix may be singular, check the determinant or the solution.
+
 ## Members
 
 ### Factor
