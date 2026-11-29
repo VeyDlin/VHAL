@@ -65,6 +65,7 @@ uint64 ScheduleChunk(FakeLine& line, uint64 startUs, std::span<const uint8> byte
 std::array<uint8, 9> NineByteReply() {
 	std::array<uint8, 7> body = {0x01, 0x03, 0x04, 0x00, 0x0A, 0x00, 0x0B};
 	uint16 crc = Checksum::Crc16Modbus::Calculate(body);
+	// The CRC bytes are written out here, not with ByteConverter: the reply layout is spelled out independently of the code under test.
 	return {0x01, 0x03, 0x04, 0x00, 0x0A, 0x00, 0x0B, static_cast<uint8>(crc & 0xFF), static_cast<uint8>(crc >> 8)};
 }
 
@@ -73,6 +74,7 @@ std::array<uint8, 9> NineByteReply() {
 std::array<uint8, 8> EightByteRequest() {
 	std::array<uint8, 6> body = {0x01, 0x06, 0x00, 0x01, 0x00, 0x03};
 	uint16 crc = Checksum::Crc16Modbus::Calculate(body);
+	// The CRC bytes are written out here, not with ByteConverter: the request layout is spelled out independently of the code under test.
 	return {0x01, 0x06, 0x00, 0x01, 0x00, 0x03, static_cast<uint8>(crc & 0xFF), static_cast<uint8>(crc >> 8)};
 }
 

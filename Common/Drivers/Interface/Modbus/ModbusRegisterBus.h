@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Interface/Modbus/ModbusResult.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -67,8 +68,7 @@ private:
 		}
 
 		for (std::size_t index = 0; index < quantity; index++) {
-			in[2 * index] = static_cast<uint8>(words[index] >> 8);
-			in[2 * index + 1] = static_cast<uint8>(words[index] & 0xFF);
+			ByteConverter::Put<uint16, ByteOrder::big>(in, 2 * index, words[index]);
 		}
 
 		return ResultStatus::ok;
@@ -104,7 +104,7 @@ private:
 		std::size_t quantity = out.size() / 2;
 		std::array<uint16, 123> words{};
 		for (std::size_t index = 0; index < quantity; index++) {
-			words[index] = static_cast<uint16>((static_cast<uint16>(out[2 * index]) << 8) | out[2 * index + 1]);
+			words[index] = ByteConverter::Get<uint16, ByteOrder::big>(out, 2 * index);
 		}
 
 		ModbusResult result = quantity == 1

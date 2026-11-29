@@ -94,6 +94,7 @@ void TestCheck() {
 	// A broadcast frame is accepted by a caller that expects address 0. The CRC comes from the library, not from the framer.
 	std::array<uint8, 6> body = {0x00, 0x03, 0x00, 0x00, 0x00, 0x0A};
 	uint16 bodyCrc = Checksum::Crc16Modbus::Calculate(body);
+	// The CRC bytes are written out here, not with ByteConverter: the test checks the wire layout independently of the framer.
 	std::array<uint8, 8> broadcast = {0x00, 0x03, 0x00, 0x00, 0x00, 0x0A, static_cast<uint8>(bodyCrc & 0xFF), static_cast<uint8>(bodyCrc >> 8)};
 	SIM_EXPECT(RtuFramer::Check(broadcast, RtuFramer::BroadcastAddress) == ResultStatus::ok);
 	SIM_EXPECT(RtuFramer::Check(broadcast, 0x01) == ResultStatus::invalidData);
