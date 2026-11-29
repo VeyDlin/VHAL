@@ -7,6 +7,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
+#include <cstring>
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -97,7 +98,7 @@ public:
 			return ResultStatus::busy;
 		}
 
-		std::copy(packet.begin(), packet.end(), bytes.Data() + static_cast<std::size_t>(head) * SlotBytes);
+		CopySlotBytes(packet.data(), packet.size(), bytes.Data() + static_cast<std::size_t>(head) * SlotBytes);
 		lengths.Data()[head] = static_cast<LengthType>(packet.size());
 		flags.Data()[head] = packetFlags;
 		cursor.Produce(Slots, head, 1);
@@ -191,7 +192,7 @@ public:
 			if ((flags.Data()[slot] & flag) == 0) {
 				if (writeSlot != slot) {
 					LengthType length = lengths.Data()[slot];
-					std::copy_n(
+					CopySlotBytes(
 						bytes.Data() + static_cast<std::size_t>(slot) * SlotBytes,
 						length,
 						bytes.Data() + static_cast<std::size_t>(writeSlot) * SlotBytes);
@@ -263,6 +264,14 @@ private:
 	// The packet of a slot, in place. The slot must hold a packet.
 	std::span<const uint8> PacketAt(uint16 slot) const {
 		return std::span<const uint8>(bytes.Data() + static_cast<std::size_t>(slot) * SlotBytes, lengths.Data()[slot]);
+	}
+
+
+	// Copies count bytes of a packet between two slots, which do not overlap. A zero count gives no pointer to memcpy.
+	static void CopySlotBytes(const uint8* from, std::size_t count, uint8* to) {
+		if (count != 0) {
+			std::memcpy(to, from, count);
+		}
 	}
 
 

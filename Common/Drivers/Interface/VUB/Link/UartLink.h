@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 namespace VUB {
@@ -129,7 +130,7 @@ public:
 			return static_cast<std::size_t>(0);
 		}
 
-		std::copy_n(bytes.data(), count, txBuffer.data());
+		std::memcpy(txBuffer.data(), bytes.data(), count);
 
 		if (!hooked) {
 			InstallCallbacks();

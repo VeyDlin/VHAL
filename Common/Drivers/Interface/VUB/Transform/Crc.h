@@ -7,6 +7,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -95,7 +96,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		std::copy_n(in.data(), in.size(), out.data());
+		std::memcpy(out.data(), in.data(), in.size());
 		const Word crc = CrcType::Calculate(in);
 		for (std::size_t index = 0; index < growth; index++) {
 			out[in.size() + index] = static_cast<uint8>(crc >> (8 * BytePosition(index)));

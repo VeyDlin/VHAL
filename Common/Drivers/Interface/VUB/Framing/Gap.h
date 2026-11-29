@@ -9,6 +9,7 @@
 #include <Utilities/Time/Ticks.h>
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 namespace VUB {
@@ -139,7 +140,7 @@ public:
 			return ResultStatus::messageTooLong;
 		}
 
-		std::copy_n(in.data(), in.size(), out.data());
+		std::memcpy(out.data(), in.data(), in.size());
 		return in.size();
 	}
 

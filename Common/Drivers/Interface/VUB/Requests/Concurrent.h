@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 
@@ -73,7 +74,7 @@ public:
 	void Push(std::span<const uint8> packet, uint8 flags) {
 		std::size_t tail = (static_cast<std::size_t>(head) + used) % Count;
 		OutgoingPacket<Bytes>& entry = entries[tail];
-		std::copy_n(packet.data(), packet.size(), entry.bytes.data());
+		std::memcpy(entry.bytes.data(), packet.data(), packet.size());
 
 		entry.length = static_cast<uint16>(packet.size());
 		entry.flags = flags;

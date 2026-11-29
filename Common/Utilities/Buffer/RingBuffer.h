@@ -7,7 +7,9 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
+#include <cstring>
 #include <limits>
+#include <type_traits>
 #include <span>
 #include <utility>
 
@@ -134,9 +136,9 @@ public:
 		}
 
 		ElementType* items = storage.Data();
-		std::copy_n(elements.data(), firstSegment, &items[writeIndex]);
+		CopyElements(elements.data(), firstSegment, &items[writeIndex]);
 		if (count > firstSegment) {
-			std::copy_n(elements.data() + firstSegment, count - firstSegment, items);
+			CopyElements(elements.data() + firstSegment, count - firstSegment, items);
 		}
 		cursor.Produce(BufferSize, writeSlot, static_cast<uint16>(count));
 		LeaveSection();
@@ -192,8 +194,8 @@ public:
 		}
 
 		ElementType* items = storage.Data();
-		std::copy_n(&items[readSlot], firstSegment, out.data());
-		std::copy_n(items, count - firstSegment, out.data() + firstSegment);
+		CopyElements(&items[readSlot], firstSegment, out.data());
+		CopyElements(items, count - firstSegment, out.data() + firstSegment);
 		cursor.Consume(BufferSize, readSlot, static_cast<uint16>(count));
 		LeaveSection();
 
@@ -369,6 +371,21 @@ private:
 
 	typename Policy::template Storage<ElementType, slotCount> storage;
 	Cursor cursor;
+
+
+	// Copies count elements between two buffers that do not overlap. A trivially copyable type takes one memcpy, which is not memmove; a
+	// zero count copies nothing and gives no pointer to memcpy.
+	static void CopyElements(const ElementType* from, std::size_t count, ElementType* to) {
+		if (count == 0) {
+			return;
+		}
+
+		if constexpr (std::is_trivially_copyable_v<ElementType>) {
+			std::memcpy(to, from, count * sizeof(ElementType));
+		} else {
+			std::copy_n(from, count, to);
+		}
+	}
 
 
 	static void EnterSection() {

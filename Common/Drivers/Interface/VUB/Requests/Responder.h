@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -563,7 +564,7 @@ public:
 		if constexpr (Plan::answerHealth) {
 			if (this->builtInReply.held && this->builtInReply.length == 0) {
 				uint8* at = this->builtInReply.bytes.data() + RequestWire::FinalHeader;
-				std::copy_n(reinterpret_cast<const uint8*>(&counters), BuiltInWire::StackCountersBytes, at);
+				std::memcpy(at, reinterpret_cast<const uint8*>(&counters), BuiltInWire::StackCountersBytes);
 				PutLe16(at + BuiltInWire::StackCountersBytes, refused);
 				PutLe16(at + BuiltInWire::StackCountersBytes + 2, lateReplies);
 				PutLe16(at + BuiltInWire::StackCountersBytes + 4, eventsLost);

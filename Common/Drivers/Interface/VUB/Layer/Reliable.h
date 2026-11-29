@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -432,8 +433,8 @@ public:
 				return ResultStatus::invalidParameter;
 			}
 
-			std::copy_n(head.data(), headLength, out.data());
-			std::copy_n(in.data(), in.size(), out.data() + headLength);
+			std::memcpy(out.data(), head.data(), headLength);
+			std::memcpy(out.data() + headLength, in.data(), in.size());
 			if (piggyback) {
 				PopOwed();
 			}
@@ -481,9 +482,9 @@ public:
 		slot->dueUs = lastNowUs + TimeoutUs(1);
 		slot->state = SlotState::pending;
 		peer.inFlight++;
-		std::copy_n(in.data(), in.size(), slot->bytes.data() + header);
-		std::copy_n(head.data(), headLength, out.data());
-		std::copy_n(in.data(), in.size(), out.data() + headLength);
+		std::memcpy(slot->bytes.data() + header, in.data(), in.size());
+		std::memcpy(out.data(), head.data(), headLength);
+		std::memcpy(out.data() + headLength, in.data(), in.size());
 		if (piggyback) {
 			PopOwed();
 		}
@@ -1191,7 +1192,7 @@ private:
 		}
 
 		std::size_t slot = (static_cast<std::size_t>(held.head) + ahead) % WindowCapacity;
-		std::copy_n(payload.data(), payload.size(), held.payloads[slot].data());
+		std::memcpy(held.payloads[slot].data(), payload.data(), payload.size());
 		held.lengths[slot] = static_cast<uint16>(payload.size());
 		peer.seen |= bit;
 		return false;
@@ -1424,7 +1425,7 @@ private:
 		std::array<uint8, header> head{};
 		std::size_t headLength = PutHeader(head, fields);
 		std::size_t at = header - headLength;
-		std::copy_n(head.data(), headLength, slot.bytes.data() + at);
+		std::memcpy(slot.bytes.data() + at, head.data(), headLength);
 		Meta meta{};
 		if constexpr (resendsWanted) {
 			meta.flags = Meta::ResentBelowFlag;
