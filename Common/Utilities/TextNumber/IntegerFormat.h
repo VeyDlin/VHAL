@@ -66,6 +66,7 @@ constexpr size_t FormatInteger(std::span<char> output, T value, NumberBase base 
 		return 0;
 	}
 
+	// A loop, not std::copy_n: at -Os the copy_n call adds 16 to 24 bytes of Cortex-M4 text to the AT size rows.
 	for (size_t index = 0; index < length; index++) {
 		output[index] = text[index];
 	}
