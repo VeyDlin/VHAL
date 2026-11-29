@@ -41,6 +41,7 @@ set(vhalSizeRows
   "smallest current loop with Mtpa, IQ<24, 64>|SmallestIq64Mtpa.cpp"
   "typical current loop, float, two PI controllers|SizeCurrentFloat.cpp"
   "typical current loop, IQ<24, 64>, two PI controllers|SizeCurrentIq64.cpp"
+  "current loop with decoupling, IQ<24, 64>|SizeDecouplingIq64.cpp"
   "largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64>|SizeCurrentLargest.cpp"
   "smallest speed track loop: position over speed on the voltage path, IQ<24, 64>|SizePositionScaleIq64.cpp"
   "typical speed loop, IQ<24, 64>, current loop and speed loop|SizeSpeedIq64.cpp"
