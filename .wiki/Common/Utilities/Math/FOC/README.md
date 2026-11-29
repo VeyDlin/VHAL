@@ -654,6 +654,18 @@ void AdcInterrupt(float phaseA_voltage, float phaseB_voltage, float phaseC_volta
 
 ---
 
+## Closed-loop scenarios
+
+The closed-loop tests run the loops on the simulated plant of the sourced maxon EC 45 flat 251601 set (`Common/Utilities/Math/Simulation`): a surface PMSM with its rotor, the average inverter, the phase-current sense and a constant load. The harness (`Common/Utilities/Math/FOC/.test/ClosedLoopHarness.h`) takes the loop's three duties each tick, gives the motor the dq voltages they make on the bus, and returns the shaft angle and the phase currents to the loop. Every loop uses the decoupling of the set. The current loop runs at the 20 kHz tick, the speed loop at 500 Hz and the position loop at 100 Hz.
+
+- `TestClosedSpeedStep.cpp`: a speed step of 40 rad/s on the speed loop over the current loop, in double, float and IQ<24, 64>. The overshoot, the 10 to 90 percent rise time and the 2 percent settling time are compared with the continuous closed-loop speed model of the same gains, within the tolerance of the model's uncertainty box.
+- `TestClosedLoadStep.cpp`: the same speed with a 2 mN m load torque opposing the rotation, applied at 0.6 s. The speed is compared with the model (the step response and the load response) at every sample, and it returns to within 1 percent of the reference at the time the model gives.
+- `TestClosedHeavyInertia.cpp`: the rotor inertia times 20 with the same gains. The loop is stable (the largest pole of the model is at -1.5 per second), the overshoot and the settling time agree with the model, and the ratio of the heavy to the nominal settling time agrees with the model.
+- `TestClosedPositionShortWay.cpp`: a position step from 0 to 0.9 turns on the position loop (cyclic input) over the speed loop. The shaft takes the short way, -0.1 turns, across the turn, and settles to within 1e-4 turns.
+- `TestClosedFieldWeakening.cpp`: field weakening at 1.25 times the base speed (496 rad/s mechanical at a 9.6 V limit). The d current follows the field-weakening bound and the voltage stays at the limit. The voltage is 0.41 percent above the limit, the stator drop that the bound leaves out (FieldWeakening has no resistance), inside the design margin of 2 percent.
+
+Not built: the open-loop start followed by a switch to the absolute sensor, since the builder takes one angle source. Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
+
 ## Complete Examples
 
 
