@@ -42,7 +42,8 @@
 //   speed, voltage:    the double bounds (the speed reference is rounded to 2^-24 turns per period, a relative error of 1e-6 of the reference
 //                      speed, which is far below 1 percent, and the duties are rounded to 2^-25 of the bus, below 0.1 percent of the limit).
 //
-// The IQ<24, 64> instance of this scenario was run with the bounds above and left them, so it is not in this file (see main).
+// The IQ<24, 64> run uses the same bounds. Its first run left them because the harness passed an unwrapped mechanical angle, which
+// saturated the IQ range after 128 turns (the harness now wraps the angle, see ClosedLoopHarness.h); the bounds were not changed.
 //
 // Run time: 60000 ticks per number type, a few tens of milliseconds in a host Release build.
 
@@ -83,7 +84,7 @@ void CheckRun(const char* name) {
 	// and 0.4 is exact in float, so the value is the same for all three runs.
 	const ResultStatus limitStatus = loop.SetVoltageLimit(0.4f);
 	FOCCheck::Expect(limitStatus == ResultStatus::ok, "field weakening: the voltage limit is accepted", __LINE__);
-	const ResultStatus speedStatus = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond(reference));
+	const ResultStatus speedStatus = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond<T>(reference));
 	FOCCheck::Expect(speedStatus == ResultStatus::ok, "field weakening: the speed reference is accepted", __LINE__);
 
 	for (std::size_t tick = 0; tick < ticks; tick++) {
@@ -137,8 +138,7 @@ int main() {
 
 	CheckRun<double>("double");
 	CheckRun<float>("float");
-	// The IQ<24, 64> run is not in this file: it left its derived bounds (speed 0 rad/s against 620.4, d current stuck at +10 A, the
-	// limit never acting), so it is reported as a possible library defect and kept out of the commit.
+	CheckRun<IQ<24, 64>>("IQ<24, 64>");
 
 	return FOCCheck::Finish();
 }

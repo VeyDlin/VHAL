@@ -150,7 +150,7 @@ template<typename T>
 std::vector<double> RunLoadStep() {
 	ClosedLoop::Plant plant;
 	ClosedLoop::SpeedLoopOf<T> loop;
-	const ResultStatus status = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond(reference));
+	const ResultStatus status = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond<T>(reference));
 	FOCCheck::Expect(status == ResultStatus::ok, "load step: the reference is accepted", __LINE__);
 
 	std::vector<double> speeds;

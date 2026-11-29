@@ -8,6 +8,7 @@
 #include <Utilities/Math/Simulation/Motors/MaxonEc45Flat251601.h>
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 #include <Utilities/Math/Simulation/Plant.h>
+#include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/Simulation/Sensors/CurrentSense.h>
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <type_traits>
 #include <vector>
 
 
@@ -162,17 +164,42 @@ using HeavyPlant = Simulation::Plant<+[] {
 }>;
 
 
+// A double converted to the loop's number type at run time. The value must fit the type's range (NumberRange<T>::maxAbs): a value beyond
+// it would saturate in the conversion, so the check fails the test, with the value and the name of the quantity, and the conversion
+// is not made silently. A NaN fails the check too.
+template<typename T>
+T Checked(double value, const char* name) {
+	const double limit = NumberRange<T>::maxAbs;
+	if (!(std::fabs(value) <= limit)) {
+		char message[200];
+		std::snprintf(message, sizeof(message), "%s = %.9g is beyond the range %.9g of the number type", name, value, limit);
+		FOCCheck::Expect(false, message, __LINE__);
+	}
+	return FOCCheck::FromDouble<T>(value);
+}
+
+
+// The value of a speed reference as the setter of the loop takes it: a float for an IQ loop (IQ.h: no double on an IQ run-time path), and
+// the loop's own type otherwise.
+template<typename T = double>
+using SetterValue = std::conditional_t<IQType<T>, float, T>;
+
+
 // One tick of the loop on the plant: the loop reads the plant's shaft angle and phase currents, its duties become the dq voltage of the
 // motor, and the plant advances by one tick. The loop is any FOC::Loop whose builder has AbsoluteSensor, CurrentSense and SinePwm.
+// The mechanical angle is wrapped to [0, 1) turns before it is converted: an absolute sensor reads one turn, and an IQ<24, 64> holds
+// +-128 turns, so an unwrapped angle would saturate after 128 turns of rotation.
 template<typename PlantType, typename LoopType>
 void Tick(PlantType& plant, LoopType& loop) {
 	using T = typename LoopType::ValueType;
 	const Simulation::Rotor<double>& rotor = plant.template Get<Simulation::Rotor>();
 	const Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
 
-	const double mechanicalTurns = rotor.ThetaM() / (2.0 * pi);
-	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(mechanicalTurns))
-		.SetPhaseCurrents(FOCCheck::FromDouble<T>(sense.PhaseA() / currentBase), FOCCheck::FromDouble<T>(sense.PhaseB() / currentBase))
+	double mechanicalTurns = rotor.ThetaM() / (2.0 * pi);
+	mechanicalTurns -= std::floor(mechanicalTurns);
+	loop.SetMechanicalAngle(Checked<T>(mechanicalTurns, "mechanical angle (turns)"))
+		.SetPhaseCurrents(Checked<T>(sense.PhaseA() / currentBase, "phase current A (per unit)"),
+			Checked<T>(sense.PhaseB() / currentBase, "phase current B (per unit)"))
 		.Resolve();
 
 	const typename LoopType::Out out = loop.Get();
@@ -517,9 +544,10 @@ using FieldLoopOf = FOC::Loop<+[] {
 }>;
 
 
-// The mechanical speed (rad/s) as the electrical turns per second that SetSpeedReference takes.
-inline double ElectricalTurnsPerSecond(double mechanicalRadPerSecond) {
-	return mechanicalRadPerSecond * static_cast<double>(polePairs) / (2.0 * pi);
+// The mechanical speed (rad/s) as the electrical turns per second that SetSpeedReference takes, in the setter's type for the loop T.
+template<typename T = double>
+SetterValue<T> ElectricalTurnsPerSecond(double mechanicalRadPerSecond) {
+	return static_cast<SetterValue<T>>(mechanicalRadPerSecond * static_cast<double>(polePairs) / (2.0 * pi));
 }
 
 
