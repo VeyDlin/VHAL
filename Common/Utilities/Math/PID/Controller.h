@@ -412,20 +412,33 @@ public:
 
 	// The integral gain. With a fixed rate the stored coefficient Ki Ts is formed here, in the real type of the setup, and a coefficient
 	// beyond the range of the number type is refused with outOfRange; the old gain stays. A variable rate stores Ki itself.
+	// The answer of SetIntegral for a value, without setting anything.
 	template<typename F> requires SetterValue<F, Type>
-	ResultStatus SetIntegral(F value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
+	ResultStatus CheckIntegral(F value) const requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
 		if (!ValueFits<Type>(value)) {
 			return ResultStatus::outOfRange;
+		}
+		if constexpr (!Has<Tag::VariableRate>) {
+			SetupReal<Type> coefficient = static_cast<SetupReal<Type>>(ToNumber<Type>(value)) * SamplingTimeReal();
+			if (!ValueFits<Type>(coefficient)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		return ResultStatus::ok;
+	}
+
+
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetIntegral(F value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
+		ResultStatus status = CheckIntegral(value);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 		Type gain = ToNumber<Type>(value);
 		if constexpr (Has<Tag::VariableRate>) {
 			integralGain.value = gain;
 		} else {
-			SetupReal<Type> coefficient = static_cast<SetupReal<Type>>(gain) * SamplingTimeReal();
-			if (!ValueFits<Type>(coefficient)) {
-				return ResultStatus::outOfRange;
-			}
-			integralGain.value = RealFrom<Type>(coefficient);
+			integralGain.value = RealFrom<Type>(static_cast<SetupReal<Type>>(gain) * SamplingTimeReal());
 		}
 		return ResultStatus::ok;
 	}
@@ -433,29 +446,45 @@ public:
 
 	// The derivative gain. With a derivative filter the stored coefficient is recomputed: a gain whose coefficient is beyond the range of the
 	// number type is refused with outOfRange, and the old gain stays.
+	// The answer of SetDerivative for a value, without setting anything: a value whose filter coefficient or step coefficient is beyond the
+	// range of the number type is outOfRange.
 	template<typename F> requires SetterValue<F, Type>
-	ResultStatus SetDerivative(F value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
+	ResultStatus CheckDerivative(F value) const requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
 		if (!ValueFits<Type>(value)) {
 			return ResultStatus::outOfRange;
 		}
-		Type previous = derivativeGain.value;
-		derivativeGain.value = ToNumber<Type>(value);
 		if constexpr (Has<Tag::DerivativeFilter>) {
-			ResultStatus status = StoreFilterCoefficients(SamplingTimeReal());
-			if (status != ResultStatus::ok) {
-				derivativeGain.value = previous;
-				return status;
+			using Real = SetupReal<Type>;
+			Real corner = static_cast<Real>(configFilterFrequency);
+			Real coefficient = static_cast<Real>(ToNumber<Type>(value)) * corner / (Real(1) + corner * SamplingTimeReal());
+			if (!ValueFits<Type>(coefficient)) {
+				return ResultStatus::outOfRange;
 			}
 		}
 		if constexpr (stepDerivative) {
-			SetupReal<Type> previousValue = derivativeValue.value;
-			derivativeValue.value = static_cast<SetupReal<Type>>(value);
 			Type step = Type(0);
-			if (!DerivativeStepAt(derivativeValue.value, SamplingTimeReal(), step)) {
-				derivativeGain.value = previous;
-				derivativeValue.value = previousValue;
+			if (!DerivativeStepAt(static_cast<SetupReal<Type>>(value), SamplingTimeReal(), step)) {
 				return ResultStatus::outOfRange;
 			}
+		}
+		return ResultStatus::ok;
+	}
+
+
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetDerivative(F value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
+		ResultStatus status = CheckDerivative(value);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+		derivativeGain.value = ToNumber<Type>(value);
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			StoreFilterCoefficients(SamplingTimeReal());
+		}
+		if constexpr (stepDerivative) {
+			derivativeValue.value = static_cast<SetupReal<Type>>(value);
+			Type step = Type(0);
+			DerivativeStepAt(derivativeValue.value, SamplingTimeReal(), step);
 			derivativeStep.value = step;
 		}
 		return ResultStatus::ok;
@@ -854,10 +883,13 @@ private:
 	// The sum of a step is formed in Sum. An IQ type sums in its wide raw value, so a product beyond the range of the type does not
 	// saturate before the sum is complete, and Narrow saturates the sum once. A float or double is its own sum.
 	//
-	// Bound of the sum (IQ). Every term of a step is a product, a quotient or a scaled value returned by ProductOf, ScaledBy or QuotientOf,
-	// and each is clamped to +-2^(62 - Q) raw by Bounded. A step has at most five terms (P, D, feedforward or the stored state, I, back-
-	// calculation), each at most 2^(62 - Q) in magnitude, and the stored state is within the int32 range. So the sum is at most
-	// 5 * 2^(62 - Q) + 2^31 < 2^63 in magnitude, and no addition in a step overflows.
+	// Bound of the sum (IQ). The wide terms of a step are P, D and I: each is a ProductOf, QuotientOf or ScaledBy result, clamped to
+	// +-2^(62 - Q) raw by Bounded. The feedforward and the stored integrator state are int32 values (the type's own range). So the sum of
+	// a step is at most 3 * 2^(62 - Q) + 2 * 2^31 = 3 * 2^(62 - Q) + 2^32 in magnitude, below 2^63 for every Q, and no addition in a step
+	// overflows. The reason for the clamp is the 64-bit range: a product of two IQ raws is at most 2^62, so a term formed from one is exact
+	// until it is clamped here. In real units the term bound is +-2^(62 - 2Q), about +-16384 for iq24, which lies far outside the range of
+	// the type (+-128). A clamp changes a term only beyond that bound, so a sum of terms within the bound is exact; a sum with a term beyond the
+	// bound is wrong only when an opposing term brings it back inside the range, which the wiki states.
 	static Sum Bounded(Sum value) {
 		if constexpr (IQType<Type>) {
 			constexpr Sum limit = Sum(1) << (62 - Type::q);

@@ -42,10 +42,21 @@ private:
 
 
 public:
-    void SetPidCoefficients(Type p, Type i, Type d) {
+    // Sets the three gains, or none: the integral and the derivative are checked first, and the first refusal is returned without any
+    // gain being set. A proportional gain is never refused.
+    ResultStatus SetPidCoefficients(Type p, Type i, Type d) {
+        ResultStatus status = pidController.CheckIntegral(i);
+        if (status != ResultStatus::ok) {
+            return status;
+        }
+        status = pidController.CheckDerivative(d);
+        if (status != ResultStatus::ok) {
+            return status;
+        }
         pidController.SetProportional(p);
         pidController.SetIntegral(i);
         pidController.SetDerivative(d);
+        return ResultStatus::ok;
     }
 
 

@@ -184,7 +184,20 @@ void RunAllFor(const char* name) {
 }
 
 
+// SetPidCoefficients returns the status of the PID setters: ok for gains that fit the loop (before a rate is set the derivative's step is
+// Kd, which fits). The refusal path (Kd / Ts beyond the range once a rate is set) is in the PID tests of the controller.
+template<RealType Type>
+void CheckSetCoefficientsStatus() {
+	PidClimateControl<Type> control;
+	ExpectTrue(control.SetPidCoefficients(Type(1.0), Type(0.1), Type(0.05)) == ResultStatus::ok, __LINE__);
+}
+
+
 int main() {
+	CheckSetCoefficientsStatus<float>();
+	CheckSetCoefficientsStatus<IQ<16>>();
+	CheckSetCoefficientsStatus<IQ<24>>();
+
 	RunAllFor<float>("float");
 	RunAllFor<IQ<16>>("IQ<16>");
 	RunAllFor<IQ<20>>("IQ<20>");

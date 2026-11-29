@@ -51,6 +51,12 @@ PID: DeadZone needs CyclicInput(min, max)
 
 Builder methods take a `float` or a `double` (converted to the number type); an `IQ` takes a `float` only.
 
+An IQ step sums its terms in a 64-bit raw value of the same scale, so a term beyond the range of the type does not saturate before the
+sum is complete: the sum saturates once, at the output, and the output limits then clamp it as they always do. Each wide term (P, D and
+I) is clamped to +-2^(62 - 2Q) in real units, which is about +-16384 for `iq24`. That lies far outside the range of the type (+-128), so
+the clamp changes a term only beyond it. A sum is wrong only when a term beyond the bound is brought back into the range by an opposing
+term; a float or double is not clamped and has no such limit.
+
 ## Cost
 
 The table is measured with `vhal_size` (the test `PID.size.Size`), at `-Os`, as the controller's text and its RAM (the controller object)
