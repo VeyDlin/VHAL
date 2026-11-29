@@ -24,7 +24,7 @@ Servo servo;
 - The loop needs one angle source, one torque path and one modulator. The messages are `FOC: the loop needs one angle source`,
   `FOC: one angle source`, `FOC: one torque path: VoltageMode or CurrentLoop`, `FOC: the loop needs one modulator` and
   `FOC: one modulator`.
-- A module's own rules: `FOC: Zero needs AbsoluteSensor`, `FOC: FastTrig needs a float loop`, and for IQ the pole pairs must be below
+- A module's own rules: `FOC: Zero needs AbsoluteSensor or ResolverAngle`, `FOC: FastTrig needs a float loop`, and for IQ the pole pairs must be below
   `2^(31 - Q)`.
 - The methods are `constexpr` and return a new chain, so the chain is built at compile time.
 
@@ -65,8 +65,8 @@ Each module has one role. The steps of one tick run by role, in this order:
 
 | Order | Role | Module |
 |---|---|---|
-| 1 | `angleSource` | `AbsoluteSensor` |
-| 2 | `sensing` | (none yet) |
+| 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
+| 2 | `sensing` | `Alignment` |
 | 3 | `loops` | (none yet) |
 | 4 | `torque` | `VoltageMode` |
 | 5 | `modulation` | `SinePwm` |
@@ -77,5 +77,6 @@ Within a role, the steps run in the order of `ModuleList`. A module of role `opt
 ## Modules
 
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
-`SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `FOC.h` includes them and lists them in
+`SinePwm` in `Modules/Modulation/SinePwm.h`, `FastTrig` in `Modules/Option/FastTrig.h`, and `ResolverAngle` in
+`Modules/Angle/ResolverAngle.h`, `OpenLoop` in `Modules/Angle/OpenLoop.h`, and `Alignment` in `Modules/Angle/Alignment.h`. `FOC.h` includes them and lists them in
 `ModuleList`.

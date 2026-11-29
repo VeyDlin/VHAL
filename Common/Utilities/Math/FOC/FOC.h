@@ -3,6 +3,9 @@
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SinePwm.h>
+#include <Utilities/Math/FOC/Modules/Angle/Alignment.h>
+#include <Utilities/Math/FOC/Modules/Angle/OpenLoop.h>
+#include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
 #include <Utilities/Math/FOC/Modules/Option/FastTrig.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 
@@ -18,7 +21,10 @@ using ModuleList = TypeList::List<
 	Tag::ZeroOffset,
 	Tag::VoltageMode,
 	Tag::SinePwm,
-	Tag::FastTrig>;
+	Tag::FastTrig,
+	Tag::ResolverAngle,
+	Tag::OpenLoop,
+	Tag::Alignment>;
 
 
 template<typename Self, typename List>
