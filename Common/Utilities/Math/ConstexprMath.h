@@ -89,8 +89,9 @@ constexpr T Tangent(T x) {
 //
 // Every argument has a defined result. A NaN returns NaN. An argument above ln(largest) returns +infinity: 128 ln 2 for float and
 // 1024 ln 2 for double. An argument below ln(smallest normal) returns zero: -126 ln 2 for float and -1022 ln 2 for double, so the
-// result is never subnormal. Between those limits the result is normal and k stays in the range the reduction handles. The
-// accuracy above applies to the whole normal range, since the reduction error does not depend on k.
+// result is never subnormal. Between those limits the result is normal and k stays in the range the reduction handles: k times the
+// high part of ln 2 is exact for |k| <= 128 (float) and <= 1024 (double), and the rounding of k times the low part grows with |k|
+// but stays far below the accuracy above, which the tests check over the whole normal range.
 template<std::floating_point T>
 constexpr T Exponential(T x) {
 	constexpr bool single = std::is_same_v<T, float>;
@@ -122,7 +123,9 @@ constexpr T Exponential(T x) {
 	}
 
 	// 2^k is 2 * 2^(k - 1), so the power is at most 2^127 for float and 2^1023 for double, and the factor 2 folds into the sum.
-	// The product is exact unless the result overflows (k = 128 for float would not be a finite power).
+	// The product is exact unless the result overflows (k = 128 for float would not be a finite power). At the lowest k (-126 for
+	// float, -1022 for double) the power 2^(k - 1) is subnormal; the result is still normal, but an FPU in flush-to-zero mode
+	// returns 0 there, for x in [-126 ln 2, -125.5 ln 2) (float) and [-1022 ln 2, -1021.5 ln 2) (double).
 	return (sum * T(2)) * Detail::PowerOfTwo<T>(k - 1);
 }
 
