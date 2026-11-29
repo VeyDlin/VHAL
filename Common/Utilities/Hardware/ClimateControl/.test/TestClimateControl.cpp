@@ -80,7 +80,7 @@ void SwitchHeating(const char* name) {
 	RunLoop(control, 5);
 	ExpectTrue(index == 5, __LINE__);
 	ExpectTrue(holds == 1, __LINE__);
-	std::printf("switch heating %-8s calls %u, holds %u\n", name, index, holds);
+	std::printf("switch heating %-8s calls %lu, holds %lu\n", name, static_cast<unsigned long>(index), static_cast<unsigned long>(holds));
 }
 
 
@@ -112,7 +112,7 @@ void SwitchCooling(const char* name) {
 	RunLoop(control, 5);
 	ExpectTrue(index == 5, __LINE__);
 	ExpectTrue(holds == 1, __LINE__);
-	std::printf("switch cooling %-8s calls %u, holds %u\n", name, index, holds);
+	std::printf("switch cooling %-8s calls %lu, holds %lu\n", name, static_cast<unsigned long>(index), static_cast<unsigned long>(holds));
 }
 
 
@@ -141,7 +141,7 @@ void PidHeatingBelow(const char* name) {
 	RunLoop(control, 3);
 	ExpectTrue(commands == 3, __LINE__);
 	ExpectTrue(holds == 0, __LINE__);
-	std::printf("pid heating %-8s below hold: commands %u, holds %u\n", name, commands, holds);
+	std::printf("pid heating %-8s below hold: commands %lu, holds %lu\n", name, static_cast<unsigned long>(commands), static_cast<unsigned long>(holds));
 }
 
 
@@ -168,7 +168,7 @@ void PidAtHold(const char* name) {
 	RunLoop(control, 2);
 	ExpectTrue(commands == 0, __LINE__);
 	ExpectTrue(holds == 1, __LINE__);
-	std::printf("pid heating %-8s at hold: commands %u, holds %u\n", name, commands, holds);
+	std::printf("pid heating %-8s at hold: commands %lu, holds %lu\n", name, static_cast<unsigned long>(commands), static_cast<unsigned long>(holds));
 }
 
 

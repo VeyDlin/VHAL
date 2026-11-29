@@ -65,9 +65,13 @@ part as it is used.
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---------------|--------:|-------:|---------:|--------:|
-| Smallest PI, `FixedRate` | 120 | 32 | 3324 | 32 |
-| PI with integrator limit, output limits and output rate limit | 280 | 44 | 4008 | 44 |
-| Largest configuration: every module, variable rate | 1676 | 152 | 6356 | 152 |
-| IQ PI (`iq24`), `FixedRate` | 456 | 32 | 3164 | 32 |
+| Smallest PI, `FixedRate` | 108 | 32 | 3312 | 32 |
+| PI with integrator limit, output limits and output rate limit | 268 | 44 | 3996 | 44 |
+| Largest configuration: every module, variable rate | 1692 | 152 | 6400 | 152 |
+| IQ PI (`iq24`), `FixedRate` | 356 | 32 | 3068 | 32 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
+
+The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364): the setters
+and the rate were restructured to check before they set (`CheckSamplingFrequency`, `CheckIntegral`, `CheckDerivative`), which is the
+float code of that row. The cause has not been isolated to a symbol, so the attribution is open.
