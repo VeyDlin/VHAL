@@ -1,6 +1,7 @@
 #pragma once
 
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <cstdint>
 
 
@@ -331,12 +332,11 @@ private:
 
 
     static void PutBigEndian16(uint8 (&block)[BlockSize], uint8 offset, uint16 value) {
-        block[offset] = static_cast<uint8>(value >> 8);
-        block[offset + 1] = static_cast<uint8>(value & 0xFF);
+        ByteConverter::Put<uint16, ByteOrder::big>(block, offset, value);
     }
 
 
     static uint16 GetBigEndian16(const uint8 (&block)[BlockSize], uint8 offset) {
-        return static_cast<uint16>((static_cast<uint16>(block[offset]) << 8) | block[offset + 1]);
+        return ByteConverter::Get<uint16, ByteOrder::big>(block, offset);
     }
 };
