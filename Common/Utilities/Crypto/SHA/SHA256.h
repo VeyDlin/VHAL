@@ -77,9 +77,7 @@ public:
         }
 
         // Append length
-        for (int i = 7; i >= 0; --i) {
-            buffer[56 + i] = static_cast<uint8>(bitCount >> (8 * (7 - i)));
-        }
+        ByteConverter::Put<uint64, ByteOrder::big>(buffer, 56, bitCount);
         count += 8;
         Transform();
 
