@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/SPIAdapter.h>
+#include <Utilities/Time/Ticks.h>
 #include <cstring>
 
 
@@ -422,7 +423,7 @@ private:
 		uint64 tickStart = System::GetTick();
 
 		while(LL_SPI_IsActiveFlag_BSY(spiHandle)) {
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -517,7 +518,7 @@ private:
 			}
 
 			// The SPI stays enabled on timeout, as it does between transfers.
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				DrainFrames();
 				return ResultStatus::timeout;
 			}
