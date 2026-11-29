@@ -7,7 +7,8 @@
 #include <type_traits>
 
 
-// Host checks for the absolute angle source of the loop, with the smallest configuration (AbsoluteSensor, VoltageMode, SinePwm).
+// Host checks for the angle sources of the loop: AbsoluteSensor (with the smallest configuration: AbsoluteSensor, VoltageMode,
+// SinePwm) and ResolverAngle.
 // The duties at three mechanical angles are closed forms, derived here from the definitions:
 //   theta = wrap((mechanical - zero) * pole pairs), with 4 pole pairs and zero 0.1 turns;
 //   the duties are a = 0.5 + alpha, b = 0.5 - alpha/2 + sqrt3/2 beta, c = 0.5 - alpha/2 - sqrt3/2 beta, with
@@ -167,6 +168,73 @@ void ZeroSetterChecks(const char* name, double bound) {
 	}
 }
 
+
+// The duty error of a loop output against the closed form at electrical angle theta (turns), with the command.
+template<typename T>
+double DutyError(const FOC::LoopOut<T>& out, double theta) {
+	double alpha = -command * std::sin(2 * pi * theta);
+	double beta = command * std::cos(2 * pi * theta);
+	double reference[3] = {0.5 + alpha, 0.5 - alpha / 2 + sqrt3Half * beta, 0.5 - alpha / 2 - sqrt3Half * beta};
+	double error = 0;
+	for (int phase = 0; phase < 3; phase++) {
+		error = std::fmax(error, std::fabs(FOCCheck::ToDouble(out.duty[phase]) - reference[phase]));
+	}
+	return error;
+}
+
+
+// ResolverAngle with 4096 steps per turn and 4 pole pairs. The resolver scale 2^30 / 4096 is exact, so the mechanical angle of a count
+// c is (c mod 4096) / 4096 turn with no error, and the electrical angle is frac(4 * mechanical), exact in double. The counts are the
+// zero turn, a quarter, a half and a full turn, counts above 32767 (32768, 37888, 43008 and 65537, which a 16-bit count would wrap),
+// and negative counts (-1, -512, -1024).
+// Bounds, counted before the run. The angle is exact in both types (a multiple of 2^-12 turn), so the error is the duties only.
+// Float: the argument 2 pi theta rounds by half an ulp of at most 8 (2.4e-7 rad), times the command 0.25 (6e-8); the libm sine
+// adds about 6e-8 times 0.25, and the three duty roundings (half an ulp of a duty below 1, 3e-8 each). Total about 1.6e-7; the
+// bound is 2e-7. IQ<24, 64>: the table is within 1 LSB (6e-8) and the duty arithmetic within 3 LSB (1.8e-7); the bound is 5e-7.
+// The zero offset at run time: a raw count of 1536 is 0.375 turn, and with the zero 0.25 set by SetZeroOffset the angle is
+// 4 * 0.125 = 0.5 turn. A NaN is refused with invalidParameter and keeps the zero 0.25, so the duties stay those of 0.5 turn.
+template<typename T>
+void ResolverChecks(const char* name, double bound) {
+	using Resolved = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().ResolverAngle(4, 4096).VoltageMode().SinePwm();
+	}>;
+
+	int32 counts[] = {0, 512, 1024, 2048, 4096, 5000, 32767, 32768, 37888, 43008, 65537, -1, -512, -1024};
+	double maxError = 0;
+	for (int32 count : counts) {
+		double mechanical = static_cast<double>(((count % 4096) + 4096) % 4096) / 4096.0;
+		double theta = 4 * mechanical - std::floor(4 * mechanical);
+
+		Resolved loop;
+		loop.SetRaw(count).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
+		maxError = std::fmax(maxError, DutyError<T>(loop.Get(), theta));
+	}
+
+	char label[96];
+	std::snprintf(label, sizeof label, "ResolverAngle raw counts, quarter to full turns and wraps %s", name);
+	FOCCheck::Report(label, maxError, bound, __LINE__);
+
+	Resolved zeroed;
+	FOCCheck::Expect(zeroed.SetZeroOffset(FOCCheck::FromDouble<T>(0.25)) == ResultStatus::ok, "ResolverAngle SetZeroOffset accepts a number",
+		__LINE__);
+	zeroed.SetRaw(1536).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
+	FOC::LoopOut<T> before = zeroed.Get();
+	std::snprintf(label, sizeof label, "ResolverAngle with the zero 0.25 turn moves theta to 0.5 turn %s", name);
+	FOCCheck::Report(label, DutyError<T>(before, 0.5), bound, __LINE__);
+
+	// A float has NaN and infinity; an IQ has no NaN, so the refusal is checked for float only.
+	if constexpr (std::is_floating_point_v<T>) {
+		FOCCheck::Expect(zeroed.SetZeroOffset(std::nan("")) == ResultStatus::invalidParameter,
+			"ResolverAngle SetZeroOffset refuses NaN with invalidParameter", __LINE__);
+		zeroed.Resolve();
+		bool kept = true;
+		for (int phase = 0; phase < 3; phase++) {
+			kept = kept && zeroed.Get().duty[phase] == before.duty[phase];
+		}
+		FOCCheck::Expect(kept, "ResolverAngle SetZeroOffset keeps the previous zero after a refusal", __LINE__);
+	}
+}
+
 }
 
 
@@ -177,5 +245,7 @@ int main() {
 	MultiTurnChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	ZeroSetterChecks<float>("float", 1e-7);
 	ZeroSetterChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
+	ResolverChecks<float>("float", 2e-7);
+	ResolverChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	return FOCCheck::Finish();
 }

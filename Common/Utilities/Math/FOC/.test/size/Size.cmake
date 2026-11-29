@@ -33,7 +33,8 @@ message("|---|---:|---:|---:|---:|")
 set(vhalSizeRows
   "smallest loop, float, library sine and cosine|SmallestFloatLibm.cpp"
   "smallest loop, float, FastTrig|SmallestFloatFastTrig.cpp"
-  "smallest loop, IQ<24, 64>|SmallestIq64.cpp")
+  "smallest loop, IQ<24, 64>|SmallestIq64.cpp"
+  "resolver loop, IQ<24, 64>|ResolverIq64.cpp")
 
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
   vhalSizeProgram(baselineResult "Os" "${cpu}" "baseline-${cpu}" "${vhalSizeDir}/SizeBaseline.cpp")
