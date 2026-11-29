@@ -103,17 +103,20 @@ void CheckZeroFrequencyStaysFinite() {
 	Pid pid;
 	pid.SetSamplingFrequency(1000);
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
-	pid.SetSamplingFrequency(0);
+	// A rate of zero is refused, and the rate stays at 1000 Hz: the next call steps.
+	float before = pid.Get();
+	VHAL_CHECK(pid.SetSamplingFrequency(0) == ResultStatus::invalidParameter);
 	pid.SetFeedback(1.0f).Resolve();
 
 	VHAL_CHECK(std::isfinite(pid.Get()));
+	VHAL_CHECK(pid.Get() != before);
 }
 
 
-// With a sampling frequency of zero the controller keeps its output and its last error.
+// A controller stops with Freezable: while frozen it keeps its output and its last error.
 void CheckZeroFrequencyKeepsOutput() {
 	using Pid = PID::Controller<+[] {
-		return PID::Builder<float>().Proportional(1.0f).OutputLimits(-100.0f, 100.0f).TrackError().VariableRate();
+		return PID::Builder<float>().Proportional(1.0f).OutputLimits(-100.0f, 100.0f).TrackError().VariableRate().Freezable();
 	}>;
 
 	Pid pid;
@@ -121,7 +124,7 @@ void CheckZeroFrequencyKeepsOutput() {
 	pid.SetReference(5.0f).SetFeedback(2.0f).Resolve();
 	float before = pid.Get();
 
-	pid.SetSamplingFrequency(0);
+	pid.SetFrozen(true);
 	pid.SetFeedback(-10.0f).Resolve();
 
 	VHAL_CHECK(pid.Get() == before);

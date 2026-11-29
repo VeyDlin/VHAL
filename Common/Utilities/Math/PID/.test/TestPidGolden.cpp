@@ -68,10 +68,11 @@ Sequences Replay(Pid& pid, const Inputs& in) {
 		float reference = PidGolden::Wave(k, in.referenceSalt, in.referenceLow, in.referenceHigh);
 
 		if constexpr (Pid::template Has<PID::Tag::VariableRate>) {
-			pid.SetSamplingFrequency(in.zeroFrequency && k % 7 == 3 ? 0 : 1000);
+			pid.SetSamplingFrequency(1000);
 		}
 		if constexpr (Pid::template Has<PID::Tag::Freezable>) {
-			pid.SetFrozen(in.frozen && k >= 100 && k < 150);
+			// A stop is a freeze: a frozen controller keeps its output and state, as a zero rate did before a zero rate was refused.
+			pid.SetFrozen((in.frozen && k >= 100 && k < 150) || (in.zeroFrequency && k % 7 == 3));
 		}
 
 		pid.SetFeedback(feedback).SetReference(reference).Resolve();
@@ -253,6 +254,7 @@ void CheckZeroFrequency() {
 			.Integral(1.0f)
 			.OutputLimits(-10.0f, 10.0f)
 			.VariableRate()
+			.Freezable()
 			.TrackError();
 	}>;
 	Pid pid;

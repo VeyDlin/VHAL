@@ -267,7 +267,7 @@ run time too (see [Controller](Controller.md)).
 `GainSchedule(table)` takes the gains from the table at the schedule value (see [GainTable](GainTable.md)). The table gives the
 proportional, integral and derivative gains, so the schedule takes the place of those three modules: a `Proportional`, `Integral` or
 `Derivative` call with a schedule is refused. `FixedRate(hz)` is the sampling
-rate; `VariableRate()` takes it from `SetSamplingFrequency`, and a rate of zero keeps the output.
+rate; `VariableRate()` takes it from `SetSamplingFrequency`. A rate of zero is refused (`invalidParameter`); a controller stops with `Freezable()` and `SetFrozen(true)`.
 
 ```cpp
 using Scheduled = PID::Controller<+[] {

@@ -39,7 +39,10 @@ set(vhalSizeRows
   "smallest loop, IQ<24, 64>, with two-shunt current sensing|SmallestIq64Sense.cpp"
   "typical current loop, float, FastTrig, two PI controllers|SizeCurrentFloatFastTrig.cpp"
   "typical current loop, IQ<24, 64>, two PI controllers|SizeCurrentIq64.cpp"
-  "largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64>|SizeCurrentLargest.cpp")
+  "largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64>|SizeCurrentLargest.cpp"
+  "resolver loop, IQ<24, 64>|ResolverIq64.cpp"
+  "open loop, float, FastTrig|OpenLoopFastTrig.cpp"
+  "alignment, absolute sensor, IQ<24, 64>|AlignmentIq64.cpp")
 
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
   vhalSizeProgram(baselineResult "Os" "${cpu}" "baseline-${cpu}" "${vhalSizeDir}/SizeBaseline.cpp")

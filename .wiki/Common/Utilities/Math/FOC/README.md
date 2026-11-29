@@ -218,8 +218,9 @@ void Rotate(float iAlpha, float iBeta, float Vd, float Vq, float electricalAngle
 `FOC::Loop<Make>` assembles the blocks of this folder that a loop needs, from the modules chosen in `FOC::LoopBuilder<T>`. The smallest
 loop is an absolute angle sensor, a voltage torque path and a sine modulator: [Loop](Loop.md) and [LoopBuilder](LoopBuilder.md).
 
-The size table of the loop (`.test/size/Size.cmake`) has the smallest loops only: float with the library sine, float with FastTrig,
-and `IQ<24, 64>`. The typical and the largest configurations come with the modules that add them.
+The size table of the loop (`.test/size/Size.cmake`) has the smallest loops: float with the library sine, float with FastTrig,
+and `IQ<24, 64>`, and one typical row for each of `ResolverAngle` (IQ), `OpenLoop` (float with FastTrig) and `Alignment` (IQ). The
+largest configuration comes with the modules that add it.
 
 
 ### 3. PWM Generation

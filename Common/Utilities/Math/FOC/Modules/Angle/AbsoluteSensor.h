@@ -13,11 +13,11 @@
 // For IQ the product is exact up to the range of the number type, so the pole pairs must be below 2^(31 - Q).
 //
 // The zero offset is given to the builder (Zero, the build-time value) and can be changed while the loop runs (SetZeroOffset). The
-// zero is a field of this module's data, and it exists only in a loop that has Zero: a loop without it carries no zero field.
+// zero is a field of this module's data, and it exists only in a loop that has Zero or Alignment: any other loop carries no zero field.
 namespace FOC {
 
 
-// The zero field of the sensor data: present when the loop has Zero, absent otherwise.
+// The zero field of the sensor data: present when the loop has Zero or Alignment, absent otherwise.
 template<typename T, bool Zeroed>
 struct ZeroField {
 	T zeroOffset = T(0); // mechanical angle at electrical angle zero, turns
@@ -34,6 +34,8 @@ namespace Tag {
 
 struct AbsoluteSensor;
 struct ZeroOffset;
+struct Alignment;
+struct ResolverAngle;
 
 
 }
@@ -72,7 +74,7 @@ struct AbsoluteSensor : ModuleTag<Role::angleSource, AbsoluteSensor> {
 
 	// The run-time values of the sensor: the mechanical angle, and the zero when the loop has Zero.
 	template<RealType T, typename Chain>
-	struct Data : ZeroField<T, Chain::template Has<ZeroOffset>> {
+	struct Data : ZeroField<T, Chain::template Has<ZeroOffset> || Chain::template Has<Alignment>> {
 		T mechanical = T(0);
 	};
 
@@ -181,7 +183,7 @@ struct ZeroOffset : ModuleTag<Role::option, ZeroOffset> {
 
 	template<typename Chain>
 	static constexpr void Validate(const Chain&) {
-		Require<"FOC: Zero needs AbsoluteSensor">(Chain::template Has<AbsoluteSensor>);
+		Require<"FOC: Zero needs AbsoluteSensor or ResolverAngle">(Chain::template Has<AbsoluteSensor> || Chain::template Has<ResolverAngle>);
 	}
 
 
@@ -189,7 +191,11 @@ struct ZeroOffset : ModuleTag<Role::option, ZeroOffset> {
 	static constexpr void Init(const Chain& chain, Bus& bus) {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
-		AbsoluteSensor::SetZero(LoopAccess::template DataOf<AbsoluteSensor>(bus), config.value);
+		if constexpr (Chain::template Has<AbsoluteSensor>) {
+			AbsoluteSensor::SetZero(LoopAccess::template DataOf<AbsoluteSensor>(bus), config.value);
+		} else {
+			AbsoluteSensor::SetZero(LoopAccess::template DataOf<ResolverAngle>(bus), config.value);
+		}
 	}
 };
 
@@ -254,7 +260,11 @@ struct ZeroOffsetRuntime {
 		if (turns - turns != T(0)) {
 			return ResultStatus::invalidParameter;
 		}
-		Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::AbsoluteSensor>(static_cast<Self&>(*this)), turns);
+		if constexpr (Self::Config::template Has<Tag::AbsoluteSensor>) {
+			Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::AbsoluteSensor>(static_cast<Self&>(*this)), turns);
+		} else {
+			Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::ResolverAngle>(static_cast<Self&>(*this)), turns);
+		}
 		return ResultStatus::ok;
 	}
 };
