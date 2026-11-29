@@ -1,6 +1,7 @@
 #pragma once
 #include "RegexProgram.h"
 #include <Utilities/DataTypes.h>
+#include <algorithm>
 #include <cstddef>
 #include <string_view>
 
@@ -74,9 +75,7 @@ inline void RegexAddCaptureThread(
 
 	if (from != nullptr) {
 		uint16* seed = RegexWorkingSlots(list, slotCount);
-		for (std::size_t slot = 0; slot < slotCount; slot++) {
-			seed[slot] = from[slot];
-		}
+		std::copy_n(from, slotCount, seed);
 	}
 
 	std::size_t top = 0;
@@ -130,9 +129,7 @@ inline void RegexAddCaptureThread(
 			list.count++;
 			if (list.count < program.count) {
 				uint16* fresh = RegexWorkingSlots(list, slotCount);
-				for (std::size_t slot = 0; slot < slotCount; slot++) {
-					fresh[slot] = working[slot];
-				}
+				std::copy_n(working, slotCount, fresh);
 			}
 		}
 	}
