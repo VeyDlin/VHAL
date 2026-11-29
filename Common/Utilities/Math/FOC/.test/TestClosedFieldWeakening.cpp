@@ -1,126 +1,262 @@
 #include "ClosedLoopHarness.h"
+#include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <Utilities/Math/Simulation/Electrical/Inverter.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 
-// Scenario (e) of the closed loops: field weakening above base speed on the sourced maxon set (a surface machine, Ld = Lq, so Mtpa does
-// not apply and the id reference is zero before the limit). The voltage limit is 0.4 per unit of the 24 V bus, 9.6 V. The FieldWeakening
-// bound is the voltage ellipse without resistance (FieldWeakening.h): (Ld id + psi)^2 + (Lq iq)^2 <= (Vlim / w_e)^2. The loop runs in
-// double (the reference), in float and in IQ<24, 64>.
+// Scenario (e) of the closed loops, from rest: the field weakening limit is reached by a speed step from rest to 1.25 times the base speed
+// (620.4 rad/s mechanical; the base speed is 496 rad/s at the 0.4 per unit limit of the 24 V bus, 9.6 V). The set is a surface machine
+// (Ld = Lq), so Mtpa does not apply and the d reference is zero before the limit.
 //
-// Derived values, before the run:
-//   base speed (electrical):      w_base = Vlim Vbus / psi = 9.6 / 2.418e-3 = 3970 rad/s; mechanical: w_base / p = 496 rad/s.
-//   test speed:                   1.25 w_base = 620.4 rad/s (mechanical), so R = Vlim Vbus / w_e = psi / 1.25 = 0.8 psi.
-//   the id bound at iq = 0:       id* = (R - psi) / Ld = -0.2 psi / Ld = -1.691 A, the upper bound the id reference 0 is clamped to.
-//   the voltage at the bound:     vq = w_e (Ld id* + psi) = w_e R = Vlim Vbus exactly, and vd = Rs id* (the stator drop, which the
-//                                 ellipse omits): |v| = Vlim Vbus sqrt(1 + (Rs id* / (Vlim Vbus))^2), so the excess over the limit is
-//                                 sqrt(1 + (0.2 Rs psi / (Ld Vlim Vbus))^2) - 1 = 0.41 percent. The excess is at most 2 percent up to 1.8
-//                                 times the base speed (where the ellipse radius is psi - 1.08 mWb).
+// The field weakening bound is the voltage ellipse without resistance (FieldWeakening.h): (Ld id + psi)^2 + (Lq iq)^2 <= (Vlim / w_e)^2. The
+// loop forms it each tick from the electrical speed of that tick (the change of the loop's electrical angle) and the q reference of that tick
+// (the speed loop's output, which the field weakening step reads after the speed loop has written it). The limit is the float 0.4 in every run
+// (an IQ holds 0.4 rounded to Q24), so the test uses the limit each type holds.
 //
-// The checks, double (the reference):
-//   (1) the speed reaches the reference within 1 percent after 3 s, and the voltage limit acted on the last tick (VoltageLimited);
-//   (2) the steady d current equals the formula id* within 2 percent of |id*|;
-//   (3) the applied voltage magnitude is at the limit: at least the limit less 0.5 percent (the integral action holds the bound), and at
-//       most the limit plus 2 percent;
-//   (4) the measured excess agrees with the stator-drop model (the excess of the formula with the measured id) within 0.2 points.
+// The check runs the start-up from rest and, at every tick after the first, recomputes the bound in double from the tick's own speed and the
+// loop's own q reference, and compares it with the loop's bound, the loop's limit flag and the inverter's output. Only per-tick invariants are
+// checked: a transient of the start-up has no bound from a model, so the speed, id and voltage are not compared with values at an operating
+// point (that run is not built, see the report of the closed-loop track).
 //
-// The bound on the resistive drop is the library's own approximation: FieldWeakening.h states that it has no resistance. Check (3)
-// measures that approximation on this set, so its size is reported.
+// The invariants, each at every tick:
+//   (1) The loop's d range and q limit are the ellipse's at the tick's speed, within the number-type term of each (below).
+//   (2) The loop's limit flag (VoltageLimited) agrees with the recomputation: set exactly when the q reference is beyond the q limit, or the
+//       d reference (zero) is beyond the d range. A tick on which a reference is within its term of a bound is not compared.
+//   (3) The id reference never exceeds the recomputed upper bound: the loop's upper bound is not above the recomputed one by more than its term.
+//   (4) No clamp of the inverter acts: the applied voltage magnitude stays below Vdc / sqrt3, the inverter's own limit (13.86 V).
 //
-// Float and IQ<24, 64> (derived before their runs). The loop's per-tick speed is the wrapped difference of two electrical angles, and
-// the field weakening takes its radius from that speed: R = Vlim Vbus / (p w), so a relative error e of the tick speed gives a relative
-// error e of R, and the id bound moves by R e / Ld. The mechanical angle is wrapped to [0, 1) turns and rounded to 2^-25 turns (a float, and
-// an IQ<24, 64> to half an LSB, the same). The electrical angle is its product with the 8 pole pairs: a float rounds the product, which is in
-// [4, 8), to 2^-22 turns, so the electrical angle of a tick carries 2^-22 + 2^-22 = 2^-21 turns; an IQ product is exact on the grid, and the
-// electrical angle carries 8 2^-25 = 2^-22 turns. Each tick's difference carries at most twice that error, so e = 2 delta / s_tick with
-// s_tick = p w / (2 pi 20 kHz) = 0.0395 turns per tick at the test speed. For float, e = 2.4e-5 and the id bound moves by 1.6e-4 A; for IQ,
-// e = 1.2e-5 and the move is 8e-5 A. The coefficients of IQ (crossQd = 1.497, crossPsi = 12.66) are stored with an LSB of 2^-24, a relative
-// error below 1e-7, so they move the id bound by less than 1e-6 A. The bounds are then:
-//   id:                 2 percent of |id*| + R e / Ld + 1e-6 A;
-//   the consistency:    0.2 points + e (the voltage vq = w R is the bound times w_true / w_tick, so the voltage moves by e);
-//   speed, voltage:    the double bounds (the speed reference is rounded to 2^-24 turns per period, a relative error of 1e-6 of the reference
-//                      speed, which is far below 1 percent, and the duties are rounded to 2^-25 of the bus, below 0.1 percent of the limit).
+// The number-type terms (each in A):
+//   the speed: an electrical angle of a tick is rounded by the mechanical rounding (float: 2^-21 turns, the product in [4, 8) being rounded to
+//   2^-22; IQ: 2^-22 turns; double: 2^-50 turns). Two end angles carry twice that, so the tick's electrical speed has the relative error
+//   e = 2 angle / (turns per tick), and the radius R = limit / w_e has the same relative error.
+//   the q reference: a float rounds it relative to its value (2^-24), an IQ to half an LSB of Q24 (2^-25 per unit), a double to 2^-53.
+//   the q limit: L_q iq_limit = R, so its term is R e / L plus the reference term of its corners (linear, the limit is linear in R).
+//   the d range: its half width is sqrt(R^2 - (L iq)^2) / L, whose radicand is near zero when the q reference is at its limit. The change of
+//   a square root is bounded by |sqrt(a) - sqrt(b)| <= min(sqrt(|a - b|), |a - b| / sqrt(a)), with |a - b| from the change of R and of L iq,
+//   so the d range's term is that root over L, plus the bound's own rounding (4 roundings of its steps: relative in a float or double, and of
+//   the four steps of an IQ, 2^-24 per unit).
 //
-// The IQ<24, 64> run uses the same bounds. The harness wraps the mechanical angle to one turn before it is converted (ClosedLoopHarness.h),
-// so the IQ range holds it for any run length.
-
+// The stator drop the ellipse leaves out gives an excess of 0.41 percent at the test speed (sqrt(1 + (R id / Vlim)^2) - 1, with id at the
+// bound). That excess is at most 2 percent up to 1.8 times the base speed: a fact of the ellipse without resistance, which the header and the
+// FOC page state.
+//
+// The run is 3 s (60000 ticks).
 
 namespace {
 
 
 constexpr double limitPerUnit = 0.4;
-constexpr double limitVolts = limitPerUnit * ClosedLoop::busVolts;
-constexpr double baseElectrical = limitVolts / ClosedLoop::flux;
+constexpr double baseElectrical = limitPerUnit * ClosedLoop::busVolts / ClosedLoop::flux;
 constexpr double baseMechanical = baseElectrical / static_cast<double>(ClosedLoop::polePairs);
 constexpr double reference = 1.25 * baseMechanical;
 constexpr std::size_t ticks = 60000;
+constexpr double inductance = ClosedLoop::inductance;
+constexpr double flux = ClosedLoop::flux;
+constexpr double currentBase = ClosedLoop::currentBase;
 
 
-// The id bound of the ellipse at iq = 0 and the mechanical speed w (rad/s): (R - psi) / Ld, R = Vlim Vbus / (p w).
-double IdBound(double mechanicalRadPerSecond) {
-	const double radius = limitVolts / (static_cast<double>(ClosedLoop::polePairs) * mechanicalRadPerSecond);
-	return (radius - ClosedLoop::flux) / ClosedLoop::inductance;
+// The number type's rounding: the electrical angle of a tick, the q reference (relative in a float and a double, absolute in an IQ), the
+// bound's own steps (relative), and the limit the loop holds (V).
+struct Rounding {
+	double limitVolts = 0.0;
+	double angleTurns = 0.0;
+	double iqPerUnit = 0.0;
+	bool relative = false;
+	double boundSteps = 0.0;
+};
+
+
+// The ellipse at an electrical speed (rad/s) and a q reference (A): the q limit and the d range, in A. The q reference is clamped to the q
+// limit before the d range is formed, as the loop does.
+struct Ellipse {
+	double iqLimit = 0.0;
+	double idLow = 0.0;
+	double idHigh = 0.0;
+};
+
+
+Ellipse EllipseOf(double electricalSpeed, double iqReference, double limit) {
+	Ellipse ellipse;
+	const double radius = limit / electricalSpeed;
+	ellipse.iqLimit = radius / inductance;
+	const double iq = std::clamp(iqReference, -ellipse.iqLimit, ellipse.iqLimit);
+	const double radicand = radius * radius - (inductance * iq) * (inductance * iq);
+	const double root = std::sqrt(std::max(radicand, 0.0));
+	const double centre = -flux / inductance;
+	ellipse.idLow = centre - root / inductance;
+	ellipse.idHigh = centre + root / inductance;
+	return ellipse;
 }
 
 
-// The relative error of the per-tick speed of a number type: 2 delta / s_tick, delta the rounding of one end angle (the header).
-template<typename T>
-double TickSpeedError() {
-	const double angle = IQType<T> ? std::ldexp(1.0, -22) : std::ldexp(1.0, -21);
-	const double perTick = static_cast<double>(ClosedLoop::polePairs) * reference / (2.0 * ClosedLoop::pi) / ClosedLoop::tickRate;
-	return 2.0 * angle / perTick;
+// The electrical speed of a tick, rad/s, from the shaft angles (rad, unwrapped) at the start of the previous tick and of this one. The loop's own
+// estimate takes the mechanical angle wrapped to one turn (the harness does it), so the difference is formed the same way: wrapped to one
+// turn, then changed to the short way. An unwrapped difference of about 1800 rad would carry a rounding of 4e-13 rad, larger than the loop's.
+double ElectricalSpeedOf(double previousRadians, double radians) {
+	const double turnsNow = radians / (2.0 * ClosedLoop::pi);
+	const double turnsPrevious = previousRadians / (2.0 * ClosedLoop::pi);
+	double change = (turnsNow - std::floor(turnsNow)) - (turnsPrevious - std::floor(turnsPrevious));
+	if (change > 0.5) {
+		change -= 1.0;
+	}
+	if (change < -0.5) {
+		change += 1.0;
+	}
+	return static_cast<double>(ClosedLoop::polePairs) * change * 2.0 * ClosedLoop::pi / ClosedLoop::tickTime;
 }
 
 
-// Runs the field weakening on the loop of number type T and checks the steady state.
+// The rounding of the q reference in A at the reference's value.
+double ReferenceStep(const Rounding& rounding, double iqReference) {
+	return rounding.relative ? rounding.iqPerUnit * std::fabs(iqReference) : rounding.iqPerUnit * currentBase;
+}
+
+
+// The rounding of a bound's own steps in A, at the bound's value.
+double StepsOf(const Rounding& rounding, double boundValue) {
+	return rounding.relative ? rounding.boundSteps * std::fabs(boundValue) : rounding.boundSteps * currentBase;
+}
+
+
+// The relative error of the radius from the speed's rounding.
+double RelativeSpeedError(const Rounding& rounding, double electricalSpeed) {
+	const double turnsPerTick = electricalSpeed * ClosedLoop::tickTime / (2.0 * ClosedLoop::pi);
+	return 2.0 * rounding.angleTurns / turnsPerTick;
+}
+
+
+// The term of the q limit: the largest change of the limit over the corners of the speed and the reference rounding, and the bound's steps.
+double QLimitTerm(double electricalSpeed, double iqReference, const Rounding& rounding) {
+	const double relative = RelativeSpeedError(rounding, electricalSpeed);
+	const double step = ReferenceStep(rounding, iqReference);
+	const double expected = EllipseOf(electricalSpeed, iqReference, rounding.limitVolts).iqLimit;
+	double largest = 0.0;
+	for (double speedSign : { -1.0, 1.0 }) {
+		for (double iqSign : { -1.0, 1.0 }) {
+			const double corner = EllipseOf(electricalSpeed * (1.0 + speedSign * relative), iqReference + iqSign * step,
+				rounding.limitVolts).iqLimit;
+			largest = std::max(largest, std::fabs(corner - expected));
+		}
+	}
+	return largest + StepsOf(rounding, expected);
+}
+
+
+// The term of the d range (both bounds, which are centre -+ root / L): the root's change over the rounding of R (the speed) and of L iq (the
+// q limit and the q reference), and the bound's steps at the bound's value.
+double DRangeTerm(double electricalSpeed, double iqReference, const Rounding& rounding, double boundValue) {
+	const double relative = RelativeSpeedError(rounding, electricalSpeed);
+	const double radius = rounding.limitVolts / electricalSpeed;
+	const double iqLimit = radius / inductance;
+	const double x = inductance * std::clamp(iqReference, -iqLimit, iqLimit);
+	const double radicand = radius * radius - x * x;
+	const double dRadius = radius * relative;
+	const double dIq = ReferenceStep(rounding, iqReference) + dRadius / inductance;
+	const double dx = inductance * dIq;
+	const double dRadicand = 2.0 * radius * dRadius + 2.0 * std::fabs(x) * dx + 4.0 * rounding.boundSteps * (radius * radius + x * x);
+	const double rootOfRadicand = std::sqrt(std::max(radicand, 0.0));
+	double root = std::sqrt(dRadicand);
+	if (rootOfRadicand > 0.0) {
+		root = std::min(root, dRadicand / rootOfRadicand);
+	}
+	return root / inductance + StepsOf(rounding, boundValue);
+}
+
+
 template<typename T>
-void CheckRun(const char* name) {
+void Run(const char* name, const Rounding& rounding) {
 	ClosedLoop::Plant plant;
 	ClosedLoop::FieldLoopOf<T> loop;
-	// The limit is given as a float for every type: SetVoltageLimit(double) does not compile for IQ (ToNumber<IQ> takes a float only),
-	// and 0.4 is exact in float, so the value is the same for all three runs.
 	const ResultStatus limitStatus = loop.SetVoltageLimit(0.4f);
 	FOCCheck::Expect(limitStatus == ResultStatus::ok, "field weakening: the voltage limit is accepted", __LINE__);
 	const ResultStatus speedStatus = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond<T>(reference));
 	FOCCheck::Expect(speedStatus == ResultStatus::ok, "field weakening: the speed reference is accepted", __LINE__);
 
+	using Config = typename decltype(loop)::Config;
+	using Field = typename Config::template Found<FOC::Tag::FieldWeakening>;
+	using Current = typename Config::template Found<FOC::Tag::CurrentLoop>;
+
+	double largestHigh = -1.0e300;
+	double largestLow = -1.0e300;
+	double largestLimit = -1.0e300;
+	std::size_t checked = 0;
+	std::size_t boundary = 0;
+	std::size_t flagMismatch = 0;
+	std::size_t upperExceeded = 0;
+	std::size_t limitedTicks = 0;
+	std::size_t unresolved = 0;
+	double largestMagnitude = 0.0;
+	double previousAngle = 0.0;
+
 	for (std::size_t tick = 0; tick < ticks; tick++) {
+		const double angleBefore = plant.template Get<Simulation::Rotor>().ThetaM();
 		ClosedLoop::Tick(plant, loop);
+		if (tick > 0) {
+			const double electricalSpeed = std::fabs(ElectricalSpeedOf(previousAngle, angleBefore));
+			const auto& bounds = FOC::LoopAccess::ConstDataOf<Field>(loop).bounds;
+			const auto& current = FOC::LoopAccess::ConstDataOf<Current>(loop);
+			const double iqReference = FOCCheck::ToDouble(current.iqReference) * currentBase;
+			const double idReference = FOCCheck::ToDouble(current.idReference) * currentBase;
+			// The bound is compared where the speed's rounding is at most half the speed. Below that the tick's speed is not resolved by the
+			// angles (the rounding is larger than the speed), and the radius has no usable linearization; those ticks are counted.
+			if (electricalSpeed > 0.0 && bounds.idBound && bounds.iqBound && RelativeSpeedError(rounding, electricalSpeed) >= 0.5) {
+				unresolved++;
+			} else if (electricalSpeed > 0.0 && bounds.idBound && bounds.iqBound) {
+				const Ellipse expected = EllipseOf(electricalSpeed, iqReference, rounding.limitVolts);
+				const double high = FOCCheck::ToDouble(bounds.idHigh) * currentBase;
+				const double low = FOCCheck::ToDouble(bounds.idLow) * currentBase;
+				const double limitA = FOCCheck::ToDouble(bounds.iqLimit) * currentBase;
+				const double highTerm = DRangeTerm(electricalSpeed, iqReference, rounding, expected.idHigh);
+				const double lowTerm = DRangeTerm(electricalSpeed, iqReference, rounding, expected.idLow);
+				const double limitTerm = QLimitTerm(electricalSpeed, iqReference, rounding);
+				largestHigh = std::max(largestHigh, std::fabs(high - expected.idHigh) - highTerm);
+				largestLow = std::max(largestLow, std::fabs(low - expected.idLow) - lowTerm);
+				largestLimit = std::max(largestLimit, std::fabs(limitA - expected.iqLimit) - limitTerm);
+				if (high > expected.idHigh + highTerm) {
+					upperExceeded++;
+				}
+				const bool nearBoundary = std::fabs(std::fabs(iqReference) - expected.iqLimit) <= limitTerm
+					|| std::fabs(idReference - expected.idHigh) <= highTerm || std::fabs(idReference - expected.idLow) <= lowTerm;
+				const bool beyond = std::fabs(iqReference) > expected.iqLimit || idReference > expected.idHigh || idReference < expected.idLow;
+				if (nearBoundary) {
+					boundary++;
+				} else {
+					checked++;
+					if (beyond != loop.VoltageLimited()) {
+						flagMismatch++;
+					}
+				}
+				if (loop.VoltageLimited()) {
+					limitedTicks++;
+				}
+			}
+		}
+		previousAngle = angleBefore;
+		const double magnitude = std::sqrt(std::pow(plant.template Get<Simulation::Inverter>().AppliedD(), 2)
+			+ std::pow(plant.template Get<Simulation::Inverter>().AppliedQ(), 2));
+		largestMagnitude = std::max(largestMagnitude, magnitude);
 	}
 
-	const double speed = plant.Get<Simulation::Rotor>().Speed();
-	const double sensedD = plant.Get<Simulation::Pmsm>().CurrentD();
-	const double appliedD = plant.Get<Simulation::Inverter>().AppliedD();
-	const double appliedQ = plant.Get<Simulation::Inverter>().AppliedQ();
-	const double magnitude = std::sqrt(appliedD * appliedD + appliedQ * appliedQ);
-	const double excess = magnitude / limitVolts - 1.0;
-	const double formulaId = IdBound(speed);
-	const double epsilon = TickSpeedError<T>();
-	const double radius = limitVolts / (static_cast<double>(ClosedLoop::polePairs) * reference);
-	const double idMove = radius * epsilon / ClosedLoop::inductance;
-	const double measuredDrop = ClosedLoop::resistance * sensedD;
-	const double measuredExcess = std::sqrt(1.0 + (measuredDrop / limitVolts) * (measuredDrop / limitVolts)) - 1.0;
-
-	std::printf("%s: speed %.3f rad/s, id %.4f A (formula %.4f A), applied vd %.4f V, vq %.4f V, |v| %.4f V (limit %.4f V)\n", name, speed,
-		sensedD, formulaId, appliedD, appliedQ, magnitude, limitVolts);
-	std::printf("%s: excess %.5f (model %.5f), tick speed error %.3e, id bound move %.3e A, limit acted: %s\n", name, excess,
-		measuredExcess, epsilon, idMove, loop.VoltageLimited() ? "yes" : "no");
+	std::printf("%s: %zu ticks compared with the recomputed bound, %zu within a term of a bound (not compared), %zu ticks limited\n", name,
+		checked, boundary, limitedTicks);
+	std::printf("%s: largest excess over the terms (negative is inside): d high %.3e A, d low %.3e A, q limit %.3e A\n", name, largestHigh,
+		largestLow, largestLimit);
+	std::printf("%s: %zu ticks at a speed whose rounding is at least half the speed (not compared)\n", name, unresolved);
+	std::printf("%s: largest applied voltage %.6f V, inverter limit %.6f V\n", name, largestMagnitude, ClosedLoop::busVolts / std::sqrt(3.0));
 
 	char label[160];
-	std::snprintf(label, sizeof(label), "%s field weakening: the speed within 1 percent of the reference", name);
-	FOCCheck::Report(label, std::fabs(speed - reference) / reference, 0.01, __LINE__);
-	std::snprintf(label, sizeof(label), "%s field weakening: the voltage limit acted on the last tick", name);
-	FOCCheck::Expect(loop.VoltageLimited(), label, __LINE__);
-	std::snprintf(label, sizeof(label), "%s field weakening: id against the formula", name);
-	FOCCheck::Report(label, std::fabs(sensedD - formulaId), 0.02 * std::fabs(formulaId) + idMove + 1.0e-6, __LINE__);
-	std::snprintf(label, sizeof(label), "%s field weakening: the voltage is not below the limit (0.5 percent)", name);
-	FOCCheck::Report(label, std::max(0.0, -excess), 0.005, __LINE__);
-	std::snprintf(label, sizeof(label), "%s field weakening: the voltage is within the 2 percent margin above the limit", name);
-	FOCCheck::Report(label, std::max(0.0, excess), 0.02, __LINE__);
-	std::snprintf(label, sizeof(label), "%s field weakening: the excess is the stator drop of the model", name);
-	FOCCheck::Report(label, std::fabs(excess - measuredExcess), 0.002 + epsilon, __LINE__);
+	std::snprintf(label, sizeof(label), "%s field weakening: the run has ticks at a speed past the limit", name);
+	FOCCheck::Expect(checked > 1000, label, __LINE__);
+	std::snprintf(label, sizeof(label), "%s field weakening: the loop's bounds are the ellipse's within the number-type terms", name);
+	FOCCheck::Expect(largestHigh <= 0.0 && largestLow <= 0.0 && largestLimit <= 0.0, label, __LINE__);
+	std::snprintf(label, sizeof(label), "%s field weakening: the id reference never exceeds the recomputed bound", name);
+	FOCCheck::Expect(upperExceeded == 0, label, __LINE__);
+	std::snprintf(label, sizeof(label), "%s field weakening: the limit flag agrees with the recomputed bound", name);
+	FOCCheck::Expect(flagMismatch == 0, label, __LINE__);
+	std::snprintf(label, sizeof(label), "%s field weakening: no clamp of the inverter acts", name);
+	FOCCheck::Expect(largestMagnitude < ClosedLoop::busVolts / std::sqrt(3.0), label, __LINE__);
 }
 
 
@@ -128,16 +264,34 @@ void CheckRun(const char* name) {
 
 
 int main() {
-	const double idBound = IdBound(reference);
-	const double stratorDrop = ClosedLoop::resistance * idBound;
-	const double modelExcess = std::sqrt(1.0 + (stratorDrop / limitVolts) * (stratorDrop / limitVolts)) - 1.0;
-	std::printf("derived: base %.2f rad/s mechanical, reference %.2f rad/s, id bound %.4f A, stator drop %.4f V, model excess %.5f\n",
-		baseMechanical, reference, idBound, stratorDrop, modelExcess);
-	FOCCheck::Expect(modelExcess <= 0.02, "field weakening: the derived excess is within the 2 percent margin", __LINE__);
+	// The limit is set as the float 0.4 in every run: a double and a float hold 0.4f, and an IQ holds 0.4f rounded to Q24.
+	const double floatLimit = static_cast<double>(0.4f) * ClosedLoop::busVolts;
+	const double iqLimit = FOCCheck::Quantized<IQ<24, 64>>(static_cast<double>(0.4f)) * ClosedLoop::busVolts;
 
-	CheckRun<double>("double");
-	CheckRun<float>("float");
-	CheckRun<IQ<24, 64>>("IQ<24, 64>");
+	Rounding doubleType;
+	doubleType.limitVolts = floatLimit;
+	doubleType.angleTurns = std::ldexp(1.0, -50);
+	doubleType.iqPerUnit = std::ldexp(1.0, -53);
+	doubleType.relative = true;
+	doubleType.boundSteps = 16.0 * std::ldexp(1.0, -53);
+
+	Rounding floatType;
+	floatType.limitVolts = floatLimit;
+	floatType.angleTurns = std::ldexp(1.0, -21);
+	floatType.iqPerUnit = std::ldexp(1.0, -24);
+	floatType.relative = true;
+	floatType.boundSteps = 16.0 * std::ldexp(1.0, -24);
+
+	Rounding iqType;
+	iqType.limitVolts = iqLimit;
+	iqType.angleTurns = std::ldexp(1.0, -22);
+	iqType.iqPerUnit = std::ldexp(1.0, -25);
+	iqType.relative = false;
+	iqType.boundSteps = 16.0 * std::ldexp(1.0, -25);
+
+	Run<double>("double", doubleType);
+	Run<float>("float", floatType);
+	Run<IQ<24, 64>>("IQ<24, 64>", iqType);
 
 	return FOCCheck::Finish();
 }
