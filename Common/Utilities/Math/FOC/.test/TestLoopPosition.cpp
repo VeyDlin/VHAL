@@ -384,7 +384,60 @@ void BeyondRangeChecks(const char* name) {
 }
 
 
+// (O) A float speed reference that overflows: P = 1e38, the error is 1 turn and there are four pole pairs, so the electrical product is
+// 4e38, beyond FLT_MAX. It is outOfRange (an infinite product of finite operands), not invalidParameter, and the previous reference is
+// kept. Before it the error is 1e-35 turn: the output is 1e38 x 1e-35 = 1e3 turns per second, the speed reference is 4e3 / 1000 = 4
+// turns per period, the speed output is 1e-3 x 4 = 4e-3, and the current loop (Kc = 1) gives vq = 4e-3: the duty of phase b is
+// 0.5 + (sqrt3/2) 4e-3 = 0.5034641. Bound 1e-7: the duty near 0.5 rounds by at most half an ulp (2^-25 = 3e-8), and the products near
+// 4e-3 add less than 1e-9. After the refusal the status is outOfRange and the duty is unchanged; after a good period it is ok again, and
+// Reset leaves it ok.
+void FloatSpeedOverflowChecks() {
+	using Position = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1e38f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1e-3f).FixedRate(1000);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Speed>(1).template Position<Position>(1).SinePwm();
+	}>;
+
+	const double bound = 1e-7;
+	const double expected = 0.5 + sqrt3Half * 4e-3;
+	Loop loop;
+	FOCCheck::Expect(loop.SetPositionReference(1e-35f) == ResultStatus::ok, "SetPositionReference accepts 1e-35 turn (float)", __LINE__);
+	for (int tick = 0; tick < 4; ++tick) {
+		loop.SetMechanicalAngle(0.0f).SetPhaseCurrents(0.0f, 0.0f).Resolve();
+	}
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::ok, "a float speed reference in range reads ok", __LINE__);
+	FOCCheck::Report("a float speed reference in range is written (duty of phase b 0.5034641)",
+		std::fabs(static_cast<double>(loop.Get().duty[1]) - expected), bound, __LINE__);
+
+	FOCCheck::Expect(loop.SetPositionReference(1.0f) == ResultStatus::ok, "SetPositionReference accepts 1 turn (float)", __LINE__);
+	loop.SetMechanicalAngle(0.0f).SetPhaseCurrents(0.0f, 0.0f).Resolve();
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::outOfRange,
+		"a float speed reference beyond the range (4e38 electrical) reads outOfRange, not invalidParameter", __LINE__);
+	FOCCheck::Report("a refused float speed reference keeps the previous one (duty of phase b unchanged)",
+		std::fabs(static_cast<double>(loop.Get().duty[1]) - expected), bound, __LINE__);
+
+	FOCCheck::Expect(loop.SetPositionReference(1e-35f) == ResultStatus::ok, "SetPositionReference accepts 1e-35 turn again (float)", __LINE__);
+	loop.SetMechanicalAngle(0.0f).SetPhaseCurrents(0.0f, 0.0f).Resolve();
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::ok, "the status returns to ok after a good period (float)", __LINE__);
+
+	FOCCheck::Expect(loop.SetPositionReference(1.0f) == ResultStatus::ok, "SetPositionReference accepts 1 turn before Reset (float)", __LINE__);
+	loop.SetMechanicalAngle(0.0f).SetPhaseCurrents(0.0f, 0.0f).Resolve();
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::outOfRange, "the refusal reads outOfRange before Reset (float)", __LINE__);
+	loop.Reset();
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::ok, "Reset returns the status to ok (float)", __LINE__);
+}
+
+
 int main() {
+	FloatSpeedOverflowChecks();
 	BeyondRangeChecks<float>("float");
 	BeyondRangeChecks<IQ<24, 64>>("IQ24 table 64");
 	UnitChecks<float>("float");

@@ -63,8 +63,9 @@ struct SpeedState {
 
 // value x numerator / rate, stored in `reference`, for a value already of the number type. An IQ takes integer arithmetic only: the
 // raw value times the numerator is a 64-bit product, divided by the rate (truncated toward zero), and a quotient beyond the raw range
-// of the type is outOfRange. A float or double takes the product and the quotient in T; NaN or infinity is invalidParameter and a
-// value beyond the range of T is outOfRange. Either keeps the previous reference on a refusal.
+// of the type is outOfRange. A float or double takes the product and the quotient in T: a NaN or infinite value is invalidParameter,
+// and a finite value whose product or quotient is beyond the range of T (an infinite product of finite operands) is outOfRange.
+// Either keeps the previous reference on a refusal.
 template<RealType T>
 ResultStatus ScaledOverRate(T& reference, T value, uint32 numerator, uint32 rate) {
 	if constexpr (IQType<T>) {
@@ -75,10 +76,10 @@ ResultStatus ScaledOverRate(T& reference, T value, uint32 numerator, uint32 rate
 		reference = T::FromRaw(static_cast<int32>(quotient));
 		return ResultStatus::ok;
 	} else {
-		T scaled = value * static_cast<T>(numerator) / static_cast<T>(rate);
-		if (scaled - scaled != T(0)) {
+		if (value - value != T(0)) {
 			return ResultStatus::invalidParameter;
 		}
+		T scaled = value * static_cast<T>(numerator) / static_cast<T>(rate);
 		if (!PID::ValueFits<T>(scaled)) {
 			return ResultStatus::outOfRange;
 		}
