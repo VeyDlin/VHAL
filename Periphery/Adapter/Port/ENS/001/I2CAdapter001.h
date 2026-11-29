@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 using AI2C = class I2CAdapter001;
@@ -171,7 +172,7 @@ private:
 				// Send register address bytes
 				if (asyncRegAddrBytesSent < registerAddressSize) {
 					if (registerAddressSize == 2 && asyncRegAddrBytesSent == 0) {
-						i2cHandle->I2C_DR = (registerAddress >> 8) & 0xFF;
+						i2cHandle->I2C_DR = ByteConverter::GetHigh(registerAddress);
 					} else {
 						i2cHandle->I2C_DR = registerAddress & 0xFF;
 					}
@@ -432,7 +433,7 @@ public:
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = (address >> 8) & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetHigh(address);
 		}
 		if (addressSize >= 1) {
 			if (WaitTXE() != ResultStatus::ok) {
@@ -509,7 +510,7 @@ public:
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = (address >> 8) & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetHigh(address);
 		}
 		if (addressSize >= 1) {
 			if (WaitTXE() != ResultStatus::ok) {
