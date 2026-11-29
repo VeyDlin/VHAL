@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/CANAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 // bxCAN on STM32F4 (classic CAN 2.0A/B only). SetParameters() refuses a non-zero dataBitrate with notSupported, and Send()
@@ -447,7 +448,7 @@ private:
 	bool WaitForInitAcknowledge(bool expected) const {
 		uint64 start = System::GetMs();
 		while (IsInitAcknowledged() != expected) {
-			if (System::GetMs() - start > TimeoutMs) {
+			if (Ticks::Exceeded(System::GetMs(), start, TimeoutMs)) {
 				return false;
 			}
 		}

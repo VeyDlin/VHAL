@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 using AADC = class ADCAdapterF4;
@@ -292,7 +293,7 @@ protected:
 			uint64 tickStart = System::GetTick();
 
 			while (!LL_ADC_IsActiveFlag_EOCS(adcHandle)) {
-				if ((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					status = ResultStatus::timeout;
 					break;
 				}
