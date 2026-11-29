@@ -341,6 +341,9 @@ int main() {
 	if (Sin<float>(0.0f) != 0.0f || Cos<float>(0.0f) != 1.0f) {
 		Fail(__LINE__, "sin(0) or cos(0)", 1.0, 0.0);
 	}
+	CheckSpecial(__LINE__, "Sin(+0) is +0", Sin<float>(0.0f), 0.0, boundSinCos);
+	CheckSpecial(__LINE__, "Sin(-0) is -0", Sin<float>(-0.0f), -0.0, boundSinCos);
+	CheckSpecial(__LINE__, "Cos(-0) is 1", Cos<float>(-0.0f), 1.0, boundSinCos);
 	if (std::fabs(static_cast<double>(Sin<float>(static_cast<float>(pi / 2.0))) - 1.0) > 1.0e-7) {
 		Fail(__LINE__, "sin(pi/2)", 1.0, 1.0e-7);
 	}

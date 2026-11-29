@@ -72,6 +72,7 @@ The root is taken by [SquareRoot](SquareRoot.md): the hardware square root where
 | `Atan2(+-inf, x)`, `x` finite | `+-pi/2` |
 | `Atan2(y, +inf)`, `y` finite | `+-0` |
 | `Atan2(y, -inf)`, `y` finite | `+-pi` |
+| `Sin(+-0)` | `+-0` |
 | `Asin(+-0)` | `+-0` |
 | `Asin(+-1)` | `+-pi/2` |
 | `Acos(1)` | `+0` |

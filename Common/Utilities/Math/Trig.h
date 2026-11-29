@@ -117,8 +117,12 @@ inline float SineAtQuadrant(float remainder, int32 quadrant) {
 }
 
 
-// Sine and cosine of a float argument in radians, without the C library.
+// Sine and cosine of a float argument in radians, without the C library. The sine of +0 and -0 is the zero itself (Annex F): the
+// polynomial gives +0 for -0, because r * r^2 is -0, the product with the negative cubic coefficient is +0, and -0 + +0 is +0.
 inline float SinFloat(float x) {
+	if (x == 0.0f) {
+		return x;
+	}
 	ReducedAngle angle = ReduceHalfPi(x);
 	return SineAtQuadrant(angle.remainder, angle.quadrant);
 }
