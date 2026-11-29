@@ -22,8 +22,8 @@
 // (InitialSpeed, InitialCurrents); the loop's integrators through the PI's tracking; the held speed reference; the speed estimate's
 // angle history; and the decoupling's previous angle. The run holds for 2000 ticks (0.1 s), then steps the speed reference by 1 percent (still
 // in field weakening: 6.2 rad/s mechanical), and runs 10000 ticks in all. The step is 1 percent because the second-order terms of the bound
-// grow with its square: at 2 percent the q reference reaches 0.46 A and the bound of the d current is 0.066 A, above the 0.034 A that the
-// voltage limit probe moves the d current by. Each tick, the speed, the d and q currents, the q reference and the applied voltage are
+// grow with its square: at 2 percent the q reference reaches 0.46 A and the bound of the d current is 0.066 A, above the 0.034 A that a
+// voltage limit 0.5 percent high moves the d current by. Each tick, the speed, the d and q currents, the q reference and the applied voltage are
 // compared with the linearized model of ClosedLoopOperatingPoint.h, within the bound of SolveOpBounds. The bound is the sum over the terms
 // the model does not have of each term's size times its response: the second-order terms of the bound (its remainder in the speed and in
 // the q reference), the residual of the plant's and the decoupling's cross products over a tick, the Runge-Kutta error of the plant, and the
@@ -206,8 +206,8 @@ void Run(const char* name, const Rounding& rounding) {
 		ClosedLoop::Tick(plant, loop);
 		if (tick > 0) {
 			const double electricalSpeed = std::fabs(ElectricalSpeedOf(previousAngle, angleBefore));
-			const auto& bounds = FOC::LoopAccess::ConstDataOf<Field>(loop).bounds;
-			const auto& current = FOC::LoopAccess::ConstDataOf<Current>(loop);
+			const FOC::FieldWeakeningBounds<T>& bounds = FOC::LoopAccess::ConstDataOf<Field>(loop).bounds;
+			const typename Current::template Data<T, Config>& current = FOC::LoopAccess::ConstDataOf<Current>(loop);
 			const double iqReference = FOCCheck::ToDouble(current.iqReference) * currentBase;
 			const double idReference = FOCCheck::ToDouble(current.idReference) * currentBase;
 			// The bound is compared where the speed's rounding is at most half the speed. Below that the tick's speed is not resolved by the
