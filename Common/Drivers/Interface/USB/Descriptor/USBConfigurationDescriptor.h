@@ -6,6 +6,7 @@
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorUtility.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Configuration descriptor and the descriptors it holds: interface (USB 2.0 section 9.6.5), endpoint (9.6.6), interface
@@ -235,7 +236,7 @@ constexpr uint8 USBFinalizeConfiguration(std::array<uint8, Size>& bytes) {
 			uint8 transferType = bytes[offset + 3] & 0x03;
 			if (transferType == 0x01) {
 				// The isochronous rules of MakeUSBEndpointDescriptor(), for a plain array as well: one frame, and 1 to 1023 bytes.
-				uint16 packetSize = static_cast<uint16>(bytes[offset + 4] | (bytes[offset + 5] << 8));
+				uint16 packetSize = ByteConverter::Get<uint16, ByteOrder::little>(bytes.data(), offset + 4);
 				Require<"USB: bInterval of a full-speed isochronous endpoint is 1">(bytes[offset + 6] == 1);
 				Require<"USB: full-speed isochronous packets are 1 to 1023 bytes">(packetSize >= 1 && packetSize <= 1023);
 			}

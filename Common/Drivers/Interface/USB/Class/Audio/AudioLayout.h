@@ -1,6 +1,7 @@
 #pragma once
 #include <Adapter/Utilities/USBTypes.h>
 #include <Drivers/Interface/USB/Class/Audio/USBAudioBuilder.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -99,16 +100,14 @@ constexpr USBAudioLayout ParseUSBAudioLayout(std::span<const uint8> bytes) {
 						stream->rateCount = count;
 						for (std::size_t index = 0; index < count; index++) {
 							std::size_t rateOffset = offset + 8 + 3 * index;
-							stream->rates[index] = static_cast<uint32>(bytes[rateOffset])
-								| (static_cast<uint32>(bytes[rateOffset + 1]) << 8)
-								| (static_cast<uint32>(bytes[rateOffset + 2]) << 16);
+							stream->rates[index] = static_cast<uint32>(ByteConverter::Get<3, ByteOrder::little>(bytes, rateOffset));
 						}
 					}
 				}
 			}
 		} else if (type == static_cast<uint8>(USBDescriptorType::Endpoint) && stream != nullptr && alternate == 1 && length >= 7) {
 			stream->address = bytes[offset + 2];
-			stream->packetBytes = static_cast<uint16>(bytes[offset + 4] | (bytes[offset + 5] << 8));
+			stream->packetBytes = static_cast<uint16>(ByteConverter::Get<uint16, ByteOrder::little>(bytes, offset + 4));
 		} else if (type == USBAudioClassSpecificEndpoint && stream != nullptr && alternate == 1 && length >= 4) {
 			stream->rateControl = (bytes[offset + 3] & 0x01) != 0;
 		}

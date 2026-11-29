@@ -170,17 +170,17 @@ struct USBSetupPacket {
 
 	// GET_DESCRIPTOR: wValue high byte is the descriptor type, low byte the descriptor index.
 	constexpr uint8 GetDescriptorType() const noexcept {
-		return static_cast<uint8>(value >> 8);
+		return ByteConverter::GetHigh(value);
 	}
 
 
 	constexpr uint8 GetDescriptorIndex() const noexcept {
-		return static_cast<uint8>(value & 0xFF);
+		return ByteConverter::GetLow(value);
 	}
 
 
 	// Interface and endpoint recipients: the low byte of wIndex is the interface number or the endpoint address.
 	constexpr uint8 GetIndexLow() const noexcept {
-		return static_cast<uint8>(index & 0xFF);
+		return ByteConverter::GetLow(index);
 	}
 };

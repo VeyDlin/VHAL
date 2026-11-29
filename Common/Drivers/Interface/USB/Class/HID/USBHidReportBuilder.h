@@ -4,6 +4,7 @@
 #include <span>
 #include <Adapter/Utilities/USBTypes.h>
 #include <Drivers/Interface/USB/Descriptor/Builder/USBBuilderBuffer.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Report descriptor of a HID interface, built at compile time with the same technique as the device descriptors. The chain is
@@ -392,9 +393,9 @@ private:
 	// Writes one item with the prefix of HID 1.11 section 6.2.2.2: tag in bits 7..4, type in bits 3..2, data size code in bits 1..0.
 	constexpr void PutItem(uint8 type, uint8 tag, std::size_t bytes, uint32 value) {
 		body.Put(static_cast<uint8>((tag << 4) | (type << 2) | SizeCode(bytes)));
-		for (std::size_t index = 0; index < bytes; index++) {
-			body.Put(static_cast<uint8>(value >> (8 * index)));
-		}
+		std::array<uint8, 4> data{};
+		ByteConverter::Put<ByteOrder::little>(std::span<uint8>(data), 0, value, bytes);
+		body.Append(std::span<const uint8>(data.data(), bytes));
 	}
 
 
