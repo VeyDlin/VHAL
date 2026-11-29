@@ -299,7 +299,7 @@ public:
 			for (Slot& slot : slots) {
 				bool timed = TimedSlot(slot);
 				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs)) {
-slot.Settle(DeadlineResultOf(slot));
+					slot.Settle(DeadlineResultOf(slot));
 				}
 			}
 		} else {
@@ -1098,10 +1098,11 @@ private:
 	// The open request of a number and tag: only an open one (one that is not closed) is returned.
 	Slot* FindOpen(uint16 number, uint8 tag) {
 		if constexpr (Plan::openCount > 0) {
-			for (Slot& slot : slots) {
-				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag) {
-					return &slot;
-				}
+			const std::size_t index = TypeList::IndexWhereItem(slots, [number, tag](const Slot& slot) {
+				return slot.stage == RequestStage::open && slot.number == number && slot.tag == tag;
+			});
+			if (index < slots.size()) {
+				return &slots[index];
 			}
 		} else {
 			(void)number;
@@ -1116,10 +1117,11 @@ private:
 	template<auto Id>
 	Slot* FindOpenOfCommand(uint16 number) {
 		constexpr uint8 command = static_cast<uint8>(CommandIndexOf<Id>());
-		for (Slot& slot : slots) {
-			if (slot.stage == RequestStage::open && slot.number == number && slot.command == command) {
-				return &slot;
-			}
+		const std::size_t index = TypeList::IndexWhereItem(slots, [number, command](const Slot& slot) {
+			return slot.stage == RequestStage::open && slot.number == number && slot.command == command;
+		});
+		if (index < slots.size()) {
+			return &slots[index];
 		}
 
 		return nullptr;
