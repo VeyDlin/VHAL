@@ -7,7 +7,6 @@
 #include "AtLayout.h"
 #include "AtRow.h"
 #include "AtValue.h"
-#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/CommandLine/CommandNameTree.h>
 #include <Utilities/CommandLine/CommandRing.h>
 #include <Utilities/Console/Print.h>
@@ -245,8 +244,9 @@ class AtServer {
 	uint8 registerS3 = 13;
 	uint8 registerS4 = 10;
 	AtCmeMode cmeMode = Set::CmeMode;
-	// The URCs wait here. Urc and TakeUrc may run in different contexts, so each takes a critical section around its call to the ring.
-	RingBuffer<QueuedUrc, static_cast<uint16>(UrcDepth), Memory::Inside, RingAccess::callerLocked> queue;
+	std::array<QueuedUrc, UrcDepth> queue{};
+	std::size_t queueHead = 0;
+	std::size_t queueCount = 0;
 
 
 public:
@@ -293,13 +293,15 @@ public:
 		StoreUrcValues<Types>(entry, std::index_sequence_for<Values...>{}, values...);
 
 		System::CriticalSection(true);
-		ResultStatus pushed = queue.Push(entry);
-		System::CriticalSection(false);
 
-		if (pushed != ResultStatus::ok) {
-			return AtStatus{pushed};
+		if (queueCount == UrcDepth) {
+			System::CriticalSection(false);
+			return AtStatus{ResultStatus::filled};
 		}
 
+		queue[(queueHead + queueCount) % UrcDepth] = entry;
+		queueCount++;
+		System::CriticalSection(false);
 		return AtStatus{};
 	}
 
@@ -1462,14 +1464,15 @@ private:
 
 	bool TakeUrc(QueuedUrc& entry) {
 		System::CriticalSection(true);
-		const QueuedUrc* oldest = queue.Front();
-		bool taken = oldest != nullptr;
-		if (taken) {
-			entry = *oldest;
-			queue.Drop(1);
-		}
-		System::CriticalSection(false);
+		bool taken = queueCount > 0;
 
+		if (taken) {
+			entry = queue[queueHead];
+			queueHead = (queueHead + 1) % UrcDepth;
+			queueCount--;
+		}
+
+		System::CriticalSection(false);
 		return taken;
 	}
 };
