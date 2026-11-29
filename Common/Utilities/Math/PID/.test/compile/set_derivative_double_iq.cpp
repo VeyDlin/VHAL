@@ -1,0 +1,16 @@
+// expect: SetterValue
+// one error
+#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/IQMath/IQ.h>
+
+
+// An IQ controller takes a run-time derivative gain as a float: a double is refused at the SetterValue constraint of SetDerivative.
+using Pid = PID::Controller<+[] {
+	return PID::Builder<iq24>().Proportional(1.0f).Derivative(0.1f).FixedRate(1000);
+}>;
+
+int main() {
+	Pid controller;
+	controller.SetDerivative(0.05);
+	return 0;
+}
