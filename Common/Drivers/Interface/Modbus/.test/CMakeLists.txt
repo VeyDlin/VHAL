@@ -11,7 +11,7 @@ vhal_test(
     ".")
 
 file(GLOB modbusHeaders "${VHAL_ROOT}/Common/Drivers/Interface/Modbus/*.h")
-file(GLOB modbusPduHeaders "${VHAL_ROOT}/Common/Drivers/Interface/Modbus/Pdu/*.h")
+file(GLOB modbusPduHeaders "${VHAL_ROOT}/Common/Drivers/Interface/Modbus/PDU/*.h")
 
 vhal_headers(
   ${modbusHeaders}
