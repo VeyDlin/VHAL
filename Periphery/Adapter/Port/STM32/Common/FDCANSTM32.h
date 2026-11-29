@@ -48,6 +48,7 @@
 // in minimum time quanta, TDCF is 0. TDC stays off when that offset would exceed 127.
 #if defined(FDCAN1)
 #include <Adapter/CANAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 class FDCANAdapterSTM32: public CANAdapter<FDCAN_GlobalTypeDef> {
@@ -537,7 +538,7 @@ private:
 	bool WaitForCccr(uint32 flag, bool expectSet) const {
 		uint64 start = System::GetMs();
 		while (((canHandle->CCCR & flag) != 0) != expectSet) {
-			if (System::GetMs() - start > TimeoutMs) {
+			if (Ticks::Exceeded(System::GetMs(), start, TimeoutMs)) {
 				return false;
 			}
 		}
@@ -549,7 +550,7 @@ private:
 	bool WaitForTxFifoEmpty() const {
 		uint64 start = System::GetMs();
 		while ((canHandle->TXFQS & FDCAN_TXFQS_TFFL_Msk) != TxFifoEmptyLevel) {
-			if (System::GetMs() - start > TimeoutMs) {
+			if (Ticks::Exceeded(System::GetMs(), start, TimeoutMs)) {
 				return false;
 			}
 		}
