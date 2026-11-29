@@ -79,20 +79,30 @@ part as it is used.
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---------------|--------:|-------:|---------:|--------:|
-| Smallest PI, `FixedRate` | 108 | 32 | 3312 | 32 |
-| PI with integrator limit, output limits and output rate limit | 268 | 44 | 3996 | 44 |
+| Smallest PI, `FixedRate` | 76 | 28 | 3280 | 28 |
+| PI with integrator limit, output limits and output rate limit | 204 | 40 | 3932 | 40 |
 | Largest configuration: every module, variable rate | 1692 | 152 | 6400 | 152 |
-| IQ PI (`iq24`), `FixedRate` | 464 | 32 | 3180 | 32 |
+| IQ PI (`iq24`), `FixedRate` | 432 | 28 | 3148 | 28 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
 
-The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfExact` is
-the product), so the 108 bytes of text on M4 hold no clamp and no wide product.
+The constructor of the controller is `constexpr` (since 48726d8), so a controller of global scope is constant-initialized where the
+constructor is a constant expression, and its start-up initializer is not linked. Against the table at 48726d8^, the smallest PI loses
+32 bytes of text and 4 bytes of RAM, the PI with limits 64 and 4, and the IQ PI 32 and 4; the M0+ deltas are the same. The largest row
+does not move: its constructor calls `FilterCoefficientsAt` (the derivative filter) and `UpdateHolds` (the held events), and neither is
+declared `constexpr`, so that controller stays dynamically initialized. Its start-up initializer is 216 bytes of text on M4.
 
-The IQ PI row is 464 bytes of text on M4 and 3180 on M0+. Its P and I products are the exact `WideScaleExact`, and the row links no
-`WideScaleSplit` code. The M4 text is 8 bytes above the 456 of the row before the P and I products moved to `WideScaleExact`; the M0+
-text is the same. A velocity (incremental) controller of an IQ type
-keeps its error history in 64 bits: 8 bytes more RAM per controller than a 32-bit history (not in the table).
+The 4 bytes of RAM are one `.init_array` entry: the address of the start-up initializer `_GLOBAL__sub_I_pid`, which the size tool counts
+with the data. The controller object is 28 bytes in both forms. Before 48726d8 it sat in `.bss` and the initializer wrote its values at
+start-up; now it sits in `.data`, whose initial values the start-up code copies from flash, and no initializer is linked. The smallest PI
+image at 48726d8^ has two `.init_array` entries (`frame_dummy` and `_GLOBAL__sub_I_pid`); the current image has one.
+
+The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfExact` is
+the product), so the 76 bytes of text on M4 hold no clamp and no wide product.
+
+The IQ PI row is 432 bytes of text on M4 and 3148 on M0+. Its P and I products are the exact `WideScaleExact`, and the row links no
+`WideScaleSplit` code. A velocity (incremental) controller of an IQ type keeps its error history in 64 bits: 8 bytes more RAM per
+controller than a 32-bit history (not in the table).
 
 The largest float row is 1692 bytes of text on M4 and 6400 on M0+. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
 its split into `CheckSamplingFrequency` and the apply step (R1: a refused rate is returned before anything is set) costs about 68 bytes
