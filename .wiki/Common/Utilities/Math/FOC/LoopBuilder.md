@@ -77,5 +77,6 @@ Within a role, the steps run in the order of `ModuleList`. A module of role `opt
 ## Modules
 
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
-`SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `FOC.h` includes them and lists them in
+`SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `SpaceVector` is in
+`Modules/Modulation/SpaceVector.h`, a second modulator that replaces `SinePwm`. `FOC.h` includes them and lists them in
 `ModuleList`.
