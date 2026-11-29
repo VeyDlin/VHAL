@@ -1728,15 +1728,13 @@ private:
 	}
 
 
-	// Drops the bytes the receive ring holds at the call, of a byte-stream link, and returns how many there were. The count is taken
-	// first, so a byte the receive interrupt stores after it stays in the ring for the next frame.
+	// Drops the bytes the receive ring holds at the call, of a byte-stream link, and returns how many there were. Drop reads the held
+	// count once, so a byte the receive interrupt stores after the call stays in the ring for the next frame.
 	std::size_t ReceiveRingClear() {
 		if constexpr (framingTimed) {
-			uint16 held = timed.Size();
-			return timed.Drop(held);
+			return timed.Drop(ringCapacity);
 		} else {
-			uint16 held = ring.Size();
-			return ring.Drop(held);
+			return ring.Drop(ringCapacity);
 		}
 	}
 
