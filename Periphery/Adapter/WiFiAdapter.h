@@ -1,6 +1,7 @@
 #pragma once
 #include "IAdapter.h"
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/Time/Ticks.h>
 
 #define VHAL_WIFI_ADAPTER
 
@@ -122,7 +123,7 @@ public:
 				return DisconnectReasonToStatus(lastDisconnectReason);
 			}
 
-			if (System::GetMs() - start >= timeout) {
+			if (Ticks::Elapsed(System::GetMs(), start, static_cast<uint64>(timeout))) {
 				Disconnect();
 				return ResultStatus::timeout;
 			}
