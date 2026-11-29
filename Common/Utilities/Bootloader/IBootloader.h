@@ -265,7 +265,7 @@ public:
             OnStartApplication();
         }
 
-        if (!hasPendingResponse && resetTime != 0 && resetTime < System::GetMs()) {
+        if (!hasPendingResponse && resetTime != 0 && Ticks::Exceeded(System::GetMs(), resetTime, uint64{0})) {
             System::Reset();
         }
     }
@@ -588,7 +588,7 @@ protected:
             return false;
         }
         
-        if (static_cast<uint32>(now - partialPacketSinceMs) <= packetTimeoutMs) {
+        if (!Ticks::Exceeded(now, partialPacketSinceMs, packetTimeoutMs)) {
             return false;
         }
         
