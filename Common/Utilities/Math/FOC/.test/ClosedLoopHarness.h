@@ -232,6 +232,7 @@ using CurrentPid = PID::Controller<+[] {
 		.Integral(LoopCurrentIntegral())
 		.OutputLimits(-1.0f, 1.0f)
 		.IntegratorLimits(-1.0f, 1.0f)
+		.Tracking()
 		.FixedRate(20000);
 }>;
 
@@ -243,6 +244,7 @@ using SpeedPid = PID::Controller<+[] {
 		.Integral(LoopSpeedIntegral())
 		.OutputLimits(-1.0f, 1.0f)
 		.IntegratorLimits(-1.0f, 1.0f)
+		.Tracking()
 		.FixedRate(500);
 }>;
 
