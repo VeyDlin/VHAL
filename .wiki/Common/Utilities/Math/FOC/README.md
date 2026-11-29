@@ -260,17 +260,6 @@ Ten of the twenty loop objects are declared `constinit`: SizeCurrentIq64, SizeCu
 The constexpr PID constructor is qualified: a controller is constant-initialized when it has no schedule, no derivative filter and no settled-event hold. Otherwise the constructor calls `FormScheduleSteps`, `FilterCoefficientsAt` or `HoldSamples`, which are not `constexpr`, so the controller is not constant-initialized (a `constinit` loop with one would not compile). The IQ current loop had a start-up initializer before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
 run time).
 
-Rows whose value changed in the previous table, with the cause (text on M4 and on M0+, RAM, each in bytes:
-
-- typical current loop, float: 1356 to 1228 (-128), 6240 to 6112 (-128), RAM 140 to 136 (-4). The constexpr PID constructor.
-- typical current loop, IQ<24, 64>: 1700 to 1576 (-124), 2024 to 1900 (-124), RAM 140 to 136 (-4). `constinit`, which removes the start-up initializer, and the constexpr PID constructor.
-- largest current loop: 3136 to 3020 (-116), 3312 to 3208 (-104), RAM unchanged. The table rose to 3160 on M4 in the decoupling changes of the tick (not split per commit), then `constinit` and the constexpr PID constructor took it to 3020.
-- smallest speed track loop: 1420 to 1316 (-104), 1724 to 1620 (-104), RAM 128 to 124 (-4). `constinit` and the constexpr PID constructor.
-- typical speed loop: 2088 to 1908 (-180), 2596 to 2380 (-216), RAM 196 to 192 (-4). `constinit` and the constexpr PID constructor.
-- largest position loop: 3936 to 3708 (-228), 4316 to 3996 (-320), RAM unchanged. `constinit` and the constexpr PID constructor (-236 on M4 before the halt below, which adds 8 bytes).
-- Rows with decoupling, after the halt that clears the decoupling angle on a stopped or non-finite tick (one store): current loop with decoupling 1840 to 1844 and 2284 to 2292 (+4, +8), largest current loop +4 and +8, largest position loop +8 and +8, current loop with Mtpa and decoupling 1956 to 1960 and 2456 to 2460 (+4, +4).
-- Field-weakening rows, after the bound changes of this table (the radius is no longer an int32, and the centre is held wide): typical 3748 to 3484 (-264) and 4144 to 3860 (-284), RAM 196 to 208 (+12); largest 4556 to 4360 (-196) and 5120 to 4828 (-292), RAM 328 to 336 (+8). Before them, the typical row was 5752 and 8660, and the largest 6748 and 9756: the integer tick and the build-time coefficients, not split per commit.
-
 Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 116 bytes of M4 text, 168 of M0+ text, and 8 bytes of RAM.
 
 Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3484, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1960), is 1524 bytes, measured by symbol and address in the two images:
@@ -278,10 +267,10 @@ The two parts sum to that difference.
 
 - (a) the 64-bit division helpers, 964 bytes: `__udivmoddi4` (800), `__aeabi_ldivmod` (160) and the zero-divisor handlers with their alignment (4).
   They serve the two 64-bit quotients of `FieldWeakeningLimitIq`: `limitRaw * invD / speedRaw` (the q bound) and `root * invQd / speedRaw` (the half width).
-  Issue #43 tracks a division-free IQ quotient, which would remove them. `RoundedSquareRoot` (106 bytes) is linked by the IQ current loop already.
+  The IQ quotients are 64-bit divisions, and the IQ current loop links `RoundedSquareRoot` (106 bytes) already.
 - (b) FieldWeakening's own code, 560 bytes: the loops-role step with `FieldWeakeningLimitIq` inlined (528, one out-of-line copy),
   `FieldWeakeningClampQ` (52), `WrapTurns` (26), the unary negation of IQ that the clamp uses (14), and the field-weakening share of the
-  current loop step (24), less the code that `Loop::Resolve` no longer inlines for its loops role (-84).
+  current loop step (24), less the code that `Loop::Resolve` does not inline for its loops role (84).
   Each bound function exists once, with one call site. The row without FieldWeakening has none of these parts, so the difference is their sum:
   964 + 560 = 1524 bytes.
 
@@ -666,7 +655,7 @@ The scenarios compare each loop with an exact discrete model of the same loop (`
 - `TestClosedLoadStep.cpp`: the speed step with a 2 mN m load torque opposing the rotation from 0.6 s, in double, float and IQ<24, 64>. Every sample is within its bound. The dip depth and time and the return to 1 percent of the reference are within the bounds of the model's.
 - `TestClosedHeavyInertia.cpp`: the rotor inertia times 20 with the speed gains of the speed step, for 5 s, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model, and the model's response to a disturbance decays (the loop is stable).
 - `TestClosedPositionShortWay.cpp`: a position step from 0 to 0.9 turns on the position loop (cyclic input) over the speed loop, for 1 s, in double. Every tick of the shaft angle and of the speed is within its bound of the model. The shaft takes the short way, -0.1 turns, and its final angle is within the model's residual plus the bound.
-- `TestClosedFieldWeakening.cpp`: field weakening at 620 rad/s mechanical, 1.25 times the base speed of 496 rad/s, with a 9.6 V limit. The d current follows the field-weakening formula, and the voltage is 0.41 percent above the limit, the stator drop that the bound leaves out (FieldWeakening has no resistance). Its tolerances are fixed percentages of the formula's values, and they are not yet derived from the terms of the model.
+- `TestClosedFieldWeakening.cpp`: a start-up from rest to 620 rad/s mechanical, 1.25 times the base speed of 496 rad/s, with a 9.6 V limit, in double, float and IQ<24, 64>. At every tick the loop's d range and q limit are those of the voltage ellipse at the tick's speed (within the number-type terms the test derives), the limit flag agrees with that bound, the id reference never exceeds the upper bound, and no inverter clamp acts. The ellipse has no resistance (FieldWeakening.h), so the voltage stays 0.41 percent above the limit at the operating point, the stator drop it leaves out. That excess is at most 2 percent up to 1.8 times the base speed, a fact of the ellipse without resistance.
 
 Not built: the open-loop start followed by a switch to the absolute sensor, since the builder takes one angle source. Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
 
