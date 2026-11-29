@@ -20,7 +20,7 @@
 // 3e-8 each (half an ulp below 1). Total 7.2e-7, and the bound is 1e-6. IQ<24, 64>: the sine PWM is at most 1.5e-7, so 3e-7 at a
 // scale of 2; the product and the sum round by half an LSB (3e-8 each). Total 3.6e-7, and the bound is 5e-7.
 // The command is within 0.25, so each duty stays in [0, 1] at a scale of 2 and the loop's clamp does not act.
-// The refusals (R1) are checked on the value and on the scale kept: a value that is not positive, or not finite, gives
+// The refusals of the setter are checked on the value and on the scale kept: a value that is not positive, or not finite, gives
 // invalidParameter, and a ratio that does not fit the number type gives outOfRange. A refused value keeps the previous scale.
 
 
@@ -99,7 +99,8 @@ void ScaleChecks(const char* name, double bound) {
 }
 
 
-// A refused value keeps the previous scale (2, at 12 V), and the refusal codes are the ones of R1. Then Reset returns the scale to 1.
+// A refused value keeps the previous scale (2, at 12 V), and the refusal codes are invalidParameter and outOfRange. Then Reset
+// returns the scale to 1.
 template<typename T, typename LoopType>
 void RefusalChecks(const char* name, double bound) {
 	LoopType loop;

@@ -2,11 +2,14 @@
 
 
 // A typical current loop in float with the FastTrig option: two PI controllers and the two-shunt sensing.
+using CurrentPid = PID::Controller<+[] {
+	return PID::Builder<float>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+}>;
+
+
 using Current = FOC::Loop<+[] {
-	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().CurrentSense().template CurrentLoop<
-		PID::Controller<+[] { return PID::Builder<float>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384); }>,
-		PID::Controller<+[] { return PID::Builder<float>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384); }>>()
-		.SinePwm();
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().CurrentSense()
+		.template CurrentLoop<CurrentPid, CurrentPid>().SinePwm();
 }>;
 
 
