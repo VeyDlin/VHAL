@@ -238,7 +238,8 @@ void Modulate(float vAlpha_norm, float vBeta_norm) {
     // Mode 2: Common-mode SVPWM (centered, minimal harmonics)
     svg.ResolveCommonMode();
 
-    // Mode 3: Discontinuous PWM (DPWM, one phase always clamped)
+    // Mode 3: Discontinuous PWM (DPWM, one phase always clamped). Outputs are in [-1, 1] up to an input amplitude of 2/sqrt3;
+    // beyond that an output leaves [-1, 1].
     svg.ResolveDiscontinuousPwmMode();
 
     [[maybe_unused]] SpaceVectorGenerator<float>::Out pwm = svg.Get();

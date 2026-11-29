@@ -97,6 +97,8 @@ public:
 	// The phases are those of ResolveCommonMode. The phase of the larger magnitude is clamped to its rail, +1 or -1 in the output
 	// range of ResolveCommonMode, and the other two phases are shifted by the same offset. The clamp is chosen by the sign of
 	// Vmax + Vmin: a positive sum clamps the maximum, a negative sum clamps the minimum.
+	// Output range: the outputs are in [-1, 1] for an input amplitude up to 2 / sqrt3, the linear limit (the spread of the three
+	// phases is then at most 2). Beyond the limit an output leaves [-1, 1], and the duty built from it is outside [0, 1].
 	SpaceVectorGenerator& ResolveDiscontinuousPwmMode() {
 		using std::max;
 		using std::min;
