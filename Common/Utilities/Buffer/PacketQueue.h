@@ -181,7 +181,8 @@ public:
 	// Drops every packet whose flags have the flag bit, and keeps the others in their order, each shifted down to the first free slot.
 	// Returns how many were dropped. It writes the count, which the producer owns in singleWriter mode, so it exists in locked and
 	// callerLocked mode only. It reads the queue state once, and a push during the call would be lost: locked mode holds the critical
-	// section across the call, and callerLocked requires the caller to serialize the accesses.
+	// section across the call, and callerLocked requires the caller to serialize the accesses. A stack keeps its control and own queues
+	// in one context (the stack's contract), so no push runs during their call.
 	uint16 DropFlagged(uint8 flag) {
 		static_assert(
 			Access != RingAccess::singleWriter,

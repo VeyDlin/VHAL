@@ -128,7 +128,7 @@ void DropFlaggedKeepsOrder() {
 // A push before DropFlagged and a push after it: the call reads the queue once and writes its count at the end, so both pushes keep their
 // place and order, and the flagged packet between them is the only one dropped.
 template<RingAccess Access>
-void PushesAroundDropFlagged() {
+void PushesBeforeAndAfterDropFlagged() {
 	PacketQueue<4, 4, Memory::Inside, Access> queue;
 	const uint8 flagged[] = {1};
 	const uint8 before[] = {2, 3};
@@ -372,8 +372,8 @@ int main() {
 
 	DropFlaggedKeepsOrder<RingAccess::locked>();
 	DropFlaggedKeepsOrder<RingAccess::callerLocked>();
-	PushesAroundDropFlagged<RingAccess::locked>();
-	PushesAroundDropFlagged<RingAccess::callerLocked>();
+	PushesBeforeAndAfterDropFlagged<RingAccess::locked>();
+	PushesBeforeAndAfterDropFlagged<RingAccess::callerLocked>();
 	LockedDropFlaggedTakesOneSection();
 	CallerLockedDropFlaggedUnderHeldSection();
 
