@@ -94,6 +94,14 @@ vhal_test(
   DEFINES
     VHAL_SINGLE_CORE)
 
+# The Windows header defines the GetFreeSpace macro, so the test includes it first; its checks run on Windows only.
+vhal_test(
+  TestWindowsGetFreeSpace.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
 vhal_size(size/Size.cmake)
 
 vhal_fail(
@@ -116,4 +124,5 @@ vhal_declared(
   TestRingAccessReadme.cpp
   TestSingleCoreRingModes.cpp
   TestSingleCorePacketQueue.cpp
-  TestSingleCoreThreads.cpp)
+  TestSingleCoreThreads.cpp
+  TestWindowsGetFreeSpace.cpp)

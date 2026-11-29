@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <deque>
 #include <span>
+#include <type_traits>
 
 // Host tests for the bulk Push and Pop of RingBuffer, and for the marked-read rules of the whole class. The shim counts critical
 // sections, so each case also checks how many sections a call takes: a bulk call takes one, however many elements it moves.
@@ -60,6 +61,29 @@ uint32 SectionsSince(uint32 mark) {
 
 // The ring is small, so the wrap-around and the limits come up after a few calls.
 using Ring8 = RingBuffer<uint8, 8>;
+
+
+// Not trivially copyable: the copy constructor and the copy assignment are user-declared. A bulk copy of a ring of Tagged takes the
+// std::copy_n branch of the ring, which assigns each element, so the counter counts the assignments.
+struct Tagged {
+	uint8 value = 0;
+	static inline uint32 assignments = 0;
+
+
+	Tagged() = default;
+
+
+	Tagged(const Tagged& other)
+		: value(other.value) {
+	}
+
+
+	Tagged& operator=(const Tagged& other) {
+		value = other.value;
+		assignments++;
+		return *this;
+	}
+};
 
 
 void TestBulkRoundTrip() {
@@ -335,10 +359,53 @@ void TestRandomAgainstModel() {
 }
 
 
+// The bulk copies of a ring of Tagged assign each element once. The first push fills slots 0 to 2, and the second push after the pops wraps
+// from slot 3 to slots 0 and 1, so both segments of each copy are taken.
+void TestNonTriviallyCopyable() {
+	static_assert(!std::is_trivially_copyable_v<Tagged>);
+	RingBuffer<Tagged, 4> ring;
+	std::array<Tagged, 3> input{};
+	std::array<Tagged, 3> output{};
+	input[0].value = 1;
+	input[1].value = 2;
+	input[2].value = 3;
+
+	uint32 mark = Tagged::assignments;
+	RB_EQ(ring.Push(std::span<const Tagged>(input)), 3);
+	RB_EQ(Tagged::assignments - mark, 3);
+
+	mark = Tagged::assignments;
+	RB_EQ(ring.Pop(std::span<Tagged>(output)), 3);
+	RB_EQ(Tagged::assignments - mark, 3);
+	RB_EQ(output[0].value, 1);
+	RB_EQ(output[2].value, 3);
+
+	input[0].value = 4;
+	input[1].value = 5;
+	input[2].value = 6;
+	RB_EQ(ring.Push(std::span<const Tagged>(input)), 3);
+	RB_EQ(ring.Size(), 3);
+	RB_EQ(ring.GetFreeSpace(), 1);
+
+	mark = Tagged::assignments;
+	RB_EQ(ring.Pop(std::span<Tagged>(output)), 3);
+	RB_EQ(Tagged::assignments - mark, 3);
+	RB_EQ(output[0].value, 4);
+	RB_EQ(output[1].value, 5);
+	RB_EQ(output[2].value, 6);
+	RB_EXPECT(ring.IsEmpty());
+
+	// The single push and pop move one element with its copy constructor, and keep the value.
+	RB_EXPECT(ring.Push(input[0]) == ResultStatus::ok);
+	Result<Tagged> single = ring.Pop();
+	RB_EXPECT(single.IsOk());
+	RB_EQ(single.Value().value, 4);
+}
 }
 
 
 int main() {
+	TestNonTriviallyCopyable();
 	TestBulkRoundTrip();
 	TestWrapAround();
 	TestFull();
