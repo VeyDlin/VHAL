@@ -922,7 +922,7 @@ private:
 		}
 
 		if (memAddressSize == 1) {
-			i2cHandle->DR = memAddress & 0xFF;
+			i2cHandle->DR = ByteConverter::GetLow(memAddress);
 		} else {
 			i2cHandle->DR = ByteConverter::GetHigh(memAddress);
 
@@ -934,7 +934,7 @@ private:
 				return status;
 			}
 
-			i2cHandle->DR = memAddress & 0xFF;
+			i2cHandle->DR = ByteConverter::GetLow(memAddress);
 
 			status = isTXE_Flag();
 			if (status != ResultStatus::ok) {
