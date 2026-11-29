@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include <System/NestedCriticalSection.h>
+#include <Utilities/Time/Ticks.h>
 
 #if defined(VHAL_STM32)
 
@@ -76,18 +77,18 @@ bool System::InitDelayUs() {
 
 void System::DelayUs(uint32 delay) {
 #if defined(CoreDebug)
-    uint32 maxDelayTicks = 1 + (delay / 1000) + 1;
+    uint32 maxDelayTicks = 1 + (delay / Ticks::usPerMs) + 1;
     uint32 startSysTick = GetTick();
     uint32 startCoreTick = GetCoreTick();
     uint32 targetDelta = delay * (GetCoreClock() / 1000000);
 
-    while ((GetCoreTick() - startCoreTick) < targetDelta) {
+    while (!Ticks::Elapsed(GetCoreTick(), startCoreTick, targetDelta)) {
     	if ((GetTick() - startSysTick) > maxDelayTicks) {
     		break;
     	}
     }
 #else
-    DelayMs(delay / 1000);
+    DelayMs(delay / Ticks::usPerMs);
 #endif
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/RNGAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 // Shared STM32 RNG register code for G0, G4 and F4. A family file derives from RNGAdapterSTM32 and supplies only the
@@ -68,7 +69,7 @@ public:
 				return LL_RNG_ReadRandData32(rngHandle);
 			}
 
-			if (System::GetMs() - startMs >= parameters.timeoutMs) {
+			if (Ticks::Elapsed(System::GetMs(), startMs, static_cast<uint64>(parameters.timeoutMs))) {
 				return ResultStatus::timeout;
 			}
 		}
