@@ -23,6 +23,15 @@ namespace ElapsedExample {
 }
 
 
+namespace ExceededExample {
+	uint32 start = 0xFFFFFFFCu;
+	uint32 nowTick = 0x00000004u;
+
+	bool over = Ticks::Exceeded(nowTick, start, 7);
+	bool atLimit = Ticks::Exceeded(nowTick, start, 8);
+}
+
+
 namespace SixtyFourBitExample {
 	uint64 totalUs = 5000000;
 
@@ -44,6 +53,9 @@ int main() {
 
 	VHAL_CHECK(ElapsedExample::done);
 	VHAL_CHECK(!ElapsedExample::notYet);
+
+	VHAL_CHECK(ExceededExample::over);
+	VHAL_CHECK(!ExceededExample::atLimit);
 
 	VHAL_CHECK(SixtyFourBitExample::reached);
 	VHAL_CHECK(SixtyFourBitExample::elapsed);

@@ -21,6 +21,14 @@ struct ElapsedCase {
 };
 
 
+struct ExceededCase {
+	uint32 now;
+	uint32 since;
+	uint32 interval;
+	bool expected;
+};
+
+
 constexpr uint32 halfRange = 0x80000000u;
 constexpr uint32 maxTick = 0xFFFFFFFFu;
 
@@ -66,6 +74,28 @@ constexpr ElapsedCase elapsedCases[] = {
 };
 
 
+constexpr ExceededCase exceededCases[] = {
+	{10u, 0u, 10u, false},
+	{11u, 0u, 10u, true},
+	{9u, 0u, 10u, false},
+	{5u, 5u, 0u, false},
+	{1u, 0u, 0u, true},
+	{maxTick, 0u, maxTick - 1u, true},
+	{maxTick, 0u, maxTick, false},
+	{5u, maxTick - 4u, 9u, true},
+	{5u, maxTick - 4u, 10u, false},
+	{5u, maxTick - 4u, 11u, false},
+	{4u, maxTick - 4u, 8u, true},
+	{4u, maxTick - 4u, 9u, false},
+	{halfRange, halfRange - 1u, 0u, true},
+	{halfRange, halfRange - 1u, 1u, false},
+	{halfRange - 1u, halfRange - 2u, 1u, false},
+	{halfRange - 1u, halfRange - 2u, 0u, true},
+	// A start ahead of the counter: the difference wraps to a value near 2^32, so the interval has passed, as for Elapsed.
+	{4u, 5u, 10u, true},
+};
+
+
 constexpr bool AllReachedHold() {
 	for (ReachedCase testCase : reachedCases) {
 		if (Ticks::Reached(testCase.now, testCase.due) != testCase.expected) {
@@ -94,8 +124,20 @@ constexpr bool AllElapsedHold() {
 }
 
 
+constexpr bool AllExceededHold() {
+	for (ExceededCase testCase : exceededCases) {
+		if (Ticks::Exceeded(testCase.now, testCase.since, testCase.interval) != testCase.expected) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+
 static_assert(AllReachedHold());
 static_assert(AllElapsedHold());
+static_assert(AllExceededHold());
 
 
 static_assert(Ticks::Reached(uint64{0}, uint64{0}));
@@ -108,6 +150,14 @@ static_assert(!Ticks::Elapsed(uint64{100}, uint64{40}, uint64{61}));
 static_assert(!Ticks::Elapsed(uint64{10}, uint64{20}, uint64{0}));
 static_assert(Ticks::Elapsed(uint64{0} - 1, uint64{0}, uint64{0} - 1));
 static_assert(!Ticks::Elapsed(uint64{0} - 2, uint64{0}, uint64{0} - 1));
+static_assert(Ticks::Exceeded(uint64{100}, uint64{40}, uint64{59}));
+static_assert(!Ticks::Exceeded(uint64{100}, uint64{40}, uint64{60}));
+static_assert(!Ticks::Exceeded(uint64{100}, uint64{40}, uint64{61}));
+static_assert(!Ticks::Exceeded(uint64{10}, uint64{20}, uint64{0}));
+static_assert(Ticks::Exceeded(uint64{0} - 1, uint64{0}, uint64{0} - 2));
+static_assert(!Ticks::Exceeded(uint64{0} - 1, uint64{0}, uint64{0} - 1));
+static_assert(Ticks::Exceeded((uint64{1} << 32) + 5, (uint64{1} << 32) - 5, uint64{9}));
+static_assert(!Ticks::Exceeded((uint64{1} << 32) + 5, (uint64{1} << 32) - 5, uint64{10}));
 
 
 static_assert(Ticks::usPerMs == 1000);
@@ -138,10 +188,18 @@ int main() {
 		VHAL_CHECK_EQ(Ticks::Elapsed(testCase.now, testCase.since, testCase.interval), testCase.expected);
 	}
 
+	for (ExceededCase testCase : exceededCases) {
+		VHAL_CHECK_EQ(Ticks::Exceeded(testCase.now, testCase.since, testCase.interval), testCase.expected);
+	}
+
 	VHAL_CHECK(Ticks::Reached(uint64{0} - 1, uint64{0}));
 	VHAL_CHECK(!Ticks::Reached(uint64{0}, uint64{0} - 1));
 	VHAL_CHECK(Ticks::Elapsed(uint64{0} - 1, uint64{0}, uint64{0} - 1));
 	VHAL_CHECK(!Ticks::Elapsed(uint64{10}, uint64{20}, uint64{0}));
+	VHAL_CHECK(Ticks::Exceeded(uint64{0} - 1, uint64{0}, uint64{0} - 2));
+	VHAL_CHECK(!Ticks::Exceeded(uint64{0} - 1, uint64{0}, uint64{0} - 1));
+	VHAL_CHECK(Ticks::Exceeded((uint64{1} << 32) + 5, (uint64{1} << 32) - 5, uint64{9}));
+	VHAL_CHECK(!Ticks::Exceeded((uint64{1} << 32) + 5, (uint64{1} << 32) - 5, uint64{10}));
 
 	VHAL_CHECK_EQ(Ticks::SplitMs(maxTick).seconds, 4294967u);
 	VHAL_CHECK_EQ(Ticks::SplitMs(maxTick).microseconds, 295000u);
