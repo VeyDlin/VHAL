@@ -9,7 +9,7 @@ Stage 1 has the RTU framer only. A TCP or ASCII framer plugs in at the same plac
 | Layer | Header | Page |
 |---|---|---|
 | Result of a request | `ModbusResult.h` | [ModbusResult](ModbusResult) |
-| Function codes, one per code | `Pdu/*.h` | none (no I/O, one header per code) |
+| Function codes, one per code | `PDU/*.h` | none (no I/O, one header per code) |
 | Framer (RTU: address and CRC-16) | `RTU/RtuFramer.h` | [RTU](RTU/README) |
 | Transport (line, timing, direction) | `Transport.h` (concept), `RTU/RtuTransport.h` | [RtuTransport](RTU/RtuTransport) |
 | Client | `ModbusClient.h` | [ModbusClient](ModbusClient) |
