@@ -4,6 +4,7 @@
 #include <limits>
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
+#include <Utilities/Math/SquareRoot.h>
 
 
 // The rotation matrix of a unit quaternion, the standard formula (Kuipers, Quaternions and Rotation Sequences, 1999, section 5.4).
@@ -41,25 +42,25 @@ Quaternion<T> FromRotationMatrix(const Matrix<3, 3, T>& rotation) {
 	Quaternion<T> result;
 
 	if (trace >= rotation(0, 0) && trace >= rotation(1, 1) && trace >= rotation(2, 2)) {
-		T scale = std::sqrt(T{1} + trace) * T{2};
+		T scale = SquareRoot(T{1} + trace) * T{2};
 		result.w = scale / T{4};
 		result.x = (rotation(2, 1) - rotation(1, 2)) / scale;
 		result.y = (rotation(0, 2) - rotation(2, 0)) / scale;
 		result.z = (rotation(1, 0) - rotation(0, 1)) / scale;
 	} else if (rotation(0, 0) >= rotation(1, 1) && rotation(0, 0) >= rotation(2, 2)) {
-		T scale = std::sqrt(T{1} + rotation(0, 0) - rotation(1, 1) - rotation(2, 2)) * T{2};
+		T scale = SquareRoot(T{1} + rotation(0, 0) - rotation(1, 1) - rotation(2, 2)) * T{2};
 		result.w = (rotation(2, 1) - rotation(1, 2)) / scale;
 		result.x = scale / T{4};
 		result.y = (rotation(0, 1) + rotation(1, 0)) / scale;
 		result.z = (rotation(0, 2) + rotation(2, 0)) / scale;
 	} else if (rotation(1, 1) >= rotation(2, 2)) {
-		T scale = std::sqrt(T{1} + rotation(1, 1) - rotation(0, 0) - rotation(2, 2)) * T{2};
+		T scale = SquareRoot(T{1} + rotation(1, 1) - rotation(0, 0) - rotation(2, 2)) * T{2};
 		result.w = (rotation(0, 2) - rotation(2, 0)) / scale;
 		result.x = (rotation(0, 1) + rotation(1, 0)) / scale;
 		result.y = scale / T{4};
 		result.z = (rotation(1, 2) + rotation(2, 1)) / scale;
 	} else {
-		T scale = std::sqrt(T{1} + rotation(2, 2) - rotation(0, 0) - rotation(1, 1)) * T{2};
+		T scale = SquareRoot(T{1} + rotation(2, 2) - rotation(0, 0) - rotation(1, 1)) * T{2};
 		result.w = (rotation(1, 0) - rotation(0, 1)) / scale;
 		result.x = (rotation(0, 2) + rotation(2, 0)) / scale;
 		result.y = (rotation(1, 2) + rotation(2, 1)) / scale;
@@ -75,11 +76,11 @@ Quaternion<T> FromRotationMatrix(const Matrix<3, 3, T>& rotation) {
 // series (1, omega / 2) is used: there the cosine is one and sin(angle / 2) / angle is one half to the precision of T.
 template<MatrixScalar T>
 Quaternion<T> SO3Exp(const ColumnVector<3, T>& omega) {
-	T angle = std::sqrt(
+	T angle = SquareRoot(
 		omega.elements[0] * omega.elements[0] +
 		omega.elements[1] * omega.elements[1] +
 		omega.elements[2] * omega.elements[2]);
-	if (angle < std::sqrt(std::numeric_limits<T>::epsilon())) {
+	if (angle < SquareRoot(std::numeric_limits<T>::epsilon())) {
 		return Quaternion<T>{
 			T{1},
 			omega.elements[0] / T{2},
