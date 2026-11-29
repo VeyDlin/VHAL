@@ -148,7 +148,7 @@ The linked cost of the trapezoid, in bytes, from `SizeProfiles.cmake`: the image
 | Row | Text | RAM |
 |---|---|---|
 | `m4_trapezoid`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 440 | 0 |
-| `m0_iq_trapezoid`: `IQ<24>`, the planning in IQ (Cortex-M0+) | 2028 | 0 |
+| `m0_iq_trapezoid`: `IQ<24>`, the planning in IQ (Cortex-M0+) | 2096 | 0 |
 
 The RAM is the data and bss of the probe image. The float row has no RAM: its square root is `SquareRoot` (`vsqrt` on a Cortex-M4 with a single-precision FPU), so no C library state is linked. The IQ row and the rate limiter call no library function, so their RAM is 0. The planning takes the square root only in the triangle case, and an IQ profile takes it from `IQSqrt.h`.
 

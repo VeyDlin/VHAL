@@ -1,8 +1,10 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/SquareRoot.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -36,6 +38,7 @@ public:
 		// error of about b * timeConstantSec.
 		T timeConstantSec = T(1);
 		// Corner of the low-pass filter on the accelerometer angles (Hz). It removes the vibration of the accelerometer.
+		// Must not be negative: SetTuning refuses it.
 		T accelLowPassHz = T(10);
 		// The correction is weighted down by |accel| - 1 g beyond this window. Must be greater than zero.
 		T accelTrustG = T(0.25);
@@ -54,8 +57,14 @@ private:
 
 
 public:
-	void SetTuning(const Tuning& value) {
+	// A negative accelLowPassHz gives a decay above one, so the accelerometer low-pass would grow instead of smooth: it is refused
+	// with invalidParameter, and the previous tuning is kept.
+	ResultStatus SetTuning(const Tuning& value) {
+		if (value.accelLowPassHz < T(0)) {
+			return ResultStatus::invalidParameter;
+		}
 		tuning = value;
+		return ResultStatus::ok;
 	}
 
 
@@ -73,14 +82,13 @@ public:
 
 	// Feeds one sample, dtSec after the previous one. dtSec must be greater than zero.
 	void Update(const Sample& sample, T dtSec) {
-		using std::exp;
 		using std::abs;
 
 		T accelPitch = T(0);
 		T accelRoll = T(0);
 		AccelAngles(sample, accelPitch, accelRoll);
 
-		T lowAlpha = T(1) - exp(-twoPi * tuning.accelLowPassHz * dtSec);
+		T lowAlpha = T(1) - Exponential(-twoPi * tuning.accelLowPassHz * dtSec);
 		accelPitchLowDeg = accelPitchLowDeg + lowAlpha * (accelPitch - accelPitchLowDeg);
 		accelRollLowDeg = accelRollLowDeg + lowAlpha * (accelRoll - accelRollLowDeg);
 
@@ -112,6 +120,18 @@ private:
 			return sqrt(value);
 		} else {
 			return SquareRoot(value);
+		}
+	}
+
+
+	// e^value for value <= 0 (the accelerometer low-pass decay, -2 pi fc dt with fc >= 0 and dt > 0). For float and double it is
+	// ConstexprMath::Exponential, which uses no libm and so sets no errno. It returns NaN for NaN and its defined limits for the
+	// rest, so a NaN or infinite dt gives a NaN angle without undefined behaviour. IQ uses its own exp.
+	static T Exponential(T value) {
+		if constexpr (IQType<T>) {
+			return exp(value);
+		} else {
+			return ConstexprMath::Exponential(value);
 		}
 	}
 

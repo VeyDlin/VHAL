@@ -2,6 +2,7 @@
 #include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/Filter/Biquad.h>
 #include <Utilities/Math/Filter/BiquadCascade.h>
+#include <Utilities/Math/Filter/ComplementaryFilter.h>
 #include <Utilities/Math/Filter/Discretize.h>
 #include <Utilities/Math/Filter/FirstOrderSection.h>
 #include <Utilities/Math/Filter/MedianFilter.h>
@@ -229,6 +230,24 @@ void Setup() {
 
 Sample Process(Sample value) {
 	return median.Process(value);
+}
+#elif SIZE_CASE == 21
+volatile float runDt = 0.001f;
+
+ComplementaryFilter<float> complementary;
+
+void Setup() {
+	ComplementaryFilter<float>::Sample first;
+	complementary.Reset(first);
+}
+
+Sample Process(Sample value) {
+	ComplementaryFilter<float>::Sample sample;
+	sample.accelX = value;
+	sample.accelZ = 1.0f;
+	sample.gyroY = value * 100.0f;
+	complementary.Update(sample, runDt);
+	return complementary.GetPitchDeg();
 }
 #else
 void Setup() {

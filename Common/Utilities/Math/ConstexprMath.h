@@ -1,5 +1,6 @@
 #pragma once
 #include <concepts>
+#include <limits>
 #include <type_traits>
 
 
@@ -36,8 +37,9 @@ constexpr T CosineSeries(T x) {
 }
 
 
-// 2^exponent for |exponent| < 128, by repeated squaring. The base reaches 2^(2^m) only for the highest bit m of the exponent, so no
-// intermediate overflows in that range.
+// 2^exponent by repeated squaring. The base reaches 2^(2^m) only for the highest bit m of the exponent, so no intermediate
+// overflows while |exponent| <= 127 for float and <= 1023 for double, the range Exponential uses. A negative exponent gives the
+// reciprocal, which is exact for every power of two it is given.
 template<std::floating_point T>
 constexpr T PowerOfTwo(int exponent) {
 	bool negative = exponent < 0;
@@ -81,9 +83,15 @@ constexpr T Tangent(T x) {
 }
 
 
-// e^x for |x| <= 80. The argument is split as x = k ln 2 + r with |r| <= ln 2 / 2; e^r is a Taylor series, and 2^k is exact. The
-// split of ln 2 is Cody-Waite: the high part has few enough bits that k times it is exact for the k used, and the low part carries
-// the rest. Accuracy: relative error below 1e-6 for float and below 1e-14 for double over |x| <= 80; see the wiki page.
+// e^x. The argument is split as x = k ln 2 + r with |r| <= ln 2 / 2; e^r is a Taylor series, and 2^k is exact. The split of ln 2
+// is Cody-Waite: the high part has few enough bits that k times it is exact for the k used, and the low part carries the rest.
+// Accuracy: relative error below 1e-6 for float and below 1e-14 for double over |x| <= 80; see the wiki page.
+//
+// Every argument has a defined result. A NaN returns NaN. An argument above ln(largest) returns +infinity: 128 ln 2 for float and
+// 1024 ln 2 for double. An argument below ln(smallest normal) returns zero: -126 ln 2 for float and -1022 ln 2 for double, so the
+// result is never subnormal. Between those limits the result is normal and k stays in the range the reduction handles: k times the
+// high part of ln 2 is exact for |k| <= 128 (float) and <= 1024 (double), and the rounding of k times the low part grows with |k|
+// but stays far below the accuracy above, which the tests check over the whole normal range.
 template<std::floating_point T>
 constexpr T Exponential(T x) {
 	constexpr bool single = std::is_same_v<T, float>;
@@ -91,6 +99,19 @@ constexpr T Exponential(T x) {
 	constexpr T ln2Low = single ? static_cast<T>(1.428606765330187e-6L) : static_cast<T>(1.9082149292705877e-10L);
 	constexpr T inverseLn2 = static_cast<T>(1.44269504088896340736L);
 	constexpr int terms = single ? 10 : 14;
+	constexpr T overflowArgument = single ? static_cast<T>(88.72283911167300L) : static_cast<T>(709.78271289338397L);
+	constexpr T underflowArgument = single ? static_cast<T>(-87.33654475055310L) : static_cast<T>(-708.39641853226408L);
+
+	if (x > overflowArgument) {
+		return std::numeric_limits<T>::infinity();
+	}
+	if (x < underflowArgument) {
+		return T(0);
+	}
+	// Inside the limits x is a number. NaN compares false with everything, so it falls through and is returned as it is.
+	if (x != x) {
+		return x;
+	}
 
 	T rounding = x < T(0) ? T(-0.5) : T(0.5);
 	int k = static_cast<int>(x * inverseLn2 + rounding);
@@ -101,7 +122,11 @@ constexpr T Exponential(T x) {
 		sum = T(1) + reduced * sum / static_cast<T>(n);
 	}
 
-	return sum * Detail::PowerOfTwo<T>(k);
+	// 2^k is 2 * 2^(k - 1), so the power is at most 2^127 for float and 2^1023 for double, and the factor 2 folds into the sum.
+	// The product is exact unless the result overflows (k = 128 for float would not be a finite power). At the lowest k (-126 for
+	// float, -1022 for double) the power 2^(k - 1) is subnormal; the result is still normal, but an FPU in flush-to-zero mode
+	// returns 0 there, for x in [-126 ln 2, -125.5 ln 2) (float) and [-1022 ln 2, -1021.5 ln 2) (double).
+	return (sum * T(2)) * Detail::PowerOfTwo<T>(k - 1);
 }
 
 

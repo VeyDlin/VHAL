@@ -2,6 +2,7 @@
 #include <Utilities/Math/Filter/ComplementaryFilter.h>
 #include <VhalCheck.h>
 #include <cmath>
+#include <limits>
 
 
 // Behaviour of ComplementaryFilter<float>: the angles from gravity at rest, the convergence of a roll, the gyroscope alone while the
@@ -102,6 +103,66 @@ void CheckGyroBiasSettles() {
 }
 
 
+// A NaN or infinite dt gives a NaN angle and the call returns. The infinite cases are one Update from a Reset. The NaN stays in the
+// angle until a Reset, and the last part checks that a Reset recovers the filter.
+//   dt NaN: the decay is NaN, so the low-pass and the correction are NaN.
+//   dt +inf: the decay is e^-inf = 0, and the correction is dt / (1 s + dt) = inf / inf = NaN.
+//   dt -inf: the decay is e^+inf = inf, and the correction is -inf / -inf = NaN.
+void CheckNonFiniteDtGivesNaN() {
+	ComplementaryFilter<float> filter;
+	filter.Reset(PitchSample(10.0f));
+	filter.Update(PitchSample(10.0f), 0.01f);
+	VHAL_CHECK(!std::isnan(filter.GetPitchDeg()));
+
+	filter.Update(PitchSample(10.0f), std::nanf(""));
+	VHAL_CHECK(std::isnan(filter.GetPitchDeg()));
+
+	ComplementaryFilter<float> plusInfinity;
+	plusInfinity.Reset(PitchSample(10.0f));
+	plusInfinity.Update(PitchSample(10.0f), std::numeric_limits<float>::infinity());
+	VHAL_CHECK(std::isnan(plusInfinity.GetPitchDeg()));
+	VHAL_CHECK(std::isnan(plusInfinity.GetRollDeg()));
+
+	ComplementaryFilter<float> minusInfinity;
+	minusInfinity.Reset(PitchSample(10.0f));
+	minusInfinity.Update(PitchSample(10.0f), -std::numeric_limits<float>::infinity());
+	VHAL_CHECK(std::isnan(minusInfinity.GetPitchDeg()));
+	VHAL_CHECK(std::isnan(minusInfinity.GetRollDeg()));
+
+	filter.Reset(PitchSample(10.0f));
+	for (uint32 step = 0; step < 300; step++) {
+		filter.Update(PitchSample(10.0f), 0.01f);
+	}
+	VHAL_CHECK_NEAR(filter.GetPitchDeg(), 10.0f, 0.01f);
+}
+
+
+// SetTuning refuses a negative accelerometer corner with invalidParameter and keeps the previous tuning: the filter that was
+// refused runs the same as one that never saw the call. A valid tuning is accepted with ok.
+void CheckNegativeCornerRefused() {
+	ComplementaryFilter<float> reference;
+	ComplementaryFilter<float> refused;
+	ComplementaryFilter<float>::Tuning negative;
+	negative.accelLowPassHz = -10.0f;
+	VHAL_CHECK(refused.SetTuning(negative) == ResultStatus::invalidParameter);
+
+	reference.Reset(RollSample(0.0f));
+	refused.Reset(RollSample(0.0f));
+	for (uint32 step = 0; step < 200; step++) {
+		ComplementaryFilter<float>::Sample sample = RollSample(20.0f);
+		sample.gyroX = 3.0f;
+		reference.Update(sample, 0.01f);
+		refused.Update(sample, 0.01f);
+	}
+	VHAL_CHECK(refused.GetRollDeg() == reference.GetRollDeg());
+	VHAL_CHECK(refused.GetPitchDeg() == reference.GetPitchDeg());
+
+	ComplementaryFilter<float>::Tuning zero;
+	zero.accelLowPassHz = 0.0f;
+	VHAL_CHECK(refused.SetTuning(zero) == ResultStatus::ok);
+}
+
+
 }
 
 
@@ -111,5 +172,7 @@ int main() {
 	CheckGyroOnlyWhileAccelerating();
 	CheckResetReseeds();
 	CheckGyroBiasSettles();
+	CheckNonFiniteDtGivesNaN();
+	CheckNegativeCornerRefused();
 	return VhalCheck::Finish("TestComplementaryFilterBehaviour");
 }

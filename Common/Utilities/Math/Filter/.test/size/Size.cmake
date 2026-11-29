@@ -93,7 +93,8 @@ set(filterSizeRows
   "8|iq|MovingAverage, IQ<24>, 8 samples"
   "11|iq|MedianFilter, IQ<24>, 5 samples"
   "12|iq|TimeProportional, IQ<24>, 100 ticks"
-  "20|iq|BurstFiring, IQ<24>, 40 half-cycles")
+  "20|iq|BurstFiring, IQ<24>, 40 half-cycles"
+  "21|float|ComplementaryFilter, float (pitch from one accelerometer and one gyroscope)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The RAM of a row is its state, which the rows print and do not limit.
@@ -137,6 +138,8 @@ set(vhalSizeLimit_19_cortex_m4 232)
 set(vhalSizeLimit_19_cortex_m0plus 364)
 set(vhalSizeLimit_20_cortex_m4 80)
 set(vhalSizeLimit_20_cortex_m0plus 180)
+set(vhalSizeLimit_21_cortex_m4 1492)
+set(vhalSizeLimit_21_cortex_m0plus 5532)
 
 set(filterSizeFailures 0)
 set(filterSizeBaselines)

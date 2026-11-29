@@ -231,14 +231,17 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
 | smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
 | typical current loop, float, FastTrig, two PI controllers | 1340 | 140 | 6212 | 140 |
-| typical current loop, IQ<24, 64>, two PI controllers | 2592 | 140 | 2644 | 140 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3028 | 152 | 3164 | 152 |
+| typical current loop, IQ<24, 64>, two PI controllers | 1644 | 140 | 2040 | 140 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3044 | 152 | 3220 | 152 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float, FastTrig | 752 | 44 | 5408 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
 
-The float typical row had 532 bytes of RAM before the square root without `errno` (`SquareRoot.h`): its `errno`, stdio state and
-the `__sf` of the library were linked through `std::sqrt`. It is now 140 bytes on both CPUs, with no such symbol in the image.
+The float typical row's RAM is 140 bytes on both CPUs. Its square root is `SquareRoot.h`, so the image has no `errno`, stdio state or
+`__sf` of the library, which `std::sqrt` would link.
+
+The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has no division and rounds to the nearest raw value. The
+largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ.
 
 
 ### 3. PWM Generation
