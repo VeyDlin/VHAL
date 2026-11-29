@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Interface/Modbus/ModbusResult.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
@@ -22,14 +23,13 @@ constexpr uint8 ModbusExceptionServerFailure = 0x04;
 
 // Reads a big-endian 16-bit value at index. The caller has checked that two bytes are there.
 constexpr uint16 PduGetU16(std::span<const uint8> data, std::size_t index) {
-	return static_cast<uint16>((static_cast<uint16>(data[index]) << 8) | data[index + 1]);
+	return ByteConverter::Get<uint16, ByteOrder::big>(data, index);
 }
 
 
 // Writes a big-endian 16-bit value at index. The caller has checked that two bytes are there.
 constexpr void PduPutU16(std::span<uint8> data, std::size_t index, uint16 value) {
-	data[index] = static_cast<uint8>(value >> 8);
-	data[index + 1] = static_cast<uint8>(value & 0xFF);
+	ByteConverter::Put<uint16, ByteOrder::big>(data, index, value);
 }
 
 
