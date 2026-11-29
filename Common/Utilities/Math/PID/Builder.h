@@ -73,6 +73,7 @@ struct Settings {
 	Type integral = Type(0);
 	Type derivative = Type(0);
 	SetupReal<Type> derivativeReal = SetupReal<Type>(0);  // the derivative gain as given, for the step coefficient Kd / Ts
+	SetupReal<Type> integralReal = SetupReal<Type>(0);    // the integral gain as given, for the step coefficient Ki Ts
 	Type filterFrequency = Type(1);
 	Type backCalculation = Type(0);
 	Type outputMin = Type(0);
@@ -203,7 +204,7 @@ public:
 
 	// The stored integral coefficient Ki Ts of a fixed rate with a constant gain, in the real type of the setup.
 	constexpr bool IntegralStepFits() const {
-		double gain = static_cast<double>(static_cast<SetupReal<Type>>(settings.integral));
+		double gain = static_cast<double>(settings.integralReal);
 		double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
 		double step = gain * seconds;
 		double magnitude = step < 0.0 ? -step : step;
@@ -282,6 +283,7 @@ public:
 		Require<"PID: Integral gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.integral = RealFrom<Type>(value);
+		next.integralReal = static_cast<SetupReal<Type>>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Integral>(next, schedule);
 	}
 

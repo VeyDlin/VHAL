@@ -115,6 +115,38 @@ void CheckFilteredStepBeyondRateRange() {
 }
 
 
+// The integral coefficient Ki Ts is formed from the gain as given. With Ki = 2.9e-6 and a rate of 2 Hz (Ts = 0.5 s), Ki Ts is 24.33 LSB of
+// iq24. The gain rounded to iq24 first is 49 LSB (0.34 LSB too large), and 0.5 times it is 24.5 LSB, which rounds to 25: the error of the
+// old coefficient is 0.67 LSB. Formed from the float gain, the coefficient is 24.33 LSB and rounds to 24, an error of 0.33 LSB. The bound,
+// derived before the run, is half an LSB (the one rounding of the coefficient). The builder and SetIntegral both form it from the float.
+void CheckIntegralFormedFromGivenGain() {
+	const float ki = 2.9e-6f;
+	const double exact = static_cast<double>(ki) * 0.5 * 16777216.0;
+
+	PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(1.0f).Integral(2.9e-6f).FixedRate(2);
+	}> built;
+	built.SetProportional(iq24::FromFloat(0.0f));
+	built.SetReference(iq24::FromFloat(1.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	const int64_t builtRaw = static_cast<int64_t>(built.Get().raw);
+
+	PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).FixedRate(2);
+	}> set;
+	set.SetProportional(iq24::FromFloat(0.0f));
+	VHAL_CHECK(set.SetIntegral(ki) == ResultStatus::ok);
+	set.SetReference(iq24::FromFloat(1.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	const int64_t setRaw = static_cast<int64_t>(set.Get().raw);
+
+	const int64_t quantizedGain = static_cast<int64_t>(std::llround(static_cast<double>(ki) * 16777216.0));
+	const int64_t before = static_cast<int64_t>(std::llround(static_cast<double>(quantizedGain) * 0.5));
+	std::printf("integral coefficient: exact %.4f LSB, before (gain rounded first) %lld LSB, builder %lld, SetIntegral %lld LSB\n",
+		exact, static_cast<long long>(before), static_cast<long long>(builtRaw), static_cast<long long>(setRaw));
+	VHAL_CHECK(std::fabs(static_cast<double>(builtRaw) - exact) <= 0.5);
+	VHAL_CHECK(builtRaw == setRaw);
+}
+
+
 // Anti-windup in iq24 against float (the review probe): a P of 1000 (Kp 10 at an error of 100) saturates the output at 4 for three steps,
 // the back-calculation (Kb 100 1/s, Kb Ts = 0.005) moves the integrator by Kb Ts times the excess (about -996), then the error is released.
 // Bound, derived before the run: each product of the IQ path rounds its coefficient by at most half an LSB (2^-25): Kb Ts times an excess
@@ -304,6 +336,7 @@ int main() {
 	CheckFilteredStepBeyondRateRange();
 	CheckIntegralStepBeyondRange();
 	CheckWideSumOfSaturatingTerms();
+	CheckIntegralFormedFromGivenGain();
 	CheckBackCalculationMatchesFloat();
 	CheckLargestTermsFit();
 	CheckDerivativeAtSmallestPeriod();

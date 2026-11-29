@@ -198,6 +198,7 @@ private:
 	static constexpr Type configIntegral = Make().settings.integral;
 	static constexpr Type configDerivative = Make().settings.derivative;
 	static constexpr SetupReal<Type> configDerivativeReal = Make().settings.derivativeReal;
+	static constexpr SetupReal<Type> configIntegralReal = Make().settings.integralReal;
 	static constexpr Type configFilterFrequency = Make().settings.filterFrequency;
 	static constexpr Type configBackCalculation = Make().settings.backCalculation;
 	static constexpr Type configOutputMin = Make().settings.outputMin;
@@ -419,7 +420,7 @@ public:
 			return ResultStatus::outOfRange;
 		}
 		if constexpr (!Has<Tag::VariableRate>) {
-			SetupReal<Type> coefficient = static_cast<SetupReal<Type>>(ToNumber<Type>(value)) * SamplingTimeReal();
+			SetupReal<Type> coefficient = static_cast<SetupReal<Type>>(value) * SamplingTimeReal();
 			if (!ValueFits<Type>(coefficient)) {
 				return ResultStatus::outOfRange;
 			}
@@ -434,11 +435,10 @@ public:
 		if (status != ResultStatus::ok) {
 			return status;
 		}
-		Type gain = ToNumber<Type>(value);
 		if constexpr (Has<Tag::VariableRate>) {
-			integralGain.value = gain;
+			integralGain.value = ToNumber<Type>(value);
 		} else {
-			integralGain.value = RealFrom<Type>(static_cast<SetupReal<Type>>(gain) * SamplingTimeReal());
+			integralGain.value = RealFrom<Type>(static_cast<SetupReal<Type>>(value) * SamplingTimeReal());
 		}
 		return ResultStatus::ok;
 	}
@@ -734,7 +734,7 @@ private:
 		if constexpr (Has<Tag::VariableRate>) {
 			return configIntegral;
 		} else {
-			return RealFrom<Type>(static_cast<SetupReal<Type>>(configIntegral) * (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
+			return RealFrom<Type>(configIntegralReal * (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
 		}
 	}
 
