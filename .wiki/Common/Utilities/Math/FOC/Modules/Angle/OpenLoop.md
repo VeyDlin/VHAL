@@ -43,4 +43,5 @@ type's setup precision when the frequency is set.
 
 `phase_k = phase_(k-1) + round(f / fs * 2^32)` modulo 2^32, so `phase_N` is `N` times the increment modulo 2^32: the phase does not
 drift. The angle of the number type is the phase in turns: an IQ<Q> keeps the top Q bits (a truncation, below `2^-Q` turn); a float
-or double is the phase times `2^-32` (a float rounds the phase to 24 bits, at most `2^-25` turn).
+or double is the phase times `2^-32` (a float rounds the phase to 24 bits, at most `2^-25` turn). A float phase near the top of the range
+rounds up to the turn 1.0; that turn is the angle 0, so a float angle is always in `[0, 1)`.
