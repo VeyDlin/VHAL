@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/BLEAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstring>
 
