@@ -58,6 +58,10 @@
 //   position to a reference step x:  theta(s) = x Kp Q(s) / (s (s char(s) + Kp Q(s)))   (position PI of gain Kp, outer loop)
 // The inverse transforms are the partial fractions over the roots of the monic denominator (Durand-Kerner), in ClosedLoop::Response.
 //
+// Not in the scenarios. The open-loop start followed by a switch to the absolute sensor is not built: the builder takes one angle source
+// (AbsoluteSensor, ResolverAngle or OpenLoop), and the plant of this harness gives one shaft angle. The sensed phase currents are ideal
+// in every scenario: the sense has no offset and no gain error, so the loop's CurrentSense calibration is the identity.
+//
 // Uncertainty box. The model is not exact: the sampled loops differ from the continuous ones by terms of order (wT)^2 and (wc Ts)^2.
 // The neglected part is covered by a box, derived from the model before the run: the metrics of the model at the corners of
 // T in [T/2, 3T/2] and wc in [0.95 wc, 1.05 wc] are computed, and the tolerance of each metric is the largest distance from the
