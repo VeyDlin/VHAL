@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/BLEAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstring>
 
@@ -852,7 +853,7 @@ private:
 	static ble_uuid16_t ToNimble16(const Uuid& uuid) {
 		ble_uuid16_t result = {};
 		result.u.type = BLE_UUID_TYPE_16;
-		result.value = static_cast<uint16>((uuid.bytes[0] << 8) | uuid.bytes[1]);
+		result.value = ByteConverter::Get<uint16, ByteOrder::big>(uuid.bytes, 0);
 		return result;
 	}
 

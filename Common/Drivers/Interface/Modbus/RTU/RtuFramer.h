@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/Checksum/CRC/Engine/CrcTable.h>
 #include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
@@ -48,8 +49,7 @@ public:
 
 		std::size_t crcIndex = AddressSize + pdu.size();
 		uint16 crc = Crc(frame.first(crcIndex));
-		frame[crcIndex] = static_cast<uint8>(crc & 0xFF);
-		frame[crcIndex + 1] = static_cast<uint8>(crc >> 8);
+		ByteConverter::Put<uint16, ByteOrder::little>(frame, crcIndex, crc);
 		return ResultStatus::ok;
 	}
 
@@ -62,7 +62,7 @@ public:
 		}
 
 		std::size_t crcIndex = frame.size() - CrcSize;
-		uint16 received = static_cast<uint16>(frame[crcIndex] | (frame[crcIndex + 1] << 8));
+		uint16 received = ByteConverter::Get<uint16, ByteOrder::little>(frame, crcIndex);
 		if (Crc(frame.first(crcIndex)) != received) {
 			return ResultStatus::crcError;
 		}

@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 
 
@@ -80,22 +81,22 @@ public:
 
 
 public:
-	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat) override {
+	virtual ResultStatus CheckDevice(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
-	virtual ResultStatus CheckDeviceAsync(uint8 deviceAddress, uint16 repeat) override {
+	virtual ResultStatus CheckDeviceAsync(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
-	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+	virtual Result<uint8> Scan(uint8 * /*listBuffer*/, uint8 /*size*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
-	virtual Result<uint8> ScanAsync(uint8 *listBuffer, uint8 size) override {
+	virtual Result<uint8> ScanAsync(uint8 * /*listBuffer*/, uint8 /*size*/) override {
 		return ResultStatus::notSupported;
 	}
 
@@ -172,9 +173,9 @@ private:
 				// Send register address bytes
 				if (asyncRegAddrBytesSent < registerAddressSize) {
 					if (registerAddressSize == 2 && asyncRegAddrBytesSent == 0) {
-						i2cHandle->I2C_DR = (registerAddress >> 8) & 0xFF;
+						i2cHandle->I2C_DR = ByteConverter::GetHigh(registerAddress);
 					} else {
-						i2cHandle->I2C_DR = registerAddress & 0xFF;
+						i2cHandle->I2C_DR = ByteConverter::GetLow(registerAddress);
 					}
 					asyncRegAddrBytesSent++;
 				} else {
@@ -433,14 +434,14 @@ public:
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = (address >> 8) & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetHigh(address);
 		}
 		if (addressSize >= 1) {
 			if (WaitTXE() != ResultStatus::ok) {
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = address & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetLow(address);
 		}
 
 		// Send data bytes
@@ -510,14 +511,14 @@ public:
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = (address >> 8) & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetHigh(address);
 		}
 		if (addressSize >= 1) {
 			if (WaitTXE() != ResultStatus::ok) {
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = address & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetLow(address);
 		}
 
 		// Wait for BTF before RESTART (byte must finish transmitting)

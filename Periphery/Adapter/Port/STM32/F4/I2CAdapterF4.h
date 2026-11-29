@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/WaitCondition/WaitCondition.h>
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 
 
@@ -922,9 +923,9 @@ private:
 		}
 
 		if (memAddressSize == 1) {
-			i2cHandle->DR = memAddress & 0xFF;
+			i2cHandle->DR = ByteConverter::GetLow(memAddress);
 		} else {
-			i2cHandle->DR = (memAddress >> 8) & 0xFF;
+			i2cHandle->DR = ByteConverter::GetHigh(memAddress);
 
 			status = isTXE_Flag();
 			if (status != ResultStatus::ok) {
@@ -934,7 +935,7 @@ private:
 				return status;
 			}
 
-			i2cHandle->DR = memAddress & 0xFF;
+			i2cHandle->DR = ByteConverter::GetLow(memAddress);
 
 			status = isTXE_Flag();
 			if (status != ResultStatus::ok) {

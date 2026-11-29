@@ -59,6 +59,7 @@ public:
 		(void)device;
 		(void)addressSize;
 		if (address == 0x00 && dataSize == 2) {
+			// The simulated gauge decodes the subcommand with its own shifts, not ByteConverter: the test checks the wire layout the driver writes.
 			uint16 subcommand = static_cast<uint16>(writeData[0] | (static_cast<uint16>(writeData[1]) << 8));
 			controlSubcommands.push_back(subcommand);
 			if (subcommand == 0x0013) {
@@ -108,6 +109,7 @@ public:
 		(void)device;
 		(void)addressSize;
 		if (address == 0x06) {
+			// The gauge's Flags reply is written with its own shifts, not ByteConverter: the test checks the wire layout the driver reads.
 			readData[0] = static_cast<uint8>(flags & 0xFF);
 			readData[1] = static_cast<uint8>(flags >> 8);
 			return ResultStatus::ok;

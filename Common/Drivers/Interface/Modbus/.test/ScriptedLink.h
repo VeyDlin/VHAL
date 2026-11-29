@@ -92,6 +92,7 @@ public:
 // the RTU tests, so the frames built here are independent of the framer under test.
 inline std::vector<uint8> ScriptedSeal(std::vector<uint8> body) {
 	uint16 crc = Checksum::Crc16Modbus::Calculate(body);
+	// The two CRC bytes are split here, not with ByteConverter: this is the wire layout the framer is checked against.
 	body.push_back(static_cast<uint8>(crc & 0xFF));
 	body.push_back(static_cast<uint8>(crc >> 8));
 	return body;

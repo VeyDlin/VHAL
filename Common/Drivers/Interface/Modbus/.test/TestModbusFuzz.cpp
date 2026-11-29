@@ -1,6 +1,7 @@
 #include "SimCheck.h"
 #include <Drivers/Interface/Modbus/ModbusServer.h>
 #include <Drivers/Interface/Modbus/RTU/RtuFramer.h>
+#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -177,6 +178,8 @@ public:
 		bool wide = codePick(generator) == 0;
 		uint16 address = static_cast<uint16>(wide ? addressValue(generator) : addressPick(generator));
 		uint16 quantity = static_cast<uint16>(quantityPick(generator));
+		// The generator writes its frame bytes out here, the CRC included, and the oracle reads them back with its own shifts: the
+		// test checks the wire layout, so ByteConverter is not used on either side.
 		body.push_back(static_cast<uint8>(address >> 8));
 		body.push_back(static_cast<uint8>(address & 0xFF));
 
@@ -196,7 +199,7 @@ public:
 			body.push_back(static_cast<uint8>(quantity & 0xFF));
 		}
 
-		uint16 crc = RtuFramer::Crc(body);
+		uint16 crc = Checksum::Crc16Modbus::Calculate(body);
 		body.push_back(static_cast<uint8>(crc & 0xFF));
 		body.push_back(static_cast<uint8>(crc >> 8));
 		return body;
@@ -250,6 +253,7 @@ Parsed ParseFrame(const std::vector<uint8>& frame) {
 	parsed.code = frame[1];
 	std::size_t size = frame.size();
 
+	// The oracle reads the wire bytes with its own shifts, not with ByteConverter, so a fault in ByteConverter cannot hide here.
 	if ((parsed.code == 0x05 || parsed.code == 0x06) && size == 8) {
 		parsed.first = static_cast<uint32>((frame[2] << 8) | frame[3]);
 		parsed.quantity = 1;
@@ -281,6 +285,7 @@ bool Covers(const Parsed& parsed, uint32 entry) {
 }
 
 
+// The oracle's word read, with its own shifts for the same reason as the parser above.
 uint16 WordAt(const std::vector<uint8>& frame, const Parsed& parsed, uint32 entry) {
 	std::size_t offset = parsed.dataStart + 2 * static_cast<std::size_t>(entry - parsed.first);
 	return static_cast<uint16>((frame[offset] << 8) | frame[offset + 1]);

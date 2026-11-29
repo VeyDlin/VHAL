@@ -5,6 +5,7 @@
 // faults a test can switch on: a register whose writes are dropped (so the readback check has something to catch), and a gyroscope
 // X value that alternates between two levels on every burst read (so the bias calibration sees motion).
 #include "../../../../../../.test/shim/VHAL.h"
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -54,7 +55,7 @@ public:
 		(void)size;
 		uint8 reg = static_cast<uint8>(address);
 		if (reg == 0x72) {
-			return Result<DataType>(static_cast<DataType>(fifo.size() >> 8));
+			return Result<DataType>(static_cast<DataType>(ByteConverter::GetHigh(static_cast<uint16>(fifo.size()))));
 		}
 		if (reg == 0x73) {
 			return Result<DataType>(static_cast<DataType>(fifo.size() & 0xFF));

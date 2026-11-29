@@ -74,12 +74,14 @@ struct Harness {
 
 
 static std::vector<uint8> CodeBytes(uint16 code) {
+	// The close code is split with its own shifts, not ByteConverter: these are the wire bytes the close parser is checked against.
 	return { static_cast<uint8>(code >> 8), static_cast<uint8>(code) };
 }
 
 
 static std::string ExpectedKey() {
 	std::array<uint8, 16> nonce{};
+	// The nonce bytes are written out with their own shifts, not ByteConverter: the expected key is built from them, not from the code under test.
 	for (uint32 call = 0; call < 4; call++) {
 		uint32 value = 0x9E3779B9u * (call + 1);
 		nonce[call * 4] = static_cast<uint8>(value >> 24);

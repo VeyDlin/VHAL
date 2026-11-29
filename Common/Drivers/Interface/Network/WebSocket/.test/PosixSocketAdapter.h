@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/SocketAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
@@ -106,8 +107,8 @@ public:
 
 		uint32 raw = reinterpret_cast<sockaddr_in*>(found->ai_addr)->sin_addr.s_addr;
 		freeaddrinfo(found);
-		return Ipv4Address(static_cast<uint8>(raw), static_cast<uint8>(raw >> 8),
-			static_cast<uint8>(raw >> 16), static_cast<uint8>(raw >> 24));
+		return Ipv4Address(ByteConverter::GetByte(raw, 0), ByteConverter::GetByte(raw, 1),
+			ByteConverter::GetByte(raw, 2), ByteConverter::GetByte(raw, 3));
 	}
 
 

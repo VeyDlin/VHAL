@@ -53,9 +53,9 @@ public:
 		}
 
 		// The length is the last 8 bytes of the final block, big-endian.
-		for (int shift = 56; shift >= 0; shift -= 8) {
-			PutByte(static_cast<uint8>(bitCount >> shift));
-		}
+		ByteConverter::Put<uint64, ByteOrder::big>(buffer, 56, bitCount);
+		count += 8;
+		Transform();
 
 		std::array<uint8, 20> digest{};
 		for (uint32 i = 0; i < 5; i++) {

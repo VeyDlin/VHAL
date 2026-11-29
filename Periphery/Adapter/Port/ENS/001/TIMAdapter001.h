@@ -55,7 +55,7 @@ public:
 
 
 
-	virtual inline void SetChannelsState(const std::initializer_list<EnableChannelParameters>& list) override {
+	virtual inline void SetChannelsState(const std::initializer_list<EnableChannelParameters>& /*list*/) override {
 		// No channels available on ENS001 simple timer
 	}
 
@@ -83,19 +83,19 @@ public:
 
 
 
-	virtual inline void SetCompare(ChannelOption channel, uint32 compare) override {
+	virtual inline void SetCompare(ChannelOption /*channel*/, uint32 /*compare*/) override {
 		// No output compare on ENS001 simple timer
 	}
 
 
 
-	virtual inline void SetCompareMode(ChannelOption channel, OutputCompareOption mode) override {
+	virtual inline void SetCompareMode(ChannelOption /*channel*/, OutputCompareOption /*mode*/) override {
 		// No output compare on ENS001 simple timer
 	}
 
 
 
-	virtual inline uint32 GetCapture(ChannelOption channel) override {
+	virtual inline uint32 GetCapture(ChannelOption /*channel*/) override {
 		// No input capture on ENS001 simple timer
 		return 0;
 	}
@@ -115,7 +115,7 @@ public:
 
 
 
-	virtual uint8 GetChannelIndex(ChannelOption channel) override {
+	virtual uint8 GetChannelIndex(ChannelOption /*channel*/) override {
 		return 0;
 	}
 
@@ -164,19 +164,19 @@ protected:
 
 
 
-	virtual ResultStatus OutputCompareInitialization(const std::initializer_list<OutputCompareParameters>& list) override {
+	virtual ResultStatus OutputCompareInitialization(const std::initializer_list<OutputCompareParameters>& /*list*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
 
-	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& list) override {
+	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& /*list*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
 
-	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& list) override {
+	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& /*list*/) override {
 		return ResultStatus::notSupported;
 	}
 
