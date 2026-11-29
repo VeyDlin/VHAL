@@ -29,6 +29,12 @@ void Isr(float mechanicalTurns, float command, float duty[3]) {
 Every angle is in turns: one electrical turn is 1. The mechanical angle is turns of the shaft. The command is per unit of the bus
 voltage, and the duties are per unit in [0, 1]. A phase amplitude of 1/2 is the linear limit of the sine modulator.
 
+## Non-finite inputs
+
+For `float` and `double` (IQ has no NaN or infinity), a tick whose mechanical angle or command is NaN or infinite outputs the zero
+vector: every duty is 0.5. The setters accept the value and stay chainable, and the next finite tick resumes. A stopped loop also
+outputs 0.5.
+
 ## Members
 
 | Member | Present | Meaning |

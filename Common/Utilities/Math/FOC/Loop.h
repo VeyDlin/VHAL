@@ -2,6 +2,7 @@
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/FOC/FOC.h>
+#include <cmath>
 
 
 // A field oriented loop whose modules are chosen by its configuration (FOC::LoopBuilder). Loop<Make> takes a function that
@@ -49,7 +50,13 @@ public:
 
 	// One tick: the steps of the configured modules in the order of their roles, then the clamp of the duties to [0, 1].
 	Loop& Resolve() {
-		if (!state.running) {
+		// A stopped loop, and a tick with a NaN or an infinite angle or command, outputs the zero vector: every duty is 0.5. The
+		// next finite tick resumes. IQ has no NaN or infinity, so the check is compiled out for it.
+		bool finite = true;
+		if constexpr (!IQType<ValueType>) {
+			finite = std::isfinite(state.mechanical) && std::isfinite(state.command);
+		}
+		if (!state.running || !finite) {
 			state.duty[0] = ValueType(0.5);
 			state.duty[1] = ValueType(0.5);
 			state.duty[2] = ValueType(0.5);

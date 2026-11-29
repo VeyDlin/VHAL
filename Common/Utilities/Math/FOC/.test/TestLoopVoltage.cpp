@@ -2,7 +2,9 @@
 #include <Utilities/Math/FOC/Loop.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <cmath>
+#include <limits>
 #include <random>
+#include <type_traits>
 
 
 // Host checks for the voltage path and the sine modulator against the owner's voltage-mode formula, which is written here in
@@ -116,6 +118,66 @@ void RangeChecks(const char* name) {
 }
 
 
+// A NaN or an infinite mechanical angle, or command, outputs the zero vector: each duty is 0.5 for that tick. The setters accept
+// the value and stay chainable. The next finite tick gives the closed form of duty b at angle 0 and command 0.25, 0.5 + sqrt3/2 *
+// 0.25. Bound: three roundings (the constant, the product and the sum) of a value below 1, each at most half an ulp of the value
+// 0.6 (float: 2^-25 = 3e-8, so 9e-8 in all; double: 2^-54 = 5.6e-17, so 1.7e-16). The bounds are 1e-7 and 1e-15.
+template<typename T>
+void NonFiniteChecks(const char* name) {
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).VoltageMode().SinePwm();
+	}>;
+
+	const T nan = std::numeric_limits<T>::quiet_NaN();
+	const T infinite = std::numeric_limits<T>::infinity();
+	const T quarter = T(0.25);
+	const double bound = std::is_same_v<T, float> ? 1e-7 : 1e-15;
+
+	Loop loop;
+	bool zeroAfterNaNAngle = true;
+	bool zeroAfterInfiniteAngle = true;
+	bool zeroAfterNaNCommand = true;
+	bool zeroAfterInfiniteCommand = true;
+
+	loop.SetMechanicalAngle(nan).SetCommand(quarter).Resolve();
+	FOC::LoopOut<T> out = loop.Get();
+	for (T duty : out.duty) {
+		zeroAfterNaNAngle = zeroAfterNaNAngle && duty == T(0.5);
+	}
+	loop.SetMechanicalAngle(infinite).SetCommand(quarter).Resolve();
+	out = loop.Get();
+	for (T duty : out.duty) {
+		zeroAfterInfiniteAngle = zeroAfterInfiniteAngle && duty == T(0.5);
+	}
+	loop.SetMechanicalAngle(T(0)).SetCommand(nan).Resolve();
+	out = loop.Get();
+	for (T duty : out.duty) {
+		zeroAfterNaNCommand = zeroAfterNaNCommand && duty == T(0.5);
+	}
+	loop.SetMechanicalAngle(T(0)).SetCommand(-infinite).Resolve();
+	out = loop.Get();
+	for (T duty : out.duty) {
+		zeroAfterInfiniteCommand = zeroAfterInfiniteCommand && duty == T(0.5);
+	}
+
+	char label[96];
+	std::snprintf(label, sizeof label, "NaN angle gives the zero vector %s", name);
+	FOCCheck::Expect(zeroAfterNaNAngle, label, __LINE__);
+	std::snprintf(label, sizeof label, "infinite angle gives the zero vector %s", name);
+	FOCCheck::Expect(zeroAfterInfiniteAngle, label, __LINE__);
+	std::snprintf(label, sizeof label, "NaN command gives the zero vector %s", name);
+	FOCCheck::Expect(zeroAfterNaNCommand, label, __LINE__);
+	std::snprintf(label, sizeof label, "infinite command gives the zero vector %s", name);
+	FOCCheck::Expect(zeroAfterInfiniteCommand, label, __LINE__);
+
+	loop.SetMechanicalAngle(T(0)).SetCommand(quarter).Resolve();
+	out = loop.Get();
+	double expected = 0.5 + 0.86602540378443864676 * 0.25;
+	std::snprintf(label, sizeof label, "finite tick after non-finite inputs resumes %s", name);
+	FOCCheck::Report(label, std::fabs(static_cast<double>(out.duty[1]) - expected), bound, __LINE__);
+}
+
+
 int main() {
 	using FloatLoop = FOC::Loop<+[] {
 		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).VoltageMode().SinePwm();
@@ -136,6 +198,9 @@ int main() {
 
 	RangeChecks<float, FloatLoop>("float");
 	RangeChecks<IQ<24, 64>, IqLoop>("IQ24 table 64");
+
+	NonFiniteChecks<float>("float");
+	NonFiniteChecks<double>("double");
 
 	return FOCCheck::Finish();
 }
