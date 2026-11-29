@@ -14,7 +14,12 @@
 // The command here is u per unit of the bus with A = 200 u, so each duty is 0.5 + u cos(theta_phase), the sine PWM of the loop.
 // The 200 samples come from a fixed seed (20261128) and the mechanical angle is taken in the number type before the reference
 // uses it, so the error is the arithmetic of the loop alone.
-// Bounds: float 1e-6 (also with FastTrig, whose error is the same order), IQ<24, 64> 5e-7.
+// Bounds, counted. Float: the mechanical angle is quantized in the test, and the product by 4 pole pairs is exact; the argument 2 pi
+// theta rounds by up to 4.8e-7 radian (the constant and the product), and the duty moves by at most |command| (0.5) times that,
+// 2.4e-7; the library sine and the duty sums add about 1e-7. Total 3.3e-7, and the bound is 1e-6, within four times. With FastTrig
+// the sine is FastSin, whose error (1e-7 at float) replaces the library's. IQ<24, 64>: the table is 1 LSB, and the products and sums
+// round by half an LSB, so about 2.5 LSB (1.5e-7) against a bound of 5e-7, within four times. Mirror check: the sum of two duties
+// (the command and its negative) is 1, so its error is twice the duty error, bounded by the same counts.
 
 
 namespace {
@@ -95,24 +100,36 @@ void MirrorChecks(const char* name, double bound) {
 }
 
 
-// Duties of the command up to 0.5, over a turn in 3000 steps: each in [0, 1].
+// A command past the linear limit, 0.8: the modulator's duty, 0.5 + 0.8 cos theta, leaves [0, 1] at some angles (it reaches 1.3). The
+// loop's output is that duty clamped to [0, 1], so the check is the owner's formula in double, clamped, against the loop's output in
+// the owner-check bound. The check also requires that the unclamped formula leaves [0, 1] somewhere, so the clamp is shown to act.
+// Bound: the same count as the owner check (its arithmetic is the same): float 1e-6, IQ24 5e-7.
 template<typename T, typename LoopType>
-void RangeChecks(const char* name) {
+void ClampChecks(const char* name, double bound) {
 	LoopType loop;
-	bool inRange = true;
+	const double command = FOCCheck::Quantized<T>(0.8);
+	double maxError = 0;
+	bool unclampedLeaves = false;
 
 	for (int k = 0; k < 3000; k++) {
 		double mechanical = FOCCheck::Quantized<T>(static_cast<double>(k) / 3000.0);
-		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(mechanical)).SetCommand(FOCCheck::FromDouble<T>(0.5)).Resolve();
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(mechanical)).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
 		FOC::LoopOut<T> out = loop.Get();
-		for (T duty : out.duty) {
-			inRange = inRange && FOCCheck::ToDouble(duty) >= 0.0 && FOCCheck::ToDouble(duty) <= 1.0;
+
+		double reference[3];
+		OwnerDuties(mechanical, command, reference);
+		for (int phase = 0; phase < 3; phase++) {
+			unclampedLeaves = unclampedLeaves || reference[phase] > 1.0 || reference[phase] < 0.0;
+			double clamped = std::fmin(1.0, std::fmax(0.0, reference[phase]));
+			maxError = std::fmax(maxError, std::fabs(FOCCheck::ToDouble(out.duty[phase]) - clamped));
 		}
 	}
 
 	char label[96];
-	std::snprintf(label, sizeof label, "duties in [0, 1] for a command of 0.5 %s", name);
-	FOCCheck::Expect(inRange, label, __LINE__);
+	std::snprintf(label, sizeof label, "clamp of duties past the linear limit %s", name);
+	FOCCheck::Report(label, maxError, bound, __LINE__);
+	std::snprintf(label, sizeof label, "unclamped duties leave [0, 1] at command 0.8 %s", name);
+	FOCCheck::Expect(unclampedLeaves, label, __LINE__);
 }
 
 }
@@ -196,8 +213,8 @@ int main() {
 	MirrorChecks<float, FloatLoop>("float", 1e-6);
 	MirrorChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 5e-7);
 
-	RangeChecks<float, FloatLoop>("float");
-	RangeChecks<IQ<24, 64>, IqLoop>("IQ24 table 64");
+	ClampChecks<float, FloatLoop>("float", 1e-6);
+	ClampChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 5e-7);
 
 	NonFiniteChecks<float>("float");
 	NonFiniteChecks<double>("double");

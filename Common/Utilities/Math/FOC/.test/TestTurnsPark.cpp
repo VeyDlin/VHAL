@@ -7,7 +7,12 @@
 
 // Host checks for the Park transformation on turns. The references are the formulas in double, with the angle converted to
 // radians (2 pi theta) only inside the test. The bounds are those of the Park sweep in TestFOCTransforms.cpp for each number
-// type. Two identities are checked on top of the formulas: an angle one turn ahead gives the same output (exactly for IQ,
+// type. Bounds, counted: the output is alpha cos + beta sin, with |alpha| + |beta| at most 2.2 (the sweep's inputs). IQ: the table is
+// 1 LSB, the products and the sums round by half an LSB, so about 3.5 LSB times the inputs' sum: 2.1e-7 at Q24, 3.3e-6 at Q20 and
+// 5.3e-5 at Q16, against the bounds 5e-7, 5e-6 and 1e-4 (1.5 to 2.4 times the count). Float: the radian argument rounds by 4.8e-7,
+// and the worst case of its effect on the output is 2.2 times that, 1.1e-6; the sweep's largest measured error is 4.4e-7, because the
+// worst case needs both terms at their extremes, and the bound 1e-6 is the one the sweep is checked against. This is an empirical
+// bound below the worst case; the lead decides whether it is kept. Two identities are checked on top of the formulas: an angle one turn ahead gives the same output (exactly for IQ,
 // where the raw value wraps in the 32-bit phase; within the float rounding for float), and the binary table of SinPhase with
 // 64 entries is within one LSB of the sine in double for IQ<24>, the bound of the IQTrig comment.
 

@@ -13,7 +13,11 @@
 //   alpha = -u sin(2 pi theta) and beta = u cos(2 pi theta) for the command u (VoltageMode with vd = 0).
 // The three angles are zero (duties 0.5, 0.5 + sqrt3/2 u, 0.5 - sqrt3/2 u), 0.75 (wrapped from -0.25: duties 0.5 + u,
 // 0.5 - u/2, 0.5 - u/2) and 0.5 (duties 0.5, 0.5 - sqrt3/2 u, 0.5 + sqrt3/2 u). The command is 0.25.
-// Bounds: float 1e-6 and IQ<24> 5e-7, the bounds of the transform tests for the same arithmetic.
+// Bounds, counted. Float: the angles 0, 0.5 and 0.75 turn are exact multiples of 2^-3, their radians are rounded once in float
+// (2 pi times 0.75 is 4.7, half an ulp 2.4e-7), and the sine of that is multiplied by the command 0.25 (6e-8); the sums and products
+// of the duty each round by half an ulp of a value below 1 (3e-8). Total about 1e-7, and the bound is 1e-7. IQ<24, 64>: the table is
+// within one LSB (6e-8), and the four roundings of the duty arithmetic add up to two LSB; three LSB (1.8e-7) is the count, and the
+// bound is 5e-7, under four times it.
 
 
 namespace {
@@ -115,6 +119,8 @@ void MultiTurnChecks(const char* name, double bound) {
 }
 
 
+// Bounds: the same count as the closed forms above, at 0.4 turn (2 pi 0.4 rounds by 2.4e-7 rad in float, times the command 0.25, and
+// the duty roundings): float 1e-7, IQ24 5e-7.
 // SetZeroOffset at run time: the zero given to the builder is 0.1 turn, the mechanical angle is 0.1 turn, so theta is 0. After
 // SetZeroOffset(0) theta is 4 * 0.1 = 0.4 turn, and the duties are the closed form at 0.4 turn. A NaN is refused with
 // invalidParameter and keeps the zero of the last accepted value, so the duties then stay at 0.4 turn.
@@ -164,11 +170,11 @@ void ZeroSetterChecks(const char* name, double bound) {
 
 
 int main() {
-	AngleChecks<float>("float", 1e-6);
+	AngleChecks<float>("float", 1e-7);
 	AngleChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	MultiTurnChecks<float>("float", 2e-5);
 	MultiTurnChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
-	ZeroSetterChecks<float>("float", 1e-6);
+	ZeroSetterChecks<float>("float", 1e-7);
 	ZeroSetterChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	return FOCCheck::Finish();
 }
