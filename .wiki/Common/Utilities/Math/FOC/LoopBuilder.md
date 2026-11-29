@@ -66,7 +66,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 | Order | Role | Module |
 |---|---|---|
 | 1 | `angleSource` | `AbsoluteSensor` |
-| 2 | `sensing` | (none yet) |
+| 2 | `sensing` | `CurrentSense` |
 | 3 | `loops` | (none yet) |
 | 4 | `torque` | `VoltageMode` |
 | 5 | `modulation` | `SinePwm`, `SpaceVector` |
@@ -79,4 +79,5 @@ Within a role, the steps run in the order of `ModuleList`. A module of role `opt
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
 `SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `SpaceVector` is in
 `Modules/Modulation/SpaceVector.h`, a second modulator that replaces `SinePwm`. `BusCompensation` is in
-`Modules/Bus/BusCompensation.h`. `FOC.h` includes them and lists them in `ModuleList`.
+`Modules/Bus/BusCompensation.h`, and `CurrentSense` is in `Modules/Sensing/CurrentSense.h`. `FOC.h` includes them and lists them in
+`ModuleList`.
