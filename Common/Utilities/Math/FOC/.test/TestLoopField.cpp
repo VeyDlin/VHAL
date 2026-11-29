@@ -534,6 +534,55 @@ void FieldWeakeningLoopChecks(const char* label) {
 }
 
 
+// A non-finite tick between two finite ones (float; an IQ has no NaN). The tick at 0.25 turns after the NaN tick has no speed: the
+// previous angle of the tick before the NaN is dropped, so no bound applies and the decoupling adds no term, and the duties are 0.5
+// exactly (a term 0.25 (crossQd 0 + crossPsi) = 6.5 would saturate the voltage). The limited flag reads false after the non-finite tick.
+void NonFiniteGapChecks() {
+	using T = float;
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
+	}>;
+	// The limited flag: a tick at speed 0.01 turns with iq 3 A is limited, and the non-finite tick after it reads false.
+	Drive limitedDrive;
+	limitedDrive.SetVoltageLimit(0.1f);
+	limitedDrive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	limitedDrive.SetMechanicalAngle(0.0025f).SetCurrentReference(T(0), T(3.0f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOCCheck::Expect(limitedDrive.VoltageLimited(), "float: a finite tick at speed 0.01 turns is limited before the gap", __LINE__);
+	limitedDrive.SetCurrentReference(T(0), std::numeric_limits<T>::quiet_NaN()).SetMechanicalAngle(0.0025f).Resolve();
+	FOCCheck::Expect(!limitedDrive.VoltageLimited(), "float: VoltageLimited reads false after a non-finite tick", __LINE__);
+
+	// The gap with no controller history: the ticks before the NaN stay at zero speed with zero references, so the controllers hold
+	// zero. The angle the last finite tick stored is 0; if the NaN tick did not drop it, the tick at 0.25 turns would have speed 0.25,
+	// be limited, and get a decoupling term of 0.25 crossPsi = 6.5.
+	Drive gapDrive;
+	gapDrive.SetVoltageLimit(0.1f);
+	gapDrive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	gapDrive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	gapDrive.SetCurrentReference(T(0), std::numeric_limits<T>::quiet_NaN()).SetMechanicalAngle(0.0025f).Resolve();
+	gapDrive.SetMechanicalAngle(0.0625f).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOC::LoopOut<T> next = gapDrive.Get();
+	FOCCheck::Expect(!gapDrive.VoltageLimited(), "float: the first finite tick after a non-finite tick is not limited", __LINE__);
+	FOCCheck::Expect(next.duty[0] == T(0.5) && next.duty[1] == T(0.5) && next.duty[2] == T(0.5),
+		"float: the first finite tick after a non-finite tick has no decoupling term", __LINE__);
+
+	using MtpaPid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using MtpaLoop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<MtpaPid, MtpaPid>().Mtpa(-1.2, 0.02, 0.03)
+			.SinePwm();
+	}>;
+	MtpaLoop mtpaDrive;
+	mtpaDrive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(40.0f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	mtpaDrive.SetCurrentReference(T(0), std::numeric_limits<T>::quiet_NaN()).SetMechanicalAngle(T(0)).Resolve();
+	FOCCheck::Expect(!mtpaDrive.MtpaLimited(), "float: MtpaLimited reads false after a non-finite tick", __LINE__);
+}
+
+
 // A motor whose centre -psi / Ld is -2500 A, beyond the IQ<24> range, while its reciprocals (19.1 and 23.9 per A) are in range: the
 // Decoupling coefficients are accepted, and the centre is held wide. With the limit 0.1 at the speed 0.02 turns, M = L / s = 5 A: the
 // q bound M / crossD = 95.49 A applies, and the d bound, centre -+ M / crossQd, lies beyond the range on both sides, so it is left off.
@@ -656,6 +705,7 @@ int main() {
 	FieldWeakeningFirstTickChecks<float>("float");
 	FieldWeakeningFirstTickChecks<IQ<24, 64>>("IQ24 table 64");
 	WideCentreChecks();
+	NonFiniteGapChecks();
 
 	return FOCCheck::Finish();
 }

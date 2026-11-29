@@ -208,7 +208,18 @@ struct CurrentLoopOf : CurrentLoop {
 	}
 
 
-	// Called when the loop starts after Stop: the first tick after it has no previous angle.
+	// A stopped or non-finite tick does not step the loop, so the angle it last stored is dropped: the next finite tick has no speed.
+		template<typename Bus>
+		static constexpr void Halt(Bus& bus) {
+			using T = typename Bus::ValueType;
+			if constexpr (Bus::Config::template Has<Decoupling>) {
+				Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+				data.primed = false;
+			}
+		}
+
+
+		// Called when the loop starts after Stop: the first tick after it has no previous angle.
 	template<typename Bus>
 	static constexpr void Restart(Bus& bus) {
 		using T = typename Bus::ValueType;
