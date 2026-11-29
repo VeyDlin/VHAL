@@ -1,4 +1,4 @@
-// expect: SetterValue
+// expect: CheckDerivative(double)
 // one error
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/IQMath/IQ.h>
