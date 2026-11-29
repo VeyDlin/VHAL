@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 using AADC = class ADCAdapterF4;
@@ -305,10 +306,7 @@ protected:
 			LL_ADC_ClearFlag_EOCS(adcHandle);
 			uint16 value = ReadConversionData();
 
-			buffer[0] = static_cast<uint8>(value & 0xFF);
-			if (bytes == 2) {
-				buffer[1] = static_cast<uint8>(value >> 8);
-			}
+			ByteConverter::Put<ByteOrder::little>(buffer, 0, value, bytes);
 			buffer += bytes;
 		}
 

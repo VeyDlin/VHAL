@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/WaitCondition/WaitCondition.h>
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // I2C master on the F4 peripheral. Blocking calls poll the flags with the adapter timeout. Asynchronous calls run on the
@@ -923,7 +924,7 @@ private:
 		if (memAddressSize == 1) {
 			i2cHandle->DR = memAddress & 0xFF;
 		} else {
-			i2cHandle->DR = (memAddress >> 8) & 0xFF;
+			i2cHandle->DR = ByteConverter::GetHigh(memAddress);
 
 			status = isTXE_Flag();
 			if (status != ResultStatus::ok) {
