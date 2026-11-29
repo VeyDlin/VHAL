@@ -86,26 +86,28 @@ part as it is used.
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
 
-The constructor of the controller is `constexpr` (since 48726d8), so a controller of global scope is constant-initialized where the
-constructor is a constant expression, and its start-up initializer is not linked. Against the table at 48726d8^, the smallest PI loses
-32 bytes of text and 4 bytes of RAM, the PI with limits 64 and 4, and the IQ PI 32 and 4; the M0+ deltas are the same. The largest row
-does not move: its constructor calls `FilterCoefficientsAt` (the derivative filter) and `UpdateHolds` (the held events), and neither is
-declared `constexpr`, so that controller stays dynamically initialized. Its start-up initializer is 216 bytes of text on M4.
+The constructor and `UpdateHolds` of the controller are `constexpr`. When every call of the constructor is a constant expression, a
+controller of global scope is constant-initialized: it is placed in `.data`, and no start-up initializer is linked for it. The smallest
+PI, the PI with limits and the IQ PI are of this kind. The largest row is not: its constructor calls `FilterCoefficientsAt` (the derivative
+filter, Controller.h:707), which is not `constexpr`, and `UpdateHolds` calls `HoldSamples` (the held events, Controller.h:1278), a plain
+static function. A configuration of this kind keeps its start-up initializer, 216 bytes of text on M4 for the largest row, and its
+`.init_array` entry.
 
-The 4 bytes of RAM are one `.init_array` entry: the address of the start-up initializer `_GLOBAL__sub_I_pid`, which the size tool counts
-with the data. The controller object is 28 bytes in both forms. Before 48726d8 it sat in `.bss` and the initializer wrote its values at
-start-up; now it sits in `.data`, whose initial values the start-up code copies from flash, and no initializer is linked. The smallest PI
-image at 48726d8^ has two `.init_array` entries (`frame_dummy` and `_GLOBAL__sub_I_pid`); the current image has one.
+The controller object is 28 bytes in each row. Its initial values are stored in flash and copied to RAM by the start-up code. A
+configuration with a start-up initializer has one `.init_array` entry more: the address of that initializer, a 4-byte constant in flash.
+The size tool's data column counts that entry as RAM, so the RAM column of such a row includes 4 bytes for it (the largest row's 152 is
+148 for the controller and 4 for the entry).
 
 The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfExact` is
 the product), so the 76 bytes of text on M4 hold no clamp and no wide product.
 
-The IQ PI row is 432 bytes of text on M4 and 3148 on M0+. Its P and I products are the exact `WideScaleExact`, and the row links no
-`WideScaleSplit` code. A velocity (incremental) controller of an IQ type keeps its error history in 64 bits: 8 bytes more RAM per
-controller than a 32-bit history (not in the table).
+The IQ PI row is 432 bytes of text on M4 and 3148 on M0+. Its integral and proportional products are `ProductOfExact`, which is
+`WideScaleExact` (Controller.h:979-981, 807-811, 1123). `WideScaleSplit` is used only by `ProductOfWide` (Controller.h:991-993), for the
+derivative, velocity and setpoint-weighted products, which this row does not configure. A velocity (incremental) controller of an IQ type
+keeps its error history in 64 bits: 8 bytes more RAM per controller than a 32-bit history (not in the table).
 
-The largest float row is 1692 bytes of text on M4 and 6400 on M0+. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
-its split into `CheckSamplingFrequency` and the apply step (R1: a refused rate is returned before anything is set) costs about 68 bytes
-(M4) and 100 bytes (M0+) for the check. The rest of the row, the apply and the other calls of `SizeRun`, is 52 bytes (M4) and 64 bytes
-(M0+) below the base (measured by building the row without the check); that part is not split further. Accepted under R1: the
-check-then-apply rate setter is the cause of this part of the cost.
+The largest float row is 1692 bytes of text on M4 and 6400 on M0+. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`.
+That setter is split into `CheckSamplingFrequency` and the apply step, so a refused rate is returned before anything is set. The check
+costs about 68 bytes (M4) and 100 bytes (M0+). The rest of the row, the apply and the other calls of `SizeRun`, is 52 bytes (M4) and 64 bytes (M0+)
+below the base (measured by building the row without the check); that part is not split further. The check is the cost of returning a
+refused rate before anything is set.
