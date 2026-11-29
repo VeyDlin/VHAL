@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/SocketAdapter.h>
+#include <Utilities/Time/Ticks.h>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -217,8 +218,9 @@ private:
 
 	static timeval MakeTimeval(uint32 milliseconds) {
 		timeval value = {};
-		value.tv_sec = static_cast<time_t>(milliseconds / 1000);
-		value.tv_usec = static_cast<suseconds_t>((milliseconds % 1000) * 1000);
+		Ticks::Split split = Ticks::SplitMs(milliseconds);
+		value.tv_sec = static_cast<time_t>(split.seconds);
+		value.tv_usec = static_cast<suseconds_t>(split.microseconds);
 		return value;
 	}
 
