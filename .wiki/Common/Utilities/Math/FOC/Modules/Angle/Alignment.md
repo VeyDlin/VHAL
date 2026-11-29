@@ -21,7 +21,7 @@ void Start() {
 void Tick() {
 	servo.SetMechanicalAngle(0.3f).SetCommand(0.1f).Resolve();
 	if (servo.IsAligned()) {
-		// the zero offset is set: the loop now runs from the angle of the shaft
+		// the zero offset is set, and the loop runs from the angle of the shaft
 	}
 }
 ```
