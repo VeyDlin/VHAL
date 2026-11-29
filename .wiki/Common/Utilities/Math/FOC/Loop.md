@@ -26,8 +26,14 @@ void Isr(float mechanicalTurns, float command, float duty[3]) {
 
 ## Angles and units
 
-Every angle is in turns: one electrical turn is 1. The mechanical angle is turns of the shaft. The command is per unit of the bus
-voltage, and the duties are per unit in [0, 1]. A phase amplitude of 1/2 is the linear limit of the sine modulator.
+Every angle is in turns: one electrical turn is 1. The mechanical angle is turns of the shaft.
+
+The command is one unit for the whole loop: per unit of the bus voltage, whatever the torque path and the modulator. Each modulator
+converts this unit to the convention of its block. The sine PWM (`SinePwm`) takes the command as the phase amplitude of the bus, so
+its modulation is linear up to a command of 1/2. A space-vector modulator, when a module adds one, converts the unit to the
+convention of `SpaceVectorGenerator`, whose linear limit is 1/sqrt(3) of the bus. The duties are per unit in [0, 1] for every
+modulator. A command past the linear limit is clamped by the loop to the duty range; the unclamped modulator output is outside
+[0, 1] there.
 
 ## Non-finite inputs
 
