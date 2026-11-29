@@ -15,12 +15,6 @@
 
 #if defined(_WIN32)
 
-// The headers switch the macro off around their own declarations and restore it after them. The calls below are written with the macro
-// off, as the headers write theirs.
-#pragma push_macro("GetFreeSpace")
-#undef GetFreeSpace
-
-
 // A ring of four elements has four free slots, and one push takes one of them.
 void RingFreeSpaceAfterWindows() {
 	RingBuffer<uint8, 4> ring;
@@ -38,8 +32,6 @@ void TimedRingFreeSpaceAfterWindows() {
 	VHAL_CHECK_EQ(ring.GetFreeSpace(), static_cast<uint16>(3));
 }
 
-
-#pragma pop_macro("GetFreeSpace")
 
 #endif
 

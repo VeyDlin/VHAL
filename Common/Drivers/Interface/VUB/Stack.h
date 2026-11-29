@@ -25,8 +25,7 @@
 #include <type_traits>
 #include <utility>
 
-// winbase.h defines a Win16 GetFreeSpace macro: the stack calls the GetFreeSpace members of its rings, so the macro is off for this header.
-#pragma push_macro("GetFreeSpace")
+// winbase.h defines a Win16 GetFreeSpace macro. It is undefined here and not restored, so GetFreeSpace() stays callable after windows.h.
 #undef GetFreeSpace
 
 namespace VUB {
@@ -2024,5 +2023,3 @@ private:
 };
 
 }
-
-#pragma pop_macro("GetFreeSpace")

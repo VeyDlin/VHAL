@@ -13,8 +13,7 @@
 #include <span>
 #include <utility>
 
-// winbase.h defines a Win16 GetFreeSpace macro, which would take the name of the GetFreeSpace member below in any program that includes it first.
-#pragma push_macro("GetFreeSpace")
+// winbase.h defines a Win16 GetFreeSpace macro. It is undefined here and not restored, so GetFreeSpace() stays callable after windows.h.
 #undef GetFreeSpace
 
 
@@ -452,5 +451,3 @@ private:
 		}
 	}
 };
-
-#pragma pop_macro("GetFreeSpace")
