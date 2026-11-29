@@ -192,7 +192,12 @@ void CountLimitChecks() {
 			// second, a speed reference of -63.4 / 1000 = -0.0634 turn per period. The speed measured in the period is 0.4 turn (the change
 			// of this tick, wrapped), so the SpeedScale output, the voltage vq, is -0.0634 - 0.4 = -0.4634. SinePwm at (vd, vq) = (0, vq):
 			// alpha = -vq sin(2 pi 0.2), beta = vq cos(2 pi 0.2), and the duties are 0.5 + alpha, 0.5 - alpha / 2 + (sqrt3/2) beta,
-			// 0.5 - alpha / 2 - (sqrt3/2) beta. The bound is 1e-5: about ten roundings of an IQ<24> LSB (6e-8) and the table sine.
+			// 0.5 - alpha / 2 - (sqrt3/2) beta. Derived bound 5e-7, in four parts. (1) The shaft's 127.2 rounds to the IQ<24> LSB, so theta is
+			// off by at most 3e-8 turn (1.9e-7 rad); with |vq| = 0.4634 the duties move by 0.4634 x 1.9e-7 x 1.37 = 1.2e-7 (1.37 is
+			// |1/2| + |sqrt3/2| for the phases b and c). (2) The 64-entry table sine and cosine are within one LSB, 5.96e-8, at Q24 (the
+			// IQMath wiki): 0.4634 x 5.96e-8 x 1.37 = 3.8e-8. (3) The speed reference is truncated to one LSB, and the measured speed is
+			// off by two half-LSB roundings of the shaft (6e-8): vq is off by 1.2e-7, and the duties by 1.37 x 1.2e-7 = 1.6e-7. (4) About four
+			// products and sums round by a half LSB each (3e-8): 1.2e-7. In all 4.4e-7, below 5e-7.
 			const double vq = -0.0634 - 0.4;
 			const double theta = 2.0 * std::numbers::pi * 0.2;
 			const double alpha = -vq * std::sin(theta);
@@ -205,7 +210,7 @@ void CountLimitChecks() {
 					worst = error;
 				}
 			}
-			FOCCheck::Report("the duties at tick 318, before the count limit, are the derived values", worst, 1e-5, __LINE__);
+			FOCCheck::Report("the duties at tick 318, before the count limit, are the derived values", worst, 5e-7, __LINE__);
 		}
 		if (tick == 319) {
 			zeroAfter = allHalf;

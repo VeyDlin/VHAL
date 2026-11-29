@@ -38,6 +38,8 @@ namespace {
 
 constexpr double sqrt3Half = 0.8660254037844386;
 constexpr double dutyBound = 2e-5;
+// The integral action (I): derived in the comment of IntegralLimitChecks.
+constexpr double integralBound = 3e-7;
 
 
 // The fraction of a turn of a double, as the sensor's wrap reads it.
@@ -200,8 +202,9 @@ void CurrentAlignmentChecks(const char* name) {
 // the output is 0.01 k. The current loop is proportional with Kc = 1, so the duty of phase b at electrical angle zero is
 // 0.5 + (sqrt3/2) iq. Three loops: no limit (tick 10: iq 0.1, duty 0.5866025); an output limit of 0.05 (the output is clamped from tick 5
 // on, duty 0.5 + 0.0433013 = 0.5433013 at tick 10, the integrator keeps growing); an integrator limit of 0.03 (the integrator holds
-// at 0.03 from tick 3, duty 0.5 + 0.0259808 = 0.5259808 at tick 10). Derived bound: the integrator adds one rounding of about half an LSB
-// (3e-8) per period in IQ, eleven periods give 3.3e-7 at most, and the duty gains 0.87: the error is below 3e-7. The bound is 1e-6.
+// at 0.03 from tick 3, duty 0.5 + 0.0259808 = 0.5259808 at tick 10). Derived bound 3e-7: the integrator adds one rounding of at most
+// half an LSB (3e-8) per period in IQ<24>, eleven periods give 3.3e-7 at most, and the duty gains at most 0.87 (sqrt3/2) of that
+// error: 2.9e-7, below 3e-7.
 template<typename T>
 void IntegralLimitChecks(const char* name) {
 	using Current = PID::Controller<+[] {
@@ -233,7 +236,7 @@ void IntegralLimitChecks(const char* name) {
 		plain.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
 	}
 	std::snprintf(label, sizeof label, "integral action: the output after ten periods is 0.1, duty of phase b %s", name);
-	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(plain.Get().duty[1]) - (0.5 + sqrt3Half * 0.1)), 1e-6, __LINE__);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(plain.Get().duty[1]) - (0.5 + sqrt3Half * 0.1)), integralBound, __LINE__);
 
 	ClampedLoop clamped;
 	clamped.SetSpeedReference(10.0f);
@@ -241,7 +244,7 @@ void IntegralLimitChecks(const char* name) {
 		clamped.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
 	}
 	std::snprintf(label, sizeof label, "output limit 0.05: the output is clamped after ten periods, duty of phase b %s", name);
-	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(clamped.Get().duty[1]) - (0.5 + sqrt3Half * 0.05)), 1e-6, __LINE__);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(clamped.Get().duty[1]) - (0.5 + sqrt3Half * 0.05)), integralBound, __LINE__);
 
 	HeldLoop held;
 	held.SetSpeedReference(10.0f);
@@ -249,7 +252,7 @@ void IntegralLimitChecks(const char* name) {
 		held.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
 	}
 	std::snprintf(label, sizeof label, "integrator limit 0.03: the integrator holds, duty of phase b %s", name);
-	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(held.Get().duty[1]) - (0.5 + sqrt3Half * 0.03)), 1e-6, __LINE__);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(held.Get().duty[1]) - (0.5 + sqrt3Half * 0.03)), integralBound, __LINE__);
 }
 
 
@@ -257,7 +260,10 @@ void IntegralLimitChecks(const char* name) {
 // reference is 0.1 turn per second, so 0.1 / 250 = 4e-4 per period. The first period ends on tick 4 (tick 0 only primes the speed); the
 // output is 4e-4 from tick 4 to tick 7, and the duty of phase b is 0.5 + (sqrt3/2) 4e-4 = 0.5003464 (the current loop has Kc = 1). The
 // reference is 0.2 turn per second from tick 5, so the output changes only at tick 8, to 8e-4, duty 0.5 + (sqrt3/2) 8e-4 = 0.5006928. The
-// bound is 1e-6. Before tick 4 the output is zero: the duty is 0.5 exactly.
+// bound is 2e-7. Before tick 4 the output is zero: the duty is 0.5 exactly. Derived bound 2e-7: the reference per period, 0.1 / 250 or
+// 0.2 / 250, is computed in float (an error of about 1e-10) and rounded to the nearest IQ<24> LSB, so it is off by at most 3e-8; the
+// proportional and current gains are 1, so it reaches vq unchanged. Then sqrt3/2 times vq gives an error of 2.6e-8, the product rounds
+// by at most 3e-8 and the duty sum by another 3e-8: 8.6e-8 in all, below 2e-7. Float is finer.
 template<typename T>
 void PeriodHoldChecks(const char* name) {
 	using Current = PID::Controller<+[] {
@@ -276,7 +282,7 @@ void PeriodHoldChecks(const char* name) {
 		loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
 		if (tick == 3) {
 			FOCCheck::Report("a period of four ticks holds the output before its end: duty of phase b is 0.5",
-				std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - 0.5), 1e-6, __LINE__);
+				std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - 0.5), 2e-7, __LINE__);
 		}
 	}
 	for (int tick = 4; tick < 8; ++tick) {
@@ -287,10 +293,10 @@ void PeriodHoldChecks(const char* name) {
 	}
 	char label[160];
 	std::snprintf(label, sizeof label, "the first period sets the output, held until its end (tick 7): duty %s", name);
-	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - (0.5 + sqrt3Half * 4e-4)), 1e-6, __LINE__);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - (0.5 + sqrt3Half * 4e-4)), 2e-7, __LINE__);
 	loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
 	std::snprintf(label, sizeof label, "the next period at tick 8 takes the new reference: duty %s", name);
-	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - (0.5 + sqrt3Half * 8e-4)), 1e-6, __LINE__);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - (0.5 + sqrt3Half * 8e-4)), 2e-7, __LINE__);
 }
 
 

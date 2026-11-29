@@ -7,8 +7,9 @@
 // saturated before the terms are formed (R2). Bounds, fixed before the run.
 //
 // (1) IQ<24, 64>, proportional gain 0.5, reference 100, feedback -50. The error is 150, beyond the range +-128 of the type, though
-// both operands are in range. The output is 0.5 x 150 = 75. Every value is exact in binary (100, -50, 0.5, 75), so the bound is 1e-6
-// (an IQ<24> LSB is 6e-8: 1e-6 is 16 LSB). A difference saturated to the range would give 0.5 x 127.99999994 = 63.99999997, 11 away.
+// both operands are in range. The output is 0.5 x 150 = 75. Every value is exact in binary (100, -50, 0.5, 75), so the arithmetic is exact
+// and the bound is exactBound = 3e-8, below one IQ<24> LSB (6e-8). A difference saturated to the range would give 0.5 x 127.99999994 =
+// 63.99999997, 11 away.
 // (2) The same with the operands swapped in sign (reference -50, feedback 100): the error is -150 and the output -75, bound 1e-6.
 // (3) Float: the same as (1), exact, bound 1e-6.
 // (4) The output saturates once at its limit: gain 2, OutputLimits(-100, 100), error 150 gives 100, bound 1e-6.
@@ -160,7 +161,7 @@ int main() {
 	}>;
 	IqPid positive;
 	positive.SetReference(IQ<24, 64>::FromFloat(100.0f)).SetFeedback(IQ<24, 64>::FromFloat(-50.0f)).Resolve();
-	VHAL_CHECK_NEAR(IqValue(positive.Get()), 75.0, bound);
+	VHAL_CHECK_NEAR(IqValue(positive.Get()), 75.0, exactBound);
 
 	IqPid negative;
 	negative.SetReference(IQ<24, 64>::FromFloat(-50.0f)).SetFeedback(IQ<24, 64>::FromFloat(100.0f)).Resolve();
