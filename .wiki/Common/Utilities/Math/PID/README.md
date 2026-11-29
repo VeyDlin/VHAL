@@ -51,6 +51,8 @@ PID: DeadZone needs CyclicInput(min, max)
 
 Builder methods take a `float` or a `double` (converted to the number type); an `IQ` takes a `float` only.
 
+The run-time setters (`SetIntegral`, `SetDerivative`, `SetBackCalculation`, `SetScheduleValue`, `CheckIntegral` and `CheckDerivative`, and the setters of the FOC loops) follow the same rule. A float, or the number type itself, is taken by every controller. A `double` is taken only by a `float` or `double` controller, where it is checked against the range of the type. On an `IQ` controller a `double` does not compile (it is refused at the setter's `requires` clause), and the setter takes a `float` or the `IQ` value. Pass `static_cast<float>` of a run-time double, or the value as a float literal.
+
 An IQ step sums its terms in a 64-bit raw value of the same scale, so a term beyond the range of the type does not saturate before the
 sum is complete: the sum saturates once, at the output, and the output limits then clamp it as they always do. Each wide term (P, D and
 I) is clamped to +-2^(62 - 2Q) in real units, which is about +-16384 for `iq24`. That lies far outside the range of the type (+-128), so

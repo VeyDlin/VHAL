@@ -32,7 +32,9 @@ auto result = block.Get();  // Get result
 
 ### Number types and ranges
 
-Every block that does arithmetic is a template on its number type `T`: `float` (the default) or `IQ<Q>` from `Utilities/Math/IQMath/IQ.h`. An `IQ<Q>` holds magnitudes below `2^(31 - Q)`: IQ16 up to 32768, IQ20 up to 2048, IQ22 up to 512 and IQ24 up to 128. The table gives, per block, the types it supports and the limit it has. The error figures are measured against the same block in double over 3000 steps of the reference motor (Rs 2, Rr 1.5, Ls = Lr 0.2, Lm 0.19, Ts 100 us, fb 50 Hz, per-unit values of about 0.3 to 0.9), so they show what each Q gives on that scenario.
+Every block that does arithmetic is a template on its number type `T`: `float` (the default) or `IQ<Q>` from `Utilities/Math/IQMath/IQ.h`. An `IQ<Q>` holds magnitudes below `2^(31 - Q)`: IQ16 up to 32768, IQ20 up to 2048, IQ22 up to 512 and IQ24 up to 128. The run-time setters follow the number type: a loop of `IQ<Q>` takes a `float` (or the `IQ` value) in `SetVoltageLimit`, `SetSpeedReference` and `SetPositionReference`, and a `double` does not compile there. A `float` or `double` loop takes a `float` or a `double`. The rule is the `PID::SetterValue` clause of the PID wiki page.
+
+The table gives, per block, the types it supports and the limit it has. The error figures are measured against the same block in double over 3000 steps of the reference motor (Rs 2, Rr 1.5, Ls = Lr 0.2, Lm 0.19, Ts 100 us, fb 50 Hz, per-unit values of about 0.3 to 0.9), so they show what each Q gives on that scenario.
 
 | Block | Types | Range or Q limit |
 |---|---|---|

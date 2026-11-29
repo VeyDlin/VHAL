@@ -20,9 +20,11 @@
 namespace PID {
 
 
-// A value a setter takes: a float or a double, which is checked against the range of the number type, or the number type itself.
+// A value a setter takes. A float, or the number type itself, is taken by every setter. A double is taken only by a float or double
+// controller, where it is converted and checked against the range of the number type. An IQ setter takes a float or the IQ itself:
+// a double is not a run-time value on an IQ path (IQ.h), so it is refused here, at the requires clause.
 template<typename F, typename Type>
-concept SetterValue = std::floating_point<F> || std::same_as<F, Type>;
+concept SetterValue = std::same_as<F, Type> || std::same_as<F, float> || (std::floating_point<F> && !IQType<Type>);
 
 
 // True when a setter's value fits the number type. A value of the number type always does.
