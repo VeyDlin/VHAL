@@ -25,7 +25,8 @@ constexpr uint8 SerialNumber[] = {
 };
 
 
-// The first 6144 bytes of the pattern from the seed, built from the definition alone.
+// The first 6144 bytes of the pattern from the seed, built from the definition alone. The word bytes are shifted here, not packed
+// with ByteConverter: the expected pattern is built independently of the code under test.
 std::array<uint8, 6144> BuildPattern() {
 	std::array<uint8, 6144> bytes{};
 	uint32 state = 0x12345678;
@@ -49,7 +50,8 @@ const std::array<uint8, 6144>& Pattern() {
 }
 
 
-// Reads a little-endian field of the counter block.
+// Reads a little-endian field of the counter block with its own shifts, so the counters the bench sends are checked against a
+// reader that is not ByteConverter.
 uint64 ReadLittle(std::span<const uint8> bytes, std::size_t offset, std::size_t size) {
 	uint64 value = 0;
 	for (std::size_t index = 0; index < size; index++) {

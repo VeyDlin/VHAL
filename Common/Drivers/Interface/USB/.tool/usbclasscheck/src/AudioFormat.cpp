@@ -1,3 +1,6 @@
+// This tool's CMakeLists.txt gives no include path into Common. The little-endian
+// readers and writers of this file keep their own code and do not use ByteConverter.
+
 #include "AudioFormat.h"
 
 #include <bit>

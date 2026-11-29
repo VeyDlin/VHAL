@@ -1,3 +1,6 @@
+// This tool's CMakeLists.txt gives no include path into Common. The little-endian
+// reads of this file keep their own code and do not use ByteConverter.
+
 #include "WinUsbBackend.h"
 
 #include <setupapi.h>

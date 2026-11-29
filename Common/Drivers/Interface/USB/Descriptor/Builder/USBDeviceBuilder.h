@@ -14,6 +14,7 @@
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorString.h>
 #include <Drivers/Interface/USB/Descriptor/USBDeviceDescriptor.h>
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorComposition.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Every byte the chain produces, each part in a buffer of capacity USBBuildCapacity. USBDescriptors copies each part into an
@@ -466,8 +467,8 @@ private:
 		Require<"USB: the MS OS 2.0 set is at most 65535 bytes">(setSize <= 0xFFFF);
 		parts.msOs20Set.Put16(10);
 		parts.msOs20Set.Put16(static_cast<uint16>(USBMsOs20DescriptorType::SetHeader));
-		parts.msOs20Set.Put16(static_cast<uint16>(USBMsOs20WindowsVersion & 0xFFFF));
-		parts.msOs20Set.Put16(static_cast<uint16>(USBMsOs20WindowsVersion >> 16));
+		parts.msOs20Set.Put16(ByteConverter::GetLow(USBMsOs20WindowsVersion));
+		parts.msOs20Set.Put16(ByteConverter::GetHigh(USBMsOs20WindowsVersion));
 		parts.msOs20Set.Put16(static_cast<uint16>(setSize));
 		for (std::size_t index = 0; index < configuration.functionCount; index++) {
 			const USBFunctionRecord& record = configuration.functions[index];

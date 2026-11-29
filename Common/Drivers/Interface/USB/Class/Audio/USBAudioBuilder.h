@@ -9,6 +9,7 @@
 #include <Drivers/Interface/USB/Descriptor/USBConfigurationDescriptor.h>
 #include <Drivers/Interface/USB/Descriptor/USBDescriptorUtility.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Constants of the Audio Device Class 1.0 (the Audio Control and AudioStreaming interfaces, their class-specific descriptors and
@@ -140,9 +141,7 @@ constexpr std::array<uint8, 17> MakeUSBAudioFormatType(uint8 channels, const std
 	bytes[7] = rateCount;
 	for (std::size_t index = 0; index < rateCount; index++) {
 		std::size_t offset = 8 + 3 * index;
-		bytes[offset] = static_cast<uint8>(rates[index] & 0xFF);
-		bytes[offset + 1] = static_cast<uint8>((rates[index] >> 8) & 0xFF);
-		bytes[offset + 2] = static_cast<uint8>((rates[index] >> 16) & 0xFF);
+		ByteConverter::Put<3, ByteOrder::little>(std::span<uint8>(bytes), offset, rates[index]);
 	}
 
 	return bytes;

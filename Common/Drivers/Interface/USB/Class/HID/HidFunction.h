@@ -5,6 +5,7 @@
 #include <System/System.h>
 #include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Callback/Delegate.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -139,7 +140,7 @@ public:
 		hidDescriptor = FindDescriptor(layout.descriptors, HidDescriptorType);
 		layoutValid = interfaceDescriptor.size() == DescriptorLength && hidDescriptor.size() == DescriptorLength;
 		if (layoutValid) {
-			std::size_t reportLength = static_cast<std::size_t>(hidDescriptor[7] | (hidDescriptor[8] << 8));
+			std::size_t reportLength = static_cast<std::size_t>(ByteConverter::Get<uint16, ByteOrder::little>(hidDescriptor, 7));
 			layoutValid = reportLength == report.descriptor.size();
 		}
 
@@ -425,7 +426,7 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		uint8 reportId = static_cast<uint8>(setup.value & 0xFF);
+		uint8 reportId = ByteConverter::GetLow(setup.value);
 		if (type == USBHidReportType::Feature) {
 			if (!featureSetDelegate) {
 				return ResultStatus::notSupported;
@@ -543,7 +544,7 @@ private:
 			return 0;
 		}
 
-		return static_cast<std::size_t>(endpoint[4] | (endpoint[5] << 8));
+		return static_cast<std::size_t>(ByteConverter::Get<uint16, ByteOrder::little>(endpoint, 4));
 	}
 
 
@@ -631,7 +632,7 @@ private:
 
 	// Reads the report type and ID of a report request's wValue. False for a type that is not input, output or feature.
 	static bool ReportTypeOf(uint16 value, USBHidReportType& type) {
-		uint8 wire = static_cast<uint8>(value >> 8);
+		uint8 wire = ByteConverter::GetHigh(value);
 		if (wire == static_cast<uint8>(USBHidReportType::Input)) {
 			type = USBHidReportType::Input;
 			return true;
@@ -833,7 +834,7 @@ private:
 			return ResultStatus::notSupported;
 		}
 
-		uint8 reportId = static_cast<uint8>(setup.value & 0xFF);
+		uint8 reportId = ByteConverter::GetLow(setup.value);
 		std::size_t length = report.Length(type, reportId);
 		if (length == 0) {
 			return ResultStatus::notSupported;
@@ -864,7 +865,7 @@ private:
 			return ResultStatus::notSupported;
 		}
 
-		uint8 reportId = static_cast<uint8>(setup.value & 0xFF);
+		uint8 reportId = ByteConverter::GetLow(setup.value);
 		if (report.Length(type, reportId) != setup.length) {
 			return ResultStatus::notSupported;
 		}
@@ -882,7 +883,7 @@ private:
 			return ResultStatus::notSupported;
 		}
 
-		ReportSlot* slot = FindSlot(static_cast<uint8>(setup.value & 0xFF));
+		ReportSlot* slot = FindSlot(ByteConverter::GetLow(setup.value));
 		if (slot == nullptr) {
 			return ResultStatus::notSupported;
 		}
@@ -898,8 +899,8 @@ private:
 			return ResultStatus::notSupported;
 		}
 
-		uint8 reportId = static_cast<uint8>(setup.value & 0xFF);
-		uint8 period = static_cast<uint8>(setup.value >> 8);
+		uint8 reportId = ByteConverter::GetLow(setup.value);
+		uint8 period = ByteConverter::GetHigh(setup.value);
 		if (reportId == 0) {
 			for (std::size_t index = 0; index < slotCount; index++) {
 				ApplyIdle(slots[index], period);

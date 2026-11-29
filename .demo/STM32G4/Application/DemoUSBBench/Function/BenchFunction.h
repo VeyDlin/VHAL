@@ -292,6 +292,8 @@ namespace DemoUSBBench {
 		}
 
 
+		// Its own loop, not ByteConverter's run-time width Put: the shared form makes OnControlRequest 24 B larger in this image
+		// (Release, Cortex-M4).
 		void PutLittleEndian(size_t offset, uint64 value, size_t size) {
 			for (size_t index = 0; index < size; index++) {
 				answer[offset + index] = static_cast<uint8>(value >> (8 * index));

@@ -3,6 +3,7 @@
 #include "SimAssert.h"
 #include <Drivers/Interface/USB/Class/HID/HidKeyboard.h>
 #include <Drivers/Interface/USB/Class/HID/HidMouse.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -579,7 +580,7 @@ void CheckMouseIdleIsStill() {
 	SIM_EXPECT_EQ(mouse.Move(5, -3), ResultStatus::ok);
 	HidTest::ExpectReports(Flush(device), { Bytes({ 0x01, 0x00, 0x00, 0x00 }), Bytes({ 0x01, 0x05, 0xFD, 0x00 }) }, "mouse frames", __LINE__);
 
-	SIM_EXPECT_EQ(SimHost::Control(sim, SimHost::MakeSetup(0x21, 0x0A, static_cast<uint16>(1 << 8), 0, 0)), ResultStatus::ok);
+	SIM_EXPECT_EQ(SimHost::Control(sim, SimHost::MakeSetup(0x21, 0x0A, ByteConverter::Create(static_cast<uint8>(1), static_cast<uint8>(0)), 0, 0)), ResultStatus::ok);
 	std::this_thread::sleep_for(std::chrono::milliseconds(12));
 	device.device.Process();
 	HidTest::ExpectReports(HidTest::DrainIn(sim, 0x81), { Bytes({ 0x01, 0x00, 0x00, 0x00 }) }, "idle repeat has no motion", __LINE__);

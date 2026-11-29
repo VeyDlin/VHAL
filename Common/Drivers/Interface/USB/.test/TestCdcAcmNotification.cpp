@@ -10,7 +10,7 @@
 
 // SERIAL_STATE notifications on the interrupt IN endpoint 0x83 (PSTN 1.2 section 6.3.5): bmRequestType 0xA1, bNotification 0x20,
 // wValue 0, wIndex the communication interface (0), wLength 2, then the UART state bitmap, little-endian. The expected bytes are
-// written here, not generated from the function's helper.
+// written here, not generated from the function's helper. The state bytes are shifted here too, for the same reason.
 namespace {
 
 

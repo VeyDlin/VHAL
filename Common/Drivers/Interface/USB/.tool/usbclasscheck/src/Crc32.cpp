@@ -1,3 +1,6 @@
+// This tool's CMakeLists.txt gives no include path into Common. The CRC-32 table is
+// built here and does not use the shared CRC-32/ISO-HDLC preset.
+
 #include "Crc32.h"
 
 #include <array>

@@ -531,20 +531,20 @@ private:
 	// The control interface and the unit of the request, the stream it names, and the control it asks for. Each request that reaches the
 	// feature units is checked by this one function, so the stall rules are the same for a SET_CUR and its GET_CUR.
 	bool ResolveFeature(const USBSetupPacket& setup, USBAudioStream& stream, uint8& selector, uint16& size) const {
-		if (!audioLayout.found || static_cast<uint8>(setup.index & 0xFF) != audioLayout.controlInterface) {
+		if (!audioLayout.found || ByteConverter::GetLow(setup.index) != audioLayout.controlInterface) {
 			return false;
 		}
 
-		if (!FindFeatureUnit(static_cast<uint8>(setup.index >> 8), stream)) {
+		if (!FindFeatureUnit(ByteConverter::GetHigh(setup.index), stream)) {
 			return false;
 		}
 
 		// Only the master channel (0) has controls.
-		if ((setup.value & 0xFF) != 0) {
+		if (ByteConverter::GetLow(setup.value) != 0) {
 			return false;
 		}
 
-		selector = static_cast<uint8>(setup.value >> 8);
+		selector = ByteConverter::GetHigh(setup.value);
 		const USBAudioStreamLayout& path = PathOf(stream);
 		if (selector == USBAudioMuteSelector && path.muteControl) {
 			size = 1;
@@ -640,7 +640,7 @@ private:
 			return ResultStatus::ok;
 		}
 
-		int16 volume = static_cast<int16>(static_cast<uint16>(data[0] | (data[1] << 8)));
+		int16 volume = static_cast<int16>(ByteConverter::Get<uint16, ByteOrder::little>(data, 0));
 		if (volume < MinVolume || volume > MaxVolume) {
 			return ResultStatus::notSupported;
 		}
@@ -652,11 +652,11 @@ private:
 
 	ResultStatus HandleSamplingRequest(const USBSetupPacket& setup, USBDeviceContext& context) {
 		USBAudioStream stream = USBAudioStream::Microphone;
-		if (!FindEndpoint(static_cast<uint8>(setup.index & 0xFF), stream) || !PathOf(stream).rateControl) {
+		if (!FindEndpoint(ByteConverter::GetLow(setup.index), stream) || !PathOf(stream).rateControl) {
 			return ResultStatus::notSupported;
 		}
 
-		if (setup.value != static_cast<uint16>(USBAudioSamplingFrequencySelector << 8)) {
+		if (setup.value != ByteConverter::Create(USBAudioSamplingFrequencySelector, static_cast<uint8>(0))) {
 			return ResultStatus::notSupported;
 		}
 
@@ -666,9 +666,7 @@ private:
 			}
 
 			uint32 rate = streams[Index(stream)].rate;
-			controlSend[0] = static_cast<uint8>(rate & 0xFF);
-			controlSend[1] = static_cast<uint8>((rate >> 8) & 0xFF);
-			controlSend[2] = static_cast<uint8>((rate >> 16) & 0xFF);
+			ByteConverter::Put<3, ByteOrder::little>(std::span<uint8>(controlSend), 0, rate);
 			return context.ControlSendData(std::span<const uint8>(controlSend).first(ReplySize(setup, 3)));
 		}
 
@@ -686,11 +684,11 @@ private:
 
 	ResultStatus ApplySamplingFrequency(const USBSetupPacket& setup, std::span<const uint8> data) {
 		USBAudioStream stream = USBAudioStream::Microphone;
-		if (setup.request != USBAudioSetCur || data.size() != 3 || !FindEndpoint(static_cast<uint8>(setup.index & 0xFF), stream)) {
+		if (setup.request != USBAudioSetCur || data.size() != 3 || !FindEndpoint(ByteConverter::GetLow(setup.index), stream)) {
 			return ResultStatus::notSupported;
 		}
 
-		uint32 rate = static_cast<uint32>(data[0]) | (static_cast<uint32>(data[1]) << 8) | (static_cast<uint32>(data[2]) << 16);
+		uint32 rate = static_cast<uint32>(ByteConverter::Get<3, ByteOrder::little>(data, 0));
 		if (!IsListedRate(PathOf(stream), rate)) {
 			return ResultStatus::notSupported;
 		}
@@ -891,9 +889,7 @@ private:
 		}
 
 		for (std::size_t index = 0; index < samples; index++) {
-			uint16 value = static_cast<uint16>(microphoneSamples[index]);
-			microphoneBytes[2 * index] = static_cast<uint8>(value & 0xFF);
-			microphoneBytes[2 * index + 1] = static_cast<uint8>(value >> 8);
+			ByteConverter::Put<uint16, ByteOrder::little>(std::span<uint8>(microphoneBytes), 2 * index, static_cast<uint16>(microphoneSamples[index]));
 		}
 
 		// A refused call leaves nothing armed, and the samples taken for the packet are dropped. Nothing restarts the stream by itself: the
@@ -937,7 +933,7 @@ private:
 		std::size_t wholeBytes = bytes - bytes % frameBytes;
 		std::size_t samples = wholeBytes / 2;
 		for (std::size_t index = 0; index < samples; index++) {
-			speakerSamples[index] = static_cast<int16>(static_cast<uint16>(speakerBytes[2 * index] | (speakerBytes[2 * index + 1] << 8)));
+			speakerSamples[index] = static_cast<int16>(ByteConverter::Get<uint16, ByteOrder::little>(speakerBytes.data(), 2 * index));
 		}
 
 		uint16 accepted = speakerRing.Push(std::span<const int16>(speakerSamples).first(samples));

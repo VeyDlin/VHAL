@@ -355,7 +355,8 @@ void TestIcmpPaddingIsNotEchoed() {
 
 
 // The largest echo a frame allows: 1514 bytes, an IPv4 total length of 1500 and 1480 bytes of ICMP. The reply has the same size and the
-// same payload, and its checksums are right. The checks use an independent sum written here, not the code under test.
+// same payload, and its checksums are right. The checks use an independent sum written here, not the code under test. Its big-endian
+// words are formed with shifts, not ByteConverter, for the same reason.
 Bytes ReferenceSum(const Bytes& bytes, std::size_t from, std::size_t to) {
 	uint64 sum = 0;
 	for (std::size_t index = from; index < to; index += 2) {

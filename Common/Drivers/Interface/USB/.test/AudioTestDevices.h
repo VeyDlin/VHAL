@@ -244,15 +244,15 @@ struct AudioFixture {
 	// the channel in the low byte, wIndex the unit in the high byte and the control interface in the low byte.
 	ResultStatus FeatureSet(uint8 unit, uint8 selector, uint8 channel, std::span<const uint8> value) {
 		uint32 received = 0;
-		uint16 wValue = static_cast<uint16>((selector << 8) | channel);
-		uint16 wIndex = static_cast<uint16>((unit << 8) | 0);
+		uint16 wValue = ByteConverter::Create(selector, channel);
+		uint16 wIndex = ByteConverter::Create(unit, static_cast<uint8>(0));
 		return SimHost::Control(sim, SimHost::MakeSetup(0x21, USBAudioSetCur, wValue, wIndex, static_cast<uint16>(value.size())), value, std::span<uint8>(), received);
 	}
 
 
 	ResultStatus FeatureGet(uint8 unit, uint8 selector, uint8 channel, uint8 request, std::span<uint8> out, uint32& received) {
-		uint16 wValue = static_cast<uint16>((selector << 8) | channel);
-		uint16 wIndex = static_cast<uint16>((unit << 8) | 0);
+		uint16 wValue = ByteConverter::Create(selector, channel);
+		uint16 wIndex = ByteConverter::Create(unit, static_cast<uint8>(0));
 		return SimHost::Control(sim, SimHost::MakeSetup(0xA1, request, wValue, wIndex, static_cast<uint16>(out.size())), std::span<const uint8>(), out, received);
 	}
 
