@@ -89,6 +89,34 @@ void TestBlockingReadStoresEightBitResult() {
 }
 
 
+// The interrupt path stores a 12-bit result the same way: two bytes, the low byte first. The simulator's software start sets the
+// end-of-conversion flag, so the test calls the interrupt handler by hand.
+void TestInterruptReadStoresTwelveBitResultLowByteFirst() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	uint8 buffer[2] = { 0, 0 };
+	regs.DR = 0x0ABC;
+
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	adapter.IrqHandler();
+	EXPECT(buffer[0] == 0xBC);
+	EXPECT(buffer[1] == 0x0A);
+}
+
+
+// The interrupt path stores an 8-bit result as one byte.
+void TestInterruptReadStoresEightBitResult() {
+	ResetCase();
+	ResolutionAdapter adapter(&regs, ADCAdapterF4::Resolution::B8);
+	uint8 buffer[1] = { 0 };
+	regs.DR = 0x00C3;
+
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 1) == ResultStatus::ok);
+	adapter.IrqHandler();
+	EXPECT(buffer[0] == 0xC3);
+}
+
+
 } // namespace
 
 
@@ -97,6 +125,8 @@ int main() {
 	TestAsyncReadRefusesSizeBelowOneResult();
 	TestBlockingReadStoresTwelveBitResultLowByteFirst();
 	TestBlockingReadStoresEightBitResult();
+	TestInterruptReadStoresTwelveBitResultLowByteFirst();
+	TestInterruptReadStoresEightBitResult();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

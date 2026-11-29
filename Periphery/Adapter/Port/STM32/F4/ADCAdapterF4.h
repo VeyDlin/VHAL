@@ -90,12 +90,9 @@ protected:
 
 		lastData = ReadConversionData();
 
-		switch (GetResolutionByte()) {
-			case 1: *(uint8 *)dataPointer = static_cast<uint8>(lastData);  break;
-			case 2: *(uint16*)dataPointer = static_cast<uint16>(lastData); break;
-			default: SystemAbort();
-		}
-		dataPointer += GetResolutionByte();
+		uint8 bytes = GetResolutionByte();
+		ByteConverter::Put<ByteOrder::little>(dataPointer, 0, lastData, bytes);
+		dataPointer += bytes;
 
 		if (++dataCounter < dataNeed) {
 			return;
