@@ -446,26 +446,48 @@ public:
     }
 
 
-    void SetFlashWord(uint8 offset, uint16 value) {
+    // Writes a 16-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 2 > 32)
+    // is not written: the block stays as it is and outOfRange is returned. Otherwise the result is ok.
+    ResultStatus SetFlashWord(uint8 offset, uint16 value) {
         offset = offset % 32;
+        if (offset + 2 > 32) {
+            return ResultStatus::outOfRange;
+        }
         ByteConverter::Put<uint16, ByteOrder::big>(flashBlock, offset, value);
+        return ResultStatus::ok;
     }
 
 
-    void SetFlashDword(uint8 offset, uint32 value) {
+    // Writes a 32-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 4 > 32)
+    // is not written: the block stays as it is and outOfRange is returned. Otherwise the result is ok.
+    ResultStatus SetFlashDword(uint8 offset, uint32 value) {
         offset = offset % 32;
+        if (offset + 4 > 32) {
+            return ResultStatus::outOfRange;
+        }
         ByteConverter::Put<uint32, ByteOrder::big>(flashBlock, offset, value);
+        return ResultStatus::ok;
     }
 
 
+    // Reads a 16-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 2 > 32)
+    // returns 0.
     uint16 GetFlashWord(uint8 offset) {
         offset = offset % 32;
+        if (offset + 2 > 32) {
+            return 0;
+        }
         return ByteConverter::Get<uint16, ByteOrder::big>(flashBlock, offset);
     }
 
 
+    // Reads a 32-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 4 > 32)
+    // returns 0.
     uint32 GetFlashDword(uint8 offset) {
         offset = offset % 32;
+        if (offset + 4 > 32) {
+            return 0;
+        }
         return ByteConverter::Get<uint32, ByteOrder::big>(flashBlock, offset);
     }
 
