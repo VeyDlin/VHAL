@@ -4,6 +4,7 @@
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
+#include <Utilities/Time/Ticks.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
@@ -167,12 +168,12 @@ public:
 			}
 		}
 
-		if (peerUp && nowUs - heardUs >= downUs) {
+		if (peerUp && Ticks::Elapsed(nowUs, heardUs, downUs)) {
 			peerUp = false;
 			outbox.SetPeer(false);
 		}
 
-		if (nowUs - heardUs >= quietUs && nowUs - pingUs >= quietUs) {
+		if (Ticks::Elapsed(nowUs, heardUs, quietUs) && Ticks::Elapsed(nowUs, pingUs, quietUs)) {
 			std::array<uint8, 1> ping = {KindPing};
 			if (outbox.Send(std::span<const uint8>(ping.data(), ping.size())) == ResultStatus::ok) {
 				pingUs = nowUs;

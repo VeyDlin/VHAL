@@ -9,6 +9,7 @@
 #include <Drivers/Interface/VUB/Requests/Ticket.h>
 #include <Drivers/Interface/VUB/Requests/Wire.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
 #include <algorithm>
@@ -152,14 +153,6 @@ struct Refusal {
 
 
 // The refusal ring: the refusals of the requests that the tickets could not take, sent in order from Process.
-template<std::size_t Count>
-struct RefusalRing {
-	std::array<Refusal, Count> entries{};
-	std::size_t head = 0;
-	std::size_t used = 0;
-};
-
-
 // The responder side of the requests layer: the tickets of the requests the handlers serve, the refusal ring, and the calls of the handlers.
 // The layer gives its plan, so a set with no ticket or no refusal has no storage for them. The command set and the handler list are the
 // layer's.
@@ -178,7 +171,7 @@ private:
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
 	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels>;
 	std::array<Slot, ticketCount> tickets{};
-	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RefusalRing<refusalCount>, NoStorage> refusals{};
+	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<Refusal, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
 	static constexpr bool builtIns = Plan::answerPing || Plan::answerHealth;
 
 
@@ -494,8 +487,8 @@ public:
 	// any other result ends it.
 	void SendResponses(const Outbox& outbox) {
 		if constexpr (refusalCount > 0) {
-			while (refusals.used > 0) {
-				Refusal& refusal = refusals.entries[refusals.head];
+			while (const Refusal* front = refusals.Front()) {
+				const Refusal& refusal = *front;
 				std::array<uint8, RequestWire::FinalErrorSize> packet{};
 				packet[0] = RequestWire::KindFinal;
 				PutLe16(packet.data() + 1, refusal.number);
@@ -505,8 +498,7 @@ public:
 					return;
 				}
 
-				refusals.head = (refusals.head + 1) % refusalCount;
-				refusals.used--;
+				refusals.Drop(1);
 			}
 		}
 
@@ -552,8 +544,7 @@ public:
 		}
 
 		if constexpr (refusalCount > 0) {
-			refusals.used = 0;
-			refusals.head = 0;
+			refusals.Clear();
 		}
 	}
 
@@ -821,7 +812,7 @@ private:
 	// True when the refusal ring has no room. A refusal then is not kept, and a Counted() layer counts it in refused.
 	bool RingFull() const {
 		if constexpr (refusalCount > 0) {
-			return refusals.used == refusalCount;
+			return refusals.IsFull();
 		} else {
 			return true;
 		}
@@ -830,13 +821,11 @@ private:
 
 	void Refuse(uint16 number, uint8 tag, uint8 code) {
 		if constexpr (refusalCount > 0) {
-			if (refusals.used == refusalCount) {
+			if (refusals.IsFull()) {
 				return;
 			}
 
-			std::size_t position = (refusals.head + refusals.used) % refusalCount;
-			refusals.entries[position] = Refusal{number, tag, code};
-			refusals.used++;
+			refusals.Push(Refusal{number, tag, code});
 		} else {
 			(void)number;
 			(void)tag;

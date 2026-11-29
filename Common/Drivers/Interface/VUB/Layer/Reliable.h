@@ -5,6 +5,8 @@
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Buffer/RingIndexes.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -385,8 +387,7 @@ private:
 		uint8 syncAckTag = 0;
 		std::array<uint16, 2 * WindowCapacity> owed{};
 		std::array<uint8, 2 * WindowCapacity> owedTags{};
-		std::size_t owedHead = 0;
-		std::size_t owedCount = 0;
+		RingCursor<false> owedCursor;
 
 		bool restartReport = false;
 	};
@@ -823,19 +824,12 @@ private:
 
 
 	void PutSequence(uint8* at, uint16 value) const {
-		at[0] = static_cast<uint8>(value & 0xFF);
-		if (SeqBytes() == 2) {
-			at[1] = static_cast<uint8>(value >> 8);
-		}
+		ByteConverter::Put<ByteOrder::little>(at, 0, static_cast<uint64>(value), SeqBytes());
 	}
 
 
 	uint16 GetSequence(const uint8* at) const {
-		if (SeqBytes() == 2) {
-			return GetLe16(at);
-		}
-
-		return static_cast<uint16>(at[0]);
+		return static_cast<uint16>(ByteConverter::Get<ByteOrder::little>(at, 0, SeqBytes()));
 	}
 
 
@@ -894,31 +888,31 @@ private:
 	// The acknowledgements owed to the peer, a ring of 2 * WindowCapacity numbers, each with the tag of its session. PushOwed drops the
 	// number when the ring is full: the peer resends the packet, and it is acknowledged then.
 	bool PeekOwed(uint16& value, uint8& tag) const {
-		if (peer.owedCount == 0) {
+		uint16 readSlot = 0;
+		if (peer.owedCursor.Available(static_cast<uint16>(peer.owed.size()), readSlot) == 0) {
 			return false;
 		}
 
-		value = peer.owed[peer.owedHead];
-		tag = peer.owedTags[peer.owedHead];
+		value = peer.owed[readSlot];
+		tag = peer.owedTags[readSlot];
 		return true;
 	}
 
 
 	void PopOwed() {
-		peer.owedHead = (peer.owedHead + 1) % peer.owed.size();
-		peer.owedCount--;
+		peer.owedCursor.Consume(static_cast<uint16>(peer.owed.size()), peer.owedCursor.ReadSlot(), 1);
 	}
 
 
 	void PushOwed(uint16 value, uint8 tag) {
-		if (peer.owedCount == peer.owed.size()) {
+		uint16 writeSlot = 0;
+		if (peer.owedCursor.Room(static_cast<uint16>(peer.owed.size()), writeSlot) == 0) {
 			return;
 		}
 
-		std::size_t index = (peer.owedHead + peer.owedCount) % peer.owed.size();
-		peer.owed[index] = value;
-		peer.owedTags[index] = tag;
-		peer.owedCount++;
+		peer.owed[writeSlot] = value;
+		peer.owedTags[writeSlot] = tag;
+		peer.owedCursor.Produce(static_cast<uint16>(peer.owed.size()), writeSlot, 1);
 	}
 
 
@@ -1038,8 +1032,7 @@ private:
 		peer.base = sequence;
 		peer.seen = 0;
 		peer.owesResync = false;
-		peer.owedHead = 0;
-		peer.owedCount = 0;
+		peer.owedCursor.Reset();
 		if constexpr (InOrder) {
 			held.head = 0;
 		}

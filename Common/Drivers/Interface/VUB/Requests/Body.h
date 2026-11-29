@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -96,26 +97,6 @@ constexpr std::size_t FieldWireSize(const FieldDescriptor& field) {
 }
 
 
-// Reads the value of width little-endian bytes.
-inline uint64 LoadLittleEndian(const uint8* bytes, std::size_t width) {
-	uint64 value = 0;
-
-	for (std::size_t index = 0; index < width; index++) {
-		value |= static_cast<uint64>(bytes[index]) << (8 * index);
-	}
-
-	return value;
-}
-
-
-// Writes the low width bytes of value, little-endian.
-inline void StoreLittleEndian(uint8* bytes, uint64 value, std::size_t width) {
-	for (std::size_t index = 0; index < width; index++) {
-		bytes[index] = static_cast<uint8>(value >> (8 * index));
-	}
-}
-
-
 inline ResultStatus DecodeBody(const BodyView& view, const uint8* bytes, std::size_t size, void* object);
 
 
@@ -134,7 +115,7 @@ inline ResultStatus DecodeElement(const FieldDescriptor& field, const uint8* byt
 		return ResultStatus::ok;
 	}
 
-	const uint64 value = LoadLittleEndian(bytes, field.width);
+	const uint64 value = ByteConverter::Get<ByteOrder::little>(bytes, 0, field.width);
 	std::memcpy(target, &value, field.width);
 	return ResultStatus::ok;
 }
@@ -186,7 +167,7 @@ inline void EncodeElement(const FieldDescriptor& field, const uint8* source, uin
 
 	uint64 value = 0;
 	std::memcpy(&value, source, field.width);
-	StoreLittleEndian(bytes, value, field.width);
+	ByteConverter::Put<ByteOrder::little>(bytes, 0, value, field.width);
 }
 
 
