@@ -263,11 +263,11 @@ Measured with the size table of the module (`-Os`), with the ring's critical sec
 | Program | Cortex-M0+ text | Cortex-M4 text | RAM |
 |---|---:|---:|---:|
 | `RingBuffer<uint8, 64>`, `locked` | 136 | 108 | 72 |
-| `RingBuffer<uint8, 64>`, `singleWriter` | 212 | 204 | 72 |
+| `RingBuffer<uint8, 64>`, `singleWriter` | 200 | 212 | 72 |
 | `RingBuffer<uint8, 64>`, `callerLocked` | 136 | 108 | 72 |
-| `PacketQueue<64, 8>`, `locked` | 220 | 156 | 540 |
-| `PacketQueue<64, 8>`, `singleWriter` | 288 | 232 | 604 |
-| `PacketQueue<64, 8>`, `callerLocked` | 220 | 156 | 540 |
+| `PacketQueue<64, 8>`, `locked` | 172 | 132 | 532 |
+| `PacketQueue<64, 8>`, `singleWriter` | 232 | 224 | 600 |
+| `PacketQueue<64, 8>`, `callerLocked` | 172 | 132 | 532 |
 
 The singleWriter mode costs the most text of the three modes. The size table measures the single-core form of its operations, which use relaxed accesses and a compiler fence; the multi-core form is described in [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring). A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
 
