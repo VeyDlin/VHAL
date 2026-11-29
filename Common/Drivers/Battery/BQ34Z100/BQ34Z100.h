@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 #include "BQ34Z100Registers.h"
 #include <math.h>
 
@@ -447,32 +448,25 @@ public:
 
     void SetFlashWord(uint8 offset, uint16 value) {
         offset = offset % 32;
-        flashBlock[offset]     = value >> 8;
-        flashBlock[offset + 1] = value & 0xFF;
+        ByteConverter::Put<uint16, ByteOrder::big>(flashBlock, offset, value);
     }
 
 
     void SetFlashDword(uint8 offset, uint32 value) {
         offset = offset % 32;
-        flashBlock[offset]     = value >> 24;
-        flashBlock[offset + 1] = value >> 16;
-        flashBlock[offset + 2] = value >> 8;
-        flashBlock[offset + 3] = value & 0xFF;
+        ByteConverter::Put<uint32, ByteOrder::big>(flashBlock, offset, value);
     }
 
 
     uint16 GetFlashWord(uint8 offset) {
         offset = offset % 32;
-        return (static_cast<uint16>(flashBlock[offset]) << 8) | flashBlock[offset + 1];
+        return ByteConverter::Get<uint16, ByteOrder::big>(flashBlock, offset);
     }
 
 
     uint32 GetFlashDword(uint8 offset) {
         offset = offset % 32;
-        return (static_cast<uint32>(flashBlock[offset]) << 24) |
-               (static_cast<uint32>(flashBlock[offset + 1]) << 16) |
-               (static_cast<uint32>(flashBlock[offset + 2]) << 8) |
-               static_cast<uint32>(flashBlock[offset + 3]);
+        return ByteConverter::Get<uint32, ByteOrder::big>(flashBlock, offset);
     }
 
 
@@ -689,7 +683,7 @@ public:
         }
         uint8 buf[2] = {};
         auto status = i2c->ReadByteArray(DeviceInfo::SlaveAddress, reg, 1, buf, 2);
-        return { status, static_cast<uint16>(buf[0] | (buf[1] << 8)) };
+        return Result<uint16>::Capture(status, static_cast<uint16>(buf[0] | (buf[1] << 8)));
     }
 
 
