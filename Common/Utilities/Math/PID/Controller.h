@@ -802,11 +802,11 @@ private:
 	// Otherwise the step is the product of (Ki dt) and the error, so the first product is Ki dt, which is no larger than Ki.
 	Sum IntegralStep(Sum error, Type dt) const {
 		if constexpr (stepSchedule) {
-			return ProductOfWide(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Proportional), error);
+			return ProductOfExact(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Proportional), error);
 		} else if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
-			return ProductOfWide(IntegralGain() * dt, error);
+			return ProductOfExact(IntegralGain() * dt, error);
 		} else {
-			return ProductOfWide(integralGain.value, error);
+			return ProductOfExact(integralGain.value, error);
 		}
 	}
 
@@ -972,9 +972,20 @@ private:
 	}
 
 
-	// The product of a gain and a wide value (an error, or a difference or second difference of errors, up to 2^34 in magnitude). An IQ
-	// product is exact (WideScaleSplit), so a difference beyond 2^32 raw is not clamped before the product; the product is then clamped
-	// as ProductOf clamps it. A float is the product.
+	// The product of a gain and an error, which is a difference of two raw values of the type, so |value| is at most 2^32 - 1 raw. An IQ
+	// product is exact (WideScaleExact), and the product is clamped as ProductOf clamps it. A float is the product.
+	static Sum ProductOfExact(Type gain, Sum value) {
+		if constexpr (IQType<Type>) {
+			return Bounded(Type::WideScaleExact(value, gain));
+		} else {
+			return gain * value;
+		}
+	}
+
+
+	// The product of a gain and a difference, up to 2^34 in magnitude: the derivative change, the velocity form's first and second
+	// differences, and a weighted error (the error less a weighted reference). An IQ product is exact (WideScaleSplit), so a difference
+	// beyond 2^32 raw is not clamped before the product; the product is then clamped as ProductOf clamps it. A float is the product.
 	static Sum ProductOfWide(Type gain, Sum value) {
 		if constexpr (IQType<Type>) {
 			return Bounded(Type::WideScaleSplit(value, gain));
@@ -1069,7 +1080,7 @@ private:
 			if constexpr (Has<Tag::DerivativeOnMeasurement>) {
 				source = Signed(Wide(Type(0)) - Wide(feedback));
 			} else if constexpr (Has<Tag::SetpointWeights>) {
-				source = Signed(wrapped - ProductOfWide(Type(1) - configSetpointDerivative, Wide(reference)));
+				source = Signed(wrapped - ProductOfExact(Type(1) - configSetpointDerivative, Wide(reference)));
 			}
 
 			Sum change = source - previousSource.value;
@@ -1101,11 +1112,14 @@ private:
 		Sum base = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
-			Sum proportionalError = error;
+			// The error is a difference of two raw values, so its product is exact. A weighted error is a difference that includes a product,
+			// which can exceed 2^32 raw, so its product is split.
 			if constexpr (Has<Tag::SetpointWeights>) {
-				proportionalError = Signed(wrapped - ProductOfWide(Type(1) - configSetpointProportional, Wide(reference)));
+				Sum proportionalError = Signed(wrapped - ProductOfExact(Type(1) - configSetpointProportional, Wide(reference)));
+				base = ProductOfWide(ProportionalGain(), proportionalError);
+			} else {
+				base = ProductOfExact(ProportionalGain(), error);
 			}
-			base = ProductOfWide(ProportionalGain(), proportionalError);
 		}
 
 		base += DerivativeTerm(wrapped, error, dt);
@@ -1172,6 +1186,7 @@ private:
 		Sum change = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
+			// The first difference of two errors is up to 2^33 raw, so its product is split.
 			change += ProductOfWide(ProportionalGain(), error - velocity.value.previous);
 		}
 		if constexpr (Has<Tag::Integral>) {

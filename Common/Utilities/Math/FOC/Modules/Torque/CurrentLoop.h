@@ -132,10 +132,12 @@ struct CurrentLoopOf : CurrentLoop {
 			T turns = WrapTurns<T>(state.theta - data.previous);
 			data.previous = state.theta;
 			if constexpr (IQType<T>) {
-				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h.
+				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h. The d operand is
+				// crossD * turns, at most 2^30 raw for |turns| <= 0.5, so it is exact with WideScaleExact. The q operand is the product of two
+				// IQ values plus the flux, which can exceed 2^32 raw, so it is split.
 				int64 wideD = static_cast<int64>(vd.raw) - T::WideScaleExact(coupling.crossD.WideMultiply(turns), iq);
 				int64 wideQ = static_cast<int64>(vq.raw)
-					+ T::WideScaleExact(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
+					+ T::WideScaleSplit(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
 				vd = T::FromWide(wideD);
 				vq = T::FromWide(wideQ);
 			} else {
