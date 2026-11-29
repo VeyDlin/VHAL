@@ -94,9 +94,9 @@ static function. A configuration of this kind keeps its start-up initializer, 21
 `.init_array` entry.
 
 The RAM column is the controller object (28 bytes for the smallest PI), whose initial values are stored in flash and copied to RAM by the
-start-up code. A configuration with a start-up initializer has one `.init_array` entry more: the address of that initializer, a 4-byte
-constant in flash. The size tool's data column counts that entry, so the RAM column of such a row includes 4 bytes for it (the largest
-row's 152 is 148 for the controller and 4 for the entry).
+start-up code. A configuration with a start-up initializer has one `.init_array` entry more, the address of that initializer. The size
+tool's data column counts that entry, so the RAM column of such a row includes 4 bytes for it (the largest row's 152 is 148 for the
+controller and 4 for the entry).
 
 The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfExact` is
 the product), so the 76 bytes of text on M4 hold no clamp and no wide product.
