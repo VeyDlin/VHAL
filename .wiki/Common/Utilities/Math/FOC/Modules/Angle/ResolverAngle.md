@@ -29,7 +29,9 @@ void Step() {
 
 - `SetRaw(int32 counts)` on the loop: the raw encoder count of the resolver, any 32-bit value. The next `Resolve` reads it. A count
   above one turn, or a negative count, is read as the angle it gives: the count wraps at the number of steps per turn.
-- `SetZeroOffset(T turns)` on the loop: the mechanical angle at electrical angle zero, in turns. It starts at zero. It returns
+- `Zero(turns)` on the builder: the mechanical angle at electrical angle zero, in turns, as for `AbsoluteSensor`. It is the initial
+  value, and zero when `Zero` is absent. It is converted to the number type at build time.
+- `SetZeroOffset(T turns)` on the loop: declared when `Zero` is in the chain. It returns
   `ResultStatus`: `ok`, or `invalidParameter` for a NaN or an infinity, which keeps the previous zero.
 
 ## Equation

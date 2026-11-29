@@ -12,7 +12,8 @@
 // theta = wrap((mechanical - zero) * pole pairs). The resolver scale is 2^30 / steps per turn in Q30 (rounded down), so a count
 // of a power-of-two steps value gives its angle exactly. For IQ the pole pairs must be below 2^(31 - Q), as for AbsoluteSensor.
 //
-// The zero offset starts at zero and changes at run time (SetZeroOffset). The builder takes no zero value.
+// The zero offset is given by Zero, as for AbsoluteSensor (zero when Zero is absent), and changed with SetZeroOffset when Zero is in
+// the chain.
 namespace FOC {
 
 
@@ -30,7 +31,7 @@ template<typename Self>
 struct ResolverAngleApi;
 
 
-// The run-time setters of the resolver: the raw count, and the zero offset.
+// The run-time setter of the resolver: the raw count.
 template<typename Self, typename T>
 struct ResolverAngleRuntime;
 
@@ -152,8 +153,7 @@ struct ResolverAngleApi {
 };
 
 
-// The run-time setters of the resolver. A raw count of any 32-bit value is a valid count. A zero offset that is NaN or infinite is
-// refused with invalidParameter, and the previous zero is kept.
+// The run-time setter of the resolver: the raw count, of any 32-bit value.
 template<typename Self, typename T>
 struct ResolverAngleRuntime {
 	// The raw count of the resolver. The next Resolve reads it.
@@ -164,14 +164,6 @@ struct ResolverAngleRuntime {
 	}
 
 
-	ResultStatus SetZeroOffset(T turns) {
-		if (turns - turns != T(0)) {
-			return ResultStatus::invalidParameter;
-		}
-		Self& self = static_cast<Self&>(*this);
-		Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::ResolverAngle>(self), turns);
-		return ResultStatus::ok;
-	}
 };
 
 

@@ -22,7 +22,7 @@ void Step() {
 - `AbsoluteSensor(uint32 polePairs)`: the electrical turns per mechanical turn. At least 1. For IQ<Q> the pole pairs must be below
   `2^(31 - Q)`, so `IQ<24>` takes up to 127 pole pairs.
 - `Zero(turns)`: the mechanical angle at electrical angle zero, in turns. Its value is converted to the number type at build time
-  (the value must be within the range of the type). It needs `AbsoluteSensor`. It is the initial value of the zero. An [Alignment](Alignment.md) also sets the zero, and then the loop has the zero field even without `Zero`.
+  (the value must be within the range of the type). It needs `AbsoluteSensor` or `ResolverAngle`. It is the initial value of the zero. An [Alignment](Alignment.md) also sets the zero, and then the loop has the zero field even without `Zero`.
 
 ## Setter
 

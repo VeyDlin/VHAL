@@ -1,17 +1,18 @@
 #pragma once
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
-#include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/IQMath/IQ.h>
-#include <Utilities/Math/NumberRange.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 
 
-// Electrical angle of an open loop: the angle advances by f / fs turns per tick, where f is the electrical frequency in turns per
-// second and fs is the sample rate of the loop, and it wraps in [0, 1). The increment is computed when the frequency is set, in
-// SetupReal, and reduced to [0, 1) before it is rounded to the number type. The reduction keeps the angle after N ticks equal to
-// N f / fs modulo 1; the rounding of the increment is the only error, and it repeats on every tick. A frequency change takes effect
-// on the next tick, and the angle is kept across it.
+// Electrical angle of an open loop, from a 32-bit phase accumulator: one electrical turn is 2^32 units. The frequency sets the
+// increment per tick, round(f / fs * 2^32), in SetupReal when the frequency is set; each tick adds it to the phase with the natural
+// wrap of the 32-bit sum. The phase therefore has no drift: after N ticks it is N times the increment modulo 2^32. The angle of the
+// number type is formed from the phase on each tick: an IQ<Q> takes the top Q bits (a truncation, below 2^-Q turn); a float or double
+// takes the phase times 2^-32 (a float rounds the phase to 24 bits, at most 2^-25 turn).
+// The frequency resolution is fs / 2^32 Hz: one unit of the increment. A frequency change takes effect on the next tick, and the phase
+// is kept across it.
 namespace FOC {
 
 
@@ -45,12 +46,12 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 	};
 
 
-	// The run-time values: the sample rate, the increment per tick in [0, 1), and the angle in [0, 1).
+	// The run-time values: the sample rate, the increment per tick in units of 2^-32 turn, and the phase in the same units.
 	template<RealType T, typename Chain>
 	struct Data {
 		uint32 sampleRate = 1;
-		T increment = T(0);
-		T angle = T(0);
+		uint32 increment = 0;
+		uint32 phase = 0;
 	};
 
 
@@ -62,6 +63,17 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 	using Runtime = OpenLoopRuntime<Self, T>;
 
 
+	// The angle of the number type from the phase: an IQ keeps the top Q bits of the phase, a float or double scales it by 2^-32.
+	template<RealType T>
+	static constexpr T Turns(uint32 phase) {
+		if constexpr (IQType<T>) {
+			return T::FromRaw(static_cast<int32>(phase >> (32 - T::q)));
+		} else {
+			return static_cast<T>(phase) * static_cast<T>(1.0 / 4294967296.0);
+		}
+	}
+
+
 	template<typename Chain, typename Bus>
 	static constexpr void Init(const Chain& chain, Bus& bus) {
 		using T = typename Chain::ValueType;
@@ -71,24 +83,23 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 	}
 
 
-	// The angle advances by the increment, and the sum is reduced to [0, 1). The sum of two values in [0, 1) is below 2, so an IQ
-	// sum does not leave its range.
+	// The phase advances by the increment; the 32-bit sum wraps, which is the modulo of one turn.
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain&, LoopState<typename Chain::ValueType>& state, Bus& bus) {
 		using T = typename Chain::ValueType;
 		Data<T, Chain>& data = LoopAccess::template DataOf<OpenLoop>(bus);
-		data.angle = AbsoluteSensor::Fraction<T>(data.angle + data.increment);
-		state.theta = data.angle;
+		data.phase += data.increment;
+		state.theta = Turns<T>(data.phase);
 	}
 
 
-	// The frequency and the angle go back to zero; the sample rate is kept.
+	// The frequency and the phase go back to zero; the sample rate is kept.
 	template<typename Bus>
 	static constexpr void Reset(Bus& bus) {
 		using T = typename Bus::ValueType;
 		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<OpenLoop>(bus);
-		data.increment = T(0);
-		data.angle = T(0);
+		data.increment = 0;
+		data.phase = 0;
 	}
 };
 
@@ -98,7 +109,7 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 
 template<typename Self>
 struct OpenLoopApi {
-	// The sample rate of the loop in Hz, at least 1. Its ticks advance the angle by the frequency over this rate.
+	// The sample rate of the loop in Hz, at least 1. Its ticks advance the phase by the frequency over this rate.
 	constexpr auto OpenLoop(uint32 sampleRate) const {
 		const Self& self = static_cast<const Self&>(*this);
 		Require<"FOC: OpenLoop needs a sample rate of at least 1 Hz">(sampleRate >= 1);
@@ -114,8 +125,8 @@ struct OpenLoopApi {
 };
 
 
-// The frequency in turns per second. A NaN or infinity is refused with invalidParameter, and a frequency whose increment per tick is
-// not in the range of the number type is refused with outOfRange; a refused value keeps the previous frequency.
+// The frequency in turns per second. A NaN or infinity is refused with invalidParameter; a frequency of 2^31 turns per tick or more is
+// refused with outOfRange, since its increment does not fit the rounding below. A refused value keeps the previous frequency.
 template<typename Self, typename T>
 struct OpenLoopRuntime {
 	ResultStatus SetFrequency(T turnsPerSecond) {
@@ -128,10 +139,12 @@ struct OpenLoopRuntime {
 		Tag::OpenLoop::Data<T, typename Self::Config>& data = LoopAccess::template DataOf<Tag::OpenLoop>(self);
 		R perTick = frequency / static_cast<R>(data.sampleRate);
 		R magnitude = perTick < R(0) ? -perTick : perTick;
-		if (static_cast<double>(magnitude) >= NumberRange<T>::maxAbs) {
+		if (static_cast<double>(magnitude) >= 2147483648.0) {
 			return ResultStatus::outOfRange;
 		}
-		data.increment = Tag::AbsoluteSensor::Fraction<T>(RealFrom<T>(perTick));
+		// The product is scaled by a power of two, so it is exact; the rounded value is below 2^63 and wraps to 32 bits.
+		int64 units = static_cast<int64>(std::llround(perTick * R(4294967296.0)));
+		data.increment = static_cast<uint32>(units);
 		return ResultStatus::ok;
 	}
 };

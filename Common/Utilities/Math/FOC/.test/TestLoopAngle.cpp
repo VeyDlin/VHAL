@@ -191,8 +191,8 @@ double DutyError(const FOC::LoopOut<T>& out, double theta) {
 // Float: the argument 2 pi theta rounds by half an ulp of at most 8 (2.4e-7 rad), times the command 0.25 (6e-8); the libm sine
 // adds about 6e-8 times 0.25, and the three duty roundings (half an ulp of a duty below 1, 3e-8 each). Total about 1.6e-7; the
 // bound is 2e-7. IQ<24, 64>: the table is within 1 LSB (6e-8) and the duty arithmetic within 3 LSB (1.8e-7); the bound is 5e-7.
-// The zero offset at run time: a raw count of 1536 is 0.375 turn, and with the zero 0.25 set by SetZeroOffset the angle is
-// 4 * 0.125 = 0.5 turn. A NaN is refused with invalidParameter and keeps the zero 0.25, so the duties stay those of 0.5 turn.
+// The zero offset: a raw count of 1536 is 0.375 turn. With the builder zero 0.25 the angle is 4 * 0.125 = 0.5 turn; SetZeroOffset(0.125)
+// then gives 4 * 0.25 = 1 turn, which is electrical zero. A NaN is refused with invalidParameter and keeps the zero 0.125.
 template<typename T>
 void ResolverChecks(const char* name, double bound) {
 	using Resolved = FOC::Loop<+[] {
@@ -214,13 +214,22 @@ void ResolverChecks(const char* name, double bound) {
 	std::snprintf(label, sizeof label, "ResolverAngle raw counts, quarter to full turns and wraps %s", name);
 	FOCCheck::Report(label, maxError, bound, __LINE__);
 
-	Resolved zeroed;
-	FOCCheck::Expect(zeroed.SetZeroOffset(FOCCheck::FromDouble<T>(0.25)) == ResultStatus::ok, "ResolverAngle SetZeroOffset accepts a number",
-		__LINE__);
+	using Zeroed = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().ResolverAngle(4, 4096).Zero(0.25f).VoltageMode().SinePwm();
+	}>;
+
+	Zeroed zeroed;
 	zeroed.SetRaw(1536).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
 	FOC::LoopOut<T> before = zeroed.Get();
-	std::snprintf(label, sizeof label, "ResolverAngle with the zero 0.25 turn moves theta to 0.5 turn %s", name);
+	std::snprintf(label, sizeof label, "ResolverAngle with the builder zero 0.25 turn moves theta to 0.5 turn %s", name);
 	FOCCheck::Report(label, DutyError<T>(before, 0.5), bound, __LINE__);
+
+	FOCCheck::Expect(zeroed.SetZeroOffset(FOCCheck::FromDouble<T>(0.125)) == ResultStatus::ok, "ResolverAngle SetZeroOffset accepts a number",
+		__LINE__);
+	zeroed.Resolve();
+	std::snprintf(label, sizeof label, "ResolverAngle SetZeroOffset 0.125 turn moves theta to 0 %s", name);
+	FOCCheck::Report(label, DutyError<T>(zeroed.Get(), 0.0), bound, __LINE__);
+	before = zeroed.Get();
 
 	// A float has NaN and infinity; an IQ has no NaN, so the refusal is checked for float only.
 	if constexpr (std::is_floating_point_v<T>) {
@@ -236,15 +245,16 @@ void ResolverChecks(const char* name, double bound) {
 }
 
 
-// OpenLoop at a sample rate of 20 kHz: the angle after N ticks is frac(N f / fs), exact in double, and the duties are the closed forms at
-// that angle. An angle error e gives a duty error of at most 2 pi u e = 1.571 e (u = 0.25), so each duty bound is the angle bound times
-// 1.571 plus the duty roundings (about 1e-7 for float, 2.4e-7 for IQ). The angle bounds, derived before the run:
-// Positive, f = 100.3 Hz, 1000 ticks. Float: each add rounds by at most half an ulp of a sum below 2, 2^-24 (6e-8), so 1000 adds give
-// 5.96e-5; the increment is rounded once (its relative error 2^-23 is 6e-10 per tick, 6e-7 over 1000). The angle bound is 6.0e-5 and
-// the duty bound 1e-4. IQ<24, 64>: the increment is the nearest raw value, an error of 2^-25 on every tick: 1000 x 2.98e-8 = 2.98e-5,
-// plus 6e-7 from the float division; the angle bound is 3.1e-5, the duty bound 6e-5 (the table and the roundings add 2.4e-7).
-// Negative, f = -100.3 Hz: the increment is reduced to 0.995 turn. Float: the representation of 0.995 has an error of 2^-25 on each
-// tick (3e-5 over 1000) and the adds 5.96e-5, so the angle bound is 9.1e-5 and the duty bound 1.5e-4. IQ: the same as positive.
+// OpenLoop at 20 kHz, with the phase accumulator: the increment is round(f / fs * 2^32) units of 2^-32 turn, formed in SetupReal, and
+// the phase is its sum modulo 2^32. The reference is frac(N f / fs), exact in double. An angle error e gives a duty error of at most
+// 2 pi u e = 1.571 e (u = 0.25); the duty roundings are about 1e-7 for float and 2.4e-7 for IQ.
+// Errors, derived before the run. (1) The increment: the rounding to an integer is at most 0.5 unit; the division in float (relative
+// error 2^-24) adds at most 1.28 units for an increment of 2.15e7 units. So the increment is within 1.78 units of f / fs * 2^32, that
+// is 4.1e-10 turn per tick, and 4.1e-7 turn over 1000 ticks (no drift: the phase adds are exact). (2) The conversion: float rounds the
+// phase to 24 bits, at most 2^-25 = 3.0e-8 turn; IQ<24> keeps the top 24 bits, an error in [0, 2^-24) = [0, 6.0e-8) turn.
+// Positive, f = 100.3 Hz, 1000 ticks. Float: angle 4.1e-7 + 3.0e-8 = 4.4e-7, duty 1.571 x 4.4e-7 + 1e-7 = 8.0e-7; bound 1e-6.
+// IQ: angle 4.1e-7 + 6.0e-8 = 4.7e-7, duty 1.571 x 4.7e-7 + 2.4e-7 = 9.8e-7; bound 1.5e-6.
+// Negative, f = -100.3 Hz: the increment has the same magnitude, and the 32-bit two's complement is exact, so the same bounds.
 template<typename T>
 void OpenLoopRun(const char* name, double hertz, int ticks, double bound) {
 	using Open = FOC::Loop<+[] {
@@ -266,12 +276,13 @@ void OpenLoopRun(const char* name, double hertz, int ticks, double bound) {
 }
 
 
-// A frequency change takes effect on the next tick: 100.3 Hz for ten ticks, then 37.5 Hz on the eleventh. The duty bound is 2e-6 for both
-// types: the eleven adds give 6.6e-7 of angle (float) or 3.3e-7 (IQ), 1.04e-6 of duty in the worst case, and the roundings 1e-7 to 2.4e-7.
-// A change one tick late would move the duty by 5e-3 and fails the bound. A NaN refused with invalidParameter keeps 37.5 Hz, so the
+// A frequency change takes effect on the next tick: 100.3 Hz for ten ticks, then 37.5 Hz on the eleventh. Derived bounds: the eleven
+// increments are each within 1.78 units (4.6e-9 turn in all), the conversion is 3.0e-8 (float) or 6.0e-8 (IQ) turn, so the duty error is
+// 1.571 x (3.0e-8 + 4.6e-9) + 9e-8 roundings = 1.5e-7 for float, bound 2e-7; for IQ 1.571 x (6.0e-8 + 4.6e-9) + 2.4e-7 = 3.4e-7, bound 5e-7.
+// A change one tick late would move the duty by 5e-3 and fails either bound. A NaN refused with invalidParameter keeps 37.5 Hz, so the
 // twelfth tick follows that frequency too (float only: an IQ has no NaN).
 template<typename T>
-void OpenLoopChangeChecks(const char* name) {
+void OpenLoopChangeChecks(const char* name, double bound) {
 	using Open = FOC::Loop<+[] {
 		return FOC::LoopBuilder<T>().OpenLoop(20000).VoltageMode().SinePwm();
 	}>;
@@ -289,7 +300,7 @@ void OpenLoopChangeChecks(const char* name) {
 	double scaled = 10 * first + second;
 	char label[96];
 	std::snprintf(label, sizeof label, "OpenLoop frequency change at the eleventh tick %s", name);
-	FOCCheck::Report(label, DutyError<T>(loop.Get(), scaled - std::floor(scaled)), 2e-6, __LINE__);
+	FOCCheck::Report(label, DutyError<T>(loop.Get(), scaled - std::floor(scaled)), bound, __LINE__);
 
 	if constexpr (std::is_floating_point_v<T>) {
 		FOCCheck::Expect(loop.SetFrequency(std::nan("")) == ResultStatus::invalidParameter,
@@ -298,7 +309,7 @@ void OpenLoopChangeChecks(const char* name) {
 	loop.Resolve();
 	scaled = 10 * first + 2 * second;
 	std::snprintf(label, sizeof label, "OpenLoop keeps the frequency after a refusal, twelfth tick %s", name);
-	FOCCheck::Report(label, DutyError<T>(loop.Get(), scaled - std::floor(scaled)), 2e-6, __LINE__);
+	FOCCheck::Report(label, DutyError<T>(loop.Get(), scaled - std::floor(scaled)), bound, __LINE__);
 }
 
 
@@ -433,12 +444,12 @@ int main() {
 	ZeroSetterChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	ResolverChecks<float>("float", 2e-7);
 	ResolverChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
-	OpenLoopRun<float>("float", 100.3, 1000, 1e-4);
-	OpenLoopRun<IQ<24, 64>>("IQ24 table 64", 100.3, 1000, 6e-5);
-	OpenLoopRun<float>("float", -100.3, 1000, 1.5e-4);
-	OpenLoopRun<IQ<24, 64>>("IQ24 table 64", -100.3, 1000, 6e-5);
-	OpenLoopChangeChecks<float>("float");
-	OpenLoopChangeChecks<IQ<24, 64>>("IQ24 table 64");
+	OpenLoopRun<float>("float", 100.3, 1000, 1e-6);
+	OpenLoopRun<IQ<24, 64>>("IQ24 table 64", 100.3, 1000, 1.5e-6);
+	OpenLoopRun<float>("float", -100.3, 1000, 1e-6);
+	OpenLoopRun<IQ<24, 64>>("IQ24 table 64", -100.3, 1000, 1.5e-6);
+	OpenLoopChangeChecks<float>("float", 2e-7);
+	OpenLoopChangeChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	OpenLoopRangeChecks();
 	AlignmentChecks<float>("float", 1e-7);
 	AlignmentChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);

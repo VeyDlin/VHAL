@@ -35,6 +35,7 @@ namespace Tag {
 struct AbsoluteSensor;
 struct ZeroOffset;
 struct Alignment;
+struct ResolverAngle;
 
 
 }
@@ -182,7 +183,7 @@ struct ZeroOffset : ModuleTag<Role::option, ZeroOffset> {
 
 	template<typename Chain>
 	static constexpr void Validate(const Chain&) {
-		Require<"FOC: Zero needs AbsoluteSensor">(Chain::template Has<AbsoluteSensor>);
+		Require<"FOC: Zero needs AbsoluteSensor or ResolverAngle">(Chain::template Has<AbsoluteSensor> || Chain::template Has<ResolverAngle>);
 	}
 
 
@@ -190,7 +191,11 @@ struct ZeroOffset : ModuleTag<Role::option, ZeroOffset> {
 	static constexpr void Init(const Chain& chain, Bus& bus) {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
-		AbsoluteSensor::SetZero(LoopAccess::template DataOf<AbsoluteSensor>(bus), config.value);
+		if constexpr (Chain::template Has<AbsoluteSensor>) {
+			AbsoluteSensor::SetZero(LoopAccess::template DataOf<AbsoluteSensor>(bus), config.value);
+		} else {
+			AbsoluteSensor::SetZero(LoopAccess::template DataOf<ResolverAngle>(bus), config.value);
+		}
 	}
 };
 
@@ -255,7 +260,11 @@ struct ZeroOffsetRuntime {
 		if (turns - turns != T(0)) {
 			return ResultStatus::invalidParameter;
 		}
-		Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::AbsoluteSensor>(static_cast<Self&>(*this)), turns);
+		if constexpr (Self::Config::template Has<Tag::AbsoluteSensor>) {
+			Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::AbsoluteSensor>(static_cast<Self&>(*this)), turns);
+		} else {
+			Tag::AbsoluteSensor::SetZero(LoopAccess::template DataOf<Tag::ResolverAngle>(static_cast<Self&>(*this)), turns);
+		}
 		return ResultStatus::ok;
 	}
 };

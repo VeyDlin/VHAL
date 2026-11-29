@@ -24,7 +24,7 @@ Servo servo;
 - The loop needs one angle source, one torque path and one modulator. The messages are `FOC: the loop needs one angle source`,
   `FOC: one angle source`, `FOC: one torque path: VoltageMode or CurrentLoop`, `FOC: the loop needs one modulator` and
   `FOC: one modulator`.
-- A module's own rules: `FOC: Zero needs AbsoluteSensor`, `FOC: FastTrig needs a float loop`, and for IQ the pole pairs must be below
+- A module's own rules: `FOC: Zero needs AbsoluteSensor or ResolverAngle`, `FOC: FastTrig needs a float loop`, and for IQ the pole pairs must be below
   `2^(31 - Q)`.
 - The methods are `constexpr` and return a new chain, so the chain is built at compile time.
 
