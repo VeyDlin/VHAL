@@ -165,7 +165,7 @@ protected:
 
 
 
-	virtual ResultStatus InjectedInitialization(uint8 rankLength) override {
+	virtual ResultStatus InjectedInitialization(uint8 /*rankLength*/) override {
 		return ResultStatus::notSupported;
 	}
 
@@ -280,7 +280,7 @@ protected:
 
 
 
-	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &channel, uint8 rank) override {
+	virtual Result<uint32> SetInjectedChannel(const InjecteChannel & /*channel*/, uint8 /*rank*/) override {
 		return ResultStatus::notSupported;
 	}
 

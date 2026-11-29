@@ -80,22 +80,22 @@ public:
 
 
 public:
-	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat) override {
+	virtual ResultStatus CheckDevice(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
-	virtual ResultStatus CheckDeviceAsync(uint8 deviceAddress, uint16 repeat) override {
+	virtual ResultStatus CheckDeviceAsync(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
-	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+	virtual Result<uint8> Scan(uint8 * /*listBuffer*/, uint8 /*size*/) override {
 		return ResultStatus::notSupported;
 	}
 
 
-	virtual Result<uint8> ScanAsync(uint8 *listBuffer, uint8 size) override {
+	virtual Result<uint8> ScanAsync(uint8 * /*listBuffer*/, uint8 /*size*/) override {
 		return ResultStatus::notSupported;
 	}
 
