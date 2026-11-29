@@ -210,6 +210,7 @@ struct TestRandom {
 };
 
 
+// The length and mask bytes use their own shifts, not ByteConverter: the test checks the wire layout the client parses and sends.
 inline void AppendLength(std::vector<uint8>& out, uint64 length, bool masked) {
 	uint8 maskBit = masked ? 0x80 : 0x00;
 	if (length < 126) {
@@ -242,6 +243,7 @@ inline std::vector<uint8> ClientFrame(bool fin, uint8 opcode, uint32 mask, const
 	std::vector<uint8> out;
 	out.push_back(static_cast<uint8>((fin ? 0x80 : 0x00) | opcode));
 	AppendLength(out, payload.size(), true);
+	// The mask key is split with the shifts here, not ByteConverter, for the same reason as AppendLength.
 	std::vector<uint8> key = { static_cast<uint8>(mask >> 24), static_cast<uint8>(mask >> 16),
 		static_cast<uint8>(mask >> 8), static_cast<uint8>(mask) };
 	out.insert(out.end(), key.begin(), key.end());
