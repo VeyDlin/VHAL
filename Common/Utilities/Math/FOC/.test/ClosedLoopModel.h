@@ -539,7 +539,10 @@ inline double OperationError(const Arithmetic& arithmetic, double operations, do
 // infinity norm of the full Jacobian of the plant over the box of the run (the bilinear entries p omega on the d and q rows included, at the
 // largest speed of the run plus its bound, and the currents at their bounds), the tick's error is at most (Ts lambda)^5 e^(Ts lambda) /
 // (120 4^4) times the state. The state norm is the largest of iq, omega and id in their units. The linear-part form is taken over the whole
-// box: the speed term is a state-dependent entry of the matrix, and the norm takes its largest value on the box.
+// box: the speed term is a state-dependent entry of the matrix, and the norm takes its largest value on the box. The bilinear rate (omega id
+// in the q equation, omega iq in the d equation) is not linear, so the RK4 quadrature of its product is a term of its own: 4 (h^5 / 2880)
+// lambda^4 e^(lambda Ts) times the product, for h = Ts / 4, as ClosedLoopOperatingPoint.h has it (rkNonlinear). It enters the q current
+// channel with omega id and the d current channel with omega iq, at their box values. The two models use the same form.
 //
 // The IQ sizes are derived from their parts, with u = 2^-25 (half an LSB of Q24, each multiply, add or narrow rounds once to it) and
 // t = 2^-24 (at most one LSB of the sine table, for each sine and cosine of the Park and inverse Park transforms, Trig table of IQTrig.h).
@@ -578,6 +581,15 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	const double stateNorm = std::max({ iqSup, omegaSup, idSup });
 	const double integratorError = std::pow(ts * lambda, 5.0) * std::exp(ts * lambda) / (120.0 * 256.0) * stateNorm;
 
+	// The quadrature of the bilinear rate, in the form of ClosedLoopOperatingPoint.h (BuildOpTable's plant, rkNonlinear): with h = Ts / 4, the
+	// RK4 quadrature of a product of the electrical speed with a current is 4 (h^5 / 2880) lambda^4 e^(lambda Ts) times that product. The d end
+	// takes the product of the speed with iq, and the q end the product of the speed with id; both are at their box values.
+	const double h = ts / 4.0;
+	const double quadrature = 4.0 * std::pow(h, 5.0) / 2880.0 * std::pow(lambda, 4.0) * std::exp(ts * lambda);
+	const double electricalSpeed = p * omegaSup;
+	const double bilinearD = quadrature * electricalSpeed * iqSup;
+	const double bilinearQ = quadrature * electricalSpeed * idSup;
+
 	// The speed sum is exact on the grid of an IQ (its angles are multiples of the LSB, and so are their differences); a float rounds each of
 	// its forty additions, and the sum is of at most the speed's bound plus the envelope, in turns per period.
 	const double speedSumTurns = (envelope.speed + bounds.speed) * speedPeriod * p / (2.0 * pi);
@@ -607,7 +619,7 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	} else {
 		sizes.channel[channelVoltage] = 16.33 * arithmetic.roundoff;
 	}
-	sizes.channel[channelPlantCurrent] = ts * crossQ + integratorError;
+	sizes.channel[channelPlantCurrent] = ts * crossQ + integratorError + bilinearQ;
 	sizes.channel[channelPlantSpeed] = integratorError;
 	sizes.channel[channelPlantAngle] = ts * integratorError;
 	sizes.channel[channelSpeedReference] = OperationError(arithmetic, 2.0, envelope.speedReference);
@@ -616,7 +628,7 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase) + angleCurrentD;
 	sizes.dChannel[dChannelIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.dChannel[dChannelVoltage] = OperationError(arithmetic, 12.0, 0.5);
-	sizes.dChannel[dChannelForce] = ts * epsilon + integratorError;
+	sizes.dChannel[dChannelForce] = ts * epsilon + integratorError + bilinearD;
 	return sizes;
 }
 

@@ -25,7 +25,8 @@
 //   (2) The plant's integrator. The Runge-Kutta step differs from the exact hold by its local error. Its bound per tick is (Ts lambda)^5
 //       e^(Ts lambda) / (120 4^4) times the state, with lambda the infinity norm of the plant's Jacobian over the run's box (the speed at its
 //       largest value plus its bound, the currents at their bounds; ComputeSizes): the four substeps' local errors (h lambda)^5 / 120 e^(h lambda),
-//       h = Ts / 4, with the earlier substeps' errors carried by e^(h lambda). The hold's series truncation (Hold::truncation, printed by main)
+//       h = Ts / 4, with the earlier substeps' errors carried by e^(h lambda). The quadrature of the bilinear rate (omega id, omega iq), as
+//       ClosedLoopOperatingPoint.h has it, is added to the q and d current channels. The hold's series truncation (Hold::truncation, printed by main)
 //       is far below every channel and is not one.
 //   (3) The number type. A float rounds each operation to 2^-24 of its value; an IQ<24, 64> to half an LSB, 2^-25 (the multiply rounds to the
 //       nearest raw value). The measured angle carries the rounding of its mechanical turns (2^-25 turns) times the pole pairs, and of their
