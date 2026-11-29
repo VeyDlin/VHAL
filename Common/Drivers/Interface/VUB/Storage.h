@@ -145,6 +145,25 @@ public:
 	}
 
 
+	// Consumer: the oldest bytes and their times, up to the smaller of the two spans. The indexes are read once and the tail is written
+	// once, at the end. Returns how many were taken.
+	uint16 Pop(std::span<uint8> outValues, std::span<uint32> outStamps) {
+		uint16 readSlot = 0;
+		uint16 held = cursor.Available(Capacity, readSlot);
+		std::size_t limit = outValues.size() < outStamps.size() ? outValues.size() : outStamps.size();
+		uint16 count = held < limit ? held : static_cast<uint16>(limit);
+		uint16 slot = readSlot;
+		for (uint16 index = 0; index < count; index++) {
+			outValues[index] = bytes.Data()[slot];
+			outStamps[index] = stamps.Data()[slot];
+			slot = RingCursor<true>::Advance(slot, 1, static_cast<uint16>(Capacity + 1));
+		}
+
+		cursor.Consume(Capacity, readSlot, count);
+		return count;
+	}
+
+
 	// Consumer: removes up to count of the oldest bytes and returns how many were removed.
 	uint16 Drop(uint16 count) {
 		return cursor.Drop(Capacity, count);
