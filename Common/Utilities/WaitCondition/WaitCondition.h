@@ -1,5 +1,6 @@
 #pragma once
 #include <System/System.h>
+#include <Utilities/Time/Ticks.h>
 
 namespace WaitCondition {
 
@@ -46,7 +47,7 @@ inline ResultStatus WaitFor(Predicate&& predicate, uint32 timeoutMs) {
 		}
 
 		// Unsigned subtraction keeps the elapsed time right across the 32-bit wrap.
-		if (System::GetTick32() - start >= timeoutMs) {
+		if (Ticks::Elapsed(System::GetTick32(), start, timeoutMs)) {
 			return ResultStatus::timeout;
 		}
 	}
