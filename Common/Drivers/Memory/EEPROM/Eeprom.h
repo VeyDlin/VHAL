@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <VHAL.h>
+#include <Utilities/Time/Ticks.h>
 #include <algorithm>
 
 
@@ -240,7 +241,7 @@ namespace EEPROM {
 					return ResultStatus::ok;
 				}
 
-				if (System::GetMs() >= deadline) {
+				if (Ticks::Reached(System::GetMs(), deadline)) {
 					return ResultStatus::timeout;
 				}
 
