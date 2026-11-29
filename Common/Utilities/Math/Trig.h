@@ -14,9 +14,9 @@
 //   - double, and any other floating type: the C library (std::sin, std::cos, std::atan2, std::asin, std::acos).
 //
 // Sine and cosine (float). The argument is reduced by k pi/2 with a Cody-Waite split of pi/2 into three parts, so the reduced angle is
-// in [-pi/4, pi/4] (plus a rounding of the last digit), and then a Taylor polynomial gives sin or cos. The reduction is exact for |x|
-// below about 2.5e4. Beyond about 1.6e6 the argument is clamped before the reduction: the result is in [-1, 1] but is not the sine of x.
-// NaN and infinity give NaN.
+// in [-pi/4, pi/4] (plus a rounding of the last digit), and then a Taylor polynomial gives sin or cos. The error bound holds for
+// |x| up to 2.5e4; the domain and the error beyond it are stated with the bounds below. Beyond about 1.6e6 the argument is clamped
+// before the reduction: the result is in [-1, 1] but is not the sine of x. NaN and infinity give NaN.
 //
 // Atan2 (float). The special values of the C standard's Annex F come first. Otherwise t = min(|y|, |x|) / max(|y|, |x|) lies in [0, 1]
 // and atan(t) is needed: for t above tan(pi/8) = sqrt2 - 1, atan(t) = pi/4 + atan((t - 1) / (t + 1)), which brings the argument into
@@ -27,8 +27,31 @@
 // 1 - |x| is exact for |x| >= 1/2 (Sterbenz), so the root has no cancellation near the ends of [-1, 1]. |x| > 1 and NaN give NaN.
 //
 // Error bounds, absolute, in radians, against the exact value. u = 2^-24 is the rounding unit of float (half an ulp relative).
-//   - Sine and cosine: 8.8e-8 on [-1e4, 1e4] and near zero, 3.2e-8 at the multiples of pi/2. These are the measured bounds of this
-//     algorithm, with a margin of 0.02e-7 and rounded up to 0.01e-7 (the sweeps are in TestTrig.cpp).
+//   - Sine and cosine, |x| <= 2.5e4: 9.2e-8, stated as 9.5e-8. The worst path is the cosine polynomial, which an odd quadrant takes for
+//     Sin and an even one for Cos. The stages, each at its largest rounding:
+//       reduction, the split of pi/2: 1.5e-13 per unit of k, so 2.5e-9 for |k| <= 15916;
+//       reduction, k times the last part (at most 2.6e-3, rounded by half an ulp): 1.6e-10;
+//       reduction, the last subtraction, a rounding of the reduced angle to its half ulp, 2.98e-8 for angles of at least 0.5. The
+//         products k halfPiHigh and k halfPiMiddle are exact for |k| < 16528 (k times 1015 has 24 bits). The first subtraction is
+//         exact by Sterbenz; the second is exact too, since both operands are multiples of 2^-24 below 1. The last is the rounding.
+//       reduction, total 3.2e-8 (3.16e-8).
+//     Sine polynomial (the Taylor series to r^9, an even quadrant of Sin): the reduction error, at most 3.2e-8; the rounding of r^2,
+//       2.98e-8 times |d sin / d r^2| <= 0.13: 3.9e-9; the cubic coefficient, 5.0e-9 off in float, times |r^3| <= 0.49: 2.4e-9; the
+//       sum of the cubic's Horner step, half an ulp 7.5e-9 times |r^3|: 3.6e-9; the product r r^2, half an ulp 1.5e-8 times 0.17: 2.4e-9;
+//       its product with the polynomial, half an ulp 3.7e-9: 3.7e-9; the higher terms and the tail r^11/11!, at most 2.3e-9; the final
+//       sum, half an ulp 2.98e-8 for results in [0.5, 1): 2.98e-8. Total 8.0e-8.
+//     Cosine polynomial (the Taylor series to r^10, an odd quadrant of Sin): the reduction error times |sin| <= 0.707: 2.3e-8; the
+//       rounding of r^2, 2.98e-8 times |d cos / d r^2| <= 0.45: 1.34e-8; the sum c2 + r^2(...), of magnitude 0.47, half an ulp 1.49e-8
+//       times r^2 <= 0.62: 9.2e-9; the product r^2(...), of magnitude 0.29, half an ulp 1.49e-8: 1.49e-8; the coefficients and the
+//       tail: 2.1e-9; the final sum, half an ulp 2.98e-8 for results in [0.5, 1]: 2.98e-8. Total 9.2e-8.
+//     Multiples of pi/2 with |k| <= 6400: the reduced angle is at most 5e-4, so its errors are the split (1e-9) and the final rounding
+//     of a result in [0.5, 1] (2.98e-8): 3.1e-8.
+//   - Sine and cosine beyond 2.5e4 (measured, not bounded; the wiki page states the measured values): the product k halfPiMiddle
+//     is exact while k * 1015 < 2^24, that is |x| < 2.59e4. Above it the product rounds by half an ulp of k times 4.84e-4: 4.1e-7 on
+//     [2.5e4, 2.6e4] (half an ulp of 8 is 4.8e-7), and about 2e-6 up to 1.3e5 (half an ulp of 40 is 1.9e-6). The product
+//     k halfPiHigh = k 201 / 128 is exact while k * 201 < 2^24 (for odd k that is |x| < 1.31e5); beyond it it rounds by half an ulp
+//     of x, 2^-7 at 1.3e5 and 2^-4 at 1.6e6, so the error reaches 1e-2 to 6e-2 rad. A phase that grows past 2.5e4 is kept wrapped
+//     (in turns, or reduced each step), or the library's sine is used.
 //   - Atan2: 5e-7. The sum of the stages, each at its worst (the largest path is the one with a quadrant pi - atan):
 //       ratio t, one rounding:                                  u/2            = 3.0e-8
 //       reduction (t - 1) / (t + 1), three roundings, |u| <= 0.1716:  0.52u    = 3.1e-8

@@ -52,7 +52,7 @@ float ClimbAngle(float cosine) {
 
 ## Float forms
 
-- Sine and cosine: the argument is reduced by `k pi/2` with a Cody-Waite split of `pi/2` into three parts, so the reduced angle is in `[-pi/4, pi/4]`. A Taylor polynomial gives the sine (to `r^9`) or the cosine (to `r^10`), and the quadrant gives the sign. The reduction is exact for `|x|` below about `2.5e4`. Beyond about `1.6e6` the argument is clamped before the reduction: the result is in `[-1, 1]` but is not the sine of `x`. NaN and infinity give NaN.
+- Sine and cosine: the argument is reduced by `k pi/2` with a Cody-Waite split of `pi/2` into three parts, so the reduced angle is in `[-pi/4, pi/4]`. A Taylor polynomial gives the sine (to `r^9`) or the cosine (to `r^10`), and the quadrant gives the sign. The bound of the table holds up to `|x|` of `2.5e4` (see [the domain](#sine-and-cosine-domain)). Beyond about `1.6e6` the argument is clamped before the reduction: the result is in `[-1, 1]` but is not the sine of `x`. NaN and infinity give NaN.
 - Atan2: the special values of the C standard's Annex F are returned first. Otherwise `t = min(|y|, |x|) / max(|y|, |x|)` is in `[0, 1]`. For `t` above `tan(pi/8) = sqrt2 - 1`, `atan(t) = pi/4 + atan((t - 1) / (t + 1))`, which brings the argument into `[-0.1716, 0]`. The Taylor series of arctangent to `t^19` gives the value (its omitted tail is below `4.3e-10`). The quadrant is added with the float value of `pi`, `pi/2` or `pi/4`.
 - Asin and Acos: with `c = sqrt((1 - |x|)(1 + |x|))`, `asin(x) = sign(x) atan2(|x|, c)` and `acos(x) = atan2(c, x)`. The factor `1 - |x|` is exact for `|x|` at least one half, so the root has no cancellation near `+-1`. `|x| > 1` and NaN give NaN.
 
@@ -86,12 +86,12 @@ The bounds are absolute, in radians, against the exact value of the `float` inpu
 
 | Function | Bound | Derivation | Measured worst on the host |
 |---|---|---|---|
-| `Sin`, `Cos` | 8.8e-8 on `[-1e4, 1e4]`, 3.2e-8 at multiples of `pi/2` | the measured bounds of the algorithm, with a margin of 0.02e-7 | 8.46e-8 (`Sin`) and 8.52e-8 (`Cos`) on `[-1e4, 1e4]`; 2.98e-8 at multiples of `pi/2` |
-| `Atan2` | 5e-7 | 4.4e-7 for the worst path: the ratio `u/2`, the reduction `0.52u`, `pi/4` and its final rounding `5.2e-8`, the polynomial `2u`, and `pi` with its final subtraction `2.1e-7` | 2.76e-7 on magnitudes `1e-30` to `1e30`, all signs, and the unit circle |
-| `Asin` | 6e-7 | 5e-7 of `Atan2` and `7.5e-8` from the root (its relative error is at most `2.5u`, and `|x| c <= 1/2`) | 1.63e-7 on `[-1, 1]`, the ends, and every 1021st bit pattern of `[0, 1]` |
-| `Acos` | 6e-7 | 5e-7 of `Atan2` and `7.5e-8` from the root | 2.71e-7, the same sweep |
+| `Sin`, `Cos` | 9.5e-8 for `\|x\| <= 2.5e4`; 3.1e-8 at multiples of `pi/2` | 9.2e-8, the cosine polynomial's path, rounded up; the stages are in the header of `Trig.h` | 8.59e-8 (`Sin` at 4832.57) and 8.63e-8 (`Cos` at 3.917) over every float in `[-2.5e4, 2.5e4]`; 2.98e-8 at multiples of `pi/2` |
+| `Atan2` | 5e-7 | 4.4e-7 for the worst path: the ratio `u/2`, the reduction `0.52u`, `pi/4` and its final rounding `5.2e-8`, the polynomial `2u`, and `pi` with its final subtraction `2.1e-7` | 2.72e-7 on a grid with subnormals; 2.73e-7 on 1e8 random pairs |
+| `Asin` | 6e-7 | 5e-7 of `Atan2` and `7.5e-8` from the root (its relative error is at most `2.5u`, and `\|x\| c <= 1/2`) | 1.74e-7 at 0.8497, over every float of `[-1, 1]` |
+| `Acos` | 6e-7 | 5e-7 of `Atan2` and `7.5e-8` from the root | 2.97e-7 at -0.4944, over every float of `[-1, 1]` |
 
-The `Sin` and `Cos` sweeps cover every float argument of the steps over `[-1e4, 1e4]`, the multiples of `pi/2`, a fine sweep on `[-8, 8]`, and the domain edge `[1e4, 2.5e4]`. The `Atan2` sweep is a grid of magnitudes from `1e-30` to `1e30` in steps of a twentieth of a decade, in all four sign combinations, and the unit circle at three radii. The `Asin` and `Acos` sweeps cover `[-1, 1]` with step `1e-5`, every float in `[1 - 2^-10, 1]` and its negative, and every 1021st bit pattern of `[0, 1]` with both signs.
+The `Sin` and `Cos` sweeps in the test cover every float argument of the steps over `[-1e4, 1e4]`, the multiples of `pi/2`, a fine sweep on `[-8, 8]`, and the domain edge `[1e4, 2.5e4]`; the exhaustive maxima above are from every float in `[-2.5e4, 2.5e4]`. The `Atan2` test is a grid of magnitudes from `1e-30` to `1e30` in steps of a twentieth of a decade, in all four sign combinations, and the unit circle at three radii. The `Asin` and `Acos` tests cover `[-1, 1]` with step `1e-5`, every float in `[1 - 2^-10, 1]` and its negative, and every 1021st bit pattern of `[0, 1]` with both signs.
 
 ## Image cost
 
@@ -107,7 +107,7 @@ The M0+ forms use the software square root and the soft-float library of the com
 
 ## Sine and cosine domain
 
-The error of the sine and cosine stays at the 8.5e-8 level up to about `2.5e4`. Between `2.5e4` and `2.6e4` it rises to about `5e-7`, and it keeps growing with `|x|`. Beyond about `1.6e6` the argument is clamped before the reduction, so the result stays in `[-1, 1]` but is not the sine of `x`. NaN and infinity give NaN. On a Cortex-M4 at `-O2` the static count is 74 instructions for `Sin` and 68 for `Cos` with the checks for NaN and for the argument range (49 and 51 without them), with no call.
+The bound of the sine and cosine (the table above) holds for `|x|` up to `2.5e4`. The reduction's products are exact while `k * 1015 < 2^24`, that is up to `|x|` of about `2.59e4`. Above that, the product with the middle part of `pi/2` rounds: the error is `4.1e-7` on `[2.5e4, 2.6e4]` and about `2e-6` up to `1.3e5`. The product with the high part (`201 / 128`) is exact while `k * 201 < 2^24`, so for odd `k` only up to about `1.31e5`; beyond it the error reaches `1e-2` to `6e-2` rad, up to the clamp. Beyond about `1.6e6` the argument is clamped before the reduction, so the result stays in `[-1, 1]` but is not the sine of `x`. A phase that grows past `2.5e4` is kept wrapped (in turns, or reduced each step), or the library's sine is used. NaN and infinity give NaN.
 
 ## Host
 

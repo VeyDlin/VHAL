@@ -9,9 +9,11 @@
 // Host tests of the float forms of Trig.h and of the double dispatch. The reference is the C library in double at the float argument
 // (the exact value of the input), so each error includes the rounding of the result to float and the error of the float form.
 //
-// Bounds, absolute, in radians. They are derived before the run (see the header of Trig.h) and are not widened to pass:
-//   Sin, Cos: 8.8e-8 on [-1e4, 1e4] and on [-8, 8], 3.2e-8 at the multiples of pi/2 in [-1e4, 1e4], 8.8e-8 on the domain edge
-//     [1e4, 2.5e4]. These are the measured worst errors of this algorithm (8.52e-8, 8.55e-8, 2.98e-8, 8.52e-8) plus 0.02e-7, rounded up.
+// Bounds, absolute, in radians. They are derived in the header of Trig.h and are not widened to pass:
+//   Sin, Cos: 9.5e-8 on [-1e4, 1e4], on [-8, 8] and on the domain edge [1e4, 2.5e4]: the derivation gives 9.2e-8 (the cosine
+//     polynomial, taken by the odd quadrants of Sin and the even ones of Cos), rounded up.
+//   Sin, Cos at the multiples of pi/2 in [-1e4, 1e4]: 3.1e-8, the derivation of the multiples in the header (the final rounding,
+//     2.98e-8, and the split of pi/2 for |k| <= 6400).
 //   Atan2: 5e-7. The derivation in the header gives 4.4e-7 for the worst path.
 //   Asin, Acos: 6e-7. The derivation in the header gives 5.75e-7.
 // Sampling: Sin and Cos (every float argument of the steps in main over [-1e4, 1e4] with step 1e-3 in double, the multiples
@@ -27,8 +29,8 @@ namespace {
 int failureCount = 0;
 
 constexpr double pi = 3.14159265358979323846;
-constexpr double boundSinCos = 8.8e-8;
-constexpr double boundMultiples = 3.2e-8;
+constexpr double boundSinCos = 9.5e-8;
+constexpr double boundMultiples = 3.1e-8;
 constexpr double boundAtan2 = 5.0e-7;
 constexpr double boundAsinAcos = 6.0e-7;
 
