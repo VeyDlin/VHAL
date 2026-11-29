@@ -32,6 +32,15 @@ void ResetCase() {
 }
 
 
+// The adapter with a chosen resolution. The resolution is protected in the adapter, so the test sets it through this subclass.
+class ResolutionAdapter : public ADCAdapterF4 {
+public:
+	ResolutionAdapter(ADC_TypeDef *adc, Resolution resolutionValue): ADCAdapterF4(adc) {
+		parameters.resolution = resolutionValue;
+	}
+};
+
+
 // The blocking read already refuses a size that holds no result. It is the reference for the asynchronous read.
 void TestBlockingReadRefusesSizeBelowOneResult() {
 	ResetCase();
@@ -55,12 +64,39 @@ void TestAsyncReadRefusesSizeBelowOneResult() {
 }
 
 
+// A blocking read stores a 12-bit result as two bytes, the low byte first.
+void TestBlockingReadStoresTwelveBitResultLowByteFirst() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	uint8 buffer[2] = { 0, 0 };
+	regs.DR = 0x0ABC;
+
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT(buffer[0] == 0xBC);
+	EXPECT(buffer[1] == 0x0A);
+}
+
+
+// A blocking read stores an 8-bit result as one byte, the low byte of the result.
+void TestBlockingReadStoresEightBitResult() {
+	ResetCase();
+	ResolutionAdapter adapter(&regs, ADCAdapterF4::Resolution::B8);
+	uint8 buffer[1] = { 0 };
+	regs.DR = 0x00C3;
+
+	EXPECT(adapter.ReadArray<uint8>(buffer, 1) == ResultStatus::ok);
+	EXPECT(buffer[0] == 0xC3);
+}
+
+
 } // namespace
 
 
 int main() {
 	TestBlockingReadRefusesSizeBelowOneResult();
 	TestAsyncReadRefusesSizeBelowOneResult();
+	TestBlockingReadStoresTwelveBitResultLowByteFirst();
+	TestBlockingReadStoresEightBitResult();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

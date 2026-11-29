@@ -2,7 +2,8 @@
 // Register model of the F4 ADC for the host tests. It has the LL functions and constants that ADCAdapterF4.h reaches, and
 // nothing else. The adapter's code paths are not decided by the constant values here (they are all zero, except where the
 // model reads a flag), so the constants are plain zeros. The model holds the enable bit and the status flags, which the
-// test sets by hand. A conversion never finishes on its own.
+// test sets by hand. A software start sets the end-of-conversion flag at once, and the result read is the DR register,
+// which the test sets by hand.
 #include <System/System.h>
 
 
@@ -165,10 +166,10 @@ inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR2 |= ADC_CR2_ADON; }
 inline void LL_ADC_REG_SetFlagEndOfConversion(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *, uint32, uint32) { }
 inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
-inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *) { }
+inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *adc) { adc->SR |= ADC_SR_EOC; }
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
 inline uint32 LL_ADC_REG_GetFlagEndOfConversion(ADC_TypeDef *) { return 0; }
-inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *) { return 0; }
+inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 
 inline uint32 LL_ADC_INJ_IsTriggerSourceSWStart(ADC_TypeDef *) { return 0; }
 inline uint32 LL_ADC_INJ_GetSequencerLength(ADC_TypeDef *) { return 0; }
