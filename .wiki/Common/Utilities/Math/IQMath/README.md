@@ -222,16 +222,7 @@ iq24 other = CosPhase<24>(phase);   // cos of the same angle
 
 Each unit of phase is `2 pi / 2^32` rad, so a full turn is 2^32 units and wraps to 0. `RadiansToPhase` takes angles of any size: it takes the fraction of a turn in double, so its error is about 2^-53 of the turns (for example about 1e-5 turn at 1e12 rad). Beyond 2^52 turns, and for NaN and infinity, it returns 0.
 
-**Float: `FastSin` and `FastCos`.** An opt-in float sine and cosine without libm, in `Utilities/Math/IQMath/FastTrig.h`. The argument is reduced by `k pi/2` with a Cody-Waite split of `pi/2` into three parts, which keeps the reduction exact for `|x|` below about 2.5e4. A Taylor polynomial (degree 9 for sine, degree 10 for cosine) then gives the value on `[-pi/4, pi/4]`. Measured against `std::sin` in double on `[-1e4, 1e4]` (step 1e-3), the largest error is 8.5e-8. At multiples of `pi/2` it is 3e-8. On a Cortex-M4 at `-O2`, `FastSin` is 74 instructions and `FastCos` is 68 (static count, with the checks for NaN and for the argument range; 49 and 51 without them), with no call. `std::sin` stays the default; code opts in by calling `FastSin` and `FastCos`:
-
-```cpp
-#include <Utilities/Math/IQMath/FastTrig.h>
-
-float s = FastSin(theta);
-float c = FastCos(theta);
-```
-
-Domain: the error stays at the 8.5e-8 level up to about 2.5e4. Between 2.5e4 and 2.6e4 it rises to about 5e-7, and it keeps growing with `|x|`. Beyond about 1.6e6 the argument is clamped before the reduction, so the result stays in [-1, 1] but is not the sine of `x`. NaN and infinity give NaN.
+**Float sine, cosine, `Atan2`, `Asin` and `Acos`** are in `Utilities/Math/Trig.h`, on the [Trig](../Trig.md) page.
 
 ### sqrt
 
@@ -388,7 +379,7 @@ using iq24_compact = IQ<24, 64>;
 using iq24_hq = IQ<24, 1024>;
 ```
 
-The table size matters for `sin` and `cos` only through the Taylor step (see [sin / cos](#sin--cos)). The float `FastSin` and `FastCos` have no table.
+The table size matters for `sin` and `cos` only through the Taylor step (see [sin / cos](#sin--cos)). The float `Sin` and `Cos` of [Trig.h](../Trig.md) have no table.
 
 Below 64 points the Taylor step leaves too much error. At Q24 over [-4 pi, 4 pi], 32 points give 4.5 LSB and 16 points give 65 LSB. The 1 LSB bound therefore needs `LutSize` >= 64. The `LutSize` check enforces only a power of two and at least 16, so a table of 16 to 32 points compiles and loses accuracy without a warning.
 

@@ -224,17 +224,17 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| smallest loop, float, library sine and cosine | 4628 | 36 | 9016 | 36 |
-| smallest loop, float, FastTrig | 824 | 36 | 4736 | 36 |
+| smallest loop, float | 824 | 36 | 4736 | 36 |
+| smallest loop, float, LibraryTrig | 4628 | 36 | 9016 | 36 |
 | smallest loop, IQ<24, 64> | 748 | 36 | 956 | 36 |
-| smallest loop, float, FastTrig, space vector in place of the sine PWM | 920 | 36 | 4860 | 36 |
+| smallest loop, float, space vector in place of the sine PWM | 920 | 36 | 4860 | 36 |
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
 | smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
-| typical current loop, float, FastTrig, two PI controllers | 1340 | 140 | 6212 | 140 |
+| typical current loop, float, two PI controllers | 1340 | 140 | 6212 | 140 |
 | typical current loop, IQ<24, 64>, two PI controllers | 1644 | 140 | 2040 | 140 |
 | largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3044 | 152 | 3220 | 152 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
-| open loop, float, FastTrig | 752 | 44 | 5408 | 44 |
+| open loop, float | 752 | 44 | 5408 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
 
 The float typical row had 532 bytes of RAM before the square root without `errno` (`SquareRoot.h`): its `errno`, stdio state and

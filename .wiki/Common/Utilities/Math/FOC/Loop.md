@@ -21,8 +21,8 @@ void Isr(float mechanicalTurns, float command, float duty[3]) {
 }
 ```
 
-`T` is `float` or `IQ<Q, L>`. The float path calls the library sine and cosine, or `FastSin` and `FastCos` with the
-[FastTrig](Modules/Option/FastTrig.md) option. The IQ path uses the binary-phase tables of `IQTrig.h`, with the table size `L`.
+`T` is `float` or `IQ<Q, L>`. The float path calls the sine and cosine of [Trig.h](../Trig.md), or the library with the
+[LibraryTrig](Modules/Option/LibraryTrig.md) option. The IQ path uses the binary-phase tables of `IQTrig.h`, with the table size `L`.
 
 ## Angles and units
 
@@ -87,7 +87,7 @@ The setters of a module are present only when the module is in the chain: a loop
 | `AbsoluteSensor(polePairs)`, `Zero(turns)` | angle source | [AbsoluteSensor](Modules/Angle/AbsoluteSensor.md) |
 | `VoltageMode()` | torque path | [VoltageMode](Modules/Torque/VoltageMode.md) |
 | `SinePwm()` | modulator | [SinePwm](Modules/Modulation/SinePwm.md) |
-| `FastTrig()` | option, float only | [FastTrig](Modules/Option/FastTrig.md) |
+| `LibraryTrig()` | option, float only | [LibraryTrig](Modules/Option/LibraryTrig.md) |
 
 The chain must hold one angle source, one torque path and one modulator. A refused chain does not compile, and the message names the
 module, for example `FOC: the loop needs one modulator`.

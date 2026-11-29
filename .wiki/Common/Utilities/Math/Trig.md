@@ -104,6 +104,10 @@ The cost is the program minus a baseline program with the same entry and no call
 
 The M0+ forms use the software square root and the soft-float library of the compiler, so their text is close to the library's. The `Atan2` saving is on the Cortex-M4.
 
+## Sine and cosine domain
+
+The error of the sine and cosine stays at the 8.5e-8 level up to about `2.5e4`. Between `2.5e4` and `2.6e4` it rises to about `5e-7`, and it keeps growing with `|x|`. Beyond about `1.6e6` the argument is clamped before the reduction, so the result stays in `[-1, 1]` but is not the sine of `x`. NaN and infinity give NaN. On a Cortex-M4 at `-O2` the static count is 74 instructions for `Sin` and 68 for `Cos` with the checks for NaN and for the argument range (49 and 51 without them), with no call.
+
 ## Host
 
 The host runs the same code: the `float` forms are these functions and not the host's library. The `double` instances are the library on every target.

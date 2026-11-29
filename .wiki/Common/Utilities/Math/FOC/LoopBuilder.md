@@ -24,7 +24,7 @@ Servo servo;
 - The loop needs one angle source, one torque path and one modulator. The messages are `FOC: the loop needs one angle source`,
   `FOC: one angle source`, `FOC: one torque path: VoltageMode or CurrentLoop`, `FOC: the loop needs one modulator` and
   `FOC: one modulator`.
-- A module's own rules: `FOC: Zero needs AbsoluteSensor or ResolverAngle`, `FOC: FastTrig needs a float loop`, and for IQ the pole pairs must be below
+- A module's own rules: `FOC: Zero needs AbsoluteSensor or ResolverAngle`, `FOC: LibraryTrig needs a float loop`, and for IQ the pole pairs must be below
   `2^(31 - Q)`.
 - The methods are `constexpr` and return a new chain, so the chain is built at compile time.
 
@@ -85,13 +85,13 @@ Each module has one role. The steps of one tick run by role, in this order:
 | 5 | `modulation` | `SinePwm`, `SpaceVector` |
 | 6 | `bus` | `BusCompensation` |
 
-Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `FastTrig`, `Decoupling`) has no
+Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `LibraryTrig`, `Decoupling`) has no
 step of its own; `CurrentLoop` reads the decoupling terms when it is given.
 
 ## Modules
 
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
-`SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `SpaceVector` is in
+`SinePwm` in `Modules/Modulation/SinePwm.h`, and `LibraryTrig` in `Modules/Option/LibraryTrig.h`. `SpaceVector` is in
 `Modules/Modulation/SpaceVector.h`, a second modulator that replaces `SinePwm`. `BusCompensation` is in
 `Modules/Bus/BusCompensation.h`, and `CurrentSense` is in `Modules/Sensing/CurrentSense.h`. `CurrentLoop` is in
 `Modules/Torque/CurrentLoop.h` and `Decoupling` in `Modules/Option/Decoupling.h`. `ResolverAngle` is in
