@@ -62,8 +62,23 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 
 
 	// The run-time values: the ticks of the procedure, and the ticks still to run (zero once the procedure is done).
+	// The references of the current loop that the procedure replaces: with CurrentLoop, the values held before the procedure's first
+	// tick, restored when it ends. Without CurrentLoop there are none, so a voltage loop carries no field for them.
+	template<RealType T, bool Current>
+	struct HeldReferences {
+	};
+
+
+	template<RealType T>
+	struct HeldReferences<T, true> {
+		T idReference = T(0);
+		T iqReference = T(0);
+		bool pending = false;
+	};
+
+
 	template<RealType T, typename Chain>
-	struct Data {
+	struct Data : HeldReferences<T, Chain::template Has<CurrentLoop>> {
 		uint32 ticks = 1;
 		uint32 remaining = 1;
 	};
@@ -103,6 +118,7 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 		using T = typename Chain::ValueType;
 		Data<T, Chain>& data = LoopAccess::template DataOf<Alignment>(bus);
 		if (data.remaining == 0) {
+			RestoreReferences<Chain>(data, bus);
 			return;
 		}
 		if constexpr (Chain::template Has<CurrentLoop>) {
@@ -110,14 +126,36 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 			state.theta = T(0);
 			typename Chain::template Found<CurrentLoop>::template Data<T, Chain>& current =
 				LoopAccess::template DataOf<typename Chain::template Found<CurrentLoop>>(bus);
+			// A run that starts before the previous one is restored keeps the values saved by the previous run.
+			if (!data.pending && data.remaining == data.ticks) {
+				data.idReference = current.idReference;
+				data.iqReference = current.iqReference;
+			}
 			current.idReference = config.idCurrent;
 			current.iqReference = T(0);
+			data.pending = true;
 		} else {
 			state.theta = T(0.75);
 		}
 		data.remaining--;
 		if (data.remaining == 0) {
 			SetZeroToMechanical<Chain>(bus);
+		}
+	}
+
+
+	// The references the procedure held are restored on the first tick after it, so the last held tick still gives the vector.
+	template<typename Chain, typename Data, typename Bus>
+	static constexpr void RestoreReferences(Data& data, Bus& bus) {
+		if constexpr (Chain::template Has<CurrentLoop>) {
+			using T = typename Chain::ValueType;
+			if (data.pending) {
+				typename Chain::template Found<CurrentLoop>::template Data<T, Chain>& current =
+					LoopAccess::template DataOf<typename Chain::template Found<CurrentLoop>>(bus);
+				current.idReference = data.idReference;
+				current.iqReference = data.iqReference;
+				data.pending = false;
+			}
 		}
 	}
 
@@ -142,6 +180,9 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 		using T = typename Bus::ValueType;
 		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<Alignment>(bus);
 		data.remaining = data.ticks;
+		if constexpr (Bus::Config::template Has<CurrentLoop>) {
+			data.pending = false;
+		}
 	}
 };
 

@@ -69,7 +69,10 @@ A negative command places the vector at electrical angle 0.5 turn.
 
 In the current form the electrical angle is held at zero and the d current reference is the configured current, so the stator current
 lies on the d axis at zero and pulls the rotor there. The q reference is zero while the procedure runs; after it the references are the
-loop's own (set them with `SetCurrentReference`).
+loop's own (set them with `SetCurrentReference`). The references the loop held before the procedure's first tick are restored on the
+first tick after the procedure: the last held tick still uses the alignment's references. Without `SetCurrentReference`, the loop runs
+with its own id reference again. The restore keeps the values of the first tick of the run (a run started while the previous one is not
+yet restored keeps the values of the previous run).
 
 ## Equation
 
