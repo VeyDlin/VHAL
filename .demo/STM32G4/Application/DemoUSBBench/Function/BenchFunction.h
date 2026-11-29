@@ -4,7 +4,6 @@
 #include <Drivers/Interface/USB/Device/USBFunction.h>
 #include <Drivers/Interface/USB/USBProtocol.h>
 #include <Utilities/Buffer/RingBuffer.h>
-#include <Utilities/Data/ByteConverter.h>
 #include <System/System.h>
 #include <algorithm>
 #include <array>
@@ -293,8 +292,12 @@ namespace DemoUSBBench {
 		}
 
 
+		// Its own loop, not ByteConverter's run-time width Put: the shared form makes OnControlRequest 24 B larger in this image
+		// (Release, Cortex-M4).
 		void PutLittleEndian(size_t offset, uint64 value, size_t size) {
-			ByteConverter::Put<ByteOrder::little>(std::span<uint8>(answer), offset, value, size);
+			for (size_t index = 0; index < size; index++) {
+				answer[offset + index] = static_cast<uint8>(value >> (8 * index));
+			}
 		}
 
 
