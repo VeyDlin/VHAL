@@ -18,6 +18,19 @@
 namespace PID {
 
 
+// True when the period 1 / hertz of a rate is not zero in the number type: a floating type always has one, and an IQ type has one when the
+// period is at least one LSB. A rate of zero has no period, so it is not a rate that fits.
+template<typename Type>
+constexpr bool PeriodFitsRate(uint32 hertz) {
+	if constexpr (std::floating_point<Type>) {
+		return hertz > 0;
+	} else {
+		double period = hertz > 0 ? 1.0 / static_cast<double>(hertz) : 0.0;
+		return period * static_cast<double>(int64(1) << Type::q) >= 1.0;
+	}
+}
+
+
 // The modules. Each is a type, so the set of a builder is a list of types.
 namespace Tag {
 
@@ -59,6 +72,8 @@ struct Settings {
 	Type proportional = Type(0);
 	Type integral = Type(0);
 	Type derivative = Type(0);
+	SetupReal<Type> derivativeReal = SetupReal<Type>(0);  // the derivative gain as given, for the step coefficient Kd / Ts
+	SetupReal<Type> integralReal = SetupReal<Type>(0);    // the integral gain as given, for the step coefficient Ki Ts
 	Type filterFrequency = Type(1);
 	Type backCalculation = Type(0);
 	Type outputMin = Type(0);
@@ -168,6 +183,60 @@ public:
 	}
 
 
+	// The period 1 / rate of a fixed rate is at least one LSB of an IQ type, so the sampling time is never zero in the type. A floating type
+	// has no such rounding. The test is in double, which is exact for the period of an integer rate.
+	constexpr bool PeriodFits() const {
+		return PeriodFitsRate<Type>(settings.frequency);
+	}
+
+
+	// The step coefficients Ki Ts and Kd / Ts of every schedule row at a fixed rate fit the type (an IQ schedule; a schedule of a floating type
+	// has no step coefficient, and no schedule has nothing to check).
+	constexpr bool ScheduleStepsFit() const {
+		if constexpr (std::is_same_v<ScheduleT, NoTable>) {
+			return true;
+		} else {
+			double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
+			if (!(seconds > 0.0)) {
+				return true;
+			}
+			for (std::size_t row = 0; row < std::extent_v<decltype(schedule.rows)>; ++row) {
+				double integralStep = static_cast<double>(static_cast<SetupReal<Type>>(schedule.rows[row].integral)) * seconds;
+				double derivativeStep = static_cast<double>(static_cast<SetupReal<Type>>(schedule.rows[row].derivative)) / seconds;
+				double integralMagnitude = integralStep < 0.0 ? -integralStep : integralStep;
+				double derivativeMagnitude = derivativeStep < 0.0 ? -derivativeStep : derivativeStep;
+				// A filtered derivative does not use Kd / Ts (its filter coefficient is checked by the filter's rule).
+				if (integralMagnitude > NumberRange<Type>::maxAbs || (!Has<Tag::DerivativeFilter> && derivativeMagnitude > NumberRange<Type>::maxAbs)) {
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
+
+	// The stored step coefficient Kd / Ts of an IQ derivative at a fixed rate, without a filter or a schedule, in the real type of the setup.
+	constexpr bool DerivativeStepFits() const {
+		double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
+		if (!(seconds > 0.0)) {
+			return true;
+		}
+		double step = static_cast<double>(settings.derivativeReal) / seconds;
+		double magnitude = step < 0.0 ? -step : step;
+		return magnitude <= NumberRange<Type>::maxAbs;
+	}
+
+
+	// The stored integral coefficient Ki Ts of a fixed rate with a constant gain, in the real type of the setup.
+	constexpr bool IntegralStepFits() const {
+		double gain = static_cast<double>(settings.integralReal);
+		double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
+		double step = gain * seconds;
+		double magnitude = step < 0.0 ? -step : step;
+		return magnitude <= NumberRange<Type>::maxAbs;
+	}
+
+
 	constexpr bool Check() const {
 		Require<"PID: choose one sampling rate: FixedRate(hz) or VariableRate()">(Has<Tag::FixedRate> != Has<Tag::VariableRate>);
 
@@ -176,6 +245,18 @@ public:
 		Require<"PID: choose one dead zone form: DeadZone or DeadZoneClamped">(!Has<Tag::DeadZone> || !Has<Tag::DeadZoneClamped>);
 
 		Require<"PID: IntegratorLimits needs Integral">(!Has<Tag::IntegratorLimits> || Has<Tag::Integral>);
+		// The step coefficients of an IQ schedule at a fixed rate must fit the type (every row's Ki Ts and Kd / Ts).
+		Require<"PID: a schedule row's coefficient Ki Ts or Kd / Ts is beyond the range of the number type">(
+			!(Has<Tag::GainSchedule> && Has<Tag::FixedRate> && IQType<Type>) || ScheduleStepsFit());
+		// The stored step coefficient Kd / Ts of an IQ derivative (no filter, no schedule, a fixed rate) must fit the type.
+		Require<"PID: Derivative coefficient Kd / Ts is beyond the range of the number type">(
+			!(Has<Tag::Derivative> && Has<Tag::FixedRate> && !Has<Tag::DerivativeFilter> && !Has<Tag::GainSchedule> && IQType<Type>) ||
+			DerivativeStepFits());
+		// A fixed rate's period must be at least one LSB of the type, so that the sampling time is not zero in the number type.
+		Require<"PID: FixedRate period rounds to zero in the number type: choose a lower rate">(!Has<Tag::FixedRate> || PeriodFits());
+		// The stored coefficient Ki Ts of a fixed rate with a constant gain is checked here; a variable rate multiplies Ki at each call.
+		Require<"PID: Integral coefficient Ki Ts is beyond the range of the number type">(
+			!Has<Tag::Integral> || Has<Tag::VariableRate> || Has<Tag::GainSchedule> || IntegralStepFits());
 		Require<"PID: ConditionalIntegration needs Integral">(!Has<Tag::ConditionalIntegration> || Has<Tag::Integral>);
 		Require<"PID: BackCalculation needs Integral">(!Has<Tag::BackCalculation> || Has<Tag::Integral>);
 		Require<"PID: BackCalculation needs OutputLimits">(!Has<Tag::BackCalculation> || Has<Tag::OutputLimits>);
@@ -230,6 +311,7 @@ public:
 		Require<"PID: Integral gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.integral = RealFrom<Type>(value);
+		next.integralReal = static_cast<SetupReal<Type>>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Integral>(next, schedule);
 	}
 
@@ -241,6 +323,7 @@ public:
 		Require<"PID: Derivative gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.derivative = RealFrom<Type>(value);
+		next.derivativeReal = static_cast<SetupReal<Type>>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Derivative>(next, schedule);
 	}
 
@@ -472,7 +555,7 @@ public:
 	}
 
 
-	// The sampling rate is set at run time (SetSamplingFrequency). A rate of zero skips the step.
+	// The sampling rate is set at run time (SetSamplingFrequency). A rate of zero is refused: a loop stops with Freezable.
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::VariableRate> VariableRate() const {
 		Require<"PID: VariableRate is given twice">(!Has<Tag::VariableRate>);
 		return Builder<Type, ScheduleT, Tags..., Tag::VariableRate>(settings, schedule);

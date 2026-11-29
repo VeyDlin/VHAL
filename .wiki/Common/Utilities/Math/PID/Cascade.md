@@ -22,7 +22,7 @@ The cascade is called at the tick rate of its innermost level. The outer level o
 
 - A fixed-rate outer level must have that rate. The compiler checks it from the innermost fixed rate:
   `PID: the fixed rate of the outer level times Ratio is the tick of the inner levels`.
-- A variable-rate level takes its rate from `SetTickFrequency(hz)`: the innermost level takes `hz`, and each outer level takes `hz / Ratio`.
+- A variable-rate level takes its rate from `SetTickFrequency(hz)`: the innermost level takes `hz`, and each outer level takes `hz / Ratio`. `SetTickFrequency` returns a `ResultStatus`: every level is checked before any is set, the first refusal is returned (a tick below `Ratio` gives the outer level a rate of zero, `invalidParameter`), and nothing is applied on a refusal. `CheckTickFrequency(hz)` gives the same answer without setting anything.
   A fixed-rate innermost level makes the tick fixed.
 
 The outer level of a cascade is one controller; a cascade as the outer level is refused.

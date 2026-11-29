@@ -323,7 +323,9 @@ using Tuned = PID::Controller<+[] {
 
 void ExampleRunTimeSetters() {
 	Tuned tuned;
-	tuned.SetProportional(2.0f).SetIntegral(0.5f).SetDerivative(0.1f);
+	tuned.SetProportional(2.0f);
+	tuned.SetIntegral(0.5f);
+	tuned.SetDerivative(0.1f);
 	tuned.SetOutputLimits(-4.0f, 4.0f).SetIntegratorLimits(-1.0f, 1.0f);
 	tuned.SetReference(3.0f).SetFeedback(0.0f).Resolve();
 	VHAL_CHECK_NEAR(tuned.Get(), 4.0, 1e-6);

@@ -126,11 +126,31 @@ void CheckResetRestartsThePhase() {
 }
 
 
+// A tick that the levels refuse applies nothing: a tick of 5 gives the outer level 5 / 10 = 0 (invalidParameter), and a tick of zero is
+// refused by both levels. Two cascades that take the same accepted tick, one of which then takes the refused ones, step identically.
+void CheckRefusedTickAppliesNothing() {
+	VariableDrive refused;
+	VariableDrive accepted;
+	VHAL_CHECK(refused.SetTickFrequency(1000) == ResultStatus::ok);
+	VHAL_CHECK(accepted.SetTickFrequency(1000) == ResultStatus::ok);
+
+	VHAL_CHECK(refused.SetTickFrequency(5) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetTickFrequency(0) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.CheckTickFrequency(5) == ResultStatus::invalidParameter);
+
+	refused.SetReference(1.0f).Resolve();
+	accepted.SetReference(1.0f).Resolve();
+	VHAL_CHECK(refused.Get() == accepted.Get());
+	VHAL_CHECK(refused.Get() != 0.0f);
+}
+
+
 int main() {
 	CheckLevelsAreNumberedFromOutside();
 	CheckOuterRunsEveryRatioCalls();
 	CheckVariableTickSetsEachLevel();
 	CheckThreeLevelsFirstCall();
 	CheckResetRestartsThePhase();
+	CheckRefusedTickAppliesNothing();
 	return VhalCheck::Finish("TestPidCascade");
 }
