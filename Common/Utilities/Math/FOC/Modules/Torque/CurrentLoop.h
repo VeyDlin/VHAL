@@ -132,12 +132,18 @@ struct CurrentLoopOf : CurrentLoop {
 			T turns = WrapTurns<T>(state.theta - data.previous);
 			data.previous = state.theta;
 			if constexpr (IQType<T>) {
-				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h. The d operand is
-				// crossD * turns, at most 2^30 raw for |turns| <= 0.5, so it is exact with WideScaleExact. The q operand is the product of two
-				// IQ values plus the flux, which can exceed 2^32 raw, so it is split.
+				// Each axis is one wide sum, saturated once. Every operand is a product with the speed first, so no intermediate leaves
+				// its exact range. |turns| <= 1/2 gives |turns raw| <= 2^23.
+				// The d operand: crossD * turns is at most 2^30 raw, and WideScaleExact multiplies it by iq (|iq raw| <= 2^31) exactly.
+				// The q operand: X = crossQd * id is formed wide, at most 2^31 * 2^31 / 2^24 = 2^38 raw, and kept wide. X * turns is at most
+				// 2^38 * 2^23 = 2^61 raw, so its one rounding to Q is exact to half an LSB. The flux term crossPsi * turns is at most 2^30 raw.
+				// The three values are summed in int64, so the q voltage is saturated once; the error of the q operand is at most 1/2 + 1/4
+				// + 1/2 = 1.25 LSB (the rounding of X, the rounding of X turns scaled by |turns| <= 1/2, and the rounding of the flux term).
 				int64 wideD = static_cast<int64>(vd.raw) - T::WideScaleExact(coupling.crossD.WideMultiply(turns), iq);
+				int64 crossQdId = coupling.crossQd.WideMultiply(id);
 				int64 wideQ = static_cast<int64>(vq.raw)
-					+ T::WideScaleSplit(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
+					+ ((crossQdId * static_cast<int64>(turns.raw) + (int64(1) << (T::q - 1))) >> T::q)
+					+ coupling.crossPsi.WideMultiply(turns);
 				vd = T::FromWide(wideD);
 				vq = T::FromWide(wideQ);
 			} else {

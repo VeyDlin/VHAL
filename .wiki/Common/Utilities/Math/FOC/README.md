@@ -232,10 +232,10 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
 | typical current loop, float, FastTrig, two PI controllers | 1340 | 140 | 6212 | 140 |
 | typical current loop, IQ<24, 64>, two PI controllers | 2644 | 140 | 2644 | 140 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3204 | 152 | 3360 | 152 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3124 | 152 | 3248 | 152 |
 | smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1420 | 128 | 1724 | 128 |
 | typical speed loop, IQ<24, 64>, current loop and speed loop | 3036 | 196 | 3216 | 196 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 4000 | 276 | 4360 | 276 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3920 | 276 | 4272 | 276 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float, FastTrig | 752 | 44 | 5408 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
