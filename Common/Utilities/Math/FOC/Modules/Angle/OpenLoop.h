@@ -3,7 +3,6 @@
 #include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <cmath>
 
 
 // Electrical angle of an open loop, from a 32-bit phase accumulator: one electrical turn is 2^32 units. The frequency sets the
@@ -125,8 +124,8 @@ struct OpenLoopApi {
 };
 
 
-// The frequency in turns per second. A NaN or infinity is refused with invalidParameter; a frequency of 2^31 turns per tick or more is
-// refused with outOfRange, since its increment does not fit the rounding below. A refused value keeps the previous frequency.
+// The frequency in turns per second. A NaN or infinity is refused with invalidParameter; a frequency of 0.5 turn per tick or more
+// (|f / fs| >= 0.5) is refused with outOfRange, since its increment is 2^31 units or more. A refused value keeps the previous frequency.
 template<typename Self, typename T>
 struct OpenLoopRuntime {
 	ResultStatus SetFrequency(T turnsPerSecond) {
@@ -139,12 +138,14 @@ struct OpenLoopRuntime {
 		Tag::OpenLoop::Data<T, typename Self::Config>& data = LoopAccess::template DataOf<Tag::OpenLoop>(self);
 		R perTick = frequency / static_cast<R>(data.sampleRate);
 		R magnitude = perTick < R(0) ? -perTick : perTick;
-		if (static_cast<double>(magnitude) >= 2147483648.0) {
+		if (magnitude >= R(0.5)) {
 			return ResultStatus::outOfRange;
 		}
-		// The product is scaled by a power of two, so it is exact; the rounded value is below 2^63 and wraps to 32 bits.
-		int64 units = static_cast<int64>(std::llround(perTick * R(4294967296.0)));
-		data.increment = static_cast<uint32>(units);
+		// Below 0.5 turn per tick the increment is below 2^31 units in magnitude: it rounds to int32, half away from zero, and the
+		// cast to uint32 is the two's complement wrap of a negative frequency.
+		R units = perTick * R(4294967296.0);
+		int32 rounded = static_cast<int32>(units + (units < R(0) ? R(-0.5) : R(0.5)));
+		data.increment = static_cast<uint32>(rounded);
 		return ResultStatus::ok;
 	}
 };

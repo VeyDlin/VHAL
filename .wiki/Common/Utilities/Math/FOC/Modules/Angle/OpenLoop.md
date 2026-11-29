@@ -30,7 +30,7 @@ void Tick() {
 
 - `SetFrequency(T turnsPerSecond)` on the loop: the electrical frequency in turns per second. The increment per tick is computed
   when the value is set, so a frequency change takes effect on the next `Resolve`, and the phase is kept across it. It returns
-  `ResultStatus`: `ok`; `invalidParameter` for a NaN or an infinity; `outOfRange` when the frequency is 2^31 turns per tick or more.
+  `ResultStatus`: `ok`; `invalidParameter` for a NaN or an infinity; `outOfRange` when `|f / fs|` is 0.5 turn per tick or more (an increment of 2^31 units or more).
   A refused value keeps the previous frequency. The frequency starts at zero, and `Reset` sets it back to zero.
 
 ## Resolution

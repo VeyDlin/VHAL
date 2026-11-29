@@ -248,7 +248,8 @@ void ResolverChecks(const char* name, double bound) {
 // OpenLoop at 20 kHz, with the phase accumulator: the increment is round(f / fs * 2^32) units of 2^-32 turn, formed in SetupReal, and
 // the phase is its sum modulo 2^32. The reference is frac(N f / fs), exact in double. An angle error e gives a duty error of at most
 // 2 pi u e = 1.571 e (u = 0.25); the duty roundings are about 1e-7 for float and 2.4e-7 for IQ.
-// Errors, derived before the run. (1) The increment: the rounding to an integer is at most 0.5 unit; the division in float (relative
+// Errors, derived before the run. (1) The increment: the rounding to an integer is at most 0.5 unit, and the test value (2.15e7 units,
+// above 2^24) is an integer-valued float that rounds to itself, so the rounding adds nothing here; the division in float (relative
 // error 2^-24) adds at most 1.28 units for an increment of 2.15e7 units. So the increment is within 1.78 units of f / fs * 2^32, that
 // is 4.1e-10 turn per tick, and 4.1e-7 turn over 1000 ticks (no drift: the phase adds are exact). (2) The conversion: float rounds the
 // phase to 24 bits, at most 2^-25 = 3.0e-8 turn; IQ<24> keeps the top 24 bits, an error in [0, 2^-24) = [0, 6.0e-8) turn.
