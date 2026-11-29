@@ -86,23 +86,23 @@ public:
 
 
 	// Returns the high byte of a uint16
-	static inline uint8 GetHigh(uint16 val) {
+	static constexpr uint8 GetHigh(uint16 val) {
 		return static_cast<uint8>(val >> 8);
 	}
 
 	// Returns the high 16 bits of a uint32
-	static inline uint16 GetHigh(uint32 val) {
+	static constexpr uint16 GetHigh(uint32 val) {
 		return static_cast<uint16>(val >> 16);
 	}
 
 
 	// Returns the low byte of a uint16
-	static inline uint8 GetLow(uint16 val) {
+	static constexpr uint8 GetLow(uint16 val) {
 		return static_cast<uint8>(val & 0xFF);
 	}
 
 	// Returns the low 16 bits of a uint32
-	static inline uint16 GetLow(uint32 val) {
+	static constexpr uint16 GetLow(uint32 val) {
 		return static_cast<uint16>(val & 0xFFFF);
 	}
 
