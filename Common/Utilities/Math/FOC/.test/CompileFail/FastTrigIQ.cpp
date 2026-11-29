@@ -1,4 +1,4 @@
-// expect: FOC: FastTrig is for float
+// expect: FOC: FastTrig needs a float loop
 #include <Utilities/Math/FOC/Loop.h>
 
 

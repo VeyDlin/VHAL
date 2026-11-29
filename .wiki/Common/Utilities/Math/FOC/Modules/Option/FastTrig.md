@@ -13,7 +13,8 @@ using Smallest = FOC::Loop<+[] {
 
 ## Method
 
-- `FastTrig()`: selects the fast path. It may be given once, and it is refused for IQ, which has its own sine table.
+- `FastTrig()`: selects the fast path. It may be given once. It needs a loop whose number type is `float` exactly: a `double` loop
+  and an IQ loop are refused (`FOC: FastTrig needs a float loop`), because they use the library sine.
 
 ## Cost
 

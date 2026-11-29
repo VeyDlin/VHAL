@@ -38,7 +38,7 @@ struct FastTrig : ModuleTag<Role::option, FastTrig> {
 	template<typename Config>
 	static constexpr void Validate(const Config&) {
 		using T = typename Config::ValueType;
-		Require<"FOC: FastTrig is for float: IQ has its own sine table">(!IQType<T>);
+		Require<"FOC: FastTrig needs a float loop: double and IQ use the library sine">(std::is_same_v<T, float>);
 	}
 
 
