@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/Checksum/CRC/Crc.h>
+#include <Utilities/Time/Ticks.h>
 #include <span>
 #include <array>
 #include <cstring>
@@ -157,7 +158,7 @@ public:
         // Check for fragment timeout during transmission
         if (txInProgress && txTimerArmed) {
             uint32 currentTime = System::GetMs();
-            if (currentTime - txFragmentSentTime > FRAGMENT_TIMEOUT_MS) {
+            if (Ticks::Exceeded(currentTime, txFragmentSentTime, FRAGMENT_TIMEOUT_MS)) {
                 // Fragment timeout - retry or fail
                 if (txRetries < MAX_RETRIES) {
                     txRetries++;
