@@ -45,12 +45,11 @@ public:
 
 
 	// One tick: the steps of the configured modules, by role in the order of the roles, then the clamp of the duties to [0, 1].
-	// A stopped loop, and a tick with a NaN or an infinite input (float and double), outputs the zero vector: every duty is 0.5.
+	// A stopped loop, and a tick with a NaN or an infinite input (float and double) or a position count at its IQ limit, outputs the
+	// zero vector: every duty is 0.5.
 	Loop& Resolve() {
-		bool finite = true;
-		if constexpr (!IQType<ValueType>) {
-			finite = Config::AllFinite(*this);
-		}
+		// Every module's Finite is a constant true for an IQ, except the position count at its limit, so an IQ loop pays only for that.
+		bool finite = Config::AllFinite(*this);
 		if (!state.running || !finite) {
 			state.duty[0] = ValueType(0.5);
 			state.duty[1] = ValueType(0.5);

@@ -241,7 +241,8 @@ private:
 	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, Type> derivativeStep;
 	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, SetupReal<Type>> derivativeValue;
 	[[no_unique_address]] Part<Tag::GainSchedule, stepSchedule, ScheduleSteps> scheduleSteps;
-	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, Type> previousSource;
+	// The last source of the derivative in the position form: the velocity form keeps no source, since its history is in velocity.
+	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative> && !Has<Tag::Velocity>, Sum> previousSource;
 	[[no_unique_address]] Part<Tag::DerivativeFilter, Has<Tag::DerivativeFilter>, FilterState<Type>> derivativeFilter;
 	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
 	[[no_unique_address]] Part<Tag::IntegratorLimits, Has<Tag::IntegratorLimits>, Range<Type>> integratorLimits;
@@ -252,7 +253,7 @@ private:
 	[[no_unique_address]] Part<Tag::VariableRate, Has<Tag::VariableRate>, RateState<Type>> rate;
 	[[no_unique_address]] Part<Tag::Freezable, Has<Tag::Freezable>, FreezeState> freeze;
 	[[no_unique_address]] Part<Tag::TrackError, Has<Tag::TrackError>, Type> trackError;
-	[[no_unique_address]] Part<Tag::Velocity, Has<Tag::Velocity>, VelocityState<Type>> velocity;
+	[[no_unique_address]] Part<Tag::Velocity, Has<Tag::Velocity>, VelocityState<Sum>> velocity;
 	[[no_unique_address]] Part<Tag::Settled, Has<Tag::Settled>, EventState<Type, Controller>> settled;
 	[[no_unique_address]] Part<Tag::Unsettled, Has<Tag::Unsettled>, EventState<Type, Controller>> unsettled;
 
@@ -356,20 +357,21 @@ public:
 		}
 
 		Type dt = SamplingTime();
-		Type wrapped = WrappedError();
-		Type error = Signed(wrapped);
+		Sum wrapped = WrappedError();
+		Sum error = Signed(wrapped);
 
 		if constexpr (Has<Tag::Velocity>) {
+			// The velocity form keeps its error history in Sum, so its error is not narrowed.
 			ResolveVelocity(error, dt);
 		} else {
 			ResolvePosition(wrapped, error, dt);
 		}
 
 		if constexpr (Has<Tag::TrackError>) {
-			trackError.value = error;
+			trackError.value = Narrow(error);
 		}
 
-		ProcessEvents(error);
+		ProcessEvents(Narrow(error));
 		return *this;
 	}
 
@@ -390,8 +392,8 @@ public:
 		if constexpr (Has<Tag::Integral>) {
 			integrator.value = Type(0);
 		}
-		if constexpr (Has<Tag::Derivative>) {
-			previousSource.value = Type(0);
+		if constexpr (Has<Tag::Derivative> && !Has<Tag::Velocity>) {
+			previousSource.value = Wide(Type(0));
 		}
 		if constexpr (Has<Tag::DerivativeFilter>) {
 			derivativeFilter.value.output = Type(0);
@@ -400,7 +402,7 @@ public:
 			trackError.value = Type(0);
 		}
 		if constexpr (Has<Tag::Velocity>) {
-			velocity.value = VelocityState<Type>{};
+			velocity.value = VelocityState<Sum>{};
 		}
 		if constexpr (Has<Tag::Settled>) {
 			settled.value.count = 0;
@@ -798,19 +800,20 @@ private:
 
 	// The integral step of one call, as a Sum. A constant gain at a fixed rate is one product of the stored coefficient Ki Ts and the error.
 	// Otherwise the step is the product of (Ki dt) and the error, so the first product is Ki dt, which is no larger than Ki.
-	Sum IntegralStep(Type error, Type dt) const {
+	Sum IntegralStep(Sum error, Type dt) const {
 		if constexpr (stepSchedule) {
-			return ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Proportional), error);
+			return ProductOfExact(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Proportional), error);
 		} else if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
-			return ProductOf(IntegralGain() * dt, error);
+			return ProductOfExact(IntegralGain() * dt, error);
 		} else {
-			return ProductOf(integralGain.value, error);
+			return ProductOfExact(integralGain.value, error);
 		}
 	}
 
 
 	// The error with the sign of the controller: feedback minus reference for an inverted plant, reference minus feedback otherwise.
-	Type Signed(Type value) const {
+	template<typename Value>
+	Value Signed(Value value) const {
 		if constexpr (Has<Tag::Inverted>) {
 			return -value;
 		} else {
@@ -819,10 +822,11 @@ private:
 	}
 
 
-	// The reference minus the feedback, wrapped into half a cycle on either side for a cyclic input. A dead zone changes the path that
-	// the error takes around the zone. The clamped form of a dead zone does not wrap the error.
-	Type WrappedError() const {
-		Type error = reference - feedback;
+	// The reference minus the feedback, in Sum: an IQ difference of two raw values is formed wide, so it is not saturated, and a
+	// cyclic input wraps it into half a cycle on either side. A dead zone changes the path that the error takes around the zone.
+	// The clamped form of a dead zone does not wrap the error.
+	Sum WrappedError() const {
+		Sum error = Wide(reference) - Wide(feedback);
 
 		if constexpr (!Has<Tag::CyclicInput> || Has<Tag::DeadZoneClamped>) {
 			return error;
@@ -830,8 +834,8 @@ private:
 			using std::min;
 			using std::max;
 
-			Type full = FullCycle();
-			Type half = full / Type(2);
+			Sum full = Wide(FullCycle());
+			Sum half = full / Sum(2);
 
 			if (error > half) {
 				error -= full;
@@ -844,24 +848,25 @@ private:
 					return error;
 				}
 
-				Type endFeedback = error + feedback;
-				Type pathStart = min(endFeedback, feedback);
-				Type pathEnd = max(endFeedback, feedback);
+				Sum fedBack = Wide(feedback);
+				Sum endFeedback = error + fedBack;
+				Sum pathStart = min(endFeedback, fedBack);
+				Sum pathEnd = max(endFeedback, fedBack);
 
-				Type deadStart = configZoneStart;
-				Type deadEnd = configZoneEnd;
+				Sum deadStart = Wide(configZoneStart);
+				Sum deadEnd = Wide(configZoneEnd);
 
 				// The path can leave the cyclic range on either side; the zone repeats one cycle further out on that side.
-				if (pathEnd > configCycleMax) {
+				if (pathEnd > Wide(configCycleMax)) {
 					deadStart += full;
 					deadEnd += full;
-				} else if (pathStart < configCycleMin) {
+				} else if (pathStart < Wide(configCycleMin)) {
 					deadStart -= full;
 					deadEnd -= full;
 				}
 
 				if (deadStart < pathEnd && deadEnd > pathStart) {
-					if (error < Type(0)) {
+					if (error < Sum(0)) {
 						error += full;
 					} else {
 						error -= full;
@@ -875,9 +880,9 @@ private:
 
 
 	// The change of an angle-like signal between two steps, wrapped into half a cycle.
-	Type WrapChange(Type change) const {
-		Type full = FullCycle();
-		Type half = full / Type(2);
+	Sum WrapChange(Sum change) const {
+		Sum full = Wide(FullCycle());
+		Sum half = full / Sum(2);
 		if (change > half) {
 			return change - full;
 		}
@@ -922,13 +927,14 @@ private:
 	// The sum of a step is formed in Sum. An IQ type sums in its wide raw value, so a product beyond the range of the type does not
 	// saturate before the sum is complete, and Narrow saturates the sum once. A float or double is its own sum.
 	//
-	// Bound of the sum (IQ). The wide terms of a step are P, D and I: each is a ProductOf, QuotientOf or ScaledBy result, clamped to
-	// +-2^(62 - Q) raw by Bounded. The feedforward and the stored integrator state are int32 values (the type's own range). So the sum of
-	// a step is at most 3 * 2^(62 - Q) + 2 * 2^31 = 3 * 2^(62 - Q) + 2^32 in magnitude, below 2^63 for every Q, and no addition in a step
-	// overflows. The reason for the clamp is the 64-bit range: a product of two IQ raws is at most 2^62, so a term formed from one is exact
-	// until it is clamped here. In real units the term bound is +-2^(62 - 2Q), about +-16384 for iq24, which lies far outside the range of
-	// the type (+-128). A clamp changes a term only beyond that bound, so a sum of terms within the bound is exact; a sum with a term beyond the
-	// bound is wrong only when an opposing term brings it back inside the range, which the wiki states.
+	// Bound of the sum (IQ). The wide terms of a step are P, D and I: each is a ProductOf, ProductOfWide, QuotientOf or ScaledBy result,
+	// clamped to +-2^(62 - Q) raw by Bounded. The feedforward and the stored integrator state are int32 values (the type's own range).
+	// So the sum of a step is at most 3 * 2^(62 - Q) + 2 * 2^31 = 3 * 2^(62 - Q) + 2^32 in magnitude, below 2^63 for every Q, and no
+	// addition in a step overflows. The reason for the clamp is the 64-bit range: a product of two IQ raws is at most 2^62, so a term
+	// formed from one is exact until it is clamped here. In real units the term bound is +-2^(62 - 2Q), about +-16384 for iq24, which
+	// lies far outside the range of the type (+-128). A clamp changes a term only beyond that bound, so a sum of terms within the bound
+	// is exact; a sum with a term beyond the bound is wrong only when an opposing term brings it back inside the range, which the wiki
+	// states.
 	static Sum Bounded(Sum value) {
 		if constexpr (IQType<Type>) {
 			constexpr Sum limit = Sum(1) << (62 - Type::q);
@@ -962,6 +968,29 @@ private:
 			return Bounded(left.WideMultiply(right));
 		} else {
 			return left * right;
+		}
+	}
+
+
+	// The product of a gain and an error, which is a difference of two raw values of the type, so |value| is at most 2^32 - 1 raw. An IQ
+	// product is exact (WideScaleExact), and the product is clamped as ProductOf clamps it. A float is the product.
+	static Sum ProductOfExact(Type gain, Sum value) {
+		if constexpr (IQType<Type>) {
+			return Bounded(Type::WideScaleExact(value, gain));
+		} else {
+			return gain * value;
+		}
+	}
+
+
+	// The product of a gain and a difference, up to 2^34 in magnitude: the derivative change, the velocity form's first and second
+	// differences, and a weighted error (the error less a weighted reference). An IQ product is exact (WideScaleSplit), so a difference
+	// beyond 2^32 raw is not clamped before the product; the product is then clamped as ProductOf clamps it. A float is the product.
+	static Sum ProductOfWide(Type gain, Sum value) {
+		if constexpr (IQType<Type>) {
+			return Bounded(Type::WideScaleSplit(value, gain));
+		} else {
+			return gain * value;
 		}
 	}
 
@@ -1043,18 +1072,18 @@ private:
 	// reversed for DerivativeOnMeasurement. Without a filter the term is Kd times the difference over the sampling time. With a
 	// filter it is D(k) = Kd N (s(k) - s(k-1)) / (1 + p) + D(k-1) / (1 + p), p = N Ts (the low-pass of corner N, in backward Euler, of the
 	// derivative). The change is wrapped first, so a cyclic filtered derivative is the filter of the unwrapped signal.
-	Sum DerivativeTerm(Type wrapped, Type error, Type dt) {
+	Sum DerivativeTerm(Sum wrapped, Sum error, Type dt) {
 		if constexpr (!Has<Tag::Derivative>) {
 			return Wide(Type(0));
 		} else {
-			Type source = error;
+			Sum source = error;
 			if constexpr (Has<Tag::DerivativeOnMeasurement>) {
-				source = Signed(Type(0) - feedback);
+				source = Signed(Wide(Type(0)) - Wide(feedback));
 			} else if constexpr (Has<Tag::SetpointWeights>) {
-				source = Signed(wrapped - (Type(1) - configSetpointDerivative) * reference);
+				source = Signed(wrapped - ProductOfExact(Type(1) - configSetpointDerivative, Wide(reference)));
 			}
 
-			Type change = source - previousSource.value;
+			Sum change = source - previousSource.value;
 			previousSource.value = source;
 			if constexpr (Has<Tag::CyclicInput>) {
 				change = WrapChange(change);
@@ -1064,30 +1093,33 @@ private:
 				// The stored gain multiplies the change alone, and the previous output is weighted by the feedback. The output is the state of
 				// the filter, so it is stored in the type: the sum of the two products is saturated once there.
 				Type filtered = Narrow(
-					ProductOf(derivativeFilter.value.gain, change) + ProductOf(derivativeFilter.value.feedback, derivativeFilter.value.output));
+					ProductOfWide(derivativeFilter.value.gain, change) + ProductOf(derivativeFilter.value.feedback, derivativeFilter.value.output));
 				derivativeFilter.value.output = filtered;
 				return Wide(filtered);
 			} else if constexpr (stepSchedule) {
-				return ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), change);
+				return ProductOfWide(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), change);
 			} else if constexpr (stepDerivative) {
-				return ProductOf(derivativeStep.value, change);
+				return ProductOfWide(derivativeStep.value, change);
 			} else {
-				return QuotientOf(ProductOf(DerivativeGain(), change), dt);
+				return QuotientOf(ProductOfWide(DerivativeGain(), change), dt);
 			}
 		}
 	}
 
 
 	// The position form: u = P + I + D + ff, saturated and rate-limited. The integrator is updated with the anti-windup of the builder.
-	void ResolvePosition(Type wrapped, Type error, Type dt) {
+	void ResolvePosition(Sum wrapped, Sum error, Type dt) {
 		Sum base = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
-			Type proportionalError = error;
+			// The error is a difference of two raw values, so its product is exact. A weighted error is a difference that includes a product,
+			// which can exceed 2^32 raw, so its product is split.
 			if constexpr (Has<Tag::SetpointWeights>) {
-				proportionalError = Signed(wrapped - (Type(1) - configSetpointProportional) * reference);
+				Sum proportionalError = Signed(wrapped - ProductOfExact(Type(1) - configSetpointProportional, Wide(reference)));
+				base = ProductOfWide(ProportionalGain(), proportionalError);
+			} else {
+				base = ProductOfExact(ProportionalGain(), error);
 			}
-			base = ProductOf(ProportionalGain(), proportionalError);
 		}
 
 		base += DerivativeTerm(wrapped, error, dt);
@@ -1113,8 +1145,8 @@ private:
 
 			if constexpr (Has<Tag::ConditionalIntegration>) {
 				Sum unsaturated = base + Wide(previous);
-				bool aboveMaximum = unsaturated > Wide(outputLimits.value.maximum) && error > Type(0);
-				bool belowMinimum = unsaturated < Wide(outputLimits.value.minimum) && error < Type(0);
+				bool aboveMaximum = unsaturated > Wide(outputLimits.value.maximum) && error > Wide(Type(0));
+				bool belowMinimum = unsaturated < Wide(outputLimits.value.minimum) && error < Wide(Type(0));
 				if (aboveMaximum || belowMinimum) {
 					candidate = Wide(previous);
 				}
@@ -1148,24 +1180,26 @@ private:
 	}
 
 
-	// The velocity form: u(k) = u(k-1) + Kp (e - e1) + Ki dt e + Kd (e - 2 e1 + e2) / dt, saturated and rate-limited.
-	void ResolveVelocity(Type error, Type dt) {
+	// The velocity form: u(k) = u(k-1) + Kp (e - e1) + Ki dt e + Kd (e - 2 e1 + e2) / dt, saturated and rate-limited. The error history and
+	// the change are wide, so an error beyond the range of the type is not saturated; the output is narrowed once, at the end.
+	void ResolveVelocity(Sum error, Type dt) {
 		Sum change = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
-			change += ProductOf(ProportionalGain(), error - velocity.value.previous);
+			// The first difference of two errors is up to 2^33 raw, so its product is split.
+			change += ProductOfWide(ProportionalGain(), error - velocity.value.previous);
 		}
 		if constexpr (Has<Tag::Integral>) {
 			change += IntegralStep(error, dt);
 		}
 		if constexpr (Has<Tag::Derivative>) {
-			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;
+			Sum second = error - Sum(2) * velocity.value.previous + velocity.value.beforePrevious;
 			if constexpr (stepSchedule) {
-				change += ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), second);
+				change += ProductOfWide(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), second);
 			} else if constexpr (stepDerivative) {
-				change += ProductOf(derivativeStep.value, second);
+				change += ProductOfWide(derivativeStep.value, second);
 			} else {
-				change += QuotientOf(ProductOf(DerivativeGain(), second), dt);
+				change += QuotientOf(ProductOfWide(DerivativeGain(), second), dt);
 			}
 		}
 

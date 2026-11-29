@@ -43,7 +43,8 @@ A module is one header, its tag, and two lines in the umbrella `FOC.h`. The tag 
 - `Init(chain, bus)`, the initial value of the module's data, set when the loop is built.
 - `Step(chain, state, bus)`, the tick of the module, run in the order of its role.
 - `Reset(bus)`, its run-time values back to zero, called by `Loop::Reset`.
-- `Finite(bus)`, false when an input is NaN or infinite; the loop then outputs the zero vector for that tick (float and double).
+- `Finite(bus)`, false when an input is NaN or infinite (float and double), or when a position count is at the limit of its IQ (see
+  [Position](Modules/Outer/Position.md)); the loop then outputs the zero vector for that tick.
 
 No module adds a field to a shared struct. The loop's own signals are the four fields of `LoopState`: the electrical angle `theta`,
 the voltage vector `vd` and `vq`, and the duties with the running flag. These are the contract between the angle source, the torque
@@ -80,7 +81,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 |---|---|---|
 | 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
 | 2 | `sensing` | `CurrentSense`, `Alignment` |
-| 3 | `loops` | (none yet) |
+| 3 | `loops` | `Position`, `SpeedLoop`, `SpeedScale` (in that order: the position sets the speed reference before the speed controller runs) |
 | 4 | `torque` | `VoltageMode`, `CurrentLoop` (one of the two) |
 | 5 | `modulation` | `SinePwm`, `SpaceVector` |
 | 6 | `bus` | `BusCompensation` |
@@ -98,3 +99,6 @@ step of its own; `CurrentLoop` reads the decoupling terms when it is given.
 `Modules/Angle/ResolverAngle.h`, `OpenLoop` in `Modules/Angle/OpenLoop.h`, and `Alignment` in `Modules/Angle/Alignment.h`. `FOC.h`
 includes them and lists them in
 `ModuleList`.
+
+`Position` is in `Modules/Outer/Position.h`, `SpeedLoop` in `Modules/Outer/SpeedLoop.h` and `SpeedScale` in `Modules/Outer/SpeedScale.h`
+(the state they share, the speed measurement, is in `Modules/Outer/SpeedState.h`).

@@ -42,6 +42,7 @@ constexpr T InverseSqrt3() {
 namespace Tag {
 
 
+struct Alignment;
 struct FastTrig;
 struct SpaceVector;
 
@@ -55,6 +56,12 @@ struct CurrentLoopApi;
 
 template<typename Self, typename T, typename Module>
 struct CurrentLoopRuntime;
+
+
+// Defined in Alignment.h, which holds the alignment's state. Returns true when the procedure holds the references and the value is
+// kept in its saved slot for the restore that ends the procedure; false when the value goes to the loop (no procedure, or it has ended).
+template<typename Chain, typename Bus, typename T>
+bool AlignmentSetReference(Bus& bus, T id, T iq);
 
 
 namespace Tag {
@@ -100,19 +107,6 @@ struct CurrentLoopOf : CurrentLoop {
 	using Runtime = CurrentLoopRuntime<Self, T, CurrentLoopOf<IdController, IqController>>;
 
 
-	// The electrical angle difference of the tick, in turns, wrapped to [-1/2, 1/2): the speed per tick.
-	template<RealType T>
-	static constexpr T WrapTurns(T turns) {
-		if (turns > T(0.5)) {
-			return turns - T(1);
-		}
-		if (turns < T(-0.5)) {
-			return turns + T(1);
-		}
-		return turns;
-	}
-
-
 	// Park in turns, the two controllers, the decoupling terms, and the circle limit.
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>& state, Bus& bus) {
@@ -138,10 +132,18 @@ struct CurrentLoopOf : CurrentLoop {
 			T turns = WrapTurns<T>(state.theta - data.previous);
 			data.previous = state.theta;
 			if constexpr (IQType<T>) {
-				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h.
+				// Each axis is one wide sum, saturated once. Every operand is a product with the speed first, so no intermediate leaves
+				// its exact range. |turns| <= 1/2 gives |turns raw| <= 2^23.
+				// The d operand: crossD * turns is at most 2^30 raw, and WideScaleExact multiplies it by iq (|iq raw| <= 2^31) exactly.
+				// The q operand: X = crossQd * id is formed wide, at most 2^31 * 2^31 / 2^24 = 2^38 raw, and kept wide. X * turns is at most
+				// 2^38 * 2^23 = 2^61 raw, so its one rounding to Q is exact to half an LSB. The flux term crossPsi * turns is at most 2^30 raw.
+				// The three values are summed in int64, so the q voltage is saturated once; the error of the q operand is at most 1/2 + 1/4
+				// + 1/2 = 1.25 LSB (the rounding of X, the rounding of X turns scaled by |turns| <= 1/2, and the rounding of the flux term).
 				int64 wideD = static_cast<int64>(vd.raw) - T::WideScaleExact(coupling.crossD.WideMultiply(turns), iq);
+				int64 crossQdId = coupling.crossQd.WideMultiply(id);
 				int64 wideQ = static_cast<int64>(vq.raw)
-					+ T::WideScaleExact(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
+					+ ((crossQdId * static_cast<int64>(turns.raw) + (int64(1) << (T::q - 1))) >> T::q)
+					+ coupling.crossPsi.WideMultiply(turns);
 				vd = T::FromWide(wideD);
 				vq = T::FromWide(wideQ);
 			} else {
@@ -243,6 +245,11 @@ template<typename Self, typename T, typename Module>
 struct CurrentLoopRuntime {
 	Self& SetCurrentReference(T id, T iq) {
 		Self& self = static_cast<Self&>(*this);
+		if constexpr (Self::Config::template Has<Tag::Alignment>) {
+			if (AlignmentSetReference<typename Self::Config>(self, id, iq)) {
+				return self;
+			}
+		}
 		typename Module::template Data<T, typename Self::Config>& data = LoopAccess::template DataOf<Module>(self);
 		data.idReference = id;
 		data.iqReference = iq;

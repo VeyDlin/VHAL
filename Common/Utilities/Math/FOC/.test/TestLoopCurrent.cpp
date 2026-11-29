@@ -101,6 +101,17 @@ using MaxonLoop = FOC::Loop<+[] {
 }>;
 
 
+// The full-range coefficients: Ld = 29.6 mH gives crossQd = 2 pi fs Ld / Vbus = 126.95, near the largest coefficient of IQ<24> (128).
+constexpr double fullRangeInductance = 0.0296;
+constexpr double fullRangeCurrent = 127.0;
+
+template<typename T>
+using FullRangeLoop = FOC::Loop<+[] {
+	return FOC::LoopBuilder<T>().AbsoluteSensor(polePairs).CurrentSense().template CurrentLoop<TestPid<T>, TestPid<T>>().SinePwm()
+		.Decoupling(fullRangeInductance, fullRangeInductance, 0.01, 16384.0, busVolts);
+}>;
+
+
 // The exact discrete plant of the dq model over one tick. Phi and Gamma are the series of exp(A Ts) and of its integral.
 struct Plant {
 	double resistance = 1.0;
@@ -271,6 +282,59 @@ void DecouplingIdentity(const char* name, double bound) {
 	char label[128];
 	std::snprintf(label, sizeof label, "decoupling adds -w Lq iq and w (Ld id + psi) to the plain loop %s", name);
 	FOCCheck::Report(label, maxError, bound, __LINE__);
+}
+
+
+// The q cross term at full-range coefficients, with the extreme current, in IQ<24, 64>. The two loops see the same inputs, so their q
+// voltages differ by the q term alone (the PI states are the same). The loop is fed id = 127 A on alpha with beta zero, at the electrical
+// angle 1 - 2^-16 turn and then at zero: the tick at zero has the speed turns = 2^-16 (wrapped from the angle memory), so the d term is
+// zero (iq is zero) and the q output 0.246 stays inside the circle. The loop's id is the Park transformation of its own stationary
+// currents at its angle (the same arithmetic, ForwardPark), so the reference is the loop's value, not an estimate.
+// The exact q term is crossQd id turns + crossPsi turns, with crossQd and crossPsi the rounded coefficients (RoundOnce).
+// Derivation of the bound, in raw LSB of the q voltage. The loop rounds X = crossQd id to Q (error at most 1/2 LSB; X raw is 2^38 in
+// magnitude, past the clamp of the former split: the first operand is checked to exceed 2^34 raw), then Y = round(X turns) (error at
+// most 1/2 from the rounding, and the error of X times |turns| <= 1/2 gives 1/4), then Z = round(crossPsi turns) (error at most 1/2).
+// The three are summed exactly, so the total error is at most 1/2 + 1/4 + 1/2 = 1.25 LSB. The reference is computed in double; its
+// products are of integers below 2^62, each rounded to 2^-52 relative, so the reference's error is below 2^-29 LSB. The bound is
+// 1.25 LSB, which replaces the one LSB of the brief: the rounding order of the wide form gives this bound, and no smaller one is derived.
+template<typename T>
+void FullRangeQChecks(const char* name, double bound) {
+	FullRangeLoop<T> decoupled;
+	PlainLoop<T> plain;
+	decoupled.SetCurrentReference(FOCCheck::FromDouble<T>(fullRangeCurrent), T(0));
+	plain.SetCurrentReference(FOCCheck::FromDouble<T>(fullRangeCurrent), T(0));
+
+	// Tick one sets the angle memory to 1 - 2^-16 turn; tick two is at zero, so its speed is 2^-16 turn.
+	const double previousTheta = 1.0 - 1.0 / 65536.0;
+	FeedDq<T>(decoupled, previousTheta, fullRangeCurrent, 0.0);
+	FeedDq<T>(plain, previousTheta, fullRangeCurrent, 0.0);
+	FeedDq<T>(decoupled, 0.0, fullRangeCurrent, 0.0);
+	FeedDq<T>(plain, 0.0, fullRangeCurrent, 0.0);
+
+	FOC::LoopState<T>& withTerms = FOC::LoopAccess::State(decoupled);
+	FOC::LoopState<T>& without = FOC::LoopAccess::State(plain);
+	const typename FOC::Tag::CurrentSense::template Data<T, typename FullRangeLoop<T>::Config>& sense =
+		FOC::LoopAccess::template DataOf<FOC::Tag::CurrentSense>(decoupled);
+	T idLoop = T(0);
+	T iqLoop = T(0);
+	FOC::ForwardPark<T>(sense.alpha, sense.beta, withTerms.theta, idLoop, iqLoop);
+
+	const T crossQd = FOC::RoundOnce<T>(2.0 * pi * 16384.0 * fullRangeInductance / busVolts);
+	const T crossPsi = FOC::RoundOnce<T>(2.0 * pi * 16384.0 * 0.01 / busVolts);
+	const double two16 = 65536.0;
+	const double two24 = 16777216.0;
+	const double two48 = two24 * two24;
+	const double turnsRaw = two24 / two16; // 2^-16 turn, exact in IQ<24>
+	const double expected = static_cast<double>(crossQd.raw) * static_cast<double>(idLoop.raw) * turnsRaw / two48
+		+ static_cast<double>(crossPsi.raw) * turnsRaw / two24;
+	const double measured = static_cast<double>(withTerms.vq.raw) - static_cast<double>(without.vq.raw);
+	const double firstOperand = std::fabs(static_cast<double>(crossQd.raw) * static_cast<double>(idLoop.raw)) / two24;
+
+	char label[128];
+	std::snprintf(label, sizeof label, "first operand crossQd id is beyond the former clamp of 2^34 raw %s", name);
+	FOCCheck::Expect(firstOperand > 17179869184.0, label, __LINE__);
+	std::snprintf(label, sizeof label, "q term of the decoupling is exact at full range, in raw LSB %s", name);
+	FOCCheck::Report(label, std::fabs(measured - expected), bound, __LINE__);
 }
 
 
@@ -483,6 +547,7 @@ int main() {
 	DecouplingIdentity<IQ<24, 64>>("IQ24 table 64", 2e-5);
 	DecoupledSteadyChecks<float>("float", 2e-5);
 	DecoupledSteadyChecks<IQ<24, 64>>("IQ24 table 64", 2e-5);
+	FullRangeQChecks<IQ<24, 64>>("IQ24 table 64", 1.25);
 
 	CircleChecks<float, PlainLoop<float>>("float, sine PWM", 0.5, 1e-6);
 	CircleChecks<float, SpaceLoop<float>>("float, space vector", 0.5773502691896258, 1e-6);

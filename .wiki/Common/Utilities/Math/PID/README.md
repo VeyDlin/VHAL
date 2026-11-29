@@ -57,6 +57,18 @@ I) is clamped to +-2^(62 - 2Q) in real units, which is about +-16384 for `iq24`.
 the clamp changes a term only beyond it. A sum is wrong only when a term beyond the bound is brought back into the range by an opposing
 term; a float or double is not clamped and has no such limit.
 
+The error, the reference minus the feedback, is formed in the same wide value. Two in-range operands whose difference is beyond the
+range of the type (a reference of 100 and a feedback of -50 in `iq24`) give the right output, not a difference saturated to 128. The
+error is a difference of two 32-bit raw values, so its P and I products are exact (`WideScaleExact`). A difference of two errors, up to
+2^34 raw, is not clamped before its product: the products of the derivative's change, of the velocity form's first difference and of its
+second difference, and of a setpoint-weighted error, are exact (`WideScaleSplit`), and each product is rounded once, to nearest. A
+velocity (incremental) controller keeps its error history and its change in the wide value, so an error beyond the range is not
+saturated there; its output is narrowed once, at the end.
+
+The integrator and the tracked error (`GetLastError`) are stored in the number type. The integrator's default limit is therefore the
+range of the number type: an integrator beyond it holds the largest value of the type, and `GetLastError` of an error beyond the range
+reads the saturated value. Set `IntegratorLimits` for a smaller limit.
+
 ## Cost
 
 The table is measured with `vhal_size` (the test `PID.size.Size`), at `-Os`, as the controller's text and its RAM (the controller object)
@@ -68,14 +80,20 @@ part as it is used.
 | Smallest PI, `FixedRate` | 108 | 32 | 3312 | 32 |
 | PI with integrator limit, output limits and output rate limit | 268 | 44 | 3996 | 44 |
 | Largest configuration: every module, variable rate | 1692 | 152 | 6400 | 152 |
-| IQ PI (`iq24`), `FixedRate` | 356 | 32 | 3068 | 32 |
+| IQ PI (`iq24`), `FixedRate` | 464 | 32 | 3180 | 32 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
 
-The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364). Attributed by
-symbol (the object of `Largest.cpp` built with the same flags, before and after): the whole difference is in `SizeRun`, which is the
-only symbol that changes; the undefined references are the same. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
+The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfExact` is
+the product), so the 108 bytes of text on M4 hold no clamp and no wide product.
+
+The IQ PI row is 464 bytes of text on M4 and 3180 on M0+. Its P and I products are the exact `WideScaleExact`, and the row links no
+`WideScaleSplit` code. The M4 text is 8 bytes above the 456 of the row before the P and I products moved to `WideScaleExact`; the M0+
+text is the same. A velocity (incremental) controller of an IQ type
+keeps its error history in 64 bits: 8 bytes more RAM per controller than a 32-bit history (not in the table).
+
+The largest float row is 1692 bytes of text on M4 and 6400 on M0+. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
 its split into `CheckSamplingFrequency` and the apply step (R1: a refused rate is returned before anything is set) costs about 68 bytes
 (M4) and 100 bytes (M0+) for the check. The rest of the row, the apply and the other calls of `SizeRun`, is 52 bytes (M4) and 64 bytes
-(M0+) below the base (measured by building the row without the check); that part is not split further. The net is the difference above.
-Accepted under R1: the check-then-apply rate setter is the cause of the growth.
+(M0+) below the base (measured by building the row without the check); that part is not split further. Accepted under R1: the
+check-then-apply rate setter is the cause of this part of the cost.
