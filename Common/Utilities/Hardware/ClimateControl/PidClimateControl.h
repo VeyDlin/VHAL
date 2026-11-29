@@ -43,7 +43,9 @@ private:
 
 public:
     void SetPidCoefficients(Type p, Type i, Type d) {
-        pidController.SetProportional(p).SetIntegral(i).SetDerivative(d);
+        pidController.SetProportional(p);
+        pidController.SetIntegral(i);
+        pidController.SetDerivative(d);
     }
 
 

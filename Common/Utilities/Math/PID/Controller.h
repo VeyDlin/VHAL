@@ -249,7 +249,7 @@ public:
 			proportional.value = configProportional;
 		}
 		if constexpr (constantIntegral) {
-			integralGain.value = configIntegral;
+			integralGain.value = ConfigIntegralValue();
 		}
 		if constexpr (constantDerivative) {
 			derivativeGain.value = configDerivative;
@@ -399,9 +399,24 @@ public:
 	}
 
 
-	Controller& SetIntegral(Type value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
-		integralGain.value = value;
-		return *this;
+	// The integral gain. With a fixed rate the stored coefficient Ki Ts is formed here, in the real type of the setup, and a coefficient
+	// beyond the range of the number type is refused with outOfRange; the old gain stays. A variable rate stores Ki itself.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetIntegral(F value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
+		if (!ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+		Type gain = ToNumber<Type>(value);
+		if constexpr (Has<Tag::VariableRate>) {
+			integralGain.value = gain;
+		} else {
+			SetupReal<Type> coefficient = static_cast<SetupReal<Type>>(gain) * SamplingTimeReal();
+			if (!ValueFits<Type>(coefficient)) {
+				return ResultStatus::outOfRange;
+			}
+			integralGain.value = RealFrom<Type>(coefficient);
+		}
+		return ResultStatus::ok;
 	}
 
 
@@ -618,7 +633,7 @@ private:
 		if constexpr (Has<Tag::VariableRate>) {
 			return rate.value.time;
 		} else {
-			return RealFrom<Type>(1.0f / static_cast<float>(configFrequency));
+			return RealFrom<Type>(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency));
 		}
 	}
 
@@ -629,6 +644,28 @@ private:
 			return SetupReal<Type>(1);
 		} else {
 			return SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency);
+		}
+	}
+
+
+	// The coefficient of the integral step at build time: Ki Ts for a fixed rate with a constant gain (formed in the real type of the setup,
+	// then stored), and Ki itself for a variable rate, which multiplies the step time at each call.
+	static constexpr Type ConfigIntegralValue() {
+		if constexpr (Has<Tag::VariableRate>) {
+			return configIntegral;
+		} else {
+			return RealFrom<Type>(static_cast<SetupReal<Type>>(configIntegral) * (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
+		}
+	}
+
+
+	// The integral step of one call. A constant gain at a fixed rate is one product of the stored coefficient Ki Ts and the error. Otherwise
+	// the step is (Ki dt) times the error, so the first product is Ki dt, which is no larger than Ki, and the second is the step itself.
+	Type IntegralStep(Type error, Type dt) const {
+		if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
+			return (IntegralGain() * dt) * error;
+		} else {
+			return integralGain.value * error;
 		}
 	}
 
@@ -844,9 +881,8 @@ private:
 
 		Type next = base;
 		if constexpr (Has<Tag::Integral>) {
-			Type gain = IntegralGain();
 			Type previous = integrator.value;
-			Type candidate = previous + (gain * error) * dt;
+			Type candidate = previous + IntegralStep(error, dt);
 
 			if constexpr (Has<Tag::ConditionalIntegration>) {
 				Type unsaturated = base + previous;
@@ -864,7 +900,7 @@ private:
 			if constexpr (Has<Tag::BackCalculation>) {
 				Type unsaturated = base + candidate;
 				Type excess = Saturate(unsaturated) - unsaturated;
-				candidate += (backCalculation.value * excess) * dt;
+				candidate += (backCalculation.value * dt) * excess;
 				if constexpr (Has<Tag::IntegratorLimits>) {
 					candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
 				}
@@ -892,7 +928,7 @@ private:
 			change += ProportionalGain() * (error - velocity.value.previous);
 		}
 		if constexpr (Has<Tag::Integral>) {
-			change += (IntegralGain() * error) * dt;
+			change += IntegralStep(error, dt);
 		}
 		if constexpr (Has<Tag::Derivative>) {
 			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;

@@ -168,6 +168,16 @@ public:
 	}
 
 
+	// The stored integral coefficient Ki Ts of a fixed rate with a constant gain, in the real type of the setup.
+	constexpr bool IntegralStepFits() const {
+		double gain = static_cast<double>(static_cast<SetupReal<Type>>(settings.integral));
+		double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
+		double step = gain * seconds;
+		double magnitude = step < 0.0 ? -step : step;
+		return magnitude <= NumberRange<Type>::maxAbs;
+	}
+
+
 	constexpr bool Check() const {
 		Require<"PID: choose one sampling rate: FixedRate(hz) or VariableRate()">(Has<Tag::FixedRate> != Has<Tag::VariableRate>);
 
@@ -176,6 +186,9 @@ public:
 		Require<"PID: choose one dead zone form: DeadZone or DeadZoneClamped">(!Has<Tag::DeadZone> || !Has<Tag::DeadZoneClamped>);
 
 		Require<"PID: IntegratorLimits needs Integral">(!Has<Tag::IntegratorLimits> || Has<Tag::Integral>);
+		// The stored coefficient Ki Ts of a fixed rate with a constant gain is checked here; a variable rate multiplies Ki at each call.
+		Require<"PID: Integral coefficient Ki Ts is beyond the range of the number type">(
+			!Has<Tag::Integral> || Has<Tag::VariableRate> || Has<Tag::GainSchedule> || IntegralStepFits());
 		Require<"PID: ConditionalIntegration needs Integral">(!Has<Tag::ConditionalIntegration> || Has<Tag::Integral>);
 		Require<"PID: BackCalculation needs Integral">(!Has<Tag::BackCalculation> || Has<Tag::Integral>);
 		Require<"PID: BackCalculation needs OutputLimits">(!Has<Tag::BackCalculation> || Has<Tag::OutputLimits>);
