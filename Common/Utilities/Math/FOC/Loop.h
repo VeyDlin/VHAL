@@ -7,8 +7,8 @@
 
 // A field oriented loop whose modules are chosen by its configuration (FOC::LoopBuilder). Loop<Make> takes a function that
 // returns the builder: Loop<+[] { return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm(); }>. A module that
-// is not in the builder has no code, no field, no step and no setter: the setters and the data come from the modules of the
-// configuration, and the state of the tick is reached only through LoopAccess.
+// is not in the builder has no code, no field, no step and no setter: the setters, the data and the steps come from the modules of
+// the configuration, in the order of their roles and of ModuleList.
 //
 // This file names no module. The builder methods come from FOC.h, and the steps, setters and data from the tags of the configuration.
 namespace FOC {
@@ -30,31 +30,23 @@ public:
 
 
 private:
-	static constexpr Settings<ValueType> settings = Make().settings;
+	static constexpr Config config = Make();
 	LoopState<ValueType> state;
 
 
 public:
 	// Constant when every module's initial data is constant, so a loop of global scope needs no start-up code.
 	constexpr Loop() {
-		Config::InitData(*this, settings);
+		Config::InitData(*this, config);
 	}
 
 
-	// The torque command: per unit of the bus for the voltage path.
-	Loop& SetCommand(ValueType command) {
-		state.command = command;
-		return *this;
-	}
-
-
-	// One tick: the steps of the configured modules in the order of their roles, then the clamp of the duties to [0, 1].
+	// One tick: the steps of the configured modules, by role in the order of the roles, then the clamp of the duties to [0, 1].
+	// A stopped loop, and a tick with a NaN or an infinite input (float and double), outputs the zero vector: every duty is 0.5.
 	Loop& Resolve() {
-		// A stopped loop, and a tick with a NaN or an infinite angle or command, outputs the zero vector: every duty is 0.5. The
-		// next finite tick resumes. IQ has no NaN or infinity, so the check is compiled out for it.
 		bool finite = true;
 		if constexpr (!IQType<ValueType>) {
-			finite = std::isfinite(state.mechanical) && std::isfinite(state.command);
+			finite = Config::AllFinite(*this);
 		}
 		if (!state.running || !finite) {
 			state.duty[0] = ValueType(0.5);
@@ -63,7 +55,15 @@ public:
 			return *this;
 		}
 
-		Config::RunTick(*this, settings, state);
+		auto step = [&]<typename Module>() {
+			Module::Step(config, state, *this);
+		};
+		StepOrder<Config, ModuleList>::template Run<Role::angleSource>(step);
+		StepOrder<Config, ModuleList>::template Run<Role::sensing>(step);
+		StepOrder<Config, ModuleList>::template Run<Role::loops>(step);
+		StepOrder<Config, ModuleList>::template Run<Role::torque>(step);
+		StepOrder<Config, ModuleList>::template Run<Role::modulation>(step);
+		StepOrder<Config, ModuleList>::template Run<Role::bus>(step);
 
 		for (ValueType& duty : state.duty) {
 			if (duty < ValueType(0)) {
@@ -101,11 +101,13 @@ public:
 	}
 
 
-	// The inputs back to zero. The running state and the zero offset are kept.
+	// The run-time values of every module back to their reset values, and the signals of the tick to zero. The running state and
+	// the build-time zero are kept.
 	Loop& Reset() {
-		state.mechanical = ValueType(0);
-		state.command = ValueType(0);
+		Config::ResetAll(*this);
 		state.theta = ValueType(0);
+		state.vd = ValueType(0);
+		state.vq = ValueType(0);
 		return *this;
 	}
 };

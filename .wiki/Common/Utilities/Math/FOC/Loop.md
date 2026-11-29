@@ -41,12 +41,12 @@ outputs 0.5.
 |---|---|---|
 | `SetMechanicalAngle(T turns)` | when an angle source is in the chain | the shaft angle read by the source, returns `Loop&` |
 | `SetZeroOffset(T turns)` | when `Zero` is in the chain | the zero of the sensor at run time; the builder's `Zero` is the initial value. Returns `ResultStatus`: `ok`, or `invalidParameter` for a NaN, which keeps the previous zero |
-| `SetCommand(T command)` | always | the torque command (per unit of the bus with `VoltageMode`), returns `Loop&` |
+| `SetCommand(T command)` | when `VoltageMode` is in the chain | the torque command, per unit of the bus voltage, returns `Loop&` |
 | `Resolve()` | always | one tick: the angle source, the torque path, the modulator, then the clamp of the duties to [0, 1]. Returns `Loop&` |
 | `Get() const` | always | the duties of the last tick, as `LoopOut<T>` with `T duty[3]` |
 | `Start()` | always | the loop runs on the next `Resolve` (the default) |
 | `Stop()` | always | the duties are held at 0.5 until `Start` |
-| `Reset()` | always | the shaft angle and the command go to zero; the running state is kept |
+| `Reset()` | always | each module's run-time values go to zero, and the tick signals to zero; the running state and the build-time zero are kept |
 
 `Get()` returns a value, so the array of the result is copied: take `FOC::LoopOut<T> out = loop.Get();` and read `out.duty[k]`.
 

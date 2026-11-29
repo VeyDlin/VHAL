@@ -5,17 +5,15 @@
 namespace FOC {
 
 
-// The values the modules pass along in one tick of a loop. The angles are in turns, the voltages and duties per unit of the
-// bus. An angle source writes theta, a torque path writes vd and vq, and the modulator writes the duties.
+// The signals of one tick that every loop has: the electrical angle from the angle source, the voltage vector from the torque
+// path, and the duties from the modulator. The module-owned inputs and state are in the modules' data, not here.
 template<RealType T>
 struct LoopState {
-	T mechanical = T(0);          // mechanical angle of the shaft, turns
-	T command = T(0);             // torque command, per unit of the bus
-	T theta = T(0);               // electrical angle, turns in [0, 1)
-	T vd = T(0);                  // d-axis voltage, per unit of the bus
-	T vq = T(0);                  // q-axis voltage, per unit of the bus
+	T theta = T(0);                       // electrical angle, turns in [0, 1)
+	T vd = T(0);                          // d-axis voltage, per unit of the bus
+	T vq = T(0);                          // q-axis voltage, per unit of the bus
 	T duty[3] = {T(0.5), T(0.5), T(0.5)}; // duty cycles of the three phases, in [0, 1]
-	bool running = true;          // false while the loop is stopped: the duties stay at 0.5
+	bool running = true;                  // false while the loop is stopped: the duties stay at 0.5
 };
 
 

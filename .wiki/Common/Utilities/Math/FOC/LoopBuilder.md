@@ -1,8 +1,9 @@
 # FOC::LoopBuilder
 
-`FOC::LoopBuilder<T, Modules...>` is the chain of module calls of a loop. Its type holds the modules, so the loop of
-[Loop](Loop.md) has the methods, the setters and the steps of the modules of the chain only. `LoopBuilder<T>()` is the empty chain:
-every module method is on it. The header is `Utilities/Math/FOC/FOC.h`, which [Loop.h](Loop.md) includes.
+`FOC::LoopBuilder<T, Modules...>` is the chain of module calls of a loop. Its type holds the modules, so the loop of [Loop](Loop.md)
+has the methods, the setters, the data and the steps of the modules of the chain only. `LoopBuilder<T>()` is the empty chain: every
+module method is on it. The header that declares the builder and the module list is `Utilities/Math/FOC/FOC.h`, which
+[Loop.h](Loop.md) includes.
 
 ```cpp
 #include <Utilities/Math/FOC/Loop.h>
@@ -16,9 +17,10 @@ Servo servo;
 
 ## Rules
 
-- The order of the calls does not matter: the rules are checked on the finished chain (`Check()`), and each module checks its own
-  requirements (`Validate`). The same modules in another order give the same loop.
-- A module given twice is refused in its method, for example `FOC: SinePwm is given twice`.
+- The order of the calls does not matter. The rules are checked on the finished chain (`Check()`), and each module checks its own
+  requirements (`Validate`). The same modules in any order give the same loop, and the steps of one role run in the order of
+  `ModuleList`.
+- A module given twice is refused by its method, for example `FOC: SinePwm is given twice`.
 - The loop needs one angle source, one torque path and one modulator. The messages are `FOC: the loop needs one angle source`,
   `FOC: one angle source`, `FOC: one torque path: VoltageMode or CurrentLoop`, `FOC: the loop needs one modulator` and
   `FOC: one modulator`.
@@ -26,9 +28,40 @@ Servo servo;
   `2^(31 - Q)`.
 - The methods are `constexpr` and return a new chain, so the chain is built at compile time.
 
+## What a module is
+
+A module is one header, its tag, and two lines in the umbrella `FOC.h`. The tag is a struct in `namespace FOC::Tag`, derived from
+`ModuleTag<Role, Tag>`, with the role and the tag itself, so every base is a distinct type. The tag may define:
+
+- `Config<T>`, the build-time values of the module. The builder holds it as a base, so each module's values are its own type.
+- `Data<T, Chain>`, the run-time values of the module. The loop holds it as a protected base, so only the module's API and steps
+  reach it.
+- `Builder<Self>`, the builder methods: each checks its call, builds its `Config<T>`, and returns `self.template Add<Tag>(config)`.
+  A method given twice returns the builder unchanged and records the refusal, so the chain is never formed with the module twice.
+- `Runtime<Self, T>`, the setters of a loop that has the module. A setter exists only when the module is in the chain.
+- `Validate(chain)`, the module's rules on the finished chain.
+- `Init(chain, bus)`, the initial value of the module's data, set when the loop is built.
+- `Step(chain, state, bus)`, the tick of the module, run in the order of its role.
+- `Reset(bus)`, its run-time values back to zero, called by `Loop::Reset`.
+- `Finite(bus)`, false when an input is NaN or infinite; the loop then outputs the zero vector for that tick (float and double).
+
+No module adds a field to a shared struct. The loop's own signals are the four fields of `LoopState`: the electrical angle `theta`,
+the voltage vector `vd` and `vq`, and the duties with the running flag. These are the contract between the angle source, the torque
+path and the modulator, and nothing else is shared.
+
+## Adding a module
+
+A new module adds exactly three things to the code:
+
+1. Its header under `Common/Utilities/Math/FOC/Modules/<Folder>/`, with the tag and the builder and runtime templates above.
+2. One include line in `FOC.h`, for the new header.
+3. One line in `ModuleList` in `FOC.h`, naming the tag.
+
+`Loop.h` does not change. The loop reaches the module through `ModuleList` and through the modules' own tags.
+
 ## The roles and the order of the steps
 
-Each module has one role. The steps of one tick run in the order of the roles:
+Each module has one role. The steps of one tick run by role, in this order:
 
 | Order | Role | Module in this version |
 |---|---|---|
@@ -39,36 +72,10 @@ Each module has one role. The steps of one tick run in the order of the roles:
 | 5 | `modulation` | `SinePwm` |
 | 6 | `bus` | (none yet) |
 
-A module of role `option` (`ZeroOffset`, `FastTrig`) has no step of its own. A new module is placed by its role, not by the order of
-the calls.
-
-## Adding a module
-
-A new module is one header under `Common/Utilities/Math/FOC/Modules/<Folder>/` and one line in the umbrella header `FOC.h`. Loop.h
-does not change.
-
-1. In the header, a tag in `namespace FOC::Tag`, derived from `ModuleTag<Role, Tag>` (the role, and the tag itself, so every base is a
-   distinct type). The tag may define:
-   - `Step<T>(const Settings<T>&, LoopState<T>&, Storage&)`, the tick of the module, with the module's own data (none by default);
-   - `Init<T>(const Settings<T>&, Storage&)`, the initial value of the module's data, set by the loop's constructor (none by default);
-   - `template<RealType T, typename Config> struct Data`, the run-time values of the module, a protected base of the loop, which
-     exists only in a loop whose chain makes it so (empty by default);
-   - `Validate(const Config&)`, its rules on the finished chain (none by default);
-   - `template<typename Self> using Builder = XApi<Self>;`, the builder methods, which are on every builder;
-   - `template<typename Self, typename T> using Runtime = XRuntime<Self, T>;`, the setters of a loop that has the module.
-2. The builder methods are a template `XApi<Self>`: each checks its call (given twice), sets the settings it changes, and returns
-   `self.template Add<Tag::X>(settings)`.
-3. The setters are a template `XRuntime<Self, T>`: each reaches the loop's state or data through `LoopAccess`, which the loop
-   befriends (the loop has no public state), and returns `Self&` or a
-   `ResultStatus`. A loop has a setter only when its module is in the chain.
-4. In `FOC.h`, add `Tag::X` to `ModuleList`. That list is the only place where the builder learns the module's name.
-
-The loop's own rules (one angle source, one torque path, one modulator) are in `LoopBuilder::Check`, and they count the roles of the
-tags. A module's constants that are read at build time are in `Settings<T>` (`LoopBuilder.h`): add a field there when a module needs
-one.
+Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `FastTrig`) has no step of its own.
 
 ## Modules of this version
 
-The three modules of the smallest loop and the option were moved to this mechanism: `AbsoluteSensor` and `ZeroOffset` in
-`Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`, `SinePwm` in `Modulation/SinePwm.h`, `FastTrig`
-in `Option/FastTrig.h`. `FOC.h` lists them in `ModuleList`, and `Loop.h` names none of them.
+`AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
+`SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `FOC.h` includes them and lists them in
+`ModuleList`.

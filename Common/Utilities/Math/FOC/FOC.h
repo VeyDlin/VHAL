@@ -7,13 +7,12 @@
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 
 
-// The umbrella of the loop modules. A new module is one header in Modules/ and its tag in ModuleList below: the builder then has
-// its methods, and the loops configured with it have its steps and setters, with no edit of Loop.h.
+// The umbrella of the loop modules. A new module is one header in Modules/, one include line here, and one line in ModuleList
+// below. The builder then has its methods, and the loops configured with it have its setters, data and steps.
 namespace FOC {
 
 
-// The modules, each by its tag. A module's Builder<Self> gives the methods on the builder; its Runtime<Self> gives the setters of
-// a loop that has it, and its step runs in the order of its role.
+// The modules, each by its tag. The order of the list is the order of the steps within a role.
 using ModuleList = TypeList::List<
 	Tag::AbsoluteSensor,
 	Tag::ZeroOffset,
@@ -34,6 +33,44 @@ struct BuilderBases<Self, TypeList::List<Modules...>> : Modules::template Builde
 // The builder methods of every module of ModuleList. LoopBuilder derives from it.
 template<typename Self>
 struct BuilderApis : BuilderBases<Self, ModuleList> {
+};
+
+
+// The modules of a chain, visited in the order of the list: the steps of one role run in this order whatever the order of the
+// builder calls. Step is a callable template: step.template operator()<Tag>() is called for each chosen module of the role.
+template<typename Chain, typename List>
+struct StepOrder;
+
+
+template<typename Chain, typename... Tags>
+struct StepOrder<Chain, TypeList::List<Tags...>> {
+	template<Role Played, typename Step>
+	static constexpr void Run(Step& step) {
+		(RunOne<Played, Tags>(step), ...);
+	}
+
+
+	template<typename Step>
+	static constexpr void All(Step& step) {
+		(AllOne<Tags>(step), ...);
+	}
+
+
+private:
+	template<Role Played, typename Tag, typename Step>
+	static constexpr void RunOne(Step& step) {
+		if constexpr (Chain::template Has<Tag> && Tag::role == Played) {
+			step.template operator()<Tag>();
+		}
+	}
+
+
+	template<typename Tag, typename Step>
+	static constexpr void AllOne(Step& step) {
+		if constexpr (Chain::template Has<Tag>) {
+			step.template operator()<Tag>();
+		}
+	}
 };
 
 
