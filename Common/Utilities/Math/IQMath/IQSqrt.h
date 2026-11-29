@@ -6,7 +6,8 @@ namespace IQDetail {
 
 
 // The square root of an integer, rounded to the nearest integer, by the digit-by-digit method: the root is built two bits at a
-// time from the top bit, and each step compares and subtracts, so no division is needed. The radicand must be below 2^62. The floor
+// time from the top bit, and each step compares and subtracts, so no division is needed. Any uint64 radicand is accepted: the root is below 2^32, and the
+// first bit pair, at 2^62, covers bits 62 and 63. The floor
 // r of the root is the largest r with r * r <= radicand, and the remainder radicand - r * r is at most 2 r. The root of an integer
 // is never a half integer, so there is no tie. The midpoint (r + 1/2)^2 is r * r + r + 1/4, so the radicand lies above it exactly
 // when the remainder is at least r + 1, that is greater than r; then the root rounds up.
