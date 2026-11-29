@@ -6,6 +6,7 @@
 #include <Utilities/Math/Simulation/Motors/Pmsm.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -362,6 +363,45 @@ void PrecisionChecks(const char* name, double bound) {
 }
 
 
+// A non-finite reference or phase current gives the zero vector for its tick (float and double), and the next finite tick resumes.
+template<typename T>
+void NonFiniteInputChecks(const char* name) {
+	const T nan = std::numeric_limits<T>::quiet_NaN();
+	const T infinite = std::numeric_limits<T>::infinity();
+	PlainLoop<T> loop;
+	char label[128];
+
+	auto allHalf = [&]() {
+		FOC::LoopOut<T> out = loop.Get();
+		bool half = true;
+		for (T duty : out.duty) {
+			half = half && duty == T(0.5);
+		}
+		return half;
+	};
+
+	loop.SetCurrentReference(nan, T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	std::snprintf(label, sizeof label, "NaN current reference gives the zero vector %s", name);
+	FOCCheck::Expect(allHalf(), label, __LINE__);
+
+	loop.SetCurrentReference(T(0), infinite).SetPhaseCurrents(T(0), T(0)).Resolve();
+	std::snprintf(label, sizeof label, "infinite current reference gives the zero vector %s", name);
+	FOCCheck::Expect(allHalf(), label, __LINE__);
+
+	loop.SetCurrentReference(T(0), T(0)).SetPhaseCurrents(nan, T(0)).Resolve();
+	std::snprintf(label, sizeof label, "NaN phase current gives the zero vector %s", name);
+	FOCCheck::Expect(allHalf(), label, __LINE__);
+
+	loop.SetPhaseCurrents(T(0), -infinite).Resolve();
+	std::snprintf(label, sizeof label, "infinite phase current gives the zero vector %s", name);
+	FOCCheck::Expect(allHalf(), label, __LINE__);
+
+	loop.SetCurrentReference(T(0.1), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	std::snprintf(label, sizeof label, "finite tick after non-finite inputs resumes %s", name);
+	FOCCheck::Expect(!allHalf(), label, __LINE__);
+}
+
+
 // The maxon set: the step of the first-order check, then the torque 1.5 p psi iq of the sourced values for the steady current.
 void MaxonChecks() {
 	namespace Maxon = Simulation::MaxonEc45Flat251601;
@@ -417,6 +457,9 @@ int main() {
 
 	PrecisionChecks<float>("float", 5e-5);
 	PrecisionChecks<IQ<24, 64>>("IQ24 table 64", 5e-4);
+
+	NonFiniteInputChecks<float>("float");
+	NonFiniteInputChecks<double>("double");
 
 	MaxonChecks();
 
