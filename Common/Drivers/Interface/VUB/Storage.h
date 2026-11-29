@@ -6,6 +6,10 @@
 #include <cstddef>
 #include <span>
 
+// winbase.h defines a Win16 GetFreeSpace macro, which would take the name of the GetFreeSpace member of TimedRing in any program that includes it first.
+#pragma push_macro("GetFreeSpace")
+#undef GetFreeSpace
+
 namespace VUB {
 
 
@@ -72,12 +76,12 @@ struct State {
 	T value{};
 
 
-	T& Get() {
+	constexpr T& Get() {
 		return value;
 	}
 
 
-	const T& Get() const {
+	constexpr const T& Get() const {
 		return value;
 	}
 };
@@ -164,7 +168,7 @@ public:
 
 
 	// Consumer: the oldest byte and its time, or false when there is none. The inline per-byte form of Pop.
-	_AInline bool TryPop(uint8& value, uint32& stamp) {
+	bool TryPop(uint8& value, uint32& stamp) {
 		uint16 readSlot = 0;
 		if (cursor.Available(Capacity, readSlot) == 0) {
 			return false;
@@ -201,3 +205,5 @@ private:
 };
 
 }
+
+#pragma pop_macro("GetFreeSpace")

@@ -13,6 +13,10 @@
 #include <span>
 #include <utility>
 
+// winbase.h defines a Win16 GetFreeSpace macro, which would take the name of the GetFreeSpace member below in any program that includes it first.
+#pragma push_macro("GetFreeSpace")
+#undef GetFreeSpace
+
 
 // A ring of BufferSize elements in one of the access modes of RingAccess. Policy says where the elements are kept (Memory::Inside,
 // Memory::FromHeap or Memory::External). A ring holds BufferSize elements in every mode.
@@ -170,7 +174,7 @@ public:
 
 	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The inline
 	// per-element form of Pop().
-	_AInline bool TryPop(ElementType& outElement) {
+	bool TryPop(ElementType& outElement) {
 		EnterSection();
 		if (cursor.Uncommitted() > 0) {
 			LeaveSection();
@@ -446,3 +450,5 @@ private:
 		}
 	}
 };
+
+#pragma pop_macro("GetFreeSpace")

@@ -24,6 +24,10 @@
 #include <type_traits>
 #include <utility>
 
+// winbase.h defines a Win16 GetFreeSpace macro: the stack calls the GetFreeSpace members of its rings, so the macro is off for this header.
+#pragma push_macro("GetFreeSpace")
+#undef GetFreeSpace
+
 namespace VUB {
 
 
@@ -1711,9 +1715,22 @@ private:
 	// Drops the bytes the receive ring holds, of a byte-stream link, and returns how many there were.
 	std::size_t ReceiveRingClear() {
 		if constexpr (framingTimed) {
-			return timed.Drop(timed.Size());
+			uint8 discarded = 0;
+			uint32 stamp = 0;
+			std::size_t dropped = 0;
+			while (timed.TryPop(discarded, stamp)) {
+				dropped++;
+			}
+
+			return dropped;
 		} else {
-			return ring.Drop(ring.Size());
+			uint8 discarded = 0;
+			std::size_t dropped = 0;
+			while (ring.TryPop(discarded)) {
+				dropped++;
+			}
+
+			return dropped;
 		}
 	}
 
@@ -2000,3 +2017,5 @@ private:
 };
 
 }
+
+#pragma pop_macro("GetFreeSpace")
