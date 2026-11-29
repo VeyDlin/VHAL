@@ -436,8 +436,43 @@ void FloatSpeedOverflowChecks() {
 }
 
 
+// (N) The count overflow of an IQ<24> position reads outOfRange on the tick that reaches the limit (count 127), skips the period and
+// does not refresh the speed reference. The shaft is followed as in (P4): tick k is at 0.4 k turns. Tick 317 is at 126.8 turns (count
+// 126, status ok); tick 318 is at 127.2 turns (count 127, the limit: outOfRange). The loop then stops (Resolve gives the zero vector
+// without running the modules, so the shaft is not measured again), and the status holds at 126.8 until Reset; Reset returns it to ok,
+// and a period after Reset is ok. The checks are exact status values, so there is no bound.
+void CountOverflowStatusChecks() {
+	using T = IQ<24, 64>;
+	using Position = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Servo = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).VoltageMode().SinePwm().template Position<Position>(1).template SpeedScale<Speed>(1);
+	}>;
+
+	Servo servo;
+	servo.SetPositionReference(0.0f);
+	for (int tick = 0; tick < 318; ++tick) {
+		servo.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.4 * static_cast<double>(tick))).Resolve();
+	}
+	FOCCheck::Expect(servo.SpeedReferenceStatus() == ResultStatus::ok, "the status is ok below the count limit", __LINE__);
+	servo.SetMechanicalAngle(FOCCheck::FromDouble<T>(127.2)).Resolve();
+	FOCCheck::Expect(servo.SpeedReferenceStatus() == ResultStatus::outOfRange, "the count at its limit reads outOfRange", __LINE__);
+	servo.SetMechanicalAngle(FOCCheck::FromDouble<T>(126.8)).Resolve();
+	FOCCheck::Expect(servo.SpeedReferenceStatus() == ResultStatus::outOfRange, "the loop stopped at the limit keeps the status until Reset", __LINE__);
+	servo.Reset();
+	FOCCheck::Expect(servo.SpeedReferenceStatus() == ResultStatus::ok, "Reset returns the count overflow status to ok", __LINE__);
+	servo.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.0)).Resolve();
+	FOCCheck::Expect(servo.SpeedReferenceStatus() == ResultStatus::ok, "a period after Reset is ok", __LINE__);
+}
+
+
 int main() {
 	FloatSpeedOverflowChecks();
+	CountOverflowStatusChecks();
 	BeyondRangeChecks<float>("float");
 	BeyondRangeChecks<IQ<24, 64>>("IQ24 table 64");
 	UnitChecks<float>("float");

@@ -202,6 +202,7 @@ struct PositionOf : Position {
 		}
 		data.counter = 0;
 		if (data.overflow) {
+			data.speedStatus = ResultStatus::outOfRange;
 			return;
 		}
 
@@ -286,8 +287,9 @@ struct PositionRuntime {
 	}
 
 
-	// The status of the last speed reference the position gave its speed module. A value it refused (outOfRange: the electrical speed
-	// does not fit the number type; invalidParameter: NaN) is not written, and the status says so. It is ok before the first period.
+	// The status of the last period of the position. A speed reference it refused (outOfRange: the electrical speed does not fit the
+	// number type; invalidParameter: NaN) is not written, and an IQ count at its limit (outOfRange) skips the period; the status says so.
+	// It is ok before the first period.
 	ResultStatus SpeedReferenceStatus() {
 		Self& self = static_cast<Self&>(*this);
 		return LoopAccess::template DataOf<Module>(self).speedStatus;

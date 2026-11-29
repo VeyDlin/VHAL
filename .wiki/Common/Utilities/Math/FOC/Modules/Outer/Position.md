@@ -67,8 +67,10 @@ toward zero to the raw LSB; the quotient must fit the raw range of the type.
 
 A reference that does not fit is refused: the speed module keeps its previous reference, and the status of that refusal is read with
 `SpeedReferenceStatus()` on the loop. It is `outOfRange` when the electrical speed per period does not fit the number type (an IQ<24>
-holds 128 turns per period, so the output is refused beyond 128 times the rate divided by the pole pairs, in turns per second), `invalidParameter` for NaN, and `ok`
-otherwise and before the first period. The status is updated at each period end, so read it after the tick that you want to check.
+holds 128 turns per period, so the output is refused beyond 128 times the rate divided by the pole pairs, in turns per second; a float
+whose product with the pole pairs is infinite is refused the same way), `outOfRange` also at a count at its limit (the period is not run and
+the speed reference is not refreshed), `invalidParameter` for NaN or an infinite output, and `ok` otherwise and before the first period.
+The status is updated at each period end, so read it after the tick that you want to check.
 
 The count starts at zero at the first tick: the multi-turn position is relative to the power-on angle, not to a zero of the sensor. The
 first tick only sets the previous fraction, so a shaft that is already past a wrap at power-on is counted from there.
