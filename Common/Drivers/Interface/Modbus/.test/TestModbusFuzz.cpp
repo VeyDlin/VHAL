@@ -1,6 +1,7 @@
 #include "SimCheck.h"
 #include <Drivers/Interface/Modbus/ModbusServer.h>
 #include <Drivers/Interface/Modbus/RTU/RtuFramer.h>
+#include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -198,7 +199,7 @@ public:
 			body.push_back(static_cast<uint8>(quantity & 0xFF));
 		}
 
-		uint16 crc = RtuFramer::Crc(body);
+		uint16 crc = Checksum::Crc16Modbus::Calculate(body);
 		body.push_back(static_cast<uint8>(crc & 0xFF));
 		body.push_back(static_cast<uint8>(crc >> 8));
 		return body;
