@@ -31,6 +31,17 @@ public:
 	std::vector<bool> checksumsMatch;
 	std::vector<uint16> controlSubcommands;
 
+
+private:
+	static constexpr uint16 FlagConfigUpdate = 0x0010;
+
+	uint16 flags = 0x0008;
+	uint8 selectedClass = 0;
+	uint8 selectedIndex = 0;
+	std::array<uint8, 32> pending{};
+
+
+public:
 	SimulatedGauge() {
 		Block state;
 		state.subclass = 82;
@@ -135,15 +146,6 @@ public:
 		}
 		return nullptr;
 	}
-
-
-private:
-	static constexpr uint16 FlagConfigUpdate = 0x0010;
-
-	uint16 flags = 0x0008;
-	uint8 selectedClass = 0;
-	uint8 selectedIndex = 0;
-	std::array<uint8, 32> pending{};
 };
 
 

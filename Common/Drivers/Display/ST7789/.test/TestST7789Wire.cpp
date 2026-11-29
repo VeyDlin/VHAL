@@ -8,13 +8,13 @@
 // Host tests of the ST7789 wire bytes: the column and row address data of SetWindow, and the big-endian RGB565 pixel bytes of
 // WritePixels and FillRect. The bytes are checked against the ST7789V2 datasheet command set: CASET (0x2A) and RASET (0x2B) take
 // four bytes, a start and an end, each a big-endian 16-bit value, and RAMWR (0x2C) takes the pixels high byte first.
-// The panel is the M5StickC PLUS2 one (135 x 240, offsets 52 and 40), in Portrait.
+// The panel is 135 by 240 with offsets 52 and 40, in Portrait.
 
 
 namespace {
 
 
-// One wire byte with the data/command line it was sent with (true for data).
+// One wire byte with the state of the data/command line when it is sent (true for data).
 using WireByte = std::pair<bool, uint8>;
 
 
@@ -42,10 +42,15 @@ public:
 
 class SimulatedSpi : public ASPI {
 public:
-	explicit SimulatedSpi(const SimulatedPin& dataCommandLine): dataCommand(dataCommandLine) { }
-
-
 	std::vector<WireByte> wire;
+
+
+private:
+	const SimulatedPin& dataCommand;
+
+
+public:
+	explicit SimulatedSpi(const SimulatedPin& dataCommandLine): dataCommand(dataCommandLine) { }
 
 
 	ResultStatus WriteBytes(const uint8* data, uint32 size) override {
@@ -54,10 +59,6 @@ public:
 		}
 		return ResultStatus::ok;
 	}
-
-
-private:
-	const SimulatedPin& dataCommand;
 };
 
 

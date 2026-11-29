@@ -47,7 +47,7 @@ void CheckDwordLayout() {
 }
 
 
-// The reads take the bytes of the block as they are, so a block read from the gauge decodes the same way it was written.
+// The reads take the bytes of the block as they are, so a block read from the gauge decodes with the layout the writes use.
 void CheckReadsDecodeBlockBytes() {
 	BQ34Z100 gauge;
 	uint8* block = gauge.GetFlashBlockData();
