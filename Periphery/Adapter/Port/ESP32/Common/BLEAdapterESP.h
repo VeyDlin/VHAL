@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/BLEAdapter.h>
+#include <Utilities/Time/Ticks.h>
 #include <cstring>
 
 
@@ -447,7 +448,7 @@ protected:
 
 		uint64 start = System::GetMs();
 		while (!hostSynced) {
-			if (System::GetMs() - start >= hostSyncTimeoutMs) {
+			if (Ticks::Elapsed(System::GetMs(), start, static_cast<uint64>(hostSyncTimeoutMs))) {
 				return ResultStatus::timeout;
 			}
 

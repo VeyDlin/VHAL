@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include <Utilities/Time/Ticks.h>
 #include <string_view>
 #ifdef VHAL_SYSTEM_CONSOLE
 	#include <Utilities/Console/Console.h>
@@ -72,8 +73,10 @@ void System::DelayMs(uint32 delay) {
         	return;
         }
     }
-    uint32 endTick = GetTick() + delay / msPerTick;
-    while (GetTick() < endTick);
+    // The tick is 64-bit: the end is kept at that width, so the wait is right after 2^32 ticks too.
+    uint64 endTick = GetTick() + delay / msPerTick;
+    while (!Ticks::Reached(GetTick(), endTick)) {
+    }
 }
 
 
