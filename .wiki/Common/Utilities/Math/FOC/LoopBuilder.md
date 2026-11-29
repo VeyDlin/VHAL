@@ -59,6 +59,19 @@ A new module adds exactly three things to the code:
 
 `Loop.h` does not change. The loop reaches the module through `ModuleList` and through the modules' own tags.
 
+## Parameterized modules
+
+A module whose values are types (the two controllers of [CurrentLoop](Modules/Torque/CurrentLoop.md)) is a template struct that
+derives from its `ModuleList` tag: `template<typename A, typename B> struct FooOf : Tag::Foo`. Its builder method is a member template
+of the tag's builder API, and it adds `FooOf<A, B>`. The rest follows from the derivation:
+
+- `Has<Tag::Foo>` is true for every parameterization, so a second call of the method, with the same or other types, is refused
+  as given twice.
+- The rules (`Check`, `Validate`) and the roles count the chain's module types, so the derived module is checked and counted in its
+  role.
+- The steps run the chain's own type: `Found<Tag::Foo>` names the derived module, so its own `Step`, `Data` and `Runtime` are the
+  ones called. A tag that does not define one of them inherits the tag's default.
+
 ## The roles and the order of the steps
 
 Each module has one role. The steps of one tick run by role, in this order:
@@ -68,16 +81,18 @@ Each module has one role. The steps of one tick run by role, in this order:
 | 1 | `angleSource` | `AbsoluteSensor` |
 | 2 | `sensing` | `CurrentSense` |
 | 3 | `loops` | (none yet) |
-| 4 | `torque` | `VoltageMode` |
+| 4 | `torque` | `VoltageMode`, `CurrentLoop` (one of the two) |
 | 5 | `modulation` | `SinePwm`, `SpaceVector` |
 | 6 | `bus` | `BusCompensation` |
 
-Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `FastTrig`) has no step of its own.
+Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `FastTrig`, `Decoupling`) has no
+step of its own; `CurrentLoop` reads the decoupling terms when it is given.
 
 ## Modules
 
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
 `SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `SpaceVector` is in
 `Modules/Modulation/SpaceVector.h`, a second modulator that replaces `SinePwm`. `BusCompensation` is in
-`Modules/Bus/BusCompensation.h`, and `CurrentSense` is in `Modules/Sensing/CurrentSense.h`. `FOC.h` includes them and lists them in
+`Modules/Bus/BusCompensation.h`, and `CurrentSense` is in `Modules/Sensing/CurrentSense.h`. `CurrentLoop` is in
+`Modules/Torque/CurrentLoop.h` and `Decoupling` in `Modules/Option/Decoupling.h`. `FOC.h` includes them and lists them in
 `ModuleList`.

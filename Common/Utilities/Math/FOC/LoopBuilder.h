@@ -108,6 +108,19 @@ struct LoopAccess {
 };
 
 
+// The first of the candidates that is Base or derives from it; void when none is.
+template<typename Base, typename... Candidates>
+struct FirstDerived {
+	using type = void;
+};
+
+
+template<typename Base, typename Candidate, typename... Rest>
+struct FirstDerived<Base, Candidate, Rest...> {
+	using type = std::conditional_t<std::is_base_of_v<Base, Candidate>, Candidate, typename FirstDerived<Base, Rest...>::type>;
+};
+
+
 // A chain of module calls. Each module method returns the builder with that module added and its configuration set. The number
 // type is given once, here; a float literal of a method is converted to T by RealFrom.
 template<RealType T, typename... Modules>
@@ -116,9 +129,14 @@ public:
 	using ValueType = T;
 
 
-	// True when the builder holds the module.
+	// True when the builder holds the module, or a module derived from it: a parameterized module derives from its ModuleList tag.
 	template<typename Module>
-	static constexpr bool Has = (std::is_same_v<Module, Modules> || ...);
+	static constexpr bool Has = (std::is_base_of_v<Module, Modules> || ...);
+
+
+	// The module of the chain that is Base or derives from it: the parameterized type that the chain holds for a ModuleList tag.
+	template<typename Base>
+	using Found = typename FirstDerived<Base, Modules...>::type;
 
 
 	constexpr LoopBuilder() = default;
