@@ -235,14 +235,14 @@ Domain: the error stays at the 8.5e-8 level up to about 2.5e4. Between 2.5e4 and
 
 ### sqrt
 
-Newton-Raphson, 6 iterations on 64-bit arithmetic:
+Digit-by-digit integer square root of the raw value shifted left by Q, with no division, two bits of the result per step. The result is the raw value nearest the exact root, so its error is at most half a raw value (2^-(Q+1)) for every input. The helper is `IQDetail::RoundedSquareRoot` in `IQSqrt.h`.
 
 ```cpp
 iq24 val(2.0f);
 iq24 root = sqrt(val);  // ≈ 1.4142
 ```
 
-Returns 0 for negative and zero arguments.
+Returns 0 for negative and zero arguments. `TestIQSqrt` checks every raw value from 1 to 2^20 and a dense sweep of the rest of the positive range for IQ<16>, IQ<20>, IQ<24> and IQ<30>, against a double reference, with the bound 1/2 + 2^-20 raw values.
 
 ### atan2
 

@@ -245,7 +245,7 @@ An input beyond the range saturates silently. A 3000 deg/s rate on `IQ<20>` give
 are all `T`.
 
 Measured against a double reference over a 4 s scenario (host test `.test/TestComplementaryFilter.cpp`, bounds in the
-test): float 0.00006 degree, `IQ<16>` 0.0015 degree, `IQ<20>` 0.0002 degree. The time step should be a value the type holds
+test): float 0.00006 degree, double below 1e-6 degree, `IQ<16>` 0.0014 degree, `IQ<20>` 0.0002 degree. With a varying time step (between 2^-11 and 3 * 2^-11 s, mean 2^-10 s) the errors are float 0.00008, double below 1e-6, `IQ<16>` 0.0011 and `IQ<20>` 0.0002 degree. The time step should be a value the type holds
 exactly, such as 2^-10 s. At `IQ<16>` a 1 ms step is 66 raw steps, 0.7 percent high, and the gyroscope integral grows with it
 (about 0.5 degree in 4 s), so use `IQ<20>` for a 1 kHz sample time.
 
@@ -255,7 +255,11 @@ Pitch is the rotation about the sensor's Y axis, roll the rotation about X. Both
 axis is the derivative of its angle:
 
 - accelerometer angles: `pitch = atan2(-ax, sqrt(ay^2 + az^2))`, `roll = atan2(ay, az)`
-- the accelerometer angle is low-passed at `accelLowPassHz` (10 Hz by default): `alpha = 1 - exp(-2 pi f dt)`
+- the accelerometer angle is low-passed at `accelLowPassHz` (10 Hz by default): `alpha = 1 - exp(-2 pi f dt)`. For `float` and `double`
+  the exponential is `ConstexprMath::Exponential` (`Utilities/Math/ConstexprMath.h`), which uses no C library and so links no
+  `errno` state. Its relative error is below 1e-6 for `float` and 1e-14 for `double` over the argument range, so `alpha` moves by at
+  most that much against `std::exp`: a step of the filter changes by less than 1e-6 in `float` and 1e-14 in `double`. `IQ` keeps its
+  own exponential.
 - complementary filter with time constant `timeConstantSec` (1 s by default):
   `correction = trust * dt / (tau + dt)`, `angle = (angle + rate * dt) * (1 - correction) + accelLowPass * correction`
 - `trust = clamp(1 - | |a| - 1 g | / accelTrustG, 0, 1)` with `accelTrustG` = 0.25 g by default. While the device accelerates,
@@ -298,17 +302,28 @@ float Attitude(float ax, float ay, float az, float gx, float gy, float gz, float
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `timeConstantSec` | 1.0 | How long the gyroscope is trusted before gravity takes over (s) |
-| `accelLowPassHz` | 10.0 | Corner of the low-pass filter on the accelerometer angles (Hz) |
+| `accelLowPassHz` | 10.0 | Corner of the low-pass filter on the accelerometer angles (Hz). Must not be negative |
 | `accelTrustG` | 0.25 | Width of the window around 1 g in which the gravity correction is trusted (g). Must be greater than zero |
 
 ### Methods
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `SetTuning(const Tuning&)` | `void` | Sets the tuning. Used from the next `Update` on |
+| `SetTuning(const Tuning&)` | `ResultStatus` | Sets the tuning, used from the next `Update` on. A negative `accelLowPassHz` gives `invalidParameter` and keeps the previous tuning |
 | `Reset(const Sample&)` | `void` | Sets both angles and the low-passed accelerometer angles to the gravity direction of the sample |
-| `Update(const Sample&, dtSec)` | `void` | One filter step for a sample `dtSec` after the previous one |
+| `Update(const Sample&, dtSec)` | `void` | One filter step for a sample `dtSec` after the previous one. A NaN `dtSec` gives NaN angles, and so does an infinite one; the angles stay NaN until a `Reset` |
 | `GetPitchDeg()` / `GetRollDeg()` | `float` | The filtered angles in degrees |
+
+### Size
+
+Measured on Cortex-M4 with the single-precision FPU (`-mfpu=fpv4-sp-d16 -mfloat-abi=hard`) and on Cortex-M0+, -Os, against a loop
+with no filter (`Filter/.test/size/Size.cmake`, case 21, a `float` filter fed by one accelerometer and one gyroscope sample per step):
+
+| Build | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---:|---:|---:|---:|
+| `float` filter, `ConstexprMath::Exponential` defined for every argument | 1492 | 32 | 5532 | 32 |
+
+The 32 bytes of RAM are the filter's own state: the tuning and the four angles, and the probe's volatile period.
 
 ## API Reference
 
