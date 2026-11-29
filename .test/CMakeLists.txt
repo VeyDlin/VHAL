@@ -172,3 +172,9 @@ add_subdirectory("${VHAL_TEST_DIR}/self" "${CMAKE_BINARY_DIR}/frame/self")
 get_property(vhalHostTargets GLOBAL PROPERTY VHAL_HOST_TARGETS)
 list(JOIN vhalHostTargets "\n" vhalHostTargetText)
 file(WRITE "${CMAKE_BINARY_DIR}/HostTargets.txt" "${vhalHostTargetText}\n")
+
+# The executable of each host test, one <test name>=<executable path> line. Run.cmake removes these before a build, so a target that
+# fails to build leaves no old executable behind. The path is generated at generate time, when the target's file name is known.
+get_property(vhalHostExecutables GLOBAL PROPERTY VHAL_HOST_EXECUTABLES)
+list(JOIN vhalHostExecutables "\n" vhalHostExecutableText)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/HostTargetFiles.txt" CONTENT "${vhalHostExecutableText}\n")

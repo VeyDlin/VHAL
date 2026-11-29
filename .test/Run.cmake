@@ -225,14 +225,35 @@ else()
   string(JOIN " " vhalTargetText ${vhalTargets})
   string(LENGTH "${vhalTargetText}" vhalTargetLength)
 
-  # The Windows command line holds 32767 characters. A longer target list is replaced by a build of every target.
+  # The Windows command line holds 32767 characters. A longer target list is replaced by a build of every target, and then every
+  # host test executable is removed below.
   set(vhalBuildTargets "")
+  set(vhalRemoveAll OFF)
   if(vhalTargetLength GREATER 20000)
+    set(vhalRemoveAll ON)
     message("Building all test executables: the selection names ${vhalTargetCount} of them, too many for one command line.")
   else()
     message("Building ${vhalTargetCount} test executables.")
     set(vhalBuildTargets --target ${vhalTargets})
   endif()
+
+  # A target that fails to build must not leave the executable of an earlier build, because CTest would run that old one and pass.
+  # The executables of the selected host tests are removed before the build (all of them when every target is built), so a target
+  # that fails to build has none, and its test is Not Run.
+  file(STRINGS "${vhalBuildDir}/HostTargetFiles.txt" vhalHostFileLines)
+  foreach(vhalHostFileLine IN LISTS vhalHostFileLines)
+    string(FIND "${vhalHostFileLine}" "=" vhalFileSeparator)
+    if(vhalFileSeparator LESS 0)
+      continue()
+    endif()
+
+    string(SUBSTRING "${vhalHostFileLine}" 0 ${vhalFileSeparator} vhalHostFileName)
+    math(EXPR vhalPathStart "${vhalFileSeparator} + 1")
+    string(SUBSTRING "${vhalHostFileLine}" ${vhalPathStart} -1 vhalHostPath)
+    if(vhalRemoveAll OR vhalHostFileName IN_LIST vhalSelectedNames)
+      file(REMOVE "${vhalHostPath}")
+    endif()
+  endforeach()
 
   execute_process(
     COMMAND "${CMAKE_COMMAND}" --build "${vhalBuildDir}" --parallel "${vhalJobs}" ${vhalBuildTargets} -- ${vhalKeepGoing}
@@ -243,8 +264,9 @@ execute_process(
   COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${vhalBuildDir}" --output-on-failure --no-tests=error ${vhalCtestArgs}
   RESULT_VARIABLE vhalTestResult)
 
-# With a module filter, a build error in a module that is not selected does not count: a selected test whose executable is
-# missing fails by itself. Without a filter every target is needed, so a build error fails the run.
+# With a module filter, a build error in a module that is not selected does not count: the executable of a selected target that
+# fails to build was removed before the build, so its test finds no executable, CTest reports it Not Run, and the run fails.
+# Without a filter every target is needed, so a build error fails the run.
 if(NOT vhalBuildResult EQUAL 0 AND vhalModules)
   message("The build reported errors (${vhalBuildResult}). Only the selected tests decide the result: a test whose executable is missing is Not Run.")
 endif()
