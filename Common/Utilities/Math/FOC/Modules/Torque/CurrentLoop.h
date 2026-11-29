@@ -43,7 +43,7 @@ namespace Tag {
 
 
 struct Alignment;
-struct FastTrig;
+struct LibraryTrig;
 struct SpaceVector;
 
 
@@ -111,7 +111,7 @@ struct CurrentLoopOf : CurrentLoop {
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>& state, Bus& bus) {
 		using T = typename Chain::ValueType;
-		constexpr bool fastTrigged = Chain::template Has<FastTrig>;
+		constexpr bool libraryTrig = Chain::template Has<LibraryTrig>;
 		constexpr bool coupled = Chain::template Has<Decoupling>;
 		constexpr bool spaceVector = Chain::template Has<Tag::SpaceVector>;
 
@@ -120,7 +120,7 @@ struct CurrentLoopOf : CurrentLoop {
 
 		T id = T(0);
 		T iq = T(0);
-		ForwardPark<T, fastTrigged>(sense.alpha, sense.beta, state.theta, id, iq);
+		ForwardPark<T, libraryTrig>(sense.alpha, sense.beta, state.theta, id, iq);
 
 		data.idController.SetReference(data.idReference).SetFeedback(id).Resolve();
 		data.iqController.SetReference(data.iqReference).SetFeedback(iq).Resolve();

@@ -2,6 +2,8 @@
 #include <VHAL.h>
 #include <cmath>
 #include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/Trig.h>
 #include <numbers>
 
 
@@ -85,7 +87,6 @@ public:
 	SlidingModeObserver& Resolve() {
 		using std::min;
 		using std::max;
-		using std::atan2;
 
 		// Sliding mode current observer
 		estIAlpha = constants.Fsmopos * estIAlpha + constants.Gsmopos * (in.vAlpha - eAlpha - zAlpha);
@@ -110,7 +111,13 @@ public:
 		// error is what the output inherits, and it is largest near pi, where the angle is about 0.5 turn: 1.19 LSB at IQ16 (the
 		// constant is 0.378 LSB low), 0.17 LSB at IQ20, 0.45 LSB at IQ24 and 0.87 LSB at IQ28, plus the half unit of the final rounding.
 		constexpr T inverseTwoPi = T(std::numbers::inv_pi / 2);
-		out.theta = atan2(-eAlpha, eBeta) * inverseTwoPi;
+		T angle = T(0);
+		if constexpr (IQType<T>) {
+			angle = atan2(-eAlpha, eBeta);
+		} else {
+			angle = Atan2(-eAlpha, eBeta);
+		}
+		out.theta = angle * inverseTwoPi;
 		if (out.theta < T(0)) {
 			out.theta += T(1);
 		}

@@ -321,7 +321,11 @@ with no filter (`Filter/.test/size/Size.cmake`, case 21, a `float` filter fed by
 
 | Build | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| `float` filter, `ConstexprMath::Exponential` defined for every argument | 1492 | 32 | 5532 | 32 |
+| before the constexpr exponential | 2012 | 424 | 6020 | 424 |
+| `float` filter, `ConstexprMath::Exponential` defined for every argument, with the library's `atan2` | 1492 | 32 | 5532 | 32 |
+| with `Atan2` of [Trig.h](../Trig.md) for the accelerometer angles (the build of the case 21 limit) | 1152 | 32 | 5272 | 32 |
+
+The `Atan2` of `Trig.h` takes 340 bytes less text on a Cortex-M4 and 260 bytes less on a Cortex-M0+ than the library's `atan2`.
 
 The 32 bytes of RAM are the filter's own state: the tuning and the four angles, and the probe's volatile period.
 

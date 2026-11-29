@@ -1,6 +1,8 @@
 #pragma once
 #include <VHAL.h>
 #include <cmath>
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/Trig.h>
 
 
 // Medium-frequency space vector PWM: the sector angle advances by freq * freqMax each call. T is float or IQ<Q>.
@@ -44,8 +46,6 @@ public:
 
 
 	SVGenMF& Resolve() {
-		using std::sin;
-
 		constexpr T PI_THIRD = T(1.04719755119660); // 60 degrees
 
 		// Normalise the freq input to appropriate step angle (1 pu = 60 degree)
@@ -59,8 +59,16 @@ public:
 		}
 		newEntry = alpha;
 
-		T dy = sin(newEntry * PI_THIRD);
-		T dx = sin(PI_THIRD - newEntry * PI_THIRD);
+		T dy = T(0);
+		T dx = T(0);
+		if constexpr (IQType<T>) {
+			using std::sin;
+			dy = sin(newEntry * PI_THIRD);
+			dx = sin(PI_THIRD - newEntry * PI_THIRD);
+		} else {
+			dy = Sin(newEntry * PI_THIRD);
+			dx = Sin(PI_THIRD - newEntry * PI_THIRD);
+		}
 
 		// Determine which sector
 		if (newEntry - entryOld < 0) {

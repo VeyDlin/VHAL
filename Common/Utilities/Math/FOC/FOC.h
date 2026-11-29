@@ -6,7 +6,7 @@
 #include <Utilities/Math/FOC/Modules/Angle/Alignment.h>
 #include <Utilities/Math/FOC/Modules/Angle/OpenLoop.h>
 #include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
-#include <Utilities/Math/FOC/Modules/Option/FastTrig.h>
+#include <Utilities/Math/FOC/Modules/Option/LibraryTrig.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SpaceVector.h>
 #include <Utilities/Math/FOC/Modules/Bus/BusCompensation.h>
@@ -29,7 +29,7 @@ using ModuleList = TypeList::List<
 	Tag::ZeroOffset,
 	Tag::VoltageMode,
 	Tag::SinePwm,
-	Tag::FastTrig,
+	Tag::LibraryTrig,
 	Tag::SpaceVector,
 	Tag::BusCompensation,
 	Tag::CurrentSense,

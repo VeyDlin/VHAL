@@ -23,7 +23,7 @@ void OrderChecks() {
 	using Zero = FOC::Tag::ZeroOffset;
 	using Torque = FOC::Tag::VoltageMode;
 	using Modulator = FOC::Tag::SinePwm;
-	using Trig = FOC::Tag::FastTrig;
+	using Trig = FOC::Tag::LibraryTrig;
 
 	bool sameSet = FirstConfig::Has<Sensor> == SecondConfig::Has<Sensor> && FirstConfig::Has<Zero> == SecondConfig::Has<Zero>
 		&& FirstConfig::Has<Torque> == SecondConfig::Has<Torque> && FirstConfig::Has<Modulator> == SecondConfig::Has<Modulator>
@@ -31,7 +31,7 @@ void OrderChecks() {
 	FOCCheck::Expect(sameSet, "builder order: the same module set for any order", __LINE__);
 	FOCCheck::Expect(FirstConfig::Has<Sensor> && FirstConfig::Has<Torque> && FirstConfig::Has<Modulator>,
 		"builder order: the chosen modules are held", __LINE__);
-	FOCCheck::Expect(!FirstConfig::Has<Trig>, "builder order: FastTrig is absent when not chosen", __LINE__);
+	FOCCheck::Expect(!FirstConfig::Has<Trig>, "builder order: LibraryTrig is absent when not chosen", __LINE__);
 	using PoleConfig = FOC::Tag::AbsoluteSensor::Config<float>;
 	using ZeroConfig = FOC::Tag::ZeroOffset::Config<float>;
 	FOCCheck::Expect(static_cast<const PoleConfig&>(orderFirst).polePairs == 4 && static_cast<const PoleConfig&>(orderSecond).polePairs == 4,
@@ -69,9 +69,13 @@ void StepOrderChecks() {
 }
 
 
-// A loop with the fast trigonometry option. The option is a module like the others, so it has its own tag.
-using FastLoop = FOC::Loop<+[] {
-	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().VoltageMode().SinePwm();
+// A float loop with the sine and cosine of Math/Trig.h (the default), and a float loop with the LibraryTrig option.
+using TrigLoop = FOC::Loop<+[] {
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
+}>;
+
+using LibraryLoop = FOC::Loop<+[] {
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).LibraryTrig().VoltageMode().SinePwm();
 }>;
 
 
@@ -111,9 +115,10 @@ void ResetChecks() {
 }
 
 
-// Each duty of the fast loop is in [0, 1] for the largest command of the linear range.
-void FastTrigChecks() {
-	FastLoop loop;
+// Each duty of a float loop is in [0, 1] for a command in the linear range, with either sine and cosine.
+template<typename Loop>
+void DutyRangeChecks(const char* label) {
+	Loop loop;
 	bool inRange = true;
 
 	for (int k = 0; k < 360; k++) {
@@ -124,7 +129,7 @@ void FastTrigChecks() {
 		}
 	}
 
-	FOCCheck::Expect(inRange, "FastTrig loop: duties in [0, 1] at command 0.5", __LINE__);
+	FOCCheck::Expect(inRange, label, __LINE__);
 }
 
 }
@@ -134,7 +139,8 @@ int main() {
 	OrderChecks();
 	StepOrderChecks();
 	RunningChecks();
-	FastTrigChecks();
+	DutyRangeChecks<TrigLoop>("float loop: duties in [0, 1] at command 0.5, Math/Trig.h");
+	DutyRangeChecks<LibraryLoop>("float loop: duties in [0, 1] at command 0.5, LibraryTrig");
 	ResetChecks();
 	return FOCCheck::Finish();
 }

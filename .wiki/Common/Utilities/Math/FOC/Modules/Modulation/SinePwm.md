@@ -24,10 +24,10 @@ With the voltage vector `(vd, vq)` at the electrical angle `theta` (turns):
 - duties `0.5 + phase`, linear for a phase amplitude up to 1/2 (Holtz, Proc. IEEE 1994).
 
 The sine and cosine of an IQ angle are the binary-phase tables of `IQTrig.h` (`SinPhase<Q, L>`, `CosPhase<Q, L>`), reached by
-shifting the raw turn value to the 32-bit phase. A float angle is `std::sin` and `std::cos` of `2 pi theta`, or `FastSin` and
-`FastCos` with the [FastTrig](../Option/FastTrig.md) option.
+shifting the raw turn value to the 32-bit phase. A float angle is the sine and cosine of `2 pi theta` in [Trig.h](../../../Trig.md),
+or `std::sin` and `std::cos` with the [LibraryTrig](../Option/LibraryTrig.md) option.
 
 ## Accuracy
 
-The duties agree with the same formula in double to 1.7e-7 for float (with or without FastTrig) and to 1.1e-7 for `IQ<24, 64>`
+The duties agree with the same formula in double to 1.7e-7 for float (with Trig.h or with LibraryTrig) and to 1.1e-7 for `IQ<24, 64>`
 at 200 seeded random angles (the test `TestLoopVoltage.cpp`).

@@ -1,9 +1,9 @@
 #include <Utilities/Math/FOC/Loop.h>
 
 
-// The smallest float loop with the FastTrig option, and the space vector modulator in place of the sine PWM.
+// The smallest float loop, and the space vector modulator in place of the sine PWM.
 using Modulated = FOC::Loop<+[] {
-	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().VoltageMode().SpaceVector();
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SpaceVector();
 }>;
 
 

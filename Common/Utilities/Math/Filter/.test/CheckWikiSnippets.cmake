@@ -1,7 +1,7 @@
 # Compiles every ```cpp block of the wiki pages of one module folder (.wiki/Common/Utilities/Math/<module>/, and its subfolders, as
 # <module>/Modules/...) as its own translation unit, with the host compiler and the warnings of the device flags, syntax only. The
-# module is the last argument (Filter, Signal or FOC). Page names must be unique across the subfolders, since a block's file is
-# named by its page's name.
+# module is the last argument (Filter, Signal or FOC). A page of the Math folder itself (Trig.md) is named by its file name instead, and
+# only that page is compiled. Page names must be unique across the subfolders, since a block's file is named by its page's name.
 # A block must be complete on its own: its includes, its names and its static_asserts. Blocks that are not C++ use a ```text fence and
 # are not compiled. The script fails when a block does not compile, or when a page has no C++ block. The inputs are VHAL_CXX (the host
 # compiler), VHAL_ROOT and VHAL_WORK_DIR (a folder for the blocks).
@@ -12,9 +12,15 @@ set(module "${CMAKE_ARGV${lastArgIndex}}")
 
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
-set(wikiDir "${VHAL_ROOT}/.wiki/Common/Utilities/Math/${module}")
-file(GLOB_RECURSE pages "${wikiDir}/*.md")
-list(SORT pages)
+set(mathWikiDir "${VHAL_ROOT}/.wiki/Common/Utilities/Math")
+if(module MATCHES "\\.md$")
+  set(pages "${mathWikiDir}/${module}")
+  set(module "Math")
+else()
+  set(wikiDir "${mathWikiDir}/${module}")
+  file(GLOB_RECURSE pages "${wikiDir}/*.md")
+  list(SORT pages)
+endif()
 
 set(snippetCount 0)
 set(failures 0)

@@ -1,7 +1,10 @@
-# Host tests of the math helpers that are not part of a sub-module (interpolation and random numbers). Each Test*.cpp file is one
-# executable, built with the Common include root.
+# Host tests of the math helpers that are not part of a sub-module (interpolation, random numbers and the trigonometric functions). Each
+# Test*.cpp file is one executable, built with the Common include root. The C++ blocks of Trig.md are compiled by the Filter folder's
+# CheckWikiSnippets.cmake, which takes a page of this folder by its file name.
 
 vhal_test(
   GLOB Test*.cpp
   INCLUDES
     "${VHAL_ROOT}/Common")
+
+vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Trig.md)

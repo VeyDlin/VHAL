@@ -4,6 +4,7 @@
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/SquareRoot.h>
+#include <Utilities/Math/Trig.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <cmath>
@@ -137,10 +138,18 @@ private:
 
 
 	static void AccelAngles(const Sample& sample, T& pitch, T& roll) {
-		using std::atan2;
-
 		T yz = Root(sample.accelY * sample.accelY + sample.accelZ * sample.accelZ);
-		pitch = atan2(-sample.accelX, yz) * radToDeg;
-		roll = atan2(sample.accelY, sample.accelZ) * radToDeg;
+		T pitchAngle = T(0);
+		T rollAngle = T(0);
+		if constexpr (IQType<T>) {
+			using std::atan2;
+			pitchAngle = atan2(-sample.accelX, yz);
+			rollAngle = atan2(sample.accelY, sample.accelZ);
+		} else {
+			pitchAngle = Atan2(-sample.accelX, yz);
+			rollAngle = Atan2(sample.accelY, sample.accelZ);
+		}
+		pitch = pitchAngle * radToDeg;
+		roll = rollAngle * radToDeg;
 	}
 };
