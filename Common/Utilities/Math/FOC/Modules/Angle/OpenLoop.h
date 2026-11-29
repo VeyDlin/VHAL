@@ -68,7 +68,10 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 		if constexpr (IQType<T>) {
 			return T::FromRaw(static_cast<int32>(phase >> (32 - T::q)));
 		} else {
-			return static_cast<T>(phase) * static_cast<T>(1.0 / 4294967296.0);
+			// A float rounds a phase near the top of the range up to 2^32, which is the angle 1.0: that turn is the angle 0, as the
+			// Fraction of AbsoluteSensor gives it. A double is exact here and never reaches 1.0.
+			T turns = static_cast<T>(phase) * static_cast<T>(1.0 / 4294967296.0);
+			return turns >= T(1) ? T(0) : turns;
 		}
 	}
 
@@ -141,11 +144,20 @@ struct OpenLoopRuntime {
 		if (magnitude >= R(0.5)) {
 			return ResultStatus::outOfRange;
 		}
-		// Below 0.5 turn per tick the increment is below 2^31 units in magnitude: it rounds to int32, half away from zero, and the
-		// cast to uint32 is the two's complement wrap of a negative frequency.
+		// Below 0.5 turn per tick the units are below 2^31 in magnitude, so the truncation to int32 is defined for either type. The
+		// rounding half away from zero is the remainder's test: a remainder of 1/2 or more adds one (or subtracts one for a negative
+		// count). The sum is modulo 2^32, so a value just below 2^31 rounds to 2^31, the half turn of both signs. No float to 64-bit
+		// conversion is used: on the targets that have none in hardware, it is a double routine.
 		R units = perTick * R(4294967296.0);
-		int32 rounded = static_cast<int32>(units + (units < R(0) ? R(-0.5) : R(0.5)));
-		data.increment = static_cast<uint32>(rounded);
+		int32 truncated = static_cast<int32>(units);
+		R remainder = units - static_cast<R>(truncated);
+		uint32 increment = static_cast<uint32>(truncated);
+		if (remainder >= R(0.5)) {
+			increment += 1u;
+		} else if (remainder <= R(-0.5)) {
+			increment -= 1u;
+		}
+		data.increment = increment;
 		return ResultStatus::ok;
 	}
 };

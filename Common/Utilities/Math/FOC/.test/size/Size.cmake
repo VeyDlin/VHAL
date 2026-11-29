@@ -34,6 +34,12 @@ set(vhalSizeRows
   "smallest loop, float, library sine and cosine|SmallestFloatLibm.cpp"
   "smallest loop, float, FastTrig|SmallestFloatFastTrig.cpp"
   "smallest loop, IQ<24, 64>|SmallestIq64.cpp"
+  "smallest loop, float, FastTrig, space vector in place of the sine PWM|SmallestSpaceVectorFastTrig.cpp"
+  "smallest loop, IQ<24, 64>, with bus voltage compensation|SmallestIq64Bus.cpp"
+  "smallest loop, IQ<24, 64>, with two-shunt current sensing|SmallestIq64Sense.cpp"
+  "typical current loop, float, FastTrig, two PI controllers|SizeCurrentFloatFastTrig.cpp"
+  "typical current loop, IQ<24, 64>, two PI controllers|SizeCurrentIq64.cpp"
+  "largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64>|SizeCurrentLargest.cpp"
   "resolver loop, IQ<24, 64>|ResolverIq64.cpp"
   "open loop, float, FastTrig|OpenLoopFastTrig.cpp"
   "alignment, absolute sensor, IQ<24, 64>|AlignmentIq64.cpp")

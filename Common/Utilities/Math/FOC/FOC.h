@@ -8,6 +8,11 @@
 #include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
 #include <Utilities/Math/FOC/Modules/Option/FastTrig.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
+#include <Utilities/Math/FOC/Modules/Modulation/SpaceVector.h>
+#include <Utilities/Math/FOC/Modules/Bus/BusCompensation.h>
+#include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
+#include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
+#include <Utilities/Math/FOC/Modules/Torque/CurrentLoop.h>
 
 
 // The umbrella of the loop modules. A new module is one header in Modules/, one include line here, and one line in ModuleList
@@ -22,6 +27,11 @@ using ModuleList = TypeList::List<
 	Tag::VoltageMode,
 	Tag::SinePwm,
 	Tag::FastTrig,
+	Tag::SpaceVector,
+	Tag::BusCompensation,
+	Tag::CurrentSense,
+	Tag::CurrentLoop,
+	Tag::Decoupling,
 	Tag::ResolverAngle,
 	Tag::OpenLoop,
 	Tag::Alignment>;
@@ -66,7 +76,7 @@ private:
 	template<Role Played, typename Tag, typename Step>
 	static constexpr void RunOne(Step& step) {
 		if constexpr (Chain::template Has<Tag> && Tag::role == Played) {
-			step.template operator()<Tag>();
+			step.template operator()<typename Chain::template Found<Tag>>();
 		}
 	}
 
@@ -74,7 +84,7 @@ private:
 	template<typename Tag, typename Step>
 	static constexpr void AllOne(Step& step) {
 		if constexpr (Chain::template Has<Tag>) {
-			step.template operator()<Tag>();
+			step.template operator()<typename Chain::template Found<Tag>>();
 		}
 	}
 };

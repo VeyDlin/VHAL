@@ -218,9 +218,27 @@ void Rotate(float iAlpha, float iBeta, float Vd, float Vq, float electricalAngle
 `FOC::Loop<Make>` assembles the blocks of this folder that a loop needs, from the modules chosen in `FOC::LoopBuilder<T>`. The smallest
 loop is an absolute angle sensor, a voltage torque path and a sine modulator: [Loop](Loop.md) and [LoopBuilder](LoopBuilder.md).
 
-The size table of the loop (`.test/size/Size.cmake`) has the smallest loops: float with the library sine, float with FastTrig,
-and `IQ<24, 64>`, and one typical row for each of `ResolverAngle` (IQ), `OpenLoop` (float with FastTrig) and `Alignment` (IQ). The
-largest configuration comes with the modules that add it.
+The size table of the loop is `.test/size/Size.cmake`, and these are all its rows. Each cost is the program minus a baseline with no
+loop, in bytes at `-Os`: the text is code and constants, the RAM is data plus bss (the loop object). The Cortex-M4 rows are measured
+with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
+
+| Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---:|---:|---:|---:|
+| smallest loop, float, library sine and cosine | 4628 | 36 | 9016 | 36 |
+| smallest loop, float, FastTrig | 824 | 36 | 4736 | 36 |
+| smallest loop, IQ<24, 64> | 748 | 36 | 956 | 36 |
+| smallest loop, float, FastTrig, space vector in place of the sine PWM | 920 | 36 | 4860 | 36 |
+| smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
+| smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
+| typical current loop, float, FastTrig, two PI controllers | 1340 | 140 | 6212 | 140 |
+| typical current loop, IQ<24, 64>, two PI controllers | 2592 | 140 | 2644 | 140 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3028 | 152 | 3164 | 152 |
+| resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
+| open loop, float, FastTrig | 752 | 44 | 5408 | 44 |
+| alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
+
+The float typical row had 532 bytes of RAM before the square root without `errno` (`SquareRoot.h`): its `errno`, stdio state and
+the `__sf` of the library were linked through `std::sqrt`. It is now 140 bytes on both CPUs, with no such symbol in the image.
 
 
 ### 3. PWM Generation

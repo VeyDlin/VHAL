@@ -29,6 +29,26 @@ void CheckWideProductBeyondRange() {
 }
 
 
+// WideScaleExact is WideScale without the division: they agree on every value inside the range of the clamp (2^32 - 1), the
+// coefficients of IQ24 and IQ16, and the ties, which both round away from zero. Checked at each value and coefficient pair below.
+void CheckWideScaleExact() {
+	const Value half = Value::FromFloat(0.5f);
+	const Value negativeHalf = Value::FromFloat(-0.5f);
+	const Value threeQuarters = Value::FromFloat(0.75f);
+	const Value tiny = Value::FromRaw(1);
+	const Value coefficients[4] = {half, negativeHalf, threeQuarters, tiny};
+	const int64_t values[8] = {0, 1, -1, 3, -3, 100 * 16777216LL, -72 * 16777216LL, 4294967290LL};
+
+	bool agree = true;
+	for (const Value& coefficient : coefficients) {
+		for (int64_t value : values) {
+			agree = agree && Value::WideScaleExact(value, coefficient) == Value::WideScale(value, coefficient);
+		}
+	}
+	VHAL_CHECK_EQ(agree ? 1 : 0, 1);
+}
+
+
 void CheckWideScale() {
 	// 100 (a wide value, raw 100 * 2^24, inside the int32 range) times 0.5 is 50.
 	const int64_t wide = static_cast<int64_t>(100) * 16777216;
@@ -113,6 +133,7 @@ void CheckFromWideSaturatesOnce() {
 int main() {
 	CheckWideProductBeyondRange();
 	CheckWideScale();
+	CheckWideScaleExact();
 	CheckWideDivide();
 	CheckWideInputsAreClamped();
 	CheckNegativeTies();
