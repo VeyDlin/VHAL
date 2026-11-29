@@ -317,7 +317,7 @@ protected:
 		txDataNeed = size;
 		txDataPointer = buffer;
 		txDataCounter = 0;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 
 		if (parameters.mode == Mode::Slave || size == 1) {
@@ -329,7 +329,7 @@ protected:
 		for (; txDataCounter < txDataNeed; txDataCounter++) {
 			// Wait for TX FIFO empty (FSR bit 0)
 			while(!(spiHandle->FSR & (1 << 0))) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					txState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -340,7 +340,7 @@ protected:
 
 		// Wait for SPI not busy (FSR bit 4)
 		while(spiHandle->FSR & (1 << 4)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				txState = ResultStatus::ready;
 				return ResultStatus::timeout;
 			}
@@ -372,13 +372,13 @@ protected:
 		rxState = ResultStatus::busy;
 		rxDataNeed = size;
 		rxDataPointer = buffer;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 
 		for (rxDataCounter = 0; rxDataCounter < rxDataNeed; rxDataCounter++) {
 			// Send dummy byte to generate clock
 			while(!(spiHandle->FSR & (1 << 0))) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					rxState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -387,7 +387,7 @@ protected:
 
 			// Wait for SPI not busy (FSR bit 4)
 			while(spiHandle->FSR & (1 << 4)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					rxState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -421,7 +421,7 @@ protected:
 		rxDataNeed = size;
 		rxDataPointer = rxBuffer;
 		rxDataCounter = 0;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 
 		if (parameters.mode == Mode::Slave || size == 1) {
@@ -448,7 +448,7 @@ protected:
 				isTxAllowed = true;
 			}
 
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				txState = ResultStatus::ready;
 				rxState = ResultStatus::ready;
 				return ResultStatus::timeout;

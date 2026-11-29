@@ -232,9 +232,9 @@ private:
 
 	// Wait for a specific STS bit to be set, with timeout
 	inline ResultStatus WaitFlag(uint32 flag) {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (!(i2cHandle->I2C_STS & flag)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -244,9 +244,9 @@ private:
 
 	// Wait for a specific STS bit to be cleared, with timeout
 	inline ResultStatus WaitFlagClear(uint32 flag) {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (i2cHandle->I2C_STS & flag) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -280,12 +280,12 @@ private:
 
 	// Wait for TXE flag with error checking
 	inline ResultStatus WaitTXE() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (!(i2cHandle->I2C_STS & (1 << 6))) { // TXE
 			if (CheckErrors() != ResultStatus::ok) {
 				return ResultStatus::error;
 			}
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -295,12 +295,12 @@ private:
 
 	// Wait for RXNE flag with error checking
 	inline ResultStatus WaitRXNE() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (!(i2cHandle->I2C_STS & (1 << 5))) { // RXNE
 			if (CheckErrors() != ResultStatus::ok) {
 				return ResultStatus::error;
 			}
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -310,12 +310,12 @@ private:
 
 	// Wait for BTF (Byte Transfer Finished) flag
 	inline ResultStatus WaitBTF() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (!(i2cHandle->I2C_STS & (1 << 2))) { // BTF
 			if (CheckErrors() != ResultStatus::ok) {
 				return ResultStatus::error;
 			}
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -325,9 +325,9 @@ private:
 
 	// Wait for bus not busy
 	inline ResultStatus WaitBusNotBusy() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (i2cHandle->I2C_STS & (1 << 13)) { // BUSY
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}

@@ -208,9 +208,9 @@ private:
 	static constexpr uint32 MtpTimeout = 1000; // ms
 
 	bool WaitBusy() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (flashHandle->MTP_SR & 0x02) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(MtpTimeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, MtpTimeout)) {
 				return false;
 			}
 		}
