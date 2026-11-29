@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // InvenSense/TDK MPU-6886 accelerometer and gyroscope on I2C, as on the M5StickC PLUS2 (I2C0, SDA 21, SCL 22, address
@@ -365,7 +366,6 @@ private:
 
 
 	static int16 ToInt16(const uint8* raw, uint32 index) {
-		uint16 value = static_cast<uint16>((static_cast<uint16>(raw[index]) << 8) | raw[index + 1]);
-		return static_cast<int16>(value);
+		return static_cast<int16>(ByteConverter::Get<uint16, ByteOrder::big>(raw, index));
 	}
 };
