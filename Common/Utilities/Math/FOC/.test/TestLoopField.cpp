@@ -310,6 +310,18 @@ void MtpaDecouplingChecks(const char* label) {
 	FOCCheck::Report((std::string(label) + ": Mtpa() constant from Decoupling is psi / (2 (Lq - Ld))").c_str(), std::fabs(c - 1.0),
 		4.0 * Epsilon<T>() * 1.0, __LINE__);
 	FOCCheck::Expect(data.subtract, (std::string(label) + ": Mtpa() from Decoupling subtracts for Lq > Ld").c_str(), __LINE__);
+
+	// The three coefficients share the scale 2 pi fs / Vbus, which cancels, so Mtpa() gives the constant of Mtpa(psi, Ld, Lq). Each value
+	// is rounded once from a double within a few 1e-16 of 1.0, which rounds to 1.0 in both types: the bound is 0.
+	using Explicit = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Mtpa(motorPsi, motorLd, motorLq).SinePwm();
+	}>;
+	Explicit explicitDrive;
+	const typename FOC::Tag::Mtpa::template Data<T, typename Explicit::Config>& explicitData =
+		FOC::LoopAccess::ConstDataOf<FOC::Tag::Mtpa>(explicitDrive);
+	FOCCheck::Expect(data.current == explicitData.current,
+		(std::string(label) + ": Mtpa() from Decoupling equals Mtpa(psi, Ld, Lq) for one motor").c_str(), __LINE__);
 }
 
 

@@ -46,6 +46,7 @@ set(vhalSizeRows
   "smallest speed track loop: position over speed on the voltage path, IQ<24, 64>|SizePositionScaleIq64.cpp"
   "typical speed loop, IQ<24, 64>, current loop and speed loop|SizeSpeedIq64.cpp"
   "largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64>|SizePositionLargestIq64.cpp"
+  "current loop with Mtpa and decoupling, IQ<24, 64>|SizeMtpaDecouplingIq64.cpp"
   "typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64>|SizeFieldIq64.cpp"
   "largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64>|SizeFieldLargestIq64.cpp"
   "resolver loop, IQ<24, 64>|ResolverIq64.cpp"
