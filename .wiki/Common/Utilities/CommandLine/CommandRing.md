@@ -31,7 +31,7 @@ class CommandRing {
 
 - The positions (`written`, `consumed`, `interruptAt`) and the counts are `uint32` on every target, so the host runs the arithmetic of a 32-bit target. They wrap at 2^32.
 - A byte's index is its position modulo the size. Only a power-of-two size divides 2^32, so each slot keeps its index across the wrap. That is why the size must be a power of two.
-- Positions are compared only through `Reached(position, place)`, which is true when `position - place`, read as a signed 32-bit value, is not negative. Two positions of the ring are at most `Size` apart, and `Size` is at most 2^30, so that difference is exact. A ring of 2^31 bytes could reach a difference of 2^31, which reads as negative, so the bound is 2^30. No ordered comparison of two raw positions is left in the class. A distance, such as the fill `written - consumed`, is an unsigned difference.
+- Positions are compared only through `Ticks::Reached(position, place)` (`Common/Utilities/Time/Ticks.h`), which is true when `position - place`, read as a signed 32-bit value, is not negative. Two positions of the ring are at most `Size` apart, and `Size` is at most 2^30, so that difference is exact. A ring of 2^31 bytes could reach a difference of 2^31, which reads as negative, so the bound is 2^30. No ordered comparison of two raw positions is left in the class. A distance, such as the fill `written - consumed`, is an unsigned difference.
 - `Size` above 2^30 is a compile error (`a command line input ring holds at most 2^30 bytes`).
 - The start position is for tests. `CommandRing<4> ring{0xFFFFFFFDu};` starts three positions short of the wrap, so a few bytes cross it.
 

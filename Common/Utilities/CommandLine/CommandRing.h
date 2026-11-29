@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Time/Ticks.h>
 #include <atomic>
 #include <cstddef>
 
@@ -57,7 +58,7 @@ struct CommandRingSizeOf<First, Rest...> : CommandRingSizeOf<Rest...> {
 //
 // The positions and the lost count are uint32 on every target, so they wrap at 2^32 on the host too. The index of a byte is its position
 // modulo the size. Only a power-of-two size divides 2^32, so each slot keeps its index across the wrap. Positions are compared only
-// through Reached, which compares them modulo 2^32. The ring holds at most 2^30 bytes, so the signed difference of two positions is
+// through Ticks::Reached, which compares them modulo 2^32. The ring holds at most 2^30 bytes, so the signed difference of two positions is
 // exact: it is at most 2^30 in size, and a difference of 2^31 would read as negative.
 //
 // RingBuffer.h does not fit. Each of its operations masks interrupts, which Feed must not do from an interrupt. It also has no
@@ -130,7 +131,7 @@ public:
 		// The count is read after written, so a press published before the byte at its place is seen here.
 		uint32 next = interruptTaken.load(std::memory_order_relaxed);
 
-		if (interruptCount.load(std::memory_order_acquire) != next && Reached(taken, interruptAt[next % 2])) {
+		if (interruptCount.load(std::memory_order_acquire) != next && Ticks::Reached(taken, interruptAt[next % 2])) {
 			return false;
 		}
 
@@ -149,7 +150,7 @@ public:
 			return false;
 		}
 
-		if (!Reached(consumed.load(std::memory_order_relaxed), interruptAt[next % 2])) {
+		if (!Ticks::Reached(consumed.load(std::memory_order_relaxed), interruptAt[next % 2])) {
 			return false;
 		}
 
@@ -171,7 +172,7 @@ public:
 		uint32 next = interruptTaken.load(std::memory_order_relaxed);
 		uint32 place = interruptAt[next % 2];
 
-		if (Reached(place, consumed.load(std::memory_order_relaxed))) {
+		if (Ticks::Reached(place, consumed.load(std::memory_order_relaxed))) {
 			consumed.store(place, std::memory_order_release);
 		}
 
@@ -187,7 +188,7 @@ public:
 		uint32 end = written.load(std::memory_order_acquire);
 		uint32 next = interruptTaken.load(std::memory_order_relaxed);
 
-		if (interruptCount.load(std::memory_order_acquire) != next && Reached(end, interruptAt[next % 2])) {
+		if (interruptCount.load(std::memory_order_acquire) != next && Ticks::Reached(end, interruptAt[next % 2])) {
 			end = interruptAt[next % 2];
 		}
 
@@ -210,13 +211,5 @@ public:
 		uint32 lost = total - lostSeen;
 		lostSeen = total;
 		return lost;
-	}
-
-
-private:
-	// True when position is at or past place. The positions wrap, so the order comes from their signed difference. Two positions of the
-	// ring are at most Size apart, and Size is at most 2^30, so that difference is exact.
-	static bool Reached(uint32 position, uint32 place) {
-		return static_cast<int32>(position - place) >= 0;
 	}
 };

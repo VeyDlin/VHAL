@@ -256,6 +256,20 @@ void ReadyPerPolicy() {
 }
 
 
+// A static queue of each mode is constant-initialized: the constinit declarations do not compile when the constructor is not constexpr,
+// and each queue starts empty with no start-up code.
+constinit PacketQueue<4, 2> constinitLocked;
+constinit PacketQueue<4, 2, Memory::Inside, RingAccess::singleWriter> constinitSingleWriter;
+constinit PacketQueue<4, 2, Memory::Inside, RingAccess::callerLocked> constinitCallerLocked;
+
+
+void ConstinitQueuesStartEmpty() {
+	VHAL_CHECK(constinitLocked.Empty());
+	VHAL_CHECK(constinitSingleWriter.Empty());
+	VHAL_CHECK(constinitCallerLocked.Empty());
+}
+
+
 template <RingAccess Access, uint16 Slots>
 void RunModel(uint32 seed, uint32 steps) {
 	constexpr std::size_t slotBytes = 8;
@@ -383,6 +397,7 @@ int main() {
 
 	ExternalArraysInCallerLocked();
 	ReadyPerPolicy();
+	ConstinitQueuesStartEmpty();
 
 	RunModel<RingAccess::locked, 1>(11, 3000);
 	RunModel<RingAccess::locked, 5>(12, 3000);
