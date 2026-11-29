@@ -116,6 +116,7 @@ inline ResultStatus DecodeElement(const FieldDescriptor& field, const uint8* byt
 	}
 
 	const uint64 value = ByteConverter::Get<ByteOrder::little>(bytes, 0, field.width);
+	// The count is the width of a scalar field, which is never zero.
 	std::memcpy(target, &value, field.width);
 	return ResultStatus::ok;
 }
@@ -166,6 +167,7 @@ inline void EncodeElement(const FieldDescriptor& field, const uint8* source, uin
 	}
 
 	uint64 value = 0;
+	// The count is the width of a scalar field, which is never zero.
 	std::memcpy(&value, source, field.width);
 	ByteConverter::Put<ByteOrder::little>(bytes, 0, value, field.width);
 }

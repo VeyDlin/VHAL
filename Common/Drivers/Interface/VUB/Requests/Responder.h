@@ -555,6 +555,7 @@ public:
 		if constexpr (Plan::answerHealth) {
 			if (this->builtInReply.held && this->builtInReply.length == 0) {
 				uint8* at = this->builtInReply.bytes.data() + RequestWire::FinalHeader;
+				// The count is the constant StackCountersBytes, which is never zero.
 				std::memcpy(at, reinterpret_cast<const uint8*>(&counters), BuiltInWire::StackCountersBytes);
 				PutLe16(at + BuiltInWire::StackCountersBytes, refused);
 				PutLe16(at + BuiltInWire::StackCountersBytes + 2, lateReplies);
