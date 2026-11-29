@@ -6,9 +6,6 @@
 
 template<typename T> class BLETypedCharacteristic: public BLEFixedLengthCharacteristic {
 public:
-	using BLECharacteristic::setValue;
-	using BLECharacteristic::value;
-
 	BLETypedCharacteristic(const char *uuid, unsigned char properties);
 
 	bool setValue(T value);

@@ -71,6 +71,9 @@ public:
 		return this->_valueSize;
 	}
 
+	// Typed characteristics hide these overloads on purpose, to be set and read by their type. GCC reports the hiding here.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Woverloaded-virtual"
 	virtual unsigned const char* value() const {
 		return this->_value;
 	}
@@ -125,6 +128,8 @@ public:
 		return success;
 	}
 
+
+#pragma GCC diagnostic pop
 
 	bool subscribed() {
 		return this->_subscribed;
