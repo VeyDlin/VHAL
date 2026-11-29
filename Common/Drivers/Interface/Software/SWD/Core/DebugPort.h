@@ -56,7 +56,7 @@ public:
 		if (apSel == currentAP && apBank == currentBank) {
 			return;
 		}
-		Write(false, 2, ((apSel & 0xff) << 24) || ((apBank & 0xf) << 4));
+		Write(false, 2, ((apSel & 0xff) << 24) | ((apBank & 0xf) << 4));
 		currentAP = apSel;
 		currentBank = apBank;
 	}
