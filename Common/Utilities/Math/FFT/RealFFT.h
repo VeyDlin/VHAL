@@ -2,7 +2,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/FFT/SampleSource.h>
 #include <Utilities/Math/IQMath/IQ.h>
-#include <cmath>
+#include <Utilities/Math/SquareRoot.h>
 #include <type_traits>
 
 
@@ -447,7 +447,7 @@ private:
 			return Number::FromRaw(static_cast<int32>(scaled));
 		} else {
 			const Number scale = FFTDetail::FromReal<Number>(amplitudeScale);
-			return std::sqrt(value.re * value.re + value.im * value.im) * scale;
+			return SquareRoot(value.re * value.re + value.im * value.im) * scale;
 		}
 	}
 };

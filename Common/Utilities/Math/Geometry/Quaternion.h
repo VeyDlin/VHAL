@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <Utilities/Math/Matrix/Matrix.h>
+#include <Utilities/Math/SquareRoot.h>
 
 
 // A rotation as an angle about an axis. The angle is in radians, in [0, pi] when it comes from a unit quaternion. The axis is a unit
@@ -59,7 +60,7 @@ struct Quaternion {
 		T scaledX = x / largest;
 		T scaledY = y / largest;
 		T scaledZ = z / largest;
-		return largest * std::sqrt(scaledW * scaledW + scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
+		return largest * SquareRoot(scaledW * scaledW + scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
 	}
 
 	// The unit quaternion in the direction of this one. The zero quaternion gives the identity. The components are divided by the largest
@@ -107,7 +108,7 @@ struct Quaternion {
 		T scaledX = axis.elements[0] / largest;
 		T scaledY = axis.elements[1] / largest;
 		T scaledZ = axis.elements[2] / largest;
-		T scaledLength = std::sqrt(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
+		T scaledLength = SquareRoot(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
 
 		T halfAngle = angle / T{2};
 		T sine = std::sin(halfAngle);
@@ -131,7 +132,7 @@ struct Quaternion {
 			T scaledX = x / largest;
 			T scaledY = y / largest;
 			T scaledZ = z / largest;
-			vectorLength = largest * std::sqrt(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
+			vectorLength = largest * SquareRoot(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
 		}
 
 		AxisAngle<T> result;

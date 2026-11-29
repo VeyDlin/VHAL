@@ -1,7 +1,7 @@
 #pragma once
-#include <cmath>
 #include <cstddef>
 #include <Utilities/Math/Matrix/Matrix.h>
+#include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 
@@ -28,7 +28,7 @@ public:
 				return ResultStatus::singular;
 			}
 
-			T root = std::sqrt(diagonal);
+			T root = SquareRoot(diagonal);
 			decomposition.lower(column, column) = root;
 			for (std::size_t row = column + 1; row < N; row++) {
 				T value = input(row, column);

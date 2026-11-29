@@ -1,7 +1,7 @@
 # Measures what the matrix core and the LU and Cholesky solvers cost on a Cortex-M4 with single and double precision, in bytes. Each row
 # is a program that uses the operations of one size minus a baseline program with the same input and output and no matrix operation, so
 # the table gives the cost of the operations and not of the surrounding code. Text is the code and the constant tables; RAM is data plus
-# bss, which the operations keep none of except the C library block that the square root of the Cholesky factor uses. The script prints
+# bss, which the operations keep none of. The script prints
 # a markdown table, fails when a row grows above its text or RAM limit, and fails when a program does not build. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or older
 # than GCC 14.
 cmake_minimum_required(VERSION 3.25)
@@ -55,9 +55,8 @@ function(vhalSizeRowCost resultVar kind source size scalar)
 endfunction()
 
 
-# The limits of each row, in bytes of text and of RAM. A row above a limit fails the script. The RAM of the Cholesky rows is the C
-# library's impure data and stdio streams (_impure_data, 392 bytes), which the square root reaches through errno on its error path;
-# any image that calls sqrt pays it once, not per factor.
+# The limits of each row, in bytes of text and of RAM. A row above a limit fails the script. The Cholesky square root is SquareRoot,
+# which has no errno, so the Cholesky rows hold no RAM.
 set(vhalSizeLimit_MatrixCore_3_float 440)
 set(vhalSizeLimit_MatrixCore_3_double 1148)
 set(vhalSizeLimit_MatrixCore_6_float 448)
@@ -66,11 +65,11 @@ set(vhalSizeLimit_LuFactor_3_float 680)
 set(vhalSizeLimit_LuFactor_3_double 2188)
 set(vhalSizeLimit_LuFactor_6_float 692)
 set(vhalSizeLimit_LuFactor_6_double 2168)
-set(vhalSizeLimit_CholeskyFactor_6_float 620)
-set(vhalSizeLimit_CholeskyFactor_6_double 2680)
+set(vhalSizeLimit_CholeskyFactor_6_float 524)
+set(vhalSizeLimit_CholeskyFactor_6_double 2204)
 
-set(vhalSizeRamLimit_CholeskyFactor_6_float 392)
-set(vhalSizeRamLimit_CholeskyFactor_6_double 392)
+set(vhalSizeRamLimit_CholeskyFactor_6_float 0)
+set(vhalSizeRamLimit_CholeskyFactor_6_double 0)
 
 message("")
 message("| Operation | Size | Scalar | M4 text | M4 RAM |")

@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/SquareRoot.h>
 #include <cmath>
 
 
@@ -244,7 +245,7 @@ public:
 
 	void Update(const Sample& sample) {
 		float accel[3] = { sample.accelX, sample.accelY, sample.accelZ };
-		float gyroNorm = std::sqrt(sample.gyroX * sample.gyroX + sample.gyroY * sample.gyroY
+		float gyroNorm = SquareRoot(sample.gyroX * sample.gyroX + sample.gyroY * sample.gyroY
 			+ sample.gyroZ * sample.gyroZ);
 
 		if (!hasPrevious) {
@@ -272,7 +273,7 @@ public:
 		}
 		previousTimeUs = sample.timestampUs;
 
-		float jerkMag = std::sqrt(jerk[0] * jerk[0] + jerk[1] * jerk[1] + jerk[2] * jerk[2]);
+		float jerkMag = SquareRoot(jerk[0] * jerk[0] + jerk[1] * jerk[1] + jerk[2] * jerk[2]);
 		uint32 peakAxis = 0;
 		for (uint32 axis = 1; axis < 3; axis++) {
 			if (std::fabs(jerk[axis]) > std::fabs(jerk[peakAxis])) {
