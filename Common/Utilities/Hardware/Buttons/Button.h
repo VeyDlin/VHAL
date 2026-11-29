@@ -29,6 +29,7 @@ public:
 			rawState = newRawState;
 			lastChangeTime = currentTime;
 		}
+		// The times are std::chrono durations, which Ticks does not take: the difference stays signed here.
 		if (rawState != currentState && (currentTime - lastChangeTime) >= debounceTime) {
 			currentState = rawState;
 		}
