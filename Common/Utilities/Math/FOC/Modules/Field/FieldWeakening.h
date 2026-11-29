@@ -4,11 +4,13 @@
 #include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/IQMath/IQSqrt.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 
@@ -89,9 +91,118 @@ constexpr FieldWeakeningConstants<T> MakeFieldWeakeningConstants(T crossD, T cro
 }
 
 
+// The IQ bounds of the tick, in integers. The radius is M = limit / |speed| at the scale Q, one wide quotient. The q bound is
+// M / crossD, a product of two raw values (its own bound fits when the product is at most the largest raw value); when M itself is beyond
+// the range, the q bound is limit / (crossD |speed|) by one quotient, and it is still formed. The d bound needs M in the range: then
+// R = sqrt(M^2 - (crossD iq)^2) is the digit-by-digit root of IQSqrt.h on the uint64 difference of the two squares (both at the scale
+// 2Q, the square of M at most 2^62), and its ends centre -+ R / crossD are formed in int64 and left off when one leaves the range.
+template<RealType T>
+constexpr FieldWeakeningBounds<T> FieldWeakeningLimitIq(const FieldWeakeningConstants<T>& constants, T limit, T magnitudeSpeed, T iq) {
+	FieldWeakeningBounds<T> bounds;
+	const int64 rounding = int64(1) << (T::q - 1);
+	const int64 speedRaw = static_cast<int64>(magnitudeSpeed.raw);
+	const int64 invD = static_cast<int64>(constants.invD.raw);
+	const int64 invQd = static_cast<int64>(constants.invQd.raw);
+	const int64 radius = T::WideDivide(static_cast<int64>(limit.raw), magnitudeSpeed);
+
+	bool qFits = false;
+	int64 iqRaw = 0;
+	if (radius <= static_cast<int64>(IQDetail::maxRaw)) {
+		iqRaw = (radius * invD + rounding) >> T::q;
+		qFits = iqRaw <= static_cast<int64>(IQDetail::maxRaw);
+	} else {
+		int64 scaled = static_cast<int64>(limit.raw) * invD;
+		qFits = scaled <= static_cast<int64>(IQDetail::maxRaw) * speedRaw;
+		if (qFits) {
+			iqRaw = IQDetail::DivideRaw(scaled, speedRaw);
+		}
+	}
+	if (qFits) {
+		bounds.iqBound = true;
+		bounds.iqLimit = T::FromRaw(static_cast<int32>(iqRaw));
+	}
+	if (radius > static_cast<int64>(IQDetail::maxRaw)) {
+		return bounds;
+	}
+
+	T clampedIq = iq;
+	if (bounds.iqBound) {
+		if (clampedIq > bounds.iqLimit) {
+			clampedIq = bounds.iqLimit;
+		}
+		if (clampedIq < -bounds.iqLimit) {
+			clampedIq = -bounds.iqLimit;
+		}
+	}
+	const int64 coupled = constants.crossD.WideMultiply(clampedIq);
+	const int64 magnitudeCoupled = coupled < 0 ? -coupled : coupled;
+	int64 root = 0;
+	if (magnitudeCoupled < radius) {
+		const uint64 radicand = static_cast<uint64>(radius * radius) - static_cast<uint64>(magnitudeCoupled * magnitudeCoupled);
+		root = static_cast<int64>(IQDetail::RoundedSquareRoot(radicand));
+	}
+	const int64 halfWidth = (root * invQd + rounding) >> T::q;
+	const int64 centre = static_cast<int64>(constants.centre.raw);
+	const int64 low = centre - halfWidth;
+	const int64 high = centre + halfWidth;
+	if (low < static_cast<int64>(IQDetail::minRaw) || high > static_cast<int64>(IQDetail::maxRaw)) {
+		return bounds;
+	}
+	bounds.idBound = true;
+	bounds.idLow = T::FromRaw(static_cast<int32>(low));
+	bounds.idHigh = T::FromRaw(static_cast<int32>(high));
+	return bounds;
+}
+
+
+// The float bounds of the tick. A value whose square or sum leaves the range (an infinity, or a NaN from one) leaves its bound off.
+template<RealType T>
+constexpr FieldWeakeningBounds<T> FieldWeakeningLimitReal(const FieldWeakeningConstants<T>& constants, T limit, T magnitudeSpeed, T iq) {
+	FieldWeakeningBounds<T> bounds;
+	constexpr T largest = std::numeric_limits<T>::max();
+	const T radius = limit / magnitudeSpeed;
+	const T iqLimit = radius * constants.invD;
+	if (iqLimit <= largest) {
+		bounds.iqBound = true;
+		bounds.iqLimit = iqLimit;
+	}
+	if (!(radius <= largest)) {
+		return bounds;
+	}
+
+	T clampedIq = iq;
+	if (bounds.iqBound) {
+		if (clampedIq > bounds.iqLimit) {
+			clampedIq = bounds.iqLimit;
+		}
+		if (clampedIq < -bounds.iqLimit) {
+			clampedIq = -bounds.iqLimit;
+		}
+	}
+	const T coupledIq = constants.crossD * clampedIq;
+	T radicand = (radius * radius) - (coupledIq * coupledIq);
+	if (!(radicand <= largest)) {
+		return bounds;
+	}
+	if (radicand < T(0)) {
+		radicand = T(0);
+	}
+	const T halfWidth = SquareRoot(radicand) * constants.invQd;
+	const T low = constants.centre - halfWidth;
+	const T high = constants.centre + halfWidth;
+	if (!(low >= -largest && high <= largest)) {
+		return bounds;
+	}
+	bounds.idBound = true;
+	bounds.idLow = low;
+	bounds.idHigh = high;
+	return bounds;
+}
+
+
 // The bounds of the tick for the limit (per unit), the electrical speed (turns per tick) and the q reference iq. A zero speed gives no
-// bounds. The radius M = limit / |speed| is formed with a wide division for an IQ, and a radius whose square is beyond the range does
-// not bind (the bound is left off, not saturated).
+// bounds. The radius M = limit / |speed| is the one quotient of the tick. The two bounds are checked on their own: a bound whose
+// value leaves the range of the number type is left off, and the other one still applies.
 template<RealType T>
 constexpr FieldWeakeningBounds<T> FieldWeakeningLimit(const FieldWeakeningConstants<T>& constants, T limit, T speed, T iq) {
 	FieldWeakeningBounds<T> bounds;
@@ -99,53 +210,11 @@ constexpr FieldWeakeningBounds<T> FieldWeakeningLimit(const FieldWeakeningConsta
 		return bounds;
 	}
 	T magnitudeSpeed = speed < T(0) ? -speed : speed;
-	T radius = T(0);
 	if constexpr (IQType<T>) {
-		int64 raw = T::WideDivide(static_cast<int64>(limit.raw), magnitudeSpeed);
-		if (raw > static_cast<int64>(INT32_MAX)) {
-			return bounds;
-		}
-		radius = T::FromRaw(static_cast<int32>(raw));
+		return FieldWeakeningLimitIq<T>(constants, limit, magnitudeSpeed, iq);
 	} else {
-		radius = limit / magnitudeSpeed;
+		return FieldWeakeningLimitReal<T>(constants, limit, magnitudeSpeed, iq);
 	}
-	double radiusValue = RealValue(radius);
-	if (!(radiusValue * radiusValue <= NumberRange<T>::maxAbs)) {
-		return bounds;
-	}
-
-	T iqLimit = RealProduct<T>(radius, constants.invD);
-	bounds.iqBound = true;
-	bounds.iqLimit = iqLimit;
-	T clampedIq = iq;
-	if (clampedIq > iqLimit) {
-		clampedIq = iqLimit;
-	}
-	if (clampedIq < -iqLimit) {
-		clampedIq = -iqLimit;
-	}
-
-	T coupledIq = RealProduct<T>(constants.crossD, clampedIq);
-	T radicand = T(0);
-	if constexpr (IQType<T>) {
-		radicand = T::FromWide(radius.WideMultiply(radius) - coupledIq.WideMultiply(coupledIq));
-	} else {
-		radicand = (radius * radius) - (coupledIq * coupledIq);
-	}
-	if (radicand < T(0)) {
-		radicand = T(0);
-	}
-	T root = T(0);
-	if constexpr (IQType<T>) {
-		root = sqrt(radicand);
-	} else {
-		root = SquareRoot(radicand);
-	}
-	T halfWidth = RealProduct<T>(root, constants.invQd);
-	bounds.idBound = true;
-	bounds.idLow = constants.centre - halfWidth;
-	bounds.idHigh = constants.centre + halfWidth;
-	return bounds;
 }
 
 
