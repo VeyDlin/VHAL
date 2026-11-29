@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/SquareRoot.h>
+#include <Utilities/Math/Trig.h>
 
 
 // A rotation as an angle about an axis. The angle is in radians, in [0, pi] when it comes from a unit quaternion. The axis is a unit
@@ -111,9 +112,9 @@ struct Quaternion {
 		T scaledLength = SquareRoot(scaledX * scaledX + scaledY * scaledY + scaledZ * scaledZ);
 
 		T halfAngle = angle / T{2};
-		T sine = std::sin(halfAngle);
+		T sine = Sin(halfAngle);
 		return Quaternion{
-			std::cos(halfAngle),
+			Cos(halfAngle),
 			sine * scaledX / scaledLength,
 			sine * scaledY / scaledLength,
 			sine * scaledZ / scaledLength
@@ -136,7 +137,7 @@ struct Quaternion {
 		}
 
 		AxisAngle<T> result;
-		result.angle = T{2} * std::atan2(vectorLength, sign * w);
+		result.angle = T{2} * Atan2(vectorLength, sign * w);
 		if (vectorLength > T{0}) {
 			result.axis.elements[0] = sign * x / vectorLength;
 			result.axis.elements[1] = sign * y / vectorLength;
@@ -166,10 +167,10 @@ struct Quaternion {
 			return linear.Normalized();
 		}
 
-		T omega = std::acos(cosine);
-		T sineOmega = std::sin(omega);
-		T fromWeight = std::sin((T{1} - fraction) * omega) / sineOmega;
-		T toWeight = std::sin(fraction * omega) / sineOmega;
+		T omega = Acos(cosine);
+		T sineOmega = Sin(omega);
+		T fromWeight = Sin((T{1} - fraction) * omega) / sineOmega;
+		T toWeight = Sin(fraction * omega) / sineOmega;
 		return Quaternion{
 			from.w * fromWeight + target.w * toWeight,
 			from.x * fromWeight + target.x * toWeight,

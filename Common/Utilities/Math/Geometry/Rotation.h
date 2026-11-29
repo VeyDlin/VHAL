@@ -5,6 +5,7 @@
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/SquareRoot.h>
+#include <Utilities/Math/Trig.h>
 
 
 // The rotation matrix of a unit quaternion, the standard formula (Kuipers, Quaternions and Rotation Sequences, 1999, section 5.4).
@@ -90,9 +91,9 @@ Quaternion<T> SO3Exp(const ColumnVector<3, T>& omega) {
 	}
 
 	T halfAngle = angle / T{2};
-	T scale = std::sin(halfAngle) / angle;
+	T scale = Sin(halfAngle) / angle;
 	return Quaternion<T>{
-		std::cos(halfAngle),
+		Cos(halfAngle),
 		omega.elements[0] * scale,
 		omega.elements[1] * scale,
 		omega.elements[2] * scale

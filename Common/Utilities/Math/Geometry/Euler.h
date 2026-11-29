@@ -4,6 +4,7 @@
 #include <limits>
 #include <numbers>
 #include <Utilities/Math/Geometry/Quaternion.h>
+#include <Utilities/Math/Trig.h>
 
 
 // Tait-Bryan angles in the ZYX order, intrinsic: the rotation is Rz(yaw) Ry(pitch) Rx(roll), in radians (Diebel, Representing
@@ -30,14 +31,14 @@ EulerZyx<T> ToEulerZyx(const Quaternion<T>& q) {
 		T r01 = T{2} * (q.x * q.y - q.w * q.z);
 		T r11 = T{1} - T{2} * (q.x * q.x + q.z * q.z);
 		result.pitch = sinePitch > T{0} ? std::numbers::pi_v<T> / T{2} : -std::numbers::pi_v<T> / T{2};
-		result.yaw = std::atan2(r11, r01) - std::numbers::pi_v<T> / T{2};
+		result.yaw = Atan2(r11, r01) - std::numbers::pi_v<T> / T{2};
 		result.roll = T{0};
 		return result;
 	}
 
-	result.roll = std::atan2(T{2} * (q.w * q.x + q.y * q.z), T{1} - T{2} * (q.x * q.x + q.y * q.y));
-	result.pitch = std::asin(sinePitch);
-	result.yaw = std::atan2(T{2} * (q.w * q.z + q.x * q.y), T{1} - T{2} * (q.y * q.y + q.z * q.z));
+	result.roll = Atan2(T{2} * (q.w * q.x + q.y * q.z), T{1} - T{2} * (q.x * q.x + q.y * q.y));
+	result.pitch = Asin(sinePitch);
+	result.yaw = Atan2(T{2} * (q.w * q.z + q.x * q.y), T{1} - T{2} * (q.y * q.y + q.z * q.z));
 	return result;
 }
 
@@ -49,12 +50,12 @@ Quaternion<T> FromEulerZyx(const EulerZyx<T>& angles) {
 	T halfPitch = angles.pitch / T{2};
 	T halfRoll = angles.roll / T{2};
 
-	T cosYaw = std::cos(halfYaw);
-	T sinYaw = std::sin(halfYaw);
-	T cosPitch = std::cos(halfPitch);
-	T sinPitch = std::sin(halfPitch);
-	T cosRoll = std::cos(halfRoll);
-	T sinRoll = std::sin(halfRoll);
+	T cosYaw = Cos(halfYaw);
+	T sinYaw = Sin(halfYaw);
+	T cosPitch = Cos(halfPitch);
+	T sinPitch = Sin(halfPitch);
+	T cosRoll = Cos(halfRoll);
+	T sinRoll = Sin(halfRoll);
 
 	return Quaternion<T>{
 		cosRoll * cosPitch * cosYaw + sinRoll * sinPitch * sinYaw,
