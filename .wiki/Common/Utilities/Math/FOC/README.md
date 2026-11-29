@@ -230,14 +230,16 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, float, space vector in place of the sine PWM | 936 | 36 | 4872 | 36 |
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
 | smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
+| smallest current loop with Mtpa, IQ<24, 64> | 1828 | 148 | 2252 | 148 |
 | typical current loop, float, two PI controllers | 1356 | 140 | 6240 | 140 |
 | typical current loop, IQ<24, 64>, two PI controllers | 1700 | 140 | 2024 | 140 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3136 | 152 | 3312 | 152 |
+| current loop with decoupling, IQ<24, 64> | 1968 | 148 | 2412 | 148 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3160 | 156 | 3356 | 156 |
 | smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1420 | 128 | 1724 | 128 |
 | typical speed loop, IQ<24, 64>, current loop and speed loop | 2088 | 196 | 2596 | 196 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3936 | 276 | 4316 | 276 |
-| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 5752 | 196 | 8660 | 196 |
-| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 6748 | 328 | 9756 | 328 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3972 | 280 | 4372 | 280 |
+| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 4088 | 200 | 4504 | 200 |
+| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 5052 | 332 | 5632 | 332 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
@@ -246,7 +248,9 @@ The float typical row's RAM is 140 bytes on both CPUs. Its square root is `Squar
 `__sf` of the library, which `std::sqrt` would link.
 
 The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has no division and rounds to the nearest raw value. The
-largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ.
+largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ. The field-weakening rows
+link them through the radius of the field-weakening tick (one 64-bit quotient on a tick with a speed) and through the Mtpa constant
+that `Mtpa()` takes from Decoupling at the loop's start-up. No row links a double-precision helper.
 
 
 ### 3. PWM Generation
