@@ -100,19 +100,6 @@ struct CurrentLoopOf : CurrentLoop {
 	using Runtime = CurrentLoopRuntime<Self, T, CurrentLoopOf<IdController, IqController>>;
 
 
-	// The electrical angle difference of the tick, in turns, wrapped to [-1/2, 1/2): the speed per tick.
-	template<RealType T>
-	static constexpr T WrapTurns(T turns) {
-		if (turns > T(0.5)) {
-			return turns - T(1);
-		}
-		if (turns < T(-0.5)) {
-			return turns + T(1);
-		}
-		return turns;
-	}
-
-
 	// Park in turns, the two controllers, the decoupling terms, and the circle limit.
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>& state, Bus& bus) {

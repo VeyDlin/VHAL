@@ -24,4 +24,17 @@ struct LoopOut {
 };
 
 
+// A change of an angle in turns, wrapped to [-1/2, 1/2): the difference of two electrical angles is the speed of the tick.
+template<RealType T>
+constexpr T WrapTurns(T turns) {
+	if (turns > T(0.5)) {
+		return turns - T(1);
+	}
+	if (turns < T(-0.5)) {
+		return turns + T(1);
+	}
+	return turns;
+}
+
+
 }
