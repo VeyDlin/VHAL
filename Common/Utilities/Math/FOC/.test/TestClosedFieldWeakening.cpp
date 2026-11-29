@@ -16,14 +16,14 @@
 //   the id bound at iq = 0:       id* = (R - psi) / Ld = -0.2 psi / Ld = -1.691 A, the upper bound the id reference 0 is clamped to.
 //   the voltage at the bound:     vq = w_e (Ld id* + psi) = w_e R = Vlim Vbus exactly, and vd = Rs id* (the stator drop, which the
 //                                 ellipse omits): |v| = Vlim Vbus sqrt(1 + (Rs id* / (Vlim Vbus))^2), so the excess over the limit is
-//                                 sqrt(1 + (0.2 Rs psi / (Ld Vlim Vbus))^2) - 1 = 0.41 percent. The design's margin is 2 percent: the
-//                                 excess is at most 2 percent up to 1.8 times the base speed (where the ellipse radius is psi - 1.08 mWb).
+//                                 sqrt(1 + (0.2 Rs psi / (Ld Vlim Vbus))^2) - 1 = 0.41 percent. The excess is at most 2 percent up to 1.8
+//                                 times the base speed (where the ellipse radius is psi - 1.08 mWb).
 //
 // The checks, double (the reference):
 //   (1) the speed reaches the reference within 1 percent after 3 s, and the voltage limit acted on the last tick (VoltageLimited);
 //   (2) the steady d current equals the formula id* within 2 percent of |id*|;
 //   (3) the applied voltage magnitude is at the limit: at least the limit less 0.5 percent (the integral action holds the bound), and at
-//       most the limit plus 2 percent (the design margin);
+//       most the limit plus 2 percent;
 //   (4) the measured excess agrees with the stator-drop model (the excess of the formula with the measured id) within 0.2 points.
 //
 // The bound on the resistive drop is the library's own approximation: FieldWeakening.h states that it has no resistance. Check (3)
@@ -31,10 +31,11 @@
 //
 // Float and IQ<24, 64> (derived before their runs). The loop's per-tick speed is the wrapped difference of two electrical angles, and
 // the field weakening takes its radius from that speed: R = Vlim Vbus / (p w), so a relative error e of the tick speed gives a relative
-// error e of R, and the id bound moves by R e / Ld. The angle of a tick is the mechanical angle, rounded (float: half an ulp of [4, 8)
-// turns, 2^-22, times 8 pole pairs, plus the rounding of the product, 2^-22, so 9 2^-22 turns; IQ: half an LSB of Q24 times 8, which is
-// 2^-22 turns exactly). Each tick's difference carries at most twice that angle error, so e = 2 delta / s_tick with
-// s_tick = p w / (2 pi 20 kHz) = 0.0395 turns per tick at the test speed. For float, e = 1.09e-4 and the id bound moves by 7.4e-4 A; for IQ,
+// error e of R, and the id bound moves by R e / Ld. The mechanical angle is wrapped to [0, 1) turns and rounded to 2^-25 turns (a float, and
+// an IQ<24, 64> to half an LSB, the same). The electrical angle is its product with the 8 pole pairs: a float rounds the product, which is in
+// [4, 8), to 2^-22 turns, so the electrical angle of a tick carries 2^-22 + 2^-22 = 2^-21 turns; an IQ product is exact on the grid, and the
+// electrical angle carries 8 2^-25 = 2^-22 turns. Each tick's difference carries at most twice that error, so e = 2 delta / s_tick with
+// s_tick = p w / (2 pi 20 kHz) = 0.0395 turns per tick at the test speed. For float, e = 2.4e-5 and the id bound moves by 1.6e-4 A; for IQ,
 // e = 1.2e-5 and the move is 8e-5 A. The coefficients of IQ (crossQd = 1.497, crossPsi = 12.66) are stored with an LSB of 2^-24, a relative
 // error below 1e-7, so they move the id bound by less than 1e-6 A. The bounds are then:
 //   id:                 2 percent of |id*| + R e / Ld + 1e-6 A;
@@ -42,10 +43,8 @@
 //   speed, voltage:    the double bounds (the speed reference is rounded to 2^-24 turns per period, a relative error of 1e-6 of the reference
 //                      speed, which is far below 1 percent, and the duties are rounded to 2^-25 of the bus, below 0.1 percent of the limit).
 //
-// The IQ<24, 64> run uses the same bounds. Its first run left them because the harness passed an unwrapped mechanical angle, which
-// saturated the IQ range after 128 turns (the harness now wraps the angle, see ClosedLoopHarness.h); the bounds were not changed.
-//
-// Run time: 60000 ticks per number type, a few tens of milliseconds in a host Release build.
+// The IQ<24, 64> run uses the same bounds. The harness wraps the mechanical angle to one turn before it is converted (ClosedLoopHarness.h),
+// so the IQ range holds it for any run length.
 
 
 namespace {
@@ -69,7 +68,7 @@ double IdBound(double mechanicalRadPerSecond) {
 // The relative error of the per-tick speed of a number type: 2 delta / s_tick, delta the rounding of one end angle (the header).
 template<typename T>
 double TickSpeedError() {
-	const double angle = IQType<T> ? std::ldexp(1.0, -22) : 9.0 * std::ldexp(1.0, -22);
+	const double angle = IQType<T> ? std::ldexp(1.0, -22) : std::ldexp(1.0, -21);
 	const double perTick = static_cast<double>(ClosedLoop::polePairs) * reference / (2.0 * ClosedLoop::pi) / ClosedLoop::tickRate;
 	return 2.0 * angle / perTick;
 }
