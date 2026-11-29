@@ -39,7 +39,6 @@
 // the rise, with the 10 and 90 percent samples between the model's samples moved by the bound; and the settling, with the last sample outside
 // the 2 percent band between the model's last samples outside it, moved by the bound; the run settles before the end.
 //
-// Run time: 8000 ticks per number type, and one table of impulse runs, built once.
 
 namespace {
 

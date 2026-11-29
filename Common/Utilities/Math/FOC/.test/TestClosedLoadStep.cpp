@@ -24,7 +24,6 @@
 //   (3) The return: the last sample outside 1 percent of the reference (0.4 rad/s) lies between the model's last samples outside the band, with
 //       the bound added to and taken from the distance (the return time of the model is printed).
 //
-// Run time: 24000 ticks per number type, and one table of impulse runs, built once.
 
 namespace {
 

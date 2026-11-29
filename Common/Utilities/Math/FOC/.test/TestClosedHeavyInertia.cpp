@@ -6,8 +6,8 @@
 #include <vector>
 
 
-// Scenario (c) of the closed loops: a heavy inertial load, the rotor inertia times 20 (27 x 10^-5 kg m^2), with the speed PI of the nominal
-// design (the gains are not retuned). The reference is 40 rad/s from rest, and the run is 5 s (100000 ticks, 2500 speed periods), long enough
+// Scenario (c) of the closed loops: a heavy inertial load, the rotor inertia times 20 (27 x 10^-5 kg m^2), with the speed gains of the speed
+// step, not retuned. The reference is 40 rad/s from rest, and the run is 5 s (100000 ticks, 2500 speed periods), long enough
 // for the slow mode of the heavy rotor to settle: the model's settling is 2.5 s.
 //
 // The model, its bounds and the checks are those of ClosedLoopModel.h and the speed step (TestClosedSpeedStep.cpp): each period sample of the
@@ -22,7 +22,6 @@
 // The settling ratio of the nominal and the heavy rotor is not checked separately: both runs are checked pointwise against the model with
 // their bounds, so their settling times are bounded by the same model, and the ratio of two bounded values adds no check of its own.
 //
-// Run time: 100000 ticks per number type, and one table of impulse runs over the whole run.
 
 namespace {
 
