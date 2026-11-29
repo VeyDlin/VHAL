@@ -1,6 +1,6 @@
 #pragma once
-#include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/DataTypes.h>
+#include <array>
 #include <cstddef>
 #include <span>
 
@@ -15,34 +15,45 @@ class EchoQueue {
 
 
 public:
-	// Stores a copy of the payload. Returns false when every slot is taken, or the payload is longer than a slot; the payload is then not
-	// stored.
+	// Stores a copy of the payload. Returns false when every slot is taken; the payload is then not stored.
 	bool Push(std::span<const uint8> payload) {
-		return queue.Push(payload, 0) == ResultStatus::ok;
+		if (count == Slots || payload.size() > PayloadBytes) {
+			return false;
+		}
+
+		std::size_t tail = (head + count) % Slots;
+		lengths[tail] = payload.size();
+		for (std::size_t index = 0; index < payload.size(); index++) {
+			slots[tail][index] = payload[index];
+		}
+
+		count++;
+		return true;
 	}
 
 
 	// The oldest stored payload. Valid while Count() is above zero.
 	std::span<const uint8> Front() const {
-		std::span<const uint8> packet;
-		uint8 flags = 0;
-		queue.Front(packet, flags);
-		return packet;
+		return std::span<const uint8>(slots[head].data(), lengths[head]);
 	}
 
 
 	// Removes the oldest payload.
 	void Pop() {
-		queue.Pop();
+		head = (head + 1) % Slots;
+		count--;
 	}
 
 
 	std::size_t Count() const {
-		return queue.Count();
+		return count;
 	}
 
 
 private:
-	PacketQueue<PayloadBytes, static_cast<uint16>(Slots), Memory::Inside, RingAccess::callerLocked> queue;
+	std::array<std::array<uint8, PayloadBytes>, Slots> slots{};
+	std::array<std::size_t, Slots> lengths{};
+	std::size_t head = 0;
+	std::size_t count = 0;
 };
 }
