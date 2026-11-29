@@ -119,7 +119,13 @@ public:
 
 
 	// The tick rate of the cascade. The innermost level takes it, and the outer level takes tick / Ratio when it is variable.
-	Cascade& SetTickFrequency(uint32 hertz) {
+	// Every variable level is checked before any is set: the first refusal is returned, and nothing is applied. A tick below Ratio gives the
+	// outer level a rate of zero, which is refused (invalidParameter).
+	ResultStatus SetTickFrequency(uint32 hertz) {
+		ResultStatus status = CheckTickFrequency(hertz);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 		if constexpr (Detail::IsCascade<Inner>::value) {
 			inner.SetTickFrequency(hertz);
 		} else if constexpr (Inner::template Has<Tag::VariableRate>) {
@@ -128,7 +134,25 @@ public:
 		if constexpr (Outer::template Has<Tag::VariableRate>) {
 			outer.SetSamplingFrequency(hertz / Ratio);
 		}
-		return *this;
+		return ResultStatus::ok;
+	}
+
+
+	// The first refusal of the levels for a tick, from the outermost level, without applying anything.
+	ResultStatus CheckTickFrequency(uint32 hertz) const {
+		if constexpr (Outer::template Has<Tag::VariableRate>) {
+			ResultStatus status = outer.CheckSamplingFrequency(hertz / Ratio);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+		if constexpr (Detail::IsCascade<Inner>::value) {
+			return inner.CheckTickFrequency(hertz);
+		} else if constexpr (Inner::template Has<Tag::VariableRate>) {
+			return inner.CheckSamplingFrequency(hertz);
+		} else {
+			return ResultStatus::ok;
+		}
 	}
 
 

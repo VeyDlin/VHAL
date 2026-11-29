@@ -181,8 +181,8 @@ void CheckDerivativeAtSmallestPeriod() {
 }
 
 
-// A zero sampling time: a variable rate whose period rounds to zero in iq24 (rate 10^8 Hz, period 10^-8 s, which is 0.17 LSB). The call
-// keeps the output and the state; a rate with a period above zero steps again. The setter is accepted: no quotient is formed by it.
+// A rate whose period rounds to zero in iq24 (10^8 Hz, period 10^-8 s, which is 0.17 LSB) is outOfRange, and a rate of zero is
+// invalidParameter. Both are refused and the rate stays, so the next call steps at the old rate.
 void CheckZeroPeriodKeepsState() {
 	PID::Controller<+[] {
 		return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).OutputLimits(-100.0f, 100.0f).VariableRate();
@@ -192,11 +192,9 @@ void CheckZeroPeriodKeepsState() {
 	const int32_t before = controller.Get().raw;
 	VHAL_CHECK(before > 16777216);
 
-	VHAL_CHECK(controller.SetSamplingFrequency(100000000) == ResultStatus::ok);
-	controller.SetReference(iq24::FromFloat(50.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
-	VHAL_CHECK_EQ(controller.Get().raw, before);
-
-	VHAL_CHECK(controller.SetSamplingFrequency(20000) == ResultStatus::ok);
+	// A period of 0.17 LSB is refused (outOfRange), and the rate stays at 20 kHz: the next call steps.
+	VHAL_CHECK(controller.SetSamplingFrequency(100000000) == ResultStatus::outOfRange);
+	VHAL_CHECK(controller.SetSamplingFrequency(0) == ResultStatus::invalidParameter);
 	controller.SetReference(iq24::FromFloat(50.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 	VHAL_CHECK(controller.Get().raw != before);
 }

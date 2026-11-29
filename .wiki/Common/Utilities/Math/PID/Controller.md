@@ -66,7 +66,7 @@ builder is not callable.
 | `ResultStatus SetBackCalculation(F kb)` | `BackCalculation` | Sets the gain. `outOfRange` when `kb` does not fit the number type, `invalidParameter` when `kb Ts` is outside `(0, 2)`. The old gain stays on a refusal. |
 | `ResultStatus SetDerivative(F kd)` | `Derivative` | With a `DerivativeFilter`, `outOfRange` when `kd N / (1 + N Ts)` does not fit the number type; the old gain stays. |
 | `ResultStatus SetScheduleValue(F x)` | `GainSchedule` | The schedule value that selects the gains. With a `DerivativeFilter`, `outOfRange` when the row's coefficient does not fit. |
-| `ResultStatus SetSamplingFrequency(uint32 hertz)` | `VariableRate` | Zero stops the loop. `outOfRange` for a rate at which the filter's coefficient does not fit, `invalidParameter` for a rate at which `kb Ts` reaches 2; the rate stays. |
+| `ResultStatus SetSamplingFrequency(uint32 hertz)` | `VariableRate` | A rate of zero is `invalidParameter`: a loop stops with `Freezable` (`SetFrozen`), not with a rate. `outOfRange` for a period that is below one LSB of an IQ type (it would be zero in the type), and for a rate at which the filter's coefficient does not fit; `invalidParameter` for a rate at which `kb Ts` reaches 2. A refused rate leaves the rate as it was. |
 | `SetTracking(bool active, Type value)` | `Tracking` | While active, the output is `value`. |
 | `SetSettledHandler(Handler)`, `SetUnsettledHandler(Handler)` | `Settled`, `Unsettled` | Handlers are `Controller::Handler`, a `Callback::Delegate`. |
 | `SetSettledBand(Type min, Type max, Type seconds)` | `Settled` | The error inside the band for the hold time. |

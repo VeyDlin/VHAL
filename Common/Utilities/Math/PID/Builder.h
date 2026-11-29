@@ -18,6 +18,19 @@
 namespace PID {
 
 
+// True when the period 1 / hertz of a rate is not zero in the number type: a floating type always has one, and an IQ type has one when the
+// period is at least one LSB. A rate of zero has no period, so it is not a rate that fits.
+template<typename Type>
+constexpr bool PeriodFitsRate(uint32 hertz) {
+	if constexpr (std::floating_point<Type>) {
+		return hertz > 0;
+	} else {
+		double period = hertz > 0 ? 1.0 / static_cast<double>(hertz) : 0.0;
+		return period * static_cast<double>(int64(1) << Type::q) >= 1.0;
+	}
+}
+
+
 // The modules. Each is a type, so the set of a builder is a list of types.
 namespace Tag {
 
@@ -171,12 +184,7 @@ public:
 	// The period 1 / rate of a fixed rate is at least one LSB of an IQ type, so the sampling time is never zero in the type. A floating type
 	// has no such rounding. The test is in double, which is exact for the period of an integer rate.
 	constexpr bool PeriodFits() const {
-		if constexpr (std::floating_point<Type>) {
-			return true;
-		} else {
-			double period = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
-			return period * static_cast<double>(int64(1) << Type::q) >= 1.0;
-		}
+		return PeriodFitsRate<Type>(settings.frequency);
 	}
 
 
@@ -499,7 +507,7 @@ public:
 	}
 
 
-	// The sampling rate is set at run time (SetSamplingFrequency). A rate of zero skips the step.
+	// The sampling rate is set at run time (SetSamplingFrequency). A rate of zero is refused: a loop stops with Freezable.
 	constexpr Builder<Type, ScheduleT, Tags..., Tag::VariableRate> VariableRate() const {
 		Require<"PID: VariableRate is given twice">(!Has<Tag::VariableRate>);
 		return Builder<Type, ScheduleT, Tags..., Tag::VariableRate>(settings, schedule);

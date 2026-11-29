@@ -79,11 +79,14 @@ public:
             Type currentTemp = onUpdateState(Type(0));
 
             pidController.SetReference(holdTemperature);
-            // A zero period has no frequency; the PID then keeps its previous output.
+            // A period that has no frequency (zero, or longer than a second) is not a rate: the PID keeps its previous output and this
+            // step is skipped, since a rate of zero is refused.
             std::chrono::milliseconds::rep periodMs = timeStep.count();
-            uint32 frequency = periodMs > 0 ? static_cast<uint32>(1000 / periodMs) : 0;
-            pidController.SetSamplingFrequency(frequency);
-            pidController.SetFeedback(currentTemp).Resolve();
+            uint32 frequency = (periodMs > 0 && periodMs <= 1000) ? static_cast<uint32>(1000 / periodMs) : 0;
+            if (frequency > 0) {
+                pidController.SetSamplingFrequency(frequency);
+                pidController.SetFeedback(currentTemp).Resolve();
+            }
 
             Type pidOutput = pidController.Get();
             Type controlOutput = ApplyControlMode(pidOutput);

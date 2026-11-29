@@ -337,14 +337,6 @@ public:
 		}
 
 		Type dt = SamplingTime();
-		if constexpr (Has<Tag::VariableRate> && IQType<Type>) {
-			// A sampling time that is not above zero (a rate whose period rounds to zero in the type) has no step: the call keeps the output
-			// and the state, so no quotient is formed by it. The negated test also refuses a NaN. A floating type never has a zero period
-			// from a rate (the period 1 / rate is positive), so the guard is only for IQ.
-			if (!(dt > Type(0))) {
-				return *this;
-			}
-		}
 		Type wrapped = WrappedError();
 		Type error = Signed(wrapped);
 
@@ -518,30 +510,48 @@ public:
 	// coefficient is beyond the range (outOfRange), or the back-calculation gain reaches Kb Ts = 2 (invalidParameter), is refused, and the
 	// rate stays as it was.
 	ResultStatus SetSamplingFrequency(uint32 hertz) requires (Has<Tag::VariableRate>) {
-		using Real = SetupReal<Type>;
-		Type filterGain = Type(0);
-		Type filterFeedback = Type(0);
-		if (hertz > 0) {
-			if constexpr (Has<Tag::DerivativeFilter>) {
-				if (!FilterCoefficientsAt(Real(1) / static_cast<Real>(hertz), filterGain, filterFeedback)) {
-					return ResultStatus::outOfRange;
-				}
-			}
-			if constexpr (Has<Tag::BackCalculation>) {
-				if (!BackCalculationStableAt(backCalculation.value, hertz)) {
-					return ResultStatus::invalidParameter;
-				}
-			}
+		ResultStatus status = CheckSamplingFrequency(hertz);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
+
+		using Real = SetupReal<Type>;
 		rate.value.frequency = hertz;
-		if (hertz > 0) {
-			rate.value.time = RealFrom<Type>(Real(1) / static_cast<Real>(hertz));
-			if constexpr (Has<Tag::DerivativeFilter>) {
-				derivativeFilter.value.gain = filterGain;
-				derivativeFilter.value.feedback = filterFeedback;
-			}
+		rate.value.time = RealFrom<Type>(Real(1) / static_cast<Real>(hertz));
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			Type filterGain = Type(0);
+			Type filterFeedback = Type(0);
+			FilterCoefficientsAt(Real(1) / static_cast<Real>(hertz), filterGain, filterFeedback);
+			derivativeFilter.value.gain = filterGain;
+			derivativeFilter.value.feedback = filterFeedback;
 		}
 		UpdateHolds();
+		return ResultStatus::ok;
+	}
+
+
+	// The refusal of a rate, without applying it. Zero is invalidParameter: a loop stops with Freezable, not with a rate. A period that is
+	// zero in the type (PeriodFitsRate) is outOfRange, as is a derivative filter's coefficient beyond the range. A back-calculation gain
+	// that reaches Kb Ts = 2 is invalidParameter. Cascade::SetTickFrequency checks every level with this before it applies any.
+	ResultStatus CheckSamplingFrequency(uint32 hertz) const requires (Has<Tag::VariableRate>) {
+		if (hertz == 0) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!PeriodFitsRate<Type>(hertz)) {
+			return ResultStatus::outOfRange;
+		}
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			Type filterGain = Type(0);
+			Type filterFeedback = Type(0);
+			if (!FilterCoefficientsAt(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), filterGain, filterFeedback)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (Has<Tag::BackCalculation>) {
+			if (!BackCalculationStableAt(backCalculation.value, hertz)) {
+				return ResultStatus::invalidParameter;
+			}
+		}
 		return ResultStatus::ok;
 	}
 
