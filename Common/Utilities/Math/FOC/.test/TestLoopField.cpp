@@ -68,7 +68,7 @@
 //   - zero speed: no bounds, the references are unchanged even when outside the ellipse;
 //   - the sign of the speed does not change the bounds (M uses |p|): identical bounds, exactly;
 //   - IQ only: the speed 5e-4 gives M = 200, beyond the IQ range (128): the d bound leaves the range and is left off, and the q bound
-//     M / crossD = 5.09 A still applies, within 4 eps of its value;
+//     M / crossD = 5.09 A still applies, within expected * 0.5 eps crossD + eps (the reciprocal's rounding, see the case);
 //   - limit 0: the q reference is clamped to 0 exactly.
 // A loop: the Decoupling option gives the constants, and VoltageLimited() reports the bound on the last tick. With the limit 0.5 the
 // radius is M = 50 at speed 0.01, zero references are inside the ellipse, and the flag is false. With the limit 0 the references are
@@ -454,15 +454,22 @@ void FieldWeakeningCase(const char* label) {
 	FOCCheck::Expect(clampedZero && iqZero == T(0), (std::string(label) + ": limit 0 clamps the q reference to 0").c_str(), __LINE__);
 
 	if constexpr (IQType<T>) {
-		// The speed 5e-4 turns gives M = 0.1 / 5e-4 = 200, beyond the IQ range (128). The d bound leaves the range and is left off; the q
-		// bound M / crossD = 5.09 A is in range and still applies. Bound 4 eps of its value.
+		// The speed 5e-4 turns gives M = L / s = 200 (the raw speed is 8389, so s = 5.000234e-4), beyond the IQ range (128). The d bound
+		// leaves the range and is left off; the q bound still applies.
+		// Bound, derived from the tick's arithmetic. The q bound is the raw quotient L_raw invD_raw / s_raw, where invD_raw is 1 / crossD
+		// rounded once to Q24 (MakeFieldWeakeningConstants). Its relative error is at most 0.5 LSB / invD_raw = 0.5 eps crossD, with
+		// crossD = 39.27 (eps = 2^-24, so 1.17e-6 relative). The quotient then rounds by 0.5 LSB, an absolute 0.5 eps. The bound is
+		// expected * 0.5 eps crossD + eps: expected = 5.093 A gives 5.96e-6 + 0.06e-6 = 6.0e-6.
+		// The first derivation (4 eps of the value, 1.21e-6) left out the reciprocal's rounding, and the run refused it; the measured
+		// error of 3.52e-6 is inside the corrected bound.
 		T speedSmall = FOCCheck::FromDouble<T>(5e-4);
 		FOC::FieldWeakeningBounds<T> wide = FOC::FieldWeakeningLimit<T>(constants, limit, speedSmall, T(0));
 		double expectedQ = (FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speedSmall)) / scale.kD;
 		FOCCheck::Expect(wide.iqBound, (std::string(label) + ": a radius beyond the range leaves the d bound off, the q bound applies").c_str(),
 			__LINE__);
+		double reciprocalBound = expectedQ * (0.5 * eps * scale.kD) + eps;
 		FOCCheck::Report((std::string(label) + ": q bound M / crossD beyond the d range").c_str(),
-			std::fabs(FOCCheck::ToDouble(wide.iqLimit) - expectedQ), 4.0 * eps * expectedQ, __LINE__);
+			std::fabs(FOCCheck::ToDouble(wide.iqLimit) - expectedQ), reciprocalBound, __LINE__);
 		FOCCheck::Expect(!wide.idBound, (std::string(label) + ": the d bound of that radius is left off").c_str(), __LINE__);
 	}
 }
