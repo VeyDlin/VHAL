@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <span>
 #include <string_view>
@@ -58,10 +59,7 @@ public:
 
 		std::array<uint8, 20> digest{};
 		for (uint32 i = 0; i < 5; i++) {
-			digest[i * 4] = static_cast<uint8>(state[i] >> 24);
-			digest[i * 4 + 1] = static_cast<uint8>(state[i] >> 16);
-			digest[i * 4 + 2] = static_cast<uint8>(state[i] >> 8);
-			digest[i * 4 + 3] = static_cast<uint8>(state[i]);
+			ByteConverter::Put<uint32, ByteOrder::big>(digest, i * 4, state[i]);
 		}
 
 		return digest;
@@ -88,10 +86,7 @@ private:
 		std::array<uint32, 80> w{};
 
 		for (uint32 i = 0; i < 16; i++) {
-			w[i] = (static_cast<uint32>(buffer[i * 4]) << 24) |
-				(static_cast<uint32>(buffer[i * 4 + 1]) << 16) |
-				(static_cast<uint32>(buffer[i * 4 + 2]) << 8) |
-				static_cast<uint32>(buffer[i * 4 + 3]);
+			w[i] = ByteConverter::Get<uint32, ByteOrder::big>(buffer, i * 4);
 		}
 
 		for (uint32 i = 16; i < 80; i++) {
