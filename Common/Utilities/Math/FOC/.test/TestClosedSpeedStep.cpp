@@ -1,4 +1,4 @@
-#include "ClosedLoopHarness.h"
+#include "ClosedLoopModel.h"
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
@@ -6,21 +6,40 @@
 #include <vector>
 
 
-// Scenario (a) of the closed loops: a speed step on SpeedLoop over CurrentLoop, on the sourced maxon EC 45 flat 251601 set, with
-// the decoupling of the set and the sine PWM. The plant is Simulation::PlantBuilder<double> (ClosedLoop::Plant), and the loop runs in
-// double (the reference), in float and in IQ<24, 64>. The reference is 40 rad/s (mechanical) from rest, 0.4 s, 8000 ticks.
+// Scenario (a) of the closed loops: a speed step of 40 rad/s from rest, on SpeedLoop over CurrentLoop, with the decoupling of the sourced
+// maxon EC 45 flat 251601 set and the sine PWM. The plant is ClosedLoop::Plant (the classic Runge-Kutta integrator of the library, four
+// substeps per tick). The loop runs in double (the reference), in float and in IQ<24, 64>. The run is 8000 ticks (0.4 s).
 //
-// Model: the continuous closed-loop speed model of ClosedLoopHarness.h (speed PI with gains from a 50 rad/s, zeta 0.7 design for the
-// nominal inertia, a delay of one speed period (2 ms), the current lag of 50 Hz). Its step metrics are the overshoot, the 10 to 90
-// percent rise time and the 2 percent settling time, on the speed period grid. Each metric of the simulated run is checked against the
-// model's metric, within the tolerance of the uncertainty box (the delay in [T/2, 3T/2], the current corner in [0.95, 1.05] wc, and one
-// grid sample for the times). These tolerances are computed from the model before the run. The run must also settle: its last sample
-// outside the 2 percent band comes before the end, and the final speed is within the band.
+// The model is ClosedLoop::QLoop: the library's loop mirrored tick by tick in double, the q plant held exactly over each tick, and the d
+// current taken as zero (ClosedLoopModel.h). The checked output is the shaft speed at the start of each speed period: 200 samples, one every
+// 40 ticks (2 ms).
 //
-// The values of the derivation (printed before the runs): the nominal overshoot and settling, and the box tolerances.
+// What the run and the model differ by, with the size of each term and its l1 gain (ClosedLoopModel.h, ComputeSizes). Each term is an additive
+// error of a tick in one channel; the error of a sample is the sum over the earlier ticks of each term's size times the speed's impulse
+// response from that tick, so the bound of a sample is the sum over the channels of the size times the row sum of ErrorTable.
+//   (1) The d current. The plant's d equation and q equation contain the cross terms p omega iq and p omega id. The loop's decoupling cancels
+//       them at the tick averages, so the leftovers are epsilon = p (omega iq - omega_k iq_k), which moves the d current, and
+//       -p (omega id - omega_k id_k), which moves the q current (A/s). Within a tick they are bounded by the tick times the derivatives of omega,
+//       iq and id. The derivatives of the run are the model's own equations along its trajectory (the envelope) plus the bounds of the errors.
+//       The d current is the response of the d axis (the d PI of the library, linear, DAxis) to epsilon; its l1 gain is DGains.
+//   (2) The plant's integrator. The Runge-Kutta step differs from the exact hold by its local error, estimated as (h^5 / 120) times the fifth
+//       power of the linear rate, for each of the four substeps. This is the leading term of the classical method at the rate bound of the
+//       plant; it is an estimate, not a bound from the tree expansion of the bilinear terms. The hold's series truncation (Hold::truncation,
+//       printed by main) is far below every channel and is not one.
+//   (3) The number type. A float rounds each operation to 2^-24 of its value; an IQ<24, 64> to half an LSB, 2^-25 (the multiply rounds to the
+//       nearest raw value). The measured angle carries the rounding of its mechanical turns (2^-25 turns) times the pole pairs, and of their
+//       product: 2^-21 turns for a float, 2^-22 turns for an IQ. The speed sum adds forty float roundings; an IQ sum is exact on the grid, and
+//       the speed reference is truncated to one LSB (2^-24 turns per period) in an IQ.
+//   (4) The double. Its operations round to 2^-53 of their values; the same channels carry that size.
 //
-// Run time: 8000 ticks per number type, a few milliseconds in a host Release build.
-
+// The induction. The sizes of (1) and (2) depend on the magnitudes of the run, which are the envelope plus the bounds, and the bounds depend
+// on the sizes. The bounds are the least fixed point of that map (SolveBounds), and the run is within them at every tick by that induction.
+//
+// The checks (CheckSpeedAgainstModel) are: every sample of the speed within its bound of the model; the overshoot within the largest bound;
+// the rise, with the 10 and 90 percent samples between the model's samples moved by the bound; and the settling, with the last sample outside
+// the 2 percent band between the model's last samples outside it, moved by the bound; the run settles before the end.
+//
+// Run time: 8000 ticks per number type, and one table of impulse runs, built once.
 
 namespace {
 
@@ -28,32 +47,26 @@ namespace {
 constexpr double reference = 40.0;
 constexpr std::size_t ticks = 8000;
 constexpr std::size_t periodTicks = 40;
-constexpr std::size_t periods = ticks / periodTicks;
+constexpr std::size_t samples = ticks / periodTicks;
+constexpr double inertia = ClosedLoop::rotorInertia;
 
 
-// The nominal model of the loop: the design gains of the nominal inertia, the speed delay, and the current corner.
-ClosedLoop::SpeedModel NominalModel() {
-	const ClosedLoop::SpeedGains gains = ClosedLoop::DesignSpeedGains(ClosedLoop::rotorInertia);
-	ClosedLoop::SpeedModel model;
-	model.inertia = ClosedLoop::rotorInertia;
-	model.proportional = gains.proportional;
-	model.integral = gains.integral;
-	model.delay = ClosedLoop::speedPeriod;
-	model.corner = ClosedLoop::currentCorner;
-	return model;
+// The reference in electrical turns per speed period, as the loop takes it (SetSpeedReference: turns per second over the period rate).
+double ReferenceTurns() {
+	return ClosedLoop::ElectricalTurnsPerSecond<double>(reference) * ClosedLoop::speedPeriod;
 }
 
 
-// Runs the speed step on the loop of number type T and returns the rotor speed (rad/s) at each speed period, sampled before the tick.
+// The speed of each speed period of the step on the loop of number type T, sampled before the tick.
 template<typename T>
-std::vector<double> RunSpeedStep() {
+std::vector<double> RunStep() {
 	ClosedLoop::Plant plant;
 	ClosedLoop::SpeedLoopOf<T> loop;
 	const ResultStatus status = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond<T>(reference));
 	FOCCheck::Expect(status == ResultStatus::ok, "speed step: the reference is accepted", __LINE__);
 
 	std::vector<double> speeds;
-	speeds.reserve(periods);
+	speeds.reserve(samples);
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		if (tick % periodTicks == 0) {
 			speeds.push_back(plant.Get<Simulation::Rotor>().Speed());
@@ -64,25 +77,12 @@ std::vector<double> RunSpeedStep() {
 }
 
 
-// Checks the metrics of one run against the model: the overshoot, the rise and the settling, each within its tolerance, and the settling
-// itself (the final speed is inside the 2 percent band, and the last sample outside it comes before the end).
-void CheckRun(const char* name, const std::vector<double>& speeds, const ClosedLoop::StepMetrics& model,
-	const ClosedLoop::StepTolerance& tolerance) {
-	const ClosedLoop::StepMetrics sim = ClosedLoop::Measure(speeds, reference, ClosedLoop::speedPeriod);
-	std::printf("%s: overshoot %.5f (model %.5f), rise %.4f s (model %.4f s), settling %.4f s (model %.4f s), final speed %.4f rad/s\n",
-		name, sim.overshoot, model.overshoot, sim.rise, model.rise, sim.settling, model.settling, speeds.back());
-
-	char label[160];
-	std::snprintf(label, sizeof(label), "%s overshoot against the model", name);
-	FOCCheck::Report(label, std::fabs(sim.overshoot - model.overshoot), tolerance.overshoot, __LINE__);
-	std::snprintf(label, sizeof(label), "%s rise against the model", name);
-	FOCCheck::Report(label, std::fabs(sim.rise - model.rise), tolerance.rise, __LINE__);
-	std::snprintf(label, sizeof(label), "%s settling against the model", name);
-	FOCCheck::Report(label, std::fabs(sim.settling - model.settling), tolerance.settling, __LINE__);
-	std::snprintf(label, sizeof(label), "%s final speed within the 2 percent band", name);
-	FOCCheck::Report(label, std::fabs(speeds.back() - reference) / reference, 0.02, __LINE__);
-	std::snprintf(label, sizeof(label), "%s settles before the end", name);
-	FOCCheck::Expect(sim.settled, label, __LINE__);
+template<typename T>
+void CheckType(const char* name, const ClosedLoop::Trajectory& model, const ClosedLoop::ErrorTable& table, const ClosedLoop::DGains& dGains,
+	const ClosedLoop::Arithmetic& arithmetic) {
+	const std::vector<double> speeds = RunStep<T>();
+	ClosedLoop::CheckSpeedAgainstModel(name, speeds, model, table, dGains, arithmetic, inertia, reference, periodTicks,
+		ClosedLoop::speedPeriod);
 }
 
 
@@ -90,21 +90,35 @@ void CheckRun(const char* name, const std::vector<double>& speeds, const ClosedL
 
 
 int main() {
-	const ClosedLoop::SpeedModel nominal = NominalModel();
-	const std::size_t count = periods;
-	const std::vector<double> modelTrace = ClosedLoop::Trace(ClosedLoop::SpeedStepResponse(nominal, reference), count, ClosedLoop::speedPeriod);
-	const ClosedLoop::StepMetrics model = ClosedLoop::Measure(modelTrace, reference, ClosedLoop::speedPeriod);
-	const ClosedLoop::StepTolerance tolerance = ClosedLoop::BoxTolerance(nominal, reference, ClosedLoop::speedPeriod, count);
+	const ClosedLoop::Trajectory model = ClosedLoop::RunTrajectory(inertia, ReferenceTurns(), ticks, {});
+	const ClosedLoop::ErrorTable table = ClosedLoop::BuildErrorTable(inertia, ReferenceTurns(), ticks);
+	const ClosedLoop::DGains dGains = ClosedLoop::BuildDGains();
+	std::printf("model envelope: current %.5f A, speed %.4f rad/s, voltage %.5f per unit, largest derivatives %.2f A/s and %.2f rad/s^2\n",
+		model.envelope.current, model.envelope.speed, model.envelope.voltage, model.envelope.currentDerivative,
+		model.envelope.speedDerivative);
+	std::printf("hold: the series truncation of the exact hold is %.3e\n", ClosedLoop::MakeHold(inertia).truncation);
 
-	const ClosedLoop::Response poles(ClosedLoop::Characteristic(nominal), { 0.0, 0.0, 0.0, 0.0 });
-	std::printf("model: overshoot %.5f, rise %.4f s, settling %.4f s, largest pole real part %.3f 1/s\n", model.overshoot, model.rise,
-		model.settling, poles.LargestRealPart());
-	std::printf("box tolerance: overshoot %.5f, rise %.5f s, settling %.5f s (one grid sample %.5f s)\n", tolerance.overshoot,
-		tolerance.rise, tolerance.settling, ClosedLoop::speedPeriod);
+	ClosedLoop::Arithmetic exact;
+	exact.relative = true;
+	exact.roundoff = std::ldexp(1.0, -53);
+	exact.angleTurns = std::ldexp(1.0, -50);
+	exact.referenceTurns = std::ldexp(1.0, -53) * ReferenceTurns();
 
-	CheckRun("double", RunSpeedStep<double>(), model, tolerance);
-	CheckRun("float", RunSpeedStep<float>(), model, tolerance);
-	CheckRun("IQ<24, 64>", RunSpeedStep<IQ<24, 64>>(), model, tolerance);
+	ClosedLoop::Arithmetic floatingPoint;
+	floatingPoint.relative = true;
+	floatingPoint.roundoff = std::ldexp(1.0, -24);
+	floatingPoint.angleTurns = std::ldexp(1.0, -21);
+	floatingPoint.referenceTurns = std::ldexp(1.0, -24) * ReferenceTurns();
+
+	ClosedLoop::Arithmetic iq;
+	iq.relative = false;
+	iq.roundoff = std::ldexp(1.0, -25);
+	iq.angleTurns = std::ldexp(1.0, -22);
+	iq.referenceTurns = std::ldexp(1.0, -24);
+
+	CheckType<double>("double", model, table, dGains, exact);
+	CheckType<float>("float", model, table, dGains, floatingPoint);
+	CheckType<IQ<24, 64>>("IQ<24, 64>", model, table, dGains, iq);
 
 	return FOCCheck::Finish();
 }
