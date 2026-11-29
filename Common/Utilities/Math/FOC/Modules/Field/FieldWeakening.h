@@ -218,10 +218,9 @@ constexpr FieldWeakeningBounds<T> FieldWeakeningLimit(const FieldWeakeningConsta
 }
 
 
-// Applies the bounds to the references of the tick: the q reference to +-iqLimit, then the d reference to [idLow, idHigh] (the bounds
-// were formed with the clamped q). Returns true when a bound acted.
+// Clamps the q reference to the q bound of the tick. Returns true when it acted.
 template<RealType T>
-constexpr bool FieldWeakeningApply(const FieldWeakeningBounds<T>& bounds, T& id, T& iq) {
+constexpr bool FieldWeakeningClampQ(const FieldWeakeningBounds<T>& bounds, T& iq) {
 	bool limited = false;
 	if (bounds.iqBound) {
 		if (iq > bounds.iqLimit) {
@@ -233,6 +232,15 @@ constexpr bool FieldWeakeningApply(const FieldWeakeningBounds<T>& bounds, T& id,
 			limited = true;
 		}
 	}
+	return limited;
+}
+
+
+// Applies the bounds to the references of the tick: the q reference to +-iqLimit, then the d reference to [idLow, idHigh] (the bounds
+// were formed with the clamped q). Returns true when a bound acted.
+template<RealType T>
+constexpr bool FieldWeakeningApply(const FieldWeakeningBounds<T>& bounds, T& id, T& iq) {
+	bool limited = FieldWeakeningClampQ<T>(bounds, iq);
 	if (bounds.idBound) {
 		if (id > bounds.idHigh) {
 			id = bounds.idHigh;
@@ -302,13 +310,14 @@ struct FieldWeakening : ModuleTag<Role::loops, FieldWeakening> {
 
 
 	// The electrical speed of the tick, from the previous angle that CurrentLoop keeps for the decoupling, and the bounds of the tick.
+	// The first tick after build, Reset or Start has no previous angle, so its speed is zero and no bound applies.
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain&, LoopState<typename Chain::ValueType>& state, Bus& bus) {
 		using T = typename Chain::ValueType;
 		Data<T, Chain>& data = LoopAccess::template DataOf<FieldWeakening>(bus);
 		typename Chain::template Found<Tag::CurrentLoop>::template Data<T, Chain>& current =
 			LoopAccess::template DataOf<typename Chain::template Found<Tag::CurrentLoop>>(bus);
-		T speed = WrapTurns<T>(state.theta - current.previous);
+		T speed = current.primed ? WrapTurns<T>(state.theta - current.previous) : T(0);
 		data.limited = false;
 		data.bounds = FieldWeakeningLimit<T>(data.constants, data.limit, speed, current.iqReference);
 	}
@@ -320,6 +329,15 @@ struct FieldWeakening : ModuleTag<Role::loops, FieldWeakening> {
 		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<FieldWeakening>(bus);
 		data.limit = InitialLimit<T, typename Bus::Config>();
 		data.bounds = FieldWeakeningBounds<T>();
+		data.limited = false;
+	}
+
+
+	// A stopped or non-finite tick does not run the step, so its readout is cleared.
+	template<typename Bus>
+	static constexpr void Halt(Bus& bus) {
+		using T = typename Bus::ValueType;
+		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<FieldWeakening>(bus);
 		data.limited = false;
 	}
 
@@ -358,22 +376,27 @@ struct FieldWeakeningApi {
 // The run-time methods: the voltage limit, and the readout of the last tick.
 template<typename Self, typename T>
 struct FieldWeakeningRuntime {
-	// The voltage limit per unit of the bus. A negative or NaN value is invalidParameter, and one that does not fit the number type is
-	// outOfRange; either keeps the previous limit. Zero is a valid limit (the d current is then held at the centre of the bound).
+	// The voltage limit per unit of the bus. A negative or NaN value is invalidParameter. A value that does not fit the number type, or
+	// that is above the linear range of the modulator (1/2 for the sine PWM, 1/sqrt3 for the space vector), is outOfRange; either keeps
+	// the previous limit. Zero is a valid limit (the d current is then held at the centre of the bound).
 	template<typename F>
 	requires PID::SetterValue<F, T>
 	ResultStatus SetVoltageLimit(F perUnit) {
 		Self& self = static_cast<Self&>(*this);
 		typename Tag::FieldWeakening::template Data<T, typename Self::Config>& data =
 			LoopAccess::template DataOf<Tag::FieldWeakening>(self);
-		double value = RealValue<F>(perUnit);
-		if (!(value >= 0.0)) {
+		if (!(perUnit >= F(0))) {
 			return ResultStatus::invalidParameter;
 		}
 		if (!PID::ValueFits<T>(perUnit)) {
 			return ResultStatus::outOfRange;
 		}
-		data.limit = PID::ToNumber<T>(perUnit);
+		const T candidate = PID::ToNumber<T>(perUnit);
+		const T linear = Tag::FieldWeakening::template InitialLimit<T, typename Self::Config>();
+		if (candidate > linear) {
+			return ResultStatus::outOfRange;
+		}
+		data.limit = candidate;
 		return ResultStatus::ok;
 	}
 

@@ -40,8 +40,8 @@ using ModuleList = TypeList::List<
 	Tag::Position,
 	Tag::SpeedLoop,
 	Tag::SpeedScale,
-	Tag::Mtpa,
 	Tag::FieldWeakening,
+	Tag::Mtpa,
 	Tag::ResolverAngle,
 	Tag::OpenLoop,
 	Tag::Alignment>;

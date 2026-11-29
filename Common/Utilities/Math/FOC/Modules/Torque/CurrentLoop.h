@@ -79,10 +79,12 @@ struct CurrentLoop : ModuleTag<Role::torque, CurrentLoop> {
 
 template<typename IdController, typename IqController>
 struct CurrentLoopOf : CurrentLoop {
-	// The angle memory of the decoupling: the previous electrical angle, present only with the Decoupling option.
+	// The angle memory of the decoupling: the previous electrical angle, present only with the Decoupling option. primed is false until a
+	// tick has stored an angle (after build, Reset or Start), and the first tick then has no speed.
 	template<RealType T, bool Coupled>
 	struct PreviousAngle {
 		T previous = T(0);
+		bool primed = false;
 	};
 
 
@@ -137,8 +139,9 @@ struct CurrentLoopOf : CurrentLoop {
 
 		if constexpr (coupled) {
 			const typename Decoupling::template Config<T>& coupling = chain;
-			T turns = WrapTurns<T>(state.theta - data.previous);
+			T turns = data.primed ? WrapTurns<T>(state.theta - data.previous) : T(0);
 			data.previous = state.theta;
+			data.primed = true;
 			if constexpr (IQType<T>) {
 				// Each axis is one wide sum, saturated once. Every operand is a product with the speed first, so no intermediate leaves
 				// its exact range. |turns| <= 1/2 gives |turns raw| <= 2^23.
@@ -200,6 +203,18 @@ struct CurrentLoopOf : CurrentLoop {
 		data.iqReference = T(0);
 		if constexpr (Bus::Config::template Has<Decoupling>) {
 			data.previous = T(0);
+			data.primed = false;
+		}
+	}
+
+
+	// Called when the loop starts after Stop: the first tick after it has no previous angle.
+	template<typename Bus>
+	static constexpr void Restart(Bus& bus) {
+		using T = typename Bus::ValueType;
+		if constexpr (Bus::Config::template Has<Decoupling>) {
+			Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+			data.primed = false;
 		}
 	}
 
