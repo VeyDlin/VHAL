@@ -17,7 +17,7 @@
 // T = psi iq + (Ld - Lq) id iq (the 1.5 p factor is dropped). A scan of 10000 angles g finds the sample with the largest torque, and
 // (id_s, iq_s) is that sample. The scan finds the maximum only when the torque has one maximum on the circle. For the cases here it
 // does: T = Is sin g (psi + (Ld - Lq) Is cos g), whose critical points are one maximum and one minimum. For Is = 10 the maximum is at
-// g = 2 pi / 3 with Lq > Ld and at g = pi / 3 with Lq < Ld; for Is = 2 it is at g = 1.89 rad with Lq > Ld and at g = 1.25 rad with Lq < Ld.
+// g = 2 pi / 3 with Lq > Ld and at g = pi / 3 with Lq < Ld; for Is = 2 it is at g = 1.76 rad with Lq > Ld and at g = 1.38 rad with Lq < Ld.
 // Bounds, derived before the run:
 //   - The argmax sample is one step from the true maximum g*, step dg = 2 pi / 10000 (the torque is smooth with one maximum on the
 //     circle at g*, and the sample nearest to it is the largest). The current circle moves id and iq by at most Is dg per step, and
@@ -47,10 +47,12 @@
 //
 // Mtpa, the constants from Decoupling. Mtpa() takes c = crossPsi / (2 (crossD - crossQd)) from the Decoupling coefficients of the motor
 // Ld 0.02 H, Lq 0.03 H, psi 0.02 Wb, fs 5 kHz, Vbus 24 V: c = 0.02 / (2 * 0.01) = 1 A, subtract true. The coefficients are rounded once
-// each, the difference cancels to half of crossD, and the quotient is rounded once: the bound is 4 eps |c|.
+// each; the difference crossD - crossQd is crossD / 3 (13.1), so its rounding is a small fraction of c; the quotient is rounded once:
+// the bound is 4 eps |c|.
 //
 // Mtpa with field weakening. A loop with Decoupling, Mtpa() and FieldWeakening, at speed 0.01 turns per tick, with the limit 0.1 per unit
-// and the q reference 3 A. The q bound is M / crossD = 0.2546 A, and the d bound with that q is the single point centre = -1 A (R = 0).
+// and the q reference 3 A. The q bound is M / crossD = 0.2546 A, and the d bound with that q is the single point centre = -1 A (R = 0 to
+// within the bound derived in the case).
 // The loop's applied references (the q reference clamped to the q bound, the d reference the formula's value from that q, clamped to
 // the d bound) are set on a plain loop, which then gives the same duties: bound 0.
 //
@@ -353,16 +355,56 @@ void MtpaFieldWeakeningChecks(const char* label) {
 	T mechanical = FOCCheck::FromDouble<T>(0.0025);
 	T iqRequested = FOCCheck::FromDouble<T>(3.0);
 	withMtpa.SetMechanicalAngle(mechanical).SetCurrentReference(T(0), iqRequested).SetPhaseCurrents(T(0), T(0)).Resolve();
-	FOC::FieldWeakeningBounds<T> bounds = FOC::LoopAccess::ConstDataOf<FOC::Tag::FieldWeakening>(withMtpa).bounds;
-	const typename FOC::Tag::Mtpa::template Data<T, typename WithMtpa::Config>& mtpa = FOC::LoopAccess::ConstDataOf<FOC::Tag::Mtpa>(withMtpa);
 
+	// The bounds come from the motor constants here, not from the loop: the test forms the same coefficients and limit, and the same speed.
+	const double eps = Epsilon<T>();
+	const double twoPi = 2.0 * pi;
+	T limit = FOCCheck::FromDouble<T>(0.1);
+	T speed = FOCCheck::FromDouble<T>(0.01);
+	T crossD = FOC::RoundOnce<T>(twoPi * sampleHz * motorLq / busVolts);
+	T crossQd = FOC::RoundOnce<T>(twoPi * sampleHz * motorLd / busVolts);
+	T crossPsi = FOC::RoundOnce<T>(twoPi * sampleHz * motorPsi / busVolts);
+	FOC::FieldWeakeningConstants<T> constants = FOC::MakeFieldWeakeningConstants<T>(crossD, crossQd, crossPsi);
+	FOC::FieldWeakeningBounds<T> bounds = FOC::FieldWeakeningLimit<T>(constants, limit, speed, iqRequested);
+	const double crossDv = FOCCheck::ToDouble(crossD);
+	const double crossQdv = FOCCheck::ToDouble(crossQd);
+	const double crossPsiv = FOCCheck::ToDouble(crossPsi);
+	const double radius = FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speed);
+
+	// The closed forms: iq = M / crossD = 0.2546 A, and the d bound collapses to the centre -crossPsi / crossQd = -1 A (the radius
+	// R = sqrt(M^2 - (crossD iq)^2) is zero at the bound). Bounds, derived before the run:
+	//   - the q bound: expected * 0.5 eps crossD + eps (the reciprocal's rounding), as in the field weakening case;
+	//   - the d ends: the rounding of the q bound and of the product gives |M^2 - C^2| <= 2 M delta with delta = 0.5 eps (M crossD + crossD + 1),
+	//     C = crossD iq, so R <= sqrt(2 M delta) and the end is R / crossQd from the centre. The centre adds its rounding (0.5 crossPsi + 1) eps.
+	//     For M = 10 this is 6.2e-4 A: the radius is a square root near the tangent point, so the d end is sensitive to the q bound's rounding.
+	const double expectedQ = radius / crossDv;
+	const double qBound = expectedQ * (0.5 * eps * crossDv) + eps;
+	const double expectedCentre = -crossPsiv / crossQdv;
+	const double delta = 0.5 * eps * (radius * crossDv + crossDv + 1.0);
+	const double endBound = std::sqrt(2.0 * radius * delta) / crossQdv + (0.5 * crossPsiv + 1.0) * eps;
+	FOCCheck::Expect(bounds.iqBound && bounds.idBound, (std::string(label) + ": the q and the d bound of the tick apply").c_str(), __LINE__);
+	FOCCheck::Report((std::string(label) + ": q bound is M / crossD").c_str(), std::fabs(FOCCheck::ToDouble(bounds.iqLimit) - expectedQ),
+		qBound, __LINE__);
+	FOCCheck::Report((std::string(label) + ": d bound low end is the centre").c_str(),
+		std::fabs(FOCCheck::ToDouble(bounds.idLow) - expectedCentre), endBound, __LINE__);
+	FOCCheck::Report((std::string(label) + ": d bound high end is the centre").c_str(),
+		std::fabs(FOCCheck::ToDouble(bounds.idHigh) - expectedCentre), endBound, __LINE__);
+
+	// The applied references, the q reference clamped to the q bound and then the Mtpa reference at that q (c = 1 A, subtract for Lq > Ld)
+	// clamped to the d bound, against the closed forms of the loop's constant.
+	const typename FOC::Tag::Mtpa::template Data<T, typename WithMtpa::Config>& mtpa = FOC::LoopAccess::ConstDataOf<FOC::Tag::Mtpa>(withMtpa);
+	FOCCheck::Expect(mtpa.current == FOC::RoundOnce<T>(1.0) && mtpa.subtract, (std::string(label) + ": the Mtpa constant is 1 A").c_str(), __LINE__);
 	T iqApplied = iqRequested;
 	FOC::FieldWeakeningClampQ<T>(bounds, iqApplied);
-	T idFormula = FOC::MtpaCurrent<T>(mtpa.current, mtpa.subtract, iqApplied).id;
+	T idFormula = FOC::MtpaCurrent<T>(FOC::RoundOnce<T>(1.0), true, iqApplied).id;
 	T idApplied = idFormula;
 	bool limited = FOC::FieldWeakeningApply<T>(bounds, idApplied, iqApplied);
 	FOCCheck::Expect(limited && iqApplied != iqRequested && idApplied != idFormula,
 		(std::string(label) + ": the q and the d bound both act on the tick").c_str(), __LINE__);
+	FOCCheck::Report((std::string(label) + ": the applied q reference is the q bound").c_str(),
+		std::fabs(FOCCheck::ToDouble(iqApplied) - expectedQ), qBound, __LINE__);
+	FOCCheck::Report((std::string(label) + ": the applied d reference is the centre").c_str(),
+		std::fabs(FOCCheck::ToDouble(idApplied) - expectedCentre), endBound, __LINE__);
 	FOCCheck::Expect(withMtpa.VoltageLimited(), (std::string(label) + ": the loop reads VoltageLimited on that tick").c_str(), __LINE__);
 
 	plain.SetMechanicalAngle(mechanical).SetCurrentReference(idApplied, iqApplied).SetPhaseCurrents(T(0), T(0)).Resolve();
