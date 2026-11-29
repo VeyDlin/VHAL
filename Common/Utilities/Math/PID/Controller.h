@@ -337,6 +337,14 @@ public:
 		}
 
 		Type dt = SamplingTime();
+		if constexpr (Has<Tag::VariableRate> && IQType<Type>) {
+			// A sampling time that is not above zero (a rate whose period rounds to zero in the type) has no step: the call keeps the output
+			// and the state, so no quotient is formed by it. The negated test also refuses a NaN. A floating type never has a zero period
+			// from a rate (the period 1 / rate is positive), so the guard is only for IQ.
+			if (!(dt > Type(0))) {
+				return *this;
+			}
+		}
 		Type wrapped = WrappedError();
 		Type error = Signed(wrapped);
 
@@ -784,6 +792,21 @@ private:
 
 	// The sum of a step is formed in Sum. An IQ type sums in its wide raw value, so a product beyond the range of the type does not
 	// saturate before the sum is complete, and Narrow saturates the sum once. A float or double is its own sum.
+	//
+	// Bound of the sum (IQ). Every term of a step is a product, a quotient or a scaled value returned by ProductOf, ScaledBy or QuotientOf,
+	// and each is clamped to +-2^(62 - Q) raw by Bounded. A step has at most five terms (P, D, feedforward or the stored state, I, back-
+	// calculation), each at most 2^(62 - Q) in magnitude, and the stored state is within the int32 range. So the sum is at most
+	// 5 * 2^(62 - Q) + 2^31 < 2^63 in magnitude, and no addition in a step overflows.
+	static Sum Bounded(Sum value) {
+		if constexpr (IQType<Type>) {
+			constexpr Sum limit = Sum(1) << (62 - Type::q);
+			return value > limit ? limit : (value < -limit ? -limit : value);
+		} else {
+			return value;
+		}
+	}
+
+
 	static Sum Wide(Type value) {
 		if constexpr (IQType<Type>) {
 			return static_cast<int64>(value.raw);
@@ -804,7 +827,7 @@ private:
 
 	static Sum ProductOf(Type left, Type right) {
 		if constexpr (IQType<Type>) {
-			return left.WideMultiply(right);
+			return Bounded(left.WideMultiply(right));
 		} else {
 			return left * right;
 		}
@@ -813,16 +836,18 @@ private:
 
 	static Sum ScaledBy(Sum value, Type factor) {
 		if constexpr (IQType<Type>) {
-			return Type::WideScale(value, factor);
+			return Bounded(Type::WideScale(value, factor));
 		} else {
 			return value * factor;
 		}
 	}
 
 
+	// The quotient of a sum by a sampling time. The sampling time is never zero here: a fixed rate's period is at least one LSB (the
+	// builder checks it), and a variable rate with a period of zero keeps its state before any step (Resolve).
 	static Sum QuotientOf(Sum value, Type divisor) {
 		if constexpr (IQType<Type>) {
-			return Type::WideDivide(value, divisor);
+			return Bounded(Type::WideDivide(value, divisor));
 		} else {
 			return value / divisor;
 		}

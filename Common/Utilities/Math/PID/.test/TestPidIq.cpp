@@ -115,6 +115,62 @@ void CheckFilteredStepBeyondRateRange() {
 }
 
 
+// The largest error and gain that fit the wide terms: Kp 127 at an error of 127 gives 16129, inside the bound of a term (2^(62 - 24) raw,
+// which is 16384 in iq24 units), so the output is the output limit, 100, and the opposite sign gives -100. Derived before the run: no
+// term reaches the bound, so nothing is clamped, and the limit is the only change.
+void CheckLargestTermsFit() {
+	PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(127.0f).Integral(127.0f).OutputLimits(-100.0f, 100.0f).FixedRate(20000);
+	}> controller;
+
+	controller.SetReference(iq24::FromFloat(127.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	VHAL_CHECK_EQ(controller.Get().raw, 100 * 16777216);
+
+	controller.SetReference(iq24::FromFloat(-127.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	VHAL_CHECK_EQ(controller.Get().raw, -100 * 16777216);
+}
+
+
+// The derivative at the smallest period of the type: a rate with a period of one LSB (2^-24, the rate 2^24 Hz). A change of 0.5 gives
+// Kd change / dt = 0.001 * 0.5 * 2^24 = 8389, beyond the range of iq24 and inside the bound of a term, so the output is the limit 100. A
+// change of -1 gives -16777, beyond the bound of a term, which clamps to -2^(62 - 24) raw, and the output is the limit -100. Without the
+// bound, the quotient would be formed with its numerator beyond 64 bits; with it, both signs give the limits.
+void CheckDerivativeAtSmallestPeriod() {
+	PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(0.0f).Derivative(0.001f).OutputLimits(-100.0f, 100.0f).VariableRate();
+	}> controller;
+	VHAL_CHECK(controller.SetSamplingFrequency(16777216) == ResultStatus::ok);
+
+	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(-0.5f)).Resolve();
+	VHAL_CHECK_EQ(controller.Get().raw, 100 * 16777216);
+
+	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.5f)).Resolve();
+	VHAL_CHECK_EQ(controller.Get().raw, -100 * 16777216);
+}
+
+
+// A zero sampling time: a variable rate whose period rounds to zero in iq24 (rate 10^8 Hz, period 10^-8 s, which is 0.17 LSB). The call
+// keeps the output and the state; a rate with a period above zero steps again. The setter is accepted: no quotient is formed by it.
+void CheckZeroPeriodKeepsState() {
+	PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).OutputLimits(-100.0f, 100.0f).VariableRate();
+	}> controller;
+	VHAL_CHECK(controller.SetSamplingFrequency(20000) == ResultStatus::ok);
+	controller.SetReference(iq24::FromFloat(1.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	const int32_t before = controller.Get().raw;
+	VHAL_CHECK(before > 16777216);
+
+	VHAL_CHECK(controller.SetSamplingFrequency(100000000) == ResultStatus::ok);
+	controller.SetReference(iq24::FromFloat(50.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	VHAL_CHECK_EQ(controller.Get().raw, before);
+
+	VHAL_CHECK(controller.SetSamplingFrequency(20000) == ResultStatus::ok);
+	controller.SetReference(iq24::FromFloat(50.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	VHAL_CHECK(controller.Get().raw != before);
+}
+
+
 // The sum of a saturating proportional term and an integrator of the opposite sign: Kp 1.44 and an error of 100 give a proportional term of
 // 144, beyond the range of iq24 (128), and the integrator holds -100 (set by Tracking). The output is 144 - 100 = 44. The saturating sum would
 // give 128 - 100 = 28. The bound is (|e| + 1) LSB, derived before the run: Kp is rounded to half an LSB, and the product with e adds at
@@ -185,5 +241,8 @@ int main() {
 	CheckFilteredStepBeyondRateRange();
 	CheckIntegralStepBeyondRange();
 	CheckWideSumOfSaturatingTerms();
+	CheckLargestTermsFit();
+	CheckDerivativeAtSmallestPeriod();
+	CheckZeroPeriodKeepsState();
 	return VhalCheck::Finish("TestPidIq");
 }
