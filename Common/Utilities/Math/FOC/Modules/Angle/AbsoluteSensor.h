@@ -125,14 +125,25 @@ struct AbsoluteSensor : ModuleTag<Role::angleSource, AbsoluteSensor> {
 	}
 
 
+	// The fraction of a turn in [0, 1). An IQ keeps the low bits of its raw value; a float subtracts the floor, and a result that
+	// rounds up to 1 is 0, so the float path never returns 1.
+	template<RealType T>
+	static constexpr T Fraction(T turns) {
+		if constexpr (IQType<T>) {
+			return T::FromRaw(turns.raw & (T::one - 1));
+		} else {
+			T fraction = turns - std::floor(turns);
+			return fraction >= T(1) ? T(0) : fraction;
+		}
+	}
+
+
+	// The mechanical turns are reduced to a turn first, so a multi-turn angle keeps its fraction in IQ (the product with the pole
+	// pairs would leave the range of the type); the electrical product is then reduced again.
 	template<RealType T, typename Storage>
 	static constexpr void Step(const Settings<T>& settings, LoopState<T>& state, Storage& storage) {
-		T scaled = (state.mechanical - ZeroOf<T>(storage)) * settings.polePairs;
-		if constexpr (IQType<T>) {
-			state.theta = T::FromRaw(scaled.raw & (T::one - 1));
-		} else {
-			state.theta = scaled - std::floor(scaled);
-		}
+		T mechanicalTurn = Fraction<T>(state.mechanical - ZeroOf<T>(storage));
+		state.theta = Fraction<T>(mechanicalTurn * settings.polePairs);
 	}
 
 

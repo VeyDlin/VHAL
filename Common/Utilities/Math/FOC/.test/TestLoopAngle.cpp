@@ -62,6 +62,59 @@ void AngleChecks(const char* name, double bound) {
 }
 
 
+// Multi-turn mechanical angles, with 4 pole pairs and the zero 0.1 turn. The electrical angle is the fraction of 4 * (mechanical -
+// zero), which the reference takes in double from the quantized inputs. Inputs of 1.3, 40.3 and -7.7 turns are checked, and an
+// input of -1e-9 turn, whose float fraction rounds to 1, must give the duties of electrical angle 0.
+// Bound, float: the subtraction of the zero from a value up to 40.3 rounds by at most half an ulp of 40 (2^-19 = 1.9e-6 turn);
+// times 4 pole pairs that is 7.6e-6 turn of electrical angle. The duty moves by 2 pi times the command (0.25) times that angle,
+// 1.2e-5, and the float sine and rounding add about 1e-7. The bound is 2e-5. IQ<24, 64>: the subtraction and the product are
+// exact in the raw value, so the error is the table (1 LSB) and the four roundings of the duty arithmetic, about 3 LSB of Q24
+// (1.8e-7); the bound is 5e-7.
+template<typename T>
+void MultiTurnChecks(const char* name, double bound) {
+	using Smallest = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
+	}>;
+
+	using NoZero = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).VoltageMode().SinePwm();
+	}>;
+
+	double zeroQ = FOCCheck::Quantized<T>(0.1);
+	double maxError = 0;
+
+	double inputs[3] = {1.3, 40.3, -7.7};
+	for (int k = 0; k < 3; k++) {
+		double mechanicalQ = FOCCheck::Quantized<T>(inputs[k]);
+		double scaled = 4 * (mechanicalQ - zeroQ);
+		double theta = scaled - std::floor(scaled);
+		double alpha = -command * std::sin(2 * pi * theta);
+		double beta = command * std::cos(2 * pi * theta);
+		double reference[3] = {0.5 + alpha, 0.5 - alpha / 2 + sqrt3Half * beta, 0.5 - alpha / 2 - sqrt3Half * beta};
+
+		Smallest loop;
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(mechanicalQ)).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
+		FOC::LoopOut<T> out = loop.Get();
+		for (int phase = 0; phase < 3; phase++) {
+			maxError = std::fmax(maxError, std::fabs(FOCCheck::ToDouble(out.duty[phase]) - reference[phase]));
+		}
+	}
+
+	// -1e-9 turn without a zero: the fraction of -4e-9 rounds to 1 in float and must come out as 0, the duties of angle 0.
+	NoZero wrapLoop;
+	wrapLoop.SetMechanicalAngle(FOCCheck::FromDouble<T>(-1e-9)).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
+	FOC::LoopOut<T> wrapOut = wrapLoop.Get();
+	double angleZero[3] = {0.5, 0.5 + sqrt3Half * command, 0.5 - sqrt3Half * command};
+	for (int phase = 0; phase < 3; phase++) {
+		maxError = std::fmax(maxError, std::fabs(FOCCheck::ToDouble(wrapOut.duty[phase]) - angleZero[phase]));
+	}
+
+	char label[96];
+	std::snprintf(label, sizeof label, "AbsoluteSensor multi-turn angles and the float wrap %s", name);
+	FOCCheck::Report(label, maxError, bound, __LINE__);
+}
+
+
 // SetZeroOffset at run time: the zero given to the builder is 0.1 turn, the mechanical angle is 0.1 turn, so theta is 0. After
 // SetZeroOffset(0) theta is 4 * 0.1 = 0.4 turn, and the duties are the closed form at 0.4 turn. A NaN is refused with
 // invalidParameter and keeps the zero of the last accepted value, so the duties then stay at 0.4 turn.
@@ -113,6 +166,8 @@ void ZeroSetterChecks(const char* name, double bound) {
 int main() {
 	AngleChecks<float>("float", 1e-6);
 	AngleChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
+	MultiTurnChecks<float>("float", 2e-5);
+	MultiTurnChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	ZeroSetterChecks<float>("float", 1e-6);
 	ZeroSetterChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	return FOCCheck::Finish();
