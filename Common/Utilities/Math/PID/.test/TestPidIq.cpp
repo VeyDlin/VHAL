@@ -115,6 +115,33 @@ void CheckFilteredStepBeyondRateRange() {
 }
 
 
+// The integral step with an error whose product Ki e is beyond iq24 (Ki = 29.32972, so Ki e is 1173 at e = 40, against the range
+// of 128). The step is Ki Ts e with Ts = 1 / 20000, so it is 0.058659 at e = 40. The stored coefficient Ki Ts is rounded to iq24 by half
+// an LSB (2^-24), and the product with e adds at most half an LSB per unit of e, and the output one more half LSB. The bound is therefore
+// (|e| + 1) LSB, derived before the run: a step must not be cut at the range of the number type.
+void CheckIntegralStepBeyondRange() {
+	const double lsb = 1.0 / 16777216.0;
+	const double gain = 29.32972;
+	const double samplingTime = 1.0 / 20000.0;
+	const float errors[] = { 0.5f, 2.0f, 4.0f, 40.0f };
+
+	for (float errorValue : errors) {
+		PID::Controller<+[] {
+			return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).FixedRate(20000);
+		}> controller;
+		controller.SetProportional(iq24::FromFloat(0.0f)).SetIntegral(iq24::FromFloat(static_cast<float>(gain)));
+		controller.SetReference(iq24::FromFloat(errorValue)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+
+		const double step = gain * samplingTime * static_cast<double>(errorValue);
+		const double iqStep = static_cast<double>(controller.Get().ToFloat());
+		const double bound = (std::fabs(static_cast<double>(errorValue)) + 1.0) * lsb;
+		std::printf("integral step at error %.2f: double %.9f, iq24 %.9f, bound %.9f\n", static_cast<double>(errorValue), step, iqStep,
+			bound);
+		VHAL_CHECK(std::fabs(iqStep - step) <= bound);
+	}
+}
+
+
 }
 
 
@@ -122,5 +149,6 @@ int main() {
 	CheckIqFollowsFloat();
 	CheckFilteredDerivativeFollowsDouble();
 	CheckFilteredStepBeyondRateRange();
+	CheckIntegralStepBeyondRange();
 	return VhalCheck::Finish("TestPidIq");
 }
