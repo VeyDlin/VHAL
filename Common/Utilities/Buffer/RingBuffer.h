@@ -411,7 +411,7 @@ public:
 
 
 private:
-	using Cursor = RingCursor<Access == RingAccess::singleWriter>;
+	using Cursor = RingCursor<Access == RingAccess::singleWriter, true>;
 
 	static constexpr bool isLocked = Access == RingAccess::locked;
 	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);

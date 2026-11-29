@@ -91,10 +91,11 @@ struct LockedCursor {
 };
 
 
-// The indexes of a ring or a packet queue of a capacity, and the marks of its transactional reads. Concurrent is true for singleWriter,
-// which keeps RingIndexes and one slot more than its capacity; the other modes keep LockedCursor and exactly the capacity in slots. The
-// capacity is an argument of each call, so a class of this template holds no element type.
-template <bool Concurrent>
+// The indexes of a ring or a packet queue of a capacity. Concurrent is true for singleWriter, which keeps RingIndexes and one slot more
+// than its capacity; the other modes keep LockedCursor and exactly the capacity in slots. Marks is true for a ring whose transactional
+// reads are marked (RingBuffer): only such a cursor keeps the count of marked reads. The capacity is an argument of each call, so a class
+// of this template holds no element type.
+template <bool Concurrent, bool Marks = false>
 class RingCursor {
 public:
 	// The slots that hold a capacity of elements.
@@ -186,8 +187,10 @@ public:
 
 	// Removes up to count of the oldest elements and returns how many. Nothing is removed while marked reads are uncommitted.
 	uint16 Drop(uint16 capacity, uint16 count) {
-		if (uncommittedReadCount > 0) {
-			return 0;
+		if constexpr (Marks) {
+			if (uncommittedReadCount > 0) {
+				return 0;
+			}
 		}
 
 		uint16 readSlot = 0;
@@ -200,7 +203,7 @@ public:
 
 
 	// Marks count elements as read. The marks are not removed until CommitReads, and are refused when they exceed the held elements.
-	bool MarkRead(uint16 capacity, uint16 count) {
+	bool MarkRead(uint16 capacity, uint16 count) requires Marks {
 		if (count > Size(capacity) - uncommittedReadCount) {
 			return false;
 		}
@@ -211,18 +214,18 @@ public:
 
 
 	// Removes the marked elements.
-	void CommitReads(uint16 capacity) {
+	void CommitReads(uint16 capacity) requires Marks {
 		Consume(capacity, ReadSlot(), uncommittedReadCount);
 		uncommittedReadCount = 0;
 	}
 
 
-	void RollbackReads() {
+	void RollbackReads() requires Marks {
 		uncommittedReadCount = 0;
 	}
 
 
-	uint16 Uncommitted() const {
+	uint16 Uncommitted() const requires Marks {
 		return uncommittedReadCount;
 	}
 
@@ -236,15 +239,24 @@ public:
 
 	constexpr void Reset() {
 		indexes.Reset();
-		uncommittedReadCount = 0;
+		if constexpr (Marks) {
+			uncommittedReadCount = 0;
+		}
 	}
 
 
 private:
 	using Indexes = std::conditional_t<Concurrent, RingIndexes, LockedCursor>;
 
+	// A cursor without marks has no such count: its member is empty, and takes no RAM.
+	struct NoMarks {
+	};
+
+
+	using MarkCount = std::conditional_t<Marks, uint16, NoMarks>;
+
 	Indexes indexes;
-	uint16 uncommittedReadCount = 0;
+	[[no_unique_address]] MarkCount uncommittedReadCount{};
 
 
 	// The entries from tail up to head, in a ring of slots slots. Both indexes are below slots, so one subtraction wraps the difference.
