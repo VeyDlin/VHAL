@@ -236,6 +236,23 @@ public:
 	}
 
 
+	// The product of a wide value and b, rounded as WideScale rounds (ties away from zero), for a value up to 2^34 in magnitude: the
+	// difference of two derivative errors, or the second difference of three errors. The magnitude is split at the scale Q into a whole
+	// part and a fraction, so the whole part times |b| is an integer and the fraction is rounded once: the result is exact, and no
+	// clamp applies below 2^34 (WideScaleExact clamps at 2^32 - 1). Each partial product is below 2^63 for Q of 3 or more.
+	static constexpr int64 WideScaleSplit(int64 value, IQ b) {
+		static_assert(Q >= 3, "IQ: WideScaleSplit needs a scale of at least three fraction bits");
+		constexpr int64 limit = (int64(1) << 34) - 1;
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 magnitude = bounded < 0 ? -bounded : bounded;
+		int64 coefficient = b.raw < 0 ? -static_cast<int64>(b.raw) : static_cast<int64>(b.raw);
+		int64 whole = magnitude >> Q;
+		int64 fraction = magnitude & ((int64(1) << Q) - 1);
+		int64 rounded = whole * coefficient + ((fraction * coefficient + (int64(1) << (Q - 1))) >> Q);
+		return ((bounded < 0) != (b.raw < 0)) ? -rounded : rounded;
+	}
+
+
 	// A zero divisor gives the largest wide value of the sign of the numerator, and zero for a zero numerator.
 	static constexpr int64 WideDivide(int64 value, IQ b) {
 		constexpr int64 limit = int64(1) << (62 - Q);

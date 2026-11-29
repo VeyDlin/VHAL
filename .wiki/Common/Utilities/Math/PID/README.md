@@ -59,9 +59,14 @@ term; a float or double is not clamped and has no such limit.
 
 The error, the reference minus the feedback, is formed in the same wide value. Two in-range operands whose difference is beyond the
 range of the type (a reference of 100 and a feedback of -50 in `iq24`) give the right output, not a difference saturated to 128. The
-proportional and integral products of the error are formed with `WideScaleExact` (the error clamped to 2^32 - 1 raw, which holds the
-difference of any two raw values). A velocity (incremental) controller keeps its error history in the type, so its error is the
-narrowed value: a difference beyond the range saturates there.
+products of the error, of its change for the derivative and of its second difference for the velocity form are exact (`WideScaleSplit`):
+a difference of two errors, up to 2^34 raw, is not clamped before the product, and the product is rounded once, to nearest. A velocity
+(incremental) controller keeps its error history and its change in the wide value, so an error beyond the range is not saturated there;
+its output is narrowed once, at the end.
+
+The integrator and the tracked error (`GetLastError`) are stored in the number type. The integrator's default limit is therefore the
+range of the number type: an integrator beyond it holds the largest value of the type, and `GetLastError` of an error beyond the range
+reads the saturated value. Set `IntegratorLimits` for a smaller limit.
 
 ## Cost
 
