@@ -37,6 +37,7 @@ namespace SixtyFourBitExample {
 
 	bool reached = Ticks::Reached(totalUs, uint64{4000000});
 	bool elapsed = Ticks::Elapsed(totalUs, uint64{4000000}, uint64{1000000});
+	bool exceeded = Ticks::Exceeded(totalUs, uint64{4000000}, uint64{1000000});
 }
 
 
@@ -59,6 +60,7 @@ int main() {
 
 	VHAL_CHECK(SixtyFourBitExample::reached);
 	VHAL_CHECK(SixtyFourBitExample::elapsed);
+	VHAL_CHECK(!SixtyFourBitExample::exceeded);
 
 	VHAL_CHECK_EQ(SplitExample::parts.seconds, 2u);
 	VHAL_CHECK_EQ(SplitExample::parts.microseconds, 500000u);

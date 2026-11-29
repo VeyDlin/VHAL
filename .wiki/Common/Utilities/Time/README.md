@@ -68,6 +68,7 @@ uint64 totalUs = 5000000;
 
 bool reached = Ticks::Reached(totalUs, uint64{4000000}); // true
 bool elapsed = Ticks::Elapsed(totalUs, uint64{4000000}, uint64{1000000}); // true
+bool exceeded = Ticks::Exceeded(totalUs, uint64{4000000}, uint64{1000000}); // false: exactly 1000000 has passed
 ```
 
 The 64-bit forms take `uint64` for every argument. A call with one `uint64` argument and another argument of a different type does not compile, for example `Ticks::Reached(totalUs, 4000000)` with `totalUs` a `uint64`. Write both arguments as `uint64`, as the example above does: `Ticks::Reached(totalUs, uint64{4000000})`.
