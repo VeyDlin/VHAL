@@ -1,5 +1,6 @@
 #pragma once
 #include <System/System.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/RingIndexes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
@@ -420,18 +421,12 @@ private:
 	Cursor cursor;
 
 
-	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by an index loop, which the
-	// optimizer may turn into a memcpy call; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
+	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by one CopyBytes call of the
+	// whole count, which is one memcpy; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
 	// nothing.
 	static void CopyElements(const ElementType* from, std::size_t count, ElementType* to) {
-		if (count == 0) {
-			return;
-		}
-
 		if constexpr (std::is_trivially_copyable_v<ElementType>) {
-			for (std::size_t index = 0; index < count; index++) {
-				to[index] = from[index];
-			}
+			CopyBytes(to, from, count * sizeof(ElementType));
 		} else {
 			std::copy_n(from, count, to);
 		}
