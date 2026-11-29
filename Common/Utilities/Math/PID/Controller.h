@@ -930,10 +930,11 @@ private:
 	// Bound of the sum (IQ). The wide terms of a step are P, D and I: each is a ProductOf, ProductOfWide, QuotientOf or ScaledBy result,
 	// clamped to +-2^(62 - Q) raw by Bounded. The feedforward and the stored integrator state are int32 values (the type's own range).
 	// So the sum of a step is at most 3 * 2^(62 - Q) + 2 * 2^31 = 3 * 2^(62 - Q) + 2^32 in magnitude, below 2^63 for every Q, and no
-	// addition in a step overflows. The reason for the clamp is the 64-bit range: a product of two IQ raws is at most 2^62, so a term formed from one is exact
-	// until it is clamped here. In real units the term bound is +-2^(62 - 2Q), about +-16384 for iq24, which lies far outside the range of
-	// the type (+-128). A clamp changes a term only beyond that bound, so a sum of terms within the bound is exact; a sum with a term beyond the
-	// bound is wrong only when an opposing term brings it back inside the range, which the wiki states.
+	// addition in a step overflows. The reason for the clamp is the 64-bit range: a product of two IQ raws is at most 2^62, so a term
+	// formed from one is exact until it is clamped here. In real units the term bound is +-2^(62 - 2Q), about +-16384 for iq24, which
+	// lies far outside the range of the type (+-128). A clamp changes a term only beyond that bound, so a sum of terms within the bound
+	// is exact; a sum with a term beyond the bound is wrong only when an opposing term brings it back inside the range, which the wiki
+	// states.
 	static Sum Bounded(Sum value) {
 		if constexpr (IQType<Type>) {
 			constexpr Sum limit = Sum(1) << (62 - Type::q);

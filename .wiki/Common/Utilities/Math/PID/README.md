@@ -79,17 +79,19 @@ part as it is used.
 | Smallest PI, `FixedRate` | 108 | 32 | 3312 | 32 |
 | PI with integrator limit, output limits and output rate limit | 268 | 44 | 3996 | 44 |
 | Largest configuration: every module, variable rate | 1692 | 152 | 6400 | 152 |
-| IQ PI (`iq24`), `FixedRate` | 464 | 32 | 3180 | 32 |
+| IQ PI (`iq24`), `FixedRate` | 456 | 32 | 3180 | 32 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
 
-The IQ PI row grew from 356 to 464 bytes (M4) and from 3068 to 3180 bytes (M0+) when the error became wide: the P and I products of the
-error are 64-bit products with a clamp (`WideScaleExact`), in place of the 32-bit `WideMultiply`. The other rows are unchanged.
+The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfWide` is
+the product), so the 108 bytes of text on M4 hold no clamp and no wide product.
 
-The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364). Attributed by
-symbol (the object of `Largest.cpp` built with the same flags, before and after): the whole difference is in `SizeRun`, which is the
-only symbol that changes; the undefined references are the same. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
+The IQ PI row is 456 bytes of text on M4 and 3180 on M0+. Its P, I and derivative products are the exact `WideScaleSplit`, which is 8
+bytes smaller on M4 than the clamped form it replaces, and the M0+ text is the same. A velocity (incremental) controller of an IQ type
+keeps its error history in 64 bits: 8 bytes more RAM per controller than a 32-bit history (not in the table).
+
+The largest float row is 1692 bytes of text on M4 and 6400 on M0+. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
 its split into `CheckSamplingFrequency` and the apply step (R1: a refused rate is returned before anything is set) costs about 68 bytes
 (M4) and 100 bytes (M0+) for the check. The rest of the row, the apply and the other calls of `SizeRun`, is 52 bytes (M4) and 64 bytes
-(M0+) below the base (measured by building the row without the check); that part is not split further. The net is the difference above.
-Accepted under R1: the check-then-apply rate setter is the cause of the growth.
+(M0+) below the base (measured by building the row without the check); that part is not split further. Accepted under R1: the
+check-then-apply rate setter is the cause of this part of the cost.
