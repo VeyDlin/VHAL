@@ -3,6 +3,7 @@
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Checksum/CRC/Crc.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -86,6 +87,8 @@ public:
 
 private:
 	static constexpr bool highByteFirst = Order == CrcOrder::highByteFirst;
+	// The byte order of the CRC on the wire, as the byte order of the shared converter.
+	static constexpr ByteOrder wireOrder = highByteFirst ? ByteOrder::big : ByteOrder::little;
 	// The CRC while its bytes are written or read: 32 bits hold a width of up to 32.
 	using Word = std::conditional_t<(growth <= 4), uint32, uint64>;
 
@@ -99,10 +102,7 @@ public:
 
 		CopyBytes(out.data(), in.data(), in.size());
 		const Word crc = CrcType::Calculate(in);
-		for (std::size_t index = 0; index < growth; index++) {
-			out[in.size() + index] = static_cast<uint8>(crc >> (8 * BytePosition(index)));
-		}
-
+		ByteConverter::Put<wireOrder>(out, in.size(), crc, growth);
 		return in.size() + growth;
 	}
 
@@ -116,23 +116,12 @@ public:
 
 		const std::size_t body = packet.size() - growth;
 		const Word expected = CrcType::Calculate(packet.first(body));
-		Word received = 0;
-		for (std::size_t index = 0; index < growth; index++) {
-			received |= static_cast<Word>(packet[body + index]) << (8 * BytePosition(index));
-		}
-
+		const Word received = static_cast<Word>(ByteConverter::Get<wireOrder>(packet, body, growth));
 		if (received != expected) {
 			return ResultStatus::crcError;
 		}
 
 		return body;
-	}
-
-
-private:
-	// The significance of the index-th CRC byte on the wire: 0 is the least significant byte.
-	static constexpr std::size_t BytePosition(std::size_t index) {
-		return highByteFirst ? growth - 1 - index : index;
 	}
 };
 }

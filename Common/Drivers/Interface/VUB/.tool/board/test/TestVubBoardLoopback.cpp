@@ -15,6 +15,7 @@
 #include <Drivers/Interface/VUB/Stack.h>
 #include <Drivers/Interface/VUB/Transform/Crc.h>
 #include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -192,9 +193,9 @@ namespace Loopback {
 
 			uint8 flags = body[0];
 			if (flags == 0x02 || flags == 0x12) {
-				acked[static_cast<unsigned>(body[2]) | (static_cast<unsigned>(body[3]) << 8)] = true;
+				acked[static_cast<unsigned>(ByteConverter::Get<uint16, ByteOrder::little>(body, 2))] = true;
 			} else if (flags == 0x03 && body.size() >= 8) {
-				acked[static_cast<unsigned>(body[6]) | (static_cast<unsigned>(body[7]) << 8)] = true;
+				acked[static_cast<unsigned>(ByteConverter::Get<uint16, ByteOrder::little>(body, 6))] = true;
 			}
 		}
 
@@ -206,7 +207,7 @@ namespace Loopback {
 				continue;
 			}
 
-			unsigned number = static_cast<unsigned>(body[2]) | (static_cast<unsigned>(body[3]) << 8);
+			unsigned number = static_cast<unsigned>(ByteConverter::Get<uint16, ByteOrder::little>(body, 2));
 			attempts[number]++;
 			if (loss > 0 && (index + 1) % loss == 0) {
 				dropped[number]++;
@@ -238,7 +239,7 @@ namespace Loopback {
 
 			uint8 flags = body[0];
 			if ((flags & 0x01) != 0) {
-				unsigned packet = static_cast<unsigned>(body[2]) | (static_cast<unsigned>(body[3]) << 8);
+				unsigned packet = static_cast<unsigned>(ByteConverter::Get<uint16, ByteOrder::little>(body, 2));
 				std::printf("frame %zu dropped=%d flags=%02x tag=%02x packet=%u\n", number, dropped ? 1 : 0, flags, body[1], packet);
 			} else {
 				std::printf("frame %zu dropped=%d flags=%02x\n", number, dropped ? 1 : 0, flags);

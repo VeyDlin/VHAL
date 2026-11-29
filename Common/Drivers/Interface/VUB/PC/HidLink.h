@@ -4,6 +4,7 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/PC/TransferRelease.h>
 #include <Drivers/Interface/VUB/Receiver.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -157,12 +158,8 @@ public:
 					return 0;
 				}
 
-				std::uint16_t page = 0;
-				for (std::size_t byte = 0; byte < dataSize && byte < 2; byte++) {
-					page = static_cast<std::uint16_t>(page | (descriptor[index + 1 + byte] << (8 * byte)));
-				}
-
-				return page;
+				std::size_t pageBytes = dataSize < 2 ? dataSize : 2;
+				return static_cast<std::uint16_t>(ByteConverter::Get<ByteOrder::little>(descriptor, index + 1, pageBytes));
 			}
 
 			index += 1 + dataSize;

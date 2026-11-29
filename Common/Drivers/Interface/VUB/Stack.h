@@ -70,6 +70,7 @@ concept ResendsWanted = requires {
 
 
 // Raises a high-water value to fill, saturating at 255. Called from the receive interrupt for the receive ring, so the value is volatile.
+// It keeps its own clamp: it stores a maximum into a volatile uint8, and Common/Utilities has no such max-tracker to share.
 inline void RaiseHighWater(volatile uint8& high, std::size_t fill) {
 	uint8 level = fill > 255 ? static_cast<uint8>(255) : static_cast<uint8>(fill);
 	if (level > high) {

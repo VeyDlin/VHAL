@@ -1,5 +1,6 @@
 #pragma once
 #include "LinkFaults.h"
+#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Callback/Delegate.h>
@@ -12,42 +13,26 @@
 // direction. A push takes as many bytes as there is room for, which is how a full USB ring behaves.
 template<std::size_t Capacity>
 class ByteQueue {
+	static_assert(Capacity > 0 && Capacity <= 65535, "ByteQueue holds 1 to 65535 bytes");
+
 public:
 	std::size_t Count() const {
-		return count;
+		return ring.Size();
 	}
 
 
 	std::size_t Push(std::span<const uint8> bytes) {
-		std::size_t taken = 0;
-		while (taken < bytes.size() && count < Capacity) {
-			std::size_t slot = (head + count) % Capacity;
-			data[slot] = bytes[taken];
-			count++;
-			taken++;
-		}
-
-		return taken;
+		return ring.Push(bytes);
 	}
 
 
 	std::size_t Pop(std::span<uint8> bytes) {
-		std::size_t taken = 0;
-		while (taken < bytes.size() && count > 0) {
-			bytes[taken] = data[head];
-			head = (head + 1) % Capacity;
-			count--;
-			taken++;
-		}
-
-		return taken;
+		return ring.Pop(bytes);
 	}
 
 
 private:
-	std::array<uint8, Capacity> data{};
-	std::size_t head = 0;
-	std::size_t count = 0;
+	RingBuffer<uint8, static_cast<uint16>(Capacity)> ring;
 };
 
 
@@ -241,17 +226,17 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		if (count == QueueDepth) {
+		if (queue.IsFull()) {
 			return ResultStatus::busy;
 		}
 
-		std::size_t slot = (head + count) % QueueDepth;
+		std::array<uint8, ReportBytes> report{};
 		for (std::size_t index = 0; index < ReportBytes; index++) {
-			queue[slot][index] = data[index];
+			report[index] = data[index];
 			lastReport[index] = data[index];
 		}
 
-		count++;
+		queue.Push(report);
 		reportsSent++;
 		return ResultStatus::ok;
 	}
@@ -259,16 +244,16 @@ public:
 
 	// Copies the next input report into report and returns true, or returns false when none waits.
 	bool HostTake(std::span<uint8> report) {
-		if (count == 0) {
+		const std::array<uint8, ReportBytes>* next = queue.Front();
+		if (next == nullptr) {
 			return false;
 		}
 
 		for (std::size_t index = 0; index < ReportBytes && index < report.size(); index++) {
-			report[index] = queue[head][index];
+			report[index] = (*next)[index];
 		}
 
-		head = (head + 1) % QueueDepth;
-		count--;
+		queue.Drop(1);
 		return true;
 	}
 
@@ -319,9 +304,7 @@ public:
 
 
 private:
-	std::array<std::array<uint8, ReportBytes>, QueueDepth> queue{};
-	std::size_t head = 0;
-	std::size_t count = 0;
+	RingBuffer<std::array<uint8, ReportBytes>, static_cast<uint16>(QueueDepth)> queue;
 	bool configured = false;
 	OutputDelegate outputDelegate;
 };

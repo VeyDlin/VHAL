@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <cstdint>
@@ -23,8 +24,7 @@ namespace VubBoard {
 				std::uniform_int_distribution<std::size_t> sizes(MinPayload, maxPayload);
 				std::size_t size = sizes(random);
 				std::vector<uint8> payload(size);
-				payload[0] = static_cast<uint8>(index & 0xFFU);
-				payload[1] = static_cast<uint8>((index >> 8) & 0xFFU);
+				ByteConverter::Put<uint16, ByteOrder::little>(payload.data(), 0, static_cast<uint16>(index));
 				for (std::size_t byte = 2; byte < size; byte++) {
 					payload[byte] = static_cast<uint8>(random() & 0xFFU);
 				}
@@ -52,7 +52,7 @@ namespace VubBoard {
 				return;
 			}
 
-			std::size_t index = static_cast<std::size_t>(echo[0]) | (static_cast<std::size_t>(echo[1]) << 8);
+			std::size_t index = ByteConverter::Get<uint16, ByteOrder::little>(echo, 0);
 			if (index >= payloads.size()) {
 				unknown++;
 				return;
