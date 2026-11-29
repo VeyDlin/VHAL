@@ -23,7 +23,7 @@
 // bound is 2e-5: the products and the sum round by a few LSB (IQ<24> LSB 6e-8), far below it.
 // (C) SpeedScale: the same speed controller sets the voltage, vq = Kps r / f = 0.05 with Kps = 0.1, so the duty is
 // 0.5 + 0.8660254 x 0.05 = 0.5433013; the VoltageMode command given with SetCommand (0.3) is replaced and not used. The bound is 2e-5.
-// (D) Refusals (R1). NaN is invalidParameter in float and IQ. In IQ, 1e6 turns per second is 1000 per period, beyond the range 128,
+// (D) Refusals. NaN is invalidParameter in float and IQ. In IQ, 1e6 turns per second is 1000 per period, beyond the range 128,
 // so it is outOfRange. Each keeps the previous reference, so the duty of (B) is unchanged: the bound is 2e-5.
 // (E) Alignment in current mode with id reference 0.2 and Kc = 0.5: vd = Kc (0.2 - 0) = 0.1 at electrical angle 0, so the duties are
 // 0.5 + vd = 0.6 for phase a and 0.5 - vd / 2 = 0.45 for phases b and c. The alignment is done after its 3 ticks, and with the zero

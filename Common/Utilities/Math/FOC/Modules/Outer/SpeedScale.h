@@ -14,7 +14,7 @@
 // bus. The speed is measured as in SpeedLoop (SpeedState.h), so the reference is in turns per second and the controller runs once
 // per period of `ratio` ticks. The command given with VoltageMode's SetCommand is not used: the controller's output replaces it.
 //
-// This is the owner's servo without a current loop: the speed error sets the voltage, and the modulator turns it into duties.
+// It is a servo loop without a current loop: the speed error sets the voltage, and the modulator turns it into duties.
 namespace FOC {
 
 

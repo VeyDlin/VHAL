@@ -27,7 +27,7 @@
 // 0.85, 0.2, 0.9, 0.2 give positions 0.5, 0.8, 1.1, 1.4, 1.85, 2.2, 1.9, 2.2, each step less than half a turn. The count limit is
 // checked too: with a limit of 2, the overflow flag is set when the count reaches 2 and clears when it leaves it. The values are
 // exact in float and in IQ<24> up to the rounding of the fraction to the number type, so the bound is 1e-6.
-// (P3) Refusals (R1). With CyclicInput a reference of 1.5 is invalidParameter, NaN is invalidParameter (in IQ too, since the test is
+// (P3) Refusals. With CyclicInput a reference of 1.5 is invalidParameter, NaN is invalidParameter (in IQ too, since the test is
 // on the value given), and IQ 200 is outOfRange; each keeps the previous reference, so the duty of (P1) is unchanged: the bound is 2e-5.
 namespace {
 

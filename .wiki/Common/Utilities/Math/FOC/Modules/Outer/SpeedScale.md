@@ -1,7 +1,7 @@
 # SpeedScale
 
 The speed loop of the voltage torque path: a speed PI whose output is the q-axis voltage command of [VoltageMode](../Torque/VoltageMode.md),
-per unit of the bus. It is the owner's servo without a current loop: the speed error sets the voltage, and the sine PWM turns it into
+per unit of the bus. It is a servo loop without a current loop: the speed error sets the voltage, and the sine PWM turns it into
 duties. The speed is measured as in [SpeedLoop](SpeedLoop.md).
 Header: `Common/Utilities/Math/FOC/Modules/Outer/SpeedLoop.h` and `SpeedScale.h`. It needs [VoltageMode](../Torque/VoltageMode.md).
 

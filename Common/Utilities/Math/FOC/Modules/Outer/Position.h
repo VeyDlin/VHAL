@@ -20,7 +20,7 @@
 // ticks.
 //
 // Two forms, chosen by the controller's type. With CyclicInput on the controller, the feedback is the single-turn mechanical angle in
-// [0, 1) and the controller takes the short way across the turn, so the reference is in [0, 1) too (the owner's servo). Without it,
+// [0, 1) and the controller takes the short way across the turn, so the reference is in [0, 1) too (a servo loop of this form). Without it,
 // the feedback is the multi-turn position: a count of whole turns, kept as an integer, plus the fraction of the turn. The count
 // advances when the fraction wraps, so a shaft that turns more than once is followed.
 //

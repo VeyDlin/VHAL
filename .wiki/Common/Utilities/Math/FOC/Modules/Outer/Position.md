@@ -49,7 +49,7 @@ void Step(float mechanical, float target) {
 ## The two forms
 
 With `CyclicInput` on the controller, the feedback is the single-turn angle in `[0, 1)`, and the controller takes the short way across the
-turn: a reference of 0.95 from an angle of 0.05 is an error of -0.1 turn. This is the form of the owner's servo.
+turn: a reference of 0.95 from an angle of 0.05 is an error of -0.1 turn. This is the form of a servo loop.
 
 Without it, the feedback is the multi-turn position: a count of whole turns, kept as an integer, plus the fraction of the turn. The count
 goes up when the fraction wraps forward past 1 and down when it wraps backward past 0, so a shaft that turns several times is followed.
