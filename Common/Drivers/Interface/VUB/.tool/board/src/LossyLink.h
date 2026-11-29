@@ -3,6 +3,7 @@
 #include <Drivers/Interface/VUB/LinkState.h>
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Receiver.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -57,7 +58,7 @@ namespace VubBoard {
 				return 0;
 			}
 
-			std::size_t length = static_cast<std::size_t>(bytes[1]) | (static_cast<std::size_t>(bytes[2]) << 8);
+			std::size_t length = ByteConverter::Get<uint16, ByteOrder::little>(bytes, 1);
 			std::size_t total = HeaderBytes + length;
 			return bytes.size() < total ? 0 : total;
 		}

@@ -2,6 +2,7 @@
 #include "RegexError.h"
 #include "RegexProgram.h"
 #include <Utilities/DataTypes.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string_view>
@@ -268,9 +269,7 @@ public:
 			return;
 		}
 
-		for (std::size_t index = 0; index < classCount; index++) {
-			classArray[index] = classList[index];
-		}
+		std::copy_n(classList.data(), classCount, classArray);
 	}
 
 

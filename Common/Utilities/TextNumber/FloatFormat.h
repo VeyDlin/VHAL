@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -42,9 +43,7 @@ struct WideUint {
 			shifted[index] = static_cast<uint32_t>(((high << 32) | low) >> bitShift);
 		}
 
-		for (size_t index = 0; index < limbCount; index++) {
-			limbs[index] = shifted[index];
-		}
+		std::copy_n(shifted, limbCount, limbs);
 	}
 
 
@@ -339,9 +338,7 @@ constexpr size_t FormatFloat(std::span<char> output, T value, uint8_t precision 
 		return 0;
 	}
 
-	for (size_t index = 0; index < length; index++) {
-		output[index] = text[index];
-	}
+	std::copy_n(text, length, output.data());
 
 	return length;
 }

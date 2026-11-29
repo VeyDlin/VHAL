@@ -53,6 +53,8 @@ private:
 	BLEAdapter::CharacteristicStatic<packetSize> txCharacteristic;
 
 	// Filled by the host task in onWrite, drained by Process(). Guarded by a critical section for the copy only.
+	// The shared PacketQueue in its locked mode costs 228 B more here (Release, Cortex-M4, BLECommunication<4, 16>), so this
+	// fixed-slot FIFO stays. Issue #45 tracks the single-element cost.
 	std::array<RxPacket, RxQueuePackets> rxQueue = {};
 	size_t rxHead = 0;
 	size_t rxCount = 0;

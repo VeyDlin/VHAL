@@ -683,14 +683,9 @@ public:
 
 	// The index of the framing block, or count when there is none.
 	static constexpr std::size_t FramingIndex() {
-		const std::array<BlockKind, count> kinds = Kinds();
-		for (std::size_t index = 0; index < count; index++) {
-			if (kinds[index] == BlockKind::framing) {
-				return index;
-			}
-		}
-
-		return count;
+		return TypeList::IndexWhereItem(Kinds(), [](BlockKind kind) -> bool {
+			return kind == BlockKind::framing;
+		});
 	}
 
 
@@ -769,14 +764,9 @@ public:
 
 	// The position of the requests layer, the first block that declares requestsLayer, or count when there is none.
 	static constexpr std::size_t RequestsIndex() {
-		const std::array<bool, count> flags = RequestsFlags();
-		for (std::size_t index = 0; index < count; index++) {
-			if (flags[index]) {
-				return index;
-			}
-		}
-
-		return count;
+		return TypeList::IndexWhereItem(RequestsFlags(), [](bool flag) -> bool {
+			return flag;
+		});
 	}
 
 

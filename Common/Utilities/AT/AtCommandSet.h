@@ -9,6 +9,7 @@
 #include <Utilities/CommandLine/CommandNameTree.h>
 #include <Utilities/CommandLine/CommandPack.h>
 #include <Utilities/DataTypes.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -461,9 +462,7 @@ template<std::size_t Count, std::size_t BuiltinCount>
 constexpr std::array<std::string_view, Count + BuiltinCount> AtTreeNamesOf(const std::array<std::string_view, Count>& names, const AtBuiltinList& list) {
 	std::array<std::string_view, Count + BuiltinCount> all{};
 
-	for (std::size_t index = 0; index < Count; index++) {
-		all[index] = names[index];
-	}
+	std::copy_n(names.data(), Count, all.data());
 
 	for (std::size_t index = 0; index < BuiltinCount; index++) {
 		all[Count + index] = AtBuiltinName(list.kinds[index]);
@@ -628,9 +627,7 @@ template<std::size_t Count, std::size_t Bound>
 constexpr std::array<CommandTreeNode, Count> AtCopyTree(const CommandTreeBuilder<Bound>& builder) {
 	std::array<CommandTreeNode, Count> copy{};
 
-	for (std::size_t index = 0; index < Count; index++) {
-		copy[index] = builder.nodes[index];
-	}
+	std::copy_n(builder.nodes.data(), Count, copy.data());
 
 	return copy;
 }

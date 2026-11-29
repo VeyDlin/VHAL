@@ -4,6 +4,7 @@
 #include "CommandTypes.h"
 #include <Utilities/DataTypes.h>
 #include <Utilities/TextNumber/IntegerParser.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -327,10 +328,7 @@ public:
 		Require<"CommandLine: the default is longer than the string capacity">(text.size() <= Capacity);
 
 		Argument copy = *this;
-		for (std::size_t index = 0; index < text.size(); index++) {
-			copy.defaultValue.characters[index] = text[index];
-		}
-
+		std::copy_n(text.data(), text.size(), copy.defaultValue.characters.data());
 		copy.defaultValue.length = text.size();
 		copy.hasDefault = true;
 		return copy;
@@ -368,10 +366,9 @@ public:
 			for (std::size_t other = 0; other < index; other++) {
 				Require<"CommandLine: duplicate enum names">(items[other].name != items[index].name);
 			}
-
-			list[index] = items[index];
 		}
 
+		std::copy_n(items, Count, list.data());
 		return EnumArgument<E, Count>(name, list);
 	}
 };

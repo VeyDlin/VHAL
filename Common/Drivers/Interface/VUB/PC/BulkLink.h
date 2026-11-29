@@ -3,6 +3,7 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/PC/TransferRelease.h>
 #include <Drivers/Interface/VUB/Receiver.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -179,9 +180,9 @@ public:
 			return false;
 		}
 
-		guid.Data1 = (static_cast<DWORD>(bytes[0]) << 24) | (static_cast<DWORD>(bytes[1]) << 16) | (static_cast<DWORD>(bytes[2]) << 8) | bytes[3];
-		guid.Data2 = static_cast<WORD>((bytes[4] << 8) | bytes[5]);
-		guid.Data3 = static_cast<WORD>((bytes[6] << 8) | bytes[7]);
+		guid.Data1 = static_cast<DWORD>(ByteConverter::Get<std::uint32_t, ByteOrder::big>(bytes, 0));
+		guid.Data2 = static_cast<WORD>(ByteConverter::Get<std::uint16_t, ByteOrder::big>(bytes, 4));
+		guid.Data3 = static_cast<WORD>(ByteConverter::Get<std::uint16_t, ByteOrder::big>(bytes, 6));
 		for (std::size_t index = 0; index < 8; index++) {
 			guid.Data4[index] = bytes[8 + index];
 		}

@@ -3,13 +3,13 @@
 #include <Drivers/Interface/VUB/Drops.h>
 #include <Drivers/Interface/VUB/Requests/Body.h>
 #include <Drivers/Interface/VUB/Requests/Wire.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
-#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -107,7 +107,7 @@ void RunHealth(ResultStatus result, uint8 status, std::span<const uint8> body) {
 			report.result = ResultStatus::invalidData;
 		} else {
 			// The count is the constant CountersBytes, which is never zero.
-			std::memcpy(reinterpret_cast<uint8*>(&report.counters), body.data(), BuiltInWire::CountersBytes);
+			CopyBytes(&report.counters, body.data(), BuiltInWire::CountersBytes);
 			ResultStatus decoded = Decode(body.subspan(BuiltInWire::CountersBytes), report.user);
 			if (decoded != ResultStatus::ok) {
 				report.result = decoded;

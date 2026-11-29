@@ -2,6 +2,7 @@
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -64,11 +65,10 @@ struct LengthPrefix {
 		}
 
 		out[0] = Sync;
+		ByteConverter::Put<Width, ByteOrder::little>(out, 1, in.size());
 		uint8 sum = Sync;
 		for (std::size_t index = 0; index < Width; index++) {
-			uint8 part = static_cast<uint8>(in.size() >> (8 * index));
-			out[1 + index] = part;
-			sum = static_cast<uint8>(sum + part);
+			sum = static_cast<uint8>(sum + out[1 + index]);
 		}
 
 		out[HeaderBytes - 1] = static_cast<uint8>(0 - sum);
@@ -139,10 +139,7 @@ private:
 				continue;
 			}
 
-			expected = 0;
-			for (std::size_t index = 0; index < Width; index++) {
-				expected |= static_cast<std::size_t>(window[1 + index]) << (8 * index);
-			}
+			expected = static_cast<std::size_t>(ByteConverter::Get<Width, ByteOrder::little>(window.data(), 1));
 
 			if (expected > limit) {
 				refused = true;
