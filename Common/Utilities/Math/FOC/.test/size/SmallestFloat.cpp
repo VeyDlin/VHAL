@@ -1,9 +1,9 @@
 #include <Utilities/Math/FOC/Loop.h>
 
 
-// The smallest loop in float with the FastTrig option: no library sine or cosine.
+// The smallest loop in float: the sine and cosine of Math/Trig.h (the default), with no library sine or cosine.
 using Smallest = FOC::Loop<+[] {
-	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().VoltageMode().SinePwm();
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
 }>;
 
 

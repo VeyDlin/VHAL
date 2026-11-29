@@ -1,9 +1,9 @@
 #include <Utilities/Math/FOC/Loop.h>
 
 
-// An open loop in float with the FastTrig option: the frequency is integrated, and no library sine or cosine is linked.
+// An open loop in float: the frequency is integrated, and the sine and cosine are those of Math/Trig.h.
 using Open = FOC::Loop<+[] {
-	return FOC::LoopBuilder<float>().OpenLoop(20000).FastTrig().VoltageMode().SinePwm();
+	return FOC::LoopBuilder<float>().OpenLoop(20000).VoltageMode().SinePwm();
 }>;
 
 

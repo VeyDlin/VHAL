@@ -19,7 +19,7 @@ namespace Tag {
 
 
 struct SpaceVector;
-struct FastTrig;
+struct LibraryTrig;
 
 
 }
@@ -40,10 +40,10 @@ struct SpaceVector : ModuleTag<Role::modulation, SpaceVector> {
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain&, LoopState<typename Chain::ValueType>& state, Bus&) {
 		using T = typename Chain::ValueType;
-		constexpr bool fastTrigged = Chain::template Has<FastTrig>;
+		constexpr bool libraryTrig = Chain::template Has<LibraryTrig>;
 		T alpha = T(0);
 		T beta = T(0);
-		InversePark<T, fastTrigged>(state.vd, state.vq, state.theta, alpha, beta);
+		InversePark<T, libraryTrig>(state.vd, state.vq, state.theta, alpha, beta);
 
 		SpaceVectorGenerator<T> generator;
 		generator.Set(alpha, beta).ResolveCommonMode();

@@ -1,6 +1,7 @@
-# Measures what the loop costs on a Cortex-M4 and a Cortex-M0+, in bytes, at -Os: the smallest loop in float with the library sine
-# (the default), the same with the FastTrig option, and the smallest loop in IQ<24, 64>. Each cost is the program minus the baseline,
-# which has no loop and makes the same calls. Text is the code and the constants; RAM is data plus bss, which holds the loop object.
+# Measures what the loop costs on a Cortex-M4 and a Cortex-M0+, in bytes, at -Os: the smallest loop in float with the sine and cosine
+# of Math/Trig.h (the default), the same with the LibraryTrig option, and the smallest loop in IQ<24, 64>. Each cost is the program
+# minus the baseline, which has no loop and makes the same calls. Text is the code and the constants; RAM is data plus bss, which
+# holds the loop object.
 # The script prints a markdown table and the toolchain. It fails when a program does not build, and it prints the VHAL_SKIP marker
 # and passes when the ARM compiler is absent or older than GCC 14.
 cmake_minimum_required(VERSION 3.25)
@@ -31,17 +32,17 @@ message("|---|---:|---:|---:|---:|")
 
 # The rows: the label and the configuration source, in the order of the table.
 set(vhalSizeRows
-  "smallest loop, float, library sine and cosine|SmallestFloatLibm.cpp"
-  "smallest loop, float, FastTrig|SmallestFloatFastTrig.cpp"
+  "smallest loop, float|SmallestFloat.cpp"
+  "smallest loop, float, LibraryTrig|SmallestFloatLibraryTrig.cpp"
   "smallest loop, IQ<24, 64>|SmallestIq64.cpp"
-  "smallest loop, float, FastTrig, space vector in place of the sine PWM|SmallestSpaceVectorFastTrig.cpp"
+  "smallest loop, float, space vector in place of the sine PWM|SmallestSpaceVector.cpp"
   "smallest loop, IQ<24, 64>, with bus voltage compensation|SmallestIq64Bus.cpp"
   "smallest loop, IQ<24, 64>, with two-shunt current sensing|SmallestIq64Sense.cpp"
-  "typical current loop, float, FastTrig, two PI controllers|SizeCurrentFloatFastTrig.cpp"
+  "typical current loop, float, two PI controllers|SizeCurrentFloat.cpp"
   "typical current loop, IQ<24, 64>, two PI controllers|SizeCurrentIq64.cpp"
   "largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64>|SizeCurrentLargest.cpp"
   "resolver loop, IQ<24, 64>|ResolverIq64.cpp"
-  "open loop, float, FastTrig|OpenLoopFastTrig.cpp"
+  "open loop, float|OpenLoopFloat.cpp"
   "alignment, absolute sensor, IQ<24, 64>|AlignmentIq64.cpp")
 
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)

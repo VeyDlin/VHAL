@@ -13,7 +13,7 @@
 //
 // Bounds, counted. Float: the mechanical angle and the command are quantized in the test, and the electrical angle (the product
 // by 4 and the wrap) is exact. The argument 2 pi theta rounds by up to 4.8e-7 radian (the constant and the product), so each
-// sine or cosine moves by at most 4.8e-7 (the FastSin path adds its own 1e-7). A phase moves by at most |u| (sin + cos) error,
+// sine or cosine moves by at most 4.8e-7 (the sine of Trig.h adds its own 1e-7; the LibraryTrig path has the library's error instead). A phase moves by at most |u| (sin + cos) error,
 // with |u| <= 1/sqrt3, 0.577 x 9.6e-7 = 5.5e-7. A duty is 0.5 + a phase minus the common mode, a linear map of the phases with a
 // row sum of at most 2 in absolute value, so the arithmetic error is at most 2 x 5.5e-7 = 1.1e-6. The roundings of the products,
 // the sums and the mean (about six, each at most 6e-8 for a value below 1) add 3.6e-7. Total 1.5e-6, and the bound is 2e-6.
@@ -143,15 +143,15 @@ int main() {
 	using FloatLoop = FOC::Loop<+[] {
 		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).VoltageMode().SpaceVector();
 	}>;
-	using FastLoop = FOC::Loop<+[] {
-		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).FastTrig().VoltageMode().SpaceVector();
+	using LibraryLoop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).LibraryTrig().VoltageMode().SpaceVector();
 	}>;
 	using IqLoop = FOC::Loop<+[] {
 		return FOC::LoopBuilder<IQ<24, 64>>().AbsoluteSensor(polePairs).VoltageMode().SpaceVector();
 	}>;
 
 	FormulaChecks<float, FloatLoop>("float", 2e-6);
-	FormulaChecks<float, FastLoop>("float FastTrig", 2e-6);
+	FormulaChecks<float, LibraryLoop>("float LibraryTrig", 2e-6);
 	FormulaChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 1e-6);
 
 	LinearChecks<float, FloatLoop>("float");

@@ -17,8 +17,8 @@
 // uses it, so the error is the arithmetic of the loop alone.
 // Bounds, counted. Float: the mechanical angle is quantized in the test, and the product by 4 pole pairs is exact; the argument 2 pi
 // theta rounds by up to 4.8e-7 radian (the constant and the product), and the duty moves by at most |command| (0.5) times that,
-// 2.4e-7; the library sine and the duty sums add about 1e-7. Total 3.3e-7, and the bound is 1e-6, within four times. With FastTrig
-// the sine is FastSin, whose error (1e-7 at float) replaces the library's. IQ<24, 64>: the table is 1 LSB, and the products and sums
+// 2.4e-7; the library sine and the duty sums add about 1e-7. Total 3.3e-7, and the bound is 1e-6, within four times. The float loop
+// takes the sine of Trig.h, whose error (8.5e-8 at float) replaces the library's; the LibraryTrig loop keeps the library. IQ<24, 64>: the table is 1 LSB, and the products and sums
 // round by half an LSB, so about 2.5 LSB (1.5e-7) against a bound of 5e-7, within four times. Mirror check: the sum of two duties
 // (the command and its negative) is 1, so its error is twice the duty error, bounded by the same counts.
 
@@ -200,15 +200,15 @@ int main() {
 	using FloatLoop = FOC::Loop<+[] {
 		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).VoltageMode().SinePwm();
 	}>;
-	using FastLoop = FOC::Loop<+[] {
-		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).FastTrig().VoltageMode().SinePwm();
+	using LibraryLoop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).LibraryTrig().VoltageMode().SinePwm();
 	}>;
 	using IqLoop = FOC::Loop<+[] {
 		return FOC::LoopBuilder<IQ<24, 64>>().AbsoluteSensor(polePairs).VoltageMode().SinePwm();
 	}>;
 
 	FormulaChecks<float, FloatLoop>("float", 1e-6);
-	FormulaChecks<float, FastLoop>("float FastTrig", 1e-6);
+	FormulaChecks<float, LibraryLoop>("float LibraryTrig", 1e-6);
 	FormulaChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 5e-7);
 
 	MirrorChecks<float, FloatLoop>("float", 1e-6);
