@@ -16,7 +16,7 @@ using Coupled = FOC::Loop<+[] {
 }>;
 
 
-Coupled loop;
+constinit Coupled loop;
 
 
 int SizeRun(int step) {

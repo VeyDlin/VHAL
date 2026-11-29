@@ -21,7 +21,7 @@ using Speed = FOC::Loop<+[] {
 }>;
 
 
-Speed loop;
+constinit Speed loop;
 
 
 int SizeRun(int step) {

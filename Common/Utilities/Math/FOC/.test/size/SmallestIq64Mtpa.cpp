@@ -14,7 +14,7 @@ using Smallest = FOC::Loop<+[] {
 }>;
 
 
-Smallest loop;
+constinit Smallest loop;
 
 
 int SizeRun(int step) {

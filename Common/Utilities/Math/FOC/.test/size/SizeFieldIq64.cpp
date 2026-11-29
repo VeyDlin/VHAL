@@ -18,7 +18,7 @@ using Field = FOC::Loop<+[] {
 }>;
 
 
-Field loop;
+constinit Field loop;
 
 
 int SizeRun(int step) {

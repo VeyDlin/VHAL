@@ -21,7 +21,7 @@ using Servo = FOC::Loop<+[] {
 }>;
 
 
-Servo loop;
+constinit Servo loop;
 
 
 int SizeRun(int step) {

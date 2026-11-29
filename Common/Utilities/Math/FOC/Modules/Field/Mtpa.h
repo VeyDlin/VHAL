@@ -102,24 +102,6 @@ constexpr MtpaResult<T> MtpaCurrent(T current, bool subtract, T iq) {
 }
 
 
-// The constant c = crossPsi / (2 (crossD - crossQd)) from the Decoupling coefficients. A zero difference gives 0; the builder refuses it.
-template<RealType T>
-constexpr T MtpaConstantFromDecoupling(T crossD, T crossQd, T crossPsi) {
-	const T difference = crossD - crossQd;
-	if (difference == T(0)) {
-		return T(0);
-	}
-	if constexpr (IQType<T>) {
-		// WideDivide gives crossPsi / difference at the scale Q, which is twice c: its half, rounded half away from zero.
-		const int64 twice = T::WideDivide(static_cast<int64>(crossPsi.raw), difference);
-		const int64 half = (twice + (twice < 0 ? -1 : 1)) / 2;
-		return T::FromWide(half);
-	} else {
-		return crossPsi / (T(2) * difference);
-	}
-}
-
-
 namespace Tag {
 
 
@@ -161,7 +143,7 @@ struct Mtpa : ModuleTag<Role::loops, Mtpa> {
 			Require<"FOC: Mtpa takes its constants from Decoupling">(!config.explicitConstants);
 			const Decoupling::template Config<T>& coupling = chain;
 			Require<"FOC: Mtpa needs Ld and Lq to differ">(coupling.crossD != coupling.crossQd);
-			const T current = MtpaConstantFromDecoupling<T>(coupling.crossD, coupling.crossQd, coupling.crossPsi);
+			const T current = coupling.mtpaCurrent;
 			const double value = RealValue(current);
 			const double magnitude = value < 0.0 ? -value : value;
 			Require<"FOC: Mtpa's current constant is beyond the range of the number type">(2.0 * magnitude <= NumberRange<T>::maxAbs);
@@ -178,7 +160,7 @@ struct Mtpa : ModuleTag<Role::loops, Mtpa> {
 		Data<T, Chain>& data = LoopAccess::template DataOf<Mtpa>(bus);
 		if constexpr (Chain::template Has<Decoupling>) {
 			const Decoupling::template Config<T>& coupling = chain;
-			data.current = MtpaConstantFromDecoupling<T>(coupling.crossD, coupling.crossQd, coupling.crossPsi);
+			data.current = coupling.mtpaCurrent;
 			data.subtract = coupling.crossD > coupling.crossQd;
 		} else {
 			data.current = config.current;

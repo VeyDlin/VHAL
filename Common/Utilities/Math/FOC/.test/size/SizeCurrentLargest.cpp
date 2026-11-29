@@ -16,7 +16,7 @@ using Largest = FOC::Loop<+[] {
 }>;
 
 
-Largest loop;
+constinit Largest loop;
 
 
 int SizeRun(int step) {

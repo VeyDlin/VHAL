@@ -13,7 +13,7 @@ using Current = FOC::Loop<+[] {
 }>;
 
 
-Current loop;
+constinit Current loop;
 
 
 int SizeRun(int step) {
