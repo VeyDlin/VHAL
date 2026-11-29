@@ -169,18 +169,18 @@ void CheckTrapezoidIQLimits() {
 
 // The seven-segment times of IQ<24> against the double closed form, for four cases of the S-curve. The inputs are dyadic, so they are
 // exact in IQ<24> and each error is the rounding of the planning. Let e = 2^-25 be half a raw value. An IQ product or quotient rounds by
-// at most e, a sum or difference is exact, and the square root of IQSqrt.h is the integer Newton root of the scaled raw value, which is
-// below one raw value (h = 2e) from the exact root.
+// at most e, a sum or difference is exact, and the square root of IQSqrt.h is the raw value nearest the exact root, so it is within
+// half a raw value (h = e) of it.
 //
 // Full case (D = 10, v = 2, a = 4, j = 20): tJ = a / j has error d, |d| <= e. hold = v / a - tJ carries -d, and cruise = D / v - (hold +
 // 2 tJ) carries -d + 2 d. Bound e.
 //
 // Velocity-limited (D = 10, v = 0.125, a = 4, j = 20): v / j = 0.00625 is inexact, error <= e; its root tJ has error at most
-// e / (2 sqrt(0.00625)) + h = e (6.33 + 2) < 8.4 e. cruise = D / v - 2 tJ with D / v = 80 exact, error <= 16.7 e. Bound 17 e.
+// e / (2 sqrt(0.00625)) + h = e (6.33 + 1) < 7.4 e. cruise = D / v - 2 tJ with D / v = 80 exact, error <= 14.8 e. Bound 17 e.
 //
 // No cruise, acceleration reached (D = 1, v = 2, a = 4, j = 20): tJ = 0.2 + d, |d| <= e. The square of tJ has error <= 1.4 e, the
-// sum with 4D / a = 1 is exact, and the root S = 1.0198 has error <= h + 0.49 * 1.4 e < 2.7 e. peak = 2 D / (S + tJ) has error
-// <= 1.34 * (2.7 e + e) + e < 6 e. hold = peak / a - tJ has error <= 6e / 4 + e + e = 3.5 e. Bound 4 e.
+// sum with 4D / a = 1 is exact, and the root S = 1.0198 has error <= h + 0.49 * 1.4 e < 1.7 e. peak = 2 D / (S + tJ) has error
+// <= 1.34 * (1.7 e + e) + e < 4.7 e. hold = peak / a - tJ has error <= 4.7e / 4 + e + e < 3.2 e. Bound 4 e.
 //
 // The branch of each case is the one the comment names: the test checks fits, which is false when an intermediate is out of range.
 void CheckCurveCases() {
@@ -232,7 +232,7 @@ void CheckCubeRootCase() {
 
 
 // The trapezoid in IQ<24> against the double closed form. The triangle (D = 0.5, v = 2, a = 4) has the peak sqrt(2), with error below
-// h = 2e from the root, and the accelerate time peak / 4, with error e + 2e / 4 = 1.5 e; the bound is 2e. The cruise (D = 10) is exact.
+// h = e from the root, and the accelerate time peak / 4, with error h / 4 + e = 1.25 e; the bound is 2e. The cruise (D = 10) is exact.
 void CheckTrapezoidTimes() {
 	const double e = halfRawValue;
 

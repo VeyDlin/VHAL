@@ -277,9 +277,9 @@ void DecouplingIdentity(const char* name, double bound) {
 // The circle limit in closed form: with the measured currents zero, the references set the PI outputs at the first tick.
 // Derivation of the bound (IQ<24, 64>). The limit is 1/sqrt3 or 1/2 rounded once (half an LSB, 3.0e-8). The clipped d output is the
 // limit itself, exact. The q limit is sqrt(r^2 - vd^2) with the radicand formed by two products (each half an LSB) and a subtraction:
-// its error is at most 1.5 LSB (9e-8), and the square root (IQSqrt, Newton on the raw value) adds at most 1 LSB (6e-8). The radius of
-// the output is then off by the radicand error over twice the q value (0.37 here): 9e-8 / 0.74 = 1.2e-7, and the square root's
-// 6e-8 / 0.74 = 8e-8 more, so the radius and the q axis are within 2.0e-7 of the closed form; the bound is 5e-7. The float bound
+// its error is at most 1.5 LSB (9e-8), and the square root (IQSqrt, the raw value nearest the root) adds at most half an LSB (3e-8).
+// The radius of the output is then off by the radicand error over twice the q value (0.37 here): 9e-8 / 0.74 = 1.2e-7, and the
+// square root's 3e-8 / 0.74 = 4e-8 more, so the radius and the q axis are within 1.6e-7 of the closed form; the bound is 5e-7. The float bound
 // (1e-6) is the same count in float: the radicand is exact to a few ulps of 0.3, 2e-8.
 template<typename T, typename LoopType>
 void CircleChecks(const char* name, double limit, double bound) {
