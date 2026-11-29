@@ -71,8 +71,8 @@ struct CurrentSense : ModuleTag<Role::sensing, CurrentSense> {
 		typename ClarkeTransformation<T>::Phase phase;
 		if constexpr (IQType<T>) {
 			// The corrected currents and the third phase are formed from the wide products and saturate once, at the end.
-			int64 wideA = T::WideScale(static_cast<int64>(data.phaseA.raw) - data.offsetA.raw, data.gainA);
-			int64 wideB = T::WideScale(static_cast<int64>(data.phaseB.raw) - data.offsetB.raw, data.gainB);
+			int64 wideA = T::WideScaleExact(static_cast<int64>(data.phaseA.raw) - data.offsetA.raw, data.gainA);
+			int64 wideB = T::WideScaleExact(static_cast<int64>(data.phaseB.raw) - data.offsetB.raw, data.gainB);
 			phase.a = T::FromWide(wideA);
 			phase.b = T::FromWide(wideB);
 			phase.c = T::FromWide(-wideA - wideB);

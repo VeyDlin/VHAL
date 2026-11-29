@@ -222,6 +222,20 @@ public:
 	}
 
 
+	// The product of a wide value and b, rounded as WideScale rounds (ties away from zero), with no division: WideScale divides by |b.raw|
+	// at run time, a 64-bit division on a 32-bit target. The value is first clamped to +-(2^32 - 1), so the product is below 2^63 in
+	// magnitude; the wide values of a difference of two raw values, and of a wide product of IQ values inside the range, are below that.
+	// Outside it the result is that of the clamped value.
+	static constexpr int64 WideScaleExact(int64 value, IQ b) {
+		constexpr int64 limit = (int64(1) << 32) - 1;
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 product = bounded * b.raw;
+		int64 magnitude = product < 0 ? -product : product;
+		int64 rounded = (magnitude + (int64(1) << (Q - 1))) >> Q;
+		return product < 0 ? -rounded : rounded;
+	}
+
+
 	// A zero divisor gives the largest wide value of the sign of the numerator, and zero for a zero numerator.
 	static constexpr int64 WideDivide(int64 value, IQ b) {
 		constexpr int64 limit = int64(1) << (62 - Q);

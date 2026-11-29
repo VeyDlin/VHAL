@@ -139,9 +139,9 @@ struct CurrentLoopOf : CurrentLoop {
 			data.previous = state.theta;
 			if constexpr (IQType<T>) {
 				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h.
-				int64 wideD = static_cast<int64>(vd.raw) - T::WideScale(coupling.crossD.WideMultiply(turns), iq);
+				int64 wideD = static_cast<int64>(vd.raw) - T::WideScaleExact(coupling.crossD.WideMultiply(turns), iq);
 				int64 wideQ = static_cast<int64>(vq.raw)
-					+ T::WideScale(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
+					+ T::WideScaleExact(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
 				vd = T::FromWide(wideD);
 				vq = T::FromWide(wideQ);
 			} else {
