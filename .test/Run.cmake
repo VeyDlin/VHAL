@@ -227,7 +227,9 @@ else()
 
   # The Windows command line holds 32767 characters. A longer target list is replaced by a build of every target.
   set(vhalBuildTargets "")
+  set(vhalRemoveAll OFF)
   if(vhalTargetLength GREATER 20000)
+    set(vhalRemoveAll ON)
     message("Building all test executables: the selection names ${vhalTargetCount} of them, too many for one command line.")
   else()
     message("Building ${vhalTargetCount} test executables.")
@@ -239,12 +241,51 @@ else()
     RESULT_VARIABLE vhalBuildResult)
 endif()
 
+# A target that fails to build keeps the executable of an earlier build, and CTest would run that old one and pass. A successful
+# build needs nothing more. After a build error, a dry run lists the targets that are still out of date: a target that did not build
+# is among them, and its link step is listed as "Linking CXX executable <path>". The executable of each such selected test is
+# removed, so CTest finds none and reports the test Not Run. A whole build checks every host test executable.
+if(NOT vhalBuildResult EQUAL 0)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${vhalBuildDir}" ${vhalBuildTargets} -- -n
+    OUTPUT_VARIABLE vhalDryRunText
+    ERROR_QUIET)
+
+  file(STRINGS "${vhalBuildDir}/HostTargetFiles.txt" vhalHostFileLines)
+  set(vhalNotBuilt "")
+  foreach(vhalHostFileLine IN LISTS vhalHostFileLines)
+    string(FIND "${vhalHostFileLine}" "=" vhalFileSeparator)
+    if(vhalFileSeparator LESS 0)
+      continue()
+    endif()
+
+    string(SUBSTRING "${vhalHostFileLine}" 0 ${vhalFileSeparator} vhalHostFileName)
+    math(EXPR vhalPathStart "${vhalFileSeparator} + 1")
+    string(SUBSTRING "${vhalHostFileLine}" ${vhalPathStart} -1 vhalHostPath)
+    if(NOT vhalRemoveAll AND NOT vhalHostFileName IN_LIST vhalSelectedNames)
+      continue()
+    endif()
+
+    get_filename_component(vhalExeName "${vhalHostPath}" NAME)
+    if(vhalDryRunText MATCHES "Linking [^\r\n]*[ /\\\\]${vhalExeName}([\r\n]|$)")
+      file(REMOVE "${vhalHostPath}")
+      list(APPEND vhalNotBuilt "${vhalHostFileName}")
+    endif()
+  endforeach()
+
+  if(vhalNotBuilt)
+    list(JOIN vhalNotBuilt ", " vhalNotBuiltText)
+    message("These tests did not build, so their executables were removed and CTest reports them Not Run: ${vhalNotBuiltText}")
+  endif()
+endif()
+
 execute_process(
   COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${vhalBuildDir}" --output-on-failure --no-tests=error ${vhalCtestArgs}
   RESULT_VARIABLE vhalTestResult)
 
-# With a module filter, a build error in a module that is not selected does not count: a selected test whose executable is
-# missing fails by itself. Without a filter every target is needed, so a build error fails the run.
+# With a module filter, a build error in a module that is not selected does not count: the executable of a selected target that
+# fails to build was removed after the build, so its test finds no executable, CTest reports it Not Run, and the run fails.
+# Without a filter every target is needed, so a build error fails the run.
 if(NOT vhalBuildResult EQUAL 0 AND vhalModules)
   message("The build reported errors (${vhalBuildResult}). Only the selected tests decide the result: a test whose executable is missing is Not Run.")
 endif()

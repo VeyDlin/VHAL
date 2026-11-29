@@ -1,5 +1,5 @@
 // expect: FC 03 reads at most 125 registers
-#include <Drivers/Interface/Modbus/Pdu/ReadHoldingRegisters.h>
+#include <Drivers/Interface/Modbus/PDU/ReadHoldingRegisters.h>
 
 
 void ReadTooMany() {

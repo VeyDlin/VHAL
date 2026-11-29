@@ -1,5 +1,5 @@
 #pragma once
-#include <Drivers/Interface/Modbus/Pdu/PduCommon.h>
+#include <Drivers/Interface/Modbus/PDU/PduCommon.h>
 #include <cstddef>
 #include <span>
 

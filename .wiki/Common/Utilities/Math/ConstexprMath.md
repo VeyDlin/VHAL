@@ -22,7 +22,7 @@ Accuracy: the relative error against `std::tan` is below 2e-6 for `float` and be
 
 ## Exponential
 
-`ConstexprMath::Exponential<T>(x)` returns e^x for |x| <= 80. The argument is split as x = k ln 2 + r with |r| <= ln 2 / 2. The series for e^r is summed by Horner's rule, and 2^k is an exact power of two. The split of ln 2 is Cody-Waite, so the reduction adds no visible error.
+`ConstexprMath::Exponential<T>(x)` returns e^x. The argument is split as x = k ln 2 + r with |r| <= ln 2 / 2. The series for e^r is summed by Horner's rule, and 2^k is an exact power of two (the factor 2^k is applied in one multiplication, with k - 1 in the power). The split of ln 2 is Cody-Waite, so the reduction adds no visible error.
 
 ```cpp
 constexpr double tenDb = ConstexprMath::Exponential<double>(2.302585092994046); // about 10
@@ -30,7 +30,20 @@ constexpr double tenDb = ConstexprMath::Exponential<double>(2.302585092994046); 
 
 Accuracy: the relative error against `std::exp` is below 1e-6 for `float` and below 1e-14 for `double` over |x| <= 80. The measured maxima are 1e-7 (float over [-80, 80]) and 3e-16 (double over [-80, 80]).
 
-The argument outside |x| <= 80 is not checked. The result is then not guaranteed to be finite and in range.
+Beyond |x| <= 80 the same bounds hold wherever the result is normal, because the reduction error does not depend on k. Every argument has a defined result:
+
+| Argument | Result |
+|----------|--------|
+| NaN | NaN (the same NaN) |
+| +infinity, or x above 128 ln 2 for `float` (88.72) and 1024 ln 2 for `double` (709.78) | +infinity |
+| -infinity, or x below -126 ln 2 for `float` (-87.34) and -1022 ln 2 for `double` (-708.40) | 0 |
+
+Between those limits the result is normal, so the function never returns a subnormal number: the zero below the limit is a choice, and the true value there lies below the smallest normal number.
+
+```cpp
+constexpr float overflowed = ConstexprMath::Exponential<float>(89.0f);  // +infinity
+constexpr double underflowed = ConstexprMath::Exponential<double>(-709.0); // 0
+```
 
 ## Where it is used
 
