@@ -72,6 +72,10 @@ part as it is used.
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
 
-The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364): the setters
-and the rate were restructured to check before they set (`CheckSamplingFrequency`, `CheckIntegral`, `CheckDerivative`), which is the
-float code of that row. The cause has not been isolated to a symbol, so the attribution is open.
+The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364). Attributed by
+symbol (the object of `Largest.cpp` built with the same flags, before and after): the whole difference is in `SizeRun`, which is the
+only symbol that changes; the undefined references are the same. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
+its split into `CheckSamplingFrequency` and the apply step (R1: a refused rate is returned before anything is set) costs about 68 bytes
+(M4) and 100 bytes (M0+) for the check. The rest of the row, the apply and the other calls of `SizeRun`, is 52 bytes (M4) and 64 bytes
+(M0+) below the base (measured by building the row without the check); that part is not split further. The net is the difference above.
+Accepted under R1: the check-then-apply rate setter is the cause of the growth.
