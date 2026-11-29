@@ -534,6 +534,52 @@ void FieldWeakeningLoopChecks(const char* label) {
 }
 
 
+// A motor whose centre -psi / Ld is -2500 A, beyond the IQ<24> range, while its reciprocals (19.1 and 23.9 per A) are in range: the
+// Decoupling coefficients are accepted, and the centre is held wide. With the limit 0.1 at the speed 0.02 turns, M = L / s = 5 A: the
+// q bound M / crossD = 95.49 A applies, and the d bound, centre -+ M / crossQd, lies beyond the range on both sides, so it is left off.
+// Bound of the q bound, derived before the run as in the case above: expected * 0.5 eps crossD + eps. The reference iq 120 A is inside the
+// range and above the bound, so the q bound acts and the d reference is not changed.
+void WideCentreChecks() {
+	using T = IQ<24, 64>;
+	const double eps = Epsilon<T>();
+	const double twoPi = 2.0 * pi;
+	T crossD = FOC::RoundOnce<T>(twoPi * 20000.0 * 1e-5 / busVolts);
+	T crossQd = FOC::RoundOnce<T>(twoPi * 20000.0 * 8e-6 / busVolts);
+	T crossPsi = FOC::RoundOnce<T>(twoPi * 20000.0 * 0.02 / busVolts);
+	FOC::FieldWeakeningConstants<T> constants = FOC::MakeFieldWeakeningConstants<T>(crossD, crossQd, crossPsi);
+	FOCCheck::Expect(constants.centre < static_cast<int64>(IQDetail::minRaw), "IQ24: the centre -2500 is held wide, beyond the range", __LINE__);
+
+	T limit = FOCCheck::FromDouble<T>(0.1);
+	T speed = FOCCheck::FromDouble<T>(0.02);
+	FOC::FieldWeakeningBounds<T> bounds = FOC::FieldWeakeningLimit<T>(constants, limit, speed, FOCCheck::FromDouble<T>(120.0));
+	double expectedQ = (FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speed)) / FOCCheck::ToDouble(crossD);
+	FOCCheck::Expect(bounds.iqBound, "IQ24: the q bound M / crossD applies with the centre beyond the range", __LINE__);
+	double reciprocalBound = expectedQ * (0.5 * eps * FOCCheck::ToDouble(crossD)) + eps;
+	FOCCheck::Report("IQ24: q bound M / crossD with the centre beyond the range", std::fabs(FOCCheck::ToDouble(bounds.iqLimit) - expectedQ),
+		reciprocalBound, __LINE__);
+	FOCCheck::Expect(!bounds.idBound, "IQ24: the d bound is left off when its ends are beyond the range", __LINE__);
+
+	T id = T(0);
+	T iq = FOCCheck::FromDouble<T>(120.0);
+	bool limited = FOC::FieldWeakeningApply<T>(bounds, id, iq);
+	FOCCheck::Expect(limited && iq == bounds.iqLimit && id == T(0), "IQ24: the q reference is clamped and the d reference kept", __LINE__);
+
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(8e-6, 1e-5, 0.02, 20000.0, 24.0).FieldWeakening().SinePwm();
+	}>;
+	Drive drive;
+	FOCCheck::Expect(drive.SetVoltageLimit(0.1f) == ResultStatus::ok, "IQ24: the loop with the wide centre accepts the limit 0.1", __LINE__);
+	drive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	drive.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.005)).SetCurrentReference(T(0), FOCCheck::FromDouble<T>(120.0))
+		.SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOCCheck::Expect(drive.VoltageLimited(), "IQ24: the loop reads VoltageLimited for the q bound at the wide centre", __LINE__);
+}
+
+
 // The limit of the space vector modulator: its linear range is 1/sqrt3 (0.57735), so 0.577 is accepted and 0.58 is refused.
 template<RealType T>
 void SpaceVectorLimitChecks(const char* label) {
@@ -609,6 +655,7 @@ int main() {
 	SpaceVectorLimitChecks<IQ<24, 64>>("IQ24 table 64");
 	FieldWeakeningFirstTickChecks<float>("float");
 	FieldWeakeningFirstTickChecks<IQ<24, 64>>("IQ24 table 64");
+	WideCentreChecks();
 
 	return FOCCheck::Finish();
 }

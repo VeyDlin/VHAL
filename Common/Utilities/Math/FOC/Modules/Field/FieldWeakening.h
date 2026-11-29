@@ -33,8 +33,9 @@
 //
 // At zero speed the limit does not apply, and neither does the first tick after build, Reset or Start, which has no previous angle. A
 // bound whose value leaves the range of the number type is left off and never saturated; the q bound and the d bound are checked on
-// their own, so the other one still applies. The builder refuses a coefficient whose reciprocal, or whose centre plus the largest half
-// width, is beyond the range (FieldWeakening's own check), so the products of the tick fit.
+// their own, so the other one still applies. The builder refuses a coefficient whose reciprocal is beyond the range (FieldWeakening's own
+// check): the tick forms the products of the reciprocals as raw values. The centre is not limited: an IQ tick forms it wide, so a centre
+// beyond the range leaves the d bound off.
 namespace FOC {
 
 
@@ -57,6 +58,12 @@ template<typename Self, typename T>
 struct FieldWeakeningRuntime;
 
 
+// The centre of the id bound, -crossPsi / crossQd. An IQ keeps it as a wide value at the raw scale, since it can be beyond the range of the
+// number type; the bound is then left off. A float holds the centre itself.
+template<RealType T>
+using FieldWeakeningCentre = std::conditional_t<IQType<T>, int64, T>;
+
+
 // The constants of the limit, from the Decoupling coefficients: the reciprocals and the centre of the id bound.
 template<RealType T>
 struct FieldWeakeningConstants {
@@ -64,7 +71,7 @@ struct FieldWeakeningConstants {
 	T crossQd = T(0);
 	T invD = T(0);
 	T invQd = T(0);
-	T centre = T(0);
+	FieldWeakeningCentre<T> centre{};
 };
 
 
@@ -79,6 +86,17 @@ struct FieldWeakeningBounds {
 };
 
 
+// The centre from the coefficient crossPsi and the reciprocal of crossQd, rounded once: the product of two raw values for an IQ.
+template<RealType T>
+constexpr FieldWeakeningCentre<T> FieldWeakeningCentreOf(T crossPsi, T inverseQd) {
+	if constexpr (IQType<T>) {
+		return -crossPsi.WideMultiply(inverseQd);
+	} else {
+		return -(crossPsi * inverseQd);
+	}
+}
+
+
 // The constants of the limit from the Decoupling coefficients (crossD, crossQd, crossPsi).
 template<RealType T>
 constexpr FieldWeakeningConstants<T> MakeFieldWeakeningConstants(T crossD, T crossQd, T crossPsi) {
@@ -87,7 +105,7 @@ constexpr FieldWeakeningConstants<T> MakeFieldWeakeningConstants(T crossD, T cro
 	constants.crossQd = crossQd;
 	constants.invD = T(1) / crossD;
 	constants.invQd = T(1) / crossQd;
-	constants.centre = -RealProduct<T>(crossPsi, constants.invQd);
+	constants.centre = FieldWeakeningCentreOf<T>(crossPsi, constants.invQd);
 	return constants;
 }
 
@@ -141,7 +159,7 @@ constexpr FieldWeakeningBounds<T> FieldWeakeningLimitIq(const FieldWeakeningCons
 		return bounds;
 	}
 	const int64 halfWidth = (halfNumerator + speedRaw / 2) / speedRaw;
-	const int64 centre = static_cast<int64>(constants.centre.raw);
+	const int64 centre = constants.centre;
 	const int64 low = centre - halfWidth;
 	const int64 high = centre + halfWidth;
 	if (low < static_cast<int64>(IQDetail::minRaw) || high > static_cast<int64>(IQDetail::maxRaw)) {
@@ -284,16 +302,12 @@ struct FieldWeakening : ModuleTag<Role::loops, FieldWeakening> {
 		if constexpr (Chain::template Has<Decoupling>) {
 			using T = typename Chain::ValueType;
 			const Decoupling::template Config<T>& coupling = chain;
-			FieldWeakeningConstants<T> constants = MakeFieldWeakeningConstants<T>(coupling.crossD, coupling.crossQd, coupling.crossPsi);
+			// Each reciprocal is a stored value of T, so it must be in the range: the tick forms its products as raw values. The centre is
+			// not checked, since the tick forms it wide and leaves a bound off that is beyond the range.
 			double maxAbs = NumberRange<T>::maxAbs;
-			double invD = RealValue(constants.invD);
-			double invQd = RealValue(constants.invQd);
-			double centre = RealValue(constants.centre);
-			double magnitudeCentre = centre < 0.0 ? -centre : centre;
-			// The reciprocals and the half width (at most sqrt(maxAbs) / invQd) fit, and so does the sum with the centre.
-			bool fits = invD * invD <= maxAbs && invQd * invQd <= maxAbs && magnitudeCentre <= maxAbs
-				&& invQd * invQd * maxAbs <= (maxAbs - magnitudeCentre) * (maxAbs - magnitudeCentre);
-			Require<"FOC: FieldWeakening's coefficient is beyond the range of the number type">(fits);
+			double invD = 1.0 / RealValue(coupling.crossD);
+			double invQd = 1.0 / RealValue(coupling.crossQd);
+			Require<"FOC: FieldWeakening's coefficient is beyond the range of the number type">(invD <= maxAbs && invQd <= maxAbs);
 		}
 	}
 
@@ -308,7 +322,7 @@ struct FieldWeakening : ModuleTag<Role::loops, FieldWeakening> {
 		data.constants.crossQd = coupling.crossQd;
 		data.constants.invD = coupling.inverseD;
 		data.constants.invQd = coupling.inverseQd;
-		data.constants.centre = -RealProduct<T>(coupling.crossPsi, coupling.inverseQd);
+		data.constants.centre = FieldWeakeningCentreOf<T>(coupling.crossPsi, coupling.inverseQd);
 		data.limit = InitialLimit<T, Chain>();
 	}
 

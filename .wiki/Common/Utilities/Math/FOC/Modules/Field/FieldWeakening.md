@@ -100,12 +100,18 @@ At zero speed (the first tick after build, Reset or Start, or a stopped shaft) n
 ## Range
 
 The q bound and the d bound are checked separately. A bound whose value leaves the range of the number type is left off, and the other
-bound still applies. The bound is never saturated to the range. The d bound also needs the radius `M` in the range: a radius beyond the
-range of an IQ (or whose square leaves the range of a float) leaves the d bound off, and the q bound `M / crossD` is still formed.
+bound still applies. The bound is never saturated to the range. The radius `M` is not formed in the number type: the IQ bounds are
+formed from wide quantities, so a radius beyond the range (a speed of 5e-4 turns at a limit of 0.1 gives `M = 200`, beyond the 128 of
+IQ<24>) does not by itself leave a bound off. The q bound is then `M / crossD`, and the d bound is `centre -+ R / crossQd`, each left
+off only when its own value is beyond the range. The d bound is left off when either of its ends is beyond the range.
 
-The builder checks the coefficients: the reciprocals of `crossD` and `crossQd`, and the centre plus the largest half width, are within
-the range (`FOC: FieldWeakening's coefficient is beyond the range of the number type`). A motor whose `Lq` is so small that `1 / crossD`
-is beyond the square root of the range is refused at build.
+The centre `-crossPsi / crossQd` of an IQ is held as a wide value, so a centre beyond the range (for example -2500 A for a motor with
+`psi` 0.02 Wb and `Ld` 8 uH) is accepted, and the d bound is then left off unless one of its ends is in the range. The speed is at
+most half a turn per tick (`WrapTurns`).
+
+The builder checks the coefficients: the reciprocals of `crossD` and `crossQd` must be within the range (`FOC: FieldWeakening's
+coefficient is beyond the range of the number type`), since the tick forms their products as raw values. A motor whose `Lq` is so
+small that `1 / crossD` is beyond the range of the number type (128 for IQ<24>) is refused at build.
 
 ## Motor constants
 
