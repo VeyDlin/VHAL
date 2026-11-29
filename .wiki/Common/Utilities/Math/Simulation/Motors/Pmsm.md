@@ -42,10 +42,21 @@ Simulation::Pmsm<double> motor(parameters);
 motor.SetVoltageCommand(1.0, 0.0);
 ```
 
+## SetInitialCurrents
+
+`SetInitialCurrents(d, q)` sets the d and q currents (A) the block starts from. A plant takes them when it is built, so the value is set
+on the block of the builder, before the plant exists: the block of a builder is its `blocks` member.
+
+```cpp
+Simulation::Pmsm<double> motor(parameters);
+motor.SetInitialCurrents(0.3, -0.2);
+```
+
 ## CurrentD, CurrentQ, ThetaE and Torque
 
 These return the d and q currents (A), the electrical angle (rad, not wrapped) and the electromagnetic torque (N m) at the end of
-the last period of a plant. Before the first period they are zero.
+the last period of a plant. Before the first period they are zero for a block alone, and the initial values for a plant, which latches them
+when it is built.
 
 ```cpp
 Simulation::Pmsm<double> motor(parameters);

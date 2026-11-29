@@ -49,6 +49,8 @@ private:
 	Parameters parameters;
 	T commandD = 0;
 	T commandQ = 0;
+	T initialD = 0;
+	T initialQ = 0;
 	Signals latched;
 
 
@@ -64,6 +66,14 @@ public:
 	constexpr void SetVoltageCommand(T vd, T vq) {
 		commandD = vd;
 		commandQ = vq;
+	}
+
+
+	// The d and q currents, A, at the start of the run. The plant takes them in its Initialize, so the value is set on the block of the
+	// builder before the plant is built.
+	constexpr void SetInitialCurrents(T d, T q) {
+		initialD = d;
+		initialQ = q;
 	}
 
 
@@ -99,7 +109,9 @@ public:
 	}
 
 
-	constexpr void Initialize(T*) const {
+	constexpr void Initialize(T* state) const {
+		state[0] = initialD;
+		state[1] = initialQ;
 	}
 
 

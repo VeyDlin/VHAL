@@ -44,6 +44,28 @@ constexpr double tau = 2.0e-3 / 0.5;
 
 
 // Electrical time constant at standstill: id(t) = (vd / Rs) (1 - exp(-t Rs / Ld)) with we = 0 (Krause; L/R).
+// The initial currents are the states the block starts from. With the zero voltage at standstill both currents decay from their initial
+// values with the electrical time constant of the surface machine: id(t) = id(0) exp(-t Rs / Ld) and iq(t) = iq(0) exp(-t Rs / Lq).
+void CheckInitialCurrents() {
+	Motor motor(SurfaceParameters());
+	motor.SetInitialCurrents(0.3, -0.2);
+	BlockRun<Motor, PmsmBus> run{ motor };
+	VHAL_CHECK_NEAR(run.state[0], 0.3, 0.0);
+	VHAL_CHECK_NEAR(run.state[1], -0.2, 0.0);
+	VHAL_CHECK_NEAR(run.state[2], 0.0, 0.0);
+
+	run.inputs.speed = 0.0;
+	run.block.SetVoltageCommand(0.0, 0.0);
+	const int steps = 1000;
+	for (int i = 0; i < steps; i++) {
+		run.Step(tau / static_cast<double>(steps));
+	}
+
+	VHAL_CHECK_NEAR(run.state[0], 0.3 * std::exp(-1.0), 1.0e-7);
+	VHAL_CHECK_NEAR(run.state[1], -0.2 * std::exp(-1.0), 1.0e-7);
+}
+
+
 void CheckTimeConstant() {
 	BlockRun<Motor, PmsmBus> run{ Motor(SurfaceParameters()) };
 	run.inputs.speed = 0.0;
@@ -200,6 +222,7 @@ void CheckEnergyBalance() {
 
 
 int main() {
+	CheckInitialCurrents();
 	CheckTimeConstant();
 	CheckLockedCurrent();
 	CheckBackEmf();
