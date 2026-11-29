@@ -9,7 +9,7 @@
 // ((c - o) mod steps) / steps * 2^24 in Q24, and the electrical angle is pole pairs times it, wrapped to one turn. The bound is
 // one LSB of the output type (Q24), which is the requirement. The count is zero: the arithmetic is exact in integers, and the mechanical
 // scale is 2^30 / steps, exact for power-of-two steps. The bound is the requirement, not a count. The counts cover a quarter, a half and a full
-// turn, and counts above 32767 (9 turns and a quarter, 10 turns and a half), where the old 16-bit cast wrapped.
+// turn, and counts above 32767 (9 turns and a quarter, 10 turns and a half), where a 16-bit count would wrap.
 
 
 namespace {

@@ -3,7 +3,7 @@
 #include <cmath>
 
 
-// Host checks for the loop builder: the module set does not depend on the order of the calls (rule C2), the settings are the
+// Host checks for the loop builder: the module set does not depend on the order of the calls, the settings are the
 // ones given, the setters and the running state of the loop act as their wiki page says, and a configuration whose module
 // set is valid compiles. The refused configurations are in .test/CompileFail, one snippet each.
 

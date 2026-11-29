@@ -6,7 +6,7 @@
 
 
 // Sensorless rotor angle of a PMSM from a sliding mode current observer. T is float or IQ<Q>.
-// Range: T must hold 2*pi (the angle is divided by it), so IQ<Q> needs Q 28 or lower; the constraint is checked at compile
+// Range: T must hold 2*pi (the angle is multiplied by 1/(2 pi), a constant of T), so IQ<Q> needs Q 28 or lower; the constraint is checked at compile
 // time. The inputs are per-unit values below 2^(31 - Q) in magnitude.
 // The setup values (MotorParameters) and ComputeConstants are in SetupReal<T>, which is float for float and IQ. Fsmopos =
 // exp(-Rs Ts / Ls) and Gsmopos = Vb / Ib / Rs * (1 - Fsmopos), where 1 - Fsmopos is computed as -expm1, so its digits

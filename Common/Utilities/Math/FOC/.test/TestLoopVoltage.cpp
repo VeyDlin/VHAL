@@ -8,9 +8,9 @@
 #include <type_traits>
 
 
-// Host checks for the voltage path and the sine modulator against the owner's voltage-mode formula, which is written here in
-// double (the owner's file is not copied). For an amplitude A (in percent of the bus) and a shift of +90 degrees for A >= 0 or
-// -90 degrees for A < 0, the owner computes the phase angle theta = electrical degrees + shift, and the duties
+// Host checks for the voltage path and the sine modulator against a voltage-mode sine PWM computed in double from the electrical angle.
+// The reference takes an amplitude A in percent of the bus and a shift of +90 degrees for A >= 0 or -90 degrees for A < 0, so the
+// phase angle is theta = electrical degrees + shift, and the duties are
 //   Va = (|A| cos(theta) / 2 + 50) / 100, Vb = the same with theta - 120 degrees, Vc = the same with theta + 120 degrees.
 // The command here is u per unit of the bus with A = 200 u, so each duty is 0.5 + u cos(theta_phase), the sine PWM of the loop.
 // The 200 samples come from a fixed seed (20261128) and the mechanical angle is taken in the number type before the reference
@@ -31,8 +31,8 @@ constexpr unsigned int seed = 20261128u;
 constexpr int polePairs = 4;
 
 
-// The owner's formula in double, for the mechanical angle in turns and the command u.
-void OwnerDuties(double mechanicalTurns, double u, double duties[3]) {
+// The sine PWM formula in double, for the mechanical angle in turns and the command u.
+void SinePwmDuties(double mechanicalTurns, double u, double duties[3]) {
 	double amplitude = 200.0 * u;
 	double shift = amplitude < 0 ? -90.0 : 90.0;
 	double electricalDegrees = mechanicalTurns * 360.0 * polePairs + shift;
@@ -46,7 +46,7 @@ void OwnerDuties(double mechanicalTurns, double u, double duties[3]) {
 
 
 template<typename T, typename LoopType>
-void OwnerChecks(const char* name, double bound) {
+void FormulaChecks(const char* name, double bound) {
 	std::mt19937 engine(seed);
 	std::uniform_real_distribution<double> angleDistribution(0.0, 1.0);
 	std::uniform_real_distribution<double> commandDistribution(-0.5, 0.5);
@@ -60,14 +60,14 @@ void OwnerChecks(const char* name, double bound) {
 		FOC::LoopOut<T> out = loop.Get();
 
 		double reference[3];
-		OwnerDuties(mechanical, u, reference);
+		SinePwmDuties(mechanical, u, reference);
 		for (int phase = 0; phase < 3; phase++) {
 			maxError = std::fmax(maxError, std::fabs(FOCCheck::ToDouble(out.duty[phase]) - reference[phase]));
 		}
 	}
 
 	char label[96];
-	std::snprintf(label, sizeof label, "VoltageMode and SinePwm against the owner's formula %s", name);
+	std::snprintf(label, sizeof label, "VoltageMode and SinePwm against the sine PWM formula %s", name);
 	FOCCheck::Report(label, maxError, bound, __LINE__);
 }
 
@@ -102,9 +102,9 @@ void MirrorChecks(const char* name, double bound) {
 
 
 // A command past the linear limit, 0.8: the modulator's duty, 0.5 + 0.8 cos theta, leaves [0, 1] at some angles (it reaches 1.3). The
-// loop's output is that duty clamped to [0, 1], so the check is the owner's formula in double, clamped, against the loop's output in
-// the owner-check bound. The check also requires that the unclamped formula leaves [0, 1] somewhere, so the clamp is shown to act.
-// Bound: the same count as the owner check (its arithmetic is the same): float 1e-6, IQ24 5e-7.
+// loop's output is that duty clamped to [0, 1], so the check is the sine PWM formula in double, clamped, against the loop's output in
+// the formula-check bound. The check also requires that the unclamped formula leaves [0, 1] somewhere, so the clamp is shown to act.
+// Bound: the same count as the formula check (its arithmetic is the same): float 1e-6, IQ24 5e-7.
 template<typename T, typename LoopType>
 void ClampChecks(const char* name, double bound) {
 	LoopType loop;
@@ -118,7 +118,7 @@ void ClampChecks(const char* name, double bound) {
 		FOC::LoopOut<T> out = loop.Get();
 
 		double reference[3];
-		OwnerDuties(mechanical, command, reference);
+		SinePwmDuties(mechanical, command, reference);
 		for (int phase = 0; phase < 3; phase++) {
 			unclampedLeaves = unclampedLeaves || reference[phase] > 1.0 || reference[phase] < 0.0;
 			double clamped = std::fmin(1.0, std::fmax(0.0, reference[phase]));
@@ -207,9 +207,9 @@ int main() {
 		return FOC::LoopBuilder<IQ<24, 64>>().AbsoluteSensor(polePairs).VoltageMode().SinePwm();
 	}>;
 
-	OwnerChecks<float, FloatLoop>("float", 1e-6);
-	OwnerChecks<float, FastLoop>("float FastTrig", 1e-6);
-	OwnerChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 5e-7);
+	FormulaChecks<float, FloatLoop>("float", 1e-6);
+	FormulaChecks<float, FastLoop>("float FastTrig", 1e-6);
+	FormulaChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 5e-7);
 
 	MirrorChecks<float, FloatLoop>("float", 1e-6);
 	MirrorChecks<IQ<24, 64>, IqLoop>("IQ24 table 64", 5e-7);

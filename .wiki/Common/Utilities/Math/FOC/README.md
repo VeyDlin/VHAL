@@ -39,7 +39,7 @@ Every block that does arithmetic is a template on its number type `T`: `float` (
 | `Impulse` | none (integer period) | the period is a `uint32` count of calls, in the constructor and in `SetPeriod`; a float argument does not compile (`use of deleted function 'Impulse::Impulse(F) [with F = float]'`) |
 | `CommutationTrigger<T>` | `float`, `IQ<Q>` for the voltages | the counters are integers; the decisions are signs, and IQ matches the double instance exactly. The nested types depend on `T`: write `CommutationTrigger<T>::Input`, not `CommutationTrigger::Input` (does not compile). `CommutationTrigger cmtn;` uses the float default |
 | `ClarkeTransformation<T>` | `float`, `IQ<Q>` | max error against the formulas 1.7e-5 at Q16, 1.3e-6 at Q20 and 7e-8 at Q24 |
-| `ParkTransformation<T>` | `float`, `IQ<Q>` | 2.3e-5 at Q16, 1.9e-6 at Q20 and 1.2e-7 at Q24. The angle is in turns |
+| `ParkTransformation<T>` | `float`, `IQ<Q>` | worst error 2.2e-5 at Q16, 1.4e-6 at Q20 and 1.2e-7 at Q24 over 720 angles (TestTurnsPark). The angle is in turns |
 | `VoltageCalculator<T>` | `float`, `IQ<Q>` | 2e-5 at Q16, 9e-7 at Q20 and 9e-8 at Q24 |
 | `SpaceVectorGenerator<T>` | `float`, `IQ<Q>` | 3e-5 at Q16, 2e-6 at Q20 and 1e-7 at Q24 (SVPWM output) |
 | `SVGenMF<T>` | `float`, `IQ<Q>` | needs Q24 for 1e-4 (5.6e-5) and Q20 or higher in general: 1.8e-3 at Q20, 1.4e-2 at Q16. The step `freq * freqMax` is rounded each call and the bias adds up over the calls |
@@ -191,7 +191,7 @@ void Transform(float Ia, float Ib, float Ic, float vAlpha, float vBeta) {
 #### ParkTransformation — αβ → dq
 
 The angle is in turns (one electrical turn is 1). The float path converts to radians inside the block; the IQ path shifts the raw
-value to a binary phase and takes no multiply. Before this change the angle was in radians.
+value to a binary phase and takes no multiply.
 
 ```cpp
 #include <Utilities/Math/FOC/ParkTransformation.h>

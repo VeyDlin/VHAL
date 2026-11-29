@@ -74,7 +74,7 @@ conversion", Proc. IEEE 1994.
 The setters of a module are present only when the module is in the chain: a loop without `AbsoluteSensor` has no
 `SetMechanicalAngle`, and a call of it is a compile error (`has no member named 'SetMechanicalAngle'`).
 
-## Modules in this version
+## Modules
 
 | Module | Role | Page |
 |---|---|---|

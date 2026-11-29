@@ -63,7 +63,7 @@ A new module adds exactly three things to the code:
 
 Each module has one role. The steps of one tick run by role, in this order:
 
-| Order | Role | Module in this version |
+| Order | Role | Module |
 |---|---|---|
 | 1 | `angleSource` | `AbsoluteSensor` |
 | 2 | `sensing` | (none yet) |
@@ -74,7 +74,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 
 Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `FastTrig`) has no step of its own.
 
-## Modules of this version
+## Modules
 
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
 `SinePwm` in `Modules/Modulation/SinePwm.h`, and `FastTrig` in `Modules/Option/FastTrig.h`. `FOC.h` includes them and lists them in

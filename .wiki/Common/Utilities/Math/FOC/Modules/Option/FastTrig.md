@@ -19,5 +19,6 @@ using Smallest = FOC::Loop<+[] {
 ## Cost
 
 The library sine and cosine of float pull in the argument reduction of the library. Measured on a Cortex-M4 with the hard FPU
-(`-mfpu=fpv4-sp-d16 -mfloat-abi=hard`, `-Os`), the smallest loop in float costs 4632 bytes of text with `std::sin` and 828 bytes
-with `FastTrig` (the IQ<24, 64> loop costs 976 bytes, the same arithmetic without any float trigonometry). The table is in the FOC size test (`.test/size/Size.cmake`).
+(`-mfpu=fpv4-sp-d16 -mfloat-abi=hard`, `-Os`), the text over the empty program (456 bytes) is 4628 bytes for the smallest loop in float
+with `std::sin`, 824 bytes with `FastTrig`, and 812 bytes for the smallest loop in `IQ<24, 64>`, which has no float trigonometry.
+The RAM of each loop is 36 bytes. The table is in the FOC size test (`.test/size/Size.cmake`).

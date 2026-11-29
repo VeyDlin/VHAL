@@ -246,7 +246,7 @@ struct AbsoluteSensorRuntime {
 };
 
 
-// The run-time setter of the zero offset. A value of the number type always fits it, so the value refused (rule R1) is one that
+// The run-time setter of the zero offset. A value of the number type always fits it, so the value refused is one that
 // is not a finite number: NaN or infinity give invalidParameter and keep the previous zero.
 template<typename Self, typename T>
 struct ZeroOffsetRuntime {

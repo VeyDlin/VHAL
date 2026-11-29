@@ -156,7 +156,9 @@ public:
 		out.psiQrS = constants.K7 * psiQsS - constants.K8 * in.iqsS;
 
 		// Compute the rotor flux angle
-		out.thetaFlux = atan2(out.psiQrS, out.psiDrS) * T(std::numbers::inv_pi / 2); // 1 / (2 pi), rounded once to the type
+		// 1 / (2 pi) is rounded once to T; near pi the angle inherits 1.19 LSB at IQ16, 0.17 at IQ20, 0.45 at IQ24 and 0.87 at IQ28
+		// (see SlidingModeObserver.h for the count).
+		out.thetaFlux = atan2(out.psiQrS, out.psiDrS) * T(std::numbers::inv_pi / 2);
 		if (out.thetaFlux < T(0)) {
 			out.thetaFlux += T(1);
 		}
