@@ -536,9 +536,10 @@ inline double OperationError(const Arithmetic& arithmetic, double operations, do
 // The Runge-Kutta integrator of the plant (four substeps of h = Ts / 4) is bounded for its linear part. Its one-step error is at most
 // (h lambda)^5 / 120 times e^(h lambda) times the state (the classical local error of the four-stage method, for the linear part, whose
 // Taylor polynomial of degree four is the step map), and the errors of the earlier substeps are carried by e^(h lambda) each. With lambda the
-// infinity norm of the q block, the tick's error is at most (Ts lambda)^5 e^(Ts lambda) / (120 4^4) times the state. The bilinear terms
-// (omega id, omega iq) are not in the block: their part of the integrator's error is in the d current channel (the cross terms), and the
-// bound states that split. The state norm is the largest of iq, omega and id in their units.
+// infinity norm of the full Jacobian of the plant over the box of the run (the bilinear entries p omega on the d and q rows included, at the
+// largest speed of the run plus its bound, and the currents at their bounds), the tick's error is at most (Ts lambda)^5 e^(Ts lambda) /
+// (120 4^4) times the state. The state norm is the largest of iq, omega and id in their units. The linear-part form is taken over the whole
+// box: the speed term is a state-dependent entry of the matrix, and the norm takes its largest value on the box.
 //
 // The IQ sizes are derived from their parts, with u = 2^-25 (half an LSB of Q24, each multiply, add or narrow rounds once to it) and
 // t = 2^-24 (at most one LSB of the sine table, for each sine and cosine of the Park and inverse Park transforms, Trig table of IQTrig.h).
@@ -564,8 +565,13 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	const double currentDerivativeD = (busVolts * bounds.dVoltage + resistance * idSup) / inductance + epsilon;
 	const double crossQ = p * (ts * speedDerivative * idSup + omegaSup * ts * currentDerivativeD);
 
-	// The infinity norm of the q block: the row of iq (resistance and back-EMF over L), the row of omega (1.5 p psi / J), the row of theta (1).
-	const double lambda = std::max({ resistance / inductance + p * flux / inductance, 1.5 * p * flux / inertia, 1.0 });
+	// The infinity norm (largest absolute row sum) of the Jacobian of the plant in (id, iq, omega, theta), with Ld = Lq = L, over the box of the
+	// run: |id| <= idSup, |iq| <= iqSup and |omega| <= omegaSup. The rows: d id/dt has -R/L on id, p omega on iq and p iq on omega; d iq/dt has
+	// -p omega on id, -R/L on iq and -p (L id + psi)/L on omega; d omega/dt has 1.5 p psi / J on iq; d theta/dt is omega. Each entry is taken at
+	// the largest magnitude it has on the box, so the norm covers the speed terms of the d and q rows at the speed of the run plus its bound.
+	const double rowD = resistance / inductance + p * (omegaSup + iqSup);
+	const double rowQ = resistance / inductance + p * omegaSup + p * (idSup + flux / inductance);
+	const double lambda = std::max({ rowD, rowQ, 1.5 * p * flux / inertia, 1.0 });
 	const double stateNorm = std::max({ iqSup, omegaSup, idSup });
 	const double integratorError = std::pow(ts * lambda, 5.0) * std::exp(ts * lambda) / (120.0 * 256.0) * stateNorm;
 
