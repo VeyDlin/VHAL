@@ -37,7 +37,8 @@ rotor.SetCoulomb(1.0e-5);
 
 ## SetInitialSpeed and SetInitialAngle
 
-These set the states a plant starts from, rad/s and rad.
+These set the states a block starts from, rad/s and rad. A plant takes its initial speed and angle from the builder's `InitialSpeed(value)`
+and `InitialAngle(value)` (see the [Plant](../Plant.md) page), and these methods set them on a rotor alone.
 
 ```cpp
 Simulation::Rotor<double> rotor;

@@ -44,8 +44,8 @@ motor.SetVoltageCommand(1.0, 0.0);
 
 ## SetInitialCurrents
 
-`SetInitialCurrents(d, q)` sets the d and q currents (A) the block starts from. A plant takes them when it is built, so the value is set
-on the block of the builder, before the plant exists: the block of a builder is its `blocks` member.
+`SetInitialCurrents(d, q)` sets the d and q currents (A) the block starts from. A plant takes them when it is built: the builder's
+`InitialCurrents(d, q)` sets them on the PMSM of the chain (see the [Plant](../Plant.md) page), and this method sets them on a block alone.
 
 ```cpp
 Simulation::Pmsm<double> motor(parameters);

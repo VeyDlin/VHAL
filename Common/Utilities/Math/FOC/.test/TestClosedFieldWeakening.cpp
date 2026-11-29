@@ -18,8 +18,8 @@
 //
 // (a) At the operating point. The run starts at the equilibrium, computed before the run from the equations: the speed at its reference, iq
 // at zero (no load torque), id at the bound, and the dq voltages the plant needs with its resistance, so the 0.41 percent excess is part of
-// the equilibrium. Every state is set to its equilibrium value: the plant's speed and d current through the builder's blocks
-// (SetInitialSpeed, SetInitialCurrents); the loop's integrators through the PI's tracking; the held speed reference; the speed estimate's
+// the equilibrium. Every state is set to its equilibrium value: the plant's speed and d current through the builder's setters
+// (InitialSpeed, InitialCurrents); the loop's integrators through the PI's tracking; the held speed reference; the speed estimate's
 // angle history; and the decoupling's previous angle. The run holds for 2000 ticks (0.1 s), then steps the speed reference by 1 percent (still
 // in field weakening: 6.2 rad/s mechanical), and runs 10000 ticks in all. The step is 1 percent because the second-order terms of the bound
 // grow with its square: at 2 percent the q reference reaches 0.46 A and the bound of the d current is 0.066 A, above the 0.034 A that the
@@ -286,21 +286,20 @@ constexpr double stepFraction = 0.01;
 constexpr double stepTurnsPerPeriod = stepFraction * Op::turnsPerPeriod;
 
 
-// The plant of run (a): the harness's chain with the speed and the d current of the equilibrium set on its blocks, before the plant is built.
+// The plant of run (a): the harness's chain with the speed and the d current of the equilibrium set by the builder's setters.
 using OperatingPlant = Simulation::Plant<+[] {
-	auto builder = Simulation::PlantBuilder<double>()
+	return Simulation::PlantBuilder<double>()
 		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ ClosedLoop::resistance, ClosedLoop::inductance, ClosedLoop::inductance,
 			ClosedLoop::flux, ClosedLoop::polePairs })
+		.InitialCurrents(Op::idEquilibrium, 0.0)
 		.Add<Simulation::Rotor>()
 			.Inertia(ClosedLoop::rotorInertia)
+			.InitialSpeed(Op::mechanicalSpeed)
 		.Add<Simulation::ConstantLoad>()
 		.Add<Simulation::Inverter>()
 			.DcBus(ClosedLoop::busVolts)
 		.Add<Simulation::CurrentSense>()
 		.Substeps(4);
-	builder.blocks.template Get<Simulation::Pmsm<double>>().SetInitialCurrents(Op::idEquilibrium, 0.0);
-	builder.blocks.template Get<Simulation::Rotor<double>>().SetInitialSpeed(Op::mechanicalSpeed);
-	return builder;
 }>;
 
 

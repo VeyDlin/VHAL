@@ -75,7 +75,7 @@ constexpr auto chain = Simulation::PlantBuilder<double>().Add<Simulation::Rotor>
 ### Setters
 
 Each setter sets the run-time value of its block, so the builder gives the initial value. A setter exists only when its block is in the
-chain. The setters are: `Inertia`, `Viscous`, `Coulomb` (rotor); `MotorInertia`, `LoadInertia`, `Stiffness`, `Damping` (two-mass shaft);
+chain. The setters are: `Inertia`, `Viscous`, `Coulomb`, `InitialSpeed`, `InitialAngle` (rotor); `InitialCurrents` (PMSM); `MotorInertia`, `LoadInertia`, `Stiffness`, `Damping` (two-mass shaft);
 `Mass`, `WheelRadius`, `GearRatio`, `RollingResistance`, `DragArea`, `AirDensity`, `Grade` (road load); `DcBus` (inverter); `Torque`
 (constant load); `Coefficient` (quadratic load); `Counts` (encoder); `NoiseDeg`, `Seed` (magnetic sensor); `OffsetA`, `OffsetB`,
 `OffsetC`, `GainError` (current sense); `Ambient`, `ThermalResistance`, `ThermalCapacitance`, `DelaySteps`, `Power` (thermal).
@@ -112,6 +112,22 @@ using Largest = Simulation::Plant<+[] {
 			.OffsetC(0.0)
 			.GainError(0.005)
 		.Substeps(40);
+}>;
+```
+
+The initial states are set by the builder too: `InitialCurrents(d, q)` on the PMSM (A), and `InitialSpeed(value)` (rad/s) and `InitialAngle(value)` (rad) on the rotor. The plant starts from them, and a block alone is set with its own `SetInitial...` method:
+
+```cpp
+using Started = Simulation::Plant<+[] {
+	return Simulation::PlantBuilder<double>()
+		.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 3.0e-3, 0.01, 4 })
+		.InitialCurrents(0.3, -0.2)
+		.Add<Simulation::Rotor>()
+			.Inertia(1.0e-3)
+			.InitialSpeed(10.0)
+			.InitialAngle(0.5)
+		.Add<Simulation::Inverter>()
+			.DcBus(12.0);
 }>;
 ```
 
