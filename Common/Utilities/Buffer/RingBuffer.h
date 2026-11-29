@@ -381,7 +381,9 @@ private:
 		}
 
 		if constexpr (std::is_trivially_copyable_v<ElementType>) {
-			std::memcpy(to, from, count * sizeof(ElementType));
+			for (std::size_t index = 0; index < count; index++) {
+				to[index] = from[index];
+			}
 		} else {
 			std::copy_n(from, count, to);
 		}
