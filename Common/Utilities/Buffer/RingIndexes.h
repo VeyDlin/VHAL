@@ -1,4 +1,5 @@
 #pragma once
+#include <VHAL.h>
 #include <Utilities/DataTypes.h>
 #include <atomic>
 #include <cstddef>
@@ -7,7 +8,8 @@
 // How a ring or a packet queue is accessed:
 //   locked        any number of writers; every access takes a critical section
 //   singleWriter  one producer context writes, one consumer context reads; no critical section. The indexes are published with
-//                 release stores and read with acquire loads, so the data of an element is visible ahead of its index.
+//                 stores and read with loads that order the data of an element ahead of its index: release and acquire on a
+//                 multi-core port, and a compiler fence alone when the port defines VHAL_SINGLE_CORE (one core, no barrier).
 //   callerLocked  the caller serializes every access; no critical section and no barrier
 enum class RingAccess : uint8 {
 	locked,
@@ -16,8 +18,33 @@ enum class RingAccess : uint8 {
 };
 
 
-// The head and the tail of a singleWriter ring. The producer writes head and the consumer writes tail, and each reads the other with an
-// acquire load. The entries are the slots from the tail up to the head, and one slot stays empty.
+// Reads an index that the other context publishes. A single core needs only the compiler kept from moving the data reads above the
+// read of the index; a multi-core port needs an acquire load.
+inline uint16 LoadPublished(const std::atomic<uint16>& index) {
+#if defined(VHAL_SINGLE_CORE)
+	uint16 value = index.load(std::memory_order_relaxed);
+	std::atomic_signal_fence(std::memory_order_acquire);
+	return value;
+#else
+	return index.load(std::memory_order_acquire);
+#endif
+}
+
+
+// Publishes an index after the data it covers. A single core needs only the compiler kept from moving the store above the data writes;
+// a multi-core port needs a release store.
+inline void StorePublished(std::atomic<uint16>& index, uint16 value) {
+#if defined(VHAL_SINGLE_CORE)
+	std::atomic_signal_fence(std::memory_order_release);
+	index.store(value, std::memory_order_relaxed);
+#else
+	index.store(value, std::memory_order_release);
+#endif
+}
+
+
+// The head and the tail of a singleWriter ring. The producer writes head and the consumer writes tail, and each reads the other with
+// LoadPublished. The entries are the slots from the tail up to the head, and one slot stays empty.
 class RingIndexes {
 public:
 	std::atomic<uint16> head;
@@ -91,7 +118,7 @@ public:
 	// The count of elements held. A snapshot: both indexes are read.
 	uint16 Size([[maybe_unused]] uint16 capacity) const {
 		if constexpr (Concurrent) {
-			return Held(indexes.head.load(std::memory_order_acquire), indexes.tail.load(std::memory_order_acquire), SlotCount(capacity));
+			return Held(LoadPublished(indexes.head), LoadPublished(indexes.tail), SlotCount(capacity));
 		} else {
 			return indexes.size;
 		}
@@ -99,11 +126,11 @@ public:
 
 
 	// Producer: the free elements, and the slot where the next element goes. Each index is read once: the producer's own head plainly,
-	// the consumer's tail with an acquire load, so the slot is free before the caller writes it.
+	// the consumer's tail with LoadPublished, so the slot is free before the caller writes it.
 	_AInline uint16 Room(uint16 capacity, uint16& writeSlot) const {
 		if constexpr (Concurrent) {
 			writeSlot = indexes.head.load(std::memory_order_relaxed);
-			uint16 used = Held(writeSlot, indexes.tail.load(std::memory_order_acquire), SlotCount(capacity));
+			uint16 used = Held(writeSlot, LoadPublished(indexes.tail), SlotCount(capacity));
 			return static_cast<uint16>(capacity - used);
 		} else {
 			uint16 used = indexes.size;
@@ -114,11 +141,11 @@ public:
 
 
 	// Consumer: the held elements, and the slot of the oldest one. Each index is read once: the consumer's own tail plainly, the
-	// producer's head with an acquire load, so the data behind the head is visible.
+	// producer's head with LoadPublished, so the data behind the head is visible.
 	_AInline uint16 Available([[maybe_unused]] uint16 capacity, uint16& readSlot) const {
 		if constexpr (Concurrent) {
 			readSlot = indexes.tail.load(std::memory_order_relaxed);
-			return Held(indexes.head.load(std::memory_order_acquire), readSlot, SlotCount(capacity));
+			return Held(LoadPublished(indexes.head), readSlot, SlotCount(capacity));
 		} else {
 			readSlot = indexes.readIndex;
 			return indexes.size;
@@ -139,7 +166,7 @@ public:
 	// Publishes count elements written from writeSlot, which Room returned.
 	_AInline void Produce(uint16 capacity, [[maybe_unused]] uint16 writeSlot, uint16 count) {
 		if constexpr (Concurrent) {
-			indexes.head.store(Advance(writeSlot, count, SlotCount(capacity)), std::memory_order_release);
+			StorePublished(indexes.head, Advance(writeSlot, count, SlotCount(capacity)));
 		} else {
 			indexes.size = static_cast<uint16>(indexes.size + count);
 		}
@@ -149,7 +176,7 @@ public:
 	// Releases count elements from readSlot, which Available returned. The data of them must be read first.
 	_AInline void Consume(uint16 capacity, uint16 readSlot, uint16 count) {
 		if constexpr (Concurrent) {
-			indexes.tail.store(Advance(readSlot, count, SlotCount(capacity)), std::memory_order_release);
+			StorePublished(indexes.tail, Advance(readSlot, count, SlotCount(capacity)));
 		} else {
 			indexes.readIndex = Advance(readSlot, count, capacity);
 			indexes.size = static_cast<uint16>(indexes.size - count);

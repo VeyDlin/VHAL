@@ -66,6 +66,34 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
+# The three tests above built with VHAL_SINGLE_CORE, so the singleWriter rings take their compiler-fence form.
+vhal_test(
+  TestSingleCoreRingModes.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  DEFINES
+    VHAL_SINGLE_CORE)
+
+vhal_test(
+  TestSingleCorePacketQueue.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  DEFINES
+    VHAL_SINGLE_CORE)
+
+vhal_test(
+  TestSingleCoreThreads.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  DEFINES
+    VHAL_SINGLE_CORE)
+
 vhal_size(size/Size.cmake)
 
 vhal_fail(
@@ -85,4 +113,7 @@ vhal_declared(
   TestRingAccessModel.cpp
   TestRingSingleWriterThreads.cpp
   TestPacketQueue.cpp
-  TestRingAccessReadme.cpp)
+  TestRingAccessReadme.cpp
+  TestSingleCoreRingModes.cpp
+  TestSingleCorePacketQueue.cpp
+  TestSingleCoreThreads.cpp)

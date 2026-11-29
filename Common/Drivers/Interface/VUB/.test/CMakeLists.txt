@@ -157,7 +157,13 @@ vhal_declared(Test*.cpp
   TestVubRequestsQueue.cpp
   TestVubStackConcurrent.cpp)
 
-vhal_fail(BuilderErrors INCLUDES "${VHAL_ROOT}/Common" "${VHAL_ROOT}/Periphery")
+# The shim comes first: the ring headers include VHAL.h, which the umbrella of Periphery cannot resolve without a port configuration.
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    "${VHAL_ROOT}/Periphery/Adapter/.test/shim"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery")
 
 set(vubHeaderDir "${VHAL_ROOT}/Common/Drivers/Interface/VUB")
 file(GLOB vubHeaders "${vubHeaderDir}/*.h")
