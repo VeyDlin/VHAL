@@ -379,6 +379,8 @@ void OnEvent(uint32 measuredPeriod) {
 
 #### SlidingModeObserver — sensorless PMSM
 
+The rotor angle is `Atan2` of [Trig.h](../Trig.md) for `float`, whose error is at most 5e-7 rad against the exact angle, so a `float` angle can differ from the one of the C library's `atan2` by that much (the angle is in turns, so by 8e-8 turn). `IQ` keeps its own `atan2`.
+
 The base values below are physical (volts and amps). The setup values are float for `IQ<Q>` too, so the same physical values work with any Q. Only `Vb / Ib` enters the constants, so the per-sample currents and voltages must be per-unit of `Ib` and `Vb`.
 
 ```cpp
@@ -496,6 +498,8 @@ void Step(int32 rawEncoderValue) {
 ### 6. ACI Blocks
 
 #### ACIFluxEstimator — flux estimation
+
+The flux angle is `Atan2` of [Trig.h](../Trig.md) for `float`, with the same 5e-7 rad bound as the observer above. `IQ` keeps its own `atan2`.
 
 The base values below are physical (amps and volts). The setup values are float for `IQ<Q>` too, so a physical `Vb` of 200 V works with any Q. Only `Ib / Vb` enters the constants, so the per-sample currents and voltages must be per-unit of `Ib` and `Vb`.
 

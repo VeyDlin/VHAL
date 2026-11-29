@@ -36,4 +36,4 @@ Measured on a Cortex-M4 with `-Os` (`Geometry/.test/size/Size.cmake`, the text o
 | `QuaternionRotate` | float | 180 | 0 |
 | `QuaternionRotate` | double | 1104 | 0 |
 
-The rotation, the axis and angle, slerp and the Euler conversions are not in this table: they use `sin`, `cos`, `atan2` and `asin`, whose code is paid by the image once.
+The rotation, the axis and angle, slerp and the Euler conversions are not in this table: they use `Sin`, `Cos`, `Atan2`, `Asin` and `Acos` of [Trig.h](../Trig.md) for `float`, and the C library for `double`. On a Cortex-M4 with the hard FPU, `-Os`, a `float` round trip through `FromEulerZyx` and `ToEulerZyx` costs 1424 bytes of text and no RAM; with the library's sine, cosine, atan2 and asin it costs 6256 bytes of text and 392 bytes of RAM. On a Cortex-M0+ the two are 6424 and 11788 bytes of text.

@@ -323,6 +323,9 @@ case 21, a `float` filter fed by one accelerometer and one gyroscope sample per 
 |---|---:|---:|---:|---:|
 | before the constexpr exponential | 2012 | 424 | 6020 | 424 |
 | with `ConstexprMath::Exponential` | 1444 | 32 | 5492 | 32 |
+| with `Atan2` of [Trig.h](../Trig.md) for the accelerometer angles (the current build) | 1104 | 32 | 5232 | 32 |
+
+The `Atan2` of `Trig.h` takes 340 bytes less text on a Cortex-M4 and 260 bytes less on a Cortex-M0+ than the library's `atan2`.
 
 The RAM falls by 392 bytes, and the 32 bytes that remain are the filter's own state: the tuning and the four angles, and the probe's
 volatile period.
