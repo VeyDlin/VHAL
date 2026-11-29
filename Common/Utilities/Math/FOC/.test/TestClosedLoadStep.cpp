@@ -1,48 +1,30 @@
-#include "ClosedLoopHarness.h"
+#include "ClosedLoopModel.h"
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <cstdio>
 #include <vector>
 
 
-// Scenario (b) of the closed loops: the speed of scenario (a), 40 rad/s from rest, with a load torque of 2 mN m opposing the rotation
-// applied at 0.6 s, when the speed has settled. The load is a ConstantLoad block of the plant, so the shaft sees the torque in its
-// equation J dw/dt = Kt iq - tau. The run is 1.2 s (24000 ticks), and the speed is read every speed period (2 ms). The loop runs in
-// double (the reference), in float and in IQ<24, 64>.
+// Scenario (b) of the closed loops: the speed of scenario (a), 40 rad/s from rest, with a load torque of 2 mN m opposing the rotation applied
+// at 0.6 s, when the speed has settled. The load is the ConstantLoad block of the plant, so the shaft sees it in J dw/dt = Kt iq - tau. The run
+// is 1.2 s (24000 ticks), and the speed is sampled every speed period (2 ms). The loop runs in double (the reference), in float and in
+// IQ<24, 64>.
 //
-// Model. The speed loop is linear, so the trace is the sum of the reference step response and the load response delayed by 0.6 s:
-//   omega(t) = S(t) + L(t - 0.6 s) H(t - 0.6 s),   S: the speed step response, L: the response to a load step of 2 mN m (both of the
-// nominal model of ClosedLoopHarness.h). Each is an inverse Laplace transform of a rational function, evaluated at the grid.
+// The model is ClosedLoop::QLoop with the same torque schedule (ClosedLoopModel.h), and the bounds are those of the speed step: the terms of
+// the d current, the plant's integrator and the number type, each with its l1 row sum over the earlier ticks. The load is an input of the model
+// like the voltage, so it adds no term of its own. The derivatives of the envelope include the load (the speed's derivative is -tau / J at the
+// load), so the bounds grow where the load acts, and the bounds are the ones the induction gives for that run.
 //
-// Bounds, derived before the run:
-//   (1) Pointwise, double. At every sample k the simulated speed is within the box tolerance at sample k: the largest distance over the
-//       corners of the box (delay in [T/2, 3T/2], current corner in [0.95, 1.05] wc) from the nominal model at that sample. The check is
-//       made with the largest sample distance against the largest box tolerance over the run.
-//   (2) Return. The model's load deviation stays within 1 percent of the reference (0.4 rad/s) after a time t_ret, which is the last
-//       grid sample of the model where that deviation is above 1 percent, plus one sample. The simulated speed must be within 1 percent
-//       of the reference plus the box tolerance at every sample from 0.6 s + t_ret to the end.
-//   (3) Float and IQ<24, 64>. The bound of (1) plus the number type's error, E_T, which is the sum of four terms, each a bound on a
-//       sustained or propagated error of the loop's inputs and outputs:
-//       (a) the speed measurement. The speed of a period is the sum of the wrapped angle changes over its 40 ticks, which telescopes to
-//           the difference of the two end angles. Each end angle carries the rounding of the mechanical angle (float: half an ulp of
-//           [4, 8) turns, 2^-22, times the 8 pole pairs, plus the rounding of the product in [4, 8), 2^-22, so 9 2^-22 turns; IQ: half
-//           an LSB of Q24, 2^-25, times 8, which is exact, so 2^-22 turns). A period's measured speed is off by at most 2 delta turns,
-//           which is 2 delta K_c rad/s with K_c = 2 pi 500 Hz / 8 rad/s per turn per period. The error reaches the speed through the
-//           complementary sensitivity T(s) = Q(s) / char(s) of the model: its peak M_T = max over w of |T(jw)| (computed from the model
-//           on a grid of 4000 points from 0.01 to 10^5 rad/s), so the term is M_T 2 delta K_c.
-//       (b) the reference. The speed reference is converted to turns per period and truncated to the type's resolution: one LSB of Q24
-//           (2^-24 turns per period, times K_c), which is also the float rounding of 1.58 turns per period, at most 2^-24 (float).
-//       (c) the current and the duty. A current of the loop is rounded to half an LSB (2^-25 per unit, times 10 A), and a duty to half an
-//           LSB (2^-25 of the bus). The duty error is a voltage error of 2^-25 Vbus = 0.7 uV, which a sustained voltage of that size
-//           over R = 0.515 ohm gives as a current of 1.4 uA. The current error gives a torque error Kt delta i, whose speed effect is the
-//           load response's peak per unit torque (the largest deviation of L over the run divided by its torque) times Kt delta i.
-//       (d) the gains. The current proportional gain (0.037 per unit) is stored with an error of at most 2^-25 in IQ<24>, a relative
-//           error of 2^-25 / 0.037 = 8e-7; the term takes 1e-6 relative of the reference speed for every gain of the loop.
-//       The bound is then box + E_T, with E_T the sum (a) + (b) + (c) + (d). The derivation is a bound on each term, not a measured
-//       quantity: the terms are computed in the code before the run and printed next to the measured error. The float and IQ runs
-//       check the pointwise bound only; the return of (2) is checked in double.
+// The checks, each against a bound computed before the run:
+//   (1) Every sample of the speed is within its own bound of the model, at that sample. The largest bound of the run is never used for a sample.
+//   (2) The dip: the lowest speed after the load is within the bounds of the model's lowest speed (the lowest speed of the model less its bound
+//       and at most the lowest of the model plus its bound), and the sample of the lowest speed lies among the samples whose model value minus
+//       the bound does not exceed the upper dip.
+//   (3) The return: the last sample outside 1 percent of the reference (0.4 rad/s) lies between the model's last samples outside the band, with
+//       the bound added to and taken from the distance (the return time of the model is printed).
 //
-// Run time: 24000 ticks per number type, a few milliseconds in a host Release build.
-
+// Run time: 24000 ticks per number type, and one table of impulse runs, built once.
 
 namespace {
 
@@ -53,99 +35,25 @@ constexpr std::size_t loadTick = 12000;
 constexpr std::size_t ticks = 24000;
 constexpr std::size_t periodTicks = 40;
 constexpr std::size_t samples = ticks / periodTicks;
-constexpr double loadTime = static_cast<double>(loadTick) * ClosedLoop::tickTime;
+constexpr double inertia = ClosedLoop::rotorInertia;
 
 
-ClosedLoop::SpeedModel NominalModel() {
-	const ClosedLoop::SpeedGains gains = ClosedLoop::DesignSpeedGains(ClosedLoop::rotorInertia);
-	ClosedLoop::SpeedModel model;
-	model.inertia = ClosedLoop::rotorInertia;
-	model.proportional = gains.proportional;
-	model.integral = gains.integral;
-	model.delay = ClosedLoop::speedPeriod;
-	model.corner = ClosedLoop::currentCorner;
-	return model;
+double ReferenceTurns() {
+	return ClosedLoop::ElectricalTurnsPerSecond<double>(reference) * ClosedLoop::speedPeriod;
 }
 
 
-// The model's speed at each sample: the reference step, and the load response from its time of application.
-std::vector<double> ExpectedTrace(const ClosedLoop::SpeedModel& model) {
-	const ClosedLoop::Response step = ClosedLoop::SpeedStepResponse(model, reference);
-	const ClosedLoop::Response load = ClosedLoop::LoadStepResponse(model, loadTorque);
-	std::vector<double> trace;
-	trace.reserve(samples);
-	for (std::size_t index = 0; index < samples; index++) {
-		const double time = static_cast<double>(index) * ClosedLoop::speedPeriod;
-		double value = step.At(time);
-		if (time >= loadTime) {
-			value += load.At(time - loadTime);
-		}
-		trace.push_back(value);
+// The load torque of each tick: zero, then the torque from the load tick.
+std::vector<double> TorqueSchedule() {
+	std::vector<double> torque(ticks, 0.0);
+	for (std::size_t tick = loadTick; tick < ticks; tick++) {
+		torque[tick] = loadTorque;
 	}
-	return trace;
+	return torque;
 }
 
 
-// The box tolerance at each sample: the largest distance from the nominal trace over the four corners.
-std::vector<double> BoxAtEachSample(const ClosedLoop::SpeedModel& nominal) {
-	const std::vector<double> center = ExpectedTrace(nominal);
-	std::vector<double> tolerance(samples, 0.0);
-	for (double delayFactor : { 0.5, 1.5 }) {
-		for (double cornerFactor : { 0.95, 1.05 }) {
-			ClosedLoop::SpeedModel corner = nominal;
-			corner.delay = nominal.delay * delayFactor;
-			corner.corner = nominal.corner * cornerFactor;
-			const std::vector<double> trace = ExpectedTrace(corner);
-			for (std::size_t index = 0; index < samples; index++) {
-				tolerance[index] = std::max(tolerance[index], std::fabs(trace[index] - center[index]));
-			}
-		}
-	}
-	return tolerance;
-}
-
-
-// The peak of the complementary sensitivity T(s) = Q(s) / char(s) on the imaginary axis, over a logarithmic grid.
-double PeakSensitivity(const ClosedLoop::SpeedModel& model) {
-	const ClosedLoop::ModelPolynomials poly = ClosedLoop::Polynomials(model);
-	const double c2 = model.inertia + poly.q2;
-	const double c3 = model.inertia * poly.p1;
-	const double c4 = model.inertia * poly.p2;
-	double peak = 0.0;
-	for (std::size_t index = 0; index <= 4000; index++) {
-		const double omega = std::pow(10.0, -2.0 + 7.0 * static_cast<double>(index) / 4000.0);
-		const ClosedLoop::Complex s(0.0, omega);
-		const ClosedLoop::Complex numerator = poly.q0 + poly.q1 * s + poly.q2 * s * s;
-		const ClosedLoop::Complex denominator = poly.q0 + poly.q1 * s + c2 * s * s + c3 * s * s * s + c4 * s * s * s * s;
-		peak = std::max(peak, std::abs(numerator / denominator));
-	}
-	return peak;
-}
-
-
-// The rounding of a number type that enters the loop, in the units named by each field (the header, (3)).
-struct NumberError {
-	double angle = 0.0;     // turns, per end angle of a tick (a mechanical rounding times the pole pairs, and the product)
-	double reference = 0.0; // turns per period
-	double duty = 0.0;      // per unit of the bus
-};
-
-
-template<typename T>
-NumberError ErrorOf() {
-	NumberError error;
-	error.reference = std::ldexp(1.0, -24);
-	error.duty = std::ldexp(1.0, -25);
-	if constexpr (IQType<T>) {
-		error.angle = std::ldexp(1.0, -22);
-	} else {
-		error.angle = 9.0 * std::ldexp(1.0, -22);
-	}
-	return error;
-}
-
-
-// The speed of each speed period with the load applied before its tick at loadTick, on the loop of number type T.
+// The speed of each speed period on the loop of number type T, with the load applied before the load tick.
 template<typename T>
 std::vector<double> RunLoadStep() {
 	ClosedLoop::Plant plant;
@@ -168,34 +76,83 @@ std::vector<double> RunLoadStep() {
 }
 
 
-// The derived number-type term E_T of the pointwise bound (the header, (3)), in rad/s.
 template<typename T>
-double NumberTypeTerm(double sensitivity, double loadPeak) {
-	const double speedPerTurn = 2.0 * ClosedLoop::pi * ClosedLoop::speedRate / static_cast<double>(ClosedLoop::polePairs);
-	const NumberError error = ErrorOf<T>();
-	const double measurement = sensitivity * 2.0 * error.angle * speedPerTurn;
-	const double reference = error.reference * speedPerTurn;
-	const double current = std::ldexp(1.0, -25) * ClosedLoop::currentBase + error.duty * ClosedLoop::busVolts / ClosedLoop::resistance;
-	const double torque = loadPeak * ClosedLoop::torqueGain * current;
-	const double gains = 1.0e-6 * reference;
-	return measurement + reference + torque + gains;
-}
-
-
-// Checks the speed of the run on the loop of number type T against the expected trace, within the box plus the number-type term.
-template<typename T>
-void CheckType(const char* name, const std::vector<double>& expected, double largestBox, double sensitivity, double loadPeak) {
+void CheckType(const char* name, const ClosedLoop::Trajectory& model, const ClosedLoop::ErrorTable& table, const ClosedLoop::DGains& dGains,
+	const ClosedLoop::Arithmetic& arithmetic) {
 	const std::vector<double> speeds = RunLoadStep<T>();
-	double largestSampleError = 0.0;
-	for (std::size_t index = 0; index < samples; index++) {
-		largestSampleError = std::max(largestSampleError, std::fabs(speeds[index] - expected[index]));
+	const ClosedLoop::Bounds bounds = ClosedLoop::SolveBounds(table, dGains, model.envelope, arithmetic, inertia);
+	const ClosedLoop::Sizes sizes = ClosedLoop::ComputeSizes(model.envelope, bounds, arithmetic, inertia);
+
+	std::vector<double> modelSpeeds(samples);
+	std::vector<double> bound(samples);
+	bool allInside = true;
+	double largestError = 0.0;
+	std::size_t largest = 0;
+	for (std::size_t sample = 0; sample < samples; sample++) {
+		modelSpeeds[sample] = model.outputs[sample * periodTicks][ClosedLoop::outputSpeed];
+		bound[sample] = ClosedLoop::SpeedBound(table, sizes, sample * periodTicks);
+		const double error = std::fabs(speeds[sample] - modelSpeeds[sample]);
+		allInside = allInside && error <= bound[sample];
+		if (error > largestError) {
+			largestError = error;
+			largest = sample;
+		}
 	}
-	const double extra = NumberTypeTerm<T>(sensitivity, loadPeak);
-	std::printf("%s: largest distance from the model %.4e rad/s, box %.4e rad/s, number-type term %.4e rad/s\n", name,
-		largestSampleError, largestBox, extra);
 	char label[160];
-	std::snprintf(label, sizeof(label), "%s load step: speed against the model at every sample", name);
-	FOCCheck::Report(label, largestSampleError, largestBox + extra, __LINE__);
+	std::snprintf(label, sizeof(label), "%s load step: every sample within its own bound of the model", name);
+	FOCCheck::Expect(allInside, label, __LINE__);
+	std::printf("%s load step: largest error %.4e rad/s at %.4f s, bound there %.4e rad/s\n", name, largestError,
+		static_cast<double>(largest) * ClosedLoop::speedPeriod, bound[largest]);
+
+	// The dip: the lowest speed after the load. The model's dip is the lowest of its samples after the load.
+	const std::size_t first = loadTick / periodTicks;
+	std::size_t modelDip = first;
+	std::size_t runDip = first;
+	for (std::size_t sample = first; sample < samples; sample++) {
+		if (modelSpeeds[sample] < modelSpeeds[modelDip]) {
+			modelDip = sample;
+		}
+		if (speeds[sample] < speeds[runDip]) {
+			runDip = sample;
+		}
+	}
+	// The run's lowest sample is at most the model's lowest sample plus its bound, and at least the model's lowest sample less its bound.
+	double upperDip = 1.0e300;
+	double depthLow = 1.0e300;
+	for (std::size_t sample = first; sample < samples; sample++) {
+		upperDip = std::min(upperDip, modelSpeeds[sample] + bound[sample]);
+		depthLow = std::min(depthLow, modelSpeeds[sample] - bound[sample]);
+	}
+	// The run's lowest sample lies among the samples whose model value less the bound does not exceed the upper dip.
+	std::size_t earliest = samples;
+	std::size_t latest = 0;
+	for (std::size_t sample = first; sample < samples; sample++) {
+		if (modelSpeeds[sample] - bound[sample] <= upperDip) {
+			earliest = std::min(earliest, sample);
+			latest = std::max(latest, sample);
+		}
+	}
+	const double runDepth = speeds[runDip];
+	std::printf("%s load step: model dip %.5f rad/s at %.4f s; run dip %.5f rad/s at %.4f s; the dip bounds are [%.5f, %.5f] rad/s and "
+		"samples [%zu, %zu]\n", name, modelSpeeds[modelDip] - reference, static_cast<double>(modelDip) * ClosedLoop::speedPeriod,
+		runDepth - reference, static_cast<double>(runDip) * ClosedLoop::speedPeriod, depthLow - reference, upperDip - reference, earliest,
+		latest);
+	std::snprintf(label, sizeof(label), "%s load step: the dip depth within the bounds of the model", name);
+	FOCCheck::Expect(runDepth >= depthLow && runDepth <= upperDip, label, __LINE__);
+	std::snprintf(label, sizeof(label), "%s load step: the dip time within the bounds of the model", name);
+	FOCCheck::Expect(runDip >= earliest && runDip <= latest, label, __LINE__);
+
+	// The return: the last sample outside 1 percent of the reference, moved by the bound in both directions.
+	const double band = 0.01 * reference;
+	const std::vector<double> none(samples, 0.0);
+	const std::size_t runReturn = ClosedLoop::LastOutside(speeds, none, reference, band, 1.0);
+	const std::size_t modelReturnFar = ClosedLoop::LastOutside(modelSpeeds, bound, reference, band, 1.0);
+	const std::size_t modelReturnNear = ClosedLoop::LastOutside(modelSpeeds, bound, reference, band, -1.0);
+	std::printf("%s load step: the return to 1 percent: the run's last sample outside is %zu (%.4f s after the load); the model's bounds are "
+		"[%zu, %zu]\n", name, runReturn, static_cast<double>(runReturn) * ClosedLoop::speedPeriod - static_cast<double>(loadTick) *
+		ClosedLoop::tickTime, modelReturnNear, modelReturnFar);
+	std::snprintf(label, sizeof(label), "%s load step: the return within the bound of the model", name);
+	FOCCheck::Expect(runReturn >= modelReturnNear && runReturn <= modelReturnFar && runReturn + 1 < samples, label, __LINE__);
 }
 
 
@@ -203,69 +160,35 @@ void CheckType(const char* name, const std::vector<double>& expected, double lar
 
 
 int main() {
-	const ClosedLoop::SpeedModel nominal = NominalModel();
-	const std::vector<double> expected = ExpectedTrace(nominal);
-	const std::vector<double> box = BoxAtEachSample(nominal);
-	double largestBox = 0.0;
-	for (double tolerance : box) {
-		largestBox = std::max(largestBox, tolerance);
-	}
-	const double sensitivity = PeakSensitivity(nominal);
+	const std::vector<double> torque = TorqueSchedule();
+	const ClosedLoop::Trajectory model = ClosedLoop::RunTrajectory(inertia, ReferenceTurns(), ticks, torque);
+	const ClosedLoop::ErrorTable table = ClosedLoop::BuildErrorTable(inertia, ReferenceTurns(), ticks);
+	const ClosedLoop::DGains dGains = ClosedLoop::BuildDGains();
+	std::printf("model envelope: current %.5f A, speed %.4f rad/s, load %.4f N m, largest derivatives %.2f A/s and %.2f rad/s^2\n",
+		model.envelope.current, model.envelope.speed, model.envelope.torque, model.envelope.currentDerivative,
+		model.envelope.speedDerivative);
 
-	// The load deviation of the model, after the load: the last sample above 1 percent of the reference, plus one.
-	const ClosedLoop::Response load = ClosedLoop::LoadStepResponse(nominal, loadTorque);
-	std::size_t lastAbove = 0;
-	double dip = 0.0;
-	for (std::size_t index = 0; index < samples; index++) {
-		const double time = static_cast<double>(index) * ClosedLoop::speedPeriod;
-		if (time < loadTime) {
-			continue;
-		}
-		const double deviation = load.At(time - loadTime);
-		dip = std::min(dip, deviation);
-		if (std::fabs(deviation) > 0.01 * reference) {
-			lastAbove = index;
-		}
-	}
-	const double loadPeak = std::fabs(dip) / loadTorque;
-	const std::size_t returnSample = lastAbove + 1;
-	const double returnTime = static_cast<double>(returnSample) * ClosedLoop::speedPeriod - loadTime;
+	ClosedLoop::Arithmetic exact;
+	exact.relative = true;
+	exact.roundoff = std::ldexp(1.0, -53);
+	exact.angleTurns = std::ldexp(1.0, -50);
+	exact.referenceTurns = std::ldexp(1.0, -53) * ReferenceTurns();
 
-	std::printf("model: sensitivity peak %.4f, dip %.5f rad/s at the load, return to 1 percent of the reference after %.4f s\n",
-		sensitivity, dip, returnTime);
+	ClosedLoop::Arithmetic floatingPoint;
+	floatingPoint.relative = true;
+	floatingPoint.roundoff = std::ldexp(1.0, -24);
+	floatingPoint.angleTurns = std::ldexp(1.0, -21);
+	floatingPoint.referenceTurns = std::ldexp(1.0, -24) * ReferenceTurns();
 
-	// The double run, with the return check of (2) and the dip of the trace.
-	const std::vector<double> speeds = RunLoadStep<double>();
-	double simulatedDip = 0.0;
-	std::size_t dipSample = 0;
-	for (std::size_t index = loadTick / periodTicks; index < samples; index++) {
-		const double deviation = speeds[index] - reference;
-		if (deviation < simulatedDip) {
-			simulatedDip = deviation;
-			dipSample = index;
-		}
-	}
-	std::printf("double load step: simulated dip %.5f rad/s, model %.5f rad/s at the same sample, box there %.5f rad/s\n", simulatedDip,
-		expected[dipSample] - reference, box[dipSample]);
+	ClosedLoop::Arithmetic iq;
+	iq.relative = false;
+	iq.roundoff = std::ldexp(1.0, -25);
+	iq.angleTurns = std::ldexp(1.0, -22);
+	iq.referenceTurns = std::ldexp(1.0, -24);
 
-	double largestSampleError = 0.0;
-	double largestAfterReturn = 0.0;
-	double largestAfterReturnBox = 0.0;
-	for (std::size_t index = 0; index < samples; index++) {
-		largestSampleError = std::max(largestSampleError, std::fabs(speeds[index] - expected[index]));
-		const double time = static_cast<double>(index) * ClosedLoop::speedPeriod;
-		if (time >= loadTime + returnTime) {
-			largestAfterReturn = std::max(largestAfterReturn, std::fabs(speeds[index] - reference));
-			largestAfterReturnBox = std::max(largestAfterReturnBox, box[index]);
-		}
-	}
-	FOCCheck::Report("double load step: speed against the model at every sample", largestSampleError, largestBox, __LINE__);
-	FOCCheck::Report("double load step: speed back within 1 percent after the return time", largestAfterReturn,
-		0.01 * reference + largestAfterReturnBox, __LINE__);
-	FOCCheck::Expect(returnSample < samples, "double load step: the return happens within the run", __LINE__);
-
-	CheckType<float>("float", expected, largestBox, sensitivity, loadPeak);
-	CheckType<IQ<24, 64>>("IQ<24, 64>", expected, largestBox, sensitivity, loadPeak);
+	CheckType<double>("double", model, table, dGains, exact);
+	CheckType<float>("float", model, table, dGains, floatingPoint);
+	CheckType<IQ<24, 64>>("IQ<24, 64>", model, table, dGains, iq);
 
 	return FOCCheck::Finish();
 }
