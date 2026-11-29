@@ -61,8 +61,10 @@ struct CommandRingSizeOf<First, Rest...> : CommandRingSizeOf<Rest...> {
 // through Ticks::Reached, which compares them modulo 2^32. The ring holds at most 2^30 bytes, so the signed difference of two positions is
 // exact: it is at most 2^30 in size, and a difference of 2^31 would read as negative.
 //
-// RingBuffer.h does not fit. Each of its operations masks interrupts, which Feed must not do from an interrupt. It also has no
-// lost count.
+// RingBuffer.h does not fit, and not because of how it masks interrupts: its singleWriter mode masks none. The ring needs three things
+// that RingBuffer does not have. It counts the bytes that a full ring refuses (lostTotal). It records the place of each refused Ctrl+C
+// among the bytes, and Pop delivers the interrupt before the byte at that place (interruptAt). And DiscardTo drops the bytes up to a
+// given byte, stopping at an interrupt place, which RingBuffer has no operation for.
 template<std::size_t Size>
 class CommandRing {
 	static_assert(Size > 0, "a command line input ring needs at least one byte");
