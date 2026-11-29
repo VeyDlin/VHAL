@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/UARTAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 using AUART = class UARTAdapter001;
@@ -116,12 +117,12 @@ protected:
 		txState = ResultStatus::busy;
 		txDataNeed = size;
 		txDataPointer = buffer;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 		for (txDataCounter = 0; txDataCounter < txDataNeed; txDataCounter++) {
 			// Wait for THR empty (LSR bit 5)
 			while(!(uartHandle->LSR & (1 << 5))) {
-				if((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					txState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -132,7 +133,7 @@ protected:
 
 		// Wait for transmitter empty (LSR bit 6)
 		while(!(uartHandle->LSR & (1 << 6))) {
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				txState = ResultStatus::ready;
 				return ResultStatus::timeout;
 			}
@@ -154,12 +155,12 @@ protected:
 		rxState = ResultStatus::busy;
 		rxDataNeed = size;
 		rxDataPointer = buffer;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 		for (rxDataCounter = 0; rxDataCounter < rxDataNeed; rxDataCounter++) {
 			// Wait for data ready (LSR bit 0)
 			while(!(uartHandle->LSR & (1 << 0))) {
-				if((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					rxState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
