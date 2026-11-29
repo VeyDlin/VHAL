@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <string_view>
 
@@ -11,9 +12,7 @@ struct TextLiteral {
 
 
 	constexpr TextLiteral(const char (&text)[Size]) {
-		for (std::size_t index = 0; index < Size; index++) {
-			value[index] = text[index];
-		}
+		std::copy_n(text, Size, value);
 	}
 
 
