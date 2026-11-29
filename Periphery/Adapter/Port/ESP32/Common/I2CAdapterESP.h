@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 using AI2C = class I2CAdapterESP;
@@ -102,7 +103,7 @@ public:
 		uint32 addrLen = 0;
 
 		if (addressSize == 2) {
-			addrBuf[addrLen++] = (address >> 8) & 0xFF;
+			addrBuf[addrLen++] = ByteConverter::GetHigh(address);
 		}
 		addrBuf[addrLen++] = address & 0xFF;
 
@@ -149,7 +150,7 @@ public:
 		uint32 addrLen = 0;
 
 		if (addressSize == 2) {
-			addrBuf[addrLen++] = (address >> 8) & 0xFF;
+			addrBuf[addrLen++] = ByteConverter::GetHigh(address);
 		}
 		addrBuf[addrLen++] = address & 0xFF;
 
