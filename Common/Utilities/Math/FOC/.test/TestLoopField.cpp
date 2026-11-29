@@ -67,8 +67,8 @@
 //     refused, not NaN), and the d bound collapses to the centre; rho within tol of 1, and no NaN;
 //   - zero speed: no bounds, the references are unchanged even when outside the ellipse;
 //   - the sign of the speed does not change the bounds (M uses |p|): identical bounds, exactly;
-//   - IQ only: the speed 5e-4 gives M = 200, beyond the IQ range (128): the d bound leaves the range and is left off, and the q bound
-//     M / crossD = 5.09 A still applies, within expected * 0.5 eps crossD + eps (the reciprocal's rounding, see the case);
+//   - IQ only: the speed 5e-4 gives M = 200, beyond the IQ range (128): the q bound M / crossD = 5.09 A and the d bound [-8.64, 6.64] A
+//     both apply, each within its derived bound (see the case);
 //   - limit 0: the q reference is clamped to 0 exactly.
 // A loop: the Decoupling option gives the constants, and VoltageLimited() reports the bound on the last tick. With the limit 0.5 the
 // radius is M = 50 at speed 0.01, zero references are inside the ellipse, and the flag is false. With the limit 0 the references are
@@ -466,23 +466,30 @@ void FieldWeakeningCase(const char* label) {
 	FOCCheck::Expect(clampedZero && iqZero == T(0), (std::string(label) + ": limit 0 clamps the q reference to 0").c_str(), __LINE__);
 
 	if constexpr (IQType<T>) {
-		// The speed 5e-4 turns gives M = L / s = 200 (the raw speed is 8389, so s = 5.000234e-4), beyond the IQ range (128). The d bound
-		// leaves the range and is left off; the q bound still applies.
-		// Bound, derived from the tick's arithmetic. The q bound is the raw quotient L_raw invD_raw / s_raw, where invD_raw is 1 / crossD
-		// rounded once to Q24 (MakeFieldWeakeningConstants). Its relative error is at most 0.5 LSB / invD_raw = 0.5 eps crossD, with
-		// crossD = 39.27 (eps = 2^-24, so 1.17e-6 relative). The quotient then rounds by 0.5 LSB, an absolute 0.5 eps. The bound is
-		// expected * 0.5 eps crossD + eps: expected = 5.093 A gives 5.96e-6 + 0.06e-6 = 6.0e-6.
-		// The first derivation (4 eps of the value, 1.21e-6) left out the reciprocal's rounding, and the run refused it; the measured
-		// error of 3.52e-6 is inside the corrected bound.
+		// The speed 5e-4 turns (raw 8389) gives M = L / s = 200 A, beyond the IQ range (128). The q bound M / crossD and the d bound
+		// centre -+ M / crossQd, about the centre -crossPsi / crossQd = -1 A, are both formed from wide quantities and both apply.
+		// Bounds, derived from the tick's arithmetic before the run. The q bound is the raw quotient L_raw invD_raw / s_raw, where invD_raw
+		// is 1 / crossD rounded once to Q24: its relative error is at most 0.5 LSB / invD_raw = 0.5 eps crossD (crossD = 39.27, so 1.17e-6
+		// relative), and the quotient rounds by 0.5 LSB. The bound is expected * 0.5 eps crossD + eps: expected = 5.093 A gives 5.96e-6 +
+		// 0.06e-6 = 6.0e-6. The d bound has the reciprocal rounding of invQd on its radius: the half width M invQd has an error of M 0.5 eps
+		// (100 eps for M = 200), the centre -crossPsi invQd has crossPsi 0.5 eps (13.1 eps) and its own rounding 0.5 eps, and the half width
+		// rounds by 0.5 eps. Each end is within (0.5 M + 0.5 crossPsi + 1) eps = 114 eps = 6.8e-6 of its expected value.
 		T speedSmall = FOCCheck::FromDouble<T>(5e-4);
 		FOC::FieldWeakeningBounds<T> wide = FOC::FieldWeakeningLimit<T>(constants, limit, speedSmall, T(0));
-		double expectedQ = (FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speedSmall)) / scale.kD;
-		FOCCheck::Expect(wide.iqBound, (std::string(label) + ": a radius beyond the range leaves the d bound off, the q bound applies").c_str(),
-			__LINE__);
+		double radiusSmall = FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speedSmall);
+		double expectedQ = radiusSmall / scale.kD;
+		FOCCheck::Expect(wide.iqBound, (std::string(label) + ": the q bound applies beyond the range of the radius").c_str(), __LINE__);
 		double reciprocalBound = expectedQ * (0.5 * eps * scale.kD) + eps;
 		FOCCheck::Report((std::string(label) + ": q bound M / crossD beyond the d range").c_str(),
 			std::fabs(FOCCheck::ToDouble(wide.iqLimit) - expectedQ), reciprocalBound, __LINE__);
-		FOCCheck::Expect(!wide.idBound, (std::string(label) + ": the d bound of that radius is left off").c_str(), __LINE__);
+		FOCCheck::Expect(wide.idBound, (std::string(label) + ": the d bound of that radius is formed from wide quantities").c_str(), __LINE__);
+		double expectedCentre = -scale.kPsi / scale.kQ;
+		double expectedHalf = radiusSmall / scale.kQ;
+		double dBound = (0.5 * radiusSmall + 0.5 * scale.kPsi + 1.0) * eps;
+		FOCCheck::Report((std::string(label) + ": d bound low end at centre - M / crossQd").c_str(),
+			std::fabs(FOCCheck::ToDouble(wide.idLow) - (expectedCentre - expectedHalf)), dBound, __LINE__);
+		FOCCheck::Report((std::string(label) + ": d bound high end at centre + M / crossQd").c_str(),
+			std::fabs(FOCCheck::ToDouble(wide.idHigh) - (expectedCentre + expectedHalf)), dBound, __LINE__);
 	}
 }
 

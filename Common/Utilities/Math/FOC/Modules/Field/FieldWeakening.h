@@ -92,38 +92,28 @@ constexpr FieldWeakeningConstants<T> MakeFieldWeakeningConstants(T crossD, T cro
 }
 
 
-// The IQ bounds of the tick, in integers. The radius is M = limit / |speed| at the scale Q, one wide quotient. The q bound is
-// M / crossD, a product of two raw values (its own bound fits when the product is at most the largest raw value); when M itself is beyond
-// the range, the q bound is limit / (crossD |speed|) by one quotient, and it is still formed. The d bound needs M in the range: then
-// R = sqrt(M^2 - (crossD iq)^2) is the digit-by-digit root of IQSqrt.h on the uint64 difference of the two squares (both at the scale
-// 2Q, the square of M at most 2^62), and its ends centre -+ R / crossD are formed in int64 and left off when one leaves the range.
+// The IQ bounds of the tick, in integers, and no radius M = limit / |speed| is formed in int32. The speed is at most 1/2 turn (WrapTurns),
+// so the raw speed is below 2^(Q - 1). The q bound is M / crossD = limit invD / |speed|, one quotient of a product of two raw values. The
+// d bound is centre -+ R / crossQd with R = sqrt(M^2 - (crossD iq)^2) = sqrt(limit^2 - P^2) / |speed|, where P = |speed| crossD iq. The
+// root is the digit-by-digit root of IQSqrt.h on the uint64 difference of the two squares, and the half width is root invQd / |speed|.
+// Each quotient is taken only for a bound whose value can be in the range, and a bound whose value leaves the range is left off.
 template<RealType T>
 constexpr FieldWeakeningBounds<T> FieldWeakeningLimitIq(const FieldWeakeningConstants<T>& constants, T limit, T magnitudeSpeed, T iq) {
 	FieldWeakeningBounds<T> bounds;
-	const int64 rounding = int64(1) << (T::q - 1);
+	const int64 limitRaw = static_cast<int64>(limit.raw);
 	const int64 speedRaw = static_cast<int64>(magnitudeSpeed.raw);
 	const int64 invD = static_cast<int64>(constants.invD.raw);
 	const int64 invQd = static_cast<int64>(constants.invQd.raw);
-	const int64 radius = T::WideDivide(static_cast<int64>(limit.raw), magnitudeSpeed);
+	// A quotient is taken only when its value can be in the range: a numerator of 2^31 times the divisor or more is beyond it.
+	constexpr int64 rangeLimit = int64(IQDetail::maxRaw) + 1;
 
-	bool qFits = false;
-	int64 iqRaw = 0;
-	if (radius <= static_cast<int64>(IQDetail::maxRaw)) {
-		iqRaw = (radius * invD + rounding) >> T::q;
-		qFits = iqRaw <= static_cast<int64>(IQDetail::maxRaw);
-	} else {
-		int64 scaled = static_cast<int64>(limit.raw) * invD;
-		qFits = scaled <= static_cast<int64>(IQDetail::maxRaw) * speedRaw;
-		if (qFits) {
-			iqRaw = IQDetail::DivideRaw(scaled, speedRaw);
+	const int64 qNumerator = limitRaw * invD;
+	if (qNumerator < rangeLimit * speedRaw) {
+		const int64 iqRaw = (qNumerator + speedRaw / 2) / speedRaw;
+		if (iqRaw <= static_cast<int64>(IQDetail::maxRaw)) {
+			bounds.iqBound = true;
+			bounds.iqLimit = T::FromRaw(static_cast<int32>(iqRaw));
 		}
-	}
-	if (qFits) {
-		bounds.iqBound = true;
-		bounds.iqLimit = T::FromRaw(static_cast<int32>(iqRaw));
-	}
-	if (radius > static_cast<int64>(IQDetail::maxRaw)) {
-		return bounds;
 	}
 
 	T clampedIq = iq;
@@ -135,14 +125,22 @@ constexpr FieldWeakeningBounds<T> FieldWeakeningLimitIq(const FieldWeakeningCons
 			clampedIq = -bounds.iqLimit;
 		}
 	}
+	// P = |speed| |crossD iq| at the scale Q. The speed is at most 1/2 turn (WrapTurns), so the product of the raw values is below 2^61.
+	// A P at or above the limit leaves no radicand, and the d bound is then the centre alone.
 	const int64 coupled = constants.crossD.WideMultiply(clampedIq);
 	const int64 magnitudeCoupled = coupled < 0 ? -coupled : coupled;
+	const int64 product = (magnitudeCoupled * speedRaw + (int64(1) << (T::q - 1))) >> T::q;
 	int64 root = 0;
-	if (magnitudeCoupled < radius) {
-		const uint64 radicand = static_cast<uint64>(radius * radius) - static_cast<uint64>(magnitudeCoupled * magnitudeCoupled);
+	if (product < limitRaw) {
+		const uint64 radicand = static_cast<uint64>(limitRaw * limitRaw) - static_cast<uint64>(product * product);
 		root = static_cast<int64>(IQDetail::RoundedSquareRoot(radicand));
 	}
-	const int64 halfWidth = (root * invQd + rounding) >> T::q;
+	// The half width root invQd / speed. It is formed only when it is below 2^31: a larger one leaves the range on one side of the centre.
+	const int64 halfNumerator = root * invQd;
+	if (halfNumerator >= rangeLimit * speedRaw) {
+		return bounds;
+	}
+	const int64 halfWidth = (halfNumerator + speedRaw / 2) / speedRaw;
 	const int64 centre = static_cast<int64>(constants.centre.raw);
 	const int64 low = centre - halfWidth;
 	const int64 high = centre + halfWidth;
