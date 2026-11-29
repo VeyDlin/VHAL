@@ -138,6 +138,26 @@ void CheckIntegratorLimits() {
 		pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
 	}
 	VHAL_CHECK_NEAR(pid.Get(), 0.2, 1e-5);
+	VHAL_CHECK_NEAR(pid.GetIntegral(), 0.2, 1e-5);
+}
+
+
+// The integrator state read back after a few updates: Ki = 2 at Ts = 1 ms, so each update adds 2 ms e to the integrator. With the errors
+// 1, -0.5 and 2 the integrator is 2 ms (1 - 0.5 + 2) = 0.003 after the third update, which the test computes from those errors.
+void CheckGetIntegral() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(0.5f).Integral(2.0f).FixedRate(1000);
+	}>;
+
+	Pid pid;
+	const float errors[3] = { 1.0f, -0.5f, 2.0f };
+	double expected = 0.0;
+	for (float error : errors) {
+		pid.SetReference(error).SetFeedback(0.0f).Resolve();
+		expected += 2.0 * 1.0e-3 * static_cast<double>(error);
+	}
+	VHAL_CHECK_NEAR(pid.GetIntegral(), expected, 1e-6);
+	VHAL_CHECK_NEAR(pid.Get(), 0.5 * 2.0 + expected, 1e-5);
 }
 
 
@@ -717,6 +737,7 @@ int main() {
 	CheckOutputLimits();
 	CheckOutputRateLimit();
 	CheckIntegratorLimits();
+	CheckGetIntegral();
 	CheckConditionalIntegration();
 	CheckBackCalculation();
 	CheckBackCalculationOneAndTwoSteps();

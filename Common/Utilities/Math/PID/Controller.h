@@ -383,6 +383,12 @@ public:
 	}
 
 
+	// The integrator state after the last update, in the controller's type. A clamp of the integrator leaves it exactly at its limit.
+	Type GetIntegral() const requires (Has<Tag::Integral>) {
+		return integrator.value;
+	}
+
+
 	Type GetLastError() const requires (Has<Tag::TrackError>) {
 		return trackError.value;
 	}

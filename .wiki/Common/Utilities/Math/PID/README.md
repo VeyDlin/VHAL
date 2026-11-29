@@ -71,6 +71,8 @@ The integrator and the tracked error (`GetLastError`) are stored in the number t
 range of the number type: an integrator beyond it holds the largest value of the type, and `GetLastError` of an error beyond the range
 reads the saturated value. Set `IntegratorLimits` for a smaller limit.
 
+`GetIntegral()` returns the integrator after the last update, in the number type, and only a controller with an integral term has it. A clamp of the integrator leaves it exactly at its limit, so a caller can tell that the limit acted.
+
 ## Cost
 
 The table is measured with `vhal_size` (the test `PID.size.Size`), at `-Os`, as the controller's text and its RAM (the controller object)
