@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/SquareRoot.h>
 #include <VHAL.h>
 #include <cmath>
 #include "FRgb.h"
@@ -60,7 +61,7 @@ namespace Colors {
 			float fr = static_cast<float>(r);
 			float fg = static_cast<float>(g);
 			float fb = static_cast<float>(b);
-			return std::sqrt(fr * fr + fg * fg + fb * fb);
+			return SquareRoot(fr * fr + fg * fg + fb * fb);
 		}
 
 		URgb Normalized() const {
