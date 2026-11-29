@@ -32,7 +32,9 @@ auto result = block.Get();  // Get result
 
 ### Number types and ranges
 
-Every block that does arithmetic is a template on its number type `T`: `float` (the default) or `IQ<Q>` from `Utilities/Math/IQMath/IQ.h`. An `IQ<Q>` holds magnitudes below `2^(31 - Q)`: IQ16 up to 32768, IQ20 up to 2048, IQ22 up to 512 and IQ24 up to 128. The table gives, per block, the types it supports and the limit it has. The error figures are measured against the same block in double over 3000 steps of the reference motor (Rs 2, Rr 1.5, Ls = Lr 0.2, Lm 0.19, Ts 100 us, fb 50 Hz, per-unit values of about 0.3 to 0.9), so they show what each Q gives on that scenario.
+Every block that does arithmetic is a template on its number type `T`: `float` (the default) or `IQ<Q>` from `Utilities/Math/IQMath/IQ.h`. An `IQ<Q>` holds magnitudes below `2^(31 - Q)`: IQ16 up to 32768, IQ20 up to 2048, IQ22 up to 512 and IQ24 up to 128. The run-time setters follow the number type: a loop of `IQ<Q>` takes a `float` (or the `IQ` value) in `SetVoltageLimit`, `SetSpeedReference` and `SetPositionReference`, and a `double` does not compile there. A `float` or `double` loop takes a `float` or a `double`. The rule is the `PID::SetterValue` clause of the PID wiki page.
+
+The table gives, per block, the types it supports and the limit it has. The error figures are measured against the same block in double over 3000 steps of the reference motor (Rs 2, Rr 1.5, Ls = Lr 0.2, Lm 0.19, Ts 100 us, fb 50 Hz, per-unit values of about 0.3 to 0.9), so they show what each Q gives on that scenario.
 
 | Block | Types | Range or Q limit |
 |---|---|---|
@@ -258,17 +260,6 @@ Ten of the twenty loop objects are declared `constinit`: SizeCurrentIq64, SizeCu
 The constexpr PID constructor is qualified: a controller is constant-initialized when it has no schedule, no derivative filter and no settled-event hold. Otherwise the constructor calls `FormScheduleSteps`, `FilterCoefficientsAt` or `HoldSamples`, which are not `constexpr`, so the controller is not constant-initialized (a `constinit` loop with one would not compile). The IQ current loop had a start-up initializer before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
 run time).
 
-Rows whose value changed in the previous table, with the cause (text on M4 and on M0+, RAM, each in bytes:
-
-- typical current loop, float: 1356 to 1228 (-128), 6240 to 6112 (-128), RAM 140 to 136 (-4). The constexpr PID constructor.
-- typical current loop, IQ<24, 64>: 1700 to 1576 (-124), 2024 to 1900 (-124), RAM 140 to 136 (-4). `constinit`, which removes the start-up initializer, and the constexpr PID constructor.
-- largest current loop: 3136 to 3020 (-116), 3312 to 3208 (-104), RAM unchanged. The table rose to 3160 on M4 in the decoupling changes of the tick (not split per commit), then `constinit` and the constexpr PID constructor took it to 3020.
-- smallest speed track loop: 1420 to 1316 (-104), 1724 to 1620 (-104), RAM 128 to 124 (-4). `constinit` and the constexpr PID constructor.
-- typical speed loop: 2088 to 1908 (-180), 2596 to 2380 (-216), RAM 196 to 192 (-4). `constinit` and the constexpr PID constructor.
-- largest position loop: 3936 to 3708 (-228), 4316 to 3996 (-320), RAM unchanged. `constinit` and the constexpr PID constructor (-236 on M4 before the halt below, which adds 8 bytes).
-- Rows with decoupling, after the halt that clears the decoupling angle on a stopped or non-finite tick (one store): current loop with decoupling 1840 to 1844 and 2284 to 2292 (+4, +8), largest current loop +4 and +8, largest position loop +8 and +8, current loop with Mtpa and decoupling 1956 to 1960 and 2456 to 2460 (+4, +4).
-- Field-weakening rows, after the bound changes of this table (the radius is no longer an int32, and the centre is held wide): typical 3748 to 3484 (-264) and 4144 to 3860 (-284), RAM 196 to 208 (+12); largest 4556 to 4360 (-196) and 5120 to 4828 (-292), RAM 328 to 336 (+8). Before them, the typical row was 5752 and 8660, and the largest 6748 and 9756: the integer tick and the build-time coefficients, not split per commit.
-
 Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 116 bytes of M4 text, 168 of M0+ text, and 8 bytes of RAM.
 
 Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3484, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1960), is 1524 bytes, measured by symbol and address in the two images:
@@ -276,10 +267,10 @@ The two parts sum to that difference.
 
 - (a) the 64-bit division helpers, 964 bytes: `__udivmoddi4` (800), `__aeabi_ldivmod` (160) and the zero-divisor handlers with their alignment (4).
   They serve the two 64-bit quotients of `FieldWeakeningLimitIq`: `limitRaw * invD / speedRaw` (the q bound) and `root * invQd / speedRaw` (the half width).
-  Issue #43 tracks a division-free IQ quotient, which would remove them. `RoundedSquareRoot` (106 bytes) is linked by the IQ current loop already.
+  The IQ quotients are 64-bit divisions, and the IQ current loop links `RoundedSquareRoot` (106 bytes) already.
 - (b) FieldWeakening's own code, 560 bytes: the loops-role step with `FieldWeakeningLimitIq` inlined (528, one out-of-line copy),
   `FieldWeakeningClampQ` (52), `WrapTurns` (26), the unary negation of IQ that the clamp uses (14), and the field-weakening share of the
-  current loop step (24), less the code that `Loop::Resolve` no longer inlines for its loops role (-84).
+  current loop step (24), less the code that `Loop::Resolve` does not inline for its loops role (84).
   Each bound function exists once, with one call site. The row without FieldWeakening has none of these parts, so the difference is their sum:
   964 + 560 = 1524 bytes.
 
@@ -653,6 +644,24 @@ void AdcInterrupt(float phaseA_voltage, float phaseB_voltage, float phaseC_volta
 
 
 ---
+
+## Closed-loop scenarios
+
+The closed-loop tests run the loops on the simulated plant of the sourced maxon EC 45 flat 251601 set (`Common/Utilities/Math/Simulation`): a surface PMSM with its rotor, the average inverter, the phase-current sense and a constant load. The harness (`Common/Utilities/Math/FOC/.test/ClosedLoopHarness.h`) takes the loop's three duties each tick, gives the motor the dq voltages they make on the bus, and returns the shaft angle and the phase currents to the loop. Every loop uses the decoupling of the set. The current loop runs at the 20 kHz tick, the speed loop at 500 Hz and the position loop at 100 Hz.
+
+The scenarios compare each loop with an exact discrete model of the same loop (`Common/Utilities/Math/FOC/.test/ClosedLoopModel.h`): the library's controllers mirrored tick by tick in double, with the q plant held over each tick by the matrix exponential. A run differs from the model by the terms the model does not have: the d-current cross terms of the q equation, the Runge-Kutta integrator of the plant, and the rounding of the number type. Each term is bounded before the run, and its effect on a sample is bounded by its size times the l1 sum of the model's impulse response over the earlier ticks. The model has no clamp, so the four linear scenarios (speed step, load step, heavy inertia and position) also check that on no tick does a PI output or a PI integrator reach its limit, the voltage vector reach the modulator's circle of radius 1/2, or the inverter limit act. The integrator is read with the controller's `GetIntegral`.
+
+- `TestClosedSpeedStep.cpp`: a speed step of 40 rad/s on the speed loop over the current loop, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model. The overshoot, the 10 to 90 percent rise and the settling are within the bounds of the model's crossings.
+- `TestClosedLoadStep.cpp`: the speed step with a 2 mN m load torque opposing the rotation from 0.6 s, in double, float and IQ<24, 64>. Every sample is within its bound. The dip depth and time and the return to 1 percent of the reference are within the bounds of the model's.
+- `TestClosedHeavyInertia.cpp`: the rotor inertia times 20 with the speed gains of the speed step, for 5 s, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model, and the model's response to a disturbance decays (the loop is stable).
+- `TestClosedPositionShortWay.cpp`: a position step from 0 to 0.9 turns on the position loop (cyclic input) over the speed loop, for 1 s, in double. Every tick of the shaft angle and of the speed is within its bound of the model. The shaft takes the short way, -0.1 turns, and its final angle is within the model's residual plus the bound.
+- `TestClosedFieldWeakening.cpp`: field weakening at 620 rad/s mechanical, 1.25 times the base speed of 496 rad/s, with a 9.6 V limit, in double, float and IQ<24, 64>. Two runs.
+  - (a) At the operating point. The loop starts at its equilibrium: the speed at its reference, iq zero (no load torque), id at the field weakening bound, and the dq voltages the plant needs with its resistance. Every state is set to that equilibrium (the plant's speed and d current through the builder's setters `InitialSpeed` and `InitialCurrents`, the loop's integrators through the PI's tracking, the held references, the angle histories). The run holds for 0.1 s, then steps the speed reference by 1 percent (6.2 rad/s mechanical), still in field weakening. At every tick the speed, the d and q currents, the q reference and the applied voltage are within their bounds of a linearized model of the loop (`Common/Utilities/Math/FOC/.test/ClosedLoopOperatingPoint.h`). The model's terms are the plant's linear part, held exactly over a tick, and the linear parts of the PI controllers, the decoupling and the bound. The terms it does not have are the second-order terms of the bound, the residual of the plant's and the decoupling's cross products over a tick, the Runge-Kutta error of the plant, and the rounding of each operation. The d current bound is about 0.015 A. The d current check fails for a voltage limit 0.5 percent high, which moves the d current by 0.034 A, and for a flux linkage in the loop's decoupling 1 percent high, which moves it by 0.095 A.
+  - (b) From rest. The start-up reaches the limit from rest, where the speed PI saturates, so no linear model bounds it. At every tick the d reference never exceeds the bound recomputed from the loop's own speed estimate and q reference, the limit flag agrees with that recomputation, and no inverter clamp acts.
+
+  The ellipse has no resistance (FieldWeakening.h), so the voltage stays 0.41 percent above the limit at the operating point, the stator drop it leaves out. That excess is at most 2 percent up to 1.8 times the base speed, a fact of the ellipse without resistance.
+
+Not built: the open-loop start followed by a switch to the absolute sensor, since the builder takes one angle source. Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
 
 ## Complete Examples
 

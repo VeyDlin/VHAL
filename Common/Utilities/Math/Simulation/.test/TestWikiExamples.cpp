@@ -172,6 +172,34 @@ void Run() {
 }
 
 
+namespace PagePlantInitial {
+
+
+void Run() {
+	using Started = Simulation::Plant<+[] {
+		return Simulation::PlantBuilder<double>()
+			.Add<Simulation::Pmsm>(Simulation::Pmsm<double>::Parameters{ 0.5, 2.0e-3, 3.0e-3, 0.01, 4 })
+			.InitialCurrents(0.3, -0.2)
+			.Add<Simulation::Rotor>()
+				.Inertia(1.0e-3)
+				.InitialSpeed(10.0)
+				.InitialAngle(0.5)
+			.Add<Simulation::Inverter>()
+				.DcBus(12.0);
+	}>;
+
+	// The plant starts from the values the builder gave, before any period.
+	Started plant;
+	CheckEqual(plant.Get<Simulation::Pmsm>().CurrentD(), 0.3);
+	CheckEqual(plant.Get<Simulation::Pmsm>().CurrentQ(), -0.2);
+	CheckEqual(plant.Get<Simulation::Rotor>().Speed(), 10.0);
+	CheckEqual(plant.Get<Simulation::Rotor>().ThetaM(), 0.5);
+}
+
+
+}
+
+
 namespace PageInteger {
 
 
@@ -523,6 +551,7 @@ void Run() {
 int main() {
 	PagePlant::Run();
 	PagePlantMembers::Run();
+	PagePlantInitial::Run();
 	PageInteger::Run();
 	PageIntegrator::Run();
 	PageNoise::Run();

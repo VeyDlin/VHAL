@@ -353,6 +353,29 @@ public:
 	}
 
 
+	// The initial speed (rad/s) and shaft angle (rad) the rotor starts from.
+	constexpr PlantChainBuilder InitialSpeed(T value) const requires (ChainType::template Count<Rotor<T>>() == 1) {
+		PlantChainBuilder result(*this);
+		result.blocks.template Get<Rotor<T>>().SetInitialSpeed(value);
+		return result;
+	}
+
+
+	constexpr PlantChainBuilder InitialAngle(T value) const requires (ChainType::template Count<Rotor<T>>() == 1) {
+		PlantChainBuilder result(*this);
+		result.blocks.template Get<Rotor<T>>().SetInitialAngle(value);
+		return result;
+	}
+
+
+	// The initial d and q currents (A) the PMSM starts from.
+	constexpr PlantChainBuilder InitialCurrents(T d, T q) const requires (ChainType::template Count<Pmsm<T>>() == 1) {
+		PlantChainBuilder result(*this);
+		result.blocks.template Get<Pmsm<T>>().SetInitialCurrents(d, q);
+		return result;
+	}
+
+
 	constexpr PlantChainBuilder MotorInertia(T value) const requires (ChainType::template Count<TwoMassShaft<T>>() == 1) {
 		PlantChainBuilder result(*this);
 		result.blocks.template Get<TwoMassShaft<T>>().SetMotorInertia(value);
