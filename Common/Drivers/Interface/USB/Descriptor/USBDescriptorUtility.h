@@ -4,6 +4,7 @@
 #include <span>
 #include <System/System.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // Helpers of the descriptor builders. The builders are constexpr and are meant for constant expressions only (constexpr
@@ -14,7 +15,7 @@
 
 constexpr uint16 USBDescriptorRead16(std::span<const uint8> bytes, std::size_t offset) {
 	Require<"USB: descriptor field is outside the descriptor">(offset + 2 <= bytes.size());
-	return static_cast<uint16>(bytes[offset] | (bytes[offset + 1] << 8));
+	return ByteConverter::Get<uint16, ByteOrder::little>(bytes, offset);
 }
 
 
@@ -28,17 +29,14 @@ constexpr void USBDescriptorPut8(std::array<uint8, Size>& bytes, std::size_t off
 template<std::size_t Size>
 constexpr void USBDescriptorPut16(std::array<uint8, Size>& bytes, std::size_t offset, uint16 value) {
 	Require<"USB: descriptor field is outside the descriptor">(offset + 2 <= Size);
-	bytes[offset] = static_cast<uint8>(value & 0xFF);
-	bytes[offset + 1] = static_cast<uint8>(value >> 8);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, offset, value);
 }
 
 
 template<std::size_t Size>
 constexpr void USBDescriptorPut32(std::array<uint8, Size>& bytes, std::size_t offset, uint32 value) {
 	Require<"USB: descriptor field is outside the descriptor">(offset + 4 <= Size);
-	for (std::size_t index = 0; index < 4; index++) {
-		bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-	}
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, offset, value);
 }
 
 

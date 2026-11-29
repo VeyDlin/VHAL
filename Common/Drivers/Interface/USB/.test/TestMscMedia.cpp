@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include "MscCdb.h"
 #include "MscHost.h"
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -97,20 +98,6 @@ struct Session {
 		return sense;
 	}
 };
-
-
-// READ(10), WRITE(10) and VERIFY(10): the block address and the length in blocks, big endian.
-constexpr std::array<uint8, 10> Cdb10(uint8 opcode, uint32 lba, uint16 count) {
-	std::array<uint8, 10> cdb{};
-	cdb[0] = opcode;
-	cdb[2] = static_cast<uint8>((lba >> 24) & 0xFF);
-	cdb[3] = static_cast<uint8>((lba >> 16) & 0xFF);
-	cdb[4] = static_cast<uint8>((lba >> 8) & 0xFF);
-	cdb[5] = static_cast<uint8>(lba & 0xFF);
-	cdb[7] = static_cast<uint8>((count >> 8) & 0xFF);
-	cdb[8] = static_cast<uint8>(count & 0xFF);
-	return cdb;
-}
 
 
 // A pattern of n bytes, each byte a function of its position, so a block in the wrong place shows.

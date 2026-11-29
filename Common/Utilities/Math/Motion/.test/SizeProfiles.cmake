@@ -21,7 +21,8 @@ file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
 set(commonFlags -std=gnu++23 -mthumb -fno-rtti -fno-exceptions -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
-set(m4Flags ${commonFlags} -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
+vhalSizeFloatFlags(m4FloatFlags cortex-m4)
+set(m4Flags ${commonFlags} -mcpu=cortex-m4 ${m4FloatFlags})
 set(m0Flags ${commonFlags} -mcpu=cortex-m0plus)
 set(probeIncludes -I "${VHAL_ROOT}/Common")
 

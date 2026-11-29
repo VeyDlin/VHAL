@@ -7,6 +7,7 @@
 #include <Drivers/Interface/USB/Class/DFU/USBDfuProtocol.h>
 #include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
 #include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Result/Result.h>
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -424,7 +425,7 @@ inline StatusAnswer ReadStatus(SimUSBDeviceAdapter& sim) {
 
 	decoded.valid = true;
 	decoded.status = static_cast<DfuStatus>(answer.data[0]);
-	decoded.pollTimeoutMs = answer.data[1] | (answer.data[2] << 8) | (answer.data[3] << 16);
+	decoded.pollTimeoutMs = static_cast<uint32>(ByteConverter::Get<3, ByteOrder::little>(std::span<const uint8>(answer.data), 1));
 	decoded.state = static_cast<DfuState>(answer.data[4]);
 	return decoded;
 }

@@ -54,8 +54,9 @@ if(NOT sizesRun EQUAL 0)
   message(FATAL_ERROR "RUN FAILED: FrameSizes")
 endif()
 
+vhalSizeFloatFlags(callerFloatFlags cortex-m4)
 execute_process(
-  COMMAND "${VHAL_ARM_CXX}" -std=gnu++23 -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+  COMMAND "${VHAL_ARM_CXX}" -std=gnu++23 -mcpu=cortex-m4 -mthumb ${callerFloatFlags}
     -fno-rtti -fno-exceptions -fdata-sections -ffunction-sections -fstack-usage -O3 -Wall -Wextra -Werror
     -I "${commonDir}"
     -c "${simDir}/FrameCaller.cpp" -o "${VHAL_WORK_DIR}/FrameCaller.o"

@@ -1,11 +1,24 @@
 # Shared by the size measurements of the modules. A size script includes this file, sets vhalSizeDir to its own folder and calls
 # vhalSizeToolchainVersion first. vhal_size runs the script with VHAL_ARM_CXX (the ARM compiler), VHAL_ARM_SIZE (the size tool),
 # VHAL_ROOT (the repository root) and VHAL_WORK_DIR (a folder for the objects and images, emptied by the script).
+# The rows of a Cortex-M4 are measured with its single-precision FPU (vhalSizeFloatFlags), the part as it is used. The other CPUs
+# get no float flags, so the float code of a row on them is the soft-float library of the compiler.
 cmake_minimum_required(VERSION 3.25)
 
 set(vhalSizeFlags
   -std=c++23 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
 set(vhalSizeLinkFlags -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs)
+
+
+# Sets resultVar to the float flags of a CPU: the single-precision FPU of a Cortex-M4 (FPv4-SP, hard float ABI), and none for any
+# other CPU. The link takes the same flags, so that the compiler picks the multilib of the hard float ABI.
+function(vhalSizeFloatFlags resultVar cpu)
+  if(cpu STREQUAL "cortex-m4")
+    set(${resultVar} -mfpu=fpv4-sp-d16 -mfloat-abi=hard PARENT_SCOPE)
+  else()
+    set(${resultVar} "" PARENT_SCOPE)
+  endif()
+endfunction()
 
 
 # Sets resultVar to the GCC version of the ARM compiler, or to an empty string when the compiler is absent or older than GCC 14.
@@ -33,12 +46,13 @@ endfunction()
 # it. Sets resultVar to "text ram" (the text, and the data plus bss, of the linked image as arm-none-eabi-size reads it), or to
 # "failed" when a step fails. The compiler output of a failed step is printed.
 function(vhalSizeProgram resultVar opt cpu name source)
+  vhalSizeFloatFlags(floatFlags "${cpu}")
   set(mainObject "${VHAL_WORK_DIR}/main-${opt}-${cpu}.o")
   set(objectFile "${VHAL_WORK_DIR}/${name}.o")
   set(image "${VHAL_WORK_DIR}/${name}.elf")
 
   execute_process(
-    COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-${opt}" "-mcpu=${cpu}" ${vhalSizeIncludes}
+    COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-${opt}" "-mcpu=${cpu}" ${floatFlags} ${vhalSizeIncludes}
       -c -o "${mainObject}" "${vhalSizeDir}/SizeMain.cpp"
     RESULT_VARIABLE mainResult
     ERROR_VARIABLE mainErr
@@ -51,7 +65,7 @@ function(vhalSizeProgram resultVar opt cpu name source)
   endif()
 
   execute_process(
-    COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-${opt}" "-mcpu=${cpu}" ${vhalSizeIncludes} ${ARGN}
+    COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-${opt}" "-mcpu=${cpu}" ${floatFlags} ${vhalSizeIncludes} ${ARGN}
       -c -o "${objectFile}" "${source}"
     RESULT_VARIABLE objectResult
     ERROR_VARIABLE objectErr
@@ -65,7 +79,7 @@ function(vhalSizeProgram resultVar opt cpu name source)
 
   # The nosys and nano stubs of the C library warn that they are not implemented; the warnings are not printed.
   execute_process(
-    COMMAND "${VHAL_ARM_CXX}" -mthumb "-${opt}" "-mcpu=${cpu}" "${mainObject}" "${objectFile}" -o "${image}" ${vhalSizeLinkFlags}
+    COMMAND "${VHAL_ARM_CXX}" -mthumb "-${opt}" "-mcpu=${cpu}" ${floatFlags} "${mainObject}" "${objectFile}" -o "${image}" ${vhalSizeLinkFlags}
     RESULT_VARIABLE linkResult
     ERROR_VARIABLE linkErr
     OUTPUT_QUIET)

@@ -2,6 +2,7 @@
 #include "NcmTestDevices.h"
 #include "SimAssert.h"
 #include "SimHost.h"
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -27,12 +28,7 @@ std::array<uint8, 1514> MakeBigFrame() {
 
 // The 4-byte SET_NTB_INPUT_SIZE request: dwNtbInMaxSize, little-endian.
 ResultStatus SetInputSize(WideNcmFixture& fixture, uint32 size) {
-	const uint8 data[4] = {
-		static_cast<uint8>(size & 0xFF),
-		static_cast<uint8>((size >> 8) & 0xFF),
-		static_cast<uint8>((size >> 16) & 0xFF),
-		static_cast<uint8>((size >> 24) & 0xFF)
-	};
+	std::array<uint8, 4> data = ByteConverter::ToBytes<uint32, ByteOrder::little>(size);
 	uint32 received = 0;
 	return SimHost::Control(fixture.sim, SimHost::MakeSetup(0x21, 0x86, 0x0000, 0x0000, 4), std::span<const uint8>(data), std::span<uint8>(), received);
 }
@@ -54,16 +50,9 @@ uint32 TakeIn(TFixture& fixture, std::span<uint8> in) {
 
 // The 8-byte SET_NTB_INPUT_SIZE request with a datagram limit: the size, then wNtbInMaxDatagrams, then the reserved word.
 ResultStatus SetInputSizeAndDatagrams(NcmFixture& fixture, uint32 size, uint16 datagrams) {
-	const uint8 data[8] = {
-		static_cast<uint8>(size & 0xFF),
-		static_cast<uint8>((size >> 8) & 0xFF),
-		static_cast<uint8>((size >> 16) & 0xFF),
-		static_cast<uint8>((size >> 24) & 0xFF),
-		static_cast<uint8>(datagrams & 0xFF),
-		static_cast<uint8>((datagrams >> 8) & 0xFF),
-		0x00,
-		0x00
-	};
+	std::array<uint8, 8> data{};
+	ByteConverter::Put<uint32, ByteOrder::little>(data, 0, size);
+	ByteConverter::Put<uint16, ByteOrder::little>(data, 4, datagrams);
 	uint32 received = 0;
 	return SimHost::Control(fixture.sim, SimHost::MakeSetup(0x21, 0x86, 0x0000, 0x0000, 8), std::span<const uint8>(data), std::span<uint8>(), received);
 }

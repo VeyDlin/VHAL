@@ -1,5 +1,7 @@
-# Compiles every ```cpp block of the wiki pages of one module folder (.wiki/Common/Utilities/Math/<module>/*.md) as its own translation
-# unit, with the host compiler and the warnings of the device flags, syntax only. The module is the last argument (Filter or Signal).
+# Compiles every ```cpp block of the wiki pages of one module folder (.wiki/Common/Utilities/Math/<module>/, and its subfolders, as
+# <module>/Modules/...) as its own translation unit, with the host compiler and the warnings of the device flags, syntax only. The
+# module is the last argument (Filter, Signal or FOC). Page names must be unique across the subfolders, since a block's file is
+# named by its page's name.
 # A block must be complete on its own: its includes, its names and its static_asserts. Blocks that are not C++ use a ```text fence and
 # are not compiled. The script fails when a block does not compile, or when a page has no C++ block. The inputs are VHAL_CXX (the host
 # compiler), VHAL_ROOT and VHAL_WORK_DIR (a folder for the blocks).
@@ -11,7 +13,7 @@ set(module "${CMAKE_ARGV${lastArgIndex}}")
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
 set(wikiDir "${VHAL_ROOT}/.wiki/Common/Utilities/Math/${module}")
-file(GLOB pages "${wikiDir}/*.md")
+file(GLOB_RECURSE pages "${wikiDir}/*.md")
 list(SORT pages)
 
 set(snippetCount 0)

@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -119,26 +120,6 @@ enum class USBNcmNtb16Status : uint8 {
 };
 
 
-// Little-endian field helpers. Put writes into bytes that the caller has sized. Read16 expects offset + 2 to be inside bytes; the parser
-// checks that before it reads, so a hostile length cannot reach it.
-constexpr void USBNcmPut16(std::span<uint8> bytes, uint32 offset, uint32 value) {
-	bytes[offset] = static_cast<uint8>(value & 0xFF);
-	bytes[offset + 1] = static_cast<uint8>((value >> 8) & 0xFF);
-}
-
-
-constexpr void USBNcmPut32(std::span<uint8> bytes, uint32 offset, uint32 value) {
-	for (uint32 index = 0; index < 4; index++) {
-		bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-	}
-}
-
-
-constexpr uint16 USBNcmRead16(std::span<const uint8> bytes, uint32 offset) {
-	return static_cast<uint16>(bytes[offset] | (bytes[offset + 1] << 8));
-}
-
-
 // True when the signature lies inside bytes at offset and matches it.
 template<std::size_t Size>
 constexpr bool USBNcmMatches(std::span<const uint8> bytes, uint32 offset, const std::array<uint8, Size>& signature) {
@@ -159,18 +140,18 @@ constexpr bool USBNcmMatches(std::span<const uint8> bytes, uint32 offset, const 
 // Encodes the 28-byte NTB parameter structure. wLength is 28 and wReserved is 0.
 constexpr std::array<uint8, USBNcmNtbParametersSize> USBNcmEncodeNtbParameters(const USBNcmNtbParameters& parameters) {
 	std::array<uint8, USBNcmNtbParametersSize> bytes{};
-	USBNcmPut16(bytes, 0, USBNcmNtbParametersLength);
-	USBNcmPut16(bytes, 2, parameters.formatsSupported);
-	USBNcmPut32(bytes, 4, parameters.inMaxSize);
-	USBNcmPut16(bytes, 8, parameters.ndpInDivisor);
-	USBNcmPut16(bytes, 10, parameters.ndpInPayloadRemainder);
-	USBNcmPut16(bytes, 12, parameters.ndpInAlignment);
-	USBNcmPut16(bytes, 14, 0);
-	USBNcmPut32(bytes, 16, parameters.outMaxSize);
-	USBNcmPut16(bytes, 20, parameters.ndpOutDivisor);
-	USBNcmPut16(bytes, 22, parameters.ndpOutPayloadRemainder);
-	USBNcmPut16(bytes, 24, parameters.ndpOutAlignment);
-	USBNcmPut16(bytes, 26, parameters.outMaxDatagrams);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 0, USBNcmNtbParametersLength);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 2, parameters.formatsSupported);
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, 4, parameters.inMaxSize);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 8, parameters.ndpInDivisor);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 10, parameters.ndpInPayloadRemainder);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 12, parameters.ndpInAlignment);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 14, 0);
+	ByteConverter::Put<uint32, ByteOrder::little>(bytes, 16, parameters.outMaxSize);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 20, parameters.ndpOutDivisor);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 22, parameters.ndpOutPayloadRemainder);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 24, parameters.ndpOutAlignment);
+	ByteConverter::Put<uint16, ByteOrder::little>(bytes, 26, parameters.outMaxDatagrams);
 	return bytes;
 }
 
@@ -216,12 +197,12 @@ USBNcmNtb16Status Walk(std::span<const uint8> input, const USBNcmNtbLimits& limi
 		return USBNcmNtb16Status::badSignature;
 	}
 
-	uint32 headerLength = USBNcmRead16(input, 4);
+	uint32 headerLength = ByteConverter::Get<uint16, ByteOrder::little>(input, 4);
 	if (headerLength != USBNcmNthHeaderLength) {
 		return USBNcmNtb16Status::badHeaderLength;
 	}
 
-	uint32 blockLength = USBNcmRead16(input, 8);
+	uint32 blockLength = ByteConverter::Get<uint16, ByteOrder::little>(input, 8);
 	if (blockLength < USBNcmNth16Size) {
 		return USBNcmNtb16Status::blockTooSmall;
 	}
@@ -230,7 +211,7 @@ USBNcmNtb16Status Walk(std::span<const uint8> input, const USBNcmNtbLimits& limi
 		return USBNcmNtb16Status::blockTooLarge;
 	}
 
-	uint32 ndpOffset = USBNcmRead16(input, 10);
+	uint32 ndpOffset = ByteConverter::Get<uint16, ByteOrder::little>(input, 10);
 	// The bounds on the walk: an NDP is at least 16 bytes and a pair 4, and the NDPs of a block do not overlap, so a block holds at most
 	// blockLength / 16 NDPs and blockLength / 4 pairs. A walk past either is a cycle or an overlap, and it stops here.
 	// A block of 12 to 15 bytes holds no NDP, so its first NDP is the one that is refused, by the index check below. The count keeps at
@@ -258,12 +239,12 @@ USBNcmNtb16Status Walk(std::span<const uint8> input, const USBNcmNtbLimits& limi
 			return USBNcmNtb16Status::ndpSignature;
 		}
 
-		uint32 ndpLength = USBNcmRead16(input, ndpOffset + 4);
+		uint32 ndpLength = ByteConverter::Get<uint16, ByteOrder::little>(input, ndpOffset + 4);
 		if (ndpLength < USBNcmNdp16MinSize || ndpLength % 4 != 0 || ndpOffset + ndpLength > blockLength) {
 			return USBNcmNtb16Status::ndpLengthInvalid;
 		}
 
-		uint32 nextOffset = USBNcmRead16(input, ndpOffset + 6);
+		uint32 nextOffset = ByteConverter::Get<uint16, ByteOrder::little>(input, ndpOffset + 6);
 		uint32 ndpEnd = ndpOffset + ndpLength;
 		bool terminated = false;
 		for (uint32 entry = ndpOffset + USBNcmNdp16HeaderSize; entry + USBNcmNdp16EntrySize <= ndpEnd; entry += USBNcmNdp16EntrySize) {
@@ -272,8 +253,8 @@ USBNcmNtb16Status Walk(std::span<const uint8> input, const USBNcmNtbLimits& limi
 				return USBNcmNtb16Status::ndpChainTooLong;
 			}
 
-			uint32 datagramOffset = USBNcmRead16(input, entry);
-			uint32 datagramSize = USBNcmRead16(input, entry + 2);
+			uint32 datagramOffset = ByteConverter::Get<uint16, ByteOrder::little>(input, entry);
+			uint32 datagramSize = ByteConverter::Get<uint16, ByteOrder::little>(input, entry + 2);
 			if (datagramOffset == 0 && datagramSize == 0) {
 				terminated = true;
 				break;
@@ -456,18 +437,18 @@ public:
 		}
 
 		std::copy(USBNcmNth16Signature.begin(), USBNcmNth16Signature.end(), buffer.begin());
-		USBNcmPut16(buffer, 4, USBNcmNthHeaderLength);
-		USBNcmPut16(buffer, 6, sequence);
-		USBNcmPut16(buffer, 8, blockSize);
-		USBNcmPut16(buffer, 10, ndpOffset);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 4, USBNcmNthHeaderLength);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 6, sequence);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 8, blockSize);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, 10, ndpOffset);
 
 		std::copy(USBNcmNdp16Signature.begin(), USBNcmNdp16Signature.end(), buffer.begin() + ndpOffset);
-		USBNcmPut16(buffer, ndpOffset + 4, ndpSize);
-		USBNcmPut16(buffer, ndpOffset + 6, 0);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, ndpOffset + 4, ndpSize);
+		ByteConverter::Put<uint16, ByteOrder::little>(buffer, ndpOffset + 6, 0);
 		for (uint32 index = 0; index < datagramCount; index++) {
 			uint32 entryOffset = ndpOffset + USBNcmNdp16HeaderSize + index * USBNcmNdp16EntrySize;
-			USBNcmPut16(buffer, entryOffset, entryIndex[index]);
-			USBNcmPut16(buffer, entryOffset + 2, entryLength[index]);
+			ByteConverter::Put<uint16, ByteOrder::little>(buffer, entryOffset, entryIndex[index]);
+			ByteConverter::Put<uint16, ByteOrder::little>(buffer, entryOffset + 2, entryLength[index]);
 		}
 
 		// The terminator and the bytes after it are zero, so the NDP never has stale bytes past its last pair.

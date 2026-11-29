@@ -79,7 +79,7 @@ void ExpectRejected(std::span<const uint8> input, const USBNcmNtbLimits& limits,
 	USBNcmNtb16Status actual = USBNcmNtb16ForEachDatagram(input, limits, count);
 	bool matches = actual == expected && delivered == 0 && USBNcmNtb16Check(input, limits) == expected;
 	if (!matches) {
-		std::fprintf(stderr, "%s:%d: status %d, expected %d, %u datagram(s) delivered\n", file, line, static_cast<int>(actual), static_cast<int>(expected), delivered);
+		std::fprintf(stderr, "%s:%d: status %d, expected %d, %u datagram(s) delivered\n", file, line, static_cast<int>(actual), static_cast<int>(expected), static_cast<unsigned>(delivered));
 		SimTest::failureCount++;
 	}
 }
@@ -451,7 +451,7 @@ void TestSequenceWrap() {
 		SIM_EXPECT(builder.TryAdd(frame));
 		uint32 length = builder.Finish();
 		SIM_EXPECT_EQ(length, 44);
-		SIM_EXPECT_EQ(USBNcmRead16(storage, 6), index % 65536);
+		SIM_EXPECT_EQ((ByteConverter::Get<uint16, ByteOrder::little>(storage, 6)), index % 65536);
 	}
 }
 
@@ -695,7 +695,7 @@ void TestSeededFuzz() {
 		limits.maxDatagramSize = 14 + static_cast<uint32>(Next(state) % 1501);
 
 		std::span<const uint8> view(input);
-		uint32 blockLength = input.size() >= 10 ? USBNcmRead16(view, 8) : 0;
+		uint32 blockLength = input.size() >= 10 ? ByteConverter::Get<uint16, ByteOrder::little>(view, 8) : 0;
 		uint32 delivered = 0;
 		auto check = [&](std::span<const uint8> datagram) {
 			delivered++;
@@ -766,7 +766,7 @@ void TestRandomRoundTrip() {
 			SIM_EXPECT_EQ(parsed[index].offset % divisor, parameters.ndpInPayloadRemainder);
 		}
 
-		uint32 ndpOffset = USBNcmRead16(storage, 10);
+		uint32 ndpOffset = ByteConverter::Get<uint16, ByteOrder::little>(storage, 10);
 		SIM_EXPECT_EQ(ndpOffset % alignment, 0);
 	}
 }

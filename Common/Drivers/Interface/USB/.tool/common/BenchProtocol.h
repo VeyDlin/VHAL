@@ -113,6 +113,7 @@ struct BenchProtocol {
 		// Stores the four bytes of value in little-endian order at destination. The littleEndian form is one memcpy of the
 		// word's memory layout, so it is correct only on a little-endian host. The shift form is correct on any host. Fill()
 		// passes the host's order. The host test passes both forms, since the PC is little-endian, so both run there.
+		// This header stands alone (the PC tool compiles it without the VHAL include root), so it keeps its own byte shifts.
 		template<bool littleEndian>
 		static void WriteWordBytes(std::uint8_t* destination, std::uint32_t value) {
 			if constexpr (littleEndian) {

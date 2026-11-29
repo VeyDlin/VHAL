@@ -1,7 +1,9 @@
 #pragma once
 #include <VHAL.h>
 #include <cmath>
+#include <Utilities/Math/FOC/TurnTrig.h>
 #include <Utilities/Math/NumberRange.h>
+#include <numbers>
 
 
 // Rotor and stator flux of an induction motor from the voltage and current models. T is float or IQ<Q>.
@@ -113,11 +115,9 @@ public:
 		using std::cos;
 		using std::atan2;
 
-		constexpr T TWO_PI = T(6.28318530717958);
-
-		// Calculate Sine and Cosine terms
-		sinVal = sin(out.thetaFlux * TWO_PI);
-		cosVal = cos(out.thetaFlux * TWO_PI);
+		// Calculate Sine and Cosine terms (the flux angle is in turns)
+		sinVal = FOC::TurnTrig::Sin<T>(out.thetaFlux);
+		cosVal = FOC::TurnTrig::Cos<T>(out.thetaFlux);
 
 		// Park transformation on the measured stator current
 		idsE = in.iqsS * sinVal + in.idsS * cosVal;
@@ -156,7 +156,9 @@ public:
 		out.psiQrS = constants.K7 * psiQsS - constants.K8 * in.iqsS;
 
 		// Compute the rotor flux angle
-		out.thetaFlux = atan2(out.psiQrS, out.psiDrS) / TWO_PI;
+		// 1 / (2 pi) is rounded once to T; near pi the angle inherits 1.19 LSB at IQ16, 0.17 at IQ20, 0.45 at IQ24 and 0.87 at IQ28
+		// (see SlidingModeObserver.h for the count).
+		out.thetaFlux = atan2(out.psiQrS, out.psiDrS) * T(std::numbers::inv_pi / 2);
 		if (out.thetaFlux < T(0)) {
 			out.thetaFlux += T(1);
 		}

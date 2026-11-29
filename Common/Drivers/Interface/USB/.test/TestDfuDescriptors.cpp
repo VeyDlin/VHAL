@@ -6,6 +6,7 @@
 #include <Drivers/Interface/USB/Class/DFU/USBDfuBuilder.h>
 #include <Drivers/Interface/USB/Class/DFU/USBDfuProtocol.h>
 #include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <cstdio>
 #include <span>
@@ -48,12 +49,12 @@ std::vector<uint8> Utf16(std::string_view text) {
 
 // Little-endian fields of a descriptor, read at offset.
 uint32 ReadLe16(std::span<const uint8> bytes, std::size_t offset) {
-	return bytes[offset] | (bytes[offset + 1] << 8);
+	return ByteConverter::Get<uint16, ByteOrder::little>(bytes, offset);
 }
 
 
 uint32 ReadLe32(std::span<const uint8> bytes, std::size_t offset) {
-	return ReadLe16(bytes, offset) | (ReadLe16(bytes, offset + 2) << 16);
+	return ByteConverter::Get<uint32, ByteOrder::little>(bytes, offset);
 }
 
 

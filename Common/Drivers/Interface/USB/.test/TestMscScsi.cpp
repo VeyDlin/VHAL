@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include "MscCdb.h"
 #include "MscHost.h"
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -36,20 +37,6 @@ inline constexpr std::array<uint8, 6> StartCdb{ 0x1B, 0x00, 0x00, 0x00, 0x01, 0x
 inline constexpr std::array<uint8, 6> StopCdb{ 0x1B, 0x00, 0x00, 0x00, 0x00, 0x00 };
 inline constexpr std::array<uint8, 6> LoadCdb{ 0x1B, 0x00, 0x00, 0x00, 0x03, 0x00 };
 inline constexpr std::array<uint8, 10> SyncCdb{ 0x35, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-
-
-// READ(10), WRITE(10) and VERIFY(10): the block address and the length in blocks, big endian.
-constexpr std::array<uint8, 10> Cdb10(uint8 opcode, uint32 lba, uint16 count) {
-	std::array<uint8, 10> cdb{};
-	cdb[0] = opcode;
-	cdb[2] = static_cast<uint8>((lba >> 24) & 0xFF);
-	cdb[3] = static_cast<uint8>((lba >> 16) & 0xFF);
-	cdb[4] = static_cast<uint8>((lba >> 8) & 0xFF);
-	cdb[5] = static_cast<uint8>(lba & 0xFF);
-	cdb[7] = static_cast<uint8>((count >> 8) & 0xFF);
-	cdb[8] = static_cast<uint8>(count & 0xFF);
-	return cdb;
-}
 
 
 // The INQUIRY answer of the test identity (SPC-4 table 151).
@@ -251,6 +238,22 @@ void ReadFormatCapacitiesAnswers() {
 }
 
 
+// The block length of the READ FORMAT CAPACITIES answer is three bytes, big endian. A 66048-byte block is 0x010200, so its bytes are
+// 01 02 00; a field written in the other order gives 00 02 01, and a 512-byte block (00 02 00) would not show that.
+void FormatCapacityBlockLengthIsBigEndianThreeBytes() {
+	MscTest::MscDevice<66048, RamBlockDevice<66048, 2>> fixture;
+	SIM_EXPECT_EQ(fixture.Attach(), ResultStatus::ok);
+	BotHost host(fixture.sim, fixture.device);
+
+	std::array<uint8, 12> answer{};
+	Outcome outcome = host.Command(0x300, ReadFormatCapacitiesCdb, 12, true, {}, answer);
+	SIM_EXPECT_EQ(outcome.csw.status, MscStatusPassed);
+	SIM_EXPECT_EQ(answer[9], 0x01);
+	SIM_EXPECT_EQ(answer[10], 0x02);
+	SIM_EXPECT_EQ(answer[11], 0x00);
+}
+
+
 void ModeSenseAnswers() {
 	Session session;
 	session.Attach();
@@ -413,6 +416,7 @@ void ReadBeyondTheEndIsRefused() {
 
 
 int main() {
+	FormatCapacityBlockLengthIsBigEndianThreeBytes();
 	TestUnitReadyAnswers();
 	RequestSenseKeepsTheErrorUntilTheNextCommand();
 	InquiryAnswers();

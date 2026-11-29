@@ -5,3 +5,13 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)
+
+vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS FOC)
+
+vhal_fail(
+  CompileFail
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Common")

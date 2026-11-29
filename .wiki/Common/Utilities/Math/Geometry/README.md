@@ -31,9 +31,9 @@ Measured on a Cortex-M4 with `-Os` (`Geometry/.test/size/Size.cmake`, the text o
 
 | Operation | Scalar | Text (bytes) | RAM (bytes) |
 |---|---|---:|---:|
-| `QuaternionProduct` | float | 744 | 0 |
+| `QuaternionProduct` | float | 188 | 0 |
 | `QuaternionProduct` | double | 1136 | 0 |
-| `QuaternionRotate` | float | 724 | 0 |
+| `QuaternionRotate` | float | 180 | 0 |
 | `QuaternionRotate` | double | 1104 | 0 |
 
 The rotation, the axis and angle, slerp and the Euler conversions are not in this table: they use `sin`, `cos`, `atan2` and `asin`, whose code is paid by the image once.

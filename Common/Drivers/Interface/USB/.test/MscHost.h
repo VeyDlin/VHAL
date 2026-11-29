@@ -6,6 +6,7 @@
 #include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
 #include <Drivers/Interface/USB/Device/USBDevice.h>
 #include <Drivers/Memory/BlockDevice/RamBlockDevice.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/FileSystem/Fat12ImageBuilder.h>
 #include "SimAssert.h"
 #include "SimHost.h"
@@ -220,14 +221,12 @@ public:
 
 private:
 	static void Put32(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-		for (std::size_t index = 0; index < 4; index++) {
-			bytes[offset + index] = static_cast<uint8>((value >> (8 * index)) & 0xFF);
-		}
+		ByteConverter::Put<uint32, ByteOrder::little>(bytes, offset, value);
 	}
 
 
 	static uint32 Get32(std::span<const uint8> bytes, std::size_t offset) {
-		return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) | (static_cast<uint32>(bytes[offset + 2]) << 16) | (static_cast<uint32>(bytes[offset + 3]) << 24);
+		return ByteConverter::Get<uint32, ByteOrder::little>(bytes, offset);
 	}
 
 
@@ -349,14 +348,8 @@ inline std::array<uint8, MscCbwLength> HandCbw(uint32 tag, uint32 length, uint8 
 	cbw[1] = 0x53;
 	cbw[2] = 0x42;
 	cbw[3] = 0x43;
-	cbw[4] = static_cast<uint8>(tag & 0xFF);
-	cbw[5] = static_cast<uint8>((tag >> 8) & 0xFF);
-	cbw[6] = static_cast<uint8>((tag >> 16) & 0xFF);
-	cbw[7] = static_cast<uint8>((tag >> 24) & 0xFF);
-	cbw[8] = static_cast<uint8>(length & 0xFF);
-	cbw[9] = static_cast<uint8>((length >> 8) & 0xFF);
-	cbw[10] = static_cast<uint8>((length >> 16) & 0xFF);
-	cbw[11] = static_cast<uint8>((length >> 24) & 0xFF);
+	ByteConverter::Put<uint32, ByteOrder::little>(cbw, 4, tag);
+	ByteConverter::Put<uint32, ByteOrder::little>(cbw, 8, length);
 	cbw[12] = flags;
 	cbw[13] = lun;
 	cbw[14] = commandLength;

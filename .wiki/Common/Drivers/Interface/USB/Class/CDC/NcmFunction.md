@@ -79,7 +79,7 @@ device.Start(USBDeviceAdapter::Parameters());
 | `TxFrames` | Frames `SendFrame()` queues for the next IN block | 4 |
 | `RxFrames` | Received frames waiting for `ReceiveFrame()` | 4 |
 
-RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) * 1520` bytes of frame slots (1520 bytes a slot on the 32-bit target), plus 512 bytes of NTB builder tables. The object holds more than the buffers: the counters, the delegates, the control reply and notification buffers and the NTB parameters. Those are not in the figures below. The buffers and tables of the defaults take 16768 bytes; `2048, 2048, 2, 2` takes 10688 bytes.
+RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) * 1517` bytes of frame slots (1514 bytes of data, a 2-byte length and a 1-byte flags field a slot on the 32-bit target), plus 512 bytes of NTB builder tables. The object holds more than the buffers: the counters, the delegates, the control reply and notification buffers and the NTB parameters. Those are not in the figures below. The buffers and tables of the defaults take 16744 bytes; `2048, 2048, 2, 2` takes 10676 bytes.
 
 | Method | Context | Description |
 |--------|---------|-------------|

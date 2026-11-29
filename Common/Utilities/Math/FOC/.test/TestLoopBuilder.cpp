@@ -1,0 +1,140 @@
+#include "FOCCheck.h"
+#include <Utilities/Math/FOC/Loop.h>
+#include <cmath>
+
+
+// Host checks for the loop builder: the module set does not depend on the order of the calls, the settings are the
+// ones given, the setters and the running state of the loop act as their wiki page says, and a configuration whose module
+// set is valid compiles. The refused configurations are in .test/CompileFail, one snippet each.
+
+
+namespace {
+
+// The same three modules in two orders, with the zero offset given in the other builder's order too.
+constexpr auto orderFirst = FOC::LoopBuilder<float>().AbsoluteSensor(4).Zero(0.1f).VoltageMode().SinePwm();
+constexpr auto orderSecond = FOC::LoopBuilder<float>().SinePwm().VoltageMode().Zero(0.1f).AbsoluteSensor(4);
+
+using FirstConfig = decltype(orderFirst);
+using SecondConfig = decltype(orderSecond);
+
+
+void OrderChecks() {
+	using Sensor = FOC::Tag::AbsoluteSensor;
+	using Zero = FOC::Tag::ZeroOffset;
+	using Torque = FOC::Tag::VoltageMode;
+	using Modulator = FOC::Tag::SinePwm;
+	using Trig = FOC::Tag::FastTrig;
+
+	bool sameSet = FirstConfig::Has<Sensor> == SecondConfig::Has<Sensor> && FirstConfig::Has<Zero> == SecondConfig::Has<Zero>
+		&& FirstConfig::Has<Torque> == SecondConfig::Has<Torque> && FirstConfig::Has<Modulator> == SecondConfig::Has<Modulator>
+		&& FirstConfig::Has<Trig> == SecondConfig::Has<Trig>;
+	FOCCheck::Expect(sameSet, "builder order: the same module set for any order", __LINE__);
+	FOCCheck::Expect(FirstConfig::Has<Sensor> && FirstConfig::Has<Torque> && FirstConfig::Has<Modulator>,
+		"builder order: the chosen modules are held", __LINE__);
+	FOCCheck::Expect(!FirstConfig::Has<Trig>, "builder order: FastTrig is absent when not chosen", __LINE__);
+	using PoleConfig = FOC::Tag::AbsoluteSensor::Config<float>;
+	using ZeroConfig = FOC::Tag::ZeroOffset::Config<float>;
+	FOCCheck::Expect(static_cast<const PoleConfig&>(orderFirst).polePairs == 4 && static_cast<const PoleConfig&>(orderSecond).polePairs == 4,
+		"builder order: the pole pairs are kept in both orders", __LINE__);
+	FOCCheck::Expect(std::fabs(static_cast<const ZeroConfig&>(orderFirst).value - 0.1f) < 1e-6f
+		&& std::fabs(static_cast<const ZeroConfig&>(orderSecond).value - 0.1f) < 1e-6f,
+		"builder order: the zero offset is kept in both orders", __LINE__);
+}
+
+
+// Two modules of one role, each with a step that records its visit. The builder holds them in the reverse of the list, and the
+// steps still run in the order of the list: the order of the calls never matters within a role.
+struct FirstSensor : FOC::ModuleTag<FOC::Role::sensing, FirstSensor> {
+};
+
+
+struct SecondSensor : FOC::ModuleTag<FOC::Role::sensing, SecondSensor> {
+};
+
+
+void StepOrderChecks() {
+	using Chain = FOC::LoopBuilder<float, SecondSensor, FirstSensor>;
+	using Order = TypeList::List<FirstSensor, SecondSensor>;
+	int visits[2] = {0, 0};
+	int count = 0;
+
+	auto record = [&]<typename Module>() {
+		visits[count] = std::is_same_v<Module, FirstSensor> ? 1 : 2;
+		count++;
+	};
+	FOC::StepOrder<Chain, Order>::template Run<FOC::Role::sensing>(record);
+
+	FOCCheck::Expect(count == 2 && visits[0] == 1 && visits[1] == 2, "steps of one role run in the list order, not the call order",
+		__LINE__);
+}
+
+
+// A loop with the fast trigonometry option. The option is a module like the others, so it has its own tag.
+using FastLoop = FOC::Loop<+[] {
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).FastTrig().VoltageMode().SinePwm();
+}>;
+
+
+// The start and stop state: while stopped the duties are 0.5, and Start resumes the loop.
+void RunningChecks() {
+	using Smallest = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
+	}>;
+
+	// At electrical angle 0 with command 0.25: duty b = 0.5 + sqrt3/2 * 0.25.
+	const float dutyB = 0.5f + 0.8660254f * 0.25f;
+
+	Smallest loop;
+	loop.SetMechanicalAngle(0.0f).SetCommand(0.25f).Resolve();
+	FOCCheck::Expect(std::fabs(loop.Get().duty[1] - dutyB) < 1e-6f, "loop running: duty b at angle 0 is 0.5 + sqrt3/2 * command", __LINE__);
+
+	loop.Stop().SetCommand(0.25f).Resolve();
+	FOCCheck::Expect(loop.Get().duty[1] == 0.5f && loop.Get().duty[2] == 0.5f, "loop stopped: duties are 0.5", __LINE__);
+
+	loop.Start().Resolve();
+	FOCCheck::Expect(std::fabs(loop.Get().duty[1] - dutyB) < 1e-6f, "loop started again: duty b is back", __LINE__);
+}
+
+
+// Reset calls each configured module's reset: the shaft angle and the command go to zero, so the duties are those of angle 0 and
+// command 0, which are 0.5 exactly (each module's reset is its own static function).
+void ResetChecks() {
+	using Smallest = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().AbsoluteSensor(4).VoltageMode().SinePwm();
+	}>;
+
+	Smallest loop;
+	loop.SetMechanicalAngle(0.3f).SetCommand(0.25f).Resolve();
+	loop.Reset().Resolve();
+	FOC::LoopOut<float> out = loop.Get();
+	FOCCheck::Expect(out.duty[0] == 0.5f && out.duty[1] == 0.5f && out.duty[2] == 0.5f, "Reset: the module values go to zero", __LINE__);
+}
+
+
+// Each duty of the fast loop is in [0, 1] for the largest command of the linear range.
+void FastTrigChecks() {
+	FastLoop loop;
+	bool inRange = true;
+
+	for (int k = 0; k < 360; k++) {
+		loop.SetMechanicalAngle(static_cast<float>(k) / 360.0f).SetCommand(0.5f).Resolve();
+		FOC::LoopOut<float> out = loop.Get();
+		for (float duty : out.duty) {
+			inRange = inRange && duty >= 0.0f && duty <= 1.0f;
+		}
+	}
+
+	FOCCheck::Expect(inRange, "FastTrig loop: duties in [0, 1] at command 0.5", __LINE__);
+}
+
+}
+
+
+int main() {
+	OrderChecks();
+	StepOrderChecks();
+	RunningChecks();
+	FastTrigChecks();
+	ResetChecks();
+	return FOCCheck::Finish();
+}
