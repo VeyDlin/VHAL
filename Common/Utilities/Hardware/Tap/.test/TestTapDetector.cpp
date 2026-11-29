@@ -487,6 +487,64 @@ void CheckThresholdEdges() {
 }
 
 
+// Nine knocks on the positive Z face, 0.5 s apart, each at once as a single tap. Each knock starts at knockAt[index].
+void KnockNine(TapRig& rig, uint64 (&knockAt)[9]) {
+	rig.Idle(0.5f);
+	for (uint32 index = 0; index < 9; index++) {
+		knockAt[index] = rig.timeUs;
+		rig.Knock(2, 1.0f, 0.8f, false);
+		rig.Idle(0.5f);
+	}
+}
+
+
+// The tap queue holds eight taps. The ninth tap pushes out the oldest, so the queue gives the second to the ninth knock, oldest first.
+void CheckTapQueueKeepsNewest() {
+	TapRig rig;
+	TapDetector::Tuning tuning;
+	tuning.doubleTapEnabled = false;
+	rig.detector.SetTuning(tuning);
+
+	uint64 knockAt[9] = {};
+	KnockNine(rig, knockAt);
+	std::vector<TapDetector::Tap> taps = DrainTaps(rig);
+	VHAL_CHECK(taps.size() == 8);
+	if (taps.size() == 8) {
+		for (uint32 index = 0; index < 8; index++) {
+			VHAL_CHECK(taps[index].face == TapDetector::Face::PlusZ);
+			VHAL_CHECK(taps[index].timeUs >= knockAt[index + 1] && taps[index].timeUs <= knockAt[index + 1] + 3000);
+		}
+	}
+}
+
+
+// The same nine knocks with every face threshold at 1000 g/s: each is a weak rejection. The rejection queue holds eight, so it keeps
+// the second to the ninth knock, oldest first.
+void CheckRejectionQueueKeepsNewest() {
+	TapRig rig;
+	TapDetector::Tuning tuning;
+	tuning.doubleTapEnabled = false;
+	for (uint32 index = 0; index < 6; index++) {
+		tuning.faceGPerS[index] = 1000.0f;
+	}
+	rig.detector.SetTuning(tuning);
+
+	uint64 knockAt[9] = {};
+	KnockNine(rig, knockAt);
+	std::vector<TapDetector::Tap> taps = DrainTaps(rig);
+	std::vector<TapDetector::Rejection> rejections = DrainRejections(rig);
+	VHAL_CHECK(taps.empty());
+	VHAL_CHECK(rejections.size() == 8);
+	if (rejections.size() == 8) {
+		for (uint32 index = 0; index < 8; index++) {
+			VHAL_CHECK(rejections[index].reason == TapDetector::Reason::Weak);
+			VHAL_CHECK(rejections[index].face == TapDetector::Face::PlusZ);
+			VHAL_CHECK(rejections[index].timeUs >= knockAt[index + 1] && rejections[index].timeUs <= knockAt[index + 1] + 3000);
+		}
+	}
+}
+
+
 }
 
 
@@ -509,5 +567,7 @@ int main() {
 	CheckRefractoryBoundary();
 	CheckKnockBurstIsMoving();
 	CheckThresholdEdges();
+	CheckTapQueueKeepsNewest();
+	CheckRejectionQueueKeepsNewest();
 	return VhalCheck::Finish("TestTapDetector");
 }
