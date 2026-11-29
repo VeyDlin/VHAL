@@ -56,31 +56,38 @@ double ReferenceTurns() {
 }
 
 
-// The speed of each speed period of the step on the loop of number type T, sampled before the tick.
+// The run of the step on the loop of number type T: the speed of each speed period, sampled before the tick, and the limits that acted.
+struct StepRun {
+	std::vector<double> speeds;
+	ClosedLoop::LimitTally limits;
+};
+
+
 template<typename T>
-std::vector<double> RunStep() {
+StepRun RunStep() {
 	ClosedLoop::Plant plant;
 	ClosedLoop::SpeedLoopOf<T> loop;
 	const ResultStatus status = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond<T>(reference));
 	FOCCheck::Expect(status == ResultStatus::ok, "speed step: the reference is accepted", __LINE__);
 
-	std::vector<double> speeds;
-	speeds.reserve(samples);
+	StepRun run;
+	run.speeds.reserve(samples);
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		if (tick % periodTicks == 0) {
-			speeds.push_back(plant.Get<Simulation::Rotor>().Speed());
+			run.speeds.push_back(plant.Get<Simulation::Rotor>().Speed());
 		}
-		ClosedLoop::Tick(plant, loop);
+		run.limits.Add(ClosedLoop::Tick(plant, loop));
 	}
-	return speeds;
+	return run;
 }
 
 
 template<typename T>
 void CheckType(const char* name, const ClosedLoop::Trajectory& model, const ClosedLoop::ErrorTable& table, const ClosedLoop::DGains& dGains,
 	const ClosedLoop::Arithmetic& arithmetic) {
-	const std::vector<double> speeds = RunStep<T>();
-	ClosedLoop::CheckSpeedAgainstModel(name, speeds, model, table, dGains, arithmetic, inertia, reference, periodTicks,
+	const StepRun run = RunStep<T>();
+	ClosedLoop::ExpectNoLimit(name, run.limits);
+	ClosedLoop::CheckSpeedAgainstModel(name, run.speeds, model, table, dGains, arithmetic, inertia, reference, periodTicks,
 		ClosedLoop::speedPeriod);
 }
 

@@ -53,6 +53,12 @@
 // Not in the scenarios. The open-loop start followed by a switch to the absolute sensor is not built: the builder takes one angle source
 // (AbsoluteSensor, ResolverAngle or OpenLoop), and the plant of this harness gives one shaft angle. The sensed phase currents are ideal
 // in every scenario: the sense has no offset and no gain error, so the loop's CurrentSense calibration is the identity.
+//
+// Limits. The model has no clamp, so a linear scenario must not reach one. Each tick reports three limits (LimitActs): a PI output at its
+// output limit, read from the controller's output after the resolve (the current PIs at 1 per unit, the speed PI at 1 per unit, the position PI
+// at 5 turns per second); a duty outside [0, 1] before the loop clamps it, recomputed by the modulator's formulas from the loop's voltage vector
+// and angle; and the inverter's magnitude limit, read from the inverter's applied voltage against the command. The integrator limits are not
+// reported: the PI controller keeps its integrator private, so no value of a tick shows an integrator clamp.
 namespace ClosedLoop {
 
 
@@ -155,12 +161,108 @@ template<typename T = double>
 using SetterValue = std::conditional_t<IQType<T>, float, T>;
 
 
+// The limits a tick can reach. A PI output at its limit (the output limits of the controllers), a duty outside [0, 1] before the loop clamps
+// it (the sine modulator's linear range, a radius of 0.5 per unit of the bus), and the inverter's magnitude limit Vdc / sqrt3 (the plant's
+// command beyond it is scaled onto the limit circle). The integrator limits are not among them: a PI controller keeps its integrator private,
+// so no tick can read whether an integrator clamp acted.
+struct LimitActs {
+	bool output = false;
+	bool modulator = false;
+	bool inverter = false;
+};
+
+
+// The ticks on which each limit acted, over a run.
+struct LimitTally {
+	std::size_t outputTicks = 0;
+	std::size_t modulatorTicks = 0;
+	std::size_t inverterTicks = 0;
+
+
+	void Add(const LimitActs& acts) {
+		outputTicks += acts.output ? 1 : 0;
+		modulatorTicks += acts.modulator ? 1 : 0;
+		inverterTicks += acts.inverter ? 1 : 0;
+	}
+};
+
+
+// The output limits of the controllers, per the builders of the loops below: the current PIs (per unit of the bus), the speed PI (per unit of
+// the current base) and the position PI (mechanical turns per second).
+constexpr float currentOutputLimit = 1.0f;
+constexpr float speedOutputLimit = 1.0f;
+constexpr float positionOutputLimit = 5.0f;
+
+
+// A controller output at its limit. A clamp leaves the output exactly at the limit, so a value at or beyond it is taken as the clamp acting;
+// a linear run keeps every output strictly inside.
+template<typename T>
+bool AtLimit(T value, float limit) {
+	return std::fabs(FOCCheck::ToDouble(value)) >= static_cast<double>(limit);
+}
+
+
+// Whether an output limit of the loop acts on this tick: the current PIs' outputs (the d and q voltages per unit), the speed PI's output
+// (the q reference) and the position PI's output (the speed reference), each read from its controller after the tick's resolve.
+template<typename LoopType>
+bool OutputLimitActs(const LoopType& loop) {
+	using Config = typename LoopType::Config;
+	bool acted = false;
+	if constexpr (Config::template Has<FOC::Tag::CurrentLoop>) {
+		using Current = typename Config::template Found<FOC::Tag::CurrentLoop>;
+		const auto& current = FOC::LoopAccess::ConstDataOf<Current>(loop);
+		acted = acted || AtLimit(current.idController.Get(), currentOutputLimit) || AtLimit(current.iqController.Get(), currentOutputLimit);
+	}
+	if constexpr (Config::template Has<FOC::Tag::SpeedLoop>) {
+		using Speed = typename Config::template Found<FOC::Tag::SpeedLoop>;
+		const auto& speed = FOC::LoopAccess::ConstDataOf<Speed>(loop);
+		acted = acted || AtLimit(speed.controller.Get(), speedOutputLimit);
+	}
+	if constexpr (Config::template Has<FOC::Tag::Position>) {
+		using Position = typename Config::template Found<FOC::Tag::Position>;
+		const auto& position = FOC::LoopAccess::ConstDataOf<Position>(loop);
+		acted = acted || AtLimit(position.controller.Get(), positionOutputLimit);
+	}
+	return acted;
+}
+
+
+// Whether the modulator clamps a duty on this tick. The loop's state holds the voltage vector and the electrical angle the modulator used,
+// so the three duties before the clamp are the sine modulator's formulas in double; a duty outside [0, 1] is the clamp acting.
+template<typename LoopType>
+bool ModulatorLimitActs(LoopType& loop) {
+	const FOC::LoopState<typename LoopType::ValueType>& state = FOC::LoopAccess::State(loop);
+	const double vd = FOCCheck::ToDouble(state.vd);
+	const double vq = FOCCheck::ToDouble(state.vq);
+	const double angle = 2.0 * pi * FOCCheck::ToDouble(state.theta);
+	const double alpha = vd * std::cos(angle) - vq * std::sin(angle);
+	const double beta = vd * std::sin(angle) + vq * std::cos(angle);
+	const double sqrt3Half = std::sqrt(3.0) / 2.0;
+	const double duties[3] = { 0.5 + alpha, 0.5 - 0.5 * alpha + sqrt3Half * beta, 0.5 - 0.5 * alpha - sqrt3Half * beta };
+	for (double duty : duties) {
+		if (duty < 0.0 || duty > 1.0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+// Whether the inverter limits the command of the tick, read after the plant advanced: the inverter latches the scaled voltages, so its applied
+// magnitude is below the command's exactly when the limit acted (a command within the limit is latched unchanged).
+template<typename PlantType>
+bool InverterLimitActs(PlantType& plant, double commandD, double commandQ) {
+	const Simulation::Inverter<double>& inverter = plant.template Get<Simulation::Inverter>();
+	return std::hypot(inverter.AppliedD(), inverter.AppliedQ()) < std::hypot(commandD, commandQ);
+}
+
+
 // One tick of the loop on the plant: the loop reads the plant's shaft angle and phase currents, its duties become the dq voltage of the
 // motor, and the plant advances by one tick. The loop is any FOC::Loop whose builder has AbsoluteSensor, CurrentSense and SinePwm.
 // The mechanical angle is wrapped to [0, 1) turns before it is converted: an absolute sensor reads one turn, and an IQ<24, 64> holds
-// +-128 turns, so an unwrapped angle would saturate after 128 turns of rotation.
+// +-128 turns, so an unwrapped angle would saturate after 128 turns of rotation. The return reports which limits acted on the tick.
 template<typename PlantType, typename LoopType>
-void Tick(PlantType& plant, LoopType& loop) {
+LimitActs Tick(PlantType& plant, LoopType& loop) {
 	using T = typename LoopType::ValueType;
 	const Simulation::Rotor<double>& rotor = plant.template Get<Simulation::Rotor>();
 	const Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
@@ -172,16 +274,34 @@ void Tick(PlantType& plant, LoopType& loop) {
 			Checked<T>(sense.PhaseB() / currentBase, "phase current B (per unit)"))
 		.Resolve();
 
+	LimitActs acts;
+	acts.output = OutputLimitActs(loop);
+	acts.modulator = ModulatorLimitActs(loop);
+
 	const typename LoopType::Out out = loop.Get();
 	const double va = (FOCCheck::ToDouble(out.duty[0]) - 0.5) * busVolts;
 	const double vb = (FOCCheck::ToDouble(out.duty[1]) - 0.5) * busVolts;
 	const double theta = plant.template Get<Simulation::Pmsm>().ThetaE();
 	const double alpha = va;
 	const double beta = (va + 2.0 * vb) / std::sqrt(3.0);
+	const double commandD = alpha * std::cos(theta) + beta * std::sin(theta);
+	const double commandQ = -alpha * std::sin(theta) + beta * std::cos(theta);
 
 	Simulation::Pmsm<double>& motor = plant.template Get<Simulation::Pmsm>();
-	motor.SetVoltageCommand(alpha * std::cos(theta) + beta * std::sin(theta), -alpha * std::sin(theta) + beta * std::cos(theta));
+	motor.SetVoltageCommand(commandD, commandQ);
 	plant.Advance(tickTime);
+	acts.inverter = InverterLimitActs(plant, commandD, commandQ);
+	return acts;
+}
+
+
+// Checks that no output, duty or inverter limit acted over a run, and prints the ticks on which each did.
+inline void ExpectNoLimit(const char* name, const LimitTally& tally) {
+	std::printf("%s limits: %zu ticks with a PI output at its limit, %zu with a duty outside [0, 1], %zu with the inverter limiting\n", name,
+		tally.outputTicks, tally.modulatorTicks, tally.inverterTicks);
+	char label[200];
+	std::snprintf(label, sizeof(label), "%s: no PI output, duty or inverter limit acts", name);
+	FOCCheck::Expect(tally.outputTicks == 0 && tally.modulatorTicks == 0 && tally.inverterTicks == 0, label, __LINE__);
 }
 
 
@@ -230,7 +350,7 @@ using CurrentPid = PID::Controller<+[] {
 	return PID::Builder<T>()
 		.Proportional(LoopCurrentProportional())
 		.Integral(LoopCurrentIntegral())
-		.OutputLimits(-1.0f, 1.0f)
+		.OutputLimits(-currentOutputLimit, currentOutputLimit)
 		.IntegratorLimits(-1.0f, 1.0f)
 		.Tracking()
 		.FixedRate(20000);
@@ -242,7 +362,7 @@ using SpeedPid = PID::Controller<+[] {
 	return PID::Builder<T>()
 		.Proportional(LoopSpeedProportional())
 		.Integral(LoopSpeedIntegral())
-		.OutputLimits(-1.0f, 1.0f)
+		.OutputLimits(-speedOutputLimit, speedOutputLimit)
 		.IntegratorLimits(-1.0f, 1.0f)
 		.Tracking()
 		.FixedRate(500);
@@ -254,7 +374,7 @@ using PositionPid = PID::Controller<+[] {
 	return PID::Builder<T>()
 		.Proportional(10.0f)
 		.CyclicInput(0.0f, 1.0f)
-		.OutputLimits(-5.0f, 5.0f)
+		.OutputLimits(-positionOutputLimit, positionOutputLimit)
 		.FixedRate(100);
 }>;
 

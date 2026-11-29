@@ -87,6 +87,7 @@ int main() {
 	double largestAngle = -1.0e300;
 	double modelLargest = -1.0e300;
 	double modelSmallest = 1.0e300;
+	ClosedLoop::LimitTally limits;
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		const double angle = plant.Get<Simulation::Rotor>().ThetaM();
 		const double speed = plant.Get<Simulation::Rotor>().Speed();
@@ -111,8 +112,9 @@ int main() {
 		largestAngle = std::max(largestAngle, angle);
 		modelLargest = std::max(modelLargest, expected[ClosedLoop::outputAngle]);
 		modelSmallest = std::min(modelSmallest, expected[ClosedLoop::outputAngle]);
-		ClosedLoop::Tick(plant, loop);
+		limits.Add(ClosedLoop::Tick(plant, loop));
 	}
+	ClosedLoop::ExpectNoLimit("position", limits);
 
 	const double finalAngle = plant.Get<Simulation::Rotor>().ThetaM() / (2.0 * ClosedLoop::pi);
 	const double finalBound = ClosedLoop::AngleBound(table, sizes, ticks - 1) / (2.0 * ClosedLoop::pi);

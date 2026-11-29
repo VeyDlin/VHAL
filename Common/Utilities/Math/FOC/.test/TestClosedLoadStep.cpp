@@ -52,33 +52,41 @@ std::vector<double> TorqueSchedule() {
 }
 
 
-// The speed of each speed period on the loop of number type T, with the load applied before the load tick.
+// The run on the loop of number type T, with the load applied before the load tick: the speed of each speed period, and the limits that acted.
+struct LoadRun {
+	std::vector<double> speeds;
+	ClosedLoop::LimitTally limits;
+};
+
+
 template<typename T>
-std::vector<double> RunLoadStep() {
+LoadRun RunLoadStep() {
 	ClosedLoop::Plant plant;
 	ClosedLoop::SpeedLoopOf<T> loop;
 	const ResultStatus status = loop.SetSpeedReference(ClosedLoop::ElectricalTurnsPerSecond<T>(reference));
 	FOCCheck::Expect(status == ResultStatus::ok, "load step: the reference is accepted", __LINE__);
 
-	std::vector<double> speeds;
-	speeds.reserve(samples);
+	LoadRun run;
+	run.speeds.reserve(samples);
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		if (tick % periodTicks == 0) {
-			speeds.push_back(plant.Get<Simulation::Rotor>().Speed());
+			run.speeds.push_back(plant.Get<Simulation::Rotor>().Speed());
 		}
 		if (tick == loadTick) {
 			plant.Get<Simulation::ConstantLoad>().SetTorque(loadTorque);
 		}
-		ClosedLoop::Tick(plant, loop);
+		run.limits.Add(ClosedLoop::Tick(plant, loop));
 	}
-	return speeds;
+	return run;
 }
 
 
 template<typename T>
 void CheckType(const char* name, const ClosedLoop::Trajectory& model, const ClosedLoop::ErrorTable& table, const ClosedLoop::DGains& dGains,
 	const ClosedLoop::Arithmetic& arithmetic) {
-	const std::vector<double> speeds = RunLoadStep<T>();
+	const LoadRun run = RunLoadStep<T>();
+	const std::vector<double>& speeds = run.speeds;
+	ClosedLoop::ExpectNoLimit(name, run.limits);
 	const ClosedLoop::Bounds bounds = ClosedLoop::SolveBounds(table, dGains, model.envelope, arithmetic, inertia);
 	const ClosedLoop::Sizes sizes = ClosedLoop::ComputeSizes(model.envelope, bounds, arithmetic, inertia);
 
