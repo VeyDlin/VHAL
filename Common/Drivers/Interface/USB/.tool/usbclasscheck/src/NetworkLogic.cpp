@@ -1,3 +1,6 @@
+// This tool builds from the standard library only: its CMakeLists.txt gives no include path into Common. The octets of an address
+// are split here and do not use ByteConverter.
+
 #include "NetworkLogic.h"
 
 #include <array>

@@ -1,3 +1,6 @@
+// This tool builds from the standard library only: its CMakeLists.txt gives no include path into Common. The little-endian
+// readers of this file keep their own code and do not use ByteConverter.
+
 #include "Commands.h"
 
 #include <array>
