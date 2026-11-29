@@ -39,9 +39,9 @@ modulator. A command past the linear limit is clamped by the loop to the duty ra
 
 ## Non-finite inputs
 
-For `float` and `double` (IQ has no NaN or infinity), a tick whose mechanical angle or command is NaN or infinite outputs the zero
-vector: every duty is 0.5. The setters accept the value and stay chainable, and the next finite tick resumes. A stopped loop also
-outputs 0.5.
+For `float` and `double` (IQ has no NaN or infinity), a tick whose mechanical angle, phase current, command or current reference is NaN or
+infinite outputs the zero vector: every duty is 0.5. The setters accept the value and stay chainable, and the next finite tick resumes.
+A stopped loop also outputs 0.5. A tick that does not step the loop clears the limit readouts (`VoltageLimited()`, `MtpaLimited()`).
 
 ## Members
 
@@ -56,7 +56,7 @@ outputs 0.5.
 | `SetBusVoltage(T volts)` | when `BusCompensation` is in the chain | the measured bus voltage, returns `ResultStatus` |
 | `Resolve()` | always | one tick: the angle source, the torque path, the modulator, then the clamp of the duties to [0, 1]. Returns `Loop&` |
 | `Get() const` | always | the duties of the last tick, as `LoopOut<T>` with `T duty[3]` |
-| `Start()` | always | the loop runs on the next `Resolve` (the default) |
+| `Start()` | always | the loop runs on the next `Resolve` (the default); the first tick after it has no previous angle, so it has no speed |
 | `Stop()` | always | the duties are held at 0.5 until `Start` |
 | `Reset()` | always | each module's run-time values go to zero, and the tick signals to zero; the running state and the build-time zero are kept |
 

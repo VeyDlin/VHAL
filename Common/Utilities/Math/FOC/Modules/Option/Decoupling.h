@@ -35,11 +35,16 @@ namespace Tag {
 
 struct Decoupling : ModuleTag<Role::option, Decoupling> {
 	// The per-tick coefficients, per unit of the bus: the d term is -crossD dTheta iq, the q term is dTheta (crossQd id + crossPsi).
+	// The reciprocals of crossD and crossQd are for FieldWeakening, which divides by them, and mtpaCurrent is the constant of Mtpa():
+	// crossPsi / (2 (crossD - crossQd)). All are computed here at build, rounded once, so the loop's start-up copies them.
 	template<RealType T>
 	struct Config {
 		T crossD = T(0);
 		T crossQd = T(0);
 		T crossPsi = T(0);
+		T inverseD = T(0);
+		T inverseQd = T(0);
+		T mtpaCurrent = T(0);
 	};
 
 
@@ -54,17 +59,6 @@ struct Decoupling : ModuleTag<Role::option, Decoupling> {
 };
 
 
-}
-
-
-// A double rounded to the number type once: a float or double is the cast, and an IQ takes the nearest raw value of the double.
-template<RealType T>
-constexpr T RoundOnce(double value) {
-	if constexpr (IQType<T>) {
-		return T::FromRaw(IQDetail::RealToRaw(value * static_cast<double>(T::one)));
-	} else {
-		return static_cast<T>(value);
-	}
 }
 
 
@@ -90,6 +84,13 @@ struct DecouplingApi {
 			value.crossD = RoundOnce<T>(crossD);
 			value.crossQd = RoundOnce<T>(crossQd);
 			value.crossPsi = RoundOnce<T>(crossPsi);
+			value.inverseD = RoundOnce<T>(1.0 / crossD);
+			value.inverseQd = RoundOnce<T>(1.0 / crossQd);
+			// The three coefficients share the scale 2 pi fs / Vbus, which cancels in c = crossPsi / (2 (crossD - crossQd)) = psi / (2 (Lq - Ld)).
+			// A zero difference (Ld = Lq) gives 0; Mtpa refuses that case.
+			const double difference = crossD - crossQd;
+			const double mtpaConstant = difference != 0.0 ? crossPsi / (2.0 * difference) : 0.0;
+			value.mtpaCurrent = RoundOnce<T>(mtpaConstant);
 			return self.template Add<Tag::Decoupling>(value);
 		}
 	}

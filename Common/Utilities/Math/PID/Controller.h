@@ -259,7 +259,7 @@ private:
 
 
 public:
-	Controller() {
+	constexpr Controller() {
 		if constexpr (constantProportional) {
 			proportional.value = configProportional;
 		}
@@ -1251,7 +1251,7 @@ private:
 
 
 	// The hold of each event in samples at the current rate. A variable rate of zero gives no samples, and the loop does not run anyway.
-	void UpdateHolds() {
+	constexpr void UpdateHolds() {
 		if constexpr (Has<Tag::Settled>) {
 			settled.value.holdSamples = HoldSamples(settled.value.seconds, CurrentHertz());
 		}
@@ -1262,7 +1262,7 @@ private:
 
 
 	// The sampling rate in hertz of the loop as it runs now.
-	uint32 CurrentHertz() const {
+	constexpr uint32 CurrentHertz() const {
 		if constexpr (Has<Tag::VariableRate>) {
 			return rate.value.frequency;
 		} else {

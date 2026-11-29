@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/Modules/Field/FieldWeakening.h>
 #include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
 #include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
 #include <Utilities/Math/FOC/ParkRotation.h>
@@ -78,10 +79,12 @@ struct CurrentLoop : ModuleTag<Role::torque, CurrentLoop> {
 
 template<typename IdController, typename IqController>
 struct CurrentLoopOf : CurrentLoop {
-	// The angle memory of the decoupling: the previous electrical angle, present only with the Decoupling option.
+	// The angle memory of the decoupling: the previous electrical angle, present only with the Decoupling option. primed is false until a
+	// tick has stored an angle (after build, Reset or Start), and the first tick then has no speed.
 	template<RealType T, bool Coupled>
 	struct PreviousAngle {
 		T previous = T(0);
+		bool primed = false;
 	};
 
 
@@ -122,15 +125,23 @@ struct CurrentLoopOf : CurrentLoop {
 		T iq = T(0);
 		ForwardPark<T, libraryTrig>(sense.alpha, sense.beta, state.theta, id, iq);
 
-		data.idController.SetReference(data.idReference).SetFeedback(id).Resolve();
-		data.iqController.SetReference(data.iqReference).SetFeedback(iq).Resolve();
+		T idReference = data.idReference;
+		T iqReference = data.iqReference;
+		if constexpr (Chain::template Has<Tag::FieldWeakening>) {
+			typename Chain::template Found<Tag::FieldWeakening>::template Data<T, Chain>& weakening =
+				LoopAccess::template DataOf<typename Chain::template Found<Tag::FieldWeakening>>(bus);
+			weakening.limited = FieldWeakeningApply<T>(weakening.bounds, idReference, iqReference);
+		}
+		data.idController.SetReference(idReference).SetFeedback(id).Resolve();
+		data.iqController.SetReference(iqReference).SetFeedback(iq).Resolve();
 		T vd = data.idController.Get();
 		T vq = data.iqController.Get();
 
 		if constexpr (coupled) {
 			const typename Decoupling::template Config<T>& coupling = chain;
-			T turns = WrapTurns<T>(state.theta - data.previous);
+			T turns = data.primed ? WrapTurns<T>(state.theta - data.previous) : T(0);
 			data.previous = state.theta;
+			data.primed = true;
 			if constexpr (IQType<T>) {
 				// Each axis is one wide sum, saturated once. Every operand is a product with the speed first, so no intermediate leaves
 				// its exact range. |turns| <= 1/2 gives |turns raw| <= 2^23.
@@ -192,6 +203,29 @@ struct CurrentLoopOf : CurrentLoop {
 		data.iqReference = T(0);
 		if constexpr (Bus::Config::template Has<Decoupling>) {
 			data.previous = T(0);
+			data.primed = false;
+		}
+	}
+
+
+	// A stopped or non-finite tick does not step the loop, so the angle it last stored is dropped: the next finite tick has no speed.
+		template<typename Bus>
+		static constexpr void Halt(Bus& bus) {
+			using T = typename Bus::ValueType;
+			if constexpr (Bus::Config::template Has<Decoupling>) {
+				Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+				data.primed = false;
+			}
+		}
+
+
+		// Called when the loop starts after Stop: the first tick after it has no previous angle.
+	template<typename Bus>
+	static constexpr void Restart(Bus& bus) {
+		using T = typename Bus::ValueType;
+		if constexpr (Bus::Config::template Has<Decoupling>) {
+			Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+			data.primed = false;
 		}
 	}
 

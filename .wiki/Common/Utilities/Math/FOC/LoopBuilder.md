@@ -43,6 +43,9 @@ A module is one header, its tag, and two lines in the umbrella `FOC.h`. The tag 
 - `Init(chain, bus)`, the initial value of the module's data, set when the loop is built.
 - `Step(chain, state, bus)`, the tick of the module, run in the order of its role.
 - `Reset(bus)`, its run-time values back to zero, called by `Loop::Reset`.
+- `Restart(bus)`, the memory that the first tick after a start must not use (CurrentLoop's previous angle), called by `Loop::Start`.
+- `Halt(bus)`, the readouts of the last tick (the limit flags), cleared by a tick that does not step the loop (a stopped loop or a
+  non-finite input).
 - `Finite(bus)`, false when an input is NaN or infinite (float and double), or when a position count is at the limit of its IQ (see
   [Position](Modules/Outer/Position.md)); the loop then outputs the zero vector for that tick.
 
@@ -81,7 +84,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 |---|---|---|
 | 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
 | 2 | `sensing` | `CurrentSense`, `Alignment` |
-| 3 | `loops` | `Position`, `SpeedLoop`, `SpeedScale` (in that order: the position sets the speed reference before the speed controller runs) |
+| 3 | `loops` | `Position`, `SpeedLoop`, `SpeedScale`, `FieldWeakening`, `Mtpa` (in that order: the position sets the speed reference before the speed controller runs, the field weakening bounds the q reference, and Mtpa then sets the d reference from that bounded q reference) |
 | 4 | `torque` | `VoltageMode`, `CurrentLoop` (one of the two) |
 | 5 | `modulation` | `SinePwm`, `SpaceVector` |
 | 6 | `bus` | `BusCompensation` |
@@ -102,3 +105,7 @@ includes them and lists them in
 
 `Position` is in `Modules/Outer/Position.h`, `SpeedLoop` in `Modules/Outer/SpeedLoop.h` and `SpeedScale` in `Modules/Outer/SpeedScale.h`
 (the state they share, the speed measurement, is in `Modules/Outer/SpeedState.h`).
+
+`Mtpa` is in `Modules/Field/Mtpa.h` and `FieldWeakening` in `Modules/Field/FieldWeakening.h`. Both run in the `loops` role after the
+speed modules: `FieldWeakening` forms the bounds of the tick, `Mtpa` clamps the q reference to the q bound and sets the d reference from
+it, and `CurrentLoop` then applies the q and d bounds to the references it reads.

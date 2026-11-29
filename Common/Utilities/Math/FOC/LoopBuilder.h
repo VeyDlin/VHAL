@@ -69,6 +69,18 @@ struct ModuleTag {
 	}
 
 
+	// Called when the loop starts again after Stop: the memory of the last tick is not used by the first tick.
+	template<typename Bus>
+	static constexpr void Restart(Bus&) {
+	}
+
+
+	// Called by a tick that does not step the loop (a stopped loop, or a non-finite input): the readouts of the last tick are cleared.
+	template<typename Bus>
+	static constexpr void Halt(Bus&) {
+	}
+
+
 	template<typename Bus>
 	static constexpr bool Finite(Bus&) {
 		return true;
@@ -103,6 +115,13 @@ struct LoopAccess {
 	// The data of one module, a protected base of the loop.
 	template<typename Module, typename Loop>
 	static constexpr typename Module::template Data<typename Loop::ValueType, typename Loop::Config>& DataOf(Loop& loop) {
+		return loop;
+	}
+
+
+	// The data of one module of a loop that is read only.
+	template<typename Module, typename Loop>
+	static constexpr const typename Module::template Data<typename Loop::ValueType, typename Loop::Config>& ConstDataOf(const Loop& loop) {
 		return loop;
 	}
 };
@@ -182,6 +201,18 @@ public:
 	template<typename Bus>
 	static constexpr void ResetAll(Bus& bus) {
 		(Modules::Reset(bus), ...);
+	}
+
+
+	template<typename Bus>
+	static constexpr void RestartAll(Bus& bus) {
+		(Modules::Restart(bus), ...);
+	}
+
+
+	template<typename Bus>
+	static constexpr void HaltAll(Bus& bus) {
+		(Modules::Halt(bus), ...);
 	}
 
 

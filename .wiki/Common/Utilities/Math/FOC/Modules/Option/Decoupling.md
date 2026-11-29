@@ -38,6 +38,10 @@ The electrical speed is `w = 2 pi fs dTheta` for the electrical angle difference
 
 which are the terms of the dq model of a permanent-magnet machine (Krause, Wasynczuk, Sudhoff and Pekarek, *Analysis of Electric
 Machinery and Drive Systems*, 3rd ed.). The loop computes the coefficients once: `2 pi fs Lq / Vbus`, `2 pi fs Ld / Vbus` and
-`2 pi fs psi / Vbus`, and each tick multiplies them by `dTheta`.
+`2 pi fs psi / Vbus`, and each tick multiplies them by `dTheta`. The first tick after build, after `Reset()` or after `Start()` has no
+previous angle, so `dTheta` is zero on it and no term is added.
 
 With the decoupling, the PI controllers see the same errors as without it, so the two loops differ only by these terms at each tick.
+
+The reciprocals `Vbus / (2 pi fs Lq)` and `Vbus / (2 pi fs Ld)`, which [FieldWeakening](Modules/Field/FieldWeakening.md) divides by, are
+computed by the builder as well, and [Mtpa](Modules/Field/Mtpa.md) (with `Mtpa()`) takes its constant from the three coefficients.

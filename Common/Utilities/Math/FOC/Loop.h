@@ -54,6 +54,7 @@ public:
 			state.duty[0] = ValueType(0.5);
 			state.duty[1] = ValueType(0.5);
 			state.duty[2] = ValueType(0.5);
+			Config::HaltAll(*this);
 			return *this;
 		}
 
@@ -89,9 +90,10 @@ public:
 	}
 
 
-	// Runs the loop again after Stop. The duties are 0.5 until the next Resolve.
+	// Runs the loop again after Stop. The duties are 0.5 until the next Resolve, and the first tick after Start has no speed.
 	Loop& Start() {
 		state.running = true;
+		Config::RestartAll(*this);
 		return *this;
 	}
 
