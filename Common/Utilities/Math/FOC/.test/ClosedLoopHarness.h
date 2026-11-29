@@ -204,11 +204,12 @@ constexpr float speedIntegratorLimit = 1.0f;
 constexpr float positionOutputLimit = 5.0f;
 
 
-// A controller output at its limit. A clamp leaves the output exactly at the limit, so a value at or beyond it is taken as the clamp acting;
-// a linear run keeps every output strictly inside.
+// A controller output or integrator at its limit. A clamp leaves the value at the limit up to the rounding of the number type (a limit such
+// as 0.001 is not exact in an IQ), so a value within a relative 1e-4 of the limit, or beyond it, is taken as the clamp acting. A linear run
+// keeps every output and integrator far inside.
 template<typename T>
 bool AtLimit(T value, float limit) {
-	return std::fabs(FOCCheck::ToDouble(value)) >= static_cast<double>(limit);
+	return std::fabs(FOCCheck::ToDouble(value)) >= static_cast<double>(limit) * (1.0 - 1.0e-4);
 }
 
 
