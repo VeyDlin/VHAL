@@ -17,6 +17,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
 #include <VHAL.h>
 #include <algorithm>
 #include <array>
@@ -1397,7 +1398,7 @@ private:
 			Request& head = queue[queueHead];
 
 			if (head.state == RequestState::open) {
-				if ((nowMs - head.startMs) < TimeoutOf(head.command)) {
+				if (!Ticks::Elapsed(nowMs, head.startMs, TimeoutOf(head.command))) {
 					return;
 				}
 
@@ -1409,7 +1410,7 @@ private:
 				return;
 			}
 
-			if (head.state != RequestState::draining || (nowMs - head.drainStartMs) < DrainTimeoutMs) {
+			if (head.state != RequestState::draining || !Ticks::Elapsed(nowMs, head.drainStartMs, DrainTimeoutMs)) {
 				return;
 			}
 
