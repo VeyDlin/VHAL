@@ -546,7 +546,10 @@ inline double OperationError(const Arithmetic& arithmetic, double operations, do
 // The current (per unit of CurrentBase), from the two phase currents (each rounded once by the harness, u), the Clarke beta (u), and the Park
 // products and their sum (3 u), with the sine table at t times |alpha| + |beta| <= 2 ||i||: iq = (cos/sqrt3 - sin) a + (2 cos / sqrt3) b
 // gives sensitivities 1 + 1/sqrt3 and 2/sqrt3 to the two phases, so the phases give 2 u (1 + sqrt3) = 5.46 u. The size is
-// (5.46 + 1 + 3) u + 2 t ||i|| = (9.46 + 4 ||i||) u. The voltage (per unit of the bus): the PI's proportional product (u), its integral step
+// (5.46 + 1 + 3) u + 2 t ||i|| = (9.46 + 4 ||i||) u. The measured angle's error (2 pi angleTurns electrical rad, the rounding of the angle) rotates the
+// measured pair, so the measured q current reads id times it more: |id| / CB times 2 pi angleTurns, with |id| at its bound. For a float, |id| at
+// its bound of 1.02e-2 A gives 1.02e-2 A times 2 pi 2^-21 = 3.1e-8 A. The d current reads -iq times it more, in the d channel. The voltage (per unit of
+// the bus): the PI's proportional product (u), its integral step
 // product (u), the integrator narrowed (u), and the output sum (u): 4 u; the decoupling's three operands, at 1.25 LSB of Q24 (2.5 u, the
 // library's own sum); the inverse Park's two products and sum for alpha (3 u) and for beta (3 u), the sine table at t (|vd| + |vq|) <=
 // t sqrt2 / 2 = 1.41 u for each, the beta duty product (sqrt3/2 beta, u); the harness takes |dvq| <= |dalpha| + |dbeta|. The size is
@@ -580,12 +583,18 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	const double speedSumTurns = (envelope.speed + bounds.speed) * speedPeriod * p / (2.0 * pi);
 	const double sumRounding = arithmetic.relative ? OperationError(arithmetic, 40.0, speedSumTurns) : 0.0;
 
+	// The measured angle is off by its rounding in electrical turns, which rotates the measured dq pair: the measured q current reads id times
+	// the angle error more, and the measured d current reads -iq times it more (per unit of CurrentBase).
+	const double angleRadians = 2.0 * pi * arithmetic.angleTurns;
+	const double angleCurrent = idSup / currentBase * angleRadians;
+	const double angleCurrentD = iqSup / currentBase * angleRadians;
+
 	Sizes sizes;
 	const double statorCurrent = (iqSup + idSup) / currentBase;
 	if (arithmetic.relative) {
-		sizes.channel[channelCurrent] = OperationError(arithmetic, 4.0, iqSup / currentBase);
+		sizes.channel[channelCurrent] = OperationError(arithmetic, 4.0, iqSup / currentBase) + angleCurrent;
 	} else {
-		sizes.channel[channelCurrent] = (9.46 + 4.0 * statorCurrent) * arithmetic.roundoff;
+		sizes.channel[channelCurrent] = (9.46 + 4.0 * statorCurrent) * arithmetic.roundoff + angleCurrent;
 	}
 	sizes.channel[channelAngle] = 2.0 * pi * arithmetic.angleTurns / p;
 	sizes.channel[channelSpeedSum] = sumRounding + arithmetic.referenceTurns;
@@ -604,7 +613,7 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	sizes.channel[channelSpeedReference] = OperationError(arithmetic, 2.0, envelope.speedReference);
 	sizes.channel[channelPositionError] = OperationError(arithmetic, 2.0, 0.5);
 
-	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase);
+	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase) + angleCurrentD;
 	sizes.dChannel[dChannelIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.dChannel[dChannelVoltage] = OperationError(arithmetic, 12.0, 0.5);
 	sizes.dChannel[dChannelForce] = ts * epsilon + integratorError;

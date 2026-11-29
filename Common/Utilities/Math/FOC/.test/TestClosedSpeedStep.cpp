@@ -22,14 +22,16 @@
 //       -p (omega id - omega_k id_k), which moves the q current (A/s). Within a tick they are bounded by the tick times the derivatives of omega,
 //       iq and id. The derivatives of the run are the model's own equations along its trajectory (the envelope) plus the bounds of the errors.
 //       The d current is the response of the d axis (the d PI of the library, linear, DAxis) to epsilon; its l1 gain is DGains.
-//   (2) The plant's integrator. The Runge-Kutta step differs from the exact hold by its local error, estimated as (h^5 / 120) times the fifth
-//       power of the linear rate, for each of the four substeps. This is the leading term of the classical method at the rate bound of the
-//       plant; it is an estimate, not a bound from the tree expansion of the bilinear terms. The hold's series truncation (Hold::truncation,
-//       printed by main) is far below every channel and is not one.
+//   (2) The plant's integrator. The Runge-Kutta step differs from the exact hold by its local error. Its bound per tick is (Ts lambda)^5
+//       e^(Ts lambda) / (120 4^4) times the state, with lambda the infinity norm of the plant's Jacobian over the run's box (the speed at its
+//       largest value plus its bound, the currents at their bounds; ComputeSizes): the four substeps' local errors (h lambda)^5 / 120 e^(h lambda),
+//       h = Ts / 4, with the earlier substeps' errors carried by e^(h lambda). The hold's series truncation (Hold::truncation, printed by main)
+//       is far below every channel and is not one.
 //   (3) The number type. A float rounds each operation to 2^-24 of its value; an IQ<24, 64> to half an LSB, 2^-25 (the multiply rounds to the
 //       nearest raw value). The measured angle carries the rounding of its mechanical turns (2^-25 turns) times the pole pairs, and of their
-//       product: 2^-21 turns for a float, 2^-22 turns for an IQ. The speed sum adds forty float roundings; an IQ sum is exact on the grid, and
-//       the speed reference is truncated to one LSB (2^-24 turns per period) in an IQ.
+//       product: 2^-21 turns for a float, 2^-22 turns for an IQ. The measured q current takes id times that angle error (2 pi times its electrical
+//       turns, in radians: the error rotates the measured pair), and the measured d current takes -iq times it. The speed sum adds forty float roundings; an IQ sum
+//       is exact on the grid, and the speed reference is truncated to one LSB (2^-24 turns per period) in an IQ.
 //   (4) The double. Its operations round to 2^-53 of their values; the same channels carry that size.
 //
 // The induction. The sizes of (1) and (2) depend on the magnitudes of the run, which are the envelope plus the bounds, and the bounds depend

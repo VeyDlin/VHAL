@@ -21,7 +21,8 @@
 //       speed. The whole trajectory is checked, tick by tick, and the largest error with its bound is printed.
 //   (2) The short way: the run never goes to the long way, that is its shaft angle never exceeds the model's largest angle (0 turns) plus the
 //       bound of its tick, and the model's angle stays at or below zero.
-//   (3) The final error: the shaft angle at the last tick is -0.1 turns within the bound of that tick (derived, in turns).
+//   (3) The final error: the shaft angle at the last tick is within the model's residual (its final angle less -0.1 turns, in absolute value)
+//       plus the bound of that tick, in turns.
 //
 
 namespace {
