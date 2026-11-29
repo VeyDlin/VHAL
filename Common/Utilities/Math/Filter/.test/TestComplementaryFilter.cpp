@@ -35,6 +35,9 @@ constexpr double floatBoundDeg = 0.001;
 constexpr double doubleBoundDeg = 0.000001;
 constexpr double q16BoundDeg = 0.1;
 constexpr double q20BoundDeg = 0.05;
+// The varying sample time (between 2^-11 and 3 * 2^-11 s, exact in every type) uses the same bounds. Each step's rounding is of the
+// size it has at the constant step: the correction dt / (1 s + dt) and the gyroscope product are rounded in the same type, and
+// the steps only change the magnitudes of the exact products, not the number of rounding steps.
 
 // The sample time is 2^-10 s, which every IQ type with Q of 10 or more holds exactly. A 1 ms sample time is not exact at Q16:
 // 0.001 rounds to 66 raw steps, 0.7 percent high, and the gyroscope integral scales with it (about 0.5 degree in 4 s).
@@ -193,8 +196,10 @@ T FromScenario(double value) {
 
 
 // Runs the class under test with number type T over the samples and returns the largest angle error against the reference.
+// Step i takes steps[i] seconds, which the caller sets so that every value is exact in the type.
 template<typename T>
-double RunType(const std::array<RawSample, sampleCount>& samples, const std::array<Angles, sampleCount>& reference) {
+double RunType(const std::array<RawSample, sampleCount>& samples, const std::array<double, sampleCount>& steps,
+	const std::array<Angles, sampleCount>& reference) {
 	ComplementaryFilter<T> filter;
 	typename ComplementaryFilter<T>::Sample first;
 	first.accelX = FromScenario<T>(samples[0].accelX);
@@ -214,7 +219,7 @@ double RunType(const std::array<RawSample, sampleCount>& samples, const std::arr
 		sample.gyroX = FromScenario<T>(samples[index].gyroX);
 		sample.gyroY = FromScenario<T>(samples[index].gyroY);
 		sample.gyroZ = FromScenario<T>(samples[index].gyroZ);
-		filter.Update(sample, FromScenario<T>(dtSec));
+		filter.Update(sample, FromScenario<T>(steps[index]));
 
 		double pitchError = std::fabs(AsDouble(filter.GetPitchDeg()) - reference[index].pitchDeg);
 		double rollError = std::fabs(AsDouble(filter.GetRollDeg()) - reference[index].rollDeg);
@@ -238,14 +243,45 @@ void CheckType(const char* name, double boundDeg, double maxError, int line) {
 }
 
 
-void RunReference(const std::array<RawSample, sampleCount>& samples, std::array<Angles, sampleCount>& reference) {
+void RunReference(const std::array<RawSample, sampleCount>& samples, const std::array<double, sampleCount>& steps,
+	std::array<Angles, sampleCount>& reference) {
 	ReferenceFilter filter;
 	filter.Reset(samples[0]);
 	reference[0] = filter.Get();
 	for (uint32 index = 1; index < sampleCount; index++) {
-		filter.Update(samples[index], dtSec);
+		filter.Update(samples[index], steps[index]);
 		reference[index] = filter.Get();
 	}
+}
+
+
+// The varying sample time: step i is (8 + (7 i mod 17)) / 2^14 s, from 2^-11 to 3 * 2^-11 s with mean 2^-10 s. Each value is a
+// multiple of 2^-14, so it is exact in every type of the test, and the mean is the constant step.
+void BuildVaryingSteps(std::array<double, sampleCount>& steps) {
+	for (uint32 index = 0; index < sampleCount; index++) {
+		steps[index] = static_cast<double>(8 + (7 * index) % 17) / 16384.0;
+	}
+}
+
+
+// Runs every type over the samples with the steps, and checks each largest error against its bound. The label suffix tells the
+// constant and the varying sample time apart in the output.
+void CheckAllTypes(const char* suffix, const std::array<RawSample, sampleCount>& samples, const std::array<double, sampleCount>& steps) {
+	std::array<Angles, sampleCount> reference;
+	RunReference(samples, steps, reference);
+
+	char label[32];
+	std::snprintf(label, sizeof label, "float%s", suffix);
+	CheckType(label, floatBoundDeg, RunType<float>(samples, steps, reference), __LINE__);
+
+	std::snprintf(label, sizeof label, "double%s", suffix);
+	CheckType(label, doubleBoundDeg, RunType<double>(samples, steps, reference), __LINE__);
+
+	std::snprintf(label, sizeof label, "IQ<16>%s", suffix);
+	CheckType(label, q16BoundDeg, RunType<IQ<16>>(samples, steps, reference), __LINE__);
+
+	std::snprintf(label, sizeof label, "IQ<20>%s", suffix);
+	CheckType(label, q20BoundDeg, RunType<IQ<20>>(samples, steps, reference), __LINE__);
 }
 
 
@@ -253,8 +289,12 @@ void RunAll() {
 	std::array<RawSample, sampleCount> samples;
 	std::array<Angles, sampleCount> truth;
 	std::array<Angles, sampleCount> reference;
+	std::array<double, sampleCount> constantSteps;
+	std::array<double, sampleCount> varyingSteps;
 	BuildScenario(samples, truth);
-	RunReference(samples, reference);
+	constantSteps.fill(dtSec);
+	BuildVaryingSteps(varyingSteps);
+	RunReference(samples, constantSteps, reference);
 
 	// The reference must track the attitude, so the scenario is meaningful. The filter lags the accelerometer during the
 	// shock window, so the check is loose.
@@ -272,17 +312,8 @@ void RunAll() {
 	std::printf("reference against the true attitude after 0.5 s: %.3f deg\n", referenceToTruth);
 	ExpectTrue(referenceToTruth < 3.0, __LINE__);
 
-	double floatError = RunType<float>(samples, reference);
-	CheckType("float", floatBoundDeg, floatError, __LINE__);
-
-	double doubleError = RunType<double>(samples, reference);
-	CheckType("double", doubleBoundDeg, doubleError, __LINE__);
-
-	double q16Error = RunType<IQ<16>>(samples, reference);
-	CheckType("IQ<16>", q16BoundDeg, q16Error, __LINE__);
-
-	double q20Error = RunType<IQ<20>>(samples, reference);
-	CheckType("IQ<20>", q20BoundDeg, q20Error, __LINE__);
+	CheckAllTypes("", samples, constantSteps);
+	CheckAllTypes(" varying dt", samples, varyingSteps);
 }
 
 
