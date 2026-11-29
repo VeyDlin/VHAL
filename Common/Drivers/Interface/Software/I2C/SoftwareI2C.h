@@ -488,7 +488,7 @@ private:
 
 
 	bool IsTransferExpired() {
-		return System::GetTick() >= transferDeadlineMs;
+		return Ticks::Reached(System::GetTick(), transferDeadlineMs);
 	}
 
 
