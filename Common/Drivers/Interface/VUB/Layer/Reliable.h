@@ -689,7 +689,7 @@ public:
 
 	// The owner pointer that the outcomes and the restart handler get: the layer above, given by the stack when it is built. Present only
 	// when the layer above declares wantsOwner.
-	void SetOwner(void* owner) requires (options.wantsOwner) {
+	constexpr void SetOwner(void* owner) requires (options.wantsOwner) {
 		ownerSlot.owner = owner;
 	}
 

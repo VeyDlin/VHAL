@@ -21,7 +21,7 @@ namespace VUB {
 // A byte buffer of Bytes bytes, or nothing.
 template<bool Enabled, std::size_t Bytes, std::size_t Tag, typename Policy = Memory::Inside>
 struct Buffer {
-	typename Policy::template Storage<uint8, Bytes> bytes;
+	typename Policy::template Storage<uint8, Bytes> bytes{};
 
 
 	bool Ready() const {
@@ -195,8 +195,8 @@ public:
 
 
 private:
-	typename Policy::template Storage<uint8, Capacity + 1> bytes;
-	typename Policy::template Storage<uint32, Capacity + 1> stamps;
+	typename Policy::template Storage<uint8, Capacity + 1> bytes{};
+	typename Policy::template Storage<uint32, Capacity + 1> stamps{};
 	RingCursor<true> cursor;
 };
 

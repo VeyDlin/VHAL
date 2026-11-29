@@ -76,7 +76,7 @@ private:
 template<bool Enabled, typename Link>
 class ReceiverDetach {
 public:
-	explicit ReceiverDetach(Link* linkObject) : link(linkObject) {
+	constexpr explicit ReceiverDetach(Link* linkObject) : link(linkObject) {
 	}
 
 
@@ -97,7 +97,7 @@ private:
 template<typename Link>
 class ReceiverDetach<false, Link> {
 public:
-	explicit ReceiverDetach(Link*) {
+	constexpr explicit ReceiverDetach(Link*) {
 	}
 };
 

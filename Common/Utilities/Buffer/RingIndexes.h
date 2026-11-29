@@ -57,7 +57,7 @@ struct LockedCursor {
 	uint16 size = 0;
 
 
-	void Reset() {
+	constexpr void Reset() {
 		readIndex = 0;
 		size = 0;
 	}
@@ -207,7 +207,7 @@ public:
 	}
 
 
-	void Reset() {
+	constexpr void Reset() {
 		indexes.Reset();
 		uncommittedReadCount = 0;
 	}

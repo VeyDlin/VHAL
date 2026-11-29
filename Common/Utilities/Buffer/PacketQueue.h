@@ -35,7 +35,12 @@ class PacketQueue {
 
 
 public:
-	PacketQueue() {}
+	// The storage is value-initialized here, as the ring's is, so a static queue is constant-initialized and needs no start-up code.
+	constexpr PacketQueue()
+		: bytes()
+		, lengths()
+		, flags() {
+	}
 
 
 	PacketQueue(const PacketQueue&) = default;
@@ -43,7 +48,7 @@ public:
 
 
 	// A move takes the packets with the storage. The source is left empty, so its indexes are reset with them.
-	PacketQueue(PacketQueue&& other) noexcept
+	constexpr PacketQueue(PacketQueue&& other) noexcept
 		: bytes(std::move(other.bytes))
 		, lengths(std::move(other.lengths))
 		, flags(std::move(other.flags))

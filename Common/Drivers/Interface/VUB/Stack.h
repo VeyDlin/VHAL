@@ -351,7 +351,7 @@ public:
 	static constexpr std::size_t requestsIndex = Builder::RequestsIndex();
 
 
-	explicit Stack(LinkType& linkObject) : link(&linkObject), detach(link), receiverDetach(link), blocks(MakeBlocks(std::make_index_sequence<count>{})) {
+	constexpr explicit Stack(LinkType& linkObject) : link(&linkObject), detach(link), receiverDetach(link), blocks(MakeBlocks(std::make_index_sequence<count>{})) {
 		if constexpr (hasLinkState) {
 			LinkRecord& record = linkRecord.Get();
 			record.reportedUp = !linkReports;
@@ -1089,7 +1089,7 @@ private:
 	// Gives each layer that declares wantsOwner the address of the layer, to the Reliable layer below it. The chain's options gave that
 	// layer the owner handlers (WiredOptionsOf), so its outcomes and restarts reach the layer with the owner pointer.
 	template<std::size_t Index>
-	void SetOwners() {
+	constexpr void SetOwners() {
 		if constexpr (Index < count) {
 			using Entry = std::tuple_element_t<Index, Tuple>;
 			if constexpr (Entry::WantsOwner()) {
@@ -1312,13 +1312,13 @@ private:
 	// The stored blocks, built in chain order. A block that declares Configured is default-constructed, since its options are in its type.
 	// Any other block is built from its options, which are read from the chain value, so a configured block never reads the chain.
 	template<std::size_t... Index>
-	static Storage MakeBlocks(std::index_sequence<Index...>) {
+	static constexpr Storage MakeBlocks(std::index_sequence<Index...>) {
 		return Storage(MakeStored<Index>()...);
 	}
 
 
 	template<std::size_t Index>
-	static StoredAt<Index> MakeStored() {
+	static constexpr StoredAt<Index> MakeStored() {
 		using Entry = std::tuple_element_t<Index, Tuple>;
 		if constexpr (Entry::kind == BlockKind::link) {
 			return None{};

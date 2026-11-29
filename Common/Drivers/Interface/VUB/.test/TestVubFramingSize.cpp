@@ -16,6 +16,14 @@
 // The chains are 48 to 56 bytes smaller than the numbers before, for that reason only.
 
 
+// A stack of a chain of Chains.h is constant-initialized: constinit compiles only when its construction is a constant expression, so the
+// stack needs no start-up code (the size program ConfigB.cpp has the same check).
+VUB::Faults constinitFaults;
+VUB::StreamWire<512> constinitWire(constinitFaults, 1);
+StreamEnd constinitStreamLink(constinitWire);
+constinit StreamStack constinitStreamStack(constinitStreamLink);
+
+
 void TestChainSizesUnchanged() {
 	SIM_EXPECT(sizeof(StreamStack) == 1128);
 	SIM_EXPECT(sizeof(BeaconStack) == 1128);

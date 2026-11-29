@@ -45,7 +45,7 @@ public:
 
 
 	// A move takes the elements with the storage. The source is left empty, so its indexes and marks are reset with them.
-	RingBuffer(RingBuffer&& other) noexcept
+	constexpr RingBuffer(RingBuffer&& other) noexcept
 		: storage(std::move(other.storage))
 		, cursor(other.cursor) {
 		other.cursor.Reset();
