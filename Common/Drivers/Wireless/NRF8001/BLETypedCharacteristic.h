@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 
 #include "BLEFixedLengthCharacteristic.h"
 
@@ -56,14 +57,7 @@ template<typename T> T BLETypedCharacteristic<T>::valueBE() {
 }
 
 template<typename T> T BLETypedCharacteristic<T>::byteSwap(T value) {
-	T result;
-	unsigned char *src = (unsigned char*) &value;
-	unsigned char *dst = (unsigned char*) &result;
-
-	for (int i = 0; i < sizeof(T); i++) {
-		dst[i] = src[sizeof(T) - i - 1];
-	}
-
-	return result;
+	ByteConverter::ReverseArray(value);
+	return value;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include "utility/lib_aci.h"
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Math/MathUtilities.h>
 #include "BLEDevice.h"
 #include "BLECharacteristic.h"
@@ -333,12 +334,12 @@ protected:
 	      setupMsgData->data[2] = uuidLength;
 	      setupMsgData->data[3] = uuidLength;
 
-	      setupMsgData->data[4] = (handle >> 8) & 0xff;
-	      setupMsgData->data[5] = handle & 0xff;
+	      setupMsgData->data[4] = ByteConverter::GetHigh(handle);
+	      setupMsgData->data[5] = ByteConverter::GetLow(handle);
 	      handle++;
 
-	      setupMsgData->data[6] = (localAttributeType >> 8) & 0xff;
-	      setupMsgData->data[7] = localAttributeType & 0xff;
+	      setupMsgData->data[6] = ByteConverter::GetHigh(localAttributeType);
+	      setupMsgData->data[7] = ByteConverter::GetLow(localAttributeType);
 
 	      setupMsgData->data[8] = ACI_STORE_LOCAL;
 
@@ -403,18 +404,18 @@ protected:
 	      setupMsgData->data[2]  = 3 + uuidLength;
 	      setupMsgData->data[3]  = 3 + uuidLength;
 
-	      setupMsgData->data[4]  = (handle >> 8) & 0xff;
-	      setupMsgData->data[5]  = handle & 0xff;
+	      setupMsgData->data[4]  = ByteConverter::GetHigh(handle);
+	      setupMsgData->data[5]  = ByteConverter::GetLow(handle);
 	      handle++;
 
-	      setupMsgData->data[6]  = (localAttributeType >> 8) & 0xff;
-	      setupMsgData->data[7]  = localAttributeType & 0xff;
+	      setupMsgData->data[6]  = ByteConverter::GetHigh(localAttributeType);
+	      setupMsgData->data[7]  = ByteConverter::GetLow(localAttributeType);
 
 	      setupMsgData->data[8]  = ACI_STORE_LOCAL;
 	      setupMsgData->data[9]  = properties & 0xfe;
 
-	      setupMsgData->data[10] = handle & 0xff;
-	      setupMsgData->data[11] = (handle >> 8) & 0xff;
+	      setupMsgData->data[10] = ByteConverter::GetLow(handle);
+	      setupMsgData->data[11] = ByteConverter::GetHigh(handle);
 	      localPipeInfo->valueHandle = handle;
 	      handle++;
 
@@ -465,8 +466,8 @@ protected:
 
 	      setupMsgData->data[3]  = valueLength;
 
-	      setupMsgData->data[4]  = (localPipeInfo->valueHandle >> 8) & 0xff;
-	      setupMsgData->data[5]  = localPipeInfo->valueHandle & 0xff;
+	      setupMsgData->data[4]  = ByteConverter::GetHigh(localPipeInfo->valueHandle);
+	      setupMsgData->data[5]  = ByteConverter::GetLow(localPipeInfo->valueHandle);
 
 	      if (uuidLength == 2) {
 	        setupMsgData->data[6]  = uuidData[1];
@@ -510,8 +511,8 @@ protected:
 	        setupMsgData->data[2]  = 0x03;
 	        setupMsgData->data[3]  = 0x02;
 
-	        setupMsgData->data[4]  = (handle >> 8) & 0xff;
-	        setupMsgData->data[5]  = handle & 0xff;
+	        setupMsgData->data[4]  = ByteConverter::GetHigh(handle);
+	        setupMsgData->data[5]  = ByteConverter::GetLow(handle);
 	        localPipeInfo->configHandle = handle;
 	        handle++;
 
@@ -538,8 +539,8 @@ protected:
 	      setupMsgData->data[2]  = valueLength;
 	      setupMsgData->data[3]  = valueLength;
 
-	      setupMsgData->data[4]  = (handle >> 8) & 0xff;
-	      setupMsgData->data[5]  = handle & 0xff;
+	      setupMsgData->data[4]  = ByteConverter::GetHigh(handle);
+	      setupMsgData->data[5]  = ByteConverter::GetLow(handle);
 	      handle++;
 
 	      setupMsgData->data[6]  = uuidData[1];
@@ -678,11 +679,11 @@ protected:
 
 	    setupMsgData->data[5]  = 0x04;
 
-	    setupMsgData->data[6]  = (localPipeInfo.valueHandle >> 8) & 0xff;
-	    setupMsgData->data[7]  = localPipeInfo.valueHandle & 0xff;
+	    setupMsgData->data[6]  = ByteConverter::GetHigh(localPipeInfo.valueHandle);
+	    setupMsgData->data[7]  = ByteConverter::GetLow(localPipeInfo.valueHandle);
 
-	    setupMsgData->data[8]  = (localPipeInfo.configHandle >> 8) & 0xff;
-	    setupMsgData->data[9]  = localPipeInfo.configHandle & 0xff;
+	    setupMsgData->data[8]  = ByteConverter::GetHigh(localPipeInfo.configHandle);
+	    setupMsgData->data[9]  = ByteConverter::GetLow(localPipeInfo.configHandle);
 
 	    unsigned char properties = localPipeInfo.characteristic->properties();
 
@@ -1460,8 +1461,8 @@ private:
 	  this->_crcSeed = crc_16_ccitt(this->_crcSeed, data->buffer, data->buffer[0] + (withCrc ? -1 : 1));
 
 	  if (withCrc) {
-	    data->buffer[5] = (this->_crcSeed >> 8) & 0xff;
-	    data->buffer[6] = this->_crcSeed & 0xff;
+	    data->buffer[5] = ByteConverter::GetHigh(this->_crcSeed);
+	    data->buffer[6] = ByteConverter::GetLow(this->_crcSeed);
 	  }
 
 	#ifdef NRF_8001_DEBUG
@@ -1555,7 +1556,7 @@ private:
 	  uint16_t i;
 	  for(i = 0; i < data_len; i++)
 	  {
-	    crc  = (unsigned char)(crc >> 8) | (crc << 8);
+	    crc  = ByteConverter::Create(ByteConverter::GetLow(crc), ByteConverter::GetHigh(crc));
 	    crc ^= data_in[i];
 	    crc ^= (unsigned char)(crc & 0xff) >> 4;
 	    crc ^= (crc << 8) << 4;
