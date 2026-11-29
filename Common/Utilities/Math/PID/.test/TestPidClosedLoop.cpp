@@ -22,32 +22,51 @@
 // and the rotor inertia is J = 1.35e-5 kg m^2. The stall current V / R = 24 / 1.03 = 23.3 A matches the catalogue, and the mechanical
 // time constant R J / Kt^2 = 12.4 ms matches line 15, so the terminal values are the right set for this model.
 //
-// The armature and the speed (state) equations are
-//   L di/dt = V - R i - Kt w,    J dw/dt = Kt i - tau_load,
-// with the transfer functions from the voltage to the speed, w = Kt V / D(s) and D(s) = a2 s^2 + a1 s + a0 with
-// a2 = L J, a1 = R J, a0 = Kt^2. The poles of D are the electrical pole pe and the mechanical pole pm, pe pm = a0 / a2 and
-// pe + pm = a1 / a2.
+// The state is (i, w, tau): the armature current, the speed and the load torque, with
+//   L di/dt = u - R i - Kt w,    J dw/dt = Kt i - tau,    dtau/dt = 0,
+// where u is the voltage command. The speed PI with Kp and Ki on the speed error is sampled at Ts = 50 us (20 kHz) and holds its
+// command for the period (zero-order hold). The transfer function from the voltage to the speed is w = Kt u / D(s) with
+// D(s) = a2 s^2 + a1 s + a0, a2 = L J, a1 = R J, a0 = Kt^2. Its poles are the electrical pole pe and the mechanical pole pm, with
+// pe pm = a0 / a2 and pe + pm = a1 / a2.
 //
-// The speed loop is the PI with Kp and Ki on the speed error, Ts = 50 us (20 kHz, zero-order hold on the voltage). Its closed loop
-// characteristic is a2 s^3 + a1 s^2 + (a0 + Kt Kp) s + Kt Ki. With Ki = Kp pm the zero of the PI cancels the mechanical pole, and the
-// characteristic is (s + pm)(a2 s^2 + a2 pe s + Kt Kp). The reference response is then the second-order system with
-// wn^2 = Kt Kp / a2 and 2 zeta wn = pe, so zeta = 0.7 sets Kp = a2 wn^2 / Kt and wn = pe / 1.4 (1226 rad/s).
+// The speed loop's closed-loop characteristic is a2 s^3 + a1 s^2 + (a0 + Kt Kp) s + Kt Ki. With Ki = Kp pm the zero of the PI cancels the
+// mechanical pole, and the characteristic is (s + pm)(a2 s^2 + a2 pe s + Kt Kp). The reference response is then the second-order system
+// with wn^2 = Kt Kp / a2 and 2 zeta wn = pe, so zeta = 0.7 sets Kp = a2 wn^2 / Kt and wn = pe / 1.4 (1226 rad/s).
 //
-// The analytic responses are the partial fractions of the rational transfer functions, computed with the roots of the denominators
-// (Durand-Kerner). They are exact for the continuous model; the sampled loop differs from them by the sampling.
+// Two references are used, and no pointwise check compares the sampled loop with a continuous response:
+//   - the continuous analytic responses (partial fractions over the roots of the denominators, by Durand-Kerner) give the overshoot and
+//     the 2 percent settling time, with tolerances derived below;
+//   - the exact discrete model (the plant discretized with a zero-order hold, in double, driven by the same PI law) gives every trace.
 //
-// Sampling bound (stated before the runs, used by every pointwise check below): a zero-order hold on the voltage acts as a delay of
-// Ts / 2 on the loop. For a step of the reference the pointwise difference is at most (Ts / 2) times the largest slope of the analytic
-// response. The delay changes the damping of the second-order loop by wn Ts / 4 (here 0.0153), which moves the overshoot by about 0.6
-// points (overshoot bound 0.01), and the 2 percent settling time by about 0.1 ms (settling bound 0.2 ms, which adds one sample).
-// The control and plant steps are the same in the check: the plant is integrated with 4 RK4 substeps per period, so the integration
-// error is far below every bound (the fastest pole, 1716 rad/s, times the substep 12.5 us is 0.02).
+// Exact discrete model. The plant is linear, so x(k+1) = Phi x(k) + Gamma u(k) with Phi and Gamma from the exponential of the
+// augmented matrix M = [[F, G], [0, 0]] Ts, where F = [[-R/L, -Kt/L, 0], [Kt/J, 0, -1/J], [0, 0, 0]] and G = (1/L, 0, 0). The exponential
+// is a Taylor series in double: the norm of M Ts is below 0.1, and 30 terms leave a truncation below 1e-30. The control law of the model
+// is the controller's: I(k) = I(k-1) + (Ki Ts) e(k), u(k) = Kp e(k) + I(k), e(k) = r - w(k), with the same stored product Ki Ts.
+//
+// Bounds, derived before the runs.
+//   (1) Discrete trace. The simulation integrates each period with 4 RK4 substeps of h = Ts / 4 = 12.5 us. The local error of one RK4
+//       step on x' = F x (with the held input) is at most (nu h)^5 / 120 times the size of the state, where nu bounds the 2-norm of F:
+//       nu = (R + Kt) / L + Kt / J (the 2-norm is at most the sum of the magnitudes of the entries). The 4 N substeps of a run of N
+//       periods accumulate their local errors, and the propagation through the stable closed loop is allowed for by a factor 2
+//       (a stated allowance, not a proof; the measured difference is reported next to the bound). So
+//           |w_sim(k) - w_model(k)| <= 2 * 4 N (nu h)^5 / 120 * X,
+//       with X = max over the run of max(|i|, |w|, |tau|) + max |u|. For the nominal rotor nu h = 0.0543 ... (the numbers are printed).
+//       The model has no other error: the PI and the zero-order hold are exact in the model.
+//   (2) Overshoot and settling against the continuous second-order response (the speed step, zeta 0.7). The zero-order hold acts as a
+//       delay of Ts / 2 on the loop, plus the measurement sampling; the damping moves by wn Ts / 4 = 0.0153 for the delay of Ts / 2, so the
+//       overshoot moves by about 0.6 points. The tolerance is 0.01 (overshoot) and 0.2 ms (2 percent settling, the same delay and one
+//       sample). These are compared with the continuous response, which is the quantity they describe.
+//   (3) Heavy rotor (20 J, same gains): the dominant pair is zeta 0.39, wn 59 rad/s, so the sampling moves it by wn Ts / 4 = 0.0004: the
+//       overshoot tolerance is 0.005 and the settling tolerance 0.5 ms.
+// The plant is integrated with 4 RK4 substeps per period, so the integration error is far below every bound: the fastest pole,
+// 1716 rad/s, times the substep 12.5 us is 0.02.
 
 
 namespace {
 
 
 using Complex = std::complex<double>;
+using Matrix4 = std::array<std::array<double, 4>, 4>;
 
 
 constexpr double kPi = 3.141592653589793;
@@ -214,7 +233,7 @@ std::array<Complex, Order> FindRoots(const std::array<double, Order>& lower) {
 }
 
 
-// The time response of N(s) / D(s) to an impulse, from the partial fractions over the distinct roots p_k of D:
+// The continuous time response of N(s) / D(s) to an impulse, from the partial fractions over the distinct roots p_k of D:
 // y(t) = Re sum_k N(p_k) / D'(p_k) exp(p_k t). D is monic of degree Order with the lower coefficients given; N has degree below Order.
 template<std::size_t Order>
 class Response {
@@ -252,25 +271,14 @@ private:
 };
 
 
-// The response of the speed to a reference step of size step, with the PI gains (the closed loop from the reference is
-// Kt (Kp s + Ki) / a2 C(s), times step / s).
+// The continuous response of the speed to a reference step of size step, with the PI gains: the closed loop from the reference is
+// Kt (Kp s + Ki) / (a2 C(s)), times step / s.
 Response<4> StepResponse(double inertia, double proportional, double integral, double step) {
 	const std::array<double, 3> c = Characteristic(inertia, proportional, integral);
 	const double a2 = kInductance * inertia;
 	return Response<4>(
 		{ 0.0, c[0], c[1], c[2] },
 		{ step * kTorqueConstant * integral / a2, step * kTorqueConstant * proportional / a2, 0.0, 0.0 });
-}
-
-
-// The response of the speed to a load torque step of size torque (a load that opposes the rotation, from rest, with no reference):
-// the speed is -(L s + R) torque / (a2 C(s)).
-Response<3> DisturbanceResponse(double inertia, double proportional, double integral, double torque) {
-	const std::array<double, 3> c = Characteristic(inertia, proportional, integral);
-	const double a2 = kInductance * inertia;
-	return Response<3>(
-		{ c[0], c[1], c[2] },
-		{ -torque * kResistance / a2, -torque * kInductance / a2, 0.0 });
 }
 
 
@@ -286,27 +294,127 @@ std::vector<double> Sample(const Response<Order>& response, std::size_t count) {
 }
 
 
-// The largest slope of an analytic response over the grid, by a central difference of 1e-3 Ts.
-template<std::size_t Order>
-double LargestSlope(const Response<Order>& response, std::size_t count) {
-	const double half = kPeriod / 2000.0;
+// The largest difference between a simulated trace and a model trace at the same samples.
+double LargestDifference(const std::vector<double>& simulated, const std::vector<double>& model) {
 	double largest = 0.0;
-	for (std::size_t index = 0; index < count; ++index) {
-		const double time = static_cast<double>(index) * kPeriod;
-		const double slope = (response.At(time + half) - response.At(time - half)) / (2.0 * half);
-		largest = std::max(largest, std::fabs(slope));
+	for (std::size_t index = 0; index < simulated.size(); ++index) {
+		largest = std::max(largest, std::fabs(simulated[index] - model[index]));
 	}
 	return largest;
 }
 
 
-// The largest difference between a simulated trace and the samples of the analytic response.
-double LargestDifference(const std::vector<double>& simulated, const std::vector<double>& analytic) {
-	double largest = 0.0;
-	for (std::size_t index = 0; index < simulated.size(); ++index) {
-		largest = std::max(largest, std::fabs(simulated[index] - analytic[index]));
+// The 4x4 matrix product and the exponential by a Taylor series (30 terms).
+Matrix4 Multiply(const Matrix4& left, const Matrix4& right) {
+	Matrix4 product{};
+	for (std::size_t row = 0; row < 4; ++row) {
+		for (std::size_t column = 0; column < 4; ++column) {
+			for (std::size_t inner = 0; inner < 4; ++inner) {
+				product[row][column] += left[row][inner] * right[inner][column];
+			}
+		}
 	}
-	return largest;
+	return product;
+}
+
+
+Matrix4 Exponential(const Matrix4& argument) {
+	Matrix4 sum{};
+	Matrix4 term{};
+	for (std::size_t index = 0; index < 4; ++index) {
+		sum[index][index] = 1.0;
+		term[index][index] = 1.0;
+	}
+	for (int order = 1; order <= 30; ++order) {
+		term = Multiply(term, argument);
+		for (std::size_t row = 0; row < 4; ++row) {
+			for (std::size_t column = 0; column < 4; ++column) {
+				term[row][column] /= static_cast<double>(order);
+				sum[row][column] += term[row][column];
+			}
+		}
+	}
+	return sum;
+}
+
+
+// The zero-order-hold discretization of the plant with the rotor inertia: x(k+1) = phi x(k) + gamma u(k), state (i, w, tau).
+struct DiscretePlant {
+	std::array<std::array<double, 3>, 3> phi{};
+	std::array<double, 3> gamma{};
+};
+
+
+DiscretePlant Discretize(double inertia) {
+	Matrix4 argument{};
+	argument[0][0] = -kResistance / kInductance;
+	argument[0][1] = -kTorqueConstant / kInductance;
+	argument[0][3] = 1.0 / kInductance;
+	argument[1][0] = kTorqueConstant / inertia;
+	argument[1][2] = -1.0 / inertia;
+	for (std::size_t row = 0; row < 4; ++row) {
+		for (std::size_t column = 0; column < 4; ++column) {
+			argument[row][column] *= kPeriod;
+		}
+	}
+
+	const Matrix4 exponential = Exponential(argument);
+	DiscretePlant plant;
+	for (std::size_t row = 0; row < 3; ++row) {
+		for (std::size_t column = 0; column < 3; ++column) {
+			plant.phi[row][column] = exponential[row][column];
+		}
+		plant.gamma[row] = exponential[row][3];
+	}
+	return plant;
+}
+
+
+// The trace of the exact discrete model under the controller's PI law: the speed of each sample before its control, the largest
+// magnitude of the state and the command (the scale X of the bound).
+struct DiscreteRun {
+	std::vector<double> speed;
+	double scale = 0.0;
+	double peakCommand = 0.0;
+};
+
+
+DiscreteRun RunDiscrete(const DiscretePlant& plant, const SpeedDesign& design, double reference, double load, std::size_t count) {
+	DiscreteRun run;
+	run.speed.reserve(count);
+	std::array<double, 3> state = { 0.0, 0.0, load };
+	double integrator = 0.0;
+	const double coefficient = design.integral * kPeriod;
+
+	for (std::size_t index = 0; index < count; ++index) {
+		run.speed.push_back(state[1]);
+		run.scale = std::max(run.scale, std::max({ std::fabs(state[0]), std::fabs(state[1]), std::fabs(state[2]) }));
+
+		const double error = reference - state[1];
+		integrator += coefficient * error;
+		const double command = design.proportional * error + integrator;
+		run.peakCommand = std::max(run.peakCommand, std::fabs(command));
+		run.scale = std::max(run.scale, std::fabs(command));
+
+		std::array<double, 3> next{};
+		for (std::size_t row = 0; row < 3; ++row) {
+			next[row] = plant.gamma[row] * command;
+			for (std::size_t column = 0; column < 3; ++column) {
+				next[row] += plant.phi[row][column] * state[column];
+			}
+		}
+		state = next;
+	}
+	return run;
+}
+
+
+// The bound of the integration of the simulated plant against the exact discrete model, in rad/s (see the header, item (1)).
+double IntegrationBound(double inertia, std::size_t count, double scale) {
+	const double nu = (kResistance + kTorqueConstant) / kInductance + kTorqueConstant / inertia;
+	const double step = kPeriod / 4.0;
+	const double local = std::pow(nu * step, 5.0) / 120.0;
+	return 2.0 * 4.0 * static_cast<double>(count) * local * scale;
 }
 
 
@@ -337,12 +445,13 @@ StepShape ShapeOf(const std::vector<double>& samples, double step) {
 
 struct Trace {
 	std::vector<double> speed;
+	double scale = 0.0;
 	double peakCommand = 0.0;
 };
 
 
-// Runs the speed loop: the reference and the load torque are held over the run. The speed of sample k is the state at k Ts, before the
-// control of that period; the command of the period is held for it.
+// Runs the simulated speed loop: the reference and the load torque are held over the run. The speed of sample k is the state at k Ts,
+// before the control of that period; the command of the period is held for it.
 template<typename Rig, typename Speed>
 Trace RunSpeed(Rig& rig, Speed& controller, double reference, double load, std::size_t count) {
 	Trace trace;
@@ -369,10 +478,9 @@ double WrapToTurn(double angle) {
 }
 
 
-// (a) A speed step of 40 rad/s (the command stays at 13.9 V, below the 24 V bus). The bounds, derived before the run:
-//   - the analytic overshoot and settling time are those of the second-order loop (zeta 0.7, wn 1226 rad/s): overshoot 4.60 percent,
-//     settling about 4.7 ms; the simulation's overshoot must agree within 0.01 and its settling time within 0.2 ms (the sampling);
-//   - the trace agrees with the analytic response at every sample within (Ts / 2) times the largest slope of the response;
+// (a) A speed step of 40 rad/s (the command stays below the 24 V bus). Bounds:
+//   - the trace agrees with the exact discrete model within IntegrationBound (header, item (1));
+//   - the overshoot agrees with the continuous second-order response within 0.01 and the 2 percent settling time within 0.2 ms;
 //   - the command stays below the bus, so the linear model holds.
 void CheckSpeedStep(const SpeedDesign& design) {
 	const double step = 40.0;
@@ -383,33 +491,32 @@ void CheckSpeedStep(const SpeedDesign& design) {
 	Drive drive;
 	const Trace trace = RunSpeed(drive, controller, step, 0.0, count);
 
-	const Response<4> analytic = StepResponse(kRotorInertia, design.proportional, design.integral, step);
-	const std::vector<double> analyticSamples = Sample(analytic, count);
-	const double pointwiseBound = 0.5 * kPeriod * LargestSlope(analytic, count);
-	const double difference = LargestDifference(trace.speed, analyticSamples);
+	const DiscretePlant plant = Discretize(kRotorInertia);
+	const DiscreteRun model = RunDiscrete(plant, design, step, 0.0, count);
+	const double difference = LargestDifference(trace.speed, model.speed);
+	const double bound = IntegrationBound(kRotorInertia, count, model.scale);
 
+	const Response<4> continuous = StepResponse(kRotorInertia, design.proportional, design.integral, step);
+	const std::vector<double> continuousSamples = Sample(continuous, count);
 	const StepShape simulated = ShapeOf(trace.speed, step);
-	const StepShape reference = ShapeOf(analyticSamples, step);
-	const double overshootDifference = std::fabs(simulated.overshoot - reference.overshoot);
-	const double settlingDifference = std::fabs(simulated.settling - reference.settling);
+	const StepShape reference = ShapeOf(continuousSamples, step);
 
-	std::printf("speed step: overshoot sim %.5f analytic %.5f, settling sim %.6f s analytic %.6f s\n", simulated.overshoot,
+	std::printf("speed step: difference to the discrete model %.3e rad/s (bound %.3e), scale %.3f\n", difference, bound, model.scale);
+	std::printf("speed step: overshoot sim %.5f continuous %.5f, settling sim %.6f s continuous %.6f s\n", simulated.overshoot,
 		reference.overshoot, simulated.settling, reference.settling);
-	std::printf("speed step: largest difference %.6f rad/s (bound %.6f), peak command %.4f V\n", difference, pointwiseBound,
-		trace.peakCommand);
 
 	VHAL_CHECK(reference.settled && simulated.settled);
-	VHAL_CHECK(overshootDifference <= 0.01);
-	VHAL_CHECK(settlingDifference <= 2e-4);
-	VHAL_CHECK(difference <= pointwiseBound);
+	VHAL_CHECK(difference <= bound);
+	VHAL_CHECK(std::fabs(simulated.overshoot - reference.overshoot) <= 0.01);
+	VHAL_CHECK(std::fabs(simulated.settling - reference.settling) <= 2e-4);
 	VHAL_CHECK(trace.peakCommand < kBusVoltage);
 }
 
 
 // (b) A load torque of 5 mN m applied at rest with no reference: the speed dips and returns to zero (the integrator removes the
-// steady-state error). The bounds, derived before the run: the trace agrees with the analytic disturbance response within
-// (Ts / 2) times its largest slope; the speed at 0.3 s is within 1e-6 rad/s of zero (the slowest pole is the mechanical one, 84.7 1/s,
-// so the response at 0.3 s is about exp(-25) of its size); the command stays below the bus.
+// steady-state error). Bounds: the trace agrees with the exact discrete model within IntegrationBound; the speed at 0.3 s is within
+// 1e-6 rad/s of zero (the slowest pole of the disturbance response is the mechanical one, 84.7 1/s, so the response at 0.3 s is about
+// exp(-25) of its size); the command stays below the bus.
 void CheckLoadStep(const SpeedDesign& design) {
 	const double torque = 0.005;
 	const std::size_t count = 6000;
@@ -419,30 +526,29 @@ void CheckLoadStep(const SpeedDesign& design) {
 	Drive drive;
 	const Trace trace = RunSpeed(drive, controller, 0.0, torque, count);
 
-	const Response<3> analytic = DisturbanceResponse(kRotorInertia, design.proportional, design.integral, torque);
-	const std::vector<double> analyticSamples = Sample(analytic, count);
-	const double pointwiseBound = 0.5 * kPeriod * LargestSlope(analytic, count);
-	const double difference = LargestDifference(trace.speed, analyticSamples);
+	const DiscretePlant plant = Discretize(kRotorInertia);
+	const DiscreteRun model = RunDiscrete(plant, design, 0.0, torque, count);
+	const double difference = LargestDifference(trace.speed, model.speed);
+	const double bound = IntegrationBound(kRotorInertia, count, model.scale);
 
 	const double dip = *std::min_element(trace.speed.begin(), trace.speed.end());
-	const double analyticDip = *std::min_element(analyticSamples.begin(), analyticSamples.end());
 	const double finalSpeed = trace.speed.back();
 
-	std::printf("load step: dip sim %.6f rad/s analytic %.6f rad/s, speed at 0.3 s %.3e rad/s\n", dip, analyticDip, finalSpeed);
-	std::printf("load step: largest difference %.6f rad/s (bound %.6f), peak command %.4f V\n", difference, pointwiseBound,
+	std::printf("load step: dip %.6f rad/s, speed at 0.3 s %.3e rad/s\n", dip, finalSpeed);
+	std::printf("load step: difference to the discrete model %.3e rad/s (bound %.3e), peak command %.4f V\n", difference, bound,
 		trace.peakCommand);
 
 	VHAL_CHECK(dip < 0.0);
-	VHAL_CHECK(difference <= pointwiseBound);
+	VHAL_CHECK(difference <= bound);
 	VHAL_CHECK(std::fabs(finalSpeed) <= 1e-6);
 	VHAL_CHECK(trace.peakCommand < kBusVoltage);
 }
 
 
 // (c) The same speed PI on a rotor of 20 times the inertia (the gains are not re-tuned). The loop is then third order with a dominant
-// complex pair (zeta about 0.39, wn about 59 rad/s) and a fast real pole. The bounds, derived before the run: the sampling moves the
-// dominant pair by wn Ts / 2 = 0.0015 relative, so the overshoot agrees within 0.005 and the 2 percent settling time (about 0.18 s)
-// within 0.5 ms; the trace agrees within (Ts / 2) times the largest slope; the command stays below the bus, and the speed settles.
+// complex pair (zeta about 0.39, wn about 59 rad/s) and a fast real pole. Bounds: the trace agrees with the exact discrete model within
+// IntegrationBound; the overshoot agrees with the continuous response within 0.005 and the 2 percent settling time within 0.5 ms; the
+// command stays below the bus.
 void CheckHeavyInertia(const SpeedDesign& design) {
 	const double step = 40.0;
 	const std::size_t count = 12000;
@@ -452,23 +558,24 @@ void CheckHeavyInertia(const SpeedDesign& design) {
 	HeavyDrive drive;
 	const Trace trace = RunSpeed(drive, controller, step, 0.0, count);
 
-	const Response<4> analytic = StepResponse(kHeavyInertia, design.proportional, design.integral, step);
-	const std::vector<double> analyticSamples = Sample(analytic, count);
-	const double pointwiseBound = 0.5 * kPeriod * LargestSlope(analytic, count);
-	const double difference = LargestDifference(trace.speed, analyticSamples);
+	const DiscretePlant plant = Discretize(kHeavyInertia);
+	const DiscreteRun model = RunDiscrete(plant, design, step, 0.0, count);
+	const double difference = LargestDifference(trace.speed, model.speed);
+	const double bound = IntegrationBound(kHeavyInertia, count, model.scale);
 
+	const Response<4> continuous = StepResponse(kHeavyInertia, design.proportional, design.integral, step);
+	const std::vector<double> continuousSamples = Sample(continuous, count);
 	const StepShape simulated = ShapeOf(trace.speed, step);
-	const StepShape reference = ShapeOf(analyticSamples, step);
+	const StepShape reference = ShapeOf(continuousSamples, step);
 
-	std::printf("heavy inertia: overshoot sim %.5f analytic %.5f, settling sim %.6f s analytic %.6f s\n", simulated.overshoot,
+	std::printf("heavy inertia: difference to the discrete model %.3e rad/s (bound %.3e), scale %.3f\n", difference, bound, model.scale);
+	std::printf("heavy inertia: overshoot sim %.5f continuous %.5f, settling sim %.6f s continuous %.6f s\n", simulated.overshoot,
 		reference.overshoot, simulated.settling, reference.settling);
-	std::printf("heavy inertia: largest difference %.6f rad/s (bound %.6f), peak command %.4f V\n", difference, pointwiseBound,
-		trace.peakCommand);
 
 	VHAL_CHECK(reference.settled && simulated.settled);
+	VHAL_CHECK(difference <= bound);
 	VHAL_CHECK(std::fabs(simulated.overshoot - reference.overshoot) <= 0.005);
 	VHAL_CHECK(std::fabs(simulated.settling - reference.settling) <= 5e-4);
-	VHAL_CHECK(difference <= pointwiseBound);
 	VHAL_CHECK(trace.peakCommand < kBusVoltage);
 }
 
