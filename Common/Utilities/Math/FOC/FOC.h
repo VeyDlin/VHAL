@@ -3,6 +3,7 @@
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SinePwm.h>
+#include <Utilities/Math/FOC/Modules/Angle/Alignment.h>
 #include <Utilities/Math/FOC/Modules/Angle/OpenLoop.h>
 #include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
 #include <Utilities/Math/FOC/Modules/Option/FastTrig.h>
@@ -22,7 +23,8 @@ using ModuleList = TypeList::List<
 	Tag::SinePwm,
 	Tag::FastTrig,
 	Tag::ResolverAngle,
-	Tag::OpenLoop>;
+	Tag::OpenLoop,
+	Tag::Alignment>;
 
 
 template<typename Self, typename List>

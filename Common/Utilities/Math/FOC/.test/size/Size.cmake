@@ -35,7 +35,8 @@ set(vhalSizeRows
   "smallest loop, float, FastTrig|SmallestFloatFastTrig.cpp"
   "smallest loop, IQ<24, 64>|SmallestIq64.cpp"
   "resolver loop, IQ<24, 64>|ResolverIq64.cpp"
-  "open loop, float, FastTrig|OpenLoopFastTrig.cpp")
+  "open loop, float, FastTrig|OpenLoopFastTrig.cpp"
+  "alignment, absolute sensor, IQ<24, 64>|AlignmentIq64.cpp")
 
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
   vhalSizeProgram(baselineResult "Os" "${cpu}" "baseline-${cpu}" "${vhalSizeDir}/SizeBaseline.cpp")

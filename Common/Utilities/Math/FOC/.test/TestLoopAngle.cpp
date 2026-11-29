@@ -319,6 +319,108 @@ void OpenLoopRangeChecks() {
 	FOCCheck::Report("OpenLoop keeps the zero frequency after the refusals (float)", DutyError<float>(loop.Get(), 0.0), 1e-7, __LINE__);
 }
 
+
+// The duties of the held vector: the voltage vector at electrical angle zero with the amplitude of the command, which the sine PWM
+// gives as 0.5 + u, 0.5 - u / 2, 0.5 - u / 2.
+template<typename T>
+double HeldError(const FOC::LoopOut<T>& out) {
+	double reference[3] = {0.5 + command, 0.5 - command / 2, 0.5 - command / 2};
+	double error = 0;
+	for (int phase = 0; phase < 3; phase++) {
+		error = std::fmax(error, std::fabs(FOCCheck::ToDouble(out.duty[phase]) - reference[phase]));
+	}
+	return error;
+}
+
+
+// Alignment with three ticks on AbsoluteSensor(4). The held mechanical angle is 0.3 turn (quantized); the shaft moves on the first two
+// ticks, and the third tick reads 0.3 turn, which becomes the zero. The angles after the procedure are computed from the quantized
+// inputs, so the reference is exact in double.
+// Bounds, derived before the run. The held vector is at the electrical angle 0.75 turn, where the sine has its extremum, so the float
+// argument rounding (2.4e-7 rad) moves the sine by nothing to first order and the cosine by 2.4e-7: beta moves by 0.25 x 2.4e-7 and the
+// duties b and c by sqrt3/2 of that (5e-8), and the duty roundings add 3e-8 each: float bound 1e-7. IQ: the table is within 1 LSB and the
+// duty arithmetic within 3 LSB, the bound 5e-7 as in AngleChecks. The closed forms at 0 and 0.25 turn have the bounds of AngleChecks.
+// StartAlignment: the shaft is at 0.3625 turn (held + 1/16) on its three ticks, so that becomes the zero; 0.3 turn is then
+// electrical angle 4 * (0.3 - 0.3625) = -0.25 turn, which the duties give as 0.75 turn.
+template<typename T>
+void AlignmentChecks(const char* name, double bound) {
+	using Aligned = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).Alignment(3).VoltageMode().SinePwm();
+	}>;
+
+	double held = FOCCheck::Quantized<T>(0.3);
+	double shifted = FOCCheck::Quantized<T>(held + 0.0625);
+	double maxError = 0;
+
+	Aligned loop;
+	FOCCheck::Expect(!loop.IsAligned(), "Alignment is not done before its first tick", __LINE__);
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(FOCCheck::Quantized<T>(held + 0.1))).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
+	maxError = std::fmax(maxError, HeldError(loop.Get()));
+	FOCCheck::Expect(!loop.IsAligned(), "Alignment is not done after one of its three ticks", __LINE__);
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(FOCCheck::Quantized<T>(held + 0.2))).Resolve();
+	maxError = std::fmax(maxError, HeldError(loop.Get()));
+	FOCCheck::Expect(!loop.IsAligned(), "Alignment is not done after two of its three ticks", __LINE__);
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(held)).Resolve();
+	maxError = std::fmax(maxError, HeldError(loop.Get()));
+	FOCCheck::Expect(loop.IsAligned(), "Alignment is done after its three ticks", __LINE__);
+	char label[96];
+	std::snprintf(label, sizeof label, "Alignment holds the vector at electrical angle zero for three ticks %s", name);
+	FOCCheck::Report(label, maxError, bound, __LINE__);
+
+	// The zero is the held angle: at 0.3 turn the electrical angle is zero, at 0.3625 turn it is 0.25 turn.
+	double after = 0;
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(held)).Resolve();
+	after = std::fmax(after, DutyError<T>(loop.Get(), 0.0));
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(shifted)).Resolve();
+	after = std::fmax(after, DutyError<T>(loop.Get(), 4 * (shifted - held)));
+	std::snprintf(label, sizeof label, "Alignment sets the zero: the loop runs at 0 and 0.25 turn after it %s", name);
+	FOCCheck::Report(label, after, bound, __LINE__);
+
+	// StartAlignment runs the procedure again: the shaft at 0.3625 turn on its three ticks becomes the zero, and the shaft at 0.3 turn
+	// then reads 4 * (0.3 - 0.3625) = -0.25, which is 0.75 turn.
+	loop.StartAlignment();
+	FOCCheck::Expect(!loop.IsAligned(), "StartAlignment makes the procedure not done", __LINE__);
+	double again = 0;
+	for (int tick = 0; tick < 3; tick++) {
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(shifted)).Resolve();
+		again = std::fmax(again, HeldError(loop.Get()));
+	}
+	FOCCheck::Expect(loop.IsAligned(), "StartAlignment is done after its three ticks", __LINE__);
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(shifted)).Resolve();
+	again = std::fmax(again, DutyError<T>(loop.Get(), 0.0));
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(held)).Resolve();
+	again = std::fmax(again, DutyError<T>(loop.Get(), 4 * (held - shifted)));
+	std::snprintf(label, sizeof label, "StartAlignment holds again and sets the zero to the new angle %s", name);
+	FOCCheck::Report(label, again, bound, __LINE__);
+}
+
+
+// Alignment on ResolverAngle(4, 4096) with two ticks: the count 1000 is read on the first tick, and the count 1536 (0.375 turn) on the
+// second, which sets the zero to 0.375 turn. Both ticks hold the vector at electrical angle zero (HeldError); after the procedure the
+// count 1536 is electrical angle zero (DutyError at 0). The counts are exact in both types, so the bounds are those of the checks above.
+template<typename T>
+void AlignmentResolverChecks(const char* name, double bound) {
+	using Aligned = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().ResolverAngle(4, 4096).Alignment(2).VoltageMode().SinePwm();
+	}>;
+
+	Aligned loop;
+	double maxError = 0;
+	loop.SetRaw(1000).SetCommand(FOCCheck::FromDouble<T>(command)).Resolve();
+	maxError = std::fmax(maxError, HeldError(loop.Get()));
+	FOCCheck::Expect(!loop.IsAligned(), "ResolverAngle Alignment is not done after one of its two ticks", __LINE__);
+	loop.SetRaw(1536).Resolve();
+	maxError = std::fmax(maxError, HeldError(loop.Get()));
+	FOCCheck::Expect(loop.IsAligned(), "ResolverAngle Alignment is done after its two ticks", __LINE__);
+	char label[96];
+	std::snprintf(label, sizeof label, "ResolverAngle Alignment holds the vector and sets the zero to 0.375 turn %s", name);
+	FOCCheck::Report(label, maxError, bound, __LINE__);
+
+	loop.SetRaw(1536).Resolve();
+	std::snprintf(label, sizeof label, "ResolverAngle Alignment: the count of the zero is electrical angle zero %s", name);
+	FOCCheck::Report(label, DutyError<T>(loop.Get(), 0.0), bound, __LINE__);
+}
+
 }
 
 
@@ -338,5 +440,9 @@ int main() {
 	OpenLoopChangeChecks<float>("float");
 	OpenLoopChangeChecks<IQ<24, 64>>("IQ24 table 64");
 	OpenLoopRangeChecks();
+	AlignmentChecks<float>("float", 1e-7);
+	AlignmentChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
+	AlignmentResolverChecks<float>("float", 1e-7);
+	AlignmentResolverChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	return FOCCheck::Finish();
 }
