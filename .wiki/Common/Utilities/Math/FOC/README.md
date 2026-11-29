@@ -230,27 +230,43 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, float, space vector in place of the sine PWM | 936 | 36 | 4872 | 36 |
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
 | smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
-| smallest current loop with Mtpa, IQ<24, 64> | 1828 | 148 | 2252 | 148 |
-| typical current loop, float, two PI controllers | 1356 | 140 | 6240 | 140 |
-| typical current loop, IQ<24, 64>, two PI controllers | 1700 | 140 | 2024 | 140 |
-| current loop with decoupling, IQ<24, 64> | 1968 | 148 | 2412 | 148 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3160 | 156 | 3356 | 156 |
-| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1420 | 128 | 1724 | 128 |
-| typical speed loop, IQ<24, 64>, current loop and speed loop | 2088 | 196 | 2596 | 196 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3972 | 280 | 4372 | 280 |
-| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 4088 | 200 | 4504 | 200 |
-| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 5052 | 332 | 5632 | 332 |
+| smallest current loop with Mtpa, IQ<24, 64> | 1672 | 144 | 2096 | 144 |
+| typical current loop, float, two PI controllers | 1228 | 136 | 6112 | 136 |
+| typical current loop, IQ<24, 64>, two PI controllers | 1576 | 136 | 1900 | 136 |
+| current loop with decoupling, IQ<24, 64> | 1840 | 144 | 2284 | 144 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3020 | 152 | 3208 | 152 |
+| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1316 | 124 | 1620 | 124 |
+| typical speed loop, IQ<24, 64>, current loop and speed loop | 1908 | 192 | 2380 | 192 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3700 | 276 | 3988 | 276 |
+| current loop with Mtpa and decoupling, IQ<24, 64> | 1956 | 152 | 2456 | 152 |
+| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3748 | 196 | 4144 | 196 |
+| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4556 | 328 | 5120 | 328 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
 
-The float typical row's RAM is 140 bytes on both CPUs. Its square root is `SquareRoot.h`, so the image has no `errno`, stdio state or
+The float typical row's RAM is 136 bytes on both CPUs. Its square root is `SquareRoot.h`, so the image has no `errno`, stdio state or
 `__sf` of the library, which `std::sqrt` would link.
 
 The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has no division and rounds to the nearest raw value. The
-largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ. The field-weakening rows
-link them through the radius of the field-weakening tick (one 64-bit quotient on a tick with a speed) and through the Mtpa constant
-that `Mtpa()` takes from Decoupling at the loop's start-up. No row links a double-precision helper.
+largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ. No row links a
+double-precision helper.
+
+The loops are constant-initialized: the loop objects of the size sources are `constinit`, so the image has no start-up initializer. The
+IQ current loop had one before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
+run time), and the rows with a current loop are 124 to 128 bytes smaller on M4 without it.
+
+Field weakening, on the Cortex-M4 text (the typical field-weakening row, 3748, less the same loop without FieldWeakening, 1956: 1792
+bytes):
+
+- (a) the 64-bit helpers that the rest of the image does not link: `__udivmoddi4`, 800 bytes, and the `__aeabi_ldivmod` wrapper. The
+  division is the radius `limit / |speed|` of `FieldWeakeningLimitIq` (one 64-bit quotient on a tick with a speed) and the rare branch
+  `IQDetail::DivideRaw` of the q bound. Issue #43 tracks a division-free IQ quotient, which would remove this. `RoundedSquareRoot` (106
+  bytes) and `__aeabi_lmul` are already linked by the IQ current loop and add nothing.
+- (b) FieldWeakening's own code, about 990 bytes: `FieldWeakeningLimitIq` (590), `FieldWeakeningClampQ` (52), `WrapTurns` (26), the
+  field-weakening share of the step (about 24), and the two out-of-line copies of the loops-role step (2 x 206), which the row without
+  FieldWeakening inlines into `Loop::Resolve`. Each bound function exists once, with one call site; the copies come from the chain of
+  the loop, not from the bounds.
 
 
 ### 3. PWM Generation

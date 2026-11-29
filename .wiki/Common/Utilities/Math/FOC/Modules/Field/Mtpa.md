@@ -56,7 +56,8 @@ void Step(IQ<24, 64> iqReference, IQ<24, 64> phaseA, IQ<24, 64> phaseB) {
   reference while it runs. It is not given with Decoupling (`FOC: Mtpa takes its constants from Decoupling`).
 - `Mtpa()`: the constants come from the [Decoupling](../Option/Decoupling.md) option of the loop, which is then required
   (`FOC: Mtpa with no arguments needs Decoupling`). Its coefficients share the scale `2 pi fs / Vbus`, so the constant is
-  `c = crossPsi / (2 (crossD - crossQd)) = psi / (2 (Lq - Ld))`. The inductances must differ (`FOC: Mtpa needs Ld and Lq to differ`).
+  `c = crossPsi / (2 (crossD - crossQd)) = psi / (2 (Lq - Ld))`. The Decoupling builder computes it in double at build time and rounds it
+  once, so the loop's start-up only copies it. The inductances must differ (`FOC: Mtpa needs Ld and Lq to differ`).
 - A constant whose `2 |c|` is beyond the range of the number type is refused (`FOC: Mtpa's current constant is beyond the range of the
   number type`).
 - The d reference that [CurrentLoop](../Torque/CurrentLoop.md) reads is replaced by the MTPA value on each tick. The `id` of
