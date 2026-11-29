@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Drivers/Display/IDisplay.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <algorithm>
 
 
@@ -183,18 +184,12 @@ public:
 		uint16 rowStart = static_cast<uint16>(y0 + RowOffset());
 		uint16 rowEnd = static_cast<uint16>(y1 + RowOffset());
 
-		uint8 columns[4] = {
-			static_cast<uint8>(columnStart >> 8),
-			static_cast<uint8>(columnStart & 0xFF),
-			static_cast<uint8>(columnEnd >> 8),
-			static_cast<uint8>(columnEnd & 0xFF)
-		};
-		uint8 rows[4] = {
-			static_cast<uint8>(rowStart >> 8),
-			static_cast<uint8>(rowStart & 0xFF),
-			static_cast<uint8>(rowEnd >> 8),
-			static_cast<uint8>(rowEnd & 0xFF)
-		};
+		uint8 columns[4] = {};
+		ByteConverter::Put<uint16, ByteOrder::big>(columns, 0, columnStart);
+		ByteConverter::Put<uint16, ByteOrder::big>(columns, 2, columnEnd);
+		uint8 rows[4] = {};
+		ByteConverter::Put<uint16, ByteOrder::big>(rows, 0, rowStart);
+		ByteConverter::Put<uint16, ByteOrder::big>(rows, 2, rowEnd);
 
 		ResultStatus status = SendCommand(Command::ColumnAddressSet, columns, 4);
 		if (status != ResultStatus::ok) {
@@ -225,9 +220,7 @@ public:
 		while (offset < count) {
 			uint32 piece = std::min<uint32>(count - offset, chunkPixels);
 			for (uint32 index = 0; index < piece; index++) {
-				uint16 pixel = rgb565[offset + index];
-				wireBuffer[index * 2] = static_cast<uint8>(pixel >> 8);
-				wireBuffer[index * 2 + 1] = static_cast<uint8>(pixel & 0xFF);
+				ByteConverter::Put<uint16, ByteOrder::big>(wireBuffer, index * 2, rgb565[offset + index]);
 			}
 
 			ResultStatus status = SendData(wireBuffer, piece * 2);
@@ -363,11 +356,8 @@ private:
 
 
 	void FillWireBuffer(uint16 color) {
-		uint8 highByte = static_cast<uint8>(color >> 8);
-		uint8 lowByte = static_cast<uint8>(color & 0xFF);
 		for (uint32 index = 0; index < chunkPixels; index++) {
-			wireBuffer[index * 2] = highByte;
-			wireBuffer[index * 2 + 1] = lowByte;
+			ByteConverter::Put<uint16, ByteOrder::big>(wireBuffer, index * 2, color);
 		}
 	}
 
