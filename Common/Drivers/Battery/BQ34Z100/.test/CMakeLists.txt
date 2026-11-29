@@ -8,4 +8,4 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
-vhal_declared(Test*.cpp TestBQ34Z100Flash.cpp)
+vhal_declared(Test*.cpp TestBQ34Z100Flash.cpp TestBQ34Z100Wire.cpp)

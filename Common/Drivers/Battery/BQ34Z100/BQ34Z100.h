@@ -683,7 +683,7 @@ public:
         }
         uint8 buf[2] = {};
         auto status = i2c->ReadByteArray(DeviceInfo::SlaveAddress, reg, 1, buf, 2);
-        return Result<uint16>::Capture(status, static_cast<uint16>(buf[0] | (buf[1] << 8)));
+        return Result<uint16>::Capture(status, ByteConverter::Get<uint16, ByteOrder::little>(buf, 0));
     }
 
 
@@ -691,10 +691,8 @@ public:
         if (i2c == nullptr) {
             return ResultStatus::invalidParameter;
         }
-        uint8 buf[2] = {
-            static_cast<uint8>(cmd & 0xFF),
-            static_cast<uint8>(cmd >> 8)
-        };
+        uint8 buf[2]{};
+        ByteConverter::Put<uint16, ByteOrder::little>(buf, 0, cmd);
         auto writeStatus = i2c->WriteByteArray(DeviceInfo::SlaveAddress, Address::Control, 1, buf, 2);
         StatusAssert(writeStatus);
 
