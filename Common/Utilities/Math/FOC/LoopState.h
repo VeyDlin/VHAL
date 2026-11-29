@@ -37,4 +37,37 @@ constexpr T WrapTurns(T turns) {
 }
 
 
+// A double rounded to the number type once: a float or double is the cast, and an IQ takes the nearest raw value of the double.
+template<RealType T>
+constexpr T RoundOnce(double value) {
+	if constexpr (IQType<T>) {
+		return T::FromRaw(IQDetail::RealToRaw(value * static_cast<double>(T::one)));
+	} else {
+		return static_cast<T>(value);
+	}
+}
+
+
+// The value of T as a double, for the builder's checks and the run-time bounds: exact for a float, and the raw value over 2^Q for an IQ.
+template<RealType T>
+constexpr double RealValue(T value) {
+	if constexpr (IQType<T>) {
+		return static_cast<double>(value.raw) / static_cast<double>(T::one);
+	} else {
+		return static_cast<double>(value);
+	}
+}
+
+
+// The product of two values of T, rounded once: a wide product for an IQ (no intermediate saturates), the plain product for a float.
+template<RealType T>
+constexpr T RealProduct(T a, T b) {
+	if constexpr (IQType<T>) {
+		return T::FromWide(a.WideMultiply(b));
+	} else {
+		return a * b;
+	}
+}
+
+
 }

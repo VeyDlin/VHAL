@@ -57,17 +57,6 @@ struct Decoupling : ModuleTag<Role::option, Decoupling> {
 }
 
 
-// A double rounded to the number type once: a float or double is the cast, and an IQ takes the nearest raw value of the double.
-template<RealType T>
-constexpr T RoundOnce(double value) {
-	if constexpr (IQType<T>) {
-		return T::FromRaw(IQDetail::RealToRaw(value * static_cast<double>(T::one)));
-	} else {
-		return static_cast<T>(value);
-	}
-}
-
-
 // The builder method of the decoupling option. The coefficients are computed in double and rounded to the number type once.
 template<typename Self>
 struct DecouplingApi {
