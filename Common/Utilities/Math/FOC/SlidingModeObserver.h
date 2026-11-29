@@ -2,10 +2,11 @@
 #include <VHAL.h>
 #include <cmath>
 #include <Utilities/Math/NumberRange.h>
+#include <numbers>
 
 
 // Sensorless rotor angle of a PMSM from a sliding mode current observer. T is float or IQ<Q>.
-// Range: T must hold 2*pi (the angle is divided by it), so IQ<Q> needs Q 28 or lower; the constraint is checked at compile
+// Range: T must hold 2*pi (the angle is multiplied by 1/(2 pi), a constant of T), so IQ<Q> needs Q 28 or lower; the constraint is checked at compile
 // time. The inputs are per-unit values below 2^(31 - Q) in magnitude.
 // The setup values (MotorParameters) and ComputeConstants are in SetupReal<T>, which is float for float and IQ. Fsmopos =
 // exp(-Rs Ts / Ls) and Gsmopos = Vb / Ib / Rs * (1 - Fsmopos), where 1 - Fsmopos is computed as -expm1, so its digits
@@ -105,8 +106,11 @@ public:
 		eBeta  = eBeta  + Kslf * (zBeta  - eBeta);
 
 		// Rotor angle calculator -> Theta = atan(-Ealpha, Ebeta)
-		constexpr T twoPi = T(6.28318530717958);
-		out.theta = atan2(-eAlpha, eBeta) / twoPi;
+		// 1 / (2 pi), a multiply instead of a divide. The constant is rounded once to T, by up to half a unit of the last place. Its
+		// error is what the output inherits, and it is largest near pi, where the angle is about 0.5 turn: 1.19 LSB at IQ16 (the
+		// constant is 0.378 LSB low), 0.17 LSB at IQ20, 0.45 LSB at IQ24 and 0.87 LSB at IQ28, plus the half unit of the final rounding.
+		constexpr T inverseTwoPi = T(std::numbers::inv_pi / 2);
+		out.theta = atan2(-eAlpha, eBeta) * inverseTwoPi;
 		if (out.theta < T(0)) {
 			out.theta += T(1);
 		}

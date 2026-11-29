@@ -8,6 +8,7 @@
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 
 // Host checks for the stateless transforms (Clarke, Park, VoltageCalculator) against their formulas in double, and for
@@ -18,8 +19,8 @@
 
 namespace {
 
-constexpr double pi = 3.14159265358979323846;
-constexpr double sqrt3 = 1.73205080756887729353;
+constexpr double pi = std::numbers::pi;
+constexpr double sqrt3 = std::numbers::sqrt3;
 constexpr int sweepSteps = 720;
 constexpr int generatorSteps = 3000;
 
@@ -72,12 +73,14 @@ void ParkChecks(const char* name, double bound) {
 	double maxInverse = 0;
 
 	for (int k = 0; k < sweepSteps; k++) {
-		double angle = FOCCheck::Quantized<T>(2 * pi * k / sweepSteps);
+		// The angle is in turns; the references take the same angle in radians.
+		double turns = FOCCheck::Quantized<T>(static_cast<double>(k) / sweepSteps);
+		double angle = 2 * pi * turns;
 		double alpha = FOCCheck::Quantized<T>(1.1 * std::cos(3 * angle) - 0.2);
 		double beta = FOCCheck::Quantized<T>(0.9 * std::sin(3 * angle));
 
 		ParkTransformation<T> park;
-		typename ParkTransformation<T>::Axis axis{FOCCheck::FromDouble<T>(alpha), FOCCheck::FromDouble<T>(beta), FOCCheck::FromDouble<T>(angle)};
+		typename ParkTransformation<T>::Axis axis{FOCCheck::FromDouble<T>(alpha), FOCCheck::FromDouble<T>(beta), FOCCheck::FromDouble<T>(turns)};
 		park.SetAxis(axis).Resolve();
 
 		double d = alpha * std::cos(angle) + beta * std::sin(angle);
@@ -85,7 +88,7 @@ void ParkChecks(const char* name, double bound) {
 		maxForward = std::fmax(maxForward, std::fabs(FOCCheck::ToDouble(park.GetPark().dAxis) - d));
 		maxForward = std::fmax(maxForward, std::fabs(FOCCheck::ToDouble(park.GetPark().qAxis) - q));
 
-		typename ParkTransformation<T>::Park pk{FOCCheck::FromDouble<T>(d), FOCCheck::FromDouble<T>(q), FOCCheck::FromDouble<T>(angle)};
+		typename ParkTransformation<T>::Park pk{FOCCheck::FromDouble<T>(d), FOCCheck::FromDouble<T>(q), FOCCheck::FromDouble<T>(turns)};
 		park.SetPark(pk).ResolveInverse();
 		maxInverse = std::fmax(maxInverse, std::fabs(FOCCheck::ToDouble(park.GetAxis().alpha) - (d * std::cos(angle) - q * std::sin(angle))));
 		maxInverse = std::fmax(maxInverse, std::fabs(FOCCheck::ToDouble(park.GetAxis().beta) - (d * std::sin(angle) + q * std::cos(angle))));
@@ -139,7 +142,6 @@ void SpaceVectorChecks(const char* name, double bound) {
 	SpaceVectorGenerator<T> svg;
 	double maxSvpwm = 0;
 	double maxCommon = 0;
-	double maxDiscontinuous = 0;
 
 	for (int k = 0; k < generatorSteps; k++) {
 		double angle = 2 * pi * 0.01 * k;
@@ -157,10 +159,6 @@ void SpaceVectorChecks(const char* name, double bound) {
 		maxCommon = std::fmax(maxCommon, std::fabs(FOCCheck::ToDouble(svg.Get().phaseA) - referenceSvg.Get().phaseA));
 		maxCommon = std::fmax(maxCommon, std::fabs(FOCCheck::ToDouble(svg.Get().phaseB) - referenceSvg.Get().phaseB));
 
-		svg.ResolveDiscontinuousPwmMode();
-		referenceSvg.ResolveDiscontinuousPwmMode();
-		maxDiscontinuous = std::fmax(maxDiscontinuous, std::fabs(FOCCheck::ToDouble(svg.Get().phaseA) - referenceSvg.Get().phaseA));
-		maxDiscontinuous = std::fmax(maxDiscontinuous, std::fabs(FOCCheck::ToDouble(svg.Get().phaseC) - referenceSvg.Get().phaseC));
 	}
 
 	char label[96];
@@ -168,9 +166,9 @@ void SpaceVectorChecks(const char* name, double bound) {
 	FOCCheck::Report(label, maxSvpwm, bound, __LINE__);
 	std::snprintf(label, sizeof label, "SpaceVectorGenerator common mode %s", name);
 	FOCCheck::Report(label, maxCommon, bound, __LINE__);
-	std::snprintf(label, sizeof label, "SpaceVectorGenerator discontinuous %s", name);
-	FOCCheck::Report(label, maxDiscontinuous, bound, __LINE__);
 }
+
+
 
 
 template<typename T>

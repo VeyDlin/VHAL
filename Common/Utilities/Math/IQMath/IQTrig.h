@@ -159,16 +159,17 @@ constexpr uint32 RadiansToPhase(double radians) {
 }
 
 
-// Sine and cosine of a binary angle (uint32, 2^32 is one turn) with the default table size. Integer code only: no
-// division, no call, and the uint32 wrap does the reduction.
-template<int Q>
-constexpr IQ<Q> SinPhase(uint32 phase) {
-	return IQDetail::SinPhaseCore<Q, IQ<Q>::lutSize>(phase);
+// Sine and cosine of a binary angle (uint32, 2^32 is one turn). L is the table size, 256 by default; 64 is accurate to
+// 1 LSB up to Q24 and costs a quarter of the table. Integer code only: no division, no call, and the uint32 wrap does the
+// reduction.
+template<int Q, int L = 256>
+constexpr IQ<Q, L> SinPhase(uint32 phase) {
+	return IQDetail::SinPhaseCore<Q, L>(phase);
 }
 
-template<int Q>
-constexpr IQ<Q> CosPhase(uint32 phase) {
-	return IQDetail::SinPhaseCore<Q, IQ<Q>::lutSize>(phase + 0x40000000u);
+template<int Q, int L = 256>
+constexpr IQ<Q, L> CosPhase(uint32 phase) {
+	return IQDetail::SinPhaseCore<Q, L>(phase + 0x40000000u);
 }
 
 

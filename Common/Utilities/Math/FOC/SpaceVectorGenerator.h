@@ -36,7 +36,7 @@ public:
 		constexpr T SQRT3_D2 = T(0.8660254037844386); // sqrt(3) / 2
 
 		T tmp1 = in.beta;
-		T tmp2 = (in.beta / T(2)) + (SQRT3_D2 * in.alpha);
+		T tmp2 = (in.beta * T(0.5)) + (SQRT3_D2 * in.alpha);
 		T tmp3 = tmp2 - tmp1;
 
 		// sector determination
@@ -77,13 +77,13 @@ public:
 		constexpr T SQRT3_D2 = T(0.8660254037844386); // sqrt(3) / 2
 
 		T Va = in.alpha; // Inv Clarke
-		T Vb = -(in.alpha / T(2)) + (SQRT3_D2 * in.beta);
-		T Vc = -(in.alpha / T(2)) - (SQRT3_D2 * in.beta);
+		T Vb = -(in.alpha * T(0.5)) + (SQRT3_D2 * in.beta);
+		T Vc = -(in.alpha * T(0.5)) - (SQRT3_D2 * in.beta);
 
 		T Vmax = max(max(Va, Vb), Vc);
 		T Vmin = min(min(Va, Vb), Vc);
 
-		T Vcommon = (Vmax + Vmin) / T(2);
+		T Vcommon = (Vmax + Vmin) * T(0.5);
 
 		out.phaseA = Va - Vcommon;
 		out.phaseB = Vb - Vcommon;
@@ -93,45 +93,29 @@ public:
 	}
 
 
+	// Discontinuous PWM, the 60-degree clamp (Holtz, "Pulsewidth modulation for electronic power conversion", Proc. IEEE 1994).
+	// The phases are those of ResolveCommonMode. The phase of the larger magnitude is clamped to its rail, +1 or -1 in the output
+	// range of ResolveCommonMode, and the other two phases are shifted by the same offset. The clamp is chosen by the sign of
+	// Vmax + Vmin: a positive sum clamps the maximum, a negative sum clamps the minimum.
+	// Output range: the outputs are in [-1, 1] for an input amplitude up to 2 / sqrt3, the linear limit (the spread of the three
+	// phases is then at most 2). Beyond the limit an output leaves [-1, 1], and the duty built from it is outside [0, 1].
 	SpaceVectorGenerator& ResolveDiscontinuousPwmMode() {
+		using std::max;
+		using std::min;
 		constexpr T SQRT3_D2 = T(0.8660254037844386); // sqrt(3) / 2
 
-		T Va = in.beta;
-		T Vb = (in.beta / T(2)) + (SQRT3_D2 * in.alpha);
-		T Vc = Vb - Va;
+		T Va = in.alpha;
+		T Vb = -(in.alpha * T(0.5)) + (SQRT3_D2 * in.beta);
+		T Vc = -(in.alpha * T(0.5)) - (SQRT3_D2 * in.beta);
 
-		// sector determination
-		uint8 sector = 3;
-		sector = Vb > 0 ? sector - 1 : sector;
-		sector = Vc > 0 ? sector - 1 : sector;
-		sector = Va < 0 ? 7 - sector : sector;
+		T Vmax = max(max(Va, Vb), Vc);
+		T Vmin = min(min(Va, Vb), Vc);
 
+		T shift = (Vmax + Vmin) < T(0) ? Vmin + T(1) : Vmax - T(1);
 
-		switch (sector) {
-			case 1:
-			case 6:
-				out.phaseA = 0;
-				out.phaseB = Vc;
-				out.phaseC = Vb;
-			break;
-
-			case 2:
-			case 3:
-				out.phaseA = -Vc;
-				out.phaseB = 0;
-				out.phaseC = Va;
-			break;
-
-			default:
-				out.phaseA = -Vb;
-				out.phaseB = -Va;
-				out.phaseC = 0;
-			break;
-		}
-
-		out.phaseA = (out.phaseA * T(2)) - T(1);
-		out.phaseB = (out.phaseB * T(2)) - T(1);
-		out.phaseC = (out.phaseC * T(2)) - T(1);
+		out.phaseA = Va - shift;
+		out.phaseB = Vb - shift;
+		out.phaseC = Vc - shift;
 
 		return *this;
 	}
