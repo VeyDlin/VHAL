@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 #include "BQ25798Registers.h"
 
 
@@ -464,10 +465,8 @@ public:
         if (i2c == nullptr) {
             return ResultStatus::invalidParameter;
         }
-        uint8 buf[2] = {
-            static_cast<uint8>(val >> 8),
-            static_cast<uint8>(val & 0xFF)
-        };
+        uint8 buf[2] = {};
+        ByteConverter::Put<uint16, ByteOrder::big>(buf, 0, val);
         return i2c->WriteByteArray(DeviceInfo::SlaveAddress, reg, 1, buf, 2);
     }
 
@@ -478,7 +477,7 @@ public:
         }
         uint8 buf[2] = {};
         auto status = i2c->ReadByteArray(DeviceInfo::SlaveAddress, reg, 1, buf, 2);
-        return { status, static_cast<uint16>((buf[0] << 8) | buf[1]) };
+        return { status, ByteConverter::Get<uint16, ByteOrder::big>(buf, 0) };
     }
 
 
