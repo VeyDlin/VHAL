@@ -36,6 +36,13 @@
 // differ by exactly -crossD dTheta iq (d) and dTheta (crossQd id + crossPsi) (q), at every tick. The bound is 1e-6 (float) and
 // 2e-5 (IQ): the terms are about 0.1 in magnitude.
 // Circle limit: the d axis is clipped to the radius first, then the q axis to the remaining radius; checked in closed form.
+//
+// Test-side corrections, recorded here. (1) The decoupling identity takes the expected speed from the angle the loop reads: the
+// mechanical angle is quantized to the number type before the loop sees it, so the first version, which used the exact angle,
+// differed from the loop by the quantum of the angle times the psi term (2.4e-6 measured in float, against its 1e-6 bound). The expected speed is
+// now the difference of the quantized angles, wrapped; the loop's arithmetic is what the check measures. (2) The identity's measured
+// currents are centred on the references (the first version had a mean error of 0.3 A, so the PI integrators wound up and the clipped
+// output left the identity's domain). These change the test's inputs and its expected value, not a bound.
 
 
 namespace {
@@ -52,9 +59,10 @@ constexpr int polePairs = 4;
 constexpr float testKp = 0.05236f;
 constexpr float testKi = 52.36f;
 
-// The maxon set: R = 0.515 ohm, L = 0.286 mH, the gains of wc = 2 pi 150 rad/s.
-constexpr float maxonKp = 0.011231f;
-constexpr float maxonKi = 20.227f;
+// The maxon set: R = 0.515 ohm, L = 0.286 mH, the gains of wc = 2 pi 150 rad/s with Vbus = 24 V.
+// Kp = L wc / Vbus = 0.286e-3 x 942.478 / 24 = 0.0112312, and Ki = R wc / Vbus = 0.515 x 942.478 / 24 = 20.224 (the PI zero at R/L).
+constexpr float maxonKp = 0.0112312f;
+constexpr float maxonKi = 20.224f;
 
 
 // The current controllers of a configuration, each a PID::Controller of the loop's number type, with the output and integrator limits
@@ -267,6 +275,12 @@ void DecouplingIdentity(const char* name, double bound) {
 
 
 // The circle limit in closed form: with the measured currents zero, the references set the PI outputs at the first tick.
+// Derivation of the bound (IQ<24, 64>). The limit is 1/sqrt3 or 1/2 rounded once (half an LSB, 3.0e-8). The clipped d output is the
+// limit itself, exact. The q limit is sqrt(r^2 - vd^2) with the radicand formed by two products (each half an LSB) and a subtraction:
+// its error is at most 1.5 LSB (9e-8), and the square root (IQSqrt, Newton on the raw value) adds at most 1 LSB (6e-8). The radius of
+// the output is then off by the radicand error over twice the q value (0.37 here): 9e-8 / 0.74 = 1.2e-7, and the square root's
+// 6e-8 / 0.74 = 8e-8 more, so the radius and the q axis are within 2.0e-7 of the closed form; the bound is 5e-7. The float bound
+// (1e-6) is the same count in float: the radicand is exact to a few ulps of 0.3, 2e-8.
 template<typename T, typename LoopType>
 void CircleChecks(const char* name, double limit, double bound) {
 	LoopType loop;
@@ -295,6 +309,16 @@ void CircleChecks(const char* name, double limit, double bound) {
 
 
 // Steady state with decoupling and speed: the closed form of the voltages for the reference (0, iq*) at speed w.
+// Derivation of the bounds. The closed form is exact for the speed w = 2 pi fs dTheta with dTheta = 0.005 turn per tick. The loop
+// takes its speed from the angle it reads, the mechanical angle quantized to the number type times the pole pairs, so its speed
+// differs from 0.005 by the quantum of the angle difference: the angle is quantized to 2^-24 turn of the mechanical angle (IQ) or
+// to half an ulp of a value below 0.25 (float, 7.5e-9 turn), and the pole pairs multiply it by 4. The difference of two such angles
+// is off by at most 2 x 4 x 3.0e-8 = 2.4e-7 turn (IQ) or 2 x 4 x 7.5e-9 = 6.0e-8 turn (float) per tick. The q voltage carries the
+// term crossPsi dTheta = 42.9 dTheta per unit (psi = 0.01 Wb), so its error is 42.9 x 2.4e-7 = 1.0e-5 (IQ) and 42.9 x 6.0e-8 = 2.6e-6
+// (float), plus the loop's own roundings (1e-7). The bound is 2e-5 for IQ (1.1e-5 derived, the measured 5.3e-6 inside it) and 2e-5 for
+// float (2.7e-6 derived). The d axis carries the speed in crossD dTheta iq = 4.29 x 0.005 x 0.3 coupling, bounded by the same count.
+// The closed-form currents: the d current is zero to within 0.05 of the reference, the q current to within 5 percent of it; the
+// integrator's stall, where the increment Ki Ts e rounds to zero in IQ, is at e = 2^-25 / (Ki Ts) = 9.4e-6 A, far inside that.
 template<typename T>
 void DecoupledSteadyChecks(const char* name, double bound) {
 	DecoupledLoop<T> loop;
@@ -334,6 +358,13 @@ void DecoupledSteadyChecks(const char* name, double bound) {
 
 
 // The float and IQ loops against the double loop, over the same inputs (quantized to each type).
+// Derivation of the bounds, for 1000 ticks. The double loop and the typed loop see the same measurements, and the PI integrator
+// carries its rounding without damping in this comparison, so the errors add up over the ticks. Per tick the integrator is rounded
+// once at its add (the increment Ki Ts e is about 1e-3 and rounds below that), and the outputs carry a few more roundings of values
+// below 0.5. The integrator is below 0.5 in magnitude here, so an add rounds by at most half an ulp: float 2^-25 / 2 = 1.5e-8 (the
+// ulp of [0.25, 0.5) is 2^-25), IQ<24> half an LSB, 2^-25 = 3.0e-8. Worst case over 1000 adds: float 1000 x 1.5e-8 = 1.5e-5, and the
+// products add about 1.5e-5 more, so the bound is 5e-5; IQ 1000 x 3.0e-8 = 3.0e-5 from the integrator, 3.0e-5 from the products, so the
+// bound is 1e-4. The measured errors (float 2.5e-6, IQ 5.8e-6) are inside; the worst case is the count, not an expectation.
 template<typename T>
 void PrecisionChecks(const char* name, double bound) {
 	DecoupledLoop<double> referenceDecoupled;
@@ -414,7 +445,9 @@ void MaxonChecks() {
 	FirstOrderChecks<float, MaxonLoop<float>>("float, maxon set", setup, 1e-4);
 	FirstOrderChecks<IQ<24, 64>, MaxonLoop<IQ<24, 64>>>("IQ24 table 64, maxon set", setup, 2e-4);
 
-	// The torque of the steady current on the rotor: 1.5 p psi iq, which is ke I for the sourced set.
+	// The torque check is an identity, not a measurement. With psi = ke / (sqrt3 p) and iq = (2 / sqrt3) I, the torque
+	// 1.5 p psi iq = 1.5 ke (2/3) I = ke I exactly, so the Pmsm model on the sourced set returns ke I for the current I = 2 A. The
+	// double rounding of the four products is about 1e-17 of 0.067 N m; the bound is 1e-12, and it checks the constants, not the loop.
 	Simulation::Pmsm<double>::Parameters parameters;
 	parameters.resistance = resistance;
 	parameters.ld = inductance;
@@ -435,7 +468,7 @@ void MaxonChecks() {
 	double catalogueTorque = Maxon::TorqueConstant * currentAmplitude;
 	char label[128];
 	std::snprintf(label, sizeof label, "torque 1.5 p psi iq of the sourced set is ke I for I = 2 A");
-	FOCCheck::Report(label, std::fabs(bus.torque - catalogueTorque), 1e-9, __LINE__);
+	FOCCheck::Report(label, std::fabs(bus.torque - catalogueTorque), 1e-12, __LINE__);
 }
 
 }
@@ -449,14 +482,14 @@ int main() {
 	DecouplingIdentity<float>("float", 1e-6);
 	DecouplingIdentity<IQ<24, 64>>("IQ24 table 64", 2e-5);
 	DecoupledSteadyChecks<float>("float", 2e-5);
-	DecoupledSteadyChecks<IQ<24, 64>>("IQ24 table 64", 2e-4);
+	DecoupledSteadyChecks<IQ<24, 64>>("IQ24 table 64", 2e-5);
 
 	CircleChecks<float, PlainLoop<float>>("float, sine PWM", 0.5, 1e-6);
 	CircleChecks<float, SpaceLoop<float>>("float, space vector", 0.5773502691896258, 1e-6);
-	CircleChecks<IQ<24, 64>, PlainLoop<IQ<24, 64>>>("IQ24 table 64, sine PWM", 0.5, 1e-4);
+	CircleChecks<IQ<24, 64>, PlainLoop<IQ<24, 64>>>("IQ24 table 64, sine PWM", 0.5, 5e-7);
 
 	PrecisionChecks<float>("float", 5e-5);
-	PrecisionChecks<IQ<24, 64>>("IQ24 table 64", 5e-4);
+	PrecisionChecks<IQ<24, 64>>("IQ24 table 64", 1e-4);
 
 	NonFiniteInputChecks<float>("float");
 	NonFiniteInputChecks<double>("double");

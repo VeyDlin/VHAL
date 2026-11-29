@@ -269,7 +269,10 @@ void OpenLoopRun(const char* name, double hertz, int ticks, double bound) {
 		loop.Resolve();
 	}
 
-	double scaled = ticks * hertz / 20000.0;
+	// The loop reads the frequency in the number type (100.3 is 100.300003 in float), so the reference takes that value. Test-side
+	// correction: the first version used 100.3 exactly; the difference is 3e-6 Hz, 1.5e-7 turn over 1000 ticks, inside the bound but
+	// outside the derivation above, so the reference now uses the quantized frequency and the derivation holds as written.
+	double scaled = ticks * FOCCheck::Quantized<T>(hertz) / 20000.0;
 	double theta = scaled - std::floor(scaled);
 	char label[96];
 	std::snprintf(label, sizeof label, "OpenLoop angle after %d ticks at %g Hz %s", ticks, hertz, name);
