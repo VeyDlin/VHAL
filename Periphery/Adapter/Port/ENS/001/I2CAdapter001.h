@@ -174,7 +174,7 @@ private:
 					if (registerAddressSize == 2 && asyncRegAddrBytesSent == 0) {
 						i2cHandle->I2C_DR = ByteConverter::GetHigh(registerAddress);
 					} else {
-						i2cHandle->I2C_DR = registerAddress & 0xFF;
+						i2cHandle->I2C_DR = ByteConverter::GetLow(registerAddress);
 					}
 					asyncRegAddrBytesSent++;
 				} else {
@@ -440,7 +440,7 @@ public:
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = address & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetLow(address);
 		}
 
 		// Send data bytes
@@ -517,7 +517,7 @@ public:
 				i2cHandle->I2C_CR1 |= (1 << 4); // STOP
 				return ResultStatus::error;
 			}
-			i2cHandle->I2C_DR = address & 0xFF;
+			i2cHandle->I2C_DR = ByteConverter::GetLow(address);
 		}
 
 		// Wait for BTF before RESTART (byte must finish transmitting)
