@@ -66,7 +66,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
-# The three tests above built with VHAL_SINGLE_CORE, so the singleWriter rings take their compiler-fence form.
+# The three tests below built with VHAL_SINGLE_CORE, so the singleWriter rings take their compiler-fence form.
 vhal_test(
   TestSingleCoreRingModes.cpp
   INCLUDES

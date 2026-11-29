@@ -181,6 +181,16 @@ void TestEmpty() {
 }
 
 
+// The empty spans of the other access modes: a push and a pop of nothing, with null data, move 0 elements and leave the ring empty.
+template <RingAccess Access>
+void TestEmptySpan() {
+	RingBuffer<uint8, 8, Memory::Inside, Access> ring;
+	RB_EQ(ring.Push(std::span<const uint8>()), 0);
+	RB_EQ(ring.Pop(std::span<uint8>()), 0);
+	RB_EXPECT(ring.IsEmpty());
+}
+
+
 void TestPartialPushAndPop() {
 	Ring8 ring;
 	std::array<uint8, 3> three = { 1, 2, 3 };
@@ -410,6 +420,8 @@ int main() {
 	TestWrapAround();
 	TestFull();
 	TestEmpty();
+	TestEmptySpan<RingAccess::singleWriter>();
+	TestEmptySpan<RingAccess::callerLocked>();
 	TestPartialPushAndPop();
 	TestMarkedReads();
 	TestSectionCount();
