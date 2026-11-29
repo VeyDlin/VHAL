@@ -13,15 +13,17 @@
 // 5.3e-5 at Q16, against the bounds 5e-7, 5e-6 and 1e-4 (1.5 to 2.4 times the count).
 // Float, forward, counted: the angle 2 pi theta has an error of at most 4.1e-7 rad (the float constant 2 pi is 1.75e-7 low, and the
 // product with theta rounds by half an ulp of values in [4, 8), 2.4e-7). Its effect is the derivative |alpha| + |beta|, whose largest
-// value over the sweep is 1.62, so 6.6e-7. The float sine and cosine are within one ulp of values up to 1 (6e-8 each), scaled by the
-// inputs (1.3 and 0.9): 1.0e-7. The two products and the sum round by half an ulp each: 1.8e-7. Total 9.4e-7.
+// value over the sweep is 1.62, so 6.6e-7. The float sine and cosine are within 9.5e-8 of the exact values (the derived bound of
+// Trig.h), scaled by |alpha| + |beta| <= 1.62: 1.5e-7. The two products and the sum round by half an ulp each: 1.8e-7. Total 9.9e-7.
 // Float, inverse, counted: the inputs are the quantized d and q, which the reference takes exact, so the input rounding adds 1.2e-7.
 // The sensitivity of the inverse is |d| + |q| = sqrt2 |(alpha, beta)|, at most sqrt2 * 1.30 = 1.84, so the angle term is 7.5e-7; the
-// sine and cosine terms (6e-8 each, scaled by |d| and |q| up to 1.3) add 1.6e-7; the two products and the sum add 1.8e-7. Total
-// 1.2e-6, which is the float bound of the Park sweep. The sweep's largest measured error is 5.2e-7.
+// sine and cosine terms (9.5e-8 each, scaled by |d| and |q| up to 1.3) add 2.5e-7; the two products and the sum add 1.8e-7. Total
+// 1.30e-6, which is the float bound of the Park sweep (it was 1.2e-6 with the sine and cosine at 6e-8). The sweep's largest measured
+// error is 5.2e-7.
 // The float bound of the one-turn identity (1e-6) counts the rounding of turns + 1 (half an ulp of [1, 2): 3.8e-7 rad with 2 pi), the
 // constant's 1.75e-7, and the two products' 2.4e-7 each: 8.7e-7 rad, times the sensitivity 0.9 of the check's inputs (0.6, -0.3),
-// 7.8e-7, plus 1.5e-7 of sine and sums: 9.3e-7, within 1e-6.
+// 7.8e-7; the sine and cosine of the two angles (9.5e-8 each, scaled by 0.9, for both evaluations) add 1.7e-7 and the sums 0.4e-7:
+// 9.9e-7, within 1e-6.
 // Two identities are checked on top of the formulas: an angle one turn ahead gives the same output (exactly for IQ,
 // where the raw value wraps in the 32-bit phase; within the float rounding for float), and the binary table of SinPhase with
 // 64 entries is within one LSB of the sine in double for IQ<24>, the bound of the IQTrig comment.
@@ -127,7 +129,7 @@ void SinPhaseTableChecks(double bound) {
 
 
 int main() {
-	ParkTurnsChecks<float>("float", 1.2e-6);
+	ParkTurnsChecks<float>("float", 1.3e-6);
 	ParkTurnsChecks<IQ<16>>("IQ16", 1e-4);
 	ParkTurnsChecks<IQ<20>>("IQ20", 5e-6);
 	ParkTurnsChecks<IQ<24>>("IQ24", 5e-7);
