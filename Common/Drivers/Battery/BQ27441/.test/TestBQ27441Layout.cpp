@@ -47,7 +47,7 @@ public:
 	ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8* writeData, uint32 dataSize) override {
 		(void)device;
 		(void)addressSize;
-		if (address == 0x00) {
+		if (address == 0x00 && dataSize == 2) {
 			uint16 subcommand = static_cast<uint16>(writeData[0] | (static_cast<uint16>(writeData[1]) << 8));
 			controlSubcommands.push_back(subcommand);
 			if (subcommand == 0x0013) {
