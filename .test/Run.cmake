@@ -284,7 +284,7 @@ execute_process(
   RESULT_VARIABLE vhalTestResult)
 
 # With a module filter, a build error in a module that is not selected does not count: the executable of a selected target that
-# fails to build was removed after the build, so its test finds no executable, CTest reports it Not Run, and the run fails.
+# fails to build is removed after the build (above), so its test finds no executable, CTest reports it Not Run, and the run fails.
 # Without a filter every target is needed, so a build error fails the run.
 if(NOT vhalBuildResult EQUAL 0 AND vhalModules)
   message("The build reported errors (${vhalBuildResult}). Only the selected tests decide the result: a test whose executable is missing is Not Run.")
