@@ -25,7 +25,7 @@ Speed loop;
 
 
 int SizeRun(int step) {
-	loop.SetSpeedReference(0.25f);
+	loop.SetSpeedReference(IQ<24, 64>::FromRaw(1 << 22));
 	loop.SetMechanicalAngle(IQ<24, 64>::FromRaw(step << 22))
 		.SetPhaseCurrents(IQ<24, 64>::FromRaw(1 << 22), IQ<24, 64>::FromRaw(-(1 << 21)))
 		.Resolve();

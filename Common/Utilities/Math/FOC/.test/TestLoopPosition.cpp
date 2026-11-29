@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 
 
 // Host checks for the position loop (Position, feeding SpeedLoop) with the CyclicInput form and the multi-turn count.
@@ -185,6 +186,26 @@ void CountLimitChecks() {
 		}
 		if (tick == 318) {
 			normalBefore = !allHalf;
+			// Derived before the run. At tick 318 the shaft is at 127.2 turns: count 127, fraction 0.2, so theta = 0.2 turn. The count
+			// reaches its limit on this tick, and the position controller does not run on it (the overflow return of Step): its reference
+			// is the one of tick 317, where the shaft was at 126.8 turns (count 126), error -126.8, output 0.5 x -126.8 = -63.4 turns per
+			// second, a speed reference of -63.4 / 1000 = -0.0634 turn per period. The speed measured in the period is 0.4 turn (the change
+			// of this tick, wrapped), so the SpeedScale output, the voltage vq, is -0.0634 - 0.4 = -0.4634. SinePwm at (vd, vq) = (0, vq):
+			// alpha = -vq sin(2 pi 0.2), beta = vq cos(2 pi 0.2), and the duties are 0.5 + alpha, 0.5 - alpha / 2 + (sqrt3/2) beta,
+			// 0.5 - alpha / 2 - (sqrt3/2) beta. The bound is 1e-5: about ten roundings of an IQ<24> LSB (6e-8) and the table sine.
+			const double vq = -0.0634 - 0.4;
+			const double theta = 2.0 * std::numbers::pi * 0.2;
+			const double alpha = -vq * std::sin(theta);
+			const double beta = vq * std::cos(theta);
+			const double expected[3] = {0.5 + alpha, 0.5 - alpha / 2.0 + sqrt3Half * beta, 0.5 - alpha / 2.0 - sqrt3Half * beta};
+			double worst = 0.0;
+			for (int phase = 0; phase < 3; ++phase) {
+				double error = std::fabs(FOCCheck::ToDouble(servo.Get().duty[phase]) - expected[phase]);
+				if (error > worst) {
+					worst = error;
+				}
+			}
+			FOCCheck::Report("the duties at tick 318, before the count limit, are the derived values", worst, 1e-5, __LINE__);
 		}
 		if (tick == 319) {
 			zeroAfter = allHalf;
@@ -194,7 +215,137 @@ void CountLimitChecks() {
 }
 
 
+// (U) Units. The position output is mechanical turns per second, the speed reference is electrical: with four pole pairs, a
+// position output of 0.1 turn per second is 0.4 electrical turns per second. The shaft is still at zero, the reference is 0.1 turn
+// (cyclic), P = 1 for the position, the speed controller (1000 Hz, P = 1) and the current controller (P = 1, 1000 Hz). The speed
+// reference per period is 0.4 / 1000 = 4e-4, the speed output (the iq reference, zero speed) is 4e-4, and the current loop's q output
+// is 4e-4 (Kc = 1, zero current). At electrical angle zero the duty of phase b is 0.5 + (sqrt3/2) 4e-4 = 0.5003464. Without the pole
+// pairs the duty would be 0.5 + (sqrt3/2) 1e-4 = 0.5000866, 2.6e-4 away. Bound 3e-7: each of the four quantities is rounded once or
+// truncated (the division by 1000 truncates to the raw LSB, 6e-8) and the duty gains at most 0.87 of an error, so the error is below 2e-7.
+template<typename T>
+void UnitChecks(const char* name) {
+	using Position = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).CyclicInput(0.0f, 1.0f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Speed>(1).template Position<Position>(1).SinePwm();
+	}>;
+
+	Loop loop;
+	loop.SetPositionReference(0.1f);
+	for (int tick = 0; tick < 4; ++tick) {
+		loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	}
+	char label[160];
+	std::snprintf(label, sizeof label, "the position output in mechanical turns is multiplied by the pole pairs (duty of phase b) %s", name);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - (0.5 + sqrt3Half * 4e-4)), 3e-7, __LINE__);
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::ok, "the speed reference of the units check is accepted", __LINE__);
+}
+
+
+// (S) A speed reference that the position refuses is readable: the error is 0.45 turn (cyclic, no wrap), P = 100 gives 45 mechanical
+// turns per second, and with four pole pairs and a speed rate of 1 the reference per period is 180, beyond the 128 of iq24, so it is
+// outOfRange and not written. The duty is then the duty of a zero speed reference (0.5), and the status reads outOfRange. Only an IQ
+// refuses this way. The bound of the duty is 1e-6.
+void RefusedStatusChecks() {
+	using T = IQ<24, 64>;
+	using Position = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(100.0f).CyclicInput(0.0f, 1.0f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Speed>(1).template Position<Position>(1).SinePwm();
+	}>;
+
+	Loop loop;
+	loop.SetPositionReference(0.45f);
+	for (int tick = 0; tick < 3; ++tick) {
+		loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	}
+	FOCCheck::Expect(loop.SpeedReferenceStatus() == ResultStatus::outOfRange,
+		"a position speed reference beyond the range is refused and reads outOfRange", __LINE__);
+	FOCCheck::Report("a refused position speed reference keeps the speed reference at zero (duty of phase b 0.5)",
+		std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - 0.5), 1e-6, __LINE__);
+}
+
+
+// (M) Multi-turn position in float. The shaft starts at 0.5 turn and moves forward by 0.25 per tick to 1.5 turns, so the count goes to
+// one at the wrap at 1.0. The reference is 0.5 turn, P = 0.5 for the position, so the error at rest is 0.5 - 1.5 = -1.0 and the output
+// -0.5 turn per second. The speed controller (1000 Hz, P = 1, no speed at rest) gives the voltage -0.5 / 1000 = -5e-4. At rest theta is
+// 0.5 turn: alpha = -vq sin(pi) = 0, beta = vq cos(pi) = 5e-4, so the duty of phase b is 0.5 + (sqrt3/2) 5e-4 = 0.5004330 and phase a
+// is 0.5. The bound is 1e-6: the float rounding of these values is below 1e-7.
+void MultiTurnFloatChecks() {
+	using Position = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(0.5f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().AbsoluteSensor(1).VoltageMode().SinePwm().template Position<Position>(1).template SpeedScale<Speed>(1);
+	}>;
+
+	Loop loop;
+	loop.SetPositionReference(0.5f);
+	const float path[5] = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f};
+	for (float turns : path) {
+		loop.SetMechanicalAngle(turns).Resolve();
+	}
+	loop.SetMechanicalAngle(1.5f).Resolve();
+	char label[160];
+	std::snprintf(label, sizeof label, "multi-turn position in float: the count follows the wrap at 1.0, duty of phase b %s", "float");
+	FOCCheck::Report(label, std::fabs(static_cast<double>(loop.Get().duty[1]) - (0.5 + sqrt3Half * 5e-4)), 1e-6, __LINE__);
+	FOCCheck::Report("multi-turn position in float: duty of phase a is 0.5 at rest", std::fabs(static_cast<double>(loop.Get().duty[0]) - 0.5),
+		1e-6, __LINE__);
+}
+
+
+// (C) SpeedScale under a cyclic Position: the shaft is at 0.05 and the reference is 0.95, the short way is -0.1 turn, P = 2 gives
+// -0.2 turn per second; the speed controller (rate 10 Hz, P = 10) gives vq = 10 x (-0.2 / 10) = -0.2. The zero offset is the shaft's
+// 0.05, so theta is zero, and the duty of phase b is 0.5 - (sqrt3/2) 0.2 = 0.3267949. The bound is 2e-5.
+void ScaleUnderCyclicChecks() {
+	using T = IQ<24, 64>;
+	using Position = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(2.0f).CyclicInput(0.0f, 1.0f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(10.0f).FixedRate(10);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).Zero(0.05f).VoltageMode().SinePwm()
+			.template Position<Position>(1).template SpeedScale<Speed>(1);
+	}>;
+
+	Loop loop;
+	loop.SetPositionReference(0.95f);
+	for (int tick = 0; tick < 3; ++tick) {
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.05)).Resolve();
+	}
+	char label[160];
+	std::snprintf(label, sizeof label, "SpeedScale under a cyclic Position takes the short way: duty of phase b %s", "IQ24 table 64");
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[1]) - (0.5 - sqrt3Half * 0.2)), 2e-5, __LINE__);
+}
+
+
 int main() {
+	UnitChecks<float>("float");
+	UnitChecks<IQ<24, 64>>("IQ24 table 64");
+	RefusedStatusChecks();
+	MultiTurnFloatChecks();
+	ScaleUnderCyclicChecks();
 	CountLimitChecks();
 	ShortWayChecks<float>("float");
 	ShortWayChecks<IQ<24, 64>>("IQ24 table 64");

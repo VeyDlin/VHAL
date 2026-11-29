@@ -59,6 +59,7 @@ struct PositionState {
 	uint32 counter = 0;
 	bool primed = false;
 	bool overflow = false;
+	ResultStatus speedStatus = ResultStatus::ok;
 
 
 	// One tick: the fraction of the mechanical angle, and the whole turns counted from its wraps. A count at the limit of an IQ sets
@@ -90,6 +91,7 @@ struct PositionState {
 		counter = 0;
 		primed = false;
 		overflow = false;
+		speedStatus = ResultStatus::ok;
 	}
 };
 
@@ -167,6 +169,19 @@ struct PositionOf : Position {
 	}
 
 
+	// The pole pairs of the absolute source of the loop: the electrical turns per mechanical turn.
+	template<RealType T, typename Chain>
+	static constexpr uint32 PolePairsOf(const Chain& chain) {
+		if constexpr (Chain::template Has<AbsoluteSensor>) {
+			const typename AbsoluteSensor::template Config<T>& source = chain;
+			return source.polePairs;
+		} else {
+			const typename ResolverAngle::template Config<T>& source = chain;
+			return source.polePairs;
+		}
+	}
+
+
 	// Reads the position, runs the controller at the end of a period, and writes the speed reference of the speed module.
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>&, Bus& bus) {
@@ -198,7 +213,9 @@ struct PositionOf : Position {
 
 		using Speed = SpeedOf<Chain>;
 		typename Speed::template Data<T, Chain>& speed = LoopAccess::template DataOf<Speed>(bus);
-		SetSpeedReference<T>(speed.reference, data.controller.Get(), Speed::Controller::FixedRate());
+		// The output is in mechanical turns per second; the speed reference is electrical, so the output is multiplied by the pole pairs
+		// before it is divided by the rate of the speed controller.
+		data.speedStatus = ScaledOverRate<T>(speed.reference, data.controller.Get(), PolePairsOf<T>(chain), Speed::Controller::FixedRate());
 	}
 
 
@@ -266,6 +283,14 @@ struct PositionRuntime {
 		}
 		data.reference = value;
 		return ResultStatus::ok;
+	}
+
+
+	// The status of the last speed reference the position gave its speed module. A value it refused (outOfRange: the electrical speed
+	// does not fit the number type; invalidParameter: NaN) is not written, and the status says so. It is ok before the first period.
+	ResultStatus SpeedReferenceStatus() {
+		Self& self = static_cast<Self&>(*this);
+		return LoopAccess::template DataOf<Module>(self).speedStatus;
 	}
 };
 

@@ -9,7 +9,7 @@ speed module.
 #include <Utilities/Math/FOC/Loop.h>
 #include <Utilities/Result/ResultStatus.h>
 
-// The single-turn form: CyclicInput takes the short way across the turn. The output is in turns per second of the speed loop.
+// The single-turn form: CyclicInput takes the short way across the turn. The output is in mechanical turns per second.
 using PositionPid = PID::Controller<+[] {
 	return PID::Builder<float>().Proportional(3.0f).Integral(0.2f).CyclicInput(0.0f, 1.0f).OutputLimits(-0.5f, 0.5f).IntegratorLimits(-0.5f, 0.5f).FixedRate(1024);
 }>;
@@ -61,11 +61,21 @@ it gives the zero vector (the `Finite` check reads the flag of the previous tick
 ## Behaviour
 
 The measurement runs at every tick. At the end of each period the controller runs on the feedback, and its output is written to the
-speed module as its reference, converted to turns per period by the speed controller's `FixedRate`: the speed module then holds the
-reference that its own controller tracks. A refused or not yet due period leaves the speed reference as it was.
+speed module as its reference: multiplied by the pole pairs of the absolute source (mechanical to electrical turns per second) and
+divided by the speed controller's `FixedRate` (turns per period). For an IQ this is integer arithmetic on the raw value, truncated
+toward zero to the raw LSB; the quotient must fit the raw range of the type.
+
+A reference that does not fit is refused: the speed module keeps its previous reference, and the status of that refusal is read with
+`SpeedReferenceStatus()` on the loop. It is `outOfRange` when the electrical speed per period does not fit the number type (an IQ<24>
+holds 128 turns per period, so the output is refused beyond 128 times the rate divided by the pole pairs, in turns per second), `invalidParameter` for NaN, and `ok`
+otherwise and before the first period. The status is updated at each period end, so read it after the tick that you want to check.
+
+The count starts at zero at the first tick: the multi-turn position is relative to the power-on angle, not to a zero of the sensor. The
+first tick only sets the previous fraction, so a shaft that is already past a wrap at power-on is counted from there.
 
 ## Equation
 
-With the feedback `y` and the reference `r` in turns, the controller's error is `r - y` (wrapped to half a turn with CyclicInput), and the
-output is `u = PI(e)`, in turns per second of the speed loop. The speed reference of the speed controller is `u / f`, with `f` the rate
-of the speed controller. The count is the number of wraps `n` of the fraction, so `y = n + fraction` in the multi-turn form.
+With the feedback `y` and the reference `r` in mechanical turns, the controller's error is `r - y` (wrapped to half a turn with CyclicInput),
+and the output is `u = PI(e)` in mechanical turns per second. The speed reference is electrical: with `p` pole pairs of the absolute
+source, the speed reference per period of the speed controller is `p u / f`, with `f` the rate of the speed controller (its FixedRate).
+The count is the number of wraps `n` of the fraction, so `y = n + fraction` in the multi-turn form.
