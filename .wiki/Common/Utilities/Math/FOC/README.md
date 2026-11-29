@@ -231,10 +231,11 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
 | smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
 | typical current loop, float, FastTrig, two PI controllers | 1340 | 140 | 6212 | 140 |
-| typical current loop, IQ<24, 64>, two PI controllers | 2592 | 140 | 2644 | 140 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3028 | 152 | 3164 | 152 |
-| typical speed loop, IQ<24, 64>, current loop and speed loop | 2916 | 196 | 3144 | 196 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 4056 | 276 | 7016 | 276 |
+| typical current loop, IQ<24, 64>, two PI controllers | 2644 | 140 | 2644 | 140 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3088 | 152 | 3204 | 152 |
+| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1416 | 128 | 1708 | 128 |
+| typical speed loop, IQ<24, 64>, current loop and speed loop | 3036 | 196 | 3216 | 196 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3888 | 276 | 4232 | 276 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float, FastTrig | 752 | 44 | 5408 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
