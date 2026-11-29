@@ -1,0 +1,254 @@
+#pragma once
+#include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/FOC/LoopBuilder.h>
+#include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
+#include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
+#include <Utilities/Math/FOC/ParkRotation.h>
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/IQMath/IQSqrt.h>
+#include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/SquareRoot.h>
+#include <cmath>
+#include <concepts>
+#include <numbers>
+#include <type_traits>
+
+
+// The current torque path: two PI controllers on the d and q currents of the dq frame. The currents are the stationary currents of
+// CurrentSense, turned by the electrical angle with the Park transformation in turns: id = alpha cos theta + beta sin theta and
+// iq = beta cos theta - alpha sin theta. The voltages are per unit of the bus, so the loop's voltage output is the PI output, with
+// the optional decoupling (Decoupling) added, and then limited to the linear range of the modulator, a circle of radius 1/2 for
+// SinePwm and 1/sqrt3 for SpaceVector (the d axis is limited first, then the q axis to the remaining radius). The modulator then
+// turns (vd, vq) into duties with the same angle.
+//
+// The controllers are PID::Controller types, each configured in its own builder lambda with the number type of the loop. The two
+// controller types are the parameters of the module: CurrentLoop<Id, Iq>() adds CurrentLoopOf<Id, Iq>, which derives from
+// Tag::CurrentLoop, so a loop has at most one of them (a second call, with the same or other controllers, is "given twice").
+namespace FOC {
+
+
+// 1 / sqrt3 in the number type: std::numbers for a float or double, and the float value rounded to an IQ at compile time.
+template<RealType T>
+constexpr T InverseSqrt3() {
+	if constexpr (IQType<T>) {
+		return RealFrom<T>(std::numbers::inv_sqrt3_v<float>);
+	} else {
+		return std::numbers::inv_sqrt3_v<T>;
+	}
+}
+
+
+namespace Tag {
+
+
+struct FastTrig;
+struct SpaceVector;
+
+
+}
+
+
+template<typename Self>
+struct CurrentLoopApi;
+
+
+template<typename Self, typename T, typename Module>
+struct CurrentLoopRuntime;
+
+
+namespace Tag {
+
+
+struct CurrentLoop : ModuleTag<Role::torque, CurrentLoop> {
+	template<typename Self>
+	using Builder = CurrentLoopApi<Self>;
+
+
+	// The derived parameterized modules define the steps and the data: a loop holds one of them.
+};
+
+
+template<typename IdController, typename IqController>
+struct CurrentLoopOf : CurrentLoop {
+	// The angle memory of the decoupling: the previous electrical angle, present only with the Decoupling option.
+	template<RealType T, bool Coupled>
+	struct PreviousAngle {
+		T previous = T(0);
+	};
+
+
+	template<RealType T>
+	struct PreviousAngle<T, false> {
+	};
+
+
+	// The run-time values: the two controllers, the references and the angle memory.
+	template<RealType T, typename Chain>
+	struct Data : PreviousAngle<T, Chain::template Has<Decoupling>> {
+		static_assert(std::is_same_v<typename IdController::Type, T> && std::is_same_v<typename IqController::Type, T>,
+			"FOC: the current controllers have the number type of the loop");
+
+		IdController idController;
+		IqController iqController;
+		T idReference = T(0);
+		T iqReference = T(0);
+	};
+
+
+	template<typename Self, typename T>
+	using Runtime = CurrentLoopRuntime<Self, T, CurrentLoopOf<IdController, IqController>>;
+
+
+	// The electrical angle difference of the tick, in turns, wrapped to [-1/2, 1/2): the speed per tick.
+	template<RealType T>
+	static constexpr T WrapTurns(T turns) {
+		if (turns > T(0.5)) {
+			return turns - T(1);
+		}
+		if (turns < T(-0.5)) {
+			return turns + T(1);
+		}
+		return turns;
+	}
+
+
+	// Park in turns, the two controllers, the decoupling terms, and the circle limit.
+	template<typename Chain, typename Bus>
+	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>& state, Bus& bus) {
+		using T = typename Chain::ValueType;
+		constexpr bool fastTrigged = Chain::template Has<FastTrig>;
+		constexpr bool coupled = Chain::template Has<Decoupling>;
+		constexpr bool spaceVector = Chain::template Has<Tag::SpaceVector>;
+
+		Data<T, Chain>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+		const typename Tag::CurrentSense::template Data<T, Chain>& sense = LoopAccess::template DataOf<Tag::CurrentSense>(bus);
+
+		T id = T(0);
+		T iq = T(0);
+		ForwardPark<T, fastTrigged>(sense.alpha, sense.beta, state.theta, id, iq);
+
+		data.idController.SetReference(data.idReference).SetFeedback(id).Resolve();
+		data.iqController.SetReference(data.iqReference).SetFeedback(iq).Resolve();
+		T vd = data.idController.Get();
+		T vq = data.iqController.Get();
+
+		if constexpr (coupled) {
+			const typename Decoupling::template Config<T>& coupling = chain;
+			T turns = WrapTurns<T>(state.theta - data.previous);
+			data.previous = state.theta;
+			if constexpr (IQType<T>) {
+				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h.
+				int64 wideD = static_cast<int64>(vd.raw) - T::WideScaleExact(coupling.crossD.WideMultiply(turns), iq);
+				int64 wideQ = static_cast<int64>(vq.raw)
+					+ T::WideScaleExact(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
+				vd = T::FromWide(wideD);
+				vq = T::FromWide(wideQ);
+			} else {
+				vd -= coupling.crossD * turns * iq;
+				vq += turns * ((coupling.crossQd * id) + coupling.crossPsi);
+			}
+		}
+
+		constexpr T limit = spaceVector ? InverseSqrt3<T>() : RealFrom<T>(0.5f);
+		if (vd > limit) {
+			vd = limit;
+		}
+		if (vd < -limit) {
+			vd = -limit;
+		}
+		T radicand = (limit * limit) - (vd * vd);
+		if (radicand < T(0)) {
+			radicand = T(0);
+		}
+		T vqLimit = T(0);
+		if constexpr (IQType<T>) {
+			vqLimit = sqrt(radicand);
+		} else {
+			vqLimit = SquareRoot(radicand);
+		}
+		if (vq > vqLimit) {
+			vq = vqLimit;
+		}
+		if (vq < -vqLimit) {
+			vq = -vqLimit;
+		}
+
+		state.vd = vd;
+		state.vq = vq;
+	}
+
+
+	// The controllers and the references back to zero, and the angle memory too.
+	template<typename Bus>
+	static constexpr void Reset(Bus& bus) {
+		using T = typename Bus::ValueType;
+		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+		data.idController.Reset();
+		data.iqController.Reset();
+		data.idReference = T(0);
+		data.iqReference = T(0);
+		if constexpr (Bus::Config::template Has<Decoupling>) {
+			data.previous = T(0);
+		}
+	}
+
+
+	// A NaN or infinite reference gives the zero vector for the tick (float and double; IQ has no such value).
+	template<typename Bus>
+	static constexpr bool Finite(Bus& bus) {
+		using T = typename Bus::ValueType;
+		if constexpr (IQType<T>) {
+			return true;
+		} else {
+			const Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
+			return std::isfinite(data.idReference) && std::isfinite(data.iqReference);
+		}
+	}
+
+
+	template<typename Chain>
+	static constexpr void Validate(const Chain&) {
+		Require<"FOC: CurrentLoop needs CurrentSense">(Chain::template Has<Tag::CurrentSense>);
+	}
+};
+
+
+}
+
+
+// The builder method of the current loop. The controllers are given as types; each is a PID::Controller of the loop's number type.
+template<typename Self>
+struct CurrentLoopApi {
+	template<typename IdController, typename IqController>
+	constexpr auto CurrentLoop() const {
+		const Self& self = static_cast<const Self&>(*this);
+		if constexpr (Self::template Has<Tag::CurrentLoop>) {
+			Require<"FOC: CurrentLoop is given twice">(false);
+			return self;
+		} else {
+			Require<"FOC: the current controllers have the number type of the loop">(
+				std::is_same_v<typename IdController::Type, typename Self::ValueType>
+				&& std::is_same_v<typename IqController::Type, typename Self::ValueType>);
+			using Module = Tag::CurrentLoopOf<IdController, IqController>;
+			return self.template Add<Module>(typename Module::template Config<typename Self::ValueType>{});
+		}
+	}
+};
+
+
+// The run-time setter of the current references, per unit of the bus in the dq frame (id, iq in amperes). The references are the
+// set points of the controllers: a NaN or infinite value gives the zero vector for the tick.
+template<typename Self, typename T, typename Module>
+struct CurrentLoopRuntime {
+	Self& SetCurrentReference(T id, T iq) {
+		Self& self = static_cast<Self&>(*this);
+		typename Module::template Data<T, typename Self::Config>& data = LoopAccess::template DataOf<Module>(self);
+		data.idReference = id;
+		data.iqReference = iq;
+		return self;
+	}
+};
+
+
+}

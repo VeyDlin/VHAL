@@ -3,7 +3,7 @@
 # m0_ probe defines SizeRunRaw on the raw values of IQ<24>, so that the table holds no conversion of a float. Each probe is linked with the
 # entry of its kind (SizeMain.cpp or SizeMainRaw.cpp), and a row is the linked image of the probe minus the image of the entry linked with
 # the baseline of its kind (SizeBaseline.cpp or SizeBaselineRaw.cpp). So the table gives the cost of the block and the shared library code
-# it reaches (sqrt, cbrt and the float helpers), and not of the entry. Text is the flash cost, and RAM is the data plus bss of the image: the C library's math
+# it reaches (the square root of SquareRoot.h, cbrt and the float helpers), and not of the entry. Text is the flash cost, and RAM is the data plus bss of the image: the C library's math
 # keeps its error state there, so a probe that takes a square root shows that state. The script fails when a probe does not build. It
 # prints the VHAL_SKIP marker and returns when the ARM compiler is absent or older than GCC 14.
 cmake_minimum_required(VERSION 3.25)

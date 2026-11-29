@@ -51,6 +51,12 @@ PID: DeadZone needs CyclicInput(min, max)
 
 Builder methods take a `float` or a `double` (converted to the number type); an `IQ` takes a `float` only.
 
+An IQ step sums its terms in a 64-bit raw value of the same scale, so a term beyond the range of the type does not saturate before the
+sum is complete: the sum saturates once, at the output, and the output limits then clamp it as they always do. Each wide term (P, D and
+I) is clamped to +-2^(62 - 2Q) in real units, which is about +-16384 for `iq24`. That lies far outside the range of the type (+-128), so
+the clamp changes a term only beyond it. A sum is wrong only when a term beyond the bound is brought back into the range by an opposing
+term; a float or double is not clamped and has no such limit.
+
 ## Cost
 
 The table is measured with `vhal_size` (the test `PID.size.Size`), at `-Os`, as the controller's text and its RAM (the controller object)
@@ -59,9 +65,17 @@ part as it is used.
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---------------|--------:|-------:|---------:|--------:|
-| Smallest PI, `FixedRate` | 120 | 32 | 3324 | 32 |
-| PI with integrator limit, output limits and output rate limit | 280 | 44 | 4008 | 44 |
-| Largest configuration: every module, variable rate | 1676 | 152 | 6356 | 152 |
-| IQ PI (`iq24`), `FixedRate` | 456 | 32 | 3164 | 32 |
+| Smallest PI, `FixedRate` | 108 | 32 | 3312 | 32 |
+| PI with integrator limit, output limits and output rate limit | 268 | 44 | 3996 | 44 |
+| Largest configuration: every module, variable rate | 1692 | 152 | 6400 | 152 |
+| IQ PI (`iq24`), `FixedRate` | 356 | 32 | 3068 | 32 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
+
+The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364). Attributed by
+symbol (the object of `Largest.cpp` built with the same flags, before and after): the whole difference is in `SizeRun`, which is the
+only symbol that changes; the undefined references are the same. In that configuration `SizeRun` calls `SetSamplingFrequency(1000)`, and
+its split into `CheckSamplingFrequency` and the apply step (R1: a refused rate is returned before anything is set) costs about 68 bytes
+(M4) and 100 bytes (M0+) for the check. The rest of the row, the apply and the other calls of `SizeRun`, is 52 bytes (M4) and 64 bytes
+(M0+) below the base (measured by building the row without the check); that part is not split further. The net is the difference above.
+Accepted under R1: the check-then-apply rate setter is the cause of the growth.

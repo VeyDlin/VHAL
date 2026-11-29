@@ -175,6 +175,8 @@ public:
 	using Config = decltype(Make());
 	using Type = typename Config::ValueType;
 	using Handler = Callback::Delegate<void(Controller&)>;
+	// The number a step's terms are summed in: an IQ type sums in a 64-bit raw value of its scale, a float or double in the type itself.
+	using Sum = std::conditional_t<IQType<Type>, int64, Type>;
 
 
 	template<typename Module>
@@ -185,6 +187,10 @@ public:
 	static constexpr bool constantProportional = Has<Tag::Proportional> && !Has<Tag::GainSchedule>;
 	static constexpr bool constantIntegral = Has<Tag::Integral> && !Has<Tag::GainSchedule>;
 	static constexpr bool constantDerivative = Has<Tag::Derivative> && !Has<Tag::GainSchedule>;
+	// An IQ derivative without a filter or a schedule keeps the step coefficient Kd / Ts, so a short period is not a quotient by a few LSB.
+	static constexpr bool stepDerivative = Has<Tag::Derivative> && IQType<Type> && !Has<Tag::DerivativeFilter> && !Has<Tag::GainSchedule>;
+	// An IQ schedule keeps, for every row, the coefficients Ki Ts and Kd / Ts at the current rate: a scheduled step never divides by Ts.
+	static constexpr bool stepSchedule = Has<Tag::GainSchedule> && IQType<Type>;
 
 
 private:
@@ -193,6 +199,8 @@ private:
 	static constexpr Type configProportional = Make().settings.proportional;
 	static constexpr Type configIntegral = Make().settings.integral;
 	static constexpr Type configDerivative = Make().settings.derivative;
+	static constexpr SetupReal<Type> configDerivativeReal = Make().settings.derivativeReal;
+	static constexpr SetupReal<Type> configIntegralReal = Make().settings.integralReal;
 	static constexpr Type configFilterFrequency = Make().settings.filterFrequency;
 	static constexpr Type configBackCalculation = Make().settings.backCalculation;
 	static constexpr Type configOutputMin = Make().settings.outputMin;
@@ -216,6 +224,9 @@ private:
 	static constexpr Type configScheduleValue = Make().settings.scheduleValue;
 	static constexpr uint32 configFrequency = Make().settings.frequency;
 	static constexpr auto configSchedule = Make().schedule;
+	// The rows of the schedule with their step coefficients (an IQ schedule), or a one-row table that is never used.
+	using ScheduleSteps = std::conditional_t<Has<Tag::GainSchedule>, typename Config::ScheduleType, Table<Type, 1>>;
+	static constexpr std::size_t scheduleRows = std::extent_v<decltype(ScheduleSteps::rows)>;
 	static_assert(Make().Check(), "PID: the builder does not pass its rules");
 
 
@@ -227,6 +238,9 @@ private:
 	[[no_unique_address]] Part<Tag::Integral, constantIntegral, Type> integralGain;
 	[[no_unique_address]] Part<Tag::Integral, Has<Tag::Integral>, Type> integrator;
 	[[no_unique_address]] Part<Tag::Derivative, constantDerivative, Type> derivativeGain;
+	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, Type> derivativeStep;
+	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, SetupReal<Type>> derivativeValue;
+	[[no_unique_address]] Part<Tag::GainSchedule, stepSchedule, ScheduleSteps> scheduleSteps;
 	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, Type> previousSource;
 	[[no_unique_address]] Part<Tag::DerivativeFilter, Has<Tag::DerivativeFilter>, FilterState<Type>> derivativeFilter;
 	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
@@ -249,10 +263,17 @@ public:
 			proportional.value = configProportional;
 		}
 		if constexpr (constantIntegral) {
-			integralGain.value = configIntegral;
+			integralGain.value = ConfigIntegralValue();
 		}
 		if constexpr (constantDerivative) {
 			derivativeGain.value = configDerivative;
+		}
+		if constexpr (stepDerivative) {
+			derivativeValue.value = configDerivativeReal;
+			derivativeStep.value = ConfigDerivativeStep();
+		}
+		if constexpr (stepSchedule) {
+			FormScheduleSteps(InitialSamplingTime(), scheduleSteps.value);
 		}
 		if constexpr (Has<Tag::OutputLimits>) {
 			outputLimits.value.minimum = configOutputMin;
@@ -399,27 +420,81 @@ public:
 	}
 
 
-	Controller& SetIntegral(Type value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
-		integralGain.value = value;
-		return *this;
+	// The integral gain. With a fixed rate the stored coefficient Ki Ts is formed here, in the real type of the setup, and a coefficient
+	// beyond the range of the number type is refused with outOfRange; the old gain stays. A variable rate stores Ki itself.
+	// The answer of SetIntegral for a value, without setting anything.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus CheckIntegral(F value) const requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
+		if (!ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+		if constexpr (!Has<Tag::VariableRate>) {
+			SetupReal<Type> coefficient = static_cast<SetupReal<Type>>(value) * SamplingTimeReal();
+			if (!ValueFits<Type>(coefficient)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		return ResultStatus::ok;
+	}
+
+
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetIntegral(F value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
+		ResultStatus status = CheckIntegral(value);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+		if constexpr (Has<Tag::VariableRate>) {
+			integralGain.value = ToNumber<Type>(value);
+		} else {
+			integralGain.value = RealFrom<Type>(static_cast<SetupReal<Type>>(value) * SamplingTimeReal());
+		}
+		return ResultStatus::ok;
 	}
 
 
 	// The derivative gain. With a derivative filter the stored coefficient is recomputed: a gain whose coefficient is beyond the range of the
 	// number type is refused with outOfRange, and the old gain stays.
+	// The answer of SetDerivative for a value, without setting anything: a value whose filter coefficient or step coefficient is beyond the
+	// range of the number type is outOfRange.
 	template<typename F> requires SetterValue<F, Type>
-	ResultStatus SetDerivative(F value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
+	ResultStatus CheckDerivative(F value) const requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
 		if (!ValueFits<Type>(value)) {
 			return ResultStatus::outOfRange;
 		}
-		Type previous = derivativeGain.value;
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			using Real = SetupReal<Type>;
+			Real corner = static_cast<Real>(configFilterFrequency);
+			Real coefficient = static_cast<Real>(ToNumber<Type>(value)) * corner / (Real(1) + corner * SamplingTimeReal());
+			if (!ValueFits<Type>(coefficient)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (stepDerivative) {
+			Type step = Type(0);
+			if (!DerivativeStepAt(static_cast<SetupReal<Type>>(value), SamplingTimeReal(), step)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		return ResultStatus::ok;
+	}
+
+
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus SetDerivative(F value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
+		ResultStatus status = CheckDerivative(value);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 		derivativeGain.value = ToNumber<Type>(value);
 		if constexpr (Has<Tag::DerivativeFilter>) {
-			ResultStatus status = StoreFilterCoefficients(SamplingTimeReal());
-			if (status != ResultStatus::ok) {
-				derivativeGain.value = previous;
-				return status;
-			}
+			StoreFilterCoefficients(SamplingTimeReal());
+		}
+		if constexpr (stepDerivative) {
+			derivativeValue.value = static_cast<SetupReal<Type>>(value);
+			Type step = Type(0);
+			DerivativeStepAt(derivativeValue.value, SamplingTimeReal(), step);
+			derivativeStep.value = step;
 		}
 		return ResultStatus::ok;
 	}
@@ -493,30 +568,68 @@ public:
 	// coefficient is beyond the range (outOfRange), or the back-calculation gain reaches Kb Ts = 2 (invalidParameter), is refused, and the
 	// rate stays as it was.
 	ResultStatus SetSamplingFrequency(uint32 hertz) requires (Has<Tag::VariableRate>) {
-		using Real = SetupReal<Type>;
-		Type filterGain = Type(0);
-		Type filterFeedback = Type(0);
-		if (hertz > 0) {
-			if constexpr (Has<Tag::DerivativeFilter>) {
-				if (!FilterCoefficientsAt(Real(1) / static_cast<Real>(hertz), filterGain, filterFeedback)) {
-					return ResultStatus::outOfRange;
-				}
-			}
-			if constexpr (Has<Tag::BackCalculation>) {
-				if (!BackCalculationStableAt(backCalculation.value, hertz)) {
-					return ResultStatus::invalidParameter;
-				}
-			}
+		ResultStatus status = CheckSamplingFrequency(hertz);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
+
+		using Real = SetupReal<Type>;
 		rate.value.frequency = hertz;
-		if (hertz > 0) {
-			rate.value.time = RealFrom<Type>(Real(1) / static_cast<Real>(hertz));
-			if constexpr (Has<Tag::DerivativeFilter>) {
-				derivativeFilter.value.gain = filterGain;
-				derivativeFilter.value.feedback = filterFeedback;
-			}
+		rate.value.time = RealFrom<Type>(Real(1) / static_cast<Real>(hertz));
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			Type filterGain = Type(0);
+			Type filterFeedback = Type(0);
+			FilterCoefficientsAt(Real(1) / static_cast<Real>(hertz), filterGain, filterFeedback);
+			derivativeFilter.value.gain = filterGain;
+			derivativeFilter.value.feedback = filterFeedback;
+		}
+		if constexpr (stepDerivative) {
+			Type step = Type(0);
+			DerivativeStepAt(derivativeValue.value, Real(1) / static_cast<Real>(hertz), step);
+			derivativeStep.value = step;
+		}
+		if constexpr (stepSchedule) {
+			FormScheduleSteps(Real(1) / static_cast<Real>(hertz), scheduleSteps.value);
 		}
 		UpdateHolds();
+		return ResultStatus::ok;
+	}
+
+
+	// The refusal of a rate, without applying it. Zero is invalidParameter: a loop stops with Freezable, not with a rate. A period that is
+	// zero in the type (PeriodFitsRate) is outOfRange, as is a derivative filter's coefficient beyond the range. A back-calculation gain
+	// that reaches Kb Ts = 2 is invalidParameter. Cascade::SetTickFrequency checks every level with this before it applies any.
+	ResultStatus CheckSamplingFrequency(uint32 hertz) const requires (Has<Tag::VariableRate>) {
+		if (hertz == 0) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!PeriodFitsRate<Type>(hertz)) {
+			return ResultStatus::outOfRange;
+		}
+		if constexpr (Has<Tag::DerivativeFilter>) {
+			Type filterGain = Type(0);
+			Type filterFeedback = Type(0);
+			if (!FilterCoefficientsAt(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), filterGain, filterFeedback)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (stepDerivative) {
+			Type step = Type(0);
+			if (!DerivativeStepAt(derivativeValue.value, SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), step)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (stepSchedule) {
+			ScheduleSteps steps{};
+			if (!FormScheduleSteps(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), steps)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (Has<Tag::BackCalculation>) {
+			if (!BackCalculationStableAt(backCalculation.value, hertz)) {
+				return ResultStatus::invalidParameter;
+			}
+		}
 		return ResultStatus::ok;
 	}
 
@@ -618,7 +731,7 @@ private:
 		if constexpr (Has<Tag::VariableRate>) {
 			return rate.value.time;
 		} else {
-			return RealFrom<Type>(1.0f / static_cast<float>(configFrequency));
+			return RealFrom<Type>(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency));
 		}
 	}
 
@@ -629,6 +742,69 @@ private:
 			return SetupReal<Type>(1);
 		} else {
 			return SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency);
+		}
+	}
+
+
+	// The coefficient of the integral step at build time: Ki Ts for a fixed rate with a constant gain (formed in the real type of the setup,
+	// then stored), and Ki itself for a variable rate, which multiplies the step time at each call.
+	static constexpr Type ConfigIntegralValue() {
+		if constexpr (Has<Tag::VariableRate>) {
+			return configIntegral;
+		} else {
+			return RealFrom<Type>(configIntegralReal * (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
+		}
+	}
+
+
+	// The step coefficient Kd / Ts of a fixed rate at build time, or Kd for a variable rate (dt is one until a rate is set).
+	static constexpr Type ConfigDerivativeStep() {
+		if constexpr (Has<Tag::VariableRate>) {
+			return RealFrom<Type>(configDerivativeReal);
+		} else {
+			return RealFrom<Type>(configDerivativeReal / (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
+		}
+	}
+
+
+	// The step coefficients Ki Ts and Kd / Ts of every schedule row at a sampling time, formed in the real type of the setup from the rows.
+	// False when a coefficient is beyond the range of the type (the table then holds the rounded values, and the setters refuse).
+	static bool FormScheduleSteps(SetupReal<Type> samplingTime, ScheduleSteps& steps) {
+		bool fits = true;
+		if constexpr (stepSchedule) {
+			for (std::size_t row = 0; row < scheduleRows; ++row) {
+				SetupReal<Type> integralStep = static_cast<SetupReal<Type>>(configSchedule.rows[row].integral) * samplingTime;
+				SetupReal<Type> derivativeStep = static_cast<SetupReal<Type>>(configSchedule.rows[row].derivative) / samplingTime;
+				// A filtered derivative does not use Kd / Ts, so only the integral's coefficient is checked for it.
+				fits = fits && ValueFits<Type>(integralStep) && (Has<Tag::DerivativeFilter> || ValueFits<Type>(derivativeStep));
+				steps.rows[row].x = configSchedule.rows[row].x;
+				steps.rows[row].proportional = RealFrom<Type>(integralStep);
+				steps.rows[row].derivative = RealFrom<Type>(derivativeStep);
+			}
+		}
+		return fits;
+	}
+
+
+	// The stored step coefficient Kd / Ts, formed in the real type of the setup and rounded to the type: false when it is beyond the range of
+	// the type (the setters refuse with outOfRange and keep the old value). The division is in the real type, so the period is not rounded
+	// to the type first.
+	static bool DerivativeStepAt(SetupReal<Type> gain, SetupReal<Type> samplingTime, Type& step) {
+		SetupReal<Type> coefficient = gain / samplingTime;
+		step = RealFrom<Type>(coefficient);
+		return ValueFits<Type>(coefficient);
+	}
+
+
+	// The integral step of one call, as a Sum. A constant gain at a fixed rate is one product of the stored coefficient Ki Ts and the error.
+	// Otherwise the step is the product of (Ki dt) and the error, so the first product is Ki dt, which is no larger than Ki.
+	Sum IntegralStep(Type error, Type dt) const {
+		if constexpr (stepSchedule) {
+			return ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Proportional), error);
+		} else if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
+			return ProductOf(IntegralGain() * dt, error);
+		} else {
+			return ProductOf(integralGain.value, error);
 		}
 	}
 
@@ -743,6 +919,88 @@ private:
 	}
 
 
+	// The sum of a step is formed in Sum. An IQ type sums in its wide raw value, so a product beyond the range of the type does not
+	// saturate before the sum is complete, and Narrow saturates the sum once. A float or double is its own sum.
+	//
+	// Bound of the sum (IQ). The wide terms of a step are P, D and I: each is a ProductOf, QuotientOf or ScaledBy result, clamped to
+	// +-2^(62 - Q) raw by Bounded. The feedforward and the stored integrator state are int32 values (the type's own range). So the sum of
+	// a step is at most 3 * 2^(62 - Q) + 2 * 2^31 = 3 * 2^(62 - Q) + 2^32 in magnitude, below 2^63 for every Q, and no addition in a step
+	// overflows. The reason for the clamp is the 64-bit range: a product of two IQ raws is at most 2^62, so a term formed from one is exact
+	// until it is clamped here. In real units the term bound is +-2^(62 - 2Q), about +-16384 for iq24, which lies far outside the range of
+	// the type (+-128). A clamp changes a term only beyond that bound, so a sum of terms within the bound is exact; a sum with a term beyond the
+	// bound is wrong only when an opposing term brings it back inside the range, which the wiki states.
+	static Sum Bounded(Sum value) {
+		if constexpr (IQType<Type>) {
+			constexpr Sum limit = Sum(1) << (62 - Type::q);
+			return value > limit ? limit : (value < -limit ? -limit : value);
+		} else {
+			return value;
+		}
+	}
+
+
+	static Sum Wide(Type value) {
+		if constexpr (IQType<Type>) {
+			return static_cast<int64>(value.raw);
+		} else {
+			return value;
+		}
+	}
+
+
+	static Type Narrow(Sum value) {
+		if constexpr (IQType<Type>) {
+			return Type::FromWide(value);
+		} else {
+			return value;
+		}
+	}
+
+
+	static Sum ProductOf(Type left, Type right) {
+		if constexpr (IQType<Type>) {
+			return Bounded(left.WideMultiply(right));
+		} else {
+			return left * right;
+		}
+	}
+
+
+	static Sum ScaledBy(Sum value, Type factor) {
+		if constexpr (IQType<Type>) {
+			return Bounded(Type::WideScale(value, factor));
+		} else {
+			return value * factor;
+		}
+	}
+
+
+	// The quotient of a sum by a sampling time. The sampling time is never zero here: a fixed rate's period is at least one LSB (the
+	// builder checks it), and a variable rate with a period of zero keeps its state before any step (Resolve).
+	static Sum QuotientOf(Sum value, Type divisor) {
+		if constexpr (IQType<Type>) {
+			return Bounded(Type::WideDivide(value, divisor));
+		} else {
+			return value / divisor;
+		}
+	}
+
+
+	static Sum ClampSum(Sum value, Type minimum, Type maximum) {
+		return std::clamp(value, Wide(minimum), Wide(maximum));
+	}
+
+
+	// The sum saturated by the output limits, or the sum itself without them.
+	Sum SaturateSum(Sum value) const {
+		if constexpr (Has<Tag::OutputLimits>) {
+			return ClampSum(value, outputLimits.value.minimum, outputLimits.value.maximum);
+		} else {
+			return value;
+		}
+	}
+
+
 	// The gains: the constant of the module, or the value of the schedule at the schedule value.
 	Type ProportionalGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
@@ -785,9 +1043,9 @@ private:
 	// reversed for DerivativeOnMeasurement. Without a filter the term is Kd times the difference over the sampling time. With a
 	// filter it is D(k) = Kd N (s(k) - s(k-1)) / (1 + p) + D(k-1) / (1 + p), p = N Ts (the low-pass of corner N, in backward Euler, of the
 	// derivative). The change is wrapped first, so a cyclic filtered derivative is the filter of the unwrapped signal.
-	Type DerivativeTerm(Type wrapped, Type error, Type dt) {
+	Sum DerivativeTerm(Type wrapped, Type error, Type dt) {
 		if constexpr (!Has<Tag::Derivative>) {
-			return Type(0);
+			return Wide(Type(0));
 		} else {
 			Type source = error;
 			if constexpr (Has<Tag::DerivativeOnMeasurement>) {
@@ -803,12 +1061,18 @@ private:
 			}
 
 			if constexpr (Has<Tag::DerivativeFilter>) {
-				// The stored gain multiplies the change alone, and the previous output is weighted by the feedback.
-				Type filtered = derivativeFilter.value.gain * change + derivativeFilter.value.feedback * derivativeFilter.value.output;
+				// The stored gain multiplies the change alone, and the previous output is weighted by the feedback. The output is the state of
+				// the filter, so it is stored in the type: the sum of the two products is saturated once there.
+				Type filtered = Narrow(
+					ProductOf(derivativeFilter.value.gain, change) + ProductOf(derivativeFilter.value.feedback, derivativeFilter.value.output));
 				derivativeFilter.value.output = filtered;
-				return filtered;
+				return Wide(filtered);
+			} else if constexpr (stepSchedule) {
+				return ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), change);
+			} else if constexpr (stepDerivative) {
+				return ProductOf(derivativeStep.value, change);
 			} else {
-				return DerivativeGain() * change / dt;
+				return QuotientOf(ProductOf(DerivativeGain(), change), dt);
 			}
 		}
 	}
@@ -816,90 +1080,96 @@ private:
 
 	// The position form: u = P + I + D + ff, saturated and rate-limited. The integrator is updated with the anti-windup of the builder.
 	void ResolvePosition(Type wrapped, Type error, Type dt) {
-		Type base = Type(0);
+		Sum base = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
 			Type proportionalError = error;
 			if constexpr (Has<Tag::SetpointWeights>) {
 				proportionalError = Signed(wrapped - (Type(1) - configSetpointProportional) * reference);
 			}
-			base = ProportionalGain() * proportionalError;
+			base = ProductOf(ProportionalGain(), proportionalError);
 		}
 
 		base += DerivativeTerm(wrapped, error, dt);
 
 		if constexpr (Has<Tag::Feedforward>) {
-			base += feedforward.value;
+			base += Wide(feedforward.value);
 		}
 
 		if constexpr (Has<Tag::Tracking>) {
 			if (tracking.value.active) {
 				output = tracking.value.value;
 				if constexpr (Has<Tag::Integral>) {
-					integrator.value = tracking.value.value - base;
+					integrator.value = Narrow(Wide(tracking.value.value) - base);
 				}
 				return;
 			}
 		}
 
-		Type next = base;
+		Sum next = base;
 		if constexpr (Has<Tag::Integral>) {
-			Type gain = IntegralGain();
 			Type previous = integrator.value;
-			Type candidate = previous + (gain * error) * dt;
+			Sum candidate = Wide(previous) + IntegralStep(error, dt);
 
 			if constexpr (Has<Tag::ConditionalIntegration>) {
-				Type unsaturated = base + previous;
-				bool aboveMaximum = unsaturated > outputLimits.value.maximum && error > Type(0);
-				bool belowMinimum = unsaturated < outputLimits.value.minimum && error < Type(0);
+				Sum unsaturated = base + Wide(previous);
+				bool aboveMaximum = unsaturated > Wide(outputLimits.value.maximum) && error > Type(0);
+				bool belowMinimum = unsaturated < Wide(outputLimits.value.minimum) && error < Type(0);
 				if (aboveMaximum || belowMinimum) {
-					candidate = previous;
+					candidate = Wide(previous);
 				}
 			}
 
 			if constexpr (Has<Tag::IntegratorLimits>) {
-				candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
+				candidate = ClampSum(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
 			}
 
 			if constexpr (Has<Tag::BackCalculation>) {
-				Type unsaturated = base + candidate;
-				Type excess = Saturate(unsaturated) - unsaturated;
-				candidate += (backCalculation.value * excess) * dt;
+				Sum unsaturated = base + candidate;
+				Sum excess = SaturateSum(unsaturated) - unsaturated;
+				candidate += ScaledBy(excess, backCalculation.value * dt);
 				if constexpr (Has<Tag::IntegratorLimits>) {
-					candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
+					candidate = ClampSum(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
 				}
 			}
 
-			integrator.value = candidate;
-			next = base + candidate;
+			Type stored = Narrow(candidate);
+			integrator.value = stored;
+			next = base + Wide(stored);
 		}
 
-		next = Saturate(next);
+		Type result = Saturate(Narrow(next));
 
 		if constexpr (Has<Tag::OutputRateLimit>) {
-			next = RampController<Type>::Ramper(next, output, configRateLimit * dt);
+			result = RampController<Type>::Ramper(result, output, configRateLimit * dt);
 		}
 
-		output = next;
+		output = result;
 	}
 
 
 	// The velocity form: u(k) = u(k-1) + Kp (e - e1) + Ki dt e + Kd (e - 2 e1 + e2) / dt, saturated and rate-limited.
 	void ResolveVelocity(Type error, Type dt) {
-		Type change = Type(0);
+		Sum change = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
-			change += ProportionalGain() * (error - velocity.value.previous);
+			change += ProductOf(ProportionalGain(), error - velocity.value.previous);
 		}
 		if constexpr (Has<Tag::Integral>) {
-			change += (IntegralGain() * error) * dt;
+			change += IntegralStep(error, dt);
 		}
 		if constexpr (Has<Tag::Derivative>) {
 			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;
-			change += DerivativeGain() * second / dt;
+			if constexpr (stepSchedule) {
+				change += ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), second);
+			} else if constexpr (stepDerivative) {
+				change += ProductOf(derivativeStep.value, second);
+			} else {
+				change += QuotientOf(ProductOf(DerivativeGain(), second), dt);
+			}
 		}
 
-		Type next = Saturate(output + change);
+		Type next = Saturate(Narrow(Wide(output) + change));
 
 		if constexpr (Has<Tag::OutputRateLimit>) {
 			next = RampController<Type>::Ramper(next, output, configRateLimit * dt);

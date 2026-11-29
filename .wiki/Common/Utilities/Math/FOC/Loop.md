@@ -28,7 +28,9 @@ void Isr(float mechanicalTurns, float command, float duty[3]) {
 
 Every angle is in turns: one electrical turn is 1. The mechanical angle is turns of the shaft.
 
-The command is one unit for the whole loop: per unit of the bus voltage, whatever the torque path and the modulator. Each modulator
+The command is one unit for the whole loop: per unit of the bus voltage, whatever the torque path and the modulator. With
+[BusCompensation](Modules/Bus/BusCompensation.md) the unit is per unit of the nominal bus voltage, and the duties are scaled to the
+measured bus. Each modulator
 converts this unit to the convention of its block. The sine PWM (`SinePwm`) takes the command as the phase amplitude of the bus, so
 its modulation is linear up to a command of 1/2. A space-vector modulator, when a module adds one, converts the unit to the
 convention of `SpaceVectorGenerator`, whose linear limit is 1/sqrt(3) of the bus. The duties are per unit in [0, 1] for every
@@ -48,6 +50,10 @@ outputs 0.5.
 | `SetMechanicalAngle(T turns)` | when an angle source is in the chain | the shaft angle read by the source, returns `Loop&` |
 | `SetZeroOffset(T turns)` | when `Zero` is in the chain | the zero of the sensor at run time; the builder's `Zero` is the initial value. Returns `ResultStatus`: `ok`, or `invalidParameter` for a NaN, which keeps the previous zero |
 | `SetCommand(T command)` | when `VoltageMode` is in the chain | the torque command, per unit of the bus voltage, returns `Loop&` |
+| `SetCurrentReference(T id, T iq)` | when `CurrentLoop` is in the chain | the d and q current references, returns `Loop&` |
+| `SetPhaseCurrents(T a, T b)` | when `CurrentSense` is in the chain | the raw phase currents of the tick, returns `Loop&` |
+| `SetCurrentOffset(T a, T b)`, `SetCurrentGain(T a, T b)` | when `CurrentSense` is in the chain | the run-time calibration, returns `ResultStatus` |
+| `SetBusVoltage(T volts)` | when `BusCompensation` is in the chain | the measured bus voltage, returns `ResultStatus` |
 | `Resolve()` | always | one tick: the angle source, the torque path, the modulator, then the clamp of the duties to [0, 1]. Returns `Loop&` |
 | `Get() const` | always | the duties of the last tick, as `LoopOut<T>` with `T duty[3]` |
 | `Start()` | always | the loop runs on the next `Resolve` (the default) |

@@ -663,7 +663,7 @@ void CheckGainSchedule() {
 }
 
 
-// The variable rate: a sampling frequency of 500 Hz doubles the integrator step of 1000 Hz. A rate of zero keeps the output.
+// The variable rate: a sampling frequency of 500 Hz doubles the integrator step of 1000 Hz. A rate of zero is refused.
 void CheckVariableRate() {
 	using Pid = PID::Controller<+[] {
 		return PID::Builder<float>().Integral(1.0f).VariableRate();
@@ -676,9 +676,10 @@ void CheckVariableRate() {
 	}
 	VHAL_CHECK_NEAR(pid.Get(), 0.02, 1e-5);
 
-	pid.SetSamplingFrequency(0);
+	// A rate of zero is refused and the rate stays at 500 Hz: the next step adds 0.002.
+	VHAL_CHECK(pid.SetSamplingFrequency(0) == ResultStatus::invalidParameter);
 	pid.SetReference(1.0f).SetFeedback(0.0f).Resolve();
-	VHAL_CHECK_NEAR(pid.Get(), 0.02, 1e-5);
+	VHAL_CHECK_NEAR(pid.Get(), 0.022, 1e-5);
 }
 
 

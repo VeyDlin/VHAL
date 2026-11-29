@@ -21,7 +21,7 @@ constexpr uint64 StatusIntervalMs = 1000;
 
 
 // The NCM function: NTBs of 2048 bytes each way (the minimum the spec allows), three frames queued for the host and two received frames
-// waiting for the responder. Each queued frame costs 1520 bytes of RAM, so the depths are the largest that keep the image within 20 KB
+// waiting for the responder. Each queued frame costs 1517 bytes of RAM, so the depths are the largest that keep the image within 20 KB
 // (the README has the figures). A burst of replies beyond the queue is refused and counted as txRefused.
 using NetworkNcm = NcmFunction<2048, 2048, 3, 2>;
 

@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include <VHAL.h>
-#include <Utilities/Math/FOC/TurnTrig.h>
+#include <Utilities/Math/FOC/ParkRotation.h>
 #include <cmath>
 
 
@@ -48,10 +48,7 @@ public:
 
 
 	ParkTransformation& Resolve() {
-		T sinAngle = FOC::TurnTrig::Sin<T>(axis.angle);
-		T cosAngle = FOC::TurnTrig::Cos<T>(axis.angle);
-		park.dAxis = (axis.alpha * cosAngle) + (axis.beta * sinAngle);
-		park.qAxis = (axis.beta * cosAngle) - (axis.alpha * sinAngle);
+		FOC::ForwardPark<T>(axis.alpha, axis.beta, axis.angle, park.dAxis, park.qAxis);
 
 		return *this;
 	}
@@ -59,10 +56,7 @@ public:
 
 
 	ParkTransformation& ResolveInverse() {
-		T sinAngle = FOC::TurnTrig::Sin<T>(park.angle);
-		T cosAngle = FOC::TurnTrig::Cos<T>(park.angle);
-		axis.alpha = (park.dAxis * cosAngle) - (park.qAxis * sinAngle);
-		axis.beta = (park.dAxis * sinAngle) + (park.qAxis * cosAngle);
+		FOC::InversePark<T>(park.dAxis, park.qAxis, park.angle, axis.alpha, axis.beta);
 
 		return *this;
 	}

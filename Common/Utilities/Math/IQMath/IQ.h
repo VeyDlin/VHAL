@@ -192,6 +192,77 @@ public:
 		return FromRaw(IQDetail::DivideRaw(numerator, b.raw));
 	}
 
+
+	// Wide forms, for a sum of products that must not saturate before the sum is complete. A wide value is a 64-bit raw value of the
+	// scale Q. Each form rounds to nearest, ties away from zero, and none saturates the product it returns, except where its input
+	// is first brought into its input range (below). FromWide saturates a wide value once. The saturating operators are unchanged.
+	//
+	// Input ranges, so that no product overflows 64 bits:
+	//   WideMultiply: any two IQ values; |raw * raw| is at most 2^62. A tie (exactly half an LSB) rounds toward +infinity, as operator* does.
+	//   WideScale: the wide value is first clamped to +-2^62 / |b.raw|, so |value * b.raw| is at most 2^62. The clamp is 2^31 for the
+	//     largest coefficient and about 2^45 for Kb Ts = 0.005 (raw 2^16.4, a gain of 1000 at 20 kHz), so realistic values are exact.
+	//     A tie rounds away from zero.
+	//   WideDivide: the wide value is first clamped to +-2^(62 - Q), so value * 2^Q is at most 2^62 in magnitude; a tie rounds away
+	//     from zero.
+	// A clamp is the only change of a value outside its range, and the result of a wide form with a clamped input is the clamped result.
+	constexpr int64 WideMultiply(IQ b) const {
+		int64 product = static_cast<int64>(raw) * b.raw;
+		return (product + (int64(1) << (Q - 1))) >> Q;
+	}
+
+
+	static constexpr int64 WideScale(int64 value, IQ b) {
+		int64 coefficient = b.raw < 0 ? -static_cast<int64>(b.raw) : static_cast<int64>(b.raw);
+		int64 limit = (int64(1) << 62) / (coefficient > 0 ? coefficient : 1);
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 product = bounded * b.raw;
+		int64 magnitude = product < 0 ? -product : product;
+		int64 rounded = (magnitude + (int64(1) << (Q - 1))) >> Q;
+		return product < 0 ? -rounded : rounded;
+	}
+
+
+	// The product of a wide value and b, rounded as WideScale rounds (ties away from zero), with no division: WideScale divides by |b.raw|
+	// at run time, a 64-bit division on a 32-bit target. The value is first clamped to +-(2^32 - 1), so the product is below 2^63 in
+	// magnitude; the wide values of a difference of two raw values, and of a wide product of IQ values inside the range, are below that.
+	// Outside it the result is that of the clamped value.
+	static constexpr int64 WideScaleExact(int64 value, IQ b) {
+		constexpr int64 limit = (int64(1) << 32) - 1;
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 product = bounded * b.raw;
+		int64 magnitude = product < 0 ? -product : product;
+		int64 rounded = (magnitude + (int64(1) << (Q - 1))) >> Q;
+		return product < 0 ? -rounded : rounded;
+	}
+
+
+	// A zero divisor gives the largest wide value of the sign of the numerator, and zero for a zero numerator.
+	static constexpr int64 WideDivide(int64 value, IQ b) {
+		constexpr int64 limit = int64(1) << (62 - Q);
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 numerator = bounded * (int64(1) << Q);
+		int64 divisor = b.raw;
+		if (divisor == 0) {
+			if (numerator > 0) {
+				return std::numeric_limits<int64>::max();
+			}
+			return numerator < 0 ? std::numeric_limits<int64>::min() : 0;
+		}
+		int64 quotient = numerator / divisor;
+		int64 remainder = numerator - quotient * divisor;
+		int64 twiceRemainder = (remainder < 0 ? -remainder : remainder) * 2;
+		int64 magnitude = divisor < 0 ? -divisor : divisor;
+		if (twiceRemainder >= magnitude) {
+			quotient += ((numerator < 0) != (divisor < 0)) ? -1 : 1;
+		}
+		return quotient;
+	}
+
+
+	static constexpr IQ FromWide(int64 value) {
+		return FromRaw(IQDetail::SaturateRaw(value));
+	}
+
 	constexpr IQ& operator+=(IQ b) { *this = *this + b; return *this; }
 	constexpr IQ& operator-=(IQ b) { *this = *this - b; return *this; }
 	constexpr IQ& operator*=(IQ b) { *this = *this * b; return *this; }

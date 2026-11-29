@@ -146,10 +146,10 @@ The linked cost of the online trajectory, in bytes, from `SizeProfiles.cmake`: t
 
 | Row | Text | RAM |
 |---|---|---|
-| `m4_online`: `Reset`, `SetTarget` (two targets), `Step`, `Position`, `Velocity`, `Acceleration` | 1596 | 392 |
+| `m4_online`: `Reset`, `SetTarget` (two targets), `Step`, `Position`, `Velocity`, `Acceleration` | 1408 | 0 |
 | `m0_iq_online`: `IQ<24>`, the replanning in IQ (Cortex-M0+) | 3816 | 0 |
 
-The RAM is the data and bss of the probe image. The 392 bytes of the float row are the C library's reent state that its square root and cube root calls pull in (its `__sf` and impure data); the IQ row and the rate limiter call no library function, so their RAM is 0. The instance holds the eleven segment durations and jerk signs of a plan, its start state, its target and its limits; it is not in the image's data.
+The RAM is the data and bss of the probe image. The float row has no RAM: its square root is `SquareRoot` (`vsqrt` on a Cortex-M4 with a single-precision FPU), and its cube root calls no state. The IQ row and the rate limiter call no library function, so their RAM is 0. The instance holds the eleven segment durations and jerk signs of a plan, its start state, its target and its limits; it is not in the image's data.
 
 ---
 

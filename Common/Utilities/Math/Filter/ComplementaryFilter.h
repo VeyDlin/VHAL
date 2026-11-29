@@ -2,6 +2,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/SquareRoot.h>
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -73,7 +74,6 @@ public:
 	// Feeds one sample, dtSec after the previous one. dtSec must be greater than zero.
 	void Update(const Sample& sample, T dtSec) {
 		using std::exp;
-		using std::sqrt;
 		using std::abs;
 
 		T accelPitch = T(0);
@@ -84,7 +84,7 @@ public:
 		accelPitchLowDeg = accelPitchLowDeg + lowAlpha * (accelPitch - accelPitchLowDeg);
 		accelRollLowDeg = accelRollLowDeg + lowAlpha * (accelRoll - accelRollLowDeg);
 
-		T accelNorm = sqrt(sample.accelX * sample.accelX + sample.accelY * sample.accelY
+		T accelNorm = Root(sample.accelX * sample.accelX + sample.accelY * sample.accelY
 			+ sample.accelZ * sample.accelZ);
 		T trust = T(1) - abs(accelNorm - T(1)) / tuning.accelTrustG;
 		trust = std::clamp(trust, T(0), T(1));
@@ -106,11 +106,20 @@ public:
 
 
 private:
+	// The square root of a non-negative value: SquareRoot for float and double, and the fixed-point root for IQ.
+	static T Root(T value) {
+		if constexpr (IQType<T>) {
+			return sqrt(value);
+		} else {
+			return SquareRoot(value);
+		}
+	}
+
+
 	static void AccelAngles(const Sample& sample, T& pitch, T& roll) {
-		using std::sqrt;
 		using std::atan2;
 
-		T yz = sqrt(sample.accelY * sample.accelY + sample.accelZ * sample.accelZ);
+		T yz = Root(sample.accelY * sample.accelY + sample.accelZ * sample.accelZ);
 		pitch = atan2(-sample.accelX, yz) * radToDeg;
 		roll = atan2(sample.accelY, sample.accelZ) * radToDeg;
 	}
