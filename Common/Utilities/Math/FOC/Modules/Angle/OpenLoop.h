@@ -144,12 +144,20 @@ struct OpenLoopRuntime {
 		if (magnitude >= R(0.5)) {
 			return ResultStatus::outOfRange;
 		}
-		// Below 0.5 turn per tick the increment is below 2^31 units in magnitude, and its rounding is at most 2^31 in magnitude too (a
-		// value just below 2^31 - 1/2 rounds to 2^31). The rounding is in int64, half away from zero, so no conversion overflows for
-		// either type; the cast to uint32 is the two's complement wrap of a negative frequency, and 2^31 is the half turn of both signs.
+		// Below 0.5 turn per tick the units are below 2^31 in magnitude, so the truncation to int32 is defined for either type. The
+		// rounding half away from zero is the remainder's test: a remainder of 1/2 or more adds one (or subtracts one for a negative
+		// count). The sum is modulo 2^32, so a value just below 2^31 rounds to 2^31, the half turn of both signs. No float to 64-bit
+		// conversion is used: on the targets that have none in hardware, it is a double routine.
 		R units = perTick * R(4294967296.0);
-		int64 rounded = static_cast<int64>(units + (units < R(0) ? R(-0.5) : R(0.5)));
-		data.increment = static_cast<uint32>(rounded);
+		int32 truncated = static_cast<int32>(units);
+		R remainder = units - static_cast<R>(truncated);
+		uint32 increment = static_cast<uint32>(truncated);
+		if (remainder >= R(0.5)) {
+			increment += 1u;
+		} else if (remainder <= R(-0.5)) {
+			increment -= 1u;
+		}
+		data.increment = increment;
 		return ResultStatus::ok;
 	}
 };
