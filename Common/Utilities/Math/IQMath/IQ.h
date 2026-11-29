@@ -194,9 +194,14 @@ public:
 
 
 	// Wide forms, for a sum of products that must not saturate before the sum is complete. A wide value is a 64-bit raw value of the
-	// scale Q. WideMultiply is this value times b, rounded like operator*. WideScale is a wide value times b, and WideDivide is a wide
-	// value divided by b; both round to nearest, ties away from zero, and neither saturates. FromWide saturates a wide value once. The
-	// caller keeps the wide values within 64 bits. The saturating operators above are unchanged.
+	// scale Q. Each form rounds to nearest, ties away from zero, and none saturates the product it returns, except where its input
+	// is first brought into its input range (below). FromWide saturates a wide value once. The saturating operators are unchanged.
+	//
+	// Input ranges, so that no product overflows 64 bits:
+	//   WideMultiply: any two IQ values; |raw * raw| is at most 2^62.
+	//   WideScale: the wide value is first clamped to the int32 range, so |value * raw| is at most 2^31 * 2^31 = 2^62.
+	//   WideDivide: the wide value is first clamped to +-2^(62 - Q), so value * 2^Q is at most 2^62 in magnitude.
+	// A clamp is the only change of a value outside its range, and the result of a wide form with a clamped input is the clamped result.
 	constexpr int64 WideMultiply(IQ b) const {
 		int64 product = static_cast<int64>(raw) * b.raw;
 		return (product + (int64(1) << (Q - 1))) >> Q;
@@ -204,7 +209,9 @@ public:
 
 
 	static constexpr int64 WideScale(int64 value, IQ b) {
-		int64 product = value * b.raw;
+		constexpr int64 limit = std::numeric_limits<int32>::max();
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 product = bounded * b.raw;
 		int64 magnitude = product < 0 ? -product : product;
 		int64 rounded = (magnitude + (int64(1) << (Q - 1))) >> Q;
 		return product < 0 ? -rounded : rounded;
@@ -213,7 +220,9 @@ public:
 
 	// A zero divisor gives the largest wide value of the sign of the numerator, and zero for a zero numerator.
 	static constexpr int64 WideDivide(int64 value, IQ b) {
-		int64 numerator = value * (int64(1) << Q);
+		constexpr int64 limit = int64(1) << (62 - Q);
+		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
+		int64 numerator = bounded * (int64(1) << Q);
 		int64 divisor = b.raw;
 		if (divisor == 0) {
 			if (numerator > 0) {

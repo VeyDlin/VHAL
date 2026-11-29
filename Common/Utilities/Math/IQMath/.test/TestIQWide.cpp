@@ -30,9 +30,13 @@ void CheckWideProductBeyondRange() {
 
 
 void CheckWideScale() {
-	// 144 (a wide value, raw 144 * 2^24) times 0.5 is 72.
-	const int64_t wide = static_cast<int64_t>(144) * 16777216;
-	VHAL_CHECK_EQ(Value::WideScale(wide, Value::FromFloat(0.5f)), static_cast<int64_t>(72) * 16777216);
+	// 100 (a wide value, raw 100 * 2^24, inside the int32 range) times 0.5 is 50.
+	const int64_t wide = static_cast<int64_t>(100) * 16777216;
+	VHAL_CHECK_EQ(Value::WideScale(wide, Value::FromFloat(0.5f)), static_cast<int64_t>(50) * 16777216);
+
+	// 144 (raw 144 * 2^24) is beyond the int32 range of the input, so it is clamped to the range first: 128 times 0.5 is 64.
+	const int64_t beyond = static_cast<int64_t>(144) * 16777216;
+	VHAL_CHECK_EQ(Value::WideScale(beyond, Value::FromFloat(0.5f)), static_cast<int64_t>(64) * 16777216);
 
 	// Negative values round away from zero: -1 LSB times 0.5 is -0.5 LSB, which is -1 LSB.
 	VHAL_CHECK_EQ(Value::WideScale(-1, Value::FromFloat(0.5f)), static_cast<int64_t>(-1));
@@ -59,6 +63,19 @@ void CheckWideDivide() {
 }
 
 
+// The inputs beyond the ranges of the helpers are clamped first: WideScale to the int32 range, WideDivide to +-2^(62 - Q). At the extreme
+// values of int64 the clamp is the only change, so the results are the clamped ones and nothing overflows.
+void CheckWideInputsAreClamped() {
+	// WideScale(-2^31 + 1, 0.5) is -2^30 (the rounded product -(2^31 - 1) * 2^23 / 2^24 is -2^30 after the tie is rounded away).
+	VHAL_CHECK_EQ(Value::WideScale(std::numeric_limits<int64_t>::min(), Value::FromFloat(0.5f)), -(static_cast<int64_t>(1) << 30));
+	VHAL_CHECK_EQ(Value::WideScale(std::numeric_limits<int64_t>::max(), Value::FromFloat(0.5f)), static_cast<int64_t>(1) << 30);
+
+	// WideDivide of the extreme values by 1.0 is the clamp +-2^(62 - 24) = +-2^38.
+	VHAL_CHECK_EQ(Value::WideDivide(std::numeric_limits<int64_t>::min(), Value::FromFloat(1.0f)), -(static_cast<int64_t>(1) << 38));
+	VHAL_CHECK_EQ(Value::WideDivide(std::numeric_limits<int64_t>::max(), Value::FromFloat(1.0f)), static_cast<int64_t>(1) << 38);
+}
+
+
 void CheckFromWideSaturatesOnce() {
 	VHAL_CHECK_NEAR(Value::FromWide(static_cast<int64_t>(144) * 16777216 - 100 * 16777216).ToFloat(), 44.0, 1e-6);
 	VHAL_CHECK_EQ(Value::FromWide(static_cast<int64_t>(1) << 40).raw, std::numeric_limits<int32_t>::max());
@@ -73,6 +90,7 @@ int main() {
 	CheckWideProductBeyondRange();
 	CheckWideScale();
 	CheckWideDivide();
+	CheckWideInputsAreClamped();
 	CheckFromWideSaturatesOnce();
 	return VhalCheck::Finish("TestIQWide");
 }
