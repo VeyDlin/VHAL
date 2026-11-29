@@ -78,12 +78,12 @@ bool System::InitDelayUs() {
 void System::DelayUs(uint32 delay) {
 #if defined(CoreDebug)
     uint32 maxDelayTicks = 1 + (delay / Ticks::usPerMs) + 1;
-    uint64 startSysTick = GetTick();
+    uint32 startSysTick = GetTick32();
     uint32 startCoreTick = GetCoreTick();
     uint32 targetDelta = delay * (GetCoreClock() / 1000000);
 
     while (!Ticks::Elapsed(GetCoreTick(), startCoreTick, targetDelta)) {
-    	if (Ticks::Exceeded(GetTick(), startSysTick, static_cast<uint64>(maxDelayTicks))) {
+    	if (Ticks::Exceeded(GetTick32(), startSysTick, maxDelayTicks)) {
     		break;
     	}
     }
