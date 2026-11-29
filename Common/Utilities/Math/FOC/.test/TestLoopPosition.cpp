@@ -340,7 +340,53 @@ void ScaleUnderCyclicChecks() {
 }
 
 
+// (B) The position error beyond 128 turns. The reference is 100 turns and the shaft is at -50.2 turns: count -51, fraction 0.8, so the
+// error is 100 - (-50.2) = 150.2, beyond the range of iq24 though both operands are in range. The position is proportional, P = 0.5
+// (its output, 75.1 turns per second, is in range), so with one pole pair and the speed controller at 1000 Hz (P = 1) the reference per
+// period is 0.0751, and the speed is zero at rest, so vq = 0.0751. The shaft moves 0.4 turn per tick backward for 125 ticks (to -50.0),
+// then 0.2 turn (to -50.2), then holds one tick, so the speed is zero on the last tick. theta is 0.8 turn: the duty of phase c is
+// 0.5 - alpha / 2 - (sqrt3/2) beta with alpha = -vq sin(2 pi 0.8), beta = vq cos(2 pi 0.8). A difference saturated to the range would
+// give an error of 127.99 and vq = 0.0640, 0.011 away in the duty. The bound is 1e-5: a few roundings of an IQ<24> LSB.
+template<typename T>
+void BeyondRangeChecks(const char* name) {
+	using Position = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
+	}>;
+	using Speed = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(1.0f).FixedRate(1000);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Speed>(1).template Position<Position>(1).SinePwm();
+	}>;
+
+	Loop loop;
+	loop.SetPositionReference(100.0f);
+	// The first tick sets the start of the count (the power-on angle, zero here); the shaft is then followed from zero.
+	loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	for (int step = 1; step <= 125; ++step) {
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(-0.4 * static_cast<double>(step))).SetPhaseCurrents(T(0), T(0)).Resolve();
+	}
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(-50.2)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(-50.2)).SetPhaseCurrents(T(0), T(0)).Resolve();
+
+	const double vq = 0.0751;
+	const double theta = 2.0 * std::numbers::pi * 0.8;
+	const double alpha = -vq * std::sin(theta);
+	const double beta = vq * std::cos(theta);
+	const double expected = 0.5 - alpha / 2.0 - sqrt3Half * beta;
+	char label[160];
+	std::snprintf(label, sizeof label, "the position error beyond 128 turns is not saturated (duty of phase c) %s", name);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(loop.Get().duty[2]) - expected), 1e-5, __LINE__);
+}
+
+
 int main() {
+	BeyondRangeChecks<float>("float");
+	BeyondRangeChecks<IQ<24, 64>>("IQ24 table 64");
 	UnitChecks<float>("float");
 	UnitChecks<IQ<24, 64>>("IQ24 table 64");
 	RefusedStatusChecks();
