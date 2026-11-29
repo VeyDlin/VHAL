@@ -3,6 +3,7 @@
 #include <Drivers/Interface/USB/Class/DFU/USBDfuProtocol.h>
 #include <Drivers/Interface/USB/Device/USBFunction.h>
 #include <System/System.h>
+#include <Utilities/Time/Ticks.h>
 #include <Utilities/Callback/Delegate.h>
 
 
@@ -70,7 +71,7 @@ public:
 	// The host reset that answers DFU_DETACH. Inside the timer the request stays pending, so Process() still calls the delegate when it
 	// runs late. After the timer the request is dropped, as the device has already gone back to appIDLE.
 	void OnBusReset() override {
-		if (state == DfuState::appDETACH && !WillDetach() && System::GetMs() >= detachDeadline) {
+		if (state == DfuState::appDETACH && !WillDetach() && Ticks::Reached(System::GetMs(), detachDeadline)) {
 			detachRequested = false;
 		}
 
@@ -111,7 +112,7 @@ public:
 		System::CriticalSection(true);
 		requested = detachRequested;
 		detachRequested = false;
-		if (state == DfuState::appDETACH && !willDetach && System::GetMs() >= detachDeadline) {
+		if (state == DfuState::appDETACH && !willDetach && Ticks::Reached(System::GetMs(), detachDeadline)) {
 			state = DfuState::appIDLE;
 			expired = true;
 		}
