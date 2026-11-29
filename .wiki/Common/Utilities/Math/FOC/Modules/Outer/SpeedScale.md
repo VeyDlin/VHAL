@@ -31,7 +31,8 @@ void Step(float turnsPerSecond, float mechanical) {
 ## Methods
 
 - `SpeedScale<SpeedController>(uint32 ratio)`: adds the voltage speed loop with its controller, given as a type, as
-  [SpeedLoop](SpeedLoop.md) does. It needs `VoltageMode`, and a loop has one speed module.
+  [SpeedLoop](SpeedLoop.md) does. It needs `VoltageMode`, and a loop has one speed module. A controller with `CyclicInput` is refused,
+  and the `FixedRate` must be the loop rate divided by `ratio`, a rule that the library cannot check (see SpeedLoop).
 
 ## Setters and queries
 

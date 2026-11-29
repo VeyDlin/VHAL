@@ -41,13 +41,19 @@ float SpeedNow() {
 - `SpeedLoop<SpeedController>(uint32 ratio)`: adds the speed loop with its controller, given as a type. The controller is a
   `PID::Controller` of the loop's number type with a fixed rate: its `FixedRate` is the rate of the period, the tick rate divided by
   `ratio`. It needs `CurrentLoop`, and a loop has one speed module (SpeedLoop or [SpeedScale](SpeedScale.md)). A `ratio` of zero is
-  refused.
+  refused, and so is a controller with `CyclicInput` (`FOC: the speed controller is not cyclic`): a speed is not an angle that wraps.
+  A period whose sum (half a turn per tick at most) does not fit the number type is refused at build.
+
+The rule of the rate: the `FixedRate` of the speed controller must equal the loop's tick rate divided by `ratio`. The loop has no tick
+rate of its own, so the library cannot check this rule: a wrong `FixedRate` gives a speed in turns per second that is wrong by the same
+factor, and no error is reported.
 
 ## Setters and queries
 
 - `SetSpeedReference(F turnsPerSecond)`: the speed reference in turns per second, F a float or the number type. It is converted once,
   by the controller's `FixedRate`, to turns per period. It returns `ResultStatus`: `invalidParameter` for NaN or infinity, and
-  `outOfRange` when the value does not fit the number type (an IQ<24> holds 128 turns per period). A refused value keeps the previous
+  `outOfRange` when the value does not fit the number type: an IQ<24> holds 128 turns per period, which is 128 times the controller's
+  `FixedRate` turns per second (128 x 4096 = 524288 turns per second for a rate of 4096). A refused value keeps the previous
   reference.
 - `GetSpeed()`: the measured speed of the last period, in turns per period. The speed in turns per second is `GetSpeed()` times the
   controller's `FixedRate`. The period unit is kept for every number type, because an IQ<24> cannot hold thousands of turns per second.

@@ -118,6 +118,7 @@ struct SpeedLoopApi {
 		// A period's sum is at most half a turn per tick, so the period must fit the number type.
 		Require<"FOC: a speed period is beyond the range of the number type">(
 			static_cast<double>(ratio) * 0.5 <= NumberRange<typename Self::ValueType>::maxAbs);
+		Require<"FOC: the speed controller is not cyclic">(!PidType::template Has<PID::Tag::CyclicInput>);
 		Require<"FOC: the speed controller has the number type of the loop">(
 			std::is_same_v<typename PidType::Type, typename Self::ValueType>);
 		if constexpr (Self::template Has<Tag::SpeedLoop>) {
