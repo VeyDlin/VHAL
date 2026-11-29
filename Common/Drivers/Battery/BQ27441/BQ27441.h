@@ -206,13 +206,14 @@ private:
         if (result != ResultStatus::ok) {
             return result;
         }
-        return static_cast<uint16>(data[0] | (static_cast<uint16>(data[1]) << 8));
+        return ByteConverter::Get<uint16, ByteOrder::little>(data, 0);
     }
 
 
     // Control() subcommands are sent little-endian in two bytes to register 0x00.
     ResultStatus SendControl(uint16 subcommand) {
-        uint8 data[2] = {static_cast<uint8>(subcommand & 0xFF), static_cast<uint8>(subcommand >> 8)};
+        uint8 data[2]{};
+        ByteConverter::Put<uint16, ByteOrder::little>(data, 0, subcommand);
         return i2c.WriteByteArray(SlaveAddress, RegisterControl, 1, data, 2);
     }
 
