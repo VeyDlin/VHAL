@@ -168,7 +168,7 @@ constexpr TrapezoidTimes<R> PlanTrapezoid(R distance, R velocity, R acceleration
 // for electromechanical motion systems, Control Engineering Practice 13(2), 2005; Biagiotti and Melchiorri, Trajectory Planning for
 // Automatic Machines and Robots, Springer, 2008.
 //
-// The planning runs in the type R: SquareRoot and the standard cube root for float and double, and IQ's own square root and cube root for an IQ.
+// The planning runs in the type R: SquareRoot and the standard cube root for float and double, and IQ's own roots for an IQ.
 template<RealType R>
 constexpr SCurveTimes<R> PlanSCurve(R distance, R velocity, R acceleration, R jerk) {
 	SCurveTimes<R> times;
