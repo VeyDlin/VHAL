@@ -190,6 +190,8 @@ private:
 // The host side is HostTake, which pops the next input report, and DeliverOutput, which runs the output delegate as an OUT report does.
 template<std::size_t ReportBytes, std::size_t QueueDepth>
 class FakeHid {
+	static_assert(QueueDepth > 0 && QueueDepth <= 65535, "FakeHid holds 1 to 65535 reports");
+
 public:
 	using OutputDelegate = Callback::Delegate<void(std::span<const uint8> report)>;
 

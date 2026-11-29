@@ -38,8 +38,8 @@ struct StackCounters {
 
 
 // Adds one to a counter, stopping at the maximum. Common/Utilities has no saturating add. The clamp stays here because VUB is the only
-// module with a 16-bit drop counter of this kind: the other clamp in the tree, the colour add of URgb, is a private uint8 helper of
-// another type.
+// module with a 16-bit drop counter of this kind: the other saturating add in the tree, the colour add of URgb, is a private uint8
+// helper of another type.
 inline void CountDrop(uint16& counter) {
 	if (counter < 65535) {
 		counter++;
@@ -47,7 +47,8 @@ inline void CountDrop(uint16& counter) {
 }
 
 
-// Adds amount to a counter, stopping at the maximum. The sum is taken in std::size_t so that it cannot wrap before the clamp.
+// Adds amount to a counter, stopping at the maximum. The sum is taken in std::size_t, and it cannot wrap before the clamp while amount is at
+// most SIZE_MAX minus 65535: on a 32-bit size_t that is 4294901760. Callers pass counts of packets and bytes, far below that bound.
 inline void AddDrops(uint16& counter, std::size_t amount) {
 	std::size_t total = static_cast<std::size_t>(counter) + amount;
 	counter = total > 65535 ? static_cast<uint16>(65535) : static_cast<uint16>(total);

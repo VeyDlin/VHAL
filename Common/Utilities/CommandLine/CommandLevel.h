@@ -188,21 +188,10 @@ constexpr CommandLevel<Nodes, Arguments, Entries, Commands> CommandBuildLevel(co
 	CommandBuild build = CommandBuildScratch(builder);
 	CommandLevel<Nodes, Arguments, Entries, Commands> level;
 
-	for (std::size_t index = 0; index < Nodes; index++) {
-		level.nodes[index] = build.tree.nodes[index];
-	}
-
-	for (std::size_t index = 0; index < Arguments; index++) {
-		level.arguments[index] = build.level.arguments[index];
-	}
-
-	for (std::size_t index = 0; index < Entries; index++) {
-		level.entries[index] = build.level.entries[index];
-	}
-
-	for (std::size_t index = 0; index < Commands; index++) {
-		level.commands[index] = build.level.commands[index];
-	}
+	std::copy_n(build.tree.nodes.data(), Nodes, level.nodes.data());
+	std::copy_n(build.level.arguments.data(), Arguments, level.arguments.data());
+	std::copy_n(build.level.entries.data(), Entries, level.entries.data());
+	std::copy_n(build.level.commands.data(), Commands, level.commands.data());
 
 	return level;
 }
