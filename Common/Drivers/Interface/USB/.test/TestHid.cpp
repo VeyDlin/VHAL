@@ -734,7 +734,7 @@ public:
 };
 
 
-// The vendor interface's descriptors written out by hand: interface, HID descriptor with a 27-byte report, interrupt IN 0x81 and
+// The vendor interface's descriptors, written out field by field: interface, HID descriptor with a 27-byte report, interrupt IN 0x81 and
 // interrupt OUT 0x02, each with the packet size given as two bytes.
 std::array<uint8, 32> VendorDescriptors(uint16 inPacket, uint16 outPacket) {
 	std::array<uint8, 2> inBytes = ByteConverter::ToBytes<uint16, ByteOrder::little>(inPacket);

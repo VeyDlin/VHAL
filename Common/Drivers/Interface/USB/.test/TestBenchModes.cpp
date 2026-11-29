@@ -26,7 +26,7 @@ constexpr uint8 SerialNumber[] = {
 
 
 // The first 6144 bytes of the pattern from the seed, built from the definition alone. The word bytes are shifted here, not packed
-// with ByteConverter: the expected bytes must not come from the helper the bench code uses.
+// with ByteConverter: the expected pattern is built independently of the code under test.
 std::array<uint8, 6144> BuildPattern() {
 	std::array<uint8, 6144> bytes{};
 	uint32 state = 0x12345678;

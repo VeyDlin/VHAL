@@ -2,10 +2,10 @@
 #include "NcmTestDevices.h"
 #include "SimAssert.h"
 #include "SimHost.h"
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <cstddef>
 #include <span>
-#include <Utilities/Data/ByteConverter.h>
 
 
 // The session boundary of the data path. A block the host sent in one session may still be waiting for the parse when the session
