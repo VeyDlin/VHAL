@@ -1,6 +1,7 @@
 #pragma once
 #include <Drivers/Interface/VUB/Bytes.h>
 #include <Drivers/Interface/VUB/Meta.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Checksum/CRC/Crc.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -96,7 +97,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		std::memcpy(out.data(), in.data(), in.size());
+		CopyBytes(out.data(), in.data(), in.size());
 		const Word crc = CrcType::Calculate(in);
 		for (std::size_t index = 0; index < growth; index++) {
 			out[in.size() + index] = static_cast<uint8>(crc >> (8 * BytePosition(index)));

@@ -2,6 +2,7 @@
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Bytes.h>
 #include <Drivers/Interface/VUB/Meta.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -140,7 +141,7 @@ public:
 			return ResultStatus::messageTooLong;
 		}
 
-		std::memcpy(out.data(), in.data(), in.size());
+		CopyBytes(out.data(), in.data(), in.size());
 		return in.size();
 	}
 

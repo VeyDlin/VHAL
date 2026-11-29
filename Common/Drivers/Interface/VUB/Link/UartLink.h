@@ -3,6 +3,7 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Receiver.h>
 #include <System/System.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -130,7 +131,7 @@ public:
 			return static_cast<std::size_t>(0);
 		}
 
-		std::memcpy(txBuffer.data(), bytes.data(), count);
+		CopyBytes(txBuffer.data(), bytes.data(), count);
 
 		if (!hooked) {
 			InstallCallbacks();

@@ -9,6 +9,7 @@
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Drivers/Interface/VUB/Storage.h>
@@ -1203,7 +1204,7 @@ private:
 		}
 
 		if constexpr (hasBulk) {
-			std::memcpy(held.Span().data(), packet.data(), packet.size());
+			CopyBytes(held.Span().data(), packet.data(), packet.size());
 			heldState.Get().length = static_cast<uint16>(packet.size());
 			heldState.Get().flags = meta.flags;
 			heldState.Get().slot = HeldState::heldSlot;
@@ -1344,7 +1345,7 @@ private:
 			while (rxQueue.Front(packet, flags) == ResultStatus::ok) {
 				std::size_t length = packet.size();
 				std::span<uint8> slot = rx.Span();
-				std::memcpy(slot.data(), packet.data(), length);
+				CopyBytes(slot.data(), packet.data(), length);
 				rxQueue.Pop();
 				ReceivePacket(slot.first(length));
 			}
@@ -1437,7 +1438,7 @@ private:
 		}
 
 		std::span<uint8> slot = self->rx.Span();
-		std::memcpy(slot.data(), packet.data(), packet.size());
+		CopyBytes(slot.data(), packet.data(), packet.size());
 		return self->template ReceiveBelow<Index>(slot.first(packet.size()));
 	}
 

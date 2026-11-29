@@ -5,6 +5,7 @@
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/RingIndexes.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
@@ -434,8 +435,8 @@ public:
 				return ResultStatus::invalidParameter;
 			}
 
-			std::memcpy(out.data(), head.data(), headLength);
-			std::memcpy(out.data() + headLength, in.data(), in.size());
+			CopyBytes(out.data(), head.data(), headLength);
+			CopyBytes(out.data() + headLength, in.data(), in.size());
 			if (piggyback) {
 				PopOwed();
 			}
@@ -483,9 +484,9 @@ public:
 		slot->dueUs = lastNowUs + TimeoutUs(1);
 		slot->state = SlotState::pending;
 		peer.inFlight++;
-		std::memcpy(slot->bytes.data() + header, in.data(), in.size());
-		std::memcpy(out.data(), head.data(), headLength);
-		std::memcpy(out.data() + headLength, in.data(), in.size());
+		CopyBytes(slot->bytes.data() + header, in.data(), in.size());
+		CopyBytes(out.data(), head.data(), headLength);
+		CopyBytes(out.data() + headLength, in.data(), in.size());
 		if (piggyback) {
 			PopOwed();
 		}
@@ -1185,7 +1186,7 @@ private:
 		}
 
 		std::size_t slot = (static_cast<std::size_t>(held.head) + ahead) % WindowCapacity;
-		std::memcpy(held.payloads[slot].data(), payload.data(), payload.size());
+		CopyBytes(held.payloads[slot].data(), payload.data(), payload.size());
 		held.lengths[slot] = static_cast<uint16>(payload.size());
 		peer.seen |= bit;
 		return false;
@@ -1418,7 +1419,7 @@ private:
 		std::array<uint8, header> head{};
 		std::size_t headLength = PutHeader(head, fields);
 		std::size_t at = header - headLength;
-		std::memcpy(slot.bytes.data() + at, head.data(), headLength);
+		CopyBytes(slot.bytes.data() + at, head.data(), headLength);
 		Meta meta{};
 		if constexpr (resendsWanted) {
 			meta.flags = Meta::ResentBelowFlag;

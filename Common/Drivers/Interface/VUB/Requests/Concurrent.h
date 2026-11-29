@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Interface/VUB/Bytes.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -77,7 +78,7 @@ public:
 	void Push(std::span<const uint8> packet, uint8 flags) {
 		OutgoingPacket<Bytes> entry{};
 		if (!packet.empty()) {
-			std::memcpy(entry.bytes.data(), packet.data(), packet.size());
+			CopyBytes(entry.bytes.data(), packet.data(), packet.size());
 		}
 
 		entry.length = static_cast<uint16>(packet.size());
