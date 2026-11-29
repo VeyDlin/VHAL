@@ -533,8 +533,23 @@ inline double OperationError(const Arithmetic& arithmetic, double operations, do
 // error is the error of the q current times 1.5 p psi / J. The d equation of the run is its PI voltage less its resistive drop, plus the cross
 // term epsilon = p omega iq - p omega_k iq_k, which the decoupling leaves over; epsilon moves the d current over the tick by Ts times its size.
 // The variation of epsilon and of the q equation's products over a tick is bounded by the tick times the derivatives of the factors.
-// The Runge-Kutta integrator of the plant is bounded by the classical local error of a fourth-order step, (h^5 / 120) times the fifth power of
-// the rate of the linear part, for each of the four substeps; the rate is bounded by the resistance and the electrical and mechanical rates.
+// The Runge-Kutta integrator of the plant (four substeps of h = Ts / 4) is bounded for its linear part. Its one-step error is at most
+// (h lambda)^5 / 120 times e^(h lambda) times the state (the classical local error of the four-stage method, for the linear part, whose
+// Taylor polynomial of degree four is the step map), and the errors of the earlier substeps are carried by e^(h lambda) each. With lambda the
+// infinity norm of the q block, the tick's error is at most (Ts lambda)^5 e^(Ts lambda) / (120 4^4) times the state. The bilinear terms
+// (omega id, omega iq) are not in the block: their part of the integrator's error is in the d current channel (the cross terms), and the
+// bound states that split. The state norm is the largest of iq, omega and id in their units.
+//
+// The IQ sizes are derived from their parts, with u = 2^-25 (half an LSB of Q24, each multiply, add or narrow rounds once to it) and
+// t = 2^-24 (at most one LSB of the sine table, for each sine and cosine of the Park and inverse Park transforms, Trig table of IQTrig.h).
+// The current (per unit of CurrentBase), from the two phase currents (each rounded once by the harness, u), the Clarke beta (u), and the Park
+// products and their sum (3 u), with the sine table at t times |alpha| + |beta| <= 2 ||i||: iq = (cos/sqrt3 - sin) a + (2 cos / sqrt3) b
+// gives sensitivities 1 + 1/sqrt3 and 2/sqrt3 to the two phases, so the phases give 2 u (1 + sqrt3) = 5.46 u. The size is
+// (5.46 + 1 + 3) u + 2 t ||i|| = (9.46 + 4 ||i||) u. The voltage (per unit of the bus): the PI's proportional product (u), its integral step
+// product (u), the integrator narrowed (u), and the output sum (u): 4 u; the decoupling's three operands, at 1.25 LSB of Q24 (2.5 u, the
+// library's own sum); the inverse Park's two products and sum for alpha (3 u) and for beta (3 u), the sine table at t (|vd| + |vq|) <=
+// t sqrt2 / 2 = 1.41 u for each, the beta duty product (sqrt3/2 beta, u); the harness takes |dvq| <= |dalpha| + |dbeta|. The size is
+// 4 u + 2.5 u + (3 + 1.41) u + (3 + 1.41 + 1) u = 16.33 u.
 inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const Arithmetic& arithmetic, double inertia) {
 	const double p = static_cast<double>(polePairs);
 	const double ts = tickTime;
@@ -549,9 +564,10 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	const double currentDerivativeD = (busVolts * bounds.dVoltage + resistance * idSup) / inductance + epsilon;
 	const double crossQ = p * (ts * speedDerivative * idSup + omegaSup * ts * currentDerivativeD);
 
-	const double step = ts / 4.0;
-	const double rate = resistance / inductance + p * omegaSup + std::sqrt(1.5 * p * flux / inertia * p * flux / inductance);
-	const double integratorError = 4.0 * std::pow(step * rate, 5.0) / 120.0;
+	// The infinity norm of the q block: the row of iq (resistance and back-EMF over L), the row of omega (1.5 p psi / J), the row of theta (1).
+	const double lambda = std::max({ resistance / inductance + p * flux / inductance, 1.5 * p * flux / inertia, 1.0 });
+	const double stateNorm = std::max({ iqSup, omegaSup, idSup });
+	const double integratorError = std::pow(ts * lambda, 5.0) * std::exp(ts * lambda) / (120.0 * 256.0) * stateNorm;
 
 	// The speed sum is exact on the grid of an IQ (its angles are multiples of the LSB, and so are their differences); a float rounds each of
 	// its forty additions, and the sum is of at most the speed's bound plus the envelope, in turns per period.
@@ -559,24 +575,33 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	const double sumRounding = arithmetic.relative ? OperationError(arithmetic, 40.0, speedSumTurns) : 0.0;
 
 	Sizes sizes;
-	sizes.channel[channelCurrent] = OperationError(arithmetic, 4.0, iqSup / currentBase);
+	const double statorCurrent = (iqSup + idSup) / currentBase;
+	if (arithmetic.relative) {
+		sizes.channel[channelCurrent] = OperationError(arithmetic, 4.0, iqSup / currentBase);
+	} else {
+		sizes.channel[channelCurrent] = (9.46 + 4.0 * statorCurrent) * arithmetic.roundoff;
+	}
 	sizes.channel[channelAngle] = 2.0 * pi * arithmetic.angleTurns / p;
 	sizes.channel[channelSpeedSum] = sumRounding + arithmetic.referenceTurns;
 	sizes.channel[channelSpeedIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.channel[channelSpeedOutput] = OperationError(arithmetic, 3.0, 1.0);
 	sizes.channel[channelCurrentIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.channel[channelReference] = OperationError(arithmetic, 1.0, 1.0);
-	sizes.channel[channelVoltage] = OperationError(arithmetic, 12.0, 0.5);
-	sizes.channel[channelPlantCurrent] = ts * crossQ + integratorError * iqSup;
-	sizes.channel[channelPlantSpeed] = integratorError * omegaSup;
-	sizes.channel[channelPlantAngle] = ts * integratorError * omegaSup;
+	if (arithmetic.relative) {
+		sizes.channel[channelVoltage] = OperationError(arithmetic, 12.0, 0.5);
+	} else {
+		sizes.channel[channelVoltage] = 16.33 * arithmetic.roundoff;
+	}
+	sizes.channel[channelPlantCurrent] = ts * crossQ + integratorError;
+	sizes.channel[channelPlantSpeed] = integratorError;
+	sizes.channel[channelPlantAngle] = ts * integratorError;
 	sizes.channel[channelSpeedReference] = OperationError(arithmetic, 2.0, envelope.speedReference);
 	sizes.channel[channelPositionError] = OperationError(arithmetic, 2.0, 0.5);
 
 	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase);
 	sizes.dChannel[dChannelIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.dChannel[dChannelVoltage] = OperationError(arithmetic, 12.0, 0.5);
-	sizes.dChannel[dChannelForce] = ts * epsilon + integratorError * (iqSup + idSup);
+	sizes.dChannel[dChannelForce] = ts * epsilon + integratorError;
 	return sizes;
 }
 
