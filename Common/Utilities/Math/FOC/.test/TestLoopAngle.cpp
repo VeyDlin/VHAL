@@ -235,6 +235,90 @@ void ResolverChecks(const char* name, double bound) {
 	}
 }
 
+
+// OpenLoop at a sample rate of 20 kHz: the angle after N ticks is frac(N f / fs), exact in double, and the duties are the closed forms at
+// that angle. An angle error e gives a duty error of at most 2 pi u e = 1.571 e (u = 0.25), so each duty bound is the angle bound times
+// 1.571 plus the duty roundings (about 1e-7 for float, 2.4e-7 for IQ). The angle bounds, derived before the run:
+// Positive, f = 100.3 Hz, 1000 ticks. Float: each add rounds by at most half an ulp of a sum below 2, 2^-24 (6e-8), so 1000 adds give
+// 5.96e-5; the increment is rounded once (its relative error 2^-23 is 6e-10 per tick, 6e-7 over 1000). The angle bound is 6.0e-5 and
+// the duty bound 1e-4. IQ<24, 64>: the increment is the nearest raw value, an error of 2^-25 on every tick: 1000 x 2.98e-8 = 2.98e-5,
+// plus 6e-7 from the float division; the angle bound is 3.1e-5, the duty bound 6e-5 (the table and the roundings add 2.4e-7).
+// Negative, f = -100.3 Hz: the increment is reduced to 0.995 turn. Float: the representation of 0.995 has an error of 2^-25 on each
+// tick (3e-5 over 1000) and the adds 5.96e-5, so the angle bound is 9.1e-5 and the duty bound 1.5e-4. IQ: the same as positive.
+template<typename T>
+void OpenLoopRun(const char* name, double hertz, int ticks, double bound) {
+	using Open = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().OpenLoop(20000).VoltageMode().SinePwm();
+	}>;
+
+	Open loop;
+	FOCCheck::Expect(loop.SetFrequency(FOCCheck::FromDouble<T>(hertz)) == ResultStatus::ok, "OpenLoop SetFrequency accepts a number", __LINE__);
+	loop.SetCommand(FOCCheck::FromDouble<T>(command));
+	for (int tick = 0; tick < ticks; tick++) {
+		loop.Resolve();
+	}
+
+	double scaled = ticks * hertz / 20000.0;
+	double theta = scaled - std::floor(scaled);
+	char label[96];
+	std::snprintf(label, sizeof label, "OpenLoop angle after %d ticks at %g Hz %s", ticks, hertz, name);
+	FOCCheck::Report(label, DutyError<T>(loop.Get(), theta), bound, __LINE__);
+}
+
+
+// A frequency change takes effect on the next tick: 100.3 Hz for ten ticks, then 37.5 Hz on the eleventh. The duty bound is 2e-6 for both
+// types: the eleven adds give 6.6e-7 of angle (float) or 3.3e-7 (IQ), 1.04e-6 of duty in the worst case, and the roundings 1e-7 to 2.4e-7.
+// A change one tick late would move the duty by 5e-3 and fails the bound. A NaN refused with invalidParameter keeps 37.5 Hz, so the
+// twelfth tick follows that frequency too (float only: an IQ has no NaN).
+template<typename T>
+void OpenLoopChangeChecks(const char* name) {
+	using Open = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().OpenLoop(20000).VoltageMode().SinePwm();
+	}>;
+
+	double first = 100.3 / 20000.0;
+	double second = 37.5 / 20000.0;
+	Open loop;
+	loop.SetFrequency(FOCCheck::FromDouble<T>(100.3));
+	loop.SetCommand(FOCCheck::FromDouble<T>(command));
+	for (int tick = 0; tick < 10; tick++) {
+		loop.Resolve();
+	}
+	FOCCheck::Expect(loop.SetFrequency(FOCCheck::FromDouble<T>(37.5)) == ResultStatus::ok, "OpenLoop accepts a second frequency", __LINE__);
+	loop.Resolve();
+	double scaled = 10 * first + second;
+	char label[96];
+	std::snprintf(label, sizeof label, "OpenLoop frequency change at the eleventh tick %s", name);
+	FOCCheck::Report(label, DutyError<T>(loop.Get(), scaled - std::floor(scaled)), 2e-6, __LINE__);
+
+	if constexpr (std::is_floating_point_v<T>) {
+		FOCCheck::Expect(loop.SetFrequency(std::nan("")) == ResultStatus::invalidParameter,
+			"OpenLoop SetFrequency refuses NaN with invalidParameter", __LINE__);
+	}
+	loop.Resolve();
+	scaled = 10 * first + 2 * second;
+	std::snprintf(label, sizeof label, "OpenLoop keeps the frequency after a refusal, twelfth tick %s", name);
+	FOCCheck::Report(label, DutyError<T>(loop.Get(), scaled - std::floor(scaled)), 2e-6, __LINE__);
+}
+
+
+// Float only: a frequency whose increment per tick is beyond the range of float is refused with outOfRange, and an infinity with
+// invalidParameter; both keep the zero frequency, so the angle stays at zero and the duties are those of the zero angle (exact to the
+// constant sqrt3, 1e-7).
+void OpenLoopRangeChecks() {
+	using Open = FOC::Loop<+[] {
+		return FOC::LoopBuilder<float>().OpenLoop(1).VoltageMode().SinePwm();
+	}>;
+
+	Open loop;
+	FOCCheck::Expect(loop.SetFrequency(std::numeric_limits<float>::max()) == ResultStatus::outOfRange,
+		"OpenLoop refuses a frequency beyond the range of float with outOfRange", __LINE__);
+	FOCCheck::Expect(loop.SetFrequency(std::numeric_limits<float>::infinity()) == ResultStatus::invalidParameter,
+		"OpenLoop refuses an infinite frequency with invalidParameter", __LINE__);
+	loop.SetCommand(FOCCheck::FromDouble<float>(command)).Resolve();
+	FOCCheck::Report("OpenLoop keeps the zero frequency after the refusals (float)", DutyError<float>(loop.Get(), 0.0), 1e-7, __LINE__);
+}
+
 }
 
 
@@ -247,5 +331,12 @@ int main() {
 	ZeroSetterChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
 	ResolverChecks<float>("float", 2e-7);
 	ResolverChecks<IQ<24, 64>>("IQ24 table 64", 5e-7);
+	OpenLoopRun<float>("float", 100.3, 1000, 1e-4);
+	OpenLoopRun<IQ<24, 64>>("IQ24 table 64", 100.3, 1000, 6e-5);
+	OpenLoopRun<float>("float", -100.3, 1000, 1.5e-4);
+	OpenLoopRun<IQ<24, 64>>("IQ24 table 64", -100.3, 1000, 6e-5);
+	OpenLoopChangeChecks<float>("float");
+	OpenLoopChangeChecks<IQ<24, 64>>("IQ24 table 64");
+	OpenLoopRangeChecks();
 	return FOCCheck::Finish();
 }

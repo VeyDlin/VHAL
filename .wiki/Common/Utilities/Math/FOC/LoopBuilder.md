@@ -65,7 +65,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 
 | Order | Role | Module |
 |---|---|---|
-| 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle` |
+| 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
 | 2 | `sensing` | (none yet) |
 | 3 | `loops` | (none yet) |
 | 4 | `torque` | `VoltageMode` |
@@ -78,5 +78,5 @@ Within a role, the steps run in the order of `ModuleList`. A module of role `opt
 
 `AbsoluteSensor` and `ZeroOffset` are in `Modules/Angle/AbsoluteSensor.h`, `VoltageMode` in `Modules/Torque/VoltageMode.h`,
 `SinePwm` in `Modules/Modulation/SinePwm.h`, `FastTrig` in `Modules/Option/FastTrig.h`, and `ResolverAngle` in
-`Modules/Angle/ResolverAngle.h`. `FOC.h` includes them and lists them in
+`Modules/Angle/ResolverAngle.h`, and `OpenLoop` in `Modules/Angle/OpenLoop.h`. `FOC.h` includes them and lists them in
 `ModuleList`.
