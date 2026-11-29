@@ -29,7 +29,29 @@ void Tick() {
 ## Methods
 
 - `Alignment(uint32 ticks)`: the number of ticks the vector is held. At least 1. It needs an absolute angle source, `AbsoluteSensor` or
-  `ResolverAngle`, and `VoltageMode`. The procedure runs once after the loop is built.
+  `ResolverAngle`, and a torque path: `VoltageMode`, or `CurrentLoop` with the form below. The procedure runs once after the loop is built.
+- `Alignment(uint32 ticks, F idCurrent)`: the current form, for a loop with [CurrentLoop](../Torque/CurrentLoop.md). The d current
+  reference is `idCurrent` for the ticks of the procedure, the q current reference is zero, and the electrical angle is held at zero.
+  It is refused without `CurrentLoop`, and `CurrentLoop` needs it: `FOC: Alignment in current mode needs the id current`. The value is
+  range-checked against the number type.
+
+```cpp
+#include <Utilities/Math/FOC/Loop.h>
+
+using Id = PID::Controller<+[] {
+	return PID::Builder<float>().Proportional(0.5f).FixedRate(16384);
+}>;
+
+using Drive = FOC::Loop<+[] {
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).Alignment(200, 0.5f).CurrentSense().template CurrentLoop<Id, Id>().SinePwm();
+}>;
+
+Drive drive;
+
+void Tick(float phaseA, float phaseB, float mechanical) {
+	drive.SetMechanicalAngle(mechanical).SetPhaseCurrents(phaseA, phaseB).Resolve();
+}
+```
 
 ## Setters and queries
 
@@ -44,6 +66,10 @@ While the procedure runs, the electrical angle is held at 0.75 turn. The voltage
 angle for a positive command, so the vector is at electrical angle zero, with the amplitude of the command. On the last tick the zero
 offset is set to the mechanical angle of that tick. After the procedure the loop runs as usual, with the zero offset of the procedure.
 A negative command places the vector at electrical angle 0.5 turn.
+
+In the current form the electrical angle is held at zero and the d current reference is the configured current, so the stator current
+lies on the d axis at zero and pulls the rotor there. The q reference is zero while the procedure runs; after it the references are the
+loop's own (set them with `SetCurrentReference`).
 
 ## Equation
 

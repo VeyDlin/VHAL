@@ -3,8 +3,11 @@
 #include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
+#include <Utilities/Math/FOC/Modules/Torque/CurrentLoop.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/NumberRange.h>
+#include <concepts>
 
 
 // Rotor alignment. For a configured number of ticks the voltage vector is held at electrical angle zero, and on the last of those
@@ -16,8 +19,13 @@
 // in the sensing role, after the angle source and before the voltage path, and the voltage path then keeps the command as its q-axis
 // voltage. A negative command places the vector at 0.5 turn.
 //
-// The procedure needs an absolute angle source (AbsoluteSensor or ResolverAngle) and VoltageMode. It runs once after the loop is built;
-// StartAlignment runs it again, and Reset makes the next run start from its first tick. After the last tick the loop runs as usual.
+// With CurrentLoop the procedure holds an id reference instead of a voltage vector: the d current is the configured current, the q
+// current is zero, and the electrical angle is held at zero, so the stator current lies on the d axis at zero. The alignment then
+// needs the current, given with the ticks; the rotor settles with the same electrical angle as with the voltage vector.
+//
+// The procedure needs an absolute angle source (AbsoluteSensor or ResolverAngle) and a torque path (VoltageMode or CurrentLoop). It
+// runs once after the loop is built; StartAlignment runs it again, and Reset makes the next run start from its first tick. After the
+// last tick the loop runs as usual.
 namespace FOC {
 
 
@@ -48,6 +56,8 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 	template<RealType T>
 	struct Config {
 		uint32 ticks = 1;
+		T idCurrent = T(0);
+		bool hasCurrent = false;
 	};
 
 
@@ -68,9 +78,12 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 
 
 	template<typename Chain>
-	static constexpr void Validate(const Chain&) {
+	static constexpr void Validate(const Chain& chain) {
+		const Config<typename Chain::ValueType>& config = chain;
 		Require<"FOC: Alignment needs an absolute angle source">(Chain::template Has<AbsoluteSensor> || Chain::template Has<ResolverAngle>);
-		Require<"FOC: Alignment needs VoltageMode">(Chain::template Has<VoltageMode>);
+		Require<"FOC: Alignment needs VoltageMode or CurrentLoop">(Chain::template Has<VoltageMode> || Chain::template Has<CurrentLoop>);
+		Require<"FOC: Alignment current needs CurrentLoop">(!config.hasCurrent || Chain::template Has<CurrentLoop>);
+		Require<"FOC: Alignment in current mode needs the id current">(!Chain::template Has<CurrentLoop> || config.hasCurrent);
 	}
 
 
@@ -86,13 +99,22 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 
 	// While the procedure runs, the electrical angle is held at 0.75 turn; the last tick sets the zero offset to the mechanical angle.
 	template<typename Chain, typename Bus>
-	static constexpr void Step(const Chain&, LoopState<typename Chain::ValueType>& state, Bus& bus) {
+	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>& state, Bus& bus) {
 		using T = typename Chain::ValueType;
 		Data<T, Chain>& data = LoopAccess::template DataOf<Alignment>(bus);
 		if (data.remaining == 0) {
 			return;
 		}
-		state.theta = T(0.75);
+		if constexpr (Chain::template Has<CurrentLoop>) {
+			const Config<T>& config = chain;
+			state.theta = T(0);
+			typename Chain::template Found<CurrentLoop>::template Data<T, Chain>& current =
+				LoopAccess::template DataOf<typename Chain::template Found<CurrentLoop>>(bus);
+			current.idReference = config.idCurrent;
+			current.iqReference = T(0);
+		} else {
+			state.theta = T(0.75);
+		}
 		data.remaining--;
 		if (data.remaining == 0) {
 			SetZeroToMechanical<Chain>(bus);
@@ -129,8 +151,26 @@ struct Alignment : ModuleTag<Role::sensing, Alignment> {
 
 template<typename Self>
 struct AlignmentApi {
-	// The number of ticks the vector is held. The zero is set on the last of them.
+	// The number of ticks the vector is held (a voltage path). The zero is set on the last of them.
 	constexpr auto Alignment(uint32 ticks) const {
+		using T = typename Self::ValueType;
+		return Build(ticks, false, T(0));
+	}
+
+
+	// The number of ticks the id reference is held at the given current (a current path). The zero is set on the last of them.
+	template<std::floating_point F>
+	constexpr auto Alignment(uint32 ticks, F idCurrent) const {
+		using T = typename Self::ValueType;
+		double magnitude = static_cast<double>(idCurrent < F(0) ? -idCurrent : idCurrent);
+		Require<"FOC: Alignment current is beyond the range of the number type">(magnitude <= NumberRange<T>::maxAbs);
+		return Build(ticks, true, RealFrom<T>(idCurrent));
+	}
+
+
+private:
+	template<typename Number>
+	constexpr auto Build(uint32 ticks, bool hasCurrent, Number idCurrent) const {
 		const Self& self = static_cast<const Self&>(*this);
 		Require<"FOC: Alignment needs at least one tick">(ticks >= 1);
 		if constexpr (Self::template Has<Tag::Alignment>) {
@@ -139,6 +179,8 @@ struct AlignmentApi {
 		} else {
 			typename Tag::Alignment::template Config<typename Self::ValueType> value;
 			value.ticks = ticks;
+			value.idCurrent = idCurrent;
+			value.hasCurrent = hasCurrent;
 			return self.template Add<Tag::Alignment>(value);
 		}
 	}
