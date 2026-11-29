@@ -237,14 +237,11 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | open loop, float, FastTrig | 752 | 44 | 5408 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
 
-The float typical row had 532 bytes of RAM before the square root without `errno` (`SquareRoot.h`): its `errno`, stdio state and
-the `__sf` of the library were linked through `std::sqrt`. It is now 140 bytes on both CPUs, with no such symbol in the image.
+The float typical row's RAM is 140 bytes on both CPUs. Its square root is `SquareRoot.h`, so the image has no `errno`, stdio state or
+`__sf` of the library, which `std::sqrt` would link.
 
-The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has no division. Against the Newton root it had, the typical
-IQ row is 948 bytes smaller on Cortex-M4 (2592 to 1644) and 604 bytes smaller on Cortex-M0+ (2644 to 2040). The largest row is 16 bytes
-larger on Cortex-M4 and 56 bytes larger on Cortex-M0+ (3028 to 3044, 3164 to 3220). Its 64-bit division helpers stay linked through
-`BusCompensation::SetBusVoltage`, which divides in IQ, so the root's division saves nothing there. The new root's inlined code is 16
-bytes larger than the Newton loop's own code on Cortex-M4 and 56 bytes larger on Cortex-M0+, which is the growth.
+The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has no division and rounds to the nearest raw value. The
+largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ.
 
 
 ### 3. PWM Generation

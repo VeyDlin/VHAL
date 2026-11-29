@@ -279,7 +279,7 @@ void DecouplingIdentity(const char* name, double bound) {
 // limit itself, exact. The q limit is sqrt(r^2 - vd^2) with the radicand formed by two products (each half an LSB) and a subtraction:
 // its error is at most 1.5 LSB (9e-8), and the square root (IQSqrt, the raw value nearest the root) adds at most half an LSB (3e-8).
 // The radius of the output is then off by the radicand error over twice the q value (0.37 here): 9e-8 / 0.74 = 1.2e-7, and the
-// square root's 3e-8 / 0.74 = 4e-8 more, so the radius and the q axis are within 1.6e-7 of the closed form; the bound is 5e-7. The float bound
+// square root's 3e-8 / 0.74 = 4e-8 more, so the radius and the q axis are within 1.62e-7 of the closed form; the bound is 5e-7. The float bound
 // (1e-6) is the same count in float: the radicand is exact to a few ulps of 0.3, 2e-8.
 template<typename T, typename LoopType>
 void CircleChecks(const char* name, double limit, double bound) {

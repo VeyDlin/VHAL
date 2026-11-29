@@ -245,7 +245,7 @@ An input beyond the range saturates silently. A 3000 deg/s rate on `IQ<20>` give
 are all `T`.
 
 Measured against a double reference over a 4 s scenario (host test `.test/TestComplementaryFilter.cpp`, bounds in the
-test): float 0.00006 degree, double below 1e-6 degree, `IQ<16>` 0.0014 degree, `IQ<20>` 0.0002 degree. The time step should be a value the type holds
+test): float 0.00006 degree, double below 1e-6 degree, `IQ<16>` 0.0014 degree, `IQ<20>` 0.0002 degree. With a varying time step (between 2^-11 and 3 * 2^-11 s, mean 2^-10 s) the errors are float 0.00008, double below 1e-6, `IQ<16>` 0.0011 and `IQ<20>` 0.0002 degree. The time step should be a value the type holds
 exactly, such as 2^-10 s. At `IQ<16>` a 1 ms step is 66 raw steps, 0.7 percent high, and the gyroscope integral grows with it
 (about 0.5 degree in 4 s), so use `IQ<20>` for a 1 kHz sample time.
 
@@ -302,30 +302,28 @@ float Attitude(float ax, float ay, float az, float gx, float gy, float gz, float
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `timeConstantSec` | 1.0 | How long the gyroscope is trusted before gravity takes over (s) |
-| `accelLowPassHz` | 10.0 | Corner of the low-pass filter on the accelerometer angles (Hz) |
+| `accelLowPassHz` | 10.0 | Corner of the low-pass filter on the accelerometer angles (Hz). Must not be negative |
 | `accelTrustG` | 0.25 | Width of the window around 1 g in which the gravity correction is trusted (g). Must be greater than zero |
 
 ### Methods
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `SetTuning(const Tuning&)` | `void` | Sets the tuning. Used from the next `Update` on |
+| `SetTuning(const Tuning&)` | `ResultStatus` | Sets the tuning, used from the next `Update` on. A negative `accelLowPassHz` gives `invalidParameter` and keeps the previous tuning |
 | `Reset(const Sample&)` | `void` | Sets both angles and the low-passed accelerometer angles to the gravity direction of the sample |
-| `Update(const Sample&, dtSec)` | `void` | One filter step for a sample `dtSec` after the previous one |
+| `Update(const Sample&, dtSec)` | `void` | One filter step for a sample `dtSec` after the previous one. A NaN `dtSec` gives NaN angles, and so does an infinite one; the angles stay NaN until a `Reset` |
 | `GetPitchDeg()` / `GetRollDeg()` | `float` | The filtered angles in degrees |
 
 ### Size
 
-Measured on Cortex-M4 (the frame's soft-float flags) and Cortex-M0+, -Os, against a loop with no filter (`Filter/.test/size/Size.cmake`,
-case 21, a `float` filter fed by one accelerometer and one gyroscope sample per step):
+Measured on Cortex-M4 with the single-precision FPU (`-mfpu=fpv4-sp-d16 -mfloat-abi=hard`) and on Cortex-M0+, -Os, against a loop
+with no filter (`Filter/.test/size/Size.cmake`, case 21, a `float` filter fed by one accelerometer and one gyroscope sample per step):
 
 | Build | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| before the constexpr exponential | 2012 | 424 | 6020 | 424 |
-| with `ConstexprMath::Exponential` | 1444 | 32 | 5492 | 32 |
+| `float` filter, `ConstexprMath::Exponential` defined for every argument | 1492 | 32 | 5532 | 32 |
 
-The RAM falls by 392 bytes, and the 32 bytes that remain are the filter's own state: the tuning and the four angles, and the probe's
-volatile period.
+The 32 bytes of RAM are the filter's own state: the tuning and the four angles, and the probe's volatile period.
 
 ## API Reference
 
