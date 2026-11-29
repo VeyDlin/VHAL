@@ -1,6 +1,7 @@
 #pragma once
 #include "IAdapter.h"
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <cstring>
 #include <type_traits>
 
@@ -35,8 +36,7 @@ public:
 		constexpr Uuid() { }
 
 		constexpr Uuid(uint16 shortUuid) {
-			bytes[0] = static_cast<uint8>(shortUuid >> 8);
-			bytes[1] = static_cast<uint8>(shortUuid);
+			ByteConverter::Put<uint16, ByteOrder::big>(bytes, 0, shortUuid);
 			size = 2;
 		}
 
