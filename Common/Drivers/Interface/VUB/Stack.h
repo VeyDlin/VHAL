@@ -17,7 +17,6 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstring>
 #include <span>
@@ -338,8 +337,6 @@ public:
 	static constexpr std::size_t stageQueue = built.settings.stageQueue;
 	static constexpr bool stageQueued = concurrent && stageQueue > 0;
 	static constexpr uint16 stageCapacity = static_cast<uint16>(stageQueue);
-	// The bytes the drain takes out of the receive ring at a time: a local buffer of this many, not a copy of the ring.
-	static constexpr uint16 drainChunk = 16;
 	// A chain with a layer keeps one bit per layer (HoldMask). A layer's send that the link refused as busy sets the layer's bit. While a bit
 	// is set, the application's packets wait, and so do the sends of the layers above the layer of that bit. ProcessLayers clears a layer's
 	// bit ahead of the layer's Process, so a bit holds for one Process at most.
@@ -467,9 +464,9 @@ public:
 		bool stored = false;
 		if constexpr (framingTimed) {
 			uint32 stamp = clockFn();
-			stored = timed.Push(byte, stamp) == ResultStatus::ok;
+			stored = timed.TryPush(byte, stamp);
 		} else {
-			stored = ring.Push(byte) == ResultStatus::ok;
+			stored = ring.TryPush(byte);
 		}
 
 		if (stored) {
@@ -1270,35 +1267,24 @@ private:
 	// its time, and is then polled with the time of this call, so a frame that ends in silence comes out.
 	void DrainRing(uint32 now) {
 		if constexpr (streamLink) {
-			// The bytes leave the ring in chunks: the indexes are read and written once per chunk, not once per byte.
 			if constexpr (framingTimed) {
-				std::array<uint8, drainChunk> values{};
-				std::array<uint32, drainChunk> stamps{};
-				uint16 count = timed.Pop(std::span<uint8>(values), std::span<uint32>(stamps));
-				while (count > 0) {
-					for (uint16 index = 0; index < count; index++) {
-						std::size_t length = 0;
-						FrameStatus state = std::get<framingIndex>(blocks).Push(values[index], stamps[index], rx.Span(), length);
-						HandleFrame(state, length);
-					}
-
-					count = timed.Pop(std::span<uint8>(values), std::span<uint32>(stamps));
+				uint8 value = 0;
+				uint32 stamp = 0;
+				while (timed.TryPop(value, stamp)) {
+					std::size_t length = 0;
+					FrameStatus state = std::get<framingIndex>(blocks).Push(value, stamp, rx.Span(), length);
+					HandleFrame(state, length);
 				}
 
 				std::size_t length = 0;
 				FrameStatus state = std::get<framingIndex>(blocks).Poll(now, rx.Span(), length);
 				HandleFrame(state, length);
 			} else {
-				std::array<uint8, drainChunk> values{};
-				uint16 count = ring.Pop(std::span<uint8>(values));
-				while (count > 0) {
-					for (uint16 index = 0; index < count; index++) {
-						std::size_t length = 0;
-						FrameStatus state = std::get<framingIndex>(blocks).Push(values[index], rx.Span(), length);
-						HandleFrame(state, length);
-					}
-
-					count = ring.Pop(std::span<uint8>(values));
+				uint8 value = 0;
+				while (ring.TryPop(value)) {
+					std::size_t length = 0;
+					FrameStatus state = std::get<framingIndex>(blocks).Push(value, rx.Span(), length);
+					HandleFrame(state, length);
 				}
 			}
 		}

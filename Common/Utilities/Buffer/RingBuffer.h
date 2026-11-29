@@ -34,7 +34,8 @@ class RingBuffer {
 
 
 public:
-	// The storage is value-initialized here and only here, so a static ring is constant-initialized and needs no start-up code.
+	// The storage is not initialized here: a static ring lives in zeroed memory, and a ring in an object that is built at run time does not
+	// clear its bytes, which the indexes say are unwritten. So the constructor costs no code, and a static ring needs no start-up code.
 	constexpr RingBuffer()
 		: storage() {
 	}
@@ -144,6 +145,49 @@ public:
 		LeaveSection();
 
 		return static_cast<uint16>(count);
+	}
+
+
+	// Producer: pushes one element, or returns false when the ring is full or not ready. One index is read and one is written, and the
+	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code.
+	_AInline bool TryPush(const ElementType inElement) {
+		if (!storage.Ready()) {
+			return false;
+		}
+
+		EnterSection();
+		uint16 writeSlot = 0;
+		if (cursor.Room(BufferSize, writeSlot) == 0) {
+			LeaveSection();
+			return false;
+		}
+
+		storage.Data()[writeSlot] = inElement;
+		cursor.Produce(BufferSize, writeSlot, 1);
+		LeaveSection();
+		return true;
+	}
+
+
+	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The inline
+	// per-element form of Pop().
+	_AInline bool TryPop(ElementType& outElement) {
+		EnterSection();
+		if (cursor.Uncommitted() > 0) {
+			LeaveSection();
+			return false;
+		}
+
+		uint16 readSlot = 0;
+		if (cursor.Available(BufferSize, readSlot) == 0) {
+			LeaveSection();
+			return false;
+		}
+
+		outElement = storage.Data()[readSlot];
+		cursor.Consume(BufferSize, readSlot, 1);
+		LeaveSection();
+		return true;
 	}
 
 

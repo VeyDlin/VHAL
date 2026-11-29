@@ -257,7 +257,35 @@ void BulkSpansInEveryMode() {
 }
 
 
+// The per-element forms in one mode: TryPush and TryPop give a bool, keep the order, and refuse a full ring and an empty one.
+template <RingAccess Access>
+void LeanOpsInEveryMode() {
+	RingBuffer<uint8, 3, Memory::Inside, Access> ring;
+	VHAL_CHECK(ring.TryPush(1));
+	VHAL_CHECK(ring.TryPush(2));
+	VHAL_CHECK(ring.TryPush(3));
+	VHAL_CHECK(!ring.TryPush(4));
+	VHAL_CHECK_EQ(ring.Size(), static_cast<uint16>(3));
+
+	uint8 value = 0;
+	VHAL_CHECK(ring.TryPop(value));
+	VHAL_CHECK_EQ(value, static_cast<uint8>(1));
+	VHAL_CHECK(ring.TryPush(5));
+	VHAL_CHECK(ring.TryPop(value));
+	VHAL_CHECK_EQ(value, static_cast<uint8>(2));
+	VHAL_CHECK(ring.TryPop(value));
+	VHAL_CHECK_EQ(value, static_cast<uint8>(3));
+	VHAL_CHECK(ring.TryPop(value));
+	VHAL_CHECK_EQ(value, static_cast<uint8>(5));
+	VHAL_CHECK(!ring.TryPop(value));
+}
+
+
 int main() {
+	LeanOpsInEveryMode<RingAccess::locked>();
+	LeanOpsInEveryMode<RingAccess::singleWriter>();
+	LeanOpsInEveryMode<RingAccess::callerLocked>();
+
 	BulkSpansInEveryMode<RingAccess::locked>();
 	BulkSpansInEveryMode<RingAccess::singleWriter>();
 	BulkSpansInEveryMode<RingAccess::callerLocked>();

@@ -145,22 +145,35 @@ public:
 	}
 
 
-	// Consumer: the oldest bytes and their times, up to the smaller of the two spans. The indexes are read once and the tail is written
-	// once, at the end. Returns how many were taken.
-	uint16 Pop(std::span<uint8> outValues, std::span<uint32> outStamps) {
-		uint16 readSlot = 0;
-		uint16 held = cursor.Available(Capacity, readSlot);
-		std::size_t limit = outValues.size() < outStamps.size() ? outValues.size() : outStamps.size();
-		uint16 count = held < limit ? held : static_cast<uint16>(limit);
-		uint16 slot = readSlot;
-		for (uint16 index = 0; index < count; index++) {
-			outValues[index] = bytes.Data()[slot];
-			outStamps[index] = stamps.Data()[slot];
-			slot = RingCursor<true>::Advance(slot, 1, static_cast<uint16>(Capacity + 1));
+	// Producer: the byte and its time, or false when the ring is full or not ready. The inline per-byte form of Push.
+	_AInline bool TryPush(uint8 value, uint32 stamp) {
+		if (!Ready()) {
+			return false;
 		}
 
-		cursor.Consume(Capacity, readSlot, count);
-		return count;
+		uint16 writeSlot = 0;
+		if (cursor.Room(Capacity, writeSlot) == 0) {
+			return false;
+		}
+
+		bytes.Data()[writeSlot] = value;
+		stamps.Data()[writeSlot] = stamp;
+		cursor.Produce(Capacity, writeSlot, 1);
+		return true;
+	}
+
+
+	// Consumer: the oldest byte and its time, or false when there is none. The inline per-byte form of Pop.
+	_AInline bool TryPop(uint8& value, uint32& stamp) {
+		uint16 readSlot = 0;
+		if (cursor.Available(Capacity, readSlot) == 0) {
+			return false;
+		}
+
+		value = bytes.Data()[readSlot];
+		stamp = stamps.Data()[readSlot];
+		cursor.Consume(Capacity, readSlot, 1);
+		return true;
 	}
 
 
