@@ -52,7 +52,8 @@ int main() {
 	ClosedLoop::SpeedLoopOf<float> floatSpeed;
 	FOCCheck::Expect(floatSpeed.SetSpeedReference(10.0) == ResultStatus::ok, "float speed loop: SetSpeedReference takes a double", __LINE__);
 
-	// The speed controller runs at 500 Hz, so 125 turns per second is 0.25 turn per period.
+	// SpeedRuntime::SetSpeedReference (SpeedLoop.h) delegates to the free FOC::SetSpeedReference (SpeedState.h), which divides the value by
+	// the controller's rate. The speed controller runs at 500 Hz, so 125 turns per second is 0.25 turn per period.
 	FOCCheck::Expect(iqSpeed.SetSpeedReference(125.0f) == ResultStatus::ok, "IQ speed loop: SetSpeedReference stores a float", __LINE__);
 	FOCCheck::Expect(StoredSpeed<IQ<24, 64>>(iqSpeed) == 0.25, "IQ speed loop: a float reference is stored as 0.25 per period", __LINE__);
 	FOCCheck::Expect(iqSpeed.SetSpeedReference(IQ<24, 64>::FromFloat(125.0f)) == ResultStatus::ok,
