@@ -34,9 +34,9 @@ class RingBuffer {
 
 
 public:
-	// The storage is not initialized here: a static ring lives in zeroed memory, and a ring in an object that is built at run time does not
-	// clear its bytes, which the indexes say are unwritten. So the constructor costs no code, and a static ring needs no start-up code.
-	constexpr RingBuffer() {
+	// The storage is value-initialized here and only here, so a static ring is constant-initialized and needs no start-up code.
+	constexpr RingBuffer()
+		: storage() {
 	}
 
 
