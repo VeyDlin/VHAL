@@ -113,8 +113,6 @@ public:
 
 
 	ACIFluxEstimator& Resolve() {
-		using std::sin;
-		using std::cos;
 		using std::atan2;
 
 		// Calculate Sine and Cosine terms (the flux angle is in turns)
