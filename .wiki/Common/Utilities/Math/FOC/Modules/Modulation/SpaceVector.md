@@ -1,7 +1,7 @@
 # SpaceVector
 
 The space vector modulator in its common-mode form. Header:
-`Common/Utilities/Math/FOC/Modules/Modulation/SpaceVector.h`, which uses `SpaceVectorGenerator.h` and `StationaryVoltage.h`.
+`Common/Utilities/Math/FOC/Modules/Modulation/SpaceVector.h`, which uses `SpaceVectorGenerator.h` and the inverse Park transformation of `ParkRotation.h`.
 
 ```cpp
 #include <Utilities/Math/FOC/Loop.h>

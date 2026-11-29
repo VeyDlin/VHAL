@@ -69,9 +69,18 @@ struct CurrentSense : ModuleTag<Role::sensing, CurrentSense> {
 		Data<T, Chain>& data = LoopAccess::template DataOf<CurrentSense>(bus);
 
 		typename ClarkeTransformation<T>::Phase phase;
-		phase.a = (data.phaseA - data.offsetA) * data.gainA;
-		phase.b = (data.phaseB - data.offsetB) * data.gainB;
-		phase.c = -phase.a - phase.b;
+		if constexpr (IQType<T>) {
+			// The corrected currents and the third phase are formed from the wide products and saturate once, at the end.
+			int64 wideA = T::WideScale(static_cast<int64>(data.phaseA.raw) - data.offsetA.raw, data.gainA);
+			int64 wideB = T::WideScale(static_cast<int64>(data.phaseB.raw) - data.offsetB.raw, data.gainB);
+			phase.a = T::FromWide(wideA);
+			phase.b = T::FromWide(wideB);
+			phase.c = T::FromWide(-wideA - wideB);
+		} else {
+			phase.a = (data.phaseA - data.offsetA) * data.gainA;
+			phase.b = (data.phaseB - data.offsetB) * data.gainB;
+			phase.c = -phase.a - phase.b;
+		}
 
 		ClarkeTransformation<T> clarke;
 		clarke.SetPhase(phase).Resolve(ClarkeTransformation<T>::CurrentsMode::C2);

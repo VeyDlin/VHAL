@@ -4,7 +4,7 @@
 #include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
 #include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
-#include <Utilities/Math/FOC/TurnTrig.h>
+#include <Utilities/Math/FOC/ParkRotation.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/IQMath/IQSqrt.h>
 #include <Utilities/Math/PID/Controller.h>
@@ -124,10 +124,9 @@ struct CurrentLoopOf : CurrentLoop {
 		Data<T, Chain>& data = LoopAccess::template DataOf<CurrentLoopOf>(bus);
 		const typename Tag::CurrentSense::template Data<T, Chain>& sense = LoopAccess::template DataOf<Tag::CurrentSense>(bus);
 
-		T sinTheta = TurnTrig::Sin<T, fastTrigged>(state.theta);
-		T cosTheta = TurnTrig::Cos<T, fastTrigged>(state.theta);
-		T id = (sense.alpha * cosTheta) + (sense.beta * sinTheta);
-		T iq = (sense.beta * cosTheta) - (sense.alpha * sinTheta);
+		T id = T(0);
+		T iq = T(0);
+		ForwardPark<T, fastTrigged>(sense.alpha, sense.beta, state.theta, id, iq);
 
 		data.idController.SetReference(data.idReference).SetFeedback(id).Resolve();
 		data.iqController.SetReference(data.iqReference).SetFeedback(iq).Resolve();
@@ -138,8 +137,17 @@ struct CurrentLoopOf : CurrentLoop {
 			const typename Decoupling::template Config<T>& coupling = chain;
 			T turns = WrapTurns<T>(state.theta - data.previous);
 			data.previous = state.theta;
-			vd -= coupling.crossD * turns * iq;
-			vq += turns * ((coupling.crossQd * id) + coupling.crossPsi);
+			if constexpr (IQType<T>) {
+				// Each axis is one wide sum, saturated once: the cross products are formed from the wide forms of IQ.h.
+				int64 wideD = static_cast<int64>(vd.raw) - T::WideScale(coupling.crossD.WideMultiply(turns), iq);
+				int64 wideQ = static_cast<int64>(vq.raw)
+					+ T::WideScale(coupling.crossQd.WideMultiply(id) + coupling.crossPsi.raw, turns);
+				vd = T::FromWide(wideD);
+				vq = T::FromWide(wideQ);
+			} else {
+				vd -= coupling.crossD * turns * iq;
+				vq += turns * ((coupling.crossQd * id) + coupling.crossPsi);
+			}
 		}
 
 		constexpr T limit = spaceVector ? InverseSqrt3<T>() : RealFrom<T>(0.5f);

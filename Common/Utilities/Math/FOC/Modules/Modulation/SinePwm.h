@@ -1,7 +1,7 @@
 #pragma once
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
-#include <Utilities/Math/FOC/Modules/Modulation/StationaryVoltage.h>
+#include <Utilities/Math/FOC/ParkRotation.h>
 #include <Utilities/Math/IQMath/FastTrig.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/IQMath/IQTrig.h>
@@ -46,7 +46,7 @@ struct SinePwm : ModuleTag<Role::modulation, SinePwm> {
 		constexpr bool fastTrigged = Chain::template Has<FastTrig>;
 		T alpha = T(0);
 		T beta = T(0);
-		StationaryVoltage<T, fastTrigged>(state.vd, state.vq, state.theta, alpha, beta);
+		InversePark<T, fastTrigged>(state.vd, state.vq, state.theta, alpha, beta);
 		T halfAlpha = alpha * T(0.5);
 		T sqrt3Half = T(0.8660254037844386);
 

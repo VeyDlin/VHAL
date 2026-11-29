@@ -134,6 +134,22 @@ void RunTimeChecks(const char* name) {
 }
 
 
+// The corrected current is formed from the wide product, so a difference beyond the range of IQ<24, 64> (|value| < 128) is exact
+// when the gain brings it back: (100 - (-100)) x 0.5 = 100. The product of the saturating forms would clip the difference to 128 first.
+template<typename LoopType>
+void WideDifferenceCheck() {
+	LoopType loop;
+	loop.SetCurrentOffset(FOCCheck::FromDouble<IQ<24, 64>>(-100.0), IQ<24, 64>(0));
+	loop.SetCurrentGain(FOCCheck::FromDouble<IQ<24, 64>>(0.5), FOCCheck::FromDouble<IQ<24, 64>>(0.5));
+	loop.SetPhaseCurrents(FOCCheck::FromDouble<IQ<24, 64>>(100.0), IQ<24, 64>(0)).Resolve();
+
+	FOC::Tag::CurrentSense::Data<IQ<24, 64>, typename LoopType::Config>& data =
+		FOC::LoopAccess::template DataOf<FOC::Tag::CurrentSense>(loop);
+	FOCCheck::Report("wide difference beyond the range, IQ24 table 64: alpha is 100", std::fabs(FOCCheck::ToDouble(data.alpha) - 100.0),
+		1e-6, __LINE__);
+}
+
+
 int main() {
 	using FloatLoop = FOC::Loop<+[] {
 		return FOC::LoopBuilder<float>().AbsoluteSensor(polePairs).VoltageMode().SinePwm().CurrentSense();
@@ -147,6 +163,8 @@ int main() {
 
 	RunTimeChecks<float, FloatLoop>("float");
 	RunTimeChecks<IQ<24, 64>, IqLoop>("IQ24 table 64");
+
+	WideDifferenceCheck<IqLoop>();
 
 	return FOCCheck::Finish();
 }
