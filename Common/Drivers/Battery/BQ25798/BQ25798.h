@@ -477,7 +477,7 @@ public:
         }
         uint8 buf[2] = {};
         auto status = i2c->ReadByteArray(DeviceInfo::SlaveAddress, reg, 1, buf, 2);
-        return { status, ByteConverter::Get<uint16, ByteOrder::big>(buf, 0) };
+        return Result<uint16>::Capture(status, ByteConverter::Get<uint16, ByteOrder::big>(buf, 0));
     }
 
 
