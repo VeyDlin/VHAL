@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <cmath>
 #include <Utilities/Math/NumberRange.h>
+#include <numbers>
 
 
 // Sensorless rotor angle of a PMSM from a sliding mode current observer. T is float or IQ<Q>.
@@ -105,7 +106,10 @@ public:
 		eBeta  = eBeta  + Kslf * (zBeta  - eBeta);
 
 		// Rotor angle calculator -> Theta = atan(-Ealpha, Ebeta)
-		constexpr T inverseTwoPi = T(0.159154943091895); // 1 / (2 pi), a multiply instead of a divide
+		// 1 / (2 pi), a multiply instead of a divide. The constant is rounded once to T, by up to half a unit of the last place. Its
+		// error is what the output inherits, and it is largest near pi, where the angle is about 0.5 turn: 1.19 LSB at IQ16 (the
+		// constant is 0.378 LSB low), 0.17 LSB at IQ20, 0.45 LSB at IQ24 and 0.87 LSB at IQ28, plus the half unit of the final rounding.
+		constexpr T inverseTwoPi = T(std::numbers::inv_pi / 2);
 		out.theta = atan2(-eAlpha, eBeta) * inverseTwoPi;
 		if (out.theta < T(0)) {
 			out.theta += T(1);

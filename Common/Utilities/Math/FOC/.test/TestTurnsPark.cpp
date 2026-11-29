@@ -3,6 +3,7 @@
 #include <Utilities/Math/IQMath/IQTrig.h>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 
 
 // Host checks for the Park transformation on turns. The references are the formulas in double, with the angle converted to
@@ -19,7 +20,7 @@
 
 namespace {
 
-constexpr double pi = 3.14159265358979323846;
+constexpr double pi = std::numbers::pi;
 constexpr int sweepSteps = 720;
 
 

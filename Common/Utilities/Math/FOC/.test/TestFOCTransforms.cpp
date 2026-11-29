@@ -8,6 +8,7 @@
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 
 // Host checks for the stateless transforms (Clarke, Park, VoltageCalculator) against their formulas in double, and for
@@ -18,8 +19,8 @@
 
 namespace {
 
-constexpr double pi = 3.14159265358979323846;
-constexpr double sqrt3 = 1.73205080756887729353;
+constexpr double pi = std::numbers::pi;
+constexpr double sqrt3 = std::numbers::sqrt3;
 constexpr int sweepSteps = 720;
 constexpr int generatorSteps = 3000;
 

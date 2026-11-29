@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include <VHAL.h>
-#include <Utilities/Math/IQMath/IQTrig.h>
+#include <Utilities/Math/FOC/TurnTrig.h>
 #include <cmath>
 
 
@@ -48,8 +48,8 @@ public:
 
 
 	ParkTransformation& Resolve() {
-		T sinAngle = Sine(axis.angle);
-		T cosAngle = Cosine(axis.angle);
+		T sinAngle = FOC::TurnTrig::Sin<T>(axis.angle);
+		T cosAngle = FOC::TurnTrig::Cos<T>(axis.angle);
 		park.dAxis = (axis.alpha * cosAngle) + (axis.beta * sinAngle);
 		park.qAxis = (axis.beta * cosAngle) - (axis.alpha * sinAngle);
 
@@ -59,8 +59,8 @@ public:
 
 
 	ParkTransformation& ResolveInverse() {
-		T sinAngle = Sine(park.angle);
-		T cosAngle = Cosine(park.angle);
+		T sinAngle = FOC::TurnTrig::Sin<T>(park.angle);
+		T cosAngle = FOC::TurnTrig::Cos<T>(park.angle);
 		axis.alpha = (park.dAxis * cosAngle) - (park.qAxis * sinAngle);
 		axis.beta = (park.dAxis * sinAngle) + (park.qAxis * cosAngle);
 
@@ -80,26 +80,5 @@ public:
 	}
 
 
-
-private:
-	// sin and cos of an angle in turns. The float path converts to radians once and calls the library. The IQ path shifts
-	// the raw value to a binary phase (2^32 is one turn), so it takes no multiply and no division.
-	static T Sine(T turns) {
-		if constexpr (IQType<T>) {
-			return SinPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
-		} else {
-			return static_cast<T>(std::sin(turns * static_cast<T>(2.0 * 3.14159265358979323846)));
-		}
-	}
-
-
-
-	static T Cosine(T turns) {
-		if constexpr (IQType<T>) {
-			return CosPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
-		} else {
-			return static_cast<T>(std::cos(turns * static_cast<T>(2.0 * 3.14159265358979323846)));
-		}
-	}
 
 };

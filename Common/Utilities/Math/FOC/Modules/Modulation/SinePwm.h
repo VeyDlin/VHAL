@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/TurnTrig.h>
 #include <Utilities/Math/IQMath/FastTrig.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/IQMath/IQTrig.h>
@@ -35,31 +36,6 @@ namespace Tag {
 
 
 struct SinePwm : ModuleTag<Role::modulation, SinePwm> {
-	// Sine and cosine of an angle in turns. The float path reads FastTrig from the chain at compile time; IQ uses its table.
-	template<RealType T, bool FastTrigged>
-	static T Sine(T turns) {
-		if constexpr (IQType<T>) {
-			return SinPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
-		} else if constexpr (FastTrigged) {
-			return static_cast<T>(FastSin(static_cast<float>(turns) * 6.28318530717958647692f));
-		} else {
-			return static_cast<T>(std::sin(turns * static_cast<T>(6.28318530717958647692)));
-		}
-	}
-
-
-	template<RealType T, bool FastTrigged>
-	static T Cosine(T turns) {
-		if constexpr (IQType<T>) {
-			return CosPhase<T::q, T::lutSize>(static_cast<uint32>(turns.raw) << (32 - T::q));
-		} else if constexpr (FastTrigged) {
-			return static_cast<T>(FastCos(static_cast<float>(turns) * 6.28318530717958647692f));
-		} else {
-			return static_cast<T>(std::cos(turns * static_cast<T>(6.28318530717958647692)));
-		}
-	}
-
-
 	template<typename Self>
 	using Builder = SinePwmApi<Self>;
 
@@ -68,8 +44,8 @@ struct SinePwm : ModuleTag<Role::modulation, SinePwm> {
 	static constexpr void Step(const Chain&, LoopState<typename Chain::ValueType>& state, Bus&) {
 		using T = typename Chain::ValueType;
 		constexpr bool fastTrigged = Chain::template Has<FastTrig>;
-		T sinTheta = Sine<T, fastTrigged>(state.theta);
-		T cosTheta = Cosine<T, fastTrigged>(state.theta);
+		T sinTheta = TurnTrig::Sin<T, fastTrigged>(state.theta);
+		T cosTheta = TurnTrig::Cos<T, fastTrigged>(state.theta);
 		T alpha = (state.vd * cosTheta) - (state.vq * sinTheta);
 		T beta = (state.vd * sinTheta) + (state.vq * cosTheta);
 		T halfAlpha = alpha * T(0.5);

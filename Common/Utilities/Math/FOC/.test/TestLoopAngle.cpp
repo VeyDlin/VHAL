@@ -3,6 +3,7 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <type_traits>
 
 
@@ -22,8 +23,8 @@
 
 namespace {
 
-constexpr double pi = 3.14159265358979323846;
-constexpr double sqrt3Half = 0.86602540378443864676;
+constexpr double pi = std::numbers::pi;
+constexpr double sqrt3Half = std::numbers::sqrt3 / 2;
 constexpr double command = 0.25;
 
 

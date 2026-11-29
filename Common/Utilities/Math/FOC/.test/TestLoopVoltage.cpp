@@ -3,6 +3,7 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <random>
 #include <type_traits>
 
@@ -24,7 +25,7 @@
 
 namespace {
 
-constexpr double pi = 3.14159265358979323846;
+constexpr double pi = std::numbers::pi;
 constexpr int samples = 200;
 constexpr unsigned int seed = 20261128u;
 constexpr int polePairs = 4;
@@ -189,7 +190,7 @@ void NonFiniteChecks(const char* name) {
 
 	loop.SetMechanicalAngle(T(0)).SetCommand(quarter).Resolve();
 	out = loop.Get();
-	double expected = 0.5 + 0.86602540378443864676 * 0.25;
+	double expected = 0.5 + std::numbers::sqrt3 / 2 * 0.25;
 	std::snprintf(label, sizeof label, "finite tick after non-finite inputs resumes %s", name);
 	FOCCheck::Report(label, std::fabs(static_cast<double>(out.duty[1]) - expected), bound, __LINE__);
 }
