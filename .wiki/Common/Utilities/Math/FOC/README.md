@@ -233,14 +233,14 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest current loop with Mtpa, IQ<24, 64> | 1672 | 144 | 2096 | 144 |
 | typical current loop, float, two PI controllers | 1228 | 136 | 6112 | 136 |
 | typical current loop, IQ<24, 64>, two PI controllers | 1576 | 136 | 1900 | 136 |
-| current loop with decoupling, IQ<24, 64> | 1840 | 144 | 2284 | 144 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3020 | 152 | 3208 | 152 |
+| current loop with decoupling, IQ<24, 64> | 1844 | 144 | 2292 | 144 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3024 | 152 | 3216 | 152 |
 | smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1316 | 124 | 1620 | 124 |
 | typical speed loop, IQ<24, 64>, current loop and speed loop | 1908 | 192 | 2380 | 192 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3700 | 276 | 3988 | 276 |
-| current loop with Mtpa and decoupling, IQ<24, 64> | 1956 | 152 | 2456 | 152 |
-| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3748 | 196 | 4144 | 196 |
-| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4556 | 328 | 5120 | 328 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3708 | 276 | 3996 | 276 |
+| current loop with Mtpa and decoupling, IQ<24, 64> | 1960 | 152 | 2460 | 152 |
+| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3484 | 208 | 3860 | 208 |
+| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4360 | 336 | 4828 | 336 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
@@ -252,21 +252,36 @@ The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has n
 largest row links the 64-bit division helpers through `BusCompensation::SetBusVoltage`, which divides in IQ. No row links a
 double-precision helper.
 
-The loops are constant-initialized: the loop objects of the size sources are `constinit`, so the image has no start-up initializer. The
-IQ current loop had one before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
-run time), and the rows with a current loop are 124 to 128 bytes smaller on M4 without it.
+The loops of the size sources are constant-initialized, so no row has a start-up initializer: none of the twenty images has a `_GLOBAL__sub_I` function.
 
-Field weakening, on the Cortex-M4 text (the typical field-weakening row, 3748, less the same loop without FieldWeakening, 1956: 1792
-bytes):
+Ten of the twenty loop objects are declared `constinit`: SizeCurrentIq64, SizeCurrentLargest, SizeDecouplingIq64, SizeFieldIq64, SizeFieldLargestIq64, SizeMtpaDecouplingIq64, SizePositionLargestIq64, SizePositionScaleIq64, SizeSpeedIq64 and SmallestIq64Mtpa. Of the other ten, only SizeCurrentFloat holds a PID controller: its loop is constant-initialized without the declaration, because the PID constructor is `constexpr`. The other nine have no controller.
+The constexpr PID constructor is qualified: a controller is constant-initialized when it has no schedule, no derivative filter and no settled-event hold. Otherwise the constructor calls `FormScheduleSteps`, `FilterCoefficientsAt` or `HoldSamples`, which are not `constexpr`, so the controller is not constant-initialized (a `constinit` loop with one would not compile). The IQ current loop had a start-up initializer before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
+run time).
 
-- (a) the 64-bit helpers that the rest of the image does not link: `__udivmoddi4`, 800 bytes, and the `__aeabi_ldivmod` wrapper. The
-  division is the radius `limit / |speed|` of `FieldWeakeningLimitIq` (one 64-bit quotient on a tick with a speed) and the rare branch
-  `IQDetail::DivideRaw` of the q bound. Issue #43 tracks a division-free IQ quotient, which would remove this. `RoundedSquareRoot` (106
-  bytes) and `__aeabi_lmul` are already linked by the IQ current loop and add nothing.
-- (b) FieldWeakening's own code, about 990 bytes: `FieldWeakeningLimitIq` (590), `FieldWeakeningClampQ` (52), `WrapTurns` (26), the
-  field-weakening share of the step (about 24), and the two out-of-line copies of the loops-role step (2 x 206), which the row without
-  FieldWeakening inlines into `Loop::Resolve`. Each bound function exists once, with one call site; the copies come from the chain of
-  the loop, not from the bounds.
+Rows whose value changed in the previous table, with the cause (text on M4 and on M0+, RAM, each in bytes:
+
+- typical current loop, float: 1356 to 1228 (-128), 6240 to 6112 (-128), RAM 140 to 136 (-4). The constexpr PID constructor.
+- typical current loop, IQ<24, 64>: 1700 to 1576 (-124), 2024 to 1900 (-124), RAM 140 to 136 (-4). `constinit`, which removes the start-up initializer, and the constexpr PID constructor.
+- largest current loop: 3136 to 3020 (-116), 3312 to 3208 (-104), RAM unchanged. The table rose to 3160 on M4 in the decoupling changes of the tick (not split per commit), then `constinit` and the constexpr PID constructor took it to 3020.
+- smallest speed track loop: 1420 to 1316 (-104), 1724 to 1620 (-104), RAM 128 to 124 (-4). `constinit` and the constexpr PID constructor.
+- typical speed loop: 2088 to 1908 (-180), 2596 to 2380 (-216), RAM 196 to 192 (-4). `constinit` and the constexpr PID constructor.
+- largest position loop: 3936 to 3708 (-228), 4316 to 3996 (-320), RAM unchanged. `constinit` and the constexpr PID constructor (-236 on M4 before the halt below, which adds 8 bytes).
+- Rows with decoupling, after the halt that clears the decoupling angle on a stopped or non-finite tick (one store): current loop with decoupling 1840 to 1844 and 2284 to 2292 (+4, +8), largest current loop +4 and +8, largest position loop +8 and +8, current loop with Mtpa and decoupling 1956 to 1960 and 2456 to 2460 (+4, +4).
+- Field-weakening rows, after the bound changes of this table (the radius is no longer an int32, and the centre is held wide): typical 3748 to 3484 (-264) and 4144 to 3860 (-284), RAM 196 to 208 (+12); largest 4556 to 4360 (-196) and 5120 to 4828 (-292), RAM 328 to 336 (+8). Before them, the typical row was 5752 and 8660, and the largest 6748 and 9756: the integer tick and the build-time coefficients, not split per commit.
+
+Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 116 bytes of M4 text, 168 of M0+ text, and 8 bytes of RAM.
+
+Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3484, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1960), is 1524 bytes, measured by symbol and address in the two images:
+The two parts sum to that difference.
+
+- (a) the 64-bit division helpers, 964 bytes: `__udivmoddi4` (800), `__aeabi_ldivmod` (160) and the zero-divisor handlers with their alignment (4).
+  They serve the two 64-bit quotients of `FieldWeakeningLimitIq`: `limitRaw * invD / speedRaw` (the q bound) and `root * invQd / speedRaw` (the half width).
+  Issue #43 tracks a division-free IQ quotient, which would remove them. `RoundedSquareRoot` (106 bytes) is linked by the IQ current loop already.
+- (b) FieldWeakening's own code, 560 bytes: the loops-role step with `FieldWeakeningLimitIq` inlined (528, one out-of-line copy),
+  `FieldWeakeningClampQ` (52), `WrapTurns` (26), the unary negation of IQ that the clamp uses (14), and the field-weakening share of the
+  current loop step (24), less the code that `Loop::Resolve` no longer inlines for its loops role (-84).
+  Each bound function exists once, with one call site. The row without FieldWeakening has none of these parts, so the difference is their sum:
+  964 + 560 = 1524 bytes.
 
 
 ### 3. PWM Generation
