@@ -150,10 +150,10 @@ The linked cost of the S-curve, in bytes, from `SizeProfiles.cmake`: the image m
 
 | Row | Text | RAM |
 |---|---|---|
-| `m4_scurve`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 1012 | 392 |
+| `m4_scurve`: `Plan`, `Step`, `Position`, `Velocity`, `Acceleration`, `Done` | 908 | 0 |
 | `m0_iq_scurve`: `IQ<24>`, the planning in IQ (Cortex-M0+) | 3184 | 0 |
 
-The RAM is the data and bss of the probe image. The 392 bytes of the float row are the C library's reent state that its square root and cube root calls pull in (its `__sf` and impure data); the IQ row and the rate limiter call no library function, so their RAM is 0. The IQ row has the square root of `IQSqrt.h`, six Newton steps for the cube root and the seven-segment walk, and no float code.
+The RAM is the data and bss of the probe image. The float row has no RAM: its square root is `SquareRoot` (`vsqrt` on a Cortex-M4 with a single-precision FPU), and its cube root calls no state. The IQ row and the rate limiter call no library function, so their RAM is 0. The IQ row has the square root of `IQSqrt.h`, six Newton steps for the cube root and the seven-segment walk, and no float code.
 
 ---
 

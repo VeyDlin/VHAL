@@ -17,6 +17,10 @@
 
 Only the lower triangle of the input is read: the upper triangle may hold anything. A matrix that is not symmetric gives a result for its lower triangle.
 
+## Square root
+
+Each diagonal value of L is the root of a positive number, taken by `SquareRoot` (`Utilities/Math/SquareRoot.h`), not by `std::sqrt`: the float root is one `vsqrt` on a Cortex-M4 with a single-precision FPU, and the software form is used otherwise. An image that uses the factor links no `errno` and no stdio state for it. The text and RAM of the factor are in the [Matrix README](README.md#cost).
+
 ## Positive definiteness
 
 A diagonal value of L that would be zero or negative means the matrix is not positive definite. `Factor` then returns `ResultStatus::singular`. The check also rejects a NaN.

@@ -158,22 +158,22 @@ The table generator matches long double to 5e-16 at every size before rounding t
 | `iq24` | 256 | 1024 bytes | 2304 bytes |
 | `iq24` | 1024 | 4096 bytes | 9216 bytes |
 
-The flash tables are the window, the twiddles and the bit-reversal table. The float transform needs no libm sine or cosine. Measured with `arm-none-eabi-g++ -O2`, a float `Analyze` at 256 on Cortex-M4 with the hardware FPU (`-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard`) is 118 instructions, with or without `-fno-math-errno`, and calls no library function. With the soft-float ABI (`-mfloat-abi=soft`) the same build calls `sqrtf` for the magnitude. On Cortex-M0+ (no FPU) it calls the soft-float helpers and `sqrtf`.
+The flash tables are the window, the twiddles and the bit-reversal table. The float transform needs no libm sine or cosine. Measured with `arm-none-eabi-g++ -O2`, a float `Analyze` at 256 on Cortex-M4 with the hardware FPU (`-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard`) is 118 instructions, with or without `-fno-math-errno`, and calls no library function. The magnitude is `SquareRoot` (`Math/SquareRoot.h`), so no build calls `sqrtf`: with the soft-float ABI (`-mfloat-abi=soft`) and on Cortex-M0+ (no FPU) the root is the software form, which is part of the soft-float helpers the build already calls.
 
 Sizes of one `Analyze<256>` in a program of its own, built with `-Os` and nano libc, with the sources in the sample program. The baseline is an empty `main`, 396 bytes of text on Cortex-M4.
 
 | Case | Cortex-M4 text | Cortex-M4 RAM (`.data` + `.bss`) | Cortex-M0+ text | Cortex-M0+ RAM |
 |---|---|---|---|---|
-| `float`, plain array | 932 | 2988 | 5736 | 2988 |
-| `float`, `AdcSamples<float, 12>` | 988 | 2476 | 5924 | 2476 |
-| `float`, `LatestSamples` | 1008 | 2996 | 5804 | 2996 |
-| `float`, `FrameCollector` | 1216 | 4040 | 6024 | 4040 |
+| `float`, plain array | 828 | 2596 | 5568 | 2596 |
+| `float`, `AdcSamples<float, 12>` | 884 | 2084 | 5756 | 2084 |
+| `float`, `LatestSamples` | 904 | 2604 | 5636 | 2604 |
+| `float`, `FrameCollector` | 1112 | 3648 | 5856 | 3648 |
 | `iq24`, plain array | 1648 | 2596 | 2312 | 2596 |
 | `iq24`, `AdcSamples<iq24, 12>` | 1680 | 2084 | 2340 | 2084 |
 | `iq24`, `LatestSamples` | 1708 | 2604 | 2380 | 2604 |
 | `iq24`, `FrameCollector` | 1904 | 3648 | 2584 | 3648 |
 
-Every RAM count includes the transform's 1024-byte work array and its 516-byte amplitude output. Each row adds the source's own storage: the 1024-byte input array for the plain row, the 512-byte code buffer for `AdcSamples`, the 1024-byte ring for `LatestSamples`, and the two 1024-byte buffers of `FrameCollector`. The float rows carry 344 bytes of `.bss` and 80 bytes of `.data` for the nano libc error state, which the float `sqrtf` of the magnitude pulls in; the `iq24` rows have no library state. The M0+ text includes the soft-float helpers. The M0+ `iq24` rows call `__aeabi_lmul` for the 64-bit products.
+Every RAM count includes the transform's 1024-byte work array and its 516-byte amplitude output. Each row adds the source's own storage: the 1024-byte input array for the plain row, the 512-byte code buffer for `AdcSamples`, the 1024-byte ring for `LatestSamples`, and the two 1024-byte buffers of `FrameCollector`. The float rows carry no library state: the magnitude's root has no `errno`, so the float rows no longer link the nano libc error state that `sqrtf` pulled in. Against the earlier build they are 104 bytes of Cortex-M4 text and 168 bytes of Cortex-M0+ text smaller, and 392 bytes of RAM less (measured on the plain row; the other three float rows shift by the same amounts, and their RAM now equals the `iq24` RAM). The `iq24` rows have no library state. The M0+ text includes the soft-float helpers. The M0+ `iq24` rows call `__aeabi_lmul` for the 64-bit products.
 
 Against a converted frame, `AdcSamples` saves one frame of `Size * sizeof(Number)` bytes: 1024 bytes at 256 for float or `iq24`, and 4096 bytes at 1024 for `iq24`. The raw codes stay, because the ADC writes them.
 

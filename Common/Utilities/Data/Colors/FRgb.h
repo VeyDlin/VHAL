@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/SquareRoot.h>
 #include <cmath>
 
 
@@ -27,7 +28,7 @@ namespace Colors {
 		constexpr bool operator!=(const FRgb& o) const { return !(*this == o); }
 
 		float Magnitude() const {
-			return std::sqrt(r * r + g * g + b * b);
+			return SquareRoot(r * r + g * g + b * b);
 		}
 
 		FRgb Normalized() const {
