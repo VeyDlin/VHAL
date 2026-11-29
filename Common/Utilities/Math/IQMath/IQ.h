@@ -192,6 +192,50 @@ public:
 		return FromRaw(IQDetail::DivideRaw(numerator, b.raw));
 	}
 
+
+	// Wide forms, for a sum of products that must not saturate before the sum is complete. A wide value is a 64-bit raw value of the
+	// scale Q. WideMultiply is this value times b, rounded like operator*. WideScale is a wide value times b, and WideDivide is a wide
+	// value divided by b; both round to nearest, ties away from zero, and neither saturates. FromWide saturates a wide value once. The
+	// caller keeps the wide values within 64 bits. The saturating operators above are unchanged.
+	constexpr int64 WideMultiply(IQ b) const {
+		int64 product = static_cast<int64>(raw) * b.raw;
+		return (product + (int64(1) << (Q - 1))) >> Q;
+	}
+
+
+	static constexpr int64 WideScale(int64 value, IQ b) {
+		int64 product = value * b.raw;
+		int64 magnitude = product < 0 ? -product : product;
+		int64 rounded = (magnitude + (int64(1) << (Q - 1))) >> Q;
+		return product < 0 ? -rounded : rounded;
+	}
+
+
+	// A zero divisor gives the largest wide value of the sign of the numerator, and zero for a zero numerator.
+	static constexpr int64 WideDivide(int64 value, IQ b) {
+		int64 numerator = value * (int64(1) << Q);
+		int64 divisor = b.raw;
+		if (divisor == 0) {
+			if (numerator > 0) {
+				return std::numeric_limits<int64>::max();
+			}
+			return numerator < 0 ? std::numeric_limits<int64>::min() : 0;
+		}
+		int64 quotient = numerator / divisor;
+		int64 remainder = numerator - quotient * divisor;
+		int64 twiceRemainder = (remainder < 0 ? -remainder : remainder) * 2;
+		int64 magnitude = divisor < 0 ? -divisor : divisor;
+		if (twiceRemainder >= magnitude) {
+			quotient += ((numerator < 0) != (divisor < 0)) ? -1 : 1;
+		}
+		return quotient;
+	}
+
+
+	static constexpr IQ FromWide(int64 value) {
+		return FromRaw(IQDetail::SaturateRaw(value));
+	}
+
 	constexpr IQ& operator+=(IQ b) { *this = *this + b; return *this; }
 	constexpr IQ& operator-=(IQ b) { *this = *this - b; return *this; }
 	constexpr IQ& operator*=(IQ b) { *this = *this * b; return *this; }

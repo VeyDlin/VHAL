@@ -1,0 +1,78 @@
+#include <Utilities/Math/IQMath/IQ.h>
+#include <VhalCheck.h>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+
+// Host tests of the wide forms of IQ (WideMultiply, WideScale, WideDivide, FromWide). A wide value is a 64-bit raw value of the scale Q.
+// The saturating operators are checked as they were: operator* of 1.44 and 100 in iq24 gives the range limit, and the wide product is 144.
+//
+// Bounds: each wide form rounds to nearest with ties away from zero, so its result is within half a unit of the exact raw value. The
+// products here are exact in raw units, so the checks compare raw values for equality, except where a value is shown rounded.
+
+
+namespace {
+
+
+using Value = IQ<24>;
+
+
+void CheckWideProductBeyondRange() {
+	const Value kp = Value::FromFloat(1.44f);
+	const Value error = Value::FromFloat(100.0f);
+
+	// The saturating product is the range limit (128). The wide product of the raw values is exact: 100 times the raw value of kp, since
+	// the raw value of 100 is 100 * 2^24.
+	VHAL_CHECK_EQ((kp * error).raw, std::numeric_limits<int32_t>::max());
+	VHAL_CHECK_EQ(kp.WideMultiply(error), static_cast<int64_t>(kp.raw) * 100);
+}
+
+
+void CheckWideScale() {
+	// 144 (a wide value, raw 144 * 2^24) times 0.5 is 72.
+	const int64_t wide = static_cast<int64_t>(144) * 16777216;
+	VHAL_CHECK_EQ(Value::WideScale(wide, Value::FromFloat(0.5f)), static_cast<int64_t>(72) * 16777216);
+
+	// Negative values round away from zero: -1 LSB times 0.5 is -0.5 LSB, which is -1 LSB.
+	VHAL_CHECK_EQ(Value::WideScale(-1, Value::FromFloat(0.5f)), static_cast<int64_t>(-1));
+	VHAL_CHECK_EQ(Value::WideScale(1, Value::FromFloat(0.5f)), static_cast<int64_t>(1));
+}
+
+
+void CheckWideDivide() {
+	// 0.25 divided by 2.0 is 0.125.
+	VHAL_CHECK_EQ(Value::WideDivide(static_cast<int64_t>(1) << 22, Value::FromFloat(2.0f)), static_cast<int64_t>(1) << 21);
+
+	// 2 LSB divided by 3.0 is 0.67 LSB, which rounds to 1 LSB; 1 LSB divided by 3.0 is 0.33 LSB, which rounds to 0.
+	VHAL_CHECK_EQ(Value::WideDivide(2, Value::FromFloat(3.0f)), static_cast<int64_t>(1));
+	VHAL_CHECK_EQ(Value::WideDivide(1, Value::FromFloat(3.0f)), static_cast<int64_t>(0));
+
+	// A quotient beyond the range is kept wide: 200 divided by 0.5 is 400, beyond 128.
+	const int64_t two = static_cast<int64_t>(200) * 16777216;
+	VHAL_CHECK_EQ(Value::WideDivide(two, Value::FromFloat(0.5f)), static_cast<int64_t>(400) * 16777216);
+
+	// A zero divisor gives the largest wide value of the sign of the numerator.
+	VHAL_CHECK_EQ(Value::WideDivide(5, Value::FromRaw(0)), std::numeric_limits<int64_t>::max());
+	VHAL_CHECK_EQ(Value::WideDivide(-5, Value::FromRaw(0)), std::numeric_limits<int64_t>::min());
+	VHAL_CHECK_EQ(Value::WideDivide(0, Value::FromRaw(0)), static_cast<int64_t>(0));
+}
+
+
+void CheckFromWideSaturatesOnce() {
+	VHAL_CHECK_NEAR(Value::FromWide(static_cast<int64_t>(144) * 16777216 - 100 * 16777216).ToFloat(), 44.0, 1e-6);
+	VHAL_CHECK_EQ(Value::FromWide(static_cast<int64_t>(1) << 40).raw, std::numeric_limits<int32_t>::max());
+	VHAL_CHECK_EQ(Value::FromWide(-(static_cast<int64_t>(1) << 40)).raw, std::numeric_limits<int32_t>::min());
+}
+
+
+}
+
+
+int main() {
+	CheckWideProductBeyondRange();
+	CheckWideScale();
+	CheckWideDivide();
+	CheckFromWideSaturatesOnce();
+	return VhalCheck::Finish("TestIQWide");
+}
