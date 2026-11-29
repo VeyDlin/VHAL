@@ -1,4 +1,5 @@
 #include "SimCheck.h"
+#include "RestartableStack.h"
 #include "ReliableChains.h"
 #include <Drivers/Interface/VUB/Drops.h>
 #include <Drivers/Interface/VUB/Meta.h>
@@ -168,7 +169,7 @@ bool SendWhenReady(ReportingPacketLine& line, Near& near, Far& far, uint16 id, s
 void TestPeerRestartsAreCounted() {
 	ResetReliableState();
 	ReportingPacketLine line(VUB::Faults{});
-	std::optional<CountChain> farStack;
+	RestartableOf<CountChain> farStack;
 	farStack.emplace(line.b);
 	CountChain near(line.a);
 	near.Find<ReliableLayer>().SetSession(ReliableSession);

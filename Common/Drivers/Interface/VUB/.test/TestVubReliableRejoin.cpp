@@ -5,7 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
-#include <optional>
+#include "RestartableStack.h"
 #include <span>
 #include <vector>
 
@@ -349,8 +349,8 @@ template<typename Line, typename Stack>
 void Scenario(const char* name, bool restartPc) {
 	ResetRejoinState();
 	Line line(VUB::Faults{});
-	std::optional<Stack> pc;
-	std::optional<Stack> board;
+	RestartableOf<Stack> pc;
+	RestartableOf<Stack> board;
 	pc.emplace(line.a);
 	board.emplace(line.b);
 	GiveSession(*pc, 0x1234);
@@ -418,8 +418,8 @@ template<typename Line, typename Stack>
 void InFlightScenario(const char* name, bool restartPc) {
 	ResetRejoinState();
 	Line line(VUB::Faults{});
-	std::optional<Stack> pc;
-	std::optional<Stack> board;
+	RestartableOf<Stack> pc;
+	RestartableOf<Stack> board;
 	pc.emplace(line.a);
 	board.emplace(line.b);
 	GiveSession(*pc, 0x1234);
