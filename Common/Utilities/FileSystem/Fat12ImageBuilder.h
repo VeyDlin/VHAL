@@ -1,6 +1,8 @@
 #pragma once
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/CompileTime/Require.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -148,15 +150,14 @@ constexpr void Fat12Put8(Fat12Volume& volume, std::size_t offset, uint8 value) {
 }
 
 
+// The little-endian writers of the boot sector and the directory entries. The low 16 bits of value are written.
 constexpr void Fat12Put16(Fat12Volume& volume, std::size_t offset, uint32 value) {
-	volume.bytes[offset] = static_cast<uint8>(value & 0xFF);
-	volume.bytes[offset + 1] = static_cast<uint8>((value >> 8) & 0xFF);
+	ByteConverter::Put<uint16, ByteOrder::little>(volume.bytes, offset, static_cast<uint16>(value));
 }
 
 
 constexpr void Fat12Put32(Fat12Volume& volume, std::size_t offset, uint32 value) {
-	Fat12Put16(volume, offset, value & 0xFFFF);
-	Fat12Put16(volume, offset + 2, value >> 16);
+	ByteConverter::Put<uint32, ByteOrder::little>(volume.bytes, offset, value);
 }
 
 
@@ -199,15 +200,11 @@ constexpr void Fat12StoreEntry(Fat12Volume& volume, std::size_t fatOffset, std::
 // operations more than the copy itself, so the loops read and write through plain pointers.
 constexpr void Fat12CopyFile(const Fat12File& file, uint8* target) {
 	if (file.isBytes) {
-		const uint8* source = file.bytes.data();
-		for (std::size_t index = 0; index < file.size; index++) {
-			target[index] = source[index];
-		}
+		std::copy_n(file.bytes.data(), file.size, target);
 	} else {
-		const char* source = file.text.data();
-		for (std::size_t index = 0; index < file.size; index++) {
-			target[index] = static_cast<uint8>(source[index]);
-		}
+		std::transform(file.text.data(), file.text.data() + file.size, target, [](char value) -> uint8 {
+			return static_cast<uint8>(value);
+		});
 	}
 }
 
@@ -216,12 +213,7 @@ constexpr void Fat12CopyFile(const Fat12File& file, uint8* target) {
 template<std::size_t Size>
 constexpr std::array<uint8, Size> Fat12Exact(const std::array<uint8, Fat12MaxBytes>& bytes) {
 	std::array<uint8, Size> exact{};
-	const uint8* source = bytes.data();
-	uint8* target = exact.data();
-	for (std::size_t index = 0; index < Size; index++) {
-		target[index] = source[index];
-	}
-
+	std::copy_n(bytes.data(), Size, exact.data());
 	return exact;
 }
 

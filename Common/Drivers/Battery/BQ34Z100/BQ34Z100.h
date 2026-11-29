@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Data/ByteConverter.h>
 #include "BQ34Z100Registers.h"
 #include <math.h>
 
@@ -445,34 +446,49 @@ public:
     }
 
 
-    void SetFlashWord(uint8 offset, uint16 value) {
+    // Writes a 16-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 2 > 32)
+    // is not written: the block stays as it is and outOfRange is returned. Otherwise the result is ok.
+    ResultStatus SetFlashWord(uint8 offset, uint16 value) {
         offset = offset % 32;
-        flashBlock[offset]     = value >> 8;
-        flashBlock[offset + 1] = value & 0xFF;
+        if (offset + 2 > 32) {
+            return ResultStatus::outOfRange;
+        }
+        ByteConverter::Put<uint16, ByteOrder::big>(flashBlock, offset, value);
+        return ResultStatus::ok;
     }
 
 
-    void SetFlashDword(uint8 offset, uint32 value) {
+    // Writes a 32-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 4 > 32)
+    // is not written: the block stays as it is and outOfRange is returned. Otherwise the result is ok.
+    ResultStatus SetFlashDword(uint8 offset, uint32 value) {
         offset = offset % 32;
-        flashBlock[offset]     = value >> 24;
-        flashBlock[offset + 1] = value >> 16;
-        flashBlock[offset + 2] = value >> 8;
-        flashBlock[offset + 3] = value & 0xFF;
+        if (offset + 4 > 32) {
+            return ResultStatus::outOfRange;
+        }
+        ByteConverter::Put<uint32, ByteOrder::big>(flashBlock, offset, value);
+        return ResultStatus::ok;
     }
 
 
+    // Reads a 16-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 2 > 32)
+    // returns 0.
     uint16 GetFlashWord(uint8 offset) {
         offset = offset % 32;
-        return (static_cast<uint16>(flashBlock[offset]) << 8) | flashBlock[offset + 1];
+        if (offset + 2 > 32) {
+            return 0;
+        }
+        return ByteConverter::Get<uint16, ByteOrder::big>(flashBlock, offset);
     }
 
 
+    // Reads a 32-bit big-endian value at offset, taken modulo 32. A field that does not fit in the block (offset % 32 + 4 > 32)
+    // returns 0.
     uint32 GetFlashDword(uint8 offset) {
         offset = offset % 32;
-        return (static_cast<uint32>(flashBlock[offset]) << 24) |
-               (static_cast<uint32>(flashBlock[offset + 1]) << 16) |
-               (static_cast<uint32>(flashBlock[offset + 2]) << 8) |
-               static_cast<uint32>(flashBlock[offset + 3]);
+        if (offset + 4 > 32) {
+            return 0;
+        }
+        return ByteConverter::Get<uint32, ByteOrder::big>(flashBlock, offset);
     }
 
 
@@ -689,7 +705,7 @@ public:
         }
         uint8 buf[2] = {};
         auto status = i2c->ReadByteArray(DeviceInfo::SlaveAddress, reg, 1, buf, 2);
-        return { status, static_cast<uint16>(buf[0] | (buf[1] << 8)) };
+        return Result<uint16>::Capture(status, ByteConverter::Get<uint16, ByteOrder::little>(buf, 0));
     }
 
 
@@ -697,10 +713,8 @@ public:
         if (i2c == nullptr) {
             return ResultStatus::invalidParameter;
         }
-        uint8 buf[2] = {
-            static_cast<uint8>(cmd & 0xFF),
-            static_cast<uint8>(cmd >> 8)
-        };
+        uint8 buf[2]{};
+        ByteConverter::Put<uint16, ByteOrder::little>(buf, 0, cmd);
         auto writeStatus = i2c->WriteByteArray(DeviceInfo::SlaveAddress, Address::Control, 1, buf, 2);
         StatusAssert(writeStatus);
 

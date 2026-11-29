@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Adapter/SocketAdapter.h>
 #include <Utilities/Crypto/SHA/SHA1.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Encoding/Base/Base64.h>
 #include <Utilities/Memory/IAllocator.h>
 #include <algorithm>
@@ -337,8 +338,7 @@ public:
 		std::array<uint8, kMaxControlPayload> payload{};
 		size_t payloadLength = 0;
 		if (code != 0) {
-			payload[0] = static_cast<uint8>(code >> 8);
-			payload[1] = static_cast<uint8>(code);
+			ByteConverter::Put<uint16, ByteOrder::big>(payload, 0, code);
 			if (!reason.empty()) {
 				std::memcpy(payload.data() + 2, reason.data(), reason.size());
 			}
@@ -826,10 +826,7 @@ private:
 		std::array<uint8, 16> nonce{};
 		for (size_t i = 0; i < nonce.size(); i += 4) {
 			uint32 bits = randomSource();
-			nonce[i] = static_cast<uint8>(bits >> 24);
-			nonce[i + 1] = static_cast<uint8>(bits >> 16);
-			nonce[i + 2] = static_cast<uint8>(bits >> 8);
-			nonce[i + 3] = static_cast<uint8>(bits);
+			ByteConverter::Put<uint32, ByteOrder::big>(nonce, i, bits);
 		}
 
 		size_t keyLength = Base64::Encode(std::span<char>(keyText), std::span<const uint8>(nonce));
@@ -1204,23 +1201,17 @@ private:
 			headerLength = 2;
 		} else if (wideLength <= 0xFFFF) {
 			header[1] = static_cast<uint8>(0x80 | 126);
-			header[2] = static_cast<uint8>(wideLength >> 8);
-			header[3] = static_cast<uint8>(wideLength);
+			ByteConverter::Put<uint16, ByteOrder::big>(header, 2, static_cast<uint16>(wideLength));
 			headerLength = 4;
 		} else {
 			header[1] = static_cast<uint8>(0x80 | 127);
-			for (size_t i = 0; i < 8; i++) {
-				header[2 + i] = static_cast<uint8>(wideLength >> (56 - 8 * i));
-			}
-
+			ByteConverter::Put<uint64, ByteOrder::big>(header, 2, wideLength);
 			headerLength = 10;
 		}
 
 		uint32 keyBits = randomSource();
-		std::array<uint8, 4> mask = {
-			static_cast<uint8>(keyBits >> 24), static_cast<uint8>(keyBits >> 16),
-			static_cast<uint8>(keyBits >> 8), static_cast<uint8>(keyBits)
-		};
+		std::array<uint8, 4> mask{};
+		ByteConverter::Put<uint32, ByteOrder::big>(mask, 0, keyBits);
 
 		for (size_t i = 0; i < mask.size(); i++) {
 			header[headerLength + i] = mask[i];
@@ -1360,7 +1351,7 @@ private:
 	// RFC 6455 5.2: the length must use the minimal encoding and the 64-bit MSB must be 0.
 	ResultStatus FinishLengthField() {
 		if (frameHeadNeeded == 4) {
-			frameLength = (static_cast<uint64>(frameHead[2]) << 8) | frameHead[3];
+			frameLength = ByteConverter::Get<uint16, ByteOrder::big>(frameHead, 2);
 			if (frameLength < 126) {
 				return Fail(1002, ResultStatus::protocolError);
 			}
@@ -1369,10 +1360,7 @@ private:
 				return Fail(1002, ResultStatus::protocolError);
 			}
 
-			frameLength = 0;
-			for (size_t i = 2; i < 10; i++) {
-				frameLength = (frameLength << 8) | frameHead[i];
-			}
+			frameLength = ByteConverter::Get<uint64, ByteOrder::big>(frameHead, 2);
 
 			if (frameLength <= 0xFFFF) {
 				return Fail(1002, ResultStatus::protocolError);
@@ -1567,7 +1555,7 @@ private:
 		uint16 code = 1005;
 		std::string_view reason;
 		if (length >= 2) {
-			code = static_cast<uint16>((controlPayload[0] << 8) | controlPayload[1]);
+			code = ByteConverter::Get<uint16, ByteOrder::big>(controlPayload, 0);
 			if (!IsSendableCloseCode(code)) {
 				return Fail(1002, ResultStatus::protocolError);
 			}
@@ -1582,9 +1570,8 @@ private:
 
 		if (state == State::open) {
 			// Echo the status code (RFC 6455 5.5.1). An absent code is echoed as an empty payload.
-			std::array<uint8, 2> echo = {
-				static_cast<uint8>(code >> 8), static_cast<uint8>(code)
-			};
+			std::array<uint8, 2> echo{};
+			ByteConverter::Put<uint16, ByteOrder::big>(echo, 0, code);
 			size_t echoLength = (code == 1005) ? 0 : 2;
 			ResultStatus status = SendFrame(0x8, true, echo.data(), echoLength);
 			if (state == State::closed) {
@@ -1605,9 +1592,8 @@ private:
 	// Protocol error: send the close code, then fail the connection without waiting for the peer.
 	ResultStatus Fail(uint16 code, ResultStatus status) {
 		if (state == State::open) {
-			std::array<uint8, 2> payload = {
-				static_cast<uint8>(code >> 8), static_cast<uint8>(code)
-			};
+			std::array<uint8, 2> payload{};
+			ByteConverter::Put<uint16, ByteOrder::big>(payload, 0, code);
 			SendFrame(0x8, true, payload.data(), payload.size());
 		}
 

@@ -96,14 +96,14 @@ is the 4-byte init array of the probe's global server object.
 | Discrete inputs only (02) | 1028 B | 4 B | 520 B |
 | Coils only (01, 05, 0F), default `MaxCoilWrite` | 1540 B | 4 B | 2488 B |
 | Coils only, `MaxCoilWrite(64)` | 1540 B | 4 B | 584 B |
-| Every entry kind (01 to 06, 0F, 10) | 2914 B | 4 B | 2736 B |
+| Every entry kind (01 to 06, 0F, 10) | 2906 B | 4 B | 2736 B |
 
 The added cost of each table over the fixed part: holding registers 664 B of text and 248 B of bss, and input registers 234 B of text
 and 248 B of bss. Both add the 125-word buffer (250 bytes) that reads and FC 10 use; the bss figures are measured deltas of whole objects. Discrete inputs add 236 B
 of text and no bss. Coils add 748 B of text and 1968 B of bss, the bool buffer of FC 0F at one byte per coil. `MaxCoilWrite` sets that
 buffer: 64 coils cost 64 B of bss.
 
-The costs do not add up. The framing is shared, but one server with every kind costs 2914 B of text, against 2674 B from the fixed part
+The costs do not add up. The framing is shared, but one server with every kind costs 2906 B of text, against 2674 B from the fixed part
 and the four single-table costs added together.
 
 The table enables its function codes together, so the cost of one code (03 alone, say) is not measured on its own.

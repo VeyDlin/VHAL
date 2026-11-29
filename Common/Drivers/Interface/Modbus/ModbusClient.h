@@ -14,6 +14,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -279,7 +280,7 @@ private:
 
 	// The time one attempt waits: the transport's send wait and its receive wait are both the timeout, in microseconds.
 	uint32 ReplyWaitUs() const {
-		return settings.timeoutMs * 1000;
+		return settings.timeoutMs * Ticks::usPerMs;
 	}
 
 
@@ -310,7 +311,7 @@ private:
 				return ModbusResult{ResultStatus::writeError, 0};
 			}
 
-			Result<uint16> received = link->Receive(rxFrame, settings.timeoutMs * 1000);
+			Result<uint16> received = link->Receive(rxFrame, settings.timeoutMs * Ticks::usPerMs);
 			if (received.IsErr()) {
 				ResultStatus failure = received.Error();
 				if (failure != ResultStatus::timeout && failure != ResultStatus::invalidData) {
