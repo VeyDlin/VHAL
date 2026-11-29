@@ -2,7 +2,6 @@
 #include "../ICommunication.h"
 #include <Adapter/BLEAdapter.h>
 #include <Drivers/Interface/User/StreamingProtocol/CompactStreamingProtocol.h>
-#include <Utilities/Buffer/PacketQueue.h>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -53,8 +52,10 @@ private:
 	BLEAdapter::CharacteristicStatic<packetSize> rxCharacteristic;
 	BLEAdapter::CharacteristicStatic<packetSize> txCharacteristic;
 
-	// Filled by the host task in onWrite, drained by Process(). The queue takes its critical section for each access.
-	PacketQueue<packetSize, static_cast<uint16>(RxQueuePackets)> rxQueue;
+	// Filled by the host task in onWrite, drained by Process(). Guarded by a critical section for the copy only.
+	std::array<RxPacket, RxQueuePackets> rxQueue = {};
+	size_t rxHead = 0;
+	size_t rxCount = 0;
 	uint32 droppedPackets = 0;
 
 	// Set by the host task in onEvent.
@@ -222,11 +223,16 @@ private:
 		uint16 length = rxCharacteristic.GetLength();
 		const uint8 *value = rxCharacteristic.GetValue();
 
-		if (rxQueue.Push(std::span<const uint8>(value, length), 0) != ResultStatus::ok) {
-			System::CriticalSection(true);
+		System::CriticalSection(true);
+		if (length > packetSize || rxCount >= RxQueuePackets) {
 			droppedPackets++;
-			System::CriticalSection(false);
+		} else {
+			RxPacket& slot = rxQueue[(rxHead + rxCount) % RxQueuePackets];
+			std::memcpy(slot.data.data(), value, length);
+			slot.length = length;
+			rxCount++;
 		}
+		System::CriticalSection(false);
 	}
 
 
@@ -248,23 +254,24 @@ private:
 
 
 	void ClearReceivedPackets() {
-		rxQueue.Clear();
+		System::CriticalSection(true);
+		rxHead = 0;
+		rxCount = 0;
+		System::CriticalSection(false);
 	}
 
 
 	// Application task.
 	bool DequeueReceivedPacket(RxPacket& packet) {
-		std::span<const uint8> received;
-		uint8 flags = 0;
-		if (rxQueue.Front(received, flags) != ResultStatus::ok) {
-			return false;
+		System::CriticalSection(true);
+		bool dequeued = rxCount > 0;
+		if (dequeued) {
+			packet = rxQueue[rxHead];
+			rxHead = (rxHead + 1) % RxQueuePackets;
+			rxCount--;
 		}
-
-		// Only this task pops, and the host task only appends, so the packet stays in place until Pop().
-		packet.length = received.size();
-		std::memcpy(packet.data.data(), received.data(), received.size());
-		rxQueue.Pop();
-		return true;
+		System::CriticalSection(false);
+		return dequeued;
 	}
 
 
