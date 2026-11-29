@@ -8,8 +8,10 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/IQMath/IQSqrt.h>
 #include <Utilities/Math/PID/Controller.h>
+#include <Utilities/Math/SquareRoot.h>
 #include <cmath>
 #include <concepts>
+#include <numbers>
 #include <type_traits>
 
 
@@ -24,6 +26,17 @@
 // controller types are the parameters of the module: CurrentLoop<Id, Iq>() adds CurrentLoopOf<Id, Iq>, which derives from
 // Tag::CurrentLoop, so a loop has at most one of them (a second call, with the same or other controllers, is "given twice").
 namespace FOC {
+
+
+// 1 / sqrt3 in the number type: std::numbers for a float or double, and the float value rounded to an IQ at compile time.
+template<RealType T>
+constexpr T InverseSqrt3() {
+	if constexpr (IQType<T>) {
+		return RealFrom<T>(std::numbers::inv_sqrt3_v<float>);
+	} else {
+		return std::numbers::inv_sqrt3_v<T>;
+	}
+}
 
 
 namespace Tag {
@@ -104,7 +117,6 @@ struct CurrentLoopOf : CurrentLoop {
 	template<typename Chain, typename Bus>
 	static constexpr void Step(const Chain& chain, LoopState<typename Chain::ValueType>& state, Bus& bus) {
 		using T = typename Chain::ValueType;
-		using std::sqrt;
 		constexpr bool fastTrigged = Chain::template Has<FastTrig>;
 		constexpr bool coupled = Chain::template Has<Decoupling>;
 		constexpr bool spaceVector = Chain::template Has<Tag::SpaceVector>;
@@ -130,7 +142,7 @@ struct CurrentLoopOf : CurrentLoop {
 			vq += turns * ((coupling.crossQd * id) + coupling.crossPsi);
 		}
 
-		constexpr T limit = spaceVector ? RealFrom<T>(0.57735027f) : RealFrom<T>(0.5f);
+		constexpr T limit = spaceVector ? InverseSqrt3<T>() : RealFrom<T>(0.5f);
 		if (vd > limit) {
 			vd = limit;
 		}
@@ -141,7 +153,12 @@ struct CurrentLoopOf : CurrentLoop {
 		if (radicand < T(0)) {
 			radicand = T(0);
 		}
-		T vqLimit = sqrt(radicand);
+		T vqLimit = T(0);
+		if constexpr (IQType<T>) {
+			vqLimit = sqrt(radicand);
+		} else {
+			vqLimit = SquareRoot(radicand);
+		}
 		if (vq > vqLimit) {
 			vq = vqLimit;
 		}
