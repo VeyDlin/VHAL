@@ -134,6 +134,26 @@ void FromHeapMovedRing() {
 }
 
 
+void ReadyPerPolicy() {
+	RingBuffer<uint8, 16> inside;
+	RS_EXPECT(inside.Ready());
+
+	std::array<uint8, 8> memory = {};
+	RingBuffer<uint8, 8, Memory::External> external{std::span<uint8>(memory)};
+	RS_EXPECT(external.Ready());
+
+	std::array<uint8, 4> small = {};
+	RingBuffer<uint8, 8, Memory::External> tooSmall{std::span<uint8>(small)};
+	RS_EXPECT(!tooSmall.Ready());
+
+	RingBuffer<uint8, 16, Memory::FromHeap<ringTestHeap>> heap;
+	RS_EXPECT(heap.Ready());
+
+	RingBuffer<uint8, 4096, Memory::FromHeap<ringTinyHeap>> exhausted;
+	RS_EXPECT(!exhausted.Ready());
+}
+
+
 void SecondUnit() {
 	RS_EQ(RingSecondUnitPushes(), 3);
 }
@@ -148,6 +168,7 @@ int main() {
 	FromHeapRing();
 	FromHeapExhausted();
 	FromHeapMovedRing();
+	ReadyPerPolicy();
 	SecondUnit();
 
 	if (SimCriticalDepth() != 0) {

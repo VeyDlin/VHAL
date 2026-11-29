@@ -1,9 +1,14 @@
 #pragma once
-#include <VHAL.h>
+#include <System/System.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/RingIndexes.h>
+#include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
+#include <cstring>
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -31,7 +36,12 @@ class PacketQueue {
 
 
 public:
-	PacketQueue() {}
+	// The storage is value-initialized here, as the ring's is, so a static queue is constant-initialized and needs no start-up code.
+	constexpr PacketQueue()
+		: bytes()
+		, lengths()
+		, flags() {
+	}
 
 
 	PacketQueue(const PacketQueue&) = default;
@@ -39,7 +49,7 @@ public:
 
 
 	// A move takes the packets with the storage. The source is left empty, so its indexes are reset with them.
-	PacketQueue(PacketQueue&& other) noexcept
+	constexpr PacketQueue(PacketQueue&& other) noexcept
 		: bytes(std::move(other.bytes))
 		, lengths(std::move(other.lengths))
 		, flags(std::move(other.flags))
@@ -71,6 +81,12 @@ public:
 	}
 
 
+	// Whether the three arrays have their memory: see RingBuffer::Ready. A queue that is not ready refuses its writes and holds no packets.
+	bool Ready() const {
+		return bytes.Ready() && lengths.Ready() && flags.Ready();
+	}
+
+
 	// Producer: puts a packet at the back. messageTooLong when the packet is longer than a slot, busy when the queue is full.
 	ResultStatus Push(std::span<const uint8> packet, uint8 packetFlags) {
 		if (packet.size() > SlotBytes) {
@@ -88,7 +104,7 @@ public:
 			return ResultStatus::busy;
 		}
 
-		std::copy(packet.begin(), packet.end(), bytes.Data() + static_cast<std::size_t>(head) * SlotBytes);
+		CopyBytes(bytes.Data() + static_cast<std::size_t>(head) * SlotBytes, packet.data(), packet.size());
 		lengths.Data()[head] = static_cast<LengthType>(packet.size());
 		flags.Data()[head] = packetFlags;
 		cursor.Produce(Slots, head, 1);
@@ -165,7 +181,8 @@ public:
 	// Drops every packet whose flags have the flag bit, and keeps the others in their order, each shifted down to the first free slot.
 	// Returns how many were dropped. It writes the count, which the producer owns in singleWriter mode, so it exists in locked and
 	// callerLocked mode only. It reads the queue state once, and a push during the call would be lost: locked mode holds the critical
-	// section across the call, and callerLocked requires the caller to serialize the accesses.
+	// section across the call, and callerLocked requires the caller to serialize the accesses. A stack keeps its control and own queues
+	// in one context (the stack's contract), so no push runs during their call.
 	uint16 DropFlagged(uint8 flag) {
 		static_assert(
 			Access != RingAccess::singleWriter,
@@ -182,10 +199,10 @@ public:
 			if ((flags.Data()[slot] & flag) == 0) {
 				if (writeSlot != slot) {
 					LengthType length = lengths.Data()[slot];
-					std::copy_n(
+					CopyBytes(
+						bytes.Data() + static_cast<std::size_t>(writeSlot) * SlotBytes,
 						bytes.Data() + static_cast<std::size_t>(slot) * SlotBytes,
-						length,
-						bytes.Data() + static_cast<std::size_t>(writeSlot) * SlotBytes);
+						length);
 					lengths.Data()[writeSlot] = length;
 					flags.Data()[writeSlot] = flags.Data()[slot];
 				}
@@ -220,7 +237,8 @@ public:
 	}
 
 
-	// Empties the queue. It is the reset path: a reset must not keep the bytes of the old session.
+	// Empties the queue by resetting its cursor. The bytes and the lengths of the packets stay in the storage and are not zeroed: nothing
+	// reads a slot the cursor does not hold.
 	void Clear() {
 		static_assert(
 			Access != RingAccess::singleWriter,
@@ -248,11 +266,6 @@ private:
 	LengthStorage lengths;
 	FlagStorage flags;
 	Cursor cursor;
-
-
-	bool Ready() const {
-		return bytes.Ready() && lengths.Ready() && flags.Ready();
-	}
 
 
 	// The packet of a slot, in place. The slot must hold a packet.

@@ -19,6 +19,18 @@ set(vubUsbIncludes
   "${VHAL_ROOT}/.demo/STM32G4/Application"
   ${vubIncludes})
 
+# The tests that define the System functions themselves take the declaration shim of this folder instead of the adapter shim: the ring
+# headers include the umbrella header, and the adapter shim would define the same functions a second time.
+set(vubOwnSystemIncludes
+  "${CMAKE_CURRENT_SOURCE_DIR}/declare"
+  ${vubIncludes})
+
+set(vubOwnSystemTests
+  TestVubMemory.cpp
+  TestVubStackMinimal.cpp
+  TestVubStackStarvation.cpp
+  TestVubStorage.cpp)
+
 set(vubUsbFound TRUE)
 
 if(WIN32)
@@ -122,7 +134,11 @@ set(vubPlainTests
   TestVubWikiExamples.cpp)
 
 foreach(vubTest IN LISTS vubPlainTests)
-  vhal_test(${vubTest} INCLUDES ${vubIncludes})
+  if(vubTest IN_LIST vubOwnSystemTests)
+    vhal_test(${vubTest} INCLUDES ${vubOwnSystemIncludes})
+  else()
+    vhal_test(${vubTest} INCLUDES ${vubIncludes})
+  endif()
 endforeach()
 
 vhal_test(TestVubLinkUsb.cpp INCLUDES ${vubUsbIncludes})
@@ -139,9 +155,9 @@ vhal_test(TestVubPcHid.cpp INCLUDES ${vubIncludes} LIBS ${vubHidLibs})
 vhal_test(TestVubPcHidRelease.cpp INCLUDES ${vubIncludes} LIBS ${vubHidLibs})
 vhal_test(TestVubPcTcp.cpp INCLUDES ${vubIncludes} LIBS ${vubTcpLibs})
 vhal_test(TestVubPcTcpReliable.cpp INCLUDES ${vubIncludes} LIBS ${vubTcpLibs})
-vhal_test(TestVubRequestsConcurrent.cpp INCLUDES ${vubIncludes} LIBS ${vubThreadLibs})
-vhal_test(TestVubRequestsQueue.cpp INCLUDES ${vubIncludes} LIBS ${vubThreadLibs})
-vhal_test(TestVubStackConcurrent.cpp INCLUDES ${vubIncludes} LIBS ${vubThreadLibs})
+vhal_test(TestVubRequestsConcurrent.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs})
+vhal_test(TestVubRequestsQueue.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs})
+vhal_test(TestVubStackConcurrent.cpp INCLUDES ${vubOwnSystemIncludes} LIBS ${vubThreadLibs})
 
 vhal_declared(Test*.cpp
   ${vubPlainTests}
@@ -157,7 +173,13 @@ vhal_declared(Test*.cpp
   TestVubRequestsQueue.cpp
   TestVubStackConcurrent.cpp)
 
-vhal_fail(BuilderErrors INCLUDES "${VHAL_ROOT}/Common" "${VHAL_ROOT}/Periphery")
+# The shim comes first: the ring headers include VHAL.h, which the umbrella of Periphery cannot resolve without a port configuration.
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    "${VHAL_ROOT}/Periphery/Adapter/.test/shim"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery")
 
 set(vubHeaderDir "${VHAL_ROOT}/Common/Drivers/Interface/VUB")
 file(GLOB vubHeaders "${vubHeaderDir}/*.h")

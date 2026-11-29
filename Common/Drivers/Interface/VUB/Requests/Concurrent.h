@@ -1,10 +1,12 @@
 #pragma once
 #include <Drivers/Interface/VUB/Bytes.h>
+#include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <System/System.h>
-#include <array>
+#include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 
@@ -36,61 +38,54 @@ public:
 };
 
 
-// One packet of the outgoing queue: its bytes, the length of the packet and the flags of its Meta.
-template<std::size_t Bytes>
+// The front packet of the outgoing queue: a view of its bytes, which stay in the queue until Pop, and the flags of its Meta.
 struct OutgoingPacket {
-	std::array<uint8, Bytes> bytes{};
-	uint16 length = 0;
+	std::span<const uint8> bytes;
 	uint8 flags = 0;
 };
 
 
-// The packets that the requests, the cancels, the fires, the pings and the events of a concurrent layer wait to send, oldest first. Another task
-// adds a packet inside a section; Process sends the front one outside every section and removes it inside one. Only Process removes a packet, and
-// an entry is written only while it is free, so the front packet is read without a lock. A full queue refuses the packet: the caller sends it again.
+// The packets that the requests, the cancels, the fires, the pings and the events of a concurrent layer wait to send, oldest first: a ring of
+// Count packets of Bytes bytes, each with its length and the flags of its Meta. Another task adds a packet inside a section, and Process
+// sends the front one outside every section and removes it inside one: the sections serialize the pushes and the pops (callerLocked). The
+// front is read without a lock, as it always was: only Process removes a packet, and a push writes a free slot only.
 template<std::size_t Bytes, std::size_t Count>
 class OutgoingQueue {
-	static_assert(Count > 0 && Count <= 255, "Pending needs from 1 to 255 packets");
+	static_assert(Count > 0 && Count <= 255, "Pending counts from 1 to 255 packets: the count of Pending is a uint8");
+
 public:
 	bool Empty() const {
-		return used == 0;
+		return packets.Empty();
 	}
 
 
 	bool Full() const {
-		return used == Count;
+		return packets.Full();
 	}
 
 
-	// The front packet. It is valid while the queue is not empty, and until Pop.
-	const OutgoingPacket<Bytes>& Front() const {
-		return entries[head];
+	// The front packet. It is valid while the queue is not empty, and until Pop. The queue is not empty.
+	OutgoingPacket Front() const {
+		OutgoingPacket front;
+		(void)packets.Front(front.bytes, front.flags);
+		return front;
 	}
 
 
-	// Adds a packet at the back. The caller has checked that the queue is not full, inside the same section.
-	void Push(std::span<const uint8> packet, uint8 flags) {
-		std::size_t tail = (static_cast<std::size_t>(head) + used) % Count;
-		OutgoingPacket<Bytes>& entry = entries[tail];
-		CopyBytes(packet.data(), packet.size(), entry.bytes.data());
-
-		entry.length = static_cast<uint16>(packet.size());
-		entry.flags = flags;
-		used++;
+	// Adds a packet at the back, copying only its bytes. The caller has checked that the queue is not full, inside the same section.
+	ResultStatus Push(std::span<const uint8> packet, uint8 flags) {
+		return packets.Push(packet, flags);
 	}
 
 
 	// Removes the front packet, after it was sent or refused for good.
 	void Pop() {
-		head = static_cast<uint8>((head + 1) % Count);
-		used--;
+		packets.Drop(1);
 	}
 
 
 private:
-	std::array<OutgoingPacket<Bytes>, Count> entries{};
-	uint8 head = 0;
-	uint8 used = 0;
+	PacketQueue<Bytes, static_cast<uint16>(Count), Memory::Inside, RingAccess::callerLocked> packets;
 };
 
 

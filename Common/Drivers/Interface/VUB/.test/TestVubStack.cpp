@@ -604,6 +604,26 @@ void TestOwnBusyNotCounted() {
 }
 
 
+// An empty payload with a null data pointer gives the same result as one with a valid pointer. The layer header makes each packet three
+// bytes, so the framing carries both, and the receiver delivers two empty payloads.
+void TestEmptyPayloadNullPointerMatchesValid() {
+	ResetTestState();
+	StreamLine line(VUB::Faults{});
+	StreamStack sender(line.a);
+	StreamStack receiver(line.b);
+	const std::array<uint8, 1> valid = {0x00};
+	ResultStatus nullResult = sender.Send(std::span<const uint8>(static_cast<const uint8*>(nullptr), 0));
+	ResultStatus validResult = sender.Send(std::span<const uint8>(valid.data(), 0));
+	SIM_EXPECT(nullResult == validResult);
+	sender.Process();
+	line.DeliverToB(receiver);
+	receiver.Process();
+	SIM_EXPECT(testReceivedCount == 2);
+	SIM_EXPECT(testReceivedLength[0] == 0);
+	SIM_EXPECT(testReceivedLength[1] == 0);
+}
+
+
 int main() {
 	TestWireBytesByHand();
 	TestRoundTripStream();
@@ -622,5 +642,6 @@ int main() {
 	TestRefusedBulkCountsTowardPerProcess();
 	TestOutboxPacketTooLongCounted();
 	TestOwnBusyNotCounted();
+	TestEmptyPayloadNullPointerMatchesValid();
 	return SimFinish("TestVubStack");
 }

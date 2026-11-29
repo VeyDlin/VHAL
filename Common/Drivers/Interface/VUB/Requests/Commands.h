@@ -1,6 +1,7 @@
 #pragma once
 #include <Drivers/Interface/VUB/Bytes.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Drivers/Interface/VUB/Requests/Body.h>
 #include <Utilities/DataTypes.h>
 #include <array>
@@ -139,7 +140,7 @@ struct EventInfo {
 
 // True when the item has the key Value: the same enum type and the same value. A key of another type is never the same.
 template<auto Value, typename ItemT>
-consteval bool SameKey() {
+constexpr bool SameKey() {
 	if constexpr (std::is_same_v<decltype(Value), typename ItemT::KeyType>) {
 		return ItemT::key == Value;
 	} else {
@@ -576,21 +577,14 @@ constexpr bool AnyCommandLevel(const std::array<CommandInfo, Count>& table, uint
 }
 
 
-// The index of the item of a tuple with the key Value and the kind WantCommand (a command or an event), or the size of the tuple.
-template<auto Value, typename Tuple, bool WantCommand, std::size_t... Index>
-consteval std::size_t IndexOfKey(std::index_sequence<Index...>) {
-	constexpr std::array<bool, sizeof...(Index)> matches = {
-		(SameKey<Value, std::tuple_element_t<Index, Tuple>>() && std::tuple_element_t<Index, Tuple>::isCommand == WantCommand)...
-	};
-
-	for (std::size_t index = 0; index < matches.size(); index++) {
-		if (matches[index]) {
-			return index;
-		}
+// The predicate of TypeList searches for the item with the key Value and the kind WantCommand (a command or an event).
+template<auto Value, bool WantCommand>
+struct KeyOfKind {
+	template<typename ItemT>
+	static constexpr bool Holds() {
+		return SameKey<Value, ItemT>() && ItemT::isCommand == WantCommand;
 	}
-
-	return matches.size();
-}
+};
 
 
 // True when an item of the tuple has the key Value and the other kind: an event when WantCommand is set, a command when it is not.
@@ -605,7 +599,7 @@ consteval bool HasOtherKindKey(std::index_sequence<Index...>) {
 template<auto Value, typename Tuple, bool WantCommand>
 struct ItemByKey {
 	static constexpr std::size_t size = std::tuple_size_v<Tuple>;
-	static constexpr std::size_t index = IndexOfKey<Value, Tuple, WantCommand>(std::make_index_sequence<size>());
+	static constexpr std::size_t index = TypeList::IndexWhere<Tuple>(KeyOfKind<Value, WantCommand>{});
 	static constexpr bool found = index < size;
 	static constexpr bool otherKind = HasOtherKindKey<Value, Tuple, WantCommand>(std::make_index_sequence<size>());
 	static_assert(IsIdEnum<decltype(Value)>::value, "a command or event id is a value of an enum class with a uint8 underlying type");

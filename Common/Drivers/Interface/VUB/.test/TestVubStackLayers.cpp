@@ -1,4 +1,5 @@
 #include "SimCheck.h"
+#include "RestartableStack.h"
 #include "ReliableChains.h"
 #include <Drivers/Interface/VUB/Layer/Reliable.h>
 #include <Drivers/Interface/VUB/Meta.h>
@@ -379,7 +380,7 @@ void TestOwnerOutcomesAndRestartsReachTheOwnerLayer() {
 	ResetReliableState();
 	testOwnerSeen = nullptr;
 	ReportingPacketLine line(VUB::Faults{});
-	std::optional<OwnerChain> farStack;
+	RestartableOf<OwnerChain> farStack;
 	farStack.emplace(line.b);
 	OwnerChain near(line.a);
 	near.Find<ReliableLayer>().SetSession(ReliableSession);
@@ -450,7 +451,7 @@ void TestRestartOwnerFormWithoutOwnerLayer() {
 	testOwnerlessRestarts = 0;
 	testOwnerlessRestartOwner = static_cast<void*>(&testOwnerlessRestarts);
 	ReportingPacketLine line(VUB::Faults{});
-	std::optional<OwnerlessChain> farStack;
+	RestartableOf<OwnerlessChain> farStack;
 	farStack.emplace(line.b);
 	OwnerlessChain near(line.a);
 	near.Find<ReliableLayer>().SetSession(ReliableSession);

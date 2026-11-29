@@ -1,4 +1,5 @@
 #include "SimCheck.h"
+#include "WaitLimit.h"
 #include <Drivers/Interface/VUB/Framing/Cobs.h>
 #include <Drivers/Interface/VUB/LinkState.h>
 #include <Drivers/Interface/VUB/Meta.h>
@@ -205,7 +206,7 @@ inline void CheckPseudoTerminal() {
 	SIM_EXPECT(link.Write(out).Value() == 3);
 	std::array<uint8, 8> echoed{};
 	std::size_t read = 0;
-	for (int step = 0; step < 200 && read < 3; step++) {
+	for (VubWait::PcWaitLimit limit; read < 3 && !limit.Passed();) {
 		ssize_t got = ::read(master, echoed.data() + read, echoed.size() - read);
 		if (got > 0) {
 			read += static_cast<std::size_t>(got);
@@ -219,7 +220,7 @@ inline void CheckPseudoTerminal() {
 
 	const std::array<uint8, 2> incoming = {4, 5};
 	SIM_EXPECT(::write(master, incoming.data(), incoming.size()) == 2);
-	for (int step = 0; step < 200 && inbox.count < 2; step++) {
+	for (VubWait::PcWaitLimit limit; inbox.count < 2 && !limit.Passed();) {
 		link.Poll(receiver);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
@@ -229,7 +230,7 @@ inline void CheckPseudoTerminal() {
 
 	// The master goes away, as an unplugged adapter would. The link reports down, closes, and can open again.
 	::close(master);
-	for (int step = 0; step < 200 && link.IsOpen(); step++) {
+	for (VubWait::PcWaitLimit limit; link.IsOpen() && !limit.Passed();) {
 		link.Poll(receiver);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
@@ -325,7 +326,7 @@ inline void CheckStacksOverPairs() {
 	pairReceived = 0;
 	const std::array<uint8, 3> payload = {1, 2, 3};
 	SIM_EXPECT(stackA.Send(payload) == ResultStatus::ok);
-	for (int step = 0; step < 1000 && pairReceived < 1; step++) {
+	for (VubWait::PcWaitLimit limit; pairReceived < 1 && !limit.Passed();) {
 		stackA.Process();
 		stackB.Process();
 		Forward(masterA, masterB);
@@ -339,7 +340,7 @@ inline void CheckStacksOverPairs() {
 
 	const std::array<uint8, 2> answer = {9, 8};
 	SIM_EXPECT(stackB.Send(answer) == ResultStatus::ok);
-	for (int step = 0; step < 1000 && pairReceived < 2; step++) {
+	for (VubWait::PcWaitLimit limit; pairReceived < 2 && !limit.Passed();) {
 		stackA.Process();
 		stackB.Process();
 		Forward(masterA, masterB);

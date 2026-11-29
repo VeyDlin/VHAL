@@ -1,12 +1,20 @@
 #pragma once
-#include <VHAL.h>
+#include <System/System.h>
 #include <Utilities/Buffer/RingIndexes.h>
+#include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
+#include <cstring>
 #include <limits>
+#include <type_traits>
 #include <span>
 #include <utility>
+
+// winbase.h defines a Win16 GetFreeSpace macro. It is undefined here and not restored, so GetFreeSpace() stays callable after windows.h.
+#undef GetFreeSpace
 
 
 // A ring of BufferSize elements in one of the access modes of RingAccess. Policy says where the elements are kept (Memory::Inside,
@@ -40,7 +48,7 @@ public:
 
 
 	// A move takes the elements with the storage. The source is left empty, so its indexes and marks are reset with them.
-	RingBuffer(RingBuffer&& other) noexcept
+	constexpr RingBuffer(RingBuffer&& other) noexcept
 		: storage(std::move(other.storage))
 		, cursor(other.cursor) {
 		other.cursor.Reset();
@@ -67,6 +75,13 @@ public:
 				Arguments...>)
 	explicit RingBuffer(Arguments&&... arguments)
 		: storage(std::forward<Arguments>(arguments)...) {
+	}
+
+
+	// Whether the storage has its memory: always for Memory::Inside, once the heap has given the block for Memory::FromHeap, and when the
+	// span holds Capacity elements for Memory::External. A ring that is not ready refuses its writes and holds no elements.
+	bool Ready() const {
+		return storage.Ready();
 	}
 
 
@@ -124,14 +139,57 @@ public:
 		}
 
 		ElementType* items = storage.Data();
-		std::copy_n(elements.data(), firstSegment, &items[writeIndex]);
+		CopyElements(elements.data(), firstSegment, &items[writeIndex]);
 		if (count > firstSegment) {
-			std::copy_n(elements.data() + firstSegment, count - firstSegment, items);
+			CopyElements(elements.data() + firstSegment, count - firstSegment, items);
 		}
 		cursor.Produce(BufferSize, writeSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
+	}
+
+
+	// Producer: pushes one element, or returns false when the ring is full or not ready. One index is read and one is written, and the
+	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code.
+	_AInline bool TryPush(const ElementType inElement) {
+		if (!storage.Ready()) {
+			return false;
+		}
+
+		EnterSection();
+		uint16 writeSlot = 0;
+		if (cursor.Room(BufferSize, writeSlot) == 0) {
+			LeaveSection();
+			return false;
+		}
+
+		storage.Data()[writeSlot] = inElement;
+		cursor.Produce(BufferSize, writeSlot, 1);
+		LeaveSection();
+		return true;
+	}
+
+
+	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The inline
+	// per-element form of Pop().
+	bool TryPop(ElementType& outElement) {
+		EnterSection();
+		if (cursor.Uncommitted() > 0) {
+			LeaveSection();
+			return false;
+		}
+
+		uint16 readSlot = 0;
+		if (cursor.Available(BufferSize, readSlot) == 0) {
+			LeaveSection();
+			return false;
+		}
+
+		outElement = storage.Data()[readSlot];
+		cursor.Consume(BufferSize, readSlot, 1);
+		LeaveSection();
+		return true;
 	}
 
 
@@ -182,8 +240,8 @@ public:
 		}
 
 		ElementType* items = storage.Data();
-		std::copy_n(&items[readSlot], firstSegment, out.data());
-		std::copy_n(items, count - firstSegment, out.data() + firstSegment);
+		CopyElements(&items[readSlot], firstSegment, out.data());
+		CopyElements(items, count - firstSegment, out.data() + firstSegment);
 		cursor.Consume(BufferSize, readSlot, static_cast<uint16>(count));
 		LeaveSection();
 
@@ -244,7 +302,8 @@ public:
 	}
 
 
-	// Empties the ring and drops its marks too. It is the reset path: a reset must not keep the bytes of the old session.
+	// Empties the ring by resetting its cursor, marks included. The elements stay in the storage and are not zeroed: nothing reads a slot
+	// the cursor does not hold.
 	void Clear() {
 		static_assert(
 			Access != RingAccess::singleWriter,
@@ -352,13 +411,31 @@ public:
 
 
 private:
-	using Cursor = RingCursor<Access == RingAccess::singleWriter>;
+	using Cursor = RingCursor<Access == RingAccess::singleWriter, true>;
 
 	static constexpr bool isLocked = Access == RingAccess::locked;
 	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
 
 	typename Policy::template Storage<ElementType, slotCount> storage;
 	Cursor cursor;
+
+
+	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by an index loop, which the
+	// optimizer may turn into a memcpy call; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
+	// nothing.
+	static void CopyElements(const ElementType* from, std::size_t count, ElementType* to) {
+		if (count == 0) {
+			return;
+		}
+
+		if constexpr (std::is_trivially_copyable_v<ElementType>) {
+			for (std::size_t index = 0; index < count; index++) {
+				to[index] = from[index];
+			}
+		} else {
+			std::copy_n(from, count, to);
+		}
+	}
 
 
 	static void EnterSection() {

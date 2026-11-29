@@ -195,6 +195,12 @@
 #endif
 
 
+// A dual-core device (the STM32H7 device headers define DUAL_CORE) shares its memory between two cores: its rings keep acquire and release.
+#ifndef DUAL_CORE
+	#define VHAL_SINGLE_CORE
+#endif
+
+
 #if defined(USE_FULL_ASSERT)
 	#include "stm32_assert.h"
 #endif

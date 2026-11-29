@@ -1,8 +1,7 @@
 # Measures what the ring buffer and the packet queue cost on a Cortex-M0+ and a Cortex-M4, in bytes of text and of RAM, at -Os and -O2.
 # Each cost is a program minus the baseline of the same optimisation and CPU, which makes the same call with no ring. RAM is data plus
 # bss: the storage of a ring is static, so it shows as RAM. The critical section of a port is stubbed in the programs, so the locked rows
-# show the calls to the section, not the port's code for it. The VUB ring form (volatile indexes with std::atomic_signal_fence) is
-# measured for the record.
+# show the calls to the section, not the port's code for it.
 #
 # The script prints a markdown table, then the toolchain. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or
 # older than GCC 14. It fails when a program does not build.
@@ -73,8 +72,7 @@ foreach(opt IN LISTS bufferSizeOptimisations)
       "ringCallerLocked|RingBuffer<uint8, 64>, callerLocked|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=callerLocked"
       "packetLocked|PacketQueue<64, 8>, locked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=locked"
       "packetSingleWriter|PacketQueue<64, 8>, singleWriter|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=singleWriter"
-      "packetCallerLocked|PacketQueue<64, 8>, callerLocked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=callerLocked"
-      "vubRing|VUB single-core ring form, 64 slots (VUB's own operations)|${vhalSizeDir}/SizeVub.cpp|-DSIZE_VUB=1")
+      "packetCallerLocked|PacketQueue<64, 8>, callerLocked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=callerLocked")
 
     foreach(row IN LISTS rows)
       string(REPLACE "|" ";" rowParts "${row}")

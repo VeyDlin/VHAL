@@ -5,11 +5,17 @@
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Buffer/CopyBytes.h>
+#include <Utilities/Buffer/RingIndexes.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -382,8 +388,7 @@ private:
 		uint8 syncAckTag = 0;
 		std::array<uint16, 2 * WindowCapacity> owed{};
 		std::array<uint8, 2 * WindowCapacity> owedTags{};
-		std::size_t owedHead = 0;
-		std::size_t owedCount = 0;
+		RingCursor<false> owedCursor;
 
 		bool restartReport = false;
 	};
@@ -430,8 +435,8 @@ public:
 				return ResultStatus::invalidParameter;
 			}
 
-			CopyBytes(head.data(), headLength, out.data());
-			CopyBytes(in.data(), in.size(), out.data() + headLength);
+			CopyBytes(out.data(), head.data(), headLength);
+			CopyBytes(out.data() + headLength, in.data(), in.size());
 			if (piggyback) {
 				PopOwed();
 			}
@@ -479,9 +484,9 @@ public:
 		slot->dueUs = lastNowUs + TimeoutUs(1);
 		slot->state = SlotState::pending;
 		peer.inFlight++;
-		CopyBytes(in.data(), in.size(), slot->bytes.data() + header);
-		CopyBytes(head.data(), headLength, out.data());
-		CopyBytes(in.data(), in.size(), out.data() + headLength);
+		CopyBytes(slot->bytes.data() + header, in.data(), in.size());
+		CopyBytes(out.data(), head.data(), headLength);
+		CopyBytes(out.data() + headLength, in.data(), in.size());
 		if (piggyback) {
 			PopOwed();
 		}
@@ -685,7 +690,7 @@ public:
 
 	// The owner pointer that the outcomes and the restart handler get: the layer above, given by the stack when it is built. Present only
 	// when the layer above declares wantsOwner.
-	void SetOwner(void* owner) requires (options.wantsOwner) {
+	constexpr void SetOwner(void* owner) requires (options.wantsOwner) {
 		ownerSlot.owner = owner;
 	}
 
@@ -744,11 +749,11 @@ private:
 	// The timeout ahead of try number attempts. It doubles after each try up to the backoff cap, when there is one. Without a cap the
 	// timeout is fixed, and the code of the backoff is not in the layer.
 	uint32 TimeoutUs(uint16 attempts) const {
-		uint32 timeout = static_cast<uint32>(options.timeoutMs) * UsPerMs;
+		uint32 timeout = static_cast<uint32>(options.timeoutMs) * Ticks::usPerMs;
 		if constexpr (options.backoffMaxMs == 0) {
 			return timeout;
 		} else {
-			uint32 cap = static_cast<uint32>(options.backoffMaxMs) * UsPerMs;
+			uint32 cap = static_cast<uint32>(options.backoffMaxMs) * Ticks::usPerMs;
 			for (uint16 index = 1; index < attempts && timeout < cap; index++) {
 				uint32 doubled = timeout * 2u;
 				timeout = doubled > cap ? cap : doubled;
@@ -820,19 +825,12 @@ private:
 
 
 	void PutSequence(uint8* at, uint16 value) const {
-		at[0] = static_cast<uint8>(value & 0xFF);
-		if (SeqBytes() == 2) {
-			at[1] = static_cast<uint8>(value >> 8);
-		}
+		ByteConverter::Put<ByteOrder::little>(at, 0, static_cast<uint64>(value), SeqBytes());
 	}
 
 
 	uint16 GetSequence(const uint8* at) const {
-		if (SeqBytes() == 2) {
-			return GetLe16(at);
-		}
-
-		return static_cast<uint16>(at[0]);
+		return static_cast<uint16>(ByteConverter::Get<ByteOrder::little>(at, 0, SeqBytes()));
 	}
 
 
@@ -891,31 +889,31 @@ private:
 	// The acknowledgements owed to the peer, a ring of 2 * WindowCapacity numbers, each with the tag of its session. PushOwed drops the
 	// number when the ring is full: the peer resends the packet, and it is acknowledged then.
 	bool PeekOwed(uint16& value, uint8& tag) const {
-		if (peer.owedCount == 0) {
+		uint16 readSlot = 0;
+		if (peer.owedCursor.Available(static_cast<uint16>(peer.owed.size()), readSlot) == 0) {
 			return false;
 		}
 
-		value = peer.owed[peer.owedHead];
-		tag = peer.owedTags[peer.owedHead];
+		value = peer.owed[readSlot];
+		tag = peer.owedTags[readSlot];
 		return true;
 	}
 
 
 	void PopOwed() {
-		peer.owedHead = (peer.owedHead + 1) % peer.owed.size();
-		peer.owedCount--;
+		peer.owedCursor.Consume(static_cast<uint16>(peer.owed.size()), peer.owedCursor.ReadSlot(), 1);
 	}
 
 
 	void PushOwed(uint16 value, uint8 tag) {
-		if (peer.owedCount == peer.owed.size()) {
+		uint16 writeSlot = 0;
+		if (peer.owedCursor.Room(static_cast<uint16>(peer.owed.size()), writeSlot) == 0) {
 			return;
 		}
 
-		std::size_t index = (peer.owedHead + peer.owedCount) % peer.owed.size();
-		peer.owed[index] = value;
-		peer.owedTags[index] = tag;
-		peer.owedCount++;
+		peer.owed[writeSlot] = value;
+		peer.owedTags[writeSlot] = tag;
+		peer.owedCursor.Produce(static_cast<uint16>(peer.owed.size()), writeSlot, 1);
 	}
 
 
@@ -1035,8 +1033,7 @@ private:
 		peer.base = sequence;
 		peer.seen = 0;
 		peer.owesResync = false;
-		peer.owedHead = 0;
-		peer.owedCount = 0;
+		peer.owedCursor.Reset();
 		if constexpr (InOrder) {
 			held.head = 0;
 		}
@@ -1189,7 +1186,7 @@ private:
 		}
 
 		std::size_t slot = (static_cast<std::size_t>(held.head) + ahead) % WindowCapacity;
-		CopyBytes(payload.data(), payload.size(), held.payloads[slot].data());
+		CopyBytes(held.payloads[slot].data(), payload.data(), payload.size());
 		held.lengths[slot] = static_cast<uint16>(payload.size());
 		peer.seen |= bit;
 		return false;
@@ -1355,7 +1352,7 @@ private:
 				found = &peer.slots[index];
 			}
 
-			if (found == nullptr || found->state != SlotState::pending || !Due(nowUs, found->dueUs)) {
+			if (found == nullptr || found->state != SlotState::pending || !Ticks::Reached(nowUs, found->dueUs)) {
 				continue;
 			}
 
@@ -1422,7 +1419,7 @@ private:
 		std::array<uint8, header> head{};
 		std::size_t headLength = PutHeader(head, fields);
 		std::size_t at = header - headLength;
-		CopyBytes(head.data(), headLength, slot.bytes.data() + at);
+		CopyBytes(slot.bytes.data() + at, head.data(), headLength);
 		Meta meta{};
 		if constexpr (resendsWanted) {
 			meta.flags = Meta::ResentBelowFlag;

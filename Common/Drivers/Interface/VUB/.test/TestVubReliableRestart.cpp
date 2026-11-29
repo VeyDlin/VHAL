@@ -3,7 +3,7 @@
 #include <Drivers/Interface/VUB/TestKit/Loopback.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
-#include <optional>
+#include "RestartableStack.h"
 #include <span>
 
 // A peer that reboots in the middle of a run. A reboot is a stack built again on the same line end: it has no state, and its numbers
@@ -42,7 +42,7 @@ bool SendWhenReady(ReportingPacketLine& line, Stack& near, Stack& far, uint16 id
 void TestFarRebootIsReportedAndDeliveryResumes() {
 	ResetReliableState();
 	ReportingPacketLine line(VUB::Faults{});
-	std::optional<ReliablePacket> farStack;
+	RestartableOf<ReliablePacket> farStack;
 	farStack.emplace(line.b);
 	ReliablePacket near(line.a);
 	GiveSession(near);
@@ -169,7 +169,7 @@ void TestRebootAfterDeliveryBeforeAckIsResetNotDelivered() {
 	ResetReliableState();
 	testNowUs = 0x0100;
 	ReportingPacketLine line(VUB::Faults{});
-	std::optional<ReliablePacket> farStack;
+	RestartableOf<ReliablePacket> farStack;
 	farStack.emplace(line.b);
 	ReliablePacket near(line.a);
 	GiveSession(near);

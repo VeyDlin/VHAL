@@ -2,6 +2,7 @@
 #include <Drivers/Interface/VUB/Bytes.h>
 #include <Drivers/Interface/VUB/TestKit/Random.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -55,7 +56,7 @@ public:
 			return true;
 		}
 
-		if (Due(nowUs, changeUs)) {
+		if (Ticks::Reached(nowUs, changeUs)) {
 			up = !up;
 			changeUs = nowUs + (up ? 1 + random.Below(everyUs) : forUs);
 		}

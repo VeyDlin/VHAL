@@ -3,11 +3,14 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Receiver.h>
 #include <System/System.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 namespace VUB {
@@ -128,7 +131,7 @@ public:
 			return static_cast<std::size_t>(0);
 		}
 
-		CopyBytes(bytes.data(), count, txBuffer.data());
+		CopyBytes(txBuffer.data(), bytes.data(), count);
 
 		if (!hooked) {
 			InstallCallbacks();
