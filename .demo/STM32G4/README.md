@@ -397,11 +397,12 @@ the PC needs no configuration.
   was full) and `usbErr`.
 - Sizes: the NCM function is `NcmFunction<2048, 2048, 3, 2>`: 2048-byte NTBs in both directions (the spec's minimum), three frames
   queued for the host and two received frames. The demo keeps one receive and one reply frame of 1514 bytes each.
-  RAM 19064 B of 22 KB (85 %), counted with the 1024-byte stack block, so 3464 B are free. Of that, 4096 B are the NTB buffers, 4560 B
-  the transmit queue (3 frames of 1520 B), 3040 B the receive queue (2 frames), 3028 B the two frame buffers, and 1024 B the stack. The
-  rest, 3316 B, is the console ring (544 B with its transmit chunk) and everything else the image keeps in RAM, not itemised here. With four transmit frames the image would take 20584 B,
-  which leaves 1944 B free, under the 2 KB margin, so three is the depth. FLASH 77248 B of 128 KB (59 %). These are the linker's
-  figures, not a measurement on a board.
+  RAM 18992 B of 22 KB (84 %), counted with the 1024-byte stack block, so 3536 B are free. Of that, 4096 B are the NTB buffers, 4551 B
+  the transmit queue (3 frames of 1517 B: 1514 bytes of frame, its length and a flags byte), 3034 B the receive queue (2 frames),
+  3028 B the two frame buffers, and 1024 B the stack. The rest, 3259 B, is the console ring (544 B with its transmit chunk) and
+  everything else the image keeps in RAM, not itemised here. With four transmit frames the image would take 20509 B, which leaves
+  2019 B free, under the 2 KB margin, so three is the depth. FLASH 77148 B of 128 KB (59 %). These are the linker's figures, not a
+  measurement on a board.
 
 Try it on Windows 11:
 
