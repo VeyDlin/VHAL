@@ -303,7 +303,8 @@ public:
 	}
 
 
-	// Empties the ring and drops its marks too. It is the reset path: a reset must not keep the bytes of the old session.
+	// Empties the ring by resetting its cursor, marks included. The elements stay in the storage and are not zeroed: nothing reads a slot
+	// the cursor does not hold.
 	void Clear() {
 		static_assert(
 			Access != RingAccess::singleWriter,
@@ -420,8 +421,9 @@ private:
 	Cursor cursor;
 
 
-	// Copies count elements between two buffers that do not overlap. A trivially copyable type takes one memcpy, which is not memmove; a
-	// zero count copies nothing and gives no pointer to memcpy.
+	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by an index loop, which the
+	// optimizer may turn into a memcpy call; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
+	// nothing.
 	static void CopyElements(const ElementType* from, std::size_t count, ElementType* to) {
 		if (count == 0) {
 			return;

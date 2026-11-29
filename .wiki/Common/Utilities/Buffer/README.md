@@ -13,6 +13,7 @@ Ring buffers and packet queues for embedded systems, built on the VHAL framework
   - [Transactional Reads](#transactional-reads)
   - [Storage](#storage)
   - [Access Modes](#access-modes)
+  - [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring)
   - [Members by Mode](#members-by-mode)
   - [Pointer Lifetime](#pointer-lifetime)
   - [Cost of the Modes](#cost-of-the-modes)
@@ -81,6 +82,19 @@ buf.Push(&value);
 ```
 
 Bulk calls copy up to the free space (`Push(std::span<const ElementType>)`) or up to the size of the output span (`Pop(std::span<ElementType>)`) and return the count copied. In locked mode the whole copy runs in one critical section.
+
+`TryPush(element)` and `TryPop(element)` are the per-element forms for a hot path: they return a `bool` instead of a `Result`, `TryPop` takes the element into a reference, and both are inline. `TryPush` returns false when the ring is full or not ready, and `TryPop` returns false when the ring is empty or marked reads are uncommitted.
+
+```cpp
+RingBuffer<uint8, 16> ring;
+
+if (ring.TryPush(0x42)) {
+    uint8 byte = 0;
+    if (ring.TryPop(byte)) {
+        // byte == 0x42
+    }
+}
+```
 
 ### Peek and Indexed Access
 
@@ -203,12 +217,32 @@ The mode that fits a case:
 - One thread uses the ring, or a layer that already holds a critical section calls it: `callerLocked`.
 - Several contexts push to the same ring: `locked`.
 
+### Ordering of a singleWriter Ring
+
+A singleWriter ring publishes each index after the data it covers, and reads the other context's index before it reads the data. The port decides the form of these orderings with its declaration of the core count. A port that defines `VHAL_SINGLE_CORE` in its `Platform.h` has one core: the compiler keeps the accesses in order with `std::atomic_signal_fence` and relaxed accesses, and no barrier instruction is emitted. Any other port uses a release store and an acquire load.
+
+| Port | Defines `VHAL_SINGLE_CORE` |
+|---|---|
+| STM32 | unless `DUAL_CORE` is defined, which the STM32H7 device headers do |
+| ENS | always |
+| ESP32 | when `CONFIG_FREERTOS_UNICORE` is defined or `SOC_CPU_CORES_NUM` is 1 |
+| Host and any other port | never |
+
+The cost of the two forms, measured on a Cortex-M4 (`-Os`) with the program of the size table for `RingBuffer<uint8, 64>` in singleWriter mode, which pushes 32 bytes and reads them back:
+
+| Form | Barrier instructions (`dmb`) | Text over the baseline |
+|---|---:|---:|
+| single core (`VHAL_SINGLE_CORE`, the size table's form) | 0 | 212 |
+| multi core (release and acquire) | 5 | 204 |
+
+The multi-core form adds 20 bytes of barrier code to the program, and its text is 8 bytes smaller in total.
+
 ### Members by Mode
 
 | Member | `locked` | `singleWriter` | `callerLocked` |
 |---|---|---|---|
-| `Push` (all three forms) | any context | producer only | caller serializes |
-| `Pop()`, `Pop(span)`, `Peek()`, `operator[]`, `PeekMultiple`, `Front()`, `Peek(index)`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
+| `Push` (all forms, `TryPush` included) | any context | producer only | caller serializes |
+| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Front()`, `Peek(index)`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
 | `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `MaxSize` | any context | a snapshot of both indexes | caller serializes |
 | `Clear` | any context | not offered: a compile error that names `Drop` | caller serializes |
 
@@ -235,7 +269,7 @@ Measured with the size table of the module (`-Os`), with the ring's critical sec
 | `PacketQueue<64, 8>`, `singleWriter` | 288 | 232 | 604 |
 | `PacketQueue<64, 8>`, `callerLocked` | 220 | 156 | 540 |
 
-The singleWriter mode costs the most text of the three modes: its operations load the other context's index with an acquire load and publish with a release store. A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
+The singleWriter mode costs the most text of the three modes. The size table measures the single-core form of its operations, which use relaxed accesses and a compiler fence; the multi-core form is described in [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring). A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
 
 ### RingBuffer API Reference
 
@@ -244,8 +278,10 @@ The singleWriter mode costs the most text of the three modes: its operations loa
 | `Push(const ElementType)` | `ResultStatus` | Push element by value. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(const ElementType*)` | `ResultStatus` | Push element by pointer. Returns `ResultStatus::error` if null, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). |
+| `TryPush(const ElementType)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
 | `Pop()` | `Result<ElementType>` | Remove and return the oldest element. Returns `ResultStatus::empty` if empty, and `ResultStatus::busy` (nothing removed) while elements are marked by `MarkRead`; call `CommitReads` or `RollbackReads` first. |
 | `Pop(std::span<ElementType>)` | `uint16` | Remove up to `out.size()` oldest elements into `out`. Returns the count, 0 while elements are marked. |
+| `TryPop(ElementType&)` | `bool` | Remove the oldest element into the reference. Returns false when the ring is empty or marked reads are uncommitted. Inline. |
 | `Front()` | `const ElementType*` | The oldest element in place, or `nullptr` when empty. See [Pointer Lifetime](#pointer-lifetime). |
 | `Peek()` | `Result<ElementType>` | Return the oldest element without removing it. Returns `ResultStatus::empty` if empty. |
 | `Peek(index)` | `const ElementType*` | The element at `index` (0 = oldest) in place, or `nullptr` when `index` is not held. |
