@@ -659,8 +659,9 @@ public:
             byte2 &= 0x7F;
         }
 
-        // The Xemics word is a bit layout, not a byte order: the exponent is bits 31 to 24, the sign flag is bit 23 and the mantissa
-        // fills the rest. Its fields are composed as bit fields here.
+        // The Xemics word is fields of the word, not bytes in an order: the exponent is bits 31 to 24, bit 23 holds the sign (1 for
+        // negative) in place of the mantissa's implicit leading bit, and bits 22 to 0 hold the rest of the mantissa.
+        // The split is a field split, not a byte order.
         return (static_cast<uint32>(byte1) << 24) |
                (static_cast<uint32>(byte2) << 16) |
                (static_cast<uint32>(byte3) << 8) |
