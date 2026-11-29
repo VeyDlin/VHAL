@@ -81,7 +81,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 |---|---|---|
 | 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
 | 2 | `sensing` | `CurrentSense`, `Alignment` |
-| 3 | `loops` | `Position`, `SpeedLoop`, `SpeedScale` (in that order: the position sets the speed reference before the speed controller runs) |
+| 3 | `loops` | `Position`, `SpeedLoop`, `SpeedScale`, `Mtpa`, `FieldWeakening` (in that order: the position sets the speed reference before the speed controller runs, and the d reference and the field limit are set after the q reference) |
 | 4 | `torque` | `VoltageMode`, `CurrentLoop` (one of the two) |
 | 5 | `modulation` | `SinePwm`, `SpaceVector` |
 | 6 | `bus` | `BusCompensation` |
@@ -102,3 +102,6 @@ includes them and lists them in
 
 `Position` is in `Modules/Outer/Position.h`, `SpeedLoop` in `Modules/Outer/SpeedLoop.h` and `SpeedScale` in `Modules/Outer/SpeedScale.h`
 (the state they share, the speed measurement, is in `Modules/Outer/SpeedState.h`).
+
+`Mtpa` is in `Modules/Field/Mtpa.h` and `FieldWeakening` in `Modules/Field/FieldWeakening.h`. Both run in the `loops` role after the
+speed modules: `Mtpa` sets the d reference from the q reference, and `FieldWeakening` limits the references that `CurrentLoop` reads.

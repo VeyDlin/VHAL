@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/Modules/Field/FieldWeakening.h>
 #include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
 #include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
 #include <Utilities/Math/FOC/ParkRotation.h>
@@ -122,8 +123,15 @@ struct CurrentLoopOf : CurrentLoop {
 		T iq = T(0);
 		ForwardPark<T, libraryTrig>(sense.alpha, sense.beta, state.theta, id, iq);
 
-		data.idController.SetReference(data.idReference).SetFeedback(id).Resolve();
-		data.iqController.SetReference(data.iqReference).SetFeedback(iq).Resolve();
+		T idReference = data.idReference;
+		T iqReference = data.iqReference;
+		if constexpr (Chain::template Has<Tag::FieldWeakening>) {
+			typename Chain::template Found<Tag::FieldWeakening>::template Data<T, Chain>& weakening =
+				LoopAccess::template DataOf<typename Chain::template Found<Tag::FieldWeakening>>(bus);
+			weakening.limited = FieldWeakeningApply<T>(weakening.bounds, idReference, iqReference);
+		}
+		data.idController.SetReference(idReference).SetFeedback(id).Resolve();
+		data.iqController.SetReference(iqReference).SetFeedback(iq).Resolve();
 		T vd = data.idController.Get();
 		T vq = data.iqController.Get();
 

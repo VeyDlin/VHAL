@@ -16,6 +16,8 @@
 #include <Utilities/Math/FOC/Modules/Outer/Position.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedLoop.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedScale.h>
+#include <Utilities/Math/FOC/Modules/Field/Mtpa.h>
+#include <Utilities/Math/FOC/Modules/Field/FieldWeakening.h>
 
 
 // The umbrella of the loop modules. A new module is one header in Modules/, one include line here, and one line in ModuleList
@@ -38,6 +40,8 @@ using ModuleList = TypeList::List<
 	Tag::Position,
 	Tag::SpeedLoop,
 	Tag::SpeedScale,
+	Tag::Mtpa,
+	Tag::FieldWeakening,
 	Tag::ResolverAngle,
 	Tag::OpenLoop,
 	Tag::Alignment>;

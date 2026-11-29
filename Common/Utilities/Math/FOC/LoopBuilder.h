@@ -105,6 +105,13 @@ struct LoopAccess {
 	static constexpr typename Module::template Data<typename Loop::ValueType, typename Loop::Config>& DataOf(Loop& loop) {
 		return loop;
 	}
+
+
+	// The data of one module of a loop that is read only.
+	template<typename Module, typename Loop>
+	static constexpr const typename Module::template Data<typename Loop::ValueType, typename Loop::Config>& ConstDataOf(const Loop& loop) {
+		return loop;
+	}
 };
 
 
