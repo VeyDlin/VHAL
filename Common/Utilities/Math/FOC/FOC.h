@@ -6,6 +6,7 @@
 #include <Utilities/Math/FOC/Modules/Option/FastTrig.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SpaceVector.h>
+#include <Utilities/Math/FOC/Modules/Bus/BusCompensation.h>
 
 
 // The umbrella of the loop modules. A new module is one header in Modules/, one include line here, and one line in ModuleList
@@ -20,7 +21,8 @@ using ModuleList = TypeList::List<
 	Tag::VoltageMode,
 	Tag::SinePwm,
 	Tag::FastTrig,
-	Tag::SpaceVector>;
+	Tag::SpaceVector,
+	Tag::BusCompensation>;
 
 
 template<typename Self, typename List>
