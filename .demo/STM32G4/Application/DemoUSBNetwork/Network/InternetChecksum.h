@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
@@ -15,12 +16,12 @@ inline uint16 OnesComplementSum(std::span<const uint8> bytes, uint32 initial) {
 	uint32 sum = initial;
 	std::size_t index = 0;
 	while (index + 1 < bytes.size()) {
-		sum += (static_cast<uint32>(bytes[index]) << 8) | static_cast<uint32>(bytes[index + 1]);
+		sum += ByteConverter::Get<uint16, ByteOrder::big>(bytes, index);
 		index += 2;
 	}
 
 	if (index < bytes.size()) {
-		sum += static_cast<uint32>(bytes[index]) << 8;
+		sum += ByteConverter::Create(bytes[index], static_cast<uint8>(0));
 	}
 
 	while ((sum >> 16) != 0) {
