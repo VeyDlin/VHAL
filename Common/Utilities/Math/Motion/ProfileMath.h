@@ -3,6 +3,7 @@
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/IQMath/IQSqrt.h>
 #include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/SquareRoot.h>
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -35,10 +36,11 @@ constexpr ProfileState<T> AdvanceConstantJerk(ProfileState<T> state, T jerk, T d
 }
 
 
-// The square root of a planning value: the standard one for float and double.
+// The square root of a planning value: SquareRoot for float and double, which sets no errno. SquareRoot is not constexpr, so a
+// float planner is not a constant expression.
 template<std::floating_point R>
-constexpr R PlanSqrt(R value) {
-	return std::sqrt(value);
+R PlanSqrt(R value) {
+	return SquareRoot(value);
 }
 
 
@@ -166,7 +168,7 @@ constexpr TrapezoidTimes<R> PlanTrapezoid(R distance, R velocity, R acceleration
 // for electromechanical motion systems, Control Engineering Practice 13(2), 2005; Biagiotti and Melchiorri, Trajectory Planning for
 // Automatic Machines and Robots, Springer, 2008.
 //
-// The planning runs in the type R: the standard functions for float and double, and IQ's own square root and cube root for an IQ.
+// The planning runs in the type R: SquareRoot and the standard cube root for float and double, and IQ's own square root and cube root for an IQ.
 template<RealType R>
 constexpr SCurveTimes<R> PlanSCurve(R distance, R velocity, R acceleration, R jerk) {
 	SCurveTimes<R> times;
