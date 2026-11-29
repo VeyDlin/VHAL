@@ -588,8 +588,7 @@ public:
 			return ResultStatus::busy;
 		}
 
-		outgoing.Push(packet, flags);
-		return ResultStatus::ok;
+		return outgoing.Push(packet, flags);
 	}
 
 
@@ -598,30 +597,30 @@ public:
 	void DrainOutgoing(const Outbox& outbox) {
 		if constexpr (Plan::queued) {
 			while (true) {
-				const OutgoingPacket<Plan::largestPacket>* front = nullptr;
+				OutgoingPacket front;
 				{
 					RequestSection<true> section;
 					if (outgoing.Empty()) {
 						return;
 					}
 
-					front = &outgoing.Front();
-					if (PacketWanted(*front) == false) {
+					front = outgoing.Front();
+					if (PacketWanted(front) == false) {
 						outgoing.Pop();
 						continue;
 					}
 				}
 
 				Meta meta{};
-				meta.flags = front->flags;
-				ResultStatus status = outbox.Send(std::span<const uint8>(front->bytes.data(), front->length), meta);
+				meta.flags = front.flags;
+				ResultStatus status = outbox.Send(front.bytes, meta);
 				if (status == ResultStatus::busy) {
 					return;
 				}
 
 				RequestSection<true> section;
 				if (status != ResultStatus::ok) {
-					SettleRefused(*front, status);
+					SettleRefused(front, status);
 				}
 
 				outgoing.Pop();
@@ -807,16 +806,16 @@ private:
 	// True when a queued packet still has to go out. A REQUEST with a slot is wanted while its request is open, and so is a CANCEL while its
 	// request is open: a request closed by its deadline, by a cancel or by a restart, while its packet waited, is not sent. A fire and an event
 	// have no slot and no acknowledgement, and are always wanted. Called in a section.
-	bool PacketWanted(const OutgoingPacket<Plan::largestPacket>& packet) const {
+	bool PacketWanted(const OutgoingPacket& packet) const {
 		if ((packet.flags & Meta::NoAcknowledgeFlag) != 0) {
 			return true;
 		}
 
-		if (packet.length >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
+		if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
 			return IsOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 		}
 
-		if (packet.length >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
+		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
 			return IsOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 		}
 
@@ -826,8 +825,8 @@ private:
 
 	// Handles a queued packet that the outbox refused for good. A REQUEST settles its request with the refusal. A CANCEL of an open request is
 	// held again: its mark is cleared, so the next Process queues it once more. Called in a section.
-	void SettleRefused(const OutgoingPacket<Plan::largestPacket>& packet, ResultStatus status) {
-		if (packet.length >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
+	void SettleRefused(const OutgoingPacket& packet, ResultStatus status) {
+		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
 			Slot* slot = FindOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 			if (slot != nullptr) {
 				slot->Settle(status);
@@ -835,7 +834,7 @@ private:
 		}
 
 		if constexpr (Plan::requesterCancels) {
-			if (packet.length >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
+			if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
 				Slot* slot = FindOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 				if (slot != nullptr) {
 					slot->cancel.sent = false;

@@ -1,12 +1,10 @@
 #pragma once
 #include <Drivers/Interface/VUB/Bytes.h>
-#include <Utilities/Buffer/CopyBytes.h>
-#include <Utilities/Buffer/RingBuffer.h>
+#include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <System/System.h>
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstring>
 #include <span>
@@ -40,11 +38,9 @@ public:
 };
 
 
-// One packet of the outgoing queue: its bytes, the length of the packet and the flags of its Meta.
-template<std::size_t Bytes>
+// The front packet of the outgoing queue: a view of its bytes, which stay in the queue until Pop, and the flags of its Meta.
 struct OutgoingPacket {
-	std::array<uint8, Bytes> bytes{};
-	uint16 length = 0;
+	std::span<const uint8> bytes;
 	uint8 flags = 0;
 };
 
@@ -59,31 +55,26 @@ class OutgoingQueue {
 
 public:
 	bool Empty() const {
-		return packets.IsEmpty();
+		return packets.Empty();
 	}
 
 
 	bool Full() const {
-		return packets.IsFull();
+		return packets.Full();
 	}
 
 
-	// The front packet. It is valid while the queue is not empty, and until Pop.
-	const OutgoingPacket<Bytes>& Front() const {
-		return *packets.Front();
+	// The front packet. It is valid while the queue is not empty, and until Pop. The queue is not empty.
+	OutgoingPacket Front() const {
+		OutgoingPacket front;
+		(void)packets.Front(front.bytes, front.flags);
+		return front;
 	}
 
 
-	// Adds a packet at the back. The caller has checked that the queue is not full, inside the same section.
-	void Push(std::span<const uint8> packet, uint8 flags) {
-		OutgoingPacket<Bytes> entry{};
-		if (!packet.empty()) {
-			CopyBytes(entry.bytes.data(), packet.data(), packet.size());
-		}
-
-		entry.length = static_cast<uint16>(packet.size());
-		entry.flags = flags;
-		packets.Push(entry);
+	// Adds a packet at the back, copying only its bytes. The caller has checked that the queue is not full, inside the same section.
+	ResultStatus Push(std::span<const uint8> packet, uint8 flags) {
+		return packets.Push(packet, flags);
 	}
 
 
@@ -94,7 +85,7 @@ public:
 
 
 private:
-	RingBuffer<OutgoingPacket<Bytes>, static_cast<uint16>(Count), Memory::Inside, RingAccess::callerLocked> packets;
+	PacketQueue<Bytes, static_cast<uint16>(Count), Memory::Inside, RingAccess::callerLocked> packets;
 };
 
 
