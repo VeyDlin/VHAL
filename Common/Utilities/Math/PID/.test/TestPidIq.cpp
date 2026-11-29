@@ -162,22 +162,56 @@ void CheckLargestTermsFit() {
 }
 
 
-// The derivative at the smallest period of the type: a rate with a period of one LSB (2^-24, the rate 2^24 Hz). A change of 0.5 gives
-// Kd change / dt = 0.001 * 0.5 * 2^24 = 8389, beyond the range of iq24 and inside the bound of a term, so the output is the limit 100. A
-// change of -1 gives -16777, beyond the bound of a term, which clamps to -2^(62 - 24) raw, and the output is the limit -100. Without the
-// bound, the quotient would be formed with its numerator beyond 64 bits; with it, both signs give the limits.
+// The derivative at the smallest period of the type: a rate of 2^24 Hz, a period of one LSB (2^-24). The step coefficient Kd / Ts is
+// then Kd * 2^24, which fits the type for Kd = 5e-6 (83.9). A change of 0.5 gives 41.9 and a change of -1 gives -83.9, and both are
+// inside the output limits of +-100. The bound, derived before the run: the coefficient is formed in float (two roundings, 2^-24 each,
+// relative) and rounded to the type (half an LSB), and the product with the change is rounded (half an LSB), so the output is within
+// |D| 2^-23 + 2^-23 of the exact value, where the change is exact.
 void CheckDerivativeAtSmallestPeriod() {
+	const float kd = 5e-6f;
 	PID::Controller<+[] {
-		return PID::Builder<iq24>().Proportional(0.0f).Derivative(0.001f).OutputLimits(-100.0f, 100.0f).VariableRate();
+		return PID::Builder<iq24>().Proportional(0.0f).Derivative(5e-6f).OutputLimits(-100.0f, 100.0f).VariableRate();
 	}> controller;
 	VHAL_CHECK(controller.SetSamplingFrequency(16777216) == ResultStatus::ok);
 
 	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(-0.5f)).Resolve();
-	VHAL_CHECK_EQ(controller.Get().raw, 100 * 16777216);
+	const double first = static_cast<double>(kd) * 16777216.0 * 0.5;
+	const double firstValue = static_cast<double>(controller.Get().raw) / 16777216.0;
+	std::printf("smallest period: derivative %.9f (exact %.9f)\n", firstValue, first);
+	VHAL_CHECK(std::fabs(firstValue - first) <= first * 1.2e-7 + 1e-7);
 
 	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.5f)).Resolve();
-	VHAL_CHECK_EQ(controller.Get().raw, -100 * 16777216);
+	const double second = -static_cast<double>(kd) * 16777216.0;
+	const double secondValue = static_cast<double>(controller.Get().raw) / 16777216.0;
+	VHAL_CHECK(std::fabs(secondValue - second) <= std::fabs(second) * 1.2e-7 + 1e-7);
+}
+
+
+// The derivative at 1 to 20 LSB of period, against double. The rate is round(2^24 / n), so the period is about n LSB. Kd is chosen so that
+// its coefficient Kd / Ts is 50 (in range), and a change of 1 gives a derivative of 50. The reference is Kd_float * rate, with the float Kd
+// the controller stores. Bound, derived before the run: the coefficient is within |50| 2^-23 + 2^-24 of Kd_float * rate (the float period and
+// the float division, then the rounding to the type), and the product with the change of 1 adds half an LSB. So the bound is
+// 50 * 2^-23 + 2^-23 = 6.0e-6.
+void CheckDerivativeAtFewLsbAgainstDouble() {
+	const double bound = 50.0 * 1.1920929e-7 + 1.2e-7;
+	double largest = 0.0;
+	for (int lsbs = 1; lsbs <= 20; ++lsbs) {
+		const uint32_t rate = static_cast<uint32_t>(std::round(16777216.0 / static_cast<double>(lsbs)));
+		const float kd = static_cast<float>(50.0 / static_cast<double>(rate));
+		PID::Controller<+[] {
+			return PID::Builder<iq24>().Proportional(0.0f).Derivative(1.0f).VariableRate();
+		}> controller;
+		controller.SetDerivative(kd);
+		VHAL_CHECK(controller.SetSamplingFrequency(rate) == ResultStatus::ok);
+
+		controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(-1.0f)).Resolve();
+		const double reference = static_cast<double>(kd) * static_cast<double>(rate);
+		const double difference = std::fabs(static_cast<double>(controller.Get().raw) / 16777216.0 - reference);
+		largest = std::max(largest, difference);
+	}
+	std::printf("derivative at 1-20 LSB: largest difference %.9f (bound %.9f)\n", largest, bound);
+	VHAL_CHECK(largest <= bound);
 }
 
 
@@ -273,6 +307,7 @@ int main() {
 	CheckBackCalculationMatchesFloat();
 	CheckLargestTermsFit();
 	CheckDerivativeAtSmallestPeriod();
+	CheckDerivativeAtFewLsbAgainstDouble();
 	CheckZeroPeriodKeepsState();
 	return VhalCheck::Finish("TestPidIq");
 }

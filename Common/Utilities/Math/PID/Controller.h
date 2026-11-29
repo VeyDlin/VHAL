@@ -187,6 +187,8 @@ public:
 	static constexpr bool constantProportional = Has<Tag::Proportional> && !Has<Tag::GainSchedule>;
 	static constexpr bool constantIntegral = Has<Tag::Integral> && !Has<Tag::GainSchedule>;
 	static constexpr bool constantDerivative = Has<Tag::Derivative> && !Has<Tag::GainSchedule>;
+	// An IQ derivative without a filter or a schedule keeps the step coefficient Kd / Ts, so a short period is not a quotient by a few LSB.
+	static constexpr bool stepDerivative = Has<Tag::Derivative> && IQType<Type> && !Has<Tag::DerivativeFilter> && !Has<Tag::GainSchedule>;
 
 
 private:
@@ -195,6 +197,7 @@ private:
 	static constexpr Type configProportional = Make().settings.proportional;
 	static constexpr Type configIntegral = Make().settings.integral;
 	static constexpr Type configDerivative = Make().settings.derivative;
+	static constexpr SetupReal<Type> configDerivativeReal = Make().settings.derivativeReal;
 	static constexpr Type configFilterFrequency = Make().settings.filterFrequency;
 	static constexpr Type configBackCalculation = Make().settings.backCalculation;
 	static constexpr Type configOutputMin = Make().settings.outputMin;
@@ -229,6 +232,8 @@ private:
 	[[no_unique_address]] Part<Tag::Integral, constantIntegral, Type> integralGain;
 	[[no_unique_address]] Part<Tag::Integral, Has<Tag::Integral>, Type> integrator;
 	[[no_unique_address]] Part<Tag::Derivative, constantDerivative, Type> derivativeGain;
+	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, Type> derivativeStep;
+	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, SetupReal<Type>> derivativeValue;
 	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, Type> previousSource;
 	[[no_unique_address]] Part<Tag::DerivativeFilter, Has<Tag::DerivativeFilter>, FilterState<Type>> derivativeFilter;
 	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
@@ -255,6 +260,10 @@ public:
 		}
 		if constexpr (constantDerivative) {
 			derivativeGain.value = configDerivative;
+		}
+		if constexpr (stepDerivative) {
+			derivativeValue.value = configDerivativeReal;
+			derivativeStep.value = ConfigDerivativeStep();
 		}
 		if constexpr (Has<Tag::OutputLimits>) {
 			outputLimits.value.minimum = configOutputMin;
@@ -438,6 +447,17 @@ public:
 				return status;
 			}
 		}
+		if constexpr (stepDerivative) {
+			SetupReal<Type> previousValue = derivativeValue.value;
+			derivativeValue.value = static_cast<SetupReal<Type>>(value);
+			Type step = Type(0);
+			if (!DerivativeStepAt(derivativeValue.value, SamplingTimeReal(), step)) {
+				derivativeGain.value = previous;
+				derivativeValue.value = previousValue;
+				return ResultStatus::outOfRange;
+			}
+			derivativeStep.value = step;
+		}
 		return ResultStatus::ok;
 	}
 
@@ -525,6 +545,11 @@ public:
 			derivativeFilter.value.gain = filterGain;
 			derivativeFilter.value.feedback = filterFeedback;
 		}
+		if constexpr (stepDerivative) {
+			Type step = Type(0);
+			DerivativeStepAt(derivativeValue.value, Real(1) / static_cast<Real>(hertz), step);
+			derivativeStep.value = step;
+		}
 		UpdateHolds();
 		return ResultStatus::ok;
 	}
@@ -544,6 +569,12 @@ public:
 			Type filterGain = Type(0);
 			Type filterFeedback = Type(0);
 			if (!FilterCoefficientsAt(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), filterGain, filterFeedback)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (stepDerivative) {
+			Type step = Type(0);
+			if (!DerivativeStepAt(derivativeValue.value, SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), step)) {
 				return ResultStatus::outOfRange;
 			}
 		}
@@ -676,6 +707,26 @@ private:
 		} else {
 			return RealFrom<Type>(static_cast<SetupReal<Type>>(configIntegral) * (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
 		}
+	}
+
+
+	// The step coefficient Kd / Ts of a fixed rate at build time, or Kd for a variable rate (dt is one until a rate is set).
+	static constexpr Type ConfigDerivativeStep() {
+		if constexpr (Has<Tag::VariableRate>) {
+			return RealFrom<Type>(configDerivativeReal);
+		} else {
+			return RealFrom<Type>(configDerivativeReal / (SetupReal<Type>(1) / static_cast<SetupReal<Type>>(configFrequency)));
+		}
+	}
+
+
+	// The stored step coefficient Kd / Ts, formed in the real type of the setup and rounded to the type: false when it is beyond the range of
+	// the type (the setters refuse with outOfRange and keep the old value). The division is in the real type, so the period is not rounded
+	// to the type first.
+	static bool DerivativeStepAt(SetupReal<Type> gain, SetupReal<Type> samplingTime, Type& step) {
+		SetupReal<Type> coefficient = gain / samplingTime;
+		step = RealFrom<Type>(coefficient);
+		return ValueFits<Type>(coefficient);
 	}
 
 
@@ -945,6 +996,8 @@ private:
 					ProductOf(derivativeFilter.value.gain, change) + ProductOf(derivativeFilter.value.feedback, derivativeFilter.value.output));
 				derivativeFilter.value.output = filtered;
 				return Wide(filtered);
+			} else if constexpr (stepDerivative) {
+				return ProductOf(derivativeStep.value, change);
 			} else {
 				return QuotientOf(ProductOf(DerivativeGain(), change), dt);
 			}
@@ -1034,7 +1087,11 @@ private:
 		}
 		if constexpr (Has<Tag::Derivative>) {
 			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;
-			change += QuotientOf(ProductOf(DerivativeGain(), second), dt);
+			if constexpr (stepDerivative) {
+				change += ProductOf(derivativeStep.value, second);
+			} else {
+				change += QuotientOf(ProductOf(DerivativeGain(), second), dt);
+			}
 		}
 
 		Type next = Saturate(Narrow(Wide(output) + change));

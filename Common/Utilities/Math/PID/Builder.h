@@ -72,6 +72,7 @@ struct Settings {
 	Type proportional = Type(0);
 	Type integral = Type(0);
 	Type derivative = Type(0);
+	SetupReal<Type> derivativeReal = SetupReal<Type>(0);  // the derivative gain as given, for the step coefficient Kd / Ts
 	Type filterFrequency = Type(1);
 	Type backCalculation = Type(0);
 	Type outputMin = Type(0);
@@ -188,6 +189,18 @@ public:
 	}
 
 
+	// The stored step coefficient Kd / Ts of an IQ derivative at a fixed rate, without a filter or a schedule, in the real type of the setup.
+	constexpr bool DerivativeStepFits() const {
+		double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
+		if (!(seconds > 0.0)) {
+			return true;
+		}
+		double step = static_cast<double>(settings.derivativeReal) / seconds;
+		double magnitude = step < 0.0 ? -step : step;
+		return magnitude <= NumberRange<Type>::maxAbs;
+	}
+
+
 	// The stored integral coefficient Ki Ts of a fixed rate with a constant gain, in the real type of the setup.
 	constexpr bool IntegralStepFits() const {
 		double gain = static_cast<double>(static_cast<SetupReal<Type>>(settings.integral));
@@ -206,6 +219,10 @@ public:
 		Require<"PID: choose one dead zone form: DeadZone or DeadZoneClamped">(!Has<Tag::DeadZone> || !Has<Tag::DeadZoneClamped>);
 
 		Require<"PID: IntegratorLimits needs Integral">(!Has<Tag::IntegratorLimits> || Has<Tag::Integral>);
+		// The stored step coefficient Kd / Ts of an IQ derivative (no filter, no schedule, a fixed rate) must fit the type.
+		Require<"PID: Derivative coefficient Kd / Ts is beyond the range of the number type">(
+			!(Has<Tag::Derivative> && Has<Tag::FixedRate> && !Has<Tag::DerivativeFilter> && !Has<Tag::GainSchedule> && IQType<Type>) ||
+			DerivativeStepFits());
 		// A fixed rate's period must be at least one LSB of the type, so that the sampling time is not zero in the number type.
 		Require<"PID: FixedRate period rounds to zero in the number type: choose a lower rate">(!Has<Tag::FixedRate> || PeriodFits());
 		// The stored coefficient Ki Ts of a fixed rate with a constant gain is checked here; a variable rate multiplies Ki at each call.
@@ -276,6 +293,7 @@ public:
 		Require<"PID: Derivative gain is beyond the range of the number type">(FitsType<Type>(value));
 		Settings<Type> next = settings;
 		next.derivative = RealFrom<Type>(value);
+		next.derivativeReal = static_cast<SetupReal<Type>>(value);
 		return Builder<Type, ScheduleT, Tags..., Tag::Derivative>(next, schedule);
 	}
 
