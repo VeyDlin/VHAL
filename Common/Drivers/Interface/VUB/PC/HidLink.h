@@ -18,8 +18,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-// winbase.h defines a Win16 GetFreeSpace macro, which would take the name of the ring method of that name: the macro is not used here.
-#undef GetFreeSpace
 #include <ntdef.h>
 #include <hidusage.h>
 extern "C" {
