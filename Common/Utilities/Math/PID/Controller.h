@@ -189,6 +189,8 @@ public:
 	static constexpr bool constantDerivative = Has<Tag::Derivative> && !Has<Tag::GainSchedule>;
 	// An IQ derivative without a filter or a schedule keeps the step coefficient Kd / Ts, so a short period is not a quotient by a few LSB.
 	static constexpr bool stepDerivative = Has<Tag::Derivative> && IQType<Type> && !Has<Tag::DerivativeFilter> && !Has<Tag::GainSchedule>;
+	// An IQ schedule keeps, for every row, the coefficients Ki Ts and Kd / Ts at the current rate: a scheduled step never divides by Ts.
+	static constexpr bool stepSchedule = Has<Tag::GainSchedule> && IQType<Type>;
 
 
 private:
@@ -222,6 +224,9 @@ private:
 	static constexpr Type configScheduleValue = Make().settings.scheduleValue;
 	static constexpr uint32 configFrequency = Make().settings.frequency;
 	static constexpr auto configSchedule = Make().schedule;
+	// The rows of the schedule with their step coefficients (an IQ schedule), or a one-row table that is never used.
+	using ScheduleSteps = std::conditional_t<Has<Tag::GainSchedule>, typename Config::ScheduleType, Table<Type, 1>>;
+	static constexpr std::size_t scheduleRows = std::extent_v<decltype(ScheduleSteps::rows)>;
 	static_assert(Make().Check(), "PID: the builder does not pass its rules");
 
 
@@ -235,6 +240,7 @@ private:
 	[[no_unique_address]] Part<Tag::Derivative, constantDerivative, Type> derivativeGain;
 	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, Type> derivativeStep;
 	[[no_unique_address]] Part<Tag::Derivative, stepDerivative, SetupReal<Type>> derivativeValue;
+	[[no_unique_address]] Part<Tag::GainSchedule, stepSchedule, ScheduleSteps> scheduleSteps;
 	[[no_unique_address]] Part<Tag::Derivative, Has<Tag::Derivative>, Type> previousSource;
 	[[no_unique_address]] Part<Tag::DerivativeFilter, Has<Tag::DerivativeFilter>, FilterState<Type>> derivativeFilter;
 	[[no_unique_address]] Part<Tag::OutputLimits, Has<Tag::OutputLimits>, Range<Type>> outputLimits;
@@ -265,6 +271,9 @@ public:
 		if constexpr (stepDerivative) {
 			derivativeValue.value = configDerivativeReal;
 			derivativeStep.value = ConfigDerivativeStep();
+		}
+		if constexpr (stepSchedule) {
+			FormScheduleSteps(InitialSamplingTime(), scheduleSteps.value);
 		}
 		if constexpr (Has<Tag::OutputLimits>) {
 			outputLimits.value.minimum = configOutputMin;
@@ -579,6 +588,9 @@ public:
 			DerivativeStepAt(derivativeValue.value, Real(1) / static_cast<Real>(hertz), step);
 			derivativeStep.value = step;
 		}
+		if constexpr (stepSchedule) {
+			FormScheduleSteps(Real(1) / static_cast<Real>(hertz), scheduleSteps.value);
+		}
 		UpdateHolds();
 		return ResultStatus::ok;
 	}
@@ -604,6 +616,12 @@ public:
 		if constexpr (stepDerivative) {
 			Type step = Type(0);
 			if (!DerivativeStepAt(derivativeValue.value, SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), step)) {
+				return ResultStatus::outOfRange;
+			}
+		}
+		if constexpr (stepSchedule) {
+			ScheduleSteps steps{};
+			if (!FormScheduleSteps(SetupReal<Type>(1) / static_cast<SetupReal<Type>>(hertz), steps)) {
 				return ResultStatus::outOfRange;
 			}
 		}
@@ -749,6 +767,25 @@ private:
 	}
 
 
+	// The step coefficients Ki Ts and Kd / Ts of every schedule row at a sampling time, formed in the real type of the setup from the rows.
+	// False when a coefficient is beyond the range of the type (the table then holds the rounded values, and the setters refuse).
+	static bool FormScheduleSteps(SetupReal<Type> samplingTime, ScheduleSteps& steps) {
+		bool fits = true;
+		if constexpr (stepSchedule) {
+			for (std::size_t row = 0; row < scheduleRows; ++row) {
+				SetupReal<Type> integralStep = static_cast<SetupReal<Type>>(configSchedule.rows[row].integral) * samplingTime;
+				SetupReal<Type> derivativeStep = static_cast<SetupReal<Type>>(configSchedule.rows[row].derivative) / samplingTime;
+				// A filtered derivative does not use Kd / Ts, so only the integral's coefficient is checked for it.
+				fits = fits && ValueFits<Type>(integralStep) && (Has<Tag::DerivativeFilter> || ValueFits<Type>(derivativeStep));
+				steps.rows[row].x = configSchedule.rows[row].x;
+				steps.rows[row].proportional = RealFrom<Type>(integralStep);
+				steps.rows[row].derivative = RealFrom<Type>(derivativeStep);
+			}
+		}
+		return fits;
+	}
+
+
 	// The stored step coefficient Kd / Ts, formed in the real type of the setup and rounded to the type: false when it is beyond the range of
 	// the type (the setters refuse with outOfRange and keep the old value). The division is in the real type, so the period is not rounded
 	// to the type first.
@@ -762,7 +799,9 @@ private:
 	// The integral step of one call, as a Sum. A constant gain at a fixed rate is one product of the stored coefficient Ki Ts and the error.
 	// Otherwise the step is the product of (Ki dt) and the error, so the first product is Ki dt, which is no larger than Ki.
 	Sum IntegralStep(Type error, Type dt) const {
-		if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
+		if constexpr (stepSchedule) {
+			return ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Proportional), error);
+		} else if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
 			return ProductOf(IntegralGain() * dt, error);
 		} else {
 			return ProductOf(integralGain.value, error);
@@ -1028,6 +1067,8 @@ private:
 					ProductOf(derivativeFilter.value.gain, change) + ProductOf(derivativeFilter.value.feedback, derivativeFilter.value.output));
 				derivativeFilter.value.output = filtered;
 				return Wide(filtered);
+			} else if constexpr (stepSchedule) {
+				return ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), change);
 			} else if constexpr (stepDerivative) {
 				return ProductOf(derivativeStep.value, change);
 			} else {
@@ -1119,7 +1160,9 @@ private:
 		}
 		if constexpr (Has<Tag::Derivative>) {
 			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;
-			if constexpr (stepDerivative) {
+			if constexpr (stepSchedule) {
+				change += ProductOf(ScheduledGain(scheduleSteps.value, scheduleValue.value, GainColumn::Derivative), second);
+			} else if constexpr (stepDerivative) {
 				change += ProductOf(derivativeStep.value, second);
 			} else {
 				change += QuotientOf(ProductOf(DerivativeGain(), second), dt);

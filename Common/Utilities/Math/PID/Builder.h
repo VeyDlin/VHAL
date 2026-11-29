@@ -190,6 +190,31 @@ public:
 	}
 
 
+	// The step coefficients Ki Ts and Kd / Ts of every schedule row at a fixed rate fit the type (an IQ schedule; a schedule of a floating type
+	// has no step coefficient, and no schedule has nothing to check).
+	constexpr bool ScheduleStepsFit() const {
+		if constexpr (std::is_same_v<ScheduleT, NoTable>) {
+			return true;
+		} else {
+			double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
+			if (!(seconds > 0.0)) {
+				return true;
+			}
+			for (std::size_t row = 0; row < std::extent_v<decltype(schedule.rows)>; ++row) {
+				double integralStep = static_cast<double>(static_cast<SetupReal<Type>>(schedule.rows[row].integral)) * seconds;
+				double derivativeStep = static_cast<double>(static_cast<SetupReal<Type>>(schedule.rows[row].derivative)) / seconds;
+				double integralMagnitude = integralStep < 0.0 ? -integralStep : integralStep;
+				double derivativeMagnitude = derivativeStep < 0.0 ? -derivativeStep : derivativeStep;
+				// A filtered derivative does not use Kd / Ts (its filter coefficient is checked by the filter's rule).
+				if (integralMagnitude > NumberRange<Type>::maxAbs || (!Has<Tag::DerivativeFilter> && derivativeMagnitude > NumberRange<Type>::maxAbs)) {
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
+
 	// The stored step coefficient Kd / Ts of an IQ derivative at a fixed rate, without a filter or a schedule, in the real type of the setup.
 	constexpr bool DerivativeStepFits() const {
 		double seconds = settings.frequency > 0 ? 1.0 / static_cast<double>(settings.frequency) : 0.0;
@@ -220,6 +245,9 @@ public:
 		Require<"PID: choose one dead zone form: DeadZone or DeadZoneClamped">(!Has<Tag::DeadZone> || !Has<Tag::DeadZoneClamped>);
 
 		Require<"PID: IntegratorLimits needs Integral">(!Has<Tag::IntegratorLimits> || Has<Tag::Integral>);
+		// The step coefficients of an IQ schedule at a fixed rate must fit the type (every row's Ki Ts and Kd / Ts).
+		Require<"PID: a schedule row's coefficient Ki Ts or Kd / Ts is beyond the range of the number type">(
+			!(Has<Tag::GainSchedule> && Has<Tag::FixedRate> && IQType<Type>) || ScheduleStepsFit());
 		// The stored step coefficient Kd / Ts of an IQ derivative (no filter, no schedule, a fixed rate) must fit the type.
 		Require<"PID: Derivative coefficient Kd / Ts is beyond the range of the number type">(
 			!(Has<Tag::Derivative> && Has<Tag::FixedRate> && !Has<Tag::DerivativeFilter> && !Has<Tag::GainSchedule> && IQType<Type>) ||

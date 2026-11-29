@@ -147,6 +147,55 @@ void CheckIntegralFormedFromGivenGain() {
 }
 
 
+// A scheduled derivative at 1 to 20 LSB of period, against double. The rows hold Kd = 5e-6 (its iq24 value is 84 LSB, and the reference uses
+// that stored value), so the row's coefficient Kd / Ts is 5e-6 * rate, at most 84 in range. A change of 1 gives D = Kd_stored * rate. Bound,
+// derived before the run: the row's coefficient is formed in float (two roundings, 2^-24 each) and rounded to the type (half an LSB), and
+// the product with the change adds half an LSB; so the derivative is within |D| 2^-23 + 2^-23 of the exact value.
+void CheckScheduledDerivativeAtFewLsb() {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<iq24>()
+			.GainSchedule(PID::Table<float, 2>{{
+				{0.0f, 0.0f, 0.0f, 5e-6f},
+				{1.0f, 0.0f, 0.0f, 5e-6f}
+			}})
+			.VariableRate();
+	}>;
+	const double stored = static_cast<double>(iq24::FromFloat(5e-6f).raw) / 16777216.0;
+	double largest = 0.0;
+	double worstBound = 0.0;
+	for (int lsbs = 1; lsbs <= 20; ++lsbs) {
+		const uint32_t rate = static_cast<uint32_t>(std::round(16777216.0 / static_cast<double>(lsbs)));
+		Pid controller;
+		VHAL_CHECK(controller.SetSamplingFrequency(rate) == ResultStatus::ok);
+		controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+		controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(-1.0f)).Resolve();
+
+		const double reference = stored * static_cast<double>(rate);
+		const double value = static_cast<double>(controller.Get().raw) / 16777216.0;
+		const double bound = std::fabs(reference) * 1.2e-7 + 1.2e-7;
+		largest = std::max(largest, std::fabs(value - reference));
+		worstBound = std::max(worstBound, bound);
+	}
+	std::printf("scheduled derivative at 1-20 LSB: largest difference %.9f (bound %.9f)\n", largest, worstBound);
+	VHAL_CHECK(largest <= worstBound);
+}
+
+
+// A schedule row whose Kd / Ts is beyond the range refuses the rate: a row Kd of 0.2 at 1000 Hz is 200, beyond 128, so SetSamplingFrequency
+// is outOfRange and the rate stays (the controller has no rate, and a rate of 100 Hz gives 20, which is accepted).
+void CheckScheduleRateRefused() {
+	PID::Controller<+[] {
+		return PID::Builder<iq24>()
+			.GainSchedule(PID::Table<float, 1>{{
+				{0.0f, 0.0f, 0.0f, 0.2f}
+			}})
+			.VariableRate();
+	}> controller;
+	VHAL_CHECK(controller.SetSamplingFrequency(1000) == ResultStatus::outOfRange);
+	VHAL_CHECK(controller.SetSamplingFrequency(100) == ResultStatus::ok);
+}
+
+
 // Anti-windup in iq24 against float (the review probe): a P of 1000 (Kp 10 at an error of 100) saturates the output at 4 for three steps,
 // the back-calculation (Kb 100 1/s, Kb Ts = 0.005) moves the integrator by Kb Ts times the excess (about -996), then the error is released.
 // Bound, derived before the run: each product of the IQ path rounds its coefficient by at most half an LSB (2^-25): Kb Ts times an excess
@@ -337,6 +386,8 @@ int main() {
 	CheckIntegralStepBeyondRange();
 	CheckWideSumOfSaturatingTerms();
 	CheckIntegralFormedFromGivenGain();
+	CheckScheduledDerivativeAtFewLsb();
+	CheckScheduleRateRefused();
 	CheckBackCalculationMatchesFloat();
 	CheckLargestTermsFit();
 	CheckDerivativeAtSmallestPeriod();
