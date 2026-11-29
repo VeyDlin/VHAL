@@ -1,6 +1,7 @@
 #pragma once
 #include <cstring>
 #include <Adapter/FLASHAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 // STM32G4 FLASH adapter, register level (RM0440).
@@ -409,7 +410,7 @@ private:
 		uint64 startMs = System::GetMs();
 
 		while ((flashHandle->SR & BusyMask) != 0) {
-			if (System::GetMs() - startMs > timeoutMs) {
+			if (Ticks::Exceeded(System::GetMs(), startMs, static_cast<uint64>(timeoutMs))) {
 				return false;
 			}
 		}

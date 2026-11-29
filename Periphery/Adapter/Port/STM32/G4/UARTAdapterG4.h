@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/UARTAdapter.h>
+#include <Utilities/Time/Ticks.h>
 #include <Adapter/Port/STM32/Common/UARTWordLength.h>
 
 
@@ -99,10 +100,10 @@ protected:
 		// Wait for the transmitter and the receiver that the mode enables. A receive-only port never sets TEACK.
 		bool transmitterEnabled = parameters.mode != Mode::Rx;
 		bool receiverEnabled = parameters.mode != Mode::Tx;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 		while((transmitterEnabled && !LL_USART_IsActiveFlag_TEACK(uartHandle)) || (receiverEnabled && !LL_USART_IsActiveFlag_REACK(uartHandle))) {
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -122,11 +123,11 @@ protected:
 		txState = ResultStatus::busy;
 		txDataNeed = size;
 		txDataPointer = buffer;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 		for (txDataCounter = 0; txDataCounter < txDataNeed; txDataCounter++) {
 			while(!LL_USART_IsActiveFlag_TXE(uartHandle)) {
-				if((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					txState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -136,7 +137,7 @@ protected:
 		}
 
 		while(!LL_USART_IsActiveFlag_TC(uartHandle)) {
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				txState = ResultStatus::ready;
 				return ResultStatus::timeout;
 			}
@@ -158,11 +159,11 @@ protected:
 		rxState = ResultStatus::busy;
 		rxDataNeed = size;
 		rxDataPointer = buffer;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 		for (rxDataCounter = 0; rxDataCounter < rxDataNeed; rxDataCounter++) {
 			while(!LL_USART_IsActiveFlag_RXNE(uartHandle)) {
-				if((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					rxState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}

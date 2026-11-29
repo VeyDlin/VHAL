@@ -24,6 +24,7 @@
 
 
 #include <Adapter/I2SAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 #if defined(SPI_I2S_SUPPORT)
@@ -107,7 +108,7 @@ public:
 		uint64 tickStart = System::GetTick();
 		for (uint32 i = 0; i < size; i++) {
 			while (!LL_I2S_IsActiveFlag_TXE(i2sHandle)) {
-				if (System::GetTick() - tickStart > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					return ResultStatus::timeout;
 				}
 			}
@@ -137,7 +138,7 @@ public:
 		uint64 tickStart = System::GetTick();
 		for (uint32 i = 0; i < size; i++) {
 			while (!LL_I2S_IsActiveFlag_RXNE(i2sHandle)) {
-				if (System::GetTick() - tickStart > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					return ResultStatus::timeout;
 				}
 			}
@@ -390,12 +391,12 @@ private:
 
 		uint64 tickStart = System::GetTick();
 		while (!LL_I2S_IsActiveFlag_TXE(i2sHandle)) {
-			if (System::GetTick() - tickStart > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
 		while (LL_I2S_IsActiveFlag_BSY(i2sHandle)) {
-			if (System::GetTick() - tickStart > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
