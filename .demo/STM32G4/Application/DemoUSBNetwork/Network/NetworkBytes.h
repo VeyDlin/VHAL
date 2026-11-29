@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
@@ -10,29 +11,22 @@ namespace DemoNetwork {
 
 
 inline uint16 ReadBe16(std::span<const uint8> bytes, std::size_t offset) {
-	return static_cast<uint16>((static_cast<uint32>(bytes[offset]) << 8) | static_cast<uint32>(bytes[offset + 1]));
+	return ByteConverter::Get<uint16, ByteOrder::big>(bytes, offset);
 }
 
 
 inline uint32 ReadBe32(std::span<const uint8> bytes, std::size_t offset) {
-	return (static_cast<uint32>(bytes[offset]) << 24)
-		| (static_cast<uint32>(bytes[offset + 1]) << 16)
-		| (static_cast<uint32>(bytes[offset + 2]) << 8)
-		| static_cast<uint32>(bytes[offset + 3]);
+	return ByteConverter::Get<uint32, ByteOrder::big>(bytes, offset);
 }
 
 
 inline void WriteBe16(std::span<uint8> bytes, std::size_t offset, uint16 value) {
-	bytes[offset] = static_cast<uint8>(value >> 8);
-	bytes[offset + 1] = static_cast<uint8>(value & 0xFF);
+	ByteConverter::Put<uint16, ByteOrder::big>(bytes, offset, value);
 }
 
 
 inline void WriteBe32(std::span<uint8> bytes, std::size_t offset, uint32 value) {
-	bytes[offset] = static_cast<uint8>(value >> 24);
-	bytes[offset + 1] = static_cast<uint8>((value >> 16) & 0xFF);
-	bytes[offset + 2] = static_cast<uint8>((value >> 8) & 0xFF);
-	bytes[offset + 3] = static_cast<uint8>(value & 0xFF);
+	ByteConverter::Put<uint32, ByteOrder::big>(bytes, offset, value);
 }
 
 
