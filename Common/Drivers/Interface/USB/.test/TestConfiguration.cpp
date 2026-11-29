@@ -35,7 +35,8 @@ constexpr uint8 SecondEndpoints[] = {
 };
 
 
-// The simulator's device descriptor with another bcdUSB.
+// The simulator's device descriptor with another bcdUSB. The bcdUSB bytes are shifted here, not taken from ByteConverter: the descriptor
+// the device sends is compared with these bytes, so they are written independently of the code under test.
 constexpr std::array<uint8, 18> WithUsbVersion(uint16 usbVersion) {
 	std::array<uint8, 18> bytes{};
 	for (std::size_t i = 0; i < bytes.size(); i++) {

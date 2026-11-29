@@ -91,6 +91,8 @@ public:
 	}
 
 
+	// The reader keeps its own shifts: it checks the image the builder wrote, and a ByteConverter read would be the helper the builder
+	// writes with.
 	uint16 U16(std::size_t offset) const {
 		return static_cast<uint16>(Byte(offset) | (Byte(offset + 1) << 8));
 	}

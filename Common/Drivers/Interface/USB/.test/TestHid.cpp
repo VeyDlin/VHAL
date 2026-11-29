@@ -3,6 +3,7 @@
 #include "SimAssert.h"
 #include "SimHost.h"
 #include <Drivers/Interface/USB/Class/HID/HidFunction.h>
+#include <Utilities/Data/ByteConverter.h>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -105,7 +106,7 @@ ResultStatus NoData(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
 
 USBSetupBytes ReportRequest(bool in, uint8 request, uint8 type, uint8 reportId, uint16 length) {
 	uint8 requestType = in ? 0xA1 : 0x21;
-	uint16 value = static_cast<uint16>((type << 8) | reportId);
+	uint16 value = ByteConverter::Create(type, reportId);
 	return SimHost::MakeSetup(requestType, request, value, 0, length);
 }
 
@@ -316,7 +317,7 @@ void CheckIdleRequests() {
 	SIM_EXPECT_EQ(zero.status, ResultStatus::ok);
 	SIM_EXPECT_EQ(zero.data[0], 0);
 
-	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, static_cast<uint16>(4 << 8), 0, 0)), ResultStatus::ok);
+	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, ByteConverter::Create(static_cast<uint8>(4), static_cast<uint8>(0)), 0, 0)), ResultStatus::ok);
 	Answer four = In(sim, SimHost::MakeSetup(0xA1, GetIdle, 0, 0, 1));
 	SIM_EXPECT_EQ(four.data[0], 4);
 
@@ -326,14 +327,14 @@ void CheckIdleRequests() {
 	SIM_EXPECT_EQ(cleared.data[0], 0);
 
 	// An ID the device does not have is refused.
-	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, static_cast<uint16>(4 << 8) | 5, 0, 0)), ResultStatus::accessError);
+	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, ByteConverter::Create(static_cast<uint8>(4), static_cast<uint8>(5)), 0, 0)), ResultStatus::accessError);
 	SIM_EXPECT_EQ(In(sim, SimHost::MakeSetup(0xA1, GetIdle, 5, 0, 1)).status, ResultStatus::accessError);
 
 	// The identified device keeps one idle period per ID: 1 and 3 are separate.
 	IdentifiedDevice identified;
 	identified.Configure();
 	SimUSBDeviceAdapter& identifiedSim = identified.sim;
-	SIM_EXPECT_EQ(NoData(identifiedSim, SimHost::MakeSetup(0x21, SetIdle, static_cast<uint16>(5 << 8) | 1, 0, 0)), ResultStatus::ok);
+	SIM_EXPECT_EQ(NoData(identifiedSim, SimHost::MakeSetup(0x21, SetIdle, ByteConverter::Create(static_cast<uint8>(5), static_cast<uint8>(1)), 0, 0)), ResultStatus::ok);
 	SIM_EXPECT_EQ(In(identifiedSim, SimHost::MakeSetup(0xA1, GetIdle, 1, 0, 1)).data[0], 5);
 	SIM_EXPECT_EQ(In(identifiedSim, SimHost::MakeSetup(0xA1, GetIdle, 3, 0, 1)).data[0], 0);
 }
@@ -418,7 +419,7 @@ void CheckIdleRepeat() {
 	SIM_EXPECT_EQ(HidTest::DrainIn(sim, 0x81).size(), 1);
 
 	// 4 ms units: a period of 1 repeats every 4 ms. Each wait is 3 times that, so each Process() sees one period passed.
-	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, static_cast<uint16>(1 << 8), 0, 0)), ResultStatus::ok);
+	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, ByteConverter::Create(static_cast<uint8>(1), static_cast<uint8>(0)), 0, 0)), ResultStatus::ok);
 	std::size_t repeats = 0;
 	for (std::size_t round = 0; round < 4; round++) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(12));
@@ -623,7 +624,7 @@ void CheckIdleWaitsForPeriod() {
 	device.device.Process();
 	SIM_EXPECT_EQ(HidTest::DrainIn(sim, 0x81).size(), 1);
 
-	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, static_cast<uint16>(50 << 8), 0, 0)), ResultStatus::ok);
+	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, ByteConverter::Create(static_cast<uint8>(50), static_cast<uint8>(0)), 0, 0)), ResultStatus::ok);
 	device.device.Process();
 	SIM_EXPECT_EQ(HidTest::DrainIn(sim, 0x81).size(), 0);
 
@@ -648,7 +649,7 @@ void CheckIdleSkipsQueuedId() {
 	device.device.Process();
 	SIM_EXPECT_EQ(HidTest::DrainIn(sim, 0x81).size(), 1);
 
-	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, static_cast<uint16>(1 << 8), 0, 0)), ResultStatus::ok);
+	SIM_EXPECT_EQ(NoData(sim, SimHost::MakeSetup(0x21, SetIdle, ByteConverter::Create(static_cast<uint8>(1), static_cast<uint8>(0)), 0, 0)), ResultStatus::ok);
 	SIM_EXPECT_EQ(device.function.SendReport(ReportB), ResultStatus::ok);
 	std::this_thread::sleep_for(std::chrono::milliseconds(12));
 
@@ -736,11 +737,13 @@ public:
 // The vendor interface's descriptors written out by hand: interface, HID descriptor with a 27-byte report, interrupt IN 0x81 and
 // interrupt OUT 0x02, each with the packet size given as two bytes.
 std::array<uint8, 32> VendorDescriptors(uint16 inPacket, uint16 outPacket) {
+	std::array<uint8, 2> inBytes = ByteConverter::ToBytes<uint16, ByteOrder::little>(inPacket);
+	std::array<uint8, 2> outBytes = ByteConverter::ToBytes<uint16, ByteOrder::little>(outPacket);
 	std::array<uint8, 32> bytes = {
 		0x09, 0x04, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00, 0x00,
 		0x09, 0x21, 0x11, 0x01, 0x00, 0x01, 0x22, 0x1B, 0x00,
-		0x07, 0x05, 0x81, 0x03, static_cast<uint8>(inPacket & 0xFF), static_cast<uint8>(inPacket >> 8), 0x01,
-		0x07, 0x05, 0x02, 0x03, static_cast<uint8>(outPacket & 0xFF), static_cast<uint8>(outPacket >> 8), 0x01
+		0x07, 0x05, 0x81, 0x03, inBytes[0], inBytes[1], 0x01,
+		0x07, 0x05, 0x02, 0x03, outBytes[0], outBytes[1], 0x01
 	};
 	return bytes;
 }

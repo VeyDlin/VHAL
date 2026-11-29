@@ -15,7 +15,8 @@
 namespace {
 
 
-// GET_NTB_INPUT_SIZE: the size, the datagram count and the reserved word, 8 bytes.
+// GET_NTB_INPUT_SIZE: the size, the datagram count and the reserved word, 8 bytes. The reply is checked byte by byte with the
+// test's own shifts, not ByteConverter, so the check does not read the bytes with the helper the code under test writes with.
 void ExpectInputSize(WideNcmFixture& fixture, uint32 size, uint16 datagrams) {
 	std::array<uint8, 8> in = {};
 	uint32 received = 0;

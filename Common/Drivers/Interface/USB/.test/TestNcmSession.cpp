@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <Utilities/Data/ByteConverter.h>
 
 
 // The session boundary of the data path. A block the host sent in one session may still be waiting for the parse when the session
@@ -274,12 +275,7 @@ ResultStatus HaltEndpoint(TFixture& fixture, uint8 address, bool halt) {
 // The 4-byte SET_NTB_INPUT_SIZE request: dwNtbInMaxSize, little-endian.
 template<typename TFixture>
 ResultStatus SetNtbInputSize(TFixture& fixture, uint32 size) {
-	const uint8 data[4] = {
-		static_cast<uint8>(size & 0xFF),
-		static_cast<uint8>((size >> 8) & 0xFF),
-		static_cast<uint8>((size >> 16) & 0xFF),
-		static_cast<uint8>((size >> 24) & 0xFF)
-	};
+	const std::array<uint8, 4> data = ByteConverter::ToBytes<uint32, ByteOrder::little>(size);
 	uint32 received = 0;
 	return SimHost::Control(fixture.sim, SimHost::MakeSetup(0x21, 0x86, 0x0000, 0x0000, 4), std::span<const uint8>(data), std::span<uint8>(), received);
 }
