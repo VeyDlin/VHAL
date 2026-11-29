@@ -89,20 +89,20 @@ Each row is a configuration, not a module: a module's cost is the difference bet
 The constructor and `UpdateHolds` of the controller are `constexpr`. When every call of the constructor is a constant expression, a
 controller of global scope is constant-initialized: it is placed in `.data`, and no start-up initializer is linked for it. The smallest
 PI, the PI with limits and the IQ PI are of this kind. The largest row is not: its constructor calls `FilterCoefficientsAt` (the derivative
-filter, Controller.h:707), which is not `constexpr`, and `UpdateHolds` calls `HoldSamples` (the held events, Controller.h:1278), a plain
+filter), which is not `constexpr`, and `UpdateHolds` calls `HoldSamples` (the held events), a plain
 static function. A configuration of this kind keeps its start-up initializer, 216 bytes of text on M4 for the largest row, and its
 `.init_array` entry.
 
-The controller object is 28 bytes in each row. Its initial values are stored in flash and copied to RAM by the start-up code. A
-configuration with a start-up initializer has one `.init_array` entry more: the address of that initializer, a 4-byte constant in flash.
-The size tool's data column counts that entry as RAM, so the RAM column of such a row includes 4 bytes for it (the largest row's 152 is
-148 for the controller and 4 for the entry).
+The RAM column is the controller object (28 bytes for the smallest PI), whose initial values are stored in flash and copied to RAM by the
+start-up code. A configuration with a start-up initializer has one `.init_array` entry more: the address of that initializer, a 4-byte
+constant in flash. The size tool's data column counts that entry, so the RAM column of such a row includes 4 bytes for it (the largest
+row's 152 is 148 for the controller and 4 for the entry).
 
 The smallest row is a float controller. Its wide forms are the identity for a float (`Bounded` returns its value, and `ProductOfExact` is
 the product), so the 76 bytes of text on M4 hold no clamp and no wide product.
 
 The IQ PI row is 432 bytes of text on M4 and 3148 on M0+. Its integral and proportional products are `ProductOfExact`, which is
-`WideScaleExact` (Controller.h:979-981, 807-811, 1123). `WideScaleSplit` is used only by `ProductOfWide` (Controller.h:991-993), for the
+`WideScaleExact`. `WideScaleSplit` is used only by `ProductOfWide`, for the
 derivative, velocity and setpoint-weighted products, which this row does not configure. A velocity (incremental) controller of an IQ type
 keeps its error history in 64 bits: 8 bytes more RAM per controller than a 32-bit history (not in the table).
 
