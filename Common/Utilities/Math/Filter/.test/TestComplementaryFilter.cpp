@@ -28,6 +28,11 @@ int failureCount = 0;
 //           at small arguments, from input quantization) adds to the angle error.
 //   IQ<20>: 16 times finer steps, so the atan2 approximation (0.0005 rad, 0.03 degree) is the limit.
 constexpr double floatBoundDeg = 0.001;
+// double: the exponential is ConstexprMath::Exponential, with a relative error below 1e-14 (its wiki page). It moves the low-pass
+// weight 1 - e^x by at most 1e-14 per step, and an angle and its accelerometer value lie within 360 degrees, so a step adds at most
+// 1e-14 * 360 = 3.6e-12 degree. The weights are at most 1, so the errors do not grow: 4000 steps add at most 1.5e-8 degree.
+// The bound is 1e-6 degree.
+constexpr double doubleBoundDeg = 0.000001;
 constexpr double q16BoundDeg = 0.1;
 constexpr double q20BoundDeg = 0.05;
 
@@ -175,30 +180,41 @@ double AsDouble(T value) {
 }
 
 
+// A value of the scenario as the number type: a float or double is the double value rounded to that type, and an IQ takes it as a
+// float (IQ::FromFloat), since an IQ cannot take a double at run time.
+template<typename T>
+T FromScenario(double value) {
+	if constexpr (IQType<T>) {
+		return RealFrom<T>(static_cast<float>(value));
+	} else {
+		return static_cast<T>(value);
+	}
+}
+
+
 // Runs the class under test with number type T over the samples and returns the largest angle error against the reference.
-// The samples are double; an IQ takes them as floats, so each one is converted with static_cast<float> first.
 template<typename T>
 double RunType(const std::array<RawSample, sampleCount>& samples, const std::array<Angles, sampleCount>& reference) {
 	ComplementaryFilter<T> filter;
 	typename ComplementaryFilter<T>::Sample first;
-	first.accelX = RealFrom<T>(static_cast<float>(samples[0].accelX));
-	first.accelY = RealFrom<T>(static_cast<float>(samples[0].accelY));
-	first.accelZ = RealFrom<T>(static_cast<float>(samples[0].accelZ));
-	first.gyroX = RealFrom<T>(static_cast<float>(samples[0].gyroX));
-	first.gyroY = RealFrom<T>(static_cast<float>(samples[0].gyroY));
-	first.gyroZ = RealFrom<T>(static_cast<float>(samples[0].gyroZ));
+	first.accelX = FromScenario<T>(samples[0].accelX);
+	first.accelY = FromScenario<T>(samples[0].accelY);
+	first.accelZ = FromScenario<T>(samples[0].accelZ);
+	first.gyroX = FromScenario<T>(samples[0].gyroX);
+	first.gyroY = FromScenario<T>(samples[0].gyroY);
+	first.gyroZ = FromScenario<T>(samples[0].gyroZ);
 	filter.Reset(first);
 
 	double maxError = 0.0;
 	for (uint32 index = 1; index < sampleCount; index++) {
 		typename ComplementaryFilter<T>::Sample sample;
-		sample.accelX = RealFrom<T>(static_cast<float>(samples[index].accelX));
-		sample.accelY = RealFrom<T>(static_cast<float>(samples[index].accelY));
-		sample.accelZ = RealFrom<T>(static_cast<float>(samples[index].accelZ));
-		sample.gyroX = RealFrom<T>(static_cast<float>(samples[index].gyroX));
-		sample.gyroY = RealFrom<T>(static_cast<float>(samples[index].gyroY));
-		sample.gyroZ = RealFrom<T>(static_cast<float>(samples[index].gyroZ));
-		filter.Update(sample, RealFrom<T>(static_cast<float>(dtSec)));
+		sample.accelX = FromScenario<T>(samples[index].accelX);
+		sample.accelY = FromScenario<T>(samples[index].accelY);
+		sample.accelZ = FromScenario<T>(samples[index].accelZ);
+		sample.gyroX = FromScenario<T>(samples[index].gyroX);
+		sample.gyroY = FromScenario<T>(samples[index].gyroY);
+		sample.gyroZ = FromScenario<T>(samples[index].gyroZ);
+		filter.Update(sample, FromScenario<T>(dtSec));
 
 		double pitchError = std::fabs(AsDouble(filter.GetPitchDeg()) - reference[index].pitchDeg);
 		double rollError = std::fabs(AsDouble(filter.GetRollDeg()) - reference[index].rollDeg);
@@ -258,6 +274,9 @@ void RunAll() {
 
 	double floatError = RunType<float>(samples, reference);
 	CheckType("float", floatBoundDeg, floatError, __LINE__);
+
+	double doubleError = RunType<double>(samples, reference);
+	CheckType("double", doubleBoundDeg, doubleError, __LINE__);
 
 	double q16Error = RunType<IQ<16>>(samples, reference);
 	CheckType("IQ<16>", q16BoundDeg, q16Error, __LINE__);

@@ -245,7 +245,7 @@ An input beyond the range saturates silently. A 3000 deg/s rate on `IQ<20>` give
 are all `T`.
 
 Measured against a double reference over a 4 s scenario (host test `.test/TestComplementaryFilter.cpp`, bounds in the
-test): float 0.00006 degree, `IQ<16>` 0.0015 degree, `IQ<20>` 0.0002 degree. The time step should be a value the type holds
+test): float 0.00006 degree, double below 1e-6 degree, `IQ<16>` 0.0014 degree, `IQ<20>` 0.0002 degree. The time step should be a value the type holds
 exactly, such as 2^-10 s. At `IQ<16>` a 1 ms step is 66 raw steps, 0.7 percent high, and the gyroscope integral grows with it
 (about 0.5 degree in 4 s), so use `IQ<20>` for a 1 kHz sample time.
 
@@ -255,7 +255,11 @@ Pitch is the rotation about the sensor's Y axis, roll the rotation about X. Both
 axis is the derivative of its angle:
 
 - accelerometer angles: `pitch = atan2(-ax, sqrt(ay^2 + az^2))`, `roll = atan2(ay, az)`
-- the accelerometer angle is low-passed at `accelLowPassHz` (10 Hz by default): `alpha = 1 - exp(-2 pi f dt)`
+- the accelerometer angle is low-passed at `accelLowPassHz` (10 Hz by default): `alpha = 1 - exp(-2 pi f dt)`. For `float` and `double`
+  the exponential is `ConstexprMath::Exponential` (`Utilities/Math/ConstexprMath.h`), which uses no C library and so links no
+  `errno` state. Its relative error is below 1e-6 for `float` and 1e-14 for `double` over the argument range, so `alpha` moves by at
+  most that much against `std::exp`: a step of the filter changes by less than 1e-6 in `float` and 1e-14 in `double`. `IQ` keeps its
+  own exponential.
 - complementary filter with time constant `timeConstantSec` (1 s by default):
   `correction = trust * dt / (tau + dt)`, `angle = (angle + rate * dt) * (1 - correction) + accelLowPass * correction`
 - `trust = clamp(1 - | |a| - 1 g | / accelTrustG, 0, 1)` with `accelTrustG` = 0.25 g by default. While the device accelerates,
@@ -309,6 +313,19 @@ float Attitude(float ax, float ay, float az, float gx, float gy, float gz, float
 | `Reset(const Sample&)` | `void` | Sets both angles and the low-passed accelerometer angles to the gravity direction of the sample |
 | `Update(const Sample&, dtSec)` | `void` | One filter step for a sample `dtSec` after the previous one |
 | `GetPitchDeg()` / `GetRollDeg()` | `float` | The filtered angles in degrees |
+
+### Size
+
+Measured on Cortex-M4 (the frame's soft-float flags) and Cortex-M0+, -Os, against a loop with no filter (`Filter/.test/size/Size.cmake`,
+case 21, a `float` filter fed by one accelerometer and one gyroscope sample per step):
+
+| Build | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---:|---:|---:|---:|
+| before the constexpr exponential | 2012 | 424 | 6020 | 424 |
+| with `ConstexprMath::Exponential` | 1444 | 32 | 5492 | 32 |
+
+The RAM falls by 392 bytes, and the 32 bytes that remain are the filter's own state: the tuning and the four angles, and the probe's
+volatile period.
 
 ## API Reference
 

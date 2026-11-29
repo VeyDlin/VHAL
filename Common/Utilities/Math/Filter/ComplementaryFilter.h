@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/SquareRoot.h>
@@ -73,14 +74,13 @@ public:
 
 	// Feeds one sample, dtSec after the previous one. dtSec must be greater than zero.
 	void Update(const Sample& sample, T dtSec) {
-		using std::exp;
 		using std::abs;
 
 		T accelPitch = T(0);
 		T accelRoll = T(0);
 		AccelAngles(sample, accelPitch, accelRoll);
 
-		T lowAlpha = T(1) - exp(-twoPi * tuning.accelLowPassHz * dtSec);
+		T lowAlpha = T(1) - Exponential(-twoPi * tuning.accelLowPassHz * dtSec);
 		accelPitchLowDeg = accelPitchLowDeg + lowAlpha * (accelPitch - accelPitchLowDeg);
 		accelRollLowDeg = accelRollLowDeg + lowAlpha * (accelRoll - accelRollLowDeg);
 
@@ -112,6 +112,18 @@ private:
 			return sqrt(value);
 		} else {
 			return SquareRoot(value);
+		}
+	}
+
+
+	// e^value for value <= 0, the decay of the accelerometer low-pass. For float and double it is ConstexprMath::Exponential, which
+	// uses no libm and so links no errno state. Its relative error is below 1e-6 for float and 1e-14 for double over [-80, 0]. A value
+	// below -80 is taken at -80: e^-80 is 2e-35, so 1 - e^value is the same in float and double either way. IQ uses its own exp.
+	static T Exponential(T value) {
+		if constexpr (IQType<T>) {
+			return exp(value);
+		} else {
+			return ConstexprMath::Exponential(std::max(value, T(-80)));
 		}
 	}
 
