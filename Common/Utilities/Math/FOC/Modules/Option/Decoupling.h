@@ -35,11 +35,15 @@ namespace Tag {
 
 struct Decoupling : ModuleTag<Role::option, Decoupling> {
 	// The per-tick coefficients, per unit of the bus: the d term is -crossD dTheta iq, the q term is dTheta (crossQd id + crossPsi).
+	// The reciprocals of crossD and crossQd are for FieldWeakening, which divides by them: they are computed here, rounded once, so the
+	// loop's start-up copies them.
 	template<RealType T>
 	struct Config {
 		T crossD = T(0);
 		T crossQd = T(0);
 		T crossPsi = T(0);
+		T inverseD = T(0);
+		T inverseQd = T(0);
 	};
 
 
@@ -79,6 +83,8 @@ struct DecouplingApi {
 			value.crossD = RoundOnce<T>(crossD);
 			value.crossQd = RoundOnce<T>(crossQd);
 			value.crossPsi = RoundOnce<T>(crossPsi);
+			value.inverseD = RoundOnce<T>(1.0 / crossD);
+			value.inverseQd = RoundOnce<T>(1.0 / crossQd);
 			return self.template Add<Tag::Decoupling>(value);
 		}
 	}

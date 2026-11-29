@@ -31,9 +31,10 @@
 // The limited references are used for this tick only (CurrentLoop applies FieldWeakeningApply to its own copies): the references the
 // caller set, or the speed loop wrote, are not changed. VoltageLimited() reports whether the limit acted on the last tick.
 //
-// At zero speed the limit does not apply. A bound that leaves the range of the number type (M or M^2 does not fit) is not binding: it is
-// skipped, and never saturated. The builder refuses a coefficient whose reciprocal, or whose centre plus the largest half width, is
-// beyond the range (FieldWeakening's own check), so the products of the tick fit.
+// At zero speed the limit does not apply, and neither does the first tick after build, Reset or Start, which has no previous angle. A
+// bound whose value leaves the range of the number type is left off and never saturated; the q bound and the d bound are checked on
+// their own, so the other one still applies. The builder refuses a coefficient whose reciprocal, or whose centre plus the largest half
+// width, is beyond the range (FieldWeakening's own check), so the products of the tick fit.
 namespace FOC {
 
 
@@ -304,7 +305,12 @@ struct FieldWeakening : ModuleTag<Role::loops, FieldWeakening> {
 		using T = typename Chain::ValueType;
 		const Decoupling::template Config<T>& coupling = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<FieldWeakening>(bus);
-		data.constants = MakeFieldWeakeningConstants<T>(coupling.crossD, coupling.crossQd, coupling.crossPsi);
+		// The reciprocals come from the Decoupling builder, so the start-up copies them and does not divide.
+		data.constants.crossD = coupling.crossD;
+		data.constants.crossQd = coupling.crossQd;
+		data.constants.invD = coupling.inverseD;
+		data.constants.invQd = coupling.inverseQd;
+		data.constants.centre = -RealProduct<T>(coupling.crossPsi, coupling.inverseQd);
 		data.limit = InitialLimit<T, Chain>();
 	}
 
