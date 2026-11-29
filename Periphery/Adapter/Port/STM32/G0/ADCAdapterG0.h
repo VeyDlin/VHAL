@@ -127,12 +127,12 @@ public:
 		uint32 calibrationIndex = 0;
 
 		for (; calibrationIndex < 8; calibrationIndex++) {
-			uint64 tickStart = System::GetTick();
+			uint32 tickStart = System::GetTick32();
 
 			LL_ADC_StartCalibration(adcHandle);
 
 			while (LL_ADC_IsCalibrationOnGoing(adcHandle) != 0UL) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 
 					LL_ADC_SetLowPowerMode(adcHandle, backupLowPowerMode);
 					LL_ADC_REG_SetDMATransfer(adcHandle, backupDmaTransfer);
@@ -154,9 +154,9 @@ public:
 		LL_ADC_SetCalibrationFactor(adcHandle, calibrationFactor);
 		LL_ADC_Disable(adcHandle);
 
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (LL_ADC_IsEnabled(adcHandle)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 
 				if (LL_ADC_IsEnabled(adcHandle)) {
 					LL_ADC_SetLowPowerMode(adcHandle, backupLowPowerMode);
@@ -414,7 +414,7 @@ protected:
 		dataNeed = size / GetResolutionByte();
 		dataCounter = 0;
 		dataPointer = buffer;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 
 		LL_ADC_ClearFlag_EOC(adcHandle);
@@ -426,7 +426,7 @@ protected:
 
 		for (dataCounter = 0; dataCounter < dataNeed; dataCounter++) {
 			while (!LL_ADC_IsActiveFlag_EOC(adcHandle)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					state = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -700,9 +700,9 @@ private:
 		LL_ADC_ClearFlag_EOSMP(adcHandle);
 		LL_ADC_ClearFlag_ADRDY(adcHandle);
 
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (LL_ADC_IsEnabled(adcHandle)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 
 				// New check to avoid false timeout detection in case of preemption
 				if (LL_ADC_IsEnabled(adcHandle)) {

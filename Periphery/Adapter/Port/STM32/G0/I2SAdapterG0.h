@@ -106,10 +106,10 @@ public:
 
 		EnsureEnabled();
 
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		for (uint32 i = 0; i < size; i++) {
 			while (!LL_I2S_IsActiveFlag_TXE(i2sHandle)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					return ResultStatus::timeout;
 				}
 			}
@@ -136,10 +136,10 @@ public:
 
 		EnsureEnabled();
 
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		for (uint32 i = 0; i < size; i++) {
 			while (!LL_I2S_IsActiveFlag_RXNE(i2sHandle)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					return ResultStatus::timeout;
 				}
 			}
@@ -390,14 +390,14 @@ private:
 			return ResultStatus::ok;
 		}
 
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (!LL_I2S_IsActiveFlag_TXE(i2sHandle)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
 		while (LL_I2S_IsActiveFlag_BSY(i2sHandle)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
