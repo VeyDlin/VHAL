@@ -34,9 +34,9 @@ void CheckWideScale() {
 	const int64_t wide = static_cast<int64_t>(100) * 16777216;
 	VHAL_CHECK_EQ(Value::WideScale(wide, Value::FromFloat(0.5f)), static_cast<int64_t>(50) * 16777216);
 
-	// 144 (raw 144 * 2^24) is beyond the int32 range of the input, so it is clamped to the range first: 128 times 0.5 is 64.
+	// 144 (raw 144 * 2^24) is inside the limit for a coefficient of 2^23 (2^39), so it is not clamped: 144 times 0.5 is 72.
 	const int64_t beyond = static_cast<int64_t>(144) * 16777216;
-	VHAL_CHECK_EQ(Value::WideScale(beyond, Value::FromFloat(0.5f)), static_cast<int64_t>(64) * 16777216);
+	VHAL_CHECK_EQ(Value::WideScale(beyond, Value::FromFloat(0.5f)), static_cast<int64_t>(72) * 16777216);
 
 	// Negative values round away from zero: -1 LSB times 0.5 is -0.5 LSB, which is -1 LSB.
 	VHAL_CHECK_EQ(Value::WideScale(-1, Value::FromFloat(0.5f)), static_cast<int64_t>(-1));
@@ -67,12 +67,36 @@ void CheckWideDivide() {
 // values of int64 the clamp is the only change, so the results are the clamped ones and nothing overflows.
 void CheckWideInputsAreClamped() {
 	// WideScale(-2^31 + 1, 0.5) is -2^30 (the rounded product -(2^31 - 1) * 2^23 / 2^24 is -2^30 after the tie is rounded away).
-	VHAL_CHECK_EQ(Value::WideScale(std::numeric_limits<int64_t>::min(), Value::FromFloat(0.5f)), -(static_cast<int64_t>(1) << 30));
-	VHAL_CHECK_EQ(Value::WideScale(std::numeric_limits<int64_t>::max(), Value::FromFloat(0.5f)), static_cast<int64_t>(1) << 30);
+	// For a coefficient of 2^23 the limit is 2^62 / 2^23 = 2^39, so the extremes give +-2^39 * 2^23 / 2^24 = +-2^38.
+	VHAL_CHECK_EQ(Value::WideScale(std::numeric_limits<int64_t>::min(), Value::FromFloat(0.5f)), -(static_cast<int64_t>(1) << 38));
+	VHAL_CHECK_EQ(Value::WideScale(std::numeric_limits<int64_t>::max(), Value::FromFloat(0.5f)), static_cast<int64_t>(1) << 38);
 
 	// WideDivide of the extreme values by 1.0 is the clamp +-2^(62 - 24) = +-2^38.
 	VHAL_CHECK_EQ(Value::WideDivide(std::numeric_limits<int64_t>::min(), Value::FromFloat(1.0f)), -(static_cast<int64_t>(1) << 38));
 	VHAL_CHECK_EQ(Value::WideDivide(std::numeric_limits<int64_t>::max(), Value::FromFloat(1.0f)), static_cast<int64_t>(1) << 38);
+}
+
+
+// The ties of the wide forms. WideMultiply rounds a tie toward +infinity, as operator* does: 1 LSB times half is a tie that rounds to 1
+// and -1 LSB times half is a tie that rounds to 0. WideScale rounds a tie away from zero: -1 LSB times half is -1, and 1 LSB times a
+// negative half is -1.
+void CheckNegativeTies() {
+	const Value half = Value::FromRaw(1 << 23);
+	const Value negativeHalf = Value::FromRaw(-(1 << 23));
+	VHAL_CHECK_EQ(Value::FromRaw(1).WideMultiply(half), static_cast<int64_t>(1));
+	VHAL_CHECK_EQ(Value::FromRaw(-1).WideMultiply(half), static_cast<int64_t>(0));
+	VHAL_CHECK_EQ(Value::FromRaw(1).WideMultiply(negativeHalf), static_cast<int64_t>(0));
+	VHAL_CHECK_EQ(Value::WideScale(-1, half), static_cast<int64_t>(-1));
+	VHAL_CHECK_EQ(Value::WideScale(1, negativeHalf), static_cast<int64_t>(-1));
+}
+
+
+// A realistic excess is not clamped by WideScale: an excess of -996 (a saturation of a term beyond the output limit, in iq24 units) times
+// Kb Ts = 0.005 is exact in raw units: -996 times the raw value of 0.005 (the product of integers).
+void CheckRealisticScaleIsExact() {
+	const Value coefficient = Value::FromFloat(0.005f);
+	const int64_t excess = static_cast<int64_t>(-996) * (int64_t(1) << 24);
+	VHAL_CHECK_EQ(Value::WideScale(excess, coefficient), static_cast<int64_t>(-996) * coefficient.raw);
 }
 
 
@@ -91,6 +115,8 @@ int main() {
 	CheckWideScale();
 	CheckWideDivide();
 	CheckWideInputsAreClamped();
+	CheckNegativeTies();
+	CheckRealisticScaleIsExact();
 	CheckFromWideSaturatesOnce();
 	return VhalCheck::Finish("TestIQWide");
 }

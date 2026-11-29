@@ -198,9 +198,12 @@ public:
 	// is first brought into its input range (below). FromWide saturates a wide value once. The saturating operators are unchanged.
 	//
 	// Input ranges, so that no product overflows 64 bits:
-	//   WideMultiply: any two IQ values; |raw * raw| is at most 2^62.
-	//   WideScale: the wide value is first clamped to the int32 range, so |value * raw| is at most 2^31 * 2^31 = 2^62.
-	//   WideDivide: the wide value is first clamped to +-2^(62 - Q), so value * 2^Q is at most 2^62 in magnitude.
+	//   WideMultiply: any two IQ values; |raw * raw| is at most 2^62. A tie (exactly half an LSB) rounds toward +infinity, as operator* does.
+	//   WideScale: the wide value is first clamped to +-2^62 / |b.raw|, so |value * b.raw| is at most 2^62. The clamp is 2^31 for the
+	//     largest coefficient and about 2^45 for Kb Ts = 0.005 (raw 2^16.4, a gain of 1000 at 20 kHz), so realistic values are exact.
+	//     A tie rounds away from zero.
+	//   WideDivide: the wide value is first clamped to +-2^(62 - Q), so value * 2^Q is at most 2^62 in magnitude; a tie rounds away
+	//     from zero.
 	// A clamp is the only change of a value outside its range, and the result of a wide form with a clamped input is the clamped result.
 	constexpr int64 WideMultiply(IQ b) const {
 		int64 product = static_cast<int64>(raw) * b.raw;
@@ -209,7 +212,8 @@ public:
 
 
 	static constexpr int64 WideScale(int64 value, IQ b) {
-		constexpr int64 limit = std::numeric_limits<int32>::max();
+		int64 coefficient = b.raw < 0 ? -static_cast<int64>(b.raw) : static_cast<int64>(b.raw);
+		int64 limit = (int64(1) << 62) / (coefficient > 0 ? coefficient : 1);
 		int64 bounded = value > limit ? limit : (value < -limit ? -limit : value);
 		int64 product = bounded * b.raw;
 		int64 magnitude = product < 0 ? -product : product;

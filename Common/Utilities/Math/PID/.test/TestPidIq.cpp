@@ -115,6 +115,37 @@ void CheckFilteredStepBeyondRateRange() {
 }
 
 
+// Anti-windup in iq24 against float (the review probe): a P of 1000 (Kp 10 at an error of 100) saturates the output at 4 for three steps,
+// the back-calculation (Kb 100 1/s, Kb Ts = 0.005) moves the integrator by Kb Ts times the excess (about -996), then the error is released.
+// Bound, derived before the run: each product of the IQ path rounds its coefficient by at most half an LSB (2^-25): Kb Ts times an excess
+// of at most 1000 gives 1000 * 2^-25 = 3e-5 per step, and Ki Ts times an error of 100 gives 100 * 2^-25 = 3e-6. Over the three saturated
+// steps and the release, the integrator differs by at most 4 * 3.3e-5 = 1.3e-4. The float path rounds its products by 2^-24 relative
+// (values up to 1000, so 6e-5 per operation), which is of the same order. The bound on the output is 5e-4.
+void CheckBackCalculationMatchesFloat() {
+	using FloatPi = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(10.0f).Integral(1.0f).BackCalculation(100.0f).OutputLimits(-4.0f, 4.0f).FixedRate(20000);
+	}>;
+	using IqPi = PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(10.0f).Integral(1.0f).BackCalculation(100.0f).OutputLimits(-4.0f, 4.0f).FixedRate(20000);
+	}>;
+	FloatPi floatPi;
+	IqPi iqPi;
+	const double bound = 5e-4;
+	double largest = 0.0;
+	for (int step = 0; step < 6; ++step) {
+		const float reference = step < 3 ? 100.0f : 0.0f;
+		floatPi.SetReference(reference).SetFeedback(0.0f).Resolve();
+		iqPi.SetReference(iq24::FromFloat(reference)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+		const double difference = std::fabs(static_cast<double>(floatPi.Get()) - static_cast<double>(iqPi.Get().ToFloat()));
+		largest = std::max(largest, difference);
+		std::printf("anti-windup step %d: float %.6f, iq24 %.6f\n", step, static_cast<double>(floatPi.Get()),
+			static_cast<double>(iqPi.Get().ToFloat()));
+	}
+	std::printf("anti-windup: largest difference %.6f (bound %.6f)\n", largest, bound);
+	VHAL_CHECK(largest <= bound);
+}
+
+
 // The largest error and gain that fit the wide terms: Kp 127 at an error of 127 gives 16129, inside the bound of a term (2^(62 - 24) raw,
 // which is 16384 in iq24 units), so the output is the output limit, 100, and the opposite sign gives -100. Derived before the run: no
 // term reaches the bound, so nothing is clamped, and the limit is the only change.
@@ -241,6 +272,7 @@ int main() {
 	CheckFilteredStepBeyondRateRange();
 	CheckIntegralStepBeyondRange();
 	CheckWideSumOfSaturatingTerms();
+	CheckBackCalculationMatchesFloat();
 	CheckLargestTermsFit();
 	CheckDerivativeAtSmallestPeriod();
 	CheckZeroPeriodKeepsState();
