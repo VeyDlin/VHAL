@@ -115,6 +115,9 @@ struct SpeedLoopApi {
 	constexpr auto SpeedLoop(uint32 ratio) const {
 		const Self& self = static_cast<const Self&>(*this);
 		Require<"FOC: SpeedLoop needs at least one tick in a period">(ratio >= 1);
+		// A period's sum is at most half a turn per tick, so the period must fit the number type.
+		Require<"FOC: a speed period is beyond the range of the number type">(
+			static_cast<double>(ratio) * 0.5 <= NumberRange<typename Self::ValueType>::maxAbs);
 		Require<"FOC: the speed controller has the number type of the loop">(
 			std::is_same_v<typename PidType::Type, typename Self::ValueType>);
 		if constexpr (Self::template Has<Tag::SpeedLoop>) {

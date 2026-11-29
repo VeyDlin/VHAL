@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/Math/FOC/LoopState.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <type_traits>
