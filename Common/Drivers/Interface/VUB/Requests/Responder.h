@@ -152,8 +152,8 @@ struct Refusal {
 };
 
 
-// The refusal ring: the refusals of the requests that the tickets could not take, sent in order from Process.
-// The responder side of the requests layer: the tickets of the requests the handlers serve, the refusal ring, and the calls of the handlers.
+// The responder side of the requests layer: the tickets of the requests the handlers serve, and the refusal ring, which holds the
+// refusals of the requests the tickets could not take and sends them in order from Process. It also holds the calls of the handlers.
 // The layer gives its plan, so a set with no ticket or no refusal has no storage for them. The command set and the handler list are the
 // layer's.
 template<typename Commands, typename HandlerSet, typename Plan>

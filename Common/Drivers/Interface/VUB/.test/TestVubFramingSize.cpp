@@ -11,9 +11,8 @@
 // queue and the drop counters are built only where the chain asks for them (Chains.h gives its chains SendQueue(4) and CountDrops()).
 // A chain with a layer also holds one flag for a layer's busy send (see the stack's layerHolds), which fits in the padding after the storage.
 //
-// The numbers changed when the queues and the byte rings became the shared PacketQueue and RingBuffer: each of them holds its capacity
-// in the slots it needs, with no spare slot of the old index scheme, and a length takes one byte when the slot is 255 bytes or less.
-// The chains are 48 to 56 bytes smaller than the numbers before, for that reason only.
+// A queue or a byte ring of the chains holds its capacity in the slots it needs, with no spare slot, and a packet's length takes one
+// byte when the slot is 255 bytes or less.
 
 
 // A stack of a chain of Chains.h is constant-initialized: constinit compiles only when its construction is a constant expression, so the

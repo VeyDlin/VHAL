@@ -159,8 +159,8 @@ inline void DisconnectAndReconnect() {
 }
 
 
-// A connection to a port with nothing listening is refused: within the PC limit of real time the link is no longer connecting, and it is
-// not up. Connect then works again on the same link, and a connection to a listener comes up.
+// A connection to a port with nothing listening is refused: the link stops connecting within VubWait::PcWaitLimit, and it is not up
+// then. Connect then works again on the same link, and a connection to a listener comes up.
 inline void RefusedConnect() {
 	VUB::PC::TcpLink probe;
 	SIM_EXPECT(probe.Listen("127.0.0.1", 0) == ResultStatus::ok);

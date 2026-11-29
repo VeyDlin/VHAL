@@ -4,8 +4,8 @@
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
-#include <Utilities/Time/Ticks.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
 #include <span>

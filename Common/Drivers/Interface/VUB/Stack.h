@@ -7,13 +7,13 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
-#include <Utilities/CompileTime/Require.h>
-#include <Utilities/CompileTime/TypeList.h>
+#include <Drivers/Interface/VUB/Storage.h>
+#include <System/System.h>
 #include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Buffer/PacketQueue.h>
 #include <Utilities/Buffer/RingBuffer.h>
-#include <Drivers/Interface/VUB/Storage.h>
-#include <System/System.h>
+#include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -356,7 +356,11 @@ public:
 	static constexpr std::size_t requestsIndex = Builder::RequestsIndex();
 
 
-	constexpr explicit Stack(LinkType& linkObject) : link(&linkObject), detach(link), receiverDetach(link), blocks(MakeBlocks(std::make_index_sequence<count>{})) {
+	constexpr explicit Stack(LinkType& linkObject)
+		: link(&linkObject)
+		, detach(link)
+		, receiverDetach(link)
+		, blocks(MakeBlocks(std::make_index_sequence<count>{})) {
 		if constexpr (hasLinkState) {
 			LinkRecord& record = linkRecord.Get();
 			record.reportedUp = !linkReports;
@@ -554,7 +558,10 @@ public:
 		static_assert(Index < count, "the chain has no block at this index");
 		static_assert(std::tuple_element_t<(Index < count ? Index : 0), Tuple>::kind == BlockKind::layer,
 			"LayerOutbox is for a layer: the block at this index is not a layer");
-		static_assert(!concurrent, "LayerOutbox is for a stack that is not concurrent: on a concurrent stack a layer sends from its own Process, and the application sends through Stack::Send");
+		static_assert(
+			!concurrent,
+			"LayerOutbox is for a stack that is not concurrent: on a concurrent stack a layer sends from its own Process, "
+			"and the application sends through Stack::Send");
 		return Outbox(this, &Stack::template AppSendThunk<Index + 1>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
 	}
 
@@ -658,12 +665,21 @@ private:
 	// the serialization. The staging queue is written by any task inside StageSend's critical section, and read inside its own.
 	[[no_unique_address]] std::conditional_t<sendQueued, PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>, Disabled<8>> control;
 	[[no_unique_address]] std::conditional_t<stageQueued, PacketQueue<stageBytes, stageCapacity, Policy, RingAccess::callerLocked>, Disabled<16>> staged;
-	[[no_unique_address]] std::conditional_t<peersReport && sendQueued, PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>, Disabled<14>> ownQueue;
+	[[no_unique_address]] std::conditional_t<
+		peersReport && sendQueued,
+		PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>,
+		Disabled<14>> ownQueue;
 	[[no_unique_address]] Buffer<true, receiveBytes, 9, Policy> rx;
 	// The receive ring and the receive queue are written by the receive interrupt and read by the main context.
-	[[no_unique_address]] std::conditional_t<streamLink && !framingTimed, RingBuffer<uint8, ringCapacity, Policy, RingAccess::singleWriter>, Disabled<10>> ring;
+	[[no_unique_address]] std::conditional_t<
+		streamLink && !framingTimed,
+		RingBuffer<uint8, ringCapacity, Policy, RingAccess::singleWriter>,
+		Disabled<10>> ring;
 	[[no_unique_address]] std::conditional_t<framingTimed, TimedRing<ringCapacity, Policy>, Disabled<13>> timed;
-	[[no_unique_address]] std::conditional_t<!streamLink, PacketQueue<receiveBytes, receiveCapacity, Policy, RingAccess::singleWriter>, Disabled<11>> rxQueue;
+	[[no_unique_address]] std::conditional_t<
+		!streamLink,
+		PacketQueue<receiveBytes, receiveCapacity, Policy, RingAccess::singleWriter>,
+		Disabled<11>> rxQueue;
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
 	[[no_unique_address]] State<countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<layerHolds, HoldState, 18> holdState;

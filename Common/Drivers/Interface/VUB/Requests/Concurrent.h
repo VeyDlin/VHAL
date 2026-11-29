@@ -51,7 +51,7 @@ struct OutgoingPacket {
 // front is read without a lock, as it always was: only Process removes a packet, and a push writes a free slot only.
 template<std::size_t Bytes, std::size_t Count>
 class OutgoingQueue {
-	static_assert(Count > 0 && Count <= 255, "Pending needs from 1 to 255 packets");
+	static_assert(Count > 0 && Count <= 255, "Pending counts from 1 to 255 packets: the count of Pending is a uint8");
 
 public:
 	bool Empty() const {
