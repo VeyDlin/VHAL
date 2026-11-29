@@ -4,6 +4,7 @@
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/SquareRoot.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -37,6 +38,7 @@ public:
 		// error of about b * timeConstantSec.
 		T timeConstantSec = T(1);
 		// Corner of the low-pass filter on the accelerometer angles (Hz). It removes the vibration of the accelerometer.
+		// Must not be negative: SetTuning refuses it.
 		T accelLowPassHz = T(10);
 		// The correction is weighted down by |accel| - 1 g beyond this window. Must be greater than zero.
 		T accelTrustG = T(0.25);
@@ -55,8 +57,14 @@ private:
 
 
 public:
-	void SetTuning(const Tuning& value) {
+	// A negative accelLowPassHz gives a decay above one, so the accelerometer low-pass would grow instead of smooth: it is refused
+	// with invalidParameter, and the previous tuning is kept.
+	ResultStatus SetTuning(const Tuning& value) {
+		if (value.accelLowPassHz < T(0)) {
+			return ResultStatus::invalidParameter;
+		}
 		tuning = value;
+		return ResultStatus::ok;
 	}
 
 
@@ -116,14 +124,14 @@ private:
 	}
 
 
-	// e^value for value <= 0, the decay of the accelerometer low-pass. For float and double it is ConstexprMath::Exponential, which
-	// uses no libm and so links no errno state. Its relative error is below 1e-6 for float and 1e-14 for double over [-80, 0]. A value
-	// below -80 is taken at -80: e^-80 is 2e-35, so 1 - e^value is the same in float and double either way. IQ uses its own exp.
+	// e^value for value <= 0 (the accelerometer low-pass decay, -2 pi fc dt with fc >= 0 and dt > 0). For float and double it is
+	// ConstexprMath::Exponential, which uses no libm and so sets no errno. It returns NaN for NaN and its defined limits for the
+	// rest, so a NaN or infinite dt gives a NaN angle without undefined behaviour. IQ uses its own exp.
 	static T Exponential(T value) {
 		if constexpr (IQType<T>) {
 			return exp(value);
 		} else {
-			return ConstexprMath::Exponential(std::max(value, T(-80)));
+			return ConstexprMath::Exponential(value);
 		}
 	}
 
