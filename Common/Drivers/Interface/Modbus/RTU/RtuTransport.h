@@ -118,7 +118,7 @@ public:
 	ResultStatus Begin() {
 		uint64 startMs = System::GetTick();
 		uint32 before = Now();
-		while (System::GetTick() - startMs < 2) {
+		while (!Ticks::Elapsed(System::GetTick(), startMs, uint64{2})) {
 		}
 
 		uint32 after = Now();
