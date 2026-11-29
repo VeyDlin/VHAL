@@ -425,10 +425,10 @@ private:
 
 
 	ResultStatus WaitNotBusy() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		while(LL_SPI_IsActiveFlag_BSY(spiHandle)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -492,7 +492,7 @@ private:
 		uint32 rxLeft = SupportsRx() ? frames : 0;
 		uint32 txIndex = 0;
 		uint32 rxIndex = 0;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		// Full duplex returns one frame per frame sent, so the receive side is drained even when nothing is stored.
 		while(txLeft > 0 || rxLeft > 0) {
@@ -523,7 +523,7 @@ private:
 			}
 
 			// The SPI stays enabled on timeout, as it does between transfers.
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				DrainFrames();
 				return ResultStatus::timeout;
 			}

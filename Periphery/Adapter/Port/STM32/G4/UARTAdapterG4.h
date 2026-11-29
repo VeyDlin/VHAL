@@ -100,10 +100,10 @@ protected:
 		// Wait for the transmitter and the receiver that the mode enables. A receive-only port never sets TEACK.
 		bool transmitterEnabled = parameters.mode != Mode::Rx;
 		bool receiverEnabled = parameters.mode != Mode::Tx;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		while((transmitterEnabled && !LL_USART_IsActiveFlag_TEACK(uartHandle)) || (receiverEnabled && !LL_USART_IsActiveFlag_REACK(uartHandle))) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -123,11 +123,11 @@ protected:
 		txState = ResultStatus::busy;
 		txDataNeed = size;
 		txDataPointer = buffer;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		for (txDataCounter = 0; txDataCounter < txDataNeed; txDataCounter++) {
 			while(!LL_USART_IsActiveFlag_TXE(uartHandle)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					txState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -137,7 +137,7 @@ protected:
 		}
 
 		while(!LL_USART_IsActiveFlag_TC(uartHandle)) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				txState = ResultStatus::ready;
 				return ResultStatus::timeout;
 			}
@@ -159,11 +159,11 @@ protected:
 		rxState = ResultStatus::busy;
 		rxDataNeed = size;
 		rxDataPointer = buffer;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		for (rxDataCounter = 0; rxDataCounter < rxDataNeed; rxDataCounter++) {
 			while(!LL_USART_IsActiveFlag_RXNE(uartHandle)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					rxState = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
