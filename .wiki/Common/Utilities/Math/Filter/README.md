@@ -323,7 +323,7 @@ with no filter (`Filter/.test/size/Size.cmake`, case 21, a `float` filter fed by
 |---|---:|---:|---:|---:|
 | before the constexpr exponential | 2012 | 424 | 6020 | 424 |
 | `float` filter, `ConstexprMath::Exponential` defined for every argument | 1492 | 32 | 5532 | 32 |
-| with `Atan2` of [Trig.h](../Trig.md) for the accelerometer angles (the current build) | 1104 | 32 | 5232 | 32 |
+| with `Atan2` of [Trig.h](../Trig.md) for the accelerometer angles, the build of the size limits above | 1104 | 32 | 5232 | 32 |
 
 The `Atan2` of `Trig.h` takes 340 bytes less text on a Cortex-M4 and 260 bytes less on a Cortex-M0+ than the library's `atan2`.
 
