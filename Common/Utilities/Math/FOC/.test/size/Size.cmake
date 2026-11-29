@@ -38,6 +38,7 @@ set(vhalSizeRows
   "smallest loop, float, space vector in place of the sine PWM|SmallestSpaceVector.cpp"
   "smallest loop, IQ<24, 64>, with bus voltage compensation|SmallestIq64Bus.cpp"
   "smallest loop, IQ<24, 64>, with two-shunt current sensing|SmallestIq64Sense.cpp"
+  "smallest current loop with Mtpa, IQ<24, 64>|SmallestIq64Mtpa.cpp"
   "typical current loop, float, two PI controllers|SizeCurrentFloat.cpp"
   "typical current loop, IQ<24, 64>, two PI controllers|SizeCurrentIq64.cpp"
   "largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64>|SizeCurrentLargest.cpp"

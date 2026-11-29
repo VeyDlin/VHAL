@@ -13,10 +13,12 @@
 
 // Host checks for the field weakening and the maximum torque per ampere (Mtpa), against analytic and brute-force references.
 //
-// Mtpa. The reference is the torque on the current circle: at radius Is, id = Is cos g, iq = Is sin g, and the torque is
+// Mtpa, the scan. The reference is the torque on the current circle: at radius Is, id = Is cos g, iq = Is sin g, and the torque is
 // T = psi iq + (Ld - Lq) id iq (the 1.5 p factor is dropped). A scan of 10000 angles g finds the sample with the largest torque, and
-// (id_s, iq_s) is that sample. The maximum is the tangency point with the constant-torque curve, which the formula gives at its q
-// current. Bounds, derived before the run:
+// (id_s, iq_s) is that sample. The scan finds the maximum only when the torque has one maximum on the circle. For the cases here it
+// does: T = Is sin g (psi + (Ld - Lq) Is cos g), whose critical points are one maximum and one minimum. For Is = 10 the maximum is at
+// g = 2 pi / 3 with Lq > Ld and at g = pi / 3 with Lq < Ld; for Is = 2 it is at g = 1.89 rad with Lq > Ld and at g = 1.25 rad with Lq < Ld.
+// Bounds, derived before the run:
 //   - The argmax sample is one step from the true maximum g*, step dg = 2 pi / 10000 (the torque is smooth with one maximum on the
 //     circle at g*, and the sample nearest to it is the largest). The current circle moves id and iq by at most Is dg per step, and
 //     the formula's slope in iq is at most 1 (d/diq of c - sgn sqrt(c^2 + iq^2) is -sgn iq / sqrt(c^2 + iq^2)). So the formula at iq_s
@@ -29,8 +31,28 @@
 // is subtracted) and Lq < Ld (Ld 0.03, Lq 0.02: c = -5, the root is added). These are stated analytic constants, not a motor set:
 // no interior-magnet set with a source exists in Math/Simulation/Motors. Both are inside the IQ<24, 64> range (|c| and Is up to 10).
 //
-// Mtpa, tick. A tick whose c^2 + iq^2 leaves the range outputs the zero vector: IQ<24, 64> with c = 5 and iq = 12 (169 > 128) gives
-// every duty 0.5. A value inside the range gives a non-trivial duty.
+// Mtpa, the closed form. At Is = 10 with c = 5 and iq = sqrt(75): id = 5 - sqrt(25 + 75) = -5 exactly (Lq > Ld), and with c = -5 and
+// the root added, id = -5 + 10 = +5 (Lq < Ld). Bound: the tick's arithmetic, 8 eps (|c| + Is), plus the quantization of iq, whose error
+// (at most half an LSB, slope iq / Is = 0.87 at most 1) adds eps Is: 8 eps (|c| + Is) + eps Is.
+//
+// Mtpa, the formula's value. c = 12 with iq = 1 gives 12 - sqrt(145), and c = 5 with iq = 15 gives 5 - sqrt(250); c = -60 with iq = 40
+// and the root subtracted gives -60 - sqrt(5200) = -132.1, beyond the IQ range of 128. The bound for the first two: 2 eps (|c| + |iq|).
+// For an IQ the third is held at the range limit (raw minimum, -128) and limited. A float keeps the value (its range is larger), and is
+// not limited; its bound is 2 eps (|c| + |iq|).
+//
+// Mtpa, the loop. The duty of a loop with Mtpa is the duty of the plain loop (no Mtpa) given the formula's d reference: the two loops
+// hold the same references, and the arithmetic is the same, so the bound is 0 (exact equality). The reference is -8 A for c = 5 and iq = 12
+// (5 - sqrt(169) = -8 exact in both types), and MtpaCurrent's value for iq = 3 (the same function, so the loop wiring alone is checked).
+// A loop with c = -60 and iq = 40 reads MtpaLimited() true for an IQ and false for a float; a stopped loop and a NaN input read false.
+//
+// Mtpa, the constants from Decoupling. Mtpa() takes c = crossPsi / (2 (crossD - crossQd)) from the Decoupling coefficients of the motor
+// Ld 0.02 H, Lq 0.03 H, psi 0.02 Wb, fs 5 kHz, Vbus 24 V: c = 0.02 / (2 * 0.01) = 1 A, subtract true. The coefficients are rounded once
+// each, the difference cancels to half of crossD, and the quotient is rounded once: the bound is 4 eps |c|.
+//
+// Mtpa with field weakening. A loop with Decoupling, Mtpa() and FieldWeakening, at speed 0.01 turns per tick, with the limit 0.1 per unit
+// and the q reference 3 A. The q bound is M / crossD = 0.2546 A, and the d bound with that q is the single point centre = -1 A (R = 0).
+// The loop's applied references (the q reference clamped to the q bound, the d reference the formula's value from that q, clamped to
+// the d bound) are set on a plain loop, which then gives the same duties: bound 0.
 //
 // Field weakening. Constants of one motor, from the Decoupling option: fs 5000 Hz, Ld 0.02 H, Lq 0.03 H, psi 0.02 Wb, Vbus 24 V.
 // crossD = 2 pi fs Lq / Vbus (39.27), crossQd = 2 pi fs Ld / Vbus (26.18), crossPsi = 2 pi fs psi / Vbus (26.18), each rounded once to
@@ -45,12 +67,17 @@
 //     refused, not NaN), and the d bound collapses to the centre; rho within tol of 1, and no NaN;
 //   - zero speed: no bounds, the references are unchanged even when outside the ellipse;
 //   - the sign of the speed does not change the bounds (M uses |p|): identical bounds, exactly;
-//   - IQ only: a radius M = 100 (speed 1e-3) is beyond the range, so the bounds do not bind and the references are unchanged;
+//   - IQ only: the speed 5e-4 gives M = 200, beyond the IQ range (128): the d bound leaves the range and is left off, and the q bound
+//     M / crossD = 5.09 A still applies, within 4 eps of its value;
 //   - limit 0: the q reference is clamped to 0 exactly.
 // A loop: the Decoupling option gives the constants, and VoltageLimited() reports the bound on the last tick. With the limit 0.5 the
 // radius is M = 50 at speed 0.01, zero references are inside the ellipse, and the flag is false. With the limit 0 the references are
 // clamped, and the flag is true. A NaN or negative limit is invalidParameter, an infinite one is outOfRange, and each keeps the
-// previous limit.
+// previous limit. A limit above the linear range of the modulator is outOfRange: 0.6 with the sine PWM, and 0.58 with the space vector
+// (its linear limit is 1/sqrt3 = 0.57735), each keeping the previous limit.
+// The first tick. A shaft steady at 0.25 electrical turns (0.0625 mechanical at 4 pole pairs) with the limit 0.1 and zero references:
+// the first tick, after build, Stop and Start, is not limited and gives duties of 0.5 exactly (no decoupling term: a term 0.25 (crossQd 0
+// + crossPsi) = 6.5 would saturate the voltage).
 
 
 namespace {
@@ -103,7 +130,7 @@ void MtpaScanCase(const char* label, double psi, double ld, double lq, double is
 	double iq = FOCCheck::ToDouble(iqValue);
 	double magnitudeC = c < 0.0 ? -c : c;
 	double reference = c - (subtract ? 1.0 : -1.0) * std::sqrt(c * c + iq * iq);
-	double tick = FOCCheck::ToDouble(FOC::MtpaCurrent<T>(current, subtract, iqValue));
+	double tick = FOCCheck::ToDouble(FOC::MtpaCurrent<T>(current, subtract, iqValue).id);
 
 	double arithmeticBound = 8.0 * eps * (magnitudeC + is);
 	FOCCheck::Report((std::string(label) + ": Mtpa tick against the double formula").c_str(), std::fabs(tick - reference),
@@ -126,9 +153,55 @@ void MtpaScanChecks() {
 }
 
 
-// A loop with the Mtpa option: the q reference is set and the duties of one tick are returned.
+// The tick of the function against the closed forms, the formula's values, and the range limit.
 template<RealType T>
-FOC::LoopOut<T> MtpaLoopDuties(T iqReference) {
+void MtpaTickChecks(const char* label) {
+	const double eps = Epsilon<T>();
+	std::string prefix = std::string(label) + ": ";
+
+	T current5 = FOC::RoundOnce<T>(5.0);
+	T currentMinus5 = FOC::RoundOnce<T>(-5.0);
+	T iqClosed = FOCCheck::FromDouble<T>(std::sqrt(75.0));
+	double closedBound = 8.0 * eps * (5.0 + 10.0) + eps * 10.0;
+	double closedId = FOCCheck::ToDouble(FOC::MtpaCurrent<T>(current5, true, iqClosed).id);
+	FOCCheck::Report((prefix + "Mtpa closed form, Lq > Ld, Is 10: id -5").c_str(), std::fabs(closedId + 5.0), closedBound, __LINE__);
+	double closedIdNegative = FOCCheck::ToDouble(FOC::MtpaCurrent<T>(currentMinus5, false, iqClosed).id);
+	FOCCheck::Report((prefix + "Mtpa closed form, Lq < Ld, Is 10: id +5").c_str(), std::fabs(closedIdNegative - 5.0), closedBound,
+		__LINE__);
+
+	T current12 = FOC::RoundOnce<T>(12.0);
+	T iq1 = FOCCheck::FromDouble<T>(1.0);
+	double formula12 = 12.0 - std::sqrt(145.0);
+	double formulaBound12 = 2.0 * eps * (12.0 + 1.0);
+	double value12 = FOCCheck::ToDouble(FOC::MtpaCurrent<T>(current12, true, iq1).id);
+	FOCCheck::Report((prefix + "Mtpa c 12, iq 1 gives the formula's id").c_str(), std::fabs(value12 - formula12), formulaBound12,
+		__LINE__);
+
+	T current5Again = FOC::RoundOnce<T>(5.0);
+	T iq15 = FOCCheck::FromDouble<T>(15.0);
+	double formula5 = 5.0 - std::sqrt(250.0);
+	double formulaBound5 = 2.0 * eps * (5.0 + 15.0);
+	double value5 = FOCCheck::ToDouble(FOC::MtpaCurrent<T>(current5Again, true, iq15).id);
+	FOCCheck::Report((prefix + "Mtpa c 5, iq 15 gives the formula's id").c_str(), std::fabs(value5 - formula5), formulaBound5, __LINE__);
+
+	T currentMinus60 = FOC::RoundOnce<T>(-60.0);
+	T iq40 = FOCCheck::FromDouble<T>(40.0);
+	FOC::MtpaResult<T> beyond = FOC::MtpaCurrent<T>(currentMinus60, true, iq40);
+	if constexpr (IQType<T>) {
+		FOCCheck::Expect(beyond.limited && beyond.id == T::FromRaw(IQDetail::minRaw),
+			(prefix + "Mtpa id beyond the range is held at the limit and limited").c_str(), __LINE__);
+	} else {
+		double formulaBeyond = -60.0 - std::sqrt(5200.0);
+		FOCCheck::Expect(!beyond.limited, (prefix + "Mtpa id beyond the range is not limited for a float").c_str(), __LINE__);
+		FOCCheck::Report((prefix + "Mtpa id beyond the range is the formula's value for a float").c_str(),
+			std::fabs(FOCCheck::ToDouble(beyond.id) - formulaBeyond), 2.0 * eps * (60.0 + 40.0), __LINE__);
+	}
+}
+
+
+// A loop with the Mtpa option, the q reference set, and the duties and the readout of one tick.
+template<RealType T>
+void MtpaTickLoop(T iqReference, FOC::LoopOut<T>& out, bool& limited) {
 	using Pid = PID::Controller<+[] {
 		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
 	}>;
@@ -138,28 +211,199 @@ FOC::LoopOut<T> MtpaLoopDuties(T iqReference) {
 	}>;
 	Drive drive;
 	drive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), iqReference).SetPhaseCurrents(T(0), T(0)).Resolve();
+	out = drive.Get();
+	limited = drive.MtpaLimited();
+}
+
+
+// A loop with the current loop and no Mtpa, given the d and q references: the duties of one tick.
+template<RealType T>
+FOC::LoopOut<T> PlainLoopDuties(T idReference, T iqReference) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>().SinePwm();
+	}>;
+	Drive drive;
+	drive.SetMechanicalAngle(T(0)).SetCurrentReference(idReference, iqReference).SetPhaseCurrents(T(0), T(0)).Resolve();
 	return drive.Get();
 }
 
 
 template<RealType T>
-void MtpaLoopChecks(const char* label) {
-	// c^2 + iq^2 = 169 is beyond the range of IQ<24> (128) and inside float's: the refusal is an IQ check only.
-	FOC::LoopOut<T> large = MtpaLoopDuties<T>(FOCCheck::FromDouble<T>(12.0));
-	bool allHalf = large.duty[0] == T(0.5) && large.duty[1] == T(0.5) && large.duty[2] == T(0.5);
-	if constexpr (IQType<T>) {
-		FOCCheck::Expect(allHalf, (std::string(label) + ": Mtpa refuses c^2 + iq^2 beyond the range (zero vector)").c_str(), __LINE__);
-	} else {
-		FOCCheck::Expect(!allHalf, (std::string(label) + ": Mtpa does not refuse c^2 + iq^2 inside the range").c_str(), __LINE__);
-	}
-
-	FOC::LoopOut<T> accepted = MtpaLoopDuties<T>(FOCCheck::FromDouble<T>(3.0));
-	bool moved = std::fabs(FOCCheck::ToDouble(accepted.duty[1]) - 0.5) > 0.01;
-	FOCCheck::Expect(moved, (std::string(label) + ": Mtpa with iq 3 gives a non-zero vector").c_str(), __LINE__);
+bool SameDuties(const FOC::LoopOut<T>& a, const FOC::LoopOut<T>& b) {
+	return a.duty[0] == b.duty[0] && a.duty[1] == b.duty[1] && a.duty[2] == b.duty[2];
 }
 
 
-// The field weakening bounds of one motor, against the ellipse. See the comment at the top for the constants and the bound.
+template<RealType T>
+void MtpaLoopChecks(const char* label) {
+	std::string prefix = std::string(label) + ": ";
+
+	// c = 5 (psi 0.1, Ld 0.02, Lq 0.03). At iq = 12 the formula gives id = 5 - 13 = -8, exact in both types, so the plain loop given
+	// id = -8 holds the same references and gives the same duties.
+	FOC::LoopOut<T> mtpaLarge;
+	bool largeLimited = false;
+	MtpaTickLoop<T>(FOCCheck::FromDouble<T>(12.0), mtpaLarge, largeLimited);
+	FOC::LoopOut<T> plainLarge = PlainLoopDuties<T>(FOCCheck::FromDouble<T>(-8.0), FOCCheck::FromDouble<T>(12.0));
+	FOCCheck::Expect(SameDuties<T>(mtpaLarge, plainLarge), (prefix + "Mtpa at iq 12 gives the duties of the formula's id -8").c_str(),
+		__LINE__);
+	FOCCheck::Expect(!largeLimited, (prefix + "Mtpa at iq 12 is not limited").c_str(), __LINE__);
+
+	// iq = 3: the id is the value of MtpaCurrent (the formula, checked above), and the loop's duties are those of the plain loop given it.
+	T currentFive = FOC::RoundOnce<T>(5.0);
+	T iqThree = FOCCheck::FromDouble<T>(3.0);
+	T idThree = FOC::MtpaCurrent<T>(currentFive, true, iqThree).id;
+	FOC::LoopOut<T> mtpaThree;
+	bool threeLimited = false;
+	MtpaTickLoop<T>(iqThree, mtpaThree, threeLimited);
+	FOC::LoopOut<T> plainThree = PlainLoopDuties<T>(idThree, iqThree);
+	FOCCheck::Expect(SameDuties<T>(mtpaThree, plainThree), (prefix + "Mtpa with iq 3 gives the duties of the plain loop given its id").c_str(),
+		__LINE__);
+}
+
+
+// A loop whose id goes beyond the range: the readout is true for an IQ and false for a float, and it is cleared by a stopped tick.
+template<RealType T>
+void MtpaLimitedChecks(const char* label) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>().Mtpa(-1.2, 0.02, 0.03)
+			.SinePwm();
+	}>;
+	Drive drive;
+	// c = -1.2 / (2 * 0.01) = -60 A. At iq 40 the id is -60 - 72.1 = -132.1 A.
+	drive.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), FOCCheck::FromDouble<T>(40.0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	if constexpr (IQType<T>) {
+		FOCCheck::Expect(drive.MtpaLimited(), (std::string(label) + ": Mtpa readout is true beyond the range").c_str(), __LINE__);
+	} else {
+		FOCCheck::Expect(!drive.MtpaLimited(), (std::string(label) + ": Mtpa readout is false inside the range of a float").c_str(), __LINE__);
+	}
+	drive.Stop().SetMechanicalAngle(T(0)).Resolve();
+	FOCCheck::Expect(!drive.MtpaLimited(), (std::string(label) + ": Mtpa readout is false after a stopped tick").c_str(), __LINE__);
+	drive.Start();
+
+	if constexpr (!IQType<T>) {
+		drive.SetCurrentReference(T(0), std::numeric_limits<T>::quiet_NaN()).SetMechanicalAngle(T(0)).Resolve();
+		FOCCheck::Expect(!drive.MtpaLimited(), (std::string(label) + ": Mtpa readout is false after a non-finite tick").c_str(), __LINE__);
+	}
+}
+
+
+// The Mtpa() option takes c from the Decoupling coefficients of the motor: c = crossPsi / (2 (crossD - crossQd)) = 1 A, subtract true.
+// Bound 4 eps |c| (see the comment at the top).
+template<RealType T>
+void MtpaDecouplingChecks(const char* label) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).Mtpa().SinePwm();
+	}>;
+	Drive drive;
+	const typename FOC::Tag::Mtpa::template Data<T, typename Drive::Config>& data = FOC::LoopAccess::ConstDataOf<FOC::Tag::Mtpa>(drive);
+	double c = FOCCheck::ToDouble(data.current);
+	FOCCheck::Report((std::string(label) + ": Mtpa() constant from Decoupling is psi / (2 (Lq - Ld))").c_str(), std::fabs(c - 1.0),
+		4.0 * Epsilon<T>() * 1.0, __LINE__);
+	FOCCheck::Expect(data.subtract, (std::string(label) + ": Mtpa() from Decoupling subtracts for Lq > Ld").c_str(), __LINE__);
+}
+
+
+// A loop with Mtpa() and the field weakening: the applied references of the tick (the q reference clamped to the q bound, then the d
+// reference of the formula clamped to the d bound) on a plain loop give the same duties.
+template<RealType T>
+void MtpaFieldWeakeningChecks(const char* label) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using WithMtpa = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).Mtpa().FieldWeakening().SinePwm();
+	}>;
+	using Plain = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
+	}>;
+	WithMtpa withMtpa;
+	Plain plain;
+	withMtpa.SetVoltageLimit(0.1f);
+	plain.SetVoltageLimit(0.1f);
+
+	// Tick 1 at rest: the first tick has no speed, so no bound applies and the d reference is the formula's value from iq 0.
+	withMtpa.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	plain.SetMechanicalAngle(T(0)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+
+	// Tick 2: the speed is 0.01 turns (0.0025 mechanical at 4 pole pairs). The q reference of 3 A is far outside the limit.
+	T mechanical = FOCCheck::FromDouble<T>(0.0025);
+	T iqRequested = FOCCheck::FromDouble<T>(3.0);
+	withMtpa.SetMechanicalAngle(mechanical).SetCurrentReference(T(0), iqRequested).SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOC::FieldWeakeningBounds<T> bounds = FOC::LoopAccess::ConstDataOf<FOC::Tag::FieldWeakening>(withMtpa).bounds;
+	const typename FOC::Tag::Mtpa::template Data<T, typename WithMtpa::Config>& mtpa = FOC::LoopAccess::ConstDataOf<FOC::Tag::Mtpa>(withMtpa);
+
+	T iqApplied = iqRequested;
+	FOC::FieldWeakeningClampQ<T>(bounds, iqApplied);
+	T idFormula = FOC::MtpaCurrent<T>(mtpa.current, mtpa.subtract, iqApplied).id;
+	T idApplied = idFormula;
+	bool limited = FOC::FieldWeakeningApply<T>(bounds, idApplied, iqApplied);
+	FOCCheck::Expect(limited && iqApplied != iqRequested && idApplied != idFormula,
+		(std::string(label) + ": the q and the d bound both act on the tick").c_str(), __LINE__);
+	FOCCheck::Expect(withMtpa.VoltageLimited(), (std::string(label) + ": the loop reads VoltageLimited on that tick").c_str(), __LINE__);
+
+	plain.SetMechanicalAngle(mechanical).SetCurrentReference(idApplied, iqApplied).SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOCCheck::Expect(SameDuties<T>(withMtpa.Get(), plain.Get()),
+		(std::string(label) + ": the Mtpa loop gives the duties of its applied references").c_str(), __LINE__);
+}
+
+
+// The field weakening bounds of one motor, against the ellipse: the scale of the ratio and the tolerance of the boundary.
+struct FieldWeakeningScale {
+	double kQ = 0.0;
+	double kD = 0.0;
+	double kPsi = 0.0;
+	double radius = 0.0;
+};
+
+
+template<RealType T>
+double FieldWeakeningRatio(const FieldWeakeningScale& scale, T id, T iq) {
+	double a = scale.kQ * FOCCheck::ToDouble(id) + scale.kPsi;
+	double b = scale.kD * FOCCheck::ToDouble(iq);
+	return std::sqrt(a * a + b * b) / scale.radius;
+}
+
+
+// One reference against the bounds of the tick: the limited flag, and either the voltage on the ellipse or the references unchanged.
+template<RealType T>
+void FieldWeakeningCheck(
+	const char* label,
+	const char* name,
+	const FOC::FieldWeakeningConstants<T>& constants,
+	T limit,
+	T speed,
+	T id,
+	T iq,
+	bool expectLimited,
+	const FieldWeakeningScale& scale,
+	double tol) {
+	FOC::FieldWeakeningBounds<T> bounds = FOC::FieldWeakeningLimit<T>(constants, limit, speed, iq);
+	T idOut = id;
+	T iqOut = iq;
+	bool limited = FOC::FieldWeakeningApply<T>(bounds, idOut, iqOut);
+	std::string prefix = std::string(label) + ": " + name;
+	FOCCheck::Expect(limited == expectLimited, (prefix + ", limited flag").c_str(), __LINE__);
+	if (expectLimited) {
+		FOCCheck::Report((prefix + ", voltage on the ellipse").c_str(), std::fabs(FieldWeakeningRatio<T>(scale, idOut, iqOut) - 1.0), tol,
+			__LINE__);
+	} else {
+		FOCCheck::Expect(idOut == id && iqOut == iq, (prefix + ", references unchanged").c_str(), __LINE__);
+	}
+}
+
+
 template<RealType T>
 void FieldWeakeningCase(const char* label) {
 	const double eps = Epsilon<T>();
@@ -171,36 +415,20 @@ void FieldWeakeningCase(const char* label) {
 
 	T limit = FOCCheck::FromDouble<T>(0.1);
 	T speed = FOCCheck::FromDouble<T>(0.01);
-	double radius = FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speed);
-	double kQ = FOCCheck::ToDouble(crossQd);
-	double kD = FOCCheck::ToDouble(crossD);
-	double kPsi = FOCCheck::ToDouble(crossPsi);
-	double tol = 16.0 * eps * (1.0 + (kQ + kPsi + radius) / radius);
+	FieldWeakeningScale scale;
+	scale.radius = FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speed);
+	scale.kQ = FOCCheck::ToDouble(crossQd);
+	scale.kD = FOCCheck::ToDouble(crossD);
+	scale.kPsi = FOCCheck::ToDouble(crossPsi);
+	double tol = 16.0 * eps * (1.0 + (scale.kQ + scale.kPsi + scale.radius) / scale.radius);
 
-	auto ratio = [&](T id, T iq) -> double {
-		double a = kQ * FOCCheck::ToDouble(id) + kPsi;
-		double b = kD * FOCCheck::ToDouble(iq);
-		return std::sqrt(a * a + b * b) / radius;
-	};
-	auto check = [&](const char* name, T id, T iq, bool expectLimited) {
-		FOC::FieldWeakeningBounds<T> bounds = FOC::FieldWeakeningLimit<T>(constants, limit, speed, iq);
-		T idOut = id;
-		T iqOut = iq;
-		bool limited = FOC::FieldWeakeningApply<T>(bounds, idOut, iqOut);
-		FOCCheck::Expect(limited == expectLimited, (std::string(label) + ": " + name + ", limited flag").c_str(), __LINE__);
-		double error = std::fabs(ratio(idOut, iqOut) - 1.0);
-		if (expectLimited) {
-			FOCCheck::Report((std::string(label) + ": " + name + ", voltage on the ellipse").c_str(), error, tol, __LINE__);
-		} else {
-			FOCCheck::Expect(idOut == id && iqOut == iq, (std::string(label) + ": " + name + ", references unchanged").c_str(), __LINE__);
-		}
-	};
-
-	check("inside the ellipse", FOCCheck::FromDouble<T>(-0.9), T(0), false);
-	check("d above the bound", FOCCheck::FromDouble<T>(0.0), T(0), true);
-	check("d below the bound", FOCCheck::FromDouble<T>(-5.0), T(0), true);
-	check("q above the limit", FOCCheck::FromDouble<T>(-1.0), FOCCheck::FromDouble<T>(1.0), true);
-	check("q below the limit", FOCCheck::FromDouble<T>(-1.0), FOCCheck::FromDouble<T>(-2.0), true);
+	FieldWeakeningCheck<T>(label, "inside the ellipse", constants, limit, speed, FOCCheck::FromDouble<T>(-0.9), T(0), false, scale, tol);
+	FieldWeakeningCheck<T>(label, "d above the bound", constants, limit, speed, FOCCheck::FromDouble<T>(0.0), T(0), true, scale, tol);
+	FieldWeakeningCheck<T>(label, "d below the bound", constants, limit, speed, FOCCheck::FromDouble<T>(-5.0), T(0), true, scale, tol);
+	FieldWeakeningCheck<T>(label, "q above the limit", constants, limit, speed, FOCCheck::FromDouble<T>(-1.0),
+		FOCCheck::FromDouble<T>(1.0), true, scale, tol);
+	FieldWeakeningCheck<T>(label, "q below the limit", constants, limit, speed, FOCCheck::FromDouble<T>(-1.0),
+		FOCCheck::FromDouble<T>(-2.0), true, scale, tol);
 
 	FOC::FieldWeakeningBounds<T> imaginary = FOC::FieldWeakeningLimit<T>(constants, limit, speed, FOCCheck::FromDouble<T>(1.0));
 	FOCCheck::Expect(imaginary.idBound && imaginary.idLow <= imaginary.idHigh, (std::string(label) + ": no NaN bound beyond the q limit").c_str(),
@@ -226,10 +454,16 @@ void FieldWeakeningCase(const char* label) {
 	FOCCheck::Expect(clampedZero && iqZero == T(0), (std::string(label) + ": limit 0 clamps the q reference to 0").c_str(), __LINE__);
 
 	if constexpr (IQType<T>) {
-		// The radius 1e-3 gives M = 100, whose square is beyond the IQ range: the bounds do not bind.
-		FOC::FieldWeakeningBounds<T> unbound = FOC::FieldWeakeningLimit<T>(constants, limit, FOCCheck::FromDouble<T>(1e-3), T(0));
-		FOCCheck::Expect(!unbound.iqBound && !unbound.idBound, (std::string(label) + ": a radius beyond the range does not bind").c_str(),
+		// The speed 5e-4 turns gives M = 0.1 / 5e-4 = 200, beyond the IQ range (128). The d bound leaves the range and is left off; the q
+		// bound M / crossD = 5.09 A is in range and still applies. Bound 4 eps of its value.
+		T speedSmall = FOCCheck::FromDouble<T>(5e-4);
+		FOC::FieldWeakeningBounds<T> wide = FOC::FieldWeakeningLimit<T>(constants, limit, speedSmall, T(0));
+		double expectedQ = (FOCCheck::ToDouble(limit) / FOCCheck::ToDouble(speedSmall)) / scale.kD;
+		FOCCheck::Expect(wide.iqBound, (std::string(label) + ": a radius beyond the range leaves the d bound off, the q bound applies").c_str(),
 			__LINE__);
+		FOCCheck::Report((std::string(label) + ": q bound M / crossD beyond the d range").c_str(),
+			std::fabs(FOCCheck::ToDouble(wide.iqLimit) - expectedQ), 4.0 * eps * expectedQ, __LINE__);
+		FOCCheck::Expect(!wide.idBound, (std::string(label) + ": the d bound of that radius is left off").c_str(), __LINE__);
 	}
 }
 
@@ -247,6 +481,10 @@ void FieldWeakeningLoopChecks(const char* label) {
 	Drive drive;
 
 	FOCCheck::Expect(drive.SetVoltageLimit(0.5f) == ResultStatus::ok, (std::string(label) + ": limit 0.5 is accepted").c_str(), __LINE__);
+	FOCCheck::Expect(drive.SetVoltageLimit(0.6f) == ResultStatus::outOfRange,
+		(std::string(label) + ": a limit above the sine PWM range is outOfRange").c_str(), __LINE__);
+	FOCCheck::Expect(FOC::LoopAccess::ConstDataOf<FOC::Tag::FieldWeakening>(drive).limit == FOCCheck::FromDouble<T>(0.5),
+		(std::string(label) + ": the refused limit keeps 0.5").c_str(), __LINE__);
 	FOCCheck::Expect(drive.SetVoltageLimit(-1.0f) == ResultStatus::invalidParameter,
 		(std::string(label) + ": a negative limit is invalidParameter").c_str(), __LINE__);
 	FOCCheck::Expect(drive.SetVoltageLimit(std::numeric_limits<float>::quiet_NaN()) == ResultStatus::invalidParameter,
@@ -263,6 +501,62 @@ void FieldWeakeningLoopChecks(const char* label) {
 	FOCCheck::Expect(drive.SetVoltageLimit(0.0f) == ResultStatus::ok, (std::string(label) + ": limit 0 is accepted").c_str(), __LINE__);
 	drive.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.0125)).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
 	FOCCheck::Expect(drive.VoltageLimited(), (std::string(label) + ": limit 0 at a speed is limited").c_str(), __LINE__);
+
+	drive.Stop().SetMechanicalAngle(FOCCheck::FromDouble<T>(0.015)).Resolve();
+	FOCCheck::Expect(!drive.VoltageLimited(), (std::string(label) + ": a stopped tick clears the limited readout").c_str(), __LINE__);
+	drive.Start();
+}
+
+
+// The limit of the space vector modulator: its linear range is 1/sqrt3 (0.57735), so 0.577 is accepted and 0.58 is refused.
+template<RealType T>
+void SpaceVectorLimitChecks(const char* label) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SpaceVector();
+	}>;
+	Drive drive;
+	FOCCheck::Expect(drive.SetVoltageLimit(0.577f) == ResultStatus::ok, (std::string(label) + ": limit 0.577 is accepted").c_str(), __LINE__);
+	FOCCheck::Expect(drive.SetVoltageLimit(0.58f) == ResultStatus::outOfRange,
+		(std::string(label) + ": limit 0.58 is above the space vector range").c_str(), __LINE__);
+	double limit = FOCCheck::ToDouble(FOC::LoopAccess::ConstDataOf<FOC::Tag::FieldWeakening>(drive).limit);
+	FOCCheck::Report((std::string(label) + ": the refused limit keeps 0.577").c_str(), std::fabs(limit - 0.577), Epsilon<T>(), __LINE__);
+}
+
+
+// A shaft steady at 0.25 electrical turns with zero references. The first tick after build, and the first tick after Stop and Start,
+// have no speed: no bound applies and the decoupling adds no term, so the duties are 0.5 exactly.
+template<RealType T>
+void FieldWeakeningFirstTickChecks(const char* label) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.05f).Integral(52.0f).OutputLimits(-1.0f, 1.0f).FixedRate(16384);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(4).CurrentSense().template CurrentLoop<Pid, Pid>()
+			.Decoupling(motorLd, motorLq, motorPsi, sampleHz, busVolts).FieldWeakening().SinePwm();
+	}>;
+	Drive drive;
+	drive.SetVoltageLimit(0.1f);
+	const T steady = FOCCheck::FromDouble<T>(0.0625);
+
+	drive.SetMechanicalAngle(steady).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOCCheck::Expect(!drive.VoltageLimited(), (std::string(label) + ": the first tick at a steady shaft is not limited").c_str(), __LINE__);
+	FOC::LoopOut<T> first = drive.Get();
+	FOCCheck::Expect(first.duty[0] == T(0.5) && first.duty[1] == T(0.5) && first.duty[2] == T(0.5),
+		(std::string(label) + ": the first tick has no decoupling term (duties 0.5)").c_str(), __LINE__);
+
+	drive.SetMechanicalAngle(steady).Resolve();
+	FOCCheck::Expect(!drive.VoltageLimited(), (std::string(label) + ": the second tick at a steady shaft is not limited").c_str(), __LINE__);
+
+	drive.Stop();
+	drive.Start();
+	drive.SetMechanicalAngle(steady).SetCurrentReference(T(0), T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	FOC::LoopOut<T> restarted = drive.Get();
+	FOCCheck::Expect(!drive.VoltageLimited() && restarted.duty[0] == T(0.5) && restarted.duty[1] == T(0.5) && restarted.duty[2] == T(0.5),
+		(std::string(label) + ": the first tick after Stop and Start has no speed").c_str(), __LINE__);
 }
 
 }
@@ -270,13 +564,25 @@ void FieldWeakeningLoopChecks(const char* label) {
 
 int main() {
 	MtpaScanChecks();
+	MtpaTickChecks<float>("float");
+	MtpaTickChecks<IQ<24, 64>>("IQ24 table 64");
 	MtpaLoopChecks<float>("float");
 	MtpaLoopChecks<IQ<24, 64>>("IQ24 table 64");
+	MtpaLimitedChecks<float>("float");
+	MtpaLimitedChecks<IQ<24, 64>>("IQ24 table 64");
+	MtpaDecouplingChecks<float>("float");
+	MtpaDecouplingChecks<IQ<24, 64>>("IQ24 table 64");
+	MtpaFieldWeakeningChecks<float>("float");
+	MtpaFieldWeakeningChecks<IQ<24, 64>>("IQ24 table 64");
 
 	FieldWeakeningCase<float>("float");
 	FieldWeakeningCase<IQ<24, 64>>("IQ24 table 64");
 	FieldWeakeningLoopChecks<float>("float");
 	FieldWeakeningLoopChecks<IQ<24, 64>>("IQ24 table 64");
+	SpaceVectorLimitChecks<float>("float");
+	SpaceVectorLimitChecks<IQ<24, 64>>("IQ24 table 64");
+	FieldWeakeningFirstTickChecks<float>("float");
+	FieldWeakeningFirstTickChecks<IQ<24, 64>>("IQ24 table 64");
 
 	return FOCCheck::Finish();
 }
