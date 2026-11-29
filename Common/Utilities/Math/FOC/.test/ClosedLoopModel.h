@@ -11,8 +11,8 @@
 
 // The exact discrete model of the closed loops of the harness. It mirrors the library's loop tick by tick, in double, for the q axis with the
 // d current taken as zero: the controllers as the library computes them (the positional PI, the decoupling from the loop's own angle samples,
-// the speed sum over a period of speedRatio ticks), and the q equations of the plant over one tick with the voltage and the load torque held,
-// discretized exactly by the matrix exponential of the augmented linear system (Hold).
+// the speed sum over a period of speedRatio ticks, and the position loop of the cyclic form when it is given), and the q equations of the plant
+// over one tick with the voltage and the load torque held, discretized exactly by the matrix exponential of the augmented linear system (Hold).
 //
 // The model has no neglected term of its own. The terms the simulation has and the model does not are the d-current cross terms of the q
 // equation (through the d axis, DAxis), the Runge-Kutta integrator of the plant (Plant::Advance), and the rounding of the number type. Each one
@@ -25,7 +25,7 @@ namespace ClosedLoop {
 // The channels where a term enters the q model within a tick, each one additive, in the unit named in its comment.
 enum Channel : std::size_t {
 	channelCurrent = 0,     // the measured q current, per unit of CurrentBase, read by the current loop
-	channelAngle,           // the measured shaft angle, rad, read by the speed sum and the decoupling
+	channelAngle,           // the measured shaft angle, rad, read by the position, the speed sum and the decoupling
 	channelSpeedSum,        // the speed sum at a period's end, electrical turns
 	channelSpeedIntegral,   // the speed integrator at a period's end, per unit
 	channelSpeedOutput,     // the speed controller's output at a period's end, per unit
@@ -35,6 +35,8 @@ enum Channel : std::size_t {
 	channelPlantCurrent,    // the plant's q current after the tick, A
 	channelPlantSpeed,      // the plant's speed after the tick, rad/s
 	channelPlantAngle,      // the plant's angle after the tick, rad
+	channelSpeedReference,  // the speed reference set by the position loop, electrical turns per speed period, at a position period's end
+	channelPositionError,   // the position error of the cyclic form, mechanical turns, at a position period's end
 	channelCount
 };
 
@@ -119,7 +121,7 @@ inline Matrix5 Exponential5(const Matrix5& matrix, std::size_t order) {
 // The voltage vq (V) and the load torque tau (N m) are held over the tick, so x(Ts) = phi x(0) + voltage vq + torque tau, where phi, voltage
 // and torque are the blocks of exp(M Ts) for the augmented matrix M of (x, vq, tau), whose vq and tau have zero derivative. The Taylor series of
 // the exponential is taken to order 30; its remainder is at most truncation, the largest absolute row sum of M Ts to the power 31 over 31!,
-// times e to that power.
+// times e to that power (about 6e-15 for the set).
 struct Hold {
 	Matrix3 phi{};
 	std::array<double, 3> voltage{};
@@ -199,13 +201,28 @@ inline double ElectricalTurns(double mechanicalRadians) {
 }
 
 
-// One tick of the library's speed loop over the current loop, in double. Step runs one tick from the state at its start to the state at its
-// end. The order is the library's: the angle, then the speed sum (SpeedState::Measure) and the speed PI at a period's end, then the current PI
-// with the decoupling (CurrentLoop), then the hold of the plant over the tick.
+// The position loop of the library in its cyclic form over the speed loop: a proportional controller of the cyclic error (the short way
+// across the turn), run every ratio ticks, whose output in mechanical turns per second (limited) is the speed reference of the speed loop,
+// multiplied by the pole pairs and divided by the speed rate. It has no integrator.
+struct QPosition {
+	bool enabled = false;
+	double gain = 0.0;        // 1/s
+	std::uint32_t ratio = 1;  // ticks in a position period
+	double reference = 0.0;   // mechanical turns
+	double limit = 0.0;       // mechanical turns per second, both ways
+};
+
+
+// One tick of the library's loops in double, the speed loop over the current loop and the optional position loop. Step runs one tick from the
+// state at its start to the state at its end. The order is the library's: the angle; the position (when given) at its period's end, which sets the
+// speed reference; the speed sum (SpeedState::Measure) and the speed PI at the speed period's end; the current PI with the decoupling
+// (CurrentLoop); then the hold of the plant over the tick.
 class QLoop {
 private:
 	double reference = 0.0;
 	Hold hold;
+	QPosition position;
+	std::uint32_t positionCounter = 0;
 	double iq = 0.0;
 	double omega = 0.0;
 	double theta = 0.0;
@@ -222,7 +239,8 @@ private:
 
 
 public:
-	QLoop(double inertia, double speedReferenceTurns) : reference(speedReferenceTurns), hold(MakeHold(inertia)) {
+	QLoop(double inertia, double speedReferenceTurns, const QPosition& positionLoop = QPosition{})
+		: reference(positionLoop.enabled ? 0.0 : speedReferenceTurns), hold(MakeHold(inertia)), position(positionLoop) {
 	}
 
 
@@ -244,10 +262,36 @@ public:
 	}
 
 
+	// The speed reference of the speed loop, electrical turns per speed period.
+	double SpeedReference() const {
+		return reference;
+	}
+
+
 	void Step(double torque, const Disturbance& disturbance) {
 		const double measuredCurrent = iq / currentBase + disturbance[channelCurrent];
 		const double measuredAngle = theta + disturbance[channelAngle];
 		const double electrical = ElectricalTurns(measuredAngle);
+
+		// The position loop (PositionOf::Step): the fraction of the mechanical angle, the cyclic error and the proportional output.
+		if (position.enabled) {
+			positionCounter++;
+			if (positionCounter == position.ratio) {
+				positionCounter = 0;
+				const double mechanical = measuredAngle / (2.0 * pi);
+				const double fraction = mechanical - std::floor(mechanical);
+				double error = position.reference - fraction;
+				if (error > 0.5) {
+					error -= 1.0;
+				}
+				if (error < -0.5) {
+					error += 1.0;
+				}
+				error += disturbance[channelPositionError];
+				const double output = std::clamp(position.gain * error, -position.limit, position.limit);
+				reference = output * static_cast<double>(polePairs) * speedPeriod + disturbance[channelSpeedReference];
+			}
+		}
 
 		// SpeedState::Measure: the first tick primes the previous angle; each later tick adds its change until the period has ended.
 		if (!speedPrimed) {
@@ -343,30 +387,32 @@ inline DGains BuildDGains() {
 
 
 // The propagation table of one q loop. For an output o and a channel c, the row sum at tick k is the sum over every earlier tick j < k of
-// |the response of o at tick k to a unit term of c at tick j|. speedRow[c][k] is that sum for the speed, and gain[o][c] is the largest row sum
-// of the output o over the run.
+// |the response of o at tick k to a unit term of c at tick j|. speedRow[c] and angleRow[c] are those sums for the speed and the angle, and
+// gain[o][c] is the largest row sum of the output o over the run.
 //
-// The loop is linear (no limit acts in a linear scenario, which each scenario checks), and its matrices repeat with the speed period from tick
-// speedRatio on, because the speed PI runs at the ticks that are multiples of speedRatio. So the response to a term at a tick j >= speedRatio
-// depends only on j mod speedRatio. The runs of the ticks before speedRatio are made one by one; the runs of each phase of the period are made
-// from the nominal state at the phase's first injection, and their lagged responses are summed with a ring of one period, which keeps the table
-// at the size of one run.
+// The loop is linear (no limit acts in a linear scenario, which each scenario checks), and its matrices repeat with the period of the loops,
+// which is the speed period (speedRatio ticks), or the position period when a position loop is given (its ratio is a multiple of the speed
+// period in the scenarios, and the period is then their common multiple). The responses to terms at ticks from the period on depend only on
+// the tick modulo the period. The runs of the ticks before the period are made one by one; the runs of each phase of the period are made from
+// the nominal state at the phase's first term, and their lagged responses are summed with a ring of one period, which keeps the table at the
+// size of one run.
 struct ErrorTable {
 	std::array<std::array<double, channelCount>, outputCount> gain{};
 	std::array<std::vector<double>, channelCount> speedRow{};
+	std::array<std::vector<double>, channelCount> angleRow{};
 };
 
 
-inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, std::size_t ticks) {
-	const std::size_t period = speedRatio;
+inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, std::size_t ticks, std::size_t period = speedRatio,
+	const QPosition& positionLoop = QPosition{}) {
 	const std::size_t starts = 2 * period;
 	const Disturbance none{};
 
-	// The nominal run, and the states before the first two periods: an injection at tick j starts from the nominal state before tick j.
+	// The nominal run, and the states before the first two periods: a term at tick j starts from the nominal state before tick j.
 	std::vector<Outputs> nominal(ticks);
 	std::vector<QLoop> early;
 	early.reserve(starts);
-	QLoop run(inertia, speedReferenceTurns);
+	QLoop run(inertia, speedReferenceTurns, positionLoop);
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		nominal[tick] = run.Snapshot();
 		if (tick < starts) {
@@ -384,7 +430,7 @@ inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, st
 		Disturbance impulse{};
 		impulse[channel] = 1.0;
 
-		// The injections before the periodic regime: each one's responses are added to the rows of the ticks it reaches.
+		// The terms before the periodic regime: each one's responses are added to the rows of the ticks it reaches.
 		for (std::size_t start = 0; start < period; start++) {
 			QLoop copy = early[start];
 			for (std::size_t tick = start; tick < ticks; tick++) {
@@ -398,19 +444,19 @@ inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, st
 			}
 		}
 
-		// The injections of the periodic regime, one phase at a time: the phase's lagged responses at lag m are the sum over m, m - period,
-		// m - 2 period, ... (the injections of that phase before the tick), kept in a ring of one period.
+		// The terms of the periodic regime, one phase at a time: the phase's lagged response at lag m is the sum over m, m - period,
+		// m - 2 period, ... (the terms of that phase before the tick), kept in a ring of one period.
 		for (std::size_t phase = 0; phase < period; phase++) {
 			const std::size_t start = period + phase;
 			QLoop copy = early[start];
-			std::array<std::array<double, speedRatio>, outputCount> ring{};
+			std::vector<std::array<double, outputCount>> ring(period, std::array<double, outputCount>{});
 			for (std::size_t tick = start; tick < ticks; tick++) {
 				if (tick > start) {
 					const std::size_t lag = tick - start;
 					const Outputs now = copy.Snapshot();
 					for (std::size_t output = 0; output < outputCount; output++) {
-						const double cumulative = std::fabs(now[output] - nominal[tick][output]) + ring[output][lag % period];
-						ring[output][lag % period] = cumulative;
+						const double cumulative = std::fabs(now[output] - nominal[tick][output]) + ring[lag % period][output];
+						ring[lag % period][output] = cumulative;
 						sums[output][tick] += cumulative;
 					}
 				}
@@ -422,19 +468,22 @@ inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, st
 			table.gain[output][channel] = *std::max_element(sums[output].begin(), sums[output].end());
 		}
 		table.speedRow[channel] = sums[outputSpeed];
+		table.angleRow[channel] = sums[outputAngle];
 	}
 	return table;
 }
 
 
 // The sizes of the terms of a run. The envelope is the largest magnitude of the model's trajectory (A, rad/s, per unit of the bus of the q
-// voltage, N m of the load), and the largest derivatives of its own equations; the bounds are the errors of the run against the model. The
-// magnitudes of the run are at most the envelope plus the bounds (the induction of the scenario headers).
+// voltage, N m of the load, electrical turns per speed period of the speed reference) and the largest derivatives of its own equations; the
+// bounds are the errors of the run against the model. The magnitudes of the run are at most the envelope plus the bounds (the induction of
+// the scenario headers).
 struct Envelope {
 	double current = 0.0;           // A
 	double speed = 0.0;             // rad/s
 	double voltage = 0.0;           // per unit of the bus
 	double torque = 0.0;            // N m
+	double speedReference = 0.0;    // electrical turns per speed period
 	double currentDerivative = 0.0; // A/s, the largest |d iq / dt| of the model's own equation over the run
 	double speedDerivative = 0.0;   // rad/s^2, the largest |d omega / dt| of the model's own equation over the run
 };
@@ -521,6 +570,8 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	sizes.channel[channelPlantCurrent] = ts * crossQ + integratorError * iqSup;
 	sizes.channel[channelPlantSpeed] = integratorError * omegaSup;
 	sizes.channel[channelPlantAngle] = ts * integratorError * omegaSup;
+	sizes.channel[channelSpeedReference] = OperationError(arithmetic, 2.0, envelope.speedReference);
+	sizes.channel[channelPositionError] = OperationError(arithmetic, 2.0, 0.5);
 
 	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase);
 	sizes.dChannel[dChannelIntegral] = OperationError(arithmetic, 2.0, 1.0);
@@ -569,6 +620,16 @@ inline double SpeedBound(const ErrorTable& table, const Sizes& sizes, std::size_
 }
 
 
+// The bound of the shaft angle at tick k, rad.
+inline double AngleBound(const ErrorTable& table, const Sizes& sizes, std::size_t tick) {
+	double bound = 0.0;
+	for (std::size_t channel = 0; channel < channelCount; channel++) {
+		bound += sizes.channel[channel] * table.angleRow[channel][tick];
+	}
+	return bound;
+}
+
+
 // A run of the model: its outputs before each tick, and its envelope.
 struct Trajectory {
 	std::vector<Outputs> outputs;
@@ -576,12 +637,13 @@ struct Trajectory {
 };
 
 
-// The model's run of the given ticks, with the load torque of each tick (an empty schedule is no load). The envelope's derivatives are those
-// of the model's own equations at the outputs of each tick, with the voltage applied in the tick.
-inline Trajectory RunTrajectory(double inertia, double referenceTurns, std::size_t ticks, const std::vector<double>& torque) {
+// The model's run of the given ticks, with the load torque of each tick (an empty schedule is no load) and the optional position loop. The
+// envelope's derivatives are those of the model's own equations at the outputs of each tick, with the voltage applied in the tick.
+inline Trajectory RunTrajectory(double inertia, double referenceTurns, std::size_t ticks, const std::vector<double>& torque,
+	const QPosition& positionLoop = QPosition{}) {
 	Trajectory trajectory;
 	trajectory.outputs.reserve(ticks);
-	QLoop loop(inertia, referenceTurns);
+	QLoop loop(inertia, referenceTurns, positionLoop);
 	const Disturbance none{};
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		const double load = torque.empty() ? 0.0 : torque[tick];
@@ -592,6 +654,7 @@ inline Trajectory RunTrajectory(double inertia, double referenceTurns, std::size
 		envelope.speed = std::max(envelope.speed, std::fabs(outputs[outputSpeed]));
 		envelope.voltage = std::max(envelope.voltage, std::fabs(outputs[outputVoltage]));
 		envelope.torque = std::max(envelope.torque, std::fabs(load));
+		envelope.speedReference = std::max(envelope.speedReference, std::fabs(loop.SpeedReference()));
 		loop.Step(load, none);
 	}
 

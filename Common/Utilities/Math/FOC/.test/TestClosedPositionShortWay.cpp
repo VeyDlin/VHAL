@@ -1,74 +1,136 @@
-#include "ClosedLoopHarness.h"
+#include "ClosedLoopModel.h"
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 
-// Scenario (d) of the closed loops: a position step across a turn with CyclicInput, the short way. The shaft starts at 0 turns and the
-// position reference is 0.9 turns. The cyclic error is 0.9 - 0 = 0.9, which the position PI takes as -0.1 turns (the short way, across
-// the turn at 0). The loop is the position PI (proportional gain 10 1/s, 100 Hz, CyclicInput(0, 1)) on the speed PI (500 Hz) on the
-// CurrentLoop with the decoupling of the set; the plant is the sourced set (ClosedLoop::Plant), and the run is 3 s (60000 ticks).
+// Scenario (d) of the closed loops: a position step across the turn with CyclicInput, the short way. The shaft starts at 0 turns and the
+// position reference is 0.9 turns. The cyclic error is 0.9 - 0 = 0.9, which the position loop takes as -0.1 turns: the short way, across the
+// turn at 0. The loop is the position loop (a proportional gain of 10 1/s at 100 Hz, CyclicInput(0, 1), output limits of 5 turns per second) on
+// the speed loop (500 Hz) on the current loop with the decoupling of the set. The plant is ClosedLoop::Plant (double), and the run is 2 s
+// (40000 ticks), which is 20 position periods of decay at the position gain.
 //
-// Model. The position PI sees the error e = -0.1 turns, so its response is that of a reference step of -0.1 turns in the closed loop of
-// ClosedLoopHarness.h: theta(s) = -0.1 Kp Q(s) / (s (s char(s) + Kp Q(s))), with the speed loop of the nominal design. Its steady value is
-// -0.1 (the speed loop has an integrator, the position integrates the speed), and its residual at 3 s is set by the slowest pole of the
-// closed loop.
+// The model is ClosedLoop::QLoop with the position loop (QPosition) in double. It has no integrator in the position loop, so the position's
+// only memory is the held speed reference, which the model carries as the speed loop's reference. Its terms and bounds are those of the speed
+// step (ClosedLoopModel.h): the d current, the plant's integrator, and the rounding, which is zero in double, with the position error and the
+// speed reference of the position loop as channels of their own. The table is built over the common period of the two loops (200 ticks).
 //
-// Bounds, derived before the run:
-//   (1) The model's residual at 3 s, |theta(3 s) - (-0.1)|, is at most 1e-4 turns. This is the bound the simulated final position must
-//       meet, since the sampled position loop (100 Hz) adds only a delay of its own period to the continuous model, and its effect on
-//       the residual is the same order as the residual itself.
-//   (2) The simulated final position is within 1e-4 turns of -0.1 turns: the short way. The net travel of the shaft is therefore -0.1
-//       turns (not +0.9), and the final angle taken modulo one turn is 0.9 within the same bound.
-//   (3) The position reference is accepted (ResultStatus::ok), and the cyclic error is the short way (the travel's sign is checked).
+// The checks, each against a bound derived before the run:
+//   (1) Every tick: the shaft angle is within its own bound of the model's shaft angle, and the speed is within its own bound of the model's
+//       speed. The whole trajectory is checked, tick by tick, and the largest error with its bound is printed.
+//   (2) The short way: the run never goes to the long way, that is its shaft angle never exceeds the model's largest angle (0 turns) plus the
+//       bound of its tick, and the model's angle stays at or below zero.
+//   (3) The final error: the shaft angle at the last tick is -0.1 turns within the bound of that tick (derived, in turns).
 //
-// Run time: 60000 ticks, a few tens of milliseconds in a host Release build.
-
+// Run time: 40000 ticks, and one table of impulse runs over the two periods.
 
 namespace {
 
 
 constexpr double reference = 0.9;
 constexpr double shortWay = -0.1;
+constexpr std::size_t ticks = 40000;
+constexpr double inertia = ClosedLoop::rotorInertia;
+constexpr std::uint32_t positionRatio = 200;
 constexpr double positionGain = 10.0;
-constexpr std::size_t ticks = 60000;
-constexpr double bound = 1.0e-4;
+constexpr double positionLimit = 5.0;
+
+
+ClosedLoop::QPosition PositionOfModel() {
+	ClosedLoop::QPosition position;
+	position.enabled = true;
+	position.gain = positionGain;
+	position.ratio = positionRatio;
+	position.reference = reference;
+	position.limit = positionLimit;
+	return position;
+}
 
 
 }
 
 
 int main() {
-	ClosedLoop::SpeedModel nominal;
-	const ClosedLoop::SpeedGains gains = ClosedLoop::DesignSpeedGains(ClosedLoop::rotorInertia);
-	nominal.inertia = ClosedLoop::rotorInertia;
-	nominal.proportional = gains.proportional;
-	nominal.integral = gains.integral;
-	nominal.delay = ClosedLoop::speedPeriod;
-	nominal.corner = ClosedLoop::currentCorner;
+	const ClosedLoop::QPosition position = PositionOfModel();
+	const std::vector<double> noTorque{};
+	const ClosedLoop::Trajectory model = ClosedLoop::RunTrajectory(inertia, 0.0, ticks, noTorque, position);
+	const ClosedLoop::ErrorTable table = ClosedLoop::BuildErrorTable(inertia, 0.0, ticks, positionRatio, position);
+	const ClosedLoop::DGains dGains = ClosedLoop::BuildDGains();
 
-	const ClosedLoop::Response model = ClosedLoop::PositionStepResponse(nominal, positionGain, shortWay);
-	const double endTime = static_cast<double>(ticks) * ClosedLoop::tickTime;
-	const double modelResidual = std::fabs(model.At(endTime) - shortWay);
-	std::printf("model: position at %.1f s is %.7f turns, residual %.3e turns (bound %.1e)\n", endTime, model.At(endTime), modelResidual,
-		bound);
-	FOCCheck::Report("position: the model settles to the short way within the bound", modelResidual, bound, __LINE__);
+	ClosedLoop::Arithmetic exact;
+	exact.relative = true;
+	exact.roundoff = std::ldexp(1.0, -53);
+	exact.angleTurns = std::ldexp(1.0, -50);
+	exact.referenceTurns = 0.0;
+	const ClosedLoop::Bounds bounds = ClosedLoop::SolveBounds(table, dGains, model.envelope, exact, inertia);
+	const ClosedLoop::Sizes sizes = ClosedLoop::ComputeSizes(model.envelope, bounds, exact, inertia);
+	std::printf("model envelope: speed %.4f rad/s, speed reference %.6f electrical turns per period, largest derivatives %.2f A/s and "
+		"%.2f rad/s^2\n", model.envelope.speed, model.envelope.speedReference, model.envelope.currentDerivative,
+		model.envelope.speedDerivative);
+	std::printf("bounds: current %.4e A, speed %.4e rad/s, voltage %.4e per unit, d current %.4e A\n", bounds.current, bounds.speed,
+		bounds.voltage, bounds.dCurrent);
 
 	ClosedLoop::Plant plant;
 	ClosedLoop::PositionLoopOf<double> loop;
 	const ResultStatus status = loop.SetPositionReference(reference);
 	FOCCheck::Expect(status == ResultStatus::ok, "position: the reference 0.9 turns is accepted", __LINE__);
 
+	double largestAngleError = 0.0;
+	double largestAngleBound = 0.0;
+	std::size_t largestAngleTick = 0;
+	double largestSpeedError = 0.0;
+	double largestSpeedBound = 0.0;
+	std::size_t largestSpeedTick = 0;
+	bool angleInside = true;
+	bool speedInside = true;
+	bool shortWayHolds = true;
+	double largestAngle = -1.0e300;
+	double modelLargest = -1.0e300;
+	double modelSmallest = 1.0e300;
 	for (std::size_t tick = 0; tick < ticks; tick++) {
+		const double angle = plant.Get<Simulation::Rotor>().ThetaM();
+		const double speed = plant.Get<Simulation::Rotor>().Speed();
+		const ClosedLoop::Outputs& expected = model.outputs[tick];
+		const double angleBound = ClosedLoop::AngleBound(table, sizes, tick);
+		const double speedBound = ClosedLoop::SpeedBound(table, sizes, tick);
+		const double angleError = std::fabs(angle - expected[ClosedLoop::outputAngle]);
+		const double speedError = std::fabs(speed - expected[ClosedLoop::outputSpeed]);
+		angleInside = angleInside && angleError <= angleBound;
+		speedInside = speedInside && speedError <= speedBound;
+		if (angleError > largestAngleError) {
+			largestAngleError = angleError;
+			largestAngleBound = angleBound;
+			largestAngleTick = tick;
+		}
+		if (speedError > largestSpeedError) {
+			largestSpeedError = speedError;
+			largestSpeedBound = speedBound;
+			largestSpeedTick = tick;
+		}
+		shortWayHolds = shortWayHolds && angle - angleBound <= 0.0;
+		largestAngle = std::max(largestAngle, angle);
+		modelLargest = std::max(modelLargest, expected[ClosedLoop::outputAngle]);
+		modelSmallest = std::min(modelSmallest, expected[ClosedLoop::outputAngle]);
 		ClosedLoop::Tick(plant, loop);
 	}
 
-	const double finalTurns = plant.Get<Simulation::Rotor>().ThetaM() / (2.0 * ClosedLoop::pi);
-	const double travel = finalTurns;
-	std::printf("position: final shaft angle %.7f turns, net travel %.7f turns (short way %.1f turns)\n", finalTurns, travel, shortWay);
+	const double finalAngle = plant.Get<Simulation::Rotor>().ThetaM() / (2.0 * ClosedLoop::pi);
+	const double finalBound = ClosedLoop::AngleBound(table, sizes, ticks - 1) / (2.0 * ClosedLoop::pi);
+	const double modelFinal = model.outputs[ticks - 1][ClosedLoop::outputAngle] / (2.0 * ClosedLoop::pi);
+	std::printf("model: angle from %.6f to %.6f turns, final %.9f turns (residual %.3e turns)\n", modelSmallest / (2.0 * ClosedLoop::pi),
+		modelLargest / (2.0 * ClosedLoop::pi), modelFinal, std::fabs(modelFinal - shortWay));
+	std::printf("run: largest angle %.6f turns, final %.9f turns\n", largestAngle / (2.0 * ClosedLoop::pi), finalAngle);
+	std::printf("largest error: angle %.4e rad at tick %zu (bound %.4e rad); speed %.4e rad/s at tick %zu (bound %.4e rad/s)\n",
+		largestAngleError, largestAngleTick, largestAngleBound, largestSpeedError, largestSpeedTick, largestSpeedBound);
+	std::printf("final: error %.4e turns, bound %.4e turns\n", std::fabs(finalAngle - shortWay), finalBound);
 
-	FOCCheck::Report("position: the final angle is the short way, within the bound", std::fabs(finalTurns - shortWay), bound, __LINE__);
-	FOCCheck::Expect(travel < 0.0, "position: the travel is backwards across the turn", __LINE__);
+	FOCCheck::Expect(angleInside, "position: every tick of the shaft angle within its bound of the model", __LINE__);
+	FOCCheck::Expect(speedInside, "position: every tick of the speed within its bound of the model", __LINE__);
+	FOCCheck::Expect(shortWayHolds, "position: the travel never goes the long way (the angle stays below the bound of zero)", __LINE__);
+	FOCCheck::Expect(modelLargest <= 0.0, "position: the model's travel stays in the short direction (no angle above zero)", __LINE__);
+	FOCCheck::Report("position: the final angle is -0.1 turns within its bound", std::fabs(finalAngle - shortWay), finalBound, __LINE__);
+	FOCCheck::Expect(finalAngle < 0.0, "position: the travel is backwards across the turn", __LINE__);
 
 	return FOCCheck::Finish();
 }
