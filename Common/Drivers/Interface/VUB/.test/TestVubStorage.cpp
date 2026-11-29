@@ -1,5 +1,7 @@
 #include <Utilities/Memory/.test/SimCheck.h>
 #include <Drivers/Interface/VUB/Storage.h>
+#include <Utilities/Buffer/PacketQueue.h>
+#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/Memory/Heap.h>
 #include <Utilities/Memory/Storage.h>
 #include <cstddef>
@@ -8,8 +10,9 @@
 #include <utility>
 
 
-// The storages of the VUB layers: an enabled storage whose policy has no memory is not ready, and its spans are empty, so a caller
-// that does not check Ready() gets no elements. The heap's host definitions come from the Memory simulation's check header.
+// The storages of the VUB stack: an enabled storage whose policy has no memory is not ready, and refuses its writes, so a caller that does
+// not check Ready() gets no elements. The rings and queues are the shared classes, which carry the same checks; the timed ring is VUB's own.
+// The heap's host definitions come from the Memory simulation's check header.
 
 
 #define SIM_EXPECT(condition) SIM_CHECK(condition)
@@ -39,39 +42,48 @@ void TestBufferFromHeapReady() {
 }
 
 
-void TestRingStorageFromHeapTooSmall() {
-	VUB::RingStorage<true, 512, 4, Memory::FromHeap<vubStorageTinyHeap>> ring;
+void TestRingFromHeapTooSmall() {
+	RingBuffer<uint8, 512, Memory::FromHeap<vubStorageTinyHeap>, RingAccess::singleWriter> ring;
 	SIM_EXPECT(!ring.Ready());
-	SIM_EXPECT(ring.Span().size() == 0);
+	SIM_EXPECT(ring.Push(static_cast<uint8>(1)) == ResultStatus::notReady);
+	SIM_EXPECT(ring.Size() == 0);
 }
 
 
-void TestStampStorageFromHeapTooSmall() {
-	VUB::StampStorage<true, 64, 5, Memory::FromHeap<vubStorageTinyHeap>> stamps;
-	SIM_EXPECT(!stamps.Ready());
-	SIM_EXPECT(stamps.Span().size() == 0);
-	SIM_EXPECT(std::as_const(stamps).Span().size() == 0);
+void TestTimedRingFromHeapTooSmall() {
+	VUB::TimedRing<512, Memory::FromHeap<vubStorageTinyHeap>> timed;
+	SIM_EXPECT(!timed.Ready());
+	SIM_EXPECT(timed.Push(1, 2) == ResultStatus::notReady);
+	SIM_EXPECT(timed.Size() == 0);
 }
 
 
-void TestQueueStorageFromHeapTooSmall() {
-	VUB::QueueStorage<true, 8, 64, 6, Memory::FromHeap<vubStorageTinyHeap>> queue;
+void TestTimedRingFromHeapReady() {
+	VUB::TimedRing<16, Memory::FromHeap<vubStorageHeap>> timed;
+	SIM_EXPECT(timed.Ready());
+	SIM_EXPECT(timed.Push(7, 1234) == ResultStatus::ok);
+	uint8 value = 0;
+	uint32 stamp = 0;
+	SIM_EXPECT(timed.Pop(value, stamp) == ResultStatus::ok);
+	SIM_EXPECT(value == 7);
+	SIM_EXPECT(stamp == 1234);
+	SIM_EXPECT(timed.Pop(value, stamp) == ResultStatus::empty);
+}
+
+
+void TestPacketQueueFromHeapTooSmall() {
+	PacketQueue<8, 64, Memory::FromHeap<vubStorageTinyHeap>, RingAccess::callerLocked> queue;
 	SIM_EXPECT(!queue.Ready());
-	VUB::QueueView view = queue.View();
-	SIM_EXPECT(view.bytes.size() == 0);
-	SIM_EXPECT(view.lengths.size() == 0);
-	SIM_EXPECT(view.flags.size() == 0);
-	SIM_EXPECT(view.slotBytes == 64);
+	const uint8 one[] = {1};
+	SIM_EXPECT(queue.Push(std::span<const uint8>(one, 1), 0) == ResultStatus::notReady);
+	SIM_EXPECT(queue.Count() == 0);
 }
 
 
-void TestQueueStorageFromHeapReady() {
-	VUB::QueueStorage<true, 4, 16, 7, Memory::FromHeap<vubStorageHeap>> queue;
+void TestPacketQueueFromHeapReady() {
+	PacketQueue<4, 16, Memory::FromHeap<vubStorageHeap>, RingAccess::callerLocked> queue;
 	SIM_EXPECT(queue.Ready());
-	VUB::QueueView view = queue.View();
-	SIM_EXPECT(view.bytes.size() == 64);
-	SIM_EXPECT(view.lengths.size() == 4);
-	SIM_EXPECT(view.flags.size() == 4);
+	SIM_EXPECT(queue.Count() == 0);
 }
 
 
@@ -80,18 +92,19 @@ void TestDisabledStoragesAreReady() {
 	SIM_EXPECT(buffer.Ready());
 	SIM_EXPECT(buffer.Span().size() == 0);
 
-	VUB::QueueStorage<false, 8, 64, 9, Memory::FromHeap<vubStorageTinyHeap>> queue;
-	SIM_EXPECT(queue.Ready());
+	VUB::Disabled<9> disabled;
+	SIM_EXPECT(disabled.Ready());
 }
 
 
 int main() {
 	TestBufferFromHeapTooSmall();
 	TestBufferFromHeapReady();
-	TestRingStorageFromHeapTooSmall();
-	TestStampStorageFromHeapTooSmall();
-	TestQueueStorageFromHeapTooSmall();
-	TestQueueStorageFromHeapReady();
+	TestRingFromHeapTooSmall();
+	TestTimedRingFromHeapTooSmall();
+	TestTimedRingFromHeapReady();
+	TestPacketQueueFromHeapTooSmall();
+	TestPacketQueueFromHeapReady();
 	TestDisabledStoragesAreReady();
 	return MemorySim::Finish("TestVubStorage");
 }

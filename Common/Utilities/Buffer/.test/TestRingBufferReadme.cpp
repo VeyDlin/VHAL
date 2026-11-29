@@ -108,12 +108,24 @@ void TransactionalReads() {
 }
 
 
+void TryPushPop() {
+	RingBuffer<uint8, 16> ring;
+	VHAL_CHECK(ring.TryPush(static_cast<uint8>(0x42)));
+
+	uint8 byte = 0;
+	VHAL_CHECK(ring.TryPop(byte));
+	VHAL_CHECK_EQ(byte, static_cast<uint8>(0x42));
+	VHAL_CHECK(!ring.TryPop(byte));
+}
+
+
 int main() {
 	QuickStart();
 	BasicPushPop();
 	PushPointer();
 	PeekAndIndex();
 	TransactionalReads();
+	TryPushPop();
 
 	return VhalCheck::Finish("TestRingBufferReadme");
 }

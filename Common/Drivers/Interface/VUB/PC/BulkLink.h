@@ -6,6 +6,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -602,8 +603,9 @@ private:
 		}
 
 		timeval wait{};
-		wait.tv_sec = static_cast<time_t>(milliseconds / 1000);
-		wait.tv_usec = static_cast<suseconds_t>((milliseconds % 1000) * 1000);
+		Ticks::Split split = Ticks::SplitMs(milliseconds);
+		wait.tv_sec = static_cast<time_t>(split.seconds);
+		wait.tv_usec = static_cast<suseconds_t>(split.microseconds);
 		libusb_handle_events_timeout_completed(context, &wait, nullptr);
 #endif
 	}

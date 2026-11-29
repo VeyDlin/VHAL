@@ -1,4 +1,5 @@
 #include "SimCheck.h"
+#include "WaitLimit.h"
 #include <Drivers/Interface/VUB/Framing/Cobs.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/PC/TcpLink.h>
@@ -54,7 +55,7 @@ using TcpStack = VUB::Stack<+[] {
 // Processes both stacks until both links are up. Returns false when they are not up after a while.
 template<typename StackType>
 bool WaitUp(StackType& first, StackType& second) {
-	for (int step = 0; step < 1000; step++) {
+	for (VubWait::PcWaitLimit limit; !limit.Passed();) {
 		first.Process();
 		second.Process();
 		if (first.LinkUp() && second.LinkUp()) {
@@ -71,7 +72,7 @@ bool WaitUp(StackType& first, StackType& second) {
 // Processes both stacks until the handler has counted the given number of packets.
 template<typename StackType>
 bool RunUntilReceived(StackType& first, StackType& second, std::size_t count) {
-	for (int step = 0; step < 1000; step++) {
+	for (VubWait::PcWaitLimit limit; !limit.Passed();) {
 		first.Process();
 		second.Process();
 		if (tcpReceivedCount >= count) {
@@ -88,7 +89,7 @@ bool RunUntilReceived(StackType& first, StackType& second, std::size_t count) {
 // Processes both stacks until the link of the first is down, after the peer closed it.
 template<typename StackType>
 bool RunUntilDown(StackType& first, StackType& second) {
-	for (int step = 0; step < 1000; step++) {
+	for (VubWait::PcWaitLimit limit; !limit.Passed();) {
 		first.Process();
 		second.Process();
 		if (!first.LinkUp()) {
@@ -158,8 +159,8 @@ inline void DisconnectAndReconnect() {
 }
 
 
-// A connection to a port with nothing listening is refused: within a bounded number of steps the link is no longer connecting, and it is
-// not up. Connect then works again on the same link, and a connection to a listener comes up.
+// A connection to a port with nothing listening is refused: the link stops connecting within VubWait::PcWaitLimit, and it is not up
+// then. Connect then works again on the same link, and a connection to a listener comes up.
 inline void RefusedConnect() {
 	VUB::PC::TcpLink probe;
 	SIM_EXPECT(probe.Listen("127.0.0.1", 0) == ResultStatus::ok);
@@ -170,7 +171,7 @@ inline void RefusedConnect() {
 	TcpStack lonelyStack(lonelyLink);
 	SIM_EXPECT(lonelyLink.Connect("127.0.0.1", port) == ResultStatus::ok);
 	bool settled = false;
-	for (int step = 0; step < 200 && !settled; step++) {
+	for (VubWait::PcWaitLimit limit; !settled && !limit.Passed();) {
 		lonelyStack.Process();
 		settled = !lonelyLink.IsConnecting();
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -210,7 +211,7 @@ inline void ConnectsByName() {
 	TcpStack lonelyStack(lonelyLink);
 	SIM_EXPECT(lonelyLink.Connect("localhost", closedPort) == ResultStatus::ok);
 	bool settled = false;
-	for (int step = 0; step < 400 && !settled; step++) {
+	for (VubWait::PcWaitLimit limit; !settled && !limit.Passed();) {
 		lonelyStack.Process();
 		settled = !lonelyLink.IsConnecting();
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));

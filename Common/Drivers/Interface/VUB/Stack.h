@@ -7,18 +7,26 @@
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
-#include <Utilities/CompileTime/Require.h>
-#include <Drivers/Interface/VUB/Ring.h>
 #include <Drivers/Interface/VUB/Storage.h>
 #include <System/System.h>
+#include <Utilities/Buffer/CopyBytes.h>
+#include <Utilities/Buffer/PacketQueue.h>
+#include <Utilities/Buffer/RingBuffer.h>
+#include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+
+// winbase.h defines a Win16 GetFreeSpace macro. It is undefined here and not restored, so GetFreeSpace() stays callable after windows.h.
+#undef GetFreeSpace
 
 namespace VUB {
 
@@ -321,9 +329,9 @@ public:
 	// The send queue: zero is no queue, and the packets are given to the link in the call (see Send).
 	static constexpr std::size_t sendQueue = Builder::SendQueueOf(built.settings);
 	static constexpr bool sendQueued = sendQueue > 0;
-	static constexpr std::size_t sendSlots = sendQueue + 1;
-	static constexpr std::size_t ringSlots = built.settings.receiveRing + 1;
-	static constexpr std::size_t receiveSlots = built.settings.receiveQueue + 1;
+	static constexpr uint16 sendCapacity = static_cast<uint16>(sendQueue);
+	static constexpr uint16 ringCapacity = static_cast<uint16>(built.settings.receiveRing);
+	static constexpr uint16 receiveCapacity = static_cast<uint16>(built.settings.receiveQueue);
 	static constexpr std::size_t perProcess = built.settings.perProcess;
 	static constexpr void (*receiveFn)(const Meta&, std::span<const uint8>) = built.settings.receiveFn;
 	static constexpr uint32 (*clockFn)() = built.settings.clockFn;
@@ -332,7 +340,7 @@ public:
 	// The staging ring exists only on a concurrent stack that has a StageQueue.
 	static constexpr std::size_t stageQueue = built.settings.stageQueue;
 	static constexpr bool stageQueued = concurrent && stageQueue > 0;
-	static constexpr std::size_t stageSlots = stageQueue + 1;
+	static constexpr uint16 stageCapacity = static_cast<uint16>(stageQueue);
 	// A chain with a layer keeps one bit per layer (HoldMask). A layer's send that the link refused as busy sets the layer's bit. While a bit
 	// is set, the application's packets wait, and so do the sends of the layers above the layer of that bit. ProcessLayers clears a layer's
 	// bit ahead of the layer's Process, so a bit holds for one Process at most.
@@ -347,7 +355,11 @@ public:
 	static constexpr std::size_t requestsIndex = Builder::RequestsIndex();
 
 
-	explicit Stack(LinkType& linkObject) : link(&linkObject), detach(link), receiverDetach(link), blocks(MakeBlocks(std::make_index_sequence<count>{})) {
+	constexpr explicit Stack(LinkType& linkObject)
+		: link(&linkObject)
+		, detach(link)
+		, receiverDetach(link)
+		, blocks(MakeBlocks(std::make_index_sequence<count>{})) {
 		if constexpr (hasLinkState) {
 			LinkRecord& record = linkRecord.Get();
 			record.reportedUp = !linkReports;
@@ -460,9 +472,9 @@ public:
 		bool stored = false;
 		if constexpr (framingTimed) {
 			uint32 stamp = clockFn();
-			stored = TimedRingPush(ring.indexes, ring.Span(), stamps.Span(), byte, stamp);
+			stored = timed.TryPush(byte, stamp);
 		} else {
-			stored = ByteRingPush(ring.indexes, ring.Span(), byte);
+			stored = ring.TryPush(byte);
 		}
 
 		if (stored) {
@@ -477,10 +489,10 @@ public:
 	// type: a chain with two of them is a compile error, since Find would have to pick one. Only a block that is in the chain has a member
 	// here, so a chain without it has no code.
 	template<typename Block>
-	StoredElement<BlockIndexOf<Tuple, Block>(), Storage>& Find() {
-		constexpr std::size_t index = BlockIndexOf<Tuple, Block>();
+	StoredElement<TypeList::IndexWhere<Tuple>(BlockIs<Block>{}), Storage>& Find() {
+		constexpr std::size_t index = TypeList::IndexWhere<Tuple>(BlockIs<Block>{});
 		static_assert(index < count, "the chain has no block of this type");
-		static_assert(CountBlocksOf<Block>(std::make_index_sequence<count>{}) <= 1,
+		static_assert(TypeList::CountWhere<Tuple>(BlockIs<Block>{}) <= 1,
 			"the chain has more than one block of this type: Find cannot tell them apart, so the chain holds each type once");
 		return std::get<index>(blocks);
 	}
@@ -495,7 +507,7 @@ public:
 			}
 		}
 
-		ResultStatus status = QueuePush(rxQueue.indexes, rxQueue.View(), packet, 0);
+		ResultStatus status = rxQueue.Push(packet, 0);
 		if (status == ResultStatus::messageTooLong) {
 			DropIsr(&DropState::tooLongIsr);
 		} else if (status == ResultStatus::busy) {
@@ -515,8 +527,7 @@ public:
 		static_cast<DropCounts&>(snapshot) = state;
 		snapshot.ringFull = state.ringFullIsr;
 		snapshot.queueFull = state.queueFullIsr;
-		uint32 tooLongTotal = static_cast<uint32>(state.tooLong) + state.tooLongIsr;
-		snapshot.tooLong = tooLongTotal > 65535 ? 65535 : static_cast<uint16>(tooLongTotal);
+		AddDrops(snapshot.tooLong, state.tooLongIsr);
 		snapshot.linkDown = state.linkDown;
 		return snapshot;
 	}
@@ -546,7 +557,10 @@ public:
 		static_assert(Index < count, "the chain has no block at this index");
 		static_assert(std::tuple_element_t<(Index < count ? Index : 0), Tuple>::kind == BlockKind::layer,
 			"LayerOutbox is for a layer: the block at this index is not a layer");
-		static_assert(!concurrent, "LayerOutbox is for a stack that is not concurrent: on a concurrent stack a layer sends from its own Process, and the application sends through Stack::Send");
+		static_assert(
+			!concurrent,
+			"LayerOutbox is for a stack that is not concurrent: on a concurrent stack a layer sends from its own Process, "
+			"and the application sends through Stack::Send");
 		return Outbox(this, &Stack::template AppSendThunk<Index + 1>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
 	}
 
@@ -646,13 +660,25 @@ private:
 	[[no_unique_address]] Buffer<streamLink && hasFraming, framedBytes, 6, Policy> framed;
 	[[no_unique_address]] State<streamLink && hasFraming, FramedState, 7> framedState;
 	[[no_unique_address]] std::conditional_t<framesResent, FrameMark, NoFrameMark> frameMark{};
-	[[no_unique_address]] QueueStorage<sendQueued, sendSlots, packetBytes, 8, Policy> control;
-	[[no_unique_address]] QueueStorage<stageQueued, stageSlots, stageBytes, 16, Policy> staged;
-	[[no_unique_address]] QueueStorage<peersReport && sendQueued, sendSlots, packetBytes, 14, Policy> ownQueue;
+	// The control and own queues are written and read by the main context only (the sends of the layers run in Process), so the caller holds
+	// the serialization. The staging queue is written by any task inside StageSend's critical section, and read inside its own.
+	[[no_unique_address]] std::conditional_t<sendQueued, PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>, Disabled<8>> control;
+	[[no_unique_address]] std::conditional_t<stageQueued, PacketQueue<stageBytes, stageCapacity, Policy, RingAccess::callerLocked>, Disabled<16>> staged;
+	[[no_unique_address]] std::conditional_t<
+		peersReport && sendQueued,
+		PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>,
+		Disabled<14>> ownQueue;
 	[[no_unique_address]] Buffer<true, receiveBytes, 9, Policy> rx;
-	[[no_unique_address]] RingStorage<streamLink, ringSlots, 10, Policy> ring;
-	[[no_unique_address]] StampStorage<framingTimed, ringSlots, 13, Policy> stamps;
-	[[no_unique_address]] QueueStorage<!streamLink, receiveSlots, receiveBytes, 11, Policy> rxQueue;
+	// The receive ring and the receive queue are written by the receive interrupt and read by the main context.
+	[[no_unique_address]] std::conditional_t<
+		streamLink && !framingTimed,
+		RingBuffer<uint8, ringCapacity, Policy, RingAccess::singleWriter>,
+		Disabled<10>> ring;
+	[[no_unique_address]] std::conditional_t<framingTimed, TimedRing<ringCapacity, Policy>, Disabled<13>> timed;
+	[[no_unique_address]] std::conditional_t<
+		!streamLink,
+		PacketQueue<receiveBytes, receiveCapacity, Policy, RingAccess::singleWriter>,
+		Disabled<11>> rxQueue;
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
 	[[no_unique_address]] State<countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<layerHolds, HoldState, 18> holdState;
@@ -662,7 +688,7 @@ private:
 	// Whether the storage of the stack itself is ready. A storage that is not built has no memory to lack, and is ready.
 	bool StorageReady() const {
 		return sendA.Ready() && sendB.Ready() && pulled.Ready() && held.Ready() && framed.Ready() && control.Ready() && staged.Ready()
-			&& ownQueue.Ready() && rx.Ready() && ring.Ready() && stamps.Ready() && rxQueue.Ready();
+			&& ownQueue.Ready() && rx.Ready() && ring.Ready() && timed.Ready() && rxQueue.Ready();
 	}
 
 
@@ -768,7 +794,7 @@ private:
 				return ResultStatus::busy;
 			}
 
-			if (QueueFull(control.indexes, sendSlots)) {
+			if (control.Full()) {
 				return ResultStatus::busy;
 			}
 
@@ -1009,7 +1035,7 @@ private:
 			}
 		}
 
-		return QueuePush(staged.indexes, staged.View(), payload, meta.flags);
+		return staged.Push(payload, meta.flags);
 	}
 
 
@@ -1025,7 +1051,7 @@ private:
 			}
 
 			if constexpr (sendQueued) {
-				if (QueueFull(control.indexes, sendSlots)) {
+				if (control.Full()) {
 					return;
 				}
 
@@ -1066,7 +1092,7 @@ private:
 	// The read of the indexes is in a short critical section, since another task's push writes the head.
 	bool StagedFront(std::span<const uint8>& packet, uint8& flags) {
 		System::CriticalSection(true);
-		bool found = QueueFront(staged.indexes, staged.View(), packet, flags);
+		bool found = staged.Front(packet, flags) == ResultStatus::ok;
 		System::CriticalSection(false);
 		return found;
 	}
@@ -1075,7 +1101,7 @@ private:
 	// Drops the oldest staged packet, in a short critical section: the tail is one of the indexes a push reads.
 	void StagedPop() {
 		System::CriticalSection(true);
-		QueuePop(staged.indexes, stageSlots);
+		staged.Pop();
 		System::CriticalSection(false);
 	}
 
@@ -1083,7 +1109,7 @@ private:
 	// Gives each layer that declares wantsOwner the address of the layer, to the Reliable layer below it. The chain's options gave that
 	// layer the owner handlers (WiredOptionsOf), so its outcomes and restarts reach the layer with the owner pointer.
 	template<std::size_t Index>
-	void SetOwners() {
+	constexpr void SetOwners() {
 		if constexpr (Index < count) {
 			using Entry = std::tuple_element_t<Index, Tuple>;
 			if constexpr (Entry::WantsOwner()) {
@@ -1146,9 +1172,9 @@ private:
 	void NoteReceiveFill() {
 		if constexpr (highWater) {
 			if constexpr (streamLink) {
-				RaiseHighWater(highWaterState.Get().ring, SlotsHeld(ring.indexes, ringSlots));
+				RaiseHighWater(highWaterState.Get().ring, ReceiveRingSize());
 			} else {
-				RaiseHighWater(highWaterState.Get().ring, SlotsHeld(rxQueue.indexes, receiveSlots));
+				RaiseHighWater(highWaterState.Get().ring, rxQueue.Count());
 			}
 		}
 	}
@@ -1158,7 +1184,7 @@ private:
 	void NoteControlFill(ResultStatus status) {
 		if constexpr (highWater && sendQueued) {
 			if (status == ResultStatus::ok) {
-				RaiseHighWater(highWaterState.Get().control, SlotsHeld(control.indexes, sendSlots));
+				RaiseHighWater(highWaterState.Get().control, control.Count());
 			}
 		}
 	}
@@ -1169,17 +1195,17 @@ private:
 		if constexpr (sendQueued) {
 			if constexpr (peersReport) {
 				if (lane == Lane::own) {
-					return QueuePush(ownQueue.indexes, ownQueue.View(), packet, meta.flags);
+					return ownQueue.Push(packet, meta.flags);
 				}
 			}
 
 			if (lane == Lane::control) {
 				if constexpr (highWater) {
-					ResultStatus status = QueuePush(control.indexes, control.View(), packet, meta.flags);
+					ResultStatus status = control.Push(packet, meta.flags);
 					NoteControlFill(status);
 					return status;
 				} else {
-					return QueuePush(control.indexes, control.View(), packet, meta.flags);
+					return control.Push(packet, meta.flags);
 				}
 			}
 		} else {
@@ -1193,7 +1219,7 @@ private:
 		}
 
 		if constexpr (hasBulk) {
-			CopyBytes(packet.data(), packet.size(), held.Span().data());
+			CopyBytes(held.Span().data(), packet.data(), packet.size());
 			heldState.Get().length = static_cast<uint16>(packet.size());
 			heldState.Get().flags = meta.flags;
 			heldState.Get().slot = HeldState::heldSlot;
@@ -1261,10 +1287,10 @@ private:
 	// its time, and is then polled with the time of this call, so a frame that ends in silence comes out.
 	void DrainRing(uint32 now) {
 		if constexpr (streamLink) {
-			uint8 value = 0;
 			if constexpr (framingTimed) {
+				uint8 value = 0;
 				uint32 stamp = 0;
-				while (TimedRingPop(ring.indexes, ring.Span(), stamps.Span(), value, stamp)) {
+				while (timed.TryPop(value, stamp)) {
 					std::size_t length = 0;
 					FrameStatus state = std::get<framingIndex>(blocks).Push(value, stamp, rx.Span(), length);
 					HandleFrame(state, length);
@@ -1274,7 +1300,8 @@ private:
 				FrameStatus state = std::get<framingIndex>(blocks).Poll(now, rx.Span(), length);
 				HandleFrame(state, length);
 			} else {
-				while (ByteRingPop(ring.indexes, ring.Span(), value)) {
+				uint8 value = 0;
+				while (ring.TryPop(value)) {
 					std::size_t length = 0;
 					FrameStatus state = std::get<framingIndex>(blocks).Push(value, rx.Span(), length);
 					HandleFrame(state, length);
@@ -1305,13 +1332,13 @@ private:
 	// The stored blocks, built in chain order. A block that declares Configured is default-constructed, since its options are in its type.
 	// Any other block is built from its options, which are read from the chain value, so a configured block never reads the chain.
 	template<std::size_t... Index>
-	static Storage MakeBlocks(std::index_sequence<Index...>) {
+	static constexpr Storage MakeBlocks(std::index_sequence<Index...>) {
 		return Storage(MakeStored<Index>()...);
 	}
 
 
 	template<std::size_t Index>
-	static StoredAt<Index> MakeStored() {
+	static constexpr StoredAt<Index> MakeStored() {
 		using Entry = std::tuple_element_t<Index, Tuple>;
 		if constexpr (Entry::kind == BlockKind::link) {
 			return None{};
@@ -1325,23 +1352,16 @@ private:
 	}
 
 
-	// The number of blocks of type Block in the chain.
-	template<typename Block, std::size_t... Index>
-	static constexpr std::size_t CountBlocksOf(std::index_sequence<Index...>) {
-		return (0 + ... + (std::is_same_v<typename std::tuple_element_t<Index, Tuple>::BlockType, Block> ? 1 : 0));
-	}
-
-
 	// Takes the received packets out of the queue. A packet link only.
 	void DrainQueue() {
 		if constexpr (!streamLink) {
 			std::span<const uint8> packet;
 			uint8 flags = 0;
-			while (QueueFront(rxQueue.indexes, rxQueue.View(), packet, flags)) {
+			while (rxQueue.Front(packet, flags) == ResultStatus::ok) {
 				std::size_t length = packet.size();
 				std::span<uint8> slot = rx.Span();
-				CopyBytes(packet.data(), length, slot.data());
-				QueuePop(rxQueue.indexes, receiveSlots);
+				CopyBytes(slot.data(), packet.data(), length);
+				rxQueue.Pop();
 				ReceivePacket(slot.first(length));
 			}
 		}
@@ -1433,7 +1453,7 @@ private:
 		}
 
 		std::span<uint8> slot = self->rx.Span();
-		CopyBytes(packet.data(), packet.size(), slot.data());
+		CopyBytes(slot.data(), packet.data(), packet.size());
 		return self->template ReceiveBelow<Index>(slot.first(packet.size()));
 	}
 
@@ -1487,11 +1507,11 @@ private:
 
 		if constexpr (sendQueued) {
 			if constexpr (peersReport) {
-				if (QueueFull(ownQueue.indexes, sendSlots)) {
+				if (ownQueue.Full()) {
 					return ResultStatus::busy;
 				}
 			} else {
-				if (QueueFull(control.indexes, sendSlots)) {
+				if (control.Full()) {
 					return ResultStatus::busy;
 				}
 			}
@@ -1562,9 +1582,9 @@ private:
 	static std::size_t RoomThunk(void* owner) {
 		Stack* self = static_cast<Stack*>(owner);
 		if constexpr (streamLink) {
-			return SlotsFree(self->ring.indexes, ringSlots);
+			return self->ReceiveRingFree();
 		} else {
-			return SlotsFree(self->rxQueue.indexes, receiveSlots);
+			return static_cast<std::size_t>(receiveCapacity - self->rxQueue.Count());
 		}
 	}
 
@@ -1621,7 +1641,7 @@ private:
 	void DropOnDown() {
 		LinkRecord& record = linkRecord.Get();
 		if constexpr (streamLink) {
-			DropLinkDown(ByteRingClear(ring.indexes, ringSlots));
+			DropLinkDown(ReceiveRingClear());
 		}
 
 		if constexpr (streamLink && hasFraming) {
@@ -1643,10 +1663,10 @@ private:
 
 		if (whileDown == Down::Fail) {
 			if constexpr (sendQueued) {
-				DropQueued(control.indexes, control.View(), sendSlots);
+				DropQueued(control);
 				if constexpr (peersReport) {
 					if (!record.linkUp) {
-						DropQueued(ownQueue.indexes, ownQueue.View(), sendSlots);
+						DropQueued(ownQueue);
 					}
 				}
 			}
@@ -1666,9 +1686,9 @@ private:
 	// its requester has closed does not reach the link. A copy dropped here is not counted: the layer keeps the packet.
 	void DropResent() {
 		if constexpr (sendQueued) {
-			QueueDropFlagged(control.indexes, control.View(), sendSlots, Meta::ResentBelowFlag);
+			control.DropFlagged(Meta::ResentBelowFlag);
 			if constexpr (peersReport) {
-				QueueDropFlagged(ownQueue.indexes, ownQueue.View(), sendSlots, Meta::ResentBelowFlag);
+				ownQueue.DropFlagged(Meta::ResentBelowFlag);
 			}
 		}
 
@@ -1682,12 +1702,39 @@ private:
 
 
 	// Drops every packet a queue holds, and counts each one as dropped.
-	void DropQueued(Indexes& indexes, const QueueView& view, std::size_t slotCount) {
-		std::span<const uint8> packet;
-		uint8 flags = 0;
-		while (QueueFront(indexes, view, packet, flags)) {
-			QueuePop(indexes, slotCount);
-			DropLinkDown(1);
+	template<typename Queue>
+	void DropQueued(Queue& queue) {
+		DropLinkDown(queue.Drop(queue.Count()));
+	}
+
+
+	// The bytes the receive ring holds, of a byte-stream link. A snapshot, for the high-water mark and the room the link sees.
+	uint16 ReceiveRingSize() const {
+		if constexpr (framingTimed) {
+			return timed.Size();
+		} else {
+			return ring.Size();
+		}
+	}
+
+
+	// The room of the receive ring, of a byte-stream link.
+	std::size_t ReceiveRingFree() const {
+		if constexpr (framingTimed) {
+			return timed.GetFreeSpace();
+		} else {
+			return ring.GetFreeSpace();
+		}
+	}
+
+
+	// Drops the bytes the receive ring holds at the call, of a byte-stream link, and returns how many there were. Drop reads the held
+	// count once, so a byte the receive interrupt stores after the call stays in the ring for the next frame.
+	std::size_t ReceiveRingClear() {
+		if constexpr (framingTimed) {
+			return timed.Drop(ringCapacity);
+		} else {
+			return ring.Drop(ringCapacity);
 		}
 	}
 
@@ -1920,12 +1967,12 @@ private:
 			uint8 flags = 0;
 			if constexpr (sendQueued) {
 				if constexpr (peersReport) {
-					if (QueueFront(ownQueue.indexes, ownQueue.View(), packet, flags)) {
+					if (ownQueue.Front(packet, flags) == ResultStatus::ok) {
 						if (!Offer(packet, flags, now, true)) {
 							return;
 						}
 
-						QueuePop(ownQueue.indexes, sendSlots);
+						ownQueue.Pop();
 						sentPackets++;
 						continue;
 					}
@@ -1937,12 +1984,12 @@ private:
 			}
 
 			if constexpr (sendQueued) {
-				if (QueueFront(control.indexes, control.View(), packet, flags)) {
+				if (control.Front(packet, flags) == ResultStatus::ok) {
 					if (!Offer(packet, flags, now, false)) {
 						return;
 					}
 
-					QueuePop(control.indexes, sendSlots);
+					control.Pop();
 					sentPackets++;
 					continue;
 				}

@@ -1,25 +1,30 @@
 #pragma once
-#include <Drivers/Interface/VUB/Ring.h>
+#include <Utilities/Buffer/RingIndexes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Memory/Storage.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
 #include <span>
+
+// winbase.h defines a Win16 GetFreeSpace macro. It is undefined here and not restored, so GetFreeSpace() stays callable after windows.h.
+#undef GetFreeSpace
 
 namespace VUB {
 
 
 // Storage that exists only when the stack has a use for it. A disabled storage has no members, so a member of that type declared
-// [[no_unique_address]] takes no RAM. Tag gives each storage its own type, so two disabled ones may share an address. The bytes of a buffer
-// are not set when the stack is built: they are written ahead of each read, and the indexes say which of them are.
+// [[no_unique_address]] takes no RAM. Tag gives each stand-in its own type, so two disabled ones may share an address. The bytes of a
+// buffer are not set when the stack is built: they are written ahead of each read, and the indexes say which of them are.
 //
-// The elements of an enabled storage are kept in Policy::Storage, a memory policy of Memory (Memory::Inside by default, which keeps them in
-// the stack object). The accessors give spans of the elements, whatever the policy.
+// The rings and the queues of the stack are the shared RingBuffer and PacketQueue (Utilities/Buffer), in the access mode of their
+// contexts. The timed ring below is the one shape the shared classes do not hold: a byte with the time it was received, in two arrays
+// that one shared index core (RingCursor) keeps in step.
 
 
 // A byte buffer of Bytes bytes, or nothing.
 template<bool Enabled, std::size_t Bytes, std::size_t Tag, typename Policy = Memory::Inside>
 struct Buffer {
-	typename Policy::template Storage<uint8, Bytes> bytes;
+	typename Policy::template Storage<uint8, Bytes> bytes{};
 
 
 	bool Ready() const {
@@ -70,12 +75,12 @@ struct State {
 	T value{};
 
 
-	T& Get() {
+	constexpr T& Get() {
 		return value;
 	}
 
 
-	const T& Get() const {
+	constexpr const T& Get() const {
 		return value;
 	}
 };
@@ -86,119 +91,116 @@ struct State<false, T, Tag> {
 };
 
 
-// A byte ring of Slots slots (Slots - 1 bytes are held), or nothing.
-template<bool Enabled, std::size_t Slots, std::size_t Tag, typename Policy = Memory::Inside>
-struct RingStorage {
-	typename Policy::template Storage<uint8, Slots> slots;
-	Indexes indexes;
-
-
-	bool Ready() const {
-		return slots.Ready();
-	}
-
-
-	std::span<uint8> Span() {
-		if (!Ready()) {
-			return std::span<uint8>();
-		}
-
-		return std::span<uint8>(slots.Data(), Slots);
-	}
-};
-
-
-template<std::size_t Slots, std::size_t Tag, typename Policy>
-struct RingStorage<false, Slots, Tag, Policy> {
+// The stand-in of a storage that the stack does not enable. It has no members and is ready, so the stack checks the readiness of every
+// storage the same way.
+template<std::size_t Tag>
+struct Disabled {
 	constexpr bool Ready() const {
 		return true;
 	}
 };
 
 
-// The receive time of each byte of a ring of Slots slots, or nothing. Only a chain whose framing uses time has it.
-template<bool Enabled, std::size_t Slots, std::size_t Tag, typename Policy = Memory::Inside>
-struct StampStorage {
-	typename Policy::template Storage<uint32, Slots> stamps;
+// A byte ring whose bytes carry the time they were received. Capacity bytes are held, in a storage of Capacity + 1 bytes and as many
+// stamps. The producer (the receive interrupt) writes the byte and its stamp and then the head; the consumer (the main context) reads
+// both and then the tail. The indexes are the shared RingCursor in its singleWriter form, so the two arrays need no critical section.
+template<uint16 Capacity, typename Policy = Memory::Inside>
+class TimedRing {
+	static_assert(Capacity > 0, "TimedRing with a capacity of 0 is forbidden");
+	static_assert(Capacity < 65535, "TimedRing keeps Capacity + 1 slots: Capacity must be below 65535");
 
 
+public:
 	bool Ready() const {
-		return stamps.Ready();
+		return bytes.Ready() && stamps.Ready();
 	}
 
 
-	std::span<uint32> Span() {
+	// Producer: the byte and the time it was received. filled when the ring holds Capacity bytes.
+	ResultStatus Push(uint8 value, uint32 stamp) {
 		if (!Ready()) {
-			return std::span<uint32>();
+			return ResultStatus::notReady;
 		}
 
-		return std::span<uint32>(stamps.Data(), Slots);
-	}
-
-
-	std::span<const uint32> Span() const {
-		if (!Ready()) {
-			return std::span<const uint32>();
+		uint16 writeSlot = 0;
+		if (cursor.Room(Capacity, writeSlot) == 0) {
+			return ResultStatus::filled;
 		}
 
-		return std::span<const uint32>(stamps.Data(), Slots);
+		bytes.Data()[writeSlot] = value;
+		stamps.Data()[writeSlot] = stamp;
+		cursor.Produce(Capacity, writeSlot, 1);
+		return ResultStatus::ok;
 	}
-};
 
 
-template<std::size_t Slots, std::size_t Tag, typename Policy>
-struct StampStorage<false, Slots, Tag, Policy> {
-	constexpr bool Ready() const {
+	// Consumer: the oldest byte and its time. empty when the ring holds no byte.
+	ResultStatus Pop(uint8& value, uint32& stamp) {
+		uint16 readSlot = 0;
+		if (cursor.Available(Capacity, readSlot) == 0) {
+			return ResultStatus::empty;
+		}
+
+		value = bytes.Data()[readSlot];
+		stamp = stamps.Data()[readSlot];
+		cursor.Consume(Capacity, readSlot, 1);
+		return ResultStatus::ok;
+	}
+
+
+	// Producer: the byte and its time, or false when the ring is full or not ready. The inline per-byte form of Push.
+	_AInline bool TryPush(uint8 value, uint32 stamp) {
+		if (!Ready()) {
+			return false;
+		}
+
+		uint16 writeSlot = 0;
+		if (cursor.Room(Capacity, writeSlot) == 0) {
+			return false;
+		}
+
+		bytes.Data()[writeSlot] = value;
+		stamps.Data()[writeSlot] = stamp;
+		cursor.Produce(Capacity, writeSlot, 1);
 		return true;
 	}
 
 
-	std::span<uint32> Span() {
-		return std::span<uint32>();
-	}
-
-
-	std::span<const uint32> Span() const {
-		return std::span<const uint32>();
-	}
-};
-
-
-// A packet queue of Slots slots of SlotBytes bytes each (Slots - 1 packets are held), or nothing.
-template<bool Enabled, std::size_t Slots, std::size_t SlotBytes, std::size_t Tag, typename Policy = Memory::Inside>
-struct QueueStorage {
-	typename Policy::template Storage<uint8, Slots * SlotBytes> bytes;
-	typename Policy::template Storage<uint16, Slots> lengths;
-	typename Policy::template Storage<uint8, Slots> flags;
-	Indexes indexes;
-
-
-	bool Ready() const {
-		return bytes.Ready() && lengths.Ready() && flags.Ready();
-	}
-
-
-	// A queue that is not ready has empty spans, so a caller that does not check Ready() gets no elements.
-	QueueView View() {
-		if (!Ready()) {
-			return QueueView{std::span<uint8>(), std::span<uint16>(), std::span<uint8>(), SlotBytes};
+	// Consumer: the oldest byte and its time, or false when there is none. The inline per-byte form of Pop.
+	bool TryPop(uint8& value, uint32& stamp) {
+		uint16 readSlot = 0;
+		if (cursor.Available(Capacity, readSlot) == 0) {
+			return false;
 		}
 
-		return QueueView{
-			std::span<uint8>(bytes.Data(), Slots * SlotBytes),
-			std::span<uint16>(lengths.Data(), Slots),
-			std::span<uint8>(flags.Data(), Slots),
-			SlotBytes
-		};
-	}
-};
-
-
-template<std::size_t Slots, std::size_t SlotBytes, std::size_t Tag, typename Policy>
-struct QueueStorage<false, Slots, SlotBytes, Tag, Policy> {
-	constexpr bool Ready() const {
+		value = bytes.Data()[readSlot];
+		stamp = stamps.Data()[readSlot];
+		cursor.Consume(Capacity, readSlot, 1);
 		return true;
 	}
+
+
+	// Consumer: removes up to count of the oldest bytes and returns how many were removed.
+	uint16 Drop(uint16 count) {
+		return cursor.Drop(Capacity, count);
+	}
+
+
+	// The bytes held. A snapshot of both indexes.
+	uint16 Size() const {
+		return cursor.Size(Capacity);
+	}
+
+
+	uint16 GetFreeSpace() const {
+		return static_cast<uint16>(Capacity - Size());
+	}
+
+
+private:
+	typename Policy::template Storage<uint8, Capacity + 1> bytes{};
+	typename Policy::template Storage<uint32, Capacity + 1> stamps{};
+	RingCursor<true> cursor;
 };
 
 }

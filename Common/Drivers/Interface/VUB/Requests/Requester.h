@@ -11,9 +11,11 @@
 #include <Drivers/Interface/VUB/Requests/Handlers.h>
 #include <Drivers/Interface/VUB/Requests/Ticket.h>
 #include <Drivers/Interface/VUB/Requests/Wire.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -296,7 +298,7 @@ public:
 		if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
 				bool timed = TimedSlot(slot);
-				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Due(nowUs, slot.deadlineUs)) {
+				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs)) {
 					slot.Settle(DeadlineResultOf(slot));
 				}
 			}
@@ -586,8 +588,7 @@ public:
 			return ResultStatus::busy;
 		}
 
-		outgoing.Push(packet, flags);
-		return ResultStatus::ok;
+		return outgoing.Push(packet, flags);
 	}
 
 
@@ -596,30 +597,30 @@ public:
 	void DrainOutgoing(const Outbox& outbox) {
 		if constexpr (Plan::queued) {
 			while (true) {
-				const OutgoingPacket<Plan::largestPacket>* front = nullptr;
+				OutgoingPacket front;
 				{
 					RequestSection<true> section;
 					if (outgoing.Empty()) {
 						return;
 					}
 
-					front = &outgoing.Front();
-					if (PacketWanted(*front) == false) {
+					front = outgoing.Front();
+					if (PacketWanted(front) == false) {
 						outgoing.Pop();
 						continue;
 					}
 				}
 
 				Meta meta{};
-				meta.flags = front->flags;
-				ResultStatus status = outbox.Send(std::span<const uint8>(front->bytes.data(), front->length), meta);
+				meta.flags = front.flags;
+				ResultStatus status = outbox.Send(front.bytes, meta);
 				if (status == ResultStatus::busy) {
 					return;
 				}
 
 				RequestSection<true> section;
 				if (status != ResultStatus::ok) {
-					SettleRefused(*front, status);
+					SettleRefused(front, status);
 				}
 
 				outgoing.Pop();
@@ -805,16 +806,16 @@ private:
 	// True when a queued packet still has to go out. A REQUEST with a slot is wanted while its request is open, and so is a CANCEL while its
 	// request is open: a request closed by its deadline, by a cancel or by a restart, while its packet waited, is not sent. A fire and an event
 	// have no slot and no acknowledgement, and are always wanted. Called in a section.
-	bool PacketWanted(const OutgoingPacket<Plan::largestPacket>& packet) const {
+	bool PacketWanted(const OutgoingPacket& packet) const {
 		if ((packet.flags & Meta::NoAcknowledgeFlag) != 0) {
 			return true;
 		}
 
-		if (packet.length >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
+		if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
 			return IsOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 		}
 
-		if (packet.length >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
+		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
 			return IsOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 		}
 
@@ -824,8 +825,8 @@ private:
 
 	// Handles a queued packet that the outbox refused for good. A REQUEST settles its request with the refusal. A CANCEL of an open request is
 	// held again: its mark is cleared, so the next Process queues it once more. Called in a section.
-	void SettleRefused(const OutgoingPacket<Plan::largestPacket>& packet, ResultStatus status) {
-		if (packet.length >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
+	void SettleRefused(const OutgoingPacket& packet, ResultStatus status) {
+		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
 			Slot* slot = FindOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 			if (slot != nullptr) {
 				slot->Settle(status);
@@ -833,7 +834,7 @@ private:
 		}
 
 		if constexpr (Plan::requesterCancels) {
-			if (packet.length >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
+			if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
 				Slot* slot = FindOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 				if (slot != nullptr) {
 					slot->cancel.sent = false;
@@ -959,10 +960,10 @@ private:
 	void SendBuiltIn(Slot& slot, uint32 nowUs, const Outbox& outbox) {
 		if (slot.armNeeded) {
 			slot.armNeeded = false;
-			slot.deadlineUs = nowUs + Plan::builtInTimeoutMs * UsPerMs;
+			slot.deadlineUs = nowUs + Plan::builtInTimeoutMs * Ticks::usPerMs;
 		}
 
-		if (Due(nowUs, slot.deadlineUs)) {
+		if (Ticks::Reached(nowUs, slot.deadlineUs)) {
 			slot.result = DeadlineResultOf(slot);
 			slot.stage = RequestStage::ready;
 			return;
@@ -1006,13 +1007,9 @@ private:
 	template<auto Id>
 	static constexpr std::size_t CommandIndexOf() {
 		constexpr uint8 value = static_cast<uint8>(Id);
-		for (std::size_t index = 0; index < Commands::commandCount; index++) {
-			if (Commands::commandTable[index].id == value) {
-				return index;
-			}
-		}
-
-		return Commands::commandCount;
+		return TypeList::IndexWhereItem(Commands::commandTable, [value](const CommandInfo& command) {
+			return command.id == value;
+		});
 	}
 
 
@@ -1100,10 +1097,11 @@ private:
 	// The open request of a number and tag: only an open one (one that is not closed) is returned.
 	Slot* FindOpen(uint16 number, uint8 tag) {
 		if constexpr (Plan::openCount > 0) {
-			for (Slot& slot : slots) {
-				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag) {
-					return &slot;
-				}
+			const std::size_t index = TypeList::IndexWhereItem(slots, [number, tag](const Slot& slot) {
+				return slot.stage == RequestStage::open && slot.number == number && slot.tag == tag;
+			});
+			if (index < slots.size()) {
+				return &slots[index];
 			}
 		} else {
 			(void)number;
@@ -1118,10 +1116,11 @@ private:
 	template<auto Id>
 	Slot* FindOpenOfCommand(uint16 number) {
 		constexpr uint8 command = static_cast<uint8>(CommandIndexOf<Id>());
-		for (Slot& slot : slots) {
-			if (slot.stage == RequestStage::open && slot.number == number && slot.command == command) {
-				return &slot;
-			}
+		const std::size_t index = TypeList::IndexWhereItem(slots, [number, command](const Slot& slot) {
+			return slot.stage == RequestStage::open && slot.number == number && slot.command == command;
+		});
+		if (index < slots.size()) {
+			return &slots[index];
 		}
 
 		return nullptr;
@@ -1168,7 +1167,7 @@ private:
 
 
 	uint32 TimeoutUsOf(uint8 command) const {
-		return Commands::commandTable[command].replyTimeoutMs * UsPerMs;
+		return Commands::commandTable[command].replyTimeoutMs * Ticks::usPerMs;
 	}
 
 

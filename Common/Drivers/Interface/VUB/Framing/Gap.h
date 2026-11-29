@@ -2,11 +2,15 @@
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Bytes.h>
 #include <Drivers/Interface/VUB/Meta.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Time/Ticks.h>
+#include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 namespace VUB {
@@ -137,7 +141,7 @@ public:
 			return ResultStatus::messageTooLong;
 		}
 
-		CopyBytes(in.data(), in.size(), out.data());
+		CopyBytes(out.data(), in.data(), in.size());
 		return in.size();
 	}
 
@@ -209,7 +213,7 @@ public:
 		}
 
 		uint32 start = nowUs;
-		if (haveTx && Due(txEndUs, nowUs)) {
+		if (haveTx && Ticks::Reached(txEndUs, nowUs)) {
 			start = txEndUs;
 		}
 

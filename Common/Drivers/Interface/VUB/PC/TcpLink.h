@@ -2,6 +2,7 @@
 #include <Drivers/Interface/VUB/LinkState.h>
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Receiver.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -122,7 +123,7 @@ public:
 				continue;
 			}
 
-			std::memcpy(&addresses[addressCount], entry->ai_addr, entry->ai_addrlen);
+			CopyBytes(&addresses[addressCount], entry->ai_addr, entry->ai_addrlen);
 			addressLengths[addressCount] = static_cast<socklen_t>(entry->ai_addrlen);
 			addressCount++;
 		}

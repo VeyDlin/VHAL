@@ -1,6 +1,13 @@
 #pragma once
 
+#include "sdkconfig.h"
 #include "soc/soc_caps.h"
+
+// A single core (one CPU in the IDF build, or the unicore FreeRTOS option) shares no memory with another core.
+#if defined(CONFIG_FREERTOS_UNICORE) || (SOC_CPU_CORES_NUM == 1)
+	#define VHAL_SINGLE_CORE
+#endif
+
 #include "driver/gpio.h"
 
 #ifdef VHAL_ESP32_UART

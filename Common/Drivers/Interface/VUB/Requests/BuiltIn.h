@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -105,7 +106,8 @@ void RunHealth(ResultStatus result, uint8 status, std::span<const uint8> body) {
 		if (status != 0 || body.size() < BuiltInWire::CountersBytes) {
 			report.result = ResultStatus::invalidData;
 		} else {
-			CopyBytes(body.data(), BuiltInWire::CountersBytes, reinterpret_cast<uint8*>(&report.counters));
+			// The count is the constant CountersBytes, which is never zero.
+			std::memcpy(reinterpret_cast<uint8*>(&report.counters), body.data(), BuiltInWire::CountersBytes);
 			ResultStatus decoded = Decode(body.subspan(BuiltInWire::CountersBytes), report.user);
 			if (decoded != ResultStatus::ok) {
 				report.result = decoded;

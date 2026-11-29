@@ -1,4 +1,5 @@
 #include "SimCheck.h"
+#include "WaitLimit.h"
 #include <Drivers/Interface/VUB/Framing/Cobs.h>
 #include <Drivers/Interface/VUB/Layer/Reliable.h>
 #include <Drivers/Interface/VUB/Meta.h>
@@ -65,7 +66,7 @@ using TcpReliableStack = VUB::Stack<+[] {
 // Processes both stacks until both links are up. Returns false when they are not up after a while.
 template<typename StackType>
 bool WaitUp(StackType& first, StackType& second) {
-	for (int step = 0; step < 1000; step++) {
+	for (VubWait::PcWaitLimit limit; !limit.Passed();) {
 		first.Process();
 		second.Process();
 		if (first.LinkUp() && second.LinkUp()) {
@@ -82,7 +83,7 @@ bool WaitUp(StackType& first, StackType& second) {
 // Sends a packet. The delivery layer answers busy while its session starts, so the stacks are processed and the send is tried again.
 template<typename StackType>
 bool SendWhenReady(StackType& sender, StackType& other, std::span<const uint8> packet) {
-	for (int step = 0; step < 1000; step++) {
+	for (VubWait::PcWaitLimit limit; !limit.Passed();) {
 		if (sender.Send(packet) == ResultStatus::ok) {
 			return true;
 		}
@@ -112,7 +113,7 @@ inline void ReliableOverTcp() {
 		SIM_EXPECT(SendWhenReady(clientStack, serverStack, packet));
 	}
 
-	for (int step = 0; step < 1000 && (reliableDelivered < 3 || reliableOutcomesOk < 3); step++) {
+	for (VubWait::PcWaitLimit limit; (reliableDelivered < 3 || reliableOutcomesOk < 3) && !limit.Passed();) {
 		serverStack.Process();
 		clientStack.Process();
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));

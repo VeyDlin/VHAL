@@ -1,6 +1,7 @@
 #pragma once
 #include <Drivers/Interface/VUB/Requests/Body.h>
 #include <Drivers/Interface/VUB/Requests/Commands.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
@@ -84,28 +85,21 @@ struct Handlers {
 };
 
 
-// The index of the handler of Kind for the id Id in a tuple of entries, or the size of the tuple when there is none.
-template<HandlerKind Kind, auto Id, typename Tuple, std::size_t... Index>
-consteval std::size_t HandlerIndexOf(std::index_sequence<Index...>) {
-	constexpr std::array<bool, sizeof...(Index)> matches = {
-		(std::tuple_element_t<Index, Tuple>::kind == Kind && SameKey<Id, std::tuple_element_t<Index, Tuple>>())...
-	};
-
-	for (std::size_t index = 0; index < matches.size(); index++) {
-		if (matches[index]) {
-			return index;
-		}
+// The predicate of TypeList searches for the handler of Kind for the id Id.
+template<HandlerKind Kind, auto Id>
+struct KindAndId {
+	template<typename EntryT>
+	static constexpr bool Holds() {
+		return EntryT::kind == Kind && SameKey<Id, EntryT>();
 	}
-
-	return matches.size();
-}
+};
 
 
 // Whether the handler list of HandlerSet has a handler of Kind for the id Id.
 template<typename HandlerSet, HandlerKind Kind, auto Id>
 consteval bool HasHandler() {
 	using Tuple = typename HandlerSet::List;
-	return HandlerIndexOf<Kind, Id, Tuple>(std::make_index_sequence<std::tuple_size_v<Tuple>>()) < std::tuple_size_v<Tuple>;
+	return TypeList::IndexWhere<Tuple>(KindAndId<Kind, Id>{}) < std::tuple_size_v<Tuple>;
 }
 
 
@@ -113,7 +107,7 @@ consteval bool HasHandler() {
 template<typename HandlerSet, HandlerKind Kind, auto Id>
 struct HandlerEntryOf {
 	using Tuple = typename HandlerSet::List;
-	static constexpr std::size_t index = HandlerIndexOf<Kind, Id, Tuple>(std::make_index_sequence<std::tuple_size_v<Tuple>>());
+	static constexpr std::size_t index = TypeList::IndexWhere<Tuple>(KindAndId<Kind, Id>{});
 	static_assert(index < std::tuple_size_v<Tuple>, "the handler list has no handler of this kind for this id");
 	using Type = std::tuple_element_t<(index < std::tuple_size_v<Tuple> ? index : 0), Tuple>;
 };

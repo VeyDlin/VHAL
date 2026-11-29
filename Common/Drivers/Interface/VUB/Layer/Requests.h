@@ -6,6 +6,7 @@
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Drivers/Interface/VUB/Requests/Body.h>
 #include <Drivers/Interface/VUB/Requests/BuiltIn.h>
 #include <Drivers/Interface/VUB/Requests/Commands.h>
@@ -72,24 +73,23 @@ struct NoRequestCounts {
 
 // The index of the On entry whose id value is id in a tuple of handler entries, or the size of the tuple when there is none. The entries
 // of a set are checked against its commands by CheckHandlers, so the value of the id is enough here.
-template<typename Tuple, HandlerKind Kind, std::size_t... Index>
-constexpr std::size_t FindKindIndexIn(uint8 id, std::index_sequence<Index...>) {
-	constexpr std::array<bool, sizeof...(Index)> isKind = {(std::tuple_element_t<Index, Tuple>::kind == Kind)...};
-	constexpr std::array<uint8, sizeof...(Index)> ids = {static_cast<uint8>(std::tuple_element_t<Index, Tuple>::key)...};
-	for (std::size_t index = 0; index < sizeof...(Index); index++) {
-		if (isKind[index] && ids[index] == id) {
-			return index;
-		}
-	}
+// The predicate of TypeList searches for the entry of Kind whose id value is id. The id is a run-time value.
+struct KindAndRuntimeId {
+	HandlerKind kind;
+	uint8 id;
 
-	return sizeof...(Index);
-}
+
+	template<typename EntryT>
+	constexpr bool Holds() const {
+		return EntryT::kind == kind && static_cast<uint8>(EntryT::key) == id;
+	}
+};
 
 
 template<typename HandlerSet, HandlerKind Kind>
 constexpr std::size_t FindHandlerOfKind(uint8 id) {
 	using Tuple = typename HandlerSet::List;
-	return FindKindIndexIn<Tuple, Kind>(id, std::make_index_sequence<std::tuple_size_v<Tuple>>());
+	return TypeList::IndexWhere<Tuple>(KindAndRuntimeId{Kind, id});
 }
 
 

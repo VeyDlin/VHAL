@@ -67,7 +67,7 @@ struct LinkRecord {
 template<bool Enabled, typename Link>
 class Detach {
 public:
-	explicit Detach(Link* linkObject) : link(linkObject) {
+	constexpr explicit Detach(Link* linkObject) : link(linkObject) {
 	}
 
 
@@ -88,7 +88,7 @@ private:
 template<typename Link>
 class Detach<false, Link> {
 public:
-	explicit Detach(Link*) {
+	constexpr explicit Detach(Link*) {
 	}
 };
 

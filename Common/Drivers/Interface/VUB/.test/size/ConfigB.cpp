@@ -15,7 +15,7 @@ using SizeStack = VUB::Stack<+[] {
 
 
 SizeStreamLink sizeLink;
-SizeStack sizeStack(sizeLink);
+constinit SizeStack sizeStack(sizeLink);
 
 
 void SizeRun() {

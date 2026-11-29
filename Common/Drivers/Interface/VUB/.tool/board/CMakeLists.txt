@@ -16,6 +16,8 @@ get_filename_component(VUBCHECK_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..
 get_filename_component(VUBCHECK_IDS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../USB/.tool/common" ABSOLUTE)
 # The core's Stack.h includes System/System.h, which is in the Periphery folder.
 get_filename_component(VUBCHECK_PERIPHERY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../Periphery" ABSOLUTE)
+# The host shim stands in for the umbrella VHAL.h, which needs a port configuration this host build does not have. It comes first.
+set(VUBCHECK_SHIM_DIR "${VUBCHECK_PERIPHERY_DIR}/Adapter/.test/shim")
 
 # The offline tests: the number parser, and the host loopback of the PC side against the demo's device side. The loopback runs on
 # an in-memory line and needs no device. They need no system library, so they are registered before the library check and run
@@ -31,7 +33,7 @@ target_compile_options(vubcheckDecimalArgumentTest PRIVATE -Wall -Wextra)
 add_test(NAME vubcheckDecimalArgument COMMAND vubcheckDecimalArgumentTest)
 
 add_executable(vubcheckLoopbackTest test/TestVubBoardLoopback.cpp)
-target_include_directories(vubcheckLoopbackTest PRIVATE ${VUBCHECK_COMMON_DIR} ${VUBCHECK_PERIPHERY_DIR} "${VUBCHECK_DEMO_DIR}")
+target_include_directories(vubcheckLoopbackTest PRIVATE ${VUBCHECK_SHIM_DIR} ${VUBCHECK_COMMON_DIR} ${VUBCHECK_PERIPHERY_DIR} "${VUBCHECK_DEMO_DIR}")
 target_compile_options(vubcheckLoopbackTest PRIVATE -Wall -Wextra)
 target_link_libraries(vubcheckLoopbackTest PRIVATE Threads::Threads)
 if(WIN32)
@@ -67,7 +69,7 @@ endif()
 
 add_executable(vubcheck src/main.cpp)
 
-target_include_directories(vubcheck PRIVATE ${VUBCHECK_COMMON_DIR} ${VUBCHECK_IDS_DIR} ${VUBCHECK_PERIPHERY_DIR})
+target_include_directories(vubcheck PRIVATE ${VUBCHECK_SHIM_DIR} ${VUBCHECK_COMMON_DIR} ${VUBCHECK_IDS_DIR} ${VUBCHECK_PERIPHERY_DIR})
 target_compile_options(vubcheck PRIVATE -Wall -Wextra)
 
 target_link_libraries(vubcheck PRIVATE ${VUBCHECK_LIBS})
