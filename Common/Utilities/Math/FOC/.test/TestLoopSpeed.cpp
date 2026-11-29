@@ -322,9 +322,51 @@ void RestoredReferenceChecks(const char* name) {
 }
 
 
+// (F) and (G) A reference set during the alignment, or after its last tick and before the next Resolve, is the one the loop keeps. The
+// reference is 0.1 before the procedure (which holds 0.2), and 0.3 is set in (F) after its first tick and in (G) after its last. At
+// electrical angle zero (the zero is the held angle 0.3) with Kc = 0.5 and zero current, vd = 0.5 x 0.3 = 0.15: duty of phase a is
+// 0.5 + vd = 0.65. Bound 4e-7: float rounds 0.3 by at most 1.5e-8, Kc halves that, and the sum rounds by at most half an ulp of 0.65
+// (3e-8), 4e-8 in all. IQ<24> has the LSB 2^-24 = 6e-8: the value rounds by at most half an LSB and the chain of products and sums
+// adds at most six LSB in all, 3.6e-7, below 4e-7.
+template<typename T>
+void ReferenceSetDuringProcedureChecks(const char* name) {
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
+	}>;
+	using Loop = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).Alignment(3, 0.2f).CurrentSense().template CurrentLoop<Current, Current>().SinePwm();
+	}>;
+	const double keptBound = 4e-7;
+
+	Loop during;
+	during.SetCurrentReference(RealFrom<T>(0.1f), T(0));
+	during.SetMechanicalAngle(RealFrom<T>(0.3f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	during.SetCurrentReference(RealFrom<T>(0.3f), T(0));
+	for (int tick = 0; tick < 2; ++tick) {
+		during.SetMechanicalAngle(RealFrom<T>(0.3f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	}
+	during.SetMechanicalAngle(RealFrom<T>(0.3f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	char label[160];
+	std::snprintf(label, sizeof label, "a reference set during the alignment is kept after it: duty of phase a %s", name);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(during.Get().duty[0]) - 0.65), keptBound, __LINE__);
+
+	Loop after;
+	after.SetCurrentReference(RealFrom<T>(0.1f), T(0));
+	for (int tick = 0; tick < 3; ++tick) {
+		after.SetMechanicalAngle(RealFrom<T>(0.3f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	}
+	after.SetCurrentReference(RealFrom<T>(0.3f), T(0));
+	after.SetMechanicalAngle(RealFrom<T>(0.3f)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	std::snprintf(label, sizeof label, "a reference set after the last alignment tick is kept: duty of phase a %s", name);
+	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(after.Get().duty[0]) - 0.65), keptBound, __LINE__);
+}
+
+
 int main() {
 	RestoredReferenceChecks<float>("float");
 	RestoredReferenceChecks<IQ<24, 64>>("IQ24 table 64");
+	ReferenceSetDuringProcedureChecks<float>("float");
+	ReferenceSetDuringProcedureChecks<IQ<24, 64>>("IQ24 table 64");
 	IntegralLimitChecks<float>("float");
 	IntegralLimitChecks<IQ<24, 64>>("IQ24 table 64");
 	PeriodHoldChecks<float>("float");

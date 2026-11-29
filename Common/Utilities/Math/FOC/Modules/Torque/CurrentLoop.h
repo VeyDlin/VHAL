@@ -42,6 +42,7 @@ constexpr T InverseSqrt3() {
 namespace Tag {
 
 
+struct Alignment;
 struct FastTrig;
 struct SpaceVector;
 
@@ -55,6 +56,12 @@ struct CurrentLoopApi;
 
 template<typename Self, typename T, typename Module>
 struct CurrentLoopRuntime;
+
+
+// Defined in Alignment.h, which holds the alignment's state. Returns true when the procedure holds the references and the value is
+// kept in its saved slot for the restore that ends the procedure; false when the value goes to the loop (no procedure, or it has ended).
+template<typename Chain, typename Bus, typename T>
+bool AlignmentSetReference(Bus& bus, T id, T iq);
 
 
 namespace Tag {
@@ -230,6 +237,11 @@ template<typename Self, typename T, typename Module>
 struct CurrentLoopRuntime {
 	Self& SetCurrentReference(T id, T iq) {
 		Self& self = static_cast<Self&>(*this);
+		if constexpr (Self::Config::template Has<Tag::Alignment>) {
+			if (AlignmentSetReference<typename Self::Config>(self, id, iq)) {
+				return self;
+			}
+		}
 		typename Module::template Data<T, typename Self::Config>& data = LoopAccess::template DataOf<Module>(self);
 		data.idReference = id;
 		data.iqReference = iq;

@@ -248,4 +248,22 @@ struct AlignmentRuntime {
 };
 
 
+// The setter of the current references (CurrentLoop.h). While the procedure holds the references, the value goes to the slot that the
+// restore writes back; after the procedure the restore is cancelled, so the value the setter wrote is the one the loop keeps.
+template<typename Chain, typename Bus, typename T>
+bool AlignmentSetReference(Bus& bus, T id, T iq) {
+	typename Tag::Alignment::template Data<T, Chain>& data = LoopAccess::template DataOf<Tag::Alignment>(bus);
+	if (data.remaining == 0) {
+		data.pending = false;
+		return false;
+	}
+	if (!data.pending) {
+		return false;
+	}
+	data.idReference = id;
+	data.iqReference = iq;
+	return true;
+}
+
+
 }
