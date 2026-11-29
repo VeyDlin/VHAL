@@ -54,11 +54,11 @@
 // (AbsoluteSensor, ResolverAngle or OpenLoop), and the plant of this harness gives one shaft angle. The sensed phase currents are ideal
 // in every scenario: the sense has no offset and no gain error, so the loop's CurrentSense calibration is the identity.
 //
-// Limits. The model has no clamp, so a linear scenario must not reach one. Each tick reports three limits (LimitActs): a PI output at its
+// Limits. The model has no clamp, so a linear scenario must not reach one. Each tick reports four limits (LimitActs): a PI output at its
 // output limit, read from the controller's output after the resolve (the current PIs at 1 per unit, the speed PI at 1 per unit, the position PI
-// at 5 turns per second); a duty outside [0, 1] before the loop clamps it, recomputed by the modulator's formulas from the loop's voltage vector
-// and angle; and the inverter's magnitude limit, read from the inverter's applied voltage against the command. The integrator limits are not
-// reported: the PI controller keeps its integrator private, so no value of a tick shows an integrator clamp.
+// at 5 turns per second); a PI integrator at its integrator limit, read with GetIntegral (the current PIs and the speed PI at 1 per unit; the
+// position PI has no integrator); the voltage vector on the modulator's circle of radius 1/2 per unit (CurrentLoop clamps it there, and the
+// loop's state holds the clamped vector); and the inverter's magnitude limit, read from the inverter's applied voltage against the command.
 namespace ClosedLoop {
 
 
@@ -161,13 +161,13 @@ template<typename T = double>
 using SetterValue = std::conditional_t<IQType<T>, float, T>;
 
 
-// The limits a tick can reach. A PI output at its limit (the output limits of the controllers), a duty outside [0, 1] before the loop clamps
-// it (the sine modulator's linear range, a radius of 0.5 per unit of the bus), and the inverter's magnitude limit Vdc / sqrt3 (the plant's
-// command beyond it is scaled onto the limit circle). The integrator limits are not among them: a PI controller keeps its integrator private,
-// so no tick can read whether an integrator clamp acted.
+// The limits a tick can reach. A PI output at its output limit, an integrator at its integrator limit (both read from the controller), the
+// voltage vector on the modulator's circle, and the inverter's magnitude limit Vdc / sqrt3 (the plant's command beyond it is scaled onto
+// the limit circle).
 struct LimitActs {
 	bool output = false;
-	bool modulator = false;
+	bool integrator = false;
+	bool radius = false;
 	bool inverter = false;
 };
 
@@ -175,22 +175,32 @@ struct LimitActs {
 // The ticks on which each limit acted, over a run.
 struct LimitTally {
 	std::size_t outputTicks = 0;
-	std::size_t modulatorTicks = 0;
+	std::size_t integratorTicks = 0;
+	std::size_t radiusTicks = 0;
 	std::size_t inverterTicks = 0;
 
 
 	void Add(const LimitActs& acts) {
 		outputTicks += acts.output ? 1 : 0;
-		modulatorTicks += acts.modulator ? 1 : 0;
+		integratorTicks += acts.integrator ? 1 : 0;
+		radiusTicks += acts.radius ? 1 : 0;
 		inverterTicks += acts.inverter ? 1 : 0;
 	}
 };
 
 
-// The output limits of the controllers, per the builders of the loops below: the current PIs (per unit of the bus), the speed PI (per unit of
-// the current base) and the position PI (mechanical turns per second).
+// The radius of the modulator's linear range per unit of the bus, for SinePwm: CurrentLoop limits the voltage vector to this circle (the d
+// axis first, then the q axis to the remaining radius). The duties of SinePwm stay in [0, 1] inside the circle, since each phase's deviation
+// from one half is the radius times a cosine, so the circle is the limit that acts, not the duty clamp of the loop.
+constexpr double modulatorRadius = 0.5;
+
+
+// The output and integrator limits of the controllers, per the builders of the loops below: the current PIs (per unit of the bus), the speed
+// PI (per unit of the current base) and the position PI (mechanical turns per second, no integrator).
 constexpr float currentOutputLimit = 1.0f;
+constexpr float currentIntegratorLimit = 1.0f;
 constexpr float speedOutputLimit = 1.0f;
+constexpr float speedIntegratorLimit = 1.0f;
 constexpr float positionOutputLimit = 5.0f;
 
 
@@ -227,24 +237,47 @@ bool OutputLimitActs(const LoopType& loop) {
 }
 
 
-// Whether the modulator clamps a duty on this tick. The loop's state holds the voltage vector and the electrical angle the modulator used,
-// so the three duties before the clamp are the sine modulator's formulas in double; a duty outside [0, 1] is the clamp acting.
+// An integrator at its limit, read from the controller that has an integral term (GetIntegral). The position PI has none, so the check is
+// absent for it. A clamp leaves the integrator exactly at the limit, so a value at or beyond it is taken as the clamp acting.
+template<typename ControllerType>
+bool IntegralAtLimit(const ControllerType& controller, float limit) {
+	if constexpr (requires { controller.GetIntegral(); }) {
+		return AtLimit(controller.GetIntegral(), limit);
+	} else {
+		return false;
+	}
+}
+
+
+// Whether an integrator limit of the loop acts on this tick: the current PIs' integrators and the speed PI's integrator, each read after the
+// tick's resolve.
 template<typename LoopType>
-bool ModulatorLimitActs(LoopType& loop) {
+bool IntegratorLimitActs(const LoopType& loop) {
+	using Config = typename LoopType::Config;
+	bool acted = false;
+	if constexpr (Config::template Has<FOC::Tag::CurrentLoop>) {
+		using Current = typename Config::template Found<FOC::Tag::CurrentLoop>;
+		const auto& current = FOC::LoopAccess::ConstDataOf<Current>(loop);
+		acted = acted || IntegralAtLimit(current.idController, currentIntegratorLimit) || IntegralAtLimit(current.iqController, currentIntegratorLimit);
+	}
+	if constexpr (Config::template Has<FOC::Tag::SpeedLoop>) {
+		using Speed = typename Config::template Found<FOC::Tag::SpeedLoop>;
+		const auto& speed = FOC::LoopAccess::ConstDataOf<Speed>(loop);
+		acted = acted || IntegralAtLimit(speed.controller, speedIntegratorLimit);
+	}
+	return acted;
+}
+
+
+// Whether the voltage vector of the tick is on the modulator's circle. CurrentLoop writes the clamped (vd, vq) to the loop's state, so a clamp
+// leaves the magnitude at the radius up to rounding; a magnitude within a relative 1e-4 of the radius, or beyond it, is taken as the clamp
+// acting. A linear run keeps the magnitude far below the radius.
+template<typename LoopType>
+bool RadiusLimitActs(LoopType& loop) {
 	const FOC::LoopState<typename LoopType::ValueType>& state = FOC::LoopAccess::State(loop);
 	const double vd = FOCCheck::ToDouble(state.vd);
 	const double vq = FOCCheck::ToDouble(state.vq);
-	const double angle = 2.0 * pi * FOCCheck::ToDouble(state.theta);
-	const double alpha = vd * std::cos(angle) - vq * std::sin(angle);
-	const double beta = vd * std::sin(angle) + vq * std::cos(angle);
-	const double sqrt3Half = std::sqrt(3.0) / 2.0;
-	const double duties[3] = { 0.5 + alpha, 0.5 - 0.5 * alpha + sqrt3Half * beta, 0.5 - 0.5 * alpha - sqrt3Half * beta };
-	for (double duty : duties) {
-		if (duty < 0.0 || duty > 1.0) {
-			return true;
-		}
-	}
-	return false;
+	return std::sqrt(vd * vd + vq * vq) >= modulatorRadius * (1.0 - 1.0e-4);
 }
 
 
@@ -276,7 +309,8 @@ LimitActs Tick(PlantType& plant, LoopType& loop) {
 
 	LimitActs acts;
 	acts.output = OutputLimitActs(loop);
-	acts.modulator = ModulatorLimitActs(loop);
+	acts.integrator = IntegratorLimitActs(loop);
+	acts.radius = RadiusLimitActs(loop);
 
 	const typename LoopType::Out out = loop.Get();
 	const double va = (FOCCheck::ToDouble(out.duty[0]) - 0.5) * busVolts;
@@ -297,11 +331,13 @@ LimitActs Tick(PlantType& plant, LoopType& loop) {
 
 // Checks that no output, duty or inverter limit acted over a run, and prints the ticks on which each did.
 inline void ExpectNoLimit(const char* name, const LimitTally& tally) {
-	std::printf("%s limits: %zu ticks with a PI output at its limit, %zu with a duty outside [0, 1], %zu with the inverter limiting\n", name,
-		tally.outputTicks, tally.modulatorTicks, tally.inverterTicks);
+	std::printf("%s limits: %zu ticks with a PI output at its limit, %zu with a PI integrator at its limit, %zu with the voltage vector on the "
+		"modulator's circle, %zu with the inverter limiting\n", name, tally.outputTicks, tally.integratorTicks, tally.radiusTicks,
+		tally.inverterTicks);
 	char label[200];
-	std::snprintf(label, sizeof(label), "%s: no PI output, duty or inverter limit acts", name);
-	FOCCheck::Expect(tally.outputTicks == 0 && tally.modulatorTicks == 0 && tally.inverterTicks == 0, label, __LINE__);
+	std::snprintf(label, sizeof(label), "%s: no PI output, PI integrator, modulator radius or inverter limit acts", name);
+	FOCCheck::Expect(tally.outputTicks == 0 && tally.integratorTicks == 0 && tally.radiusTicks == 0 && tally.inverterTicks == 0, label,
+		__LINE__);
 }
 
 
@@ -351,7 +387,7 @@ using CurrentPid = PID::Controller<+[] {
 		.Proportional(LoopCurrentProportional())
 		.Integral(LoopCurrentIntegral())
 		.OutputLimits(-currentOutputLimit, currentOutputLimit)
-		.IntegratorLimits(-1.0f, 1.0f)
+		.IntegratorLimits(-currentIntegratorLimit, currentIntegratorLimit)
 		.Tracking()
 		.FixedRate(20000);
 }>;
@@ -363,7 +399,7 @@ using SpeedPid = PID::Controller<+[] {
 		.Proportional(LoopSpeedProportional())
 		.Integral(LoopSpeedIntegral())
 		.OutputLimits(-speedOutputLimit, speedOutputLimit)
-		.IntegratorLimits(-1.0f, 1.0f)
+		.IntegratorLimits(-speedIntegratorLimit, speedIntegratorLimit)
 		.Tracking()
 		.FixedRate(500);
 }>;
