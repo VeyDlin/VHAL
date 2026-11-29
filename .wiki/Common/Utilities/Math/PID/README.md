@@ -57,6 +57,12 @@ I) is clamped to +-2^(62 - 2Q) in real units, which is about +-16384 for `iq24`.
 the clamp changes a term only beyond it. A sum is wrong only when a term beyond the bound is brought back into the range by an opposing
 term; a float or double is not clamped and has no such limit.
 
+The error, the reference minus the feedback, is formed in the same wide value. Two in-range operands whose difference is beyond the
+range of the type (a reference of 100 and a feedback of -50 in `iq24`) give the right output, not a difference saturated to 128. The
+proportional and integral products of the error are formed with `WideScaleExact` (the error clamped to 2^32 - 1 raw, which holds the
+difference of any two raw values). A velocity (incremental) controller keeps its error history in the type, so its error is the
+narrowed value: a difference beyond the range saturates there.
+
 ## Cost
 
 The table is measured with `vhal_size` (the test `PID.size.Size`), at `-Os`, as the controller's text and its RAM (the controller object)
@@ -68,9 +74,12 @@ part as it is used.
 | Smallest PI, `FixedRate` | 108 | 32 | 3312 | 32 |
 | PI with integrator limit, output limits and output rate limit | 268 | 44 | 3996 | 44 |
 | Largest configuration: every module, variable rate | 1692 | 152 | 6400 | 152 |
-| IQ PI (`iq24`), `FixedRate` | 356 | 32 | 3068 | 32 |
+| IQ PI (`iq24`), `FixedRate` | 464 | 32 | 3180 | 32 |
 
 Each row is a configuration, not a module: a module's cost is the difference between two rows that differ by that module.
+
+The IQ PI row grew from 356 to 464 bytes (M4) and from 3068 to 3180 bytes (M0+) when the error became wide: the P and I products of the
+error are 64-bit products with a clamp (`WideScaleExact`), in place of the 32-bit `WideMultiply`. The other rows are unchanged.
 
 The largest float row is 16 bytes (M4 text) and 36 bytes (M0+ text) above the table of the integral change (1676 and 6364). Attributed by
 symbol (the object of `Largest.cpp` built with the same flags, before and after): the whole difference is in `SizeRun`, which is the
