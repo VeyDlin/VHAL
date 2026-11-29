@@ -242,7 +242,9 @@ the `__sf` of the library were linked through `std::sqrt`. It is now 140 bytes o
 
 The IQ current loop's root is the digit-by-digit root of `IQSqrt.h`, which has no division. Against the Newton root it had, the typical
 IQ row is 948 bytes smaller on Cortex-M4 (2592 to 1644) and 604 bytes smaller on Cortex-M0+ (2644 to 2040). The largest row is 16 bytes
-larger on Cortex-M4 and 56 bytes larger on Cortex-M0+ (3028 to 3044, 3164 to 3220); the cause is not measured.
+larger on Cortex-M4 and 56 bytes larger on Cortex-M0+ (3028 to 3044, 3164 to 3220). Its 64-bit division helpers stay linked through
+`BusCompensation::SetBusVoltage`, which divides in IQ, so the root's division saves nothing there. The new root's inlined code is 16
+bytes larger than the Newton loop's own code on Cortex-M4 and 56 bytes larger on Cortex-M0+, which is the growth.
 
 
 ### 3. PWM Generation
