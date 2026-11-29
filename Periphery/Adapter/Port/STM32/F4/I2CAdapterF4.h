@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/WaitCondition/WaitCondition.h>
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 // I2C master on the F4 peripheral. Blocking calls poll the flags with the adapter timeout. Asynchronous calls run on the
@@ -182,7 +183,7 @@ public:
 
 			// No flags yet, keep waiting
 			while (!addressFlag && !acknowledgeFailureFlag) {
-				if (System::GetTick() > (tickStart + timeout)) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					break;
 				}
 				addressFlag = (i2cHandle->SR1 & I2C_SR1_ADDR) != 0;
@@ -201,7 +202,7 @@ public:
 				tickStart = System::GetTick();
 				while (i2cHandle->SR2 & I2C_SR2_BUSY) {
 					// If BUSY is still set and the time is up, this is an error
-					if (System::GetTick() > (tickStart + timeout)) {
+					if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 						return ResultStatus::busy;
 					}
 				}
@@ -215,7 +216,7 @@ public:
 			tickStart = System::GetTick();
 			while (i2cHandle->SR2 & I2C_SR2_BUSY) {
 				// If BUSY is still set and the time is up, this is an error
-				if (System::GetTick() > (tickStart + timeout)) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					return ResultStatus::busy;
 				}
 			}
@@ -756,7 +757,7 @@ private:
 	ResultStatus isBusyFlag(bool flagSet) {
 		uint64 tickStart = System::GetTick();
 		while (((i2cHandle->SR2 & I2C_SR2_BUSY) >> I2C_SR2_BUSY_Pos) == flagSet) {
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -768,7 +769,7 @@ private:
 	ResultStatus isSB_Flag(bool flagSet) {
 		uint64 tickStart = System::GetTick();
 		while (((i2cHandle->SR1 & I2C_SR1_SB) >> I2C_SR1_SB_Pos) == flagSet) {
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -786,7 +787,7 @@ private:
 				return ResultStatus::error;
 			}
 
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -803,7 +804,7 @@ private:
 				return ResultStatus::error;
 			}
 
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -820,7 +821,7 @@ private:
 				return ResultStatus::error;
 			}
 
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -832,7 +833,7 @@ private:
 	ResultStatus isBTF_Flag(bool flagSet) {
 		uint64 tickStart = System::GetTick();
 		while (((i2cHandle->SR1 & I2C_SR1_BTF) >> I2C_SR1_BTF_Pos) == flagSet) {
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -848,7 +849,7 @@ private:
 				return ResultStatus::error;
 			}
 
-			if ((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				return ResultStatus::timeout;
 			}
 		}

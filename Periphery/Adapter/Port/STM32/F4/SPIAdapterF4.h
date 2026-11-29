@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/SPIAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 
@@ -204,7 +205,7 @@ protected:
 		txDataNeed = size;
 		txDataPointer = buffer;
 		txDataCounter = 0;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 
 		// SPI is already enabled during initialization
@@ -218,7 +219,7 @@ protected:
 
 		for (; txDataCounter < txDataNeed; txDataCounter++) {
 			while(!LL_SPI_IsActiveFlag_TXE(spiHandle)) {
-				if((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					// Keep SPI enabled even on timeout
 					txState = ResultStatus::ready;
 					return ResultStatus::timeout;
@@ -255,7 +256,7 @@ protected:
 		rxState = ResultStatus::busy;
 		rxDataNeed = size;
 		rxDataPointer = buffer;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 
 		// SPI is already enabled during initialization
@@ -265,7 +266,7 @@ protected:
 			// A master receives only while it clocks the bus, so each byte is sent as 0xFF before its reply is read.
 			if (parameters.mode == Mode::Master) {
 				while(!LL_SPI_IsActiveFlag_TXE(spiHandle)) {
-					if((System::GetTick() - tickStart) > timeout) {
+					if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 						rxState = ResultStatus::ready;
 						return ResultStatus::timeout;
 					}
@@ -275,7 +276,7 @@ protected:
 			}
 
 			while(!LL_SPI_IsActiveFlag_RXNE(spiHandle)) {
-				if((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 					// Keep SPI enabled even on timeout
 					rxState = ResultStatus::ready;
 					return ResultStatus::timeout;
@@ -315,7 +316,7 @@ protected:
 		rxDataNeed = size;
 		rxDataPointer = rxBuffer;
 		rxDataCounter = 0;
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 
 
 		// SPI is already enabled during initialization
@@ -343,7 +344,7 @@ protected:
 				isTxAllowed = true;
 			}
 
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				// Keep SPI enabled even on timeout
 				txState = ResultStatus::ready;
 				rxState = ResultStatus::ready;
@@ -606,9 +607,9 @@ private:
 		StopAsyncState();
 		__set_PRIMASK(primask);
 
-		uint32 tickStart = System::GetTick();
+		uint64 tickStart = System::GetTick();
 		while(LL_SPI_IsActiveFlag_BSY(spiHandle)) {
-			if((System::GetTick() - tickStart) > timeout) {
+			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
 				break;
 			}
 		}

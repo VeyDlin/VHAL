@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 using AADC = class ADCAdapter001;
@@ -180,7 +181,7 @@ protected:
 		dataNeed = size / GetResolutionByte();
 		dataCounter = 0;
 		dataPointer = buffer;
-		uint32 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		// Enable ADC
 		adcHandle->ADC_CTRL |= (1 << 0); // ADC_EN
@@ -197,7 +198,7 @@ protected:
 
 			// Poll for EOC
 			while (!(adcHandle->ADC_SR & (1 << 0))) { // EOC_FLAG
-				if ((System::GetTick() - tickStart) > timeout) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					state = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}

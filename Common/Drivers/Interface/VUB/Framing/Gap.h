@@ -273,6 +273,8 @@ private:
 
 	// Whether the time to is at least span microseconds after from. The difference is signed, so a time that is before from (a byte
 	// stamped after the time of the Process call) is not a long silence.
+	// Ticks::Reached(to, from + span) differs from this when to is more than 2^31 - span ticks before from, so the signed compare
+	// stays here.
 	static bool AtLeast(uint32 from, uint32 to, uint32 span) {
 		return static_cast<int32>(to - from) >= static_cast<int32>(span);
 	}

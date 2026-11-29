@@ -36,6 +36,13 @@ constexpr bool Elapsed(uint32 now, uint32 since, uint32 interval) {
 }
 
 
+// True when more than interval has passed since the counter stood at since. The same wrap rule as Elapsed applies, and the answer is
+// right across a wrap for any interval. Exceeded is false when exactly interval has passed.
+constexpr bool Exceeded(uint32 now, uint32 since, uint32 interval) {
+	return now - since > interval;
+}
+
+
 // A 64-bit call takes uint64 for every argument. A call that mixes uint64 with another type matches the deleted forms below, so it does
 // not compile.
 template<typename... Tick>
@@ -62,6 +69,14 @@ constexpr bool Elapsed(Tick now, Tick since, Tick interval) {
 }
 
 
+// True when more than interval has passed since the counter stood at since. There is no wrap: a since after the counter gives false.
+template<typename Tick>
+requires std::same_as<Tick, uint64>
+constexpr bool Exceeded(Tick now, Tick since, Tick interval) {
+	return now >= since && now - since > interval;
+}
+
+
 // A call with one uint64 argument and another argument of a different type. The 32-bit form would narrow the uint64 value, so the call
 // is rejected; the caller passes uint64 for both arguments.
 template<typename Now, typename Due>
@@ -72,6 +87,11 @@ bool Reached(Now now, Due due) = delete;
 template<typename Now, typename Since, typename Interval>
 requires (AnyUint64<Now, Since, Interval> && !AllUint64<Now, Since, Interval>)
 bool Elapsed(Now now, Since since, Interval interval) = delete;
+
+
+template<typename Now, typename Since, typename Interval>
+requires (AnyUint64<Now, Since, Interval> && !AllUint64<Now, Since, Interval>)
+bool Exceeded(Now now, Since since, Interval interval) = delete;
 
 
 // The whole seconds of a span of milliseconds, and the microseconds of the rest.

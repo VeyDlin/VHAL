@@ -78,6 +78,8 @@ private:
 // an item is never delivered before the item pushed before it. Times are compared as differences, so the 32-bit wrap does not change the order.
 inline uint32 KeptDueUs(const Faults& faults, bool& hasLast, uint32& lastDueUs, uint32 dueUs) {
 	if (faults.keepsOrder) {
+		// The last due time is strictly after this one, read as a signed difference. Ticks::Reached differs from this at exactly
+		// 2^31 ticks apart.
 		if (hasLast && static_cast<int32>(lastDueUs - dueUs) > 0) {
 			dueUs = lastDueUs;
 		}
@@ -143,11 +145,13 @@ public:
 		while (true) {
 			std::size_t best = Capacity;
 			for (std::size_t index = 0; index < Capacity; index++) {
+				// Not yet due: the due time is strictly after the clock, read as a signed difference. Ticks::Reached differs from this
+				// at exactly 2^31 ticks apart, and an item left unpolled that long can stand that far from the clock.
 				if (!items[index].used || static_cast<int32>(items[index].dueUs - now) > 0) {
 					continue;
 				}
 
-				if (best == Capacity || static_cast<int32>(items[index].dueUs - items[best].dueUs) < 0 ||
+				if (best == Capacity || !Ticks::Reached(items[index].dueUs, items[best].dueUs) ||
 					(items[index].dueUs == items[best].dueUs && items[index].sequence < items[best].sequence)) {
 					best = index;
 				}
@@ -249,11 +253,13 @@ public:
 		while (true) {
 			std::size_t best = Capacity;
 			for (std::size_t index = 0; index < Capacity; index++) {
+				// Not yet due: the due time is strictly after the clock, read as a signed difference. Ticks::Reached differs from this
+				// at exactly 2^31 ticks apart, and an item left unpolled that long can stand that far from the clock.
 				if (!items[index].used || static_cast<int32>(items[index].dueUs - now) > 0) {
 					continue;
 				}
 
-				if (best == Capacity || static_cast<int32>(items[index].dueUs - items[best].dueUs) < 0 ||
+				if (best == Capacity || !Ticks::Reached(items[index].dueUs, items[best].dueUs) ||
 					(items[index].dueUs == items[best].dueUs && items[index].sequence < items[best].sequence)) {
 					best = index;
 				}

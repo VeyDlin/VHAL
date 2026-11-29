@@ -7,6 +7,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Time/Ticks.h>
 #include <cstddef>
 #include <span>
 
@@ -117,7 +118,7 @@ public:
 	ResultStatus Begin() {
 		uint64 startMs = System::GetTick();
 		uint32 before = Now();
-		while (System::GetTick() - startMs < 2) {
+		while (!Ticks::Elapsed(System::GetTick(), startMs, uint64{2})) {
 		}
 
 		uint32 after = Now();
@@ -172,8 +173,8 @@ public:
 
 		uint32 now = Now();
 		uint32 waitStartUs = now;
-		while (now - lastByteUs <= interFrameUs) {
-			if (now - waitStartUs >= timeoutUs) {
+		while (!Ticks::Exceeded(now, lastByteUs, interFrameUs)) {
+			if (Ticks::Elapsed(now, waitStartUs, timeoutUs)) {
 				return ResultStatus::timeout;
 			}
 
@@ -321,7 +322,7 @@ private:
 		System::CriticalSection(true);
 		uint32 now = Now();
 		uint16 count = ring.Size();
-		bool quiet = now - lastByteUs > interFrameUs;
+		bool quiet = Ticks::Exceeded(now, lastByteUs, interFrameUs);
 		bool brokenNow = frameBroken;
 		System::CriticalSection(false);
 

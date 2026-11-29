@@ -134,6 +134,21 @@ void TestChangeOnRunningPortApplies() {
 }
 
 
+// A read with no frame waits for its whole timeout. Past 2^32 ticks the start must keep its 64 bits: with a 32-bit start the first
+// poll already looks over the timeout and the read gives up after one tick.
+void TestReadWaitPastThirtyTwoBitsWaitsItsTimeout() {
+	regs = USART_TypeDef{};
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(50);
+
+	simTickCounter = (uint64{1} << 32) + 10;
+	uint64 begin = simTickCounter;
+	uint8 received = 0;
+	EXPECT(uart.ReadArray(&received, 1) == ResultStatus::timeout);
+	EXPECT(simTickCounter - begin >= 50);
+}
+
+
 }
 
 
@@ -143,6 +158,7 @@ int main() {
 	TestSevenDataBitsWithoutParityIsRefused();
 	TestRefusedChangeKeepsStoredFrame();
 	TestChangeOnRunningPortApplies();
+	TestReadWaitPastThirtyTwoBitsWaitsItsTimeout();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestUartAdapterF4: %d check(s) failed\n", failureCount);

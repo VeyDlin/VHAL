@@ -8,6 +8,7 @@ A 32-bit counter of microseconds wraps about every 71 minutes, and a 32-bit coun
 |---|---|
 | `Ticks::Reached(now, due)` | `true` when the counter has reached `due`; the two values must be less than 2^31 apart |
 | `Ticks::Elapsed(now, since, interval)` | `true` when `interval` has passed since `since`; right across a wrap for any interval below 2^32 |
+| `Ticks::Exceeded(now, since, interval)` | `true` when more than `interval` has passed since `since`; the strict form of `Elapsed` |
 | `Ticks::SplitMs(ms)` | a `Ticks::Split` with the whole `seconds` of `ms` and the `microseconds` of the rest |
 | `Ticks::usPerMs` | the microseconds in a millisecond, `1000` |
 
@@ -42,6 +43,20 @@ bool notYet = Ticks::Elapsed(nowTick, start, 9); // false: 9 ticks have not pass
 
 The start must be at or before the counter. A start ahead of the counter gives a difference near 2^32, so `Elapsed` gives `true`.
 
+## Exceeded
+
+`Exceeded` is the strict form of `Elapsed`: it is `true` only when more than `interval` has passed, so a wait that is exactly `interval` long is still in time. A port loop that gives up after its timeout uses it:
+
+```cpp
+#include <Utilities/Time/Ticks.h>
+
+uint32 start = 0xFFFFFFFCu;
+uint32 nowTick = 0x00000004u;
+
+bool over = Ticks::Exceeded(nowTick, start, 7);  // true: 8 ticks have passed
+bool atLimit = Ticks::Exceeded(nowTick, start, 8); // false: exactly 8 ticks have passed
+```
+
 ## 64-bit forms
 
 A `uint64` counter does not wrap in practice. The same functions take `uint64` arguments and compare them as given:
@@ -53,6 +68,7 @@ uint64 totalUs = 5000000;
 
 bool reached = Ticks::Reached(totalUs, uint64{4000000}); // true
 bool elapsed = Ticks::Elapsed(totalUs, uint64{4000000}, uint64{1000000}); // true
+bool exceeded = Ticks::Exceeded(totalUs, uint64{4000000}, uint64{1000000}); // false: exactly 1000000 has passed
 ```
 
 The 64-bit forms take `uint64` for every argument. A call with one `uint64` argument and another argument of a different type does not compile, for example `Ticks::Reached(totalUs, 4000000)` with `totalUs` a `uint64`. Write both arguments as `uint64`, as the example above does: `Ticks::Reached(totalUs, uint64{4000000})`.

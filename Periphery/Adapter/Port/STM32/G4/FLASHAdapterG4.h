@@ -1,6 +1,7 @@
 #pragma once
 #include <cstring>
 #include <Adapter/FLASHAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 // STM32G4 FLASH adapter, register level (RM0440).
@@ -406,10 +407,12 @@ private:
 
 
 	bool WaitNotBusy(uint32 timeoutMs) const {
-		uint64 startMs = System::GetMs();
+		// The start and the time are read as their low 32 bits. The timeout is a 32-bit count of milliseconds, and the
+		// difference of two low words is right across the wrap for any timeout below 2^32 ms, so the 32-bit compare is exact.
+		uint32 startMs = static_cast<uint32>(System::GetMs());
 
 		while ((flashHandle->SR & BusyMask) != 0) {
-			if (System::GetMs() - startMs > timeoutMs) {
+			if (Ticks::Exceeded(static_cast<uint32>(System::GetMs()), startMs, timeoutMs)) {
 				return false;
 			}
 		}

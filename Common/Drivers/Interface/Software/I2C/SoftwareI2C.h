@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 using ASI2C = class SoftwareI2C;
@@ -473,6 +474,8 @@ private:
 	}
 
 
+	// Ticks has no form that sets a deadline. The deadline is the tick at the start plus the timeout, and the checks compare the
+	// tick with it.
 	void StartDeadline() {
 		transferDeadlineMs = System::GetTick() + transferTimeoutMs;
 	}
@@ -480,12 +483,12 @@ private:
 
 	bool IsWaitExpired(uint64 start) {
 		uint64 now = System::GetTick();
-		return now - start >= timeout || now >= transferDeadlineMs;
+		return Ticks::Elapsed(now, start, static_cast<uint64>(timeout)) || Ticks::Reached(now, transferDeadlineMs);
 	}
 
 
 	bool IsTransferExpired() {
-		return System::GetTick() >= transferDeadlineMs;
+		return Ticks::Reached(System::GetTick(), transferDeadlineMs);
 	}
 
 

@@ -208,6 +208,7 @@ public:
 			lastActivityTime = currentTime;
 		}
 		bool idle = !current.click->IsPressed();
+		// The times are std::chrono durations, which Ticks does not take: the differences stay signed here.
 		bool sequenceTimedOut = currentTime - lastActivityTime > timeout;
 		bool multiClickExpired = currentClickCount > 0 && currentTime - lastActivityTime > multiClickGap;
 		if (currentState == State::WaitingForSequence && idle && (sequenceTimedOut || multiClickExpired)) {

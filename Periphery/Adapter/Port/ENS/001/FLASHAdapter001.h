@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/FLASHAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 using AFLASH = class FLASHAdapter001;
@@ -207,9 +208,9 @@ private:
 	static constexpr uint32 MtpTimeout = 1000; // ms
 
 	bool WaitBusy() {
-		uint32 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (flashHandle->MTP_SR & 0x02) {
-			if ((System::GetTick() - tickStart) > MtpTimeout) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, MtpTimeout)) {
 				return false;
 			}
 		}

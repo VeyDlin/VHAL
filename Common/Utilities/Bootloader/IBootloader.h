@@ -3,6 +3,7 @@
 #include "ICommunication.h"
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Time/Ticks.h>
 #include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/Crypto/SHA/SHA256.h>
 #include <array>
@@ -259,12 +260,12 @@ public:
             OnProcess();
         }
 
-        if (!hasPendingResponse && startTime != 0 && System::GetMs() >= startTime) {
+        if (!hasPendingResponse && startTime != 0 && Ticks::Reached(System::GetMs(), startTime)) {
             startTime = 0;
             OnStartApplication();
         }
 
-        if (!hasPendingResponse && resetTime != 0 && resetTime < System::GetMs()) {
+        if (!hasPendingResponse && resetTime != 0 && Ticks::Exceeded(System::GetMs(), resetTime, uint64{0})) {
             System::Reset();
         }
     }
@@ -587,7 +588,7 @@ protected:
             return false;
         }
         
-        if (static_cast<uint32>(now - partialPacketSinceMs) <= packetTimeoutMs) {
+        if (!Ticks::Exceeded(now, partialPacketSinceMs, packetTimeoutMs)) {
             return false;
         }
         
@@ -1099,6 +1100,7 @@ protected:
 
         // Answer first, jump in Process() once the response had time to leave
         SendResponse(BootloaderStatus::Success);
+        // The deadline is the tick plus the delay. Ticks has no form that sets a deadline, so the sum stays here.
         startTime = System::GetMs() + responseFlushDelayMs;
     }
     
@@ -1107,7 +1109,7 @@ protected:
     void HandleReset() {
         SendResponse(BootloaderStatus::Success);
 
-        // Reset after ms
+        // Reset after ms. The deadline is the tick plus the delay. Ticks has no form that sets a deadline, so the sum stays here.
         resetTime = System::GetMs() + responseFlushDelayMs;
     }
     

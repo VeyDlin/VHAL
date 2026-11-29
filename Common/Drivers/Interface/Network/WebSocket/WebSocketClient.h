@@ -5,6 +5,7 @@
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Encoding/Base/Base64.h>
 #include <Utilities/Memory/IAllocator.h>
+#include <Utilities/Time/Ticks.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -635,14 +636,18 @@ private:
 
 
 	bool Expired(uint32 startMs, uint32 timeoutMs) {
-		return clockMs() - startMs >= timeoutMs;
+		return Ticks::Elapsed(clockMs(), startMs, timeoutMs);
 	}
 
 
 	// Time left of a deadline in milliseconds, 0 when it has passed. A socket read given 0 does not wait.
 	uint32 RemainingMs(uint32 startMs, uint32 timeoutMs) {
-		uint32 elapsed = clockMs() - startMs;
-		return (elapsed >= timeoutMs) ? 0 : timeoutMs - elapsed;
+		uint32 now = clockMs();
+		if (Ticks::Elapsed(now, startMs, timeoutMs)) {
+			return 0;
+		}
+
+		return timeoutMs - (now - startMs);
 	}
 
 
