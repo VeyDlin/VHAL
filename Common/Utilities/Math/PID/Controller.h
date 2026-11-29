@@ -175,6 +175,8 @@ public:
 	using Config = decltype(Make());
 	using Type = typename Config::ValueType;
 	using Handler = Callback::Delegate<void(Controller&)>;
+	// The number a step's terms are summed in: an IQ type sums in a 64-bit raw value of its scale, a float or double in the type itself.
+	using Sum = std::conditional_t<IQType<Type>, int64, Type>;
 
 
 	template<typename Module>
@@ -659,13 +661,13 @@ private:
 	}
 
 
-	// The integral step of one call. A constant gain at a fixed rate is one product of the stored coefficient Ki Ts and the error. Otherwise
-	// the step is (Ki dt) times the error, so the first product is Ki dt, which is no larger than Ki, and the second is the step itself.
-	Type IntegralStep(Type error, Type dt) const {
+	// The integral step of one call, as a Sum. A constant gain at a fixed rate is one product of the stored coefficient Ki Ts and the error.
+	// Otherwise the step is the product of (Ki dt) and the error, so the first product is Ki dt, which is no larger than Ki.
+	Sum IntegralStep(Type error, Type dt) const {
 		if constexpr (Has<Tag::GainSchedule> || Has<Tag::VariableRate>) {
-			return (IntegralGain() * dt) * error;
+			return ProductOf(IntegralGain() * dt, error);
 		} else {
-			return integralGain.value * error;
+			return ProductOf(integralGain.value, error);
 		}
 	}
 
@@ -780,6 +782,68 @@ private:
 	}
 
 
+	// The sum of a step is formed in Sum. An IQ type sums in its wide raw value, so a product beyond the range of the type does not
+	// saturate before the sum is complete, and Narrow saturates the sum once. A float or double is its own sum.
+	static Sum Wide(Type value) {
+		if constexpr (IQType<Type>) {
+			return static_cast<int64>(value.raw);
+		} else {
+			return value;
+		}
+	}
+
+
+	static Type Narrow(Sum value) {
+		if constexpr (IQType<Type>) {
+			return Type::FromWide(value);
+		} else {
+			return value;
+		}
+	}
+
+
+	static Sum ProductOf(Type left, Type right) {
+		if constexpr (IQType<Type>) {
+			return left.WideMultiply(right);
+		} else {
+			return left * right;
+		}
+	}
+
+
+	static Sum ScaledBy(Sum value, Type factor) {
+		if constexpr (IQType<Type>) {
+			return Type::WideScale(value, factor);
+		} else {
+			return value * factor;
+		}
+	}
+
+
+	static Sum QuotientOf(Sum value, Type divisor) {
+		if constexpr (IQType<Type>) {
+			return Type::WideDivide(value, divisor);
+		} else {
+			return value / divisor;
+		}
+	}
+
+
+	static Sum ClampSum(Sum value, Type minimum, Type maximum) {
+		return std::clamp(value, Wide(minimum), Wide(maximum));
+	}
+
+
+	// The sum saturated by the output limits, or the sum itself without them.
+	Sum SaturateSum(Sum value) const {
+		if constexpr (Has<Tag::OutputLimits>) {
+			return ClampSum(value, outputLimits.value.minimum, outputLimits.value.maximum);
+		} else {
+			return value;
+		}
+	}
+
+
 	// The gains: the constant of the module, or the value of the schedule at the schedule value.
 	Type ProportionalGain() const {
 		if constexpr (Has<Tag::GainSchedule>) {
@@ -822,9 +886,9 @@ private:
 	// reversed for DerivativeOnMeasurement. Without a filter the term is Kd times the difference over the sampling time. With a
 	// filter it is D(k) = Kd N (s(k) - s(k-1)) / (1 + p) + D(k-1) / (1 + p), p = N Ts (the low-pass of corner N, in backward Euler, of the
 	// derivative). The change is wrapped first, so a cyclic filtered derivative is the filter of the unwrapped signal.
-	Type DerivativeTerm(Type wrapped, Type error, Type dt) {
+	Sum DerivativeTerm(Type wrapped, Type error, Type dt) {
 		if constexpr (!Has<Tag::Derivative>) {
-			return Type(0);
+			return Wide(Type(0));
 		} else {
 			Type source = error;
 			if constexpr (Has<Tag::DerivativeOnMeasurement>) {
@@ -840,12 +904,14 @@ private:
 			}
 
 			if constexpr (Has<Tag::DerivativeFilter>) {
-				// The stored gain multiplies the change alone, and the previous output is weighted by the feedback.
-				Type filtered = derivativeFilter.value.gain * change + derivativeFilter.value.feedback * derivativeFilter.value.output;
+				// The stored gain multiplies the change alone, and the previous output is weighted by the feedback. The output is the state of
+				// the filter, so it is stored in the type: the sum of the two products is saturated once there.
+				Type filtered = Narrow(
+					ProductOf(derivativeFilter.value.gain, change) + ProductOf(derivativeFilter.value.feedback, derivativeFilter.value.output));
 				derivativeFilter.value.output = filtered;
-				return filtered;
+				return Wide(filtered);
 			} else {
-				return DerivativeGain() * change / dt;
+				return QuotientOf(ProductOf(DerivativeGain(), change), dt);
 			}
 		}
 	}
@@ -853,89 +919,90 @@ private:
 
 	// The position form: u = P + I + D + ff, saturated and rate-limited. The integrator is updated with the anti-windup of the builder.
 	void ResolvePosition(Type wrapped, Type error, Type dt) {
-		Type base = Type(0);
+		Sum base = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
 			Type proportionalError = error;
 			if constexpr (Has<Tag::SetpointWeights>) {
 				proportionalError = Signed(wrapped - (Type(1) - configSetpointProportional) * reference);
 			}
-			base = ProportionalGain() * proportionalError;
+			base = ProductOf(ProportionalGain(), proportionalError);
 		}
 
 		base += DerivativeTerm(wrapped, error, dt);
 
 		if constexpr (Has<Tag::Feedforward>) {
-			base += feedforward.value;
+			base += Wide(feedforward.value);
 		}
 
 		if constexpr (Has<Tag::Tracking>) {
 			if (tracking.value.active) {
 				output = tracking.value.value;
 				if constexpr (Has<Tag::Integral>) {
-					integrator.value = tracking.value.value - base;
+					integrator.value = Narrow(Wide(tracking.value.value) - base);
 				}
 				return;
 			}
 		}
 
-		Type next = base;
+		Sum next = base;
 		if constexpr (Has<Tag::Integral>) {
 			Type previous = integrator.value;
-			Type candidate = previous + IntegralStep(error, dt);
+			Sum candidate = Wide(previous) + IntegralStep(error, dt);
 
 			if constexpr (Has<Tag::ConditionalIntegration>) {
-				Type unsaturated = base + previous;
-				bool aboveMaximum = unsaturated > outputLimits.value.maximum && error > Type(0);
-				bool belowMinimum = unsaturated < outputLimits.value.minimum && error < Type(0);
+				Sum unsaturated = base + Wide(previous);
+				bool aboveMaximum = unsaturated > Wide(outputLimits.value.maximum) && error > Type(0);
+				bool belowMinimum = unsaturated < Wide(outputLimits.value.minimum) && error < Type(0);
 				if (aboveMaximum || belowMinimum) {
-					candidate = previous;
+					candidate = Wide(previous);
 				}
 			}
 
 			if constexpr (Has<Tag::IntegratorLimits>) {
-				candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
+				candidate = ClampSum(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
 			}
 
 			if constexpr (Has<Tag::BackCalculation>) {
-				Type unsaturated = base + candidate;
-				Type excess = Saturate(unsaturated) - unsaturated;
-				candidate += (backCalculation.value * dt) * excess;
+				Sum unsaturated = base + candidate;
+				Sum excess = SaturateSum(unsaturated) - unsaturated;
+				candidate += ScaledBy(excess, backCalculation.value * dt);
 				if constexpr (Has<Tag::IntegratorLimits>) {
-					candidate = Clamp(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
+					candidate = ClampSum(candidate, integratorLimits.value.minimum, integratorLimits.value.maximum);
 				}
 			}
 
-			integrator.value = candidate;
-			next = base + candidate;
+			Type stored = Narrow(candidate);
+			integrator.value = stored;
+			next = base + Wide(stored);
 		}
 
-		next = Saturate(next);
+		Type result = Saturate(Narrow(next));
 
 		if constexpr (Has<Tag::OutputRateLimit>) {
-			next = RampController<Type>::Ramper(next, output, configRateLimit * dt);
+			result = RampController<Type>::Ramper(result, output, configRateLimit * dt);
 		}
 
-		output = next;
+		output = result;
 	}
 
 
 	// The velocity form: u(k) = u(k-1) + Kp (e - e1) + Ki dt e + Kd (e - 2 e1 + e2) / dt, saturated and rate-limited.
 	void ResolveVelocity(Type error, Type dt) {
-		Type change = Type(0);
+		Sum change = Wide(Type(0));
 
 		if constexpr (Has<Tag::Proportional>) {
-			change += ProportionalGain() * (error - velocity.value.previous);
+			change += ProductOf(ProportionalGain(), error - velocity.value.previous);
 		}
 		if constexpr (Has<Tag::Integral>) {
 			change += IntegralStep(error, dt);
 		}
 		if constexpr (Has<Tag::Derivative>) {
 			Type second = error - Type(2) * velocity.value.previous + velocity.value.beforePrevious;
-			change += DerivativeGain() * second / dt;
+			change += QuotientOf(ProductOf(DerivativeGain(), second), dt);
 		}
 
-		Type next = Saturate(output + change);
+		Type next = Saturate(Narrow(Wide(output) + change));
 
 		if constexpr (Has<Tag::OutputRateLimit>) {
 			next = RampController<Type>::Ramper(next, output, configRateLimit * dt);

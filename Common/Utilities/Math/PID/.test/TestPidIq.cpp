@@ -115,6 +115,40 @@ void CheckFilteredStepBeyondRateRange() {
 }
 
 
+// The sum of a saturating proportional term and an integrator of the opposite sign: Kp 1.44 and an error of 100 give a proportional term of
+// 144, beyond the range of iq24 (128), and the integrator holds -100 (set by Tracking). The output is 144 - 100 = 44. The saturating sum would
+// give 128 - 100 = 28. The bound is (|e| + 1) LSB, derived before the run: Kp is rounded to half an LSB, and the product with e adds at
+// most half an LSB per unit of e, and the sum adds no rounding because it is formed wide.
+void CheckWideSumOfSaturatingTerms() {
+	const double lsb = 1.0 / 16777216.0;
+	const double error = 100.0;
+
+	PID::Controller<+[] {
+		return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).Tracking().FixedRate(20000);
+	}> controller;
+	controller.SetProportional(iq24::FromFloat(1.44f)).SetIntegral(iq24::FromFloat(0.0f));
+	controller.SetTracking(true, iq24::FromFloat(-100.0f));
+	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+	controller.SetTracking(false, iq24::FromFloat(0.0f));
+
+	const iq24 kp = iq24::FromFloat(1.44f);
+	controller.SetReference(iq24::FromFloat(static_cast<float>(error))).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
+
+	// The product is exact in raw units (the error is 100 times 2^24), so the output is Kp_raw * 100 - 100 exactly. Compared as raw values:
+	// ToFloat would round to a float ulp of 4e-6 at 44.
+	const int64_t expectedRaw = static_cast<int64_t>(kp.raw) * 100 - 100 * 16777216;
+	const int64_t outputRaw = static_cast<int64_t>(controller.Get().raw);
+	VHAL_CHECK_EQ(outputRaw, expectedRaw);
+
+	// Against 44, the only error is the representation of Kp: 100 times |Kp_raw / 2^24 - 1.44|.
+	const double representedKp = static_cast<double>(kp.raw) / 16777216.0;
+	const double output = static_cast<double>(outputRaw) / 16777216.0;
+	const double bound = 100.0 * std::fabs(representedKp - 1.44) + lsb;
+	std::printf("wide sum: output %.9f, expected 44, bound %.9f\n", output, bound);
+	VHAL_CHECK(std::fabs(output - 44.0) <= bound);
+}
+
+
 // The integral step with an error whose product Ki e is beyond iq24 (Ki = 29.32972, so Ki e is 1173 at e = 40, against the range
 // of 128). The step is Ki Ts e with Ts = 1 / 20000, so it is 0.058659 at e = 40. The stored coefficient Ki Ts is rounded to iq24 by half
 // an LSB (2^-24), and the product with e adds at most half an LSB per unit of e, and the output one more half LSB. The bound is therefore
@@ -150,5 +184,6 @@ int main() {
 	CheckFilteredDerivativeFollowsDouble();
 	CheckFilteredStepBeyondRateRange();
 	CheckIntegralStepBeyondRange();
+	CheckWideSumOfSaturatingTerms();
 	return VhalCheck::Finish("TestPidIq");
 }
