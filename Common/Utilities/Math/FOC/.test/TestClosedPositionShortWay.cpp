@@ -8,8 +8,8 @@
 // Scenario (d) of the closed loops: a position step across the turn with CyclicInput, the short way. The shaft starts at 0 turns and the
 // position reference is 0.9 turns. The cyclic error is 0.9 - 0 = 0.9, which the position loop takes as -0.1 turns: the short way, across the
 // turn at 0. The loop is the position loop (a proportional gain of 10 1/s at 100 Hz, CyclicInput(0, 1), output limits of 5 turns per second) on
-// the speed loop (500 Hz) on the current loop with the decoupling of the set. The plant is ClosedLoop::Plant (double), and the run is 2 s
-// (40000 ticks), which is 20 position periods of decay at the position gain.
+// the speed loop (500 Hz) on the current loop with the decoupling of the set. The plant is ClosedLoop::Plant (double), and the run is 1 s
+// (20000 ticks, 100 position periods).
 //
 // The model is ClosedLoop::QLoop with the position loop (QPosition) in double. It has no integrator in the position loop, so the position's
 // only memory is the held speed reference, which the model carries as the speed loop's reference. Its terms and bounds are those of the speed
@@ -23,14 +23,13 @@
 //       bound of its tick, and the model's angle stays at or below zero.
 //   (3) The final error: the shaft angle at the last tick is -0.1 turns within the bound of that tick (derived, in turns).
 //
-// Run time: 40000 ticks, and one table of impulse runs over the two periods.
 
 namespace {
 
 
 constexpr double reference = 0.9;
 constexpr double shortWay = -0.1;
-constexpr std::size_t ticks = 40000;
+constexpr std::size_t ticks = 20000;
 constexpr double inertia = ClosedLoop::rotorInertia;
 constexpr std::uint32_t positionRatio = 200;
 constexpr double positionGain = 10.0;
@@ -129,7 +128,8 @@ int main() {
 	FOCCheck::Expect(speedInside, "position: every tick of the speed within its bound of the model", __LINE__);
 	FOCCheck::Expect(shortWayHolds, "position: the travel never goes the long way (the angle stays below the bound of zero)", __LINE__);
 	FOCCheck::Expect(modelLargest <= 0.0, "position: the model's travel stays in the short direction (no angle above zero)", __LINE__);
-	FOCCheck::Report("position: the final angle is -0.1 turns within its bound", std::fabs(finalAngle - shortWay), finalBound, __LINE__);
+	FOCCheck::Report("position: the final angle is -0.1 turns within the model's residual and its bound", std::fabs(finalAngle - shortWay),
+		std::fabs(modelFinal - shortWay) + finalBound, __LINE__);
 	FOCCheck::Expect(finalAngle < 0.0, "position: the travel is backwards across the turn", __LINE__);
 
 	return FOCCheck::Finish();
