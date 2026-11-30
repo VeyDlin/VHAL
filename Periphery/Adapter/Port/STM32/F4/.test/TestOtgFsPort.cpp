@@ -3,6 +3,12 @@
 #include <cstdio>
 
 
+// The critical section of the host test: it masks the simulated interrupt line (SimTick.h), as the interrupt is masked on the chip.
+inline void System::CriticalSection(bool isEnable) {
+	simCriticalDepth += isEnable ? 1 : -1;
+}
+
+
 static_assert(SimOtgFsFamily::EndpointCount == USBDwc2F4Limits::EndpointCount, "the simulator endpoint count differs from the F4 limits");
 static_assert(SimOtgFsFamily::FifoWords == USBDwc2F4Limits::FifoWords, "the simulator FIFO size differs from the F4 limits");
 static_assert(SimOtgFsFamily::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the simulator receive FIFO size differs from the F4 limits");
@@ -1420,6 +1426,44 @@ void TestClearStallCancelsAPendingHalt() {
 }
 
 
+// The adapter whose interrupt the DCTL hook serves, when the interrupt line is not masked.
+SimOtgFsAdapter* hookAdapter = nullptr;
+
+
+void ServeInterruptAtDctlWrite() {
+	if (hookAdapter != nullptr && SimOtgFsController::Current().InterruptPending()) {
+		hookAdapter->IrqHandler();
+	}
+}
+
+
+// Connect, Disconnect and RemoteWakeup read-modify-write DCTL from thread context. The USB interrupt must not run between the read and
+// the write (the G4 and fsdev ports mask it with System::CriticalSection). Here a host resume is pending when Connect runs: if the
+// interrupt ran inside Connect's read-modify-write, the driven resume it ends would be set again by the stale write.
+void TestConnectDoesNotLetTheInterruptInterleaveItsUpdate() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	BindPowerEvents(adapter);
+	resumeCount = 0;
+	sim.HostSuspend();
+	ServeInterrupts(adapter);
+	System::tickLow = System::tickLow + 5;
+	EXPECT(adapter.RemoteWakeup() == ResultStatus::ok);
+	sim.HostResume();
+	hookAdapter = &adapter;
+	sim.beforeDctlWrite = ServeInterruptAtDctlWrite;
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.beforeDctlWrite = nullptr;
+	hookAdapter = nullptr;
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlRwusig) == 0);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis) == 0);
+	EXPECT_EQ(resumeCount, 1);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1497,6 +1541,7 @@ int main() {
 	RunCase(TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose, "TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose");
 	RunCase(TestSecondOutCloseDoesNotRequestTheGlobalNakAgain, "TestSecondOutCloseDoesNotRequestTheGlobalNakAgain");
 	RunCase(TestClearStallCancelsAPendingHalt, "TestClearStallCancelsAPendingHalt");
+	RunCase(TestConnectDoesNotLetTheInterruptInterleaveItsUpdate, "TestConnectDoesNotLetTheInterruptInterleaveItsUpdate");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");

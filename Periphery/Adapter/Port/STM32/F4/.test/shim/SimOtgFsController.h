@@ -176,6 +176,8 @@ public:
 	uint32 flushDelayMs = 0;
 	// The bytes the host received on each IN endpoint, in order, from HostIn().
 	std::array<std::vector<uint8>, EndpointCount> hostReceived;
+	// One-shot test hook, run before the next write of DCTL is applied (null in normal use).
+	void (*beforeDctlWrite)() = nullptr;
 	// The flushes the port requested of each TX FIFO (TXFFLSH, with TXFNUM 0x10 counted for every FIFO).
 	std::array<uint32, FifoCount> txFlushCount = {};
 	// The IN endpoints whose current arm had a transfer size of 0 when enabled: only such an arm sends a zero-length packet.
@@ -247,6 +249,12 @@ public:
 	void WriteRegister(uint32 offset, uint32 value) {
 		StepClock();
 		CheckDeviceAccess(offset);
+		// A one-shot hook at the write of DCTL: a test runs an interrupt here to model it arriving inside a read-modify-write.
+		if (offset == SimOtgFsRegister::Dctl && beforeDctlWrite != nullptr) {
+			void (*hook)() = beforeDctlWrite;
+			beforeDctlWrite = nullptr;
+			hook();
+		}
 		if (offset == SimOtgFsRegister::Grstctl) {
 			WriteGrstctl(value);
 			return;
@@ -550,6 +558,10 @@ public:
 
 	// The interrupt line: the global interrupt is enabled and a flag is set that its mask lets through.
 	bool InterruptPending() const {
+		if (simCriticalDepth > 0) {
+			return false;
+		}
+
 		return (registers[SimOtgFsRegister::Gahbcfg / 4] & SimOtgFsBit::GahbcfgGint) != 0 && (GintstsValue() & registers[SimOtgFsRegister::Gintmsk / 4]) != 0;
 	}
 

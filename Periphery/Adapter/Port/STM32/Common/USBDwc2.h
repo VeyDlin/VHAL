@@ -184,7 +184,10 @@ public:
 			return ResultStatus::notReady;
 		}
 
+		// The interrupt also writes DCTL, so the read-modify-write runs with it masked (System::CriticalSection, as the G4 port does).
+		System::CriticalSection(true);
 		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) & ~USBDwc2Bit::DctlSdis);
+		System::CriticalSection(false);
 		connected = true;
 		return ResultStatus::ok;
 	}
@@ -196,7 +199,9 @@ public:
 			return ResultStatus::notReady;
 		}
 
+		System::CriticalSection(true);
 		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSdis);
+		System::CriticalSection(false);
 		connected = false;
 		return ResultStatus::ok;
 	}
@@ -469,7 +474,9 @@ public:
 			return ResultStatus::ok;
 		}
 
+		System::CriticalSection(true);
 		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlRwusig);
+		System::CriticalSection(false);
 		driving = true;
 		resumeStartTick = System::GetTick32();
 		return ResultStatus::ok;

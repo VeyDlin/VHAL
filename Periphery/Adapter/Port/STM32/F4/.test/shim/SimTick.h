@@ -8,6 +8,10 @@
 
 inline uint32 simTickHigh = 0;
 
+// The depth of the critical sections the port has open (System::CriticalSection). While it is not zero the interrupt line is masked:
+// a model of the USB interrupt does not run inside a section.
+inline int simCriticalDepth = 0;
+
 // The most flag reads one test binary may make. A test's waits end by their timeouts in far fewer reads, so a wait that does not end
 // passes this count within a fraction of a second, and the run aborts there and fails, instead of hanging.
 inline constexpr uint64 simStepCap = 10000000;
