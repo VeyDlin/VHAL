@@ -48,7 +48,8 @@ struct FrequencyInfo {
 ### PWM with frequency and duty
 
 ```cpp
-TIMOutputCompareHelper<float> pwm(tim2, ATIM::ChannelOption::Channel1);
+ATIM tim2(TIM2, 84000000u);
+TIMOutputCompareHelper<float> pwm(tim2, ATIM::Channel::C1);
 
 // Set 10 kHz, 25% duty
 pwm.SetFrequencyInfo({ .frequencyHz = 10000.0f, .duty = 25.0f });
@@ -58,7 +59,7 @@ pwm.SetState(true);
 pwm.SetDuty(50.0f);
 
 // Read back
-auto info = pwm.GetFrequencyInfo();
+TIMOutputCompareHelper<float>::FrequencyInfo info = pwm.GetFrequencyInfo();
 // info.frequencyHz ≈ 10000.0
 // info.duty ≈ 50.0
 ```
@@ -66,7 +67,9 @@ auto info = pwm.GetFrequencyInfo();
 ### Square wave (50% duty)
 
 ```cpp
-TIMOutputCompareHelper<float> wave(tim3, ATIM::ChannelOption::Channel2);
+ATIM tim2(TIM2, 84000000u);
+TIMOutputCompareHelper<float> wave(tim2, ATIM::Channel::C2);
+tim2.SetPeriod(83999); // 84 MHz / 84000 ticks = 1 kHz at prescaler 0
 wave.TuneHalfCompare(1000); // 1 kHz square wave
 wave.SetState(true);
 ```
@@ -74,6 +77,8 @@ wave.SetState(true);
 ### Several settings in a row
 
 ```cpp
+ATIM tim2(TIM2, 84000000u);
+TIMOutputCompareHelper<float> pwm(tim2, ATIM::Channel::C1);
 pwm.SetFrequency(20000.0f);
 pwm.SetDuty(75.0f);
 pwm.SetState(true);

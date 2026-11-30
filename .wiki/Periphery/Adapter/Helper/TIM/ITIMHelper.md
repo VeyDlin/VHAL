@@ -54,7 +54,8 @@ ITIMHelper(TimerChannel& timerChannel);
 `SetBaseFrequency` automatically computes optimal prescaler and period values from the timer's bus clock:
 
 ```cpp
-ITIMHelper<float> helper(tim2, ATIM::ChannelOption::Channel1);
+ATIM tim2(TIM2, 84000000u);
+ITIMHelper<float> helper(tim2, ATIM::Channel::C1);
 helper.SetBaseFrequency(1000.0f); // 1 kHz
 ```
 
