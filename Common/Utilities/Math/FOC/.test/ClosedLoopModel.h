@@ -215,7 +215,7 @@ struct QPosition {
 
 // One tick of the library's loops in double, the speed loop over the current loop and the optional position loop. Step runs one tick from the
 // state at its start to the state at its end. The order is the library's: the angle; the position (when given) at its period's end, which sets the
-// speed reference; the speed sum (SpeedState::Measure) and the speed PI at the speed period's end; the current PI with the decoupling
+// speed reference; the speed sum (SpeedMeasure::Measure) and the speed PI at the speed period's end; the current PI with the decoupling
 // (CurrentLoop); then the hold of the plant over the tick.
 class QLoop {
 private:
@@ -293,7 +293,7 @@ public:
 			}
 		}
 
-		// SpeedState::Measure: the first tick primes the previous angle; each later tick adds its change until the period has ended.
+		// SpeedMeasure::Measure: the first tick primes the previous angle; each later tick adds its change until the period has ended.
 		if (!speedPrimed) {
 			speedPrevious = electrical;
 			speedPrimed = true;

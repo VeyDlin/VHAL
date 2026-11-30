@@ -75,10 +75,10 @@ struct SpeedScaleOf : SpeedScale {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<SpeedScaleOf>(bus);
-		if (!data.Measure(state.theta, config.ratio)) {
+		if (!data.measure.Measure(state.theta, config.ratio)) {
 			return;
 		}
-		data.controller.SetReference(data.reference).SetFeedback(data.speed).Resolve();
+		data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();
 		typename Chain::template Found<Tag::VoltageMode>::template Data<T, Chain>& voltage =
 			LoopAccess::template DataOf<typename Chain::template Found<Tag::VoltageMode>>(bus);
 		voltage.command = data.controller.Get();

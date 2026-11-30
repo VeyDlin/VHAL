@@ -370,11 +370,11 @@ void SetOperatingState(ClosedLoop::FieldLoopOf<T>& loop) {
 	typename Speed::template Data<T, Config>& speed = FOC::LoopAccess::template DataOf<Speed>(loop);
 	speed.controller.SetReference(speed.reference).SetFeedback(speed.reference).SetTracking(true, T(0)).Resolve();
 	speed.controller.SetTracking(false, T(0));
-	speed.accumulated = T(0);
-	speed.previous = previousTurns;
-	speed.primed = true;
-	speed.counter = 0;
-	speed.speed = speed.reference;
+	speed.measure.accumulated = T(0);
+	speed.measure.previous = previousTurns;
+	speed.measure.primed = true;
+	speed.measure.counter = 0;
+	speed.measure.speed = speed.reference;
 }
 
 

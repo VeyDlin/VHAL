@@ -11,7 +11,7 @@
 
 
 // The speed loop of a current torque path: a speed PI whose output is the q-axis current reference of CurrentLoop. The speed is
-// the electrical angle change of the ticks, summed over a period of `ratio` ticks (SpeedState.h); the controller runs once per
+// the electrical angle change of the ticks, summed over a period of `ratio` ticks (SpeedMeasure.h); the controller runs once per
 // period, so the period is the controller's FixedRate, and the loop's tick rate is that rate times ratio.
 //
 // The units are turns per period, so the gains are per unit of current per turn of the period, and the controller's output is the
@@ -88,10 +88,10 @@ struct SpeedLoopOf : SpeedLoop {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<SpeedLoopOf>(bus);
-		if (!data.Measure(state.theta, config.ratio)) {
+		if (!data.measure.Measure(state.theta, config.ratio)) {
 			return;
 		}
-		data.controller.SetReference(data.reference).SetFeedback(data.speed).Resolve();
+		data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();
 		typename Chain::template Found<Tag::CurrentLoop>::template Data<T, Chain>& current =
 			LoopAccess::template DataOf<typename Chain::template Found<Tag::CurrentLoop>>(bus);
 		current.iqReference = data.controller.Get();
@@ -152,7 +152,7 @@ struct SpeedRuntime {
 	// The measured speed of the last period, in turns per period.
 	T GetSpeed() {
 		Self& self = static_cast<Self&>(*this);
-		return LoopAccess::template DataOf<Module>(self).speed;
+		return LoopAccess::template DataOf<Module>(self).measure.speed;
 	}
 };
 
