@@ -78,6 +78,9 @@ void StartDeviceMode(SimOtgFsController& sim) {
 	for (uint32 i = 0; i < SimOtgFsController::DeviceModeDelayMs; i++) {
 		sim.ReadRegister(SimOtgFsRegister::Gintsts);
 	}
+
+	// The receive FIFO size the port sets at initialization (the core's pushes need it).
+	sim.WriteRegister(SimOtgFsRegister::Grxfsiz, 64);
 }
 
 
@@ -409,6 +412,20 @@ void TestAddressLatchesAtStatusAndIgnoresLaterDadWrites() {
 }
 
 
+// RM0383, DCTL.SDIS: with the soft disconnect set the core is not on the bus, so the host's tokens get no answer.
+void TestSoftDisconnectAnswersNoToken() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	StartDeviceMode(sim);
+	sim.WriteRegister(InTsiz(0), 1U << SimOtgFsBit::TsizPktcntShift);
+	sim.WriteRegister(InCtl(0), SimOtgFsBit::EpEpena | SimOtgFsBit::EpCnak | SimOtgFsBit::EpUsbaep | 64U);
+	sim.WriteRegister(SimOtgFsRegister::Dctl, SimOtgFsBit::DctlSdis);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::None);
+	sim.WriteRegister(SimOtgFsRegister::Dctl, 0);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -440,5 +457,6 @@ int main() {
 	RunCase(TestTxFifoOverlapIsAnError, "TestTxFifoOverlapIsAnError");
 	RunCase(TestInterruptLineFollowsTheMask, "TestInterruptLineFollowsTheMask");
 	RunCase(TestAddressLatchesAtStatusAndIgnoresLaterDadWrites, "TestAddressLatchesAtStatusAndIgnoresLaterDadWrites");
+	RunCase(TestSoftDisconnectAnswersNoToken, "TestSoftDisconnectAnswersNoToken");
 	return failureCount == 0 ? 0 : 1;
 }

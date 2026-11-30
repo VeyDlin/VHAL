@@ -346,6 +346,10 @@ public:
 
 		gonakEffective = true;
 		registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsGonakeff;
+		// RM0383, GRXSTSP: the core pushes a "global OUT NAK" status (PKTSTS 0001) when the NAK takes effect. The port pops it.
+		SimOtgRxEntry status;
+		status.pktsts = SimOtgFsPktsts::GlobalOutNak;
+		PushRx(status);
 	}
 
 
@@ -417,7 +421,7 @@ public:
 
 	// A SETUP token with its eight bytes. The core accepts it only while endpoint 0 OUT is enabled.
 	SimOtgHandshake HostSetup(std::span<const uint8, 8> setup) {
-		if (hostAddress != matchedAddress) {
+		if (hostAddress != matchedAddress || (registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlSdis) != 0) {
 			return SimOtgHandshake::None;
 		}
 
@@ -448,7 +452,7 @@ public:
 
 	// An IN token on endpoint endpoint. The bytes the core sends are appended to hostReceived[endpoint].
 	SimOtgHandshake HostIn(uint32 endpoint) {
-		if (hostAddress != matchedAddress) {
+		if (hostAddress != matchedAddress || (registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlSdis) != 0) {
 			return SimOtgHandshake::None;
 		}
 
@@ -522,7 +526,7 @@ public:
 
 	// An OUT token on endpoint endpoint carrying data. The packet is stored in the receive FIFO when the endpoint accepts it.
 	SimOtgHandshake HostOut(uint32 endpoint, std::span<const uint8> data) {
-		if (hostAddress != matchedAddress) {
+		if (hostAddress != matchedAddress || (registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlSdis) != 0) {
 			return SimOtgHandshake::None;
 		}
 

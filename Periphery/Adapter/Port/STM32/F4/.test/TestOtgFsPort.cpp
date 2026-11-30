@@ -441,6 +441,7 @@ void TestCloseArmedInCompletesAtEpdisd() {
 	SimOtgFsAdapter adapter;
 	BindEvents(adapter);
 	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
 	ArmInByHand(sim, 1, 64);
 	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
@@ -466,6 +467,7 @@ void TestCloseArmedOutUsesGlobalNakAndCompletesAtEpdisd() {
 	sim.Reset();
 	SimOtgFsAdapter adapter;
 	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(1), 64)) == ResultStatus::ok);
 	ArmOutByHand(sim, 1, 64);
 	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
@@ -1493,6 +1495,24 @@ void TestConnectDoesNotLetTheInterruptInterleaveItsUpdate() {
 }
 
 
+// RM0383, "Global OUT NAK": the core pushes a global OUT NAK status to the receive FIFO when the NAK takes effect (GRXSTSP, PKTSTS 0001).
+// The interrupt pops it and carries on.
+void TestGlobalNakStatusIsPoppedByTheInterrupt() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	std::array<uint8, 64> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
+	sim.HostGlobalNakEffective();
+	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Grxstsr) >> 17) & 0xFU, SimOtgFsPktsts::GlobalOutNak);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsRxflvl) == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1571,6 +1591,7 @@ int main() {
 	RunCase(TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose, "TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose");
 	RunCase(TestSecondOutCloseDoesNotRequestTheGlobalNakAgain, "TestSecondOutCloseDoesNotRequestTheGlobalNakAgain");
 	RunCase(TestClearStallCancelsAPendingHalt, "TestClearStallCancelsAPendingHalt");
+	RunCase(TestGlobalNakStatusIsPoppedByTheInterrupt, "TestGlobalNakStatusIsPoppedByTheInterrupt");
 	RunCase(TestConnectDoesNotLetTheInterruptInterleaveItsUpdate, "TestConnectDoesNotLetTheInterruptInterleaveItsUpdate");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
