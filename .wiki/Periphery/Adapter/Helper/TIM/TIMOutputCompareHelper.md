@@ -32,16 +32,16 @@ struct FrequencyInfo {
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `SetFrequencyInfo(FrequencyInfo)` | `TIMOutputCompareHelper&` | Set both frequency and duty cycle at once |
-| `SetFrequency(Type)` | `TIMOutputCompareHelper&` | Change frequency, keeping current duty |
-| `SetDuty(Type)` | `TIMOutputCompareHelper&` | Change duty cycle (%), keeping current frequency |
+| `SetFrequencyInfo(FrequencyInfo)` | `ResultStatus` | Set both frequency and duty cycle at once |
+| `SetFrequency(Type)` | `ResultStatus` | Change frequency, keeping current duty |
+| `SetDuty(Type)` | `ResultStatus` | Change duty cycle (%), keeping current frequency |
 | `GetFrequencyInfo()` | `FrequencyInfo` | Read back current frequency and duty from registers |
-| `TunePrescaler(Type)` | `TIMOutputCompareHelper&` | Adjust prescaler for target frequency without changing period |
+| `TunePrescaler(Type)` | `ResultStatus` | Adjust prescaler for target frequency without changing period |
 | `SetHalfCompare()` | `TIMOutputCompareHelper&` | Set compare to half of current period (50% duty) |
-| `TuneHalfCompare(uint32)` | `TIMOutputCompareHelper&` | Shortcut: `TunePrescaler(2 * freq)` + `SetHalfCompare()`. For an `IQ` `Type` the `2 * freq` target is not saturated to the type's range first |
+| `TuneHalfCompare(uint32)` | `ResultStatus` | Shortcut: `TunePrescaler(2 * freq)` + `SetHalfCompare()`. For an `IQ` `Type` the `2 * freq` target is not saturated to the type's range first |
 | `EnableCounter(bool)` | `TIMOutputCompareHelper&` | Enable/disable the timer counter |
 
-All setters return `*this` for chaining.
+`SetHalfCompare` and `EnableCounter` return `*this` for chaining. The setters that write a prescaler return the status of the adapter, so they start a statement rather than a chain.
 
 ## Usage
 
@@ -71,13 +71,13 @@ wave.TuneHalfCompare(1000); // 1 kHz square wave
 wave.SetState(true);
 ```
 
-### Method chaining
+### Several settings in a row
 
 ```cpp
-pwm.SetFrequency(20000.0f)
-   .SetDuty(75.0f)
-   .SetState(true)
-   .EnableCounter(true);
+pwm.SetFrequency(20000.0f);
+pwm.SetDuty(75.0f);
+pwm.SetState(true);
+pwm.EnableCounter(true);
 ```
 
 ## Notes
