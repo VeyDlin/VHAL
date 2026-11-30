@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include <SimOtgFsController.h>
+#include <VhalCheck.h>
 #include <cstdio>
 #include <vector>
 
@@ -12,27 +13,8 @@
 namespace {
 
 
-int failureCount = 0;
-
-
-void Expect(bool condition, const char* expression, int line) {
-	if (!condition) {
-		failureCount++;
-		std::fprintf(stderr, "TestOtgFsSim.cpp:%d: check failed: %s\n", line, expression);
-	}
-}
-
-
-void ExpectEqual(unsigned long long actual, unsigned long long expected, const char* expression, int line) {
-	if (actual != expected) {
-		failureCount++;
-		std::fprintf(stderr, "TestOtgFsSim.cpp:%d: check failed: %s (actual %llu, expected %llu)\n", line, expression, actual, expected);
-	}
-}
-
-
-#define EXPECT(condition) Expect((condition), #condition, __LINE__)
-#define EXPECT_EQ(actual, expected) ExpectEqual(static_cast<unsigned long long>(actual), static_cast<unsigned long long>(expected), #actual " == " #expected, __LINE__)
+#define EXPECT(condition) VHAL_CHECK(condition)
+#define EXPECT_EQ(actual, expected) VHAL_CHECK_EQ(actual, expected)
 
 
 constexpr uint32 Base = SimOtgFsController::RegisterBase;
@@ -444,9 +426,9 @@ void TestFlushOfAnEnabledEndpointIsAnError() {
 
 
 void RunCase(void (*testCase)(), const char* name) {
-	const int before = failureCount;
+	const int before = VhalCheck::failCount;
 	testCase();
-	if (failureCount != before) {
+	if (VhalCheck::failCount != before) {
 		std::fprintf(stderr, "case failed: %s\n", name);
 	}
 }
@@ -476,5 +458,5 @@ int main() {
 	RunCase(TestAddressLatchesAtStatusAndIgnoresLaterDadWrites, "TestAddressLatchesAtStatusAndIgnoresLaterDadWrites");
 	RunCase(TestSoftDisconnectAnswersNoToken, "TestSoftDisconnectAnswersNoToken");
 	RunCase(TestFlushOfAnEnabledEndpointIsAnError, "TestFlushOfAnEnabledEndpointIsAnError");
-	return failureCount == 0 ? 0 : 1;
+	return VhalCheck::Finish("TestOtgFsSim");
 }

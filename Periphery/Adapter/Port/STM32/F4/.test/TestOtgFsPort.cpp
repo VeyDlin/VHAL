@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include "SimOtgFsAdapter.h"
+#include <VhalCheck.h>
 #include <cstdio>
 
 
@@ -22,31 +23,14 @@ static_assert(SimOtgFsFamily::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the 
 namespace {
 
 
-int failureCount = 0;
 uint32 busResetCount = 0;
 USBSpeed lastBusResetSpeed = USBSpeed::Low;
 uint32 errorCount = 0;
 USBDeviceAdapter::Error lastError = USBDeviceAdapter::Error::Crc;
 
 
-void Expect(bool condition, const char* expression, int line) {
-	if (!condition) {
-		failureCount++;
-		std::fprintf(stderr, "TestOtgFsPort.cpp:%d: check failed: %s\n", line, expression);
-	}
-}
-
-
-void ExpectEqual(unsigned long long actual, unsigned long long expected, const char* expression, int line) {
-	if (actual != expected) {
-		failureCount++;
-		std::fprintf(stderr, "TestOtgFsPort.cpp:%d: check failed: %s (actual %llu, expected %llu)\n", line, expression, actual, expected);
-	}
-}
-
-
-#define EXPECT(condition) Expect((condition), #condition, __LINE__)
-#define EXPECT_EQ(actual, expected) ExpectEqual(static_cast<unsigned long long>(actual), static_cast<unsigned long long>(expected), #actual " == " #expected, __LINE__)
+#define EXPECT(condition) VHAL_CHECK(condition)
+#define EXPECT_EQ(actual, expected) VHAL_CHECK_EQ(actual, expected)
 
 
 void OnBusResetFree(USBSpeed speed) {
@@ -1622,14 +1606,14 @@ void TestDisconnectAbandonsTransfersInFlightWithoutEvents() {
 
 
 void RunCase(void (*testCase)(), const char* name) {
-	const int before = failureCount;
+	const int before = VhalCheck::failCount;
 	testCase();
 	const SimOtgFsController& sim = SimOtgFsController::Current();
 	if (sim.errorCount != 0) {
 		std::fprintf(stderr, "%s: the register model counted %u rule errors, the first: %s\n", name, static_cast<unsigned>(sim.errorCount), sim.firstError);
 	}
 
-	if (failureCount != before) {
+	if (VhalCheck::failCount != before) {
 		std::fprintf(stderr, "case failed: %s\n", name);
 	}
 }
@@ -1708,5 +1692,5 @@ int main() {
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");
-	return failureCount == 0 ? 0 : 1;
+	return VhalCheck::Finish("TestOtgFsPort");
 }
