@@ -16,6 +16,12 @@ vhal_fail(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
+vhal_fail(
+  DescriptionErrors
+  INCLUDES
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
 file(GLOB registerMapHeaders "${VHAL_ROOT}/Common/Utilities/Data/RegisterMap/*.h")
 
 vhal_headers(

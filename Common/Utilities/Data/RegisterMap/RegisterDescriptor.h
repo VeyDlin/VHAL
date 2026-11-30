@@ -2,16 +2,10 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
+#include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <Utilities/CompileTime/Require.h>
 #include <cstddef>
 #include <type_traits>
-
-
-enum class RegisterAccess : uint8 {
-	Read,
-	Write,
-	ReadWrite
-};
 
 
 // A register: its address on a bus, its value type and its rules. It owns no storage, so it is a constexpr constant.

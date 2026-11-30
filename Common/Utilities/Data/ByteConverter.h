@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <System/System.h>
 #include <array>
 #include <cstddef>
@@ -7,13 +8,6 @@
 #include <span>
 #include <type_traits>
 #include <utility>
-
-
-// The byte order of a multi-byte value, in memory or on a wire. It is the one byte order of VHAL.
-enum class ByteOrder : uint8 {
-	little,
-	big
-};
 
 
 class ByteConverter {
