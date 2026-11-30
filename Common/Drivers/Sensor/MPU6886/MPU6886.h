@@ -3,8 +3,8 @@
 #include <Utilities/Data/ByteConverter.h>
 
 
-// InvenSense/TDK MPU-6886 accelerometer and gyroscope on I2C, as on the M5StickC PLUS2 (I2C0, SDA 21, SCL 22, address
-// 0x68). The INT pin is not connected to the ESP32 on this board, so every read is polled and no interrupt is set up.
+// InvenSense/TDK MPU-6886 accelerometer and gyroscope on I2C, at address 0x68 by default. The driver does not use the
+// INT pin, so every read is polled and no interrupt is set up.
 // The caller starts the bus (AI2C::SetParameters) before Init; the driver never reconfigures the bus.
 class MPU6886 {
 public:
