@@ -258,7 +258,7 @@ the module in float and IQ<24, 64>, against the same loop with `AbsoluteSensor`.
 |---|---:|---:|---:|---:|
 | SensorlessSmo, float | 3252 | 248 | 8552 | 248 |
 | AbsoluteSensor, float (the same chain) | 1328 | 136 | 6224 | 136 |
-| SensorlessSmo, IQ<24, 64> | 4424 | 248 | 4624 | 248 |
+| SensorlessSmo, IQ<24, 64> | 4428 | 248 | 4624 | 248 |
 | AbsoluteSensor, IQ<24, 64> (the same chain) | 1664 | 136 | 2008 | 136 |
 
 The module against the absolute sensor is 1924 bytes of M4 text and 2328 of M0+ text in float, and 2760 and 2616 in IQ<24, 64>; RAM is

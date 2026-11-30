@@ -239,17 +239,36 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3024 | 152 | 3212 | 152 |
 | smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1328 | 124 | 1632 | 124 |
 | typical speed loop, IQ<24, 64>, current loop and speed loop | 1924 | 192 | 2404 | 192 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3720 | 276 | 4012 | 276 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3720 | 276 | 4004 | 276 |
 | current loop with Mtpa and decoupling, IQ<24, 64> | 1964 | 152 | 2464 | 152 |
 | typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3488 | 208 | 3856 | 208 |
-| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4376 | 336 | 4828 | 336 |
+| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4376 | 336 | 4824 | 336 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
 | sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 3252 | 248 | 8552 | 248 |
 | absolute-sensor current loop, float, space vector: the same chain with AbsoluteSensor (no observer) | 1328 | 136 | 6224 | 136 |
-| sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 4424 | 248 | 4624 | 248 |
+| sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 4428 | 248 | 4624 | 248 |
 | absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer) | 1664 | 136 | 2008 | 136 |
+| handover, float: OpenLoop start and AbsoluteSensor run source, with CurrentSense, CurrentLoop and space vector | 2140 | 264 | 7268 | 264 |
+| handover, float: OpenLoop start and SensorlessSmo run source, with CurrentSense, CurrentLoop, SpeedLoop and space vector | 4328 | 432 | 9800 | 432 |
+| handover, IQ<24, 64>: OpenLoop start and SensorlessSmo run source, with CurrentSense, CurrentLoop, SpeedLoop and space vector | 5648 | 432 | 10480 | 432 |
+
+The rows above were moved or added since the table was last measured (at c5dcb62). They were measured at the current head with the size
+test (`FOC -L size -V`); the split of each move between commits is not measured, only attributed to the commits that changed the code of
+that configuration:
+
+- The largest position loop's M0+ text moved from 4012 to 4004 (−8) and the largest field-weakening loop's from 4828 to 4824 (−4). Both
+  contain the speed loop and the decoupling, which read the measured angle since 4127a98, and the speed measure, whose reset is constexpr
+  since 0f2cbe1; the decoupling without a handover keeps its statements (f4814d5).
+- The sensorless IQ<24, 64> M4 text moved from 4424 to 4428 (+4). The change is in `SensorlessSmo.h`: the retune cell and its index
+  (3ff8a76, 71d4600, 2cf6061) and the table's bound (815cbee).
+- The handover rows (8e1ff98 added them to the size test) cost, against the nearest row without the handover: the float absolute handover
+  is +812 M4 text, +128 M4 RAM, +1044 M0+ text and +128 M0+ RAM over the same chain with AbsoluteSensor (1328 / 136 / 6224 / 136; the
+  difference is the OpenLoop start source and the handover). The float sensorless handover is +1076 / +184 / +1248 / +184 over the sensorless
+  float loop without a speed loop (3252 / 248 / 8552 / 248), so it is the open-loop start, the speed loop and the handover together: no row
+  isolates the handover from the speed loop. The IQ<24, 64> sensorless handover is +1220 / +184 / +5856 / +184 over the sensorless IQ<24, 64>
+  loop without a speed loop (4428 / 248 / 4624 / 248). Its M0+ text cost is not analysed.
 
 The rows that cost more than their modules alone:
 
