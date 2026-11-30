@@ -349,9 +349,9 @@ void TestFifoFirstFitAndReuse() {
 	interrupt.maxPacketSize = 16;
 	EXPECT(adapter.OpenEndpoint(interrupt) == ResultStatus::ok);
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 4), (4U << 16) | 112U);
-	sim.WriteFifo(SimOtgFsRegister::FifoBase + 1 * SimOtgFsRegister::FifoStride, 0x11223344);
 	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
-	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	// The initialization flushed every TX FIFO once; the close flushes this one again.
+	EXPECT_EQ(sim.txFlushCount[1], 2);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(3), 64)) == ResultStatus::ok);
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 8), (32U << 16) | 80U);
 	EXPECT_EQ(sim.errorCount, 0);
@@ -411,9 +411,9 @@ void TestCloseUnarmedInFlushesAndReleasesAtTheCall() {
 	SimOtgFsAdapter adapter;
 	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
-	sim.WriteFifo(SimOtgFsRegister::FifoBase + 1 * SimOtgFsRegister::FifoStride, 0xAABBCCDD);
 	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
-	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	// The initialization flushed every TX FIFO once; the close flushes this one again.
+	EXPECT_EQ(sim.txFlushCount[1], 2);
 	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpdis) == 0);
 	EXPECT_EQ(sim.errorCount, 0);
 	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 64)) == ResultStatus::ok);
@@ -1284,6 +1284,40 @@ void TestStoppedClockEndsInNotReady() {
 }
 
 
+// RM0383, "Generic non-periodic IN data transfers": DIEPTSIZ, then DIEPCTL with CNAK and EPENA, then the FIFO writes. The core delimits
+// the FIFO packets by the DIEPTSIZ in force. Observed on the MiniF4 2026-12-01: an endpoint 0 IN whose DIEPTSIZ0 was stale (0) never
+// completed, and the same IN with DIEPTSIZ0 left at 18 completed.
+void TestEp0InArmsBeforeItsFifoIsWritten() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	sim.WriteRegister(InTsizOf(0), 18U | (1U << SimOtgFsBit::TsizPktcntShift));
+	const std::vector<uint8> control = PatternOf(8);
+	EXPECT(adapter.StartInTransfer(0x80, control, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.hostReceived[0] == control);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 0x80 && events[0].value == 8);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestBulkInArmsBeforeItsFifoIsWritten() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	sim.WriteRegister(InTsizOf(1), 0);
+	const std::vector<uint8> bulk = PatternOf(64);
+	EXPECT(adapter.StartInTransfer(InAddress(1), bulk, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.hostReceived[1] == bulk);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].value == 64);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1336,6 +1370,8 @@ int main() {
 	RunCase(TestSetupDiscardsThePendingAddress, "TestSetupDiscardsThePendingAddress");
 	RunCase(TestSetAddressWritesDadAtTheCallAndLatchesAtStatus, "TestSetAddressWritesDadAtTheCallAndLatchesAtStatus");
 	RunCase(TestSetupBeforeStatusRestoresTheCommittedAddress, "TestSetupBeforeStatusRestoresTheCommittedAddress");
+	RunCase(TestEp0InArmsBeforeItsFifoIsWritten, "TestEp0InArmsBeforeItsFifoIsWritten");
+	RunCase(TestBulkInArmsBeforeItsFifoIsWritten, "TestBulkInArmsBeforeItsFifoIsWritten");
 	RunCase(TestSetAddressAboveRangeIsInvalid, "TestSetAddressAboveRangeIsInvalid");
 	RunCase(TestFourthBackToBackSetupIsB2bstup, "TestFourthBackToBackSetupIsB2bstup");
 	RunCase(TestEp0StallAbandonsTheTransfer, "TestEp0StallAbandonsTheTransfer");

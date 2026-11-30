@@ -176,6 +176,8 @@ public:
 	uint32 flushDelayMs = 0;
 	// The bytes the host received on each IN endpoint, in order, from HostIn().
 	std::array<std::vector<uint8>, EndpointCount> hostReceived;
+	// The flushes the port requested of each TX FIFO (TXFFLSH, with TXFNUM 0x10 counted for every FIFO).
+	std::array<uint32, FifoCount> txFlushCount = {};
 
 
 	static SimOtgFsController& Current() {
@@ -216,6 +218,7 @@ public:
 			txWords[n].clear();
 			toggle[n] = 0;
 			hostReceived[n].clear();
+			txFlushCount[n] = 0;
 		}
 		for (std::size_t n = 0; n < EndpointCount; n++) {
 			outToggle[n] = 0;
@@ -297,6 +300,16 @@ public:
 		if (index >= FifoCount) {
 			Fail("the port wrote a FIFO that the core does not have");
 			return;
+		}
+
+		// RM0383, "Generic non-periodic IN data transfers": the core delimits the FIFO packets by the DIEPTSIZ in force, so the transfer
+		// is armed (DIEPTSIZ, then DIEPCTL with CNAK and EPENA) before its data is written, and the data is no more than it counts.
+		const uint32 ctl = SimOtgFsRegister::InBase + index * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+		if ((registers[ctl / 4] & SimOtgFsBit::EpEpena) == 0) {
+			Fail("a TX FIFO was written while its IN endpoint was not enabled (the DIEPTSIZ and DIEPCTL arm comes first)");
+		}
+		else if (txWords[index].size() + 1 > ArmedWords(index)) {
+			Fail("a TX FIFO word was written beyond what the armed DIEPTSIZ counts");
 		}
 		if (txDepth[index] == 0) {
 			Fail("the port wrote a TX FIFO with no words allocated");
@@ -601,6 +614,25 @@ private:
 	std::array<uint32, EndpointCount> outToggle = {};
 
 
+	// The FIFO words the armed IN transfer of an endpoint still needs: each packet its DIEPTSIZ counts takes the words of its bytes, so
+	// the transfer size and the packet count of the arm decide the total.
+	uint32 ArmedWords(uint32 endpoint) const {
+		const uint32 ctl = SimOtgFsRegister::InBase + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+		const uint32 tsiz = registers[(ctl + SimOtgFsRegister::Tsiz - SimOtgFsRegister::Ctl) / 4];
+		uint32 left = tsiz & SimOtgFsBit::TsizXfrsizMask;
+		const uint32 packets = (tsiz >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask;
+		const uint32 maxPacket = MaxPacketOf(registers[ctl / 4], endpoint);
+		uint32 words = 0;
+		for (uint32 i = 0; i < packets && left > 0; i++) {
+			const uint32 length = left < maxPacket ? left : maxPacket;
+			words += (length + 3) / 4;
+			left -= length;
+		}
+
+		return words;
+	}
+
+
 	// The maximum packet size of an endpoint. Endpoint 0 has a two-bit code (RM0383 section 22.16.4, DIEPCTL0): 00 is 64 bytes, and each
 	// step halves it.
 	static uint32 MaxPacketOf(uint32 control, uint32 endpoint) {
@@ -695,10 +727,12 @@ private:
 			if (number == 0x10) {
 				for (std::size_t n = 0; n < FifoCount; n++) {
 					txWords[n].clear();
+					txFlushCount[n]++;
 				}
 			}
 			else if (number < FifoCount) {
 				txWords[number].clear();
+				txFlushCount[number]++;
 			}
 			else {
 				Fail("the port flushed a TX FIFO that the core does not have");

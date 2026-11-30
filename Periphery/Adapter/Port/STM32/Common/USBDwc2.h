@@ -953,11 +953,12 @@ private:
 		EndpointState& state = inputs[number];
 		const uint32 size = static_cast<uint32>(state.inData.size());
 		if (state.fed < size) {
+			// RM0383, "Generic non-periodic IN data transfers": the packet is armed first, then its data is written.
 			const uint32 remaining = size - state.fed;
 			const uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+			ArmIn(number, length, 1);
 			WriteTxFifo(number, state.inData.subspan(state.fed, length));
 			state.fed += length;
-			ArmIn(number, length, 1);
 			return;
 		}
 
@@ -998,8 +999,9 @@ private:
 	// interrupt. All the packets are armed at once, so the core sends them one after another.
 	void StartBulkIn(uint8 number) {
 		EndpointState& state = inputs[number];
-		FeedIn(number);
+		// The transfer is armed before its data is written (RM0383, "Generic non-periodic IN data transfers").
 		ArmIn(number, static_cast<uint32>(state.inData.size()), InPacketCount(state));
+		FeedIn(number);
 		SetEmptyInterrupt(number, state.fed < state.inData.size());
 	}
 
