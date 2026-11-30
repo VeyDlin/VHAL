@@ -130,4 +130,130 @@ constexpr T Exponential(T x) {
 }
 
 
+// e^x - 1, accurate for small x (where e^x - 1 would lose its digits). For |x| <= 1/2 it is x times the series
+// (e^x - 1) / x = sum of x^n / (n + 1)!, summed by Horner's rule; above that it is Exponential(x) - 1, which has no cancellation.
+// Accuracy (derived in the wiki page): the series is cut after x^14, a truncation of at most x^15 / 16! <= 1e-17 relative to x for
+// |x| <= 1/2, so the relative error is the rounding of the type (a few ulp). Above 1/2 the error is that of Exponential, 1e-14 for
+// double and 1e-6 for float, relative to e^x; there e^x - 1 is at least 0.39 in magnitude (at x = -1/2), so the error relative to it is
+// of the same size.
+template<std::floating_point T>
+constexpr T Expm1(T x) {
+	if (x > T(0.5) || x < T(-0.5)) {
+		return Exponential(x) - T(1);
+	}
+	T sum = T(1);
+	for (int n = 14; n >= 1; --n) {
+		sum = T(1) + x * sum / static_cast<T>(n + 1);
+	}
+	return x * sum;
+}
+
+
+// sin(x) and cos(x) for any finite x (with |x| below 2^20, so the quadrant fits an int). The argument is reduced to r = x - k pi / 2 with
+// |r| <= pi / 4 and the quadrant k mod 4 picks the series of SineSeries and CosineSeries. The error: the series are below the rounding
+// of the type on |r| <= pi / 4, the reduction subtracts k times pi / 2 rounded to the type, an error of k times half an ulp of pi / 2,
+// so for |x| <= 2 pi (k at most 4) the absolute error is at most 4 half ulps of pi / 2 (4.4e-16) plus the series' rounding (about 3e-16):
+// below 1e-15 for double.
+template<std::floating_point T>
+constexpr T Sine(T x) {
+	constexpr T halfPi = static_cast<T>(1.5707963267948966192313216916397514L);
+	int k = static_cast<int>(x / halfPi + (x < T(0) ? T(-0.5) : T(0.5)));
+	T r = x - static_cast<T>(k) * halfPi;
+	int quadrant = ((k % 4) + 4) % 4;
+	switch (quadrant) {
+		case 0:
+			return Detail::SineSeries(r);
+		case 1:
+			return Detail::CosineSeries(r);
+		case 2:
+			return -Detail::SineSeries(r);
+		default:
+			return -Detail::CosineSeries(r);
+	}
+}
+
+
+// cos(x) for any finite x with |x| below 2^20; the same reduction as Sine.
+template<std::floating_point T>
+constexpr T Cosine(T x) {
+	constexpr T halfPi = static_cast<T>(1.5707963267948966192313216916397514L);
+	int k = static_cast<int>(x / halfPi + (x < T(0) ? T(-0.5) : T(0.5)));
+	T r = x - static_cast<T>(k) * halfPi;
+	int quadrant = ((k % 4) + 4) % 4;
+	switch (quadrant) {
+		case 0:
+			return Detail::CosineSeries(r);
+		case 1:
+			return -Detail::SineSeries(r);
+		case 2:
+			return -Detail::CosineSeries(r);
+		default:
+			return Detail::SineSeries(r);
+	}
+}
+
+
+// The square root of a finite x >= 0 by Newton's iteration g = (g + x / g) / 2 from g = max(x, 1), for 128 steps. From above the
+// iteration halves g until it is near the root (at most about 100 steps for any finite x), then it converges quadratically; the
+// 128 steps are enough for every x below 2^120, and the fixed point is the rounded root to within an ulp. A negative x gives zero.
+template<std::floating_point T>
+constexpr T SquareRoot(T x) {
+	if (x <= T(0)) {
+		return T(0);
+	}
+	T guess = x > T(1) ? x : T(1);
+	for (int step = 0; step < 128; ++step) {
+		guess = (guess + x / guess) / T(2);
+	}
+	return guess;
+}
+
+
+// The arctangent for any x. For |x| above 1 it is pi/2 - atan(1/x). For 0 <= x <= 1 it halves the angle twice with the half-angle
+// identity atan(x) = 2 atan(x / (1 + sqrt(1 + x^2))): the first gives y <= tan(pi/8) = 0.4142, the second y <= tan(pi/16) = 0.1989,
+// and atan(x) = 4 atan(y). The series atan(y) = y sum (-y^2)^n / (2n + 1) is cut after n = 11: with s = y^2 <= 0.0396 the
+// truncation is below s^12 times the first omitted term's coefficient, under 1e-17. The error, derived in the wiki page: each sqrt is
+// within an ulp, which moves the result by about one ulp of atan(x) per reduction, so the absolute error is below 1e-15 for double.
+template<std::floating_point T>
+constexpr T Arctangent(T x) {
+	constexpr T halfPi = static_cast<T>(1.5707963267948966192313216916397514L);
+	if (x < T(0)) {
+		return -Arctangent(-x);
+	}
+	if (x > T(1)) {
+		return halfPi - Arctangent(T(1) / x);
+	}
+	T y = x / (T(1) + SquareRoot(T(1) + x * x));
+	y = y / (T(1) + SquareRoot(T(1) + y * y));
+	T s = y * y;
+	T series = T(1) / static_cast<T>(23);
+	for (int n = 11; n >= 1; --n) {
+		series = T(1) / static_cast<T>(2 * n - 1) - s * series;
+	}
+	return T(4) * y * series;
+}
+
+
+// The angle of the point (x, y): atan2(y, x) in (-pi, pi], from Arctangent. A zero x takes the half-turn angles of the axis, and an
+// x below zero adds or subtracts pi, by the sign of y (the branch cut is at the negative x axis, as for std::atan2).
+template<std::floating_point T>
+constexpr T Arctangent2(T y, T x) {
+	constexpr T pi = static_cast<T>(3.1415926535897932384626433832795029L);
+	constexpr T halfPi = static_cast<T>(1.5707963267948966192313216916397514L);
+	if (x > T(0)) {
+		return Arctangent(y / x);
+	}
+	if (x < T(0)) {
+		return y < T(0) ? Arctangent(y / x) - pi : Arctangent(y / x) + pi;
+	}
+	if (y > T(0)) {
+		return halfPi;
+	}
+	if (y < T(0)) {
+		return -halfPi;
+	}
+	return T(0);
+}
+
+
 }
