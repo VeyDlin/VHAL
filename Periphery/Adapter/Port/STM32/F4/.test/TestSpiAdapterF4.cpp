@@ -156,6 +156,21 @@ void TestSlaveReadTimesOutWithoutMasterClock() {
 
 
 
+// Aborting the receive stops the clock, and the wait for the bus to go idle runs out its timeout. The abort then goes on: it
+// returns with the bus still busy.
+void TestAbortWaitForIdleBusTimesOut() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	adapter.SetTimeout(20);
+	regs.SR = SPI_SR_BSY;
+
+	uint64 begin = System::GetTick();
+	adapter.AbortReceive();
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+
 // A single Read() is a master read of one byte: the byte is clocked out as 0xFF, and the byte that comes back is returned.
 void TestSingleReadClocksOneByte() {
 	ResetCase();
@@ -226,6 +241,7 @@ int main() {
 	TestSizesAboveSixteenBitsAreRefused();
 	TestBlockingMasterReadRunsClock();
 	TestSlaveReadTimesOutWithoutMasterClock();
+	TestAbortWaitForIdleBusTimesOut();
 	TestSingleReadClocksOneByte();
 	TestAsyncReadClocksAndFillsBuffer();
 	TestStopContinuousReceiveKeepsWriteRunning();

@@ -120,9 +120,15 @@ inline uint8 LL_USART_ReceiveData8(USART_TypeDef* usartx) {
 }
 
 
+// A test turns this off to keep the transmission complete flag down after a write, so the wait for it runs out.
+inline bool simTransmitCompletes = true;
+
 inline void LL_USART_TransmitData8(USART_TypeDef* usartx, uint8 value) {
 	usartx->DR = value;
-	usartx->SR |= USART_SR_TXE | USART_SR_TC;
+	usartx->SR |= USART_SR_TXE;
+	if (simTransmitCompletes) {
+		usartx->SR |= USART_SR_TC;
+	}
 }
 
 

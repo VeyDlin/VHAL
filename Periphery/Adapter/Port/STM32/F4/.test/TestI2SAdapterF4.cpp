@@ -65,12 +65,51 @@ void TestTransmitCompletesWhenFlagsAreSet() {
 }
 
 
+// The transmit register empties, so the word is written, but the block stays busy after it. The wait for the block to go idle
+// runs out its timeout.
+void TestTransmitWaitForIdleBlockTimesOut() {
+	regs = SPI_TypeDef{};
+	regs.SR = SPI_SR_TXE | SPI_SR_BSY;
+	I2SAdapterF4 i2s(&regs);
+	i2s.SetTimeout(20);
+
+	uint16 word[1] = { 0x1234 };
+	uint64 begin = System::GetTick();
+	EXPECT(i2s.Transmit(word, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// An adapter set to receive, so the receive wait is the one a read takes.
+class ReceiveAdapter : public I2SAdapterF4 {
+public:
+	ReceiveAdapter(SPI_TypeDef *i2s): I2SAdapterF4(i2s) {
+		parameters.direction = Direction::Rx;
+	}
+};
+
+
+// No word arrives, so the wait for the receive register runs out its timeout and the read gives up.
+void TestReceiveWaitTimesOut() {
+	regs = SPI_TypeDef{};
+	ReceiveAdapter i2s(&regs);
+	i2s.SetTimeout(20);
+
+	uint16 word[1] = { 0 };
+	uint64 begin = System::GetTick();
+	EXPECT(i2s.Receive(word, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
 }
 
 
 int main() {
 	TestTransmitWaitTimesOut();
 	TestTransmitCompletesWhenFlagsAreSet();
+	TestTransmitWaitForIdleBlockTimesOut();
+	TestReceiveWaitTimesOut();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestI2SAdapterF4: %d check(s) failed\n", failureCount);

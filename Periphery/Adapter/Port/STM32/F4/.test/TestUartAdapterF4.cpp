@@ -169,6 +169,35 @@ void TestReadWaitInLaterEpochWaitsItsTimeout() {
 }
 
 
+// The transmit register never empties, so the wait before each byte runs out its timeout and the write gives up at once.
+void TestWriteWaitForEmptyTransmitRegisterTimesOut() {
+	regs = USART_TypeDef{};
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(20);
+	uint8 data[1] = { 0x55 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(uart.WriteArray(data, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The byte goes out but the transmission complete flag never rises, so the wait after the last byte runs out its timeout.
+void TestWriteWaitForTransmissionCompleteTimesOut() {
+	regs = USART_TypeDef{};
+	regs.SR = USART_SR_TXE;
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(20);
+	uint8 data[1] = { 0x55 };
+
+	simTransmitCompletes = false;
+	uint64 begin = System::GetTick();
+	EXPECT(uart.WriteArray(data, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+	simTransmitCompletes = true;
+}
+
+
 }
 
 
@@ -180,6 +209,8 @@ int main() {
 	TestChangeOnRunningPortApplies();
 	TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout();
 	TestReadWaitInLaterEpochWaitsItsTimeout();
+	TestWriteWaitForEmptyTransmitRegisterTimesOut();
+	TestWriteWaitForTransmissionCompleteTimesOut();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestUartAdapterF4: %d check(s) failed\n", failureCount);
