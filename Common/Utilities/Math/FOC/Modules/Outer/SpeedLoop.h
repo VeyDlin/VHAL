@@ -100,7 +100,7 @@ struct SpeedLoopOf : SpeedLoop {
 				// the held value. At the first period end after the join starts, the tracking is still on for the one run, so the output
 				// is the held iq; then the tracking is released and the loop takes the iq.
 				data.controller.SetTracking(true, handover.heldCurrent);
-				if (!ended || handover.phase == HandoverPhase::starting) {
+				if (!ended || (handover.phase != HandoverPhase::joining && handover.phase != HandoverPhase::running)) {
 					return;
 				}
 				data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();

@@ -88,6 +88,22 @@ constexpr SetupReal<T> StartMargin(uint32 measureRatio) {
 }
 
 
+// The rounding of the stored threshold, in turns per window, taken below the margin: half a grid step of the number type (the final
+// rounding of an IQ, half an ulp of a float at 0.02), and the setup's rounding of the subtraction at 0.02, two half ulps of a float
+// (2^-29). A double is exact in its setup, so it has no rounding but the one of its own grid, which is none.
+template<RealType T>
+constexpr SetupReal<T> ThresholdRounding() {
+	using R = SetupReal<T>;
+	if constexpr (IQType<T>) {
+		return R(1) / (R(2) * static_cast<R>(T::one)) + R(1.862645149230957e-9);
+	} else if constexpr (std::is_same_v<T, float>) {
+		return R(9.313225746154785e-10) + R(1.862645149230957e-9);
+	} else {
+		return R(0);
+	}
+}
+
+
 namespace Tag {
 
 
@@ -131,8 +147,8 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 	// that the procedure holds.
 	template<RealType T, typename Chain>
 	struct Data {
-		HandoverPhase phase = HandoverPhase::starting;
-		bool started = false;     // StartHandover has been called since build or Reset
+		HandoverPhase phase = HandoverPhase::idle;
+		bool started = false;     // StartHandover has been called since the last Reset or Restart
 		bool reversed = false;    // the direction: the start runs with a negative frequency
 		bool holdId = false;      // the id reference is held at zero
 		bool holdIq = false;      // the iq reference is held at the start current (also while the speed loop holds it)
@@ -171,18 +187,17 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 		}
 
 
-		// Every value of the procedure back to the build-time state: not started, and no holds.
-		void Clear() {
-			phase = HandoverPhase::starting;
+		// The idle procedure: not started, with the current references held at zero, so the loop makes no torque, and the joined angle is
+		// the start source's. The saved references of the user are kept (Reset clears them).
+		void Idle() {
+			phase = HandoverPhase::idle;
 			started = false;
 			reversed = false;
-			holdId = false;
-			holdIq = false;
+			holdId = true;
+			holdIq = true;
 			measuring = false;
 			frequency = SetupReal<T>(0);
 			heldCurrent = T(0);
-			savedId = T(0);
-			savedIq = T(0);
 			offset = T(0);
 			measured = T(0);
 			elapsed = 0;
@@ -241,10 +256,13 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 		const Tag::OpenLoop::Config<T>& open = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<Handover>(bus);
 		R rate = static_cast<R>(open.sampleRate);
+		data.Idle();
 		data.startCurrent = config.startCurrent;
 		data.rampLimit = config.handoverSpeed / rate;
 		data.rampStep = config.acceleration / (rate * rate);
-		data.startThreshold = RealFrom<T>(config.handoverSpeed * static_cast<R>(config.measureRatio) / rate - StartMargin<T>(config.measureRatio));
+		// The threshold is stored below the margin by its own rounding, so the stored value is never above the margin.
+		data.startThreshold = RealFrom<T>(config.handoverSpeed * static_cast<R>(config.measureRatio) / rate
+			- StartMargin<T>(config.measureRatio) - ThresholdRounding<T>());
 		data.tolerance = RealFrom<T>(config.speedTolerance * static_cast<R>(config.measureRatio) / rate);
 	}
 
@@ -296,7 +314,13 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 		Tag::OpenLoop::Data<T, Chain>& open = LoopAccess::template DataOf<Tag::OpenLoop>(bus);
 		const T start = open.angle;
 		const T run = RunAngle<Chain>(bus);
-		if (!data.started || data.phase == HandoverPhase::failed) {
+		if (!data.started) {
+			// Idle: the joined angle is the start source's, and the holds keep the references at zero.
+			state.theta = start;
+			Hold<T>(data, current);
+			return;
+		}
+		if (data.phase == HandoverPhase::failed) {
 			state.theta = start;
 			return;
 		}
@@ -383,30 +407,49 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 	static constexpr void Reset(Bus& bus) {
 		using T = typename Bus::ValueType;
 		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<Handover>(bus);
-		data.Clear();
+		data.Idle();
+		data.savedId = T(0);
+		data.savedIq = T(0);
 	}
 
 
-	// Called when the loop starts again after Stop: the procedure starts again from its first tick, if StartHandover has been called.
+	// Called when the loop starts again after Stop: the procedure is idle, with the references held at zero and no ramp, so a start
+	// from rest is needed to run again. A start on a rotor that still turns is not built.
 	template<typename Bus>
 	static constexpr void Restart(Bus& bus) {
 		using T = typename Bus::ValueType;
 		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<Handover>(bus);
-		data.startMeasure.Restart();
-		data.runMeasure.Restart();
-		if (data.started) {
-			data.Arm();
-		}
+		Tag::OpenLoop::Data<T, typename Bus::Config>& open = LoopAccess::template DataOf<Tag::OpenLoop>(bus);
+		data.Idle();
+		open.increment = 0;
 	}
 
 
-	// A tick that does not step the loop clears the speed windows, so the first finite tick after it has no speed.
+	// A tick that does not step the loop clears the rule's count and both speed windows: after the gap the windows are primed again, so
+	// no speed from before the gap can complete the rule.
 	template<typename Bus>
 	static constexpr void Halt(Bus& bus) {
 		using T = typename Bus::ValueType;
 		Data<T, typename Bus::Config>& data = LoopAccess::template DataOf<Handover>(bus);
-		data.startMeasure.Restart();
-		data.runMeasure.Restart();
+		data.agreed = 0;
+		data.startMeasure.Reset();
+		data.runMeasure.Reset();
+	}
+
+
+	// Finite when both angle sources are: the start source and the run source of the loop.
+	template<typename Bus>
+	static constexpr bool Finite(Bus& bus) {
+		using Config = typename Bus::Config;
+		bool run = true;
+		if constexpr (Config::template Has<Tag::AbsoluteSensor>) {
+			run = Tag::AbsoluteSensor::Finite(bus);
+		} else if constexpr (Config::template Has<Tag::ResolverAngle>) {
+			run = Tag::ResolverAngle::Finite(bus);
+		} else if constexpr (Config::template Has<Tag::SensorlessSmo>) {
+			run = Tag::SensorlessSmo::Finite(bus);
+		}
+		return Tag::OpenLoop::Finite(bus) && run;
 	}
 };
 
@@ -458,6 +501,11 @@ struct HandoverRuntime {
 	ResultStatus StartHandover(T turnsPerSecond) {
 		using R = SetupReal<T>;
 		Self& self = static_cast<Self&>(*this);
+		// A procedure in progress is not restarted: the rotor is running under it, and a start from rest is only accepted from idle or failed.
+		const HandoverPhase phase = HandoverState();
+		if (phase == HandoverPhase::starting || phase == HandoverPhase::joining || phase == HandoverPhase::running) {
+			return ResultStatus::busy;
+		}
 		R value = static_cast<R>(turnsPerSecond);
 		if (value - value != R(0) || value == R(0)) {
 			return ResultStatus::invalidParameter;

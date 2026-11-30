@@ -240,7 +240,7 @@ void JoinChecks(const char* name, double direction) {
 	// of 1/20000 s is 0.02 turn; the margin is 2q + 20 2^-33 with q the grid of the angle (2^-24 for a float, 2^-24 for IQ24, 0 for double).
 	const double quantum = std::is_same_v<T, double> ? 0.0 : std::pow(2.0, -24.0);
 	// The threshold is stored in T: an IQ24 rounds it to its grid, half an LSB (2^-25) off, and a float to about 1e-9 at 0.02.
-	const double storage = std::is_same_v<T, double> ? 1e-12 : (IQType<T> ? std::pow(2.0, -25.0) + 1e-9 : 1e-8);
+	const double storage = std::is_same_v<T, double> ? 1e-12 : (IQType<T> ? std::pow(2.0, -25.0) + std::pow(2.0, -29.0) : 1e-8);
 	std::snprintf(label, sizeof label, "%s the threshold is the handover speed in a window less the margin", name);
 	FOCCheck::Report(label, std::fabs(threshold - (0.02 - 2.0 * quantum - 20.0 * std::pow(2.0, -33.0))), storage, __LINE__);
 	std::printf("%s: join at tick %d, first window at %d\n", name, join, firstWindow);
@@ -396,8 +396,8 @@ void TimeoutChecks(const char* name) {
 	loop.Reset();
 	loop.SetMechanicalAngle(stationary).SetPhaseCurrents(T(0), T(0)).Resolve();
 	const FOC::Tag::Handover::Data<T, typename Drive::Config>& handover = FOC::LoopAccess::template ConstDataOf<FOC::Tag::Handover>(loop);
-	std::snprintf(label, sizeof label, "%s Reset leaves the procedure not started, with no holds", name);
-	FOCCheck::Expect(!handover.started && !handover.holdId && !handover.holdIq, label, __LINE__);
+	std::snprintf(label, sizeof label, "%s Reset leaves the procedure not started, with the idle holds", name);
+	FOCCheck::Expect(!handover.started && handover.holdId && handover.holdIq, label, __LINE__);
 	ExpectIdle<T>(name, loop);
 }
 
