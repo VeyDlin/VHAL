@@ -58,9 +58,20 @@ namespace DemoUSBCdc {
 	static bool terminalWasOpen = false;
 
 
-	// Queues text for the host. The ring takes what it has room for and the rest is dropped: the main loop never waits for the host.
+	// Queues all of the text for the host. The transmit ring takes what it has room for; Process() sends the queued packets, which frees
+	// room, so the rest is written as the device sends. The text is dropped when the terminal closes, so a host that has gone does not
+	// hold the loop.
 	static void WriteText(std::string_view text) {
-		consolePort.Write(std::span<const uint8>(reinterpret_cast<const uint8*>(text.data()), text.size()));
+		std::span<const uint8> rest(reinterpret_cast<const uint8*>(text.data()), text.size());
+		while (!rest.empty()) {
+			const uint16 written = consolePort.Write(rest);
+			rest = rest.subspan(written);
+			if (rest.empty() || !consolePort.IsTerminalOpen()) {
+				return;
+			}
+
+			usbDevice.Process();
+		}
 	}
 
 
