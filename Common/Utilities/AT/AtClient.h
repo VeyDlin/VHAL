@@ -1458,7 +1458,9 @@ private:
 	// request is at that distance from the head. The request must be queued: its waiter holds the slot until it is finished.
 	Request& EntryAt(std::size_t seq) {
 		uint32 head = queueNext - static_cast<uint32>(queue.Size());
-		return *queue.Peek(static_cast<uint16>(static_cast<uint32>(seq) - head));
+		uint32 position = static_cast<uint32>(seq) - head;
+		SystemAssert(position < queue.Size());
+		return *queue.Peek(static_cast<uint16>(position));
 	}
 
 
