@@ -217,6 +217,24 @@ bool Settle() {
 The gains are build-time values, not run-time setters: the table depends on them. A loop that must change its gains at run time needs a
 module that builds the table again; that option is not built.
 
+## The closed-loop start
+
+[Handover](Handover.md#the-closed-loop-start) runs the observer in a start on the plant (`TestClosedSensorlessStart.cpp`), without
+decoupling. Decoupling takes the per-tick difference of the loop's angle; with a sensorless source that is the observer's angle, and
+its per-tick error enters the decoupling voltage. Bounding that error through the speed loop's closed-loop gain (the speed error from the
+angle error, and back into the observer's compensation) gives a loop gain of about 2.1 to 2.4, so the bound has no fixed point. The
+decoupling from the observer's held speed is issue #53, and the closed-loop bound of the start is issue #52.
+
+The observer's angle after the join is checked against a bound on the plant's own speed, every tick: the error is at most
+`B0 + S (|held - w| + R)`, where `B0` is the table's interpolation bound plus the plant's integration term and the number type's term,
+`S` is the supremum of the lag's slope over the speed range, `held` is the speed the loop holds, `w` the plant's electrical speed, and `R`
+the range of the plant's speed over the last speed window. The check shows the observer along the trajectory the loop produced. It does
+not show the closed loop's stability.
+
+In the steady windows before the load step and after its return, the speed is within the model's settled error (the model's deviation from
+the reference, and its speed bound for the neglected terms), and the angle is within the same bound. The constant-speed form
+`B0 + S |held - w|` does not apply there: the speed loop's steps within a speed window are above `B0 / S`.
+
 ## Limits
 
 - Standstill and low speed. The back EMF is proportional to the speed, so the estimate is noise below some speed. The closed-loop test

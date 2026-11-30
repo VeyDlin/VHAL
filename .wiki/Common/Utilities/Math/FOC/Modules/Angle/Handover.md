@@ -140,6 +140,30 @@ frequency is zero, so the procedure must be started again from rest. `Reset` als
 A tick that does not step the loop (a stopped loop, or a non-finite angle) clears the rule's count and both speed windows, so after the
 gap the windows are primed again and no speed from before the gap completes the rule.
 
+## The closed-loop start
+
+`TestClosedSensorlessStart.cpp` runs the start on the plant of the closed-loop harness (the sourced maxon EC 45 flat 251601 set, 24 V, with the
+stator voltage held in the stator frame over each tick): an `OpenLoop` start source, a `SensorlessSmo` run source, `CurrentSense` with a
+calibrated sensor (an offset and a gain error on the plant's phase sensor), `CurrentLoop`, and a `SpeedLoop`, without decoupling. The
+start runs from rest with a load torque of 5 mN m: the start current holds 0.5 A, the open-loop frequency ramps at 200 turns per second
+squared to 40 turns per second, and the join runs 400 ticks. The speed loop then holds 60 rad/s mechanical, and a load step of 15 mN m runs
+from 0.4 s to 0.6 s.
+
+The checks, in float, double and IQ<24, 64>:
+
+- the phases are starting, joining and running, each entered once, and the join is within the timeout;
+- while starting, the id reference is zero and the iq reference is the start current, within one rounding;
+- the open-loop frequency follows the ramp, and the join's joined angle is the start angle at the join and its step is the run step less the
+  offset over the join ticks;
+- the observer's angle after the join is within its bound on the plant's speed trajectory, every tick (the bound and its constants are in
+  [SensorlessSmo](SensorlessSmo.md#the-closed-loop-start));
+- in the steady windows before the load step and after its return, the speed is within the model's settled error and the angle within the
+  bound of the same kind;
+- the limits do not act from the join on, and the speed reaches 2 percent of the reference within 0.2 s of the join;
+- a start with a current too low to drag the rotor fails at its timeout, never joins, and leaves the loop stopped.
+
+The load step's transient is printed against the model's load response, with no bound.
+
 ## Limits
 
 - `Alignment` is refused with `Handover`: both hold the references and set the angle at start, so a loop takes one of them.
@@ -157,8 +181,8 @@ gap the windows are primed again and no speed from before the gap completes the 
   `invalidParameter`.
 - The outOfRange refusal of `StartHandover` needs a magnitude of half a turn per tick, that is, half the sample rate. An `IQ<Q>`
   takes at most 2^(31-Q) turns per second, so with an `IQ<24>` the refusal is reachable only at a sample rate of 256 Hz or less.
-- The readiness of `SensorlessSmo` is checked on the observer's readout: the test sets the count of the readout and checks that the rule
-  reads it. The join against a `SensorlessSmo` run source driven by a plant is not checked by the tests.
+- The rule against a `SensorlessSmo` run source driven by the plant is checked by the closed-loop start (below). The loop there has no
+  decoupling; see [SensorlessSmo](SensorlessSmo.md#the-closed-loop-start) for why.
 - Two start sources cannot be built: `OpenLoop` given twice is refused ("FOC: OpenLoop is given twice"), so the chain has one start
   source. The compile-fail snippets are the one source, the two run sources, the voltage path, the velocity-form speed PI, the speed PI
   without tracking, and the alignment.
