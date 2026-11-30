@@ -479,7 +479,16 @@ constexpr FOC::SmoConfig EdgeConfig(double topSpeed) {
 
 // The loop of a table with the top of TopMilli / 1000 electrical turns per second, and its table.
 template<typename T, int TopMilli>
-constexpr auto edgeBuilder = FOC::LoopBuilder<T>().SensorlessSmo(EdgeConfig(TopMilli / 1000.0)).CurrentSense().VoltageMode().SinePwm();
+// The edge table with a speed window of 10 ticks: an IQ28 holds 8, and a window of 40 ticks needs 20 (half a turn per tick each).
+constexpr FOC::SmoConfig EdgeTenConfig(double topSpeed) {
+	FOC::SmoConfig config = EdgeConfig(topSpeed);
+	config.speedRatio = 10;
+	return config;
+}
+
+
+template<typename T, int TopMilli>
+constexpr auto edgeBuilder = FOC::LoopBuilder<T>().SensorlessSmo(EdgeTenConfig<T, TopMilli>(TopMilli / 1000.0)).CurrentSense().VoltageMode().SinePwm();
 
 
 // Records one rate's cell: whether the index is below the number of intervals, and whether the fraction is in [0, 1].
@@ -585,26 +594,16 @@ void LocateChecks(const char* name) {
 }
 
 
-// A table formed by hand, for the number types the builder refuses: an IQ28 has a reciprocal range of 8, so the top is at least fs / 8,
-// and at 20 kHz the interpolation bound of 64 intervals is then above the accuracy (the build refuses it). The check is of Locate only:
-// the lag entries are not used.
-template<typename T>
-void LocateByHand(const char* name) {
-	FOC::SmoTransferTable<T> table;
-	table.topTurnsPerTick = FOC::RoundOnce<T>(2500.0 / 20000.0);
-	table.inverseTop = FOC::RoundOnce<T>(20000.0 / 2500.0);
-	LocateBody<T>(table, name);
-}
-
-
 int main() {
 	LocateChecks<IQ<26, 64>, 1000000>("IQ26, top 1000 turn/s");
-	LocateByHand<IQ<28, 64>>("IQ28, top 2500 turn/s, table by hand");
+	LocateChecks<IQ<28, 64>, 1000000>("IQ28, top 1000 turn/s");
 	LocateChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");
 	LocateChecks<float, 1150>("float, top 1.15 turn/s");
 	IndexChecks<float, 1150>("float, top 1.15 turn/s");
 	IndexChecks<double, 1150>("double, top 1.15 turn/s");
 	IndexChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");
+	IndexChecks<IQ<26, 64>, 1000000>("IQ26, top 1000 turn/s");
+	IndexChecks<IQ<28, 64>, 1000000>("IQ28, top 1000 turn/s");
 	UncompensatedChecks<float>("float", 1e-5);
 	UncompensatedChecks<IQ<24, 64>>("IQ24", 1e-5);
 	UncompensatedChecks<double>("double", 1e-9);
