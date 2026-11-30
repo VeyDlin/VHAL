@@ -159,15 +159,13 @@ public:
 
 	// The table of the core has a fixed number of endpoints, so the call only validates. It refuses a change while connected or
 	// while an endpoint other than 0 is open.
-	virtual ResultStatus SetHighestEndpointNumber(uint8 highest) override {
+	virtual ResultStatus SetHighestEndpointNumber(uint8) override {
 		if (IsConnected()) {
 			return ResultStatus::busy;
 		}
 
-		if (highest >= Family::EndpointCount) {
-			return ResultStatus::invalidParameter;
-		}
-
+		// The table is fixed at EndpointCount numbers. A higher value is ignored, as the contract's default does (OpenEndpoint still refuses
+		// such a number).
 		for (uint8 number = 1; number < Family::EndpointCount; number++) {
 			if (inputs[number].open || outputs[number].open) {
 				return ResultStatus::busy;

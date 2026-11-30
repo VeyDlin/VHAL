@@ -254,7 +254,10 @@ void TestSetHighestEndpointNumber() {
 	sim.Reset();
 	SimOtgFsAdapter adapter;
 	EXPECT(adapter.SetHighestEndpointNumber(3) == ResultStatus::ok);
-	EXPECT(adapter.SetHighestEndpointNumber(4) == ResultStatus::invalidParameter);
+	// The contract (USBDeviceAdapter.h, SetHighestEndpointNumber): the default ignores the call, so a value above the fixed table is
+	// ignored and the call returns ok. OpenEndpoint still refuses such a number.
+	EXPECT(adapter.SetHighestEndpointNumber(4) == ResultStatus::ok);
+	EXPECT(adapter.SetHighestEndpointNumber(9) == ResultStatus::ok);
 	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
 	EXPECT(adapter.SetHighestEndpointNumber(1) == ResultStatus::busy);

@@ -275,6 +275,8 @@ public:
 	//   busy             a transfer is in flight on the address
 	//   notSupported     doubleBuffer is asked for and the port cannot give it
 	//   outOfMemory      packet memory (fsdev) or FIFO space (dwc2) does not fit the request
+	//   notSupported     doubleBuffer is asked for and the port cannot give it, or the port has no isochronous endpoints (the STM32F4
+	//                    OTG FS port: its isochronous endpoints are not implemented yet, so an isochronous endpoint is refused here)
 	// Some ports share one register between the two directions of a number (fsdev). There the directions must have the same
 	// type, and a double-buffered endpoint uses both directions of its number. So a doubleBuffer request beside an open other
 	// direction is notSupported, and a single-buffered request beside a double-buffered other direction is invalidParameter:
