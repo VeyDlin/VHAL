@@ -152,6 +152,23 @@ void TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout() {
 }
 
 
+// A read with no frame waits its whole timeout in a later epoch of the clock: the high word is 1 and the low word is 10, so the
+// uint32 start is small while the 64-bit clock is already past 2^32. A wait that compares its 32-bit start with the 64-bit clock
+// sees the timeout as passed at once and gives up after one poll.
+void TestReadWaitInLaterEpochWaitsItsTimeout() {
+	regs = USART_TypeDef{};
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(50);
+
+	simTickHigh = 1;
+	System::tickLow = 10;
+	uint64 begin = System::GetTick();
+	uint8 received = 0;
+	EXPECT(uart.ReadArray(&received, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 50);
+}
+
+
 }
 
 
@@ -162,6 +179,7 @@ int main() {
 	TestRefusedChangeKeepsStoredFrame();
 	TestChangeOnRunningPortApplies();
 	TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout();
+	TestReadWaitInLaterEpochWaitsItsTimeout();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestUartAdapterF4: %d check(s) failed\n", failureCount);
