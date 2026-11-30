@@ -3,6 +3,7 @@
 #include <cmath>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/Trig.h>
 #include <numbers>
 
@@ -55,6 +56,12 @@ public:
 	T Kslide = 0; // Sliding control gain
 	T Kslf = 0;   // Sliding control filter gain
 	T E0 = T(0.5);  // Saturation limit
+
+	struct BackEmf {
+		T alpha = 0; // Stationary alpha-axis back EMF
+		T beta = 0;  // Stationary beta-axis back EMF
+	};
+
 
 	struct Out {
 		T theta = 0; // Uncompensated rotor angle: it lags the electrical angle by the phase of the back EMF filter (Kslf)
@@ -145,5 +152,11 @@ public:
 
 	Out Get() {
 		return out;
+	}
+
+
+	// The back EMF estimate of the last tick, in per unit of the voltage base.
+	BackEmf GetBackEmf() const {
+		return BackEmf{eAlpha, eBeta};
 	}
 };

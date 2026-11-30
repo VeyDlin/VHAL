@@ -7,6 +7,7 @@
 #include <Utilities/Math/FOC/Modules/Angle/Alignment.h>
 #include <Utilities/Math/FOC/Modules/Angle/OpenLoop.h>
 #include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
+#include <Utilities/Math/FOC/Modules/Angle/SensorlessSmo.h>
 #include <Utilities/Math/FOC/Modules/Option/LibraryTrig.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SpaceVector.h>
@@ -45,6 +46,7 @@ using ModuleList = TypeList::List<
 	Tag::Mtpa,
 	Tag::ResolverAngle,
 	Tag::OpenLoop,
+	Tag::SensorlessSmo,
 	Tag::Alignment>;
 
 
