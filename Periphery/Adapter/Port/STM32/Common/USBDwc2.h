@@ -30,7 +30,6 @@
 // Offsets from the peripheral base, in bytes, as in the CMSIS header stm32f411xe.h (USB_OTG_GlobalTypeDef, USB_OTG_DeviceTypeDef,
 // USB_OTG_INEndpointTypeDef and USB_OTG_OUTEndpointTypeDef).
 struct USBDwc2Register {
-	static constexpr uint32 Gotgctl = 0x000;
 	static constexpr uint32 Gahbcfg = 0x008;
 	static constexpr uint32 Gusbcfg = 0x00C;
 	static constexpr uint32 Grstctl = 0x010;
@@ -46,7 +45,6 @@ struct USBDwc2Register {
 	static constexpr uint32 Dsts = 0x808;
 	static constexpr uint32 Diepmsk = 0x810;
 	static constexpr uint32 Doepmsk = 0x814;
-	static constexpr uint32 Daint = 0x818;
 	static constexpr uint32 Daintmsk = 0x81C;
 	static constexpr uint32 Diepempmsk = 0x834;
 	static constexpr uint32 InBase = 0x900;
@@ -85,7 +83,8 @@ struct USBDwc2Bit {
 	static constexpr uint32 GintstsIepint = 1U << 18;
 	static constexpr uint32 GintstsOepint = 1U << 19;
 	static constexpr uint32 DcfgDspdFull48 = 0x3U;
-	static constexpr uint32 DcfgDadMask = 0x7FU << 4;
+	static constexpr uint32 DcfgDadShift = 4;
+	static constexpr uint32 DcfgDadMask = 0x7FU << DcfgDadShift;
 	static constexpr uint32 DctlRwusig = 1U << 0;
 	static constexpr uint32 DctlSdis = 1U << 1;
 	static constexpr uint32 DctlSgonak = 1U << 9;
@@ -96,6 +95,14 @@ struct USBDwc2Bit {
 	static constexpr uint32 DstsFnsofShift = 8;
 	static constexpr uint32 DstsFnsofMask = 0x7FFU;
 	static constexpr uint32 DieptxfDepthShift = 16;
+	// DTXFSTS: the free words of a TX FIFO, in the low 16 bits (INEPTFSAV).
+	static constexpr uint32 DtxfstsFreeMask = 0xFFFFU;
+	// GRXSTSP: the endpoint number, the byte count and the packet status of the receive FIFO entry at the head.
+	static constexpr uint32 GrxstspEpnumMask = 0xFU;
+	static constexpr uint32 GrxstspBcntShift = 4;
+	static constexpr uint32 GrxstspBcntMask = 0x7FFU;
+	static constexpr uint32 GrxstspPktstsShift = 17;
+	static constexpr uint32 GrxstspPktstsMask = 0xFU;
 	// The TXFNUM value that flushes every TX FIFO.
 	static constexpr uint32 FifoSelectAll = 0x10;
 	static constexpr uint32 DaintOutShift = 16;
@@ -220,7 +227,7 @@ public:
 		// address until the status stage completes. A SETUP before that restores the committed address (see HandleSetup()).
 		pendingAddress = address;
 		addressPending = true;
-		WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(address) << 4));
+		WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(address) << USBDwc2Bit::DcfgDadShift));
 		return ResultStatus::ok;
 	}
 
@@ -599,7 +606,7 @@ protected:
 
 		// Endpoint 0 IN has its block from the start of the TX area: 16 words, a 64-byte control packet.
 		inputs[0].fifoStart = Family::RxFifoWords;
-		inputs[0].fifoWords = 16;
+		inputs[0].fifoWords = Ep0FifoWords;
 		inputs[0].maxPacketSize = ControlMaxPacketSize;
 		WriteReg(USBDwc2Register::Grxfsiz, Family::RxFifoWords);
 		WriteReg(USBDwc2Register::Dieptxf0, (static_cast<uint32>(inputs[0].fifoWords) << USBDwc2Bit::DieptxfDepthShift) | inputs[0].fifoStart);
@@ -715,6 +722,8 @@ private:
 	};
 
 
+	// The TX block of endpoint 0 IN holds one control packet: ControlMaxPacketSize bytes, in FIFO words.
+	static constexpr uint16 Ep0FifoWords = ControlMaxPacketSize / 4;
 	uintptr_t base = 0;
 	bool initialized = false;
 	bool connected = false;
@@ -1162,7 +1171,7 @@ private:
 			const uint32 remaining = size - state.fed;
 			const uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
 			const uint32 words = (length + 3) / 4;
-			if ((ReadReg(freeOffset) & 0xFFFFU) < words) {
+			if ((ReadReg(freeOffset) & USBDwc2Bit::DtxfstsFreeMask) < words) {
 				return;
 			}
 
@@ -1260,11 +1269,11 @@ private:
 	void ServeReceiveFifo() {
 		while ((ReadReg(USBDwc2Register::Gintsts) & USBDwc2Bit::GintstsRxflvl) != 0) {
 			const uint32 status = ReadReg(USBDwc2Register::Grxstsp);
-			const uint8 number = static_cast<uint8>(status & 0xFU);
-			const uint32 count = (status >> 4) & 0x7FFU;
-			const uint32 pktsts = (status >> 17) & 0xFU;
+			const uint8 number = static_cast<uint8>(status & USBDwc2Bit::GrxstspEpnumMask);
+			const uint32 count = (status >> USBDwc2Bit::GrxstspBcntShift) & USBDwc2Bit::GrxstspBcntMask;
+			const uint32 pktsts = (status >> USBDwc2Bit::GrxstspPktstsShift) & USBDwc2Bit::GrxstspPktstsMask;
 			if (pktsts == USBDwc2Bit::PktstsOutData) {
-				uint8 packet[64] = {};
+				uint8 packet[ControlMaxPacketSize] = {};
 				const uint32 length = count < sizeof(packet) ? count : static_cast<uint32>(sizeof(packet));
 				ReadRxBytes(std::span<uint8>(packet, length));
 				OutPacket(number, std::span<const uint8>(packet, length));
@@ -1407,7 +1416,7 @@ private:
 		}
 
 		if (addressPending) {
-			WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(committedAddress) << 4));
+			WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(committedAddress) << USBDwc2Bit::DcfgDadShift));
 			addressPending = false;
 		}
 
