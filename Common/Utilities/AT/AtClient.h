@@ -11,6 +11,7 @@
 #include "Modules/AtDataMode.h"
 #include "Modules/AtEcho.h"
 #include "Modules/AtRows.h"
+#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/CommandLine/CommandNameTree.h>
 #include <Utilities/CommandLine/CommandRing.h>
 #include <Utilities/Console/Print.h>
@@ -616,9 +617,10 @@ class AtClient {
 	std::array<char, LineChars> line{};
 	std::size_t lineLength = 0;
 	char lastTerminator = 0;
-	std::array<Request, QueueDepth> queue{};
-	std::size_t queueHead = 0;
-	std::size_t queueCount = 0;
+	// The queue holds the requests in order, oldest first. A request is named by its sequence number, which stays the same while the
+	// request is queued, so an Await call keeps its slot when the requests ahead of it are finished.
+	RingBuffer<Request, QueueDepth, Memory::Inside, RingAccess::callerLocked> queue;
+	uint32 queueNext = 0;
 	bool echoPending = false;
 	[[no_unique_address]] RowStore rows{};
 	[[no_unique_address]] DataStore data{};
@@ -1275,28 +1277,24 @@ private:
 
 		System::CriticalSection(true);
 
-		if (queueCount == QueueDepth) {
+		if (queue.IsFull()) {
 			System::CriticalSection(false);
 			return AtStatus{ResultStatus::busy};
 		}
 
-		Request& slot = queue[(queueHead + queueCount) % QueueDepth];
-		slot.length = text.length;
-		std::copy_n(text.characters.data(), text.length, slot.text.data());
-		slot.command = command;
-		slot.complete = complete;
-		slot.parse = parse;
-		slot.kind = kind;
-		slot.state = RequestState::queued;
-		slot.status = AtStatus{};
-		slot.replyStored = kind != ReplyKind::single;
-		slot.replyBad = false;
-
-		if constexpr (HasAwait) {
-			slot.awaitState = AwaitStore{};
-		}
-
-		queueCount++;
+		Request entry{};
+		entry.length = text.length;
+		std::copy_n(text.characters.data(), text.length, entry.text.data());
+		entry.command = command;
+		entry.complete = complete;
+		entry.parse = parse;
+		entry.kind = kind;
+		entry.state = RequestState::queued;
+		entry.status = AtStatus{};
+		entry.replyStored = kind != ReplyKind::single;
+		entry.replyBad = false;
+		queue.Push(entry);
+		queueNext++;
 
 		System::CriticalSection(false);
 		return AtStatus{};
@@ -1385,8 +1383,10 @@ private:
 			DropAbandonedQueued();
 		}
 
-		if (queueCount > 0 && queue[queueHead].state == RequestState::queued) {
-			Send(queue[queueHead], nowMs);
+		Request* head = queue.Front();
+
+		if (head != nullptr && head->state == RequestState::queued) {
+			Send(*head, nowMs);
 		}
 	}
 
@@ -1394,8 +1394,8 @@ private:
 	// Times out the open head, and ends the drain of a timed-out head when its drain time is up. The next request is sent after a
 	// drain ends, and the loop goes on with it, since its own time has only just started.
 	void Expire(uint32 nowMs) {
-		while (queueCount > 0) {
-			Request& head = queue[queueHead];
+		while (queue.Size() > 0) {
+			Request& head = *queue.Front();
 
 			if (head.state == RequestState::open) {
 				if (!Ticks::Elapsed(nowMs, head.startMs, TimeoutOf(head.command))) {
@@ -1424,7 +1424,7 @@ private:
 	// before the handler runs, and the handler gets its own copy. A request whose reply is not stored (a single reply that never parsed,
 	// or rows and a visit with a row that did not parse) ends with invalidData.
 	void FinishHead() {
-		Request& head = queue[queueHead];
+		Request& head = *queue.Front();
 		AtStatus outcome = head.status;
 
 		if (outcome.status == ResultStatus::ok && !head.replyStored) {
@@ -1449,9 +1449,16 @@ private:
 	// Removes the head request from the queue. The change is made in a critical section, so a request can be queued meanwhile.
 	void PopHead() {
 		System::CriticalSection(true);
-		queueHead = (queueHead + 1) % QueueDepth;
-		queueCount--;
+		queue.Drop(1);
 		System::CriticalSection(false);
+	}
+
+
+	// The request with sequence number seq. The queue holds the sequence numbers from queueNext - Size() up to queueNext - 1, so the
+	// request is at that distance from the head. The request must be queued: its waiter holds the slot until it is finished.
+	Request& EntryAt(std::size_t seq) {
+		uint32 head = queueNext - static_cast<uint32>(queue.Size());
+		return *queue.Peek(static_cast<uint16>(static_cast<uint32>(seq) - head));
 	}
 
 
@@ -1471,8 +1478,7 @@ private:
 		System::CriticalSection(true);
 
 		if (head.awaitState.abandoned) {
-			queueHead = (queueHead + 1) % QueueDepth;
-			queueCount--;
+			queue.Drop(1);
 		} else {
 			head.state = RequestState::done;
 		}
@@ -1484,7 +1490,13 @@ private:
 	// Removes the abandoned requests at the head of the queue that are still queued. Their waiter gave up before Process() sent them, so they
 	// are not sent.
 	void DropAbandonedQueued() {
-		while (queueCount > 0 && queue[queueHead].state == RequestState::queued && queue[queueHead].awaitState.abandoned) {
+		while (queue.Size() > 0) {
+			const Request& head = *queue.Front();
+
+			if (head.state != RequestState::queued || !head.awaitState.abandoned) {
+				return;
+			}
+
 			PopHead();
 		}
 	}
@@ -1498,7 +1510,7 @@ private:
 		AtStatus queued = call();
 
 		if (queued.status == ResultStatus::ok) {
-			slot = (queueHead + queueCount - 1) % QueueDepth;
+			slot = queueNext - 1;
 		}
 
 		System::CriticalSection(false);
@@ -1509,7 +1521,7 @@ private:
 	// True when the request in slot is done. Process() writes the state, so it is read in a critical section.
 	bool EntryDone(std::size_t slot) {
 		System::CriticalSection(true);
-		bool done = queue[slot].state == RequestState::done;
+		bool done = EntryAt(slot).state == RequestState::done;
 		System::CriticalSection(false);
 		return done;
 	}
@@ -1529,10 +1541,10 @@ private:
 		}
 
 		System::CriticalSection(true);
-		bool done = queue[slot].state == RequestState::done;
+		bool done = EntryAt(slot).state == RequestState::done;
 
 		if (!done) {
-			queue[slot].awaitState.abandoned = true;
+			EntryAt(slot).awaitState.abandoned = true;
 		}
 
 		System::CriticalSection(false);
@@ -1550,7 +1562,7 @@ private:
 			return AtStatus{ResultStatus::timeout};
 		}
 
-		AtStatus status = queue[slot].status;
+		AtStatus status = EntryAt(slot).status;
 		PopHead();
 		return status;
 	}
@@ -1567,7 +1579,7 @@ private:
 			return Result<Replied, AtStatus>(Err<AtStatus>(AtStatus{ResultStatus::timeout}));
 		}
 
-		const Request& entry = queue[slot];
+		const Request& entry = EntryAt(slot);
 		Result<Replied, AtStatus> result = entry.status.status == ResultStatus::ok
 			? Result<Replied, AtStatus>(Ok<Replied>(ValueIn<Replied>(entry.reply)))
 			: Result<Replied, AtStatus>(Err<AtStatus>(entry.status));
@@ -1589,7 +1601,7 @@ private:
 			return Result<Copy, AtStatus>(Err<AtStatus>(AtStatus{ResultStatus::timeout}));
 		}
 
-		const Request& entry = queue[slot];
+		const Request& entry = EntryAt(slot);
 		Result<Copy, AtStatus> result = entry.status.status == ResultStatus::ok
 			? Result<Copy, AtStatus>(Ok<Copy>(Copy(entry.reply, entry.awaitState.rowCount, entry.awaitState.rowSkipped)))
 			: Result<Copy, AtStatus>(Err<AtStatus>(entry.status));
@@ -1663,8 +1675,8 @@ private:
 			bool echo = echoPending;
 			echoPending = false;
 
-			if (echo && !overflow && queueCount > 0) {
-				const Request& head = queue[queueHead];
+			if (echo && !overflow && queue.Size() > 0) {
+				const Request& head = *queue.Front();
 
 				if (head.state == RequestState::open && text == std::string_view(head.text.data(), head.length)) {
 					return;
@@ -1680,11 +1692,13 @@ private:
 			return;
 		}
 
-		if (queueCount == 0) {
+		Request* front = queue.Front();
+
+		if (front == nullptr) {
 			return;
 		}
 
-		Request& head = queue[queueHead];
+		Request& head = *front;
 
 		if (head.state == RequestState::draining) {
 			DrainLine(head, text, overflow);
@@ -2276,32 +2290,29 @@ private:
 
 		System::CriticalSection(true);
 
-		if (queueCount == QueueDepth) {
+		if (queue.IsFull()) {
 			System::CriticalSection(false);
 			return AtStatus{ResultStatus::busy};
 		}
 
-		Request& slot = queue[(queueHead + queueCount) % QueueDepth];
-		slot.length = text.length;
-		std::copy_n(text.characters.data(), text.length, slot.text.data());
-		slot.command = command;
-		slot.complete = complete;
-		slot.parse = nullptr;
-		slot.kind = ReplyKind::none;
-		slot.state = RequestState::queued;
-		slot.status = AtStatus{};
-		slot.replyStored = true;
+		Request entry{};
+		entry.length = text.length;
+		std::copy_n(text.characters.data(), text.length, entry.text.data());
+		entry.command = command;
+		entry.complete = complete;
+		entry.parse = nullptr;
+		entry.kind = ReplyKind::none;
+		entry.state = RequestState::queued;
+		entry.status = AtStatus{};
+		entry.replyStored = true;
 
 		if constexpr (HasData) {
-			slot.prompt.payload = payload;
-			slot.prompt.sent = false;
+			entry.prompt.payload = payload;
+			entry.prompt.sent = false;
 		}
 
-		if constexpr (HasAwait) {
-			slot.awaitState = AwaitStore{};
-		}
-
-		queueCount++;
+		queue.Push(entry);
+		queueNext++;
 		System::CriticalSection(false);
 		return AtStatus{};
 	}
@@ -2337,11 +2348,13 @@ private:
 			}
 		}
 
-		if (character != '>' || lineLength != 0 || queueCount == 0) {
+		Request* front = queue.Front();
+
+		if (character != '>' || lineLength != 0 || front == nullptr) {
 			return false;
 		}
 
-		Request& head = queue[queueHead];
+		Request& head = *front;
 
 		if (head.state != RequestState::open || !IsPromptCommand(head.command) || head.prompt.sent) {
 			return false;
