@@ -87,7 +87,7 @@ public:
 
 
 	// Producer: pushes one element at the back.
-	ResultStatus Push(const ElementType inElement) {
+	ResultStatus Push(const ElementType& inElement) {
 		if (!storage.Ready()) {
 			return ResultStatus::notReady;
 		}
