@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/USBDeviceAdapter.h>
+#include <Adapter/Port/STM32/Common/PortBlockSearch.h>
 #include <System/System.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstddef>
@@ -1440,39 +1441,49 @@ private:
 	// First fit over the FIFO RAM above the receive FIFO. A held block of an IN endpoint is skipped; skip names the IN endpoint whose
 	// block is not held (a reconfiguration), or -1. Returns false when no gap is large enough.
 	bool FindFifoBlock(uint16 words, uint16& start, int skip) const {
-		uint32 candidate = Family::RxFifoWords;
-		bool moved = true;
-		while (moved) {
-			moved = false;
-			for (uint8 number = 0; number < Family::EndpointCount; number++) {
-				const EndpointState& held = inputs[number];
-				if (held.fifoWords == 0 || static_cast<int>(number) == skip) {
-					continue;
-				}
+		const FifoSearch search{this, skip};
+		uint32 found = 0;
+		if (!PortBlockSearch::FindFirstFit(Family::RxFifoWords, Family::FifoWords, words, 1, &FifoConflictEnd, &search, found)) {
+			return false;
+		}
 
-				const uint32 heldEnd = static_cast<uint32>(held.fifoStart) + held.fifoWords;
-				if (candidate < heldEnd && held.fifoStart < candidate + words) {
-					candidate = heldEnd;
-					moved = true;
-				}
+		start = static_cast<uint16>(found);
+		return true;
+	}
 
-				// A block that a deferred open reserves is held too.
-				if (held.openPending && held.pendingFifoWords != 0 && static_cast<int>(number) != skip) {
-					const uint32 pendingEnd = static_cast<uint32>(held.pendingFifoStart) + held.pendingFifoWords;
-					if (candidate < pendingEnd && held.pendingFifoStart < candidate + words) {
-						candidate = pendingEnd;
-						moved = true;
-					}
+
+	// The search's context: the port, and the IN endpoint whose held blocks are not counted (-1 for none).
+	struct FifoSearch {
+		const USBDwc2* port;
+		int skip;
+	};
+
+
+	// The held blocks of the IN endpoints, and the blocks their deferred opens reserve, are the conflicts of a candidate.
+	static uint32 FifoConflictEnd(const void* context, uint32 start, uint32 size) {
+		const FifoSearch& search = *static_cast<const FifoSearch*>(context);
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			if (static_cast<int>(number) == search.skip) {
+				continue;
+			}
+
+			const EndpointState& held = search.port->inputs[number];
+			if (held.fifoWords != 0) {
+				const uint32 end = PortBlockSearch::OverlapEnd(start, size, held.fifoStart, held.fifoWords);
+				if (end != 0) {
+					return end;
+				}
+			}
+
+			if (held.openPending && held.pendingFifoWords != 0) {
+				const uint32 end = PortBlockSearch::OverlapEnd(start, size, held.pendingFifoStart, held.pendingFifoWords);
+				if (end != 0) {
+					return end;
 				}
 			}
 		}
 
-		if (candidate + words > Family::FifoWords) {
-			return false;
-		}
-
-		start = static_cast<uint16>(candidate);
-		return true;
+		return 0;
 	}
 
 
