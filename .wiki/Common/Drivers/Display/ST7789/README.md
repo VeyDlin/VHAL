@@ -22,18 +22,19 @@ The class implements the [`IDisplay`](../README.md) interface, so a renderer dep
 ```cpp
 #include <Drivers/Display/ST7789/ST7789.h>
 
-static ASPI displaySpi = { SPI2_HOST, 15, -1, 13, 5 };
-static AGPIO dataCommandPin = { 14, false };
-static AGPIO resetPin = { 12, true };
+// The pins come from the board; the size, offsets and colour options come from the panel module.
+static ASPI displaySpi = { SPI2_HOST, mosiPin, -1, sclkPin, csPin };
+static AGPIO dataCommandPin = { dataCommandPinNumber, false };
+static AGPIO resetPin = { resetPinNumber, true };
 
 static constexpr ST7789::Config panelConfig = {
-	.width = 135,
-	.height = 240,
-	.offsetX = 52,
-	.offsetY = 40,
+	.width = panelWidth,
+	.height = panelHeight,
+	.offsetX = panelOffsetX,
+	.offsetY = panelOffsetY,
 	.rotation = ST7789::Rotation::Portrait,
-	.invertColors = true,
-	.bgr = true
+	.invertColors = panelInvertColors,
+	.bgr = panelBgr
 };
 
 static ST7789 panel(displaySpi, dataCommandPin, resetPin, panelConfig);
@@ -55,11 +56,11 @@ The driver takes its three hardware handles by reference and never owns them:
 | `dataCommandPin` | `AGPIO&` | Low for a command byte, high for data bytes |
 | `resetPin` | `AGPIO&` | Reset line; `Set()` asserts reset |
 
-`Init()` sets the data/command and reset lines to output itself, keeping the inversion of their `AGPIO` objects. A line left as an input drives nothing, so the panel stays in reset while every SPI write still reports success (this was the cause of a blank screen). The caller therefore only declares the pins with the right polarity, in the BSP, and does not set their mode.
+`Init()` sets the data/command and reset lines to output itself, keeping the inversion of their `AGPIO` objects. A line left as an input drives nothing, so the panel stays in reset while every SPI write still reports success. The caller therefore only declares the pins with the right polarity, in the BSP, and does not set their mode.
 
-The caller configures the SPI bus before `Init()`: SPI mode 0 (`ClockPolarity::Low`, `ClockPhase::Edge1`), MSB first, `Direction::Tx`, and the highest clock the panel accepts. On the M5StickC PLUS2 that is 40 MHz on SPI2 with MOSI on GPIO15, SCLK on GPIO13 and CS on GPIO5. The driver does not set the bus, because the clock is a board decision.
+The caller configures the SPI bus before `Init()`: SPI mode 0 (`ClockPolarity::Low`, `ClockPhase::Edge1`), MSB first, `Direction::Tx`, and the highest clock the panel accepts. The driver does not set the bus, because the clock and the pins are a board decision.
 
-Polarity lives in the `AGPIO` objects. The M5StickC PLUS2 reset line is active low, so it is declared with inversion set to `true`; `Set()` then drives the line low and holds the panel in reset.
+Polarity lives in the `AGPIO` objects. An active-low reset line is declared with inversion set to `true`; `Set()` then drives the line low and holds the panel in reset.
 
 The backlight is not part of this driver. It is a board concern (PWM on the BSP).
 
@@ -79,30 +80,28 @@ struct Config {
 };
 ```
 
-The M5StickC PLUS2 panel needs offsets 52 and 40 in Portrait, `invertColors = true` and `bgr = true`. These values reproduce the working self-test of the main project.
+The offsets, `invertColors` and `bgr` depend on the panel module, not on the controller. Take them from the module's documentation: `invertColors` when the colours come out inverted, `bgr` when red and blue are swapped.
 
 ### Offsets per Rotation
 
-The controller RAM is 240 columns by 320 rows. The visible panel sits inside it at the configured Portrait offsets. The driver derives the offsets of the other orientations from the MADCTL mirror bits:
+The controller RAM is 240 columns by 320 rows. The visible panel sits inside it at the configured Portrait offsets. Let `W` and `H` be the Portrait width and height, and `X` and `Y` the Portrait offsets. The spare RAM is `240 - W` columns and `320 - H` rows. The driver derives the offsets of the other orientations from the MADCTL mirror bits:
 
-- MX mirrors the RAM columns, so the visible area moves to the far end of the RAM. Its column offset becomes `240 - width - offsetX`.
-- MY mirrors the RAM rows the same way. Its row offset becomes `320 - height - offsetY`.
+- MX mirrors the RAM columns, so the visible area moves to the far end of the RAM. Its column offset becomes `240 - W - X`.
+- MY mirrors the RAM rows the same way. Its row offset becomes `320 - H - Y`.
 - MV (the landscape orientations) exchanges the window's axes. The column address then runs along the RAM rows, and the row address along the RAM columns.
 
 The derivation assumes that the window commands (CASET, RASET) take logical coordinates, after MADCTL is applied. That is the usual ST7789 behaviour, and it is how the driver has always sent them. Under that assumption the landscape offsets follow the exchange: the column offset comes from the row axis, and the row offset from the column axis. This assumption is what the landscape check on the panel tests.
 
-For the M5StickC PLUS2 (width 135, height 240, offsets 52 and 40):
-
 | Rotation | MADCTL | MX | MY | MV | Column offset | Row offset |
 |----------|--------|----|----|----|---------------|------------|
-| Portrait | 0x00 | no | no | no | 52 | 40 |
-| Landscape | 0x60 | yes | no | yes | 40 | 53 |
-| PortraitInverted | 0xC0 | yes | yes | no | 53 | 40 |
-| LandscapeInverted | 0xA0 | no | yes | yes | 40 | 52 |
+| Portrait | 0x00 | no | no | no | `X` | `Y` |
+| Landscape | 0x60 | yes | no | yes | `Y` | `240 - W - X` |
+| PortraitInverted | 0xC0 | yes | yes | no | `240 - W - X` | `320 - H - Y` |
+| LandscapeInverted | 0xA0 | no | yes | yes | `320 - H - Y` | `X` |
 
-The row gap of 80 (320 - 240) is split evenly, 40 and 40, so MY does not change its offset. The column gap of 105 (240 - 135) is odd, so MX moves the offset from 52 to 53. Landscape is therefore 40 columns and 53 rows, and LandscapeInverted is 40 and 52.
+A mirror leaves the offset unchanged only when the spare RAM on its axis is twice the offset, that is, when the visible area is centred in the RAM. Otherwise the mirrored offset differs from the unmirrored one by the difference between the two ends.
 
-These values are derived from the address mapping. On the M5StickC PLUS2, Portrait and Landscape were checked by eye with a 1 px frame at the visible edges (no missing edge, no garbage strip); PortraitInverted and LandscapeInverted have not been checked.
+These values are derived from the address mapping. Portrait and Landscape were checked on hardware with a 1 px frame at the visible edges (no missing edge, no garbage strip). PortraitInverted and LandscapeInverted have not been checked.
 
 ---
 
@@ -157,7 +156,6 @@ The buffer used by `WritePixelBytesAsync` must be in memory the bus can read. Ch
 
 ## Notes
 
-- Offsets are given for Portrait and derived for the other orientations (see Offsets per Rotation). Portrait and Landscape are checked on the M5StickC PLUS2; the two inverted orientations are derived, not checked.
-- Behaviour change: PortraitInverted now uses column offset 53 (it was 52), and Landscape uses row offset 53 (it was 52). Code that relied on the old values must be checked on the panel.
+- Offsets are given for Portrait and derived for the other orientations (see Offsets per Rotation). Portrait and Landscape are checked on hardware with a 1 px frame at the visible edges; the two inverted orientations are derived, not checked.
 - `Init()` leaves the panel cleared to black.
 - The driver has no knowledge of any graphics library. A renderer reaches the panel only through `IDisplay`.
