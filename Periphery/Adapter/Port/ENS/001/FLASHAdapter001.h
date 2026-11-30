@@ -20,7 +20,12 @@ public:
 
 
 	// Defaults match the other ports, so generic code (FLASHBootloader) can call Unlock() without platform keys.
-	ResultStatus Unlock(uint32 key1 = UnlockKey, uint32 /*key2*/ = 0) override {
+	ResultStatus Unlock(uint32 key1 = UnlockKey, uint32 key2 = 0) override {
+		// The part has one key register, so a second key cannot be applied and is refused before any register is written
+		if (key2 != 0) {
+			return ResultStatus::notSupported;
+		}
+
 		flashHandle->MTP_CLR = 0xFFFFFFFF;
 		flashHandle->MTP_CR = 0x00000002;
 		flashHandle->MTP_ACLR = 0x00000000;   // Unlock sectors 0-6 (sector 7 = bootloader)
