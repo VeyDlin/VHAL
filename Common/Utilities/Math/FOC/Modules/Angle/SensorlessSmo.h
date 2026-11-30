@@ -163,12 +163,28 @@ struct SmoComplex {
 };
 
 
+// The reciprocal of the top for Locate's first form: a value of the number type.
+template<RealType T>
+struct InTypeReciprocal {
+	T value = T(0);
+};
+
+
+// The reciprocal of the top for Locate's raw form: the integer value 2^shift / top, rounded, with the largest shift that keeps it below
+// 2^31 (and at least 7). Its product with a raw rate is the cell's position, so no number type holds the reciprocal and the top speed is
+// free of the type's range.
+struct RawReciprocal {
+	uint32 value = 0;
+	uint32 shift = 0;
+};
+
+
 // The transfer table of one loop, in the number type: the lag at the speeds i top / N, the top, the reciprocal of the top (so the retune
 // multiplies), the speed floor in turns per tick, and the least |T| over the sampled range.
 template<RealType T>
 struct SmoTransferTable {
 	T topTurnsPerTick = T(0);
-	T inverseTop = T(0);
+	[[no_unique_address]] std::conditional_t<LocateInType<T>(), InTypeReciprocal<T>, RawReciprocal> reciprocal;
 	T floorTurnsPerTick = T(0);
 	T minimumMagnitude = T(0);
 	std::array<T, transferTableSteps + 1> lag{};
@@ -180,6 +196,8 @@ struct SmoExactTable {
 	std::array<double, transferTableSteps + 1> lag{};
 	double topTurnsPerTick = 0;
 	double inverseTop = 0;
+	uint32 reciprocal = 0;        // the raw form's integer reciprocal of the top (RawReciprocal::value)
+	uint32 reciprocalShift = 0;   // its shift (RawReciprocal::shift)
 	double floorTurnsPerTick = 0;
 	double minimumMagnitude = 0;
 	double maximumMagnitude = 0;
@@ -339,6 +357,15 @@ struct SmoExactTable {
 		table.topTurnsPerTick = config.topElectricalSpeed / config.sampleRate;
 		const double step = table.topTurnsPerTick / static_cast<double>(transferTableSteps);
 		table.inverseTop = 1.0 / table.topTurnsPerTick;
+		// The raw form's integer reciprocal: 2^shift / top with the largest shift from 7 that keeps the value below 2^31.
+		double power = 128.0;
+		table.reciprocalShift = 7;
+		const double limit = 2147483648.0 * table.topTurnsPerTick;
+		while (power * 2.0 < limit) {
+			power *= 2.0;
+			table.reciprocalShift++;
+		}
+		table.reciprocal = static_cast<uint32>(power / table.topTurnsPerTick + 0.5);
 		table.floorTurnsPerTick = config.minElectricalSpeed / config.sampleRate;
 		for (uint32 i = 0; i <= transferTableSteps; ++i) {
 			table.lag[i] = LagAt(config, step * static_cast<double>(i));
@@ -379,7 +406,12 @@ template<RealType T>
 constexpr SmoTransferTable<T> RoundTable(const SmoExactTable& exact) {
 	SmoTransferTable<T> table;
 	table.topTurnsPerTick = RoundOnce<T>(exact.topTurnsPerTick);
-	table.inverseTop = RoundOnce<T>(exact.inverseTop);
+	if constexpr (LocateInType<T>()) {
+		table.reciprocal.value = RoundOnce<T>(exact.inverseTop);
+	} else {
+		table.reciprocal.value = exact.reciprocal;
+		table.reciprocal.shift = exact.reciprocalShift;
+	}
 	table.floorTurnsPerTick = RoundOnce<T>(exact.floorTurnsPerTick);
 	table.minimumMagnitude = RoundOnce<T>(exact.minimumMagnitude);
 	for (uint32 i = 0; i <= transferTableSteps; ++i) {
@@ -465,8 +497,8 @@ struct SensorlessEstimator {
 	static void Locate(const SmoTransferTable<T>& table, T rate, uint32& index, T& fraction) {
 		static_assert(transferTableSteps == 128, "the index product shifts by 7 bits: the number of intervals is 2^7");
 		if constexpr (!LocateInType<T>()) {
-			const int64 product = static_cast<int64>(rate.raw) * static_cast<int64>(table.inverseTop.raw);
-			const int64 position = product >> (T::q - 7);
+			const int64 product = static_cast<int64>(rate.raw) * static_cast<int64>(table.reciprocal.value);
+			const int64 position = product >> (table.reciprocal.shift - 7);
 			int64 cell = position >> T::q;
 			if (cell >= static_cast<int64>(transferTableSteps)) {
 				cell = static_cast<int64>(transferTableSteps) - 1;
@@ -480,7 +512,7 @@ struct SensorlessEstimator {
 			}
 			fraction = T::FromRaw(static_cast<int32>(remainder));
 		} else {
-			const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
+			const T scaled = (rate * table.reciprocal.value) * static_cast<T>(transferTableSteps / 2) * T(2);
 			index = static_cast<uint32>(scaled);
 			if (index >= transferTableSteps) {
 				index = transferTableSteps - 1;
@@ -659,7 +691,12 @@ struct SensorlessSmoApi {
 
 		const SmoExactTable exact = SmoExactTable::Build(config);
 		Require<"FOC: SensorlessSmo's transfer has a pole outside the unit circle">(exact.stable);
-		Require<"FOC: SensorlessSmo's reciprocal of the top speed is beyond the range of the number type">(exact.inverseTop <= NumberRange<T>::maxAbs);
+		// The reciprocal of the top is a value of the number type only in the first form of Locate; the raw form holds it as an integer.
+		if constexpr (LocateInType<T>()) {
+			Require<"FOC: SensorlessSmo's reciprocal of the top speed is beyond the range of the number type">(exact.inverseTop <= NumberRange<T>::maxAbs);
+		}
+		// With the top at least 2^-24 turn per tick, 2^31 top is at least 2^7, so the shift of the raw form is at least 7 and its value is below 2^31.
+		Require<"FOC: SensorlessSmo's top speed is below 2^-24 turn per tick">(exact.topTurnsPerTick >= 5.9604644775390625e-8);
 		Require<"FOC: SensorlessSmo's transfer table is outside its interpolation bound at a sample">(exact.samplesWithin);
 		Require<"FOC: SensorlessSmo's table interpolation bound is above 2^-20 turn with 128 intervals">(exact.lagBound <= tableAccuracy);
 		// The expected back EMF is the coefficient times |T| times |w| <= 1/2, with the largest |T| of the sampled range.
