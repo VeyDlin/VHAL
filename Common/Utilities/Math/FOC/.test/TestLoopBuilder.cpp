@@ -53,20 +53,29 @@ struct SecondSensor : FOC::ModuleTag<FOC::Role::sensing, SecondSensor> {
 };
 
 
-void StepOrderChecks() {
-	using Chain = FOC::LoopBuilder<float, SecondSensor, FirstSensor>;
-	using Order = TypeList::List<FirstSensor, SecondSensor>;
+// The step of the sensing test: it notes which module visited it, 1 for FirstSensor and 2 for SecondSensor, in the order of the visits.
+struct SensingVisits {
 	int visits[2] = {0, 0};
 	int count = 0;
 
-	auto record = [&]<typename Module>() {
+
+	template<typename Module>
+	void operator()() {
 		visits[count] = std::is_same_v<Module, FirstSensor> ? 1 : 2;
 		count++;
-	};
+	}
+};
+
+
+void StepOrderChecks() {
+	using Chain = FOC::LoopBuilder<float, SecondSensor, FirstSensor>;
+	using Order = TypeList::List<FirstSensor, SecondSensor>;
+	SensingVisits record;
+
 	FOC::StepOrder<Chain, Order>::template Run<FOC::Role::sensing>(record);
 
-	FOCCheck::Expect(count == 2 && visits[0] == 1 && visits[1] == 2, "steps of one role run in the list order, not the call order",
-		__LINE__);
+	FOCCheck::Expect(record.count == 2 && record.visits[0] == 1 && record.visits[1] == 2,
+		"steps of one role run in the list order, not the call order", __LINE__);
 }
 
 
@@ -85,9 +94,26 @@ using RoleLoop = FOC::Loop<+[] {
 }>;
 
 
+// The step of the tick test: it notes the role of each visited module, in the order of the visits.
+struct RoleLog {
+	static constexpr int capacity = 7;
+
+	FOC::Role visited[capacity] = {};
+	int count = 0;
+
+
+	template<typename Module>
+	void operator()() {
+		if (count < capacity) {
+			visited[count] = Module::role;
+		}
+		count++;
+	}
+};
+
+
 void RoleOrderTickChecks() {
-	constexpr int expectedCount = 7;
-	const FOC::Role expected[expectedCount] = {
+	const FOC::Role expected[RoleLog::capacity] = {
 		FOC::Role::currents,
 		FOC::Role::angleSource,
 		FOC::Role::sensing,
@@ -96,20 +122,12 @@ void RoleOrderTickChecks() {
 		FOC::Role::modulation,
 		FOC::Role::bus
 	};
-	FOC::Role visited[expectedCount] = {};
-	int count = 0;
+	RoleLog log;
+	FOC::StepOrder<RoleLoop::Config, FOC::ModuleList>::Tick(log);
 
-	auto record = [&]<typename Module>() {
-		if (count < expectedCount) {
-			visited[count] = Module::role;
-		}
-		count++;
-	};
-	FOC::StepOrder<RoleLoop::Config, FOC::ModuleList>::Tick(record);
-
-	bool sameOrder = count == expectedCount;
-	for (int k = 0; sameOrder && k < expectedCount; k++) {
-		sameOrder = visited[k] == expected[k];
+	bool sameOrder = log.count == RoleLog::capacity;
+	for (int k = 0; sameOrder && k < RoleLog::capacity; k++) {
+		sameOrder = log.visited[k] == expected[k];
 	}
 	FOCCheck::Expect(sameOrder, "tick order: currents, angle source, sensing, loops, torque, modulation, bus", __LINE__);
 }
