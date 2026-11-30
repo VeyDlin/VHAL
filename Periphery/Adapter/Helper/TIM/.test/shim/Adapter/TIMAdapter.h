@@ -44,6 +44,10 @@ private:
 
 
 public:
+	// Set to refuse a non-zero prescaler, as the ENS001 timer does. A refused prescaler leaves the stored value as it was.
+	bool refusePrescaler = false;
+
+
 	ATIM(uint32 clockHz, Bitness bit, ClockDivisionOption div) : busClockHz(clockHz), bitness(bit), division(div) {}
 
 
@@ -58,7 +62,13 @@ public:
 
 	void SetChannelsState(std::initializer_list<ChannelState>) {}
 	void SetDivision(ClockDivisionOption) {}
-	ResultStatus SetPrescaler(uint32 value) { parameters.prescaler = static_cast<uint16>(value); return ResultStatus::ok; }
+	ResultStatus SetPrescaler(uint32 value) {
+		if (refusePrescaler && value != 0) {
+			return ResultStatus::notSupported;
+		}
+		parameters.prescaler = static_cast<uint16>(value);
+		return ResultStatus::ok;
+	}
 	void SetPeriod(uint32 value) { parameters.period = value; }
 	void SetCompare(ChannelOption, uint32 value) { compareParameters.compare = value; }
 	void SetCompareMode(ChannelOption, OutputCompareOption) {}

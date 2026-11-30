@@ -43,8 +43,8 @@ public:
 	}
 
 
-	inline void SetPrescaler(uint32 prescaler) {
-		timAdapter->SetPrescaler(prescaler);
+	inline ResultStatus SetPrescaler(uint32 prescaler) {
+		return timAdapter->SetPrescaler(prescaler);
 	}
 
 
@@ -83,16 +83,20 @@ public:
     }
 
 
-	void SetBaseFrequency(Type targetFrequency) {
+	// The period is written only when the prescaler is accepted, so a refused prescaler leaves the timer as it was.
+	ResultStatus SetBaseFrequency(Type targetFrequency) {
 		auto [prescaler, period] = CalculateFrequency(timAdapter, targetFrequency);
 
 	    System::CriticalSection(true);
 
-	    SetPrescaler(prescaler);
-	    SetPeriod(period);
-	    timAdapter->GenerateUpdateEvent();
+	    ResultStatus status = SetPrescaler(prescaler);
+	    if (status == ResultStatus::ok) {
+	    	SetPeriod(period);
+	    	timAdapter->GenerateUpdateEvent();
+	    }
 
 	    System::CriticalSection(false);
+	    return status;
 	}
 
 
