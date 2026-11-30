@@ -388,6 +388,18 @@ struct SensorlessEstimator {
 	}
 
 
+	// The cell of a rate below the top: the index of the lower entry and the fraction of the linear interpolation. The position is the
+	// rate times the reciprocal of the top, times the number of intervals, as two multiplications by powers of two after the reciprocal:
+	// the first factor is below one, so no intermediate leaves the range of an IQ. The rounding of the reciprocal (and of the product) can
+	// make the position equal the number of intervals for a rate just below the top; the index is then the last interval, and the
+	// fraction reaches one there, so the interpolated lag is continuous at the top.
+	static void Locate(const SmoTransferTable<T>& table, T rate, uint32& index, T& fraction) {
+		const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
+		index = static_cast<uint32>(scaled);
+		fraction = scaled - static_cast<T>(index);
+	}
+
+
 	// The lag at the speed of the period that has just ended, read from the table: the index is the magnitude of the speed times the
 	// table's index scale (a multiply), and the lag is interpolated linearly in the number type. The lag is odd in w, so its sign follows
 	// the speed. A speed at or above the top takes the last entry. The division by the speed ratio is done here, once per period.
@@ -397,11 +409,9 @@ struct SensorlessEstimator {
 		const T rate = negative ? -turnsPerTick : turnsPerTick;
 		T lag = table.lag[transferTableSteps];
 		if (rate < table.topTurnsPerTick) {
-			// (rate / top) * N as two multiplications by powers of two after the reciprocal: the first factor is below one, the product
-			// below N, so no intermediate leaves the range of an IQ.
-			const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
-			const uint32 index = static_cast<uint32>(scaled);
-			const T fraction = scaled - static_cast<T>(index);
+			uint32 index = 0;
+			T fraction = T(0);
+			Locate(table, rate, index, fraction);
 			lag = table.lag[index] + fraction * (table.lag[index + 1] - table.lag[index]);
 		}
 		lagTurns = negative ? -lag : lag;

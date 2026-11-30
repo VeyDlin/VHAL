@@ -452,7 +452,84 @@ void HaltChecks(const char* name) {
 }
 
 
+// The configuration of a table with the given top speed (electrical turns per second), for the index checks.
+constexpr FOC::SmoConfig EdgeConfig(double topSpeed) {
+	return FOC::SmoConfig{
+		.sampleRate = 20000.0,
+		.voltageBase = 24.0,
+		.currentBase = 10.0,
+		.resistance = 0.515,
+		.inductance = 0.286e-3,
+		.slidingGain = 0.5,
+		.filterGain = 0.25,
+		.errorLimit = 0.5,
+		.fluxLinkage = 2.41e-3,
+		.convergedFraction = 0.5,
+		.speedRatio = 40,
+		.topElectricalSpeed = topSpeed,
+		.minElectricalSpeed = topSpeed / 2.0
+	};
+}
+
+
+// The loop of a table with the top of TopMilli / 1000 electrical turns per second, and its table.
+template<typename T, int TopMilli>
+constexpr auto edgeBuilder = FOC::LoopBuilder<T>().SensorlessSmo(EdgeConfig(TopMilli / 1000.0)).CurrentSense().VoltageMode().SinePwm();
+
+
+// Records one rate's cell: whether the index is below the number of intervals, and whether the fraction is in [0, 1].
+template<typename T>
+void CheckCell(const FOC::SmoTransferTable<T>& table, T rate, bool& indexInRange, bool& fractionInRange) {
+	uint32 index = 0;
+	T fraction = T(0);
+	FOC::SensorlessEstimator<T>::Locate(table, rate, index, fraction);
+	indexInRange = indexInRange && index < FOC::transferTableSteps;
+	fractionInRange = fractionInRange && fraction >= T(0) && fraction <= T(1);
+}
+
+
+// (f) The retune's cell at the rates just below the top, and at each cell edge and its representable neighbour below. The index must
+//     be below the number of intervals and the fraction in [0, 1]: a rate just below the top can scale to exactly the number of intervals
+//     (float and double at a top of 1.15 turn per second at 20 kHz), and the lower entry then has to be the last interval.
+template<typename T, int TopMilli>
+void IndexChecks(const char* name) {
+	const FOC::SmoTransferTable<T>& table = static_cast<const FOC::Tag::SensorlessSmo::Config<T>&>(edgeBuilder<T, TopMilli>).table;
+	bool indexInRange = true;
+	bool fractionInRange = true;
+
+	T below = table.topTurnsPerTick;
+	if constexpr (IQType<T>) {
+		below = T::FromRaw(table.topTurnsPerTick.raw - 1);
+	} else {
+		below = std::nextafter(table.topTurnsPerTick, T(0));
+	}
+	CheckCell<T>(table, below, indexInRange, fractionInRange);
+
+	const double top = FOCCheck::ToDouble(table.topTurnsPerTick);
+	for (uint32 i = 1; i <= FOC::transferTableSteps; i++) {
+		const T edge = FOC::RoundOnce<T>(top * static_cast<double>(i) / static_cast<double>(FOC::transferTableSteps));
+		T neighbour = edge;
+		if constexpr (IQType<T>) {
+			neighbour = T::FromRaw(edge.raw - 1);
+		} else {
+			neighbour = std::nextafter(edge, T(0));
+		}
+		CheckCell<T>(table, edge, indexInRange, fractionInRange);
+		CheckCell<T>(table, neighbour, indexInRange, fractionInRange);
+	}
+
+	char label[128];
+	std::snprintf(label, sizeof label, "SensorlessSmo the retune index stays below the number of intervals %s", name);
+	FOCCheck::Expect(indexInRange, label, __LINE__);
+	std::snprintf(label, sizeof label, "SensorlessSmo the retune fraction stays in [0, 1] %s", name);
+	FOCCheck::Expect(fractionInRange, label, __LINE__);
+}
+
+
 int main() {
+	IndexChecks<float, 1150>("float, top 1.15 turn/s");
+	IndexChecks<double, 1150>("double, top 1.15 turn/s");
+	IndexChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");
 	UncompensatedChecks<float>("float", 1e-5);
 	UncompensatedChecks<IQ<24, 64>>("IQ24", 1e-5);
 	UncompensatedChecks<double>("double", 1e-9);
