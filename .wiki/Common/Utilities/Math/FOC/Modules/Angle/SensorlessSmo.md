@@ -133,6 +133,8 @@ model. At 300 rad/s mechanical on the maxon EC 45 flat 251601 set (`Kslf` 0.25, 
 - The period's retune multiplies the speed magnitude by the reciprocal of the top, and then by 128 as two multiplications by powers of
   two. The index is the integer part and the fraction interpolates linearly between two entries, in the number type. The sign of the speed
   is applied to the lag: the lag is odd in the speed, since `T(-w)` is the conjugate of `T(w)`. Zero speed gives zero lag.
+- A rate just below the top can round to the interval count itself; its index is then held at the last interval, and the fraction reaches
+  one there, so the lag is continuous at the top.
 - Above the top the last entry holds: a speed at or above `topElectricalSpeed` takes the entry at the top. Choose the top above the speed the
   drive reaches.
 
@@ -223,16 +225,16 @@ the module in float and IQ<24, 64>, against the same loop with `AbsoluteSensor`.
 
 | Loop | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| SensorlessSmo, float | 3244 | 248 | 8544 | 248 |
+| SensorlessSmo, float | 3252 | 248 | 8552 | 248 |
 | AbsoluteSensor, float (the same chain) | 1328 | 136 | 6224 | 136 |
 | SensorlessSmo, IQ<24, 64> | 4424 | 248 | 4624 | 248 |
 | AbsoluteSensor, IQ<24, 64> (the same chain) | 1664 | 136 | 2008 | 136 |
 
-The module against the absolute sensor is 1916 bytes of M4 text and 2320 of M0+ text in float, and 2760 and 2616 in IQ<24, 64>; RAM is
+The module against the absolute sensor is 1924 bytes of M4 text and 2328 of M0+ text in float, and 2760 and 2616 in IQ<24, 64>; RAM is
 112 bytes more (248 against 136), the estimator's data.
 
 The composition of the float M4 row, from its symbols (`arm-none-eabi-nm` of the size image): the table and the loop's constant
-configuration (`FOC::Loop<...>::config`, 572 bytes); `SensorlessEstimator<float>::Resolve` (688 bytes: the observer step, the retune
+configuration (`FOC::Loop<...>::config`, 572 bytes); `SensorlessEstimator<float>::Resolve` (696 bytes: the observer step, the retune
 and `IsConverged`); the observer's `atan2` (`TrigDetail::Atan2Float`, 300 bytes); `InversePark` (80 bytes) with `TurnTrig::Sin` (44 bytes)
 and the trigonometry it shares (`TrigDetail::SineAtQuadrant`, `ReduceHalfPi`, `ArctanSmall`, `ArctanUnit`, `CosFloat`). The loop object is
 248 bytes of RAM (`loop`, 0xf8). The run-time work of the retune is a multiplication, a comparison, an integer conversion and two

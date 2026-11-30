@@ -246,7 +246,7 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
-| sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 3244 | 248 | 8544 | 248 |
+| sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 3252 | 248 | 8552 | 248 |
 | absolute-sensor current loop, float, space vector: the same chain with AbsoluteSensor (no observer) | 1328 | 136 | 6224 | 136 |
 | sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 4424 | 248 | 4624 | 248 |
 | absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer) | 1664 | 136 | 2008 | 136 |
