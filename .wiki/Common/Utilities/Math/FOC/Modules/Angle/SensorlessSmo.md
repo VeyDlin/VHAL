@@ -162,7 +162,8 @@ The table's accuracy is a stated property of the module: the interpolated lag is
 table keeps 128 intervals. With 64 intervals the bound of the unit configuration with `Kslf` 0.1 is 1.2e-6 turn, above the requirement,
 so the interval count is not reduced here.
 
-The retune's reciprocal of the top is held as an integer multiplier and shift when the number type's range does not hold the largest
+The retune's reciprocal of the top is taken from the top the table stores (in the number type), so that the two multiply to one within the
+rounding of the reciprocal alone. It is held as an integer multiplier and shift when the number type's range does not hold the largest
 intermediate of the index (the 128 intervals): an `IQ<Q>` with `Q` above 24 has a range 2^(31 - Q), below 128. So the top speed is not limited by the type's range: an
 `IQ<28>` builds at 20 kHz with a 1000 turns/s top. Its speed window is limited by the range, not by the top: a window of N ticks is at most
 N / 2 turns, which must fit the range, so an `IQ<28>` (range 8) takes at most 16 ticks.
@@ -223,17 +224,19 @@ module that builds the table again; that option is not built.
 decoupling. Decoupling takes the per-tick difference of the loop's angle; with a sensorless source that is the observer's angle, and
 its per-tick error enters the decoupling voltage. Bounding that error through the speed loop's closed-loop gain (the speed error from the
 angle error, and back into the observer's compensation) gives a loop gain of about 2.1 to 2.4, so the bound has no fixed point. The
-decoupling from the observer's held speed is issue #53, and the closed-loop bound of the start is issue #52.
+A decoupling taken from the observer's held speed, and a closed-loop bound for the start, are not derived; both are open.
 
-The observer's angle after the join is checked against a bound on the plant's own speed, every tick: the error is at most
-`B0 + S (|held - w| + R)`, where `B0` is the table's interpolation bound plus the plant's integration term and the number type's term,
-`S` is the supremum of the lag's slope over the speed range, `held` is the speed the loop holds, `w` the plant's electrical speed, and `R`
-the range of the plant's speed over the last speed window. The check shows the observer along the trajectory the loop produced. It does
-not show the closed loop's stability.
+After the join, the observer's angle is checked every tick against the formula
+`B0 + S (|held - w| + R)` evaluated on the plant's own speed: `B0` is the table's interpolation bound plus the plant's integration term and
+the number type's term, `S` is the supremum of the lag's slope over the speed range, `held` is the speed the loop holds, `w` the plant's
+electrical speed, and `R` the range of the plant's speed over the last speed window. This is a per-tick invariant of the trajectory the loop
+produced, not a derived bound on the closed loop: the observer's own transient under a speed change, beyond the window range `R`, is not
+covered, and the closed loop's stability is not shown. The largest ratio of error to this formula is 0.92, at the first running tick, where
+the speed loop takes its first steps: that is not a margin on the closed loop.
 
 In the steady windows before the load step and after its return, the speed is within the model's settled error (the model's deviation from
-the reference, and its speed bound for the neglected terms), and the angle is within the same bound. The constant-speed form
-`B0 + S |held - w|` does not apply there: the speed loop's steps within a speed window are above `B0 / S`.
+the reference, and its speed bound for the neglected terms), and the angle is within the per-tick invariant over the window. The
+constant-speed form `B0 + S |held - w|` does not apply there: the speed loop's steps within a speed window are above `B0 / S`.
 
 ## Limits
 

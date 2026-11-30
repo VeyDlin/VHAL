@@ -156,10 +156,10 @@ The checks, in float, double and IQ<24, 64>:
 - while starting, the id reference is zero and the iq reference is the start current, within one rounding;
 - the open-loop frequency follows the ramp, and the join's joined angle is the start angle at the join and its step is the run step less the
   offset over the join ticks;
-- the observer's angle after the join is within its bound on the plant's speed trajectory, every tick (the bound and its constants are in
-  [SensorlessSmo](SensorlessSmo.md#the-closed-loop-start));
+- the observer's angle after the join satisfies a per-tick invariant evaluated on the plant's speed trajectory, every tick (the formula and
+  its constants are in [SensorlessSmo](SensorlessSmo.md#the-closed-loop-start); it is not a derived bound on the closed loop);
 - in the steady windows before the load step and after its return, the speed is within the model's settled error and the angle within the
-  bound of the same kind;
+  same per-tick invariant;
 - the limits do not act from the join on, and the speed reaches 2 percent of the reference within 0.2 s of the join;
 - a start with a current too low to drag the rotor fails at its timeout, never joins, and leaves the loop stopped.
 

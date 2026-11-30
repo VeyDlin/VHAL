@@ -290,7 +290,7 @@ bool RadiusLimitActs(LoopType& loop) {
 // hold it is the command rotated to the plant's angle at the last stage and held in the dq frame, so its magnitude differs from the command's
 // by the rounding of that rotation. The rounding is counted at 8 roundings of 2^-53 relative (the two products and the sum of each of the two
 // components, and the sine and cosine at one ulp each), which is 9e-16 relative; the tolerance is 1e-12, a thousand times that. A limit that
-// acts is a clamp to the inverter's circle, which is far beyond the tolerance (the test SensorlessStart checks both sides).
+// acts is a clamp to the inverter's circle, which is far beyond the tolerance (TestClosedHoldLimit.cpp checks both sides).
 template<typename PlantType>
 bool InverterLimitActs(PlantType& plant, double commandD, double commandQ) {
 	const Simulation::Inverter<double>& inverter = plant.template Get<Simulation::Inverter>();

@@ -23,7 +23,8 @@
 // The loop has no Decoupling. Decoupling takes the per-tick difference of the loop's angle; with a sensorless source that is the observer's
 // angle, and its per-tick error enters the decoupling voltage. Bounding that error through the speed loop's closed-loop gain (the speed
 // error from the angle error, and back into the observer's compensation) gives a loop gain of about 2.1 to 2.4 with the bounds of this file,
-// so no fixed point exists for the bound; the decoupling from the observer's held speed is issue #53, and the closed-loop bound is issue #52.
+// so no fixed point exists for the bound. A decoupling taken from the observer's held speed, and a closed-loop bound for the start, are not
+// derived here: the limit is stated, and both are open.
 // The start runs without the decoupling, and the model of the loop has no decoupling term (its d voltage carries the missing cross term as
 // a bounded disturbance, ComputeSizes).
 //
@@ -56,7 +57,7 @@
 // - The join: the joined angle is the start angle at the join, and its step per tick is the run step less offset / joinTicks, bound 4e-7 turn
 //   for float and IQ (two angle roundings of 2e-7), 1e-12 for double.
 // - The reference reached within 2 % of the reference in 0.2 s after the join: a stated envelope (the speed loop's own response is not
-//   derived here; issue #52 is the closed-loop bound).
+//   derived here: the closed-loop bound is not derived).
 // - No limit of the PI outputs, PI integrators, modulator radius or inverter acts from the join on (the harness detectors).
 // - The boundary-layer margin at the handover speed and at the reference, above 1 (derived, BoundaryMargin).
 // - The weak start (0.005 per unit, which cannot drag the rotor under the load): it fails at its timeout, never joins, and the loop is
@@ -65,25 +66,29 @@
 //   1e-9 rad/s (the double rounding of the model over the run). This shows the model's load response does not depend on the start state, which
 //   the load-step print below relies on.
 //
-// The observer's angle after the join (check A, per tick). Its bound is the constant-speed formula of the observer (SensorlessSmo.h) evaluated on the plant's true speed
-// trajectory: the compensated angle lags the electrical angle by the observer's transfer at the speed the retune holds, so its error is
-// B(k) = B0 + S (|held(k) - w(k)| + R(k)), with B0 the table's interpolation bound plus the plant's RK4 term (1e-6 turn, SensorlessSmo.h at
-// 2400 rad/s, above the run's speeds) plus the number type's term (float 3e-7, IQ24 2.2e-6, double 1e-12, SensorlessSmo.h); S the supremum of
-// |d lag / dw| over [0, top] in turns per turn per tick (SlopeBound); held(k) the observer's speed the loop holds after tick k, in turns per tick;
-// w(k) the plant's electrical speed before tick k, in turns per tick, from the plant; and R(k) the range of the plant's speed over the last
-// speed window, the change of the true speed that the held speed averages. All of them are the plant's own values at the tick: the bound is
-// evaluated on the trajectory the loop produced, and it checks the observer along that trajectory. It does not check the closed loop's
-// stability: the closed-loop bound is issue #52.
-// The checks of the steady states (check B), each over a window from the model's settling time: the model's speed (the state at the first
-// running tick, with the run's load) comes within the band of 2 % of the reference after the settling tick; the window before the load step and
-// the window at the end, after the load's return, are the steady windows. In a steady window the speed of the run is within the model's
-// settled error: |model - reference| plus the model's speed bound for the neglected terms (the rounding, the d-axis cross term and the angle
-// error through the Park transform, the speed sum's per-period angle error, with the angle bound of check A's maximum over the run), in rad/s.
-// The angle error in a steady window is within check A's bound (the range term included). The constant-speed form B0 + S |held - w| is not
-// used: the steady windows' speed range is above B0 / S (the speed loop's period-to-period steps, printed), so the constant form does not
-// apply there.
-// The load step's transient (check C) is printed, not bounded: the difference of the two runs (with and without the load step, the same start)
-// against the difference of the two model runs. The header says why: the bound of that difference needs the closed-loop bound of issue #52.
+// The observer's angle after the join (check A) is a per-tick invariant, not a derived bound on the closed loop. Its formula is the
+// constant-speed form of the observer (SensorlessSmo.h) evaluated on the plant's own speed trajectory: the compensated angle lags the
+// electrical angle by the observer's transfer at the speed the retune holds, and the invariant is
+//   B(k) = B0 + S (|held(k) - w(k)| + R(k)),
+// where B0 is the table's interpolation bound plus the plant's RK4 term (1e-6 turn, derived in TestClosedSensorless.cpp's header, lines 13
+// to 31, at 2400 rad/s, above the run's speeds) plus the number type's term (float 3e-7, IQ24 2.2e-6, double 1e-12, the same header; the IQ24
+// value takes the IQ atan2's error from IQAtan2.h, which measures it by a sweep); S is the supremum of |d lag / dw| over [0, top] in turns per
+// turn per tick (SlopeBound); held(k) is the observer's speed held after tick k, in turns per tick; w(k) is the plant's electrical speed
+// before tick k, in turns per tick; R(k) is the range of the plant's speed over the last speed window.
+// The formula covers the held speed's lag behind the true speed (the first term) and the change of the true speed over the window (R). It
+// does not cover the observer's own transient under a speed change beyond that window range, nor the effect of the angle error on the speed
+// loop. Its values are those the run and the plant produce, so the check is an invariant of the trajectory the loop produced. Its largest
+// ratio of error to bound is 0.92, at the first running tick (the first tick after the join, where the speed loop takes its first steps);
+// that is not a margin on the closed loop.
+// The steady states (check B) are per-tick invariants too. Each steady window starts after the model's settling: the model (the state at the
+// first running tick, with the run's load) comes within 2 % of the reference after its last sample outside that band. In a steady window the
+// run's speed is within |model - reference| plus the model's speed bound for the neglected terms (the rounding, the d-axis cross term, and the
+// angle error through the Park transform and the speed sum's per-period error). That bound takes the angle bound as the largest of check A's
+// per-tick bounds over the run, a number from the run and not a fixed point. The angle is within check A's per-tick bound over the window.
+// The constant-speed form B0 + S |held - w| is not used: the steady windows' speed range over a speed window is above B0 / S (the speed loop's
+// period-to-period steps, printed).
+// The load step (check C) is printed, not bounded: the difference of the two runs (with and without the load step, the same start) against
+// the difference of the two model runs. A bound on that difference needs the closed-loop bound, which is not derived here.
 //
 // The changed parameters (in scratch copies of this file, never in the repository), each expected to fail check A or B: the compensation
 // removed (the module's return of the observer's angle alone), the observer's Ls times 1.2 (the observer's config only), and the observer's
@@ -198,7 +203,7 @@ using SenseLoop = FOC::Loop<+[] {
 }>;
 
 
-// The bound of the number type's term of the compensation's error (SensorlessSmo.h, derived there).
+// The bound of the number type's term of the compensation's error (TestClosedSensorless.cpp's header, lines 13 to 31; see the header here).
 template<typename T>
 constexpr double NumberTypeTerm() {
 	if constexpr (IQType<T>) {
@@ -500,6 +505,67 @@ ClosedLoop::Arithmetic ArithmeticOf(double angleTurns) {
 
 // The start on the number type T: the phases, the references and the ramp while starting, the join, the observer's angle after the join
 // (check A), the steady states (check B), the load step's transient printed (check C), the limits, the speed reach and the margins.
+// What a steady window's checks read: the run, the loaded model with its error table and sizes, check A's per-tick bounds, the observer's
+// constants (the base term and the slope), and the first running tick.
+struct SteadyContext {
+	const StartRecord& record;
+	const ClosedLoop::Trajectory& loaded;
+	const ClosedLoop::ErrorTable& table;
+	const ClosedLoop::Sizes& sizes;
+	const std::vector<double>& angleBound;
+	double slope;
+	double base;
+	int j0;
+};
+
+
+// The checks of one steady window, from model index from to model index to: the speed within the model's settled error, and the angle within
+// check A's per-tick bound. The window's speed range is printed against B0 / S, the limit above which the constant-speed form does not apply.
+void SteadyWindowChecks(const char* name, const char* window, int from, int to, const SteadyContext& context) {
+	char label[200];
+	double settledError = 0.0;
+	double angleError = 0.0;
+	double angleBoundMax = 0.0;
+	double rateChange = 0.0;
+	for (int m = from; m <= to; m++) {
+		const double modelError = std::fabs(context.loaded.outputs[static_cast<std::size_t>(m)][ClosedLoop::outputSpeed] - speedReferenceMech);
+		settledError = std::fmax(settledError, modelError + ClosedLoop::SpeedBound(context.table, context.sizes, static_cast<std::size_t>(m)));
+	}
+	double largestSpeedError = 0.0;
+	for (int m = from; m <= to; m++) {
+		const std::size_t tick = static_cast<std::size_t>(context.j0 + m);
+		largestSpeedError = std::fmax(largestSpeedError, std::fabs(context.record.speed[tick - 1] - speedReferenceMech));
+	}
+	// The steady angle: check A's bound over the window. The constant-speed form B0 + S |held - w| does not apply here: the speed of the steady
+	// windows changes within a speed window (the speed loop's period-to-period steps), and its range is above B0 / S, so the range term of check A
+	// is the one that holds; the window's speed range is printed with the numbers.
+	double windowRange = 0.0;
+	for (int m = from; m <= to; m++) {
+		const std::size_t tick = static_cast<std::size_t>(context.j0 + m);
+		const double bound = context.angleBound[tick];
+		angleBoundMax = std::fmax(angleBoundMax, bound);
+		angleError = std::fmax(angleError, FOCCheck::CircularError(context.record.run[tick], context.record.truthAngle[tick]) / bound);
+		rateChange = std::fmax(rateChange, std::fabs(context.record.truthRate[tick] - context.record.truthRate[tick - 1]));
+		double lowest = context.record.truthRate[tick];
+		double highest = lowest;
+		for (std::size_t j = tick - windowTicks; j <= tick; j++) {
+			lowest = std::fmin(lowest, context.record.truthRate[j]);
+			highest = std::fmax(highest, context.record.truthRate[j]);
+		}
+		windowRange = std::fmax(windowRange, highest - lowest);
+	}
+	std::printf("%s check B, %s: the speed range over a speed window %.4e turn per tick (B0 / S = %.4e, above which the constant-speed form "
+		"does not apply)\n", name, window, windowRange, context.base / context.slope);
+	std::printf("%s check B, %s: the settled error %.4e rad/s (model and neglected terms), largest speed deviation %.4e rad/s; the angle "
+		"check A's bound %.4e turn, the largest error over it %.4f, the largest per-tick speed change %.4e turn per tick\n", name,
+		window, settledError, largestSpeedError, angleBoundMax, angleError, rateChange);
+	std::snprintf(label, sizeof label, "%s check B, %s: the speed is within the settled error of the reference", name, window);
+	FOCCheck::Expect(largestSpeedError <= settledError, label, __LINE__);
+	std::snprintf(label, sizeof label, "%s check B, %s: the angle is within check A's bound over the window", name, window);
+	FOCCheck::Expect(angleError <= 1.0, label, __LINE__);
+}
+
+
 template<typename T>
 void StartChecks(const char* name) {
 	const StartRecord record = Simulate<T, &StartHandoverConfig>(runTicks, true);
@@ -583,7 +649,7 @@ void StartChecks(const char* name) {
 	std::printf("%s check A, the observer's angle after the join: base %.4e turn, slope %.4e, largest error %.4e turn (tick %d, the largest "
 		"error over its bound %.4f), largest bound %.4e turn\n", name, base, slope, largestAngleError, largestTick, largestAngleRatio,
 		largestAngleBound);
-	std::snprintf(label, sizeof label, "%s check A: the observer's angle is within its bound on the plant's trajectory, every tick after the join",
+	std::snprintf(label, sizeof label, "%s check A (per-tick invariant): the observer's angle satisfies the formula on the plant's trajectory, every tick after the join",
 		name);
 	FOCCheck::Expect(largestAngleRatio <= 1.0, label, __LINE__);
 
@@ -655,54 +721,12 @@ void StartChecks(const char* name) {
 	const ClosedLoop::DGains dGains = ClosedLoop::BuildDGains();
 	const ClosedLoop::Bounds bounds = ClosedLoop::SolveBounds(table, dGains, loaded.envelope, arithmetic, inertia);
 	const ClosedLoop::Sizes sizes = ClosedLoop::ComputeSizes(loaded.envelope, bounds, arithmetic, inertia);
-	const double steadyBase = base;
-	auto steady = [&](int from, int to, const char* window) {
-		double settledError = 0.0;
-		double angleError = 0.0;
-		double angleBoundMax = 0.0;
-		double rateChange = 0.0;
-		for (int m = from; m <= to; m++) {
-			const double modelError = std::fabs(loaded.outputs[static_cast<std::size_t>(m)][ClosedLoop::outputSpeed] - speedReferenceMech);
-			settledError = std::fmax(settledError, modelError + ClosedLoop::SpeedBound(table, sizes, static_cast<std::size_t>(m)));
-		}
-		double largestSpeedError = 0.0;
-		for (int m = from; m <= to; m++) {
-			const std::size_t tick = static_cast<std::size_t>(j0 + m);
-			largestSpeedError = std::fmax(largestSpeedError, std::fabs(record.speed[tick - 1] - speedReferenceMech));
-		}
-		// The steady angle: check A's bound over the window. The constant-speed form B0 + S |held - w| does not apply here: the speed of the
-		// steady windows changes within a speed window (the speed loop's period-to-period steps), and its range is above B0 / S, so the range
-		// term of check A is the one that holds; the window's speed range is printed with the numbers.
-		double windowRange = 0.0;
-		for (int m = from; m <= to; m++) {
-			const std::size_t tick = static_cast<std::size_t>(j0 + m);
-			const double bound = angleBound[tick];
-			angleBoundMax = std::fmax(angleBoundMax, bound);
-			angleError = std::fmax(angleError, FOCCheck::CircularError(record.run[tick], record.truthAngle[tick]) / bound);
-			rateChange = std::fmax(rateChange, std::fabs(record.truthRate[tick] - record.truthRate[tick - 1]));
-			double lowest = record.truthRate[tick];
-			double highest = lowest;
-			for (std::size_t j = tick - windowTicks; j <= tick; j++) {
-				lowest = std::fmin(lowest, record.truthRate[j]);
-				highest = std::fmax(highest, record.truthRate[j]);
-			}
-			windowRange = std::fmax(windowRange, highest - lowest);
-		}
-		std::printf("%s check B, %s: the speed range over a speed window %.4e turn per tick (B0 / S = %.4e, above which the constant-speed form "
-			"does not apply)\n", name, window, windowRange, steadyBase / slope);
-		std::printf("%s check B, %s: the settled error %.4e rad/s (model and neglected terms), largest speed deviation %.4e rad/s; the angle "
-			"check A's bound %.4e turn, the largest error over it %.4f, the largest per-tick speed change %.4e turn per tick\n", name,
-			window, settledError, largestSpeedError, angleBoundMax, angleError, rateChange);
-		std::snprintf(label, sizeof label, "%s check B, %s: the speed is within the settled error of the reference", name, window);
-		FOCCheck::Expect(largestSpeedError <= settledError, label, __LINE__);
-		std::snprintf(label, sizeof label, "%s check B, %s: the angle is within check A's bound over the window", name, window);
-		FOCCheck::Expect(angleError <= 1.0, label, __LINE__);
-	};
+	const SteadyContext context{ record, loaded, table, sizes, angleBound, slope, base, j0 };
 	if (preStart <= preEnd) {
-		steady(preStart, preEnd, "before the load step");
+		SteadyWindowChecks(name, "before the load step", preStart, preEnd, context);
 	}
 	if (postStart < postEnd) {
-		steady(postStart, postEnd, "after the load's return");
+		SteadyWindowChecks(name, "after the load's return", postStart, postEnd, context);
 	}
 
 	// Check C, printed only: the load step's transient, the difference of the two runs against the difference of the two model runs.
@@ -718,7 +742,7 @@ void StartChecks(const char* name) {
 		largestModelDifference = std::fmax(largestModelDifference, std::fabs(modelDifference));
 		largestTransientError = std::fmax(largestTransientError, std::fabs(runDifference - modelDifference));
 	}
-	std::printf("%s check C, the load step (printed, no bound: issue #52): the run's difference peaks at %.5e rad/s, the model's load response at "
+	std::printf("%s check C, the load step (printed, no bound: not derived here): the run's difference peaks at %.5e rad/s, the model's load response at "
 		"%.5e rad/s, the largest difference between them %.5e rad/s\n", name, largestRunDifference, largestModelDifference,
 		largestTransientError);
 
