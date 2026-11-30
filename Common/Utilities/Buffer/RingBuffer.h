@@ -29,12 +29,24 @@
 //
 // The pointers from Front() and Peek(index) stay valid until the element is popped or dropped. In locked mode the caller makes sure no
 // other context pops meanwhile.
-template <typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked>
+//
+// Marks is RingMarks::transactional for a ring whose reads are transactional: MarkRead, CommitReads, RollbackReads and
+// GetUncommittedCount exist only then. A ring with RingMarks::none has no mark count and no check of one.
+template <
+	typename ElementType,
+	uint16 BufferSize,
+	typename Policy = Memory::Inside,
+	RingAccess Access = RingAccess::locked,
+	RingMarks Marks = RingMarks::none>
 class RingBuffer {
 	static_assert(BufferSize > 0, "RingBuffer with size 0 are forbidden");
 	static_assert(
 		Access != RingAccess::singleWriter || BufferSize < std::numeric_limits<uint16>::max(),
 		"A singleWriter RingBuffer keeps N + 1 indexes: N must be below 65535");
+
+
+private:
+	static constexpr bool transactional = Marks == RingMarks::transactional;
 
 
 public:
@@ -176,7 +188,7 @@ public:
 	// per-element form of Pop().
 	bool TryPop(ElementType& outElement) {
 		EnterSection();
-		if (cursor.Uncommitted() > 0) {
+		if (MarksPending()) {
 			LeaveSection();
 			return false;
 		}
@@ -198,7 +210,7 @@ public:
 	Result<ElementType> Pop() {
 		EnterSection();
 		// Marked elements must stay in place until CommitReads or RollbackReads
-		if (cursor.Uncommitted() > 0) {
+		if (MarksPending()) {
 			LeaveSection();
 			return ResultStatus::busy;
 		}
@@ -223,7 +235,7 @@ public:
 	uint16 Pop(std::span<ElementType> out) {
 		EnterSection();
 		// Marked elements must stay in place until CommitReads or RollbackReads
-		if (cursor.Uncommitted() > 0) {
+		if (MarksPending()) {
 			LeaveSection();
 			return 0;
 		}
@@ -379,7 +391,7 @@ public:
 
 
 	// Mark elements as read but don't remove them yet
-	ResultStatus MarkRead(uint16 count) {
+	ResultStatus MarkRead(uint16 count) requires transactional {
 		EnterSection();
 		bool marked = cursor.MarkRead(BufferSize, count);
 		LeaveSection();
@@ -389,7 +401,7 @@ public:
 
 
 	// Commit all marked reads - actually remove them from buffer
-	void CommitReads() {
+	void CommitReads() requires transactional {
 		// One step, not one per element: a whole transfer can be committed at once, and the interrupts stay masked meanwhile.
 		EnterSection();
 		cursor.template CommitReads<BufferSize>();
@@ -398,7 +410,7 @@ public:
 
 
 	// Rollback marked reads - cancel uncommitted reads
-	void RollbackReads() {
+	void RollbackReads() requires transactional {
 		EnterSection();
 		cursor.RollbackReads();
 		LeaveSection();
@@ -406,13 +418,13 @@ public:
 
 
 	// Get number of uncommitted reads
-	uint16 GetUncommittedCount() const {
+	uint16 GetUncommittedCount() const requires transactional {
 		return cursor.Uncommitted();
 	}
 
 
 private:
-	using Cursor = RingCursor<Access == RingAccess::singleWriter, true>;
+	using Cursor = RingCursor<Access == RingAccess::singleWriter, transactional>;
 
 	static constexpr bool isLocked = Access == RingAccess::locked;
 	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
@@ -429,6 +441,16 @@ private:
 			CopyBytes(to, from, count * sizeof(ElementType));
 		} else {
 			std::copy_n(from, count, to);
+		}
+	}
+
+
+	// Whether marked reads are uncommitted. A ring with no marks has none, so the check is not compiled for it.
+	bool MarksPending() const {
+		if constexpr (transactional) {
+			return cursor.Uncommitted() > 0;
+		} else {
+			return false;
 		}
 	}
 

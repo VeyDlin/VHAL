@@ -19,6 +19,14 @@ enum class RingAccess : uint8 {
 };
 
 
+// Whether a ring keeps transactional marks: MarkRead, CommitReads, RollbackReads and GetUncommittedCount. A ring with no marks has no
+// mark count and no check of one, so its code and its RAM carry nothing for them.
+enum class RingMarks : uint8 {
+	none,
+	transactional
+};
+
+
 // Reads an index that the other context publishes. A single core needs only the compiler kept from moving the data reads above the
 // read of the index; a multi-core port needs an acquire load.
 inline uint16 LoadPublished(const std::atomic<uint16>& index) {

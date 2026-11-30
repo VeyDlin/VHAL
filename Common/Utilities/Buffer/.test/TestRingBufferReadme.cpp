@@ -81,7 +81,7 @@ void PeekAndIndex() {
 
 
 void TransactionalReads() {
-	RingBuffer<uint8, 256> buf;
+	RingBuffer<uint8, 256, Memory::Inside, RingAccess::locked, RingMarks::transactional> buf;
 	// The buffer holds data: four elements are pushed for the example to read.
 	buf.Push(static_cast<uint8>(1));
 	buf.Push(static_cast<uint8>(2));

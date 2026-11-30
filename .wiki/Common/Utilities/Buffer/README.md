@@ -126,8 +126,10 @@ buf.Drop(2);                       // removes 'A' and 'B'; the front is 'C'
 
 Transactional reads let you inspect data, then either commit (remove) or rollback (keep) it. This is useful when you need to parse a message from the buffer but want to keep the data if parsing fails.
 
+Marks are an option of the ring, `RingMarks::transactional` (the fifth template argument). A ring with `RingMarks::none`, the default, has no mark count and no check of one: `MarkRead`, `CommitReads`, `RollbackReads` and `GetUncommittedCount` do not exist for it, and its code and RAM carry nothing for them.
+
 ```cpp
-RingBuffer<uint8, 256> buf;
+RingBuffer<uint8, 256, Memory::Inside, RingAccess::locked, RingMarks::transactional> buf;
 // ... assume buf has data ...
 
 // Peek at data without removing
@@ -262,9 +264,9 @@ Measured with the size table of the module (`-Os`), with the ring's critical sec
 
 | Program | Cortex-M0+ text | Cortex-M4 text | RAM |
 |---|---:|---:|---:|
-| `RingBuffer<uint8, 64>`, `locked` | 124 | 100 | 72 |
-| `RingBuffer<uint8, 64>`, `singleWriter` | 196 | 212 | 72 |
-| `RingBuffer<uint8, 64>`, `callerLocked` | 124 | 100 | 72 |
+| `RingBuffer<uint8, 64>`, `locked` | 112 | 96 | 68 |
+| `RingBuffer<uint8, 64>`, `singleWriter` | 188 | 208 | 72 |
+| `RingBuffer<uint8, 64>`, `callerLocked` | 112 | 96 | 68 |
 | `PacketQueue<64, 8>`, `locked` | 172 | 132 | 532 |
 | `PacketQueue<64, 8>`, `singleWriter` | 232 | 224 | 600 |
 | `PacketQueue<64, 8>`, `callerLocked` | 172 | 132 | 532 |
@@ -272,6 +274,8 @@ Measured with the size table of the module (`-Os`), with the ring's critical sec
 The singleWriter mode costs the most text of the three modes. The size table measures the single-core form of its operations, which use relaxed accesses and a compiler fence; the multi-core form is described in [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring). A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
 
 ### RingBuffer API Reference
+
+The last four rows exist only in a ring with `RingMarks::transactional`.
 
 | Method | Return | Description |
 |---|---|---|

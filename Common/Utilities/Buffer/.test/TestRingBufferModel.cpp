@@ -104,7 +104,7 @@ void IndexTypeNearUint16Max() {
 
 
 void ClearResetsState() {
-	RingBuffer<uint8, 4> ring;
+	RingBuffer<uint8, 4, Memory::Inside, RingAccess::locked, RingMarks::transactional> ring;
 	ring.Push(static_cast<uint8>(9));
 	ring.Push(static_cast<uint8>(8));
 	VHAL_CHECK_EQ(ring.MarkRead(1), ResultStatus::ok);
@@ -168,7 +168,7 @@ void PeekAndPeekMultipleWrap() {
 
 
 void MarkCommitAndRollback() {
-	RingBuffer<uint8, 4> ring;
+	RingBuffer<uint8, 4, Memory::Inside, RingAccess::locked, RingMarks::transactional> ring;
 	for (uint8 i = 1; i <= 4; i++) {
 		ring.Push(i);
 	}
@@ -189,7 +189,7 @@ void MarkCommitAndRollback() {
 void PopDuringPendingCommitKeepsSizeConsistent() {
 	// A Pop while reads are marked removes an element that CommitReads will also
 	// try to remove. The size must never underflow past MaxSize().
-	RingBuffer<uint8, 4> ring;
+	RingBuffer<uint8, 4, Memory::Inside, RingAccess::locked, RingMarks::transactional> ring;
 	ring.Push(static_cast<uint8>(1));
 	ring.Push(static_cast<uint8>(2));
 	VHAL_CHECK_EQ(ring.MarkRead(2), ResultStatus::ok);
@@ -201,7 +201,7 @@ void PopDuringPendingCommitKeepsSizeConsistent() {
 
 
 void PopRefusedWhileReadsPendingThenWorksAfterCommit() {
-	RingBuffer<uint8, 4> ring;
+	RingBuffer<uint8, 4, Memory::Inside, RingAccess::locked, RingMarks::transactional> ring;
 	ring.Push(static_cast<uint8>(1));
 	ring.Push(static_cast<uint8>(2));
 	ring.Push(static_cast<uint8>(3));
@@ -221,7 +221,7 @@ void PopRefusedWhileReadsPendingThenWorksAfterCommit() {
 
 
 void PopWorksAfterRollback() {
-	RingBuffer<uint8, 4> ring;
+	RingBuffer<uint8, 4, Memory::Inside, RingAccess::locked, RingMarks::transactional> ring;
 	ring.Push(static_cast<uint8>(5));
 	ring.Push(static_cast<uint8>(6));
 	VHAL_CHECK_EQ(ring.MarkRead(1), ResultStatus::ok);

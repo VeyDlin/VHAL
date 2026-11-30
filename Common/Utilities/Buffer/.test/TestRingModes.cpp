@@ -55,7 +55,7 @@ void LookupsInEveryMode() {
 
 template <RingAccess Access>
 void DropInEveryMode() {
-	RingBuffer<uint8, 4, Memory::Inside, Access> ring;
+	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> ring;
 	for (uint8 value = 1; value <= 4; value++) {
 		VHAL_CHECK_EQ(ring.Push(value), ResultStatus::ok);
 	}
@@ -98,12 +98,12 @@ void CapacityIsNInEveryMode() {
 
 template <RingAccess Access>
 void MoveLeavesSourceEmpty() {
-	RingBuffer<uint8, 4, Memory::Inside, Access> source;
+	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> source;
 	VHAL_CHECK_EQ(source.Push(static_cast<uint8>(7)), ResultStatus::ok);
 	VHAL_CHECK_EQ(source.Push(static_cast<uint8>(8)), ResultStatus::ok);
 	VHAL_CHECK_EQ(source.MarkRead(1), ResultStatus::ok);
 
-	RingBuffer<uint8, 4, Memory::Inside, Access> target(std::move(source));
+	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> target(std::move(source));
 	VHAL_CHECK_EQ(target.Size(), static_cast<uint16>(2));
 	VHAL_CHECK_EQ(target.GetUncommittedCount(), static_cast<uint16>(1));
 	VHAL_CHECK_EQ(*target.Front(), static_cast<uint8>(7));
