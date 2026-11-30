@@ -16,7 +16,7 @@ static_assert(SimOtgFsFamily::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the 
 
 
 // Register-level cases of the F4 USB OTG FS port on the register model of SimOtgFsController.h. Each case starts from a power-up of
-// the model and a new adapter. The cases here cover the initialization sequence, the clock and the reset polls, the soft connect,
+// the model and a new adapter. The cases here cover the initialization sequence, the clock and the reset, the soft connect,
 // the bus reset and the enumeration speed.
 
 
@@ -773,7 +773,7 @@ void TestSetupDiscardsThePendingAddress() {
 
 
 // RM0383, "Endpoint initialization on SetAddress command": DCFG is programmed with the address when the SET_ADDRESS request arrives,
-// and the core answers at the old address until the status stage completes (observed on an STM32F411 2026-12-01: the port wrote DAD
+// and the core answers at the old address until the status stage completes (observed on an STM32F411: the port wrote DAD
 // after the status completion, and the device never answered at the new address).
 void TestSetAddressWritesDadAtTheCallAndLatchesAtStatus() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
@@ -1292,7 +1292,7 @@ void TestSlowCoreDeviceModeWaitIsNotCappedByReadCount() {
 }
 
 
-// The same core with a 6 ms core reset and 6 ms FIFO flushes: 120000 reads for each of the three waits, above the old 100000 cap.
+// The same core with a 6 ms core reset and 6 ms FIFO flushes, at 20000 register accesses per tick: each wait spans 120000 reads.
 void TestSlowCoreResetAndFlushWaitsComplete() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
@@ -1307,7 +1307,7 @@ void TestSlowCoreResetAndFlushWaitsComplete() {
 
 
 // RM0383, "Generic non-periodic IN data transfers": DIEPTSIZ, then DIEPCTL with CNAK and EPENA, then the FIFO writes. The core delimits
-// the FIFO packets by the DIEPTSIZ in force. Observed on an STM32F411 2026-12-01: an endpoint 0 IN whose DIEPTSIZ0 was stale (0) never
+// the FIFO packets by the DIEPTSIZ in force. Observed on an STM32F411: an endpoint 0 IN whose DIEPTSIZ0 was stale (0) never
 // completed, and the same IN with DIEPTSIZ0 left at 18 completed.
 void TestEp0InArmsBeforeItsFifoIsWritten() {
 	SimOtgFsController& sim = SimOtgFsController::Current();

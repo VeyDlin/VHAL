@@ -8,7 +8,7 @@
 // breaks is counted in errorCount, and the first message is kept in firstError. A test checks that the count is zero at its end.
 //
 // Time is the tick of the F4 host tests (SimTick.h): each register read advances it by one millisecond, so a wait loop in the
-// port ends by its timeout in polls. The device mode takes effect 25 ms after the FDMOD write, and the remote wake-up window is
+// port ends by its timeout. The device mode takes effect 25 ms after the FDMOD write, and the remote wake-up window is
 // measured on the same tick.
 #include <SimTick.h>
 #include <Utilities/DataTypes.h>
@@ -479,7 +479,7 @@ public:
 		}
 		// The core sends a zero-length packet only from an arm whose transfer size was 0 when the endpoint was enabled (RM0383, IN data
 		// transfers). A count of data packets that has run out of data sends nothing, so the data is never followed by a packet of no
-		// data: the port arms that packet on its own (observed on an STM32F411 2026-12-01, the CDC function stayed busy).
+		// data: the port arms that packet on its own (observed on an STM32F411: the CDC function stayed busy).
 		if (xfrsiz == 0 && !inZlpArm[endpoint]) {
 			Fail("an IN token asked for a zero-length packet from a count that holds no data (the zero-length packet is armed on its own)");
 			return SimOtgHandshake::Nak;

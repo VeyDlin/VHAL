@@ -18,13 +18,14 @@
 //
 // Interrupts: IrqHandler() serves the whole controller; the application calls it from the OTG_FS_IRQn vector only.
 //
-// The TX FIFO of each IN endpoint is a block of the FIFO RAM above the receive FIFO, placed first-fit when the endpoint opens and
-// released when the endpoint closes. An armed endpoint is disabled by the core, so its close completes in the interrupt: the block is
-// released at the disable completion, and the outgoing OUT endpoints use the global OUT NAK for it (RM0383 section 22.17).
+// Implemented: the core reset and the device mode (the 25 ms wait), the soft connect, the bus reset, the enumeration speed, the
+// start-of-frame event, the suspend, host resume and driven remote wakeup, endpoint 0 with the SETUP and the control stages, bulk and
+// interrupt IN and OUT transfers with the TX FIFO fed from the empty interrupt, the stall and its clear, and the endpoint open and close
+// with a first-fit TX FIFO allocation. Isochronous endpoints return notSupported.
 //
-// This revision implements the core reset, the device mode, the soft connect, the bus reset, the enumeration speed, the
-// start-of-frame event, the endpoint open and close, and the FIFO allocation. The transfers, the control stages and the stall are
-// not implemented yet and return notSupported.
+// The TX FIFO of each IN endpoint is a block of the FIFO RAM above the receive FIFO. It is placed first-fit when the endpoint opens and
+// released when the endpoint closes. An armed endpoint is disabled by the core first (the transfer-stop sequence, RM0383 section 22.17),
+// so its block is released at the disable completion. A closing OUT endpoint uses the global OUT NAK for that.
 
 
 // Offsets from the peripheral base, in bytes, as in the CMSIS header stm32f411xe.h (USB_OTG_GlobalTypeDef, USB_OTG_DeviceTypeDef,
