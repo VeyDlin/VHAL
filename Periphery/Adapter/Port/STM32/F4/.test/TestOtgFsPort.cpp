@@ -89,7 +89,7 @@ void TestInitializationSequence() {
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dcfg) & 0x3U, 3);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
-	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsUsbsusp | SimOtgFsBit::GintstsWkupint | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsGonakeff | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
+	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsUsbsusp | SimOtgFsBit::GintstsWkupint | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Gintmsk), interruptMask);
 	EXPECT(!adapter.IsConnected());
 }
@@ -1322,6 +1322,26 @@ void TestBulkInArmsBeforeItsFifoIsWritten() {
 }
 
 
+// RM0383 GINTSTS (GONAKEFF) and DCTL (CGONAK): the global OUT NAK effective flag stays set until the application clears the global NAK
+// with CGONAK; a write to GINTSTS does not clear it.
+void TestGonakeffStaysSetUntilCgonak() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	std::array<uint8, 64> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
+	ServeInterrupts(adapter);
+	EXPECT(sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsGonakeff);
+	EXPECT(sim.HostOut(1, std::span<const uint8>{}) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsGonakeff) == 0);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts) == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1395,6 +1415,7 @@ int main() {
 	RunCase(TestRemoteWakeupDrivesResumeForTenMilliseconds, "TestRemoteWakeupDrivesResumeForTenMilliseconds");
 	RunCase(TestHostResumeCancelsADrivenResume, "TestHostResumeCancelsADrivenResume");
 	RunCase(TestNoStartOfFrameWhileSuspended, "TestNoStartOfFrameWhileSuspended");
+	RunCase(TestGonakeffStaysSetUntilCgonak, "TestGonakeffStaysSetUntilCgonak");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");

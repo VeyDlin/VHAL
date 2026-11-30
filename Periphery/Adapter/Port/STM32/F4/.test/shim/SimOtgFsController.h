@@ -251,7 +251,8 @@ public:
 			return;
 		}
 		if (offset == SimOtgFsRegister::Gintsts) {
-			const uint32 readOnly = SimOtgFsBit::GintstsCmod | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
+			// RM0383 GINTSTS: GONAKEFF is cleared by CGONAK (DCTL), not by a write to this register (sections 22.16.2 and 22.17).
+			const uint32 readOnly = SimOtgFsBit::GintstsCmod | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint | SimOtgFsBit::GintstsGonakeff;
 			registers[offset / 4] &= ~(value & ~readOnly);
 			return;
 		}
@@ -786,6 +787,7 @@ private:
 		}
 		if (value & SimOtgFsBit::DctlCgonak) {
 			registers[SimOtgFsRegister::Dctl / 4] &= ~SimOtgFsBit::DctlGonsts;
+			registers[SimOtgFsRegister::Gintsts / 4] &= ~SimOtgFsBit::GintstsGonakeff;
 		}
 		const bool rwusig = (value & SimOtgFsBit::DctlRwusig) != 0;
 		if (rwusig && !rwusigActive) {

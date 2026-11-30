@@ -536,8 +536,9 @@ public:
 			}
 		}
 
+		// GONAKEFF is held until CGONAK clears it, so it is masked once handled and unmasked by the next SGONAK (RM0383, GINTSTS).
 		if (flags & USBDwc2Bit::GintstsGonakeff) {
-			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsGonakeff);
+			WriteReg(USBDwc2Register::Gintmsk, ReadReg(USBDwc2Register::Gintmsk) & ~USBDwc2Bit::GintstsGonakeff);
 			DisableClosingOutputs();
 		}
 
@@ -617,7 +618,7 @@ protected:
 		WriteReg(USBDwc2Register::Doepmsk, USBDwc2Bit::IntXfrc | USBDwc2Bit::IntEpdisd | USBDwc2Bit::IntB2bstup);
 		WriteReg(USBDwc2Register::Daintmsk, (1U << 0) | (1U << USBDwc2Bit::DaintOutShift));
 		WriteReg(USBDwc2Register::Gintsts, 0xFFFFFFFFU);
-		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsUsbsusp | USBDwc2Bit::GintstsWkupint | USBDwc2Bit::GintstsRxflvl | USBDwc2Bit::GintstsGonakeff | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
+		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsUsbsusp | USBDwc2Bit::GintstsWkupint | USBDwc2Bit::GintstsRxflvl | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
 		if (parameters.startOfFrameEvents) {
 			mask |= USBDwc2Bit::GintstsSof;
 		}
@@ -772,7 +773,7 @@ private:
 			WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis | USBDwc2Bit::EpSnak);
 		}
 		else {
-			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSgonak);
+			SetGlobalOutNak();
 		}
 
 		return ResultStatus::ok;
@@ -843,12 +844,19 @@ private:
 
 		if (armed) {
 			state.closing = true;
-			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSgonak);
+			SetGlobalOutNak();
 			return;
 		}
 
 		WriteReg(control, USBDwc2Bit::EpSnak);
 		DisableEndpointInterrupt(false, number);
+	}
+
+
+	// Sets the global OUT NAK (SGONAK). GONAKEFF is unmasked first, so the interrupt reports when the NAK is effective.
+	void SetGlobalOutNak() {
+		WriteReg(USBDwc2Register::Gintmsk, ReadReg(USBDwc2Register::Gintmsk) | USBDwc2Bit::GintstsGonakeff);
+		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSgonak);
 	}
 
 
