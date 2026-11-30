@@ -606,16 +606,20 @@ uint32 CountEvents(uint32 kind) {
 }
 
 
-void TestSetupDeliversTheBytesAndKeepsEp0ArmedForTheNextSetup() {
+// RM0383, "Control OUT" (RM 44545): the core receives a SETUP irrespective of EPENA and NAK. The HAL's slave-mode USB_EP0_OutStart writes
+// DOEPTSIZ0 (24 bytes, one packet, STUPCNT 3) and sets EPENA only in its DMA branch, so the port leaves endpoint 0 OUT disabled.
+void TestSetupDeliversTheBytesWithEp0OutDisabled() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
 	StartControlPipe(adapter, sim);
-	EXPECT(sim.Peek(OutCtlOf(0)) & SimOtgFsBit::EpEpena);
+	EXPECT((sim.Peek(OutCtlOf(0)) & SimOtgFsBit::EpEpena) == 0);
 	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(setupCount, 1);
 	EXPECT(lastSetup.bytes[1] == 0x06 && lastSetup.bytes[6] == 0x12);
 	EXPECT_EQ((sim.Peek(OutTsizOf(0)) >> SimOtgFsBit::TsizStupcntShift) & SimOtgFsBit::TsizStupcntMask, 3);
+	EXPECT_EQ(sim.Peek(OutTsizOf(0)) & SimOtgFsBit::TsizXfrsizMask, 24);
+	EXPECT_EQ((sim.Peek(OutTsizOf(0)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 1);
 	EXPECT_EQ(sim.errorCount, 0);
 	EXPECT_EQ(errorCount, 0);
 }
@@ -1552,7 +1556,7 @@ int main() {
 	RunCase(TestBusResetClosesEndpointsButNotEp0, "TestBusResetClosesEndpointsButNotEp0");
 	RunCase(TestOpenEndpointBlocksHighestEndpointNumberChange, "TestOpenEndpointBlocksHighestEndpointNumberChange");
 	RunCase(TestCloseAllEndpointsKeepsEp0, "TestCloseAllEndpointsKeepsEp0");
-	RunCase(TestSetupDeliversTheBytesAndKeepsEp0ArmedForTheNextSetup, "TestSetupDeliversTheBytesAndKeepsEp0ArmedForTheNextSetup");
+	RunCase(TestSetupDeliversTheBytesWithEp0OutDisabled, "TestSetupDeliversTheBytesWithEp0OutDisabled");
 	RunCase(TestSetupReportsCompletionsFinishedBeforeIt, "TestSetupReportsCompletionsFinishedBeforeIt");
 	RunCase(TestSetupAbandonsAnInTransferWithoutEvent, "TestSetupAbandonsAnInTransferWithoutEvent");
 	RunCase(TestControlInDataStageTakesTwoSegments, "TestControlInDataStageTakesTwoSegments");

@@ -304,13 +304,15 @@ void TestSetupRewritesStupcntAndSecondFourthIsB2bstup() {
 }
 
 
-void TestSetupIsNotAcceptedWhileEp0OutIsDisabled() {
+// RM0383, "Control OUT" (RM 44545): a SETUP is received irrespective of EPENA and NAK, so it is in the receive FIFO with its completion.
+void TestSetupIsReceivedWhileEp0OutIsDisabled() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	StartDeviceMode(sim);
 	sim.WriteRegister(SimOtgFsRegister::Grxfsiz, 64);
 	const std::array<uint8, 8> setup = {0, 0, 0, 0, 0, 0, 0, 0};
-	EXPECT(sim.HostSetup(setup) == SimOtgHandshake::None);
-	EXPECT((sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsRxflvl) == 0);
+	EXPECT(sim.HostSetup(setup) == SimOtgHandshake::Ack);
+	EXPECT((sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsRxflvl) != 0);
+	EXPECT_EQ(sim.errorCount, 0);
 }
 
 
@@ -450,7 +452,7 @@ int main() {
 	RunCase(TestInDisableCompletesAtTheNextToken, "TestInDisableCompletesAtTheNextToken");
 	RunCase(TestOutDisableNeedsGlobalNak, "TestOutDisableNeedsGlobalNak");
 	RunCase(TestSetupRewritesStupcntAndSecondFourthIsB2bstup, "TestSetupRewritesStupcntAndSecondFourthIsB2bstup");
-	RunCase(TestSetupIsNotAcceptedWhileEp0OutIsDisabled, "TestSetupIsNotAcceptedWhileEp0OutIsDisabled");
+	RunCase(TestSetupIsReceivedWhileEp0OutIsDisabled, "TestSetupIsReceivedWhileEp0OutIsDisabled");
 	RunCase(TestSuspendRaisesNoStartOfFrame, "TestSuspendRaisesNoStartOfFrame");
 	RunCase(TestRemoteWakeupWindow, "TestRemoteWakeupWindow");
 	RunCase(TestStalledEndpointAnswersStall, "TestStalledEndpointAnswersStall");

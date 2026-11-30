@@ -1100,12 +1100,17 @@ private:
 	}
 
 
-	// Enables endpoint 0 OUT for SETUP packets. The packet count is zero, so a data packet is NAKed until a data stage arms it, while a
-	// SETUP packet is still received (the count is for data only).
+	// Writes the SETUP count of endpoint 0 OUT: 24 bytes in one packet, with STUPCNT 3 for three back-to-back SETUP packets. This is the
+	// HAL's slave-mode shape (USB_EP0_OutStart). The count is written only while the endpoint is disabled, and EPENA is not set here: the
+	// core receives a SETUP irrespective of EPENA (RM0383, "Control OUT").
 	void ArmSetupReception() {
-		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpTsiz, USBDwc2Bit::SetupXfrsiz | USBDwc2Bit::SetupStupcntThree);
 		const uint32 control = ControlOffset(false, 0);
-		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpUsbaep | USBDwc2Bit::EpEpena);
+		if ((ReadReg(control) & USBDwc2Bit::EpEpena) != 0) {
+			return;
+		}
+
+		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpTsiz, USBDwc2Bit::SetupXfrsiz | USBDwc2Bit::TsizPktcntOne | USBDwc2Bit::SetupStupcntThree);
+		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpUsbaep);
 	}
 
 

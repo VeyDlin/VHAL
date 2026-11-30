@@ -425,10 +425,7 @@ public:
 			return SimOtgHandshake::None;
 		}
 
-		uint32& control = registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Ctl) / 4];
-		if (!(control & SimOtgFsBit::EpEpena)) {
-			return SimOtgHandshake::None;
-		}
+		// RM0383, "Control OUT" (RM 44545): a SETUP is received irrespective of EPENA and NAK. The count it uses is DOEPTSIZ0's STUPCNT.
 		uint32& tsiz = registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Tsiz) / 4];
 		const uint32 stupcnt = (tsiz >> SimOtgFsBit::TsizStupcntShift) & SimOtgFsBit::TsizStupcntMask;
 		if (stupcnt == 0) {
@@ -926,10 +923,8 @@ private:
 			return;
 		}
 		if (field == SimOtgFsRegister::Tsiz) {
-			// Endpoint 0 OUT is rewritten while it is enabled: each SETUP the core receives sets the count again (STUPCNT, RM 22.16.4).
 			const uint32 ctlOffset = base + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
-			const bool setupRearm = isOut && endpoint == 0;
-			if ((registers[ctlOffset / 4] & SimOtgFsBit::EpEpena) && !setupRearm) {
+			if (registers[ctlOffset / 4] & SimOtgFsBit::EpEpena) {
 				Fail(isOut ? "the transfer size was written while the OUT endpoint was enabled" : "the transfer size was written while the IN endpoint was enabled");
 			}
 		}
