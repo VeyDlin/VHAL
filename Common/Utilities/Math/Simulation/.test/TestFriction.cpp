@@ -1,0 +1,35 @@
+#include <Utilities/Math/Models/Friction.h>
+#include <VhalCheck.h>
+#include <cmath>
+
+
+// Host tests of the friction torque: the viscous and Coulomb terms against their equation, the sign of the Coulomb term, and zero
+// at standstill. The checks are exact for the sums of the terms, to the rounding of the float arithmetic.
+
+
+namespace {
+
+
+template<std::floating_point T>
+bool Near(T value, T expected) {
+	return std::fabs(value - expected) < static_cast<T>(1.0e-6);
+}
+
+
+}
+
+
+int main() {
+	VHAL_CHECK(Near<float>(Models::FrictionTorque<float>(0.5f, 0.2f, 3.0f), 1.7f));
+	VHAL_CHECK(Near<float>(Models::FrictionTorque<float>(0.5f, 0.2f, -3.0f), -1.7f));
+	VHAL_CHECK(Near<double>(Models::FrictionTorque<double>(0.5, 0.2, 3.0), 1.7));
+	VHAL_CHECK(Near<double>(Models::FrictionTorque<double>(0.5, 0.2, -3.0), -1.7));
+
+	// No Coulomb term: the viscous term alone, the term the TwoMassShaft uses.
+	VHAL_CHECK(Near<double>(Models::FrictionTorque<double>(0.25, 0.0, -4.0), -1.0));
+
+	// At standstill the Coulomb term is zero, so there is no stiction.
+	VHAL_CHECK(Models::FrictionTorque<double>(0.5, 0.2, 0.0) == 0.0);
+
+	return VhalCheck::Finish("TestFriction");
+}

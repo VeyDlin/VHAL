@@ -20,3 +20,12 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
+
+vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Models)
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Models/Friction.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -Wconversion)

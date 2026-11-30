@@ -1,6 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
-#include <Utilities/Math/Simulation/Angles.h>
+#include <Utilities/Math/Models/Friction.h>
 #include <concepts>
 #include <cstddef>
 
@@ -105,7 +105,7 @@ public:
 			load += bus.roadLoad;
 		}
 
-		derivative[0] = (bus.torque - load - viscous * state[0] - coulomb * Sign(state[0])) / totalInertia;
+		derivative[0] = (bus.torque - load - Models::FrictionTorque(viscous, coulomb, state[0])) / totalInertia;
 		derivative[1] = state[0];
 	}
 
