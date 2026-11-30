@@ -36,8 +36,11 @@ using Drive = FOC::Loop<+[] {
 Drive drive;
 
 void Start() {
-	drive.SetCurrentReference(0.0f, 0.0f);
 	drive.StartHandover(30.0f);
+}
+
+bool Running() {
+	return drive.HandoverState() == FOC::HandoverPhase::running;
 }
 
 void Tick() {
@@ -48,23 +51,28 @@ void Tick() {
 A loop has one start source and one run source with a handover, and no other angle source: `OpenLoop` with one of the three run sources.
 Without a handover a loop has one angle source, as before.
 
+The start is from rest: the procedure begins with the rotor at rest, and it is accepted only from the idle or failed phase. A start on a
+rotor that still turns, or a second start while the procedure runs, is not built: `StartHandover` is refused with `busy`.
+
 ## Procedure
 
-`StartHandover(turnsPerSecond)` starts the procedure from its first tick. The procedure has four phases, read by `HandoverState()`:
+`HandoverState()` reads the phase, `HandoverPhase`, which has five values:
 
+- `idle`: the phase after the build, `Reset` and `Start`. The current references are held at zero, so the loop makes no torque, and the
+  joined angle is the start source's. `StartHandover` is accepted here.
 - `starting`: the current references are held. The id reference is zero and the iq reference is the start current, with the sign of
   the direction. The user's references are kept and restored at the join. The open loop's frequency ramps at the acceleration, up to
   the handover speed. Each tick the speed of each source is measured over a window of `measureRatio` ticks, and the rule below is
-  tested. The joined angle is the start source's angle. Before `StartHandover` is called the handover is `starting` too, with no
-  holds, and the loop runs on the open loop's angle at its current frequency.
+  tested. The joined angle is the start source's angle.
 - `joining`: the join runs for `joinTicks` ticks (see Join).
 - `running`: the joined angle is the run source's angle.
 - `failed`: the rule did not hold within `timeoutTicks` of `StartHandover`. The loop stops (the duties are 0.5), the user's references
-  are restored, and the phase reads `failed` until `Start` runs the procedure again.
+  are restored, and the phase reads `failed`. `StartHandover` is accepted again from here.
 
-`StartHandover` takes the direction from the sign of its argument. Its magnitude is not used: the frequency ramps to the configured
-handover speed. A zero or NaN argument is refused with `invalidParameter`, and a magnitude of half a turn per tick or more (at the
-sample rate) with `outOfRange`. A refused call leaves the procedure as it was.
+`StartHandover(turnsPerSecond)` starts the procedure from its first tick, from the idle or failed phase. It takes the direction from the
+sign of its argument. Its magnitude is not used: the frequency ramps to the configured handover speed. Its refusals: `busy` in the
+starting, joining and running phases; `invalidParameter` for a zero or NaN argument; `outOfRange` for a magnitude of half a turn per tick
+or more (at the sample rate). A refused call leaves the procedure as it was.
 
 ## Configuration
 
@@ -82,20 +90,21 @@ depend on the sample rate):
 | `joinTicks` | ticks | at least 1 | the length of the join |
 | `timeoutTicks` | ticks | at least `agreeTicks` | the ticks the rule may take from `StartHandover` |
 
-The handover speed, the tolerance and the acceleration are stored in the setup number type; the speed window (`measureRatio` ticks)
-must fit the number type's range.
+The handover speed, the tolerance and the acceleration are stored in the setup number type: `float` for an `IQ`, and the number type
+itself for a `float` or a `double`. The speed window (`measureRatio` ticks) must fit the number type's range.
 
 ## The rule
 
-At the end of each speed window the rule is evaluated for the tick. It holds when:
+At the end of each speed window the start speed and the run speed are taken from that window. The rule holds on a tick when:
 
-- the start speed, in the direction, is at least the handover speed less the start margin (see Limits);
+- the start speed, in the direction, is at least the handover speed less the start margin and the threshold's rounding (see Limits);
 - the run speed differs from the start speed by at most the tolerance;
-- the run source is ready: `SensorlessSmo` has converged (its observer's `IsConverged`); the other run sources are always ready.
+- the run source is ready: `SensorlessSmo` has converged (its observer's `IsConverged`, which can change at every tick); the other run
+  sources are always ready.
 
-The rule holds for `agreeTicks` consecutive ticks, then the join starts. The rule's conditions are checked on the speeds of the last
-complete window, so they change only at the window ends. The angles of the two sources are not required to agree: an open-loop start
-lags the rotor by the load angle.
+The rule holds for `agreeTicks` consecutive ticks, then the join starts. The two speeds change only at the window ends, so the first two
+conditions change only there. The readiness can change at any tick. The angles of the two sources are not required to agree: an
+open-loop start lags the rotor by the load angle.
 
 ## Join
 
@@ -117,15 +126,19 @@ The measured angle at the first joining tick equals the start angle, so every di
 
 ## Holds and references
 
-While the procedure holds the references, the user's `SetCurrentReference` values are saved and written to the loop when the hold
-ends. The saved values are the last values the user set, so a failure or a restart uses them.
+While the procedure holds the references (in the idle phase too, at zero), the user's `SetCurrentReference` values are saved and written
+to the loop when the hold ends. The saved values are the last values the user set, so a failure uses them. `Reset` clears them.
 
-## Failure and restart
+## Failure, restart and stop
 
 When the rule has not held `timeoutTicks` ticks after `StartHandover`, the procedure fails: the loop stops, the references are restored,
-and `HandoverState()` reads `failed`. `Start` runs the procedure again from its starting phase, if `StartHandover` has been called since
-the build or the last `Reset`. `Reset` puts the procedure back to not started, with the references and the speed windows at zero.
-`Stop` holds the duties at 0.5, and a tick that does not step the loop clears the speed windows.
+and `HandoverState()` reads `failed`.
+
+`Stop` holds the duties at 0.5. `Start` after a stop goes to the idle phase: the references are held at zero and the start source's
+frequency is zero, so the procedure must be started again from rest. `Reset` also goes to idle, and clears the saved references.
+
+A tick that does not step the loop (a stopped loop, or a non-finite angle) clears the rule's count and both speed windows, so after the
+gap the windows are primed again and no speed from before the gap completes the rule.
 
 ## Limits
 
@@ -136,10 +149,16 @@ the build or the last `Reset`. `Reset` puts the procedure back to not started, w
   `Integral` and `Tracking`: a velocity-form PI has no tracking, so it is refused.
 - The start margin: the start speed is a sum of the open loop's angle steps. Each step is the increment rounded to 2^-32 turn per tick,
   and the sum telescopes to the difference of two angles, each rounded to the grid of the number type. A ramp at the handover speed
-  therefore reads up to the margin below it, so the threshold is the handover speed less `2q + measureRatio 2^-33` turns per window,
-  with `q` the grid of the angle: 2^-Q for an IQ, 2^-24 for a float, zero for a double.
+  therefore reads up to the margin below it. The threshold is stored below the margin by its own rounding (half a grid step of the
+  number type, and two half ulps of the float setup at 0.02, 2^-29), so the stored threshold is never above the margin. The threshold
+  is therefore the handover speed less `2q + measureRatio 2^-33` turns per window, less the rounding, with `q` the grid of the angle:
+  2^-Q for an IQ, 2^-24 for a float, zero for a double.
+- An IQ holds no NaN: the conversion of NaN to an IQ is the raw value zero, which the zero refusal takes. A float NaN is refused with
+  `invalidParameter`.
 - The outOfRange refusal of `StartHandover` needs a magnitude of half a turn per tick, that is, half the sample rate. An `IQ<Q>`
   takes at most 2^(31-Q) turns per second, so with an `IQ<24>` the refusal is reachable only at a sample rate of 256 Hz or less.
-- Two start sources cannot be built: `OpenLoop` is given once.
-- The readiness of `SensorlessSmo` is the observer's `IsConverged`, which is a readout of the observer, so the observer's accuracy
-  decides when the join can start.
+- The readiness of `SensorlessSmo` is checked on the observer's readout: the test sets the count of the readout and checks that the rule
+  reads it. The join against a `SensorlessSmo` run source driven by a plant is not checked by the tests.
+- Two start sources cannot be built: `OpenLoop` given twice is refused ("FOC: OpenLoop is given twice"), so the chain has one start
+  source. The compile-fail snippets are the one source, the two run sources, the voltage path, the velocity-form speed PI, the speed PI
+  without tracking, and the alignment.

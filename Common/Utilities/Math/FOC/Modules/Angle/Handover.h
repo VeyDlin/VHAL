@@ -42,7 +42,9 @@
 // The start source and the run source each write their angle to their own field (AngleField) when the loop has a handover; the
 // handover reads the two fields and writes state.theta. The angle sources do not write state.theta.
 //
-// Halt (a stopped loop, or a non-finite tick) clears the speed windows only: the phase, the join and the offset are kept.
+// Idle: after the build, Reset and Start the procedure is idle, with the references held at zero and the joined angle the start
+// source's; StartHandover starts it from idle or failed, and is refused with busy in the other phases. Halt (a stopped loop, or a
+// non-finite tick) clears the rule's count and both speed windows: the phase, the join and the offset are kept.
 namespace FOC {
 
 
