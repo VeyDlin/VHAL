@@ -419,6 +419,9 @@ void GapChecks(const char* name) {
 	if constexpr (std::floating_point<T>) {
 		std::snprintf(label, sizeof label, "SpeedLoop: a NaN tick drops the previous angle %s", name);
 		FOCCheck::Report(label, std::fabs(GapSpeed<T, CurrentPath>(false)), 1e-6, __LINE__);
+
+		std::snprintf(label, sizeof label, "SpeedScale: a NaN tick drops the previous angle %s", name);
+		FOCCheck::Report(label, std::fabs(GapSpeed<T, VoltagePath>(false)), 1e-6, __LINE__);
 	}
 }
 
