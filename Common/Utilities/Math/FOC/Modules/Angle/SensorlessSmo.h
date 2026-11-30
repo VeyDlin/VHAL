@@ -389,17 +389,36 @@ struct SensorlessEstimator {
 
 
 	// The cell of a rate below the top: the index of the lower entry and the fraction of the linear interpolation. The position is the
-	// rate times the reciprocal of the top, times the number of intervals, as two multiplications by powers of two after the reciprocal:
-	// the first factor is below one, so no intermediate leaves the range of an IQ. The rounding of the reciprocal (and of the product) can
-	// make the position equal the number of intervals for a rate just below the top; the index is then the last interval, and the
-	// fraction reaches one there, so the interpolated lag is continuous at the top.
+	// rate times the reciprocal of the top, times the number of intervals N = 2^7. An IQ<Q> forms it from the raw values: the product of
+	// the two raw values is exact in int64 (both are below 2^31, the rate being below the top), and its shift by Q - 7 is the position
+	// in raw units of Q, so no intermediate leaves the range of the type whatever Q is. A float takes the same product in its own type.
+	// The rounding of the reciprocal (and of the product) can make the position equal the number of intervals for a rate just below
+	// the top; the index is then the last interval, and the fraction reaches one there, so the interpolated lag is continuous at the top.
 	static void Locate(const SmoTransferTable<T>& table, T rate, uint32& index, T& fraction) {
-		const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
-		index = static_cast<uint32>(scaled);
-		if (index >= transferTableSteps) {
-			index = transferTableSteps - 1;
+		static_assert(transferTableSteps == 128, "the index product shifts by 7 bits: the number of intervals is 2^7");
+		if constexpr (IQType<T>) {
+			const int64 product = static_cast<int64>(rate.raw) * static_cast<int64>(table.inverseTop.raw);
+			const int64 position = product >> (T::q - 7);
+			int64 cell = position >> T::q;
+			if (cell >= static_cast<int64>(transferTableSteps)) {
+				cell = static_cast<int64>(transferTableSteps) - 1;
+			}
+			index = static_cast<uint32>(cell);
+			// A rate at the top rounds its reciprocal, so the exact position can pass the last interval by a raw value: the fraction is
+			// held at one, the last entry.
+			int64 remainder = position - (cell << T::q);
+			if (remainder > (int64(1) << T::q)) {
+				remainder = int64(1) << T::q;
+			}
+			fraction = T::FromRaw(static_cast<int32>(remainder));
+		} else {
+			const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
+			index = static_cast<uint32>(scaled);
+			if (index >= transferTableSteps) {
+				index = transferTableSteps - 1;
+			}
+			fraction = scaled - static_cast<T>(index);
 		}
-		fraction = scaled - static_cast<T>(index);
 	}
 
 
