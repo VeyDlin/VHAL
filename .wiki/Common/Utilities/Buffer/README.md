@@ -262,9 +262,9 @@ Measured with the size table of the module (`-Os`), with the ring's critical sec
 
 | Program | Cortex-M0+ text | Cortex-M4 text | RAM |
 |---|---:|---:|---:|
-| `RingBuffer<uint8, 64>`, `locked` | 136 | 108 | 72 |
-| `RingBuffer<uint8, 64>`, `singleWriter` | 200 | 212 | 72 |
-| `RingBuffer<uint8, 64>`, `callerLocked` | 136 | 108 | 72 |
+| `RingBuffer<uint8, 64>`, `locked` | 124 | 100 | 72 |
+| `RingBuffer<uint8, 64>`, `singleWriter` | 196 | 212 | 72 |
+| `RingBuffer<uint8, 64>`, `callerLocked` | 124 | 100 | 72 |
 | `PacketQueue<64, 8>`, `locked` | 172 | 132 | 532 |
 | `PacketQueue<64, 8>`, `singleWriter` | 232 | 224 | 600 |
 | `PacketQueue<64, 8>`, `callerLocked` | 172 | 132 | 532 |
@@ -275,7 +275,7 @@ The singleWriter mode costs the most text of the three modes. The size table mea
 
 | Method | Return | Description |
 |---|---|---|
-| `Push(const ElementType)` | `ResultStatus` | Push element by value. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
+| `Push(const ElementType&)` | `ResultStatus` | Push element by const reference; the element is copied once, into its slot. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(const ElementType*)` | `ResultStatus` | Push element by pointer. Returns `ResultStatus::error` if null, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). |
 | `TryPush(const ElementType)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
