@@ -3,6 +3,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
 #include <type_traits>
@@ -88,9 +89,21 @@ constexpr bool RegisterMapRangeFits(Literal literal) {
 }
 
 
-// An entry being built: its id, its value type, and the steps applied to it. The steps are values, so a constant expression
-// reads them. An absent step has its default value and its flag off.
-template<auto IdValue, typename ValueType>
+// The source of an entry in a description, which has none. A binding gives the sources. The access of such an entry is ReadWrite.
+struct RegisterMapNoSource {
+	static constexpr bool kWritable = true;
+	static constexpr bool kWritesThroughFunction = false;
+};
+
+
+// The value type of a state with no entry open. Looking up an unknown id names it in its error.
+struct RegisterMapNoValue {
+};
+
+
+// An entry being built: its id, its value type, its source, and the steps applied to it. The steps are values, so a constant
+// expression reads them. An absent step has its default value and its flag off.
+template<auto IdValue, typename ValueType, typename SourceType = RegisterMapNoSource>
 struct RegisterMapEntry {
 	using IdType = decltype(IdValue);
 	using Value = ValueType;
@@ -99,6 +112,7 @@ struct RegisterMapEntry {
 	static constexpr bool isOpen = true;
 	static constexpr IdType id = IdValue;
 
+	SourceType source{};
 	RegisterAccess access = RegisterAccess::ReadWrite;
 	bool hasRange = false;
 	Element rangeMin{};
@@ -113,6 +127,33 @@ struct RegisterMapEntry {
 // The state with no entry open: at the start of a description, or after a step that opened none.
 struct RegisterMapNoEntry {
 	static constexpr bool isOpen = false;
+	using Value = RegisterMapNoValue;
+};
+
+
+// True when the entry is open and its id is the id given.
+template<typename Entry>
+constexpr bool RegisterMapOpenHasId(uint16 id) {
+	if constexpr (Entry::isOpen) {
+		return static_cast<uint16>(Entry::id) == id;
+	} else {
+		return false;
+	}
+}
+
+
+// What a map knows of an entry.
+template<typename Entry>
+constexpr ValueInfo RegisterMapInfoOf(const Entry& entry) {
+	return ValueInfo{ static_cast<uint16>(Entry::id), sizeof(typename Entry::Value), entry.access, entry.hasModbus };
+}
+
+
+// The value type of an entry, or a named error when the entry is the state with no entry open.
+template<typename Entry>
+struct RegisterMapValueOf {
+	static_assert(Entry::isOpen, "RegisterMap: no value has this id");
+	using Type = typename Entry::Value;
 };
 
 
@@ -130,6 +171,38 @@ struct RegisterMapStart {
 	template<auto Id>
 	constexpr RegisterMapNoEntry Find() const {
 		return RegisterMapNoEntry{};
+	}
+
+
+	constexpr std::size_t Size() const {
+		return count;
+	}
+
+
+	constexpr bool HasId(uint16) const {
+		return false;
+	}
+
+
+	constexpr uint16 IdAt(std::size_t) const {
+		return 0;
+	}
+
+
+	constexpr ValueInfo InfoAt(std::size_t) const {
+		return ValueInfo{};
+	}
+
+
+	template<typename Action>
+	constexpr ResultStatus VisitIndex(std::size_t, Action) const {
+		return ResultStatus::badAddress;
+	}
+
+
+	template<typename Action>
+	constexpr ResultStatus VisitId(uint16, Action) const {
+		return ResultStatus::badAddress;
 	}
 };
 
@@ -179,18 +252,101 @@ struct RegisterMapChain {
 	}
 
 
-	// Opens an entry: the open one, if any, is closed into the chain first.
+	// True when an entry of the chain has the id given, at run time.
+	constexpr bool HasId(uint16 id) const {
+		return RegisterMapOpenHasId<Open>(id) || previous.HasId(id);
+	}
+
+
+	// The id of the entry at the declaration index given.
+	constexpr uint16 IdAt(std::size_t index) const {
+		if constexpr (Open::isOpen) {
+			if (index == Previous::count) {
+				return static_cast<uint16>(Open::id);
+			}
+		}
+		return previous.IdAt(index);
+	}
+
+
+	// What the map knows of the entry at the declaration index given.
+	constexpr ValueInfo InfoAt(std::size_t index) const {
+		if constexpr (Open::isOpen) {
+			if (index == Previous::count) {
+				return RegisterMapInfoOf(open);
+			}
+		}
+		return previous.InfoAt(index);
+	}
+
+
+	// Calls action with the entry at the declaration index given, and returns its status. An index the chain does not have is a bad address.
+	template<typename Action>
+	constexpr ResultStatus VisitIndex(std::size_t index, Action action) const {
+		if constexpr (Open::isOpen) {
+			if (index == Previous::count) {
+				return action(open);
+			}
+		}
+		return previous.VisitIndex(index, action);
+	}
+
+
+	// Calls action with the entry of the id given, and returns its status. An id the chain does not have is a bad address.
+	template<typename Action>
+	constexpr ResultStatus VisitId(uint16 id, Action action) const {
+		if constexpr (Open::isOpen) {
+			if (RegisterMapOpenHasId<Open>(id)) {
+				return action(open);
+			}
+		}
+		return previous.VisitId(id, action);
+	}
+
+
+	// Adds an entry after the chain. The open entry, if any, is closed into the chain first.
+	template<typename NewEntry>
+	constexpr auto Append(NewEntry entry) const {
+		if constexpr (Open::isOpen) {
+			return RegisterMapChain<RegisterMapChain<Previous, Open>, NewEntry>{ *this, entry };
+		} else {
+			return RegisterMapChain<Previous, NewEntry>{ previous, entry };
+		}
+	}
+
+
+	// Opens an entry of a value type, with no source: a description.
 	template<auto IdValue, typename ValueType>
 	constexpr auto Entry() const {
 		using NewEntry = RegisterMapEntry<IdValue, ValueType>;
 		Require<"RegisterMap: value ids are an enum class with a uint16 underlying type">(RegisterMapIsEnumId<decltype(IdValue)>());
 		Require<"RegisterMap: a value type is an integer, bool, or an array of them">(RegisterMapIsValueType<ValueType>());
 		Require<"RegisterMap: two entries share one id">(!Contains<IdValue>());
-		if constexpr (Open::isOpen) {
-			return RegisterMapChain<RegisterMapChain<Previous, Open>, NewEntry>{ *this, NewEntry{} };
-		} else {
-			return RegisterMapChain<Previous, NewEntry>{ previous, NewEntry{} };
-		}
+		return Append(NewEntry{});
+	}
+
+
+	// Opens an entry with its source. The value type is the source's, and the access is the source's: ReadWrite when the source
+	// is writable, Read when it is not.
+	template<auto IdValue, typename SourceType>
+	constexpr auto Entry(SourceType source) const {
+		using ValueType = typename SourceType::Value;
+		using NewEntry = RegisterMapEntry<IdValue, ValueType, SourceType>;
+		Require<"RegisterMap: value ids are an enum class with a uint16 underlying type">(RegisterMapIsEnumId<decltype(IdValue)>());
+		Require<"RegisterMap: a value type is an integer, bool, or an array of them">(RegisterMapIsValueType<ValueType>());
+		Require<"RegisterMap: two entries share one id">(!Contains<IdValue>());
+		NewEntry entry{};
+		entry.source = source;
+		entry.access = SourceType::kWritable ? RegisterAccess::ReadWrite : RegisterAccess::Read;
+		return Append(entry);
+	}
+
+
+	// Opens the source of a bound value, in a binding. Each id has one source.
+	template<auto IdValue, typename SourceType>
+	constexpr auto Source(SourceType source) const {
+		Require<"RegisterMap: two sources are bound to one id">(!Contains<IdValue>());
+		return Entry<IdValue>(source);
 	}
 
 
@@ -278,12 +434,19 @@ struct RegisterMapDescription {
 	using EntryOf = decltype(built.template Find<Id>());
 
 	template<auto Id>
-	using TypeOf = typename EntryOf<Id>::Value;
+	using TypeOf = typename RegisterMapValueOf<EntryOf<Id>>::Type;
 
 
 	// The entry with the id given: its access, its range and its placements.
 	template<auto Id>
 	static constexpr EntryOf<Id> Find() {
+		static_assert(EntryOf<Id>::isOpen, "RegisterMap: no value has this id");
 		return built.template Find<Id>();
+	}
+
+
+	// What the map knows of the value at the declaration index given.
+	static constexpr ValueInfo InfoAt(std::size_t index) {
+		return built.InfoAt(index);
 	}
 };
