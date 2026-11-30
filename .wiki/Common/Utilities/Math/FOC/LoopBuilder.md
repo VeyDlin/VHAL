@@ -107,7 +107,7 @@ includes them and lists them in
 `ModuleList`.
 
 `Position` is in `Modules/Outer/Position.h`, `SpeedLoop` in `Modules/Outer/SpeedLoop.h` and `SpeedScale` in `Modules/Outer/SpeedScale.h`
-(the state they share, the speed measurement, is in `Modules/Outer/SpeedState.h`).
+(the speed measurement they share is `SpeedMeasure.h` in this folder, and their controller state is `Modules/Outer/SpeedState.h`).
 
 `Mtpa` is in `Modules/Field/Mtpa.h` and `FieldWeakening` in `Modules/Field/FieldWeakening.h`. Both run in the `loops` role after the
 speed modules: `FieldWeakening` forms the bounds of the tick, `Mtpa` clamps the q reference to the q bound and sets the d reference from
