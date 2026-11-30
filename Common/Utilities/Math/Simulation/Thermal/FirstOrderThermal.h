@@ -1,6 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
-#include <Utilities/Math/Simulation/Thermal/DelayLine.h>
+#include <Utilities/Math/Signal/DelayLine.h>
 #include <concepts>
 #include <cstddef>
 
@@ -41,7 +41,7 @@ private:
 	T capacitance = 0;
 	T power = 0;
 	std::size_t delaySteps = 1;
-	DelayLine<T, Depth> line;
+	Signal::DelayLine<T, Depth> line;
 	T latchedTemperature = 0;
 
 
