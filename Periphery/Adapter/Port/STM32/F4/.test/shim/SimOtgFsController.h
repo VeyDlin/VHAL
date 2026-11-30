@@ -440,7 +440,7 @@ public:
 		}
 		// The core sends a zero-length packet only from an arm whose transfer size was 0 when the endpoint was enabled (RM0383, IN data
 		// transfers). A count of data packets that has run out of data sends nothing, so the data is never followed by a packet of no
-		// data: the port arms that packet on its own (observed on the MiniF4 2026-12-01, the CDC function stayed busy).
+		// data: the port arms that packet on its own (observed on an STM32F411 2026-12-01, the CDC function stayed busy).
 		if (xfrsiz == 0 && !inZlpArm[endpoint]) {
 			Fail("an IN token asked for a zero-length packet from a count that holds no data (the zero-length packet is armed on its own)");
 			return SimOtgHandshake::Nak;

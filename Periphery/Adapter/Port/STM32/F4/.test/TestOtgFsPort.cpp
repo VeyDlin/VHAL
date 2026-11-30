@@ -773,7 +773,7 @@ void TestSetupDiscardsThePendingAddress() {
 
 
 // RM0383, "Endpoint initialization on SetAddress command": DCFG is programmed with the address when the SET_ADDRESS request arrives,
-// and the core answers at the old address until the status stage completes (observed on the MiniF4 2026-12-01: the port wrote DAD
+// and the core answers at the old address until the status stage completes (observed on an STM32F411 2026-12-01: the port wrote DAD
 // after the status completion, and the device never answered at the new address).
 void TestSetAddressWritesDadAtTheCallAndLatchesAtStatus() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
@@ -1289,7 +1289,7 @@ void TestStoppedClockEndsInNotReady() {
 
 
 // RM0383, "Generic non-periodic IN data transfers": DIEPTSIZ, then DIEPCTL with CNAK and EPENA, then the FIFO writes. The core delimits
-// the FIFO packets by the DIEPTSIZ in force. Observed on the MiniF4 2026-12-01: an endpoint 0 IN whose DIEPTSIZ0 was stale (0) never
+// the FIFO packets by the DIEPTSIZ in force. Observed on an STM32F411 2026-12-01: an endpoint 0 IN whose DIEPTSIZ0 was stale (0) never
 // completed, and the same IN with DIEPTSIZ0 left at 18 completed.
 void TestEp0InArmsBeforeItsFifoIsWritten() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
