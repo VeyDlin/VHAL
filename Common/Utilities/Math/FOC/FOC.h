@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/TypeList.h>
+#include <Utilities/DataTypes.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SinePwm.h>
@@ -78,7 +79,7 @@ struct StepOrder<Chain, TypeList::List<Tags...>> {
 
 	// One tick: the steps of every role, in the order of the roles.
 	template<typename Step>
-	static constexpr void Tick(Step& step) {
+	static _AInline constexpr void Tick(Step& step) {
 		Run<Role::currents>(step);
 		Run<Role::angleSource>(step);
 		Run<Role::angleJoin>(step);
