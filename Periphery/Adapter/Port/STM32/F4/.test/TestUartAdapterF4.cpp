@@ -134,18 +134,67 @@ void TestChangeOnRunningPortApplies() {
 }
 
 
-// A read with no frame waits for its whole timeout. Past 2^32 ticks the start must keep its 64 bits: with a 32-bit start the first
-// poll already looks over the timeout and the read gives up after one tick.
-void TestReadWaitPastThirtyTwoBitsWaitsItsTimeout() {
+// A read with no frame waits for its whole timeout. The clock's low word is ten ticks short of the 32-bit wrap when the read
+// starts, so the wait's uint32 start is compared across the wrap. The difference of the two counts still gives the timeout, and
+// the read gives up after it. The full clock carries the wrap into its high word.
+void TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout() {
 	regs = USART_TypeDef{};
 	UARTAdapterF4 uart(&regs);
 	uart.SetTimeout(50);
 
-	simTickCounter = (uint64{1} << 32) + 10;
-	uint64 begin = simTickCounter;
+	simTickHigh = 0;
+	System::tickLow = 0xFFFFFFF6u;
+	uint64 begin = System::GetTick();
 	uint8 received = 0;
 	EXPECT(uart.ReadArray(&received, 1) == ResultStatus::timeout);
-	EXPECT(simTickCounter - begin >= 50);
+	EXPECT(System::GetTick() - begin >= 50);
+	EXPECT_EQ(simTickHigh, 1);
+}
+
+
+// A read with no frame waits its whole timeout in a later epoch of the clock: the high word is 1 and the low word is 10, so the
+// uint32 start is small while the 64-bit clock is already past 2^32. A wait that compares its 32-bit start with the 64-bit clock
+// sees the timeout as passed at once and gives up after one poll.
+void TestReadWaitInLaterEpochWaitsItsTimeout() {
+	regs = USART_TypeDef{};
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(50);
+
+	simTickHigh = 1;
+	System::tickLow = 10;
+	uint64 begin = System::GetTick();
+	uint8 received = 0;
+	EXPECT(uart.ReadArray(&received, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 50);
+}
+
+
+// The transmit register never empties, so the wait before each byte runs out its timeout and the write gives up at once.
+void TestWriteWaitForEmptyTransmitRegisterTimesOut() {
+	regs = USART_TypeDef{};
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(20);
+	uint8 data[1] = { 0x55 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(uart.WriteArray(data, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The byte goes out but the transmission complete flag never rises, so the wait after the last byte runs out its timeout.
+void TestWriteWaitForTransmissionCompleteTimesOut() {
+	regs = USART_TypeDef{};
+	regs.SR = USART_SR_TXE;
+	UARTAdapterF4 uart(&regs);
+	uart.SetTimeout(20);
+	uint8 data[1] = { 0x55 };
+
+	simTransmitCompletes = false;
+	uint64 begin = System::GetTick();
+	EXPECT(uart.WriteArray(data, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+	simTransmitCompletes = true;
 }
 
 
@@ -158,7 +207,10 @@ int main() {
 	TestSevenDataBitsWithoutParityIsRefused();
 	TestRefusedChangeKeepsStoredFrame();
 	TestChangeOnRunningPortApplies();
-	TestReadWaitPastThirtyTwoBitsWaitsItsTimeout();
+	TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout();
+	TestReadWaitInLaterEpochWaitsItsTimeout();
+	TestWriteWaitForEmptyTransmitRegisterTimesOut();
+	TestWriteWaitForTransmissionCompleteTimesOut();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestUartAdapterF4: %d check(s) failed\n", failureCount);

@@ -288,10 +288,10 @@ protected:
 		ResultStatus status = ResultStatus::ok;
 
 		for (uint16 i = 0; i < count && status == ResultStatus::ok; i++) {
-			uint64 tickStart = System::GetTick();
+			uint32 tickStart = System::GetTick32();
 
 			while (!LL_ADC_IsActiveFlag_EOCS(adcHandle)) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					status = ResultStatus::timeout;
 					break;
 				}

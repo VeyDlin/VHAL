@@ -6,6 +6,7 @@
 // byte, which clears START as the hardware does. In auto mode, START raises SB and the address byte acknowledges or refuses
 // the device through ADDR or AF, so the blocking CheckDevice and Scan run unchanged.
 #include <System/System.h>
+#include <SimTick.h>
 #include <deque>
 #include <vector>
 
@@ -75,6 +76,8 @@ inline bool simAddressPending = false;
 inline uint32 simStartCount = 0;
 inline uint32 simStopCount = 0;
 inline uint32 simInitClockSpeed = 0;
+// A test turns this on to leave BUSY set after each STOP, as a bus that has not gone idle does.
+inline bool simStopLeavesBusy = false;
 
 
 inline void SimResetModel() {
@@ -86,6 +89,7 @@ inline void SimResetModel() {
 	simStartCount = 0;
 	simStopCount = 0;
 	simInitClockSpeed = 0;
+	simStopLeavesBusy = false;
 }
 
 
@@ -114,14 +118,42 @@ struct SimDataRegister {
 };
 
 
+// A status register. A read advances the tick, since a wait loop reads it on every pass; a write and a bit operation do not.
+// The bits in suppressed never rise: the model holds them down, so a test can stall the wait for them.
+struct SimStatusRegister {
+	uint32 value = 0;
+	uint32 suppressed = 0;
+
+	SimStatusRegister& operator=(uint32 newValue) {
+		value = newValue & ~suppressed;
+		return *this;
+	}
+
+	SimStatusRegister& operator|=(uint32 bits) {
+		value |= bits & ~suppressed;
+		return *this;
+	}
+
+	SimStatusRegister& operator&=(uint32 bits) {
+		value &= bits;
+		return *this;
+	}
+
+	operator uint32() const {
+		SimStepTick();
+		return value;
+	}
+};
+
+
 struct I2C_TypeDef {
 	SimControlRegister CR1;
 	uint32 CR2 = 0;
 	uint32 OAR1 = 0;
 	uint32 OAR2 = 0;
 	SimDataRegister DR;
-	uint32 SR1 = 0;
-	uint32 SR2 = 0;
+	SimStatusRegister SR1;
+	SimStatusRegister SR2;
 	uint32 CCR = 0;
 	uint32 TRISE = 0;
 	uint32 FLTR = 0;
@@ -159,6 +191,9 @@ inline SimControlRegister& SimControlRegister::operator=(uint32 newValue) {
 	value = newValue;
 	if (stopRises) {
 		simStopCount++;
+		if (simStopLeavesBusy) {
+			owner->SR2 |= I2C_SR2_BUSY;
+		}
 	}
 	if (startRises) {
 		SimStartTransfer(owner);
@@ -184,6 +219,8 @@ inline SimDataRegister& SimDataRegister::operator=(uint32 value) {
 	if (simAddressPending) {
 		simAddressPending = false;
 		owner->CR1.value &= ~I2C_CR1_START;
+		// The address phase leaves BTF clear, as the device does: BTF comes only with a data byte.
+		owner->SR1 &= ~I2C_SR1_BTF;
 
 		if (simAutoAck) {
 			bool acknowledged = false;
