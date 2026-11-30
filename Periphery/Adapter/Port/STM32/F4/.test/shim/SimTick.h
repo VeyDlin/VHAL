@@ -8,9 +8,20 @@
 
 inline uint32 simTickHigh = 0;
 
+// The most flag reads one test binary may make. A test's waits end by their timeouts in far fewer reads, so a wait that does not end
+// passes this count within a fraction of a second, and the run aborts there and fails, instead of hanging.
+inline constexpr uint64 simStepCap = 10000000;
+
+inline uint64 simStepCount = 0;
+
 
 // Advances the clock by one tick, which is one millisecond. A low word that wraps carries into simTickHigh.
 inline void SimStepTick() {
+	simStepCount++;
+	if (simStepCount > simStepCap) {
+		System::Abort("the simulated clock reached its step cap: a wait did not end by its timeout", __FILE__, __LINE__);
+	}
+
 	uint32 before = System::tickLow;
 	System::tickLow = before + 1;
 	if (System::tickLow < before) {
