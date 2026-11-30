@@ -384,8 +384,11 @@ void TimeoutChecks(const char* name) {
 	std::snprintf(label, sizeof label, "%s a failed loop stops: the duties are 0.5", name);
 	FOCCheck::Expect(loop.Get().duty[0] == T(0.5) && loop.Get().duty[1] == T(0.5) && loop.Get().duty[2] == T(0.5), label, __LINE__);
 
-	// (E) StartHandover is accepted after a failure, and Start from a stop goes to idle with zero references.
-	std::snprintf(label, sizeof label, "%s StartHandover is accepted after a failure", name);
+	// (E) The loop is stopped by the failure: StartHandover is refused until Start, and is then accepted (see StoppedStartChecks).
+	std::snprintf(label, sizeof label, "%s StartHandover is refused as notReady while the failed loop is stopped", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::notReady, label, __LINE__);
+	loop.Start();
+	std::snprintf(label, sizeof label, "%s StartHandover is accepted after a failure and Start", name);
 	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::ok, label, __LINE__);
 	loop.Stop();
 	loop.Start();
@@ -686,7 +689,64 @@ void SensorlessReadinessChecks(const char* name) {
 }
 
 
+// (I) A stopped loop refuses StartHandover with notReady: a request made while the loop is stopped would be lost at the next Start (Start
+// restarts the procedure from idle). After a failure the loop is stopped, so the refusal holds there too; Start then accepts the request.
+template<typename T>
+void StoppedStartChecks(const char* name) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(20000);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>()
+			.OpenLoop(20000)
+			.AbsoluteSensor(1)
+			.Handover(HandoverTestConfig())
+			.CurrentSense()
+			.template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Pid>(speedRatio)
+			.SinePwm();
+	}>;
+
+	char label[200];
+	Drive fresh;
+	fresh.Stop();
+	std::snprintf(label, sizeof label, "%s a stopped idle loop refuses StartHandover with notReady", name);
+	FOCCheck::Expect(fresh.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::notReady
+		&& fresh.HandoverState() == FOC::HandoverPhase::idle, label, __LINE__);
+	fresh.Start();
+	std::snprintf(label, sizeof label, "%s StartHandover is accepted once the loop is started again", name);
+	FOCCheck::Expect(fresh.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::ok, label, __LINE__);
+
+	Drive loop;
+	loop.StartHandover(FOCCheck::FromDouble<T>(20.0));
+	const T stationary = FOCCheck::FromDouble<T>(0.3);
+	int failedAt = -1;
+	for (int t = 0; t < 4000 && failedAt < 0; t++) {
+		loop.SetMechanicalAngle(stationary).SetPhaseCurrents(T(0), T(0)).Resolve();
+		if (loop.HandoverState() == FOC::HandoverPhase::failed) {
+			failedAt = t;
+		}
+	}
+	std::snprintf(label, sizeof label, "%s the rule fails at the timeout before the stopped-loop checks (tick %d)", name, failedAt);
+	FOCCheck::Expect(failedAt == 3000 - 1, label, __LINE__);
+	std::snprintf(label, sizeof label, "%s a failed, stopped loop refuses StartHandover with notReady and stays failed", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::notReady
+		&& loop.HandoverState() == FOC::HandoverPhase::failed, label, __LINE__);
+	loop.Start();
+	std::snprintf(label, sizeof label, "%s after Start a failed loop accepts StartHandover, and the request is not lost", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::ok, label, __LINE__);
+	loop.SetMechanicalAngle(stationary).SetPhaseCurrents(T(0), T(0)).Resolve();
+	std::snprintf(label, sizeof label, "%s the accepted request is the procedure's first tick (starting)", name);
+	FOCCheck::Expect(loop.HandoverState() == FOC::HandoverPhase::starting, label, __LINE__);
+}
+
+
 int main() {
+	StoppedStartChecks<float>("float");
+	StoppedStartChecks<IQ<24, 64>>("IQ24");
 	JoinChecks<float>("float, forward", 1.0);
 	JoinChecks<double>("double, forward", 1.0);
 	JoinChecks<IQ<24, 64>>("IQ24, forward", 1.0);

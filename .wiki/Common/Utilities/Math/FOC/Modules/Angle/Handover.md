@@ -72,7 +72,8 @@ rotor that still turns, or a second start while the procedure runs, is not built
 `StartHandover(turnsPerSecond)` starts the procedure from its first tick, from the idle or failed phase. It takes the direction from the
 sign of its argument. Its magnitude is not used: the frequency ramps to the configured handover speed. Its refusals: `busy` in the
 starting, joining and running phases; `invalidParameter` for a zero or NaN argument; `outOfRange` for a magnitude of half a turn per tick
-or more (at the sample rate). A refused call leaves the procedure as it was.
+or more (at the sample rate); `notReady` while the loop is stopped, since a request made then would be idled by the next `Start`. `Start`
+comes first: after a failure, call `Start`, then `StartHandover`. A refused call leaves the procedure as it was.
 
 ## Configuration
 

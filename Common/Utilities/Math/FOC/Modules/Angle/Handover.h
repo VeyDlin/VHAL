@@ -503,6 +503,10 @@ struct HandoverRuntime {
 	ResultStatus StartHandover(T turnsPerSecond) {
 		using R = SetupReal<T>;
 		Self& self = static_cast<Self&>(*this);
+		// A stopped loop takes no start: the procedure would be idled at the loop's next Start (Restart), and the request lost.
+		if (!LoopAccess::State(self).running) {
+			return ResultStatus::notReady;
+		}
 		// A procedure in progress is not restarted: the rotor is running under it, and a start from rest is only accepted from idle or failed.
 		const HandoverPhase phase = HandoverState();
 		if (phase == HandoverPhase::starting || phase == HandoverPhase::joining || phase == HandoverPhase::running) {
