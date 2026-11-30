@@ -526,10 +526,11 @@ public:
 
 
 
-	virtual inline void SetPrescaler(uint32 prescaler) override {
+	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
 		SystemAssert(parameters.prescaler <= 0xFFFF);
 		LL_TIM_SetPrescaler(timHandle, prescaler);
 		parameters.prescaler = prescaler;
+		return ResultStatus::ok;
 	}
 
 
