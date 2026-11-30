@@ -231,21 +231,35 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, IQ<24, 64> | 748 | 36 | 956 | 36 |
 | smallest loop, float, space vector in place of the sine PWM | 936 | 36 | 4872 | 36 |
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
-| smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
+| smallest loop, IQ<24, 64>, with two-shunt current sensing | 1116 | 68 | 1360 | 68 |
 | smallest current loop with Mtpa, IQ<24, 64> | 1672 | 144 | 2096 | 144 |
 | typical current loop, float, two PI controllers | 1228 | 136 | 6112 | 136 |
-| typical current loop, IQ<24, 64>, two PI controllers | 1576 | 136 | 1900 | 136 |
-| current loop with decoupling, IQ<24, 64> | 1844 | 144 | 2292 | 144 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3024 | 152 | 3216 | 152 |
-| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1316 | 124 | 1620 | 124 |
-| typical speed loop, IQ<24, 64>, current loop and speed loop | 1908 | 192 | 2380 | 192 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3708 | 276 | 3996 | 276 |
-| current loop with Mtpa and decoupling, IQ<24, 64> | 1960 | 152 | 2460 | 152 |
-| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3484 | 208 | 3860 | 208 |
-| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4360 | 336 | 4828 | 336 |
+| typical current loop, IQ<24, 64>, two PI controllers | 1572 | 136 | 1900 | 136 |
+| current loop with decoupling, IQ<24, 64> | 1852 | 144 | 2288 | 144 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3024 | 152 | 3212 | 152 |
+| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1328 | 124 | 1632 | 124 |
+| typical speed loop, IQ<24, 64>, current loop and speed loop | 1924 | 192 | 2404 | 192 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3720 | 276 | 4012 | 276 |
+| current loop with Mtpa and decoupling, IQ<24, 64> | 1964 | 152 | 2464 | 152 |
+| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3488 | 208 | 3856 | 208 |
+| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4376 | 336 | 4828 | 336 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
+
+The rows that cost more than their modules alone:
+
+- Speed reset: `SpeedLoop` and `SpeedScale` reset their speed measure on `Start` and on a tick that does not step the loop. Each speed
+  module costs 12 bytes of M4 text (the speed track, the typical speed loop, the largest position loop and the largest field-weakening
+  loop) and 12 bytes of M0+ text on the voltage path, or 20 bytes on the current path.
+- Speed measure layout: the measure is a member of the speed state, and its fields are reached through that member. The compiler folds
+  the offsets of the inlined measure differently, which makes the M0+ text of the largest position loop 4 bytes shorter and that of the
+  largest field-weakening loop 20 bytes shorter. The operations on the counter, the sum and the flags are the same.
+- Tick layout: `Loop::Resolve` inlines the role tick (`StepOrder::Tick`) into the caller, so the code of the size driver around the loop
+  call changes by a few bytes with its register use and branch encodings. No module's code changes. These rows: M4 text -4 (two-shunt
+  current sensing, typical current loop with IQ), +4 (typical field-weakening loop, Mtpa with decoupling, typical speed loop, largest
+  field-weakening loop), +8 (current loop with decoupling); M0+ text -4 (two-shunt current sensing, current loop with decoupling,
+  largest current loop, typical field-weakening loop), +4 (Mtpa with decoupling, typical speed loop).
 
 The float typical row's RAM is 136 bytes on both CPUs. Its square root is `SquareRoot.h`, so the image has no `errno`, stdio state or
 `__sf` of the library, which `std::sqrt` would link.
@@ -260,9 +274,9 @@ Ten of the twenty loop objects are declared `constinit`: SizeCurrentIq64, SizeCu
 The constexpr PID constructor is qualified: a controller is constant-initialized when it has no schedule, no derivative filter and no settled-event hold. Otherwise the constructor calls `FormScheduleSteps`, `FilterCoefficientsAt` or `HoldSamples`, which are not `constexpr`, so the controller is not constant-initialized (a `constinit` loop with one would not compile). The IQ current loop had a start-up initializer before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
 run time).
 
-Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 116 bytes of M4 text, 168 of M0+ text, and 8 bytes of RAM.
+Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 112 bytes of M4 text, 176 of M0+ text, and 8 bytes of RAM.
 
-Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3484, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1960), is 1524 bytes, measured by symbol and address in the two images:
+Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3488, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1964), is 1524 bytes, measured by symbol and address in the two images:
 The two parts sum to that difference.
 
 - (a) the 64-bit division helpers, 964 bytes: `__udivmoddi4` (800), `__aeabi_ldivmod` (160) and the zero-divisor handlers with their alignment (4).
