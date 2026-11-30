@@ -50,7 +50,7 @@ struct ResolverAngle : ModuleTag<Role::angleSource, ResolverAngle> {
 
 	// The run-time values: the raw count, the mechanical angle of the tick in turns, and the zero field when the loop has a zero.
 	template<RealType T, typename Chain>
-	struct Data : ZeroField<T, Chain::template Has<ZeroOffset> || Chain::template Has<Alignment>> {
+	struct Data : ZeroField<T, Chain::template Has<ZeroOffset> || Chain::template Has<Alignment>>, AngleField<T, Chain::template Has<Tag::Handover>> {
 		int32 counts = 0;
 		T mechanical = T(0);
 	};
@@ -100,7 +100,12 @@ struct ResolverAngle : ModuleTag<Role::angleSource, ResolverAngle> {
 		Data<T, Chain>& data = LoopAccess::template DataOf<ResolverAngle>(bus);
 		data.mechanical = Turns<T>(data.counts, config.stepsPerTurn);
 		T mechanicalTurn = AbsoluteSensor::Fraction<T>(data.mechanical - AbsoluteSensor::ZeroOf<T>(data));
-		state.theta = AbsoluteSensor::Fraction<T>(mechanicalTurn * config.polePairs);
+		T theta = AbsoluteSensor::Fraction<T>(mechanicalTurn * config.polePairs);
+		if constexpr (Chain::template Has<Tag::Handover>) {
+			data.angle = theta;
+		} else {
+			state.theta = theta;
+		}
 	}
 
 

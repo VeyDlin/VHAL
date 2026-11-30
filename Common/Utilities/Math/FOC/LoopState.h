@@ -17,6 +17,19 @@ struct LoopState {
 };
 
 
+// The angle of an angle source when the loop has a handover: the source writes its own angle here, and the handover joins the two
+// sources into state.theta. Without a handover the source writes state.theta and the field is absent.
+template<RealType T, bool Handed>
+struct AngleField {
+	T angle = T(0); // the source's electrical angle of this tick, turns in [0, 1)
+};
+
+
+template<RealType T>
+struct AngleField<T, false> {
+};
+
+
 // The result of a tick: the three duty cycles, each in [0, 1].
 template<RealType T>
 struct LoopOut {

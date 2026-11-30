@@ -462,7 +462,7 @@ struct SensorlessSmo : ModuleTag<Role::angleSource, SensorlessSmo> {
 
 	// The run-time values: the per-tick estimator, which holds the observer and the speed memory.
 	template<RealType T, typename Chain>
-	struct Data {
+	struct Data : AngleField<T, Chain::template Has<Tag::Handover>> {
 		SensorlessEstimator<T> estimator;
 	};
 
@@ -503,7 +503,12 @@ struct SensorlessSmo : ModuleTag<Role::angleSource, SensorlessSmo> {
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<SensorlessSmo>(bus);
 		const typename Tag::CurrentSense::template Data<T, Chain>& sense = LoopAccess::template DataOf<Tag::CurrentSense>(bus);
-		state.theta = data.estimator.template Resolve<libraryTrig>(state.vd, state.vq, state.theta, sense.alpha, sense.beta, config.table);
+		T theta = data.estimator.template Resolve<libraryTrig>(state.vd, state.vq, state.theta, sense.alpha, sense.beta, config.table);
+		if constexpr (Chain::template Has<Tag::Handover>) {
+			data.angle = theta;
+		} else {
+			state.theta = theta;
+		}
 	}
 
 

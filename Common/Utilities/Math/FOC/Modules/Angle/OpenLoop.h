@@ -38,6 +38,9 @@ namespace Tag {
 
 
 struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
+	static constexpr bool startSource = true;
+
+
 	// The build-time values: the sample rate of the loop in Hz (the rate of the ticks that call Resolve).
 	template<RealType T>
 	struct Config {
@@ -45,9 +48,10 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 	};
 
 
-	// The run-time values: the sample rate, the increment per tick in units of 2^-32 turn, and the phase in the same units.
+	// The run-time values: the sample rate, the increment per tick in units of 2^-32 turn, and the phase in the same units. With a
+	// handover the angle is also the field of the source (AngleField).
 	template<RealType T, typename Chain>
-	struct Data {
+	struct Data : AngleField<T, Chain::template Has<Tag::Handover>> {
 		uint32 sampleRate = 1;
 		uint32 increment = 0;
 		uint32 phase = 0;
@@ -91,7 +95,12 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 		using T = typename Chain::ValueType;
 		Data<T, Chain>& data = LoopAccess::template DataOf<OpenLoop>(bus);
 		data.phase += data.increment;
-		state.theta = Turns<T>(data.phase);
+		T turns = Turns<T>(data.phase);
+		if constexpr (Chain::template Has<Tag::Handover>) {
+			data.angle = turns;
+		} else {
+			state.theta = turns;
+		}
 	}
 
 

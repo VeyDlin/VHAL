@@ -66,6 +66,12 @@ template<typename Chain, typename Bus, typename T>
 bool AlignmentSetReference(Bus& bus, T id, T iq);
 
 
+// Defined in Handover.h, which holds the procedure's references. Saves the user's references and writes the loop the ones the procedure
+// does not hold.
+template<typename Chain, typename Bus, typename T>
+void HandoverSetReference(Bus& bus, T id, T iq);
+
+
 namespace Tag {
 
 
@@ -281,6 +287,10 @@ template<typename Self, typename T, typename Module>
 struct CurrentLoopRuntime {
 	Self& SetCurrentReference(T id, T iq) {
 		Self& self = static_cast<Self&>(*this);
+		if constexpr (Self::Config::template Has<Tag::Handover>) {
+			HandoverSetReference<typename Self::Config>(self, id, iq);
+			return self;
+		}
 		if constexpr (Self::Config::template Has<Tag::Alignment>) {
 			if (AlignmentSetReference<typename Self::Config>(self, id, iq)) {
 				return self;

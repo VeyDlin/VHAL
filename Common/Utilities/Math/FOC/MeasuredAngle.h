@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
 
 
@@ -20,9 +21,16 @@ struct Handover;
 }
 
 
-// The angle the modules differentiate in this tick, in turns.
+// The angle the modules differentiate in this tick, in turns: the handover's measured angle once it has joined, otherwise the loop's angle.
 template<typename Chain, typename Bus, RealType T>
-T MeasuredAngle(const LoopState<T>& state, Bus&) {
+T MeasuredAngle(const LoopState<T>& state, Bus& bus) {
+	if constexpr (Chain::template Has<Tag::Handover>) {
+		typename Chain::template Found<Tag::Handover>::template Data<T, Chain>& handover =
+			LoopAccess::template DataOf<typename Chain::template Found<Tag::Handover>>(bus);
+		if (handover.measuring) {
+			return handover.measured;
+		}
+	}
 	return state.theta;
 }
 

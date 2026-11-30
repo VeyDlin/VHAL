@@ -17,6 +17,15 @@
 namespace FOC {
 
 
+namespace Tag {
+
+
+struct Handover;
+
+
+}
+
+
 // The part a module plays in the loop. The steps run in the order of the roles: the currents first, then the angle source, the angle
 // join, sensing, the loops, the torque path, the modulation and the bus. An option has no step of its own.
 enum class Role {
@@ -37,6 +46,9 @@ enum class Role {
 template<Role PlayedRole, typename Module>
 struct ModuleTag {
 	static constexpr Role role = PlayedRole;
+
+	// True for the angle source that starts the drive (OpenLoop); an angle source that is not a start source runs the loop (the run source).
+	static constexpr bool startSource = false;
 
 
 	// The build-time values of the module. Chain is the builder; Config<T> is a base of it.
@@ -180,11 +192,17 @@ public:
 		(Modules::Validate(*this), ...);
 
 		constexpr int angles = (0 + ... + (Modules::role == Role::angleSource ? 1 : 0));
+		constexpr int starts = (0 + ... + (Modules::role == Role::angleSource && Modules::startSource ? 1 : 0));
 		constexpr int torques = (0 + ... + (Modules::role == Role::torque ? 1 : 0));
 		constexpr int modulators = (0 + ... + (Modules::role == Role::modulation ? 1 : 0));
 
 		Require<"FOC: the loop needs one angle source">(angles >= 1);
-		Require<"FOC: one angle source">(angles <= 1);
+		if constexpr (Has<Tag::Handover>) {
+			// With a handover the chain holds a start source and a run source, and no other angle source.
+			Require<"FOC: Handover needs a start source (OpenLoop) and a run source">(starts == 1 && angles == 2);
+		} else {
+			Require<"FOC: one angle source">(angles <= 1);
+		}
 		Require<"FOC: one torque path: VoltageMode or CurrentLoop">(torques == 1);
 		Require<"FOC: the loop needs one modulator">(modulators >= 1);
 		Require<"FOC: one modulator">(modulators <= 1);

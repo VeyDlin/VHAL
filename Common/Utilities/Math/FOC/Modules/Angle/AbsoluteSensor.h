@@ -74,7 +74,7 @@ struct AbsoluteSensor : ModuleTag<Role::angleSource, AbsoluteSensor> {
 
 	// The run-time values of the sensor: the mechanical angle, and the zero when the loop has Zero.
 	template<RealType T, typename Chain>
-	struct Data : ZeroField<T, Chain::template Has<ZeroOffset> || Chain::template Has<Alignment>> {
+	struct Data : ZeroField<T, Chain::template Has<ZeroOffset> || Chain::template Has<Alignment>>, AngleField<T, Chain::template Has<Tag::Handover>> {
 		T mechanical = T(0);
 	};
 
@@ -141,7 +141,12 @@ struct AbsoluteSensor : ModuleTag<Role::angleSource, AbsoluteSensor> {
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<AbsoluteSensor>(bus);
 		T mechanicalTurn = Fraction<T>(data.mechanical - ZeroOf<T>(data));
-		state.theta = Fraction<T>(mechanicalTurn * config.polePairs);
+		T theta = Fraction<T>(mechanicalTurn * config.polePairs);
+		if constexpr (Chain::template Has<Tag::Handover>) {
+			data.angle = theta;
+		} else {
+			state.theta = theta;
+		}
 	}
 
 
