@@ -38,6 +38,9 @@ namespace Tag {
 
 
 struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
+	static constexpr bool startSource = true;
+
+
 	// The build-time values: the sample rate of the loop in Hz (the rate of the ticks that call Resolve).
 	template<RealType T>
 	struct Config {
@@ -45,9 +48,10 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 	};
 
 
-	// The run-time values: the sample rate, the increment per tick in units of 2^-32 turn, and the phase in the same units.
+	// The run-time values: the sample rate, the increment per tick in units of 2^-32 turn, and the phase in the same units. With a
+	// handover the angle is also the field of the source (AngleField).
 	template<RealType T, typename Chain>
-	struct Data {
+	struct Data : AngleField<T, Chain::template Has<Tag::Handover>> {
 		uint32 sampleRate = 1;
 		uint32 increment = 0;
 		uint32 phase = 0;
@@ -91,7 +95,12 @@ struct OpenLoop : ModuleTag<Role::angleSource, OpenLoop> {
 		using T = typename Chain::ValueType;
 		Data<T, Chain>& data = LoopAccess::template DataOf<OpenLoop>(bus);
 		data.phase += data.increment;
-		state.theta = Turns<T>(data.phase);
+		T turns = Turns<T>(data.phase);
+		if constexpr (Chain::template Has<Tag::Handover>) {
+			data.angle = turns;
+		} else {
+			state.theta = turns;
+		}
 	}
 
 
@@ -127,6 +136,34 @@ struct OpenLoopApi {
 };
 
 
+// The increment per tick, in units of 2^-32 turn, of a frequency given in turns per tick (already divided by the sample rate). A
+// magnitude of 0.5 turn per tick or more is refused with outOfRange, since its increment is 2^31 units or more; the increment is
+// not changed on a refusal.
+template<RealType T>
+ResultStatus OpenLoopIncrement(SetupReal<T> perTick, uint32& increment) {
+	using R = SetupReal<T>;
+	R magnitude = perTick < R(0) ? -perTick : perTick;
+	if (magnitude >= R(0.5)) {
+		return ResultStatus::outOfRange;
+	}
+	// Below 0.5 turn per tick the units are below 2^31 in magnitude, so the truncation to int32 is defined for either type. The
+	// rounding half away from zero is the remainder's test: a remainder of 1/2 or more adds one (or subtracts one for a negative
+	// count). The sum is modulo 2^32, so a value just below 2^31 rounds to 2^31, the half turn of both signs. No float to 64-bit
+	// conversion is used: on the targets that have none in hardware, it is a double routine.
+	R units = perTick * R(4294967296.0);
+	int32 truncated = static_cast<int32>(units);
+	R remainder = units - static_cast<R>(truncated);
+	uint32 rounded = static_cast<uint32>(truncated);
+	if (remainder >= R(0.5)) {
+		rounded += 1u;
+	} else if (remainder <= R(-0.5)) {
+		rounded -= 1u;
+	}
+	increment = rounded;
+	return ResultStatus::ok;
+}
+
+
 // The frequency in turns per second. A NaN or infinity is refused with invalidParameter; a frequency of 0.5 turn per tick or more
 // (|f / fs| >= 0.5) is refused with outOfRange, since its increment is 2^31 units or more. A refused value keeps the previous frequency.
 template<typename Self, typename T>
@@ -140,22 +177,10 @@ struct OpenLoopRuntime {
 		}
 		Tag::OpenLoop::Data<T, typename Self::Config>& data = LoopAccess::template DataOf<Tag::OpenLoop>(self);
 		R perTick = frequency / static_cast<R>(data.sampleRate);
-		R magnitude = perTick < R(0) ? -perTick : perTick;
-		if (magnitude >= R(0.5)) {
-			return ResultStatus::outOfRange;
-		}
-		// Below 0.5 turn per tick the units are below 2^31 in magnitude, so the truncation to int32 is defined for either type. The
-		// rounding half away from zero is the remainder's test: a remainder of 1/2 or more adds one (or subtracts one for a negative
-		// count). The sum is modulo 2^32, so a value just below 2^31 rounds to 2^31, the half turn of both signs. No float to 64-bit
-		// conversion is used: on the targets that have none in hardware, it is a double routine.
-		R units = perTick * R(4294967296.0);
-		int32 truncated = static_cast<int32>(units);
-		R remainder = units - static_cast<R>(truncated);
-		uint32 increment = static_cast<uint32>(truncated);
-		if (remainder >= R(0.5)) {
-			increment += 1u;
-		} else if (remainder <= R(-0.5)) {
-			increment -= 1u;
+		uint32 increment = 0;
+		ResultStatus status = OpenLoopIncrement<T>(perTick, increment);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 		data.increment = increment;
 		return ResultStatus::ok;

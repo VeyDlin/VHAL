@@ -42,6 +42,18 @@ Simulation::Pmsm<double> motor(parameters);
 motor.SetVoltageCommand(1.0, 0.0);
 ```
 
+## SetStationaryVoltage
+
+`SetStationaryVoltage(alpha, beta)` sets the voltage in the stator frame, V, and the block holds it over the following steps. Each
+stage of the integrator turns it into dq at that stage's electrical angle (vd = alpha cos theta + beta sin theta, vq = beta cos theta
+- alpha sin theta), so the integration sees the voltage an inverter holds over its PWM period. `SetVoltageCommand` returns to a dq
+command.
+
+```cpp
+Simulation::Pmsm<double> motor(parameters);
+motor.SetStationaryVoltage(1.0, 0.0);
+```
+
 ## SetInitialCurrents
 
 `SetInitialCurrents(d, q)` sets the d and q currents (A) the block starts from. A plant takes them when it is built: the builder's

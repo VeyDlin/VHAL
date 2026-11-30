@@ -1,8 +1,10 @@
 #pragma once
 #include <VHAL.h>
 #include <cmath>
+#include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/Trig.h>
 #include <numbers>
 
@@ -56,21 +58,29 @@ public:
 	T Kslf = 0;   // Sliding control filter gain
 	T E0 = T(0.5);  // Saturation limit
 
+	struct BackEmf {
+		T alpha = 0; // Stationary alpha-axis back EMF
+		T beta = 0;  // Stationary beta-axis back EMF
+	};
+
+
 	struct Out {
-		T theta = 0; // Compensated rotor angle
+		T theta = 0; // Uncompensated rotor angle: it lags the electrical angle by the phase of the back EMF filter (Kslf)
 	} out;
 
 
-	static Constants ComputeConstants(MotorParameters motor) {
-		using std::exp;
-		using std::expm1;
-
-		// 1 - exp(x) is computed as -expm1(x), so the small step Rs / Ls * Ts keeps its digits.
-		SetupReal<T> x = -(motor.Rs / motor.Ls) * motor.Ts;
+	// At build time: the exponential and expm1 of ConstexprMath, in double, so the constants need no library and the loop is constant-
+	// initialized. 1 - exp(x) is -expm1(x), so the small step Rs / Ls * Ts keeps its digits; each constant is rounded once to T.
+	static constexpr Constants ComputeConstants(MotorParameters motor) {
+		const double resistance = static_cast<double>(motor.Rs);
+		const double inductance = static_cast<double>(motor.Ls);
+		const double sample = static_cast<double>(motor.Ts);
+		const double x = -(resistance / inductance) * sample;
 
 		Constants c;
-		c.Fsmopos = RealFrom<T>(exp(x));
-		c.Gsmopos = RealFrom<T>((motor.Vb / motor.Ib) * (SetupReal<T>(1) / motor.Rs) * -expm1(x));
+		c.Fsmopos = RealFrom<T>(static_cast<SetupReal<T>>(ConstexprMath::Exponential(x)));
+		c.Gsmopos = RealFrom<T>(static_cast<SetupReal<T>>(
+			(static_cast<double>(motor.Vb) / static_cast<double>(motor.Ib)) * (1.0 / resistance) * -ConstexprMath::Expm1(x)));
 		return c;
 	}
 
@@ -126,7 +136,30 @@ public:
 	}
 
 
+	// The inputs, the estimates, the errors, the back EMF, the sliding terms and the output back to zero. The constants and the
+	// gains are the configuration and are kept.
+	SlidingModeObserver& Reset() {
+		in = {};
+		estIAlpha = T(0);
+		estIBeta = T(0);
+		iAlphaError = T(0);
+		iBetaError = T(0);
+		eAlpha = T(0);
+		eBeta = T(0);
+		zAlpha = T(0);
+		zBeta = T(0);
+		out = {};
+		return *this;
+	}
+
+
 	Out Get() {
 		return out;
+	}
+
+
+	// The back EMF estimate of the last tick, in per unit of the voltage base.
+	BackEmf GetBackEmf() const {
+		return BackEmf{eAlpha, eBeta};
 	}
 };

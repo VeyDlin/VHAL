@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/MeasuredAngle.h>
 #include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/IQMath/IQSqrt.h>
@@ -335,7 +336,7 @@ struct FieldWeakening : ModuleTag<Role::loops, FieldWeakening> {
 		Data<T, Chain>& data = LoopAccess::template DataOf<FieldWeakening>(bus);
 		typename Chain::template Found<Tag::CurrentLoop>::template Data<T, Chain>& current =
 			LoopAccess::template DataOf<typename Chain::template Found<Tag::CurrentLoop>>(bus);
-		T speed = current.primed ? WrapTurns<T>(state.theta - current.previous) : T(0);
+		T speed = current.primed ? WrapTurns<T>(MeasuredAngle<Chain>(state, bus) - current.previous) : T(0);
 		data.limited = false;
 		data.bounds = FieldWeakeningLimit<T>(data.constants, data.limit, speed, current.iqReference);
 	}

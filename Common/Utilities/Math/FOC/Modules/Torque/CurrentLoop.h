@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/MeasuredAngle.h>
 #include <Utilities/Math/FOC/Modules/Field/FieldWeakening.h>
 #include <Utilities/Math/FOC/Modules/Option/Decoupling.h>
 #include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
@@ -63,6 +64,12 @@ struct CurrentLoopRuntime;
 // kept in its saved slot for the restore that ends the procedure; false when the value goes to the loop (no procedure, or it has ended).
 template<typename Chain, typename Bus, typename T>
 bool AlignmentSetReference(Bus& bus, T id, T iq);
+
+
+// Defined in Handover.h, which holds the procedure's references. Saves the user's references and writes the loop the ones the procedure
+// does not hold.
+template<typename Chain, typename Bus, typename T>
+void HandoverSetReference(Bus& bus, T id, T iq);
 
 
 namespace Tag {
@@ -139,8 +146,15 @@ struct CurrentLoopOf : CurrentLoop {
 
 		if constexpr (coupled) {
 			const typename Decoupling::template Config<T>& coupling = chain;
-			T turns = data.primed ? WrapTurns<T>(state.theta - data.previous) : T(0);
-			data.previous = state.theta;
+			T turns = T(0);
+			if constexpr (Chain::template Has<Tag::Handover>) {
+				T angle = MeasuredAngle<Chain>(state, bus);
+				turns = data.primed ? WrapTurns<T>(angle - data.previous) : T(0);
+				data.previous = angle;
+			} else {
+				turns = data.primed ? WrapTurns<T>(state.theta - data.previous) : T(0);
+				data.previous = state.theta;
+			}
 			data.primed = true;
 			if constexpr (IQType<T>) {
 				// Each axis is one wide sum, saturated once. Every operand is a product with the speed first, so no intermediate leaves
@@ -279,6 +293,10 @@ template<typename Self, typename T, typename Module>
 struct CurrentLoopRuntime {
 	Self& SetCurrentReference(T id, T iq) {
 		Self& self = static_cast<Self&>(*this);
+		if constexpr (Self::Config::template Has<Tag::Handover>) {
+			HandoverSetReference<typename Self::Config>(self, id, iq);
+			return self;
+		}
 		if constexpr (Self::Config::template Has<Tag::Alignment>) {
 			if (AlignmentSetReference<typename Self::Config>(self, id, iq)) {
 				return self;

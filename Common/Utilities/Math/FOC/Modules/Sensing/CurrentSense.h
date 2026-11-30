@@ -39,7 +39,7 @@ struct CurrentSenseRuntime;
 namespace Tag {
 
 
-struct CurrentSense : ModuleTag<Role::sensing, CurrentSense> {
+struct CurrentSense : ModuleTag<Role::currents, CurrentSense> {
 	// The run-time values: the raw phase currents of the tick, the offset and gain of each phase, and the stationary currents.
 	template<RealType T, typename Chain>
 	struct Data {

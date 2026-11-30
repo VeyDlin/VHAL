@@ -1,5 +1,6 @@
 #include "FOCCheck.h"
 #include <Utilities/Math/FOC/Loop.h>
+#include <Utilities/Math/PID/Controller.h>
 #include <cmath>
 
 
@@ -52,20 +53,83 @@ struct SecondSensor : FOC::ModuleTag<FOC::Role::sensing, SecondSensor> {
 };
 
 
-void StepOrderChecks() {
-	using Chain = FOC::LoopBuilder<float, SecondSensor, FirstSensor>;
-	using Order = TypeList::List<FirstSensor, SecondSensor>;
+// The step of the sensing test: it notes which module visited it, 1 for FirstSensor and 2 for SecondSensor, in the order of the visits.
+struct SensingVisits {
 	int visits[2] = {0, 0};
 	int count = 0;
 
-	auto record = [&]<typename Module>() {
+
+	template<typename Module>
+	void operator()() {
 		visits[count] = std::is_same_v<Module, FirstSensor> ? 1 : 2;
 		count++;
-	};
+	}
+};
+
+
+void StepOrderChecks() {
+	using Chain = FOC::LoopBuilder<float, SecondSensor, FirstSensor>;
+	using Order = TypeList::List<FirstSensor, SecondSensor>;
+	SensingVisits record;
+
 	FOC::StepOrder<Chain, Order>::template Run<FOC::Role::sensing>(record);
 
-	FOCCheck::Expect(count == 2 && visits[0] == 1 && visits[1] == 2, "steps of one role run in the list order, not the call order",
-		__LINE__);
+	FOCCheck::Expect(record.count == 2 && record.visits[0] == 1 && record.visits[1] == 2,
+		"steps of one role run in the list order, not the call order", __LINE__);
+}
+
+
+// A loop with one module of each role that has a step: a tick visits them in the order of the roles, the currents first (CurrentSense
+// reads no angle, so it runs before the angle source), then the angle source, sensing, the loops, the torque path, the modulation and
+// the bus. The angle join has no module yet, so it has no step in the chain.
+using RoleLoop = FOC::Loop<+[] {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(0.2f).FixedRate(1000);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<float>().Proportional(0.5f).FixedRate(1000);
+	}>;
+	return FOC::LoopBuilder<float>().AbsoluteSensor(4).Alignment(3, 0.2f).CurrentSense().CurrentLoop<Current, Current>()
+		.SpeedLoop<Pid>(4).SpaceVector().BusCompensation(24.0f);
+}>;
+
+
+// The step of the tick test: it notes the role of each visited module, in the order of the visits.
+struct RoleLog {
+	static constexpr int capacity = 7;
+
+	FOC::Role visited[capacity] = {};
+	int count = 0;
+
+
+	template<typename Module>
+	void operator()() {
+		if (count < capacity) {
+			visited[count] = Module::role;
+		}
+		count++;
+	}
+};
+
+
+void RoleOrderTickChecks() {
+	const FOC::Role expected[RoleLog::capacity] = {
+		FOC::Role::currents,
+		FOC::Role::angleSource,
+		FOC::Role::sensing,
+		FOC::Role::loops,
+		FOC::Role::torque,
+		FOC::Role::modulation,
+		FOC::Role::bus
+	};
+	RoleLog log;
+	FOC::StepOrder<RoleLoop::Config, FOC::ModuleList>::Tick(log);
+
+	bool sameOrder = log.count == RoleLog::capacity;
+	for (int k = 0; sameOrder && k < RoleLog::capacity; k++) {
+		sameOrder = log.visited[k] == expected[k];
+	}
+	FOCCheck::Expect(sameOrder, "tick order: currents, angle source, sensing, loops, torque, modulation, bus", __LINE__);
 }
 
 
@@ -138,6 +202,7 @@ void DutyRangeChecks(const char* label) {
 int main() {
 	OrderChecks();
 	StepOrderChecks();
+	RoleOrderTickChecks();
 	RunningChecks();
 	DutyRangeChecks<TrigLoop>("float loop: duties in [0, 1] at command 0.5, Math/Trig.h");
 	DutyRangeChecks<LibraryLoop>("float loop: duties in [0, 1] at command 0.5, LibraryTrig");

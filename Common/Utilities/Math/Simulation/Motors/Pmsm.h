@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/Simulation/Angles.h>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 
@@ -16,6 +17,9 @@
 //   we = p wm,  d(thetaE)/dt = we
 //
 // The voltage is the command of the block, or the voltage that an inverter applied to it. The rotor speed comes from the bus.
+// A stationary-frame voltage (SetStationaryVoltage) is held in the stator frame over a step: each stage of the integrator turns it into
+// dq at the stage's own electrical angle, vd = alpha cos theta + beta sin theta and vq = beta cos theta - alpha sin theta, so the
+// integration sees the physical hold of an inverter (the alpha-beta voltage is constant, the dq voltage rotates with the rotor).
 namespace Simulation {
 
 
@@ -49,6 +53,9 @@ private:
 	Parameters parameters;
 	T commandD = 0;
 	T commandQ = 0;
+	T stationaryAlpha = 0;
+	T stationaryBeta = 0;
+	bool stationary = false;
 	T initialD = 0;
 	T initialQ = 0;
 	Signals latched;
@@ -62,10 +69,19 @@ public:
 	}
 
 
-	// The voltage command in the dq frame, V.
+	// The voltage command in the dq frame, V. It replaces a stationary-frame voltage.
 	constexpr void SetVoltageCommand(T vd, T vq) {
 		commandD = vd;
 		commandQ = vq;
+		stationary = false;
+	}
+
+
+	// The stationary-frame voltage, V, held over the next steps (see the file comment). It replaces a dq command.
+	constexpr void SetStationaryVoltage(T alpha, T beta) {
+		stationaryAlpha = alpha;
+		stationaryBeta = beta;
+		stationary = true;
 	}
 
 
@@ -87,8 +103,17 @@ public:
 
 	template<typename Bus>
 	constexpr void Publish(const T* state, Bus& bus) const {
-		bus.voltageD = commandD;
-		bus.voltageQ = commandQ;
+		if (stationary) {
+			// The stage's own electrical angle: the dq voltage of the stationary one, rotated by the state's angle.
+			const T theta = state[2];
+			const T cosTheta = std::cos(theta);
+			const T sinTheta = std::sin(theta);
+			bus.voltageD = stationaryAlpha * cosTheta + stationaryBeta * sinTheta;
+			bus.voltageQ = stationaryBeta * cosTheta - stationaryAlpha * sinTheta;
+		} else {
+			bus.voltageD = commandD;
+			bus.voltageQ = commandQ;
+		}
 		bus.currentD = state[0];
 		bus.currentQ = state[1];
 		bus.thetaE = state[2];

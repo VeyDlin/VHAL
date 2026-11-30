@@ -24,7 +24,8 @@ void Tick() {
 
 - `OpenLoop(uint32 sampleRate)`: the sample rate of the loop in Hz, the rate of the ticks that call `Resolve`. At least 1. It is
   build-time: a loop has one sample rate.
-  It is an angle source, so a loop has one `OpenLoop`, `AbsoluteSensor` or `ResolverAngle`.
+  It is an angle source, so a loop has one of them. With a [handover](Handover.md) `OpenLoop` is the start source, and the run source is `AbsoluteSensor`,
+  `ResolverAngle` or `SensorlessSmo`.
 
 ## Setter
 

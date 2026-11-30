@@ -4,6 +4,7 @@
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
+#include <concepts>
 #include <cstdio>
 #include <limits>
 
@@ -368,7 +369,66 @@ void ReferenceSetDuringProcedureChecks(const char* name) {
 }
 
 
+// (F) A gap in the ticks: the loop is stopped and started, or one tick has a NaN angle (float). The angle is 0.36 when the gap starts,
+// and is 0.66 after it, with the same angle on every tick after the gap. A tick of the gap does not step the loop, so the first tick
+// after it has no previous angle (Loop.md): the period after the gap then sums the differences of the constant angle, which are exactly
+// zero in every number type, and its speed is 0. The bound is 1e-6 turns per period, far below the 0.3 turns of the move.
+template<typename T, typename Loop>
+double GapSpeed(bool stopped) {
+	Loop loop;
+	for (int tick = 0; tick < 5; ++tick) {
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.2 + 0.04 * static_cast<double>(tick))).Resolve();
+	}
+	if (stopped) {
+		loop.Stop().SetMechanicalAngle(FOCCheck::FromDouble<T>(0.66)).Resolve();
+		loop.Start();
+	} else {
+		if constexpr (std::floating_point<T>) {
+			loop.SetMechanicalAngle(std::numeric_limits<T>::quiet_NaN()).Resolve();
+		}
+	}
+	for (int tick = 0; tick < 5; ++tick) {
+		loop.SetMechanicalAngle(FOCCheck::FromDouble<T>(0.66)).Resolve();
+	}
+	return FOCCheck::ToDouble(loop.GetSpeed());
+}
+
+
+template<typename T>
+void GapChecks(const char* name) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.2f).FixedRate(1000);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(1000);
+	}>;
+	using CurrentPath = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).CurrentSense().template CurrentLoop<Current, Current>().template SpeedLoop<Pid>(4).SinePwm();
+	}>;
+	using VoltagePath = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>().AbsoluteSensor(1).VoltageMode().template SpeedScale<Pid>(4).SinePwm();
+	}>;
+
+	char label[160];
+	std::snprintf(label, sizeof label, "SpeedLoop: the first period after Start has no speed of the stop %s", name);
+	FOCCheck::Report(label, std::fabs(GapSpeed<T, CurrentPath>(true)), 1e-6, __LINE__);
+
+	std::snprintf(label, sizeof label, "SpeedScale: the first period after Start has no speed of the stop %s", name);
+	FOCCheck::Report(label, std::fabs(GapSpeed<T, VoltagePath>(true)), 1e-6, __LINE__);
+
+	if constexpr (std::floating_point<T>) {
+		std::snprintf(label, sizeof label, "SpeedLoop: a NaN tick drops the previous angle %s", name);
+		FOCCheck::Report(label, std::fabs(GapSpeed<T, CurrentPath>(false)), 1e-6, __LINE__);
+
+		std::snprintf(label, sizeof label, "SpeedScale: a NaN tick drops the previous angle %s", name);
+		FOCCheck::Report(label, std::fabs(GapSpeed<T, VoltagePath>(false)), 1e-6, __LINE__);
+	}
+}
+
+
 int main() {
+	GapChecks<float>("float");
+	GapChecks<IQ<24, 64>>("IQ24 table 64");
 	RestoredReferenceChecks<float>("float");
 	RestoredReferenceChecks<IQ<24, 64>>("IQ24 table 64");
 	ReferenceSetDuringProcedureChecks<float>("float");

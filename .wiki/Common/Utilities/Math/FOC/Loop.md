@@ -41,7 +41,8 @@ modulator. A command past the linear limit is clamped by the loop to the duty ra
 
 For `float` and `double` (IQ has no NaN or infinity), a tick whose mechanical angle, phase current, command or current reference is NaN or
 infinite outputs the zero vector: every duty is 0.5. The setters accept the value and stay chainable, and the next finite tick resumes.
-A stopped loop also outputs 0.5. A tick that does not step the loop clears the limit readouts (`VoltageLimited()`, `MtpaLimited()`).
+A stopped loop also outputs 0.5. A tick that does not step the loop clears the limit readouts (`VoltageLimited()`, `MtpaLimited()`),
+and the speed modules' previous angle: the first finite tick after it has no speed.
 
 ## Members
 
@@ -54,7 +55,7 @@ A stopped loop also outputs 0.5. A tick that does not step the loop clears the l
 | `SetPhaseCurrents(T a, T b)` | when `CurrentSense` is in the chain | the raw phase currents of the tick, returns `Loop&` |
 | `SetCurrentOffset(T a, T b)`, `SetCurrentGain(T a, T b)` | when `CurrentSense` is in the chain | the run-time calibration, returns `ResultStatus` |
 | `SetBusVoltage(T volts)` | when `BusCompensation` is in the chain | the measured bus voltage, returns `ResultStatus` |
-| `Resolve()` | always | one tick: the angle source, the torque path, the modulator, then the clamp of the duties to [0, 1]. Returns `Loop&` |
+| `Resolve()` | always | one tick: the steps of the roles in the order of the tick order below, then the clamp of the duties to [0, 1]. Returns `Loop&` |
 | `Get() const` | always | the duties of the last tick, as `LoopOut<T>` with `T duty[3]` |
 | `Start()` | always | the loop runs on the next `Resolve` (the default); the first tick after it has no previous angle, so it has no speed |
 | `Stop()` | always | the duties are held at 0.5 until `Start` |
@@ -64,14 +65,20 @@ A stopped loop also outputs 0.5. A tick that does not step the loop clears the l
 
 ## Tick order
 
-`Resolve()` runs each step only when its module is in the chain:
+`Resolve()` runs the steps of the roles in this order. A role runs only the modules that are in the chain:
 
-1. Angle source: `AbsoluteSensor` gives `theta = wrap((mechanical - zero) * pole pairs)`. The wrap is `x - floor(x)` for float and
+1. Currents: `CurrentSense` corrects the raw phase currents by their offsets and gains, and gives the stationary currents `alpha` and
+   `beta`. It reads no angle.
+2. Angle source: `AbsoluteSensor` gives `theta = wrap((mechanical - zero) * pole pairs)`. The wrap is `x - floor(x)` for float and
    the low bits of the raw value for IQ.
-2. Torque path: `VoltageMode` sets `vd = 0` and `vq = command`.
-3. Modulator: `SinePwm` gives `alpha = vd cos theta - vq sin theta`, `beta = vd sin theta + vq cos theta`, the phases
-   `a = alpha`, `b = -alpha/2 + sqrt3/2 beta`, `c = -alpha/2 - sqrt3/2 beta`, and the duties `0.5 + phase`.
-4. The duties are clamped to [0, 1].
+3. Angle join: no module has this role yet.
+4. Sensing: `Alignment` holds the angle at 0.75 turn while its procedure runs, and sets the zero offset on its last tick.
+5. Loops: `Position`, then `SpeedLoop` or `SpeedScale`, then `FieldWeakening` and `Mtpa` (see [LoopBuilder](LoopBuilder.md)).
+6. Torque path: `VoltageMode` sets `vd = 0` and `vq = command`; `CurrentLoop` runs its controllers and sets `vd` and `vq`.
+7. Modulator: `SinePwm` gives `alpha = vd cos theta - vq sin theta`, `beta = vd sin theta + vq cos theta`, the phases
+   `a = alpha`, `b = -alpha/2 + sqrt3/2 beta`, `c = -alpha/2 - sqrt3/2 beta`, and the duties `0.5 + phase`. `SpaceVector` is the other modulator, in the same role.
+8. Bus: `BusCompensation` scales the duties about 0.5 by nominal over measured bus voltage.
+9. The duties are clamped to [0, 1].
 
 The equations are the inverse Park and inverse Clarke transformations (Krause, Wasynczuk, Sudhoff and Pekarek, *Analysis of
 Electric Machinery and Drive Systems*, 3rd ed.), and the linear sine PWM of Holtz, "Pulsewidth modulation for electronic power
@@ -85,9 +92,11 @@ The setters of a module are present only when the module is in the chain: a loop
 | Module | Role | Page |
 |---|---|---|
 | `AbsoluteSensor(polePairs)`, `Zero(turns)` | angle source | [AbsoluteSensor](Modules/Angle/AbsoluteSensor.md) |
+| `Handover(HandoverConfig)` | angle join | [Handover](Modules/Angle/Handover.md) |
 | `VoltageMode()` | torque path | [VoltageMode](Modules/Torque/VoltageMode.md) |
 | `SinePwm()` | modulator | [SinePwm](Modules/Modulation/SinePwm.md) |
 | `LibraryTrig()` | option, float only | [LibraryTrig](Modules/Option/LibraryTrig.md) |
 
-The chain must hold one angle source, one torque path and one modulator. A refused chain does not compile, and the message names the
+The chain must hold one angle source (two with a [Handover](Modules/Angle/Handover.md): a start source and a run source), one torque
+path and one modulator. A refused chain does not compile, and the message names the
 module, for example `FOC: the loop needs one modulator`.

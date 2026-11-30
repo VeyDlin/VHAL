@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/MeasuredAngle.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedLoop.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedState.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
@@ -75,10 +76,10 @@ struct SpeedScaleOf : SpeedScale {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<SpeedScaleOf>(bus);
-		if (!data.Measure(state.theta, config.ratio)) {
+		if (!data.measure.Measure(MeasuredAngle<Chain>(state, bus), config.ratio)) {
 			return;
 		}
-		data.controller.SetReference(data.reference).SetFeedback(data.speed).Resolve();
+		data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();
 		typename Chain::template Found<Tag::VoltageMode>::template Data<T, Chain>& voltage =
 			LoopAccess::template DataOf<typename Chain::template Found<Tag::VoltageMode>>(bus);
 		voltage.command = data.controller.Get();
@@ -88,6 +89,20 @@ struct SpeedScaleOf : SpeedScale {
 	template<typename Bus>
 	static constexpr void Reset(Bus& bus) {
 		LoopAccess::template DataOf<SpeedScaleOf>(bus).Reset();
+	}
+
+
+	// Called when the loop starts after Stop: the first tick after it has no previous angle, so it has no speed.
+	template<typename Bus>
+	static constexpr void Restart(Bus& bus) {
+		LoopAccess::template DataOf<SpeedScaleOf>(bus).measure.Restart();
+	}
+
+
+	// A tick that does not step the loop drops the angle it last measured: the first finite tick after it has no speed.
+	template<typename Bus>
+	static constexpr void Halt(Bus& bus) {
+		Restart(bus);
 	}
 };
 

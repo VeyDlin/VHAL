@@ -61,12 +61,7 @@ public:
 		auto step = [&]<typename Module>() {
 			Module::Step(config, state, *this);
 		};
-		StepOrder<Config, ModuleList>::template Run<Role::angleSource>(step);
-		StepOrder<Config, ModuleList>::template Run<Role::sensing>(step);
-		StepOrder<Config, ModuleList>::template Run<Role::loops>(step);
-		StepOrder<Config, ModuleList>::template Run<Role::torque>(step);
-		StepOrder<Config, ModuleList>::template Run<Role::modulation>(step);
-		StepOrder<Config, ModuleList>::template Run<Role::bus>(step);
+		StepOrder<Config, ModuleList>::Tick(step);
 
 		for (ValueType& duty : state.duty) {
 			if (duty < ValueType(0)) {

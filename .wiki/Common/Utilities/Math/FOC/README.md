@@ -231,21 +231,58 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | smallest loop, IQ<24, 64> | 748 | 36 | 956 | 36 |
 | smallest loop, float, space vector in place of the sine PWM | 936 | 36 | 4872 | 36 |
 | smallest loop, IQ<24, 64>, with bus voltage compensation | 896 | 44 | 1140 | 44 |
-| smallest loop, IQ<24, 64>, with two-shunt current sensing | 1120 | 68 | 1364 | 68 |
+| smallest loop, IQ<24, 64>, with two-shunt current sensing | 1116 | 68 | 1360 | 68 |
 | smallest current loop with Mtpa, IQ<24, 64> | 1672 | 144 | 2096 | 144 |
 | typical current loop, float, two PI controllers | 1228 | 136 | 6112 | 136 |
-| typical current loop, IQ<24, 64>, two PI controllers | 1576 | 136 | 1900 | 136 |
-| current loop with decoupling, IQ<24, 64> | 1844 | 144 | 2292 | 144 |
-| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3024 | 152 | 3216 | 152 |
-| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1316 | 124 | 1620 | 124 |
-| typical speed loop, IQ<24, 64>, current loop and speed loop | 1908 | 192 | 2380 | 192 |
-| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3708 | 276 | 3996 | 276 |
-| current loop with Mtpa and decoupling, IQ<24, 64> | 1960 | 152 | 2460 | 152 |
-| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3484 | 208 | 3860 | 208 |
-| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4360 | 336 | 4828 | 336 |
+| typical current loop, IQ<24, 64>, two PI controllers | 1572 | 136 | 1900 | 136 |
+| current loop with decoupling, IQ<24, 64> | 1852 | 144 | 2288 | 144 |
+| largest loop: current loop with decoupling, space vector, bus compensation, IQ<24, 64> | 3024 | 152 | 3212 | 152 |
+| smallest speed track loop: position over speed on the voltage path, IQ<24, 64> | 1328 | 124 | 1632 | 124 |
+| typical speed loop, IQ<24, 64>, current loop and speed loop | 1924 | 192 | 2404 | 192 |
+| largest loop: position over speed over current, decoupling, space vector, bus compensation, IQ<24, 64> | 3720 | 276 | 4004 | 276 |
+| current loop with Mtpa and decoupling, IQ<24, 64> | 1964 | 152 | 2464 | 152 |
+| typical field-weakening loop: current loop with Mtpa and field weakening, decoupling, IQ<24, 64> | 3488 | 208 | 3856 | 208 |
+| largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64> | 4376 | 336 | 4824 | 336 |
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
+| sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 3252 | 248 | 8552 | 248 |
+| absolute-sensor current loop, float, space vector: the same chain with AbsoluteSensor (no observer) | 1328 | 136 | 6224 | 136 |
+| sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 4428 | 248 | 4624 | 248 |
+| absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer) | 1664 | 136 | 2008 | 136 |
+| handover, float: OpenLoop start and AbsoluteSensor run source, with CurrentSense, CurrentLoop and space vector | 2140 | 264 | 7268 | 264 |
+| handover, float: OpenLoop start and SensorlessSmo run source, with CurrentSense, CurrentLoop, SpeedLoop and space vector | 4328 | 432 | 9800 | 432 |
+| handover, IQ<24, 64>: OpenLoop start and SensorlessSmo run source, with CurrentSense, CurrentLoop, SpeedLoop and space vector | 5648 | 432 | 10480 | 432 |
+
+The rows above were moved or added since the table was last measured (at c5dcb62). They were measured at the current head with the size
+test (`FOC -L size -V`); the split of each move between commits is not measured, only attributed to the commits that changed the code of
+that configuration:
+
+- The largest position loop's M0+ text moved from 4012 to 4004 (−8) and the largest field-weakening loop's from 4828 to 4824 (−4). Both
+  contain the speed loop and the decoupling, which read the measured angle since 4127a98, and the speed measure, whose reset is constexpr
+  since 0f2cbe1; the decoupling without a handover keeps its statements (f4814d5).
+- The sensorless IQ<24, 64> M4 text moved from 4424 to 4428 (+4). The change is in `SensorlessSmo.h`: the retune cell and its index
+  (3ff8a76, 71d4600, 2cf6061) and the table's bound (815cbee).
+- The handover rows (8e1ff98 added them to the size test) cost, against the nearest row without the handover: the float absolute handover
+  is +812 M4 text, +128 M4 RAM, +1044 M0+ text and +128 M0+ RAM over the same chain with AbsoluteSensor (1328 / 136 / 6224 / 136; the
+  difference is the OpenLoop start source and the handover). The float sensorless handover is +1076 / +184 / +1248 / +184 over the sensorless
+  float loop without a speed loop (3252 / 248 / 8552 / 248), so it is the open-loop start, the speed loop and the handover together: no row
+  isolates the handover from the speed loop. The IQ<24, 64> sensorless handover is +1220 / +184 / +5856 / +184 over the sensorless IQ<24, 64>
+  loop without a speed loop (4428 / 248 / 4624 / 248). Its M0+ text cost is not analysed.
+
+The rows that cost more than their modules alone:
+
+- Speed reset: `SpeedLoop` and `SpeedScale` reset their speed measure on `Start` and on a tick that does not step the loop. Each speed
+  module costs 12 bytes of M4 text (the speed track, the typical speed loop, the largest position loop and the largest field-weakening
+  loop) and 12 bytes of M0+ text on the voltage path, or 20 bytes on the current path.
+- Speed measure layout: the measure is a member of the speed state, and its fields are reached through that member. The compiler folds
+  the offsets of the inlined measure differently, which makes the M0+ text of the largest position loop 4 bytes shorter and that of the
+  largest field-weakening loop 20 bytes shorter. The operations on the counter, the sum and the flags are the same.
+- Tick layout: `Loop::Resolve` inlines the role tick (`StepOrder::Tick`) into the caller, so the code of the size driver around the loop
+  call changes by a few bytes with its register use and branch encodings. No module's code changes. These rows: M4 text -4 (two-shunt
+  current sensing, typical current loop with IQ), +4 (typical field-weakening loop, Mtpa with decoupling, typical speed loop, largest
+  field-weakening loop), +8 (current loop with decoupling); M0+ text -4 (two-shunt current sensing, current loop with decoupling,
+  largest current loop, typical field-weakening loop), +4 (Mtpa with decoupling, typical speed loop).
 
 The float typical row's RAM is 136 bytes on both CPUs. Its square root is `SquareRoot.h`, so the image has no `errno`, stdio state or
 `__sf` of the library, which `std::sqrt` would link.
@@ -260,9 +297,9 @@ Ten of the twenty loop objects are declared `constinit`: SizeCurrentIq64, SizeCu
 The constexpr PID constructor is qualified: a controller is constant-initialized when it has no schedule, no derivative filter and no settled-event hold. Otherwise the constructor calls `FormScheduleSteps`, `FilterCoefficientsAt` or `HoldSamples`, which are not `constexpr`, so the controller is not constant-initialized (a `constinit` loop with one would not compile). The IQ current loop had a start-up initializer before (`_GLOBAL__sub_I_loop`, which built the PID controllers, the decoupling and the field-weakening constants at
 run time).
 
-Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 116 bytes of M4 text, 168 of M0+ text, and 8 bytes of RAM.
+Mtpa's own cost, the current loop with Mtpa and decoupling less the current loop with decoupling: 112 bytes of M4 text, 176 of M0+ text, and 8 bytes of RAM.
 
-Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3484, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1960), is 1524 bytes, measured by symbol and address in the two images:
+Field weakening, on the Cortex-M4 text: the typical field-weakening row, 3488, less the same loop without FieldWeakening (the current loop with Mtpa and decoupling, 1964), is 1524 bytes, measured by symbol and address in the two images:
 The two parts sum to that difference.
 
 - (a) the 64-bit division helpers, 964 bytes: `__udivmoddi4` (800), `__aeabi_ldivmod` (160) and the zero-divisor handlers with their alignment (4).
@@ -647,21 +684,36 @@ void AdcInterrupt(float phaseA_voltage, float phaseB_voltage, float phaseC_volta
 
 ## Closed-loop scenarios
 
-The closed-loop tests run the loops on the simulated plant of the sourced maxon EC 45 flat 251601 set (`Common/Utilities/Math/Simulation`): a surface PMSM with its rotor, the average inverter, the phase-current sense and a constant load. The harness (`Common/Utilities/Math/FOC/.test/ClosedLoopHarness.h`) takes the loop's three duties each tick, gives the motor the dq voltages they make on the bus, and returns the shaft angle and the phase currents to the loop. Every loop uses the decoupling of the set. The current loop runs at the 20 kHz tick, the speed loop at 500 Hz and the position loop at 100 Hz.
+The closed-loop tests run the loops on the simulated plant of the sourced maxon EC 45 flat 251601 set (`Common/Utilities/Math/Simulation`): a surface PMSM with its rotor, the average inverter, the phase-current sense and a constant load. The harness (`Common/Utilities/Math/FOC/.test/ClosedLoopHarness.h`) takes the loop's three duties each tick, gives the motor the dq voltages they make on the bus, and returns the shaft angle and the phase currents to the loop. Every loop uses the decoupling of the set, except the sensorless start, which runs without it (see the scenario below). The current loop runs at the 20 kHz tick, the speed loop at 500 Hz and the position loop at 100 Hz.
 
 The scenarios compare each loop with an exact discrete model of the same loop (`Common/Utilities/Math/FOC/.test/ClosedLoopModel.h`): the library's controllers mirrored tick by tick in double, with the q plant held over each tick by the matrix exponential. A run differs from the model by the terms the model does not have: the d-current cross terms of the q equation, the Runge-Kutta integrator of the plant, and the rounding of the number type. Each term is bounded before the run, and its effect on a sample is bounded by its size times the l1 sum of the model's impulse response over the earlier ticks. The model has no clamp, so the four linear scenarios (speed step, load step, heavy inertia and position) also check that on no tick does a PI output or a PI integrator reach its limit, the voltage vector reach the modulator's circle of radius 1/2, or the inverter limit act. The integrator is read with the controller's `GetIntegral`.
 
+- `TestLoopHandover.cpp`: the angle handover ([Handover](Modules/Angle/Handover.md)) from an open-loop start to a scripted absolute sensor, in float, double and IQ<24, 64>: the ramp against the acceleration, the join (the joined angle, the measured angle, the speed of each period and the decoupling's steps across the switch, with a quarter-turn load offset), the speed controller's release, the rule's count, the timeout, the refusals, Start and Reset, the references without a speed loop, and the zero offset and the readiness wiring of a `SensorlessSmo` run source (the readout only). The rule against a plant-driven `SensorlessSmo` run source is in `TestClosedSensorlessStart.cpp` (below).
 - `TestClosedSpeedStep.cpp`: a speed step of 40 rad/s on the speed loop over the current loop, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model. The overshoot, the 10 to 90 percent rise and the settling are within the bounds of the model's crossings.
 - `TestClosedLoadStep.cpp`: the speed step with a 2 mN m load torque opposing the rotation from 0.6 s, in double, float and IQ<24, 64>. Every sample is within its bound. The dip depth and time and the return to 1 percent of the reference are within the bounds of the model's.
 - `TestClosedHeavyInertia.cpp`: the rotor inertia times 20 with the speed gains of the speed step, for 5 s, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model, and the model's response to a disturbance decays (the loop is stable).
 - `TestClosedPositionShortWay.cpp`: a position step from 0 to 0.9 turns on the position loop (cyclic input) over the speed loop, for 1 s, in double. Every tick of the shaft angle and of the speed is within its bound of the model. The shaft takes the short way, -0.1 turns, and its final angle is within the model's residual plus the bound.
+- `TestClosedSensorless.cpp`: the sensorless angle ([SensorlessSmo](Modules/Angle/SensorlessSmo.md)) at 300 rad/s mechanical on the plant
+  with a rotor of 1000 times the inertia, in float, double and IQ<24, 64>. The stator voltage is held in the stator frame over each tick
+  (`Pmsm::SetStationaryVoltage`), and the estimator is fed the same command. The transfer comes from the build's table. After the observer
+  settles, the angle error is within 2.92e-5 turn (float), 3.11e-5 turn (IQ24) and 2.89e-5 turn (double) of the plant's angle; the bounds,
+  the table's interpolation term among them, are derived in the test's header. The run's IsConverged is true at the end (its speed is
+  above the floor). The uncompensated angle lags by 0.044 turn. The boundary-layer margin of
+  the run is 4.3.
+- `TestClosedSensorlessStart.cpp`: the sensorless start on the same plant, with a calibrated phase sense, without decoupling, in float,
+  double and IQ<24, 64>: an open-loop start from rest, the handover to the observer, the join, the speed loop at 60 rad/s mechanical and a
+  load step. The observer's angle after the join is within its bound on the plant's speed, every tick; the steady windows before the load
+  step and after its return are within the model's settled error; the load step's transient is printed against the model's response. The
+  start with a current too low to drag the rotor fails at its timeout. The checks are listed in [Handover](Modules/Angle/Handover.md#the-closed-loop-start).
+  `TestClosedHoldLimit.cpp` checks the inverter's limit under the stationary hold (no false ticks on the nominal bus, and the limit seen
+  on a 4 V bus).
 - `TestClosedFieldWeakening.cpp`: field weakening at 620 rad/s mechanical, 1.25 times the base speed of 496 rad/s, with a 9.6 V limit, in double, float and IQ<24, 64>. Two runs.
   - (a) At the operating point. The loop starts at its equilibrium: the speed at its reference, iq zero (no load torque), id at the field weakening bound, and the dq voltages the plant needs with its resistance. Every state is set to that equilibrium (the plant's speed and d current through the builder's setters `InitialSpeed` and `InitialCurrents`, the loop's integrators through the PI's tracking, the held references, the angle histories). The run holds for 0.1 s, then steps the speed reference by 1 percent (6.2 rad/s mechanical), still in field weakening. At every tick the speed, the d and q currents, the q reference and the applied voltage are within their bounds of a linearized model of the loop (`Common/Utilities/Math/FOC/.test/ClosedLoopOperatingPoint.h`). The model's terms are the plant's linear part, held exactly over a tick, and the linear parts of the PI controllers, the decoupling and the bound. The terms it does not have are the second-order terms of the bound, the residual of the plant's and the decoupling's cross products over a tick, the Runge-Kutta error of the plant, and the rounding of each operation. The d current bound is about 0.015 A. The d current check fails for a voltage limit 0.5 percent high, which moves the d current by 0.034 A, and for a flux linkage in the loop's decoupling 1 percent high, which moves it by 0.095 A.
   - (b) From rest. The start-up reaches the limit from rest, where the speed PI saturates, so no linear model bounds it. At every tick the d reference never exceeds the bound recomputed from the loop's own speed estimate and q reference, the limit flag agrees with that recomputation, and no inverter clamp acts.
 
   The ellipse has no resistance (FieldWeakening.h), so the voltage stays 0.41 percent above the limit at the operating point, the stator drop it leaves out. That excess is at most 2 percent up to 1.8 times the base speed, a fact of the ellipse without resistance.
 
-Not built: the open-loop start followed by a switch to the absolute sensor, since the builder takes one angle source. Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
+Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
 
 ## Complete Examples
 

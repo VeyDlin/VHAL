@@ -381,7 +381,7 @@ inline void OpStep(OpState& x, const OpGains& g, const OpPlant& plant, const OpC
 	const double thetaM = x.theta + c[opChMeasAngle];
 	const double s = thetaM - x.prev;
 
-	// The speed loop (SpeedState::Measure and SpeedLoop): the sum over the period includes this tick; at the period's end the controller runs.
+	// The speed loop (SpeedMeasure::Measure and SpeedLoop): the sum over the period includes this tick; at the period's end the controller runs.
 	if (periodEnd) {
 		const double total = x.sum + s + c[opChSum];
 		const double error = refStep + c[opChRef] - total;

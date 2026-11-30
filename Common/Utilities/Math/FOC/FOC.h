@@ -1,11 +1,14 @@
 #pragma once
 #include <Utilities/CompileTime/TypeList.h>
+#include <Utilities/DataTypes.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SinePwm.h>
 #include <Utilities/Math/FOC/Modules/Angle/Alignment.h>
 #include <Utilities/Math/FOC/Modules/Angle/OpenLoop.h>
 #include <Utilities/Math/FOC/Modules/Angle/ResolverAngle.h>
+#include <Utilities/Math/FOC/Modules/Angle/SensorlessSmo.h>
+#include <Utilities/Math/FOC/Modules/Angle/Handover.h>
 #include <Utilities/Math/FOC/Modules/Option/LibraryTrig.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
 #include <Utilities/Math/FOC/Modules/Modulation/SpaceVector.h>
@@ -44,6 +47,8 @@ using ModuleList = TypeList::List<
 	Tag::Mtpa,
 	Tag::ResolverAngle,
 	Tag::OpenLoop,
+	Tag::SensorlessSmo,
+		Tag::Handover,
 	Tag::Alignment>;
 
 
@@ -73,6 +78,20 @@ struct StepOrder<Chain, TypeList::List<Tags...>> {
 	template<Role Played, typename Step>
 	static constexpr void Run(Step& step) {
 		(RunOne<Played, Tags>(step), ...);
+	}
+
+
+	// One tick: the steps of every role, in the order of the roles.
+	template<typename Step>
+	static _AInline constexpr void Tick(Step& step) {
+		Run<Role::currents>(step);
+		Run<Role::angleSource>(step);
+		Run<Role::angleJoin>(step);
+		Run<Role::sensing>(step);
+		Run<Role::loops>(step);
+		Run<Role::torque>(step);
+		Run<Role::modulation>(step);
+		Run<Role::bus>(step);
 	}
 
 

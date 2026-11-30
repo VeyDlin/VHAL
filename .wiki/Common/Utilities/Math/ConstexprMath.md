@@ -45,6 +45,37 @@ constexpr float overflowed = ConstexprMath::Exponential<float>(89.0f);  // +infi
 constexpr double underflowed = ConstexprMath::Exponential<double>(-709.0); // 0
 ```
 
+## Expm1
+
+`ConstexprMath::Expm1<T>(x)` returns e^x - 1, without the loss of digits that e^x - 1 has for small x. For |x| <= 1/2 it is x times the series (e^x - 1) / x = sum of x^n / (n + 1)!, cut after x^14 and summed by Horner's rule. The truncation is at most x^15 / 16! relative to the sum, about 1e-18 at |x| = 1/2. Above 1/2 in magnitude it is `Exponential(x) - 1`, which has no cancellation there.
+
+Accuracy: the relative error against `std::expm1` is below 2e-15 for `double` over [-1/2, 1/2] and below 1e-13 over [-3, 3] outside it (the error of `Exponential`), and below 2e-6 for `float` over [-1/2, 1/2]. The measured maxima are 4.4e-16 (double, [-1/2, 1/2]), 1.2e-7 (float, [-1/2, 1/2]) and 4.4e-16 (double, [1/2, 3]).
+
+## Sine and Cosine
+
+`ConstexprMath::Sine<T>(x)` and `Cosine<T>(x)` are the sine and the cosine of any finite x with |x| below 2^20. The argument is reduced to r = x - k pi / 2 with |r| <= pi / 4, and the quadrant k mod 4 selects the series of the `Tangent` helpers.
+
+Accuracy: the absolute error is below 1e-15 for `double` over |x| <= 2 pi. The reduction subtracts k times pi / 2 rounded to the type, an error of at most 4 half ulps of pi / 2 (4.4e-16) for |x| <= 2 pi, and the series add a rounding of about 3e-16. The measured maximum is 3.3e-16. For `float` the measured bound is 2e-6.
+
+## SquareRoot
+
+`ConstexprMath::SquareRoot<T>(x)` scales x by exact powers of 4 into the mantissa range [1/4, 4), takes Newton's iteration from 1 on the mantissa for 16 steps, and multiplies back by the power of 2 of the scale. For x <= 0 it returns zero. Every positive finite x is scaled, subnormal ones included.
+
+Accuracy: the relative error is below 4e-16 for `double` over [1e-6, 1e6] (measured 2.2e-16), and below 4e-16 at the extremes (the smallest subnormal, the smallest normal, the largest finite, and 2^-244, 2^-1000, 2^250, 2^300, 2^1000, 2^1023). For `float` it is below 1.2e-7 at its extremes.
+
+## Arctangent and Arctangent2
+
+`ConstexprMath::Arctangent<T>(x)` is atan(x) for any x. For |x| above 1 it is pi / 2 - atan(1 / x). For 0 <= x <= 1 it halves the angle twice with atan(x) = 2 atan(x / (1 + sqrt(1 + x^2))): the first reduction gives y <= tan(pi / 8) = 0.4142, the second y <= tan(pi / 16) = 0.1989, and atan(x) = 4 atan(y). The series atan(y) = y sum (-y^2)^n / (2n + 1) is cut after n = 11; with s = y^2 <= 0.0396 the omitted terms are below 1e-17.
+
+Accuracy: the absolute error is below 1e-15 for `double` over [-100, 100] (measured 4.4e-16) and below 1e-6 for `float` (measured 2.2e-7). The error is at most one ulp of the result per reduction, as each square root is within an ulp.
+
+`ConstexprMath::Arctangent2<T>(y, x)` is atan2(y, x) in (-pi, pi], with the branch cut on the negative x axis, as for `std::atan2`. The accuracy is that of `Arctangent` with the quotient y / x rounded once: below 1e-15 for `double` over the grid of [-3, 3]^2 in the test.
+
+```cpp
+constexpr double angle = ConstexprMath::Arctangent2<double>(1.0, -1.0); // 3 pi / 4
+constexpr double sine = ConstexprMath::Sine<double>(3.141592653589793 / 6.0); // 0.5
+```
+
 ## Where it is used
 
-The biquad designs in `Utilities/Math/Filter/Biquad.h` take the tangent for the pre-warped frequency and the exponential for the peaking gain. A shape that does not use the exponential does not link it.
+The biquad designs in `Utilities/Math/Filter/Biquad.h` take the tangent for the pre-warped frequency and the exponential for the peaking gain. The FOC observer's constants take the exponential and `Expm1` at build, and the sensorless angle's transfer table takes the sine, cosine, `Arctangent2` and `SquareRoot`, all at build time. A shape that does not use them does not link them.

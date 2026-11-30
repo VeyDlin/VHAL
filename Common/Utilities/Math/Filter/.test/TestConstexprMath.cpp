@@ -154,10 +154,201 @@ void CheckExponentialAtCompileTime() {
 }
 
 
+// The largest relative error of ConstexprMath::Expm1<T> against std::expm1 over the grid of [lower, upper]. A grid point at x = 0 has
+// a zero reference, where the relative error is 0 / 0: the comparison is false for NaN, so that point is not counted.
+template<std::floating_point T>
+double MaxExpm1Error(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int step = 0; step <= steps; ++step) {
+		double x = lower + (upper - lower) * step / steps;
+		T value = static_cast<T>(x);
+		double reference = std::expm1(static_cast<double>(value));
+		double error = std::fabs(static_cast<double>(ConstexprMath::Expm1<T>(value)) - reference) / std::fabs(reference);
+		if (error > worst) {
+			worst = error;
+		}
+	}
+	return worst;
+}
+
+
+void CheckExpm1SmallDouble() {
+	// The series region: the relative error is a few roundings of the series (14 terms) and the product.
+	VHAL_CHECK(MaxExpm1Error<double>(-0.5, 0.5, 20000) <= 2e-15);
+	VHAL_CHECK(MaxExpm1Error<double>(1e-12, 0.5, 2000) <= 2e-15);
+}
+
+
+void CheckExpm1SmallFloat() {
+	VHAL_CHECK(MaxExpm1Error<float>(-0.5, 0.5, 20000) <= 2e-6);
+}
+
+
+void CheckExpm1Beyond() {
+	VHAL_CHECK(MaxExpm1Error<double>(-3.0, -0.5, 4000) <= 1e-13);
+	VHAL_CHECK(MaxExpm1Error<double>(0.5, 3.0, 4000) <= 1e-13);
+}
+
+
+void CheckExpm1AtCompileTime() {
+	constexpr double value = ConstexprMath::Expm1<double>(1e-3);
+	VHAL_CHECK_NEAR(value, std::expm1(1e-3), 1e-18);
+}
+
+
+// The largest absolute error of ConstexprMath::Sine<T> and Cosine<T> against the library over [lower, upper].
+template<std::floating_point T>
+double MaxTrigError(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int step = 0; step <= steps; ++step) {
+		double x = lower + (upper - lower) * step / steps;
+		T value = static_cast<T>(x);
+		double sineError = std::fabs(static_cast<double>(ConstexprMath::Sine<T>(value)) - std::sin(static_cast<double>(value)));
+		double cosineError = std::fabs(static_cast<double>(ConstexprMath::Cosine<T>(value)) - std::cos(static_cast<double>(value)));
+		worst = std::fmax(worst, std::fmax(sineError, cosineError));
+	}
+	return worst;
+}
+
+
+void CheckSineCosineDouble() {
+	VHAL_CHECK(MaxTrigError<double>(-2.0 * pi, 2.0 * pi, 40000) <= 1e-15);
+}
+
+
+void CheckSineCosineFloat() {
+	VHAL_CHECK(MaxTrigError<float>(-2.0 * pi, 2.0 * pi, 40000) <= 2e-6);
+}
+
+
+void CheckSineCosineAtCompileTime() {
+	constexpr double value = ConstexprMath::Sine<double>(pi / 6.0);
+	VHAL_CHECK_NEAR(value, 0.5, 1e-15);
+}
+
+
+// The largest absolute error of ConstexprMath::SquareRoot<T> (relative to the root) and Arctangent<T> over [lower, upper].
+template<std::floating_point T>
+double MaxSquareRootError(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int step = 0; step <= steps; ++step) {
+		double x = lower + (upper - lower) * step / steps;
+		T value = static_cast<T>(x);
+		double reference = std::sqrt(static_cast<double>(value));
+		double error = std::fabs(static_cast<double>(ConstexprMath::SquareRoot<T>(value)) - reference) / reference;
+		worst = std::fmax(worst, error);
+	}
+	return worst;
+}
+
+
+template<std::floating_point T>
+double MaxArctangentError(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int step = 0; step <= steps; ++step) {
+		double x = lower + (upper - lower) * step / steps;
+		T value = static_cast<T>(x);
+		double error = std::fabs(static_cast<double>(ConstexprMath::Arctangent<T>(value)) - std::atan(static_cast<double>(value)));
+		worst = std::fmax(worst, error);
+	}
+	return worst;
+}
+
+
+template<std::floating_point T>
+double MaxArctangent2Error(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int i = 0; i <= steps; ++i) {
+		for (int j = 0; j <= steps; ++j) {
+			double y = lower + (upper - lower) * i / steps;
+			double x = lower + (upper - lower) * j / steps;
+			if (x == 0.0 && y == 0.0) {
+				continue;
+			}
+			T yValue = static_cast<T>(y);
+			T xValue = static_cast<T>(x);
+			double error = std::fabs(static_cast<double>(ConstexprMath::Arctangent2<T>(yValue, xValue))
+				- std::atan2(static_cast<double>(yValue), static_cast<double>(xValue)));
+			worst = std::fmax(worst, error);
+		}
+	}
+	return worst;
+}
+
+
+void CheckSquareRootDouble() {
+	VHAL_CHECK(MaxSquareRootError<double>(1e-6, 1e6, 20000) <= 4e-16);
+	VHAL_CHECK_NEAR(ConstexprMath::SquareRoot<double>(0.0), 0.0, 0.0);
+}
+
+
+// The extremes of the range: the smallest subnormal, the smallest normal, the largest finite, and the powers of two on both sides of
+// the scaling's limits. The relative error against std::sqrt is at most 4e-16 for every one of them.
+void CheckSquareRootExtremes() {
+	const double values[] = {
+		std::numeric_limits<double>::denorm_min(),
+		std::numeric_limits<double>::min(),
+		std::numeric_limits<double>::max(),
+		std::ldexp(1.0, -244),
+		std::ldexp(1.0, -1000),
+		std::ldexp(1.0, 250),
+		std::ldexp(1.0, 300),
+		std::ldexp(1.0, 1000),
+		std::ldexp(1.0, 1023),
+	};
+	for (double value : values) {
+		double relative = std::fabs(ConstexprMath::SquareRoot<double>(value) - std::sqrt(value)) / std::sqrt(value);
+		VHAL_CHECK(relative <= 4e-16);
+	}
+	const float floatValues[] = {
+		std::numeric_limits<float>::denorm_min(),
+		std::numeric_limits<float>::min(),
+		std::numeric_limits<float>::max(),
+		std::ldexp(1.0f, -120),
+		std::ldexp(1.0f, 120),
+	};
+	for (float value : floatValues) {
+		double relative = std::fabs(static_cast<double>(ConstexprMath::SquareRoot<float>(value)) - std::sqrt(static_cast<double>(value)))
+			/ std::sqrt(static_cast<double>(value));
+		VHAL_CHECK(relative <= 1.2e-7);
+	}
+}
+
+
+void CheckArctangentDouble() {
+	VHAL_CHECK(MaxArctangentError<double>(-100.0, 100.0, 40000) <= 1e-15);
+	VHAL_CHECK(MaxArctangent2Error<double>(-3.0, 3.0, 300) <= 1e-15);
+}
+
+
+void CheckArctangentFloat() {
+	VHAL_CHECK(MaxArctangentError<float>(-100.0, 100.0, 40000) <= 1e-6);
+	VHAL_CHECK(MaxArctangent2Error<float>(-3.0, 3.0, 300) <= 1e-6);
+}
+
+
+void CheckArctangentAtCompileTime() {
+	constexpr double value = ConstexprMath::Arctangent2<double>(1.0, -1.0);
+	VHAL_CHECK_NEAR(value, 3.0 * pi / 4.0, 1e-15);
+}
+
+
 }
 
 
 int main() {
+	CheckExpm1SmallDouble();
+	CheckExpm1SmallFloat();
+	CheckExpm1Beyond();
+	CheckExpm1AtCompileTime();
+	CheckSineCosineDouble();
+	CheckSineCosineFloat();
+	CheckSineCosineAtCompileTime();
+	CheckSquareRootDouble();
+	CheckSquareRootExtremes();
+	CheckArctangentDouble();
+	CheckArctangentFloat();
+	CheckArctangentAtCompileTime();
 	CheckTangentFloatUpToQuarterPi();
 	CheckTangentFloatAboveQuarterPi();
 	CheckTangentDoubleUpToOnePointFour();

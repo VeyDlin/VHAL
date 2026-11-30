@@ -2,6 +2,8 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/MeasuredAngle.h>
+#include <Utilities/Math/FOC/Modules/Angle/Handover.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedState.h>
 #include <Utilities/Math/FOC/Modules/Torque/CurrentLoop.h>
 #include <Utilities/Math/IQMath/IQ.h>
@@ -11,7 +13,7 @@
 
 
 // The speed loop of a current torque path: a speed PI whose output is the q-axis current reference of CurrentLoop. The speed is
-// the electrical angle change of the ticks, summed over a period of `ratio` ticks (SpeedState.h); the controller runs once per
+// the electrical angle change of the ticks, summed over a period of `ratio` ticks (SpeedMeasure.h); the controller runs once per
 // period, so the period is the controller's FixedRate, and the loop's tick rate is that rate times ratio.
 //
 // The units are turns per period, so the gains are per unit of current per turn of the period, and the controller's output is the
@@ -88,12 +90,30 @@ struct SpeedLoopOf : SpeedLoop {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<SpeedLoopOf>(bus);
-		if (!data.Measure(state.theta, config.ratio)) {
-			return;
-		}
-		data.controller.SetReference(data.reference).SetFeedback(data.speed).Resolve();
+		bool ended = data.measure.Measure(MeasuredAngle<Chain>(state, bus), config.ratio);
 		typename Chain::template Found<Tag::CurrentLoop>::template Data<T, Chain>& current =
 			LoopAccess::template DataOf<typename Chain::template Found<Tag::CurrentLoop>>(bus);
+		if constexpr (Chain::template Has<Tag::Handover>) {
+			typename Tag::Handover::template Data<T, Chain>& handover = LoopAccess::template DataOf<Tag::Handover>(bus);
+			if (handover.holdIq) {
+				// The handover holds the iq at the start current. The controller does not run while it holds, but its tracking follows
+				// the held value. At the first period end after the join starts, the tracking is still on for the one run, so the output
+				// is the held iq; then the tracking is released and the loop takes the iq.
+				data.controller.SetTracking(true, handover.heldCurrent);
+				if (!ended || (handover.phase != HandoverPhase::joining && handover.phase != HandoverPhase::running)) {
+					return;
+				}
+				data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();
+				data.controller.SetTracking(false, T(0));
+				handover.holdIq = false;
+				current.iqReference = data.controller.Get();
+				return;
+			}
+		}
+		if (!ended) {
+			return;
+		}
+		data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();
 		current.iqReference = data.controller.Get();
 	}
 
@@ -101,6 +121,20 @@ struct SpeedLoopOf : SpeedLoop {
 	template<typename Bus>
 	static constexpr void Reset(Bus& bus) {
 		LoopAccess::template DataOf<SpeedLoopOf>(bus).Reset();
+	}
+
+
+	// Called when the loop starts after Stop: the first tick after it has no previous angle, so it has no speed.
+	template<typename Bus>
+	static constexpr void Restart(Bus& bus) {
+		LoopAccess::template DataOf<SpeedLoopOf>(bus).measure.Restart();
+	}
+
+
+	// A tick that does not step the loop drops the angle it last measured: the first finite tick after it has no speed.
+	template<typename Bus>
+	static constexpr void Halt(Bus& bus) {
+		Restart(bus);
 	}
 };
 
@@ -152,7 +186,7 @@ struct SpeedRuntime {
 	// The measured speed of the last period, in turns per period.
 	T GetSpeed() {
 		Self& self = static_cast<Self&>(*this);
-		return LoopAccess::template DataOf<Module>(self).speed;
+		return LoopAccess::template DataOf<Module>(self).measure.speed;
 	}
 };
 
