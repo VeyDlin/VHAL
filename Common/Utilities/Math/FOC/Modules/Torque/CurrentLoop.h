@@ -146,9 +146,15 @@ struct CurrentLoopOf : CurrentLoop {
 
 		if constexpr (coupled) {
 			const typename Decoupling::template Config<T>& coupling = chain;
-			T angle = MeasuredAngle<Chain>(state, bus);
-			T turns = data.primed ? WrapTurns<T>(angle - data.previous) : T(0);
-			data.previous = angle;
+			T turns = T(0);
+			if constexpr (Chain::template Has<Tag::Handover>) {
+				T angle = MeasuredAngle<Chain>(state, bus);
+				turns = data.primed ? WrapTurns<T>(angle - data.previous) : T(0);
+				data.previous = angle;
+			} else {
+				turns = data.primed ? WrapTurns<T>(state.theta - data.previous) : T(0);
+				data.previous = state.theta;
+			}
 			data.primed = true;
 			if constexpr (IQType<T>) {
 				// Each axis is one wide sum, saturated once. Every operand is a product with the speed first, so no intermediate leaves
