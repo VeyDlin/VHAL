@@ -10,15 +10,20 @@
 // section 22). The code lives here once. A family derives the adapter from USBDwc2<Family> and supplies the Family policy:
 //   EndpointCount        IN and OUT endpoints of the core, endpoint 0 included (4 on the F4)
 //   FifoWords            32-bit words of dedicated FIFO RAM (320 on the F4, RM0383 section 22.1)
-//   RxFifoWords          words of the shared receive FIFO that the port sets at initialization (64, section 1.7 of the design)
+//   RxFifoWords          words of the shared receive FIFO, at the start of the FIFO RAM (64 on the F4)
 //   IsClockEnabled()     the peripheral clock is on; the registers cannot be read or written otherwise
 //   ReadRegister(address), WriteRegister(address, value)   32-bit register accesses at an absolute address
 //   ReadFifo(address), WriteFifo(address, value)           32-bit accesses to the data FIFOs (any FIFO address reads the receive FIFO)
 //
 // Interrupts: IrqHandler() serves the whole controller; the application calls it from the OTG_FS_IRQn vector only.
 //
-// This revision implements the core reset, the device mode, the soft connect, the bus reset, the enumeration speed and the
-// start-of-frame event. The endpoint and transfer members are not implemented yet and return notSupported.
+// The TX FIFO of each IN endpoint is a block of the FIFO RAM above the receive FIFO, placed first-fit when the endpoint opens and
+// released when the endpoint closes. An armed endpoint is disabled by the core, so its close completes in the interrupt: the block is
+// released at the disable completion, and the outgoing OUT endpoints use the global OUT NAK for it (RM0383 section 22.17).
+//
+// This revision implements the core reset, the device mode, the soft connect, the bus reset, the enumeration speed, the
+// start-of-frame event, the endpoint open and close, and the FIFO allocation. The transfers, the control stages and the stall are
+// not implemented yet and return notSupported.
 
 
 // Offsets from the peripheral base, in bytes, as in the CMSIS header stm32f411xe.h (USB_OTG_GlobalTypeDef, USB_OTG_DeviceTypeDef,
@@ -60,6 +65,9 @@ struct USBDwc2Register {
 struct USBDwc2Bit {
 	static constexpr uint32 GahbcfgGint = 1U << 0;
 	static constexpr uint32 GrstctlCsrst = 1U << 0;
+	static constexpr uint32 GrstctlRxfflsh = 1U << 4;
+	static constexpr uint32 GrstctlTxfflsh = 1U << 5;
+	static constexpr uint32 GrstctlTxfnumShift = 6;
 	static constexpr uint32 GrstctlAhbidl = 1U << 31;
 	static constexpr uint32 GusbcfgTrdtShift = 10;
 	static constexpr uint32 GusbcfgTrdtMask = 0xFU;
@@ -68,18 +76,38 @@ struct USBDwc2Bit {
 	static constexpr uint32 GccfgNovbussens = 1U << 21;
 	static constexpr uint32 GintstsCmod = 1U << 0;
 	static constexpr uint32 GintstsSof = 1U << 3;
+	static constexpr uint32 GintstsGonakeff = 1U << 7;
 	static constexpr uint32 GintstsUsbrst = 1U << 12;
 	static constexpr uint32 GintstsEnumdne = 1U << 13;
+	static constexpr uint32 GintstsIepint = 1U << 18;
+	static constexpr uint32 GintstsOepint = 1U << 19;
 	static constexpr uint32 DcfgDspdFull48 = 0x3U;
 	static constexpr uint32 DcfgDadMask = 0x7FU << 4;
 	static constexpr uint32 DctlRwusig = 1U << 0;
 	static constexpr uint32 DctlSdis = 1U << 1;
+	static constexpr uint32 DctlSgonak = 1U << 9;
+	static constexpr uint32 DctlCgonak = 1U << 10;
 	static constexpr uint32 DstsEnumspdShift = 1;
 	static constexpr uint32 DstsEnumspdMask = 0x3U;
 	static constexpr uint32 DstsEnumspdFull48 = 0x3U;
 	static constexpr uint32 DstsFnsofShift = 8;
 	static constexpr uint32 DstsFnsofMask = 0x7FFU;
+	static constexpr uint32 DieptxfDepthShift = 16;
+	// The TXFNUM value that flushes every TX FIFO.
+	static constexpr uint32 FifoSelectAll = 0x10;
+	static constexpr uint32 DaintOutShift = 16;
+	static constexpr uint32 EpMpsizMask = 0x7FFU;
+	static constexpr uint32 EpTypeShift = 18;
 	static constexpr uint32 EpUsbaep = 1U << 15;
+	static constexpr uint32 EpStall = 1U << 21;
+	static constexpr uint32 EpTxfnumShift = 22;
+	static constexpr uint32 EpSnak = 1U << 27;
+	static constexpr uint32 EpEpdis = 1U << 30;
+	static constexpr uint32 EpEpena = 1U << 31;
+	static constexpr uint32 EpTypeBulk = 0x2U;
+	static constexpr uint32 EpTypeInterrupt = 0x3U;
+	static constexpr uint32 IntXfrc = 1U << 0;
+	static constexpr uint32 IntEpdisd = 1U << 1;
 };
 
 
@@ -88,6 +116,7 @@ struct USBDwc2Timing {
 	static constexpr uint32 TurnaroundAhb96Mhz = 0x6;
 	static constexpr uint32 CoreResetTimeoutMs = 10;
 	static constexpr uint32 DeviceModeWaitMs = 25;
+	static constexpr uint32 FifoFlushTimeoutMs = 10;
 	// A bounded wait ends after this many register reads even when the tick does not move, so a dead clock gives notReady.
 	static constexpr uint32 MaxPolls = 100000;
 };
@@ -99,7 +128,8 @@ public:
 	USBDwc2(uintptr_t registerBase) : base(registerBase) { }
 
 
-	// The table of the core has a fixed number of endpoints, so the call only validates. It refuses a change while connected.
+	// The table of the core has a fixed number of endpoints, so the call only validates. It refuses a change while connected or
+	// while an endpoint other than 0 is open.
 	virtual ResultStatus SetHighestEndpointNumber(uint8 highest) override {
 		if (IsConnected()) {
 			return ResultStatus::busy;
@@ -107,6 +137,12 @@ public:
 
 		if (highest >= Family::EndpointCount) {
 			return ResultStatus::invalidParameter;
+		}
+
+		for (uint8 number = 1; number < Family::EndpointCount; number++) {
+			if (inputs[number].open || outputs[number].open) {
+				return ResultStatus::busy;
+			}
 		}
 
 		return ResultStatus::ok;
@@ -152,19 +188,116 @@ public:
 	}
 
 
+	// Opens the endpoint. A reconfiguration of an open endpoint is refused with busy while the endpoint is armed or closing; an
+	// unarmed one is closed and opened again, and its block is kept for the search so a refused search changes nothing.
 	virtual ResultStatus OpenEndpoint(const EndpointConfig& config) override {
-		(void)config;
-		return ResultStatus::notSupported;
+		if (!initialized) {
+			return ResultStatus::notReady;
+		}
+
+		const uint8 number = static_cast<uint8>(config.address & 0x0FU);
+		const bool input = (config.address & 0x80U) != 0;
+		if ((config.address & 0x70U) != 0 || number == 0 || number >= parameters.endpointCount) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (config.type == USBEndpointType::Control) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (config.type == USBEndpointType::Isochronous) {
+			return config.doubleBuffer ? ResultStatus::invalidParameter : ResultStatus::notSupported;
+		}
+
+		if (config.maxPacketSize == 0 || config.maxPacketSize > 64) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (config.type == USBEndpointType::Bulk) {
+			if (config.maxPacketSize != 8 && config.maxPacketSize != 16 && config.maxPacketSize != 32 && config.maxPacketSize != 64) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (config.doubleBuffer) {
+				return ResultStatus::notSupported;
+			}
+		}
+		else if (config.doubleBuffer) {
+			return ResultStatus::invalidParameter;
+		}
+
+		EndpointState& state = StateOf(input, number);
+		if (state.closing || (state.open && IsArmed(input, number))) {
+			return ResultStatus::busy;
+		}
+
+		uint16 blockStart = 0;
+		uint16 blockWords = 0;
+		if (input) {
+			blockWords = static_cast<uint16>((config.maxPacketSize + 3) / 4);
+			if (config.type == USBEndpointType::Bulk) {
+				blockWords = static_cast<uint16>(blockWords * 2);
+			}
+
+			if (!FindFifoBlock(blockWords, blockStart, state.open ? number : -1)) {
+				return ResultStatus::outOfMemory;
+			}
+		}
+
+		if (state.open) {
+			CloseNow(input, number);
+		}
+
+		uint32 control = (config.maxPacketSize & USBDwc2Bit::EpMpsizMask) | USBDwc2Bit::EpUsbaep;
+		control |= (config.type == USBEndpointType::Bulk ? USBDwc2Bit::EpTypeBulk : USBDwc2Bit::EpTypeInterrupt) << USBDwc2Bit::EpTypeShift;
+		if (input) {
+			state.fifoStart = blockStart;
+			state.fifoWords = blockWords;
+			WriteReg(DieptxfOffset(number), (static_cast<uint32>(blockWords) << USBDwc2Bit::DieptxfDepthShift) | blockStart);
+			control |= static_cast<uint32>(number) << USBDwc2Bit::EpTxfnumShift;
+		}
+		else {
+			control |= USBDwc2Bit::EpSnak;
+		}
+
+		WriteReg(ControlOffset(input, number), control);
+		EnableEndpointInterrupt(input, number);
+		state.open = true;
+		state.type = config.type;
+		state.maxPacketSize = config.maxPacketSize;
+		return ResultStatus::ok;
 	}
 
 
+	// Closes an endpoint. Never busy: an unarmed endpoint is closed at the call, and an armed one is disabled and closed when the core
+	// completes the disable (see the class comment). Returns invalidParameter for endpoint 0 and notExist when the endpoint is not open.
 	virtual ResultStatus CloseEndpoint(uint8 address) override {
-		(void)address;
-		return ResultStatus::notSupported;
+		const uint8 number = static_cast<uint8>(address & 0x0FU);
+		const bool input = (address & 0x80U) != 0;
+		if (number == 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (number >= Family::EndpointCount || !StateOf(input, number).open) {
+			return ResultStatus::notExist;
+		}
+
+		CloseNow(input, number);
+		return ResultStatus::ok;
 	}
 
 
-	virtual void CloseAllEndpoints() override { }
+	virtual void CloseAllEndpoints() override {
+		for (uint8 number = 1; number < Family::EndpointCount; number++) {
+			if (inputs[number].open) {
+				CloseNow(true, number);
+			}
+
+			if (outputs[number].open) {
+				CloseNow(false, number);
+			}
+		}
+	}
 
 
 	virtual ResultStatus StartInTransfer(uint8 address, std::span<const uint8> data, bool sendZeroLengthPacket) override {
@@ -231,12 +364,25 @@ public:
 			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsEnumdne);
 			EnumerationDone();
 		}
+
+		if (flags & USBDwc2Bit::GintstsGonakeff) {
+			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsGonakeff);
+			DisableClosingOutputs();
+		}
+
+		if (flags & USBDwc2Bit::GintstsOepint) {
+			ServeOutputEndpoints();
+		}
+
+		if (flags & USBDwc2Bit::GintstsIepint) {
+			ServeInputEndpoints();
+		}
 	}
 
 
 protected:
-	// Power-up, as the fsdev port does it: the core is reset, the device mode is forced and waited for, the clock and VBUS
-	// settings are made, the device is held disconnected, and the interrupts are enabled last.
+	// Power-up, as the fsdev port does it: the core is reset, the device mode is forced and waited for, the FIFO layout and the
+	// flushes are set, the clock and VBUS settings are made, the device is held disconnected, and the interrupts are enabled last.
 	virtual ResultStatus Initialization() override {
 		initialized = false;
 		connected = false;
@@ -263,30 +409,61 @@ protected:
 			return status;
 		}
 
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			inputs[number] = EndpointState{};
+			outputs[number] = EndpointState{};
+		}
+
+		// Endpoint 0 IN has its block from the start of the TX area: 16 words, a 64-byte control packet.
+		inputs[0].fifoStart = Family::RxFifoWords;
+		inputs[0].fifoWords = 16;
+		inputs[0].maxPacketSize = ControlMaxPacketSize;
+		WriteReg(USBDwc2Register::Grxfsiz, Family::RxFifoWords);
+		WriteReg(USBDwc2Register::Dieptxf0, (static_cast<uint32>(inputs[0].fifoWords) << USBDwc2Bit::DieptxfDepthShift) | inputs[0].fifoStart);
+		status = FlushRxFifo();
+		if (status == ResultStatus::ok) {
+			status = FlushTxFifo(USBDwc2Bit::FifoSelectAll);
+		}
+
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			WriteReg(USBDwc2Register::OutBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpCtl, USBDwc2Bit::EpSnak);
+		}
+
 		WriteReg(USBDwc2Register::Gccfg, USBDwc2Bit::GccfgNovbussens | USBDwc2Bit::GccfgPwrdwn);
 		WriteReg(USBDwc2Register::Dcfg, USBDwc2Bit::DcfgDspdFull48);
 		WriteReg(USBDwc2Register::Dctl, USBDwc2Bit::DctlSdis);
+		WriteReg(USBDwc2Register::Diepmsk, USBDwc2Bit::IntEpdisd);
+		WriteReg(USBDwc2Register::Doepmsk, USBDwc2Bit::IntEpdisd);
+		WriteReg(USBDwc2Register::Daintmsk, 0);
 		WriteReg(USBDwc2Register::Gintsts, 0xFFFFFFFFU);
-		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne;
+		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsGonakeff | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
 		if (parameters.startOfFrameEvents) {
 			mask |= USBDwc2Bit::GintstsSof;
 		}
 
 		WriteReg(USBDwc2Register::Gintmsk, mask);
 		WriteReg(USBDwc2Register::Gahbcfg, USBDwc2Bit::GahbcfgGint);
-		connected = false;
 		initialized = true;
 		return AfterInitialization();
 	}
 
 
-	// The bus reset: the address is cleared, endpoint 0 is opened again with its 64-byte buffers, and the port's event follows.
-	// The endpoints of the other numbers are closed by the endpoint support of this port.
+	// The bus reset: the address is cleared, the TX FIFOs are flushed and every endpoint except 0 is closed. Endpoint 0 is opened
+	// again with its 64-byte buffers, and the port's event follows.
 	void BusReset() {
 		WriteReg(USBDwc2Register::Dcfg, ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask);
 		pendingAddress = 0;
+		FlushTxFifo(USBDwc2Bit::FifoSelectAll);
+		CloseAllEndpoints();
+
 		WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
 		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
+		inputs[0].open = true;
+		outputs[0].open = true;
 		CallBusReset(USBSpeed::Full);
 	}
 
@@ -301,10 +478,25 @@ protected:
 
 
 private:
+	// The state the port keeps of one endpoint direction. A block is held from the open until the release, which an armed endpoint
+	// defers to its disable completion; closing marks that disable.
+	struct EndpointState {
+		bool open = false;
+		bool closing = false;
+		USBEndpointType type = USBEndpointType::Control;
+		uint16 maxPacketSize = 0;
+		uint16 fifoStart = 0;
+		uint16 fifoWords = 0;
+	};
+
+
 	uintptr_t base = 0;
 	bool initialized = false;
 	bool connected = false;
 	uint8 pendingAddress = 0;
+	// Index 0 is endpoint 0. The IN side of endpoint 0 holds the first TX block, and it is never released.
+	EndpointState inputs[Family::EndpointCount];
+	EndpointState outputs[Family::EndpointCount];
 
 
 	uint32 ReadReg(uint32 offset) const {
@@ -314,6 +506,175 @@ private:
 
 	void WriteReg(uint32 offset, uint32 value) {
 		Family::WriteRegister(base + offset, value);
+	}
+
+
+	EndpointState& StateOf(bool input, uint8 number) {
+		return input ? inputs[number] : outputs[number];
+	}
+
+
+	// DIEPTXF of IN endpoint number (1 to 3). Endpoint 0 has DIEPTXF0 at its own offset, written at initialization.
+	static uint32 DieptxfOffset(uint8 number) {
+		return USBDwc2Register::DieptxfFirst + 4 * (number - 1);
+	}
+
+
+	// Gives the TX block of an IN endpoint back to the FIFO RAM. The register is cleared too, so no stale block stays in the core.
+	void ReleaseTxBlock(uint8 number) {
+		inputs[number].fifoWords = 0;
+		WriteReg(DieptxfOffset(number), 0);
+	}
+
+
+	uint32 ControlOffset(bool input, uint8 number) const {
+		return (input ? USBDwc2Register::InBase : USBDwc2Register::OutBase) + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpCtl;
+	}
+
+
+	bool IsArmed(bool input, uint8 number) const {
+		return (ReadReg(ControlOffset(input, number)) & USBDwc2Bit::EpEpena) != 0;
+	}
+
+
+	// Lets the endpoint's interrupts through the endpoint mask: bit n for IN n, bit 16 + n for OUT n.
+	void EnableEndpointInterrupt(bool input, uint8 number) {
+		const uint32 bit = input ? (1U << number) : (1U << (USBDwc2Bit::DaintOutShift + number));
+		WriteReg(USBDwc2Register::Daintmsk, ReadReg(USBDwc2Register::Daintmsk) | bit);
+	}
+
+
+	void DisableEndpointInterrupt(bool input, uint8 number) {
+		const uint32 bit = input ? (1U << number) : (1U << (USBDwc2Bit::DaintOutShift + number));
+		WriteReg(USBDwc2Register::Daintmsk, ReadReg(USBDwc2Register::Daintmsk) & ~bit);
+	}
+
+
+	// Closes an open endpoint. An unarmed IN endpoint is flushed and its block released at once. An armed one is disabled (EPDIS
+	// with SNAK), and its release waits for the EPDISD interrupt. An unarmed OUT endpoint is set to NAK. An armed OUT endpoint
+	// sets the global OUT NAK first, and the disable follows in the interrupt once that NAK is effective.
+	void CloseNow(bool input, uint8 number) {
+		EndpointState& state = StateOf(input, number);
+		const uint32 control = ControlOffset(input, number);
+		const bool armed = IsArmed(input, number);
+		state.open = false;
+		if (input) {
+			if (armed) {
+				WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis | USBDwc2Bit::EpSnak);
+				state.closing = true;
+				return;
+			}
+
+			FlushTxFifo(number);
+			ReleaseTxBlock(number);
+			WriteReg(control, 0);
+			DisableEndpointInterrupt(true, number);
+			return;
+		}
+
+		if (armed) {
+			state.closing = true;
+			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSgonak);
+			return;
+		}
+
+		WriteReg(control, USBDwc2Bit::EpSnak);
+		DisableEndpointInterrupt(false, number);
+	}
+
+
+	// The global OUT NAK is effective: each closing OUT endpoint is disabled. Its EPDIS stays set until the disable completes.
+	void DisableClosingOutputs() {
+		for (uint8 number = 1; number < Family::EndpointCount; number++) {
+			if (!outputs[number].closing) {
+				continue;
+			}
+
+			const uint32 control = ControlOffset(false, number);
+			if ((ReadReg(control) & USBDwc2Bit::EpEpdis) == 0) {
+				WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis);
+			}
+		}
+	}
+
+
+	void ServeOutputEndpoints() {
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			const uint32 interruptOffset = USBDwc2Register::OutBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpInt;
+			if ((ReadReg(interruptOffset) & USBDwc2Bit::IntEpdisd) == 0) {
+				continue;
+			}
+
+			WriteReg(interruptOffset, USBDwc2Bit::IntEpdisd);
+			if (outputs[number].closing) {
+				outputs[number].closing = false;
+				WriteReg(ControlOffset(false, number), USBDwc2Bit::EpSnak);
+				DisableEndpointInterrupt(false, number);
+				if (!AnyOutputClosing()) {
+					WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlCgonak);
+				}
+			}
+		}
+	}
+
+
+	void ServeInputEndpoints() {
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			const uint32 interruptOffset = USBDwc2Register::InBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpInt;
+			if ((ReadReg(interruptOffset) & USBDwc2Bit::IntEpdisd) == 0) {
+				continue;
+			}
+
+			WriteReg(interruptOffset, USBDwc2Bit::IntEpdisd);
+			if (inputs[number].closing) {
+				inputs[number].closing = false;
+				FlushTxFifo(number);
+				ReleaseTxBlock(number);
+				WriteReg(ControlOffset(true, number), 0);
+				DisableEndpointInterrupt(true, number);
+			}
+		}
+	}
+
+
+	bool AnyOutputClosing() const {
+		for (uint8 number = 1; number < Family::EndpointCount; number++) {
+			if (outputs[number].closing) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// First fit over the FIFO RAM above the receive FIFO. A held block of an IN endpoint is skipped; skip names the IN endpoint whose
+	// block is not held (a reconfiguration), or -1. Returns false when no gap is large enough.
+	bool FindFifoBlock(uint16 words, uint16& start, int skip) const {
+		uint32 candidate = Family::RxFifoWords;
+		bool moved = true;
+		while (moved) {
+			moved = false;
+			for (uint8 number = 0; number < Family::EndpointCount; number++) {
+				const EndpointState& held = inputs[number];
+				if (held.fifoWords == 0 || static_cast<int>(number) == skip) {
+					continue;
+				}
+
+				const uint32 heldEnd = static_cast<uint32>(held.fifoStart) + held.fifoWords;
+				if (candidate < heldEnd && held.fifoStart < candidate + words) {
+					candidate = heldEnd;
+					moved = true;
+				}
+			}
+		}
+
+		if (candidate + words > Family::FifoWords) {
+			return false;
+		}
+
+		start = static_cast<uint16>(candidate);
+		return true;
 	}
 
 
@@ -351,6 +712,24 @@ private:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	ResultStatus FlushRxFifo() {
+		WriteReg(USBDwc2Register::Grstctl, USBDwc2Bit::GrstctlRxfflsh);
+		return WaitForBit(USBDwc2Register::Grstctl, USBDwc2Bit::GrstctlRxfflsh, false, USBDwc2Timing::FifoFlushTimeoutMs);
+	}
+
+
+	// Flushes the TX FIFO of an IN endpoint, or every TX FIFO with FifoSelectAll. A timeout is reported as Error::Unknown.
+	ResultStatus FlushTxFifo(uint32 selector) {
+		WriteReg(USBDwc2Register::Grstctl, USBDwc2Bit::GrstctlTxfflsh | (selector << USBDwc2Bit::GrstctlTxfnumShift));
+		const ResultStatus status = WaitForBit(USBDwc2Register::Grstctl, USBDwc2Bit::GrstctlTxfflsh, false, USBDwc2Timing::FifoFlushTimeoutMs);
+		if (status != ResultStatus::ok) {
+			CallError(Error::Unknown);
+		}
+
+		return status;
 	}
 
 

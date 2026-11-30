@@ -84,7 +84,8 @@ void TestInitializationSequence() {
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dcfg) & 0x3U, 3);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
-	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Gintmsk), SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne);
+	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsGonakeff | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Gintmsk), interruptMask);
 	EXPECT(!adapter.IsConnected());
 }
 
@@ -249,6 +250,261 @@ void TestSetHighestEndpointNumber() {
 }
 
 
+// A family with a smaller FIFO RAM, so that the allocator can run out of room. The hooks are those of the model.
+struct SimOtgSmallFifoFamily : SimOtgFsFamily {
+	static constexpr uint16 FifoWords = 112;
+};
+
+
+class SimOtgSmallFifoAdapter : public USBDwc2<SimOtgSmallFifoFamily> {
+public:
+	SimOtgSmallFifoAdapter() : USBDwc2(SimOtgFsController::RegisterBase) { }
+};
+
+
+constexpr uint8 InAddress(uint8 number) {
+	return static_cast<uint8>(0x80 | number);
+}
+
+
+constexpr uint8 OutAddress(uint8 number) {
+	return number;
+}
+
+
+USBDeviceAdapter::EndpointConfig BulkConfig(uint8 address, uint16 size) {
+	USBDeviceAdapter::EndpointConfig config;
+	config.address = address;
+	config.type = USBEndpointType::Bulk;
+	config.maxPacketSize = size;
+	return config;
+}
+
+
+// Arms an IN endpoint by hand, as the port does for a transfer: the size, then the enable with the NAK cleared.
+void ArmInByHand(SimOtgFsController& sim, uint32 number, uint32 length) {
+	sim.WriteRegister(SimOtgFsRegister::InBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Tsiz, length | (1U << SimOtgFsBit::TsizPktcntShift));
+	const uint32 ctl = SimOtgFsRegister::InBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+	sim.WriteRegister(ctl, sim.Peek(ctl) | SimOtgFsBit::EpEpena | SimOtgFsBit::EpCnak);
+}
+
+
+void ArmOutByHand(SimOtgFsController& sim, uint32 number, uint32 length) {
+	sim.WriteRegister(SimOtgFsRegister::OutBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Tsiz, length | (1U << SimOtgFsBit::TsizPktcntShift));
+	const uint32 ctl = SimOtgFsRegister::OutBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+	sim.WriteRegister(ctl, sim.Peek(ctl) | SimOtgFsBit::EpEpena | SimOtgFsBit::EpCnak);
+}
+
+
+uint32 InCtlOf(uint32 number) {
+	return SimOtgFsRegister::InBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+}
+
+
+uint32 OutCtlOf(uint32 number) {
+	return SimOtgFsRegister::OutBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+}
+
+
+void TestFifoLayoutAtInitialization() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Grxfsiz), 64);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf0), (16U << 16) | 64U);
+	for (uint32 n = 0; n < 4; n++) {
+		EXPECT(sim.Peek(OutCtlOf(n)) & SimOtgFsBit::EpNaksts);
+	}
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestFifoFirstFitAndReuse() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1), (32U << 16) | 80U);
+	USBDeviceAdapter::EndpointConfig interrupt;
+	interrupt.address = InAddress(2);
+	interrupt.type = USBEndpointType::Interrupt;
+	interrupt.maxPacketSize = 16;
+	EXPECT(adapter.OpenEndpoint(interrupt) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 4), (4U << 16) | 112U);
+	sim.WriteFifo(SimOtgFsRegister::FifoBase + 1 * SimOtgFsRegister::FifoStride, 0x11223344);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(3), 64)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 8), (32U << 16) | 80U);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestFifoOutOfMemoryChangesNothing() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgSmallFifoAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	const uint32 before = sim.Peek(SimOtgFsRegister::Dieptxf1 + 4);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 64)) == ResultStatus::outOfMemory);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 4), before);
+	EXPECT((sim.Peek(InCtlOf(2)) & SimOtgFsBit::EpUsbaep) == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestOpenRules() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(0), 64)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(4), 64)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 65)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 0)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 24)) == ResultStatus::invalidParameter);
+	USBDeviceAdapter::EndpointConfig control;
+	control.address = InAddress(1);
+	control.type = USBEndpointType::Control;
+	EXPECT(adapter.OpenEndpoint(control) == ResultStatus::invalidParameter);
+	USBDeviceAdapter::EndpointConfig iso;
+	iso.address = InAddress(1);
+	iso.type = USBEndpointType::Isochronous;
+	iso.maxPacketSize = 64;
+	EXPECT(adapter.OpenEndpoint(iso) == ResultStatus::notSupported);
+	USBDeviceAdapter::EndpointConfig doubled = BulkConfig(InAddress(1), 64);
+	doubled.doubleBuffer = true;
+	EXPECT(adapter.OpenEndpoint(doubled) == ResultStatus::notSupported);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpUsbaep) == 0);
+	USBDeviceAdapter::EndpointConfig interruptDoubled;
+	interruptDoubled.address = InAddress(1);
+	interruptDoubled.type = USBEndpointType::Interrupt;
+	interruptDoubled.maxPacketSize = 16;
+	interruptDoubled.doubleBuffer = true;
+	EXPECT(adapter.OpenEndpoint(interruptDoubled) == ResultStatus::invalidParameter);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestCloseUnarmedInFlushesAndReleasesAtTheCall() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	sim.WriteFifo(SimOtgFsRegister::FifoBase + 1 * SimOtgFsRegister::FifoStride, 0xAABBCCDD);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpdis) == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 64)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 4), (32U << 16) | 80U);
+	EXPECT(adapter.CloseEndpoint(InAddress(3)) == ResultStatus::notExist);
+	EXPECT(adapter.CloseEndpoint(InAddress(0)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.CloseEndpoint(InAddress(2)) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(InAddress(2)) == ResultStatus::notExist);
+}
+
+
+void TestCloseArmedInCompletesAtEpdisd() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	ResetCounts();
+	SimOtgFsAdapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	ArmInByHand(sim, 1, 64);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT(sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpdis);
+	EXPECT(sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpena);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 64)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 4), (32U << 16) | 112U);
+	EXPECT(adapter.CloseEndpoint(InAddress(2)) == ResultStatus::ok);
+
+	sim.HostIn(1);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(InCtlOf(1)) & (SimOtgFsBit::EpEpena | SimOtgFsBit::EpEpdis)) == 0);
+	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(3), 64)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dieptxf1 + 8), (32U << 16) | 80U);
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT_EQ(errorCount, 0);
+}
+
+
+void TestCloseArmedOutUsesGlobalNakAndCompletesAtEpdisd() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(1), 64)) == ResultStatus::ok);
+	ArmOutByHand(sim, 1, 64);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
+	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts);
+	ServeInterrupts(adapter);
+	EXPECT(sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpEpdis);
+	EXPECT(sim.HostOut(1, std::span<const uint8>{}) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(OutCtlOf(1)) & (SimOtgFsBit::EpEpena | SimOtgFsBit::EpEpdis)) == 0);
+	EXPECT((sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpUsbaep) == 0);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts) == 0);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::notExist);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestBusResetClosesEndpointsButNotEp0() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(1), 64)) == ResultStatus::ok);
+	sim.HostBusReset();
+	ServeInterrupts(adapter);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::notExist);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::notExist);
+	EXPECT(sim.Peek(SimOtgFsRegister::InBase + SimOtgFsRegister::Ctl) & SimOtgFsBit::EpUsbaep);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestOpenEndpointBlocksHighestEndpointNumberChange() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	EXPECT(adapter.SetHighestEndpointNumber(3) == ResultStatus::busy);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.SetHighestEndpointNumber(3) == ResultStatus::ok);
+}
+
+
+void TestCloseAllEndpointsKeepsEp0() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	sim.HostBusReset();
+	ServeInterrupts(adapter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(2), 64)) == ResultStatus::ok);
+	adapter.CloseAllEndpoints();
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::notExist);
+	EXPECT(adapter.CloseEndpoint(OutAddress(2)) == ResultStatus::notExist);
+	EXPECT(sim.Peek(SimOtgFsRegister::InBase + SimOtgFsRegister::Ctl) & SimOtgFsBit::EpUsbaep);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -273,5 +529,15 @@ int main() {
 	RunCase(TestSetHighestEndpointNumber, "TestSetHighestEndpointNumber");
 	RunCase(TestStartOfFrameEvents, "TestStartOfFrameEvents");
 	RunCase(TestStartOfFrameEventsAreOffByDefault, "TestStartOfFrameEventsAreOffByDefault");
+	RunCase(TestFifoLayoutAtInitialization, "TestFifoLayoutAtInitialization");
+	RunCase(TestFifoFirstFitAndReuse, "TestFifoFirstFitAndReuse");
+	RunCase(TestFifoOutOfMemoryChangesNothing, "TestFifoOutOfMemoryChangesNothing");
+	RunCase(TestOpenRules, "TestOpenRules");
+	RunCase(TestCloseUnarmedInFlushesAndReleasesAtTheCall, "TestCloseUnarmedInFlushesAndReleasesAtTheCall");
+	RunCase(TestCloseArmedInCompletesAtEpdisd, "TestCloseArmedInCompletesAtEpdisd");
+	RunCase(TestCloseArmedOutUsesGlobalNakAndCompletesAtEpdisd, "TestCloseArmedOutUsesGlobalNakAndCompletesAtEpdisd");
+	RunCase(TestBusResetClosesEndpointsButNotEp0, "TestBusResetClosesEndpointsButNotEp0");
+	RunCase(TestOpenEndpointBlocksHighestEndpointNumberChange, "TestOpenEndpointBlocksHighestEndpointNumberChange");
+	RunCase(TestCloseAllEndpointsKeepsEp0, "TestCloseAllEndpointsKeepsEp0");
 	return failureCount == 0 ? 0 : 1;
 }
