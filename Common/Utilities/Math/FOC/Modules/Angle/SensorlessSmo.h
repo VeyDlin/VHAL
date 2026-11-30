@@ -112,6 +112,15 @@ constexpr uint32 secondGridPoints = 4096;
 constexpr double tableAccuracy = 9.5367431640625e-7;
 
 
+// Whether the retune's cell is formed in the number type (Locate's first form). The largest intermediate is the scaled position just below
+// the number of intervals, so the form holds when the type's range reaches it; a float's range is far beyond it, and an IQ<Q> holds 2^(31-Q),
+// which reaches it for Q <= 24. Otherwise the cell is formed from the raw values in int64.
+template<RealType T>
+constexpr bool LocateInType() {
+	return !IQType<T> || NumberRange<T>::maxAbs >= static_cast<double>(transferTableSteps);
+}
+
+
 // The build-time values of the sensorless angle, in SI units except where said. Each value is checked by the builder.
 struct SmoConfig {
 	double sampleRate = 0;           // Hz, the rate of the ticks (Ts = 1 / sampleRate), at least 1
@@ -447,14 +456,15 @@ struct SensorlessEstimator {
 
 
 	// The cell of a rate below the top: the index of the lower entry and the fraction of the linear interpolation. The position is the
-	// rate times the reciprocal of the top, times the number of intervals N = 2^7. An IQ<Q> forms it from the raw values: the product of
+	// rate times the reciprocal of the top, times the number of intervals N = 2^7. An IQ<Q> beyond LocateInType forms it from the raw values: the product of
 	// the two raw values is exact in int64 (both are below 2^31, the rate being below the top), and its shift by Q - 7 is the position
-	// in raw units of Q, so no intermediate leaves the range of the type whatever Q is. A float takes the same product in its own type.
+	// in raw units of Q, so no intermediate leaves the range of the type whatever Q is. The other types take the product in their own type,
+		// whose range holds the largest intermediate (LocateInType).
 	// The rounding of the reciprocal (and of the product) can make the position equal the number of intervals for a rate just below
 	// the top; the index is then the last interval, and the fraction reaches one there, so the interpolated lag is continuous at the top.
 	static void Locate(const SmoTransferTable<T>& table, T rate, uint32& index, T& fraction) {
 		static_assert(transferTableSteps == 128, "the index product shifts by 7 bits: the number of intervals is 2^7");
-		if constexpr (IQType<T>) {
+		if constexpr (!LocateInType<T>()) {
 			const int64 product = static_cast<int64>(rate.raw) * static_cast<int64>(table.inverseTop.raw);
 			const int64 position = product >> (T::q - 7);
 			int64 cell = position >> T::q;
