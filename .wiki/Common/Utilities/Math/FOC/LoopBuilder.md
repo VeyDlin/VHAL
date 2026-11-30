@@ -84,7 +84,7 @@ Each module has one role. The steps of one tick run by role, in this order:
 | Order | Role | Module |
 |---|---|---|
 | 1 | `currents` | `CurrentSense` (it reads the raw phase currents and no angle, so it runs before the angle source) |
-| 2 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
+| 2 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop`, `SensorlessSmo` |
 | 3 | `angleJoin` | none yet |
 | 4 | `sensing` | `Alignment` |
 | 5 | `loops` | `Position`, `SpeedLoop`, `SpeedScale`, `FieldWeakening`, `Mtpa` (in that order: the position sets the speed reference before the speed controller runs, the field weakening bounds the q reference, and Mtpa then sets the d reference from that bounded q reference) |
@@ -102,7 +102,8 @@ step of its own; `CurrentLoop` reads the decoupling terms when it is given.
 `Modules/Modulation/SpaceVector.h`, a second modulator that replaces `SinePwm`. `BusCompensation` is in
 `Modules/Bus/BusCompensation.h`, and `CurrentSense` is in `Modules/Sensing/CurrentSense.h`. `CurrentLoop` is in
 `Modules/Torque/CurrentLoop.h` and `Decoupling` in `Modules/Option/Decoupling.h`. `ResolverAngle` is in
-`Modules/Angle/ResolverAngle.h`, `OpenLoop` in `Modules/Angle/OpenLoop.h`, and `Alignment` in `Modules/Angle/Alignment.h`. `FOC.h`
+`Modules/Angle/ResolverAngle.h`, `OpenLoop` in `Modules/Angle/OpenLoop.h`, `SensorlessSmo` in `Modules/Angle/SensorlessSmo.h` (its page is
+[SensorlessSmo](Modules/Angle/SensorlessSmo.md)), and `Alignment` in `Modules/Angle/Alignment.h`. `FOC.h`
 includes them and lists them in
 `ModuleList`.
 
