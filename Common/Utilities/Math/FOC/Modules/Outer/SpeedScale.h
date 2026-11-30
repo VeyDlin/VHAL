@@ -89,6 +89,20 @@ struct SpeedScaleOf : SpeedScale {
 	static constexpr void Reset(Bus& bus) {
 		LoopAccess::template DataOf<SpeedScaleOf>(bus).Reset();
 	}
+
+
+	// Called when the loop starts after Stop: the first tick after it has no previous angle, so it has no speed.
+	template<typename Bus>
+	static constexpr void Restart(Bus& bus) {
+		LoopAccess::template DataOf<SpeedScaleOf>(bus).measure.Restart();
+	}
+
+
+	// A tick that does not step the loop drops the angle it last measured: the first finite tick after it has no speed.
+	template<typename Bus>
+	static constexpr void Halt(Bus& bus) {
+		Restart(bus);
+	}
 };
 
 

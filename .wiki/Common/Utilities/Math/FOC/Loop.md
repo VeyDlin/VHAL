@@ -41,7 +41,8 @@ modulator. A command past the linear limit is clamped by the loop to the duty ra
 
 For `float` and `double` (IQ has no NaN or infinity), a tick whose mechanical angle, phase current, command or current reference is NaN or
 infinite outputs the zero vector: every duty is 0.5. The setters accept the value and stay chainable, and the next finite tick resumes.
-A stopped loop also outputs 0.5. A tick that does not step the loop clears the limit readouts (`VoltageLimited()`, `MtpaLimited()`).
+A stopped loop also outputs 0.5. A tick that does not step the loop clears the limit readouts (`VoltageLimited()`, `MtpaLimited()`),
+and the speed modules' previous angle: the first finite tick after it has no speed.
 
 ## Members
 

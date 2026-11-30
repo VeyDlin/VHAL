@@ -63,7 +63,8 @@ factor, and no error is reported.
 At each tick the wrapped change of the electrical angle is added to the period's sum. The first tick only sets the previous angle, so
 the power-on angle is not a speed. At the end of a period of `ratio` ticks the sum is the speed, the controller runs with the speed
 reference, and its output is written to the iq reference of CurrentLoop, which reads it in the same tick. A value given with
-`CurrentLoop::SetCurrentReference` for iq is replaced at each period.
+`CurrentLoop::SetCurrentReference` for iq is replaced at each period. `Start()` drops the period in progress, and so does a tick that does
+not step the loop (a stopped or non-finite tick): the first tick after either only sets the previous angle, and the period starts again.
 
 The speed is electrical: with `p` pole pairs, the mechanical speed is the speed divided by `p`.
 

@@ -43,9 +43,10 @@ A module is one header, its tag, and two lines in the umbrella `FOC.h`. The tag 
 - `Init(chain, bus)`, the initial value of the module's data, set when the loop is built.
 - `Step(chain, state, bus)`, the tick of the module, run in the order of its role.
 - `Reset(bus)`, its run-time values back to zero, called by `Loop::Reset`.
-- `Restart(bus)`, the memory that the first tick after a start must not use (CurrentLoop's previous angle), called by `Loop::Start`.
-- `Halt(bus)`, the readouts of the last tick (the limit flags), cleared by a tick that does not step the loop (a stopped loop or a
-  non-finite input).
+- `Restart(bus)`, the memory that the first tick after a start must not use (CurrentLoop's previous angle, the speed modules' previous
+  angle), called by `Loop::Start`.
+- `Halt(bus)`, the readouts of the last tick (the limit flags) and the speed modules' previous angle, cleared by a tick that does not
+  step the loop (a stopped loop or a non-finite input).
 - `Finite(bus)`, false when an input is NaN or infinite (float and double), or when a position count is at the limit of its IQ (see
   [Position](Modules/Outer/Position.md)); the loop then outputs the zero vector for that tick.
 
