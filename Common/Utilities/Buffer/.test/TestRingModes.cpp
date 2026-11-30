@@ -53,6 +53,39 @@ void LookupsInEveryMode() {
 }
 
 
+// The mutable Front and Peek(index) of the locked and callerLocked modes: the caller writes an element in place, and the ring keeps the
+// write. Peek past the held elements is nullptr.
+template <RingAccess Access>
+void MutableAccessInPlace() {
+	RingBuffer<uint8, 3, Memory::Inside, Access> ring;
+	VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(1)), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(2)), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(3)), ResultStatus::ok);
+
+	uint8* front = ring.Front();
+	VHAL_CHECK(front != nullptr);
+	if (front != nullptr) {
+		*front = 10;
+	}
+
+	uint8* second = ring.Peek(1);
+	VHAL_CHECK(second != nullptr);
+	if (second != nullptr) {
+		*second = 20;
+	}
+
+	VHAL_CHECK(ring.Peek(3) == nullptr);
+	VHAL_CHECK_EQ(*ring.Front(), static_cast<uint8>(10));
+	VHAL_CHECK_EQ(*ring.Peek(1), static_cast<uint8>(20));
+	VHAL_CHECK_EQ(*ring.Peek(2), static_cast<uint8>(3));
+
+	uint8 out = 0;
+	VHAL_CHECK(ring.TryPop(out));
+	VHAL_CHECK_EQ(out, static_cast<uint8>(10));
+	VHAL_CHECK_EQ(*ring.Front(), static_cast<uint8>(20));
+}
+
+
 template <RingAccess Access>
 void DropInEveryMode() {
 	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> ring;
@@ -297,6 +330,9 @@ int main() {
 	DropInEveryMode<RingAccess::locked>();
 	DropInEveryMode<RingAccess::singleWriter>();
 	DropInEveryMode<RingAccess::callerLocked>();
+
+	MutableAccessInPlace<RingAccess::locked>();
+	MutableAccessInPlace<RingAccess::callerLocked>();
 
 	CapacityIsNInEveryMode<RingAccess::locked>();
 	CapacityIsNInEveryMode<RingAccess::singleWriter>();

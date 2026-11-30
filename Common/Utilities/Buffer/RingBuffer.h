@@ -305,6 +305,41 @@ public:
 	}
 
 
+	// Consumer, in place and for update: the oldest element, or nullptr when the ring is empty. Offered in the locked and callerLocked
+	// modes. The section of a locked ring covers the read of the indexes, as for Front() const; the element is not guarded after the call,
+	// so the caller keeps it from being popped or dropped while it updates the element (in a locked ring, by holding the section).
+	ElementType* Front() requires(Access != RingAccess::singleWriter) {
+		EnterSection();
+		uint16 readSlot = 0;
+		if (cursor.Available(BufferSize, readSlot) == 0) {
+			LeaveSection();
+			return nullptr;
+		}
+
+		ElementType* item = &storage.Data()[readSlot];
+		LeaveSection();
+
+		return item;
+	}
+
+
+	// Consumer, in place and for update: the element at index (0 is the oldest), or nullptr when index is not held. The same rules as
+	// Front() apply.
+	ElementType* Peek(uint16 index) requires(Access != RingAccess::singleWriter) {
+		EnterSection();
+		uint16 readSlot = 0;
+		if (index >= cursor.Available(BufferSize, readSlot)) {
+			LeaveSection();
+			return nullptr;
+		}
+
+		ElementType* item = &storage.Data()[Cursor::Advance(readSlot, index, slotCount)];
+		LeaveSection();
+
+		return item;
+	}
+
+
 	bool IsFull() const {
 		return cursor.Size(BufferSize) == BufferSize;
 	}

@@ -289,6 +289,8 @@ The last four rows exist only in a ring with `RingMarks::transactional`.
 | `Front()` | `const ElementType*` | The oldest element in place, or `nullptr` when empty. See [Pointer Lifetime](#pointer-lifetime). |
 | `Peek()` | `Result<ElementType>` | Return the oldest element without removing it. Returns `ResultStatus::empty` if empty. |
 | `Peek(index)` | `const ElementType*` | The element at `index` (0 = oldest) in place, or `nullptr` when `index` is not held. |
+| `Front()` on a non-const ring (locked and callerLocked only) | `ElementType*` | The oldest element in place, for update: the caller may write it. The index read takes the section of a locked ring, as the const form does. The caller keeps the element from being popped while it writes it. |
+| `Peek(index)` on a non-const ring (locked and callerLocked only) | `ElementType*` | The element at `index` in place, for update, under the same rules as `Front()`. |
 | `Drop(count)` | `uint16` | Remove up to `count` oldest elements and return how many. Returns 0 while elements are marked. |
 | `PeekMultiple(out, count, offset)` | `uint16` | Copy up to `count` elements starting at `offset` into `out`. Returns actual count. |
 | `operator[](uint16)` | `ElementType` | Access element by index (0 = oldest). Asserts if out of range. |
