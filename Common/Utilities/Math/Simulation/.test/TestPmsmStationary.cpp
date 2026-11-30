@@ -57,7 +57,7 @@ void CheckStandstillAgainstDq() {
 // which for Ld = Lq = L gives iq = (vq - w psi) R / (w^2 L^2 + R^2) and id = w L iq / R. The held stationary voltage differs from the
 // continuous one by at most |V| w dt within a step, so the steady current error is at most |V| w dt / |Z| with |Z| = sqrt(R^2 + (w L)^2)
 // (the impedance of the steady state). With |V| = 2 V, w = 125.66 rad/s, dt = 1 us, R = 0.5 ohm, L = 2 mH: |V| w dt = 2.51e-4 V and
-// |Z| = 0.5604 ohm, so the bound is 4.5e-4 A. The bound is the derivation above; the run settles after 50 ms = 10 tau (tau = L / R = 4 ms).
+// |Z| = sqrt(0.5^2 + 0.2513^2) = 0.5596 ohm, so the bound is 2.51e-4 / 0.5596 = 4.5e-4 A. The bound is the derivation above; the run settles after 50 ms = 10 tau (tau = L / R = 4 ms).
 void CheckSteadyStateAtSpeed() {
 	const double vd = 0.0;
 	const double vq = 2.0;
