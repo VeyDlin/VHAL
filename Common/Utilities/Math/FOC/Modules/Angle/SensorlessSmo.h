@@ -396,6 +396,9 @@ struct SensorlessEstimator {
 	static void Locate(const SmoTransferTable<T>& table, T rate, uint32& index, T& fraction) {
 		const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
 		index = static_cast<uint32>(scaled);
+		if (index >= transferTableSteps) {
+			index = transferTableSteps - 1;
+		}
 		fraction = scaled - static_cast<T>(index);
 	}
 
