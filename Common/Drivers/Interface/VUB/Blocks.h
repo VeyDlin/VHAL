@@ -221,7 +221,7 @@ concept TransformBlock = requires(
 template<typename Layer>
 concept LayerBlock = requires(
 	Layer& layer,
-	const Meta& meta,
+	Meta& meta,
 	std::span<const uint8> in,
 	std::span<uint8> out,
 	std::span<const uint8> packet,

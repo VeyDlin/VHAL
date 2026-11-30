@@ -85,6 +85,7 @@ set(vubPlainTests
   TestVubLinkState.cpp
   TestVubLoopback.cpp
   TestVubMemory.cpp
+  TestVubMetaPeer.cpp
   TestVubOutage.cpp
   TestVubPcRelease.cpp
   TestVubPcSerial.cpp

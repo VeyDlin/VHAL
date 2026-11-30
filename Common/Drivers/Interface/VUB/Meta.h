@@ -5,7 +5,7 @@ namespace VUB {
 
 
 // The addresses and flags of a packet, as the blocks see them. The block that makes a packet sets the flags; every block below it
-// reads them through the const reference it is given. The layer does not address its peers.
+// reads them through the reference it is given. A chain without an address block uses this type alone, so it pays for no peer field.
 struct Meta {
 	// The packet needs no delivery acknowledgement (the large-data layer marks its parts with it).
 	static constexpr uint8 NoAcknowledgeFlag = 0x01;
@@ -14,8 +14,41 @@ struct Meta {
 	// copies with this flag that wait in its queues when the connection returns.
 	static constexpr uint8 ResentBelowFlag = 0x02;
 
+	// The packet is a control packet (an acknowledgement, a sync or a ping). A control packet goes on every port that is up.
+	static constexpr uint8 ControlFlag = 0x04;
+
 
 	uint8 flags = 0;
 };
+
+
+// Which destination a packet was addressed to, as the address block reads it. own: this node's address. everyone: the all-ones
+// address of a broadcast. mask: the address matched a mask.
+enum class Reach : uint8 {
+	own,
+	everyone,
+	mask
+};
+
+
+// The meta of a chain with an address block: the flags of Meta, and the peer and the reach. The peer is the table index of the peer:
+// the destination when the packet is sent, the sender when it is received; 255 is a sender that is not in the peer table.
+struct AddressMeta : Meta {
+	uint8 peer = 0;
+
+	Reach reach = Reach::own;
+};
+
+
+// The peer of a packet. A Meta has none, so the answer is 0, the index of a chain without an address block; an AddressMeta gives its
+// peer. A layer that needs the peer takes an AddressMeta.
+inline uint8 PeerOf(const Meta&) {
+	return 0;
+}
+
+
+inline uint8 PeerOf(const AddressMeta& meta) {
+	return meta.peer;
+}
 
 }
