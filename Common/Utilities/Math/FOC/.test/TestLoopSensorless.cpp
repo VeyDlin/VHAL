@@ -594,7 +594,52 @@ void LocateChecks(const char* name) {
 }
 
 
+// (R) The reciprocal of the top is the reciprocal of the top the table stores: its product with the stored top is 1 within the rounding of
+// the reciprocal alone. The bound, derived from the stored form: the float's reciprocal is rounded once, at most 2^-24 relative; an IQ<Q> in
+// the in-type form is rounded once to 2^-Q, so 2^-(Q+1) over the reciprocal; the raw form holds an integer, so 0.5 over its value; a double
+// is 2^-52. A reciprocal taken from the exact top would also carry the rounding of the top, which is larger than these bounds for an IQ.
+template<typename T>
+double StoredValue(T value) {
+	if constexpr (IQType<T>) {
+		return static_cast<double>(value.raw) / static_cast<double>(T::one);
+	} else {
+		return static_cast<double>(value);
+	}
+}
+
+
+template<typename T>
+void ReciprocalChecks(const char* name) {
+	const FOC::SmoTransferTable<T>& table = TableOf<T, 10>();
+	const double top = StoredValue(table.topTurnsPerTick);
+	double reciprocal = 0.0;
+	double bound = 0.0;
+	if constexpr (FOC::LocateInType<T>()) {
+		reciprocal = StoredValue(table.reciprocal.value);
+		if constexpr (IQType<T>) {
+			bound = 0.5 / static_cast<double>(T::one) / reciprocal;
+		} else if constexpr (std::is_same_v<T, float>) {
+			bound = std::ldexp(1.0, -24);
+		} else {
+			bound = std::ldexp(1.0, -52);
+		}
+	} else {
+		const double value = static_cast<double>(table.reciprocal.value);
+		reciprocal = value / std::ldexp(1.0, static_cast<int>(table.reciprocal.shift));
+		bound = 0.5 / value;
+	}
+	char label[200];
+	std::snprintf(label, sizeof label, "%s the reciprocal of the stored top is one within its own rounding (product %.10f)", name,
+		reciprocal * top);
+	FOCCheck::Report(label, std::fabs(reciprocal * top - 1.0), bound, __LINE__);
+}
+
+
 int main() {
+	ReciprocalChecks<float>("float");
+	ReciprocalChecks<double>("double");
+	ReciprocalChecks<IQ<24, 64>>("IQ24");
+	ReciprocalChecks<IQ<26, 64>>("IQ26");
 	LocateChecks<IQ<26, 64>, 1000000>("IQ26, top 1000 turn/s");
 	LocateChecks<IQ<28, 64>, 1000000>("IQ28, top 1000 turn/s");
 	LocateChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");

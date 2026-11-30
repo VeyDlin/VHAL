@@ -195,9 +195,6 @@ struct SmoTransferTable {
 struct SmoExactTable {
 	std::array<double, transferTableSteps + 1> lag{};
 	double topTurnsPerTick = 0;
-	double inverseTop = 0;
-	uint32 reciprocal = 0;        // the raw form's integer reciprocal of the top (RawReciprocal::value)
-	uint32 reciprocalShift = 0;   // its shift (RawReciprocal::shift)
 	double floorTurnsPerTick = 0;
 	double minimumMagnitude = 0;
 	double maximumMagnitude = 0;
@@ -356,16 +353,6 @@ struct SmoExactTable {
 
 		table.topTurnsPerTick = config.topElectricalSpeed / config.sampleRate;
 		const double step = table.topTurnsPerTick / static_cast<double>(transferTableSteps);
-		table.inverseTop = 1.0 / table.topTurnsPerTick;
-		// The raw form's integer reciprocal: 2^shift / top with the largest shift from 7 that keeps the value below 2^31.
-		double power = 128.0;
-		table.reciprocalShift = 7;
-		const double limit = 2147483648.0 * table.topTurnsPerTick;
-		while (power * 2.0 < limit) {
-			power *= 2.0;
-			table.reciprocalShift++;
-		}
-		table.reciprocal = static_cast<uint32>(power / table.topTurnsPerTick + 0.5);
 		table.floorTurnsPerTick = config.minElectricalSpeed / config.sampleRate;
 		for (uint32 i = 0; i <= transferTableSteps; ++i) {
 			table.lag[i] = LagAt(config, step * static_cast<double>(i));
@@ -401,16 +388,45 @@ struct SmoExactTable {
 };
 
 
-// The table of the number type: each entry rounded once from the exact table (an IQ takes the nearest raw value of the double).
+// The value of a number of the type as a double (an IQ by its raw value over its one).
+template<RealType T>
+constexpr double StoredDouble(T value) {
+	if constexpr (IQType<T>) {
+		return static_cast<double>(value.raw) / static_cast<double>(T::one);
+	} else {
+		return static_cast<double>(value);
+	}
+}
+
+
+// The raw form's integer reciprocal of a top (turns per tick, the stored value): 2^shift / top, rounded, with the largest shift from 7 that
+// keeps the value below 2^31. The shift is returned through shift.
+constexpr uint32 RawReciprocalOf(double top, uint32& shift) {
+	double power = 128.0;
+	shift = 7;
+	const double limit = 2147483648.0 * top;
+	while (power * 2.0 < limit) {
+		power *= 2.0;
+		shift++;
+	}
+	return static_cast<uint32>(power / top + 0.5);
+}
+
+
+// The table of the number type: each entry rounded once from the exact table (an IQ takes the nearest raw value of the double). The
+// reciprocal of the top is taken from the top the table stores, so that its product with the stored top is one within the rounding of the
+// reciprocal alone (ReciprocalChecks in TestLoopSensorless.cpp).
 template<RealType T>
 constexpr SmoTransferTable<T> RoundTable(const SmoExactTable& exact) {
 	SmoTransferTable<T> table;
 	table.topTurnsPerTick = RoundOnce<T>(exact.topTurnsPerTick);
+	const double storedTop = StoredDouble<T>(table.topTurnsPerTick);
 	if constexpr (LocateInType<T>()) {
-		table.reciprocal.value = RoundOnce<T>(exact.inverseTop);
+		table.reciprocal.value = RoundOnce<T>(1.0 / storedTop);
 	} else {
-		table.reciprocal.value = exact.reciprocal;
-		table.reciprocal.shift = exact.reciprocalShift;
+		uint32 shift = 0;
+		table.reciprocal.value = RawReciprocalOf(storedTop, shift);
+		table.reciprocal.shift = shift;
 	}
 	table.floorTurnsPerTick = RoundOnce<T>(exact.floorTurnsPerTick);
 	table.minimumMagnitude = RoundOnce<T>(exact.minimumMagnitude);
@@ -693,7 +709,7 @@ struct SensorlessSmoApi {
 		Require<"FOC: SensorlessSmo's transfer has a pole outside the unit circle">(exact.stable);
 		// The reciprocal of the top is a value of the number type only in the first form of Locate; the raw form holds it as an integer.
 		if constexpr (LocateInType<T>()) {
-			Require<"FOC: SensorlessSmo's reciprocal of the top speed is beyond the range of the number type">(exact.inverseTop <= NumberRange<T>::maxAbs);
+			Require<"FOC: SensorlessSmo's reciprocal of the top speed is beyond the range of the number type">(1.0 / StoredDouble<T>(RoundOnce<T>(exact.topTurnsPerTick)) <= NumberRange<T>::maxAbs);
 		}
 		// With the top at least 2^-24 turn per tick, 2^31 top is at least 2^7, so the shift of the raw form is at least 7 and its value is below 2^31.
 		Require<"FOC: SensorlessSmo's top speed is below 2^-24 turn per tick">(exact.topTurnsPerTick >= 5.9604644775390625e-8);
