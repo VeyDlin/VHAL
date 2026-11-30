@@ -14,7 +14,8 @@ using Drive = FOC::Loop<+[] {
 		.errorLimit = 0.5,
 		.fluxLinkage = 0.001,
 		.convergedFraction = 0.5,
-		.speedRatio = 40
+		.speedRatio = 40,
+		.topElectricalSpeed = 1000.0
 	}).CurrentSense().VoltageMode().Zero(0.25f).SinePwm();
 }>;
 

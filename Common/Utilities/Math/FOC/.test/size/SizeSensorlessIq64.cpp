@@ -19,13 +19,13 @@ using Current = FOC::Loop<+[] {
 		.errorLimit = 0.5,
 		.fluxLinkage = 2.41e-3,
 		.convergedFraction = 0.5,
-		.speedRatio = 40
+		.speedRatio = 40,
+		.topElectricalSpeed = 1000.0
 	}).CurrentSense().template CurrentLoop<CurrentPid, CurrentPid>().SpaceVector();
 }>;
 
 
-// Not constinit: the observer's constants are computed at run time (exp and expm1), so the loop needs start-up code.
-Current loop;
+constinit Current loop;
 
 
 int SizeRun(int step) {
