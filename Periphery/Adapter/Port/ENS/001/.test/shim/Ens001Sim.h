@@ -1,12 +1,29 @@
 #pragma once
-// Register model of the ENS001 blocks that the ADC, I2C and timer adapters write, for the host tests. The fields and their order
-// are those of the device header (Port/ENS/001/Drivers/Device/CMSDK_CM0.h). A register keeps what is written to it. The status
-// registers are set by the test, and the adapters read them back as they do on the part. A bit that the device header gives a
+// Register model of the ENS001 blocks that the ADC, I2C, timer and flash adapters write, for the host tests. The fields and their
+// order are those of the device header (Port/ENS/001/Drivers/Device/CMSDK_CM0.h), at their device offsets. A register keeps what
+// is written to it. The status registers are set by the test, and the adapters read them back as they do on the part. A bit that the device header gives a
 // name and the adapter never reads is kept as written and has no effect here.
 
 
 struct CMSDK_SYSCON_TypeDef {
+	volatile uint32 CLK_CFG;
+	volatile uint32 HSI_CTRL;
+	volatile uint32 LSI_CTRL;
+	volatile uint32 LSE_CTRL;
+	volatile uint32 AHB_CLKEN;
 	volatile uint32 APB_CLKEN;
+	volatile uint32 PERI_CLKEN;
+	volatile uint32 SLP_PCLKEN;
+	volatile uint32 RST_CTRL;
+	union {
+		volatile uint32 RST_FLAG_STS;
+		volatile uint32 RST_FLAG_CLR;
+	};
+	volatile uint32 PRST_KEY;
+	volatile uint32 AHB_RST;
+	volatile uint32 APB_RST;
+	volatile uint32 SYS_CFG;
+	volatile uint32 PMU_CTRL;
 };
 
 
