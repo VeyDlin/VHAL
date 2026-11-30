@@ -49,7 +49,7 @@ public:
 		}
 
 		auto *src = static_cast<const uint8 *>(data);
-		auto addr = reinterpret_cast<uintptr_t>(address);
+		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 
 		// MTP writes 32 bits at a time
 		size_t offset = 0;
@@ -82,7 +82,7 @@ public:
 		}
 
 		// MTP requires 32-bit writes, read-modify-write the aligned word
-		auto addr = reinterpret_cast<uintptr_t>(address);
+		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 		auto alignedAddr = addr & ~0x3u;
 		uint32 word = *reinterpret_cast<volatile uint32 *>(alignedAddr);
 
@@ -101,7 +101,7 @@ public:
 
 	ResultStatus PageErase(uint8 *address) override {
 		// MTP uses sector erase, map page to sector
-		auto addr = reinterpret_cast<uintptr_t>(address);
+		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 		if (addr < MtpBase || addr >= MtpBase + MtpSize) {
 			return ResultStatus::error;
 		}
