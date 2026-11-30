@@ -55,7 +55,10 @@ set(vhalSizeRows
   "sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector|SizeSensorlessFloat.cpp"
   "absolute-sensor current loop, float, space vector: the same chain with AbsoluteSensor (no observer)|SizeAbsoluteSpaceVectorFloat.cpp"
   "sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector|SizeSensorlessIq64.cpp"
-  "absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer)|SizeAbsoluteSpaceVectorIq64.cpp")
+  "absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer)|SizeAbsoluteSpaceVectorIq64.cpp"
+  "handover, float: OpenLoop start and SensorlessSmo run source, with CurrentSense, CurrentLoop, SpeedLoop and space vector|SizeHandoverSensorlessFloat.cpp"
+  "handover, IQ<24, 64>: OpenLoop start and SensorlessSmo run source, with CurrentSense, CurrentLoop, SpeedLoop and space vector|SizeHandoverSensorlessIq64.cpp"
+  "handover, float: OpenLoop start and AbsoluteSensor run source, with CurrentSense, CurrentLoop and space vector|SizeHandoverAbsoluteFloat.cpp")
 
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
   vhalSizeProgram(baselineResult "Os" "${cpu}" "baseline-${cpu}" "${vhalSizeDir}/SizeBaseline.cpp")
