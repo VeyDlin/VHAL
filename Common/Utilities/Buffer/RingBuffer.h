@@ -94,13 +94,13 @@ public:
 
 		EnterSection();
 		uint16 writeSlot = 0;
-		if (cursor.Room(BufferSize, writeSlot) == 0) {
+		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
 			LeaveSection();
 			return ResultStatus::filled;
 		}
 
 		storage.Data()[writeSlot] = inElement;
-		cursor.Produce(BufferSize, writeSlot, 1);
+		cursor.template Produce<BufferSize>(writeSlot, 1);
 		LeaveSection();
 
 		return ResultStatus::ok;
@@ -128,7 +128,7 @@ public:
 
 		uint16 writeSlot = 0;
 		uint32 count = static_cast<uint32>(elements.size());
-		uint32 freeSpace = cursor.Room(BufferSize, writeSlot);
+		uint32 freeSpace = cursor.template Room<BufferSize>(writeSlot);
 		if (count > freeSpace) {
 			count = freeSpace;
 		}
@@ -144,7 +144,7 @@ public:
 		if (count > firstSegment) {
 			CopyElements(elements.data() + firstSegment, count - firstSegment, items);
 		}
-		cursor.Produce(BufferSize, writeSlot, static_cast<uint16>(count));
+		cursor.template Produce<BufferSize>(writeSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
@@ -160,13 +160,13 @@ public:
 
 		EnterSection();
 		uint16 writeSlot = 0;
-		if (cursor.Room(BufferSize, writeSlot) == 0) {
+		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
 			LeaveSection();
 			return false;
 		}
 
 		storage.Data()[writeSlot] = inElement;
-		cursor.Produce(BufferSize, writeSlot, 1);
+		cursor.template Produce<BufferSize>(writeSlot, 1);
 		LeaveSection();
 		return true;
 	}
@@ -188,7 +188,7 @@ public:
 		}
 
 		outElement = storage.Data()[readSlot];
-		cursor.Consume(BufferSize, readSlot, 1);
+		cursor.template Consume<BufferSize>(readSlot, 1);
 		LeaveSection();
 		return true;
 	}
@@ -210,7 +210,7 @@ public:
 		}
 
 		ElementType data = storage.Data()[readSlot];
-		cursor.Consume(BufferSize, readSlot, 1);
+		cursor.template Consume<BufferSize>(readSlot, 1);
 		LeaveSection();
 
 		return data;
@@ -243,7 +243,7 @@ public:
 		ElementType* items = storage.Data();
 		CopyElements(&items[readSlot], firstSegment, out.data());
 		CopyElements(items, count - firstSegment, out.data() + firstSegment);
-		cursor.Consume(BufferSize, readSlot, static_cast<uint16>(count));
+		cursor.template Consume<BufferSize>(readSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
@@ -254,7 +254,7 @@ public:
 	// removes nothing while marked reads are uncommitted.
 	_AInline uint16 Drop(uint16 count) {
 		EnterSection();
-		uint16 dropped = cursor.Drop(BufferSize, count);
+		uint16 dropped = cursor.template Drop<BufferSize>(count);
 		LeaveSection();
 
 		return dropped;
@@ -392,7 +392,7 @@ public:
 	void CommitReads() {
 		// One step, not one per element: a whole transfer can be committed at once, and the interrupts stay masked meanwhile.
 		EnterSection();
-		cursor.CommitReads(BufferSize);
+		cursor.template CommitReads<BufferSize>();
 		LeaveSection();
 	}
 

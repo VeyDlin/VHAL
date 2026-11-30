@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <type_traits>
 
@@ -116,6 +117,23 @@ public:
 	}
 
 
+	// The slot places after index, in a ring of Slots slots, with the size known at compile time. The slot is the one Advance gives;
+	// a power-of-two ring wraps with one AND, and any other size keeps the compare-and-subtract.
+	template <uint16 Slots>
+	static uint16 AdvanceIn(uint16 index, uint32 places) {
+		uint32 slot = static_cast<uint32>(index) + places;
+		if constexpr (std::has_single_bit(Slots)) {
+			return static_cast<uint16>(slot & (static_cast<uint32>(Slots) - 1));
+		} else {
+			if (slot >= Slots) {
+				slot -= Slots;
+			}
+
+			return static_cast<uint16>(slot);
+		}
+	}
+
+
 	// The count of elements held. A snapshot: both indexes are read.
 	uint16 Size([[maybe_unused]] uint16 capacity) const {
 		if constexpr (Concurrent) {
@@ -216,6 +234,70 @@ public:
 	// Removes the marked elements.
 	void CommitReads(uint16 capacity) requires Marks {
 		Consume(capacity, ReadSlot(), uncommittedReadCount);
+		uncommittedReadCount = 0;
+	}
+
+
+	// The forms below take the capacity as a template argument, so a power-of-two ring wraps with one AND, and the code of a call
+	// holds no test of the capacity. RingBuffer uses them, as its capacity is a template argument. The run-time forms above stay for a
+	// capacity that is a value, as the VUB storage uses them.
+	template <uint16 Capacity>
+	_AInline uint16 Room(uint16& writeSlot) const {
+		if constexpr (Concurrent) {
+			writeSlot = indexes.head.load(std::memory_order_relaxed);
+			uint16 used = Held(writeSlot, LoadPublished(indexes.tail), SlotCount(Capacity));
+			return static_cast<uint16>(Capacity - used);
+		} else {
+			uint16 used = indexes.size;
+			writeSlot = AdvanceIn<Capacity>(indexes.readIndex, used);
+			return static_cast<uint16>(Capacity - used);
+		}
+	}
+
+
+	template <uint16 Capacity>
+	_AInline void Produce([[maybe_unused]] uint16 writeSlot, uint16 count) {
+		constexpr uint16 slots = SlotCount(Capacity);
+		if constexpr (Concurrent) {
+			StorePublished(indexes.head, AdvanceIn<slots>(writeSlot, count));
+		} else {
+			indexes.size = static_cast<uint16>(indexes.size + count);
+		}
+	}
+
+
+	template <uint16 Capacity>
+	_AInline void Consume(uint16 readSlot, uint16 count) {
+		constexpr uint16 slots = SlotCount(Capacity);
+		if constexpr (Concurrent) {
+			StorePublished(indexes.tail, AdvanceIn<slots>(readSlot, count));
+		} else {
+			indexes.readIndex = AdvanceIn<slots>(readSlot, count);
+			indexes.size = static_cast<uint16>(indexes.size - count);
+		}
+	}
+
+
+	template <uint16 Capacity>
+	uint16 Drop(uint16 count) {
+		if constexpr (Marks) {
+			if (uncommittedReadCount > 0) {
+				return 0;
+			}
+		}
+
+		uint16 readSlot = 0;
+		uint16 available = Available(Capacity, readSlot);
+		uint16 dropped = count < available ? count : available;
+		Consume<Capacity>(readSlot, dropped);
+
+		return dropped;
+	}
+
+
+	template <uint16 Capacity>
+	void CommitReads() requires Marks {
+		Consume<Capacity>(ReadSlot(), uncommittedReadCount);
 		uncommittedReadCount = 0;
 	}
 
