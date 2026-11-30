@@ -84,7 +84,7 @@ void TestInitializationSequence() {
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dcfg) & 0x3U, 3);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
-	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsGonakeff | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
+	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsGonakeff | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Gintmsk), interruptMask);
 	EXPECT(!adapter.IsConnected());
 }
@@ -301,6 +301,11 @@ uint32 InCtlOf(uint32 number) {
 }
 
 
+uint32 OutTsizOf(uint32 number) {
+	return SimOtgFsRegister::OutBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Tsiz;
+}
+
+
 uint32 OutCtlOf(uint32 number) {
 	return SimOtgFsRegister::OutBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
 }
@@ -505,9 +510,305 @@ void TestCloseAllEndpointsKeepsEp0() {
 }
 
 
+// The events of the control pipe in the order the port raised them: 1 a transfer completion, 2 a SETUP, 3 an error.
+struct LoggedEvent {
+	uint32 kind;
+	uint32 address;
+	uint32 value;
+};
+
+
+std::vector<LoggedEvent> events;
+USBSetupBytes lastSetup;
+uint32 setupCount = 0;
+uint32 statusDeviceAddress = 0xFFFF;
+
+
+void OnTransferCompleteLogged(uint8 address, uint32 byteCount) {
+	events.push_back(LoggedEvent{1, address, byteCount});
+	if (address == 0x80) {
+		statusDeviceAddress = (SimOtgFsController::Current().Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) >> 4;
+	}
+}
+
+
+void OnSetupLogged(const USBSetupBytes& setup) {
+	events.push_back(LoggedEvent{2, setup.bytes[1], 0});
+	lastSetup = setup;
+	setupCount++;
+}
+
+
+void OnErrorLogged(USBDeviceAdapter::Error error) {
+	events.push_back(LoggedEvent{3, 0, static_cast<uint32>(error)});
+	errorCount++;
+	lastError = error;
+}
+
+
+void BindControlEvents(SimOtgFsAdapter& adapter) {
+	adapter.onTransferComplete = Callback::Delegate<void(uint8, uint32)>::Bind<&OnTransferCompleteLogged>();
+	adapter.onSetup = Callback::Delegate<void(const USBSetupBytes&)>::Bind<&OnSetupLogged>();
+	adapter.onError = Callback::Delegate<void(USBDeviceAdapter::Error)>::Bind<&OnErrorLogged>();
+	adapter.onBusReset = Callback::Delegate<void(USBSpeed)>::Bind<&OnBusResetFree>();
+}
+
+
+// A connected port with endpoint 0 open, after a bus reset served by the port.
+void StartControlPipe(SimOtgFsAdapter& adapter, SimOtgFsController& sim) {
+	sim.Reset();
+	events.clear();
+	setupCount = 0;
+	statusDeviceAddress = 0xFFFF;
+	ResetCounts();
+	BindControlEvents(adapter);
+	adapter.SetParameters(USBDeviceAdapter::Parameters{});
+	adapter.Connect();
+	sim.HostBusReset();
+	ServeInterrupts(adapter);
+}
+
+
+const std::array<uint8, 8> GetDescriptorSetup = {0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00};
+
+
+uint32 CountEvents(uint32 kind) {
+	uint32 count = 0;
+	for (const LoggedEvent& event : events) {
+		if (event.kind == kind) {
+			count++;
+		}
+	}
+
+	return count;
+}
+
+
+void TestSetupDeliversTheBytesAndKeepsEp0ArmedForTheNextSetup() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(sim.Peek(OutCtlOf(0)) & SimOtgFsBit::EpEpena);
+	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(setupCount, 1);
+	EXPECT(lastSetup.bytes[1] == 0x06 && lastSetup.bytes[6] == 0x12);
+	EXPECT_EQ((sim.Peek(OutTsizOf(0)) >> SimOtgFsBit::TsizStupcntShift) & SimOtgFsBit::TsizStupcntMask, 3);
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT_EQ(errorCount, 0);
+}
+
+
+void TestSetupReportsCompletionsFinishedBeforeIt() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	const std::array<uint8, 64> data = {};
+	EXPECT(adapter.StartInTransfer(0x80, data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(events.size(), 2);
+	EXPECT(events.size() == 2 && events[0].kind == 1 && events[0].address == 0x80 && events[0].value == 64);
+	EXPECT(events.size() == 2 && events[1].kind == 2);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestSetupAbandonsAnInTransferWithoutEvent() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	const std::array<uint8, 100> data = {};
+	EXPECT(adapter.StartInTransfer(0x80, data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT_EQ(CountEvents(2), 1);
+	EXPECT_EQ(sim.PeekFifoWords(0), 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestControlInDataStageTakesTwoSegments() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	std::array<uint8, 100> data = {};
+	for (uint32 i = 0; i < data.size(); i++) {
+		data[i] = static_cast<uint8>(i);
+	}
+
+	EXPECT(adapter.StartInTransfer(0x80, data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 1);
+	EXPECT(events.size() == 1 && events[0].value == 100);
+	EXPECT(sim.hostReceived[0].size() == 100 && sim.hostReceived[0][99] == 99);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestControlStatusStageIsAZeroLengthPacket() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.hostReceived[0].empty());
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].value == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestControlInWholePacketsSendTheZeroLengthPacketWhenAsked() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	const std::array<uint8, 64> data = {};
+	EXPECT(adapter.StartInTransfer(0x80, data, true) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].value == 64);
+	EXPECT_EQ(sim.hostReceived[0].size(), 64);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestControlOutDataStageTakesTwoSegments() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	std::array<uint8, 100> buffer = {};
+	EXPECT(adapter.StartOutTransfer(0x00, buffer) == ResultStatus::ok);
+	std::vector<uint8> first(64, 0x5A);
+	std::vector<uint8> second(36, 0x6B);
+	EXPECT(sim.HostOut(0, first) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(sim.HostOut(0, second) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 0x00 && events[0].value == 100);
+	EXPECT(buffer[0] == 0x5A && buffer[63] == 0x5A && buffer[64] == 0x6B && buffer[99] == 0x6B);
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT_EQ(errorCount, 0);
+}
+
+
+void TestControlOutOverflowReportsDataOverrunAndTheStoredBytes() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	std::array<uint8, 100> buffer = {};
+	EXPECT(adapter.StartOutTransfer(0x00, buffer) == ResultStatus::ok);
+	std::vector<uint8> packet(64, 0x11);
+	EXPECT(sim.HostOut(0, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostOut(0, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(errorCount, 1);
+	EXPECT(lastError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(events.size() == 2 && events[0].kind == 3 && events[1].kind == 1 && events[1].value == 64);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestZeroLengthOutBufferAcceptsOnlyAZeroLengthPacket() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.StartOutTransfer(0x00, std::span<uint8>{}) == ResultStatus::ok);
+	EXPECT(sim.HostOut(0, std::span<const uint8>{}) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].value == 0);
+	EXPECT_EQ(errorCount, 0);
+}
+
+
+void TestSetAddressTakesEffectAtTheStatusCompletion() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.SetAddress(9) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) >> 4, 0);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(statusDeviceAddress, 9);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestSetupDiscardsThePendingAddress() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.SetAddress(9) == ResultStatus::ok);
+	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(statusDeviceAddress, 0);
+}
+
+
+void TestSetAddressAboveRangeIsInvalid() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetAddress(128) == ResultStatus::invalidParameter);
+}
+
+
+void TestFourthBackToBackSetupIsB2bstup() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	for (uint32 i = 0; i < 4; i++) {
+		EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	}
+	ServeInterrupts(adapter);
+	EXPECT_EQ(setupCount, 4);
+	EXPECT_EQ(CountEvents(3), 1);
+	EXPECT(lastError == USBDeviceAdapter::Error::Unknown);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestEp0StallAbandonsTheTransfer() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	const std::array<uint8, 64> data = {};
+	EXPECT(adapter.StartInTransfer(0x80, data, false) == ResultStatus::ok);
+	EXPECT(adapter.Stall(0x80) == ResultStatus::ok);
+	EXPECT(sim.Peek(InCtlOf(0)) & SimOtgFsBit::EpStall);
+	EXPECT(sim.Peek(OutCtlOf(0)) & SimOtgFsBit::EpStall);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Stall);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT_EQ(sim.PeekFifoWords(0), 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
+	const SimOtgFsController& sim = SimOtgFsController::Current();
+	if (sim.errorCount != 0) {
+		std::fprintf(stderr, "%s: the register model counted %u rule errors, the first: %s\n", name, static_cast<unsigned>(sim.errorCount), sim.firstError);
+	}
+
 	if (failureCount != before) {
 		std::fprintf(stderr, "case failed: %s\n", name);
 	}
@@ -539,5 +840,19 @@ int main() {
 	RunCase(TestBusResetClosesEndpointsButNotEp0, "TestBusResetClosesEndpointsButNotEp0");
 	RunCase(TestOpenEndpointBlocksHighestEndpointNumberChange, "TestOpenEndpointBlocksHighestEndpointNumberChange");
 	RunCase(TestCloseAllEndpointsKeepsEp0, "TestCloseAllEndpointsKeepsEp0");
+	RunCase(TestSetupDeliversTheBytesAndKeepsEp0ArmedForTheNextSetup, "TestSetupDeliversTheBytesAndKeepsEp0ArmedForTheNextSetup");
+	RunCase(TestSetupReportsCompletionsFinishedBeforeIt, "TestSetupReportsCompletionsFinishedBeforeIt");
+	RunCase(TestSetupAbandonsAnInTransferWithoutEvent, "TestSetupAbandonsAnInTransferWithoutEvent");
+	RunCase(TestControlInDataStageTakesTwoSegments, "TestControlInDataStageTakesTwoSegments");
+	RunCase(TestControlStatusStageIsAZeroLengthPacket, "TestControlStatusStageIsAZeroLengthPacket");
+	RunCase(TestControlInWholePacketsSendTheZeroLengthPacketWhenAsked, "TestControlInWholePacketsSendTheZeroLengthPacketWhenAsked");
+	RunCase(TestControlOutDataStageTakesTwoSegments, "TestControlOutDataStageTakesTwoSegments");
+	RunCase(TestControlOutOverflowReportsDataOverrunAndTheStoredBytes, "TestControlOutOverflowReportsDataOverrunAndTheStoredBytes");
+	RunCase(TestZeroLengthOutBufferAcceptsOnlyAZeroLengthPacket, "TestZeroLengthOutBufferAcceptsOnlyAZeroLengthPacket");
+	RunCase(TestSetAddressTakesEffectAtTheStatusCompletion, "TestSetAddressTakesEffectAtTheStatusCompletion");
+	RunCase(TestSetupDiscardsThePendingAddress, "TestSetupDiscardsThePendingAddress");
+	RunCase(TestSetAddressAboveRangeIsInvalid, "TestSetAddressAboveRangeIsInvalid");
+	RunCase(TestFourthBackToBackSetupIsB2bstup, "TestFourthBackToBackSetupIsB2bstup");
+	RunCase(TestEp0StallAbandonsTheTransfer, "TestEp0StallAbandonsTheTransfer");
 	return failureCount == 0 ? 0 : 1;
 }

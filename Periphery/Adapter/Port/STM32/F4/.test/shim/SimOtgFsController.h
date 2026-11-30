@@ -399,7 +399,7 @@ public:
 		if (packets == 0) {
 			return SimOtgHandshake::Nak;
 		}
-		const uint32 maxPacket = control & SimOtgFsBit::EpMpsizMask;
+		const uint32 maxPacket = MaxPacketOf(control, endpoint);
 		const uint32 length = xfrsiz < maxPacket ? xfrsiz : maxPacket;
 		const uint32 words = (length + 3) / 4;
 		std::deque<uint32>& fifo = txWords[endpoint];
@@ -450,7 +450,7 @@ public:
 		if (packets == 0) {
 			return SimOtgHandshake::Nak;
 		}
-		const uint32 maxPacket = control & SimOtgFsBit::EpMpsizMask;
+		const uint32 maxPacket = MaxPacketOf(control, endpoint);
 		if (data.size() > maxPacket) {
 			Fail("an OUT packet is longer than the endpoint's maximum packet size");
 			return SimOtgHandshake::Nak;
@@ -538,6 +538,18 @@ private:
 	std::array<std::deque<uint32>, FifoCount> txWords;
 	std::array<uint32, FifoCount> toggle = {};
 	std::array<uint32, EndpointCount> outToggle = {};
+
+
+	// The maximum packet size of an endpoint. Endpoint 0 has a two-bit code (RM0383 section 22.16.4, DIEPCTL0): 00 is 64 bytes, and each
+	// step halves it.
+	static uint32 MaxPacketOf(uint32 control, uint32 endpoint) {
+		const uint32 field = control & SimOtgFsBit::EpMpsizMask;
+		if (endpoint != 0) {
+			return field;
+		}
+
+		return 64U >> (field & 0x3U);
+	}
 
 
 	bool DeviceModeNow() const {
@@ -735,8 +747,10 @@ private:
 			return;
 		}
 		if (field == SimOtgFsRegister::Tsiz) {
+			// Endpoint 0 OUT is rewritten while it is enabled: each SETUP the core receives sets the count again (STUPCNT, RM 22.16.4).
 			const uint32 ctlOffset = base + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
-			if (registers[ctlOffset / 4] & SimOtgFsBit::EpEpena) {
+			const bool setupRearm = isOut && endpoint == 0;
+			if ((registers[ctlOffset / 4] & SimOtgFsBit::EpEpena) && !setupRearm) {
 				Fail(isOut ? "the transfer size was written while the OUT endpoint was enabled" : "the transfer size was written while the IN endpoint was enabled");
 			}
 		}

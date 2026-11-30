@@ -2,6 +2,7 @@
 #include <Adapter/USBDeviceAdapter.h>
 #include <System/System.h>
 #include <Utilities/Time/Ticks.h>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -108,6 +109,19 @@ struct USBDwc2Bit {
 	static constexpr uint32 EpTypeInterrupt = 0x3U;
 	static constexpr uint32 IntXfrc = 1U << 0;
 	static constexpr uint32 IntEpdisd = 1U << 1;
+	static constexpr uint32 IntStup = 1U << 3;
+	static constexpr uint32 IntB2bstup = 1U << 6;
+	static constexpr uint32 GintstsRxflvl = 1U << 4;
+	static constexpr uint32 EpCnak = 1U << 26;
+	// The packet count of one packet, in the transfer size register (PKTCNT starts at bit 19).
+	static constexpr uint32 TsizPktcntOne = 1U << 19;
+	// The SETUP transfer size and the STUPCNT of three back-to-back SETUP packets (RM0383 section 22.16.4, DOEPTSIZ0).
+	static constexpr uint32 SetupXfrsiz = 24;
+	static constexpr uint32 SetupStupcntThree = 3U << 29;
+	// The packet status values of GRXSTSP (PKTSTS, RM0383 section 22.16.2).
+	static constexpr uint32 PktstsOutData = 0x2;
+	static constexpr uint32 PktstsSetupComplete = 0x4;
+	static constexpr uint32 PktstsSetupData = 0x6;
 };
 
 
@@ -184,6 +198,7 @@ public:
 		}
 
 		pendingAddress = address;
+		addressPending = true;
 		return ResultStatus::ok;
 	}
 
@@ -300,24 +315,83 @@ public:
 	}
 
 
+	// Starts an IN transfer. The data goes out one packet at a time: the next packet is armed when the previous one completes. An
+	// empty span is one zero-length packet, and sendZeroLengthPacket adds one after a whole number of packets.
 	virtual ResultStatus StartInTransfer(uint8 address, std::span<const uint8> data, bool sendZeroLengthPacket) override {
-		(void)address;
-		(void)data;
-		(void)sendZeroLengthPacket;
-		return ResultStatus::notSupported;
+		const uint8 number = static_cast<uint8>(address & 0x0FU);
+		if ((address & 0x80U) == 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (number >= Family::EndpointCount || !inputs[number].open) {
+			return ResultStatus::notExist;
+		}
+
+		if (!connected) {
+			return ResultStatus::notReady;
+		}
+
+		EndpointState& state = inputs[number];
+		if (state.transferActive || state.closing) {
+			return ResultStatus::busy;
+		}
+
+		state.transferActive = true;
+		state.zlpArmed = false;
+		state.zeroLength = sendZeroLengthPacket;
+		state.inData = data;
+		state.fed = 0;
+		ArmNextIn(number);
+		return ResultStatus::ok;
 	}
 
 
+	// Starts an OUT transfer. One packet is armed at a time, and a packet that does not fit the buffer is dropped with DataOverrun.
 	virtual ResultStatus StartOutTransfer(uint8 address, std::span<uint8> buffer) override {
-		(void)address;
-		(void)buffer;
-		return ResultStatus::notSupported;
+		const uint8 number = static_cast<uint8>(address & 0x0FU);
+		if ((address & 0x80U) != 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (number >= Family::EndpointCount || !outputs[number].open) {
+			return ResultStatus::notExist;
+		}
+
+		if (!connected) {
+			return ResultStatus::notReady;
+		}
+
+		EndpointState& state = outputs[number];
+		if (state.transferActive || state.closing) {
+			return ResultStatus::busy;
+		}
+
+		state.transferActive = true;
+		state.outBuffer = buffer;
+		state.stored = 0;
+		state.lastLength = 0;
+		state.overflowed = false;
+		ArmOut(number);
+		return ResultStatus::ok;
 	}
 
 
+	// Halts the control pipe (endpoint 0, both directions) and abandons its transfers without events. Other endpoints are not halted
+	// by this revision.
 	virtual ResultStatus Stall(uint8 address) override {
-		(void)address;
-		return ResultStatus::notSupported;
+		const uint8 number = static_cast<uint8>(address & 0x0FU);
+		if (number != 0) {
+			return ResultStatus::notSupported;
+		}
+
+		if (!StateOf((address & 0x80U) != 0, 0).open) {
+			return ResultStatus::notExist;
+		}
+
+		WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpCtl, ReadReg(USBDwc2Register::InBase + USBDwc2Register::EpCtl) | USBDwc2Bit::EpStall);
+		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpCtl, ReadReg(USBDwc2Register::OutBase + USBDwc2Register::EpCtl) | USBDwc2Bit::EpStall);
+		AbandonControlPipe();
+		return ResultStatus::ok;
 	}
 
 
@@ -368,6 +442,10 @@ public:
 		if (flags & USBDwc2Bit::GintstsGonakeff) {
 			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsGonakeff);
 			DisableClosingOutputs();
+		}
+
+		if (flags & USBDwc2Bit::GintstsRxflvl) {
+			ServeReceiveFifo();
 		}
 
 		if (flags & USBDwc2Bit::GintstsOepint) {
@@ -436,11 +514,11 @@ protected:
 		WriteReg(USBDwc2Register::Gccfg, USBDwc2Bit::GccfgNovbussens | USBDwc2Bit::GccfgPwrdwn);
 		WriteReg(USBDwc2Register::Dcfg, USBDwc2Bit::DcfgDspdFull48);
 		WriteReg(USBDwc2Register::Dctl, USBDwc2Bit::DctlSdis);
-		WriteReg(USBDwc2Register::Diepmsk, USBDwc2Bit::IntEpdisd);
-		WriteReg(USBDwc2Register::Doepmsk, USBDwc2Bit::IntEpdisd);
-		WriteReg(USBDwc2Register::Daintmsk, 0);
+		WriteReg(USBDwc2Register::Diepmsk, USBDwc2Bit::IntXfrc | USBDwc2Bit::IntEpdisd);
+		WriteReg(USBDwc2Register::Doepmsk, USBDwc2Bit::IntXfrc | USBDwc2Bit::IntEpdisd | USBDwc2Bit::IntB2bstup);
+		WriteReg(USBDwc2Register::Daintmsk, (1U << 0) | (1U << USBDwc2Bit::DaintOutShift));
 		WriteReg(USBDwc2Register::Gintsts, 0xFFFFFFFFU);
-		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsGonakeff | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
+		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsRxflvl | USBDwc2Bit::GintstsGonakeff | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
 		if (parameters.startOfFrameEvents) {
 			mask |= USBDwc2Bit::GintstsSof;
 		}
@@ -457,13 +535,17 @@ protected:
 	void BusReset() {
 		WriteReg(USBDwc2Register::Dcfg, ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask);
 		pendingAddress = 0;
+		addressPending = false;
 		FlushTxFifo(USBDwc2Bit::FifoSelectAll);
 		CloseAllEndpoints();
-
+		AbandonControlPipe();
 		WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
 		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
 		inputs[0].open = true;
 		outputs[0].open = true;
+		inputs[0].maxPacketSize = ControlMaxPacketSize;
+		outputs[0].maxPacketSize = ControlMaxPacketSize;
+		ArmSetupReception();
 		CallBusReset(USBSpeed::Full);
 	}
 
@@ -487,6 +569,18 @@ private:
 		uint16 maxPacketSize = 0;
 		uint16 fifoStart = 0;
 		uint16 fifoWords = 0;
+		// The transfer in flight. An IN transfer sends inData and counts the bytes written to the TX FIFO in fed; zlpArmed records that
+		// the zero-length packet is armed. An OUT transfer stores into outBuffer and counts the bytes in stored. lastLength is the length
+		// of the last OUT packet, and overflowed records that a packet did not fit and was dropped.
+		bool transferActive = false;
+		bool zlpArmed = false;
+		bool zeroLength = false;
+		bool overflowed = false;
+		std::span<const uint8> inData;
+		std::span<uint8> outBuffer;
+		uint32 fed = 0;
+		uint32 stored = 0;
+		uint32 lastLength = 0;
 	};
 
 
@@ -494,6 +588,8 @@ private:
 	bool initialized = false;
 	bool connected = false;
 	uint8 pendingAddress = 0;
+	bool addressPending = false;
+	USBSetupBytes setupBytes;
 	// Index 0 is endpoint 0. The IN side of endpoint 0 holds the first TX block, and it is never released.
 	EndpointState inputs[Family::EndpointCount];
 	EndpointState outputs[Family::EndpointCount];
@@ -558,6 +654,8 @@ private:
 		const uint32 control = ControlOffset(input, number);
 		const bool armed = IsArmed(input, number);
 		state.open = false;
+		state.transferActive = false;
+		state.zlpArmed = false;
 		if (input) {
 			if (armed) {
 				WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis | USBDwc2Bit::EpSnak);
@@ -601,7 +699,13 @@ private:
 	void ServeOutputEndpoints() {
 		for (uint8 number = 0; number < Family::EndpointCount; number++) {
 			const uint32 interruptOffset = USBDwc2Register::OutBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpInt;
-			if ((ReadReg(interruptOffset) & USBDwc2Bit::IntEpdisd) == 0) {
+			const uint32 flags = ReadReg(interruptOffset);
+			if ((flags & USBDwc2Bit::IntXfrc) != 0) {
+				WriteReg(interruptOffset, USBDwc2Bit::IntXfrc);
+				OutSegmentDone(number);
+			}
+
+			if ((flags & USBDwc2Bit::IntEpdisd) == 0) {
 				continue;
 			}
 
@@ -621,7 +725,13 @@ private:
 	void ServeInputEndpoints() {
 		for (uint8 number = 0; number < Family::EndpointCount; number++) {
 			const uint32 interruptOffset = USBDwc2Register::InBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpInt;
-			if ((ReadReg(interruptOffset) & USBDwc2Bit::IntEpdisd) == 0) {
+			const uint32 flags = ReadReg(interruptOffset);
+			if ((flags & USBDwc2Bit::IntXfrc) != 0) {
+				WriteReg(interruptOffset, USBDwc2Bit::IntXfrc);
+				InSegmentDone(number);
+			}
+
+			if ((flags & USBDwc2Bit::IntEpdisd) == 0) {
 				continue;
 			}
 
@@ -634,6 +744,247 @@ private:
 				DisableEndpointInterrupt(true, number);
 			}
 		}
+	}
+
+
+	// The endpoint-0 halt, the SET_ADDRESS and the transfers of the control pipe are dropped without events.
+	void AbandonControlPipe() {
+		inputs[0].transferActive = false;
+		inputs[0].zlpArmed = false;
+		outputs[0].transferActive = false;
+		FlushTxFifo(0);
+	}
+
+
+	// Arms the next packet of an IN transfer: the data that is not fed yet, or the zero-length packet once the data is all sent.
+	void ArmNextIn(uint8 number) {
+		EndpointState& state = inputs[number];
+		const uint32 size = static_cast<uint32>(state.inData.size());
+		if (state.fed < size) {
+			const uint32 remaining = size - state.fed;
+			const uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+			WriteTxFifo(number, state.inData.subspan(state.fed, length));
+			state.fed += length;
+			ArmIn(number, length);
+			return;
+		}
+
+		state.zlpArmed = true;
+		ArmIn(number, 0);
+	}
+
+
+	// True when an IN transfer has a packet to send after the one that completed: data not fed yet, or the zero-length packet that a
+	// whole number of packets asks for.
+	static bool InRemains(const EndpointState& state) {
+		const uint32 size = static_cast<uint32>(state.inData.size());
+		if (state.fed < size) {
+			return true;
+		}
+
+		return !state.zlpArmed && size > 0 && state.zeroLength && size % state.maxPacketSize == 0;
+	}
+
+
+	// True when the OUT transfer has received its last packet: a short packet, a full buffer, or a packet that did not fit.
+	static bool OutDone(const EndpointState& state) {
+		return state.overflowed || state.lastLength < state.maxPacketSize || state.stored >= state.outBuffer.size();
+	}
+
+
+	void ArmIn(uint8 number, uint32 length) {
+		WriteReg(USBDwc2Register::InBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTsiz, length | USBDwc2Bit::TsizPktcntOne);
+		const uint32 control = ControlOffset(true, number);
+		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpena | USBDwc2Bit::EpCnak);
+	}
+
+
+	// Arms one packet of an OUT endpoint: the packet count is one, and the transfer size is the maximum packet size.
+	void ArmOut(uint8 number) {
+		WriteReg(USBDwc2Register::OutBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTsiz, outputs[number].maxPacketSize | USBDwc2Bit::TsizPktcntOne);
+		const uint32 control = ControlOffset(false, number);
+		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpena | USBDwc2Bit::EpCnak);
+	}
+
+
+	// Enables endpoint 0 OUT for SETUP packets. The packet count is zero, so a data packet is NAKed until a data stage arms it, while a
+	// SETUP packet is still received (the count is for data only).
+	void ArmSetupReception() {
+		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpTsiz, USBDwc2Bit::SetupXfrsiz | USBDwc2Bit::SetupStupcntThree);
+		const uint32 control = ControlOffset(false, 0);
+		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpUsbaep | USBDwc2Bit::EpEpena);
+	}
+
+
+	// Writes the bytes into the TX FIFO of an IN endpoint, one word at a time.
+	void WriteTxFifo(uint8 number, std::span<const uint8> bytes) {
+		const uintptr_t fifo = base + USBDwc2Register::FifoBase + number * USBDwc2Register::FifoStride;
+		for (std::size_t offset = 0; offset < bytes.size(); offset += 4) {
+			uint32 word = 0;
+			for (std::size_t i = 0; i < 4 && offset + i < bytes.size(); i++) {
+				word |= static_cast<uint32>(bytes[offset + i]) << (8 * i);
+			}
+
+			Family::WriteFifo(fifo, word);
+		}
+	}
+
+
+	// Reads the bytes of the current receive FIFO entry.
+	void ReadRxBytes(std::span<uint8> bytes) {
+		for (std::size_t offset = 0; offset < bytes.size(); offset += 4) {
+			const uint32 word = Family::ReadFifo(base + USBDwc2Register::FifoBase);
+			for (std::size_t i = 0; i < 4 && offset + i < bytes.size(); i++) {
+				bytes[offset + i] = static_cast<uint8>(word >> (8 * i));
+			}
+		}
+	}
+
+
+	// Drains the receive FIFO. An OUT packet goes to its transfer, a SETUP packet to the setup buffer, and a SETUP completion starts the
+	// control request. The entries of the global OUT NAK and of an OUT completion carry nothing the port needs.
+	void ServeReceiveFifo() {
+		while ((ReadReg(USBDwc2Register::Gintsts) & USBDwc2Bit::GintstsRxflvl) != 0) {
+			const uint32 status = ReadReg(USBDwc2Register::Grxstsp);
+			const uint8 number = static_cast<uint8>(status & 0xFU);
+			const uint32 count = (status >> 4) & 0x7FFU;
+			const uint32 pktsts = (status >> 17) & 0xFU;
+			if (pktsts == USBDwc2Bit::PktstsOutData) {
+				uint8 packet[64] = {};
+				const uint32 length = count < sizeof(packet) ? count : static_cast<uint32>(sizeof(packet));
+				ReadRxBytes(std::span<uint8>(packet, length));
+				OutPacket(number, std::span<const uint8>(packet, length));
+			}
+			else if (pktsts == USBDwc2Bit::PktstsSetupData) {
+				ReadRxBytes(std::span<uint8>(setupBytes.bytes));
+			}
+			else if (pktsts == USBDwc2Bit::PktstsSetupComplete) {
+				HandleSetup();
+			}
+		}
+	}
+
+
+	// An OUT packet of a transfer: stored when it fits the room left, otherwise dropped with DataOverrun. A packet on an endpoint with no
+	// transfer in flight is dropped without an event.
+	void OutPacket(uint8 number, std::span<const uint8> bytes) {
+		EndpointState& state = outputs[number];
+		if (!state.transferActive) {
+			return;
+		}
+
+		state.lastLength = static_cast<uint32>(bytes.size());
+		const uint32 room = static_cast<uint32>(state.outBuffer.size()) - state.stored;
+		if (bytes.size() > room) {
+			state.overflowed = true;
+			CallError(Error::DataOverrun);
+			return;
+		}
+
+		for (std::size_t i = 0; i < bytes.size(); i++) {
+			state.outBuffer[state.stored + i] = bytes[i];
+		}
+
+		state.stored += static_cast<uint32>(bytes.size());
+	}
+
+
+	// The OUT packet of the segment completed: the transfer ends, or the next packet is armed.
+	void OutSegmentDone(uint8 number) {
+		EndpointState& state = outputs[number];
+		if (!state.transferActive) {
+			return;
+		}
+
+		if (!OutDone(state)) {
+			ArmOut(number);
+			return;
+		}
+
+		FinishOut(number);
+	}
+
+
+	// Ends an OUT transfer. Endpoint 0 is enabled for the next SETUP again; another endpoint is set to NAK until it is armed.
+	void FinishOut(uint8 number) {
+		EndpointState& state = outputs[number];
+		state.transferActive = false;
+		if (number == 0) {
+			ArmSetupReception();
+		}
+		else {
+			const uint32 control = ControlOffset(false, number);
+			WriteReg(control, ReadReg(control) | USBDwc2Bit::EpSnak);
+		}
+
+		CallTransferComplete(number, state.stored);
+	}
+
+
+	// The packet of the IN segment completed: the next packet is armed, or the transfer ends.
+	void InSegmentDone(uint8 number) {
+		EndpointState& state = inputs[number];
+		if (!state.transferActive) {
+			return;
+		}
+
+		if (InRemains(state)) {
+			ArmNextIn(number);
+			return;
+		}
+
+		FinishIn(number);
+	}
+
+
+	// Ends an IN transfer. The status stage of a SET_ADDRESS request is the zero-length IN packet of endpoint 0: the address is written
+	// to DCFG before the completion, so the completion sees the new address.
+	void FinishIn(uint8 number) {
+		EndpointState& state = inputs[number];
+		state.transferActive = false;
+		const uint32 size = static_cast<uint32>(state.inData.size());
+		if (number == 0 && size == 0 && addressPending) {
+			WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(pendingAddress) << 4));
+			addressPending = false;
+		}
+
+		CallTransferComplete(static_cast<uint8>(0x80U | number), size);
+	}
+
+
+	// A SETUP packet has been received. The completions the hardware finished before it are reported first, the other control transfers
+	// are dropped, the halt of endpoint 0 is cleared, a pending SET_ADDRESS is discarded, endpoint 0 OUT is armed for the next SETUP, and
+	// only then the request is delivered.
+	void HandleSetup() {
+		const uint32 inInterrupt = ReadReg(USBDwc2Register::InBase + USBDwc2Register::EpInt);
+		const uint32 outInterrupt = ReadReg(USBDwc2Register::OutBase + USBDwc2Register::EpInt);
+		if ((inInterrupt & USBDwc2Bit::IntXfrc) != 0) {
+			WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpInt, USBDwc2Bit::IntXfrc);
+			if (inputs[0].transferActive && !InRemains(inputs[0])) {
+				FinishIn(0);
+			}
+		}
+
+		if ((outInterrupt & USBDwc2Bit::IntXfrc) != 0) {
+			WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpInt, USBDwc2Bit::IntXfrc);
+			if (outputs[0].transferActive && OutDone(outputs[0])) {
+				FinishOut(0);
+			}
+		}
+
+		AbandonControlPipe();
+		const uint32 inControl = USBDwc2Register::InBase + USBDwc2Register::EpCtl;
+		const uint32 outControl = USBDwc2Register::OutBase + USBDwc2Register::EpCtl;
+		WriteReg(inControl, ReadReg(inControl) & ~USBDwc2Bit::EpStall);
+		WriteReg(outControl, ReadReg(outControl) & ~USBDwc2Bit::EpStall);
+		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpInt, USBDwc2Bit::IntStup | USBDwc2Bit::IntB2bstup | USBDwc2Bit::IntXfrc);
+		if ((outInterrupt & USBDwc2Bit::IntB2bstup) != 0) {
+			CallError(Error::Unknown);
+		}
+
+		addressPending = false;
+		ArmSetupReception();
+		CallSetup(setupBytes);
 	}
 
 
