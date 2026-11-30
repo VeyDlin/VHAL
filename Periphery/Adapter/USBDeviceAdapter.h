@@ -11,7 +11,7 @@
 // (USBDevice) decides what the bus traffic means. Endpoint addresses are USB addresses (0x81 is endpoint 1 IN).
 //
 // Not a template, like SocketAdapter: the core takes it by reference and never sees the vendor handle. A port derives
-// from it and keeps the handle (Port/STM32/Common/USBFsdev.h; USBDwc2.h later).
+// from it and keeps the handle (Port/STM32/Common/USBFsdev.h; Port/STM32/Common/USBDwc2.h).
 //
 // Roles: the controller may serve the host role later (dwc2 is one controller for both). Nothing here assumes that the
 // device role is the only one. A dual-role port owns the controller and sends its interrupt to the active part; settings
@@ -284,8 +284,11 @@ public:
 	virtual ResultStatus OpenEndpoint(const EndpointConfig& config) = 0;
 
 
-	// Closes an endpoint and releases its transfer buffer: the packet memory that OpenEndpoint() reserved for it. The port keeps
-	// no use of that memory after the call. A transfer in flight is abandoned without a completion event. Returns
+	// Closes an endpoint and releases its transfer buffer: the packet memory that OpenEndpoint() reserved for it. An endpoint
+	// with no transfer armed releases it at the call. A port whose hardware disables an armed endpoint asynchronously disables
+	// it at the call and releases the buffer when the disable completes; until then OpenEndpoint() may return outOfMemory for
+	// that memory. The port keeps no use of the memory after the disable completes. A transfer in flight is abandoned without a
+	// completion event. Returns
 	// invalidParameter for endpoint 0 and notExist for an endpoint that is not open. Callable from both contexts.
 	virtual ResultStatus CloseEndpoint(uint8 address) = 0;
 
