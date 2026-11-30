@@ -213,6 +213,28 @@ struct QPosition {
 };
 
 
+// The state of a QLoop at the start of a tick: the plant's (iq in A, omega in rad/s, theta in rad, the mechanical angle), the loop's (the
+// voltage of the last tick per unit of the bus, the current and speed integrals per unit, the iq reference per unit, the speed reference in
+// turns per speed period) and the memories of the speed sum and of the decoupling (electrical turns). It is the state a model takes from a
+// run at the tick it starts, as the field weakening operating point does.
+struct QState {
+	double reference = 0.0;
+	double iq = 0.0;
+	double omega = 0.0;
+	double theta = 0.0;
+	double voltage = 0.0;
+	double currentIntegral = 0.0;
+	double speedIntegral = 0.0;
+	double iqReference = 0.0;
+	double speedAccumulated = 0.0;
+	double speedPrevious = 0.0;
+	bool speedPrimed = false;
+	std::uint32_t counter = 0;
+	double decouplingPrevious = 0.0;
+	bool decouplingPrimed = false;
+};
+
+
 // One tick of the library's loops in double, the speed loop over the current loop and the optional position loop. Step runs one tick from the
 // state at its start to the state at its end. The order is the library's: the angle; the position (when given) at its period's end, which sets the
 // speed reference; the speed sum (SpeedMeasure::Measure) and the speed PI at the speed period's end; the current PI with the decoupling
@@ -244,6 +266,24 @@ public:
 	}
 
 
+	// The model from a state (see QState): the position loop is not in it.
+	QLoop(double inertia, const QState& state) : reference(state.reference), hold(MakeHold(inertia)) {
+		iq = state.iq;
+		omega = state.omega;
+		theta = state.theta;
+		voltage = state.voltage;
+		currentIntegral = state.currentIntegral;
+		speedIntegral = state.speedIntegral;
+		iqReference = state.iqReference;
+		speedAccumulated = state.speedAccumulated;
+		speedPrevious = state.speedPrevious;
+		speedPrimed = state.speedPrimed;
+		counter = state.counter;
+		decouplingPrevious = state.decouplingPrevious;
+		decouplingPrimed = state.decouplingPrimed;
+	}
+
+
 	// The outputs at the start of the tick.
 	Outputs Snapshot() const {
 		Outputs outputs{};
@@ -259,6 +299,27 @@ public:
 	// The q voltage of the last tick, per unit of the bus.
 	double Voltage() const {
 		return voltage;
+	}
+
+
+	// Every value the model holds at the start of a tick, so a model can start from the state of a run (QLoop(inertia, state)).
+	QState State() const {
+		QState state;
+		state.reference = reference;
+		state.iq = iq;
+		state.omega = omega;
+		state.theta = theta;
+		state.voltage = voltage;
+		state.currentIntegral = currentIntegral;
+		state.speedIntegral = speedIntegral;
+		state.iqReference = iqReference;
+		state.speedAccumulated = speedAccumulated;
+		state.speedPrevious = speedPrevious;
+		state.speedPrimed = speedPrimed;
+		state.counter = counter;
+		state.decouplingPrevious = decouplingPrevious;
+		state.decouplingPrimed = decouplingPrimed;
+		return state;
 	}
 
 
@@ -403,8 +464,7 @@ struct ErrorTable {
 };
 
 
-inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, std::size_t ticks, std::size_t period = speedRatio,
-	const QPosition& positionLoop = QPosition{}) {
+inline ErrorTable BuildErrorTableFrom(const QLoop& start, std::size_t ticks, std::size_t period = speedRatio) {
 	const std::size_t starts = 2 * period;
 	const Disturbance none{};
 
@@ -412,7 +472,7 @@ inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, st
 	std::vector<Outputs> nominal(ticks);
 	std::vector<QLoop> early;
 	early.reserve(starts);
-	QLoop run(inertia, speedReferenceTurns, positionLoop);
+	QLoop run = start;
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		nominal[tick] = run.Snapshot();
 		if (tick < starts) {
@@ -474,6 +534,13 @@ inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, st
 }
 
 
+// The table of a run from zero (the state of the loop is the zero state, as TestClosedLoadStep runs it).
+inline ErrorTable BuildErrorTable(double inertia, double speedReferenceTurns, std::size_t ticks, std::size_t period = speedRatio,
+	const QPosition& positionLoop = QPosition{}) {
+	return BuildErrorTableFrom(QLoop(inertia, speedReferenceTurns, positionLoop), ticks, period);
+}
+
+
 // The sizes of the terms of a run. The envelope is the largest magnitude of the model's trajectory (A, rad/s, per unit of the bus of the q
 // voltage, N m of the load, electrical turns per speed period of the speed reference) and the largest derivatives of its own equations; the
 // bounds are the errors of the run against the model. The magnitudes of the run are at most the envelope plus the bounds (the induction of
@@ -508,6 +575,10 @@ struct Arithmetic {
 	double roundoff = 0.0;       // relative: the unit roundoff; absolute: half an LSB
 	double angleTurns = 0.0;     // electrical turns of one measured angle
 	double referenceTurns = 0.0; // turns per period of the speed reference, the rounding of its conversion
+	// Electrical turns: the one-off error of the model's start, where the speed memory and the decoupling memory hold the run's (observer)
+	// angle of the tick before the start, not the plant's. It enters the speed sum of the first period and the decoupling of the first tick
+	// once, and is added to those channels' sizes at every tick (a bound that holds for the one-off term too).
+	double angleOneOff = 0.0;
 };
 
 
@@ -625,6 +696,8 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	sizes.channel[channelSpeedReference] = OperationError(arithmetic, 2.0, envelope.speedReference);
 	sizes.channel[channelPositionError] = OperationError(arithmetic, 2.0, 0.5);
 
+	sizes.channel[channelSpeedSum] += arithmetic.angleOneOff;
+	sizes.channel[channelVoltage] += DecouplingPsi() * arithmetic.angleOneOff;
 	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase) + angleCurrentD;
 	sizes.dChannel[dChannelIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.dChannel[dChannelVoltage] = OperationError(arithmetic, 12.0, 0.5);
@@ -691,11 +764,10 @@ struct Trajectory {
 
 // The model's run of the given ticks, with the load torque of each tick (an empty schedule is no load) and the optional position loop. The
 // envelope's derivatives are those of the model's own equations at the outputs of each tick, with the voltage applied in the tick.
-inline Trajectory RunTrajectory(double inertia, double referenceTurns, std::size_t ticks, const std::vector<double>& torque,
-	const QPosition& positionLoop = QPosition{}) {
+inline Trajectory RunTrajectoryFrom(const QLoop& start, double inertia, std::size_t ticks, const std::vector<double>& torque) {
 	Trajectory trajectory;
 	trajectory.outputs.reserve(ticks);
-	QLoop loop(inertia, referenceTurns, positionLoop);
+	QLoop loop = start;
 	const Disturbance none{};
 	for (std::size_t tick = 0; tick < ticks; tick++) {
 		const double load = torque.empty() ? 0.0 : torque[tick];
@@ -721,6 +793,13 @@ inline Trajectory RunTrajectory(double inertia, double referenceTurns, std::size
 		trajectory.envelope.speedDerivative = std::max(trajectory.envelope.speedDerivative, std::fabs(speedRate));
 	}
 	return trajectory;
+}
+
+
+// The model's run from zero state (see RunTrajectoryFrom for the run from a state).
+inline Trajectory RunTrajectory(double inertia, double referenceTurns, std::size_t ticks, const std::vector<double>& torque,
+	const QPosition& positionLoop = QPosition{}) {
+	return RunTrajectoryFrom(QLoop(inertia, referenceTurns, positionLoop), inertia, ticks, torque);
 }
 
 
