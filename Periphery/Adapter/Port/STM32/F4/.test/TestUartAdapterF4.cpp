@@ -134,7 +134,7 @@ void TestChangeOnRunningPortApplies() {
 }
 
 
-// A read with no frame waits for its whole timeout. The clock's low word is nine ticks short of the 32-bit wrap when the read
+// A read with no frame waits for its whole timeout. The clock's low word is ten ticks short of the 32-bit wrap when the read
 // starts, so the wait's uint32 start is compared across the wrap. The difference of the two counts still gives the timeout, and
 // the read gives up after it. The full clock carries the wrap into its high word.
 void TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout() {
