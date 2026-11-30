@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/Turns.h>
 
 
 namespace FOC {
@@ -37,17 +38,8 @@ struct LoopOut {
 };
 
 
-// A change of an angle in turns, wrapped to [-1/2, 1/2): the difference of two electrical angles is the speed of the tick.
-template<RealType T>
-constexpr T WrapTurns(T turns) {
-	if (turns > T(0.5)) {
-		return turns - T(1);
-	}
-	if (turns < T(-0.5)) {
-		return turns + T(1);
-	}
-	return turns;
-}
+// The change of an angle in turns is wrapped by the shared Turns::WrapTurns, under the FOC spelling.
+using Turns::WrapTurns;
 
 
 // A double rounded to the number type once: a float or double is the cast, and an IQ takes the nearest raw value of the double.

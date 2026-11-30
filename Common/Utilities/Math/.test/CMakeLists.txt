@@ -15,3 +15,10 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/Math/Setters.h"
   INCLUDES
     "${VHAL_ROOT}/Common")
+
+vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Turns.md)
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Turns.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")
