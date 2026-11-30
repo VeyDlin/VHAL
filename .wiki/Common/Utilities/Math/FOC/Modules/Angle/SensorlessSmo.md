@@ -157,8 +157,15 @@ Values. For the closed-loop test's configuration (1000 turns/s, `Kslf` 0.25, 20 
 squared, and `B` is 1.0e-7 turn. For the unit configuration (200 turns/s, 10 kHz, the maxon set, `Kslf` 0.1) `sup |lag''|` is 99.2 and
 `B` is 3.0e-7 turn. A finite-difference estimate of the largest `|lag''|` over the unit range is 99.1, within the bound.
 
-The build requires `B` to be at most 2^-20 turn (`tableAccuracy`). The table keeps 128 intervals. With 64 intervals the bound of the
-unit configuration with `Kslf` 0.1 is 1.2e-6 turn, above the requirement, so the interval count is not reduced here.
+The table's accuracy is a stated property of the module: the interpolated lag is within 2^-20 turn of the exact lag, which is 2^-20 x 360 =
+3.4e-4 degree of electrical angle. The build requires `B` to be at most this (`tableAccuracy`), and refuses a configuration above it. The
+table keeps 128 intervals. With 64 intervals the bound of the unit configuration with `Kslf` 0.1 is 1.2e-6 turn, above the requirement,
+so the interval count is not reduced here.
+
+The retune's reciprocal of the top is held as an integer multiplier and shift when the number type's range does not hold the largest
+intermediate of the index (the 128 intervals): an `IQ<Q>` with `Q` above 24 has a range 2^(31 - Q), below 128. So the top speed is not limited by the type's range: an
+`IQ<28>` builds at 20 kHz with a 1000 turns/s top. Its speed window is limited by the range, not by the top: a window of N ticks is at most
+N / 2 turns, which must fit the range, so an `IQ<28>` (range 8) takes at most 16 ticks.
 
 Minimum magnitude. `IsConverged` needs a threshold on `|T|`. The table stores the least `|T|` over the sampled speeds (the grid and four
 interior points per step), computed at build, and `IsConverged` uses it. The threshold is conservative only at the sampled speeds: the true
