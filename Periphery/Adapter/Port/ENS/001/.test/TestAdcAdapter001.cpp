@@ -84,7 +84,7 @@ void TestRankTwoIsRefused() {
 
 	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 2);
 	ADC_EXPECT(result.IsErr());
-	ADC_EXPECT(result.IsErr() && result.Error() == ResultStatus::error);
+	ADC_EXPECT(result.IsErr() && result.Error() == ResultStatus::notSupported);
 	ADC_EQ(simAdc.ADC_SAMP_TIME, 0);
 	ADC_EQ(ReadSelectedChannel(adc), 0);
 }

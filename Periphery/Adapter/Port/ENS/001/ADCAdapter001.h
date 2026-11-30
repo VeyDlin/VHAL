@@ -259,7 +259,7 @@ protected:
 	virtual Result<uint32> SetRegularChannel(const RegularChannel &channel, uint8 rank) override {
 		// ENS001 ADC has one regular rank, rank 1; the converter has no other position for a channel
 		if (rank != 1) {
-			return ResultStatus::error;
+			return ResultStatus::notSupported;
 		}
 
 		// ENS001 ADC only supports channels 0-7
