@@ -84,7 +84,7 @@ void TestInitializationSequence() {
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Dcfg) & 0x3U, 3);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
-	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsGonakeff | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
+	const uint32 interruptMask = SimOtgFsBit::GintstsUsbrst | SimOtgFsBit::GintstsEnumdne | SimOtgFsBit::GintstsUsbsusp | SimOtgFsBit::GintstsWkupint | SimOtgFsBit::GintstsRxflvl | SimOtgFsBit::GintstsGonakeff | SimOtgFsBit::GintstsIepint | SimOtgFsBit::GintstsOepint;
 	EXPECT_EQ(sim.Peek(SimOtgFsRegister::Gintmsk), interruptMask);
 	EXPECT(!adapter.IsConnected());
 }
@@ -998,6 +998,212 @@ void TestBulkTransferRefusalsAndBusy() {
 }
 
 
+void TestStallOfIdleInEndpointAnswersStallUntilCleared() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data(64, 0x61);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(sim.ToggleOf(1), 1);
+	EXPECT(adapter.Stall(InAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.IsStalled(InAddress(1)));
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Stall);
+	EXPECT(adapter.ClearStall(InAddress(1)) == ResultStatus::ok);
+	EXPECT(!adapter.IsStalled(InAddress(1)));
+	EXPECT_EQ(sim.ToggleOf(1), 0);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 2 && events[1].kind == 1 && events[1].value == 64);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestStallOfArmedInEndpointAbandonsWithoutEvent() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data(128, 0x62);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.Stall(InAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.IsStalled(InAddress(1)));
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::busy);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT(sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpStall);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpena) == 0);
+	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Stall);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(adapter.IsStalled(InAddress(1)));
+	EXPECT(adapter.ClearStall(InAddress(1)) == ResultStatus::ok);
+	const std::vector<uint8> again(64, 0x63);
+	EXPECT(adapter.StartInTransfer(InAddress(1), again, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 0x81 && events[0].value == 64);
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT_EQ(errorCount, 0);
+}
+
+
+void TestStallOfArmedOutEndpointUsesTheGlobalNak() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	std::array<uint8, 128> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+	const std::vector<uint8> packet(64, 0x71);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.Stall(OutAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.IsStalled(OutAddress(1)));
+	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts);
+	ServeInterrupts(adapter);
+	EXPECT(sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpEpdis);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT(sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpStall);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts) == 0);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Stall);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(adapter.ClearStall(OutAddress(1)) == ResultStatus::ok);
+	EXPECT(!adapter.IsStalled(OutAddress(1)));
+	std::array<uint8, 64> again = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), again) == ResultStatus::ok);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 1 && events[0].value == 64);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestEp0HaltIsReportedAndCleared() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	EXPECT(adapter.Stall(0x80) == ResultStatus::ok);
+	EXPECT(adapter.IsStalled(0x80));
+	EXPECT(adapter.IsStalled(0x00));
+	EXPECT(adapter.ClearStall(0x80) == ResultStatus::ok);
+	EXPECT(!adapter.IsStalled(0x80));
+	EXPECT(!adapter.IsStalled(0x00));
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestStallOfClosedEndpointIsNotExist() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	EXPECT(adapter.Stall(InAddress(2)) == ResultStatus::notExist);
+	EXPECT(adapter.ClearStall(InAddress(2)) == ResultStatus::notExist);
+	EXPECT(!adapter.IsStalled(InAddress(2)));
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+uint32 suspendCount = 0;
+uint32 resumeCount = 0;
+
+
+void OnSuspendFree() {
+	suspendCount++;
+}
+
+
+void OnResumeFree() {
+	resumeCount++;
+}
+
+
+void BindPowerEvents(SimOtgFsAdapter& adapter) {
+	adapter.onSuspend = Callback::Delegate<void()>::Bind<&OnSuspendFree>();
+	adapter.onResume = Callback::Delegate<void()>::Bind<&OnResumeFree>();
+}
+
+
+void TestRemoteWakeupDrivesResumeForTenMilliseconds() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	BindPowerEvents(adapter);
+	suspendCount = 0;
+	resumeCount = 0;
+	EXPECT(adapter.RemoteWakeup() == ResultStatus::notReady);
+	sim.HostSuspend();
+	ServeInterrupts(adapter);
+	EXPECT_EQ(suspendCount, 1);
+	System::tickLow = System::tickLow + 5;
+	EXPECT(adapter.RemoteWakeup() == ResultStatus::ok);
+	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlRwusig);
+	for (uint32 i = 0; i < 11; i++) {
+		System::tickLow = System::tickLow + 1;
+		adapter.TickHandler();
+	}
+
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlRwusig) == 0);
+	EXPECT_EQ(resumeCount, 1);
+	EXPECT(adapter.RemoteWakeup() == ResultStatus::notReady);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestHostResumeCancelsADrivenResume() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	BindPowerEvents(adapter);
+	resumeCount = 0;
+	sim.HostSuspend();
+	ServeInterrupts(adapter);
+	System::tickLow = System::tickLow + 5;
+	EXPECT(adapter.RemoteWakeup() == ResultStatus::ok);
+	System::tickLow = System::tickLow + 2;
+	sim.HostResume();
+	ServeInterrupts(adapter);
+	EXPECT_EQ(resumeCount, 1);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlRwusig) == 0);
+	for (uint32 i = 0; i < 15; i++) {
+		System::tickLow = System::tickLow + 1;
+		adapter.TickHandler();
+	}
+
+	EXPECT_EQ(resumeCount, 1);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestNoStartOfFrameWhileSuspended() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	startOfFrameCount = 0;
+	SimOtgFsAdapter adapter;
+	adapter.onStartOfFrame = Callback::Delegate<void(uint16)>::Bind<&OnStartOfFrameFree>();
+	USBDeviceAdapter::Parameters parameters;
+	parameters.startOfFrameEvents = true;
+	adapter.SetParameters(parameters);
+	sim.HostSuspend();
+	ServeInterrupts(adapter);
+	EXPECT(!sim.HostSof());
+	ServeInterrupts(adapter);
+	EXPECT_EQ(startOfFrameCount, 0);
+	sim.HostResume();
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostSof());
+	ServeInterrupts(adapter);
+	EXPECT_EQ(startOfFrameCount, 1);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1059,5 +1265,13 @@ int main() {
 	RunCase(TestBulkInEmptySpanSendsOneZeroLengthPacket, "TestBulkInEmptySpanSendsOneZeroLengthPacket");
 	RunCase(TestInterruptInUsesItsOwnPacketSize, "TestInterruptInUsesItsOwnPacketSize");
 	RunCase(TestBulkTransferRefusalsAndBusy, "TestBulkTransferRefusalsAndBusy");
+	RunCase(TestStallOfIdleInEndpointAnswersStallUntilCleared, "TestStallOfIdleInEndpointAnswersStallUntilCleared");
+	RunCase(TestStallOfArmedInEndpointAbandonsWithoutEvent, "TestStallOfArmedInEndpointAbandonsWithoutEvent");
+	RunCase(TestStallOfArmedOutEndpointUsesTheGlobalNak, "TestStallOfArmedOutEndpointUsesTheGlobalNak");
+	RunCase(TestEp0HaltIsReportedAndCleared, "TestEp0HaltIsReportedAndCleared");
+	RunCase(TestStallOfClosedEndpointIsNotExist, "TestStallOfClosedEndpointIsNotExist");
+	RunCase(TestRemoteWakeupDrivesResumeForTenMilliseconds, "TestRemoteWakeupDrivesResumeForTenMilliseconds");
+	RunCase(TestHostResumeCancelsADrivenResume, "TestHostResumeCancelsADrivenResume");
+	RunCase(TestNoStartOfFrameWhileSuspended, "TestNoStartOfFrameWhileSuspended");
 	return failureCount == 0 ? 0 : 1;
 }

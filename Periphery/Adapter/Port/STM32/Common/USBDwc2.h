@@ -80,6 +80,8 @@ struct USBDwc2Bit {
 	static constexpr uint32 GintstsGonakeff = 1U << 7;
 	static constexpr uint32 GintstsUsbrst = 1U << 12;
 	static constexpr uint32 GintstsEnumdne = 1U << 13;
+	static constexpr uint32 GintstsUsbsusp = 1U << 11;
+	static constexpr uint32 GintstsWkupint = 1U << 31;
 	static constexpr uint32 GintstsIepint = 1U << 18;
 	static constexpr uint32 GintstsOepint = 1U << 19;
 	static constexpr uint32 DcfgDspdFull48 = 0x3U;
@@ -101,6 +103,7 @@ struct USBDwc2Bit {
 	static constexpr uint32 EpTypeShift = 18;
 	static constexpr uint32 EpUsbaep = 1U << 15;
 	static constexpr uint32 EpStall = 1U << 21;
+	static constexpr uint32 EpSd0pid = 1U << 28;
 	static constexpr uint32 EpTxfnumShift = 22;
 	static constexpr uint32 EpSnak = 1U << 27;
 	static constexpr uint32 EpEpdis = 1U << 30;
@@ -133,6 +136,8 @@ struct USBDwc2Timing {
 	static constexpr uint32 CoreResetTimeoutMs = 10;
 	static constexpr uint32 DeviceModeWaitMs = 25;
 	static constexpr uint32 FifoFlushTimeoutMs = 10;
+	// The remote wake-up signalling: the tick ends it when more than this many milliseconds have passed (RM0383 section 22.5.3, 1 to 15 ms).
+	static constexpr uint32 DriveResumeMs = 10;
 	// A bounded wait ends after this many register reads even when the tick does not move, so a dead clock gives notReady.
 	static constexpr uint32 MaxPolls = 100000;
 };
@@ -384,12 +389,12 @@ public:
 	}
 
 
-	// Halts the control pipe (endpoint 0, both directions) and abandons its transfers without events. Other endpoints are not halted
-	// by this revision.
+	// Halts an endpoint: the next token gets STALL. A transfer in flight is abandoned without an event. Endpoint 0 halts both directions
+	// at once. For another endpoint, an armed one is disabled first (see StallEndpoint()).
 	virtual ResultStatus Stall(uint8 address) override {
 		const uint8 number = static_cast<uint8>(address & 0x0FU);
 		if (number != 0) {
-			return ResultStatus::notSupported;
+			return StallEndpoint((address & 0x80U) != 0, number);
 		}
 
 		if (!StateOf((address & 0x80U) != 0, 0).open) {
@@ -403,20 +408,74 @@ public:
 	}
 
 
+	// Clears the halt and resets the data toggle to DATA0. A pending halt (an armed endpoint still being disabled) is left alone.
 	virtual ResultStatus ClearStall(uint8 address) override {
-		(void)address;
-		return ResultStatus::notSupported;
+		const uint8 number = static_cast<uint8>(address & 0x0FU);
+		const bool input = (address & 0x80U) != 0;
+		if (number >= Family::EndpointCount || !StateOf(input, number).open) {
+			return ResultStatus::notExist;
+		}
+
+		if (number == 0) {
+			ClearControlHalt();
+			return ResultStatus::ok;
+		}
+
+		EndpointState& state = StateOf(input, number);
+		if (state.closing) {
+			return ResultStatus::ok;
+		}
+
+		state.stalled = false;
+		const uint32 control = ControlOffset(input, number);
+		WriteReg(control, (ReadReg(control) & ~USBDwc2Bit::EpStall) | USBDwc2Bit::EpSd0pid);
+		return ResultStatus::ok;
 	}
 
 
+	// True from the call that halts the endpoint, until ClearStall(). Endpoint 0 reports the halt of its control registers.
 	virtual bool IsStalled(uint8 address) const override {
-		(void)address;
-		return false;
+		const uint8 number = static_cast<uint8>(address & 0x0FU);
+		if (number == 0) {
+			return (ReadReg(ControlOffset(false, 0)) & USBDwc2Bit::EpStall) != 0;
+		}
+
+		if (number >= Family::EndpointCount) {
+			return false;
+		}
+
+		return StateOf((address & 0x80U) != 0, number).stalled;
 	}
 
 
+	// Starts resume signalling: RWUSIG is set, and TickHandler() ends it after DriveResumeMs. Returns notReady unless the bus is
+	// suspended. The caller waits 5 ms after the suspend before the call (see the contract).
 	virtual ResultStatus RemoteWakeup() override {
-		return ResultStatus::notSupported;
+		if (!suspended) {
+			return ResultStatus::notReady;
+		}
+
+		if (driving) {
+			return ResultStatus::ok;
+		}
+
+		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlRwusig);
+		driving = true;
+		resumeStartTick = System::GetTick32();
+		return ResultStatus::ok;
+	}
+
+
+	// The port's 1 ms tick, called by the BSP from SysTick. It ends a driven resume once more than DriveResumeMs have passed: RWUSIG
+	// clears, the bus is no longer suspended, and onResume is raised. Without a driven resume it does nothing.
+	void TickHandler() {
+		if (!driving || !Ticks::Exceeded(System::GetTick32(), resumeStartTick, USBDwc2Timing::DriveResumeMs)) {
+			return;
+		}
+
+		EndDrivenResume();
+		suspended = false;
+		CallResume();
 	}
 
 
@@ -447,6 +506,24 @@ public:
 			EnumerationDone();
 		}
 
+		if (flags & USBDwc2Bit::GintstsUsbsusp) {
+			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsUsbsusp);
+			suspended = true;
+			CallSuspend();
+		}
+
+		if (flags & USBDwc2Bit::GintstsWkupint) {
+			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsWkupint);
+			if (driving) {
+				EndDrivenResume();
+			}
+
+			if (suspended) {
+				suspended = false;
+				CallResume();
+			}
+		}
+
 		if (flags & USBDwc2Bit::GintstsGonakeff) {
 			WriteReg(USBDwc2Register::Gintsts, USBDwc2Bit::GintstsGonakeff);
 			DisableClosingOutputs();
@@ -472,6 +549,8 @@ protected:
 	virtual ResultStatus Initialization() override {
 		initialized = false;
 		connected = false;
+		suspended = false;
+		driving = false;
 		if (!Family::IsClockEnabled()) {
 			return ResultStatus::notReady;
 		}
@@ -526,7 +605,7 @@ protected:
 		WriteReg(USBDwc2Register::Doepmsk, USBDwc2Bit::IntXfrc | USBDwc2Bit::IntEpdisd | USBDwc2Bit::IntB2bstup);
 		WriteReg(USBDwc2Register::Daintmsk, (1U << 0) | (1U << USBDwc2Bit::DaintOutShift));
 		WriteReg(USBDwc2Register::Gintsts, 0xFFFFFFFFU);
-		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsRxflvl | USBDwc2Bit::GintstsGonakeff | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
+		uint32 mask = USBDwc2Bit::GintstsUsbrst | USBDwc2Bit::GintstsEnumdne | USBDwc2Bit::GintstsUsbsusp | USBDwc2Bit::GintstsWkupint | USBDwc2Bit::GintstsRxflvl | USBDwc2Bit::GintstsGonakeff | USBDwc2Bit::GintstsIepint | USBDwc2Bit::GintstsOepint;
 		if (parameters.startOfFrameEvents) {
 			mask |= USBDwc2Bit::GintstsSof;
 		}
@@ -584,6 +663,9 @@ private:
 		bool zlpArmed = false;
 		bool zeroLength = false;
 		bool overflowed = false;
+		// The halt of the endpoint: stalled is set from the call, and stallPending marks a halt that the disable (closing) sets at its end.
+		bool stalled = false;
+		bool stallPending = false;
 		std::span<const uint8> inData;
 		std::span<uint8> outBuffer;
 		uint32 fed = 0;
@@ -598,6 +680,10 @@ private:
 	uint8 pendingAddress = 0;
 	bool addressPending = false;
 	USBSetupBytes setupBytes;
+	bool suspended = false;
+	// A driven resume is running: RWUSIG is set, and the tick clears it after DriveResumeMs.
+	bool driving = false;
+	uint32 resumeStartTick = 0;
 	// Index 0 is endpoint 0. The IN side of endpoint 0 holds the first TX block, and it is never released.
 	EndpointState inputs[Family::EndpointCount];
 	EndpointState outputs[Family::EndpointCount];
@@ -615,6 +701,66 @@ private:
 
 	EndpointState& StateOf(bool input, uint8 number) {
 		return input ? inputs[number] : outputs[number];
+	}
+
+
+	const EndpointState& StateOf(bool input, uint8 number) const {
+		return input ? inputs[number] : outputs[number];
+	}
+
+
+	// Ends a driven resume: RWUSIG clears and the driven state is dropped. The tick and the host resume both come here.
+	void EndDrivenResume() {
+		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) & ~USBDwc2Bit::DctlRwusig);
+		driving = false;
+	}
+
+
+	// Clears the halt of endpoint 0 in both directions and the toggle of its IN side.
+	void ClearControlHalt() {
+		const uint32 inControl = ControlOffset(true, 0);
+		const uint32 outControl = ControlOffset(false, 0);
+		WriteReg(inControl, (ReadReg(inControl) & ~USBDwc2Bit::EpStall) | USBDwc2Bit::EpSd0pid);
+		WriteReg(outControl, ReadReg(outControl) & ~USBDwc2Bit::EpStall);
+		inputs[0].stalled = false;
+		outputs[0].stalled = false;
+	}
+
+
+	// Halts an endpoint other than 0. An unarmed one is halted at once, after its transfer is dropped. An armed one is disabled the way
+	// a close disables it (EPDIS with SNAK for IN; the global OUT NAK, then EPDIS in its interrupt, for OUT), and the halt is set when
+	// the disable completes. The transfer is dropped without an event, and stalled reports the halt from this call.
+	ResultStatus StallEndpoint(bool input, uint8 number) {
+		EndpointState& state = StateOf(input, number);
+		if (!state.open) {
+			return ResultStatus::notExist;
+		}
+
+		state.stalled = true;
+		state.transferActive = false;
+		state.zlpArmed = false;
+		if (!IsArmed(input, number)) {
+			if (input) {
+				SetEmptyInterrupt(number, false);
+				FlushTxFifo(number);
+			}
+
+			const uint32 control = ControlOffset(input, number);
+			WriteReg(control, ReadReg(control) | USBDwc2Bit::EpStall);
+			return ResultStatus::ok;
+		}
+
+		state.closing = true;
+		state.stallPending = true;
+		const uint32 control = ControlOffset(input, number);
+		if (input) {
+			WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis | USBDwc2Bit::EpSnak);
+		}
+		else {
+			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSgonak);
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -664,6 +810,8 @@ private:
 		state.open = false;
 		state.transferActive = false;
 		state.zlpArmed = false;
+		state.stallPending = false;
+		state.stalled = false;
 		if (input) {
 			if (armed) {
 				WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis | USBDwc2Bit::EpSnak);
@@ -720,8 +868,15 @@ private:
 			WriteReg(interruptOffset, USBDwc2Bit::IntEpdisd);
 			if (outputs[number].closing) {
 				outputs[number].closing = false;
-				WriteReg(ControlOffset(false, number), USBDwc2Bit::EpSnak);
-				DisableEndpointInterrupt(false, number);
+				if (outputs[number].stallPending) {
+					outputs[number].stallPending = false;
+					const uint32 control = ControlOffset(false, number);
+					WriteReg(control, ReadReg(control) | USBDwc2Bit::EpStall);
+				}
+				else {
+					WriteReg(ControlOffset(false, number), USBDwc2Bit::EpSnak);
+					DisableEndpointInterrupt(false, number);
+				}
 				if (!AnyOutputClosing()) {
 					WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlCgonak);
 				}
@@ -755,9 +910,16 @@ private:
 			if (inputs[number].closing) {
 				inputs[number].closing = false;
 				FlushTxFifo(number);
-				ReleaseTxBlock(number);
-				WriteReg(ControlOffset(true, number), 0);
-				DisableEndpointInterrupt(true, number);
+				if (inputs[number].stallPending) {
+					inputs[number].stallPending = false;
+					const uint32 control = ControlOffset(true, number);
+					WriteReg(control, ReadReg(control) | USBDwc2Bit::EpStall);
+				}
+				else {
+					ReleaseTxBlock(number);
+					WriteReg(ControlOffset(true, number), 0);
+					DisableEndpointInterrupt(true, number);
+				}
 			}
 		}
 	}
