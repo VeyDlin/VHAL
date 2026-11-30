@@ -13,10 +13,12 @@
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <Utilities/Math/IQMath/IQSqrt.h>
 #include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Math/Trig.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <numbers>
 #include <type_traits>
@@ -25,44 +27,80 @@
 // Sensorless electrical angle of a PMSM from the sliding mode current observer (SlidingModeObserver.h). The angle source of the loop
 // that needs CurrentSense; the torque path is any of the loop's (VoltageMode or CurrentLoop).
 //
-// A tick (SensorlessEstimator::Resolve), with the voltage of the last period (vd, vq, at the angle thetaApplied of that period):
-//   1. the stationary voltage: (valpha, vbeta) = InversePark(vd, vq, thetaApplied);
-//   2. the observer with that voltage and the stationary currents of this tick (CurrentSense);
-//   3. the speed of the observer's own angle, over speedRatio ticks (SpeedMeasure), in turns per period;
-//   4. the lag compensation. The observer's back EMF is the output of the filter e(k+1) = e(k) + K (z(k) - e(k)), whose transfer
-//      function is H(z) = K / (1 - (1 - K) z^-1). At the electrical frequency w (radians per tick) its phase is
-//      -atan2((1 - K) sin w, 1 - (1 - K) cos w), so the observer's angle lags the electrical angle by
-//      phi = atan2((1 - K) sin w, 1 - (1 - K) cos w). The angle is the observer's angle plus phi, in turns, and it is wrapped with Fraction.
-//      w is 2 pi times the electrical turns per tick, the speed of step 3 over speedRatio. |w| is at most half a turn per tick (each
-//      wrapped difference is), so the denominator is at least K and phi is in (-pi/2, pi/2): the phase is well formed for every
-//      K in (0, 1]. For K = 1 there is no lag and no compensation.
+// Observer. Per tick (SlidingModeObserver::Resolve), with the stationary voltage v of the last period and the stationary current i:
+//   est(k) = F est(k-1) + G (v(k) - e(k-1) - z(k-1)),   err(k) = est(k) - i(k),   z(k) = D err(k),   e(k) = (1 - K) e(k-1) + K z(k),
+// with F = exp(-Rs Ts / Ls), G = Vb / (Ib Rs) (1 - F), D = 2 Kslide (z is 2 Kslide times the error, saturated at E0) and K = Kslf. The
+// observer's angle is the angle of e, atan2(-e_alpha, e_beta).
 //
-// The back EMF magnitude is compared with its expected value at the estimated speed, the convergedFraction of psi times the electrical
-// angular speed, for the IsConverged readout: |e| Vb >= f psi 2 pi fs |w| (turns per tick), in volts, with fs the sample rate. Per unit
-// of Vb, its coefficient is f psi 2 pi fs / Vb (emfCoefficient). The condition held for speedRatio ticks in a row is IsConverged.
+// Plant. The stator current of the PMSM over one tick, with the back EMF E(t) rotating at the electrical speed W (rad/s) and the
+// voltage v held in the stator frame, is the exact zero-order-hold equivalent
+//   i(k) = F i(k-1) + G (v(k) - c E(k-1)),   c = R (Q - F) / ((R + j W L) (1 - F)),   Q = exp(j 2 pi w),   w = W Ts / (2 pi)
+// (the integral of the rotating phasor e^{j W s} with the current's decay over the tick: c tends to 1 as W tends to 0). Complex
+// phasors: each stationary pair (alpha, beta) is X = beta - j alpha; then the EMF (-E sin theta, E cos theta) is E e^{j theta}, and the
+// observer's angle is the phase of its e.
 //
-// The bounds of the observer's values: the sliding term z is 2 Kslide times a saturation of at most E0, so |z| <= L = 2 Kslide E0,
-// and the back EMF is a convex combination of the terms, so |e| <= L and the squares of the back EMF fit the type when 2 L^2 does.
-// The builder checks that (and the other ranges of the configuration, with a message each).
+// Transfer. In the boundary layer (|err| < E0, so z is linear in the error) the steady state of the two equations at a phasor
+// amplitude E is
+//   T(Q) = e / E = c K Q D G / ((Q - F)(Q - 1 + K) + G D ((1 + K) Q - (1 - K))).
+// Its limit for large D is K c Q / ((1 + K) Q - (1 - K)), a DC gain of K / (2 K) = 1/2 at w = 0 (not the filter alone). The phase of T
+// is the lag of the observer's angle (the uncompensated angle lags the electrical angle by -arg T). The check against the code is in
+// TestLoopSensorless.cpp (TransferChecks): the estimator fed the discrete plant with a rotating EMF agrees with T to 1e-14 in double.
 //
-// The setup values are in SetupReal<T> (SlidingModeObserver.h); the observer's constants are computed when the loop is built. The
-// loop's angle is the compensated angle; the uncompensated one is a readout.
+// Boundary layer. The steady error amplitude is |err| = |c| |E| G |Q - 1 + K| / |den|, with den the denominator of T. The linear model
+// holds while |err| < E0 on every sample, which is the sufficient condition |E| < E0 |den| / (|c| G |Q - 1 + K|), in per unit of Vb.
+// Above it the sliding term saturates and the transfer does not apply: that configuration is outside the model.
+//
+// Compensation. The module adds -arg T / (2 pi) (turns) to the observer's angle and wraps it with Fraction. T depends on the speed only,
+// so it is computed once per speed period, from the speed estimate of the period (the speed of the observer's angle, SpeedMeasure). The
+// cost of the retune is two complex products, two complex quotients (the transfer and the plant's factor), one atan2, one square root,
+// and one sine and one cosine: a few dozen setup-type operations per period. The per-tick cost is one addition and one Fraction, plus
+// the IsConverged test (one square root, one division and a few comparisons per tick).
+//
+// IsConverged. The back EMF magnitude |e| (per unit of Vb) against the expected |e| = convergedFraction |T| psi W / Vb, held for
+// speedRatio ticks: the transfer's magnitude |T| is retuned with the phase.
+//
+// The setup values are in SetupReal<T> (SlidingModeObserver.h). The compensated angle is the loop's angle; the uncompensated one is a
+// readout.
 namespace FOC {
 
 
 // The build-time values of the sensorless angle, in SI units except where said. Each value is checked by the builder.
 struct SmoConfig {
-	double sampleRate = 0;       // Hz, the rate of the ticks (Ts = 1 / sampleRate), at least 1
-	double voltageBase = 0;      // Vb, volts that 1.0 per unit of vd and vq means (the nominal bus)
-	double currentBase = 0;      // Ib, amperes that 1.0 per unit of the sensed current means
-	double resistance = 0;       // Rs, ohm, positive
-	double inductance = 0;       // Ls, henry, positive
-	double slidingGain = 0;      // Kslide, per unit, positive
-	double filterGain = 0;       // Kslf, in (0, 1]: the bandwidth of the back EMF filter
-	double errorLimit = 0;       // E0, per unit, positive: the saturation of the current error
-	double fluxLinkage = 0;      // psi, volt seconds (Wb), positive: used by IsConverged
+	double sampleRate = 0;        // Hz, the rate of the ticks (Ts = 1 / sampleRate), at least 1
+	double voltageBase = 0;       // Vb, volts that 1.0 per unit of vd and vq means (the nominal bus)
+	double currentBase = 0;       // Ib, amperes that 1.0 per unit of the sensed current means
+	double resistance = 0;        // Rs, ohm, positive
+	double inductance = 0;        // Ls, henry, positive
+	double slidingGain = 0;       // Kslide, per unit, positive
+	double filterGain = 0;        // Kslf, in (0, 1]: the bandwidth of the back EMF filter
+	double errorLimit = 0;        // E0, per unit, positive: the saturation of the current error
+	double fluxLinkage = 0;       // psi, volt seconds (Wb), positive: used by IsConverged
 	double convergedFraction = 0; // in (0, 1]: the fraction of the expected back EMF that IsConverged needs
-	uint32 speedRatio = 0;       // ticks in a speed period, at least 1
+	uint32 speedRatio = 0;        // ticks in a speed period, at least 1
+};
+
+
+// A complex value of the setup type, for the transfer of the observer (computed once per speed period).
+template<std::floating_point R>
+struct SmoComplex {
+	R re = R(0);
+	R im = R(0);
+
+
+	static constexpr SmoComplex Sum(SmoComplex a, SmoComplex b) {
+		return SmoComplex{a.re + b.re, a.im + b.im};
+	}
+
+
+	static constexpr SmoComplex Product(SmoComplex a, SmoComplex b) {
+		return SmoComplex{a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re};
+	}
+
+
+	static constexpr SmoComplex Quotient(SmoComplex a, SmoComplex b) {
+		const R denominator = b.re * b.re + b.im * b.im;
+		return SmoComplex{(a.re * b.re + a.im * b.im) / denominator, (a.im * b.re - a.re * b.im) / denominator};
+	}
 };
 
 
@@ -70,12 +108,15 @@ struct SmoConfig {
 // the observer, the speed measure and the configuration of the estimate; the module's Step calls Resolve.
 template<RealType T> requires RangeAtLeast<T, 6.3>
 struct SensorlessEstimator {
-	SlidingModeObserver<T> observer;     // the observer: constants, gains and state
-	SpeedMeasure<T> measure;             // the speed of the observer's angle, in turns per period of speedRatio ticks
-	uint32 speedRatio = 1;               // ticks in a speed period
-	T emfCoefficient = T(0);             // convergedFraction psi 2 pi fs / Vb: the expected back EMF per turn per tick, per unit of Vb
-	uint32 convergedTicks = 0;           // consecutive ticks in which the back EMF met its expected value, at most speedRatio
-	T observerAngle = T(0);              // the uncompensated angle of the last tick, in turns
+	SlidingModeObserver<T> observer;                              // the observer: constants, gains and state
+	SpeedMeasure<T> measure;                                      // the speed of the observer's angle, in turns per period of speedRatio ticks
+	typename SlidingModeObserver<T>::MotorParameters motor;       // the motor values the transfer of the observer uses
+	uint32 speedRatio = 1;                                        // ticks in a speed period
+	T emfCoefficient = T(0);                                      // convergedFraction psi 2 pi fs / Vb, per unit of Vb per turn per tick
+	T lagTurns = T(0);                                            // -arg T / (2 pi) at the speed of the last period: added to the angle
+	T transferMagnitude = T(0);                                   // |T| at the speed of the last period
+	uint32 convergedTicks = 0;                                    // consecutive ticks in which the back EMF met its expected value
+	T observerAngle = T(0);                                       // the uncompensated angle of the last tick, in turns
 
 
 	// One tick. vd and vq are the dq voltage of the last period, applied at thetaApplied (the angle of that period); iAlpha and iBeta are
@@ -88,23 +129,10 @@ struct SensorlessEstimator {
 
 		observer.Set(vAlpha, vBeta, iAlpha, iBeta).Resolve();
 		observerAngle = observer.Get().theta;
-		measure.Measure(observerAngle, speedRatio);
-
-		// The electrical turns per tick from the held speed, and the phase of the filter at that frequency.
-		T turnsPerTick = measure.speed / speedRatio;
-		T sinW = TurnTrig::Sin<T, LibraryTrig>(turnsPerTick);
-		T cosW = TurnTrig::Cos<T, LibraryTrig>(turnsPerTick);
-		T keep = T(1) - observer.Kslf;
-		T phaseRadians = T(0);
-		if constexpr (IQType<T>) {
-			phaseRadians = atan2(keep * sinW, T(1) - keep * cosW);
-		} else {
-			phaseRadians = Atan2(keep * sinW, T(1) - keep * cosW);
+		if (measure.Measure(observerAngle, speedRatio)) {
+			Retune<LibraryTrig>();
 		}
-		constexpr T inverseTwoPi = T(std::numbers::inv_pi / 2);
-		T lag = phaseRadians * inverseTwoPi;
 
-		// The back EMF against its expected value at the held speed. A zero speed expects no back EMF, so it never counts as converged.
 		typename SlidingModeObserver<T>::BackEmf emf = observer.GetBackEmf();
 		T radicand = emf.alpha * emf.alpha + emf.beta * emf.beta;
 		T magnitude = T(0);
@@ -113,8 +141,10 @@ struct SensorlessEstimator {
 		} else {
 			magnitude = SquareRoot(radicand);
 		}
+		// The expected magnitude at the held speed: convergedFraction psi W / Vb times |T|, with W = 2 pi |w| fs (turns per tick |w|).
+		T turnsPerTick = measure.speed / speedRatio;
 		T rate = turnsPerTick < T(0) ? -turnsPerTick : turnsPerTick;
-		T expected = emfCoefficient * rate;
+		T expected = emfCoefficient * transferMagnitude * rate;
 		bool held = expected > T(0) && magnitude >= expected;
 		if (!held) {
 			convergedTicks = 0;
@@ -122,7 +152,7 @@ struct SensorlessEstimator {
 			convergedTicks++;
 		}
 
-		return Tag::AbsoluteSensor::Fraction<T>(observerAngle + lag);
+		return Tag::AbsoluteSensor::Fraction<T>(observerAngle + lagTurns);
 	}
 
 
@@ -131,12 +161,59 @@ struct SensorlessEstimator {
 	}
 
 
-	// The observer and the speed memory back to their reset values, the same for every stop, start and halt.
+	// The observer and the speed memory back to their reset values, the same for every stop, start and halt. The transfer of the held
+	// speed goes back to zero with the speed.
 	void Reset() {
 		observer.Reset();
 		measure.Reset();
 		convergedTicks = 0;
 		observerAngle = T(0);
+		lagTurns = T(0);
+		transferMagnitude = T(0);
+	}
+
+
+	// The transfer T at the speed of the period that has just ended: the lag (-arg T / 2 pi, turns) and |T|. In the setup type, so an
+	// IQ loop computes it in float (SetupReal): the values are per unit and of order one.
+	template<bool LibraryTrig>
+	void Retune() {
+		using R = SetupReal<T>;
+		const R turnsPerTick = static_cast<R>(measure.speed) / static_cast<R>(speedRatio);
+		const R cosW = TurnTrig::Cos<R, LibraryTrig>(turnsPerTick);
+		const R sinW = TurnTrig::Sin<R, LibraryTrig>(turnsPerTick);
+		const R f = static_cast<R>(observer.constants.Fsmopos);
+		const R g = static_cast<R>(observer.constants.Gsmopos);
+		const R k = static_cast<R>(observer.Kslf);
+		const R d = R(2) * static_cast<R>(observer.Kslide);
+		const R rs = motor.Rs;
+		const R ls = motor.Ls;
+		// 1 - F as -expm1 (the observer's form of G), so that c G is free of the cancellation of 1 - F.
+		const R oneMinusF = -std::expm1(-(rs / ls) * motor.Ts);
+
+		// W L with W = 2 pi w / Ts: the electrical speed of the period times the inductance.
+		const R twoPi = R(2 * std::numbers::pi);
+		const R omegaL = twoPi * turnsPerTick / motor.Ts * ls;
+
+		const SmoComplex<R> q{cosW, sinW};
+		const SmoComplex<R> qMinusF{cosW - f, sinW};
+		const SmoComplex<R> qMinusOnePlusK{cosW - R(1) + k, sinW};
+		// The denominator of T: (Q - F)(Q - 1 + K) + G D ((1 + K) Q - (1 - K)).
+		const R bCos = g * d * ((R(1) + k) * cosW - (R(1) - k));
+		const R bSin = g * d * (R(1) + k) * sinW;
+		const SmoComplex<R> denominator = SmoComplex<R>::Sum(SmoComplex<R>::Product(qMinusF, qMinusOnePlusK), SmoComplex<R>{bCos, bSin});
+		// The plant's factor c = R (Q - F) / ((R + j W L)(1 - F)).
+		const SmoComplex<R> scaled{qMinusF.re * rs, qMinusF.im * rs};
+		const SmoComplex<R> factor = SmoComplex<R>::Quotient(scaled, SmoComplex<R>{rs * oneMinusF, omegaL * oneMinusF});
+		// The numerator c K Q D G.
+		const R numeratorScale = k * d * g;
+		const SmoComplex<R> numerator = SmoComplex<R>::Product(factor, SmoComplex<R>{q.re * numeratorScale, q.im * numeratorScale});
+		const SmoComplex<R> transfer = SmoComplex<R>::Quotient(numerator, denominator);
+
+		constexpr R inverseTwoPi = R(std::numbers::inv_pi / 2);
+		const R phase = Atan2<R>(transfer.im, transfer.re);
+		const R magnitude = SquareRoot(transfer.re * transfer.re + transfer.im * transfer.im);
+		lagTurns = RealFrom<T>(-phase * inverseTwoPi);
+		transferMagnitude = RealFrom<T>(magnitude);
 	}
 };
 
@@ -206,6 +283,7 @@ struct SensorlessSmo : ModuleTag<Role::angleSource, SensorlessSmo> {
 		data.estimator.observer.Kslide = config.slidingGain;
 		data.estimator.observer.Kslf = config.filterGain;
 		data.estimator.observer.E0 = config.errorLimit;
+		data.estimator.motor = config.motor;
 		data.estimator.emfCoefficient = config.emfCoefficient;
 		data.estimator.speedRatio = config.speedRatio;
 	}
@@ -274,7 +352,7 @@ struct SensorlessSmoApi {
 			static_cast<double>(config.speedRatio) * 0.5 <= NumberRange<T>::maxAbs);
 		Require<"FOC: SensorlessSmo needs a positive flux linkage">(config.fluxLinkage > 0.0);
 		Require<"FOC: SensorlessSmo needs a converged fraction in (0, 1]">(config.convergedFraction > 0.0 && config.convergedFraction <= 1.0);
-		// The expected back EMF per turn per tick is at most 1/2 of the coefficient (a wrapped difference is at most half a turn).
+		// |T| <= 1/2 (the transfer's DC gain is 1/2, see the header), and the expected back EMF is |T| times the coefficient times w <= 1/2.
 		double emf = config.convergedFraction * config.fluxLinkage * 2.0 * std::numbers::pi * config.sampleRate / config.voltageBase;
 		Require<"FOC: SensorlessSmo's back EMF coefficient is beyond the range of the number type">(emf * 0.5 <= NumberRange<T>::maxAbs);
 
@@ -299,7 +377,8 @@ struct SensorlessSmoApi {
 };
 
 
-// The run-time values of the sensorless angle. The gains are the observer's; a refused value keeps the previous one.
+// The run-time values of the sensorless angle. The gains are the observer's; a refused value keeps the previous one. A changed gain
+// takes effect in the transfer at the next speed period.
 template<typename Self, typename T>
 struct SensorlessSmoRuntime {
 	// The sliding gain Kslide. A NaN, infinite or non-positive value is invalidParameter; a value whose sliding term leaves the range
@@ -346,7 +425,7 @@ struct SensorlessSmoRuntime {
 	}
 
 
-	// The uncompensated angle of the last tick, in turns: it lags the electrical angle by the observer's filter phase.
+	// The uncompensated angle of the last tick, in turns: it lags the electrical angle by -arg T (the observer's transfer).
 	T GetObserverAngle() {
 		Self& self = static_cast<Self&>(*this);
 		return LoopAccess::template DataOf<Tag::SensorlessSmo>(self).estimator.observerAngle;
