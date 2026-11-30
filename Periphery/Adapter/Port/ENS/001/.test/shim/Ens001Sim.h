@@ -40,6 +40,29 @@ struct CMSDK_ADC_TypeDef {
 };
 
 
+struct CMSDK_MTPREG_TypeDef {
+	volatile uint32 MTP_CR;
+	union {
+		volatile uint32 MTP_SR;
+		volatile uint32 MTP_CLR;
+	};
+	volatile uint32 MTP_ACLR;
+	volatile uint32 MTP_KEYR;
+	volatile uint32 MTP_IER;
+	volatile uint32 MTP_UCR;
+	volatile uint32 MTP_INF_EPM_ADR;
+	volatile uint32 MTP_INF_EPM_WDATA;
+	volatile uint32 MTP_INF_EPM_RDATA;
+	volatile uint32 MTP_DBG;
+	volatile uint32 MTP_DEVICE_ID1;
+	volatile uint32 MTP_DEVICE_ID2;
+	volatile uint32 MTP_DEVICE_ID3;
+	volatile uint32 MTP_OSCA_FT;
+	volatile uint32 MTP_OSC32K_RTTRIM;
+	volatile uint32 MTP_BG_TRIM;
+};
+
+
 struct CMSDK_TIMER_TypeDef {
 	volatile uint32 CTRL;
 	volatile uint32 VALUE;
@@ -67,3 +90,8 @@ inline CMSDK_TIMER_TypeDef simTimer1;
 #define CMSDK_TIMER1 (&simTimer1)
 
 inline CMSDK_ADC_TypeDef simAdc;
+
+// The memory-mapped flash controller, at the base address of the device header.
+inline CMSDK_MTPREG_TypeDef simMtp;
+#define CMSDK_MTP_BASE (0x10000000UL)
+#define CMSDK_MTPREG (&simMtp)
