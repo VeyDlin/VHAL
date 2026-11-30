@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/Port/STM32/Common/USBDwc2.h>
+#include <Adapter/Port/STM32/F4/USBDwc2F4Limits.h>
 
 
 // USB device adapter on the STM32F411 OTG FS block (DWC2). The register code is in Port/STM32/Common/USBDwc2.h; this file gives the
@@ -10,12 +11,11 @@
 // clock, Initialization() returns notReady.
 
 
-// The family constants of the OTG FS block on the F411. The 320 words are the dedicated FIFO RAM (1.25 KB, RM0383 section 22.1); the
-// receive FIFO takes the first 64 of them.
+// The family constants of the OTG FS block on the F411 (USBDwc2F4Limits.h), and the register accesses through the CMSIS addresses.
 struct USBDwc2FamilyF4 {
-	static constexpr uint8 EndpointCount = 4;
-	static constexpr uint16 FifoWords = 320;
-	static constexpr uint16 RxFifoWords = 64;
+	static constexpr uint8 EndpointCount = USBDwc2F4Limits::EndpointCount;
+	static constexpr uint16 FifoWords = USBDwc2F4Limits::FifoWords;
+	static constexpr uint16 RxFifoWords = USBDwc2F4Limits::RxFifoWords;
 
 
 	static bool IsClockEnabled() {

@@ -1,14 +1,16 @@
 #pragma once
 #include <SimOtgFsController.h>
 #include <Adapter/Port/STM32/Common/USBDwc2.h>
+#include <Adapter/Port/STM32/F4/USBDwc2F4Limits.h>
 
 
-// The family that binds the core to the register model. The constants are those of USBDwc2FamilyF4 (USBDeviceAdapterF4.h), and the
-// hooks forward to SimOtgFsController::Current(), so the port's accesses reach the model.
+// The family that binds the core to the register model. The constants are those of the F4 family (USBDwc2F4Limits.h, the same
+// limits as USBDwc2FamilyF4 in USBDeviceAdapterF4.h), and the hooks forward to SimOtgFsController::Current(), so the port's accesses
+// reach the model.
 struct SimOtgFsFamily {
-	static constexpr uint8 EndpointCount = 4;
-	static constexpr uint16 FifoWords = 320;
-	static constexpr uint16 RxFifoWords = 64;
+	static constexpr uint8 EndpointCount = USBDwc2F4Limits::EndpointCount;
+	static constexpr uint16 FifoWords = USBDwc2F4Limits::FifoWords;
+	static constexpr uint16 RxFifoWords = USBDwc2F4Limits::RxFifoWords;
 	// Test hook. When cleared, the peripheral clock reads as off.
 	static inline bool clockEnabled = true;
 

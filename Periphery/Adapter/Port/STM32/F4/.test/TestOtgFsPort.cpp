@@ -3,6 +3,11 @@
 #include <cstdio>
 
 
+static_assert(SimOtgFsFamily::EndpointCount == USBDwc2F4Limits::EndpointCount, "the simulator endpoint count differs from the F4 limits");
+static_assert(SimOtgFsFamily::FifoWords == USBDwc2F4Limits::FifoWords, "the simulator FIFO size differs from the F4 limits");
+static_assert(SimOtgFsFamily::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the simulator receive FIFO size differs from the F4 limits");
+
+
 // Register-level cases of the F4 USB OTG FS port on the register model of SimOtgFsController.h. Each case starts from a power-up of
 // the model and a new adapter. The cases here cover the initialization sequence, the clock and the reset polls, the soft connect,
 // the bus reset and the enumeration speed.
