@@ -656,7 +656,7 @@ The constructor sets `ble.onEvent`, because the adapter has one event slot. An a
 - The object owns the GATT objects that the adapter points to. It must outlive the radio, and it is not copyable or movable.
 - Only `Connected` and `Disconnected` are used. Other events are forwarded to `onEvent`.
 - A disconnect and a reconnect that both happen between two `Process()` calls look like one unbroken link, so the protocol is not reset. `NRF8001Communication` has the same limit.
-- The echo test ran on hardware before the refactor. The refactored version has been compiled (the ESP32 harness check `CheckBleCommunication.cpp` and the main project) but not yet run on hardware. The hardware re-run is still to do.
+- The echo test ran on hardware before the refactor. The refactored version has been compiled (the ESP32 harness check `CheckBleCommunication.cpp`) but not yet run on hardware. The hardware re-run is still to do.
 
 ## USBCommunication -- USB Transport
 
