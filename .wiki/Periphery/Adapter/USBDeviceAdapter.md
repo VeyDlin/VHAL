@@ -235,5 +235,5 @@ Sizes and limits:
 |------|-------|--------|
 | STM32G4, `fsdev` | [USBDeviceAdapterG4](Port/STM32/G4/USBDeviceAdapterG4.md), `AUSB` | In the tree |
 | STM32G0 `fsdev` (G0B1, G0C1) | Not yet | Planned |
-| STM32F4 OTG (`dwc2`) | Not yet | Planned |
+| STM32F4, OTG FS (`dwc2`) | [USBDeviceAdapterF4](Port/STM32/F4/USBDeviceAdapterF4.md), `AUSB` | In the tree |
 | ESP32-S3 and P4 (`dwc2`) | Not yet | Later |
