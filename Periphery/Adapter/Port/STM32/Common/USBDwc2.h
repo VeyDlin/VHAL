@@ -113,8 +113,10 @@ struct USBDwc2Bit {
 	static constexpr uint32 IntB2bstup = 1U << 6;
 	static constexpr uint32 GintstsRxflvl = 1U << 4;
 	static constexpr uint32 EpCnak = 1U << 26;
-	// The packet count of one packet, in the transfer size register (PKTCNT starts at bit 19).
-	static constexpr uint32 TsizPktcntOne = 1U << 19;
+	// The packet count in the transfer size register (PKTCNT starts at bit 19), and the count of one packet.
+	static constexpr uint32 TsizPktcntShift = 19;
+	static constexpr uint32 TsizPktcntOne = 1U << TsizPktcntShift;
+	static constexpr uint32 IntTxfe = 1U << 7;
 	// The SETUP transfer size and the STUPCNT of three back-to-back SETUP packets (RM0383 section 22.16.4, DOEPTSIZ0).
 	static constexpr uint32 SetupXfrsiz = 24;
 	static constexpr uint32 SetupStupcntThree = 3U << 29;
@@ -341,7 +343,13 @@ public:
 		state.zeroLength = sendZeroLengthPacket;
 		state.inData = data;
 		state.fed = 0;
-		ArmNextIn(number);
+		if (number == 0) {
+			ArmNextIn(number);
+		}
+		else {
+			StartBulkIn(number);
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -371,7 +379,7 @@ public:
 		state.stored = 0;
 		state.lastLength = 0;
 		state.overflowed = false;
-		ArmOut(number);
+		ArmOut(number, number == 0 ? 1 : OutPacketCount(state));
 		return ResultStatus::ok;
 	}
 
@@ -731,6 +739,14 @@ private:
 				InSegmentDone(number);
 			}
 
+			if ((flags & USBDwc2Bit::IntTxfe) != 0) {
+				WriteReg(interruptOffset, USBDwc2Bit::IntTxfe);
+				if (inputs[number].transferActive && number != 0) {
+					FeedIn(number);
+					SetEmptyInterrupt(number, inputs[number].fed < inputs[number].inData.size());
+				}
+			}
+
 			if ((flags & USBDwc2Bit::IntEpdisd) == 0) {
 				continue;
 			}
@@ -765,12 +781,77 @@ private:
 			const uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
 			WriteTxFifo(number, state.inData.subspan(state.fed, length));
 			state.fed += length;
-			ArmIn(number, length);
+			ArmIn(number, length, 1);
 			return;
 		}
 
 		state.zlpArmed = true;
-		ArmIn(number, 0);
+		ArmIn(number, 0, 1);
+	}
+
+
+	// The packets of a transfer: one for an empty span, the whole packets of the span, and one more when a whole number of packets is
+	// followed by a zero-length packet.
+	static uint32 InPacketCount(const EndpointState& state) {
+		const uint32 size = static_cast<uint32>(state.inData.size());
+		if (size == 0) {
+			return 1;
+		}
+
+		uint32 packets = (size + state.maxPacketSize - 1) / state.maxPacketSize;
+		if (state.zeroLength && size % state.maxPacketSize == 0) {
+			packets++;
+		}
+
+		return packets;
+	}
+
+
+	// The packets of an OUT buffer: one for an empty buffer, otherwise the buffer size in whole packets.
+	static uint32 OutPacketCount(const EndpointState& state) {
+		const uint32 size = static_cast<uint32>(state.outBuffer.size());
+		if (size == 0) {
+			return 1;
+		}
+
+		return (size + state.maxPacketSize - 1) / state.maxPacketSize;
+	}
+
+
+	// Starts an IN transfer of an endpoint other than 0: the packets that fit the FIFO are written, and the rest is fed from the empty
+	// interrupt. All the packets are armed at once, so the core sends them one after another.
+	void StartBulkIn(uint8 number) {
+		EndpointState& state = inputs[number];
+		FeedIn(number);
+		ArmIn(number, static_cast<uint32>(state.inData.size()), InPacketCount(state));
+		SetEmptyInterrupt(number, state.fed < state.inData.size());
+	}
+
+
+	// Writes whole packets of the IN data into the TX FIFO while the FIFO has room for each one.
+	void FeedIn(uint8 number) {
+		EndpointState& state = inputs[number];
+		const uint32 size = static_cast<uint32>(state.inData.size());
+		const uint32 freeOffset = USBDwc2Register::InBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTxfsts;
+		while (state.fed < size) {
+			const uint32 remaining = size - state.fed;
+			const uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+			const uint32 words = (length + 3) / 4;
+			if ((ReadReg(freeOffset) & 0xFFFFU) < words) {
+				return;
+			}
+
+			WriteTxFifo(number, state.inData.subspan(state.fed, length));
+			state.fed += length;
+		}
+	}
+
+
+	// Enables or disables the empty-FIFO interrupt of an IN endpoint (DIEPEMPMSK).
+	void SetEmptyInterrupt(uint8 number, bool enabled) {
+		const uint32 bit = 1U << number;
+		const uint32 value = ReadReg(USBDwc2Register::Diepempmsk);
+		WriteReg(USBDwc2Register::Diepempmsk, enabled ? (value | bit) : (value & ~bit));
 	}
 
 
@@ -792,16 +873,19 @@ private:
 	}
 
 
-	void ArmIn(uint8 number, uint32 length) {
-		WriteReg(USBDwc2Register::InBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTsiz, length | USBDwc2Bit::TsizPktcntOne);
+	// Arms an IN endpoint for length bytes in packets packets. The transfer size is the byte count, and the count is the packet count.
+	void ArmIn(uint8 number, uint32 length, uint32 packets) {
+		WriteReg(USBDwc2Register::InBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTsiz, length | (packets << USBDwc2Bit::TsizPktcntShift));
 		const uint32 control = ControlOffset(true, number);
 		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpena | USBDwc2Bit::EpCnak);
 	}
 
 
-	// Arms one packet of an OUT endpoint: the packet count is one, and the transfer size is the maximum packet size.
-	void ArmOut(uint8 number) {
-		WriteReg(USBDwc2Register::OutBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTsiz, outputs[number].maxPacketSize | USBDwc2Bit::TsizPktcntOne);
+	// Arms packets packets of an OUT endpoint. The transfer size is the packet count times the maximum packet size, so each packet of
+	// the buffer has its own room in the core.
+	void ArmOut(uint8 number, uint32 packets) {
+		const uint32 size = packets * outputs[number].maxPacketSize;
+		WriteReg(USBDwc2Register::OutBase + number * USBDwc2Register::EndpointStride + USBDwc2Register::EpTsiz, size | (packets << USBDwc2Bit::TsizPktcntShift));
 		const uint32 control = ControlOffset(false, number);
 		WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpena | USBDwc2Bit::EpCnak);
 	}
@@ -889,15 +973,16 @@ private:
 	}
 
 
-	// The OUT packet of the segment completed: the transfer ends, or the next packet is armed.
+	// The OUT completion of a transfer. Endpoint 0 arms one packet at a time, so its next packet is armed until the transfer is done.
+	// Another endpoint had all its packets armed, so the completion ends its transfer.
 	void OutSegmentDone(uint8 number) {
 		EndpointState& state = outputs[number];
 		if (!state.transferActive) {
 			return;
 		}
 
-		if (!OutDone(state)) {
-			ArmOut(number);
+		if (number == 0 && !OutDone(state)) {
+			ArmOut(number, 1);
 			return;
 		}
 
@@ -921,14 +1006,15 @@ private:
 	}
 
 
-	// The packet of the IN segment completed: the next packet is armed, or the transfer ends.
+	// The IN completion of a transfer. Endpoint 0 arms one packet at a time, so its next packet is armed while packets remain. Another
+	// endpoint completes only after its last packet, so the completion ends its transfer.
 	void InSegmentDone(uint8 number) {
 		EndpointState& state = inputs[number];
 		if (!state.transferActive) {
 			return;
 		}
 
-		if (InRemains(state)) {
+		if (number == 0 && InRemains(state)) {
 			ArmNextIn(number);
 			return;
 		}
@@ -942,6 +1028,7 @@ private:
 	void FinishIn(uint8 number) {
 		EndpointState& state = inputs[number];
 		state.transferActive = false;
+		SetEmptyInterrupt(number, false);
 		const uint32 size = static_cast<uint32>(state.inData.size());
 		if (number == 0 && size == 0 && addressPending) {
 			WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(pendingAddress) << 4));

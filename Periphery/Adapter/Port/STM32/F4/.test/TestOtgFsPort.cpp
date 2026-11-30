@@ -301,6 +301,11 @@ uint32 InCtlOf(uint32 number) {
 }
 
 
+uint32 InTsizOf(uint32 number) {
+	return SimOtgFsRegister::InBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Tsiz;
+}
+
+
 uint32 OutTsizOf(uint32 number) {
 	return SimOtgFsRegister::OutBase + number * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Tsiz;
 }
@@ -801,6 +806,198 @@ void TestEp0StallAbandonsTheTransfer() {
 }
 
 
+// Opens a bulk or interrupt endpoint of the given address, for the transfer cases.
+void OpenEndpointOf(SimOtgFsAdapter& adapter, uint8 address, USBEndpointType type, uint16 size) {
+	USBDeviceAdapter::EndpointConfig config;
+	config.address = address;
+	config.type = type;
+	config.maxPacketSize = size;
+	adapter.OpenEndpoint(config);
+}
+
+
+// A connected port with the bus reset served, for the endpoint transfer cases.
+void StartDevice(SimOtgFsAdapter& adapter, SimOtgFsController& sim) {
+	sim.Reset();
+	events.clear();
+	ResetCounts();
+	BindControlEvents(adapter);
+	adapter.SetParameters(USBDeviceAdapter::Parameters{});
+	adapter.Connect();
+	sim.HostBusReset();
+	ServeInterrupts(adapter);
+}
+
+
+std::vector<uint8> PatternOf(uint32 length) {
+	std::vector<uint8> data(length, 0);
+	for (uint32 i = 0; i < length; i++) {
+		data[i] = static_cast<uint8>(i * 7 + 3);
+	}
+
+	return data;
+}
+
+
+void TestBulkOutArmsOnePacketPerBufferPacket() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	std::array<uint8, 128> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(OutTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 2);
+	EXPECT_EQ(sim.Peek(OutTsizOf(1)) & SimOtgFsBit::TsizXfrsizMask, 128);
+	const std::vector<uint8> first(64, 0x21);
+	const std::vector<uint8> second(64, 0x22);
+	EXPECT(sim.HostOut(1, first) == SimOtgHandshake::Ack);
+	EXPECT(sim.HostOut(1, second) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 1 && events[0].value == 128);
+	EXPECT(buffer[0] == 0x21 && buffer[64] == 0x22);
+	EXPECT_EQ(errorCount, 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestBulkOutOverflowOfANonMultipleBuffer() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	std::array<uint8, 100> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(OutTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 2);
+	const std::vector<uint8> packet(64, 0x31);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(errorCount, 1);
+	EXPECT(lastError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(events.size() == 2 && events[0].kind == 3 && events[1].kind == 1 && events[1].value == 64);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestBulkOutEmptyBufferAcceptsOnlyAZeroLengthPacket() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(2), USBEndpointType::Bulk, 64);
+	EXPECT(adapter.StartOutTransfer(OutAddress(2), std::span<uint8>{}) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(OutTsizOf(2)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 1);
+	const std::vector<uint8> packet(8, 0x41);
+	EXPECT(sim.HostOut(2, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(errorCount, 1);
+	EXPECT(lastError == USBDeviceAdapter::Error::DataOverrun);
+	EXPECT(events.size() == 2 && events[1].kind == 1 && events[1].value == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+
+	EXPECT(adapter.StartOutTransfer(OutAddress(2), std::span<uint8>{}) == ResultStatus::ok);
+	EXPECT(sim.HostOut(2, std::span<const uint8>{}) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(errorCount, 1);
+	EXPECT(events.size() == 3 && events[2].kind == 1 && events[2].value == 0);
+}
+
+
+void TestBulkInTransferLargerThanTheFifoIsFedFromTxfe() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data = PatternOf(200);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 0x81 && events[0].value == 200);
+	EXPECT(sim.hostReceived[1] == data);
+	EXPECT_EQ(sim.errorCount, 0);
+	EXPECT_EQ(errorCount, 0);
+}
+
+
+void TestBulkInWholePacketsWithAZeroLengthPacket() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data = PatternOf(128);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, true) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(InTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 3);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].value == 128);
+	EXPECT(sim.hostReceived[1] == data);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestBulkInEmptySpanSendsOneZeroLengthPacket() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(2), USBEndpointType::Bulk, 64);
+	EXPECT(adapter.StartInTransfer(InAddress(2), std::span<const uint8>{}, true) == ResultStatus::ok);
+	EXPECT(sim.HostIn(2) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.hostReceived[2].empty());
+	EXPECT(events.size() == 1 && events[0].address == 0x82 && events[0].value == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestInterruptInUsesItsOwnPacketSize() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(3), USBEndpointType::Interrupt, 16);
+	const std::vector<uint8> data = PatternOf(40);
+	EXPECT(adapter.StartInTransfer(InAddress(3), data, false) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(InTsizOf(3)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 3);
+	EXPECT(sim.HostIn(3) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(3) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(3) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].value == 40);
+	EXPECT(sim.hostReceived[3] == data);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+void TestBulkTransferRefusalsAndBusy() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data(64, 0x51);
+	EXPECT(adapter.StartInTransfer(OutAddress(1), data, false) == ResultStatus::invalidParameter);
+	EXPECT(adapter.StartOutTransfer(InAddress(1), std::span<uint8>{}) == ResultStatus::invalidParameter);
+	EXPECT(adapter.StartInTransfer(InAddress(2), data, false) == ResultStatus::notExist);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::busy);
+	adapter.Disconnect();
+	std::array<uint8, 8> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::notReady);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -854,5 +1051,13 @@ int main() {
 	RunCase(TestSetAddressAboveRangeIsInvalid, "TestSetAddressAboveRangeIsInvalid");
 	RunCase(TestFourthBackToBackSetupIsB2bstup, "TestFourthBackToBackSetupIsB2bstup");
 	RunCase(TestEp0StallAbandonsTheTransfer, "TestEp0StallAbandonsTheTransfer");
+	RunCase(TestBulkOutArmsOnePacketPerBufferPacket, "TestBulkOutArmsOnePacketPerBufferPacket");
+	RunCase(TestBulkOutOverflowOfANonMultipleBuffer, "TestBulkOutOverflowOfANonMultipleBuffer");
+	RunCase(TestBulkOutEmptyBufferAcceptsOnlyAZeroLengthPacket, "TestBulkOutEmptyBufferAcceptsOnlyAZeroLengthPacket");
+	RunCase(TestBulkInTransferLargerThanTheFifoIsFedFromTxfe, "TestBulkInTransferLargerThanTheFifoIsFedFromTxfe");
+	RunCase(TestBulkInWholePacketsWithAZeroLengthPacket, "TestBulkInWholePacketsWithAZeroLengthPacket");
+	RunCase(TestBulkInEmptySpanSendsOneZeroLengthPacket, "TestBulkInEmptySpanSendsOneZeroLengthPacket");
+	RunCase(TestInterruptInUsesItsOwnPacketSize, "TestInterruptInUsesItsOwnPacketSize");
+	RunCase(TestBulkTransferRefusalsAndBusy, "TestBulkTransferRefusalsAndBusy");
 	return failureCount == 0 ? 0 : 1;
 }
