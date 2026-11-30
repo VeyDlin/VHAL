@@ -461,6 +461,7 @@ void TestCloseArmedOutUsesGlobalNakAndCompletesAtEpdisd() {
 	ArmOutByHand(sim, 1, 64);
 	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts);
+	sim.HostGlobalNakEffective();
 	ServeInterrupts(adapter);
 	EXPECT(sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpEpdis);
 	EXPECT(sim.HostOut(1, std::span<const uint8>{}) == SimOtgHandshake::None);
@@ -1112,6 +1113,7 @@ void TestStallOfArmedOutEndpointUsesTheGlobalNak() {
 	EXPECT(adapter.Stall(OutAddress(1)) == ResultStatus::ok);
 	EXPECT(adapter.IsStalled(OutAddress(1)));
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts);
+	sim.HostGlobalNakEffective();
 	ServeInterrupts(adapter);
 	EXPECT(sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpEpdis);
 	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::None);
@@ -1332,12 +1334,37 @@ void TestGonakeffStaysSetUntilCgonak() {
 	std::array<uint8, 64> buffer = {};
 	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
 	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
+	sim.HostGlobalNakEffective();
 	ServeInterrupts(adapter);
 	EXPECT(sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsGonakeff);
 	EXPECT(sim.HostOut(1, std::span<const uint8>{}) == SimOtgHandshake::None);
 	ServeInterrupts(adapter);
 	EXPECT((sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsGonakeff) == 0);
 	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts) == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// RM0383, "Global OUT NAK": OUT packets are accepted between SGONAK and GONAKEFF, so the armed transfer can end before the NAK is effective,
+// which clears EPENA. The disable (EPDIS) is then not needed, and the endpoint is closed at GONAKEFF with CGONAK (RM0383, DOEPCTL.EPDIS:
+// "the application must set this bit only if endpoint enable is already set").
+void TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	std::array<uint8, 64> buffer = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
+	const std::vector<uint8> packet(64, 0x91);
+	EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	sim.HostGlobalNakEffective();
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts) == 0);
+	EXPECT((sim.Peek(SimOtgFsRegister::Gintsts) & SimOtgFsBit::GintstsGonakeff) == 0);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(OutAddress(1), 64)) == ResultStatus::ok);
+	EXPECT_EQ(CountEvents(1), 0);
 	EXPECT_EQ(sim.errorCount, 0);
 }
 
@@ -1416,6 +1443,7 @@ int main() {
 	RunCase(TestHostResumeCancelsADrivenResume, "TestHostResumeCancelsADrivenResume");
 	RunCase(TestNoStartOfFrameWhileSuspended, "TestNoStartOfFrameWhileSuspended");
 	RunCase(TestGonakeffStaysSetUntilCgonak, "TestGonakeffStaysSetUntilCgonak");
+	RunCase(TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose, "TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");

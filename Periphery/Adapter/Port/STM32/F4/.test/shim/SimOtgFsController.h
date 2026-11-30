@@ -195,6 +195,7 @@ public:
 		ahbIdleStuck = false;
 		resetPending = false;
 		resetPolls = 0;
+		gonakEffective = false;
 		matchedAddress = 0;
 		accessesPerTick = 1;
 		resetDelayMs = 0;
@@ -328,6 +329,17 @@ public:
 
 
 	// Host side. The host drives one event at a time; the port's interrupt is served by the test between two events.
+	// The core makes a pending SGONAK effective: GINTSTS.GONAKEFF is raised, and OUT tokens are NAKed from then on.
+	void HostGlobalNakEffective() {
+		if ((registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlGonsts) == 0) {
+			return;
+		}
+
+		gonakEffective = true;
+		registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsGonakeff;
+	}
+
+
 	// The address the core answers at: latched at the SET_ADDRESS status stage (see HostIn()), and 0 after a bus reset.
 	uint32 MatchedAddress() const {
 		return matchedAddress;
@@ -495,7 +507,7 @@ public:
 		if (control & SimOtgFsBit::EpStall) {
 			return SimOtgHandshake::Stall;
 		}
-		if (!(control & SimOtgFsBit::EpEpena) || (control & SimOtgFsBit::EpNaksts) || (registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlGonsts)) {
+		if (!(control & SimOtgFsBit::EpEpena) || (control & SimOtgFsBit::EpNaksts) || gonakEffective) {
 			return SimOtgHandshake::Nak;
 		}
 		uint32& tsiz = registers[(ctlOffset + SimOtgFsRegister::Tsiz - SimOtgFsRegister::Ctl) / 4];
@@ -577,6 +589,7 @@ private:
 	uint32 registers[0x1000 / 4] = {};
 	bool resetPending = false;
 	uint32 resetPolls = 0;
+	bool gonakEffective = false;
 	uint32 matchedAddress = 0;
 	uint32 resetStart = 0;
 	uint32 accessCount = 0;
@@ -781,13 +794,15 @@ private:
 
 
 	void WriteDctl(uint32 value) {
+		// RM0383, DCTL.SGONAK: the request is pending until the core makes the NAK effective (HostGlobalNakEffective()). OUT packets are
+		// still accepted until then (RM0383, "Global OUT NAK"), and the effective flag is GINTSTS.GONAKEFF.
 		if (value & SimOtgFsBit::DctlSgonak) {
 			registers[SimOtgFsRegister::Dctl / 4] |= SimOtgFsBit::DctlGonsts;
-			registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsGonakeff;
 		}
 		if (value & SimOtgFsBit::DctlCgonak) {
 			registers[SimOtgFsRegister::Dctl / 4] &= ~SimOtgFsBit::DctlGonsts;
 			registers[SimOtgFsRegister::Gintsts / 4] &= ~SimOtgFsBit::GintstsGonakeff;
+			gonakEffective = false;
 		}
 		const bool rwusig = (value & SimOtgFsBit::DctlRwusig) != 0;
 		if (rwusig && !rwusigActive) {
@@ -901,8 +916,8 @@ private:
 			Fail("EPDIS was written with the endpoint not enabled");
 			disableRequested = false;
 		}
-		if (disableRequested && isOut && (registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlGonsts) == 0) {
-			Fail("an OUT endpoint was disabled without the global OUT NAK");
+		if (disableRequested && isOut && !gonakEffective) {
+			Fail("an OUT endpoint was disabled before the global OUT NAK was effective (GONAKEFF)");
 		}
 		const uint32 enabled = (old & SimOtgFsBit::EpEpena) | (value & SimOtgFsBit::EpEpena);
 		const uint32 pending = (old & SimOtgFsBit::EpEpdis) | (disableRequested ? SimOtgFsBit::EpEpdis : 0);

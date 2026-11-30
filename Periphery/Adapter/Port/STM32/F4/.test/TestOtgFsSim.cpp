@@ -266,6 +266,7 @@ void TestOutDisableNeedsGlobalNak() {
 	sim.WriteRegister(OutCtl(2), SimOtgFsBit::EpEpena | SimOtgFsBit::EpCnak | SimOtgFsBit::EpUsbaep | Bulk | 64U);
 	sim.WriteRegister(SimOtgFsRegister::Dctl, SimOtgFsBit::DctlSgonak);
 	EXPECT(sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts);
+	sim.HostGlobalNakEffective();
 	sim.WriteRegister(OutCtl(2), SimOtgFsBit::EpEpena | SimOtgFsBit::EpUsbaep | SimOtgFsBit::EpEpdis | Bulk | 64U);
 	EXPECT_EQ(sim.errorCount, 0);
 	EXPECT(sim.HostOut(2, std::span<const uint8>{}) == SimOtgHandshake::None);

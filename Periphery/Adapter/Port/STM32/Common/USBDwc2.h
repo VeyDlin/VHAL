@@ -861,6 +861,8 @@ private:
 
 
 	// The global OUT NAK is effective: each closing OUT endpoint is disabled. Its EPDIS stays set until the disable completes.
+	// RM0383, DOEPCTL.EPDIS: the application sets the bit only while endpoint enable is set. A transfer that ended in the window between
+	// SGONAK and GONAKEFF has cleared EPENA already, so that endpoint is finished here without a disable.
 	void DisableClosingOutputs() {
 		for (uint8 number = 1; number < Family::EndpointCount; number++) {
 			if (!outputs[number].closing) {
@@ -868,9 +870,34 @@ private:
 			}
 
 			const uint32 control = ControlOffset(false, number);
+			if ((ReadReg(control) & USBDwc2Bit::EpEpena) == 0) {
+				FinishOutDisable(number);
+				continue;
+			}
+
 			if ((ReadReg(control) & USBDwc2Bit::EpEpdis) == 0) {
 				WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis);
 			}
+		}
+	}
+
+
+	// The disable of a closing OUT endpoint is complete: the endpoint is closed, or halted when a stall is pending. The global NAK is
+	// cleared with the last closing endpoint.
+	void FinishOutDisable(uint8 number) {
+		outputs[number].closing = false;
+		const uint32 control = ControlOffset(false, number);
+		if (outputs[number].stallPending) {
+			outputs[number].stallPending = false;
+			WriteReg(control, ReadReg(control) | USBDwc2Bit::EpStall);
+		}
+		else {
+			WriteReg(control, USBDwc2Bit::EpSnak);
+			DisableEndpointInterrupt(false, number);
+		}
+
+		if (!AnyOutputClosing()) {
+			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlCgonak);
 		}
 	}
 
@@ -890,19 +917,7 @@ private:
 
 			WriteReg(interruptOffset, USBDwc2Bit::IntEpdisd);
 			if (outputs[number].closing) {
-				outputs[number].closing = false;
-				if (outputs[number].stallPending) {
-					outputs[number].stallPending = false;
-					const uint32 control = ControlOffset(false, number);
-					WriteReg(control, ReadReg(control) | USBDwc2Bit::EpStall);
-				}
-				else {
-					WriteReg(ControlOffset(false, number), USBDwc2Bit::EpSnak);
-					DisableEndpointInterrupt(false, number);
-				}
-				if (!AnyOutputClosing()) {
-					WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlCgonak);
-				}
+				FinishOutDisable(number);
 			}
 		}
 	}
