@@ -27,10 +27,6 @@ inline uint64 System::GetTick() {
 inline void System::DelayUs(uint32) { }
 
 
-// The helpers enter a critical section around their register writes. The host has no interrupt to guard against, so the section does nothing.
-inline void System::CriticalSection(bool) { }
-
-
 inline void System::Abort(const char* message, const char* file, uint32 line) {
 	std::fprintf(stderr, "sim abort: %s (%s:%" PRIu32 ")\n", message != nullptr ? message : "no message", file != nullptr ? file : "?", line);
 	std::abort();
