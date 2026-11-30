@@ -142,7 +142,7 @@ The post-transaction callback is `SPIAdapterESP::PostTransactionCallback`, a sta
 
 ### Performance Notes
 
-- The bus is through the GPIO matrix on the M5StickC PLUS2 display pins (MOSI 15, SCLK 13, CS 5). The ESP32 IO_MUX pins for SPI2 are CS 15, SCLK 14, MISO 12 and MOSI 13, and `spi_master.rst` says the matrix limits signals to 40 MHz. The display runs at 40 MHz.
+- A bus on pins other than the ESP32 IO_MUX pins runs through the GPIO matrix. The IO_MUX pins for SPI2 are CS 15, SCLK 14, MISO 12 and MOSI 13, and `spi_master.rst` says the matrix limits signals to 40 MHz.
 - A synchronous transfer of one area of up to the limit costs one driver call, so a pixel write above 4096 bytes is several transfers with chip select held. The display driver should send a whole area with one write (`ST7789::WritePixelBytes`), not per 256 pixels. In the display test the estimated SPI transaction count for a full frame went from 192 to 84 (an estimate from the code, not a bus probe).
 - The ESP32 SPI DMA needs the transmit buffer in internal RAM (DRAM). A `static` array in `.bss` qualifies; a PSRAM buffer does not.
 - `BeginWriteBytes` takes a buffer of any size up to `maxBulkTransactions` (8) transfers, which is 32 KB at the 4096-byte transfer limit. A 135 x 80 RGB565 band is 21600 bytes and takes six.

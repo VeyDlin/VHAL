@@ -20,9 +20,9 @@ public:
 
 	struct Config {
 		// Physical size and offsets in the Portrait orientation. The offsets place the visible area inside the
-		// controller memory; the M5StickC PLUS2 panel (135 x 240) needs 52 and 40.
-		uint16 width = 135;
-		uint16 height = 240;
+		// controller memory and come from the panel module. The defaults are the whole controller memory, 240 x 320.
+		uint16 width = 240;
+		uint16 height = 320;
 		uint16 offsetX = 0;
 		uint16 offsetY = 0;
 		Rotation rotation = Rotation::Portrait;
@@ -309,7 +309,7 @@ private:
 
 
 	// The panel's visible area sits at the Portrait offsets. A mirror (MX or MY) puts it at the far end of the RAM, so
-	// its offset becomes ram size - panel size - offset. The gap is 80 rows (40/40, centred) and 105 columns (52 or 53).
+	// its offset becomes ram size - panel size - offset. Both ends agree only when the spare RAM on that axis is twice the offset.
 	uint16 GramColumnOffset() const {
 		return MirrorX() ? static_cast<uint16>(ramWidth - config.width - config.offsetX) : config.offsetX;
 	}

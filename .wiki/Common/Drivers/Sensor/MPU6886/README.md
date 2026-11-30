@@ -1,21 +1,20 @@
 # MPU6886
 
-InvenSense/TDK MPU-6886 accelerometer, gyroscope and temperature sensor on I2C. On the M5StickC PLUS2 it sits on I2C0 (SDA 21,
-SCL 22) at address 0x68, and `WHO_AM_I` (0x75) reads 0x19.
+InvenSense/TDK MPU-6886 accelerometer, gyroscope and temperature sensor on I2C. It sits at address 0x68 by default, and
+`WHO_AM_I` (0x75) reads 0x19.
 
 `VHAL/Common/Drivers/Sensor/MPU6886/MPU6886.h`. It takes an `AI2C&` and an address. It is header-only and uses VHAL's
 `Result` and `ResultStatus`.
 
-## Board facts
+## Bus and hardware notes
 
-- The INT pin is not connected to the ESP32 on this board (measured on the board). Every read is polled,
-  and no interrupt is configured. The FIFO is drained on a timer instead.
+- The driver does not use the INT pin. Every read is polled, and no interrupt is configured. The FIFO is drained on a timer
+  instead.
 - The caller starts the bus before `Init`: `imuBus.SetParameters({ .speed = AI2C::Speed::Fast })`. The driver does not
   reconfigure the bus.
-- A reset of the ESP32 alone (the RTS line when the serial port is opened) does not reset the sensor. If it was in the middle
-  of a burst read, it can keep SDA low after the reboot. `SetParameters` releases such a bus before the ESP32 bus is created
-  (see the I2C adapter page), so `Init` does not time out on it.
-- GPIO 23 must never be configured (it hangs the chip). The driver does not touch it.
+- A reset of the MCU alone does not reset the sensor. If the sensor was in the middle of a burst read, it can keep SDA low
+  after the reboot. `SetParameters` releases such a bus before the ESP32 bus is created (see the I2C adapter page), so `Init`
+  does not time out on it.
 
 ## API
 
@@ -101,8 +100,8 @@ then shrinks, and any derivative (the tap jerk) is too large.
 ## Gyroscope bias
 
 `CalibrateGyroBias(count, intervalMs, maxSpreadDps, bias)` averages `count` readings taken `intervalMs` apart. It returns
-`busy` and no bias when any axis moved more than `maxSpreadDps` between the minimum and the maximum. On one board, lying
-still, the measured bias was x 1.026, y 0.874, z 0.134 deg/s.
+`busy` and no bias when any axis moved more than `maxSpreadDps` between the minimum and the maximum. The bias differs from
+device to device, so it is measured on each device with the device still.
 
 ## Tests
 
