@@ -1395,6 +1395,31 @@ void TestSecondOutCloseDoesNotRequestTheGlobalNakAgain() {
 }
 
 
+// The halt of an armed endpoint is applied when its disable completes. A ClearStall before that cancels it: the endpoint ends open,
+// cleared, with DATA0, and no halt is set at the disable completion.
+void TestClearStallCancelsAPendingHalt() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data(128, 0x81);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.Stall(InAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.ClearStall(InAddress(1)) == ResultStatus::ok);
+	EXPECT(!adapter.IsStalled(InAddress(1)));
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpStall) == 0);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpena) == 0);
+	EXPECT(!adapter.IsStalled(InAddress(1)));
+	EXPECT_EQ(sim.ToggleOf(1), 0);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1471,6 +1496,7 @@ int main() {
 	RunCase(TestGonakeffStaysSetUntilCgonak, "TestGonakeffStaysSetUntilCgonak");
 	RunCase(TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose, "TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose");
 	RunCase(TestSecondOutCloseDoesNotRequestTheGlobalNakAgain, "TestSecondOutCloseDoesNotRequestTheGlobalNakAgain");
+	RunCase(TestClearStallCancelsAPendingHalt, "TestClearStallCancelsAPendingHalt");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");

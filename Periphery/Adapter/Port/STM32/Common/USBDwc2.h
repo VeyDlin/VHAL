@@ -433,11 +433,9 @@ public:
 			return ResultStatus::ok;
 		}
 
+		// A pending disable of an armed endpoint is the halt's: ClearStall cancels the halt it would apply, and the endpoint stays open.
 		EndpointState& state = StateOf(input, number);
-		if (state.closing) {
-			return ResultStatus::ok;
-		}
-
+		state.stallPending = false;
 		state.stalled = false;
 		const uint32 control = ControlOffset(input, number);
 		WriteReg(control, (ReadReg(control) & ~USBDwc2Bit::EpStall) | USBDwc2Bit::EpSd0pid);
@@ -902,7 +900,9 @@ private:
 		}
 		else {
 			WriteReg(control, USBDwc2Bit::EpSnak);
-			DisableEndpointInterrupt(false, number);
+			if (!outputs[number].open) {
+				DisableEndpointInterrupt(false, number);
+			}
 		}
 
 		if (!AnyOutputClosing()) {
@@ -963,7 +963,7 @@ private:
 					const uint32 control = ControlOffset(true, number);
 					WriteReg(control, ReadReg(control) | USBDwc2Bit::EpStall);
 				}
-				else {
+				else if (!inputs[number].open) {
 					ReleaseTxBlock(number);
 					WriteReg(ControlOffset(true, number), 0);
 					DisableEndpointInterrupt(true, number);
