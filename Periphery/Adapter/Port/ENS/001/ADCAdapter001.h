@@ -256,7 +256,7 @@ protected:
 
 
 
-	virtual Result<uint32> SetRegularChannel(const RegularChannel &channel, uint8 rank) override {
+	virtual Result<uint32> SetRegularChannel(const RegularChannel &channel, uint8 /*rank*/) override {
 		// ENS001 ADC only supports channels 0-7
 		if (channel.channel > 7) {
 			return ResultStatus::notSupported;

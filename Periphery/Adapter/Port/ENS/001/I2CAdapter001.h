@@ -130,7 +130,7 @@ private:
 	}
 
 
-	inline void SlaveIrqEvent(uint32 sts) {
+	inline void SlaveIrqEvent(uint32 /*sts*/) {
 		// Slave mode not implemented for ENS001
 	}
 
