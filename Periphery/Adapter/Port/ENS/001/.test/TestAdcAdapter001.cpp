@@ -36,6 +36,14 @@ void ResetRegisters() {
 }
 
 
+// Exposes SetRegularChannel, which the group configuration calls with ranks 1 and up.
+class ADCProbe : public ADCAdapter001 {
+public:
+	using ADCAdapter001::ADCAdapter001;
+	using ADCAdapter001::SetRegularChannel;
+};
+
+
 // A group of one channel in rank 1 starts with ok, and its sampling time is written to the register. 5 ns maps to the longest
 // sampling time, 3 (five clocks).
 void TestSingleChannelGroupConfigures() {
@@ -47,11 +55,48 @@ void TestSingleChannelGroupConfigures() {
 }
 
 
+// Runs one read with the end-of-conversion flag set by the test, and returns the channel register that the read selected.
+uint32 ReadSelectedChannel(ADCProbe &adc) {
+	simAdc.ADC_SR = 1; // EOC_FLAG
+	simAdc.ADC_DATA = 0;
+	adc.Read<uint16>();
+	return simAdc.ADC_CH_SEL;
+}
+
+
+// The converter has one regular rank, rank 1: a channel in that rank is selected and its sampling time is written.
+void TestRankOneSelectsChannel() {
+	ResetRegisters();
+	ADCProbe adc(&simAdc, 0);
+
+	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 1);
+	ADC_EXPECT(result.IsOk());
+	ADC_EQ(simAdc.ADC_SAMP_TIME, 3);
+	ADC_EQ(ReadSelectedChannel(adc), 3);
+}
+
+
+// The converter has no rank 2. A channel in rank 2 is refused with a status: it is not selected, so a read still selects the
+// default channel 0, and its sampling time is not written.
+void TestRankTwoIsRefused() {
+	ResetRegisters();
+	ADCProbe adc(&simAdc, 0);
+
+	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 2);
+	ADC_EXPECT(result.IsErr());
+	ADC_EXPECT(result.IsErr() && result.Error() == ResultStatus::error);
+	ADC_EQ(simAdc.ADC_SAMP_TIME, 0);
+	ADC_EQ(ReadSelectedChannel(adc), 0);
+}
+
+
 }
 
 
 int main() {
 	TestSingleChannelGroupConfigures();
+	TestRankOneSelectsChannel();
+	TestRankTwoIsRefused();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestAdcAdapter001: %d check(s) failed\n", failureCount);
