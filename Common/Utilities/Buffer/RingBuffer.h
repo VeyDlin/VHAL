@@ -252,7 +252,7 @@ public:
 
 	// Consumer: removes up to count of the oldest elements without copying them, and returns how many were removed. Like Pop(), it
 	// removes nothing while marked reads are uncommitted.
-	uint16 Drop(uint16 count) {
+	_AInline uint16 Drop(uint16 count) {
 		EnterSection();
 		uint16 dropped = cursor.Drop(BufferSize, count);
 		LeaveSection();
