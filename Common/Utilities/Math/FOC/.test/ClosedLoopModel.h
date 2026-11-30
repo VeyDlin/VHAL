@@ -232,6 +232,9 @@ struct QState {
 	std::uint32_t counter = 0;
 	double decouplingPrevious = 0.0;
 	bool decouplingPrimed = false;
+	// Whether the loop has the decoupling (the q feed-forward of the back EMF and the d cross term). Without it the q voltage has no turns
+	// term, and the d voltage misses the cross term (bounded as a disturbance of the d axis, see ComputeSizes).
+	bool decoupled = true;
 };
 
 
@@ -258,6 +261,7 @@ private:
 	std::uint32_t counter = 0;
 	double decouplingPrevious = 0.0;
 	bool decouplingPrimed = false;
+	bool decoupled = true;
 
 
 public:
@@ -281,6 +285,7 @@ public:
 		counter = state.counter;
 		decouplingPrevious = state.decouplingPrevious;
 		decouplingPrimed = state.decouplingPrimed;
+		decoupled = state.decoupled;
 	}
 
 
@@ -319,6 +324,7 @@ public:
 		state.counter = counter;
 		state.decouplingPrevious = decouplingPrevious;
 		state.decouplingPrimed = decouplingPrimed;
+		state.decoupled = decoupled;
 		return state;
 	}
 
@@ -376,7 +382,7 @@ public:
 		const double error = (iqReference + disturbance[channelReference]) - measuredCurrent;
 		currentIntegral += CurrentIntegralStep() * error + disturbance[channelCurrentIntegral];
 		double vq = CurrentProportionalGain() * error + currentIntegral;
-		const double turns = decouplingPrimed ? electrical - decouplingPrevious : 0.0;
+		const double turns = decoupled && decouplingPrimed ? electrical - decouplingPrevious : 0.0;
 		decouplingPrevious = electrical;
 		decouplingPrimed = true;
 		vq += turns * DecouplingPsi();
@@ -575,10 +581,14 @@ struct Arithmetic {
 	double roundoff = 0.0;       // relative: the unit roundoff; absolute: half an LSB
 	double angleTurns = 0.0;     // electrical turns of one measured angle
 	double referenceTurns = 0.0; // turns per period of the speed reference, the rounding of its conversion
-	// Electrical turns: the one-off error of the model's start, where the speed memory and the decoupling memory hold the run's (observer)
-	// angle of the tick before the start, not the plant's. It enters the speed sum of the first period and the decoupling of the first tick
-	// once, and is added to those channels' sizes at every tick (a bound that holds for the one-off term too).
-	double angleOneOff = 0.0;
+	// A sensorless angle (sensed false): the loop's angle is the observer's, with the error angleTurns at the Park transform (first order,
+	// and the second order below). The encoder's measured angle (channelAngle) is then not in the model, and the speed sum's error over a
+	// period is speedSumTurns (the difference of the period's end angles, at most twice the error bound).
+	bool sensed = true;
+	double speedSumTurns = 0.0;
+	// Without the decoupling (decoupled false): the q voltage has no turns term, and the d voltage misses the cross term -w Lq iq, a
+	// disturbance of the d axis bounded by w Lq iq over the bus (ComputeSizes).
+	bool decoupled = true;
 };
 
 
@@ -671,6 +681,10 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	const double angleRadians = 2.0 * pi * arithmetic.angleTurns;
 	const double angleCurrent = idSup / currentBase * angleRadians;
 	const double angleCurrentD = iqSup / currentBase * angleRadians;
+	// The second-order part of the rotation: the measured d current differs by id (cos e - 1) and the measured q current by iq (cos e - 1),
+	// each bounded by the current times e^2 / 2 (the encoder's rounding model has no such term: its error is first order only).
+	const double angleSecond = arithmetic.sensed ? 0.0 : iqSup / currentBase * angleRadians * angleRadians / 2.0;
+	const double angleSecondD = arithmetic.sensed ? 0.0 : idSup / currentBase * angleRadians * angleRadians / 2.0;
 
 	Sizes sizes;
 	const double statorCurrent = (iqSup + idSup) / currentBase;
@@ -679,8 +693,9 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	} else {
 		sizes.channel[channelCurrent] = (9.46 + 4.0 * statorCurrent) * arithmetic.roundoff + angleCurrent;
 	}
-	sizes.channel[channelAngle] = 2.0 * pi * arithmetic.angleTurns / p;
-	sizes.channel[channelSpeedSum] = sumRounding + arithmetic.referenceTurns;
+	sizes.channel[channelCurrent] += angleSecond;
+	sizes.channel[channelAngle] = arithmetic.sensed ? 2.0 * pi * arithmetic.angleTurns / p : 0.0;
+	sizes.channel[channelSpeedSum] = sumRounding + arithmetic.referenceTurns + arithmetic.speedSumTurns;
 	sizes.channel[channelSpeedIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.channel[channelSpeedOutput] = OperationError(arithmetic, 3.0, 1.0);
 	sizes.channel[channelCurrentIntegral] = OperationError(arithmetic, 2.0, 1.0);
@@ -696,11 +711,13 @@ inline Sizes ComputeSizes(const Envelope& envelope, const Bounds& bounds, const 
 	sizes.channel[channelSpeedReference] = OperationError(arithmetic, 2.0, envelope.speedReference);
 	sizes.channel[channelPositionError] = OperationError(arithmetic, 2.0, 0.5);
 
-	sizes.channel[channelSpeedSum] += arithmetic.angleOneOff;
-	sizes.channel[channelVoltage] += DecouplingPsi() * arithmetic.angleOneOff;
-	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase) + angleCurrentD;
+	sizes.dChannel[dChannelCurrent] = OperationError(arithmetic, 4.0, idSup / currentBase) + angleCurrentD + angleSecondD;
 	sizes.dChannel[dChannelIntegral] = OperationError(arithmetic, 2.0, 1.0);
 	sizes.dChannel[dChannelVoltage] = OperationError(arithmetic, 12.0, 0.5);
+	if (!arithmetic.decoupled) {
+		// The missing cross term of the d voltage: w_e Lq iq (volts, iq in amperes) over the bus, with w_e = p omega.
+		sizes.dChannel[dChannelVoltage] += p * omegaSup * inductance * iqSup / busVolts;
+	}
 	sizes.dChannel[dChannelForce] = ts * epsilon + integratorError + bilinearD;
 	return sizes;
 }
