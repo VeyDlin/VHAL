@@ -262,6 +262,55 @@ void SlidingModeChecks(const char* name, double bound) {
 }
 
 
+// After Reset the observer gives the same outputs as a new one fed the same inputs, bit for bit, and its gains and constants are kept.
+template<typename T>
+void SlidingModeResetChecks(const char* name) {
+	typename SlidingModeObserver<T>::MotorParameters motor{
+		.Rs = SetupReal<T>(2.0),
+		.Ls = SetupReal<T>(0.2),
+		.Ib = SetupReal<T>(4.0 / 311.0),
+		.Vb = SetupReal<T>(1.0),
+		.Ts = SetupReal<T>(ts)
+	};
+
+	SlidingModeObserver<T> used;
+	SlidingModeObserver<T> fresh;
+	used.constants = SlidingModeObserver<T>::ComputeConstants(motor);
+	fresh.constants = used.constants;
+	used.Kslide = T(0.5);
+	fresh.Kslide = T(0.5);
+	used.Kslf = T(0.1);
+	fresh.Kslf = T(0.1);
+
+	for (int k = 0; k < 500; k++) {
+		double w = 2 * pi * 50 * k * ts;
+		used.Set(FOCCheck::FromDouble<T>(0.6 * std::cos(w)), FOCCheck::FromDouble<T>(0.6 * std::sin(w)),
+			FOCCheck::FromDouble<T>(0.8 * std::cos(w)), FOCCheck::FromDouble<T>(0.8 * std::sin(w))).Resolve();
+	}
+	used.Reset();
+
+	bool same = true;
+	bool gainsKept = used.Kslide == fresh.Kslide && used.Kslf == fresh.Kslf && used.constants.Fsmopos == fresh.constants.Fsmopos
+		&& used.constants.Gsmopos == fresh.constants.Gsmopos;
+	for (int k = 0; k < steps; k++) {
+		double w = 2 * pi * 50 * k * ts;
+		T vAlpha = FOCCheck::FromDouble<T>(0.6 * std::cos(w));
+		T vBeta = FOCCheck::FromDouble<T>(0.6 * std::sin(w));
+		T iAlpha = FOCCheck::FromDouble<T>(0.8 * std::cos(w));
+		T iBeta = FOCCheck::FromDouble<T>(0.8 * std::sin(w));
+		used.Set(vAlpha, vBeta, iAlpha, iBeta).Resolve();
+		fresh.Set(vAlpha, vBeta, iAlpha, iBeta).Resolve();
+		same = same && used.Get().theta == fresh.Get().theta;
+	}
+
+	char label[96];
+	std::snprintf(label, sizeof label, "SlidingModeObserver Reset equals a new observer %s", name);
+	FOCCheck::Expect(same, label, __LINE__);
+	std::snprintf(label, sizeof label, "SlidingModeObserver Reset keeps the gains and constants %s", name);
+	FOCCheck::Expect(gainsKept, label, __LINE__);
+}
+
+
 // The flux angle rotates at rateHz, so the speed is rateHz / fb in pu, and K2 = 1 / (fb Ts). The start offset keeps the
 // angle off the window edges 0.2 and 0.8: on an edge, float and double can take different branches (float(0.2) is above
 // 0.2), which is a real difference of the comparison and not of the arithmetic.
@@ -441,6 +490,9 @@ int main() {
 	SlidingModeChecks<IQ<16>>("IQ16", 2e-4);
 	SlidingModeChecks<IQ<20>>("IQ20", 3e-5);
 	SlidingModeChecks<IQ<24>>("IQ24", 1e-5);
+	SlidingModeResetChecks<float>("float");
+	SlidingModeResetChecks<double>("double");
+	SlidingModeResetChecks<IQ<24>>("IQ24");
 
 	ACISpeedChecks<float>("float, fb 50 Hz, 25 Hz", 1e-5, 50.0, 25.0);
 	ACISpeedChecks<IQ<16>>("IQ16, fb 50 Hz, 25 Hz", 1e-2, 50.0, 25.0);

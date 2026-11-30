@@ -57,7 +57,7 @@ public:
 	T E0 = T(0.5);  // Saturation limit
 
 	struct Out {
-		T theta = 0; // Compensated rotor angle
+		T theta = 0; // Uncompensated rotor angle: it lags the electrical angle by the phase of the back EMF filter (Kslf)
 	} out;
 
 
@@ -122,6 +122,23 @@ public:
 			out.theta += T(1);
 		}
 
+		return *this;
+	}
+
+
+	// The inputs, the estimates, the errors, the back EMF, the sliding terms and the output back to zero. The constants and the
+	// gains are the configuration and are kept.
+	SlidingModeObserver& Reset() {
+		in = {};
+		estIAlpha = T(0);
+		estIBeta = T(0);
+		iAlphaError = T(0);
+		iBetaError = T(0);
+		eAlpha = T(0);
+		eBeta = T(0);
+		zAlpha = T(0);
+		zBeta = T(0);
+		out = {};
 		return *this;
 	}
 
