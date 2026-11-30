@@ -31,7 +31,10 @@
 //      currents (ampere / CurrentBase), as the loop's CurrentSense takes them;
 //   2. the loop returns three duties d in [0, 1]; the phase voltages are (d - 1/2) Vbus, the stationary voltages alpha = va and
 //      beta = (va + 2 vb) / sqrt3, and the dq voltages are the inverse Park transformation at the motor's electrical angle thetaE;
-//   3. the dq voltages are the Pmsm command, and the plant advances by Ts (the duties are held for the tick).
+//   3. the plant advances by Ts with the duties held for the tick. The dq hold (VoltageHold::dq, the default) gives the dq voltages to
+//      the Pmsm command, so they are held in the dq frame. The stationary hold (VoltageHold::stationary) gives the stationary voltages
+//      to Pmsm::SetStationaryVoltage, so they are held in the stator frame and the dq voltage turns with the rotor within the tick, as
+//      an inverter's duties do.
 // The alpha-beta to dq map is the Park transform, and the phase transforms are those of the sensor block (Simulation/Sensors/CurrentSense.h,
 // Krause et al.): the plant's own
 // phase voltages are the inverse of its own phase currents, so a loop that is right about the phases is right about the plant.
@@ -291,11 +294,42 @@ bool InverterLimitActs(PlantType& plant, double commandD, double commandQ) {
 }
 
 
-// One tick of the loop on the plant: the loop reads the plant's shaft angle and phase currents, its duties become the dq voltage of the
-// motor, and the plant advances by one tick. The loop is any FOC::Loop whose builder has AbsoluteSensor, CurrentSense and SinePwm.
+// How the duties of the loop reach the motor. The dq hold is the command of the closed-loop tests: the dq voltage of the tick is held in the
+// dq frame over the tick. The stationary hold is the inverter's: the stator-frame voltage of the duties is held over the tick, so the
+// rotor turns under it within the tick (the observer's model of SensorlessSmo assumes this hold).
+enum class VoltageHold : std::uint8_t {
+	dq,
+	stationary
+};
+
+
+// The phase-current sensor of the plant with an offset (A) on phases A and B and a gain error on all phases: the measured current is
+// (1 + gainError) i + offset. The offsets and the gain error are the sensor's; the loop is calibrated to them by CalibrateSense.
+template<typename PlantType>
+void SetSenseError(PlantType& plant, double offsetA, double offsetB, double gainError) {
+	Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
+	sense.SetOffsetA(offsetA);
+	sense.SetOffsetB(offsetB);
+	sense.SetGainError(gainError);
+}
+
+
+// The calibration of a loop's CurrentSense to the sensor of SetSenseError: the offsets in per unit of CurrentBase, and the gain 1 / (1 + gain)
+// on each phase, as the number type gives it (the loop's residual is the number type's rounding).
+template<typename LoopType>
+void CalibrateSense(LoopType& loop, double offsetA, double offsetB, double gainError) {
+	using T = typename LoopType::ValueType;
+	loop.SetCurrentOffset(FOCCheck::FromDouble<T>(offsetA / currentBase), FOCCheck::FromDouble<T>(offsetB / currentBase));
+	const T gain = FOCCheck::FromDouble<T>(1.0 / (1.0 + gainError));
+	loop.SetCurrentGain(gain, gain);
+}
+
+
+// One tick of the loop on the plant: the loop reads the plant's shaft angle and phase currents, its duties become the voltage of the motor
+// under the hold, and the plant advances by one tick. The loop is any FOC::Loop whose builder has AbsoluteSensor, CurrentSense and SinePwm.
 // The mechanical angle is wrapped to [0, 1) turns before it is converted: an absolute sensor reads one turn, and an IQ<24, 64> holds
 // +-128 turns, so an unwrapped angle would saturate after 128 turns of rotation. The return reports which limits acted on the tick.
-template<typename PlantType, typename LoopType>
+template<VoltageHold Hold = VoltageHold::dq, typename PlantType, typename LoopType>
 LimitActs Tick(PlantType& plant, LoopType& loop) {
 	using T = typename LoopType::ValueType;
 	const Simulation::Rotor<double>& rotor = plant.template Get<Simulation::Rotor>();
@@ -323,7 +357,11 @@ LimitActs Tick(PlantType& plant, LoopType& loop) {
 	const double commandQ = -alpha * std::sin(theta) + beta * std::cos(theta);
 
 	Simulation::Pmsm<double>& motor = plant.template Get<Simulation::Pmsm>();
-	motor.SetVoltageCommand(commandD, commandQ);
+	if constexpr (Hold == VoltageHold::stationary) {
+		motor.SetStationaryVoltage(alpha, beta);
+	} else {
+		motor.SetVoltageCommand(commandD, commandQ);
+	}
 	plant.Advance(tickTime);
 	acts.inverter = InverterLimitActs(plant, commandD, commandQ);
 	return acts;
