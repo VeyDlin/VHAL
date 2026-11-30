@@ -44,7 +44,7 @@ struct SpeedMeasure {
 
 	// The angle memory is dropped: the next tick only sets the previous angle, and the period in progress is dropped with it. The speed
 	// of the last period is kept.
-	void Restart() {
+	constexpr void Restart() {
 		accumulated = T(0);
 		counter = 0;
 		primed = false;
@@ -52,7 +52,7 @@ struct SpeedMeasure {
 
 
 	// The measurement back to its reset values.
-	void Reset() {
+	constexpr void Reset() {
 		speed = T(0);
 		accumulated = T(0);
 		previous = T(0);

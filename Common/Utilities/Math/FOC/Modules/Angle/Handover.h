@@ -191,7 +191,7 @@ struct Handover : ModuleTag<Role::angleJoin, Handover> {
 
 		// The idle procedure: not started, with the current references held at zero, so the loop makes no torque, and the joined angle is
 		// the start source's. The saved references of the user are kept (Reset clears them).
-		void Idle() {
+		constexpr void Idle() {
 			phase = HandoverPhase::idle;
 			started = false;
 			reversed = false;
