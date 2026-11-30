@@ -1,33 +1,10 @@
 #include <VHAL.h>
 #include <Ens001Sim.h>
-#include <cstdio>
+#include <VhalCheck.h>
 #include <Adapter/Port/ENS/001/ADCAdapter001.h>
 
 
 namespace {
-
-
-int failureCount = 0;
-
-
-void Expect(bool condition, const char* expression, int line) {
-	if (!condition) {
-		failureCount++;
-		std::fprintf(stderr, "TestAdcAdapter001.cpp:%d: check failed: %s\n", line, expression);
-	}
-}
-
-
-void ExpectEqual(long long actual, long long expected, const char* expression, int line) {
-	if (actual != expected) {
-		failureCount++;
-		std::fprintf(stderr, "TestAdcAdapter001.cpp:%d: %s is %lld, expected %lld\n", line, expression, actual, expected);
-	}
-}
-
-
-#define ADC_EXPECT(condition) Expect(static_cast<bool>(condition), #condition, __LINE__)
-#define ADC_EQ(actual, expected) ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
 
 
 void ResetRegisters() {
@@ -50,8 +27,8 @@ void TestSingleChannelGroupConfigures() {
 	ResetRegisters();
 	ADCAdapter001 adc(&simAdc, 0);
 
-	ADC_EXPECT(adc.ConfigRegularGroup({}, { { 3, 5 } }) == ResultStatus::ok);
-	ADC_EQ(simAdc.ADC_SAMP_TIME, 3);
+	VHAL_CHECK(adc.ConfigRegularGroup({}, { { 3, 5 } }) == ResultStatus::ok);
+	VHAL_CHECK_EQ(simAdc.ADC_SAMP_TIME, 3);
 }
 
 
@@ -70,9 +47,9 @@ void TestRankOneSelectsChannel() {
 	ADCProbe adc(&simAdc, 0);
 
 	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 1);
-	ADC_EXPECT(result.IsOk());
-	ADC_EQ(simAdc.ADC_SAMP_TIME, 3);
-	ADC_EQ(ReadSelectedChannel(adc), 3);
+	VHAL_CHECK(result.IsOk());
+	VHAL_CHECK_EQ(simAdc.ADC_SAMP_TIME, 3);
+	VHAL_CHECK_EQ(ReadSelectedChannel(adc), 3);
 }
 
 
@@ -83,10 +60,10 @@ void TestRankTwoIsRefused() {
 	ADCProbe adc(&simAdc, 0);
 
 	Result<uint32> result = adc.SetRegularChannel({ 3, 5 }, 2);
-	ADC_EXPECT(result.IsErr());
-	ADC_EXPECT(result.IsErr() && result.Error() == ResultStatus::notSupported);
-	ADC_EQ(simAdc.ADC_SAMP_TIME, 0);
-	ADC_EQ(ReadSelectedChannel(adc), 0);
+	VHAL_CHECK(result.IsErr());
+	VHAL_CHECK(result.IsErr() && result.Error() == ResultStatus::notSupported);
+	VHAL_CHECK_EQ(simAdc.ADC_SAMP_TIME, 0);
+	VHAL_CHECK_EQ(ReadSelectedChannel(adc), 0);
 }
 
 
@@ -98,11 +75,5 @@ int main() {
 	TestRankOneSelectsChannel();
 	TestRankTwoIsRefused();
 
-	if (failureCount != 0) {
-		std::fprintf(stderr, "TestAdcAdapter001: %d check(s) failed\n", failureCount);
-		return 1;
-	}
-
-	std::printf("TestAdcAdapter001: all checks passed\n");
-	return 0;
+	return VhalCheck::Finish("TestAdcAdapter001");
 }
