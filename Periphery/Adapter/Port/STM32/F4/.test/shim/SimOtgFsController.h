@@ -786,6 +786,15 @@ private:
 			txFlushPending = flushDelayMs > 0;
 			txFlushStart = System::GetTick32();
 			const uint32 number = (value >> 6) & 0x1FU;
+			// RM0383, TXFFLSH: a TX FIFO is flushed once its endpoint is disabled (the transfer-stop sequence flushes after EPDISD, sections
+			// 22.17 and 22.16.4), so a flush while the endpoint is enabled is a rule error.
+			for (uint32 n = 0; n < EndpointCount; n++) {
+				const uint32 ctl = SimOtgFsRegister::InBase + n * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
+				if ((number == 0x10 || number == n) && (registers[ctl / 4] & SimOtgFsBit::EpEpena) != 0) {
+					Fail("a TX FIFO was flushed while its IN endpoint was enabled (flush after EPDISD)");
+				}
+			}
+
 			if (number == 0x10) {
 				for (std::size_t n = 0; n < FifoCount; n++) {
 					txWords[n].clear();

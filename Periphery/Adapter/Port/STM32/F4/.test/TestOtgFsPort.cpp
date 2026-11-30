@@ -882,8 +882,10 @@ void TestEp0StallAbandonsTheTransfer() {
 	EXPECT(adapter.Stall(0x80) == ResultStatus::ok);
 	EXPECT(sim.Peek(InCtlOf(0)) & SimOtgFsBit::EpStall);
 	EXPECT(sim.Peek(OutCtlOf(0)) & SimOtgFsBit::EpStall);
-	EXPECT(sim.HostIn(0) == SimOtgHandshake::Stall);
+	// The armed IN is disabled first (the transfer-stop sequence): its disable completes at the next token, and the FIFO is flushed then.
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::None);
 	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Stall);
 	EXPECT_EQ(CountEvents(1), 0);
 	EXPECT_EQ(sim.PeekFifoWords(0), 0);
 	EXPECT_EQ(sim.errorCount, 0);
@@ -1517,6 +1519,108 @@ void TestGlobalNakStatusIsPoppedByTheInterrupt() {
 }
 
 
+// The transfer-stop sequence for IN endpoints (RM0383, "Transfer Stop Programming for IN endpoints"): an armed endpoint is disabled with
+// EPDIS and SNAK, and its FIFO is flushed at EPDISD. A SETUP that stops an armed EP0 IN data stage does the same, so the next control
+// request starts after the disable. The HAL does not stop it: it relies on the core (stm32f4xx_hal_pcd.c, the OUT side on STUP).
+void TestNewControlRequestAfterAnAbandonedInDataStageGetsItsOwnData() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	const std::vector<uint8> stale = PatternOf(100);
+	EXPECT(adapter.StartInTransfer(0x80, stale, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(setupCount, 1);
+	EXPECT((sim.Peek(InCtlOf(0)) & SimOtgFsBit::EpEpdis) != 0);
+	const std::vector<uint8> fresh(8, 0x5C);
+	EXPECT(adapter.StartInTransfer(0x80, fresh, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 1);
+	EXPECT(events.size() == 2 && events[1].kind == 1 && events[1].value == 8);
+	EXPECT(sim.hostReceived[0].size() == 72 && std::equal(fresh.begin(), fresh.end(), sim.hostReceived[0].begin() + 64));
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// RM0383, the transfer-stop sequence: an endpoint that is closing (its disable has not completed) can be opened again, and the open
+// takes effect at that disable. The contract refuses busy only for a transfer in flight (USBDeviceAdapter.h, OpenEndpoint).
+void TestOpenOnAClosingEndpointIsDeferredToItsDisable() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> stale(128, 0x31);
+	EXPECT(adapter.StartInTransfer(InAddress(1), stale, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 32)) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpUsbaep) != 0);
+	EXPECT_EQ(sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpMpsizMask, 32);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpena) == 0);
+	const std::vector<uint8> fresh(32, 0x32);
+	EXPECT(adapter.StartInTransfer(InAddress(1), fresh, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 0x81 && events[0].value == 32);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// RM0383, "Transfer Stop Programming": at a bus reset the armed endpoints are disabled first, and only the FIFOs of endpoints that are not
+// enabled are flushed at once. An armed FIFO is flushed at its EPDISD.
+void TestBusResetDisablesArmedInEndpointsBeforeFlushingThem() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> data(128, 0x33);
+	EXPECT(adapter.StartInTransfer(InAddress(1), data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(sim.PeekFifoWords(1) > 0);
+	sim.HostBusReset();
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(InCtlOf(1)) & SimOtgFsBit::EpEpdis) != 0);
+	EXPECT(sim.PeekFifoWords(1) > 0);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(sim.PeekFifoWords(1), 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// RM0383, the transfer-stop sequence: Disconnect abandons the transfers in flight without events. An armed endpoint is disabled, and the
+// transfer is dropped; after the reconnect the endpoint takes a new transfer once its disable has completed.
+void TestDisconnectAbandonsTransfersInFlightWithoutEvents() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
+	const std::vector<uint8> stale(128, 0x41);
+	EXPECT(adapter.StartInTransfer(InAddress(1), stale, false) == ResultStatus::ok);
+	EXPECT(adapter.Disconnect() == ResultStatus::ok);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	const std::vector<uint8> fresh(16, 0x42);
+	EXPECT(adapter.StartInTransfer(InAddress(1), fresh, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].value == 16);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1597,6 +1701,10 @@ int main() {
 	RunCase(TestClearStallCancelsAPendingHalt, "TestClearStallCancelsAPendingHalt");
 	RunCase(TestGlobalNakStatusIsPoppedByTheInterrupt, "TestGlobalNakStatusIsPoppedByTheInterrupt");
 	RunCase(TestConnectDoesNotLetTheInterruptInterleaveItsUpdate, "TestConnectDoesNotLetTheInterruptInterleaveItsUpdate");
+	RunCase(TestNewControlRequestAfterAnAbandonedInDataStageGetsItsOwnData, "TestNewControlRequestAfterAnAbandonedInDataStageGetsItsOwnData");
+	RunCase(TestOpenOnAClosingEndpointIsDeferredToItsDisable, "TestOpenOnAClosingEndpointIsDeferredToItsDisable");
+	RunCase(TestBusResetDisablesArmedInEndpointsBeforeFlushingThem, "TestBusResetDisablesArmedInEndpointsBeforeFlushingThem");
+	RunCase(TestDisconnectAbandonsTransfersInFlightWithoutEvents, "TestDisconnectAbandonsTransfersInFlightWithoutEvents");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");

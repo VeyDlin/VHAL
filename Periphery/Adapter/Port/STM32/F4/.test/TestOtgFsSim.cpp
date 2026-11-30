@@ -428,6 +428,21 @@ void TestSoftDisconnectAnswersNoToken() {
 }
 
 
+// RM0383, TXFFLSH: the FIFO of an enabled endpoint is not flushed; the transfer-stop sequence flushes after EPDISD.
+void TestFlushOfAnEnabledEndpointIsAnError() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	StartDeviceMode(sim);
+	sim.WriteRegister(InTsiz(1), 1U << SimOtgFsBit::TsizPktcntShift);
+	sim.WriteRegister(InCtl(1), SimOtgFsBit::EpEpena | SimOtgFsBit::EpCnak | SimOtgFsBit::EpUsbaep | 64U);
+	sim.WriteRegister(SimOtgFsRegister::Grstctl, SimOtgFsBit::GrstctlTxfflsh | (1U << 6));
+	EXPECT_EQ(sim.errorCount, 1);
+	sim.Reset();
+	StartDeviceMode(sim);
+	sim.WriteRegister(SimOtgFsRegister::Grstctl, SimOtgFsBit::GrstctlTxfflsh | (1U << 6));
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -460,5 +475,6 @@ int main() {
 	RunCase(TestInterruptLineFollowsTheMask, "TestInterruptLineFollowsTheMask");
 	RunCase(TestAddressLatchesAtStatusAndIgnoresLaterDadWrites, "TestAddressLatchesAtStatusAndIgnoresLaterDadWrites");
 	RunCase(TestSoftDisconnectAnswersNoToken, "TestSoftDisconnectAnswersNoToken");
+	RunCase(TestFlushOfAnEnabledEndpointIsAnError, "TestFlushOfAnEnabledEndpointIsAnError");
 	return failureCount == 0 ? 0 : 1;
 }

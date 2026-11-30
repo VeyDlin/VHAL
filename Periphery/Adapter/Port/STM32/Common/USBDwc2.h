@@ -201,6 +201,17 @@ public:
 		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSdis);
 		System::CriticalSection(false);
 		connected = false;
+		// The transfers in flight are abandoned without events (the contract). An armed one is disabled first.
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			if (inputs[number].transferActive) {
+				AbandonTransfer(true, number);
+			}
+
+			if (outputs[number].transferActive) {
+				AbandonTransfer(false, number);
+			}
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -263,7 +274,9 @@ public:
 		}
 
 		EndpointState& state = StateOf(input, number);
-		if (state.closing || (state.open && IsArmed(input, number))) {
+		// A disable that is still pending for a transfer in flight (or a stall) refuses the open. A close in progress does not: the open
+		// is deferred to its disable (USBDeviceAdapter.h, OpenEndpoint).
+		if ((state.open && state.closing) || (state.closing && state.openPending) || (state.open && IsArmed(input, number))) {
 			return ResultStatus::busy;
 		}
 
@@ -280,27 +293,20 @@ public:
 			}
 		}
 
+		if (state.closing) {
+			// The close is still in progress: the open is applied at its disable, and its block is reserved now.
+			state.openPending = true;
+			state.pendingConfig = config;
+			state.pendingFifoStart = blockStart;
+			state.pendingFifoWords = blockWords;
+			return ResultStatus::ok;
+		}
+
 		if (state.open) {
 			CloseNow(input, number);
 		}
 
-		uint32 control = (config.maxPacketSize & USBDwc2Bit::EpMpsizMask) | USBDwc2Bit::EpUsbaep;
-		control |= (config.type == USBEndpointType::Bulk ? USBDwc2Bit::EpTypeBulk : USBDwc2Bit::EpTypeInterrupt) << USBDwc2Bit::EpTypeShift;
-		if (input) {
-			state.fifoStart = blockStart;
-			state.fifoWords = blockWords;
-			WriteReg(DieptxfOffset(number), (static_cast<uint32>(blockWords) << USBDwc2Bit::DieptxfDepthShift) | blockStart);
-			control |= static_cast<uint32>(number) << USBDwc2Bit::EpTxfnumShift;
-		}
-		else {
-			control |= USBDwc2Bit::EpSnak;
-		}
-
-		WriteReg(ControlOffset(input, number), control);
-		EnableEndpointInterrupt(input, number);
-		state.open = true;
-		state.type = config.type;
-		state.maxPacketSize = config.maxPacketSize;
+		ApplyOpen(input, number, config, blockStart, blockWords);
 		return ResultStatus::ok;
 	}
 
@@ -353,7 +359,9 @@ public:
 		}
 
 		EndpointState& state = inputs[number];
-		if (state.transferActive || state.closing) {
+		// The disable of an abandoned transfer does not refuse the new one: the new one starts at that disable (EPDISD).
+		const bool deferred = state.closing && state.open && !state.stallPending;
+		if (state.transferActive || (state.closing && !deferred)) {
 			return ResultStatus::busy;
 		}
 
@@ -363,11 +371,9 @@ public:
 		state.inData = data;
 		state.fed = 0;
 		// An empty span, and endpoint 0, arm one packet at a time: the empty span is the zero-length packet, armed with a transfer size of 0.
-		if (number == 0 || state.inData.empty()) {
-			ArmNextIn(number);
-		}
-		else {
-			StartBulkIn(number);
+		state.startPending = deferred;
+		if (!deferred) {
+			BeginIn(number);
 		}
 
 		return ResultStatus::ok;
@@ -390,7 +396,8 @@ public:
 		}
 
 		EndpointState& state = outputs[number];
-		if (state.transferActive || state.closing) {
+		const bool deferred = state.closing && state.open && !state.stallPending;
+		if (state.transferActive || (state.closing && !deferred)) {
 			return ResultStatus::busy;
 		}
 
@@ -399,7 +406,11 @@ public:
 		state.stored = 0;
 		state.lastLength = 0;
 		state.overflowed = false;
-		ArmOut(number, number == 0 ? 1 : OutPacketCount(state));
+		state.startPending = deferred;
+		if (!deferred) {
+			BeginOut(number);
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -641,11 +652,26 @@ protected:
 		pendingAddress = 0;
 		committedAddress = 0;
 		addressPending = false;
-		FlushTxFifo(USBDwc2Bit::FifoSelectAll);
+		// The FIFOs of the endpoints that are not enabled are flushed now. An armed endpoint is disabled first (CloseAllEndpoints() and
+		// AbandonControlPipe() start that), and its FIFO is flushed at its EPDISD (RM0383, "Transfer Stop Programming").
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			if (!IsArmed(true, number)) {
+				FlushTxFifo(number);
+			}
+
+			inputs[number].openPending = false;
+			outputs[number].openPending = false;
+		}
+
 		CloseAllEndpoints();
 		AbandonControlPipe();
-		WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
-		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
+		if (!IsArmed(true, 0)) {
+			WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
+		}
+
+		if (!IsArmed(false, 0)) {
+			WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpCtl, USBDwc2Bit::EpUsbaep);
+		}
 		inputs[0].open = true;
 		outputs[0].open = true;
 		inputs[0].maxPacketSize = ControlMaxPacketSize;
@@ -684,6 +710,13 @@ private:
 		// The halt of the endpoint: stalled is set from the call, and stallPending marks a halt that the disable (closing) sets at its end.
 		bool stalled = false;
 		bool stallPending = false;
+		// A transfer started while the endpoint's disable of an abandoned transfer is pending: it is armed at that disable.
+		bool startPending = false;
+		// An open that arrived while the endpoint was closing: applied at the disable that ends the close, with the block reserved now.
+		bool openPending = false;
+		EndpointConfig pendingConfig;
+		uint16 pendingFifoStart = 0;
+		uint16 pendingFifoWords = 0;
 		std::span<const uint8> inData;
 		std::span<uint8> outBuffer;
 		uint32 fed = 0;
@@ -761,6 +794,7 @@ private:
 		state.stalled = true;
 		state.transferActive = false;
 		state.zlpArmed = false;
+		state.startPending = false;
 		if (!IsArmed(input, number)) {
 			if (input) {
 				SetEmptyInterrupt(number, false);
@@ -832,6 +866,7 @@ private:
 		state.open = false;
 		state.transferActive = false;
 		state.zlpArmed = false;
+		state.startPending = false;
 		state.stallPending = false;
 		state.stalled = false;
 		if (input) {
@@ -908,11 +943,23 @@ private:
 			if (!outputs[number].open) {
 				DisableEndpointInterrupt(false, number);
 			}
+			else if (number == 0) {
+				ArmSetupReception();
+			}
 		}
 
 		if (!AnyOutputClosing()) {
 			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlCgonak);
 			globalOutNakRequested = false;
+		}
+
+		if (outputs[number].openPending) {
+			ApplyOpen(false, number, outputs[number].pendingConfig, 0, 0);
+		}
+
+		if (outputs[number].startPending) {
+			outputs[number].startPending = false;
+			BeginOut(number);
 		}
 	}
 
@@ -972,18 +1019,97 @@ private:
 					ReleaseTxBlock(number);
 					WriteReg(ControlOffset(true, number), 0);
 					DisableEndpointInterrupt(true, number);
+					if (inputs[number].openPending) {
+						ApplyOpen(true, number, inputs[number].pendingConfig, inputs[number].pendingFifoStart, inputs[number].pendingFifoWords);
+					}
 				}
+			}
+
+			if (inputs[number].startPending) {
+				inputs[number].startPending = false;
+				BeginIn(number);
 			}
 		}
 	}
 
 
-	// The endpoint-0 halt, the SET_ADDRESS and the transfers of the control pipe are dropped without events.
+	// Writes an open of an endpoint: the TX block of an IN endpoint (DIEPTXFn, with the endpoint disabled), the control register, and the
+	// endpoint's interrupts.
+	void ApplyOpen(bool input, uint8 number, const EndpointConfig& config, uint16 blockStart, uint16 blockWords) {
+		EndpointState& state = StateOf(input, number);
+		uint32 control = (config.maxPacketSize & USBDwc2Bit::EpMpsizMask) | USBDwc2Bit::EpUsbaep;
+		control |= (config.type == USBEndpointType::Bulk ? USBDwc2Bit::EpTypeBulk : USBDwc2Bit::EpTypeInterrupt) << USBDwc2Bit::EpTypeShift;
+		if (input) {
+			state.fifoStart = blockStart;
+			state.fifoWords = blockWords;
+			WriteReg(DieptxfOffset(number), (static_cast<uint32>(blockWords) << USBDwc2Bit::DieptxfDepthShift) | blockStart);
+			control |= static_cast<uint32>(number) << USBDwc2Bit::EpTxfnumShift;
+		}
+		else {
+			control |= USBDwc2Bit::EpSnak;
+		}
+
+		WriteReg(ControlOffset(input, number), control);
+		EnableEndpointInterrupt(input, number);
+		state.open = true;
+		state.openPending = false;
+		state.type = config.type;
+		state.maxPacketSize = config.maxPacketSize;
+	}
+
+
+	// The transfer-stop sequence (RM0383, "Transfer Stop Programming"). The transfer of an endpoint is dropped without an event. An armed
+	// endpoint is disabled first: EPDIS with SNAK for IN, and the global OUT NAK for OUT. Its IN FIFO is flushed at the EPDISD, and the
+	// endpoint stays open. An endpoint that is not armed has its IN FIFO flushed at once.
+	void AbandonTransfer(bool input, uint8 number) {
+		EndpointState& state = StateOf(input, number);
+		state.transferActive = false;
+		state.zlpArmed = false;
+		state.startPending = false;
+		if (!IsArmed(input, number)) {
+			if (input) {
+				SetEmptyInterrupt(number, false);
+				FlushTxFifo(number);
+			}
+
+			return;
+		}
+
+		if (state.closing) {
+			return;
+		}
+
+		state.closing = true;
+		if (input) {
+			const uint32 control = ControlOffset(true, number);
+			WriteReg(control, ReadReg(control) | USBDwc2Bit::EpEpdis | USBDwc2Bit::EpSnak);
+		}
+		else {
+			SetGlobalOutNak();
+		}
+	}
+
+
+	// Starts a transfer that was deferred to a disable, as StartInTransfer() or StartOutTransfer() starts one.
+	void BeginIn(uint8 number) {
+		if (number == 0 || inputs[number].inData.empty()) {
+			ArmNextIn(number);
+		}
+		else {
+			StartBulkIn(number);
+		}
+	}
+
+
+	void BeginOut(uint8 number) {
+		ArmOut(number, number == 0 ? 1 : OutPacketCount(outputs[number]));
+	}
+
+
+	// The control pipe's transfers are dropped at a SETUP, a stall and a bus reset (see AbandonTransfer()).
 	void AbandonControlPipe() {
-		inputs[0].transferActive = false;
-		inputs[0].zlpArmed = false;
-		outputs[0].transferActive = false;
-		FlushTxFifo(0);
+		AbandonTransfer(true, 0);
+		AbandonTransfer(false, 0);
 	}
 
 
@@ -1260,21 +1386,27 @@ private:
 	void HandleSetup() {
 		const uint32 inInterrupt = ReadReg(USBDwc2Register::InBase + USBDwc2Register::EpInt);
 		const uint32 outInterrupt = ReadReg(USBDwc2Register::OutBase + USBDwc2Register::EpInt);
-		if ((inInterrupt & USBDwc2Bit::IntXfrc) != 0) {
-			WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpInt, USBDwc2Bit::IntXfrc);
-			if (inputs[0].transferActive && !InRemains(inputs[0])) {
-				FinishIn(0);
-			}
+		// The control transfers that are complete are reported first. The ones that are not are stopped before any callback runs, so a
+		// request that a completion's callback starts is not stopped by this SETUP.
+		const bool inDone = (inInterrupt & USBDwc2Bit::IntXfrc) != 0 && inputs[0].transferActive && !InRemains(inputs[0]);
+		const bool outDone = (outInterrupt & USBDwc2Bit::IntXfrc) != 0 && outputs[0].transferActive && OutDone(outputs[0]);
+		WriteReg(USBDwc2Register::InBase + USBDwc2Register::EpInt, inInterrupt & USBDwc2Bit::IntXfrc);
+		WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpInt, outInterrupt & USBDwc2Bit::IntXfrc);
+		if (!inDone) {
+			AbandonTransfer(true, 0);
 		}
 
-		if ((outInterrupt & USBDwc2Bit::IntXfrc) != 0) {
-			WriteReg(USBDwc2Register::OutBase + USBDwc2Register::EpInt, USBDwc2Bit::IntXfrc);
-			if (outputs[0].transferActive && OutDone(outputs[0])) {
-				FinishOut(0);
-			}
+		if (!outDone) {
+			AbandonTransfer(false, 0);
 		}
 
-		AbandonControlPipe();
+		if (inDone) {
+			FinishIn(0);
+		}
+
+		if (outDone) {
+			FinishOut(0);
+		}
 		const uint32 inControl = USBDwc2Register::InBase + USBDwc2Register::EpCtl;
 		const uint32 outControl = USBDwc2Register::OutBase + USBDwc2Register::EpCtl;
 		WriteReg(inControl, ReadReg(inControl) & ~USBDwc2Bit::EpStall);
@@ -1322,6 +1454,15 @@ private:
 				if (candidate < heldEnd && held.fifoStart < candidate + words) {
 					candidate = heldEnd;
 					moved = true;
+				}
+
+				// A block that a deferred open reserves is held too.
+				if (held.openPending && held.pendingFifoWords != 0 && static_cast<int>(number) != skip) {
+					const uint32 pendingEnd = static_cast<uint32>(held.pendingFifoStart) + held.pendingFifoWords;
+					if (candidate < pendingEnd && held.pendingFifoStart < candidate + words) {
+						candidate = pendingEnd;
+						moved = true;
+					}
 				}
 			}
 		}
