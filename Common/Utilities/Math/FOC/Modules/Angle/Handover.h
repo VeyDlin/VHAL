@@ -48,6 +48,7 @@ namespace FOC {
 
 // The phase of the handover, read by HandoverState().
 enum class HandoverPhase {
+	idle,
 	starting,
 	joining,
 	running,

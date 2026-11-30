@@ -18,11 +18,12 @@
 // Configuration: 20 turns per second per tick of 1/20000 s, the ramp at 400 turns per second squared, the handover at 20 turns per second,
 // a tolerance of 4 turns per second, a speed window of 20 ticks, 5 agreeing ticks, a join of 200 ticks.
 //
-// The scenarios, with their bounds. The bounds are derived before the run.
-// (A) The ramp. The open loop's frequency in turns per second at the n-th starting tick is n acceleration / sampleRate, up to the handover
-//     speed: the increment is rounded to 2^-32 turn per tick, which is 2^-32 * 20000 = 4.7e-6 turn per second, and the float ramp step
-//     (one addition per tick of a value at most 1e-3 turn per tick, error at most 2^-34 turn per tick each) accumulates to 1000
-//     additions: 1000 * 2^-34 * 20000 = 1.2e-3 turn per second for float. The bound is 2e-3 turn per second for float and IQ<24>; double 1e-9.
+// The checks, each with the derivation of its bound.
+// (A) The ramp. The open loop's frequency in turns per second after the n-th starting tick is n acceleration / sampleRate, up to the
+//     handover speed. The increment is an integer count of 2^-32 turn per tick, so it is rounded by at most half a unit: half a unit
+//     times the sample rate, 2^-33 * 20000 = 2.4e-6 turn per second, for every number type. The float ramp step (one addition per tick of
+//     a value at most 1e-3 turn per tick, error at most 2^-34 turn per tick each) accumulates over 1000 additions to
+//     1000 * 2^-34 * 20000 = 1.2e-3 turn per second. The bound is 2e-3 turn per second for float and IQ<24>, and 3e-6 for double.
 // (B) The join. In each tick, the joined angle, the measured angle (MeasuredAngle) and the run angle are the angle the speed differentiates:
 //     - the start angle of the join tick is the joined angle: the joined angle there equals the start angle, to 4e-7 turn (float and
 //       IQ24 rounding of the offset and the product; the derivation is at the bound below);
@@ -116,6 +117,17 @@ constexpr double SpeedBound<IQ<24, 64>>() {
 }
 
 
+// The bound of the ramp's frequency in turns per second (A): 2.4e-6 for the increment's rounding, and 1.2e-3 for the float ramp's sum.
+template<typename T>
+constexpr double RampBound() {
+	if constexpr (std::is_same_v<T, double>) {
+		return 3e-6;
+	} else {
+		return 2e-3;
+	}
+}
+
+
 // The fraction of a turn of a double, in [0, 1).
 double Fraction(double turns) {
 	return turns - std::floor(turns);
@@ -183,6 +195,7 @@ void JoinChecks(const char* name, double direction) {
 	std::vector<bool> holdIq(steps, false);
 	std::vector<FOC::HandoverPhase> phase(steps, FOC::HandoverPhase::starting);
 	std::vector<double> iq(steps, 0.0);
+	std::vector<double> frequency(steps, 0.0);
 
 	for (int t = 0; t < steps; t++) {
 		T startT = T(0);
@@ -204,6 +217,7 @@ void JoinChecks(const char* name, double direction) {
 		holdIq[t] = handover.holdIq;
 		phase[t] = loop.HandoverState();
 		iq[t] = FOCCheck::ToDouble(FOC::LoopAccess::template ConstDataOf<CurrentTag>(loop).iqReference);
+		frequency[t] = static_cast<double>(static_cast<int32>(open.increment)) / 4294967296.0 * sampleRate;
 	}
 
 	char label[160];
@@ -296,8 +310,19 @@ void JoinChecks(const char* name, double direction) {
 			break;
 		}
 	}
-	std::snprintf(label, sizeof label, "%s the speed loop is released after the join starts", name);
-	FOCCheck::Expect(release >= join, label, __LINE__);
+	// The release is at the first speed period end after the join starts: the periods end every speedRatio ticks from the first tick.
+	const int expectedRelease = (join + static_cast<int>(speedRatio) - 1) / static_cast<int>(speedRatio) * static_cast<int>(speedRatio);
+	std::snprintf(label, sizeof label, "%s the speed loop is released at the first speed period end after the join starts (tick %d)", name, expectedRelease);
+	FOCCheck::Expect(release == expectedRelease, label, __LINE__);
+
+	// (A) The ramp: after the n-th starting tick the frequency is n acceleration / sampleRate, up to the handover speed, signed by the direction.
+	double maxRampError = 0.0;
+	for (int t = 0; t < join; t++) {
+		const double expected = direction * std::fmin(static_cast<double>(t + 1) * 400.0 / sampleRate, 20.0);
+		maxRampError = std::fmax(maxRampError, std::fabs(frequency[t] - expected));
+	}
+	std::snprintf(label, sizeof label, "%s the open loop's frequency follows the acceleration until the handover speed", name);
+	FOCCheck::Report(label, maxRampError, RampBound<T>(), __LINE__);
 	if (release >= join) {
 		std::snprintf(label, sizeof label, "%s the iq at the release is the held start current", name);
 		FOCCheck::Report(label, std::fabs(iq[release] - direction * 0.2), 1e-6, __LINE__);
@@ -309,6 +334,10 @@ void JoinChecks(const char* name, double direction) {
 	}
 	FOCCheck::Report(label, maxHeldError, 1e-6, __LINE__);
 }
+
+
+template<typename T, typename Loop>
+void ExpectIdle(const char* name, Loop& loop);
 
 
 // (E) A stationary run source: the rule never holds, the loop fails at its timeout, stops, and restores the user's references.
@@ -355,20 +384,21 @@ void TimeoutChecks(const char* name) {
 	std::snprintf(label, sizeof label, "%s a failed loop stops: the duties are 0.5", name);
 	FOCCheck::Expect(loop.Get().duty[0] == T(0.5) && loop.Get().duty[1] == T(0.5) && loop.Get().duty[2] == T(0.5), label, __LINE__);
 
-	// (G) Start runs the procedure again, from its starting phase with the references held.
+	// (E) StartHandover is accepted after a failure, and Start from a stop goes to idle with zero references.
+	std::snprintf(label, sizeof label, "%s StartHandover is accepted after a failure", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::ok, label, __LINE__);
+	loop.Stop();
 	loop.Start();
 	loop.SetMechanicalAngle(stationary).SetPhaseCurrents(T(0), T(0)).Resolve();
-	std::snprintf(label, sizeof label, "%s Start runs the procedure again, starting with the references held", name);
-	FOCCheck::Expect(loop.HandoverState() == FOC::HandoverPhase::starting
-		&& FOCCheck::ToDouble(FOC::LoopAccess::template ConstDataOf<CurrentTag>(loop).idReference) == 0.0, label, __LINE__);
+	ExpectIdle<T>(name, loop);
 
-	// (G) Reset puts the procedure back to not started, and the references to zero.
+	// (G) Reset puts the procedure back to not started, with zero references.
 	loop.Reset();
 	loop.SetMechanicalAngle(stationary).SetPhaseCurrents(T(0), T(0)).Resolve();
 	const FOC::Tag::Handover::Data<T, typename Drive::Config>& handover = FOC::LoopAccess::template ConstDataOf<FOC::Tag::Handover>(loop);
 	std::snprintf(label, sizeof label, "%s Reset leaves the procedure not started, with no holds", name);
-	FOCCheck::Expect(!handover.started && !handover.holdId && !handover.holdIq && loop.HandoverState() == FOC::HandoverPhase::starting,
-		label, __LINE__);
+	FOCCheck::Expect(!handover.started && !handover.holdId && !handover.holdIq, label, __LINE__);
+	ExpectIdle<T>(name, loop);
 }
 
 
@@ -395,6 +425,8 @@ void RefusalChecks(const char* name) {
 	Drive loop;
 	char label[160];
 	const double nan = std::numeric_limits<double>::quiet_NaN();
+	// A float holds NaN, which is refused as invalidParameter. An IQ holds none: the conversion of NaN gives the raw value zero, which the
+	// zero refusal takes, so the check is the same refusal for the IQ.
 	std::snprintf(label, sizeof label, "%s StartHandover refuses NaN with invalidParameter", name);
 	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(nan)) == ResultStatus::invalidParameter, label, __LINE__);
 	std::snprintf(label, sizeof label, "%s StartHandover refuses zero with invalidParameter", name);
@@ -407,12 +439,15 @@ void RefusalChecks(const char* name) {
 	}
 	std::snprintf(label, sizeof label, "%s a refused StartHandover leaves the procedure not started", name);
 	const FOC::Tag::Handover::Data<T, typename Drive::Config>& handover = FOC::LoopAccess::template ConstDataOf<FOC::Tag::Handover>(loop);
-	FOCCheck::Expect(!handover.started && loop.HandoverState() == FOC::HandoverPhase::starting, label, __LINE__);
+	FOCCheck::Expect(!handover.started && loop.HandoverState() == FOC::HandoverPhase::idle, label, __LINE__);
 	std::snprintf(label, sizeof label, "%s a negative StartHandover is accepted", name);
 	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(-20.0)) == ResultStatus::ok && handover.reversed, label, __LINE__);
 }
 
 
+// Compile-fail snippets (CompileFail/Handover*.cpp): one source (OpenLoop alone), two run sources without a start source, VoltageMode,
+// a velocity-form speed PI, a speed PI without tracking, and Alignment. Two start sources are not a snippet: OpenLoop given twice is
+// refused by the builder ("FOC: OpenLoop is given twice"), so the loop cannot hold two start sources.
 // (H) Without a speed loop: the iq and the id the user set are restored at the join.
 template<typename T>
 void NoSpeedLoopChecks(const char* name) {
@@ -455,6 +490,125 @@ void NoSpeedLoopChecks(const char* name) {
 	std::snprintf(label, sizeof label, "%s the user's references are restored after the join", name);
 	FOCCheck::Report(label, std::fabs(FOCCheck::ToDouble(current.iqReference) - 0.05)
 		+ std::fabs(FOCCheck::ToDouble(current.idReference) - 0.1), 1e-6, __LINE__);
+}
+
+
+// The idle phase: the handover holds the current references at zero, so the loop makes no torque, and the joined angle is the start source's.
+template<typename T, typename Loop>
+void ExpectIdle(const char* name, Loop& loop) {
+	using CurrentTag = typename Loop::Config::template Found<FOC::Tag::CurrentLoop>;
+	const typename CurrentTag::template Data<T, typename Loop::Config>& current = FOC::LoopAccess::template ConstDataOf<CurrentTag>(loop);
+	char label[160];
+	std::snprintf(label, sizeof label, "%s the handover is idle, with zero current references", name);
+	FOCCheck::Expect(loop.HandoverState() == FOC::HandoverPhase::idle && current.idReference == T(0) && current.iqReference == T(0), label, __LINE__);
+}
+
+
+// The phases: StartHandover is accepted when idle and refused as busy in starting, joining and running; Stop and Start go to idle.
+template<typename T>
+void PhaseChecks(const char* name) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(20000);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>()
+			.OpenLoop(20000)
+			.AbsoluteSensor(1)
+			.Handover(HandoverTestConfig())
+			.CurrentSense()
+			.template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Pid>(speedRatio)
+			.SinePwm();
+	}>;
+
+	Drive loop;
+	char label[160];
+	ExpectIdle<T>(name, loop);
+	loop.SetCurrentReference(FOCCheck::FromDouble<T>(0.1), FOCCheck::FromDouble<T>(0.05));
+	loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	ExpectIdle<T>(name, loop);
+
+	std::snprintf(label, sizeof label, "%s StartHandover is accepted when idle", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::ok, label, __LINE__);
+	std::snprintf(label, sizeof label, "%s StartHandover is refused as busy while starting", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::busy, label, __LINE__);
+
+	int tick = 0;
+	while (loop.HandoverState() == FOC::HandoverPhase::starting && tick < 5000) {
+		T start = T(0);
+		T run = RunAngleOf<T>(loop, start);
+		loop.SetMechanicalAngle(run).SetPhaseCurrents(T(0), T(0)).Resolve();
+		tick++;
+	}
+	std::snprintf(label, sizeof label, "%s the join is reached", name);
+	FOCCheck::Expect(loop.HandoverState() == FOC::HandoverPhase::joining, label, __LINE__);
+	std::snprintf(label, sizeof label, "%s StartHandover is refused as busy while joining", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::busy, label, __LINE__);
+
+	while (loop.HandoverState() == FOC::HandoverPhase::joining && tick < 5000) {
+		T start = T(0);
+		T run = RunAngleOf<T>(loop, start);
+		loop.SetMechanicalAngle(run).SetPhaseCurrents(T(0), T(0)).Resolve();
+		tick++;
+	}
+	std::snprintf(label, sizeof label, "%s the run is reached", name);
+	FOCCheck::Expect(loop.HandoverState() == FOC::HandoverPhase::running, label, __LINE__);
+	std::snprintf(label, sizeof label, "%s StartHandover is refused as busy while running", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::busy, label, __LINE__);
+
+	loop.Stop();
+	loop.Start();
+	loop.SetMechanicalAngle(T(0)).SetPhaseCurrents(T(0), T(0)).Resolve();
+	ExpectIdle<T>(name, loop);
+	std::snprintf(label, sizeof label, "%s StartHandover is accepted again after Start", name);
+	FOCCheck::Expect(loop.StartHandover(FOCCheck::FromDouble<T>(20.0)) == ResultStatus::ok, label, __LINE__);
+}
+
+
+// A non-finite tick between the windows: the speed windows are primed again, and the rule's count is cleared, so no speed from before the
+// gap completes the rule. The gap is at tick 1022, after three agreeing ticks of the window that ends at 1020; with the windows primed the
+// next window ends at 1043, and the join comes at the fifth agreeing tick, 1047. Float and double only: an IQ holds no NaN, so no
+// angle of it is non-finite.
+template<typename T>
+void HaltGapChecks(const char* name) {
+	using Pid = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.2f).Integral(0.5f).Tracking().FixedRate(500);
+	}>;
+	using Current = PID::Controller<+[] {
+		return PID::Builder<T>().Proportional(0.5f).FixedRate(20000);
+	}>;
+	using Drive = FOC::Loop<+[] {
+		return FOC::LoopBuilder<T>()
+			.OpenLoop(20000)
+			.AbsoluteSensor(1)
+			.Handover(HandoverTestConfig())
+			.CurrentSense()
+			.template CurrentLoop<Current, Current>()
+			.template SpeedLoop<Pid>(speedRatio)
+			.SinePwm();
+	}>;
+
+	Drive loop;
+	loop.StartHandover(FOCCheck::FromDouble<T>(20.0));
+	const int gap = 1022;
+	int join = -1;
+	for (int t = 0; t < 1500 && join < 0; t++) {
+		T start = T(0);
+		T run = RunAngleOf<T>(loop, start);
+		if (t == gap) {
+			run = FOCCheck::FromDouble<T>(std::numeric_limits<double>::quiet_NaN());
+		}
+		loop.SetMechanicalAngle(run).SetPhaseCurrents(T(0), T(0)).Resolve();
+		if (loop.HandoverState() == FOC::HandoverPhase::joining) {
+			join = t;
+		}
+	}
+	char label[160];
+	std::snprintf(label, sizeof label, "%s after a non-finite gap the join comes 25 ticks later (tick %d)", name, join);
+	FOCCheck::Expect(join == 1047, label, __LINE__);
 }
 
 
@@ -545,6 +699,10 @@ int main() {
 	RefusalChecks<IQ<24, 64>>("IQ24");
 	NoSpeedLoopChecks<float>("float");
 	NoSpeedLoopChecks<IQ<24, 64>>("IQ24");
+	PhaseChecks<float>("float");
+	PhaseChecks<IQ<24, 64>>("IQ24");
+	HaltGapChecks<float>("float");
+	HaltGapChecks<double>("double");
 	ZeroChecks<float>("float");
 	ZeroChecks<IQ<24, 64>>("IQ24");
 	SensorlessReadinessChecks<float>("float");
