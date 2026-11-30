@@ -250,7 +250,7 @@ public:
 
 
 	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
-		SystemAssert(parameters.prescaler <= 0xFFFF);
+		SystemAssert(prescaler <= 0xFFFF);
 		LL_TIM_SetPrescaler(timHandle, prescaler);
 		parameters.prescaler = prescaler;
 		return ResultStatus::ok;
@@ -439,7 +439,7 @@ protected:
 
 
 
-	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& list) override {
+	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& /*list*/) override {
 		return ResultStatus::notSupported;
 	}
 
@@ -447,7 +447,7 @@ protected:
 
 
 
-	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& list) override {
+	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& /*list*/) override {
 		return ResultStatus::notSupported;
 	}
 
