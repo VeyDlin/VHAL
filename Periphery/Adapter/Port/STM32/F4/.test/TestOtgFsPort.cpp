@@ -1369,6 +1369,32 @@ void TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose() {
 }
 
 
+// RM0383, DCTL.SGONAK: the application does not set the bit again while the global OUT NAK is pending or effective. Two armed OUT endpoints
+// closed one after the other request the NAK once.
+void TestSecondOutCloseDoesNotRequestTheGlobalNakAgain() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartDevice(adapter, sim);
+	OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+	OpenEndpointOf(adapter, OutAddress(2), USBEndpointType::Bulk, 64);
+	std::array<uint8, 64> first = {};
+	std::array<uint8, 64> second = {};
+	EXPECT(adapter.StartOutTransfer(OutAddress(1), first) == ResultStatus::ok);
+	EXPECT(adapter.StartOutTransfer(OutAddress(2), second) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(OutAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(OutAddress(2)) == ResultStatus::ok);
+	sim.HostGlobalNakEffective();
+	ServeInterrupts(adapter);
+	EXPECT(sim.HostOut(1, std::span<const uint8>{}) == SimOtgHandshake::None);
+	EXPECT(sim.HostOut(2, std::span<const uint8>{}) == SimOtgHandshake::None);
+	ServeInterrupts(adapter);
+	EXPECT((sim.Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlGonsts) == 0);
+	EXPECT((sim.Peek(OutCtlOf(1)) & SimOtgFsBit::EpUsbaep) == 0);
+	EXPECT((sim.Peek(OutCtlOf(2)) & SimOtgFsBit::EpUsbaep) == 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1444,6 +1470,7 @@ int main() {
 	RunCase(TestNoStartOfFrameWhileSuspended, "TestNoStartOfFrameWhileSuspended");
 	RunCase(TestGonakeffStaysSetUntilCgonak, "TestGonakeffStaysSetUntilCgonak");
 	RunCase(TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose, "TestOutTransferEndingBeforeGlobalNakIsEffectiveEndsTheClose");
+	RunCase(TestSecondOutCloseDoesNotRequestTheGlobalNakAgain, "TestSecondOutCloseDoesNotRequestTheGlobalNakAgain");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
 	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");

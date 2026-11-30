@@ -797,6 +797,12 @@ private:
 		// RM0383, DCTL.SGONAK: the request is pending until the core makes the NAK effective (HostGlobalNakEffective()). OUT packets are
 		// still accepted until then (RM0383, "Global OUT NAK"), and the effective flag is GINTSTS.GONAKEFF.
 		if (value & SimOtgFsBit::DctlSgonak) {
+			// RM0383, DCTL.SGONAK (sections 22.16.4 and 22.17): the application checks GONAKEFF before it sets the bit, so a second
+			// request while the global NAK is pending or effective is not written.
+			if (registers[SimOtgFsRegister::Dctl / 4] & SimOtgFsBit::DctlGonsts) {
+				Fail("SGONAK was written while the global OUT NAK was already pending or effective");
+			}
+
 			registers[SimOtgFsRegister::Dctl / 4] |= SimOtgFsBit::DctlGonsts;
 		}
 		if (value & SimOtgFsBit::DctlCgonak) {

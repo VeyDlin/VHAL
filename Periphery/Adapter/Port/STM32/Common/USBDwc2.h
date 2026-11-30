@@ -564,6 +564,7 @@ protected:
 		connected = false;
 		suspended = false;
 		driving = false;
+		globalOutNakRequested = false;
 		if (!Family::IsClockEnabled()) {
 			return ResultStatus::notReady;
 		}
@@ -700,6 +701,8 @@ private:
 	// A driven resume is running: RWUSIG is set, and the tick clears it after DriveResumeMs.
 	bool driving = false;
 	uint32 resumeStartTick = 0;
+	// The global OUT NAK has been requested (SGONAK) and not yet cleared (CGONAK).
+	bool globalOutNakRequested = false;
 	// Index 0 is endpoint 0. The IN side of endpoint 0 holds the first TX block, and it is never released.
 	EndpointState inputs[Family::EndpointCount];
 	EndpointState outputs[Family::EndpointCount];
@@ -854,9 +857,15 @@ private:
 
 
 	// Sets the global OUT NAK (SGONAK). GONAKEFF is unmasked first, so the interrupt reports when the NAK is effective.
+	// A request that is pending or effective is not written again (RM0383, DCTL.SGONAK, checked against GONAKEFF).
 	void SetGlobalOutNak() {
+		if (globalOutNakRequested) {
+			return;
+		}
+
 		WriteReg(USBDwc2Register::Gintmsk, ReadReg(USBDwc2Register::Gintmsk) | USBDwc2Bit::GintstsGonakeff);
 		WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlSgonak);
+		globalOutNakRequested = true;
 	}
 
 
@@ -898,6 +907,7 @@ private:
 
 		if (!AnyOutputClosing()) {
 			WriteReg(USBDwc2Register::Dctl, ReadReg(USBDwc2Register::Dctl) | USBDwc2Bit::DctlCgonak);
+			globalOutNakRequested = false;
 		}
 	}
 
