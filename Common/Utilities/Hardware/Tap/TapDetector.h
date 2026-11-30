@@ -1,5 +1,4 @@
 #pragma once
-#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/SquareRoot.h>
 #include <cmath>
@@ -156,7 +155,7 @@ public:
 
 
 private:
-	static constexpr uint16 queueSize = 8;
+	static constexpr uint32 queueSize = 8;
 
 	// The first jerk lobe of one calibrated axis in the current event: a run of samples above the candidate level.
 	struct Lobe {
@@ -193,9 +192,12 @@ private:
 	bool hasPending = false;
 	Tap pending;
 
-	// Both queues are used from the one context that calls Update and the pops, so they need no critical section.
-	RingBuffer<Tap, queueSize, Memory::Inside, RingAccess::callerLocked> taps;
-	RingBuffer<Rejection, queueSize, Memory::Inside, RingAccess::callerLocked> rejections;
+	Tap taps[queueSize];
+	uint32 tapHead = 0;
+	uint32 tapCount = 0;
+	Rejection rejections[queueSize];
+	uint32 rejectionHead = 0;
+	uint32 rejectionCount = 0;
 
 
 public:
@@ -207,25 +209,25 @@ public:
 
 	// Returns the oldest accepted tap that has not been popped.
 	bool PopTap(Tap& out) {
-		const Tap* oldest = taps.Front();
-		if (oldest == nullptr) {
+		if (tapCount == 0) {
 			return false;
 		}
 
-		out = *oldest;
-		taps.Drop(1);
+		out = taps[tapHead];
+		tapHead = (tapHead + 1) % queueSize;
+		tapCount--;
 		return true;
 	}
 
 
 	bool PopRejection(Rejection& out) {
-		const Rejection* oldest = rejections.Front();
-		if (oldest == nullptr) {
+		if (rejectionCount == 0) {
 			return false;
 		}
 
-		out = *oldest;
-		rejections.Drop(1);
+		out = rejections[rejectionHead];
+		rejectionHead = (rejectionHead + 1) % queueSize;
+		rejectionCount--;
 		return true;
 	}
 
@@ -499,13 +501,15 @@ private:
 	}
 
 
-	// A full queue drops its oldest entry, so the newest queueSize entries are kept.
 	void PushTap(const Tap& tap) {
-		if (taps.IsFull()) {
-			taps.Drop(1);
+		uint32 slot = (tapHead + tapCount) % queueSize;
+		if (tapCount == queueSize) {
+			slot = tapHead;
+			tapHead = (tapHead + 1) % queueSize;
+		} else {
+			tapCount++;
 		}
-
-		taps.Push(tap);
+		taps[slot] = tap;
 	}
 
 
@@ -516,10 +520,13 @@ private:
 		rejection.peakGPerS = peakGPerS;
 		rejection.timeUs = timeUs;
 
-		if (rejections.IsFull()) {
-			rejections.Drop(1);
+		uint32 slot = (rejectionHead + rejectionCount) % queueSize;
+		if (rejectionCount == queueSize) {
+			slot = rejectionHead;
+			rejectionHead = (rejectionHead + 1) % queueSize;
+		} else {
+			rejectionCount++;
 		}
-
-		rejections.Push(rejection);
+		rejections[slot] = rejection;
 	}
 };
