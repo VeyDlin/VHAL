@@ -1209,6 +1209,44 @@ void TestNoStartOfFrameWhileSuspended() {
 }
 
 
+// A core whose register reads are fast against the tick: the tick moves once per 5000 accesses, so the 25 ms device mode wait takes
+// 125000 reads. The wait is bounded by its time, not by its read count, so the initialization completes.
+void TestSlowCoreDeviceModeWaitIsNotCappedByReadCount() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	sim.accessesPerTick = 5000;
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// The same core with a 6 ms core reset and 6 ms FIFO flushes: 120000 reads for each of the three waits, above the old 100000 cap.
+void TestSlowCoreResetAndFlushWaitsComplete() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	sim.accessesPerTick = 20000;
+	sim.resetDelayMs = 6;
+	sim.flushDelayMs = 6;
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(sim.Peek(SimOtgFsRegister::Gahbcfg) & SimOtgFsBit::GahbcfgGint);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// A clock that never moves: the waits end by their guard cap and the initialization reports notReady.
+void TestStoppedClockEndsInNotReady() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	sim.Reset();
+	sim.accessesPerTick = 0xFFFFFFFFU;
+	SimOtgFsAdapter adapter;
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::notReady);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -1278,5 +1316,8 @@ int main() {
 	RunCase(TestRemoteWakeupDrivesResumeForTenMilliseconds, "TestRemoteWakeupDrivesResumeForTenMilliseconds");
 	RunCase(TestHostResumeCancelsADrivenResume, "TestHostResumeCancelsADrivenResume");
 	RunCase(TestNoStartOfFrameWhileSuspended, "TestNoStartOfFrameWhileSuspended");
+	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
+	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
+	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");
 	return failureCount == 0 ? 0 : 1;
 }

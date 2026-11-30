@@ -167,6 +167,13 @@ public:
 	const char* firstError = nullptr;
 	// Test hook. When set, AHBIDL never becomes 1 after a core reset.
 	bool ahbIdleStuck = false;
+	// Test hook: the tick advances once per this many register accesses, as on a core whose reads are fast against the tick. The
+	// default of 1 advances it on every access. A value of 0 is not allowed.
+	uint32 accessesPerTick = 1;
+	// Test hook: when non-zero, a core reset takes this many milliseconds to clear CSRST, and a FIFO flush takes this long to clear its
+	// bit. Zero clears them at the next read, as before.
+	uint32 resetDelayMs = 0;
+	uint32 flushDelayMs = 0;
 	// The bytes the host received on each IN endpoint, in order, from HostIn().
 	std::array<std::vector<uint8>, EndpointCount> hostReceived;
 
@@ -184,6 +191,14 @@ public:
 		ahbIdleStuck = false;
 		resetPending = false;
 		resetPolls = 0;
+		accessesPerTick = 1;
+		resetDelayMs = 0;
+		flushDelayMs = 0;
+		accessCount = 0;
+		rxFlushStart = 0;
+		txFlushStart = 0;
+		rxFlushPending = false;
+		txFlushPending = false;
 		ahbIdle = true;
 		suspended = false;
 		suspendTick = 0;
@@ -209,7 +224,7 @@ public:
 
 	// Register hooks. The offsets are from RegisterBase.
 	uint32 ReadRegister(uint32 offset) {
-		SimStepTick();
+		StepClock();
 		CheckDeviceAccess(offset);
 		if (offset == SimOtgFsRegister::Grstctl) {
 			return ReadGrstctl();
@@ -222,7 +237,7 @@ public:
 
 
 	void WriteRegister(uint32 offset, uint32 value) {
-		SimStepTick();
+		StepClock();
 		CheckDeviceAccess(offset);
 		if (offset == SimOtgFsRegister::Grstctl) {
 			WriteGrstctl(value);
@@ -523,6 +538,37 @@ private:
 	uint32 registers[0x1000 / 4] = {};
 	bool resetPending = false;
 	uint32 resetPolls = 0;
+	uint32 resetStart = 0;
+	uint32 accessCount = 0;
+	uint32 rxFlushStart = 0;
+	uint32 txFlushStart = 0;
+	bool rxFlushPending = false;
+	bool txFlushPending = false;
+
+
+	// One register access. The tick advances once per accessesPerTick accesses; the count is taken before the check, so a count of
+	// 1 advances on the first access, and a count that is never reached never advances the tick.
+	void StepClock() {
+		accessCount++;
+		if (accessCount % accessesPerTick == 0) {
+			SimStepTick();
+		}
+	}
+
+
+	// The flush bits the core still shows. A flush with a delay keeps its bit set until the delay has passed.
+	uint32 PendingFlushBits() const {
+		uint32 bits = 0;
+		if (rxFlushPending && !Ticks::Elapsed(System::GetTick32(), rxFlushStart, flushDelayMs)) {
+			bits |= SimOtgFsBit::GrstctlRxfflsh;
+		}
+
+		if (txFlushPending && !Ticks::Elapsed(System::GetTick32(), txFlushStart, flushDelayMs)) {
+			bits |= SimOtgFsBit::GrstctlTxfflsh;
+		}
+
+		return bits;
+	}
 	bool ahbIdle = true;
 	bool suspended = false;
 	uint32 suspendTick = 0;
@@ -617,14 +663,19 @@ private:
 		if (value & SimOtgFsBit::GrstctlCsrst) {
 			resetPending = true;
 			resetPolls = ResetPolls;
+			resetStart = System::GetTick32();
 			ahbIdle = false;
 			return;
 		}
 		if (value & SimOtgFsBit::GrstctlRxfflsh) {
 			rx.clear();
 			hasReading = false;
+			rxFlushPending = flushDelayMs > 0;
+			rxFlushStart = System::GetTick32();
 		}
 		if (value & SimOtgFsBit::GrstctlTxfflsh) {
+			txFlushPending = flushDelayMs > 0;
+			txFlushStart = System::GetTick32();
 			const uint32 number = (value >> 6) & 0x1FU;
 			if (number == 0x10) {
 				for (std::size_t n = 0; n < FifoCount; n++) {
@@ -643,14 +694,19 @@ private:
 
 	uint32 ReadGrstctl() {
 		if (resetPending) {
-			if (resetPolls > 0) {
-				resetPolls--;
+			const bool busy = resetDelayMs == 0 ? resetPolls > 0 : !Ticks::Elapsed(System::GetTick32(), resetStart, resetDelayMs);
+			if (busy) {
+				if (resetDelayMs == 0) {
+					resetPolls--;
+				}
+
 				return SimOtgFsBit::GrstctlCsrst;
 			}
+
 			resetPending = false;
 			ahbIdle = !ahbIdleStuck;
 		}
-		return ahbIdle ? SimOtgFsBit::GrstctlAhbidl : 0;
+		return (ahbIdle ? SimOtgFsBit::GrstctlAhbidl : 0U) | PendingFlushBits();
 	}
 
 
@@ -861,7 +917,7 @@ private:
 	// The register value with the derived bits and the read side effects left out.
 	uint32 Compute(uint32 offset) const {
 		if (offset == SimOtgFsRegister::Grstctl) {
-			return (ahbIdle ? SimOtgFsBit::GrstctlAhbidl : 0U) | (resetPending ? SimOtgFsBit::GrstctlCsrst : 0U);
+			return (ahbIdle ? SimOtgFsBit::GrstctlAhbidl : 0U) | (resetPending ? SimOtgFsBit::GrstctlCsrst : 0U) | PendingFlushBits();
 		}
 		if (offset == SimOtgFsRegister::Gintsts) {
 			return GintstsValue();
