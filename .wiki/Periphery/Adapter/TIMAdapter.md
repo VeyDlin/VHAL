@@ -106,7 +106,7 @@ Timer DMA request support is port-specific. The base implementation returns `Res
 | `EnableCounter(bool)` | `void` | Start/stop the timer counter |
 | `SetChannelsState(initializer_list<EnableChannelParameters>)` | `void` | Enable/disable channel outputs |
 | `SetDivision(ClockDivisionOption)` | `void` | Change clock division |
-| `SetPrescaler(uint32)` | `void` | Change prescaler |
+| `SetPrescaler(uint32)` | `ResultStatus` | Change prescaler. Returns `notSupported` for a value the timer cannot apply, and the prescaler is then unchanged |
 | `SetPeriod(uint32)` | `void` | Change auto-reload period |
 | `SetCompare(ChannelOption, uint32)` | `void` | Change compare value (duty cycle) |
 | `SetCompareMode(ChannelOption, OutputCompareOption)` | `void` | Change output compare mode |

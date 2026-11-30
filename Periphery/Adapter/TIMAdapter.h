@@ -341,7 +341,7 @@ public:
 	virtual inline void SetChannelsState(const std::initializer_list<EnableChannelParameters>& list) = 0;
 
 	virtual inline void SetDivision(ClockDivisionOption division) = 0;
-	virtual inline void SetPrescaler(uint32 prescaler) = 0;
+	virtual inline ResultStatus SetPrescaler(uint32 prescaler) = 0;
 	virtual inline void SetPeriod(uint32 period) = 0;
 	virtual inline void SetCompare(ChannelOption channel, uint32 compare) = 0;
 	virtual inline void SetCompareMode(ChannelOption channel, OutputCompareOption mode) = 0;

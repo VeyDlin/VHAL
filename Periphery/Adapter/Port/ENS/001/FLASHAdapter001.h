@@ -21,6 +21,11 @@ public:
 
 	// Defaults match the other ports, so generic code (FLASHBootloader) can call Unlock() without platform keys.
 	ResultStatus Unlock(uint32 key1 = UnlockKey, uint32 key2 = 0) override {
+		// The part has one key register, so a second key cannot be applied and is refused before any register is written
+		if (key2 != 0) {
+			return ResultStatus::notSupported;
+		}
+
 		flashHandle->MTP_CLR = 0xFFFFFFFF;
 		flashHandle->MTP_CR = 0x00000002;
 		flashHandle->MTP_ACLR = 0x00000000;   // Unlock sectors 0-6 (sector 7 = bootloader)
@@ -44,7 +49,7 @@ public:
 		}
 
 		auto *src = static_cast<const uint8 *>(data);
-		auto addr = reinterpret_cast<uint32>(address);
+		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 
 		// MTP writes 32 bits at a time
 		size_t offset = 0;
@@ -77,7 +82,7 @@ public:
 		}
 
 		// MTP requires 32-bit writes, read-modify-write the aligned word
-		auto addr = reinterpret_cast<uint32>(address);
+		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 		auto alignedAddr = addr & ~0x3u;
 		uint32 word = *reinterpret_cast<volatile uint32 *>(alignedAddr);
 
@@ -96,7 +101,7 @@ public:
 
 	ResultStatus PageErase(uint8 *address) override {
 		// MTP uses sector erase, map page to sector
-		auto addr = reinterpret_cast<uint32>(address);
+		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 		if (addr < MtpBase || addr >= MtpBase + MtpSize) {
 			return ResultStatus::error;
 		}
@@ -154,7 +159,7 @@ public:
 		return ResultStatus::notSupported;
 	}
 
-	ResultStatus WriteOptionBytes(uint32 optionBytes) override {
+	ResultStatus WriteOptionBytes(uint32 /*optionBytes*/) override {
 		return ResultStatus::notSupported;
 	}
 
@@ -171,7 +176,7 @@ public:
 		return FlashProtectionLevel::Level0;
 	}
 
-	ResultStatus SetReadProtectionLevel(FlashProtectionLevel level) override {
+	ResultStatus SetReadProtectionLevel(FlashProtectionLevel /*level*/) override {
 		return ResultStatus::notSupported;
 	}
 
