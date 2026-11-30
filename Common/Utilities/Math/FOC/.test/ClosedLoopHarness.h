@@ -286,11 +286,15 @@ bool RadiusLimitActs(LoopType& loop) {
 
 
 // Whether the inverter limits the command of the tick, read after the plant advanced: the inverter latches the scaled voltages, so its applied
-// magnitude is below the command's exactly when the limit acted (a command within the limit is latched unchanged).
+// magnitude is below the command's when the limit acted. Under the dq hold the latched voltage is the command itself. Under the stationary
+// hold it is the command rotated to the plant's angle at the last stage and held in the dq frame, so its magnitude differs from the command's
+// by the rounding of that rotation. The rounding is counted at 8 roundings of 2^-53 relative (the two products and the sum of each of the two
+// components, and the sine and cosine at one ulp each), which is 9e-16 relative; the tolerance is 1e-12, a thousand times that. A limit that
+// acts is a clamp to the inverter's circle, which is far beyond the tolerance (the test SensorlessStart checks both sides).
 template<typename PlantType>
 bool InverterLimitActs(PlantType& plant, double commandD, double commandQ) {
 	const Simulation::Inverter<double>& inverter = plant.template Get<Simulation::Inverter>();
-	return std::hypot(inverter.AppliedD(), inverter.AppliedQ()) < std::hypot(commandD, commandQ);
+	return std::hypot(inverter.AppliedD(), inverter.AppliedQ()) < std::hypot(commandD, commandQ) * (1.0 - 1.0e-12);
 }
 
 
@@ -329,16 +333,30 @@ void CalibrateSense(LoopType& loop, double offsetA, double offsetB, double gainE
 // under the hold, and the plant advances by one tick. The loop is any FOC::Loop whose builder has AbsoluteSensor, CurrentSense and SinePwm.
 // The mechanical angle is wrapped to [0, 1) turns before it is converted: an absolute sensor reads one turn, and an IQ<24, 64> holds
 // +-128 turns, so an unwrapped angle would saturate after 128 turns of rotation. The return reports which limits acted on the tick.
+template<VoltageHold Hold, typename PlantType, typename LoopType>
+LimitActs TickSensed(PlantType& plant, LoopType& loop);
+
+
 template<VoltageHold Hold = VoltageHold::dq, typename PlantType, typename LoopType>
 LimitActs Tick(PlantType& plant, LoopType& loop) {
 	using T = typename LoopType::ValueType;
 	const Simulation::Rotor<double>& rotor = plant.template Get<Simulation::Rotor>();
-	const Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
 
 	double mechanicalTurns = rotor.ThetaM() / (2.0 * pi);
 	mechanicalTurns -= std::floor(mechanicalTurns);
-	loop.SetMechanicalAngle(Checked<T>(mechanicalTurns, "mechanical angle (turns)"))
-		.SetPhaseCurrents(Checked<T>(sense.PhaseA() / currentBase, "phase current A (per unit)"),
+	loop.SetMechanicalAngle(Checked<T>(mechanicalTurns, "mechanical angle (turns)"));
+	return TickSensed<Hold>(plant, loop);
+}
+
+
+// One tick of a loop that takes no shaft angle of its own (the sensorless loop, whose angle is the observer's): the phase currents of the
+// plant are read as the loop's sense takes them, the loop resolves, and its duties go to the plant under the hold (see Tick).
+template<VoltageHold Hold, typename PlantType, typename LoopType>
+LimitActs TickSensed(PlantType& plant, LoopType& loop) {
+	using T = typename LoopType::ValueType;
+	const Simulation::CurrentSense<double>& sense = plant.template Get<Simulation::CurrentSense>();
+
+	loop.SetPhaseCurrents(Checked<T>(sense.PhaseA() / currentBase, "phase current A (per unit)"),
 			Checked<T>(sense.PhaseB() / currentBase, "phase current B (per unit)"))
 		.Resolve();
 
