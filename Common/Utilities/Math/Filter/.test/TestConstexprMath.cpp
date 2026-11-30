@@ -154,8 +154,8 @@ void CheckExponentialAtCompileTime() {
 }
 
 
-// The largest error of ConstexprMath::Expm1<T> against std::expm1, absolute over [lower, upper] when the reference is below 1 in magnitude
-// (relative otherwise, the form of the bound in the header: the series rounds at the scale of x).
+// The largest relative error of ConstexprMath::Expm1<T> against std::expm1 over the grid of [lower, upper]. A grid point at x = 0 has
+// a zero reference, where the relative error is 0 / 0: the comparison is false for NaN, so that point is not counted.
 template<std::floating_point T>
 double MaxExpm1Error(double lower, double upper, int steps) {
 	double worst = 0.0;
@@ -282,6 +282,39 @@ void CheckSquareRootDouble() {
 }
 
 
+// The extremes of the range: the smallest subnormal, the smallest normal, the largest finite, and the powers of two on both sides of
+// the scaling's limits. The relative error against std::sqrt is at most 4e-16 for every one of them.
+void CheckSquareRootExtremes() {
+	const double values[] = {
+		std::numeric_limits<double>::denorm_min(),
+		std::numeric_limits<double>::min(),
+		std::numeric_limits<double>::max(),
+		std::ldexp(1.0, -244),
+		std::ldexp(1.0, -1000),
+		std::ldexp(1.0, 250),
+		std::ldexp(1.0, 300),
+		std::ldexp(1.0, 1000),
+		std::ldexp(1.0, 1023),
+	};
+	for (double value : values) {
+		double relative = std::fabs(ConstexprMath::SquareRoot<double>(value) - std::sqrt(value)) / std::sqrt(value);
+		VHAL_CHECK(relative <= 4e-16);
+	}
+	const float floatValues[] = {
+		std::numeric_limits<float>::denorm_min(),
+		std::numeric_limits<float>::min(),
+		std::numeric_limits<float>::max(),
+		std::ldexp(1.0f, -120),
+		std::ldexp(1.0f, 120),
+	};
+	for (float value : floatValues) {
+		double relative = std::fabs(static_cast<double>(ConstexprMath::SquareRoot<float>(value)) - std::sqrt(static_cast<double>(value)))
+			/ std::sqrt(static_cast<double>(value));
+		VHAL_CHECK(relative <= 1.2e-7);
+	}
+}
+
+
 void CheckArctangentDouble() {
 	VHAL_CHECK(MaxArctangentError<double>(-100.0, 100.0, 40000) <= 1e-15);
 	VHAL_CHECK(MaxArctangent2Error<double>(-3.0, 3.0, 300) <= 1e-15);
@@ -312,6 +345,7 @@ int main() {
 	CheckSineCosineFloat();
 	CheckSineCosineAtCompileTime();
 	CheckSquareRootDouble();
+	CheckSquareRootExtremes();
 	CheckArctangentDouble();
 	CheckArctangentFloat();
 	CheckArctangentAtCompileTime();

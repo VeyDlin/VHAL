@@ -153,7 +153,8 @@ constexpr T Expm1(T x) {
 // |r| <= pi / 4 and the quadrant k mod 4 picks the series of SineSeries and CosineSeries. The error: the series are below the rounding
 // of the type on |r| <= pi / 4, the reduction subtracts k times pi / 2 rounded to the type, an error of k times half an ulp of pi / 2,
 // so for |x| <= 2 pi (k at most 4) the absolute error is at most 4 half ulps of pi / 2 (4.4e-16) plus the series' rounding (about 3e-16):
-// below 1e-15 for double.
+// below 1e-15 for double. The error grows with |x|: the reduction's error is k times half an ulp of pi / 2, about 7e-17 |x| for double,
+// so it is 1e-10 at |x| = 1e6 and the bound above holds only for |x| <= 2 pi.
 template<std::floating_point T>
 constexpr T Sine(T x) {
 	constexpr T halfPi = static_cast<T>(1.5707963267948966192313216916397514L);
@@ -193,19 +194,31 @@ constexpr T Cosine(T x) {
 }
 
 
-// The square root of a finite x >= 0 by Newton's iteration g = (g + x / g) / 2 from g = max(x, 1), for 128 steps. From above the
-// iteration halves g until it is near the root (at most about 100 steps for any finite x), then it converges quadratically; the
-// 128 steps are enough for every x below 2^120, and the fixed point is the rounded root to within an ulp. A negative x gives zero.
+// The square root of a finite x >= 0. The argument is scaled by exact powers of 4 into the mantissa range [1/4, 4), whose root is
+// 2 powers of 2 of the scale (sqrt(4) = 2 exactly), and Newton's iteration g = (g + m / g) / 2 from g = 1 converges on it within 8 steps
+// to the rounding of the type. Every positive finite x is scaled, including the subnormal ones (the scaling multiplies by 4 exactly
+// until the mantissa is in range, and a subnormal x is multiplied up, not divided, so it is never rounded before the root). A zero or
+// negative x gives zero. The result for the extremes is tested in TestConstexprMath.cpp.
 template<std::floating_point T>
 constexpr T SquareRoot(T x) {
 	if (x <= T(0)) {
 		return T(0);
 	}
-	T guess = x > T(1) ? x : T(1);
-	for (int step = 0; step < 128; ++step) {
-		guess = (guess + x / guess) / T(2);
+	T mantissa = x;
+	T scale = T(1);
+	while (mantissa >= T(4)) {
+		mantissa /= T(4);
+		scale *= T(2);
 	}
-	return guess;
+	while (mantissa < T(0.25)) {
+		mantissa *= T(4);
+		scale /= T(2);
+	}
+	T guess = T(1);
+	for (int step = 0; step < 16; ++step) {
+		guess = (guess + mantissa / guess) / T(2);
+	}
+	return guess * scale;
 }
 
 

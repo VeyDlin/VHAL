@@ -59,9 +59,9 @@ Accuracy: the absolute error is below 1e-15 for `double` over |x| <= 2 pi. The r
 
 ## SquareRoot
 
-`ConstexprMath::SquareRoot<T>(x)` is Newton's iteration g = (g + x / g) / 2 from g = max(x, 1), for 128 steps. For x <= 0 it returns zero. Each step halves a guess that is too large, so 128 steps cover every finite x below 2^120; the fixed point is the root rounded to an ulp.
+`ConstexprMath::SquareRoot<T>(x)` scales x by exact powers of 4 into the mantissa range [1/4, 4), takes Newton's iteration from 1 on the mantissa for 16 steps, and multiplies back by the power of 2 of the scale. For x <= 0 it returns zero. Every positive finite x is scaled, subnormal ones included.
 
-Accuracy: the relative error is below 4e-16 for `double` over [1e-6, 1e6] (measured 2.2e-16).
+Accuracy: the relative error is below 4e-16 for `double` over [1e-6, 1e6] (measured 2.2e-16), and below 4e-16 at the extremes (the smallest subnormal, the smallest normal, the largest finite, and 2^-244, 2^-1000, 2^250, 2^300, 2^1000, 2^1023). For `float` it is below 1.2e-7 at its extremes.
 
 ## Arctangent and Arctangent2
 
