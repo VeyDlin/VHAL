@@ -8,3 +8,10 @@ vhal_test(
     "${VHAL_ROOT}/Common")
 
 vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Trig.md)
+
+vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Setters.md)
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Setters.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")

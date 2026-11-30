@@ -5,6 +5,7 @@
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/PID/Builder.h>
 #include <Utilities/Math/PID/GainTable.h>
+#include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
@@ -21,34 +22,11 @@
 namespace PID {
 
 
-// A value a setter takes. A float, or the number type itself, is taken by every setter. A double is taken only by a float or double
-// controller, where it is converted and checked against the range of the number type. An IQ setter takes a float or the IQ itself:
-// a double is not a run-time value on an IQ path (IQ.h), so it is refused here, at the requires clause.
-template<typename F, typename Type>
-concept SetterValue = std::same_as<F, Type> || std::same_as<F, float> || (std::floating_point<F> && !IQType<Type>);
-
-
-// True when a setter's value fits the number type. A value of the number type always does.
-template<typename Type, typename F>
-constexpr bool ValueFits(F value) {
-	if constexpr (std::floating_point<F>) {
-		F magnitude = value < F(0) ? -value : value;
-		return static_cast<double>(magnitude) <= NumberRange<Type>::maxAbs;
-	} else {
-		return true;
-	}
-}
-
-
-// A setter's value converted to the number type. The caller has checked that it fits.
-template<typename Type, typename F>
-constexpr Type ToNumber(F value) {
-	if constexpr (std::floating_point<F>) {
-		return RealFrom<Type>(value);
-	} else {
-		return value;
-	}
-}
+// The run-time setters' types and checks are shared with the other control blocks (Setters.h). PID's spellings are kept.
+using Setters::FreezeState;
+using Setters::SetterValue;
+using Setters::ToNumber;
+using Setters::ValueFits;
 
 
 // The state of one module. A module that is not in the builder has an empty Part, so it takes no space in the controller.
@@ -94,11 +72,6 @@ template<typename Type>
 struct RateState {
 	uint32 frequency = 0;
 	Type time = Type(1);
-};
-
-
-struct FreezeState {
-	bool frozen = false;
 };
 
 
