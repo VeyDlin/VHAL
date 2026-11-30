@@ -526,7 +526,58 @@ void IndexChecks(const char* name) {
 }
 
 
+// (g) The retune's cell at the middle of each interval: the index must be that interval and the fraction one half. The index scale is
+//     the rate times the reciprocal of the top, times the number of intervals, so the scaled value is at most the number of intervals;
+//     for an IQ<Q> the range is 2^(31-Q) and the product with the number of intervals overflows it above that rate, so the check
+//     needs the cell itself, not only that the index is below the count. The fraction bound: each rate is rounded once to the grid
+//     (a quantum of 2^-Q in an IQ, 2^-24 relative in a float), which moves the scaled value by N times that over the top, and the
+//     product is rounded once more: 2 N 2^-Q / top for an IQ, N 2^-23 for a float, and 1e-9 for a double.
+// The speed window is 10 ticks here: a window of 40 ticks is beyond the range of an IQ28 (8).
+constexpr FOC::SmoConfig LocateConfig(double topSpeed) {
+	FOC::SmoConfig config = EdgeConfig(topSpeed);
+	config.speedRatio = 10;
+	return config;
+}
+
+
+template<typename T, int TopMilli>
+constexpr auto locateBuilder = FOC::LoopBuilder<T>().SensorlessSmo(LocateConfig(TopMilli / 1000.0)).CurrentSense().VoltageMode().SinePwm();
+
+
+template<typename T, int TopMilli>
+void LocateChecks(const char* name) {
+	const FOC::SmoTransferTable<T>& table = static_cast<const FOC::Tag::SensorlessSmo::Config<T>&>(locateBuilder<T, TopMilli>).table;
+	const double top = FOCCheck::ToDouble(table.topTurnsPerTick);
+	const double steps = static_cast<double>(FOC::transferTableSteps);
+	double bound = 1e-9;
+	if constexpr (IQType<T>) {
+		bound = 2.0 * steps * std::pow(2.0, -static_cast<double>(T::q)) / top + 1e-9;
+	} else if constexpr (std::is_same_v<T, float>) {
+		bound = steps * std::pow(2.0, -23.0);
+	}
+	double worstFraction = 0.0;
+	bool indexRight = true;
+	for (uint32 k = 0; k < FOC::transferTableSteps; k++) {
+		const T rate = FOC::RoundOnce<T>(top * (static_cast<double>(k) + 0.5) / steps);
+		uint32 index = 0;
+		T fraction = T(0);
+		FOC::SensorlessEstimator<T>::Locate(table, rate, index, fraction);
+		indexRight = indexRight && index == k;
+		worstFraction = std::fmax(worstFraction, std::fabs(FOCCheck::ToDouble(fraction) - 0.5));
+	}
+	char label[160];
+	std::snprintf(label, sizeof label, "SensorlessSmo the retune's cell is the interval of the rate %s", name);
+	FOCCheck::Expect(indexRight, label, __LINE__);
+	std::snprintf(label, sizeof label, "SensorlessSmo the retune's fraction is one half at the middle of each interval %s", name);
+	FOCCheck::Report(label, worstFraction, bound, __LINE__);
+}
+
+
 int main() {
+	LocateChecks<IQ<26, 64>, 5000000>("IQ26, top 5000 turn/s");
+	LocateChecks<IQ<28, 64>, 5000000>("IQ28, top 5000 turn/s");
+	LocateChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");
+	LocateChecks<float, 1150>("float, top 1.15 turn/s");
 	IndexChecks<float, 1150>("float, top 1.15 turn/s");
 	IndexChecks<double, 1150>("double, top 1.15 turn/s");
 	IndexChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");
