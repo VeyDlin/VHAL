@@ -432,6 +432,21 @@ void TestScanStopsWhenListIsFull() {
 }
 
 
+// The bus never frees, so the wait for it runs out its timeout and CheckDevice reports busy without starting a transfer.
+void TestCheckDeviceTimesOutWhileBusStaysBusy() {
+	ResetCase();
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	regs.SR2 = I2C_SR2_BUSY;
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::busy);
+	EXPECT(System::GetTick() - begin >= 20);
+	EXPECT_EQ(simStartCount, 0);
+}
+
+
+
 void TestCheckDeviceRetriesRepeatCount() {
 	ResetCase();
 	I2CAdapterF4 adapter(&regs, 42000000);
@@ -627,6 +642,7 @@ void TestFastPlusIsRefusedBeforeHooks() {
 
 int main() {
 	TestClockSpeedIsInHertz();
+	TestCheckDeviceTimesOutWhileBusStaysBusy();
 	TestAsyncReadWithRegisterThreeBytes();
 	TestAsyncReadOneByte();
 	TestAsyncReadTwoBytes();

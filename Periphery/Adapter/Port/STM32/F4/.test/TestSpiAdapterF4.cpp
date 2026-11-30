@@ -131,6 +131,31 @@ void TestBlockingMasterReadRunsClock() {
 
 
 
+// The adapter in slave mode, which only receives when the master clocks a byte in. The test sets the mode through this subclass.
+class SlaveAdapter : public SPIAdapterF4 {
+public:
+	SlaveAdapter(SPI_TypeDef *spi): SPIAdapterF4(spi) {
+		parameters.mode = Mode::Slave;
+	}
+};
+
+
+// A slave read waits for a byte the master never clocks in. The wait for the receive register runs out its timeout, and the
+// read gives up. The wait counts its ticks in flag reads, so the tick moved by at least the timeout.
+void TestSlaveReadTimesOutWithoutMasterClock() {
+	ResetCase();
+	SlaveAdapter adapter(&regs);
+	adapter.SetTimeout(20);
+	uint8 buffer[1] = { 0 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.ReadArray<uint8>(buffer, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+	EXPECT(simSpiWritten.empty());
+}
+
+
+
 // A single Read() is a master read of one byte: the byte is clocked out as 0xFF, and the byte that comes back is returned.
 void TestSingleReadClocksOneByte() {
 	ResetCase();
@@ -200,6 +225,7 @@ int main() {
 	TestOverrunDuringReadIsReported();
 	TestSizesAboveSixteenBitsAreRefused();
 	TestBlockingMasterReadRunsClock();
+	TestSlaveReadTimesOutWithoutMasterClock();
 	TestSingleReadClocksOneByte();
 	TestAsyncReadClocksAndFillsBuffer();
 	TestStopContinuousReceiveKeepsWriteRunning();

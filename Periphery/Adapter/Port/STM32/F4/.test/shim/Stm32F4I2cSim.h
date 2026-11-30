@@ -6,6 +6,7 @@
 // byte, which clears START as the hardware does. In auto mode, START raises SB and the address byte acknowledges or refuses
 // the device through ADDR or AF, so the blocking CheckDevice and Scan run unchanged.
 #include <System/System.h>
+#include <SimTick.h>
 #include <deque>
 #include <vector>
 
@@ -114,14 +115,40 @@ struct SimDataRegister {
 };
 
 
+// A status register. A read advances the tick, since a wait loop reads it on every pass; a write and a bit operation do not.
+struct SimStatusRegister {
+	uint32 value = 0;
+
+	SimStatusRegister& operator=(uint32 newValue) {
+		value = newValue;
+		return *this;
+	}
+
+	SimStatusRegister& operator|=(uint32 bits) {
+		value |= bits;
+		return *this;
+	}
+
+	SimStatusRegister& operator&=(uint32 bits) {
+		value &= bits;
+		return *this;
+	}
+
+	operator uint32() const {
+		SimStepTick();
+		return value;
+	}
+};
+
+
 struct I2C_TypeDef {
 	SimControlRegister CR1;
 	uint32 CR2 = 0;
 	uint32 OAR1 = 0;
 	uint32 OAR2 = 0;
 	SimDataRegister DR;
-	uint32 SR1 = 0;
-	uint32 SR2 = 0;
+	SimStatusRegister SR1;
+	SimStatusRegister SR2;
 	uint32 CCR = 0;
 	uint32 TRISE = 0;
 	uint32 FLTR = 0;
