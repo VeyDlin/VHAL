@@ -82,12 +82,14 @@ Each module has one role. The steps of one tick run by role, in this order:
 
 | Order | Role | Module |
 |---|---|---|
-| 1 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
-| 2 | `sensing` | `CurrentSense`, `Alignment` |
-| 3 | `loops` | `Position`, `SpeedLoop`, `SpeedScale`, `FieldWeakening`, `Mtpa` (in that order: the position sets the speed reference before the speed controller runs, the field weakening bounds the q reference, and Mtpa then sets the d reference from that bounded q reference) |
-| 4 | `torque` | `VoltageMode`, `CurrentLoop` (one of the two) |
-| 5 | `modulation` | `SinePwm`, `SpaceVector` |
-| 6 | `bus` | `BusCompensation` |
+| 1 | `currents` | `CurrentSense` (it reads the raw phase currents and no angle, so it runs before the angle source) |
+| 2 | `angleSource` | `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` |
+| 3 | `angleJoin` | none yet |
+| 4 | `sensing` | `Alignment` |
+| 5 | `loops` | `Position`, `SpeedLoop`, `SpeedScale`, `FieldWeakening`, `Mtpa` (in that order: the position sets the speed reference before the speed controller runs, the field weakening bounds the q reference, and Mtpa then sets the d reference from that bounded q reference) |
+| 6 | `torque` | `VoltageMode`, `CurrentLoop` (one of the two) |
+| 7 | `modulation` | `SinePwm`, `SpaceVector` |
+| 8 | `bus` | `BusCompensation` |
 
 Within a role, the steps run in the order of `ModuleList`. A module of role `option` (`ZeroOffset`, `LibraryTrig`, `Decoupling`) has no
 step of its own; `CurrentLoop` reads the decoupling terms when it is given.

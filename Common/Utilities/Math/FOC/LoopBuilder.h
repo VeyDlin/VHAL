@@ -17,10 +17,12 @@
 namespace FOC {
 
 
-// The part a module plays in the loop. The steps run in the order of the roles: the angle source first, then sensing, the loops,
-// the torque path, the modulation and the bus. An option has no step of its own.
+// The part a module plays in the loop. The steps run in the order of the roles: the currents first, then the angle source, the angle
+// join, sensing, the loops, the torque path, the modulation and the bus. An option has no step of its own.
 enum class Role {
+	currents,
 	angleSource,
+	angleJoin,
 	sensing,
 	loops,
 	torque,

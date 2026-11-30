@@ -76,6 +76,20 @@ struct StepOrder<Chain, TypeList::List<Tags...>> {
 	}
 
 
+	// One tick: the steps of every role, in the order of the roles.
+	template<typename Step>
+	static constexpr void Tick(Step& step) {
+		Run<Role::currents>(step);
+		Run<Role::angleSource>(step);
+		Run<Role::angleJoin>(step);
+		Run<Role::sensing>(step);
+		Run<Role::loops>(step);
+		Run<Role::torque>(step);
+		Run<Role::modulation>(step);
+		Run<Role::bus>(step);
+	}
+
+
 	template<typename Step>
 	static constexpr void All(Step& step) {
 		(AllOne<Tags>(step), ...);
