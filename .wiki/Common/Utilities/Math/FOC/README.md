@@ -669,6 +669,7 @@ The closed-loop tests run the loops on the simulated plant of the sourced maxon 
 
 The scenarios compare each loop with an exact discrete model of the same loop (`Common/Utilities/Math/FOC/.test/ClosedLoopModel.h`): the library's controllers mirrored tick by tick in double, with the q plant held over each tick by the matrix exponential. A run differs from the model by the terms the model does not have: the d-current cross terms of the q equation, the Runge-Kutta integrator of the plant, and the rounding of the number type. Each term is bounded before the run, and its effect on a sample is bounded by its size times the l1 sum of the model's impulse response over the earlier ticks. The model has no clamp, so the four linear scenarios (speed step, load step, heavy inertia and position) also check that on no tick does a PI output or a PI integrator reach its limit, the voltage vector reach the modulator's circle of radius 1/2, or the inverter limit act. The integrator is read with the controller's `GetIntegral`.
 
+- `TestLoopHandover.cpp`: the angle handover ([Handover](Modules/Angle/Handover.md)) from an open-loop start to a scripted absolute sensor, in float, double and IQ<24, 64>: the ramp against the acceleration, the join (the joined angle, the measured angle, the speed of each period and the decoupling's steps across the switch, with a quarter-turn load offset), the speed controller's release, the rule's count, the timeout, the refusals, Start and Reset, the references without a speed loop, and the zero offset and the readiness wiring of a `SensorlessSmo` run source (the readout only). The rule against a plant-driven `SensorlessSmo` run source is not in this set.
 - `TestClosedSpeedStep.cpp`: a speed step of 40 rad/s on the speed loop over the current loop, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model. The overshoot, the 10 to 90 percent rise and the settling are within the bounds of the model's crossings.
 - `TestClosedLoadStep.cpp`: the speed step with a 2 mN m load torque opposing the rotation from 0.6 s, in double, float and IQ<24, 64>. Every sample is within its bound. The dip depth and time and the return to 1 percent of the reference are within the bounds of the model's.
 - `TestClosedHeavyInertia.cpp`: the rotor inertia times 20 with the speed gains of the speed step, for 5 s, in double, float and IQ<24, 64>. Every speed sample is within its bound of the model, and the model's response to a disturbance decays (the loop is stable).
@@ -686,7 +687,7 @@ The scenarios compare each loop with an exact discrete model of the same loop (`
 
   The ellipse has no resistance (FieldWeakening.h), so the voltage stays 0.41 percent above the limit at the operating point, the stator drop it leaves out. That excess is at most 2 percent up to 1.8 times the base speed, a fact of the ellipse without resistance.
 
-Not built: the open-loop start followed by a switch to the absolute sensor, since the builder takes one angle source. Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
+Mtpa does not apply to this set, a surface machine (Ld = Lq); field weakening does.
 
 ## Complete Examples
 

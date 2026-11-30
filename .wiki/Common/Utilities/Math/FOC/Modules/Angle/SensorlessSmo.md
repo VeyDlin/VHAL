@@ -3,7 +3,8 @@
 The electrical angle of a PMSM without a position sensor, from a sliding mode current observer. The observer estimates the back EMF
 from the stator voltage and the two-phase current, and its angle is the angle of the back EMF. The observer's angle lags the electrical
 angle by a phase that depends on the speed; the module removes that lag with the observer's transfer, read from a table at each speed
-period. The module is the angle source of a loop, so a loop has one of `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` or `SensorlessSmo`.
+period. The module is the angle source of a loop, or the run source of a [handover](Handover.md) from `OpenLoop`. Without a handover a loop has one
+of `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` or `SensorlessSmo`.
 It needs `CurrentSense`. Header: `Common/Utilities/Math/FOC/Modules/Angle/SensorlessSmo.h`.
 
 ```cpp
@@ -40,7 +41,7 @@ void Tick() {
 ```
 
 The loop is constant-initialized, so it can be `constinit`. The estimate needs a back EMF, so the module gives no angle at standstill
-and at low speed (see Limits). The start from rest needs another angle source, since the module's estimate does not exist there.
+and at low speed (see Limits). The start from rest is the start source of a [handover](Handover.md), since the module's estimate does not exist there.
 
 ## Methods
 
@@ -208,7 +209,7 @@ module that builds the table again; that option is not built.
 
 - Standstill and low speed. The back EMF is proportional to the speed, so the estimate is noise below some speed. The closed-loop test
   runs at 300 rad/s mechanical. `IsConverged` is false below `minElectricalSpeed`, so a noisy estimate at rest does not read as converged.
-  The start from rest needs another angle source.
+  The start from rest needs the start source of a [handover](Handover.md).
 - Boundary layer. The transfer and the compensation are the linear model's, valid while `|err| < E0`.
 - Speed above the top. The table holds its last entry above `topElectricalSpeed`, so the compensation is then the top's, not the
   transfer's at the true speed. Choose the top above the drive's speed.

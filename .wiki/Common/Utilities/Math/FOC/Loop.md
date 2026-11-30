@@ -92,9 +92,11 @@ The setters of a module are present only when the module is in the chain: a loop
 | Module | Role | Page |
 |---|---|---|
 | `AbsoluteSensor(polePairs)`, `Zero(turns)` | angle source | [AbsoluteSensor](Modules/Angle/AbsoluteSensor.md) |
+| `Handover(HandoverConfig)` | angle join | [Handover](Modules/Angle/Handover.md) |
 | `VoltageMode()` | torque path | [VoltageMode](Modules/Torque/VoltageMode.md) |
 | `SinePwm()` | modulator | [SinePwm](Modules/Modulation/SinePwm.md) |
 | `LibraryTrig()` | option, float only | [LibraryTrig](Modules/Option/LibraryTrig.md) |
 
-The chain must hold one angle source, one torque path and one modulator. A refused chain does not compile, and the message names the
+The chain must hold one angle source (two with a [Handover](Modules/Angle/Handover.md): a start source and a run source), one torque
+path and one modulator. A refused chain does not compile, and the message names the
 module, for example `FOC: the loop needs one modulator`.
