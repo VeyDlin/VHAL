@@ -140,16 +140,16 @@ model. At 300 rad/s mechanical on the maxon EC 45 flat 251601 set (`Kslf` 0.25, 
   drive reaches.
 
 Interpolation bound. Linear interpolation between two entries one step apart errs by at most `h^2 / 8` times the largest `|lag''|` on the
-step. The bound on `|lag''|` is derived from the transfer's factors. The second derivative of the phase of a factor `Q - r`, with `r` a root
-inside the unit circle, is at most `(2 pi)^2 |r| / (1 - |r|)^2` in the speed (turns per tick). The factor `R + j W Ls` contributes the
-second derivative of `atan(alpha w)`, with `alpha = 2 pi fs Ls / Rs`, at most `0.6495 alpha`. The denominator `den(Q)` is monic with real
-coefficients, so its phase is the sum of the phases of its two roots, `den(Q) = (Q - r1)(Q - r2)`. Together:
-
-    sup |lag''| <= 2 pi F / (1 - F)^2 + 0.6495 alpha / (2 pi) + 2 pi (|r1| / (1 - |r1|)^2 + |r2| / (1 - |r2|)^2),
-
-and the bound is `B = h^2 / 8 sup |lag''|`. The build computes `sup |lag''|` from the configuration: the closed form of the second derivative
-(from the roots of the quadratic `den`) on a grid of 4096 points, plus half a grid step times a bound of the third derivative. The
-bound is `B`, which the build requires to be at most 2^-20 turn. It also
+step, with `h` the step (the top speed over the number of intervals). The build takes `sup |lag''|` over the speed range in two parts. The
+second derivative of the lag is written in closed form from the transfer: the roots `r1`, `r2` of the denominator `den(Q)` and the pole `F`
+of the transfer's `Q - F` factor, and the `atan` of the factor `R + j W Ls` (with `alpha = 2 pi fs Ls / Rs`). It is evaluated at each point
+of a grid of 4096 points, and the largest magnitude there is the first part. The second part is half a grid step times a bound on the third
+derivative, `|lag'''|`. That bound adds, for each root or pole `a` with `m = |a| < 1`, the third derivative of the phase of `Q - a` on the
+unit circle, at most `(2 pi)^3 m (1 + m) / (1 - m)^3`, and for the `atan` term at most `2 alpha^3`; the sum is divided by `2 pi`, because the
+lag is the phase over `2 pi`. The bound on the interpolation error is `B = h^2 / 8 sup |lag''|`, and the build requires `B` to be at most
+2^-20 turn. The bound is conservative near a root close to the unit circle: the factor `(1 - m)^-3` is large there, while the true third
+derivative is smaller. In the reviewer's `FilterGain` configuration, with a root near the circle, the bound is about 2000 times the largest
+third derivative, so `B` is above 2^-20 and the build refuses the configuration rather than accepting a larger table error. The build also
 checks, at four interior points per step, that the interpolated lag is within `B` of the exact lag: a sample check of the derivation, not the
 bound itself. A configuration whose roots are not inside the unit circle is refused (the transfer is then not a stable model).
 
