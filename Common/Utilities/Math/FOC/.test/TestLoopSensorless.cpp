@@ -8,38 +8,45 @@
 #include <cstdio>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <type_traits>
 
 
-// Host checks of the sensorless angle (SensorlessSmo) and of its per-tick estimator (SensorlessEstimator). The motor and the bases
-// are those of the observer's own checks (TestFOCEstimators.cpp): Rs 2, Ls 0.2, Ib 4/311, Vb 1, and a sample rate of 10 kHz. The
-// observer gains are Kslide 0.5 and E0 0.5, Kslf 0.1 (0.25 and 0.5 in the transfer checks); psi is 0.001 Wb, the converged fraction 0.5,
-// the speed period 40 ticks, and the transfer table covers the speed up to 200 electrical turns per second (0.02 turn per tick).
+// Host checks of the sensorless angle (SensorlessSmo) and of its per-tick estimator (SensorlessEstimator). The motor is the maxon EC 45
+// flat 251601 set (Rs 0.515 ohm, Ls 0.286 mH, flux 2.41 mWb) with the bases 24 V and 10 A, a sample rate of 10 kHz. The observer gains
+// are Kslide 0.5 and E0 0.5, Kslf 0.1 (0.25 and 0.5 in the transfer checks); the converged fraction is 0.5, the speed period 40 ticks,
+// the transfer table covers the speed up to 200 electrical turns per second (0.02 turn per tick) and IsConverged needs at least 10 turns
+// per second.
 //
-// (a) The uncompensated angle is the observer's angle. Each run feeds the same quantized inputs to the module's estimator and to a
-//     double observer of the same constants and gains, the voltage through InversePark. A float and an IQ<24, 64> differ from the
-//     double by their rounding; the bounds are the observer's own (TestFOCEstimators.cpp: 1e-5 turn for float and IQ24), since the
-//     inputs are of the same size. A double estimator has no rounding of its own: its bound is 1e-9 turn.
-// (b) The compensation is the lag of the transfer T (SensorlessSmo.h), read from the table at the speed: the estimator's compensated
-//     angle minus its uncompensated one must equal -arg T / 2 pi, computed here in double from the closed form, at w from 0.001 to 0.015
-//     turn per tick. The table is interpolated, so its error is a term of the bound: B, the table's interpolation bound of the build
-//     (SmoExactTable::lagBound, 2.288e-5 turn for this configuration). The bound is B plus the number type's term: float 1e-6 turn
-//     (the derivation gives about 4e-7: the retune is an index and an interpolation of rounded entries, with about one rounding of
-//     2^-24 per entry, which is 6e-8 turn, and the table entries are the closed form rounded once), IQ24 3e-6 turn, double 1e-9 turn.
-// (b') The transfer itself: the table's lag and |T| at the speed against the closed form, for three filter gains (0.1, 0.25 and 0.5),
-//     and the estimator fed the discrete plant with a rotating back EMF (no voltage, the plant I_k = F I_{k-1} - G c E_{k-1} in double)
-//     against T E_k. The bounds are the table's interpolation bound of that gain (SmoExactTable::lagBound and magnitudeBound) plus the
-//     number type's term: 1e-5 for float and IQ24, 1e-9 for double (the observer's class of TestFOCEstimators.cpp, and the rounding of
-//     the entries).
-// (b'') The table's symmetry and its end: the lag is odd in the speed (a negative speed gives the negated lag, bit for bit), the
-//     magnitude is even, zero speed gives zero lag, and a speed at or above the top gives the last entry.
+// (a) The uncompensated angle is the observer's angle: the estimator's angle against a double observer of the same constants and gains,
+//     fed the same quantized inputs. A float and an IQ<24, 64> differ from the double by their rounding; the bounds are the observer's
+//     own (TestFOCEstimators.cpp: 1e-5 turn for float and IQ24), since the inputs are of the same size. A double estimator has no rounding
+//     of its own: its bound is 1e-9 turn.
+// (b) The compensation is the lag of the transfer T (SensorlessSmo.h) read from the table at the speed: the estimator's compensated angle
+//     minus its uncompensated one must equal -arg T / 2 pi, computed here in double from the closed form, at w from 0.001 to 0.015 turn
+//     per tick. The table is linearly interpolated, so the bound has the table's interpolation bound B (SmoExactTable::lagBound, derived
+//     in the header: 1.07e-6 turn for this configuration) and, for the number type, the rounding of the entries and of the retune's
+//     index and interpolation: float 1e-6 turn (the derivation: about 2e-6 rad of the transfer's phase at the entries' rounding, 3e-7 turn,
+//     and the atan2 of Math/Trig.h at 5e-7 rad, 8e-8 turn: 4e-7 turn, rounded up to 1e-6), IQ24 3e-6 turn (the IQ atan2 of the observer,
+//     1.15e-5 rad, 1.8e-6 turn, on top of the same), and double 1e-9 turn.
+// (b') The table against the closed form, at three filter gains (0.1, 0.25 and 0.5): the lag at the speeds of the checks against
+//     -arg T / 2 pi, bounded by the table's interpolation bound of that gain plus the number type's term above (1e-5 for float and IQ24,
+//     1e-9 for double), and the estimator fed the discrete plant with a rotating back EMF (no voltage; I_k = F I_{k-1} - G c E_{k-1} in
+//     double) against T E_k in per unit, with the same terms (1e-5 and 1e-9).
+// (b'') The table's symmetry and end, exact: the lag of -w is the negation of the lag of w, zero speed gives zero lag, and a speed at or
+//       above the top gives the last entry.
+// (b''') The derived second-derivative bound: the largest second difference of the exact lag over the speed range (a finite-difference
+//        estimate of sup |lag''|) is at most the bound the build derives (SmoExactTable::lagSecondBound).
 // (c) The speed estimate on a known angle sequence. The angle advances by w0 = 0.0123 turn per tick from 0.9, across the wrap. The
-//     wrapped differences telescope, so each speed period's sum is 40 w0 = 0.492 turn, with the error of the two quantized end
-//     points (at most one ulp of the angle, 2^-24 in float and IQ24) and the float additions of the sum (40 additions of values at most
-//     0.5, each at most 2^-26 in float: 6e-7). Float: 2^-24 + 6e-7 + 2^-25 (the wrap's subtraction) = 7e-7, bound 1e-6 turn. IQ24: the sums
-//     are exact, two LSB (2^-23 = 1.2e-7) bound. Double: 1e-12.
-// (d) The readouts are cleared by Stop and Start, and by a non-finite tick (Halt); the run-time gain setters do not exist (the table
-//     depends on the gains, so the gains are build-time values).
+//     wrapped differences telescope, so each speed period's sum is 40 w0 = 0.492 turn, with the error of the two quantized end points
+//     (at most one ulp of the angle, 2^-24 in float and IQ24) and the float additions of the sum (40 additions of values at most 0.5, each
+//     at most 2^-26 in float: 6e-7). Float: 2^-24 + 6e-7 + 2^-25 (the wrap's subtraction) = 7e-7, bound 1e-6 turn. IQ24: the sums are
+//     exact, two LSB (2^-23 = 1.2e-7) bound. Double: 1e-12.
+// (d) IsConverged needs the speed floor. A DC current of 0.1 per unit with white noise of 1e-4 per unit and no voltage is a steady
+//     observer state with no rotation: the speed estimate is what the noise makes of it, and the back-EMF magnitude test is met by the
+//     noise often. IsConverged must be false on every tick of the run after the observer settles (the floor is 10 turns per second, and
+//     the noise's speed is far below it).
+// (e) Stop and Start, and a non-finite tick, clear the readouts.
 
 namespace {
 
@@ -51,22 +58,23 @@ constexpr int speedRatio = 40;
 constexpr FOC::SmoConfig SmoTestConfig(double filterGain) {
 	return FOC::SmoConfig{
 		.sampleRate = 10000.0,
-		.voltageBase = 1.0,
-		.currentBase = 4.0 / 311.0,
-		.resistance = 2.0,
-		.inductance = 0.2,
+		.voltageBase = 24.0,
+		.currentBase = 10.0,
+		.resistance = 0.515,
+		.inductance = 0.286e-3,
 		.slidingGain = 0.5,
 		.filterGain = filterGain,
 		.errorLimit = 0.5,
-		.fluxLinkage = 0.001,
+		.fluxLinkage = 2.41e-3,
 		.convergedFraction = 0.5,
 		.speedRatio = 40,
-		.topElectricalSpeed = 200.0
+		.topElectricalSpeed = 200.0,
+		.minElectricalSpeed = 10.0
 	};
 }
 
 
-// The loops of the three filter gains (in percent), and the builders they are made of: a builder is constexpr, so its table is too.
+// The loops of the filter gains (in percent). Each builder is constexpr, so its table is too.
 template<typename T, int Percent>
 constexpr auto smoBuilder = FOC::LoopBuilder<T>().SensorlessSmo(SmoTestConfig(Percent / 100.0)).CurrentSense().VoltageMode().SinePwm();
 
@@ -88,15 +96,15 @@ const FOC::SmoTransferTable<T>& TableOf() {
 }
 
 
-// The table's interpolation bound of the filter gain of the percent (the lag and the magnitude), from the exact table of the build.
+// The exact table of the build for the filter gain of the percent: the bounds of the interpolation and the minimum.
 template<int Percent>
 constexpr FOC::SmoExactTable ExactOf() {
 	return FOC::SmoExactTable::Build(SmoTestConfig(Percent / 100.0));
 }
 
 
-template<typename Loop>
-auto& EstimatorOf(Loop& loop) {
+template<typename T, typename Loop>
+FOC::SensorlessEstimator<T>& EstimatorOf(Loop& loop) {
 	return FOC::LoopAccess::template DataOf<FOC::Tag::SensorlessSmo>(loop).estimator;
 }
 
@@ -106,7 +114,7 @@ auto& EstimatorOf(Loop& loop) {
 template<typename T>
 void UncompensatedChecks(const char* name, double bound) {
 	Drive<T> loop;
-	FOC::SensorlessEstimator<T>& estimator = EstimatorOf(loop);
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
 	const FOC::SmoTransferTable<T>& table = TableOf<T, 10>();
 	SlidingModeObserver<double> reference;
 	reference.constants.Fsmopos = FOCCheck::ToDouble(estimator.observer.constants.Fsmopos);
@@ -141,7 +149,8 @@ void UncompensatedChecks(const char* name, double bound) {
 }
 
 
-// The motor and the observer of the unit checks, in double, from the values of the configuration: F, G and the plant's factor c.
+// The discrete plant of the observer at the electrical frequency w (turns per tick), in double, from the configuration of the test:
+// F = exp(-Rs Ts / Ls), G = Vb / (Ib Rs) (1 - F), Q = exp(j 2 pi w), c = Rs (Q - F) / ((Rs + j W Ls)(1 - F)), W = 2 pi w / Ts.
 struct TransferReference {
 	std::complex<double> q;
 	std::complex<double> factor;
@@ -150,14 +159,12 @@ struct TransferReference {
 };
 
 
-// The discrete plant of the observer at the electrical frequency w (turns per tick), in double: F = exp(-Rs Ts / Ls),
-// G = Vb / (Ib Rs) (1 - F), Q = exp(j 2 pi w), c = Rs (Q - F) / ((Rs + j W Ls)(1 - F)) with W = 2 pi w / Ts.
 TransferReference PlantAt(double w) {
 	const double ts = 1.0 / 10000.0;
-	const double rs = 2.0;
-	const double ls = 0.2;
-	const double ib = 4.0 / 311.0;
-	const double vb = 1.0;
+	const double rs = 0.515;
+	const double ls = 0.286e-3;
+	const double ib = 10.0;
+	const double vb = 24.0;
 	TransferReference reference;
 	reference.f = std::exp(-rs * ts / ls);
 	reference.g = vb / ib / rs * (1.0 - reference.f);
@@ -191,7 +198,7 @@ double TransferLagTurns(double filterGain, double w) {
 template<typename T>
 void CompensationChecks(const char* name, double bound) {
 	Drive<T> loop;
-	FOC::SensorlessEstimator<T>& estimator = EstimatorOf(loop);
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
 	const FOC::SmoTransferTable<T>& table = TableOf<T, 10>();
 	const double filterGain = FOCCheck::ToDouble(estimator.observer.Kslf);
 	const double frequencies[] = {0.001, 0.002, 0.005, 0.010, 0.015};
@@ -222,22 +229,20 @@ void CompensationChecks(const char* name, double bound) {
 }
 
 
-// (b') The table against the closed form at three filter gains, and the estimator over a rotating EMF against T.
+// (b') The table against the closed form at a filter gain of the percent, and the estimator over a rotating EMF against T.
 template<typename T, int Percent>
 void TransferChecks(const char* name, double extra) {
 	DriveK<T, Percent> loop;
-	FOC::SensorlessEstimator<T>& estimator = EstimatorOf(loop);
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
 	const FOC::SmoTransferTable<T>& table = TableOf<T, Percent>();
 	const double filterGain = Percent / 100.0;
 	const double lagBound = ExactOf<Percent>().lagBound + extra;
-	const double magnitudeBound = ExactOf<Percent>().magnitudeBound + extra;
 	const double frequencies[] = {0.002, 0.01, 0.0191};
 	const double emf = 0.1;
 	const int ticks = 6000;
 	const int window = 1000;
 
 	double maxLag = 0;
-	double maxMagnitude = 0;
 	double maxPoint = 0;
 	for (double w : frequencies) {
 		estimator.Reset();
@@ -245,7 +250,6 @@ void TransferChecks(const char* name, double extra) {
 		estimator.Retune(table);
 		const std::complex<double> predicted = TransferAt(w, filterGain, 0.5);
 		maxLag = std::fmax(maxLag, std::fabs(FOCCheck::ToDouble(estimator.lagTurns) + std::arg(predicted) / (2.0 * pi)));
-		maxMagnitude = std::fmax(maxMagnitude, std::fabs(FOCCheck::ToDouble(estimator.transferMagnitude) - std::abs(predicted)));
 
 		// The discrete plant with the rotating EMF E_k = emf exp(j 2 pi w k), in double: the current of the tick from the EMF of the last.
 		const TransferReference plant = PlantAt(w);
@@ -269,39 +273,32 @@ void TransferChecks(const char* name, double extra) {
 	char label[160];
 	std::snprintf(label, sizeof label, "SensorlessSmo table lag equals the closed form, K %.2f %s", filterGain, name);
 	FOCCheck::Report(label, maxLag, lagBound, __LINE__);
-	std::snprintf(label, sizeof label, "SensorlessSmo table magnitude equals the closed form, K %.2f %s", filterGain, name);
-	FOCCheck::Report(label, maxMagnitude, magnitudeBound, __LINE__);
 	std::snprintf(label, sizeof label, "SensorlessSmo observer e equals T E over a rotating EMF, K %.2f %s", filterGain, name);
 	FOCCheck::Report(label, maxPoint, extra, __LINE__);
 }
 
 
-// (b'') The table's symmetry and end, exact: the lag of -w is the negation of the lag of w, the magnitudes are equal, zero speed gives zero
-//       lag, and a speed at or above the top gives the last entry.
+// (b'') The table's symmetry and end, exact: the lag of -w is the negation of the lag of w, zero speed gives zero lag, and a speed at or
+//       above the top gives the last entry.
 template<typename T>
 void TableChecks(const char* name) {
 	Drive<T> loop;
-	FOC::SensorlessEstimator<T>& estimator = EstimatorOf(loop);
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
 	const FOC::SmoTransferTable<T>& table = TableOf<T, 10>();
 	bool oddLag = true;
-	bool evenMagnitude = true;
 	for (double w : {0.0005, 0.004, 0.0123, 0.019}) {
 		estimator.measure.Reset();
 		estimator.measure.speed = FOCCheck::FromDouble<T>(w * speedRatio);
 		estimator.Retune(table);
 		const T positiveLag = estimator.lagTurns;
-		const T positiveMagnitude = estimator.transferMagnitude;
 		estimator.measure.Reset();
 		estimator.measure.speed = FOCCheck::FromDouble<T>(-w * speedRatio);
 		estimator.Retune(table);
 		oddLag = oddLag && estimator.lagTurns == -positiveLag;
-		evenMagnitude = evenMagnitude && estimator.transferMagnitude == positiveMagnitude;
 	}
 	char label[128];
 	std::snprintf(label, sizeof label, "SensorlessSmo the lag is odd in the speed %s", name);
 	FOCCheck::Expect(oddLag, label, __LINE__);
-	std::snprintf(label, sizeof label, "SensorlessSmo the magnitude is even in the speed %s", name);
-	FOCCheck::Expect(evenMagnitude, label, __LINE__);
 
 	estimator.measure.Reset();
 	estimator.Retune(table);
@@ -312,8 +309,27 @@ void TableChecks(const char* name) {
 	estimator.measure.speed = FOCCheck::FromDouble<T>(0.5 * speedRatio);
 	estimator.Retune(table);
 	std::snprintf(label, sizeof label, "SensorlessSmo a speed above the top holds the last entry %s", name);
-	FOCCheck::Expect(estimator.lagTurns == table.lag[FOC::transferTableSteps]
-		&& estimator.transferMagnitude == table.magnitude[FOC::transferTableSteps], label, __LINE__);
+	FOCCheck::Expect(estimator.lagTurns == table.lag[FOC::transferTableSteps], label, __LINE__);
+}
+
+
+// (b''') The derived second-derivative bound against a finite-difference estimate of the largest |lag''| of the exact lag over the range.
+void SecondBoundChecks() {
+	const FOC::SmoExactTable exact = ExactOf<10>();
+	const double top = exact.topTurnsPerTick;
+	const double step = 1e-6;
+	double largest = 0.0;
+	for (int i = 1; i < 4000; i++) {
+		const double w = top * static_cast<double>(i) / 4000.0;
+		const double second = (FOC::SmoExactTable::LagAt(SmoTestConfig(0.1), w + step)
+			- 2.0 * FOC::SmoExactTable::LagAt(SmoTestConfig(0.1), w)
+			+ FOC::SmoExactTable::LagAt(SmoTestConfig(0.1), w - step)) / (step * step);
+		largest = std::fmax(largest, std::fabs(second));
+	}
+	char label[128];
+	std::snprintf(label, sizeof label, "SensorlessSmo the derived bound on |lag''| holds over the range (%.4g)", exact.lagSecondBound);
+	FOCCheck::Expect(largest <= exact.lagSecondBound, label, __LINE__);
+	std::printf("SensorlessSmo finite-difference |lag''| %.4g against the derived bound %.4g\n", largest, exact.lagSecondBound);
 }
 
 
@@ -321,7 +337,7 @@ void TableChecks(const char* name) {
 template<typename T>
 void SpeedChecks(const char* name, double bound) {
 	Drive<T> loop;
-	FOC::SensorlessEstimator<T>& estimator = EstimatorOf(loop);
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
 	const double rate = 0.0123;
 	const double expected = speedRatio * rate;
 
@@ -351,7 +367,47 @@ void SpeedChecks(const char* name, double bound) {
 }
 
 
-// (d) Stop and Start, and a non-finite tick, clear the readouts; the state is non-zero before them.
+// (d) A DC current with white noise and no voltage: the observer is at rest, and IsConverged must be false on every tick after it settles.
+template<typename T>
+void SpeedFloorChecks(const char* name) {
+	Drive<T> loop;
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
+	const FOC::SmoTransferTable<T>& table = TableOf<T, 10>();
+	std::mt19937 generator(12345);
+	std::normal_distribution<double> gauss(0.0, 1e-4);
+	long convergedTicks = 0;
+	for (int k = 0; k < 20000; k++) {
+		const double dc = 0.1;
+		const T iAlpha = FOCCheck::FromDouble<T>(dc + gauss(generator));
+		const T iBeta = FOCCheck::FromDouble<T>(gauss(generator));
+		estimator.template Resolve<false>(T(0), T(0), T(0), iAlpha, iBeta, table);
+		if (k >= 2000 && estimator.IsConverged()) {
+			convergedTicks++;
+		}
+	}
+	char label[128];
+	std::snprintf(label, sizeof label, "SensorlessSmo IsConverged is false at rest (DC current with noise) %s", name);
+	FOCCheck::Expect(convergedTicks == 0, label, __LINE__);
+}
+
+
+// The minimum of |T| of the table is the least of the sampled values: it is at most the closed form at the table's grid.
+template<typename T>
+void MinimumChecks(const char* name) {
+	const FOC::SmoTransferTable<T>& table = TableOf<T, 10>();
+	bool below = true;
+	const double top = FOCCheck::ToDouble(table.topTurnsPerTick);
+	for (int i = 0; i <= 200; i++) {
+		const double w = top * static_cast<double>(i) / 200.0;
+		below = below && FOCCheck::ToDouble(table.minimumMagnitude) <= std::abs(TransferAt(w, 0.1, 0.5)) + 1e-9;
+	}
+	char label[128];
+	std::snprintf(label, sizeof label, "SensorlessSmo the minimum |T| is at most |T| on the range %s", name);
+	FOCCheck::Expect(below, label, __LINE__);
+}
+
+
+// (e) Stop and Start, and a non-finite tick, clear the readouts; the state is non-zero before them.
 template<typename T>
 void ClearChecks(const char* name) {
 	Drive<T> loop;
@@ -401,10 +457,10 @@ int main() {
 	UncompensatedChecks<IQ<24, 64>>("IQ24", 1e-5);
 	UncompensatedChecks<double>("double", 1e-9);
 
-	const double tableLag = ExactOf<10>().lagBound;
-	CompensationChecks<float>("float", 1e-6 + tableLag);
-	CompensationChecks<IQ<24, 64>>("IQ24", 3e-6 + tableLag);
-	CompensationChecks<double>("double", 1e-9 + tableLag);
+	const double tableBound = ExactOf<10>().lagBound;
+	CompensationChecks<float>("float", 1e-6 + tableBound);
+	CompensationChecks<IQ<24, 64>>("IQ24", 3e-6 + tableBound);
+	CompensationChecks<double>("double", 1e-9 + tableBound);
 
 	TransferChecks<float, 10>("float", 1e-5);
 	TransferChecks<float, 25>("float", 1e-5);
@@ -419,10 +475,17 @@ int main() {
 	TableChecks<float>("float");
 	TableChecks<IQ<24, 64>>("IQ24");
 	TableChecks<double>("double");
+	MinimumChecks<float>("float");
+	MinimumChecks<double>("double");
+	SecondBoundChecks();
 
 	SpeedChecks<float>("float", 1e-6);
 	SpeedChecks<IQ<24, 64>>("IQ24", 1.2e-7);
 	SpeedChecks<double>("double", 1e-12);
+
+	SpeedFloorChecks<float>("float");
+	SpeedFloorChecks<double>("double");
+	SpeedFloorChecks<IQ<24, 64>>("IQ24");
 
 	ClearChecks<float>("float");
 	ClearChecks<double>("double");

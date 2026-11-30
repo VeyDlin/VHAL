@@ -19,12 +19,15 @@
 //   plant: the RK4 integration with four substeps (h = 12.5 us) of the rotating EMF: per tick at most 4 h^5 / 120 * W^4 * (psi w / L)
 //     = 7e-10 A (W = 2400 rad/s, psi w / L = 2e4 A/s), over 4000 ticks 3e-6 A, about 1e-6 turn of angle at 0.8 pu. The term is 1e-6.
 //     Measured: 4 against 64 substeps differ by 3e-9 turn.
-//   table: the lag is the table's linear interpolation, with the interpolation bound B of the build (SmoExactTable::lagBound, 6.0e-7
-//     turn for this configuration: the step is 7.8e-4 turn per tick, and the bound is a quarter of the largest second difference).
-//   number type: float and IQ24 1e-5 turn (the observer's class, TestFOCEstimators.cpp); double 1e-9 turn.
+//   table: the lag is the table's linear interpolation, with the interpolation bound B of the build (SmoExactTable::lagBound, 1.59e-5
+//     turn for this configuration: 128 intervals, a step of 3.9e-4 turn per tick, and sup|lag''| of 836 from the derivation in the header).
+//   number type (derived): float 3e-7 turn, from the float rounding of the entries (2^-24 relative, 1e-8 turn for entries of 0.4), the
+//     float atan2 (5e-7 rad, 8e-8 turn), and the roundings of the sums and of the Fraction (6e-8 turn). IQ24 2.2e-6 turn: the IQ atan2 of
+//     the observer, 1.15e-5 rad (1.8e-6 turn, measured by the sweep of IQAtan2.h), and the same roundings. Double 1e-12 turn.
 //   boundary layer: inside it the observer is exactly the linear model of SensorlessSmo.h (no term). Its margin is checked in the test:
 //     E0 |den| / (|c| G |Q - 1 + K| |E|) > 1, with the values of the run.
-// So the bounds are 1.2e-5 + 1e-6 + B + (1e-5 for float and IQ24, 1e-9 for double), with the value of B of the build.
+// So the bounds are 1.2e-5 + 1e-6 + B + the number type's term (3e-7 float, 2.2e-6 IQ24, 1e-12 double), with B of the build.
+// The measured errors are 1.9e-6 (float), 3.8e-6 (IQ24) and 1.9e-6 (double): the IQ difference is the IQ atan2 term.
 namespace {
 
 
@@ -48,7 +51,8 @@ constexpr FOC::SmoConfig SpinConfig() {
 		.fluxLinkage = Simulation::MaxonEc45Flat251601::FluxLinkage,
 		.convergedFraction = 0.5,
 		.speedRatio = 40,
-		.topElectricalSpeed = 1000.0
+		.topElectricalSpeed = 1000.0,
+		.minElectricalSpeed = 50.0
 	};
 }
 
@@ -69,8 +73,8 @@ const FOC::SmoTransferTable<T>& TableOf() {
 }
 
 
-template<typename Loop>
-auto& EstimatorOf(Loop& loop) {
+template<typename T, typename Loop>
+FOC::SensorlessEstimator<T>& EstimatorOf(Loop& loop) {
 	return FOC::LoopAccess::template DataOf<FOC::Tag::SensorlessSmo>(loop).estimator;
 }
 
@@ -117,7 +121,7 @@ double BoundaryMargin(double w, double filterGain, double slidingGain, double er
 template<typename T>
 void SpinChecks(const char* name, double bound) {
 	Drive<T> loop;
-	FOC::SensorlessEstimator<T>& estimator = EstimatorOf(loop);
+	FOC::SensorlessEstimator<T>& estimator = EstimatorOf<T>(loop);
 	const FOC::SmoTransferTable<T>& table = TableOf<T>();
 	SpinPlant plant;
 
@@ -169,9 +173,9 @@ void SpinChecks(const char* name, double bound) {
 int main() {
 	// The table's bound of the build, a term of every bound below (a quarter of the largest second difference of the table).
 	const double tableBound = FOC::SmoExactTable::Build(SpinConfig()).lagBound;
-	SpinChecks<float>("float", 1.2e-5 + 1e-6 + tableBound + 1e-5);
-	SpinChecks<IQ<24, 64>>("IQ24", 1.2e-5 + 1e-6 + tableBound + 1e-5);
-	SpinChecks<double>("double", 1.2e-5 + 1e-6 + tableBound + 1e-9);
+	SpinChecks<float>("float", 1.2e-5 + 1e-6 + tableBound + 3e-7);
+	SpinChecks<IQ<24, 64>>("IQ24", 1.2e-5 + 1e-6 + tableBound + 2.2e-6);
+	SpinChecks<double>("double", 1.2e-5 + 1e-6 + tableBound + 1e-12);
 
 	return FOCCheck::Finish();
 }

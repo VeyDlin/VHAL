@@ -44,35 +44,51 @@
 //
 // Transfer. In the boundary layer (|err| < E0, so z is linear in the error) the steady state of the two equations at a phasor
 // amplitude E is
-//   T(Q) = e / E = c K Q D G / ((Q - F)(Q - 1 + K) + G D ((1 + K) Q - (1 - K))).
-// Its limit for large D is K c Q / ((1 + K) Q - (1 - K)); at w = 0 it is the real gain c D G / ((1 - F) + 2 G D), which tends to 1/2.
-// The phase of T is the lag of the observer's angle (the uncompensated angle lags the electrical angle by -arg T). The check against
-// the code is in TestLoopSensorless.cpp (TransferChecks): the estimator fed the discrete plant with a rotating back EMF agrees with T
-// to 1e-14 in double.
+//   T(Q) = e / E = c K Q D G / den(Q),   den(Q) = (Q - F)(Q - 1 + K) + G D ((1 + K) Q - (1 - K)) = Q^2 + b Q + c0,
+//   b = K - 1 - F + G D (1 + K),   c0 = (1 - K)(F - G D)   (a monic quadratic with real coefficients).
+// Its limit for large D is K c Q / ((1 + K) Q - (1 - K)). The phase of T is the lag of the observer's angle (the uncompensated angle
+// lags the electrical angle by -arg T). The check against the code is in TestLoopSensorless.cpp (TransferChecks): the estimator fed the
+// discrete plant with a rotating back EMF agrees with T to 1e-14 in double.
 //
-// Boundary layer. The steady error amplitude is |err| = |c| |E| G |Q - 1 + K| / |den|, with den the denominator of T. The linear model
-// holds while |err| < E0 on every sample, which is the sufficient condition |E| < E0 |den| / (|c| G |Q - 1 + K|), in per unit of Vb.
-// Above it the sliding term saturates and the transfer does not apply: that configuration is outside the model.
+// Boundary layer. The steady error amplitude is |err| = |c| |E| G |Q - 1 + K| / |den|. The linear model holds while |err| < E0 on every
+// sample, which is the sufficient condition |E| < E0 |den| / (|c| G |Q - 1 + K|), in per unit of Vb. Above it the sliding term saturates
+// and the transfer does not apply: that configuration is outside the model.
 //
-// The transfer table. T depends on the speed and on the gains, and the gains are build-time values, so T is a table of the lag
-// -arg T / (2 pi) (turns) and of |T| over the speed magnitude |w| from 0 to the top speed, computed at build in double and rounded once
-// to the number type. The table has N = transferTableSteps intervals of width h = top / N (turns per tick). The period's retune is an
-// index floor(|w| N / top) and a linear interpolation between two entries, in the number type; for |w| at or above the top the last
-// entry holds. The lag is odd in w (T(-w) is the conjugate of T(w), so arg T is odd), and |T| is even. The table is a constant of the
-// loop (flash): (N + 1) entries of the lag and of the magnitude, 2 (N + 1) words of the number type, 520 bytes for float and IQ24.
+// The transfer table. T depends on the speed and on the gains, and the gains are build-time values, so the lag -arg T / (2 pi) (turns)
+// over the speed magnitude |w| from 0 to the top speed is a table, computed at build in double and rounded once to the number type.
+// The table has N = transferTableSteps intervals of width h = top / N (turns per tick). The period's retune is an index and a linear
+// interpolation between two entries, in the number type; the index is the speed times the reciprocal of the top (a build-time value),
+// times the number of intervals. For |w| at
+// or above the top the last entry holds. The lag is odd in w (T(-w) is the conjugate of T(w), so arg T is odd).
 //
-// Interpolation bound. The error of linear interpolation between two entries a cell apart is at most h^2 / 8 times the largest |phase''|
-// on the cell. Its estimate here is max|phase''| about 2 max|D_i| / h^2, where D_i is the second difference of the exact table
-// (D_i = h^2 phase''(xi) for some xi in the cell pair, so |D_i| / h^2 is the size of phase'' on the cell, and the factor 2 is the margin
-// for the h^4 term). So the bound is B = max|D_i| / 4, for the lag and for the magnitude. The build checks it: at the midpoint of every
-// cell the interpolated value differs from the exact value by at most B (a constant expression that fails to compile otherwise).
+// Interpolation bound (derived). Linear interpolation between two entries a cell apart errs by at most h^2/8 times the largest |phi''|
+// on the cell, with phi = lag as a function of w. Each factor of arg T has a second derivative bounded by its roots' distances from the
+// unit circle:
+//   - arg(Q - r) for a root r with |r| < 1 has, in w, the second derivative (2 pi)^2 Re(r z / (z - r)^2) with z = Q, so it is at most
+//     (2 pi)^2 |r| / (1 - |r|)^2 (|z - r| is at least 1 - |r| on the circle);
+//   - arg(R + j W Ls) = atan(alpha w) with alpha = 2 pi fs Ls / Rs: the second derivative of atan(alpha w) is at most 0.6495 alpha, the
+//     maximum of 2 alpha^2 x / (1 + alpha^2 x^2)^2 at alpha x = 1 / sqrt3;
+//   - arg den = arg(Q - r1) + arg(Q - r2) for the roots of the quadratic den (both inside the unit circle, which the build requires);
+//   - the factor (Q - F) of c is a root F, and the root of R + j W Ls is the atan above.
+// Hence, for lag = -arg T / (2 pi):
+//   sup |lag''| <= 2 pi F / (1 - F)^2 + 0.6495 alpha / (2 pi) + 2 pi (|r1| / (1 - |r1|)^2 + |r2| / (1 - |r2|)^2),
+// and the interpolation bound is B = h^2 / 8 * sup|lag''|. The build evaluates sup|lag''| and B from the configuration; the build also
+// checks, at four interior points per cell, that the interpolated lag is within B of the exact lag (a sanity check of the derivation, not
+// the bound itself).
 //
-// Compensation. The module adds the interpolated lag (turns) to the observer's angle and wraps the sum with Fraction. The table is
-// read once per speed period, from the speed of the period that has ended. The cost of the retune is a comparison, a division, a
-// multiplication, one index and two interpolations of the number type; no library call.
+// Minimum magnitude. IsConverged needs a threshold on |T|. The threshold is the least |T| over the sampled range (the grid and four
+// interior points per cell), computed at build: a conservative threshold, since it is the smallest value the transfer takes at the
+// sampled speeds.
 //
-// IsConverged. The back EMF magnitude |e| (per unit of Vb) against the expected |e| = convergedFraction |T| psi W / Vb, held for
-// speedRatio ticks: |T| is the interpolated magnitude of the table.
+// Compensation. The module adds the interpolated lag (turns) to the observer's angle and wraps the sum with Fraction. The table is read
+// once per speed period, from the speed of the period that has ended; the magnitude of that speed is kept for the per-tick tests.
+//
+// IsConverged. The back EMF magnitude |e| (per unit of Vb) against the threshold convergedFraction psi W / Vb times the minimum |T|, held
+// for speedRatio ticks. It is true only when the held speed estimate is at least minElectricalSpeed: a DC current with noise and no
+// rotation meets the magnitude test, so the speed floor is what keeps a stopped rotor from reading as converged.
+//
+// The build checks the back-EMF Require with the largest |T| over the sampled range: the expected back EMF is at most that |T| times the
+// coefficient times half a turn per tick, and it must fit the number type.
 //
 // The compensated angle is the loop's angle; the uncompensated one is a readout. The gains are build-time values (SmoConfig): the
 // module has no run-time setter for them, since the table depends on them.
@@ -80,23 +96,24 @@ namespace FOC {
 
 
 // The number of intervals of the transfer table over the speed magnitude. The table has one more entry (the top speed).
-constexpr uint32 transferTableSteps = 64;
+constexpr uint32 transferTableSteps = 128;
 
 
 // The build-time values of the sensorless angle, in SI units except where said. Each value is checked by the builder.
 struct SmoConfig {
-	double sampleRate = 0;          // Hz, the rate of the ticks (Ts = 1 / sampleRate), at least 1
-	double voltageBase = 0;         // Vb, volts that 1.0 per unit of vd and vq means (the nominal bus)
-	double currentBase = 0;         // Ib, amperes that 1.0 per unit of the sensed current means
-	double resistance = 0;          // Rs, ohm, positive
-	double inductance = 0;          // Ls, henry, positive
-	double slidingGain = 0;         // Kslide, per unit, positive
-	double filterGain = 0;          // Kslf, in (0, 1]: the bandwidth of the back EMF filter
-	double errorLimit = 0;          // E0, per unit, positive: the saturation of the current error
-	double fluxLinkage = 0;         // psi, volt seconds (Wb), positive: used by IsConverged
-	double convergedFraction = 0;   // in (0, 1]: the fraction of the expected back EMF that IsConverged needs
-	uint32 speedRatio = 0;          // ticks in a speed period, at least 1
-	double topElectricalSpeed = 0;  // electrical turns per second: the transfer table covers the speed magnitude up to it
+	double sampleRate = 0;           // Hz, the rate of the ticks (Ts = 1 / sampleRate), at least 1
+	double voltageBase = 0;          // Vb, volts that 1.0 per unit of vd and vq means (the nominal bus)
+	double currentBase = 0;          // Ib, amperes that 1.0 per unit of the sensed current means
+	double resistance = 0;           // Rs, ohm, positive
+	double inductance = 0;           // Ls, henry, positive
+	double slidingGain = 0;          // Kslide, per unit, positive
+	double filterGain = 0;           // Kslf, in (0, 1]: the bandwidth of the back EMF filter
+	double errorLimit = 0;           // E0, per unit, positive: the saturation of the current error
+	double fluxLinkage = 0;          // psi, volt seconds (Wb), positive: used by IsConverged
+	double convergedFraction = 0;    // in (0, 1]: the fraction of the expected back EMF that IsConverged needs
+	uint32 speedRatio = 0;           // ticks in a speed period, at least 1
+	double topElectricalSpeed = 0;   // electrical turns per second: the transfer table covers the speed magnitude up to it
+	double minElectricalSpeed = 0;   // electrical turns per second, above zero and below the top: IsConverged needs the speed at least this
 };
 
 
@@ -124,24 +141,30 @@ struct SmoComplex {
 };
 
 
-// The transfer table of one loop: the top speed in turns per tick, and the lag and the magnitude of T at the speeds i top / N.
+// The transfer table of one loop, in the number type: the lag at the speeds i top / N, the top, the reciprocal of the top (so the retune
+// multiplies), the speed floor in turns per tick, and the least |T| over the sampled range.
 template<RealType T>
 struct SmoTransferTable {
 	T topTurnsPerTick = T(0);
+	T inverseTop = T(0);
+	T floorTurnsPerTick = T(0);
+	T minimumMagnitude = T(0);
 	std::array<T, transferTableSteps + 1> lag{};
-	std::array<T, transferTableSteps + 1> magnitude{};
 };
 
 
-// The exact table in double, with the bounds of the interpolation and the result of the midpoint check. It is built in constant
-// expressions only: the builder evaluates it, and its midpoint result is a Require of the builder.
+// The exact table in double, with the bounds and the checks of the build. It is built in constant expressions only.
 struct SmoExactTable {
 	std::array<double, transferTableSteps + 1> lag{};
-	std::array<double, transferTableSteps + 1> magnitude{};
 	double topTurnsPerTick = 0;
-	double lagBound = 0;
-	double magnitudeBound = 0;
-	bool midpointsWithin = false;
+	double inverseTop = 0;
+	double floorTurnsPerTick = 0;
+	double minimumMagnitude = 0;
+	double maximumMagnitude = 0;
+	double lagSecondBound = 0;   // sup |lag''| over the speed range, from the roots of the transfer (the header's derivation)
+	double lagBound = 0;         // B = h^2 / 8 * lagSecondBound, the interpolation bound of the lag
+	bool stable = false;         // the roots of den lie inside the unit circle, and F is in (0, 1)
+	bool samplesWithin = false;  // at four interior points per cell the interpolated lag is within B of the exact lag
 
 
 	static constexpr double Absolute(double value) {
@@ -190,37 +213,95 @@ struct SmoExactTable {
 	}
 
 
+	// The roots' term of the second-derivative bound for a root r of the monic quadratic: |r| / (1 - |r|)^2 (infinite when |r| >= 1).
+	static constexpr double RootTerm(double modulus) {
+		if (modulus >= 1.0) {
+			return 1.0e300;
+		}
+		return modulus / ((1.0 - modulus) * (1.0 - modulus));
+	}
+
+
+	// The sup of |lag''| over w (turns per tick) from the header's derivation: the factor (Q - F) and the atan of R + j W Ls, and the two
+	// roots of den(Q) = Q^2 + b Q + c0. The second derivative is in w (turns per tick); the factor 2 pi is the 1 / (2 pi) of lag and the
+	// (2 pi)^2 of the phase's derivatives in w.
+	static constexpr double SecondBound(const SmoConfig& config, double f, double g) {
+		constexpr double twoPi = 2.0 * std::numbers::pi;
+		const double oneMinusF = 1.0 - f;
+		const double k = config.filterGain;
+		const double d = 2.0 * config.slidingGain;
+		const double alpha = twoPi * config.sampleRate * config.inductance / config.resistance;
+		const double atanTerm = 9.0 / (8.0 * 1.7320508075688772) * alpha;
+
+		const double b = k - 1.0 - f + g * d * (1.0 + k);
+		const double c = (1.0 - k) * (f - g * d);
+		const double discriminant = b * b - 4.0 * c;
+		double roots = 0.0;
+		if (discriminant < 0.0) {
+			const double modulus = ConstexprMath::SquareRoot(c);
+			roots = 2.0 * RootTerm(modulus);
+		} else {
+			const double root = ConstexprMath::SquareRoot(discriminant);
+			roots = RootTerm(Absolute(-b + root) / 2.0) + RootTerm(Absolute(-b - root) / 2.0);
+		}
+		return twoPi * f / (oneMinusF * oneMinusF) + atanTerm / twoPi + twoPi * roots;
+	}
+
+
 	static constexpr SmoExactTable Build(const SmoConfig& config) {
 		SmoExactTable table;
+		const double oneMinusF = -ConstexprMath::Expm1(-(config.resistance / config.inductance) / config.sampleRate);
+		const double f = 1.0 - oneMinusF;
+		const double g = config.voltageBase / config.currentBase / config.resistance * oneMinusF;
+		const double d = 2.0 * config.slidingGain;
+		const double k = config.filterGain;
+		const double b = k - 1.0 - f + g * d * (1.0 + k);
+		const double c = (1.0 - k) * (f - g * d);
+		const double discriminant = b * b - 4.0 * c;
+		double largestRoot = 0.0;
+		if (discriminant < 0.0) {
+			largestRoot = ConstexprMath::SquareRoot(c);
+		} else {
+			const double root = ConstexprMath::SquareRoot(discriminant);
+			const double first = Absolute(-b + root) / 2.0;
+			const double second = Absolute(-b - root) / 2.0;
+			largestRoot = first > second ? first : second;
+		}
+		table.stable = oneMinusF > 0.0 && oneMinusF < 1.0 && largestRoot < 1.0;
+
 		table.topTurnsPerTick = config.topElectricalSpeed / config.sampleRate;
 		const double step = table.topTurnsPerTick / static_cast<double>(transferTableSteps);
+		table.inverseTop = 1.0 / table.topTurnsPerTick;
+		table.floorTurnsPerTick = config.minElectricalSpeed / config.sampleRate;
 		for (uint32 i = 0; i <= transferTableSteps; ++i) {
-			const double w = step * static_cast<double>(i);
-			table.lag[i] = LagAt(config, w);
-			table.magnitude[i] = MagnitudeAt(config, w);
+			table.lag[i] = LagAt(config, step * static_cast<double>(i));
 		}
 
-		// The bound: a quarter of the largest second difference of the table (the estimate of h^2/8 max|phase''| of the header).
-		for (uint32 i = 1; i < transferTableSteps; ++i) {
-			const double lagDifference = Absolute(table.lag[i + 1] - 2.0 * table.lag[i] + table.lag[i - 1]) / 4.0;
-			const double magnitudeDifference = Absolute(table.magnitude[i + 1] - 2.0 * table.magnitude[i] + table.magnitude[i - 1]) / 4.0;
-			if (lagDifference > table.lagBound) {
-				table.lagBound = lagDifference;
-			}
-			if (magnitudeDifference > table.magnitudeBound) {
-				table.magnitudeBound = magnitudeDifference;
-			}
-		}
+		table.lagSecondBound = table.stable ? SecondBound(config, f, g) : 0.0;
+		table.lagBound = step * step / 8.0 * table.lagSecondBound;
 
-		// The midpoint check: each cell's midpoint, exact against the average of its ends.
+		// The sampled range: the grid and four interior points per cell. The minimum and the maximum of |T| over it, and the interpolation
+		// check at the interior points.
+		table.minimumMagnitude = MagnitudeAt(config, 0.0);
+		table.maximumMagnitude = table.minimumMagnitude;
 		bool within = true;
-		for (uint32 i = 0; i < transferTableSteps; ++i) {
-			const double middle = step * (static_cast<double>(i) + 0.5);
-			const double lagError = LagAt(config, middle) - 0.5 * (table.lag[i] + table.lag[i + 1]);
-			const double magnitudeError = MagnitudeAt(config, middle) - 0.5 * (table.magnitude[i] + table.magnitude[i + 1]);
-			within = within && Absolute(lagError) <= table.lagBound && Absolute(magnitudeError) <= table.magnitudeBound;
+		for (uint32 i = 0; i <= transferTableSteps; ++i) {
+			const double magnitude = MagnitudeAt(config, step * static_cast<double>(i));
+			table.minimumMagnitude = magnitude < table.minimumMagnitude ? magnitude : table.minimumMagnitude;
+			table.maximumMagnitude = magnitude > table.maximumMagnitude ? magnitude : table.maximumMagnitude;
 		}
-		table.midpointsWithin = within;
+		for (uint32 i = 0; i < transferTableSteps; ++i) {
+			for (uint32 j = 1; j <= 4; ++j) {
+				const double fraction = static_cast<double>(j) / 5.0;
+				const double point = step * (static_cast<double>(i) + fraction);
+				const double magnitude = MagnitudeAt(config, point);
+				table.minimumMagnitude = magnitude < table.minimumMagnitude ? magnitude : table.minimumMagnitude;
+				table.maximumMagnitude = magnitude > table.maximumMagnitude ? magnitude : table.maximumMagnitude;
+				const double interpolated = table.lag[i] + fraction * (table.lag[i + 1] - table.lag[i]);
+				within = within && Absolute(LagAt(config, point) - interpolated) <= table.lagBound;
+			}
+		}
+		table.samplesWithin = within;
 		return table;
 	}
 };
@@ -231,9 +312,11 @@ template<RealType T>
 constexpr SmoTransferTable<T> RoundTable(const SmoExactTable& exact) {
 	SmoTransferTable<T> table;
 	table.topTurnsPerTick = RoundOnce<T>(exact.topTurnsPerTick);
+	table.inverseTop = RoundOnce<T>(exact.inverseTop);
+	table.floorTurnsPerTick = RoundOnce<T>(exact.floorTurnsPerTick);
+	table.minimumMagnitude = RoundOnce<T>(exact.minimumMagnitude);
 	for (uint32 i = 0; i <= transferTableSteps; ++i) {
 		table.lag[i] = RoundOnce<T>(exact.lag[i]);
-		table.magnitude[i] = RoundOnce<T>(exact.magnitude[i]);
 	}
 	return table;
 }
@@ -248,7 +331,7 @@ struct SensorlessEstimator {
 	uint32 speedRatio = 1;                                        // ticks in a speed period
 	T emfCoefficient = T(0);                                      // convergedFraction psi 2 pi fs / Vb, per unit of Vb per turn per tick
 	T lagTurns = T(0);                                            // the lag of the transfer at the speed of the last period (turns)
-	T transferMagnitude = T(0);                                   // |T| at the speed of the last period
+	T heldRate = T(0);                                            // |w| of the last period, in turns per tick (the speed's magnitude)
 	uint32 convergedTicks = 0;                                    // consecutive ticks in which the back EMF met its expected value
 	T observerAngle = T(0);                                       // the uncompensated angle of the last tick, in turns
 
@@ -275,11 +358,9 @@ struct SensorlessEstimator {
 		} else {
 			magnitude = SquareRoot(radicand);
 		}
-		// The expected magnitude at the held speed: convergedFraction psi W / Vb times |T|, with W = 2 pi |w| fs (turns per tick |w|).
-		T turnsPerTick = measure.speed / speedRatio;
-		T rate = turnsPerTick < T(0) ? -turnsPerTick : turnsPerTick;
-		T expected = emfCoefficient * transferMagnitude * rate;
-		bool held = expected > T(0) && magnitude >= expected;
+		// The expected magnitude at the held speed: convergedFraction psi W / Vb times the least |T| of the table, with W = 2 pi |w| fs.
+		T expected = emfCoefficient * table.minimumMagnitude * heldRate;
+		bool held = heldRate >= table.floorTurnsPerTick && expected > T(0) && magnitude >= expected;
 		if (!held) {
 			convergedTicks = 0;
 		} else if (convergedTicks < speedRatio) {
@@ -303,28 +384,28 @@ struct SensorlessEstimator {
 		convergedTicks = 0;
 		observerAngle = T(0);
 		lagTurns = T(0);
-		transferMagnitude = T(0);
+		heldRate = T(0);
 	}
 
 
-	// The lag and |T| at the speed of the period that has just ended, read from the table: the index of |w| / top in the table, and a
-	// linear interpolation in the number type. The lag is odd in w, so its sign follows the speed. A speed at or above the top takes the
-	// last entry.
+	// The lag at the speed of the period that has just ended, read from the table: the index is the magnitude of the speed times the
+	// table's index scale (a multiply), and the lag is interpolated linearly in the number type. The lag is odd in w, so its sign follows
+	// the speed. A speed at or above the top takes the last entry. The division by the speed ratio is done here, once per period.
 	void Retune(const SmoTransferTable<T>& table) {
 		const T turnsPerTick = measure.speed / speedRatio;
 		const bool negative = turnsPerTick < T(0);
-		const T speed = negative ? -turnsPerTick : turnsPerTick;
+		const T rate = negative ? -turnsPerTick : turnsPerTick;
 		T lag = table.lag[transferTableSteps];
-		T magnitude = table.magnitude[transferTableSteps];
-		if (speed < table.topTurnsPerTick) {
-			const T scaled = (speed / table.topTurnsPerTick) * static_cast<T>(transferTableSteps);
+		if (rate < table.topTurnsPerTick) {
+			// (rate / top) * N as two multiplications by powers of two after the reciprocal: the first factor is below one, the product
+			// below N, so no intermediate leaves the range of an IQ.
+			const T scaled = (rate * table.inverseTop) * static_cast<T>(transferTableSteps / 2) * T(2);
 			const uint32 index = static_cast<uint32>(scaled);
 			const T fraction = scaled - static_cast<T>(index);
 			lag = table.lag[index] + fraction * (table.lag[index + 1] - table.lag[index]);
-			magnitude = table.magnitude[index] + fraction * (table.magnitude[index + 1] - table.magnitude[index]);
 		}
 		lagTurns = negative ? -lag : lag;
-		transferMagnitude = magnitude;
+		heldRate = rate;
 	}
 };
 
@@ -440,7 +521,7 @@ struct SensorlessSmo : ModuleTag<Role::angleSource, SensorlessSmo> {
 
 
 // The builder method of the sensorless angle. The values are checked here, each with its message, against the range of the number type,
-// and the transfer table is built from them and checked (its midpoints are within the interpolation bound).
+// and the transfer table is built from them and checked.
 template<typename Self>
 struct SensorlessSmoApi {
 	constexpr auto SensorlessSmo(SmoConfig config) const {
@@ -466,14 +547,19 @@ struct SensorlessSmoApi {
 			static_cast<double>(config.speedRatio) * 0.5 <= NumberRange<T>::maxAbs);
 		Require<"FOC: SensorlessSmo needs a positive flux linkage">(config.fluxLinkage > 0.0);
 		Require<"FOC: SensorlessSmo needs a converged fraction in (0, 1]">(config.convergedFraction > 0.0 && config.convergedFraction <= 1.0);
-		// |T| <= 1/2 (the transfer's DC gain is 1/2, see the header), and the expected back EMF is |T| times the coefficient times w <= 1/2.
-		double emf = config.convergedFraction * config.fluxLinkage * 2.0 * std::numbers::pi * config.sampleRate / config.voltageBase;
-		Require<"FOC: SensorlessSmo's back EMF coefficient is beyond the range of the number type">(emf * 0.5 <= NumberRange<T>::maxAbs);
 		Require<"FOC: SensorlessSmo's top electrical speed must be positive and below half the sample rate">(
 			config.topElectricalSpeed > 0.0 && config.topElectricalSpeed < 0.5 * config.sampleRate);
+		Require<"FOC: SensorlessSmo's speed floor must be positive and below the top electrical speed">(
+			config.minElectricalSpeed > 0.0 && config.minElectricalSpeed < config.topElectricalSpeed);
 
 		const SmoExactTable exact = SmoExactTable::Build(config);
-		Require<"FOC: SensorlessSmo's transfer table is outside its interpolation bound at a midpoint">(exact.midpointsWithin);
+		Require<"FOC: SensorlessSmo's transfer has a pole outside the unit circle">(exact.stable);
+		Require<"FOC: SensorlessSmo's reciprocal of the top speed is beyond the range of the number type">(exact.inverseTop <= NumberRange<T>::maxAbs);
+		Require<"FOC: SensorlessSmo's transfer table is outside its interpolation bound at a sample">(exact.samplesWithin);
+		// The expected back EMF is the coefficient times |T| times |w| <= 1/2, with the largest |T| of the sampled range.
+		double emf = config.convergedFraction * config.fluxLinkage * 2.0 * std::numbers::pi * config.sampleRate / config.voltageBase;
+		Require<"FOC: SensorlessSmo's back EMF coefficient is beyond the range of the number type">(
+			emf * 0.5 * exact.maximumMagnitude <= NumberRange<T>::maxAbs);
 
 		if constexpr (Self::template Has<Tag::SensorlessSmo>) {
 			Require<"FOC: SensorlessSmo is given twice">(false);
@@ -514,7 +600,8 @@ struct SensorlessSmoRuntime {
 	}
 
 
-	// True when the back EMF has met its expected value at the estimated speed for speedRatio ticks in a row.
+	// True when the back EMF has met its expected value at the estimated speed, which is at least the speed floor, for speedRatio ticks
+	// in a row.
 	bool IsConverged() {
 		Self& self = static_cast<Self&>(*this);
 		return LoopAccess::template DataOf<Tag::SensorlessSmo>(self).estimator.IsConverged();

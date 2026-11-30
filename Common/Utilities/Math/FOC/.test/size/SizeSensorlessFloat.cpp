@@ -20,7 +20,8 @@ using Current = FOC::Loop<+[] {
 		.fluxLinkage = 2.41e-3,
 		.convergedFraction = 0.5,
 		.speedRatio = 40,
-		.topElectricalSpeed = 1000.0
+		.topElectricalSpeed = 1000.0,
+		.minElectricalSpeed = 50.0
 	}).CurrentSense().template CurrentLoop<CurrentPid, CurrentPid>().SpaceVector();
 }>;
 
