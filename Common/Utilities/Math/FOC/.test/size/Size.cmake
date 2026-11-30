@@ -51,7 +51,11 @@ set(vhalSizeRows
   "largest loop with Mtpa and field weakening: the largest loop above, IQ<24, 64>|SizeFieldLargestIq64.cpp"
   "resolver loop, IQ<24, 64>|ResolverIq64.cpp"
   "open loop, float|OpenLoopFloat.cpp"
-  "alignment, absolute sensor, IQ<24, 64>|AlignmentIq64.cpp")
+  "alignment, absolute sensor, IQ<24, 64>|AlignmentIq64.cpp"
+  "sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector|SizeSensorlessFloat.cpp"
+  "absolute-sensor current loop, float, space vector: the same chain with AbsoluteSensor (no observer)|SizeAbsoluteSpaceVectorFloat.cpp"
+  "sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector|SizeSensorlessIq64.cpp"
+  "absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer)|SizeAbsoluteSpaceVectorIq64.cpp")
 
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
   vhalSizeProgram(baselineResult "Os" "${cpu}" "baseline-${cpu}" "${vhalSizeDir}/SizeBaseline.cpp")
