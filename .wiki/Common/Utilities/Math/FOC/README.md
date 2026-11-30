@@ -246,9 +246,9 @@ with its single-precision FPU (hard float), the Cortex-M0+ rows with soft float.
 | resolver loop, IQ<24, 64> | 832 | 40 | 1052 | 40 |
 | open loop, float | 768 | 44 | 5420 | 44 |
 | alignment, absolute sensor, IQ<24, 64> | 836 | 48 | 1048 | 48 |
-| sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 3848 | 664 | 9688 | 664 |
+| sensorless current loop, float, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 3248 | 248 | 8576 | 248 |
 | absolute-sensor current loop, float, space vector: the same chain with AbsoluteSensor (no observer) | 1328 | 136 | 6224 | 136 |
-| sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 6144 | 664 | 11844 | 664 |
+| sensorless current loop, IQ<24, 64>, space vector: SensorlessSmo with CurrentSense, CurrentLoop and SpaceVector | 4484 | 248 | 4680 | 248 |
 | absolute-sensor current loop, IQ<24, 64>, space vector: the same chain with AbsoluteSensor (no observer) | 1664 | 136 | 2008 | 136 |
 
 The rows that cost more than their modules alone:
@@ -675,9 +675,10 @@ The scenarios compare each loop with an exact discrete model of the same loop (`
 - `TestClosedPositionShortWay.cpp`: a position step from 0 to 0.9 turns on the position loop (cyclic input) over the speed loop, for 1 s, in double. Every tick of the shaft angle and of the speed is within its bound of the model. The shaft takes the short way, -0.1 turns, and its final angle is within the model's residual plus the bound.
 - `TestClosedSensorless.cpp`: the sensorless angle ([SensorlessSmo](Modules/Angle/SensorlessSmo.md)) at 300 rad/s mechanical on the plant
   with a rotor of 1000 times the inertia, in float, double and IQ<24, 64>. The stator voltage is held in the stator frame over each tick
-  (`Pmsm::SetStationaryVoltage`), and the estimator is fed the same command. After the observer settles, the angle error is within 2.3e-5
-  turn (float and IQ24) and 1.3e-5 turn (double) of the plant's angle; the bounds and their derivation are in the test's header. The
-  uncompensated angle lags by 0.044 turn. The boundary-layer margin of the run is 4.3.
+  (`Pmsm::SetStationaryVoltage`), and the estimator is fed the same command. The transfer comes from the build's table. After the observer
+  settles, the angle error is within 2.36e-5 turn (float and IQ24) and 1.36e-5 turn (double) of the plant's angle; the bounds, the table's
+  interpolation term among them, are derived in the test's header. The uncompensated angle lags by 0.044 turn. The boundary-layer margin of
+  the run is 4.3.
 - `TestClosedFieldWeakening.cpp`: field weakening at 620 rad/s mechanical, 1.25 times the base speed of 496 rad/s, with a 9.6 V limit, in double, float and IQ<24, 64>. Two runs.
   - (a) At the operating point. The loop starts at its equilibrium: the speed at its reference, iq zero (no load torque), id at the field weakening bound, and the dq voltages the plant needs with its resistance. Every state is set to that equilibrium (the plant's speed and d current through the builder's setters `InitialSpeed` and `InitialCurrents`, the loop's integrators through the PI's tracking, the held references, the angle histories). The run holds for 0.1 s, then steps the speed reference by 1 percent (6.2 rad/s mechanical), still in field weakening. At every tick the speed, the d and q currents, the q reference and the applied voltage are within their bounds of a linearized model of the loop (`Common/Utilities/Math/FOC/.test/ClosedLoopOperatingPoint.h`). The model's terms are the plant's linear part, held exactly over a tick, and the linear parts of the PI controllers, the decoupling and the bound. The terms it does not have are the second-order terms of the bound, the residual of the plant's and the decoupling's cross products over a tick, the Runge-Kutta error of the plant, and the rounding of each operation. The d current bound is about 0.015 A. The d current check fails for a voltage limit 0.5 percent high, which moves the d current by 0.034 A, and for a flux linkage in the loop's decoupling 1 percent high, which moves it by 0.095 A.
   - (b) From rest. The start-up reaches the limit from rest, where the speed PI saturates, so no linear model bounds it. At every tick the d reference never exceeds the bound recomputed from the loop's own speed estimate and q reference, the limit flag agrees with that recomputation, and no inverter clamp acts.

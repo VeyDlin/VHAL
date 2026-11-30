@@ -2,9 +2,9 @@
 
 The electrical angle of a PMSM without a position sensor, from a sliding mode current observer. The observer estimates the back EMF
 from the stator voltage and the two-phase current, and its angle is the angle of the back EMF. The observer's angle lags the electrical
-angle by a phase that depends on the speed; the module removes that lag with the observer's whole transfer, computed once per speed
-period. The module is the angle source of a loop, so a loop has one of `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` or `SensorlessSmo`.
-It needs `CurrentSense`. Header: `Common/Utilities/Math/FOC/Modules/Angle/SensorlessSmo.h`.
+angle by a phase that depends on the speed; the module removes that lag with the observer's whole transfer, read from a table at each
+speed period. The module is the angle source of a loop, so a loop has one of `AbsoluteSensor`, `ResolverAngle`, `OpenLoop` or
+`SensorlessSmo`. It needs `CurrentSense`. Header: `Common/Utilities/Math/FOC/Modules/Angle/SensorlessSmo.h`.
 
 ```cpp
 #include <Utilities/Math/FOC/Loop.h>
@@ -22,7 +22,8 @@ using Drive = FOC::Loop<+[] {
 			.errorLimit = 0.5,
 			.fluxLinkage = 2.41e-3,
 			.convergedFraction = 0.5,
-			.speedRatio = 40
+			.speedRatio = 40,
+			.topElectricalSpeed = 1000.0
 		})
 		.CurrentSense()
 		.VoltageMode()
@@ -37,13 +38,13 @@ void Tick() {
 }
 ```
 
-Not in a loop: the start. The estimate needs a back EMF, so the module gives no angle at standstill and at low speed (see Limits). A
-start needs a handover from an open loop; that is a later stage and is not in this module.
+The loop is constant-initialized, so it can be `constinit`. The estimate needs a back EMF, so the module gives no angle at standstill and
+at low speed (see Limits). A start needs a handover from an open loop; that is a later stage and is not in this module.
 
 ## Methods
 
 - `SensorlessSmo(SmoConfig config)`: adds the module with the values of `SmoConfig` below. Each value is checked when the loop is built,
-  with the message of the refusal. It is an angle source, and it is given once.
+  with the message of the refusal, and the transfer table is built from them. It is an angle source, and it is given once.
 
 `SmoConfig` (all values in SI units except where said; the field order is the order of the struct):
 
@@ -59,11 +60,13 @@ start needs a handover from an open loop; that is a later stage and is not in th
 | `errorLimit` | per unit | positive | `E0`, the saturation of the current error (the boundary layer's half-width) |
 | `fluxLinkage` | Wb | positive | `psi`, the flux linkage, used by `IsConverged` |
 | `convergedFraction` | | in (0, 1] | the fraction of the expected back EMF that `IsConverged` needs |
-| `speedRatio` | ticks | at least 1 | ticks in a speed period: the speed is measured over it, and the transfer is retuned at its end |
+| `speedRatio` | ticks | at least 1 | ticks in a speed period: the speed is measured over it, and the transfer is read at its end |
+| `topElectricalSpeed` | turns/s | positive, below `sampleRate / 2` | the top of the transfer table: the speed magnitude it covers |
 
 The builder also refuses a sliding term `2 (2 Kslide E0)^2` above the range of the number type, a gain `Vb / (Ib Ls sampleRate)`
 above it, a speed period `speedRatio / 2` above it, and a back EMF coefficient `convergedFraction psi 2 pi sampleRate / Vb` (half of it) above
-it. A number type with a range below 6.3 is refused (the observer's `2 pi` needs it).
+it. A number type with a range below 6.3 is refused (the observer's `2 pi` needs it). A transfer table whose midpoints are outside its
+interpolation bound is refused too (see the table).
 
 ## Bases
 
@@ -88,7 +91,7 @@ complex form, see the header of `SensorlessSmo.h` for the mapping):
     est(k) = F est(k-1) + G (v(k) - e(k-1) - z(k-1)),    err(k) = est(k) - i(k),
     z(k) = 2 Kslide err(k) (saturated at E0),            e(k) = (1 - Kslf) e(k-1) + Kslf z(k),
 
-with `F = exp(-Rs Ts / Ls)` and `G = Vb / (Ib Rs) (1 - F)`. The observer's angle is the angle of `e`.
+with `F = exp(-Rs Ts / Ls)` and `G = Vb / (Ib Rs) (1 - F)`, both computed at build. The observer's angle is the angle of `e`.
 
 The lag. The stator current of the motor over one tick, with the back EMF `E` rotating at the electrical speed `W` and the voltage held,
 is `i(k) = F i(k-1) + G (v(k) - c E(k-1))` with `c = Rs (Q - F) / ((Rs + j W Ls)(1 - F))` and `Q = exp(j 2 pi w)`, where `w` is the
@@ -98,16 +101,8 @@ transfer from the back EMF to `e`:
     T(Q) = c Kslf Q (2 Kslide) G / ((Q - F)(Q - 1 + Kslf) + G (2 Kslide) ((1 + Kslf) Q - (1 - Kslf))).
 
 The uncompensated angle lags the electrical angle by `-arg T`. The module adds `-arg T / (2 pi)` turns to the observer's angle and
-wraps the sum with `Fraction`. `T` depends on the speed only, so it is computed once per speed period, from the speed of the period that
-has ended. The cost of that computation is two complex products and two complex quotients, one `atan2`, one square root, one sine and one
-cosine, once per `speedRatio` ticks; the per-tick cost is one addition and one `Fraction` for the angle. Changing `Kslide` or `Kslf` with a
-setter takes effect in the transfer at the next speed period.
-
-At a zero speed the transfer is real, `c D G / ((1 - F) + 2 G D)` with `D = 2 Kslide`, which tends to one half for a large `Kslide`: the
-observer's back EMF is then half the true one. A real gain does not change the angle; it is in `|T|`, which `IsConverged` uses.
-
-The check is in `TestLoopSensorless.cpp` (`TransferChecks`): the estimator fed the discrete plant with a rotating back EMF agrees with `T`
-to 1e-14 in double, and the lag it stores is the phase of `T`.
+wraps the sum with `Fraction`. The derivation and its check are in the header of `SensorlessSmo.h` and `TestLoopSensorless.cpp`
+(`TransferChecks`): the estimator fed the discrete plant with a rotating back EMF agrees with `T` to 1e-14 in double.
 
 Boundary layer. The steady error amplitude is `|err| = |c| |E| G |Q - 1 + Kslf| / |den|`, where `den` is the denominator of `T` and `E`
 the back EMF in per unit of `Vb`. The transfer applies while `|err| < E0` on every sample. The condition, in per unit of `Vb`, is
@@ -117,19 +112,37 @@ the back EMF in per unit of `Vb`. The transfer applies while `|err| < E0` on eve
 Above it the sliding term saturates, the observer is not linear, and the compensation does not apply: that configuration is outside the
 model. At 300 rad/s mechanical on the maxon EC 45 flat 251601 set (`Kslf` 0.25, `Kslide` 0.5, `E0` 0.5, 20 kHz) the margin is 4.3.
 
-## Readouts and setters
+## The transfer table
+
+`T` depends on the speed and on the gains. The gains are build-time values, so `T` is a table over the speed, built at compile time:
+
+- The table covers the speed magnitude `|w|` from 0 to `topElectricalSpeed / sampleRate` turns per tick. It has 64 intervals, so the step
+  is `top / 64` turns per tick; for `topElectricalSpeed` 1000 turns/s at 20 kHz, the step is 7.8e-4 turn per tick (15.6 turns/s).
+- Each entry is the lag `-arg T / (2 pi)` (turns) and the magnitude `|T|`, computed in double at compile time with the constant-expression
+  functions of `ConstexprMath` and rounded once to the number type. The table is 2 x 65 entries of 4 bytes (520 bytes for float and for
+  IQ<24, 64>), a constant of the loop, in flash.
+- The period's retune is an index `floor(|w| / top * 64)`, a linear interpolation between two entries in the number type, and the sign of
+  the speed for the lag. The lag is odd in the speed (`T(-w)` is the conjugate of `T(w)`), and the magnitude is even. Zero speed gives
+  zero lag.
+- Above the top the last entry holds: a speed at or above `topElectricalSpeed` takes the entry at the top. Choose the top above the speed
+  the drive reaches; the table is then the transfer at every speed of the drive.
+
+Interpolation bound. The linear interpolation between two entries a cell apart errs by at most `h^2 / 8` times the largest `|phase''|`
+on the cell (`h` the step). The bound used is `B = max|D_i| / 4`, a quarter of the largest second difference of the exact table: `D_i` is
+`h^2 phase''` at some point of the cell pair, so `|D_i| / 4` is the estimate of `h^2 / 8 max|phase''|` with a factor of two for the
+higher-order terms. The build checks the estimate at the midpoint of every cell: the interpolated value there differs from the exact
+transfer by at most `B`, for the lag and for the magnitude. If a midpoint fails, the configuration does not compile.
+
+For the maxon configuration of the closed-loop test (1000 turns/s, `Kslf` 0.25, 20 kHz) the bounds are `B` lag 6.0e-7 turn and magnitude
+7.8e-6. For the unit configuration (200 turns/s, 10 kHz, `Kslf` 0.1) they are 2.29e-5 turn and 5.9e-5.
+
+## Readouts
 
 - `GetEstimatedSpeed()`: the speed of the observer's angle over the last speed period, in electrical turns per period of `speedRatio`
   ticks (as `SpeedLoop::GetSpeed`). It is zero until the first period ends, and after a stop, a start or a halt.
 - `GetObserverAngle()`: the uncompensated angle of the last tick, in turns. The loop's angle is the compensated one.
-- `IsConverged()`: true when the back EMF magnitude is at least `convergedFraction psi W` times `|T|` (per unit of `Vb`), for
-  `speedRatio` ticks in a row. It is false at a zero speed.
-- `SetSlidingGain(F value)`: the sliding gain `Kslide`. A NaN, an infinity or a value that is not positive is `invalidParameter`; a value
-  whose sliding term leaves the range of the number type is `outOfRange`. A refused value keeps the previous gain.
-- `SetFilterGain(F value)`: the filter gain `Kslf`, in (0, 1]. A value outside it, and NaN, is `invalidParameter`; the previous gain is
-  kept.
-
-A double value is taken by the setters of a float loop only (an IQ loop takes a float), as the other setters.
+- `IsConverged()`: true when the back EMF magnitude is at least `convergedFraction psi W` times `|T|` (per unit of `Vb`, `|T|` from the
+  table at the speed), for `speedRatio` ticks in a row. It is false at a zero speed.
 
 ```cpp
 #include <Utilities/Math/FOC/Loop.h>
@@ -147,7 +160,8 @@ using Drive = FOC::Loop<+[] {
 			.errorLimit = 0.5,
 			.fluxLinkage = 2.41e-3,
 			.convergedFraction = 0.5,
-			.speedRatio = 40
+			.speedRatio = 40,
+			.topElectricalSpeed = 1000.0
 		})
 		.CurrentSense()
 		.VoltageMode()
@@ -157,42 +171,48 @@ using Drive = FOC::Loop<+[] {
 Drive drive;
 
 bool Settle() {
-	drive.SetFilterGain(0.2f);
-	drive.SetSlidingGain(1.2f);
 	drive.SetPhaseCurrents(0.1f, -0.05f);
 	drive.SetCommand(0.2f).Resolve();
-	return drive.IsConverged();
+	return drive.IsConverged() && drive.GetObserverAngle() >= 0.0f;
 }
 ```
 
+The gains are not run-time setters: the table depends on them, so `Kslide` and `Kslf` are set by `SmoConfig` at build. A loop whose gains
+must change at run time needs the table built again, which is an option of the module that is not built yet (tracked as an issue).
+
 ## Limits
 
-- Standstill and low speed. The back EMF is proportional to the speed, so the estimate is noise below some speed; the checks of the
-  closed-loop test runs at 300 rad/s mechanical. `IsConverged` is false at a zero speed, but a low-speed estimate can meet the
-  expected magnitude by noise. The loop needs a start from another angle source.
+- Standstill and low speed. The back EMF is proportional to the speed, so the estimate is noise below some speed. The closed-loop test
+  runs at 300 rad/s mechanical. `IsConverged` is false at a zero speed, but a low-speed estimate can meet the expected magnitude by noise.
+  The loop needs a start from another angle source.
 - Boundary layer. See above: the transfer and the compensation are the linear model's, valid while `|err| < E0`.
-- Start-up code. The observer's constants are computed when the loop is built, with `exp` and `expm1`, so a loop with this module is not
-  `constinit` (the other modules are).
-- Refused with it: `Position`, `ZeroOffset` and `Alignment` need `AbsoluteSensor` or `ResolverAngle` (the messages name them); `CurrentSense`
-  is needed (`FOC: SensorlessSmo needs CurrentSense`).
+- Speed above the top. The table holds its last entry above `topElectricalSpeed`, so the compensation is then the top's, not the
+  transfer's at the true speed. Choose the top above the drive's speed.
+- Refused with it: `Position`, `ZeroOffset` and `Alignment` need `AbsoluteSensor` or `ResolverAngle` (the messages name them);
+  `CurrentSense` is needed (`FOC: SensorlessSmo needs CurrentSense`).
 - Not in this module: a handover from an open loop (a later stage).
 
 ## Cost
 
-The size rows are in the table of the [FOC page](../../README.md#blocks-from-simple-to-complex): the loop with the module in float and IQ<24, 64>
-(a space vector current loop) against the same loop with `AbsoluteSensor`. The compensation's own cost is the difference between the loop with the
-per-period retune and the loop without it, measured by removing the retune call (not a shipped configuration):
+The size rows are in the table of the [FOC page](../../README.md#blocks-from-simple-to-complex): the space vector current loop with
+the module in float and IQ<24, 64>, against the same loop with `AbsoluteSensor`. Each row is the loop minus the baseline, in bytes at
+`-Os`; the M4 rows are hard float.
 
 | Loop | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| SensorlessSmo, float, with the compensation | 3848 | 664 | 9688 | 664 |
-| SensorlessSmo, float, without the compensation | 2876 | 272 | 8172 | 272 |
+| SensorlessSmo, float | 3248 | 248 | 8576 | 248 |
+| SensorlessSmo, float, without the retune (the code of the per-period compensation removed) | 2496 | 248 | 7780 | 248 |
 | AbsoluteSensor, float (the same chain) | 1328 | 136 | 6224 | 136 |
-| SensorlessSmo, IQ<24, 64>, with the compensation | 6144 | 664 | 11844 | 664 |
-| SensorlessSmo, IQ<24, 64>, without the compensation | 4176 | 272 | 7060 | 272 |
+| SensorlessSmo, IQ<24, 64> | 4484 | 248 | 4680 | 248 |
+| SensorlessSmo, IQ<24, 64>, without the retune | 3732 | 248 | 3964 | 248 |
 | AbsoluteSensor, IQ<24, 64> (the same chain) | 1664 | 136 | 2008 | 136 |
 
-The module against the absolute sensor costs 2520 bytes of M4 text in float and 4480 in IQ<24, 64>, and 528 bytes of RAM. The RAM is the
-estimator's 136 bytes, and 392 bytes more that the per-period retune adds (the cause of those 392 bytes was not isolated). The compensation
-alone costs 972 bytes of M4 text in float and 1968 in IQ<24, 64>. The observer's constants (`expm1` and `exp` at run time) and the observer
-are the rest of the text. The loop with this module is not `constinit`, so it needs start-up code.
+The module against the absolute sensor: float 1920 bytes of M4 text (the table 520, the retune 752, the observer and the rest 648),
+float 2352 bytes of M0+ text; IQ<24, 64> 2820 bytes of M4 text and 2672 of M0+ text. RAM: 248 bytes, against 136 for the absolute sensor, so
+112 bytes more: the estimator's data (116 bytes, the observer, the speed measure and the state). The RAM of the library's reentrancy
+state that an earlier version pulled in (392 bytes, through the run-time `expm1f`) is gone, because the observer's constants are built at
+compile time.
+
+The compensation's own cost is the table (520 bytes in flash, one per loop) and the retune code (752 bytes of M4 text in float and IQ,
+796 of M0+ float, 716 of M0+ IQ24). Its run-time cost is one comparison, one division, one multiplication, one index and two
+interpolations of the number type per speed period, and no library call.
