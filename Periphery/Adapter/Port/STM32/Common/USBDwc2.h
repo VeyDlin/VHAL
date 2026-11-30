@@ -359,7 +359,8 @@ public:
 		state.zeroLength = sendZeroLengthPacket;
 		state.inData = data;
 		state.fed = 0;
-		if (number == 0) {
+		// An empty span, and endpoint 0, arm one packet at a time: the empty span is the zero-length packet, armed with a transfer size of 0.
+		if (number == 0 || state.inData.empty()) {
 			ArmNextIn(number);
 		}
 		else {
@@ -967,20 +968,12 @@ private:
 	}
 
 
-	// The packets of a transfer: one for an empty span, the whole packets of the span, and one more when a whole number of packets is
-	// followed by a zero-length packet.
+	// The data packets of a transfer: the span in whole packets. The zero-length packet that follows a whole number of packets is not
+	// counted here: the core sends a packet only from FIFO data, so it is armed on its own after the data completes (RM0383, "Generic
+	// non-periodic IN data transfers"; see InSegmentDone()).
 	static uint32 InPacketCount(const EndpointState& state) {
 		const uint32 size = static_cast<uint32>(state.inData.size());
-		if (size == 0) {
-			return 1;
-		}
-
-		uint32 packets = (size + state.maxPacketSize - 1) / state.maxPacketSize;
-		if (state.zeroLength && size % state.maxPacketSize == 0) {
-			packets++;
-		}
-
-		return packets;
+		return (size + state.maxPacketSize - 1) / state.maxPacketSize;
 	}
 
 
@@ -1184,15 +1177,16 @@ private:
 	}
 
 
-	// The IN completion of a transfer. Endpoint 0 arms one packet at a time, so its next packet is armed while packets remain. Another
-	// endpoint completes only after its last packet, so the completion ends its transfer.
+	// The IN completion of a transfer. The data is all sent when the completion comes, so what remains is the zero-length packet of a
+	// whole number of packets: it is armed on its own (XFRSIZ 0, PKTCNT 1) and its completion ends the transfer. Endpoint 0 arms its data
+	// one packet at a time, so its next data packet is armed here while data remains.
 	void InSegmentDone(uint8 number) {
 		EndpointState& state = inputs[number];
 		if (!state.transferActive) {
 			return;
 		}
 
-		if (number == 0 && InRemains(state)) {
+		if (InRemains(state)) {
 			ArmNextIn(number);
 			return;
 		}

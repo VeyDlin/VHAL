@@ -178,6 +178,8 @@ public:
 	std::array<std::vector<uint8>, EndpointCount> hostReceived;
 	// The flushes the port requested of each TX FIFO (TXFFLSH, with TXFNUM 0x10 counted for every FIFO).
 	std::array<uint32, FifoCount> txFlushCount = {};
+	// The IN endpoints whose current arm had a transfer size of 0 when enabled: only such an arm sends a zero-length packet.
+	std::array<bool, EndpointCount> inZlpArm = {};
 
 
 	static SimOtgFsController& Current() {
@@ -219,6 +221,7 @@ public:
 			toggle[n] = 0;
 			hostReceived[n].clear();
 			txFlushCount[n] = 0;
+			inZlpArm[n] = false;
 		}
 		for (std::size_t n = 0; n < EndpointCount; n++) {
 			outToggle[n] = 0;
@@ -435,6 +438,14 @@ public:
 		if (packets == 0) {
 			return SimOtgHandshake::Nak;
 		}
+		// The core sends a zero-length packet only from an arm whose transfer size was 0 when the endpoint was enabled (RM0383, IN data
+		// transfers). A count of data packets that has run out of data sends nothing, so the data is never followed by a packet of no
+		// data: the port arms that packet on its own (observed on the MiniF4 2026-12-01, the CDC function stayed busy).
+		if (xfrsiz == 0 && !inZlpArm[endpoint]) {
+			Fail("an IN token asked for a zero-length packet from a count that holds no data (the zero-length packet is armed on its own)");
+			return SimOtgHandshake::Nak;
+		}
+
 		const uint32 maxPacket = MaxPacketOf(control, endpoint);
 		const uint32 length = xfrsiz < maxPacket ? xfrsiz : maxPacket;
 		const uint32 words = (length + 3) / 4;
@@ -894,6 +905,9 @@ private:
 		const uint32 enabled = (old & SimOtgFsBit::EpEpena) | (value & SimOtgFsBit::EpEpena);
 		const uint32 pending = (old & SimOtgFsBit::EpEpdis) | (disableRequested ? SimOtgFsBit::EpEpdis : 0);
 		const uint32 plain = value & (SimOtgFsBit::EpStableMask & ~(SimOtgFsBit::EpEpdis | SimOtgFsBit::EpEpena));
+		if (!isOut && (old & SimOtgFsBit::EpEpena) == 0 && (value & SimOtgFsBit::EpEpena) != 0) {
+			inZlpArm[endpoint] = (registers[(offset + SimOtgFsRegister::Tsiz - SimOtgFsRegister::Ctl) / 4] & SimOtgFsBit::TsizXfrsizMask) == 0;
+		}
 		stored = plain | enabled | pending | (stored & SimOtgFsBit::EpNaksts);
 	}
 

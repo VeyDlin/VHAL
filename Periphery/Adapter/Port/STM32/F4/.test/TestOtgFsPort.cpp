@@ -974,11 +974,15 @@ void TestBulkInWholePacketsWithAZeroLengthPacket() {
 	OpenEndpointOf(adapter, InAddress(1), USBEndpointType::Bulk, 64);
 	const std::vector<uint8> data = PatternOf(128);
 	EXPECT(adapter.StartInTransfer(InAddress(1), data, true) == ResultStatus::ok);
-	EXPECT_EQ((sim.Peek(InTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 3);
+	// The arm counts the data packets only. The zero-length packet is armed on its own once the data has completed (RM0383, IN data
+	// transfers: a count with no data sends nothing).
+	EXPECT_EQ((sim.Peek(InTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 2);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(CountEvents(1), 0);
+	EXPECT_EQ(sim.Peek(InTsizOf(1)) & SimOtgFsBit::TsizXfrsizMask, 0);
+	EXPECT_EQ((sim.Peek(InTsizOf(1)) >> SimOtgFsBit::TsizPktcntShift) & SimOtgFsBit::TsizPktcntMask, 1);
 	EXPECT(sim.HostIn(1) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT(events.size() == 1 && events[0].value == 128);
