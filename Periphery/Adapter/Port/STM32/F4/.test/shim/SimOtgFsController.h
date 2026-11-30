@@ -191,6 +191,7 @@ public:
 		ahbIdleStuck = false;
 		resetPending = false;
 		resetPolls = 0;
+		matchedAddress = 0;
 		accessesPerTick = 1;
 		resetDelayMs = 0;
 		flushDelayMs = 0;
@@ -310,7 +311,14 @@ public:
 
 
 	// Host side. The host drives one event at a time; the port's interrupt is served by the test between two events.
+	// The address the core answers at: latched at the SET_ADDRESS status stage (see HostIn()), and 0 after a bus reset.
+	uint32 MatchedAddress() const {
+		return matchedAddress;
+	}
+
+
 	void HostBusReset() {
+		matchedAddress = 0;
 		registers[SimOtgFsRegister::Dcfg / 4] &= ~SimOtgFsBit::DcfgDad;
 		registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsUsbrst;
 		suspended = false;
@@ -434,6 +442,12 @@ public:
 		if (packets == 0) {
 			control &= ~SimOtgFsBit::EpEpena;
 			registers[(SimOtgFsRegister::InBase + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Int) / 4] |= SimOtgFsBit::IntXfrc;
+			// RM0383, "Endpoint initialization on SetAddress command": the core answers at the address in DCFG.DAD as it is when the
+			// SET_ADDRESS status stage (a zero-length IN on endpoint 0) completes. A later write of DCFG.DAD is not applied until the
+			// next status stage.
+			if (endpoint == 0 && length == 0) {
+				matchedAddress = (registers[SimOtgFsRegister::Dcfg / 4] & SimOtgFsBit::DcfgDad) >> 4;
+			}
 		}
 		else if (fifo.size() * 4 < xfrsiz) {
 			registers[(SimOtgFsRegister::InBase + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Int) / 4] |= SimOtgFsBit::IntTxfe;
@@ -538,6 +552,7 @@ private:
 	uint32 registers[0x1000 / 4] = {};
 	bool resetPending = false;
 	uint32 resetPolls = 0;
+	uint32 matchedAddress = 0;
 	uint32 resetStart = 0;
 	uint32 accessCount = 0;
 	uint32 rxFlushStart = 0;

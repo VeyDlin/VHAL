@@ -748,7 +748,8 @@ void TestSetAddressTakesEffectAtTheStatusCompletion() {
 	SimOtgFsAdapter adapter;
 	StartControlPipe(adapter, sim);
 	EXPECT(adapter.SetAddress(9) == ResultStatus::ok);
-	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) >> 4, 0);
+	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) >> 4, 9);
+	EXPECT_EQ(sim.MatchedAddress(), 0);
 	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
 	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
@@ -768,6 +769,42 @@ void TestSetupDiscardsThePendingAddress() {
 	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
 	ServeInterrupts(adapter);
 	EXPECT_EQ(statusDeviceAddress, 0);
+}
+
+
+// RM0383, "Endpoint initialization on SetAddress command": DCFG is programmed with the address when the SET_ADDRESS request arrives,
+// and the core answers at the old address until the status stage completes (observed on the MiniF4 2026-12-01: the port wrote DAD
+// after the status completion, and the device never answered at the new address).
+void TestSetAddressWritesDadAtTheCallAndLatchesAtStatus() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.SetAddress(9) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) >> 4, 9);
+	EXPECT_EQ(sim.MatchedAddress(), 0);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(sim.MatchedAddress(), 9);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// A SETUP before the status stage restores the committed address (the core still answers at it), and discards the pending one.
+void TestSetupBeforeStatusRestoresTheCommittedAddress() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.SetAddress(9) == ResultStatus::ok);
+	EXPECT(sim.HostSetup(GetDescriptorSetup) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ((sim.Peek(SimOtgFsRegister::Dcfg) & SimOtgFsBit::DcfgDad) >> 4, 0);
+	EXPECT_EQ(sim.MatchedAddress(), 0);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(sim.MatchedAddress(), 0);
+	EXPECT_EQ(sim.errorCount, 0);
 }
 
 
@@ -1297,6 +1334,8 @@ int main() {
 	RunCase(TestZeroLengthOutBufferAcceptsOnlyAZeroLengthPacket, "TestZeroLengthOutBufferAcceptsOnlyAZeroLengthPacket");
 	RunCase(TestSetAddressTakesEffectAtTheStatusCompletion, "TestSetAddressTakesEffectAtTheStatusCompletion");
 	RunCase(TestSetupDiscardsThePendingAddress, "TestSetupDiscardsThePendingAddress");
+	RunCase(TestSetAddressWritesDadAtTheCallAndLatchesAtStatus, "TestSetAddressWritesDadAtTheCallAndLatchesAtStatus");
+	RunCase(TestSetupBeforeStatusRestoresTheCommittedAddress, "TestSetupBeforeStatusRestoresTheCommittedAddress");
 	RunCase(TestSetAddressAboveRangeIsInvalid, "TestSetAddressAboveRangeIsInvalid");
 	RunCase(TestFourthBackToBackSetupIsB2bstup, "TestFourthBackToBackSetupIsB2bstup");
 	RunCase(TestEp0StallAbandonsTheTransfer, "TestEp0StallAbandonsTheTransfer");

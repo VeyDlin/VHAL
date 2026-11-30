@@ -212,8 +212,11 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		// RM0383, "Endpoint initialization on SetAddress command": DCFG is programmed at once, and the core keeps answering at the committed
+		// address until the status stage completes. A SETUP before that restores the committed address (see HandleSetup()).
 		pendingAddress = address;
 		addressPending = true;
+		WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(address) << 4));
 		return ResultStatus::ok;
 	}
 
@@ -630,6 +633,7 @@ protected:
 	void BusReset() {
 		WriteReg(USBDwc2Register::Dcfg, ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask);
 		pendingAddress = 0;
+		committedAddress = 0;
 		addressPending = false;
 		FlushTxFifo(USBDwc2Bit::FifoSelectAll);
 		CloseAllEndpoints();
@@ -686,6 +690,8 @@ private:
 	bool initialized = false;
 	bool connected = false;
 	uint8 pendingAddress = 0;
+	// The address the core answers at: the last SET_ADDRESS whose status stage completed, or 0 after a bus reset.
+	uint8 committedAddress = 0;
 	bool addressPending = false;
 	USBSetupBytes setupBytes;
 	bool suspended = false;
@@ -1201,7 +1207,7 @@ private:
 		SetEmptyInterrupt(number, false);
 		const uint32 size = static_cast<uint32>(state.inData.size());
 		if (number == 0 && size == 0 && addressPending) {
-			WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(pendingAddress) << 4));
+			committedAddress = pendingAddress;
 			addressPending = false;
 		}
 
@@ -1239,7 +1245,11 @@ private:
 			CallError(Error::Unknown);
 		}
 
-		addressPending = false;
+		if (addressPending) {
+			WriteReg(USBDwc2Register::Dcfg, (ReadReg(USBDwc2Register::Dcfg) & ~USBDwc2Bit::DcfgDadMask) | (static_cast<uint32>(committedAddress) << 4));
+			addressPending = false;
+		}
+
 		ArmSetupReception();
 		CallSetup(setupBytes);
 	}

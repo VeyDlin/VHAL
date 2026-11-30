@@ -391,6 +391,23 @@ void TestInterruptLineFollowsTheMask() {
 }
 
 
+// RM0383, "Endpoint initialization on SetAddress command": the address is latched from DCFG.DAD at the status stage, and a later write of
+// DCFG.DAD is not applied until the next one.
+void TestAddressLatchesAtStatusAndIgnoresLaterDadWrites() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	StartDeviceMode(sim);
+	sim.WriteRegister(SimOtgFsRegister::Dcfg, 9U << 4);
+	EXPECT_EQ(sim.MatchedAddress(), 0);
+	sim.WriteRegister(InTsiz(0), 1U << SimOtgFsBit::TsizPktcntShift);
+	sim.WriteRegister(InCtl(0), SimOtgFsBit::EpEpena | SimOtgFsBit::EpCnak | SimOtgFsBit::EpUsbaep | 64U);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	EXPECT_EQ(sim.MatchedAddress(), 9);
+	sim.WriteRegister(SimOtgFsRegister::Dcfg, 5U << 4);
+	EXPECT_EQ(sim.MatchedAddress(), 9);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = failureCount;
 	testCase();
@@ -421,5 +438,6 @@ int main() {
 	RunCase(TestStalledEndpointAnswersStall, "TestStalledEndpointAnswersStall");
 	RunCase(TestTxFifoOverlapIsAnError, "TestTxFifoOverlapIsAnError");
 	RunCase(TestInterruptLineFollowsTheMask, "TestInterruptLineFollowsTheMask");
+	RunCase(TestAddressLatchesAtStatusAndIgnoresLaterDadWrites, "TestAddressLatchesAtStatusAndIgnoresLaterDadWrites");
 	return failureCount == 0 ? 0 : 1;
 }
