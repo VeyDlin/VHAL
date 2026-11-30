@@ -5,6 +5,7 @@
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/PID/Builder.h>
 #include <Utilities/Math/PID/GainTable.h>
+#include <Utilities/Math/Signal/Range.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
@@ -78,11 +79,8 @@ struct FilterState {
 };
 
 
-template<typename Type>
-struct Range {
-	Type minimum = Type(0);
-	Type maximum = Type(0);
-};
+// The interval of the output and the integrator limits. PID's spelling is kept; the type is Signal::Range.
+using Signal::Range;
 
 
 template<typename Type>
