@@ -138,16 +138,6 @@ struct USBDwc2Timing {
 	static constexpr uint32 FifoFlushTimeoutMs = 10;
 	// The remote wake-up signalling: the tick ends it when more than this many milliseconds have passed (RM0383 section 22.5.3, 1 to 15 ms).
 	static constexpr uint32 DriveResumeMs = 10;
-	// Every wait ends by its time bound. The read cap only ends a wait whose tick does not move (a dead clock), so it must never end a
-	// wait that the clock is still timing. A read loop on a 96 MHz STM32 passes in well under a microsecond, so a millisecond of tick
-	// takes some thousands of reads; 100000 reads per millisecond leaves a margin of more than a factor of ten. The cap of a wait is
-	// its timeout times this count.
-	static constexpr uint32 ReadsPerMsCap = 100000;
-
-
-	static constexpr uint32 ReadCap(uint32 timeoutMs) {
-		return timeoutMs * ReadsPerMsCap;
-	}
 };
 
 
@@ -1496,12 +1486,7 @@ private:
 		const uint32 trdt = USBDwc2Timing::TurnaroundAhb96Mhz << USBDwc2Bit::GusbcfgTrdtShift;
 		WriteReg(USBDwc2Register::Gusbcfg, (gusbcfg & ~(USBDwc2Bit::GusbcfgTrdtMask << USBDwc2Bit::GusbcfgTrdtShift)) | trdt | USBDwc2Bit::GusbcfgFdmod);
 		const uint32 start = System::GetTick32();
-		uint32 polls = 0;
 		while (!Ticks::Elapsed(System::GetTick32(), start, USBDwc2Timing::DeviceModeWaitMs)) {
-			if (++polls > USBDwc2Timing::ReadCap(USBDwc2Timing::DeviceModeWaitMs)) {
-				return ResultStatus::notReady;
-			}
-
 			ReadReg(USBDwc2Register::Gintsts);
 		}
 
@@ -1531,12 +1516,12 @@ private:
 	}
 
 
-	// Reads the register until the bit has the wanted value. False when the timeout passes first, or after a bounded count of reads.
+	// Reads the register until the bit has the wanted value. False when the timeout passes first. The waits end on their time bound alone,
+	// as the ENS adapters do.
 	ResultStatus WaitForBit(uint32 offset, uint32 bit, bool set, uint32 timeoutMs) {
 		const uint32 start = System::GetTick32();
-		uint32 polls = 0;
 		while (((ReadReg(offset) & bit) != 0) != set) {
-			if (Ticks::Elapsed(System::GetTick32(), start, timeoutMs) || ++polls > USBDwc2Timing::ReadCap(timeoutMs)) {
+			if (Ticks::Elapsed(System::GetTick32(), start, timeoutMs)) {
 				return ResultStatus::notReady;
 			}
 		}

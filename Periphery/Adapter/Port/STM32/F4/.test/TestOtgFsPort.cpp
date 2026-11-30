@@ -1306,17 +1306,6 @@ void TestSlowCoreResetAndFlushWaitsComplete() {
 }
 
 
-// A clock that never moves: the waits end by their guard cap and the initialization reports notReady.
-void TestStoppedClockEndsInNotReady() {
-	SimOtgFsController& sim = SimOtgFsController::Current();
-	sim.Reset();
-	sim.accessesPerTick = 0xFFFFFFFFU;
-	SimOtgFsAdapter adapter;
-	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::notReady);
-	EXPECT_EQ(sim.errorCount, 0);
-}
-
-
 // RM0383, "Generic non-periodic IN data transfers": DIEPTSIZ, then DIEPCTL with CNAK and EPENA, then the FIFO writes. The core delimits
 // the FIFO packets by the DIEPTSIZ in force. Observed on an STM32F411 2026-12-01: an endpoint 0 IN whose DIEPTSIZ0 was stale (0) never
 // completed, and the same IN with DIEPTSIZ0 left at 18 completed.
@@ -1691,6 +1680,5 @@ int main() {
 	RunCase(TestDisconnectAbandonsTransfersInFlightWithoutEvents, "TestDisconnectAbandonsTransfersInFlightWithoutEvents");
 	RunCase(TestSlowCoreDeviceModeWaitIsNotCappedByReadCount, "TestSlowCoreDeviceModeWaitIsNotCappedByReadCount");
 	RunCase(TestSlowCoreResetAndFlushWaitsComplete, "TestSlowCoreResetAndFlushWaitsComplete");
-	RunCase(TestStoppedClockEndsInNotReady, "TestStoppedClockEndsInNotReady");
 	return VhalCheck::Finish("TestOtgFsPort");
 }
