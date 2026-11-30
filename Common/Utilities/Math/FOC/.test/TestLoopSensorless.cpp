@@ -25,7 +25,7 @@
 // (b) The compensation is the lag of the transfer T (SensorlessSmo.h) read from the table at the speed: the estimator's compensated angle
 //     minus its uncompensated one must equal -arg T / 2 pi, computed here in double from the closed form, at w from 0.001 to 0.015 turn
 //     per tick. The table is linearly interpolated, so the bound has the table's interpolation bound B (SmoExactTable::lagBound, derived
-//     in the header: 1.07e-6 turn for this configuration) and, for the number type, the rounding of the entries and of the retune's
+//     in the header: 3.0e-7 turn for this configuration) and, for the number type, the rounding of the entries and of the retune's
 //     index and interpolation: float 1e-6 turn (the derivation: about 2e-6 rad of the transfer's phase at the entries' rounding, 3e-7 turn,
 //     and the atan2 of Math/Trig.h at 5e-7 rad, 8e-8 turn: 4e-7 turn, rounded up to 1e-6), IQ24 3e-6 turn (the IQ atan2 of the observer,
 //     1.15e-5 rad, 1.8e-6 turn, on top of the same), and double 1e-9 turn.
@@ -330,6 +330,11 @@ void SecondBoundChecks() {
 	std::snprintf(label, sizeof label, "SensorlessSmo the derived bound on |lag''| holds over the range (%.4g)", exact.lagSecondBound);
 	FOCCheck::Expect(largest <= exact.lagSecondBound, label, __LINE__);
 	std::printf("SensorlessSmo finite-difference |lag''| %.4g against the derived bound %.4g\n", largest, exact.lagSecondBound);
+	// The bound is tight: the derived supremum is at most twice the finite-difference estimate (the old sum of per-factor maxima was 3.5
+	// times it for this configuration, and about 200 times for the closed-loop configuration).
+	std::snprintf(label, sizeof label, "SensorlessSmo the derived bound on |lag''| is within twice the estimate (ratio %.3g)",
+		exact.lagSecondBound / largest);
+	FOCCheck::Report(label, exact.lagSecondBound / largest, 2.0, __LINE__);
 }
 
 
@@ -544,9 +549,9 @@ template<typename T, int TopMilli>
 constexpr auto locateBuilder = FOC::LoopBuilder<T>().SensorlessSmo(LocateConfig(TopMilli / 1000.0)).CurrentSense().VoltageMode().SinePwm();
 
 
-template<typename T, int TopMilli>
-void LocateChecks(const char* name) {
-	const FOC::SmoTransferTable<T>& table = static_cast<const FOC::Tag::SensorlessSmo::Config<T>&>(locateBuilder<T, TopMilli>).table;
+// The cell checks of a table with the given top (turns per tick), its reciprocal and the bound (the same derivation as above).
+template<typename T>
+void LocateBody(const FOC::SmoTransferTable<T>& table, const char* name) {
 	const double top = FOCCheck::ToDouble(table.topTurnsPerTick);
 	const double steps = static_cast<double>(FOC::transferTableSteps);
 	double bound = 1e-9;
@@ -573,9 +578,28 @@ void LocateChecks(const char* name) {
 }
 
 
+// The builder's table (a loop that the builder accepts: its interpolation bound is within the accuracy).
+template<typename T, int TopMilli>
+void LocateChecks(const char* name) {
+	LocateBody<T>(static_cast<const FOC::Tag::SensorlessSmo::Config<T>&>(locateBuilder<T, TopMilli>).table, name);
+}
+
+
+// A table formed by hand, for the number types the builder refuses: an IQ28 has a reciprocal range of 8, so the top is at least fs / 8,
+// and at 20 kHz the interpolation bound of 64 intervals is then above the accuracy (the build refuses it). The check is of Locate only:
+// the lag entries are not used.
+template<typename T>
+void LocateByHand(const char* name) {
+	FOC::SmoTransferTable<T> table;
+	table.topTurnsPerTick = FOC::RoundOnce<T>(2500.0 / 20000.0);
+	table.inverseTop = FOC::RoundOnce<T>(20000.0 / 2500.0);
+	LocateBody<T>(table, name);
+}
+
+
 int main() {
-	LocateChecks<IQ<26, 64>, 5000000>("IQ26, top 5000 turn/s");
-	LocateChecks<IQ<28, 64>, 5000000>("IQ28, top 5000 turn/s");
+	LocateChecks<IQ<26, 64>, 1000000>("IQ26, top 1000 turn/s");
+	LocateByHand<IQ<28, 64>>("IQ28, top 2500 turn/s, table by hand");
 	LocateChecks<IQ<24, 64>, 160000>("IQ24, top 160 turn/s");
 	LocateChecks<float, 1150>("float, top 1.15 turn/s");
 	IndexChecks<float, 1150>("float, top 1.15 turn/s");

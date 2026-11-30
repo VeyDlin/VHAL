@@ -19,8 +19,9 @@
 //   plant: the RK4 integration with four substeps (h = 12.5 us) of the rotating EMF: per tick at most 4 h^5 / 120 * W^4 * (psi w / L)
 //     = 7e-10 A (W = 2400 rad/s, psi w / L = 2e4 A/s), over 4000 ticks 3e-6 A, about 1e-6 turn of angle at 0.8 pu. The term is 1e-6.
 //     Measured: 4 against 64 substeps differ by 3e-9 turn.
-//   table: the lag is the table's linear interpolation, with the interpolation bound B of the build (SmoExactTable::lagBound, 1.59e-5
-//     turn for this configuration: 128 intervals, a step of 3.9e-4 turn per tick, and sup|lag''| of 836 from the derivation in the header).
+//   table: the lag is the table's linear interpolation, with the interpolation bound B of the build (SmoExactTable::lagBound, 1.0e-7
+//     turn for this configuration: 128 intervals, a step of 3.9e-4 turn per tick, and sup|lag''| of 5.3 from the closed form on the grid
+//     plus the third-derivative remainder, in the header).
 //   number type (derived): float 3e-7 turn, from the float rounding of the entries (2^-24 relative, 1e-8 turn for entries of 0.4), the
 //     float atan2 (5e-7 rad, 8e-8 turn), and the roundings of the sums and of the Fraction (6e-8 turn). IQ24 2.2e-6 turn: the IQ atan2 of
 //     the observer, 1.15e-5 rad (1.8e-6 turn, measured by the sweep of IQAtan2.h), and the same roundings. Double 1e-12 turn.

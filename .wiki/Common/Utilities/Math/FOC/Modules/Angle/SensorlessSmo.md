@@ -147,13 +147,18 @@ coefficients, so its phase is the sum of the phases of its two roots, `den(Q) = 
 
     sup |lag''| <= 2 pi F / (1 - F)^2 + 0.6495 alpha / (2 pi) + 2 pi (|r1| / (1 - |r1|)^2 + |r2| / (1 - |r2|)^2),
 
-and the bound is `B = h^2 / 8 sup |lag''|`. The build computes it from the configuration (the roots from the quadratic of `den`). It also
+and the bound is `B = h^2 / 8 sup |lag''|`. The build computes `sup |lag''|` from the configuration: the closed form of the second derivative
+(from the roots of the quadratic `den`) on a grid of 4096 points, plus half a grid step times a bound of the third derivative. The
+bound is `B`, which the build requires to be at most 2^-20 turn. It also
 checks, at four interior points per step, that the interpolated lag is within `B` of the exact lag: a sample check of the derivation, not the
 bound itself. A configuration whose roots are not inside the unit circle is refused (the transfer is then not a stable model).
 
-Values. For the closed-loop test's configuration (1000 turns/s, `Kslf` 0.25, 20 kHz, the maxon set) `sup |lag''|` is 836 turns per turn
-squared, and `B` is 1.59e-5 turn. For the unit configuration (200 turns/s, 10 kHz, the maxon set, `Kslf` 0.1) `sup |lag''|` is 349 and
-`B` is 1.07e-6 turn. A finite-difference estimate of the largest `|lag''|` over the unit range is 99, within the bound.
+Values. For the closed-loop test's configuration (1000 turns/s, `Kslf` 0.25, 20 kHz, the maxon set) `sup |lag''|` is 5.3 turns per turn
+squared, and `B` is 1.0e-7 turn. For the unit configuration (200 turns/s, 10 kHz, the maxon set, `Kslf` 0.1) `sup |lag''|` is 99.2 and
+`B` is 3.0e-7 turn. A finite-difference estimate of the largest `|lag''|` over the unit range is 99.1, within the bound.
+
+The build requires `B` to be at most 2^-20 turn (`tableAccuracy`). The table keeps 128 intervals. With 64 intervals the bound of the
+unit configuration with `Kslf` 0.1 is 1.2e-6 turn, above the requirement, so the interval count is not reduced here.
 
 Minimum magnitude. `IsConverged` needs a threshold on `|T|`. The table stores the least `|T|` over the sampled speeds (the grid and four
 interior points per step), computed at build, and `IsConverged` uses it. The threshold is conservative only at the sampled speeds: the true

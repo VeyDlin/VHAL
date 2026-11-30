@@ -61,20 +61,25 @@
 // times the number of intervals. For |w| at
 // or above the top the last entry holds. The lag is odd in w (T(-w) is the conjugate of T(w), so arg T is odd).
 //
-// Interpolation bound (derived). Linear interpolation between two entries a cell apart errs by at most h^2/8 times the largest |phi''|
-// on the cell, with phi = lag as a function of w. Each factor of arg T has a second derivative bounded by its roots' distances from the
-// unit circle:
-//   - arg(Q - r) for a root r with |r| < 1 has, in w, the second derivative (2 pi)^2 Re(r z / (z - r)^2) with z = Q, so it is at most
-//     (2 pi)^2 |r| / (1 - |r|)^2 (|z - r| is at least 1 - |r| on the circle);
-//   - arg(R + j W Ls) = atan(alpha w) with alpha = 2 pi fs Ls / Rs: the second derivative of atan(alpha w) is at most 0.6495 alpha, the
-//     maximum of 2 alpha^2 x / (1 + alpha^2 x^2)^2 at alpha x = 1 / sqrt3;
-//   - arg den = arg(Q - r1) + arg(Q - r2) for the roots of the quadratic den (both inside the unit circle, which the build requires);
-//   - the factor (Q - F) of c is a root F, and the root of R + j W Ls is the atan above.
-// Hence, for lag = -arg T / (2 pi):
-//   sup |lag''| <= 2 pi F / (1 - F)^2 + 0.6495 alpha / (2 pi) + 2 pi (|r1| / (1 - |r1|)^2 + |r2| / (1 - |r2|)^2),
-// and the interpolation bound is B = h^2 / 8 * sup|lag''|. The build evaluates sup|lag''| and B from the configuration; the build also
-// checks, at four interior points per cell, that the interpolated lag is within B of the exact lag (a sanity check of the derivation, not
-// the bound itself).
+// Second derivative, in closed form. With theta = 2 pi w, alpha = 2 pi fs Ls / Rs (the phase of R + j W Ls is atan(alpha w)), and the
+// roots r1, r2 of den, arg T = theta + arg(Q - F) - atan(alpha w) - arg(Q - r1) - arg(Q - r2) + const, Q = exp(i theta). For a point a
+// and z = Q, the second derivative of arg(z - a) in w is X_a = (2 pi)^2 Re(-i a z / (z - a)^2), and that of atan(alpha w) is
+// A = -2 alpha^3 w / (1 + alpha^2 w^2)^2. Hence lag'' = -(1/2pi)(X_F - A - X_r1 - X_r2), evaluated in double at each point.
+//
+// Third derivative, per factor. The third derivative of arg(z - a) is (2 pi)^3 Re(-a z (z + a) / (z - a)^3), so it is at most
+// (2 pi)^3 |a| (1 + |a|) / (1 - |a|)^3 (|z - a| is at least 1 - |a| on the circle). The third derivative of atan(alpha w) is
+// alpha^3 (6u^2 - 2) / (1 + u^2)^3 with u = alpha w, whose magnitude is at most 2 alpha^3 (its extreme values are at u = 0 and u = 1).
+// So |lag'''| <= L3 = (1/2pi) (the sum of the three bounds for F, r1 and r2, plus 2 alpha^3).
+//
+// Supremum of the second derivative. The closed form is evaluated on a grid of G = secondGridPoints + 1 points w_k = k top / G, and M is
+// the largest of its magnitudes. A point w within g / 2 of a grid point (g = top / G) differs from it by at most (g/2) L3 (the mean value
+// theorem on the third derivative), so sup|lag''| <= M + (g/2) L3 over [0, top].
+//
+// Interpolation bound (derived). Linear interpolation on an interval of width h errs by at most (h^2 / 8) sup|lag''| on it. The table's
+// bound is B = (h^2 / 8) sup|lag''| with h = top / transferTableSteps, and the build refuses a configuration whose B is above
+// tableAccuracy (2^-20 turn); the interval count is then fixed, so the table has transferTableSteps + 1 entries of the number type.
+// At four interior points per cell the build also checks that the interpolated lag is within B of the exact lag (a sanity check of the
+// derivation, not the bound itself).
 //
 // Minimum magnitude. IsConverged needs a threshold on |T|. The threshold is the least |T| over the sampled range (the grid and four
 // interior points per cell), computed at build: a conservative threshold, since it is the smallest value the transfer takes at the
@@ -97,6 +102,14 @@ namespace FOC {
 
 // The number of intervals of the transfer table over the speed magnitude. The table has one more entry (the top speed).
 constexpr uint32 transferTableSteps = 128;
+
+
+// The points of the grid on which the second derivative of the lag is evaluated for its supremum (SmoExactTable::Build).
+constexpr uint32 secondGridPoints = 4096;
+
+
+// The accuracy of the table: the interpolation bound must be at most this, in turns (2^-20, about 3.4e-4 degree of electrical angle).
+constexpr double tableAccuracy = 9.5367431640625e-7;
 
 
 // The build-time values of the sensorless angle, in SI units except where said. Each value is checked by the builder.
@@ -213,38 +226,83 @@ struct SmoExactTable {
 	}
 
 
-	// The roots' term of the second-derivative bound for a root r of the monic quadratic: |r| / (1 - |r|)^2 (infinite when |r| >= 1).
-	static constexpr double RootTerm(double modulus) {
-		if (modulus >= 1.0) {
-			return 1.0e300;
-		}
-		return modulus / ((1.0 - modulus) * (1.0 - modulus));
-	}
+	// The two roots r1, r2 of den(Q) = Q^2 + b Q + c0 (complex conjugates when the discriminant is negative).
+	struct RootPair {
+		SmoComplex<double> first;
+		SmoComplex<double> second;
+	};
 
 
-	// The sup of |lag''| over w (turns per tick) from the header's derivation: the factor (Q - F) and the atan of R + j W Ls, and the two
-	// roots of den(Q) = Q^2 + b Q + c0. The second derivative is in w (turns per tick); the factor 2 pi is the 1 / (2 pi) of lag and the
-	// (2 pi)^2 of the phase's derivatives in w.
-	static constexpr double SecondBound(const SmoConfig& config, double f, double g) {
-		constexpr double twoPi = 2.0 * std::numbers::pi;
-		const double oneMinusF = 1.0 - f;
+	static constexpr RootPair Roots(const SmoConfig& config, double f, double g) {
 		const double k = config.filterGain;
 		const double d = 2.0 * config.slidingGain;
-		const double alpha = twoPi * config.sampleRate * config.inductance / config.resistance;
-		const double atanTerm = 9.0 / (8.0 * 1.7320508075688772) * alpha;
-
 		const double b = k - 1.0 - f + g * d * (1.0 + k);
 		const double c = (1.0 - k) * (f - g * d);
 		const double discriminant = b * b - 4.0 * c;
-		double roots = 0.0;
 		if (discriminant < 0.0) {
-			const double modulus = ConstexprMath::SquareRoot(c);
-			roots = 2.0 * RootTerm(modulus);
-		} else {
-			const double root = ConstexprMath::SquareRoot(discriminant);
-			roots = RootTerm(Absolute(-b + root) / 2.0) + RootTerm(Absolute(-b - root) / 2.0);
+			const double imaginary = ConstexprMath::SquareRoot(-discriminant) / 2.0;
+			return RootPair{SmoComplex<double>{-b / 2.0, imaginary}, SmoComplex<double>{-b / 2.0, -imaginary}};
 		}
-		return twoPi * f / (oneMinusF * oneMinusF) + atanTerm / twoPi + twoPi * roots;
+		const double real = ConstexprMath::SquareRoot(discriminant) / 2.0;
+		return RootPair{SmoComplex<double>{-b / 2.0 + real, 0.0}, SmoComplex<double>{-b / 2.0 - real, 0.0}};
+	}
+
+
+	// The second derivative in w (turns per tick) of arg(z - a) on the unit circle, z = exp(i 2 pi w): (2 pi)^2 Re(-i a z / (z - a)^2).
+	static constexpr double PhaseSecond(SmoComplex<double> a, SmoComplex<double> z) {
+		constexpr double twoPi = 2.0 * std::numbers::pi;
+		const SmoComplex<double> az = SmoComplex<double>::Product(a, z);
+		const SmoComplex<double> minusIAz{az.im, -az.re};
+		const SmoComplex<double> difference{z.re - a.re, z.im - a.im};
+		const SmoComplex<double> squared = SmoComplex<double>::Product(difference, difference);
+		return twoPi * twoPi * SmoComplex<double>::Quotient(minusIAz, squared).re;
+	}
+
+
+	// The second derivative of the lag in w (turns per tick) at w, in closed form: lag'' = (1/2pi)(-X_F + A + X_r1 + X_r2), where X_a is
+	// PhaseSecond(a) and A = -2 alpha^3 w / (1 + alpha^2 w^2)^2 is the second derivative of atan(alpha w) (the header's derivation).
+	static constexpr double SecondDerivativeAt(const SmoConfig& config, double f, double g, double w) {
+		constexpr double twoPi = 2.0 * std::numbers::pi;
+		const double alpha = twoPi * config.sampleRate * config.inductance / config.resistance;
+		const RootPair roots = Roots(config, f, g);
+		const double angle = twoPi * w;
+		const SmoComplex<double> z{ConstexprMath::Cosine(angle), ConstexprMath::Sine(angle)};
+		const double alphaW = alpha * w;
+		const double atanSecond = -2.0 * alpha * alpha * alpha * w / ((1.0 + alphaW * alphaW) * (1.0 + alphaW * alphaW));
+		const double phaseTerms = -PhaseSecond(SmoComplex<double>{f, 0.0}, z) + PhaseSecond(roots.first, z) + PhaseSecond(roots.second, z);
+		return (phaseTerms + atanSecond) / twoPi;
+	}
+
+
+	// The bound L3 of the third derivative of the lag over the range, per factor (the header's derivation).
+	static constexpr double ThirdDerivativeBound(const SmoConfig& config, double f, double g) {
+		constexpr double twoPi = 2.0 * std::numbers::pi;
+		const double alpha = twoPi * config.sampleRate * config.inductance / config.resistance;
+		const RootPair roots = Roots(config, f, g);
+		const double modulus1 = ConstexprMath::SquareRoot(roots.first.re * roots.first.re + roots.first.im * roots.first.im);
+		const double modulus2 = ConstexprMath::SquareRoot(roots.second.re * roots.second.re + roots.second.im * roots.second.im);
+		const double bounds = ThirdFactor(f) + ThirdFactor(modulus1) + ThirdFactor(modulus2);
+		return (twoPi * twoPi * twoPi * bounds + 2.0 * alpha * alpha * alpha) / twoPi;
+	}
+
+
+	// The factor m (1 + m) / (1 - m)^3 of the third-derivative bound of arg(z - a) for |a| = m < 1.
+	static constexpr double ThirdFactor(double m) {
+		return m * (1.0 + m) / ((1.0 - m) * (1.0 - m) * (1.0 - m));
+	}
+
+
+	// The supremum of |lag''| over [0, top]: the largest closed-form magnitude on the grid, plus half a grid step times the bound of the
+	// third derivative.
+	static constexpr double SecondSupremum(const SmoConfig& config, double f, double g) {
+		const double top = config.topElectricalSpeed / config.sampleRate;
+		const double steps = static_cast<double>(secondGridPoints);
+		double largest = 0.0;
+		for (uint32 k = 0; k <= secondGridPoints; k++) {
+			const double magnitude = Absolute(SecondDerivativeAt(config, f, g, top * static_cast<double>(k) / steps));
+			largest = magnitude > largest ? magnitude : largest;
+		}
+		return largest + top / steps / 2.0 * ThirdDerivativeBound(config, f, g);
 	}
 
 
@@ -277,7 +335,7 @@ struct SmoExactTable {
 			table.lag[i] = LagAt(config, step * static_cast<double>(i));
 		}
 
-		table.lagSecondBound = table.stable ? SecondBound(config, f, g) : 0.0;
+		table.lagSecondBound = table.stable ? SecondSupremum(config, f, g) : 0.0;
 		table.lagBound = step * step / 8.0 * table.lagSecondBound;
 
 		// The sampled range: the grid and four interior points per cell. The minimum and the maximum of |T| over it, and the interpolation
@@ -593,6 +651,7 @@ struct SensorlessSmoApi {
 		Require<"FOC: SensorlessSmo's transfer has a pole outside the unit circle">(exact.stable);
 		Require<"FOC: SensorlessSmo's reciprocal of the top speed is beyond the range of the number type">(exact.inverseTop <= NumberRange<T>::maxAbs);
 		Require<"FOC: SensorlessSmo's transfer table is outside its interpolation bound at a sample">(exact.samplesWithin);
+		Require<"FOC: SensorlessSmo's table interpolation bound is above 2^-20 turn with 128 intervals">(exact.lagBound <= tableAccuracy);
 		// The expected back EMF is the coefficient times |T| times |w| <= 1/2, with the largest |T| of the sampled range.
 		double emf = config.convergedFraction * config.fluxLinkage * 2.0 * std::numbers::pi * config.sampleRate / config.voltageBase;
 		Require<"FOC: SensorlessSmo's back EMF coefficient is beyond the range of the number type">(

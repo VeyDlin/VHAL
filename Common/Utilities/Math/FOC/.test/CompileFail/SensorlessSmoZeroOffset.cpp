@@ -5,18 +5,18 @@
 using Drive = FOC::Loop<+[] {
 	return FOC::LoopBuilder<float>().SensorlessSmo(FOC::SmoConfig{
 		.sampleRate = 10000.0,
-		.voltageBase = 1.0,
-		.currentBase = 0.0129,
-		.resistance = 2.0,
-		.inductance = 0.2,
+		.voltageBase = 24.0,
+		.currentBase = 10.0,
+		.resistance = 0.515,
+		.inductance = 0.286e-3,
 		.slidingGain = 0.5,
 		.filterGain = 0.1,
 		.errorLimit = 0.5,
-		.fluxLinkage = 0.001,
+		.fluxLinkage = 2.41e-3,
 		.convergedFraction = 0.5,
 		.speedRatio = 40,
-		.topElectricalSpeed = 1000.0,
-		.minElectricalSpeed = 50.0
+		.topElectricalSpeed = 200.0,
+		.minElectricalSpeed = 10.0
 	}).CurrentSense().VoltageMode().Zero(0.25f).SinePwm();
 }>;
 
