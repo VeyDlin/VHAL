@@ -818,6 +818,32 @@ void TestSetupBeforeStatusRestoresTheCommittedAddress() {
 }
 
 
+// The host sends the SET_ADDRESS status stage to the old address, and its later tokens to the new one. A token to the other address is
+// ignored. A port that wrote DAD at the wrong time would answer the status stage at the wrong address, or leave the new one unanswered.
+void TestTokensFollowTheAddressOfTheStatusStage() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	SimOtgFsAdapter adapter;
+	StartControlPipe(adapter, sim);
+	EXPECT(adapter.SetAddress(9) == ResultStatus::ok);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>{}, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(sim.MatchedAddress(), 9);
+
+	sim.SetHostAddress(9);
+	const std::array<uint8, 8> data = {1, 2, 3, 4, 5, 6, 7, 8};
+	EXPECT(adapter.StartInTransfer(0x80, data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT(events.size() == 2 && events[1].kind == 1 && events[1].value == 8);
+
+	sim.SetHostAddress(0);
+	EXPECT(adapter.StartInTransfer(0x80, data, false) == ResultStatus::ok);
+	EXPECT(sim.HostIn(0) == SimOtgHandshake::None);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void TestSetAddressAboveRangeIsInvalid() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	sim.Reset();
@@ -1519,6 +1545,7 @@ int main() {
 	RunCase(TestSetupDiscardsThePendingAddress, "TestSetupDiscardsThePendingAddress");
 	RunCase(TestSetAddressWritesDadAtTheCallAndLatchesAtStatus, "TestSetAddressWritesDadAtTheCallAndLatchesAtStatus");
 	RunCase(TestSetupBeforeStatusRestoresTheCommittedAddress, "TestSetupBeforeStatusRestoresTheCommittedAddress");
+	RunCase(TestTokensFollowTheAddressOfTheStatusStage, "TestTokensFollowTheAddressOfTheStatusStage");
 	RunCase(TestEp0InArmsBeforeItsFifoIsWritten, "TestEp0InArmsBeforeItsFifoIsWritten");
 	RunCase(TestBulkInArmsBeforeItsFifoIsWritten, "TestBulkInArmsBeforeItsFifoIsWritten");
 	RunCase(TestSetAddressAboveRangeIsInvalid, "TestSetAddressAboveRangeIsInvalid");

@@ -199,6 +199,7 @@ public:
 		resetPolls = 0;
 		gonakEffective = false;
 		matchedAddress = 0;
+		hostAddress = 0;
 		accessesPerTick = 1;
 		resetDelayMs = 0;
 		flushDelayMs = 0;
@@ -354,8 +355,16 @@ public:
 	}
 
 
+	// The address the host sends its tokens to. A token to any other address is ignored (no answer, no effect). The host is at 0 after
+	// a bus reset, and moves to the new address once the status stage of SET_ADDRESS has completed.
+	void SetHostAddress(uint32 address) {
+		hostAddress = address;
+	}
+
+
 	void HostBusReset() {
 		matchedAddress = 0;
+		hostAddress = 0;
 		registers[SimOtgFsRegister::Dcfg / 4] &= ~SimOtgFsBit::DcfgDad;
 		registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsUsbrst;
 		suspended = false;
@@ -408,6 +417,10 @@ public:
 
 	// A SETUP token with its eight bytes. The core accepts it only while endpoint 0 OUT is enabled.
 	SimOtgHandshake HostSetup(std::span<const uint8, 8> setup) {
+		if (hostAddress != matchedAddress) {
+			return SimOtgHandshake::None;
+		}
+
 		uint32& control = registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Ctl) / 4];
 		if (!(control & SimOtgFsBit::EpEpena)) {
 			return SimOtgHandshake::None;
@@ -435,6 +448,10 @@ public:
 
 	// An IN token on endpoint endpoint. The bytes the core sends are appended to hostReceived[endpoint].
 	SimOtgHandshake HostIn(uint32 endpoint) {
+		if (hostAddress != matchedAddress) {
+			return SimOtgHandshake::None;
+		}
+
 		const uint32 ctlOffset = SimOtgFsRegister::InBase + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
 		uint32& control = registers[ctlOffset / 4];
 		if (!(control & SimOtgFsBit::EpUsbaep)) {
@@ -489,7 +506,9 @@ public:
 			registers[(SimOtgFsRegister::InBase + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Int) / 4] |= SimOtgFsBit::IntXfrc;
 			// RM0383, "Endpoint initialization on SetAddress command": the core answers at the address in DCFG.DAD as it is when the
 			// SET_ADDRESS status stage (a zero-length IN on endpoint 0) completes. A later write of DCFG.DAD is not applied until the
-			// next status stage.
+			// next status stage. The model latches at every zero-length IN on endpoint 0, not only at a SET_ADDRESS status, which the core
+			// cannot tell apart: the latch changes the address only when DCFG.DAD differs from it, and the port writes DCFG.DAD only for
+			// SET_ADDRESS, so both readings give the same address for every sequence the port produces.
 			if (endpoint == 0 && length == 0) {
 				matchedAddress = (registers[SimOtgFsRegister::Dcfg / 4] & SimOtgFsBit::DcfgDad) >> 4;
 			}
@@ -503,6 +522,10 @@ public:
 
 	// An OUT token on endpoint endpoint carrying data. The packet is stored in the receive FIFO when the endpoint accepts it.
 	SimOtgHandshake HostOut(uint32 endpoint, std::span<const uint8> data) {
+		if (hostAddress != matchedAddress) {
+			return SimOtgHandshake::None;
+		}
+
 		const uint32 ctlOffset = SimOtgFsRegister::OutBase + endpoint * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
 		uint32& control = registers[ctlOffset / 4];
 		if (!(control & SimOtgFsBit::EpUsbaep)) {
@@ -603,6 +626,7 @@ private:
 	uint32 resetPolls = 0;
 	bool gonakEffective = false;
 	uint32 matchedAddress = 0;
+	uint32 hostAddress = 0;
 	uint32 resetStart = 0;
 	uint32 accessCount = 0;
 	uint32 rxFlushStart = 0;
