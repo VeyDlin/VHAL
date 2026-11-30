@@ -20,9 +20,9 @@ public:
 
 	struct Config {
 		// Physical size and offsets in the Portrait orientation. The offsets place the visible area inside the
-		// controller memory and come from the panel module.
-		uint16 width = 135;
-		uint16 height = 240;
+		// controller memory and come from the panel module. The defaults are the whole controller memory, 240 x 320.
+		uint16 width = 240;
+		uint16 height = 320;
 		uint16 offsetX = 0;
 		uint16 offsetY = 0;
 		Rotation rotation = Rotation::Portrait;

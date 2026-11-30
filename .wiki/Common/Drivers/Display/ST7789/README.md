@@ -70,8 +70,8 @@ The backlight is not part of this driver. It is a board concern (PWM on the BSP)
 
 ```cpp
 struct Config {
-    uint16 width;          // physical width in Portrait, default 135
-    uint16 height;         // physical height in Portrait, default 240
+    uint16 width;          // physical width in Portrait, default 240 (the controller memory)
+    uint16 height;         // physical height in Portrait, default 320 (the controller memory)
     uint16 offsetX;        // column offset of the visible area in Portrait
     uint16 offsetY;        // row offset of the visible area in Portrait
     Rotation rotation;     // Portrait, Landscape, PortraitInverted, LandscapeInverted
@@ -90,7 +90,7 @@ The controller RAM is 240 columns by 320 rows. The visible panel sits inside it 
 - MY mirrors the RAM rows the same way. Its row offset becomes `320 - H - Y`.
 - MV (the landscape orientations) exchanges the window's axes. The column address then runs along the RAM rows, and the row address along the RAM columns.
 
-The derivation assumes that the window commands (CASET, RASET) take logical coordinates, after MADCTL is applied. That is the usual ST7789 behaviour, and it is how the driver has always sent them. Under that assumption the landscape offsets follow the exchange: the column offset comes from the row axis, and the row offset from the column axis. This assumption is what the landscape check on the panel tests.
+The derivation assumes that the window commands (CASET, RASET) take logical coordinates, after MADCTL is applied. That is the usual ST7789 behaviour, and the driver sends them so. Under that assumption the landscape offsets follow the exchange: the column offset comes from the row axis, and the row offset from the column axis. This assumption is what the landscape check on the panel tests.
 
 | Rotation | MADCTL | MX | MY | MV | Column offset | Row offset |
 |----------|--------|----|----|----|---------------|------------|
