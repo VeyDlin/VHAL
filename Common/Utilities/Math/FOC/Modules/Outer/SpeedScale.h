@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/FOC/LoopBuilder.h>
 #include <Utilities/Math/FOC/LoopState.h>
+#include <Utilities/Math/FOC/MeasuredAngle.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedLoop.h>
 #include <Utilities/Math/FOC/Modules/Outer/SpeedState.h>
 #include <Utilities/Math/FOC/Modules/Torque/VoltageMode.h>
@@ -75,7 +76,7 @@ struct SpeedScaleOf : SpeedScale {
 		using T = typename Chain::ValueType;
 		const Config<T>& config = chain;
 		Data<T, Chain>& data = LoopAccess::template DataOf<SpeedScaleOf>(bus);
-		if (!data.measure.Measure(state.theta, config.ratio)) {
+		if (!data.measure.Measure(MeasuredAngle<Chain>(state, bus), config.ratio)) {
 			return;
 		}
 		data.controller.SetReference(data.reference).SetFeedback(data.measure.speed).Resolve();
