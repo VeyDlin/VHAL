@@ -66,7 +66,7 @@ public:
 	}
 
 
-	constexpr RingIndexes(const RingIndexes& other)
+	RingIndexes(const RingIndexes& other)
 		: head(other.head.load(std::memory_order_relaxed))
 		, tail(other.tail.load(std::memory_order_relaxed)) {
 	}
