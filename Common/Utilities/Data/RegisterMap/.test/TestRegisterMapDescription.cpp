@@ -5,7 +5,7 @@
 #include <type_traits>
 
 
-// The shared description of a motor, in the form a PC compiles. Its expectations are written from the design, not from the code.
+// The shared description of a motor, in the form a PC compiles. Its expectations are written by hand, not from the code.
 
 enum class Value : uint16 {
 	setpoint = 0x0010,

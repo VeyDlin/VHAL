@@ -4,7 +4,7 @@
 #include <cstdio>
 
 
-// Expected bytes are hand-written from the byte table of the RegisterMap design (section 4), not from the code under test.
+// Expected bytes are hand-written from the byte table of the codec, not from the code under test.
 
 
 template<std::size_t Size>

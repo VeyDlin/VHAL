@@ -6,7 +6,7 @@
 
 
 // The shared form: a description with no sources, and a binding that gives the sources. The results must match the device form
-// of TestRegisterMapBinding. The expectations are written from the design (section 1.2), not from the code under test.
+// of TestRegisterMapBinding. The expectations are written by hand, not from the code under test.
 
 
 uint16 setpoint = 0;

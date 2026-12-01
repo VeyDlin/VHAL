@@ -4,8 +4,8 @@
 #include <cstdio>
 
 
-// The device form: the sources are declared inline. The expectations are written from the design (sections 1.1, 3.2 and 3.3),
-// not from the code under test.
+// The device form: the sources are declared inline. The expectations are written by hand from the rules of the merge, the checks and
+// the batch, not from the code under test.
 
 
 uint16 setpoint = 0;

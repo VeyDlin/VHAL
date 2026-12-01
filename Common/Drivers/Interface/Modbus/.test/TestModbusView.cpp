@@ -3,8 +3,8 @@
 #include <array>
 
 
-// The Modbus address API of a bound map. The expectations are written from the design (sections 3.4 and 8.7, 8.9 to 8.11), not
-// from the code under test.
+// The Modbus address API of a bound map. The expectations are written by hand from the rules of the byte stream and the checks of
+// a write, not from the code under test.
 
 
 uint16 narrow = 0x1234;
