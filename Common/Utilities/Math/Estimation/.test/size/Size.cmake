@@ -87,7 +87,8 @@ set(estimationSizeRows
   "12|Mahony, float (gyro and accelerometer, proportional and integral gain)"
   "13|Mahony, float (gyro bias and magnetometer)"
   "14|Madgwick, float (accelerometer, the gradient step with beta)"
-  "15|Madgwick, float (accelerometer and magnetometer, MARG)")
+  "15|Madgwick, float (accelerometer and magnetometer, MARG)"
+  "16|Levant, float (second order, rate 10 kHz)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The RAM of a row is its state, which the rows print and do not limit.
@@ -121,6 +122,8 @@ set(vhalSizeLimit_14_cortex_m4 1068)
 set(vhalSizeLimit_14_cortex_m0plus 5304)
 set(vhalSizeLimit_15_cortex_m4 1676)
 set(vhalSizeLimit_15_cortex_m0plus 6080)
+set(vhalSizeLimit_16_cortex_m4 484)
+set(vhalSizeLimit_16_cortex_m0plus 5000)
 
 set(estimationSizeFailures 0)
 set(estimationSizeBaselines)

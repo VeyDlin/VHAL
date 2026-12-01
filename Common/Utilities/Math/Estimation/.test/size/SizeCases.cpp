@@ -321,6 +321,19 @@ void Setup() {
 Sample Process(Sample value) {
 	return differentiator.Update(value);
 }
+#elif SIZE_CASE == 16
+using Differentiator = Estimation::Levant<+[] {
+	return Estimation::LevantBuilder<float>().Order2(100.0f).FixedRate(10000);
+}>;
+
+Differentiator differentiator;
+
+void Setup() {
+}
+
+Sample Process(Sample value) {
+	return differentiator.Update(value);
+}
 #else
 void Setup() {
 }
