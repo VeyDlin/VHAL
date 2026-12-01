@@ -86,6 +86,16 @@ using IQLearn = Learning::RadialBasisNetwork<+[] {
 }>;
 
 
+// The IQ24 network with the gain 200 at 1000 Hz: the setup type keeps the gain, so the step 0.2 is valid.
+using IQWideGain = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<IQ<24>>()
+		.Centres(4, -1.0f, 1.0f)
+		.Learning(200.0f)
+		.FixedRate(1000)
+		.WeightBound(1.0f);
+}>;
+
+
 // The IQ24 input as a double, as the network receives it.
 double IQInputOf(float x) {
 	return static_cast<double>(static_cast<float>(IQ<24>::FromFloat(x)));
@@ -212,6 +222,16 @@ void CheckIQLearnStep() {
 }
 
 
+// The IQ24 gain is kept in the setup type, so a gain above the range of IQ24 is valid when its step fits: 200 at 1000 Hz is the step 0.2,
+// and 0.2 times the four centres is below 2. The step 1000 of the gain 1e6 does not fit and is refused, and the old step is kept.
+void CheckIQGainRange() {
+	IQWideGain network;
+	VHAL_CHECK(network.SetLearningRate(200.0f) == ResultStatus::ok);
+	VHAL_CHECK(network.SetLearningRate(1.0e6f) == ResultStatus::outOfRange);
+	VHAL_CHECK(network.SetLearningRate(0.5f) == ResultStatus::ok);
+}
+
+
 // The two-dimensional step against the closed form of the tensor basis, with 9 pairs.
 void CheckTwoDimensionalStep() {
 	FloatGridLearn network;
@@ -245,5 +265,6 @@ int main() {
 	CheckWeightBound();
 	CheckTwoDimensionalStep();
 	CheckIQLearnStep();
+	CheckIQGainRange();
 	return VhalCheck::Finish("TestRadialBasisLearning");
 }

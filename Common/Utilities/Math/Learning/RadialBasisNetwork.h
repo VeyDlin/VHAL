@@ -222,7 +222,6 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Learning> Learning(F gain) const {
 		Require<"Learning: Learning is given once">(!Has<Tag::Learning>);
 		Require<"Learning: the learning gain is not finite">(IsFiniteValue(gain));
-		Require<"Learning: the learning gain does not fit the number type">(Setters::ValueFits<Type>(gain));
 		Require<"Learning: the learning gain is below zero">(gain >= F(0));
 
 		Settings<Type> next = settings;
@@ -322,6 +321,8 @@ private:
 	static constexpr Real stepGain = samplingTime * config.gain;
 	static constexpr bool outputFits = static_cast<double>(count) * AsDouble(config.weightBound) <= NumberRange<ValueType>::maxAbs;
 
+	static_assert(!learns || static_cast<double>(stepGain) < NumberRange<ValueType>::maxAbs,
+		"Learning: the learning step Ts gamma does not fit the number type");
 	static_assert(!learns || stepGain * static_cast<Real>(count) < Real(2), "Learning: the learning step Ts gamma N is not below 2");
 	static_assert(!bounded || outputFits, "Learning: the output bound N W does not fit the number type");
 	static_assert(!bounded || (config.weight <= config.weightBound && -config.weight <= config.weightBound),
@@ -417,12 +418,13 @@ public:
 
 
 	// Sets the learning gain, and so the step Ts gamma. A refused gain keeps the old step. invalidParameter for a gain that is not finite
-	// or below zero, or a step with Ts gamma N at or above 2; outOfRange for a gain or step that does not fit the number type.
+	// or below zero, or a step with Ts gamma N at or above 2; outOfRange for a step Ts gamma that does not fit the number type. The gain
+	// itself is kept in the setup type, so only the step is range-checked.
 	template<typename F>
 	requires (learns && Setters::SetterValue<F, ValueType>)
 	constexpr ResultStatus SetLearningRate(F gain) {
 		if constexpr (std::floating_point<F>) {
-			if (!IsFiniteValue(gain) || gain < F(0)) {
+			if (!std::isfinite(gain) || gain < F(0)) {
 				return ResultStatus::invalidParameter;
 			}
 		} else {
@@ -430,11 +432,8 @@ public:
 				return ResultStatus::invalidParameter;
 			}
 		}
-		if (!Setters::ValueFits<ValueType>(gain)) {
-			return ResultStatus::outOfRange;
-		}
 		Real step = samplingTime * static_cast<Real>(gain);
-		if (static_cast<double>(step) > NumberRange<ValueType>::maxAbs) {
+		if (!(static_cast<double>(step) < NumberRange<ValueType>::maxAbs)) {
 			return ResultStatus::outOfRange;
 		}
 		if (step * static_cast<Real>(count) >= Real(2)) {
