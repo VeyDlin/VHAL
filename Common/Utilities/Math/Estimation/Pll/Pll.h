@@ -57,12 +57,13 @@ constexpr T PllAngularRate(T hertz) {
 }
 
 
-// The difference of two angles in turns, reduced to the half turn [-1/2, 1/2]: every whole turn is removed, so the difference may be
-// of any size. The whole turns are the truncation of the difference shifted by a half turn towards its sign.
+// The difference of two angles in turns, reduced to the half turn [-1/2, 1/2]: every whole turn is removed. The whole turns are the
+// truncation of the difference shifted by a half turn towards its sign, taken to 32 bits: the difference must be below 2^30 turns in
+// magnitude, which an encoder difference always is. A 32-bit conversion is the cheap one on a Cortex-M0+.
 template<std::floating_point T>
 constexpr T WrapHalfTurn(T difference) {
 	const T shifted = difference + (difference < T(0) ? T(-0.5) : T(0.5));
-	const T wholeTurns = static_cast<T>(static_cast<int64>(shifted));
+	const T wholeTurns = static_cast<T>(static_cast<int32>(shifted));
 	return difference - wholeTurns;
 }
 
