@@ -401,6 +401,29 @@ public:
 	}
 
 
+	// The answer of TrySetProportional for a value, without setting anything: a value the number type cannot hold is outOfRange.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus CheckProportional(F value) const requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
+		if (!ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+		return ResultStatus::ok;
+	}
+
+
+	// The proportional gain for a value computed at run time. A value the number type cannot hold is refused with outOfRange and the old
+	// gain stays. SetProportional keeps the chaining form for a constant of the number type.
+	template<typename F> requires SetterValue<F, Type>
+	ResultStatus TrySetProportional(F value) requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
+		ResultStatus status = CheckProportional(value);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+		proportional.value = ToNumber<Type>(value);
+		return ResultStatus::ok;
+	}
+
+
 	// The integral gain. With a fixed rate the stored coefficient Ki Ts is formed here, in the real type of the setup, and a coefficient
 	// beyond the range of the number type is refused with outOfRange; the old gain stays. A variable rate stores Ki itself.
 	// The answer of SetIntegral for a value, without setting anything.
