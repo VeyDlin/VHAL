@@ -122,6 +122,7 @@ set(vubPlainTests
   TestVubRequestsModel.cpp
   TestVubRequestsNoBodyCall.cpp
   TestVubRequestsPath.cpp
+  TestVubRequestsPeers.cpp
   TestVubRequestsPing.cpp
   TestVubRequestsRequester.cpp
   TestVubRequestsResponder.cpp
