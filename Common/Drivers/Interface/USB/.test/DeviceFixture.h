@@ -26,20 +26,22 @@ inline constexpr uint8 Endpoints[] = {
 
 // One device with a single TestFunction (bulk 0x81 and 0x01) on the simple descriptor set. Start() attaches it the way an
 // application does. A test injects its own bus reset, so each test chooses its enumeration order.
-struct DeviceFixture {
-	SimUSBDeviceAdapter sim;
+// The adapter is any type with the scripted-host calls of the contract. DeviceFixture below is the simulator's instance.
+template<typename Adapter>
+struct DeviceFixtureOf {
+	Adapter sim;
 	TestFunction function;
 	std::array<USBFunction*, 1> functions;
 	USBDevice device;
 
 
-	DeviceFixture()
-		: DeviceFixture(SimDescriptors::SimpleSet) {
+	DeviceFixtureOf()
+		: DeviceFixtureOf(SimDescriptors::SimpleSet) {
 	}
 
 
 	// A set with the same function layout (one interface, bulk 0x81 and 0x01), for example SimDescriptors::RemoteWakeupSet.
-	explicit DeviceFixture(const USBDescriptorSet& descriptors)
+	explicit DeviceFixtureOf(const USBDescriptorSet& descriptors)
 		: function(SimFixtureData::Interfaces, SimFixtureData::Endpoints, 0x81, 0x01),
 		  functions{ &function },
 		  device(sim, descriptors, functions) {
@@ -50,3 +52,6 @@ struct DeviceFixture {
 		return device.Start(USBDeviceAdapter::Parameters());
 	}
 };
+
+
+using DeviceFixture = DeviceFixtureOf<SimUSBDeviceAdapter>;

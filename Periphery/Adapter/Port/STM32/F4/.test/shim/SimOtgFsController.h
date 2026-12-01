@@ -409,6 +409,14 @@ public:
 	}
 
 
+	// Sends a start of frame with the given number, for a test that needs a chosen frame where HostSof() counts on. The frame field
+	// keeps its 14 bits, and the SOF flag is raised as HostSof() raises it.
+	void HostStartOfFrame(uint32 number) {
+		frame = number & 0x3FFF;
+		registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsSof;
+	}
+
+
 	bool IsSuspended() const {
 		return suspended;
 	}
@@ -442,6 +450,10 @@ public:
 		SimOtgRxEntry done;
 		done.pktsts = SimOtgFsPktsts::SetupComplete;
 		PushRx(done);
+		// RM0090 (Rev 22), "Internal data flow": "The core internally sets the IN NAK and OUT NAK bits for the control IN/OUT endpoints
+		// on which the SETUP packet was received." Both directions of endpoint 0 hold NAK until the port arms a transfer (CNAK).
+		registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Ctl) / 4] |= SimOtgFsBit::EpNaksts;
+		registers[(SimOtgFsRegister::InBase + SimOtgFsRegister::Ctl) / 4] |= SimOtgFsBit::EpNaksts;
 		registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Int) / 4] |= SimOtgFsBit::IntStup;
 		return SimOtgHandshake::Ack;
 	}
@@ -764,6 +776,13 @@ private:
 		reading = rx.front();
 		rx.pop_front();
 		hasReading = true;
+		// RM0090 (Rev 22), "SETUP transactions", internal data flow, step 5: "When the application pops the Setup stage done word from the
+		// receive FIFO, the core interrupts the application with an STUP interrupt ... The core clears the endpoint enable bit for control
+		// OUT endpoints." The abandoned OUT data stage of endpoint 0 is therefore not enabled, and it needs no disable: the core cannot
+		// disable control OUT endpoint 0 (RM0090, DOEPCTL0 EPDIS: "The application cannot disable control OUT endpoint 0").
+		if (reading.pktsts == SimOtgFsPktsts::SetupComplete) {
+			registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Ctl) / 4] &= ~SimOtgFsBit::EpEpena;
+		}
 		return StatusWord(reading);
 	}
 

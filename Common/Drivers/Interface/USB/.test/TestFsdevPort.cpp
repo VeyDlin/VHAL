@@ -2,6 +2,7 @@
 #include "FixedList.h"
 #include "SimAssert.h"
 #include "SimFsdevController.h"
+#include "SimFsdevHostPids.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -116,8 +117,7 @@ public:
 
 
 private:
-	std::array<bool, SimFsdevController::EndpointCount> inDataOne{};
-	std::array<bool, SimFsdevController::EndpointCount> outDataOne{};
+	SimFsdevHostPids pids;
 
 
 public:
@@ -142,14 +142,14 @@ public:
 			return handshake;
 		}
 
-		if (dataOne != inDataOne[number]) {
+		if (dataOne != pids.ExpectsInDataOne(number)) {
 			droppedPackets++;
 			return handshake;
 		}
 
 		std::copy(packet.begin(), packet.begin() + length, received.begin() + receivedCount);
 		receivedCount += length;
-		inDataOne[number] = !inDataOne[number];
+		pids.InPacketKept(number);
 		return handshake;
 	}
 
@@ -172,13 +172,13 @@ public:
 	// One OUT packet with the PID the host expects. The host toggles on an ACK, and the device decides whether it stores the data.
 	SimHandshake OutPacket(TestFsdevPort& port, uint8 address, std::span<const uint8> data, bool interruptAfter) {
 		uint8 number = USBEndpoint::Number(address);
-		SimHandshake handshake = simFsdev.OutToken(number, data, outDataOne[number]);
+		SimHandshake handshake = simFsdev.OutToken(number, data, pids.ExpectsOutDataOne(number));
 		if (interruptAfter) {
 			port.IrqHandler();
 		}
 
 		if (handshake == SimHandshake::Ack) {
-			outDataOne[number] = !outDataOne[number];
+			pids.OutPacketAcked(number);
 		}
 
 		return handshake;
@@ -202,13 +202,7 @@ public:
 
 	// CLEAR_FEATURE(ENDPOINT_HALT) on an address: the host expects DATA0 next, and the port clears the halt and the toggle.
 	void ClearHalt(TestFsdevPort& port, uint8 address) {
-		uint8 number = USBEndpoint::Number(address);
-		if (USBEndpoint::IsIn(address)) {
-			inDataOne[number] = false;
-		} else {
-			outDataOne[number] = false;
-		}
-
+		pids.ClearHalt(address);
 		SIM_EXPECT(port.ClearStall(address) == ResultStatus::ok);
 	}
 };

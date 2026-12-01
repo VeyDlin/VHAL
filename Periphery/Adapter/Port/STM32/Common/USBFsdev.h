@@ -272,6 +272,19 @@ public:
 				ZeroIsoInCounts(static_cast<uint8>(number));
 			}
 
+			// The register keeps an armed direction enabled, so the controller would still answer its token. The direction is NAKed here,
+			// or kept at STALL when the halt is set, so the abandoned packet is not sent. Isochronous STAT is always VALID, and ZeroIsoInCounts()
+			// empties its buffers instead.
+			if (ep.type != USBEndpointType::Isochronous) {
+				if (ep.txActive) {
+					EprWrite(static_cast<uint8>(number), 0, USBFsdevEpr::TxStatus, ep.txStalled ? USBFsdevEpr::TxStall : USBFsdevEpr::TxNak);
+				}
+
+				if (ep.rxActive) {
+					EprWrite(static_cast<uint8>(number), 0, USBFsdevEpr::RxStatus, ep.rxStalled ? USBFsdevEpr::RxStall : USBFsdevEpr::RxNak);
+				}
+			}
+
 			ep.txActive = false;
 			ep.txDeferred = false;
 			ep.rxActive = false;
@@ -305,6 +318,11 @@ public:
 	ResultStatus OpenEndpoint(const EndpointConfig& config) override {
 		if (!initialized) {
 			return ResultStatus::notReady;
+		}
+
+		// An address with a reserved bit set is no endpoint (USB 2.0 section 9.6.6).
+		if (!USBEndpoint::IsValid(config.address)) {
+			return ResultStatus::invalidParameter;
 		}
 
 		uint8 number = USBEndpoint::Number(config.address);
@@ -585,6 +603,11 @@ public:
 			// The start keeps DTOG_TX as it is: the buffer the hardware sends next carries the DATA PID the host expects.
 			LoadDoubleBufferIn(number, (ReadEpr(number) & USBFsdevEpr::DtogTx) != 0);
 		} else {
+			// Each control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 sets DTOG_TX to DATA1 before its first packet.
+			if (number == 0) {
+				EprWrite(number, 0, USBFsdevEpr::DtogTx, USBFsdevEpr::DtogTx);
+			}
+
 			ArmNextIn(number);
 		}
 
@@ -637,6 +660,11 @@ public:
 			}
 
 			return ResultStatus::ok;
+		}
+
+		// Each control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 sets DTOG_RX to DATA1 before its first packet.
+		if (number == 0) {
+			EprWrite(number, 0, USBFsdevEpr::DtogRx, USBFsdevEpr::DtogRx);
 		}
 
 		ArmOut(number);
