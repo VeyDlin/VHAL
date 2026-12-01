@@ -241,7 +241,7 @@ A packet behind the base by more than the window is not acknowledged and not pas
 
 ## Outcomes
 
-The outcome handler (`OnOutcome`) is called once for each data packet sent with delivery, from `Process`:
+The outcome handler (`OnOutcome`) is called once for each data packet sent with delivery, from `Process`. The `VUB::Outcome` it gets has the status, the sequence, the attempts, the payload, the owner pointer (`owner`, see below) and `peer`: the index of the record the packet was sent on, which is 0 for a chain without an address block.
 
 | Status | Meaning |
 |---|---|
@@ -250,7 +250,7 @@ The outcome handler (`OnOutcome`) is called once for each data packet sent with 
 | `reset` | the peer lost the session while the packet was not acknowledged; it may or may not have arrived, and it is not sent again |
 | `operationCancelled` | the layer above does not want the packet (its `DeliveryWanted` answered no) when the packet is due to be sent again. It is not sent. |
 
-A layer above with `wantsOwner` may declare `static bool DeliveryWanted(void* owner, std::span<const uint8> payload)`. The first send of a data packet is made by `Send` and is not offered. A resend is offered with its payload when the packet is due: its timeout has passed, or the link came up while it was waiting. When the link comes back, the stack drops the copies of the layer's packets that wait in its queues, and the layer sends again each packet it still holds. That send is offered. It is not counted as a try: when the link returns, each pending packet's attempts go back by one (not below zero), since the try that was under way when the link was lost did not reach the link. So with `Retries(0)` a packet sent while the link was down is sent once, at the return; with `Retries(3)` it has its four tries after the return. The `attempts` of the outcome counts the tries this way. With `Counted()`, the send at the return is not counted as a resend, and the sends after it are. A packet the layer does not want is not sent; its outcome is `operationCancelled`, and its slot is freed as for `retryExhausted`. A sync is never offered. The next packet's header carries the sender's window base, so the receiver moves past the packet that was not sent, with or without the in-order option. The resends go in the order of the packets' numbers. With no `DeliveryWanted` above the layer, Reliable has no check and no code for it, and the stack drops nothing on the return of the link.
+A layer above with `wantsOwner` may declare `static bool DeliveryWanted(void* owner, uint8 peer, std::span<const uint8> payload)`, where `peer` is the record of the packet. The first send of a data packet is made by `Send` and is not offered. A resend is offered with its payload when the packet is due: its timeout has passed, or the link came up while it was waiting. When the link comes back, the stack drops the copies of the layer's packets that wait in its queues, and the layer sends again each packet it still holds. That send is offered. It is not counted as a try: when the link returns, each pending packet's attempts go back by one (not below zero), since the try that was under way when the link was lost did not reach the link. So with `Retries(0)` a packet sent while the link was down is sent once, at the return; with `Retries(3)` it has its four tries after the return. The `attempts` of the outcome counts the tries this way. With `Counted()`, the send at the return is not counted as a resend, and the sends after it are. A packet the layer does not want is not sent; its outcome is `operationCancelled`, and its slot is freed as for `retryExhausted`. A sync is never offered. The next packet's header carries the sender's window base, so the receiver moves past the packet that was not sent, with or without the in-order option. The resends go in the order of the packets' numbers. With no `DeliveryWanted` above the layer, Reliable has no check and no code for it, and the stack drops nothing on the return of the link.
 
 A `retryExhausted` packet is not a promise that it was not passed up. When every acknowledgement is lost, the receiver passes the packet up and the sender still reports `retryExhausted`. The same holds for `reset`. Only `ok` is a promise, and it is a promise that the packet was passed up once.
 
@@ -260,9 +260,9 @@ A send that returns an error (`busy`, `messageTooLong`) did not take the packet,
 
 The restart handler (`OnRestart`) is called when the peer lost the session, on the side that sees it: the sender when its packets are reset, and the receiver when a sync opens a session over a held one or of another boot.
 
-The restart handler with the owner pointer (`OnRestartOwner<&Fn>()`) takes a `void*`, which is the owner of this layer: the layer above it when that layer declares `static constexpr bool wantsOwner = true`, and null otherwise.
+The restart handler with the owner pointer (`OnRestartOwner<&Fn>()`) takes a `void*` and the peer index (`uint8`) of the restart. The pointer is the owner of this layer: the layer above it when that layer declares `static constexpr bool wantsOwner = true`, and null otherwise.
 
-A layer above with `wantsOwner = true` takes the outcomes and the restarts of this layer itself. The builder sets this layer's outcome handler to the layer's static `DeliveryOutcome(const VUB::Outcome&)`, and its restart handler to its static `DeliveryRestart(void*)`. The stack stores the address of the layer above in this layer when it is built, and `Outcome::owner` carries it. Two stacks in one program do not share a handler, since each outcome names its own layer. The application's `OnOutcome`, `OnRestart` and `OnRestartOwner` on such a layer are a compile error, since the layer above takes them.
+A layer above with `wantsOwner = true` takes the outcomes and the restarts of this layer itself. The builder sets this layer's outcome handler to the layer's static `DeliveryOutcome(const VUB::Outcome&)`, and its restart handler to its static `DeliveryRestart(void*, uint8)`. The stack stores the address of the layer above in this layer when it is built, and `Outcome::owner` carries it. Two stacks in one program do not share a handler, since each outcome names its own layer. The application's `OnOutcome`, `OnRestart` and `OnRestartOwner` on such a layer are a compile error, since the layer above takes them.
 
 ```cpp
 // A layer above Reliable with the owner form. Its handlers get the layer through the owner pointer, so the handlers are static.
@@ -273,7 +273,7 @@ struct Acknowledged {
 		static_cast<Acknowledged*>(outcome.owner)->outcomes++;
 	}
 
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8) {
 		static_cast<Acknowledged*>(owner)->restarts++;
 	}
 

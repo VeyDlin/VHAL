@@ -240,10 +240,87 @@ void TestAFreedPeerSettlesItsPacketAndSendsNothingMore() {
 }
 
 
+// The peer of each outcome, by the first byte of its payload.
+inline std::array<uint8, 256> outcomePeerOf{};
+
+
+void RecordOutcomePeer(const VUB::Outcome& outcome) {
+	outcomePeerOf[outcome.payload[0]] = outcome.peer;
+}
+
+
+inline void (*const recordOutcomePeer)(const VUB::Outcome&) = &RecordOutcomePeer;
+
+
+// The question whether a packet is still wanted, as the layer above answers it: the test keeps the peer it was asked about.
+struct WantedSpy {
+	static inline uint8 lastPeer = 0xFF;
+	static inline std::size_t asked = 0;
+
+
+	static bool Wanted(void*, uint8 peer, std::span<const uint8>) {
+		lastPeer = peer;
+		asked++;
+		return true;
+	}
+};
+
+
+// The restart handler of a layer above, with the peer of the restart.
+struct RestartSpy {
+	static void Restart(void*, uint8) {
+	}
+};
+
+
+// A layer with two records that reports the outcome's peer and asks the layer above with the record's peer.
+using PeerHooks = VUB::ReliableOf<40, 4, false, 2, VUB::ReliableOptions<40, 4>{
+	.outcomeFn = &recordOutcomePeer,
+	.restartOwnerFn = &VUB::RestartOwnerHandler<&RestartSpy::Restart>,
+	.wantedFn = &VUB::WantedHandler<&WantedSpy::Wanted>}, VUB::AddressMeta>;
+
+
+// An outcome names the peer of its record, and the question whether a resend is wanted names it too: a packet of peer 1 is asked about
+// with peer 1, and the reset of the peer settles it with peer 1.
+void TestTheOutcomeAndTheWantedQuestionNameThePeerOfTheRecord() {
+	outcomePeerOf.fill(0xFF);
+	WantedSpy::asked = 0;
+	WantedSpy::lastPeer = 0xFF;
+	PeerHooks layer;
+	layer.SetSession(0x1234);
+	layer.OnLink(true, 0x1234);
+	SentLog log;
+	VUB::OutboxOf<VUB::AddressMeta> outbox(&log, &LogSend, nullptr, nullptr);
+
+	std::array<uint8, 1> payload = {0xB2};
+	std::array<uint8, 32> out{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(1), payload, out)) == ResultStatus::busy);
+	layer.Process(0x1234, outbox);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(1), std::span<const uint8>(SyncAck.data(), SyncAck.size()))) == ResultStatus::ok);
+
+	layer.Process(0x1235, outbox);
+	std::array<uint8, 32> sent{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(1), payload, sent)) == ResultStatus::ok);
+
+	// The packet is due after its timeout: the layer above is asked about it with the peer of its record, and the resend goes to that peer.
+	log.count = 0;
+	layer.Process(0x1235 + 200001, outbox);
+	SIM_EXPECT(WantedSpy::asked == 1);
+	SIM_EXPECT(WantedSpy::lastPeer == 1);
+	SIM_EXPECT(log.count == 1);
+	SIM_EXPECT(log.packets[0].peer == 1);
+
+	// The peer's record is reset: the packet is settled with noConnection and the outcome names peer 1.
+	layer.ResetPeer(1);
+	SIM_EXPECT(outcomePeerOf[0xB2] == 1);
+}
+
+
 int main() {
 	TestAnAckOfOnePeerDoesNotSettleTheSlotOfAnother();
 	TestPeersHaveIndependentSessions();
 	TestAnIndexPastThePeerCountIsRefused();
 	TestAFreedPeerSettlesItsPacketAndSendsNothingMore();
+	TestTheOutcomeAndTheWantedQuestionNameThePeerOfTheRecord();
 	return SimFinish("TestVubReliablePeers");
 }

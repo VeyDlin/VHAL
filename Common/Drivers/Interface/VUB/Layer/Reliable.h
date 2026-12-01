@@ -26,13 +26,15 @@ namespace VUB {
 // retryExhausted: no acknowledgement came after the last resend, so the packet may or may not have been passed up; it is not sent again.
 // reset: the peer lost the session while the packet was not acknowledged, so it may or may not have arrived; it is not sent again. payload
 // is the packet's payload, valid only during the call. attempts is how many times it was sent. owner is the owner pointer of the layer
-// above, set when that layer declares wantsOwner (null otherwise).
+// above, set when that layer declares wantsOwner (null otherwise). peer is the index of the record the packet was sent on: 0 for a chain
+// without an address block.
 struct Outcome {
 	ResultStatus status;
 	uint16 sequence;
 	uint16 attempts;
 	std::span<const uint8> payload;
 	void* owner = nullptr;
+	uint8 peer = 0;
 };
 
 
@@ -80,13 +82,15 @@ inline constexpr void (*RestartHandler)() = Fn;
 
 
 // The same for the restart handler that takes the owner pointer of the layer above.
-template<void (*Fn)(void*)>
-inline constexpr void (*RestartOwnerHandler)(void*) = Fn;
+// The peer index is the record of the restart.
+template<void (*Fn)(void*, uint8)>
+inline constexpr void (*RestartOwnerHandler)(void*, uint8) = Fn;
 
 
-// The same for the question whether a packet is still wanted, which the layer above answers with DeliveryWanted.
-template<bool (*Fn)(void*, std::span<const uint8>)>
-inline constexpr bool (*WantedHandler)(void*, std::span<const uint8>) = Fn;
+// The same for the question whether a packet is still wanted, which the layer above answers with DeliveryWanted. The peer index is the
+// record of the packet.
+template<bool (*Fn)(void*, uint8, std::span<const uint8>)>
+inline constexpr bool (*WantedHandler)(void*, uint8, std::span<const uint8>) = Fn;
 
 
 // The options of the delivery layer. The layer takes them as its last template argument, so each option is a constant of the layer: an
@@ -105,8 +109,8 @@ struct ReliableOptions {
 	bool wantsOwner = false;
 	void (* const* outcomeFn)(const Outcome&) = nullptr;
 	void (* const* restartFn)() = nullptr;
-	void (* const* restartOwnerFn)(void*) = nullptr;
-	bool (* const* wantedFn)(void*, std::span<const uint8>) = nullptr;
+	void (* const* restartOwnerFn)(void*, uint8) = nullptr;
+	bool (* const* wantedFn)(void*, uint8, std::span<const uint8>) = nullptr;
 };
 
 
@@ -250,7 +254,7 @@ public:
 
 
 		// The same restart, with the owner pointer of the layer above (the owner is null unless that layer declares wantsOwner).
-		template<void (*Fn)(void*)>
+		template<void (*Fn)(void*, uint8)>
 		constexpr Step OnRestartOwner() const {
 			Options next = this->LastOptions();
 			next.restartOwnerFn = &RestartOwnerHandler<Fn>;
@@ -675,10 +679,10 @@ public:
 	void ResetPeer(uint8 peerIndex) requires (std::is_same_v<MetaType, AddressMeta>) {
 			Peer& peer = Record(peerIndex);
 
-		SettleSlots(peer);
+		SettleSlots(peerIndex, peer);
 		for (Slot& slot : peer.slots) {
 			if (slot.state == SlotState::pending) {
-				Settle(peer, slot, ResultStatus::noConnection);
+				Settle(peerIndex, peer, slot, ResultStatus::noConnection);
 			}
 		}
 
@@ -725,7 +729,7 @@ private:
 	// packet, and the resends that are due. Settles the outcomes of the packets acknowledged or reset since the last call. While the connection
 	// is down nothing is sent and no timeout runs. Process calls it once for each record.
 	void ProcessPeer(PeerArg peerIndex, Peer& peer, uint32 nowUs, const OutboxOf<MetaType>& outbox) {
-		SettleSlots(peer);
+		SettleSlots(peerIndex, peer);
 		if (peer.restartReport) {
 			peer.restartReport = false;
 			if constexpr (HoldsHandler(options.restartFn)) {
@@ -733,7 +737,7 @@ private:
 			}
 
 			if constexpr (HoldsHandler(options.restartOwnerFn)) {
-				(*options.restartOwnerFn)(OwnerValue());
+				(*options.restartOwnerFn)(OwnerValue(), PeerValueOf(peerIndex));
 			}
 		}
 
@@ -785,6 +789,17 @@ private:
 		} else {
 			return peerIndex < PeerCount;
 		}
+	}
+
+
+	// The peer index of a record as the hooks of the layer above take it: 0 for a chain without an address block.
+	static uint8 PeerValueOf(NoPeer) {
+		return 0;
+	}
+
+
+	static uint8 PeerValueOf(uint8 peerIndex) {
+		return peerIndex;
 	}
 
 
@@ -1336,23 +1351,23 @@ private:
 
 	// Reports the packets acknowledged or reset, and frees their slots. The handler runs ahead of the slot being freed, so the payload it
 	// is given stays in place during the call.
-	void SettleSlots(Peer& peer) {
+	void SettleSlots(PeerArg peerIndex, Peer& peer) {
 		for (Slot& slot : peer.slots) {
 			if (slot.state == SlotState::acked) {
-				Settle(peer,slot, ResultStatus::ok);
+				Settle(peerIndex, peer, slot, ResultStatus::ok);
 			} else if (slot.state == SlotState::reset) {
-				Settle(peer,slot, ResultStatus::reset);
+				Settle(peerIndex, peer, slot, ResultStatus::reset);
 			}
 		}
 	}
 
 
 	// A sync has no outcome: it carries no packet of the application.
-	void Settle(Peer& peer,Slot& slot, ResultStatus status) {
+	void Settle(PeerArg peerIndex, Peer& peer, Slot& slot, ResultStatus status) {
 		if constexpr (HoldsHandler(options.outcomeFn)) {
 			if (!slot.sync) {
 				Outcome outcome{status, slot.sequence, slot.attempts,
-					std::span<const uint8>(slot.bytes.data() + header, slot.length), OwnerValue()};
+					std::span<const uint8>(slot.bytes.data() + header, slot.length), OwnerValue(), PeerValueOf(peerIndex)};
 				(*options.outcomeFn)(outcome);
 			}
 		}
@@ -1467,7 +1482,7 @@ private:
 					slot.state = SlotState::free;
 					peer.inFlight--;
 				} else {
-					Settle(peer,slot, ResultStatus::retryExhausted);
+					Settle(peerIndex, peer, slot, ResultStatus::retryExhausted);
 				}
 
 				continue;
@@ -1475,8 +1490,8 @@ private:
 
 			if constexpr (HoldsHandler(options.wantedFn)) {
 				std::span<const uint8> payload(slot.bytes.data() + header, slot.length);
-				if (!slot.sync && !(*options.wantedFn)(OwnerValue(), payload)) {
-					Settle(peer,slot, ResultStatus::operationCancelled);
+				if (!slot.sync && !(*options.wantedFn)(OwnerValue(), PeerValueOf(peerIndex), payload)) {
+					Settle(peerIndex, peer, slot, ResultStatus::operationCancelled);
 					continue;
 				}
 			}

@@ -20,7 +20,7 @@ struct OwnerLayer {
 	}
 
 
-	static void DeliveryRestart(void*) {
+	static void DeliveryRestart(void*, uint8) {
 	}
 
 

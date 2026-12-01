@@ -151,7 +151,7 @@ struct OwnerLayer {
 	}
 
 
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8) {
 		OwnerLayer* self = static_cast<OwnerLayer*>(owner);
 		testOwnerSeen = owner;
 		self->restarts++;
@@ -233,7 +233,7 @@ using OwnerChain = VUB::Stack<+[] {
 
 
 // Reliable with the restart hook that takes the owner, and no owner layer above it: the owner is null.
-void OwnerlessRestart(void* owner) {
+void OwnerlessRestart(void* owner, uint8) {
 	testOwnerlessRestartOwner = owner;
 	testOwnerlessRestarts++;
 }

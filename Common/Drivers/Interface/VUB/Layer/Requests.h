@@ -574,20 +574,23 @@ public:
 
 
 	// The peer restarted: every open request is closed with reset, and every ticket of the peer is closed (its final is discarded).
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8 peer) {
 		if constexpr (Value.ownerBelow) {
 			RequestsOf* self = static_cast<RequestsOf*>(owner);
 			self->OnPeerRestart();
 		} else {
 			(void)owner;
 		}
+
+		(void)peer;
 	}
 
 
 	// Reliable asks whether a packet is still wanted when it is due to be sent again. A REQUEST is wanted while its requester slot is open:
 	// a request that its requester has closed (by its deadline, or by the link's loss) is not sent again. A CANCEL is wanted while its request is
 	// open. Every other packet is wanted.
-	static bool DeliveryWanted(void* owner, std::span<const uint8> payload) requires (Value.open > 0) {
+	static bool DeliveryWanted(void* owner, uint8 peer, std::span<const uint8> payload) requires (Value.open > 0) {
+		(void)peer;
 		const RequestsOf* self = static_cast<const RequestsOf*>(owner);
 		if constexpr (Plan::requesterCancels) {
 			if (payload.size() >= RequestWire::CancelSize && payload[0] == RequestWire::KindCancel) {

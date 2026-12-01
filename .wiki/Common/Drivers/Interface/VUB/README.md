@@ -1168,14 +1168,14 @@ void SendThroughRelay(RelayBoard& board) {
 
 A layer that declares `static constexpr bool wantsOwner = true` sits directly above a `VUB::Reliable`. The builder gives Reliable two
 static functions of the layer: `static void DeliveryOutcome(const VUB::Outcome&)`, called for each outcome, and
-`static void DeliveryRestart(void*)`, called when the peer restarts. The stack stores the address of the layer in Reliable when it is
+`static void DeliveryRestart(void*, uint8)`, called when the peer restarts with the index of its record (0 without an address block). The stack stores the address of the layer in Reliable when it is
 built, so `Outcome::owner` and the argument of the restart are that address, and two stacks in one program do not share a handler. The
 stack must therefore stay where it was built: the address is taken at construction, and a copy or a move of the stack would leave the
 owner pointing at the old one.
 A layer above with `wantsOwner` takes both handlers, so the application's `OnOutcome` and `OnRestart` on that Reliable do not compile.
 `OnRestartOwner<&Fn>()` is the restart with the owner pointer for a Reliable with no such layer above it; there the owner is null.
 
-A layer above with `wantsOwner` may also declare `static bool DeliveryWanted(void* owner, std::span<const uint8> payload)`. Reliable asks
+A layer above with `wantsOwner` may also declare `static bool DeliveryWanted(void* owner, uint8 peer, std::span<const uint8> payload)`. Reliable asks
 it before a data packet is sent again: when the answer is no, the packet is not sent, and its outcome is `operationCancelled`. The Reliable
 layer's outcomes list has the rule. The first send of a packet is not asked about, and with no `DeliveryWanted` above, Reliable has no
 check and no code for it.
@@ -1214,7 +1214,7 @@ struct Owned {
 		}
 	}
 
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8) {
 		static_cast<Owned*>(owner)->restarts++;
 	}
 
