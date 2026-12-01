@@ -793,6 +793,41 @@ public:
 	}
 
 
+	// The peers of the chain: the peerCount of its address block, or one when the chain has no address block.
+	template<typename Entry>
+	static constexpr std::size_t PeersAt(std::size_t current) {
+		if constexpr (Entry::kind == BlockKind::address) {
+			return Entry::BlockType::peerCount;
+		} else {
+			return current;
+		}
+	}
+
+
+	static constexpr std::size_t ChainPeers() {
+		std::size_t peers = 1;
+		((peers = PeersAt<Entries>(peers)), ...);
+		return peers;
+	}
+
+
+	// Whether a layer that declares a peerCount (a Reliable with PeerCount) has the chain's peers: one record for each peer the chain names.
+	template<typename Entry>
+	static constexpr bool LayerPeersFit(std::size_t peers) {
+		if constexpr (Entry::kind == BlockKind::layer && requires { Entry::BlockType::peerCount; }) {
+			return Entry::BlockType::peerCount == peers;
+		} else {
+			return true;
+		}
+	}
+
+
+	static constexpr bool LayerPeersMatch() {
+		const std::size_t peers = ChainPeers();
+		return (true && ... && LayerPeersFit<Entries>(peers));
+	}
+
+
 	// Whether the chain can ever tell that the connection is down: the link reports its state, or a layer reports its peer.
 	static constexpr bool CanReportDown() {
 		return ChainLinkTraits().reportsState || PeersReport();
@@ -900,6 +935,8 @@ public:
 		Require<"VUB: a chain needs a link: add Link<Type>() as the last block">(links > 0);
 		Require<"VUB: a chain has more than one link">(links <= 1);
 		Require<"VUB: a chain has two framings">(framings <= 1);
+		Require<"VUB: a layer's peerCount differs from the address block's peerCount: a layer keeps one record per peer, and a chain without an address block has one peer">(
+			LayerPeersMatch());
 		Require<"VUB: the address block is not wired into the stack yet: a chain with Address<T>() cannot be built until its stage 4 track is merged">(
 			AddressCount() == 0);
 		if constexpr (count > 0) {

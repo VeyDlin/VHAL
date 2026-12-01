@@ -72,11 +72,11 @@ constexpr VUB::ReliableOptions<40, 4> RetryOnceOptions{.retries = 1, .outcomeFn 
 constexpr VUB::ReliableOptions<40, 4> EightBitOutcomeOptions{.sequenceBits = 8, .outcomeFn = &VUB::OutcomeHandler<&OrderOutcome>};
 constexpr VUB::ReliableOptions<40, 4> EightBitOptions{.sequenceBits = 8};
 constexpr VUB::ReliableOptions<64, 4> BigOutcomeOptions{.outcomeFn = &VUB::OutcomeHandler<&OrderOutcome>};
-using OutcomeSender = VUB::ReliableOf<40, 4, false, OutcomeOptions>;
-using RetryOnceSender = VUB::ReliableOf<40, 4, false, RetryOnceOptions>;
-using EightBitSender = VUB::ReliableOf<40, 4, false, EightBitOutcomeOptions>;
-using EightBitReceiver = VUB::ReliableOf<40, 4, true, EightBitOptions>;
-using BigSenderLayer = VUB::ReliableOf<64, 4, false, BigOutcomeOptions>;
+using OutcomeSender = VUB::ReliableOf<40, 4, false, 1, OutcomeOptions>;
+using RetryOnceSender = VUB::ReliableOf<40, 4, false, 1, RetryOnceOptions>;
+using EightBitSender = VUB::ReliableOf<40, 4, false, 1, EightBitOutcomeOptions>;
+using EightBitReceiver = VUB::ReliableOf<40, 4, true, 1, EightBitOptions>;
+using BigSenderLayer = VUB::ReliableOf<64, 4, false, 1, BigOutcomeOptions>;
 
 
 ResultStatus OrderSend(void* owner, std::span<const uint8> packet, const VUB::Meta&) {

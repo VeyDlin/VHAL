@@ -104,6 +104,7 @@ set(vubPlainTests
   TestVubReliableFaults.cpp
   TestVubReliableInOrder.cpp
   TestVubReliableLink.cpp
+  TestVubReliablePeers.cpp
   TestVubReliableRejoin.cpp
   TestVubReliableReplay.cpp
   TestVubReliableRestart.cpp

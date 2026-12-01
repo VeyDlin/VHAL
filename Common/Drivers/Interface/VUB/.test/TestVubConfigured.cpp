@@ -40,16 +40,16 @@ using DefaultStack = VUB::Stack<+[] {
 
 // The stored Reliable is the layer with the chain's options; a layer with no option set is the default layer.
 static_assert(std::is_same_v<std::remove_reference_t<decltype(std::declval<FiveStack&>().Find<VUB::Reliable>())>,
-	VUB::ReliableOf<32, 4, false, FiveRetries>>);
+	VUB::ReliableOf<32, 4, false, 1, FiveRetries>>);
 static_assert(std::is_same_v<std::remove_reference_t<decltype(std::declval<DefaultStack&>().Find<VUB::Reliable>())>, VUB::Reliable>);
 static_assert(FiveRetries.retries == 5);
-static_assert(VUB::ReliableOf<32, 4, false, FiveRetries>::options.retries == 5);
+static_assert(VUB::ReliableOf<32, 4, false, 1, FiveRetries>::options.retries == 5);
 static_assert(VUB::Reliable::options.retries == 3);
-static_assert(std::is_same_v<VUB::Reliable, VUB::ReliableOf<32, 4, false, VUB::ReliableOptions<32, 4>{}>>);
+static_assert(std::is_same_v<VUB::Reliable, VUB::ReliableOf<32, 4, false, 1, VUB::ReliableOptions<32, 4>{}>>);
 
 
 // Options that are on take no RAM: the layer with Retries(5) is as large as the default layer.
-static_assert(sizeof(VUB::ReliableOf<32, 4, false, FiveRetries>) == sizeof(VUB::Reliable));
+static_assert(sizeof(VUB::ReliableOf<32, 4, false, 1, FiveRetries>) == sizeof(VUB::Reliable));
 
 
 // A gap block given its options in the chain is stored with them as template arguments; SetBaud still changes its baud rate.

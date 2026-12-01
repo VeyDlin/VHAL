@@ -125,12 +125,14 @@ constexpr bool HoldsHandler(Pointer pointer) {
 // sizes and the options are described on the wiki page. PayloadCapacity and WindowCapacity are the sizes of the layer's storage: the
 // options choose within them, and an option that is off costs no more RAM than the storage the type already has. InOrder = true passes
 // the packets up in sequence order: it holds the packets that arrive ahead of a gap, and it costs WindowCapacity payloads of RAM.
-// Value is the layer's options. The stack stores a layer of a chain as Configured, with the options of its chain entry, so the
-// options are constants of the stored layer.
+// PeerCount is the number of peers the layer keeps a record for: one for a chain without an address block, and the block's peerCount
+// for a chain with one (the builder checks it). Value is the layer's options. The stack stores a layer of a chain as Configured, with the
+// options of its chain entry, so the options are constants of the stored layer.
 template<
 	std::size_t PayloadCapacity = 32,
 	std::size_t WindowCapacity = 4,
 	bool InOrder = false,
+	std::size_t PeerCount = 1,
 	ReliableOptions<PayloadCapacity, WindowCapacity> Value = ReliableOptions<PayloadCapacity, WindowCapacity>{}>
 class ReliableOf {
 public:
@@ -138,9 +140,11 @@ public:
 
 	// The layer with other options, as a template argument. The stack uses it for a layer of a chain given options.
 	template<Options value>
-	using Configured = ReliableOf<PayloadCapacity, WindowCapacity, InOrder, value>;
+	using Configured = ReliableOf<PayloadCapacity, WindowCapacity, InOrder, PeerCount, value>;
 
 	static constexpr Options options = Value;
+	// The number of records the layer keeps, one per peer. The builder checks it against the address block's peerCount.
+	static constexpr std::size_t peerCount = PeerCount;
 	static constexpr std::size_t header = 11;
 	static constexpr uint32 fingerprint = 0x52454C33;
 	static constexpr bool usesTime = true;
