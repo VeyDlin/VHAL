@@ -14,7 +14,7 @@
 //   u(k) = (1 / M) sum_{j = -h..h} [ u(k - N + j) + L e(k - N + j) ],     h = (M - 1) / 2,
 //
 // where N is the period in samples, L the learning gain and e the error. The reference of each test is that recursion in double, with
-// zero history before the first tick. The window reaches h samples on both sides of the delayed one, which is causal because N > h.
+// zero history before the first tick. The window reaches h samples on both sides of the delayed one, which is causal in the loop because M < N.
 //
 // Zero-phase form. With Q(w) = (1 / M) sum_{j = -h..h} cos(j w), the closed form is
 //

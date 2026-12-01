@@ -9,7 +9,7 @@ namespace Compensation {
 
 // The configuration of a plug-in repetitive compensation. The number type appears here once: RepetitiveBuilder<float>() and so on. The
 // builder accepts its calls in any order; the rules of the finished configuration are checked by Repetitive. The period is in samples,
-// the taps are the number of samples of the causal moving average Q, and the learning gain is the factor of the error in the update.
+// the taps are the number of samples of the centred zero-phase filter Q, and the learning gain is the factor of the error in the update.
 //
 //   using Repetitive = Compensation::Repetitive<+[] {
 //       return Compensation::RepetitiveBuilder<float>().Period(200).QFilter(1).Learning(0.5f);
