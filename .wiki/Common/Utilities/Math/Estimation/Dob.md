@@ -121,6 +121,22 @@ output. The guide gives no equation number for the estimate, so the discrete for
 list gives the origins of the observer as Ohnishi, Ohnishi and Miyachi, IPEC-Tokyo (1983), pp. 1209-1218, and Ohnishi, Shibata and Murakami,
 IEEE/ASME Transactions on Mechatronics 1(1), pp. 56-67 (1996). Those two were not read.
 
+## Closed loop on the rotor
+
+The test runs the observer on `Simulation/Mechanics/Rotor` (`J = 1e-3`, viscous `0.1`) with a `TorqueSource` at zero. The observer's
+nominal model is the rotor's own: `a = b / J = 100` and `b = 1 / J = 1000`. The rotor is `J w' = Te - tau - b w`, which is the nominal model
+with `u = Te` and `d = -tau`, so the estimate is `-tau`. A load step of `tau = 0.2 N m` at the start of the first period gives `d = -0.2`.
+
+For the sampled output, the observer's input over period `j` is the mean of `d` over the period plus `(a / b)` times the difference of the
+output from its period mean. Since the speed moves by at most `Ts` times `b |tau|` in one period, that difference is at most `a Ts |tau|`,
+which is `2e-3` here. The filter is a weighted mean of its inputs, so its error is bounded by the same value. The envelope of the estimate
+at period `j` is therefore
+
+    |E_j - D (1 - exp(-(j - 1) c))| <= |D| exp(-j c) max(exp(c), exp(j c^2 / 2)) + a Ts |tau|,     c = Ts / tq
+
+The first term is the lag of one tick and the first-order response of the filter. The test checks this envelope in each of the 3000 periods,
+and the final estimate equals the load to `1e-9`. A time constant twice the true one leaves the envelope in the first periods.
+
 ## Cost per tick
 
 The first order has five multiplies and four adds per tick, the second order two multiplies and one add more. There is no division, no
