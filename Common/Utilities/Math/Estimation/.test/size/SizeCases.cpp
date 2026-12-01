@@ -1,4 +1,5 @@
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Differentiator/Levant.h>
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 #include <Utilities/Math/Estimation/Kalman/ExtendedKalman.h>
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
@@ -236,6 +237,19 @@ Sample Process(Sample value) {
 	filter.Predict(ColumnVector<1, float>{{runCommand}});
 	filter.Update(value);
 	return filter.State()(0, 0);
+}
+#elif SIZE_CASE == 11
+using Differentiator = Estimation::Levant<+[] {
+	return Estimation::LevantBuilder<float>().Order1(100.0f).FixedRate(10000);
+}>;
+
+Differentiator differentiator;
+
+void Setup() {
+}
+
+Sample Process(Sample value) {
+	return differentiator.Update(value);
 }
 #else
 void Setup() {
