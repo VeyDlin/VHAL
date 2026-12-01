@@ -33,7 +33,7 @@ ResultStatus status = server.Process();
 | Setting | Default | Rule (compile error when broken) |
 |---|---|---|
 | `SlaveAddress(n)` | 1 | 1 to 247 |
-| `MaxCoilWrite(n)` | 1968 | 1 to 1968. A coil write over this count gets exception 03. The server keeps `n` bools in RAM when the view has coils |
+| `MaxCoilWrite(n)` | 1968 | 1 to 1968. A coil write over this count gets exception 03. The value limits the quantity of one write; it reserves no RAM |
 
 ## Process
 
