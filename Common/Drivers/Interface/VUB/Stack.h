@@ -313,7 +313,7 @@ public:
 		}
 
 		if constexpr (hasLinkState) {
-			SampleLink(now);
+			SampleLink<0>(now);
 		}
 
 		if constexpr (streamLink) {
@@ -324,7 +324,7 @@ public:
 
 		ProcessLayers<0>(now);
 		if constexpr (hasLinkState) {
-			ApplyConnection(now, false, linkRecord.Get().linkUp);
+			ApplyConnection<0>(now, false, HopOf<0>().linkRecord.Get().linkUp);
 		}
 
 		// Without a send queue the staged packets go to the link in this call, so they wait for the connection as it is now applied.
@@ -1466,13 +1466,15 @@ private:
 	// Reads what the link reported since the last Process: whether it fell, and the state it reports. The falls are read first. The report
 	// writes the state ahead of counting a fall, so a state read after the count is at least as recent as the fall. A fall reported after the
 	// count is read is seen by the next Process.
+	template<std::size_t Port>
 	void SampleLink(uint32 now) {
-		LinkRecord& record = linkRecord.Get();
+		auto& hop = HopOf<Port>();
+		LinkRecord& record = hop.linkRecord.Get();
 		uint16 falls = record.reportedFalls;
 		bool fallen = falls != record.seenFalls;
 		record.seenFalls = falls;
 		record.linkUp = record.reportedUp;
-		ApplyConnection(now, fallen, record.linkUp);
+		ApplyConnection<Port>(now, fallen, record.linkUp);
 	}
 
 
@@ -1480,8 +1482,10 @@ private:
 	// Process. A fall while the stack is already down is not a down: the framing and the receive ring are left as they are. A change in
 	// either direction resets the framing. On a down the queued packets and the receive ring are dropped as DropOnDown says. The layers are
 	// told of each change, in chain order.
+	template<std::size_t Port>
 	void ApplyConnection(uint32 now, bool fallen, bool linkUpNow) {
-		LinkRecord& record = linkRecord.Get();
+		auto& hop = HopOf<Port>();
+		LinkRecord& record = hop.linkRecord.Get();
 		bool next = linkUpNow && record.peerUp;
 		bool wentDown = record.connected && (fallen || !next);
 		if (!wentDown && next == record.connected) {
@@ -1491,7 +1495,7 @@ private:
 		if (wentDown) {
 			record.connected = false;
 			CountDrop(record.downs);
-			DropOnDown();
+			DropOnDown<Port>();
 			ResetFraming();
 			TellLayers<0>(false, now);
 		}
@@ -1499,7 +1503,7 @@ private:
 		if (next && !record.connected) {
 			record.connected = true;
 			if constexpr (resendsWanted) {
-				DropResent();
+				DropResent<Port>();
 			}
 
 			ResetFraming();
@@ -1512,14 +1516,16 @@ private:
 	// from its first byte under Wait, and is dropped under Fail; a layer's own frame under a peer-only down is kept, since its packets
 	// still go out. The packets queued for the link wait under Wait, and are dropped under Fail. A layer's own packets are kept while the
 	// link is up. The packets the receive queue holds are kept: they are whole and still go up.
+	template<std::size_t Port>
 	void DropOnDown() {
-		LinkRecord& record = linkRecord.Get();
+		auto& hop = HopOf<Port>();
+		LinkRecord& record = hop.linkRecord.Get();
 		if constexpr (streamLink) {
-			DropLinkDown(ReceiveRingClear(*this));
+			DropLinkDown(ReceiveRingClear(hop));
 		}
 
 		if constexpr (streamLink && hasFraming) {
-			FramedState& state = framedState.Get();
+			FramedState& state = hop.framedState.Get();
 			if (state.valid) {
 				bool dropFrame = whileDown == Down::Fail;
 				if constexpr (peersReport) {
@@ -1537,17 +1543,17 @@ private:
 
 		if (whileDown == Down::Fail) {
 			if constexpr (sendQueued) {
-				DropQueued(control);
+				DropQueued(hop.control);
 				if constexpr (peersReport) {
 					if (!record.linkUp) {
-						DropQueued(ownQueue);
+						DropQueued(hop.ownQueue);
 					}
 				}
 			}
 
 			if constexpr (hasBulk) {
-				if (heldState.Get().slot != HeldState::emptySlot) {
-					heldState.Get().slot = HeldState::emptySlot;
+				if (hop.heldState.Get().slot != HeldState::emptySlot) {
+					hop.heldState.Get().slot = HeldState::emptySlot;
 					DropLinkDown(1);
 				}
 			}
@@ -1558,18 +1564,20 @@ private:
 	// On the connection's return, ahead of the layers' OnLink. The copies that a layer below sends again are dropped from the queues, and
 	// the other packets keep their order. The layer resends each one still wanted when it is told of the return, so the copy of a packet that
 	// its requester has closed does not reach the link. A copy dropped here is not counted: the layer keeps the packet.
+	template<std::size_t Port>
 	void DropResent() {
+		auto& hop = HopOf<Port>();
 		if constexpr (sendQueued) {
-			control.DropFlagged(Meta::ResentBelowFlag);
+			hop.control.DropFlagged(Meta::ResentBelowFlag);
 			if constexpr (peersReport) {
-				ownQueue.DropFlagged(Meta::ResentBelowFlag);
+				hop.ownQueue.DropFlagged(Meta::ResentBelowFlag);
 			}
 		}
 
 		// A frame part written when the connection was lost is written again from its start under Wait. A marked one is dropped instead.
 		if constexpr (framesResent) {
-			if (framedState.Get().valid && frameMark.resent) {
-				framedState.Get().valid = false;
+			if (hop.framedState.Get().valid && hop.frameMark.resent) {
+				hop.framedState.Get().valid = false;
 			}
 		}
 	}
