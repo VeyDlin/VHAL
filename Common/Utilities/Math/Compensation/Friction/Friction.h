@@ -107,12 +107,16 @@ public:
 
 	// Sets the static torque Fs of the Stribeck curve, N m. A negative or NaN value is invalidParameter, and so is a value below the
 	// Coulomb torque; a value above the number type's range is outOfRange.
-	ResultStatus SetStribeck(Real torque) requires hasStribeck {
-		const ResultStatus status = CheckMagnitude(torque);
+	template<typename F>
+	requires Setters::SetterValue<F, Real>
+	ResultStatus SetStribeck(F value) requires hasStribeck {
+		const ResultStatus status = CheckMagnitude(value);
 
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+
+		const Real torque = Setters::ToNumber<Real>(value);
 
 		if (torque < coulombTorque) {
 			return ResultStatus::invalidParameter;
@@ -125,12 +129,16 @@ public:
 
 	// Sets the Coulomb torque, N m. A negative or NaN value is invalidParameter; a value above the number type's range is outOfRange.
 	// With a Stribeck curve the value must not be above the static torque, and with LuGre it must be above zero.
-	ResultStatus SetCoulomb(Real torque) requires hasCoulomb {
-		const ResultStatus status = CheckMagnitude(torque);
+	template<typename F>
+	requires Setters::SetterValue<F, Real>
+	ResultStatus SetCoulomb(F value) requires hasCoulomb {
+		const ResultStatus status = CheckMagnitude(value);
 
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+
+		const Real torque = Setters::ToNumber<Real>(value);
 
 		if (hasStribeck && torque > staticTorque) {
 			return ResultStatus::invalidParameter;
@@ -147,11 +155,13 @@ public:
 
 	// Sets the viscous coefficient, N m per turn/s. A negative or NaN value is invalidParameter, and a value above the range of the number
 	// type is outOfRange. The Stribeck and LuGre rules of SetCoulomb do not apply to it.
-	ResultStatus SetViscous(Real coefficient) requires hasViscous {
-		const ResultStatus status = CheckMagnitude(coefficient);
+	template<typename F>
+	requires Setters::SetterValue<F, Real>
+	ResultStatus SetViscous(F value) requires hasViscous {
+		const ResultStatus status = CheckMagnitude(value);
 
 		if (status == ResultStatus::ok) {
-			viscousCoefficient = coefficient;
+			viscousCoefficient = Setters::ToNumber<Real>(value);
 		}
 
 		return status;
@@ -159,24 +169,27 @@ public:
 
 
 	// Sets the band half-width, turns/s. A zero or negative width is invalidParameter; a NaN is invalidParameter too.
-	ResultStatus SetBand(Real width) requires hasBand {
-		if (!(width > Real(0))) {
+	template<typename F>
+	requires Setters::SetterValue<F, Real>
+	ResultStatus SetBand(F value) requires hasBand {
+		if (!(value > F(0))) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (!Setters::ValueFits<Real>(width)) {
+		if (!Setters::ValueFits<Real>(value)) {
 			return ResultStatus::outOfRange;
 		}
 
-		bandWidth = width;
+		bandWidth = Setters::ToNumber<Real>(value);
 
 		return ResultStatus::ok;
 	}
 
 
 private:
-	static constexpr ResultStatus CheckMagnitude(Real value) {
-		if (!(value >= Real(0))) {
+	template<typename F>
+	static constexpr ResultStatus CheckMagnitude(F value) {
+		if (!(value >= F(0))) {
 			return ResultStatus::invalidParameter;
 		}
 

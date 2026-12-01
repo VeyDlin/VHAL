@@ -111,5 +111,14 @@ int main() {
 	VHAL_CHECK(viscousSetter.SetViscous(0.0f) == ResultStatus::ok);
 	VHAL_CHECK(Near<float>(viscousSetter.Compensate(1.0f), 0.2f));
 
+	// A double value is taken by a float block as well. It is checked against the range of the float type before the conversion, so a
+	// value beyond that range is outOfRange, and the old value stays.
+	{
+		Coulomb setter;
+
+		VHAL_CHECK(setter.SetCoulomb(0.3) == ResultStatus::ok);
+		VHAL_CHECK(setter.SetCoulomb(1.0e300) == ResultStatus::outOfRange);
+	}
+
 	return VhalCheck::Finish("TestFriction");
 }
