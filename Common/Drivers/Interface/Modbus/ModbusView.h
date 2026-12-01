@@ -450,11 +450,23 @@ private:
 	// scan runs once per request, from Cover and from Walk. The covered positions of a request are consecutive, so the cursor then steps
 	// forward, one slot at a time, and no position is searched again.
 	static std::size_t FindSlot(RegisterTable table, std::size_t position) {
-		for (std::size_t cursor = 0; cursor < placedCount; cursor++) {
-			const ModbusViewSlot& slot = slots[sorted[cursor]];
-			if (slot.table == table && slot.address <= position && position < slot.address + slot.count) {
-				return cursor;
+		uint32 key = (static_cast<uint32>(table) << 16) | static_cast<uint32>(position);
+		std::size_t low = 0;
+		std::size_t high = placedCount;
+		while (low < high) {
+			std::size_t middle = low + (high - low) / 2;
+			if (ModbusViewKeyOf(slots[sorted[middle]]) <= key) {
+				low = middle + 1;
+			} else {
+				high = middle;
 			}
+		}
+		if (low == 0) {
+			return placedCount;
+		}
+		const ModbusViewSlot& slot = slots[sorted[low - 1]];
+		if (slot.table == table && slot.address <= position && position < slot.address + slot.count) {
+			return low - 1;
 		}
 		return placedCount;
 	}
