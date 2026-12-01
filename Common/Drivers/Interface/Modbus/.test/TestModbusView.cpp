@@ -178,6 +178,11 @@ int main() {
 	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
 	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
 
+	// The byte read is for the register tables only: a coil or discrete read is notSupported, as the word read is.
+	std::array<uint8, 2> coilBytes{};
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Coil, 0x0010, 2, coilBytes) == ResultStatus::notSupported);
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Discrete, 0x0010, 2, coilBytes) == ResultStatus::notSupported);
+
 	// A write-only holding register is refused by a word read with accessError. The coil is write-only too: a bit read refuses it with
 	// the same status, and its Get is not called.
 	std::array<uint16, 1> writeOnlyWord{};

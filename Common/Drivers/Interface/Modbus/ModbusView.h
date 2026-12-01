@@ -124,10 +124,14 @@ struct ModbusView {
 
 public:
 	// Reads byteCount bytes (an even count) of the register stream from address into out, which holds at least byteCount bytes. Each
-	// entry the request covers is read once, and a part of it is copied. A register with no entry gives badAddress.
+	// entry the request covers is read once, and a part of it is copied. A register with no entry gives badAddress. Only the holding and
+	// input tables are read; a coil or discrete table is notSupported.
 	static ResultStatus ReadBytes(RegisterTable table, uint16 address, std::size_t byteCount, std::span<uint8> out) {
 		if (byteCount % 2 != 0 || out.size() < byteCount) {
 			return ResultStatus::invalidParameter;
+		}
+		if (table != RegisterTable::Holding && table != RegisterTable::Input) {
+			return ResultStatus::notSupported;
 		}
 
 		std::size_t start = address;
