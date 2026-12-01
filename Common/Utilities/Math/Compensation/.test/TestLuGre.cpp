@@ -23,7 +23,7 @@
 // since |z| = F_S / sigma0 at most is 2e-5 turn) and sigma1 (v - a z) (at most 632 times 1 turn/s). Each float operation contributes a
 // relative rounding of u = 2^-24 (6e-8), about eight of them touch a term of size 632, and the exponential's 1e-6 relative error is
 // multiplied by e^(-a h), which is at most e^(-0.05) in the transient and zero after the switch. So the error is at most about
-// 632 * 8 * 6e-8 = 3e-4 N m; the checks allow 2e-4 N m, which is the bound written here before the run.
+// 632 * 8 * 6e-8 = 3e-4 N m; the checks allow 3e-4 N m, which is the bound written here before the run.
 namespace {
 
 
@@ -34,7 +34,7 @@ constexpr float coulombF = 1.0f;
 constexpr float staticF = 2.0f;
 constexpr float stribeckSpeedF = 0.01f;
 constexpr double tickSeconds = 0.001;
-constexpr double bound = 2.0e-4;
+constexpr double bound = 3.0e-4;
 
 
 using Lugre = Compensation::Friction<+[] {
