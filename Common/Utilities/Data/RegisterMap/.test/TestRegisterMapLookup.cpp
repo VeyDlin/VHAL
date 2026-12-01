@@ -80,7 +80,7 @@ struct LookupFixture {
 
 	template<std::size_t... Indexes>
 	static constexpr RegisterMapChain<decltype(EntryAt<Indexes>())...> ChainOf(std::index_sequence<Indexes...>) {
-		return RegisterMapChain<decltype(EntryAt<Indexes>())...>{ RegisterMapListOf(EntryAt<Indexes>()...) };
+		return RegisterMapChain<decltype(EntryAt<Indexes>())...>{ FlatListOf(EntryAt<Indexes>()...) };
 	}
 
 	static constexpr auto Chain() {

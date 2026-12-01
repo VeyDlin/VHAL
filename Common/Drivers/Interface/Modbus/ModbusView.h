@@ -2,13 +2,13 @@
 #include <Drivers/Interface/Modbus/PDU/PduCommon.h>
 #include <Drivers/Interface/Modbus/PDU/ReadHoldingRegisters.h>
 #include <Drivers/Interface/Modbus/PDU/WriteMultipleRegisters.h>
+#include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapAccess.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
-#include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
@@ -66,7 +66,7 @@ constexpr ModbusViewSlot ModbusViewSlotOf(const Entry& entry) {
 template<typename Bound, std::size_t... Indexes>
 constexpr std::array<ModbusViewSlot, sizeof...(Indexes)> ModbusViewSlotsOf(std::index_sequence<Indexes...>) {
 	return std::array<ModbusViewSlot, sizeof...(Indexes)>{
-		ModbusViewSlotOf(RegisterMapNth<Indexes, typename Bound::Merged::ListType>::Of(Bound::bound.list))...
+		ModbusViewSlotOf(FlatNth<Indexes, typename Bound::Merged::ListType>::Of(Bound::bound.list))...
 	};
 }
 
@@ -100,7 +100,7 @@ constexpr uint32 ModbusViewKeyOf(const ModbusViewSlot& slot) {
 // type is the one of the lookup: one byte for up to 255 slots.
 template<typename IndexType, std::size_t Size>
 constexpr std::array<IndexType, Size> ModbusViewSortedOf(const std::array<ModbusViewSlot, Size>& slots) {
-	return RegisterMapSortedOrder<IndexType, Size>([&slots](IndexType index) {
+	return FlatSortedOrder<IndexType, Size>([&slots](IndexType index) {
 		return ModbusViewKeyOf(slots[index]);
 	});
 }
@@ -571,7 +571,7 @@ private:
 	template<typename Visitor, std::size_t... Indexes>
 	static ResultStatus DispatchAt(std::size_t index, Visitor& visitor, std::index_sequence<Indexes...>) {
 		ResultStatus status = ResultStatus::badAddress;
-		((index == Indexes ? (status = visitor(RegisterMapNth<Indexes, ListType>::Of(Bound::bound.list)), true) : false) || ...);
+		((index == Indexes ? (status = visitor(FlatNth<Indexes, ListType>::Of(Bound::bound.list)), true) : false) || ...);
 		return status;
 	}
 };

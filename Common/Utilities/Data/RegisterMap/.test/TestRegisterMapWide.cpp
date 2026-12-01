@@ -41,7 +41,7 @@ constexpr RegisterMapEntry<static_cast<Wide>(IdOf(Index)), uint8, WideSource> Wi
 // The chain of all the entries, in declaration order, from one pack expansion.
 template<std::size_t... Indexes>
 constexpr RegisterMapChain<decltype(WideEntry<Indexes>())...> WideChain(std::index_sequence<Indexes...>) {
-	return RegisterMapChain<decltype(WideEntry<Indexes>())...>{ RegisterMapListOf(WideEntry<Indexes>()...) };
+	return RegisterMapChain<decltype(WideEntry<Indexes>())...>{ FlatListOf(WideEntry<Indexes>()...) };
 }
 
 
