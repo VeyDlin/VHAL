@@ -225,9 +225,10 @@ public:
 	}
 
 
+	// True when the endpoint is open and has two buffers: a double-buffered bulk endpoint, or an isochronous one, which has two without the flag.
 	bool IsDoubleBuffered(uint8 address) const {
 		const EndpointConfig* config = FindEndpoint(address);
-		return config != nullptr && config->doubleBuffer;
+		return config != nullptr && (config->doubleBuffer || config->type == USBEndpointType::Isochronous);
 	}
 
 
@@ -316,11 +317,10 @@ private:
 struct G4Fixture {
 	using Adapter = ScriptedFsdevAdapter;
 	static constexpr uint8 HardwareEndpointCount = SimFsdevFamily::HardwareEndpointCount;
-	// The fsdev error flag carries no error type: the port reports every flag as Unknown, so the CRC rule cannot be scripted here.
+	// The fsdev ERR flag of ISTR is one bit for every bus error (RM0440, USB chapter), so the port cannot tell a CRC error from the rest and
+	// reports Unknown. The CRC rule is not run on this port.
 	static constexpr bool ScriptsBusErrors = false;
-	// The port and the model both run isochronous endpoints, but this fixture's scripted host does not send isochronous tokens yet, so
-	// the isochronous rules are not run. This is a gap in the fixture, not a port exclusion.
-	static constexpr bool SupportsIsochronous = false;
+	static constexpr bool SupportsIsochronous = true;
 	static constexpr bool SupportsDoubleBuffer = true;
 	static constexpr bool SharesNumberRegister = true;
 	static constexpr bool HasHighestEndpointTable = true;
