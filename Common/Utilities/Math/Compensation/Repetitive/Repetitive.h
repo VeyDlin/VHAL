@@ -8,21 +8,23 @@
 namespace Compensation {
 
 
-// The plug-in repetitive compensation of a periodic error. With the period N in samples, M taps of the causal moving average Q, and the
-// learning gain L, the correction of the tick k is
+// The plug-in repetitive compensation of a periodic error. With the period N in samples, M taps of the centred zero-phase filter Q, and
+// the learning gain L, the correction of the tick k is
 //
-//   u(k) = (1 / M) sum_{i = 0..M-1} v(k - N - i),        v(k) = u(k) + L e(k),
+//   u(k) = (1 / M) sum_{j = -h..h} v(k - N + j),        v(k) = u(k) + L e(k),        h = (M - 1) / 2,
 //
-// which is u(k) = Q [u(k - N) + L e(k - N)] of Wang, Wang and Wang (ACC 2005, Fig. 1, with Phi = 1 and K_g = L), with Q the moving
-// average. The block keeps v in a delay line of N + M - 1 values (Signal::DelayLine). The caller adds the correction to its PID output:
+// which is u(k) = Q [u(k - N) + L e(k - N)] of Wang, Wang and Wang (ACC 2005, Fig. 1, with Phi = 1 and K_g = L), with Q the zero-phase
+// form of their Eq. (2) (z + 2 + z^-1) / 4 in the box weights 1 / M, which the block chooses. The window reaches h samples on both sides
+// of the delayed sample, so the filter adds no phase: the Q of the block has a real transfer function, and the learned signal is not
+// lagged. The window is causal in the loop because the period is longer than the window: M < N. The block keeps v in a delay line of
+// N + h values (Signal::DelayLine). The caller adds the correction to its PID output:
 //
 //   float correction = repetitive.Process(referenceMinusFeedback);
 //
 // With one tap the memory is exactly one period, and the correction of the tick k is the learned value of the same phase one period
-// earlier. A causal Q of more taps lags the learned signal by (M - 1) / 2 samples; the block has no phase lead, so the lag is the
-// caller's to account for. The stability of the loop depends on the plant (Hara et al. 1988, Theorem 1, Eq. (1) of the ACC paper), and
-// the block checks only the learning gain, which must lie in (0, 1]: the memory does not grow without an error, and the gain does not
-// overshoot the error it corrects.
+// earlier. The stability of the loop depends on the plant (Hara et al. 1988, Theorem 1, Eq. (1) of the ACC paper), and the block checks
+// only the learning gain, which must lie in (0, 1]: the memory does not grow without an error, and the gain does not overshoot the error
+// it corrects.
 template<auto Make>
 requires RepetitiveBuilderType<decltype(Make())>
 class Repetitive {
@@ -41,6 +43,11 @@ private:
 	static_assert(hasLearning, "Repetitive: give Learning");
 	static_assert(!hasPeriod || config.PeriodValue() > 0, "Repetitive: Period must be positive");
 	static_assert(!hasTaps || config.TapsValue() > 0, "Repetitive: QFilter taps must be positive");
+	static_assert(!hasTaps || config.TapsValue() % 2 == 1, "Repetitive: QFilter taps must be odd");
+	static_assert(
+		!hasPeriod || !hasTaps || config.TapsValue() < config.PeriodValue(),
+		"Repetitive: QFilter taps must be below the period"
+	);
 	static_assert(
 		!hasLearning || (Real(0) < config.LearningValue() && config.LearningValue() <= Real(1)),
 		"Repetitive: Learning gain must be above zero and at most one"
@@ -48,7 +55,8 @@ private:
 
 	static constexpr std::size_t period = config.PeriodValue();
 	static constexpr std::size_t taps = config.TapsValue();
-	static constexpr std::size_t capacity = period + taps - 1;
+	static constexpr std::size_t half = taps > 0 ? (taps - 1) / 2 : 0;
+	static constexpr std::size_t capacity = period + half;
 	static constexpr Real learning = config.LearningValue();
 
 	Signal::DelayLine<Real, capacity> line;
@@ -58,12 +66,13 @@ public:
 	constexpr Repetitive() = default;
 
 
-	// The correction of this tick, from the values one period earlier, and the stored value of this tick for the next period.
+	// The correction of this tick, from the window one period earlier, and the stored value of this tick for the next period. The window
+	// of the tap i is the stored value at the delay period + half - i, so the taps run from period - half to period + half.
 	Real Process(Real error) {
 		Real sum = Real(0);
 
 		for (std::size_t i = 0; i < taps; ++i) {
-			sum += line.Delayed(period + i);
+			sum += line.Delayed(period + half - i);
 		}
 
 		const Real correction = sum / static_cast<Real>(taps);

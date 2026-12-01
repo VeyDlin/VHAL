@@ -38,7 +38,8 @@ public:
 	}
 
 
-	// The number of taps of the moving average Q: one tap is no filter, and more taps smooth the learned signal (and lag it).
+	// The number of taps of the centred zero-phase filter Q: odd, and below the period. One tap is no filter; more taps smooth the learned
+	// signal and add no phase, as the window is centred on the delayed sample (the box weights 1 / M, Wang, Wang and Wang 2005, Eq. (2)).
 	constexpr RepetitiveBuilder& QFilter(std::size_t taps) {
 		tapsValue = taps;
 		hasTaps = true;
