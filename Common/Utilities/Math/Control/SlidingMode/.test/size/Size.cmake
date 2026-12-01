@@ -30,7 +30,7 @@ set(stRows
 # fails the script. The limits are set from the first measured run and never widened afterwards.
 set(stLimit_st1_float_cortex-m4 112)
 set(stLimit_st1_float_cortex-m0plus 3824)
-set(stLimit_st2_float_cortex-m4 200)
+set(stLimit_st2_float_cortex-m4 196)
 set(stLimit_st2_float_cortex-m0plus 3952)
 
 set(stFailures 0)

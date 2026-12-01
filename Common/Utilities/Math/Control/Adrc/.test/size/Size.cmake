@@ -31,9 +31,9 @@ set(adrcRows
 # fails the script.
 set(adrcLimit_adrc1_float_cortex-m4 100)
 set(adrcLimit_adrc1_float_cortex-m0plus 3128)
-set(adrcLimit_adrc2_float_cortex-m4 232)
+set(adrcLimit_adrc2_float_cortex-m4 228)
 set(adrcLimit_adrc2_float_cortex-m0plus 3848)
-set(adrcLimit_adrc4_float_cortex-m4 268)
+set(adrcLimit_adrc4_float_cortex-m4 264)
 set(adrcLimit_adrc4_float_cortex-m0plus 3892)
 
 set(adrcFailures 0)
