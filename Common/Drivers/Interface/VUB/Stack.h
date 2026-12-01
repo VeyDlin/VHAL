@@ -4,6 +4,7 @@
 #include <Drivers/Interface/VUB/Chain.h>
 #include <Drivers/Interface/VUB/Bytes.h>
 #include <Drivers/Interface/VUB/Drops.h>
+#include <Drivers/Interface/VUB/Hop.h>
 #include <Drivers/Interface/VUB/LinkState.h>
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Meta.h>
@@ -479,21 +480,6 @@ public:
 
 
 private:
-	// The high-water marks of the stack. Only the receive interrupt writes the ring's mark, and only the send side writes the control queue's.
-	struct HighWaterState {
-		volatile uint8 ring = 0;
-		volatile uint8 control = 0;
-	};
-
-
-	struct FramedState {
-		uint16 length = 0;
-		uint16 sent = 0;
-		bool valid = false;
-		bool own = false;
-	};
-
-
 	// The bulk slot of the stack holds one packet at a time: the held packet, which waits for the link in the held buffer, or a pulled packet,
 	// which a block below its producer refused as busy and which stays in the pulled buffer. The pulled packet keeps its length and flags
 	// here, and the slot holds pulledSlot plus the index of its producer, so the packet is offered again at its producer.
@@ -509,29 +495,9 @@ private:
 	};
 
 
-	// Whether the frame being written carries a packet that a layer below sends again (see ResentBelowFlag). Only a stream chain with such a
-	// layer keeps the mark; any other chain has an empty member.
-	struct FrameMark {
-		bool resent = false;
-	};
-
-
-	struct NoFrameMark {
-	};
-
-
 	// The bits of the layers whose send from their Process was refused as busy, until each layer's next Process (see layerHolds).
 	struct HoldState {
 		HoldMask busy = 0;
-	};
-
-
-	// The drop counts of the stack, with the counts the receive interrupt writes. Only a stack with CountDrops() has them.
-	struct DropState : DropCounts {
-		uint16 linkDown = 0;
-		volatile uint16 ringFullIsr = 0;
-		volatile uint16 queueFullIsr = 0;
-		volatile uint16 tooLongIsr = 0;
 	};
 
 
