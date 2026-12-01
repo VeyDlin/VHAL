@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/Math/MathUtilities.h>
+#include <cmath>
 #include <concepts>
 
 
@@ -57,6 +58,23 @@ constexpr T SmoothSign(T speed, T band) {
 template<std::floating_point T>
 constexpr T StaticTorque(T viscous, T coulomb, T speed, T band) {
 	return ViscousTorque<T>(viscous, speed) + coulomb * SmoothSign<T>(speed, band);
+}
+
+
+// The Stribeck curve of the static model: F(v) = Fc + (Fs - Fc) exp(-|v / vs|^delta), N m, with the Coulomb torque Fc, the static
+// torque Fs, the Stribeck speed vs and the exponent delta. It is the curve of Olsson (thesis, Eq. (2.7), printed p. 28) and of Canudas de
+// Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eq. (4), printed p. 420), which has delta = 2.
+template<std::floating_point T>
+constexpr T StribeckCurve(T coulomb, T staticTorque, T stribeckSpeed, T exponent, T speed) {
+	return coulomb + (staticTorque - coulomb) * std::exp(-std::pow(std::fabs(speed / stribeckSpeed), exponent));
+}
+
+
+// The static friction torque with the Stribeck curve in place of the Coulomb torque: the viscous term, and the curve times the smoothed
+// sign of SmoothSign. The static model of the thesis (Eq. (3.3), printed p. 47) has this form, with sigma0 g(v) = F(v).
+template<std::floating_point T>
+constexpr T StribeckTorque(T viscous, T coulomb, T staticTorque, T stribeckSpeed, T exponent, T speed, T band) {
+	return ViscousTorque<T>(viscous, speed) + StribeckCurve<T>(coulomb, staticTorque, stribeckSpeed, exponent, speed) * SmoothSign<T>(speed, band);
 }
 
 

@@ -16,7 +16,8 @@ namespace Compensation {
 //
 // The units are those of the loop and are not converted: Compensate takes the speed in turns per second and returns a torque in N m,
 // the viscous coefficient is in N m per turn/s, and the band is in turns/s. The setters exist for the modules the configuration has:
-// SetCoulomb, SetViscous and SetBand. A refused value returns ResultStatus and keeps the old value (R1).
+// SetCoulomb, SetViscous, SetBand and SetStribeck. A refused value returns ResultStatus and keeps the old value (R1). With a Stribeck
+// curve, a Coulomb torque above the static torque is refused, and so is a static torque below the Coulomb torque.
 template<auto Make>
 requires FrictionBuilderType<decltype(Make())>
 class Friction {
@@ -29,16 +30,24 @@ private:
 	static constexpr bool hasCoulomb = config.HasCoulomb();
 	static constexpr bool hasViscous = config.HasViscous();
 	static constexpr bool hasBand = config.HasBand();
+	static constexpr bool hasStribeck = config.HasStribeck();
 
 	static_assert(hasCoulomb || hasViscous, "Friction: give Coulomb or Viscous");
 	static_assert(!hasCoulomb || !(config.CoulombValue() < Real(0)), "Friction: Coulomb must not be negative");
 	static_assert(!hasViscous || !(config.ViscousValue() < Real(0)), "Friction: Viscous must not be negative");
 	static_assert(!hasBand || hasCoulomb, "Friction: Band needs Coulomb or Stribeck");
 	static_assert(!hasBand || Real(0) < config.BandValue(), "Friction: Band must be positive");
+	static_assert(!hasStribeck || hasCoulomb, "Friction: Stribeck needs Coulomb");
+	static_assert(!hasStribeck || !(config.StaticValue() < config.CoulombValue()), "Friction: Stribeck Fs below Coulomb");
+	static_assert(!hasStribeck || Real(0) < config.StribeckSpeedValue(), "Friction: Stribeck speed must be positive");
+	static_assert(!hasStribeck || Real(0) < config.ExponentValue(), "Friction: Stribeck exponent must be positive");
 
 	Real coulombTorque = config.CoulombValue();
 	Real viscousCoefficient = config.ViscousValue();
 	Real bandWidth = config.BandValue();
+	Real staticTorque = config.StaticValue();
+	Real stribeckSpeed = config.StribeckSpeedValue();
+	Real exponent = config.ExponentValue();
 
 
 public:
@@ -47,7 +56,30 @@ public:
 
 	// The friction torque to feed forward, N m, at a speed in turns per second.
 	constexpr Real Compensate(Real speed) const {
-		return Models::StaticTorque<Real>(viscousCoefficient, coulombTorque, speed, bandWidth);
+		if constexpr (hasStribeck) {
+			return Models::StribeckTorque<Real>(viscousCoefficient, coulombTorque, staticTorque, stribeckSpeed, exponent, speed, bandWidth);
+		}
+		else {
+			return Models::StaticTorque<Real>(viscousCoefficient, coulombTorque, speed, bandWidth);
+		}
+	}
+
+
+	// Sets the static torque Fs of the Stribeck curve, N m. A negative or NaN value is invalidParameter, and so is a value below the
+	// Coulomb torque; a value above the number type's range is outOfRange.
+	ResultStatus SetStribeck(Real torque) requires hasStribeck {
+		const ResultStatus status = CheckMagnitude(torque);
+
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (torque < coulombTorque) {
+			return ResultStatus::invalidParameter;
+		}
+
+		staticTorque = torque;
+		return ResultStatus::ok;
 	}
 
 
@@ -55,11 +87,16 @@ public:
 	ResultStatus SetCoulomb(Real torque) requires hasCoulomb {
 		const ResultStatus status = CheckMagnitude(torque);
 
-		if (status == ResultStatus::ok) {
-			coulombTorque = torque;
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
-		return status;
+		if (hasStribeck && torque > staticTorque) {
+			return ResultStatus::invalidParameter;
+		}
+
+		coulombTorque = torque;
+		return ResultStatus::ok;
 	}
 
 
