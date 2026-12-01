@@ -412,7 +412,7 @@ public:
 
 	// A copy of the counters. Present only when the stack counts its drops (CountDrops()).
 	DropCounters Drops() const requires (countDrops) {
-		const DropState& state = drops.Get();
+		const DropState& state = HopOf<0>().drops.Get();
 		DropCounters snapshot;
 		static_cast<DropCounts&>(snapshot) = state;
 		snapshot.ringFull = state.ringFullIsr;
@@ -426,13 +426,13 @@ public:
 	// Whether the stack is connected: the link is up and no layer has declared the peer down, as of the last Process. Present only when the
 	// link reports its state or a layer reports its peer.
 	bool LinkUp() const requires (hasLinkState) {
-		return linkRecord.Get().connected;
+		return HopOf<0>().linkRecord.Get().connected;
 	}
 
 
 	// How many times the connection went from up to down. Present only when LinkUp is.
 	uint16 LinkDowns() const requires (hasLinkState) {
-		return linkRecord.Get().downs;
+		return HopOf<0>().linkRecord.Get().downs;
 	}
 
 
@@ -801,9 +801,9 @@ private:
 	template<std::size_t From>
 	std::span<uint8> StepBuffer() {
 		if constexpr (From % 2 == 0) {
-			return sendA.Span();
+			return HopOf<0>().sendA.Span();
 		} else {
-			return sendB.Span();
+			return HopOf<0>().sendB.Span();
 		}
 	}
 
@@ -909,7 +909,7 @@ private:
 			}
 
 			if constexpr (sendQueued) {
-				if (control.Full()) {
+				if (HopOf<0>().control.Full()) {
 					return;
 				}
 
@@ -923,7 +923,7 @@ private:
 			} else {
 				// Without a send queue the connection is checked first: a packet staged before a down under Fail is dropped and counted.
 				if constexpr (hasLinkState) {
-					if (whileDown == Down::Fail && !linkRecord.Get().connected) {
+					if (whileDown == Down::Fail && !HopOf<0>().linkRecord.Get().connected) {
 						StagedPop();
 						DropLinkDown(1);
 						continue;
@@ -1004,8 +1004,8 @@ private:
 
 		CollectReliable<0>(snapshot);
 		if constexpr (highWater) {
-			snapshot.highWaterRing = highWaterState.Get().ring;
-			snapshot.highWaterControl = highWaterState.Get().control;
+			snapshot.highWaterRing = HopOf<0>().highWaterState.Get().ring;
+			snapshot.highWaterControl = HopOf<0>().highWaterState.Get().control;
 		}
 
 		return snapshot;
@@ -1029,10 +1029,11 @@ private:
 	// Nothing is built when the stack is not HighWater().
 	void NoteReceiveFill() {
 		if constexpr (highWater) {
+			auto& hop = HopOf<0>();
 			if constexpr (streamLink) {
-				RaiseHighWater(highWaterState.Get().ring, ReceiveRingSize(*this));
+				RaiseHighWater(hop.highWaterState.Get().ring, ReceiveRingSize(hop));
 			} else {
-				RaiseHighWater(highWaterState.Get().ring, rxQueue.Count());
+				RaiseHighWater(hop.highWaterState.Get().ring, hop.rxQueue.Count());
 			}
 		}
 	}
@@ -1054,17 +1055,17 @@ private:
 		if constexpr (sendQueued) {
 			if constexpr (peersReport) {
 				if (lane == Lane::own) {
-					return ownQueue.Push(packet, meta.flags);
+					return HopOf<0>().ownQueue.Push(packet, meta.flags);
 				}
 			}
 
 			if (lane == Lane::control) {
 				if constexpr (highWater) {
-					ResultStatus status = control.Push(packet, meta.flags);
+					ResultStatus status = HopOf<0>().control.Push(packet, meta.flags);
 					NoteControlFill(status);
 					return status;
 				} else {
-					return control.Push(packet, meta.flags);
+					return HopOf<0>().control.Push(packet, meta.flags);
 				}
 			}
 		} else {
@@ -1078,10 +1079,11 @@ private:
 		}
 
 		if constexpr (hasBulk) {
-			CopyBytes(held.Span().data(), packet.data(), packet.size());
-			heldState.Get().length = static_cast<uint16>(packet.size());
-			heldState.Get().flags = meta.flags;
-			heldState.Get().slot = HeldState::heldSlot;
+			auto& hop = HopOf<0>();
+			CopyBytes(hop.held.Span().data(), packet.data(), packet.size());
+			hop.heldState.Get().length = static_cast<uint16>(packet.size());
+			hop.heldState.Get().flags = meta.flags;
+			hop.heldState.Get().slot = HeldState::heldSlot;
 			return ResultStatus::ok;
 		} else {
 			return ResultStatus::notSupported;
@@ -1147,6 +1149,12 @@ private:
 	// returns the port's Hop here.
 	template<std::size_t Port>
 	Stack& HopOf() requires (Port == 0) {
+		return *this;
+	}
+
+
+	template<std::size_t Port>
+	const Stack& HopOf() const requires (Port == 0) {
 		return *this;
 	}
 
@@ -1374,18 +1382,18 @@ private:
 		}
 
 		if constexpr (hasLinkState) {
-			if (whileDown == Down::Fail && !linkRecord.Get().linkUp) {
+			if (whileDown == Down::Fail && !HopOf<0>().linkRecord.Get().linkUp) {
 				return ResultStatus::noConnection;
 			}
 		}
 
 		if constexpr (sendQueued) {
 			if constexpr (peersReport) {
-				if (ownQueue.Full()) {
+				if (HopOf<0>().ownQueue.Full()) {
 					return ResultStatus::busy;
 				}
 			} else {
-				if (control.Full()) {
+				if (HopOf<0>().control.Full()) {
 					return ResultStatus::busy;
 				}
 			}
@@ -1750,14 +1758,14 @@ private:
 			using Entry = std::tuple_element_t<Index, Tuple>;
 			if constexpr (Entry::kind == BlockKind::layer && Entry::MakesBulk()) {
 				static_assert(Index + HeldState::pulledSlot <= 255, "the chain has too many layers for the bulk slot to keep a producer's index");
-				if (heldState.Get().slot >= HeldState::pulledSlot) {
+				if (HopOf<0>().heldState.Get().slot >= HeldState::pulledSlot) {
 					// The walk passes the layers below the producer of the waiting packet without asking them, and offers the packet at the producer.
-					if (heldState.Get().slot == HeldState::pulledSlot + Index) {
+					if (HopOf<0>().heldState.Get().slot == HeldState::pulledSlot + Index) {
 						return OfferPulled<Index>(room);
 					}
 				} else {
 					Meta meta{};
-					std::span<uint8> out = pulled.Span();
+					std::span<uint8> out = HopOf<0>().pulled.Span();
 					Result<std::size_t> produced = std::get<Index>(blocks).Next(meta, out);
 					if (produced.IsOk()) {
 						if (produced.Value() > out.size()) {
@@ -1769,7 +1777,7 @@ private:
 							}
 
 							if (status == ResultStatus::busy) {
-								HeldState& waiting = heldState.Get();
+								HeldState& waiting = HopOf<0>().heldState.Get();
 								waiting.length = static_cast<uint16>(produced.Value());
 								waiting.flags = meta.flags;
 								waiting.slot = static_cast<uint8>(HeldState::pulledSlot + Index);
@@ -1796,10 +1804,10 @@ private:
 	// it out: ok puts it in the held slot, and a refusal was counted by the block that gave it, so the packet is dropped.
 	template<std::size_t Index>
 	std::size_t OfferPulled(std::size_t room) {
-		HeldState& waiting = heldState.Get();
+		HeldState& waiting = HopOf<0>().heldState.Get();
 		Meta meta{};
 		meta.flags = waiting.flags;
-		ResultStatus status = SendFrom<Index + 1>(pulled.Span().first(waiting.length), meta, Lane::bulk, false);
+		ResultStatus status = SendFrom<Index + 1>(HopOf<0>().pulled.Span().first(waiting.length), meta, Lane::bulk, false);
 		if (status == ResultStatus::busy) {
 			return 0;
 		}
@@ -1825,20 +1833,20 @@ private:
 			// Without a peer report the connection is the link, so one state is read.
 			bool connected = true;
 			if constexpr (peersReport) {
-				if (!linkRecord.Get().linkUp) {
+				if (!HopOf<0>().linkRecord.Get().linkUp) {
 					return;
 				}
 
-				connected = linkRecord.Get().connected;
+				connected = HopOf<0>().linkRecord.Get().connected;
 			} else if constexpr (hasLinkState) {
-				if (!linkRecord.Get().connected) {
+				if (!HopOf<0>().linkRecord.Get().connected) {
 					return;
 				}
 			}
 
 			if constexpr (streamLink && hasFraming) {
-				if (framedState.Get().valid) {
-					if (!connected && !framedState.Get().own) {
+				if (HopOf<0>().framedState.Get().valid) {
+					if (!connected && !HopOf<0>().framedState.Get().own) {
 						return;
 					}
 
@@ -1854,12 +1862,12 @@ private:
 			uint8 flags = 0;
 			if constexpr (sendQueued) {
 				if constexpr (peersReport) {
-					if (ownQueue.Front(packet, flags) == ResultStatus::ok) {
+					if (HopOf<0>().ownQueue.Front(packet, flags) == ResultStatus::ok) {
 						if (!Offer(packet, flags, now, true)) {
 							return;
 						}
 
-						ownQueue.Pop();
+						HopOf<0>().ownQueue.Pop();
 						sentPackets++;
 						continue;
 					}
@@ -1871,31 +1879,31 @@ private:
 			}
 
 			if constexpr (sendQueued) {
-				if (control.Front(packet, flags) == ResultStatus::ok) {
+				if (HopOf<0>().control.Front(packet, flags) == ResultStatus::ok) {
 					if (!Offer(packet, flags, now, false)) {
 						return;
 					}
 
-					control.Pop();
+					HopOf<0>().control.Pop();
 					sentPackets++;
 					continue;
 				}
 			}
 
 			if constexpr (hasBulk) {
-				if (heldState.Get().slot == HeldState::heldSlot) {
-					std::span<const uint8> bulk(held.Span().data(), heldState.Get().length);
-					if (!Offer(bulk, heldState.Get().flags, now, false)) {
+				if (HopOf<0>().heldState.Get().slot == HeldState::heldSlot) {
+					std::span<const uint8> bulk(HopOf<0>().held.Span().data(), HopOf<0>().heldState.Get().length);
+					if (!Offer(bulk, HopOf<0>().heldState.Get().flags, now, false)) {
 						return;
 					}
 
-					heldState.Get().slot = HeldState::emptySlot;
+					HopOf<0>().heldState.Get().slot = HeldState::emptySlot;
 					sentPackets++;
 					continue;
 				}
 
 				std::size_t dropped = PullBulk(perProcess - sentPackets);
-				if (dropped == 0 && heldState.Get().slot != HeldState::heldSlot) {
+				if (dropped == 0 && HopOf<0>().heldState.Get().slot != HeldState::heldSlot) {
 					return;
 				}
 
