@@ -1,3 +1,4 @@
+#include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Models/Friction.h>
 #include <VhalCheck.h>
 #include <cmath>
@@ -38,6 +39,10 @@ int main() {
 	VHAL_CHECK(Near<double>(Models::CoulombTorque<double>(0.2, 3.0), 0.2));
 	VHAL_CHECK(Models::CoulombTorque<double>(0.2, 0.0) == 0.0);
 	VHAL_CHECK(Models::FrictionTorque<double>(0.5, 0.2, -3.0) == Models::ViscousTorque<double>(0.5, -3.0) + Models::CoulombTorque<double>(0.2, -3.0));
+
+	// The IQ type of the plants: the viscous term 0.5 (-2) and the Coulomb term 0.25 sign(-2) give -1.25, in raw units of 2^-24.
+	VHAL_CHECK(Models::FrictionTorque<iq24>(iq24::FromRaw(8388608), iq24::FromRaw(4194304), iq24::FromRaw(-33554432)).raw == -20971520);
+	VHAL_CHECK(Models::CoulombTorque<iq24>(iq24::FromRaw(4194304), iq24::FromRaw(-33554432)).raw == -4194304);
 
 	return VhalCheck::Finish("TestFriction");
 }

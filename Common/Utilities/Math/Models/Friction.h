@@ -1,6 +1,6 @@
 #pragma once
+#include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/MathUtilities.h>
-#include <concepts>
 
 
 // The friction torque of a rotating shaft: viscous and Coulomb, as the rotor's equation has them (Krause, Wasynczuk, Sudhoff and
@@ -14,14 +14,14 @@ namespace Models {
 
 
 // The viscous term, b w, in the number type of the plant.
-template<std::floating_point T>
+template<RealType T>
 constexpr T ViscousTorque(T viscous, T speed) {
 	return viscous * speed;
 }
 
 
 // The Coulomb term, tc sign(w), in the number type of the plant.
-template<std::floating_point T>
+template<RealType T>
 constexpr T CoulombTorque(T coulomb, T speed) {
 	return coulomb * MathUtilities::Sign(speed);
 }
@@ -29,7 +29,7 @@ constexpr T CoulombTorque(T coulomb, T speed) {
 
 // The friction torque of the equation above, in the number type of the plant. A plant that subtracts the two terms in turn
 // calls ViscousTorque and CoulombTorque instead, so the order of its subtractions is its own.
-template<std::floating_point T>
+template<RealType T>
 constexpr T FrictionTorque(T viscous, T coulomb, T speed) {
 	return ViscousTorque<T>(viscous, speed) + CoulombTorque<T>(coulomb, speed);
 }

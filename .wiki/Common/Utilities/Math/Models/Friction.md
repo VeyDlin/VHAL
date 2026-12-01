@@ -12,7 +12,7 @@ The equation (Krause, Wasynczuk, Sudhoff and Pekarek, Analysis of Electric Machi
 
 `b` is the viscous coefficient (N m s/rad), `tc` the Coulomb torque (N m) and `w` the speed (rad/s). The Coulomb term is zero at standstill, so the model has no stiction. A block with no Coulomb friction passes zero for `tc`.
 
-`Models::FrictionTorque<T>(viscous, coulomb, speed)` returns the torque of the equation in the type `T` (float or double). The sign is `MathUtilities::Sign`.
+`Models::FrictionTorque<T>(viscous, coulomb, speed)` returns the torque of the equation in the type `T` (float, double or IQ). The sign is `MathUtilities::Sign`.
 
 ```cpp
 #include <Utilities/Math/Models/Friction.h>
