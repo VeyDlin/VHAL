@@ -21,13 +21,15 @@
 // a bisection on a discrete map, so the orbit is exact as the sampled loop has it, and the fixed point is not a model.
 //
 // The describing-function estimate, for comparison, is the frequency where the phase of K e^{-(L + 1) s} / (tau s + 1) is -pi, found by
-// bisection in double. The sampled orbit's period is an integer count of ticks, and the bound is one tick: the switch times are sampled.
-// This bound is a requirement, not derived beyond the sampling of the switch.
+// bisection in double: atan(20 w) + 6 w = pi, w about 0.29, which gives a period of about 21.6 ticks. The orbit's period is an integer
+// count of ticks, the number of ticks between two rises on the orbit, and the switch times are sampled. The check is that it lies within
+// one tick of the estimate. That window is a requirement from the sampling of the switch, not a derived value of the count.
 //
-// The tuner runs in double on the same loop from rest, with 30 settled cycles before three measured cycles. Its amplitudes contract by
-// about one third per cycle (measured on the probe), so after 30 cycles the amplitude is within 1e-13 of the fixed point. The bounds
-// are: the period, exact as an integer mean: 1e-9 ticks; the gain, against 4 d / (pi A*) with A* the orbit's amplitude: 1e-9 relative;
-// the quality, the spread of the cycles on the orbit: 1e-9.
+// The period expected from the tuner is the orbit's own count, found above and not taken from a constant. The contraction of the rise
+// map at the orbit, lambda = R'(x*), is a property of the map: a central difference of R at x* gives it. After Settle cycles the
+// deviation from the orbit is at most lambda^Settle times the first deviation, which is at most one in the measurement's unit, so the
+// check is lambda^30 <= 1e-13. The tuner's bounds are: the period, the integer count in ticks at the rate of 1 Hz: 1e-9; the gain,
+// against 4 d / (pi A*) with A* the orbit's amplitude: 1e-9 relative; the quality, the spread of the cycles on the orbit: 1e-9.
 
 
 namespace {
@@ -40,7 +42,6 @@ constexpr int transportDelay = 5;
 constexpr double relayAmplitude = 1.0;
 constexpr double relayHysteresis = 0.02;
 constexpr double pi = std::numbers::pi;
-constexpr double expectedPeriod = 22.0;
 constexpr double orbitLow = -0.3;
 constexpr double orbitHigh = -0.02;
 constexpr double residualBound = 1e-12;
@@ -50,11 +51,13 @@ const double alpha = std::exp(-samplePeriod / timeConstant);
 const double beta = plantGain * (1.0 - alpha);
 
 
+// The tick is one second, so the rate is 1 Hz and the period in seconds equals the count in ticks.
 using Tuner = Tuning::RelayTuner<+[] {
 	return Tuning::RelayTunerBuilder<double>()
 		.Relay(relayAmplitude, relayHysteresis, 0.0)
 		.Measure(3, 30)
-		.Timeout(2000);
+		.Timeout(2000)
+		.FixedRate(1.0);
 }>;
 
 
@@ -153,9 +156,18 @@ int main() {
 	int orbitPeriod = 0;
 	double orbitAmplitude = 0.0;
 	double residual = 0.0;
-	OrbitRise(orbitPeriod, orbitAmplitude, residual);
+	const double orbitRise = OrbitRise(orbitPeriod, orbitAmplitude, residual);
 	VHAL_CHECK(std::fabs(residual) <= residualBound);
-	VHAL_CHECK(orbitPeriod == 22);
+	VHAL_CHECK(std::fabs(static_cast<double>(orbitPeriod) - DescribingPeriod()) <= 1.0);
+
+	// The contraction of the rise map at the orbit, by a central difference of the map: the settled cycles reach the orbit at this rate.
+	const double slopeStep = 1e-7;
+	int slopePeriod = 0;
+	double slopeAmplitude = 0.0;
+	const double slope = (NextRise(orbitRise + slopeStep, slopePeriod, slopeAmplitude) -
+		NextRise(orbitRise - slopeStep, slopePeriod, slopeAmplitude)) / (2.0 * slopeStep);
+	VHAL_CHECK(slopePeriod == orbitPeriod);
+	VHAL_CHECK(std::pow(std::fabs(slope), 30.0) <= 1e-13);
 
 	// The tuner in the closed loop, from rest.
 	Tuner tuner;
@@ -169,12 +181,9 @@ int main() {
 
 	const Tuning::Ultimate<double> result = tuner.Result();
 	const double expectedGain = (4.0 / pi) * (relayAmplitude / orbitAmplitude);
-	VHAL_CHECK(std::fabs(result.period - expectedPeriod) <= 1e-9);
+	VHAL_CHECK(std::fabs(result.period - static_cast<double>(orbitPeriod)) <= 1e-9);
 	VHAL_CHECK(std::fabs(result.gain - expectedGain) <= 1e-9 * expectedGain);
 	VHAL_CHECK(result.quality <= 1e-9);
-
-	// The describing-function period is within one tick of the orbit's integer period.
-	VHAL_CHECK(std::fabs(DescribingPeriod() - expectedPeriod) <= 1.0);
 
 	return VhalCheck::Finish("TestRelayClosedLoop");
 }

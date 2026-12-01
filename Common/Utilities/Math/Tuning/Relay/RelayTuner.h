@@ -11,7 +11,7 @@
 namespace Tuning {
 
 
-// The state of a run: running until it converges (done), until the timeout, or until it is aborted.
+// The state of a run: running until its counted cycles are complete (done), until the timeout, or until it is aborted.
 enum class RelayState {
 	running,
 	done,
@@ -34,8 +34,8 @@ struct RelayOutput {
 //
 // The ultimate gain is the describing function of the relay: |N(a)| = 4 d / (pi a) for any hysteresis below the amplitude a of the
 // oscillation (Astrom and Murray, Feedback Systems, Chapter 10, Describing Functions, Example 10.12). The period is the mean of the
-// measured cycles, in ticks. The hysteresis moves the oscillation's frequency off the phase crossover, so the period is measured and
-// not computed from the hysteresis.
+// measured cycles, in seconds: the mean in ticks over the FixedRate of the builder. The hysteresis moves the oscillation's frequency
+// off the phase crossover, so the period is measured and not computed from the hysteresis.
 //
 // The checks of the configuration are made on the finished builder, and every message starts with "RelayTuner: ".
 template<auto Make>
@@ -53,14 +53,19 @@ private:
 	static constexpr Real amplitudeLimit = config.AmplitudeValue();
 	static constexpr Real hysteresisLimit = config.HysteresisValue();
 	static constexpr Real biasLimit = config.BiasValue();
+	static constexpr Real rateLimit = config.RateValue();
+	static constexpr bool hasRate = config.HasRate();
 	static constexpr bool relayFinite = std::isfinite(amplitudeLimit) && std::isfinite(hysteresisLimit) && std::isfinite(biasLimit);
 
 	static_assert(hasRelay, "RelayTuner: give a Relay");
 	static_assert(hasMeasure, "RelayTuner: give a Measure");
 	static_assert(hasTimeout, "RelayTuner: give a Timeout");
+	static_assert(hasRate, "RelayTuner: give a FixedRate");
 	static_assert(!config.RelayRepeated(), "RelayTuner: give Relay once");
 	static_assert(!config.MeasureRepeated(), "RelayTuner: give Measure once");
 	static_assert(!config.TimeoutRepeated(), "RelayTuner: give Timeout once");
+	static_assert(!config.RateRepeated(), "RelayTuner: give FixedRate once");
+	static_assert(!hasRate || (std::isfinite(rateLimit) && rateLimit > Real(0)), "RelayTuner: the fixed rate must be positive");
 	static_assert(!hasRelay || relayFinite, "RelayTuner: the relay values must be finite");
 	static_assert(!hasRelay || hysteresisLimit >= Real(0), "RelayTuner: the hysteresis must not be negative");
 	static_assert(!hasRelay || amplitudeLimit > hysteresisLimit, "RelayTuner: the relay amplitude must be above the hysteresis");
@@ -94,13 +99,13 @@ public:
 
 
 	// One step of the run, once per control tick, with the deviation of the process output. The command is the relay's output while
-	// the run is running, and the bias once it has ended. A NaN measurement ends the run as aborted.
+	// the run is running, and the bias once it has ended. A measurement that is not finite ends the run as aborted.
 	RelayOutput<Real> Step(Real measurement) {
 		if (state != RelayState::running) {
 			return Finished();
 		}
 
-		if (std::isnan(measurement)) {
+		if (!std::isfinite(measurement)) {
 			state = RelayState::aborted;
 			return Finished();
 		}
@@ -158,8 +163,8 @@ public:
 	}
 
 
-	// The ultimate point of the averaged cycles. Call it once State() is done: the result of a run that has not converged is not a
-	// measurement.
+	// The ultimate point of the averaged cycles, with the period in seconds. Call it once State() is done. A done run has its counted
+	// cycles, whatever their spread: the run does not test convergence, so Quality is the caller's check that the cycles are steady.
 	Ultimate<Real> Result() const {
 		SystemAssert(state == RelayState::done);
 
@@ -169,7 +174,7 @@ public:
 
 		Ultimate<Real> result;
 		result.gain = (Real(4) / std::numbers::pi_v<Real>) * (amplitudeLimit / meanAmplitude);
-		result.period = meanPeriod;
+		result.period = meanPeriod / rateLimit;
 
 		const Real periodSpread = static_cast<Real>(maxPeriod - minPeriod) / meanPeriod;
 		const Real amplitudeSpread = (maxAmplitude - minAmplitude) / meanAmplitude;

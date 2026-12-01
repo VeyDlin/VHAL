@@ -13,7 +13,8 @@
 // the relay output is 4 b / pi, and |N(a)| = 4 b / (pi a) for any hysteresis below a).
 //
 // Bounds, derived before the run:
-// - The period is an integer count of ticks, so the mean of the cycles is exact in float: the bound is 1e-6 ticks.
+// - The period is an integer count of ticks, so the mean of the cycles is exact in float. The result is in seconds at 1 kHz: one
+//   rounding of 100 / 1000 = 0.1, at most 2^-24 * 0.1 = 6e-9 in float. The bound is 1e-8 seconds.
 // - The gain: the sine's peak samples are exactly 2.0 and -2.0 after the rounding to float (the sine of pi / 2 is 1 in double), so the
 //   amplitude is exact. The gain is (4 / pi) times the ratio 0.5, two roundings of 2^-24 on a value below 1: 1.2e-7. The bound is 1e-6.
 // - The quality: the cycles repeat the same samples, so the spread of the periods and of the amplitudes is exactly zero. The bound is
@@ -27,25 +28,29 @@ constexpr int samplePeriod = 100;
 constexpr double sineAmplitude = 2.0;
 
 
+// The tick rate of the loop is 1 kHz, so the period of 100 ticks is 0.1 s.
 using Tuner = Tuning::RelayTuner<+[] {
 	return Tuning::RelayTunerBuilder<float>()
 		.Relay(1.0f, 0.5f, 0.0f)
 		.Measure(3, 1)
-		.Timeout(10000);
+		.Timeout(10000)
+		.FixedRate(1000.0f);
 }>;
 
 using ShortTuner = Tuning::RelayTuner<+[] {
 	return Tuning::RelayTunerBuilder<float>()
 		.Relay(1.0f, 0.5f, 0.0f)
 		.Measure(3, 1)
-		.Timeout(50);
+		.Timeout(50)
+		.FixedRate(1000.0f);
 }>;
 
 using BiasTuner = Tuning::RelayTuner<+[] {
 	return Tuning::RelayTunerBuilder<float>()
 		.Relay(1.0f, 0.5f, 0.25f)
 		.Measure(3, 1)
-		.Timeout(10000);
+		.Timeout(10000)
+		.FixedRate(1000.0f);
 }>;
 
 
@@ -93,7 +98,7 @@ void CheckGainAndPeriod() {
 	VHAL_CHECK(doneTick >= 0);
 	Tuning::Ultimate<float> result = tuner.Result();
 	VHAL_CHECK_NEAR(result.gain, 4.0 * 1.0 / (std::numbers::pi * sineAmplitude), 1e-6);
-	VHAL_CHECK_NEAR(result.period, static_cast<double>(samplePeriod), 1e-6);
+	VHAL_CHECK_NEAR(result.period, static_cast<double>(samplePeriod) / 1000.0, 1e-8);
 	VHAL_CHECK_NEAR(result.quality, 0.0, 1e-6);
 }
 
@@ -169,6 +174,24 @@ void CheckNanAborts() {
 }
 
 
+// An infinite measurement, positive or negative, mid-run ends the run as aborted, like a NaN: the cycle would otherwise take the
+// infinity as its extreme, and the result would be a zero gain and a NaN quality.
+void CheckInfinityAborts() {
+	const float infinity = std::numeric_limits<float>::infinity();
+	const float values[2] = {infinity, -infinity};
+	for (float value : values) {
+		Tuner tuner;
+		for (int tick = 0; tick < 150; ++tick) {
+			tuner.Step(Sine(sineAmplitude, tick));
+		}
+		Tuning::RelayOutput<float> out = tuner.Step(value);
+		VHAL_CHECK(tuner.State() == Tuning::RelayState::aborted);
+		VHAL_CHECK(out.state == Tuning::RelayState::aborted);
+		VHAL_CHECK_NEAR(out.command, 0.0, 1e-6);
+	}
+}
+
+
 }
 
 
@@ -179,5 +202,6 @@ int main() {
 	CheckTimeout();
 	CheckAbort();
 	CheckNanAborts();
+	CheckInfinityAborts();
 	return VhalCheck::Finish("TestRelayTuner");
 }

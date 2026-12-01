@@ -13,7 +13,7 @@ namespace Tuning {
 // while it is below -hysteresis.
 //
 //   using Tuner = Tuning::RelayTuner<+[] {
-//       return Tuning::RelayTunerBuilder<float>().Relay(2.0f, 0.5f, 0.0f).Measure(3, 1).Timeout(20000);
+//       return Tuning::RelayTunerBuilder<float>().Relay(2.0f, 0.5f, 0.0f).Measure(3, 1).Timeout(20000).FixedRate(1000.0f);
 //   }>;
 template<std::floating_point T>
 class RelayTunerBuilder {
@@ -25,15 +25,18 @@ private:
 	T amplitudeValue{};
 	T hysteresisValue{};
 	T biasValue{};
+	T rateValue{};
 	uint32 cyclesValue = 0;
 	uint32 settleValue = 0;
 	uint32 timeoutValue = 0;
 	bool hasRelay = false;
 	bool hasMeasure = false;
 	bool hasTimeout = false;
+	bool hasRate = false;
 	bool relayRepeated = false;
 	bool measureRepeated = false;
 	bool timeoutRepeated = false;
+	bool rateRepeated = false;
 
 
 public:
@@ -67,6 +70,15 @@ public:
 	}
 
 
+	// The tick rate of the loop, in hertz. The period of the result is in seconds: the measured ticks over this rate.
+	constexpr RelayTunerBuilder& FixedRate(T hz) {
+		rateRepeated = rateRepeated || hasRate;
+		rateValue = hz;
+		hasRate = true;
+		return *this;
+	}
+
+
 	constexpr bool HasRelay() const {
 		return hasRelay;
 	}
@@ -82,6 +94,11 @@ public:
 	}
 
 
+	constexpr bool HasRate() const {
+		return hasRate;
+	}
+
+
 	constexpr bool RelayRepeated() const {
 		return relayRepeated;
 	}
@@ -94,6 +111,11 @@ public:
 
 	constexpr bool TimeoutRepeated() const {
 		return timeoutRepeated;
+	}
+
+
+	constexpr bool RateRepeated() const {
+		return rateRepeated;
 	}
 
 
@@ -124,6 +146,11 @@ public:
 
 	constexpr uint32 TimeoutValue() const {
 		return timeoutValue;
+	}
+
+
+	constexpr T RateValue() const {
+		return rateValue;
 	}
 };
 

@@ -8,7 +8,8 @@ using Tuner = Tuning::RelayTuner<+[] {
 	return Tuning::RelayTunerBuilder<double>()
 		.Relay(2.0, 0.5, 0.0)
 		.Measure(3, 1)
-		.Timeout(20000);
+		.Timeout(20000)
+		.FixedRate(1000.0);
 }>;
 
 
