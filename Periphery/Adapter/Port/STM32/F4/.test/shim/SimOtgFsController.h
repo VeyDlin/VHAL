@@ -776,6 +776,13 @@ private:
 		reading = rx.front();
 		rx.pop_front();
 		hasReading = true;
+		// RM0090 (Rev 22), "SETUP transactions", internal data flow, step 5: "When the application pops the Setup stage done word from the
+		// receive FIFO, the core interrupts the application with an STUP interrupt ... The core clears the endpoint enable bit for control
+		// OUT endpoints." The abandoned OUT data stage of endpoint 0 is therefore not enabled, and it needs no disable: the core cannot
+		// disable control OUT endpoint 0 (RM0090, DOEPCTL0 EPDIS: "The application cannot disable control OUT endpoint 0").
+		if (reading.pktsts == SimOtgFsPktsts::SetupComplete) {
+			registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Ctl) / 4] &= ~SimOtgFsBit::EpEpena;
+		}
 		return StatusWord(reading);
 	}
 
