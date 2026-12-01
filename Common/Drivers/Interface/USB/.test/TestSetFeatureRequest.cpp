@@ -2,6 +2,7 @@
 #include "Descriptors.h"
 #include "SimAssert.h"
 #include "SimHost.h"
+#include "ScriptedFsdevAdapter.h"
 #include "SimUSBDeviceAdapter.h"
 #include <Drivers/Interface/USB/Class/Vendor/VendorBulkFunction.h>
 #include <Drivers/Interface/USB/Device/USBDevice.h>
@@ -12,6 +13,10 @@
 // stage. The endpoint form has no data stage, and wIndex is the endpoint itself. A request of the wrong shape is stalled, and
 // neither the remote wakeup flag nor the endpoint halt changes. The good request that follows still works, so the stall does
 // not leave the control pipe stuck.
+
+
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
 
 
 namespace {
@@ -47,14 +52,15 @@ USBDescriptorSet MakeSet() {
 }
 
 
-struct Fixture {
-	SimUSBDeviceAdapter sim;
+template<typename Adapter>
+struct FixtureOf {
+	Adapter sim;
 	VendorFunction function;
 	std::array<USBFunction*, 1> functions;
 	USBDevice device;
 
 
-	Fixture()
+	FixtureOf()
 		: function(Interfaces, Endpoints),
 		  functions{ &function },
 		  device(sim, MakeSet(), functions) {
@@ -73,8 +79,9 @@ struct Fixture {
 
 
 // The device form with a non-zero wIndex is refused, for SET_FEATURE and for CLEAR_FEATURE. The flag keeps its value.
+template<typename Adapter>
 void CheckDeviceWIndexRefused() {
-	Fixture fixture;
+	FixtureOf<Adapter> fixture;
 	fixture.Configure();
 
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 3, 1, 0x0001, 0)), ResultStatus::accessError);
@@ -89,8 +96,9 @@ void CheckDeviceWIndexRefused() {
 
 
 // The device form with a data length is refused. The request has no data stage, so a status stage would not match the host.
+template<typename Adapter>
 void CheckDeviceWLengthRefused() {
-	Fixture fixture;
+	FixtureOf<Adapter> fixture;
 	fixture.Configure();
 
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 3, 1, 0x0000, 2)), ResultStatus::accessError);
@@ -103,8 +111,9 @@ void CheckDeviceWLengthRefused() {
 
 // The endpoint form with a data length is refused, and the halt does not start. The same request with no length halts the
 // endpoint, and CLEAR_FEATURE with no length clears it.
+template<typename Adapter>
 void CheckEndpointWLengthRefused() {
-	Fixture fixture;
+	FixtureOf<Adapter> fixture;
 	fixture.Configure();
 
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x02, 3, 0, 0x0081, 2)), ResultStatus::accessError);
@@ -124,8 +133,9 @@ void CheckEndpointWLengthRefused() {
 // The status stage of an accepted SET_FEATURE is a zero-length IN on endpoint 0 and nothing else: no data stage, so no OUT is armed.
 // The device form sets the flag once that stage has started, and the endpoint form halts the endpoint before it. The request ends
 // only when the host takes the zero-length packet, and the completion reports 0x80 with no bytes.
+template<typename Adapter>
 void CheckStatusStage() {
-	Fixture fixture;
+	FixtureOf<Adapter> fixture;
 	fixture.Configure();
 
 	uint32 completionsBefore = fixture.sim.GetControlCompletionCount();
@@ -139,7 +149,7 @@ void CheckStatusStage() {
 	SIM_EXPECT_EQ(fixture.sim.HostIn(USBEndpoint::ControlIn, std::span<uint8>(), received), ResultStatus::ok);
 	SIM_EXPECT_EQ(received, 0);
 	SIM_EXPECT_EQ(fixture.sim.GetControlCompletionCount(), completionsBefore + 1);
-	SimUSBDeviceAdapter::ControlCompletion deviceForm = fixture.sim.GetLastControlCompletion();
+	typename Adapter::ControlCompletion deviceForm = fixture.sim.GetLastControlCompletion();
 	SIM_EXPECT_EQ(deviceForm.address, USBEndpoint::ControlIn);
 	SIM_EXPECT_EQ(deviceForm.byteCount, 0);
 
@@ -153,7 +163,7 @@ void CheckStatusStage() {
 
 	SIM_EXPECT_EQ(fixture.sim.HostIn(USBEndpoint::ControlIn, std::span<uint8>(), received), ResultStatus::ok);
 	SIM_EXPECT_EQ(fixture.sim.GetControlCompletionCount(), completionsBefore + 1);
-	SimUSBDeviceAdapter::ControlCompletion endpoint = fixture.sim.GetLastControlCompletion();
+	typename Adapter::ControlCompletion endpoint = fixture.sim.GetLastControlCompletion();
 	SIM_EXPECT_EQ(endpoint.address, USBEndpoint::ControlIn);
 	SIM_EXPECT_EQ(endpoint.byteCount, 0);
 	SIM_EXPECT(fixture.sim.IsStalled(0x81));
@@ -164,10 +174,17 @@ void CheckStatusStage() {
 }
 
 
+template<typename Adapter>
+void RunAll() {
+	CheckDeviceWIndexRefused<Adapter>();
+	CheckDeviceWLengthRefused<Adapter>();
+	CheckEndpointWLengthRefused<Adapter>();
+	CheckStatusStage<Adapter>();
+}
+
+
 int main() {
-	CheckDeviceWIndexRefused();
-	CheckDeviceWLengthRefused();
-	CheckEndpointWLengthRefused();
-	CheckStatusStage();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestSetFeatureRequest");
 }
