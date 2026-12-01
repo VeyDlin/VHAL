@@ -8,7 +8,7 @@ Extremum seeking with a sinusoidal dither: the estimate of the maximum of an obj
 
 ## Method
 
-Each tick the seeker applies the probe `theta + a sin(w t)`, and receives the objective `J` measured there. The measurement is washed by a first-order high-pass with corner `washout`, multiplied by the sine of the tick, and low-passed with corner `Demodulation`. The product `z` is integrated:
+Each tick the seeker applies the probe `theta + a sin(w t)`, and receives the objective `J` measured there. The measurement is washed by a first-order high-pass with corner `washout`, multiplied by the sine of the tick, and low-passed with corner `Demodulation`. The high-pass is `x - LowPassFilter(x)` with the same coefficients as `LowPassFilter`, but its state is primed at the first measurement instead of zero, so the object's level does not pass into the product at the start. `LowPassFilter` has no priming, so the washout is written out in the seeker. The product `z` is integrated:
 
 ```
 theta += k h z,   h = 1 / FixedRate
@@ -44,7 +44,7 @@ Jury's conditions are `g > 0` and `g < 2 (1 + p)`, so the averaged system is sta
 0 < k a G H / (2 FixedRate) < 4 T + 2
 ```
 
-The bound depends on the objective's curvature `H`, which the builder does not know. It binds only when `G H` exceeds about `1.3e6` at the owner's rate and corner, so the separation rule binds first for every configuration of the owner's set. The bound is checked by the convergence test, not by the builder.
+The bound depends on the objective's curvature `H`, which the builder does not know. At the owner's gain (`k a = 0.05`), rate (1000 Hz) and corner (0.5 Hz), `T = 318.3` and `4 T + 2 = 1274.6`, so the bound needs `G H` below `2 * 1000 * 1274.6 / 0.05 = 5.1e7`. The separation rule binds first for the owner's configurations. The bound is checked by the convergence test, not by the builder.
 
 ## Time constant
 

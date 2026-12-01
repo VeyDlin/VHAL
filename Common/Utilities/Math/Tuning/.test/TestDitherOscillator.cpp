@@ -19,7 +19,7 @@
 // The test runs 1000 cycles of P = 20, and reads the error against the exact sine in double, sin(2 pi n / P).
 //
 // A free-running recurrence (no restart) accumulates its rounding over the cycles, so its error is not bounded by the per-cycle bound.
-// The teeth check of the test is a copy of the header without the restart, which must fail over the 1000 cycles.
+// This test does not run a restart-free variant: the restart is the only reason the per-cycle bound holds, and the bound is the check.
 
 
 namespace {

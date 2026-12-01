@@ -39,7 +39,8 @@ concept HasDerivative = requires(Controller& controller, RealType value) {
 // a compile error with its message, and so is a gain-scheduled controller, which takes its gains from its table.
 //
 // The values are checked first, with the Check functions, which give the answer of the Set functions without setting anything. Only when
-// all the checks pass are the gains set, so a refusal of any one keeps all the old gains, and the result is the first refusal (R1).
+// all the checks pass are the gains set, so a refusal of any one keeps all the old gains. The result is the first refusal, so the caller
+// sees the first bad value.
 template<typename Controller, std::floating_point RealType, Form Shape>
 ResultStatus ApplyGains(Controller& controller, const Gains<RealType, Shape>& gains) {
 	static_assert(HasProportional<Controller, RealType>,
