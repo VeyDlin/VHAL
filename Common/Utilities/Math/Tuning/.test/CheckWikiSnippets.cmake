@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.25)
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
 set(wikiDir "${VHAL_ROOT}/.wiki/Common/Utilities/Math/Tuning")
-file(GLOB pages "${wikiDir}/*.md")
+file(GLOB_RECURSE pages "${wikiDir}/*.md")
 list(SORT pages)
 
 set(snippetCount 0)
