@@ -4,7 +4,9 @@
 #include <Utilities/Math/Signal/DelayLine.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <cmath>
 #include <cstddef>
+#include <limits>
 
 
 // Host tests of the Smith predictor: a first-order nominal model, optionally with an integrator, and a delay line of the model's
@@ -185,6 +187,22 @@ void CheckModulesInAnyOrder() {
 }
 
 
+// A NaN measurement reaches the model output and the delay line, and no later tick clears it: the command is NaN on the tick after
+// the NaN too. Reset clears the model, the delay line and the PID, and keeps the nominal delay, so the matched run after Reset is exact
+// from its first tick, bit for bit, against a new reference.
+template<typename T>
+void CheckResetAfterNaN() {
+	Smallest<T> loop;
+	loop.SetReference(T(1));
+	VHAL_CHECK(std::isnan(loop.Resolve(std::numeric_limits<T>::quiet_NaN())));
+	VHAL_CHECK(std::isnan(loop.Resolve(T(0))));
+	loop.Reset();
+
+	SmallestPid<T> refPid;
+	RunAgainstUndelayed<T>(loop, refPid, false, 4, 0, Ticks, 0);
+}
+
+
 // A refused delay keeps the nominal delay: after the refusals the matched run is still exact from the first tick.
 template<typename T>
 void CheckRefusedDelayKeepsModel() {
@@ -241,6 +259,8 @@ int main() {
 	CheckLargestMatchesUndelayed<double>();
 	CheckModulesInAnyOrder<float>();
 	CheckModulesInAnyOrder<double>();
+	CheckResetAfterNaN<float>();
+	CheckResetAfterNaN<double>();
 	CheckRefusedDelayKeepsModel<float>();
 	CheckRefusedDelayKeepsModel<double>();
 	CheckSetNominalDelayReachesMatch<float>();

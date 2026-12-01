@@ -93,6 +93,19 @@ public:
 	}
 
 
+	// Clears the model's state (the lag, the integrator and the model output), the delay line and the PID's state. The nominal delay, the
+	// reference and the PID's gains are kept. A NaN in the model or the delay line is cleared here.
+	void Reset() {
+		pid.Reset();
+		lag.Reset();
+		if constexpr (Has<SmithTag::Integrator>) {
+			integrator.Reset();
+		}
+		delay = Signal::DelayLine<Type, maxDelay>{};
+		modelOutput = Type(0);
+	}
+
+
 	// The nominal delay in periods: from one to MaxDelay. Zero is an invalid parameter, and a value above MaxDelay is out of range.
 	// A refused value leaves the delay as it was.
 	ResultStatus SetNominalDelay(std::size_t steps) {
