@@ -8,3 +8,7 @@ vhal_test(
     shim
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)
+
+vhal_check(CheckWikiSnippets.cmake ARGS Estimation)

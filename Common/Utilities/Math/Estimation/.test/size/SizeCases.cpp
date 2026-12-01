@@ -1,0 +1,85 @@
+#include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Pll/Pll.h>
+#include <cstddef>
+
+
+// One program per case: SIZE_CASE selects the estimator. Every case runs the same loop over the buffer: the sample is converted,
+// passed through the case, and its bits are summed. The baseline (case 0) is the loop with the case replaced by the identity, so the
+// difference is the case's own code and state. The state is static and so counted as RAM (data plus bss).
+
+
+#ifndef SIZE_CASE
+#error "SIZE_CASE must be defined"
+#endif
+
+
+namespace {
+
+
+using Sample = float;
+
+
+Sample FromByte(uint8 value) {
+	return static_cast<float>(value) * 0.00390625f;
+}
+
+
+uint64 Bits(Sample value) {
+	return static_cast<uint32>(static_cast<int32>(value * 1024.0f));
+}
+
+
+#if SIZE_CASE == 1
+using Loop = Estimation::Pll<+[] {
+	return Estimation::PllBuilder<float>().Bandwidth(50.0f, 0.707f).FixedRate(10000);
+}>;
+
+Loop loop;
+
+void Setup() {
+	loop.Reset(0.0f, 0.0f);
+}
+
+Sample Process(Sample value) {
+	loop.Update(value);
+	return loop.Angle();
+}
+#elif SIZE_CASE == 2
+using Loop = Estimation::Pll<+[] {
+	return Estimation::PllBuilder<float>().Bandwidth(50.0f, 0.707f).FixedRate(10000).Feedforward();
+}>;
+
+volatile float runAcceleration = 1.0f;
+
+Loop loop;
+
+void Setup() {
+	loop.Reset(0.0f, 0.0f);
+	loop.SetFeedforward(runAcceleration);
+}
+
+Sample Process(Sample value) {
+	loop.Update(value);
+	return loop.Speed();
+}
+#else
+void Setup() {
+}
+
+Sample Process(Sample value) {
+	return value;
+}
+#endif
+
+
+}
+
+
+uint64 SizeRun(const uint8* data, std::size_t length) {
+	Setup();
+	uint64 sum = 0;
+	for (std::size_t index = 0; index < length; ++index) {
+		sum += Bits(Process(FromByte(data[index])));
+	}
+	return sum;
+}

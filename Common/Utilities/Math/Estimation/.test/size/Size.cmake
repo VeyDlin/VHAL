@@ -1,0 +1,156 @@
+# Measures what the estimators cost on a Cortex-M4 (hard FPU, FPv4-SP) and a Cortex-M0+ (no FPU), at -Os, in bytes. Each row is a
+# program with the case minus the baseline program, which runs the same loop with the case replaced by the identity, so the table
+# gives the cost of the case and not of the loop. Text is the code and the constant tables; RAM is data plus bss, which holds the
+# state of the case. The script prints a markdown table, and it fails when a text cost grows above its limit, or a program does not
+# build. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or older than GCC 14.
+cmake_minimum_required(VERSION 3.25)
+
+set(estimationSizeDir "${CMAKE_CURRENT_LIST_DIR}")
+include("${VHAL_ROOT}/.test/VhalSize.cmake")
+
+vhalSizeToolchainVersion(vhalArmVersion)
+if(vhalArmVersion STREQUAL "")
+  message("VHAL_SKIP: ${VHAL_ARM_CXX} is absent or older than GCC 14: the estimator size table was not measured")
+  return()
+endif()
+
+file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
+file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
+
+set(estimationSizeFlags -std=c++23 -mthumb -Os -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
+set(estimationSizeLinkFlags -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs)
+set(estimationSizeIncludes -I "${estimationSizeDir}/shim" -I "${VHAL_ROOT}/Periphery" -I "${VHAL_ROOT}/Common")
+
+
+# Builds one image: the main, then the case with the defines given after the source. Sets resultVar to "text ram", or to "failed".
+function(estimationSizeImage resultVar cpu name source)
+  vhalSizeFloatFlags(floatFlags "${cpu}")
+  set(cpuFlags -mcpu=${cpu} ${floatFlags})
+  set(mainObject "${VHAL_WORK_DIR}/main-${cpu}.o")
+  set(objectFile "${VHAL_WORK_DIR}/${name}.o")
+  set(image "${VHAL_WORK_DIR}/${name}.elf")
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${estimationSizeFlags} ${cpuFlags} ${estimationSizeIncludes} -c -o "${mainObject}" "${estimationSizeDir}/SizeMain.cpp"
+    RESULT_VARIABLE mainResult
+    ERROR_VARIABLE mainErr
+    OUTPUT_QUIET)
+  if(NOT mainResult EQUAL 0)
+    message("BUILD FAILED: SizeMain.cpp for ${cpu}")
+    message("${mainErr}")
+    set(${resultVar} "failed" PARENT_SCOPE)
+    return()
+  endif()
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${estimationSizeFlags} ${cpuFlags} ${estimationSizeIncludes} ${ARGN} -c -o "${objectFile}" "${source}"
+    RESULT_VARIABLE objectResult
+    ERROR_VARIABLE objectErr
+    OUTPUT_QUIET)
+  if(NOT objectResult EQUAL 0)
+    message("BUILD FAILED: ${name} for ${cpu}")
+    message("${objectErr}")
+    set(${resultVar} "failed" PARENT_SCOPE)
+    return()
+  endif()
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" -mthumb -Os ${cpuFlags} "${mainObject}" "${objectFile}" -o "${image}" ${estimationSizeLinkFlags}
+    RESULT_VARIABLE linkResult
+    ERROR_VARIABLE linkErr
+    OUTPUT_QUIET)
+  if(NOT linkResult EQUAL 0)
+    message("${linkErr}")
+    message("LINK FAILED: ${name} for ${cpu}")
+    set(${resultVar} "failed" PARENT_SCOPE)
+    return()
+  endif()
+
+  vhalSizeImage(measured "${image}")
+  set(${resultVar} "${measured}" PARENT_SCOPE)
+endfunction()
+
+
+# The rows: case | label.
+set(estimationSizeRows
+  "1|PLL, float (second order, bandwidth and damping, rate 10 kHz)"
+  "2|PLL, float (with the acceleration feedforward)")
+
+# The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
+# fails the script. The RAM of a row is its state, which the rows print and do not limit.
+set(vhalSizeLimit_1_cortex_m4 128)
+set(vhalSizeLimit_1_cortex_m0plus 3108)
+set(vhalSizeLimit_2_cortex_m4 172)
+set(vhalSizeLimit_2_cortex_m0plus 3156)
+
+set(estimationSizeFailures 0)
+set(estimationSizeBaselines)
+
+# The baselines, one per CPU.
+foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
+  estimationSizeImage(baseline "${cpu}" "baseline-${cpu}" "${estimationSizeDir}/SizeCases.cpp" -DSIZE_CASE=0)
+  if(baseline STREQUAL "failed")
+    math(EXPR estimationSizeFailures "${estimationSizeFailures} + 1")
+    set(baselineStatus-${cpu} "failed")
+  else()
+    string(REPLACE " " ";" baselineParts "${baseline}")
+    list(GET baselineParts 0 baselineText)
+    list(GET baselineParts 1 baselineRam)
+    set(baselineStatus-${cpu} "ok")
+    set(baselineText-${cpu} "${baselineText}")
+    set(baselineRam-${cpu} "${baselineRam}")
+  endif()
+endforeach()
+
+message("")
+message("### Estimators, cost against the baseline of the same program, -Os")
+message("")
+message("| Case | M4 text | M4 RAM | M0+ text | M0+ RAM |")
+message("|---|---:|---:|---:|---:|")
+
+foreach(row IN LISTS estimationSizeRows)
+  string(REPLACE "|" ";" rowParts "${row}")
+  list(GET rowParts 0 caseNumber)
+  list(GET rowParts 1 label)
+
+  set(line "| ${label}")
+  foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
+    estimationSizeImage(program "${cpu}" "case-${caseNumber}-${cpu}" "${estimationSizeDir}/SizeCases.cpp" -DSIZE_CASE=${caseNumber})
+    if(program STREQUAL "failed" OR NOT baselineStatus-${cpu} STREQUAL "ok")
+      math(EXPR estimationSizeFailures "${estimationSizeFailures} + 1")
+      string(APPEND line " | failed | failed")
+      continue()
+    endif()
+
+    string(REPLACE " " ";" programParts "${program}")
+    list(GET programParts 0 programText)
+    list(GET programParts 1 programRam)
+    math(EXPR costText "${programText} - ${baselineText-${cpu}}")
+    math(EXPR costRam "${programRam} - ${baselineRam-${cpu}}")
+
+    string(REPLACE "-" "_" cpuKey "${cpu}")
+    if(NOT DEFINED vhalSizeLimit_${caseNumber}_${cpuKey})
+      message("NO LIMIT: case ${caseNumber} ${cpu} is ${costText} bytes of text")
+      math(EXPR estimationSizeFailures "${estimationSizeFailures} + 1")
+    elseif(${costText} GREATER ${vhalSizeLimit_${caseNumber}_${cpuKey}})
+      message("OVER LIMIT: case ${caseNumber} ${cpu} is ${costText} bytes of text, the limit is ${vhalSizeLimit_${caseNumber}_${cpuKey}}")
+      math(EXPR estimationSizeFailures "${estimationSizeFailures} + 1")
+    endif()
+
+    string(APPEND line " | ${costText} | ${costRam}")
+  endforeach()
+  message("${line} |")
+endforeach()
+
+message("")
+execute_process(
+  COMMAND "${VHAL_ARM_CXX}" --version
+  OUTPUT_VARIABLE armVersionOut
+  ERROR_QUIET)
+string(REPLACE "\r" "" armVersionOut "${armVersionOut}")
+string(REGEX MATCH "^[^\n]*" armVersionLine "${armVersionOut}")
+message("Toolchain: ${armVersionLine}")
+
+if(estimationSizeFailures GREATER 0)
+  message(FATAL_ERROR "${estimationSizeFailures} estimator size check(s) failed")
+endif()
