@@ -195,7 +195,7 @@ struct ExtendedKalmanJacobianStep {
 template<MatrixScalar T, typename Mdl>
 struct ExtendedKalmanModelStep {
 	template<typename Jac>
-	constexpr auto Jacobian() const {
+	constexpr ExtendedKalmanJacobianStep<T, Mdl, Jac> Jacobian() const {
 		Require<"ExtendedKalman: the Jacobian has no static Transition(x, u) function">(ExtendedKalmanDetail::HasTransition<Jac>);
 		Require<"ExtendedKalman: the Jacobian has no static Output(x) function">(ExtendedKalmanDetail::HasOutput<Jac>);
 		Require<"ExtendedKalman: the Jacobian's Transition is not the N by N matrix of the model">(
