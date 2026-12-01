@@ -3,7 +3,8 @@
 
 
 // A zero gain is no model: the predictor's feedback would be the measurement alone.
-constexpr auto Rejected = Control::SmithBuilder<float>()
+constexpr Control::SmithBuilder<float, Control::SmithTag::MaxDelay, Control::SmithTag::FirstOrder> Rejected =
+	Control::SmithBuilder<float>()
 	.MaxDelay(16)
 	.FirstOrder(0.0f, 2.0f);
 

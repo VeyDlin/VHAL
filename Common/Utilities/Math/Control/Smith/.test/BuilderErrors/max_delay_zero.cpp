@@ -3,7 +3,7 @@
 
 
 // A buffer of zero steps holds no model output, so the delay line has no capacity.
-constexpr auto Rejected = Control::SmithBuilder<float>()
+constexpr Control::SmithBuilder<float, Control::SmithTag::MaxDelay> Rejected = Control::SmithBuilder<float>()
 	.MaxDelay(0);
 
 int main() {

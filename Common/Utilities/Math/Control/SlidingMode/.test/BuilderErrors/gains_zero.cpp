@@ -3,7 +3,8 @@
 
 
 // A zero sign gain gives no switching term: the integrator would never move, so the block could not reject a perturbation.
-constexpr auto Rejected = Control::SuperTwistingBuilder<float>()
+constexpr Control::SuperTwistingBuilder<float, Control::SuperTwistingTag::Gains, Control::SuperTwistingTag::FixedRate> Rejected =
+	Control::SuperTwistingBuilder<float>()
 	.Gains(1.0f, 0.0f)
 	.FixedRate(1000);
 

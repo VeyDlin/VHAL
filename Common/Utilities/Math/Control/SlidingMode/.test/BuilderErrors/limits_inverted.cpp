@@ -3,7 +3,8 @@
 
 
 // An inverted pair of limits holds no value.
-constexpr auto Rejected = Control::SuperTwistingBuilder<float>()
+constexpr Control::SuperTwistingBuilder<float, Control::SuperTwistingTag::Gains, Control::SuperTwistingTag::OutputLimits,
+	Control::SuperTwistingTag::FixedRate> Rejected = Control::SuperTwistingBuilder<float>()
 	.Gains(1.0f, 0.5f)
 	.OutputLimits(10.0f, -10.0f)
 	.FixedRate(1000);
