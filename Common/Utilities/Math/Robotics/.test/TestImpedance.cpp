@@ -105,6 +105,17 @@ using AdmittanceSoft = Robotics::Impedance<+[] {
 }>;
 
 
+using AdmittanceFloatOverdamped = Robotics::Impedance<+[] {
+	return Robotics::ImpedanceBuilder<float>()
+		.Admittance()
+		.Axis()
+		.Mass(0.01f)
+		.Damping(40.0f)
+		.Stiffness(400.0f)
+		.Period(0.1f);
+}>;
+
+
 // The law at one instant, with the numbers worked by hand. Position 0.5 against the reference 1.0 gives a stiffness term of 400 * 0.5 =
 // 200; velocity 0.2 against the reference 0 gives a damping term of 40 * 0.2 = 8; the force is -8 + 200 = 192.
 void CheckLawValues() {
@@ -278,6 +289,29 @@ void CheckAdmittanceSetter() {
 }
 
 
+// M = 0.01, B = 40, K = 400 in float, with h = 0.1 s: sigma h = 200, past the float range of the exponential (88.7), so the old update
+// overflowed to NaN. The roots are -sigma +- omega with sigma = 2000 and omega = sqrt(sigma^2 - K/M) = 1989.97. From rest under F = 400 N
+// (F/K = 1) the response is x(t) = 1 - (s2 e^(s1 t) - s1 e^(s2 t)) / (s2 - s1), evaluated here in double at t = n h for n = 1 to 5.
+// The derived bound: the float coefficients have a relative error of about 1e-6 (the exponential's bound), and the state is of order 1
+// (the velocity of order 4); over five samples the accumulated error is below 1e-5. The test bound is 1e-4.
+void CheckAdmittanceFloatOverdampedFarRange() {
+	AdmittanceFloatOverdamped admittance;
+	const double sigma = 2000.0;
+	const double omega = std::sqrt(sigma * sigma - 40000.0);
+	const double s1 = -sigma + omega;
+	const double s2 = -sigma - omega;
+	const double period = static_cast<double>(0.1f);
+	for (int index = 1; index <= 5; ++index) {
+		const float reference = admittance.Step(400.0f);
+		const double time = index * period;
+		const double analytic = 1.0 - (s2 * std::exp(s1 * time) - s1 * std::exp(s2 * time)) / (s2 - s1);
+
+		VHAL_CHECK(std::isfinite(reference));
+		VHAL_CHECK_NEAR(static_cast<double>(reference), analytic, 1e-4);
+	}
+}
+
+
 }
 
 
@@ -292,6 +326,7 @@ int main() {
 	CheckAdmittanceOverdamped();
 	CheckAdmittanceCritical();
 	CheckAdmittanceSetter();
+	CheckAdmittanceFloatOverdampedFarRange();
 
 	return VhalCheck::Finish("TestImpedance");
 }

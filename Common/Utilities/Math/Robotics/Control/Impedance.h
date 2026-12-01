@@ -51,11 +51,13 @@ struct AdmittanceStep {
 };
 
 
-// sin(z) / z and cos(z) for z^2 = u, given as the two functions of u that the update needs: for u > 0 they are the trigonometric
-// functions of sqrt(u), for u < 0 the hyperbolic functions of sqrt(-u). Within |u| <= 1 the series are summed (twelve terms reach
-// below the rounding of the type); outside it the closed forms are used, which have no cancellation at |u| >= 1.
+// e^(-decayExponent) times sin(z) / z and times cos(z) for z^2 = u, given as the two functions of u that the update needs: for u > 0
+// they are the trigonometric functions of sqrt(u), for u < 0 the hyperbolic functions of sqrt(-u). The decay is folded in here, so no
+// intermediate is larger than one. For u < 0 the growing exponential is e^(z - decayExponent) with z = sqrt(-u) below decayExponent (as
+// K / M > 0), so the exponent is never above zero and the result stays finite for any sample product. Within |u| <= 1 the series are
+// summed (twelve terms reach below the rounding of the type); outside it the closed forms are used, which have no cancellation at |u| >= 1.
 template<std::floating_point T>
-constexpr void OscillationTerms(T u, T& ratio, T& cosine) {
+constexpr void OscillationTerms(T u, T decayExponent, T& ratio, T& cosine) {
 	if (u <= T(1) && u >= T(-1)) {
 		const T x = -u;
 		T sineTerm = T(1);
@@ -70,21 +72,23 @@ constexpr void OscillationTerms(T u, T& ratio, T& cosine) {
 			cosineSum += cosineTerm;
 		}
 
-		ratio = sineSum;
-		cosine = cosineSum;
+		const T decay = ConstexprMath::Exponential(-decayExponent);
+		ratio = decay * sineSum;
+		cosine = decay * cosineSum;
 		return;
 	}
 
 	if (u > T(1)) {
 		const T z = ConstexprMath::SquareRoot(u);
-		ratio = ConstexprMath::Sine(z) / z;
-		cosine = ConstexprMath::Cosine(z);
+		const T decay = ConstexprMath::Exponential(-decayExponent);
+		ratio = decay * ConstexprMath::Sine(z) / z;
+		cosine = decay * ConstexprMath::Cosine(z);
 		return;
 	}
 
 	const T z = ConstexprMath::SquareRoot(-u);
-	const T up = ConstexprMath::Exponential(z);
-	const T down = ConstexprMath::Exponential(-z);
+	const T up = ConstexprMath::Exponential(z - decayExponent);
+	const T down = ConstexprMath::Exponential(-z - decayExponent);
 	ratio = (up - down) / (T(2) * z);
 	cosine = (up + down) / T(2);
 }
@@ -104,11 +108,10 @@ constexpr AdmittanceStep<T> MakeAdmittanceStep(T mass, T damping, T stiffness, T
 
 	T ratio{};
 	T cosine{};
-	OscillationTerms(u, ratio, cosine);
+	OscillationTerms(u, sigma * period, ratio, cosine);
 
-	const T decay = ConstexprMath::Exponential(-sigma * period);
-	const T a = decay * period * ratio;
-	const T b = decay * (cosine - sigma * period * ratio);
+	const T a = period * ratio;
+	const T b = cosine - sigma * period * ratio;
 	const T positionFromPosition = b + p * a;
 
 	AdmittanceStep<T> step{};
