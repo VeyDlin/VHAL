@@ -389,6 +389,12 @@ public:
 	}
 
 
+	// The weight of one centre (the index of the grid, as SetWeight takes it), or zero beyond the grid.
+	constexpr ValueType Weight(uint32 index) const {
+		return index < count ? weights[index] : ValueType(0);
+	}
+
+
 	// Restores the configured initial weight of every weight (clamped to the weight bound, when there is one) and clears the output. The
 	// gain, the rate, the weight bound and the freeze are kept.
 	constexpr void Reset() {

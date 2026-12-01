@@ -2,6 +2,7 @@
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/Simulation/Integrator.h>
 #include <Utilities/Math/Simulation/Mechanics/GravityLink.h>
+#include <Utilities/Math/Simulation/Motors/TorqueSource.h>
 #include <VhalCheck.h>
 #include <array>
 #include <cmath>
@@ -11,8 +12,9 @@
 
 
 // Closed-loop host tests of the radial-basis network as the feedforward of a PID controller, on the single link under gravity
-// (Simulation::GravityLink: J = 0.005 kg m^2, m = 0.5 kg, l = 0.1 m, b = 0.02 N m s). The torque is the input of the link. The gravity
-// moment m g l cos(theta) is the angle-dependent load, and the network learns it.
+// (Simulation::GravityLink: J = 0.005 kg m^2, m = 0.5 kg, l = 0.1 m, b = 0.02 N m s). The torque is the command of the shared
+// Simulation::TorqueSource block, published on the bus of the link. The gravity moment m g l cos(theta) is the angle-dependent load, and
+// the network learns it.
 //
 // The controller is a PD on the angle (Kp = 2 N m/rad, Kd = 0.12 N m s/rad) with the network as its feedforward. Its output is the torque,
 // limited to +-1 N m. The feedback term, the output less the feedforward, is the error of the feedback-error law: each tick the network
@@ -21,10 +23,13 @@
 //
 // The reference is 0.6 sin(2 pi t / 4 s) for 8 s. The run repeats four times from rest, with the weights kept between the runs.
 //
-// No bound is claimed for the closed loop. The ultimate bound of the learning law has no read source, so the test reports the measured
-// RMS tracking error of each run and of a run with no feedforward (printed on the host), and checks only the directions: the error falls
-// from run to run, the last run is below the run with no feedforward, the output at a fixed input does not change while the network is
-// frozen at the limit, and it does change while the network is not frozen.
+// No bound is claimed for the closed loop. The ultimate bound of the learning law is not available in this build: its leak term (the sigma
+// modification) is deferred, and the bound needs that leak (d-rbf.md section 4c). The test reports the measured RMS tracking error of each
+// run and of a run with no feedforward (printed on the host), and checks the directions: the error falls from run to run, the last run is
+// below the run with no feedforward, the output at a fixed input does not change while the network is frozen at the limit, and it does
+// change while the network is not frozen. It checks at every tick that each weight stays within the weight bound, which is the modelling
+// rule of the network (the clamp after each step). The per-tick invariant of the learning error and the sign reversal of the scratch
+// checks are not run here.
 //
 // The learning step is inside its own stability condition: Ts gamma N = 1e-3 * 5 * 9 = 0.045, below 2. The learned feedforward acts on the
 // torque residual with the integral-like rate gamma phi <= 5 1/s, below the PD's natural frequency sqrt(Kp / J) = 20 rad/s.
@@ -80,19 +85,23 @@ using Pid = PID::Controller<+[] {
 }>;
 
 
-struct LinkBus : Link::Signals {
-	double torque = 0.0;
+using Torque = Simulation::TorqueSource<double>;
+
+
+// The bus of the link under the torque: the signals of the link and the shared torque block.
+struct Bus : Link::Signals, Torque::Signals {
 };
 
 
+// The right-hand side of the link: the torque block publishes its command, then the link publishes its states and takes its derivative.
 struct Evaluator {
+	const Torque* source;
 	const Link* link;
-	double torque;
 
 
 	void operator()(const double* stateValues, double* derivativeValues) const {
-		LinkBus bus;
-		bus.torque = torque;
+		Bus bus;
+		source->Publish(stateValues, bus);
 		link->Publish(stateValues, bus);
 		link->Derivative(stateValues, bus, derivativeValues);
 	}
@@ -109,10 +118,22 @@ Link MakeLink() {
 }
 
 
-// One period of the link under a constant torque, with the Runge-Kutta step of the integrator.
-void StepLink(const Link& link, std::array<double, 2>& state, double torque) {
-	Evaluator evaluator{ &link, torque };
+// One period of the link under the torque: the command is set on the torque block, then the Runge-Kutta step of the integrator.
+void StepLink(const Link& link, Torque& source, std::array<double, 2>& state, double torque) {
+	source.SetCommand(torque);
+	Evaluator evaluator{ &source, &link };
 	Simulation::Integrator<double, 2>::Step(state, kPeriod, evaluator);
+}
+
+
+// True when every weight is within the weight bound: the clamp after each learning step keeps it there.
+bool WeightsWithinBound(const Network& network) {
+	for (std::uint32_t index = 0; index < 9; ++index) {
+		if (std::fabs(network.Weight(index)) > kWeightBound) {
+			return false;
+		}
+	}
+	return true;
 }
 
 
@@ -123,6 +144,7 @@ double RunTracking(Network& network, bool useFeedforward, bool learn) {
 	std::array<double, 2> state{};
 	link.Initialize(state.data());
 	Pid pid;
+	Torque source;
 	double squared = 0.0;
 
 	for (std::size_t tick = 0; tick < kTicks; ++tick) {
@@ -144,8 +166,9 @@ double RunTracking(Network& network, bool useFeedforward, bool learn) {
 		if (useFeedforward && learn) {
 			network.SetFrozen(std::fabs(torque) >= kTorqueLimit);
 			network.Learn(torque - feedforward);
+			VHAL_CHECK(WeightsWithinBound(network));
 		}
-		StepLink(link, state, torque);
+		StepLink(link, source, state, torque);
 		squared += (reference - angle) * (reference - angle);
 	}
 	return std::sqrt(squared / static_cast<double>(kTicks));
@@ -162,6 +185,7 @@ void CheckFreezeAtLimit() {
 	std::array<double, 2> state{};
 	link.Initialize(state.data());
 	Pid pid;
+	Torque source;
 	std::size_t saturated = 0;
 	std::size_t moved = 0;
 
@@ -191,7 +215,8 @@ void CheckFreezeAtLimit() {
 		} else if (after != before) {
 			++moved;
 		}
-		StepLink(link, state, torque);
+		VHAL_CHECK(WeightsWithinBound(network));
+		StepLink(link, source, state, torque);
 	}
 	VHAL_CHECK(saturated > 0);
 	VHAL_CHECK(moved > 0);
