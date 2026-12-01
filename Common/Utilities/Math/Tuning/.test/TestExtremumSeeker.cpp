@@ -25,7 +25,7 @@
 // Separation rule, required, not derived. The averaging needs the loop slow against the dither. The builder refuses
 // Q = k a demodulation / (2 pi f^2) >= 0.04, which is the continuous separation number k a w_d / w^2. The measured edge of the
 // averaging lies between 0.06 and 0.10, so 0.04 keeps a margin. With k a = 0.05, rate 1000 Hz and demodulation 0.5 Hz, T = 318.3 and
-// 4 T + 2 = 1274.6, so the Jury bound needs G H below 2 rate (4 T + 2) / (k a) = 5.1e7. The test's G H is about 2, so the separation rule
+// 4 T + 2 = 1275.2, so the Jury bound needs G H below 2 rate (4 T + 2) / (k a) = 5.1e7. The test's G H is about 2, so the separation rule
 // binds first.
 //
 // Requirement, not derived. After the run the estimate lies within the dither amplitude a of the peak. The averaging theory gives a
