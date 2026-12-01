@@ -1,0 +1,21 @@
+# Compensation
+
+`Common/Utilities/Math/Compensation`: feedforward blocks that cancel a disturbance the loop would otherwise reject slowly. Each block is a value type, and each is selected by a builder, so a module that is not configured has no code in the image. The number type is `float` or `double` for now; the IQ forms wait for their range checks.
+
+| Block | Page | Does |
+|---|---|---|
+| `Friction` | [Friction](Friction.md) | The static friction torque: a Coulomb sign term with a linear band near zero speed, and a viscous term |
+
+The equation of the friction block is in [Models/Friction](../Models/Friction.md), shared with the plant's rotor.
+
+```cpp
+#include <Utilities/Math/Compensation/Friction/Friction.h>
+
+
+using Friction = Compensation::Friction<+[] {
+	return Compensation::FrictionBuilder<float>().Coulomb(0.01f);
+}>;
+
+
+Friction friction;
+```

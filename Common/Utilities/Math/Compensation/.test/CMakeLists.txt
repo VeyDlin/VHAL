@@ -15,3 +15,5 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/Math/Compensation/Friction/Friction.h"
   INCLUDES
     "${VHAL_ROOT}/Common")
+
+vhal_check(CheckWikiSnippets.cmake)

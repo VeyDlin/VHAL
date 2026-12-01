@@ -42,6 +42,8 @@ double Coulomb(double speed) {
 
 The [Rotor](../Simulation/Mechanics/Rotor.md) subtracts the two terms from the drive torque in that order, and the [TwoMassShaft](../Simulation/Mechanics/TwoMassShaft.md) subtracts its viscous term with `ViscousTorque`.
 
+`Models::SmoothSign<T>(speed, band)` is the sign with a linear band of half-width `band` (rad/s): the plain sign outside the band, and `speed / band` inside it, so the function is continuous. `Models::StaticTorque<T>(viscous, coulomb, speed, band)` is the viscous term plus the Coulomb term with `SmoothSign`; with a band of zero it equals `FrictionTorque`. The [friction compensation](../Compensation/Friction.md) uses both. The plant keeps the plain sign.
+
 ## Size
 
 The functions are inlined at each call. The viscous term is one multiply, the Coulomb term is one multiply and the sign, and the functions take no storage.
