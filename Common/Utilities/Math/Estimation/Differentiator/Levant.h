@@ -195,19 +195,19 @@ public:
 		if constexpr (config.order == 1) {
 			const Type error = signal - sample;
 			const Type sign = MathUtilities::Sign(error);
-			const Type magnitude = error < Type(0) ? -error : error;
+			const Type magnitude = std::abs(error);
 			const Type nextSignal = signal + period * (derivative - powerGain * SquareRoot<Type>(magnitude) * sign);
 			derivative -= period * signGain * sign;
 			signal = nextSignal;
 		} else {
 			const Type error = signal - sample;
 			const Type sign = MathUtilities::Sign(error);
-			const Type magnitude = error < Type(0) ? -error : error;
+			const Type magnitude = std::abs(error);
 			const Type root = LevantDetail::CubeRoot<Type>(magnitude);
 			const Type signalRate = derivative - powerGain * root * root * sign;
 			const Type rateError = derivative - signalRate;
 			const Type rateSign = MathUtilities::Sign(rateError);
-			const Type rateMagnitude = rateError < Type(0) ? -rateError : rateError;
+			const Type rateMagnitude = std::abs(rateError);
 			const Type second = curvature.second;
 			const Type derivativeRate = second - curvature.middleGain * SquareRoot<Type>(rateMagnitude) * rateSign;
 			const Type curvatureSign = MathUtilities::Sign(second - derivativeRate);

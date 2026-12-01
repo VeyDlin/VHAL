@@ -4,7 +4,9 @@
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Turns.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
+#include <numbers>
 
 
 // A second-order phase-locked loop: the angle and the speed of a measured angle, in turns and turns per second. The angle is kept in
@@ -59,10 +61,7 @@ namespace Estimation {
 template<std::floating_point T>
 constexpr bool PllLoopStable(T c, T zeta) {
 	const T a0 = T(1) - T(2) * zeta * c + c * c;
-	T a1 = T(2) - T(2) * zeta * c;
-	if (a1 < T(0)) {
-		a1 = -a1;
-	}
+	const T a1 = std::abs(T(2) - T(2) * zeta * c);
 	return a0 < T(1) && a0 > T(-1) && a1 < T(1) + a0;
 }
 
@@ -70,7 +69,7 @@ constexpr bool PllLoopStable(T c, T zeta) {
 // The natural frequency in rad/s of a frequency in hertz, in the number type.
 template<std::floating_point T>
 constexpr T PllAngularRate(T hertz) {
-	return T(6.283185307179586476925286766559) * hertz;
+	return T(2 * std::numbers::pi) * hertz;
 }
 
 
