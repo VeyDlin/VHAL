@@ -227,6 +227,21 @@ void CheckJointLimitsHold() {
 }
 
 
+// An initial q outside the limits: the target is the arm's own pose at q, so the error is zero at the entry. The joint limits are a
+// contract of the answer, so q is clamped to them on entry, and the answer is inside [0, 0.1] whatever the status (ok or inProgress).
+void CheckInitialOutsideLimitsClamped() {
+	PlanarLimits arm;
+	VHAL_CHECK(arm.SetJointLimits(1, 0.0, 0.1) == ResultStatus::ok);
+	ColumnVector<3, double> q = Joints(0.1, 0.5, 0.0);
+	const Matrix<4, 4, double> target = arm.Forward(q);
+
+	const ResultStatus status = arm.Solve(target, q, 50);
+	VHAL_CHECK(status == ResultStatus::ok || status == ResultStatus::inProgress);
+	VHAL_CHECK(q.elements[1] >= 0.0);
+	VHAL_CHECK(q.elements[1] <= 0.1);
+}
+
+
 // The refusals: a negative damping, a non-positive step limit, a lower limit above the upper one, an index out of range, a step count
 // above the builder's maximum (q is not changed), and a zero damping at a configuration where the matrix J J^T is not positive definite.
 // At q = 0 the x row of the Jacobian is exactly zero (every frame is the identity up to the offsets along x and the joint axes are
@@ -322,6 +337,7 @@ int main() {
 	CheckDampingBoundNearSingularity();
 	CheckStepLimit();
 	CheckJointLimitsHold();
+	CheckInitialOutsideLimitsClamped();
 	CheckRefusals();
 	CheckFloatConverges();
 	CheckWristConverges();

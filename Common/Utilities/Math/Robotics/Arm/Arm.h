@@ -434,13 +434,17 @@ public:
 	}
 
 
-	// One call of the solver. It takes at most steps steps (steps above the builder's maximum is outOfRange, and q is not changed). The
-	// status is ok when the error at q is within the tolerance (q is then the answer), inProgress when the steps are used up, and
-	// singular when a step cannot be taken (q is not changed then). q changes only on ok, inProgress or after a step. Declared only with
-	// InverseKinematics.
+	// One call of the solver. It takes at most steps steps (steps above the builder's maximum is outOfRange, and q is not changed). With
+	// JointLimits, q is clamped to the limits first, so the answer is inside them whatever the start. The status is ok when the error at
+	// q is within the tolerance (q is then the answer), inProgress when the steps are used up, and singular when a step cannot be taken
+	// (q keeps the clamped value). Declared only with InverseKinematics.
 	ResultStatus Solve(const Matrix<4, 4, Real>& target, ColumnVector<jointCount, Real>& q, std::size_t steps) requires (hasInverse) {
 		if (steps > config.InverseIterations()) {
 			return ResultStatus::outOfRange;
+		}
+
+		if constexpr (hasLimits) {
+			ClampToLimits(q);
 		}
 
 		for (std::size_t iteration = 0; ; iteration++) {
@@ -618,18 +622,24 @@ private:
 		}
 
 		if constexpr (hasLimits) {
-			for (std::size_t joint = 0; joint < jointCount; joint++) {
-				if (q.elements[joint] < limitState.lower.elements[joint]) {
-					q.elements[joint] = limitState.lower.elements[joint];
-				}
-
-				if (q.elements[joint] > limitState.upper.elements[joint]) {
-					q.elements[joint] = limitState.upper.elements[joint];
-				}
-			}
+			ClampToLimits(q);
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	// Clamps every joint of q to its limits. Declared only with JointLimits.
+	void ClampToLimits(ColumnVector<jointCount, Real>& q) const requires (hasLimits) {
+		for (std::size_t joint = 0; joint < jointCount; joint++) {
+			if (q.elements[joint] < limitState.lower.elements[joint]) {
+				q.elements[joint] = limitState.lower.elements[joint];
+			}
+
+			if (q.elements[joint] > limitState.upper.elements[joint]) {
+				q.elements[joint] = limitState.upper.elements[joint];
+			}
+		}
 	}
 };
 
