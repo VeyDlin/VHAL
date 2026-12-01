@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include <Utilities/Math/Simulation/Noise.h>
 #include <Utilities/Math/Tuning/Model/StepFitter.h>
 #include <VhalCheck.h>
 #include <cmath>
@@ -22,8 +23,16 @@
 //
 // The step sizes give the gain a sign, so an upward response fitted with a step down is a negative gain and is refused as invalid.
 //
+// The noisy fit: the record of the plain fit with a Gaussian noise of standard deviation sigma = 0.02 on every sample, from the seeded
+// Simulation::Noise (seed 12345, so the run is deterministic). The bound is derived before the run. For a fixed cell (tau, dead time) the
+// gain of the fit is the linear least-squares estimate K = sum(y g) / sum(g^2), with g_k = 1 - a^(k - d) for k >= d and a = exp(-1 / tau).
+// The noise is independent with variance sigma^2, so Var(K) = sigma^2 / S with S = sum(g^2), and the test computes S from the formula. The
+// bound is four standard deviations: |K - 2| <= 4 sigma / sqrt(S). S is about 120 here, so the bound is about 0.007. A single draw exceeds
+// it with probability about 6e-5 under the Gaussian model. The cell of the truth is checked too, so a noise that moved the choice to a
+// neighbour cell is reported, and the gain is not compared with a neighbour's.
+//
 // Teeth: a copy of the header whose model leaves out the filter, and a copy whose dead time is one sample late, both fail the checks below
-// (run in the scratch folder, not committed).
+// (run in the scratch folder, not committed). A copy whose gain is scaled by 1.01 fails the noisy gain bound.
 
 
 namespace {
@@ -112,6 +121,57 @@ void CheckFilteredDouble() {
 }
 
 
+// The information of the gain at a cell: S = sum(g^2) over the samples from the dead time on, with g_k = 1 - a^(k - d) from the same
+// recurrence as the plant.
+double GainInformation(double tau, uint32 dead) {
+	const double pole = std::exp(-1.0 / tau);
+	double power = 1.0;
+	double sum = 0.0;
+	for (uint32 index = dead; index < SampleCount; index = index + 1) {
+		const double g = 1.0 - power;
+		sum = sum + g * g;
+		power = power * pole;
+	}
+	return sum;
+}
+
+
+// The noisy fit in float, on the cell of tau 37.5 and dead time 24 with gain 2: the cell is the truth, and the gain is within the bound
+// of four standard deviations of its linear estimate.
+void CheckNoisyFloat() {
+	using Fit = Tuning::StepFitter<+[] {
+		return Tuning::StepFitterBuilder<float>()
+			.Samples(200)
+			.Grid(16, 16);
+	}>;
+	constexpr double gain = 2.0;
+	constexpr double tau = 37.5;
+	constexpr uint32 dead = 24;
+	constexpr double sigma = 0.02;
+
+	double record[SampleCount];
+	Generate(gain, tau, dead, record);
+	Simulation::Noise noise(12345u);
+	for (uint32 index = 0; index < SampleCount; index = index + 1) {
+		record[index] = record[index] + noise.Gaussian(sigma);
+	}
+
+	const double bound = 4.0 * sigma / std::sqrt(GainInformation(tau, dead));
+
+	Fit fit;
+	for (uint32 tick = 0; tick < SampleCount + CellCount; tick = tick + 1) {
+		const float sample = tick < SampleCount ? static_cast<float>(record[tick]) : 0.0f;
+		fit.Step(sample);
+	}
+	VHAL_CHECK(fit.State() == Tuning::StepFitState::done);
+
+	const Tuning::Fopdt<float> model = fit.Model();
+	VHAL_CHECK(std::fabs(static_cast<double>(model.timeConstant) - tau) <= 1e-3);
+	VHAL_CHECK(std::fabs(static_cast<double>(model.deadTime) - static_cast<double>(dead)) <= 1e-3);
+	VHAL_CHECK(std::fabs(static_cast<double>(model.gain) - gain) <= bound);
+}
+
+
 // A step down with a response that rises is a negative gain: the fit is invalid, and it stays invalid.
 void CheckNegativeGainInvalid() {
 	using Fit = Tuning::StepFitter<+[] {
@@ -153,6 +213,7 @@ int main() {
 	CheckPlainFloat();
 	CheckPlainDouble();
 	CheckFilteredDouble();
+	CheckNoisyFloat();
 	CheckNegativeGainInvalid();
 	CheckNanInvalid();
 	return VhalCheck::Finish("TestStepFitter");
