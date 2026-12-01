@@ -49,32 +49,38 @@ template<std::size_t Count>
 using RegisterMapIndexOf = std::conditional_t<(Count <= 255), uint8, uint16>;
 
 
-// One line of the sorted lookup: an id and the declaration index of its entry.
-template<typename IndexType>
-struct RegisterMapLookupItem {
-	uint16 id;
-	IndexType index;
-};
-
-
-// The lookup table of a chain: its ids in ascending order, each with its declaration index.
+// The declaration indexes of a chain's entries in ascending order of their ids. The lookup keeps the ids and these indexes in two arrays,
+// so an entry takes two bytes of id and one byte of index, with no padding between them.
 template<typename IndexType, typename Chain>
-constexpr std::array<RegisterMapLookupItem<IndexType>, Chain::count> RegisterMapBuildLookup() {
+constexpr std::array<IndexType, Chain::count> RegisterMapBuildOrder() {
 	constexpr std::array<uint16, Chain::count> ids = Chain::Ids();
-	std::array<RegisterMapLookupItem<IndexType>, Chain::count> items{};
+	std::array<IndexType, Chain::count> order{};
 	for (std::size_t index = 0; index < Chain::count; index++) {
-		items[index] = RegisterMapLookupItem<IndexType>{ ids[index], static_cast<IndexType>(index) };
+		order[index] = static_cast<IndexType>(index);
 	}
 	for (std::size_t index = 1; index < Chain::count; index++) {
 		std::size_t position = index;
-		while (position > 0 && items[position - 1].id > items[position].id) {
-			RegisterMapLookupItem<IndexType> held = items[position - 1];
-			items[position - 1] = items[position];
-			items[position] = held;
+		while (position > 0 && ids[order[position - 1]] > ids[order[position]]) {
+			IndexType held = order[position - 1];
+			order[position - 1] = order[position];
+			order[position] = held;
 			position--;
 		}
 	}
-	return items;
+	return order;
+}
+
+
+// The ids of a chain in ascending order, the ids that RegisterMapBuildOrder sorts.
+template<typename IndexType, typename Chain>
+constexpr std::array<uint16, Chain::count> RegisterMapBuildSortedIds() {
+	constexpr std::array<uint16, Chain::count> ids = Chain::Ids();
+	constexpr std::array<IndexType, Chain::count> order = RegisterMapBuildOrder<IndexType, Chain>();
+	std::array<uint16, Chain::count> sorted{};
+	for (std::size_t index = 0; index < Chain::count; index++) {
+		sorted[index] = ids[order[index]];
+	}
+	return sorted;
 }
 
 
@@ -361,15 +367,16 @@ struct RegisterMapBinding {
 
 	// The declaration index of the value with the id, or the count when the map has no such value.
 	static std::size_t IndexOf(uint16 id) {
-		constexpr std::array<RegisterMapLookupItem<IndexType>, Merged::count> table = RegisterMapBuildLookup<IndexType, Merged>();
+		constexpr std::array<uint16, Merged::count> ids = RegisterMapBuildSortedIds<IndexType, Merged>();
+		constexpr std::array<IndexType, Merged::count> order = RegisterMapBuildOrder<IndexType, Merged>();
 		std::size_t low = 0;
 		std::size_t high = Merged::count;
 		while (low < high) {
 			std::size_t middle = low + (high - low) / 2;
-			if (table[middle].id == id) {
-				return static_cast<std::size_t>(table[middle].index);
+			if (ids[middle] == id) {
+				return static_cast<std::size_t>(order[middle]);
 			}
-			if (table[middle].id < id) {
+			if (ids[middle] < id) {
 				low = middle + 1;
 			} else {
 				high = middle;
