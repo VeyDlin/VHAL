@@ -23,8 +23,9 @@
 //
 // Separation rule, required, not derived. The averaging needs the loop slow against the dither. The builder refuses
 // Q = k a demodulation / (2 pi f^2) >= 0.04, which is the continuous separation number k a w_d / w^2. The measured edge of the
-// averaging lies between 0.06 and 0.10, so 0.04 keeps a margin. The Jury bound binds only when G H exceeds about 1.3e6 at the owner's
-// rate and corner, so the separation rule binds first for every objective the owner's configurations reach.
+// averaging lies between 0.06 and 0.10, so 0.04 keeps a margin. With k a = 0.05, rate 1000 Hz and demodulation 0.5 Hz, T = 318.3 and
+// 4 T + 2 = 1274.6, so the Jury bound needs G H below 2 rate (4 T + 2) / (k a) = 5.1e7. The test's G H is about 2, so the separation rule
+// binds first.
 //
 // Requirement, not derived. After the run the estimate lies within the dither amplitude a of the peak. The averaging theory gives a
 // neighbourhood of order a with constants this track does not derive, so the tolerance is a requirement and not a result.
@@ -123,6 +124,32 @@ void CheckConvergesInDouble() {
 }
 
 
+// The descent sign (the objective measured with the opposite sign) leaves the peak. The linearised error grows at the unstable root
+// +k a G H / 2 = 0.0495 per second, so over the 200 s run the error from 0.6 grows by about e^9.9. The check is that it exceeds one.
+void CheckDescentLeavesThePeak() {
+	Seeker seeker;
+	for (uint32 tick = 0; tick < runTicks; tick = tick + 1) {
+		const float probe = seeker.Input();
+		const float measured = -(1.0f - (probe - peak) * (probe - peak));
+		seeker.Update(measured);
+	}
+	VHAL_CHECK(std::fabs(seeker.Estimate() - peak) > 1.0f);
+}
+
+
+// A constant offset of the objective does not move the estimate: the washout is primed at the first measurement, so the level of the
+// objective does not pass into the product. The objective is 1000 + J, and the tolerance is the convergence test's.
+void CheckOffsetDoesNotMove() {
+	Seeker seeker;
+	for (uint32 tick = 0; tick < runTicks; tick = tick + 1) {
+		const float probe = seeker.Input();
+		const float measured = 1000.0f + 1.0f - (probe - peak) * (probe - peak);
+		seeker.Update(measured);
+	}
+	VHAL_CHECK(std::fabs(seeker.Estimate() - peak) <= tolerance);
+}
+
+
 // The estimate is held at the limit when the peak lies beyond it, and no probe leaves the limits.
 void CheckLimitsHoldTheProbe() {
 	LimitedSeeker seeker;
@@ -175,6 +202,8 @@ int main() {
 	CheckConvergesFromBelow();
 	CheckConvergesFromAbove();
 	CheckConvergesInDouble();
+	CheckDescentLeavesThePeak();
+	CheckOffsetDoesNotMove();
 	CheckLimitsHoldTheProbe();
 	CheckInputHoldsUntilReported();
 	CheckRefusedReportKeepsTheEstimate();
