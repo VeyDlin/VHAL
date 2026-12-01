@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <array>
 #include <cstddef>
@@ -29,12 +30,7 @@ constexpr std::array<uint8, sizeof(Value)> ToBytes(Value value) {
 	} else if constexpr (std::is_same_v<Value, bool>) {
 		bytes[0] = static_cast<uint8>(value ? 1 : 0);
 	} else {
-		using Unsigned = std::make_unsigned_t<Value>;
-		Unsigned raw = static_cast<Unsigned>(value);
-		for (std::size_t index = 0; index < sizeof(Value); index++) {
-			std::size_t position = order == ByteOrder::little ? index : sizeof(Value) - 1 - index;
-			bytes[position] = static_cast<uint8>(raw >> (8 * index));
-		}
+		bytes = ByteOrderCodec::ToBytes<Value, order>(value);
 	}
 	return bytes;
 }
@@ -52,13 +48,7 @@ constexpr Value FromBytes(std::span<const uint8> bytes) {
 	} else if constexpr (std::is_same_v<Value, bool>) {
 		value = bytes[0] != 0;
 	} else {
-		using Unsigned = std::make_unsigned_t<Value>;
-		Unsigned raw = 0;
-		for (std::size_t index = 0; index < sizeof(Value); index++) {
-			std::size_t position = order == ByteOrder::little ? index : sizeof(Value) - 1 - index;
-			raw = static_cast<Unsigned>(raw | static_cast<Unsigned>(static_cast<Unsigned>(bytes[position]) << (8 * index)));
-		}
-		value = static_cast<Value>(raw);
+		value = ByteOrderCodec::FromBytes<Value, order>(bytes);
 	}
 	return value;
 }

@@ -1,3 +1,4 @@
+#include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include "SimCheck.h"
 #include <array>
@@ -10,6 +11,14 @@
 template<std::size_t Size>
 bool SameBytes(const std::array<uint8, Size>& actual, const std::array<uint8, Size>& expected) {
 	return actual == expected;
+}
+
+
+// The integer codec is ByteOrderCodec: the same bytes and the same value for a width and an order.
+template<typename Value, ByteOrder order>
+bool CodecAgrees(Value value) {
+	std::array<uint8, sizeof(Value)> bytes = ToBytes<order>(value);
+	return bytes == ByteOrderCodec::ToBytes<Value, order>(value) && FromBytes<order, Value>(bytes) == ByteOrderCodec::FromBytes<Value, order>(bytes);
 }
 
 
@@ -38,6 +47,16 @@ int main() {
 	// bool: one byte, 01 or 00.
 	SimCheck(SameBytes(ToBytes<ByteOrder::big>(true), std::array<uint8, 1>{ 0x01 }));
 	SimCheck(SameBytes(ToBytes<ByteOrder::little>(false), std::array<uint8, 1>{ 0x00 }));
+
+	// One integer codec: every width and both orders give the bytes and the value that ByteOrderCodec gives.
+	SimCheck((CodecAgrees<uint8, ByteOrder::big>(static_cast<uint8>(0xA5))));
+	SimCheck((CodecAgrees<uint8, ByteOrder::little>(static_cast<uint8>(0xA5))));
+	SimCheck((CodecAgrees<uint16, ByteOrder::big>(static_cast<uint16>(0xBEEF))));
+	SimCheck((CodecAgrees<uint16, ByteOrder::little>(static_cast<uint16>(0xBEEF))));
+	SimCheck((CodecAgrees<int16, ByteOrder::big>(static_cast<int16>(-2))));
+	SimCheck((CodecAgrees<int32, ByteOrder::little>(static_cast<int32>(-70000))));
+	SimCheck((CodecAgrees<uint32, ByteOrder::big>(static_cast<uint32>(0x12345678U))));
+	SimCheck((CodecAgrees<uint64, ByteOrder::little>(static_cast<uint64>(0x0102030405060708ULL))));
 
 	// The reverse direction reads the same values back.
 	std::array<uint8, 4> wire{ 0x12, 0x34, 0x56, 0x78 };
