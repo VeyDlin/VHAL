@@ -6,6 +6,7 @@
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <limits>
@@ -48,7 +49,7 @@ namespace Estimation {
 // estimate would stay at zero with no error. Zero and NaN are not accepted either.
 template<std::floating_point T>
 constexpr bool DobInputGainFits(T value) {
-	const T magnitude = value < T(0) ? -value : value;
+	const T magnitude = std::abs(value);
 	return magnitude >= std::numeric_limits<T>::min() && magnitude <= std::numeric_limits<T>::max();
 }
 

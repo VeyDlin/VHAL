@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/Matrix/Matrix.h>
+#include <cmath>
 #include <cstddef>
 
 
@@ -21,13 +22,6 @@ namespace SteadyStateDetail {
 inline constexpr std::size_t passCap = 10000;
 
 
-// The absolute value, for the constant evaluation of the iteration.
-template<MatrixScalar T>
-constexpr T Magnitude(T value) {
-	return value < T{0} ? -value : value;
-}
-
-
 // The inverse of a small square matrix by Gauss-Jordan elimination with partial pivoting. The innovation covariance is positive
 // definite when the measurement noise is, so a zero pivot is a configuration that the builder refuses.
 template<MatrixScalar T, std::size_t M>
@@ -36,7 +30,7 @@ constexpr Matrix<M, M, T> InverseOf(Matrix<M, M, T> value) {
 	for (std::size_t column = 0; column < M; column++) {
 		std::size_t pivot = column;
 		for (std::size_t row = column + 1; row < M; row++) {
-			if (Magnitude(value(row, column)) > Magnitude(value(pivot, column))) {
+			if (std::abs(value(row, column)) > std::abs(value(pivot, column))) {
 				pivot = row;
 			}
 		}
@@ -91,13 +85,13 @@ constexpr Matrix<N, M, T> Gain(const Matrix<N, N, T>& transition, const Matrix<N
 		T largest = T{1};
 		for (std::size_t row = 0; row < N; row++) {
 			for (std::size_t column = 0; column < M; column++) {
-				const T difference = Magnitude(gain(row, column) - previous(row, column));
+				const T difference = std::abs(gain(row, column) - previous(row, column));
 				if (difference > change) {
 					change = difference;
 				}
 
-				if (Magnitude(gain(row, column)) > largest) {
-					largest = Magnitude(gain(row, column));
+				if (std::abs(gain(row, column)) > largest) {
+					largest = std::abs(gain(row, column));
 				}
 			}
 		}
