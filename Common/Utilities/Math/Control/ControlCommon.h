@@ -4,6 +4,7 @@
 #include <Utilities/Math/Signal/Range.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
+#include <cmath>
 
 
 // The parts that the control blocks share: the field of a module that is not chosen, the finite test, and the output stage of a block
@@ -16,10 +17,11 @@ struct NoState {
 };
 
 
-// True for a value that is neither a NaN nor an infinity: x - x is zero only for a finite x.
+// True for a value that is neither a NaN nor an infinity. std::isfinite is used because x - x of an infinity is not a constant
+// expression, so a compile-time check of an infinity would fail with no message of its own.
 template<typename F>
 constexpr bool IsFinite(F value) {
-	return value - value == F(0);
+	return std::isfinite(value);
 }
 
 

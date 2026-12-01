@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Signal/Range.h>
 #include <concepts>
 #include <cstdint>
@@ -64,6 +65,7 @@ struct SuperTwistingBuilder {
 	// The two gains as given: k1 for the square root and k2 for the sign, both positive. Without a perturbation bound they are the law.
 	constexpr SuperTwistingBuilder<Type, Tags..., SuperTwistingTag::Gains> Gains(Type k1, Type k2) const {
 		Require<"SuperTwisting: Gains is given twice">(!Has<SuperTwistingTag::Gains>);
+		Require<"SuperTwisting: Gains needs finite gains k1 and k2">(IsFinite(k1) && IsFinite(k2));
 		Require<"SuperTwisting: Gains needs positive gains k1 and k2">(k1 > Type(0) && k2 > Type(0));
 		SuperTwistingSettings<Type> next = settings;
 		next.k1 = k1;
