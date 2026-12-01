@@ -301,11 +301,6 @@ struct RegisterMapChain {
 	}
 
 
-	// Calls action with the entry of the id given, and returns its status. An id the chain does not have is a bad address.
-	template<typename Action>
-	constexpr ResultStatus VisitId(uint16 id, Action action) const {
-		return VisitIndex(IndexOfId(id), action);
-	}
 
 
 	// Adds an entry after the chain.
