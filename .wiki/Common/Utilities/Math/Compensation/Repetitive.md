@@ -59,6 +59,6 @@ The sizes are measured by `SizeProfiles.cmake`, with the object static in each p
 | `Period(200).QFilter(1).Learning(0.5f)` | 72 | 440 | 1012 | 804 |
 | `Period(200).QFilter(5).Learning(0.5f)` | 92 | 772 | 1728 | 820 |
 
-The RAM is the ring of `N + M - 1` floats, 800 bytes for a period of 200 and one tap, plus the four-byte head index. The five-tap filter adds 4 bytes per extra tap in RAM and about 20 bytes of hard-float text over the one-tap form. The IQ form is not in the table yet: it is measured with the IQ change.
+The RAM is the ring of `N + M - 1` floats, 800 bytes for a period of 200 and one tap, plus the four-byte head index. The five-tap filter adds 4 bytes per extra tap in RAM and about 20 bytes of hard-float text over the one-tap form. The block has no IQ form. Its memory accumulates the learning term of every period, and the configuration does not bound the error, so a stored value can leave the IQ range at run time, where a saturating product gives no refusal. It stays `float` or `double`.
 
 The table is the image of the probe minus the image of the entry with no block, as for the other blocks.

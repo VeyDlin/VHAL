@@ -16,7 +16,7 @@ float Torque(Friction& friction, float speedTurns) {
 }
 ```
 
-The configuration is a captureless lambda that returns a `FrictionBuilder`. The number type is `float` or `double`; the IQ form waits for its range check.
+The configuration is a captureless lambda that returns a `FrictionBuilder`. The number type is `float` or `double`. There is no IQ form: the viscous product and the Stribeck and LuGre products take a speed that the configuration does not bound, so a product can leave the IQ range at run time, and the range check cannot refuse it at build time. An IQ product saturates without a refusal (`Models/Friction.h`), so the block stays floating point.
 
 ## The equation
 
@@ -133,7 +133,7 @@ float Compensate(FrictionStribeck& friction, float speedTurnsPerSecond) {
 }
 ```
 
-The Stribeck torque needs a Coulomb torque (it is the base of the curve), `Fs` must not be below `Fc`, the Stribeck speed must be positive, and the exponent must be 1 or 2. `SetStribeck(value)` refuses a value below the Coulomb torque (`invalidParameter`), and `SetCoulomb` refuses a value above the static torque. The number type is `float` or `double`; the IQ form waits for its range check.
+The Stribeck torque needs a Coulomb torque (it is the base of the curve), `Fs` must not be below `Fc`, the Stribeck speed must be positive, and the exponent must be 1 or 2. `SetStribeck(value)` refuses a value below the Coulomb torque (`invalidParameter`), and `SetCoulomb` refuses a value above the static torque. The number type is `float` or `double`; there is no IQ form, for the reason given at the start of the page.
 
 The Stribeck curve uses no C library function. The power is one product (`delta = 1`) or two (`delta = 2`), and the exponential is `ConstexprMath::Exponential`, whose relative error against `std::exp` is below `1e-6` for `float` over |x| <= 80 (its wiki page). Its absolute error on the curve is at most about `2e-8` N m for the static torque of 0.015 N m, as the test derives. The curve's size is in its own row.
 

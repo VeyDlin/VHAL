@@ -1,6 +1,6 @@
 # Compensation
 
-`Common/Utilities/Math/Compensation`: feedforward blocks that cancel a disturbance the loop would otherwise reject slowly. Each block is a value type, and each is selected by a builder, so a module that is not configured has no code in the image. The number type is `float` or `double` for now; the IQ forms wait for their range checks.
+`Common/Utilities/Math/Compensation`: feedforward blocks that cancel a disturbance the loop would otherwise reject slowly. Each block is a value type, and each is selected by a builder, so a module that is not configured has no code in the image. The number type is `float` or `double`. The friction and repetitive blocks stay floating point, for the reasons on their pages.
 
 | Block | Page | Does |
 |---|---|---|
