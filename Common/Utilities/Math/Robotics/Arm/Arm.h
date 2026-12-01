@@ -61,7 +61,9 @@ enum class JointKind {
 };
 
 
-// The Denavit-Hartenberg convention of the table. Only the modified convention is built (the standard one waits for its source).
+// The Denavit-Hartenberg convention of the table: the modified (Craig) one, or the standard (distal) one, whose transform is
+// Rz(theta) Tz(d) Tx(a) Rx(alpha) and whose joint axis is the z axis of the frame before the joint (Kuchenbecker 2012, MEAM 520
+// Lecture 5, University of Pennsylvania, p. 15; Denavit and Hartenberg 1955).
 enum class Convention {
 	modified,
 	standard
@@ -152,8 +154,8 @@ public:
 
 
 private:
-	Convention conventionValue = Convention::modified;
-	bool hasConvention = false;
+	bool hasModified = false;
+	bool hasStandard = false;
 	JointDescriptor<T> joints[capacity]{};
 	std::size_t jointCountValue = 0;
 	bool hasInverseKinematics = false;
@@ -168,8 +170,15 @@ private:
 public:
 	// The modified (Craig) convention: the transform of each row is Rx(alpha) Tx(a) Rz(theta) Tz(d).
 	constexpr ArmBuilder& Modified() {
-		conventionValue = Convention::modified;
-		hasConvention = true;
+		hasModified = true;
+		return *this;
+	}
+
+
+	// The standard (distal) convention: the transform of each row is Rz(theta) Tz(d) Tx(a) Rx(alpha), and the joint's axis is the z axis
+	// of the frame before the joint. Modified() and Standard() are exclusive.
+	constexpr ArmBuilder& Standard() {
+		hasStandard = true;
 		return *this;
 	}
 
@@ -214,12 +223,17 @@ public:
 
 
 	constexpr bool HasConvention() const {
-		return hasConvention;
+		return hasModified || hasStandard;
+	}
+
+
+	constexpr bool HasBothConventions() const {
+		return hasModified && hasStandard;
 	}
 
 
 	constexpr Convention ConventionValue() const {
-		return conventionValue;
+		return hasStandard ? Convention::standard : Convention::modified;
 	}
 
 
@@ -301,12 +315,14 @@ public:
 private:
 	static constexpr Config config = Make();
 
+	static constexpr Convention convention = config.ConventionValue();
 	static constexpr bool hasInverse = config.HasInverseKinematics();
 	static constexpr bool hasStep = config.HasStepLimit();
 	static constexpr bool hasLimits = config.HasJointLimits();
 	static constexpr std::size_t taskRows = config.InverseTask() == Task::pose ? 6 : 3;
 
 	static_assert(config.HasConvention(), "Arm: Convention is required");
+	static_assert(!config.HasBothConventions(), "Arm: Modified and Standard are exclusive");
 	static_assert(jointCount > 0, "Arm: at least one joint");
 	static_assert(jointCount <= 6, "Arm: at most six joints");
 	static_assert(!config.HasStepLimit() || config.HasInverseKinematics(), "Arm: StepLimit needs InverseKinematics");
@@ -343,15 +359,19 @@ public:
 		Matrix<6, jointCount, Real> jacobian{};
 		Matrix<4, 4, Real> frame = Matrix<4, 4, Real>::Identity();
 		for (std::size_t index = 0; index < jointCount; index++) {
+			const Matrix<4, 4, Real> previous = frame;
 			frame = frame * JointTransform(index, q.elements[index]);
 
+			// The joint's axis and origin: the frame after the transform (modified), or the frame before it (standard).
+			const Matrix<4, 4, Real>& axisFrame = convention == Convention::standard ? previous : frame;
+
 			const JointDescriptor<Real>& joint = config.Joint(index);
-			const Real zx = frame(0, 2);
-			const Real zy = frame(1, 2);
-			const Real zz = frame(2, 2);
-			const Real rx = tip(0, 3) - frame(0, 3);
-			const Real ry = tip(1, 3) - frame(1, 3);
-			const Real rz = tip(2, 3) - frame(2, 3);
+			const Real zx = axisFrame(0, 2);
+			const Real zy = axisFrame(1, 2);
+			const Real zz = axisFrame(2, 2);
+			const Real rx = tip(0, 3) - axisFrame(0, 3);
+			const Real ry = tip(1, 3) - axisFrame(1, 3);
+			const Real rz = tip(2, 3) - axisFrame(2, 3);
 
 			if (joint.kind == JointKind::revolute) {
 				const Real turn = Real(2) * std::numbers::pi_v<Real>;
@@ -458,18 +478,35 @@ private:
 		const Real cosAlpha = Cos(alpha);
 
 		Matrix<4, 4, Real> transform{};
-		transform(0, 0) = cosTheta;
-		transform(0, 1) = -sinTheta;
-		transform(0, 2) = Real(0);
-		transform(0, 3) = joint.a;
-		transform(1, 0) = cosAlpha * sinTheta;
-		transform(1, 1) = cosAlpha * cosTheta;
-		transform(1, 2) = -sinAlpha;
-		transform(1, 3) = -sinAlpha * d;
-		transform(2, 0) = sinAlpha * sinTheta;
-		transform(2, 1) = sinAlpha * cosTheta;
-		transform(2, 2) = cosAlpha;
-		transform(2, 3) = cosAlpha * d;
+		if constexpr (convention == Convention::standard) {
+			// Rz(theta) Tz(d) Tx(a) Rx(alpha): the rotation Rz(theta) Rx(alpha), the origin Rz(theta) (a, 0, d).
+			transform(0, 0) = cosTheta;
+			transform(0, 1) = -sinTheta * cosAlpha;
+			transform(0, 2) = sinTheta * sinAlpha;
+			transform(0, 3) = joint.a * cosTheta;
+			transform(1, 0) = sinTheta;
+			transform(1, 1) = cosTheta * cosAlpha;
+			transform(1, 2) = -cosTheta * sinAlpha;
+			transform(1, 3) = joint.a * sinTheta;
+			transform(2, 0) = Real(0);
+			transform(2, 1) = sinAlpha;
+			transform(2, 2) = cosAlpha;
+			transform(2, 3) = d;
+		} else {
+			transform(0, 0) = cosTheta;
+			transform(0, 1) = -sinTheta;
+			transform(0, 2) = Real(0);
+			transform(0, 3) = joint.a;
+			transform(1, 0) = cosAlpha * sinTheta;
+			transform(1, 1) = cosAlpha * cosTheta;
+			transform(1, 2) = -sinAlpha;
+			transform(1, 3) = -sinAlpha * d;
+			transform(2, 0) = sinAlpha * sinTheta;
+			transform(2, 1) = sinAlpha * cosTheta;
+			transform(2, 2) = cosAlpha;
+			transform(2, 3) = cosAlpha * d;
+		}
+
 		transform(3, 0) = Real(0);
 		transform(3, 1) = Real(0);
 		transform(3, 2) = Real(0);
