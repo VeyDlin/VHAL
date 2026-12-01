@@ -1,10 +1,10 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Orientation/Vector3.h>
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Setters.h>
-#include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
 
@@ -98,39 +98,6 @@ struct Bias<Type, false> {
 };
 
 
-template<typename Type>
-ColumnVector<3, Type> Make(Type x, Type y, Type z) {
-	return ColumnVector<3, Type>{{ x, y, z }};
-}
-
-
-template<typename Type>
-ColumnVector<3, Type> Cross(const ColumnVector<3, Type>& a, const ColumnVector<3, Type>& b) {
-	return Make<Type>(
-		a.elements[1] * b.elements[2] - a.elements[2] * b.elements[1],
-		a.elements[2] * b.elements[0] - a.elements[0] * b.elements[2],
-		a.elements[0] * b.elements[1] - a.elements[1] * b.elements[0]);
-}
-
-
-template<typename Type>
-ColumnVector<3, Type> Add(const ColumnVector<3, Type>& a, const ColumnVector<3, Type>& b) {
-	return Make<Type>(a.elements[0] + b.elements[0], a.elements[1] + b.elements[1], a.elements[2] + b.elements[2]);
-}
-
-
-template<typename Type>
-ColumnVector<3, Type> Scale(const ColumnVector<3, Type>& a, Type factor) {
-	return Make<Type>(a.elements[0] * factor, a.elements[1] * factor, a.elements[2] * factor);
-}
-
-
-template<typename Type>
-Type Length(const ColumnVector<3, Type>& a) {
-	return SquareRoot<Type>(a.elements[0] * a.elements[0] + a.elements[1] * a.elements[1] + a.elements[2] * a.elements[2]);
-}
-
-
 }
 
 
@@ -157,10 +124,10 @@ class Mahony {
 	// One step of the attitude and the bias, given the correction of this tick.
 	void Step(const ColumnVector<3, Type>& gyro, const ColumnVector<3, Type>& omegaMes, Type dt) {
 		correction = omegaMes;
-		ColumnVector<3, Type> rate = MahonyDetail::Add<Type>(gyro, MahonyDetail::Scale<Type>(omegaMes, proportional));
+		ColumnVector<3, Type> rate = Vector3::Add<Type>(gyro, Vector3::Scale<Type>(omegaMes, proportional));
 		if constexpr (hasBias) {
-			rate = MahonyDetail::Add<Type>(rate, MahonyDetail::Scale<Type>(gyroBias.value, Type(-1)));
-			gyroBias.value = MahonyDetail::Add<Type>(gyroBias.value, MahonyDetail::Scale<Type>(omegaMes, -integral * dt));
+			rate = Vector3::Add<Type>(rate, Vector3::Scale<Type>(gyroBias.value, Type(-1)));
+			gyroBias.value = Vector3::Add<Type>(gyroBias.value, Vector3::Scale<Type>(omegaMes, -integral * dt));
 		}
 
 		const Quaternion<Type> spin = attitude * Quaternion<Type>{ Type(0), rate.elements[0], rate.elements[1], rate.elements[2] };
@@ -177,13 +144,13 @@ class Mahony {
 	// The accelerometer term: the measured gravity direction crossed with its estimate in the body. Returns false when the norm is zero
 	// or not a number, and the update is skipped.
 	bool AccelerometerTerm(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& term) const {
-		const Type norm = MahonyDetail::Length<Type>(accel);
+		const Type norm = Vector3::Length<Type>(accel);
 		if (!(norm > Type(0))) {
 			return false;
 		}
-		const ColumnVector<3, Type> measured = MahonyDetail::Scale<Type>(accel, Type(1) / norm);
-		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(MahonyDetail::Make<Type>(Type(0), Type(0), Type(1)));
-		term = MahonyDetail::Cross<Type>(measured, estimated);
+		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(accel, Type(1) / norm);
+		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(Vector3::Make<Type>(Type(0), Type(0), Type(1)));
+		term = Vector3::Cross<Type>(measured, estimated);
 		return true;
 	}
 
@@ -191,16 +158,16 @@ class Mahony {
 	// The magnetometer term: the measured field's direction crossed with the estimate of the reference, which is the horizontal part of
 	// the field in the earth frame. Skipped, with a zero term, when the norm is zero or not a number.
 	ColumnVector<3, Type> MagnetometerTerm(const ColumnVector<3, Type>& mag) const {
-		const Type norm = MahonyDetail::Length<Type>(mag);
+		const Type norm = Vector3::Length<Type>(mag);
 		if (!(norm > Type(0))) {
-			return MahonyDetail::Make<Type>(Type(0), Type(0), Type(0));
+			return Vector3::Make<Type>(Type(0), Type(0), Type(0));
 		}
-		const ColumnVector<3, Type> measured = MahonyDetail::Scale<Type>(mag, Type(1) / norm);
+		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(mag, Type(1) / norm);
 		const ColumnVector<3, Type> field = attitude.Rotate(measured);
 		const Type horizontal = SquareRoot<Type>(field.elements[0] * field.elements[0] + field.elements[1] * field.elements[1]);
-		const ColumnVector<3, Type> reference = MahonyDetail::Make<Type>(horizontal, Type(0), field.elements[2]);
+		const ColumnVector<3, Type> reference = Vector3::Make<Type>(horizontal, Type(0), field.elements[2]);
 		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(reference);
-		return MahonyDetail::Cross<Type>(measured, estimated);
+		return Vector3::Cross<Type>(measured, estimated);
 	}
 
 
@@ -236,13 +203,13 @@ public:
 	// Sets the attitude and clears the correction. The bias is kept (ResetBias clears it).
 	void Reset(const Quaternion<Type>& value) {
 		attitude = value.Normalized();
-		correction = MahonyDetail::Make<Type>(Type(0), Type(0), Type(0));
+		correction = Vector3::Make<Type>(Type(0), Type(0), Type(0));
 	}
 
 
 	// Clears the estimated bias. Declared only with the GyroBias module.
 	void ResetBias() requires (hasBias) {
-		gyroBias.value = MahonyDetail::Make<Type>(Type(0), Type(0), Type(0));
+		gyroBias.value = Vector3::Make<Type>(Type(0), Type(0), Type(0));
 	}
 
 
@@ -263,7 +230,7 @@ public:
 		if (!AccelerometerTerm(accel, term)) {
 			return;
 		}
-		Step(gyro, MahonyDetail::Add<Type>(term, MagnetometerTerm(mag)), dt);
+		Step(gyro, Vector3::Add<Type>(term, MagnetometerTerm(mag)), dt);
 	}
 
 

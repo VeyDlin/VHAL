@@ -2,6 +2,7 @@
 #include <Utilities/Math/Estimation/Differentiator/Levant.h>
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 #include <Utilities/Math/Estimation/Kalman/ExtendedKalman.h>
+#include <Utilities/Math/Estimation/Orientation/Madgwick.h>
 #include <Utilities/Math/Estimation/Orientation/Mahony.h>
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 #include <Utilities/Math/Estimation/Pll/Pll.h>
@@ -257,6 +258,40 @@ Sample Process(Sample value) {
 #elif SIZE_CASE == 13
 using Attitude = Estimation::Mahony<+[] {
 	return Estimation::MahonyBuilder<float>().Gains(1.0f, 0.3f).GyroBias().Magnetometer();
+}>;
+
+Attitude attitude;
+
+void Setup() {
+	attitude.Reset(Quaternion<float>{});
+}
+
+Sample Process(Sample value) {
+	attitude.Update(
+		ColumnVector<3, float>{{ 0.0f, 0.0f, value }},
+		ColumnVector<3, float>{{ 0.0f, 0.0f, 1.0f }},
+		ColumnVector<3, float>{{ 1.0f, 0.0f, value }},
+		0.001f);
+	return attitude.Attitude().x;
+}
+#elif SIZE_CASE == 14
+using Attitude = Estimation::Madgwick<+[] {
+	return Estimation::MadgwickBuilder<float>().Beta(0.1f);
+}>;
+
+Attitude attitude;
+
+void Setup() {
+	attitude.Reset(Quaternion<float>{});
+}
+
+Sample Process(Sample value) {
+	attitude.Update(ColumnVector<3, float>{{ 0.0f, 0.0f, value }}, ColumnVector<3, float>{{ 0.0f, 0.0f, 1.0f }}, 0.001f);
+	return attitude.Attitude().w;
+}
+#elif SIZE_CASE == 15
+using Attitude = Estimation::Madgwick<+[] {
+	return Estimation::MadgwickBuilder<float>().Beta(0.1f).Magnetometer();
 }>;
 
 Attitude attitude;
