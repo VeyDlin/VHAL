@@ -82,12 +82,12 @@ uint16 now = Motor::Get<Value::setpoint>();
 ResultStatus status = Motor::Set<Value::setpoint>(300);
 ```
 
-`Set` runs the access check, then the range, then the check function, then the set function. An unknown id is a compile error.
+`Set` checks the source for a set function, then the range, then the check function, then the set function. An unknown id is a
+compile error.
 
-**Access rule.** `Get` is not restricted by the access mode. The access mode governs the protocol placements: a Modbus master may
-not read a write-only value or write a read-only one. Firmware is not governed by it, and must read a value a master wrote, such
-as a write-only key. `Set` is the firmware's write path: it returns `accessError` for a read-only entry or one with no writable
-source, and that is the one place the access mode refuses firmware.
+**Access rule.** `Get` and `Set` are not restricted by the access mode. The access mode governs the protocol placements: a Modbus
+master may not read a write-only value or write a read-only one. Firmware is not governed by it, and must read a value a master
+wrote, such as a write-only key. `Set` returns `accessError` only when the value has no writable source.
 
 ## Run-time access by id
 

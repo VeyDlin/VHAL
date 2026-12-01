@@ -73,6 +73,20 @@ static_assert(Motor::count == 7);
 static_assert(std::is_same_v<Motor::TypeOf<Value::steps>, std::array<uint16, 3>>);
 
 
+enum class Reading : uint16 {
+	level = 0x0060
+};
+
+
+uint16 gaugeLevel = 3;
+
+
+using Gauge = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Reading::level>(Variable(&gaugeLevel)).ReadOnly().Modbus(RegisterTable::Holding, 0x0060);
+}>;
+
+
 int main() {
 	// Typed access.
 	setpoint = 0x1234;
@@ -85,6 +99,11 @@ int main() {
 	SimCheck(Motor::Set<Value::rampMs>(200) == ResultStatus::ok);
 	SimCheck(Motor::Set<Value::temperature>(1) == ResultStatus::accessError);
 	SimCheck(Motor::Get<Value::temperature>() == -2);
+
+	// A read-only entry over a writable source: the access mode governs the Modbus placements, so firmware Set stores.
+	SimCheck(Gauge::Set<Reading::level>(9) == ResultStatus::ok);
+	SimCheck(gaugeLevel == 9);
+	SimCheck(Gauge::Get<Reading::level>() == 9);
 
 	// Read whole and part of a value, in both byte orders.
 	setpoint = 0x1234;

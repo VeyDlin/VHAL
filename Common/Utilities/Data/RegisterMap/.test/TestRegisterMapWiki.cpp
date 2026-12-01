@@ -7,7 +7,7 @@
 
 
 // The snippets of the RegisterMap wiki page, each in its own namespace, so they compile as written. A check follows each snippet.
-// The access rule of the page is checked where the page states it: Get reads a write-only value, Set refuses a read-only one.
+// The access rule of the page is checked where the page states it: Get reads a write-only value, Set refuses a value with no writable source.
 
 
 namespace WikiDevice {

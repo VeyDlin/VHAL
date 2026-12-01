@@ -190,10 +190,11 @@ ResultStatus RegisterMapApplyWrite(const Entry& entry, const Source& source, std
 }
 
 
-// The typed write of a value: access, range, the check function, then the set function.
+// The typed write of a value: the writable source, range, the check function, then the set function. The entry's access is not
+// checked here: the protocol placements apply it.
 template<typename Entry, typename Source, typename Value>
 ResultStatus RegisterMapSetValue(const Entry& entry, const Source& source, Value value) {
-	if (!RegisterMapCanWrite(entry) || !Source::kWritable) {
+	if (!Source::kWritable) {
 		return ResultStatus::accessError;
 	}
 	if (!RegisterMapValueInRange(entry, value)) {
@@ -304,9 +305,9 @@ struct RegisterMapBinding {
 	}
 
 
-	// Stores a value, in the order of the rules: access, range, check, then the set function. The access check refuses a read-only entry, or one
-	// with no writable source, with accessError. The protocol placements apply the access modes to the master's reads and writes, and firmware
-	// reads a write-only value with Get, which is not restricted.
+	// Stores a value, in the order of the rules: the writable source, range, check, then the set function. A value with no writable source
+	// is refused with accessError. The access mode of the entry does not restrict Set: the protocol placements apply it to the master's
+	// reads and writes, and firmware writes and reads a value with Set and Get, which are not restricted.
 	template<auto Id>
 	static ResultStatus Set(TypeOf<Id> value) {
 		return RegisterMapSetValue(bound.template Find<Id>(), bound.template Find<Id>().source, value);
