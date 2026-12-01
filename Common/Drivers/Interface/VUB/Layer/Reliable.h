@@ -395,6 +395,10 @@ private:
 		RingCursor<false> owedCursor;
 
 		bool restartReport = false;
+
+		// The packets held for in-order delivery, and whether the link is up for this record.
+		[[no_unique_address]] std::conditional_t<InOrder, HeldStore, NoHeldStore> held{};
+		bool linkUp = true;
 	};
 
 
@@ -404,10 +408,8 @@ private:
 
 
 	Peer peer;
-	[[no_unique_address]] std::conditional_t<InOrder, HeldStore, NoHeldStore> held{};
 	[[no_unique_address]] std::conditional_t<Value.wantsOwner, OwnerPointer, NoOwner> ownerSlot{};
 	[[no_unique_address]] std::conditional_t<Value.counted, CountStore, NoCountStore> counts{};
-	bool linkUp = true;
 	uint32 lastNowUs = 0;
 
 
@@ -625,13 +627,13 @@ public:
 		}
 
 		if constexpr (InOrder) {
-			if (ReleaseInOrder(outbox) && held.syncAcked) {
-				held.syncAcked = false;
+			if (ReleaseInOrder(outbox) && peer.held.syncAcked) {
+				peer.held.syncAcked = false;
 				peer.established = true;
 			}
 		}
 
-		if (!linkUp) {
+		if (!peer.linkUp) {
 			return;
 		}
 
@@ -664,7 +666,7 @@ public:
 	// The connection changed. Down: nothing is sent until up. Up: every packet still waiting is due at once, so it is resent in this call.
 	void OnLink(bool up, uint32 nowUs) {
 		lastNowUs = nowUs;
-		linkUp = up;
+		peer.linkUp = up;
 		if (up) {
 			for (Slot& slot : peer.slots) {
 				if (slot.state == SlotState::pending) {
@@ -874,7 +876,7 @@ private:
 	// True when the sync is acknowledged and the session waits for the held packets ahead of it to go up (the in-order option only).
 	bool SyncAwaitingRelease() const {
 		if constexpr (InOrder) {
-			return held.syncAcked;
+			return peer.held.syncAcked;
 		} else {
 			return false;
 		}
@@ -951,7 +953,7 @@ private:
 		slot->state = SlotState::acked;
 		peer.tag = ReliableWire::BoundTagOf(peer.bootValue, peer.counter, receiverBoot);
 		if constexpr (InOrder) {
-			held.syncAcked = true;
+			peer.held.syncAcked = true;
 		} else {
 			peer.established = true;
 		}
@@ -977,7 +979,7 @@ private:
 		peer.established = false;
 		peer.newSession = true;
 		if constexpr (InOrder) {
-			held.syncAcked = false;
+			peer.held.syncAcked = false;
 		}
 
 		for (Slot& slot : peer.slots) {
@@ -1011,7 +1013,7 @@ private:
 		}
 
 		if constexpr (InOrder) {
-			held.syncAcked = false;
+			peer.held.syncAcked = false;
 		}
 
 		for (Slot& slot : peer.slots) {
@@ -1039,7 +1041,7 @@ private:
 		peer.owesResync = false;
 		peer.owedCursor.Reset();
 		if constexpr (InOrder) {
-			held.head = 0;
+			peer.held.head = 0;
 		}
 	}
 
@@ -1148,7 +1150,7 @@ private:
 			uint16 shift = static_cast<uint16>((target - peer.base) & Mask());
 			peer.seen = shift >= 32 ? 0 : (peer.seen >> shift);
 			peer.base = target;
-			held.head = static_cast<uint8>((static_cast<std::size_t>(held.head) + shift) % WindowCapacity);
+			peer.held.head = static_cast<uint8>((static_cast<std::size_t>(peer.held.head) + shift) % WindowCapacity);
 		} else if constexpr (TracksAhead) {
 			uint16 shift = static_cast<uint16>((target - peer.base) & Mask());
 			peer.seen = shift >= 32 ? 0 : (peer.seen >> shift);
@@ -1175,7 +1177,7 @@ private:
 		}
 
 		if constexpr (InOrder) {
-			held.head = static_cast<uint8>((held.head + 1) % WindowCapacity);
+			peer.held.head = static_cast<uint8>((peer.held.head + 1) % WindowCapacity);
 		}
 	}
 
@@ -1189,9 +1191,9 @@ private:
 			return false;
 		}
 
-		std::size_t slot = (static_cast<std::size_t>(held.head) + ahead) % WindowCapacity;
-		CopyBytes(held.payloads[slot].data(), payload.data(), payload.size());
-		held.lengths[slot] = static_cast<uint16>(payload.size());
+		std::size_t slot = (static_cast<std::size_t>(peer.held.head) + ahead) % WindowCapacity;
+		CopyBytes(peer.held.payloads[slot].data(), payload.data(), payload.size());
+		peer.held.lengths[slot] = static_cast<uint16>(payload.size());
 		peer.seen |= bit;
 		return false;
 	}
@@ -1201,16 +1203,16 @@ private:
 	void ShiftBase() {
 		peer.base = static_cast<uint16>((peer.base + 1) & Mask());
 		peer.seen >>= 1;
-		held.head = static_cast<uint8>((held.head + 1) % WindowCapacity);
+		peer.held.head = static_cast<uint8>((peer.held.head + 1) % WindowCapacity);
 	}
 
 
-	// In order: passes up the held packets from the base on, in sequence, while the base is held. Each one that goes up is acknowledged. A
+	// In order: passes up the held packets from the base on, in sequence, while the base is peer.held. Each one that goes up is acknowledged. A
 	// packet the outbox refuses stays held, and the next Process tries it again. The base stops at the first number that is not held: the
 	// sender's next packet moves the base past a gap it has given up. Returns false when the outbox refused a packet.
 	bool ReleaseInOrder(const Outbox& outbox) {
 		while ((peer.seen & 1u) != 0) {
-			std::span<const uint8> payload(held.payloads[held.head].data(), held.lengths[held.head]);
+			std::span<const uint8> payload(peer.held.payloads[peer.held.head].data(), peer.held.lengths[peer.held.head]);
 			if (outbox.Deliver(payload) != ResultStatus::ok) {
 				return false;
 			}
