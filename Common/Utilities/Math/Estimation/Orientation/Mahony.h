@@ -74,7 +74,9 @@ struct MahonyBuilder {
 	// The rules between the modules, checked on the finished builder.
 	constexpr void Check() const {
 		Require<"Mahony: Gains(proportional, integral) is required, with the proportional gain above zero">(given && proportional > T(0));
+		Require<"Mahony: the proportional gain must be finite">(proportional < std::numeric_limits<T>::infinity());
 		Require<"Mahony: the integral gain must be zero or more">(integral >= T(0));
+		Require<"Mahony: the integral gain must be finite">(integral < std::numeric_limits<T>::infinity());
 		Require<"Mahony: the integral gain needs GyroBias(): without the bias module it has no effect">(Bias || integral == T(0));
 	}
 };

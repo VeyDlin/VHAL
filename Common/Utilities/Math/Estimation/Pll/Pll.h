@@ -8,6 +8,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <concepts>
+#include <limits>
 #include <numbers>
 
 
@@ -108,7 +109,9 @@ struct PllBuilder {
 	// The rules between the modules, checked on the finished builder.
 	constexpr void Check() const {
 		Require<"PLL: Bandwidth(hz, zeta) is required, with a natural frequency above zero">(naturalHertz > T(0));
+		Require<"PLL: the natural frequency must be finite">(naturalHertz < std::numeric_limits<T>::infinity());
 		Require<"PLL: the damping must be zero or more">(damping >= T(0));
+		Require<"PLL: the damping must be finite">(damping < std::numeric_limits<T>::infinity());
 		Require<"PLL: FixedRate(hz) is required, with a rate above zero">(hertz > 0);
 		Require<"PLL: the loop is unstable at this bandwidth and rate: lower the natural frequency or raise the rate">(
 			PllLoopStable(PllAngularRate(naturalHertz) / static_cast<T>(hertz), damping));

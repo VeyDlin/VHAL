@@ -40,12 +40,13 @@
 namespace Estimation {
 
 
-// An input gain whose reciprocal is finite: a magnitude of the smallest normal number or more. Below it, 1 / b overflows (a denormal b has a
-// reciprocal above the largest number), and the estimate would be infinite. Zero and NaN are not accepted either.
+// An input gain whose reciprocal is finite: a magnitude from the smallest normal number up to the largest finite one. Below it, 1 / b
+// overflows (a denormal b has a reciprocal above the largest number), and the estimate would be infinite. Above it, 1 / b is zero, and the
+// estimate would stay at zero with no error. Zero and NaN are not accepted either.
 template<std::floating_point T>
 constexpr bool DobInputGainFits(T value) {
 	const T magnitude = value < T(0) ? -value : value;
-	return magnitude >= std::numeric_limits<T>::min();
+	return magnitude >= std::numeric_limits<T>::min() && magnitude <= std::numeric_limits<T>::max();
 }
 
 
@@ -83,7 +84,9 @@ struct DobBuilder {
 	constexpr void Check() const {
 		Require<"DOB: Nominal(a, b) is required, with the input gain b of at least the smallest normal number in magnitude">(
 			DobInputGainFits<T>(inputGain));
+		Require<"DOB: the output gain a must be finite">(gain > -std::numeric_limits<T>::infinity() && gain < std::numeric_limits<T>::infinity());
 		Require<"DOB: QFilter(tq) is required, with a time constant above zero">(timeConstant > T(0));
+		Require<"DOB: the time constant must be finite">(timeConstant < std::numeric_limits<T>::infinity());
 		Require<"DOB: the Q filter order is 1 or 2">(order == 1 || order == 2);
 		Require<"DOB: FixedRate(hz) is required, with a rate above zero">(hertz > 0);
 		Require<"DOB: the Q time constant must be at least the sampling period">(timeConstant * static_cast<T>(hertz) >= T(1));

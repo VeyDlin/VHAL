@@ -60,6 +60,7 @@ struct MadgwickBuilder {
 	// The rules between the modules, checked on the finished builder.
 	constexpr void Check() const {
 		Require<"Madgwick: Beta(beta) is required, with a beta zero or more">(given && beta >= T(0));
+		Require<"Madgwick: the beta must be finite">(beta < std::numeric_limits<T>::infinity());
 	}
 };
 

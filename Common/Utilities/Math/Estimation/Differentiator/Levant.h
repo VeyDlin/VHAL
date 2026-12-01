@@ -9,6 +9,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <concepts>
+#include <limits>
 
 
 // Levant's robust exact differentiator, of the first and the second order. The signal f has its (n+1)th derivative bounded by L: the
@@ -87,6 +88,7 @@ struct LevantBuilder {
 	// The rules between the modules, checked on the finished builder.
 	constexpr void Check() const {
 		Require<"Levant: Order1(bound) or Order2(bound) is required, with a bound above zero">((order == 1 || order == 2) && lipschitz > T(0));
+		Require<"Levant: the bound must be finite">(lipschitz < std::numeric_limits<T>::infinity());
 		Require<"Levant: FixedRate(hz) is required, with a rate above zero">(hertz > 0);
 	}
 };
