@@ -41,6 +41,7 @@ struct ModbusViewSlot {
 	bool allowsPartial;
 	std::size_t address;
 	std::size_t count;
+	std::size_t valueBytes;
 };
 
 
@@ -53,7 +54,8 @@ constexpr ModbusViewSlot ModbusViewSlotOf(const Entry& entry) {
 		entry.hasModbus,
 		RegisterMapShape<Value>::isArray,
 		entry.address,
-		entry.hasModbus ? RegisterMapAddressCount<Value>(entry.table) : 0
+		entry.hasModbus ? RegisterMapAddressCount<Value>(entry.table) : 0,
+		sizeof(Value)
 	};
 }
 
@@ -79,6 +81,18 @@ constexpr bool ModbusViewCheck(const std::array<ModbusViewSlot, Size>& slots) {
 		}
 	}
 	return true;
+}
+
+
+// The size in bytes of the largest value of the slots. A write request has at most two parts, the first and the last entry, so the
+// merged bytes of its parts take two of these.
+template<std::size_t Size>
+constexpr std::size_t ModbusViewLargest(const std::array<ModbusViewSlot, Size>& slots) {
+	std::size_t largest = 0;
+	for (std::size_t index = 0; index < Size; index++) {
+		largest = slots[index].valueBytes > largest ? slots[index].valueBytes : largest;
+	}
+	return largest;
 }
 
 
@@ -123,6 +137,7 @@ struct ModbusView {
 	static constexpr std::size_t writeWordLimit = WriteMultipleRegistersPdu::MaxQuantity;
 	static constexpr std::array<ModbusViewSlot, entryCount> slots = ModbusViewSlotsOf<Bound>(std::make_index_sequence<entryCount>{});
 	static constexpr bool checked = ModbusViewCheck(slots);
+	static constexpr std::size_t largestValue = ModbusViewLargest(slots);
 
 
 public:
@@ -170,19 +185,25 @@ public:
 			return status;
 		}
 
+		// Only the first and the last entry of the request can be a part. The check pass keeps the merged bytes of a part: the first
+		// part at 0, the last at largestValue. The write pass stores them, and reads no source.
+		std::array<uint8, 2 * largestValue> kept{};
 		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.address);
 			std::size_t partOffset = 2 * (first - start);
-			return RegisterMapCheckOnly<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
+			std::span<uint8> part = std::span<uint8>(kept).subspan(first == start ? 0 : largestValue);
+			return RegisterMapCheckKeep<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)), part);
 		});
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
 			std::size_t byteOffset = 2 * (first - entry.address);
 			std::size_t partOffset = 2 * (first - start);
-			return RegisterMapApplyWrite<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
+			std::span<const uint8> part = std::span<const uint8>(kept).subspan(first == start ? 0 : largestValue);
+			return RegisterMapStoreKept<ByteOrder::big, Value>(entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)), part);
 		});
 		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
 	}
@@ -319,34 +340,50 @@ private:
 
 	// The checks (apply false) or the checks and the set function (apply true) of the bits of an entry from first to last. bit(position)
 	// gives each new bit. A whole array is not read; a part of one is read once for the merge.
+	// The checks (apply false) or the set function (apply true) of the bits of an entry from first to last. bit(position) gives each new
+	// bit. A whole array is not read; a part of one is merged once, in the check pass, and its merged bytes are kept for the write pass,
+	// which stores them and runs no check.
 	template<bool apply, typename Entry, typename Bit>
-	static ResultStatus BitsOf(const Entry& entry, std::size_t first, std::size_t last, Bit bit) {
+	static ResultStatus BitsOf(const Entry& entry, std::size_t first, std::size_t last, Bit bit, std::span<uint8> kept) {
 		using Value = typename Entry::Value;
 		if (!RegisterMapCanWrite(entry) || !Entry::Source::kWritable) {
 			return ResultStatus::accessError;
 		}
 
+		bool part = false;
 		Value merged{};
 		if constexpr (RegisterMapShape<Value>::isArray) {
-			if (first != entry.address || last - first != RegisterMapShape<Value>::count) {
-				merged = entry.source.Get();
+			part = first != entry.address || last - first != RegisterMapShape<Value>::count;
+			if (part) {
+				if constexpr (apply) {
+					merged = FromBytes<ByteOrder::big, Value>(kept);
+				} else {
+					merged = entry.source.Get();
+				}
 			}
 		}
 		for (std::size_t position = first; position < last; position++) {
 			ModbusViewSetBit(merged, position - entry.address, bit(position));
 		}
-		if (!RegisterMapValueInRange(entry, merged) || !entry.source.Accepts(merged)) {
-			return ResultStatus::invalidData;
-		}
 		if constexpr (apply) {
 			return entry.source.Set(merged);
 		} else {
+			if (!RegisterMapValueInRange(entry, merged) || !entry.source.Accepts(merged)) {
+				return ResultStatus::invalidData;
+			}
+			if (part) {
+				std::array<uint8, sizeof(Value)> packed = ToBytes<ByteOrder::big>(merged);
+				for (std::size_t index = 0; index < sizeof(Value); index++) {
+					kept[index] = packed[index];
+				}
+			}
 			return ResultStatus::ok;
 		}
 	}
 
 
-	// The write of quantity bits from address: the checks over the whole request, then the set functions.
+	// The write of quantity bits from address: the checks over the whole request, then the set functions. The first and the last
+	// entry can be a part; their merged bytes are kept as WriteBytes keeps them.
 	template<typename Bit>
 	static ResultStatus WriteBitsWith(RegisterTable table, uint16 address, std::size_t quantity, Bit bit) {
 		if (table != RegisterTable::Coil) {
@@ -359,15 +396,16 @@ private:
 			return status;
 		}
 
+		std::array<uint8, 2 * largestValue> kept{};
 		status = Walk<true>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
-			return BitsOf<false>(entry, first, last, bit);
+			return BitsOf<false>(entry, first, last, bit, std::span<uint8>(kept).subspan(first == start ? 0 : largestValue));
 		});
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		status = Walk<true>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
-			return BitsOf<true>(entry, first, last, bit);
+			return BitsOf<true>(entry, first, last, bit, std::span<uint8>(kept).subspan(first == start ? 0 : largestValue));
 		});
 		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
 	}

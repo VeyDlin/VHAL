@@ -196,6 +196,50 @@ ResultStatus RegisterMapApplyWrite(const Entry& entry, const Source& source, std
 }
 
 
+// True when a write of byteCount bytes at byteOffset does not cover the whole value. Such a write of an array is merged with the
+// value's current bytes, which the source is read for, once.
+template<typename Value>
+constexpr bool RegisterMapIsPart(std::size_t byteOffset, std::size_t byteCount) {
+	return byteOffset != 0 || byteCount != sizeof(Value);
+}
+
+
+// The check pass of a write that a later write pass stores. A part of an entry is merged once here, and its merged bytes are kept in
+// kept, which holds at least sizeof(Value) bytes. A whole value keeps nothing: its bytes are its value.
+template<ByteOrder order, typename Entry, typename Source>
+ResultStatus RegisterMapCheckKeep(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<const uint8> bytes, std::span<uint8> kept) {
+	using Value = typename Entry::Value;
+	Value merged{};
+	ResultStatus status = RegisterMapCheckWrite<order>(entry, source, byteOffset, bytes, merged);
+	if (status != ResultStatus::ok || !RegisterMapIsPart<Value>(byteOffset, bytes.size())) {
+		return status;
+	}
+	std::array<uint8, sizeof(Value)> packed = ToBytes<order>(merged);
+	for (std::size_t index = 0; index < sizeof(Value); index++) {
+		kept[index] = packed[index];
+	}
+	return ResultStatus::ok;
+}
+
+
+// The write pass of a whole value: stores the value of its bytes. No check runs here and the source is not read.
+template<ByteOrder order, typename Value, typename Source>
+ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> bytes) {
+	return source.Set(FromBytes<order, Value>(bytes));
+}
+
+
+// The write pass of a write that RegisterMapCheckKeep checked: a part stores the value the check pass merged, kept; a whole value stores
+// the value of its bytes. kept holds the merged bytes of a part, and is read only for a part.
+template<ByteOrder order, typename Value, typename Source>
+ResultStatus RegisterMapStoreKept(const Source& source, std::size_t byteOffset, std::span<const uint8> bytes, std::span<const uint8> kept) {
+	if (RegisterMapIsPart<Value>(byteOffset, bytes.size())) {
+		return source.Set(FromBytes<order, Value>(kept));
+	}
+	return source.Set(FromBytes<order, Value>(bytes));
+}
+
+
 // The typed write of a value: the writable source, range, the check function, then the set function. The entry's access is not
 // checked here: the protocol placements apply it.
 template<typename Entry, typename Source, typename Value>
@@ -393,13 +437,19 @@ struct RegisterMapBinding {
 
 
 private:
-	// The check of a record (apply false) or its write (apply true).
+	// The check of a record (apply false) or its write (apply true). A record is a whole value: a part of an array is refused in the
+	// check pass with badAddress, so a batch never reads a source for a merge. The write pass stores the bytes' value, which the check
+	// pass has checked, and runs no check again.
 	template<ByteOrder order, bool apply>
 	static ResultStatus RecordStatus(const ByteRecord& record) {
 		return bound.VisitId(record.id, [&record](auto& entry) {
+			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
 			if constexpr (apply) {
-				return RegisterMapApplyWrite<order>(entry, entry.source, record.byteOffset, record.bytes);
+				return RegisterMapStoreWhole<order, Value>(entry.source, record.bytes);
 			} else {
+				if (RegisterMapIsPart<Value>(record.byteOffset, record.bytes.size())) {
+					return ResultStatus::badAddress;
+				}
 				return RegisterMapCheckOnly<order>(entry, entry.source, record.byteOffset, record.bytes);
 			}
 		});

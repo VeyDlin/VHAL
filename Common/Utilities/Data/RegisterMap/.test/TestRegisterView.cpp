@@ -464,13 +464,13 @@ void TestWritePartialReadOnlyArray() {
 }
 
 
-// A partial write of a computed array: get runs once in the check pass and once in the write pass, and set gets the merged value.
+// A partial write of a computed array: get runs once, in the check pass, and set gets the merged value that the check saw.
 void TestWritePartialComputedArray() {
 	computedBlock = { 10, 11, 12 };
 	computedGets = 0;
 	std::array<uint16, 1> one{ 0x0077 };
 	SimCheck(PartialTable::WriteWords(RegisterTable::Holding, 0x0221, one) == ResultStatus::ok);
-	SimCheck(computedGets == 2);
+	SimCheck(computedGets == 1);
 	SimCheck(computedSeen[0] == 10);
 	SimCheck(computedSeen[1] == 0x0077);
 	SimCheck(computedSeen[2] == 12);
@@ -488,13 +488,13 @@ void TestWriteWholeComputedArrayNoGet() {
 }
 
 
-// A partial write of a computed coil array: get runs once in each pass, and set gets the merged coils.
+// A partial write of a computed coil array: get runs once, in the check pass, and set gets the merged coils that the check saw.
 void TestWritePartialComputedCoilsGets() {
 	coilComputed = { true, false, true };
 	coilComputedGets = 0;
 	std::array<bool, 1> one{ true };
 	SimCheck(PartialTable::WriteBits(RegisterTable::Coil, 0x0301, one) == ResultStatus::ok);
-	SimCheck(coilComputedGets == 2);
+	SimCheck(coilComputedGets == 1);
 	SimCheck(coilComputed[0]);
 	SimCheck(coilComputed[1]);
 	SimCheck(coilComputed[2]);
@@ -521,7 +521,7 @@ void TestWritePartialWithWholeNumberInOneRequest() {
 	wideValue = 0;
 	std::array<uint16, 3> values{ 0x0077, 0x1111, 0x2222 };
 	SimCheck(PartialTable::WriteWords(RegisterTable::Holding, 0x0222, values) == ResultStatus::ok);
-	SimCheck(computedGets == 2);
+	SimCheck(computedGets == 1);
 	SimCheck(computedBlock[0] == 10);
 	SimCheck(computedBlock[1] == 11);
 	SimCheck(computedBlock[2] == 0x0077);
