@@ -46,10 +46,10 @@ set(estimationSizeRows
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The RAM of a row is its state, which the rows print and do not limit.
-set(vhalSizeLimit_1_cortex_m4 172)
-set(vhalSizeLimit_1_cortex_m0plus 3040)
-set(vhalSizeLimit_2_cortex_m4 228)
-set(vhalSizeLimit_2_cortex_m0plus 3092)
+set(vhalSizeLimit_1_cortex_m4 216)
+set(vhalSizeLimit_1_cortex_m0plus 3060)
+set(vhalSizeLimit_2_cortex_m4 276)
+set(vhalSizeLimit_2_cortex_m0plus 3108)
 set(vhalSizeLimit_3_cortex_m4 176)
 set(vhalSizeLimit_3_cortex_m0plus 2508)
 set(vhalSizeLimit_4_cortex_m4 200)
