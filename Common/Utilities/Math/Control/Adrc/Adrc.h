@@ -76,16 +76,37 @@ private:
 	static_assert(settings.frequency > 0, "ADRC: the tick rate must be positive");
 
 
-	static constexpr Type b0 = settings.inputGain;
-	static constexpr Type wc = settings.controlBandwidth;
-	static constexpr Type wo = settings.observerBandwidth;
 	static constexpr Type h = Type(1) / Type(settings.frequency);
+	static_assert(settings.observerBandwidth * h < Type(2), "ADRC: the observer bandwidth times the tick must be below 2");
 
-	static constexpr Type beta1 = isSecondOrder ? Type(3) * wo : Type(2) * wo;
-	static constexpr Type beta2 = isSecondOrder ? Type(3) * wo * wo : wo * wo;
-	static constexpr Type beta3 = wo * wo * wo;
-	static constexpr Type kp = isSecondOrder ? wc * wc : wc;
-	static constexpr Type kd = Type(2) * wc;
+	// The gains the setters change, from the bandwidths: the observer gains beta1, beta2, beta3 (from wo), the law gains kp and kd (from wc),
+	// and the input gain b0. They start at the configured values, and each setter recomputes the gains of its bandwidth.
+	static constexpr Type ObserverGain1(Type observer) {
+		return isSecondOrder ? Type(3) * observer : Type(2) * observer;
+	}
+
+
+	static constexpr Type ObserverGain2(Type observer) {
+		return isSecondOrder ? Type(3) * observer * observer : observer * observer;
+	}
+
+
+	static constexpr Type ObserverGain3(Type observer) {
+		return observer * observer * observer;
+	}
+
+
+	static constexpr Type ProportionalGain(Type control) {
+		return isSecondOrder ? control * control : control;
+	}
+
+
+	Type b0 = settings.inputGain;
+	Type beta1 = ObserverGain1(settings.observerBandwidth);
+	Type beta2 = ObserverGain2(settings.observerBandwidth);
+	Type beta3 = ObserverGain3(settings.observerBandwidth);
+	Type kp = ProportionalGain(settings.controlBandwidth);
+	Type kd = Type(2) * settings.controlBandwidth;
 
 
 	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, AdrcNoState>;
@@ -232,6 +253,31 @@ public:
 		}
 
 		clampLimit = Setters::ToNumber<Type>(value);
+		return ResultStatus::ok;
+	}
+
+
+	// Replaces the observer bandwidth wo (1/s). A NaN, an infinity or a value that is not positive is refused with invalidParameter, and so
+	// is a value with wo h at 2 or more: the forward Euler step of the observer is stable only below 2. A value that does not fit the
+	// number type is refused with outOfRange. The old bandwidth stays.
+	template<typename F>
+	requires Setters::SetterValue<F, Type>
+	constexpr ResultStatus SetObserverBandwidth(F value) {
+		if (!IsFinite(value) || !(value > F(0))) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!Setters::ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+
+		const Type next = Setters::ToNumber<Type>(value);
+		if (!(next * h < Type(2))) {
+			return ResultStatus::invalidParameter;
+		}
+
+		beta1 = ObserverGain1(next);
+		beta2 = ObserverGain2(next);
+		beta3 = ObserverGain3(next);
 		return ResultStatus::ok;
 	}
 

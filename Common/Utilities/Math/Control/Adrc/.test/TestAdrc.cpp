@@ -247,6 +247,37 @@ void CheckRateSetters() {
 }
 
 
+// The observer bandwidth setter. The Euler step of the observer is stable for h wo < 2, so wo = 2000 at 1 kHz (h wo = 2) is refused, and
+// 1999 is accepted. The setter's effect is observed on the second command after a unit measurement with reference 0: the first tick
+// sets z1 = 2 h wo (z1 = 0 before, e = -1) and z2 = h wo^2 (z2 = 0 before, beta2 = wo^2), so the second command is
+// (wc (0 - z1) - z2) / b0 = (-5 * 2 h wo - h wo^2) / 2. With wo = 100 and h = 1e-3: (-5 * 0.2 - 10) / 2 = -5.5.
+template<typename T>
+void CheckObserverBandwidthSetter() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+
+	Loop refused;
+	VHAL_CHECK(refused.SetObserverBandwidth(T(0)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetObserverBandwidth(T(-3)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetObserverBandwidth(std::numeric_limits<T>::quiet_NaN()) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetObserverBandwidth(T(2000)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetObserverBandwidth(T(3000)) == ResultStatus::invalidParameter);
+
+	Loop edge;
+	VHAL_CHECK(edge.SetObserverBandwidth(T(1999)) == ResultStatus::ok);
+
+	Loop loop;
+	VHAL_CHECK(loop.SetObserverBandwidth(T(100)) == ResultStatus::ok);
+	VHAL_CHECK_NEAR(loop.Resolve(T(1)), T(0), Tolerance<T>());
+	VHAL_CHECK_NEAR(loop.Resolve(T(1)), T(-5.5), Tolerance<T>());
+}
+
+
 }
 
 
@@ -265,6 +296,8 @@ int main() {
 	CheckLimitSetters<double>();
 	CheckRateSetters<float>();
 	CheckRateSetters<double>();
+	CheckObserverBandwidthSetter<float>();
+	CheckObserverBandwidthSetter<double>();
 
 	return VhalCheck::Finish("TestAdrc");
 }
