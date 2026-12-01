@@ -201,6 +201,11 @@ void TestOpenRules() {
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x00, 64)), ResultStatus::invalidParameter);
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x88, 64)), ResultStatus::invalidParameter);
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x91, 64)), ResultStatus::invalidParameter);
+	// Bits 5 and 6 are reserved too (USB 2.0 section 9.6.6), in both directions, not only bit 4.
+	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x21, 64)), ResultStatus::invalidParameter);
+	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x41, 64)), ResultStatus::invalidParameter);
+	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0xA1, 64)), ResultStatus::invalidParameter);
+	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0xC1, 64)), ResultStatus::invalidParameter);
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x81, 10)), ResultStatus::invalidParameter);
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x81, 0)), ResultStatus::invalidParameter);
 
@@ -781,8 +786,9 @@ void TestSetupRules() {
 	SIM_EXPECT_EQ(log.completionCounts.count, 0);
 	SIM_EXPECT_EQ(log.setups, 2);
 
-	// A 64-byte IN stage with its zero-length packet leaves the IN toggle at DATA1 (USB 2.0 section 8.6.4). A SETUP does not
-	// reset the toggles: each control stage starts at DATA1 when it is armed (the stage-start rule).
+	// A 64-byte IN stage with its zero-length packet leaves the IN toggle at DATA1 (USB 2.0 section 8.6.4). The contract does
+	// not say what a SETUP does to the toggles: the stage-start rule decides the toggle of each control stage, so none is
+	// asserted at the SETUP.
 	std::array<uint8, 64> stagePayload = {};
 	std::array<uint8, 256> stageHost = {};
 	uint32 stageHostCount = 0;
