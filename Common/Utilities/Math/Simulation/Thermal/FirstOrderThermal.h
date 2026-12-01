@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/Signal/DelayLine.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <concepts>
 #include <cstddef>
 
@@ -67,9 +68,14 @@ public:
 	}
 
 
-	// The transport delay in control periods, from 1 to maxDelaySteps (the builder checks the range).
-	constexpr void SetDelaySteps(std::size_t value) {
+	// The transport delay in control periods, from 1 to maxDelaySteps. A delay outside that range is refused with invalidParameter,
+	// and the delay in use stays.
+	constexpr ResultStatus SetDelaySteps(std::size_t value) {
+		if (value == 0 || value > maxDelaySteps) {
+			return ResultStatus::invalidParameter;
+		}
 		delaySteps = value;
+		return ResultStatus::ok;
 	}
 
 

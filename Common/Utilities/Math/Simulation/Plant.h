@@ -564,6 +564,7 @@ public:
 		Require<"Simulation: the delay is longer than the line">(value <= ThermalType::maxDelaySteps);
 
 		PlantChainBuilder result(*this);
+		// The two Requires above hold the value in 1 to maxDelaySteps, so the setter accepts it and its status is not read.
 		result.blocks.template Get<ThermalType>().SetDelaySteps(value);
 		return result;
 	}
