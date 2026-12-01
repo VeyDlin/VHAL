@@ -311,16 +311,11 @@ private:
 	static constexpr Real demodulationTime = Real(1) / (Real(2) * pi * demodulationLimit);
 	static constexpr Real washoutTime = Real(1) / (Real(2) * pi * highPassLimit);
 
-	// The washout is the first-order low-pass of the same discretisation as LowPassFilter, with its state primed at the first
-	// measurement. A zero start would pass the objective's level into the product for about a cutoff time, and the drift it builds
-	// is not small against the gain.
-	static constexpr Real washoutSamples = washoutTime / samplingTime;
-	static constexpr Real washoutGain = Real(1) / (washoutSamples + Real(1));
-	static constexpr Real washoutPole = washoutSamples / (washoutSamples + Real(1));
-
+	// The washout is a LowPassFilter, primed at the first measurement. A zero start would pass the objective's level into the
+	// product for about a cutoff time, and the drift it builds is not small against the gain.
 	DitherOscillator<Real, period> oscillator;
+	LowPassFilter<Real> washout{ washoutTime, samplingTime };
 	LowPassFilter<Real> demodulation{ demodulationTime, samplingTime };
-	Real washoutLevel = Real(0);
 	bool washoutPrimed = false;
 	Real estimate = initialLimit;
 	Real pendingSine = Real(0);
@@ -348,11 +343,11 @@ public:
 
 		awaiting = false;
 		if (!washoutPrimed) {
-			washoutLevel = measured;
+			washout.Prime(measured);
 			washoutPrimed = true;
 		}
-		washoutLevel = washoutGain * measured + washoutPole * washoutLevel;
-		const Real highPassed = measured - washoutLevel;
+		washout.Set(measured).Resolve();
+		const Real highPassed = measured - washout.Get();
 		demodulation.Set(highPassed * pendingSine).Resolve();
 		estimate = Bounded(estimate + gainPerTick * demodulation.Get());
 		return ResultStatus::ok;

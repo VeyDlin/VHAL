@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include <Utilities/Math/Filter/LowPassFilter.h>
 #include <Utilities/Math/Tuning/Extremum/Seeking.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
@@ -167,6 +168,27 @@ void CheckLimitsHoldTheProbe() {
 }
 
 
+// The washout is LowPassFilter primed at the first measurement. From a zero start (the first measurement is zero) the estimate equals a
+// reference chain of two unprimed LowPassFilter instances with the same time constants. The reference takes the seeker's own probe,
+// so the dither sine is the one the seeker used.
+void CheckWashoutIsLowPassFromZero() {
+	SeekerDouble seeker;
+	LowPassFilter<double> washout(1.0 / (2.0 * 3.14159265358979323846 * 0.2), 0.001);
+	LowPassFilter<double> demodulation(1.0 / (2.0 * 3.14159265358979323846 * 0.5), 0.001);
+	double reference = 0.0;
+	for (uint32 tick = 0; tick < 2000; tick = tick + 1) {
+		const double probe = seeker.Input();
+		const double sine = (probe - reference) / 0.1;
+		const double measured = tick == 0 ? 0.0 : 1.0 - (probe - 0.6) * (probe - 0.6);
+		seeker.Update(measured);
+		washout.Set(measured).Resolve();
+		demodulation.Set((measured - washout.Get()) * sine).Resolve();
+		reference = reference + 0.5 * 0.001 * demodulation.Get();
+	}
+	VHAL_CHECK_NEAR(seeker.Estimate(), reference, 1e-9);
+}
+
+
 // A probe that is not reported is returned again, without advancing the dither.
 void CheckInputHoldsUntilReported() {
 	Seeker seeker;
@@ -204,6 +226,7 @@ int main() {
 	CheckConvergesInDouble();
 	CheckDescentLeavesThePeak();
 	CheckOffsetDoesNotMove();
+	CheckWashoutIsLowPassFromZero();
 	CheckLimitsHoldTheProbe();
 	CheckInputHoldsUntilReported();
 	CheckRefusedReportKeepsTheEstimate();
