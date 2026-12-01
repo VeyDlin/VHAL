@@ -13,6 +13,7 @@ vhal_headers(
   ../Path/Path.h
   ../Path/PurePursuit.h
   ../Path/Stanley.h
+  ../Control/Impedance.h
   ../Point.h
   ../Pose.h
   INCLUDES "${VHAL_ROOT}/Common")
