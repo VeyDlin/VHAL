@@ -285,6 +285,10 @@ struct Settings {
 	bool highWater = false;
 	// CountDrops(): the stack counts what it discards, and Drops() reads the counts. Without it no counter and no counting code is built.
 	bool countDrops = false;
+	// Routes(n): the entries of the route table of a chain with two or more ports (design 4.2). Zero is no table.
+	std::size_t routeCount = 0;
+	// RouteIdleMs(ms): a route not heard for that long is not found. Zero keeps a route until it is replaced or its port goes down.
+	uint32 routeIdleMs = 0;
 };
 
 
@@ -713,6 +717,22 @@ public:
 	}
 
 
+	// The route table of a chain with two or more ports (design 4.2): entries, each the port an address was last heard on.
+	constexpr Builder Routes(std::size_t entries) const {
+		Builder next = *this;
+		next.settings.routeCount = entries;
+		return next;
+	}
+
+
+	// The idle time of a route: a route not heard for ms milliseconds is not found (design 4.2). Zero keeps it until it is replaced.
+	constexpr Builder RouteIdleMs(uint32 ms) const {
+		Builder next = *this;
+		next.settings.routeIdleMs = ms;
+		return next;
+	}
+
+
 	// The clock: a function that returns microseconds as uint32. Wrap-safe differences are taken by the blocks.
 	template<uint32 (*Fn)()>
 	constexpr Builder Clock() const {
@@ -849,6 +869,42 @@ public:
 	}
 
 
+	// The width of the address block, or zero when the chain has none. The route table is keyed by it.
+	template<typename Entry>
+	static constexpr std::size_t WidthOf() {
+		if constexpr (Entry::kind == BlockKind::address) {
+			return Entry::BlockType::addressBytes;
+		} else {
+			return 0;
+		}
+	}
+
+
+	static constexpr std::size_t AddressWidth() {
+		std::size_t width = 0;
+		((width = width == 0 ? WidthOf<Entries>() : width), ...);
+		return width;
+	}
+
+
+	// Whether one port holds a packet link and nothing else: its hop has one block, the link, and it is not a stream link. Stream
+	// links, transforms and framings in a port are not built yet.
+	template<typename Entry>
+	static constexpr bool PortIsPacket() {
+		if constexpr (Entry::kind == BlockKind::port) {
+			using Hop = typename Entry::BlockType::Hop;
+			return Hop::count == 1 && !Hop::IsStreamLink();
+		} else {
+			return true;
+		}
+	}
+
+
+	static constexpr bool PortsArePackets() {
+		return (true && ... && PortIsPacket<Entries>());
+	}
+
+
 	// Whether every block of this chain is a hop block: a link, a framing, a transform, or a layer that is hop-level (its hopLevel).
 	static constexpr bool HopBlocksOnly() {
 		return (true && ... && IsHopBlock<Entries>());
@@ -943,7 +999,13 @@ public:
 
 	// Whether each block of the chain, in chain order, declares its peer (reportsPeer).
 	static constexpr std::array<bool, count> PeerReports() {
-		return std::array<bool, count>{Entries::ReportsPeer()...};
+		return PeerReportsOf(std::make_index_sequence<count>{});
+	}
+
+
+	template<std::size_t... Index>
+	static constexpr std::array<bool, count> PeerReportsOf(std::index_sequence<Index...>) {
+		return std::array<bool, count>{std::tuple_element_t<Index, Tuple>::ReportsPeer()...};
 	}
 
 
@@ -1008,7 +1070,13 @@ public:
 
 	// Whether each block of the chain, in chain order, is the requests layer (requestsLayer).
 	static constexpr std::array<bool, count> RequestsFlags() {
-		return std::array<bool, count>{Entries::RequestsLayer()...};
+		return RequestsFlagsOf(std::make_index_sequence<count>{});
+	}
+
+
+	template<std::size_t... Index>
+	static constexpr std::array<bool, count> RequestsFlagsOf(std::index_sequence<Index...>) {
+		return std::array<bool, count>{std::tuple_element_t<Index, Tuple>::RequestsLayer()...};
 	}
 
 
@@ -1110,15 +1178,17 @@ public:
 		Require<"VUB: a chain has a Link and Port blocks: the link goes into a port">(links == 0 || ports == 0);
 		Require<"VUB: a chain with Port blocks needs two to 16 of them: one link is written directly after the address">(
 			ports == 0 || (ports >= 2 && ports <= 16));
-		Require<"VUB: a chain with Port blocks is not built yet: the ports are wired by the next stage 4 step">(ports == 0);
+		Require<"VUB: a port holds one packet link: a stream link, a transform or a framing in a port is not built yet">(PortsArePackets());
+		Require<"VUB: Routes() needs two or more ports: a route is the port an address was heard on">(
+			values.routeCount == 0 || ports >= 2);
+		Require<"VUB: Routes() needs an address block: the route table is keyed by address">(values.routeCount == 0 || AddressCount() > 0);
+		Require<"VUB: Forward() needs two or more ports: a packet is forwarded from one port to another">(!AddressForwards() || ports >= 2);
 		Require<"VUB: a chain has more than one link">(links <= 1);
 		Require<"VUB: a chain has two framings">(framings <= 1);
 		Require<"VUB: a layer's peerCount differs from the address block's peerCount: a layer keeps one record per peer, and a chain without an address block has one peer">(
 			LayerPeersMatch());
 		Require<"VUB: a layer of a chain with an address block keeps no per-peer state yet: it is not peer-aware (KeepAlive takes the peer in a later stage 4 track)">(
 			AddressCount() == 0 || (true && ... && Entries::PeerAware()));
-		Require<"VUB: forwarding is not built yet: an address block with Forward() is refused until the forwarding track is merged">(
-			!AddressForwards());
 		Require<"VUB: a chain with an address block takes the handler OnReceive<&Fn>(const AddressMeta&, span): a handler of a Meta does not know the sender">(
 			AddressCount() == 0 || values.receiveFn == nullptr);
 		Require<"VUB: a chain without an address block takes the handler OnReceive<&Fn>(const Meta&, span)">(
@@ -1127,7 +1197,7 @@ public:
 			AddressCount() == 0 || !values.concurrent);
 		Require<"VUB: a layer that makes bulk packets is not built with an address block yet: its held packet carries no peer">(
 			AddressCount() == 0 || BulkCount() == 0);
-		if constexpr (count > 0) {
+		if constexpr (count > 0 && ports == 0) {
 			Require<"VUB: the link must be the last block of the chain">(kinds[count - 1] == BlockKind::link);
 		}
 

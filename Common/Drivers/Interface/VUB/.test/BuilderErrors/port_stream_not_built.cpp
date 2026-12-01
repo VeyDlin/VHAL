@@ -1,4 +1,4 @@
-// expect: VUB: a chain with Port blocks is not built yet: the ports are wired by the next stage 4 step
+// expect: a port holds one packet link
 #include "SnippetSupport.h"
 #include <Drivers/Interface/VUB/Address/Address.h>
 
@@ -7,7 +7,7 @@ using Stack = VUB::Stack<+[] {
 	return VUB::Builder()
 		.Address<VUB::Address<1, 4>>()
 		.Port<+[] {
-			return VUB::Hop().Link<VUB::PacketEnd<64, 16>>();
+			return VUB::Hop().Link<VUB::StreamEnd<64, 16>>();
 		}>()
 		.Port<+[] {
 			return VUB::Hop().Link<VUB::PacketEnd<64, 16>>();
@@ -18,4 +18,4 @@ using Stack = VUB::Stack<+[] {
 }>;
 
 
-static_assert(Stack::count == 3);
+static_assert(Stack::count == 1);

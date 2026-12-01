@@ -72,6 +72,7 @@ set(vubPlainTests
   TestVubPeerTable.cpp
   TestVubRouteTable.cpp
   TestVubPortBuilder.cpp
+  TestVubStackPorts.cpp
   TestVubBuilder.cpp
   TestVubBulkLink.cpp
   TestVubCdcLink.cpp

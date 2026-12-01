@@ -1,0 +1,260 @@
+#include "Chains.h"
+#include "SimCheck.h"
+#include <Drivers/Interface/VUB/Address/Address.h>
+#include <Drivers/Interface/VUB/Address/Values.h>
+#include <Drivers/Interface/VUB/Blocks.h>
+#include <Drivers/Interface/VUB/Meta.h>
+#include <Drivers/Interface/VUB/Stack.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+// A stack with two ports (design 4.2 to 4.4, 3.2 rows 5 to 8). Each port is one packet link, and the packets carry the address header
+// of the design (3.1): flags, then the count, the destination, the source, and the payload. The far end of each port is a line end the
+// test reads and writes. A packet from port 0 to an address that was learned on port 1 arrives on port 1 only. An unknown unicast and a
+// broadcast from port 0 go to every other port, which is port 1 here; the arrival port never gets its own packet back.
+
+
+// The handler of the stack: it keeps the last packet it was given, with the peer and the reach the walk set.
+inline uint32 portsDelivered = 0;
+inline uint8 portsLastPeer = 255;
+inline VUB::Reach portsLastReach = VUB::Reach::own;
+inline uint8 portsLastPayload = 0;
+
+
+void PortsReceive(const VUB::AddressMeta& meta, std::span<const uint8> payload) {
+	portsDelivered++;
+	portsLastPeer = meta.peer;
+	portsLastReach = meta.reach;
+	portsLastPayload = payload.empty() ? 0 : payload[0];
+}
+
+
+// Two ports, one address of width 1 with four entries, and the header options: a count (Ttl), a broadcast (Broadcast), forwarding,
+// learning of unknown sources, and an own packet's count of 4. The route table keeps eight routes.
+using PortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<VUB::Address<1, 4, true, true, true, true, 4>>()
+		.Routes(8)
+		.Port<+[] {
+			return VUB::Hop().Link<PacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<PacketEnd>();
+		}>()
+		.MaxPayload(32)
+		.OnReceive<&PortsReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
+// The two lines of the ports: the stack's end of each is its link, and the test drives the other end.
+struct PortLinkPair {
+	PacketLine first{VUB::Faults{}};
+	PacketLine second{VUB::Faults{}};
+};
+
+
+// The far end of a port: it keeps the first packet it is given and counts the rest.
+struct PortsSink {
+	std::array<uint8, 16> first{};
+	std::size_t firstLength = 0;
+	std::size_t packetCount = 0;
+
+
+	void Feed(uint8) {
+	}
+
+
+	void FeedPacket(std::span<const uint8> packet) {
+		if (packetCount == 0) {
+			firstLength = packet.size();
+			for (std::size_t index = 0; index < packet.size() && index < first.size(); index++) {
+				first[index] = packet[index];
+			}
+		}
+
+		packetCount++;
+	}
+};
+
+
+// The sink of a line end that feeds the stack's port: the packets the far end sent arrive at that port.
+struct PortsFeed {
+	PortsStack& stack;
+	std::size_t port;
+
+
+	void Feed(uint8) {
+	}
+
+
+	void FeedPacket(std::span<const uint8> packet) {
+		if (port == 0) {
+			stack.FeedPacket<0>(packet);
+		} else {
+			stack.FeedPacket<1>(packet);
+		}
+	}
+};
+
+
+// Whether the sink holds exactly one packet, and its bytes are the ones given.
+template<std::size_t Size>
+bool IsOnePacket(const PortsSink& sink, const std::array<uint8, Size>& bytes) {
+	if (sink.packetCount != 1 || sink.firstLength != Size) {
+		return false;
+	}
+
+	for (std::size_t index = 0; index < Size; index++) {
+		if (sink.first[index] != bytes[index]) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+
+void ResetPortsState() {
+	ResetTestState();
+	portsDelivered = 0;
+	portsLastPeer = 255;
+	portsLastReach = VUB::Reach::own;
+	portsLastPayload = 0;
+}
+
+
+// A node 0x01 with two ports. Node 0x05 sends to 0x01 on port 1: the block learns it (peer 0), and the route table learns that 0x05 is
+// on port 1. Then a packet from port 0 to 0x05 (count 4) is forwarded to port 1 only, with its count lowered to 3 (rows 8 and 4.3).
+void TestRoutedPacketArrivesOnTheLearnedPortOnly() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	// Node 0x05 is on port 1: its packet to 0x01 is own (row 5), learned, and its payload reaches the handler with that peer.
+	testNowUs = 1000;
+	const std::array<uint8, 5> fromFive{0x00, 0x04, 0x01, 0x05, 0xA1};
+	SIM_EXPECT(ports.second.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed secondFeed{stack, 1};
+	ports.second.DeliverToA(secondFeed);
+	stack.Process();
+	SIM_EXPECT(portsDelivered == 1);
+	SIM_EXPECT(portsLastPeer == 0);
+	SIM_EXPECT(portsLastReach == VUB::Reach::own);
+	SIM_EXPECT(portsLastPayload == 0xA1);
+
+	// From port 0 to 0x05, count 4: forward, through the route to port 1. Port 0 gets no copy, and the handler gets nothing.
+	testNowUs = 2000;
+	const std::array<uint8, 5> toFive{0x00, 0x04, 0x05, 0x02, 0xB2};
+	SIM_EXPECT(ports.first.b.Send(toFive) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	PortsSink atFirst;
+	PortsSink atSecond;
+	stack.Process();
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+	const std::array<uint8, 5> forwarded{0x00, 0x03, 0x05, 0x02, 0xB2};
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(IsOnePacket(atSecond, forwarded));
+	SIM_EXPECT(portsDelivered == 1);
+}
+
+
+// An unknown unicast from port 0 (0x07 is in no table and no route) goes to every port except the arrival port, so port 1 gets it and
+// port 0 does not (row 8, 4.3 step 2). The count is lowered by one on the copy.
+void TestUnknownUnicastSkipsTheArrivalPort() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	testNowUs = 1000;
+	const std::array<uint8, 5> unknown{0x00, 0x04, 0x07, 0x02, 0xC3};
+	SIM_EXPECT(ports.first.b.Send(unknown) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	PortsSink atFirst;
+	PortsSink atSecond;
+	stack.Process();
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+	const std::array<uint8, 5> copied{0x00, 0x03, 0x07, 0x02, 0xC3};
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(IsOnePacket(atSecond, copied));
+	SIM_EXPECT(portsDelivered == 0);
+}
+
+
+// A broadcast from port 0 (dst all ones, row 6) is delivered here, reach everyone, and copied to every port but the arrival port.
+void TestBroadcastIsDeliveredAndCopiedToEveryOtherPort() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	testNowUs = 1000;
+	const std::array<uint8, 5> everyone{0x00, 0x04, 0xFF, 0x02, 0xD4};
+	SIM_EXPECT(ports.first.b.Send(everyone) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	PortsSink atFirst;
+	PortsSink atSecond;
+	stack.Process();
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+	const std::array<uint8, 5> copied{0x00, 0x03, 0xFF, 0x02, 0xD4};
+	SIM_EXPECT(portsDelivered == 1);
+	SIM_EXPECT(portsLastReach == VUB::Reach::everyone);
+	SIM_EXPECT(portsLastPayload == 0xD4);
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(IsOnePacket(atSecond, copied));
+}
+
+
+// An own packet to a learned peer leaves on the route's port only: the header is the destination, then this node, with the count of an
+// own packet (TtlStart 4), and nothing goes out on port 0 (4.4, the route port up).
+void TestOwnPacketToALearnedPeerLeavesOnItsPort() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	testNowUs = 1000;
+	const std::array<uint8, 5> fromFive{0x00, 0x04, 0x01, 0x05, 0xA1};
+	SIM_EXPECT(ports.second.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed secondFeed{stack, 1};
+	ports.second.DeliverToA(secondFeed);
+	stack.Process();
+
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	const std::array<uint8, 1> payload{0xE5};
+	ports.first.a.StartRound(4);
+	ports.second.a.StartRound(4);
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	PortsSink atFirst;
+	PortsSink atSecond;
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+	const std::array<uint8, 5> own{0x00, 0x04, 0x05, 0x01, 0xE5};
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(IsOnePacket(atSecond, own));
+}
+
+
+int main() {
+	TestRoutedPacketArrivesOnTheLearnedPortOnly();
+	TestUnknownUnicastSkipsTheArrivalPort();
+	TestBroadcastIsDeliveredAndCopiedToEveryOtherPort();
+	TestOwnPacketToALearnedPeerLeavesOnItsPort();
+	return SimFinish("TestVubStackPorts");
+}

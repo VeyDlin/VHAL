@@ -1,4 +1,4 @@
-// expect: forwarding is not built yet
+// expect: Forward() needs two or more ports
 #include "SnippetSupport.h"
 #include <Drivers/Interface/VUB/Address/Address.h>
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Interface/VUB/Address/Contract.h>
+#include <Drivers/Interface/VUB/Address/Routes.h>
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Builder.h>
 #include <Drivers/Interface/VUB/Chain.h>
@@ -41,6 +42,26 @@ inline void RaiseHighWater(volatile uint8& high, std::size_t fill) {
 	if (level > high) {
 		high = level;
 	}
+}
+
+
+namespace Detail {
+
+
+// The type of the hop of port Port: the stack's own type on a stack without ports, where the stack is the one hop, and the port's hop state
+// on a stack with ports.
+template<typename StackType, typename PortStates, std::size_t Port, bool HasPorts>
+struct HopPick {
+	using type = StackType;
+};
+
+
+template<typename StackType, typename PortStates, std::size_t Port>
+struct HopPick<StackType, PortStates, Port, true> {
+	using type = std::tuple_element_t<Port, PortStates>;
+};
+
+
 }
 
 
@@ -215,7 +236,20 @@ public:
 	// Whether the stack keeps its storage in Memory::Inside, which is always ready: its Ready() is constant true.
 	static constexpr bool inMemory = std::is_same_v<Policy, DefaultMemory> || std::is_same_v<Policy, Memory::Inside>;
 	static constexpr std::size_t receiveBytes = Chain::receiveBytes;
-	static constexpr std::size_t receiveStart = streamLink ? (count >= 2 ? count - 2 : 0) : (count >= 1 ? count - 1 : 0);
+	// The ports of the chain: one hop state each, in port order (design 7.3, option B). A chain with ports has no link of its own: its hops hold
+	// the links, and its members of one hop are the hops' (hopMembers is false). A hop's type is the stack's own on a stack without ports.
+	static constexpr std::size_t portCount = Builder::PortCount();
+	static constexpr bool hasPorts = portCount > 0;
+	static constexpr bool hopMembers = !hasPorts;
+	using PortStates = typename PortStatesOf<typename Builder::PortTuple, packetBytes, built.settings.countDrops, built.settings.highWater>::type;
+	template<std::size_t Port>
+	using HopTypeOf = typename Detail::HopPick<Stack, PortStates, Port, hasPorts>::type;
+	// The route table of a chain with ports (design 4.2). Its addresses have the width of the chain's address block.
+	static constexpr std::size_t routeCount = built.settings.routeCount;
+	static constexpr bool hasRoutes = routeCount > 0;
+	using RouteTable = VUB::Routes<Builder::AddressWidth(), routeCount, built.settings.routeIdleMs>;
+	// The receive walk of a packet starts at the lowest block of the chain: on a stack with ports, that is the address, the last block.
+	static constexpr std::size_t receiveStart = hasPorts ? count : (streamLink ? (count >= 2 ? count - 2 : 0) : (count >= 1 ? count - 1 : 0));
 	static constexpr std::size_t sendQueue = Chain::sendQueue;
 	static constexpr bool sendQueued = Chain::sendQueued;
 	static constexpr uint16 sendCapacity = Chain::sendCapacity;
@@ -253,7 +287,7 @@ public:
 	static constexpr void (*addressReceiveFn)(const AddressMeta&, std::span<const uint8>) = built.settings.addressReceiveFn;
 
 
-	constexpr explicit Stack(LinkType& linkObject)
+	constexpr explicit Stack(LinkType& linkObject) requires (!hasPorts)
 		: link(&linkObject)
 		, detach(link)
 		, receiverDetach(link)
@@ -273,6 +307,20 @@ public:
 			link->SetReceiver(MakeReceiver());
 		}
 
+		if constexpr (wantsOwners) {
+			SetOwners<0>();
+		}
+	}
+
+
+	// A stack with ports: one link for each port, in port order. The links are the hops' links, and the stack has none of its own.
+	template<typename... Links>
+	constexpr explicit Stack(Links&... links) requires (hasPorts && sizeof...(Links) == portCount)
+		: link(nullptr)
+		, detach(link)
+		, receiverDetach(link)
+		, blocks(MakeBlocks(std::make_index_sequence<count>{}))
+		, ports(links...) {
 		if constexpr (wantsOwners) {
 			SetOwners<0>();
 		}
@@ -371,7 +419,10 @@ public:
 			SampleLink<0>(now);
 		}
 
-		if constexpr (streamLink) {
+		// A stack with ports takes the packets of each port in port order (the rotation of design 4.5 comes later); a stack without them has one hop.
+		if constexpr (hasPorts) {
+			DrainPorts(std::make_index_sequence<portCount>{});
+		} else if constexpr (streamLink) {
 			DrainRing<0>(now);
 		} else {
 			DrainQueue<0>();
@@ -393,7 +444,24 @@ public:
 			DrainStaged(now);
 		}
 
-		Egress(now);
+		if constexpr (hasPorts) {
+			EgressPorts(now, std::make_index_sequence<portCount>{});
+		} else {
+			Egress(now);
+		}
+	}
+
+
+	// The receive of each port, and the egress of each port, in port order.
+	template<std::size_t... Index>
+	void DrainPorts(std::index_sequence<Index...>) {
+		(DrainQueue<Index>(), ...);
+	}
+
+
+	template<std::size_t... Index>
+	void EgressPorts(uint32 now, std::index_sequence<Index...>) {
+		(Egress<Index>(now), ...);
 	}
 
 
@@ -474,9 +542,19 @@ public:
 
 
 	// A copy of the counters. Present only when the stack counts its drops (CountDrops()).
-	template<std::size_t Port = 0>
+	// On a stack with ports the counts of every hop are summed (design H12). A stack without ports has one hop: its own counts.
 	DropCounters Drops() const requires (countDrops) {
-		const DropState& state = HopOf<Port>().drops.Get();
+		if constexpr (hasPorts) {
+			DropCounters total;
+			SumPortDrops(total, std::make_index_sequence<portCount>{});
+			return total;
+		} else {
+			return SnapshotOf(HopOf<0>().drops.Get());
+		}
+	}
+
+
+	static DropCounters SnapshotOf(const DropState& state) {
 		DropCounters snapshot;
 		static_cast<DropCounts&>(snapshot) = state;
 		snapshot.ringFull = state.ringFullIsr;
@@ -484,6 +562,24 @@ public:
 		AddDrops(snapshot.tooLong, state.tooLongIsr);
 		snapshot.linkDown = state.linkDown;
 		return snapshot;
+	}
+
+
+	template<std::size_t... Index>
+	void SumPortDrops(DropCounters& total, std::index_sequence<Index...>) const {
+		(AddCounters(total, SnapshotOf(HopOf<Index>().drops.Get())), ...);
+	}
+
+
+	static void AddCounters(DropCounters& total, const DropCounters& part) {
+		AddDrops(total.ringFull, part.ringFull);
+		AddDrops(total.queueFull, part.queueFull);
+		AddDrops(total.tooLong, part.tooLong);
+		AddDrops(total.framingError, part.framingError);
+		AddDrops(total.transformError, part.transformError);
+		AddDrops(total.layerError, part.layerError);
+		AddDrops(total.sendError, part.sendError);
+		AddDrops(total.linkDown, part.linkDown);
 	}
 
 
@@ -576,7 +672,7 @@ private:
 	[[no_unique_address]] ReceiverDetach<linkReceives, LinkType> receiverDetach;
 	[[no_unique_address]] Storage blocks;
 	// The hop state of each port, in port order (design 7.3, option B). A chain without ports has an empty tuple, so it costs nothing.
-	[[no_unique_address]] typename PortStatesOf<typename Builder::PortTuple, packetBytes>::type ports;
+	[[no_unique_address]] PortStates ports;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(0), packetBytes, 1, Policy> sendA;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(1), packetBytes, 2, Policy> sendB;
 	[[no_unique_address]] Buffer<hasBulk, packetBytes, 3, Policy> pulled;
@@ -587,13 +683,13 @@ private:
 	[[no_unique_address]] std::conditional_t<framesResent, FrameMark, NoFrameMark> frameMark{};
 	// The control and own queues are written and read by the main context only (the sends of the layers run in Process), so the caller holds
 	// the serialization. The staging queue is written by any task inside StageSend's critical section, and read inside its own.
-	[[no_unique_address]] std::conditional_t<sendQueued, PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>, Disabled<8>> control;
+	[[no_unique_address]] std::conditional_t<hopMembers && sendQueued, PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>, Disabled<8>> control;
 	[[no_unique_address]] std::conditional_t<stageQueued, PacketQueue<stageBytes, stageCapacity, Policy, RingAccess::callerLocked>, Disabled<16>> staged;
 	[[no_unique_address]] std::conditional_t<
 		peersReport && sendQueued,
 		PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>,
 		Disabled<14>> ownQueue;
-	[[no_unique_address]] Buffer<true, receiveBytes, 9, Policy> rx;
+	[[no_unique_address]] Buffer<hopMembers, receiveBytes, 9, Policy> rx;
 	// The receive ring and the receive queue are written by the receive interrupt and read by the main context.
 	[[no_unique_address]] std::conditional_t<
 		streamLink && !framingTimed,
@@ -601,15 +697,17 @@ private:
 		Disabled<10>> ring;
 	[[no_unique_address]] std::conditional_t<framingTimed, TimedRing<ringCapacity, Policy>, Disabled<13>> timed;
 	[[no_unique_address]] std::conditional_t<
-		!streamLink,
+		hopMembers && !streamLink,
 		PacketQueue<receiveBytes, receiveCapacity, Policy, RingAccess::singleWriter>,
 		Disabled<11>> rxQueue;
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
-	[[no_unique_address]] State<countDrops, DropState, 17> drops;
+	[[no_unique_address]] State<hopMembers && countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<layerHolds, HoldState, 18> holdState;
 	// The meta of the packet the receive walk is on, for a chain with an address block (the walk's signature keeps the code of a chain without one).
 	[[no_unique_address]] State<hasAddress, AddressMeta, 19> walkMeta;
-	[[no_unique_address]] State<highWater, HighWaterState, 15> highWaterState;
+	[[no_unique_address]] State<hopMembers && highWater, HighWaterState, 15> highWaterState;
+	// The routes of a chain with ports, keyed by address (design 4.2). A chain without a route table has none.
+	[[no_unique_address]] State<hasRoutes, RouteTable, 20> routes;
 
 
 	// Whether the storage of the stack itself is ready. A storage that is not built has no memory to lack, and is ready.
@@ -718,7 +816,10 @@ private:
 	// direct check.
 	template<std::size_t Port = 0>
 	ResultStatus AdmitApplication() {
-		if constexpr (sendQueued) {
+		if constexpr (hasPorts) {
+			// The queues of the ports are checked by the fan-out of the address, which admits the send as a whole (FanOut).
+			return LayerHolding() ? ResultStatus::busy : ResultStatus::ok;
+		} else if constexpr (sendQueued) {
 			if constexpr (hasLinkState) {
 				if (whileDown == Down::Fail && !LinkUp()) {
 					return ResultStatus::noConnection;
@@ -789,7 +890,7 @@ private:
 	template<std::size_t Port = 0>
 	ResultStatus SendDirect(std::span<const uint8> packet, uint8 flags, bool own) {
 		uint32 now = ReadNow();
-		if (!Offer(packet, flags, now, own)) {
+		if (!Offer<Port>(packet, flags, now, own)) {
 			return ResultStatus::busy;
 		}
 
@@ -854,7 +955,12 @@ private:
 					return ResultStatus::messageTooLong;
 				}
 
-				return SendFrom<From + 1>(out.first(added.Value()), meta, lane, caller);
+				if constexpr (hasPorts) {
+					// With ports the packet leaves the address for its target ports (design 4.4), each with its own hop below the address.
+					return FanOut(out.first(added.Value()), meta, caller);
+				} else {
+					return SendFrom<From + 1>(out.first(added.Value()), meta, lane, caller);
+				}
 			} else if constexpr (Entry::kind == BlockKind::transform) {
 				std::span<uint8> out = StepBuffer<From>();
 				Result<std::size_t> encoded = std::get<From>(blocks).Encode(meta, packet, out);
@@ -897,12 +1003,102 @@ private:
 	}
 
 
+	// The buffer of a step above the ports is the stack's own (the blocks above the ports are the stack's). A one-link stack's steps are its hop's.
 	template<std::size_t From, std::size_t Port = 0>
 	std::span<uint8> StepBuffer() {
-		if constexpr (From % 2 == 0) {
+		if constexpr (hasPorts) {
+			if constexpr (From % 2 == 0) {
+				return sendA.Span();
+			} else {
+				return sendB.Span();
+			}
+		} else if constexpr (From % 2 == 0) {
 			return HopOf<Port>().sendA.Span();
 		} else {
 			return HopOf<Port>().sendB.Span();
+		}
+	}
+
+
+	// The fan-out at the address of a stack with ports (design 4.4). A control packet and a broadcast or mask packet go to every port; an
+	// application packet to a known destination goes to the port of its route, and to every port when the route is not known. The
+	// admission is all or nothing: the send queues of the target ports are checked before any copy is queued, so a busy port refuses the
+	// whole send and the caller keeps the packet. The copies are not counted here: the caller sees the status.
+	ResultStatus FanOut(std::span<const uint8> packet, const MetaType& meta, [[maybe_unused]] bool caller) {
+		std::size_t target = portCount;
+		if constexpr (hasRoutes) {
+			if ((meta.flags & Meta::ControlFlag) == 0 && meta.reach == Reach::own) {
+				Result<std::span<const uint8>> address = AddressBlock().AddressOf(meta.peer);
+				if (address.IsOk()) {
+					Result<uint8> port = routes.Get().Find(address.Value(), ReadNow());
+					if (port.IsOk()) {
+						target = port.Value();
+					}
+				}
+			}
+		}
+
+		if (!RoomOn(target, std::make_index_sequence<portCount>{})) {
+			return ResultStatus::busy;
+		}
+
+		ResultStatus status = ResultStatus::ok;
+		StageEach(packet, meta.flags, target, portCount, status, std::make_index_sequence<portCount>{});
+		return status;
+	}
+
+
+	// Whether a target port is the one a send names: the target is portCount for every port.
+	static bool IsTarget(std::size_t target, std::size_t port) {
+		return target == portCount || target == port;
+	}
+
+
+	template<std::size_t... Index>
+	bool RoomOn(std::size_t target, std::index_sequence<Index...>) {
+		bool room = true;
+		((room = room && (!IsTarget(target, Index) || HopRoom<Index>())), ...);
+		return room;
+	}
+
+
+	// Whether a port has room for one packet: a port with a send queue that is full has none. A port without a queue sends in the call.
+	template<std::size_t Port>
+	bool HopRoom() {
+		if constexpr (HopTypeOf<Port>::sendQueued) {
+			return !HopOf<Port>().control.Full();
+		} else {
+			return true;
+		}
+	}
+
+
+	// Gives the packet to every target port except the skipped one: the arrival port of a forward (portCount skips none).
+	template<std::size_t... Index>
+	void StageEach(std::span<const uint8> packet, uint8 flags, std::size_t target, std::size_t skip, ResultStatus& status,
+		std::index_sequence<Index...>) {
+		((IsTarget(target, Index) && Index != skip ? StageInto<Index>(packet, flags, status) : void()), ...);
+	}
+
+
+	template<std::size_t Port>
+	void StageInto(std::span<const uint8> packet, uint8 flags, ResultStatus& status) {
+		ResultStatus result = StageHop<Port>(packet, flags);
+		if (status == ResultStatus::ok) {
+			status = result;
+		}
+	}
+
+
+	// Gives one finished packet to the port's hop: its send queue, or the link in the call when the hop has no queue.
+	template<std::size_t Port>
+	ResultStatus StageHop(std::span<const uint8> packet, uint8 flags) {
+		if constexpr (HopTypeOf<Port>::sendQueued) {
+			ResultStatus status = HopOf<Port>().control.Push(packet, flags);
+			NoteControlFill<Port>(status);
+			return status;
+		} else {
+			return SendDirect<Port>(packet, flags, false);
 		}
 	}
 
@@ -1144,7 +1340,7 @@ private:
 	// The high-water mark of the control queue, after a packet was queued (status ok). Nothing is built when the stack is not HighWater().
 	template<std::size_t Port = 0>
 	void NoteControlFill(ResultStatus status) {
-		if constexpr (highWater && sendQueued) {
+		if constexpr (highWater && HopTypeOf<Port>::sendQueued) {
 			if (status == ResultStatus::ok) {
 				auto& hop = HopOf<Port>();
 				RaiseHighWater(hop.highWaterState.Get().control, hop.control.Count());
@@ -1237,7 +1433,7 @@ private:
 	// and counts it; a layer that keeps the packet ends the walk. An addressed chain keeps the packet's meta in walkMeta: the address block
 	// sets the peer and the reach there, and the layers above it take them. The signature is the one of a chain without an address block:
 	// its walk compiles to the same code.
-	template<std::size_t Below>
+	template<std::size_t Below, std::size_t Port = 0>
 	ResultStatus ReceiveBelow(std::span<uint8> packet) {
 		if constexpr (Below == 0) {
 			if constexpr (hasAddress) {
@@ -1257,9 +1453,10 @@ private:
 
 			if constexpr (Entry::kind == BlockKind::address) {
 				// The header is read here: a packet for another node is refused (counted) or ignored, and the block's peer is the sender's.
-				Result<Arrival> arrival = std::get<Below - 1>(blocks).Read(0, packet, ReadNow());
+				// The arrival port is the port the packet came in on (Port): the route is learned from it, and a forward leaves by the others.
+				Result<Arrival> arrival = std::get<Below - 1>(blocks).Read(static_cast<uint8>(Port), packet, ReadNow());
 				if (arrival.IsErr()) {
-					Drop(&DropCounts::layerError);
+					Drop<Port>(&DropCounts::layerError);
 					return arrival.Error();
 				}
 
@@ -1268,33 +1465,49 @@ private:
 					return ResultStatus::ok;
 				}
 
-				// Only own packets reach this walk: a forwarding verdict needs the forwarding track, and the builder refuses that block.
-				if (read.verdict != Verdict::own || read.consumed > packet.size()) {
-					Drop(&DropCounts::layerError);
+				if constexpr (hasRoutes) {
+					if (read.verdict == Verdict::own || read.verdict == Verdict::forward || read.verdict == Verdict::ownAndForward) {
+						routes.Get().Learn(read.source, static_cast<uint8>(Port), ReadNow());
+					}
+				}
+
+				if constexpr (hasPorts) {
+					// A forward goes to the other ports (design 4.3). A packet that is also for this node is delivered below, after the copies.
+					if (read.verdict == Verdict::forward || read.verdict == Verdict::ownAndForward) {
+						ResultStatus forwarded = ForwardFrom<Port>(packet, read);
+						if (read.verdict == Verdict::forward) {
+							return forwarded;
+						}
+					}
+				}
+
+				bool delivered = read.verdict == Verdict::own || read.verdict == Verdict::ownAndForward;
+				if (!delivered || read.consumed > packet.size()) {
+					Drop<Port>(&DropCounts::layerError);
 					return ResultStatus::invalidData;
 				}
 
 				AddressMeta& carried = walkMeta.Get();
 				SetPeerOf(carried, read.peer);
 				carried.reach = read.reach;
-				return ReceiveBelow<Below - 1>(packet.subspan(read.consumed));
+				return ReceiveBelow<Below - 1, Port>(packet.subspan(read.consumed));
 			} else if constexpr (Entry::kind == BlockKind::transform) {
 				Result<std::size_t> decoded = std::get<Below - 1>(blocks).Decode(meta, packet);
 				if (decoded.IsErr()) {
-					Drop(&DropCounts::transformError);
+					Drop<Port>(&DropCounts::transformError);
 					return decoded.Error();
 				}
 
 				if (decoded.Value() > packet.size()) {
-					Drop(&DropCounts::transformError);
+					Drop<Port>(&DropCounts::transformError);
 					return ResultStatus::invalidData;
 				}
 
-				return ReceiveBelow<Below - 1>(packet.first(decoded.Value()));
+				return ReceiveBelow<Below - 1, Port>(packet.first(decoded.Value()));
 			} else if constexpr (Entry::kind == BlockKind::layer) {
 				Result<Taken> taken = std::get<Below - 1>(blocks).Take(meta, packet);
 				if (taken.IsErr()) {
-					Drop(&DropCounts::layerError);
+					Drop<Port>(&DropCounts::layerError);
 					return taken.Error();
 				}
 
@@ -1303,24 +1516,54 @@ private:
 				}
 
 				if (taken.Value().consumed > packet.size()) {
-					Drop(&DropCounts::layerError);
+					Drop<Port>(&DropCounts::layerError);
 					return ResultStatus::invalidData;
 				}
 
-				return ReceiveBelow<Below - 1>(packet.subspan(taken.Value().consumed));
+				return ReceiveBelow<Below - 1, Port>(packet.subspan(taken.Value().consumed));
 			} else {
-				return ReceiveBelow<Below - 1>(packet);
+				return ReceiveBelow<Below - 1, Port>(packet);
 			}
 		}
 	}
 
 
+	// Walks one received packet of the port Port up the chain. The walk of a stack with ports starts at the address, its last block.
+	template<std::size_t Port = 0>
 	void ReceivePacket(std::span<uint8> packet) {
 		if constexpr (hasAddress) {
 			walkMeta.Get() = AddressMeta{};
 		}
 
-		(void)ReceiveBelow<receiveStart>(packet);
+		(void)ReceiveBelow<receiveStart, Port>(packet);
+	}
+
+
+	// Forwards a packet that arrived on port Port (design 4.3). The count is lowered in place, then the copies go to the target ports: the
+	// route's port for a unicast with a known route (Forward and a route to another port), else every port but the arrival port. A unicast
+	// whose route is the arrival port is refused, counted as a layer error, since the destination is behind the port it came from.
+	template<std::size_t Port>
+	ResultStatus ForwardFrom(std::span<uint8> packet, const Arrival& read) {
+		AddressBlock().Forwarded(packet);
+		if (read.verdict == Verdict::forward && read.reach == Reach::own) {
+			if constexpr (hasRoutes) {
+				Result<uint8> port = routes.Get().Find(read.destination, ReadNow());
+				if (port.IsOk()) {
+					if (port.Value() == Port) {
+						Drop<Port>(&DropCounts::layerError);
+						return ResultStatus::invalidData;
+					}
+
+					ResultStatus status = ResultStatus::ok;
+					StageEach(packet, 0, port.Value(), Port, status, std::make_index_sequence<portCount>{});
+					return status;
+				}
+			}
+		}
+
+		ResultStatus status = ResultStatus::ok;
+		StageEach(packet, 0, portCount, Port, status, std::make_index_sequence<portCount>{});
+		return status;
 	}
 
 
@@ -1328,14 +1571,29 @@ private:
 	// function reads the members of the stack through an alias the compiler knows is *this (section 7.3, H1). A chain with ports
 	// returns the port's Hop here.
 	template<std::size_t Port>
-	Stack& HopOf() requires (Port == 0) {
+	Stack& HopOf() requires (!hasPorts && Port == 0) {
 		return *this;
 	}
 
 
 	template<std::size_t Port>
-	const Stack& HopOf() const requires (Port == 0) {
+	const Stack& HopOf() const requires (!hasPorts && Port == 0) {
 		return *this;
+	}
+
+
+	// The hop of a port: its state, in port order.
+	template<std::size_t Port>
+	auto& HopOf() requires (hasPorts) {
+		static_assert(Port < portCount, "the stack has no port with this index");
+		return std::get<(Port < portCount ? Port : 0)>(ports);
+	}
+
+
+	template<std::size_t Port>
+	const auto& HopOf() const requires (hasPorts) {
+		static_assert(Port < portCount, "the stack has no port with this index");
+		return std::get<(Port < portCount ? Port : 0)>(ports);
 	}
 
 
@@ -1375,7 +1633,7 @@ private:
 		auto& hop = HopOf<Port>();
 		switch (state) {
 			case FrameStatus::packet:
-				ReceivePacket(hop.rx.Span().first(length));
+				ReceivePacket<Port>(hop.rx.Span().first(length));
 				break;
 			case FrameStatus::broken:
 				Drop(&DropCounts::framingError);
@@ -1416,7 +1674,7 @@ private:
 	template<std::size_t Port>
 	void DrainQueue() {
 		auto& hop = HopOf<Port>();
-		if constexpr (!streamLink) {
+		if constexpr (!HopTypeOf<Port>::streamLink) {
 			std::span<const uint8> packet;
 			uint8 flags = 0;
 			while (hop.rxQueue.Front(packet, flags) == ResultStatus::ok) {
@@ -1424,7 +1682,7 @@ private:
 				std::span<uint8> slot = hop.rx.Span();
 				CopyBytes(slot.data(), packet.data(), length);
 				hop.rxQueue.Pop();
-				ReceivePacket(slot.first(length));
+				ReceivePacket<Port>(slot.first(length));
 			}
 		}
 	}
@@ -1586,7 +1844,7 @@ private:
 			}
 		}
 
-		if constexpr (sendQueued) {
+		if constexpr (hopMembers && sendQueued) {
 			if constexpr (peersReport) {
 				if (HopOf<Port>().ownQueue.Full()) {
 					return ResultStatus::busy;
@@ -1596,7 +1854,7 @@ private:
 					return ResultStatus::busy;
 				}
 			}
-		} else {
+		} else if constexpr (hopMembers) {
 			ResultStatus admit = DirectAdmit(peersReport, ReadNow());
 			if (admit != ResultStatus::ok) {
 				return admit;
@@ -1901,7 +2159,7 @@ private:
 
 			return true;
 		} else {
-			ResultStatus status = link->Send(packet);
+			ResultStatus status = HopOf<Port>().link->Send(packet);
 			if (status == ResultStatus::busy) {
 				return false;
 			}
@@ -2040,7 +2298,7 @@ private:
 		while (sentPackets < perProcess) {
 			// Without a peer report the connection is the link, so one state is read.
 			bool connected = true;
-			if constexpr (peersReport) {
+			if constexpr (HopTypeOf<Port>::peersReport) {
 				if (!HopOf<Port>().linkRecord.Get().linkUp) {
 					return;
 				}
@@ -2052,7 +2310,7 @@ private:
 				}
 			}
 
-			if constexpr (streamLink && hasFraming) {
+			if constexpr (HopTypeOf<Port>::streamLink && HopTypeOf<Port>::hasFraming) {
 				if (HopOf<Port>().framedState.Get().valid) {
 					if (!connected && !HopOf<Port>().framedState.Get().own) {
 						return;
@@ -2068,10 +2326,10 @@ private:
 
 			std::span<const uint8> packet;
 			uint8 flags = 0;
-			if constexpr (sendQueued) {
-				if constexpr (peersReport) {
+			if constexpr (HopTypeOf<Port>::sendQueued) {
+				if constexpr (HopTypeOf<Port>::peersReport) {
 					if (HopOf<Port>().ownQueue.Front(packet, flags) == ResultStatus::ok) {
-						if (!Offer(packet, flags, now, true)) {
+						if (!Offer<Port>(packet, flags, now, true)) {
 							return;
 						}
 
@@ -2086,9 +2344,9 @@ private:
 				return;
 			}
 
-			if constexpr (sendQueued) {
+			if constexpr (HopTypeOf<Port>::sendQueued) {
 				if (HopOf<Port>().control.Front(packet, flags) == ResultStatus::ok) {
-					if (!Offer(packet, flags, now, false)) {
+					if (!Offer<Port>(packet, flags, now, false)) {
 						return;
 					}
 
@@ -2101,7 +2359,7 @@ private:
 			if constexpr (hasBulk) {
 				if (HopOf<Port>().heldState.Get().slot == HeldState::heldSlot) {
 					std::span<const uint8> bulk(HopOf<Port>().held.Span().data(), HopOf<Port>().heldState.Get().length);
-					if (!Offer(bulk, HopOf<Port>().heldState.Get().flags, now, false)) {
+					if (!Offer<Port>(bulk, HopOf<Port>().heldState.Get().flags, now, false)) {
 						return;
 					}
 
