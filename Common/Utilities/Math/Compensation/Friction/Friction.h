@@ -145,7 +145,8 @@ public:
 	}
 
 
-	// Sets the viscous coefficient, N m per turn/s. The refusals are those of SetCoulomb.
+	// Sets the viscous coefficient, N m per turn/s. A negative or NaN value is invalidParameter, and a value above the range of the number
+	// type is outOfRange. The Stribeck and LuGre rules of SetCoulomb do not apply to it.
 	ResultStatus SetViscous(Real coefficient) requires hasViscous {
 		const ResultStatus status = CheckMagnitude(coefficient);
 
