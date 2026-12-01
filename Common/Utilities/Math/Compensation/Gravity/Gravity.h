@@ -1,0 +1,63 @@
+#pragma once
+#include <Utilities/Math/Compensation/Gravity/Builder.h>
+#include <Utilities/Math/Trig.h>
+#include <concepts>
+
+
+namespace Compensation {
+
+
+// The gravity compensation of one link: the torque that gravity applies about the joint, which a controller feeds forward to hold
+// the link. The derivation, from first principles: a point mass m at the distance l from the joint is pulled down by its weight m g.
+// With the angle theta of the link measured from the horizontal, phi = 2 pi theta, the horizontal distance of the mass from the joint
+// is l cos(phi), so the moment of the weight about the joint is
+//
+//   tau_g(theta) = m g l cos(2 pi theta)
+//
+// the torque in N m, with m in kg, l in m, g = 9.80665 m/s^2 (the standard acceleration due to gravity: the 3rd CGPM (1901),
+// declaration 2, item 3, 980.665 cm/s^2, read in the track). The angle is in turns, the unit of the loop, and the cosine is that of
+// Trig.h at 2 pi times the turns. An offset, when configured, is a constant torque added to tau_g.
+//
+// The configuration is a captureless lambda that returns a GravityBuilder (see Builder.h). The rules of the configuration are checked
+// here, on the finished builder, so each message names this class.
+template<auto Make>
+requires GravityBuilderType<decltype(Make())>
+class Gravity {
+public:
+	using Real = typename decltype(Make())::Real;
+
+
+private:
+	static constexpr decltype(Make()) config = Make();
+	static constexpr bool hasLink = config.HasLink();
+	static constexpr bool hasOffset = config.HasOffset();
+
+	static_assert(hasLink, "Gravity: give a Link");
+	static_assert(Real(0) < config.MassValue(), "Gravity: the link mass must be positive");
+	static_assert(Real(0) < config.LengthValue(), "Gravity: the link length must be positive");
+
+	static constexpr Real standardGravity = static_cast<Real>(9.80665);
+	static constexpr Real radiansPerTurn = static_cast<Real>(6.283185307179586476925286766559);
+	static constexpr Real moment = config.MassValue() * standardGravity * config.LengthValue();
+	static constexpr Real offset = hasOffset ? config.OffsetValue() : static_cast<Real>(0);
+
+
+public:
+	constexpr Gravity() = default;
+
+
+	// The torque to feed forward, N m, at an angle in turns from the horizontal.
+	Real Torque(Real angleTurns) const {
+		const Real torque = moment * Cos<Real>(angleTurns * radiansPerTurn);
+
+		if constexpr (hasOffset) {
+			return torque + offset;
+		}
+		else {
+			return torque;
+		}
+	}
+};
+
+
+}

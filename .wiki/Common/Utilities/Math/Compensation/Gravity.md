@@ -1,0 +1,84 @@
+# Gravity
+
+`Compensation::Gravity`: the gravity torque of one link about its joint, as a feedforward. The controller adds this torque to the position or torque loop's output, so the loop does not have to reject the load that gravity applies at each angle.
+
+```cpp
+#include <Utilities/Math/Compensation/Gravity/Gravity.h>
+
+
+using Gravity = Compensation::Gravity<+[] {
+	return Compensation::GravityBuilder<float>().Link(0.5f, 0.1f);
+}>;
+
+
+float Torque(const Gravity& gravity, float angleTurns) {
+	return gravity.Torque(angleTurns);
+}
+```
+
+The configuration is a captureless lambda that returns a `GravityBuilder`. The number type is `float` or `double`.
+
+## The equation
+
+A point mass `m` at the distance `l` from the joint is pulled down by its weight `m g`. With the angle `theta` of the link measured from the horizontal, and `phi = 2 pi theta`, the horizontal distance of the mass from the joint is `l cos(phi)`. The moment of the weight about the joint is the weight times that distance:
+
+    tau_g(theta) = m g l cos(2 pi theta)
+
+`m` is the link mass in kg, `l` the distance from the joint to the centre of mass in m, and `g` the standard acceleration due to gravity, 9.80665 m/s^2 (980.665 cm/s^2, the value the 3rd CGPM of 1901 adopted, declaration 2, item 3, of the BIPM). The result is in N m. The angle is in turns, the loop's unit, and the cosine is the one of `Trig.h`, evaluated at `2 pi` times the turns. The torque is zero when the link is vertical (a quarter turn from the horizontal) and reverses when it is past that.
+
+## Configuration
+
+Each module is a builder call. A module that is not called is absent from the object and from the image.
+
+| Call | Meaning | Unit |
+|---|---|---|
+| `Link(mass, length)` | One link: its mass and the distance from the joint to its centre of mass. Required | kg, m; both positive |
+| `Offset(torque)` | A constant torque added to the gravity torque, for a spring or a counterweight | N m |
+
+The rules are checked on the finished builder. A compensation needs a `Link`, and the mass and the length of the link must be positive. Each message names this class.
+
+The largest configuration adds the offset:
+
+```cpp
+#include <Utilities/Math/Compensation/Gravity/Gravity.h>
+
+
+using GravityOffset = Compensation::Gravity<+[] {
+	return Compensation::GravityBuilder<float>()
+		.Link(0.5f, 0.1f)
+		.Offset(0.2f);
+}>;
+```
+
+## Use
+
+The torque is an N m value, which is fed forward to the loop that holds the link:
+
+```cpp
+#include <Utilities/Math/Compensation/Gravity/Gravity.h>
+
+
+using GravityOffset = Compensation::Gravity<+[] {
+	return Compensation::GravityBuilder<float>()
+		.Link(0.5f, 0.1f)
+		.Offset(0.2f);
+}>;
+
+
+float Command(const GravityOffset& gravity, float angleTurns, float pidOutput) {
+	const float feedforward = gravity.Torque(angleTurns);
+
+	return feedforward + pidOutput;
+}
+```
+
+## Size
+
+The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The RAM is zero in every row: the block has no state.
+
+| Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) |
+|---|---|---|---|
+| `Link(0.5f, 0.1f)` | 352 | 836 | 2444 |
+| `Link(0.5f, 0.1f).Offset(0.2f)` | 360 | 848 | 2456 |
+
+The offset adds 8 bytes of hard-float code, and 12 bytes in the soft-float rows: one add of the constant. The cosine is the one of `Trig.h`, and most of each row is that shared float code.
