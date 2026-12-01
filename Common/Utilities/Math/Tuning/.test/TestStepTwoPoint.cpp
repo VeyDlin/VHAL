@@ -56,7 +56,7 @@ void CheckFineFloat() {
 	using Identifier = Tuning::StepTwoPoint<+[] {
 		return Tuning::StepTwoPointBuilder<float>()
 			.Step(1.0f)
-			.Period(0.01f)
+			.FixedRate(100.0f)
 			.Samples(fineSamples)
 			.Tail(100);
 	}>;
@@ -76,7 +76,7 @@ void CheckCoarseFloat() {
 	using Identifier = Tuning::StepTwoPoint<+[] {
 		return Tuning::StepTwoPointBuilder<float>()
 			.Step(1.0f)
-			.Period(0.1f)
+			.FixedRate(10.0f)
 			.Samples(coarseSamples)
 			.Tail(10);
 	}>;
@@ -92,11 +92,32 @@ void CheckCoarseFloat() {
 }
 
 
+// The model is in seconds over the rate: the same record at half the rate is twice as long in time, so tau and the dead time double.
+void CheckRateScales() {
+	using Identifier = Tuning::StepTwoPoint<+[] {
+		return Tuning::StepTwoPointBuilder<float>()
+			.Step(1.0f)
+			.FixedRate(5.0f)
+			.Samples(coarseSamples)
+			.Tail(10);
+	}>;
+
+	Identifier identifier;
+	Feed(identifier, 0.1, coarseSamples);
+	VHAL_CHECK(identifier.State() == Tuning::StepTwoPointState::done);
+
+	Tuning::Fopdt<float> model = identifier.Model();
+	VHAL_CHECK_NEAR(model.gain, 2.0, 2e-5);
+	VHAL_CHECK_NEAR(model.timeConstant, 2.0, 2.0 * 4.3e-3);
+	VHAL_CHECK_NEAR(model.deadTime, 1.0, 2.0 * 5.9e-3);
+}
+
+
 void CheckFineDouble() {
 	using Identifier = Tuning::StepTwoPoint<+[] {
 		return Tuning::StepTwoPointBuilder<double>()
 			.Step(1.0)
-			.Period(0.01)
+			.FixedRate(100.0)
 			.Samples(fineSamples)
 			.Tail(100);
 	}>;
@@ -117,7 +138,7 @@ void CheckInvalid() {
 	using Identifier = Tuning::StepTwoPoint<+[] {
 		return Tuning::StepTwoPointBuilder<float>()
 			.Step(1.0f)
-			.Period(0.1f)
+			.FixedRate(10.0f)
 			.Samples(coarseSamples)
 			.Tail(10);
 	}>;
@@ -146,7 +167,7 @@ void CheckAfterDone() {
 	using Identifier = Tuning::StepTwoPoint<+[] {
 		return Tuning::StepTwoPointBuilder<float>()
 			.Step(1.0f)
-			.Period(0.1f)
+			.FixedRate(10.0f)
 			.Samples(coarseSamples)
 			.Tail(10);
 	}>;
@@ -166,6 +187,7 @@ void CheckAfterDone() {
 int main() {
 	CheckFineFloat();
 	CheckCoarseFloat();
+	CheckRateScales();
 	CheckFineDouble();
 	CheckInvalid();
 	CheckAfterDone();

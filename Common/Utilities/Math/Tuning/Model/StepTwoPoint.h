@@ -10,13 +10,13 @@
 namespace Tuning {
 
 
-// The configuration of a two-point step identification. Step is the size of the step, Period the time between two samples (in the
-// unit of the time constant the model will have), Samples the number of samples of the record, and Tail the number of the last samples
+// The configuration of a two-point step identification. Step is the size of the step, FixedRate the sample rate in hertz (the model is in seconds over it), Samples the number of samples of the
+// record, and Tail the number of the last samples
 // that give the final value. The record starts at the instant of the step, so its first sample is the baseline. Filter declares that
 // the samples pass a filter; the two-point method reads the filter's lag as dead time, so such a configuration is refused.
 //
 //   using Identifier = Tuning::StepTwoPoint<+[] {
-//       return Tuning::StepTwoPointBuilder<float>().Step(1.0f).Period(0.1f).Samples(150).Tail(10);
+//       return Tuning::StepTwoPointBuilder<float>().Step(1.0f).FixedRate(10.0f).Samples(150).Tail(10);
 //   }>;
 template<std::floating_point T>
 class StepTwoPointBuilder {
@@ -26,17 +26,17 @@ public:
 
 private:
 	T stepValue{};
-	T periodValue{};
+	T rateValue{};
 	T filterValue{};
 	uint32 samplesValue = 0;
 	uint32 tailValue = 0;
 	bool hasStep = false;
-	bool hasPeriod = false;
+	bool hasRate = false;
 	bool hasSamples = false;
 	bool hasTail = false;
 	bool hasFilter = false;
 	bool stepRepeated = false;
-	bool periodRepeated = false;
+	bool rateRepeated = false;
 	bool samplesRepeated = false;
 	bool tailRepeated = false;
 	bool filterRepeated = false;
@@ -52,11 +52,11 @@ public:
 	}
 
 
-	// The time between two samples.
-	constexpr StepTwoPointBuilder& Period(T ticks) {
-		periodRepeated = periodRepeated || hasPeriod;
-		periodValue = ticks;
-		hasPeriod = true;
+	// The sample rate in hertz. The time constant and the dead time are counts of samples over this rate, in seconds.
+	constexpr StepTwoPointBuilder& FixedRate(T hertz) {
+		rateRepeated = rateRepeated || hasRate;
+		rateValue = hertz;
+		hasRate = true;
 		return *this;
 	}
 
@@ -93,8 +93,8 @@ public:
 	}
 
 
-	constexpr bool HasPeriod() const {
-		return hasPeriod;
+	constexpr bool HasRate() const {
+		return hasRate;
 	}
 
 
@@ -118,8 +118,8 @@ public:
 	}
 
 
-	constexpr bool PeriodRepeated() const {
-		return periodRepeated;
+	constexpr bool RateRepeated() const {
+		return rateRepeated;
 	}
 
 
@@ -143,8 +143,8 @@ public:
 	}
 
 
-	constexpr T PeriodValue() const {
-		return periodValue;
+	constexpr T RateValue() const {
+		return rateValue;
 	}
 
 
@@ -188,26 +188,27 @@ public:
 private:
 	static constexpr decltype(Make()) config = Make();
 	static constexpr bool hasStep = config.HasStep();
-	static constexpr bool hasPeriod = config.HasPeriod();
+	static constexpr bool hasRate = config.HasRate();
 	static constexpr bool hasSamples = config.HasSamples();
 	static constexpr bool hasTail = config.HasTail();
 	static constexpr bool hasFilter = config.HasFilter();
 	static constexpr Real stepLimit = config.StepValue();
-	static constexpr Real periodLimit = config.PeriodValue();
+	static constexpr Real rateLimit = config.RateValue();
+	static constexpr Real periodLimit = rateLimit > Real(0) ? Real(1) / rateLimit : Real(0);
 	static constexpr bool stepFinite = std::isfinite(stepLimit);
-	static constexpr bool periodFinite = std::isfinite(periodLimit);
+	static constexpr bool rateFinite = std::isfinite(rateLimit);
 
 	static_assert(hasStep, "StepTwoPoint: give a Step");
-	static_assert(hasPeriod, "StepTwoPoint: give a Period");
+	static_assert(hasRate, "StepTwoPoint: give a FixedRate");
 	static_assert(hasSamples, "StepTwoPoint: give Samples");
 	static_assert(hasTail, "StepTwoPoint: give a Tail");
 	static_assert(!config.StepRepeated(), "StepTwoPoint: give Step once");
-	static_assert(!config.PeriodRepeated(), "StepTwoPoint: give Period once");
+	static_assert(!config.RateRepeated(), "StepTwoPoint: give FixedRate once");
 	static_assert(!config.SamplesRepeated(), "StepTwoPoint: give Samples once");
 	static_assert(!config.TailRepeated(), "StepTwoPoint: give Tail once");
 	static_assert(!config.FilterRepeated(), "StepTwoPoint: give Filter once");
 	static_assert(!hasStep || (stepFinite && stepLimit != Real(0)), "StepTwoPoint: the step must be finite and not zero");
-	static_assert(!hasPeriod || (periodFinite && periodLimit > Real(0)), "StepTwoPoint: the period must be finite and above zero");
+	static_assert(!hasRate || (rateFinite && rateLimit > Real(0)), "StepTwoPoint: the fixed rate must be finite and above zero");
 	static_assert(!hasSamples || config.SamplesValue() >= 8, "StepTwoPoint: Samples needs at least eight samples");
 	static_assert(!hasSamples || config.SamplesValue() <= 4096, "StepTwoPoint: Samples must be at most 4096");
 	static_assert(!hasSamples || !hasTail || (config.TailValue() >= 1 && config.TailValue() * 2 <= config.SamplesValue()),
@@ -259,7 +260,7 @@ public:
 	}
 
 
-	// The model of a done identification: the gain, the time constant and the dead time, in the unit of the period. The state must be
+	// The model of a done identification: the gain, the time constant and the dead time, in seconds. The state must be
 	// done.
 	Fopdt<Real> Model() const {
 		SystemAssert(state == StepTwoPointState::done);

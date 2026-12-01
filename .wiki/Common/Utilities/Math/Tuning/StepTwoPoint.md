@@ -18,13 +18,13 @@ Smallest:
 using Identifier = Tuning::StepTwoPoint<+[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
-		.Period(0.1f)
+		.FixedRate(10.0f)
 		.Samples(8)
 		.Tail(1);
 }>;
 ```
 
-Turns on: a unit step, a sample period of 0.1 (the unit of the time constant), a record of 8 samples, and a final value from the last sample.
+Turns on: a unit step, a sample rate of 10 hertz (the model comes out in seconds), a record of 8 samples, and a final value from the last sample.
 
 Typical, with a ten-sample tail:
 
@@ -34,7 +34,7 @@ Typical, with a ten-sample tail:
 using Identifier = Tuning::StepTwoPoint<+[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
-		.Period(0.1f)
+		.FixedRate(10.0f)
 		.Samples(150)
 		.Tail(10);
 }>;
@@ -43,12 +43,12 @@ using Identifier = Tuning::StepTwoPoint<+[] {
 | Call | Meaning |
 |---|---|
 | `Step(size)` | The size of the step. The gain is the change of the output divided by this size. |
-| `Period(ticks)` | The time between two samples. The time constant and the dead time come out in this unit. |
+| `FixedRate(hertz)` | The sample rate. The time constant and the dead time come out in seconds, as the sample counts over this rate. |
 | `Samples(count)` | The number of samples of the record, from 8 to 4096. The record is held in the identifier. |
 | `Tail(count)` | The last samples whose mean is the final value: from one to half of `Samples`. |
 | `Filter(cutoff)` | Refused. A filtered record is identified by the least-squares fit, not by the two-point method, because the two-point method reads the lag of the filter as dead time. |
 
-The configuration refuses, at compile time, a missing call, a call given twice, a step that is not finite or is zero, a period that is not finite or not above zero, fewer than eight samples, more than 4096 samples, a tail outside its range, and a filter. The messages start with `StepTwoPoint: `.
+The configuration refuses, at compile time, a missing call, a call given twice, a step that is not finite or is zero, a fixed rate that is not finite or not above zero, fewer than eight samples, more than 4096 samples, a tail outside its range, and a filter. The messages start with `StepTwoPoint: `.
 
 ## Use
 
@@ -60,7 +60,7 @@ The samples are pushed in order, from the instant of the step: the first sample 
 using Identifier = Tuning::StepTwoPoint<+[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
-		.Period(0.1f)
+		.FixedRate(10.0f)
 		.Samples(150)
 		.Tail(10);
 }>;

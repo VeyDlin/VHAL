@@ -5,7 +5,7 @@
 // Without the size of the step the gain has no unit, so the configuration is refused.
 using Rejected = Tuning::StepTwoPoint<+[] {
 	return Tuning::StepTwoPointBuilder<float>()
-		.Period(0.1f)
+		.FixedRate(10.0f)
 		.Samples(150)
 		.Tail(10);
 }>;

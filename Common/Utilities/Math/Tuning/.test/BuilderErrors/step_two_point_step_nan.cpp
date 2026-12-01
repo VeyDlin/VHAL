@@ -7,7 +7,7 @@
 using Rejected = Tuning::StepTwoPoint<+[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(std::numeric_limits<float>::quiet_NaN())
-		.Period(0.1f)
+		.FixedRate(10.0f)
 		.Samples(150)
 		.Tail(10);
 }>;

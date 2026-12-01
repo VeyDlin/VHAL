@@ -6,7 +6,7 @@
 using Rejected = Tuning::StepTwoPoint<+[] {
 	return Tuning::StepTwoPointBuilder<float>()
 		.Step(1.0f)
-		.Period(0.1f)
+		.FixedRate(10.0f)
 		.Samples(150)
 		.Samples(200)
 		.Tail(10);
