@@ -234,8 +234,8 @@ The cost of the two forms, measured per operation on a Cortex-M4 (`-Os`) with th
 
 | Operation | Single core: text (`dmb`) | Multi core: text (`dmb`) |
 |---|---:|---:|
-| `Push(value)` | 38 (0) | 46 (2) |
-| `TryPop(out)` | 40 (0) | 48 (2) |
+| `Push(value)` | 34 (0) | 42 (2) |
+| `TryPop(out)` | 36 (0) | 44 (2) |
 
 The multi-core form adds two barrier instructions of 4 bytes each to each operation: an acquire load of the other index and a release store of its own.
 
@@ -265,22 +265,22 @@ In locked mode the caller makes sure that no other context pops or drops the ele
 
 ### Cost of the Modes
 
-Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -fno-exceptions -fno-rtti -ffunction-sections`, once per optimisation and per CPU, with the single-core form of a singleWriter ring. The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
+Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror`, once per optimisation and per CPU (the Cortex-M4 with `-mfpu=fpv4-sp-d16 -mfloat-abi=hard`), with the single-core form of a singleWriter ring. The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
 
-Each cell is the ring's figure, then the figure of the same operation in a hand-written ring of the same mode and the same ordering. The hand-written ring has a bool-returning `Pop(out)` in place of `Pop()` and `TryPop(out)`.
+Each cell is the text in bytes of the operation of the ring, as the method above measures it.
 
 | Mode | Operation | Cortex-M0+ `-Os` | Cortex-M4 `-Os` | Cortex-M0+ `-O2` | Cortex-M4 `-O2` |
 |---|---|---:|---:|---:|---:|
-| `locked`, `callerLocked` | `Push(value)` | 30 / 34 | 32 / 40 | 32 / 36 | 32 / 40 |
-| `locked`, `callerLocked` | `Front()` and `Drop(1)` | 32 / 38 | 36 / 46 | 40 / 52 | 34 / 44 |
-| `locked`, `callerLocked` | `Pop()` | 34 / 34 | 36 / 40 | 50 / 44 | 34 / 40 |
-| `locked`, `callerLocked` | `TryPop(out)` | 32 / 34 | 36 / 40 | 40 / 44 | 34 / 40 |
-| `singleWriter` | `Push(value)` | 38 / 38 | 38 / 36 | 46 / 44 | 38 / 40 |
-| `singleWriter` | `Front()` and `Drop(1)` | 70 / 70 | 68 / 74 | 90 / 98 | 68 / 74 |
-| `singleWriter` | `Pop()` | 42 / 40 | 40 / 38 | 42 / 40 | 40 / 38 |
-| `singleWriter` | `TryPop(out)` | 42 / 40 | 40 / 38 | 42 / 40 | 40 / 38 |
+| `locked`, `callerLocked` | `Push(value)` | 28 | 28 | 32 | 32 |
+| `locked`, `callerLocked` | `Front()` and `Drop(1)` | 32 | 32 | 40 | 32 |
+| `locked`, `callerLocked` | `Pop()` | 34 | 32 | 36 | 32 |
+| `locked`, `callerLocked` | `TryPop(out)` | 32 | 32 | 40 | 32 |
+| `singleWriter` | `Push(value)` | 34 | 34 | 40 | 40 |
+| `singleWriter` | `Front()` and `Drop(1)` | 66 | 62 | 88 | 64 |
+| `singleWriter` | `Pop()` | 34 | 36 | 40 | 40 |
+| `singleWriter` | `TryPop(out)` | 34 | 36 | 40 | 40 |
 
-`Pop()` returns a `Result<uint8>`, and the hand reference returns a `bool`, so the `Pop()` cells carry the cost of the `Result` return. `locked` and `callerLocked` have the same figures, because the critical section is the only difference between them and a stubbed section is empty. The singleWriter `Front()` and `Drop(1)` is the largest operation of the table in every build.
+`Pop()` returns a `Result<uint8>`, so its cells carry the cost of that return. `locked` and `callerLocked` have the same figures, because the critical section is the only difference between them and a stubbed section is empty. The singleWriter `Front()` and `Drop(1)` is the largest operation of the table in every build.
 
 ### RingBuffer API Reference
 
