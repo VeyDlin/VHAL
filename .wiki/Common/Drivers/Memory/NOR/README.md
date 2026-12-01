@@ -1,0 +1,148 @@
+# SPI NOR Flash
+
+A serial NOR chip (Winbond W25Q family and the W25M stacked parts) behind the raw flash contract (`IRawFlash`). The driver runs on the memory bus (`IFlashBus`), so the same code runs on the plain SPI bus now and on a quad or octal bus later.
+
+Headers:
+
+- `#include <Drivers/Memory/NOR/SpiNor.h>`: the driver and its address policies
+- `#include <Drivers/Memory/NOR/SpiNorChip.h>`: the description of a part
+- `#include <Drivers/Memory/NOR/IC/W25Q128JV.h>` and `IC/W25M512JW.h`: the parts of this build
+
+## Naming the part
+
+The user names the part. The driver does not guess it from the chip, and `Init` refuses an ID that does not match:
+
+```cpp
+#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/NOR/IC/W25Q128JV.h>
+
+// Adapter is the port's SPI adapter, or any class with Continuous, WriteArray and ReadArray.
+template<typename Adapter>
+ResultStatus StartErase(Adapter& spi) {
+	SpiFlashBus<Adapter> bus(spi);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+
+	ResultStatus status = flash.Init();
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	return flash.Erase(RawFlashAddress{});
+}
+```
+
+A part is a `SpiNorChip`: its ID bytes, its capacity, its die count, and the maxima of its operations. A part with no maximum read from its datasheet has a 0 there, and the driver then gives that operation no bound of its own.
+
+`Init` returns:
+
+| Result | Meaning |
+|--------|---------|
+| `ok` | The ID is the named part's. The geometry is set |
+| `notExist` | No part answers (the ID is all `FF` or all `00`) |
+| `notRecognized` | A part answers, and its ID is not the named part's |
+| `notSupported` | The part is outside the address policy's capacity range |
+| `invalidParameter` | No part is named, or the chip index is not on the bus |
+
+## Address policies
+
+The policy is a type argument, so a build names only the opcodes it uses:
+
+| Policy | Opcodes | Capacity |
+|--------|---------|----------|
+| `SpiNor<Address3>` | 3-byte: read 03h, fast read 0Bh, program 02h, sector erase 20h | up to 16 MiB |
+| `SpiNor<Address4>` | 4-byte: read 13h, fast read 0Ch, program 12h, sector erase 21h | above 16 MiB, up to 4 GiB |
+
+The driver never switches the address mode (B7h and E9h are not sent) and never writes the extended address register, so the 4-byte opcodes are used on every part above 16 MiB. A 32 KB erase has no 4-byte code on these parts, so the driver has no 32 KB erase.
+
+## Operations
+
+| Method | Starts or does | Ends with |
+|--------|----------------|-----------|
+| `Read(address, data)` | Fast read of any range inside the part. Waits for a running operation first | Returns when the data is in `data` |
+| `Program(address, data)` | Write enable, then page program. The range must lie inside one 256-byte page | `WaitReady` |
+| `Erase(address)` | Write enable, then the 4 KB sector erase. The address must start a sector | `WaitReady` |
+| `EraseAll()` | The chip erase of a single-die part. `notSupported` on a stacked part | `WaitReady` |
+| `IsBusy()` | Reads the BUSY bit of the operation the driver started | `false` when none runs |
+| `WaitReady(timeoutMs)` | Polls the BUSY bit | `ok`, or `timeout` when the part does not finish in time |
+
+A `Program` or `Erase` returns once the part accepts the command. A caller that must not wait for a long erase polls with `WaitReady(0)` or `IsBusy()`. Every command waits, up to the operation's bound, for the operation the driver started before it, so the part never receives a command while it is busy. `Config::busyTimeoutMs` sets one bound for every operation; 0 uses the part's maximum.
+
+```cpp
+#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/NOR/IC/W25Q128JV.h>
+#include <array>
+
+// Erases the sector at zero and programs one page into it. The waits are the part's maxima: 400 ms for a 4 KB erase, and the page
+// program bound of the caller (the W25Q128JV page program maximum is not in its datasheet extract, so it is the caller's to set).
+template<typename Flash>
+ResultStatus EraseAndProgram(Flash& flash, std::span<const uint8> page) {
+	ResultStatus status = flash.Erase(RawFlashAddress{});
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	status = flash.WaitReady(400);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	status = flash.Program(RawFlashAddress{}, page);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	return flash.WaitReady(3);
+}
+```
+
+## Stacked parts (die select)
+
+A stacked part such as the W25M512JW has equal dies, each of which is a part of its own. Only one die is active on the bus, and the active die is the one the last `C2h` selected. After power-up and after a reset, die 0 is active.
+
+The driver sends `C2h` with the die index before each access to that die, and it keeps no die state, because the selected die after an MCU reset is not known. A read that crosses a die edge is split into one command per die. A single-die part gets no `C2h`.
+
+```cpp
+#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/NOR/IC/W25M512JW.h>
+
+// The second die of the W25M512JW starts at its die size: 32 MiB of 64 MiB. Its address is the die-local address.
+template<typename Adapter>
+ResultStatus ReadSecondDie(SpiNor<Address4>& flash, std::span<uint8> data) {
+	const uint32 secondDie = 32u * 1024u * 1024u;
+	RawFlashAddress address;
+	address.unit = secondDie;
+	return flash.Read(address, data);
+}
+```
+
+`EraseAll` on a stacked part is `notSupported`: erase each die's sectors, or erase the active die with `C2h` and the chip-erase command of the part.
+
+## Power and reset
+
+- `PowerDown()` sends B9h. Until `Wake()`, the part ignores every command but the release.
+- `Wake()` sends ABh and waits the release time (30 us).
+- `Reset()` sends 66h and then 99h, back to back, and waits the reset time (30 us). The part returns to its power-up state, with die 0 active.
+
+## Limits
+
+- The write protection bits (block protect, top and bottom, sector) are not read or set by this driver. A write into a protected range is not refused here.
+- The Winbond JV parts above 16 MiB other than the W25M512JW are not in the table. Each is added with its ID, capacity, die count and maxima read from its datasheet.
+- A serial NOR part above 4 GiB is refused by `Init` (`notSupported`).
+
+## Size
+
+Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each row is the cost of its program over a program with the same entry and no driver, in bytes:
+
+| Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
+|---------|---------------:|--------------:|----------------:|---------------:|
+| Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
+| `SpiNor<Address3>` on the plain bus | 2888 | 400 | 3084 | 400 |
+| `SpiNor<Address3>` with the 512 B block adapter | 3848 | 4604 | 4144 | 4604 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 4260 | 400 | 4392 | 400 |
+
+The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1372 bytes on Cortex-M4 and 1308 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code.
+
+The RAM of the driver rows (400 bytes) is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or a driver pulls in once an object of the class is created. The raw contract alone has no such object and no RAM.

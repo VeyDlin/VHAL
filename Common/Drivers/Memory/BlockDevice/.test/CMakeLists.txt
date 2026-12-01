@@ -20,3 +20,5 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
+
+vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/RawFlash.md)

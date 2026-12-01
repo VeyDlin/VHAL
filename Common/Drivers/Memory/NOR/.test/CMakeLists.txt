@@ -23,3 +23,5 @@ vhal_headers(
     -Wconversion)
 
 vhal_size(size/Size.cmake)
+
+vhal_check(CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/NOR)

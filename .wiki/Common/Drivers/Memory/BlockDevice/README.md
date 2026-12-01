@@ -6,6 +6,7 @@ Headers:
 
 - `#include <Drivers/Memory/BlockDevice/IBlockDevice.h>`: the interface
 - `#include <Drivers/Memory/BlockDevice/RamBlockDevice.h>`: a medium in RAM
+- `#include <Drivers/Memory/BlockDevice/RawFlashBlockDevice.h>`: a medium on a raw flash part, with a 4 KB write-back buffer (see [Raw Flash Block Device](RawFlash.md))
 
 ## Interface
 

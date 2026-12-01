@@ -16,3 +16,5 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
+
+vhal_check(../../../Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Interface/FlashBus)
