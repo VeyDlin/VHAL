@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
@@ -63,6 +64,43 @@ constexpr std::array<ModbusViewSlot, sizeof...(Indexes)> ModbusViewSlotsOf(std::
 }
 
 
+// The overlap check: two placed entries of one table may not share a Modbus address.
+template<std::size_t Size>
+constexpr bool ModbusViewCheck(const std::array<ModbusViewSlot, Size>& slots) {
+	for (std::size_t first = 0; first < Size; first++) {
+		for (std::size_t second = first + 1; second < Size; second++) {
+			const ModbusViewSlot& left = slots[first];
+			const ModbusViewSlot& right = slots[second];
+			bool overlap = left.hasModbus && right.hasModbus && left.table == right.table && left.address < right.address + right.count && right.address < left.address + left.count;
+			Require<"RegisterMap: two view entries overlap in the same table at one Modbus address">(!overlap);
+		}
+	}
+	return true;
+}
+
+
+// The bit at index of a value: an element of an array, or the scalar itself.
+template<typename Value>
+constexpr bool ModbusViewBitOf(const Value& value, [[maybe_unused]] std::size_t index) {
+	if constexpr (RegisterMapShape<Value>::isArray) {
+		return value[index];
+	} else {
+		return value;
+	}
+}
+
+
+// Sets the bit at index of a value: an element of an array, or the scalar itself.
+template<typename Value>
+constexpr void ModbusViewSetBit(Value& value, [[maybe_unused]] std::size_t index, bool bit) {
+	if constexpr (RegisterMapShape<Value>::isArray) {
+		value[index] = bit;
+	} else {
+		value = bit;
+	}
+}
+
+
 template<typename Bound>
 struct ModbusView {
 	static_assert(BoundRegisterMap<Bound>, "RegisterMap: the view needs a bound map (a RegisterMapBinding with a source for every value), not a description");
@@ -70,11 +108,10 @@ struct ModbusView {
 	using ListType = typename Bound::Merged::ListType;
 
 	static constexpr std::size_t entryCount = Bound::count;
+	static constexpr std::size_t slotCount = entryCount;
 	static constexpr std::size_t wordLimit = 125;
-
-
-private:
 	static constexpr std::array<ModbusViewSlot, entryCount> slots = ModbusViewSlotsOf<Bound>(std::make_index_sequence<entryCount>{});
+	static constexpr bool checked = ModbusViewCheck(slots);
 
 
 public:
@@ -142,6 +179,9 @@ public:
 		if (out.size() > wordLimit) {
 			return ResultStatus::invalidParameter;
 		}
+		if (table != RegisterTable::Holding && table != RegisterTable::Input) {
+			return ResultStatus::notSupported;
+		}
 
 		std::array<uint8, 2 * wordLimit> bytes{};
 		std::span<uint8> part(bytes.data(), 2 * out.size());
@@ -172,7 +212,148 @@ public:
 	}
 
 
+	// Reads out.size() coils or discrete inputs from address, one bool each. A register table is notSupported.
+	static ResultStatus ReadBits(RegisterTable table, uint16 address, std::span<bool> out) {
+		if (table != RegisterTable::Coil && table != RegisterTable::Discrete) {
+			return ResultStatus::notSupported;
+		}
+
+		std::size_t start = address;
+		ResultStatus status = Cover(table, start, out.size(), false);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Walk(table, start, out.size(), [&](const auto& entry, std::size_t first, std::size_t last) {
+			ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
+				out[position - start] = bit;
+			});
+			return ResultStatus::ok;
+		});
+	}
+
+
+	// Writes values to quantity coils from address, one bool each. Only the coil table is writable. The whole request is checked
+	// before any write, as WriteBytes does.
+	static ResultStatus WriteBits(RegisterTable table, uint16 address, std::span<const bool> values) {
+		return WriteBitsWith(table, address, values.size(), [&](std::size_t position) {
+			return values[position - address];
+		});
+	}
+
+
+	// Packs quantity coils or discrete inputs from address into out, least significant bit first. out holds at least (quantity + 7) / 8
+	// bytes, and its bytes are cleared first. Each entry is read once.
+	static ResultStatus ReadPackedBits(RegisterTable table, uint16 address, std::size_t quantity, std::span<uint8> out) {
+		if (table != RegisterTable::Coil && table != RegisterTable::Discrete) {
+			return ResultStatus::notSupported;
+		}
+		std::size_t byteCount = (quantity + 7) / 8;
+		if (out.size() < byteCount) {
+			return ResultStatus::invalidParameter;
+		}
+
+		std::size_t start = address;
+		ResultStatus status = Cover(table, start, quantity, false);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		for (std::size_t index = 0; index < byteCount; index++) {
+			out[index] = 0;
+		}
+		return Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+			ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
+				std::size_t index = position - start;
+				if (bit) {
+					out[index / 8] = static_cast<uint8>(out[index / 8] | (1U << (index % 8)));
+				}
+			});
+			return ResultStatus::ok;
+		});
+	}
+
+
+	// Writes quantity coils from address, from packed bits (least significant bit first). packed holds at least (quantity + 7) / 8 bytes.
+	static ResultStatus WritePackedBits(RegisterTable table, uint16 address, std::size_t quantity, std::span<const uint8> packed) {
+		if (packed.size() < (quantity + 7) / 8) {
+			return ResultStatus::invalidParameter;
+		}
+		return WriteBitsWith(table, address, quantity, [&](std::size_t position) {
+			std::size_t index = position - address;
+			return ((packed[index / 8] >> (index % 8)) & 1U) != 0;
+		});
+	}
+
+
 private:
+	// Calls set(position, bit) for each coil position of an entry from first to last, in address order. The entry's value is read once.
+	template<typename Entry, typename Set>
+	static void ReadBitsOf(const Entry& entry, std::size_t first, std::size_t last, Set set) {
+		using Value = typename Entry::Value;
+		Value value = entry.source.Get();
+		for (std::size_t position = first; position < last; position++) {
+			set(position, ModbusViewBitOf(value, position - entry.address));
+		}
+	}
+
+
+	// The checks (apply false) or the checks and the set function (apply true) of the bits of an entry from first to last. bit(position)
+	// gives each new bit. A whole array is not read; a part of one is read once for the merge.
+	template<bool apply, typename Entry, typename Bit>
+	static ResultStatus BitsOf(const Entry& entry, std::size_t first, std::size_t last, Bit bit) {
+		using Value = typename Entry::Value;
+		if (!RegisterMapCanWrite(entry) || !Entry::Source::kWritable) {
+			return ResultStatus::accessError;
+		}
+
+		Value merged{};
+		if constexpr (RegisterMapShape<Value>::isArray) {
+			if (first != entry.address || last - first != RegisterMapShape<Value>::count) {
+				merged = entry.source.Get();
+			}
+		}
+		for (std::size_t position = first; position < last; position++) {
+			ModbusViewSetBit(merged, position - entry.address, bit(position));
+		}
+		if (!RegisterMapValueInRange(entry, merged) || !entry.source.Accepts(merged)) {
+			return ResultStatus::invalidData;
+		}
+		if constexpr (apply) {
+			return entry.source.Set(merged);
+		} else {
+			return ResultStatus::ok;
+		}
+	}
+
+
+	// The write of quantity bits from address: the checks over the whole request, then the set functions.
+	template<typename Bit>
+	static ResultStatus WriteBitsWith(RegisterTable table, uint16 address, std::size_t quantity, Bit bit) {
+		if (table != RegisterTable::Coil) {
+			return ResultStatus::accessError;
+		}
+
+		std::size_t start = address;
+		ResultStatus status = Cover(table, start, quantity, true);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+			return BitsOf<false>(entry, first, last, bit);
+		});
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+			return BitsOf<true>(entry, first, last, bit);
+		});
+		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
+	}
+
+
 	// The index of the slot that holds position in the table, or entryCount when none does.
 	static std::size_t FindSlot(RegisterTable table, std::size_t position) {
 		for (std::size_t index = 0; index < entryCount; index++) {

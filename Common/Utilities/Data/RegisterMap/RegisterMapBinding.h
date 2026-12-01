@@ -145,11 +145,15 @@ ResultStatus RegisterMapCheckWrite(const Entry& entry, const Source& source, std
 		return ResultStatus::badAddress;
 	}
 	if constexpr (RegisterMapShape<Value>::isArray) {
-		std::array<uint8, sizeof(Value)> current = ToBytes<order>(source.Get());
-		for (std::size_t index = 0; index < bytes.size(); index++) {
-			current[byteOffset + index] = bytes[index];
+		if (byteOffset == 0 && bytes.size() == sizeof(Value)) {
+			merged = FromBytes<order, Value>(bytes);
+		} else {
+			std::array<uint8, sizeof(Value)> current = ToBytes<order>(source.Get());
+			for (std::size_t index = 0; index < bytes.size(); index++) {
+				current[byteOffset + index] = bytes[index];
+			}
+			merged = FromBytes<order, Value>(current);
 		}
-		merged = FromBytes<order, Value>(current);
 	} else {
 		if (byteOffset != 0 || bytes.size() != sizeof(Value)) {
 			return ResultStatus::badAddress;

@@ -63,7 +63,7 @@ constexpr std::size_t ModbusReadRequestSize = 5;
 template<typename View>
 constexpr bool ModbusViewHasTable(RegisterTable table) {
 	for (std::size_t index = 0; index < View::slotCount; index++) {
-		if (View::slots[index].table == table) {
+		if (View::slots[index].hasModbus && View::slots[index].table == table) {
 			return true;
 		}
 	}
