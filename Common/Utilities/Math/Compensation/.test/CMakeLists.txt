@@ -17,3 +17,5 @@ vhal_headers(
     "${VHAL_ROOT}/Common")
 
 vhal_check(CheckWikiSnippets.cmake)
+
+vhal_size(SizeProfiles.cmake)

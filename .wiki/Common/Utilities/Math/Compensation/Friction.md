@@ -110,4 +110,11 @@ float FeedforwardCurrent(const Friction& friction, float speedTurns, float torqu
 
 ## Size
 
-The size is measured by the size probes of this folder and given in [Compensation](README.md). The probe builds the Coulomb-only and the viscous-plus-band configurations at `-Os` for Cortex-M4 with soft and hard float.
+The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM is zero in every row: the friction block has no state and calls no library function that keeps an error state.
+
+| Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) |
+|---|---|---|---|
+| `Coulomb(0.01f)` | 72 | 768 | 1440 |
+| `Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f)` | 100 | 776 | 1452 |
+
+The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The `Stribeck` and `LuGre` modules are not in this table yet: they are measured when they are added.
