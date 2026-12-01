@@ -51,9 +51,16 @@ function(vhalSizeProgram resultVar opt cpu name source)
   set(objectFile "${VHAL_WORK_DIR}/${name}.o")
   set(image "${VHAL_WORK_DIR}/${name}.elf")
 
+  # The entry is vhalSizeMain when the script sets it, otherwise the SizeMain.cpp of the script's folder.
+  if(DEFINED vhalSizeMain)
+    set(mainSource "${vhalSizeMain}")
+  else()
+    set(mainSource "${vhalSizeDir}/SizeMain.cpp")
+  endif()
+
   execute_process(
     COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-${opt}" "-mcpu=${cpu}" ${floatFlags} ${vhalSizeIncludes}
-      -c -o "${mainObject}" "${vhalSizeDir}/SizeMain.cpp"
+      -c -o "${mainObject}" "${mainSource}"
     RESULT_VARIABLE mainResult
     ERROR_VARIABLE mainErr
     OUTPUT_QUIET)
@@ -117,4 +124,68 @@ function(vhalSizeImage resultVar image)
   math(EXPR ram "${data} + ${bss}")
 
   set(${resultVar} "${text} ${ram}" PARENT_SCOPE)
+endfunction()
+
+
+# Measures every probe on every CPU, then prints the cost table of the rows: a row's cost is its probe minus its baseline, in text and RAM,
+# for each CPU. The caller sets vhalSizeDir (the folder of the probe sources, each <probe>.cpp) and vhalSizeIncludes. Arguments: the name
+# of the module for the failure message, the table's title, the CPUs, the probes, the rows ("probe|baseline|label"), and the prefix of the
+# text limits: <prefix>_<probe>_<cpu> in bytes, a probe without a limit is not checked. A failed program or an exceeded limit is counted,
+# and the table ends with FATAL_ERROR when the count is not zero.
+function(vhalSizeTable name title cpus probes rows limitPrefix)
+  set(failures 0)
+  foreach(cpu IN LISTS cpus)
+    foreach(probe IN LISTS probes)
+      vhalSizeProgram(measured Os "${cpu}" "${probe}-${cpu}" "${vhalSizeDir}/${probe}.cpp")
+      if(measured STREQUAL "failed")
+        math(EXPR failures "${failures} + 1")
+        set(measured-${probe}-${cpu} "failed")
+      else()
+        set(measured-${probe}-${cpu} "${measured}")
+      endif()
+    endforeach()
+  endforeach()
+
+  message("")
+  message("${title}")
+  message("")
+  message("| Case | M4 text | M4 RAM | M0+ text | M0+ RAM |")
+  message("|---|---:|---:|---:|---:|")
+
+  foreach(row IN LISTS rows)
+    string(REPLACE "|" ";" rowParts "${row}")
+    list(GET rowParts 0 probe)
+    list(GET rowParts 1 baseline)
+    list(GET rowParts 2 label)
+
+    set(line "| ${label}")
+    foreach(cpu IN LISTS cpus)
+      if(measured-${probe}-${cpu} STREQUAL "failed" OR measured-${baseline}-${cpu} STREQUAL "failed")
+        math(EXPR failures "${failures} + 1")
+        string(APPEND line " | failed | failed")
+        continue()
+      endif()
+
+      string(REPLACE " " ";" programParts "${measured-${probe}-${cpu}}")
+      list(GET programParts 0 programText)
+      list(GET programParts 1 programRam)
+      string(REPLACE " " ";" baseParts "${measured-${baseline}-${cpu}}")
+      list(GET baseParts 0 baseText)
+      list(GET baseParts 1 baseRam)
+      math(EXPR costText "${programText} - ${baseText}")
+      math(EXPR costRam "${programRam} - ${baseRam}")
+      string(APPEND line " | ${costText} | ${costRam}")
+
+      if(DEFINED ${limitPrefix}_${probe}_${cpu} AND costText GREATER ${limitPrefix}_${probe}_${cpu})
+        message("LIMIT EXCEEDED: ${probe} on ${cpu}: ${costText} bytes of text, the limit is ${${limitPrefix}_${probe}_${cpu}}")
+        math(EXPR failures "${failures} + 1")
+      endif()
+    endforeach()
+    string(APPEND line " |")
+    message("${line}")
+  endforeach()
+
+  if(failures GREATER 0)
+    message(FATAL_ERROR "The ${name} size table has ${failures} failed programs or exceeded limits")
+  endif()
 endfunction()
