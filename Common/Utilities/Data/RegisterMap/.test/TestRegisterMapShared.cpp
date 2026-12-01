@@ -118,6 +118,18 @@ using BusyMap = RegisterMapBinding<BusyDescription, +[] {
 }>;
 
 
+using ArrayDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::steps, std::array<uint16, 3>>().Modbus(RegisterTable::Holding, 0x0060);
+}>;
+
+
+using ArrayMap = RegisterMapBinding<ArrayDescription, +[] {
+	return BindingBuilder()
+		.Source<Value::steps>(Variable(&steps));
+}>;
+
+
 static_assert(MotorDescription::isDescribed);
 static_assert(!MotorDescription::isBound);
 static_assert(!BoundRegisterMap<MotorDescription>);
@@ -159,6 +171,11 @@ int main() {
 
 	std::array<uint8, 2> busyBytes{ 0, 1 };
 	SimCheck(BusyMap::WriteBytes<ByteOrder::big>(0x0050, 0, busyBytes) == ResultStatus::error);
+
+	// A write of no bytes to an array is refused: it is not a write of any part of the value.
+	std::array<uint8, 0> noBytes{};
+	SimCheck(ArrayMap::WriteBytes<ByteOrder::big>(static_cast<uint16>(Value::steps), 0, noBytes) == ResultStatus::badAddress);
+	SimCheck(steps[0] == 1 && steps[1] == 2 && steps[2] == 3);
 
 	std::printf("register map shared form: %d failed checks\n", simFailures);
 	return simFailures;

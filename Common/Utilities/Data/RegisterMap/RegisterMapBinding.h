@@ -154,6 +154,9 @@ ResultStatus RegisterMapCheckWrite(const Entry& entry, const Source& source, std
 	if (byteOffset > sizeof(Value) || bytes.size() > sizeof(Value) - byteOffset) {
 		return ResultStatus::badAddress;
 	}
+	if (bytes.empty()) {
+		return ResultStatus::badAddress;
+	}
 	if constexpr (RegisterMapShape<Value>::isArray) {
 		if (byteOffset == 0 && bytes.size() == sizeof(Value)) {
 			merged = FromBytes<order, Value>(bytes);
