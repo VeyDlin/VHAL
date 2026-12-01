@@ -128,7 +128,7 @@ struct TicketCancel {
 
 // One request on the responder side. The bytes hold the request body, or the final packet once the final is made. The interim part is a
 // member only when the set has interim commands, and the cancel part only when the responder answers cancels.
-template<std::size_t Bytes, bool Interim, bool Cancel>
+template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT>
 struct TicketSlot {
 	std::array<uint8, Bytes> bytes{};
 	[[no_unique_address]] std::conditional_t<Interim, TicketInterim, NoStorage> interim{};
@@ -141,14 +141,18 @@ struct TicketSlot {
 	uint8 command = 0;
 	uint8 generation = 0;
 	bool rearm = false;
+	// The peer the request came from: NoPeer in a chain without an address block.
+	[[no_unique_address]] PeerT peer{};
 };
 
 
-// A refusal waiting to be sent: the final of the request with the code.
+// A refusal waiting to be sent: the final of the request with the code, and the peer the request came from.
+template<typename PeerT>
 struct Refusal {
 	uint16 number = 0;
 	uint8 tag = 0;
 	uint8 code = 0;
+	[[no_unique_address]] PeerT peer{};
 };
 
 
@@ -156,9 +160,10 @@ struct Refusal {
 // refusals of the requests the tickets could not take and sends them in order from Process. It also holds the calls of the handlers.
 // The layer gives its plan, so a set with no ticket or no refusal has no storage for them. The command set and the handler list are the
 // layer's.
-template<typename Commands, typename HandlerSet, typename Plan>
+template<typename Commands, typename HandlerSet, typename Plan, typename MetaType = Meta>
 class ResponderOf : private BuiltInReplyHolder<Plan::replyBytes> {
 private:
+	using PeerArg = PeerArgOf<MetaType>;
 	static constexpr std::size_t ticketCount = Plan::ticketCount;
 	static constexpr std::size_t refusalCount = Plan::refusalCount;
 	static constexpr std::size_t handlerCount = Plan::handlerCount;
@@ -169,9 +174,10 @@ private:
 	static constexpr std::size_t ticketBytes = std::max(largestRequest, RequestWire::FinalHeader + largestReply);
 	static constexpr std::array<std::size_t, Commands::commandCount> onIndex = Plan::onIndex;
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
-	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels>;
+	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg>;
+	using RefusalOf = Refusal<PeerArg>;
 	std::array<Slot, ticketCount> tickets{};
-	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<Refusal, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
+	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<RefusalOf, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
 	static constexpr bool builtIns = Plan::answerPing || Plan::answerHealth;
 
 
@@ -197,7 +203,7 @@ public:
 	// Takes a REQUEST, the responder's side. A request with a reply takes a ticket, or is refused from the ring; a command with no reply runs at
 	// once, after the requests received earlier in the walk. Returns ok when the packet is consumed, busy when the refusal ring has no room
 	// for its answer in a Counted() layer (the layer counts that in refused), and the error of a packet that is not consumed.
-	ResultStatus Take(std::span<const uint8> packet) {
+	[[gnu::noinline]] ResultStatus Take(PeerArg peer, std::span<const uint8> packet) {
 		if (packet.size() < RequestWire::RequestHeader) {
 			return ResultStatus::invalidData;
 		}
@@ -211,13 +217,13 @@ public:
 
 		if constexpr (Plan::answerPing) {
 			if (id == BuiltInWire::IdPing) {
-				return TakePing(number, tag, packet);
+				return TakePing(peer, number, tag, packet);
 			}
 		}
 
 		if constexpr (Plan::answerHealth) {
 			if (id == BuiltInWire::IdHealth) {
-				return TakeHealth(number, tag);
+				return TakeHealth(peer, number, tag);
 			}
 		}
 
@@ -225,7 +231,7 @@ public:
 		bool answers = command >= Commands::commandCount || Commands::commandTable[command].level >= 3;
 		if constexpr (ticketed) {
 			RequestSection<Plan::concurrent> section;
-			Slot* open = FindTicketByNumber(number);
+			Slot* open = FindTicketByNumber(peer, number);
 			if (open != nullptr && answers) {
 				if (open->tag != tag) {
 					if constexpr (Plan::counted) {
@@ -234,14 +240,14 @@ public:
 						}
 					}
 
-					Refuse(number, tag, RequestWire::CodeBusy);
+					Refuse(peer, number, tag, RequestWire::CodeBusy);
 				}
 
 				return ResultStatus::ok;
 			}
 		}
 
-		uint8 code = AdmitByIndex(command, number, tag, packet.subspan(RequestWire::RequestHeader));
+		uint8 code = AdmitByIndex(peer, command, number, tag, packet.subspan(RequestWire::RequestHeader));
 		if (code == RequestWire::CodeOk) {
 			return ResultStatus::ok;
 		}
@@ -253,7 +259,7 @@ public:
 				}
 			}
 
-			Refuse(number, tag, code);
+			Refuse(peer, number, tag, code);
 			return ResultStatus::ok;
 		}
 
@@ -297,7 +303,7 @@ public:
 	// Takes a CANCEL. A cancel of a ticket that is received or open is recorded: the cancel handler of a cancellable command runs from Process,
 	// and a command that is not cancellable gets the cancel-refused interim. A CANCEL of a number that is not open, of another tag, or of a
 	// ticket that already has its final is dropped with no reply. The packet is consumed.
-	ResultStatus TakeCancel(std::span<const uint8> packet) {
+	ResultStatus TakeCancel(PeerArg peer, std::span<const uint8> packet) {
 		if (packet.size() < RequestWire::CancelSize) {
 			return ResultStatus::invalidData;
 		}
@@ -306,7 +312,7 @@ public:
 			RequestSection<Plan::concurrent> section;
 			uint16 number = GetLe16(packet.data() + 1);
 			uint8 tag = packet[3];
-			Slot* slot = FindTicketByNumber(number);
+			Slot* slot = FindTicketByNumber(peer, number);
 			if (slot == nullptr || slot->tag != tag) {
 				return ResultStatus::ok;
 			}
@@ -401,6 +407,19 @@ public:
 	}
 
 
+	// The send of a packet to a peer: an AddressMeta names the peer, and a Meta has none, so a chain without an address block sends as before.
+	static ResultStatus SendTo(const Outbox& outbox, PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (std::is_same_v<MetaType, Meta>) {
+			(void)peer;
+			return outbox.Send(packet);
+		} else {
+			MetaType meta{};
+			SetPeerOf(meta, peer);
+			return outbox.Send(packet, meta);
+		}
+	}
+
+
 	// Sends what one ticket has waiting, in order: its interim, the interim that refuses a cancel, and its final. A busy send keeps its packet for
 	// the next Process and ends the ticket's turn. The state is read and written inside sections; each send is made outside them, since the
 	// send may call the link.
@@ -421,7 +440,7 @@ public:
 			}
 
 			if (pending) {
-				if (outbox.Send(std::span<const uint8>(packet.data(), packet.size())) == ResultStatus::busy) {
+				if (SendTo(outbox, slot.peer, std::span<const uint8>(packet.data(), packet.size())) == ResultStatus::busy) {
 					return;
 				}
 
@@ -453,7 +472,7 @@ public:
 					packet[3] = slot.tag;
 					packet[4] = next;
 					packet[5] = RequestWire::StatusCancelRefused;
-					if (outbox.Send(std::span<const uint8>(packet.data(), packet.size())) == ResultStatus::busy) {
+					if (SendTo(outbox, slot.peer, std::span<const uint8>(packet.data(), packet.size())) == ResultStatus::busy) {
 						return;
 					}
 
@@ -474,7 +493,7 @@ public:
 		}
 
 		if (isFinal) {
-			ResultStatus status = outbox.Send(std::span<const uint8>(slot.bytes.data(), slot.length));
+			ResultStatus status = SendTo(outbox, slot.peer, std::span<const uint8>(slot.bytes.data(), slot.length));
 			if (status != ResultStatus::busy) {
 				RequestSection<Plan::concurrent> section;
 				slot.stage = TicketStage::free;
@@ -487,14 +506,14 @@ public:
 	// any other result ends it.
 	void SendResponses(const Outbox& outbox) {
 		if constexpr (refusalCount > 0) {
-			while (const Refusal* front = refusals.Front()) {
-				const Refusal& refusal = *front;
+			while (const RefusalOf* front = refusals.Front()) {
+				const RefusalOf& refusal = *front;
 				std::array<uint8, RequestWire::FinalErrorSize> packet{};
 				packet[0] = RequestWire::KindFinal;
 				PutLe16(packet.data() + 1, refusal.number);
 				packet[3] = refusal.tag;
 				packet[4] = refusal.code;
-				if (outbox.Send(std::span<const uint8>(packet.data(), packet.size())) == ResultStatus::busy) {
+				if (SendTo(outbox, refusal.peer, std::span<const uint8>(packet.data(), packet.size())) == ResultStatus::busy) {
 					return;
 				}
 
@@ -575,15 +594,16 @@ public:
 private:
 	// The refusal code of a request that is taken: 0 when it was admitted, 2, 3 or 4 when it was refused. The index of an unknown command
 	// is commandCount, and that is refused as notSupported.
-	uint8 AdmitByIndex(std::size_t command, uint16 number, uint8 tag, std::span<const uint8> body) {
-		return AdmitFrom<0>(command, number, tag, body);
+	uint8 AdmitByIndex(PeerArg peer, std::size_t command, uint16 number, uint8 tag, std::span<const uint8> body) {
+		return AdmitFrom<0>(peer, command, number, tag, body);
 	}
 
 
 	// The command at index Index admits the request, or the next index is tried; past the table the request is not supported.
 	template<std::size_t Index>
-	uint8 AdmitFrom(std::size_t command, uint16 number, uint8 tag, std::span<const uint8> body) {
+	uint8 AdmitFrom(PeerArg peer, std::size_t command, uint16 number, uint8 tag, std::span<const uint8> body) {
 		if constexpr (Index >= Commands::commandCount) {
+			(void)peer;
 			(void)command;
 			(void)number;
 			(void)tag;
@@ -591,18 +611,19 @@ private:
 			return RequestWire::CodeNotSupported;
 		} else {
 			if (command == Index) {
-				return AdmitOne<Index>(number, tag, body);
+				return AdmitOne<Index>(peer, number, tag, body);
 			}
 
-			return AdmitFrom<Index + 1>(command, number, tag, body);
+			return AdmitFrom<Index + 1>(peer, command, number, tag, body);
 		}
 	}
 
 
 	template<std::size_t Index>
-	uint8 AdmitOne(uint16 number, uint8 tag, std::span<const uint8> body) {
+	uint8 AdmitOne(PeerArg peer, uint16 number, uint8 tag, std::span<const uint8> body) {
 		constexpr std::size_t handler = onIndex[Index];
 		if constexpr (handler >= handlerCount) {
+			(void)peer;
 			(void)number;
 			(void)tag;
 			(void)body;
@@ -629,6 +650,7 @@ private:
 
 				slot->number = number;
 				slot->tag = tag;
+				slot->peer = peer;
 				slot->command = static_cast<uint8>(Index);
 				slot->length = static_cast<uint16>(length);
 				slot->generation++;
@@ -644,6 +666,7 @@ private:
 				slot->stage = TicketStage::received;
 				return RequestWire::CodeOk;
 			} else {
+				(void)peer;
 				RunReceived();
 				Runner::Call(nullptr, nullptr, number, 0, 0, body);
 				return RequestWire::CodeOk;
@@ -654,18 +677,18 @@ private:
 
 	// The built-in ping: its reply goes into the one reply buffer, which Process sends. A second ping while the buffer is unsent is refused busy,
 	// and a ping whose padding is above the layer's maximum is refused invalidData (its reply would not fit the buffer).
-	ResultStatus TakePing(uint16 number, uint8 tag, std::span<const uint8> packet) {
+	ResultStatus TakePing(PeerArg peer, uint16 number, uint8 tag, std::span<const uint8> packet) {
 		if constexpr (Plan::answerPing) {
 			if (packet.size() < BuiltInWire::PingRequest) {
 				return ResultStatus::invalidData;
 			}
 
 			if (packet.size() - BuiltInWire::PingRequest > Plan::answerPadding) {
-				return RefuseOrBusy(number, tag, RequestWire::CodeInvalidData);
+				return RefuseOrBusy(peer, number, tag, RequestWire::CodeInvalidData);
 			}
 
 			if (this->builtInReply.held) {
-				return RefuseOrBusy(number, tag, RequestWire::CodeBusy);
+				return RefuseOrBusy(peer, number, tag, RequestWire::CodeBusy);
 			}
 
 			EncodePingReply(this->builtInReply, packet);
@@ -681,10 +704,10 @@ private:
 
 	// The health request: its reply header goes into the one reply buffer, and the body waits for FillHealth in Process. A second built-in
 	// request while the buffer is unsent is refused busy, as a ping is. A request with a body has the body ignored.
-	ResultStatus TakeHealth(uint16 number, uint8 tag) {
+	ResultStatus TakeHealth(PeerArg peer, uint16 number, uint8 tag) {
 		if constexpr (Plan::answerHealth) {
 			if (this->builtInReply.held) {
-				return RefuseOrBusy(number, tag, RequestWire::CodeBusy);
+				return RefuseOrBusy(peer, number, tag, RequestWire::CodeBusy);
 			}
 
 			StartHealthReply(this->builtInReply, number, tag);
@@ -722,18 +745,32 @@ private:
 	}
 
 
-	Slot* FindTicketByNumber(uint16 number) {
+	// The ticket of a request by its number and its peer: a request number is unique per peer, so two peers may hold the same number.
+	Slot* FindTicketByNumber(PeerArg peer, uint16 number) {
 		if constexpr (ticketCount > 0) {
 			for (Slot& slot : tickets) {
-				if (slot.stage != TicketStage::free && slot.number == number) {
+				if (slot.stage != TicketStage::free && slot.number == number && PeerMatches(slot.peer, peer)) {
 					return &slot;
 				}
 			}
 		} else {
+			(void)peer;
 			(void)number;
 		}
 
 		return nullptr;
+	}
+
+
+	// True when a ticket's peer is the peer of the call. A chain without an address block has one peer, so it always matches.
+	static bool PeerMatches(PeerArg ticketPeer, PeerArg peer) {
+		if constexpr (std::is_same_v<PeerArg, NoPeer>) {
+			(void)ticketPeer;
+			(void)peer;
+			return true;
+		} else {
+			return ticketPeer == peer;
+		}
 	}
 
 
@@ -798,14 +835,14 @@ private:
 
 	// A refusal of a built-in request, with the same rule as a refusal of a served command: when the ring has no room, a Counted() layer
 	// returns busy, so the layer counts it in refused and consumes the packet; any other layer drops it without a count.
-	ResultStatus RefuseOrBusy(uint16 number, uint8 tag, uint8 code) {
+	ResultStatus RefuseOrBusy(PeerArg peer, uint16 number, uint8 tag, uint8 code) {
 		if constexpr (Plan::counted) {
 			if (RingFull()) {
 				return ResultStatus::busy;
 			}
 		}
 
-		Refuse(number, tag, code);
+		Refuse(peer, number, tag, code);
 		return ResultStatus::ok;
 	}
 
@@ -820,14 +857,15 @@ private:
 	}
 
 
-	void Refuse(uint16 number, uint8 tag, uint8 code) {
+	void Refuse(PeerArg peer, uint16 number, uint8 tag, uint8 code) {
 		if constexpr (refusalCount > 0) {
 			if (refusals.IsFull()) {
 				return;
 			}
 
-			refusals.Push(Refusal{number, tag, code});
+			refusals.Push(RefusalOf{number, tag, code, peer});
 		} else {
+			(void)peer;
 			(void)number;
 			(void)tag;
 			(void)code;

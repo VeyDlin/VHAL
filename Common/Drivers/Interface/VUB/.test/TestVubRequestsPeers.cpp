@@ -35,6 +35,7 @@ using PeerCommands = VUB::CommandSet<+[]() {
 			.Reply<PeerStatus>()
 			.Cancellable()
 			.ReplyTimeoutMs(5000)
+			.TicketTimeoutMs(60000)
 		.Command<PeerCommand::stop>()
 			.Reply<PeerStatus>()
 			.ReplyTimeoutMs(2000)
@@ -518,7 +519,132 @@ void TestFreedPeerLeavesOtherPeersOpen() {
 }
 
 
+// The responder of a layer with an address block: a ticket is bound to the peer its request came from.
+using PeerTicket = VUB::Ticket<PeerCommands, PeerCommand::start>;
+
+
+inline std::array<PeerTicket, 2> serverTickets{};
+inline std::size_t serverStarts = 0;
+inline std::size_t serverCancels = 0;
+
+
+void OnServerStart(PeerTicket ticket) {
+	if (serverStarts < serverTickets.size()) {
+		serverTickets[serverStarts] = ticket;
+	}
+
+	serverStarts++;
+}
+
+
+void OnServerCancel(PeerTicket ticket) {
+	(void)ticket;
+	serverCancels++;
+}
+
+
+using PeerServer = VUB::RequestsOf<PeerCommands, VUB::Handlers<VUB::On<PeerCommand::start, &OnServerStart>, VUB::OnCancel<PeerCommand::start, &OnServerCancel>>, VUB::RequestsOptions{.tickets = 2, .refusals = 2}, VUB::AddressMeta>;
+
+
+// What the server's outbox records of each packet it sends: the peer its meta names, and the number and tag of the packet.
+struct ServerProbe {
+	std::size_t count = 0;
+	std::array<uint8, 8> peers{};
+	std::array<uint16, 8> numbers{};
+	std::array<uint8, 8> tags{};
+};
+
+
+ResultStatus ServerProbeSend(void* owner, std::span<const uint8> packet, const VUB::Meta& meta) {
+	ServerProbe* probe = static_cast<ServerProbe*>(owner);
+	const VUB::AddressMeta& addressed = static_cast<const VUB::AddressMeta&>(meta);
+	if (probe->count < probe->peers.size()) {
+		probe->peers[probe->count] = addressed.peer;
+		probe->numbers[probe->count] = static_cast<uint16>(packet[1] | (packet[2] << 8));
+		probe->tags[probe->count] = packet[3];
+	}
+
+	probe->count++;
+	return ResultStatus::ok;
+}
+
+
+VUB::Outbox ServerProbeOutbox(ServerProbe& probe) {
+	return VUB::Outbox(&probe, &ServerProbeSend, nullptr, nullptr);
+}
+
+
+// A REQUEST of the start command with a number and a tag, and a CANCEL of the same request.
+std::array<uint8, 5> StartRequest(uint16 number, uint8 tag) {
+	return {0x01, static_cast<uint8>(PeerCommand::start), static_cast<uint8>(number & 0xFF), static_cast<uint8>(number >> 8), tag};
+}
+
+
+std::array<uint8, 4> CancelOf(uint16 number, uint8 tag) {
+	return {0x05, static_cast<uint8>(number & 0xFF), static_cast<uint8>(number >> 8), tag};
+}
+
+
+// Two peers send a request with the same number and tag: each is its own ticket, and each final goes back to the peer it came from.
+void TestResponderTicketsAreBoundToTheirPeer() {
+	PeerServer server;
+	server.SetSession(1);
+	ServerProbe probe;
+	serverStarts = 0;
+	const std::array<uint8, 5> request = StartRequest(5, 1);
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	VUB::AddressMeta fromOne;
+	fromOne.peer = 1;
+	(void)server.Take(fromZero, std::span<const uint8>(request.data(), request.size()));
+	(void)server.Take(fromOne, std::span<const uint8>(request.data(), request.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverStarts == 2);
+
+	SIM_EXPECT(serverTickets[1].Finish(PeerStatus::done) == ResultStatus::ok);
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(probe.count == 1);
+	SIM_EXPECT(probe.peers[0] == 1);
+	SIM_EXPECT(probe.numbers[0] == 5);
+
+	SIM_EXPECT(serverTickets[0].Finish(PeerStatus::done) == ResultStatus::ok);
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(probe.count == 2);
+	SIM_EXPECT(probe.peers[1] == 0);
+	SIM_EXPECT(probe.numbers[1] == 5);
+}
+
+
+// A CANCEL names the peer of its request: peer 1's CANCEL with peer 0's number and tag does not cancel peer 0's ticket, and peer 0's does.
+void TestCancelNamesItsPeer() {
+	PeerServer server;
+	server.SetSession(1);
+	ServerProbe probe;
+	serverStarts = 0;
+	serverCancels = 0;
+	const std::array<uint8, 5> request = StartRequest(7, 2);
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	VUB::AddressMeta fromOne;
+	fromOne.peer = 1;
+	(void)server.Take(fromZero, std::span<const uint8>(request.data(), request.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverStarts == 1);
+
+	const std::array<uint8, 4> cancel = CancelOf(7, 2);
+	(void)server.Take(fromOne, std::span<const uint8>(cancel.data(), cancel.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverCancels == 0);
+
+	(void)server.Take(fromZero, std::span<const uint8>(cancel.data(), cancel.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverCancels == 1);
+}
+
+
 int main() {
+	TestResponderTicketsAreBoundToTheirPeer();
+	TestCancelNamesItsPeer();
 	TestFreedPeerClosesItsRequest();
 	TestFreedPeerLeavesOtherPeersOpen();
 	TestConcurrentFinalKeepsItsPeer();

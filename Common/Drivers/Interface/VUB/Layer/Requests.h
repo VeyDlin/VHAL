@@ -529,10 +529,10 @@ public:
 
 private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
-	static_assert(!Plan::answers || !std::is_same_v<MetaType, AddressMeta>,
+	static_assert(!std::is_same_v<MetaType, AddressMeta> || (!Plan::answerPing && !Plan::answerHealth),
 		"a responder of a layer with an address block is not built yet: it has no peer");
 	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
-	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan>, NoStorage> responder{};
+	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan, MetaType>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
 
 
@@ -615,7 +615,7 @@ public:
 		}
 
 		if (packet[0] == RequestWire::KindRequest) {
-			return TakeRequest(packet);
+			return TakeRequest(meta, packet);
 		}
 
 		if (packet[0] == RequestWire::KindInterim) {
@@ -628,7 +628,7 @@ public:
 
 		if constexpr (Plan::cancellable) {
 			if (packet[0] == RequestWire::KindCancel) {
-				return TakeCancel(packet);
+				return TakeCancel(meta, packet);
 			}
 		}
 
@@ -913,13 +913,14 @@ private:
 
 	// Takes a REQUEST, the responder's side. A request with a reply takes a ticket, or is refused from the ring; a command with no reply runs at
 	// once, after the requests already received in this walk. The packet is consumed in every case that is not an error.
-	Result<Taken> TakeRequest(std::span<const uint8> packet) {
+	Result<Taken> TakeRequest(const MetaType& meta, std::span<const uint8> packet) {
 		if constexpr (!Plan::answers) {
+			(void)meta;
 			(void)packet;
 			return ResultStatus::notSupported;
 		} else {
 			static_assert(!Plan::ticketed || Value.tickets > 0, "the layer serves a command and has no tickets: give Tickets(n) with n of at least 1");
-			ResultStatus status = responder.Take(packet);
+			ResultStatus status = responder.Take(PeerArgFrom(meta), packet);
 			if constexpr (Value.counted) {
 				if (status == ResultStatus::busy) {
 					CountDrop(counts.refused);
@@ -937,12 +938,13 @@ private:
 
 
 	// Takes a CANCEL, the responder's side. The packet is consumed unless it is malformed.
-	Result<Taken> TakeCancel(std::span<const uint8> packet) {
+	Result<Taken> TakeCancel(const MetaType& meta, std::span<const uint8> packet) {
 		if constexpr (!Plan::served) {
+			(void)meta;
 			(void)packet;
 			return ResultStatus::notSupported;
 		} else {
-			ResultStatus status = responder.TakeCancel(packet);
+			ResultStatus status = responder.TakeCancel(PeerArgFrom(meta), packet);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
