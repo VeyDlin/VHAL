@@ -98,6 +98,10 @@ below the sampling period with `outOfRange`. A refused value keeps the old one.
 
 `Update` returns the estimate of the disturbance of the tick before. The state starts at rest, with a zero output and a zero input.
 
+A tick whose disturbance or command is not a finite number is skipped: an output step too large for the type at this rate, or a NaN or
+infinite command. The state and the previous output and command keep their values, and `Update` returns the held estimate, the last
+finite one, again. The next accepted tick differences against the last accepted output.
+
 ## Method
 
 The nominal model is `y' = -a y + b (u + d)`, where `u` is the input, `y` the output and `d` the disturbance in the units of `u`. The
