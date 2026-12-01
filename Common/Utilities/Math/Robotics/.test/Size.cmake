@@ -1,5 +1,5 @@
-# Measures what the differential drive costs on a Cortex-M4 (with its single-precision FPU, the hard-float ABI) and on a Cortex-M0+ (no
-# FPU, the float forms in software), in bytes. Each .cpp of size/ is one configuration: its name gives the target (m4_ or m0_). Each probe
+# Measures what each robotics block costs (the differential drive, the spline and the quintic segment) on a Cortex-M4 (with its
+# single-precision FPU, the hard-float ABI) and on a Cortex-M0+ (no FPU, the float forms in software), in bytes. Each .cpp of size/ is one configuration: its name gives the target (m4_ or m0_). Each probe
 # is linked with SizeMain.cpp, and a row is the linked image of the probe minus the image of SizeMain.cpp linked with SizeBaseline.cpp
 # for the same target. So the table gives the block and the shared library code it reaches, not the entry. Text is the flash cost, and
 # RAM is the data plus bss of the image. The script fails when a probe does not build. It prints the VHAL_SKIP marker and returns when

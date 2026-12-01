@@ -15,4 +15,9 @@ vhal_headers(
 
 vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Robotics)
 
-vhal_size(SizeDifferentialDrive.cmake)
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    "${VHAL_ROOT}/Common")
+
+vhal_size(Size.cmake)
