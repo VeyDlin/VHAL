@@ -1,4 +1,5 @@
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Disturbance/Dob.h>
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 #include <cstddef>
 
@@ -61,6 +62,38 @@ void Setup() {
 Sample Process(Sample value) {
 	loop.Update(value);
 	return loop.Speed();
+}
+#elif SIZE_CASE == 3
+using Observer = Estimation::Dob<+[] {
+	return Estimation::DobBuilder<float>().Nominal(10.0f, 100.0f).QFilter(0.001f).FixedRate(10000);
+}>;
+
+volatile float runCommand = 0.0f;
+
+Observer observer;
+
+void Setup() {
+	observer.Reset();
+}
+
+Sample Process(Sample value) {
+	return observer.Update(value, runCommand);
+}
+#elif SIZE_CASE == 4
+using Observer = Estimation::Dob<+[] {
+	return Estimation::DobBuilder<float>().Nominal(10.0f, 100.0f).QFilter(0.001f, 2).FixedRate(10000);
+}>;
+
+volatile float runCommand = 0.0f;
+
+Observer observer;
+
+void Setup() {
+	observer.Reset();
+}
+
+Sample Process(Sample value) {
+	return observer.Update(value, runCommand);
 }
 #else
 void Setup() {
