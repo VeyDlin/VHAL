@@ -317,9 +317,9 @@ public:
 		}
 
 		if constexpr (streamLink) {
-			DrainRing(now);
+			DrainRing<0>(now);
 		} else {
-			DrainQueue();
+			DrainQueue<0>();
 		}
 
 		ProcessLayers<0>(now);
@@ -1136,28 +1136,39 @@ private:
 	}
 
 
+	// The state of a port, the one a per-link function works on. A one-link chain has no port of its own: its state is the stack, so the
+	// function reads the members of the stack through an alias the compiler knows is *this (section 7.3, H1). A chain with ports
+	// returns the port's Hop here.
+	template<std::size_t Port>
+	Stack& HopOf() requires (Port == 0) {
+		return *this;
+	}
+
+
 	// Takes the received bytes out of the ring, through the framing. A byte-stream link only. A framing that uses time gets each byte with
 	// its time, and is then polled with the time of this call, so a frame that ends in silence comes out.
+	template<std::size_t Port>
 	void DrainRing(uint32 now) {
+		auto& hop = HopOf<Port>();
 		if constexpr (streamLink) {
 			if constexpr (framingTimed) {
 				uint8 value = 0;
 				uint32 stamp = 0;
-				while (timed.TryPop(value, stamp)) {
+				while (hop.timed.TryPop(value, stamp)) {
 					std::size_t length = 0;
-					FrameStatus state = std::get<framingIndex>(blocks).Push(value, stamp, rx.Span(), length);
-					HandleFrame(state, length);
+					FrameStatus state = std::get<framingIndex>(blocks).Push(value, stamp, hop.rx.Span(), length);
+					HandleFrame<Port>(state, length);
 				}
 
 				std::size_t length = 0;
-				FrameStatus state = std::get<framingIndex>(blocks).Poll(now, rx.Span(), length);
-				HandleFrame(state, length);
+				FrameStatus state = std::get<framingIndex>(blocks).Poll(now, hop.rx.Span(), length);
+				HandleFrame<Port>(state, length);
 			} else {
 				uint8 value = 0;
-				while (ring.TryPop(value)) {
+				while (hop.ring.TryPop(value)) {
 					std::size_t length = 0;
-					FrameStatus state = std::get<framingIndex>(blocks).Push(value, rx.Span(), length);
-					HandleFrame(state, length);
+					FrameStatus state = std::get<framingIndex>(blocks).Push(value, hop.rx.Span(), length);
+					HandleFrame<Port>(state, length);
 				}
 			}
 		}
@@ -1165,10 +1176,12 @@ private:
 
 
 	// Acts on what the framing reports for a byte: a packet goes up the chain, a broken frame and a frame too long are counted.
+	template<std::size_t Port>
 	void HandleFrame(FrameStatus state, std::size_t length) {
+		auto& hop = HopOf<Port>();
 		switch (state) {
 			case FrameStatus::packet:
-				ReceivePacket(rx.Span().first(length));
+				ReceivePacket(hop.rx.Span().first(length));
 				break;
 			case FrameStatus::broken:
 				Drop(&DropCounts::framingError);
@@ -1206,15 +1219,17 @@ private:
 
 
 	// Takes the received packets out of the queue. A packet link only.
+	template<std::size_t Port>
 	void DrainQueue() {
+		auto& hop = HopOf<Port>();
 		if constexpr (!streamLink) {
 			std::span<const uint8> packet;
 			uint8 flags = 0;
-			while (rxQueue.Front(packet, flags) == ResultStatus::ok) {
+			while (hop.rxQueue.Front(packet, flags) == ResultStatus::ok) {
 				std::size_t length = packet.size();
-				std::span<uint8> slot = rx.Span();
+				std::span<uint8> slot = hop.rx.Span();
 				CopyBytes(slot.data(), packet.data(), length);
-				rxQueue.Pop();
+				hop.rxQueue.Pop();
 				ReceivePacket(slot.first(length));
 			}
 		}
