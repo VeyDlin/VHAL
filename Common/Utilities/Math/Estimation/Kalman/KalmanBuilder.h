@@ -1,0 +1,102 @@
+#pragma once
+#include <Utilities/Math/Matrix/Matrix.h>
+#include <cstddef>
+
+
+// The configuration of a linear Kalman filter. The sizes come from the matrices: the transition F is N by N, so the state has N elements;
+// the measurement H is M by N, so the measurement has M elements; the control matrix B is N by K. The builder steps are typed, so each step
+// returns a type that carries the sizes it has fixed:
+//
+//     KalmanBuilder<T>  .Transition(F)  .Process(Q)  .Measurement(H, R)  [.Control(B)]
+//
+// The transition comes first, because the process noise and the measurement take their size from it. The control matrix may follow the
+// measurement, and the other modules are added in the same way. A builder value is a constant expression, so the filter is defined by a
+// lambda that returns it (see KalmanFilter.h).
+namespace Estimation {
+
+
+// The control input stage: the matrix B of N by K. With no control input there is no member, and the stage is empty.
+template<MatrixScalar T, std::size_t N, std::size_t K>
+struct KalmanControl {
+	Matrix<N, K, T> matrix;
+};
+
+
+template<MatrixScalar T, std::size_t N>
+struct KalmanControl<T, N, 0> {
+};
+
+
+// The finished model: the constant matrices of the filter, with the sizes N (state), M (measurement) and K (control input, zero when
+// there is none). The process and measurement noise are values of the model, and the filter copies them to its own storage, where they can
+// be set at run time.
+template<MatrixScalar T, std::size_t N, std::size_t M, std::size_t K>
+struct KalmanModel {
+	using Type = T;
+
+	static constexpr std::size_t stateSize = N;
+	static constexpr std::size_t measurementSize = M;
+	static constexpr std::size_t controlSize = K;
+
+	Matrix<N, N, T> transition;
+	Matrix<N, N, T> process;
+	Matrix<M, N, T> measurement;
+	Matrix<M, M, T> measurementNoise;
+	[[no_unique_address]] KalmanControl<T, N, K> control;
+
+
+	// The control input matrix B, of N rows and Inputs columns. It is set once: a model that has a control input has no second one.
+	template<std::size_t Inputs>
+	constexpr KalmanModel<T, N, M, Inputs> Control(const Matrix<N, Inputs, T>& input) const requires (K == 0 && Inputs > 0) {
+		return KalmanModel<T, N, M, Inputs>{ transition, process, measurement, measurementNoise, { input } };
+	}
+};
+
+
+// The builder's plant after Process: the transition F and the process noise Q, which the measurement step completes.
+template<MatrixScalar T, std::size_t N>
+struct KalmanPlant {
+	Matrix<N, N, T> transition;
+	Matrix<N, N, T> process;
+
+
+	// The measurement H of M rows, with the measurement noise R of M by M. A single measurement takes R as a number.
+	template<std::size_t M>
+	constexpr KalmanModel<T, N, M, 0> Measurement(const Matrix<M, N, T>& observation, const Matrix<M, M, T>& noise) const {
+		return KalmanModel<T, N, M, 0>{ transition, process, observation, noise, {} };
+	}
+
+
+	template<std::size_t M>
+	constexpr KalmanModel<T, N, M, 0> Measurement(const Matrix<M, N, T>& observation, T noise) const requires (M == 1) {
+		return Measurement(observation, Matrix<M, M, T>{{ noise }});
+	}
+};
+
+
+template<MatrixScalar T, std::size_t N>
+struct KalmanState {
+	Matrix<N, N, T> transition;
+
+
+	// The process noise Q of N by N. Its size is the state's.
+	constexpr KalmanPlant<T, N> Process(const Matrix<N, N, T>& noise) const {
+		return KalmanPlant<T, N>{ transition, noise };
+	}
+};
+
+
+// The first builder: the number type. Transition takes the state size from the transition matrix.
+template<MatrixScalar T>
+struct KalmanBuilder {
+	using Type = T;
+
+
+	template<std::size_t N>
+	constexpr KalmanState<T, N> Transition(const Matrix<N, N, T>& transition) const {
+		return KalmanState<T, N>{ transition };
+	}
+};
+
+
+}

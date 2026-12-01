@@ -1,5 +1,6 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
+#include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 #include <cstddef>
 
@@ -94,6 +95,47 @@ void Setup() {
 
 Sample Process(Sample value) {
 	return observer.Update(value, runCommand);
+}
+#elif SIZE_CASE == 5
+using Filter = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<float>()
+		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
+		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
+		.Measurement(Matrix<1, 2, float>{{1.0f, 0.0f}}, 0.01f);
+}>;
+
+Filter filter;
+
+void Setup() {
+	filter.Reset();
+}
+
+Sample Process(Sample value) {
+	filter.Predict();
+	filter.Update(value);
+	return filter.State()(0, 0);
+}
+#elif SIZE_CASE == 6
+using Filter = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<float>()
+		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
+		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
+		.Measurement(Matrix<1, 2, float>{{1.0f, 0.0f}}, 0.01f)
+		.Control(Matrix<2, 1, float>{{0.0f, 0.01f}});
+}>;
+
+volatile float runCommand = 0.0f;
+
+Filter filter;
+
+void Setup() {
+	filter.Reset();
+}
+
+Sample Process(Sample value) {
+	filter.Predict(ColumnVector<1, float>{{runCommand}});
+	filter.Update(value);
+	return filter.State()(0, 0);
 }
 #else
 void Setup() {

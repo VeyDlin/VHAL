@@ -1,0 +1,210 @@
+#pragma once
+#include <Utilities/Math/Estimation/Kalman/KalmanBuilder.h>
+#include <Utilities/Math/Matrix/Cholesky.h>
+#include <Utilities/Math/Matrix/Matrix.h>
+#include <Utilities/Math/Setters.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cstddef>
+
+
+// A linear Kalman filter of a fixed-size state, with the time update and the measurement update of the standard form. Equations of
+// Welch and Bishop, "An Introduction to the Kalman Filter", UNC TR 95-041 (updated 2004): the time update x- = F x + B u and
+// P- = F P F' + Q (eqs 1.9 and 1.10); the gain K = P- H' (H P- H' + R)^-1 (eq 1.11); the update x = x- + K (z - H x-) (eq 1.12) and
+// P = (I - K H) P- (eq 1.13). The inverse of the innovation covariance S = H P- H' + R is a division for one measurement, and a Cholesky
+// factorization (Matrix/Cholesky.h) for more.
+//
+// The filter is defined by its builder: Estimation::Kalman<+[] { return KalmanBuilder<float>().Transition(F).Process(Q)
+// .Measurement(H, R); }>. The model matrices are constants of the type, so only the state, the covariance, the gain and the two noise
+// matrices are stored, the noise matrices so that they can be set at run time.
+//
+// Per tick, without a control input, the cost is the two matrix products of the time update, and the measurement update. For a single
+// measurement the gain is one reciprocal, and the state and covariance updates are products of N by N matrices. There is no exp and no
+// libm call on this path.
+//
+// Run-time values: SetProcessNoise and SetMeasurementNoise take values that are checked and refused as ResultStatus, and a refused value
+// keeps the old one (R1). Reset sets the state and the covariance. Update returns singular, and keeps the state and the covariance, when
+// the innovation covariance is not positive definite.
+namespace Estimation {
+
+
+namespace KalmanDetail {
+
+
+// A noise matrix is refused with outOfRange when an element is not finite, and with invalidParameter when it is not symmetric, or when a
+// diagonal element is below the minimum (zero for the process noise, above zero for the measurement noise).
+template<std::size_t Size, MatrixScalar T>
+ResultStatus CheckNoise(const Matrix<Size, Size, T>& noise, bool allowZero) {
+	for (std::size_t row = 0; row < Size; row++) {
+		for (std::size_t column = 0; column < Size; column++) {
+			if (!Setters::ValueFits<T>(noise(row, column))) {
+				return ResultStatus::outOfRange;
+			}
+		}
+	}
+
+	for (std::size_t row = 0; row < Size; row++) {
+		const bool diagonalOk = allowZero ? noise(row, row) >= T{0} : noise(row, row) > T{0};
+		if (!diagonalOk) {
+			return ResultStatus::invalidParameter;
+		}
+
+		for (std::size_t column = row + 1; column < Size; column++) {
+			if (noise(row, column) != noise(column, row)) {
+				return ResultStatus::invalidParameter;
+			}
+		}
+	}
+
+	return ResultStatus::ok;
+}
+
+
+}
+
+
+// A Kalman filter whose configuration is the builder returned by Make. Predict and Update are the two steps of one tick.
+template<auto (*Make)()>
+class Kalman {
+	using Config = decltype(Make());
+	using Type = typename Config::Type;
+
+	static constexpr std::size_t stateSize = Config::stateSize;
+	static constexpr std::size_t measurementSize = Config::measurementSize;
+	static constexpr std::size_t controlSize = Config::controlSize;
+	static constexpr Config config = Make();
+
+	ColumnVector<stateSize, Type> state;
+	Matrix<stateSize, stateSize, Type> covariance;
+	Matrix<stateSize, measurementSize, Type> gain;
+	Matrix<stateSize, stateSize, Type> processNoise = config.process;
+	Matrix<measurementSize, measurementSize, Type> measurementNoise = config.measurementNoise;
+
+
+public:
+	// The time update without a control input: x- = F x, P- = F P F' + Q.
+	void Predict() requires (controlSize == 0) {
+		state = config.transition * state;
+		covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+	}
+
+
+	// The time update with a control input: x- = F x + B u, P- = F P F' + Q.
+	void Predict(const ColumnVector<controlSize, Type>& input) requires (controlSize > 0) {
+		state = config.transition * state + config.control.matrix * input;
+		covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+	}
+
+
+	// The measurement update with the measurement z of measurementSize elements. Returns singular, and keeps the state and the covariance,
+	// when the innovation covariance S = H P- H' + R is not positive definite.
+	ResultStatus Update(const ColumnVector<measurementSize, Type>& measurement) {
+		const Matrix<stateSize, measurementSize, Type> crossCovariance = covariance * config.measurement.Transposed();
+		const Matrix<measurementSize, measurementSize, Type> innovationCovariance =
+			config.measurement * crossCovariance + measurementNoise;
+
+		Matrix<stateSize, measurementSize, Type> nextGain;
+		if constexpr (measurementSize == 1) {
+			const Type variance = innovationCovariance(0, 0);
+			if (!(variance > Type{0})) {
+				return ResultStatus::singular;
+			}
+
+			nextGain = crossCovariance * (Type{1} / variance);
+		} else {
+			Result<CholeskyDecomposition<measurementSize, Type>, ResultStatus> factor =
+				CholeskyDecomposition<measurementSize, Type>::Factor(innovationCovariance);
+			if (factor.IsErr()) {
+				return ResultStatus::singular;
+			}
+
+			nextGain = crossCovariance * factor.Value().Inverse();
+		}
+
+		const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
+		state = state + nextGain * residual;
+		covariance = covariance - (nextGain * config.measurement) * covariance;
+		gain = nextGain;
+		return ResultStatus::ok;
+	}
+
+
+	// The measurement update with one measurement, for a filter whose measurement has one element.
+	ResultStatus Update(Type value) requires (measurementSize == 1) {
+		return Update(ColumnVector<1, Type>{{ value }});
+	}
+
+
+	// Sets the state and the covariance, and clears the gain. The filter starts from zero when Reset() has no arguments.
+	void Reset(const ColumnVector<stateSize, Type>& initialState, const Matrix<stateSize, stateSize, Type>& initialCovariance) {
+		state = initialState;
+		covariance = initialCovariance;
+		gain = Matrix<stateSize, measurementSize, Type>{};
+	}
+
+
+	void Reset() {
+		Reset(ColumnVector<stateSize, Type>{}, Matrix<stateSize, stateSize, Type>{});
+	}
+
+
+	// The state estimate x, of stateSize elements, after the last update (or the last prediction).
+	const ColumnVector<stateSize, Type>& State() const {
+		return state;
+	}
+
+
+	// The covariance P, the one of the last update (or of the last prediction, before an update).
+	const Matrix<stateSize, stateSize, Type>& Covariance() const {
+		return covariance;
+	}
+
+
+	// The gain K of the last update.
+	const Matrix<stateSize, measurementSize, Type>& Gain() const {
+		return gain;
+	}
+
+
+	const Matrix<stateSize, stateSize, Type>& ProcessNoise() const {
+		return processNoise;
+	}
+
+
+	const Matrix<measurementSize, measurementSize, Type>& MeasurementNoise() const {
+		return measurementNoise;
+	}
+
+
+	// Sets the process noise Q. It must be symmetric with a diagonal of zero or more; a NaN is outOfRange. A refused value keeps the old one.
+	ResultStatus SetProcessNoise(const Matrix<stateSize, stateSize, Type>& noise) {
+		const ResultStatus status = KalmanDetail::CheckNoise<stateSize, Type>(noise, true);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		processNoise = noise;
+		return ResultStatus::ok;
+	}
+
+
+	// Sets the measurement noise R, a matrix of measurementSize by measurementSize, which must be symmetric with a positive diagonal.
+	ResultStatus SetMeasurementNoise(const Matrix<measurementSize, measurementSize, Type>& noise) {
+		const ResultStatus status = KalmanDetail::CheckNoise<measurementSize, Type>(noise, false);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		measurementNoise = noise;
+		return ResultStatus::ok;
+	}
+
+
+	// Sets the measurement noise of a one-element measurement: a number that is above zero. A NaN is outOfRange.
+	ResultStatus SetMeasurementNoise(Type value) requires (measurementSize == 1) {
+		return SetMeasurementNoise(Matrix<1, 1, Type>{{ value }});
+	}
+};
+
+
+}
