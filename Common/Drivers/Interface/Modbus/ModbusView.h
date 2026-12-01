@@ -42,7 +42,6 @@ struct ModbusViewSlot {
 	bool allowsPartial;
 	std::size_t address;
 	std::size_t count;
-	std::size_t valueBytes;
 };
 
 
@@ -55,8 +54,7 @@ constexpr ModbusViewSlot ModbusViewSlotOf(const Entry& entry) {
 		entry.modbus.hasModbus,
 		RegisterMapShape<Value>::isArray,
 		entry.modbus.address,
-		entry.modbus.hasModbus ? RegisterMapAddressCount<Value>(entry.modbus.table) : 0,
-		sizeof(Value)
+		entry.modbus.hasModbus ? RegisterMapAddressCount<Value>(entry.modbus.table) : 0
 	};
 }
 
@@ -229,7 +227,7 @@ public:
 			std::size_t partOffset = 2 * (first - start);
 			return RegisterMapStoreEntry<ByteOrder::big>(entry, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
 		});
-		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
+		return RegisterMapWritePassStatus(status);
 	}
 
 
@@ -372,20 +370,20 @@ private:
 		}
 		RegisterMapHold(entry, section);
 
-		bool part = false;
-		if constexpr (RegisterMapShape<Value>::isArray) {
-			part = first != entry.modbus.address || last - first != RegisterMapShape<Value>::count;
-		}
-		// The live read, the merge and the store of a Variable part share one short section. A computed part takes none.
+		// The live read, the merge and the store of a Variable part share one short section. A computed part takes none. Only an array
+		// has a part: a scalar is whole, so its merge is not built.
 		RegisterMapSection live;
-		if constexpr (apply && !Entry::AtomicStep::isAtomic && !Entry::Source::kWritesThroughFunction) {
-			if (part) {
-				live.Open();
-			}
-		}
 		Value merged{};
-		if (part) {
-			merged = entry.source.Get();
+		if constexpr (RegisterMapShape<Value>::isArray) {
+			bool part = first != entry.modbus.address || last - first != RegisterMapShape<Value>::count;
+			if constexpr (apply && !Entry::AtomicStep::isAtomic && !Entry::Source::kWritesThroughFunction) {
+				if (part) {
+					live.Open();
+				}
+			}
+			if (part) {
+				merged = entry.source.Get();
+			}
 		}
 		for (std::size_t position = first; position < last; position++) {
 			ModbusViewSetBit(merged, position - entry.modbus.address, bit(position));
@@ -426,7 +424,7 @@ private:
 		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return BitsOf<true>(entry, first, last, bit, section);
 		});
-		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
+		return RegisterMapWritePassStatus(status);
 	}
 
 
