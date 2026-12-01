@@ -2,6 +2,7 @@
 // their own namespace, because they reuse names. The snippets are the code of the pages, copied as they are. The checks compare with
 // reference values: the initial values of the blocks, the formulas of the first steps, and the closed forms of the blocks.
 #include <VhalCheck.h>
+#include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/Simulation/Angles.h>
 #include <Utilities/Math/Simulation/Electrical/Inverter.h>
 #include <Utilities/Math/Simulation/Integrator.h>
@@ -205,8 +206,8 @@ namespace PageInteger {
 
 void Run() {
 	VHAL_CHECK_NEAR(Simulation::WrapAngle(-0.5), Simulation::TwoPi<double>() - 0.5, 1.0e-12);
-	CheckEqual(Simulation::Sign(-3.0), -1.0);
-	CheckEqual(Simulation::Sign(0.0), 0.0);
+	CheckEqual(MathUtilities::Sign(-3.0), -1.0);
+	CheckEqual(MathUtilities::Sign(0.0), 0.0);
 	VHAL_CHECK_NEAR(Simulation::TwoPi<double>(), 6.283185307179586, 1.0e-15);
 	VHAL_CHECK_NEAR(Simulation::Pi<double>(), 3.141592653589793, 1.0e-15);
 	CheckEqual(Simulation::StandardGravity<double>(), 9.80665);

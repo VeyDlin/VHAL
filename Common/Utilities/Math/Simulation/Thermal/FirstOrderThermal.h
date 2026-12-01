@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
-#include <Utilities/Math/Simulation/Thermal/DelayLine.h>
+#include <Utilities/Math/Signal/DelayLine.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <concepts>
 #include <cstddef>
 
@@ -41,7 +42,7 @@ private:
 	T capacitance = 0;
 	T power = 0;
 	std::size_t delaySteps = 1;
-	DelayLine<T, Depth> line;
+	Signal::DelayLine<T, Depth> line;
 	T latchedTemperature = 0;
 
 
@@ -67,9 +68,14 @@ public:
 	}
 
 
-	// The transport delay in control periods, from 1 to maxDelaySteps (the builder checks the range).
-	constexpr void SetDelaySteps(std::size_t value) {
+	// The transport delay in control periods, from 1 to maxDelaySteps. A delay outside that range is refused with invalidParameter,
+	// and the delay in use stays.
+	constexpr ResultStatus SetDelaySteps(std::size_t value) {
+		if (value == 0 || value > maxDelaySteps) {
+			return ResultStatus::invalidParameter;
+		}
 		delaySteps = value;
+		return ResultStatus::ok;
 	}
 
 

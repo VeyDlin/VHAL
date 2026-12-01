@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/Models/Friction.h>
 #include <concepts>
 #include <cstddef>
 
@@ -128,9 +129,9 @@ public:
 			load += bus.roadLoad;
 		}
 
-		derivative[0] = (bus.torque - spring - motorViscous * state[0]) / motorInertia;
+		derivative[0] = (bus.torque - spring - Models::ViscousTorque(motorViscous, state[0])) / motorInertia;
 		derivative[1] = state[0];
-		derivative[2] = (spring - load - loadViscous * state[2]) / totalLoadInertia;
+		derivative[2] = (spring - load - Models::ViscousTorque(loadViscous, state[2])) / totalLoadInertia;
 		derivative[3] = state[2];
 	}
 

@@ -561,7 +561,8 @@ void CheckSpeedStep(const SpeedDesign& design) {
 	const std::size_t count = 400;
 
 	SpeedPi controller;
-	controller.SetProportional(design.proportional).SetIntegral(design.integral);
+	VHAL_CHECK(controller.SetProportional(design.proportional) == ResultStatus::ok);
+	VHAL_CHECK(controller.SetIntegral(design.integral) == ResultStatus::ok);
 	Drive drive;
 	const Trace trace = RunSpeed(drive, controller, step, 0.0, count);
 
@@ -596,7 +597,8 @@ void CheckLoadStep(const SpeedDesign& design) {
 	const std::size_t count = 6000;
 
 	SpeedPi controller;
-	controller.SetProportional(design.proportional).SetIntegral(design.integral);
+	VHAL_CHECK(controller.SetProportional(design.proportional) == ResultStatus::ok);
+	VHAL_CHECK(controller.SetIntegral(design.integral) == ResultStatus::ok);
 	Drive drive;
 	const Trace trace = RunSpeed(drive, controller, 0.0, torque, count);
 
@@ -630,7 +632,8 @@ void CheckHeavyInertia(const SpeedDesign& design) {
 	const std::size_t count = 12000;
 
 	SpeedPi controller;
-	controller.SetProportional(design.proportional).SetIntegral(design.integral);
+	VHAL_CHECK(controller.SetProportional(design.proportional) == ResultStatus::ok);
+	VHAL_CHECK(controller.SetIntegral(design.integral) == ResultStatus::ok);
 	HeavyDrive drive;
 	const Trace trace = RunSpeed(drive, controller, step, 0.0, count);
 
@@ -666,12 +669,14 @@ void CheckSaturation(const SpeedDesign& design) {
 	const DiscreteLaw law{ true, kBusVoltage, true, 1000.0 };
 
 	SpeedPiBackCalculation withBackCalculation;
-	withBackCalculation.SetProportional(design.proportional).SetIntegral(design.integral);
+	VHAL_CHECK(withBackCalculation.SetProportional(design.proportional) == ResultStatus::ok);
+	VHAL_CHECK(withBackCalculation.SetIntegral(design.integral) == ResultStatus::ok);
 	Drive withDrive;
 	const Trace protectedTrace = RunSpeed(withDrive, withBackCalculation, step, 0.0, count);
 
 	SpeedPi withoutBackCalculation;
-	withoutBackCalculation.SetProportional(design.proportional).SetIntegral(design.integral);
+	VHAL_CHECK(withoutBackCalculation.SetProportional(design.proportional) == ResultStatus::ok);
+	VHAL_CHECK(withoutBackCalculation.SetIntegral(design.integral) == ResultStatus::ok);
 	Drive withoutDrive;
 	const Trace windupTrace = RunSpeed(withoutDrive, withoutBackCalculation, step, 0.0, count);
 
@@ -706,7 +711,8 @@ void CheckPositionShortWay(const SpeedDesign& design) {
 
 	Shaft shaft;
 	PositionCascade loop;
-	loop.Level<1>().SetProportional(design.proportional).SetIntegral(design.integral);
+	VHAL_CHECK(loop.Level<1>().SetProportional(design.proportional) == ResultStatus::ok);
+	VHAL_CHECK(loop.Level<1>().SetIntegral(design.integral) == ResultStatus::ok);
 	loop.SetReference(target);
 
 	double lowest = 0.0;

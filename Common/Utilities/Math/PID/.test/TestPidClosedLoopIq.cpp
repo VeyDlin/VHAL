@@ -114,9 +114,11 @@ int main() {
 	const std::size_t count = 400;
 
 	FloatPi floatPi;
-	floatPi.SetProportional(proportional).SetIntegral(integral);
+	VHAL_CHECK(floatPi.SetProportional(proportional) == ResultStatus::ok);
+	VHAL_CHECK(floatPi.SetIntegral(integral) == ResultStatus::ok);
 	IqPi iqPi;
-	iqPi.SetProportional(iq24::FromFloat(static_cast<float>(proportional))).SetIntegral(iq24::FromFloat(static_cast<float>(integral)));
+	VHAL_CHECK(iqPi.SetProportional(iq24::FromFloat(static_cast<float>(proportional))) == ResultStatus::ok);
+	VHAL_CHECK(iqPi.SetIntegral(iq24::FromFloat(static_cast<float>(integral))) == ResultStatus::ok);
 
 	double floatFirst = 0.0;
 	double iqFirst = 0.0;

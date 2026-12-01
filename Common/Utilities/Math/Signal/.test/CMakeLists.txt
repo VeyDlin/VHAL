@@ -17,3 +17,9 @@ vhal_fail(
     "${VHAL_ROOT}/Common")
 
 vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Signal)
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Signal/Range.h"
+  "${VHAL_ROOT}/Common/Utilities/Math/Signal/DelayLine.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")

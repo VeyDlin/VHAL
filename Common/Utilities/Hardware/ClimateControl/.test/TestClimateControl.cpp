@@ -3,6 +3,7 @@
 #include <Utilities/Math/IQMath/IQMath.h>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 
 // Host tests for SwitchClimateControl and PidClimateControl with float, IQ<16> and IQ<24>. Each test feeds a scripted
@@ -193,10 +194,22 @@ void CheckSetCoefficientsStatus() {
 }
 
 
+// A proportional gain that the number type cannot hold is the first refusal, and no gain is set. An IQ gain is already a value of its
+// type, so the refusal is reached with a floating point gain only: an infinite or NaN gain is outOfRange, and the gains that fit are taken.
+template<std::floating_point Type>
+void CheckProportionalRefused() {
+	PidClimateControl<Type> control;
+	ExpectTrue(control.SetPidCoefficients(std::numeric_limits<Type>::infinity(), Type(0.1), Type(0.05)) == ResultStatus::outOfRange, __LINE__);
+	ExpectTrue(control.SetPidCoefficients(std::numeric_limits<Type>::quiet_NaN(), Type(0.1), Type(0.05)) == ResultStatus::outOfRange, __LINE__);
+	ExpectTrue(control.SetPidCoefficients(Type(1.0), Type(0.1), Type(0.05)) == ResultStatus::ok, __LINE__);
+}
+
+
 int main() {
 	CheckSetCoefficientsStatus<float>();
 	CheckSetCoefficientsStatus<IQ<16>>();
 	CheckSetCoefficientsStatus<IQ<24>>();
+	CheckProportionalRefused<float>();
 
 	RunAllFor<float>("float");
 	RunAllFor<IQ<16>>("IQ<16>");

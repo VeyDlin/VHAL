@@ -35,19 +35,4 @@ T WrapAngle(T angle) {
 }
 
 
-// The sign of a value: -1, 0 or 1. The sign of zero is zero.
-template<std::floating_point T>
-constexpr T Sign(T value) {
-	if (value > static_cast<T>(0)) {
-		return static_cast<T>(1);
-	}
-
-	if (value < static_cast<T>(0)) {
-		return static_cast<T>(-1);
-	}
-
-	return static_cast<T>(0);
-}
-
-
 }

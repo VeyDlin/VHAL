@@ -34,7 +34,7 @@ using Tuned = PID::Controller<+[] {
 
 void ExampleRunTimeSetters() {
 	Tuned tuned;
-	tuned.SetProportional(2.0f);
+	VHAL_CHECK(tuned.SetProportional(2.0f) == ResultStatus::ok);
 	tuned.SetIntegral(0.5f);
 	tuned.SetDerivative(0.1f);
 	tuned.SetOutputLimits(-4.0f, 4.0f).SetIntegratorLimits(-1.0f, 1.0f);
@@ -58,7 +58,7 @@ builder is not callable.
 
 | Setter | Module | Notes |
 |--------|--------|-------|
-| `SetProportional(Type)`, `SetDerivative(Type)` | `Proportional`, `Derivative` | Not declared with a `GainSchedule`: the table gives the gains. |
+| `ResultStatus SetProportional(F kp)` | `Proportional` | Not declared with a `GainSchedule`. A value a number type cannot hold is `outOfRange`, and the gain stays. `CheckProportional(F kp)` gives the same answer without setting. |
 | `ResultStatus SetIntegral(F ki)` | `Integral` | Not declared with a `GainSchedule`. With a fixed rate the stored coefficient `ki Ts` is formed in the real type of the setup: `outOfRange` when it does not fit the number type, and the old gain stays. A variable rate stores `ki` and multiplies it by the step time at each call. |
 | `SetOutputLimits(Type min, Type max)` | `OutputLimits` | |
 | `SetIntegratorLimits(Type min, Type max)` | `IntegratorLimits` | |
