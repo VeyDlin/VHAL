@@ -37,6 +37,22 @@ void CheckDelay() {
 }
 
 
+// A depth outside 1 to Capacity is refused with zero, on a Capacity that is not a power of two: no wrap reads another slot.
+template<RealType T>
+void CheckRefusedDepth() {
+	Signal::DelayLine<T, 3> line;
+	line.Push(T(1));
+	line.Push(T(2));
+	line.Push(T(3));
+	line.Push(T(4));
+	VHAL_CHECK(line.Delayed(1) == T(4));
+	VHAL_CHECK(line.Delayed(3) == T(2));
+	VHAL_CHECK(line.Delayed(0) == T(0));
+	VHAL_CHECK(line.Delayed(4) == T(0));
+	VHAL_CHECK(line.Delayed(5) == T(0));
+}
+
+
 }
 
 
@@ -44,6 +60,9 @@ int main() {
 	CheckDelay<float>();
 	CheckDelay<double>();
 	CheckDelay<iq24>();
+	CheckRefusedDepth<float>();
+	CheckRefusedDepth<double>();
+	CheckRefusedDepth<iq24>();
 
 	return VhalCheck::Finish("TestDelayLine");
 }

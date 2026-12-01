@@ -22,8 +22,13 @@ public:
 	}
 
 
-	// The value pushed depth periods ago. Before that many pushes the value is zero.
+	// The value pushed depth periods ago. Before that many pushes the value is zero. A depth outside 1 to Capacity is refused:
+	// the result is zero, and no slot is read.
 	constexpr T Delayed(std::size_t depth) const {
+		if (depth == 0 || depth > Capacity) {
+			return T(0);
+		}
+
 		return samples[(next + Capacity - depth) % Capacity];
 	}
 
