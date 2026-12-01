@@ -36,6 +36,20 @@ the PID sees the undelayed model output. The predictor's own tests check this bi
 Sources: the structure above is derived on this page from the predictor's definition; the original paper on the Smith predictor was not
 read, and no equation here is taken from it. The bilinear identity is the one stated above, for one period.
 
+## Number types and bounds
+
+The block is floating point only: `SmithBuilder<T>` takes `float` or `double`, and any other type is refused at compile time. A
+fixed-point (IQ) form was considered and not built. The feedback `yp(k) = ym(k) + (y(k) - ymd(k))` depends on the measurement, which has
+no declared range, and `Resolve` has no refusal path for an intermediate that leaves the range, so a fixed-point sum could saturate
+without a report. A measurement range and a status for the block would add an interface that no configuration on the owner's page asks
+for.
+
+The builder refuses a time constant below half a period. The model's pole is `a = (2 tau - 1) / (2 tau + 1)` in the sign of the
+difference equation `y(k) = b0 (x(k) + x(k-1)) + a y(k-1)`, and the sum of the absolute impulse response of the first-order section is
+`K / (2 tau)`. At `tau >= 1/2` that sum is at most `K`, so the model output is bounded by `|K| max|u|` over the command's range; below
+half a period the pole is negative, the model rings, and the sum grows past `K`. The refusal is `Smith: FirstOrder needs a time constant
+of at least half a period`, and `TestSmith` builds the predictor at exactly half a period.
+
 ## Configurations
 
 The smallest is a first-order model with a delay of four periods, and a proportional controller:
@@ -82,7 +96,7 @@ using Largest = Control::SmithPredictor<PID::Controller<+[] {
 | Module | Meaning | Rule |
 | --- | --- | --- |
 | `MaxDelay(steps)` | the buffer of the delay line, in periods; the largest nominal delay | required; at least one |
-| `FirstOrder(gain, timeConstant)` | the model `K / (tau s + 1)`, with `tau` in periods | required; gain and time constant positive |
+| `FirstOrder(gain, timeConstant)` | the model `K / (tau s + 1)`, with `tau` in periods | required; gain positive; time constant at least half a period |
 | `Integrator()` | the integrator `1 / s` in series with the model | needs `FirstOrder` |
 | `NominalDelay(steps)` | the delay at the start, in periods | required; from one to `MaxDelay` |
 
@@ -158,4 +172,4 @@ The cost of the predictor on top of the PID alone with the same controller, at `
 | Largest: integrator, run-time delay setter, proportional-integral (float) | 264 | 112 | 328 | 112 |
 
 The RAM includes the delay line (`MaxDelay` floats: 64 bytes for float at 16 periods) and the state of the sections and the PID. The IQ
-form is not built.
+form is not built (see Number types and bounds).
