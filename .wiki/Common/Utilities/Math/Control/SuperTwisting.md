@@ -163,9 +163,8 @@ by Euler in 100 substeps. Two checks are made on the run:
 
 - a stated envelope, `|s| <= 4 L h = 0.016` with `h = 1 ms`. It is stated before the run from the one-tick overshoot of the switching
   term and is not a derived bound. The run must enter it and stay in it to the end, and the entry must fall in the first 9 seconds.
-- the bound of eq. (5) with `delta1 = 0` and `delta2 = L`: `T = 2 V(x0)^(1/2) / gamma`, with `P` from eq. (2) and the perturbed `Q` of
-  the proof of Theorem 3. The derivation is in the test comment, and the entry tick must come before `T`. For the computed gains the bound is about 1200 seconds,
-  which is much longer than the run; the check is loose, and the run's last second is the real test.
+The eq. (5) time bound `T = 2 V(x0)^(1/2) / gamma` is not compared with the entry tick. For the computed gains it is about 1200 seconds, far
+beyond the 9 second window, so a comparison with it could never fail; the window is the only convergence check.
 
 The teeth: the integrator step removed fails the sign test and the convergence run; the boundary without its `2 L^2 / k1^2` term fails the
 setter refusal, the constant check and the compile-fail snippet `gains_outside_bound`.

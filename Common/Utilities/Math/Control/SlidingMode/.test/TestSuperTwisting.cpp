@@ -21,7 +21,7 @@
 // which is eq. (7) with the delta1 terms set to zero: k2 > k1 (6 L + 4 (L / k1)^2) / (2 k1).
 //
 // The discrete law: u = -k1 sqrt(|s|) sign(s) + z, then z <- z - k2 sign(s) h, with h the period. The checks below are exact where the
-// arithmetic is exact, and the convergence checks use a stated envelope (see the perturbed run) and the bound of eq. (5).
+// arithmetic is exact, and the convergence checks use a stated envelope and window (see the perturbed run).
 
 
 namespace {
@@ -106,9 +106,7 @@ PerturbedRun RunPerturbed(Loop& loop, double envelope) {
 }
 
 
-// The bound of eq. (5) with delta1 = 0 and delta2 = L: T = 2 V(x0)^(1/2) / gamma, with gamma = lambda_min(P)^(1/2) lambda_min(Q) / lambda_max(P),
-// P = (1/2) [[4 k2 + k1^2, -k1], [-k1, 2]] from eq. (2) and Q = (k1/2) [[2 k2 + k1^2 - 2 L, *], [-(k1 + 2 L / k1), 1]] from Theorem 3.
-// The state is x1 = s0 and x2 = z0 + d(0), with V(x) = 2 k2 |x1| + x2^2 / 2 + (k1 |x1|^(1/2) sign(x1) - x2)^2 / 2 (eq. 2).
+// The matrices of the gain condition (Theorem 3) and the eigenvalues of a symmetric 2 x 2 matrix.
 struct SymmetricTwo {
 	double p;
 	double q;
@@ -122,30 +120,12 @@ double LowestEigenvalue(SymmetricTwo m) {
 }
 
 
-double HighestEigenvalue(SymmetricTwo m) {
-	const double half = (m.p - m.r) / 2.0;
-	return (m.p + m.r) / 2.0 + std::sqrt(half * half + m.q * m.q);
-}
-
-
 // The Theorem 3 matrix Q of the gain condition, Q = (k1 / 2) [[2 k2 + k1^2 - 2 L, -(k1 + 2 L / k1)], [-(k1 + 2 L / k1), 1]]. The
 // determinant of the bracket is (2 k2 + k1^2 - 2 L) - (k1 + 2 L / k1)^2 = 2 (k2 - 3 L - 2 L^2 / k1^2), so det Q = (k1^2 / 2) (k2 - boundary).
 // At k1 = 4 and L = 4 that is 8 k2 - 112, and Q is positive definite exactly when k2 is above the boundary 14.
 SymmetricTwo QMatrix(double k1, double k2, double bound) {
 	const double halfK1 = k1 / 2.0;
 	return SymmetricTwo{halfK1 * (2.0 * k2 + k1 * k1 - 2.0 * bound), halfK1 * (-(k1 + 2.0 * bound / k1)), halfK1};
-}
-
-
-double ConvergenceBound(double k1, double k2, double bound, double x1, double x2) {
-	const SymmetricTwo pMatrix{(4.0 * k2 + k1 * k1) / 2.0, -k1 / 2.0, 1.0};
-	const double gamma = std::sqrt(LowestEigenvalue(pMatrix)) * LowestEigenvalue(QMatrix(k1, k2, bound)) / HighestEigenvalue(pMatrix);
-
-	const double root = std::sqrt(std::fabs(x1));
-	const double sign = x1 < 0.0 ? -1.0 : 1.0;
-	const double term = k1 * root * sign - x2;
-	const double lyapunov = 2.0 * k2 * std::fabs(x1) + x2 * x2 / 2.0 + term * term / 2.0;
-	return 2.0 * std::sqrt(lyapunov) / gamma;
 }
 
 
@@ -184,6 +164,28 @@ void CheckLimitsAndRate() {
 	block.SetSliding(-100.0f);
 	VHAL_CHECK_NEAR(block.Resolve(), 0.1f, 1e-6f);
 	VHAL_CHECK_NEAR(block.Resolve(), 0.2f, 1e-6f);
+}
+
+
+// The integrator is not moved by the output limits. With gains (1, 0.5) and limits [-1, 1], a sliding variable of -100 gives the command
+// 10 + z, held at 1 for every tick, and the integrator steps by k2 h = 0.0005 per tick. After 1000 such ticks z = 0.5 exactly, so with the
+// sliding variable at zero the command is 0.5, inside the limits. An integrator frozen by the saturation would give 0 here.
+void CheckIntegratorUnderSaturation() {
+	using Clamped = Control::SuperTwisting<+[] {
+		return Control::SuperTwistingBuilder<float>()
+			.Gains(1.0f, 0.5f)
+			.OutputLimits(-1.0f, 1.0f)
+			.FixedRate(1000);
+	}>;
+
+	Clamped block;
+	block.SetSliding(-100.0f);
+	for (int tick = 0; tick < 1000; tick++) {
+		VHAL_CHECK(block.Resolve() == 1.0f);
+	}
+	block.SetSliding(0.0f);
+	// The float sum of 1000 steps of 0.0005 is within 1000 ulp of 0.5 (ulp of 0.5 is 6e-8), so 1e-4 is that rounding with its margin.
+	VHAL_CHECK_NEAR(block.Resolve(), 0.5f, 1e-4f);
 }
 
 
@@ -319,26 +321,23 @@ void CheckSignFreeDecrease() {
 }
 
 
-// The convergence check: the run enters the envelope in the first 9 seconds and stays in it to the end, and the entry is before the
-// bound of eq. (5). The bound is derived from the gains the block holds, not from the run.
+// The convergence check: the run enters the envelope in the first 9 seconds and stays in it to the end. This window is the only
+// convergence check: the eq. (5) time bound is not compared with the entry, because at these gains it is far beyond the run.
 template<typename Loop>
-void CheckPerturbedConvergence(Loop& loop, double k1, double k2) {
+void CheckPerturbedConvergence(Loop& loop) {
 	const PerturbedRun run = RunPerturbed(loop, envelope);
-	const double entry = static_cast<double>(run.convergenceTick) * 1e-3;
-	const double bound = ConvergenceBound(k1, k2, 4.0, 1.0, 0.0);
 	VHAL_CHECK(run.convergenceTick <= steadyFromTick);
-	VHAL_CHECK(entry <= bound);
 }
 
 
 void CheckOnConditionConverges() {
 	OnCondition block;
-	CheckPerturbedConvergence(block, 4.0, 14.14);
+	CheckPerturbedConvergence(block);
 }
 
 
-// The gains the builder computes from L alone (k1 = 2 sqrt(L), k2 = twice the boundary): 4 and 28 for L = 4. No limits here, because
-// the bound of eq. (5) is for the law of eq. (1) without them.
+// The gains the builder computes from L alone (k1 = 2 sqrt(L), k2 = twice the boundary): 4 and 28 for L = 4. No limits here, so the
+// run is the law of eq. (1) without them.
 using Computed = Control::SuperTwisting<+[] {
 	return Control::SuperTwistingBuilder<float>()
 		.Perturbation(4.0f)
@@ -348,7 +347,7 @@ using Computed = Control::SuperTwisting<+[] {
 
 void CheckComputedGainsConverge() {
 	Computed block;
-	CheckPerturbedConvergence(block, 4.0, 28.0);
+	CheckPerturbedConvergence(block);
 }
 
 
@@ -359,6 +358,7 @@ int main() {
 	CheckExactSigns();
 	CheckDoubleType();
 	CheckLimitsAndRate();
+	CheckIntegratorUnderSaturation();
 	CheckRefusals();
 	CheckNanAndReset();
 	CheckConditionValue();
