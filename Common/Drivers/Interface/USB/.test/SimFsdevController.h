@@ -273,6 +273,12 @@ public:
 		std::memcpy(packetMemory + address, setup.data(), setup.size());
 		WriteBdWord(0, USBFsdevBuffer::CountRx, static_cast<uint16>((countField & ~USBFsdevBuffer::CountMask) | setup.size()));
 		epr[0] = static_cast<uint16>(epr[0] | USBFsdevEpr::Setup | USBFsdevEpr::CtrRx);
+		// RM0440, USB_EPnR: "if the endpoint is defined as a control one, hardware clears this bit at the reception of a SETUP PID"
+		// (DTOG_RX) and "hardware sets this bit to 1 at the reception of a SETUP PID" (DTOG_TX). The SETUP is DATA0, and its ACK
+		// toggles DTOG_RX, so the next packet in either direction is DATA1 (USB 2.0 section 8.6.4).
+		epr[0] = static_cast<uint16>(epr[0] & ~USBFsdevEpr::DtogRx);
+		epr[0] = static_cast<uint16>(epr[0] | USBFsdevEpr::DtogTx);
+		epr[0] = static_cast<uint16>(epr[0] ^ USBFsdevEpr::DtogRx);
 		SetStatus(0, static_cast<uint16>(USBFsdevEpr::TxStatus | USBFsdevEpr::RxStatus), static_cast<uint16>(USBFsdevEpr::TxNak | USBFsdevEpr::RxNak));
 		return SimHandshake::Ack;
 	}
