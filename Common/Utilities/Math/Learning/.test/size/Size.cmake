@@ -31,8 +31,8 @@ set(learningRows
 # fails the script.
 set(learningLimit_smallestFloat_cortex-m4 408)
 set(learningLimit_smallestFloat_cortex-m0plus 5096)
-set(learningLimit_learningFloat_cortex-m4 488)
-set(learningLimit_learningFloat_cortex-m0plus 5136)
+set(learningLimit_learningFloat_cortex-m4 508)
+set(learningLimit_learningFloat_cortex-m0plus 5236)
 set(learningLimit_iqSmallest_cortex-m4 2068)
 set(learningLimit_iqSmallest_cortex-m0plus 4488)
 

@@ -400,9 +400,18 @@ public:
 	}
 
 
+	// Restores the configured initial weight of every weight (clamped to the weight bound, when there is one) and clears the output. The
+	// gain, the rate, the weight bound and the freeze are kept.
+	constexpr void Reset() {
+		weights.fill(Bounded(config.weight));
+		output = ValueType(0);
+	}
+
+
 	// One step of the learning law with the feedback-error signal e (the feedback term of the controller): each weight moves by
 	// Ts gamma phi_i(x) e, where phi is the basis of the last Update, computed in the setup type. A frozen network keeps its weights. A
-	// weight bound clamps the result before it is rounded to the number type.
+	// weight bound clamps the result before it is rounded to the number type. A non-finite signal is ignored, and so is a weight whose
+	// step is not finite (a basis of a NaN input): the weights hold, so no NaN reaches the state.
 	constexpr void Learn(ValueType signal) requires learns {
 		if constexpr (freezable) {
 			if (freeze.frozen) {
@@ -410,9 +419,14 @@ public:
 			}
 		}
 		Real factor = static_cast<Real>(signal);
+		if (!std::isfinite(factor)) {
+			return;
+		}
 		for (uint32 i = 0; i < count; ++i) {
 			Real moved = static_cast<Real>(weights[i]) + learning.step * static_cast<Real>(learning.basis[i]) * factor;
-			weights[i] = Clamped(moved);
+			if (std::isfinite(moved)) {
+				weights[i] = Clamped(moved);
+			}
 		}
 	}
 

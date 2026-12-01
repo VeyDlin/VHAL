@@ -172,6 +172,30 @@ void CheckFreeze() {
 }
 
 
+// A non-finite feedback term, or a basis of a NaN input, is ignored: the weights hold, and the output stays finite. Reset restores the
+// configured weights, so a network that was fed a NaN can be put back in service.
+void CheckNonFiniteLearning() {
+	FloatLearn network;
+	network.Update(0.25f);
+	network.Learn(std::numeric_limits<float>::quiet_NaN());
+	network.Learn(std::numeric_limits<float>::infinity());
+	network.Update(-0.4f);
+	VHAL_CHECK(network.Output() == 0.0f);
+
+	network.Update(std::numeric_limits<float>::quiet_NaN());
+	network.Learn(1.0f);
+	network.Update(-0.4f);
+	VHAL_CHECK(std::isfinite(network.Output()));
+	VHAL_CHECK(network.Output() == 0.0f);
+
+	network.Update(0.25f);
+	network.Learn(1.0f);
+	network.Reset();
+	network.Update(-0.4f);
+	VHAL_CHECK(network.Output() == 0.0f);
+}
+
+
 // The weight bound: a step that would move the weights past 0.01 clamps them to it, and a negative step clamps them to -0.005 after
 // the bound is lowered. The output is the sum of the clamped weights times the basis.
 void CheckWeightBound() {
@@ -262,6 +286,7 @@ int main() {
 	CheckLearningRateRefusals();
 	CheckLearningRateAccepted();
 	CheckFreeze();
+	CheckNonFiniteLearning();
 	CheckWeightBound();
 	CheckTwoDimensionalStep();
 	CheckIQLearnStep();
