@@ -217,7 +217,10 @@ int main() {
 		VHAL_CHECK_NEAR(pll.NaturalRate(), before, 0.0);
 	}
 
-	// A reset angle outside [-1, 2) turns is not wrapped: the angle stays in [0, 1) and the old state stays.
+	// A reset angle of any finite value is wrapped into [0, 1) turns by its whole-turn part: 2.5 gives 0.5, -1.5 gives 0.5 and -0.25 gives
+	// 0.75 (the truncating conversion takes the whole turns, and a negative fraction gains one turn). Derived before the run: these are
+	// exact in double. A float of 1e9 turns is a whole number of turns, so it wraps to 0, which is in [0, 1). A NaN or an infinite angle
+	// or speed is refused with outOfRange, and the old state stays.
 	{
 		using Filter = Estimation::Pll<+[] {
 			return Estimation::PllBuilder<double>().Bandwidth(50.0, 0.707).FixedRate(10000);
@@ -225,16 +228,38 @@ int main() {
 
 		Filter pll;
 		VHAL_CHECK_EQ(pll.Reset(0.25, 0.0), ResultStatus::ok);
-		VHAL_CHECK_EQ(pll.Reset(-1.5, 2.0), ResultStatus::outOfRange);
-		VHAL_CHECK(pll.Angle() >= 0.0 && pll.Angle() < 1.0);
 		VHAL_CHECK_NEAR(pll.Angle(), 0.25, 0.0);
-		VHAL_CHECK_NEAR(pll.Speed(), 0.0, 0.0);
-		VHAL_CHECK_EQ(pll.Reset(2.5, 2.0), ResultStatus::outOfRange);
-		VHAL_CHECK_NEAR(pll.Angle(), 0.25, 0.0);
-		VHAL_CHECK_EQ(pll.Reset(std::nan(""), 0.0), ResultStatus::outOfRange);
-		VHAL_CHECK_NEAR(pll.Angle(), 0.25, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(2.5, 0.0), ResultStatus::ok);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(-1.5, 2.0), ResultStatus::ok);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 0.0);
+		VHAL_CHECK_NEAR(pll.Speed(), 2.0, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(-0.25, 0.0), ResultStatus::ok);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.75, 0.0);
 		VHAL_CHECK_EQ(pll.Reset(1.5, 0.0), ResultStatus::ok);
-		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 1e-12);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 0.0);
+
+		VHAL_CHECK_EQ(pll.Reset(std::nan(""), 0.0), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(0.25, std::nan("")), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(std::numeric_limits<double>::infinity(), 0.0), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 0.0);
+	}
+
+	// Float: a large whole-turn angle wraps into [0, 1), and a fraction of a large float keeps its resolution where the float has one.
+	{
+		using Single = Estimation::Pll<+[] {
+			return Estimation::PllBuilder<float>().Bandwidth(50.0f, 0.707f).FixedRate(10000);
+		}>;
+
+		Single pll;
+		VHAL_CHECK_EQ(pll.Reset(1e9f, 0.0f), ResultStatus::ok);
+		VHAL_CHECK(pll.Angle() >= 0.0f && pll.Angle() < 1.0f);
+		VHAL_CHECK_EQ(pll.Reset(-3.75f, 0.0f), ResultStatus::ok);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.25f, 0.0f);
+		VHAL_CHECK_EQ(pll.Reset(std::numeric_limits<float>::quiet_NaN(), 0.0f), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.25f, 0.0f);
 	}
 
 	// A feedforward value that is not a number is refused and the old value is kept.

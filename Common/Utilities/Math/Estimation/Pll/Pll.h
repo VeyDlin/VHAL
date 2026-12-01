@@ -8,8 +8,10 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <concepts>
+#include <cstdint>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 
 
 // A second-order phase-locked loop: the angle and the speed of a measured angle, in turns and turns per second. The angle is kept in
@@ -129,6 +131,23 @@ struct Feedforward {
 };
 
 
+// An angle of any finite value in turns, wrapped into [0, 1). The whole-turn part is taken off by a truncating conversion, and the
+// fraction, which lies in (-1, 1), is wrapped by Turns::WrapUnit. A value of at least 2^(digits - 1) has no fraction: every such float is
+// a whole number of turns, and it wraps to zero. The whole part is a 32-bit integer for a float and a 64-bit one for a double, so the
+// conversion is valid for every magnitude below the limit.
+template<std::floating_point T>
+constexpr T WrapAngle(T turns) {
+	using Whole = std::conditional_t<std::same_as<T, float>, std::int32_t, std::int64_t>;
+	constexpr T wholeLimit = static_cast<T>(std::uint64_t{1} << (std::numeric_limits<T>::digits - 1));
+	if (std::abs(turns) >= wholeLimit) {
+		return T(0);
+	}
+
+	const Whole whole = static_cast<Whole>(turns);
+	return Turns::WrapUnit<T>(turns - static_cast<T>(whole));
+}
+
+
 }
 
 
@@ -190,14 +209,14 @@ public:
 	}
 
 
-	// Sets the estimated angle and speed, and clears the error. The angle is wrapped into [0, 1) from [-1, 2): a whole turn is taken off or
-	// added once, so an angle outside [-1, 2), or a NaN, would be wrong and is refused with outOfRange, and the old state stays.
+	// Sets the estimated angle and speed, and clears the error. The angle of any finite value is wrapped into [0, 1) by its whole-turn part.
+	// A NaN or an infinite angle or speed is refused with outOfRange, and the old state stays.
 	ResultStatus Reset(Type theta, Type omega) {
-		if (!(theta >= Type(-1) && theta < Type(2))) {
+		if (!std::isfinite(theta) || !std::isfinite(omega)) {
 			return ResultStatus::outOfRange;
 		}
 
-		angle = Turns::WrapUnit<Type>(theta);
+		angle = PllDetail::WrapAngle<Type>(theta);
 		speed = omega;
 		error = Type(0);
 		return ResultStatus::ok;
