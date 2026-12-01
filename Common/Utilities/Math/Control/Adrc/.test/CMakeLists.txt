@@ -7,3 +7,13 @@ vhal_test(
     shim
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)
+
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    shim
+    "${VHAL_TEST_DIR}/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")

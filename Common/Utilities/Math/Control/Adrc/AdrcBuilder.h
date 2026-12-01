@@ -1,4 +1,7 @@
 #pragma once
+#include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/Setters.h>
+#include <Utilities/Math/Signal/Range.h>
 #include <concepts>
 #include <cstdint>
 #include <type_traits>
@@ -36,15 +39,32 @@ struct Bandwidths {
 struct FixedRate {
 };
 
+
+struct OutputLimits {
+};
+
+
+struct OutputRateLimit {
+};
+
+
+struct DisturbanceClamp {
+};
+
 }
 
 
-// The values of a configuration. The bandwidths are the control bandwidth wc and the observer bandwidth wo, in 1/s.
+// The values of a configuration. The bandwidths are the control bandwidth wc and the observer bandwidth wo, in 1/s. The limits hold
+// the applied input in [minimum, maximum]; the rate is the most the applied input moves per second; the clamp bounds the disturbance
+// estimate to [-limit, limit]. Each is used only when its module is chosen.
 template<AdrcScalar Type>
 struct AdrcSettings {
 	Type inputGain{};
 	Type controlBandwidth{};
 	Type observerBandwidth{};
+	Signal::Range<Type> outputLimits{};
+	Type rateLimit{};
+	Type disturbanceLimit{};
 	std::uint32_t frequency{};
 };
 
@@ -93,6 +113,44 @@ struct AdrcBuilder {
 		AdrcSettings<Type> next = settings;
 		next.frequency = hertz;
 		return AdrcBuilder<Type, Tags..., AdrcTag::FixedRate>{next};
+	}
+
+
+	// The applied input is held in [minimum, maximum]. The minimum must not be above the maximum, and both must fit the number type.
+	template<std::floating_point F>
+	constexpr AdrcBuilder<Type, Tags..., AdrcTag::OutputLimits> OutputLimits(F minimum, F maximum) const {
+		Require<"ADRC: OutputLimits is given twice">(!Has<AdrcTag::OutputLimits>);
+		Require<"ADRC: OutputLimits minimum is above its maximum">(minimum <= maximum);
+		Require<"ADRC: OutputLimits bound is beyond the range of the number type">(Setters::ValueFits<Type>(minimum) &&
+			Setters::ValueFits<Type>(maximum));
+		AdrcSettings<Type> next = settings;
+		next.outputLimits.minimum = Setters::ToNumber<Type>(minimum);
+		next.outputLimits.maximum = Setters::ToNumber<Type>(maximum);
+		return AdrcBuilder<Type, Tags..., AdrcTag::OutputLimits>{next};
+	}
+
+
+	// The applied input moves at most rate units per second. A positive rate that fits the number type.
+	template<std::floating_point F>
+	constexpr AdrcBuilder<Type, Tags..., AdrcTag::OutputRateLimit> OutputRateLimit(F rate) const {
+		Require<"ADRC: OutputRateLimit is given twice">(!Has<AdrcTag::OutputRateLimit>);
+		Require<"ADRC: OutputRateLimit needs a positive rate">(rate > F(0));
+		Require<"ADRC: OutputRateLimit rate is beyond the range of the number type">(Setters::ValueFits<Type>(rate));
+		AdrcSettings<Type> next = settings;
+		next.rateLimit = Setters::ToNumber<Type>(rate);
+		return AdrcBuilder<Type, Tags..., AdrcTag::OutputRateLimit>{next};
+	}
+
+
+	// The disturbance estimate (z3 or z2) is held in [-limit, limit]. A positive limit that fits the number type.
+	template<std::floating_point F>
+	constexpr AdrcBuilder<Type, Tags..., AdrcTag::DisturbanceClamp> DisturbanceClamp(F limit) const {
+		Require<"ADRC: DisturbanceClamp is given twice">(!Has<AdrcTag::DisturbanceClamp>);
+		Require<"ADRC: DisturbanceClamp needs a positive limit">(limit > F(0));
+		Require<"ADRC: DisturbanceClamp limit is beyond the range of the number type">(Setters::ValueFits<Type>(limit));
+		AdrcSettings<Type> next = settings;
+		next.disturbanceLimit = Setters::ToNumber<Type>(limit);
+		return AdrcBuilder<Type, Tags..., AdrcTag::DisturbanceClamp>{next};
 	}
 };
 

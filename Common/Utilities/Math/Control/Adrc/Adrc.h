@@ -1,11 +1,15 @@
 #pragma once
 #include <Utilities/Math/Control/Adrc/AdrcBuilder.h>
+#include <Utilities/Math/Motion/RateKernel.h>
+#include <Utilities/Math/Setters.h>
+#include <Utilities/Math/Signal/Range.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
 #include <type_traits>
 
 
-// Active disturbance rejection control, the core: a linear extended state observer (ESO) and a proportional law (first order) or a
-// proportional-derivative law (second order), with no optional modules.
+// Active disturbance rejection control: a linear extended state observer (ESO) and a proportional law (first order) or a
+// proportional-derivative law (second order). The optional modules are output limits, an output rate limit and a disturbance clamp.
 //
 // Plant: y' = f + b0 u (first order) or y'' = f + b0 u (second order), with f the total disturbance and b0 the input gain.
 //
@@ -21,13 +25,21 @@
 //   second order: u = (kp (v - z1) - kd z2 - z3) / b0,        kp = wc^2, kd = 2 wc.
 // The derivative of the reference is taken as zero in this core; the tracking differentiator adds it later.
 //
-// Discrete form: one tick of length h = 1 / f is a forward Euler step of the observer and the plant's model, with the observer's
-// update using the input u that the tick applies and the error of the measurement the tick reads. The law uses the estimates that the
-// tick starts with, so the update has no algebraic loop.
+// One tick (Resolve) of length h = 1 / f: the command is formed from the estimates the tick starts with; the output limits and the rate
+// limit give the applied input; the observer steps with the applied input and the measurement; the disturbance clamp bounds the
+// disturbance estimate. Resolve returns the applied input. Without the optional modules, the applied input is the command.
 namespace Control {
 
 
 struct AdrcNoState {
+};
+
+
+// The state of the output rate limit: the largest change per second, and the applied input of the previous tick.
+template<typename Type>
+struct AdrcRateState {
+	Type limit{};
+	Type previous{};
 };
 
 
@@ -52,6 +64,11 @@ private:
 	static_assert(Has<AdrcTag::FixedRate>, "ADRC: choose the tick rate with FixedRate(hz)");
 
 
+	static constexpr bool hasLimits = Has<AdrcTag::OutputLimits>;
+	static constexpr bool hasRate = Has<AdrcTag::OutputRateLimit>;
+	static constexpr bool hasClamp = Has<AdrcTag::DisturbanceClamp>;
+
+
 	static constexpr AdrcSettings<Type> settings = Make().settings;
 	static_assert(settings.inputGain != Type(0), "ADRC: InputGain must not be zero");
 	static_assert(settings.controlBandwidth > Type(0) && settings.observerBandwidth > Type(0), "ADRC: the bandwidths must be positive");
@@ -70,10 +87,89 @@ private:
 	static constexpr Type kd = Type(2) * wc;
 
 
+	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, AdrcNoState>;
+	using RateField = std::conditional_t<hasRate, AdrcRateState<Type>, AdrcNoState>;
+	using ClampField = std::conditional_t<hasClamp, Type, AdrcNoState>;
+
+
+	static constexpr LimitsField InitialLimits() {
+		if constexpr (hasLimits) {
+			return settings.outputLimits;
+		} else {
+			return AdrcNoState{};
+		}
+	}
+
+
+	static constexpr RateField InitialRate() {
+		if constexpr (hasRate) {
+			return AdrcRateState<Type>{settings.rateLimit, Type(0)};
+		} else {
+			return AdrcNoState{};
+		}
+	}
+
+
+	static constexpr ClampField InitialClamp() {
+		if constexpr (hasClamp) {
+			return settings.disturbanceLimit;
+		} else {
+			return AdrcNoState{};
+		}
+	}
+
+
+	// True for a value that is neither a NaN nor an infinity: x - x is zero only for a finite x.
+	template<typename F>
+	static constexpr bool IsFinite(F value) {
+		return value - value == F(0);
+	}
+
+
+	static constexpr Type Clamp(Type value, Type low, Type high) {
+		if (value < low) {
+			return low;
+		}
+		if (value > high) {
+			return high;
+		}
+		return value;
+	}
+
+
 	Type z1{};
 	Type z2{};
 	[[no_unique_address]] std::conditional_t<isSecondOrder, Type, AdrcNoState> z3{};
+	[[no_unique_address]] LimitsField limits = InitialLimits();
+	[[no_unique_address]] RateField rateState = InitialRate();
+	[[no_unique_address]] ClampField clampLimit = InitialClamp();
 	Type reference{};
+
+
+	// The command from the estimates the tick starts with.
+	constexpr Type Command() const {
+		if constexpr (isSecondOrder) {
+			return (kp * (reference - z1) - kd * z2 - z3) / b0;
+		} else {
+			return (kp * (reference - z1) - z2) / b0;
+		}
+	}
+
+
+	// The applied input: the command held in the output limits, then moved at most one rate step from the previous applied input.
+	constexpr Type Apply(Type command) {
+		Type applied = command;
+
+		if constexpr (hasLimits) {
+			applied = Clamp(applied, limits.minimum, limits.maximum);
+		}
+		if constexpr (hasRate) {
+			const Type step = rateState.limit * h;
+			applied = Motion::MoveToward<Type>(rateState.previous, applied, step, step);
+			rateState.previous = applied;
+		}
+		return applied;
+	}
 
 
 public:
@@ -83,29 +179,90 @@ public:
 	}
 
 
-	// One tick: the input u from the estimates, then the observer's update with that input and the measurement y. Returns u.
+	// Replaces the output limits. A NaN or an infinity, or a minimum above the maximum, is refused with invalidParameter; a bound that
+	// does not fit the number type is refused with outOfRange. The old limits stay.
+	template<typename F>
+	requires Setters::SetterValue<F, Type>
+	constexpr ResultStatus SetOutputLimits(F minimum, F maximum) requires (hasLimits) {
+		if (!IsFinite(minimum) || !IsFinite(maximum)) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!Setters::ValueFits<Type>(minimum) || !Setters::ValueFits<Type>(maximum)) {
+			return ResultStatus::outOfRange;
+		}
+		const Type low = Setters::ToNumber<Type>(minimum);
+		const Type high = Setters::ToNumber<Type>(maximum);
+		if (!(low <= high)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		limits.minimum = low;
+		limits.maximum = high;
+		return ResultStatus::ok;
+	}
+
+
+	// Replaces the output rate limit (per second). A NaN, an infinity or a value that is not positive is refused with invalidParameter;
+	// a value that does not fit the number type with outOfRange. The old rate stays.
+	template<typename F>
+	requires Setters::SetterValue<F, Type>
+	constexpr ResultStatus SetRateLimit(F value) requires (hasRate) {
+		if (!IsFinite(value) || !(value > F(0))) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!Setters::ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+
+		rateState.limit = Setters::ToNumber<Type>(value);
+		return ResultStatus::ok;
+	}
+
+
+	// Replaces the disturbance clamp. The same refusals as SetRateLimit.
+	template<typename F>
+	requires Setters::SetterValue<F, Type>
+	constexpr ResultStatus SetDisturbanceLimit(F value) requires (hasClamp) {
+		if (!IsFinite(value) || !(value > F(0))) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!Setters::ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+
+		clampLimit = Setters::ToNumber<Type>(value);
+		return ResultStatus::ok;
+	}
+
+
+	// One tick: the applied input from the estimates, then the observer's update with that input and the measurement y. Returns u.
 	constexpr Type Resolve(Type measurement) {
 		const Type error = z1 - measurement;
+		const Type applied = Apply(Command());
 
 		if constexpr (isSecondOrder) {
-			const Type u = (kp * (reference - z1) - kd * z2 - z3) / b0;
 			const Type z1Next = z1 + h * (z2 - beta1 * error);
-			const Type z2Next = z2 + h * (z3 + b0 * u - beta2 * error);
+			const Type z2Next = z2 + h * (z3 + b0 * applied - beta2 * error);
 
 			z3 = z3 + h * (-beta3 * error);
 			z1 = z1Next;
 			z2 = z2Next;
-
-			return u;
 		} else {
-			const Type u = (kp * (reference - z1) - z2) / b0;
-			const Type z1Next = z1 + h * (z2 + b0 * u - beta1 * error);
+			const Type z1Next = z1 + h * (z2 + b0 * applied - beta1 * error);
 
 			z2 = z2 + h * (-beta2 * error);
 			z1 = z1Next;
-
-			return u;
 		}
+
+		if constexpr (hasClamp) {
+			if constexpr (isSecondOrder) {
+				z3 = Clamp(z3, -clampLimit, clampLimit);
+			} else {
+				z2 = Clamp(z2, -clampLimit, clampLimit);
+			}
+		}
+
+		return applied;
 	}
 
 

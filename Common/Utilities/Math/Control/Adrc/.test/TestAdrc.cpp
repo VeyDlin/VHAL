@@ -1,7 +1,10 @@
 #include <Utilities/Math/Control/Adrc/Adrc.h>
 #include <Utilities/Math/Control/Adrc/AdrcBuilder.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <cstddef>
+#include <limits>
+#include <type_traits>
 
 
 // Host tests of the ADRC core: the linear extended state observer (ESO) and the proportional-derivative law, first and second order,
@@ -95,6 +98,155 @@ void CheckFirstOrderTracksWithDisturbance() {
 }
 
 
+// The applied input of the saturated loop: the command is 25 at the first tick (kp = 5 times the error 10, over b0 = 2), so the first
+// applied value is the upper limit exactly. Every later applied value is inside [-1, 1]: the clamp is an exact comparison, so the
+// invariant is checked with no tolerance.
+template<typename T>
+void CheckOutputLimitsHold() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.OutputLimits(T(-1), T(1))
+			.FixedRate(1000);
+	}>;
+
+	const T h = T(1) / T(1000);
+	const T disturbance = T(0.5);
+	Loop loop;
+	loop.SetReference(T(10));
+
+	T y = 0;
+	for (std::size_t tick = 0; tick < 4000; tick++) {
+		const T u = loop.Resolve(y);
+		if (tick == 0) {
+			VHAL_CHECK(u == T(1));
+		}
+		VHAL_CHECK(u <= T(1));
+		VHAL_CHECK(u >= T(-1));
+		y = y + h * (disturbance + T(2) * u);
+	}
+}
+
+
+// The rate limit: 100 per second at 1 kHz is 0.1 per tick. The command is about 25 for the first ticks (the estimate of y stays near
+// 0), so each applied value is the previous one plus 0.1: 0.1, 0.2, ..., 0.5. Each is the sum of at most five steps of 0.1 in the type,
+// so the rounding error is below five unit roundoffs of the largest value (0.5): 3e-7 for float, bounded by 1e-6, and 1e-14 for double.
+template<typename T>
+constexpr T RateTolerance() {
+	if constexpr (std::is_same_v<T, float>) {
+		return T(1e-6);
+	} else {
+		return T(1e-12);
+	}
+}
+
+
+template<typename T>
+void CheckOutputRateLimit() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.OutputRateLimit(T(100))
+			.FixedRate(1000);
+	}>;
+
+	Loop loop;
+	loop.SetReference(T(10));
+	for (std::size_t tick = 1; tick <= 5; tick++) {
+		const T u = loop.Resolve(T(0));
+		VHAL_CHECK_NEAR(u, T(0.1) * T(tick), RateTolerance<T>());
+	}
+}
+
+
+// The disturbance clamp: the second-order estimate z3 is held in [-0.5, 0.5]. The unclamped run of CheckSecondOrderTracksWithDisturbance
+// starts at 0 and ends at the disturbance 2, so its estimate passes 0.5 at some tick. Up to that tick the clamped loop follows the same
+// trajectory, and at that tick it holds exactly 0.5. So the largest estimate over the run is 0.5, and no estimate exceeds it.
+template<typename T>
+void CheckDisturbanceClamp() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.SecondOrder()
+			.InputGain(T(1))
+			.Bandwidths(T(5), T(20))
+			.DisturbanceClamp(T(0.5))
+			.FixedRate(1000);
+	}>;
+
+	const T h = T(1) / T(1000);
+	const T disturbance = T(2);
+	Loop loop;
+	loop.SetReference(T(1));
+
+	T y = 0;
+	T yDot = 0;
+	T largest = 0;
+	for (std::size_t tick = 0; tick < 6000; tick++) {
+		const T u = loop.Resolve(y);
+		VHAL_CHECK(loop.Disturbance() <= T(0.5));
+		VHAL_CHECK(loop.Disturbance() >= T(-0.5));
+		if (loop.Disturbance() > largest) {
+			largest = loop.Disturbance();
+		}
+		const T yDotNext = yDot + h * (disturbance + u);
+		y = y + h * yDot;
+		yDot = yDotNext;
+	}
+
+	VHAL_CHECK(largest == T(0.5));
+}
+
+
+// The setters refuse a value with ResultStatus and keep the old one: an inverted or NaN limit, a rate that is not positive, and a
+// negative clamp. The old limits then clamp the first command, 25, to 1 (the upper limit), and a valid new pair of limits applies.
+template<typename T>
+void CheckLimitSetters() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.OutputLimits(T(-1), T(1))
+			.FixedRate(1000);
+	}>;
+
+	Loop loop;
+	loop.SetReference(T(10));
+	VHAL_CHECK(loop.SetOutputLimits(T(1), T(-1)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(loop.SetOutputLimits(std::numeric_limits<T>::quiet_NaN(), T(1)) == ResultStatus::invalidParameter);
+	VHAL_CHECK_NEAR(loop.Resolve(T(0)), T(1), Tolerance<T>());
+
+	VHAL_CHECK(loop.SetOutputLimits(T(-0.5), T(0.5)) == ResultStatus::ok);
+	VHAL_CHECK_NEAR(loop.Resolve(T(0)), T(0.5), Tolerance<T>());
+}
+
+
+template<typename T>
+void CheckRateSetters() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.OutputRateLimit(T(100))
+			.DisturbanceClamp(T(0.5))
+			.FixedRate(1000);
+	}>;
+
+	Loop loop;
+	loop.SetReference(T(10));
+	VHAL_CHECK(loop.SetRateLimit(T(0)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(loop.SetRateLimit(T(-5)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(loop.SetDisturbanceLimit(T(-0.5)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(loop.SetRateLimit(T(200)) == ResultStatus::ok);
+	VHAL_CHECK_NEAR(loop.Resolve(T(0)), T(0.2), RateTolerance<T>());
+}
+
+
 }
 
 
@@ -103,6 +255,16 @@ int main() {
 	CheckSecondOrderTracksWithDisturbance<double>();
 	CheckFirstOrderTracksWithDisturbance<float>();
 	CheckFirstOrderTracksWithDisturbance<double>();
+	CheckOutputLimitsHold<float>();
+	CheckOutputLimitsHold<double>();
+	CheckOutputRateLimit<float>();
+	CheckOutputRateLimit<double>();
+	CheckDisturbanceClamp<float>();
+	CheckDisturbanceClamp<double>();
+	CheckLimitSetters<float>();
+	CheckLimitSetters<double>();
+	CheckRateSetters<float>();
+	CheckRateSetters<double>();
 
 	return VhalCheck::Finish("TestAdrc");
 }
