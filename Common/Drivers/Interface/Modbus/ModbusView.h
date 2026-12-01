@@ -5,6 +5,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
+#include <Utilities/Data/RegisterMap/RegisterMapAccess.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterMapList.h>
