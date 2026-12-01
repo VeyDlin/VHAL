@@ -123,21 +123,6 @@ Matrix<3, 4, T> FieldJacobian(const Quaternion<T>& q, const ColumnVector<3, T>& 
 }
 
 
-// The product J^T f, a quaternion-shaped column of four values (Madgwick 2010, eq. 34).
-template<std::floating_point T>
-ColumnVector<4, T> Transposed(const Matrix<3, 4, T>& jacobian, const ColumnVector<3, T>& objective) {
-	ColumnVector<4, T> result{};
-	for (std::size_t column = 0; column < 4; ++column) {
-		T sum = T(0);
-		for (std::size_t row = 0; row < 3; ++row) {
-			sum += jacobian(row, column) * objective.elements[row];
-		}
-		result.elements[column] = sum;
-	}
-	return result;
-}
-
-
 }
 
 
@@ -189,7 +174,7 @@ public:
 			return;
 		}
 		const ColumnVector<3, Type> objective = MadgwickDetail::GravityError<Type>(attitude, unit);
-		const ColumnVector<4, Type> gradient = MadgwickDetail::Transposed<Type>(MadgwickDetail::GravityJacobian<Type>(attitude), objective);
+		const ColumnVector<4, Type> gradient = MadgwickDetail::GravityJacobian<Type>(attitude).Transposed() * objective;
 		Step(gyro, gradient, dt);
 	}
 
@@ -203,7 +188,7 @@ public:
 			return;
 		}
 		const ColumnVector<3, Type> objective = MadgwickDetail::GravityError<Type>(attitude, unit);
-		ColumnVector<4, Type> gradient = MadgwickDetail::Transposed<Type>(MadgwickDetail::GravityJacobian<Type>(attitude), objective);
+		ColumnVector<4, Type> gradient = MadgwickDetail::GravityJacobian<Type>(attitude).Transposed() * objective;
 
 		ColumnVector<3, Type> field{};
 		if (Measured(mag, field)) {
@@ -211,8 +196,7 @@ public:
 			const Type horizontal = SquareRoot<Type>(inEarth.elements[0] * inEarth.elements[0] + inEarth.elements[1] * inEarth.elements[1]);
 			const ColumnVector<3, Type> reference = Vector3::Make<Type>(horizontal, Type(0), inEarth.elements[2]);
 			const ColumnVector<3, Type> fieldObjective = MadgwickDetail::FieldError<Type>(attitude, reference, field);
-			const ColumnVector<4, Type> fieldGradient = MadgwickDetail::Transposed<Type>(
-				MadgwickDetail::FieldJacobian<Type>(attitude, reference), fieldObjective);
+			const ColumnVector<4, Type> fieldGradient = MadgwickDetail::FieldJacobian<Type>(attitude, reference).Transposed() * fieldObjective;
 			for (std::size_t index = 0; index < 4; ++index) {
 				gradient.elements[index] += fieldGradient.elements[index];
 			}
