@@ -315,6 +315,17 @@ struct LastBlockEntry<Head> {
 };
 
 
+// Whether a layer is hop-level: it declares hopLevel as true, and runs on one hop (design 4.7). A layer without the member is end to end.
+template<typename Block>
+constexpr bool HopLevelLayer() {
+	if constexpr (requires { Block::hopLevel; }) {
+		return Block::hopLevel;
+	} else {
+		return false;
+	}
+}
+
+
 // The block type of the link entry, or None when the list has none.
 template<typename... Entries>
 struct LinkOf {
@@ -500,6 +511,17 @@ public:
 
 
 	constexpr Builder(List<Entries...> list, Settings values) : entries(list), settings(values) {
+	}
+
+
+	// One port of a chain with an address: one hop, which is the chain that Make returns (design 2.3). A port holds hop blocks only, and
+	// the chain has an address above its ports.
+	template<auto (*Make)()>
+	constexpr Builder<Policy, Entries..., BlockEntry<BlockKind::port, decltype(Make()), None>> Port() const {
+		using Hop = decltype(Make());
+		Require<"VUB: a port needs an address above it: add Address<...>() before the ports">(AddressCount() == 1);
+		Require<"VUB: a port holds one hop: a layer above the address is end to end and goes above Address()">(Hop::HopBlocksOnly());
+		return Append(BlockEntry<BlockKind::port, Hop, None>{});
 	}
 
 
@@ -765,6 +787,31 @@ public:
 	}
 
 
+	// The number of port blocks: one hop each.
+	static constexpr std::size_t PortCount() {
+		std::size_t total = 0;
+		((total += Entries::kind == BlockKind::port ? 1 : 0), ...);
+		return total;
+	}
+
+
+	// Whether every block of this chain is a hop block: a link, a framing, a transform, or a layer that is hop-level (its hopLevel).
+	static constexpr bool HopBlocksOnly() {
+		return (true && ... && IsHopBlock<Entries>());
+	}
+
+
+	// Whether one block is a hop block (see HopBlocksOnly).
+	template<typename Entry>
+	static constexpr bool IsHopBlock() {
+		if constexpr (Entry::kind == BlockKind::layer) {
+			return HopLevelLayer<typename Entry::BlockType>();
+		} else {
+			return Entry::kind != BlockKind::address && Entry::kind != BlockKind::port;
+		}
+	}
+
+
 	// The index of the address block, or count when the chain has none.
 	static constexpr std::size_t AddressIndex() {
 		const std::array<BlockKind, count> kinds = Kinds();
@@ -992,7 +1039,12 @@ public:
 			}
 		}
 
-		Require<"VUB: a chain needs a link: add Link<Type>() as the last block">(links > 0);
+		const std::size_t ports = PortCount();
+		Require<"VUB: a chain needs a link: add Link<Type>() as the last block">(links > 0 || ports > 0);
+		Require<"VUB: a chain has a Link and Port blocks: the link goes into a port">(links == 0 || ports == 0);
+		Require<"VUB: a chain with Port blocks needs two to 16 of them: one link is written directly after the address">(
+			ports == 0 || (ports >= 2 && ports <= 16));
+		Require<"VUB: a chain with Port blocks is not built yet: the ports are wired by the next stage 4 step">(ports == 0);
 		Require<"VUB: a chain has more than one link">(links <= 1);
 		Require<"VUB: a chain has two framings">(framings <= 1);
 		Require<"VUB: a layer's peerCount differs from the address block's peerCount: a layer keeps one record per peer, and a chain without an address block has one peer">(
@@ -1119,5 +1171,11 @@ private:
 		}
 	}
 };
+
+
+// The builder of one hop, the chain a Port takes (design 2.3): no address above it, and the blocks of the hop after it.
+inline constexpr Builder<> Hop() {
+	return Builder<>();
+}
 
 }

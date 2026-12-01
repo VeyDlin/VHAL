@@ -22,7 +22,8 @@ enum class BlockKind : uint8 {
 	framing,
 	transform,
 	layer,
-	address
+	address,
+	port
 };
 
 

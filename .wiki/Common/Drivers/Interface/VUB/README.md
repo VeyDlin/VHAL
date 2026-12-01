@@ -91,6 +91,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Transform<T>()` | a change of each packet, with its growth | none | the transform's buffers, sized by its growth |
 | `.Layer<T>()` | a layer with a header, state or time | none | the layer's own state and its packet buffers |
 | `.Address<T>()` | the address block of the node: one per chain, given as `Address<T>()` and not as a layer; a block of a width of 1 to 12 bytes and a peer table of 1 to 254 entries | none | the block's own members, checked when the block is named |
+| `.Port<+[] { return VUB::Hop()...; }>()` | one hop of a chain with an address, a chain of its own with one link; two to 16 of them after the address, in place of the chain's link. A stack with ports is not built yet: the stack refuses it until the ports are wired | none yet |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
 | `ReceiveRing(bytes)` | the receive ring of a byte-stream link | 256 bytes | the ring's bytes; a packet link has none |
 | `ReceiveQueue(packets)` | the receive queue of a packet link | 4 packets | packets times the link's `MaxPacket`; a byte-stream link has none |
@@ -106,7 +107,9 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `OnReceive<&Fn>()` | the receive handler, `void(const VUB::Meta&, std::span<const uint8>)` | required | none |
 | `WhileDown(policy)` | what the packets do while the connection is down: `VUB::Down::Wait` or `VUB::Down::Fail` (see [Link state](#link-state)) | `Wait` | none; `Fail` needs a link that reports its state or a layer that reports its peer |
 
-The builder checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
+The builder checks, with ports: a port needs an address above it and holds hop blocks only (a link, a framing, a transform, or a layer that
+declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them. A chain with ports is refused by the stack
+until the ports are wired. The other checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
 traits with `Framed()` only when it is a packet link, `HalfDuplex()` or `FullDuplex()`, and a non-zero `MaxPacket(n)`; the packet built
 from the payload, the headers and the growths fits the link's `MaxPacket`; the sizes and the handler are given; a block that uses time
 has a clock. The lengths and indexes are 16-bit: a packet, a framed packet and a link's `MaxPacket` are at most 65535 bytes, and the

@@ -54,7 +54,7 @@ struct DropState : DropCounts {
 // keeps one Hop per port. The members are those of section 4.1 of the design that are per link: the link and its detach, the transforms'
 // and framing's buffers, the receive buffer, ring or queue, the control and own queues, the link record and the drop counts.
 template<auto (*Make)()>
-class Hop {
+class HopState {
 public:
 	using Chain = Detail::ChainOf<Make>;
 	using Builder = typename Chain::Builder;
@@ -81,7 +81,7 @@ public:
 	static constexpr uint16 receiveCapacity = Chain::receiveCapacity;
 
 
-	constexpr explicit Hop(LinkType& linkObject)
+	constexpr explicit HopState(LinkType& linkObject)
 		: link(&linkObject)
 		, detach(link)
 		, receiverDetach(link) {
