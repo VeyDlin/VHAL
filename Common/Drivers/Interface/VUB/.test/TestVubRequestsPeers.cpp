@@ -235,9 +235,16 @@ VUB::Outbox PeerProbeOutbox(PeerProbe& probe) {
 inline std::size_t peerFinals = 0;
 
 
+// A function that the handler of a final calls when a test sets it: the test's send from inside a handler.
+inline void (*peerFinalHook)() = nullptr;
+
+
 void OnPeerFinal(const VUB::Final<PeerStatus, VUB::NoBody>& reply) {
 	(void)reply;
 	peerFinals++;
+	if (peerFinalHook != nullptr) {
+		peerFinalHook();
+	}
 }
 
 
@@ -287,7 +294,165 @@ void TestFinalIsTakenByItsPeer() {
 }
 
 
+// The queued requests of an addressed layer: a concurrent layer, so each request waits in the queue with its peer until Process sends it.
+using QueuedPeerTable = VUB::RequestsOf<PeerCommands, VUB::Handlers<>, VUB::RequestsOptions{.open = 2, .concurrent = true}, VUB::AddressMeta>;
+
+
+// What the outbox records of the queued packets: the peers the accepted packets went to, in order, and the last accepted packet. It refuses
+// the packets to refusedPeer with noConnection, when refuses is set.
+struct QueueProbe {
+	std::array<uint8, 4> sentPeers{};
+	std::size_t sent = 0;
+	std::array<uint8, 8> last{};
+	bool refuses = false;
+	uint8 refusedPeer = 0;
+};
+
+
+ResultStatus QueueProbeSend(void* owner, std::span<const uint8> packet, const VUB::Meta& meta) {
+	QueueProbe* probe = static_cast<QueueProbe*>(owner);
+	const VUB::AddressMeta& addressed = static_cast<const VUB::AddressMeta&>(meta);
+	if (probe->refuses && addressed.peer == probe->refusedPeer) {
+		return ResultStatus::noConnection;
+	}
+
+	probe->sentPeers[probe->sent] = addressed.peer;
+	probe->sent++;
+	for (std::size_t index = 0; index < packet.size() && index < probe->last.size(); index++) {
+		probe->last[index] = packet[index];
+	}
+
+	return ResultStatus::ok;
+}
+
+
+VUB::Outbox QueueProbeOutbox(QueueProbe& probe) {
+	return VUB::Outbox(&probe, &QueueProbeSend, nullptr, nullptr);
+}
+
+
+// A queued request is not sent by its call: Process sends it, to the peer the call named.
+void TestQueuedRequestGoesToItsPeer() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnPeerFinal>(1, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	SIM_EXPECT(probe.sent == 0);
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT(probe.sentPeers[0] == 1);
+}
+
+
+// Two queued requests keep their peers in the order they were queued.
+void TestQueuedRequestsKeepTheirPeers() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	const Result<VUB::RequestId> first = handle.Send<PeerCommand::start, &OnPeerFinal>(1, VUB::NoBody{});
+	const Result<VUB::RequestId> second = handle.Send<PeerCommand::start, &OnPeerFinal>(0, VUB::NoBody{});
+	SIM_EXPECT(first.IsOk());
+	SIM_EXPECT(second.IsOk());
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 2);
+	SIM_EXPECT(probe.sentPeers[0] == 1);
+	SIM_EXPECT(probe.sentPeers[1] == 0);
+}
+
+
+// A queued packet that the outbox refuses settles the request of its own peer, and only that one: the final of the other peer's request
+// still settles that request.
+void TestQueuedRefusalSettlesItsPeersRequest() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	probe.refuses = true;
+	probe.refusedPeer = 1;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	const Result<VUB::RequestId> first = handle.Send<PeerCommand::start, &OnPeerFinal>(1, VUB::NoBody{});
+	const Result<VUB::RequestId> second = handle.Send<PeerCommand::start, &OnPeerFinal>(0, VUB::NoBody{});
+	SIM_EXPECT(first.IsOk());
+	SIM_EXPECT(second.IsOk());
+	peerFinals = 0;
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT(peerFinals == 0);
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(peerFinals == 1);
+	SIM_EXPECT(probe.sentPeers[0] == 0);
+
+	const uint16 number = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const uint8 tag = probe.last[4];
+	const std::array<uint8, 6> answer = PeerFinal(number, tag);
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	(void)layer.Take(fromZero, std::span<const uint8>(answer.data(), answer.size()));
+	SIM_EXPECT(peerFinals == 2);
+}
+
+
+// The handle of the concurrent test, and whether the send that the handler of a final made was accepted.
+inline QueuedPeerTable::Handle* hookHandle = nullptr;
+inline bool hookSentOk = false;
+
+
+// The send to peer 0 that a handler makes. The handler runs after the take has left its section, so the send is made while the take is
+// still in progress, after the request it closes was settled with its peer.
+void SendToPeerZeroFromHandler() {
+	hookSentOk = hookHandle->Send<PeerCommand::start, &OnPeerFinal>(0, VUB::NoBody{}).IsOk();
+}
+
+
+// The final of peer 1's request is taken, and the handler of that final sends to peer 0. The take settles peer 1's request with peer 1, so the
+// send to peer 0 neither settles that request nor is settled by it: peer 0's request is open after the take, and only peer 0's final settles it.
+void TestConcurrentFinalKeepsItsPeer() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	const Result<VUB::RequestId> first = handle.Send<PeerCommand::start, &OnPeerFinal>(1, VUB::NoBody{});
+	SIM_EXPECT(first.IsOk());
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	const uint16 firstNumber = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const uint8 firstTag = probe.last[4];
+	const std::array<uint8, 6> firstAnswer = PeerFinal(firstNumber, firstTag);
+	peerFinals = 0;
+
+	hookHandle = &handle;
+	hookSentOk = false;
+	peerFinalHook = &SendToPeerZeroFromHandler;
+	VUB::AddressMeta fromOne;
+	fromOne.peer = 1;
+	(void)layer.Take(fromOne, std::span<const uint8>(firstAnswer.data(), firstAnswer.size()));
+	peerFinalHook = nullptr;
+	hookHandle = nullptr;
+	SIM_EXPECT(peerFinals == 1);
+	SIM_EXPECT(hookSentOk);
+
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 2);
+	SIM_EXPECT(probe.sentPeers[1] == 0);
+	const uint16 secondNumber = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const uint8 secondTag = probe.last[4];
+	const std::array<uint8, 6> secondAnswer = PeerFinal(secondNumber, secondTag);
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	(void)layer.Take(fromOne, std::span<const uint8>(secondAnswer.data(), secondAnswer.size()));
+	SIM_EXPECT(peerFinals == 1);
+	(void)layer.Take(fromZero, std::span<const uint8>(secondAnswer.data(), secondAnswer.size()));
+	SIM_EXPECT(peerFinals == 2);
+}
+
+
 int main() {
+	TestConcurrentFinalKeepsItsPeer();
+	TestQueuedRequestGoesToItsPeer();
+	TestQueuedRequestsKeepTheirPeers();
+	TestQueuedRefusalSettlesItsPeersRequest();
 	TestRequestCarriesItsPeer();
 	TestFinalIsTakenByItsPeer();
 	TestTargetNamesItsPeer();

@@ -161,8 +161,8 @@ private:
 	// A requester of a chain with an address block (its meta is an AddressMeta) keeps the peer of each slot and sends each packet to it.
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
-	static_assert(!addressed || (!Plan::concurrent && !Plan::ownerBelow),
-		"a layer with an address block is built only without a concurrent layer or Reliable below: their per-peer parts are not built yet");
+	static_assert(!addressed || !Plan::ownerBelow,
+		"a layer with an address block is built only without Reliable below: its per-peer outcomes are not built yet");
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
@@ -170,6 +170,8 @@ private:
 	[[no_unique_address]] std::conditional_t<(Plan::sends && !Plan::ownerBelow), RequestSession, NoStorage> session{};
 	[[no_unique_address]] std::conditional_t<Plan::counted, LateReplyCount, NoLateReply> late{};
 	[[no_unique_address]] std::conditional_t<Plan::queued, OutgoingQueue<Plan::largestPacket, Plan::pendingCount>, NoOutgoing> outgoing{};
+	// The peer of each queued packet, in step with outgoing: only an addressed concurrent layer has it.
+	[[no_unique_address]] std::conditional_t<(addressed && Plan::queued), PeerQueue<Plan::pendingCount>, NoPeerQueue> peerQueue{};
 	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest;
 
 
@@ -501,13 +503,16 @@ public:
 
 	// The concurrent part: the packets of the layer wait here for Process, oldest first. Enqueue adds one, from any task; a full queue
 	// returns busy and the packet is not taken. Only a concurrent layer has the queue.
-	ResultStatus Enqueue(std::span<const uint8> packet, uint8 flags) {
-		RequestSection<true> section;
-		if (outgoing.Full()) {
-			return ResultStatus::busy;
-		}
+	// The concurrent part: the packets of the layer wait here for Process, oldest first. Enqueue adds one, from any task; a full queue
+	// returns busy and the packet is not taken. Only a concurrent layer has the queue.
+	ResultStatus Enqueue(std::span<const uint8> packet, uint8 flags) requires (!addressed) {
+		return EnqueueAt(NoPeer{}, packet, flags);
+	}
 
-		return outgoing.Push(packet, flags);
+
+	// The same for a packet to a peer of the address block.
+	ResultStatus Enqueue(uint8 peer, std::span<const uint8> packet, uint8 flags) requires (addressed) {
+		return EnqueueAt(peer, packet, flags);
 	}
 
 
@@ -517,6 +522,7 @@ public:
 		if constexpr (Plan::queued) {
 			while (true) {
 				OutgoingPacket front;
+				PeerArg peer{};
 				{
 					RequestSection<true> section;
 					if (outgoing.Empty()) {
@@ -524,14 +530,16 @@ public:
 					}
 
 					front = outgoing.Front();
-					if (PacketWanted(front) == false) {
-						outgoing.Pop();
+					peer = QueuedPeer();
+					if (PacketWanted(peer, front) == false) {
+						PopQueued();
 						continue;
 					}
 				}
 
-				Meta meta{};
+				MetaType meta{};
 				meta.flags = front.flags;
+				SetPeerOf(meta, peer);
 				ResultStatus status = outbox.Send(front.bytes, meta);
 				if (status == ResultStatus::busy) {
 					return;
@@ -539,10 +547,10 @@ public:
 
 				RequestSection<true> section;
 				if (status != ResultStatus::ok) {
-					SettleRefused(front, status);
+					SettleRefused(peer, front, status);
 				}
 
-				outgoing.Pop();
+				PopQueued();
 			}
 		} else {
 			(void)outbox;
@@ -897,8 +905,7 @@ private:
 	// The send of one packet of the layer: queued in a concurrent layer, or sent through the outbox of the layer.
 	ResultStatus Transmit(PeerArg peer, std::span<const uint8> packet, uint8 flags, const Outbox& outbox) {
 		if constexpr (Plan::concurrent) {
-			(void)peer;
-			return Enqueue(packet, flags);
+			return EnqueueAt(peer, packet, flags);
 		} else {
 			MetaType meta{};
 			meta.flags = flags;
@@ -908,31 +915,67 @@ private:
 	}
 
 
+	// Adds a packet to the queue of a concurrent layer, with the peer it goes to. A full queue returns busy and takes no packet.
+	ResultStatus EnqueueAt(PeerArg peer, std::span<const uint8> packet, uint8 flags) {
+		RequestSection<true> section;
+		if (outgoing.Full()) {
+			return ResultStatus::busy;
+		}
+
+		if constexpr (addressed) {
+			peerQueue.Push(peer);
+		} else {
+			(void)peer;
+		}
+
+		return outgoing.Push(packet, flags);
+	}
+
+
 	// True when a queued packet still has to go out. A REQUEST with a slot is wanted while its request is open, and so is a CANCEL while its
 	// request is open: a request closed by its deadline, by a cancel or by a restart, while its packet waited, is not sent. A fire and an event
 	// have no slot and no acknowledgement, and are always wanted. Called in a section.
-	bool PacketWanted(const OutgoingPacket& packet) const {
+	bool PacketWanted(PeerArg peer, const OutgoingPacket& packet) const {
 		if ((packet.flags & Meta::NoAcknowledgeFlag) != 0) {
 			return true;
 		}
 
 		if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
-			return IsOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
+			return IsOpenAt(peer, GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 		}
 
 		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
-			return IsOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
+			return IsOpenAt(peer, GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 		}
 
 		return true;
 	}
 
 
+	// The peer of the front packet of the queue. A chain without an address block has one peer, so it names NoPeer. Called in a section.
+	PeerArg QueuedPeer() const {
+		if constexpr (addressed) {
+			return peerQueue.Front();
+		} else {
+			return NoPeer{};
+		}
+	}
+
+
+	// Removes the front packet with its peer, once it has been sent or is no longer wanted. Called in a section.
+	void PopQueued() {
+		outgoing.Pop();
+		if constexpr (addressed) {
+			peerQueue.Pop();
+		}
+	}
+
+
 	// Handles a queued packet that the outbox refused for good. A REQUEST settles its request with the refusal. A CANCEL of an open request is
 	// held again: its mark is cleared, so the next Process queues it once more. Called in a section.
-	void SettleRefused(const OutgoingPacket& packet, ResultStatus status) {
+	void SettleRefused(PeerArg peer, const OutgoingPacket& packet, ResultStatus status) {
 		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
-			Slot* slot = FindOpen(PeerArg{}, GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
+			Slot* slot = FindOpen(peer, GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 			if (slot != nullptr) {
 				slot->Settle(status);
 			}
@@ -940,7 +983,7 @@ private:
 
 		if constexpr (Plan::requesterCancels) {
 			if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
-				Slot* slot = FindOpen(PeerArg{}, GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
+				Slot* slot = FindOpen(peer, GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 				if (slot != nullptr) {
 					slot->cancel.sent = false;
 				}
