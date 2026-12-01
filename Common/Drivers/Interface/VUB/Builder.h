@@ -561,7 +561,7 @@ public:
 	template<typename Block>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::layer, Block, typename DefaultOptionsOf<Block>::type>> Layer() const {
 		static_assert(!HasAddressBytes<Block>, "VUB: an address block is given with Address<T>(), not Layer<T>()");
-		static_assert(LayerBlock<Block>,
+		static_assert(LayerBlock<Block> || LayerBlock<Block, AddressMeta>,
 			"the layer does not satisfy VUB::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
 		using Options = typename DefaultOptionsOf<Block>::type;
 		return Extend<Block>(BlockEntry<BlockKind::layer, Block, Options>{});
@@ -571,7 +571,7 @@ public:
 	template<typename Block, typename Options>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::layer, Block, Options>> Layer(const Options& options) const {
 		static_assert(!HasAddressBytes<Block>, "VUB: an address block is given with Address<T>(), not Layer<T>()");
-		static_assert(LayerBlock<Block>,
+		static_assert(LayerBlock<Block> || LayerBlock<Block, AddressMeta>,
 			"the layer does not satisfy VUB::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
 		return Extend<Block>(BlockEntry<BlockKind::layer, Block, Options>{options});
 	}

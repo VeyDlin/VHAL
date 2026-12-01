@@ -5,6 +5,7 @@
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Drivers/Interface/VUB/Outbox.h>
+#include <Drivers/Interface/VUB/Requests.h>
 #include <Drivers/Interface/VUB/Stack.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -218,10 +219,134 @@ void TestReceiveHandsTheSenderPeerToTheHandler() {
 }
 
 
+// The requests of the late-final test: one request command, with a reply.
+enum class LateCommand : uint8 {
+	start = 0x12
+};
+
+
+enum class LateStatus : uint8 {
+	done = 0
+};
+
+
+using LateCommands = VUB::CommandSet<+[]() {
+	return VUB::Commands()
+		.Command<LateCommand::start>()
+			.Reply<LateStatus>()
+			.ReplyTimeoutMs(5000);
+}>;
+
+
+// The requests layer of the chain: its meta is the chain's AddressMeta. With no Reliable below, it has no session until it is given one.
+using LateRequests = VUB::RequestsOf<LateCommands, VUB::Handlers<>, VUB::RequestsOptions{}, VUB::AddressMeta>;
+
+
+using LateStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Layer<LateRequests>().Open(2)
+		.Address<AddrIdleBlock>()
+		.Link<ReportingPacketEnd>()
+		.MaxPayload(40)
+		.ReceiveQueue(4)
+		.OnReceive<&AddrCountingReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
+inline std::size_t lateFinals = 0;
+inline ResultStatus lateResult = ResultStatus::ok;
+
+
+void OnLateFinal(const VUB::Final<LateStatus, VUB::NoBody>& reply) {
+	lateFinals++;
+	lateResult = reply.result;
+}
+
+
+// The request number and tag of the REQUEST in a packet that the far end was given: the address header is two bytes, then the request kind
+// (0x01), the command id, the number (2 bytes) and the tag.
+void ReadLateRequest(const AddrPacketSink& sink, uint16& number, uint8& tag) {
+	number = static_cast<uint16>(sink.first[4] | (sink.first[5] << 8));
+	tag = sink.first[6];
+}
+
+
+// A request to peer A is open when A is removed, and B takes A's index. A final from B that carries A's number and tag settles nothing,
+// and A's request ended with noConnection when A was removed. A request that B sends after it is settled by B's own final.
+void TestLateFinalFromTheNewPeerSettlesNothing() {
+	ResetAddrState();
+	testNowUs = 0;
+	lateFinals = 0;
+	lateResult = ResultStatus::ok;
+	ReportingPacketLine line(VUB::Faults{});
+	LateStack stack(line.a);
+	stack.Find<LateRequests>().SetSession(1);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	Result<VUB::PeerRef<1>> peerA = stack.Peers().Add(VUB::Node<1>{{0x02}});
+	SIM_EXPECT(peerA.IsOk());
+	line.SetNow(0);
+	stack.Process();
+
+	line.a.StartRound(4);
+	Result<VUB::RequestId> sentA = stack.Requests().Send<LateCommand::start, &OnLateFinal>(peerA.Value().index, VUB::NoBody{});
+	SIM_EXPECT(sentA.IsOk());
+	stack.Process();
+	AddrPacketSink asked;
+	line.DeliverToB(asked);
+	SIM_EXPECT(asked.packetCount == 1);
+	uint16 askedNumber = 0;
+	uint8 askedTag = 0;
+	ReadLateRequest(asked, askedNumber, askedTag);
+
+	SIM_EXPECT(stack.Peers().Forget(peerA.Value()) == ResultStatus::ok);
+	stack.Process();
+	SIM_EXPECT(lateFinals == 1);
+	SIM_EXPECT(lateResult == ResultStatus::noConnection);
+
+	Result<VUB::PeerRef<1>> peerB = stack.Peers().Add(VUB::Node<1>{{0x03}});
+	SIM_EXPECT(peerB.IsOk());
+	SIM_EXPECT(peerB.Value().index == peerA.Value().index);
+
+	// B's final, with A's number and tag, from B's address: the index is B's now, but no request is open for it.
+	const std::array<uint8, 8> lateFinal{0x01, 0x03, 0x03, static_cast<uint8>(askedNumber & 0xFF), static_cast<uint8>(askedNumber >> 8),
+		askedTag, 0x00, 0x00};
+	line.b.StartRound(4);
+	SIM_EXPECT(line.b.Send(lateFinal) == ResultStatus::ok);
+	testNowUs = 1000;
+	line.DeliverToA(stack);
+	stack.Process();
+	SIM_EXPECT(lateFinals == 1);
+
+	// A new request to B is settled by B's own final.
+	line.a.StartRound(4);
+	Result<VUB::RequestId> sentB = stack.Requests().Send<LateCommand::start, &OnLateFinal>(peerB.Value().index, VUB::NoBody{});
+	SIM_EXPECT(sentB.IsOk());
+	stack.Process();
+	AddrPacketSink fresh;
+	line.DeliverToB(fresh);
+	SIM_EXPECT(fresh.packetCount == 1);
+	uint16 freshNumber = 0;
+	uint8 freshTag = 0;
+	ReadLateRequest(fresh, freshNumber, freshTag);
+	const std::array<uint8, 8> freshFinal{0x01, 0x03, 0x03, static_cast<uint8>(freshNumber & 0xFF), static_cast<uint8>(freshNumber >> 8),
+		freshTag, 0x00, 0x00};
+	line.b.StartRound(4);
+	SIM_EXPECT(line.b.Send(freshFinal) == ResultStatus::ok);
+	testNowUs = 2000;
+	line.DeliverToA(stack);
+	stack.Process();
+	SIM_EXPECT(lateFinals == 2);
+	SIM_EXPECT(lateResult == ResultStatus::ok);
+}
+
+
 int main() {
 	TestForgetResetsTheFreedIndex();
 	TestExpiryResetsTheFreedIndex();
 	TestSendWritesDestinationThenOwnAddress();
 	TestReceiveHandsTheSenderPeerToTheHandler();
+	TestLateFinalFromTheNewPeerSettlesNothing();
 	return SimFinish("TestVubAddressStack");
 }
