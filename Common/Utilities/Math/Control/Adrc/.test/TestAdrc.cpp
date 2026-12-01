@@ -499,6 +499,57 @@ void CheckSecondOrderBandwidthSquareRefused() {
 }
 
 
+// The observer is fed the applied input, after the output limits, and not the command. A first-order block with limits [-1, 1] and
+// reference 10 and zero measurement saturates: the command is about 25 and the applied input is 1 on every tick. The observer's z2 is
+// checked each tick against an independent recurrence fed with the applied input (the value Resolve returns), and a second recurrence
+// fed with the command must end far from it: the command-fed gap is 24 b0 h = 0.048 on the first tick alone.
+template<typename T>
+void CheckObserverFedAppliedInput() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.OutputLimits(T(-1), T(1))
+			.FixedRate(1000);
+	}>;
+
+	const T h = T(1) / T(1000);
+	const T b0 = T(2);
+	const T beta1 = T(2) * T(20);
+	const T beta2 = T(20) * T(20);
+	const T kp = T(5);
+	const T reference = T(10);
+	const T measurement = T(0);
+
+	Loop loop;
+	loop.SetReference(reference);
+	T z1 = T(0);
+	T z2 = T(0);
+	T c1 = T(0);
+	T c2 = T(0);
+	for (int tick = 0; tick < 200; tick++) {
+		const T commandFed = (kp * (reference - c1) - c2) / b0;
+		const T command = (kp * (reference - z1) - z2) / b0;
+		const T applied = loop.Resolve(measurement);
+		VHAL_CHECK(applied == T(1));
+		VHAL_CHECK(command > T(1));
+
+		const T error = z1 - measurement;
+		const T z1Next = z1 + h * (z2 + b0 * applied - beta1 * error);
+		z2 = z2 + h * (-beta2 * error);
+		z1 = z1Next;
+		VHAL_CHECK_NEAR(loop.Disturbance(), z2, Tolerance<T>());
+
+		const T commandError = c1 - measurement;
+		const T c1Next = c1 + h * (c2 + b0 * commandFed - beta1 * commandError);
+		c2 = c2 + h * (-beta2 * commandError);
+		c1 = c1Next;
+	}
+	VHAL_CHECK(std::abs(z2 - c2) > T(1e-2));
+}
+
+
 // The input gain setter against the builder. The block built with InputGain(3) and the block built with InputGain(2) and then SetInputGain(3)
 // are driven by the same plant (first order, f = 0.5, b0 = 3, reference 1). Each tick their commands must agree within the tolerance: the
 // stored reciprocal of the setter's value is the value the builder stores, so the two blocks run the same operations. A zero or an
@@ -617,6 +668,8 @@ int main() {
 	CheckSecondOrderBandwidthSquareRefused<double>();
 	CheckInputGainSetterMatchesBuilder<float>();
 	CheckInputGainSetterMatchesBuilder<double>();
+	CheckObserverFedAppliedInput<float>();
+	CheckObserverFedAppliedInput<double>();
 	CheckResetAfterNaN<float>();
 	CheckResetAfterNaN<double>();
 
