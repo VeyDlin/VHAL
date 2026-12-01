@@ -8,7 +8,7 @@
 
 // Host tests of the single-link gravity compensation: the torque m g l cos(2 pi theta) at an angle theta in turns from the horizontal,
 // the offset, and the periodicity of the angle. The expected values are written from the same equation, with g = 9.80665 m/s^2: the
-// standard acceleration due to gravity of the 3rd CGPM (1901), declaration 2, item 3, 980.665 cm/s^2 (BIPM, read in the track).
+// standard acceleration due to gravity of the 3rd CGPM (1901), declaration 2, item 3, 980.665 cm/s^2 (BIPM).
 
 
 namespace {

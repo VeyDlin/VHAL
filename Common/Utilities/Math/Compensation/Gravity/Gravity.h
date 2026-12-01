@@ -19,7 +19,7 @@ namespace Compensation {
 //   tau_g(theta) = m g l cos(2 pi theta)
 //
 // the torque in N m, with m in kg, l in m, g = 9.80665 m/s^2 (the standard acceleration due to gravity: the 3rd CGPM (1901),
-// declaration 2, item 3, 980.665 cm/s^2, read in the track). The angle is in turns, the unit of the loop, and the cosine is that of
+// declaration 2, item 3, 980.665 cm/s^2). The angle is in turns, the unit of the loop, and the cosine is that of
 // Trig.h at 2 pi times the turns. An offset, when configured, is a constant torque added to tau_g.
 //
 // The configuration is a captureless lambda that returns a GravityBuilder (see Builder.h). The rules of the configuration are checked
