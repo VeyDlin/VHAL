@@ -98,9 +98,13 @@ constexpr std::size_t ModbusViewLargest(const std::array<ModbusViewSlot, Size>& 
 }
 
 
+// The key of an unplaced slot: the largest key, so an unplaced slot sorts last.
+constexpr uint32 ModbusViewUnplacedKey = 0xFFFFFFFFU;
+
+
 // The key of a slot in the sorted order: its table, then its address, in 24 bits. An unplaced slot has the largest key, so it sorts last.
 constexpr uint32 ModbusViewKeyOf(const ModbusViewSlot& slot) {
-	return slot.hasModbus ? ((static_cast<uint32>(slot.table) << 16) | static_cast<uint32>(slot.address)) : 0xFFFFFFFFU;
+	return slot.hasModbus ? ((static_cast<uint32>(slot.table) << 16) | static_cast<uint32>(slot.address)) : ModbusViewUnplacedKey;
 }
 
 
@@ -470,7 +474,7 @@ private:
 	// Checks that each register of the request has an entry. With whole set, each scalar entry the request reaches must lie inside it.
 	static ResultStatus Cover(RegisterTable table, std::size_t address, std::size_t registers, bool whole) {
 		std::size_t end = address + registers;
-		if (end > 0x10000) {
+		if (end > ModbusAddressCount) {
 			return ResultStatus::badAddress;
 		}
 

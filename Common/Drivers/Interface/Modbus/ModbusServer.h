@@ -266,7 +266,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		if (static_cast<std::size_t>(address) + quantity > 0x10000) {
+		if (static_cast<std::size_t>(address) + quantity > ModbusAddressCount) {
 			return Fail(code, reply, ModbusExceptionIllegalDataAddress);
 		}
 
@@ -297,7 +297,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		if (static_cast<std::size_t>(address) + quantity > 0x10000) {
+		if (static_cast<std::size_t>(address) + quantity > ModbusAddressCount) {
 			return Fail(code, reply, ModbusExceptionIllegalDataAddress);
 		}
 

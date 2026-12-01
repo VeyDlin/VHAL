@@ -14,6 +14,8 @@ constexpr uint8 ModbusExceptionFlag = 0x80;
 constexpr std::size_t ModbusExceptionPduSize = 2;
 constexpr std::size_t ModbusEchoPduSize = 5;
 constexpr std::size_t ModbusReadHeaderSize = 2;
+// The number of addresses of a Modbus table: a block must end at or below this count.
+constexpr std::size_t ModbusAddressCount = 0x10000;
 
 constexpr uint8 ModbusExceptionIllegalFunction = 0x01;
 constexpr uint8 ModbusExceptionIllegalDataAddress = 0x02;
