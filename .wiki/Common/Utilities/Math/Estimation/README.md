@@ -12,9 +12,9 @@ are configured like the PID controller: a builder chain, and a module that is no
 | [Madgwick](Madgwick.md) | The gradient-descent filter on the quaternion: the gain beta, the accelerometer step and the magnetometer step |
 | [Pll](Pll.md) | The second-order phase-locked loop: the angle and speed in turns, the acceleration feedforward, the refused settings |
 | [Dob](Dob.md) | The disturbance observer for a first-order nominal plant: the first- or second-order Q filter, the estimate and its lag |
-| [Levant](Levant.md) | The robust exact differentiator of the first order: the derivative of a signal, once per tick |
+| [Levant](Levant.md) | The robust exact differentiator of the first and second order: the derivative of a signal, once per tick |
 
-Levant's second order is not built yet. The Mahony and Madgwick pages document the configurations of the owner's approved set.
+The Mahony and Madgwick pages document the configurations of the owner's approved set.
 
 ## Example
 
