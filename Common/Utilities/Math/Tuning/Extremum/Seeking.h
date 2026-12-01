@@ -245,8 +245,8 @@ concept ExtremumSeekerBuilderType = requires {
 // against the dither. The measured edge of the averaging lies between 0.06 and 0.10, and 0.04 keeps a margin.
 //
 // Jury bound of the sampled averaged system, derived in TestExtremumSeeker.cpp: 0 < k a G H / (2 FixedRate) < 4 T + 2 with
-// T = FixedRate / (2 pi Demodulation), G the washout factor and H = -J''. The separation rule binds first for the owner's configurations:
-// at k a = 0.05, FixedRate 1000 Hz and Demodulation 0.5 Hz the Jury bound needs G H below about 5.1e7.
+// T = FixedRate / (2 pi Demodulation), G the washout factor and H = -J''. The separation rule binds first for the configuration of
+// TestExtremumSeeker: at k a = 0.05, FixedRate 1000 Hz and Demodulation 0.5 Hz the Jury bound needs G H below about 5.1e7.
 template<auto Make>
 requires ExtremumSeekerBuilderType<decltype(Make())>
 class ExtremumSeeker {
