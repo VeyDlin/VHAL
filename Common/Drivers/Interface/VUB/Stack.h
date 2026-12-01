@@ -357,12 +357,13 @@ public:
 			}
 		}
 
+		auto& hop = HopOf<0>();
 		bool stored = false;
 		if constexpr (framingTimed) {
 			uint32 stamp = clockFn();
-			stored = timed.TryPush(byte, stamp);
+			stored = hop.timed.TryPush(byte, stamp);
 		} else {
-			stored = ring.TryPush(byte);
+			stored = hop.ring.TryPush(byte);
 		}
 
 		if (stored) {
@@ -395,7 +396,8 @@ public:
 			}
 		}
 
-		ResultStatus status = rxQueue.Push(packet, 0);
+		auto& hop = HopOf<0>();
+		ResultStatus status = hop.rxQueue.Push(packet, 0);
 		if (status == ResultStatus::messageTooLong) {
 			DropIsr(&DropState::tooLongIsr);
 		} else if (status == ResultStatus::busy) {
@@ -567,7 +569,8 @@ private:
 	// Counts one packet or byte the stack discarded, under its reason. A stack without CountDrops() counts nothing.
 	void Drop([[maybe_unused]] uint16 DropCounts::* field) {
 		if constexpr (countDrops) {
-			CountDrop(drops.Get().*field);
+			auto& hop = HopOf<0>();
+			CountDrop(hop.drops.Get().*field);
 		}
 	}
 
@@ -575,7 +578,8 @@ private:
 	// Counts one byte or packet that the receive interrupt could not store, under its reason. A stack without CountDrops() counts nothing.
 	void DropIsr([[maybe_unused]] volatile uint16 DropState::* field) {
 		if constexpr (countDrops) {
-			CountIsr(drops.Get().*field);
+			auto& hop = HopOf<0>();
+			CountIsr(hop.drops.Get().*field);
 		}
 	}
 
@@ -583,7 +587,8 @@ private:
 	// Counts the packets and bytes that a down discarded, or that were queued when the connection went down under Fail.
 	void DropLinkDown([[maybe_unused]] std::size_t amount) {
 		if constexpr (countDrops) {
-			AddDrops(drops.Get().linkDown, amount);
+			auto& hop = HopOf<0>();
+			AddDrops(hop.drops.Get().linkDown, amount);
 		}
 	}
 
@@ -1037,7 +1042,8 @@ private:
 	void NoteControlFill(ResultStatus status) {
 		if constexpr (highWater && sendQueued) {
 			if (status == ResultStatus::ok) {
-				RaiseHighWater(highWaterState.Get().control, control.Count());
+				auto& hop = HopOf<0>();
+				RaiseHighWater(hop.highWaterState.Get().control, hop.control.Count());
 			}
 		}
 	}
