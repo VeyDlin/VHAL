@@ -1,7 +1,9 @@
 #include <Utilities/Math/Compensation/Gravity/Gravity.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <cmath>
 #include <concepts>
+#include <limits>
 
 
 // Host tests of the single-link gravity compensation: the torque m g l cos(2 pi theta) at an angle theta in turns from the horizontal,
@@ -63,6 +65,18 @@ int main() {
 	LinkDouble doubleLink;
 	VHAL_CHECK(Near<double>(doubleLink.Torque(0.0), 4.903325));
 	VHAL_CHECK(Near<double>(doubleLink.Torque(1.0 / 3.0), -2.4516625));
+
+	// The offset is set at run time. A value that fits is kept. A NaN is invalidParameter and an infinite value is outOfRange, and each
+	// keeps the old offset.
+	{
+		LinkOffset counterweight;
+
+		VHAL_CHECK(counterweight.SetOffset(0.5f) == ResultStatus::ok);
+		VHAL_CHECK(Near<float>(counterweight.Torque(0.0f), 0.9903325f));
+		VHAL_CHECK(counterweight.SetOffset(std::numeric_limits<float>::quiet_NaN()) == ResultStatus::invalidParameter);
+		VHAL_CHECK(counterweight.SetOffset(std::numeric_limits<float>::infinity()) == ResultStatus::outOfRange);
+		VHAL_CHECK(Near<float>(counterweight.Torque(0.0f), 0.9903325f));
+	}
 
 	return VhalCheck::Finish("TestGravity");
 }

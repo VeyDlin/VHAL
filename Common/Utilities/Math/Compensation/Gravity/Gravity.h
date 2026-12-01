@@ -1,7 +1,11 @@
 #pragma once
 #include <Utilities/Math/Compensation/Gravity/Builder.h>
+#include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Trig.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
+#include <type_traits>
 
 
 namespace Compensation {
@@ -41,6 +45,15 @@ private:
 	static constexpr Real moment = config.MassValue() * standardGravity * config.LengthValue();
 	static constexpr Real offset = hasOffset ? config.OffsetValue() : static_cast<Real>(0);
 
+	struct Empty {
+	};
+
+	struct OffsetState {
+		Real torque = offset;
+	};
+
+	[[no_unique_address]] std::conditional_t<hasOffset, OffsetState, Empty> offsetState{};
+
 
 public:
 	constexpr Gravity() = default;
@@ -51,11 +64,29 @@ public:
 		const Real torque = moment * Cos<Real>(angleTurns * radiansPerTurn);
 
 		if constexpr (hasOffset) {
-			return torque + offset;
+			return torque + offsetState.torque;
 		}
 		else {
 			return torque;
 		}
+	}
+
+
+	// Sets the offset torque, N m, at run time. A NaN is invalidParameter; a value that does not fit the number type, an infinite one
+	// included, is outOfRange. The old offset stays on a refusal.
+	template<typename F>
+	requires(hasOffset && Setters::SetterValue<F, Real>)
+	ResultStatus SetOffset(F torque) {
+		if (std::isnan(torque)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!Setters::ValueFits<Real>(torque)) {
+			return ResultStatus::outOfRange;
+		}
+
+		offsetState.torque = Setters::ToNumber<Real>(torque);
+		return ResultStatus::ok;
 	}
 };
 

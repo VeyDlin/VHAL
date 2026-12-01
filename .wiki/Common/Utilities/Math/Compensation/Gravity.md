@@ -72,6 +72,27 @@ float Command(const GravityOffset& gravity, float angleTurns, float pidOutput) {
 }
 ```
 
+## Setters
+
+With `Offset`, the offset can be set at run time, for a counterweight that changes. `SetOffset(torque)` returns a `ResultStatus`: a NaN is `invalidParameter`, a value that does not fit the number type (an infinite value included) is `outOfRange`, and the old offset stays on a refusal. The method exists only with the `Offset` module.
+
+```cpp
+#include <Utilities/Math/Compensation/Gravity/Gravity.h>
+#include <Utilities/Result/ResultStatus.h>
+
+
+using GravityOffset = Compensation::Gravity<+[] {
+	return Compensation::GravityBuilder<float>()
+		.Link(0.5f, 0.1f)
+		.Offset(0.2f);
+}>;
+
+
+ResultStatus SetCounterweight(GravityOffset& gravity, float torque) {
+	return gravity.SetOffset(torque);
+}
+```
+
 ## Checks
 
 The host tests check the torque against the equation above, at the angles of the quarter and half turns. The closed loop is tested on the single-link plant `Simulation/Mechanics/GravityLink.h`, whose own moment is `m g l cos(theta)` with the angle in radians. A position loop with the feedforward holds the reference, and without it the loop's equilibrium is the root of the proportional balance, which the test checks against the plant's moment.
