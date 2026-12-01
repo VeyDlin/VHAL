@@ -5,7 +5,8 @@
 
 
 // Host tests of the cubic spline: the interpolation at the knots, the reproduction of a cubic by the not-a-knot and the clamped
-// splines, the end values of the natural spline, the continuity of the curvature, and the refusals of a fit.
+// splines, the end values of the natural spline, the continuity of the curvature, the minimum knots of each end condition (two for
+// Natural and Clamped, four for NotAKnot) with the refusal below each, and the refusals of a fit.
 //
 // The reference is the cubic p(x) = x^3 - 2 x^2 + x + 1, with p' = 3 x^2 - 4 x + 1 and p'' = 6 x - 4. A not-a-knot spline and a
 // clamped spline with the exact end slopes (p'(0) = 1 and p'(2) = 5) reproduce p exactly: the end conditions are the ones p satisfies.
@@ -32,6 +33,11 @@ using ClampedSpline = Robotics::Spline::Cubic<+[] {
 
 using NaturalSpline = Robotics::Spline::Cubic<+[] {
 	return Robotics::Spline::CubicBuilder<double>().Natural().Derivatives();
+}, 8>;
+
+
+using TwoKnotClampedSpline = Robotics::Spline::Cubic<+[] {
+	return Robotics::Spline::CubicBuilder<double>().Clamped(0.0, 5.0).Derivatives();
 }, 8>;
 
 
@@ -140,6 +146,78 @@ void CheckCurvatureContinuity() {
 }
 
 
+// Two knots, Natural: there is no interior unknown and both second derivatives are 0, so the spline is the line through the knots,
+// S(x) = 1 + 2 x on [0, 2]. The value at 1 is 3, the slope 2, the curvature 0 (exact, no rounding beyond the slope's).
+void CheckTwoKnotNaturalIsLine() {
+	NaturalSpline spline;
+	const std::array<Robotics::Point<double>, 2> knots = {
+		Robotics::Point<double>{0.0, 1.0},
+		Robotics::Point<double>{2.0, 5.0}};
+	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
+
+	VHAL_CHECK_NEAR(spline.Value(1.0), 3.0, 1e-12);
+	VHAL_CHECK_NEAR(spline.Derivative(1.0), 2.0, 1e-12);
+	VHAL_CHECK_NEAR(spline.Curvature(1.0), 0.0, 1e-12);
+}
+
+
+// Two knots, Clamped: one cubic with the values and the slopes at both ends. The knots are the values of p at 1 and 2 (p(1) = 1,
+// p(2) = 3) and the clamps are the exact slopes (p'(1) = 0 and p'(2) = 5). p is the cubic that matches these four data, so the spline
+// is p. The two end equations are 2 sigma_0 + sigma_1 = 6 (Delta - d0) / h and sigma_0 + 2 sigma_1 = 6 (d1 - Delta) / h, with h = 1 and
+// Delta = (3 - 1) / 1 = 2: the left right-hand side is 6 (2 - 0) / 1 = 12 and the right one is 6 (5 - 2) / 1 = 18, so sigma_0 =
+// (2 * 12 - 18) / 3 = 2 = p''(1) and sigma_1 = (2 * 18 - 12) / 3 = 8 = p''(2). Both right-hand sides are nonzero, so a sign error in
+// either of the two solved values is caught. Every number is exact in double, so the reproduction is to the same tolerances as the
+// four-knot case.
+void CheckTwoKnotClampedReproducesCubic() {
+	TwoKnotClampedSpline spline;
+	const std::array<Robotics::Point<double>, 2> knots = {
+		Robotics::Point<double>{1.0, Cubic(1.0)},
+		Robotics::Point<double>{2.0, Cubic(2.0)}};
+	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
+
+	const std::array<double, 4> samples = {0.25, 0.8, 1.4, 1.9};
+	for (double x : samples) {
+		VHAL_CHECK_NEAR(spline.Value(x), Cubic(x), 1e-12);
+		VHAL_CHECK_NEAR(spline.Derivative(x), CubicSlope(x), 1e-12);
+		VHAL_CHECK_NEAR(spline.Curvature(x), CubicCurvature(x), 1e-11);
+	}
+}
+
+
+// Four knots, NotAKnot: the third derivative is continuous at the second and the penultimate knot, so with four knots the two
+// intervals are one cubic. That cubic passes through the four samples of p, and p is the only cubic through them: the spline is p.
+void CheckFourKnotNotAKnotReproducesCubic() {
+	NotAKnotSpline spline;
+	const std::array<Robotics::Point<double>, 4> knots = {
+		Robotics::Point<double>{0.0, Cubic(0.0)},
+		Robotics::Point<double>{0.5, Cubic(0.5)},
+		Robotics::Point<double>{1.5, Cubic(1.5)},
+		Robotics::Point<double>{2.0, Cubic(2.0)}};
+	VHAL_CHECK(spline.Fit(knots) == ResultStatus::ok);
+
+	const std::array<double, 4> samples = {0.25, 0.8, 1.4, 1.9};
+	for (double x : samples) {
+		VHAL_CHECK_NEAR(spline.Value(x), Cubic(x), 1e-12);
+		VHAL_CHECK_NEAR(spline.Derivative(x), CubicSlope(x), 1e-12);
+		VHAL_CHECK_NEAR(spline.Curvature(x), CubicCurvature(x), 1e-11);
+	}
+}
+
+
+// Below the minimum of each condition: one knot is refused for Natural and Clamped (the two knots are their minimum, so one is below
+// it), and three knots for NotAKnot in CheckRefusedFits.
+void CheckRefusedBelowMinimum() {
+	const std::array<Robotics::Point<double>, 1> oneKnot = {
+		Robotics::Point<double>{0.0, 0.0}};
+
+	NaturalSpline natural;
+	VHAL_CHECK(natural.Fit(oneKnot) == ResultStatus::invalidParameter);
+
+	ClampedSpline clamped;
+	VHAL_CHECK(clamped.Fit(oneKnot) == ResultStatus::invalidParameter);
+}
+
+
 void CheckRefusedFits() {
 	NotAKnotSpline spline;
 	VHAL_CHECK(spline.Fit(CubicKnots()) == ResultStatus::ok);
@@ -173,10 +251,14 @@ void CheckRefusedFits() {
 
 int main() {
 	CheckNotAKnotReproducesCubic();
+	CheckFourKnotNotAKnotReproducesCubic();
 	CheckClampedReproducesCubic();
+	CheckTwoKnotClampedReproducesCubic();
 	CheckNaturalEnds();
+	CheckTwoKnotNaturalIsLine();
 	CheckCurvatureContinuity();
 	CheckRefusedFits();
+	CheckRefusedBelowMinimum();
 
 	return VhalCheck::Finish("TestCubic");
 }

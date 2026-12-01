@@ -37,7 +37,8 @@ using Smooth = Robotics::Spline::Cubic<+[] {
 Turns on: the clamped ends (first derivative 0 at both ends), and `Derivative` and `Curvature`.
 
 Exactly one end condition is required: `Natural()`, `Clamped(start, end)` or `NotAKnot()`. Zero or two is a compile error with the
-message `Cubic: one end condition`. The capacity is at least four.
+message `Cubic: one end condition`. The capacity is at least two, and at least four for `NotAKnot`. Each condition takes its own minimum
+number of knots: two for `Natural` and `Clamped`, four for `NotAKnot`.
 
 ## Members
 
@@ -87,8 +88,9 @@ Robotics::Spline::CubicBuilder<float> builder = Robotics::Spline::CubicBuilder<f
 
 ### Fit
 
-Fits the spline through the points. The points need strictly increasing `x`. A count below four or an unsorted `x` returns
-`invalidParameter`; a count above the capacity returns `outOfRange`. A refused fit keeps the previous spline.
+Fits the spline through the points. The points need strictly increasing `x`. A count below the minimum of the end condition (two for
+`Natural` and `Clamped`, four for `NotAKnot`) or an unsorted `x` returns `invalidParameter`; a count above the capacity returns
+`outOfRange`. A refused fit keeps the previous spline.
 
 ```cpp
 #include <Utilities/Math/Robotics/Spline/Cubic.h>
@@ -190,7 +192,13 @@ Derivation of the conditions:
    is changed at the other end the same way. The system is diagonally dominant for every spacing that the fit accepts, so the Thomas
    algorithm needs no pivoting.
 
-The fit needs at least four knots, so the modified first and last rows are different rows (the system has two or more unknowns).
+The `NotAKnot` fit needs at least four knots, so the modified first and last rows are different rows (the system has two or more
+unknowns, and the not-a-knot rows reference the knots 0 to 3).
+
+With two knots there is no interior unknown, and the spline is one cubic. `Natural` has both second derivatives 0. `Clamped` solves the
+two end equations of the system above, which with `n = 2` are `2 sigma_0 + sigma_1 = 6 (Delta - d_0) / h` and
+`sigma_0 + 2 sigma_1 = 6 (d_1 - Delta) / h`, with `Delta = (y_1 - y_0) / h`. Their solution is `sigma_0 = (2 r_0 - r_1) / 3` and
+`sigma_1 = (2 r_1 - r_0) / 3`, where `r_0` and `r_1` are the two right-hand sides.
 
 ## Cost
 
@@ -212,5 +220,6 @@ The probes are `.test/size/m4_cubic.cpp`, `m4_cubic_clamped.cpp`, `m0_cubic.cpp`
 
 `.test/TestCubic.cpp`: the interpolation at the knots; the reproduction of a cubic by the not-a-knot and the clamped splines, with the
 value, the slope and the curvature; the end curvature of the natural spline; the continuity of the curvature and of the slope across
-an interior knot; and the refusals (too few knots, unsorted `x`, more knots than the capacity), with the previous spline kept.
+an interior knot; the minimum knots of each condition (two knots for `Natural` and `Clamped`, four for `NotAKnot`) and the refusal below
+each; and the refusals (too few knots, unsorted `x`, more knots than the capacity), with the previous spline kept.
 `.test/TestThomas.cpp` checks the solver on a diagonally dominant system and refuses a zero pivot.

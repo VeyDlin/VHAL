@@ -9,7 +9,8 @@
 
 // An interpolating cubic spline through knots (x_i, y_i) with strictly increasing x. The spline is C2 on the knots, and one end
 // condition is required: Natural (second derivative 0 at both ends), Clamped (first derivative d0 and d1 at the ends), or NotAKnot
-// (third derivative continuous at the second and the penultimate knot). The spline needs at least four knots for every condition.
+// (third derivative continuous at the second and the penultimate knot). Natural and Clamped need at least two knots, NotAKnot at least
+// four: each condition takes its own minimum.
 //
 // The unknowns are the second derivatives sigma_i at the knots (the system is derived in the wiki CubicSpline.md). Each interval has S_i(x) = y_i + b_i t + (sigma_i / 2) t^2 + (sigma_{i+1} - sigma_i) / (6 h_i) t^3, with t = x - x_i,
 // h_i = x_{i+1} - x_i, and b_i = (y_{i+1} - y_i) / h_i - h_i (2 sigma_i + sigma_{i+1}) / 6.
@@ -122,9 +123,11 @@ private:
 	static constexpr Config config = Make();
 	static constexpr EndCondition condition = config.Condition();
 	static constexpr bool derivatives = config.UsesDerivatives();
+	static constexpr std::size_t minimumKnots = condition == EndCondition::notAKnot ? 4 : 2;
 
 	static_assert(config.EndSelections() == 1, "Cubic: one end condition");
-	static_assert(Capacity >= 4, "Cubic: the capacity is at least four knots");
+	static_assert(Capacity >= 2, "Cubic: the capacity is at least two knots");
+	static_assert(condition != EndCondition::notAKnot || Capacity >= 4, "Cubic: NotAKnot needs a capacity of four knots");
 
 	std::size_t count = 0;
 	Real knotX[Capacity]{};
@@ -160,14 +163,15 @@ private:
 
 
 public:
-	// Fits the spline through the points. The points need strictly increasing x. A count below four or an unsorted x is refused with
-	// invalidParameter, and a count above the capacity with outOfRange. A refused fit keeps the previous spline.
+	// Fits the spline through the points. The points need strictly increasing x. A count below the minimum of the end condition (two
+	// for Natural and Clamped, four for NotAKnot) or an unsorted x is refused with invalidParameter, and a count above the capacity
+	// with outOfRange. A refused fit keeps the previous spline.
 	ResultStatus Fit(std::span<const Point<Real>> points) {
 		const std::size_t n = points.size();
 		if (n > Capacity) {
 			return ResultStatus::outOfRange;
 		}
-		if (n < 4) {
+		if (n < minimumKnots) {
 			return ResultStatus::invalidParameter;
 		}
 		for (std::size_t index = 0; index + 1 < n; ++index) {
@@ -181,6 +185,20 @@ public:
 			knotY[index] = points[index].y;
 		}
 		count = n;
+
+		// Two knots have no interior unknown: the spline is one cubic. Natural has both second derivatives 0. Clamped solves the two end
+		// equations 2 sigma_0 + sigma_1 = 6 (Delta - d0) / h and sigma_0 + 2 sigma_1 = 6 (d1 - Delta) / h, with Delta = (y_1 - y_0) / h.
+		if (n == 2) {
+			sigma[0] = Real(0);
+			sigma[1] = Real(0);
+			if constexpr (condition == EndCondition::clamped) {
+				const Real leftEquation = Real(6) * (Slope(0) - config.ClampStart()) / Interval(0);
+				const Real rightEquation = Real(6) * (config.ClampEnd() - Slope(0)) / Interval(0);
+				sigma[0] = (Real(2) * leftEquation - rightEquation) / Real(3);
+				sigma[1] = (Real(2) * rightEquation - leftEquation) / Real(3);
+			}
+			return ResultStatus::ok;
+		}
 
 		Real leftAlpha{};
 		Real leftBeta{};
