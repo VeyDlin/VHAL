@@ -189,6 +189,12 @@ ResultStatus RegisterMapCheckOnly(const Entry& entry, const Source& source, std:
 
 
 // The write of bytes to an entry: the checks, then the set function.
+// The status of a write pass: a set function that does not return ok fails the pass, and the neutral API reports error.
+constexpr ResultStatus RegisterMapWritePassStatus(ResultStatus status) {
+	return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
+}
+
+
 template<ByteOrder order, typename Entry, typename Source>
 ResultStatus RegisterMapApplyWrite(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<const uint8> bytes) {
 	typename Entry::Value merged{};
@@ -196,7 +202,7 @@ ResultStatus RegisterMapApplyWrite(const Entry& entry, const Source& source, std
 	if (status != ResultStatus::ok) {
 		return status;
 	}
-	return source.Set(merged);
+	return RegisterMapWritePassStatus(source.Set(merged));
 }
 
 
@@ -229,7 +235,7 @@ ResultStatus RegisterMapCheckKeep(const Entry& entry, const Source& source, std:
 // The write pass of a whole value: stores the value of its bytes. No check runs here and the source is not read.
 template<ByteOrder order, typename Value, typename Source>
 ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> bytes) {
-	return source.Set(FromBytes<order, Value>(bytes));
+	return RegisterMapWritePassStatus(source.Set(FromBytes<order, Value>(bytes)));
 }
 
 
@@ -238,9 +244,9 @@ ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> 
 template<ByteOrder order, typename Value, typename Source>
 ResultStatus RegisterMapStoreKept(const Source& source, std::size_t byteOffset, std::span<const uint8> bytes, std::span<const uint8> kept) {
 	if (RegisterMapIsPart<Value>(byteOffset, bytes.size())) {
-		return source.Set(FromBytes<order, Value>(kept));
+		return RegisterMapWritePassStatus(source.Set(FromBytes<order, Value>(kept)));
 	}
-	return source.Set(FromBytes<order, Value>(bytes));
+	return RegisterMapWritePassStatus(source.Set(FromBytes<order, Value>(bytes)));
 }
 
 

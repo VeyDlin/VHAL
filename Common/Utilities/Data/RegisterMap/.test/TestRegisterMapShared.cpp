@@ -100,6 +100,24 @@ static_assert(RegisterMapNth<0, SourceAtomicMap::Merged::ListType>::type::Atomic
 static_assert(!RegisterMapNth<1, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "an entry without Atomic() is atomic");
 
 
+// A set function that is busy fails the write pass, and the neutral API reports that as error.
+ResultStatus SetBusy([[maybe_unused]] uint16 value) {
+	return ResultStatus::busy;
+}
+
+
+using BusyDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::hold, uint16>().Modbus(RegisterTable::Holding, 0x0050);
+}>;
+
+
+using BusyMap = RegisterMapBinding<BusyDescription, +[] {
+	return BindingBuilder()
+		.Source<Value::hold>(Computed(&ReadHold, &SetBusy));
+}>;
+
+
 static_assert(MotorDescription::isDescribed);
 static_assert(!MotorDescription::isBound);
 static_assert(!BoundRegisterMap<MotorDescription>);
@@ -138,6 +156,9 @@ int main() {
 	SimCheck(MotorMap::IndexOf(0x0040) == 5);
 	SimCheck(MotorMap::InfoAt(3).id == 0x0020);
 	SimCheck(MotorMap::InfoAt(3).size == 4);
+
+	std::array<uint8, 2> busyBytes{ 0, 1 };
+	SimCheck(BusyMap::WriteBytes<ByteOrder::big>(0x0050, 0, busyBytes) == ResultStatus::error);
 
 	std::printf("register map shared form: %d failed checks\n", simFailures);
 	return simFailures;
