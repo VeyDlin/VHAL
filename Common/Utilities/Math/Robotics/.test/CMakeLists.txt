@@ -6,6 +6,7 @@ vhal_test(
     "${VHAL_ROOT}/Common")
 
 vhal_headers(
+  ../Arm/Arm.h
   ../Mobile/DifferentialDrive.h
   ../Spline/Quintic.h
   ../Spline/Thomas.h
