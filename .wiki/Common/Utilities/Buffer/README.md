@@ -47,11 +47,11 @@ if (result.IsOk()) {
 ## RingBuffer
 
 ```cpp
-template<typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked>
+template<typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked, RingMarks Marks = RingMarks::none>
 class RingBuffer;
 ```
 
-A fixed-capacity circular (ring) buffer of `BufferSize` elements. When full, `Push` returns `ResultStatus::filled` rather than overwriting old data. Supports transactional reads via `MarkRead` / `CommitReads` / `RollbackReads`, which let you peek at data and only remove it once processing succeeds.
+A fixed-capacity circular (ring) buffer of `BufferSize` elements. When full, `Push` returns `ResultStatus::filled` rather than overwriting old data. With `Marks = RingMarks::transactional` the ring supports transactional reads via `MarkRead` / `CommitReads` / `RollbackReads`, which let you peek at data and only remove it once processing succeeds. A ring with `RingMarks::none`, the default, has none of these members.
 
 `Policy` is the storage policy of the ring (see [Storage](#storage)). It defaults to `Memory::Inside`, so `RingBuffer<T, N>` keeps the elements in the object. `Access` is the access mode (see [Access Modes](#access-modes)). It defaults to `RingAccess::locked`.
 
@@ -83,7 +83,7 @@ buf.Push(&value);
 
 Bulk calls copy up to the free space (`Push(std::span<const ElementType>)`) or up to the size of the output span (`Pop(std::span<ElementType>)`) and return the count copied. In locked mode the whole copy runs in one critical section.
 
-`TryPush(element)` and `TryPop(element)` are the per-element forms for a hot path: they return a `bool` instead of a `Result`, `TryPop` takes the element into a reference, and both are inline. `TryPush` returns false when the ring is full or not ready, and `TryPop` returns false when the ring is empty or marked reads are uncommitted.
+`TryPush(element)` and `TryPop(element)` are the per-element forms for a hot path: they return a `bool` instead of a `Result`, and `TryPop` takes the element into a reference. `TryPush` is inline; `TryPop` is an ordinary function. `TryPush` returns false when the ring is full or not ready, and `TryPop` returns false when the ring is empty or marked reads are uncommitted.
 
 ```cpp
 RingBuffer<uint8, 16> ring;
@@ -126,8 +126,10 @@ buf.Drop(2);                       // removes 'A' and 'B'; the front is 'C'
 
 Transactional reads let you inspect data, then either commit (remove) or rollback (keep) it. This is useful when you need to parse a message from the buffer but want to keep the data if parsing fails.
 
+Marks are an option of the ring, `RingMarks::transactional` (the fifth template argument). A ring with `RingMarks::none`, the default, has no mark count and no check of one: `MarkRead`, `CommitReads`, `RollbackReads` and `GetUncommittedCount` do not exist for it, and its code and RAM carry nothing for them.
+
 ```cpp
-RingBuffer<uint8, 256> buf;
+RingBuffer<uint8, 256, Memory::Inside, RingAccess::locked, RingMarks::transactional> buf;
 // ... assume buf has data ...
 
 // Peek at data without removing
@@ -228,27 +230,32 @@ A singleWriter ring publishes each index after the data it covers, and reads the
 | ESP32 | when `CONFIG_FREERTOS_UNICORE` is defined or `SOC_CPU_CORES_NUM` is 1 |
 | Host and any other port | never |
 
-The cost of the two forms, measured on a Cortex-M4 (`-Os`) with the program of the size table for `RingBuffer<uint8, 64>` in singleWriter mode, which pushes 32 bytes and reads them back:
+The cost of the two forms, measured per operation on a Cortex-M4 (`-Os`) with the method of [Cost of the Modes](#cost-of-the-modes), for a singleWriter `RingBuffer<uint8, 64>`:
 
-| Form | Barrier instructions (`dmb`) | Text over the baseline |
+| Operation | Single core: text (`dmb`) | Multi core: text (`dmb`) |
 |---|---:|---:|
-| single core (`VHAL_SINGLE_CORE`, the size table's form) | 0 | 212 |
-| multi core (release and acquire) | 5 | 204 |
+| `Push(value)` | 34 (0) | 42 (2) |
+| `TryPop(out)` | 36 (0) | 44 (2) |
 
-The multi-core form adds 20 bytes of barrier code to the program, and its text is 8 bytes smaller in total.
+The multi-core form adds two barrier instructions of 4 bytes each to each operation: an acquire load of the other index and a release store of its own.
 
 ### Members by Mode
 
 | Member | `locked` | `singleWriter` | `callerLocked` |
 |---|---|---|---|
 | `Push` (all forms, `TryPush` included) | any context | producer only | caller serializes |
-| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Front()`, `Peek(index)`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
+| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
+| `Front()` and `Peek(index)`, returning `const` pointers | any context | consumer only | caller serializes |
+| `Front()` and `Peek(index)`, returning mutable pointers | the caller holds the section | not offered | caller serializes |
+| `Emplace(fill)` | any context | not offered | caller serializes |
 | `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `MaxSize` | any context | a snapshot of both indexes | caller serializes |
 | `Clear` | any context | not offered: a compile error that names `Drop` | caller serializes |
 
-`Front()` and `Peek(index)` are offered in every mode. `Drop(count)` removes up to `count` of the oldest elements and returns how many, in every mode.
+`Front()` and `Peek(index)` are offered in every mode. In singleWriter mode they return `const` pointers only. In locked and callerLocked modes they also return mutable pointers, so the element can be changed in the storage. `Drop(count)` removes up to `count` of the oldest elements and returns how many, in every mode.
 
-A call of a member that a mode does not offer is a compile error. The error names the reason, such as `RingBuffer::Clear is not offered in singleWriter mode`.
+`Emplace(fill)` is offered in locked and callerLocked modes. It calls `fill` with the free slot and publishes the slot when `fill` returns, so the producer builds the element in place. It returns `filled` when the ring is full, and `fill` is not called then. `fill` runs inside the critical section of a locked ring, so it must not call the ring.
+
+A call of a member that a mode does not offer is a compile error. The error names the reason, such as `RingBuffer::Clear is not offered in singleWriter mode`. Two refusals print the compiler's own messages: a mutable `Front()` in singleWriter mode fails with `error: invalid conversion from 'const unsigned char*' to 'uint8*' {aka 'unsigned char*'} [-fpermissive]`, and `Emplace` in singleWriter mode fails with `error: no matching function for call to 'RingBuffer<...>::Emplace(...)'` followed by `note: constraints not satisfied`.
 
 ### Pointer Lifetime
 
@@ -258,33 +265,42 @@ In locked mode the caller makes sure that no other context pops or drops the ele
 
 ### Cost of the Modes
 
-Measured with the size table of the module (`-Os`), with the ring's critical section stubbed, so the locked row excludes the section of a port. The text is the cost over a program that makes the same call with no ring, and RAM is the data and bss of the image over that program. Each program pushes 32 bytes and reads them back: a ring pushes each byte and reads it in place with `Front()` and `Drop(1)`, and a packet queue pushes 4-byte packets and reads them the same way. The rows of a program make the same calls.
+Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror`, once per optimisation and per CPU (the Cortex-M4 with `-mfpu=fpv4-sp-d16 -mfloat-abi=hard`), with the single-core form of a singleWriter ring. The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
 
-| Program | Cortex-M0+ text | Cortex-M4 text | RAM |
-|---|---:|---:|---:|
-| `RingBuffer<uint8, 64>`, `locked` | 136 | 108 | 72 |
-| `RingBuffer<uint8, 64>`, `singleWriter` | 200 | 212 | 72 |
-| `RingBuffer<uint8, 64>`, `callerLocked` | 136 | 108 | 72 |
-| `PacketQueue<64, 8>`, `locked` | 172 | 132 | 532 |
-| `PacketQueue<64, 8>`, `singleWriter` | 232 | 224 | 600 |
-| `PacketQueue<64, 8>`, `callerLocked` | 172 | 132 | 532 |
+Each cell is the text in bytes of the operation of the ring, as the method above measures it. The method is not a test of the repository: the size table of the module (`.test/size/Size.cmake`) measures whole programs of a ring of 64 bytes, and its rows do not give these figures.
 
-The singleWriter mode costs the most text of the three modes. The size table measures the single-core form of its operations, which use relaxed accesses and a compiler fence; the multi-core form is described in [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring). A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
+| Mode | Operation | Cortex-M0+ `-Os` | Cortex-M4 `-Os` | Cortex-M0+ `-O2` | Cortex-M4 `-O2` |
+|---|---|---:|---:|---:|---:|
+| `locked`, `callerLocked` | `Push(value)` | 28 | 28 | 32 | 32 |
+| `locked`, `callerLocked` | `Front()` and `Drop(1)` | 32 | 32 | 40 | 32 |
+| `locked`, `callerLocked` | `Pop()` | 34 | 32 | 36 | 32 |
+| `locked`, `callerLocked` | `TryPop(out)` | 32 | 32 | 40 | 32 |
+| `singleWriter` | `Push(value)` | 34 | 34 | 40 | 40 |
+| `singleWriter` | `Front()` and `Drop(1)` | 66 | 62 | 88 | 64 |
+| `singleWriter` | `Pop()` | 34 | 36 | 40 | 40 |
+| `singleWriter` | `TryPop(out)` | 34 | 36 | 40 | 40 |
+
+`Pop()` returns a `Result<uint8>`, so its cells carry the cost of that return. `locked` and `callerLocked` have the same figures, because the critical section is the only difference between them and a stubbed section is empty. The singleWriter `Front()` and `Drop(1)` is the largest operation of the table in every build.
 
 ### RingBuffer API Reference
 
+The last four rows exist only in a ring with `RingMarks::transactional`.
+
 | Method | Return | Description |
 |---|---|---|
-| `Push(const ElementType)` | `ResultStatus` | Push element by value. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
+| `Push(const ElementType&)` | `ResultStatus` | Push element by const reference; the element is copied once, into its slot. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(const ElementType*)` | `ResultStatus` | Push element by pointer. Returns `ResultStatus::error` if null, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). |
-| `TryPush(const ElementType)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
+| `TryPush(const ElementType&)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
+| `Emplace(fill)` | `ResultStatus` | Build the element in its free slot: `fill` receives an `ElementType&`, and the slot is published when it returns. Returns `ResultStatus::filled` if full (`fill` is not called), `ResultStatus::notReady` if the storage is not ready. Locked and callerLocked only. See [Members by Mode](#members-by-mode). |
 | `Pop()` | `Result<ElementType>` | Remove and return the oldest element. Returns `ResultStatus::empty` if empty, and `ResultStatus::busy` (nothing removed) while elements are marked by `MarkRead`; call `CommitReads` or `RollbackReads` first. |
 | `Pop(std::span<ElementType>)` | `uint16` | Remove up to `out.size()` oldest elements into `out`. Returns the count, 0 while elements are marked. |
-| `TryPop(ElementType&)` | `bool` | Remove the oldest element into the reference. Returns false when the ring is empty or marked reads are uncommitted. Inline. |
+| `TryPop(ElementType&)` | `bool` | Remove the oldest element into the reference. Returns false when the ring is empty or marked reads are uncommitted. |
 | `Front()` | `const ElementType*` | The oldest element in place, or `nullptr` when empty. See [Pointer Lifetime](#pointer-lifetime). |
 | `Peek()` | `Result<ElementType>` | Return the oldest element without removing it. Returns `ResultStatus::empty` if empty. |
 | `Peek(index)` | `const ElementType*` | The element at `index` (0 = oldest) in place, or `nullptr` when `index` is not held. |
+| `Front()` on a non-const ring (locked and callerLocked only) | `ElementType*` | The oldest element in place, for update: the caller may write it. The index read takes the section of a locked ring, as the const form does. The caller keeps the element from being popped while it writes it. |
+| `Peek(index)` on a non-const ring (locked and callerLocked only) | `ElementType*` | The element at `index` in place, for update, under the same rules as `Front()`. |
 | `Drop(count)` | `uint16` | Remove up to `count` oldest elements and return how many. Returns 0 while elements are marked. |
 | `PeekMultiple(out, count, offset)` | `uint16` | Copy up to `count` elements starting at `offset` into `out`. Returns actual count. |
 | `operator[](uint16)` | `ElementType` | Access element by index (0 = oldest). Asserts if out of range. |

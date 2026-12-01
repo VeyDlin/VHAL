@@ -18,7 +18,7 @@ namespace {
 
 template <RingAccess Access, uint16 Capacity>
 void RunModel(uint32 seed, uint32 steps) {
-	RingBuffer<uint8, Capacity, Memory::Inside, Access> ring;
+	RingBuffer<uint8, Capacity, Memory::Inside, Access, RingMarks::transactional> ring;
 	std::deque<uint8> held;  // every element of the ring, marked or not
 	uint16 marked = 0;
 	std::mt19937 random(seed);

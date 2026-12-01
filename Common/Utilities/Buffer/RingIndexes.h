@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <type_traits>
 
@@ -18,9 +19,17 @@ enum class RingAccess : uint8 {
 };
 
 
+// Whether a ring keeps transactional marks: MarkRead, CommitReads, RollbackReads and GetUncommittedCount. A ring with no marks has no
+// mark count and no check of one, so its code and its RAM carry nothing for them.
+enum class RingMarks : uint8 {
+	none,
+	transactional
+};
+
+
 // Reads an index that the other context publishes. A single core needs only the compiler kept from moving the data reads above the
 // read of the index; a multi-core port needs an acquire load.
-inline uint16 LoadPublished(const std::atomic<uint16>& index) {
+_AInline uint16 LoadPublished(const std::atomic<uint16>& index) {
 #if defined(VHAL_SINGLE_CORE)
 	uint16 value = index.load(std::memory_order_relaxed);
 	std::atomic_signal_fence(std::memory_order_acquire);
@@ -33,7 +42,7 @@ inline uint16 LoadPublished(const std::atomic<uint16>& index) {
 
 // Publishes an index after the data it covers. A single core needs only the compiler kept from moving the store above the data writes;
 // a multi-core port needs a release store.
-inline void StorePublished(std::atomic<uint16>& index, uint16 value) {
+_AInline void StorePublished(std::atomic<uint16>& index, uint16 value) {
 #if defined(VHAL_SINGLE_CORE)
 	std::atomic_signal_fence(std::memory_order_release);
 	index.store(value, std::memory_order_relaxed);
@@ -57,7 +66,7 @@ public:
 	}
 
 
-	constexpr RingIndexes(const RingIndexes& other)
+	RingIndexes(const RingIndexes& other)
 		: head(other.head.load(std::memory_order_relaxed))
 		, tail(other.tail.load(std::memory_order_relaxed)) {
 	}
@@ -97,6 +106,20 @@ struct LockedCursor {
 // of this template holds no element type.
 template <bool Concurrent, bool Marks = false>
 class RingCursor {
+private:
+	using Indexes = std::conditional_t<Concurrent, RingIndexes, LockedCursor>;
+
+	// A cursor without marks has no such count: its member is empty, and takes no RAM.
+	struct NoMarks {
+	};
+
+
+	using MarkCount = std::conditional_t<Marks, uint16, NoMarks>;
+
+	Indexes indexes;
+	[[no_unique_address]] MarkCount uncommittedReadCount{};
+
+
 public:
 	// The slots that hold a capacity of elements.
 	static constexpr uint16 SlotCount(uint16 capacity) {
@@ -113,6 +136,26 @@ public:
 		}
 
 		return static_cast<uint16>(slot);
+	}
+
+
+	// The slot places after index, in a ring of Slots slots, with the size known at compile time. The slot is the one Advance gives;
+	// a power-of-two ring wraps with one AND, and any other size keeps the compare-and-subtract.
+	template <uint16 Slots>
+	static uint16 AdvanceIn(uint16 index, uint32 places) {
+		if constexpr (std::has_single_bit(Slots)) {
+			return static_cast<uint16>((static_cast<uint32>(index) + places) & (static_cast<uint32>(Slots) - 1));
+		} else {
+			return Advance(index, places, Slots);
+		}
+	}
+
+
+	// The slot after index, in a ring of Slots slots, for the single-element paths: the last slot wraps to 0. The compare comes before the
+	// add, so the add never passes the last slot.
+	template <uint16 Slots>
+	static uint16 Next(uint16 index) {
+		return index == static_cast<uint16>(Slots - 1) ? 0 : static_cast<uint16>(index + 1);
 	}
 
 
@@ -154,12 +197,41 @@ public:
 	}
 
 
+	// Consumer: whether no element is held, and the slot of the oldest one. The single-element reads use this form: it compares the two
+	// indexes, where Available counts the held elements.
+	_AInline bool Empty(uint16& readSlot) const {
+		if constexpr (Concurrent) {
+			readSlot = indexes.tail.load(std::memory_order_relaxed);
+			return readSlot == LoadPublished(indexes.head);
+		} else {
+			readSlot = indexes.readIndex;
+			return indexes.size == 0;
+		}
+	}
+
+
 	// The slot of the oldest element.
 	uint16 ReadSlot() const {
 		if constexpr (Concurrent) {
 			return indexes.tail.load(std::memory_order_relaxed);
 		} else {
 			return indexes.readIndex;
+		}
+	}
+
+
+	// Producer: whether no element can be added, and the slot where the next one goes. The single-element writes use this form: a singleWriter
+	// ring is full when the slot after the head is the tail, so no count is taken.
+	template <uint16 Capacity>
+	_AInline bool Full(uint16& writeSlot) const {
+		if constexpr (Concurrent) {
+			constexpr uint16 slots = SlotCount(Capacity);
+			writeSlot = indexes.head.load(std::memory_order_relaxed);
+			return Next<slots>(writeSlot) == LoadPublished(indexes.tail);
+		} else {
+			uint16 used = indexes.size;
+			writeSlot = AdvanceIn<Capacity>(indexes.readIndex, used);
+			return used == Capacity;
 		}
 	}
 
@@ -220,6 +292,92 @@ public:
 	}
 
 
+	// The forms below take the capacity as a template argument, so a power-of-two ring wraps with one AND, and the code of a call
+	// holds no test of the capacity. RingBuffer uses them, as its capacity is a template argument. The run-time forms above stay for a
+	// capacity that is a value, as the VUB storage uses them.
+	template <uint16 Capacity>
+	_AInline uint16 Room(uint16& writeSlot) const {
+		if constexpr (Concurrent) {
+			writeSlot = indexes.head.load(std::memory_order_relaxed);
+			uint16 used = Held(writeSlot, LoadPublished(indexes.tail), SlotCount(Capacity));
+			return static_cast<uint16>(Capacity - used);
+		} else {
+			uint16 used = indexes.size;
+			writeSlot = AdvanceIn<Capacity>(indexes.readIndex, used);
+			return static_cast<uint16>(Capacity - used);
+		}
+	}
+
+
+	template <uint16 Capacity>
+	_AInline void Produce([[maybe_unused]] uint16 writeSlot, uint16 count) {
+		constexpr uint16 slots = SlotCount(Capacity);
+		if constexpr (Concurrent) {
+			StorePublished(indexes.head, AdvanceIn<slots>(writeSlot, count));
+		} else {
+			indexes.size = static_cast<uint16>(indexes.size + count);
+		}
+	}
+
+
+	template <uint16 Capacity>
+	_AInline void Consume(uint16 readSlot, uint16 count) {
+		constexpr uint16 slots = SlotCount(Capacity);
+		if constexpr (Concurrent) {
+			StorePublished(indexes.tail, AdvanceIn<slots>(readSlot, count));
+		} else {
+			indexes.readIndex = AdvanceIn<slots>(readSlot, count);
+			indexes.size = static_cast<uint16>(indexes.size - count);
+		}
+	}
+
+
+	// Publishes one element written at writeSlot, which Full returned. The singleWriter form wraps with Next.
+	template <uint16 Capacity>
+	_AInline void ProduceOne(uint16 writeSlot) {
+		if constexpr (Concurrent) {
+			StorePublished(indexes.head, Next<SlotCount(Capacity)>(writeSlot));
+		} else {
+			Produce<Capacity>(writeSlot, 1);
+		}
+	}
+
+
+	// Releases one element at readSlot, which Empty returned. The data of it must be read first.
+	template <uint16 Capacity>
+	_AInline void ConsumeOne(uint16 readSlot) {
+		if constexpr (Concurrent) {
+			StorePublished(indexes.tail, Next<SlotCount(Capacity)>(readSlot));
+		} else {
+			Consume<Capacity>(readSlot, 1);
+		}
+	}
+
+
+	template <uint16 Capacity>
+	uint16 Drop(uint16 count) {
+		if constexpr (Marks) {
+			if (uncommittedReadCount > 0) {
+				return 0;
+			}
+		}
+
+		uint16 readSlot = 0;
+		uint16 available = Available(Capacity, readSlot);
+		uint16 dropped = count < available ? count : available;
+		Consume<Capacity>(readSlot, dropped);
+
+		return dropped;
+	}
+
+
+	template <uint16 Capacity>
+	void CommitReads() requires Marks {
+		Consume<Capacity>(ReadSlot(), uncommittedReadCount);
+		uncommittedReadCount = 0;
+	}
+
+
 	void RollbackReads() requires Marks {
 		uncommittedReadCount = 0;
 	}
@@ -246,19 +404,6 @@ public:
 
 
 private:
-	using Indexes = std::conditional_t<Concurrent, RingIndexes, LockedCursor>;
-
-	// A cursor without marks has no such count: its member is empty, and takes no RAM.
-	struct NoMarks {
-	};
-
-
-	using MarkCount = std::conditional_t<Marks, uint16, NoMarks>;
-
-	Indexes indexes;
-	[[no_unique_address]] MarkCount uncommittedReadCount{};
-
-
 	// The entries from tail up to head, in a ring of slots slots. Both indexes are below slots, so one subtraction wraps the difference.
 	static uint16 Held(uint16 head, uint16 tail, uint16 slots) {
 		uint32 held = static_cast<uint32>(head) + slots - tail;

@@ -29,12 +29,40 @@
 //
 // The pointers from Front() and Peek(index) stay valid until the element is popped or dropped. In locked mode the caller makes sure no
 // other context pops meanwhile.
-template <typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked>
+//
+// Marks is RingMarks::transactional for a ring whose reads are transactional: MarkRead, CommitReads, RollbackReads and
+// GetUncommittedCount exist only then. A ring with RingMarks::none has no mark count and no check of one.
+template <
+	typename ElementType,
+	uint16 BufferSize,
+	typename Policy = Memory::Inside,
+	RingAccess Access = RingAccess::locked,
+	RingMarks Marks = RingMarks::none>
 class RingBuffer {
 	static_assert(BufferSize > 0, "RingBuffer with size 0 are forbidden");
 	static_assert(
 		Access != RingAccess::singleWriter || BufferSize < std::numeric_limits<uint16>::max(),
 		"A singleWriter RingBuffer keeps N + 1 indexes: N must be below 65535");
+
+
+private:
+	static constexpr bool transactional = Marks == RingMarks::transactional;
+
+	using Cursor = RingCursor<Access == RingAccess::singleWriter, transactional>;
+
+	static constexpr bool isLocked = Access == RingAccess::locked;
+	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
+
+	// The cursor comes before the storage, so the indexes of a ring lie in front of its elements in every mode.
+	Cursor cursor;
+	typename Policy::template Storage<ElementType, slotCount> storage;
+
+	// A small trivially copyable element is passed by value, which is smaller than a reference at -Os; any other element by const
+	// reference, so that it is not copied to the call.
+	using PushArgument = std::conditional_t<
+		std::is_trivially_copyable_v<ElementType> && sizeof(ElementType) <= sizeof(void*),
+		ElementType,
+		const ElementType&>;
 
 
 public:
@@ -50,8 +78,8 @@ public:
 
 	// A move takes the elements with the storage. The source is left empty, so its indexes and marks are reset with them.
 	constexpr RingBuffer(RingBuffer&& other) noexcept
-		: storage(std::move(other.storage))
-		, cursor(other.cursor) {
+		: cursor(other.cursor)
+		, storage(std::move(other.storage)) {
 		other.cursor.Reset();
 	}
 
@@ -87,20 +115,44 @@ public:
 
 
 	// Producer: pushes one element at the back.
-	ResultStatus Push(const ElementType inElement) {
+	ResultStatus Push(const ElementType& inElement) {
 		if (!storage.Ready()) {
 			return ResultStatus::notReady;
 		}
 
 		EnterSection();
 		uint16 writeSlot = 0;
-		if (cursor.Room(BufferSize, writeSlot) == 0) {
+		if (cursor.template Full<BufferSize>(writeSlot)) {
 			LeaveSection();
 			return ResultStatus::filled;
 		}
 
 		storage.Data()[writeSlot] = inElement;
-		cursor.Produce(BufferSize, writeSlot, 1);
+		cursor.template ProduceOne<BufferSize>(writeSlot);
+		LeaveSection();
+
+		return ResultStatus::ok;
+	}
+
+
+	// Producer: builds the element in its slot. fill is called with the free slot, and the slot is published when fill returns, so no
+	// element is built outside the ring. Returns filled when the ring is full, and notReady when it is not ready. fill runs inside the
+	// critical section of a locked ring, so it must not call the ring. Offered in the locked and callerLocked modes only.
+	template <typename Fill>
+	ResultStatus Emplace(Fill&& fill) requires(Access != RingAccess::singleWriter) {
+		if (!storage.Ready()) {
+			return ResultStatus::notReady;
+		}
+
+		EnterSection();
+		uint16 writeSlot = 0;
+		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
+			LeaveSection();
+			return ResultStatus::filled;
+		}
+
+		fill(storage.Data()[writeSlot]);
+		cursor.template ProduceOne<BufferSize>(writeSlot);
 		LeaveSection();
 
 		return ResultStatus::ok;
@@ -128,7 +180,7 @@ public:
 
 		uint16 writeSlot = 0;
 		uint32 count = static_cast<uint32>(elements.size());
-		uint32 freeSpace = cursor.Room(BufferSize, writeSlot);
+		uint32 freeSpace = cursor.template Room<BufferSize>(writeSlot);
 		if (count > freeSpace) {
 			count = freeSpace;
 		}
@@ -144,7 +196,7 @@ public:
 		if (count > firstSegment) {
 			CopyElements(elements.data() + firstSegment, count - firstSegment, items);
 		}
-		cursor.Produce(BufferSize, writeSlot, static_cast<uint16>(count));
+		cursor.template Produce<BufferSize>(writeSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
@@ -153,42 +205,42 @@ public:
 
 	// Producer: pushes one element, or returns false when the ring is full or not ready. One index is read and one is written, and the
 	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code.
-	_AInline bool TryPush(const ElementType inElement) {
+	_AInline bool TryPush(PushArgument inElement) {
 		if (!storage.Ready()) {
 			return false;
 		}
 
 		EnterSection();
 		uint16 writeSlot = 0;
-		if (cursor.Room(BufferSize, writeSlot) == 0) {
+		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
 			LeaveSection();
 			return false;
 		}
 
 		storage.Data()[writeSlot] = inElement;
-		cursor.Produce(BufferSize, writeSlot, 1);
+		cursor.template ProduceOne<BufferSize>(writeSlot);
 		LeaveSection();
 		return true;
 	}
 
 
-	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The inline
+	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The
 	// per-element form of Pop().
 	bool TryPop(ElementType& outElement) {
 		EnterSection();
-		if (cursor.Uncommitted() > 0) {
+		if (MarksPending()) {
 			LeaveSection();
 			return false;
 		}
 
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return false;
 		}
 
 		outElement = storage.Data()[readSlot];
-		cursor.Consume(BufferSize, readSlot, 1);
+		cursor.template ConsumeOne<BufferSize>(readSlot);
 		LeaveSection();
 		return true;
 	}
@@ -198,19 +250,19 @@ public:
 	Result<ElementType> Pop() {
 		EnterSection();
 		// Marked elements must stay in place until CommitReads or RollbackReads
-		if (cursor.Uncommitted() > 0) {
+		if (MarksPending()) {
 			LeaveSection();
 			return ResultStatus::busy;
 		}
 
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return ResultStatus::empty;
 		}
 
 		ElementType data = storage.Data()[readSlot];
-		cursor.Consume(BufferSize, readSlot, 1);
+		cursor.template ConsumeOne<BufferSize>(readSlot);
 		LeaveSection();
 
 		return data;
@@ -223,7 +275,7 @@ public:
 	uint16 Pop(std::span<ElementType> out) {
 		EnterSection();
 		// Marked elements must stay in place until CommitReads or RollbackReads
-		if (cursor.Uncommitted() > 0) {
+		if (MarksPending()) {
 			LeaveSection();
 			return 0;
 		}
@@ -243,7 +295,7 @@ public:
 		ElementType* items = storage.Data();
 		CopyElements(&items[readSlot], firstSegment, out.data());
 		CopyElements(items, count - firstSegment, out.data() + firstSegment);
-		cursor.Consume(BufferSize, readSlot, static_cast<uint16>(count));
+		cursor.template Consume<BufferSize>(readSlot, static_cast<uint16>(count));
 		LeaveSection();
 
 		return static_cast<uint16>(count);
@@ -252,9 +304,9 @@ public:
 
 	// Consumer: removes up to count of the oldest elements without copying them, and returns how many were removed. Like Pop(), it
 	// removes nothing while marked reads are uncommitted.
-	uint16 Drop(uint16 count) {
+	_AInline uint16 Drop(uint16 count) {
 		EnterSection();
-		uint16 dropped = cursor.Drop(BufferSize, count);
+		uint16 dropped = cursor.template Drop<BufferSize>(count);
 		LeaveSection();
 
 		return dropped;
@@ -265,7 +317,7 @@ public:
 	const ElementType* Front() const {
 		EnterSection();
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return nullptr;
 		}
@@ -290,6 +342,21 @@ public:
 		LeaveSection();
 
 		return item;
+	}
+
+
+	// Consumer, in place and for update: the oldest element, or nullptr when the ring is empty. Offered in the locked and callerLocked
+	// modes. The section of a locked ring covers the read of the indexes, as for Front() const; the element is not guarded after the call,
+	// so the caller keeps it from being popped or dropped while it updates the element (in a locked ring, by holding the section).
+	ElementType* Front() requires(Access != RingAccess::singleWriter) {
+		return const_cast<ElementType*>(std::as_const(*this).Front());
+	}
+
+
+	// Consumer, in place and for update: the element at index (0 is the oldest), or nullptr when index is not held. The same rules as
+	// Front() apply.
+	ElementType* Peek(uint16 index) requires(Access != RingAccess::singleWriter) {
+		return const_cast<ElementType*>(std::as_const(*this).Peek(index));
 	}
 
 
@@ -332,11 +399,17 @@ public:
 
 
 	Result<ElementType> Peek() const {
+		EnterSection();
 		uint16 readSlot = 0;
 		if (cursor.Available(BufferSize, readSlot) == 0) {
+			LeaveSection();
 			return ResultStatus::empty;
 		}
-		return storage.Data()[readSlot];
+
+		ElementType data = storage.Data()[readSlot];
+		LeaveSection();
+
+		return data;
 	}
 
 
@@ -379,7 +452,7 @@ public:
 
 
 	// Mark elements as read but don't remove them yet
-	ResultStatus MarkRead(uint16 count) {
+	ResultStatus MarkRead(uint16 count) requires transactional {
 		EnterSection();
 		bool marked = cursor.MarkRead(BufferSize, count);
 		LeaveSection();
@@ -389,16 +462,16 @@ public:
 
 
 	// Commit all marked reads - actually remove them from buffer
-	void CommitReads() {
+	void CommitReads() requires transactional {
 		// One step, not one per element: a whole transfer can be committed at once, and the interrupts stay masked meanwhile.
 		EnterSection();
-		cursor.CommitReads(BufferSize);
+		cursor.template CommitReads<BufferSize>();
 		LeaveSection();
 	}
 
 
 	// Rollback marked reads - cancel uncommitted reads
-	void RollbackReads() {
+	void RollbackReads() requires transactional {
 		EnterSection();
 		cursor.RollbackReads();
 		LeaveSection();
@@ -406,21 +479,12 @@ public:
 
 
 	// Get number of uncommitted reads
-	uint16 GetUncommittedCount() const {
+	uint16 GetUncommittedCount() const requires transactional {
 		return cursor.Uncommitted();
 	}
 
 
 private:
-	using Cursor = RingCursor<Access == RingAccess::singleWriter, true>;
-
-	static constexpr bool isLocked = Access == RingAccess::locked;
-	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
-
-	typename Policy::template Storage<ElementType, slotCount> storage;
-	Cursor cursor;
-
-
 	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by one CopyBytes call of the
 	// whole count, which is one memcpy; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
 	// nothing.
@@ -429,6 +493,16 @@ private:
 			CopyBytes(to, from, count * sizeof(ElementType));
 		} else {
 			std::copy_n(from, count, to);
+		}
+	}
+
+
+	// Whether marked reads are uncommitted. A ring with no marks has none, so the check is not compiled for it.
+	bool MarksPending() const {
+		if constexpr (transactional) {
+			return cursor.Uncommitted() > 0;
+		} else {
+			return false;
 		}
 	}
 

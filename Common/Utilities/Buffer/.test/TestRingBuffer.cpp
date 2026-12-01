@@ -61,6 +61,7 @@ uint32 SectionsSince(uint32 mark) {
 
 // The ring is small, so the wrap-around and the limits come up after a few calls.
 using Ring8 = RingBuffer<uint8, 8>;
+using MarkedRing8 = RingBuffer<uint8, 8, Memory::Inside, RingAccess::locked, RingMarks::transactional>;
 
 
 // Not trivially copyable: the copy constructor and the copy assignment are user-declared. A bulk copy of a ring of Tagged takes the
@@ -216,7 +217,7 @@ void TestPartialPushAndPop() {
 // Marked elements stay in place: a bulk Pop refuses with 0 until they are committed or rolled back, and a bulk Push still
 // adds elements into free room, but cannot use the room the marks hold.
 void TestMarkedReads() {
-	Ring8 ring;
+	MarkedRing8 ring;
 	std::array<uint8, 6> six = { 1, 2, 3, 4, 5, 6 };
 	RB_EQ(ring.Push(std::span<const uint8>(six)), 6);
 	RB_EXPECT(ring.MarkRead(3) == ResultStatus::ok);
@@ -290,7 +291,7 @@ uint32 NextRandom(uint32& state) {
 
 void TestRandomAgainstModel() {
 	constexpr uint16 Capacity = 13;
-	RingBuffer<uint8, Capacity> ring;
+	RingBuffer<uint8, Capacity, Memory::Inside, RingAccess::locked, RingMarks::transactional> ring;
 	std::deque<uint8> model;
 	uint16 marked = 0;
 	uint32 state = 12345;
