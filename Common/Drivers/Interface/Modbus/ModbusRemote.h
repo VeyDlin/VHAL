@@ -51,12 +51,13 @@ public:
 	}
 
 
-	// The value with the id, read from its placement. The value's registers or bits are read in one request.
+	// The value with the id, read from its placement. The value's registers or bits are read in one request. A write-only value does not compile.
 	template<auto Id>
 	Result<TypeOf<Id>> Read() {
 		using Value = TypeOf<Id>;
 		constexpr typename Description::template EntryOf<Id> placement = Description::template Find<Id>();
 		static_assert(placement.modbus.hasModbus, "RegisterMap: the value has no Modbus placement");
+		static_assert(placement.access != RegisterAccess::Write, "RegisterMap: a write-only value cannot be read over Modbus");
 		constexpr RegisterTable table = placement.modbus.table;
 		constexpr uint16 address = static_cast<uint16>(placement.modbus.address);
 		if constexpr (table == RegisterTable::Holding || table == RegisterTable::Input) {
