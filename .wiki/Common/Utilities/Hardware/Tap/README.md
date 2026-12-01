@@ -6,7 +6,7 @@ host tests compile it as it is. The header is `Common/Utilities/Hardware/Tap/Tap
 high-pass filter `AccelHighPass` that the detector uses.
 
 Input: `Sample` with a microsecond `timestampUs`, accelerometer `accelX/Y/Z` (g) and gyroscope `gyroX/Y/Z` (deg/s). The
-MPU6886 driver (`Drivers/Sensor/MPU6886`) produces the samples at 1 kHz from its FIFO (see its page).
+MPU6886 driver (`Drivers/Motion/MPU-6886`) produces the samples at 1 kHz from its FIFO (see its page).
 Use consecutive samples at a fixed rate: a tap is 5 to 20 ms, so 100 Hz misses most of them.
 
 Number types: `float` only. `TapDetector` is not a template: its inputs are float IMU readings with a float time step in seconds
