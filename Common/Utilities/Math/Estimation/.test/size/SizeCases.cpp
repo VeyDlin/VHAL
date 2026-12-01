@@ -1,5 +1,6 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
+#include <Utilities/Math/Estimation/Kalman/ExtendedKalman.h>
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 #include <cstddef>
@@ -168,6 +169,59 @@ using Filter = Estimation::Kalman<+[] {
 		.Measurement(Matrix<1, 2, float>{{1.0f, 0.0f}}, 0.01f)
 		.Control(Matrix<2, 1, float>{{0.0f, 0.01f}})
 		.SteadyState();
+}>;
+
+volatile float runCommand = 0.0f;
+
+Filter filter;
+
+void Setup() {
+	filter.Reset();
+}
+
+Sample Process(Sample value) {
+	filter.Predict(ColumnVector<1, float>{{runCommand}});
+	filter.Update(value);
+	return filter.State()(0, 0);
+}
+#elif SIZE_CASE == 9 || SIZE_CASE == 10
+// The model is polynomial, so the probe does not link libm: the nonlinear output is x0 squared, and the transition is linear in x. The
+// cost of the case is the filter's, the model's own code is the same for every configuration of the case.
+struct SizeModel {
+	static ColumnVector<2, float> Transition(const ColumnVector<2, float>& x, const ColumnVector<1, float>& u) {
+		return ColumnVector<2, float>{{
+			x(0, 0) + 0.01f * x(1, 0),
+			x(1, 0) + 0.01f * (u(0, 0) - 0.1f * x(1, 0))
+		}};
+	}
+
+
+	static ColumnVector<1, float> Output(const ColumnVector<2, float>& x) {
+		return ColumnVector<1, float>{{ x(0, 0) * x(0, 0) }};
+	}
+};
+
+struct SizeJacobian {
+	static Matrix<2, 2, float> Transition(const ColumnVector<2, float>&, const ColumnVector<1, float>&) {
+		return Matrix<2, 2, float>{{ 1.0f, 0.01f, 0.0f, 1.0f - 0.001f }};
+	}
+
+
+	static Matrix<1, 2, float> Output(const ColumnVector<2, float>& x) {
+		return Matrix<1, 2, float>{{ 2.0f * x(0, 0), 0.0f }};
+	}
+};
+
+using Filter = Estimation::ExtendedKalman<+[] {
+	return Estimation::ExtendedKalmanBuilder<float>()
+		.Model<SizeModel>()
+		.Jacobian<SizeJacobian>()
+		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
+		.Measurement(0.01f)
+#if SIZE_CASE == 10
+		.JosephForm()
+#endif
+		;
 }>;
 
 volatile float runCommand = 0.0f;
