@@ -30,6 +30,13 @@ controller tuning", ACC 2003. The original was not read. The equations are taken
 ADRC and back": its eqs. (12) to (14) give the observer structure, eq. (34) the controller poles and eq. (35) the observer poles, from
 which the gains above follow.
 
+## Number types
+
+The block is floating point only: `AdrcBuilder<T>` takes `float` or `double`, and any other type is refused at compile time. A fixed-point
+(IQ) form was measured and dropped. The observer's states of a high-gain ESO peak during transients well above the output limits and the
+measurement, and no static bound from those limits covers the peak. A saturating fixed-point observer would then corrupt the estimate
+without a sign of it, so the block has no fixed-point form.
+
 ## Configurations
 
 The smallest is a first-order observer with the proportional law, and nothing else:
