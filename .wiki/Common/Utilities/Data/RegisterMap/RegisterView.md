@@ -110,6 +110,7 @@ entry of a request can be a part.
 ## Notes
 
 - Each entry reads its user data with a plain load. A variable an interrupt writes must be `volatile`, or its read function
-  must take a critical section. The view takes a section only for an `Atomic()` entry's copy and for the read, merge and store of a
+  must take a critical section. The view takes a section only for an `Atomic()` entry's copy and for the checks and stores of its
+  Atomic() entries in a write, and for the read, merge and store of a
   `Variable` array written in part; no other entry gets one. The RegisterMap page states the rules.
 - A set function that fails in the middle of a batch leaves the earlier entries written. A device has no rollback.

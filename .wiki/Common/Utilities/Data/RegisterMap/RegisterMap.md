@@ -106,14 +106,23 @@ std::size_t index = Motor::IndexOf(0x0011);                             // the d
 
 `WriteBatch` refuses two records for one id before any check (`invalidParameter`). A record is a whole value: a part of an array is
 refused with `badAddress`, because a batch has no bound on its record count to keep the merged bytes of a part for. It checks every
-record, once, then writes them in order. A set function that fails in the write pass stops the pass; the records before it stay written.
+record, once, then writes them. The checks run first: the plain records, then the Atomic() records in one critical section. The writes
+follow in the same order, the Atomic() records in that section. A set function that fails in the write pass stops the pass; the records
+before it stay written.
 
 ## Atomic and partial writes
 
 `Atomic()` marks a value that a single CPU access cannot copy whole, such as a 64-bit counter an interrupt updates. The value is copied in a
-critical section, so an interrupt cannot tear it. Each copy the map makes of an Atomic() value takes its own section: a `Get`, a `Set`, a
-read of its bytes, the check and the write of a batch record. A write of a request holds the section for an Atomic() entry's check and
-write, and it is closed before the next entry that is not Atomic(), so the user functions of that entry never run in it.
+critical section, so an interrupt cannot tear it. Each copy the map makes of an Atomic() value takes its own section: a `Get`, a `Set`, and a
+read of its bytes.
+
+A write of a request runs four passes. The checks of the plain entries run first, with no section. The checks of the Atomic() entries
+follow in one critical section, then their stores in that same section. The stores of the plain entries run last, with no section. A
+check that fails writes nothing, and no user function of a plain entry runs in a section. A map with no Atomic() entry runs the checks
+and then the stores, with no section.
+
+A check that relates several elements of one array needs `.Atomic()`. Without it, the stored value is the request merged with the live
+elements that the check did not see.
 
 A part of an array is merged with the value's current bytes. The check pass merges the request with a snapshot of the value and checks the
 merge: each element against the range, then the check function. The write pass reads the live value again and stores the request's bytes

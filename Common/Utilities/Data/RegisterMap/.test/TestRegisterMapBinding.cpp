@@ -35,7 +35,11 @@ uint16 ReadHold() {
 }
 
 
+int holdDepthAtSet = -1;
+
+
 ResultStatus SetHold(uint16 value) {
+	holdDepthAtSet = simCriticalDepth;
 	if (value == 0xFFFF) {
 		return ResultStatus::error;
 	}
@@ -87,8 +91,8 @@ using Gauge = RegisterMap<+[] {
 }>;
 
 
-// An Atomic() value is copied in a critical section by each neutral read and write: Get, Set, ReadBytes and a batch record. A batch
-// record takes one section for its check and one for its write.
+// An Atomic() value is copied in a critical section by each neutral read and write: Get, Set and ReadBytes. A batch takes one section
+// for the checks and the stores of its Atomic() records.
 void TestAtomicCopiesHoldSection() {
 	counter = 5;
 	uint32 enters = simCriticalEnters;
@@ -113,13 +117,51 @@ void TestAtomicCopiesHoldSection() {
 	ByteRecord record{ 0x0030, 0, bytes };
 	SimCheck(Motor::WriteBatch<ByteOrder::big>(std::span<const ByteRecord>(&record, 1)) == ResultStatus::ok);
 	SimCheck(counter == 9);
-	SimCheck(simCriticalEnters - enters == 2);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
+// A batch checks its plain records, then its Atomic() records in one section, then stores the Atomic() records in that section, then
+// stores the plain ones. The computed set of hold runs with no section open, and after the Atomic() store.
+void TestBatchOrderAtomicBetween() {
+	counter = 5;
+	holdValue = 1;
+	holdDepthAtSet = -1;
+	uint32 enters = simCriticalEnters;
+	std::array<uint8, 8> counterBytes{ 0, 0, 0, 0, 0, 0, 0, 9 };
+	std::array<uint8, 2> holdBytes{ 0x00, 0x42 };
+	std::array<ByteRecord, 2> records{ ByteRecord{ 0x0030, 0, counterBytes }, ByteRecord{ 0x0050, 0, holdBytes } };
+	SimCheck(Motor::WriteBatch<ByteOrder::big>(std::span<const ByteRecord>(records)) == ResultStatus::ok);
+	SimCheck(counter == 9);
+	SimCheck(holdValue == 0x42);
+	SimCheck(holdDepthAtSet == 0);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
+// A batch whose plain record fails its check writes nothing: the Atomic() record and the computed set stay as they were.
+void TestBatchFailingCheckWritesNothing() {
+	counter = 5;
+	holdValue = 1;
+	holdDepthAtSet = -1;
+	std::array<uint8, 2> setpointBytes{ 0x07, 0xD0 };
+	std::array<uint8, 8> counterBytes{ 0, 0, 0, 0, 0, 0, 0, 9 };
+	std::array<uint8, 2> holdBytes{ 0x00, 0x42 };
+	std::array<ByteRecord, 3> records{ ByteRecord{ 0x0010, 0, setpointBytes }, ByteRecord{ 0x0030, 0, counterBytes }, ByteRecord{ 0x0050, 0, holdBytes } };
+	SimCheck(Motor::WriteBatch<ByteOrder::big>(std::span<const ByteRecord>(records)) == ResultStatus::invalidData);
+	SimCheck(counter == 5);
+	SimCheck(holdValue == 1);
+	SimCheck(holdDepthAtSet == -1);
 	SimCheck(simCriticalDepth == 0);
 }
 
 
 int main() {
 	TestAtomicCopiesHoldSection();
+	TestBatchOrderAtomicBetween();
+	TestBatchFailingCheckWritesNothing();
 	// Typed access.
 	setpoint = 0x1234;
 	SimCheck(Motor::Get<Value::setpoint>() == 0x1234);

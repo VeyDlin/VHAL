@@ -789,7 +789,388 @@ void TestAtomicDoesNotCoverLaterEntry() {
 }
 
 
+// The passes of a request with an Atomic() entry between two computed entries. The plain hooks run outside every section, the Atomic
+// entry's reads, checks and stores run inside one, and a simulated interrupt lands only where no section is open.
+int passPlainInside = 0;
+int passAtomicOutside = 0;
+int passInterruptLanded = 0;
+int passInterruptHeld = 0;
+int passMiddleGets = 0;
+int passMiddleChecks = 0;
+int passMiddleSets = 0;
+int passFirstSets = 0;
+int passLastSets = 0;
+uint16 passFirst = 0;
+uint16 passLast = 0;
+std::array<uint16, 2> passMiddle{ 1, 2 };
+uint16 passCheckedFirst = 0;
+uint16 passStoredFirst = 0;
+bool passFailLast = false;
+bool passFailMiddle = false;
+
+
+// Counts a hook at the wrong depth: an Atomic() hook outside its section, or a plain hook inside one.
+void NotePass(bool atomicHook) {
+	if (atomicHook && simCriticalDepth == 0) {
+		passAtomicOutside++;
+	}
+	if (!atomicHook && simCriticalDepth != 0) {
+		passPlainInside++;
+	}
+}
+
+
+// A simulated interrupt write to the first element of the Atomic() array. It lands only when no section is open.
+void SimInterrupt(uint16 value) {
+	if (simCriticalDepth != 0) {
+		passInterruptHeld++;
+		return;
+	}
+	passInterruptLanded++;
+	passMiddle[0] = value;
+}
+
+
+uint16 ReadPassFirst() {
+	NotePass(false);
+	return passFirst;
+}
+
+
+ResultStatus SetPassFirst(uint16 value) {
+	NotePass(false);
+	passFirstSets++;
+	passFirst = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckPassFirst(uint16) {
+	NotePass(false);
+	SimInterrupt(0x0F0F);
+	return true;
+}
+
+
+uint16 ReadPassLast() {
+	NotePass(false);
+	return passLast;
+}
+
+
+ResultStatus SetPassLast(uint16 value) {
+	NotePass(false);
+	SimInterrupt(0x0D0D);
+	passLastSets++;
+	passLast = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckPassLast(uint16) {
+	NotePass(false);
+	SimInterrupt(0x0C0C);
+	return !passFailLast;
+}
+
+
+std::array<uint16, 2> ReadPassMiddle() {
+	NotePass(true);
+	passMiddleGets++;
+	return passMiddle;
+}
+
+
+ResultStatus SetPassMiddle(std::array<uint16, 2> value) {
+	NotePass(true);
+	passMiddleSets++;
+	passStoredFirst = value[0];
+	passMiddle = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckPassMiddle(std::array<uint16, 2> value) {
+	NotePass(true);
+	passMiddleChecks++;
+	passCheckedFirst = value[0];
+	SimInterrupt(0x0E0E);
+	return !passFailMiddle;
+}
+
+
+// Atomic() applies to the last declared entry and ends the chain, so the declared order differs from the address order: the Atomic()
+// entry is declared last and sits in the middle by address.
+using PassTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0463, Computed(&ReadPassLast, &SetPassLast, &CheckPassLast))
+		.HoldingRegisters(0x0460, Computed(&ReadPassFirst, &SetPassFirst, &CheckPassFirst))
+		.HoldingRegisters(0x0461, Computed(&ReadPassMiddle, &SetPassMiddle, &CheckPassMiddle))
+		.Atomic();
+}>;
+
+
+void ResetPass() {
+	passPlainInside = 0;
+	passAtomicOutside = 0;
+	passInterruptLanded = 0;
+	passInterruptHeld = 0;
+	passMiddleGets = 0;
+	passMiddleChecks = 0;
+	passMiddleSets = 0;
+	passFirstSets = 0;
+	passLastSets = 0;
+	passFirst = 0;
+	passLast = 0;
+	passMiddle = { 1, 2 };
+	passCheckedFirst = 0;
+	passStoredFirst = 0;
+	passFailLast = false;
+	passFailMiddle = false;
+}
+
+
+// A whole request: the plain entries are checked and set outside any section, the Atomic() entry is checked and stored in one section.
+// The interrupt of the first entry's check lands before that section, the one of the last entry's set after it, and the one of the
+// Atomic() entry's check is refused, since its section is open.
+void TestPassOrderWholeAtomicBetween() {
+	ResetPass();
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 4> values{ 0x0011, 0x0022, 0x0033, 0x0044 };
+	SimCheck(PassTable::WriteWords(RegisterTable::Holding, 0x0460, values) == ResultStatus::ok);
+	SimCheck(passPlainInside == 0);
+	SimCheck(passAtomicOutside == 0);
+	SimCheck(passMiddleChecks == 1);
+	SimCheck(passMiddleSets == 1);
+	SimCheck(passCheckedFirst == 0x0022);
+	SimCheck(passStoredFirst == 0x0022);
+	SimCheck(passInterruptLanded == 3);
+	SimCheck(passInterruptHeld == 1);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+	SimCheck(passFirst == 0x0011);
+	SimCheck(passLast == 0x0044);
+	SimCheck(passMiddle[1] == 0x0033);
+	SimCheck(passMiddle[0] == 0x0D0D);
+}
+
+
+// A part of the Atomic() entry, with the last plain entry in the same request: the request covers the second element of the middle entry
+// and the last entry. The live value is read twice, for the snapshot of the check pass and the merge of the write pass, both inside the
+// section. The interrupt of the last entry's check lands before the section, so the check and the store see the same first element.
+void TestPassOrderPartAtomicBetween() {
+	ResetPass();
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 2> two{ 0x0077, 0x0088 };
+	SimCheck(PassTable::WriteWords(RegisterTable::Holding, 0x0462, two) == ResultStatus::ok);
+	SimCheck(passPlainInside == 0);
+	SimCheck(passAtomicOutside == 0);
+	SimCheck(passMiddleGets == 2);
+	SimCheck(passMiddleChecks == 1);
+	SimCheck(passMiddleSets == 1);
+	SimCheck(passCheckedFirst == 0x0C0C);
+	SimCheck(passStoredFirst == 0x0C0C);
+	SimCheck(passLast == 0x0088);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+	SimCheck(passMiddle[1] == 0x0077);
+	SimCheck(passMiddle[0] == 0x0D0D);
+}
+
+
+// A failing check of a plain entry after the Atomic() one fails the first pass: nothing is written and no section opens.
+void TestPassFailingLastCheckWritesNothing() {
+	ResetPass();
+	passFailLast = true;
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 4> values{ 0x0011, 0x0022, 0x0033, 0x0044 };
+	SimCheck(PassTable::WriteWords(RegisterTable::Holding, 0x0460, values) == ResultStatus::invalidData);
+	SimCheck(passMiddleChecks == 0);
+	SimCheck(passMiddleSets == 0);
+	SimCheck(passFirstSets == 0);
+	SimCheck(passLastSets == 0);
+	SimCheck(passFirst == 0);
+	SimCheck(passLast == 0);
+	SimCheck(passMiddle[1] == 2);
+	SimCheck(simCriticalEnters - enters == 0);
+}
+
+
+// A failing check of the Atomic() entry fails the second pass: nothing is stored, and the section is closed.
+void TestPassFailingAtomicCheckWritesNothing() {
+	ResetPass();
+	passFailMiddle = true;
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 4> values{ 0x0011, 0x0022, 0x0033, 0x0044 };
+	SimCheck(PassTable::WriteWords(RegisterTable::Holding, 0x0460, values) == ResultStatus::invalidData);
+	SimCheck(passMiddleChecks == 1);
+	SimCheck(passMiddleSets == 0);
+	SimCheck(passFirstSets == 0);
+	SimCheck(passLastSets == 0);
+	SimCheck(passFirst == 0);
+	SimCheck(passLast == 0);
+	SimCheck(passMiddle[1] == 2);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
+// The coil path, the same order: a plain coil, an Atomic() coil array, and a plain coil.
+bool coilPassFirst = false;
+bool coilPassLast = false;
+std::array<bool, 2> coilPassMiddle{ false, false };
+int coilPassGets = 0;
+int coilPassFirstSets = 0;
+int coilPassMiddleChecks = 0;
+int coilPassMiddleSets = 0;
+bool coilPassFail = false;
+
+
+bool ReadCoilPassFirst() {
+	NotePass(false);
+	return coilPassFirst;
+}
+
+
+ResultStatus SetCoilPassFirst(bool value) {
+	NotePass(false);
+	coilPassFirstSets++;
+	coilPassFirst = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckCoilPassFirst(bool) {
+	NotePass(false);
+	return true;
+}
+
+
+bool ReadCoilPassLast() {
+	NotePass(false);
+	return coilPassLast;
+}
+
+
+ResultStatus SetCoilPassLast(bool value) {
+	NotePass(false);
+	coilPassLast = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckCoilPassLast(bool) {
+	NotePass(false);
+	return !coilPassFail;
+}
+
+
+std::array<bool, 2> ReadCoilPassMiddle() {
+	NotePass(true);
+	coilPassGets++;
+	return coilPassMiddle;
+}
+
+
+ResultStatus SetCoilPassMiddle(std::array<bool, 2> value) {
+	NotePass(true);
+	coilPassMiddleSets++;
+	coilPassMiddle = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckCoilPassMiddle(std::array<bool, 2>) {
+	NotePass(true);
+	coilPassMiddleChecks++;
+	return true;
+}
+
+
+using CoilPassTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.Coils(0x0483, Computed(&ReadCoilPassLast, &SetCoilPassLast, &CheckCoilPassLast))
+		.Coils(0x0480, Computed(&ReadCoilPassFirst, &SetCoilPassFirst, &CheckCoilPassFirst))
+		.Coils(0x0481, Computed(&ReadCoilPassMiddle, &SetCoilPassMiddle, &CheckCoilPassMiddle))
+		.Atomic();
+}>;
+
+
+void ResetCoilPass() {
+	ResetPass();
+	coilPassFirst = false;
+	coilPassLast = false;
+	coilPassMiddle = { false, false };
+	coilPassGets = 0;
+	coilPassFirstSets = 0;
+	coilPassMiddleChecks = 0;
+	coilPassMiddleSets = 0;
+	coilPassFail = false;
+}
+
+
+// A whole coil request: the plain coils are set outside any section, the Atomic() coil array is checked and set in one section.
+void TestCoilPassOrderWholeAtomicBetween() {
+	ResetCoilPass();
+	uint32 enters = simCriticalEnters;
+	std::array<bool, 4> values{ true, false, true, true };
+	SimCheck(CoilPassTable::WriteBits(RegisterTable::Coil, 0x0480, values) == ResultStatus::ok);
+	SimCheck(passPlainInside == 0);
+	SimCheck(passAtomicOutside == 0);
+	SimCheck(coilPassGets == 0);
+	SimCheck(coilPassMiddleChecks == 1);
+	SimCheck(coilPassMiddleSets == 1);
+	SimCheck(coilPassMiddle[0] == false);
+	SimCheck(coilPassMiddle[1] == true);
+	SimCheck(coilPassFirst);
+	SimCheck(coilPassLast);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
+// A part of the Atomic() coil array: the live value is read for the snapshot and for the merge, both inside the section.
+void TestCoilPassOrderPartAtomicBetween() {
+	ResetCoilPass();
+	uint32 enters = simCriticalEnters;
+	std::array<bool, 1> one{ true };
+	SimCheck(CoilPassTable::WriteBits(RegisterTable::Coil, 0x0482, one) == ResultStatus::ok);
+	SimCheck(passPlainInside == 0);
+	SimCheck(passAtomicOutside == 0);
+	SimCheck(coilPassGets == 2);
+	SimCheck(coilPassMiddleChecks == 1);
+	SimCheck(coilPassMiddleSets == 1);
+	SimCheck(coilPassMiddle[0] == false);
+	SimCheck(coilPassMiddle[1] == true);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
+// A failing check of the last plain coil fails the first pass: nothing is written, and the Atomic() coil array is not checked.
+void TestCoilPassFailingLastCheckWritesNothing() {
+	ResetCoilPass();
+	coilPassFail = true;
+	uint32 enters = simCriticalEnters;
+	std::array<bool, 4> values{ true, true, true, true };
+	SimCheck(CoilPassTable::WriteBits(RegisterTable::Coil, 0x0480, values) == ResultStatus::invalidData);
+	SimCheck(coilPassMiddleChecks == 0);
+	SimCheck(coilPassMiddleSets == 0);
+	SimCheck(coilPassFirstSets == 0);
+	SimCheck(coilPassFirst == false);
+	SimCheck(coilPassMiddle[0] == false);
+	SimCheck(simCriticalEnters - enters == 0);
+}
+
+
 int main() {
+	TestPassOrderWholeAtomicBetween();
+	TestPassOrderPartAtomicBetween();
+	TestPassFailingLastCheckWritesNothing();
+	TestPassFailingAtomicCheckWritesNothing();
+	TestCoilPassOrderWholeAtomicBetween();
+	TestCoilPassOrderPartAtomicBetween();
+	TestCoilPassFailingLastCheckWritesNothing();
 	TestAtomicDoesNotCoverLaterEntry();
 	TestWriteVariableKeepsOtherElements();
 	TestWriteComputedKeepsOtherElements();

@@ -40,6 +40,7 @@ struct ModbusViewSlot {
 	RegisterTable table;
 	bool hasModbus;
 	bool allowsPartial;
+	bool atomic;
 	std::size_t address;
 	std::size_t count;
 };
@@ -53,6 +54,7 @@ constexpr ModbusViewSlot ModbusViewSlotOf(const Entry& entry) {
 		entry.modbus.table,
 		entry.modbus.hasModbus,
 		RegisterMapShape<Value>::isArray,
+		entry.modbus.hasModbus && Entry::AtomicStep::isAtomic,
 		entry.modbus.address,
 		entry.modbus.hasModbus ? RegisterMapAddressCount<Value>(entry.modbus.table) : 0
 	};
@@ -114,6 +116,18 @@ constexpr std::size_t ModbusViewPlacedOf(const std::array<ModbusViewSlot, Size>&
 }
 
 
+// True when a placed entry is Atomic(). A map without one compiles its write to the two passes alone (ModbusView::WritePasses).
+template<std::size_t Size>
+constexpr bool ModbusViewAnyAtomic(const std::array<ModbusViewSlot, Size>& slots) {
+	for (std::size_t index = 0; index < Size; index++) {
+		if (slots[index].atomic) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
 // The bit at index of a value: an element of an array, or the scalar itself. A coil or discrete table holds bool values only (the
 // description checks it), so the bit walk reaches a non-bool array only in a branch that is never taken; that branch has no subscript.
 template<typename Value>
@@ -153,6 +167,7 @@ struct ModbusView {
 	static constexpr std::size_t slotCount = entryCount;
 	static constexpr std::array<ModbusViewSlot, entryCount> slots = ModbusViewSlotsOf<Bound>(std::make_index_sequence<entryCount>{});
 	static constexpr bool checked = ModbusViewCheck(slots);
+	static constexpr bool hasAtomic = ModbusViewAnyAtomic(slots);
 
 
 private:
@@ -207,27 +222,17 @@ public:
 			return status;
 		}
 
-		// The check pass covers the whole request. Each entry sets the request's section as RegisterMapHold gives it: an Atomic() entry
-		// holds it for its own check, and a Computed entry after it runs its hooks outside. The write pass does the same and gives each
-		// entry its live value merged with the request.
-		RegisterMapSection section;
-		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
-			RegisterMapHold(entry, section);
+		// The checks and the stores of the request, in the passes of WritePasses. Each part of the request is checked and stored once.
+		return WritePasses(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last, auto applyTag) {
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
-			return RegisterMapCheckOnly<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
+			std::span<const uint8> part = bytes.subspan(partOffset, 2 * (last - first));
+			if constexpr (decltype(applyTag)::value) {
+				return RegisterMapStoreEntry<ByteOrder::big>(entry, byteOffset, part);
+			} else {
+				return RegisterMapCheckOnly<ByteOrder::big>(entry, entry.source, byteOffset, part);
+			}
 		});
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
-			RegisterMapHold(entry, section);
-			std::size_t byteOffset = 2 * (first - entry.modbus.address);
-			std::size_t partOffset = 2 * (first - start);
-			return RegisterMapStoreEntry<ByteOrder::big>(entry, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
-		});
-		return RegisterMapWritePassStatus(status);
 	}
 
 
@@ -363,12 +368,11 @@ private:
 	// bit. A whole array is not read. A part of one is merged with the value: the check pass with the snapshot, the write pass with the
 	// live value, and the check runs once.
 	template<bool apply, typename Entry, typename Bit>
-	static ResultStatus BitsOf(const Entry& entry, std::size_t first, std::size_t last, Bit bit, RegisterMapSection& section) {
+	static ResultStatus BitsOf(const Entry& entry, std::size_t first, std::size_t last, Bit bit) {
 		using Value = typename Entry::Value;
 		if (!RegisterMapCanWrite(entry) || !Entry::Source::kWritable) {
 			return ResultStatus::accessError;
 		}
-		RegisterMapHold(entry, section);
 
 		// The live read, the merge and the store of a Variable part share one short section. A computed part takes none. Only an array
 		// has a part: a scalar is whole, so its merge is not built.
@@ -389,7 +393,7 @@ private:
 			ModbusViewSetBit(merged, position - entry.modbus.address, bit(position));
 		}
 		if constexpr (apply) {
-			return entry.source.Set(merged);
+			return RegisterMapWritePassStatus(entry.source.Set(merged));
 		} else {
 			if (!RegisterMapValueInRange(entry, merged) || !entry.source.Accepts(merged)) {
 				return ResultStatus::invalidData;
@@ -413,18 +417,72 @@ private:
 			return status;
 		}
 
-		RegisterMapSection section;
-		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
-			return BitsOf<false>(entry, first, last, bit, section);
+		return WritePasses(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last, auto applyTag) {
+			if constexpr (decltype(applyTag)::value) {
+				return BitsOf<true>(entry, first, last, bit);
+			} else {
+				return BitsOf<false>(entry, first, last, bit);
+			}
 		});
-		if (status != ResultStatus::ok) {
-			return status;
-		}
+	}
 
-		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
-			return BitsOf<true>(entry, first, last, bit, section);
+
+	// The passes of a write of a request. A map with no placed Atomic() entry has two passes, the checks and then the stores, and no
+	// section. Otherwise there are four, in this order: the checks of the plain entries, with no section; the checks of the Atomic()
+	// entries, which open one section; the stores of the Atomic() entries, in that section; then the stores of the plain entries, with
+	// no section. A failing check writes nothing. operation(entry, first, last, applyTag) checks the entry's part (applyTag false) or
+	// stores it (applyTag true, a std::bool_constant).
+	template<typename Operation>
+	static _AInline ResultStatus WritePasses(RegisterTable table, std::size_t address, std::size_t registers, Operation operation) {
+		if constexpr (!hasAtomic) {
+			ResultStatus status = Walk(table, address, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+				return operation(entry, first, last, std::false_type{});
+			});
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+			return Walk(table, address, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+				return operation(entry, first, last, std::true_type{});
+			});
+		} else {
+			RegisterMapSection section;
+			ResultStatus status = WritePass<false, false>(table, address, registers, nullptr, operation);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = WritePass<true, false>(table, address, registers, &section, operation);
+			if (status != ResultStatus::ok) {
+				section.Close();
+				return status;
+			}
+
+			status = WritePass<true, true>(table, address, registers, &section, operation);
+			section.Close();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			return WritePass<false, true>(table, address, registers, nullptr, operation);
+		}
+	}
+
+
+	// One pass over the entries of the request whose Atomic() flag is atomic, with apply fixed by the template. The first Atomic()
+	// entry of an atomic pass opens section, which stays open until WritePasses closes it.
+	template<bool atomic, bool apply, typename Operation>
+	static ResultStatus WritePass(RegisterTable table, std::size_t address, std::size_t registers, RegisterMapSection* section, Operation operation) {
+		return Walk(table, address, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+			using Entry = std::remove_cvref_t<decltype(entry)>;
+			if constexpr (Entry::AtomicStep::isAtomic != atomic) {
+				return ResultStatus::ok;
+			} else {
+				if constexpr (atomic) {
+					section->Open();
+				}
+				return operation(entry, first, last, std::bool_constant<apply>{});
+			}
 		});
-		return RegisterMapWritePassStatus(status);
 	}
 
 

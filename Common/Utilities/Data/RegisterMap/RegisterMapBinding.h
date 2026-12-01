@@ -141,18 +141,6 @@ struct RegisterMapSection {
 };
 
 
-// The section of a request, for one of its entries: an Atomic() entry holds it open, and any other entry closes it, so the user functions
-// of a non-Atomic entry never run in a section that an Atomic() entry of the request opened.
-template<typename Entry>
-void RegisterMapHold(const Entry&, RegisterMapSection& section) {
-	if constexpr (Entry::AtomicStep::isAtomic) {
-		section.Open();
-	} else {
-		section.Close();
-	}
-}
-
-
 // Calls action in the critical section of an Atomic() entry, and with none for any other entry. The section is only built for an Atomic()
 // entry, so a non-Atomic entry compiles to the call alone.
 template<typename Entry, typename Action>
@@ -292,7 +280,7 @@ ResultStatus RegisterMapStorePart(const Entry& entry, std::size_t byteOffset, st
 
 // The write pass of an entry, after its check pass. A scalar and a whole array store the value of their bytes. A part of an array reads
 // the live value and stores the merge; a Variable part runs that read, merge and store in one short critical section, and a computed part
-// takes none. An Atomic() entry is already in the section its write walk holds (RegisterMapHold), so its part takes none here either.
+// takes none. An Atomic() entry is already in the section its write passes hold (ModbusView's WritePasses), so its part takes none here either.
 template<ByteOrder order, typename Entry>
 ResultStatus RegisterMapStoreEntry(const Entry& entry, std::size_t byteOffset, std::span<const uint8> bytes) {
 	using Value = typename Entry::Value;
@@ -424,6 +412,20 @@ constexpr RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merg
 }
 
 
+// True when a value of the description is Atomic() after its source's flag. A map with none compiles its batch and its views to the plain
+// passes alone.
+template<typename Shape, typename Sources, std::size_t... I>
+constexpr bool RegisterMapAnyAtomicIn(std::index_sequence<I...>) {
+	return (false || ... || RegisterMapMergedAt<I, Shape, Sources>::AtomicStep::isAtomic);
+}
+
+
+template<typename Shape, typename Sources>
+constexpr bool RegisterMapAnyAtomic() {
+	return RegisterMapAnyAtomicIn<Shape, Sources>(std::make_index_sequence<Shape::count>{});
+}
+
+
 template<typename Shape, typename Sources>
 constexpr auto RegisterMapMerge(const Sources& sources) {
 	return RegisterMapMergeIndices<Shape>(sources, std::make_index_sequence<Shape::count>{});
@@ -443,6 +445,7 @@ struct RegisterMapBinding {
 	static constexpr bool isDescribed = true;
 	static constexpr bool isBound = true;
 	static constexpr std::size_t count = bound.Size();
+	static constexpr bool hasAtomic = RegisterMapAnyAtomic<Shape, Sources>();
 
 	template<auto Id>
 	using TypeOf = typename Shape::template TypeOf<Id>;
@@ -487,8 +490,10 @@ struct RegisterMapBinding {
 	}
 
 
-	// Writes a batch. Two records for one id are refused before any check. The check pass covers every record before the write
-	// pass; a set function that fails in the write pass stops it, and the records before it stay written.
+	// Writes a batch. Two records for one id are refused before any check. The passes are those of a request (see ModbusView::WritePasses):
+	// the checks of the plain records, then the checks of the Atomic() records in one section, then the stores of the Atomic() records in
+	// that section, then the stores of the plain records. A map with no Atomic() value has the two plain passes alone. A failing check
+	// writes nothing; a set function that fails in the last pass stops it, and the records before it stay written.
 	template<ByteOrder order>
 	static ResultStatus WriteBatch(std::span<const ByteRecord> records) {
 		for (std::size_t first = 0; first < records.size(); first++) {
@@ -498,19 +503,33 @@ struct RegisterMapBinding {
 				}
 			}
 		}
-		for (std::size_t index = 0; index < records.size(); index++) {
-			ResultStatus status = RecordStatus<order, false>(records[index]);
+		if constexpr (!hasAtomic) {
+			ResultStatus status = BatchPass<order, false, false>(records, nullptr);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
-		}
-		for (std::size_t index = 0; index < records.size(); index++) {
-			ResultStatus status = RecordStatus<order, true>(records[index]);
+			return BatchPass<order, false, true>(records, nullptr);
+		} else {
+			RegisterMapSection section;
+			ResultStatus status = BatchPass<order, false, false>(records, nullptr);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
+
+			status = BatchPass<order, true, false>(records, &section);
+			if (status != ResultStatus::ok) {
+				section.Close();
+				return status;
+			}
+
+			status = BatchPass<order, true, true>(records, &section);
+			section.Close();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			return BatchPass<order, false, true>(records, nullptr);
 		}
-		return ResultStatus::ok;
 	}
 
 
@@ -549,26 +568,36 @@ struct RegisterMapBinding {
 
 
 private:
-	// The check of a record (apply false) or its write (apply true). A record is a whole value: a part of an array is refused in the
-	// check pass with badAddress, so a batch never reads a source for a merge. The write pass stores the bytes' value, which the check
-	// pass has checked, and runs no check again.
-	template<ByteOrder order, bool apply>
-	static ResultStatus RecordStatus(const ByteRecord& record) {
-		return VisitSorted(record.id, [&record](auto& entry) {
-			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
-			if constexpr (apply) {
-				return RegisterMapAtomically(entry, [&entry, &record] {
+	// One pass over the records: the records whose entry is Atomic() when atomic is true, the others when it is false. apply selects the
+	// check (false) or the store (true). The first Atomic() record of an atomic pass opens section, which the caller holds open and closes.
+	// A record is a whole value: a part of an array is refused in the check pass with badAddress, so a batch never reads a source for a
+	// merge. The store writes the bytes' value, which the check pass has checked, and runs no check again.
+	template<ByteOrder order, bool atomic, bool apply>
+	static ResultStatus BatchPass(std::span<const ByteRecord> records, RegisterMapSection* section) {
+		for (std::size_t index = 0; index < records.size(); index++) {
+			const ByteRecord& record = records[index];
+			ResultStatus status = VisitSorted(record.id, [&record, &section](auto& entry) {
+				using Entry = std::remove_cvref_t<decltype(entry)>;
+				using Value = typename Entry::Value;
+				if constexpr (Entry::AtomicStep::isAtomic != atomic) {
+					return ResultStatus::ok;
+				} else if constexpr (apply) {
 					return RegisterMapStoreWhole<order, Value>(entry.source, record.bytes);
-				});
-			} else {
-				if (RegisterMapIsPart<Value>(record.byteOffset, record.bytes.size())) {
-					return ResultStatus::badAddress;
-				}
-				return RegisterMapAtomically(entry, [&entry, &record] {
+				} else {
+					if constexpr (atomic) {
+						section->Open();
+					}
+					if (RegisterMapIsPart<Value>(record.byteOffset, record.bytes.size())) {
+						return ResultStatus::badAddress;
+					}
 					return RegisterMapCheckOnly<order>(entry, entry.source, record.byteOffset, record.bytes);
-				});
+				}
+			});
+			if (status != ResultStatus::ok) {
+				return status;
 			}
-		});
+		}
+		return ResultStatus::ok;
 	}
 };
 
