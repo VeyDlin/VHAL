@@ -360,8 +360,8 @@ public:
 		// A request of a command with a reply: the body is sent, the final goes to OnFinal and the interim replies to OnInterim (both
 		// optional). A busy refusal is returned at once, with no number used. Without Reliable below, noInit is returned until SetSession.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
-		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const {
-			return layer->template StartRequest<Id, OnFinal, OnInterim>(body, outbox);
+		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const requires (!std::is_same_v<MetaType, AddressMeta>) {
+			return layer->template StartRequest<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
 		}
 
 
@@ -369,8 +369,7 @@ public:
 		// has this form; AddressedRequests calls it with the peer its target names.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
 		Result<RequestId> Send(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
-			layer->SetCallPeer(peer);
-			return layer->template StartRequest<Id, OnFinal, OnInterim>(body, outbox);
+			return layer->template StartRequest<Id, OnFinal, OnInterim>(peer, body, outbox);
 		}
 
 
@@ -384,15 +383,14 @@ public:
 		// A request of a command with no reply: the packet goes without a slot and without an outcome.
 		template<auto Id>
 		ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body) const {
-			return layer->template FireRequest<Id>(body, outbox);
+			return layer->template FireRequest<Id>(NoPeer{}, body, outbox);
 		}
 
 
 		// The same fire sent to a peer of the address block (see Send with a peer).
 		template<auto Id>
 		ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
-			layer->SetCallPeer(peer);
-			return layer->template FireRequest<Id>(body, outbox);
+			return layer->template FireRequest<Id>(peer, body, outbox);
 		}
 
 
@@ -408,7 +406,7 @@ public:
 		template<auto Id>
 		ResultStatus Cancel(RequestId id) const {
 			static_assert(CommandInfoOf<Commands, Id>().cancellable, "Cancel names a command that is not Cancellable(): add .Cancellable() after its Reply");
-			return layer->template CancelRequest<Id>(id.number, outbox);
+			return layer->template CancelRequest<Id>(NoPeer{}, id.number, outbox);
 		}
 
 
@@ -416,8 +414,7 @@ public:
 		template<auto Id>
 		ResultStatus Cancel(uint8 peer, RequestId id) const requires (std::is_same_v<MetaType, AddressMeta>) {
 			static_assert(CommandInfoOf<Commands, Id>().cancellable, "Cancel names a command that is not Cancellable(): add .Cancellable() after its Reply");
-			layer->SetCallPeer(peer);
-			return layer->template CancelRequest<Id>(id.number, outbox);
+			return layer->template CancelRequest<Id>(peer, id.number, outbox);
 		}
 
 
@@ -620,13 +617,11 @@ public:
 		}
 
 		if (packet[0] == RequestWire::KindInterim) {
-			requester.SetCallPeer(PeerArgFrom(meta));
-			return TakeInterim(packet);
+			return TakeInterim(meta, packet);
 		}
 
 		if (packet[0] == RequestWire::KindFinal) {
-			requester.SetCallPeer(PeerArgFrom(meta));
-			return TakeFinal(packet);
+			return TakeFinal(meta, packet);
 		}
 
 		if constexpr (Plan::cancellable) {
@@ -696,21 +691,26 @@ public:
 
 
 	// The requester's send and its fire, through the layer: the handle calls them. The requester part does the work.
+	// The peer is NoPeer in a chain without an address block, so the requester takes its non-addressed form there.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> StartRequest(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
-		return requester.template Start<Id, OnFinal, OnInterim>(body, outbox);
+	Result<RequestId> StartRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+			return requester.template Start<Id, OnFinal, OnInterim>(peer, body, outbox);
+		} else {
+			(void)peer;
+			return requester.template Start<Id, OnFinal, OnInterim>(body, outbox);
+		}
 	}
 
 
 	template<auto Id>
-	ResultStatus FireRequest(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
-		return requester.template Fire<Id>(body, outbox);
-	}
-
-
-	// Names the peer of the next request, fire or cancel of the handle (see the requester's SetCallPeer). Only an addressed layer names one.
-	void SetCallPeer(PeerArgOf<MetaType> peer) {
-		requester.SetCallPeer(peer);
+	ResultStatus FireRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+			return requester.template Fire<Id>(peer, body, outbox);
+		} else {
+			(void)peer;
+			return requester.template Fire<Id>(body, outbox);
+		}
 	}
 
 
@@ -734,7 +734,6 @@ public:
 		if constexpr (CommandType::level == 2) {
 			AwaitWaiter waiter{};
 			waiter.deliver = &RequesterOf<Commands, Plan, MetaType>::template DeliverAwait<Id>;
-			requester.SetCallPeer(PeerArgOf<MetaType>{});
 			Result<RequestId> sent = requester.template StartAwaited<Id, Interim>(body, outbox, &waiter);
 			if (sent.IsErr()) {
 				return sent.Error();
@@ -749,7 +748,6 @@ public:
 			using FinalType = typename AwaitResultOf<Commands, Id>::Type;
 			AwaitWaiterOf<FinalType> waiter{};
 			waiter.deliver = &RequesterOf<Commands, Plan, MetaType>::template DeliverAwait<Id>;
-			requester.SetCallPeer(PeerArgOf<MetaType>{});
 			Result<RequestId> sent = requester.template StartAwaited<Id, Interim>(body, outbox, &waiter);
 			if (sent.IsErr()) {
 				FinalType refused{};
@@ -778,8 +776,13 @@ public:
 
 	// The cancel calls of the handle: the requester does the work.
 	template<auto Id>
-	ResultStatus CancelRequest(uint16 number, const Outbox& outbox) {
-		return requester.template Cancel<Id>(number, outbox);
+	ResultStatus CancelRequest(PeerArgOf<MetaType> peer, uint16 number, const Outbox& outbox) {
+		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+			return requester.template Cancel<Id>(peer, number, outbox);
+		} else {
+			(void)peer;
+			return requester.template Cancel<Id>(number, outbox);
+		}
 	}
 
 
@@ -822,13 +825,19 @@ private:
 
 	// Takes a FINAL of one of this layer's requests: the requester closes the request and calls its handler. A FINAL of code ok has a status
 	// byte; without it the packet is refused, and the request it names stays open.
-	Result<Taken> TakeFinal(std::span<const uint8> packet) {
+	Result<Taken> TakeFinal(const MetaType& meta, std::span<const uint8> packet) {
+		(void)meta;
 		if (packet.size() < RequestWire::FinalErrorSize || (packet[4] == RequestWire::CodeOk && packet.size() < RequestWire::FinalHeader)) {
 			return ResultStatus::invalidData;
 		}
 
 		if constexpr (Plan::openCount > 0) {
-			requester.TakeFinal(packet);
+			if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+				requester.TakeFinal(meta.peer, packet);
+			} else {
+				(void)meta;
+				requester.TakeFinal(packet);
+			}
 		} else {
 			requester.CountLate();
 		}
@@ -838,13 +847,21 @@ private:
 
 
 	// Takes an INTERIM of an open request. The requester checks the index and the status, and calls the handler at once.
-	Result<Taken> TakeInterim(std::span<const uint8> packet) {
+	Result<Taken> TakeInterim(const MetaType& meta, std::span<const uint8> packet) {
+		(void)meta;
 		if (packet.size() < RequestWire::InterimSize) {
 			return ResultStatus::invalidData;
 		}
 
 		if constexpr (Plan::openCount > 0 && Plan::anyInterim) {
-			ResultStatus status = requester.TakeInterim(packet);
+			ResultStatus status = ResultStatus::ok;
+			if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+				status = requester.TakeInterim(meta.peer, packet);
+			} else {
+				(void)meta;
+				status = requester.TakeInterim(packet);
+			}
+
 			if (status != ResultStatus::ok) {
 				return status;
 			}
