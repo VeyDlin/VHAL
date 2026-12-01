@@ -15,6 +15,12 @@ public:
 	// The most tokens one scripted call sends. A transfer of the rules has a few packets, so the bound only stops a transfer that never ends.
 	static constexpr uint32 MaxTokensPerCall = 64;
 
+	// The last completed endpoint 0 transfer, as the core received it (the same shape as ScriptedFsdevAdapter::ControlCompletion).
+	struct ControlCompletion {
+		uint8 address = 0;
+		uint32 byteCount = 0;
+	};
+
 
 private:
 	std::array<EndpointConfig, 32> configs;
@@ -23,6 +29,8 @@ private:
 	// The OUT transfers: the size the port was asked to fill, and the bytes of it the port has kept so far.
 	std::array<std::size_t, 16> outRoom = {};
 	std::array<std::size_t, 16> outKept = {};
+	uint32 controlCompletionCount = 0;
+	ControlCompletion lastControlCompletion;
 
 
 public:
@@ -63,6 +71,24 @@ public:
 	void InjectStartOfFrame(uint16 frame) {
 		SimOtgFsController::Current().HostStartOfFrame(frame);
 		ServeInterrupts();
+	}
+
+
+	// The host resumes the bus: the controller raises WKUPINT, and the port ends its suspend and raises onResume.
+	void InjectResume() {
+		SimOtgFsController::Current().HostResume();
+		ServeInterrupts();
+	}
+
+
+	// Endpoint 0 completions the core has received, and the last one. Counted as ScriptedFsdevAdapter counts them.
+	uint32 GetControlCompletionCount() const {
+		return controlCompletionCount;
+	}
+
+
+	ControlCompletion GetLastControlCompletion() const {
+		return lastControlCompletion;
 	}
 
 
@@ -275,6 +301,19 @@ public:
 		}
 
 		return status;
+	}
+
+
+protected:
+	// Counts the endpoint 0 completions, then passes the event on to the core's callback as the port does.
+	void CallTransferComplete(uint8 address, uint32 byteCount) override {
+		if (USBEndpoint::IsControl(address)) {
+			controlCompletionCount++;
+			lastControlCompletion.address = address;
+			lastControlCompletion.byteCount = byteCount;
+		}
+
+		SimOtgFsAdapter::CallTransferComplete(address, byteCount);
 	}
 
 
