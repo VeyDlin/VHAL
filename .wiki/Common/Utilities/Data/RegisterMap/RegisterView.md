@@ -6,6 +6,10 @@ The entries a Modbus server serves: holding registers, input registers, coils an
 The view owns no storage. Each entry points at a user variable with static storage, or at functions that read and write a
 value.
 
+> **Note.** `RegisterView` is the Modbus shorthand. It is `ModbusView` of a `RegisterMap` built with the Modbus builder, and the
+> two are the same template. The universal form, with the device and shared forms, the binding and the typed access by id, is
+> on [RegisterMap](RegisterMap). The address API of the view is on [ModbusView](../../../Drivers/Interface/Modbus/ModbusView).
+
 ```cpp
 extern uint16 setpoint;
 extern bool relayState;
@@ -78,10 +82,10 @@ status = Table::WriteBits(RegisterTable::Coil, 0x0000, coils);
 
 | Function | Use |
 |---|---|
-| `ReadWords(table, address, span<uint16>)` | registers of the holding or input table |
+| `ReadWords(table, address, span<uint16>)` | reads up to 125 registers of the holding or input table (the FC 03 and FC 04 limit); a longer request is `invalidParameter` |
 | `ReadBits(table, address, span<bool>)` | coils or discrete inputs |
 | `ReadPackedBits(table, address, quantity, span<uint8>)` | coils or discrete inputs, packed least significant bit first into `(quantity + 7) / 8` bytes. Each entry is read once, so a computed value runs once per call. Used by the Modbus server |
-| `WriteWords(table, address, span<const uint16>)` | writes holding registers |
+| `WriteWords(table, address, span<const uint16>)` | writes up to 123 holding registers (the FC 10 limit); a longer request is `invalidParameter` |
 | `WriteBits(table, address, span<const bool>)` | writes coils |
 
 A read may cover part of an entry, and it returns `badAddress` when an address of the range has no entry. Nothing is read
@@ -90,13 +94,10 @@ into the output then, because the check runs before the copy.
 A write is all or nothing, and the whole request is checked first. A number or a single bool entry must be covered completely by
 the request. An array entry may be covered in part: the covered elements are replaced and the other elements keep their values.
 
-A partial write of an array entry reads the entry twice, once in the check pass and once in the write pass, so a `Computed` get
-runs twice. A write that covers the whole entry does not read it. The check runs on the merged value, the entry's current value
-with the covered elements replaced.
-
-The second read keeps an uncovered element that the device changed between the two passes, for example from an interrupt or
-another task. The stored value then differs from the checked one in those uncovered elements only, and the covered elements are
-the ones the check accepted. A check that relates covered and uncovered elements sees the value of the first read.
+A partial write of an array entry reads the entry once, in the check pass, so a `Computed` get runs once. The check runs on the merged
+value, the entry's current value with the covered elements replaced, and the write stores that same value. The write pass does not
+read the entry again, and does not check it again. A write that covers the whole entry does not read it. Only the first and the last
+entry of a request can be a part.
 
 | Status | Meaning, nothing written |
 |---|---|
@@ -109,5 +110,10 @@ the ones the check accepted. A check that relates covered and uncovered elements
 ## Notes
 
 - Each entry reads its user data with a plain load. A variable an interrupt writes must be `volatile`, or its read function
-  must take a critical section. The view adds none.
+  must take a critical section. The view takes a section only for an `Atomic()` entry's copy and for the checks and stores of its
+  Atomic() entries in a write, and for the read, merge and store of a
+  `Variable` array written in part; no other entry gets one. The RegisterMap page states the rules.
 - A set function that fails in the middle of a batch leaves the earlier entries written. A device has no rollback.
+- API changes from the earlier `RegisterView`: the static `built` and `hasPartial` are gone, with no alias. `RegisterViewBuilder` is a
+  function that returns the chain, not a class template, and the slot type is `ModbusViewSlot`. Code that names any of these
+  changes must be updated.
