@@ -1,5 +1,11 @@
 #include "SimCheck.h"
 #include <Drivers/Interface/VUB/Layer/Reliable.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <array>
+#include <cstddef>
+#include <span>
 #include <type_traits>
 
 
@@ -16,6 +22,190 @@ static_assert(std::is_same_v<VUB::ReliableOf<40, 4, false, 1, VUB::ReliableOptio
 static_assert(VUB::ReliableOf<40, 4, false, 2, VUB::ReliableOptions<40, 4>{}>::options.retries == 3);
 
 
+// The outcome of each packet, counted by the first byte of its payload, with the status it got.
+inline std::array<uint8, 256> outcomeCount{};
+inline std::array<ResultStatus, 256> outcomeStatus{};
+
+
+void CountOutcome(const VUB::Outcome& outcome) {
+	outcomeCount[outcome.payload[0]]++;
+	outcomeStatus[outcome.payload[0]] = outcome.status;
+}
+
+
+inline void (*const countOutcome)(const VUB::Outcome&) = &CountOutcome;
+
+
+// A layer with two records, the window of 4, and the address meta: the peer of a packet is the index of its record.
+using Peers = VUB::ReliableOf<40, 4, false, 2, VUB::ReliableOptions<40, 4>{.outcomeFn = &countOutcome}, VUB::AddressMeta>;
+
+
+// The packets the layer sends from Process, with the peer each one names.
+struct SentPacket {
+	uint8 peer = 0;
+	std::array<uint8, 16> bytes{};
+	std::size_t length = 0;
+};
+
+
+struct SentLog {
+	std::array<SentPacket, 8> packets{};
+	std::size_t count = 0;
+};
+
+
+ResultStatus LogSend(void* owner, std::span<const uint8> packet, const VUB::AddressMeta& meta) {
+	SentLog& log = *static_cast<SentLog*>(owner);
+	if (log.count < log.packets.size() && packet.size() <= 16) {
+		SentPacket& sent = log.packets[log.count];
+		sent.peer = meta.peer;
+		sent.length = packet.size();
+		for (std::size_t at = 0; at < packet.size(); ++at) {
+			sent.bytes[at] = packet[at];
+		}
+
+		log.count++;
+	}
+
+	return ResultStatus::ok;
+}
+
+
+VUB::AddressMeta MetaTo(uint8 peer) {
+	VUB::AddressMeta meta{};
+	meta.peer = peer;
+	return meta;
+}
+
+
+template<typename T>
+ResultStatus StatusOf(const Result<T>& result) {
+	if (result.IsOk()) {
+		return ResultStatus::ok;
+	}
+
+	return result.Error();
+}
+
+
+// The sync of a session that starts with boot value 0x1234: flags 0x05, tag 0x65, number 0x012C, base delta 0, boot value, counter 0.
+// The sync's acknowledgement carries the sync's tag and number, then the receiver's boot value 0x1234.
+constexpr std::array<uint8, 8> SyncBytes = {0x05, 0x65, 0x2C, 0x01, 0x00, 0x34, 0x12, 0x00};
+constexpr std::array<uint8, 6> SyncAck = {0x12, 0x65, 0x2C, 0x01, 0x34, 0x12};
+
+
+// The first data packet of a session is number 0x012D: its flags are 0x01, its sequence is at bytes 2 and 3, its delta at byte 4.
+constexpr uint16 FirstDataNumberLow = 0x2D;
+constexpr uint16 FirstDataNumberHigh = 0x01;
+
+
+// An acknowledgement of a data packet of the first number: flags 0x12, the tag of the packet, then its number.
+std::array<uint8, 4> DataAck(uint8 tag) {
+	return {0x12, tag, FirstDataNumberLow, FirstDataNumberHigh};
+}
+
+
+// Each peer's sync goes out on that peer's record, and an acknowledgement of a packet settles the slot of the peer it came from only.
+// Both peers have a packet of the same number in flight, so the acknowledgement of peer 1 would settle peer 0's slot if the records
+// were shared.
+void TestAnAckOfOnePeerDoesNotSettleTheSlotOfAnother() {
+	outcomeCount.fill(0);
+	Peers layer;
+	layer.SetSession(0x1234);
+	layer.OnLink(true, 0x1234);
+	SentLog log;
+	VUB::OutboxOf<VUB::AddressMeta> outbox(&log, &LogSend, nullptr, nullptr);
+
+	std::array<uint8, 1> aPayload = {0xA1};
+	std::array<uint8, 1> bPayload = {0xB2};
+	std::array<uint8, 32> aOut{};
+	std::array<uint8, 32> bOut{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(0), aPayload, aOut)) == ResultStatus::busy);
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(1), bPayload, bOut)) == ResultStatus::busy);
+	layer.Process(0x1234, outbox);
+	SIM_EXPECT(log.count == 2);
+	SIM_EXPECT(log.packets[0].peer == 0);
+	SIM_EXPECT(log.packets[1].peer == 1);
+	SIM_EXPECT(log.packets[0].length == SyncBytes.size());
+	SIM_EXPECT(log.packets[1].length == SyncBytes.size());
+	for (std::size_t at = 0; at < SyncBytes.size(); ++at) {
+		SIM_EXPECT(log.packets[0].bytes[at] == SyncBytes[at]);
+		SIM_EXPECT(log.packets[1].bytes[at] == SyncBytes[at]);
+	}
+
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(0), std::span<const uint8>(SyncAck.data(), SyncAck.size()))) == ResultStatus::ok);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(1), std::span<const uint8>(SyncAck.data(), SyncAck.size()))) == ResultStatus::ok);
+
+	std::array<uint8, 32> aSent{};
+	std::array<uint8, 32> bSent{};
+	Result<std::size_t> aResult = layer.Add(MetaTo(0), aPayload, aSent);
+	Result<std::size_t> bResult = layer.Add(MetaTo(1), bPayload, bSent);
+	SIM_EXPECT(aResult.IsOk());
+	SIM_EXPECT(bResult.IsOk());
+	SIM_EXPECT(aSent[0] == 0x01);
+	SIM_EXPECT(aSent[2] == FirstDataNumberLow && aSent[3] == FirstDataNumberHigh);
+	SIM_EXPECT(bSent[2] == FirstDataNumberLow && bSent[3] == FirstDataNumberHigh);
+
+	// Peer 1 acknowledges its packet, which has the same number as peer 0's: only B is settled.
+	std::array<uint8, 4> bAck = DataAck(bSent[1]);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(1), std::span<const uint8>(bAck.data(), bAck.size()))) == ResultStatus::ok);
+	layer.Process(0x1235, outbox);
+	SIM_EXPECT(outcomeCount[0xB2] == 1);
+	SIM_EXPECT(outcomeStatus[0xB2] == ResultStatus::ok);
+	SIM_EXPECT(outcomeCount[0xA1] == 0);
+
+	// Peer 0's acknowledgement settles A.
+	std::array<uint8, 4> aAck = DataAck(aSent[1]);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(0), std::span<const uint8>(aAck.data(), aAck.size()))) == ResultStatus::ok);
+	layer.Process(0x1236, outbox);
+	SIM_EXPECT(outcomeCount[0xA1] == 1);
+	SIM_EXPECT(outcomeCount[0xB2] == 1);
+}
+
+
+// Two sessions are independent: peer 0 is established by its own sync, and a Send to peer 1 starts peer 1's session with a sync of its
+// own, while the Send to peer 0 is accepted.
+void TestPeersHaveIndependentSessions() {
+	Peers layer;
+	layer.SetSession(0x1234);
+	layer.OnLink(true, 0x1234);
+	SentLog log;
+	VUB::OutboxOf<VUB::AddressMeta> outbox(&log, &LogSend, nullptr, nullptr);
+
+	std::array<uint8, 1> payload = {0x00};
+	std::array<uint8, 32> out{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(0), payload, out)) == ResultStatus::busy);
+	layer.Process(0x1234, outbox);
+	SIM_EXPECT(log.count == 1);
+	SIM_EXPECT(log.packets[0].peer == 0);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(0), std::span<const uint8>(SyncAck.data(), SyncAck.size()))) == ResultStatus::ok);
+
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(0), payload, out)) == ResultStatus::ok);
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(1), payload, out)) == ResultStatus::busy);
+	log.count = 0;
+	layer.Process(0x1235, outbox);
+	SIM_EXPECT(log.count == 1);
+	SIM_EXPECT(log.packets[0].peer == 1);
+	SIM_EXPECT(log.packets[0].length == SyncBytes.size());
+}
+
+
+// An index past the peer count names no record: Add refuses it as an invalid parameter, and Take as invalid data.
+void TestAnIndexPastThePeerCountIsRefused() {
+	Peers layer;
+	layer.SetSession(0x1234);
+	layer.OnLink(true, 0x1234);
+	std::array<uint8, 1> payload = {0x00};
+	std::array<uint8, 32> out{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(2), payload, out)) == ResultStatus::invalidParameter);
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(255), payload, out)) == ResultStatus::invalidParameter);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(2), std::span<const uint8>(SyncAck.data(), SyncAck.size()))) == ResultStatus::invalidData);
+}
+
+
 int main() {
+	TestAnAckOfOnePeerDoesNotSettleTheSlotOfAnother();
+	TestPeersHaveIndependentSessions();
+	TestAnIndexPastThePeerCountIsRefused();
 	return SimFinish("TestVubReliablePeers");
 }
