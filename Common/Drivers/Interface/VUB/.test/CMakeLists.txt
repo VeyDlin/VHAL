@@ -62,6 +62,7 @@ function(vubSkipHostTest source)
 endfunction()
 
 set(vubPlainTests
+  TestVubAddressContract.cpp
   TestVubBuilder.cpp
   TestVubBulkLink.cpp
   TestVubCdcLink.cpp
@@ -184,7 +185,7 @@ vhal_fail(
 
 set(vubHeaderDir "${VHAL_ROOT}/Common/Drivers/Interface/VUB")
 file(GLOB vubHeaders "${vubHeaderDir}/*.h")
-foreach(vubFolder IN ITEMS TestKit Link Framing Transform Engine Layer PC Requests)
+foreach(vubFolder IN ITEMS Address TestKit Link Framing Transform Engine Layer PC Requests)
   file(GLOB vubFolderHeaders "${vubHeaderDir}/${vubFolder}/*.h")
   list(APPEND vubHeaders ${vubFolderHeaders})
 endforeach()
