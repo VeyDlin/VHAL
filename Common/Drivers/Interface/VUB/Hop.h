@@ -55,7 +55,11 @@ struct DropState : DropCounts {
 // has no Hop: its stack holds the same members under the same names, so the layout of a one-link chain is unchanged. A stack with ports
 // keeps one Hop per port. The members are those of section 4.1 of the design that are per link: the link and its detach, the transforms'
 // and framing's buffers, the receive buffer, ring or queue, the control and own queues, the link record and the drop counts.
-template<auto (*Make)()>
+//
+// PacketBytes is the packet bound of the chain above the hop: a port's packet holds the address header, which the hop's own chain does
+// not add (the Lead amendments, "Ports as built"). The framed bound comes from it and the hop's own framing, and a stream link's receive
+// bound is the same packet bound (the top chain's MaxReceive is not on the hop). A state with no port above it takes its own packet bound.
+template<auto (*Make)(), std::size_t PacketBytes = Detail::ChainOf<Make>::packetBytes>
 class HopState {
 public:
 	using Chain = Detail::ChainOf<Make>;
@@ -75,9 +79,9 @@ public:
 	static constexpr bool sendQueued = Chain::sendQueued;
 	static constexpr bool countDrops = Chain::countDrops;
 	static constexpr bool highWater = Chain::highWater;
-	static constexpr std::size_t packetBytes = Chain::packetBytes;
-	static constexpr std::size_t framedBytes = Chain::framedBytes;
-	static constexpr std::size_t receiveBytes = Chain::receiveBytes;
+	static constexpr std::size_t packetBytes = PacketBytes;
+	static constexpr std::size_t framedBytes = Builder::FramedBoundOf(PacketBytes);
+	static constexpr std::size_t receiveBytes = streamLink ? PacketBytes : Chain::receiveBytes;
 	static constexpr uint16 sendCapacity = Chain::sendCapacity;
 	static constexpr uint16 ringCapacity = Chain::ringCapacity;
 	static constexpr uint16 receiveCapacity = Chain::receiveCapacity;
@@ -122,28 +126,30 @@ public:
 };
 
 
-// The hop state of one block of a chain: a port gives a HopState of its own chain, typed by the port's link; any other block gives none.
-template<typename Entry, bool IsPort = (Entry::kind == BlockKind::port)>
+// The hop state of one block of a chain: a port gives a HopState of its own chain, typed by the port's link, with the packet bound of the
+// chain above it (PacketBytes); any other block gives none.
+template<typename Entry, std::size_t PacketBytes, bool IsPort = (Entry::kind == BlockKind::port)>
 struct PortStateEntry {
 	using type = std::tuple<>;
 };
 
 
-template<typename Entry>
-struct PortStateEntry<Entry, true> {
-	using type = std::tuple<HopState<Entry::BlockType::make>>;
+template<typename Entry, std::size_t PacketBytes>
+struct PortStateEntry<Entry, PacketBytes, true> {
+	using type = std::tuple<HopState<Entry::BlockType::make, PacketBytes>>;
 };
 
 
-// The hop states of the ports of a chain, in port order (design 7.3, option B). The stack keeps this tuple as its runtime storage. A chain
-// without ports has an empty tuple, and a chain's builder value never holds it (the states are not constants).
-template<typename Tuple>
+// The hop states of the ports of a chain, in port order (design 7.3, option B). The stack keeps this tuple as its runtime storage, and
+// PacketBytes is the packet bound of the stack's chain. A chain without ports has an empty tuple, and a chain's builder value never holds
+// it (the states are not constants).
+template<typename Tuple, std::size_t PacketBytes>
 struct PortStatesOf;
 
 
-template<typename... Entries>
-struct PortStatesOf<std::tuple<Entries...>> {
-	using type = decltype(std::tuple_cat(std::declval<typename PortStateEntry<Entries>::type>()...));
+template<std::size_t PacketBytes, typename... Entries>
+struct PortStatesOf<std::tuple<Entries...>, PacketBytes> {
+	using type = decltype(std::tuple_cat(std::declval<typename PortStateEntry<Entries, PacketBytes>::type>()...));
 };
 
 

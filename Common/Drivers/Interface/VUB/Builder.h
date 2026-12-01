@@ -985,7 +985,14 @@ public:
 
 	// The largest framed packet on a byte-stream link: the packet bound with the framing's growth added.
 	static constexpr std::size_t FramedBound(const Settings& values) {
-		std::size_t bound = PacketBound(values);
+		return FramedBoundOf(PacketBound(values));
+	}
+
+
+	// The framed bound of a packet bound of this chain's blocks: the framing's growth added to it. A port's hop takes the bound of the chain
+	// above it, which is larger than its own packet bound (see Hop.h).
+	static constexpr std::size_t FramedBoundOf(std::size_t packet) {
+		std::size_t bound = packet;
 		((bound = Entries::FrameAdd(bound)), ...);
 		return bound;
 	}
