@@ -1,6 +1,8 @@
 #pragma once
 #include <Utilities/Math/Motion/RateKernel.h>
+#include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 
 
@@ -18,6 +20,20 @@ struct NoState {
 template<typename F>
 constexpr bool IsFinite(F value) {
 	return value - value == F(0);
+}
+
+
+// The refusals of a setter of one value, in the order the blocks share: a NaN, an infinity or a value that fails the caller's test
+// (wellFormed) is invalidParameter; a value that does not fit the number type is outOfRange; otherwise ok.
+template<typename Type, typename F>
+constexpr ResultStatus CheckSetterValue(F value, bool wellFormed) {
+	if (!IsFinite(value) || !wellFormed) {
+		return ResultStatus::invalidParameter;
+	}
+	if (!Setters::ValueFits<Type>(value)) {
+		return ResultStatus::outOfRange;
+	}
+	return ResultStatus::ok;
 }
 
 

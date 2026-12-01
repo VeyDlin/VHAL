@@ -150,11 +150,8 @@ public:
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetRateLimit(F value) requires (hasRate) {
-		if (!IsFinite(value) || !(value > F(0))) {
-			return ResultStatus::invalidParameter;
-		}
-		if (!Setters::ValueFits<Type>(value)) {
-			return ResultStatus::outOfRange;
+		if (const ResultStatus status = CheckSetterValue<Type>(value, value > F(0)); status != ResultStatus::ok) {
+			return status;
 		}
 
 		rateState.limit = Setters::ToNumber<Type>(value);
