@@ -138,8 +138,12 @@ public:
 
 
 	// The torque, N m, to feed forward at an angle in turns. The angle wraps at one turn, and the value is linear between the two
-	// points around it.
+	// points around it. A NaN or infinite angle gives zero torque.
 	Real Torque(Real angleTurns) const {
+		if (!Setters::ValueFits<Real>(angleTurns)) {
+			return Real{};
+		}
+
 		const Real turn = CoggingDetail::WrapTurn<Real>(angleTurns);
 		const Real position = turn * static_cast<Real>(points);
 		std::size_t index = CoggingDetail::WholePart<Real>(position);
@@ -192,13 +196,13 @@ public:
 
 	// One visit of the learning run: the angle in turns and the measured torque, N m. Refused (notReady) when the learning is not
 	// running; a NaN measurement is invalidParameter; a value that does not fit the number type, or a difference from the cell that does
-	// not fit, is outOfRange and the cell keeps its value.
+	// not fit, is outOfRange and the cell keeps its value. A NaN or infinite angle is invalidParameter.
 	ResultStatus Learn(Real angleTurns, Real measuredTorque) requires hasLearning {
 		if (!learning.active) {
 			return ResultStatus::notReady;
 		}
 
-		if (CoggingDetail::IsNotANumber(measuredTorque)) {
+		if (CoggingDetail::IsNotANumber(measuredTorque) || !Setters::ValueFits<Real>(angleTurns)) {
 			return ResultStatus::invalidParameter;
 		}
 

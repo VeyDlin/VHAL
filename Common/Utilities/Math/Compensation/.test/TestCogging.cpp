@@ -68,6 +68,27 @@ int main() {
 		VHAL_CHECK(table.Torque(0.25) == 1.0);
 	}
 
+	// A non-finite angle (a failed encoder) gives zero torque, not a table entry chosen by an undefined conversion. Every point is 2,
+	// so any entry the conversion could reach would show as 2. Learn refuses the angle as invalidParameter, and no cell changes.
+	{
+		Table4 table;
+		VHAL_CHECK(table.SetPoint(0, 2.0) == ResultStatus::ok);
+		VHAL_CHECK(table.SetPoint(1, 2.0) == ResultStatus::ok);
+		VHAL_CHECK(table.SetPoint(2, 2.0) == ResultStatus::ok);
+		VHAL_CHECK(table.SetPoint(3, 2.0) == ResultStatus::ok);
+
+		VHAL_CHECK(table.Torque(std::numeric_limits<double>::quiet_NaN()) == 0.0);
+		VHAL_CHECK(table.Torque(std::numeric_limits<double>::infinity()) == 0.0);
+		VHAL_CHECK(table.Torque(-std::numeric_limits<double>::infinity()) == 0.0);
+
+		Learn4 learner;
+		VHAL_CHECK(learner.StartLearning() == ResultStatus::ok);
+		VHAL_CHECK(learner.Learn(std::numeric_limits<double>::quiet_NaN(), 5.0) == ResultStatus::invalidParameter);
+		VHAL_CHECK(learner.Learn(std::numeric_limits<double>::infinity(), 5.0) == ResultStatus::invalidParameter);
+		VHAL_CHECK(learner.Torque(0.0) == 0.0);
+		VHAL_CHECK(learner.Torque(0.5) == 0.0);
+	}
+
 	// Learning: a refused call before the learning starts and after it stops, the run speed, and the converged table.
 	{
 		Learn4 table;

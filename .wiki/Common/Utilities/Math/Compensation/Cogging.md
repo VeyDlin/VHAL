@@ -97,10 +97,10 @@ The mean of an IQ table is taken on the raw values in 64 bits, so the sum cannot
 
 | Method | Returns | Meaning |
 |---|---|---|
-| `Torque(angleTurns)` | `Real` | The torque to feed forward, N m, at an angle in turns (wrapped to one turn) |
+| `Torque(angleTurns)` | `Real` | The torque to feed forward, N m, at an angle in turns (wrapped to one turn); a NaN or infinite angle gives zero |
 | `SetPoint(index, value)` | `ResultStatus` | Sets point `index` to `value`, N m. An index of `Points` or more is `invalidParameter`, a NaN is `invalidParameter`, and a value that does not fit the number type (an infinite value included) is `outOfRange`; the old value stays |
 | `StartLearning()` | `ResultStatus` | Starts the learning mode. Declared with `Learning` only |
-| `Learn(angleTurns, measuredTorque)` | `ResultStatus` | One visit of the learning run. `notReady` when the learning is not running; a NaN is `invalidParameter`; a value, or a difference from the cell, that does not fit is `outOfRange`, and the cell keeps its value. Declared with `Learning` only |
+| `Learn(angleTurns, measuredTorque)` | `ResultStatus` | One visit of the learning run. `notReady` when the learning is not running; a NaN measurement, or a NaN or infinite angle, is `invalidParameter`; a value, or a difference from the cell, that does not fit is `outOfRange`, and the cell keeps its value. Declared with `Learning` only |
 | `StopLearning()` | `ResultStatus` | Stops the learning and removes the mean over the turn. `notReady` when the learning is not running; a result that does not fit is `outOfRange`, the table keeps its values and the learning goes on. Declared with `Learning` only |
 | `RunSpeed()` | `Real` | The run speed of the learning, turns per second. Declared with `Learning` only |
 
