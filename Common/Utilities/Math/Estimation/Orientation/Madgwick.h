@@ -1,15 +1,16 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/Estimation/Orientation/Vector3.h>
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 
 
 // Madgwick's gradient-descent attitude filter, as a quaternion. The attitude q maps the body frame to the earth frame. Each tick, the gyro
@@ -23,7 +24,7 @@
 // The gradient is normalized, so the correction has a fixed size beta regardless of the error, and the gain beta sets the speed of
 // the correction (eq. 50: beta = sqrt(3/4) of the estimated mean gyro error). The magnetometer objective is the field's horizontal part
 // in the earth frame, so the yaw is corrected as the tilt is; the stacked gradient is the sum of the two terms (the report's eq. 32 is
-// read in the stacked form, see the page).
+// read in the stacked form).
 //
 // The estimator's rule for the accelerometer: a zero, NaN or infinite accelerometer norm skips the whole update, and the attitude is kept.
 // A zero or NaN gradient keeps the gyro integration and adds no correction. A zero, NaN or infinite magnetometer norm skips the
@@ -64,14 +65,6 @@ struct MadgwickBuilder {
 
 
 namespace MadgwickDetail {
-
-
-// The builder's rules, evaluated at the point of the filter's definition.
-template<typename Config>
-constexpr Config Checked(Config value) {
-	value.Check();
-	return value;
-}
 
 
 // The gravity objective f_g = R(q)^T e_z - a (Madgwick 2010, eq. 25): the body's estimate of the earth's up direction, less the measured
@@ -123,6 +116,21 @@ Matrix<3, 4, T> FieldJacobian(const Quaternion<T>& q, const ColumnVector<3, T>& 
 }
 
 
+// The product J^T f, a quaternion-shaped column of four values (Madgwick 2010, eq. 34).
+template<std::floating_point T>
+ColumnVector<4, T> Transposed(const Matrix<3, 4, T>& jacobian, const ColumnVector<3, T>& objective) {
+	ColumnVector<4, T> result{};
+	for (std::size_t column = 0; column < 4; ++column) {
+		T sum = T(0);
+		for (std::size_t row = 0; row < 3; ++row) {
+			sum += jacobian(row, column) * objective.elements[row];
+		}
+		result.elements[column] = sum;
+	}
+	return result;
+}
+
+
 }
 
 
@@ -135,7 +143,7 @@ class Madgwick {
 	using Type = typename Config::Type;
 
 	static constexpr bool hasMagnetometer = Config::hasMagnetometer;
-	static constexpr Config config = MadgwickDetail::Checked(Make());
+	static constexpr Config config = Checked(Make());
 
 	Quaternion<Type> attitude{};
 	ColumnVector<4, Type> correction{};
@@ -174,7 +182,7 @@ public:
 			return;
 		}
 		const ColumnVector<3, Type> objective = MadgwickDetail::GravityError<Type>(attitude, unit);
-		const ColumnVector<4, Type> gradient = MadgwickDetail::GravityJacobian<Type>(attitude).Transposed() * objective;
+		const ColumnVector<4, Type> gradient = MadgwickDetail::Transposed<Type>(MadgwickDetail::GravityJacobian<Type>(attitude), objective);
 		Step(gyro, gradient, dt);
 	}
 
@@ -188,7 +196,7 @@ public:
 			return;
 		}
 		const ColumnVector<3, Type> objective = MadgwickDetail::GravityError<Type>(attitude, unit);
-		ColumnVector<4, Type> gradient = MadgwickDetail::GravityJacobian<Type>(attitude).Transposed() * objective;
+		ColumnVector<4, Type> gradient = MadgwickDetail::Transposed<Type>(MadgwickDetail::GravityJacobian<Type>(attitude), objective);
 
 		ColumnVector<3, Type> field{};
 		if (Measured(mag, field)) {
@@ -196,7 +204,8 @@ public:
 			const Type horizontal = SquareRoot<Type>(inEarth.elements[0] * inEarth.elements[0] + inEarth.elements[1] * inEarth.elements[1]);
 			const ColumnVector<3, Type> reference = Vector3::Make<Type>(horizontal, Type(0), inEarth.elements[2]);
 			const ColumnVector<3, Type> fieldObjective = MadgwickDetail::FieldError<Type>(attitude, reference, field);
-			const ColumnVector<4, Type> fieldGradient = MadgwickDetail::FieldJacobian<Type>(attitude, reference).Transposed() * fieldObjective;
+			const ColumnVector<4, Type> fieldGradient = MadgwickDetail::Transposed<Type>(
+				MadgwickDetail::FieldJacobian<Type>(attitude, reference), fieldObjective);
 			for (std::size_t index = 0; index < 4; ++index) {
 				gradient.elements[index] += fieldGradient.elements[index];
 			}
@@ -205,8 +214,7 @@ public:
 	}
 
 
-	// The gain beta. A negative value is refused with invalidParameter, and a NaN or an infinite one with outOfRange. The old value stays
-	// (R1).
+	// The gain beta. A negative value is refused with invalidParameter, and a NaN or an infinite one with outOfRange. The old value stays.
 	template<std::floating_point F>
 	ResultStatus SetBeta(F value) {
 		if (value < F(0)) {
@@ -255,7 +263,7 @@ private:
 	// The unit direction of a sample, or false when its norm is zero, not a number or infinite.
 	bool Measured(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& unit) const {
 		const Type norm = Vector3::Length<Type>(accel);
-		if (!std::isfinite(norm) || !(norm > Type(0))) {
+		if (!(norm > Type(0) && norm <= std::numeric_limits<Type>::max())) {
 			return false;
 		}
 		unit = Vector3::Scale<Type>(accel, Type(1) / norm);

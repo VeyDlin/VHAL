@@ -1,13 +1,14 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/Estimation/Orientation/Vector3.h>
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <cmath>
 #include <concepts>
+#include <limits>
 
 
 // Mahony's explicit complementary filter on the rotation group, as a quaternion. The attitude q maps the body frame to the earth frame.
@@ -22,7 +23,7 @@
 // explicit Euler step of these equations with the renormalization of the quaternion (Mahony 2008, Section VI).
 //
 // The correction of eq. 48a in the quaternion form carries a factor 1/2 in front of the sum that eq. 32c does not. The filter here uses
-// the matrix form (eq. 32c) so that the gain k_P has the meaning of the page: for a small tilt error theta about one axis the correction
+// the matrix form (eq. 32c) so that the gain k_P has the meaning derived below: for a small tilt error theta about one axis the correction
 // is k_P theta. The test derives it.
 //
 // Without the magnetometer, the yaw is not observed (Mahony 2008, Corollary 5.2): the accelerometer fixes the tilt only.
@@ -79,14 +80,6 @@ struct MahonyBuilder {
 namespace MahonyDetail {
 
 
-// The builder's rules, evaluated at the point of the filter's definition.
-template<typename Config>
-constexpr Config Checked(Config value) {
-	value.Check();
-	return value;
-}
-
-
 // The estimated bias of the gyro, in rad/s. A value of zero size without the module.
 template<typename Type, bool On>
 struct Bias {
@@ -112,7 +105,7 @@ class Mahony {
 
 	static constexpr bool hasBias = Config::hasBias;
 	static constexpr bool hasMagnetometer = Config::hasMagnetometer;
-	static constexpr Config config = MahonyDetail::Checked(Make());
+	static constexpr Config config = Checked(Make());
 
 	Quaternion<Type> attitude{};
 	ColumnVector<3, Type> correction{};
@@ -232,7 +225,7 @@ private:
 
 	// A norm that can divide the sample: above zero and finite. A zero, NaN or infinite norm skips the sample.
 	static bool IsSample(Type norm) {
-		return std::isfinite(norm) && norm > Type(0);
+		return norm > Type(0) && norm <= std::numeric_limits<Type>::max();
 	}
 
 
