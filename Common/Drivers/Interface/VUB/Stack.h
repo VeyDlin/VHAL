@@ -608,7 +608,7 @@ private:
 	// under Down::Wait and is refused with noConnection under Down::Fail. A layer's own packet goes while only the peer is down.
 	ResultStatus DirectAdmit(bool own, uint32 now) {
 		if constexpr (hasLinkState) {
-			const LinkRecord& record = linkRecord.Get();
+			const LinkRecord& record = HopOf<0>().linkRecord.Get();
 			bool up = own ? record.linkUp : record.connected;
 			// What the link has reported counts as well: a fall that Process has not read, or a link that reports itself down, refuses
 			// the packet at once. A return is not used until Process reads it. A link that does not report has nothing to read.
@@ -619,7 +619,7 @@ private:
 		}
 
 		if constexpr (streamLink && hasFraming) {
-			if (framedState.Get().valid) {
+			if (HopOf<0>().framedState.Get().valid) {
 				return ResultStatus::busy;
 			}
 
@@ -652,7 +652,7 @@ private:
 				return ResultStatus::busy;
 			}
 
-			if (control.Full()) {
+			if (HopOf<0>().control.Full()) {
 				return ResultStatus::busy;
 			}
 
@@ -716,7 +716,7 @@ private:
 		}
 
 		if constexpr (streamLink && hasFraming) {
-			if (framedState.Get().valid) {
+			if (HopOf<0>().framedState.Get().valid) {
 				WriteFramed(now);
 			}
 		}
@@ -1666,21 +1666,22 @@ private:
 
 				Meta meta{};
 				meta.flags = flags;
-				Result<std::size_t> length = std::get<framingIndex>(blocks).Frame(meta, packet, framed.Span());
+				Result<std::size_t> length = std::get<framingIndex>(blocks).Frame(meta, packet, HopOf<0>().framed.Span());
 				if (length.IsErr()) {
 					Drop(&DropCounts::sendError);
 					return true;
 				}
 
-				framedState.Get().length = static_cast<uint16>(length.Value());
-				framedState.Get().sent = 0;
-				framedState.Get().valid = true;
+				auto& hop = HopOf<0>();
+				hop.framedState.Get().length = static_cast<uint16>(length.Value());
+				hop.framedState.Get().sent = 0;
+				hop.framedState.Get().valid = true;
 				if constexpr (framesResent) {
-					frameMark.resent = (flags & Meta::ResentBelowFlag) != 0;
+					hop.frameMark.resent = (flags & Meta::ResentBelowFlag) != 0;
 				}
 
 				if constexpr (peersReport) {
-					framedState.Get().own = own;
+					hop.framedState.Get().own = own;
 				}
 			}
 
@@ -1704,8 +1705,9 @@ private:
 	// that uses time is told how many bytes the link took, so it can keep the gap after them.
 	bool WriteFramed(uint32 now) {
 		if constexpr (streamLink && hasFraming) {
-			FramedState& state = framedState.Get();
-			std::span<const uint8> rest = std::span<const uint8>(framed.Span()).subspan(state.sent, state.length - state.sent);
+			auto& hop = HopOf<0>();
+			FramedState& state = hop.framedState.Get();
+			std::span<const uint8> rest = std::span<const uint8>(hop.framed.Span()).subspan(state.sent, state.length - state.sent);
 			Result<std::size_t> written = link->Write(rest);
 			if (written.IsErr()) {
 				Drop(&DropCounts::sendError);
