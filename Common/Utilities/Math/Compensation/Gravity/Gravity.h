@@ -67,8 +67,7 @@ public:
 
 		if constexpr (hasOffset) {
 			return torque + offsetState.torque;
-		}
-		else {
+		} else {
 			return torque;
 		}
 	}
