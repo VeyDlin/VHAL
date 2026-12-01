@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Turns.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -117,14 +118,6 @@ struct PllBuilder {
 namespace PllDetail {
 
 
-// The builder's rules, evaluated at the point of the controller's definition.
-template<typename Config>
-constexpr Config Checked(Config value) {
-	value.Check();
-	return value;
-}
-
-
 // The input of a PLL with the feedforward module: a value, and no field at all without it.
 template<typename Type, bool On>
 struct Feedforward {
@@ -148,7 +141,7 @@ class Pll {
 	using Type = typename Config::Type;
 
 	static constexpr bool feedforward = Config::feedforward;
-	static constexpr Config config = PllDetail::Checked(Make());
+	static constexpr Config config = Checked(Make());
 	static constexpr Type period = Type(1) / static_cast<Type>(config.hertz);
 	static constexpr Type initialRate = PllAngularRate(config.naturalHertz);
 

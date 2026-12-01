@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
@@ -92,14 +93,6 @@ struct DobBuilder {
 namespace DobDetail {
 
 
-// The builder's rules, evaluated at the point of the observer's definition.
-template<typename Config>
-constexpr Config Checked(Config value) {
-	value.Check();
-	return value;
-}
-
-
 // The state of the second-order stage: a value only when the order is 2.
 template<typename Type, bool On>
 struct Stage {
@@ -122,7 +115,7 @@ class Dob {
 	using Config = decltype(Make());
 	using Type = typename Config::Type;
 
-	static constexpr Config config = DobDetail::Checked(Make());
+	static constexpr Config config = Checked(Make());
 	static constexpr bool secondOrder = config.order == 2;
 	static constexpr Type rate = static_cast<Type>(config.hertz);
 	static constexpr Type period = Type(1) / rate;

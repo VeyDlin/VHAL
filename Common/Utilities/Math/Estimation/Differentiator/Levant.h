@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/SquareRoot.h>
@@ -93,14 +94,6 @@ struct LevantBuilder {
 namespace LevantDetail {
 
 
-// The builder's rules, evaluated at the point of the differentiator's definition.
-template<typename Config>
-constexpr Config Checked(Config value) {
-	value.Check();
-	return value;
-}
-
-
 // The cube root of a non-negative value, for the powers of the second order.
 template<std::floating_point T>
 T CubeRoot(T value) {
@@ -138,7 +131,7 @@ class Levant {
 	using Config = decltype(Make());
 	using Type = typename Config::Type;
 
-	static constexpr Config config = LevantDetail::Checked(Make());
+	static constexpr Config config = Checked(Make());
 	static constexpr Type period = Type(1) / static_cast<Type>(config.hertz);
 
 	Type lipschitz = config.lipschitz;
