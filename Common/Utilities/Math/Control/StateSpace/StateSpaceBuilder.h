@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +37,20 @@ struct FixedRate {
 }
 
 
+// True when every element of a matrix is finite (IsFinite of ControlCommon.h, element by element). The builder and the run-time setters
+// share this test.
+template<std::size_t R, std::size_t C, MatrixScalar T>
+constexpr bool AllFinite(const Matrix<R, C, T>& value) {
+	for (std::size_t index = 0; index < R * C; index++) {
+		if (!IsFinite(value.elements[index])) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+
 // The matrices and the constants of a builder. Feedback and Reference are zero unless their modules are chosen.
 template<MatrixScalar T, std::size_t N, std::size_t M, std::size_t P>
 struct StateSpaceSettings {
@@ -63,6 +78,7 @@ public:
 	template<std::size_t N, std::size_t M, std::size_t P>
 	constexpr StateSpaceSystem<T, N, M, P> System(const Matrix<N, N, T>& a, const Matrix<N, M, T>& b, const Matrix<P, N, T>& c,
 		const Matrix<P, M, T>& d) const {
+		Require<"StateSpace: System matrices must be finite">(AllFinite(a) && AllFinite(b) && AllFinite(c) && AllFinite(d));
 		StateSpaceSystem<T, N, M, P> result;
 		result.settings.a = a;
 		result.settings.b = b;

@@ -28,19 +28,6 @@ constexpr Field InitialField(const Value& value) {
 }
 
 
-// True when every element of a matrix is finite (IsFinite of ControlCommon.h, element by element).
-template<std::size_t R, std::size_t C, MatrixScalar T>
-constexpr bool AllFinite(const Matrix<R, C, T>& value) {
-	for (std::size_t index = 0; index < R * C; index++) {
-		if (!IsFinite(value.elements[index])) {
-			return false;
-		}
-	}
-
-	return true;
-}
-
-
 template<auto (*Make)()>
 class StateSpace {
 public:
