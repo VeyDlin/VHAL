@@ -2,6 +2,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/IQMath/IQExp.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -33,6 +34,12 @@
 // WeightBound is a modelling rule: each weight is clamped to [-W, W] after each learning step, and a weight set by SetWeight must lie in
 // the same interval. The clamp keeps the output within N W, and the caller chooses W. It is not a saturation of an intermediate value.
 //
+// The number type is float, double or IQ<Q>. An IQ network needs WeightBound: the output of an IQ network is bounded by N W, and the
+// builder refuses an output bound that does not fit the type. The learning step Ts gamma is kept in the setup type (float for float and
+// IQ, double for double), and the weight update is computed in that type and rounded to the number type once, with the clamp applied
+// before the rounding, so an IQ step below one LSB is not lost to a rounded coefficient. The exponential of an IQ network is exp(IQ)
+// (IQExp.h), and the basis argument d^2 / (2 s^2) must fit the number type at its largest distance.
+//
 // The builder is a chain of module calls, as PID::Builder is. The number type is given once, here. A module that is not chosen has no
 // code and no field in the image. Every message starts with "Learning: ", except the deferred module, which names the reason it is refused.
 namespace Learning {
@@ -59,7 +66,8 @@ struct Absent {};
 
 
 // The constants of a builder. A value a module does not give keeps its default. A width of zero means the spacing of each axis, which
-// is never a width that a module gives (Width refuses zero). The second axis has no count when the grid is one-dimensional.
+// is never a width that a module gives (Width refuses zero). The second axis has no count when the grid is one-dimensional. The learning
+// gain is kept in the setup type, so a gain of an IQ network is not quantized before the step is formed.
 template<typename Type>
 struct Settings {
 	Type lowX = Type(0);
@@ -68,7 +76,7 @@ struct Settings {
 	Type highY = Type(0);
 	Type width = Type(0);
 	Type weight = Type(0);
-	Type learningGain = Type(0);
+	SetupReal<Type> gain = SetupReal<Type>(0);
 	Type weightBound = Type(0);
 	uint32 countX = 0;
 	uint32 countY = 0;
@@ -91,12 +99,45 @@ constexpr bool IsFiniteValue(F value) {
 }
 
 
+// A real value in the number type. A float or double is converted; an IQ takes the nearest raw value of the float (FromFloat), since its
+// constructor from a float is consteval and a run-time value must use FromFloat.
+template<typename Type, std::floating_point F>
+constexpr Type ToType(F value) {
+	if constexpr (IQType<Type>) {
+		return Type::FromFloat(static_cast<float>(value));
+	} else {
+		return static_cast<Type>(value);
+	}
+}
+
+
+// A value of the number type as a double. An IQ value is its raw value divided by 2^Q, which is exact.
+template<typename Type>
+constexpr double AsDouble(Type value) {
+	if constexpr (IQType<Type>) {
+		return static_cast<double>(value.raw) / static_cast<double>(Type::one);
+	} else {
+		return static_cast<double>(value);
+	}
+}
+
+
+// True when the basis argument of an axis fits the number type: the largest distance of the axis, its span, squared and times the
+// inverse 1 / (2 s^2), so that no intermediate of d^2 inverse saturates. The span is the largest distance, since the input is clamped to
+// the grid and each centre is on it.
+template<typename Type>
+constexpr bool ArgumentFits(double span, double inverse) {
+	double limit = NumberRange<Type>::maxAbs;
+	return span * span <= limit && span * span * inverse <= limit;
+}
+
+
 // A chain of module calls. The methods of a module return the builder with that module added. The number type is given once, here; a
 // floating-point argument of a method is converted to Type.
 template<typename Type, typename... Tags>
 class RadialBasisBuilder {
 public:
-	static_assert(std::floating_point<Type>, "Learning: the number type is float or double");
+	static_assert(std::floating_point<Type> || IQType<Type>, "Learning: the number type is float, double or IQ");
 	static_assert(NumberRange<Type>::maxAbs > 0.0, "Learning: the number type has no range");
 
 	using ValueType = Type;
@@ -127,8 +168,8 @@ public:
 		Require<"Learning: the high centre is not above the low centre">(high > low);
 
 		Settings<Type> next = settings;
-		next.lowX = RealFrom<Type>(low);
-		next.highX = RealFrom<Type>(high);
+		next.lowX = ToType<Type>(low);
+		next.highX = ToType<Type>(high);
 		next.countX = count;
 		next.countY = 0;
 		return RadialBasisBuilder<Type, Tags..., Tag::Centres>(next);
@@ -146,10 +187,10 @@ public:
 		Require<"Learning: the high centre is not above the low centre">(highX > lowX && highY > lowY);
 
 		Settings<Type> next = settings;
-		next.lowX = RealFrom<Type>(lowX);
-		next.highX = RealFrom<Type>(highX);
-		next.lowY = RealFrom<Type>(lowY);
-		next.highY = RealFrom<Type>(highY);
+		next.lowX = ToType<Type>(lowX);
+		next.highX = ToType<Type>(highX);
+		next.lowY = ToType<Type>(lowY);
+		next.highY = ToType<Type>(highY);
 		next.countX = countX;
 		next.countY = countY;
 		return RadialBasisBuilder<Type, Tags..., Tag::Centres>(next);
@@ -165,7 +206,7 @@ public:
 		Require<"Learning: the width is not above zero">(value > F(0));
 
 		Settings<Type> next = settings;
-		next.width = RealFrom<Type>(value);
+		next.width = ToType<Type>(value);
 		return RadialBasisBuilder<Type, Tags..., Tag::Width>(next);
 	}
 
@@ -178,13 +219,13 @@ public:
 		Require<"Learning: the initial weight does not fit the number type">(FitsType<Type>(value));
 
 		Settings<Type> next = settings;
-		next.weight = RealFrom<Type>(value);
+		next.weight = ToType<Type>(value);
 		return RadialBasisBuilder<Type, Tags..., Tag::Weights>(next);
 	}
 
 
 	// The learning law: each tick the weights move by the feedback-error step (see the header). The gain is gamma; the step is Ts gamma
-	// with Ts = 1 / hertz from FixedRate. A zero gain learns nothing.
+	// with Ts = 1 / hertz from FixedRate. A zero gain learns nothing. The gain is kept in the setup type.
 	template<std::floating_point F>
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Learning> Learning(F gain) const {
 		Require<"Learning: Learning is given once">(!Has<Tag::Learning>);
@@ -193,7 +234,7 @@ public:
 		Require<"Learning: the learning gain is below zero">(gain >= F(0));
 
 		Settings<Type> next = settings;
-		next.learningGain = RealFrom<Type>(gain);
+		next.gain = static_cast<SetupReal<Type>>(gain);
 		return RadialBasisBuilder<Type, Tags..., Tag::Learning>(next);
 	}
 
@@ -227,7 +268,7 @@ public:
 		Require<"Learning: the weight bound is not above zero">(value > F(0));
 
 		Settings<Type> next = settings;
-		next.weightBound = RealFrom<Type>(value);
+		next.weightBound = ToType<Type>(value);
 		return RadialBasisBuilder<Type, Tags..., Tag::WeightBound>(next);
 	}
 
@@ -256,6 +297,7 @@ public:
 	static_assert(Has<Tag::Centres>, "Learning: Centres is missing from the builder");
 	static_assert(!Has<Tag::Freezable> || Has<Tag::Learning>, "Learning: Freezable needs Learning");
 	static_assert(!Has<Tag::Learning> || Has<Tag::FixedRate>, "Learning: FixedRate is required with Learning");
+	static_assert(!IQType<ValueType> || Has<Tag::WeightBound>, "Learning: an IQ network needs WeightBound");
 
 
 private:
@@ -267,23 +309,28 @@ private:
 	static constexpr uint32 countX = config.countX;
 	static constexpr uint32 countY = twoDimensional ? config.countY : 1;
 	static constexpr uint32 count = countX * countY;
+	static constexpr ValueType spanX = config.highX - config.lowX;
+	static constexpr ValueType spanY = config.highY - config.lowY;
 	static constexpr ValueType spacingX = (config.highX - config.lowX) / static_cast<ValueType>(countX - 1);
 	static constexpr ValueType spacingY = twoDimensional ? (config.highY - config.lowY) / static_cast<ValueType>(countY - 1) : ValueType(0);
 	static constexpr ValueType widthX = config.width > ValueType(0) ? config.width : spacingX;
 	static constexpr ValueType widthY = config.width > ValueType(0) ? config.width : spacingY;
-	// 1 / (2 s^2) of each axis: the basis function is exp(-d^2 * inverse) with d the distance from the centre.
+	// 1 / (2 s^2) of each axis: the basis function is exp(-d^2 inverse) with d the distance from the centre.
 	static constexpr ValueType inverseX = ValueType(1) / (ValueType(2) * widthX * widthX);
 	static constexpr ValueType inverseY = twoDimensional ? ValueType(1) / (ValueType(2) * widthY * widthY) : ValueType(0);
-	// Ts = 1 / hertz and the step Ts gamma, in the real type of the setup (float for float, double for double).
+	// Ts = 1 / hertz and the step Ts gamma, in the real type of the setup (float for float and IQ, double for double).
 	using Real = SetupReal<ValueType>;
 	static constexpr Real samplingTime = learns && config.hertz > 0 ? Real(1) / static_cast<Real>(config.hertz) : Real(0);
-	static constexpr Real stepGain = samplingTime * static_cast<Real>(config.learningGain);
-	static constexpr bool outputFits = static_cast<double>(count) * static_cast<double>(config.weightBound) <= NumberRange<ValueType>::maxAbs;
+	static constexpr Real stepGain = samplingTime * config.gain;
+	static constexpr bool outputFits = static_cast<double>(count) * AsDouble(config.weightBound) <= NumberRange<ValueType>::maxAbs;
 
 	static_assert(!learns || stepGain * static_cast<Real>(count) < Real(2), "Learning: the learning step Ts gamma N is not below 2");
 	static_assert(!bounded || outputFits, "Learning: the output bound N W does not fit the number type");
 	static_assert(!bounded || (config.weight <= config.weightBound && -config.weight <= config.weightBound),
 		"Learning: the initial weight is above the weight bound");
+	static_assert(!IQType<ValueType> || (ArgumentFits<ValueType>(AsDouble(spanX), AsDouble(inverseX))
+			&& ArgumentFits<ValueType>(AsDouble(spanY), AsDouble(inverseY))),
+		"Learning: the basis argument does not fit the number type");
 
 
 	// The per-network state of the learning law: the step and the basis values of the last Update (the factors of the learning step).
@@ -354,17 +401,18 @@ public:
 
 
 	// One step of the learning law with the feedback-error signal e (the feedback term of the controller): each weight moves by
-	// Ts gamma phi_i(x) e, where phi is the basis of the last Update. A frozen network keeps its weights. A weight bound clamps the result.
+	// Ts gamma phi_i(x) e, where phi is the basis of the last Update, computed in the setup type. A frozen network keeps its weights. A
+	// weight bound clamps the result before it is rounded to the number type.
 	constexpr void Learn(ValueType signal) requires learns {
 		if constexpr (freezable) {
 			if (freeze.frozen) {
 				return;
 			}
 		}
-		ValueType step = static_cast<ValueType>(learning.step);
+		Real factor = static_cast<Real>(signal);
 		for (uint32 i = 0; i < count; ++i) {
-			ValueType moved = weights[i] + step * learning.basis[i] * signal;
-			weights[i] = Bounded(moved);
+			Real moved = static_cast<Real>(weights[i]) + learning.step * static_cast<Real>(learning.basis[i]) * factor;
+			weights[i] = Clamped(moved);
 		}
 	}
 
@@ -386,7 +434,7 @@ public:
 		if (!Setters::ValueFits<ValueType>(gain)) {
 			return ResultStatus::outOfRange;
 		}
-		Real step = samplingTime * static_cast<Real>(Setters::ToNumber<ValueType>(gain));
+		Real step = samplingTime * static_cast<Real>(gain);
 		if (static_cast<double>(step) > NumberRange<ValueType>::maxAbs) {
 			return ResultStatus::outOfRange;
 		}
@@ -416,7 +464,7 @@ public:
 			return ResultStatus::outOfRange;
 		}
 		ValueType bound = Setters::ToNumber<ValueType>(value);
-		if (static_cast<double>(count) * static_cast<double>(bound) > NumberRange<ValueType>::maxAbs) {
+		if (static_cast<double>(count) * AsDouble(bound) > NumberRange<ValueType>::maxAbs) {
 			return ResultStatus::outOfRange;
 		}
 		weightBound = bound;
@@ -459,10 +507,15 @@ public:
 
 
 private:
-	// exp(-d^2 inverse) for the distance d = x - centre, with the exponential of ConstexprMath (no library call at run time).
+	// exp(-d^2 inverse) for the distance d = x - centre: the exponential of ConstexprMath for float and double (no library call at run
+	// time), and exp(IQ) for an IQ network.
 	static constexpr ValueType Basis(ValueType x, ValueType centre, ValueType inverse) {
 		ValueType distance = x - centre;
-		return ConstexprMath::Exponential(-(distance * distance * inverse));
+		if constexpr (IQType<ValueType>) {
+			return exp(-(distance * distance * inverse));
+		} else {
+			return ConstexprMath::Exponential(-(distance * distance * inverse));
+		}
 	}
 
 
@@ -472,6 +525,17 @@ private:
 			return std::clamp(value, -weightBound, weightBound);
 		} else {
 			return value;
+		}
+	}
+
+
+	// A setup-type value clamped to the weight bound, when there is one, and rounded to the number type.
+	constexpr ValueType Clamped(Real value) const {
+		if constexpr (bounded) {
+			Real bound = static_cast<Real>(weightBound);
+			return ToType<ValueType>(std::clamp(value, -bound, bound));
+		} else {
+			return ToType<ValueType>(value);
 		}
 	}
 };

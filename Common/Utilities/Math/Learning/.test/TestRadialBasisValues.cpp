@@ -1,4 +1,5 @@
 #include <VHAL.h>
+#include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
@@ -24,6 +25,17 @@
 // - Float, the 3 by 3 grid on [-1, 1]^2 (h = s = 1, d <= 2 per axis, a <= 2): the same argument as the 1-D float case with a smaller
 //   argument, so the bound 5e-6 holds per basis value (phi is a product of two values, each within 5e-6 of its reference, so the
 //   product is within 1e-5, the bound used for the 2-D basis).
+//
+// IQ24 (LSB = 2^-24 = 5.96e-8), the 4 centres on [-1, 1]. The reference is taken at the input the network receives (the IQ value, read
+// back as a float), so the input adds no error. The errors of the basis value phi = exp(-a), a = d^2 inv:
+// - The centre: the spacing 2/3 is rounded (0.5 LSB), i times it is rounded (0.5 LSB), so the centre is at most 2 LSB off; |d| <= 2, so
+//   the error of a is 2 |d| inv 2 LSB = 2 * 2 * 1.125 * 1.19e-7 = 5.4e-7.
+// - The width: the spacing is the width, rounded (0.5 LSB, relative 4.5e-8 of 2/3), and inv = 1 / (2 w w) has the errors of its rounded
+//   products: |delta inv| <= 1.125 (2 * 4.5e-8 + 6.7e-8) + 3e-8 = 2.1e-7, and d^2 delta inv <= 4 * 2.1e-7 = 8.2e-7.
+// - The argument arithmetic: 3 roundings of at most 0.5 LSB on values up to 4.5, so 1e-7.
+// - The exponential: 2.2 LSB, 1.3e-7 (IQExp.h). The argument's error moves phi by at most itself (phi <= 1).
+// The sum is 1.6e-6 at most, so the bound is 2e-6 per basis value, and 2e-6 sum |w_i| + 2.5e-7 for an output (four products and their
+// sums, 8 roundings of 0.5 LSB, with the basis error of each term).
 
 
 namespace {
@@ -63,6 +75,26 @@ using FloatGrid = Learning::RadialBasisNetwork<+[] {
 	return Learning::RadialBasisBuilder<float>()
 		.Centres(3, 3, -1.0f, 1.0f, -1.0f, 1.0f);
 }>;
+
+
+// The IQ24 network of the four centres on [-1, 1]. An IQ network needs the weight bound, so the bound is 1.
+using IQFour = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<IQ<24>>()
+		.Centres(4, -1.0f, 1.0f)
+		.WeightBound(1.0f);
+}>;
+
+
+// The input as the IQ network receives it, read back as a double.
+double IQInput(float x) {
+	return static_cast<double>(static_cast<float>(IQ<24>::FromFloat(x)));
+}
+
+
+// An IQ24 value as a double.
+double IQAsDouble(IQ<24> value) {
+	return static_cast<double>(static_cast<float>(value));
+}
 
 
 // Sets every weight to zero, then the weight at index to one.
@@ -243,6 +275,70 @@ void CheckSetterRefusals() {
 }
 
 
+// Each IQ24 basis function is within 2e-6 of the reference at the input the network receives (the IQ bound of the header comment).
+void CheckIQBasis() {
+	IQFour network;
+	for (std::uint32_t i = 0; i < 4; ++i) {
+		for (std::uint32_t k = 0; k < 4; ++k) {
+			ResultStatus status = network.SetWeight(k, k == i ? 1.0f : 0.0f);
+			VHAL_CHECK(status == ResultStatus::ok);
+		}
+		for (int step = 0; step <= 40; ++step) {
+			float x = -1.0f + 2.0f * static_cast<float>(step) / 40.0f;
+			network.Update(IQ<24>::FromFloat(x));
+			double reference = Gaussian(IQInput(x), -1.0 + static_cast<double>(i) * (2.0 / 3.0), 2.0 / 3.0);
+			double error = std::fabs(IQAsDouble(network.Output()) - reference);
+			VHAL_CHECK(error <= 2e-6);
+		}
+	}
+}
+
+
+// The IQ24 output with the weights 0.5, -0.25, 0.75 and -1 (sum of magnitudes 2.5): within 2e-6 per unit of weight, plus 2.5e-7 for
+// the rounding of the products and the sums.
+void CheckIQOutput() {
+	IQFour network;
+	const float weights[4] = {0.5f, -0.25f, 0.75f, -1.0f};
+	for (std::uint32_t k = 0; k < 4; ++k) {
+		ResultStatus status = network.SetWeight(k, weights[k]);
+		VHAL_CHECK(status == ResultStatus::ok);
+	}
+	for (int step = 0; step <= 60; ++step) {
+		float x = -1.0f + 2.0f * static_cast<float>(step) / 60.0f;
+		network.Update(IQ<24>::FromFloat(x));
+		double reference = 0.0;
+		for (std::uint32_t k = 0; k < 4; ++k) {
+			reference += static_cast<double>(weights[k]) * Gaussian(IQInput(x), -1.0 + static_cast<double>(k) * (2.0 / 3.0), 2.0 / 3.0);
+		}
+		double error = std::fabs(IQAsDouble(network.Output()) - reference);
+		VHAL_CHECK(error <= 2e-6 * 2.5 + 2.5e-7);
+	}
+}
+
+
+// The IQ setters: an index beyond the grid, a value that is not finite and a value beyond the bound are refused, and the weight bound
+// is refused when it is below zero or when N W does not fit the type. A lowered bound clamps the weights already held, so the output
+// is the output of a network that was set to the clamped value.
+void CheckIQSetterRefusals() {
+	IQFour network;
+	VHAL_CHECK(network.SetWeight(4, 0.5f) == ResultStatus::invalidParameter);
+	VHAL_CHECK(network.SetWeight(0, 1.5f) == ResultStatus::outOfRange);
+	VHAL_CHECK(network.SetWeight(0, std::numeric_limits<float>::quiet_NaN()) == ResultStatus::invalidParameter);
+	VHAL_CHECK(network.SetWeight(0, 1e30f) == ResultStatus::outOfRange);
+	VHAL_CHECK(network.SetWeightBound(-1.0f) == ResultStatus::invalidParameter);
+	VHAL_CHECK(network.SetWeightBound(1000.0f) == ResultStatus::outOfRange);
+
+	IQFour clamped;
+	VHAL_CHECK(clamped.SetWeight(0, 1.0f) == ResultStatus::ok);
+	VHAL_CHECK(clamped.SetWeightBound(0.5f) == ResultStatus::ok);
+	IQFour direct;
+	VHAL_CHECK(direct.SetWeight(0, 0.5f) == ResultStatus::ok);
+	clamped.Update(IQ<24>::FromFloat(0.25f));
+	direct.Update(IQ<24>::FromFloat(0.25f));
+	VHAL_CHECK(clamped.Output() == direct.Output());
+}
+
+
 }
 
 
@@ -255,5 +351,8 @@ int main() {
 	CheckInputClamp();
 	CheckTwoDimensionalBasis();
 	CheckSetterRefusals();
+	CheckIQBasis();
+	CheckIQOutput();
+	CheckIQSetterRefusals();
 	return VhalCheck::Finish("TestRadialBasisValues");
 }

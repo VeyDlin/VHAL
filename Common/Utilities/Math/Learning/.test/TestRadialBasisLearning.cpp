@@ -22,6 +22,10 @@
 //   The float rounding of the sum adds about 1e-9. The bound is 2e-7 for both checks.
 // - Float, two dimensions (3 by 3 on [-1, 1]^2, h = s = 1): a basis value is within 1e-5 of its reference (TestRadialBasisValues). A
 //   product of two is within 2e-5. Nine terms times the rate give 9e-8, bound 1e-7.
+// - IQ24, one dimension (the same grid, the reference at the input the network receives): the weights are rounded to IQ24 when the step
+//   is stored (each weight 0.5 LSB, 3e-8, with phi <= 1, so 1.2e-7 for four weights), the output's four products round 0.5 LSB each
+//   (1.2e-7) and its sums are exact, and the basis error (2e-6 per value, TestRadialBasisValues) times the rate 5e-4 and the sum of
+//   four products gives 1e-8. The bound is 4e-7.
 
 
 namespace {
@@ -70,6 +74,22 @@ using FloatGridLearn = Learning::RadialBasisNetwork<+[] {
 		.Learning(0.5f)
 		.FixedRate(1000);
 }>;
+
+
+// The IQ24 network of the four centres on [-1, 1] with the learning law: an IQ network needs the weight bound, here 1.
+using IQLearn = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<IQ<24>>()
+		.Centres(4, -1.0f, 1.0f)
+		.Learning(0.5f)
+		.FixedRate(1000)
+		.WeightBound(1.0f);
+}>;
+
+
+// The IQ24 input as a double, as the network receives it.
+double IQInputOf(float x) {
+	return static_cast<double>(static_cast<float>(IQ<24>::FromFloat(x)));
+}
 
 
 // The centre of the i-th of the four centres on [-1, 1], and the width of the grid (the spacing 2/3).
@@ -171,6 +191,27 @@ void CheckWeightBound() {
 }
 
 
+// The IQ24 step against the closed form at the input the network receives: from zero weights, the feedback term 1 at x0, then the output
+// at x1 against rate * sum_i phi_i(x0) phi_i(x1) (the bound of the header comment: 4e-7).
+void CheckIQLearnStep() {
+	IQLearn network;
+	const double x0 = IQInputOf(0.25f);
+	const double x1 = IQInputOf(-0.4f);
+	network.Update(IQ<24>::FromFloat(0.25f));
+	network.Learn(IQ<24>::FromFloat(1.0f));
+	network.Update(IQ<24>::FromFloat(-0.4f));
+
+	double expected = 0.0;
+	const double rate = 0.5 / 1000.0;
+	for (int i = 0; i < 4; ++i) {
+		double centre = -1.0 + static_cast<double>(i) * (2.0 / 3.0);
+		expected += rate * Gaussian(x0, centre, 2.0 / 3.0) * Gaussian(x1, centre, 2.0 / 3.0);
+	}
+	double output = static_cast<double>(static_cast<float>(network.Output()));
+	VHAL_CHECK(std::fabs(output - expected) <= 4e-7);
+}
+
+
 // The two-dimensional step against the closed form of the tensor basis, with 9 pairs.
 void CheckTwoDimensionalStep() {
 	FloatGridLearn network;
@@ -203,5 +244,6 @@ int main() {
 	CheckFreeze();
 	CheckWeightBound();
 	CheckTwoDimensionalStep();
+	CheckIQLearnStep();
 	return VhalCheck::Finish("TestRadialBasisLearning");
 }
