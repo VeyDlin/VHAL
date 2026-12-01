@@ -9,6 +9,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
 
 
@@ -33,9 +34,10 @@ namespace SuperTwistingDetail {
 
 
 // The sign gain's boundary under the condition: 3 L + 2 L^2 / k1^2 (eq. 7 with delta1 = 0, delta2 = L). A sign gain above it passes.
+// The quotient is taken as L / k1^2 first, so the square of L is never formed: a bound whose square is beyond the type stays finite.
 template<std::floating_point Type>
 constexpr Type SignGainBoundary(Type k1, Type bound) {
-	return Type(3) * bound + Type(2) * bound * bound / (k1 * k1);
+	return Type(3) * bound + Type(2) * bound * (bound / (k1 * k1));
 }
 
 
@@ -65,7 +67,10 @@ private:
 	static_assert(!(hasGains && hasPerturbation) || config.k2 > SuperTwistingDetail::SignGainBoundary<Type>(config.k1, config.bound),
 		"SuperTwisting: the gains fail the Moreno and Osorio condition for Perturbation(L)");
 
-	// The gains of a Perturbation(L) alone: k1 = 2 sqrt(L), and k2 twice the boundary at that k1.
+	// The gains of a Perturbation(L) alone: k1 = 2 sqrt(L), and k2 twice the boundary at that k1. At that k1 the boundary is 3.5 L, so k2 = 7 L,
+	// which must fit the number type: L <= max / 7.
+	static_assert(!hasPerturbation || config.bound <= std::numeric_limits<Type>::max() / Type(7),
+		"SuperTwisting: the sign gain of Perturbation(L) must fit the number type");
 	static constexpr Type perturbationK1 = hasPerturbation ? Type(2) * ConstexprMath::SquareRoot<Type>(config.bound) : Type(0);
 	static constexpr Type perturbationK2 = hasPerturbation
 		? Type(2) * SuperTwistingDetail::SignGainBoundary<Type>(perturbationK1, config.bound)

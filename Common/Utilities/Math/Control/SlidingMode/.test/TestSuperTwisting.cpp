@@ -216,6 +216,24 @@ void CheckNanAndReset() {
 }
 
 
+// A bound whose square overflows, but whose gains fit: L = 2 sqrt(max) has L^2 = 4 max beyond the type, while the computed sign gain
+// 7 L is about 14 sqrt(max), within it. The block must build and tick with finite output on both ticks, so the boundary is evaluated
+// without the square of L.
+template<typename T>
+void CheckPerturbationNearOverflow() {
+	using Block = Control::SuperTwisting<+[] {
+		return Control::SuperTwistingBuilder<T>()
+			.Perturbation(T(2) * std::sqrt(std::numeric_limits<T>::max()))
+			.FixedRate(1000);
+	}>;
+
+	Block block;
+	block.SetSliding(T(1));
+	VHAL_CHECK(std::isfinite(block.Resolve()));
+	VHAL_CHECK(std::isfinite(block.Resolve()));
+}
+
+
 void CheckConditionValue() {
 	VHAL_CHECK_NEAR(Control::SuperTwistingDetail::SignGainBoundary<double>(4.0, 4.0), 14.0, 1e-12);
 	VHAL_CHECK_NEAR(Control::SuperTwistingDetail::SignGainBoundary<double>(1.0, 0.0), 0.0, 1e-12);
@@ -344,6 +362,8 @@ int main() {
 	CheckRefusals();
 	CheckNanAndReset();
 	CheckConditionValue();
+	CheckPerturbationNearOverflow<float>();
+	CheckPerturbationNearOverflow<double>();
 	CheckQPositiveOnBoundary();
 	CheckSignFreeDecrease();
 	CheckOnConditionConverges();
