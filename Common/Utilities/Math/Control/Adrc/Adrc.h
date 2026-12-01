@@ -4,6 +4,7 @@
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
 #include <cstddef>
 #include <type_traits>
 
@@ -13,9 +14,9 @@
 //
 // Plant: y' = f + b0 u (first order) or y'' = f + b0 u (second order), with f the total disturbance and b0 the input gain.
 //
-// Observer, bandwidth form (Gao 2003; the original was not read: the equations are the restatement in arXiv 2305.16705, eqs. 12 to 14,
-// 34 and 35), with the observer bandwidth wo. The error is e = z1 - y, and the characteristic polynomial of the
-// error is (s + wo)^2 (first order) or (s + wo)^3 (second order). Matching the coefficients gives the gains:
+// Observer, bandwidth form, as restated in arXiv 2305.16705, eqs. 12 to 14, 34 and 35 (citing Gao 2003), with the observer bandwidth wo.
+// The error is e = z1 - y, and the characteristic polynomial of the error is (s + wo)^2 (first order) or (s + wo)^3 (second order).
+// Matching the coefficients gives the gains:
 //   first order:  beta1 = 2 wo, beta2 = wo^2;  z1' = z2 + b0 u - beta1 e,  z2' = -beta2 e.
 //   second order: beta1 = 3 wo, beta2 = 3 wo^2, beta3 = wo^3;
 //                 z1' = z2 - beta1 e,  z2' = z3 + b0 u - beta2 e,  z3' = -beta3 e.
@@ -24,11 +25,14 @@
 // Control law, with the closed loop of the nominal plant (y' or y'' equal to the law) at the characteristic polynomial (s + wc)^n:
 //   first order:  u = (kp (v - z1) - z2) / b0,                kp = wc.
 //   second order: u = (kp (v - z1) - kd z2 - z3) / b0,        kp = wc^2, kd = 2 wc.
-// The derivative of the reference is taken as zero in this core; the tracking differentiator adds it later.
+// The derivative of the reference is taken as zero in this core.
 //
 // One tick (Resolve) of length h = 1 / f: the command is formed from the estimates the tick starts with; the output limits and the rate
 // limit give the applied input; the observer steps with the applied input and the measurement; the disturbance clamp bounds the
 // disturbance estimate. Resolve returns the applied input. Without the optional modules, the applied input is the command.
+//
+// The observer steps by forward Euler, whose error has the eigenvalue 1 - h wo. The block therefore requires wo h below 2, both at
+// compile time and in SetObserverBandwidth.
 namespace Control {
 
 
@@ -79,85 +83,20 @@ private:
 	static constexpr Type h = Type(1) / Type(settings.frequency);
 	static_assert(settings.observerBandwidth * h < Type(2), "ADRC: the observer bandwidth times the tick must be below 2");
 
-	// The gains the setters change, from the bandwidths: the observer gains beta1, beta2, beta3 (from wo), the law gains kp and kd (from wc),
-	// and the input gain b0. They start at the configured values, and each setter recomputes the gains of its bandwidth.
-	static constexpr Type ObserverGain1(Type observer) {
-		return isSecondOrder ? Type(3) * observer : Type(2) * observer;
-	}
-
-
-	static constexpr Type ObserverGain2(Type observer) {
-		return isSecondOrder ? Type(3) * observer * observer : observer * observer;
-	}
-
-
-	static constexpr Type ObserverGain3(Type observer) {
-		return observer * observer * observer;
-	}
-
-
-	static constexpr Type ProportionalGain(Type control) {
-		return isSecondOrder ? control * control : control;
-	}
-
-
-	Type b0 = settings.inputGain;
-	Type beta1 = ObserverGain1(settings.observerBandwidth);
-	Type beta2 = ObserverGain2(settings.observerBandwidth);
-	Type beta3 = ObserverGain3(settings.observerBandwidth);
-	Type kp = ProportionalGain(settings.controlBandwidth);
-	Type kd = Type(2) * settings.controlBandwidth;
-
 
 	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, AdrcNoState>;
 	using RateField = std::conditional_t<hasRate, AdrcRateState<Type>, AdrcNoState>;
 	using ClampField = std::conditional_t<hasClamp, Type, AdrcNoState>;
 
 
-	static constexpr LimitsField InitialLimits() {
-		if constexpr (hasLimits) {
-			return settings.outputLimits;
-		} else {
-			return AdrcNoState{};
-		}
-	}
-
-
-	static constexpr RateField InitialRate() {
-		if constexpr (hasRate) {
-			return AdrcRateState<Type>{settings.rateLimit, Type(0)};
-		} else {
-			return AdrcNoState{};
-		}
-	}
-
-
-	static constexpr ClampField InitialClamp() {
-		if constexpr (hasClamp) {
-			return settings.disturbanceLimit;
-		} else {
-			return AdrcNoState{};
-		}
-	}
-
-
-	// True for a value that is neither a NaN nor an infinity: x - x is zero only for a finite x.
-	template<typename F>
-	static constexpr bool IsFinite(F value) {
-		return value - value == F(0);
-	}
-
-
-	static constexpr Type Clamp(Type value, Type low, Type high) {
-		if (value < low) {
-			return low;
-		}
-		if (value > high) {
-			return high;
-		}
-		return value;
-	}
-
+	// The gains the setters change, from the bandwidths: the observer gains beta1, beta2, beta3 (from wo), the law gains kp and kd (from wc),
+	// and the input gain b0. They start at the configured values, and each setter recomputes the gains of its bandwidth.
+	Type b0 = settings.inputGain;
+	Type beta1 = ObserverGain1(settings.observerBandwidth);
+	Type beta2 = ObserverGain2(settings.observerBandwidth);
+	Type beta3 = ObserverGain3(settings.observerBandwidth);
+	Type kp = ProportionalGain(settings.controlBandwidth);
+	Type kd = Type(2) * settings.controlBandwidth;
 
 	Type z1{};
 	Type z2{};
@@ -166,32 +105,6 @@ private:
 	[[no_unique_address]] RateField rateState = InitialRate();
 	[[no_unique_address]] ClampField clampLimit = InitialClamp();
 	Type reference{};
-
-
-	// The command from the estimates the tick starts with.
-	constexpr Type Command() const {
-		if constexpr (isSecondOrder) {
-			return (kp * (reference - z1) - kd * z2 - z3) / b0;
-		} else {
-			return (kp * (reference - z1) - z2) / b0;
-		}
-	}
-
-
-	// The applied input: the command held in the output limits, then moved at most one rate step from the previous applied input.
-	constexpr Type Apply(Type command) {
-		Type applied = command;
-
-		if constexpr (hasLimits) {
-			applied = Clamp(applied, limits.minimum, limits.maximum);
-		}
-		if constexpr (hasRate) {
-			const Type step = rateState.limit * h;
-			applied = Motion::MoveToward<Type>(rateState.previous, applied, step, step);
-			rateState.previous = applied;
-		}
-		return applied;
-	}
 
 
 public:
@@ -353,9 +266,9 @@ public:
 
 		if constexpr (hasClamp) {
 			if constexpr (isSecondOrder) {
-				z3 = Clamp(z3, -clampLimit, clampLimit);
+				z3 = std::clamp(z3, -clampLimit, clampLimit);
 			} else {
-				z2 = Clamp(z2, -clampLimit, clampLimit);
+				z2 = std::clamp(z2, -clampLimit, clampLimit);
 			}
 		}
 
@@ -370,6 +283,87 @@ public:
 		} else {
 			return z2;
 		}
+	}
+
+
+private:
+	static constexpr Type ObserverGain1(Type observer) {
+		return isSecondOrder ? Type(3) * observer : Type(2) * observer;
+	}
+
+
+	static constexpr Type ObserverGain2(Type observer) {
+		return isSecondOrder ? Type(3) * observer * observer : observer * observer;
+	}
+
+
+	static constexpr Type ObserverGain3(Type observer) {
+		return observer * observer * observer;
+	}
+
+
+	static constexpr Type ProportionalGain(Type control) {
+		return isSecondOrder ? control * control : control;
+	}
+
+
+	static constexpr LimitsField InitialLimits() {
+		if constexpr (hasLimits) {
+			return settings.outputLimits;
+		} else {
+			return AdrcNoState{};
+		}
+	}
+
+
+	static constexpr RateField InitialRate() {
+		if constexpr (hasRate) {
+			return AdrcRateState<Type>{settings.rateLimit, Type(0)};
+		} else {
+			return AdrcNoState{};
+		}
+	}
+
+
+	static constexpr ClampField InitialClamp() {
+		if constexpr (hasClamp) {
+			return settings.disturbanceLimit;
+		} else {
+			return AdrcNoState{};
+		}
+	}
+
+
+	// True for a value that is neither a NaN nor an infinity: x - x is zero only for a finite x.
+	template<typename F>
+	static constexpr bool IsFinite(F value) {
+		return value - value == F(0);
+	}
+
+
+	// The command from the estimates the tick starts with.
+	constexpr Type Command() const {
+		if constexpr (isSecondOrder) {
+			return (kp * (reference - z1) - kd * z2 - z3) / b0;
+		} else {
+			return (kp * (reference - z1) - z2) / b0;
+		}
+	}
+
+
+	// The applied input: the command held in the output limits, then moved at most one rate step from the previous applied input.
+	constexpr Type Apply(Type command) {
+		Type applied = command;
+
+		if constexpr (hasLimits) {
+			applied = std::clamp(applied, limits.minimum, limits.maximum);
+		}
+		if constexpr (hasRate) {
+			const Type step = rateState.limit * h;
+			applied = Motion::MoveToward<Type>(rateState.previous, applied, step, step);
+			rateState.previous = applied;
+		}
+		return applied;
 	}
 };
 
