@@ -225,10 +225,9 @@ public:
 		}
 
 		return Walk(table, start, out.size(), [&](const auto& entry, std::size_t first, std::size_t last) {
-			ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
+			return ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
 				out[position - start] = bit;
 			});
-			return ResultStatus::ok;
 		});
 	}
 
@@ -263,13 +262,12 @@ public:
 			out[index] = 0;
 		}
 		return Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
-			ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
+			return ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
 				std::size_t index = position - start;
 				if (bit) {
 					out[index / 8] = static_cast<uint8>(out[index / 8] | (1U << (index % 8)));
 				}
 			});
-			return ResultStatus::ok;
 		});
 	}
 
@@ -288,13 +286,18 @@ public:
 
 private:
 	// Calls set(position, bit) for each coil position of an entry from first to last, in address order. The entry's value is read once.
+	// A write-only entry is refused with accessError, before its source is read.
 	template<typename Entry, typename Set>
-	static void ReadBitsOf(const Entry& entry, std::size_t first, std::size_t last, Set set) {
+	static ResultStatus ReadBitsOf(const Entry& entry, std::size_t first, std::size_t last, Set set) {
 		using Value = typename Entry::Value;
+		if (!RegisterMapCanRead(entry)) {
+			return ResultStatus::accessError;
+		}
 		Value value = entry.source.Get();
 		for (std::size_t position = first; position < last; position++) {
 			set(position, ModbusViewBitOf(value, position - entry.address));
 		}
+		return ResultStatus::ok;
 	}
 
 

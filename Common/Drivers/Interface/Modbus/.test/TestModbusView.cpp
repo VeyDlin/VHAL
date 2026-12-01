@@ -50,6 +50,58 @@ using Map = RegisterMap<+[] {
 using View = ModbusView<Map>;
 
 
+// Write-only entries: a coil and a holding register that a master may write and never read. The access is set with the chain's Edit,
+// the one way the public builder reaches a write-only entry.
+bool commandOn = false;
+uint16 setpoint = 0;
+uint32 commandReads = 0;
+
+
+bool ReadCommand() {
+	commandReads++;
+	return true;
+}
+
+
+ResultStatus SetCommand(bool value) {
+	commandOn = value;
+	return ResultStatus::ok;
+}
+
+
+uint16 ReadSetpoint() {
+	return setpoint;
+}
+
+
+ResultStatus SetSetpoint(uint16 value) {
+	setpoint = value;
+	return ResultStatus::ok;
+}
+
+
+enum class AccessValue : uint16 {
+	command = 1,
+	setpoint = 2
+};
+
+
+using AccessMap = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<AccessValue::command>(Computed(&ReadCommand, &SetCommand)).Modbus(RegisterTable::Coil, 0x0000)
+		.Edit([](auto& entry) {
+			entry.access = RegisterAccess::Write;
+		})
+		.Entry<AccessValue::setpoint>(Computed(&ReadSetpoint, &SetSetpoint)).Modbus(RegisterTable::Holding, 0x0010)
+		.Edit([](auto& entry) {
+			entry.access = RegisterAccess::Write;
+		});
+}>;
+
+
+using AccessView = ModbusView<AccessMap>;
+
+
 int main() {
 	std::array<uint8, 6> six{};
 	std::array<uint8, 8> eight{};
@@ -125,6 +177,27 @@ int main() {
 	std::array<uint16, 126> tooMany{};
 	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
 	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
+
+	// A write-only holding register is refused by a word read with accessError. The coil is write-only too: a bit read refuses it with
+	// the same status, and its Get is not called.
+	std::array<uint16, 1> writeOnlyWord{};
+	SIM_EXPECT(AccessView::ReadWords(RegisterTable::Holding, 0x0010, writeOnlyWord) == ResultStatus::accessError);
+
+	std::array<bool, 1> oneBit{};
+	uint32 commandReadsBefore = commandReads;
+	SIM_EXPECT(AccessView::ReadBits(RegisterTable::Coil, 0x0000, oneBit) == ResultStatus::accessError);
+	SIM_EXPECT(commandReads == commandReadsBefore);
+
+	std::array<uint8, 1> onePacked{ 0xFF };
+	SIM_EXPECT(AccessView::ReadPackedBits(RegisterTable::Coil, 0x0000, 1, onePacked) == ResultStatus::accessError);
+	SIM_EXPECT(commandReads == commandReadsBefore);
+
+	// The write of a write-only entry still goes through, and reads of it stay refused.
+	std::array<uint8, 1> writeCoil{ 0x01 };
+	SIM_EXPECT(AccessView::WritePackedBits(RegisterTable::Coil, 0x0000, 1, writeCoil) == ResultStatus::ok);
+	SIM_EXPECT(commandOn);
+	SIM_EXPECT(AccessView::ReadPackedBits(RegisterTable::Coil, 0x0000, 1, onePacked) == ResultStatus::accessError);
+	SIM_EXPECT(commandReads == commandReadsBefore);
 
 	return SimFinish("TestModbusView");
 }
