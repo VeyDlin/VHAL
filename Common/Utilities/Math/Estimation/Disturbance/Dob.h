@@ -5,8 +5,11 @@
 #include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <bit>
 #include <concepts>
+#include <cstdint>
 #include <limits>
+#include <type_traits>
 
 
 // A disturbance observer for a first-order nominal plant, y' = -a y + b (u + d), where u is the input, y the output and d the disturbance
@@ -97,6 +100,17 @@ struct DobBuilder {
 namespace DobDetail {
 
 
+// Whether a float or double is a finite number: its exponent bits are not all ones, which is an infinity or a NaN. The bits are read as an
+// integer, so the test makes no floating-point library call on the path of the filter.
+template<typename T>
+requires (std::same_as<T, float> || std::same_as<T, double>)
+constexpr bool IsFiniteValue(T value) {
+	using Bits = std::conditional_t<std::same_as<T, float>, std::uint32_t, std::uint64_t>;
+	constexpr Bits exponent = static_cast<Bits>(std::same_as<T, float> ? 0x7F800000ull : 0x7FF0000000000000ull);
+	return (std::bit_cast<Bits>(value) & exponent) != exponent;
+}
+
+
 // The state of the second-order stage: a value only when the order is 2.
 template<typename Type>
 struct Stage {
@@ -139,10 +153,16 @@ public:
 
 
 	// One tick: the output y and the input u applied at this tick. Returns the disturbance estimate, in the units of the input, for the
-	// tick before. The state starts at rest (zero output and zero input); Reset clears it.
+	// tick before. The state starts at rest (zero output and zero input); Reset clears it. A tick whose disturbance is not a finite number
+	// (an output step too large for the type, at this rate) is refused: the state and the previous samples keep their values, and the
+	// estimate is NaN.
 	Type Update(Type output, Type command) {
 		const Type derivative = (output - previousOutput) * rate;
 		const Type disturbance = (derivative + gain * previousOutput) * inverseInputGain - previousCommand;
+		if (!DobDetail::IsFiniteValue(disturbance)) {
+			return std::numeric_limits<Type>::quiet_NaN();
+		}
+
 		first = keep * first + add * disturbance;
 		Type estimate = first;
 		if constexpr (secondOrder) {
@@ -226,11 +246,12 @@ public:
 
 
 private:
-	// The coefficients of the first-order stage, from the time constant: c = Ts / tq, r = 1 / (1 + c), and 1 - r.
+	// The coefficients of the first-order stage, from the time constant: c = Ts / tq, keep = 1 / (1 + c) and add = c / (1 + c). The add is
+	// computed directly, not as 1 - keep: keep rounds near 1, and for a small c that rounding would be most of add.
 	void SetCoefficients() {
 		const Type c = period / timeConstant;
 		keep = Type(1) / (Type(1) + c);
-		add = Type(1) - keep;
+		add = c / (Type(1) + c);
 	}
 };
 

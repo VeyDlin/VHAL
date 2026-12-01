@@ -184,6 +184,36 @@ int main() {
 		VHAL_CHECK_NEAR(estimate, disturbance, 1e-9);
 	}
 
+	// A small time constant in float: the coefficient add = c / (1 + c) is exact to the rounding of c, so the estimate of a unit
+	// disturbance is c / (1 + c) to a relative 1e-4. Derived before the run: c = 1e-5, the float rounding of c is 6e-8 relative and the
+	// disturbance of the input is within 1e-7 of 1; the form 1 - keep would be off by the rounding of 1 + c, about 6e-8 absolute, which
+	// is 0.6 percent of add, and the bound excludes that.
+	{
+		using Observer = Estimation::Dob<+[] {
+			return Estimation::DobBuilder<float>().Nominal(1.0f, 1.0f).QFilter(10.0f).FixedRate(10000);
+		}>;
+
+		Observer observer;
+		observer.Update(0.0f, 0.0f);
+		const float estimate = observer.Update(1e-4f, 0.0f);
+		const double exact = 1e-5 / (1.0 + 1e-5);
+		VHAL_CHECK(std::abs(static_cast<double>(estimate) - exact) < 1e-4 * exact);
+	}
+
+	// A tick whose disturbance overflows in float (an output step of 2e35 at 10 kHz) is refused: the estimate is NaN, and the state keeps
+	// its value, so the next tick of zero output gives a finite estimate.
+	{
+		using Observer = Estimation::Dob<+[] {
+			return Estimation::DobBuilder<float>().Nominal(1.0f, 1.0f).QFilter(10.0f).FixedRate(10000);
+		}>;
+
+		Observer observer;
+		observer.Update(0.0f, 0.0f);
+		const float refused = observer.Update(2e35f, 0.0f);
+		VHAL_CHECK(std::isnan(refused));
+		VHAL_CHECK(std::isfinite(observer.Update(0.0f, 0.0f)));
+	}
+
 	// Refused settings keep the old values.
 	{
 		using Observer = Estimation::Dob<+[] {
