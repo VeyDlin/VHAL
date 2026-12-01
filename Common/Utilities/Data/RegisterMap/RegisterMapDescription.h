@@ -187,6 +187,7 @@ struct RegisterMapNoEntry {
 	using Value = RegisterMapNoValue;
 	using Element = RegisterMapNoValue;
 	using Source = RegisterMapNoSource;
+	using AtomicStep = RegisterMapNoAtomic;
 };
 
 

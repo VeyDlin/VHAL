@@ -80,6 +80,26 @@ using MotorMap = RegisterMapBinding<MotorDescription, +[] {
 }>;
 
 
+// The shared form's Atomic() follows a source, and the entry is atomic with no Atomic() on its description.
+using SourceAtomicDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::counter, uint64>()
+		.Entry<Value::setpoint, uint16>();
+}>;
+
+
+uint64 sourceCounter = 0;
+using SourceAtomicMap = RegisterMapBinding<SourceAtomicDescription, +[] {
+	return BindingBuilder()
+		.Source<Value::counter>(Variable(&sourceCounter)).Atomic()
+		.Source<Value::setpoint>(Variable(&setpoint));
+}>;
+
+
+static_assert(RegisterMapNth<0, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "a source's Atomic() is dropped in the merged entry");
+static_assert(!RegisterMapNth<1, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "an entry without Atomic() is atomic");
+
+
 static_assert(MotorDescription::isDescribed);
 static_assert(!MotorDescription::isBound);
 static_assert(!BoundRegisterMap<MotorDescription>);

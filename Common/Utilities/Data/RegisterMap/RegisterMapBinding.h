@@ -281,7 +281,10 @@ struct RegisterMapMergedAt {
 	using Desc = typename RegisterMapNth<I, typename Shape::ListType>::type;
 	static constexpr std::size_t sourceIndex = Sources::IndexOfId(static_cast<uint16>(Desc::id));
 	using Record = typename RegisterMapRecordIf<(sourceIndex < Sources::count), sourceIndex, typename Sources::ListType>::type;
-	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source, typename Desc::RangeStep, typename Desc::ModbusStep, typename Desc::AtomicStep>;
+	using RecordAtomic = typename Record::AtomicStep;
+	static constexpr bool recordAtomic = RecordAtomic::isAtomic;
+	using AtomicStep = std::conditional_t<recordAtomic, RecordAtomic, typename Desc::AtomicStep>;
+	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source, typename Desc::RangeStep, typename Desc::ModbusStep, AtomicStep>;
 };
 
 
@@ -298,7 +301,11 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 	merged.access = desc.access;
 	merged.range = desc.range;
 	merged.modbus = desc.modbus;
-	merged.atomic = desc.atomic;
+	if constexpr (Info::recordAtomic) {
+		merged.atomic = RegisterMapNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list).atomic;
+	} else {
+		merged.atomic = desc.atomic;
+	}
 	if constexpr (Info::sourceIndex < Sources::count) {
 		using Record = typename Info::Record;
 		const Record& record = RegisterMapNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list);
