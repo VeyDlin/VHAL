@@ -48,6 +48,15 @@ class RingBuffer {
 private:
 	static constexpr bool transactional = Marks == RingMarks::transactional;
 
+	using Cursor = RingCursor<Access == RingAccess::singleWriter, transactional>;
+
+	static constexpr bool isLocked = Access == RingAccess::locked;
+	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
+
+	// The cursor comes before the storage, so the indexes of a ring lie in front of its elements in every mode.
+	Cursor cursor;
+	typename Policy::template Storage<ElementType, slotCount> storage;
+
 	// A small trivially copyable element is passed by value, which is smaller than a reference at -Os; any other element by const
 	// reference, so that it is not copied to the call.
 	using PushArgument = std::conditional_t<
@@ -496,15 +505,6 @@ public:
 
 
 private:
-	using Cursor = RingCursor<Access == RingAccess::singleWriter, transactional>;
-
-	static constexpr bool isLocked = Access == RingAccess::locked;
-	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
-
-	Cursor cursor;
-	typename Policy::template Storage<ElementType, slotCount> storage;
-
-
 	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by one CopyBytes call of the
 	// whole count, which is one memcpy; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
 	// nothing.

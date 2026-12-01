@@ -106,6 +106,20 @@ struct LockedCursor {
 // of this template holds no element type.
 template <bool Concurrent, bool Marks = false>
 class RingCursor {
+private:
+	using Indexes = std::conditional_t<Concurrent, RingIndexes, LockedCursor>;
+
+	// A cursor without marks has no such count: its member is empty, and takes no RAM.
+	struct NoMarks {
+	};
+
+
+	using MarkCount = std::conditional_t<Marks, uint16, NoMarks>;
+
+	Indexes indexes;
+	[[no_unique_address]] MarkCount uncommittedReadCount{};
+
+
 public:
 	// The slots that hold a capacity of elements.
 	static constexpr uint16 SlotCount(uint16 capacity) {
@@ -395,19 +409,6 @@ public:
 
 
 private:
-	using Indexes = std::conditional_t<Concurrent, RingIndexes, LockedCursor>;
-
-	// A cursor without marks has no such count: its member is empty, and takes no RAM.
-	struct NoMarks {
-	};
-
-
-	using MarkCount = std::conditional_t<Marks, uint16, NoMarks>;
-
-	Indexes indexes;
-	[[no_unique_address]] MarkCount uncommittedReadCount{};
-
-
 	// The entries from tail up to head, in a ring of slots slots. Both indexes are below slots, so one subtraction wraps the difference.
 	static uint16 Held(uint16 head, uint16 tail, uint16 slots) {
 		uint32 held = static_cast<uint32>(head) + slots - tail;
