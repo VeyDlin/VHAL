@@ -4,12 +4,6 @@
 #include <cstdio>
 
 
-// The critical section of the host test: it masks the simulated interrupt line (SimTick.h), as the interrupt is masked on the chip.
-inline void System::CriticalSection(bool isEnable) {
-	simCriticalDepth += isEnable ? 1 : -1;
-}
-
-
 static_assert(SimOtgFsFamily::EndpointCount == USBDwc2F4Limits::EndpointCount, "the simulator endpoint count differs from the F4 limits");
 static_assert(SimOtgFsFamily::FifoWords == USBDwc2F4Limits::FifoWords, "the simulator FIFO size differs from the F4 limits");
 static_assert(SimOtgFsFamily::RxFifoWords == USBDwc2F4Limits::RxFifoWords, "the simulator receive FIFO size differs from the F4 limits");

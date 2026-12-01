@@ -35,10 +35,6 @@ struct RTC_TypeDef {
 #define WRITE_REG(REG, VAL) ((REG) = (VAL))
 
 
-// The port's register guards enter a critical section; the host has no interrupts to mask.
-inline void System::CriticalSection(bool) { }
-
-
 // The EXTI pending bits of the two RTC lines. Pending is set by a test; the adapter clears it.
 inline uint32 simExtiPending = 0;
 
