@@ -8,6 +8,16 @@
 namespace VUB {
 
 
+// The per-peer link query of an outbox. A chain with an address block has the function; any other chain has an empty value and no code.
+struct NoPeerLink {
+};
+
+
+template<typename MetaType>
+using PeerLinkOf = std::conditional_t<std::is_same_v<MetaType, AddressMeta>, bool (*)(void*, uint8), NoPeerLink>;
+
+
+
 // The way a layer sends a packet of its own from Process. The packet is complete at the layer's level: the layer added its header
 // to it, and the blocks below the layer add theirs. The stack queues it on the control lane, so it goes ahead of bulk traffic.
 // Send returns busy when the control queue is full; the layer keeps the packet and tries again on the next Process. While the connection
@@ -37,8 +47,10 @@ public:
 		ResultStatus (*sendFunction)(void*, std::span<const uint8>, const MetaType&),
 		void (*peerFunction)(void*, bool),
 		ResultStatus (*deliverFunction)(void*, std::span<const uint8>),
-		bool (*linkFunction)(void*) = nullptr) :
-		owner(ownerObject), sendFn(sendFunction), peerFn(peerFunction), deliverFn(deliverFunction), linkFn(linkFunction) {
+		bool (*linkFunction)(void*) = nullptr,
+		PeerLinkOf<MetaType> linkPeerFunction = {}) :
+		owner(ownerObject), sendFn(sendFunction), peerFn(peerFunction), deliverFn(deliverFunction), linkFn(linkFunction),
+		linkPeerFn(linkPeerFunction) {
 	}
 
 
@@ -55,6 +67,17 @@ public:
 		}
 
 		return linkFn(owner);
+	}
+
+
+	// The link state of a peer: the state of the ports that the peer's packets use. A stack that gives no function for the peer answers
+	// LinkUp(). Present only on an outbox of a chain with an address block.
+	bool LinkUp(uint8 peer) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		if (linkPeerFn == nullptr) {
+			return LinkUp();
+		}
+
+		return linkPeerFn(owner, peer);
 	}
 
 
@@ -85,6 +108,7 @@ private:
 	void (*peerFn)(void*, bool);
 	ResultStatus (*deliverFn)(void*, std::span<const uint8>);
 	bool (*linkFn)(void*);
+	[[no_unique_address]] PeerLinkOf<MetaType> linkPeerFn{};
 
 
 	// The meta of a send that names none. Only a Meta has such a default: a send on an addressed chain names its peer, so the call is refused.
@@ -111,8 +135,10 @@ public:
 		void (*peerFunction)(void*, bool),
 		ResultStatus (*deliverFunction)(void*, std::span<const uint8>),
 		bool (*linkFunction)(void*),
-		StackCounters (*countersFunction)(void*)) :
-		OutboxOf<MetaType>(ownerObject, sendFunction, peerFunction, deliverFunction, linkFunction), countersFn(countersFunction) {
+		StackCounters (*countersFunction)(void*),
+		PeerLinkOf<MetaType> linkPeerFunction = {}) :
+		OutboxOf<MetaType>(ownerObject, sendFunction, peerFunction, deliverFunction, linkFunction, linkPeerFunction),
+		countersFn(countersFunction) {
 	}
 
 

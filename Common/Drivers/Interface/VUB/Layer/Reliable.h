@@ -650,9 +650,13 @@ public:
 	// The connection changed. Down: nothing is sent until up. Up: every packet still waiting is due at once, so it is resent in this call.
 	void OnLink(bool up, uint32 nowUs) {
 		lastNowUs = nowUs;
-		// The link is one for all peers, so every record follows it. A chain without an address block has one record.
+		// A chain without an address block has one record, and every record follows the link. On an addressed chain each record takes its
+		// link from the outbox in Process (ProcessPeer), so OnLink only starts the resends of the records that come up.
 		for (Peer& record : peers) {
-			record.linkUp = up;
+			if constexpr (!std::is_same_v<MetaType, AddressMeta>) {
+				record.linkUp = up;
+			}
+
 			if (up) {
 				for (Slot& slot : record.slots) {
 					if (slot.state == SlotState::pending) {
@@ -729,6 +733,11 @@ private:
 	// packet, and the resends that are due. Settles the outcomes of the packets acknowledged or reset since the last call. While the connection
 	// is down nothing is sent and no timeout runs. Process calls it once for each record.
 	void ProcessPeer(PeerArg peerIndex, Peer& peer, uint32 nowUs, const OutboxOf<MetaType>& outbox) {
+		// On an addressed chain the record follows the link of its peer, as the outbox reports it at this Process.
+		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+			peer.linkUp = outbox.LinkUp(PeerValueOf(peerIndex));
+		}
+
 		SettleSlots(peerIndex, peer);
 		if (peer.restartReport) {
 			peer.restartReport = false;

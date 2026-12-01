@@ -316,11 +316,46 @@ void TestTheOutcomeAndTheWantedQuestionNameThePeerOfTheRecord() {
 }
 
 
+// The link of each peer: the bit of the peer in testUpPeers.
+inline uint8 testUpPeers = 0x01;
+
+
+bool PeerLinkUp(void*, uint8 peer) {
+	return ((testUpPeers >> peer) & 0x01) != 0;
+}
+
+
+// A record follows the link of its peer. While peer 1's link is down only peer 0 sends, and peer 1's sync goes out once its link is up.
+void TestEachRecordFollowsTheLinkOfItsPeer() {
+	testUpPeers = 0x01;
+	Peers layer;
+	layer.SetSession(0x1234);
+	layer.OnLink(true, 0x1234);
+	SentLog log;
+	VUB::OutboxOf<VUB::AddressMeta> outbox(&log, &LogSend, nullptr, nullptr, nullptr, &PeerLinkUp);
+
+	std::array<uint8, 1> payload = {0x00};
+	std::array<uint8, 32> out{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(0), payload, out)) == ResultStatus::busy);
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(1), payload, out)) == ResultStatus::busy);
+	layer.Process(0x1234, outbox);
+	SIM_EXPECT(log.count == 1);
+	SIM_EXPECT(log.packets[0].peer == 0);
+
+	testUpPeers = 0x03;
+	layer.Process(0x1235, outbox);
+	SIM_EXPECT(log.count == 2);
+	SIM_EXPECT(log.packets[1].peer == 1);
+	SIM_EXPECT(log.packets[1].length == SyncBytes.size());
+}
+
+
 int main() {
 	TestAnAckOfOnePeerDoesNotSettleTheSlotOfAnother();
 	TestPeersHaveIndependentSessions();
 	TestAnIndexPastThePeerCountIsRefused();
 	TestAFreedPeerSettlesItsPacketAndSendsNothingMore();
 	TestTheOutcomeAndTheWantedQuestionNameThePeerOfTheRecord();
+	TestEachRecordFollowsTheLinkOfItsPeer();
 	return SimFinish("TestVubReliablePeers");
 }

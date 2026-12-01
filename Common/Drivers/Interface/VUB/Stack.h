@@ -511,7 +511,8 @@ public:
 			!concurrent,
 			"LayerOutbox is for a stack that is not concurrent: on a concurrent stack a layer sends from its own Process, "
 			"and the application sends through Stack::Send");
-		return OutboxOf<MetaType>(this, &Stack::template AppSendThunk<Index + 1>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
+		return OutboxOf<MetaType>(this, &Stack::template AppSendThunk<Index + 1>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>(),
+			LinkPeerFor<Index>());
 	}
 
 
@@ -527,7 +528,8 @@ public:
 		using HandleType = typename StoredAt<(Index < count ? Index : 0)>::Handle;
 		if constexpr (concurrent) {
 			return HandleType(std::get<(Index < count ? Index : 0)>(blocks),
-				OutboxOf<MetaType>(this, &Stack::RefusedSendThunk, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>()));
+				OutboxOf<MetaType>(this, &Stack::RefusedSendThunk, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>(),
+					LinkPeerFor<Index>()));
 		} else {
 			return HandleType(std::get<(Index < count ? Index : 0)>(blocks), LayerOutbox<(Index < count ? Index : 0)>());
 		}
@@ -1431,11 +1433,13 @@ private:
 						PeerFor<Index>(),
 						DeliverFor<Index>(),
 						LinkFor<Index>(),
-						&Stack::CountersThunk
+						&Stack::CountersThunk,
+						LinkPeerFor<Index>()
 					);
 					std::get<Index>(blocks).Process(now, outbox);
 				} else {
-					OutboxOf<MetaType> outbox(this, &Stack::template SendThunk<Index>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
+					OutboxOf<MetaType> outbox(this, &Stack::template SendThunk<Index>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>(),
+						LinkPeerFor<Index>());
 					std::get<Index>(blocks).Process(now, outbox);
 				}
 			}
@@ -1478,6 +1482,19 @@ private:
 			return &Stack::LinkUpThunk;
 		} else {
 			return nullptr;
+		}
+	}
+
+
+	// The per-peer link query of a layer on a chain with an address block: the same rule as LinkFor. A chain without an address block has
+	// none, and the value is empty.
+	template<std::size_t Index>
+	static PeerLinkOf<MetaType> LinkPeerFor() {
+		using Entry = std::tuple_element_t<Index, Tuple>;
+		if constexpr (std::is_same_v<MetaType, AddressMeta> && linkReports && Entry::UsesLinkState()) {
+			return &Stack::LinkPeerThunk;
+		} else {
+			return {};
 		}
 	}
 
@@ -1593,6 +1610,12 @@ private:
 	static bool LinkUpThunk(void* owner) {
 		Stack* self = static_cast<Stack*>(owner);
 		return self->template HopOf<0>().linkRecord.Get().linkUp;
+	}
+
+
+	// The link state of a peer. A chain has one link so far, and the peer's packets use it: the state of LinkUpThunk.
+	static bool LinkPeerThunk(void* owner, uint8) {
+		return LinkUpThunk(owner);
 	}
 
 
