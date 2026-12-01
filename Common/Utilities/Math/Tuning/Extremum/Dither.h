@@ -3,6 +3,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/ConstexprMath.h>
 #include <concepts>
+#include <numbers>
 
 
 namespace Tuning {
@@ -17,8 +18,7 @@ class DitherOscillator {
 	static_assert(Period >= 4, "DitherOscillator: the period must be at least 4 ticks");
 
 private:
-	static constexpr T pi = static_cast<T>(3.14159265358979323846L);
-	static constexpr T angle = T(2) * pi / static_cast<T>(Period);
+	static constexpr T angle = T(2) * std::numbers::pi_v<T> / static_cast<T>(Period);
 	static constexpr T twoCosine = T(2) * ConstexprMath::Cosine<T>(angle);
 	static constexpr T sineStart = ConstexprMath::Sine<T>(angle);
 

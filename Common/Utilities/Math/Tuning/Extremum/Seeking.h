@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <numbers>
 
 
 namespace Tuning {
@@ -256,7 +257,6 @@ public:
 
 private:
 	static constexpr decltype(Make()) config = Make();
-	static constexpr Real pi = static_cast<Real>(3.14159265358979323846L);
 	static constexpr Real amplitudeLimit = config.AmplitudeValue();
 	static constexpr Real frequencyLimit = config.FrequencyValue();
 	static constexpr Real gainLimit = config.GainValue();
@@ -302,14 +302,14 @@ private:
 		"ExtremumSeeker: the dither period must be an integer number of ticks, at least 4");
 
 	// The separation number Q = k a w_d / w^2 = k a Demodulation / (2 pi f^2), with the gain k per second. A requirement, not derived.
-	static constexpr Real separationNumber = gainLimit * amplitudeLimit * demodulationLimit / (Real(2) * pi * frequencyLimit * frequencyLimit);
+	static constexpr Real separationNumber = gainLimit * amplitudeLimit * demodulationLimit / (Real(2) * std::numbers::pi_v<Real> * frequencyLimit * frequencyLimit);
 	static_assert(separationNumber < Real(0.04),
 		"ExtremumSeeker: the separation number Gain Amplitude Demodulation / (2 pi Frequency^2) must be below 0.04, so the loop is slow against the dither");
 
 	static constexpr Real samplingTime = Real(1) / rateLimit;
 	static constexpr Real gainPerTick = gainLimit * samplingTime;
-	static constexpr Real demodulationTime = Real(1) / (Real(2) * pi * demodulationLimit);
-	static constexpr Real washoutTime = Real(1) / (Real(2) * pi * highPassLimit);
+	static constexpr Real demodulationTime = Real(1) / (Real(2) * std::numbers::pi_v<Real> * demodulationLimit);
+	static constexpr Real washoutTime = Real(1) / (Real(2) * std::numbers::pi_v<Real> * highPassLimit);
 
 	// The washout is a LowPassFilter, primed at the first measurement. A zero start would pass the objective's level into the
 	// product for about a cutoff time, and the drift it builds is not small against the gain.
