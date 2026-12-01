@@ -32,8 +32,9 @@ void TestSetupInterruptsInDataStage() {
 		SIM_EXPECT(fixture.sim.GetDataToggle(USBEndpoint::ControlIn));
 	}
 
+	// The new data stage is checked at the host's next IN below, not here: a port may defer it until the disable of the abandoned
+	// stage completes (RM0383, "Transfer Stop Programming"), and the core completes that disable at the host's token.
 	fixture.sim.InjectSetup(SimHost::MakeSetup(0x80, 6, 0x0100, 0x0000, 18));
-	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x80));
 	if constexpr (Fixture::ControlToggleVisible) {
 		SIM_EXPECT(fixture.sim.GetDataToggle(USBEndpoint::ControlIn));
 	}
