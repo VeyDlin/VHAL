@@ -10,7 +10,10 @@ vhal_headers(
   ../Spline/Quintic.h
   ../Spline/Thomas.h
   ../Spline/Cubic.h
+  ../Path/Path.h
+  ../Path/PurePursuit.h
   ../Point.h
+  ../Pose.h
   INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Robotics)

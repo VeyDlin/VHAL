@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/Robotics/Pose.h>
 #include <Utilities/Math/Trig.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
@@ -28,15 +29,6 @@
 
 
 namespace Robotics {
-
-
-// A planar pose: the position of the body in the plane (metres) and its heading (turns).
-template<std::floating_point T>
-struct PlanarPose {
-	T x{};
-	T y{};
-	T theta{};
-};
 
 
 // The configuration of the differential drive. The number type is float or double. WheelRadius and Track are required, and one of

@@ -1,0 +1,18 @@
+// Smallest pure pursuit, Cortex-M4 (single-precision FPU): a fixed lookahead, the curvature output, one track of a path of three points.
+#include <Utilities/Math/Robotics/Path/PurePursuit.h>
+
+
+using Follow = Robotics::PurePursuit<+[] {
+	return Robotics::PurePursuitBuilder<float>().Lookahead(0.5f);
+}>;
+
+
+float SizeRun(float target, float dt) {
+	Robotics::Point<float> path[3] = {
+		Robotics::Point<float>{0.0f, 0.0f},
+		Robotics::Point<float>{1.0f, target},
+		Robotics::Point<float>{2.0f, dt}};
+	Follow follow;
+	follow.Track(path, Robotics::PlanarPose<float>{target, dt, 0.0f}, target);
+	return follow.Steering();
+}
