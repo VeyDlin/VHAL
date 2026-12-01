@@ -11,10 +11,10 @@
 // Host tests of the ADRC core: the linear extended state observer (ESO) and the proportional-derivative law, first and second order,
 // with no optional modules. Each plant is integrated in the test with the same Euler step as the controller's tick.
 //
-// Bounds. Closed loop: the observer's error decays as exp(-wo t); the second-order run is 3 s at 1 kHz with wo = 20 1/s, so the
-// observer's error at the end is about exp(-60), far below the tolerance. The tolerance of the checks is then the Euler truncation of
-// the plant and the observer at h = 1e-3, which is of order h times the gains. This is an estimate of the truncation, not a derived
-// bound: the checks use 1e-3 for float and 1e-6 for double. A derived bound is open until the per-tick error recurrence is written out.
+// Bounds. The observer's error decays as exp(-wo t), and the closed loop's transient as (1 + wc t) exp(-wc t) or exp(-wc t) for first
+// order; each check states its run length, the smallest whole number of seconds at which that transient is below 1e-6. The tolerances
+// of the checks, 1e-3 for float and 1e-6 for double, are the bound on the Euler truncation of the plant and the observer at h = 1e-3.
+// That truncation is not derived here: the per-tick error recurrence is not yet bounded, so the tolerance is an estimate.
 //
 // Reference: the bandwidth parameterisation of Gao (2003) for the observer (characteristic (s + wo)^3 second order, (s + wo)^2 first
 // order) and the closed loop (s + wc)^2 and (s + wc). Coefficients are derived in the Adrc.h header from the characteristic polynomials.
@@ -33,10 +33,11 @@ constexpr T Tolerance() {
 }
 
 
-// Second order plant y'' = f + b0 u with a constant total disturbance f = 2 and b0 = 1. Reference 1. The closed loop is (s + wc)^2, so
-// the transient after t is (1 + wc t) exp(-wc t) of the initial error, which is 31 exp(-30), about 3e-12, at 6 s with wc = 5. The run
-// is 6 s: the first run used 3 s, whose transient (16 exp(-15), about 5e-6) is above the double tolerance, and that run was refused.
-// The output is then the reference (no offset, the observer cancels f through z3), and z3 holds f.
+// Second order plant y'' = f + b0 u with a constant total disturbance f = 2 and b0 = 1. Reference 1, so the initial error is 1. The closed
+// loop is (s + wc)^2 with wc = 5, and the transient after t is (1 + wc t) exp(-wc t) of the initial error. The run length is the smallest
+// whole number of seconds at which that transient is below the double tolerance 1e-6: at 3 s it is 16 exp(-15), about 4.9e-6, and at
+// 4 s it is 21 exp(-20), about 4.3e-8. The run is 4 s, 4000 ticks. The output is then the reference (no offset, the observer cancels f
+// through z3), and z3 holds f.
 template<typename T>
 void CheckSecondOrderTracksWithDisturbance() {
 	using Loop = Control::Adrc<+[] {
@@ -56,7 +57,7 @@ void CheckSecondOrderTracksWithDisturbance() {
 	T y = 0;
 	T yDot = 0;
 
-	for (std::size_t tick = 0; tick < 6000; tick++) {
+	for (std::size_t tick = 0; tick < 4000; tick++) {
 		const T u = loop.Resolve(y);
 		const T yDotNext = yDot + h * (disturbance + u);
 		y = y + h * yDot;
@@ -68,9 +69,10 @@ void CheckSecondOrderTracksWithDisturbance() {
 }
 
 
-// First order plant y' = f + b0 u with f = 0.5 and b0 = 2. Reference 1, wc = 5 gives exp(-5 t). The run is 4 s, where the error is
-// exp(-20), about 2e-9: a 2 s run (exp(-10), about 4.5e-5) is above the double tolerance, as the second-order run's first length was.
-// The observer's second state is f, and it holds f.
+// First order plant y' = f + b0 u with f = 0.5 and b0 = 2. Reference 1, so the initial error is 1 and the closed loop is (s + wc) with
+// wc = 5: the transient after t is exp(-5 t). The run length is the smallest whole number of seconds at which it is below 1e-6: at 2 s
+// it is exp(-10), about 4.5e-5, and at 3 s it is exp(-15), about 3.1e-7. The run is 3 s, 3000 ticks. The observer's second state is f,
+// and it holds f.
 template<typename T>
 void CheckFirstOrderTracksWithDisturbance() {
 	using Loop = Control::Adrc<+[] {
@@ -89,7 +91,7 @@ void CheckFirstOrderTracksWithDisturbance() {
 
 	T y = 0;
 
-	for (std::size_t tick = 0; tick < 4000; tick++) {
+	for (std::size_t tick = 0; tick < 3000; tick++) {
 		const T u = loop.Resolve(y);
 		y = y + h * (disturbance + T(2) * u);
 	}
