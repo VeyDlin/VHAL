@@ -114,3 +114,6 @@ entry of a request can be a part.
   Atomic() entries in a write, and for the read, merge and store of a
   `Variable` array written in part; no other entry gets one. The RegisterMap page states the rules.
 - A set function that fails in the middle of a batch leaves the earlier entries written. A device has no rollback.
+- API changes from the earlier `RegisterView`: the static `built` and `hasPartial` are gone, with no alias. `RegisterViewBuilder` is a
+  function that returns the chain, not a class template, and the slot type is `ModbusViewSlot`. Code that names any of these
+  changes must be updated.
