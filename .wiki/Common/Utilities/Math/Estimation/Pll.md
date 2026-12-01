@@ -77,7 +77,7 @@ using AnglePllFf = Estimation::Pll<+[] {
 AnglePllFf anglePllFf;
 
 void Use() {
-	anglePllFf.Reset(0.0f, 0.0f);                          // the angle in [-1, 2) turns, wrapped to [0, 1), and the speed; the error is cleared
+	anglePllFf.Reset(0.0f, 0.0f);                          // any finite angle, wrapped to [0, 1) by its whole-turn part, and the speed; a NaN or infinity is refused
 	anglePllFf.Update(0.25f);                              // one tick, with the measured angle in [0, 1) turns
 	float angle = anglePllFf.Angle();                      // the angle in [0, 1) turns
 	float speed = anglePllFf.Speed();                      // the speed in turns per second
@@ -101,6 +101,9 @@ void Use() {
 `SetBandwidth(hz, zeta)` and `SetFeedforward(value)` return a `ResultStatus`. A natural frequency of zero or less, or a negative
 damping, is refused with `invalidParameter`. A loop that the rate cannot follow is refused the same way. `SetFeedforward` refuses a
 value that is not a number, or that is too large for the number type, with `outOfRange`. A refused value keeps the old one.
+
+`Reset(angle, speed)` sets the estimated angle and speed and clears the error. Any finite angle is wrapped into `[0, 1)` by its whole-turn
+part, so an angle of 2.5 turns is kept as 0.5. A NaN or infinite angle or speed is refused with `outOfRange`, and the old state stays.
 
 ## Helpers
 
