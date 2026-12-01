@@ -1,0 +1,107 @@
+#include <Drivers/Interface/Modbus/ModbusView.h>
+#include "SimCheck.h"
+#include <array>
+
+
+// The Modbus address API of a bound map. The expectations are written from the design (sections 3.4 and 8.7, 8.9 to 8.11), not
+// from the code under test.
+
+
+uint16 narrow = 0x1234;
+uint32 wide = 0x12345678;
+uint64 long64 = 0x0102030405060708;
+uint16 guarded = 7;
+uint16 neighbour = 9;
+uint32 reads = 0;
+
+
+bool CheckNonZero(uint16 value) {
+	return value != 0;
+}
+
+
+uint16 ReadCounted() {
+	reads++;
+	return 0x4001;
+}
+
+
+enum class Value : uint16 {
+	narrow = 1,
+	wide = 2,
+	long64 = 3,
+	guarded = 4,
+	neighbour = 5,
+	counted = 6
+};
+
+
+using Map = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::narrow>(Variable(&narrow)).Modbus(RegisterTable::Holding, 0x0010)
+		.Entry<Value::wide>(Variable(&wide)).Modbus(RegisterTable::Holding, 0x0011)
+		.Entry<Value::long64>(Variable(&long64)).Modbus(RegisterTable::Holding, 0x0020)
+		.Entry<Value::guarded>(Variable(&guarded, &CheckNonZero)).Modbus(RegisterTable::Holding, 0x0030)
+		.Entry<Value::neighbour>(Variable(&neighbour, &CheckNonZero)).Modbus(RegisterTable::Holding, 0x0031)
+		.Entry<Value::counted>(Computed(&ReadCounted)).Modbus(RegisterTable::Input, 0x0040);
+}>;
+
+
+using View = ModbusView<Map>;
+
+
+int main() {
+	std::array<uint8, 6> six{};
+	std::array<uint8, 8> eight{};
+	std::array<uint8, 2> two{};
+	std::array<uint8, 4> four{};
+
+	// Reads of the holding table: a 16-bit entry, then a 32-bit entry that spans two registers, in one stream.
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0010, 6, six) == ResultStatus::ok);
+	SIM_EXPECT(six[0] == 0x12 && six[1] == 0x34 && six[2] == 0x12 && six[3] == 0x34 && six[4] == 0x56 && six[5] == 0x78);
+
+	// A 64-bit entry of four registers, read whole, then a part of it.
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0020, 8, eight) == ResultStatus::ok);
+	SIM_EXPECT(eight[0] == 0x01 && eight[3] == 0x04 && eight[7] == 0x08);
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0021, 4, four) == ResultStatus::ok);
+	SIM_EXPECT(four[0] == 0x03 && four[1] == 0x04 && four[2] == 0x05 && four[3] == 0x06);
+
+	// A computed entry is read once per request, however many of its bytes the request takes.
+	uint32 readsBefore = reads;
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Input, 0x0040, 2, two) == ResultStatus::ok);
+	SIM_EXPECT(reads == readsBefore + 1);
+	SIM_EXPECT(two[0] == 0x40 && two[1] == 0x01);
+
+	// Refusals of a read: a register with no entry, a request past 0xFFFF, an odd byte count.
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0013, 2, two) == ResultStatus::badAddress);
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0xFFFF, 4, four) == ResultStatus::badAddress);
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0010, 3, two) == ResultStatus::invalidParameter);
+
+	// A write of the 16-bit entry alone.
+	std::array<uint8, 2> narrowBytes{ 0xAB, 0xCD };
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0010, narrowBytes) == ResultStatus::ok);
+	SIM_EXPECT(narrow == 0xABCD);
+
+	// A write across the 16-bit entry and the 32-bit entry: both are written.
+	std::array<uint8, 6> across{ 0x11, 0x11, 0x22, 0x22, 0x33, 0x33 };
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0010, across) == ResultStatus::ok);
+	SIM_EXPECT(narrow == 0x1111);
+	SIM_EXPECT(wide == 0x22223333);
+
+	// A write of part of a scalar is refused, and nothing changes.
+	std::array<uint8, 2> partWide{ 0x55, 0x55 };
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0011, partWide) == ResultStatus::badAddress);
+	SIM_EXPECT(wide == 0x22223333);
+
+	// A rejected value in the second entry of the request writes nothing, not even the first entry.
+	std::array<uint8, 4> rejected{ 0x00, 0x05, 0x00, 0x00 };
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0030, rejected) == ResultStatus::invalidData);
+	SIM_EXPECT(guarded == 7);
+	SIM_EXPECT(neighbour == 9);
+
+	// A write to the input table, and a write to a register with no entry.
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Input, 0x0040, narrowBytes) == ResultStatus::accessError);
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0013, narrowBytes) == ResultStatus::badAddress);
+
+	return SimFinish("TestModbusView");
+}
