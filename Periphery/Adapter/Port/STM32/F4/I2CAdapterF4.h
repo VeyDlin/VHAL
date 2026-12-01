@@ -151,7 +151,7 @@ public:
 
 	virtual ResultStatus CheckDevice(uint8 device, uint16 repeat) override {
 		uint16 repeatCount = 0;
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 
 		// Wait for the BUSY flag to clear
 		if (isBusyFlag(SET) != ResultStatus::ok) {
@@ -170,7 +170,7 @@ public:
 			// Start
 			i2cHandle->CR1 |= I2C_CR1_START;
 
-			tickStart = System::GetTick();
+			tickStart = System::GetTick32();
 			if (isSB_Flag(RESET) != ResultStatus::ok) {
 				return ResultStatus::error;
 			}
@@ -178,13 +178,13 @@ public:
 			// Send the address with the RD bit cleared
 			i2cHandle->DR = static_cast<uint8>((device << 1) & ~1U);
 
-			tickStart = System::GetTick();
+			tickStart = System::GetTick32();
 			bool addressFlag = (i2cHandle->SR1 & I2C_SR1_ADDR) != 0;
 			bool acknowledgeFailureFlag = (i2cHandle->SR1 & I2C_SR1_AF) != 0;
 
 			// No flags yet, keep waiting
 			while (!addressFlag && !acknowledgeFailureFlag) {
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					break;
 				}
 				addressFlag = (i2cHandle->SR1 & I2C_SR1_ADDR) != 0;
@@ -200,10 +200,10 @@ public:
 				(void) i2cHandle->SR1;
 				(void) i2cHandle->SR2;
 
-				tickStart = System::GetTick();
+				tickStart = System::GetTick32();
 				while (i2cHandle->SR2 & I2C_SR2_BUSY) {
 					// If BUSY is still set and the time is up, this is an error
-					if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+					if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 						return ResultStatus::busy;
 					}
 				}
@@ -214,10 +214,10 @@ public:
 			i2cHandle->CR1 |= I2C_CR1_STOP;
 			i2cHandle->SR1 &= ~I2C_SR1_AF;
 
-			tickStart = System::GetTick();
+			tickStart = System::GetTick32();
 			while (i2cHandle->SR2 & I2C_SR2_BUSY) {
 				// If BUSY is still set and the time is up, this is an error
-				if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 					return ResultStatus::busy;
 				}
 			}
@@ -756,9 +756,9 @@ private:
 
 
 	ResultStatus isBusyFlag(bool flagSet) {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR2 & I2C_SR2_BUSY) >> I2C_SR2_BUSY_Pos) == flagSet) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -768,9 +768,9 @@ private:
 
 
 	ResultStatus isSB_Flag(bool flagSet) {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR1 & I2C_SR1_SB) >> I2C_SR1_SB_Pos) == flagSet) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -780,7 +780,7 @@ private:
 
 
 	ResultStatus isAddressAF_Flag() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR1 & I2C_SR1_ADDR) >> I2C_SR1_ADDR_Pos) == RESET) {
 			if (((i2cHandle->SR1 & I2C_SR1_AF) >> I2C_SR1_AF_Pos) == SET) {
 				i2cHandle->CR1 |= I2C_CR1_STOP;
@@ -788,7 +788,7 @@ private:
 				return ResultStatus::error;
 			}
 
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -798,14 +798,14 @@ private:
 
 
 	ResultStatus isTXE_Flag() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR1 & I2C_SR1_TXE) >> I2C_SR1_TXE_Pos) == RESET) {
 			if (((i2cHandle->SR1 & I2C_SR1_AF) >> I2C_SR1_AF_Pos) == SET) {
 				i2cHandle->SR1 &= ~I2C_SR1_AF;
 				return ResultStatus::error;
 			}
 
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -815,14 +815,14 @@ private:
 
 
 	ResultStatus isRXNE_Flag() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR1 & I2C_SR1_RXNE) >> I2C_SR1_RXNE_Pos) == RESET) {
 			if (((i2cHandle->SR1 & I2C_SR1_STOPF) >> I2C_SR1_STOPF_Pos) == SET) {
 				i2cHandle->SR1 &= ~I2C_SR1_STOPF;
 				return ResultStatus::error;
 			}
 
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -832,9 +832,9 @@ private:
 
 
 	ResultStatus isBTF_Flag(bool flagSet) {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR1 & I2C_SR1_BTF) >> I2C_SR1_BTF_Pos) == flagSet) {
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
@@ -844,13 +844,13 @@ private:
 
 
 	ResultStatus isBTF_FlagTimeOut() {
-		uint64 tickStart = System::GetTick();
+		uint32 tickStart = System::GetTick32();
 		while (((i2cHandle->SR1 & I2C_SR1_BTF) >> I2C_SR1_BTF_Pos) == RESET) {
 			if (((i2cHandle->SR1 & I2C_SR1_AF) >> I2C_SR1_AF_Pos) != 0) {
 				return ResultStatus::error;
 			}
 
-			if (Ticks::Exceeded(System::GetTick(), tickStart, static_cast<uint64>(timeout))) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}

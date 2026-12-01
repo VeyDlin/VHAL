@@ -68,10 +68,14 @@ public:
 
 
 
-	virtual inline void SetPrescaler(uint32 prescaler) override {
-		// ENS001 simple timer has no prescaler register
-		// Non-zero prescaler values are not supported
+	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
+		// ENS001 simple timer has no prescaler register, so only zero is accepted
+		if (prescaler != 0) {
+			return ResultStatus::notSupported;
+		}
+
 		parameters.prescaler = 0;
+		return ResultStatus::ok;
 	}
 
 

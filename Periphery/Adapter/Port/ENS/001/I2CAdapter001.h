@@ -13,6 +13,16 @@ public:
 
 
 
+	// Slave mode is refused before anything is stored or configured: the slave events are not handled on this part yet.
+	virtual ResultStatus SetParameters(Parameters val) override {
+		if (val.mode == Mode::Slave) {
+			return ResultStatus::notSupported;
+		}
+		return I2CAdapter::SetParameters(val);
+	}
+
+
+
 	virtual void IrqEventHandler() override {
 		uint32 sts = i2cHandle->I2C_STS;
 
@@ -130,7 +140,7 @@ private:
 	}
 
 
-	inline void SlaveIrqEvent(uint32 sts) {
+	inline void SlaveIrqEvent(uint32 /*sts*/) {
 		// Slave mode not implemented for ENS001
 	}
 

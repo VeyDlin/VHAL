@@ -5,6 +5,7 @@
 // test sets by hand. A software start sets the end-of-conversion flag at once, and the result read is the DR register,
 // which the test sets by hand.
 #include <System/System.h>
+#include <SimTick.h>
 
 
 typedef enum {
@@ -166,7 +167,14 @@ inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR2 |= ADC_CR2_ADON; }
 inline void LL_ADC_REG_SetFlagEndOfConversion(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *, uint32, uint32) { }
 inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
-inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *adc) { adc->SR |= ADC_SR_EOC; }
+// A software start ends the conversion at once unless a test turns this off, which leaves the end-of-conversion flag down.
+inline bool simConversionCompletes = true;
+
+inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *adc) {
+	if (simConversionCompletes) {
+		adc->SR |= ADC_SR_EOC;
+	}
+}
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
 inline uint32 LL_ADC_REG_GetFlagEndOfConversion(ADC_TypeDef *) { return 0; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
@@ -176,7 +184,10 @@ inline uint32 LL_ADC_INJ_GetSequencerLength(ADC_TypeDef *) { return 0; }
 inline uint32 LL_ADC_INJ_GetTrigAuto(ADC_TypeDef *) { return 0; }
 
 inline uint32 LL_ADC_IsActiveFlag_AWD1(ADC_TypeDef *adc) { return (adc->SR & ADC_SR_AWD) != 0; }
-inline uint32 LL_ADC_IsActiveFlag_EOCS(ADC_TypeDef *adc) { return (adc->SR & ADC_SR_EOC) != 0; }
+inline uint32 LL_ADC_IsActiveFlag_EOCS(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->SR & ADC_SR_EOC) != 0;
+}
 inline uint32 LL_ADC_IsActiveFlag_JEOS(ADC_TypeDef *adc) { return (adc->SR & ADC_SR_JEOS) != 0; }
 inline uint32 LL_ADC_IsActiveFlag_OVR(ADC_TypeDef *adc) { return (adc->SR & ADC_SR_OVR) != 0; }
 

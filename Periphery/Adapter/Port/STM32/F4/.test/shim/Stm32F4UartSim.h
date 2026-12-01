@@ -3,6 +3,7 @@
 // reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises RXNE as the hardware
 // does. Reading the data register clears RXNE. The transmitter is always empty, so a write is accepted at once.
 #include <System/System.h>
+#include <SimTick.h>
 #include <cstdint>
 
 
@@ -119,43 +120,56 @@ inline uint8 LL_USART_ReceiveData8(USART_TypeDef* usartx) {
 }
 
 
+// A test turns this off to keep the transmission complete flag down after a write, so the wait for it runs out.
+inline bool simTransmitCompletes = true;
+
 inline void LL_USART_TransmitData8(USART_TypeDef* usartx, uint8 value) {
 	usartx->DR = value;
-	usartx->SR |= USART_SR_TXE | USART_SR_TC;
+	usartx->SR |= USART_SR_TXE;
+	if (simTransmitCompletes) {
+		usartx->SR |= USART_SR_TC;
+	}
 }
 
 
 inline bool LL_USART_IsActiveFlag_PE(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_PE) != 0;
 }
 
 
 inline bool LL_USART_IsActiveFlag_FE(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_FE) != 0;
 }
 
 
 inline bool LL_USART_IsActiveFlag_NE(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_NE) != 0;
 }
 
 
 inline bool LL_USART_IsActiveFlag_ORE(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_ORE) != 0;
 }
 
 
 inline bool LL_USART_IsActiveFlag_RXNE(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_RXNE) != 0;
 }
 
 
 inline bool LL_USART_IsActiveFlag_TC(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_TC) != 0;
 }
 
 
 inline bool LL_USART_IsActiveFlag_TXE(USART_TypeDef* usartx) {
+	SimStepTick();
 	return (usartx->SR & USART_SR_TXE) != 0;
 }
 

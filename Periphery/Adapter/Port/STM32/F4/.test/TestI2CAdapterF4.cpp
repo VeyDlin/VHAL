@@ -47,6 +47,8 @@ void ResetCase() {
 	SimResetModel();
 	regs.CR1 = 0;
 	regs.CR2 = 0;
+	regs.SR1.suppressed = 0;
+	regs.SR2.suppressed = 0;
 	regs.SR1 = 0;
 	regs.SR2 = 0;
 	errors.clear();
@@ -432,6 +434,174 @@ void TestScanStopsWhenListIsFull() {
 }
 
 
+// The bus never frees, so the wait for it runs out its timeout and CheckDevice reports busy without starting a transfer.
+void TestCheckDeviceTimesOutWhileBusStaysBusy() {
+	ResetCase();
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	regs.SR2 = I2C_SR2_BUSY;
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::busy);
+	EXPECT(System::GetTick() - begin >= 20);
+	EXPECT_EQ(simStartCount, 0);
+}
+
+
+
+// The device acknowledges neither ADDR nor AF, so the wait for the address flags runs out its timeout. The attempt then ends
+// as a missing device, with the STOP sent.
+void TestCheckDeviceAddressWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	regs.SR1.suppressed = I2C_SR1_ADDR | I2C_SR1_AF;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::error);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The device acknowledges, and the bus stays busy after the STOP, so the wait for the bus to go idle runs out its timeout.
+void TestCheckDeviceBusyAfterAcknowledgeTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	simStopLeavesBusy = true;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::busy);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The device does not acknowledge, and the bus stays busy after the STOP that ends the attempt, so the wait for the bus to go
+// idle runs out its timeout.
+void TestCheckDeviceBusyAfterNoAcknowledgeTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simStopLeavesBusy = true;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::busy);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The start condition never sets SB, so the wait for SB runs out its timeout and the attempt ends with error.
+void TestCheckDeviceStartWaitTimesOut() {
+	ResetCase();
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::error);
+	EXPECT(System::GetTick() - begin >= 20);
+	EXPECT_EQ(simStartCount, 1);
+}
+
+
+// The address flags never rise on a blocking write, so the wait for them runs out its timeout and the write gives up.
+void TestWriteAddressWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	regs.SR1.suppressed = I2C_SR1_ADDR | I2C_SR1_AF;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	uint8 data[1] = { 0x33 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.WriteByteArray(0x55, 0x10, 1, data, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The address is acknowledged but the transmit register never empties, so the wait before the memory address byte runs out.
+void TestWriteTransmitEmptyWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	regs.SR1.suppressed = I2C_SR1_TXE;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	uint8 data[1] = { 0x33 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.WriteByteArray(0x55, 0x10, 1, data, 1) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// A data byte is sent and BTF stays set after it, so the wait for BTF to clear runs out its timeout. The write still completes,
+// because the wait after the last byte finds BTF set.
+void TestWriteByteTransferWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	uint8 data[1] = { 0x33 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.WriteByteArray(0x55, 0x10, 1, data, 1) == ResultStatus::ok);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// BTF never sets after the data, so the wait after the last byte runs out its timeout and the write gives up with error.
+void TestWriteEndWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	regs.SR1.suppressed = I2C_SR1_BTF;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	uint8 data[1] = { 0x33 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.WriteByteArray(0x55, 0x10, 1, data, 1) == ResultStatus::error);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// The read address is acknowledged but no byte comes back, so the wait for the receive register runs out its timeout.
+void TestReadReceiveWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	uint8 data[1] = { 0 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.ReadByteArray(0x55, 0x10, 1, data, 1) == ResultStatus::error);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
+// Two bytes are read, and BTF stays clear after the read address, so the wait for BTF runs out its timeout and the read gives up.
+void TestReadTwoBytesBtfWaitTimesOut() {
+	ResetCase();
+	simAutoAck = true;
+	simAckDevices = { 0x55 };
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(20);
+	uint8 data[2] = { 0, 0 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.ReadByteArray(0x55, 0x10, 1, data, 2) == ResultStatus::error);
+	EXPECT(System::GetTick() - begin >= 20);
+}
+
+
 void TestCheckDeviceRetriesRepeatCount() {
 	ResetCase();
 	I2CAdapterF4 adapter(&regs, 42000000);
@@ -627,6 +797,17 @@ void TestFastPlusIsRefusedBeforeHooks() {
 
 int main() {
 	TestClockSpeedIsInHertz();
+	TestCheckDeviceTimesOutWhileBusStaysBusy();
+	TestCheckDeviceAddressWaitTimesOut();
+	TestCheckDeviceBusyAfterAcknowledgeTimesOut();
+	TestCheckDeviceBusyAfterNoAcknowledgeTimesOut();
+	TestCheckDeviceStartWaitTimesOut();
+	TestWriteAddressWaitTimesOut();
+	TestWriteTransmitEmptyWaitTimesOut();
+	TestWriteByteTransferWaitTimesOut();
+	TestWriteEndWaitTimesOut();
+	TestReadReceiveWaitTimesOut();
+	TestReadTwoBytesBtfWaitTimesOut();
 	TestAsyncReadWithRegisterThreeBytes();
 	TestAsyncReadOneByte();
 	TestAsyncReadTwoBytes();
