@@ -1,5 +1,6 @@
 #include <Utilities/Math/Robotics/Control/Impedance.h>
 #include <Utilities/Math/Simulation/Integrator.h>
+#include <Utilities/Math/Simulation/Mechanics/MassSpringDamper.h>
 #include <VhalCheck.h>
 #include <array>
 #include <cmath>
@@ -162,16 +163,22 @@ void CheckRefusals() {
 }
 
 
-// The plant m x'' = u + f_ext with m = M_d = 2 and the target of eq. 11.64. The control law is the plain law (the sensor is not needed).
+// The plant is the mass-spring-damper block of Mechanics/MassSpringDamper.h with m = M_d = 2 and no spring or damper, so its force is
+// the actuator force plus f_ext: m x'' = u + f_ext. Its derivative is the block's own, called in the integrator. The target is eq. 11.64,
+// and the control law is the plain law (the sensor is not needed).
+struct NoBus {
+};
+
+
 void CheckClosedLoopTarget() {
 	Compliance control;
 	const double forceExternal = 10.0;
-	const double plantMass = 2.0;
+	Simulation::MassSpringDamper<double> plantModel(Simulation::MassSpringDamper<double>::Parameters{2.0, 0.0, 0.0});
 	std::array<double, 2> state{0.0, 0.0};
-	auto plant = [&control, forceExternal, plantMass](const double* current, double* derivative) {
+	auto plant = [&control, &plantModel, forceExternal](const double* current, double* derivative) {
 		const double actuator = control.Force(0.0, 0.0, 0.0, current[0], current[1]);
-		derivative[0] = current[1];
-		derivative[1] = (actuator + forceExternal) / plantMass;
+		plantModel.SetForce(actuator + forceExternal);
+		plantModel.Derivative(current, NoBus{}, derivative);
 	};
 
 	const double step = 1e-3;
