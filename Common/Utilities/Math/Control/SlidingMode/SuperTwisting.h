@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/Math/Control/SlidingMode/SuperTwistingBuilder.h>
+#include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/Motion/RateKernel.h>
 #include <Utilities/Math/Setters.h>
@@ -49,17 +50,6 @@ constexpr Type SignGainBoundary(Type k1, Type bound) {
 }
 
 
-// The square root of a positive constant, at compile time: Newton's iteration, which converges from any positive start.
-template<std::floating_point Type>
-constexpr Type ConstantRoot(Type value) {
-	Type guess = value > Type(1) ? value : Type(1);
-	for (int step = 0; step < 64; step++) {
-		guess = (guess + value / guess) / Type(2);
-	}
-	return guess;
-}
-
-
 }
 
 
@@ -87,7 +77,7 @@ private:
 		"SuperTwisting: the gains fail the Moreno and Osorio condition for Perturbation(L)");
 
 	// The gains of a Perturbation(L) alone: k1 = 2 sqrt(L), and k2 twice the boundary at that k1.
-	static constexpr Type perturbationK1 = hasPerturbation ? Type(2) * SuperTwistingDetail::ConstantRoot<Type>(config.bound) : Type(0);
+	static constexpr Type perturbationK1 = hasPerturbation ? Type(2) * ConstexprMath::SquareRoot<Type>(config.bound) : Type(0);
 	static constexpr Type perturbationK2 = hasPerturbation
 		? Type(2) * SuperTwistingDetail::SignGainBoundary<Type>(perturbationK1, config.bound)
 		: Type(0);
