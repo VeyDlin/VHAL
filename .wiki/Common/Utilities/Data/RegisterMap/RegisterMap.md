@@ -104,8 +104,9 @@ ResultStatus written = Motor::WriteBatch<ByteOrder::big>(batch);       // 300, a
 std::size_t index = Motor::IndexOf(0x0011);                             // the declaration index, or Motor::count
 ```
 
-`WriteBatch` refuses two records for one id before any check (`invalidParameter`). It checks every record, then writes them in order.
-A set function that fails in the write pass stops the pass; the records before it stay written.
+`WriteBatch` refuses two records for one id before any check (`invalidParameter`). A record is a whole value: a part of an array is
+refused with `badAddress`, because a batch has no bound on its record count to keep the merged bytes of a part for. It checks every
+record, once, then writes them in order. A set function that fails in the write pass stops the pass; the records before it stay written.
 
 ## Concepts
 

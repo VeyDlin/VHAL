@@ -94,9 +94,10 @@ into the output then, because the check runs before the copy.
 A write is all or nothing, and the whole request is checked first. A number or a single bool entry must be covered completely by
 the request. An array entry may be covered in part: the covered elements are replaced and the other elements keep their values.
 
-A partial write of an array entry reads the entry twice, once in the check pass and once in the write pass, so a `Computed` get
-runs twice. A write that covers the whole entry does not read it. The check runs on the merged value, the entry's current value
-with the covered elements replaced.
+A partial write of an array entry reads the entry once, in the check pass, so a `Computed` get runs once. The check runs on the merged
+value, the entry's current value with the covered elements replaced, and the write stores that same value. The write pass does not
+read the entry again, and does not check it again. A write that covers the whole entry does not read it. Only the first and the last
+entry of a request can be a part.
 
 The second read keeps an uncovered element that the device changed between the two passes, for example from an interrupt or
 another task. The stored value then differs from the checked one in those uncovered elements only, and the covered elements are
