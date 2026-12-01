@@ -256,6 +256,30 @@ void CheckIQGainRange() {
 }
 
 
+// An IQ24 weight of 2 is above the range where a float sum has an LSB grid finer than the raw one, so the update must be formed in raw
+// units. The step is 1e-7 (1.68 LSB) at the basis 1 of the centre at the input and 0 at the other centre (its basis is below one LSB), so
+// the weight moves by exactly 2 LSB: 2 + 2^-23 in raw units 2^25 + 2.
+using IQLargeWeight = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<IQ<24>>()
+		.Centres(2, -1.0f, 1.0f)
+		.Width(0.2f)
+		.Learning(0.0001f)
+		.FixedRate(1000)
+		.WeightBound(4.0f);
+}>;
+
+
+void CheckIQStepAboveOne() {
+	IQLargeWeight network;
+	VHAL_CHECK(network.SetWeight(0, 2.0f) == ResultStatus::ok);
+	VHAL_CHECK(network.SetWeight(1, 2.0f) == ResultStatus::ok);
+	network.Update(IQ<24>::FromFloat(-1.0f));
+	network.Learn(IQ<24>::FromFloat(1.0f));
+	network.Update(IQ<24>::FromFloat(-1.0f));
+	VHAL_CHECK(network.Output().raw == (int32(2) << 24) + 2);
+}
+
+
 // The two-dimensional step against the closed form of the tensor basis, with 9 pairs.
 void CheckTwoDimensionalStep() {
 	FloatGridLearn network;
@@ -291,5 +315,6 @@ int main() {
 	CheckTwoDimensionalStep();
 	CheckIQLearnStep();
 	CheckIQGainRange();
+	CheckIQStepAboveOne();
 	return VhalCheck::Finish("TestRadialBasisLearning");
 }

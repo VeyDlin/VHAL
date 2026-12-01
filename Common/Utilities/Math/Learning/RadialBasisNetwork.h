@@ -37,8 +37,9 @@
 // The number type is float, double or IQ<Q>. An IQ network needs WeightBound: the output of an IQ network is bounded by N W, and the
 // builder refuses an output bound that does not fit the type. The learning step Ts gamma is kept in the setup type (float for float and
 // IQ, double for double), and the weight update is computed in that type and rounded to the number type once, with the clamp applied
-// before the rounding, so an IQ step below one LSB is not lost to a rounded coefficient. The exponential of an IQ network is exp(IQ)
-// (IQExp.h), and the basis argument d^2 / (2 s^2) must fit the number type at its largest distance.
+// before the rounding. An IQ weight is updated in 64-bit raw units and rounded once, so a step below one LSB is kept at any weight.
+// The exponential of an IQ network is exp(IQ) (IQExp.h), and the basis argument d^2 / (2 s^2) must fit the number type at its largest
+// distance.
 //
 // The builder is a chain of module calls, as PID::Builder is. The number type is given once, here. A module that is not chosen has no
 // code and no field in the image. Every message starts with "Learning: ", except the deferred module, which names the reason it is refused.
@@ -423,9 +424,14 @@ public:
 			return;
 		}
 		for (uint32 i = 0; i < count; ++i) {
-			Real moved = static_cast<Real>(weights[i]) + learning.step * static_cast<Real>(learning.basis[i]) * factor;
-			if (std::isfinite(moved)) {
-				weights[i] = Clamped(moved);
+			if constexpr (IQType<ValueType>) {
+				// The step in raw units: step (raw of the basis) factor, since the basis is raw / 2^Q and the weight is raw / 2^Q.
+				weights[i] = MovedIQ(weights[i], learning.step * static_cast<Real>(learning.basis[i].raw) * factor);
+			} else {
+				Real moved = static_cast<Real>(weights[i]) + learning.step * static_cast<Real>(learning.basis[i]) * factor;
+				if (std::isfinite(moved)) {
+					weights[i] = Clamped(moved);
+				}
 			}
 		}
 	}
@@ -538,6 +544,18 @@ private:
 		} else {
 			return value;
 		}
+	}
+
+
+	// The raw value of an IQ weight moved by rawDelta (a step in raw units, in the setup type), rounded once to the nearest raw value (ties
+	// away from zero) and clamped to the raw value of the weight bound. The sum is in 64-bit raw units, so a step below one LSB is kept
+	// at any weight. An IQ network has a weight bound (a static check), so the bound is set.
+	constexpr ValueType MovedIQ(ValueType weight, Real rawDelta) const {
+		Real limited = std::clamp(rawDelta, Real(-4294967296.0), Real(4294967296.0));
+		int64 rounded = static_cast<int64>(limited < Real(0) ? limited - Real(0.5) : limited + Real(0.5));
+		int64 sum = static_cast<int64>(weight.raw) + rounded;
+		int64 bound = static_cast<int64>(weightBound.raw);
+		return ValueType::FromRaw(static_cast<int32>(std::clamp(sum, -bound, bound)));
 	}
 
 
