@@ -41,6 +41,9 @@ template<std::floating_point T>
 class BrushedDc;
 
 template<std::floating_point T>
+class TorqueSource;
+
+template<std::floating_point T>
 class Rotor;
 
 template<std::floating_point T>
@@ -368,6 +371,14 @@ public:
 	}
 
 
+	// The drive torque (N m) of the torque source. It exists only when the chain has a TorqueSource.
+	constexpr PlantChainBuilder Command(T value) const requires (ChainType::template Count<TorqueSource<T>>() == 1) {
+		PlantChainBuilder result(*this);
+		result.blocks.template Get<TorqueSource<T>>().SetCommand(value);
+		return result;
+	}
+
+
 	// The initial d and q currents (A) the PMSM starts from.
 	constexpr PlantChainBuilder InitialCurrents(T d, T q) const requires (ChainType::template Count<Pmsm<T>>() == 1) {
 		PlantChainBuilder result(*this);
@@ -589,7 +600,8 @@ public:
 
 
 	static constexpr std::size_t motorCount =
-		Chain::template Count<Simulation::Pmsm<Real>>() + Chain::template Count<Simulation::BrushedDc<Real>>();
+		Chain::template Count<Simulation::Pmsm<Real>>() + Chain::template Count<Simulation::BrushedDc<Real>>() +
+		Chain::template Count<Simulation::TorqueSource<Real>>();
 	static constexpr std::size_t rotorCount =
 		Chain::template Count<Simulation::Rotor<Real>>() + Chain::template Count<Simulation::TwoMassShaft<Real>>();
 	static constexpr std::size_t loadCount =
