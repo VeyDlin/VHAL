@@ -2,6 +2,7 @@
 #include <VhalCheck.h>
 #include <array>
 #include <cmath>
+#include <limits>
 
 
 // Host tests of the cubic spline: the interpolation at the knots, the reproduction of a cubic by the not-a-knot and the clamped
@@ -38,6 +39,11 @@ using NaturalSpline = Robotics::Spline::Cubic<+[] {
 
 using TwoKnotClampedSpline = Robotics::Spline::Cubic<+[] {
 	return Robotics::Spline::CubicBuilder<double>().Clamped(0.0, 5.0).Derivatives();
+}, 8>;
+
+
+using NaturalFloatSpline = Robotics::Spline::Cubic<+[] {
+	return Robotics::Spline::CubicBuilder<float>().Natural().Derivatives();
 }, 8>;
 
 
@@ -246,6 +252,47 @@ void CheckRefusedFits() {
 }
 
 
+// A NaN or an infinite value is refused with invalidParameter, in y and in x, and so is a spacing that overflows (the difference of two
+// finite knots is infinite in float). The previous spline is kept: its value at 1.4 is the same as before the refusals.
+void CheckRefusedNonFinite() {
+	NaturalSpline spline;
+	VHAL_CHECK(spline.Fit(CubicKnots()) == ResultStatus::ok);
+	const double before = spline.Value(1.4);
+
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const double infinity = std::numeric_limits<double>::infinity();
+
+	const std::array<Robotics::Point<double>, 4> nanY = {
+		Robotics::Point<double>{0.0, 0.0},
+		Robotics::Point<double>{1.0, 1.0},
+		Robotics::Point<double>{2.0, nan},
+		Robotics::Point<double>{3.0, 3.0}};
+	VHAL_CHECK(spline.Fit(nanY) == ResultStatus::invalidParameter);
+
+	const std::array<Robotics::Point<double>, 4> infiniteY = {
+		Robotics::Point<double>{0.0, 0.0},
+		Robotics::Point<double>{1.0, 1.0},
+		Robotics::Point<double>{2.0, infinity},
+		Robotics::Point<double>{3.0, 3.0}};
+	VHAL_CHECK(spline.Fit(infiniteY) == ResultStatus::invalidParameter);
+
+	const std::array<Robotics::Point<double>, 4> nanX = {
+		Robotics::Point<double>{0.0, 0.0},
+		Robotics::Point<double>{1.0, 1.0},
+		Robotics::Point<double>{nan, 2.0},
+		Robotics::Point<double>{3.0, 3.0}};
+	VHAL_CHECK(spline.Fit(nanX) == ResultStatus::invalidParameter);
+
+	const std::array<Robotics::Point<float>, 2> overflowSpacing = {
+		Robotics::Point<float>{-3.0e38f, 0.0f},
+		Robotics::Point<float>{3.0e38f, 1.0f}};
+	NaturalFloatSpline floatSpline;
+	VHAL_CHECK(floatSpline.Fit(overflowSpacing) == ResultStatus::invalidParameter);
+
+	VHAL_CHECK_NEAR(spline.Value(1.4), before, 1e-15);
+}
+
+
 }
 
 
@@ -258,6 +305,7 @@ int main() {
 	CheckTwoKnotNaturalIsLine();
 	CheckCurvatureContinuity();
 	CheckRefusedFits();
+	CheckRefusedNonFinite();
 	CheckRefusedBelowMinimum();
 
 	return VhalCheck::Finish("TestCubic");

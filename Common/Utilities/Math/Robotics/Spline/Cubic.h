@@ -2,6 +2,7 @@
 #include <Utilities/Math/Robotics/Point.h>
 #include <Utilities/Math/Robotics/Spline/Thomas.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <span>
@@ -163,9 +164,10 @@ private:
 
 
 public:
-	// Fits the spline through the points. The points need strictly increasing x. A count below the minimum of the end condition (two
-	// for Natural and Clamped, four for NotAKnot) or an unsorted x is refused with invalidParameter, and a count above the capacity
-	// with outOfRange. A refused fit keeps the previous spline.
+	// Fits the spline through the points. The points need strictly increasing x, and finite x and y whose spacing is finite too. A
+	// count below the minimum of the end condition (two for Natural and Clamped, four for NotAKnot), an unsorted x, or a value or
+	// spacing that is not finite is refused with invalidParameter, and a count above the capacity with outOfRange. A refused fit
+	// keeps the previous spline.
 	ResultStatus Fit(std::span<const Point<Real>> points) {
 		const std::size_t n = points.size();
 		if (n > Capacity) {
@@ -174,9 +176,15 @@ public:
 		if (n < minimumKnots) {
 			return ResultStatus::invalidParameter;
 		}
-		for (std::size_t index = 0; index + 1 < n; ++index) {
-			if (!(points[index + 1].x > points[index].x)) {
+		for (std::size_t index = 0; index < n; ++index) {
+			if (!std::isfinite(points[index].x) || !std::isfinite(points[index].y)) {
 				return ResultStatus::invalidParameter;
+			}
+			if (index + 1 < n) {
+				const Real spacing = points[index + 1].x - points[index].x;
+				if (!(spacing > Real(0)) || !std::isfinite(spacing)) {
+					return ResultStatus::invalidParameter;
+				}
 			}
 		}
 
