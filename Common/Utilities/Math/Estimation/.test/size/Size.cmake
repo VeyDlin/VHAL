@@ -5,8 +5,13 @@
 # build. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or older than GCC 14.
 cmake_minimum_required(VERSION 3.25)
 
-set(estimationSizeDir "${CMAKE_CURRENT_LIST_DIR}")
+set(vhalSizeDir "${CMAKE_CURRENT_LIST_DIR}")
 include("${VHAL_ROOT}/.test/VhalSize.cmake")
+
+set(vhalSizeIncludes
+  -I "${vhalSizeDir}/shim"
+  -I "${VHAL_ROOT}/Periphery"
+  -I "${VHAL_ROOT}/Common")
 
 vhalSizeToolchainVersion(vhalArmVersion)
 if(vhalArmVersion STREQUAL "")
@@ -17,58 +22,6 @@ endif()
 file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
-set(estimationSizeFlags -std=c++23 -mthumb -Os -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
-set(estimationSizeLinkFlags -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs)
-set(estimationSizeIncludes -I "${estimationSizeDir}/shim" -I "${VHAL_ROOT}/Periphery" -I "${VHAL_ROOT}/Common")
-
-
-# Builds one image: the main, then the case with the defines given after the source. Sets resultVar to "text ram", or to "failed".
-function(estimationSizeImage resultVar cpu name source)
-  vhalSizeFloatFlags(floatFlags "${cpu}")
-  set(cpuFlags -mcpu=${cpu} ${floatFlags})
-  set(mainObject "${VHAL_WORK_DIR}/main-${cpu}.o")
-  set(objectFile "${VHAL_WORK_DIR}/${name}.o")
-  set(image "${VHAL_WORK_DIR}/${name}.elf")
-
-  execute_process(
-    COMMAND "${VHAL_ARM_CXX}" ${estimationSizeFlags} ${cpuFlags} ${estimationSizeIncludes} -c -o "${mainObject}" "${estimationSizeDir}/SizeMain.cpp"
-    RESULT_VARIABLE mainResult
-    ERROR_VARIABLE mainErr
-    OUTPUT_QUIET)
-  if(NOT mainResult EQUAL 0)
-    message("BUILD FAILED: SizeMain.cpp for ${cpu}")
-    message("${mainErr}")
-    set(${resultVar} "failed" PARENT_SCOPE)
-    return()
-  endif()
-
-  execute_process(
-    COMMAND "${VHAL_ARM_CXX}" ${estimationSizeFlags} ${cpuFlags} ${estimationSizeIncludes} ${ARGN} -c -o "${objectFile}" "${source}"
-    RESULT_VARIABLE objectResult
-    ERROR_VARIABLE objectErr
-    OUTPUT_QUIET)
-  if(NOT objectResult EQUAL 0)
-    message("BUILD FAILED: ${name} for ${cpu}")
-    message("${objectErr}")
-    set(${resultVar} "failed" PARENT_SCOPE)
-    return()
-  endif()
-
-  execute_process(
-    COMMAND "${VHAL_ARM_CXX}" -mthumb -Os ${cpuFlags} "${mainObject}" "${objectFile}" -o "${image}" ${estimationSizeLinkFlags}
-    RESULT_VARIABLE linkResult
-    ERROR_VARIABLE linkErr
-    OUTPUT_QUIET)
-  if(NOT linkResult EQUAL 0)
-    message("${linkErr}")
-    message("LINK FAILED: ${name} for ${cpu}")
-    set(${resultVar} "failed" PARENT_SCOPE)
-    return()
-  endif()
-
-  vhalSizeImage(measured "${image}")
-  set(${resultVar} "${measured}" PARENT_SCOPE)
-endfunction()
 
 
 # The rows: case | label.
@@ -130,7 +83,7 @@ set(estimationSizeBaselines)
 
 # The baselines, one per CPU.
 foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
-  estimationSizeImage(baseline "${cpu}" "baseline-${cpu}" "${estimationSizeDir}/SizeCases.cpp" -DSIZE_CASE=0)
+  vhalSizeProgram(baseline "Os" "${cpu}" "baseline-${cpu}" "${vhalSizeDir}/SizeCases.cpp" -DSIZE_CASE=0)
   if(baseline STREQUAL "failed")
     math(EXPR estimationSizeFailures "${estimationSizeFailures} + 1")
     set(baselineStatus-${cpu} "failed")
@@ -157,7 +110,7 @@ foreach(row IN LISTS estimationSizeRows)
 
   set(line "| ${label}")
   foreach(cpu IN ITEMS cortex-m4 cortex-m0plus)
-    estimationSizeImage(program "${cpu}" "case-${caseNumber}-${cpu}" "${estimationSizeDir}/SizeCases.cpp" -DSIZE_CASE=${caseNumber})
+    vhalSizeProgram(program "Os" "${cpu}" "case-${caseNumber}-${cpu}" "${vhalSizeDir}/SizeCases.cpp" -DSIZE_CASE=${caseNumber})
     if(program STREQUAL "failed" OR NOT baselineStatus-${cpu} STREQUAL "ok")
       math(EXPR estimationSizeFailures "${estimationSizeFailures} + 1")
       string(APPEND line " | failed | failed")
