@@ -200,6 +200,10 @@ Passivity is not checked by the builder, since it depends on the speed. Thesis P
 
 The bristle's float error is covered by the test: a constant-speed transient and a stiff reversal are checked against the closed form `z* + (z0 - z*) e^(-a t)`, with `z* = sign(v) F(v) / sigma0`, and the bound is derived in the test comment.
 
+## Context
+
+`Compensate` is called once per tick, and it reads and then writes the bristle of the LuGre module. The setters write one value each, so the tick reads the old or the new value. `Reset` is not atomic with the tick: a `Reset` between the read and the write of the bristle in one tick is lost, because the tick writes its own result back. The block does not lock, so `Reset` is called from the tick's context, or the tick is held while it runs.
+
 ## Size
 
 The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM column is the data and bss of the image, and it is zero in every row: the friction object is not a static, so its state is not in the image, and the Stribeck curve uses no library that reserves RAM.

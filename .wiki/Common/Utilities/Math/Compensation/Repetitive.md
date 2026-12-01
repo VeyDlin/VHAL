@@ -74,6 +74,10 @@ The block has no phase lead. A lead of `q` samples (`.Lead(samples)`) is deferre
 
 The block is `float` and `double`; it has no IQ form. Its memory accumulates the learning term of every period, and the configuration does not bound the error, so a stored value can leave the IQ range at run time, where a saturating product gives no refusal.
 
+## Context
+
+`Process` changes the delay line and the window in one call, and `Reset` clears both. The block does not lock, so `Reset` is called from the tick's context, or the tick is held while it runs.
+
 ## Size
 
 The sizes are measured by `SizeProfiles.cmake`, with the object static in each probe so that its delay line is counted in RAM. The delay line holds `N - h` floats, the depth of its one read per tick, and the box average (`Filter::MovingAverage`) holds the `M` taps, its sum and its index.

@@ -234,6 +234,8 @@ public:
 			}
 		}
 
+		// The entries are rewritten one by one, so a tick between two writes reads a partly shifted table: the caller runs this in the
+		// tick's context or holds the tick, as the page's Context section says.
 		for (Real& value : table) {
 			value -= mean;
 		}

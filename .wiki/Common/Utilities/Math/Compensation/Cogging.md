@@ -144,6 +144,10 @@ The host tests (`Compensation` label) check the interpolation on a line with a k
 
 The closed loop test (`TestCoggingLoop`) runs a rotor with the table set point by point to a declared four-cycles-per-turn profile. Each tick the profile is subtracted from the drive torque and the table is read at the rotor's angle, and the speed ripple of the loop stays within the bound derived in the test, 1e-3 N m of the interpolation error.
 
+## Context
+
+`Torque` is the read of the tick, and `Learn`, `StartLearning` and `StopLearning` change the table that `Torque` reads at two neighbouring entries. The block does not lock. `StopLearning` writes every entry in a loop, so a tick between two of those writes reads a table that is partly shifted by the mean. The caller runs the learning calls in the tick's context, or holds the tick while `StopLearning` runs.
+
 ## Size
 
 The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The probe is a `static` block that sets one point, so the table is in the image's data; the RAM column is the table and the learning state.
