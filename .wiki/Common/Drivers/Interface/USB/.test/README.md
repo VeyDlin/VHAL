@@ -30,7 +30,10 @@ macOS. The `CXX` variable selects another compiler. Build output goes to `.test-
 - `TestFunction.h`, `DeviceFixture.h`: a small bulk function that records what the core routes to it, and a device
   built on it.
 - `AdapterRules.h`: the adapter contract rules, one template over a fixture (`Adapter`, `HardwareEndpointCount`,
-  `SupportsIsochronous`). `TestAdapterRules.cpp` runs them on the simulator, `TestAdapterRulesG4.cpp` on the G4 port, and
+  `SupportsIsochronous`). It includes the topic headers `AdapterOpenRules.h` (open and endpoint numbers), `AdapterMemoryRules.h`
+  (packet memory and the isochronous and table limits), `AdapterTransferRules.h`, `AdapterStallSetupRules.h` (stalls and SETUP)
+  and `AdapterSessionRules.h` (close, suspend, frames, host requests), whose helpers are in `AdapterHelpers.h`.
+  `TestAdapterRules.cpp` runs them on the simulator, `TestAdapterRulesG4.cpp` on the G4 port, and
   `Periphery/Adapter/Port/STM32/F4/.test/TestAdapterRulesF4.cpp` on the F4 port. The other `*Rules.h` headers hold one topic
   each (configuration, control stages, power state, remote wakeup, routing, SET_FEATURE, stall and halt, state), and their
   `Test*.cpp` programs run them on the simulator, the G4 port and the F4 port in the same way.
