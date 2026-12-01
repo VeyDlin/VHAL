@@ -5,11 +5,12 @@
 #include <cmath>
 #include <numbers>
 #include <span>
+#include <vector>
 
 
 // Host tests of the pure pursuit: the curvature of the lookahead arc on a straight path, its heading and wheelbase forms, the
-// adaptive lookahead with its limits, the end of the path, the refusals, the forward-only cursor, and the closed loop of a kinematic
-// bicycle on a straight path. Angles are in turns (W4); the internal radians are 2 pi times a turn.
+// adaptive lookahead with its limits, the end of the path, the refusals, the forward-only cursor, and the closed loops of a kinematic
+// bicycle on a straight path and on a circle. Angles are in turns (W4); the internal radians are 2 pi times a turn.
 //
 // The law is Snider (2009), CMU-RI-TR-09-08, section 2.2: kappa = 2 sin(alpha) / Ld (eq. 2), delta = atan(kappa L) (eq. 3), and
 // with e the lateral offset of the lookahead point, kappa = 2 e / Ld^2 (eq. 4). Here e is the offset of the lookahead point in the
@@ -222,10 +223,54 @@ void CheckClosedLoopEnvelope() {
 }
 
 
+// The circle of radius R about the origin, traversed counter-clockwise from (R, 0) with the heading tangent (1/4 turn). Its lookahead
+// point at distance Ld from the rear axle at (R, 0), at the angle phi of the path, has the lateral offset R (1 - cos phi) and the
+// squared distance Ld^2 = 2 R^2 (1 - cos phi), so kappa = 2 y_L / Ld^2 = 1/R for every phi. The circle is therefore a solution of the
+// closed loop, and the steady cross-track error of pure pursuit on it is zero for the kinematic model. The path is a polyline of N = 1000
+// points; its chords lie inside the circle by at most the sagitta s^2 / (8 R) with s = 2 pi R / N = 0.0314 m, that is 2.5e-5 m. The test
+// bound is 1e-4 m, four sagittas: the lookahead point on a chord adds no more than the sagitta. The RK4 error on the circle is below
+// 1e-9 m over the run (the step is 0.01 s at omega = v / R = 0.2 rad/s), so it does not set the bound.
+void CheckCircleInvariant() {
+	constexpr double radius = 5.0;
+	constexpr double speed = 1.0;
+	constexpr double wheelbase = 2.5;
+	constexpr double dt = 0.01;
+	constexpr double twoPi = 2.0 * std::numbers::pi;
+	constexpr std::size_t vertices = 1000;
+
+	std::vector<Robotics::Point<double>> circle(vertices + 1);
+	for (std::size_t index = 0; index <= vertices; ++index) {
+		const double angle = twoPi * static_cast<double>(index) / static_cast<double>(vertices);
+		circle[index] = Robotics::Point<double>{radius * std::cos(angle), radius * std::sin(angle)};
+	}
+
+	FarWheeled follow;
+	std::array<double, 3> state = {radius, 0.0, 0.25};
+
+	for (int step = 1; step <= 2000; ++step) {
+		const Robotics::PlanarPose<double> pose{state[0], state[1], state[2]};
+		VHAL_CHECK(follow.Track(circle, pose, speed) == ResultStatus::ok);
+
+		const double delta = twoPi * follow.Steering();
+		auto bicycle = [speed, wheelbase, delta, twoPi](const double* current, double* derivative) {
+			const double psi = twoPi * current[2];
+			derivative[0] = speed * std::cos(psi);
+			derivative[1] = speed * std::sin(psi);
+			derivative[2] = speed * std::tan(delta) / (wheelbase * twoPi);
+		};
+		Simulation::Integrator<double, 3>::Step(state, dt, bicycle);
+
+		const double radial = std::sqrt(state[0] * state[0] + state[1] * state[1]);
+		VHAL_CHECK(std::abs(radial - radius) <= 1e-4);
+	}
+}
+
+
 }
 
 
 int main() {
+	CheckCircleInvariant();
 	CheckStraightOffset();
 	CheckHeadingLeft();
 	CheckWheelbase();

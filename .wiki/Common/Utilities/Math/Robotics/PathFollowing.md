@@ -102,6 +102,9 @@ gain or minimum, a maximum below the minimum, and a non-positive wheelbase. Each
 - The refusals: a one-point path, a repeated point, a lookahead of zero or below, a negative speed. The steering is kept.
 - The forward-only cursor on a path that doubles back; `Reset` restores the search.
 - The closed loop of a kinematic bicycle on a straight path (below).
+- The closed loop on a circle of radius 5 m (1000 vertices), started on the circle with the tangent heading: the lookahead curvature is
+  exactly `1 / R` at every point of the circle, so the steady cross-track error is zero for the kinematic model. The radial error over
+  20 s stays within `1e-4 m` (four chord sagittas of `2.5e-5 m`).
 
 The closed loop integrates `x' = v cos psi`, `y' = v sin psi`, `psi' = v tan(delta) / L` (with `psi = 2 pi theta`) by the RK4 integrator
 of `Simulation/Integrator.h`, at `v = 1 m/s`, `Ld = 2 m`, `L = 2.5 m`, the offset `e0 = 0.02 m` and `dt = 0.01 s`, the steering held over
