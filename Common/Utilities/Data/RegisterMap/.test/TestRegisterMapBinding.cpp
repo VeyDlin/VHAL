@@ -87,7 +87,39 @@ using Gauge = RegisterMap<+[] {
 }>;
 
 
+// An Atomic() value is copied in a critical section by each neutral read and write: Get, Set, ReadBytes and a batch record. A batch
+// record takes one section for its check and one for its write.
+void TestAtomicCopiesHoldSection() {
+	counter = 5;
+	uint32 enters = simCriticalEnters;
+	SimCheck(Motor::Get<Value::counter>() == 5);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+
+	enters = simCriticalEnters;
+	SimCheck(Motor::Set<Value::counter>(6) == ResultStatus::ok);
+	SimCheck(counter == 6);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+
+	enters = simCriticalEnters;
+	std::array<uint8, 8> out{};
+	SimCheck(Motor::ReadBytes<ByteOrder::big>(0x0030, 0, out) == ResultStatus::ok);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(simCriticalDepth == 0);
+
+	enters = simCriticalEnters;
+	std::array<uint8, 8> bytes{ 0, 0, 0, 0, 0, 0, 0, 9 };
+	ByteRecord record{ 0x0030, 0, bytes };
+	SimCheck(Motor::WriteBatch<ByteOrder::big>(std::span<const ByteRecord>(&record, 1)) == ResultStatus::ok);
+	SimCheck(counter == 9);
+	SimCheck(simCriticalEnters - enters == 2);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
 int main() {
+	TestAtomicCopiesHoldSection();
 	// Typed access.
 	setpoint = 0x1234;
 	SimCheck(Motor::Get<Value::setpoint>() == 0x1234);

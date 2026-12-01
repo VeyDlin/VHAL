@@ -114,9 +114,71 @@ constexpr bool RegisterMapValueInRange(const Entry& entry, const Value& value) {
 }
 
 
+// A critical section held for one scope. Open takes it once and Close leaves it when it was taken; the destructor closes it.
+struct RegisterMapSection {
+	bool open = false;
+
+
+	void Open() {
+		if (!open) {
+			System::CriticalSection(true);
+			open = true;
+		}
+	}
+
+
+	void Close() {
+		if (open) {
+			System::CriticalSection(false);
+			open = false;
+		}
+	}
+
+
+	~RegisterMapSection() {
+		Close();
+	}
+};
+
+
+// The section of a request, for one of its entries: an Atomic() entry holds it open, and any other entry closes it, so the user functions
+// of a non-Atomic entry never run in a section that an Atomic() entry of the request opened.
+template<typename Entry>
+void RegisterMapHold(const Entry&, RegisterMapSection& section) {
+	if constexpr (Entry::AtomicStep::isAtomic) {
+		section.Open();
+	} else {
+		section.Close();
+	}
+}
+
+
+// Calls action in the critical section of an Atomic() entry, and with none for any other entry. The section is only built for an Atomic()
+// entry, so a non-Atomic entry compiles to the call alone.
+template<typename Entry, typename Action>
+auto RegisterMapAtomically(const Entry&, Action action) {
+	if constexpr (Entry::AtomicStep::isAtomic) {
+		RegisterMapSection section;
+		section.Open();
+		return action();
+	} else {
+		return action();
+	}
+}
+
+
+// The value of an entry's source. An Atomic() entry copies its value in a critical section, so the copy is never torn by an interrupt.
+template<typename Entry>
+typename Entry::Value RegisterMapReadValue(const Entry& entry) {
+	return RegisterMapAtomically(entry, [&entry] {
+		return entry.source.Get();
+	});
+}
+
+
 // Reads the bytes of an entry from byteOffset into out. The entry is read once.
-template<ByteOrder order, typename Entry, typename Source>
-ResultStatus RegisterMapReadEntry(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<uint8> out) {
+template<ByteOrder order, typename Entry>
+ResultStatus RegisterMapReadEntry(const Entry& entry, std::size_t byteOffset, std::span<uint8> out) {
 	using Value = typename Entry::Value;
 	if (!RegisterMapCanRead(entry)) {
 		return ResultStatus::accessError;
@@ -124,7 +186,7 @@ ResultStatus RegisterMapReadEntry(const Entry& entry, const Source& source, std:
 	if (byteOffset > sizeof(Value) || out.size() > sizeof(Value) - byteOffset) {
 		return ResultStatus::badAddress;
 	}
-	std::array<uint8, sizeof(Value)> bytes = ToBytes<order>(source.Get());
+	std::array<uint8, sizeof(Value)> bytes = ToBytes<order>(RegisterMapReadValue(entry));
 	for (std::size_t index = 0; index < out.size(); index++) {
 		out[index] = bytes[byteOffset + index];
 	}
@@ -199,29 +261,6 @@ ResultStatus RegisterMapCheckOnly(const Entry& entry, const Source& source, std:
 constexpr ResultStatus RegisterMapWritePassStatus(ResultStatus status) {
 	return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
 }
-
-
-// A critical section held for one scope. Open takes it once; the destructor leaves it when it was taken.
-struct RegisterMapSection {
-	bool open = false;
-
-
-	void Open() {
-		if (!open) {
-			System::CriticalSection(true);
-			open = true;
-		}
-	}
-
-
-	~RegisterMapSection() {
-		if (open) {
-			System::CriticalSection(false);
-		}
-	}
-};
-
-
 
 
 // True when a write of byteCount bytes at byteOffset does not cover the whole value. Such a write of an array is merged with the
@@ -413,7 +452,7 @@ struct RegisterMapBinding {
 	// write-only key.
 	template<auto Id>
 	static TypeOf<Id> Get() {
-		return bound.template Find<Id>().source.Get();
+		return RegisterMapReadValue(bound.template Find<Id>());
 	}
 
 
@@ -422,7 +461,10 @@ struct RegisterMapBinding {
 	// reads and writes, and firmware writes and reads a value with Set and Get, which are not restricted.
 	template<auto Id>
 	static ResultStatus Set(TypeOf<Id> value) {
-		return RegisterMapSetValue(bound.template Find<Id>(), bound.template Find<Id>().source, value);
+		const auto& entry = bound.template Find<Id>();
+		return RegisterMapAtomically(entry, [&entry, &value] {
+			return RegisterMapSetValue(entry, entry.source, value);
+		});
 	}
 
 
@@ -430,7 +472,7 @@ struct RegisterMapBinding {
 	template<ByteOrder order>
 	static ResultStatus ReadBytes(uint16 id, std::size_t byteOffset, std::span<uint8> out) {
 		return VisitSorted(id, [&byteOffset, &out](auto& entry) {
-			return RegisterMapReadEntry<order>(entry, entry.source, byteOffset, out);
+			return RegisterMapReadEntry<order>(entry, byteOffset, out);
 		});
 	}
 
@@ -514,12 +556,16 @@ private:
 		return VisitSorted(record.id, [&record](auto& entry) {
 			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
 			if constexpr (apply) {
-				return RegisterMapStoreWhole<order, Value>(entry.source, record.bytes);
+				return RegisterMapAtomically(entry, [&entry, &record] {
+					return RegisterMapStoreWhole<order, Value>(entry.source, record.bytes);
+				});
 			} else {
 				if (RegisterMapIsPart<Value>(record.byteOffset, record.bytes.size())) {
 					return ResultStatus::badAddress;
 				}
-				return RegisterMapCheckOnly<order>(entry, entry.source, record.byteOffset, record.bytes);
+				return RegisterMapAtomically(entry, [&entry, &record] {
+					return RegisterMapCheckOnly<order>(entry, entry.source, record.byteOffset, record.bytes);
+				});
 			}
 		});
 	}

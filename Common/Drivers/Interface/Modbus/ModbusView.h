@@ -186,7 +186,7 @@ public:
 		return Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t outOffset = 2 * (first - start);
-			return RegisterMapReadEntry<ByteOrder::big>(entry, entry.source, byteOffset, out.subspan(outOffset, 2 * (last - first)));
+			return RegisterMapReadEntry<ByteOrder::big>(entry, byteOffset, out.subspan(outOffset, 2 * (last - first)));
 		});
 	}
 
@@ -354,7 +354,7 @@ private:
 		if (!RegisterMapCanRead(entry)) {
 			return ResultStatus::accessError;
 		}
-		Value value = entry.source.Get();
+		Value value = RegisterMapReadValue(entry);
 		for (std::size_t position = first; position < last; position++) {
 			set(position, ModbusViewBitOf(value, position - entry.modbus.address));
 		}
