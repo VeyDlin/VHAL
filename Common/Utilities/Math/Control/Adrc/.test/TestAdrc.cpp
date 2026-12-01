@@ -15,10 +15,11 @@
 // applied input of the tick), so the closed loop is the linear recurrence x_{k+1} = x_k + h F(x_k) and its fixed point is exact. The
 // run-end error is therefore the discrete transient alone; the Euler truncation shows only as the difference between the discrete
 // transient a^K and the continuous exp(-wc t). The derived run-end bounds, with a = 1 - h wc and double arithmetic, are:
-//   second order (K = 4000): |y - r + a^K (1 + K h wc / a)| <= h^2 K a^(K-2) S, S = 885 >= sum_j a^(-j) |kp e1_j + kd e2_j + e3_j|;
-//   first order (K = 3000):  |y - r + a^K| <= h a^(K-1) S1, S1 = 89 >= sum_j a^(-j) |kp e1_j + e2_j|;
-// the observer error e_j is its own Euler recurrence, independent of u, with a_o = 1 - h wo. The sums are evaluated over that
-// recurrence (884.4 and 88.4). The transients are 4.14e-8 and 2.95e-7, and the forcing bounds 7.0e-9 and 2.6e-8, so the total bounds are
+//   second order (K = 4000): |y - r + a^K (1 + K h wc / a)| <= h^2 K a^(K-2) S, S = sum_j a^(-j) |kp e1_j + kd e2_j + e3_j|;
+//   first order (K = 3000):  |y - r + a^K| <= h a^(K-1) S1, S1 = sum_j a^(-j) |kp e1_j + e2_j|;
+// the observer errors e_j follow their own Euler recurrence, independent of u (see SecondOrderObserverSum and
+// FirstOrderObserverSum). The sums are computed by that recurrence in the test, and the test checks them below 885 and 89 (they
+// evaluate to 884.4 and 88.4). The transients are 4.14e-8 and 2.95e-7, and the forcing bounds 7.0e-9 and 2.6e-8, so the total bounds are
 // 4.8e-8 and 3.2e-7, below the double tolerance 1e-6. The float results are limited by the float rounding: the measured run-end error is
 // about 3e-6 to 6e-6, and the float tolerance follows from the rounding model: each tick adds at most one float epsilon of error at a
 // state scale of 1, so the longest run (4000 ticks) accumulates at most 4000 eps, about 4.8e-4.
@@ -108,9 +109,72 @@ void CheckFirstOrderTracksWithDisturbance() {
 }
 
 
+// The observer error sums of the run-end bounds, evaluated by plain loops in double.
+//
+// Second order. The observer error is e_j = (e1, e2, e3) = (z1 - y, z2 - yDot, z3 - f), with the plant y' = yDot, yDot' = f + b0 u and
+// the observer of Adrc.h (beta1 = 3 wo, beta2 = 3 wo^2, beta3 = wo^3). The input b0 u cancels in the differences, so the
+// recurrence is the Euler step of the three errors with the tick h:
+//   e1' = e1 + h (e2 - beta1 e1),   e2' = e2 + h (e3 - beta2 e1),   e3' = e3 - h beta3 e1.
+// The initial condition is e_0 = (0, 0, -f): the observer and the plant start at zero, so e1 = e2 = 0 and z3 = 0 gives e3 = -f.
+// With a = 1 - h wc, the sum is S = sum_j a^(-j) |kp e1_j + kd e2_j + e3_j|, kp = wc^2 and kd = 2 wc (the law's gains).
+double SecondOrderObserverSum(double h, double wc, double wo, double f) {
+	const double a = 1.0 - h * wc;
+	const double kp = wc * wc;
+	const double kd = 2.0 * wc;
+	const double beta1 = 3.0 * wo;
+	const double beta2 = 3.0 * wo * wo;
+	const double beta3 = wo * wo * wo;
+
+	double e1 = 0.0;
+	double e2 = 0.0;
+	double e3 = -f;
+	double weight = 1.0;
+	double sum = 0.0;
+	for (std::size_t j = 0; j < 20000; j++) {
+		sum += std::abs(kp * e1 + kd * e2 + e3) * weight;
+
+		const double next1 = e1 + h * (e2 - beta1 * e1);
+		const double next2 = e2 + h * (e3 - beta2 * e1);
+		const double next3 = e3 - h * beta3 * e1;
+		e1 = next1;
+		e2 = next2;
+		e3 = next3;
+		weight /= a;
+	}
+	return sum;
+}
+
+
+// First order. The observer error is e_j = (e1, e2) = (z1 - y, z2 - f), with the plant y' = f + b0 u and the observer of Adrc.h
+// (beta1 = 2 wo, beta2 = wo^2; the input b0 u cancels). The recurrence is
+//   e1' = e1 + h (e2 - beta1 e1),   e2' = e2 - h beta2 e1,
+// with the initial condition e_0 = (0, -f) (z1 = z2 = 0 and y = 0). With a = 1 - h wc, S1 = sum_j a^(-j) |kp e1_j + e2_j|, kp = wc.
+double FirstOrderObserverSum(double h, double wc, double wo, double f) {
+	const double a = 1.0 - h * wc;
+	const double kp = wc;
+	const double beta1 = 2.0 * wo;
+	const double beta2 = wo * wo;
+
+	double e1 = 0.0;
+	double e2 = -f;
+	double weight = 1.0;
+	double sum = 0.0;
+	for (std::size_t j = 0; j < 20000; j++) {
+		sum += std::abs(kp * e1 + e2) * weight;
+
+		const double next1 = e1 + h * (e2 - beta1 * e1);
+		const double next2 = e2 - h * beta2 * e1;
+		e1 = next1;
+		e2 = next2;
+		weight /= a;
+	}
+	return sum;
+}
+
+
 // The run-end transient of CheckSecondOrderTracksWithDisturbance against its derived closed form (see the header). The discrete
-// closed loop is p_K = -a^K (1 + K h wc / a) + F, with p = y - r and F the observer's forcing, |F| <= h^2 K a^(K-2) S and S = 885. The
-// check is in double only: at float the run-end error is the rounding of the type, larger than the bound.
+// closed loop is p_K = -a^K (1 + K h wc / a) + F, with p = y - r and F the observer's forcing, |F| <= h^2 K a^(K-2) S, where S is the
+// observer sum above. The check is in double only: at float the run-end error is the rounding of the type, larger than the bound.
 void CheckSecondOrderRunEndIsEulerTransient() {
 	using Loop = Control::Adrc<+[] {
 		return Control::AdrcBuilder<double>()
@@ -125,8 +189,8 @@ void CheckSecondOrderRunEndIsEulerTransient() {
 	const double a = 1.0 - h * wc;
 	const double disturbance = 2.0;
 	const double reference = 1.0;
+	const double wo = 20.0;
 	const std::size_t ticks = 4000;
-	const double sumBound = 885.0;
 
 	Loop loop;
 	loop.SetReference(reference);
@@ -142,12 +206,15 @@ void CheckSecondOrderRunEndIsEulerTransient() {
 
 	const double k = static_cast<double>(ticks);
 	const double transient = std::pow(a, k) * (1.0 + k * h * wc / a);
-	const double forcing = h * h * k * std::pow(a, k - 2.0) * sumBound;
+	const double observerSum = SecondOrderObserverSum(h, wc, wo, disturbance);
+	VHAL_CHECK(observerSum < 885.0);
+	const double forcing = h * h * k * std::pow(a, k - 2.0) * observerSum;
 	VHAL_CHECK(std::abs((y - reference) + transient) <= forcing);
 }
 
 
-// The run-end transient of CheckFirstOrderTracksWithDisturbance: p_K = -a^K + F with |F| <= h a^(K-1) S1 and S1 = 89 (double only, as above).
+// The run-end transient of CheckFirstOrderTracksWithDisturbance: p_K = -a^K + F with |F| <= h a^(K-1) S1, where S1 is the first-order
+// observer sum above (double only, as above).
 void CheckFirstOrderRunEndIsEulerTransient() {
 	using Loop = Control::Adrc<+[] {
 		return Control::AdrcBuilder<double>()
@@ -162,8 +229,8 @@ void CheckFirstOrderRunEndIsEulerTransient() {
 	const double a = 1.0 - h * wc;
 	const double disturbance = 0.5;
 	const double reference = 1.0;
+	const double wo = 20.0;
 	const std::size_t ticks = 3000;
-	const double sumBound = 89.0;
 
 	Loop loop;
 	loop.SetReference(reference);
@@ -176,7 +243,9 @@ void CheckFirstOrderRunEndIsEulerTransient() {
 
 	const double k = static_cast<double>(ticks);
 	const double transient = std::pow(a, k);
-	const double forcing = h * std::pow(a, k - 1.0) * sumBound;
+	const double observerSum = FirstOrderObserverSum(h, wc, wo, disturbance);
+	VHAL_CHECK(observerSum < 89.0);
+	const double forcing = h * std::pow(a, k - 1.0) * observerSum;
 	VHAL_CHECK(std::abs((y - reference) + transient) <= forcing);
 }
 
