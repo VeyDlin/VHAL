@@ -19,7 +19,7 @@
 //   4e-5, times the rate and e = 1 gives 2e-8. The float rounding of the step and the sum adds about 1e-10. The bound is 3e-8.
 // - Float, the weight bound: after a step that clamps every weight to W (|W| = 0.01 or 0.005, each basis value at most 1), the output
 //   at x is the sum of W phi_i(x). Its error is at most 4 |W| times the basis error 5e-6, so 2e-7 for |W| = 0.01 and 1e-7 for 0.005.
-//   The float rounding of the sum adds about 1e-9. The bound is 2e-7 for both checks.
+//   The float rounding of the sum adds about 1e-9, so the derived bound is 2e-7 + 1e-9 = 2.01e-7 for both checks.
 // - Float, two dimensions (3 by 3 on [-1, 1]^2, h = s = 1): a basis value is within 1e-5 of its reference (TestRadialBasisValues). A
 //   product of two is within 2e-5. Nine terms times the rate give 9e-8, bound 1e-7.
 // - IQ24, one dimension (the same grid, the reference at the input the network receives): the weights are rounded to IQ24 when the step
@@ -215,7 +215,7 @@ void CheckWeightBound() {
 	for (int i = 0; i < 4; ++i) {
 		expected += 0.01 * Gaussian(-0.4, CentreOf(i), 2.0 / 3.0);
 	}
-	VHAL_CHECK(std::fabs(static_cast<double>(network.Output()) - expected) <= 2e-7);
+	VHAL_CHECK(std::fabs(static_cast<double>(network.Output()) - expected) <= 2.01e-7);
 
 	VHAL_CHECK(network.SetWeight(0, 0.02f) == ResultStatus::outOfRange);
 	VHAL_CHECK(network.SetWeightBound(-1.0f) == ResultStatus::invalidParameter);
@@ -229,7 +229,7 @@ void CheckWeightBound() {
 	for (int i = 0; i < 4; ++i) {
 		expected -= 0.005 * Gaussian(-0.4, CentreOf(i), 2.0 / 3.0);
 	}
-	VHAL_CHECK(std::fabs(static_cast<double>(network.Output()) - expected) <= 2e-7);
+	VHAL_CHECK(std::fabs(static_cast<double>(network.Output()) - expected) <= 2.01e-7);
 }
 
 
@@ -288,6 +288,21 @@ void CheckIQStepAboveOne() {
 }
 
 
+// The refusals of an IQ network: a step that does not fit keeps the old step, a step with N step at or above 2 is invalidParameter, and
+// a weight bound with N W above the range of IQ24 (N = 4, so W above 32) is outOfRange. The old bound and weight are kept.
+void CheckIQRefusals() {
+	IQLearn network;
+	VHAL_CHECK(network.SetLearningRate(1.0e6f) == ResultStatus::outOfRange);
+	VHAL_CHECK(network.SetLearningRate(2000.0f) == ResultStatus::invalidParameter);
+	VHAL_CHECK(network.SetLearningRate(0.5f) == ResultStatus::ok);
+	VHAL_CHECK(network.SetWeightBound(-1.0f) == ResultStatus::invalidParameter);
+	VHAL_CHECK(network.SetWeightBound(50.0f) == ResultStatus::outOfRange);
+	VHAL_CHECK(network.SetWeightBound(1.0f) == ResultStatus::ok);
+	VHAL_CHECK(network.SetWeight(0, 2.0f) == ResultStatus::outOfRange);
+	VHAL_CHECK(network.SetWeight(0, 0.5f) == ResultStatus::ok);
+}
+
+
 // The two-dimensional step against the closed form of the tensor basis, with 9 pairs.
 void CheckTwoDimensionalStep() {
 	FloatGridLearn network;
@@ -324,6 +339,7 @@ int main() {
 	CheckIQLearnStep();
 	CheckIQGainRange();
 	CheckIQStepAboveOne();
+	CheckIQRefusals();
 	VHAL_CHECK(sizeof(SmallestFloat) == 4 * sizeof(float) + sizeof(float));
 	return VhalCheck::Finish("TestRadialBasisLearning");
 }
