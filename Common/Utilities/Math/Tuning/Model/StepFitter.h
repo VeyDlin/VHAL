@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/ConstexprMath.h>
+#include <Utilities/Math/Filter/LowPassFilter.h>
 #include <Utilities/Math/Tuning/Model/Fopdt.h>
 #include <array>
 #include <cmath>
@@ -275,8 +276,8 @@ private:
 	static constexpr Real filterTimeConstant = hasFilter && hasRate
 		? static_cast<Real>(config.RateValue()) / cutoffLimit
 		: Real(0);
-	static constexpr Real filterPole = filterTimeConstant / (filterTimeConstant + Real(1));
-	static constexpr Real filterGain = Real(1) / (filterTimeConstant + Real(1));
+	static constexpr Real filterPole = LowPassFilter<Real>::PoleOf(filterTimeConstant);
+	static constexpr Real filterGain = LowPassFilter<Real>::GainOf(filterTimeConstant);
 	static constexpr std::array<Real, tauCount> tauTable = Detail::GridTimeConstants<Real, tauCount, sampleCount>();
 	static constexpr std::array<Real, tauCount> poleTable = Detail::GridPoles<Real, tauCount, sampleCount>();
 

@@ -61,10 +61,22 @@ public:
 	}
 
 
+	// The feedback coefficient of the backward-Euler one-pole filter, for a time constant in samples (the cut-off time over the sampling time).
+	static constexpr Type PoleOf(Type timeConstant) {
+		return timeConstant / (timeConstant + Type(1));
+	}
+
+
+	// The input coefficient of the same filter, for the same time constant in samples.
+	static constexpr Type GainOf(Type timeConstant) {
+		return Type(1) / (timeConstant + Type(1));
+	}
+
+
 private:
 	void UpdateCoefficients() {
 		Type timeConstant = in.frequencyTime / in.samplingTime;
-		ky1 = timeConstant / (timeConstant + Type(1));
-		kx0 = Type(1) / (timeConstant + Type(1));
+		ky1 = PoleOf(timeConstant);
+		kx0 = GainOf(timeConstant);
 	}
 };
