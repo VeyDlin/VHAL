@@ -155,6 +155,11 @@ int main() {
 	SIM_EXPECT(View::WriteBytes(RegisterTable::Input, 0x0040, narrowBytes) == ResultStatus::accessError);
 	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0013, narrowBytes) == ResultStatus::badAddress);
 
+	// A write of no bytes, no bits and no packed bits is refused with badAddress, as the neutral API refuses it.
+	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0010, std::span<const uint8>{}) == ResultStatus::badAddress);
+	SIM_EXPECT(View::WriteBits(RegisterTable::Coil, 0x0000, std::span<const bool>{}) == ResultStatus::badAddress);
+	SIM_EXPECT(View::WritePackedBits(RegisterTable::Coil, 0x0000, 0, std::span<const uint8>{}) == ResultStatus::badAddress);
+
 	// Word form: a read of two registers, the 16-bit entry and the first word of the 32-bit entry.
 	std::array<uint16, 2> words{};
 	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, words) == ResultStatus::ok);

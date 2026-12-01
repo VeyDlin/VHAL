@@ -214,6 +214,9 @@ public:
 		if (table != RegisterTable::Holding) {
 			return ResultStatus::accessError;
 		}
+		if (bytes.empty()) {
+			return ResultStatus::badAddress;
+		}
 
 		std::size_t start = address;
 		std::size_t registers = bytes.size() / 2;
@@ -409,6 +412,9 @@ private:
 	static ResultStatus WriteBitsWith(RegisterTable table, uint16 address, std::size_t quantity, Bit bit) {
 		if (table != RegisterTable::Coil) {
 			return ResultStatus::accessError;
+		}
+		if (quantity == 0) {
+			return ResultStatus::badAddress;
 		}
 
 		std::size_t start = address;
