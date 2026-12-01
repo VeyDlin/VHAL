@@ -3,11 +3,16 @@
 #include "Descriptors.h"
 #include "SimAssert.h"
 #include "SimHost.h"
+#include "ScriptedFsdevAdapter.h"
 #include <array>
 #include <span>
 
 // Configuration: SET_CONFIGURATION with 0, a repeated and an unknown value, a configuration that fails half-way, the
 // GET_CONFIGURATION, GET_INTERFACE and SET_INTERFACE requests, and a bus reset while configured.
+
+
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
 
 
 namespace {
@@ -51,7 +56,9 @@ constexpr std::array<uint8, 18> WithUsbVersion(uint16 usbVersion) {
 constexpr std::array<uint8, 18> UsbTwoZeroDevice = WithUsbVersion(0x0200);
 
 
-void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
+// The adapter is any type with the scripted-host calls of the contract, the simulator or a port's register model.
+template<typename Adapter>
+void ExpectIn(Adapter& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::ok);
@@ -59,21 +66,24 @@ void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<co
 }
 
 
-void ExpectStall(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
+template<typename Adapter>
+void ExpectStall(Adapter& sim, const USBSetupBytes& setup) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::accessError);
 }
 
 
-void ConfigureTo(DeviceFixture& fixture) {
+template<typename Adapter>
+void ConfigureTo(DeviceFixtureOf<Adapter>& fixture) {
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 5, 5, 0x0000, 0)), ResultStatus::ok);
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 9, 1, 0x0000, 0)), ResultStatus::ok);
 }
 
 
+template<typename Adapter>
 void TestSetConfigurationValues() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -107,8 +117,9 @@ void TestSetConfigurationValues() {
 }
 
 
+template<typename Adapter>
 void TestBusResetWhileConfigured() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -123,8 +134,9 @@ void TestBusResetWhileConfigured() {
 }
 
 
+template<typename Adapter>
 void TestGetConfigurationAndStates() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -225,10 +237,17 @@ void TestBosNeedsUsbTwoZeroOne() {
 }
 
 
+template<typename Adapter>
+void RunAll() {
+	TestSetConfigurationValues<Adapter>();
+	TestBusResetWhileConfigured<Adapter>();
+	TestGetConfigurationAndStates<Adapter>();
+}
+
+
 int main() {
-	TestSetConfigurationValues();
-	TestBusResetWhileConfigured();
-	TestGetConfigurationAndStates();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	TestFailingOnConfiguredRollsBack();
 	TestBosNeedsUsbTwoZeroOne();
 	return SimTest::Finish("TestConfiguration");
