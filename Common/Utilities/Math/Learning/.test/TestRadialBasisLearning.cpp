@@ -86,6 +86,14 @@ using IQLearn = Learning::RadialBasisNetwork<+[] {
 }>;
 
 
+// The smallest network: four centres on one axis, float, with no learning, no weight bound and no freeze. Its three modules that are not
+// chosen take no space, so the network is its four weights and its output.
+using SmallestFloat = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<float>()
+		.Centres(4, -1.0f, 1.0f);
+}>;
+
+
 // The IQ24 network with the gain 200 at 1000 Hz: the setup type keeps the gain, so the step 0.2 is valid.
 using IQWideGain = Learning::RadialBasisNetwork<+[] {
 	return Learning::RadialBasisBuilder<IQ<24>>()
@@ -316,5 +324,6 @@ int main() {
 	CheckIQLearnStep();
 	CheckIQGainRange();
 	CheckIQStepAboveOne();
+	VHAL_CHECK(sizeof(SmallestFloat) == 4 * sizeof(float) + sizeof(float));
 	return VhalCheck::Finish("TestRadialBasisLearning");
 }

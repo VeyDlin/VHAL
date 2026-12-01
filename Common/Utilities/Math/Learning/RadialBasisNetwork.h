@@ -62,7 +62,9 @@ struct Freezable {};
 }
 
 
-// The member of a configuration that is not chosen. It has no size in the image of a class that holds it ([[no_unique_address]]).
+// The member of a configuration that is not chosen. It has no size in the image of a class that holds it ([[no_unique_address]]). Each
+// slot has its own type: two empty members of one type must have distinct addresses, so they would add bytes.
+template<int Slot>
 struct Absent {};
 
 
@@ -344,9 +346,9 @@ private:
 
 	std::array<ValueType, count> weights{};
 	ValueType output = ValueType(0);
-	[[no_unique_address]] std::conditional_t<learns, LearningState, Absent> learning;
-	[[no_unique_address]] std::conditional_t<bounded, ValueType, Absent> weightBound;
-	[[no_unique_address]] std::conditional_t<freezable, Setters::FreezeState, Absent> freeze;
+	[[no_unique_address]] std::conditional_t<learns, LearningState, Absent<0>> learning;
+	[[no_unique_address]] std::conditional_t<bounded, ValueType, Absent<1>> weightBound;
+	[[no_unique_address]] std::conditional_t<freezable, Setters::FreezeState, Absent<2>> freeze;
 
 
 public:
