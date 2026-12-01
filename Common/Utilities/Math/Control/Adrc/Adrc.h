@@ -69,6 +69,7 @@ private:
 	static_assert(IsFinite(settings.inputGain), "ADRC: InputGain must be finite");
 	static_assert(settings.inputGain == Type(0) || IsFinite(Type(1) / settings.inputGain), "ADRC: the reciprocal of InputGain must be finite");
 	static_assert(settings.controlBandwidth > Type(0) && settings.observerBandwidth > Type(0), "ADRC: the bandwidths must be positive");
+	static_assert(IsFinite(settings.controlBandwidth) && IsFinite(settings.observerBandwidth), "ADRC: the bandwidths must be finite");
 	static_assert(!isSecondOrder || settings.controlBandwidth <= std::numeric_limits<Type>::max() / settings.controlBandwidth, "ADRC: the second order gain wc squared must fit the number type");
 	static_assert(settings.frequency > 0, "ADRC: the tick rate must be positive");
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
 #include <concepts>
@@ -78,11 +79,13 @@ struct AdrcBuilder {
 
 
 	constexpr AdrcBuilder<Type, Tags..., AdrcTag::FirstOrder> FirstOrder() const {
+		Require<"ADRC: FirstOrder is given twice">(!Has<AdrcTag::FirstOrder>);
 		return AdrcBuilder<Type, Tags..., AdrcTag::FirstOrder>{settings};
 	}
 
 
 	constexpr AdrcBuilder<Type, Tags..., AdrcTag::SecondOrder> SecondOrder() const {
+		Require<"ADRC: SecondOrder is given twice">(!Has<AdrcTag::SecondOrder>);
 		return AdrcBuilder<Type, Tags..., AdrcTag::SecondOrder>{settings};
 	}
 
@@ -99,6 +102,7 @@ struct AdrcBuilder {
 	// The control bandwidth wc and the observer bandwidth wo, both positive, in 1/s.
 	constexpr AdrcBuilder<Type, Tags..., AdrcTag::Bandwidths> Bandwidths(Type control, Type observer) const {
 		Require<"ADRC: Bandwidths is given twice">(!Has<AdrcTag::Bandwidths>);
+		Require<"ADRC: Bandwidths must be finite">(IsFinite(control) && IsFinite(observer));
 		AdrcSettings<Type> next = settings;
 		next.controlBandwidth = control;
 		next.observerBandwidth = observer;
@@ -108,6 +112,8 @@ struct AdrcBuilder {
 
 	// The tick rate of the block, in hertz. Required.
 	constexpr AdrcBuilder<Type, Tags..., AdrcTag::FixedRate> FixedRate(std::uint32_t hertz) const {
+		Require<"ADRC: FixedRate is given twice">(!Has<AdrcTag::FixedRate>);
+		Require<"ADRC: FixedRate needs a rate above zero">(hertz > 0);
 		AdrcSettings<Type> next = settings;
 		next.frequency = hertz;
 		return AdrcBuilder<Type, Tags..., AdrcTag::FixedRate>{next};
