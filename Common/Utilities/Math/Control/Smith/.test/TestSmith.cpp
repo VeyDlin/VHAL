@@ -4,9 +4,13 @@
 #include <Utilities/Math/Signal/DelayLine.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
+#include <vector>
 
 
 // Host tests of the Smith predictor: a first-order nominal model, optionally with an integrator, and a delay line of the model's
@@ -249,6 +253,151 @@ void CheckSetterAcceptsTheRange() {
 }
 
 
+// The mismatched delay. The model lag is the one of the header, M(z) = z^-1 0.2 (z + 1) / (z - 0.6), with the model period in front. The
+// true delay is Dt periods and the predictor's nominal delay Dm, and the feedback is ym + (y - ymd) with y = z^-Dt ym and ymd = z^-Dm ym.
+// With a proportional gain K the closed loop is 1 + K (1 + z^-Dt - z^-Dm) M(z) = 0. Multiplying by z^(Dt+1) (z - 0.6) gives the
+// characteristic polynomial
+//   P(z) = z^(Dt+1) (z - 0.6) + 0.2 K (z + 1) (z^Dt + 1 - z^(Dt - Dm)).
+// For Dt = Dm the second part is 0.2 K (z + 1) z^Dt, so P = z^Dt (z^2 + (0.2 K - 0.6) z + 0.2 K). With K = 2 that quadratic has the complex
+// roots of modulus sqrt(0.4), which is inside the unit circle. The stability condition is that every root of P has modulus below one.
+// The roots are found numerically (Durand-Kerner, in double) and the check is on the largest modulus. With K = 2 and Dm = 4 the mismatch
+// Dt = 5 gives a largest modulus of about 1.0354, which is outside, so that loop is unstable; with K = 1 the same mismatch gives about
+// 0.9004, which is inside. The predictor is run against the recurrence of the same equations in plain arithmetic, so the characteristic
+// polynomial is tied to the code, not only to the roots.
+constexpr std::size_t MismatchTrueDelay = 5;
+constexpr std::size_t MismatchNominalDelay = 4;
+constexpr double MismatchGain = 2.0;
+
+
+using MismatchPid = PID::Controller<+[] {
+	return PID::Builder<double>()
+		.Proportional(2.0)
+		.FixedRate(10);
+}>;
+
+
+using MismatchLoop = Control::SmithPredictor<MismatchPid, +[] {
+	return Control::SmithBuilder<double>()
+		.MaxDelay(16)
+		.FirstOrder(1.0, 2.0)
+		.NominalDelay(4);
+}>;
+
+
+// The lag of the header, y[n] = 0.2 (x[n] + x[n-1]) + 0.6 y[n-1], in plain arithmetic: the model's and the plant's own recurrence.
+struct PlainLag {
+	double previous = 0.0;
+	double output = 0.0;
+
+
+	void Advance(double input) {
+		output = 0.2 * (input + previous) + 0.6 * output;
+		previous = input;
+	}
+};
+
+
+// The value pushed steps ticks ago: history holds one value per tick before the current one, zero before the first tick.
+double Delayed(const std::vector<double>& history, std::size_t steps) {
+	return steps <= history.size() ? history[history.size() - steps] : 0.0;
+}
+
+
+// The characteristic polynomial P(z) of the mismatched loop, by ascending power of z (the coefficient of z^p at index p).
+std::vector<double> MismatchCharacteristic(std::size_t trueDelay, std::size_t nominalDelay, double gain) {
+	std::vector<double> poly(trueDelay + 3, 0.0);
+	poly[trueDelay + 2] += 1.0;
+	poly[trueDelay + 1] += -0.6;
+
+	// 0.2 gain (z + 1) (z^Dt + 1 - z^(Dt - Dm)): a term c z^p gives 0.2 gain c (z^(p+1) + z^p).
+	const std::array<double, 3> coefficients{1.0, 1.0, -1.0};
+	const std::array<std::size_t, 3> powers{trueDelay, 0, trueDelay - nominalDelay};
+	for (std::size_t term = 0; term < 3; term++) {
+		poly[powers[term] + 1] += 0.2 * gain * coefficients[term];
+		poly[powers[term]] += 0.2 * gain * coefficients[term];
+	}
+	return poly;
+}
+
+
+// The largest modulus of the roots of a monic polynomial (ascending coefficients), by Durand-Kerner with 2000 Jacobi sweeps.
+double MaxRootModulus(const std::vector<double>& poly) {
+	const std::size_t degree = poly.size() - 1;
+	std::vector<std::complex<double>> roots(degree);
+	for (std::size_t i = 0; i < degree; i++) {
+		roots[i] = std::pow(std::complex<double>(0.4, 0.9), static_cast<double>(i));
+	}
+
+	for (int sweep = 0; sweep < 2000; sweep++) {
+		std::vector<std::complex<double>> next(degree);
+		for (std::size_t i = 0; i < degree; i++) {
+			std::complex<double> value(0.0, 0.0);
+			for (std::size_t p = degree + 1; p-- > 0;) {
+				value = value * roots[i] + poly[p];
+			}
+			std::complex<double> denominator(1.0, 0.0);
+			for (std::size_t j = 0; j < degree; j++) {
+				if (j != i) {
+					denominator *= roots[i] - roots[j];
+				}
+			}
+			next[i] = roots[i] - value / denominator;
+		}
+		roots = next;
+	}
+
+	double largest = 0.0;
+	for (const std::complex<double>& root : roots) {
+		largest = std::max(largest, std::abs(root));
+	}
+	return largest;
+}
+
+
+// The predictor's commands against the recurrence of the header, in lockstep for 100 ticks. Each side measures from its own plant, which
+// the side's own command drives, so the commands agree only while both follow the same equations. The mismatch makes the run grow to
+// about 33 (1.0354 to the power 100), so the tolerance is relative to that.
+void CheckMismatchedRecurrence() {
+	constexpr std::size_t ticks = 100;
+	constexpr double tolerance = 1e-9;
+
+	MismatchLoop loop;
+	loop.SetReference(1.0);
+
+	PlainLag refModel;
+	PlainLag refPlant;
+	std::vector<double> refModelHistory;
+	std::vector<double> refPlantHistory;
+
+	PlainLag plant;
+	std::vector<double> plantHistory;
+
+	for (std::size_t tick = 0; tick < ticks; tick++) {
+		const double refFeedback = refModel.output + (Delayed(refPlantHistory, MismatchTrueDelay) - Delayed(refModelHistory, MismatchNominalDelay));
+		const double refCommand = MismatchGain * (1.0 - refFeedback);
+		refModelHistory.push_back(refModel.output);
+		refPlantHistory.push_back(refPlant.output);
+		refModel.Advance(refCommand);
+		refPlant.Advance(refCommand);
+
+		const double command = loop.Resolve(Delayed(plantHistory, MismatchTrueDelay));
+		plantHistory.push_back(plant.output);
+		plant.Advance(command);
+
+		VHAL_CHECK_NEAR(command, refCommand, tolerance);
+	}
+}
+
+
+// The roots. With K = 2 and Dm = 4 the matched loop (Dt = 4) has the quadratic's roots of modulus sqrt(0.4), exactly. The mismatch of one
+// period (Dt = 5) is unstable, and with K = 1 the same mismatch is stable: the criterion separates the two cases.
+void CheckMismatchedRoots() {
+	VHAL_CHECK_NEAR(MaxRootModulus(MismatchCharacteristic(4, 4, 2.0)), std::sqrt(0.4), 1e-6);
+	VHAL_CHECK(MaxRootModulus(MismatchCharacteristic(MismatchTrueDelay, MismatchNominalDelay, MismatchGain)) > 1.0);
+	VHAL_CHECK(MaxRootModulus(MismatchCharacteristic(MismatchTrueDelay, MismatchNominalDelay, 1.0)) < 1.0);
+}
+
+
 }
 
 
@@ -269,6 +418,8 @@ int main() {
 	CheckBoundaryBuilds<double>();
 	CheckSetterAcceptsTheRange<float>();
 	CheckSetterAcceptsTheRange<double>();
+	CheckMismatchedRecurrence();
+	CheckMismatchedRoots();
 
 	return VhalCheck::Finish("TestSmith");
 }
