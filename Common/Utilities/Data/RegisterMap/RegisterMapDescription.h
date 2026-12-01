@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/DataTypes.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
@@ -240,12 +241,9 @@ struct RegisterMapChain {
 	// The declaration index of the entry with the id given, or the count when no entry has it.
 	static constexpr std::size_t IndexOfId(uint16 id) {
 		constexpr std::array<uint16, count> ids = Ids();
-		for (std::size_t index = 0; index < count; index++) {
-			if (ids[index] == id) {
-				return index;
-			}
-		}
-		return count;
+		return TypeList::IndexWhereItem(ids, [id](uint16 value) {
+			return value == id;
+		});
 	}
 
 
