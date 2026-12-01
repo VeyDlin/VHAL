@@ -54,6 +54,7 @@ int Run(const char* testName) {
 		TestIsochronousHaltRules<Fixture>();
 	}
 	TestSetupRules<Fixture>();
+	TestEp0StallAbandonsStageRules<Fixture>();
 	TestCloseAbandonsTransfers<Fixture>();
 	TestSuspendResumeAndFrames<Fixture>();
 	TestHostRequestsUnarmedEndpoint<Fixture>();

@@ -137,4 +137,57 @@ void TestSetupRules() {
 }
 
 
+// A stall of endpoint 0 while a control stage is armed abandons that stage. The host's next token on it gets STALL, not the armed
+// data, and the next SETUP clears the halt, so the host's tokens are answered again and no longer STALLed. Only the host's answers
+// are checked.
+template<typename Fixture>
+void TestEp0StallAbandonsStageRules() {
+	using Sim = typename Fixture::Adapter;
+	Sim sim;
+	EventLog<Sim> log;
+	Attach(sim, log);
+	Prepare(sim);
+
+	// An armed IN stage on 0x80: the stall takes the host's IN, and the armed data is not delivered.
+	std::array<uint8, 64> payload = {};
+	std::array<uint8, 256> host = {};
+	uint32 hostCount = 0;
+	SIM_EXPECT_EQ(sim.StartInTransfer(0x80, payload, false), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.Stall(0x00), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.HostIn(0x80, host, hostCount), ResultStatus::accessError);
+	SIM_EXPECT_EQ(sim.HostOut(0x00, std::span<const uint8>()).Error(), ResultStatus::accessError);
+
+	// The SETUP clears the halt. Nothing is armed, so the host's IN and OUT are not answered with data or STALL.
+	sim.InjectSetup(USBSetupBytes());
+	SIM_EXPECT_EQ(sim.HostIn(0x80, host, hostCount), ResultStatus::notReady);
+	SIM_EXPECT_EQ(sim.HostOut(0x00, std::span<const uint8>()).Error(), ResultStatus::notReady);
+
+	// A new IN stage is delivered, so the halt is gone, and it delivers its own eight bytes only: none of the abandoned stage is left.
+	std::array<uint8, 8> fresh = { 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5 };
+	SIM_EXPECT_EQ(sim.StartInTransfer(0x80, fresh, false), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.HostIn(0x80, host, hostCount), ResultStatus::ok);
+	SIM_EXPECT_EQ(hostCount, 8);
+
+	// The stall abandons an armed IN stage for good: when the halt is lifted with ClearStall(), the host's IN is NAKed, and the
+	// abandoned data does not come out.
+	SIM_EXPECT_EQ(sim.StartInTransfer(0x80, payload, false), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.Stall(0x00), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.HostIn(0x80, host, hostCount), ResultStatus::accessError);
+	SIM_EXPECT_EQ(sim.ClearStall(0x80), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.HostIn(0x80, host, hostCount), ResultStatus::notReady);
+
+	// An armed OUT stage on 0x00 is abandoned the same way: the host's OUT gets STALL, and the SETUP clears it.
+	std::array<uint8, 8> buffer = {};
+	std::array<uint8, 8> outData = {};
+	SIM_EXPECT_EQ(sim.StartOutTransfer(0x00, buffer), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.Stall(0x00), ResultStatus::ok);
+	SIM_EXPECT_EQ(sim.HostOut(0x00, outData).Error(), ResultStatus::accessError);
+
+	// The SETUP clears the halt, and nothing is armed, so the host's OUT is NAKed. The toggle of the OUT stage after a SETUP is the
+	// stage-start rule's, so no data is sent here.
+	sim.InjectSetup(USBSetupBytes());
+	SIM_EXPECT_EQ(sim.HostOut(0x00, std::span<const uint8>()).Error(), ResultStatus::notReady);
+}
+
+
 }
