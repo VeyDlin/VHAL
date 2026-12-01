@@ -168,6 +168,7 @@ The cost of the predictor on top of the PID alone with the same controller, at `
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
 | Smallest: first order, a delay of four periods, proportional (float) | 176 | 96 | 208 | 96 |
+| Typical: first order, a delay of four periods, proportional-integral (float) | 188 | 96 | 220 | 96 |
 | Largest: integrator, run-time delay setter, proportional-integral (float) | 264 | 112 | 328 | 112 |
 
 The RAM includes the delay line (`MaxDelay` floats: 64 bytes for float at 16 periods) and the state of the sections and the PID. The IQ

@@ -179,6 +179,7 @@ single-precision FPU.
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
 | One state, float, scalar `Update` (smallest) | 108 | 8 | 1216 | 8 |
+| Typical: two states, one input, one output, state feedback, float | 212 | 16 | 2520 | 16 |
 | Four states, two inputs, two outputs, feedback and reference, float (largest) | 692 | 64 | 2940 | 64 |
 | Four states, two inputs, two outputs, feedback and reference, double | 1224 | 128 | 5152 | 128 |
 

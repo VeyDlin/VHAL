@@ -184,7 +184,8 @@ at `-Os`, in bytes (text and RAM):
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
 | Smallest: the two gains as given, fixed rate (float) | 112 | 16 | 3824 | 16 |
-| Largest: perturbation bound, output limits, output rate limit (float) | 200 | 32 | 3952 | 32 |
+| Typical: perturbation bound and output limits, no rate limit (float) | 144 | 24 | 3868 | 24 |
+| Largest: perturbation bound, output limits, output rate limit (float) | 196 | 32 | 3952 | 32 |
 
 The Cortex-M4 rows are hard float (FPv4-SP, the hard ABI) and take the hardware square root; the Cortex-M0+ rows have no FPU, so the
 arithmetic and the square root are software.
