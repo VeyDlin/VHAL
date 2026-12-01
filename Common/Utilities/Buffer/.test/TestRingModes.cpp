@@ -86,6 +86,29 @@ void MutableAccessInPlace() {
 }
 
 
+// Emplace builds the element in its slot: fill sees the free slot, the write is kept, and a full ring refuses without calling fill.
+template <RingAccess Access>
+void EmplaceInPlace() {
+	RingBuffer<uint8, 2, Memory::Inside, Access> ring;
+	uint32 calls = 0;
+	VHAL_CHECK_EQ(ring.Emplace([&](uint8& slot) {
+		slot = 7;
+		calls++;
+	}), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Emplace([&](uint8& slot) {
+		slot = 8;
+		calls++;
+	}), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Emplace([&](uint8& slot) {
+		slot = 9;
+		calls++;
+	}), ResultStatus::filled);
+	VHAL_CHECK_EQ(calls, 2u);
+	VHAL_CHECK_EQ(*ring.Front(), static_cast<uint8>(7));
+	VHAL_CHECK_EQ(*ring.Peek(1), static_cast<uint8>(8));
+}
+
+
 template <RingAccess Access>
 void DropInEveryMode() {
 	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> ring;
@@ -333,6 +356,9 @@ int main() {
 
 	MutableAccessInPlace<RingAccess::locked>();
 	MutableAccessInPlace<RingAccess::callerLocked>();
+
+	EmplaceInPlace<RingAccess::locked>();
+	EmplaceInPlace<RingAccess::callerLocked>();
 
 	CapacityIsNInEveryMode<RingAccess::locked>();
 	CapacityIsNInEveryMode<RingAccess::singleWriter>();

@@ -119,6 +119,30 @@ public:
 	}
 
 
+	// Producer: builds the element in its slot. fill is called with the free slot, and the slot is published when fill returns, so no
+	// element is built outside the ring. Returns filled when the ring is full, and notReady when it is not ready. fill runs inside the
+	// critical section of a locked ring, so it must not call the ring. Offered in the locked and callerLocked modes only.
+	template <typename Fill>
+	ResultStatus Emplace(Fill&& fill) requires(Access != RingAccess::singleWriter) {
+		if (!storage.Ready()) {
+			return ResultStatus::notReady;
+		}
+
+		EnterSection();
+		uint16 writeSlot = 0;
+		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
+			LeaveSection();
+			return ResultStatus::filled;
+		}
+
+		fill(storage.Data()[writeSlot]);
+		cursor.template Produce<BufferSize>(writeSlot, 1);
+		LeaveSection();
+
+		return ResultStatus::ok;
+	}
+
+
 	// Producer: pushes the element that the pointer points to. A null pointer is an error.
 	ResultStatus Push(const ElementType* const inElement) {
 		if (!inElement) {
