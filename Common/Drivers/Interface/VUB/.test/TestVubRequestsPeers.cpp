@@ -678,6 +678,28 @@ void TestResetDropsQueuedFiresOfThePeer() {
 }
 
 
+// A cancel queued to the peer is dropped with the reset: the request was sent before it, so the reset settles it with noConnection, and no
+// CANCEL packet goes to the peer after the reset.
+void TestResetDropsQueuedCancelOfThePeer() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	freedFinals = 0;
+	freedResult = ResultStatus::ok;
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnFreedFinal>(1, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT((handle.Cancel<PeerCommand::start>(1, sent.Value()) == ResultStatus::ok));
+	layer.ResetPeer(1);
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT(freedFinals == 1);
+	SIM_EXPECT(freedResult == ResultStatus::noConnection);
+}
+
+
 // A fire queued to the peer before the reset is dropped, and a fire queued after it, to the peer that takes the index, is sent.
 void TestResetDoesNotDropFiresQueuedAfterIt() {
 	QueuedPeerTable layer;
@@ -724,6 +746,7 @@ int main() {
 	TestCancelNamesItsPeer();
 	TestResetSettlesQueuedRequestOfThePeer();
 	TestResetDropsQueuedFiresOfThePeer();
+	TestResetDropsQueuedCancelOfThePeer();
 	TestResetDoesNotDropFiresQueuedAfterIt();
 	TestResetClosesTicketsOfThePeer();
 	TestFreedPeerClosesItsRequest();
