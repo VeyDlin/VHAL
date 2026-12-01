@@ -19,8 +19,8 @@
 // z(t) = z* + (z0 - z*) e^(-a t), which the block must reproduce: the block steps the solution exactly over one tick at the held speed,
 // so the closed form is the reference of each tick. The reference is in double.
 //
-// Bound, derived before the run. The torque is sigma0 z + sigma1 (v - a z) + Fv v. The largest terms are sigma0 z (about 1 N m,
-// since |z| = F_S / sigma0 at most is 2e-5 turn) and sigma1 (v - a z) (at most 632 times 1 turn/s). Each float operation contributes a
+// Bound, derived before the run. The torque is sigma0 z + sigma1 (v - a z) + Fv v. The largest terms are sigma0 z (2 N m at most, since
+// |z| = F_S / sigma0 is 2e-5 turn, so sigma0 |z| = F_S = 2 N m) and sigma1 (v - a z) (at most 632 times 1 turn/s). Each float operation contributes a
 // relative rounding of u = 2^-24 (6e-8), about eight of them touch a term of size 632, and the exponential's 1e-6 relative error is
 // multiplied by e^(-a h), which is at most e^(-0.05) in the transient and zero after the switch. So the error is at most about
 // 632 * 8 * 6e-8 = 3e-4 N m; the checks allow 3e-4 N m, which is the bound written here before the run.
@@ -28,7 +28,7 @@ namespace {
 
 
 constexpr float sigma0F = 1.0e5f;
-constexpr float sigma1F = 632.4555f;
+constexpr float sigma1F = 632.46f;
 constexpr float viscousF = 0.4f;
 constexpr float coulombF = 1.0f;
 constexpr float staticF = 2.0f;
@@ -42,7 +42,7 @@ using Lugre = Compensation::Friction<+[] {
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
 		.Stribeck(2.0f, 0.01f, 2)
-		.LuGre(1.0e5f, 632.4555f)
+		.LuGre(1.0e5f, 632.46f)
 		.FixedRate(1000);
 }>;
 

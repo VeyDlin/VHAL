@@ -125,5 +125,11 @@ int main() {
 		VHAL_CHECK(setter.SetCoulomb(1.0e300) == ResultStatus::outOfRange);
 	}
 
+	// The state is per module: a Coulomb-only compensation holds one float, the Coulomb torque, and a Coulomb compensation with a band
+	// holds two floats. The sizes are measured on the host, where float and int are 4 bytes, the same as on every target of the library.
+	VHAL_CHECK(sizeof(Coulomb) == 4);
+	VHAL_CHECK(sizeof(CoulombViscous) == 8);
+	VHAL_CHECK(sizeof(CoulombBand) == 8);
+
 	return VhalCheck::Finish("TestFriction");
 }

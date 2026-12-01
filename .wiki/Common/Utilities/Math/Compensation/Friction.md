@@ -115,7 +115,7 @@ float FeedforwardCurrent(const Friction& friction, float speedTurns, float torqu
     F(v) = Fc + (Fs - Fc) exp(-|v / vs|^delta)
     tau  = F(v) s(v) + Fv v
 
-`Fs` is the static torque, N m, `vs` the Stribeck speed in turns/s, and `delta` the exponent, an `int` that must be 1 or 2. Any other exponent is refused at build time with `Friction: Stribeck exponent must be 1 or 2`. The equation is Olsson's static model with the Stribeck curve (thesis, Eq. (2.6) and (2.7), printed p. 28, and the static form (3.3), printed p. 47), with the sign `s(v)` smoothed by the band as above. Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eq. (4), printed p. 420) give the same curve with `delta = 2`, and that is the value of the owner's configuration. `delta = 1` is the exponential form that the thesis lists with Tustin (1947), printed p. 28. The thesis does not prescribe a value: it says the choice depends on the application and comes from simple experiments (printed p. 28).
+`Fs` is the static torque, N m, `vs` the Stribeck speed in turns/s, and `delta` the exponent, an `int` that must be 1 or 2. Any other exponent is refused at build time with `Friction: Stribeck exponent must be 1 or 2`. The equation is Olsson's static model with the Stribeck curve (thesis, Eq. (2.6) and (2.7), printed p. 28, and the static form (3.3), printed p. 47), with the sign `s(v)` smoothed by the band as above. Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eq. (4), printed p. 420) give the same curve with `delta = 2`, the value the examples of this page use. `delta = 1` is the exponential form that the thesis lists with Tustin (1947), printed p. 28. The thesis does not prescribe a value: it says the choice depends on the application and comes from simple experiments (printed p. 28).
 
 ```cpp
 #include <Utilities/Math/Compensation/Friction/Friction.h>
@@ -157,7 +157,7 @@ using FrictionLuGre = Compensation::Friction<+[] {
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
 		.Stribeck(2.0f, 0.01f, 2)
-		.LuGre(1.0e5f, 632.4555f)
+		.LuGre(1.0e5f, 632.46f)
 		.FixedRate(1000);
 }>;
 
@@ -178,7 +178,7 @@ using FrictionLuGre = Compensation::Friction<+[] {
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
 		.Stribeck(2.0f, 0.01f, 2)
-		.LuGre(1.0e5f, 632.4555f)
+		.LuGre(1.0e5f, 632.46f)
 		.FixedRate(1000);
 }>;
 
@@ -202,13 +202,23 @@ The bristle's float error is covered by the test: a constant-speed transient and
 
 ## Size
 
-The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM is zero in every row: the friction block has no state of its own, and the Stribeck curve uses no library that reserves RAM.
+The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM column is the data and bss of the image, and it is zero in every row: the friction object is not a static, so its state is not in the image, and the Stribeck curve uses no library that reserves RAM.
 
-| Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) | RAM |
+The state of an instance is the state of its modules: the Coulomb torque, the viscous coefficient, the band width, the Stribeck static torque, speed and exponent, and the LuGre sigmas, tick and bristle. A module the configuration does not have takes no bytes. The sizes below are `sizeof` of the instance, measured on the host, where `float` and `int` are 4 bytes as on every target.
+
+| Configuration | Instance (bytes) |
+|---|---|
+| `Coulomb(1.0f)` | 4 |
+| `Viscous(0.4f)` | 4 |
+| `Coulomb(1.0f).Viscous(0.4f)` or `Coulomb(1.0f).Band(0.5f)` | 8 |
+| `Coulomb(1.0f).Stribeck(2.0f, 0.01f, 2)` | 16 |
+| `Coulomb(1.0f).Viscous(0.4f).Stribeck(2.0f, 0.01f, 2).LuGre(1.0e5f, 632.46f).FixedRate(1000)` | 36 |
+
+| Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) | RAM (image) |
 |---|---|---|---|---|
 | `Coulomb(0.01f)` | 60 | 756 | 1432 | 0 |
 | `Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f)` | 88 | 768 | 1440 | 0 |
 | `Coulomb(0.01f).Stribeck(0.015f, 1.0f, 2)` | 304 | 1164 | 3140 | 0 |
-| `Coulomb(1.0f).Viscous(0.4f).Stribeck(2.0f, 0.01f, 2).LuGre(1.0e5f, 632.4555f).FixedRate(1000)` | 476 | 1376 | 3352 | 0 |
+| `Coulomb(1.0f).Viscous(0.4f).Stribeck(2.0f, 0.01f, 2).LuGre(1.0e5f, 632.46f).FixedRate(1000)` | 476 | 1376 | 3352 | 0 |
 
-The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The LuGre module adds 172 bytes of hard-float text over the Stribeck row. Its RAM is not in the image: each instance holds one float for the bristle, which is the state the caller's object carries.
+The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The LuGre module adds 172 bytes of hard-float text over the Stribeck row. Its state is not in the image either: an instance of the last row is 36 bytes, the bristle among them, and the caller's object carries it.

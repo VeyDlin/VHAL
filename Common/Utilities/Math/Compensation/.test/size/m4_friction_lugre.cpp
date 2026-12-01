@@ -8,7 +8,7 @@ using Friction = Compensation::Friction<+[] {
 		.Coulomb(1.0f)
 		.Viscous(0.4f)
 		.Stribeck(2.0f, 0.01f, 2)
-		.LuGre(1.0e5f, 632.4555f)
+		.LuGre(1.0e5f, 632.46f)
 		.FixedRate(1000);
 }>;
 

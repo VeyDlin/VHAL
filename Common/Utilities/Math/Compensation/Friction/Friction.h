@@ -4,6 +4,7 @@
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
+#include <type_traits>
 
 
 namespace Compensation {
@@ -21,6 +22,9 @@ namespace Compensation {
 //
 // With the LuGre module the compensation is dynamic: the bristle is one state, stepped once per call of Compensate, which is one tick of
 // the FixedRate. The static equation is then not used, and the Band is refused, since the LuGre model has no sign term to smooth.
+//
+// The state is per module: a module the configuration does not have holds no field (the state of each is an empty type that takes no
+// bytes), so a Coulomb-only compensation holds only its Coulomb torque.
 template<auto Make>
 requires FrictionBuilderType<decltype(Make())>
 class Friction {
@@ -58,16 +62,42 @@ private:
 	static_assert(!hasRate || hasLuGre, "Friction: FixedRate needs LuGre");
 	static_assert(!hasRate || config.FixedRateValue() > 0, "Friction: FixedRate must be positive");
 
-	Real coulombTorque = config.CoulombValue();
-	Real viscousCoefficient = config.ViscousValue();
-	Real bandWidth = config.BandValue();
-	Real staticTorque = config.StaticValue();
-	Real stribeckSpeed = config.StribeckSpeedValue();
-	Real sigmaStiffness = config.Sigma0Value();
-	Real sigmaDamping = config.Sigma1Value();
-	Real tickSeconds = config.FixedRateValue() > 0 ? Real(1) / static_cast<Real>(config.FixedRateValue()) : Real(0);
-	int exponent = config.ExponentValue();
-	Real bristle = Real(0);
+	// A module the configuration does not have takes an Absent type: each slot has its own type, so the empty members do not share an
+	// address and take no bytes.
+	template<int Slot>
+	struct Absent {
+	};
+
+	struct CoulombState {
+		Real torque = config.CoulombValue();
+	};
+
+	struct ViscousState {
+		Real coefficient = config.ViscousValue();
+	};
+
+	struct BandState {
+		Real width = config.BandValue();
+	};
+
+	struct StribeckState {
+		Real staticTorque = config.StaticValue();
+		Real stribeckSpeed = config.StribeckSpeedValue();
+		int exponent = config.ExponentValue();
+	};
+
+	struct LuGreState {
+		Real sigmaStiffness = config.Sigma0Value();
+		Real sigmaDamping = config.Sigma1Value();
+		Real tickSeconds = config.FixedRateValue() > 0 ? Real(1) / static_cast<Real>(config.FixedRateValue()) : Real(0);
+		Real bristle = Real(0);
+	};
+
+	[[no_unique_address]] std::conditional_t<hasCoulomb, CoulombState, Absent<0>> coulombState{};
+	[[no_unique_address]] std::conditional_t<hasViscous, ViscousState, Absent<1>> viscousState{};
+	[[no_unique_address]] std::conditional_t<hasBand, BandState, Absent<2>> bandState{};
+	[[no_unique_address]] std::conditional_t<hasStribeck, StribeckState, Absent<3>> stribeckState{};
+	[[no_unique_address]] std::conditional_t<hasLuGre, LuGreState, Absent<4>> lugreState{};
 
 
 public:
@@ -77,9 +107,17 @@ public:
 	// The static friction torque to feed forward, N m, at a speed in turns per second.
 	constexpr Real Compensate(Real speed) const requires(!hasLuGre) {
 		if constexpr (hasStribeck) {
-			return Models::StribeckTorque<Real>(viscousCoefficient, coulombTorque, staticTorque, stribeckSpeed, exponent, speed, bandWidth);
+			return Models::StribeckTorque<Real>(
+				Viscous(),
+				Coulomb(),
+				stribeckState.staticTorque,
+				stribeckState.stribeckSpeed,
+				stribeckState.exponent,
+				speed,
+				Band()
+			);
 		} else {
-			return Models::StaticTorque<Real>(viscousCoefficient, coulombTorque, speed, bandWidth);
+			return Models::StaticTorque<Real>(Viscous(), Coulomb(), speed, Band());
 		}
 	}
 
@@ -87,20 +125,27 @@ public:
 	// The LuGre friction torque to feed forward, N m, at a speed in turns per second. Each call steps the bristle one tick at the held speed
 	// (the exact step of Models::LuGreBristleStep), then returns sigma0 z + sigma1 dz/dt + Fv v with dz/dt = v - a z.
 	Real Compensate(Real speed) requires hasLuGre {
-		const Real rate = Models::LuGreRate<Real>(sigmaStiffness, coulombTorque, staticTorque, stribeckSpeed, exponent, speed);
+		const Real rate = Models::LuGreRate<Real>(
+			lugreState.sigmaStiffness,
+			Coulomb(),
+			stribeckState.staticTorque,
+			stribeckState.stribeckSpeed,
+			stribeckState.exponent,
+			speed
+		);
 
-		bristle = Models::LuGreBristleStep<Real>(rate, speed, bristle, tickSeconds);
+		lugreState.bristle = Models::LuGreBristleStep<Real>(rate, speed, lugreState.bristle, lugreState.tickSeconds);
 
-		const Real bristleRate = speed - rate * bristle;
+		const Real bristleRate = speed - rate * lugreState.bristle;
 
-		return sigmaStiffness * bristle + sigmaDamping * bristleRate + viscousCoefficient * speed;
+		return lugreState.sigmaStiffness * lugreState.bristle + lugreState.sigmaDamping * bristleRate + Viscous() * speed;
 	}
 
 
 	// Sets the bristle to zero, the state of rest from rest. A NaN speed sets the bristle to NaN, and the state keeps it until Reset. Only a
 	// LuGre compensation has a bristle, so the method exists only with the LuGre module.
 	void Reset() requires hasLuGre {
-		bristle = Real(0);
+		lugreState.bristle = Real(0);
 	}
 
 
@@ -117,11 +162,11 @@ public:
 
 		const Real torque = Setters::ToNumber<Real>(value);
 
-		if (torque < coulombTorque) {
+		if (torque < Coulomb()) {
 			return ResultStatus::invalidParameter;
 		}
 
-		staticTorque = torque;
+		stribeckState.staticTorque = torque;
 		return ResultStatus::ok;
 	}
 
@@ -139,15 +184,19 @@ public:
 
 		const Real torque = Setters::ToNumber<Real>(value);
 
-		if (hasStribeck && torque > staticTorque) {
-			return ResultStatus::invalidParameter;
+		if constexpr (hasStribeck) {
+			if (torque > stribeckState.staticTorque) {
+				return ResultStatus::invalidParameter;
+			}
 		}
 
-		if (hasLuGre && !(torque > Real(0))) {
-			return ResultStatus::invalidParameter;
+		if constexpr (hasLuGre) {
+			if (!(torque > Real(0))) {
+				return ResultStatus::invalidParameter;
+			}
 		}
 
-		coulombTorque = torque;
+		coulombState.torque = torque;
 		return ResultStatus::ok;
 	}
 
@@ -160,7 +209,7 @@ public:
 		const ResultStatus status = CheckMagnitude(value);
 
 		if (status == ResultStatus::ok) {
-			viscousCoefficient = Setters::ToNumber<Real>(value);
+			viscousState.coefficient = Setters::ToNumber<Real>(value);
 		}
 
 		return status;
@@ -186,13 +235,42 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		bandWidth = width;
+		bandState.width = width;
 
 		return ResultStatus::ok;
 	}
 
 
 private:
+	// The configured module's value, or zero when the configuration does not have the module: a zero viscous term, a zero Coulomb torque
+	// and a zero band (the plain sign) leave the equation as the configuration means it.
+	constexpr Real Coulomb() const {
+		if constexpr (hasCoulomb) {
+			return coulombState.torque;
+		} else {
+			return Real(0);
+		}
+	}
+
+
+	constexpr Real Viscous() const {
+		if constexpr (hasViscous) {
+			return viscousState.coefficient;
+		} else {
+			return Real(0);
+		}
+	}
+
+
+	constexpr Real Band() const {
+		if constexpr (hasBand) {
+			return bandState.width;
+		} else {
+			return Real(0);
+		}
+	}
+
+
 	template<typename F>
 	static constexpr ResultStatus CheckMagnitude(F value) {
 		if (!(value >= F(0))) {
