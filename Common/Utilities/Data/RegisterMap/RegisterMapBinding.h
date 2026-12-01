@@ -367,7 +367,7 @@ struct RegisterMapBinding {
 	// Reads the bytes of the value with the id, from byteOffset.
 	template<ByteOrder order>
 	static ResultStatus ReadBytes(uint16 id, std::size_t byteOffset, std::span<uint8> out) {
-		return bound.VisitId(id, [&byteOffset, &out](auto& entry) {
+		return VisitSorted(id, [&byteOffset, &out](auto& entry) {
 			return RegisterMapReadEntry<order>(entry, entry.source, byteOffset, out);
 		});
 	}
@@ -376,7 +376,7 @@ struct RegisterMapBinding {
 	// Writes bytes to the value with the id, at byteOffset. A write is all or nothing for the value.
 	template<ByteOrder order>
 	static ResultStatus WriteBytes(uint16 id, std::size_t byteOffset, std::span<const uint8> bytes) {
-		return bound.VisitId(id, [&byteOffset, &bytes](auto& entry) {
+		return VisitSorted(id, [&byteOffset, &bytes](auto& entry) {
 			return RegisterMapApplyWrite<order>(entry, entry.source, byteOffset, bytes);
 		});
 	}
@@ -406,6 +406,13 @@ struct RegisterMapBinding {
 			}
 		}
 		return ResultStatus::ok;
+	}
+
+
+	// Calls action with the value of the id, found by the sorted lookup of IndexOf. An id the map does not have is a bad address.
+	template<typename Action>
+	static ResultStatus VisitSorted(uint16 id, Action action) {
+		return bound.VisitIndex(IndexOf(id), action);
 	}
 
 
@@ -442,7 +449,7 @@ private:
 	// pass has checked, and runs no check again.
 	template<ByteOrder order, bool apply>
 	static ResultStatus RecordStatus(const ByteRecord& record) {
-		return bound.VisitId(record.id, [&record](auto& entry) {
+		return VisitSorted(record.id, [&record](auto& entry) {
 			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
 			if constexpr (apply) {
 				return RegisterMapStoreWhole<order, Value>(entry.source, record.bytes);
