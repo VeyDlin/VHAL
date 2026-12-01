@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Builder.h>
@@ -119,14 +120,9 @@ namespace PllDetail {
 
 
 // The input of a PLL with the feedforward module: a value, and no field at all without it.
-template<typename Type, bool On>
+template<typename Type>
 struct Feedforward {
 	Type value = Type(0);
-};
-
-
-template<typename Type>
-struct Feedforward<Type, false> {
 };
 
 
@@ -153,7 +149,7 @@ class Pll {
 	Type twoDampingRate = Type(2) * config.damping * initialRate;
 	Type rateSquared = initialRate * initialRate;
 
-	[[no_unique_address]] PllDetail::Feedforward<Type, feedforward> input;
+	[[no_unique_address]] OptionalStage<feedforward, PllDetail::Feedforward<Type>> input;
 
 
 public:

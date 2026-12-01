@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Builder.h>
@@ -103,20 +104,13 @@ T CubeRoot(T value) {
 
 // The state of the second order: the gain of its middle power term and the estimate of the second derivative. The first order has
 // neither, so its differentiator has no such field and no code for it.
-template<std::floating_point T, bool HasSecond>
+template<std::floating_point T>
 struct Curvature {
 	T middleGain;
 	T second = T(0);
 
 
 	explicit constexpr Curvature(T bound) : middleGain(T(1.5) * SquareRoot<T>(bound)) {
-	}
-};
-
-
-template<std::floating_point T>
-struct Curvature<T, false> {
-	explicit constexpr Curvature(T) {
 	}
 };
 
@@ -141,7 +135,7 @@ class Levant {
 	Type signGain = LevantSignRatio<Type>() * config.lipschitz;
 	Type signal = Type(0);
 	Type derivative = Type(0);
-	[[no_unique_address]] LevantDetail::Curvature<Type, config.order == 2> curvature{ config.lipschitz };
+	[[no_unique_address]] OptionalStage<config.order == 2, LevantDetail::Curvature<Type>> curvature{ config.lipschitz };
 
 
 public:

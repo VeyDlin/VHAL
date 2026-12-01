@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Math/Estimation/Kalman/SteadyState.h>
 #include <Utilities/Math/Matrix/Matrix.h>
@@ -17,27 +18,17 @@
 namespace Estimation {
 
 
-// The control input stage: the matrix B of N by K. With no control input there is no member, and the stage is empty.
+// The control input stage: the matrix B of N by K. With no control input the model holds an empty stage (OptionalStage).
 template<MatrixScalar T, std::size_t N, std::size_t K>
 struct KalmanControl {
 	Matrix<N, K, T> matrix;
 };
 
 
-template<MatrixScalar T, std::size_t N>
-struct KalmanControl<T, N, 0> {
-};
-
-
-// The steady gain stage: the constant gain of N by M when the model is steady. Without SteadyState there is no member, and the stage is empty.
-template<MatrixScalar T, std::size_t N, std::size_t M, bool Steady>
+// The steady gain stage: the constant gain of N by M. A model that is not steady holds an empty stage (OptionalStage).
+template<MatrixScalar T, std::size_t N, std::size_t M>
 struct KalmanSteady {
 	Matrix<N, M, T> gain;
-};
-
-
-template<MatrixScalar T, std::size_t N, std::size_t M>
-struct KalmanSteady<T, N, M, false> {
 };
 
 
@@ -58,8 +49,8 @@ struct KalmanModel {
 	Matrix<N, N, T> process;
 	Matrix<M, N, T> measurement;
 	Matrix<M, M, T> measurementNoise;
-	[[no_unique_address]] KalmanControl<T, N, K> control;
-	[[no_unique_address]] KalmanSteady<T, N, M, Steady> steadyGain;
+	[[no_unique_address]] OptionalStage<(K > 0), KalmanControl<T, N, K>> control;
+	[[no_unique_address]] OptionalStage<Steady, KalmanSteady<T, N, M>> steadyGain;
 
 
 	// The control input matrix B, of N rows and Inputs columns. It is set once: a model that has a control input has no second one.
@@ -82,7 +73,7 @@ struct KalmanModel {
 	constexpr KalmanModel<T, N, M, K, Joseph, true> SteadyState(T tolerance = T(1e-6)) const requires (!Steady) {
 		Require<"Kalman: the steady-state tolerance must be above zero">(tolerance > T(0));
 		return KalmanModel<T, N, M, K, Joseph, true>{ transition, process, measurement, measurementNoise, control,
-			KalmanSteady<T, N, M, true>{ SteadyStateDetail::Gain<T, N, M>(transition, process, measurement, measurementNoise, tolerance) } };
+			KalmanSteady<T, N, M>{ SteadyStateDetail::Gain<T, N, M>(transition, process, measurement, measurementNoise, tolerance) } };
 	}
 };
 

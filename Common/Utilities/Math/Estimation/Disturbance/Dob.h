@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Builder.h>
@@ -94,14 +95,9 @@ namespace DobDetail {
 
 
 // The state of the second-order stage: a value only when the order is 2.
-template<typename Type, bool On>
+template<typename Type>
 struct Stage {
 	Type value = Type(0);
-};
-
-
-template<typename Type>
-struct Stage<Type, false> {
 };
 
 
@@ -130,7 +126,7 @@ class Dob {
 	Type previousCommand = Type(0);
 	Type first = Type(0);
 
-	[[no_unique_address]] DobDetail::Stage<Type, secondOrder> second;
+	[[no_unique_address]] OptionalStage<secondOrder, DobDetail::Stage<Type>> second;
 
 
 public:

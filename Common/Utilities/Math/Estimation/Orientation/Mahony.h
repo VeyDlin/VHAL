@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Builder.h>
@@ -81,14 +82,9 @@ namespace MahonyDetail {
 
 
 // The estimated bias of the gyro, in rad/s. A value of zero size without the module.
-template<typename Type, bool On>
+template<typename Type>
 struct Bias {
 	ColumnVector<3, Type> value{};
-};
-
-
-template<typename Type>
-struct Bias<Type, false> {
 };
 
 
@@ -112,7 +108,7 @@ class Mahony {
 	Type proportional = config.proportional;
 	Type integral = config.integral;
 
-	[[no_unique_address]] MahonyDetail::Bias<Type, hasBias> gyroBias;
+	[[no_unique_address]] OptionalStage<hasBias, MahonyDetail::Bias<Type>> gyroBias;
 
 
 public:

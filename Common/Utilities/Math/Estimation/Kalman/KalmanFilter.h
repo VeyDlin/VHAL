@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/CompileTime/OptionalStage.h>
 #include <Utilities/Math/Estimation/Kalman/KalmanBuilder.h>
 #include <Utilities/Math/Matrix/Cholesky.h>
 #include <Utilities/Math/Matrix/Matrix.h>
@@ -64,7 +65,7 @@ ResultStatus CheckNoise(const Matrix<Size, Size, T>& noise, bool allowZero) {
 
 // The covariance and the noise matrices of a running filter. A steady filter has none of them: its gain is a constant of its type and its
 // noise cannot be set, so the stage is empty and takes no storage.
-template<MatrixScalar T, std::size_t N, std::size_t M, bool Running>
+template<MatrixScalar T, std::size_t N, std::size_t M>
 struct KalmanRunning {
 	Matrix<N, N, T> covariance;
 	Matrix<N, N, T> processNoise;
@@ -75,13 +76,6 @@ struct KalmanRunning {
 		covariance{},
 		processNoise{ process },
 		measurementNoise{ measurement } {
-	}
-};
-
-
-template<MatrixScalar T, std::size_t N, std::size_t M>
-struct KalmanRunning<T, N, M, false> {
-	constexpr KalmanRunning(const Matrix<N, N, T>&, const Matrix<M, M, T>&) {
 	}
 };
 
@@ -102,7 +96,7 @@ class Kalman {
 
 	ColumnVector<stateSize, Type> state;
 	Matrix<stateSize, measurementSize, Type> gain;
-	[[no_unique_address]] KalmanDetail::KalmanRunning<Type, stateSize, measurementSize, !Config::steady> running{
+	[[no_unique_address]] OptionalStage<!Config::steady, KalmanDetail::KalmanRunning<Type, stateSize, measurementSize>> running{
 		config.process, config.measurementNoise };
 
 
