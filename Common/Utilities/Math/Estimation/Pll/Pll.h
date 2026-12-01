@@ -2,38 +2,55 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Setters.h>
+#include <Utilities/Math/Turns.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
-#include <cstddef>
 
 
-// A second-order phase-locked loop: the angle and the speed of a measured angle, in turns and turns per second. The loop is the
-// normalized second-order loop: with the error e = theta_measured - theta_hat (wrapped to the half turn), the estimates follow
+// A second-order phase-locked loop: the angle and the speed of a measured angle, in turns and turns per second. The angle is kept in
+// [0, 1) turns, the range of an encoder measurement, so a float angle does not lose resolution as the rotor turns. The error is the
+// difference of two values in [0, 1), reduced to [-1/2, 1/2] by Turns::WrapTurns: the estimate follows the short way round the cycle.
+//
+// The continuous loop, with the error e = theta_measured - theta_hat (wrapped), is
 //
 //     theta_hat' = omega_hat + 2 zeta wn e
 //     omega_hat' = wn^2 e + a_ff
 //
 // where wn = 2 pi fn is the natural frequency in rad/s, zeta the damping, and a_ff the acceleration feedforward (a module of the
-// builder, zero otherwise). The error transfer of the loop without feedforward is s^2 / (s^2 + 2 zeta wn s + wn^2), so a ramp in
-// angle with constant acceleration a leaves the steady error a / wn^2 (Best, Phase-Locked Loops: Design, Simulation, and
-// Applications, 7th ed., McGraw-Hill, 2016, ch. 2, the second-order loop; Gardner, Phaselock Techniques, 3rd ed., Wiley, 2005,
-// ch. 4, the damping and the natural frequency).
+// builder, zero otherwise). The discrete form is the explicit Euler step with the sampling period Ts = 1 / rate, taken with the speed
+// before the update:
 //
-// The discrete form is the explicit Euler step with the sampling period Ts = 1 / rate, taken with the speed before the update:
+//     e_k        = wrap(z_k - theta_k)                     (z_k in [0, 1), wrap to [-1/2, 1/2])
+//     theta_k+1  = wrapUnit(theta_k + Ts (omega_k + 2 zeta wn e_k))   (into [0, 1))
+//     omega_k+1  = omega_k + Ts (wn^2 e_k + a_ff,k)
 //
-//     e_k        = wrap(z_k - theta_k)
-//     theta_k+1  = theta_k + Ts (omega_k + 2 zeta wn e_k)
-//     omega_k+1  = omega_k + Ts (wn^2 e_k + a_ff)
+// Stability. Without the input and the wrap, with c = wn Ts, the recurrence of (theta, omega) is
 //
-// The error recurrence has the characteristic polynomial lambda^2 + a1 lambda + a0 with a0 = 1 - 2 zeta c + c^2 and a1 = -(2 - 2 zeta
-// c), where c = wn Ts. The Jury conditions give stability for every zeta at c below 2 zeta, and the builder refuses a loop outside
-// them. For a ramp the Euler step keeps the steady error exactly a / wn^2: the speed grows by a Ts per tick only when wn^2 e = a.
+//     theta_k+1 = (1 - 2 zeta c) theta_k + Ts omega_k
+//     omega_k+1 = omega_k - Ts wn^2 theta_k
 //
-// The angle is unwrapped: it counts the whole turns, so the measured angle and the estimate can differ by any number of turns. The
-// error is the short way round the cycle: every whole turn is removed (WrapHalfTurn), not one turn as Turns::WrapTurns does.
+// Its characteristic polynomial is p(lambda) = lambda^2 + a1 lambda + a0 with a1 = -(2 - 2 zeta c) and a0 = 1 - 2 zeta c + c^2. The
+// Jury conditions for a second-order real polynomial are p(1) > 0, p(-1) > 0 and |a0| < 1, which are derived here as follows:
+//
+//     p(1)  = 1 + a1 + a0 = c^2                 > 0       for c > 0
+//     p(-1) = 1 - a1 + a0 = c^2 - 4 zeta c + 4  > 0
+//     a0 < 1    <=>  c^2 - 2 zeta c < 0          <=>  c < 2 zeta
+//     a0 > -1   <=>  c^2 - 2 zeta c + 2 > 0
+//
+// The loop is stable exactly when c < 2 zeta, c^2 - 4 zeta c + 4 > 0 and c^2 - 2 zeta c + 2 > 0. For zeta = 0.707 the first is
+// wn Ts < 1.414. An undamped loop (zeta = 0) is never stable with the Euler step. The builder and the setters refuse a loop outside
+// the rule.
+//
+// Steady error of a ramp. Let the measured angle have a constant acceleration a, z_k = a (k Ts)^2 / 2. In steady state the error is
+// constant, so the speed increment is zero in the error term: omega_k+1 - omega_k = Ts (wn^2 e + a_ff) must equal the increment of the
+// true speed, a Ts. Without feedforward, e = a / wn^2 exactly; with a_ff = a, e = 0. The steady speed is a (k Ts + Ts / 2) - 2 zeta wn e.
+//
+// Step per tick. The estimate moves by Ts (omega + 2 zeta wn e) in one tick. With |e| <= 1/2 the move is below one turn when
+// |omega| < (1 - zeta c) / Ts = (1 - zeta c) rate, so one wrap of the angle is enough for any speed the loop can follow. The rate
+// and the speed are in turns per second.
 //
 // The builder is a chain of module calls. Bandwidth(hz, zeta) and FixedRate(hz) are required; Feedforward() adds the acceleration
-// input, and Controller<Make> has its setter for the input only then. Every message starts with "PLL: ".
+// input, and SetFeedforward is declared only then. Every message starts with "PLL: ".
 namespace Estimation {
 
 
@@ -54,17 +71,6 @@ constexpr bool PllLoopStable(T c, T zeta) {
 template<std::floating_point T>
 constexpr T PllAngularRate(T hertz) {
 	return T(6.283185307179586476925286766559) * hertz;
-}
-
-
-// The difference of two angles in turns, reduced to the half turn [-1/2, 1/2]: every whole turn is removed. The whole turns are the
-// truncation of the difference shifted by a half turn towards its sign, taken to 32 bits: the difference must be below 2^30 turns in
-// magnitude, which an encoder difference always is. A 32-bit conversion is the cheap one on a Cortex-M0+.
-template<std::floating_point T>
-constexpr T WrapHalfTurn(T difference) {
-	const T shifted = difference + (difference < T(0) ? T(-0.5) : T(0.5));
-	const T wholeTurns = static_cast<T>(static_cast<int32>(shifted));
-	return difference - wholeTurns;
 }
 
 
@@ -136,7 +142,7 @@ struct Feedforward<Type, false> {
 
 
 // A PLL whose configuration is the builder returned by Make: Pll<+[] { return PllBuilder<float>().Bandwidth(50.0f, 0.707f)
-// .FixedRate(10000); }>. Update takes the measured angle in turns once per tick.
+// .FixedRate(10000); }>. Update takes the measured angle in [0, 1) turns once per tick.
 template<auto (*Make)()>
 class Pll {
 	using Config = decltype(Make());
@@ -159,7 +165,7 @@ class Pll {
 
 
 public:
-	// The estimated angle in turns, unwrapped, and the estimated speed in turns per second, both for the next tick.
+	// The estimated angle in [0, 1) turns and the estimated speed in turns per second, both for the next tick.
 	Type Angle() const {
 		return angle;
 	}
@@ -170,7 +176,7 @@ public:
 	}
 
 
-	// The error of the last tick, wrapped to the half turn.
+	// The error of the last tick, wrapped to [-1/2, 1/2] turns.
 	Type Error() const {
 		return error;
 	}
@@ -193,23 +199,23 @@ public:
 	}
 
 
-	// Sets the estimated angle and speed, and clears the error.
+	// Sets the estimated angle and speed, and clears the error. The angle is wrapped into [0, 1) from [-1, 2).
 	void Reset(Type theta, Type omega) {
-		angle = theta;
+		angle = Turns::WrapUnit<Type>(theta);
 		speed = omega;
 		error = Type(0);
 	}
 
 
-	// One tick: the measured angle in turns.
+	// One tick: the measured angle in [0, 1) turns.
 	void Update(Type measured) {
-		error = WrapHalfTurn(measured - angle);
+		error = Turns::WrapTurns<Type>(measured - angle);
 		Type previousSpeed = speed;
 		Type acceleration = Type(0);
 		if constexpr (feedforward) {
 			acceleration = input.value;
 		}
-		angle += period * (previousSpeed + twoDampingRate * error);
+		angle = Turns::WrapUnit<Type>(angle + period * (previousSpeed + twoDampingRate * error));
 		speed += period * (rateSquared * error + acceleration);
 	}
 

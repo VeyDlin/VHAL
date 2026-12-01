@@ -1,4 +1,5 @@
 #include <Utilities/Math/Estimation/Pll/Pll.h>
+#include <Utilities/Math/Turns.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <cmath>
@@ -7,19 +8,25 @@
 // The bounds of this test are derived before the run.
 //
 // Loop: 50 Hz natural frequency, damping 0.707, rate 10 kHz. wn = 2 pi 50 = 314.159 rad/s, wn^2 = 98696.04, Ts = 1e-4 s, and
-// c = wn Ts = 0.0314159. The stability of the Euler error recurrence (the Jury conditions of lambda^2 + a1 lambda + a0) holds:
-// a0 = 1 - 2 zeta c + c^2 = 0.956587 lies in (-1, 1), and |a1| = 2 - 2 zeta c = 1.955565 is below 1 + a0 = 1.956587, the margin
-// being c^2 = 0.000987. The poles have modulus sqrt(a0) = 0.978, so 5000 ticks leave e^-111 of any transient.
+// c = wn Ts = 0.0314159. The stability rule of the loop holds: c < 2 zeta (1.414), c^2 - 4 zeta c + 4 > 0 and c^2 - 2 zeta c + 2 > 0
+// (the derivation is on the block's page). The poles have modulus sqrt(a0) = 0.978, so 5000 ticks leave e^-111 of any transient.
 //
-// Ramp: the input 0.5 a t^2 with a = 1000 turns/s^2. The steady error is e = a / wn^2 = 0.01013212 turns, exact for this Euler
-// scheme (the speed grows by a Ts per tick only when wn^2 e = a), and the steady speed is a k Ts + a Ts / 2 - 2 zeta wn e.
-// Double bound: 1e-9 turns (the error is 0.0101 turns; the positions are at most 125 turns, so the rounding is about 1e-13).
-// Float bound: 1e-4 turns over 1000 ticks, where the positions are at most 5 turns: one ulp is 4.8e-7, and the stable loop feeds
-// a few ulp per tick into the error, so the bound is 1 percent of the steady error.
+// Ramp: the input 0.5 a t^2 with a = 1000 turns/s^2, taken as its fraction. The steady error is e = a / wn^2 = 0.01013212 turns, exact
+// for this Euler scheme (the speed grows by a Ts per tick only when wn^2 e = a), and the steady speed is a k Ts + a Ts / 2 - 2 zeta wn e.
+// Double bound: 1e-9 turns for the error and 1e-6 turns/s for the speed (the fraction is below 1, so the rounding is about 1e-16).
+// Float bound: 1e-4 turns over 1000 ticks. A float in [0, 1) has a resolution of 2^-24 = 6e-8 turn, and the stable loop feeds a few
+// such roundings per tick into the error, so the bound is about 1000 times the rounding.
 //
-// Wrapped encoder: a ramp of 2 turns/s from 0.3 turns, measured as its fraction. The wrap of the error gives the short way
-// round, so the error is zero in steady state; the transient from the start (error 0.3 turns) decays by e^-111 in 0.5 s.
-// Double bound: 1e-6 turns after 0.5 s.
+// Constant speed: v = 1000 turns/s from the fraction 0.3, for 10^7 ticks, which is 10^6 turns. The loop has no steady error for a
+// constant speed, so after the transient (50000 ticks, e^-111 at 5000 ticks, the transient is gone) the error is the float rounding:
+// the bound is the short run's 1e-4 turns, and the angle is the fraction of the true angle to the same bound. The speed: the estimate
+// is omega_k = v - (e_k+1 - e_k) / Ts - 2 zeta wn e_k, so with |e| <= 1e-4 turn the speed is within 2e-4 / Ts + 2 zeta wn 1e-4 =
+// 2.0444 turns/s of v; the bound is 2.05 turns/s, and the test is the same bound for any run length. The angle must stay in [0, 1)
+// at every tick: that is the property that a float angle over 10^6 turns keeps its resolution.
+//
+// Wrapped encoder: a ramp of 2 turns/s from 0.3 turns, measured as its fraction, from the estimate 0 with zero speed. The error
+// is the short way round, and the transient (error 0.3 turns) decays by e^-111 in 5000 ticks.
+// Double bound: 1e-6 turns after 5000 ticks.
 
 
 namespace {
@@ -32,18 +39,22 @@ constexpr double twoPi = 6.283185307179586476925286766559;
 
 
 int main() {
-	// The stability predicate: the loop above is stable, and the loop at 3 kHz natural frequency is not (c = 1.885 > 2 zeta).
+	// The stability predicate: the loop above is stable, and the loop at 3 kHz natural frequency is not (c = 1.885 > 2 zeta), nor is
+	// the loop at 0.5 times the zeta-limit (c = 1.5 > 2 zeta), nor the undamped loop (zeta = 0, where c < 0 is needed).
 	static_assert(Estimation::PllLoopStable(0.0314159, 0.707));
 	static_assert(!Estimation::PllLoopStable(1.885, 0.707));
+	static_assert(!Estimation::PllLoopStable(1.5, 0.707));
+	static_assert(!Estimation::PllLoopStable(0.0314159, 0.0));
 	VHAL_CHECK(Estimation::PllLoopStable(0.0314159, 0.707));
 	VHAL_CHECK(!Estimation::PllLoopStable(1.885, 0.707));
+	VHAL_CHECK(!Estimation::PllLoopStable(1.5, 0.707));
+	VHAL_CHECK(!Estimation::PllLoopStable(0.0314159, 0.0));
 
-	// The difference reduced to the half turn: whole turns of any count are removed, and a half turn maps to -1/2.
-	VHAL_CHECK_NEAR(Estimation::WrapHalfTurn(0.7), -0.3, 1e-12);
-	VHAL_CHECK_NEAR(Estimation::WrapHalfTurn(-0.7), 0.3, 1e-12);
-	VHAL_CHECK_NEAR(Estimation::WrapHalfTurn(2.3), 0.3, 1e-12);
-	VHAL_CHECK_NEAR(Estimation::WrapHalfTurn(-3.25), -0.25, 1e-12);
-	VHAL_CHECK_NEAR(Estimation::WrapHalfTurn(0.25), 0.25, 1e-12);
+	// The difference of two angles in turns, reduced to the half turn: whole turns of any count are removed.
+	VHAL_CHECK_NEAR(Turns::WrapTurns(0.7), -0.3, 1e-12);
+	VHAL_CHECK_NEAR(Turns::WrapTurns(-0.7), 0.3, 1e-12);
+	VHAL_CHECK_NEAR(Turns::WrapTurns(0.25), 0.25, 1e-12);
+	VHAL_CHECK_NEAR(Turns::WrapTurns(-0.25), -0.25, 1e-12);
 
 	const double period = 1.0 / 10000.0;
 
@@ -59,7 +70,8 @@ int main() {
 
 		for (int k = 0; k < 5000; ++k) {
 			const double t = k * period;
-			pll.Update(0.5 * acceleration * t * t);
+			const double position = 0.5 * acceleration * t * t;
+			pll.Update(position - std::floor(position));
 		}
 
 		const double steadyError = acceleration / rateSquared;
@@ -80,7 +92,8 @@ int main() {
 
 		for (int k = 0; k < 5000; ++k) {
 			const double t = k * period;
-			pll.Update(0.5 * acceleration * t * t);
+			const double position = 0.5 * acceleration * t * t;
+			pll.Update(position - std::floor(position));
 		}
 
 		VHAL_CHECK_NEAR(pll.Error(), 0.0, 1e-9);
@@ -94,15 +107,53 @@ int main() {
 		}>;
 
 		Filter pll;
-		const float acceleration = 1000.0f;
 
 		for (int k = 0; k < 1000; ++k) {
-			const float t = static_cast<float>(k) * static_cast<float>(period);
-			pll.Update(0.5f * acceleration * t * t);
+			const double t = k * period;
+			const double position = 0.5 * 1000.0 * t * t;
+			pll.Update(static_cast<float>(position - std::floor(position)));
 		}
 
 		const double steadyError = 1000.0 / (twoPi * 50.0 * twoPi * 50.0);
 		VHAL_CHECK_NEAR(pll.Error(), steadyError, 1e-4);
+		VHAL_CHECK(pll.Angle() >= 0.0f && pll.Angle() < 1.0f);
+	}
+
+	// Constant speed for 10^6 turns in float: the angle is the fraction of the true angle, and it stays in [0, 1) at every tick.
+	{
+		using Filter = Estimation::Pll<+[] {
+			return Estimation::PllBuilder<float>().Bandwidth(50.0f, 0.707f).FixedRate(10000);
+		}>;
+
+		// The estimate starts on the true speed: a loop of 50 Hz pulls in a speed offset of about its own bandwidth, so a start at zero
+		// speed (an offset of 1000 turns/s) cycle-slips and never settles. That is the loop's acquisition range, not the wrap.
+		Filter pll;
+		const double speed = 1000.0;
+		pll.Reset(0.3f, static_cast<float>(speed));
+		const int ticks = 10000000;
+		const int settled = 50000;
+		double maxError = 0.0;
+		double maxSpeedError = 0.0;
+		bool inRange = true;
+
+		for (int k = 0; k < ticks; ++k) {
+			const double theta = 0.3 + speed * (k * period);
+			const double thetaNext = 0.3 + speed * ((k + 1) * period);
+			pll.Update(static_cast<float>(theta - std::floor(theta)));
+
+			inRange = inRange && pll.Angle() >= 0.0f && pll.Angle() < 1.0f;
+			if (k >= settled) {
+				const double fractionNext = thetaNext - std::floor(thetaNext);
+				const double angleError = std::abs(Turns::WrapTurns(static_cast<double>(pll.Angle()) - fractionNext));
+				const double speedError = std::abs(static_cast<double>(pll.Speed()) - speed);
+				maxError = angleError > maxError ? angleError : maxError;
+				maxSpeedError = speedError > maxSpeedError ? speedError : maxSpeedError;
+			}
+		}
+
+		VHAL_CHECK(inRange);
+		VHAL_CHECK(maxError < 1e-4);
+		VHAL_CHECK(maxSpeedError < 2.05);
 	}
 
 	// A wrapped encoder: the measured angle is the fraction of a ramp of 2 turns/s, so the error is wrapped to the short way round.
@@ -123,7 +174,7 @@ int main() {
 
 			const double thetaNext = 0.3 + 2.0 * ((k + 1) * period);
 			if (k >= 5000) {
-				const double angleError = std::abs(pll.Angle() - thetaNext);
+				const double angleError = std::abs(Turns::WrapTurns(pll.Angle() - (thetaNext - std::floor(thetaNext))));
 				const double speedError = std::abs(pll.Speed() - 2.0);
 				maxError = angleError > maxError ? angleError : maxError;
 				maxSpeedError = speedError > maxSpeedError ? speedError : maxSpeedError;
