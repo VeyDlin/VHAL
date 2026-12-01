@@ -8,7 +8,8 @@
 //
 //   tau_f = b w + tc sign(w)
 //
-// b is the viscous coefficient (N m s/rad), tc the Coulomb torque (N m) and w the speed (rad/s). The Coulomb term is zero at
+// The equation has no units of its own: b is the viscous coefficient, tc the Coulomb torque (N m) and w the speed, in the units of
+// the caller. With b in N m per unit of w, the torque is in N m. The Coulomb term is zero at
 // standstill, so the model has no stiction. A block that has no Coulomb friction passes zero for tc.
 namespace Models {
 

@@ -8,8 +8,8 @@ namespace Compensation {
 
 // The configuration of a friction compensation. The number type appears here once: FrictionBuilder<float>() and so on. The builder
 // accepts its calls in any order; the rules of the finished configuration are checked by Friction. The coefficients are in the units
-// of the friction equation (Models/Friction.h): the Coulomb torque in N m, the viscous coefficient in N m s/rad, and the band
-// half-width in rad/s.
+// of the loop, which the compensation does not convert: the Coulomb torque in N m, the viscous coefficient in N m per turn/s, and the
+// band half-width in turns/s.
 //
 //   using Friction = Compensation::Friction<+[] {
 //       return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f).Band(0.001f);
@@ -38,7 +38,7 @@ public:
 	}
 
 
-	// The viscous coefficient, N m s/rad: the term that is proportional to the speed.
+	// The viscous coefficient, N m per turn/s: the term that is proportional to the speed.
 	constexpr FrictionBuilder& Viscous(T coefficient) {
 		viscousValue = coefficient;
 		hasViscous = true;
@@ -46,7 +46,7 @@ public:
 	}
 
 
-	// The half-width of the linear band around zero speed, rad/s. Inside the band the sign term is speed / width.
+	// The half-width of the linear band around zero speed, turns/s. Inside the band the sign term is speed / width.
 	constexpr FrictionBuilder& Band(T width) {
 		bandValue = width;
 		hasBand = true;

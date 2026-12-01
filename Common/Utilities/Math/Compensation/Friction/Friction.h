@@ -14,8 +14,9 @@ namespace Compensation {
 // lambda that returns a FrictionBuilder (see Builder.h). The rules of the configuration are checked here, on the finished builder, so
 // each message names this class.
 //
-// Compensate takes the speed in turns per second, the unit of the loop, and returns a torque in N m. The setters exist for the modules
-// the configuration has: SetCoulomb, SetViscous and SetBand. A refused value returns ResultStatus and keeps the old value (R1).
+// The units are those of the loop and are not converted: Compensate takes the speed in turns per second and returns a torque in N m,
+// the viscous coefficient is in N m per turn/s, and the band is in turns/s. The setters exist for the modules the configuration has:
+// SetCoulomb, SetViscous and SetBand. A refused value returns ResultStatus and keeps the old value (R1).
 template<auto Make>
 requires FrictionBuilderType<decltype(Make())>
 class Friction {
@@ -35,8 +36,6 @@ private:
 	static_assert(!hasBand || hasCoulomb, "Friction: Band needs Coulomb or Stribeck");
 	static_assert(!hasBand || Real(0) < config.BandValue(), "Friction: Band must be positive");
 
-	static constexpr Real radiansPerTurn = static_cast<Real>(6.283185307179586476925286766559);
-
 	Real coulombTorque = config.CoulombValue();
 	Real viscousCoefficient = config.ViscousValue();
 	Real bandWidth = config.BandValue();
@@ -47,9 +46,7 @@ public:
 
 
 	// The friction torque to feed forward, N m, at a speed in turns per second.
-	constexpr Real Compensate(Real speedTurns) const {
-		const Real speed = speedTurns * radiansPerTurn;
-
+	constexpr Real Compensate(Real speed) const {
 		return Models::StaticTorque<Real>(viscousCoefficient, coulombTorque, speed, bandWidth);
 	}
 
@@ -66,7 +63,7 @@ public:
 	}
 
 
-	// Sets the viscous coefficient, N m s/rad. The refusals are those of SetCoulomb.
+	// Sets the viscous coefficient, N m per turn/s. The refusals are those of SetCoulomb.
 	ResultStatus SetViscous(Real coefficient) requires hasViscous {
 		const ResultStatus status = CheckMagnitude(coefficient);
 
@@ -78,7 +75,7 @@ public:
 	}
 
 
-	// Sets the band half-width, rad/s. A zero or negative width is invalidParameter; a NaN is invalidParameter too.
+	// Sets the band half-width, turns/s. A zero or negative width is invalidParameter; a NaN is invalidParameter too.
 	ResultStatus SetBand(Real width) requires hasBand {
 		if (!(width > Real(0))) {
 			return ResultStatus::invalidParameter;

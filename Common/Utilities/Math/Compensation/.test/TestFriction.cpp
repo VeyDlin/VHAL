@@ -7,15 +7,11 @@
 
 
 // Host tests of the friction compensation: the torque of the static model at a speed in turns per second, the setters' refusals,
-// and the setters that the configuration does not have. The speed is converted to rad/s, the unit of the equation, as 2 pi times
-// the turns; the band is in rad/s too. The expected values are written with the same 2 pi.
+// and the setters that the configuration does not have. The unit is the loop's: the speed and the band are in turns per second,
+// the viscous coefficient is in N m per turn/s, and the Coulomb torque is in N m. The compensation does not convert to rad/s.
 
 
 namespace {
-
-
-constexpr float twoPiFloat = 6.283185307179586f;
-constexpr double twoPiDouble = 6.283185307179586;
 
 
 template<std::floating_point T>
@@ -33,7 +29,7 @@ using CoulombViscous = Compensation::Friction<+[] {
 }>;
 
 using CoulombBand = Compensation::Friction<+[] {
-	return Compensation::FrictionBuilder<float>().Coulomb(0.2f).Band(2.0f);
+	return Compensation::FrictionBuilder<float>().Coulomb(0.2f).Band(0.5f);
 }>;
 
 using ViscousDouble = Compensation::Friction<+[] {
@@ -79,20 +75,20 @@ int main() {
 	// Without a band the sign is the plain sign, so a slow speed gives the full Coulomb torque.
 	VHAL_CHECK(Near<float>(coulomb.Compensate(0.1f), 0.2f));
 
-	// Viscous: 0.1 N m s/rad at 1 turn/s = 2 pi rad/s, plus the Coulomb term.
+	// Viscous: 0.1 N m per turn/s at 1 turn/s is 0.1 N m, plus the Coulomb term. A radian conversion would give 0.828 N m.
 	CoulombViscous viscous;
-	VHAL_CHECK(Near<float>(viscous.Compensate(1.0f), 0.1f * twoPiFloat + 0.2f));
+	VHAL_CHECK(Near<float>(viscous.Compensate(1.0f), 0.3f));
 
-	// Band 2 rad/s: at 0.1 turn/s the speed is 0.2 pi rad/s, inside the band, so the sign is speed / band.
+	// Band 0.5 turn/s: at 0.1 turn/s the speed is inside the band, so the sign is 0.1 / 0.5 = 0.2 and the torque 0.2 * 0.2 = 0.04 N m.
 	CoulombBand band;
-	VHAL_CHECK(Near<float>(band.Compensate(0.1f), 0.2f * (0.1f * twoPiFloat / 2.0f)));
+	VHAL_CHECK(Near<float>(band.Compensate(0.1f), 0.04f));
 
-	// Outside the band (1 turn/s = 2 pi rad/s > 2 rad/s) the sign is the plain sign.
+	// Outside the band (1 turn/s >= 0.5 turn/s) the sign is the plain sign.
 	VHAL_CHECK(Near<float>(band.Compensate(1.0f), 0.2f));
 
-	// The double form: the viscous term alone.
+	// The double form: the viscous term alone, 0.5 N m per turn/s at 1 turn/s.
 	ViscousDouble viscousDouble;
-	VHAL_CHECK(Near<double>(viscousDouble.Compensate(1.0), 0.5 * twoPiDouble));
+	VHAL_CHECK(Near<double>(viscousDouble.Compensate(1.0), 0.5));
 
 	// The Coulomb setter takes a new value; a refused value keeps the old one (R1).
 	Coulomb setter;
@@ -103,13 +99,14 @@ int main() {
 	VHAL_CHECK(setter.SetCoulomb(std::numeric_limits<float>::infinity()) == ResultStatus::outOfRange);
 	VHAL_CHECK(Near<float>(setter.Compensate(0.5f), 0.3f));
 
-	// The band setter refuses a zero width and keeps the configured one.
+	// The band setter refuses a zero width and keeps the configured one. At width 4 turn/s the speed 0.1 turn/s gives the sign
+	// 0.1 / 4 = 0.025 and the torque 0.2 * 0.025 = 0.005 N m.
 	CoulombBand bandSetter;
 	VHAL_CHECK(bandSetter.SetBand(0.0f) == ResultStatus::invalidParameter);
 	VHAL_CHECK(bandSetter.SetBand(4.0f) == ResultStatus::ok);
-	VHAL_CHECK(Near<float>(bandSetter.Compensate(0.1f), 0.2f * (0.1f * twoPiFloat / 4.0f)));
+	VHAL_CHECK(Near<float>(bandSetter.Compensate(0.1f), 0.005f));
 
-	// The viscous setter changes the viscous term.
+	// The viscous setter changes the viscous term: with a zero coefficient only the Coulomb term is left.
 	CoulombViscous viscousSetter;
 	VHAL_CHECK(viscousSetter.SetViscous(0.0f) == ResultStatus::ok);
 	VHAL_CHECK(Near<float>(viscousSetter.Compensate(1.0f), 0.2f));

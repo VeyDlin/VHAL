@@ -20,13 +20,13 @@ The configuration is a captureless lambda that returns a `FrictionBuilder`. The 
 
 ## The equation
 
-With `v` the speed in rad/s and `band` the half-width of the band:
+With `v` the speed in turns per second and `band` the half-width of the band, in the same unit:
 
     tau_f(v) = Fv v + Fc s(v)
 
 where `s(v)` is the sign of `v` outside the band (`|v| >= band`), and `v / band` inside it. The sign is linear inside the band, so it is continuous at the band's edges and zero at zero speed. With no band the sign is the plain sign of the [plant's rotor](../Simulation/Mechanics/Rotor.md), and the compensation is the plant's own friction. The equation has no Stribeck term yet: the Stribeck curve is a later module of this block.
 
-`Compensate` takes the speed in turns per second, the loop's unit, and converts it to rad/s inside. The coefficients are in the equation's units: `Fc` (Coulomb) in N m, `Fv` (viscous) in N m s/rad, and `band` in rad/s.
+`Compensate` takes the speed in turns per second, the loop's unit, and does not convert it: the equation has no units of its own, so the caller's unit holds. The coefficients are in the same unit: `Fc` (Coulomb) in N m, `Fv` (viscous) in N m per turn/s, and `band` in turns/s.
 
 ## Configuration
 
@@ -35,8 +35,8 @@ Each module is a builder call. A module that is not called is absent from the ob
 | Call | Meaning | Unit |
 |---|---|---|
 | `Coulomb(torque)` | The sign term | N m, not negative |
-| `Viscous(coefficient)` | The term proportional to speed | N m s/rad, not negative |
-| `Band(width)` | The linear band around zero speed; needs `Coulomb` | rad/s, positive |
+| `Viscous(coefficient)` | The term proportional to speed | N m per turn/s, not negative |
+| `Band(width)` | The linear band around zero speed; needs `Coulomb` | turns/s, positive |
 
 The rules are checked on the finished builder. A compensation needs `Coulomb` or `Viscous`, a `Band` needs `Coulomb` (a band with no sign term does nothing), a negative coefficient and a zero band are refused, and each message names this class.
 
@@ -114,7 +114,7 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 
 | Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) |
 |---|---|---|---|
-| `Coulomb(0.01f)` | 72 | 768 | 1440 |
-| `Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f)` | 100 | 776 | 1452 |
+| `Coulomb(0.01f)` | 60 | 756 | 1432 |
+| `Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f)` | 88 | 768 | 1440 |
 
 The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The `Stribeck` and `LuGre` modules are not in this table yet: they are measured when they are added.
