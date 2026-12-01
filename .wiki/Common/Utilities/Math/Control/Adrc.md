@@ -93,8 +93,8 @@ using Largest = Control::Adrc<+[] {
 | --- | --- | --- |
 | `FirstOrder()` / `SecondOrder()` | the observer order | exactly one: `ADRC: choose FirstOrder or SecondOrder` |
 | `InputGain(b0)` | the input gain of the plant | required; not zero (`ADRC: InputGain must not be zero`) |
-| `Bandwidths(wc, wo)` | the control and observer bandwidths, in 1/s | required; both positive |
-| `FixedRate(hz)` | the tick rate | required; the period is `1 / hz` |
+| `Bandwidths(wc, wo)` | the control and observer bandwidths, in 1/s | required; both finite and positive; given once |
+| `FixedRate(hz)` | the tick rate | required; positive; given once; the period is `1 / hz` |
 | `OutputLimits(min, max)` | the applied input is held in `[min, max]` | `min` not above `max`, both fit the number type |
 | `OutputRateLimit(rate)` | the applied input moves at most `rate` per second | `rate` positive |
 | `DisturbanceClamp(limit)` | the disturbance estimate (`z3`, or `z2` first order) is held in `[-limit, limit]` | `limit` positive |

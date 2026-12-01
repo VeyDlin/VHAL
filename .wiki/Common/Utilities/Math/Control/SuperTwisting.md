@@ -92,7 +92,7 @@ time, and a sign gain at or below the boundary is a compile error.
 
 | Module | Meaning | Rule |
 |---|---|---|
-| `Gains(k1, k2)` | the two gains as given | both positive; given once |
+| `Gains(k1, k2)` | the two gains as given | both finite and positive; given once |
 | `Perturbation(L)` | the bound on the perturbation's derivative; with no `Gains`, the gains are computed from it | `L > 0`; given once |
 | `OutputLimits(min, max)` | the command is held in the range | `min <= max`; given once |
 | `OutputRateLimit(rate)` | the output moves at most `rate` per second, in both directions | `rate > 0`; given once |
