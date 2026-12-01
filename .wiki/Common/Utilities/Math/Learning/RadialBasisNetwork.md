@@ -240,3 +240,21 @@ Each message starts with `Learning: `, and names the module that breaks a rule:
 - an `IQ` network needs `WeightBound`, and its basis argument must fit the number type at the largest distance of each axis;
 - `Ts gamma N` must be below 2, checked on the finished network;
 - `SigmaModification` is refused with `RBF: the sigma modification is deferred`.
+
+## Tests
+
+`.test/TestRadialBasisApproximation.cpp`: the approximation in double, by solving `Phi w = f` with the LU decomposition of
+`Matrix/Lu.h`. The first check is exact representation: a target in the span of the eight-centre basis on `[-1, 1]` is recovered from
+its grid values to 1e-10 in each weight, and the output to 1e-9. The bound comes from the symbol of the Toeplitz basis matrix, whose
+condition number is at most 70, and is derived in the test's header comment. The second check interpolates `sin(x)` on `[-pi, pi]` with
+8, 16 and 32 centres at spacing `h` and width `s = h`. The error is measured on 401 points and must fall as the grid is refined. No bound
+is claimed for it: the constants of the Gaussian interpolation bound are not read, so the figure is a measured rate, not a guarantee.
+
+`.test/TestRadialBasisClosedLoop.cpp`: the network as the feedforward of a `PID::Controller` on the single link
+`Simulation/Mechanics/GravityLink.h`, whose gravity moment `m g l cos(theta)` is the load the network learns. The PD takes the angle
+(`Kp` 2 N m/rad, `Kd` 0.12 N m s/rad), its output is the torque limited to plus or minus 1 N m, and the feedback term (the output less the
+feedforward) is the error of the learning law at `gamma` 5 and 1 kHz. The reference is a sine of 0.6 rad and 4 s period, run four times
+from rest with the weights kept. The checks are the directions only: the RMS tracking error falls from run to run, the last run is below
+the run with no feedforward (measured on the host: 0.0255, 0.0091, 0.0076 and 0.0073 rad, against 0.2198 rad with no feedforward), and the
+output at a fixed input does not change while the network is frozen at the torque limit, and does change while it is not. No bound is
+claimed for the closed loop: the ultimate bound of the learning law has no read source.
