@@ -1,13 +1,21 @@
 #pragma once
+#include <Utilities/Math/Geometry/Quaternion.h>
+#include <Utilities/Math/Geometry/Rotation.h>
+#include <Utilities/Math/Matrix/Cholesky.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Trig.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 
 
-// The forward kinematics and the geometric Jacobian of a serial arm from its Denavit-Hartenberg parameters, in the modified (Craig)
-// convention (Craig 2005, Introduction to Robotics, ch. 3; Lynch and Park 2017, Modern Robotics, ch. 4 and 5, read for the Jacobian).
+// The forward kinematics, the geometric Jacobian and the inverse kinematics of a serial arm from its Denavit-Hartenberg parameters, in
+// the modified (Craig) convention (Craig 2005, Introduction to Robotics, ch. 3; Lynch and Park 2017, Modern Robotics, ch. 4 and 5, read
+// for the Jacobian; ch. 6.2.2 for the inverse kinematics).
 //
 // Row i of the table holds the parameters of joint i: the link length a and the link twist alpha of the link before the joint (a_{i-1}
 // and alpha_{i-1} in Craig's notation), the offset d along the joint axis, and the offset theta about it. The transform of joint i at
@@ -24,6 +32,15 @@
 // The column of a revolute joint is (2 pi z_i x (p_e - p_i), z_i): the linear rows are in metres per turn, the angular rows are the
 // axis in turns per turn. The column of a prismatic joint is (z_i, 0). The linear rows carry the factor 2 pi, since a turn of the joint
 // is 2 pi radians of rotation about z_i and the speed of the tip is that rotation times the lever arm.
+//
+// The inverse kinematics is the damped least squares step of the Newton-Raphson method (Lynch and Park 2017, ch. 6.2.2, eq. 6.6, the
+// pseudoinverse; the damping of Wampler 1986 and Buss 2004). With the task error e (the position error in metres, and for the pose the
+// orientation error SO3Log(R_target R_current^T) in turns) and the Jacobian J of the task rows, the step is
+//
+//   dq = J^T (J J^T + lambda^2 I)^-1 e.
+//
+// Its operator has singular values s / (s^2 + lambda^2), so |dq| <= |e| / (2 lambda) for every configuration. The matrix J J^T + lambda^2 I
+// is factored by Cholesky; a factorisation that fails (lambda = 0 at a singular configuration) returns singular and leaves q unchanged.
 //
 // The number type is float or double (the brief restricts the track to these two types). The matrices are the wave-1 Matrix.
 //
@@ -51,6 +68,13 @@ enum class Convention {
 };
 
 
+// The task of the inverse kinematics: the position of the tip (three rows), or its pose (position and orientation, six rows).
+enum class Task {
+	position,
+	pose
+};
+
+
 // The parameters of one joint row: the kind, then a and alpha (metres and turns), the offset d (metres) and the offset theta (turns).
 template<std::floating_point T>
 struct JointDescriptor {
@@ -62,8 +86,64 @@ struct JointDescriptor {
 };
 
 
+// The damping of the solver when inverse kinematics is configured. Without the module the state is empty and takes no room.
+template<bool enabled, std::floating_point T>
+struct ArmDamping {
+	constexpr explicit ArmDamping(T) {
+	}
+};
+
+
+template<std::floating_point T>
+struct ArmDamping<true, T> {
+	T value{};
+
+	constexpr explicit ArmDamping(T initial) : value(initial) {
+	}
+};
+
+
+// The step limit of the solver when StepLimit is configured. Without the module the state is empty.
+template<bool enabled, std::floating_point T>
+struct ArmStep {
+	constexpr explicit ArmStep(T) {
+	}
+};
+
+
+template<std::floating_point T>
+struct ArmStep<true, T> {
+	T value{};
+
+	constexpr explicit ArmStep(T initial) : value(initial) {
+	}
+};
+
+
+// The lower and upper limits of every joint when JointLimits is configured, unbounded until SetJointLimits. Without the module the
+// state is empty.
+template<bool enabled, std::floating_point T, std::size_t N>
+struct ArmLimits {
+};
+
+
+template<std::floating_point T, std::size_t N>
+struct ArmLimits<true, T, N> {
+	ColumnVector<N, T> lower{};
+	ColumnVector<N, T> upper{};
+
+	ArmLimits() {
+		for (std::size_t index = 0; index < N; index++) {
+			lower.elements[index] = std::numeric_limits<T>::lowest();
+			upper.elements[index] = std::numeric_limits<T>::max();
+		}
+	}
+};
+
+
 // The configuration of an arm: the convention and the joint rows, in order from the base. Modified() is required, and one to six
-// joints are added with Revolute and Prismatic. The number type is float or double.
+// joints are added with Revolute and Prismatic. The optional modules are InverseKinematics(task, maximumIterations, damping),
+// StepLimit(turns) (which needs InverseKinematics) and JointLimits(). The number type is float or double.
 template<std::floating_point T>
 class ArmBuilder {
 public:
@@ -76,6 +156,13 @@ private:
 	bool hasConvention = false;
 	JointDescriptor<T> joints[capacity]{};
 	std::size_t jointCountValue = 0;
+	bool hasInverseKinematics = false;
+	Task inverseTask = Task::position;
+	std::size_t inverseIterations = 0;
+	T inverseDamping{};
+	bool hasStepLimit = false;
+	T stepLimit{};
+	bool hasJointLimits = false;
 
 
 public:
@@ -97,6 +184,31 @@ public:
 	// A prismatic joint row. The arguments are the same as for Revolute; the variable is added to d.
 	constexpr ArmBuilder& Prismatic(T a, T alpha, T d, T theta) {
 		AddJoint(JointKind::prismatic, a, alpha, d, theta);
+		return *this;
+	}
+
+
+	// The inverse kinematics on task, with at most maximumIterations steps in one Solve call and the initial damping lambda.
+	constexpr ArmBuilder& InverseKinematics(Task task, std::size_t maximumIterations, T damping) {
+		hasInverseKinematics = true;
+		inverseTask = task;
+		inverseIterations = maximumIterations;
+		inverseDamping = damping;
+		return *this;
+	}
+
+
+	// The largest change of any joint in one step of the solver, in turns (or metres for a prismatic joint). Needs InverseKinematics.
+	constexpr ArmBuilder& StepLimit(T turns) {
+		hasStepLimit = true;
+		stepLimit = turns;
+		return *this;
+	}
+
+
+	// The joint limits: SetJointLimits declares the bounds of each joint, and the solver clamps the joints to them.
+	constexpr ArmBuilder& JointLimits() {
+		hasJointLimits = true;
 		return *this;
 	}
 
@@ -123,6 +235,41 @@ public:
 	}
 
 
+	constexpr bool HasInverseKinematics() const {
+		return hasInverseKinematics;
+	}
+
+
+	constexpr Task InverseTask() const {
+		return inverseTask;
+	}
+
+
+	constexpr std::size_t InverseIterations() const {
+		return inverseIterations;
+	}
+
+
+	constexpr T InverseDamping() const {
+		return inverseDamping;
+	}
+
+
+	constexpr bool HasStepLimit() const {
+		return hasStepLimit;
+	}
+
+
+	constexpr T StepLimitValue() const {
+		return stepLimit;
+	}
+
+
+	constexpr bool HasJointLimits() const {
+		return hasJointLimits;
+	}
+
+
 private:
 	constexpr void AddJoint(JointKind kind, T a, T alpha, T d, T theta) {
 		if (jointCountValue < capacity) {
@@ -146,16 +293,37 @@ public:
 	using Real = typename Config::Real;
 	static constexpr std::size_t jointCount = Make().JointCount();
 
+	// The tolerance of the inverse kinematics: the norm of the position error in metres, and the norm of the orientation error in turns.
+	static constexpr Real positionTolerance = Real(1e-5);
+	static constexpr Real orientationTolerance = Real(1e-5);
+
 
 private:
 	static constexpr Config config = Make();
 
+	static constexpr bool hasInverse = config.HasInverseKinematics();
+	static constexpr bool hasStep = config.HasStepLimit();
+	static constexpr bool hasLimits = config.HasJointLimits();
+	static constexpr std::size_t taskRows = config.InverseTask() == Task::pose ? 6 : 3;
+
 	static_assert(config.HasConvention(), "Arm: Convention is required");
 	static_assert(jointCount > 0, "Arm: at least one joint");
 	static_assert(jointCount <= 6, "Arm: at most six joints");
+	static_assert(!config.HasStepLimit() || config.HasInverseKinematics(), "Arm: StepLimit needs InverseKinematics");
+	static_assert(!config.HasInverseKinematics() || config.InverseIterations() > 0, "Arm: InverseKinematics needs at least one iteration");
+	static_assert(!config.HasInverseKinematics() || config.InverseDamping() >= Real(0), "Arm: InverseKinematics damping is negative");
+	static_assert(!config.HasStepLimit() || config.StepLimitValue() > Real(0), "Arm: StepLimit is not positive");
+
+	[[no_unique_address]] ArmDamping<hasInverse, Real> dampingState;
+	[[no_unique_address]] ArmStep<hasStep, Real> stepState;
+	[[no_unique_address]] ArmLimits<hasLimits, Real, jointCount> limitState;
 
 
 public:
+	Arm() : dampingState(config.InverseDamping()), stepState(config.StepLimitValue()) {
+	}
+
+
 	// The pose of the last frame in the base frame, as a 4 by 4 homogeneous matrix. q holds one variable per joint: a turn for a
 	// revolute joint, a length in metres for a prismatic one.
 	Matrix<4, 4, Real> Forward(const ColumnVector<jointCount, Real>& q) const {
@@ -207,6 +375,72 @@ public:
 	}
 
 
+	// Sets the damping lambda of the solver. A negative value is refused and the old one kept. Declared only with InverseKinematics.
+	ResultStatus SetDamping(Real lambda) requires (hasInverse) {
+		if (!(lambda >= Real(0))) {
+			return ResultStatus::invalidParameter;
+		}
+
+		dampingState.value = lambda;
+		return ResultStatus::ok;
+	}
+
+
+	// Sets the step limit in turns (metres for a prismatic joint). A value that is not positive is refused. Declared only with StepLimit.
+	ResultStatus SetStepLimit(Real turns) requires (hasStep) {
+		if (!(turns > Real(0))) {
+			return ResultStatus::invalidParameter;
+		}
+
+		stepState.value = turns;
+		return ResultStatus::ok;
+	}
+
+
+	// Sets the lower and upper limit of joint index. An index out of range is outOfRange; a lower limit above the upper one is refused
+	// and the old limits are kept. Declared only with JointLimits.
+	ResultStatus SetJointLimits(std::size_t index, Real lower, Real upper) requires (hasLimits) {
+		if (index >= jointCount) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (!(lower <= upper)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		limitState.lower.elements[index] = lower;
+		limitState.upper.elements[index] = upper;
+		return ResultStatus::ok;
+	}
+
+
+	// One call of the solver. It takes at most steps steps (steps above the builder's maximum is outOfRange, and q is not changed). The
+	// status is ok when the error at q is within the tolerance (q is then the answer), inProgress when the steps are used up, and
+	// singular when a step cannot be taken (q is not changed then). q changes only on ok, inProgress or after a step. Declared only with
+	// InverseKinematics.
+	ResultStatus Solve(const Matrix<4, 4, Real>& target, ColumnVector<jointCount, Real>& q, std::size_t steps) requires (hasInverse) {
+		if (steps > config.InverseIterations()) {
+			return ResultStatus::outOfRange;
+		}
+
+		for (std::size_t iteration = 0; ; iteration++) {
+			const ColumnVector<taskRows, Real> error = TaskError(target, Forward(q));
+			if (Converged(error)) {
+				return ResultStatus::ok;
+			}
+
+			if (iteration == steps) {
+				return ResultStatus::inProgress;
+			}
+
+			const ResultStatus status = Step(error, q);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+	}
+
+
 private:
 	// The transform of joint index at its variable, in the modified convention: Rx(alpha) Tx(a) Rz(theta) Tz(d), with the variable
 	// added to theta (revolute) or to d (prismatic). The angles are turns, converted here to radians.
@@ -241,6 +475,124 @@ private:
 		transform(3, 2) = Real(0);
 		transform(3, 3) = Real(1);
 		return transform;
+	}
+
+
+	// The task error from the target and the reached pose: the position error in metres (rows 0 to 2), and for the pose the orientation
+	// error in turns (rows 3 to 5), the rotation vector of R_target R_current^T.
+	ColumnVector<taskRows, Real> TaskError(const Matrix<4, 4, Real>& target, const Matrix<4, 4, Real>& reached) const {
+		ColumnVector<taskRows, Real> error{};
+		for (std::size_t row = 0; row < 3; row++) {
+			error.elements[row] = target(row, 3) - reached(row, 3);
+		}
+
+		if constexpr (taskRows == 6) {
+			Matrix<3, 3, Real> goal{};
+			Matrix<3, 3, Real> current{};
+			for (std::size_t row = 0; row < 3; row++) {
+				for (std::size_t column = 0; column < 3; column++) {
+					goal(row, column) = target(row, column);
+					current(row, column) = reached(row, column);
+				}
+			}
+
+			const Quaternion<Real> difference = FromRotationMatrix(goal) * FromRotationMatrix(current).Conjugate();
+			const ColumnVector<3, Real> rotation = SO3Log(difference);
+			const Real turn = Real(2) * std::numbers::pi_v<Real>;
+			for (std::size_t row = 0; row < 3; row++) {
+				error.elements[3 + row] = rotation.elements[row] / turn;
+			}
+		}
+
+		return error;
+	}
+
+
+	// True when the position error, and for the pose the orientation error, have norms within the tolerances.
+	bool Converged(const ColumnVector<taskRows, Real>& error) const {
+		Real positionSquared = Real(0);
+		for (std::size_t row = 0; row < 3; row++) {
+			positionSquared += error.elements[row] * error.elements[row];
+		}
+
+		if (positionSquared > positionTolerance * positionTolerance) {
+			return false;
+		}
+
+		if constexpr (taskRows == 6) {
+			Real orientationSquared = Real(0);
+			for (std::size_t row = 3; row < 6; row++) {
+				orientationSquared += error.elements[row] * error.elements[row];
+			}
+
+			if (orientationSquared > orientationTolerance * orientationTolerance) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+
+	// One damped least squares step: dq = J^T (J J^T + lambda^2 I)^-1 e on the task rows, scaled to the step limit, added to q and clamped to
+	// the joint limits. q is not changed when the factorisation fails (singular).
+	ResultStatus Step(const ColumnVector<taskRows, Real>& error, ColumnVector<jointCount, Real>& q) {
+		const Matrix<6, jointCount, Real> jacobian = Jacobian(q);
+		Matrix<taskRows, jointCount, Real> rows{};
+		for (std::size_t row = 0; row < taskRows; row++) {
+			for (std::size_t column = 0; column < jointCount; column++) {
+				rows(row, column) = jacobian(row, column);
+			}
+		}
+
+		const Real lambda = dampingState.value;
+		Matrix<taskRows, taskRows, Real> gram = rows * rows.Transposed();
+		for (std::size_t index = 0; index < taskRows; index++) {
+			gram(index, index) += lambda * lambda;
+		}
+
+		const Result<CholeskyDecomposition<taskRows, Real>, ResultStatus> factor = CholeskyDecomposition<taskRows, Real>::Factor(gram);
+		if (factor.IsErr()) {
+			return ResultStatus::singular;
+		}
+
+		const ColumnVector<taskRows, Real> weighted = factor.Value().Solve(error);
+		ColumnVector<jointCount, Real> change = rows.Transposed() * weighted;
+
+		if constexpr (hasStep) {
+			Real largest = Real(0);
+			for (std::size_t joint = 0; joint < jointCount; joint++) {
+				const Real magnitude = std::abs(change.elements[joint]);
+				if (magnitude > largest) {
+					largest = magnitude;
+				}
+			}
+
+			if (largest > stepState.value) {
+				const Real scale = stepState.value / largest;
+				for (std::size_t joint = 0; joint < jointCount; joint++) {
+					change.elements[joint] *= scale;
+				}
+			}
+		}
+
+		for (std::size_t joint = 0; joint < jointCount; joint++) {
+			q.elements[joint] += change.elements[joint];
+		}
+
+		if constexpr (hasLimits) {
+			for (std::size_t joint = 0; joint < jointCount; joint++) {
+				if (q.elements[joint] < limitState.lower.elements[joint]) {
+					q.elements[joint] = limitState.lower.elements[joint];
+				}
+
+				if (q.elements[joint] > limitState.upper.elements[joint]) {
+					q.elements[joint] = limitState.upper.elements[joint];
+				}
+			}
+		}
+
+		return ResultStatus::ok;
 	}
 };
 
