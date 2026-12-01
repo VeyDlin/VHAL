@@ -4,7 +4,7 @@
 #include <cstddef>
 
 
-// The transport delay of the thermal block: the shared Signal::DelayLine, under its Simulation name.
+// The transport delay of the thermal block, a Signal::DelayLine.
 namespace Simulation {
 
 

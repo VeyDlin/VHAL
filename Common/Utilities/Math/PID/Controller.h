@@ -22,7 +22,7 @@
 namespace PID {
 
 
-// The run-time setters' types and checks are shared with the other control blocks (Setters.h). PID's spellings are kept.
+// The run-time setters' types and checks are shared with the other control blocks (Setters.h).
 using Setters::FreezeState;
 using Setters::SetterValue;
 using Setters::ToNumber;
@@ -57,7 +57,7 @@ struct FilterState {
 };
 
 
-// The interval of the output and the integrator limits. PID's spelling is kept; the type is Signal::Range.
+// The interval of the output and the integrator limits, a Signal::Range.
 using Signal::Range;
 
 

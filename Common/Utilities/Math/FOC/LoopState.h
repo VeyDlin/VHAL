@@ -38,7 +38,7 @@ struct LoopOut {
 };
 
 
-// The change of an angle in turns is wrapped by the shared Turns::WrapTurns, under the FOC spelling.
+// The change of an angle in turns is wrapped by Turns::WrapTurns.
 using Turns::WrapTurns;
 
 
