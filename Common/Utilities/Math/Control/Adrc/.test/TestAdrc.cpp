@@ -11,10 +11,16 @@
 // Host tests of the ADRC core: the linear extended state observer (ESO) and the proportional-derivative law, first and second order,
 // with no optional modules. Each plant is integrated in the test with the same Euler step as the controller's tick.
 //
-// Bounds. The observer's error decays as exp(-wo t), and the closed loop's transient as (1 + wc t) exp(-wc t) or exp(-wc t) for first
-// order; each check states its run length, the smallest whole number of seconds at which that transient is below 1e-6. The tolerances
-// of the checks, 1e-3 for float and 1e-6 for double, are the bound on the Euler truncation of the plant and the observer at h = 1e-3.
-// That truncation is not derived here: the per-tick error recurrence is not yet bounded, so the tolerance is an estimate.
+// Bounds. Each tick is forward Euler of the continuous closed loop (the plant and the observer are stepped with the tick's h and the
+// applied input of the tick), so the closed loop is the linear recurrence x_{k+1} = x_k + h F(x_k) and its fixed point is exact. The
+// run-end error is therefore the discrete transient alone; the Euler truncation shows only as the difference between the discrete
+// transient a^K and the continuous exp(-wc t). The derived run-end bounds, with a = 1 - h wc and double arithmetic, are:
+//   second order (K = 4000): |y - r + a^K (1 + K h wc / a)| <= h^2 K a^(K-2) S, S = 885 >= sum_j a^(-j) |kp e1_j + kd e2_j + e3_j|;
+//   first order (K = 3000):  |y - r + a^K| <= h a^(K-1) S1, S1 = 89 >= sum_j a^(-j) |kp e1_j + e2_j|;
+// the observer error e_j is its own Euler recurrence, independent of u, with a_o = 1 - h wo. The sums are evaluated over that
+// recurrence (884.4 and 88.4). The transients are 4.14e-8 and 2.95e-7, and the forcing bounds 7.0e-9 and 2.6e-8, so the total bounds are
+// 4.8e-8 and 3.2e-7, below the double tolerance 1e-6. The float results are limited by the float rounding (about 3e-6 to 6e-6 at run end,
+// measured, not derived), and the float tolerance 1e-3 is the allowance for that rounding.
 //
 // Reference: the bandwidth parameterisation of Gao (2003) for the observer (characteristic (s + wo)^3 second order, (s + wo)^2 first
 // order) and the closed loop (s + wc)^2 and (s + wc). Coefficients are derived in the Adrc.h header from the characteristic polynomials.
@@ -98,6 +104,79 @@ void CheckFirstOrderTracksWithDisturbance() {
 
 	VHAL_CHECK_NEAR(y, reference, Tolerance<T>());
 	VHAL_CHECK_NEAR(loop.Disturbance(), disturbance, Tolerance<T>());
+}
+
+
+// The run-end transient of CheckSecondOrderTracksWithDisturbance against its derived closed form (see the header). The discrete
+// closed loop is p_K = -a^K (1 + K h wc / a) + F, with p = y - r and F the observer's forcing, |F| <= h^2 K a^(K-2) S and S = 885. The
+// check is in double only: at float the run-end error is the rounding of the type, larger than the bound.
+void CheckSecondOrderRunEndIsEulerTransient() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<double>()
+			.SecondOrder()
+			.InputGain(1.0)
+			.Bandwidths(5.0, 20.0)
+			.FixedRate(1000);
+	}>;
+
+	const double h = 1.0 / 1000.0;
+	const double wc = 5.0;
+	const double a = 1.0 - h * wc;
+	const double disturbance = 2.0;
+	const double reference = 1.0;
+	const std::size_t ticks = 4000;
+	const double sumBound = 885.0;
+
+	Loop loop;
+	loop.SetReference(reference);
+
+	double y = 0.0;
+	double yDot = 0.0;
+	for (std::size_t tick = 0; tick < ticks; tick++) {
+		const double u = loop.Resolve(y);
+		const double yDotNext = yDot + h * (disturbance + u);
+		y = y + h * yDot;
+		yDot = yDotNext;
+	}
+
+	const double k = static_cast<double>(ticks);
+	const double transient = std::pow(a, k) * (1.0 + k * h * wc / a);
+	const double forcing = h * h * k * std::pow(a, k - 2.0) * sumBound;
+	VHAL_CHECK(std::abs((y - reference) + transient) <= forcing);
+}
+
+
+// The run-end transient of CheckFirstOrderTracksWithDisturbance: p_K = -a^K + F with |F| <= h a^(K-1) S1 and S1 = 89 (double only, as above).
+void CheckFirstOrderRunEndIsEulerTransient() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<double>()
+			.FirstOrder()
+			.InputGain(2.0)
+			.Bandwidths(5.0, 20.0)
+			.FixedRate(1000);
+	}>;
+
+	const double h = 1.0 / 1000.0;
+	const double wc = 5.0;
+	const double a = 1.0 - h * wc;
+	const double disturbance = 0.5;
+	const double reference = 1.0;
+	const std::size_t ticks = 3000;
+	const double sumBound = 89.0;
+
+	Loop loop;
+	loop.SetReference(reference);
+
+	double y = 0.0;
+	for (std::size_t tick = 0; tick < ticks; tick++) {
+		const double u = loop.Resolve(y);
+		y = y + h * (disturbance + 2.0 * u);
+	}
+
+	const double k = static_cast<double>(ticks);
+	const double transient = std::pow(a, k);
+	const double forcing = h * std::pow(a, k - 1.0) * sumBound;
+	VHAL_CHECK(std::abs((y - reference) + transient) <= forcing);
 }
 
 
@@ -490,6 +569,8 @@ int main() {
 	CheckSecondOrderTracksWithDisturbance<double>();
 	CheckFirstOrderTracksWithDisturbance<float>();
 	CheckFirstOrderTracksWithDisturbance<double>();
+	CheckSecondOrderRunEndIsEulerTransient();
+	CheckFirstOrderRunEndIsEulerTransient();
 	CheckObserverErrorEnvelope<float>();
 	CheckObserverErrorEnvelope<double>();
 	CheckOutputLimitsHold<float>();
