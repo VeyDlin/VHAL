@@ -6,6 +6,7 @@
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
 
 
@@ -26,8 +27,8 @@
 //
 // Without the magnetometer, the yaw is not observed (Mahony 2008, Corollary 5.2): the accelerometer fixes the tilt only.
 //
-// The estimator's rule for the accelerometer: a zero or NaN accelerometer norm skips the whole update, and the attitude is kept. A zero
-// or NaN magnetometer norm skips the magnetometer term for that tick.
+// The estimator's rule for the accelerometer: a zero, NaN or infinite accelerometer norm skips the whole update, and the attitude is kept.
+// A zero, NaN or infinite magnetometer norm skips the magnetometer term for that tick.
 //
 // The builder is a chain of module calls. Gains(proportional, integral) is required with the proportional gain above zero;
 // GyroBias() and Magnetometer() are optional. The integral gain must be zero without GyroBias, where it would have no effect. Every
@@ -141,11 +142,17 @@ class Mahony {
 	}
 
 
-	// The accelerometer term: the measured gravity direction crossed with its estimate in the body. Returns false when the norm is zero
-	// or not a number, and the update is skipped.
+	// A norm that can divide the sample: above zero and finite. A zero, NaN or infinite norm skips the sample.
+	static bool IsSample(Type norm) {
+		return std::isfinite(norm) && norm > Type(0);
+	}
+
+
+	// The accelerometer term: the measured gravity direction crossed with its estimate in the body. Returns false when the norm is zero,
+	// not a number or infinite, and the update is skipped.
 	bool AccelerometerTerm(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& term) const {
 		const Type norm = Vector3::Length<Type>(accel);
-		if (!(norm > Type(0))) {
+		if (!IsSample(norm)) {
 			return false;
 		}
 		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(accel, Type(1) / norm);
@@ -156,10 +163,10 @@ class Mahony {
 
 
 	// The magnetometer term: the measured field's direction crossed with the estimate of the reference, which is the horizontal part of
-	// the field in the earth frame. Skipped, with a zero term, when the norm is zero or not a number.
+	// the field in the earth frame. Skipped, with a zero term, when the norm is zero, not a number or infinite.
 	ColumnVector<3, Type> MagnetometerTerm(const ColumnVector<3, Type>& mag) const {
 		const Type norm = Vector3::Length<Type>(mag);
-		if (!(norm > Type(0))) {
+		if (!IsSample(norm)) {
 			return Vector3::Make<Type>(Type(0), Type(0), Type(0));
 		}
 		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(mag, Type(1) / norm);
