@@ -201,6 +201,20 @@ public:
 	}
 
 
+	// Clears the observer state (z1, z2 and z3) and the previous applied input of the rate limit to zero. The reference, the gains, the
+	// limits, the rate and the clamp are kept. A NaN in the observer is cleared here, and nowhere else.
+	constexpr void Reset() {
+		z1 = Type(0);
+		z2 = Type(0);
+		if constexpr (isSecondOrder) {
+			z3 = Type(0);
+		}
+		if constexpr (hasRate) {
+			rateState.previous = Type(0);
+		}
+	}
+
+
 	// Replaces the output limits. A NaN or an infinity, or a minimum above the maximum, is refused with invalidParameter; a bound that
 	// does not fit the number type is refused with outOfRange. The old limits stay.
 	template<typename F>

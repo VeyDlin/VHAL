@@ -2,6 +2,7 @@
 #include <Utilities/Math/Control/Adrc/AdrcBuilder.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <type_traits>
@@ -311,6 +312,44 @@ void CheckControlAndGainSetters() {
 }
 
 
+// A NaN measurement makes the observer state NaN, and no later tick clears it. Reset returns the observer state and the rate state to
+// zero and keeps the reference: the first command after Reset is again 25 (wc 5 times 10 over b0 2), and the rate state starts again at
+// zero, so the first applied value is 0.1.
+template<typename T>
+void CheckResetAfterNaN() {
+	using Plain = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+
+	Plain plain;
+	plain.SetReference(T(10));
+	VHAL_CHECK_NEAR(plain.Resolve(std::numeric_limits<T>::quiet_NaN()), T(25), Tolerance<T>());
+	VHAL_CHECK(std::isnan(plain.Resolve(T(0))));
+	plain.Reset();
+	VHAL_CHECK_NEAR(plain.Resolve(T(0)), T(25), Tolerance<T>());
+
+	using Rated = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.OutputRateLimit(T(100))
+			.FixedRate(1000);
+	}>;
+
+	Rated rated;
+	rated.SetReference(T(10));
+	VHAL_CHECK_NEAR(rated.Resolve(T(0)), T(0.1), RateTolerance<T>());
+	VHAL_CHECK_NEAR(rated.Resolve(T(0)), T(0.2), RateTolerance<T>());
+	rated.Reset();
+	VHAL_CHECK_NEAR(rated.Resolve(T(0)), T(0.1), RateTolerance<T>());
+}
+
+
 }
 
 
@@ -333,6 +372,8 @@ int main() {
 	CheckObserverBandwidthSetter<double>();
 	CheckControlAndGainSetters<float>();
 	CheckControlAndGainSetters<double>();
+	CheckResetAfterNaN<float>();
+	CheckResetAfterNaN<double>();
 
 	return VhalCheck::Finish("TestAdrc");
 }
