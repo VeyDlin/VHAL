@@ -272,6 +272,19 @@ public:
 				ZeroIsoInCounts(static_cast<uint8>(number));
 			}
 
+			// The register keeps an armed direction enabled, so the controller would still answer its token. The direction is NAKed here,
+			// or kept at STALL when the halt is set, so the abandoned packet is not sent. Isochronous STAT is always VALID, and ZeroIsoInCounts()
+			// empties its buffers instead.
+			if (ep.type != USBEndpointType::Isochronous) {
+				if (ep.txActive) {
+					EprWrite(static_cast<uint8>(number), 0, USBFsdevEpr::TxStatus, ep.txStalled ? USBFsdevEpr::TxStall : USBFsdevEpr::TxNak);
+				}
+
+				if (ep.rxActive) {
+					EprWrite(static_cast<uint8>(number), 0, USBFsdevEpr::RxStatus, ep.rxStalled ? USBFsdevEpr::RxStall : USBFsdevEpr::RxNak);
+				}
+			}
+
 			ep.txActive = false;
 			ep.txDeferred = false;
 			ep.rxActive = false;
