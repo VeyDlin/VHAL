@@ -18,8 +18,10 @@
 //   second order (K = 4000): |y - r + a^K (1 + K h wc / a)| <= h^2 K a^(K-2) S, S = sum_j a^(-j) |kp e1_j + kd e2_j + e3_j|;
 //   first order (K = 3000):  |y - r + a^K| <= h a^(K-1) S1, S1 = sum_j a^(-j) |kp e1_j + e2_j|;
 // the observer errors e_j follow their own Euler recurrence, independent of u (see SecondOrderObserverSum and
-// FirstOrderObserverSum). The sums are computed by that recurrence in the test, and the test checks them below 885 and 89 (they
-// evaluate to 884.4 and 88.4). The transients are 4.14e-8 and 2.95e-7, and the forcing bounds 7.0e-9 and 2.6e-8, so the total bounds are
+// FirstOrderObserverSum). The sums are computed by that recurrence in the test, and the bounds use the computed values. The
+// thresholds 885 and 89 are regression markers, not derived bounds: they sit about 0.07 and 0.8 percent above the values the recurrence
+// gives (884.4 and 88.4), and they flag a change of the recurrence or of the observer gains. A sum above a threshold is a finding to
+// explain, and the threshold is not raised to pass. The transients are 4.14e-8 and 2.95e-7, and the forcing bounds 7.0e-9 and 2.6e-8, so the total bounds are
 // 4.8e-8 and 3.2e-7, below the double tolerance 1e-6. The float results are limited by the float rounding: the measured run-end error is
 // about 3e-6 to 6e-6, and the float tolerance follows from the rounding model: each tick adds at most one float epsilon of error at a
 // state scale of 1, so the longest run (4000 ticks) accumulates at most 4000 eps, about 4.8e-4.
@@ -572,7 +574,11 @@ void CheckSecondOrderBandwidthSquareRefused() {
 // The observer is fed the applied input, after the output limits, and not the command. A first-order block with limits [-1, 1] and
 // reference 10 and zero measurement saturates: the command is about 25 and the applied input is 1 on every tick. The observer's z2 is
 // checked each tick against an independent recurrence fed with the applied input (the value Resolve returns), and a second recurrence
-// fed with the command must end far from it: the command-fed gap is 24 b0 h = 0.048 on the first tick alone.
+// fed with the command must end apart from it. The two observers share the measurement, so their errors differ only by the input and by
+// the drift that it causes: the first tick moves c1 - z1 by 24 b0 h = 0.048, and from then on z2 - c2 = h wo^2 * sum_k (c1_k - z1_k), a sum
+// over the ticks. The double probe of this recurrence gives z2 - c2 = 77.19 at the end of the 200 ticks (about 0.97 per tick for c1 - z1).
+// The threshold 1e-2 is a regression marker far below that value: it flags that the command-fed observer and the applied-input observer
+// have stopped separating, and it is not a derived bound.
 template<typename T>
 void CheckObserverFedAppliedInput() {
 	using Loop = Control::Adrc<+[] {
