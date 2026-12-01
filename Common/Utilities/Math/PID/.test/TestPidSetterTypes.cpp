@@ -88,11 +88,11 @@ int main() {
 	VHAL_CHECK(proportionalLoop.Get() == iq24::FromFloat(0.5f));
 
 	VHAL_CHECK(proportionalLoop.CheckProportional(500.0f) == ResultStatus::outOfRange);
-	VHAL_CHECK(proportionalLoop.TrySetProportional(500.0f) == ResultStatus::outOfRange);
+	VHAL_CHECK(proportionalLoop.SetProportional(500.0f) == ResultStatus::outOfRange);
 	proportionalLoop.Resolve();
 	VHAL_CHECK(proportionalLoop.Get() == iq24::FromFloat(0.5f));
 
-	VHAL_CHECK(proportionalLoop.TrySetProportional(2.0f) == ResultStatus::ok);
+	VHAL_CHECK(proportionalLoop.SetProportional(2.0f) == ResultStatus::ok);
 	proportionalLoop.Resolve();
 	VHAL_CHECK(proportionalLoop.Get() == iq24::FromFloat(1.0f));
 

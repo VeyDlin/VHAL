@@ -42,10 +42,13 @@ private:
 
 
 public:
-    // Sets the three gains, or none: the integral and the derivative are checked first, and the first refusal is returned without any
-    // gain being set. A proportional gain is never refused.
+    // Sets the three gains, or none: the three are checked first, and the first refusal is returned without any gain being set.
     ResultStatus SetPidCoefficients(Type p, Type i, Type d) {
-        ResultStatus status = pidController.CheckIntegral(i);
+        ResultStatus status = pidController.CheckProportional(p);
+        if (status != ResultStatus::ok) {
+            return status;
+        }
+        status = pidController.CheckIntegral(i);
         if (status != ResultStatus::ok) {
             return status;
         }
@@ -53,10 +56,15 @@ public:
         if (status != ResultStatus::ok) {
             return status;
         }
-        pidController.SetProportional(p);
-        pidController.SetIntegral(i);
-        pidController.SetDerivative(d);
-        return ResultStatus::ok;
+        status = pidController.SetProportional(p);
+        if (status != ResultStatus::ok) {
+            return status;
+        }
+        status = pidController.SetIntegral(i);
+        if (status != ResultStatus::ok) {
+            return status;
+        }
+        return pidController.SetDerivative(d);
     }
 
 

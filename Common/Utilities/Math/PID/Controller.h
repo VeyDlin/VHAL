@@ -395,13 +395,7 @@ public:
 	}
 
 
-	Controller& SetProportional(Type value) requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
-		proportional.value = value;
-		return *this;
-	}
-
-
-	// The answer of TrySetProportional for a value, without setting anything: a value the number type cannot hold is outOfRange.
+	// The answer of SetProportional for a value, without setting anything: a value the number type cannot hold is outOfRange.
 	template<typename F> requires SetterValue<F, Type>
 	ResultStatus CheckProportional(F value) const requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
 		if (!ValueFits<Type>(value)) {
@@ -411,10 +405,9 @@ public:
 	}
 
 
-	// The proportional gain for a value computed at run time. A value the number type cannot hold is refused with outOfRange and the old
-	// gain stays. SetProportional keeps the chaining form for a constant of the number type.
+	// The proportional gain. A value the number type cannot hold is refused with outOfRange, and the old gain stays.
 	template<typename F> requires SetterValue<F, Type>
-	ResultStatus TrySetProportional(F value) requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
+	ResultStatus SetProportional(F value) requires (Has<Tag::Proportional> && !Has<Tag::GainSchedule>) {
 		ResultStatus status = CheckProportional(value);
 		if (status != ResultStatus::ok) {
 			return status;
