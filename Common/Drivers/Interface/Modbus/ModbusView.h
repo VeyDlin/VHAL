@@ -50,11 +50,11 @@ template<typename Entry>
 constexpr ModbusViewSlot ModbusViewSlotOf(const Entry& entry) {
 	using Value = typename Entry::Value;
 	return ModbusViewSlot{
-		entry.table,
-		entry.hasModbus,
+		entry.modbus.table,
+		entry.modbus.hasModbus,
 		RegisterMapShape<Value>::isArray,
-		entry.address,
-		entry.hasModbus ? RegisterMapAddressCount<Value>(entry.table) : 0,
+		entry.modbus.address,
+		entry.modbus.hasModbus ? RegisterMapAddressCount<Value>(entry.modbus.table) : 0,
 		sizeof(Value)
 	};
 }
@@ -160,7 +160,7 @@ public:
 		}
 
 		return Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
-			std::size_t byteOffset = 2 * (first - entry.address);
+			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t outOffset = 2 * (first - start);
 			return RegisterMapReadEntry<ByteOrder::big>(entry, entry.source, byteOffset, out.subspan(outOffset, 2 * (last - first)));
 		});
@@ -189,7 +189,7 @@ public:
 		// part at 0, the last at largestValue. The write pass stores them, and reads no source.
 		std::array<uint8, 2 * largestValue> kept{};
 		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
-			std::size_t byteOffset = 2 * (first - entry.address);
+			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
 			std::span<uint8> part = std::span<uint8>(kept).subspan(first == start ? 0 : largestValue);
 			return RegisterMapCheckKeep<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)), part);
@@ -200,7 +200,7 @@ public:
 
 		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
-			std::size_t byteOffset = 2 * (first - entry.address);
+			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
 			std::span<const uint8> part = std::span<const uint8>(kept).subspan(first == start ? 0 : largestValue);
 			return RegisterMapStoreKept<ByteOrder::big, Value>(entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)), part);
@@ -332,7 +332,7 @@ private:
 		}
 		Value value = entry.source.Get();
 		for (std::size_t position = first; position < last; position++) {
-			set(position, ModbusViewBitOf(value, position - entry.address));
+			set(position, ModbusViewBitOf(value, position - entry.modbus.address));
 		}
 		return ResultStatus::ok;
 	}
@@ -353,7 +353,7 @@ private:
 		bool part = false;
 		Value merged{};
 		if constexpr (RegisterMapShape<Value>::isArray) {
-			part = first != entry.address || last - first != RegisterMapShape<Value>::count;
+			part = first != entry.modbus.address || last - first != RegisterMapShape<Value>::count;
 			if (part) {
 				if constexpr (apply) {
 					merged = FromBytes<ByteOrder::big, Value>(kept);
@@ -363,7 +363,7 @@ private:
 			}
 		}
 		for (std::size_t position = first; position < last; position++) {
-			ModbusViewSetBit(merged, position - entry.address, bit(position));
+			ModbusViewSetBit(merged, position - entry.modbus.address, bit(position));
 		}
 		if constexpr (apply) {
 			return entry.source.Set(merged);

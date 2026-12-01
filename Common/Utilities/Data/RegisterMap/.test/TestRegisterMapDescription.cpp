@@ -44,29 +44,29 @@ static_assert(std::is_same_v<MotorDescription::TypeOf<Value::steps>, std::array<
 static_assert(MotorDescription::Find<Value::setpoint>().access == RegisterAccess::ReadWrite);
 static_assert(MotorDescription::Find<Value::temperature>().access == RegisterAccess::Read);
 static_assert(MotorDescription::Find<Value::state>().access == RegisterAccess::Read);
-static_assert(!MotorDescription::Find<Value::state>().hasModbus);
+static_assert(!MotorDescription::Find<Value::state>().modbus.hasModbus);
 
-static_assert(MotorDescription::Find<Value::setpoint>().hasModbus);
-static_assert(MotorDescription::Find<Value::setpoint>().table == RegisterTable::Holding);
-static_assert(MotorDescription::Find<Value::setpoint>().address == 0x0010);
-static_assert(MotorDescription::Find<Value::temperature>().table == RegisterTable::Input);
-static_assert(MotorDescription::Find<Value::temperature>().address == 0x0011);
+static_assert(MotorDescription::Find<Value::setpoint>().modbus.hasModbus);
+static_assert(MotorDescription::Find<Value::setpoint>().modbus.table == RegisterTable::Holding);
+static_assert(MotorDescription::Find<Value::setpoint>().modbus.address == 0x0010);
+static_assert(MotorDescription::Find<Value::temperature>().modbus.table == RegisterTable::Input);
+static_assert(MotorDescription::Find<Value::temperature>().modbus.address == 0x0011);
 
-static_assert(MotorDescription::Find<Value::rampMs>().hasRange);
-static_assert(MotorDescription::Find<Value::rampMs>().rangeMin == 100);
-static_assert(MotorDescription::Find<Value::rampMs>().rangeMax == 60000);
-static_assert(!MotorDescription::Find<Value::setpoint>().hasRange);
+static_assert(MotorDescription::Find<Value::rampMs>().range.hasRange);
+static_assert(MotorDescription::Find<Value::rampMs>().range.min == 100);
+static_assert(MotorDescription::Find<Value::rampMs>().range.max == 60000);
+static_assert(!MotorDescription::Find<Value::setpoint>().range.hasRange);
 
-static_assert(MotorDescription::Find<Value::counter>().atomic);
-static_assert(!MotorDescription::Find<Value::setpoint>().atomic);
+static_assert(MotorDescription::Find<Value::counter>().atomic.isAtomic);
+static_assert(!MotorDescription::Find<Value::setpoint>().atomic.isAtomic);
 
-static_assert(MotorDescription::Find<Value::flags>().table == RegisterTable::Coil);
-static_assert(MotorDescription::Find<Value::steps>().rangeMax == 1000);
+static_assert(MotorDescription::Find<Value::flags>().modbus.table == RegisterTable::Coil);
+static_assert(MotorDescription::Find<Value::steps>().range.max == 1000);
 
 
 int main() {
-	SimCheck(MotorDescription::Find<Value::counter>().address == 0x0030);
-	SimCheck(MotorDescription::Find<Value::rampMs>().rangeMin == 100);
+	SimCheck(MotorDescription::Find<Value::counter>().modbus.address == 0x0030);
+	SimCheck(MotorDescription::Find<Value::rampMs>().range.min == 100);
 	std::printf("register map description: %d failed checks\n", simFailures);
 	return simFailures;
 }

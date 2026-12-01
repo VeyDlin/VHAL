@@ -104,28 +104,81 @@ struct RegisterMapNoValue {
 };
 
 
-// An entry: its id, its value type, its source, and its steps. The steps are values, so a constant expression reads them. An absent
-// step has its default value and its flag off.
-template<auto IdValue, typename ValueType, typename SourceType = RegisterMapNoSource>
+// The optional steps of an entry. A step that is absent is an empty type, so the entry stores nothing for it; a step that is present
+// holds its data. Each step type has the flag of the step as a constant (hasRange, hasModbus, isAtomic), so a constant expression reads
+// it. The entry keeps the step types as [[no_unique_address]] members, so an absent step takes no bytes.
+struct RegisterMapNoRange {
+	static constexpr bool hasRange = false;
+};
+
+
+template<typename Element>
+struct RegisterMapRange {
+	static constexpr bool hasRange = true;
+
+	Element min{};
+	Element max{};
+};
+
+
+struct RegisterMapNoModbus {
+	static constexpr bool hasModbus = false;
+	static constexpr RegisterTable table = RegisterTable::Holding;
+	static constexpr uint16 address = 0;
+};
+
+
+struct RegisterMapModbus {
+	static constexpr bool hasModbus = true;
+
+	RegisterTable table = RegisterTable::Holding;
+	uint16 address = 0;
+};
+
+
+struct RegisterMapNoAtomic {
+	static constexpr bool isAtomic = false;
+};
+
+
+struct RegisterMapAtomic {
+	static constexpr bool isAtomic = true;
+};
+
+
+// An entry: its id, its value type, its source, and its steps. The steps are values, so a constant expression reads them.
+template<auto IdValue, typename ValueType, typename SourceType = RegisterMapNoSource, typename RangeType = RegisterMapNoRange, typename ModbusType = RegisterMapNoModbus, typename AtomicType = RegisterMapNoAtomic>
 struct RegisterMapEntry {
 	using IdType = decltype(IdValue);
 	using Value = ValueType;
 	using Element = typename RegisterMapShape<ValueType>::Element;
 	using Source = SourceType;
+	using RangeStep = RangeType;
+	using ModbusStep = ModbusType;
+	using AtomicStep = AtomicType;
 
 	static constexpr bool isOpen = true;
 	static constexpr IdType id = IdValue;
 
-	SourceType source{};
+	[[no_unique_address]] SourceType source{};
 	RegisterAccess access = RegisterAccess::ReadWrite;
-	bool hasRange = false;
-	Element rangeMin{};
-	Element rangeMax{};
-	bool hasModbus = false;
-	RegisterTable table = RegisterTable::Holding;
-	uint16 address = 0;
-	bool atomic = false;
+	[[no_unique_address]] RangeType range{};
+	[[no_unique_address]] ModbusType modbus{};
+	[[no_unique_address]] AtomicType atomic{};
 };
+
+
+// The entry with the id, value and source of entry, and the steps given. A step that is replaced changes the entry's type.
+template<typename Entry, typename RangeType, typename ModbusType, typename AtomicType>
+constexpr RegisterMapEntry<Entry::id, typename Entry::Value, typename Entry::Source, RangeType, ModbusType, AtomicType> RegisterMapRetype(const Entry& entry, RangeType range, ModbusType modbus, AtomicType atomic) {
+	RegisterMapEntry<Entry::id, typename Entry::Value, typename Entry::Source, RangeType, ModbusType, AtomicType> result{};
+	result.source = entry.source;
+	result.access = entry.access;
+	result.range = range;
+	result.modbus = modbus;
+	result.atomic = atomic;
+	return result;
+}
 
 
 // The state of a chain with no entry: the result of a lookup of an unknown id, and the last entry of an empty chain.
@@ -140,7 +193,7 @@ struct RegisterMapNoEntry {
 // What a map knows of an entry.
 template<typename Entry>
 constexpr ValueInfo RegisterMapInfoOf(const Entry& entry) {
-	return ValueInfo{ static_cast<uint16>(Entry::id), sizeof(typename Entry::Value), entry.access, entry.hasModbus };
+	return ValueInfo{ static_cast<uint16>(Entry::id), sizeof(typename Entry::Value), entry.access, Entry::ModbusStep::hasModbus };
 }
 
 
@@ -309,6 +362,30 @@ struct RegisterMapChain {
 	}
 
 
+	// Replaces the last entry with the entry the step returns. The step may return an entry of another step type, and the chain's type
+	// follows it: a step that adds a placement or a range changes the last entry's type, so an absent step stays out of the entry.
+	template<typename Step>
+	constexpr auto Replace(Step step) const {
+		if constexpr (count == 0) {
+			Require<"RegisterMap: a step follows an entry: start one with Entry<Id, Type>()">(false);
+			return RegisterMapChain<Entries...>{ list };
+		} else {
+			auto edited = step(RegisterMapNth<count - 1, ListType>::Of(list));
+			return ReplacedLast(edited, std::make_index_sequence<count - 1>{});
+		}
+	}
+
+
+	// The chain with the last entry replaced by edited, whose type may differ. The entries before it keep their types.
+	template<typename Edited, std::size_t... Prefix>
+	constexpr RegisterMapChain<typename RegisterMapNth<Prefix, ListType>::type..., Edited> ReplacedLast(const Edited& edited, std::index_sequence<Prefix...>) const {
+		using NewList = RegisterMapList<typename RegisterMapNth<Prefix, ListType>::type..., Edited>;
+		return RegisterMapChain<typename RegisterMapNth<Prefix, ListType>::type..., Edited>{
+			NewList{ { RegisterMapLeaf<Prefix, typename RegisterMapNth<Prefix, ListType>::type>{ RegisterMapLeafOf<Prefix>(list) }..., RegisterMapLeaf<count - 1, Edited>{ edited } } }
+		};
+	}
+
+
 	// The access is Read.
 	constexpr auto ReadOnly() const {
 		return Edit([](auto& entry) {
@@ -323,10 +400,9 @@ struct RegisterMapChain {
 		using Element = typename LastEntry::Element;
 		Require<"RegisterMap: a range's literal does not fit the entry's type">(RegisterMapRangeFits<Element>(low) && RegisterMapRangeFits<Element>(high));
 		Require<"RegisterMap: a range's minimum is above its maximum">(static_cast<Element>(low) <= static_cast<Element>(high));
-		return Edit([low, high](auto& entry) {
-			entry.hasRange = true;
-			entry.rangeMin = static_cast<Element>(low);
-			entry.rangeMax = static_cast<Element>(high);
+		return Replace([low, high](const auto& entry) {
+			RegisterMapRange<Element> range{ static_cast<Element>(low), static_cast<Element>(high) };
+			return RegisterMapRetype(entry, range, entry.modbus, entry.atomic);
 		});
 	}
 
@@ -340,18 +416,17 @@ struct RegisterMapChain {
 			Require<"RegisterMap: a register value is an integer of 2, 4 or 8 bytes, or an array of 16-bit integers">(RegisterMapIsRegisterValue<Value>());
 		}
 		Require<"RegisterMap: a block runs past Modbus address 0xFFFF">(static_cast<std::size_t>(address) + RegisterMapAddressCount<Value>(table) - 1 <= 0xFFFF);
-		return Edit([table, address](auto& entry) {
-			entry.hasModbus = true;
-			entry.table = table;
-			entry.address = address;
+		return Replace([table, address](const auto& entry) {
+			RegisterMapModbus modbus{ table, address };
+			return RegisterMapRetype(entry, entry.range, modbus, entry.atomic);
 		});
 	}
 
 
 	// The VUB rule: the value is copied in a critical section.
 	constexpr auto Atomic() const {
-		return Edit([](auto& entry) {
-			entry.atomic = true;
+		return Replace([](const auto& entry) {
+			return RegisterMapRetype(entry, entry.range, entry.modbus, RegisterMapAtomic{});
 		});
 	}
 };

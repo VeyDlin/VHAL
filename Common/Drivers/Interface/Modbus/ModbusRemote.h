@@ -55,9 +55,9 @@ public:
 	Result<TypeOf<Id>> Read() {
 		using Value = TypeOf<Id>;
 		constexpr typename Description::template EntryOf<Id> placement = Description::template Find<Id>();
-		static_assert(placement.hasModbus, "RegisterMap: the value has no Modbus placement");
-		constexpr RegisterTable table = placement.table;
-		constexpr uint16 address = static_cast<uint16>(placement.address);
+		static_assert(placement.modbus.hasModbus, "RegisterMap: the value has no Modbus placement");
+		constexpr RegisterTable table = placement.modbus.table;
+		constexpr uint16 address = static_cast<uint16>(placement.modbus.address);
 		if constexpr (table == RegisterTable::Holding || table == RegisterTable::Input) {
 			return ReadRegisters<Value, table>(address);
 		} else {
@@ -71,11 +71,11 @@ public:
 	ResultStatus Write(TypeOf<Id> value) {
 		using Value = TypeOf<Id>;
 		constexpr typename Description::template EntryOf<Id> placement = Description::template Find<Id>();
-		static_assert(placement.hasModbus, "RegisterMap: the value has no Modbus placement");
+		static_assert(placement.modbus.hasModbus, "RegisterMap: the value has no Modbus placement");
 		static_assert(placement.access != RegisterAccess::Read, "RegisterMap: a read-only value cannot be written over Modbus");
-		static_assert(placement.table == RegisterTable::Holding || placement.table == RegisterTable::Coil, "RegisterMap: a read-only Modbus table cannot be written");
-		constexpr RegisterTable table = placement.table;
-		constexpr uint16 address = static_cast<uint16>(placement.address);
+		static_assert(placement.modbus.table == RegisterTable::Holding || placement.modbus.table == RegisterTable::Coil, "RegisterMap: a read-only Modbus table cannot be written");
+		constexpr RegisterTable table = placement.modbus.table;
+		constexpr uint16 address = static_cast<uint16>(placement.modbus.address);
 		if constexpr (table == RegisterTable::Holding) {
 			return WriteRegisters<Value>(value, address);
 		} else {

@@ -100,7 +100,11 @@ constexpr bool RegisterMapCanWrite(const Entry& entry) {
 // True when the element is inside the entry's range, or the entry has no range.
 template<typename Entry, typename Element>
 constexpr bool RegisterMapInRange(const Entry& entry, Element element) {
-	return !entry.hasRange || (element >= entry.rangeMin && element <= entry.rangeMax);
+	if constexpr (Entry::RangeStep::hasRange) {
+		return element >= entry.range.min && element <= entry.range.max;
+	} else {
+		return true;
+	}
 }
 
 
@@ -277,7 +281,7 @@ struct RegisterMapMergedAt {
 	using Desc = typename RegisterMapNth<I, typename Shape::ListType>::type;
 	static constexpr std::size_t sourceIndex = Sources::IndexOfId(static_cast<uint16>(Desc::id));
 	using Record = typename RegisterMapRecordIf<(sourceIndex < Sources::count), sourceIndex, typename Sources::ListType>::type;
-	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source>;
+	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source, typename Desc::RangeStep, typename Desc::ModbusStep, typename Desc::AtomicStep>;
 };
 
 
@@ -292,12 +296,8 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 	const Desc& desc = RegisterMapNth<I, typename Shape::ListType>::Of(Shape::built.list);
 	Merged merged{};
 	merged.access = desc.access;
-	merged.hasRange = desc.hasRange;
-	merged.rangeMin = desc.rangeMin;
-	merged.rangeMax = desc.rangeMax;
-	merged.hasModbus = desc.hasModbus;
-	merged.table = desc.table;
-	merged.address = desc.address;
+	merged.range = desc.range;
+	merged.modbus = desc.modbus;
 	merged.atomic = desc.atomic;
 	if constexpr (Info::sourceIndex < Sources::count) {
 		using Record = typename Info::Record;
@@ -306,7 +306,7 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 		Require<"RegisterMap: a source's value type differs from the entry's type">(std::is_same_v<typename Record::Value, typename Desc::Value>);
 		Require<"RegisterMap: a writable value needs a source with a set function">(desc.access == RegisterAccess::Read || Record::Source::kWritable);
 		Require<"RegisterMap: input registers and discrete inputs cannot take a set function">(
-			!(desc.hasModbus && (desc.table == RegisterTable::Input || desc.table == RegisterTable::Discrete) && Record::Source::kWritesThroughFunction));
+			!(desc.modbus.hasModbus && (desc.modbus.table == RegisterTable::Input || desc.modbus.table == RegisterTable::Discrete) && Record::Source::kWritesThroughFunction));
 	}
 	return merged;
 }
