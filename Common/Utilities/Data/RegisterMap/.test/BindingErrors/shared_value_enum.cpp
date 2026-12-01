@@ -23,7 +23,7 @@ using Description = RegisterMapDescription<+[] {
 
 
 using Map = RegisterMapBinding<Description, +[] {
-	return BindingBuilder<Description>()
+	return BindingBuilder()
 		.Source<Value::mode>(Variable(&mode));
 }>;
 

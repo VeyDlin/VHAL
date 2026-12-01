@@ -17,7 +17,7 @@ using Desc = RegisterMapDescription<+[] {
 
 
 using Map = RegisterMapBinding<Desc, +[] {
-	return BindingBuilder<Desc>()
+	return BindingBuilder()
 		.Source<Value::a>(Variable(&valueA));
 }>;
 

@@ -26,7 +26,7 @@
 // The shared form binds the sources of a description that a PC compiles:
 //
 //   using Motor = RegisterMapBinding<MotorDescription, +[] {
-//       return BindingBuilder<MotorDescription>()
+//       return BindingBuilder()
 //           .Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
 //           .Source<Value::temperature>(Computed(&ReadTemperature));
 //   }>;
@@ -489,7 +489,6 @@ using RegisterMap = RegisterMapBinding<RegisterMapDescription<Make>, Make>;
 
 
 // The start of the shared form's sources. Each source is added with Source<Id>(source), and Atomic() follows it.
-template<typename Description>
 constexpr RegisterMapChain<> BindingBuilder() {
 	return RegisterMapBuilder();
 }

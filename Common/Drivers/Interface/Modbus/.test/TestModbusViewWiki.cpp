@@ -40,7 +40,7 @@ bool ReadContact() {
 
 
 using MotorMap = RegisterMapBinding<MotorDescription, +[] {
-	return BindingBuilder<MotorDescription>()
+	return BindingBuilder()
 		.Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
 		.Source<Value::temperature>(Computed(&ReadTemperature))
 		.Source<Value::relay>(Variable(&relay))
