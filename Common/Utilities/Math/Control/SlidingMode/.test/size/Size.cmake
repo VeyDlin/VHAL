@@ -24,17 +24,20 @@ set(vhalSizeIncludes
 # The probes: name, its baseline, and the label of the row.
 set(stRows
   "st1_float|base_float|Smallest: the two gains as given, fixed rate (float)"
+  "st3_float|base_float|Typical: perturbation bound and output limits, no rate limit (float)"
   "st2_float|base_float|Largest: perturbation bound, output limits, output rate limit (float)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The limits are set from the first measured run and never widened afterwards.
 set(stLimit_st1_float_cortex-m4 112)
 set(stLimit_st1_float_cortex-m0plus 3824)
+set(stLimit_st3_float_cortex-m4 144)
+set(stLimit_st3_float_cortex-m0plus 3868)
 set(stLimit_st2_float_cortex-m4 196)
 set(stLimit_st2_float_cortex-m0plus 3952)
 
 set(stCpus cortex-m4 cortex-m0plus)
-set(stProbes base_float st1_float st2_float)
+set(stProbes base_float st1_float st3_float st2_float)
 
 vhalSizeTable("super-twisting" "### Super-twisting block, cost against the baseline of the same sample type, -Os" "${stCpus}"
   "${stProbes}" "${stRows}" stLimit)

@@ -25,17 +25,20 @@ set(vhalSizeIncludes
 # The probes: name, its baseline, and the label of the row.
 set(smithRows
   "smith1_float|pid1_float|Smallest: first order, a delay of four periods, proportional (float)"
+  "smith3_float|pid2_float|Typical: first order, a delay of four periods, proportional-integral (float)"
   "smith2_float|pid2_float|Largest: integrator, run-time delay setter, proportional-integral (float)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script.
 set(smithLimit_smith1_float_cortex-m4 176)
 set(smithLimit_smith1_float_cortex-m0plus 208)
+set(smithLimit_smith3_float_cortex-m4 188)
+set(smithLimit_smith3_float_cortex-m0plus 220)
 set(smithLimit_smith2_float_cortex-m4 264)
 set(smithLimit_smith2_float_cortex-m0plus 328)
 
 set(smithCpus cortex-m4 cortex-m0plus)
-set(smithProbes smith1_float smith2_float pid1_float pid2_float)
+set(smithProbes smith1_float smith3_float smith2_float pid1_float pid2_float)
 
 vhalSizeTable(Smith "### Smith predictor, cost against the PID alone with the same configuration, -Os" "${smithCpus}" "${smithProbes}"
   "${smithRows}" smithLimit)

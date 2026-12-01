@@ -25,6 +25,7 @@ set(vhalSizeIncludes
 # The probes: name, its baseline, and the label of the row.
 set(stateSpaceRows
   "ss1_float|base_float|One state, float, scalar Update (smallest configuration)"
+  "ss2_float|base_float|Typical: two states, one input, one output, state feedback, float"
   "ss4_float|base_float|Four states, two inputs, two outputs, feedback and reference, float (largest configuration)"
   "ss4_double|base_double|Four states, two inputs, two outputs, feedback and reference, double")
 
@@ -32,13 +33,15 @@ set(stateSpaceRows
 # fails the script.
 set(stateSpaceLimit_ss1_float_cortex-m4 108)
 set(stateSpaceLimit_ss1_float_cortex-m0plus 1216)
+set(stateSpaceLimit_ss2_float_cortex-m4 212)
+set(stateSpaceLimit_ss2_float_cortex-m0plus 2520)
 set(stateSpaceLimit_ss4_float_cortex-m4 692)
 set(stateSpaceLimit_ss4_float_cortex-m0plus 2940)
 set(stateSpaceLimit_ss4_double_cortex-m4 1224)
 set(stateSpaceLimit_ss4_double_cortex-m0plus 5152)
 
 set(stateSpaceCpus cortex-m4 cortex-m0plus)
-set(stateSpaceProbes base_float base_double ss1_float ss4_float ss4_double)
+set(stateSpaceProbes base_float base_double ss1_float ss2_float ss4_float ss4_double)
 
 vhalSizeTable("state-space" "### State-space block, cost against the baseline of the same sample type, -Os" "${stateSpaceCpus}"
   "${stateSpaceProbes}" "${stateSpaceRows}" stateSpaceLimit)
