@@ -349,7 +349,8 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (number >= Family::EndpointCount || !inputs[number].open) {
+		// An open that is deferred to the disable of a close counts as open: OpenEndpoint() returned ok for it (USBDeviceAdapter.h).
+		if (number >= Family::EndpointCount || !(inputs[number].open || inputs[number].openPending)) {
 			return ResultStatus::notExist;
 		}
 
@@ -359,7 +360,7 @@ public:
 
 		EndpointState& state = inputs[number];
 		// The disable of an abandoned transfer does not refuse the new one: the new one starts at that disable (EPDISD).
-		const bool deferred = state.closing && state.open && !state.stallPending;
+		const bool deferred = state.closing && (state.open || state.openPending) && !state.stallPending;
 		if (state.transferActive || (state.closing && !deferred)) {
 			return ResultStatus::busy;
 		}
@@ -386,7 +387,8 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (number >= Family::EndpointCount || !outputs[number].open) {
+		// An open that is deferred to the disable of a close counts as open: OpenEndpoint() returned ok for it (USBDeviceAdapter.h).
+		if (number >= Family::EndpointCount || !(outputs[number].open || outputs[number].openPending)) {
 			return ResultStatus::notExist;
 		}
 
@@ -395,7 +397,7 @@ public:
 		}
 
 		EndpointState& state = outputs[number];
-		const bool deferred = state.closing && state.open && !state.stallPending;
+		const bool deferred = state.closing && (state.open || state.openPending) && !state.stallPending;
 		if (state.transferActive || (state.closing && !deferred)) {
 			return ResultStatus::busy;
 		}
