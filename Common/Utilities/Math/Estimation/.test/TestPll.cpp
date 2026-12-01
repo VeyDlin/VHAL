@@ -204,6 +204,39 @@ int main() {
 		VHAL_CHECK_NEAR(pll.NaturalRate(), twoPi * 500.0, 1e-9);
 	}
 
+	// A value that does not fit the type is outOfRange, and a NaN too, as for the feedforward; the old bandwidth stays.
+	{
+		using Single = Estimation::Pll<+[] {
+			return Estimation::PllBuilder<float>().Bandwidth(50.0f, 0.707f).FixedRate(10000);
+		}>;
+
+		Single pll;
+		const float before = pll.NaturalRate();
+		VHAL_CHECK_EQ(pll.SetBandwidth(1e300, 0.707), ResultStatus::outOfRange);
+		VHAL_CHECK_EQ(pll.SetBandwidth(std::nan(""), 0.707), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.NaturalRate(), before, 0.0);
+	}
+
+	// A reset angle outside [-1, 2) turns is not wrapped: the angle stays in [0, 1) and the old state stays.
+	{
+		using Filter = Estimation::Pll<+[] {
+			return Estimation::PllBuilder<double>().Bandwidth(50.0, 0.707).FixedRate(10000);
+		}>;
+
+		Filter pll;
+		VHAL_CHECK_EQ(pll.Reset(0.25, 0.0), ResultStatus::ok);
+		VHAL_CHECK_EQ(pll.Reset(-1.5, 2.0), ResultStatus::outOfRange);
+		VHAL_CHECK(pll.Angle() >= 0.0 && pll.Angle() < 1.0);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.25, 0.0);
+		VHAL_CHECK_NEAR(pll.Speed(), 0.0, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(2.5, 2.0), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.25, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(std::nan(""), 0.0), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.25, 0.0);
+		VHAL_CHECK_EQ(pll.Reset(1.5, 0.0), ResultStatus::ok);
+		VHAL_CHECK_NEAR(pll.Angle(), 0.5, 1e-12);
+	}
+
 	// A feedforward value that is not a number is refused and the old value is kept.
 	{
 		using Filter = Estimation::Pll<+[] {

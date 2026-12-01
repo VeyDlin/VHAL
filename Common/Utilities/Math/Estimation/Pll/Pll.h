@@ -190,11 +190,17 @@ public:
 	}
 
 
-	// Sets the estimated angle and speed, and clears the error. The angle is wrapped into [0, 1) from [-1, 2).
-	void Reset(Type theta, Type omega) {
+	// Sets the estimated angle and speed, and clears the error. The angle is wrapped into [0, 1) from [-1, 2): a whole turn is taken off or
+	// added once, so an angle outside [-1, 2), or a NaN, would be wrong and is refused with outOfRange, and the old state stays.
+	ResultStatus Reset(Type theta, Type omega) {
+		if (!(theta >= Type(-1) && theta < Type(2))) {
+			return ResultStatus::outOfRange;
+		}
+
 		angle = Turns::WrapUnit<Type>(theta);
 		speed = omega;
 		error = Type(0);
+		return ResultStatus::ok;
 	}
 
 
@@ -211,10 +217,14 @@ public:
 	}
 
 
-	// The natural frequency in hertz and the damping. A loop the rate cannot follow is refused with invalidParameter, and the old
-	// values stay. A natural frequency of zero or less, or a negative damping, is refused the same way.
+	// The natural frequency in hertz and the damping. A value that does not fit the type, or a NaN, is refused with outOfRange. A
+	// natural frequency of zero or less, or a negative damping, and a loop the rate cannot follow, are refused with invalidParameter.
+	// The old values stay in every case.
 	template<std::floating_point F>
 	ResultStatus SetBandwidth(F naturalFrequency, F zeta) {
+		if (!Setters::ValueFits<Type>(naturalFrequency) || !Setters::ValueFits<Type>(zeta)) {
+			return ResultStatus::outOfRange;
+		}
 		if (!(naturalFrequency > F(0)) || !(zeta >= F(0))) {
 			return ResultStatus::invalidParameter;
 		}
