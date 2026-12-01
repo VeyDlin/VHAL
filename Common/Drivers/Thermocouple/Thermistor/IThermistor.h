@@ -4,7 +4,7 @@
 
 
 template <RealType Type = float>
-class ITermistor {
+class IThermistor {
 public:
 	enum class Resolution : uint16 {
 		B4 = 15,
@@ -45,8 +45,8 @@ public:
 	Type GetTemperature(uint16 adcVal) {
 		auto resistance = GetResistance(adcVal);
 
-		auto table = GetTermistorConfig()->table;
-		auto tableSize = GetTermistorConfig()->tableSize;
+		auto table = GetThermistorConfig()->table;
+		auto tableSize = GetThermistorConfig()->tableSize;
 
 
 		if(resistance >= table[0][1]) {
@@ -97,18 +97,18 @@ private:
 	Type GetResistance(uint16 adcVal) {
 		Type adcStep = config.adcReference / Type(static_cast<int>(config.adcResolution));
 
-		Type termistorVolt = Type(static_cast<int>(adcVal)) * adcStep;
+		Type thermistorVolt = Type(static_cast<int>(adcVal)) * adcStep;
 
 		if(config.thermistorPosition == Position::Top) {
-			return (config.dividerResistor * (config.adcReference - termistorVolt)) / termistorVolt;
+			return (config.dividerResistor * (config.adcReference - thermistorVolt)) / thermistorVolt;
 		} else {
-			return (config.dividerResistor * termistorVolt) / (config.adcReference - termistorVolt);
+			return (config.dividerResistor * thermistorVolt) / (config.adcReference - thermistorVolt);
 		}
 	}
 
 
 protected:
-	struct TermistorConfig {
+	struct ThermistorConfig {
 		uint8 r25; // Thermistor resistance at 25 degrees Celsius
 
 		// Correction table
@@ -119,5 +119,5 @@ protected:
 		uint8 tableSize; // Size of the correction table
 	};
 
-	virtual TermistorConfig* GetTermistorConfig() = 0;
+	virtual ThermistorConfig* GetThermistorConfig() = 0;
 };

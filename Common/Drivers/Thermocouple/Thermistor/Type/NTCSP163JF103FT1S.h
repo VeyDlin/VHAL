@@ -1,9 +1,9 @@
 #pragma once
-#include "../ITermistor.h"
+#include "../IThermistor.h"
 
 
 template <RealType Type = float>
-class Termistor_NTCSP163JF103FT1S : public ITermistor<Type> {
+class Thermistor_NTCSP163JF103FT1S : public IThermistor<Type> {
 protected:
 	static constexpr Type resistanceTable[191][2] = {
 		{-40, 188.5f},
@@ -199,16 +199,16 @@ protected:
 		{150, 0.313f}
 	};
 
-	typename ITermistor<Type>::TermistorConfig termistorConfig;
+	typename IThermistor<Type>::ThermistorConfig thermistorConfig;
 
-	virtual typename ITermistor<Type>::TermistorConfig* GetTermistorConfig() override {
-		return &termistorConfig;
+	virtual typename IThermistor<Type>::ThermistorConfig* GetThermistorConfig() override {
+		return &thermistorConfig;
 	}
 
 public:
-	Termistor_NTCSP163JF103FT1S() {
-		termistorConfig.r25 = 10;
-		termistorConfig.table = resistanceTable;
-		termistorConfig.tableSize = 191;
+	Thermistor_NTCSP163JF103FT1S() {
+		thermistorConfig.r25 = 10;
+		thermistorConfig.table = resistanceTable;
+		thermistorConfig.tableSize = 191;
 	}
 };
