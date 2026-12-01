@@ -16,7 +16,7 @@
 
 // The Modbus remote: reads and writes the values of a described map through a Modbus client, by the Modbus placement each value has
 // in the description. Holding and input registers go through the register functions, coils and discrete inputs through the bit
-// functions. A value without a placement does not compile, and so does a write to an input or discrete table. The remote stores no
+// functions. A value without a placement does not compile, and so does a write to a read-only value or to an input or discrete table. The remote stores no
 // source: it holds only the client reference.
 //
 //   using Plc = ModbusClient<Link, RtuFramer, +[] {
@@ -66,12 +66,13 @@ public:
 	}
 
 
-	// Writes the value with the id to its placement. A write to an input or discrete table does not compile.
+	// Writes the value with the id to its placement. A write to a read-only value or to an input or discrete table does not compile.
 	template<auto Id>
 	ResultStatus Write(TypeOf<Id> value) {
 		using Value = TypeOf<Id>;
 		constexpr typename Description::template EntryOf<Id> placement = Description::template Find<Id>();
 		static_assert(placement.hasModbus, "RegisterMap: the value has no Modbus placement");
+		static_assert(placement.access != RegisterAccess::Read, "RegisterMap: a read-only value cannot be written over Modbus");
 		static_assert(placement.table == RegisterTable::Holding || placement.table == RegisterTable::Coil, "RegisterMap: a read-only Modbus table cannot be written");
 		constexpr RegisterTable table = placement.table;
 		constexpr uint16 address = static_cast<uint16>(placement.address);
