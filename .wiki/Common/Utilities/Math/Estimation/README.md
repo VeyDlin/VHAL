@@ -7,6 +7,7 @@ controller: a builder chain, and a module that is not in the chain has no code a
 |------|----------|
 | [Pll](Pll.md) | The second-order phase-locked loop: the angle and speed in turns, the acceleration feedforward, the refused settings |
 | [Dob](Dob.md) | The disturbance observer for a first-order nominal plant: the first- or second-order Q filter, the estimate and its lag |
+| [Kalman](Kalman.md) | The linear Kalman filter of a fixed-size state: the sizes from the matrices, the control input, the run-time noise setters |
 
 ## Example
 
