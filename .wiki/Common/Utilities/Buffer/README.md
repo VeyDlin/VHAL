@@ -230,14 +230,14 @@ A singleWriter ring publishes each index after the data it covers, and reads the
 | ESP32 | when `CONFIG_FREERTOS_UNICORE` is defined or `SOC_CPU_CORES_NUM` is 1 |
 | Host and any other port | never |
 
-The cost of the two forms, measured on a Cortex-M4 (`-Os`) with the program of the size table for `RingBuffer<uint8, 64>` in singleWriter mode, which pushes 32 bytes and reads them back:
+The cost of the two forms, measured per operation on a Cortex-M4 (`-Os`) with the method of [Cost of the Modes](#cost-of-the-modes), for a singleWriter `RingBuffer<uint8, 64>`:
 
-| Form | Barrier instructions (`dmb`) | Text over the baseline |
+| Operation | Single core: text (`dmb`) | Multi core: text (`dmb`) |
 |---|---:|---:|
-| single core (`VHAL_SINGLE_CORE`, the size table's form) | 0 | 208 |
-| multi core (release and acquire) | 5 | 196 |
+| `Push(value)` | 38 (0) | 46 (2) |
+| `TryPop(out)` | 40 (0) | 48 (2) |
 
-The multi-core form adds 20 bytes of barrier code (five `dmb` instructions of 4 bytes each) to the program, and its text is 12 bytes smaller in total.
+The multi-core form adds two barrier instructions of 4 bytes each to each operation: an acquire load of the other index and a release store of its own.
 
 ### Members by Mode
 
@@ -265,18 +265,22 @@ In locked mode the caller makes sure that no other context pops or drops the ele
 
 ### Cost of the Modes
 
-Measured with the size table of the module (`-Os`), with the ring's critical section stubbed, so the locked row excludes the section of a port. The text is the cost over a program that makes the same call with no ring, and RAM is the data and bss of the image over that program. Each program pushes 32 bytes and reads them back: a ring pushes each byte and reads it in place with `Front()` and `Drop(1)`, and a packet queue pushes 4-byte packets and reads them the same way. The rows of a program make the same calls.
+Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -fno-exceptions -fno-rtti -ffunction-sections`, once per optimisation and per CPU, with the single-core form of a singleWriter ring. The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
 
-| Program | Cortex-M0+ text | Cortex-M4 text | RAM |
-|---|---:|---:|---:|
-| `RingBuffer<uint8, 64>`, `locked` | 112 | 96 | 68 |
-| `RingBuffer<uint8, 64>`, `singleWriter` | 188 | 208 | 72 |
-| `RingBuffer<uint8, 64>`, `callerLocked` | 112 | 96 | 68 |
-| `PacketQueue<64, 8>`, `locked` | 172 | 132 | 532 |
-| `PacketQueue<64, 8>`, `singleWriter` | 232 | 224 | 600 |
-| `PacketQueue<64, 8>`, `callerLocked` | 172 | 132 | 532 |
+Each cell is the ring's figure, then the figure of the same operation in a hand-written ring of the same mode and the same ordering. The hand-written ring has a bool-returning `Pop(out)` in place of `Pop()` and `TryPop(out)`.
 
-The singleWriter mode costs the most text of the three modes. The size table measures the single-core form of its operations, which use relaxed accesses and a compiler fence; the multi-core form is described in [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring). A packet queue in singleWriter mode holds one more slot, so its RAM is larger.
+| Mode | Operation | Cortex-M0+ `-Os` | Cortex-M4 `-Os` | Cortex-M0+ `-O2` | Cortex-M4 `-O2` |
+|---|---|---:|---:|---:|---:|
+| `locked`, `callerLocked` | `Push(value)` | 30 / 34 | 32 / 40 | 32 / 36 | 32 / 40 |
+| `locked`, `callerLocked` | `Front()` and `Drop(1)` | 32 / 38 | 36 / 46 | 40 / 52 | 34 / 44 |
+| `locked`, `callerLocked` | `Pop()` | 34 / 34 | 36 / 40 | 50 / 44 | 34 / 40 |
+| `locked`, `callerLocked` | `TryPop(out)` | 32 / 34 | 36 / 40 | 40 / 44 | 34 / 40 |
+| `singleWriter` | `Push(value)` | 38 / 38 | 38 / 36 | 46 / 44 | 38 / 40 |
+| `singleWriter` | `Front()` and `Drop(1)` | 70 / 70 | 68 / 74 | 90 / 98 | 68 / 74 |
+| `singleWriter` | `Pop()` | 42 / 40 | 40 / 38 | 42 / 40 | 40 / 38 |
+| `singleWriter` | `TryPop(out)` | 42 / 40 | 40 / 38 | 42 / 40 | 40 / 38 |
+
+`Pop()` returns a `Result<uint8>`, and the hand reference returns a `bool`, so the `Pop()` cells carry the cost of the `Result` return. `locked` and `callerLocked` have the same figures, because the critical section is the only difference between them and a stubbed section is empty. The singleWriter `Front()` and `Drop(1)` is the largest operation of the table in every build.
 
 ### RingBuffer API Reference
 
