@@ -170,6 +170,19 @@ float Compensate(FrictionLuGre& friction, float speedTurnsPerSecond) {
 `Reset()` sets the bristle to zero, the state of rest from rest. A NaN speed, such as a failed sensor reading, sets the bristle to NaN, and the state keeps the NaN until `Reset()` is called. The method exists only with the LuGre module.
 
 ```cpp
+#include <Utilities/Math/Compensation/Friction/Friction.h>
+
+
+using FrictionLuGre = Compensation::Friction<+[] {
+	return Compensation::FrictionBuilder<float>()
+		.Coulomb(1.0f)
+		.Viscous(0.4f)
+		.Stribeck(2.0f, 0.01f, 2)
+		.LuGre(1.0e5f, 632.4555f)
+		.FixedRate(1000);
+}>;
+
+
 void ResetLuGre(FrictionLuGre& friction) {
 	friction.Reset();
 }
