@@ -417,8 +417,6 @@ public:
 	}
 
 
-	// The integral gain. With a fixed rate the stored coefficient Ki Ts is formed here, in the real type of the setup, and a coefficient
-	// beyond the range of the number type is refused with outOfRange; the old gain stays. A variable rate stores Ki itself.
 	// The answer of SetIntegral for a value, without setting anything.
 	template<typename F> requires SetterValue<F, Type>
 	ResultStatus CheckIntegral(F value) const requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
@@ -435,6 +433,8 @@ public:
 	}
 
 
+	// The integral gain. With a fixed rate the stored coefficient Ki Ts is formed here, in the real type of the setup, and a coefficient
+	// beyond the range of the number type is refused with outOfRange; the old gain stays. A variable rate stores Ki itself.
 	template<typename F> requires SetterValue<F, Type>
 	ResultStatus SetIntegral(F value) requires (Has<Tag::Integral> && !Has<Tag::GainSchedule>) {
 		ResultStatus status = CheckIntegral(value);
@@ -450,8 +450,6 @@ public:
 	}
 
 
-	// The derivative gain. With a derivative filter the stored coefficient is recomputed: a gain whose coefficient is beyond the range of the
-	// number type is refused with outOfRange, and the old gain stays.
 	// The answer of SetDerivative for a value, without setting anything: a value whose filter coefficient or step coefficient is beyond the
 	// range of the number type is outOfRange.
 	template<typename F> requires SetterValue<F, Type>
@@ -477,6 +475,8 @@ public:
 	}
 
 
+	// The derivative gain. With a derivative filter the stored coefficient is recomputed: a gain whose coefficient is beyond the range of the
+	// number type is refused with outOfRange, and the old gain stays.
 	template<typename F> requires SetterValue<F, Type>
 	ResultStatus SetDerivative(F value) requires (Has<Tag::Derivative> && !Has<Tag::GainSchedule>) {
 		ResultStatus status = CheckDerivative(value);
