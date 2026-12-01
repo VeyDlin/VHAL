@@ -135,6 +135,28 @@ void CheckFeedbackOnly() {
 }
 
 
+// The reference alone is the feedforward u = Nbar r, with no feedback. Nbar = [[2, 1], [0, 3]] and r = (1, 2) give (2 + 2, 0 + 6) = (4, 6).
+// A transposed Nbar would give (2, 7), so the orientation is checked too.
+template<typename T>
+void CheckReferenceOnly() {
+	using Loop = Control::StateSpace<+[] {
+		return Control::StateSpaceBuilder<T>()
+			.System(Matrix<2, 2, T>{{T(1), T(0), T(0), T(1)}}, Matrix<2, 2, T>{{T(1), T(0), T(0), T(1)}},
+				Matrix<2, 2, T>{{T(1), T(0), T(0), T(1)}}, Matrix<2, 2, T>{{T(0), T(0), T(0), T(0)}})
+			.Reference(Matrix<2, 2, T>{{T(2), T(1), T(0), T(3)}})
+			.FixedRate(1000);
+	}>;
+
+	Loop loop;
+	ColumnVector<2, T> target{};
+	target(0, 0) = T(1);
+	target(1, 0) = T(2);
+	const ColumnVector<2, T> input = loop.Control(target);
+	VHAL_CHECK_NEAR(input(0, 0), T(4), Tolerance<T>());
+	VHAL_CHECK_NEAR(input(1, 0), T(6), Tolerance<T>());
+}
+
+
 // The gains change at run time. A value that is not finite is refused with invalidParameter and the old gains stay.
 template<typename T>
 void CheckGainSetters() {
@@ -230,9 +252,9 @@ void CheckResetAfterNaN() {
 // The discrete LQR regulator, in the form named here: the difference Riccati recursion for u = -K x (the state is the estimate, and there is
 // no reference), with Q = I and R = 1, solved in double from P = Q by 5000 sweeps of
 //   P <- Q + A' P A - A' P B (R + B' P B)^-1 B' P A,      K = (R + B' P B)^-1 B' P A.
-// The plant is the zero-order hold of the double integrator with h = 0.1: A = [1 h; 0 1], B = [h^2 / 2; h], C = [1 0], D = 0. The cart-
-// pendulum gains of the draft are not used, because their source is open (Q7); this is a self-consistent LQR. The gains are solved in the
-// test and set into the block with SetGains, so the block is run with the regulator that the test derives.
+// The plant is the zero-order hold of the double integrator with h = 0.1: A = [1 h; 0 1], B = [h^2 / 2; h], C = [1 0], D = 0. No external
+// gains are used: the regulator is derived here. The gains are solved in the test and set into the block with SetGains, so the block is
+// run with the regulator that the test derives.
 //
 // Three checks. (1) The recursion has converged: the largest change of P in the last sweep is below 1e-12. (2) The closed loop A - B K has
 // both eigenvalues inside the unit circle, from the trace and the determinant of its 2 by 2 matrix. (3) The cost identity: with the stage cost
@@ -381,6 +403,8 @@ int main() {
 	CheckFeedbackAndReference<double>();
 	CheckFeedbackOnly<float>();
 	CheckFeedbackOnly<double>();
+	CheckReferenceOnly<float>();
+	CheckReferenceOnly<double>();
 	CheckGainSetters<float>();
 	CheckGainSetters<double>();
 
