@@ -104,6 +104,53 @@ void CheckFirstOrderTracksWithDisturbance() {
 // The applied input of the saturated loop: the command is 25 at the first tick (kp = 5 times the error 10, over b0 = 2), so the first
 // applied value is the upper limit exactly. Every later applied value is inside [-1, 1]: the clamp is an exact comparison, so the
 // invariant is checked with no tolerance.
+// Observer only. The plant is y' = f + b0 u with a constant f = 0.5 and b0 = 2, integrated with the tick's Euler step, and the block's
+// applied input enters the plant (the error does not depend on it). The observer is first order with wo = 20 and h = 1e-3, so
+// wo h = 0.02 and lambda = 1 - wo h = 0.98. Let e = z1 - y and eps = z2 - f. The plant and the observer give the Euler recurrence
+//   e' = e + h (eps - 2 wo e),   eps' = eps - h wo^2 e,
+// that is x' = (I + hA) x with A = [[-2 wo, 1], [-wo^2, 0]] (the characteristic polynomial is (s + wo)^2). Let M = A + wo I. Then
+// M^2 = 0, so I + hA = lambda I + h M and, with t = n h after n ticks,
+//   x_n = lambda^(n-1) (lambda x_0 + t M x_0),       eps_n = lambda^(n-1) (lambda eps_0 + t wo (eps_0 - wo e_0)).
+// Since lambda is in (0, 1), lambda^(n-1) <= exp(-wo (n-1) h) = exp(wo h) exp(-wo t). Hence the envelope, for every n >= 1,
+//   |eps_n| <= exp(wo h) exp(-wo t) (lambda |eps_0| + wo t |eps_0 - wo e_0|).
+// The initial state is e_0 = -y0 = -0.3 and eps_0 = -f = -0.5 (z1 and z2 start at zero). The envelope is the exp(-wo t) decay of the
+// observer, with the Euler step's lambda in place of exp(-wo h); it is an upper bound, so the check adds no tolerance beyond the rounding
+// of the number type, and a wrong beta fails it (a halved beta2 gives a slow root near -5.9 instead of -20). The run is 500 ticks, 0.5 s.
+template<typename T>
+void CheckObserverErrorEnvelope() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+
+	const T h = T(1) / T(1000);
+	const T wo = T(20);
+	const T disturbance = T(0.5);
+	const T y0 = T(0.3);
+	const T lambda = T(1) - wo * h;
+	const T growth = std::exp(wo * h);
+	const T errorInitial = -y0;
+	const T estimateInitial = -disturbance;
+	const T lead = lambda * std::abs(estimateInitial);
+	const T slope = std::abs(estimateInitial - wo * errorInitial);
+
+	Loop loop;
+	T y = y0;
+
+	for (std::size_t tick = 1; tick <= 500; tick++) {
+		const T u = loop.Resolve(y);
+		y = y + h * (disturbance + T(2) * u);
+
+		const T t = T(tick) * h;
+		const T envelope = growth * std::exp(-wo * t) * (lead + wo * t * slope);
+		VHAL_CHECK(std::abs(loop.Disturbance() - disturbance) <= envelope);
+	}
+}
+
+
 template<typename T>
 void CheckOutputLimitsHold() {
 	using Loop = Control::Adrc<+[] {
@@ -395,6 +442,8 @@ int main() {
 	CheckSecondOrderTracksWithDisturbance<double>();
 	CheckFirstOrderTracksWithDisturbance<float>();
 	CheckFirstOrderTracksWithDisturbance<double>();
+	CheckObserverErrorEnvelope<float>();
+	CheckObserverErrorEnvelope<double>();
 	CheckOutputLimitsHold<float>();
 	CheckOutputLimitsHold<double>();
 	CheckOutputRateLimit<float>();
