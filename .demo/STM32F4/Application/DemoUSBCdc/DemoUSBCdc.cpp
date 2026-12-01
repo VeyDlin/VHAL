@@ -102,28 +102,21 @@ namespace DemoUSBCdc {
 	}>;
 
 
-	// The banner when a terminal opens. Other events need no answer.
-	static void OnConsoleEvent(CommandCall<DemoContext> call, const CommandEvent& event) {
-		if (event.kind == CommandEventKind::TerminalOpened) {
-			call.out.WriteLine("VHAL USB console");
-			call.out.WriteLine("type help for the commands");
-		}
-	}
-
-
-	// The commands. help is the Help module's, listed with the console, so it is not a command here.
+	// The commands. help is the Help module's, listed with the console, so it is not a command here. The set has no Default(), so the
+	// console prints the library's standard text for the events: the banner, unknown commands, a group without a subcommand, argument
+	// errors, Ctrl+C and lost input.
 	using DemoCommandSet = CommandSet<+[] {
 		return CommandSetBuilder()
 			.Group<LedCommandSet>("led", "the LED: led on, led off")
 			.Command("key", "prints the key state", &KeyCommand)
 			.Command("uptime", "prints the milliseconds since start", &UptimeCommand)
-			.Command("id", "prints the device ID and the unique ID", &IdCommand)
-			.Default(&OnConsoleEvent);
+			.Command("id", "prints the device ID and the unique ID", &IdCommand);
 	}>;
 
 
-	// The console: the commands, the Help module, and the input it reads from the port.
-	static CommandLine<DemoCommandSet, DemoContext, Help> console(context, printer);
+	// The console: the commands, the Help module, and the input ring. ReadInput feeds at most ReadChunk (64) bytes per pass, the size of
+	// one full-speed bulk packet, so the 128-byte ring holds two passes of input before the console runs its lines.
+	static CommandLine<DemoCommandSet, DemoContext, InputRing<128>, Help> console(context, printer);
 
 
 	// With a terminal open the LED follows the led command. Without one it blinks at 1 Hz.

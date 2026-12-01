@@ -49,12 +49,24 @@ The main loop never waits for the host. Text the transmit ring cannot take is dr
 While no terminal is open (DTR low) the LED blinks at 1 Hz. When the host opens the port, the console prints its banner and the
 LED follows the `led` command.
 
-On connection the terminal shows:
+On connection the terminal shows the library's banner, and the prompt follows it:
 
 ```text
-VHAL USB console
-type help for the commands
+VHAL command line
+>
 ```
+
+Errors are the library's standard texts: `hello` gives `unknown command 'hello', try help`, a bare `led` (a group without a
+subcommand) gives the same unknown-command text, `key extra` gives `key: too many arguments`, and input the ring could not hold is
+reported as `input lost`.
+
+Input limits, as measured on the host with the console's own declarations:
+
+- The parser keeps no line, so a command line has no length limit of its own.
+- The input ring holds 128 bytes between two main loop passes (`InputRing<128>`). The main loop reads at most 64 bytes per pass, the
+  size of one bulk packet, so a host write is never lost while the console runs its lines.
+- `help` is answered only for a line of 64 characters or less. The Help module keeps a 64-character copy of the line. A longer line
+  that starts with `help` is parsed as a command and gets `unknown command 'help', try help`.
 
 Then, for example:
 
