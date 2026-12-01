@@ -106,6 +106,11 @@ int main() {
 	VHAL_CHECK(bandSetter.SetBand(4.0f) == ResultStatus::ok);
 	VHAL_CHECK(Near<float>(bandSetter.Compensate(0.1f), 0.005f));
 
+	// A positive value that the float type rounds to zero (1e-50 is a double below the float subnormal range) is a zero width, so it is
+	// invalidParameter like 0.0, and the width stays at 4 turn/s.
+	VHAL_CHECK(bandSetter.SetBand(1.0e-50) == ResultStatus::invalidParameter);
+	VHAL_CHECK(Near<float>(bandSetter.Compensate(0.1f), 0.005f));
+
 	// The viscous setter changes the viscous term: with a zero coefficient only the Coulomb term is left.
 	CoulombViscous viscousSetter;
 	VHAL_CHECK(viscousSetter.SetViscous(0.0f) == ResultStatus::ok);

@@ -78,8 +78,7 @@ public:
 	constexpr Real Compensate(Real speed) const requires(!hasLuGre) {
 		if constexpr (hasStribeck) {
 			return Models::StribeckTorque<Real>(viscousCoefficient, coulombTorque, staticTorque, stribeckSpeed, exponent, speed, bandWidth);
-		}
-		else {
+		} else {
 			return Models::StaticTorque<Real>(viscousCoefficient, coulombTorque, speed, bandWidth);
 		}
 	}
@@ -180,7 +179,14 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
-		bandWidth = Setters::ToNumber<Real>(value);
+		// The positive test is repeated on the converted value: a positive value that the number type rounds to zero is a zero width.
+		const Real width = Setters::ToNumber<Real>(value);
+
+		if (!(Real(0) < width)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		bandWidth = width;
 
 		return ResultStatus::ok;
 	}
