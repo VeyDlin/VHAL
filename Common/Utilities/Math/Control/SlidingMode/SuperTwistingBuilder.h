@@ -7,8 +7,8 @@
 
 
 // The configuration of the super-twisting controller (SuperTwisting.h). The builder records the choices as tags in its type, so each
-// module is a type that the controller reads at compile time. The number type is float or double: this block has no IQ form in this
-// wave, and the wiki page gives the reason.
+// module is a type that the controller reads at compile time. The number type is float or double; the IQ form is not provided, and the
+// wiki page gives the reason.
 namespace Control {
 
 
