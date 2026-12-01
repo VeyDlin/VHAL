@@ -1,5 +1,9 @@
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/Math/Simulation/Mechanics/Loads.h>
+#include <Utilities/Math/Simulation/Mechanics/Rotor.h>
+#include <Utilities/Math/Simulation/Motors/TorqueSource.h>
+#include <Utilities/Math/Simulation/Plant.h>
 #include <VhalCheck.h>
 #include <cmath>
 
@@ -119,6 +123,65 @@ int main() {
 			VHAL_CHECK_NEAR(static_cast<double>(estimate), expected, 1e-3);
 			y = y + static_cast<float>(period) * (-10.0f * y + 100.0f * static_cast<float>(load));
 		}
+	}
+
+	// Closed loop on the rotor. The plant is a Rotor (J = 1e-3 kg m^2, viscous b = 0.1 N m s/rad) driven by a TorqueSource at 0 N m,
+	// and it starts at rest, the state the observer starts from. The observer's nominal model is the rotor's own: a = b / J = 100 1/s
+	// and the input gain 1 / J = 1000. The rotor equation J w' = Te - tau - b w is y' = -a y + b (u + d) with u = Te and d = -tau, so
+	// the observer's estimate is -tau. At the start of the first period the load steps from 0 to tau = 0.2 N m, so d steps to D = -0.2.
+	// The speed then goes to -2 rad/s with the time constant 1 / a.
+	//
+	// Envelope, derived before the run. Over period j, the rotor's exact relation gives the observer's input
+	//
+	//     w_j = (mean of d over the period) + (a / b) (y_{j-1} - ybar_j),  ybar_j the mean of y over the period.
+	//
+	// The mean of d is D after the step. The mismatch epsilon_j = (a / b) (y_{j-1} - ybar_j) satisfies |y(t) - y_{j-1}| <= Ts max|y'| on
+	// the period. After the step y' = -a (y + 2) with y(0) = 0, so |y'| <= a * 2 = b |tau| = 200 and |epsilon_j| <= a Ts |tau| = 2e-3.
+	// The filter is a convex combination with weights r and 1 - r, so its error is at most the largest |epsilon_j|. The filter of D has
+	// the closed form D (1 - r^j), and the first block bounds it against the continuous reference. The envelope is
+	//
+	//     |E_j - D (1 - exp(-(j-1) c))| <= |D| exp(-j c) max(exp(c), exp(j c^2 / 2)) + a Ts |tau|,   c = Ts / tq = 0.1,
+	//
+	// for j = 1 to 3000. The speed settles with |y'| <= 200 exp(-100 t), so at t = 0.3 s (3000 periods) the mismatch is below 1e-15, and
+	// the estimate equals D to 1e-9.
+	{
+		using Loop = Simulation::Plant<+[] {
+			return Simulation::PlantBuilder<double>()
+				.Add<Simulation::Rotor>()
+					.Inertia(1.0e-3)
+					.Viscous(0.1)
+				.Add<Simulation::TorqueSource>()
+					.Command(0.0)
+				.Add<Simulation::ConstantLoad>()
+					.Torque(0.0)
+				.Substeps(20);
+		}>;
+
+		using Observer = Estimation::Dob<+[] {
+			return Estimation::DobBuilder<double>().Nominal(100.0, 1000.0).QFilter(0.001).FixedRate(10000);
+		}>;
+
+		const double period = 1.0e-4;
+		const double load = 0.2;
+		const double disturbance = -load;
+		const double c = period / 0.001;
+		const double mismatch = 100.0 * period * load;
+
+		Loop plant;
+		Observer dob;
+		double estimate = 0.0;
+		for (int j = 1; j <= 3000; ++j) {
+			if (j == 1) {
+				plant.Get<Simulation::ConstantLoad>().SetTorque(load);
+			}
+			plant.Advance(period);
+			estimate = dob.Update(plant.Get<Simulation::Rotor>().Speed(), plant.Get<Simulation::TorqueSource>().Command());
+			const double continuous = disturbance * (1.0 - std::exp(-(j - 1) * c));
+			const double bound = std::abs(disturbance) * std::exp(-j * c) * std::fmax(std::exp(c), std::exp(j * c * c / 2.0)) + mismatch;
+			VHAL_CHECK(std::abs(estimate - continuous) <= bound);
+		}
+
+		VHAL_CHECK_NEAR(estimate, disturbance, 1e-9);
 	}
 
 	// Refused settings keep the old values.
