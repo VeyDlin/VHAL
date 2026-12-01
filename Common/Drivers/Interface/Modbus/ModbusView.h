@@ -97,6 +97,44 @@ constexpr std::size_t ModbusViewLargest(const std::array<ModbusViewSlot, Size>& 
 }
 
 
+// The key of a slot in the sorted order: its table, then its address, in 24 bits. An unplaced slot has the largest key, so it sorts last.
+constexpr uint32 ModbusViewKeyOf(const ModbusViewSlot& slot) {
+	return slot.hasModbus ? ((static_cast<uint32>(slot.table) << 16) | static_cast<uint32>(slot.address)) : 0xFFFFFFFFU;
+}
+
+
+// The indexes of the slots in the order of their keys: the placed slots by table, then address, and the unplaced ones last. The index
+// type is the one of the lookup: one byte for up to 255 slots.
+template<typename IndexType, std::size_t Size>
+constexpr std::array<IndexType, Size> ModbusViewSortedOf(const std::array<ModbusViewSlot, Size>& slots) {
+	std::array<IndexType, Size> order{};
+	for (std::size_t index = 0; index < Size; index++) {
+		order[index] = static_cast<IndexType>(index);
+	}
+	for (std::size_t index = 1; index < Size; index++) {
+		std::size_t position = index;
+		while (position > 0 && ModbusViewKeyOf(slots[order[position - 1]]) > ModbusViewKeyOf(slots[order[position]])) {
+			IndexType held = order[position - 1];
+			order[position - 1] = order[position];
+			order[position] = held;
+			position--;
+		}
+	}
+	return order;
+}
+
+
+// The number of placed slots. They are the first of the sorted order.
+template<std::size_t Size>
+constexpr std::size_t ModbusViewPlacedOf(const std::array<ModbusViewSlot, Size>& slots) {
+	std::size_t placed = 0;
+	for (std::size_t index = 0; index < Size; index++) {
+		placed += slots[index].hasModbus ? 1 : 0;
+	}
+	return placed;
+}
+
+
 // The bit at index of a value: an element of an array, or the scalar itself. A coil or discrete table holds bool values only (the
 // description checks it), so the bit walk reaches a non-bool array only in a branch that is never taken; that branch has no subscript.
 template<typename Value>
@@ -139,6 +177,8 @@ struct ModbusView {
 	static constexpr std::array<ModbusViewSlot, entryCount> slots = ModbusViewSlotsOf<Bound>(std::make_index_sequence<entryCount>{});
 	static constexpr bool checked = ModbusViewCheck(slots);
 	static constexpr std::size_t largestValue = ModbusViewLargest(slots);
+	static constexpr std::array<RegisterMapIndexOf<entryCount>, entryCount> sorted = ModbusViewSortedOf<RegisterMapIndexOf<entryCount>>(slots);
+	static constexpr std::size_t placedCount = ModbusViewPlacedOf(slots);
 
 
 public:
@@ -411,15 +451,17 @@ private:
 	}
 
 
-	// The index of the slot that holds position in the table, or entryCount when none does.
+	// The cursor of the placed slot that holds position in the table: its place in the sorted order, or placedCount when none does. The
+	// scan runs once per request, from Cover and from Walk. The covered positions of a request are consecutive, so the cursor then steps
+	// forward, one slot at a time, and no position is searched again.
 	static std::size_t FindSlot(RegisterTable table, std::size_t position) {
-		for (std::size_t index = 0; index < entryCount; index++) {
-			const ModbusViewSlot& slot = slots[index];
-			if (slot.hasModbus && slot.table == table && slot.address <= position && position < slot.address + slot.count) {
-				return index;
+		for (std::size_t cursor = 0; cursor < placedCount; cursor++) {
+			const ModbusViewSlot& slot = slots[sorted[cursor]];
+			if (slot.table == table && slot.address <= position && position < slot.address + slot.count) {
+				return cursor;
 			}
 		}
-		return entryCount;
+		return placedCount;
 	}
 
 
@@ -430,18 +472,23 @@ private:
 			return ResultStatus::badAddress;
 		}
 
+		std::size_t cursor = address < end ? FindSlot(table, address) : placedCount;
 		std::size_t position = address;
 		while (position < end) {
-			std::size_t index = FindSlot(table, position);
-			if (index == entryCount) {
+			if (cursor == placedCount) {
 				return ResultStatus::badAddress;
 			}
 
-			const ModbusViewSlot& slot = slots[index];
+			// The first slot holds address; each later slot must start where the one before it ends, or the request has a gap.
+			const ModbusViewSlot& slot = slots[sorted[cursor]];
+			if (slot.table != table || slot.address > position) {
+				return ResultStatus::badAddress;
+			}
 			if (whole && !slot.allowsPartial && (slot.address < address || slot.address + slot.count > end)) {
 				return ResultStatus::badAddress;
 			}
 			position = slot.address + slot.count;
+			cursor++;
 		}
 		return ResultStatus::ok;
 	}
@@ -449,12 +496,14 @@ private:
 
 	// Calls operation(entry, first, last) for each entry the request covers, in address order. first and last are the registers of
 	// the request inside the entry. The entry is reached by a fold over the index sequence.
+	// The request must have been covered by Cover, so the cursor's slot holds each position of the request in turn.
 	template<typename Operation>
 	static ResultStatus Walk(RegisterTable table, std::size_t address, std::size_t registers, Operation operation) {
 		std::size_t end = address + registers;
+		std::size_t cursor = FindSlot(table, address);
 		std::size_t position = address;
 		while (position < end) {
-			std::size_t index = FindSlot(table, position);
+			std::size_t index = sorted[cursor];
 			const ModbusViewSlot& slot = slots[index];
 			std::size_t last = slot.address + slot.count < end ? slot.address + slot.count : end;
 
@@ -465,6 +514,7 @@ private:
 				return status;
 			}
 			position = last;
+			cursor++;
 		}
 		return ResultStatus::ok;
 	}
