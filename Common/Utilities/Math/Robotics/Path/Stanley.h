@@ -18,7 +18,7 @@
 //
 // with k the gain (the builder's Gain) and v the speed in m/s. Snider's eq. 5 has the same two terms; the signs here are those of steering
 // positive to the left: a path to the left steers left, and a heading to the left steers back to the path's direction. The output is the
-// steering angle in turns (W4). atan(k e / v) is Atan2(k e, v), so the speed at rest is defined: a quarter turn for a path to the left.
+// steering angle in turns. atan(k e / v) is Atan2(k e, v), so the speed at rest is defined: a quarter turn for a path to the left.
 //
 // Track refuses a path that is not valid (IsPath) and a negative speed; a refusal keeps the previous steering. The search for the nearest
 // point starts at the segment of the last projection (PathCursor); Reset sets it back to the first segment.

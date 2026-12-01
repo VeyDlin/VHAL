@@ -26,7 +26,7 @@
 //   T_i = Rx(alpha) Tx(a) Rz(theta) Tz(d + q)        prismatic: d is the offset, the variable slides the joint.
 //
 // The forward kinematics is the product T_1 T_2 ... T_N (the pose of the last frame in the base frame). Units: lengths in metres;
-// the angles alpha, theta and the revolute variables in turns (W4), so one turn is 2 pi radians. A prismatic variable is in metres.
+// the angles alpha, theta and the revolute variables in turns, so one turn is 2 pi radians. A prismatic variable is in metres.
 //
 // The Jacobian is the derivative of the tip's pose with respect to the joint variables, in the base frame. Let z_i be the axis of
 // joint i (the z axis of frame i, the frame after the transform of joint i) and p_i its origin, and p_e the origin of the last frame.
@@ -43,7 +43,7 @@
 // Its operator has singular values s / (s^2 + lambda^2), so |dq| <= |e| / (2 lambda) for every configuration. The matrix J J^T + lambda^2 I
 // is factored by Cholesky; a factorisation that fails (lambda = 0 at a singular configuration) returns singular and leaves q unchanged.
 //
-// The number type is float or double (the brief restricts the track to these two types). The matrices are the wave-1 Matrix.
+// The number type is float or double. The matrices are the Matrix of Utilities/Math/Matrix/Matrix.h.
 //
 // Usage: the builder is the configuration, and the class is selected by the builder (Make returns the builder).
 //

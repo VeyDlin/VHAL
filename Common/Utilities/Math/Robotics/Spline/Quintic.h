@@ -5,8 +5,7 @@
 
 
 // A point-to-point quintic segment: the position, velocity and acceleration are given at both ends, and the segment is a polynomial of
-// degree five in time. The number type is float or double. The segment has no option, so it is a plain class (the owner's
-// configuration: no builder).
+// degree five in time. The number type is float or double. The segment has one configuration, so it is a plain class without a builder.
 //
 // The polynomial x(t) = c0 + c1 t + c2 t^2 + c3 t^3 + c4 t^4 + c5 t^5 is derived in the wiki (Splines.md) from the six boundary
 // conditions with the duration T, the start x0, v0, a0 and the end x1, v1, a1:

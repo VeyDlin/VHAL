@@ -17,7 +17,7 @@
 // comes back near an earlier part is not taken for it; Reset sets the search back to the first segment. Both lookups use the cursor.
 //
 // Conventions: the cross-track offset of a projection is the signed distance from the position to the nearest point, positive when the
-// path lies to the left of the position (looking along the path). The direction of a segment is its heading in turns (W4), in
+// path lies to the left of the position (looking along the path). The direction of a segment is its heading in turns, in
 // [-1/2, 1/2]. The lookahead point is the point of the path at a given distance from the position, searched forward from the cursor: the
 // largest parameter in [0, 1] of the circle's crossings of the first segment that has one.
 

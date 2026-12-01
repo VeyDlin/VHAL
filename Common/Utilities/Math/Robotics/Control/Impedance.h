@@ -22,7 +22,7 @@
 // period (the derivation and the steps are on the wiki page). The coefficients are computed at compile time for the builder's
 // constants, and at run time, in the same closed form, when SetStiffness changes the stiffness.
 //
-// Units are SI: metres, seconds and newtons. The number type is float or double (the brief restricts the track to these two types).
+// Units are SI: metres, seconds and newtons. The number type is float or double.
 //
 // Usage: the builder is the configuration, and the class is selected by the builder (Make returns the builder).
 //

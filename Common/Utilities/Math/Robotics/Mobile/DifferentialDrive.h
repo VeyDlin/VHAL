@@ -7,7 +7,7 @@
 
 
 // Odometry of a differential drive: the pose of a two-wheeled vehicle from the wheel speeds. The units are metres and seconds, and
-// the angles are in turns (W4): the heading is in turns and the wheel speeds are in turns per second. A turn is 2 pi radians.
+// the angles are in turns: the heading is in turns and the wheel speeds are in turns per second. A turn is 2 pi radians.
 //
 // The equations come from the unicycle kinematics of the body, x' = v cos(theta), y' = v sin(theta), theta' = omega, with the body
 // speed v = r (wR + wL) / 2 and the turn rate omega = r (wR - wL) / b, where r is the wheel radius and b the track. The wheel speeds

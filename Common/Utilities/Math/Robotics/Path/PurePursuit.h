@@ -13,7 +13,7 @@
 // Pure pursuit path following (Coulter 1992, CMU-RI-TR-92-01, as restated in Snider 2009, CMU-RI-TR-09-08, section 2.2): the vehicle's
 // rear axle is steered on the arc that reaches the lookahead point of the path, at the distance Ld from the axle. With the lookahead
 // point's offset e in the vehicle frame (positive to the left), the curvature is kappa = 2 e / Ld^2 (Snider eq. 4), and with a wheelbase
-// L the steering angle is delta = atan(L kappa) (Snider eq. 3). The steering is positive to the left, in turns (W4).
+// L the steering angle is delta = atan(L kappa) (Snider eq. 3). The steering is positive to the left, in turns.
 //
 // Without a wheelbase the output is the curvature (1/m). With AdaptiveLookahead the distance is Ld = clamp(gain v, minimum, maximum) for
 // the speed v in m/s (Snider section 2.2.1, the gain and limits as its k v with its 3 m and 25 m limits). The pose is the rear axle's.
