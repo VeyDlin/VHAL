@@ -230,16 +230,20 @@ void CheckSetNominalDelayReachesMatch() {
 }
 
 
-// At half a period the model's pole is zero, and the predictor builds and runs: the command stays inside a generous bound over a
-// run with a unit reference and a measurement of zero (a NaN fails both comparisons).
+// At half a period the model's pole is zero, and the predictor builds and runs with a unit reference and a measurement of zero. The
+// steady command is the reference times the proportional gain 1: in steady state the model output is constant, so the predictor's
+// feedback (the model output less its delayed copy, plus the measurement, which is zero) is zero, and u = 1 * 1 = 1. Every command is
+// finite (a NaN fails the check), and the last one is that steady value to 1e-3, the tolerance this run uses for the decayed transient.
 template<typename T>
 void CheckBoundaryBuilds() {
 	Boundary<T> loop;
 	loop.SetReference(T(1));
+	T command = T(0);
 	for (std::size_t tick = 0; tick < Ticks; ++tick) {
-		const T command = loop.Resolve(T(0));
-		VHAL_CHECK(command < T(1000) && command > T(-1000));
+		command = loop.Resolve(T(0));
+		VHAL_CHECK(std::isfinite(command));
 	}
+	VHAL_CHECK_NEAR(command, T(1), T(1e-3));
 }
 
 
@@ -356,7 +360,7 @@ double MaxRootModulus(const std::vector<double>& poly) {
 
 // The predictor's commands against the recurrence of the header, in lockstep for 100 ticks. Each side measures from its own plant, which
 // the side's own command drives, so the commands agree only while both follow the same equations. The mismatch makes the run grow to
-// about 33 (1.0354 to the power 100), so the tolerance is relative to that.
+// about 33 (1.0354 to the power 100). The tolerance is absolute, 1e-9, on commands of order 1 to 33, and it does not scale with the run.
 void CheckMismatchedRecurrence() {
 	constexpr std::size_t ticks = 100;
 	constexpr double tolerance = 1e-9;
