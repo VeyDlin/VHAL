@@ -35,8 +35,9 @@
 // circle for L < 1, and sup_w |Q(w)| / |1 + L e^{-jw}| < 1 is checked on a grid. For M = 3 the bound 1 - L > |Q(pi)| = 1/3 gives
 // L < 2/3, so the test uses L = 1/2.
 //
-// Bound, derived before the run. The block stores v(k) = u(k) + L e(k) and sums M of them, so each output carries the float rounding of
-// one sum and one product per tick. The rounding of a period's additions is about 3 u |u|, with u = 2^-24, and it is carried into every
+// Bound, derived before the run. The block stores v(k) = u(k) + L e(k) and its box average (Filter::MovingAverage) carries the float
+// rounding of the window's sum update and of its division per tick: three operations, each at most u times the sum's magnitude M |u|
+// over M, so about 3 u |u| per tick. The rounding of a period's additions is about 3 u |u|, with u = 2^-24, and it is carried into every
 // later period once, because the recursion adds the stored value without gain. Over P periods the accumulated rounding is P times that.
 // Test one has P = 10 periods, |u| up to 12 and M = 1: 10 * 3 * 6e-8 * 12 = 2.2e-5. Test two has P = 12, |u| up to 4 and M = 3: about
 // 12 * 3 * 6e-8 * 4 = 9e-6. Test three has P = 40 periods and |y| <= 1.5 (|H| <= 1 times the disturbance and the correction): about

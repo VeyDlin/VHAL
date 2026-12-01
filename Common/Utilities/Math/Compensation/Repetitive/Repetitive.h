@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/Math/Compensation/Repetitive/Builder.h>
+#include <Utilities/Math/Filter/MovingAverage.h>
 #include <Utilities/Math/Signal/DelayLine.h>
 #include <concepts>
 #include <cstddef>
@@ -17,7 +18,9 @@ namespace Compensation {
 // form of their Eq. (2) (z + 2 + z^-1) / 4 in the box weights 1 / M, which the block chooses. The window reaches h samples on both sides
 // of the delayed sample, so the filter adds no phase: the Q of the block has a real transfer function, and the learned signal is not
 // lagged. The window is causal in the loop because the period is longer than the window: M < N. The block keeps v in a delay line of
-// N + h values (Signal::DelayLine). The caller adds the correction to its PID output:
+// N - h values (Signal::DelayLine), read at the depth N - h: each tick's read is v(k - N + h), the newest sample of the window, and the box
+// average over the last M reads (Filter::MovingAverage) is the mean of v(k - N - h) to v(k - N + h). The caller adds the correction to
+// its PID output:
 //
 //   float correction = repetitive.Process(referenceMinusFeedback);
 //
@@ -56,26 +59,23 @@ private:
 	static constexpr std::size_t period = config.PeriodValue();
 	static constexpr std::size_t taps = config.TapsValue();
 	static constexpr std::size_t half = taps > 0 ? (taps - 1) / 2 : 0;
-	static constexpr std::size_t capacity = period + half;
+	// The read depth is period - half, and the line holds that many values: a read at the depth of the capacity is the oldest value.
+	static constexpr std::size_t readDepth = period > half ? period - half : 0;
 	static constexpr Real learning = config.LearningValue();
 
-	Signal::DelayLine<Real, capacity> line;
+	Signal::DelayLine<Real, readDepth> line;
+	MovingAverage<Real, taps> average;
 
 
 public:
 	constexpr Repetitive() = default;
 
 
-	// The correction of this tick, from the window one period earlier, and the stored value of this tick for the next period. The window
-	// of the tap i is the stored value at the delay period + half - i, so the taps run from period - half to period + half.
+	// The correction of this tick, the box average of the stored values one period earlier, and the stored value of this tick for the next
+	// period. The average's last M inputs are the reads of the last M ticks at the depth period - half, which are the stored values from
+	// period - half - (M - 1) = period - half - 2h to period - half, that is the taps from period - half to period + half of the window.
 	Real Process(Real error) {
-		Real sum = Real(0);
-
-		for (std::size_t i = 0; i < taps; ++i) {
-			sum += line.Delayed(period + half - i);
-		}
-
-		const Real correction = sum / static_cast<Real>(taps);
+		const Real correction = average.Process(line.Delayed(readDepth));
 
 		line.Push(correction + learning * error);
 
@@ -85,7 +85,8 @@ public:
 
 	// Clears the memory: the next period starts from zero, as a fresh object does.
 	void Reset() {
-		line = Signal::DelayLine<Real, capacity>{};
+		line = Signal::DelayLine<Real, readDepth>{};
+		average.Reset();
 	}
 };
 

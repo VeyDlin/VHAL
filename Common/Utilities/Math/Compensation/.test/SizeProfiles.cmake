@@ -23,7 +23,7 @@ set(commonFlags -std=gnu++23 -mthumb -fno-rtti -fno-exceptions -Os -ffunction-se
 set(m4HardFlags ${commonFlags} -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
 set(m4SoftFlags ${commonFlags} -mcpu=cortex-m4 -mfloat-abi=soft)
 set(m0Flags ${commonFlags} -mcpu=cortex-m0plus -mfloat-abi=soft)
-set(probeIncludes -I "${VHAL_ROOT}/Common")
+set(probeIncludes -I "${sizeDir}/shim" -I "${VHAL_ROOT}/Periphery" -I "${VHAL_ROOT}/Common")
 set(entryMain "${CMAKE_CURRENT_LIST_DIR}/SizeMain.cpp")
 set(entryBaseline "${CMAKE_CURRENT_LIST_DIR}/SizeBaseline.cpp")
 

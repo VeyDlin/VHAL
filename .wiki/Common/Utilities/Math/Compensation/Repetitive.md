@@ -25,7 +25,7 @@ The structure is the plug-in repetitive control of Wang, Wang and Wang (ACC 2005
 
     u(k) = (1 / M) sum_{j = -h..h} v(k - N + j),        v(k) = u(k) + L e(k)
 
-which is `u(k) = Q [u(k - N) + L e(k - N)]` with `Q` the centred box of `M` taps. The paper's own `Q` in its Eq. (2), `(z + 2 + z^-1) / 4`, is the triangular case of the zero-phase form with `M = 3`; the block chooses the box weights `1 / M` for every odd `M`. The block stores `v` in a `Signal::DelayLine` of `N + h` values, and the average reads the taps at the delays `N - h` to `N + h`.
+which is `u(k) = Q [u(k - N) + L e(k - N)]` with `Q` the centred box of `M` taps. The paper's own `Q` in its Eq. (2), `(z + 2 + z^-1) / 4`, is the triangular case of the zero-phase form with `M = 3`; the block chooses the box weights `1 / M` for every odd `M`. The block stores `v` in a `Signal::DelayLine` of `N - h` values, reads it at the depth `N - h` once per tick, and the box average (`Filter::MovingAverage`) of those reads is the mean of the taps at the delays `N - h` to `N + h`.
 
 ## Zero phase
 
@@ -72,17 +72,17 @@ The block has no phase lead. A lead of `q` samples (`.Lead(samples)`) is deferre
 
 ## Numeric type
 
-The block is `float` and `double` only; it has no IQ form. Its memory accumulates the learning term of every period, and the configuration does not bound the error, so a stored value can leave the IQ range at run time, where a saturating product gives no refusal. The block stays `float` for that reason.
+The block is `float` and `double`; it has no IQ form. Its memory accumulates the learning term of every period, and the configuration does not bound the error, so a stored value can leave the IQ range at run time, where a saturating product gives no refusal.
 
 ## Size
 
-The sizes are measured by `SizeProfiles.cmake`, with the object static in each probe so that its delay line is counted in RAM. The delay line holds `N + h` floats.
+The sizes are measured by `SizeProfiles.cmake`, with the object static in each probe so that its delay line is counted in RAM. The delay line holds `N - h` floats, the depth of its one read per tick, and the box average (`Filter::MovingAverage`) holds the `M` taps, its sum and its index.
 
 | Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) | RAM |
 |---|---|---|---|---|
-| `Period(200).QFilter(1).Learning(0.5f)` | 72 | 440 | 1012 | 804 |
-| `Period(200).QFilter(5).Learning(0.5f)` | 92 | 776 | 1728 | 812 |
+| `Period(200).QFilter(1).Learning(0.5f)` | 100 | 464 | 1040 | 816 |
+| `Period(200).QFilter(5).Learning(0.5f)` | 156 | 840 | 2964 | 824 |
 
-The RAM is the delay line of `N + h` floats, 800 bytes for a period of 200 and one tap, plus the four-byte write index. The five-tap filter adds two floats, 8 bytes, of RAM, and about 20 bytes of hard-float text over the one-tap form.
+The RAM is the delay line of `N - h` floats, 800 bytes for a period of 200 and one tap, plus the average's window, sum and index. Against the direct sum of the taps that the block had before the box average (the five-tap row then: 92, 776, 1728 and 812), the average adds 64 bytes of hard-float text, 1236 bytes of Cortex-M0+ text and 12 bytes of RAM in the five-tap row. The Cortex-M0+ growth is larger than the design's estimate, and its cause is not yet attributed.
 
 The table is the image of the probe minus the image of the entry with no block, as for the other blocks.

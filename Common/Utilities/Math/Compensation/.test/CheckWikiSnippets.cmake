@@ -60,6 +60,8 @@ foreach(page IN LISTS pages)
 
     execute_process(
       COMMAND "${VHAL_CXX}" -std=c++23 -fsyntax-only -Wall -Wextra -Werror -fno-exceptions -fno-rtti
+        -I "${VHAL_ROOT}/.test/shim"
+        -I "${VHAL_ROOT}/Periphery"
         -I "${VHAL_ROOT}/Common"
         "${snippet}"
       RESULT_VARIABLE compileResult
