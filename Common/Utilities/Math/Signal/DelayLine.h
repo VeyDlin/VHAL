@@ -15,6 +15,11 @@ class DelayLine {
 	static_assert(Capacity > 0, "Signal: the delay line needs a capacity");
 
 
+private:
+	std::array<T, Capacity> samples{};
+	std::size_t next = 0;
+
+
 public:
 	constexpr void Push(T value) {
 		samples[next] = value;
@@ -31,11 +36,6 @@ public:
 
 		return samples[(next + Capacity - depth) % Capacity];
 	}
-
-
-private:
-	std::array<T, Capacity> samples{};
-	std::size_t next = 0;
 };
 
 
