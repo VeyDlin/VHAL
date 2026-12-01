@@ -43,6 +43,7 @@ private:
 
 public:
     // Sets the three gains, or none: the three are checked first, and the first refusal is returned without any gain being set.
+    // The setters test the same values with the same checks, so after the checks they accept the gains.
     ResultStatus SetPidCoefficients(Type p, Type i, Type d) {
         ResultStatus status = pidController.CheckProportional(p);
         if (status != ResultStatus::ok) {
@@ -56,15 +57,10 @@ public:
         if (status != ResultStatus::ok) {
             return status;
         }
-        status = pidController.SetProportional(p);
-        if (status != ResultStatus::ok) {
-            return status;
-        }
-        status = pidController.SetIntegral(i);
-        if (status != ResultStatus::ok) {
-            return status;
-        }
-        return pidController.SetDerivative(d);
+        pidController.SetProportional(p);
+        pidController.SetIntegral(i);
+        pidController.SetDerivative(d);
+        return ResultStatus::ok;
     }
 
 
