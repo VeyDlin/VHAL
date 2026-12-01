@@ -66,6 +66,8 @@ private:
 
 	static constexpr AdrcSettings<Type> settings = Make().settings;
 	static_assert(settings.inputGain != Type(0), "ADRC: InputGain must not be zero");
+	static_assert(IsFinite(settings.inputGain), "ADRC: InputGain must be finite");
+	static_assert(settings.inputGain == Type(0) || IsFinite(Type(1) / settings.inputGain), "ADRC: the reciprocal of InputGain must be finite");
 	static_assert(settings.controlBandwidth > Type(0) && settings.observerBandwidth > Type(0), "ADRC: the bandwidths must be positive");
 	static_assert(!isSecondOrder || settings.controlBandwidth <= std::numeric_limits<Type>::max() / settings.controlBandwidth, "ADRC: the second order gain wc squared must fit the number type");
 	static_assert(settings.frequency > 0, "ADRC: the tick rate must be positive");
@@ -205,7 +207,7 @@ public:
 
 
 	// Replaces the input gain b0. A NaN or an infinity, or a zero, is refused with invalidParameter; a value that does not fit the number
-	// type with outOfRange. The old gain stays.
+	// type, or whose reciprocal 1 / b0 does not, with outOfRange. The old gain stays.
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetInputGain(F value) {
@@ -216,7 +218,11 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
-		b0 = Setters::ToNumber<Type>(value);
+		const Type next = Setters::ToNumber<Type>(value);
+		if (!IsFinite(Type(1) / next)) {
+			return ResultStatus::outOfRange;
+		}
+		b0 = next;
 		inverseInputGain = Type(1) / b0;
 		return ResultStatus::ok;
 	}

@@ -461,6 +461,8 @@ void CheckControlAndGainSetters() {
 	VHAL_CHECK(refused.SetControlBandwidth(std::numeric_limits<T>::infinity()) == ResultStatus::invalidParameter);
 	VHAL_CHECK(refused.SetInputGain(T(0)) == ResultStatus::invalidParameter);
 	VHAL_CHECK(refused.SetInputGain(std::numeric_limits<T>::quiet_NaN()) == ResultStatus::invalidParameter);
+	// The reciprocal 1 / b0 must fit too: b0 = 0.5 / max has the reciprocal 2 max, beyond the type. The old gain stays.
+	VHAL_CHECK(refused.SetInputGain(T(0.5) / std::numeric_limits<T>::max()) == ResultStatus::outOfRange);
 	VHAL_CHECK_NEAR(refused.Resolve(T(0)), T(25), Tolerance<T>());
 
 	Loop control;
