@@ -129,7 +129,7 @@ public:
 			return status;
 		}
 
-		return Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+		return Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.address);
 			std::size_t outOffset = 2 * (first - start);
 			return RegisterMapReadEntry<ByteOrder::big>(entry, entry.source, byteOffset, out.subspan(outOffset, 2 * (last - first)));
@@ -155,7 +155,7 @@ public:
 			return status;
 		}
 
-		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.address);
 			std::size_t partOffset = 2 * (first - start);
 			return RegisterMapCheckOnly<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
@@ -164,7 +164,7 @@ public:
 			return status;
 		}
 
-		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.address);
 			std::size_t partOffset = 2 * (first - start);
 			return RegisterMapApplyWrite<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
@@ -224,7 +224,7 @@ public:
 			return status;
 		}
 
-		return Walk(table, start, out.size(), [&](const auto& entry, std::size_t first, std::size_t last) {
+		return Walk<false>(table, start, out.size(), [&](const auto& entry, std::size_t first, std::size_t last) {
 			return ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
 				out[position - start] = bit;
 			});
@@ -261,7 +261,7 @@ public:
 		for (std::size_t index = 0; index < byteCount; index++) {
 			out[index] = 0;
 		}
-		return Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+		return Walk<false>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
 				std::size_t index = position - start;
 				if (bit) {
@@ -343,14 +343,14 @@ private:
 			return status;
 		}
 
-		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk<true>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return BitsOf<false>(entry, first, last, bit);
 		});
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk<true>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return BitsOf<true>(entry, first, last, bit);
 		});
 		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
@@ -394,8 +394,9 @@ private:
 
 
 	// Calls operation(entry, first, last) for each entry the request covers, in address order. first and last are the registers of
-	// the request inside the entry.
-	template<typename Operation>
+	// the request inside the entry. byTable selects how the entry is reached: a table of per-entry functions (the coil writes, which
+	// measure smaller so) or a fold over the index sequence (the other walks).
+	template<bool byTable, typename Operation>
 	static ResultStatus Walk(RegisterTable table, std::size_t address, std::size_t registers, Operation operation) {
 		std::size_t end = address + registers;
 		std::size_t position = address;
@@ -404,9 +405,7 @@ private:
 			const ModbusViewSlot& slot = slots[index];
 			std::size_t last = slot.address + slot.count < end ? slot.address + slot.count : end;
 
-			ResultStatus status = Dispatch(index, [&](const auto& entry) {
-				return operation(entry, position, last);
-			});
+			ResultStatus status = Run<byTable>(index, operation, position, last);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -416,17 +415,42 @@ private:
 	}
 
 
+	template<typename Operation, std::size_t Index>
+	static ResultStatus RunEntry(const void* operation, std::size_t first, std::size_t last) {
+		return (*static_cast<const Operation*>(operation))(RegisterMapNth<Index, ListType>::Of(Bound::bound.list), first, last);
+	}
+
+
+	template<typename Operation, std::size_t... Indexes>
+	static ResultStatus RunAt(std::size_t index, const Operation& operation, std::size_t first, std::size_t last, std::index_sequence<Indexes...>) {
+		using Fn = ResultStatus (*)(const void*, std::size_t, std::size_t);
+		static constexpr Fn table[] = {&RunEntry<Operation, Indexes>...};
+		return table[index](&operation, first, last);
+	}
+
+
 	template<typename Visitor>
 	static ResultStatus Dispatch(std::size_t index, Visitor visitor) {
 		return DispatchAt(index, visitor, std::make_index_sequence<entryCount>{});
 	}
 
 
-	// Calls the visitor with the merged entry at index. The entries are reached by one fold over the index sequence, not by recursion.
 	template<typename Visitor, std::size_t... Indexes>
 	static ResultStatus DispatchAt(std::size_t index, Visitor& visitor, std::index_sequence<Indexes...>) {
 		ResultStatus status = ResultStatus::badAddress;
 		((index == Indexes ? (status = visitor(RegisterMapNth<Indexes, ListType>::Of(Bound::bound.list)), true) : false) || ...);
 		return status;
+	}
+
+
+	template<bool byTable, typename Operation>
+	static ResultStatus Run(std::size_t index, const Operation& operation, std::size_t first, std::size_t last) {
+		if constexpr (byTable) {
+			return RunAt(index, operation, first, last, std::make_index_sequence<entryCount>{});
+		} else {
+			return Dispatch(index, [&](const auto& entry) {
+				return operation(entry, first, last);
+			});
+		}
 	}
 };
