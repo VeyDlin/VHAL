@@ -3,6 +3,8 @@
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -225,11 +227,148 @@ void CheckResetAfterNaN() {
 	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.271), Tolerance<T>());
 }
 
+// The discrete LQR regulator, in the form named here: the difference Riccati recursion for u = -K x (the state is the estimate, and there is
+// no reference), with Q = I and R = 1, solved in double from P = Q by 5000 sweeps of
+//   P <- Q + A' P A - A' P B (R + B' P B)^-1 B' P A,      K = (R + B' P B)^-1 B' P A.
+// The plant is the zero-order hold of the double integrator with h = 0.1: A = [1 h; 0 1], B = [h^2 / 2; h], C = [1 0], D = 0. The cart-
+// pendulum gains of the draft are not used, because their source is open (Q7); this is a self-consistent LQR. The gains are solved in the
+// test and set into the block with SetGains, so the block is run with the regulator that the test derives.
+//
+// Three checks. (1) The recursion has converged: the largest change of P in the last sweep is below 1e-12. (2) The closed loop A - B K has
+// both eigenvalues inside the unit circle, from the trace and the determinant of its 2 by 2 matrix. (3) The cost identity: with the stage cost
+// x'Qx + u'Ru, the sum over 200 ticks of the stage cost plus the terminal x_N' P x_N equals x_0' P x_0. For any u, the Riccati recursion gives
+//   x_{k+1}' P x_{k+1} + x_k' Q x_k + u_k' R u_k = x_k' P x_k + (u_k + K x_k)' (R + B' P B) (u_k + K x_k),
+// and the last term is zero for u = -K x. A sign error (u = +K x) adds a positive sum of such terms, so the identity fails.
+constexpr double LqrStep = 0.1;
+constexpr std::size_t LqrTicks = 200;
+
+
+using Square = std::array<double, 4>;
+using Pair = std::array<double, 2>;
+
+
+constexpr Square LqrA{1.0, LqrStep, 0.0, 1.0};
+constexpr Pair LqrB{LqrStep * LqrStep / 2.0, LqrStep};
+
+
+struct Regulator {
+	Square p;
+	Pair gain;
+	double residual;
+};
+
+
+Square Multiply(const Square& a, const Square& b) {
+	return Square{a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3]};
+}
+
+
+Square Transposed(const Square& a) {
+	return Square{a[0], a[2], a[1], a[3]};
+}
+
+
+double Quadratic(const Square& p, const Pair& x) {
+	return p[0] * x[0] * x[0] + (p[1] + p[2]) * x[0] * x[1] + p[3] * x[1] * x[1];
+}
+
+
+Regulator SolveRegulator() {
+	Square p{1.0, 0.0, 0.0, 1.0};
+	Pair gain{};
+	double residual = 0.0;
+	for (int sweep = 0; sweep < 5000; sweep++) {
+		// P B (a column), S = R + B' P B (a scalar), and B' P A (a row) = (P B)' A.
+		const Pair pb{p[0] * LqrB[0] + p[1] * LqrB[1], p[2] * LqrB[0] + p[3] * LqrB[1]};
+		const double s = 1.0 + LqrB[0] * pb[0] + LqrB[1] * pb[1];
+		const Pair row{pb[0] * LqrA[0] + pb[1] * LqrA[2], pb[0] * LqrA[1] + pb[1] * LqrA[3]};
+		const Square atpa = Multiply(Transposed(LqrA), Multiply(p, LqrA));
+		const Pair atpb{LqrA[0] * pb[0] + LqrA[2] * pb[1], LqrA[1] * pb[0] + LqrA[3] * pb[1]};
+
+		Square next{};
+		for (std::size_t i = 0; i < 2; i++) {
+			for (std::size_t j = 0; j < 2; j++) {
+				const double identity = (i == j) ? 1.0 : 0.0;
+				next[2 * i + j] = identity + atpa[2 * i + j] - atpb[i] * row[j] / s;
+			}
+		}
+
+		residual = 0.0;
+		for (std::size_t k = 0; k < 4; k++) {
+			residual = std::max(residual, std::fabs(next[k] - p[k]));
+		}
+		p = next;
+		gain = Pair{row[0] / s, row[1] / s};
+	}
+	return Regulator{p, gain, residual};
+}
+
+
+double LargestEigenvalueModulus(const Square& m) {
+	const double trace = m[0] + m[3];
+	const double determinant = m[0] * m[3] - m[1] * m[2];
+	const double discriminant = trace * trace - 4.0 * determinant;
+	if (discriminant < 0.0) {
+		return std::sqrt(determinant);
+	}
+	const double root = std::sqrt(discriminant);
+	return std::max(std::fabs((trace + root) / 2.0), std::fabs((trace - root) / 2.0));
+}
+
+
+void CheckLqrRegulator() {
+	const Regulator regulator = SolveRegulator();
+	VHAL_CHECK(regulator.residual < 1e-12);
+
+	Square closed{};
+	for (std::size_t i = 0; i < 2; i++) {
+		for (std::size_t j = 0; j < 2; j++) {
+			closed[2 * i + j] = LqrA[2 * i + j] - LqrB[i] * regulator.gain[j];
+		}
+	}
+	VHAL_CHECK(LargestEigenvalueModulus(closed) < 1.0);
+
+	using Loop = Control::StateSpace<+[] {
+		return Control::StateSpaceBuilder<double>()
+			.System(Matrix<2, 2, double>{{1.0, LqrStep, 0.0, 1.0}}, Matrix<2, 1, double>{{LqrB[0], LqrB[1]}},
+				Matrix<1, 2, double>{{1.0, 0.0}}, Matrix<1, 1, double>{{0.0}})
+			.StateFeedback(Matrix<1, 2, double>{{0.0, 0.0}})
+			.FixedRate(1000);
+	}>;
+
+	Loop loop;
+	VHAL_CHECK(loop.SetGains(Matrix<1, 2, double>{{regulator.gain[0], regulator.gain[1]}}) == ResultStatus::ok);
+
+	// The block starts at rest and has no setter for its state. One input of 1 from rest moves the state to B, which is the initial state of
+	// the regulated run; that first input is not regulated, and its output is C * 0 = 0.
+	ColumnVector<1, double> kick{};
+	kick(0, 0) = 1.0;
+	VHAL_CHECK_NEAR(loop.Update(kick)(0, 0), 0.0, 1e-12);
+
+	Pair state{LqrB[0], LqrB[1]};
+	const double initialCost = Quadratic(regulator.p, state);
+	double stageSum = 0.0;
+	for (std::size_t tick = 0; tick < LqrTicks; tick++) {
+		ColumnVector<2, double> estimate{};
+		estimate(0, 0) = state[0];
+		estimate(1, 0) = state[1];
+		const ColumnVector<1, double> u = loop.Control(estimate);
+		VHAL_CHECK_NEAR(loop.Update(u)(0, 0), state[0], 1e-12);
+
+		const double input = u(0, 0);
+		stageSum += state[0] * state[0] + state[1] * state[1] + input * input;
+		state = Pair{LqrA[0] * state[0] + LqrA[1] * state[1] + LqrB[0] * input, LqrA[2] * state[0] + LqrA[3] * state[1] + LqrB[1] * input};
+	}
+
+	VHAL_CHECK_NEAR(stageSum + Quadratic(regulator.p, state), initialCost, 1e-9);
+}
+
 
 }
 
 
 int main() {
+	CheckLqrRegulator();
 	CheckResetAfterNaN<float>();
 	CheckResetAfterNaN<double>();
 	CheckClosedLoopSteadyState<float>();
