@@ -242,6 +242,32 @@ int main() {
 		VHAL_CHECK_NEAR(observer.Update(2e35f, 0.0f), 0.0f, 0.0f);
 	}
 
+	// A tick whose command is not a finite number is skipped like a non-finite disturbance: a NaN command stored as the previous sample would
+	// make every later disturbance NaN, and the observer would hold for good. The reference sees the same sequence without the NaN tick.
+	{
+		using Observer = Estimation::Dob<+[] {
+			return Estimation::DobBuilder<float>().Nominal(1.0f, 1.0f).QFilter(10.0f).FixedRate(10000);
+		}>;
+
+		Observer observer;
+		Observer reference;
+		observer.Update(0.0f, 0.0f);
+		reference.Update(0.0f, 0.0f);
+		const float skipped = observer.Update(1e-4f, std::nanf(""));
+		VHAL_CHECK(std::isfinite(skipped));
+		VHAL_CHECK_NEAR(skipped, 0.0f, 0.0f);
+
+		const float second = observer.Update(2e-4f, 0.0f);
+		const float referenceSecond = reference.Update(2e-4f, 0.0f);
+		VHAL_CHECK(std::isfinite(second));
+		VHAL_CHECK_NEAR(second, referenceSecond, 0.0f);
+
+		const float third = observer.Update(3e-4f, 0.0f);
+		const float referenceThird = reference.Update(3e-4f, 0.0f);
+		VHAL_CHECK(std::isfinite(third));
+		VHAL_CHECK_NEAR(third, referenceThird, 0.0f);
+	}
+
 	// Refused settings keep the old values.
 	{
 		using Observer = Estimation::Dob<+[] {

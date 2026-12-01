@@ -154,13 +154,14 @@ public:
 
 
 	// One tick: the output y and the input u applied at this tick. Returns the disturbance estimate, in the units of the input, for the
-	// tick before. The state starts at rest (zero output and zero input); Reset clears it. A tick whose disturbance is not a finite number
-	// (an output step too large for the type, at this rate) is skipped: the state and the previous samples keep their values, and the
-	// held estimate, the last finite one returned, is returned again. A NaN would carry into a control law that feeds the estimate forward.
+	// tick before. The state starts at rest (zero output and zero input); Reset clears it. A tick whose disturbance or command is not a
+	// finite number (an output step too large for the type, at this rate, or a command that is NaN or infinite) is skipped: the state and
+	// the previous samples keep their values, and the held estimate, the last finite one returned, is returned again. A NaN would carry
+	// into a control law that feeds the estimate forward, and a command stored as the previous sample would hold the observer for good.
 	Type Update(Type output, Type command) {
 		const Type derivative = (output - previousOutput) * rate;
 		const Type disturbance = (derivative + gain * previousOutput) * inverseInputGain - previousCommand;
-		if (!DobDetail::IsFiniteValue(disturbance)) {
+		if (!DobDetail::IsFiniteValue(disturbance) || !DobDetail::IsFiniteValue(command)) {
 			return Held();
 		}
 
