@@ -117,7 +117,8 @@ Matrix<3, 4, T> FieldJacobian(const Quaternion<T>& q, const ColumnVector<3, T>& 
 }
 
 
-// The product J^T f, a quaternion-shaped column of four values (Madgwick 2010, eq. 34).
+// The product J^T f, a quaternion-shaped column of four values (Madgwick 2010, eq. 34). The loop is written out rather than taken from the
+// matrix library: the library's transpose and product cost more text on Cortex-M4 and M0+ (the Madgwick case 15 of the size table).
 template<std::floating_point T>
 ColumnVector<4, T> Transposed(const Matrix<3, 4, T>& jacobian, const ColumnVector<3, T>& objective) {
 	ColumnVector<4, T> result{};
