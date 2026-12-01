@@ -7,6 +7,7 @@
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 
@@ -24,9 +25,9 @@
 // in the earth frame, so the yaw is corrected as the tilt is; the stacked gradient is the sum of the two terms (the report's eq. 32 is
 // read in the stacked form, see the page).
 //
-// The estimator's rule for the accelerometer: a zero or NaN accelerometer norm skips the whole update, and the attitude is kept. A zero
-// or NaN gradient keeps the gyro integration and adds no correction. A zero or NaN magnetometer norm skips the magnetometer term for that
-// tick.
+// The estimator's rule for the accelerometer: a zero, NaN or infinite accelerometer norm skips the whole update, and the attitude is kept.
+// A zero or NaN gradient keeps the gyro integration and adds no correction. A zero, NaN or infinite magnetometer norm skips the
+// magnetometer term for that tick.
 //
 // The builder is a chain of module calls. Beta(beta) is required; Magnetometer() is optional. Every message starts with "Madgwick: ".
 namespace Estimation {
@@ -187,10 +188,10 @@ class Madgwick {
 	}
 
 
-	// The unit accelerometer, or false when its norm is zero or not a number.
+	// The unit direction of a sample, or false when its norm is zero, not a number or infinite.
 	bool Measured(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& unit) const {
 		const Type norm = Vector3::Length<Type>(accel);
-		if (!(norm > Type(0))) {
+		if (!std::isfinite(norm) || !(norm > Type(0))) {
 			return false;
 		}
 		unit = Vector3::Scale<Type>(accel, Type(1) / norm);

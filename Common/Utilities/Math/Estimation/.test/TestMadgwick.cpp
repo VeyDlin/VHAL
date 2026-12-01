@@ -205,6 +205,34 @@ int main() {
 		VHAL_CHECK_NEAR(imu.Attitude().x, before.x, 0.0);
 	}
 
+	// An infinite accelerometer is not a sample either: the whole update is skipped, the gyro included, and the attitude is kept.
+	{
+		const double inf = std::numeric_limits<double>::infinity();
+		Imu imu;
+		imu.Reset(RotationX(0.5));
+		const Quaternion<double> before = imu.Attitude();
+		imu.Update(Vec(1.0, 0.0, 0.0), Vec(inf, 0.0, 0.0), dt);
+		VHAL_CHECK_NEAR(imu.Attitude().w, before.w, 0.0);
+		VHAL_CHECK_NEAR(imu.Attitude().x, before.x, 0.0);
+		VHAL_CHECK_NEAR(imu.Attitude().y, before.y, 0.0);
+		VHAL_CHECK_NEAR(imu.Attitude().z, before.z, 0.0);
+	}
+
+	// An infinite magnetometer skips the field term only: the result is the one with a zero field, where the term is skipped too.
+	{
+		const double inf = std::numeric_limits<double>::infinity();
+		Marg skipped;
+		Marg infinite;
+		skipped.Reset(RotationX(0.5));
+		infinite.Reset(RotationX(0.5));
+		skipped.Update(Vec(0.0, 0.0, 0.0), Vec(0.0, 0.0, 1.0), Vec(0.0, 0.0, 0.0), dt);
+		infinite.Update(Vec(0.0, 0.0, 0.0), Vec(0.0, 0.0, 1.0), Vec(inf, 0.0, 0.0), dt);
+		VHAL_CHECK_NEAR(infinite.Attitude().w, skipped.Attitude().w, 0.0);
+		VHAL_CHECK_NEAR(infinite.Attitude().x, skipped.Attitude().x, 0.0);
+		VHAL_CHECK_NEAR(infinite.Attitude().y, skipped.Attitude().y, 0.0);
+		VHAL_CHECK_NEAR(infinite.Attitude().z, skipped.Attitude().z, 0.0);
+	}
+
 	// The refusals of beta.
 	{
 		Imu imu;
