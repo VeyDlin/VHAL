@@ -478,6 +478,49 @@ void TestAwaitAfterAbandonedSlotReused() {
 }
 
 
+// A reply that does not parse sets replyBad in its slot. The queue has two slots, so the third request takes the first slot again: it
+// must start with replyBad clear, and its reply is read.
+void TestAwaitBadReplySlotReused() {
+	Client client(wire);
+	Reset(&client, {"+TEMP: x\r\nOK\r\n", "+TEMP: 4\r\nOK\r\n", "+TEMP: 9\r\nOK\r\n"});
+
+	Result<int16, AtStatus> temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsErr());
+
+	temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsOk());
+	AT_EQ(temp.Value(), 4);
+
+	temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsOk());
+	AT_EQ(temp.Value(), 9);
+	AT_TEXT(wire.bytes, "AT+TEMP?\r\nAT+TEMP?\r\nAT+TEMP?\r\n");
+	AT_EQ(simCriticalDepth, 0);
+}
+
+
+// A send-data request sets prompt.sent in its slot. The queue has two slots: after a plain request, the third request takes the first slot
+// again and must write its own command, not the prompt's continuation.
+void TestAwaitPromptSlotReused() {
+	static constexpr uint8 payload[] = {'h', 'e', 'l', 'l', 'o'};
+	Client client(wire);
+	Reset(&client, {"OK\r\n>", "SEND FAIL\r\n", "+TEMP: 4\r\nOK\r\n", "+TEMP: 9\r\nOK\r\n"});
+
+	AtStatus sent = client.AwaitSendData<"+CIPSEND">(uint16{5}, std::span<const uint8>(payload));
+	AT_TEXT(Describe(sent), "error");
+
+	Result<int16, AtStatus> temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsOk());
+	AT_EQ(temp.Value(), 4);
+
+	temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsOk());
+	AT_EQ(temp.Value(), 9);
+	AT_TEXT(wire.bytes, "AT+CIPSEND=5\r\nhelloAT+TEMP?\r\nAT+TEMP?\r\n");
+	AT_EQ(simCriticalDepth, 0);
+}
+
+
 // AwaitPing: the bare AT, and its final line as the status. A busy queue returns busy at once. A module that never answers times out after
 // the request and the drain, 201 ms, and the drain's AT is written after the Ping's AT.
 void TestAwaitPing() {
@@ -539,6 +582,8 @@ int main() {
 	TestAwaitSafetyLimitNoProcess();
 	TestAwaitSafetyLimitOpenRequest();
 	TestAwaitAfterAbandonedSlotReused();
+	TestAwaitBadReplySlotReused();
+	TestAwaitPromptSlotReused();
 	TestAwaitPing();
 
 	if (failureCount != 0) {
