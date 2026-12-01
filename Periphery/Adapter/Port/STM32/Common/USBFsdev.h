@@ -604,6 +604,11 @@ public:
 			// The start keeps DTOG_TX as it is: the buffer the hardware sends next carries the DATA PID the host expects.
 			LoadDoubleBufferIn(number, (ReadEpr(number) & USBFsdevEpr::DtogTx) != 0);
 		} else {
+			// Each control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 sets DTOG_TX to DATA1 before its first packet.
+			if (number == 0) {
+				EprWrite(number, 0, USBFsdevEpr::DtogTx, USBFsdevEpr::DtogTx);
+			}
+
 			ArmNextIn(number);
 		}
 
@@ -656,6 +661,11 @@ public:
 			}
 
 			return ResultStatus::ok;
+		}
+
+		// Each control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 sets DTOG_RX to DATA1 before its first packet.
+		if (number == 0) {
+			EprWrite(number, 0, USBFsdevEpr::DtogRx, USBFsdevEpr::DtogRx);
 		}
 
 		ArmOut(number);
@@ -1739,7 +1749,9 @@ protected:
 		pendingAddressValid = false;
 		uint16 statusBits = static_cast<uint16>(USBFsdevEpr::TxStatus | USBFsdevEpr::RxStatus);
 		uint16 nakBits = static_cast<uint16>(USBFsdevEpr::TxNak | USBFsdevEpr::RxNak);
-		EprWrite(0, USBFsdevEpr::CtrRx, statusBits, nakBits);
+		// The SETUP is DATA0, and both endpoint 0 toggles go back to DATA0 with it (USB 2.0 section 8.6.2).
+		uint16 dtogBits = static_cast<uint16>(USBFsdevEpr::DtogTx | USBFsdevEpr::DtogRx);
+		EprWrite(0, USBFsdevEpr::CtrRx, static_cast<uint16>(statusBits | dtogBits), nakBits);
 		CallSetup(setup);
 	}
 
