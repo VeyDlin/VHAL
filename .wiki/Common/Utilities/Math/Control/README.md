@@ -18,6 +18,13 @@ The size rows are the cost of the block's own code and state at `-Os`, on the Co
 with the soft float library. The RAM column is the state the block holds, and the Smith row includes its delay line. Each row is measured
 by the size probes of its block's `.test/size` folder.
 
+## Setters and the tick
+
+A block's setters and its tick (`Resolve`, `Update`, `Control`) share the block's fields, and the blocks have no lock. Call them from one
+context. A setter that stores more than one field (the ADRC input gain with its reciprocal, the super-twisting gains k1 and k2, the state
+matrices of `StateSpace`) is not atomic: a tick that runs between its stores, from an interrupt for example, sees the new value of one field
+and the old value of the other. Either call the setters and the tick from the same context, or stop the tick while a setter runs.
+
 ## Number types
 
 Every controller block is floating point only: `float` or `double`, and any other type is refused at compile time. A fixed-point (IQ)
