@@ -6,6 +6,7 @@
 |---|---|---|
 | `Friction` | [Friction](Friction.md) | The static friction torque: a Coulomb sign term with a linear band near zero speed, and a viscous term |
 | `Gravity` | [Gravity](Gravity.md) | The gravity torque of one link about its joint, as a function of its angle in turns |
+| `Cogging` | [Cogging](Cogging.md) | An anti-cogging table over one turn, read by linear interpolation, with an optional learning mode |
 
 The equation of the friction block is in [Models/Friction](../Models/Friction.md), shared with the plant's rotor.
 

@@ -72,6 +72,10 @@ float Command(const GravityOffset& gravity, float angleTurns, float pidOutput) {
 }
 ```
 
+## Checks
+
+The host tests check the torque against the equation above, at the angles of the quarter and half turns. The closed loop is tested on the single-link plant `Simulation/Mechanics/GravityLink.h`, whose own moment is `m g l cos(theta)` with the angle in radians. A position loop with the feedforward holds the reference, and without it the loop's equilibrium is the root of the proportional balance, which the test checks against the plant's moment.
+
 ## Size
 
 The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The RAM is zero in every row: the block has no state.
