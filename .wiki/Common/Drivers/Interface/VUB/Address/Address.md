@@ -1,0 +1,45 @@
+# VUB::Address
+
+The address block sits between the layers above it and the hops below. It writes the header of each packet this node sends, reads the header of each packet it receives, and keeps the peer table: the index of each neighbour, and its address. The built-in block is `VUB::Address<Width, Peers, Ttl, Broadcast, Forward, Learn, TtlStart, IdleMs>`. Its options are template arguments. The chain builder's steps (`.Ttl()`, `.Broadcast()`, `.Forward()`, `.Learn()`, `.Idle(ms)`) choose them when the stack is wired; that mapping is not built yet.
+
+Its contract is `VUB::CheckAddressBlock<Block>()` in `Address/Contract.h`. A block that lacks a required member fails with that member's message. The contract is the only thing the stack needs from a block, so a user block written to it goes in the same place (`UserBlocks.h` in the tests has two).
+
+## Header
+
+All multi-byte fields are little-endian. Addresses are byte arrays; the first byte is the first on the wire. A packet starts with these fields, in order, and each is present only when its option is on:
+
+| Order | Field | Bytes | Present when |
+|---|---|---|---|
+| 1 | flags | 1 | `Broadcast` |
+| 2 | count | 1 | `Ttl` |
+| 3 | destination | W | always (the value to match, for a mask) |
+| 4 | source | W | always (this node's address; never all ones) |
+| 5 | mask | W | the flags bit 0 is set |
+
+The header is `2W + Ttl + Broadcast + (Broadcast ? W : 0)` bytes at most. A reserved flags bit (any bit above bit 0) refuses the packet. The count is the number of forwards still allowed; each forwarder takes one, and a packet with count 0 is not forwarded, though its destination still takes it.
+
+## Receive verdicts
+
+`Read` returns the verdict for one received packet:
+
+| Verdict | Meaning |
+|---|---|
+| `own` | delivered up; the header is removed (`consumed`) |
+| `forward` | not for this node; the stack forwards it, and nothing is removed (`consumed` 0) |
+| `ownAndForward` | delivered up and forwarded: a broadcast or a mask match, at count above 0 |
+| `ignore` | not for this node and not an error (another slave's packet on a shared line); not counted |
+| `drop` | refused; counted as a layer error |
+
+A packet for this node is delivered once and never forwarded. A source of all ones, or a source equal to this node's own address, is refused. With `Learn`, a packet for this node from an unknown source enters the table when there is room; a full table refuses the packet.
+
+## The peer table
+
+The table has `Peers` entries of `W` bytes. `Add` enters an address (a used address is `invalidParameter`; a full table is `busy`), `Remove` frees an entry, `PeerOf` and `AddressOf` convert between an address and its index, and `Own` and `SetOwn` read and set this node's address. `Expire` frees an entry that has been silent for `IdleMs`, one entry per call, and skips a peer that a layer above reports busy. An entry added by `Add` starts its idle time at the first `Expire` call, so it is not freed at once. The table holds no port: the route table, which says which link a peer's packets arrive on, is a separate part of the stack.
+
+`Add(meta, in, out)` writes the header for `meta.peer`, with this node as the source, then the payload. A broadcast (`Reach::everyone`) needs `Broadcast`; a mask is not written by this block.
+
+## Not yet built
+
+- The handle (`Peers()`, with `Add`, `Forget`, `Everyone` and the peer references) and its value types (`Node<W>`, `PeerRef`, `Target`) are not built; they are the next part of this block.
+- The stack does not use the block yet. The receive walk, the routes and the forwarding are the upper stack's work.
+- The chain builder does not yet map its steps to the template arguments.

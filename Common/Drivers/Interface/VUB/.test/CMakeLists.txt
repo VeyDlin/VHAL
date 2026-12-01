@@ -63,6 +63,8 @@ endfunction()
 
 set(vubPlainTests
   TestVubAddressContract.cpp
+  TestVubAddressBlocks.cpp
+  TestVubAddressFuzz.cpp
   TestVubAddressWire.cpp
   TestVubPeerTable.cpp
   TestVubBuilder.cpp
