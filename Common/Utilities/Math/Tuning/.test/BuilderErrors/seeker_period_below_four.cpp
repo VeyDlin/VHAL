@@ -1,4 +1,4 @@
-// expect: the dither period must be an integer number of ticks, at least 4
+// expect: ExtremumSeeker: the dither period must be an integer number of ticks, at least 4
 #include <Utilities/Math/Tuning/Extremum/Seeking.h>
 
 

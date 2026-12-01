@@ -1,4 +1,4 @@
-// expect: the demodulation corner must be below the dither frequency
+// expect: ExtremumSeeker: the demodulation corner must be below the dither frequency
 #include <Utilities/Math/Tuning/Extremum/Seeking.h>
 
 

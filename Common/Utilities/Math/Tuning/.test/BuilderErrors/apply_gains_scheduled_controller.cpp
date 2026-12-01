@@ -1,4 +1,4 @@
-// expect: the controller has no constant proportional gain
+// expect: ApplyGains: the controller has no constant proportional gain: a gain-scheduled controller is refused, and so is a controller without the proportional module
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 

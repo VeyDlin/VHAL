@@ -1,4 +1,4 @@
-// expect: a PID rule needs the derivative module
+// expect: ApplyGains: a PID rule needs the derivative module of the controller: a PI controller takes the PI rules
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 

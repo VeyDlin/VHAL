@@ -1,4 +1,4 @@
-// expect: SIMC here is the PI rule
+// expect: SIMC here is the PI rule: the PID rule needs a second-order model
 #include <Utilities/Math/Tuning/Model/Fopdt.h>
 #include <Utilities/Math/Tuning/Rule.h>
 

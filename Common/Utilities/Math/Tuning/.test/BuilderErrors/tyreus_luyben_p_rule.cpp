@@ -1,4 +1,4 @@
-// expect: Tyreus-Luyben has no proportional-only rule
+// expect: Tyreus-Luyben has no proportional-only rule: use PI or PID
 #include <Utilities/Math/Tuning/Rule.h>
 
 

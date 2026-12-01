@@ -1,4 +1,4 @@
-// expect: the high-pass corner must be below the dither frequency
+// expect: ExtremumSeeker: the high-pass corner must be below the dither frequency
 #include <Utilities/Math/Tuning/Extremum/Seeking.h>
 
 

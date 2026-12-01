@@ -1,4 +1,4 @@
-// expect: a PI or PID rule needs the integral module
+// expect: ApplyGains: a PI or PID rule needs the integral module of the controller
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/Tuning/Apply.h>
 

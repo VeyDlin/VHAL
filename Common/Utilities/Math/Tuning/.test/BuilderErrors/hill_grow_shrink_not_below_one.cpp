@@ -1,4 +1,4 @@
-// expect: HillClimber: AdaptiveStep needs Grow times Shrink below one
+// expect: HillClimber: AdaptiveStep needs Grow times Shrink below one, so the step settles at the peak
 #include <Utilities/Math/Tuning/Extremum/HillClimb.h>
 
 
