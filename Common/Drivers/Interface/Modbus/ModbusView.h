@@ -70,6 +70,7 @@ struct ModbusView {
 	using ListType = typename Bound::Merged::ListType;
 
 	static constexpr std::size_t entryCount = Bound::count;
+	static constexpr std::size_t wordLimit = 125;
 
 
 private:
@@ -132,6 +133,42 @@ public:
 			return RegisterMapApplyWrite<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
 		});
 		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
+	}
+
+
+	// Word form of ReadBytes: out receives the registers of the request, most significant byte first. At most wordLimit words
+	// (a 250-byte buffer on the stack); a longer request is invalidParameter.
+	static ResultStatus ReadWords(RegisterTable table, uint16 address, std::span<uint16> out) {
+		if (out.size() > wordLimit) {
+			return ResultStatus::invalidParameter;
+		}
+
+		std::array<uint8, 2 * wordLimit> bytes{};
+		std::span<uint8> part(bytes.data(), 2 * out.size());
+		ResultStatus status = ReadBytes(table, address, 2 * out.size(), part);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		for (std::size_t index = 0; index < out.size(); index++) {
+			out[index] = static_cast<uint16>((part[2 * index] << 8) | part[2 * index + 1]);
+		}
+		return ResultStatus::ok;
+	}
+
+
+	// Word form of WriteBytes: values are the registers of the request. At most wordLimit words; a longer request is invalidParameter.
+	static ResultStatus WriteWords(RegisterTable table, uint16 address, std::span<const uint16> values) {
+		if (values.size() > wordLimit) {
+			return ResultStatus::invalidParameter;
+		}
+
+		std::array<uint8, 2 * wordLimit> bytes{};
+		for (std::size_t index = 0; index < values.size(); index++) {
+			bytes[2 * index] = static_cast<uint8>(values[index] >> 8);
+			bytes[2 * index + 1] = static_cast<uint8>(values[index] & 0xFF);
+		}
+		return WriteBytes(table, address, std::span<const uint8>(bytes.data(), 2 * values.size()));
 	}
 
 

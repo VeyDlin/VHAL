@@ -103,5 +103,28 @@ int main() {
 	SIM_EXPECT(View::WriteBytes(RegisterTable::Input, 0x0040, narrowBytes) == ResultStatus::accessError);
 	SIM_EXPECT(View::WriteBytes(RegisterTable::Holding, 0x0013, narrowBytes) == ResultStatus::badAddress);
 
+	// Word form: a read of two registers, the 16-bit entry and the first word of the 32-bit entry.
+	std::array<uint16, 2> words{};
+	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, words) == ResultStatus::ok);
+	SIM_EXPECT(words[0] == 0x1111 && words[1] == 0x2222);
+
+	// A word write of the 16-bit entry, then a write of three words across both entries.
+	std::array<uint16, 1> oneWord{ 0xABCD };
+	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, oneWord) == ResultStatus::ok);
+	SIM_EXPECT(narrow == 0xABCD);
+	std::array<uint16, 3> threeWords{ 0x0102, 0x0304, 0x0506 };
+	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, threeWords) == ResultStatus::ok);
+	SIM_EXPECT(narrow == 0x0102 && wide == 0x03040506);
+
+	// A word write covering half of the 32-bit entry is refused, and nothing changes.
+	std::array<uint16, 1> halfWide{ 0x0001 };
+	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0011, halfWide) == ResultStatus::badAddress);
+	SIM_EXPECT(wide == 0x03040506);
+
+	// A request of more than 125 words is refused before it is read or written.
+	std::array<uint16, 126> tooMany{};
+	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
+	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
+
 	return SimFinish("TestModbusView");
 }
