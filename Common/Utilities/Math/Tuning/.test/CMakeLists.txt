@@ -1,5 +1,6 @@
 # Host tests of the autotuning module: the tuning rules (Ziegler-Nichols, Tyreus-Luyben and SIMC), with the first-order plus delay model
-# they take. Each Test*.cpp file is one executable, built with the Common include root.
+# they take. Each Test*.cpp file is one executable, built with the Common include root. CheckWikiSnippets.cmake compiles the C++
+# blocks of the Tuning wiki pages.
 
 vhal_test(
   GLOB Test*.cpp
@@ -7,3 +8,5 @@ vhal_test(
     "${VHAL_ROOT}/Common/Utilities/Math/Filter/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
+
+vhal_check(CheckWikiSnippets.cmake)
