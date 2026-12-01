@@ -143,6 +143,7 @@ class Dob {
 	Type previousOutput = Type(0);
 	Type previousCommand = Type(0);
 	Type first = Type(0);
+	Type held = Type(0);
 
 	[[no_unique_address]] OptionalStage<secondOrder, DobDetail::Stage<Type>> second;
 
@@ -155,13 +156,13 @@ public:
 
 	// One tick: the output y and the input u applied at this tick. Returns the disturbance estimate, in the units of the input, for the
 	// tick before. The state starts at rest (zero output and zero input); Reset clears it. A tick whose disturbance is not a finite number
-	// (an output step too large for the type, at this rate) is refused: the state and the previous samples keep their values, and the
-	// estimate is NaN.
+	// (an output step too large for the type, at this rate) is skipped: the state and the previous samples keep their values, and the
+	// held estimate, the last finite one returned, is returned again. A NaN would carry into a control law that feeds the estimate forward.
 	Type Update(Type output, Type command) {
 		const Type derivative = (output - previousOutput) * rate;
 		const Type disturbance = (derivative + gain * previousOutput) * inverseInputGain - previousCommand;
 		if (!DobDetail::IsFiniteValue(disturbance)) {
-			return std::numeric_limits<Type>::quiet_NaN();
+			return held;
 		}
 
 		first = keep * first + add * disturbance;
@@ -172,15 +173,17 @@ public:
 		}
 		previousOutput = output;
 		previousCommand = command;
+		held = estimate;
 		return estimate;
 	}
 
 
-	// Clears the filter states and the previous sample.
+	// Clears the filter states, the previous sample and the held estimate.
 	void Reset() {
 		previousOutput = Type(0);
 		previousCommand = Type(0);
 		first = Type(0);
+		held = Type(0);
 		if constexpr (secondOrder) {
 			second.value = Type(0);
 		}

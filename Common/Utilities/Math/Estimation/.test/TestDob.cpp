@@ -200,18 +200,46 @@ int main() {
 		VHAL_CHECK(std::abs(static_cast<double>(estimate) - exact) < 1e-4 * exact);
 	}
 
-	// A tick whose disturbance overflows in float (an output step of 2e35 at 10 kHz) is refused: the estimate is NaN, and the state keeps
-	// its value, so the next tick of zero output gives a finite estimate.
+	// A tick whose disturbance overflows in float (an output step of 2e35 at 10 kHz) is skipped: the observer returns the held estimate,
+	// the last finite one, and keeps its state and its previous sample. The reference observer sees the same sequence without the overflow
+	// tick. Derived before the run: the overflow tick returns the reference's second estimate, and the tick after it equals the
+	// reference's third estimate, exactly, because the state and the previous sample are the same in both.
 	{
 		using Observer = Estimation::Dob<+[] {
 			return Estimation::DobBuilder<float>().Nominal(1.0f, 1.0f).QFilter(10.0f).FixedRate(10000);
 		}>;
 
 		Observer observer;
+		Observer reference;
 		observer.Update(0.0f, 0.0f);
-		const float refused = observer.Update(2e35f, 0.0f);
-		VHAL_CHECK(std::isnan(refused));
-		VHAL_CHECK(std::isfinite(observer.Update(0.0f, 0.0f)));
+		reference.Update(0.0f, 0.0f);
+		const float held = observer.Update(1e-4f, 0.0f);
+		const float referenceSecond = reference.Update(1e-4f, 0.0f);
+		VHAL_CHECK_NEAR(held, referenceSecond, 0.0f);
+		VHAL_CHECK(held != 0.0f);
+
+		const float skipped = observer.Update(2e35f, 0.0f);
+		VHAL_CHECK(std::isfinite(skipped));
+		VHAL_CHECK_NEAR(skipped, held, 0.0f);
+
+		const float continued = observer.Update(0.0f, 0.0f);
+		const float referenceThird = reference.Update(0.0f, 0.0f);
+		VHAL_CHECK(std::isfinite(continued));
+		VHAL_CHECK_NEAR(continued, referenceThird, 0.0f);
+	}
+
+	// A skipped first tick returns zero, the held estimate of a fresh observer, and Reset clears the held estimate with the state.
+	{
+		using Observer = Estimation::Dob<+[] {
+			return Estimation::DobBuilder<float>().Nominal(1.0f, 1.0f).QFilter(10.0f).FixedRate(10000);
+		}>;
+
+		Observer observer;
+		VHAL_CHECK_NEAR(observer.Update(2e35f, 0.0f), 0.0f, 0.0f);
+		observer.Update(0.0f, 0.0f);
+		observer.Update(1e-4f, 0.0f);
+		observer.Reset();
+		VHAL_CHECK_NEAR(observer.Update(2e35f, 0.0f), 0.0f, 0.0f);
 	}
 
 	// Refused settings keep the old values.
