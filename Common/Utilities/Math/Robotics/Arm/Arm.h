@@ -14,11 +14,12 @@
 
 
 // The forward kinematics, the geometric Jacobian and the inverse kinematics of a serial arm from its Denavit-Hartenberg parameters, in
-// the modified (Craig) convention (Craig 2005, Introduction to Robotics, ch. 3; Lynch and Park 2017, Modern Robotics, ch. 4 and 5, read
-// for the Jacobian; ch. 6.2.2 for the inverse kinematics).
+// the modified convention (Armstrong, Khatib and Burdick 1986, section 6 and Table A1, with the geometric definition of NASA Technical
+// Paper 2585, 1986; Lynch and Park 2017, Modern Robotics, ch. 4 and 5, read for the Jacobian; ch. 6.2.2 for the inverse kinematics).
+// The product of the modified transforms is derived from those definitions, not from the book by Craig (2005), which is not read.
 //
 // Row i of the table holds the parameters of joint i: the link length a and the link twist alpha of the link before the joint (a_{i-1}
-// and alpha_{i-1} in Craig's notation), the offset d along the joint axis, and the offset theta about it. The transform of joint i at
+// and alpha_{i-1} in the notation of Armstrong et al.), the offset d along the joint axis, and the offset theta about it. The transform of joint i at
 // its variable q is
 //
 //   T_i = Rx(alpha) Tx(a) Rz(theta + q) Tz(d)        revolute: theta is the offset, the variable turns the joint;

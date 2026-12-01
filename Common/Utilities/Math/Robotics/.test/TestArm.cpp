@@ -11,7 +11,7 @@
 // The modified convention puts the last frame's origin on the last joint's axis, so the tip of a planar 2R arm is the origin of the
 // third frame, and the third joint at q3 = 0 is the second link. With q3 = 0 the tip is
 //   x = a1 cos(2 pi q1) + a2 cos(2 pi (q1 + q2)),  y = a1 sin(2 pi q1) + a2 sin(2 pi (q1 + q2)),
-// and the orientation is a rotation about z by 2 pi (q1 + q2) (Spong, Hutchinson and Vidyasagar 2006, ch. 3; Craig 2005, ch. 3).
+// and the orientation is a rotation about z by 2 pi (q1 + q2) (Spong, Hutchinson and Vidyasagar 2006, ch. 3).
 
 
 namespace {
