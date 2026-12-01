@@ -8,6 +8,7 @@
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <cmath>
 #include <concepts>
 #include <limits>
 
@@ -30,7 +31,8 @@
 // Without the magnetometer, the yaw is not observed (Mahony 2008, Corollary 5.2): the accelerometer fixes the tilt only.
 //
 // The estimator's rule for the accelerometer: a zero, NaN or infinite accelerometer norm skips the whole update, and the attitude is kept.
-// A zero, NaN or infinite magnetometer norm skips the magnetometer term for that tick.
+// A zero, NaN or infinite magnetometer norm skips the magnetometer term for that tick. A gyro sample with a NaN or infinite component
+// skips the whole update, so that the attitude and the bias, which Reset keeps, never hold a NaN.
 //
 // The builder is a chain of module calls. Gains(proportional, integral) is required with the proportional gain above zero;
 // GyroBias() and Magnetometer() are optional. The integral gain must be zero without GyroBias, where it would have no effect. Every
@@ -201,6 +203,10 @@ public:
 private:
 	// One step of the attitude and the bias, given the correction of this tick.
 	void Step(const ColumnVector<3, Type>& gyro, const ColumnVector<3, Type>& omegaMes, Type dt) {
+		if (!GyroIsFinite(gyro)) {
+			return;
+		}
+
 		correction = omegaMes;
 		ColumnVector<3, Type> rate = Vector3::Add<Type>(gyro, Vector3::Scale<Type>(omegaMes, proportional));
 		if constexpr (hasBias) {
@@ -222,6 +228,15 @@ private:
 	// A norm that can divide the sample: above zero and finite. A zero, NaN or infinite norm skips the sample.
 	static bool IsSample(Type norm) {
 		return norm > Type(0) && norm <= std::numeric_limits<Type>::max();
+	}
+
+
+	// A gyro sample with a component that is not a number or is infinite skips the update: it would make the attitude and the bias NaN,
+	// and Reset keeps the bias. A finite component times zero is zero, and a NaN or an infinite one is not, so the sum is zero only when
+	// every component is finite.
+	static bool GyroIsFinite(const ColumnVector<3, Type>& gyro) {
+		const Type zero = gyro.elements[0] * Type(0) + gyro.elements[1] * Type(0) + gyro.elements[2] * Type(0);
+		return zero == Type(0);
 	}
 
 

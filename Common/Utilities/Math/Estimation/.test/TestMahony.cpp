@@ -203,6 +203,19 @@ int main() {
 		VHAL_CHECK_NEAR(infinite.Attitude().z, skipped.Attitude().z, 0.0);
 	}
 
+	// A NaN gyro sample skips the update, so neither the attitude nor the bias is made NaN: after a reset the bias module converges.
+	{
+		Gyro gyro;
+		gyro.Update(Vec(std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0), Vec(0.0, 0.0, 1.0), dt);
+		gyro.Update(Vec(0.0, 0.0, 0.0), Vec(0.0, 0.0, 1.0), dt);
+		gyro.Reset(RotationX(0.5));
+		for (int k = 0; k < 30000; ++k) {
+			gyro.Update(Vec(0.0, 0.0, 0.0), Vec(0.0, 0.0, 1.0), dt);
+		}
+		VHAL_CHECK(ErrorAngle(gyro.Attitude()) < 1e-3);
+		VHAL_CHECK(std::isfinite(gyro.Bias()(0, 0)));
+	}
+
 	// The refusals of the gains.
 	{
 		Gyro gyro;
