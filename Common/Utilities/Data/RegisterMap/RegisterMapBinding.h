@@ -373,7 +373,7 @@ struct RegisterMapMergedAt {
 
 // The merged entry of description entry I. The checks of the binding run here: each value has a source, the source's value type is the
 // value's, a writable value has a set function, and an input or discrete placement has no set function.
-template<std::size_t I, typename Shape, typename Sources>
+template<std::size_t I, typename Shape, typename Sources, bool Shared>
 constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMergeAt(const Sources& sources) {
 	using Info = RegisterMapMergedAt<I, Shape, Sources>;
 	using Desc = typename Info::Desc;
@@ -399,7 +399,7 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 			!(desc.modbus.hasModbus && (desc.modbus.table == RegisterTable::Input || desc.modbus.table == RegisterTable::Discrete) && Record::Source::kWritesThroughFunction));
 		// A shared binding's source takes no placement, range or read-only step: those are the description's. A device entry is
 		// its own description, so its steps stand.
-		if constexpr (!std::is_same_v<typename Shape::ListType, typename Sources::ListType>) {
+		if constexpr (Shared) {
 			Require<"RegisterMap: a source takes no placement; put the Modbus step on the description">(!Record::ModbusStep::hasModbus);
 			Require<"RegisterMap: a source takes no range; put the Range step on the description">(!Record::RangeStep::hasRange);
 			Require<"RegisterMap: a source takes no read-only step; the description gives the access">(
@@ -411,11 +411,11 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 
 
 // The merged chain of the description Shape and the sources of a binding. Every source must be for a value of the description.
-template<typename Shape, typename Sources, std::size_t... I>
+template<typename Shape, typename Sources, bool Shared, std::size_t... I>
 constexpr RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merged...> RegisterMapMergeIndices(const Sources& sources, std::index_sequence<I...>) {
 	Require<"RegisterMap: a source is bound to an id the description does not have">(sources.IdsIn(Shape::built));
 	return RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merged...>{
-		RegisterMapListOf(RegisterMapMergeAt<I, Shape, Sources>(sources)...)
+		RegisterMapListOf(RegisterMapMergeAt<I, Shape, Sources, Shared>(sources)...)
 	};
 }
 
@@ -434,9 +434,9 @@ constexpr bool RegisterMapAnyAtomic() {
 }
 
 
-template<typename Shape, typename Sources>
+template<typename Shape, bool Shared, typename Sources>
 constexpr auto RegisterMapMerge(const Sources& sources) {
-	return RegisterMapMergeIndices<Shape>(sources, std::make_index_sequence<Shape::count>{});
+	return RegisterMapMergeIndices<Shape, Sources, Shared>(sources, std::make_index_sequence<Shape::count>{});
 }
 
 
@@ -446,10 +446,12 @@ template<typename Shape, auto (*Bind)()>
 struct RegisterMapBinding {
 	using Description = Shape;
 	using Sources = decltype(Bind());
-	using Merged = decltype(RegisterMapMerge<Shape>(Bind()));
+	// A device form's sources are its description's own entries, so its steps stand. A shared binding's sources are checked for steps.
+	static constexpr bool sharedSources = !std::is_same_v<Shape, RegisterMapDescription<Bind>>;
+	using Merged = decltype(RegisterMapMerge<Shape, sharedSources>(Bind()));
 	using IndexType = RegisterMapIndexOf<Shape::count>;
 
-	static constexpr Merged bound = RegisterMapMerge<Shape>(Bind());
+	static constexpr Merged bound = RegisterMapMerge<Shape, sharedSources>(Bind());
 	static constexpr bool isDescribed = true;
 	static constexpr bool isBound = true;
 	static constexpr std::size_t count = bound.Size();

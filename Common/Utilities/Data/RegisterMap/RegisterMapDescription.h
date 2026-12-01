@@ -434,13 +434,41 @@ constexpr RegisterMapChain<> RegisterMapBuilder() {
 }
 
 
-// The description built by Make. Its values are the entries of the builder, and its type is the list of them.
+// The entry with its source removed: the id, value, access and steps of entry. A description keeps no source, so a client that takes
+// one names no source type.
+template<typename Entry>
+constexpr RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource, typename Entry::RangeStep, typename Entry::ModbusStep, typename Entry::AtomicStep> RegisterMapDropSource(const Entry& entry) {
+	RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource, typename Entry::RangeStep, typename Entry::ModbusStep, typename Entry::AtomicStep> result{};
+	result.access = entry.access;
+	result.range = entry.range;
+	result.modbus = entry.modbus;
+	result.atomic = entry.atomic;
+	return result;
+}
+
+
+template<typename Chain, std::size_t... I>
+constexpr auto RegisterMapDropSourcesAt(const Chain& chain, std::index_sequence<I...>) {
+	return RegisterMapChain<decltype(RegisterMapDropSource(RegisterMapNth<I, typename Chain::ListType>::Of(chain.list)))...>{
+		RegisterMapListOf(RegisterMapDropSource(RegisterMapNth<I, typename Chain::ListType>::Of(chain.list))...)
+	};
+}
+
+
+// The chain of a builder's entries with each source removed. The steps stay.
+template<typename Chain>
+constexpr auto RegisterMapDropSources(const Chain& chain) {
+	return RegisterMapDropSourcesAt(chain, std::make_index_sequence<Chain::count>{});
+}
+
+
+// The description built by Make. Its values are the entries of the builder, and its type is the list of them, with no sources.
 template<auto (*Make)()>
 struct RegisterMapDescription {
-	using Chain = decltype(Make());
+	using Chain = decltype(RegisterMapDropSources(Make()));
 	using ListType = typename Chain::ListType;
 
-	static constexpr Chain built = Make();
+	static constexpr Chain built = RegisterMapDropSources(Make());
 	static constexpr bool isDescribed = true;
 	static constexpr bool isBound = false;
 	static constexpr std::size_t count = built.Size();

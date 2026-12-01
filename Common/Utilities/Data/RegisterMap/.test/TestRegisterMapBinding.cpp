@@ -76,6 +76,13 @@ static_assert(DescribedRegisterMap<Motor>);
 static_assert(Motor::count == 7);
 static_assert(std::is_same_v<Motor::TypeOf<Value::steps>, std::array<uint16, 3>>);
 
+// The device form's description is its entries with the sources removed, so a PC that takes the description names no device symbol.
+// The steps stay: the range and the placement of the description are the device's.
+static_assert(std::is_same_v<Motor::Description::template EntryOf<Value::setpoint>::Source, RegisterMapNoSource>);
+static_assert(std::is_same_v<Motor::Description::template EntryOf<Value::hold>::Source, RegisterMapNoSource>);
+static_assert(Motor::Description::template EntryOf<Value::rampMs>::RangeStep::hasRange);
+static_assert(Motor::Description::template EntryOf<Value::setpoint>::ModbusStep::hasModbus);
+
 
 enum class Reading : uint16 {
 	level = 0x0060
