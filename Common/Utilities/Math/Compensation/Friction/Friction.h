@@ -1,7 +1,7 @@
 #pragma once
 #include <Utilities/Math/Compensation/Friction/Builder.h>
 #include <Utilities/Math/Models/Friction.h>
-#include <Utilities/Math/NumberRange.h>
+#include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
 
@@ -164,7 +164,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (width > static_cast<Real>(NumberRange<Real>::maxAbs)) {
+		if (!Setters::ValueFits<Real>(width)) {
 			return ResultStatus::outOfRange;
 		}
 
@@ -180,7 +180,7 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (value > static_cast<Real>(NumberRange<Real>::maxAbs)) {
+		if (!Setters::ValueFits<Real>(value)) {
 			return ResultStatus::outOfRange;
 		}
 
