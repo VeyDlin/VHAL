@@ -87,13 +87,6 @@ struct Settings {
 };
 
 
-// True when a value is a finite number. The builtin is constant-evaluated, so a constant NaN or infinity is refused at compile time.
-template<std::floating_point F>
-constexpr bool IsFiniteValue(F value) {
-	return std::isfinite(value);
-}
-
-
 // A real value in the number type. A float or double is converted; an IQ takes the nearest raw value of the float (FromFloat), since its
 // constructor from a float is consteval and a run-time value must use FromFloat.
 template<typename Type, std::floating_point F>
@@ -158,7 +151,7 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Centres> Centres(uint32 count, F low, F high) const {
 		Require<"Learning: Centres is given once">(!Has<Tag::Centres>);
 		Require<"Learning: the centres are not two or more">(count >= 2);
-		Require<"Learning: a centre is not finite">(IsFiniteValue(low) && IsFiniteValue(high));
+		Require<"Learning: a centre is not finite">(std::isfinite(low) && std::isfinite(high));
 		Require<"Learning: a centre does not fit the number type">(Setters::ValueFits<Type>(low) && Setters::ValueFits<Type>(high));
 		Require<"Learning: the high centre is not above the low centre">(high > low);
 
@@ -176,7 +169,7 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Centres> Centres(uint32 countX, uint32 countY, F lowX, F highX, F lowY, F highY) const {
 		Require<"Learning: Centres is given once">(!Has<Tag::Centres>);
 		Require<"Learning: the centres are not two or more">(countX >= 2 && countY >= 2);
-		Require<"Learning: a centre is not finite">(IsFiniteValue(lowX) && IsFiniteValue(highX) && IsFiniteValue(lowY) && IsFiniteValue(highY));
+		Require<"Learning: a centre is not finite">(std::isfinite(lowX) && std::isfinite(highX) && std::isfinite(lowY) && std::isfinite(highY));
 		Require<"Learning: a centre does not fit the number type">(
 			Setters::ValueFits<Type>(lowX) && Setters::ValueFits<Type>(highX) && Setters::ValueFits<Type>(lowY) && Setters::ValueFits<Type>(highY));
 		Require<"Learning: the high centre is not above the low centre">(highX > lowX && highY > lowY);
@@ -197,7 +190,7 @@ public:
 	template<std::floating_point F>
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Width> Width(F value) const {
 		Require<"Learning: Width is given once">(!Has<Tag::Width>);
-		Require<"Learning: the width is not finite">(IsFiniteValue(value));
+		Require<"Learning: the width is not finite">(std::isfinite(value));
 		Require<"Learning: the width does not fit the number type">(Setters::ValueFits<Type>(value));
 		Require<"Learning: the width is not above zero">(value > F(0));
 
@@ -211,7 +204,7 @@ public:
 	template<std::floating_point F>
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Weights> Weights(F value) const {
 		Require<"Learning: Weights is given once">(!Has<Tag::Weights>);
-		Require<"Learning: the initial weight is not finite">(IsFiniteValue(value));
+		Require<"Learning: the initial weight is not finite">(std::isfinite(value));
 		Require<"Learning: the initial weight does not fit the number type">(Setters::ValueFits<Type>(value));
 
 		Settings<Type> next = settings;
@@ -225,7 +218,7 @@ public:
 	template<std::floating_point F>
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Learning> Learning(F gain) const {
 		Require<"Learning: Learning is given once">(!Has<Tag::Learning>);
-		Require<"Learning: the learning gain is not finite">(IsFiniteValue(gain));
+		Require<"Learning: the learning gain is not finite">(std::isfinite(gain));
 		Require<"Learning: the learning gain is below zero">(gain >= F(0));
 
 		Settings<Type> next = settings;
@@ -258,7 +251,7 @@ public:
 	template<std::floating_point F>
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::WeightBound> WeightBound(F value) const {
 		Require<"Learning: WeightBound is given once">(!Has<Tag::WeightBound>);
-		Require<"Learning: the weight bound is not finite">(IsFiniteValue(value));
+		Require<"Learning: the weight bound is not finite">(std::isfinite(value));
 		Require<"Learning: the weight bound does not fit the number type">(Setters::ValueFits<Type>(value));
 		Require<"Learning: the weight bound is not above zero">(value > F(0));
 
@@ -473,7 +466,7 @@ public:
 	requires (bounded && Setters::SetterValue<F, ValueType>)
 	constexpr ResultStatus SetWeightBound(F value) {
 		if constexpr (std::floating_point<F>) {
-			if (!IsFiniteValue(value) || value < F(0)) {
+			if (!std::isfinite(value) || value < F(0)) {
 				return ResultStatus::invalidParameter;
 			}
 		} else {
@@ -511,7 +504,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 		if constexpr (std::floating_point<F>) {
-			if (!IsFiniteValue(value)) {
+			if (!std::isfinite(value)) {
 				return ResultStatus::invalidParameter;
 			}
 		}
