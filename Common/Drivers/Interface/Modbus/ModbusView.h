@@ -1,4 +1,6 @@
 #pragma once
+#include <Drivers/Interface/Modbus/PDU/ReadHoldingRegisters.h>
+#include <Drivers/Interface/Modbus/PDU/WriteMultipleRegisters.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
@@ -117,7 +119,8 @@ struct ModbusView {
 
 	static constexpr std::size_t entryCount = Bound::count;
 	static constexpr std::size_t slotCount = entryCount;
-	static constexpr std::size_t wordLimit = 125;
+	static constexpr std::size_t wordLimit = ReadHoldingRegistersPdu::MaxQuantity;
+	static constexpr std::size_t writeWordLimit = WriteMultipleRegistersPdu::MaxQuantity;
 	static constexpr std::array<ModbusViewSlot, entryCount> slots = ModbusViewSlotsOf<Bound>(std::make_index_sequence<entryCount>{});
 	static constexpr bool checked = ModbusViewCheck(slots);
 
@@ -209,13 +212,14 @@ public:
 	}
 
 
-	// Word form of WriteBytes: values are the registers of the request. At most wordLimit words; a longer request is invalidParameter.
+	// Word form of WriteBytes: values are the registers of the request. At most writeWordLimit words (the FC 10 limit); a longer request is
+	// invalidParameter.
 	static ResultStatus WriteWords(RegisterTable table, uint16 address, std::span<const uint16> values) {
-		if (values.size() > wordLimit) {
+		if (values.size() > writeWordLimit) {
 			return ResultStatus::invalidParameter;
 		}
 
-		std::array<uint8, 2 * wordLimit> bytes{};
+		std::array<uint8, 2 * writeWordLimit> bytes{};
 		for (std::size_t index = 0; index < values.size(); index++) {
 			bytes[2 * index] = static_cast<uint8>(values[index] >> 8);
 			bytes[2 * index + 1] = static_cast<uint8>(values[index] & 0xFF);

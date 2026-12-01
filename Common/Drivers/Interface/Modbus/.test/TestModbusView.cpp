@@ -178,6 +178,10 @@ int main() {
 	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
 	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
 
+	// FC 10 writes at most 123 registers, so a write of 124 is refused before it is checked.
+	std::array<uint16, 124> tooManyWrite{};
+	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, tooManyWrite) == ResultStatus::invalidParameter);
+
 	// The byte read is for the register tables only: a coil or discrete read is notSupported, as the word read is.
 	std::array<uint8, 2> coilBytes{};
 	SIM_EXPECT(View::ReadBytes(RegisterTable::Coil, 0x0010, 2, coilBytes) == ResultStatus::notSupported);
