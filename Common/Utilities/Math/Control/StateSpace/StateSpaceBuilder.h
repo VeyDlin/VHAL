@@ -10,9 +10,8 @@
 // u = Nbar r - K xhat and the reference gain Nbar. The sizes are not written twice: System(A, B, C, D) takes them from the matrices,
 // so the state count N, the input count M and the output count P are template arguments of the builder that System returns.
 //
-// The equations and the reference input follow Franklin, Powell and Workman, Digital Control of Dynamic Systems, 2nd ed., the
-// chapter on the reference input for full-state feedback (section 6.5 of that edition). The matrix product is Golub and Van Loan,
-// Matrix Computations, 4th ed., section 1.1, as in Matrix.h. The gains and Nbar are given: the block does not design them.
+// The step, the output and the feedback law are the definitions of this block: the output of the state before a step, then the
+// state update, and u = Nbar r - K xhat with Nbar given. The block does not design K or Nbar; they are the caller's values.
 //
 // A module is a type in the builder's list. A module that is not chosen has no member and no field, which the block checks with the
 // tags. Every message starts with "StateSpace: ".

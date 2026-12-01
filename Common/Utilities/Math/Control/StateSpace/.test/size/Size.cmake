@@ -30,12 +30,12 @@ set(stateSpaceRows
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script.
-set(stateSpaceLimit_ss1_float_cortex-m4 104)
-set(stateSpaceLimit_ss1_float_cortex-m0plus 1208)
-set(stateSpaceLimit_ss4_float_cortex-m4 672)
-set(stateSpaceLimit_ss4_float_cortex-m0plus 2944)
-set(stateSpaceLimit_ss4_double_cortex-m4 1192)
-set(stateSpaceLimit_ss4_double_cortex-m0plus 5148)
+set(stateSpaceLimit_ss1_float_cortex-m4 108)
+set(stateSpaceLimit_ss1_float_cortex-m0plus 1216)
+set(stateSpaceLimit_ss4_float_cortex-m4 692)
+set(stateSpaceLimit_ss4_float_cortex-m0plus 2940)
+set(stateSpaceLimit_ss4_double_cortex-m4 1224)
+set(stateSpaceLimit_ss4_double_cortex-m0plus 5152)
 
 set(stateSpaceFailures 0)
 set(stateSpaceCpus cortex-m4 cortex-m0plus)

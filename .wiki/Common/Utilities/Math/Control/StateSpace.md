@@ -51,7 +51,7 @@ compile and the message says so.
 
 ## Use
 
-The smallest block takes the input and returns the output of the new state:
+The smallest block takes the input and returns the output of the state before the step:
 
 ```cpp
 #include <Utilities/Math/Control/StateSpace/StateSpace.h>
@@ -64,7 +64,7 @@ using Smallest = Control::StateSpace<+[] {
 
 float Step(float input) {
 	static Smallest plant;
-	return plant.Update(input);   // x = A x + B u, then y = C x + D u of the new state
+	return plant.Update(input);   // y = C x + D u of the state before the step, then x = A x + B u
 }
 ```
 
@@ -165,8 +165,8 @@ float Command(const Feedback& loop, const ColumnVector<2, float>& estimate) {
 ## Accuracy
 
 The checks are in `TestStateSpace`, on float and double. The recurrences are written in the checks as hand values: a one-state
-system from rest with a unit input (0.1, 0.19, 0.271, 0.3439), a double integrator with a feedthrough (1, 2, 4), and a closed loop
-with feedback and a reference gain (u = 0.3, 0.15, 0.099). The float bound is 5e-6 and the double bound is 1e-12: each element of a
+system from rest with a unit input (outputs 0, 0.1, 0.19, 0.271), a double integrator with a feedthrough (outputs 1, 1, 2), and a closed
+loop with feedback and a reference gain (inputs 0.3, 0.15, 0.099, 0.0837; outputs 0, 0, 0.03, 0.054). The float bound is 5e-6 and the double bound is 1e-12: each element of a
 step is a sum of at most N + M products of values below 4 in magnitude, and four steps with matrices of norm at most 1.5 keep
 the rounding error below the bound. A NaN or an infinite gain is refused with `invalidParameter` and the old gain stays.
 
@@ -178,9 +178,9 @@ single-precision FPU.
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| One state, float, scalar `Update` (smallest) | 104 | 8 | 1208 | 8 |
-| Four states, two inputs, two outputs, feedback and reference, float (largest) | 672 | 64 | 2944 | 64 |
-| Four states, two inputs, two outputs, feedback and reference, double | 1192 | 128 | 5148 | 128 |
+| One state, float, scalar `Update` (smallest) | 108 | 8 | 1216 | 8 |
+| Four states, two inputs, two outputs, feedback and reference, float (largest) | 692 | 64 | 2940 | 64 |
+| Four states, two inputs, two outputs, feedback and reference, double | 1224 | 128 | 5152 | 128 |
 
 The RAM is the state and the gains that the block holds (K and Nbar, each a matrix of the number type), with the alignment of the
 object. The system matrices are constants of the configuration and take no RAM. The block has no IQ form, so it has no IQ row.

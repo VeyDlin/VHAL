@@ -116,23 +116,27 @@ float Command(const Feedback& loop, const ColumnVector<2, float>& estimate) {
 
 
 int main() {
-	// The one-state system from rest with a unit input: 0.1, 0.19.
+	// The one-state system from rest with a unit input: the output of the state before each step, 0, then 0.1.
+	VHAL_CHECK_NEAR(Step(1.0f), 0.0f, 5e-6f);
 	VHAL_CHECK_NEAR(Step(1.0f), 0.1f, 5e-6f);
-	VHAL_CHECK_NEAR(Step(1.0f), 0.19f, 5e-6f);
 
-	// The double integrator with a feedthrough: 1, 2.
+	// The double integrator with a feedthrough from rest: the output is D u = 1 at the first step, and C x = 0 + 1 at the second.
 	ColumnVector<1, float> unit{};
 	unit(0, 0) = 1.0f;
 	VHAL_CHECK_NEAR(StepColumn(unit)(0, 0), 1.0f, 5e-6f);
-	VHAL_CHECK_NEAR(StepColumn(unit)(0, 0), 2.0f, 5e-6f);
+	VHAL_CHECK_NEAR(StepColumn(unit)(0, 0), 1.0f, 5e-6f);
 
-	// The closed loop from rest with r = 1: u = 0.3, and the output after the step, 0.
+	// The closed loop from rest with r = 1: u = 0.3, and the output of the state before the step, 0.
 	ColumnVector<2, float> rest{};
 	VHAL_CHECK_NEAR(StepLoop(1.0f, rest), 0.0f, 5e-6f);
 
-	// The four-state block with r = (1, 0) from rest: u = Nbar r = (0.5, 0), x = B u = (0.05, 0, 0, 0.05), y = C x = (0.05, 0).
+	// The four-state block with r = (1, 0) from rest: u = Nbar r = (0.5, 0). The first output is C x0 + D u = 0, and the state
+	// becomes x = B u = (0.05, 0, 0, 0.05). The second step, with the same u, outputs C x = (0.05, 0).
 	ColumnVector<2, float> reference{};
 	reference(0, 0) = 1.0f;
+	ColumnVector<2, float> first = StepLargest(reference);
+	VHAL_CHECK_NEAR(first(0, 0), 0.0f, 5e-6f);
+	VHAL_CHECK_NEAR(first(1, 0), 0.0f, 5e-6f);
 	ColumnVector<2, float> output = StepLargest(reference);
 	VHAL_CHECK_NEAR(output(0, 0), 0.05f, 5e-6f);
 	VHAL_CHECK_NEAR(output(1, 0), 0.0f, 5e-6f);

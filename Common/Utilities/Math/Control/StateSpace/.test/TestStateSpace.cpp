@@ -27,8 +27,8 @@ constexpr T Tolerance() {
 }
 
 
-// A one-state system: x[k+1] = 0.9 x[k] + 0.1 u[k], y = C x + D u, with the output taken after the state update.
-// With u = 1 from rest: x = 0.1, 0.19, 0.271, 0.3439, so y = C x = x, the four outputs.
+// A one-state system: x[k+1] = 0.9 x[k] + 0.1 u[k], y = C x + D u, with the output of the state before the step.
+// With u = 1 from rest: x = 0, 0.1, 0.19, 0.271, 0.3439, so y = C x = x before each step: 0, 0.1, 0.19, 0.271.
 template<typename T>
 void CheckOneState() {
 	using Plant = Control::StateSpace<+[] {
@@ -38,15 +38,16 @@ void CheckOneState() {
 	}>;
 
 	Plant plant;
+	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0), Tolerance<T>());
 	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.1), Tolerance<T>());
 	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.19), Tolerance<T>());
 	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.271), Tolerance<T>());
-	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.3439), Tolerance<T>());
 }
 
 
-// A double integrator with a feedthrough: A = [1 1; 0 1], B = [0; 1], C = [1 0], D = 1. From rest with u = 1: the states are
-// (0, 1), (1, 2), (3, 3), so y = C x + D u gives 1, 2, 4. The column overload is the same step as the scalar one.
+// A double integrator with a feedthrough: A = [1 1; 0 1], B = [0; 1], C = [1 0], D = 1. From rest with u = 1: the states before
+// each step are (0, 0), (0, 1), (1, 2), so y = C x + D u gives 1, 1, 2. The column overload is the same step as the scalar one.
+// The feedthrough shows at the first step: the output is D u with the state still at rest.
 template<typename T>
 void CheckDoubleIntegrator() {
 	using Plant = Control::StateSpace<+[] {
@@ -60,15 +61,15 @@ void CheckDoubleIntegrator() {
 	ColumnVector<1, T> input{};
 	input(0, 0) = T(1);
 	VHAL_CHECK_NEAR(plant.Update(input)(0, 0), T(1), Tolerance<T>());
+	VHAL_CHECK_NEAR(plant.Update(T(1)), T(1), Tolerance<T>());
 	VHAL_CHECK_NEAR(plant.Update(T(1)), T(2), Tolerance<T>());
-	VHAL_CHECK_NEAR(plant.Update(T(1)), T(4), Tolerance<T>());
 }
 
 
 // The closed loop with state feedback and a reference gain: A = [0.5 0.1; 0 0.8], B = [0; 1], K = [0.2 0.5], Nbar = 0.3, r = 1.
 // The control law is u = Nbar r - K xhat. The estimate is the state here, from rest:
 // u0 = 0.3, x1 = (0, 0.3); u1 = 0.3 - 0.15 = 0.15, x2 = (0.03, 0.39); u2 = 0.3 - 0.201 = 0.099, x3 = (0.054, 0.411).
-// Update takes the same steps: y = C x after each step is 0, 0.03 and 0.054.
+// Update takes the same steps with the output of the state before each step: C x0 = 0, C x1 = 0, C x2 = 0.03, C x3 = 0.054.
 template<typename T>
 void CheckFeedbackAndReference() {
 	using Loop = Control::StateSpace<+[] {
@@ -97,7 +98,15 @@ void CheckFeedbackAndReference() {
 
 	ColumnVector<1, T> u1{};
 	u1(0, 0) = T(0.15);
-	VHAL_CHECK_NEAR(loop.Update(u1)(0, 0), T(0.03), Tolerance<T>());
+	VHAL_CHECK_NEAR(loop.Update(u1)(0, 0), T(0), Tolerance<T>());
+
+	ColumnVector<1, T> u2{};
+	u2(0, 0) = T(0.099);
+	VHAL_CHECK_NEAR(loop.Update(u2)(0, 0), T(0.03), Tolerance<T>());
+
+	ColumnVector<1, T> u3{};
+	u3(0, 0) = T(0.0837);
+	VHAL_CHECK_NEAR(loop.Update(u3)(0, 0), T(0.054), Tolerance<T>());
 }
 
 

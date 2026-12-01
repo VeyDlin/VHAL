@@ -10,8 +10,9 @@
 // the state is the block's only run-time value. The gains K and Nbar are run-time values of their modules, and they are declared only
 // with those modules: a block without feedback has no Control(estimate) and no SetGains.
 //
-// Update(u) takes one step: the state becomes A x + B u, and the output C x + D u of that new state is returned. With one input and
-// one output, u and the output are scalars. Control forms the input from the reference and the estimate, u = Nbar r - K xhat.
+// Update(u) takes one step: the output y = C x + D u of the state before the step is returned, and then the state becomes A x + B u.
+// With one input and one output, u and the output are scalars. Control forms the input from the reference and the estimate,
+// u = Nbar r - K xhat.
 namespace Control {
 
 
@@ -84,7 +85,7 @@ private:
 
 
 public:
-	// One step with a scalar input, for a block with one input and one output: the output of the new state.
+	// One step with a scalar input, for a block with one input and one output: the output of the state before the step.
 	constexpr Type Update(Type input) requires (M == 1 && P == 1) {
 		ColumnVector<M, Type> command{};
 		command(0, 0) = input;
@@ -92,7 +93,7 @@ public:
 	}
 
 
-	// One step with the input as a column, for any sizes: the output of the new state.
+	// One step with the input as a column, for any sizes: the output of the state before the step.
 	constexpr ColumnVector<P, Type> Update(const ColumnVector<M, Type>& input) {
 		return Advance(input);
 	}
@@ -141,8 +142,9 @@ public:
 
 private:
 	constexpr ColumnVector<P, Type> Advance(const ColumnVector<M, Type>& input) {
+		ColumnVector<P, Type> output = (systemC * state) + (systemD * input);
 		state = (systemA * state) + (systemB * input);
-		return (systemC * state) + (systemD * input);
+		return output;
 	}
 };
 
