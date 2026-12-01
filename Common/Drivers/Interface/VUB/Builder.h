@@ -492,6 +492,42 @@ struct PortMake {
 };
 
 
+// The entries of a chain, split into its blocks and its ports (option B of the stage 4 design). A port is not a block of the chain, so
+// the blocks keep their indices, and each port is one entry of the port tuple. Both tuples keep the order of the entries.
+template<typename Entry, bool IsPort = (Entry::kind == BlockKind::port)>
+struct SplitEntry {
+	using Blocks = std::tuple<Entry>;
+	using Ports = std::tuple<>;
+};
+
+
+template<typename Entry>
+struct SplitEntry<Entry, true> {
+	using Blocks = std::tuple<>;
+	using Ports = std::tuple<Entry>;
+};
+
+
+template<typename... Entries>
+struct SplitEntries {
+	using Blocks = decltype(std::tuple_cat(std::declval<typename SplitEntry<Entries>::Blocks>()...));
+	using Ports = decltype(std::tuple_cat(std::declval<typename SplitEntry<Entries>::Ports>()...));
+};
+
+
+// The last block of a tuple of blocks, or NoBlockEntry when it has none.
+template<typename Blocks>
+struct LastTupleEntry {
+	using type = NoBlockEntry;
+};
+
+
+template<typename... Blocks>
+struct LastTupleEntry<std::tuple<Blocks...>> {
+	using type = typename LastBlockEntry<Blocks...>::type;
+};
+
+
 // Options of a block that come after it: the builder can read and replace the options of its last block with LastOptions and
 // WithLastOptions. A sugar method for a built-in block checks the block with LastIs and then sets the options, so for example
 // Retries(n) after Reliable() is a method on the builder that calls WithLastOptions. A user block gets the same by its type alone.
@@ -500,11 +536,14 @@ struct PortMake {
 template<typename Policy = DefaultMemory, typename... Entries>
 class Builder {
 public:
-	using Tuple = std::tuple<Entries...>;
-	using LastEntry = typename LastBlockEntry<Entries...>::type;
+	// The blocks of the chain, without its ports (option B): the stack stores these, and their indices are the chain's indices.
+	using Tuple = typename SplitEntries<Entries...>::Blocks;
+	// The ports of the chain, in port order: each is the entry of one hop, and the stack keeps one state for each.
+	using PortTuple = typename SplitEntries<Entries...>::Ports;
+	using LastEntry = typename LastTupleEntry<Tuple>::type;
 	using LinkType = typename LinkOf<Entries...>::type;
 	using PolicyType = Policy;
-	static constexpr std::size_t count = sizeof...(Entries);
+	static constexpr std::size_t count = std::tuple_size_v<Tuple>;
 
 
 	// The builder a block method returns: the next builder with the entry added, or the block's Step over it.
@@ -782,9 +821,15 @@ public:
 	}
 
 
-	// The kind of each block, in chain order.
+	// The kind of each block, in chain order. The ports are not blocks, so they are not listed.
 	static constexpr std::array<BlockKind, count> Kinds() {
-		return std::array<BlockKind, count>{Entries::kind...};
+		return KindsOf(std::make_index_sequence<count>{});
+	}
+
+
+	template<std::size_t... Index>
+	static constexpr std::array<BlockKind, count> KindsOf(std::index_sequence<Index...>) {
+		return std::array<BlockKind, count>{std::tuple_element_t<Index, Tuple>::kind...};
 	}
 
 
@@ -852,10 +897,15 @@ public:
 
 	// Whether a layer or a transform is at a block index of this parity (0 or 1). The step at an index writes into the buffer of its parity.
 	static constexpr bool HasStepOfParity(std::size_t parity) {
-		std::size_t index = 0;
-		bool found = false;
-		((found = found || ((Entries::kind == BlockKind::layer || Entries::kind == BlockKind::transform || Entries::kind == BlockKind::address) && index % 2 == parity), index++), ...);
-		return found;
+		const std::array<BlockKind, count> kinds = Kinds();
+		for (std::size_t index = 0; index < count; index++) {
+			const bool step = kinds[index] == BlockKind::layer || kinds[index] == BlockKind::transform || kinds[index] == BlockKind::address;
+			if (step && index % 2 == parity) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 

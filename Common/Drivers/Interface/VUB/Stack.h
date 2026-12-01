@@ -576,7 +576,7 @@ private:
 	[[no_unique_address]] ReceiverDetach<linkReceives, LinkType> receiverDetach;
 	[[no_unique_address]] Storage blocks;
 	// The hop state of each port, in port order (design 7.3, option B). A chain without ports has an empty tuple, so it costs nothing.
-	[[no_unique_address]] typename PortStatesOf<typename Builder::Tuple, packetBytes>::type ports;
+	[[no_unique_address]] typename PortStatesOf<typename Builder::PortTuple, packetBytes>::type ports;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(0), packetBytes, 1, Policy> sendA;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(1), packetBytes, 2, Policy> sendB;
 	[[no_unique_address]] Buffer<hasBulk, packetBytes, 3, Policy> pulled;
