@@ -27,14 +27,13 @@ public:
 	TIMOutputCompareHelper(TimerChannel& timerChannel) : Base(timerChannel)  { }
 
 
-	TIMOutputCompareHelper& TunePrescaler(Type frequencyHz) {
+	ResultStatus TunePrescaler(Type frequencyHz) {
 		if constexpr (IQType<Type>) {
 			// A negative target is clamped to 0, as the float path does.
 			if (frequencyHz.raw < 0) {
-				SetPrescaler(0);
-			} else {
-				SetPrescaler(PrescalerForRaw(static_cast<uint64>(frequencyHz.raw)));
+				return SetPrescaler(0);
 			}
+			return SetPrescaler(PrescalerForRaw(static_cast<uint64>(frequencyHz.raw)));
 		} else {
 			using Wide = FrequencyArithmetic<Type>;
 
@@ -54,10 +53,8 @@ public:
 				value = static_cast<uint16>(prescaler);
 			}
 
-			SetPrescaler(value);
+			return SetPrescaler(value);
 		}
-
-		return *this;
 	}
 
 
@@ -76,20 +73,25 @@ public:
 	}
 
 
-	TIMOutputCompareHelper& TuneHalfCompare(uint32 frequencyHz) {
+	ResultStatus TuneHalfCompare(uint32 frequencyHz) {
 		// The target is twice the frequency. For an IQ type it is shifted into raw units in 64 bits, so a target above the
 		// range of the type (iq16 ends at 32767 Hz) is not saturated before the search. Overflow: 2 * frequencyHz < 2^33,
 		// and shifted by q <= 30 it is below 2^63.
 		uint64 twiceHz = static_cast<uint64>(frequencyHz) * 2;
 
+		ResultStatus status = ResultStatus::ok;
 		if constexpr (IQType<Type>) {
-			SetPrescaler(PrescalerForRaw(twiceHz << Type::q));
+			status = SetPrescaler(PrescalerForRaw(twiceHz << Type::q));
 		} else {
-			TunePrescaler(static_cast<Type>(twiceHz));
+			status = TunePrescaler(static_cast<Type>(twiceHz));
+		}
+
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		SetHalfCompare();
-		return *this;
+		return ResultStatus::ok;
 	}
 
 
@@ -99,7 +101,9 @@ public:
 	}
 
 
-	TIMOutputCompareHelper& SetFrequencyInfo(const FrequencyInfo& info) {
+	// The prescaler is written first. A refused prescaler stops the update, so the period, the compare and the update event are
+	// not written, and the status is returned.
+	ResultStatus SetFrequencyInfo(const FrequencyInfo& info) {
 		auto [prescaler, period] = CalculateFrequency(timAdapter, info.frequencyHz);
 
 		// A pulse of 100 % at the slowest output is one tick more than the compare register holds, so it is clamped to the
@@ -110,40 +114,38 @@ public:
 
 		System::CriticalSection(true);
 
-		SetPrescaler(prescaler);
-		SetPeriod(period);
+		ResultStatus status = SetPrescaler(prescaler);
+		if (status == ResultStatus::ok) {
+			SetPeriod(period);
 
-		if (is32Bit) {
-		    SetCompare(pulse);
-		} else {
-		    SetCompare(static_cast<uint16>(pulse));
+			if (is32Bit) {
+			    SetCompare(pulse);
+			} else {
+			    SetCompare(static_cast<uint16>(pulse));
+			}
+
+			timAdapter->GenerateUpdateEvent();
 		}
-
-		timAdapter->GenerateUpdateEvent();
 
 		System::CriticalSection(false);
 
-		return *this;
+		return status;
 	}
 
 
-	TIMOutputCompareHelper& SetFrequency(Type frequencyHz) {
-		SetFrequencyInfo(FrequencyInfo {
+	ResultStatus SetFrequency(Type frequencyHz) {
+		return SetFrequencyInfo(FrequencyInfo {
 			.frequencyHz = frequencyHz,
 			.duty = GetFrequencyInfo().duty
 		});
-
-	    return *this;
 	}
 
 
-	TIMOutputCompareHelper& SetDuty(Type duty) {
-		SetFrequencyInfo(FrequencyInfo {
+	ResultStatus SetDuty(Type duty) {
+		return SetFrequencyInfo(FrequencyInfo {
 			.frequencyHz = GetFrequencyInfo().frequencyHz,
 			.duty = duty
 		});
-
-	    return *this;
 	}
 
 

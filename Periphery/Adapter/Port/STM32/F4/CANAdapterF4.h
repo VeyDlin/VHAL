@@ -65,7 +65,7 @@ private:
 	static inline constexpr uint32 MaxTs1 = 16;
 	static inline constexpr uint32 MaxTs2 = 8;
 	static inline constexpr uint32 MaxSjw = 4;
-	static inline constexpr uint64 TimeoutMs = 10;
+	static inline constexpr uint32 TimeoutMs = 10;
 	bool initialized = false;
 	BusState lastBusState = BusState::Stopped;
 
@@ -446,9 +446,9 @@ private:
 
 
 	bool WaitForInitAcknowledge(bool expected) const {
-		uint64 start = System::GetMs();
+		uint32 start = System::GetTick32();
 		while (IsInitAcknowledged() != expected) {
-			if (Ticks::Exceeded(System::GetMs(), start, TimeoutMs)) {
+			if (Ticks::Exceeded(System::GetTick32(), start, TimeoutMs)) {
 				return false;
 			}
 		}

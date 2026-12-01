@@ -12,3 +12,5 @@ vhal_test(
     -pthread
   LIBS
     -pthread)
+
+vhal_size(size/SizeOtgFsF4.cmake)

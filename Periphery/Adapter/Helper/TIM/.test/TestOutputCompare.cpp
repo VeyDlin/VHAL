@@ -319,6 +319,30 @@ void SameRegisterCases() {
 }
 
 
+// A timer that refuses a non-zero prescaler: the helpers return the refusal, and the period, the compare and the update event
+// are not written. A 1 Hz target needs a non-zero prescaler on this clock.
+void RefusedPrescalerCases() {
+	ATIM adapter(32000000u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
+	adapter.SetPeriod(9);
+	adapter.SetCompare(ATIM::ChannelOption::Ch1, 4);
+	adapter.refusePrescaler = true;
+
+	TIMOutputCompareHelper<float> pwm(adapter, ATIM::ChannelOption::Ch1);
+	ExpectEqual(static_cast<unsigned long long>(pwm.SetFrequencyInfo({ .frequencyHz = 1.0f, .duty = 50.0f }) == ResultStatus::notSupported),
+		1, "SetFrequencyInfo returns the refusal", __LINE__);
+	ExpectEqual(adapter.GetParameters().period, 9, "period after a refused SetFrequencyInfo", __LINE__);
+	ExpectEqual(adapter.GetOutputCompareParameters(ATIM::ChannelOption::Ch1).compare, 4, "compare after a refused SetFrequencyInfo", __LINE__);
+
+	ExpectEqual(static_cast<unsigned long long>(pwm.TunePrescaler(1.0f) == ResultStatus::notSupported), 1, "TunePrescaler returns the refusal", __LINE__);
+	ExpectEqual(static_cast<unsigned long long>(pwm.TuneHalfCompare(1) == ResultStatus::notSupported), 1, "TuneHalfCompare returns the refusal", __LINE__);
+	ExpectEqual(adapter.GetParameters().prescaler, 0, "prescaler after the refused tunes", __LINE__);
+
+	ITIMHelper<float> base(adapter, ATIM::ChannelOption::Ch1);
+	ExpectEqual(static_cast<unsigned long long>(base.SetBaseFrequency(1.0f) == ResultStatus::notSupported), 1, "SetBaseFrequency returns the refusal", __LINE__);
+	ExpectEqual(adapter.GetParameters().period, 9, "period after a refused SetBaseFrequency", __LINE__);
+}
+
+
 int main() {
 	SixteenBitCases<float>();
 	SixteenBitCases<IQ<16>>();
@@ -331,6 +355,7 @@ int main() {
 	WrapCases();
 	TunePrescalerCases();
 	SameRegisterCases();
+	RefusedPrescalerCases();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
