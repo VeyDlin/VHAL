@@ -1,4 +1,5 @@
 #pragma once
+#include <Drivers/Interface/VUB/Address/Contract.h>
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Builder.h>
 #include <Drivers/Interface/VUB/Chain.h>
@@ -245,6 +246,11 @@ public:
 	// type it was given, so a peer is not cut off by a copy into a Meta.
 	static constexpr bool hasAddress = Builder::AddressCount() > 0;
 	using MetaType = std::conditional_t<hasAddress, AddressMeta, Meta>;
+	// The index of the address block (count when the chain has none), and the receive handler of a chain with one.
+	static constexpr std::size_t addressIndex = Builder::AddressIndex();
+	// The no-peer index of the address block: the block's Expire returns it when no peer is freed.
+	static constexpr uint8 noPeerIndex = 255;
+	static constexpr void (*addressReceiveFn)(const AddressMeta&, std::span<const uint8>) = built.settings.addressReceiveFn;
 
 
 	constexpr explicit Stack(LinkType& linkObject)
@@ -293,6 +299,50 @@ public:
 	}
 
 
+	// The address of this node: the block's own address. Only a chain with an address block has one.
+	ResultStatus SetAddress(const auto& node) requires (hasAddress) {
+		return AddressBlock().SetOwn(std::span<const uint8>(node.address));
+	}
+
+
+	// The peer table of the address block. A peer taken out of it (Forget, or Expire in Process) reaches every layer that keeps state per
+	// peer (ResetPeer) before its index can be given to another address.
+	class PeerHandle {
+	public:
+		explicit PeerHandle(Stack& owner) : stack(owner) {
+		}
+
+
+		auto Add(const auto& node) {
+			return stack.AddressBlock().Peers().Add(node);
+		}
+
+
+		ResultStatus Forget(const auto& ref) {
+			Result<uint8> index = stack.AddressBlock().IndexOf(ref);
+			if (index.IsErr()) {
+				return index.Error();
+			}
+
+			ResultStatus status = stack.AddressBlock().Peers().Forget(ref);
+			if (status == ResultStatus::ok) {
+				stack.FreePeer(index.Value());
+			}
+
+			return status;
+		}
+
+
+	private:
+		Stack& stack;
+	};
+
+
+	PeerHandle Peers() requires (hasAddress) {
+		return PeerHandle(*this);
+	}
+
+
 	// The main loop call. Reads the clock, moves the staged packets (a concurrent stack with a staging ring), polls the link if it has Poll,
 	// applies the link's state, takes the received bytes and packets up the chain, runs the layers' Process, and sends. The receive handlers
 	// and the layers run outside any critical section.
@@ -327,6 +377,12 @@ public:
 		}
 
 		ProcessLayers<0>(now);
+		// The address block frees the peers that were idle too long, after the layers above it ran (design H8). Each freed index reaches
+		// the layers that keep state per peer (ResetPeer) before the index can be given to another address.
+		if constexpr (hasAddress) {
+			ExpirePeers(now);
+		}
+
 		if constexpr (hasLinkState) {
 			ApplyConnection<0>(now, false, HopOf<0>().linkRecord.Get().linkUp);
 		}
@@ -541,6 +597,8 @@ private:
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
 	[[no_unique_address]] State<countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<layerHolds, HoldState, 18> holdState;
+	// The meta of the packet the receive walk is on, for a chain with an address block (the walk's signature keeps the code of a chain without one).
+	[[no_unique_address]] State<hasAddress, AddressMeta, 19> walkMeta;
 	[[no_unique_address]] State<highWater, HighWaterState, 15> highWaterState;
 
 
@@ -760,6 +818,27 @@ private:
 				}
 
 				return SendFrom<From + 1>(out.first(added.Value()), ResentMeta<From>(meta), lane, caller);
+			} else if constexpr (Entry::kind == BlockKind::address) {
+				// The address block writes the header for the peer the meta names, and the packet goes on below it with the same meta.
+				std::span<uint8> out = StepBuffer<From>();
+				Result<std::size_t> added = std::get<From>(blocks).Add(meta, packet, out);
+				if (added.IsErr()) {
+					if (!caller && added.Error() != ResultStatus::busy) {
+						Drop(&DropCounts::layerError);
+					}
+
+					return added.Error();
+				}
+
+				if (added.Value() > out.size()) {
+					if (!caller) {
+						Drop(&DropCounts::layerError);
+					}
+
+					return ResultStatus::messageTooLong;
+				}
+
+				return SendFrom<From + 1>(out.first(added.Value()), meta, lane, caller);
 			} else if constexpr (Entry::kind == BlockKind::transform) {
 				std::span<uint8> out = StepBuffer<From>();
 				Result<std::size_t> encoded = std::get<From>(blocks).Encode(meta, packet, out);
@@ -939,7 +1018,7 @@ private:
 				}
 			}
 
-			Meta meta{};
+			MetaType meta{};
 			meta.flags = flags;
 			if (SendFrom<0>(packet, meta, Lane::control, false) == ResultStatus::busy) {
 				return;
@@ -1095,18 +1174,90 @@ private:
 	}
 
 
+	// The address block of the chain, and the helpers that free a peer's index: the block's Expire in Process, and the Forget of a peer.
+	auto& AddressBlock() requires (hasAddress) {
+		return std::get<addressIndex>(blocks);
+	}
+
+
+	// Frees each peer the block expires at this time, one per call of the block, and resets its index in the layers.
+	void ExpirePeers(uint32 now) {
+		for (;;) {
+			Result<uint8> freed = AddressBlock().Expire(now, nullptr);
+			if (freed.IsErr() || freed.Value() == noPeerIndex) {
+				return;
+			}
+
+			FreePeer(freed.Value());
+		}
+	}
+
+
+	// The index of a freed peer reaches every layer that keeps state per peer, so the layer closes what it holds for the old peer.
+	void FreePeer(uint8 peer) {
+		ResetPeersAt<0>(peer);
+	}
+
+
+	template<std::size_t Index>
+	void ResetPeersAt(uint8 peer) {
+		if constexpr (Index < count) {
+			using Entry = std::tuple_element_t<Index, Tuple>;
+			if constexpr (Entry::kind == BlockKind::layer && requires(typename Entry::BlockType& layer) { layer.ResetPeer(uint8{0}); }) {
+				std::get<Index>(blocks).ResetPeer(peer);
+			}
+
+			ResetPeersAt<Index + 1>(peer);
+		}
+	}
+
+
 	// Runs the blocks below the chain's top on a received packet, bottom first. Layers and transforms: a decode error drops the packet
-	// and counts it; a layer that keeps the packet ends the walk.
+	// and counts it; a layer that keeps the packet ends the walk. An addressed chain keeps the packet's meta in walkMeta: the address block
+	// sets the peer and the reach there, and the layers above it take them. The signature is the one of a chain without an address block:
+	// its walk compiles to the same code.
 	template<std::size_t Below>
 	ResultStatus ReceiveBelow(std::span<uint8> packet) {
 		if constexpr (Below == 0) {
-			Meta meta{};
-			receiveFn(meta, packet);
+			if constexpr (hasAddress) {
+				addressReceiveFn(walkMeta.Get(), packet);
+			} else {
+				Meta meta{};
+				receiveFn(meta, packet);
+			}
+
 			return ResultStatus::ok;
 		} else {
 			using Entry = std::tuple_element_t<Below - 1, Tuple>;
-			Meta meta{};
-			if constexpr (Entry::kind == BlockKind::transform) {
+			MetaType meta{};
+			if constexpr (hasAddress) {
+				meta = walkMeta.Get();
+			}
+
+			if constexpr (Entry::kind == BlockKind::address) {
+				// The header is read here: a packet for another node is refused (counted) or ignored, and the block's peer is the sender's.
+				Result<Arrival> arrival = std::get<Below - 1>(blocks).Read(0, packet, ReadNow());
+				if (arrival.IsErr()) {
+					Drop(&DropCounts::layerError);
+					return arrival.Error();
+				}
+
+				const Arrival& read = arrival.Value();
+				if (read.verdict == Verdict::ignore) {
+					return ResultStatus::ok;
+				}
+
+				// Only own packets reach this walk: a forwarding verdict needs the forwarding track, and the builder refuses that block.
+				if (read.verdict != Verdict::own || read.consumed > packet.size()) {
+					Drop(&DropCounts::layerError);
+					return ResultStatus::invalidData;
+				}
+
+				AddressMeta& carried = walkMeta.Get();
+				SetPeerOf(carried, read.peer);
+				carried.reach = read.reach;
+				return ReceiveBelow<Below - 1>(packet.subspan(read.consumed));
+			} else if constexpr (Entry::kind == BlockKind::transform) {
 				Result<std::size_t> decoded = std::get<Below - 1>(blocks).Decode(meta, packet);
 				if (decoded.IsErr()) {
 					Drop(&DropCounts::transformError);
@@ -1144,6 +1295,10 @@ private:
 
 
 	void ReceivePacket(std::span<uint8> packet) {
+		if constexpr (hasAddress) {
+			walkMeta.Get() = AddressMeta{};
+		}
+
 		(void)ReceiveBelow<receiveStart>(packet);
 	}
 
@@ -1340,6 +1495,10 @@ private:
 
 		std::span<uint8> slot = self->rx.Span();
 		CopyBytes(slot.data(), packet.data(), packet.size());
+		if constexpr (hasAddress) {
+			self->walkMeta.Get() = AddressMeta{};
+		}
+
 		return self->template ReceiveBelow<Index>(slot.first(packet.size()));
 	}
 
@@ -1768,7 +1927,7 @@ private:
 						return OfferPulled<Index>(room);
 					}
 				} else {
-					Meta meta{};
+					MetaType meta{};
 					std::span<uint8> out = HopOf<0>().pulled.Span();
 					Result<std::size_t> produced = std::get<Index>(blocks).Next(meta, out);
 					if (produced.IsOk()) {
@@ -1809,7 +1968,7 @@ private:
 	template<std::size_t Index>
 	std::size_t OfferPulled(std::size_t room) {
 		HeldState& waiting = HopOf<0>().heldState.Get();
-		Meta meta{};
+		MetaType meta{};
 		meta.flags = waiting.flags;
 		ResultStatus status = SendFrom<Index + 1>(HopOf<0>().pulled.Span().first(waiting.length), meta, Lane::bulk, false);
 		if (status == ResultStatus::busy) {

@@ -65,6 +65,7 @@ set(vubPlainTests
   TestVubAddressContract.cpp
   TestVubAddressBlocks.cpp
   TestVubAddressFuzz.cpp
+  TestVubAddressStack.cpp
   TestVubAddressWire.cpp
   TestVubBusLine.cpp
   TestVubPeerRef.cpp

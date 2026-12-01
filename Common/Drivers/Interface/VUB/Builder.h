@@ -38,7 +38,7 @@ struct BlockEntry {
 	// The packet size after this block, for the packet that enters the block with size bound. Layers add their header and transforms
 	// their growth. Framing and the link add nothing: a packet is measured ahead of framing.
 	static constexpr std::size_t PacketAdd(std::size_t bound) {
-		if constexpr (Kind == BlockKind::layer) {
+		if constexpr (Kind == BlockKind::layer || Kind == BlockKind::address) {
 			return bound + Block::header;
 		} else if constexpr (Kind == BlockKind::transform) {
 			return bound + Block::growth;
@@ -70,6 +70,35 @@ struct BlockEntry {
 	static constexpr bool MakesBulk() {
 		if constexpr (Kind == BlockKind::layer) {
 			return Block::makesBulk;
+		} else {
+			return false;
+		}
+	}
+
+
+	// Whether the block is peer-aware: a layer keeps its state per peer (perPeer) and so takes the address block's peer. Every other block
+	// passes; the check reads the layers only.
+	static constexpr bool PeerAware() {
+		if constexpr (Kind == BlockKind::layer) {
+			if constexpr (requires { Block::perPeer; }) {
+				return Block::perPeer;
+			} else {
+				return false;
+			}
+		} else {
+			return true;
+		}
+	}
+
+
+	// Whether the block is an address block that forwards (Forward()). Forwarding is not built yet, so the check refuses it.
+	static constexpr bool Forwards() {
+		if constexpr (Kind == BlockKind::address) {
+			if constexpr (requires { Block::forwards; }) {
+				return Block::forwards;
+			} else {
+				return false;
+			}
 		} else {
 			return false;
 		}
@@ -245,6 +274,8 @@ struct Settings {
 	uint32 (*clockFn)() = nullptr;
 	bool hasClock = false;
 	void (*receiveFn)(const Meta&, std::span<const uint8>) = nullptr;
+	// The receive handler of a chain with an address block: it takes the AddressMeta, so the peer of the sender reaches it.
+	void (*addressReceiveFn)(const AddressMeta&, std::span<const uint8>) = nullptr;
 	bool hasReceive = false;
 	Down whileDown = Down::Wait;
 	// Concurrent(): Send from another task stages the payload in a ring under a short critical section, Process sends it, and the layers that
@@ -680,6 +711,16 @@ public:
 	}
 
 
+	// The receive handler of a chain with an address block. The handler takes the AddressMeta, so it reads the sender's peer.
+	template<void (*Fn)(const AddressMeta&, std::span<const uint8>)>
+	constexpr Builder OnReceive() const {
+		Builder next = *this;
+		next.settings.addressReceiveFn = Fn;
+		next.settings.hasReceive = true;
+		return next;
+	}
+
+
 	template<typename Block>
 	static constexpr bool LastIs() {
 		return std::is_same_v<typename LastEntry::BlockType, Block>;
@@ -724,6 +765,19 @@ public:
 	}
 
 
+	// The index of the address block, or count when the chain has none.
+	static constexpr std::size_t AddressIndex() {
+		const std::array<BlockKind, count> kinds = Kinds();
+		for (std::size_t index = 0; index < count; index++) {
+			if (kinds[index] == BlockKind::address) {
+				return index;
+			}
+		}
+
+		return count;
+	}
+
+
 	// The index of the framing block, or count when there is none.
 	static constexpr std::size_t FramingIndex() {
 		return TypeList::IndexWhereItem(Kinds(), [](BlockKind kind) -> bool {
@@ -744,7 +798,7 @@ public:
 	static constexpr bool HasStepOfParity(std::size_t parity) {
 		std::size_t index = 0;
 		bool found = false;
-		((found = found || ((Entries::kind == BlockKind::layer || Entries::kind == BlockKind::transform) && index % 2 == parity), index++), ...);
+		((found = found || ((Entries::kind == BlockKind::layer || Entries::kind == BlockKind::transform || Entries::kind == BlockKind::address) && index % 2 == parity), index++), ...);
 		return found;
 	}
 
@@ -790,6 +844,12 @@ public:
 	// Whether each layer of the chain that keeps state per peer (perPeer) has ResetPeer, the hook a freed peer index reaches.
 	static constexpr bool PerPeersReset() {
 		return (true && ... && Entries::PerPeerResets());
+	}
+
+
+	// Whether the chain's address block forwards (Forward()).
+	static constexpr bool AddressForwards() {
+		return (false || ... || Entries::Forwards());
 	}
 
 
@@ -937,8 +997,18 @@ public:
 		Require<"VUB: a chain has two framings">(framings <= 1);
 		Require<"VUB: a layer's peerCount differs from the address block's peerCount: a layer keeps one record per peer, and a chain without an address block has one peer">(
 			LayerPeersMatch());
-		Require<"VUB: the address block is not wired into the stack yet: a chain with Address<T>() cannot be built until its stage 4 track is merged">(
-			AddressCount() == 0);
+		Require<"VUB: a layer of a chain with an address block keeps no per-peer state yet: it is not peer-aware (Reliable and KeepAlive take the peer in a later stage 4 track)">(
+			AddressCount() == 0 || (true && ... && Entries::PeerAware()));
+		Require<"VUB: forwarding is not built yet: an address block with Forward() is refused until the forwarding track is merged">(
+			!AddressForwards());
+		Require<"VUB: a chain with an address block takes the handler OnReceive<&Fn>(const AddressMeta&, span): a handler of a Meta does not know the sender">(
+			AddressCount() == 0 || values.receiveFn == nullptr);
+		Require<"VUB: a chain without an address block takes the handler OnReceive<&Fn>(const Meta&, span)">(
+			AddressCount() > 0 || values.addressReceiveFn == nullptr);
+		Require<"VUB: a concurrent stack with an address block is not built yet: its staged packets carry no peer">(
+			AddressCount() == 0 || !values.concurrent);
+		Require<"VUB: a layer that makes bulk packets is not built with an address block yet: its held packet carries no peer">(
+			AddressCount() == 0 || BulkCount() == 0);
 		if constexpr (count > 0) {
 			Require<"VUB: the link must be the last block of the chain">(kinds[count - 1] == BlockKind::link);
 		}

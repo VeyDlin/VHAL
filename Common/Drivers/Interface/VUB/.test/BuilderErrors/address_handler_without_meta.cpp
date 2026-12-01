@@ -1,4 +1,4 @@
-// expect: the address block is not wired into the stack yet
+// expect: a chain with an address block takes the handler OnReceive<&Fn>(const AddressMeta&, span)
 #include "SnippetSupport.h"
 #include <Drivers/Interface/VUB/Address/Address.h>
 
