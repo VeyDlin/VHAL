@@ -113,6 +113,30 @@ void CheckRateScales() {
 }
 
 
+// A first-order response with no dead time has a 63 % time just below three times its 28 % time, so the unclamped dead time is about
+// -8.2e-4 (in seconds, with T = 1). The estimate is set to zero, the state is done, and the time constant is still within its bound.
+void CheckNegativeDeadTimeClamped() {
+	using Identifier = Tuning::StepTwoPoint<+[] {
+		return Tuning::StepTwoPointBuilder<double>()
+			.Step(1.0)
+			.FixedRate(100.0)
+			.Samples(fineSamples)
+			.Tail(100);
+	}>;
+
+	Identifier identifier;
+	for (uint32 index = 0; index < fineSamples; ++index) {
+		identifier.Push(2.0 * (1.0 - std::exp(-static_cast<double>(index) * 0.01)));
+	}
+	VHAL_CHECK(identifier.State() == Tuning::StepTwoPointState::done);
+
+	Tuning::Fopdt<double> model = identifier.Model();
+	VHAL_CHECK_NEAR(model.gain, 2.0, 2e-5);
+	VHAL_CHECK_NEAR(model.timeConstant, 1.0, 5.3e-4);
+	VHAL_CHECK(model.deadTime == 0.0);
+}
+
+
 void CheckFineDouble() {
 	using Identifier = Tuning::StepTwoPoint<+[] {
 		return Tuning::StepTwoPointBuilder<double>()
@@ -188,6 +212,7 @@ int main() {
 	CheckFineFloat();
 	CheckCoarseFloat();
 	CheckRateScales();
+	CheckNegativeDeadTimeClamped();
 	CheckFineDouble();
 	CheckInvalid();
 	CheckAfterDone();
