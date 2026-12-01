@@ -180,6 +180,8 @@ public:
 		dataOne = !isochronous && (value & USBFsdevEpr::DtogTx) != 0;
 		epr[number] = static_cast<uint16>(epr[number] ^ USBFsdevEpr::DtogTx);
 		epr[number] = static_cast<uint16>(epr[number] | USBFsdevEpr::CtrTx);
+		// A valid transaction clears SETUP, which the hardware sets only for a SETUP token (RM0440, USB chapter).
+		epr[number] = static_cast<uint16>(epr[number] & ~USBFsdevEpr::Setup);
 		if (!isochronous && !doubleBuffer) {
 			SetStatus(number, USBFsdevEpr::TxStatus, USBFsdevEpr::TxNak);
 		}
@@ -235,6 +237,8 @@ public:
 		uint16 count = static_cast<uint16>(data.size());
 		WriteBdWord(number, buffer0 ? USBFsdevBuffer::CountTx : USBFsdevBuffer::CountRx, static_cast<uint16>((countField & ~USBFsdevBuffer::CountMask) | count));
 		epr[number] = static_cast<uint16>(epr[number] | USBFsdevEpr::CtrRx);
+		// A valid transaction clears SETUP, which the hardware sets only for a SETUP token (RM0440, USB chapter).
+		epr[number] = static_cast<uint16>(epr[number] & ~USBFsdevEpr::Setup);
 		epr[number] = static_cast<uint16>(epr[number] ^ USBFsdevEpr::DtogRx);
 		if (!isochronous && !doubleBuffer) {
 			SetStatus(number, USBFsdevEpr::RxStatus, USBFsdevEpr::RxNak);
