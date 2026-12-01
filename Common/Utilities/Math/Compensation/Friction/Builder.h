@@ -1,5 +1,6 @@
 #pragma once
 #include <concepts>
+#include <cstdint>
 #include <type_traits>
 
 
@@ -27,10 +28,15 @@ private:
 	T staticValue{};
 	T stribeckSpeedValue{};
 	int exponentValue{};
+	T sigma0Value{};
+	T sigma1Value{};
+	std::uint32_t rateValue{};
 	bool hasCoulomb = false;
 	bool hasViscous = false;
 	bool hasBand = false;
 	bool hasStribeck = false;
+	bool hasLuGre = false;
+	bool hasRate = false;
 
 
 public:
@@ -65,6 +71,25 @@ public:
 		stribeckSpeedValue = stribeckSpeed;
 		exponentValue = exponent;
 		hasStribeck = true;
+		return *this;
+	}
+
+
+	// The LuGre bristle module: the bristle stiffness sigma0 in N m per turn, and the bristle damping sigma1 in N m s per turn. The
+	// module needs the Coulomb and the Stribeck torques (the curve sets the rate), and a FixedRate (the bristle is stepped per tick).
+	// The viscous term of the friction is the Viscous module (sigma2 of the sources).
+	constexpr FrictionBuilder& LuGre(T stiffness, T damping) {
+		sigma0Value = stiffness;
+		sigma1Value = damping;
+		hasLuGre = true;
+		return *this;
+	}
+
+
+	// The tick rate of the compensation, in hertz. The LuGre bristle is stepped once per call of Compensate, by one tick.
+	constexpr FrictionBuilder& FixedRate(std::uint32_t hertz) {
+		rateValue = hertz;
+		hasRate = true;
 		return *this;
 	}
 
@@ -116,6 +141,31 @@ public:
 
 	constexpr int ExponentValue() const {
 		return exponentValue;
+	}
+
+
+	constexpr bool HasLuGre() const {
+		return hasLuGre;
+	}
+
+
+	constexpr bool HasFixedRate() const {
+		return hasRate;
+	}
+
+
+	constexpr T Sigma0Value() const {
+		return sigma0Value;
+	}
+
+
+	constexpr T Sigma1Value() const {
+		return sigma1Value;
+	}
+
+
+	constexpr std::uint32_t FixedRateValue() const {
+		return rateValue;
 	}
 };
 

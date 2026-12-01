@@ -137,6 +137,48 @@ The Stribeck torque needs a Coulomb torque (it is the base of the curve), `Fs` m
 
 The Stribeck curve uses no C library function. The power is one product (`delta = 1`) or two (`delta = 2`), and the exponential is `ConstexprMath::Exponential`, whose relative error against `std::exp` is below `1e-6` for `float` over |x| <= 80 (its wiki page). Its absolute error on the curve is at most about `2e-8` N m for the static torque of 0.015 N m, as the test derives. The curve's size is in its own row.
 
+## The LuGre bristle
+
+`LuGre(stiffness, damping)` adds the bristle state of the LuGre model. With `FixedRate(hertz)`, each call of `Compensate` is one tick: the bristle is stepped by one tick at the speed of the call, and the torque of that tick is returned. The model is Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eqs. (1) and (3)), and Olsson's thesis (1996, Eqs. (3.1) and (3.2), printed pp. 46 and 47):
+
+    dz/dt = v - sigma0 |v| z / F(v)
+    tau   = sigma0 z + sigma1 dz/dt + Fv v
+
+`F(v)` is the Stribeck curve of the `Stribeck` module, and `Fv` the viscous coefficient of the `Viscous` module. The sources write the viscous coefficient of the LuGre torque as sigma2, and it is not given again: the `Viscous` module is that term. The bristle `z` is in turns, `sigma0` is in N m per turn, and `sigma1` in N m s per turn. The thesis's sigma0 g(v) is `F(v)`, so `g(v) = F(v) / sigma0` and the rate `|v| / g(v)` is `sigma0 |v| / F(v)`.
+
+The values below are the thesis Table 3.1 set, named as such (printed p. 59, simulation units, no physical unit stated): `Fc = 1`, `Fs = 2`, `vs = 0.01`, `Fv = 0.4`, `sigma0 = 10^5`, `sigma1 = 2 sqrt(10^5)`. The TAC95 Table I values are a different set and are not mixed in.
+
+```cpp
+#include <Utilities/Math/Compensation/Friction/Friction.h>
+
+
+using FrictionLuGre = Compensation::Friction<+[] {
+	return Compensation::FrictionBuilder<float>()
+		.Coulomb(1.0f)
+		.Viscous(0.4f)
+		.Stribeck(2.0f, 0.01f, 2)
+		.LuGre(1.0e5f, 632.4555f)
+		.FixedRate(1000);
+}>;
+
+
+float Compensate(FrictionLuGre& friction, float speedTurnsPerSecond) {
+	return friction.Compensate(speedTurnsPerSecond);
+}
+```
+
+The LuGre module needs a Coulomb torque above zero and a Stribeck curve, since the curve is the rate of the bristle, and it needs `FixedRate`, since the bristle is a state stepped per tick. Refused, each with its message: `LuGre needs Coulomb and Stribeck`, `LuGre needs Coulomb above zero` (the rate divides by `F(v)`, which is at least the Coulomb torque), `LuGre sigma0 must be positive`, `LuGre sigma1 must not be negative`, `LuGre needs FixedRate`, and `FixedRate needs LuGre` (the static model has no state). A `Band` with LuGre is refused as `LuGre has no sign term: remove Band`: the LuGre rate is `|v|` over the curve, which is continuous at zero speed, so a band would do nothing. `SetCoulomb` refuses zero with LuGre.
+
+Each step is the exact solution of the bristle equation for a speed held over the tick, with `a = sigma0 |v| / F(v)` and `h = 1 / rate`:
+
+    z' = z e^(-a h) + v h (1 - e^(-a h)) / (a h)
+
+The factor `(1 - e^(-x)) / x` is `ConstexprMath::Expm1` and `e^(-x)` is `ConstexprMath::Exponential`, so no library code is linked. The step is stable for every `a`: a stiff bristle, where `a h` is far above one (the thesis values give `a h = 50` at 0.5 turns/s and a 1 kHz tick), does not diverge, where an explicit step would. The only approximation is the speed's change inside one tick.
+
+Passivity is not checked by the builder, since it depends on the speed. Thesis Property 3.3 (printed p. 55) gives, for the friction model without the viscous term, dissipativity when `0 <= sigma1(v) <= 4 sigma0 g(v) / |v|`. With `sigma0 g(v) = F(v)` this bound reads `sigma1 <= 4 F(v) / |v|`. The bound is derived here from the property and is not stated in the sources as a condition of the block. With the Table 3.1 damping, `sigma1 = 632`, the bound holds only below about `4 F / 632`, which is about 0.006 turns/s at `F = Fc`, so the Table 3.1 damping is outside the bound over most of its speed range. The thesis's velocity-dependent damping (Eq. (3.8)) is not implemented here.
+
+The bristle's float error is covered by the test: a constant-speed transient and a stiff reversal are checked against the closed form `z* + (z0 - z*) e^(-a t)`, with `z* = sign(v) F(v) / sigma0`, and the bound is derived in the test comment.
+
 ## Size
 
 The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM is zero in every row: the friction block has no state of its own, and the Stribeck curve uses no library that reserves RAM.
@@ -146,5 +188,6 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 | `Coulomb(0.01f)` | 60 | 756 | 1432 | 0 |
 | `Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f)` | 88 | 768 | 1440 | 0 |
 | `Coulomb(0.01f).Stribeck(0.015f, 1.0f, 2)` | 304 | 1164 | 3140 | 0 |
+| `Coulomb(1.0f).Viscous(0.4f).Stribeck(2.0f, 0.01f, 2).LuGre(1.0e5f, 632.4555f).FixedRate(1000)` | 476 | 1376 | 3352 | 0 |
 
-The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The earlier form, with the C library's `exp` and `pow`, cost 780 bytes of hard-float text and 392 bytes of RAM for the same configuration. The `LuGre` module is not in this table yet: it is measured when it is added.
+The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The earlier form, with the C library's `exp` and `pow`, cost 780 bytes of hard-float text and 392 bytes of RAM for the same configuration. The LuGre module adds 172 bytes of hard-float text over the Stribeck row. Its RAM is not in the image: each instance holds one float for the bristle, which is the state the caller's object carries.

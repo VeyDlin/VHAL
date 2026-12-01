@@ -9,8 +9,8 @@
 namespace Compensation {
 
 
-// The static friction compensation: the torque of the friction equation that a controller feeds forward to cancel the friction of a
-// shaft. The equation and its smoothed sign are in Models/Friction.h, shared with the plant's rotor. The configuration is a captureless
+// The friction compensation: the torque of the friction equation that a controller feeds forward to cancel the friction of a shaft.
+// The static equation and its smoothed sign are in Models/Friction.h, shared with the plant's rotor. The configuration is a captureless
 // lambda that returns a FrictionBuilder (see Builder.h). The rules of the configuration are checked here, on the finished builder, so
 // each message names this class.
 //
@@ -18,6 +18,9 @@ namespace Compensation {
 // the viscous coefficient is in N m per turn/s, and the band is in turns/s. The setters exist for the modules the configuration has:
 // SetCoulomb, SetViscous, SetBand and SetStribeck. A refused value returns ResultStatus and keeps the old value (R1). With a Stribeck
 // curve, a Coulomb torque above the static torque is refused, and so is a static torque below the Coulomb torque.
+//
+// With the LuGre module the compensation is dynamic: the bristle is one state, stepped once per call of Compensate, which is one tick of
+// the FixedRate. The static equation is then not used, and the Band is refused, since the LuGre model has no sign term to smooth.
 template<auto Make>
 requires FrictionBuilderType<decltype(Make())>
 class Friction {
@@ -31,6 +34,8 @@ private:
 	static constexpr bool hasViscous = config.HasViscous();
 	static constexpr bool hasBand = config.HasBand();
 	static constexpr bool hasStribeck = config.HasStribeck();
+	static constexpr bool hasLuGre = config.HasLuGre();
+	static constexpr bool hasRate = config.HasFixedRate();
 
 	static_assert(hasCoulomb || hasViscous, "Friction: give Coulomb or Viscous");
 	static_assert(!hasCoulomb || !(config.CoulombValue() < Real(0)), "Friction: Coulomb must not be negative");
@@ -40,28 +45,56 @@ private:
 	static_assert(!hasStribeck || hasCoulomb, "Friction: Stribeck needs Coulomb");
 	static_assert(!hasStribeck || !(config.StaticValue() < config.CoulombValue()), "Friction: Stribeck Fs below Coulomb");
 	static_assert(!hasStribeck || Real(0) < config.StribeckSpeedValue(), "Friction: Stribeck speed must be positive");
-	static_assert(!hasStribeck || config.ExponentValue() == 1 || config.ExponentValue() == 2, "Friction: Stribeck exponent must be 1 or 2");
+	static_assert(
+		!hasStribeck || config.ExponentValue() == 1 || config.ExponentValue() == 2,
+		"Friction: Stribeck exponent must be 1 or 2"
+	);
+	static_assert(!hasLuGre || (hasCoulomb && hasStribeck), "Friction: LuGre needs Coulomb and Stribeck");
+	static_assert(!hasLuGre || Real(0) < config.CoulombValue(), "Friction: LuGre needs Coulomb above zero");
+	static_assert(!hasLuGre || Real(0) < config.Sigma0Value(), "Friction: LuGre sigma0 must be positive");
+	static_assert(!hasLuGre || !(config.Sigma1Value() < Real(0)), "Friction: LuGre sigma1 must not be negative");
+	static_assert(!hasLuGre || !hasBand, "Friction: LuGre has no sign term: remove Band");
+	static_assert(!hasLuGre || hasRate, "Friction: LuGre needs FixedRate");
+	static_assert(!hasRate || hasLuGre, "Friction: FixedRate needs LuGre");
+	static_assert(!hasRate || config.FixedRateValue() > 0, "Friction: FixedRate must be positive");
 
 	Real coulombTorque = config.CoulombValue();
 	Real viscousCoefficient = config.ViscousValue();
 	Real bandWidth = config.BandValue();
 	Real staticTorque = config.StaticValue();
 	Real stribeckSpeed = config.StribeckSpeedValue();
+	Real sigmaStiffness = config.Sigma0Value();
+	Real sigmaDamping = config.Sigma1Value();
+	Real tickSeconds = config.FixedRateValue() > 0 ? Real(1) / static_cast<Real>(config.FixedRateValue()) : Real(0);
 	int exponent = config.ExponentValue();
+	Real bristle = Real(0);
 
 
 public:
 	constexpr Friction() = default;
 
 
-	// The friction torque to feed forward, N m, at a speed in turns per second.
-	constexpr Real Compensate(Real speed) const {
+	// The static friction torque to feed forward, N m, at a speed in turns per second.
+	constexpr Real Compensate(Real speed) const requires(!hasLuGre) {
 		if constexpr (hasStribeck) {
 			return Models::StribeckTorque<Real>(viscousCoefficient, coulombTorque, staticTorque, stribeckSpeed, exponent, speed, bandWidth);
 		}
 		else {
 			return Models::StaticTorque<Real>(viscousCoefficient, coulombTorque, speed, bandWidth);
 		}
+	}
+
+
+	// The LuGre friction torque to feed forward, N m, at a speed in turns per second. Each call steps the bristle one tick at the held speed
+	// (the exact step of Models::LuGreBristleStep), then returns sigma0 z + sigma1 dz/dt + Fv v with dz/dt = v - a z.
+	Real Compensate(Real speed) requires hasLuGre {
+		const Real rate = Models::LuGreRate<Real>(sigmaStiffness, coulombTorque, staticTorque, stribeckSpeed, exponent, speed);
+
+		bristle = Models::LuGreBristleStep<Real>(rate, speed, bristle, tickSeconds);
+
+		const Real bristleRate = speed - rate * bristle;
+
+		return sigmaStiffness * bristle + sigmaDamping * bristleRate + viscousCoefficient * speed;
 	}
 
 
@@ -84,6 +117,7 @@ public:
 
 
 	// Sets the Coulomb torque, N m. A negative or NaN value is invalidParameter; a value above the number type's range is outOfRange.
+	// With a Stribeck curve the value must not be above the static torque, and with LuGre it must be above zero.
 	ResultStatus SetCoulomb(Real torque) requires hasCoulomb {
 		const ResultStatus status = CheckMagnitude(torque);
 
@@ -92,6 +126,10 @@ public:
 		}
 
 		if (hasStribeck && torque > staticTorque) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (hasLuGre && !(torque > Real(0))) {
 			return ResultStatus::invalidParameter;
 		}
 

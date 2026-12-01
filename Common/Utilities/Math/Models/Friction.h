@@ -86,4 +86,33 @@ constexpr T StribeckTorque(T viscous, T coulomb, T staticTorque, T stribeckSpeed
 }
 
 
+// The LuGre rate a = sigma0 |v| / F(v), in 1/s, with F the Stribeck curve of StribeckCurve. It is the coefficient of the bristle
+// equation dz/dt = v - a z of Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eq. (1)), where g(v) = F(v) / sigma0
+// and a = |v| / g(v). The curve is at least the Coulomb torque, so the division needs a Coulomb torque above zero, which the builder
+// requires. The thesis (Olsson 1996, Eq. (3.1), printed p. 46) gives the same equation.
+template<std::floating_point T>
+constexpr T LuGreRate(T sigma0, T coulomb, T staticTorque, T stribeckSpeed, int exponent, T speed) {
+	const T magnitude = speed < static_cast<T>(0) ? -speed : speed;
+
+	return sigma0 * magnitude / StribeckCurve<T>(coulomb, staticTorque, stribeckSpeed, exponent, speed);
+}
+
+
+// The bristle after seconds with the speed held over the step: the exact solution of dz/dt = v - a z with a and v constant,
+//
+//   z(t + h) = z e^(-a h) + v h (1 - e^(-a h)) / (a h),
+//
+// which is the equilibrium v / a plus the decay of the start from it. Its factor (1 - e^(-x)) / x is ConstexprMath::Expm1 over -x, and
+// it is 1 at x = 0. The step is stable for every a > 0, so a stiff bristle (a h far above one) does not diverge. The exponential is
+// ConstexprMath::Exponential, which uses no library code.
+template<std::floating_point T>
+constexpr T LuGreBristleStep(T rate, T speed, T bristle, T seconds) {
+	const T x = rate * seconds;
+	const T decay = ConstexprMath::Exponential<T>(-x);
+	const T factor = x > static_cast<T>(0) ? -ConstexprMath::Expm1<T>(-x) / x : static_cast<T>(1);
+
+	return bristle * decay + speed * seconds * factor;
+}
+
+
 }
