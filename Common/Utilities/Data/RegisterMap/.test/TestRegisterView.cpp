@@ -390,10 +390,10 @@ using PartialTable = RegisterView<+[] {
 		.HoldingRegisters(0x0200, Variable(&firstBlock, &CheckFirstBlock))
 		.HoldingRegisters(0x0203, Variable(&secondBlock, &CheckSecondBlock))
 		.HoldingRegisters(0x0210, Computed(&ReadFixedBlock))
-		.HoldingRegisters(0x0220, Computed(&ReadComputedBlock, &SetComputedBlock, &CheckComputedBlock))
+		.HoldingRegisters(0x0220, Computed(&ReadComputedBlock, &SetComputedBlock))
 		.HoldingRegisters(0x0223, Variable(&wideValue))
 		.HoldingRegisters(0x0240, Computed(&ReadCheckedBlock, &SetCheckedBlock, &CheckCheckedBlock))
-		.Coils(0x0300, Computed(&ReadCoilComputed, &SetCoilComputed, &CheckCoilComputed));
+		.Coils(0x0300, Computed(&ReadCoilComputed, &SetCoilComputed));
 }>;
 
 
@@ -480,16 +480,14 @@ void TestWritePartialReadOnlyArray() {
 }
 
 
-// A partial write of a computed array: get runs twice, in the check pass (the snapshot) and in the write pass (the live read). The check
-// runs once, and set gets the live value with the request's element merged in.
+// A partial write of a computed array: get runs twice, in the check pass (the snapshot) and in the write pass (the live read), and set
+// gets the live value with the request's element merged in.
 void TestWritePartialComputedArray() {
 	computedBlock = { 10, 11, 12 };
 	computedGets = 0;
-	computedChecks = 0;
 	std::array<uint16, 1> one{ 0x0077 };
 	SimCheck(PartialTable::WriteWords(RegisterTable::Holding, 0x0221, one) == ResultStatus::ok);
 	SimCheck(computedGets == 2);
-	SimCheck(computedChecks == 1);
 	SimCheck(computedSeen[0] == 10);
 	SimCheck(computedSeen[1] == 0x0077);
 	SimCheck(computedSeen[2] == 12);
@@ -507,19 +505,44 @@ void TestWriteWholeComputedArrayNoGet() {
 }
 
 
-// A partial write of a computed coil array: get runs twice (the snapshot in the check pass, the live read in the write pass), and the
-// check runs once.
+// A partial write of a computed coil array: get runs twice (the snapshot in the check pass, the live read in the write pass).
 void TestWritePartialComputedCoilsGets() {
 	coilComputed = { true, false, true };
 	coilComputedGets = 0;
-	coilComputedChecks = 0;
 	std::array<bool, 1> one{ true };
 	SimCheck(PartialTable::WriteBits(RegisterTable::Coil, 0x0301, one) == ResultStatus::ok);
 	SimCheck(coilComputedGets == 2);
-	SimCheck(coilComputedChecks == 1);
 	SimCheck(coilComputed[0]);
 	SimCheck(coilComputed[1]);
 	SimCheck(coilComputed[2]);
+}
+
+
+// The checks of the computed entries have a table of their own, so the fixture of the tests above keeps its entries as they were.
+using CheckedPartialTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0220, Computed(&ReadComputedBlock, &SetComputedBlock, &CheckComputedBlock))
+		.Coils(0x0300, Computed(&ReadCoilComputed, &SetCoilComputed, &CheckCoilComputed));
+}>;
+
+
+// A partial write of a computed array runs its check once, in the check pass.
+void TestWritePartialComputedArrayChecksOnce() {
+	computedBlock = { 10, 11, 12 };
+	computedChecks = 0;
+	std::array<uint16, 1> one{ 0x0077 };
+	SimCheck(CheckedPartialTable::WriteWords(RegisterTable::Holding, 0x0221, one) == ResultStatus::ok);
+	SimCheck(computedChecks == 1);
+}
+
+
+// A partial write of a computed coil array runs its check once, in the check pass.
+void TestWritePartialComputedCoilChecksOnce() {
+	coilComputed = { true, false, true };
+	coilComputedChecks = 0;
+	std::array<bool, 1> one{ true };
+	SimCheck(CheckedPartialTable::WriteBits(RegisterTable::Coil, 0x0301, one) == ResultStatus::ok);
+	SimCheck(coilComputedChecks == 1);
 }
 
 
@@ -1177,6 +1200,8 @@ int main() {
 	TestWriteAtomicVariableOneSection();
 	TestWriteAtomicComputedOneSection();
 	TestWritePartialComputedCoilsGets();
+	TestWritePartialComputedArrayChecksOnce();
+	TestWritePartialComputedCoilChecksOnce();
 	TestWriteWholeComputedCoilsNoGet();
 	TestWritePartialWithWholeNumberInOneRequest();
 	TestWritePartialRejectedByComputedCheck();
