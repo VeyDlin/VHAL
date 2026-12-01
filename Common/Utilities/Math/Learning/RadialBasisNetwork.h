@@ -43,6 +43,10 @@
 //
 // The builder is a chain of module calls, as PID::Builder is. The number type is given once, here. A module that is not chosen has no
 // code and no field in the image. Every message starts with "Learning: ", except the deferred module, which names the reason it is refused.
+//
+// The state is not atomic. Update, Learn, Reset, SetFrozen and the setters share the state of the network, so the caller runs them in one
+// context, or serializes them: an interrupt that calls Learn while a thread calls SetWeightBound can see the old bound for some weights
+// and the new bound for others (the wiki page states the same contract).
 namespace Learning {
 
 

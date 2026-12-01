@@ -86,17 +86,30 @@ void freeze(bool value) {
 ```
 
 `Learn` moves each weight by `Ts gamma phi_i(x) e`, with the basis of the last `Update`. A frozen network keeps its weights. `Learning`
-needs `FixedRate`, and `Freezable` needs `Learning`.
+needs `FixedRate`, and `Freezable` needs `Learning`. A non-finite feedback term is ignored, and so is a weight whose step is not finite
+(the basis of a NaN input), so the weights hold and no NaN reaches the state.
+
+`Reset()` restores the configured initial weight of every weight (clamped to the weight bound, when there is one) and clears the output.
+The gain, the rate, the weight bound and the freeze are kept.
 
 `SetLearningRate(g)` returns `invalidParameter` for a gain that is not finite or is below zero, and for a step `Ts g N` at or above 2;
-it returns `outOfRange` for a gain or step that does not fit the number type. `SetWeightBound(w)` returns `invalidParameter` for a bound
+it returns `outOfRange` for a step `Ts g` that does not fit the number type. The gain itself is kept in the setup type (float for float
+and IQ), so a gain above the range of the type is valid when its step fits. `SetWeightBound(w)` returns `invalidParameter` for a bound
 below zero and `outOfRange` when `N w` does not fit the type; a lowered bound clamps the weights already held.
+
+## Context
+
+The network's state is not atomic. `Update`, `Learn`, `Reset`, `SetFrozen` and the setters share it, so the caller runs them in one
+context, or serializes them. An interrupt that calls `Learn` while a thread calls `SetWeightBound` can see some weights clamped to the
+old bound and others to the new one, so the output can exceed `N` times the new bound. This is the same contract as `StateSpace`
+(`Control/README.md`).
 
 ## The IQ form
 
 An `IQ<Q>` network needs `WeightBound`: its output is bounded by `N W`, which the builder checks against the range of the type
-(`2^(31 - Q)`). The basis argument `d^2 / (2 s^2)` must fit the type at the largest distance of each axis, and the learning step is
-formed in `float` and rounded to the type once, after the clamp.
+(`2^(31 - Q)`). Each axis has a span, and the basis argument `d^2 / (2 s^2)` at the span must fit the type, with `1 / (2 s^2)` also
+inside it. These are computed in `double` from the builder's values, so that no intermediate saturates silently. The weight update is
+formed in raw units with 64-bit precision and rounded once, after the clamp, so a step below one LSB is kept at any weight.
 
 ```cpp
 #include <Utilities/Math/IQMath/IQ.h>
@@ -184,7 +197,8 @@ Grid network;
 ## Use, once per tick
 
 `Update` evaluates the basis functions at the input and stores the output. `Output` returns the value of the last `Update`. A network
-with one axis takes one input, and a network with two axes takes two.
+with one axis takes one input, and a network with two axes takes two. `Weight(index)` reads one weight (zero beyond the grid), and
+`Reset()` restores the configured weights (see the learning law).
 
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
@@ -229,16 +243,18 @@ ResultStatus setWeightOfCentre(float value) {
 
 Each message starts with `Learning: `, and names the module that breaks a rule:
 
-- `Centres` is given once, and it needs at least two centres on each axis;
+- `Centres` is given once, it needs at least two centres on each axis, and the number of centres fits a 32-bit index;
 - a centre is finite, fits the number type, and the high centre is above the low one;
 - `Width` is given once, is finite, fits the number type, and is above zero;
 - `Weights` is given once, and its value is finite and fits the number type;
 - a network without `Centres` is refused;
-- `Learning` is given once, its gain is finite, fits the number type and is not below zero; `FixedRate` is given once and is above zero;
+- `Learning` is given once, its gain is finite and not below zero; `FixedRate` is given once and is above zero;
 - `Learning` needs `FixedRate`, and `Freezable` is given once and needs `Learning`;
+- the step `Ts gamma` must fit the number type, and `Ts gamma N` must be below 2, both checked on the finished network;
 - `WeightBound` is given once, is finite, fits the number type, and is above zero; `N W` must fit the number type;
-- an `IQ` network needs `WeightBound`, and its basis argument must fit the number type at the largest distance of each axis;
-- `Ts gamma N` must be below 2, checked on the finished network;
+- an `IQ` network needs `WeightBound`;
+- the inverse width `1 / (2 s^2)` must fit the number type, and the basis argument (the span squared, and the span squared times the
+  inverse) must fit it too, for every number type, checked on the finished network;
 - `SigmaModification` is refused with `RBF: the sigma modification is deferred`.
 
 ## Tests
@@ -256,5 +272,8 @@ is claimed for it: the constants of the Gaussian interpolation bound are not rea
 feedforward) is the error of the learning law at `gamma` 5 and 1 kHz. The reference is a sine of 0.6 rad and 4 s period, run four times
 from rest with the weights kept. The checks are the directions only: the RMS tracking error falls from run to run, the last run is below
 the run with no feedforward (measured on the host: 0.0255, 0.0091, 0.0076 and 0.0073 rad, against 0.2198 rad with no feedforward), and the
-output at a fixed input does not change while the network is frozen at the torque limit, and does change while it is not. No bound is
-claimed for the closed loop: the ultimate bound of the learning law has no read source.
+output at a fixed input does not change while the network is frozen at the torque limit, and does change while it is not. Every weight
+is checked against the weight bound at each tick. The torque is the command of the shared `Simulation/Motors/TorqueSource.h` block.
+
+No bound is claimed for the closed loop. The ultimate bound of the learning law is not available in this build: the bound needs the leak
+term of the learning law (the sigma modification), which is deferred, so the bound is not checked here.
