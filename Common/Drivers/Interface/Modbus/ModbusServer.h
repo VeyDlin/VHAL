@@ -101,7 +101,6 @@ private:
 	Transport* link;
 	std::array<uint8, Framer::MaxFrameSize> rxFrame{};
 	std::array<uint8, Framer::MaxFrameSize> txFrame{};
-	std::array<bool, hasCoils ? settings.maxCoilWrite : 0> coilBuffer{};
 
 
 public:
@@ -326,8 +325,8 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		std::array<bool, 1> bits{value == WriteSingleCoilPdu::OnValue};
-		ResultStatus status = View::WriteBits(RegisterTable::Coil, PduGetU16(pdu, 1), std::span<const bool>(bits));
+		std::array<uint8, 1> packed{static_cast<uint8>(value == WriteSingleCoilPdu::OnValue ? 1 : 0)};
+		ResultStatus status = View::WritePackedBits(RegisterTable::Coil, PduGetU16(pdu, 1), 1, std::span<const uint8>(packed));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
@@ -370,11 +369,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		for (std::size_t index = 0; index < quantity; index++) {
-			coilBuffer[index] = ((pdu[WriteMultipleCoilsPdu::RequestHeaderSize + index / 8] >> (index % 8)) & 1) != 0;
-		}
-
-		ResultStatus status = View::WriteBits(RegisterTable::Coil, address, std::span<const bool>(coilBuffer.data(), quantity));
+		ResultStatus status = View::WritePackedBits(RegisterTable::Coil, address, quantity, pdu.subspan(WriteMultipleCoilsPdu::RequestHeaderSize, byteCount));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
