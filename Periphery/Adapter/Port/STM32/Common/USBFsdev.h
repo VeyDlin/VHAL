@@ -320,9 +320,8 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		// Bits 6 to 4 of an endpoint address are reserved and must be zero (USB 2.0 section 9.6.6), so an address with one set is no endpoint.
-		constexpr uint8 ReservedAddressBits = 0x70;
-		if ((config.address & ReservedAddressBits) != 0) {
+		// An address with a reserved bit set is no endpoint (USB 2.0 section 9.6.6).
+		if (!USBEndpoint::IsValid(config.address)) {
 			return ResultStatus::invalidParameter;
 		}
 

@@ -243,7 +243,7 @@ public:
 
 		const uint8 number = static_cast<uint8>(config.address & 0x0FU);
 		const bool input = (config.address & 0x80U) != 0;
-		if ((config.address & 0x70U) != 0 || number == 0 || number >= parameters.endpointCount) {
+		if (!USBEndpoint::IsValid(config.address) || number == 0 || number >= parameters.endpointCount) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -350,7 +350,7 @@ public:
 		}
 
 		// An open that is deferred to the disable of a close counts as open: OpenEndpoint() returned ok for it (USBDeviceAdapter.h).
-		if (number >= Family::EndpointCount || !(inputs[number].open || inputs[number].openPending)) {
+		if (number >= Family::EndpointCount || !inputs[number].Accepts()) {
 			return ResultStatus::notExist;
 		}
 
@@ -360,7 +360,7 @@ public:
 
 		EndpointState& state = inputs[number];
 		// The disable of an abandoned transfer does not refuse the new one: the new one starts at that disable (EPDISD).
-		const bool deferred = state.closing && (state.open || state.openPending) && !state.stallPending;
+		const bool deferred = state.closing && state.Accepts() && !state.stallPending;
 		if (state.transferActive || (state.closing && !deferred)) {
 			return ResultStatus::busy;
 		}
@@ -388,7 +388,7 @@ public:
 		}
 
 		// An open that is deferred to the disable of a close counts as open: OpenEndpoint() returned ok for it (USBDeviceAdapter.h).
-		if (number >= Family::EndpointCount || !(outputs[number].open || outputs[number].openPending)) {
+		if (number >= Family::EndpointCount || !outputs[number].Accepts()) {
 			return ResultStatus::notExist;
 		}
 
@@ -397,7 +397,7 @@ public:
 		}
 
 		EndpointState& state = outputs[number];
-		const bool deferred = state.closing && (state.open || state.openPending) && !state.stallPending;
+		const bool deferred = state.closing && state.Accepts() && !state.stallPending;
 		if (state.transferActive || (state.closing && !deferred)) {
 			return ResultStatus::busy;
 		}
@@ -723,6 +723,12 @@ private:
 		uint32 fed = 0;
 		uint32 stored = 0;
 		uint32 lastLength = 0;
+
+
+		// An endpoint accepts a transfer when it is open, or when its open is deferred to the disable of a close.
+		bool Accepts() const {
+			return open || openPending;
+		}
 	};
 
 
