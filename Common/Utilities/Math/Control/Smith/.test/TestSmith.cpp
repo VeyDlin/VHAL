@@ -112,6 +112,27 @@ using Smallest = Control::SmithPredictor<SmallestPid<T>, +[] {
 }>;
 
 
+// The modules in another order: NominalDelay before MaxDelay, and Integrator before FirstOrder with MaxDelay last. The finished
+// configurations are the same as Smallest and Largest, so the runs are the same matched runs.
+template<typename T>
+using ReorderedSmallest = Control::SmithPredictor<SmallestPid<T>, +[] {
+	return Control::SmithBuilder<T>()
+		.NominalDelay(4)
+		.MaxDelay(16)
+		.FirstOrder(T(1), T(2));
+}>;
+
+
+template<typename T>
+using ReorderedLargest = Control::SmithPredictor<LargestPid<T>, +[] {
+	return Control::SmithBuilder<T>()
+		.Integrator()
+		.FirstOrder(T(1), T(2))
+		.NominalDelay(4)
+		.MaxDelay(16);
+}>;
+
+
 // The boundary of the builder rule: half a period is accepted (a pole at zero), and the predictor builds and steps with it.
 template<typename T>
 using Boundary = Control::SmithPredictor<SmallestPid<T>, +[] {
@@ -147,6 +168,20 @@ void CheckLargestMatchesUndelayed() {
 	Largest<T> loop;
 	LargestPid<T> refPid;
 	RunAgainstUndelayed<T>(loop, refPid, true, 4, 0, Ticks, 0);
+}
+
+
+// The builder accepts the modules in any order, and the finished configuration decides: the reordered predictors run the matched
+// checks of the ordered ones, bit for bit.
+template<typename T>
+void CheckModulesInAnyOrder() {
+	ReorderedSmallest<T> smallest;
+	SmallestPid<T> smallestRef;
+	RunAgainstUndelayed<T>(smallest, smallestRef, false, 4, 0, Ticks, 0);
+
+	ReorderedLargest<T> largest;
+	LargestPid<T> largestRef;
+	RunAgainstUndelayed<T>(largest, largestRef, true, 4, 0, Ticks, 0);
 }
 
 
@@ -204,6 +239,8 @@ int main() {
 	CheckSmallestMatchesUndelayed<double>();
 	CheckLargestMatchesUndelayed<float>();
 	CheckLargestMatchesUndelayed<double>();
+	CheckModulesInAnyOrder<float>();
+	CheckModulesInAnyOrder<double>();
 	CheckRefusedDelayKeepsModel<float>();
 	CheckRefusedDelayKeepsModel<double>();
 	CheckSetNominalDelayReachesMatch<float>();

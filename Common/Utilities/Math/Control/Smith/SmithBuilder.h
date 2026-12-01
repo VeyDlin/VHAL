@@ -77,19 +77,19 @@ struct SmithBuilder {
 	}
 
 
-	// An integrator 1 / s in series with the first-order model, so the model is K / (s (tau s + 1)). It needs FirstOrder.
+	// An integrator 1 / s in series with the first-order model, so the model is K / (s (tau s + 1)). It needs FirstOrder, which the predictor
+	// checks on the finished configuration, so the modules may come in any order.
 	constexpr SmithBuilder<Type, Tags..., SmithTag::Integrator> Integrator() const {
-		Require<"Smith: Integrator needs FirstOrder">(Has<SmithTag::FirstOrder>);
 		Require<"Smith: Integrator is given twice">(!Has<SmithTag::Integrator>);
 		return SmithBuilder<Type, Tags..., SmithTag::Integrator>{settings};
 	}
 
 
-	// The nominal delay at the start, in periods: from one to MaxDelay. It needs MaxDelay, and the run-time setter moves it later.
+	// The nominal delay at the start, in periods, at least one. It must not be above MaxDelay, which the predictor checks on the finished
+	// configuration, so the modules may come in any order. The run-time setter moves it later.
 	constexpr SmithBuilder<Type, Tags..., SmithTag::NominalDelay> NominalDelay(std::size_t steps) const {
-		Require<"Smith: NominalDelay needs MaxDelay first">(Has<SmithTag::MaxDelay>);
 		Require<"Smith: NominalDelay is given twice">(!Has<SmithTag::NominalDelay>);
-		Require<"Smith: NominalDelay needs 1 to MaxDelay steps">(steps >= 1 && steps <= settings.maxDelay);
+		Require<"Smith: NominalDelay needs 1 to MaxDelay steps">(steps >= 1);
 		SmithSettings<Type> next = settings;
 		next.nominalDelay = steps;
 		return SmithBuilder<Type, Tags..., SmithTag::NominalDelay>{next};

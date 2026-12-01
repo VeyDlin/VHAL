@@ -44,6 +44,8 @@ public:
 	static_assert(Has<SmithTag::FirstOrder>, "Smith: choose a nominal model: FirstOrder(gain, timeConstant)");
 	static_assert(Has<SmithTag::MaxDelay>, "Smith: choose the buffer size with MaxDelay(steps)");
 	static_assert(Has<SmithTag::NominalDelay>, "Smith: choose the nominal delay with NominalDelay(steps)");
+	static_assert(!Has<SmithTag::Integrator> || Has<SmithTag::FirstOrder>, "Smith: Integrator needs FirstOrder");
+	static_assert(!Has<SmithTag::NominalDelay> || Has<SmithTag::MaxDelay>, "Smith: NominalDelay needs MaxDelay");
 
 
 private:
