@@ -84,14 +84,6 @@ struct Settings {
 };
 
 
-// True when a constant fits the number type: its magnitude is at most the largest magnitude of Type.
-template<typename Type, std::floating_point F>
-constexpr bool FitsType(F value) {
-	F magnitude = value < F(0) ? -value : value;
-	return static_cast<double>(magnitude) <= NumberRange<Type>::maxAbs;
-}
-
-
 // True when a value is a finite number. The builtin is constant-evaluated, so a constant NaN or infinity is refused at compile time.
 template<std::floating_point F>
 constexpr bool IsFiniteValue(F value) {
@@ -164,7 +156,7 @@ public:
 		Require<"Learning: Centres is given once">(!Has<Tag::Centres>);
 		Require<"Learning: the centres are not two or more">(count >= 2);
 		Require<"Learning: a centre is not finite">(IsFiniteValue(low) && IsFiniteValue(high));
-		Require<"Learning: a centre does not fit the number type">(FitsType<Type>(low) && FitsType<Type>(high));
+		Require<"Learning: a centre does not fit the number type">(Setters::ValueFits<Type>(low) && Setters::ValueFits<Type>(high));
 		Require<"Learning: the high centre is not above the low centre">(high > low);
 
 		Settings<Type> next = settings;
@@ -183,7 +175,7 @@ public:
 		Require<"Learning: the centres are not two or more">(countX >= 2 && countY >= 2);
 		Require<"Learning: a centre is not finite">(IsFiniteValue(lowX) && IsFiniteValue(highX) && IsFiniteValue(lowY) && IsFiniteValue(highY));
 		Require<"Learning: a centre does not fit the number type">(
-			FitsType<Type>(lowX) && FitsType<Type>(highX) && FitsType<Type>(lowY) && FitsType<Type>(highY));
+			Setters::ValueFits<Type>(lowX) && Setters::ValueFits<Type>(highX) && Setters::ValueFits<Type>(lowY) && Setters::ValueFits<Type>(highY));
 		Require<"Learning: the high centre is not above the low centre">(highX > lowX && highY > lowY);
 
 		Settings<Type> next = settings;
@@ -202,7 +194,7 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Width> Width(F value) const {
 		Require<"Learning: Width is given once">(!Has<Tag::Width>);
 		Require<"Learning: the width is not finite">(IsFiniteValue(value));
-		Require<"Learning: the width does not fit the number type">(FitsType<Type>(value));
+		Require<"Learning: the width does not fit the number type">(Setters::ValueFits<Type>(value));
 		Require<"Learning: the width is not above zero">(value > F(0));
 
 		Settings<Type> next = settings;
@@ -216,7 +208,7 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Weights> Weights(F value) const {
 		Require<"Learning: Weights is given once">(!Has<Tag::Weights>);
 		Require<"Learning: the initial weight is not finite">(IsFiniteValue(value));
-		Require<"Learning: the initial weight does not fit the number type">(FitsType<Type>(value));
+		Require<"Learning: the initial weight does not fit the number type">(Setters::ValueFits<Type>(value));
 
 		Settings<Type> next = settings;
 		next.weight = ToType<Type>(value);
@@ -230,7 +222,7 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::Learning> Learning(F gain) const {
 		Require<"Learning: Learning is given once">(!Has<Tag::Learning>);
 		Require<"Learning: the learning gain is not finite">(IsFiniteValue(gain));
-		Require<"Learning: the learning gain does not fit the number type">(FitsType<Type>(gain));
+		Require<"Learning: the learning gain does not fit the number type">(Setters::ValueFits<Type>(gain));
 		Require<"Learning: the learning gain is below zero">(gain >= F(0));
 
 		Settings<Type> next = settings;
@@ -264,7 +256,7 @@ public:
 	constexpr RadialBasisBuilder<Type, Tags..., Tag::WeightBound> WeightBound(F value) const {
 		Require<"Learning: WeightBound is given once">(!Has<Tag::WeightBound>);
 		Require<"Learning: the weight bound is not finite">(IsFiniteValue(value));
-		Require<"Learning: the weight bound does not fit the number type">(FitsType<Type>(value));
+		Require<"Learning: the weight bound does not fit the number type">(Setters::ValueFits<Type>(value));
 		Require<"Learning: the weight bound is not above zero">(value > F(0));
 
 		Settings<Type> next = settings;
