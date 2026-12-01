@@ -13,7 +13,8 @@
 //
 // Plant: y' = f + b0 u (first order) or y'' = f + b0 u (second order), with f the total disturbance and b0 the input gain.
 //
-// Observer, bandwidth form (Gao 2003), with the observer bandwidth wo. The error is e = z1 - y, and the characteristic polynomial of the
+// Observer, bandwidth form (Gao 2003; the original was not read: the equations are the restatement in arXiv 2305.16705, eqs. 12 to 14,
+// 34 and 35), with the observer bandwidth wo. The error is e = z1 - y, and the characteristic polynomial of the
 // error is (s + wo)^2 (first order) or (s + wo)^3 (second order). Matching the coefficients gives the gains:
 //   first order:  beta1 = 2 wo, beta2 = wo^2;  z1' = z2 + b0 u - beta1 e,  z2' = -beta2 e.
 //   second order: beta1 = 3 wo, beta2 = 3 wo^2, beta3 = wo^3;
