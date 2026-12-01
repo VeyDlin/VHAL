@@ -77,7 +77,7 @@ private:
 		: Type(0);
 	static constexpr Type initialK1 = hasGains ? config.k1 : perturbationK1;
 	static constexpr Type initialK2 = hasGains ? config.k2 : perturbationK2;
-	static constexpr Type period = Type(1) / static_cast<Type>(config.frequency);
+	static constexpr Type period = TickPeriod<Type>(config.frequency);
 
 	using LimitField = std::conditional_t<hasLimits, Signal::Range<Type>, NoState>;
 	using RateField = std::conditional_t<hasRate, OutputRateState<Type>, NoState>;
@@ -127,21 +127,7 @@ public:
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetOutputLimits(F minimum, F maximum) requires (hasLimits) {
-		if (!IsFinite(minimum) || !IsFinite(maximum)) {
-			return ResultStatus::invalidParameter;
-		}
-		if (!Setters::ValueFits<Type>(minimum) || !Setters::ValueFits<Type>(maximum)) {
-			return ResultStatus::outOfRange;
-		}
-		const Type low = Setters::ToNumber<Type>(minimum);
-		const Type high = Setters::ToNumber<Type>(maximum);
-		if (!(low <= high)) {
-			return ResultStatus::invalidParameter;
-		}
-
-		limits.minimum = low;
-		limits.maximum = high;
-		return ResultStatus::ok;
+		return StoreLimits<Type>(minimum, maximum, limits);
 	}
 
 
@@ -150,12 +136,7 @@ public:
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetRateLimit(F value) requires (hasRate) {
-		if (const ResultStatus status = CheckSetterValue<Type>(value, value > F(0)); status != ResultStatus::ok) {
-			return status;
-		}
-
-		rateState.limit = Setters::ToNumber<Type>(value);
-		return ResultStatus::ok;
+		return StorePositive<Type>(value, rateState.limit);
 	}
 
 

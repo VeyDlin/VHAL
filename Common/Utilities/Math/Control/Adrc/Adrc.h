@@ -74,7 +74,7 @@ private:
 	static_assert(settings.frequency > 0, "ADRC: the tick rate must be positive");
 
 
-	static constexpr Type h = Type(1) / Type(settings.frequency);
+	static constexpr Type h = TickPeriod<Type>(settings.frequency);
 	static_assert(settings.observerBandwidth * h < Type(2), "ADRC: the observer bandwidth times the tick must be below 2");
 
 
@@ -102,7 +102,7 @@ private:
 
 	Type z1{};
 	Type z2{};
-	[[no_unique_address]] std::conditional_t<isSecondOrder, Type, NoState> z3{};
+	[[no_unique_address]] SecondOrderField z3{};
 	[[no_unique_address]] LimitsField limits = InitialLimits();
 	[[no_unique_address]] RateField rateState = InitialRate();
 	[[no_unique_address]] ClampField clampLimit = InitialClamp();
@@ -135,21 +135,7 @@ public:
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetOutputLimits(F minimum, F maximum) requires (hasLimits) {
-		if (!IsFinite(minimum) || !IsFinite(maximum)) {
-			return ResultStatus::invalidParameter;
-		}
-		if (!Setters::ValueFits<Type>(minimum) || !Setters::ValueFits<Type>(maximum)) {
-			return ResultStatus::outOfRange;
-		}
-		const Type low = Setters::ToNumber<Type>(minimum);
-		const Type high = Setters::ToNumber<Type>(maximum);
-		if (!(low <= high)) {
-			return ResultStatus::invalidParameter;
-		}
-
-		limits.minimum = low;
-		limits.maximum = high;
-		return ResultStatus::ok;
+		return StoreLimits<Type>(minimum, maximum, limits);
 	}
 
 
@@ -158,12 +144,7 @@ public:
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetRateLimit(F value) requires (hasRate) {
-		if (const ResultStatus status = CheckSetterValue<Type>(value, value > F(0)); status != ResultStatus::ok) {
-			return status;
-		}
-
-		rateState.limit = Setters::ToNumber<Type>(value);
-		return ResultStatus::ok;
+		return StorePositive<Type>(value, rateState.limit);
 	}
 
 
@@ -171,12 +152,7 @@ public:
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetDisturbanceLimit(F value) requires (hasClamp) {
-		if (const ResultStatus status = CheckSetterValue<Type>(value, value > F(0)); status != ResultStatus::ok) {
-			return status;
-		}
-
-		clampLimit = Setters::ToNumber<Type>(value);
-		return ResultStatus::ok;
+		return StorePositive<Type>(value, clampLimit);
 	}
 
 
