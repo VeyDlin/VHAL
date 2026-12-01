@@ -11,12 +11,19 @@
 // the viscous coefficient is in N m per turn/s, and the Coulomb torque is in N m. The compensation does not convert to rad/s.
 
 
+// The bound of the checks, derived before the run. The magnitudes of the checks are at most 1 N m (the largest torques are 0.3 N m), and
+// a checked value is at most four float operations from its inputs, each with a rounding of at most half an ulp of its result: 2^-24
+// times 1 N m is 6e-8 N m, so the error is at most 4 * 6e-8 = 2.4e-7 N m. The checks allow 3e-7 N m. A double result has a smaller error,
+// so the bound holds for it too.
 namespace {
+
+
+constexpr double frictionBound = 3.0e-7;
 
 
 template<std::floating_point T>
 bool Near(T value, T expected) {
-	return std::fabs(value - expected) < static_cast<T>(1.0e-5);
+	return std::fabs(value - expected) < static_cast<T>(frictionBound);
 }
 
 

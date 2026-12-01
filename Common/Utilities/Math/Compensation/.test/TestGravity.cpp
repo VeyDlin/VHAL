@@ -5,7 +5,9 @@
 #include <VhalCheck.h>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <limits>
+#include <numbers>
 
 
 // Host tests of the single-link gravity compensation: the torque m g l cos(2 pi theta) at an angle theta in turns from the horizontal,
@@ -13,12 +15,22 @@
 // standard acceleration due to gravity of the 3rd CGPM (1901), declaration 2, item 3, 980.665 cm/s^2 (BIPM).
 
 
+// The bound of the checks, N m, derived before the run for the float path at an angle of at most one turn (the sweep is at most half a
+// turn). The moment m g l in float has two products and the representation of 0.1 and g: 1.6e-7 relative, so 8e-8 N m. The angle is
+// turns times 2 pi in float: the float 2 pi is 1.7e-7 rad off, times at most one turn, and the product rounds by half an ulp of at most
+// 6.3 rad, 2.4e-7 rad; 4.1e-7 rad times the moment's slope 0.49 is 2.0e-7 N m. The float cosine of Trig.h is 9.5e-8 absolute (stated
+// in Trig.h), times 0.49, is 4.7e-8 N m. The product rounds by half an ulp of a result below 0.5 (1.5e-8 N m), and the expected
+// literals by half an ulp (1.5e-8 N m). With the offset, the sum rounds by half an ulp of a result below 1 (3e-8 N m). The total is
+// 3.9e-7 N m, and the checks allow 5.0e-7 N m. The double path has smaller errors, so the same bound holds for it.
+constexpr double gravityBound = 5.0e-7;
+
+
 namespace {
 
 
 template<std::floating_point T>
 bool Near(T value, T expected) {
-	return std::fabs(value - expected) < static_cast<T>(1.0e-5);
+	return std::fabs(value - expected) <= static_cast<T>(gravityBound);
 }
 
 
@@ -78,6 +90,21 @@ int main() {
 		VHAL_CHECK(counterweight.SetOffset(std::numeric_limits<float>::quiet_NaN()) == ResultStatus::invalidParameter);
 		VHAL_CHECK(counterweight.SetOffset(std::numeric_limits<float>::infinity()) == ResultStatus::outOfRange);
 		VHAL_CHECK(Near<float>(counterweight.Torque(0.0f), 0.9903325f));
+	}
+
+	// The sweep: 1000 angles over [-1/2, 1/2) turn, each the float angle taken exactly in double. The float torque is compared with the
+	// equation in double, m g l cos(2 pi theta), at the same angle, within the bound above. A sign or wrap error shows at the angles of
+	// the sweep that the six checks above do not sample.
+	{
+		constexpr std::size_t sweepCount = 1000;
+		constexpr double momentDouble = 0.5 * 9.80665 * 0.1;
+
+		for (std::size_t k = 0; k < sweepCount; ++k) {
+			const float angle = static_cast<float>(k) / 1000.0f - 0.5f;
+			const double expected = momentDouble * std::cos(2.0 * std::numbers::pi_v<double> * static_cast<double>(angle));
+
+			VHAL_CHECK(std::fabs(static_cast<double>(link.Torque(angle)) - expected) <= gravityBound);
+		}
 	}
 
 	// The standard gravity is one shared constant: 9.80665 m/s^2 in both precisions, and the simulation's name for it is the same value,

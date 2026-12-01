@@ -22,7 +22,11 @@
 // compensation's torque and the plant's moment, which is rounding in double (about 1e-16 N m) divided by Kp, so below 1e-14 rad, plus
 // the decay of the start error 0.3 rad by exp(-36) (below 1e-16 rad). The check allows 1e-6 rad, which leaves a wide margin on both
 // terms. Without the feedforward the equilibrium is the root of Kp (ref - theta) = m g l cos(theta); the check is the residual of that
-// equation at the simulated angle, with a bound of 1e-6 N m, which is about the rounding of the residual of the RK4 at 3 s.
+// equation at the simulated angle, with a bound of 1e-6 N m. The residual is J theta'' + (b + Kd) omega at the simulated state. The
+// RK4 local error of a mode at the rate 20 rad/s and the 1 ms step is (0.02)^5 / 120, about 3e-11 of the amplitude per step. The
+// amplitude is 0.3 rad and decays as exp(-12 t), so the steps that matter are about 1 / (12 h) = 83, and the summed state error is
+// about 0.3 * 3e-11 * 83 = 7e-10 rad. The residual is J (20)^2 times that, about 1.4e-9 N m. The check allows 1e-6 N m, a margin of
+// about 700.
 namespace {
 
 
