@@ -230,10 +230,13 @@ void CheckSetNominalDelayReachesMatch() {
 }
 
 
-// At half a period the model's pole is zero, and the predictor builds and runs with a unit reference and a measurement of zero. The
-// steady command is the reference times the proportional gain 1: in steady state the model output is constant, so the predictor's
-// feedback (the model output less its delayed copy, plus the measurement, which is zero) is zero, and u = 1 * 1 = 1. Every command is
-// finite (a NaN fails the check), and the last one is that steady value to 1e-3, the tolerance this run uses for the decayed transient.
+// At half a period the model's pole is zero (b0 = b1 = 1/2, a1 = 0), and the predictor builds and runs with a unit reference and a
+// measurement of zero. The steady command is the reference times the proportional gain 1: in steady state the model output is constant,
+// so the predictor's feedback (the model output less its delayed copy, plus the measurement, which is zero) is zero, and u = 1 * 1 = 1.
+// The feedback is not zero from the first tick, and it is not zero in finite time: the PID output feeds the model, so the closed loop is
+// a linear recurrence in the command deviation, w_k = -(w_{k-1} + w_{k-2}) / 2 + (w_{k-5} + w_{k-6}) / 2, whose transient decays. A probe
+// of that recurrence gives a residual of 3e-5 at the last tick. Every command is finite (a NaN fails the check), and the last one is the
+// steady value to 1e-3, the tolerance this run uses for that decayed transient.
 template<typename T>
 void CheckBoundaryBuilds() {
 	Boundary<T> loop;
