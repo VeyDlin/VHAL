@@ -108,6 +108,19 @@ std::size_t index = Motor::IndexOf(0x0011);                             // the d
 refused with `badAddress`, because a batch has no bound on its record count to keep the merged bytes of a part for. It checks every
 record, once, then writes them in order. A set function that fails in the write pass stops the pass; the records before it stay written.
 
+## Atomic and partial writes
+
+`Atomic()` marks a value that a single CPU access cannot copy whole, such as a 64-bit counter an interrupt updates. The value is copied in a
+critical section, so an interrupt cannot tear it. Each copy the map makes of an Atomic() value takes its own section: a `Get`, a `Set`, a
+read of its bytes, the check and the write of a batch record. A write of a request holds the section for an Atomic() entry's check and
+write, and it is closed before the next entry that is not Atomic(), so the user functions of that entry never run in it.
+
+A part of an array is merged with the value's current bytes. The check pass merges the request with a snapshot of the value and checks the
+merge: each element against the range, then the check function. The write pass reads the live value again and stores the request's bytes
+into it. A Variable array written in part runs that live read, merge and store in one short critical section. The elements the request
+does not cover are stored from their live value and are not checked by the write, so a value that firmware changed between the two passes
+is stored as it is.
+
 ## Concepts
 
 - `DescribedRegisterMap<Map>`: a description or a binding. A remote takes this form.

@@ -85,7 +85,7 @@ status = Table::WriteBits(RegisterTable::Coil, 0x0000, coils);
 | `ReadWords(table, address, span<uint16>)` | registers of the holding or input table |
 | `ReadBits(table, address, span<bool>)` | coils or discrete inputs |
 | `ReadPackedBits(table, address, quantity, span<uint8>)` | coils or discrete inputs, packed least significant bit first into `(quantity + 7) / 8` bytes. Each entry is read once, so a computed value runs once per call. Used by the Modbus server |
-| `WriteWords(table, address, span<const uint16>)` | writes holding registers |
+| `WriteWords(table, address, span<const uint16>)` | writes up to 123 holding registers (the FC 10 limit) |
 | `WriteBits(table, address, span<const bool>)` | writes coils |
 
 A read may cover part of an entry, and it returns `badAddress` when an address of the range has no entry. Nothing is read
@@ -110,5 +110,6 @@ entry of a request can be a part.
 ## Notes
 
 - Each entry reads its user data with a plain load. A variable an interrupt writes must be `volatile`, or its read function
-  must take a critical section. The view adds none.
+  must take a critical section. The view takes a section only for an `Atomic()` entry's copy and for the read, merge and store of a
+  `Variable` array written in part; no other entry gets one. The RegisterMap page states the rules.
 - A set function that fails in the middle of a batch leaves the earlier entries written. A device has no rollback.

@@ -279,7 +279,8 @@ ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> 
 
 
 // The write pass of a part of an array: reads the live value, merges the bytes into it and stores the result. The bounds were checked in
-// the check pass.
+// the check pass. The elements the request does not cover keep their live value, which this pass does not check: the check pass checked
+// only the snapshot merge.
 template<ByteOrder order, typename Entry>
 ResultStatus RegisterMapStorePart(const Entry& entry, std::size_t byteOffset, std::span<const uint8> bytes) {
 	using Value = typename Entry::Value;

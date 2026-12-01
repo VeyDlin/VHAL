@@ -25,7 +25,7 @@ ResultStatus status = View::ReadBytes(RegisterTable::Holding, 0x0010, 2, bytes);
 | `ReadBytes(table, address, byteCount, out)` | any | Reads an even count of bytes of the stream |
 | `WriteBytes(table, address, bytes)` | holding only | Writes an even count of bytes; the whole request is checked first |
 | `ReadWords(table, address, out)` | holding, input | Reads up to 125 registers |
-| `WriteWords(table, address, values)` | holding only | Writes up to 125 registers |
+| `WriteWords(table, address, values)` | holding only | Writes up to 123 registers (the FC 10 limit); a longer request is `invalidParameter` |
 | `ReadBits(table, address, out)` | coil, discrete | Reads one `bool` per coil |
 | `WriteBits(table, address, values)` | coil only | Writes one `bool` per coil |
 | `ReadPackedBits(table, address, quantity, out)` | coil, discrete | Packs the coils, least significant bit first |
@@ -33,7 +33,9 @@ ResultStatus status = View::ReadBytes(RegisterTable::Holding, 0x0010, 2, bytes);
 
 Each request is checked before anything is written. A register with no entry gives `badAddress`. A scalar entry must lie inside a
 write, so a write of part of a scalar is `badAddress`; an array entry may be written in part. An entry that a request covers is read
-once, and a value is read or written by its source.
+once per pass: a read takes one pass, and a write of a part of an array reads the entry in its check pass and again in its write pass.
+A value is read or written by its source. The elements of an array that a write does not cover are stored from their live value and are
+not checked, as the RegisterMap page states.
 
 ```cpp
 std::array<bool, 16> coils{};
