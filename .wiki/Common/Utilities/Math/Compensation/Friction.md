@@ -67,7 +67,7 @@ using Friction = Compensation::Friction<+[] {
 
 ## Setters
 
-A setter exists only when its module is configured (C3). A refused value returns `ResultStatus` and keeps the old value (R1): a NaN or a negative value is `invalidParameter`, and a value above the range of the number type is `outOfRange`.
+A setter exists only when its module is configured. A refused value returns `ResultStatus` and keeps the old value: a NaN or a negative value is `invalidParameter`, and a value above the range of the number type is `outOfRange`.
 
 ```cpp
 #include <Utilities/Math/Compensation/Friction/Friction.h>

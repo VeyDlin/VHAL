@@ -90,7 +90,7 @@ int main() {
 	ViscousDouble viscousDouble;
 	VHAL_CHECK(Near<double>(viscousDouble.Compensate(1.0), 0.5));
 
-	// The Coulomb setter takes a new value; a refused value keeps the old one (R1).
+	// The Coulomb setter takes a new value; a refused value keeps the old one.
 	Coulomb setter;
 	VHAL_CHECK(setter.SetCoulomb(0.3f) == ResultStatus::ok);
 	VHAL_CHECK(Near<float>(setter.Compensate(0.5f), 0.3f));

@@ -16,7 +16,7 @@ namespace Compensation {
 //
 // The units are those of the loop and are not converted: Compensate takes the speed in turns per second and returns a torque in N m,
 // the viscous coefficient is in N m per turn/s, and the band is in turns/s. The setters exist for the modules the configuration has:
-// SetCoulomb, SetViscous, SetBand and SetStribeck. A refused value returns ResultStatus and keeps the old value (R1). With a Stribeck
+// SetCoulomb, SetViscous, SetBand and SetStribeck. A refused value returns ResultStatus and keeps the old value. With a Stribeck
 // curve, a Coulomb torque above the static torque is refused, and so is a static torque below the Coulomb torque.
 //
 // With the LuGre module the compensation is dynamic: the bristle is one state, stepped once per call of Compensate, which is one tick of
