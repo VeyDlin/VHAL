@@ -261,6 +261,10 @@ void CheckResetAfterNaN() {
 // x'Qx + u'Ru, the sum over 200 ticks of the stage cost plus the terminal x_N' P x_N equals x_0' P x_0. For any u, the Riccati recursion gives
 //   x_{k+1}' P x_{k+1} + x_k' Q x_k + u_k' R u_k = x_k' P x_k + (u_k + K x_k)' (R + B' P B) (u_k + K x_k),
 // and the last term is zero for u = -K x. A sign error (u = +K x) adds a positive sum of such terms, so the identity fails.
+//
+// Self-consistent: no published LQR example confirmed these numbers. The checks compare the recursion with its own formula, so a wrong
+// Riccati form used both for the gains and for the reference would still pass. The gains are an offline design (the block does not solve
+// the Riccati equation; this test does).
 constexpr double LqrStep = 0.1;
 constexpr std::size_t LqrTicks = 200;
 

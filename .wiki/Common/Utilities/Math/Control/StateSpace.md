@@ -49,6 +49,13 @@ builder before `System` has only `System`. A builder without `System`, or withou
 diagnostic names the missing call. `StateFeedback` takes K of the input count by the state count; a K of another size does not
 compile and the message says so.
 
+`FixedRate` is informative. The discrete matrices already hold the tick period, and the block's arithmetic does not read the rate, so
+two blocks with the same matrices and different rates give the same outputs. The rate is required so that the configuration states
+the period the matrices were designed for.
+
+The LQR regulator that the tests check (`CheckLqrRegulator`) is self-consistent: no published example confirmed its numbers. Its
+gains come from an offline design. The block does not solve the Riccati equation; the test does.
+
 ## Use
 
 The smallest block takes the input and returns the output of the state before the step:
