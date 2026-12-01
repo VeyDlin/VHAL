@@ -12,6 +12,7 @@ vhal_headers(
   ../Spline/Cubic.h
   ../Path/Path.h
   ../Path/PurePursuit.h
+  ../Path/Stanley.h
   ../Point.h
   ../Pose.h
   INCLUDES "${VHAL_ROOT}/Common")

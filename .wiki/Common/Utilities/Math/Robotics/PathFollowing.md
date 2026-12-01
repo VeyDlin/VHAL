@@ -1,7 +1,8 @@
 # PathFollowing
 
-`Common/Utilities/Math/Robotics/Path/`: the path lookups (`Path.h`) and the pure pursuit (`PurePursuit.h`). A path is a span of points in
-metres, a polyline. The pose is the rear axle's. Angles are in turns (W4), and the steering is positive to the left.
+`Common/Utilities/Math/Robotics/Path/`: the path lookups (`Path.h`), the pure pursuit (`PurePursuit.h`) and the Stanley controller
+(`Stanley.h`). A path is a span of points in metres, a polyline. The pure pursuit's pose is the rear axle's, the Stanley's is the front
+axle's. Angles are in turns (W4), and the steering is positive to the left.
 
 The number type is `float` or `double`. The output form is chosen at compile time: a curvature without a wheelbase, a steering angle
 with one. The lookahead is fixed or adaptive, and only the chosen form is in the image.
@@ -78,6 +79,59 @@ float Steer(Follow& follow, std::span<const Robotics::Point<float>> path, Roboti
 `SetLookahead(distance)` exists only with the fixed lookahead. A distance that is not positive is `invalidParameter`, and the previous
 one is kept.
 
+## Stanley
+
+The law is Snider (2009, CMU-RI-TR-09-08), section 2.3, eq. 5, after Thrun et al. (2006). The pose is the front axle's. With `psi` the
+heading error of the vehicle (its heading minus the path's direction) and `e` the path's signed offset from the front axle (positive when
+the path lies to the left), the steering is
+
+`delta = atan(k e / v) - psi`
+
+in turns, with `k` the gain in 1/s and `v` the speed in m/s. Snider's eq. 5 has the same two terms; the signs are fixed for steering positive
+to the left: a path to the left steers left, and a heading to the left steers back to the path's direction. The speed term is `v` alone.
+At rest (`v = 0`) the cross-track term is a quarter turn for a path to the left (`Atan2(k e, 0)`), so no division is made.
+
+Smallest: the gain only.
+
+```cpp
+#include <Utilities/Math/Robotics/Path/Stanley.h>
+
+
+using Lateral = Robotics::Stanley<+[] {
+	return Robotics::StanleyBuilder<float>()
+		.Gain(1.0f);
+}>;
+```
+
+Turns on: the cross-track gain `k`; the speed term is the speed alone.
+
+Use, once per tick. `Track` takes the path, the front axle's pose and the speed; the steering in turns is then read. `Reset` sets the search
+for the nearest point back to the first segment.
+
+```cpp
+#include <Utilities/Math/Robotics/Path/Stanley.h>
+#include <span>
+
+
+using Lateral = Robotics::Stanley<+[] {
+	return Robotics::StanleyBuilder<float>()
+		.Gain(1.0f);
+}>;
+
+
+// The steering of this tick. A refused path or speed keeps the previous steering.
+float Steer(Lateral& lateral, std::span<const Robotics::Point<float>> path, Robotics::PlanarPose<float> frontAxle, float speed) {
+	static_cast<void>(lateral.Track(path, frontAxle, speed));
+	return lateral.Steering();
+}
+```
+
+`Track` returns `ok`, or `invalidParameter` for a path that is not valid (fewer than two points, or two equal points in a row) or a negative
+speed. `SetGain(value)` refuses a gain that is not positive (`invalidParameter`) and keeps the previous one.
+
+Softening (`Softening(ks)`, the owner's largest configuration, with the speed term `v + ks` of Hoffmann et al. 2007) is not in this version:
+its source is not yet read, so the term is not written here.
+
 ## The path lookups
 
 `Robotics::PathCursor<T>` (in `Path.h`) is the search the block uses. `Project` gives the nearest point of the path to a position, its
@@ -118,6 +172,21 @@ relative order `(e0 / Ld)^2 = 1e-4` and `delta^2 / 3` with `|delta| <= L kappa <
 `2e-4 dt` per step. Summed, these stay below `1e-5 m`. The test checks each step against `e(t)` to `2e-4 m` (1 % of `e0`) and the
 envelope to the same bound.
 
+`Robotics/.test/TestStanley.cpp`:
+
+- The cross-track term: `atan(k e / v)` for an offset `e = 0.2` at `v = 1` (the gain 2 gives `atan(0.4)`).
+- The heading term: a heading of 0.01 turn at zero offset steers `-0.01` turn.
+- The speed at rest: a quarter turn for a path to the left.
+- A sloped path (1/8 turn) through the vehicle: `1/8` turn to the left.
+- The refusals: a one-point path, a negative speed, a gain that is not positive; the steering and the gain are kept.
+- The closed loop of the front-axle model (below).
+
+The closed loop uses `x' = v cos(theta + delta)`, `y' = v sin(theta + delta)`, `theta' = v sin(delta) / L` (the front axle at speed `v`), with
+the path on the x axis, `e = -y`, `v = 1 m/s`, `k = 1 1/s`, `L = 2.5 m`, `dt = 0.01 s` and `e0 = 0.02 m`. The law gives
+`phi = theta + delta = atan(k e / v)`, so `e' = -v sin(phi) = -k e / sqrt(1 + (k e / v)^2)`. Since `|e'| <= k |e|`, the continuous loop has
+the envelope `|e(t)| <= e0 exp(-k t)`. The derived bound of the steering hold over `dt`: the phase error per step is at most
+`dt v e0 k exp(-k t) / L`, and the sum over the run is `v^2 dt e0 / L = 8e-5 m`. The test bound is `2e-4 m` (1 % of `e0`).
+
 ## Size
 
 Measured with `vhal_size` on Cortex-M4 (single-precision FPU) and Cortex-M0+ (software float), in bytes, the image minus the baseline
@@ -128,6 +197,8 @@ Measured with `vhal_size` on Cortex-M4 (single-precision FPU) and Cortex-M0+ (so
 | `m4_pure_pursuit_smallest` (fixed lookahead, curvature) | 988 | 392 |
 | `m4_pure_pursuit_largest` (adaptive lookahead, steering angle) | 1588 | 392 |
 | `m0_pure_pursuit_largest` (adaptive lookahead, steering angle) | 5044 | 392 |
+| `m4_stanley_smallest` (gain only) | 1088 | 392 |
+| `m0_stanley_smallest` (gain only) | 4120 | 392 |
 
 The RAM is 392 bytes in each pure pursuit row and 0 in the differential drive and spline rows. Where those bytes come from is not
 checked here.

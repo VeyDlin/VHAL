@@ -9,6 +9,7 @@ configured has no code in the image. Units are metres and seconds; angles and an
 | `Spline::Cubic` | [CubicSpline](CubicSpline.md) | An interpolating cubic through knots, with one of three end conditions; the tridiagonal solve is `Spline/Thomas.h` |
 | `Spline::QuinticSegment` | [Splines](Splines.md) | A point-to-point quintic with position, velocity and acceleration at both ends; a plain class |
 | `PurePursuit` | [PathFollowing](PathFollowing.md) | Pure pursuit on a polyline: the curvature, or the steering angle with a wheelbase; the lookahead fixed or from the speed |
+| `Stanley` | [PathFollowing](PathFollowing.md) | Stanley lateral control of a polyline from the front axle: the steering angle in turns, the gain (softening not in this version) |
 
 The configuration is a captureless lambda that returns a builder. The number type is `float` or `double`.
 
