@@ -529,6 +529,8 @@ public:
 
 private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
+	static_assert(!Plan::answers || !std::is_same_v<MetaType, AddressMeta>,
+		"a responder of a layer with an address block is not built yet: it has no peer");
 	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
 	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
