@@ -379,8 +379,6 @@ private:
 	}
 
 
-	// The checks (apply false) or the checks and the set function (apply true) of the bits of an entry from first to last. bit(position)
-	// gives each new bit. A whole array is not read; a part of one is read once for the merge.
 	// The checks (apply false) or the set function (apply true) of the bits of an entry from first to last. bit(position) gives each new
 	// bit. A whole array is not read; a part of one is merged once, in the check pass, and its merged bytes are kept for the write pass,
 	// which stores them and runs no check.

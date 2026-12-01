@@ -4,8 +4,7 @@
 #include <cstdio>
 
 
-// The VUB bytes of a value are little-endian: the first byte is the least significant one (the VUB column of the design's table of
-// byte orders). ReadBytes<little> of a value gives those bytes, and WriteBytes<little> takes them back. The expectations are written by hand.
+// The VUB bytes of a value are little-endian: the first byte is the least significant one. ReadBytes<little> of a value gives those bytes, and WriteBytes<little> takes them back. The expectations are written by hand.
 
 
 enum class Id : uint16 {
