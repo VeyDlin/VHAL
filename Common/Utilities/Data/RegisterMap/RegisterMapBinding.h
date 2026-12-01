@@ -602,16 +602,8 @@ private:
 };
 
 
-// The bound interface of a description, for a consumer that needs no sources (a client). The concepts take the bound form too, so the
-// two forms are one template.
-template<typename Map>
-concept DescribedRegisterMap = Map::isDescribed && requires {
-	typename Map::Description;
-	{ Map::count } -> std::convertible_to<std::size_t>;
-	{ Map::InfoAt(std::size_t{}) } -> std::same_as<ValueInfo>;
-};
-
-
+// The bound form of a map: the description's interface, with the sources. The concepts take the bound form too, so the two forms are
+// one template.
 template<typename Map>
 concept BoundRegisterMap = DescribedRegisterMap<Map> && Map::isBound && requires(uint16 id, std::size_t offset, std::span<uint8> out, std::span<const uint8> bytes, std::span<const ByteRecord> records) {
 	{ Map::template ReadBytes<ByteOrder::big>(id, offset, out) } -> std::same_as<ResultStatus>;

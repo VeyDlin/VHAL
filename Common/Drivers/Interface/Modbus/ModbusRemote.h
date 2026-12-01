@@ -2,7 +2,6 @@
 #include <Drivers/Interface/Modbus/ModbusClient.h>
 #include <Drivers/Interface/Modbus/ModbusResult.h>
 #include <Drivers/Interface/Modbus/PDU/PduCommon.h>
-#include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterMapRemote.h>

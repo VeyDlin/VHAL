@@ -7,6 +7,7 @@
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -465,4 +466,14 @@ struct RegisterMapDescription {
 	static constexpr ValueInfo InfoAt(std::size_t index) {
 		return built.InfoAt(index);
 	}
+};
+
+
+// The interface of a described map that a consumer needs with no sources (a client): a description, or the bound form of a binding. The
+// concepts take the bound form too, so the two forms are one template. This header is System-free, so a client includes it alone.
+template<typename Map>
+concept DescribedRegisterMap = Map::isDescribed && requires {
+	typename Map::Description;
+	{ Map::count } -> std::convertible_to<std::size_t>;
+	{ Map::InfoAt(std::size_t{}) } -> std::same_as<ValueInfo>;
 };

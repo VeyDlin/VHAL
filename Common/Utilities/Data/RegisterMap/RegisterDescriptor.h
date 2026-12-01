@@ -1,6 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
-#include <Utilities/Data/ByteConverter.h>
+#include <Utilities/Data/ByteOrderCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <Utilities/CompileTime/Require.h>

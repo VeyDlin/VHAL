@@ -1,5 +1,5 @@
 #pragma once
-#include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
+#include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 
