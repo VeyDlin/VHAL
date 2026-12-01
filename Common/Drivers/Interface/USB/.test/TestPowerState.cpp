@@ -2,9 +2,13 @@
 #include "DeviceFixture.h"
 #include "Descriptors.h"
 #include "SimAssert.h"
+#include "ScriptedFsdevAdapter.h"
 #include "SimHost.h"
 #include <array>
 #include <span>
+
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
 
 // Suspend, resume and remote wakeup. The host enables remote wakeup with SET_FEATURE(DEVICE_REMOTE_WAKEUP); the device may
 // wake the host only while suspended and only when that was enabled. A bus reset turns the flag off.
@@ -13,7 +17,8 @@
 namespace {
 
 
-void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
+template<typename Sim>
+void ExpectIn(Sim& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::ok);
@@ -21,14 +26,16 @@ void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<co
 }
 
 
-void ConfigureTo(DeviceFixture& fixture) {
+template<typename Fixture>
+void ConfigureTo(Fixture& fixture) {
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 5, 5, 0x0000, 0)), ResultStatus::ok);
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 9, 1, 0x0000, 0)), ResultStatus::ok);
 }
 
 
+template<typename Adapter>
 void TestRemoteWakeupEnabled() {
-	DeviceFixture fixture(SimDescriptors::RemoteWakeupSet);
+	DeviceFixtureOf<Adapter> fixture(SimDescriptors::RemoteWakeupSet);
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -63,8 +70,9 @@ void TestRemoteWakeupEnabled() {
 }
 
 
+template<typename Adapter>
 void TestRemoteWakeupNotEnabled() {
-	DeviceFixture fixture(SimDescriptors::RemoteWakeupSet);
+	DeviceFixtureOf<Adapter> fixture(SimDescriptors::RemoteWakeupSet);
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -83,8 +91,9 @@ void TestRemoteWakeupNotEnabled() {
 }
 
 
+template<typename Adapter>
 void TestEnableThenDisable() {
-	DeviceFixture fixture(SimDescriptors::RemoteWakeupSet);
+	DeviceFixtureOf<Adapter> fixture(SimDescriptors::RemoteWakeupSet);
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -106,8 +115,9 @@ void TestEnableThenDisable() {
 
 // A bus reset turns the remote wakeup flag off. The host has to enable it again after the reset, and the device answers the
 // status with the flag clear until then.
+template<typename Adapter>
 void TestBusResetClearsRemoteWakeup() {
-	DeviceFixture fixture(SimDescriptors::RemoteWakeupSet);
+	DeviceFixtureOf<Adapter> fixture(SimDescriptors::RemoteWakeupSet);
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 3, 1, 0x0000, 0)), ResultStatus::ok);
@@ -130,8 +140,9 @@ void TestBusResetClearsRemoteWakeup() {
 
 // A configuration that does not advertise remote wakeup refuses the feature: SET_FEATURE(DEVICE_REMOTE_WAKEUP) is a request
 // error (USB 2.0 9.4.9), the flag stays clear, and GET_STATUS keeps bit 1 clear.
+template<typename Adapter>
 void TestRemoteWakeupNotAdvertised() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -147,9 +158,10 @@ void TestRemoteWakeupNotAdvertised() {
 }
 
 
+template<typename Adapter>
 void TestSuspendFromAddressAndDefault() {
 	// The device can be suspended in any state with an address or the default one, and it returns to that state.
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -170,12 +182,19 @@ void TestSuspendFromAddressAndDefault() {
 }
 
 
+template<typename Adapter>
+void RunAll() {
+	TestRemoteWakeupEnabled<Adapter>();
+	TestRemoteWakeupNotEnabled<Adapter>();
+	TestEnableThenDisable<Adapter>();
+	TestBusResetClearsRemoteWakeup<Adapter>();
+	TestRemoteWakeupNotAdvertised<Adapter>();
+	TestSuspendFromAddressAndDefault<Adapter>();
+}
+
+
 int main() {
-	TestRemoteWakeupEnabled();
-	TestRemoteWakeupNotEnabled();
-	TestEnableThenDisable();
-	TestBusResetClearsRemoteWakeup();
-	TestRemoteWakeupNotAdvertised();
-	TestSuspendFromAddressAndDefault();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestPowerState");
 }

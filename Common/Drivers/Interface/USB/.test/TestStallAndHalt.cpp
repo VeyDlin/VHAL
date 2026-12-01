@@ -2,6 +2,7 @@
 #include "DeviceFixture.h"
 #include "Descriptors.h"
 #include "SimAssert.h"
+#include "ScriptedFsdevAdapter.h"
 #include "SimHost.h"
 #include <array>
 #include <span>
@@ -10,10 +11,15 @@
 // the transfer, reports through GET_STATUS, and clears with the data toggle back at DATA0.
 
 
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
+
+
 namespace {
 
 
-void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
+template<typename Sim>
+void ExpectIn(Sim& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::ok);
@@ -21,15 +27,17 @@ void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<co
 }
 
 
-void ExpectStall(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
+template<typename Sim>
+void ExpectStall(Sim& sim, const USBSetupBytes& setup) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::accessError);
 }
 
 
+template<typename Adapter>
 void TestUnansweredRequestsStall() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -59,8 +67,9 @@ void TestUnansweredRequestsStall() {
 }
 
 
+template<typename Adapter>
 void TestEndpointHaltAndDataToggle() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 5, 5, 0x0000, 0)), ResultStatus::ok);
@@ -115,8 +124,9 @@ void TestEndpointHaltAndDataToggle() {
 }
 
 
+template<typename Adapter>
 void TestEndpointZeroAndUnownedHalts() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -170,9 +180,16 @@ void TestEndpointZeroAndUnownedHalts() {
 }
 
 
+template<typename Adapter>
+void RunAll() {
+	TestUnansweredRequestsStall<Adapter>();
+	TestEndpointHaltAndDataToggle<Adapter>();
+	TestEndpointZeroAndUnownedHalts<Adapter>();
+}
+
+
 int main() {
-	TestUnansweredRequestsStall();
-	TestEndpointHaltAndDataToggle();
-	TestEndpointZeroAndUnownedHalts();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestStallAndHalt");
 }
