@@ -1429,8 +1429,9 @@ private:
 
 
 	// Removes the head request, and runs its handler. The queue is changed first, so a handler can queue a request. The reply is read
-	// before the handler runs, and the handler gets its own copy. A request whose reply is not stored (a single reply that never parsed,
-	// or rows and a visit with a row that did not parse) ends with invalidData.
+	// before the handler runs. The handler gets that pointer, not a copy: it points into the slot that PopHead has freed, so the handler
+	// reads the reply before it queues a request, which may reuse the slot. A request whose reply is not stored (a single reply that
+	// never parsed, or rows and a visit with a row that did not parse) ends with invalidData.
 	void FinishHead() {
 		Request& head = *queue.Front();
 		AtStatus outcome = head.status;
