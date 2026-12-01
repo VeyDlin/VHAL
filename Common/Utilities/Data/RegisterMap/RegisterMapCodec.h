@@ -1,7 +1,7 @@
 #pragma once
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/ByteOrderCodec.h>
-#include <Utilities/Data/RegisterMap/RegisterTypes.h>
+#include <Utilities/Data/RegisterMap/RegisterMapShape.h>
 #include <array>
 #include <cstddef>
 #include <span>

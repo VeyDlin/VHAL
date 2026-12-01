@@ -4,7 +4,7 @@
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapList.h>
-#include <Utilities/Data/RegisterMap/RegisterTypes.h>
+#include <Utilities/Data/RegisterMap/RegisterMapShape.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <concepts>

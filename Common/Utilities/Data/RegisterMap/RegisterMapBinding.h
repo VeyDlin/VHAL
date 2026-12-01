@@ -6,7 +6,7 @@
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Data/RegisterMap/RegisterMapSources.h>
-#include <Utilities/Data/RegisterMap/RegisterTypes.h>
+#include <Utilities/Data/RegisterMap/RegisterMapShape.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>

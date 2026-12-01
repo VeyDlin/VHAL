@@ -5,7 +5,7 @@
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterMapRemote.h>
-#include <Utilities/Data/RegisterMap/RegisterTypes.h>
+#include <Utilities/Data/RegisterMap/RegisterMapShape.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
