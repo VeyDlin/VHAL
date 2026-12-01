@@ -21,6 +21,11 @@ vhal_headers(
   INCLUDES
     "${VHAL_ROOT}/Common")
 
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Compensation/Cogging/Cogging.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")
+
 vhal_check(CheckWikiSnippets.cmake)
 
 vhal_size(SizeProfiles.cmake)
