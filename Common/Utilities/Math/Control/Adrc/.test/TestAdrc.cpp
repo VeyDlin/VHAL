@@ -19,8 +19,9 @@
 //   first order (K = 3000):  |y - r + a^K| <= h a^(K-1) S1, S1 = 89 >= sum_j a^(-j) |kp e1_j + e2_j|;
 // the observer error e_j is its own Euler recurrence, independent of u, with a_o = 1 - h wo. The sums are evaluated over that
 // recurrence (884.4 and 88.4). The transients are 4.14e-8 and 2.95e-7, and the forcing bounds 7.0e-9 and 2.6e-8, so the total bounds are
-// 4.8e-8 and 3.2e-7, below the double tolerance 1e-6. The float results are limited by the float rounding (about 3e-6 to 6e-6 at run end,
-// measured, not derived), and the float tolerance 1e-3 is the allowance for that rounding.
+// 4.8e-8 and 3.2e-7, below the double tolerance 1e-6. The float results are limited by the float rounding: the measured run-end error is
+// about 3e-6 to 6e-6, and the float tolerance follows from the rounding model: each tick adds at most one float epsilon of error at a
+// state scale of 1, so the longest run (4000 ticks) accumulates at most 4000 eps, about 4.8e-4.
 //
 // Reference: the bandwidth parameterisation of Gao (2003) for the observer (characteristic (s + wo)^3 second order, (s + wo)^2 first
 // order) and the closed loop (s + wc)^2 and (s + wc). Coefficients are derived in the Adrc.h header from the characteristic polynomials.
@@ -32,7 +33,7 @@ namespace {
 template<typename T>
 constexpr T Tolerance() {
 	if constexpr (std::is_same_v<T, float>) {
-		return T(1e-3);
+		return T(4000) * std::numeric_limits<T>::epsilon();
 	} else {
 		return T(1e-6);
 	}
