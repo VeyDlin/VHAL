@@ -4,9 +4,10 @@
 
 | Block | Page | Does |
 |---|---|---|
-| `Friction` | [Friction](Friction.md) | The static friction torque: a Coulomb sign term with a linear band near zero speed, and a viscous term |
+| `Friction` | [Friction](Friction.md) | The static friction torque: a Coulomb sign term with a linear band near zero speed, a viscous term, the Stribeck curve, and the LuGre bristle |
 | `Gravity` | [Gravity](Gravity.md) | The gravity torque of one link about its joint, as a function of its angle in turns |
 | `Cogging` | [Cogging](Cogging.md) | An anti-cogging table over one turn, read by linear interpolation, with an optional learning mode |
+| `Repetitive` | [Repetitive](Repetitive.md) | A plug-in repetitive correction of a periodic error: a memory of one period, a moving-average filter, and a learning gain |
 
 The equation of the friction block is in [Models/Friction](../Models/Friction.md), shared with the plant's rotor.
 
