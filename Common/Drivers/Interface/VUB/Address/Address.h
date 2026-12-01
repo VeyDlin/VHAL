@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Interface/VUB/Address/Contract.h>
+#include <Drivers/Interface/VUB/Address/Values.h>
 #include <Drivers/Interface/VUB/Meta.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
@@ -32,9 +33,48 @@ public:
 	using Busy = bool (*)(uint8 peer);
 
 
+	// The handle of Table(): enters and forgets nodes by address and by reference. Everyone is the all-ones target (Broadcast only).
+	class Handle {
+	public:
+		explicit Handle(Address& owner) : block(owner) {}
+
+
+		// Enters a node and returns its reference. busy when the table is full; invalidParameter for an address already used.
+		Result<PeerRef> Add(const Node<Width>& node) {
+			Result<uint8> index = block.Add(std::span<const uint8>(node.address));
+			if (index.IsErr()) {
+				return index.Error();
+			}
+
+			return block.RefOf(index.Value());
+		}
+
+
+		// Frees the entry the reference names. notFound for a reference whose entry was freed (its generation has moved on).
+		ResultStatus Forget(PeerRef ref) {
+			Result<uint8> index = block.IndexOf(ref);
+			if (index.IsErr()) {
+				return index.Error();
+			}
+
+			return block.Remove(index.Value());
+		}
+
+
+		PeerRef Everyone() const requires (Broadcast) {
+			return PeerRef{noPeer, 0};
+		}
+
+
+	private:
+		Address& block;
+	};
+
+
 private:
 	uint8 table[Peers][Width] = {};
 	bool used[Peers] = {};
+	uint8 generation[Peers] = {};
 	bool heardSet[Peers] = {};
 	uint32 heardUs[Peers] = {};
 	uint8 own[Width] = {};
@@ -251,7 +291,23 @@ public:
 		}
 
 		used[peer] = false;
+		generation[peer]++;
 		return ResultStatus::ok;
+	}
+
+
+	Handle Table() {
+		return Handle(*this);
+	}
+
+
+	// The index a reference names. notFound when the index is out of range, the entry is free, or the entry's generation has moved on.
+	Result<uint8> IndexOf(PeerRef ref) const {
+		if (ref.index >= Peers || !used[ref.index] || generation[ref.index] != ref.generation) {
+			return ResultStatus::notFound;
+		}
+
+		return ref.index;
 	}
 
 
@@ -284,6 +340,7 @@ public:
 				}
 
 				used[peer] = false;
+				generation[peer]++;
 				return peer;
 			}
 
@@ -350,6 +407,11 @@ private:
 		}
 
 		return true;
+	}
+
+
+	PeerRef RefOf(uint8 peer) const {
+		return PeerRef{peer, generation[peer]};
 	}
 
 
