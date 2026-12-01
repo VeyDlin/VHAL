@@ -346,6 +346,7 @@ public:
 	// The main loop call. Reads the clock, moves the staged packets (a concurrent stack with a staging ring), polls the link if it has Poll,
 	// applies the link's state, takes the received bytes and packets up the chain, runs the layers' Process, and sends. The receive handlers
 	// and the layers run outside any critical section.
+	template<std::size_t Port = 0>
 	void Process() {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
@@ -384,7 +385,7 @@ public:
 		}
 
 		if constexpr (hasLinkState) {
-			ApplyConnection<0>(now, false, HopOf<0>().linkRecord.Get().linkUp);
+			ApplyConnection<0>(now, false, HopOf<Port>().linkRecord.Get().linkUp);
 		}
 
 		// Without a send queue the staged packets go to the link in this call, so they wait for the connection as it is now applied.
@@ -410,6 +411,7 @@ public:
 
 	// Takes one received byte. Called from the receive interrupt of a byte-stream link. A full ring drops the byte and counts it. A
 	// framing that uses time gets the time of the byte from the clock, here, so the byte keeps the time it arrived at.
+	template<std::size_t Port = 0>
 	void Feed(uint8 byte) requires (streamLink) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
@@ -417,7 +419,7 @@ public:
 			}
 		}
 
-		auto& hop = HopOf<0>();
+		auto& hop = HopOf<Port>();
 		bool stored = false;
 		if constexpr (framingTimed) {
 			uint32 stamp = clockFn();
@@ -449,6 +451,7 @@ public:
 
 	// Takes one received packet. Called from the receive interrupt of a packet link. A packet longer than the receive buffer counts as too
 	// long; a packet that finds the queue full counts as queue full.
+	template<std::size_t Port = 0>
 	void FeedPacket(std::span<const uint8> packet) requires (!streamLink) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
@@ -456,7 +459,7 @@ public:
 			}
 		}
 
-		auto& hop = HopOf<0>();
+		auto& hop = HopOf<Port>();
 		ResultStatus status = hop.rxQueue.Push(packet, 0);
 		if (status == ResultStatus::messageTooLong) {
 			DropIsr(&DropState::tooLongIsr);
@@ -471,8 +474,9 @@ public:
 
 
 	// A copy of the counters. Present only when the stack counts its drops (CountDrops()).
+	template<std::size_t Port = 0>
 	DropCounters Drops() const requires (countDrops) {
-		const DropState& state = HopOf<0>().drops.Get();
+		const DropState& state = HopOf<Port>().drops.Get();
 		DropCounters snapshot;
 		static_cast<DropCounts&>(snapshot) = state;
 		snapshot.ringFull = state.ringFullIsr;
@@ -485,14 +489,16 @@ public:
 
 	// Whether the stack is connected: the link is up and no layer has declared the peer down, as of the last Process. Present only when the
 	// link reports its state or a layer reports its peer.
+	template<std::size_t Port = 0>
 	bool LinkUp() const requires (hasLinkState) {
-		return HopOf<0>().linkRecord.Get().connected;
+		return HopOf<Port>().linkRecord.Get().connected;
 	}
 
 
 	// How many times the connection went from up to down. Present only when LinkUp is.
+	template<std::size_t Port = 0>
 	uint16 LinkDowns() const requires (hasLinkState) {
-		return HopOf<0>().linkRecord.Get().downs;
+		return HopOf<Port>().linkRecord.Get().downs;
 	}
 
 
@@ -631,27 +637,30 @@ private:
 
 
 	// Counts one packet or byte the stack discarded, under its reason. A stack without CountDrops() counts nothing.
+	template<std::size_t Port = 0>
 	void Drop([[maybe_unused]] uint16 DropCounts::* field) {
 		if constexpr (countDrops) {
-			auto& hop = HopOf<0>();
+			auto& hop = HopOf<Port>();
 			CountDrop(hop.drops.Get().*field);
 		}
 	}
 
 
 	// Counts one byte or packet that the receive interrupt could not store, under its reason. A stack without CountDrops() counts nothing.
+	template<std::size_t Port = 0>
 	void DropIsr([[maybe_unused]] volatile uint16 DropState::* field) {
 		if constexpr (countDrops) {
-			auto& hop = HopOf<0>();
+			auto& hop = HopOf<Port>();
 			CountIsr(hop.drops.Get().*field);
 		}
 	}
 
 
 	// Counts the packets and bytes that a down discarded, or that were queued when the connection went down under Fail.
+	template<std::size_t Port = 0>
 	void DropLinkDown([[maybe_unused]] std::size_t amount) {
 		if constexpr (countDrops) {
-			auto& hop = HopOf<0>();
+			auto& hop = HopOf<Port>();
 			AddDrops(hop.drops.Get().linkDown, amount);
 		}
 	}
@@ -670,9 +679,10 @@ private:
 	// Whether a packet with no queue may be given to the link now, checked before any layer runs on it: the connection, the framed packet
 	// in progress and the gap of a stream link, and the link's Ready() of a packet link. An application packet waits for the connection
 	// under Down::Wait and is refused with noConnection under Down::Fail. A layer's own packet goes while only the peer is down.
+	template<std::size_t Port = 0>
 	ResultStatus DirectAdmit(bool own, uint32 now) {
 		if constexpr (hasLinkState) {
-			const LinkRecord& record = HopOf<0>().linkRecord.Get();
+			const LinkRecord& record = HopOf<Port>().linkRecord.Get();
 			bool up = own ? record.linkUp : record.connected;
 			// What the link has reported counts as well: a fall that Process has not read, or a link that reports itself down, refuses
 			// the packet at once. A return is not used until Process reads it. A link that does not report has nothing to read.
@@ -683,7 +693,7 @@ private:
 		}
 
 		if constexpr (streamLink && hasFraming) {
-			if (HopOf<0>().framedState.Get().valid) {
+			if (HopOf<Port>().framedState.Get().valid) {
 				return ResultStatus::busy;
 			}
 
@@ -704,6 +714,7 @@ private:
 
 	// The check of a packet from the application (Send, AppSend) before any layer runs: the send queue when there is one, otherwise the
 	// direct check.
+	template<std::size_t Port = 0>
 	ResultStatus AdmitApplication() {
 		if constexpr (sendQueued) {
 			if constexpr (hasLinkState) {
@@ -716,7 +727,7 @@ private:
 				return ResultStatus::busy;
 			}
 
-			if (HopOf<0>().control.Full()) {
+			if (HopOf<Port>().control.Full()) {
 				return ResultStatus::busy;
 			}
 
@@ -773,6 +784,7 @@ private:
 
 	// Gives a finished packet to the link in the call, with no send queue. A framed stream packet is written at once; the rest of it, when
 	// the link takes part of it, is written by Process. A packet link refuses with busy when the link does.
+	template<std::size_t Port = 0>
 	ResultStatus SendDirect(std::span<const uint8> packet, uint8 flags, bool own) {
 		uint32 now = ReadNow();
 		if (!Offer(packet, flags, now, own)) {
@@ -780,7 +792,7 @@ private:
 		}
 
 		if constexpr (streamLink && hasFraming) {
-			if (HopOf<0>().framedState.Get().valid) {
+			if (HopOf<Port>().framedState.Get().valid) {
 				WriteFramed(now);
 			}
 		}
@@ -883,12 +895,12 @@ private:
 	}
 
 
-	template<std::size_t From>
+	template<std::size_t From, std::size_t Port = 0>
 	std::span<uint8> StepBuffer() {
 		if constexpr (From % 2 == 0) {
-			return HopOf<0>().sendA.Span();
+			return HopOf<Port>().sendA.Span();
 		} else {
-			return HopOf<0>().sendB.Span();
+			return HopOf<Port>().sendB.Span();
 		}
 	}
 
@@ -985,6 +997,7 @@ private:
 	// Moves the staged packets to the control queue, oldest first, from Process in its own context. A packet that the control queue or a
 	// layer refuses as busy stays staged for the next call. Any other refusal is counted where it happens (SendFrom counts it, since the
 	// packet has no caller), and the packet is taken out. Under Fail, a packet drained while the connection is down is dropped and counted.
+	template<std::size_t Port = 0>
 	void DrainStaged([[maybe_unused]] uint32 now) {
 		std::span<const uint8> packet;
 		uint8 flags = 0;
@@ -994,7 +1007,7 @@ private:
 			}
 
 			if constexpr (sendQueued) {
-				if (HopOf<0>().control.Full()) {
+				if (HopOf<Port>().control.Full()) {
 					return;
 				}
 
@@ -1008,7 +1021,7 @@ private:
 			} else {
 				// Without a send queue the connection is checked first: a packet staged before a down under Fail is dropped and counted.
 				if constexpr (hasLinkState) {
-					if (whileDown == Down::Fail && !HopOf<0>().linkRecord.Get().connected) {
+					if (whileDown == Down::Fail && !HopOf<Port>().linkRecord.Get().connected) {
 						StagedPop();
 						DropLinkDown(1);
 						continue;
@@ -1081,6 +1094,7 @@ private:
 
 	// The counters as one value: the drop counters, the resends and peer restarts of the Reliable layer (zero when the chain has none, or
 	// it is not Counted), and the high-water marks (zero unless the stack is HighWater).
+	template<std::size_t Port = 0>
 	StackCounters Snapshot() const {
 		StackCounters snapshot;
 		if constexpr (countDrops) {
@@ -1089,8 +1103,8 @@ private:
 
 		CollectReliable<0>(snapshot);
 		if constexpr (highWater) {
-			snapshot.highWaterRing = HopOf<0>().highWaterState.Get().ring;
-			snapshot.highWaterControl = HopOf<0>().highWaterState.Get().control;
+			snapshot.highWaterRing = HopOf<Port>().highWaterState.Get().ring;
+			snapshot.highWaterControl = HopOf<Port>().highWaterState.Get().control;
 		}
 
 		return snapshot;
@@ -1112,9 +1126,10 @@ private:
 
 	// The high-water mark of the receive side: the fill of the receive ring on a byte-stream link, of the receive queue on a packet link.
 	// Nothing is built when the stack is not HighWater().
+	template<std::size_t Port = 0>
 	void NoteReceiveFill() {
 		if constexpr (highWater) {
-			auto& hop = HopOf<0>();
+			auto& hop = HopOf<Port>();
 			if constexpr (streamLink) {
 				RaiseHighWater(hop.highWaterState.Get().ring, ReceiveRingSize(hop));
 			} else {
@@ -1125,10 +1140,11 @@ private:
 
 
 	// The high-water mark of the control queue, after a packet was queued (status ok). Nothing is built when the stack is not HighWater().
+	template<std::size_t Port = 0>
 	void NoteControlFill(ResultStatus status) {
 		if constexpr (highWater && sendQueued) {
 			if (status == ResultStatus::ok) {
-				auto& hop = HopOf<0>();
+				auto& hop = HopOf<Port>();
 				RaiseHighWater(hop.highWaterState.Get().control, hop.control.Count());
 			}
 		}
@@ -1136,21 +1152,22 @@ private:
 
 
 	// Puts a finished packet on its lane: a queue, or the one bulk slot. The own lane is used only by a chain that has an own queue.
+	template<std::size_t Port = 0>
 	ResultStatus Stage(std::span<const uint8> packet, const Meta& meta, Lane lane) {
 		if constexpr (sendQueued) {
 			if constexpr (peersReport) {
 				if (lane == Lane::own) {
-					return HopOf<0>().ownQueue.Push(packet, meta.flags);
+					return HopOf<Port>().ownQueue.Push(packet, meta.flags);
 				}
 			}
 
 			if (lane == Lane::control) {
 				if constexpr (highWater) {
-					ResultStatus status = HopOf<0>().control.Push(packet, meta.flags);
+					ResultStatus status = HopOf<Port>().control.Push(packet, meta.flags);
 					NoteControlFill(status);
 					return status;
 				} else {
-					return HopOf<0>().control.Push(packet, meta.flags);
+					return HopOf<Port>().control.Push(packet, meta.flags);
 				}
 			}
 		} else {
@@ -1164,7 +1181,7 @@ private:
 		}
 
 		if constexpr (hasBulk) {
-			auto& hop = HopOf<0>();
+			auto& hop = HopOf<Port>();
 			CopyBytes(hop.held.Span().data(), packet.data(), packet.size());
 			hop.heldState.Get().length = static_cast<uint16>(packet.size());
 			hop.heldState.Get().flags = meta.flags;
@@ -1541,7 +1558,7 @@ private:
 	// The send of a layer's packet, from its outbox. The check comes before the layers below run on it: a busy queue, a frame in progress,
 	// the gap or Ready refuse the packet with nothing taken. In a chain with a layer that declares its peer (peersReport), every layer's
 	// packets go on the own lane, which is the chain's property; in any other chain they go on the control lane.
-	template<std::size_t Index>
+	template<std::size_t Index, std::size_t Port = 0>
 	ResultStatus LayerSend(std::span<const uint8> packet, const MetaType& meta) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
@@ -1562,18 +1579,18 @@ private:
 		}
 
 		if constexpr (hasLinkState) {
-			if (whileDown == Down::Fail && !HopOf<0>().linkRecord.Get().linkUp) {
+			if (whileDown == Down::Fail && !HopOf<Port>().linkRecord.Get().linkUp) {
 				return ResultStatus::noConnection;
 			}
 		}
 
 		if constexpr (sendQueued) {
 			if constexpr (peersReport) {
-				if (HopOf<0>().ownQueue.Full()) {
+				if (HopOf<Port>().ownQueue.Full()) {
 					return ResultStatus::busy;
 				}
 			} else {
-				if (HopOf<0>().control.Full()) {
+				if (HopOf<Port>().control.Full()) {
 					return ResultStatus::busy;
 				}
 			}
@@ -1849,6 +1866,7 @@ private:
 	// Gives one packet to the link. On a byte-stream link the packet is framed into the framed buffer, and WriteFramed sends it; own says
 	// whether the packet is a layer's own, which may go on while the peer is down. A framing that uses time may first ask to wait for the
 	// gap: then the packet stays where it is, and the call returns false. Returns false too when a packet link is busy.
+	template<std::size_t Port = 0>
 	bool Offer(std::span<const uint8> packet, uint8 flags, uint32 now, [[maybe_unused]] bool own) {
 		if constexpr (streamLink) {
 			if constexpr (hasFraming) {
@@ -1860,13 +1878,13 @@ private:
 
 				Meta meta{};
 				meta.flags = flags;
-				Result<std::size_t> length = std::get<framingIndex>(blocks).Frame(meta, packet, HopOf<0>().framed.Span());
+				Result<std::size_t> length = std::get<framingIndex>(blocks).Frame(meta, packet, HopOf<Port>().framed.Span());
 				if (length.IsErr()) {
 					Drop(&DropCounts::sendError);
 					return true;
 				}
 
-				auto& hop = HopOf<0>();
+				auto& hop = HopOf<Port>();
 				hop.framedState.Get().length = static_cast<uint16>(length.Value());
 				hop.framedState.Get().sent = 0;
 				hop.framedState.Get().valid = true;
@@ -1897,9 +1915,10 @@ private:
 
 	// Writes the rest of the framed packet. Returns true when the packet is complete, false when the link took less than the rest. A framing
 	// that uses time is told how many bytes the link took, so it can keep the gap after them.
+	template<std::size_t Port = 0>
 	bool WriteFramed(uint32 now) {
 		if constexpr (streamLink && hasFraming) {
-			auto& hop = HopOf<0>();
+			auto& hop = HopOf<Port>();
 			FramedState& state = hop.framedState.Get();
 			std::span<const uint8> rest = std::span<const uint8>(hop.framed.Span()).subspan(state.sent, state.length - state.sent);
 			Result<std::size_t> written = link->Write(rest);
@@ -1936,7 +1955,7 @@ private:
 	}
 
 
-	template<std::size_t Index>
+	template<std::size_t Index, std::size_t Port = 0>
 	std::size_t PullFrom(std::size_t room) {
 		if constexpr (Index >= count) {
 			return 0;
@@ -1944,14 +1963,14 @@ private:
 			using Entry = std::tuple_element_t<Index, Tuple>;
 			if constexpr (Entry::kind == BlockKind::layer && Entry::MakesBulk()) {
 				static_assert(Index + HeldState::pulledSlot <= 255, "the chain has too many layers for the bulk slot to keep a producer's index");
-				if (HopOf<0>().heldState.Get().slot >= HeldState::pulledSlot) {
+				if (HopOf<Port>().heldState.Get().slot >= HeldState::pulledSlot) {
 					// The walk passes the layers below the producer of the waiting packet without asking them, and offers the packet at the producer.
-					if (HopOf<0>().heldState.Get().slot == HeldState::pulledSlot + Index) {
+					if (HopOf<Port>().heldState.Get().slot == HeldState::pulledSlot + Index) {
 						return OfferPulled<Index>(room);
 					}
 				} else {
 					MetaType meta{};
-					std::span<uint8> out = HopOf<0>().pulled.Span();
+					std::span<uint8> out = HopOf<Port>().pulled.Span();
 					Result<std::size_t> produced = std::get<Index>(blocks).Next(meta, out);
 					if (produced.IsOk()) {
 						if (produced.Value() > out.size()) {
@@ -1963,7 +1982,7 @@ private:
 							}
 
 							if (status == ResultStatus::busy) {
-								HeldState& waiting = HopOf<0>().heldState.Get();
+								HeldState& waiting = HopOf<Port>().heldState.Get();
 								waiting.length = static_cast<uint16>(produced.Value());
 								waiting.flags = meta.flags;
 								waiting.slot = static_cast<uint8>(HeldState::pulledSlot + Index);
@@ -1988,12 +2007,12 @@ private:
 
 	// Offers the packet that waits in the pulled slot to the blocks below its producer. Busy keeps it for the next call. Any other answer takes
 	// it out: ok puts it in the held slot, and a refusal was counted by the block that gave it, so the packet is dropped.
-	template<std::size_t Index>
+	template<std::size_t Index, std::size_t Port = 0>
 	std::size_t OfferPulled(std::size_t room) {
-		HeldState& waiting = HopOf<0>().heldState.Get();
+		HeldState& waiting = HopOf<Port>().heldState.Get();
 		MetaType meta{};
 		meta.flags = waiting.flags;
-		ResultStatus status = SendFrom<Index + 1>(HopOf<0>().pulled.Span().first(waiting.length), meta, Lane::bulk, false);
+		ResultStatus status = SendFrom<Index + 1>(HopOf<Port>().pulled.Span().first(waiting.length), meta, Lane::bulk, false);
 		if (status == ResultStatus::busy) {
 			return 0;
 		}
@@ -2013,26 +2032,27 @@ private:
 	// refused it, so one call stops within PerProcess packets. Nothing is offered while the link is down. While only the peer is down, the
 	// layers' own packets go, and the control and bulk packets wait. A framed packet that is partly written goes on only when it is a
 	// layer's own while the peer is down.
+	template<std::size_t Port = 0>
 	void Egress(uint32 now) {
 		std::size_t sentPackets = 0;
 		while (sentPackets < perProcess) {
 			// Without a peer report the connection is the link, so one state is read.
 			bool connected = true;
 			if constexpr (peersReport) {
-				if (!HopOf<0>().linkRecord.Get().linkUp) {
+				if (!HopOf<Port>().linkRecord.Get().linkUp) {
 					return;
 				}
 
-				connected = HopOf<0>().linkRecord.Get().connected;
+				connected = HopOf<Port>().linkRecord.Get().connected;
 			} else if constexpr (hasLinkState) {
-				if (!HopOf<0>().linkRecord.Get().connected) {
+				if (!HopOf<Port>().linkRecord.Get().connected) {
 					return;
 				}
 			}
 
 			if constexpr (streamLink && hasFraming) {
-				if (HopOf<0>().framedState.Get().valid) {
-					if (!connected && !HopOf<0>().framedState.Get().own) {
+				if (HopOf<Port>().framedState.Get().valid) {
+					if (!connected && !HopOf<Port>().framedState.Get().own) {
 						return;
 					}
 
@@ -2048,12 +2068,12 @@ private:
 			uint8 flags = 0;
 			if constexpr (sendQueued) {
 				if constexpr (peersReport) {
-					if (HopOf<0>().ownQueue.Front(packet, flags) == ResultStatus::ok) {
+					if (HopOf<Port>().ownQueue.Front(packet, flags) == ResultStatus::ok) {
 						if (!Offer(packet, flags, now, true)) {
 							return;
 						}
 
-						HopOf<0>().ownQueue.Pop();
+						HopOf<Port>().ownQueue.Pop();
 						sentPackets++;
 						continue;
 					}
@@ -2065,31 +2085,31 @@ private:
 			}
 
 			if constexpr (sendQueued) {
-				if (HopOf<0>().control.Front(packet, flags) == ResultStatus::ok) {
+				if (HopOf<Port>().control.Front(packet, flags) == ResultStatus::ok) {
 					if (!Offer(packet, flags, now, false)) {
 						return;
 					}
 
-					HopOf<0>().control.Pop();
+					HopOf<Port>().control.Pop();
 					sentPackets++;
 					continue;
 				}
 			}
 
 			if constexpr (hasBulk) {
-				if (HopOf<0>().heldState.Get().slot == HeldState::heldSlot) {
-					std::span<const uint8> bulk(HopOf<0>().held.Span().data(), HopOf<0>().heldState.Get().length);
-					if (!Offer(bulk, HopOf<0>().heldState.Get().flags, now, false)) {
+				if (HopOf<Port>().heldState.Get().slot == HeldState::heldSlot) {
+					std::span<const uint8> bulk(HopOf<Port>().held.Span().data(), HopOf<Port>().heldState.Get().length);
+					if (!Offer(bulk, HopOf<Port>().heldState.Get().flags, now, false)) {
 						return;
 					}
 
-					HopOf<0>().heldState.Get().slot = HeldState::emptySlot;
+					HopOf<Port>().heldState.Get().slot = HeldState::emptySlot;
 					sentPackets++;
 					continue;
 				}
 
 				std::size_t dropped = PullBulk(perProcess - sentPackets);
-				if (dropped == 0 && HopOf<0>().heldState.Get().slot != HeldState::heldSlot) {
+				if (dropped == 0 && HopOf<Port>().heldState.Get().slot != HeldState::heldSlot) {
 					return;
 				}
 
