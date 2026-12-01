@@ -21,19 +21,19 @@
 // The check of the closed loop is against the same loop on a frictionless rotor. With the compensation the friction is cancelled at each
 // tick, so the compensated loop must follow the frictionless loop, and without it the two must differ.
 //
-// Bounds, derived before the run.
-// 1. The residual of the compensation against the plant's friction, at every tick and both signs. With no band, the compensation's sign is
-//    the plant's sign, including zero, so the residual is the float rounding of the viscous and Coulomb terms: the speed is at most
-//    10 rad/s = 1.6 turns/s and the viscous term at most 0.2 N m, each with a relative rounding of 2^-24 (6e-8), and the coefficient
-//    0.02 x 2 pi rounds once more. The total is at most about 6e-8 N m, and the check allows 1e-6 N m.
-// 2. The compensation is sampled once per tick at the tick's speed, while the plant's friction follows the speed within the tick. The
-//    mismatch inside a tick is b |dw| + 2 c (the second term only in the tick where the speed crosses zero). The speed rises at most
-//    about 200 rad/s^2 (the PI output is at most about 2 N m against J = 0.01), so |dw| <= 0.2 rad/s per tick and b |dw| <= 0.004 N m.
-//    The mismatch torque is therefore at most 0.1 N m, sustained only in the crossing ticks, against the uncompensated friction of
-//    0.1 N m sustained over the reversal. The check asks that the compensated loop's distance from the frictionless loop is at most a
-//    quarter of the uncompensated loop's distance. The ratio is a comparison of the two loops, not a closed-form bound.
-// 3. The friction changes the speed of the uncompensated loop by a difference of at least 1e-2 rad/s from the frictionless loop. The
-//    check is a presence check, not an estimate of the size.
+// Checks, with their status stated.
+// 1. Bound, derived before the run. The residual of the compensation against the plant's friction, at every tick and both signs. With
+//    no band, the compensation's sign is the plant's sign, including zero, so the residual is the float rounding of the viscous and
+//    Coulomb terms: the speed is at most 10 rad/s = 1.6 turns/s and the viscous term at most 0.2 N m, each with a relative rounding of
+//    2^-24 (6e-8), and the coefficient 0.02 x 2 pi rounds once more. The total is at most about 6e-8 N m, and the check allows 1e-6 N m.
+// 2. Requirement, not a derived bound. The compensation is sampled once per tick at the tick's speed, while the plant's friction follows
+//    the speed within the tick: the mismatch torque is at most 0.1 N m, in the crossing ticks only, against the uncompensated friction of
+//    0.1 N m over the reversal. From that the check asks that the compensated loop's distance from the frictionless loop is at most 25 %
+//    of the uncompensated loop's distance, so that the compensation removes at least 75 % of the friction-induced distance at reversal.
+//    The 0.25 ratio is a stated requirement invariant of this test. It is not derived from the equations: a closed-loop derivation of the
+//    distance is out of this track's scope, and the ratio is never presented as a bound.
+// 3. Presence check, not a bound. The friction changes the speed of the uncompensated loop by at least 1e-2 rad/s from the frictionless
+//    loop, so that the comparison of checks 2 has a difference to measure. It is not an estimate of the size.
 namespace {
 
 
