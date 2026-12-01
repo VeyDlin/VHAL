@@ -32,3 +32,5 @@ vhal_fail(
     "${VHAL_ROOT}/Common")
 
 vhal_size(size/size.cmake)
+
+vhal_check(ClientAlone.cmake)
