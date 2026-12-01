@@ -64,12 +64,40 @@ void Loop(float measured, float command) {
 | `.Process(Q)` | The process noise `Q`, N by N. It follows `Transition` | N |
 | `.Measurement(H, R)` | The measurement matrix `H`, M by N, and the measurement noise `R`: a number for one measurement (M = 1), or an M by M matrix. It follows `Process` | M |
 | `.Control(B)` | The control matrix `B`, N by K. It follows `Measurement`, and it is set once | K |
+| `.JosephForm()` | The Joseph covariance update, set once. It follows `Measurement` | |
 
 The steps are typed: each returns a type that carries the sizes it has fixed, so a `Process` cannot precede a `Transition`, and a
 matrix of the wrong width does not match the `Measurement` step. The filter is defined by a lambda that returns the builder, as in the
 examples above.
 
-The Joseph covariance form and the steady-state gain are not provided by this block.
+The steady-state gain is not provided by this block.
+
+## Joseph covariance form
+
+`JosephForm()` takes the covariance update `P = (I - K H) P- (I - K H)' + K R K'` in place of `P = (I - K H) P-`. It stays symmetric and
+positive semidefinite in finite precision, where the standard form can lose both. The equation is eq. (5c) of arXiv:1702.08061 (Roth et
+al., "The Ensemble Kalman Filter: A Signal Processing Perspective"), as restated there, citing Bucy and Joseph, "Filtering for Stochastic
+Processes with Applications to Guidance" (1968). The original was not read. With the optimal gain the two forms are equal.
+
+```cpp
+#include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
+
+using Stable = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<float>()
+		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
+		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
+		.Measurement(Matrix<1, 2, float>{{1.0f, 0.0f}}, 0.01f)
+		.Control(Matrix<2, 1, float>{{0.0f, 0.01f}})
+		.JosephForm();
+}>;
+
+Stable stable;
+
+void Loop(float measured, float command) {
+	stable.Predict(ColumnVector<1, float>{{command}});
+	stable.Update(measured);
+}
+```
 
 ## Members
 
@@ -140,6 +168,7 @@ the RAM is the instance: the state, the covariance, the gain and the two noise m
 |---------------|---------------:|--------------:|----------------:|---------------:|
 | No control input | 788 | 52 | 4324 | 52 |
 | With a control input | 920 | 56 | 4396 | 56 |
+| With a control input and the Joseph form | 1128 | 56 | 4568 | 56 |
 
 The per-tick work is the matrix products of the two steps, with a single reciprocal for one measurement. There is no `exp` and no libm
 call on this path.
