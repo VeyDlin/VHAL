@@ -112,7 +112,7 @@ public:
 		}
 
 		storage.Data()[writeSlot] = inElement;
-		cursor.template Produce<BufferSize>(writeSlot, 1);
+		cursor.template ProduceOne<BufferSize>(writeSlot);
 		LeaveSection();
 
 		return ResultStatus::ok;
@@ -136,7 +136,7 @@ public:
 		}
 
 		fill(storage.Data()[writeSlot]);
-		cursor.template Produce<BufferSize>(writeSlot, 1);
+		cursor.template ProduceOne<BufferSize>(writeSlot);
 		LeaveSection();
 
 		return ResultStatus::ok;
@@ -202,7 +202,7 @@ public:
 		}
 
 		storage.Data()[writeSlot] = inElement;
-		cursor.template Produce<BufferSize>(writeSlot, 1);
+		cursor.template ProduceOne<BufferSize>(writeSlot);
 		LeaveSection();
 		return true;
 	}
@@ -224,7 +224,7 @@ public:
 		}
 
 		outElement = storage.Data()[readSlot];
-		cursor.template Consume<BufferSize>(readSlot, 1);
+		cursor.template ConsumeOne<BufferSize>(readSlot);
 		LeaveSection();
 		return true;
 	}
@@ -246,7 +246,7 @@ public:
 		}
 
 		ElementType data = storage.Data()[readSlot];
-		cursor.template Consume<BufferSize>(readSlot, 1);
+		cursor.template ConsumeOne<BufferSize>(readSlot);
 		LeaveSection();
 
 		return data;

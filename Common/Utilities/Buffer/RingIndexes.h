@@ -142,6 +142,14 @@ public:
 	}
 
 
+	// The slot after index, in a ring of Slots slots, for the single-element paths: the last slot wraps to 0. The compare comes before the
+	// add, so the add never passes the last slot.
+	template <uint16 Slots>
+	static uint16 Next(uint16 index) {
+		return index == static_cast<uint16>(Slots - 1) ? 0 : static_cast<uint16>(index + 1);
+	}
+
+
 	// The count of elements held. A snapshot: both indexes are read.
 	uint16 Size([[maybe_unused]] uint16 capacity) const {
 		if constexpr (Concurrent) {
@@ -210,7 +218,7 @@ public:
 		if constexpr (Concurrent) {
 			constexpr uint16 slots = SlotCount(Capacity);
 			writeSlot = indexes.head.load(std::memory_order_relaxed);
-			return AdvanceIn<slots>(writeSlot, 1) == LoadPublished(indexes.tail);
+			return Next<slots>(writeSlot) == LoadPublished(indexes.tail);
 		} else {
 			uint16 used = indexes.size;
 			writeSlot = AdvanceIn<Capacity>(indexes.readIndex, used);
@@ -311,6 +319,28 @@ public:
 		} else {
 			indexes.readIndex = AdvanceIn<slots>(readSlot, count);
 			indexes.size = static_cast<uint16>(indexes.size - count);
+		}
+	}
+
+
+	// Publishes one element written at writeSlot, which Full returned. The singleWriter form wraps with Next.
+	template <uint16 Capacity>
+	_AInline void ProduceOne(uint16 writeSlot) {
+		if constexpr (Concurrent) {
+			StorePublished(indexes.head, Next<SlotCount(Capacity)>(writeSlot));
+		} else {
+			Produce<Capacity>(writeSlot, 1);
+		}
+	}
+
+
+	// Releases one element at readSlot, which Empty returned. The data of it must be read first.
+	template <uint16 Capacity>
+	_AInline void ConsumeOne(uint16 readSlot) {
+		if constexpr (Concurrent) {
+			StorePublished(indexes.tail, Next<SlotCount(Capacity)>(readSlot));
+		} else {
+			Consume<Capacity>(readSlot, 1);
 		}
 	}
 
