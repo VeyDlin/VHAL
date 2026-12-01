@@ -224,7 +224,7 @@ public:
 	}
 
 
-	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The inline
+	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The
 	// per-element form of Pop().
 	bool TryPop(ElementType& outElement) {
 		EnterSection();

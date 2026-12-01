@@ -47,11 +47,11 @@ if (result.IsOk()) {
 ## RingBuffer
 
 ```cpp
-template<typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked>
+template<typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked, RingMarks Marks = RingMarks::none>
 class RingBuffer;
 ```
 
-A fixed-capacity circular (ring) buffer of `BufferSize` elements. When full, `Push` returns `ResultStatus::filled` rather than overwriting old data. Supports transactional reads via `MarkRead` / `CommitReads` / `RollbackReads`, which let you peek at data and only remove it once processing succeeds.
+A fixed-capacity circular (ring) buffer of `BufferSize` elements. When full, `Push` returns `ResultStatus::filled` rather than overwriting old data. With `Marks = RingMarks::transactional` the ring supports transactional reads via `MarkRead` / `CommitReads` / `RollbackReads`, which let you peek at data and only remove it once processing succeeds. A ring with `RingMarks::none`, the default, has none of these members.
 
 `Policy` is the storage policy of the ring (see [Storage](#storage)). It defaults to `Memory::Inside`, so `RingBuffer<T, N>` keeps the elements in the object. `Access` is the access mode (see [Access Modes](#access-modes)). It defaults to `RingAccess::locked`.
 
@@ -83,7 +83,7 @@ buf.Push(&value);
 
 Bulk calls copy up to the free space (`Push(std::span<const ElementType>)`) or up to the size of the output span (`Pop(std::span<ElementType>)`) and return the count copied. In locked mode the whole copy runs in one critical section.
 
-`TryPush(element)` and `TryPop(element)` are the per-element forms for a hot path: they return a `bool` instead of a `Result`, `TryPop` takes the element into a reference, and both are inline. `TryPush` returns false when the ring is full or not ready, and `TryPop` returns false when the ring is empty or marked reads are uncommitted.
+`TryPush(element)` and `TryPop(element)` are the per-element forms for a hot path: they return a `bool` instead of a `Result`, and `TryPop` takes the element into a reference. `TryPush` is inline; `TryPop` is an ordinary function. `TryPush` returns false when the ring is full or not ready, and `TryPop` returns false when the ring is empty or marked reads are uncommitted.
 
 ```cpp
 RingBuffer<uint8, 16> ring;
@@ -291,11 +291,11 @@ The last four rows exist only in a ring with `RingMarks::transactional`.
 | `Push(const ElementType&)` | `ResultStatus` | Push element by const reference; the element is copied once, into its slot. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(const ElementType*)` | `ResultStatus` | Push element by pointer. Returns `ResultStatus::error` if null, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). |
-| `TryPush(const ElementType)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
+| `TryPush(const ElementType&)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
 | `Emplace(fill)` | `ResultStatus` | Build the element in its free slot: `fill` receives an `ElementType&`, and the slot is published when it returns. Returns `ResultStatus::filled` if full (`fill` is not called), `ResultStatus::notReady` if the storage is not ready. Locked and callerLocked only. See [Members by Mode](#members-by-mode). |
 | `Pop()` | `Result<ElementType>` | Remove and return the oldest element. Returns `ResultStatus::empty` if empty, and `ResultStatus::busy` (nothing removed) while elements are marked by `MarkRead`; call `CommitReads` or `RollbackReads` first. |
 | `Pop(std::span<ElementType>)` | `uint16` | Remove up to `out.size()` oldest elements into `out`. Returns the count, 0 while elements are marked. |
-| `TryPop(ElementType&)` | `bool` | Remove the oldest element into the reference. Returns false when the ring is empty or marked reads are uncommitted. Inline. |
+| `TryPop(ElementType&)` | `bool` | Remove the oldest element into the reference. Returns false when the ring is empty or marked reads are uncommitted. |
 | `Front()` | `const ElementType*` | The oldest element in place, or `nullptr` when empty. See [Pointer Lifetime](#pointer-lifetime). |
 | `Peek()` | `Result<ElementType>` | Return the oldest element without removing it. Returns `ResultStatus::empty` if empty. |
 | `Peek(index)` | `const ElementType*` | The element at `index` (0 = oldest) in place, or `nullptr` when `index` is not held. |
