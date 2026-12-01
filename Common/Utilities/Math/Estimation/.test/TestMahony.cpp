@@ -234,6 +234,10 @@ int main() {
 			single.Update(ColumnVector<3, float>{{ 0.0f, 0.0f, 0.0f }}, ColumnVector<3, float>{{ 0.0f, 0.0f, 1.0f }}, 1e-3f);
 		}
 		VHAL_CHECK(ErrorAngle(single.Attitude()) < 5e-3);
+
+		// A positive double gain that is below the float range would be stored as zero, which silences the accelerometer: it is refused.
+		VHAL_CHECK_EQ(single.SetGains(1e-50, 0.0), ResultStatus::invalidParameter);
+		VHAL_CHECK_NEAR(single.ProportionalGain(), 1.0f, 0.0);
 	}
 
 	return VhalCheck::Finish("TestMahony");

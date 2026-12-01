@@ -242,7 +242,8 @@ public:
 
 
 	// The gains. A proportional gain that is not above zero, a negative integral gain, a NaN, and an integral gain without the GyroBias
-	// module are refused with invalidParameter. An infinite gain is refused with outOfRange. The old gains stay (R1).
+	// module are refused with invalidParameter, and so is a proportional gain that is above zero in F but rounds to zero in the filter's
+	// type. An infinite gain is refused with outOfRange. A refused value keeps the old gains.
 	template<std::floating_point F>
 	ResultStatus SetGains(F proportionalGain, F integralGain) {
 		if (!(proportionalGain > F(0)) || !(integralGain >= F(0))) {
@@ -254,7 +255,11 @@ public:
 		if (!Setters::ValueFits<Type>(proportionalGain) || !Setters::ValueFits<Type>(integralGain)) {
 			return ResultStatus::outOfRange;
 		}
-		proportional = static_cast<Type>(proportionalGain);
+		const Type storedProportional = static_cast<Type>(proportionalGain);
+		if (!(storedProportional > Type(0))) {
+			return ResultStatus::invalidParameter;
+		}
+		proportional = storedProportional;
 		integral = static_cast<Type>(integralGain);
 		return ResultStatus::ok;
 	}
