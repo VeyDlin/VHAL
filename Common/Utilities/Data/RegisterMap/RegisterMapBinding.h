@@ -291,7 +291,7 @@ ResultStatus RegisterMapStorePart(const Entry& entry, std::size_t byteOffset, st
 
 // The write pass of an entry, after its check pass. A scalar and a whole array store the value of their bytes. A part of an array reads
 // the live value and stores the merge; a Variable part runs that read, merge and store in one short critical section, and a computed part
-// takes none. An Atomic() entry is already in the section its check pass opened, so its part takes none here either.
+// takes none. An Atomic() entry is already in the section its write walk holds (RegisterMapHold), so its part takes none here either.
 template<ByteOrder order, typename Entry>
 ResultStatus RegisterMapStoreEntry(const Entry& entry, std::size_t byteOffset, std::span<const uint8> bytes) {
 	using Value = typename Entry::Value;

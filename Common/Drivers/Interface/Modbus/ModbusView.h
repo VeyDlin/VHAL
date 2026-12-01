@@ -209,14 +209,12 @@ public:
 			return status;
 		}
 
-		// The check pass covers the whole request, and an Atomic() entry opens the section that the request holds to its end. The write
-		// pass then gives each entry its live value merged with the request.
+		// The check pass covers the whole request. Each entry sets the request's section as RegisterMapHold gives it: an Atomic() entry
+		// holds it for its own check, and a Computed entry after it runs its hooks outside. The write pass does the same and gives each
+		// entry its live value merged with the request.
 		RegisterMapSection section;
 		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
-			using EntryType = std::remove_cvref_t<decltype(entry)>;
-			if constexpr (EntryType::AtomicStep::isAtomic) {
-				section.Open();
-			}
+			RegisterMapHold(entry, section);
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
 			return RegisterMapCheckOnly<ByteOrder::big>(entry, entry.source, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
@@ -226,6 +224,7 @@ public:
 		}
 
 		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+			RegisterMapHold(entry, section);
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
 			return RegisterMapStoreEntry<ByteOrder::big>(entry, byteOffset, bytes.subspan(partOffset, 2 * (last - first)));
@@ -371,9 +370,7 @@ private:
 		if (!RegisterMapCanWrite(entry) || !Entry::Source::kWritable) {
 			return ResultStatus::accessError;
 		}
-		if constexpr (Entry::AtomicStep::isAtomic) {
-			section.Open();
-		}
+		RegisterMapHold(entry, section);
 
 		bool part = false;
 		if constexpr (RegisterMapShape<Value>::isArray) {

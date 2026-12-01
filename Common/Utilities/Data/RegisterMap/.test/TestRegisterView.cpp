@@ -733,7 +733,64 @@ void TestWriteAtomicComputedOneSection() {
 }
 
 
+// An Atomic() entry holds its section for its own read, check and write only. The Computed entry after it runs its hooks outside it.
+// Atomic() applies to the last declared entry, so the Computed entry is declared first and sits after the atomic one by address.
+std::array<uint16, 2> mixedVar{ 1, 2 };
+uint16 plainValue = 4;
+int plainCheckDepth = -1;
+int plainSetDepth = -1;
+
+
+bool CheckMixedVar(std::array<uint16, 2>) {
+	return true;
+}
+
+
+uint16 ReadPlain() {
+	return plainValue;
+}
+
+
+ResultStatus SetPlain(uint16 value) {
+	plainSetDepth = simCriticalDepth;
+	plainValue = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckPlain(uint16) {
+	plainCheckDepth = simCriticalDepth;
+	return true;
+}
+
+
+using MixedTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0442, Computed(&ReadPlain, &SetPlain, &CheckPlain))
+		.HoldingRegisters(0x0440, Variable(&mixedVar, &CheckMixedVar))
+		.Atomic();
+}>;
+
+
+// The request writes the atomic array and the computed value after it. The computed hooks run at depth 0.
+void TestAtomicDoesNotCoverLaterEntry() {
+	mixedVar = { 1, 2 };
+	plainValue = 4;
+	plainCheckDepth = -1;
+	plainSetDepth = -1;
+	std::array<uint16, 3> values{ 0x0011, 0x0022, 0x0033 };
+	SimCheck(MixedTable::WriteWords(RegisterTable::Holding, 0x0440, values) == ResultStatus::ok);
+	SimCheck(plainCheckDepth == 0);
+	SimCheck(plainSetDepth == 0);
+	SimCheck(mixedVar[0] == 0x0011);
+	SimCheck(mixedVar[1] == 0x0022);
+	SimCheck(plainValue == 0x0033);
+	SimCheck(simCriticalDepth == 0);
+}
+
+
 int main() {
+	TestAtomicDoesNotCoverLaterEntry();
 	TestWriteVariableKeepsOtherElements();
 	TestWriteComputedKeepsOtherElements();
 	TestWriteAtomicVariableOneSection();
