@@ -31,5 +31,13 @@ int main() {
 	// At standstill the Coulomb term is zero, so there is no stiction.
 	VHAL_CHECK(Models::FrictionTorque<double>(0.5, 0.2, 0.0) == 0.0);
 
+	// The two terms are the parts of the sum, and each has its own sign rule.
+	VHAL_CHECK(Near<float>(Models::ViscousTorque<float>(0.5f, 3.0f), 1.5f));
+	VHAL_CHECK(Near<double>(Models::ViscousTorque<double>(0.5, -3.0), -1.5));
+	VHAL_CHECK(Near<float>(Models::CoulombTorque<float>(0.2f, -3.0f), -0.2f));
+	VHAL_CHECK(Near<double>(Models::CoulombTorque<double>(0.2, 3.0), 0.2));
+	VHAL_CHECK(Models::CoulombTorque<double>(0.2, 0.0) == 0.0);
+	VHAL_CHECK(Models::FrictionTorque<double>(0.5, 0.2, -3.0) == Models::ViscousTorque<double>(0.5, -3.0) + Models::CoulombTorque<double>(0.2, -3.0));
+
 	return VhalCheck::Finish("TestFriction");
 }

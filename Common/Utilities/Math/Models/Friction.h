@@ -13,10 +13,25 @@
 namespace Models {
 
 
-// The friction torque of the equation above, in the number type of the plant.
+// The viscous term, b w, in the number type of the plant.
+template<std::floating_point T>
+constexpr T ViscousTorque(T viscous, T speed) {
+	return viscous * speed;
+}
+
+
+// The Coulomb term, tc sign(w), in the number type of the plant.
+template<std::floating_point T>
+constexpr T CoulombTorque(T coulomb, T speed) {
+	return coulomb * MathUtilities::Sign(speed);
+}
+
+
+// The friction torque of the equation above, in the number type of the plant. A plant that subtracts the two terms in turn
+// calls ViscousTorque and CoulombTorque instead, so the order of its subtractions is its own.
 template<std::floating_point T>
 constexpr T FrictionTorque(T viscous, T coulomb, T speed) {
-	return viscous * speed + coulomb * MathUtilities::Sign(speed);
+	return ViscousTorque<T>(viscous, speed) + CoulombTorque<T>(coulomb, speed);
 }
 
 

@@ -129,9 +129,9 @@ public:
 			load += bus.roadLoad;
 		}
 
-		derivative[0] = (bus.torque - spring - Models::FrictionTorque(motorViscous, T(0), state[0])) / motorInertia;
+		derivative[0] = (bus.torque - spring - Models::ViscousTorque(motorViscous, state[0])) / motorInertia;
 		derivative[1] = state[0];
-		derivative[2] = (spring - load - Models::FrictionTorque(loadViscous, T(0), state[2])) / totalLoadInertia;
+		derivative[2] = (spring - load - Models::ViscousTorque(loadViscous, state[2])) / totalLoadInertia;
 		derivative[3] = state[2];
 	}
 

@@ -26,8 +26,22 @@ double Brake(double speed) {
 }
 ```
 
-The [Rotor](../Simulation/Mechanics/Rotor.md) subtracts this torque from the drive torque, and the [TwoMassShaft](../Simulation/Mechanics/TwoMassShaft.md) subtracts its viscous terms through the same function with a zero Coulomb term.
+`Models::ViscousTorque<T>(viscous, speed)` returns the viscous term, `b w`, and `Models::CoulombTorque<T>(coulomb, speed)` returns the Coulomb term, `tc sign(w)`. The sum of the two is `FrictionTorque`. A plant that subtracts the terms one after the other calls the two terms, so its subtractions keep their order.
+
+```cpp
+#include <Utilities/Math/Models/Friction.h>
+
+float Viscous(float speed) {
+	return Models::ViscousTorque<float>(0.01f, speed);
+}
+
+double Coulomb(double speed) {
+	return Models::CoulombTorque<double>(0.1, speed);
+}
+```
+
+The [Rotor](../Simulation/Mechanics/Rotor.md) subtracts the two terms from the drive torque in that order, and the [TwoMassShaft](../Simulation/Mechanics/TwoMassShaft.md) subtracts its viscous term with `ViscousTorque`.
 
 ## Size
 
-The function is inlined at each call. It has one multiply, one add and the sign, and takes no storage.
+The functions are inlined at each call. The viscous term is one multiply, the Coulomb term is one multiply and the sign, and the functions take no storage.

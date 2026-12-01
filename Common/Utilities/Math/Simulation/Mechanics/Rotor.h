@@ -105,7 +105,7 @@ public:
 			load += bus.roadLoad;
 		}
 
-		derivative[0] = (bus.torque - load - Models::FrictionTorque(viscous, coulomb, state[0])) / totalInertia;
+		derivative[0] = (bus.torque - load - Models::ViscousTorque(viscous, state[0]) - Models::CoulombTorque(coulomb, state[0])) / totalInertia;
 		derivative[1] = state[0];
 	}
 
