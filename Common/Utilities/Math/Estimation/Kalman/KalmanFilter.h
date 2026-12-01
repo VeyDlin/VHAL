@@ -17,7 +17,8 @@
 //
 // The filter is defined by its builder: Estimation::Kalman<+[] { return KalmanBuilder<float>().Transition(F).Process(Q)
 // .Measurement(H, R); }>. The model matrices are constants of the type, so only the state, the covariance, the gain and the two noise
-// matrices are stored, the noise matrices so that they can be set at run time.
+// matrices are stored, the noise matrices so that they can be set at run time. A steady filter stores its state and its gain only: its
+// gain is a constant of the type, so it has no covariance and no noise.
 //
 // Per tick, without a control input, the cost is the two matrix products of the time update, and the measurement update. For a single
 // measurement the gain is one reciprocal, and the state and covariance updates are products of N by N matrices. There is no exp and no
@@ -61,6 +62,30 @@ ResultStatus CheckNoise(const Matrix<Size, Size, T>& noise, bool allowZero) {
 }
 
 
+// The covariance and the noise matrices of a running filter. A steady filter has none of them: its gain is a constant of its type and its
+// noise cannot be set, so the stage is empty and takes no storage.
+template<MatrixScalar T, std::size_t N, std::size_t M, bool Running>
+struct KalmanRunning {
+	Matrix<N, N, T> covariance;
+	Matrix<N, N, T> processNoise;
+	Matrix<M, M, T> measurementNoise;
+
+
+	constexpr KalmanRunning(const Matrix<N, N, T>& process, const Matrix<M, M, T>& measurement) :
+		covariance{},
+		processNoise{ process },
+		measurementNoise{ measurement } {
+	}
+};
+
+
+template<MatrixScalar T, std::size_t N, std::size_t M>
+struct KalmanRunning<T, N, M, false> {
+	constexpr KalmanRunning(const Matrix<N, N, T>&, const Matrix<M, M, T>&) {
+	}
+};
+
+
 }
 
 
@@ -76,18 +101,19 @@ class Kalman {
 	static constexpr Config config = Make();
 
 	ColumnVector<stateSize, Type> state;
-	Matrix<stateSize, stateSize, Type> covariance;
 	Matrix<stateSize, measurementSize, Type> gain;
-	Matrix<stateSize, stateSize, Type> processNoise = config.process;
-	Matrix<measurementSize, measurementSize, Type> measurementNoise = config.measurementNoise;
+	[[no_unique_address]] KalmanDetail::KalmanRunning<Type, stateSize, measurementSize, !Config::steady> running{
+		config.process, config.measurementNoise };
 
 
 public:
+
+
 	// The time update without a control input: x- = F x, P- = F P F' + Q.
 	void Predict() requires (controlSize == 0) {
 		state = config.transition * state;
 		if constexpr (!Config::steady) {
-			covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+			running.covariance = config.transition * running.covariance * config.transition.Transposed() + running.processNoise;
 		}
 	}
 
@@ -96,7 +122,7 @@ public:
 	void Predict(const ColumnVector<controlSize, Type>& input) requires (controlSize > 0) {
 		state = config.transition * state + config.control.matrix * input;
 		if constexpr (!Config::steady) {
-			covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+			running.covariance = config.transition * running.covariance * config.transition.Transposed() + running.processNoise;
 		}
 	}
 
@@ -108,42 +134,43 @@ public:
 			const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
 			state = state + config.steadyGain.gain * residual;
 			return ResultStatus::ok;
-		}
+		} else {
+			const Matrix<stateSize, measurementSize, Type> crossCovariance = running.covariance * config.measurement.Transposed();
+			const Matrix<measurementSize, measurementSize, Type> innovationCovariance =
+				config.measurement * crossCovariance + running.measurementNoise;
 
-		const Matrix<stateSize, measurementSize, Type> crossCovariance = covariance * config.measurement.Transposed();
-		const Matrix<measurementSize, measurementSize, Type> innovationCovariance =
-			config.measurement * crossCovariance + measurementNoise;
+			Matrix<stateSize, measurementSize, Type> nextGain;
+			if constexpr (measurementSize == 1) {
+				const Type variance = innovationCovariance(0, 0);
+				if (!(variance > Type{0})) {
+					return ResultStatus::singular;
+				}
 
-		Matrix<stateSize, measurementSize, Type> nextGain;
-		if constexpr (measurementSize == 1) {
-			const Type variance = innovationCovariance(0, 0);
-			if (!(variance > Type{0})) {
-				return ResultStatus::singular;
+				nextGain = crossCovariance * (Type{1} / variance);
+			} else {
+				Result<CholeskyDecomposition<measurementSize, Type>, ResultStatus> factor =
+					CholeskyDecomposition<measurementSize, Type>::Factor(innovationCovariance);
+				if (factor.IsErr()) {
+					return ResultStatus::singular;
+				}
+
+				nextGain = crossCovariance * factor.Value().Inverse();
 			}
 
-			nextGain = crossCovariance * (Type{1} / variance);
-		} else {
-			Result<CholeskyDecomposition<measurementSize, Type>, ResultStatus> factor =
-				CholeskyDecomposition<measurementSize, Type>::Factor(innovationCovariance);
-			if (factor.IsErr()) {
-				return ResultStatus::singular;
+			const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
+			state = state + nextGain * residual;
+			if constexpr (Config::josephForm) {
+				const Matrix<stateSize, stateSize, Type> complement =
+					Matrix<stateSize, stateSize, Type>::Identity() - nextGain * config.measurement;
+				running.covariance = complement * running.covariance * complement.Transposed()
+					+ nextGain * running.measurementNoise * nextGain.Transposed();
+			} else {
+				running.covariance = running.covariance - (nextGain * config.measurement) * running.covariance;
 			}
 
-			nextGain = crossCovariance * factor.Value().Inverse();
+			gain = nextGain;
+			return ResultStatus::ok;
 		}
-
-		const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
-		state = state + nextGain * residual;
-		if constexpr (Config::josephForm) {
-			const Matrix<stateSize, stateSize, Type> complement =
-				Matrix<stateSize, stateSize, Type>::Identity() - nextGain * config.measurement;
-			covariance = complement * covariance * complement.Transposed() + nextGain * measurementNoise * nextGain.Transposed();
-		} else {
-			covariance = covariance - (nextGain * config.measurement) * covariance;
-		}
-
-		gain = nextGain;
-		return ResultStatus::ok;
 	}
 
 
@@ -156,7 +183,10 @@ public:
 	// Sets the state and the covariance, and clears the gain. The filter starts from zero when Reset() has no arguments.
 	void Reset(const ColumnVector<stateSize, Type>& initialState, const Matrix<stateSize, stateSize, Type>& initialCovariance) {
 		state = initialState;
-		covariance = initialCovariance;
+		if constexpr (!Config::steady) {
+			running.covariance = initialCovariance;
+		}
+
 		gain = Matrix<stateSize, measurementSize, Type>{};
 	}
 
@@ -174,7 +204,7 @@ public:
 
 	// The covariance P, the one of the last update (or of the last prediction, before an update).
 	const Matrix<stateSize, stateSize, Type>& Covariance() const requires (!Config::steady) {
-		return covariance;
+		return running.covariance;
 	}
 
 
@@ -195,12 +225,12 @@ public:
 
 
 	const Matrix<stateSize, stateSize, Type>& ProcessNoise() const requires (!Config::steady) {
-		return processNoise;
+		return running.processNoise;
 	}
 
 
 	const Matrix<measurementSize, measurementSize, Type>& MeasurementNoise() const requires (!Config::steady) {
-		return measurementNoise;
+		return running.measurementNoise;
 	}
 
 
@@ -212,7 +242,7 @@ public:
 			return status;
 		}
 
-		processNoise = noise;
+		running.processNoise = noise;
 		return ResultStatus::ok;
 	}
 
@@ -224,7 +254,7 @@ public:
 			return status;
 		}
 
-		measurementNoise = noise;
+		running.measurementNoise = noise;
 		return ResultStatus::ok;
 	}
 
@@ -233,6 +263,8 @@ public:
 	ResultStatus SetMeasurementNoise(Type value) requires (measurementSize == 1 && !Config::steady) {
 		return SetMeasurementNoise(Matrix<1, 1, Type>{{ value }});
 	}
+
+
 };
 
 

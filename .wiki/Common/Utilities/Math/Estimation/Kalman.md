@@ -134,7 +134,8 @@ void Loop(float measured, float command) {
 ```
 
 A steady filter has no covariance and no run-time noise setters: its noise is fixed in the type. `Covariance()`, `ProcessNoise()`,
-`MeasurementNoise()`, `SetProcessNoise` and `SetMeasurementNoise` are not declared for it. The check of the limit is in the test
+`MeasurementNoise()`, `SetProcessNoise` and `SetMeasurementNoise` are not declared for it. It stores its state and its gain only, so
+`sizeof` of a steady filter is the state plus the gain. The check of the limit is in the test
 `TestKalmanSteady.cpp`: for a scalar random walk the limit matches the closed form of the prior covariance, `(q + sqrt(q^2 + 4 q r)) / 2`,
 and for a two-state filter the running gain after 5000 ticks matches the limit.
 
@@ -205,9 +206,12 @@ the RAM is the instance: the state, the covariance, the gain and the two noise m
 
 | Configuration | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------------|---------------:|--------------:|----------------:|---------------:|
-| No control input | 788 | 52 | 4324 | 52 |
-| With a control input | 920 | 56 | 4396 | 56 |
+| No control input | 788 | 52 | 4320 | 52 |
+| With a control input | 920 | 56 | 4392 | 56 |
 | With a control input and the Joseph form | 1128 | 56 | 4568 | 56 |
+| With a control input and the steady gain | 312 | 20 | 2544 | 20 |
+
+The steady row's RAM is the state and the gain (16 bytes) and the 4-byte `runCommand` of the probe.
 
 The per-tick work is the matrix products of the two steps, with a single reciprocal for one measurement. There is no `exp` and no libm
 call on this path.

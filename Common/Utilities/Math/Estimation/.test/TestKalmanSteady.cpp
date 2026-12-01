@@ -49,6 +49,22 @@ using WalkUnitQ = Estimation::Kalman<+[] {
 }>;
 
 
+// Storage. A steady filter keeps its state and its gain, and nothing else: the covariance and the noise matrices are not members of
+// the steady filter, because its gain is a constant of the type and its noise cannot be set. The scalar filters hold two doubles, and
+// the two-state filter holds four (two for the state, two for the gain).
+using TwoStateSteady = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<double>()
+		.Transition(Matrix<2, 2, double>{{ 1.0, 0.01, 0.0, 1.0 }})
+		.Process(Matrix<2, 2, double>{{ 1.0e-6, 0.0, 0.0, 1.0e-4 }})
+		.Measurement(Matrix<1, 2, double>{{ 1.0, 0.0 }}, 0.01)
+		.SteadyState(1.0e-12);
+}>;
+
+static_assert(sizeof(WalkSmallQ) == 2 * sizeof(double), "a steady scalar filter stores its state and its gain only");
+static_assert(sizeof(WalkUnitQ) == 2 * sizeof(double), "a steady scalar filter stores its state and its gain only");
+static_assert(sizeof(TwoStateSteady) == 4 * sizeof(double), "a steady two-state filter stores its state and its gain only");
+
+
 }
 
 
