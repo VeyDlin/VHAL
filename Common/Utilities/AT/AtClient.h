@@ -586,7 +586,9 @@ class AtClient {
 	using AwaitStore = std::conditional_t<HasAwait, AtAwaitEntry, AtNoAwaitEntry>;
 
 
-	// One request: its text, the command, its handlers, and what the reply has given so far.
+	// One request: its text, the command, its handlers, and what the reply has given so far. A queue slot is reused by later requests, so
+	// Emplace sets every field here except reply, which replyStored guards: a field it leaves out keeps the value of the request that used
+	// the slot before. Add a new field to both Emplace sites, EnqueueOf and EnqueuePrompt.
 	struct Request {
 		std::array<char, RequestChars> text{};
 		std::size_t length = 0;
@@ -1288,6 +1290,11 @@ private:
 			slot.status = AtStatus{};
 			slot.replyStored = kind != ReplyKind::single;
 			slot.replyBad = false;
+			slot.startMs = 0;
+			slot.drainStartMs = 0;
+			slot.drainFinalSeen = false;
+			slot.awaitState = AwaitStore{};
+			slot.prompt = PromptStore{};
 		});
 
 		if (queued != ResultStatus::ok) {
@@ -2303,6 +2310,12 @@ private:
 			slot.state = RequestState::queued;
 			slot.status = AtStatus{};
 			slot.replyStored = true;
+			slot.replyBad = false;
+			slot.startMs = 0;
+			slot.drainStartMs = 0;
+			slot.drainFinalSeen = false;
+			slot.awaitState = AwaitStore{};
+			slot.prompt = PromptStore{};
 
 			if constexpr (HasData) {
 				slot.prompt.payload = payload;

@@ -448,6 +448,36 @@ void TestAwaitSafetyLimitOpenRequest() {
 }
 
 
+// An Await abandoned at the safety limit leaves its queued entry in a slot. Process() frees it. Two completed requests then move the queue
+// round, so the next request takes that same slot. Its await is an ordinary one: it gets the reply, not the abandoned entry's drop.
+void TestAwaitAfterAbandonedSlotReused() {
+	Client client(wire);
+	Reset(&client, {"+TEMP: 9\r\nOK\r\n", "+TEMP: 4\r\nOK\r\n"});
+	processRuns = 0;
+	uint32 start = System::GetTick32();
+
+	Result<int16, AtStatus> temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsErr());
+	AT_TEXT(Describe(temp.Error()), "timeout");
+	AT_EQ(System::GetTick32() - start, 800);
+	AT_TEXT(wire.bytes, "");
+
+	processRuns = -1;
+	Advance(client, 1);
+	AT_TEXT(wire.bytes, "");
+
+	temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsOk());
+	AT_EQ(temp.Value(), 9);
+
+	temp = client.AwaitRead<"+TEMP">();
+	AT_TRUE(temp.IsOk());
+	AT_EQ(temp.Value(), 4);
+	AT_TEXT(wire.bytes, "AT+TEMP?\r\nAT+TEMP?\r\n");
+	AT_EQ(simCriticalDepth, 0);
+}
+
+
 // AwaitPing: the bare AT, and its final line as the status. A busy queue returns busy at once. A module that never answers times out after
 // the request and the drain, 201 ms, and the drain's AT is written after the Ping's AT.
 void TestAwaitPing() {
@@ -508,6 +538,7 @@ int main() {
 	TestAwaitModuleTimeout();
 	TestAwaitSafetyLimitNoProcess();
 	TestAwaitSafetyLimitOpenRequest();
+	TestAwaitAfterAbandonedSlotReused();
 	TestAwaitPing();
 
 	if (failureCount != 0) {
