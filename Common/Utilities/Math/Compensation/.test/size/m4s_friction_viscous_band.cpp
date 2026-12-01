@@ -1,0 +1,13 @@
+// Friction compensation, the Coulomb, viscous and band configuration, Cortex-M4 with soft float.
+#include <Utilities/Math/Compensation/Friction/Friction.h>
+
+
+using Friction = Compensation::Friction<+[] {
+	return Compensation::FrictionBuilder<float>().Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f);
+}>;
+
+
+float SizeRun(float target, float dt) {
+	Friction friction;
+	return friction.Compensate(target) + dt;
+}

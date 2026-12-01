@@ -55,5 +55,31 @@ int main() {
 	VHAL_CHECK(Models::CoulombTorque<double>(0.2, 0.0) == 0.0);
 	VHAL_CHECK(Models::FrictionTorque<double>(0.5, 0.2, -3.0) == Models::ViscousTorque<double>(0.5, -3.0) + Models::CoulombTorque<double>(0.2, -3.0));
 
+	// The smoothed sign: the plain sign outside the band, the line v / band inside it, and equal to the sign at the band's edges.
+	VHAL_CHECK(Near<double>(Models::SmoothSign<double>(2.0, 1.0), 1.0));
+	VHAL_CHECK(Near<double>(Models::SmoothSign<double>(-2.0, 1.0), -1.0));
+	VHAL_CHECK(Near<double>(Models::SmoothSign<double>(0.25, 1.0), 0.25));
+	VHAL_CHECK(Near<double>(Models::SmoothSign<double>(-0.5, 2.0), -0.25));
+	VHAL_CHECK(Near<double>(Models::SmoothSign<double>(1.0, 1.0), 1.0));
+	VHAL_CHECK(Near<double>(Models::SmoothSign<double>(-1.0, 1.0), -1.0));
+	VHAL_CHECK(Models::SmoothSign<double>(0.0, 1.0) == 0.0);
+
+	// A band of zero, or a negative one, is the plain sign: the plant's own form.
+	VHAL_CHECK(Models::SmoothSign<double>(0.25, 0.0) == 1.0);
+	VHAL_CHECK(Models::SmoothSign<double>(-0.25, 0.0) == -1.0);
+	VHAL_CHECK(Models::SmoothSign<double>(0.0, 0.0) == 0.0);
+	VHAL_CHECK(Models::SmoothSign<double>(-0.25, -1.0) == -1.0);
+
+	// The static torque: the viscous term plus the Coulomb term times the smoothed sign.
+	VHAL_CHECK(Near<double>(Models::StaticTorque<double>(0.5, 0.2, 0.5, 1.0), 0.35));
+	VHAL_CHECK(Near<double>(Models::StaticTorque<double>(0.5, 0.2, -3.0, 1.0), -1.7));
+
+	// Band zero gives the plant's friction torque exactly.
+	VHAL_CHECK(Models::StaticTorque<double>(0.5, 0.2, -3.0, 0.0) == Models::FrictionTorque<double>(0.5, 0.2, -3.0));
+
+	// Inside the band the compensation differs from the plant by coulomb times (sign - smoothed sign): at v = 0.5 with band 1 that is
+	// 0.2 * (1 - 0.5) = 0.1, and the plant's term is 0.2.
+	VHAL_CHECK(Near<double>(Models::StaticTorque<double>(0.0, 0.2, 0.5, 1.0) - Models::FrictionTorque<double>(0.0, 0.2, 0.5), -0.1));
+
 	return VhalCheck::Finish("TestFriction");
 }
