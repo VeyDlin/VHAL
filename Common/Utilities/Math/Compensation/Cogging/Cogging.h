@@ -16,18 +16,6 @@ namespace Compensation {
 namespace CoggingDetail {
 
 
-// A builder constant, a double, in the number type. An IQ value is converted from float, as IQ::FromFloat does; Cogging checks the range
-// of the constant before it calls this.
-template<typename Type>
-constexpr Type FromDouble(double value) {
-	if constexpr (IQType<Type>) {
-		return Type::FromFloat(static_cast<float>(value));
-	} else {
-		return static_cast<Type>(value);
-	}
-}
-
-
 // The fraction of an angle in turns: the angle wrapped to [0, 1). An IQ angle is wrapped on its raw value, which keeps the low Q bits.
 template<typename Type>
 constexpr Type WrapTurn(Type angleTurns) {
@@ -125,9 +113,13 @@ private:
 	static_assert(!hasLearning || Setters::ValueFits<Real>(config.SpeedValue()),
 		"Cogging: the learning run speed does not fit the number type");
 
-	static constexpr Real learningGain = hasLearning ? CoggingDetail::FromDouble<Real>(config.GainValue()) : Real{};
-	static constexpr Real learningSpeed = hasLearning ? CoggingDetail::FromDouble<Real>(config.SpeedValue()) : Real{};
-	static constexpr Real halfCell = CoggingDetail::FromDouble<Real>(0.5);
+	// The builder's constants are doubles; an IQ takes a float (RealFrom), so the constants are read as a float for IQ and as a double
+	// otherwise. A float or double number type gets the same value as a cast of the double.
+	using ConfigFloat = std::conditional_t<IQType<Real>, float, double>;
+
+	static constexpr Real learningGain = hasLearning ? RealFrom<Real>(static_cast<ConfigFloat>(config.GainValue())) : Real{};
+	static constexpr Real learningSpeed = hasLearning ? RealFrom<Real>(static_cast<ConfigFloat>(config.SpeedValue())) : Real{};
+	static constexpr Real halfCell = RealFrom<Real>(static_cast<ConfigFloat>(0.5));
 
 	std::array<Real, points> table{};
 	[[no_unique_address]] std::conditional_t<hasLearning, LearningState, Empty> learning{};
