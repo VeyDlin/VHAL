@@ -8,10 +8,11 @@
 #include <cstddef>
 
 
-// A linear Kalman filter of a fixed-size state, with the time update and the measurement update of the standard form. Equations of
-// Welch and Bishop, "An Introduction to the Kalman Filter", UNC TR 95-041 (updated 2004): the time update x- = F x + B u and
-// P- = F P F' + Q (eqs 1.9 and 1.10); the gain K = P- H' (H P- H' + R)^-1 (eq 1.11); the update x = x- + K (z - H x-) (eq 1.12) and
-// P = (I - K H) P- (eq 1.13). The inverse of the innovation covariance S = H P- H' + R is a division for one measurement, and a Cholesky
+// A linear Kalman filter of a fixed-size state, with the time update and the measurement update. Equations of Welch and Bishop,
+// "An Introduction to the Kalman Filter", UNC TR 95-041 (updated 2004): the time update x- = F x + B u and P- = F P F' + Q (eqs 1.9
+// and 1.10); the gain K = P- H' (H P- H' + R)^-1 (eq 1.11); the update x = x- + K (z - H x-) (eq 1.12) and P = (I - K H) P- (eq 1.13).
+// The Joseph form of the covariance, P = (I - K H) P- (I - K H)' + K R K', is the option JosephForm; it is eq. (5c) of arXiv:1702.08061
+// (as restated there, citing Bucy and Joseph 1968, Filtering for Stochastic Processes, which was not read). The inverse of the innovation covariance S = H P- H' + R is a division for one measurement, and a Cholesky
 // factorization (Matrix/Cholesky.h) for more.
 //
 // The filter is defined by its builder: Estimation::Kalman<+[] { return KalmanBuilder<float>().Transition(F).Process(Q)
@@ -123,7 +124,14 @@ public:
 
 		const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
 		state = state + nextGain * residual;
-		covariance = covariance - (nextGain * config.measurement) * covariance;
+		if constexpr (Config::josephForm) {
+			const Matrix<stateSize, stateSize, Type> complement =
+				Matrix<stateSize, stateSize, Type>::Identity() - nextGain * config.measurement;
+			covariance = complement * covariance * complement.Transposed() + nextGain * measurementNoise * nextGain.Transposed();
+		} else {
+			covariance = covariance - (nextGain * config.measurement) * covariance;
+		}
+
 		gain = nextGain;
 		return ResultStatus::ok;
 	}

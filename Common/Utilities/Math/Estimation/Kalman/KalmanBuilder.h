@@ -30,13 +30,14 @@ struct KalmanControl<T, N, 0> {
 // The finished model: the constant matrices of the filter, with the sizes N (state), M (measurement) and K (control input, zero when
 // there is none). The process and measurement noise are values of the model, and the filter copies them to its own storage, where they can
 // be set at run time.
-template<MatrixScalar T, std::size_t N, std::size_t M, std::size_t K>
+template<MatrixScalar T, std::size_t N, std::size_t M, std::size_t K, bool Joseph>
 struct KalmanModel {
 	using Type = T;
 
 	static constexpr std::size_t stateSize = N;
 	static constexpr std::size_t measurementSize = M;
 	static constexpr std::size_t controlSize = K;
+	static constexpr bool josephForm = Joseph;
 
 	Matrix<N, N, T> transition;
 	Matrix<N, N, T> process;
@@ -47,8 +48,14 @@ struct KalmanModel {
 
 	// The control input matrix B, of N rows and Inputs columns. It is set once: a model that has a control input has no second one.
 	template<std::size_t Inputs>
-	constexpr KalmanModel<T, N, M, Inputs> Control(const Matrix<N, Inputs, T>& input) const requires (K == 0 && Inputs > 0) {
-		return KalmanModel<T, N, M, Inputs>{ transition, process, measurement, measurementNoise, { input } };
+	constexpr KalmanModel<T, N, M, Inputs, Joseph> Control(const Matrix<N, Inputs, T>& input) const requires (K == 0 && Inputs > 0) {
+		return KalmanModel<T, N, M, Inputs, Joseph>{ transition, process, measurement, measurementNoise, { input } };
+	}
+
+
+	// The measurement update takes the Joseph form of the covariance, which stays symmetric and positive semidefinite in finite precision.
+	constexpr KalmanModel<T, N, M, K, true> JosephForm() const requires (!Joseph) {
+		return KalmanModel<T, N, M, K, true>{ transition, process, measurement, measurementNoise, control };
 	}
 };
 
@@ -62,13 +69,13 @@ struct KalmanPlant {
 
 	// The measurement H of M rows, with the measurement noise R of M by M. A single measurement takes R as a number.
 	template<std::size_t M>
-	constexpr KalmanModel<T, N, M, 0> Measurement(const Matrix<M, N, T>& observation, const Matrix<M, M, T>& noise) const {
-		return KalmanModel<T, N, M, 0>{ transition, process, observation, noise, {} };
+	constexpr KalmanModel<T, N, M, 0, false> Measurement(const Matrix<M, N, T>& observation, const Matrix<M, M, T>& noise) const {
+		return KalmanModel<T, N, M, 0, false>{ transition, process, observation, noise, {} };
 	}
 
 
 	template<std::size_t M>
-	constexpr KalmanModel<T, N, M, 0> Measurement(const Matrix<M, N, T>& observation, T noise) const requires (M == 1) {
+	constexpr KalmanModel<T, N, M, 0, false> Measurement(const Matrix<M, N, T>& observation, T noise) const requires (M == 1) {
 		return Measurement(observation, Matrix<M, M, T>{{ noise }});
 	}
 };

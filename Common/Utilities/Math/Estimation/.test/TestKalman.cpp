@@ -37,6 +37,10 @@
 // Then P- = diag(1.5, 2.25), S = P- + R = diag(2.5, 2.75), K = diag(1.5 / 2.5, 2.25 / 2.75), x = K z and P = diag(1.5 (1 - 0.6),
 // 2.25 (1 - 2.25 / 2.75)) = diag(0.6, 0.4090909). The bound is 1e-12, as for reference 1.
 //
+// Reference 5 (Joseph form): the covariance P = (I - K H) P- (I - K H)' + K R K' (eq. 5c of arXiv:1702.08061, citing Bucy and Joseph
+// 1968). With the optimal gain it equals the standard update (eq. 1.13): reference 1 and reference 4 give the same closed forms, within
+// 1e-12 in double, which is the rounding of the few products of the update.
+//
 // Refusals: a measurement noise of zero or less is invalidParameter, NaN is outOfRange, and a refused value keeps the old one. A
 // process noise that is not symmetric, or has a negative diagonal, is invalidParameter; NaN is outOfRange.
 
@@ -73,6 +77,24 @@ using OneState = Estimation::Kalman<+[] {
 		.Transition(Matrix<1, 1, float>{{0.9f}})
 		.Process(Matrix<1, 1, float>{{0.01f}})
 		.Measurement(Matrix<1, 1, float>{{2.0f}}, 0.1f);
+}>;
+
+// Reference 1 with the Joseph covariance update.
+using ConstantVelocityJoseph = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<double>()
+		.Transition(Matrix<2, 2, double>{{1.0, 1.0, 0.0, 1.0}})
+		.Process(Matrix<2, 2, double>{{0.0, 0.0, 0.0, 0.0}})
+		.Measurement(Matrix<1, 2, double>{{1.0, 0.0}}, 1.0)
+		.JosephForm();
+}>;
+
+// Reference 4 with the Joseph covariance update.
+using TwoMeasurementsJoseph = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<double>()
+		.Transition(Matrix<2, 2, double>{{1.0, 0.0, 0.0, 1.0}})
+		.Process(Matrix<2, 2, double>{{0.5, 0.0, 0.0, 0.25}})
+		.Measurement(Matrix<2, 2, double>{{1.0, 0.0, 0.0, 1.0}}, Matrix<2, 2, double>{{1.0, 0.0, 0.0, 0.5}})
+		.JosephForm();
 }>;
 
 // Reference 3: the scalar random walk, F = 1, Q = 0.5, H = 1, R = 2.
@@ -206,6 +228,26 @@ int main() {
 		VHAL_CHECK_NEAR(filter.Covariance()(0, 0), 1.5 * (1.0 - gainFirst), 1e-12);
 		VHAL_CHECK_NEAR(filter.Covariance()(1, 1), 2.25 * (1.0 - gainSecond), 1e-12);
 		VHAL_CHECK_NEAR(filter.Covariance()(0, 1), 0.0, 1e-12);
+	}
+
+	// Reference 5: the Joseph update gives the closed forms of references 1 and 4.
+	{
+		ConstantVelocityJoseph filter;
+		filter.Reset(ColumnVector<2, double>{{0.0, 0.0}}, Matrix<2, 2, double>{{1.0, 0.0, 0.0, 1.0}});
+		filter.Predict();
+		VHAL_CHECK_EQ(filter.Update(1.0), ResultStatus::ok);
+		VHAL_CHECK_NEAR(filter.State()(0, 0), 2.0 / 3.0, 1e-12);
+		VHAL_CHECK_NEAR(filter.Covariance()(0, 0), 2.0 / 3.0, 1e-12);
+		VHAL_CHECK_NEAR(filter.Covariance()(0, 1), 1.0 / 3.0, 1e-12);
+		VHAL_CHECK_NEAR(filter.Covariance()(1, 1), 2.0 / 3.0, 1e-12);
+
+		TwoMeasurementsJoseph pair;
+		pair.Reset(ColumnVector<2, double>{{0.0, 0.0}}, Matrix<2, 2, double>{{1.0, 0.0, 0.0, 2.0}});
+		pair.Predict();
+		VHAL_CHECK_EQ(pair.Update(ColumnVector<2, double>{{1.0, 1.0}}), ResultStatus::ok);
+		VHAL_CHECK_NEAR(pair.Covariance()(0, 0), 1.5 * (1.0 - 1.5 / 2.5), 1e-12);
+		VHAL_CHECK_NEAR(pair.Covariance()(1, 1), 2.25 * (1.0 - 2.25 / 2.75), 1e-12);
+		VHAL_CHECK_NEAR(pair.Covariance()(0, 1), 0.0, 1e-12);
 	}
 
 	// Refusals: the old values are kept.
