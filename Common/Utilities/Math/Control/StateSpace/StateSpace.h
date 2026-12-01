@@ -85,6 +85,12 @@ private:
 
 
 public:
+	// Clears the state to rest. The matrices and the gains are kept. A NaN in the state is cleared here, and nowhere else.
+	constexpr void Reset() {
+		state = ColumnVector<N, Type>{};
+	}
+
+
 	// One step with a scalar input, for a block with one input and one output: the output of the state before the step.
 	constexpr Type Update(Type input) requires (M == 1 && P == 1) {
 		ColumnVector<M, Type> command{};

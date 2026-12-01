@@ -3,6 +3,7 @@
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 
@@ -165,10 +166,33 @@ void CheckGainSetters() {
 }
 
 
+// A NaN input makes the state NaN, and the next output is NaN too. Reset returns the state to rest, so the run from rest after Reset is the
+// run of CheckOneState: 0, 0.1, 0.19, 0.271, and the gains and the matrices are kept.
+template<typename T>
+void CheckResetAfterNaN() {
+	using Plant = Control::StateSpace<+[] {
+		return Control::StateSpaceBuilder<T>()
+			.System(Matrix<1, 1, T>{{T(0.9)}}, Matrix<1, 1, T>{{T(0.1)}}, Matrix<1, 1, T>{{T(1)}}, Matrix<1, 1, T>{{T(0)}})
+			.FixedRate(1000);
+	}>;
+
+	Plant plant;
+	static_cast<void>(plant.Update(std::numeric_limits<T>::quiet_NaN()));
+	VHAL_CHECK(std::isnan(plant.Update(T(1))));
+	plant.Reset();
+	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0), Tolerance<T>());
+	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.1), Tolerance<T>());
+	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.19), Tolerance<T>());
+	VHAL_CHECK_NEAR(plant.Update(T(1)), T(0.271), Tolerance<T>());
+}
+
+
 }
 
 
 int main() {
+	CheckResetAfterNaN<float>();
+	CheckResetAfterNaN<double>();
 	CheckOneState<float>();
 	CheckOneState<double>();
 	CheckDoubleIntegrator<float>();
