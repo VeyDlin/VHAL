@@ -1,6 +1,7 @@
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 #include <VhalCheck.h>
 #include <cmath>
+#include <limits>
 
 
 // Host tests of the LuGre module of the friction compensation. The model is Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC
@@ -128,6 +129,20 @@ int main() {
 		Lugre friction;
 
 		VHAL_CHECK(Near(static_cast<double>(friction.Compensate(0.0f)), 0.0, 0.0));
+	}
+
+	// A NaN speed (a failed sensor) sets the bristle to NaN, and the state keeps it. Reset clears the bristle, so the block then matches
+	// the closed form of one tick from rest again.
+	{
+		Lugre friction;
+		const float speed = 0.001f;
+
+		static_cast<void>(friction.Compensate(std::numeric_limits<float>::quiet_NaN()));
+		friction.Reset();
+
+		const double expected = TorqueAt(static_cast<double>(speed), BristleAt(static_cast<double>(speed), 0.0, tickSeconds));
+
+		VHAL_CHECK(Near(static_cast<double>(friction.Compensate(speed)), expected, bound));
 	}
 
 	return VhalCheck::Finish("TestLuGre");

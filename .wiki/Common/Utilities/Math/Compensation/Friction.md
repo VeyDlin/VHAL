@@ -167,6 +167,14 @@ float Compensate(FrictionLuGre& friction, float speedTurnsPerSecond) {
 }
 ```
 
+`Reset()` sets the bristle to zero, the state of rest from rest. A NaN speed, such as a failed sensor reading, sets the bristle to NaN, and the state keeps the NaN until `Reset()` is called. The method exists only with the LuGre module.
+
+```cpp
+void ResetLuGre(FrictionLuGre& friction) {
+	friction.Reset();
+}
+```
+
 The LuGre module needs a Coulomb torque above zero and a Stribeck curve, since the curve is the rate of the bristle, and it needs `FixedRate`, since the bristle is a state stepped per tick. Refused, each with its message: `LuGre needs Coulomb and Stribeck`, `LuGre needs Coulomb above zero` (the rate divides by `F(v)`, which is at least the Coulomb torque), `LuGre sigma0 must be positive`, `LuGre sigma1 must not be negative`, `LuGre needs FixedRate`, and `FixedRate needs LuGre` (the static model has no state). A `Band` with LuGre is refused as `LuGre has no sign term: remove Band`: the LuGre rate is `|v|` over the curve, which is continuous at zero speed, so a band would do nothing. `SetCoulomb` refuses zero with LuGre.
 
 Each step is the exact solution of the bristle equation for a speed held over the tick, with `a = sigma0 |v| / F(v)` and `h = 1 / rate`:

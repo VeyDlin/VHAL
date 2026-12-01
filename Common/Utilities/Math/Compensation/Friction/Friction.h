@@ -98,6 +98,13 @@ public:
 	}
 
 
+	// Sets the bristle to zero, the state of rest from rest. A NaN speed sets the bristle to NaN, and the state keeps it until Reset. Only a
+	// LuGre compensation has a bristle, so the method exists only with the LuGre module.
+	void Reset() requires hasLuGre {
+		bristle = Real(0);
+	}
+
+
 	// Sets the static torque Fs of the Stribeck curve, N m. A negative or NaN value is invalidParameter, and so is a value below the
 	// Coulomb torque; a value above the number type's range is outOfRange.
 	ResultStatus SetStribeck(Real torque) requires hasStribeck {
