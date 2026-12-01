@@ -36,4 +36,27 @@ constexpr T FrictionTorque(T viscous, T coulomb, T speed) {
 }
 
 
+// The sign with a linear band of half-width band: the plain sign outside the band (|speed| at least band), and speed / band inside
+// it. The two forms meet at the band's edges, so the function is continuous. A band of zero or less gives the plain sign. Used by
+// the friction compensation only: the plant keeps the plain sign of CoulombTorque.
+template<std::floating_point T>
+constexpr T SmoothSign(T speed, T band) {
+	const T magnitude = speed < static_cast<T>(0) ? -speed : speed;
+
+	if (magnitude >= band) {
+		return MathUtilities::Sign<T>(speed);
+	}
+
+	return speed / band;
+}
+
+
+// The static friction torque of the compensation: the viscous term and the Coulomb term with the smoothed sign of SmoothSign.
+// With a band of zero it is FrictionTorque.
+template<std::floating_point T>
+constexpr T StaticTorque(T viscous, T coulomb, T speed, T band) {
+	return ViscousTorque<T>(viscous, speed) + coulomb * SmoothSign<T>(speed, band);
+}
+
+
 }
