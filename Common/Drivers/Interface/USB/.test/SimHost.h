@@ -31,7 +31,9 @@ inline USBSetupBytes MakeSetup(uint8 requestType, uint8 request, uint16 value, u
 //
 // hostData is sent in an OUT data stage. Bytes received in an IN data stage are written to in from its start, and received is
 // set to their count. A NAK or STALL of a host transaction is returned as it is.
-inline ResultStatus Control(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<const uint8> hostData, std::span<uint8> in, uint32& received) {
+// The adapter is any type with the scripted-host calls of the contract (SimUSBDeviceAdapter, and the port fixtures).
+template<typename Sim>
+inline ResultStatus Control(Sim& sim, const USBSetupBytes& setup, std::span<const uint8> hostData, std::span<uint8> in, uint32& received) {
 	// Three stages (data, status, and a late OUT data stage) are the most a request in these tests has. A core that keeps arming
 	// stages is still armed after this bound, and that is reported as notReady below.
 	constexpr uint32 MaxStages = 8;
@@ -85,7 +87,7 @@ inline ResultStatus Control(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup
 	uint16 length = ByteConverter::Get<uint16, ByteOrder::little>(setup.bytes, 6);
 	bool inWithData = (setup.bytes[0] & 0x80) != 0 && length > 0;
 	uint8 statusAddress = inWithData ? USBEndpoint::ControlOut : USBEndpoint::ControlIn;
-	SimUSBDeviceAdapter::ControlCompletion last = sim.GetLastControlCompletion();
+	typename Sim::ControlCompletion last = sim.GetLastControlCompletion();
 
 	if (last.address != statusAddress || last.byteCount != 0) {
 		return ResultStatus::notReady;
@@ -96,7 +98,8 @@ inline ResultStatus Control(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup
 
 
 // Same as Control() for a request with no data stage in either direction.
-inline ResultStatus Control(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
+template<typename Sim>
+inline ResultStatus Control(Sim& sim, const USBSetupBytes& setup) {
 	uint32 received = 0;
 	return Control(sim, setup, std::span<const uint8>(), std::span<uint8>(), received);
 }

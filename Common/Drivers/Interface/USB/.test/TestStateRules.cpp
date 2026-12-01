@@ -1,6 +1,7 @@
 #include <VHAL.h>
 #include "DeviceFixture.h"
 #include "Descriptors.h"
+#include "ScriptedFsdevAdapter.h"
 #include "SimAssert.h"
 #include "SimHost.h"
 #include <array>
@@ -11,6 +12,11 @@
 // State rules (USB 2.0 section 9.4): an interface, or an endpoint other than 0, does not exist until the device is configured.
 // In the Default and Address states every request to one of them is a request error, so the core stalls it and no function
 // sees it. In the Configured state the same requests are answered. Endpoint 0 requests are answered in every state.
+// The rules run on the simulator and on the G4 port's register model (ScriptedFsdevAdapter), so the port's own answers are checked too.
+
+
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
 
 
 namespace {
@@ -83,7 +89,8 @@ USBDeviceAdapter::EndpointConfig Bulk(uint8 address) {
 }
 
 
-void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
+template<typename Sim>
+void ExpectIn(Sim& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::ok);
@@ -91,7 +98,8 @@ void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<co
 }
 
 
-void ExpectStall(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
+template<typename Sim>
+void ExpectStall(Sim& sim, const USBSetupBytes& setup) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::accessError);
@@ -100,8 +108,9 @@ void ExpectStall(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
 
 // Runs one request and checks that the core rejected it itself: the host sees a STALL, the function was not called, no halt
 // changed and the device state is the same. The request text and the phase are reported on failure.
+template<typename Fixture>
 void ExpectRejected(
-	DeviceFixture& fixture,
+	Fixture& fixture,
 	Phase phase,
 	const USBSetupBytes& setup,
 	const char* request,
@@ -133,7 +142,8 @@ void ExpectRejected(
 }
 
 
-void ReachPhase(DeviceFixture& fixture, Phase phase) {
+template<typename Fixture>
+void ReachPhase(Fixture& fixture, Phase phase) {
 	bool configured = phase == Phase::Configured || phase == Phase::SuspendedFromConfigured || phase == Phase::DeconfiguredToAddress;
 	bool deconfigured = phase == Phase::DeconfiguredToAddress;
 	bool addressed = configured || phase == Phase::Address;
@@ -165,8 +175,9 @@ void ReachPhase(DeviceFixture& fixture, Phase phase) {
 // an owned endpoint and an unowned one. The owned endpoints 0x81 and 0x01 are opened, so they exist for the core: a request to
 // them is rejected by the state rule alone. Without that rule the old core answers GET_STATUS, changes the halt and routes the
 // class requests, which the checks below would catch.
+template<typename Adapter>
 void TestRequestsRejectedBeforeConfiguration(Phase phase) {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	ReachPhase(fixture, phase);
 	SIM_EXPECT_EQ(fixture.sim.OpenEndpoint(Bulk(0x81)), ResultStatus::ok);
@@ -214,8 +225,9 @@ void TestRequestsRejectedBeforeConfiguration(Phase phase) {
 
 // Endpoint 0 requests are answered in every state: GET_STATUS, and SET/CLEAR_FEATURE(ENDPOINT_HALT) is acknowledged with no
 // effect. The halt is never reported to a function, because endpoint 0 belongs to the core.
+template<typename Adapter>
 void TestEndpointZeroAnsweredInEveryState(Phase phase) {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	ReachPhase(fixture, phase);
 
@@ -236,8 +248,9 @@ void TestEndpointZeroAnsweredInEveryState(Phase phase) {
 
 
 // The same requests that are rejected before configuration are answered once configured, with the answers of the stack.
+template<typename Adapter>
 void TestInterfaceAndEndpointAnsweredWhenConfigured() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	ReachPhase(fixture, Phase::Configured);
 
@@ -278,8 +291,9 @@ void TestInterfaceAndEndpointAnsweredWhenConfigured() {
 // A device suspended from Configured keeps its configuration, so its class requests to the interface and its GET_STATUS for
 // the interface are answered while suspended (the standard requests answered while suspended are in TestControlStages).
 // After the resume the device is Configured again.
+template<typename Adapter>
 void TestSuspendedFromConfiguredAnswersClassRequests() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	ReachPhase(fixture, Phase::SuspendedFromConfigured);
 
@@ -293,18 +307,26 @@ void TestSuspendedFromConfiguredAnswersClassRequests() {
 }
 
 
+// Runs every state rule on one adapter type.
+template<typename Adapter>
+void RunAll() {
+	TestRequestsRejectedBeforeConfiguration<Adapter>(Phase::Default);
+	TestRequestsRejectedBeforeConfiguration<Adapter>(Phase::Address);
+	TestRequestsRejectedBeforeConfiguration<Adapter>(Phase::SuspendedFromDefault);
+	TestRequestsRejectedBeforeConfiguration<Adapter>(Phase::DeconfiguredToAddress);
+	TestEndpointZeroAnsweredInEveryState<Adapter>(Phase::Default);
+	TestEndpointZeroAnsweredInEveryState<Adapter>(Phase::Address);
+	TestEndpointZeroAnsweredInEveryState<Adapter>(Phase::Configured);
+	TestInterfaceAndEndpointAnsweredWhenConfigured<Adapter>();
+	TestSuspendedFromConfiguredAnswersClassRequests<Adapter>();
+}
+
+
 }
 
 
 int main() {
-	TestRequestsRejectedBeforeConfiguration(Phase::Default);
-	TestRequestsRejectedBeforeConfiguration(Phase::Address);
-	TestRequestsRejectedBeforeConfiguration(Phase::SuspendedFromDefault);
-	TestRequestsRejectedBeforeConfiguration(Phase::DeconfiguredToAddress);
-	TestEndpointZeroAnsweredInEveryState(Phase::Default);
-	TestEndpointZeroAnsweredInEveryState(Phase::Address);
-	TestEndpointZeroAnsweredInEveryState(Phase::Configured);
-	TestInterfaceAndEndpointAnsweredWhenConfigured();
-	TestSuspendedFromConfiguredAnswersClassRequests();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestStateRules");
 }
