@@ -79,8 +79,8 @@ int main() {
 	VHAL_CHECK(floatSchedule.SetScheduleValue(5.0) == ResultStatus::ok);
 	VHAL_CHECK(iqSchedule.SetScheduleValue(5.0f) == ResultStatus::ok);
 
-	// A proportional gain computed at run time: an IQ controller refuses a value its number type cannot hold (iq24 holds up to 128)
-	// with outOfRange, and the gain stays at 1, so the output is the error. A value that fits is taken.
+	// A proportional gain computed at run time: an IQ controller refuses a value its number type cannot hold (iq24 holds up to just
+	// below 128) with outOfRange, and the gain stays at 1, so the output is the error. A value that fits is taken.
 	IqProportional proportionalLoop;
 	proportionalLoop.SetReference(iq24::FromFloat(0.5f));
 	proportionalLoop.SetFeedback(iq24::FromFloat(0.0f));
@@ -89,6 +89,12 @@ int main() {
 
 	VHAL_CHECK(proportionalLoop.CheckProportional(500.0f) == ResultStatus::outOfRange);
 	VHAL_CHECK(proportionalLoop.SetProportional(500.0f) == ResultStatus::outOfRange);
+	proportionalLoop.Resolve();
+	VHAL_CHECK(proportionalLoop.Get() == iq24::FromFloat(0.5f));
+
+	// 128 is the first magnitude iq24 cannot hold: its largest raw value is 127.99999994, and 128 would saturate to it silently.
+	VHAL_CHECK(proportionalLoop.CheckProportional(128.0f) == ResultStatus::outOfRange);
+	VHAL_CHECK(proportionalLoop.SetProportional(128.0f) == ResultStatus::outOfRange);
 	proportionalLoop.Resolve();
 	VHAL_CHECK(proportionalLoop.Get() == iq24::FromFloat(0.5f));
 

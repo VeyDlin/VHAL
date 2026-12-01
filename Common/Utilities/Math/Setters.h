@@ -16,10 +16,16 @@ template<typename F, typename Type>
 concept SetterValue = std::same_as<F, Type> || std::same_as<F, float> || (std::floating_point<F> && !IQType<Type>);
 
 
-// True when a setter's value fits the number type. A value of the number type always does.
+// True when a setter's value fits the number type. A value of the number type always does. An IQ type is checked on the float the
+// conversion takes (IQ::FromFloat): its raw range is -2^31 to 2^31 - 1, so a positive value must be below 2^(31 - Q), and a
+// negative value may reach -2^(31 - Q).
 template<typename Type, typename F>
 constexpr bool ValueFits(F value) {
-	if constexpr (std::floating_point<F>) {
+	if constexpr (std::floating_point<F> && IQType<Type>) {
+		const float converted = static_cast<float>(value);
+		const float limit = static_cast<float>(NumberRange<Type>::maxAbs);
+		return converted < limit && converted >= -limit;
+	} else if constexpr (std::floating_point<F>) {
 		F magnitude = value < F(0) ? -value : value;
 		return static_cast<double>(magnitude) <= NumberRange<Type>::maxAbs;
 	} else {
