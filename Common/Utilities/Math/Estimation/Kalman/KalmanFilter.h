@@ -86,20 +86,30 @@ public:
 	// The time update without a control input: x- = F x, P- = F P F' + Q.
 	void Predict() requires (controlSize == 0) {
 		state = config.transition * state;
-		covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+		if constexpr (!Config::steady) {
+			covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+		}
 	}
 
 
 	// The time update with a control input: x- = F x + B u, P- = F P F' + Q.
 	void Predict(const ColumnVector<controlSize, Type>& input) requires (controlSize > 0) {
 		state = config.transition * state + config.control.matrix * input;
-		covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+		if constexpr (!Config::steady) {
+			covariance = config.transition * covariance * config.transition.Transposed() + processNoise;
+		}
 	}
 
 
 	// The measurement update with the measurement z of measurementSize elements. Returns singular, and keeps the state and the covariance,
 	// when the innovation covariance S = H P- H' + R is not positive definite.
 	ResultStatus Update(const ColumnVector<measurementSize, Type>& measurement) {
+		if constexpr (Config::steady) {
+			const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
+			state = state + config.steadyGain.gain * residual;
+			return ResultStatus::ok;
+		}
+
 		const Matrix<stateSize, measurementSize, Type> crossCovariance = covariance * config.measurement.Transposed();
 		const Matrix<measurementSize, measurementSize, Type> innovationCovariance =
 			config.measurement * crossCovariance + measurementNoise;
@@ -163,29 +173,40 @@ public:
 
 
 	// The covariance P, the one of the last update (or of the last prediction, before an update).
-	const Matrix<stateSize, stateSize, Type>& Covariance() const {
+	const Matrix<stateSize, stateSize, Type>& Covariance() const requires (!Config::steady) {
 		return covariance;
 	}
 
 
-	// The gain K of the last update.
+	// The gain K of the last update. A steady filter has the constant gain of its recurrence.
 	const Matrix<stateSize, measurementSize, Type>& Gain() const {
-		return gain;
+		if constexpr (Config::steady) {
+			return config.steadyGain.gain;
+		} else {
+			return gain;
+		}
 	}
 
 
-	const Matrix<stateSize, stateSize, Type>& ProcessNoise() const {
+	// The steady gain of the filter type, for a filter built with SteadyState.
+	static constexpr Matrix<stateSize, measurementSize, Type> SteadyGainValue() requires (Config::steady) {
+		return config.steadyGain.gain;
+	}
+
+
+	const Matrix<stateSize, stateSize, Type>& ProcessNoise() const requires (!Config::steady) {
 		return processNoise;
 	}
 
 
-	const Matrix<measurementSize, measurementSize, Type>& MeasurementNoise() const {
+	const Matrix<measurementSize, measurementSize, Type>& MeasurementNoise() const requires (!Config::steady) {
 		return measurementNoise;
 	}
 
 
 	// Sets the process noise Q. It must be symmetric with a diagonal of zero or more; a NaN is outOfRange. A refused value keeps the old one.
-	ResultStatus SetProcessNoise(const Matrix<stateSize, stateSize, Type>& noise) {
+	// A steady filter has its gain fixed by the builder, so its noise is not set at run time.
+	ResultStatus SetProcessNoise(const Matrix<stateSize, stateSize, Type>& noise) requires (!Config::steady) {
 		const ResultStatus status = KalmanDetail::CheckNoise<stateSize, Type>(noise, true);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -197,7 +218,7 @@ public:
 
 
 	// Sets the measurement noise R, a matrix of measurementSize by measurementSize, which must be symmetric with a positive diagonal.
-	ResultStatus SetMeasurementNoise(const Matrix<measurementSize, measurementSize, Type>& noise) {
+	ResultStatus SetMeasurementNoise(const Matrix<measurementSize, measurementSize, Type>& noise) requires (!Config::steady) {
 		const ResultStatus status = KalmanDetail::CheckNoise<measurementSize, Type>(noise, false);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -209,7 +230,7 @@ public:
 
 
 	// Sets the measurement noise of a one-element measurement: a number that is above zero. A NaN is outOfRange.
-	ResultStatus SetMeasurementNoise(Type value) requires (measurementSize == 1) {
+	ResultStatus SetMeasurementNoise(Type value) requires (measurementSize == 1 && !Config::steady) {
 		return SetMeasurementNoise(Matrix<1, 1, Type>{{ value }});
 	}
 };

@@ -79,7 +79,8 @@ set(estimationSizeRows
   "4|Disturbance observer, float (second-order Q, rate 10 kHz)"
   "5|Kalman, float (two states, one measurement, no control)"
   "6|Kalman, float (two states, one measurement, with a control input)"
-  "7|Kalman, float (with a control input and the Joseph covariance form)")
+  "7|Kalman, float (with a control input and the Joseph covariance form)"
+  "8|Kalman, float (with a control input and the steady gain)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The RAM of a row is its state, which the rows print and do not limit.
@@ -97,6 +98,8 @@ set(vhalSizeLimit_6_cortex_m4 920)
 set(vhalSizeLimit_6_cortex_m0plus 4396)
 set(vhalSizeLimit_7_cortex_m4 1128)
 set(vhalSizeLimit_7_cortex_m0plus 4568)
+set(vhalSizeLimit_8_cortex_m4 336)
+set(vhalSizeLimit_8_cortex_m0plus 2568)
 
 set(estimationSizeFailures 0)
 set(estimationSizeBaselines)

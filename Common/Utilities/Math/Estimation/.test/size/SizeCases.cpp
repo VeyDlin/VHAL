@@ -160,6 +160,29 @@ Sample Process(Sample value) {
 	filter.Update(value);
 	return filter.State()(0, 0);
 }
+#elif SIZE_CASE == 8
+using Filter = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<float>()
+		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
+		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
+		.Measurement(Matrix<1, 2, float>{{1.0f, 0.0f}}, 0.01f)
+		.Control(Matrix<2, 1, float>{{0.0f, 0.01f}})
+		.SteadyState();
+}>;
+
+volatile float runCommand = 0.0f;
+
+Filter filter;
+
+void Setup() {
+	filter.Reset();
+}
+
+Sample Process(Sample value) {
+	filter.Predict(ColumnVector<1, float>{{runCommand}});
+	filter.Update(value);
+	return filter.State()(0, 0);
+}
 #else
 void Setup() {
 }
