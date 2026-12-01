@@ -2,6 +2,7 @@
 #include <Utilities/Math/Estimation/Differentiator/Levant.h>
 #include <Utilities/Math/Estimation/Disturbance/Dob.h>
 #include <Utilities/Math/Estimation/Kalman/ExtendedKalman.h>
+#include <Utilities/Math/Estimation/Orientation/Mahony.h>
 #include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
 #include <Utilities/Math/Estimation/Pll/Pll.h>
 #include <cstddef>
@@ -237,6 +238,40 @@ Sample Process(Sample value) {
 	filter.Predict(ColumnVector<1, float>{{runCommand}});
 	filter.Update(value);
 	return filter.State()(0, 0);
+}
+#elif SIZE_CASE == 12
+using Attitude = Estimation::Mahony<+[] {
+	return Estimation::MahonyBuilder<float>().Gains(1.0f, 0.0f);
+}>;
+
+Attitude attitude;
+
+void Setup() {
+	attitude.Reset(Quaternion<float>{});
+}
+
+Sample Process(Sample value) {
+	attitude.Update(ColumnVector<3, float>{{ 0.0f, 0.0f, value }}, ColumnVector<3, float>{{ 0.0f, 0.0f, 1.0f }}, 0.001f);
+	return attitude.Attitude().w;
+}
+#elif SIZE_CASE == 13
+using Attitude = Estimation::Mahony<+[] {
+	return Estimation::MahonyBuilder<float>().Gains(1.0f, 0.3f).GyroBias().Magnetometer();
+}>;
+
+Attitude attitude;
+
+void Setup() {
+	attitude.Reset(Quaternion<float>{});
+}
+
+Sample Process(Sample value) {
+	attitude.Update(
+		ColumnVector<3, float>{{ 0.0f, 0.0f, value }},
+		ColumnVector<3, float>{{ 0.0f, 0.0f, 1.0f }},
+		ColumnVector<3, float>{{ 1.0f, 0.0f, value }},
+		0.001f);
+	return attitude.Attitude().x;
 }
 #elif SIZE_CASE == 11
 using Differentiator = Estimation::Levant<+[] {

@@ -83,7 +83,9 @@ set(estimationSizeRows
   "8|Kalman, float (with a control input and the steady gain)"
   "9|Extended Kalman, float (two states, one output, the model and the Jacobian)"
   "10|Extended Kalman, float (the same with the Joseph covariance form)"
-  "11|Levant, float (first order, rate 10 kHz)")
+  "11|Levant, float (first order, rate 10 kHz)"
+  "12|Mahony, float (gyro and accelerometer, proportional and integral gain)"
+  "13|Mahony, float (gyro bias and magnetometer)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script. The RAM of a row is its state, which the rows print and do not limit.
@@ -109,6 +111,10 @@ set(vhalSizeLimit_10_cortex_m4 960)
 set(vhalSizeLimit_10_cortex_m0plus 4484)
 set(vhalSizeLimit_11_cortex_m4 152)
 set(vhalSizeLimit_11_cortex_m0plus 3884)
+set(vhalSizeLimit_12_cortex_m4 744)
+set(vhalSizeLimit_12_cortex_m0plus 4952)
+set(vhalSizeLimit_13_cortex_m4 1064)
+set(vhalSizeLimit_13_cortex_m0plus 5484)
 
 set(estimationSizeFailures 0)
 set(estimationSizeBaselines)
