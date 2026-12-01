@@ -21,3 +21,5 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
+
+vhal_size(size/Size.cmake)

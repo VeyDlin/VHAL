@@ -1,0 +1,20 @@
+#pragma once
+// Stand-in for the VHAL umbrella header, for the NOR size programs only. The real one selects a port, which a probe compile does not
+// have. The System declaration is kept, and the clock and the delays a program reaches are defined here as stubs: a probe measures
+// code, and no program runs its wait loops.
+#include <System/System.h>
+
+
+inline uint64 System::GetMs() {
+	return 0;
+}
+
+
+inline void System::DelayMs(uint32 delay) {
+	(void)delay;
+}
+
+
+inline void System::DelayUs(uint32 delay) {
+	(void)delay;
+}
