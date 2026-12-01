@@ -203,9 +203,47 @@ void TestAnIndexPastThePeerCountIsRefused() {
 }
 
 
+// A freed index settles the peer's open packet with noConnection, and nothing of the old peer is sent after it. A late acknowledgement of
+// the old packet, on the same index, settles nothing: the record starts again with no session.
+void TestAFreedPeerSettlesItsPacketAndSendsNothingMore() {
+	outcomeCount.fill(0);
+	Peers layer;
+	layer.SetSession(0x1234);
+	layer.OnLink(true, 0x1234);
+	SentLog log;
+	VUB::OutboxOf<VUB::AddressMeta> outbox(&log, &LogSend, nullptr, nullptr);
+
+	std::array<uint8, 1> payload = {0xB2};
+	std::array<uint8, 32> out{};
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(1), payload, out)) == ResultStatus::busy);
+	layer.Process(0x1234, outbox);
+	SIM_EXPECT(log.count == 1);
+	SIM_EXPECT(log.packets[0].peer == 1);
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(1), std::span<const uint8>(SyncAck.data(), SyncAck.size()))) == ResultStatus::ok);
+
+	std::array<uint8, 32> sent{};
+	Result<std::size_t> packet = layer.Add(MetaTo(1), payload, sent);
+	SIM_EXPECT(packet.IsOk());
+	std::array<uint8, 4> ack = DataAck(sent[1]);
+
+	log.count = 0;
+	layer.ResetPeer(1);
+	layer.Process(0x1235, outbox);
+	SIM_EXPECT(outcomeCount[0xB2] == 1);
+	SIM_EXPECT(outcomeStatus[0xB2] == ResultStatus::noConnection);
+	SIM_EXPECT(log.count == 0);
+
+	SIM_EXPECT(StatusOf(layer.Take(MetaTo(1), std::span<const uint8>(ack.data(), ack.size()))) == ResultStatus::ok);
+	layer.Process(0x1236, outbox);
+	SIM_EXPECT(outcomeCount[0xB2] == 1);
+	SIM_EXPECT(log.count == 0);
+}
+
+
 int main() {
 	TestAnAckOfOnePeerDoesNotSettleTheSlotOfAnother();
 	TestPeersHaveIndependentSessions();
 	TestAnIndexPastThePeerCountIsRefused();
+	TestAFreedPeerSettlesItsPacketAndSendsNothingMore();
 	return SimFinish("TestVubReliablePeers");
 }

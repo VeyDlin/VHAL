@@ -997,7 +997,7 @@ public:
 		Require<"VUB: a chain has two framings">(framings <= 1);
 		Require<"VUB: a layer's peerCount differs from the address block's peerCount: a layer keeps one record per peer, and a chain without an address block has one peer">(
 			LayerPeersMatch());
-		Require<"VUB: a layer of a chain with an address block keeps no per-peer state yet: it is not peer-aware (Reliable and KeepAlive take the peer in a later stage 4 track)">(
+		Require<"VUB: a layer of a chain with an address block keeps no per-peer state yet: it is not peer-aware (KeepAlive takes the peer in a later stage 4 track)">(
 			AddressCount() == 0 || (true && ... && Entries::PeerAware()));
 		Require<"VUB: forwarding is not built yet: an address block with Forward() is refused until the forwarding track is merged">(
 			!AddressForwards());

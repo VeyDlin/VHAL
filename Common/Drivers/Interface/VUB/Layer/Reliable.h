@@ -148,6 +148,8 @@ public:
 	static constexpr Options options = Value;
 	// The number of records the layer keeps, one per peer. The builder checks it against the address block's peerCount.
 	static constexpr std::size_t peerCount = PeerCount;
+	// A layer of an address block keeps its records per peer, so a freed peer index reaches it (ResetPeer).
+	static constexpr bool perPeer = std::is_same_v<MetaType, AddressMeta>;
 	static constexpr std::size_t header = 11;
 	static constexpr uint32 fingerprint = 0x52454C33;
 	static constexpr bool usesTime = true;
@@ -659,6 +661,26 @@ public:
 				}
 			}
 		}
+	}
+
+
+	// A freed peer index: the stack calls it when the address block removes the peer or gives its index to another address. Every packet of the
+	// peer is settled before the record starts again: an acknowledged one with ok, a reset one with reset, and each other one with noConnection.
+	// The boot value of the node and the link state are kept, since they belong to the node and the link. Nothing of the old peer is sent after
+	// this call, and a late acknowledgement with the old tag settles nothing, since the record has no tag or session.
+	void ResetPeer(uint8 peer) requires (std::is_same_v<MetaType, AddressMeta>) {
+		SettleSlots(peer);
+		for (Slot& slot : Record(peer).slots) {
+			if (slot.state == SlotState::pending) {
+				Settle(peer, slot, ResultStatus::noConnection);
+			}
+		}
+
+		Peer fresh{};
+		fresh.bootValue = Record(peer).bootValue;
+		fresh.bootGiven = Record(peer).bootGiven;
+		fresh.linkUp = Record(peer).linkUp;
+		Record(peer) = fresh;
 	}
 
 

@@ -100,6 +100,7 @@ set(vubPlainTests
   TestVubPcSerial.cpp
   TestVubPeerDown.cpp
   TestVubReceiver.cpp
+  TestVubReliableAddressed.cpp
   TestVubReliableBoot.cpp
   TestVubReliableClock.cpp
   TestVubReliableDelivery.cpp
