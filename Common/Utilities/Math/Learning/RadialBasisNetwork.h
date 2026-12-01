@@ -87,18 +87,6 @@ struct Settings {
 };
 
 
-// A real value in the number type. A float or double is converted; an IQ takes the nearest raw value of the float (FromFloat), since its
-// constructor from a float is consteval and a run-time value must use FromFloat.
-template<typename Type, std::floating_point F>
-constexpr Type ToType(F value) {
-	if constexpr (IQType<Type>) {
-		return Type::FromFloat(static_cast<float>(value));
-	} else {
-		return static_cast<Type>(value);
-	}
-}
-
-
 // A value of the number type as a double. An IQ value is its raw value divided by 2^Q, which is exact.
 template<typename Type>
 constexpr double AsDouble(Type value) {
@@ -156,8 +144,8 @@ public:
 		Require<"Learning: the high centre is not above the low centre">(high > low);
 
 		Settings<Type> next = settings;
-		next.lowX = ToType<Type>(low);
-		next.highX = ToType<Type>(high);
+		next.lowX = RealFrom<Type>(static_cast<SetupReal<Type>>(low));
+		next.highX = RealFrom<Type>(static_cast<SetupReal<Type>>(high));
 		next.countX = count;
 		next.countY = 0;
 		return RadialBasisBuilder<Type, Tags..., Tag::Centres>(next);
@@ -176,10 +164,10 @@ public:
 		Require<"Learning: the number of centres does not fit a 32-bit index">(static_cast<uint64>(countX) * countY <= 0xFFFFFFFFull);
 
 		Settings<Type> next = settings;
-		next.lowX = ToType<Type>(lowX);
-		next.highX = ToType<Type>(highX);
-		next.lowY = ToType<Type>(lowY);
-		next.highY = ToType<Type>(highY);
+		next.lowX = RealFrom<Type>(static_cast<SetupReal<Type>>(lowX));
+		next.highX = RealFrom<Type>(static_cast<SetupReal<Type>>(highX));
+		next.lowY = RealFrom<Type>(static_cast<SetupReal<Type>>(lowY));
+		next.highY = RealFrom<Type>(static_cast<SetupReal<Type>>(highY));
 		next.countX = countX;
 		next.countY = countY;
 		return RadialBasisBuilder<Type, Tags..., Tag::Centres>(next);
@@ -195,7 +183,7 @@ public:
 		Require<"Learning: the width is not above zero">(value > F(0));
 
 		Settings<Type> next = settings;
-		next.width = ToType<Type>(value);
+		next.width = RealFrom<Type>(static_cast<SetupReal<Type>>(value));
 		return RadialBasisBuilder<Type, Tags..., Tag::Width>(next);
 	}
 
@@ -208,7 +196,7 @@ public:
 		Require<"Learning: the initial weight does not fit the number type">(Setters::ValueFits<Type>(value));
 
 		Settings<Type> next = settings;
-		next.weight = ToType<Type>(value);
+		next.weight = RealFrom<Type>(static_cast<SetupReal<Type>>(value));
 		return RadialBasisBuilder<Type, Tags..., Tag::Weights>(next);
 	}
 
@@ -256,7 +244,7 @@ public:
 		Require<"Learning: the weight bound is not above zero">(value > F(0));
 
 		Settings<Type> next = settings;
-		next.weightBound = ToType<Type>(value);
+		next.weightBound = RealFrom<Type>(static_cast<SetupReal<Type>>(value));
 		return RadialBasisBuilder<Type, Tags..., Tag::WeightBound>(next);
 	}
 
@@ -308,10 +296,10 @@ private:
 	// 1 / (2 s^2) of each axis: the basis function is exp(-d^2 inverse) with d the distance from the centre.
 	static constexpr double inverseXd = 1.0 / (2.0 * widthXd * widthXd);
 	static constexpr double inverseYd = twoDimensional ? 1.0 / (2.0 * widthYd * widthYd) : 0.0;
-	static constexpr ValueType spacingX = ToType<ValueType>(spacingXd);
-	static constexpr ValueType spacingY = ToType<ValueType>(spacingYd);
-	static constexpr ValueType inverseX = ToType<ValueType>(inverseXd);
-	static constexpr ValueType inverseY = ToType<ValueType>(inverseYd);
+	static constexpr ValueType spacingX = RealFrom<ValueType>(static_cast<SetupReal<ValueType>>(spacingXd));
+	static constexpr ValueType spacingY = RealFrom<ValueType>(static_cast<SetupReal<ValueType>>(spacingYd));
+	static constexpr ValueType inverseX = RealFrom<ValueType>(static_cast<SetupReal<ValueType>>(inverseXd));
+	static constexpr ValueType inverseY = RealFrom<ValueType>(static_cast<SetupReal<ValueType>>(inverseYd));
 	// Ts = 1 / hertz and the step Ts gamma, in the real type of the setup (float for float and IQ, double for double).
 	using Real = SetupReal<ValueType>;
 	static constexpr Real samplingTime = learns && config.hertz > 0 ? Real(1) / static_cast<Real>(config.hertz) : Real(0);
@@ -559,9 +547,9 @@ private:
 	constexpr ValueType Clamped(Real value) const {
 		if constexpr (bounded) {
 			Real bound = static_cast<Real>(weightBound);
-			return ToType<ValueType>(std::clamp(value, -bound, bound));
+			return RealFrom<ValueType>(std::clamp(value, -bound, bound));
 		} else {
-			return ToType<ValueType>(value);
+			return RealFrom<ValueType>(value);
 		}
 	}
 };
