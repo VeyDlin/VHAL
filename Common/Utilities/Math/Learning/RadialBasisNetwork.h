@@ -120,7 +120,7 @@ constexpr double AsDouble(Type value) {
 template<typename Type>
 constexpr bool ArgumentFits(double span, double inverse) {
 	double limit = NumberRange<Type>::maxAbs;
-	return span * span <= limit && span * span * inverse <= limit;
+	return span * span < limit && span * span * inverse < limit;
 }
 
 
@@ -301,15 +301,21 @@ private:
 	static constexpr uint32 countX = config.countX;
 	static constexpr uint32 countY = twoDimensional ? config.countY : 1;
 	static constexpr uint32 count = countX * countY;
-	static constexpr ValueType spanX = config.highX - config.lowX;
-	static constexpr ValueType spanY = config.highY - config.lowY;
-	static constexpr ValueType spacingX = (config.highX - config.lowX) / static_cast<ValueType>(countX - 1);
-	static constexpr ValueType spacingY = twoDimensional ? (config.highY - config.lowY) / static_cast<ValueType>(countY - 1) : ValueType(0);
-	static constexpr ValueType widthX = config.width > ValueType(0) ? config.width : spacingX;
-	static constexpr ValueType widthY = config.width > ValueType(0) ? config.width : spacingY;
+	// The geometry is computed in double from the builder's values, so that no intermediate saturates (IQ) or overflows (float) before
+	// it is checked. Only the checked values are converted to the number type.
+	static constexpr double spanXd = AsDouble(config.highX) - AsDouble(config.lowX);
+	static constexpr double spanYd = twoDimensional ? AsDouble(config.highY) - AsDouble(config.lowY) : 0.0;
+	static constexpr double spacingXd = spanXd / static_cast<double>(countX - 1);
+	static constexpr double spacingYd = twoDimensional ? spanYd / static_cast<double>(countY - 1) : 0.0;
+	static constexpr double widthXd = config.width > ValueType(0) ? AsDouble(config.width) : spacingXd;
+	static constexpr double widthYd = config.width > ValueType(0) ? AsDouble(config.width) : spacingYd;
 	// 1 / (2 s^2) of each axis: the basis function is exp(-d^2 inverse) with d the distance from the centre.
-	static constexpr ValueType inverseX = ValueType(1) / (ValueType(2) * widthX * widthX);
-	static constexpr ValueType inverseY = twoDimensional ? ValueType(1) / (ValueType(2) * widthY * widthY) : ValueType(0);
+	static constexpr double inverseXd = 1.0 / (2.0 * widthXd * widthXd);
+	static constexpr double inverseYd = twoDimensional ? 1.0 / (2.0 * widthYd * widthYd) : 0.0;
+	static constexpr ValueType spacingX = ToType<ValueType>(spacingXd);
+	static constexpr ValueType spacingY = ToType<ValueType>(spacingYd);
+	static constexpr ValueType inverseX = ToType<ValueType>(inverseXd);
+	static constexpr ValueType inverseY = ToType<ValueType>(inverseYd);
 	// Ts = 1 / hertz and the step Ts gamma, in the real type of the setup (float for float and IQ, double for double).
 	using Real = SetupReal<ValueType>;
 	static constexpr Real samplingTime = learns && config.hertz > 0 ? Real(1) / static_cast<Real>(config.hertz) : Real(0);
@@ -320,8 +326,9 @@ private:
 	static_assert(!bounded || outputFits, "Learning: the output bound N W does not fit the number type");
 	static_assert(!bounded || (config.weight <= config.weightBound && -config.weight <= config.weightBound),
 		"Learning: the initial weight is above the weight bound");
-	static_assert(!IQType<ValueType> || (ArgumentFits<ValueType>(AsDouble(spanX), AsDouble(inverseX))
-			&& ArgumentFits<ValueType>(AsDouble(spanY), AsDouble(inverseY))),
+	static_assert(inverseXd < NumberRange<ValueType>::maxAbs && inverseYd < NumberRange<ValueType>::maxAbs,
+		"Learning: the inverse width 1 / (2 s^2) does not fit the number type");
+	static_assert(ArgumentFits<ValueType>(spanXd, inverseXd) && ArgumentFits<ValueType>(spanYd, inverseYd),
 		"Learning: the basis argument does not fit the number type");
 
 
