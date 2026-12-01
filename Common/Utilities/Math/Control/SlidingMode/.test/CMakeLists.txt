@@ -8,6 +8,8 @@ vhal_test(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
+vhal_check(../../../Filter/.test/CheckWikiSnippets.cmake ARGS Control/SuperTwisting.md)
+
 vhal_size(size/Size.cmake)
 
 vhal_fail(
