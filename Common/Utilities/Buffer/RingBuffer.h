@@ -48,6 +48,13 @@ class RingBuffer {
 private:
 	static constexpr bool transactional = Marks == RingMarks::transactional;
 
+	// A small trivially copyable element is passed by value, which is smaller than a reference at -Os; any other element by const
+	// reference, so that it is not copied to the call.
+	using PushArgument = std::conditional_t<
+		std::is_trivially_copyable_v<ElementType> && sizeof(ElementType) <= sizeof(void*),
+		ElementType,
+		const ElementType&>;
+
 
 public:
 	// The storage is value-initialized here and only here, so a static ring is constant-initialized and needs no start-up code.
@@ -189,7 +196,7 @@ public:
 
 	// Producer: pushes one element, or returns false when the ring is full or not ready. One index is read and one is written, and the
 	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code.
-	_AInline bool TryPush(const ElementType inElement) {
+	_AInline bool TryPush(PushArgument inElement) {
 		if (!storage.Ready()) {
 			return false;
 		}
