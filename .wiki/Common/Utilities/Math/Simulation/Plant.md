@@ -75,7 +75,7 @@ constexpr auto chain = Simulation::PlantBuilder<double>().Add<Simulation::Rotor>
 ### Setters
 
 Each setter sets the run-time value of its block, so the builder gives the initial value. A setter exists only when its block is in the
-chain. The setters are: `Inertia`, `Viscous`, `Coulomb`, `InitialSpeed`, `InitialAngle` (rotor); `InitialCurrents` (PMSM); `MotorInertia`, `LoadInertia`, `Stiffness`, `Damping` (two-mass shaft);
+chain. The setters are: `Inertia`, `Viscous`, `Coulomb`, `InitialSpeed`, `InitialAngle` (rotor); `Command` (torque source); `InitialCurrents` (PMSM); `MotorInertia`, `LoadInertia`, `Stiffness`, `Damping` (two-mass shaft);
 `Mass`, `WheelRadius`, `GearRatio`, `RollingResistance`, `DragArea`, `AirDensity`, `Grade` (road load); `DcBus` (inverter); `Torque`
 (constant load); `Coefficient` (quadratic load); `Counts` (encoder); `NoiseDeg`, `Seed` (magnetic sensor); `OffsetA`, `OffsetB`,
 `OffsetC`, `GainError` (current sense); `Ambient`, `ThermalResistance`, `ThermalCapacitance`, `DelaySteps`, `Power` (thermal).

@@ -1,6 +1,6 @@
 #pragma once
 #include "../ICommunication.h"
-#include <Drivers/Wireless/NRF8001/BLEPeripheral.h>
+#include <Drivers/Radio/nRF8001/BLEPeripheral.h>
 #include <Drivers/Interface/User/StreamingProtocol/CompactStreamingProtocol.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Buffer/RingBuffer.h>

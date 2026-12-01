@@ -222,7 +222,7 @@ static_assert(!std::is_copy_constructible_v<InterruptPacket>);
 
 // A chain whose link has neither member has the size it had before the receiver: its storage is not changed.
 static_assert(sizeof(PlainPacketStack) == 480);
-static_assert(sizeof(PlainStreamStack) == 712);
+static_assert(sizeof(PlainStreamStack) == 704);
 
 static const std::array<uint8, 6> frame = {0x7E, 0x01, 0x02, 0x03, 0x03, 0x7E};
 

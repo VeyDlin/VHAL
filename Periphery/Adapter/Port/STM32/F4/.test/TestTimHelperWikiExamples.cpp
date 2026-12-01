@@ -6,11 +6,6 @@
 #include <VhalCheck.h>
 
 
-// The timer helpers enter a critical section around their register writes. The host has no interrupt to guard against, so the
-// section does nothing.
-inline void System::CriticalSection(bool) { }
-
-
 // The examples of the timer helper wiki pages (.wiki/Periphery/Adapter/Helper/TIM/ITIMHelper.md and TIMOutputCompareHelper.md).
 // Each example below is the code of its page, with the adapter declared in it. This test compiles them on the F4 timer model
 // (TIM2, an 84 MHz bus clock) and checks the values the page states.

@@ -65,3 +65,20 @@ using Q16 = IQ<16>;
 Q16 twoThirds = MathUtilities::Interpolation(Q16(0), Q16(0), Q16(3), Q16(1), Q16(2)); // 2/3, raw 43691
 Q16 battery = MathUtilities::Interpolation(Q16(3.6), Q16(10), Q16(3.7), Q16(25), Q16(3.65)); // 17.5
 ```
+
+## Sign
+
+`MathUtilities::Sign(value)` returns -1, 0 or 1 in the type of the value. The sign of zero is zero, and the sign of a value is the same at any magnitude. The control blocks that need a sign (the friction torque, for one) call this function, so no block keeps its own.
+
+```cpp
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/MathUtilities.h>
+
+float Direction(float speed) {
+	return MathUtilities::Sign(speed);
+}
+
+iq24 DirectionIq(iq24 speed) {
+	return MathUtilities::Sign(speed);
+}
+```

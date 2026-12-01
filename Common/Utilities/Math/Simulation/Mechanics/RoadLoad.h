@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/MathUtilities.h>
 #include <Utilities/Math/Simulation/Angles.h>
 #include <cmath>
 #include <concepts>
@@ -107,7 +108,7 @@ public:
 
 		const T wheelSpeed = shaftSpeed * wheelRadius / gearRatio;
 		const T dragForce = static_cast<T>(0.5) * airDensity * dragArea * wheelSpeed * std::abs(wheelSpeed);
-		const T rollingForce = rollingResistance * mass * StandardGravity<T>() * std::cos(grade) * Sign(wheelSpeed);
+		const T rollingForce = rollingResistance * mass * StandardGravity<T>() * std::cos(grade) * MathUtilities::Sign(wheelSpeed);
 		const T gradeForce = mass * StandardGravity<T>() * std::sin(grade);
 		const T force = dragForce + rollingForce + gradeForce;
 

@@ -18,8 +18,10 @@ macOS. The `CXX` variable selects another compiler. Build output goes to `.test-
 - `SimUSBDeviceAdapter.h`: the simulated controller. Injections (bus reset, SETUP, suspend, resume, errors) and host
   transactions (`HostIn`, `HostOut`) run the events they cause before they return.
 - `shim/VHAL.h`: the PC stand-in for the VHAL umbrella header. It defines the `System` functions the tests reach. The tick is
-  the port's unit: a 64-bit count of milliseconds (`msPerTick` 1), read from the wall clock here, since the shim has no SysTick.
-  The port assumes the application calls `TickHandler()` once per millisecond; the shim's unit assumes the same. Each read also sets the low 32 bits that `GetTick32()` returns.
+  the port's unit: a 64-bit count of milliseconds (`msPerTick` 1). The tick is read from the wall clock, since the shim has no
+  SysTick. A register model that steps the tick selects its own count at its first step (the F4 folder's `SimStepTick()`), and
+  from then on the tick is that count. The port assumes the application calls `TickHandler()` once per millisecond; the shim's
+  unit assumes the same. Each read also sets the low 32 bits that `GetTick32()` returns.
 - `SimAssert.h`: `SIM_EXPECT` and `SIM_EXPECT_EQ`, with `SimTest::Finish()` for the exit code.
 - `FixedList.h`: a fixed-capacity list for the records the tests keep. The callbacks run in interrupt context, so the
   tests never allocate; a list that is full sets its overflow flag.
@@ -27,7 +29,19 @@ macOS. The `CXX` variable selects another compiler. Build output goes to `.test-
 - `SimHost.h`: builds SETUP packets and runs whole control requests the way a host does.
 - `TestFunction.h`, `DeviceFixture.h`: a small bulk function that records what the core routes to it, and a device
   built on it.
-- `TestAdapterRules.cpp`: the controller against the adapter contract, without the core.
+- `AdapterRules.h`: the adapter contract rules, one template over a fixture (`Adapter`, `HardwareEndpointCount`,
+  `SupportsIsochronous`). It includes the topic headers `AdapterOpenRules.h` (open and endpoint numbers), `AdapterMemoryRules.h`
+  (packet memory and the isochronous and table limits), `AdapterTransferRules.h`, `AdapterStallSetupRules.h` (stalls and SETUP)
+  and `AdapterSessionRules.h` (close, suspend, frames, host requests), whose helpers are in `AdapterHelpers.h`.
+  `TestAdapterRules.cpp` runs them on the simulator, `TestAdapterRulesG4.cpp` on the G4 port, and
+  `Periphery/Adapter/Port/STM32/F4/.test/TestAdapterRulesF4.cpp` on the F4 port. The other `*Rules.h` headers hold one topic
+  each (configuration, control stages, power state, remote wakeup, routing, SET_FEATURE, stall and halt, state), and their
+  `Test*.cpp` programs run them on the simulator, the G4 port and the F4 port in the same way.
+- `ScriptedHostState.h`: the bookkeeping of a scripted host over a port that does not expose it (endpoint table, stall
+  counts, OUT transfer room, endpoint 0 completions). `ScriptedFsdevAdapter.h` (G4) and the F4 `ScriptedF4Adapter.h` build
+  on it and add their register's host side.
+- `SimFsdevHostPids.h`: the DATA PID rule of the fsdev host, shared by `SimFsdevHost` in `TestFsdevPort.cpp` and by
+  `ScriptedFsdevAdapter.h`.
 - `TestEnumeration.cpp`: the Windows, Linux and macOS enumeration orders, strings, BOS and the MS OS 2.0 request.
 - `TestControlStages.cpp`: a SETUP that interrupts an IN or OUT data stage, SET_ADDRESS abandoned, and the zero-length
   packet rule.

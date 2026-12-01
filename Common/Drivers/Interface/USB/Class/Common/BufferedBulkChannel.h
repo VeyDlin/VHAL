@@ -34,7 +34,7 @@ public:
 
 
 private:
-	RingBuffer<uint8, TxBufferSize> txRing;
+	RingBuffer<uint8, TxBufferSize, Memory::Inside, RingAccess::locked, RingMarks::transactional> txRing;
 	RingBuffer<uint8, RxBufferSize> rxRing;
 	std::array<std::array<uint8, TransferSize>, BulkEndpointEngine::InStageCount> inBuffers{};
 	std::array<uint8, BulkEndpointEngine::PacketSize> outBuffer{};

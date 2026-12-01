@@ -28,11 +28,11 @@ void TestChainSizesUnchanged() {
 	SIM_EXPECT(sizeof(BeaconStack) == 1128);
 	SIM_EXPECT(sizeof(PacketStack) == 832);
 	SIM_EXPECT(sizeof(BulkStack) == 832);
-	SIM_EXPECT(sizeof(ReportingStreamStack) == 904);
+	SIM_EXPECT(sizeof(ReportingStreamStack) == 896);
 	SIM_EXPECT(sizeof(SilentStreamStack) == 880);
 	SIM_EXPECT(sizeof(ReportingLengthStack) == 704);
 	SIM_EXPECT(sizeof(FailingLengthStack) == 704);
-	SIM_EXPECT(sizeof(FailingStreamStack) == 904);
+	SIM_EXPECT(sizeof(FailingStreamStack) == 896);
 	SIM_EXPECT(sizeof(ReportingPacketStack) == 624);
 	SIM_EXPECT(sizeof(FailingPacketStack) == 624);
 	SIM_EXPECT(sizeof(ProbeStack) == 832);

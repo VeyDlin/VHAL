@@ -9,7 +9,7 @@ fixed-step classic Runge-Kutta of order four with a substep count chosen by the 
 - [Plant](Plant.md): the builder, the chain of blocks and the plant that integrates it
 - [Integrator](Integrator.md) and [Angles](Angles.md): the RK4 step, the angle and sign helpers
 - [Noise](Noise.md): the seeded generator of the sensor errors
-- Motors: [Pmsm](Motors/Pmsm.md), [BrushedDc](Motors/BrushedDc.md), and the sourced set [MaxonEc45Flat251601](Motors/MaxonEc45Flat251601.md)
+- Motors: [Pmsm](Motors/Pmsm.md), [BrushedDc](Motors/BrushedDc.md), [TorqueSource](Motors/TorqueSource.md), and the sourced set [MaxonEc45Flat251601](Motors/MaxonEc45Flat251601.md)
 - Mechanics: [Rotor](Mechanics/Rotor.md), [TwoMassShaft](Mechanics/TwoMassShaft.md), [RoadLoad](Mechanics/RoadLoad.md),
   [Loads](Mechanics/Loads.md), [MassSpringDamper](Mechanics/MassSpringDamper.md), [CartPendulum](Mechanics/CartPendulum.md)
 - Electrical: [Inverter](Electrical/Inverter.md)
@@ -22,6 +22,7 @@ fixed-step classic Runge-Kutta of order four with a substep count chosen by the 
 |---|---|---|---|---|
 | `Pmsm` | 3: id, iq, thetaE | 0 | speed | [Pmsm](Motors/Pmsm.md) |
 | `BrushedDc` | 1: current | 0 | speed | [BrushedDc](Motors/BrushedDc.md) |
+| `TorqueSource` | 0 | 0 | none (the command) | [TorqueSource](Motors/TorqueSource.md) |
 | `Rotor` | 2: speed, thetaM | 0 | torque, loads, reflected inertia | [Rotor](Mechanics/Rotor.md) |
 | `TwoMassShaft` | 4 | 0 | torque, constant, quadratic and road loads (load side) | [TwoMassShaft](Mechanics/TwoMassShaft.md) |
 | `RoadLoad` | 0 | 1 | speed (load side with a TwoMassShaft) | [RoadLoad](Mechanics/RoadLoad.md) |

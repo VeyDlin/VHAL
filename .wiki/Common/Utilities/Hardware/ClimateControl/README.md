@@ -239,7 +239,7 @@ The stabilization callback triggers `onHold` when conditions are met. `onHold` f
 
 | Method | Description |
 |--------|-------------|
-| `ResultStatus SetPidCoefficients(float p, float i, float d)` | Sets PID gains. Returns the first refusal of the integral or the derivative (`outOfRange` for a coefficient that does not fit the number type, see the PID controller page); nothing is set on a refusal. The proportional gain is never refused. |
+| `ResultStatus SetPidCoefficients(float p, float i, float d)` | Sets PID gains. Returns the first refusal of the integral or the derivative (`outOfRange` for a coefficient that does not fit the number type, see the PID controller page); nothing is set on a refusal. The proportional gain is checked first, so a value the number type cannot hold (`outOfRange`) sets no gain. |
 | `SetOutputLimits(float min, float max)` | Sets output value range |
 | `SetIntegratorLimit(bool enable, float limit)` | Sets symmetric integrator anti-windup limit |
 | `SetStabilizationDetection(float errorTolerance, uint32 timeMs)` | Configures stabilization event |

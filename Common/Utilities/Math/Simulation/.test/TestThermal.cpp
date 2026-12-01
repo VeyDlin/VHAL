@@ -1,4 +1,5 @@
 #include <VhalCheck.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Math/Simulation/Plant.h>
 #include <Utilities/Math/Simulation/Thermal/DelayLine.h>
 #include <Utilities/Math/Simulation/Thermal/FirstOrderThermal.h>
@@ -42,6 +43,34 @@ int main() {
 				VHAL_CHECK_NEAR(line.Delayed(static_cast<std::size_t>(depth)), expected, 0.0);
 			}
 		}
+	}
+
+	// The block's setter refuses a depth outside 1 to maxDelaySteps with invalidParameter, and the depth in use stays. The line holds
+	// the power 5 one period before the power 0, so depth 2 publishes 5 and depth 1 publishes 0.
+	{
+		struct Bus {
+			double heatPower = 0.0;
+			double riseTemperature = 0.0;
+		};
+
+		Simulation::FirstOrderThermal<double, 8> block;
+		double state[1] = {0.0};
+		Bus bus;
+		block.SetPower(5.0);
+		block.Commit();
+		block.SetPower(0.0);
+		block.Commit();
+
+		VHAL_CHECK(block.SetDelaySteps(2) == ResultStatus::ok);
+		block.Publish(state, bus);
+		VHAL_CHECK_NEAR(bus.heatPower, 5.0, 0.0);
+
+		VHAL_CHECK(block.SetDelaySteps(0) == ResultStatus::invalidParameter);
+		VHAL_CHECK(block.SetDelaySteps(9) == ResultStatus::invalidParameter);
+		block.Publish(state, bus);
+		VHAL_CHECK_NEAR(bus.heatPower, 5.0, 0.0);
+
+		VHAL_CHECK(block.SetDelaySteps(8) == ResultStatus::ok);
 	}
 
 	// The response: the power reaches the mass after the delay td = 5 * 0.1 s = 0.5 s, and then the rise is

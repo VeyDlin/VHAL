@@ -60,7 +60,7 @@ namespace DemoUSBBench {
 		// Changes whenever the source generator is set from outside a fill (SetMode, rollback). A fill that started before a change
 		// is discarded, so a stale fill never overwrites the generator.
 		uint32 producerGeneration = 0;
-		RingBuffer<uint8, LoopbackSize> loopback;
+		RingBuffer<uint8, LoopbackSize, Memory::Inside, RingAccess::locked, RingMarks::transactional> loopback;
 		// The GetCounters answer, little-endian. It lives in the object because the data stage reads it after the call returns.
 		std::array<uint8, BenchProtocol::CountersSize> answer{};
 		bool reconnectRequested = false;

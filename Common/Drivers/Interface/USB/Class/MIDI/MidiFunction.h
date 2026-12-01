@@ -96,8 +96,8 @@ public:
 
 
 private:
-	RingBuffer<USBMidiPacket, TxQueueEvents> txRing;
-	RingBuffer<USBMidiPacket, RxQueueEvents> rxRing;
+	RingBuffer<USBMidiPacket, TxQueueEvents, Memory::Inside, RingAccess::locked, RingMarks::transactional> txRing;
+	RingBuffer<USBMidiPacket, RxQueueEvents, Memory::Inside, RingAccess::locked, RingMarks::transactional> rxRing;
 	// Scratch of BuildInTransfer(). Only the holder of the txClaimed claim uses it.
 	std::array<USBMidiPacket, PacketsPerTransfer> txPackets{};
 	std::array<uint8, PacketSize> inBuffer{};
