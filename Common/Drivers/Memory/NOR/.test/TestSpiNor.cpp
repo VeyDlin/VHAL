@@ -564,6 +564,39 @@ void TestProtectedRegionRefused() {
 }
 
 
+// The bus never asks the part for an asynchronous write: a read, a page program, a sector erase and a status read go through the
+// plain bus, the data lands, and the part's asynchronous write calls are never made.
+void TestBusNeverBeginsAsyncWrite() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0x2000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+
+	std::vector<uint8> page(256, 0);
+	for (uint32 index = 0; index < page.size(); index++) {
+		page[index] = static_cast<uint8>(index ^ 0xA5);
+	}
+	NOR_EQ(flash.Program(At(0x2000), page), ResultStatus::ok);
+
+	// A status read while the program runs.
+	NOR_EQ(flash.IsBusy(), 1);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+
+	std::vector<uint8> readBack(256, 0);
+	NOR_EQ(flash.Read(At(0x2000), readBack), ResultStatus::ok);
+	NOR_EQ(readBack == page, 1);
+
+	NOR_EQ(chip.Counters().beginWriteBytes, 0);
+	NOR_EQ(chip.Counters().waitWriteBytes, 0);
+	NOR_NO_BREACH(chip);
+}
+
+
 // A stacked part with any protection bit set is notSupported: its protection is per die and is not decoded.
 void TestStackedProtectionNotDecoded() {
 	SimNorFixture fixture = W25M512Fixture(SimNorTiming::Typical());
@@ -610,6 +643,7 @@ int main() {
 	TestStackedWaitsForPending();
 	TestProtectedRegionRefused();
 	TestStackedProtectionNotDecoded();
+	TestBusNeverBeginsAsyncWrite();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSpiNor: %d check(s) failed\n", failureCount);

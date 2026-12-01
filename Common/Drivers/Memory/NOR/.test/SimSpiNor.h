@@ -85,6 +85,8 @@ struct SimNorCounters {
 	uint32 badDieId = 0;
 	uint32 accessWithoutDieSelect = 0;
 	uint32 protectedWrite = 0;
+	uint32 beginWriteBytes = 0;
+	uint32 waitWriteBytes = 0;
 };
 
 
@@ -167,6 +169,20 @@ public:
 			buffer[index] = static_cast<DataType>(ReadByte());
 		}
 		return ResultStatus::ok;
+	}
+
+
+	// The adapter's asynchronous write, which a port without it answers with notSupported. The plain bus never calls it, so the
+	// model refuses each call and counts it, and a test can assert that none was made.
+	ResultStatus BeginWriteBytes(const uint8*, uint32) {
+		counters.beginWriteBytes++;
+		return ResultStatus::notSupported;
+	}
+
+
+	ResultStatus WaitWriteBytes(uint32) {
+		counters.waitWriteBytes++;
+		return ResultStatus::notSupported;
 	}
 
 
