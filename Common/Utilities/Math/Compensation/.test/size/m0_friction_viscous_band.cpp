@@ -1,4 +1,4 @@
-// Friction compensation, the largest configuration of this build (Coulomb, viscous and band), Cortex-M0+ (no FPU: the soft float library).
+// Friction compensation, the Coulomb, viscous and band configuration, Cortex-M0+ (no FPU: the soft float library).
 #include <Utilities/Math/Compensation/Friction/Friction.h>
 
 

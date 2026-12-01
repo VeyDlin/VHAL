@@ -24,7 +24,7 @@ With `v` the speed in turns per second and `band` the half-width of the band, in
 
     tau_f(v) = Fv v + Fc s(v)
 
-where `s(v)` is the sign of `v` outside the band (`|v| >= band`), and `v / band` inside it. The sign is linear inside the band, so it is continuous at the band's edges and zero at zero speed. With no band the sign is the plain sign of the [plant's rotor](../Simulation/Mechanics/Rotor.md), and the compensation is the plant's own friction. The equation has no Stribeck term yet: the Stribeck curve is a later module of this block.
+where `s(v)` is the sign of `v` outside the band (`|v| >= band`), and `v / band` inside it. The sign is linear inside the band, so it is continuous at the band's edges and zero at zero speed. With no band the sign is the plain sign of the [plant's rotor](../Simulation/Mechanics/Rotor.md), and the compensation is the plant's own friction. With the Stribeck module, the static torque is the Stribeck curve, described below.
 
 `Compensate` takes the speed in turns per second, the loop's unit, and does not convert it: the equation has no units of its own, so the caller's unit holds. The coefficients are in the same unit: `Fc` (Coulomb) in N m, `Fv` (viscous) in N m per turn/s, and `band` in turns/s.
 
@@ -51,7 +51,7 @@ using Friction = Compensation::Friction<+[] {
 }>;
 ```
 
-The largest configuration of this build adds the viscous term and the band:
+A configuration with the viscous term and the band:
 
 ```cpp
 #include <Utilities/Math/Compensation/Friction/Friction.h>
@@ -198,4 +198,4 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 | `Coulomb(0.01f).Stribeck(0.015f, 1.0f, 2)` | 304 | 1164 | 3140 | 0 |
 | `Coulomb(1.0f).Viscous(0.4f).Stribeck(2.0f, 0.01f, 2).LuGre(1.0e5f, 632.4555f).FixedRate(1000)` | 476 | 1376 | 3352 | 0 |
 
-The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The earlier form, with the C library's `exp` and `pow`, cost 780 bytes of hard-float text and 392 bytes of RAM for the same configuration. The LuGre module adds 172 bytes of hard-float text over the Stribeck row. Its RAM is not in the image: each instance holds one float for the bristle, which is the state the caller's object carries.
+The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The LuGre module adds 172 bytes of hard-float text over the Stribeck row. Its RAM is not in the image: each instance holds one float for the bristle, which is the state the caller's object carries.
