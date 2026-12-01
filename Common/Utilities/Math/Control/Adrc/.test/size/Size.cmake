@@ -29,12 +29,12 @@ set(adrcRows
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script.
-set(adrcLimit_adrc1_float_cortex-m4 100)
-set(adrcLimit_adrc1_float_cortex-m0plus 3128)
-set(adrcLimit_adrc2_float_cortex-m4 228)
-set(adrcLimit_adrc2_float_cortex-m0plus 3848)
-set(adrcLimit_adrc4_float_cortex-m4 264)
-set(adrcLimit_adrc4_float_cortex-m0plus 3892)
+set(adrcLimit_adrc1_float_cortex-m4 104)
+set(adrcLimit_adrc1_float_cortex-m0plus 2452)
+set(adrcLimit_adrc2_float_cortex-m4 232)
+set(adrcLimit_adrc2_float_cortex-m0plus 3172)
+set(adrcLimit_adrc4_float_cortex-m4 268)
+set(adrcLimit_adrc4_float_cortex-m0plus 3216)
 
 set(adrcFailures 0)
 set(adrcCpus cortex-m4 cortex-m0plus)

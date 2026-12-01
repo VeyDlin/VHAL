@@ -188,8 +188,13 @@ The cost is the block's own code and state, measured against the baseline of the
 
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| First order, float, the proportional law and the observer (smallest) | 100 | 36 | 3128 | 36 |
-| Second order, float, output limits and output rate limit (typical) | 228 | 56 | 3848 | 56 |
-| Second order, float, output limits, rate limit and disturbance clamp (largest configuration) | 264 | 60 | 3892 | 60 |
+| First order, float, the proportional law and the observer (smallest) | 104 | 40 | 2452 | 40 |
+| Second order, float, output limits and output rate limit (typical) | 232 | 60 | 3172 | 60 |
+| Second order, float, output limits, rate limit and disturbance clamp (largest configuration) | 268 | 64 | 3216 | 64 |
 
-The RAM is the observer state and the configured values (the limits, the rate and the clamp, each present only when its module is chosen).
+The RAM is the observer state, the reference and the configured values (the gains, the input gain b0 and its reciprocal, and the limits,
+the rate and the clamp, each present only when its module is chosen).
+
+The law multiplies by the stored reciprocal of b0, so a tick never divides. The observer multiplies by b0 itself, so the smallest row has
+two products by the stored gains: the cost of those products and the loads they need is the difference from a block whose gains fold to
+constants.

@@ -25,6 +25,7 @@
 // Control law, with the closed loop of the nominal plant (y' or y'' equal to the law) at the characteristic polynomial (s + wc)^n:
 //   first order:  u = (kp (v - z1) - z2) / b0,                kp = wc.
 //   second order: u = (kp (v - z1) - kd z2 - z3) / b0,        kp = wc^2, kd = 2 wc.
+// The block stores 1 / b0 (set at compile time, and by SetInputGain) and multiplies by it, so a tick does no division.
 // The derivative of the reference is taken as zero in this core.
 //
 // One tick (Resolve) of length h = 1 / f: the command is formed from the estimates the tick starts with; the output limits and the rate
@@ -72,14 +73,20 @@ private:
 	static_assert(settings.observerBandwidth * h < Type(2), "ADRC: the observer bandwidth times the tick must be below 2");
 
 
+	// The reciprocal of the configured input gain, computed here at compile time. The law multiplies by it, so no tick divides.
+	static constexpr Type initialInverseGain = Type(1) / settings.inputGain;
+
+
 	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, NoState>;
 	using RateField = std::conditional_t<hasRate, OutputRateState<Type>, NoState>;
 	using ClampField = std::conditional_t<hasClamp, Type, NoState>;
 
 
 	// The gains the setters change, from the bandwidths: the observer gains beta1, beta2, beta3 (from wo), the law gains kp and kd (from wc),
-	// and the input gain b0. They start at the configured values, and each setter recomputes the gains of its bandwidth.
+	// and the input gain b0. They start at the configured values, and each setter recomputes the gains of its bandwidth. The reciprocal of b0
+	// is stored with b0, so the law multiplies by it and never divides.
 	Type b0 = settings.inputGain;
+	Type inverseInputGain = initialInverseGain;
 	Type beta1 = ObserverGain1(settings.observerBandwidth);
 	Type beta2 = ObserverGain2(settings.observerBandwidth);
 	Type beta3 = ObserverGain3(settings.observerBandwidth);
@@ -204,6 +211,7 @@ public:
 		}
 
 		b0 = Setters::ToNumber<Type>(value);
+		inverseInputGain = Type(1) / b0;
 		return ResultStatus::ok;
 	}
 
@@ -325,9 +333,9 @@ private:
 	// The command from the estimates the tick starts with.
 	constexpr Type Command() const {
 		if constexpr (isSecondOrder) {
-			return (kp * (reference - z1) - kd * z2 - z3) / b0;
+			return (kp * (reference - z1) - kd * z2 - z3) * inverseInputGain;
 		} else {
-			return (kp * (reference - z1) - z2) / b0;
+			return (kp * (reference - z1) - z2) * inverseInputGain;
 		}
 	}
 
