@@ -62,8 +62,8 @@ public:
 
 	// A move takes the elements with the storage. The source is left empty, so its indexes and marks are reset with them.
 	constexpr RingBuffer(RingBuffer&& other) noexcept
-		: storage(std::move(other.storage))
-		, cursor(other.cursor) {
+		: cursor(other.cursor)
+		, storage(std::move(other.storage)) {
 		other.cursor.Reset();
 	}
 
@@ -488,8 +488,8 @@ private:
 	static constexpr bool isLocked = Access == RingAccess::locked;
 	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
 
-	typename Policy::template Storage<ElementType, slotCount> storage;
 	Cursor cursor;
+	typename Policy::template Storage<ElementType, slotCount> storage;
 
 
 	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by one CopyBytes call of the
