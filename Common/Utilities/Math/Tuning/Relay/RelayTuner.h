@@ -28,8 +28,9 @@ struct RelayOutput {
 };
 
 
-// The relay autotuner. The measurement is the deviation of the process output from its operating point, so the relay's input is
-// the deviation. The relay starts high. A cycle is the time between two rising switches of the relay, and its amplitude is half the
+// The relay autotuner. The measurement is the error, the setpoint minus the process output (the negative of the deviation from the
+// operating point), so the relay's input is the error. The relay starts high, which drives a positive plant's output up and the error
+// down until the relay switches low. Fed the deviation instead, the loop is positive feedback and the run times out. A cycle is the time between two rising switches of the relay, and its amplitude is half the
 // spread of the measurement over that time. The first Settle cycles are dropped, and the run is done when Cycles more are complete.
 //
 // The ultimate gain is the describing function of the relay: |N(a)| = 4 d / (pi a) for any hysteresis below the amplitude a of the
@@ -98,7 +99,7 @@ public:
 	constexpr RelayTuner() = default;
 
 
-	// One step of the run, once per control tick, with the deviation of the process output. The command is the relay's output while
+	// One step of the run, once per control tick, with the error (setpoint minus the process output). The command is the relay's output while
 	// the run is running, and the bias once it has ended. A measurement that is not finite ends the run as aborted.
 	RelayOutput<Real> Step(Real measurement) {
 		if (state != RelayState::running) {

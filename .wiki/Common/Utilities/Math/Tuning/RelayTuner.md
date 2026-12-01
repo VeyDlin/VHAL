@@ -54,7 +54,7 @@ The configuration refuses, at compile time, a missing call, a call given twice, 
 
 ## Use
 
-The measurement is the deviation of the process output from its operating point: the relay's input is that deviation.
+The measurement is the error, the setpoint minus the process output (the negative of the deviation from the operating point): the relay's input is that error. For a positive plant the relay starts high and drives the output up, so the error falls until the relay switches low. Fed the deviation instead, the loop is positive feedback and the run ends as `timeout`.
 
 ```cpp
 #include <Utilities/Math/Tuning/Relay/RelayTuner.h>
@@ -68,8 +68,8 @@ using Tuner = Tuning::RelayTuner<+[] {
 		.FixedRate(1000.0f);
 }>;
 
-float RunTuning(Tuner& tuner, float deviation, float& plantInput) {
-	Tuning::RelayOutput<float> out = tuner.Step(deviation);   // once per control tick
+float RunTuning(Tuner& tuner, float error, float& plantInput) {
+	Tuning::RelayOutput<float> out = tuner.Step(error);       // once per control tick, error = setpoint - output
 	plantInput = out.command;                                 // the relay's output goes to the plant
 
 	if (tuner.State() == Tuning::RelayState::done) {

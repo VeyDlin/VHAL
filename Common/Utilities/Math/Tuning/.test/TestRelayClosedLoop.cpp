@@ -185,5 +185,16 @@ int main() {
 	VHAL_CHECK(std::fabs(result.gain - expectedGain) <= 1e-9 * expectedGain);
 	VHAL_CHECK(result.quality <= 1e-9);
 
+	// The sign convention: the measurement is the error, setpoint minus output. Fed the deviation instead, the same positive plant drives
+	// its output further up, the relay never switches low, and the run ends as a timeout with no result.
+	Tuner deviationTuner;
+	Signal::DelayLine<double, 8> deviationLine;
+	double deviationOutput = 0.0;
+	while (deviationTuner.State() == Tuning::RelayState::running) {
+		const Tuning::RelayOutput<double> step = deviationTuner.Step(deviationOutput);
+		deviationOutput = PlantStep(deviationOutput, deviationLine, step.command);
+	}
+	VHAL_CHECK(deviationTuner.State() == Tuning::RelayState::timeout);
+
 	return VhalCheck::Finish("TestRelayClosedLoop");
 }
