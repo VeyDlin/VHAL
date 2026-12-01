@@ -86,9 +86,9 @@ Requirement, not derived. After the run the estimate lies within the dither ampl
 
 ## Size
 
-The state is the oscillator, the demodulation filter, the washout level and the estimate, which the seeker object holds: 64 bytes of RAM in single precision. The probes keep the state across calls, so the compiler cannot fold the first tick. Measured at `-Os` (`SizeProfiles.cmake`):
+The state is the oscillator, the demodulation filter, the washout (a `LowPassFilter`, with its state and the two coefficients it computes in its constructor) and the estimate, which the seeker object holds: 84 bytes of RAM in single precision. The probes keep the state across calls, so the compiler cannot fold the first tick. Measured at `-Os` (`SizeProfiles.cmake`):
 
 | Probe | Text (bytes) | RAM (bytes) |
 |---|---|---|
-| `m4_seek_float`, Cortex-M4 with FPU | 408 | 64 |
-| `m0_seek_float`, Cortex-M0+ soft float | 3468 | 64 |
+| `m4_seek_float`, Cortex-M4 with FPU | 432 | 84 |
+| `m0_seek_float`, Cortex-M0+ soft float | 3488 | 84 |
