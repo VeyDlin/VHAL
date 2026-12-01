@@ -99,6 +99,45 @@ void Loop(float measured, float command) {
 }
 ```
 
+## Steady state
+
+`SteadyState(tolerance)` replaces the covariance recurrence by its limit. The builder iterates the recurrence of the filter at compile
+time, from `P = 0`: the time update `P- = F P F' + Q` (Welch and Bishop, eq 1.10), the gain `K = P- H' (H P- H' + R)^-1` (eq 1.11) and
+`P = (I - K H) P-` (eq 1.13). It stops when the gain changes by at most `tolerance` times the larger of one and the gain's largest element
+(default `1e-6`). The limit is a constant of the filter type, and the filter runs with it: the state is predicted by `x- = F x + B u` and
+updated by `x = x- + K (z - H x-)`, with no covariance update. `SteadyGainValue()` returns the limit.
+
+A recurrence that does not reach the tolerance within 10000 passes is a compile error: the message reads "Kalman: the steady gain does not
+converge within the iteration cap; the filter is not steady". A tolerance of zero or less is refused at compile time too.
+
+The steps of the builder may come in this order: `Transition`, `Process`, `Measurement`, and then `Control`, `JosephForm` or `SteadyState`
+in any order. `SteadyState` is computed from the matrices as they are when it is called, and `JosephForm` has no effect on a steady filter.
+
+```cpp
+#include <Utilities/Math/Estimation/Kalman/KalmanFilter.h>
+
+using Steady = Estimation::Kalman<+[] {
+	return Estimation::KalmanBuilder<float>()
+		.Transition(Matrix<2, 2, float>{{1.0f, 0.01f, 0.0f, 1.0f}})
+		.Process(Matrix<2, 2, float>{{1e-6f, 0.0f, 0.0f, 1e-4f}})
+		.Measurement(Matrix<1, 2, float>{{1.0f, 0.0f}}, 0.01f)
+		.Control(Matrix<2, 1, float>{{0.0f, 0.01f}})
+		.SteadyState();
+}>;
+
+Steady steady;
+
+void Loop(float measured, float command) {
+	steady.Predict(ColumnVector<1, float>{{command}});
+	steady.Update(measured);
+}
+```
+
+A steady filter has no covariance and no run-time noise setters: its noise is fixed in the type. `Covariance()`, `ProcessNoise()`,
+`MeasurementNoise()`, `SetProcessNoise` and `SetMeasurementNoise` are not declared for it. The check of the limit is in the test
+`TestKalmanSteady.cpp`: for a scalar random walk the limit matches the closed form of the prior covariance, `(q + sqrt(q^2 + 4 q r)) / 2`,
+and for a two-state filter the running gain after 5000 ticks matches the limit.
+
 ## Members
 
 ```cpp
