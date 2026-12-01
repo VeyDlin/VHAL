@@ -143,7 +143,6 @@ class Dob {
 	Type previousOutput = Type(0);
 	Type previousCommand = Type(0);
 	Type first = Type(0);
-	Type held = Type(0);
 
 	[[no_unique_address]] OptionalStage<secondOrder, DobDetail::Stage<Type>> second;
 
@@ -162,7 +161,7 @@ public:
 		const Type derivative = (output - previousOutput) * rate;
 		const Type disturbance = (derivative + gain * previousOutput) * inverseInputGain - previousCommand;
 		if (!DobDetail::IsFiniteValue(disturbance)) {
-			return held;
+			return Held();
 		}
 
 		first = keep * first + add * disturbance;
@@ -173,17 +172,15 @@ public:
 		}
 		previousOutput = output;
 		previousCommand = command;
-		held = estimate;
 		return estimate;
 	}
 
 
-	// Clears the filter states, the previous sample and the held estimate.
+	// Clears the filter states and the previous sample.
 	void Reset() {
 		previousOutput = Type(0);
 		previousCommand = Type(0);
 		first = Type(0);
-		held = Type(0);
 		if constexpr (secondOrder) {
 			second.value = Type(0);
 		}
@@ -250,6 +247,16 @@ public:
 
 
 private:
+	// The held estimate: the output of the last stage, which a skipped tick leaves as it was, so it is the last estimate returned.
+	Type Held() const {
+		if constexpr (secondOrder) {
+			return second.value;
+		} else {
+			return first;
+		}
+	}
+
+
 	// The coefficients of the first-order stage, from the time constant: c = Ts / tq, keep = 1 / (1 + c) and add = c / (1 + c). The add is
 	// computed directly, not as 1 - keep: keep rounds near 1, and for a small c that rounding would be most of add.
 	void SetCoefficients() {
