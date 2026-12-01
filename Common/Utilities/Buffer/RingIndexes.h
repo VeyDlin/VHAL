@@ -143,15 +143,10 @@ public:
 	// a power-of-two ring wraps with one AND, and any other size keeps the compare-and-subtract.
 	template <uint16 Slots>
 	static uint16 AdvanceIn(uint16 index, uint32 places) {
-		uint32 slot = static_cast<uint32>(index) + places;
 		if constexpr (std::has_single_bit(Slots)) {
-			return static_cast<uint16>(slot & (static_cast<uint32>(Slots) - 1));
+			return static_cast<uint16>((static_cast<uint32>(index) + places) & (static_cast<uint32>(Slots) - 1));
 		} else {
-			if (slot >= Slots) {
-				slot -= Slots;
-			}
-
-			return static_cast<uint16>(slot);
+			return Advance(index, places, Slots);
 		}
 	}
 
