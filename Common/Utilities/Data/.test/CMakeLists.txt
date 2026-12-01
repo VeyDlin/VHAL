@@ -21,3 +21,14 @@ vhal_fail(
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS -std=gnu++23)
+
+# Every header of the byte codec compiles alone, as the register map's headers do.
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Data/ByteOrderCodec.h"
+  "${VHAL_ROOT}/Common/Utilities/Data/ByteConverter.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+    "."
+    "${VHAL_ROOT}/Periphery"
+  OPTIONS
+    -Wconversion)
