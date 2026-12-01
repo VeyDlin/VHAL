@@ -8,6 +8,8 @@ struct G4ControlStageFixture {
 	using Adapter = ScriptedFsdevAdapter;
 	// The fsdev DTOG_TX and DTOG_RX bits of endpoint 0 show the control data toggle (RM0440, USB_EPnR).
 	static constexpr bool ControlToggleVisible = true;
+	// The fsdev model arms the new stage in the SETUP itself.
+	static constexpr bool DefersStageArm = false;
 };
 
 

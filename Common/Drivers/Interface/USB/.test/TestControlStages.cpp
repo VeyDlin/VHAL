@@ -6,6 +6,8 @@
 struct SimControlStageFixture {
 	using Adapter = SimUSBDeviceAdapter;
 	static constexpr bool ControlToggleVisible = true;
+	// The simulator arms the new stage in the SETUP itself.
+	static constexpr bool DefersStageArm = false;
 };
 
 

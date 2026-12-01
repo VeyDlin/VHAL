@@ -13,8 +13,9 @@
 // DATA1. The toggle of endpoint 0 IN shows where a stage ended: each packet flips it, so a stage of N packets from DATA1
 // leaves it at DATA1 when N is even and at DATA0 when N is odd. A zero-length packet is one of those packets.
 //
-// The rules run on any fixture: a struct with the adapter type as Adapter and the trait ControlToggleVisible. The toggle
-// checks run only where the port's register shows the control data toggle; the data and state checks run everywhere.
+// The rules run on any fixture: a struct with the adapter type as Adapter and the traits ControlToggleVisible and
+// DefersStageArm. The toggle checks run only where the port's register shows the control data toggle; the data and state
+// checks run everywhere. DefersStageArm is true where the port defers a new control stage until the abandoned one is disabled.
 namespace ControlStageRules {
 
 
@@ -32,9 +33,12 @@ void TestSetupInterruptsInDataStage() {
 		SIM_EXPECT(fixture.sim.GetDataToggle(USBEndpoint::ControlIn));
 	}
 
-	// The new data stage is checked at the host's next IN below, not here: a port may defer it until the disable of the abandoned
-	// stage completes (RM0383, "Transfer Stop Programming"), and the core completes that disable at the host's token.
+	// A port that defers the new stage until the disable of the abandoned stage completes (DefersStageArm) has no armed
+	// transfer here. Such a port completes that disable at the host's next token, which the check below makes.
 	fixture.sim.InjectSetup(SimHost::MakeSetup(0x80, 6, 0x0100, 0x0000, 18));
+	if constexpr (!Fixture::DefersStageArm) {
+		SIM_EXPECT(fixture.sim.HasArmedTransfer(0x80));
+	}
 	if constexpr (Fixture::ControlToggleVisible) {
 		SIM_EXPECT(fixture.sim.GetDataToggle(USBEndpoint::ControlIn));
 	}
