@@ -11,8 +11,7 @@
 // condition is required: Natural (second derivative 0 at both ends), Clamped (first derivative d0 and d1 at the ends), or NotAKnot
 // (third derivative continuous at the second and the penultimate knot). The spline needs at least four knots for every condition.
 //
-// The unknowns are the second derivatives sigma_i at the knots (de Boor 1978 is the usual reference; the system is derived in the wiki
-// Splines.md). Each interval has S_i(x) = y_i + b_i t + (sigma_i / 2) t^2 + (sigma_{i+1} - sigma_i) / (6 h_i) t^3, with t = x - x_i,
+// The unknowns are the second derivatives sigma_i at the knots (the system is derived in the wiki CubicSpline.md). Each interval has S_i(x) = y_i + b_i t + (sigma_i / 2) t^2 + (sigma_{i+1} - sigma_i) / (6 h_i) t^3, with t = x - x_i,
 // h_i = x_{i+1} - x_i, and b_i = (y_{i+1} - y_i) / h_i - h_i (2 sigma_i + sigma_{i+1}) / 6.
 //
 // The end values sigma_0 and sigma_{n-1} are written as a linear function of their neighbours, sigma_0 = alpha + beta sigma_1 +
