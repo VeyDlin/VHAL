@@ -1,0 +1,128 @@
+# RegisterMap
+
+Header: `#include <Utilities/Data/RegisterMap/RegisterMapBinding.h>`
+
+A register map is the set of values a device serves: each value has an id, a type, an access mode and, optionally, a Modbus
+placement (a table and an address). The map owns no storage; each value reads and writes a user variable or a pair of functions.
+
+Two forms describe the same map:
+
+- **Device form.** The sources are declared inline with the entries. Use it when one device serves its values and nothing else
+  needs the description.
+- **Shared form.** A `RegisterMapDescription` holds the ids, types, access and placements, with no sources. A `RegisterMapBinding`
+  gives the sources. A client (a remote, a PC tool) takes the description alone, so it needs no source.
+
+Both forms give the same results. Every mistake the compiler can see is a compile error with a message.
+
+## Device form
+
+```cpp
+enum class Value : uint16 {
+	setpoint = 0x0010,
+	temperature = 0x0011,
+	state = 0x0012
+};
+
+uint16 setpoint = 0;
+
+bool CheckSetpoint(uint16 value) {
+	return value <= 1000;
+}
+
+int16 ReadTemperature() {
+	return -2;
+}
+
+uint8 ReadState() {
+	return 7;
+}
+
+using Motor = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::setpoint>(Variable(&setpoint, &CheckSetpoint)).Modbus(RegisterTable::Holding, 0x0010)
+		.Entry<Value::temperature>(Computed(&ReadTemperature)).Modbus(RegisterTable::Input, 0x0011)
+		.Entry<Value::state>(Computed(&ReadState));
+}>;
+
+static_assert(BoundRegisterMap<Motor>);
+static_assert(Motor::count == 3);
+```
+
+The type of an entry is the type of its source (`Motor::TypeOf<Value::setpoint>` is `uint16`). The access is the source's: a
+`Variable` is writable, a `Computed` with no setter is read-only.
+
+## Shared form
+
+```cpp
+using MotorDescription = RegisterMapDescription<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::setpoint, uint16>().Modbus(RegisterTable::Holding, 0x0010)
+		.Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011)
+		.Entry<Value::state, uint8>().ReadOnly();
+}>;
+
+using MotorMap = RegisterMapBinding<MotorDescription, +[] {
+	return BindingBuilder<MotorDescription>()
+		.Source<Value::setpoint>(Variable(&setpoint, &CheckSetpoint))
+		.Source<Value::temperature>(Computed(&ReadTemperature))
+		.Source<Value::state>(Computed(&ReadState));
+}>;
+
+static_assert(DescribedRegisterMap<MotorDescription>);
+static_assert(!BoundRegisterMap<MotorDescription>);
+```
+
+The binding needs a source for every value of the description: a missing source, an extra source, a second source for one id, and a
+source of another type are compile errors.
+
+## Typed access
+
+```cpp
+uint16 now = Motor::Get<Value::setpoint>();
+ResultStatus status = Motor::Set<Value::setpoint>(300);
+```
+
+`Set` runs the access check, then the range, then the check function, then the set function. An unknown id is a compile error.
+
+**Access rule.** `Get` is not restricted by the access mode. The access mode governs the protocol placements: a Modbus master may
+not read a write-only value or write a read-only one. Firmware is not governed by it, and must read a value a master wrote, such
+as a write-only key. `Set` is the firmware's write path: it returns `accessError` for a read-only entry or one with no writable
+source, and that is the one place the access mode refuses firmware.
+
+## Run-time access by id
+
+A protocol reads and writes by id at run time. These take a byte order and an id, and a byte offset into the value.
+
+```cpp
+std::array<uint8, 2> out{};
+ResultStatus read = Motor::ReadBytes<ByteOrder::big>(0x0010, 0, out);   // out holds 0x00 0x00 when setpoint is 0
+
+std::array<uint8, 2> newSetpoint{ 0x01, 0x2C };
+std::array<ByteRecord, 1> batch{ ByteRecord{ 0x0010, 0, newSetpoint } };
+ResultStatus written = Motor::WriteBatch<ByteOrder::big>(batch);       // 300, all or nothing for the batch
+
+std::size_t index = Motor::IndexOf(0x0011);                             // the declaration index, or Motor::count
+```
+
+`WriteBatch` refuses two records for one id before any check (`invalidParameter`). It checks every record, then writes them in order.
+A set function that fails in the write pass stops the pass; the records before it stay written.
+
+## Concepts
+
+- `DescribedRegisterMap<Map>`: a description or a binding. A remote takes this form.
+- `BoundRegisterMap<Map>`: a binding, with the run-time access. `ModbusView` takes this form, so a view of a description is a compile
+  error.
+
+## Compile-time rules
+
+| Rule | Message |
+|---|---|
+| A value type that is not an integer, bool or an array of them (float, struct, enum class) | `RegisterMap: a value type is an integer, bool, or an array of them` |
+| Two entries with one id | `RegisterMap: two entries share one id` |
+| A value with no source in a binding | `RegisterMap: a value has no source` |
+| Two sources for one id | `RegisterMap: two sources are bound to one id` |
+| A writable value whose source has no set function | `RegisterMap: a writable value needs a source with a set function` |
+| A view of a description | `RegisterMap: the view needs a bound map` (the start of the message in `ModbusView`) |
+
+See [RegisterView](RegisterView) for the Modbus shorthand, and [ModbusView](../../../Drivers/Interface/Modbus/ModbusView) for the
+address API that serves a map.

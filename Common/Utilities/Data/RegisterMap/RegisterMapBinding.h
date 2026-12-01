@@ -295,14 +295,18 @@ struct RegisterMapBinding {
 	using TypeOf = typename Shape::template TypeOf<Id>;
 
 
-	// The value with the id: its source's current value.
+	// The value with the id: its source's current value. The access mode does not restrict a read: access modes govern the protocol
+	// placements (the Modbus master's reads and writes), not the firmware's own. Firmware must read a value a master wrote, such as a
+	// write-only key.
 	template<auto Id>
 	static TypeOf<Id> Get() {
 		return bound.template Find<Id>().source.Get();
 	}
 
 
-	// Stores a value, in the order of the rules: access, range, check, then the set function.
+	// Stores a value, in the order of the rules: access, range, check, then the set function. The access check refuses a read-only entry, or one
+	// with no writable source, with accessError. The protocol placements apply the access modes to the master's reads and writes, and firmware
+	// reads a write-only value with Get, which is not restricted.
 	template<auto Id>
 	static ResultStatus Set(TypeOf<Id> value) {
 		return RegisterMapSetValue(bound.template Find<Id>(), bound.template Find<Id>().source, value);
