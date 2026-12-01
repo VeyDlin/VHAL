@@ -33,7 +33,7 @@
 // True for an id: an enum class with a uint16 underlying type.
 template<typename IdType>
 constexpr bool RegisterMapIsEnumId() {
-	if constexpr (std::is_enum_v<IdType>) {
+	if constexpr (std::is_scoped_enum_v<IdType>) {
 		return std::is_same_v<std::underlying_type_t<IdType>, uint16>;
 	} else {
 		return false;
