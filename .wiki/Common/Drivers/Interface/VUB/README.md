@@ -90,6 +90,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Framing<T>()` | packet boundaries in a byte stream; one, right above a stream link | none; required on a stream link | the framing's buffers, sized by its growth |
 | `.Transform<T>()` | a change of each packet, with its growth | none | the transform's buffers, sized by its growth |
 | `.Layer<T>()` | a layer with a header, state or time | none | the layer's own state and its packet buffers |
+| `.Address<T>()` | the address block of the node: one per chain, given as `Address<T>()` and not as a layer; a block of a width of 1 to 12 bytes and a peer table of 1 to 254 entries | none | the block's own members, checked when the block is named |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
 | `ReceiveRing(bytes)` | the receive ring of a byte-stream link | 256 bytes | the ring's bytes; a packet link has none |
 | `ReceiveQueue(packets)` | the receive queue of a packet link | 4 packets | packets times the link's `MaxPacket`; a byte-stream link has none |

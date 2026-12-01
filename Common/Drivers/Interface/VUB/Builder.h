@@ -1,4 +1,5 @@
 #pragma once
+#include <Drivers/Interface/VUB/Address/Contract.h>
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/LinkState.h>
 #include <Drivers/Interface/VUB/LinkTraits.h>
@@ -509,6 +510,7 @@ public:
 
 	template<typename Block>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::layer, Block, typename DefaultOptionsOf<Block>::type>> Layer() const {
+		static_assert(!HasAddressBytes<Block>, "VUB: an address block is given with Address<T>(), not Layer<T>()");
 		static_assert(LayerBlock<Block>,
 			"the layer does not satisfy VUB::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
 		using Options = typename DefaultOptionsOf<Block>::type;
@@ -518,9 +520,23 @@ public:
 
 	template<typename Block, typename Options>
 	constexpr BuilderAfter<Block, BlockEntry<BlockKind::layer, Block, Options>> Layer(const Options& options) const {
+		static_assert(!HasAddressBytes<Block>, "VUB: an address block is given with Address<T>(), not Layer<T>()");
 		static_assert(LayerBlock<Block>,
 			"the layer does not satisfy VUB::LayerBlock: it needs header, fingerprint, usesTime, makesBulk, Add, Take and Process");
 		return Extend<Block>(BlockEntry<BlockKind::layer, Block, Options>{options});
+	}
+
+
+	// The address block of the chain: one per chain (design 2.1, 2.2). The block's own checks run first, then the contract's members.
+	template<typename Block>
+	constexpr Builder<Policy, Entries..., BlockEntry<BlockKind::address, Block, None>> Address() const {
+		if constexpr (requires { Block::checked; }) {
+			static_assert(Block::checked);
+		}
+
+		static_assert(CheckAddressBlock<Block>());
+		Require<"VUB: a chain has two address blocks: one per node">(AddressCount() == 0);
+		return Append(BlockEntry<BlockKind::address, Block, None>{});
 	}
 
 
@@ -678,6 +694,14 @@ public:
 	// The kind of each block, in chain order.
 	static constexpr std::array<BlockKind, count> Kinds() {
 		return std::array<BlockKind, count>{Entries::kind...};
+	}
+
+
+	// The number of address blocks: a chain has at most one.
+	static constexpr std::size_t AddressCount() {
+		std::size_t total = 0;
+		((total += Entries::kind == BlockKind::address ? 1 : 0), ...);
+		return total;
 	}
 
 
@@ -851,6 +875,8 @@ public:
 		Require<"VUB: a chain needs a link: add Link<Type>() as the last block">(links > 0);
 		Require<"VUB: a chain has more than one link">(links <= 1);
 		Require<"VUB: a chain has two framings">(framings <= 1);
+		Require<"VUB: the address block is not wired into the stack yet: a chain with Address<T>() cannot be built until its stage 4 track is merged">(
+			AddressCount() == 0);
 		if constexpr (count > 0) {
 			Require<"VUB: the link must be the last block of the chain">(kinds[count - 1] == BlockKind::link);
 		}
