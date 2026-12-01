@@ -252,6 +252,12 @@ public:
 			return current;
 		};
 
+		// The solve cannot be singular here, so the knots and count written above are never left with a refused solve. The interior row
+		// has diagonal 2 (h + h') and off-diagonal entries h and h', with every spacing h positive and finite (checked above): the
+		// diagonal exceeds the two off-diagonals together by h + h'. The end rows keep that dominance: for Clamped the first row's diagonal
+		// less its upper entry is 1.5 h0 + h1, and for NotAKnot it is 3 h0 + 3 h1, or 3 h0 + h1 + 2 h0^2 / h1, whichever form the sign of
+		// h1 - h0^2 / h1 gives. A strictly dominant matrix has no zero pivot under Gaussian elimination without pivoting, so the
+		// solve returns ok, and the status test below is kept for the contract.
 		const ResultStatus status = SolveTridiagonal<Real>(
 			m,
 			row,
