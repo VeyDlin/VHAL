@@ -25,7 +25,7 @@
 // libm call on this path.
 //
 // Run-time values: SetProcessNoise and SetMeasurementNoise take values that are checked and refused as ResultStatus, and a refused value
-// keeps the old one (R1). Reset sets the state and the covariance. Update returns singular, and keeps the state and the covariance, when
+// keeps the old one. Reset sets the state and the covariance. Update returns singular, and keeps the state and the covariance, when
 // the innovation covariance is not positive definite.
 namespace Estimation {
 

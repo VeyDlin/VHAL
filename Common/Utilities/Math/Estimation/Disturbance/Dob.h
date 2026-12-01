@@ -31,7 +31,7 @@
 // noise of the measurement; this is the velocity-measurement constraint of the source below, Section II.
 //
 // Source. The structure of the observer is Sariyildiz and Ohnishi, "A Guide to Design Disturbance Observer based Motion Control Systems",
-// arXiv:2105.00615 (2021), Section II and Fig. 1(a), which was read for this block: the low-pass Q(s) = g / (s + g) with g the cut-off frequency of
+// arXiv:2105.00615 (2021), Section II and Fig. 1(a): the low-pass Q(s) = g / (s + g) with g the cut-off frequency of
 // the observer, and the inverse nominal model applied to the output. The guide gives no equation number for the estimate; the discrete
 // form above is derived here from the nominal model. Its reference list gives the origins: Ohnishi, Ohnishi, Miyachi, "Torque-speed
 // regulation of DC-motor based on load torque estimation method", IPEC-Tokyo (1983), pp. 1209-1218, and Ohnishi, Shibata, Murakami,

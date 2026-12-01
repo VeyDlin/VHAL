@@ -41,8 +41,8 @@
 // convergence function Phi = 0.988 < 1 that Theorem 1 of the paper requires. The order-two gains are the source's and are not checked
 // against a convergence condition.
 //
-// The order-two powers are a cube root and a square root. The cube root is std::cbrt, which links from libm; on Cortex-M4 at -Os it
-// costs about 180 bytes of text and no data or bss.
+// The order-two powers are a cube root and a square root. The cube root is std::cbrt, which links from libm; its cost is the text of the
+// Levant rows of the size table, which is the measured source.
 //
 // The builder is a chain of module calls. One of Order1(bound) and Order2(bound), and FixedRate(hz), are required. Every message starts
 // with "Levant: ".
@@ -214,7 +214,7 @@ public:
 
 
 	// The bound L. A value that is not above zero, or NaN, is refused with invalidParameter, and an infinite or too large value with
-	// outOfRange; the old values stay (R1).
+	// outOfRange; a refused value keeps the old values.
 	template<std::floating_point F>
 	ResultStatus SetLipschitz(F bound) {
 		if (!(bound > F(0))) {
