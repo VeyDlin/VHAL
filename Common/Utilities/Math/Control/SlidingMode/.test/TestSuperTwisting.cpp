@@ -57,8 +57,9 @@ using OnCondition = Control::SuperTwisting<+[] {
 // rho2 = d' and rho1 = 0. The controller ticks at 1 kHz with its output held between ticks; the plant is stepped by explicit Euler in
 // 100 substeps per tick.
 //
-// The stated envelope: once the run is in its sliding regime, |s| stays below 4 L h (h the period, 1 ms), so 0.016. This is an
-// envelope stated before the run, not a derived bound; a failing run is reported, never widened. The envelope is checked from the
+// The envelope of a gain pair with sign gain k2 is (k2 + L) h, with h the period (1 ms) and L = 4: in one tick the integrator moves the
+// sign term by k2 h, and the perturbation's rate bound adds L h, so the sliding variable moves by at most (k2 + L) h in a tick, and the
+// steady residual of the discrete law is taken at that scale. A failing run is reported, never widened. The envelope is checked from the
 // first tick that holds it to the end of the run, and that tick must fall in the first 9 of 10 seconds, so the last second is steady.
 struct PerturbedRun {
 	int convergenceTick;
@@ -129,9 +130,15 @@ SymmetricTwo QMatrix(double k1, double k2, double bound) {
 }
 
 
-// The stated envelope and the bound, derived before the run. The run is ticks of 1 ms, and the last second must be steady.
-constexpr double envelope = 4.0 * 4.0 * 1e-3;
+// The envelope of the gain pair (see the perturbed run), derived before the run. The run is ticks of 1 ms, and the last second must be steady.
+constexpr double perturbationBound = 4.0;
+constexpr double perturbationPeriod = 1e-3;
 constexpr int steadyFromTick = 9000;
+
+
+constexpr double PerturbedEnvelope(double signGain) {
+	return (signGain + perturbationBound) * perturbationPeriod;
+}
 
 
 void CheckExactSigns() {
@@ -324,15 +331,15 @@ void CheckSignFreeDecrease() {
 // The convergence check: the run enters the envelope in the first 9 seconds and stays in it to the end. This window is the only
 // convergence check: the eq. (5) time bound is not compared with the entry, because at these gains it is far beyond the run.
 template<typename Loop>
-void CheckPerturbedConvergence(Loop& loop) {
-	const PerturbedRun run = RunPerturbed(loop, envelope);
+void CheckPerturbedConvergence(Loop& loop, double signGain) {
+	const PerturbedRun run = RunPerturbed(loop, PerturbedEnvelope(signGain));
 	VHAL_CHECK(run.convergenceTick <= steadyFromTick);
 }
 
 
 void CheckOnConditionConverges() {
 	OnCondition block;
-	CheckPerturbedConvergence(block);
+	CheckPerturbedConvergence(block, 14.14);
 }
 
 
@@ -347,7 +354,7 @@ using Computed = Control::SuperTwisting<+[] {
 
 void CheckComputedGainsConverge() {
 	Computed block;
-	CheckPerturbedConvergence(block);
+	CheckPerturbedConvergence(block, 28.0);
 }
 
 

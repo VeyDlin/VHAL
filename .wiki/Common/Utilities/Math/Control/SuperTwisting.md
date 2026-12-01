@@ -161,8 +161,9 @@ The perturbed run is a double integrator `x' = v`, `v' = U + d(t)` with `d(t) = 
 `s = v + x` and `U = w - v`, so `s' = w + d`, which is eq. (1) with `rho2 = d'`. The controller ticks at 1 kHz and the plant is stepped
 by Euler in 100 substeps. Two checks are made on the run:
 
-- a stated envelope, `|s| <= 4 L h = 0.016` with `h = 1 ms`. It is stated before the run from the one-tick overshoot of the switching
-  term and is not a derived bound. The run must enter it and stay in it to the end, and the entry must fall in the first 9 seconds.
+- an envelope for each gain pair, `|s| <= (k2 + L) h` with `h = 1 ms`: 0.018 for `k2 = 14.14` and 0.032 for `k2 = 28`. The reason is that in
+  one tick the integrator moves the sign term by `k2 h` and the perturbation's rate bound adds `L h`. The envelope is stated before the
+  run. The run must enter it and stay in it to the end, and the entry must fall in the first 9 seconds.
 The eq. (5) time bound `T = 2 V(x0)^(1/2) / gamma` is not compared with the entry tick. For the computed gains it is about 1200 seconds, far
 beyond the 9 second window, so a comparison with it could never fail; the window is the only convergence check.
 
