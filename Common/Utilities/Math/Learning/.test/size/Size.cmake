@@ -23,15 +23,21 @@ set(vhalSizeIncludes
 
 # The probes: name, its baseline, and the label of the row.
 set(learningRows
-  "smallestFloat|empty|Smallest: four centres on one axis, float, output and weight setter")
+  "smallestFloat|empty|Smallest: four centres on one axis, float, output and weight setter"
+  "learningFloat|empty|Learning: eight centres on one axis, float, the learning law, the weight bound and the freeze"
+  "iqSmallest|empty|Smallest IQ24: four centres on one axis, the output, the weight setter and the weight bound")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script.
 set(learningLimit_smallestFloat_cortex-m4 408)
-set(learningLimit_smallestFloat_cortex-m0plus 5104)
+set(learningLimit_smallestFloat_cortex-m0plus 5096)
+set(learningLimit_learningFloat_cortex-m4 488)
+set(learningLimit_learningFloat_cortex-m0plus 5136)
+set(learningLimit_iqSmallest_cortex-m4 2068)
+set(learningLimit_iqSmallest_cortex-m0plus 4488)
 
 set(learningCpus cortex-m4 cortex-m0plus)
-set(learningProbes smallestFloat empty)
+set(learningProbes smallestFloat learningFloat iqSmallest empty)
 
 vhalSizeTable(Learning "### Radial-basis network, cost against the empty program, -Os" "${learningCpus}" "${learningProbes}"
   "${learningRows}" learningLimit)
