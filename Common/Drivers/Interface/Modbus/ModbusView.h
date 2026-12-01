@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 
@@ -79,22 +80,29 @@ constexpr bool ModbusViewCheck(const std::array<ModbusViewSlot, Size>& slots) {
 }
 
 
-// The bit at index of a value: an element of an array, or the scalar itself.
+// The bit at index of a value: an element of an array, or the scalar itself. A coil or discrete table holds bool values only (the
+// description checks it), so the bit walk reaches a non-bool array only in a branch that is never taken; that branch has no subscript.
 template<typename Value>
 constexpr bool ModbusViewBitOf(const Value& value, [[maybe_unused]] std::size_t index) {
 	if constexpr (RegisterMapShape<Value>::isArray) {
-		return value[index];
+		if constexpr (std::is_same_v<typename RegisterMapShape<Value>::Element, bool>) {
+			return value[index];
+		} else {
+			return false;
+		}
 	} else {
 		return value;
 	}
 }
 
 
-// Sets the bit at index of a value: an element of an array, or the scalar itself.
+// Sets the bit at index of a value: an element of an array, or the scalar itself. See ModbusViewBitOf for a non-bool array.
 template<typename Value>
 constexpr void ModbusViewSetBit(Value& value, [[maybe_unused]] std::size_t index, bool bit) {
 	if constexpr (RegisterMapShape<Value>::isArray) {
-		value[index] = bit;
+		if constexpr (std::is_same_v<typename RegisterMapShape<Value>::Element, bool>) {
+			value[index] = bit;
+		}
 	} else {
 		value = bit;
 	}
