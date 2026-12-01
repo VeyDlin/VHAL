@@ -13,7 +13,7 @@ exists, and `planned` when it is not written yet.
 - A family folder (`24xx`, `BQ2579x`) holds the shared driver, and a part folder sits on it where the part differs.
 - Shared contracts stay at the category level: `IDisplay` in [Display](Display/README.md), and `IBlockDevice` with
   [Block Device](Memory/BlockDevice/README.md) in Memory.
-- The buses that chip drivers talk through and the protocol stacks are not in this list; they are moved by a later part of #59.
+- Buses and protocol stacks are not listed on this page.
 
 ---
 
