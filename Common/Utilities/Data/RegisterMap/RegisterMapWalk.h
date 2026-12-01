@@ -44,22 +44,14 @@ ResultStatus RegisterMapWalkSpans(std::size_t cursor, std::size_t position, std:
 }
 
 
-// The action on the entry of the declaration index given, by a fold over the indexes. An index past the list is badAddress.
-template<typename ListType, typename Action, std::size_t... Indexes>
-ResultStatus RegisterMapWalkActAt(const ListType& list, std::size_t index, Action& action, std::index_sequence<Indexes...>) {
-	ResultStatus status = ResultStatus::badAddress;
-	((index == Indexes ? (status = action(RegisterMapNth<Indexes, ListType>::Of(list)), true) : false) || ...);
-	return status;
-}
-
-
 // The walk of RegisterMapWalkSpans that also visits the entry of each span: visit(entry, first, last), with the entry of the span's index.
-template<std::size_t Count, typename ListType, typename Locate, typename Visit>
+// An index past the list is badAddress.
+template<typename ListType, typename Locate, typename Visit>
 ResultStatus RegisterMapWalkSteps(const ListType& list, std::size_t cursor, std::size_t position, std::size_t end, Locate locate, Visit visit) {
 	return RegisterMapWalkSpans(cursor, position, end, locate, [&](const RegisterMapWalkSpan& span, std::size_t first, std::size_t last) {
 		auto act = [&](const auto& entry) {
 			return visit(entry, first, last);
 		};
-		return RegisterMapWalkActAt(list, span.index, act, std::make_index_sequence<Count>{});
+		return RegisterMapListVisit<ResultStatus>(list, span.index, act, ResultStatus::badAddress);
 	});
 }

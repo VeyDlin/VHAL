@@ -506,7 +506,7 @@ private:
 	static ResultStatus Walk(RegisterTable table, std::size_t address, std::size_t registers, Operation operation) {
 		std::size_t end = address + registers;
 		std::size_t cursor = address < end ? FindSlot(table, address) : placedCount;
-		return RegisterMapWalkSteps<entryCount>(Bound::bound.list, cursor, address, end, [&](std::size_t at) {
+		return RegisterMapWalkSteps(Bound::bound.list, cursor, address, end, [&](std::size_t at) {
 			return Locate(table, at);
 		}, operation);
 	}
