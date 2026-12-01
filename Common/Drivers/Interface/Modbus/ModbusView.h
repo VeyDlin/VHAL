@@ -8,6 +8,7 @@
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
 #include <Utilities/Data/RegisterMap/RegisterMapList.h>
+#include <Utilities/Data/RegisterMap/RegisterMapWalk.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
@@ -473,65 +474,35 @@ private:
 		}
 
 		std::size_t cursor = address < end ? FindSlot(table, address) : placedCount;
-		std::size_t position = address;
-		while (position < end) {
-			if (cursor == placedCount) {
+		return RegisterMapWalkSpans(cursor, address, end, [&](std::size_t at) {
+			return Locate(table, at);
+		}, [&](const RegisterMapWalkSpan& span, [[maybe_unused]] std::size_t first, [[maybe_unused]] std::size_t last) {
+			if (whole && !span.partial && (span.first < address || span.end > end)) {
 				return ResultStatus::badAddress;
 			}
+			return ResultStatus::ok;
+		});
+	}
 
-			// The first slot holds address; each later slot must start where the one before it ends, or the request has a gap.
-			const ModbusViewSlot& slot = slots[sorted[cursor]];
-			if (slot.table != table || slot.address > position) {
-				return ResultStatus::badAddress;
-			}
-			if (whole && !slot.allowsPartial && (slot.address < address || slot.address + slot.count > end)) {
-				return ResultStatus::badAddress;
-			}
-			position = slot.address + slot.count;
-			cursor++;
+
+	// The placed slot at a cursor of the sorted order, for the walk: found only while the cursor stays in the table.
+	static RegisterMapWalkSpan Locate(RegisterTable table, std::size_t cursor) {
+		if (cursor >= placedCount || slots[sorted[cursor]].table != table) {
+			return RegisterMapWalkSpan{ false, 0, 0, 0, false };
 		}
-		return ResultStatus::ok;
+		const ModbusViewSlot& slot = slots[sorted[cursor]];
+		return RegisterMapWalkSpan{ true, sorted[cursor], slot.address, slot.address + slot.count, slot.allowsPartial };
 	}
 
 
 	// Calls operation(entry, first, last) for each entry the request covers, in address order. first and last are the registers of
-	// the request inside the entry. The entry is reached by a fold over the index sequence.
-	// The request must have been covered by Cover, so the cursor's slot holds each position of the request in turn.
+	// the request inside the entry. The request must have been covered by Cover, so the walk meets no gap.
 	template<typename Operation>
 	static ResultStatus Walk(RegisterTable table, std::size_t address, std::size_t registers, Operation operation) {
 		std::size_t end = address + registers;
-		std::size_t cursor = FindSlot(table, address);
-		std::size_t position = address;
-		while (position < end) {
-			std::size_t index = sorted[cursor];
-			const ModbusViewSlot& slot = slots[index];
-			std::size_t last = slot.address + slot.count < end ? slot.address + slot.count : end;
-
-			ResultStatus status = Dispatch(index, [&](const auto& entry) {
-				return operation(entry, position, last);
-			});
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-			position = last;
-			cursor++;
-		}
-		return ResultStatus::ok;
+		std::size_t cursor = address < end ? FindSlot(table, address) : placedCount;
+		return RegisterMapWalkSteps<entryCount>(Bound::bound.list, cursor, address, end, [&](std::size_t at) {
+			return Locate(table, at);
+		}, operation);
 	}
-
-
-	template<typename Visitor>
-	static ResultStatus Dispatch(std::size_t index, Visitor visitor) {
-		return DispatchAt(index, visitor, std::make_index_sequence<entryCount>{});
-	}
-
-
-	template<typename Visitor, std::size_t... Indexes>
-	static ResultStatus DispatchAt(std::size_t index, Visitor& visitor, std::index_sequence<Indexes...>) {
-		ResultStatus status = ResultStatus::badAddress;
-		((index == Indexes ? (status = visitor(RegisterMapNth<Indexes, ListType>::Of(Bound::bound.list)), true) : false) || ...);
-		return status;
-	}
-
-
 };
