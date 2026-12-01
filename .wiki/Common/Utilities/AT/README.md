@@ -197,6 +197,35 @@ The argument declaration (`CommandArgument.h`), the name tree (`CommandNameTree.
 - RAM, server: a 64-byte input ring, the largest command's values, and the URC queue (4 entries by default).
 - RAM, client: a 64-byte input ring, a line buffer as long as the longest line of the set, and per queued request its text and its reply value (a record counts its size). A client with `AtRows<N>` holds N rows.
 
+### Queue Migration Sizes
+
+The server's URC queue moved onto `RingBuffer` in locked mode (`b5add3c`), and the client's request queue in callerLocked mode (`f79056a`). The table is the text of each AT size probe (`./test.cmd AT -L size`, `.test/size/`), at -Os for Cortex-M4, in bytes. Data is 4 and bss is 32 in every probe at every point, so they are not in the table.
+
+| Probe | `4ac273f` before server | `b5add3c` server | `7f63438` before client | `f79056a` client | `1160a0a` before Reset | `6974b94` Reset | `1d247b2` HEAD |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| DialectNone | 3201 | 3217 | 3217 | 3217 | 3217 | 3217 | 3217 |
+| DialectAll | 4994 | 5010 | 5010 | 5010 | 5010 | 5010 | 5010 |
+| SizeEspAtRows | 11287 | 11287 | 11287 | 11247 | 11195 | 11195 | 11195 |
+| SizeEspAtAwait | 13029 | 13029 | 13029 | 12937 | 12966 | 12944 | 12944 |
+| SizeEspAtPlain | 9601 | 9601 | 9601 | 9563 | 9511 | 9511 | 9511 |
+| SizeServer | 6198 | 6198 | 6198 | 6198 | 6198 | 6198 | 6198 |
+| SizeClient | 4317 | 4317 | 4317 | 4333 | 4321 | 4321 | 4321 |
+
+The change at each step, with the commit it is attributed to:
+
+| Step | Commit | Change |
+|---|---|---|
+| server migration | `b5add3c` | DialectNone and DialectAll +16; the other probes 0 |
+| ring change | `7f63438` (the test `944f976` between) | 0 |
+| client migration | `f79056a` | Rows -40, Await -92, Plain -38, SizeClient +16 |
+| AT fixes and ring changes | `0f0c6fc` to `1160a0a` (19 commits: AT fixes `6d178b8`, `6cbd260`, `e9f42dc`, `5fd45c6`; the rest RingBuffer) | Rows -52, Await +29, Plain -52, SizeClient -12 |
+| Request::Reset | `6974b94` | Await -22; the other probes 0 |
+| ring tests and docs | `761f1b7`, `1d247b2` | 0 |
+
+From before the server migration to HEAD: DialectNone and DialectAll +16, Rows -92, Await -85, Plain -90, SizeServer 0, SizeClient +4. The fixes and ring changes row is not split between its commits.
+
+The text column includes the source path of each probe (the path is in the object's strings), so the points are compared at one path length. The same commits built in a checkout with a path 56 characters shorter read 56 bytes lower in every probe.
+
 ---
 
 ## Modules

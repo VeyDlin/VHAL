@@ -53,9 +53,65 @@ void LookupsInEveryMode() {
 }
 
 
+// The mutable Front and Peek(index) of the locked and callerLocked modes: the caller writes an element in place, and the ring keeps the
+// write. Peek past the held elements is nullptr.
+template <RingAccess Access>
+void MutableAccessInPlace() {
+	RingBuffer<uint8, 3, Memory::Inside, Access> ring;
+	VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(1)), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(2)), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(3)), ResultStatus::ok);
+
+	uint8* front = ring.Front();
+	VHAL_CHECK(front != nullptr);
+	if (front != nullptr) {
+		*front = 10;
+	}
+
+	uint8* second = ring.Peek(1);
+	VHAL_CHECK(second != nullptr);
+	if (second != nullptr) {
+		*second = 20;
+	}
+
+	VHAL_CHECK(ring.Peek(3) == nullptr);
+	VHAL_CHECK_EQ(*ring.Front(), static_cast<uint8>(10));
+	VHAL_CHECK_EQ(*ring.Peek(1), static_cast<uint8>(20));
+	VHAL_CHECK_EQ(*ring.Peek(2), static_cast<uint8>(3));
+
+	uint8 out = 0;
+	VHAL_CHECK(ring.TryPop(out));
+	VHAL_CHECK_EQ(out, static_cast<uint8>(10));
+	VHAL_CHECK_EQ(*ring.Front(), static_cast<uint8>(20));
+}
+
+
+// Emplace builds the element in its slot: fill sees the free slot, the write is kept, and a full ring refuses without calling fill.
+template <RingAccess Access>
+void EmplaceInPlace() {
+	RingBuffer<uint8, 2, Memory::Inside, Access> ring;
+	uint32 calls = 0;
+	VHAL_CHECK_EQ(ring.Emplace([&](uint8& slot) {
+		slot = 7;
+		calls++;
+	}), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Emplace([&](uint8& slot) {
+		slot = 8;
+		calls++;
+	}), ResultStatus::ok);
+	VHAL_CHECK_EQ(ring.Emplace([&](uint8& slot) {
+		slot = 9;
+		calls++;
+	}), ResultStatus::filled);
+	VHAL_CHECK_EQ(calls, 2u);
+	VHAL_CHECK_EQ(*ring.Front(), static_cast<uint8>(7));
+	VHAL_CHECK_EQ(*ring.Peek(1), static_cast<uint8>(8));
+}
+
+
 template <RingAccess Access>
 void DropInEveryMode() {
-	RingBuffer<uint8, 4, Memory::Inside, Access> ring;
+	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> ring;
 	for (uint8 value = 1; value <= 4; value++) {
 		VHAL_CHECK_EQ(ring.Push(value), ResultStatus::ok);
 	}
@@ -98,12 +154,12 @@ void CapacityIsNInEveryMode() {
 
 template <RingAccess Access>
 void MoveLeavesSourceEmpty() {
-	RingBuffer<uint8, 4, Memory::Inside, Access> source;
+	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> source;
 	VHAL_CHECK_EQ(source.Push(static_cast<uint8>(7)), ResultStatus::ok);
 	VHAL_CHECK_EQ(source.Push(static_cast<uint8>(8)), ResultStatus::ok);
 	VHAL_CHECK_EQ(source.MarkRead(1), ResultStatus::ok);
 
-	RingBuffer<uint8, 4, Memory::Inside, Access> target(std::move(source));
+	RingBuffer<uint8, 4, Memory::Inside, Access, RingMarks::transactional> target(std::move(source));
 	VHAL_CHECK_EQ(target.Size(), static_cast<uint16>(2));
 	VHAL_CHECK_EQ(target.GetUncommittedCount(), static_cast<uint16>(1));
 	VHAL_CHECK_EQ(*target.Front(), static_cast<uint8>(7));
@@ -119,6 +175,7 @@ void LockedTakesOneSectionPerAccess() {
 	VHAL_CHECK_EQ(SectionsTaken([&] { ring.Push(static_cast<uint8>(1)); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Front(); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Peek(0); }), 1u);
+	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Peek(); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Drop(1); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { ring.Push(static_cast<uint8>(2)); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Pop(); }), 1u);
@@ -297,6 +354,12 @@ int main() {
 	DropInEveryMode<RingAccess::locked>();
 	DropInEveryMode<RingAccess::singleWriter>();
 	DropInEveryMode<RingAccess::callerLocked>();
+
+	MutableAccessInPlace<RingAccess::locked>();
+	MutableAccessInPlace<RingAccess::callerLocked>();
+
+	EmplaceInPlace<RingAccess::locked>();
+	EmplaceInPlace<RingAccess::callerLocked>();
 
 	CapacityIsNInEveryMode<RingAccess::locked>();
 	CapacityIsNInEveryMode<RingAccess::singleWriter>();

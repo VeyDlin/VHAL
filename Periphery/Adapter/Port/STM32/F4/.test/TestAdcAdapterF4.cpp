@@ -29,6 +29,7 @@ void Expect(bool condition, const char* expression, int line) {
 
 void ResetCase() {
 	regs = ADC_TypeDef();
+	simConversionCompletes = true;
 }
 
 
@@ -61,6 +62,21 @@ void TestAsyncReadRefusesSizeBelowOneResult() {
 
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 1) == ResultStatus::invalidParameter);
 	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+}
+
+
+// The conversion never ends, so the wait for the end-of-conversion flag runs out its timeout and the read gives up. The wait
+// counts its ticks in flag reads, so the tick moved by at least the timeout.
+void TestBlockingReadTimesOutWhenConversionNeverEnds() {
+	ResetCase();
+	simConversionCompletes = false;
+	ADCAdapterF4 adapter(&regs);
+	adapter.SetTimeout(20);
+	uint8 buffer[2] = { 0, 0 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
 }
 
 
@@ -123,6 +139,7 @@ void TestInterruptReadStoresEightBitResult() {
 int main() {
 	TestBlockingReadRefusesSizeBelowOneResult();
 	TestAsyncReadRefusesSizeBelowOneResult();
+	TestBlockingReadTimesOutWhenConversionNeverEnds();
 	TestBlockingReadStoresTwelveBitResultLowByteFirst();
 	TestBlockingReadStoresEightBitResult();
 	TestInterruptReadStoresTwelveBitResultLowByteFirst();

@@ -5,6 +5,7 @@
 // still full, the overrun flag is raised instead, as on the device. The test drives the interrupt handler by hand, so each
 // call sees the flags the model has set.
 #include <System/System.h>
+#include <SimTick.h>
 #include <deque>
 #include <vector>
 
@@ -135,14 +136,15 @@ inline uint32 LL_SPI_IsEnabledIT_ERR(SPI_TypeDef *spi) { return (spi->CR2 & SPI_
 inline uint32 LL_SPI_IsEnabledIT_RXNE(SPI_TypeDef *spi) { return (spi->CR2 & SPI_CR2_RXNEIE) != 0; }
 inline uint32 LL_SPI_IsEnabledIT_TXE(SPI_TypeDef *spi) { return (spi->CR2 & SPI_CR2_TXEIE) != 0; }
 
-inline uint32 LL_SPI_IsActiveFlag_BSY(SPI_TypeDef *spi) { return (spi->SR & SPI_SR_BSY) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_CRCERR(SPI_TypeDef *spi) { return (spi->SR & SPI_SR_CRCERR) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_FRE(SPI_TypeDef *spi) { return (spi->SR & SPI_SR_FRE) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_MODF(SPI_TypeDef *spi) { return (spi->SR & SPI_SR_MODF) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_OVR(SPI_TypeDef *spi) { return (spi->SR & SPI_SR_OVR) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_RXNE(SPI_TypeDef *spi) { return (spi->SR & SPI_SR_RXNE) != 0; }
+// A flag read advances the tick (SimTick.h), since a wait loop reads the flag on every pass.
+inline uint32 LL_SPI_IsActiveFlag_BSY(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_BSY) != 0; }
+inline uint32 LL_SPI_IsActiveFlag_CRCERR(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_CRCERR) != 0; }
+inline uint32 LL_SPI_IsActiveFlag_FRE(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_FRE) != 0; }
+inline uint32 LL_SPI_IsActiveFlag_MODF(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_MODF) != 0; }
+inline uint32 LL_SPI_IsActiveFlag_OVR(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_OVR) != 0; }
+inline uint32 LL_SPI_IsActiveFlag_RXNE(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_RXNE) != 0; }
 // The transmitter is always empty in the model: each write is accepted at once.
-inline uint32 LL_SPI_IsActiveFlag_TXE(SPI_TypeDef *) { return 1; }
+inline uint32 LL_SPI_IsActiveFlag_TXE(SPI_TypeDef *) { SimStepTick(); return 1; }
 
 inline ErrorStatus LL_SPI_Init(SPI_TypeDef *, LL_SPI_InitTypeDef *) {
 	return SUCCESS;

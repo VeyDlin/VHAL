@@ -125,7 +125,8 @@ void CheckMove(const char* name, double velocity, double acceleration, double je
 
 	Shaft shaft;
 	PositionCascade loop;
-	loop.Level<1>().SetProportional(kSpeedProportional).SetIntegral(kSpeedIntegral);
+	VHAL_CHECK(loop.Level<1>().SetProportional(kSpeedProportional) == ResultStatus::ok);
+	VHAL_CHECK(loop.Level<1>().SetIntegral(kSpeedIntegral) == ResultStatus::ok);
 
 	double largestError = 0.0;
 	const double duration = curve.Duration();

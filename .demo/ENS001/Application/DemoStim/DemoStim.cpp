@@ -58,16 +58,21 @@ static void ConfigureCarrier(const StimMode& mode) {
 
 
 // === Configure timer for pulse repetition ===
-static void ConfigurePulseTimer(iq16 frequencyHz) {
+static ResultStatus ConfigurePulseTimer(iq16 frequencyHz) {
 	BSP::timer0.EnableCounter(false);
 	BSP::timer0.SetParameters({
 		.mode = TIMAdapter001::Counter::Down,
 	});
 	pulseTimer = ITIMHelper<iq16>(BSP::timer0);
-	pulseTimer.SetBaseFrequency(frequencyHz);
+	ResultStatus status = pulseTimer.SetBaseFrequency(frequencyHz);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
 	BSP::timer0.SetOnUpdateEvent(OnPulseTick);
 	BSP::timer0.EnableInterrupt({ TIMAdapter001::Interrupt::Update });
 	NVIC_EnableIRQ(TIMER0_IRQn);
+	return ResultStatus::ok;
 }
 
 
@@ -98,7 +103,10 @@ static bool DelayChecked(uint32 delayMs, uint32 sessionStart, uint32 sessionDura
 // === Main entry point ===
 void Run(const StimMode& mode) {
 	ConfigureCarrier(mode);
-	ConfigurePulseTimer(mode.frequencyHz);
+	// A refused pulse rate leaves the counter off, so no stimulation starts at a rate the timer did not take.
+	if (ConfigurePulseTimer(mode.frequencyHz) != ResultStatus::ok) {
+		return;
+	}
 
 	uint32 sessionStart = System::GetTick();
 	bool dutyCycled = (mode.onTimeMs > 0 && mode.offTimeMs > 0);

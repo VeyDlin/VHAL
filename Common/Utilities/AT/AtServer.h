@@ -7,6 +7,7 @@
 #include "AtLayout.h"
 #include "AtRow.h"
 #include "AtValue.h"
+#include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/CommandLine/CommandNameTree.h>
 #include <Utilities/CommandLine/CommandRing.h>
 #include <Utilities/Console/Print.h>
@@ -244,9 +245,7 @@ class AtServer {
 	uint8 registerS3 = 13;
 	uint8 registerS4 = 10;
 	AtCmeMode cmeMode = Set::CmeMode;
-	std::array<QueuedUrc, UrcDepth> queue{};
-	std::size_t queueHead = 0;
-	std::size_t queueCount = 0;
+	RingBuffer<QueuedUrc, UrcDepth, Memory::Inside, RingAccess::locked> queue;
 
 
 public:
@@ -292,16 +291,10 @@ public:
 		entry.urc = urc;
 		StoreUrcValues<Types>(entry, std::index_sequence_for<Values...>{}, values...);
 
-		System::CriticalSection(true);
-
-		if (queueCount == UrcDepth) {
-			System::CriticalSection(false);
+		if (queue.Push(entry) == ResultStatus::filled) {
 			return AtStatus{ResultStatus::filled};
 		}
 
-		queue[(queueHead + queueCount) % UrcDepth] = entry;
-		queueCount++;
-		System::CriticalSection(false);
 		return AtStatus{};
 	}
 
@@ -1463,16 +1456,6 @@ private:
 
 
 	bool TakeUrc(QueuedUrc& entry) {
-		System::CriticalSection(true);
-		bool taken = queueCount > 0;
-
-		if (taken) {
-			entry = queue[queueHead];
-			queueHead = (queueHead + 1) % UrcDepth;
-			queueCount--;
-		}
-
-		System::CriticalSection(false);
-		return taken;
+		return queue.TryPop(entry);
 	}
 };

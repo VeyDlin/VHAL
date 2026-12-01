@@ -126,14 +126,14 @@ void CheckIntegralFormedFromGivenGain() {
 	PID::Controller<+[] {
 		return PID::Builder<iq24>().Proportional(1.0f).Integral(2.9e-6f).FixedRate(2);
 	}> built;
-	built.SetProportional(iq24::FromFloat(0.0f));
+	VHAL_CHECK(built.SetProportional(iq24::FromFloat(0.0f)) == ResultStatus::ok);
 	built.SetReference(iq24::FromFloat(1.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 	const int64_t builtRaw = static_cast<int64_t>(built.Get().raw);
 
 	PID::Controller<+[] {
 		return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).FixedRate(2);
 	}> set;
-	set.SetProportional(iq24::FromFloat(0.0f));
+	VHAL_CHECK(set.SetProportional(iq24::FromFloat(0.0f)) == ResultStatus::ok);
 	VHAL_CHECK(set.SetIntegral(ki) == ResultStatus::ok);
 	set.SetReference(iq24::FromFloat(1.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 	const int64_t setRaw = static_cast<int64_t>(set.Get().raw);
@@ -326,7 +326,8 @@ void CheckWideSumOfSaturatingTerms() {
 	PID::Controller<+[] {
 		return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).Tracking().FixedRate(20000);
 	}> controller;
-	controller.SetProportional(iq24::FromFloat(1.44f)).SetIntegral(iq24::FromFloat(0.0f));
+	VHAL_CHECK(controller.SetProportional(iq24::FromFloat(1.44f)) == ResultStatus::ok);
+	VHAL_CHECK(controller.SetIntegral(iq24::FromFloat(0.0f)) == ResultStatus::ok);
 	controller.SetTracking(true, iq24::FromFloat(-100.0f));
 	controller.SetReference(iq24::FromFloat(0.0f)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 	controller.SetTracking(false, iq24::FromFloat(0.0f));
@@ -363,7 +364,8 @@ void CheckIntegralStepBeyondRange() {
 		PID::Controller<+[] {
 			return PID::Builder<iq24>().Proportional(1.0f).Integral(1.0f).FixedRate(20000);
 		}> controller;
-		controller.SetProportional(iq24::FromFloat(0.0f)).SetIntegral(iq24::FromFloat(static_cast<float>(gain)));
+		VHAL_CHECK(controller.SetProportional(iq24::FromFloat(0.0f)) == ResultStatus::ok);
+		VHAL_CHECK(controller.SetIntegral(iq24::FromFloat(static_cast<float>(gain))) == ResultStatus::ok);
 		controller.SetReference(iq24::FromFloat(errorValue)).SetFeedback(iq24::FromFloat(0.0f)).Resolve();
 
 		const double step = gain * samplingTime * static_cast<double>(errorValue);

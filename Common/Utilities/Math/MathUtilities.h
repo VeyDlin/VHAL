@@ -204,4 +204,19 @@ namespace MathUtilities {
 			return (((x2 - x0) * (y1 - y0)) / (x1 - x0)) + y0;
 		}
 	}
+
+	// The sign of a value: -1, 0 or 1, in the type of the value. The sign of zero is zero. A value of an IQ type is compared with its
+	// zero, so the sign is exact for every raw value.
+	template<typename type>
+	constexpr type Sign(type value) {
+		if (value > type(0)) {
+			return type(1);
+		}
+
+		if (value < type(0)) {
+			return type(-1);
+		}
+
+		return type(0);
+	}
 };

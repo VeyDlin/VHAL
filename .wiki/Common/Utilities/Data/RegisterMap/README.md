@@ -7,6 +7,25 @@ through the free templates in `RegisterAccess.h`, and a Modbus server serves use
 Every mistake the compiler can see is a compile error with a message: a write to a read-only register, a bit field outside
 its register, two registers at one address, a view block past Modbus address 0xFFFF.
 
+## Describe another chip's registers
+
+Typed descriptors for the registers of a chip this device reads or writes as a master: I2C and SPI devices, through the bus
+templates. The page for each header is in the table below.
+
+## Serve values
+
+A device serves its own values to a master. The universal form is [RegisterMap](RegisterMap): a map of ids, types, access and
+placements, in the device form (sources inline) or the shared form (a description, and a binding that gives the sources). A
+client reads and writes the same description by id through a remote. The Modbus projection of a map is
+[ModbusView](../../../Drivers/Interface/Modbus/ModbusView), and `RegisterView` is its shorthand for a map built with the Modbus
+builder, described on its page.
+
+| Header | What it gives | Page |
+|---|---|---|
+| `RegisterMapBinding.h` | `RegisterMap`, `RegisterMapBinding`, `BindingBuilder`, the concepts | [RegisterMap](RegisterMap) |
+| `RegisterView.h` | `RegisterViewBuilder`, `Variable`, `Computed`, `RegisterView<Make>`, the Modbus shorthand | [RegisterView](RegisterView) |
+| `ModbusView.h` (in `Drivers/Interface/Modbus`) | `ModbusView<Map>`, the address API, `ModbusRemote` | [ModbusView](../../../Drivers/Interface/Modbus/ModbusView) |
+
 ## Headers
 
 | Header | What it gives | Page |

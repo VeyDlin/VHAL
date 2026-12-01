@@ -33,8 +33,9 @@ void Run() {
 
 `SetAmbient` is the ambient temperature, in any unit (the output has the same unit). `SetResistance` (K/W) and `SetCapacitance` (J/K)
 must be positive: the plant checks them when the chain is complete (`Simulation: the thermal resistance must be positive`). `SetDelaySteps`
-is the delay in control periods, from 1 to `Depth`; the builder refuses zero (`Simulation: depth must be positive`) and a delay longer
-than the line (`Simulation: the delay is longer than the line`). `SetPower` is the heater power in W and can be set while the plant runs;
+is the delay in control periods, from 1 to `Depth`. It returns a `ResultStatus`: a delay outside that range is `invalidParameter`, and the
+delay in use stays. The builder refuses zero (`Simulation: depth must be positive`) and a delay longer than the line (`Simulation: the
+delay is longer than the line`). `SetPower` is the heater power in W and can be set while the plant runs;
 the value of one period reaches the mass after the delay.
 
 In a plant the setters are the builder's: `Ambient`, `ThermalResistance`, `ThermalCapacitance`, `DelaySteps` and `Power`, and the

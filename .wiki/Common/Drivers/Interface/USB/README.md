@@ -27,7 +27,7 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 
 Isochronous endpoints are in the adapter and the G4 port: one packet per frame, with no handshake and no halt. On fsdev the DTOG bit selects the packet buffer; it is not a USB data toggle. They are the base of USB Audio 1.0, see [Class/Audio](Class/Audio/README.md). The contract is in [USBDeviceAdapter](../../../../Periphery/Adapter/USBDeviceAdapter.md#isochronous-endpoints).
 
-Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only) and the STM32F4 OTG port (`dwc2`). The G0 and F4 folders in `Periphery/Adapter/Port/STM32/` have no USB adapter yet.
+The STM32F411 OTG FS port (`dwc2`) is in the tree, see [USBDeviceAdapterF4](../../../../Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
 
 CDC-NCM, the network adapter, carries Ethernet frames only (see [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/README.md) do not run over it. The USBNetwork demo answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUSBNetwork`.
 
@@ -51,6 +51,7 @@ A device built with this stack is written to work with any standard host; only t
 | Controller interface | `Periphery/Adapter/USBDeviceAdapter.h` | [USBDeviceAdapter](../../../../Periphery/Adapter/USBDeviceAdapter.md) |
 | Shared types (endpoint type, speed, setup bytes, endpoint addresses) | `Periphery/Adapter/Utilities/USBTypes.h` | [USBDeviceAdapter](../../../../Periphery/Adapter/USBDeviceAdapter.md#shared-types) |
 | STM32G4 controller port (`fsdev`) | `Periphery/Adapter/Port/STM32/Common/USBFsdev.h`, `Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.h` | [USBDeviceAdapterG4](../../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md) |
+| STM32F411 controller port (OTG FS, `dwc2`) | `Periphery/Adapter/Port/STM32/Common/USBDwc2.h`, `Periphery/Adapter/Port/STM32/Common/PortBlockSearch.h`, `Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.h` | [USBDeviceAdapterF4](../../../../Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.md) |
 | Chapter 9 values and setup packet | `Common/Drivers/Interface/USB/USBProtocol.h` | [Device](Device/README.md) |
 | Device core and function base | `Common/Drivers/Interface/USB/Device/USBDevice.h`, `Common/Drivers/Interface/USB/Device/USBFunction.h` | [Device](Device/README.md) |
 | Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Drivers/Interface/USB/Descriptor/` | [Descriptor](Descriptor/README.md) |

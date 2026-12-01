@@ -63,7 +63,7 @@ constexpr std::size_t ModbusReadRequestSize = 5;
 template<typename View>
 constexpr bool ModbusViewHasTable(RegisterTable table) {
 	for (std::size_t index = 0; index < View::slotCount; index++) {
-		if (View::slots[index].table == table) {
+		if (View::slots[index].hasModbus && View::slots[index].table == table) {
 			return true;
 		}
 	}
@@ -101,8 +101,6 @@ private:
 	Transport* link;
 	std::array<uint8, Framer::MaxFrameSize> rxFrame{};
 	std::array<uint8, Framer::MaxFrameSize> txFrame{};
-	std::array<bool, hasCoils ? settings.maxCoilWrite : 0> coilBuffer{};
-	std::array<uint16, hasHolding || hasInput ? ReadHoldingRegistersPdu::MaxQuantity : 0> wordBuffer{};
 
 
 public:
@@ -268,22 +266,19 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		if (static_cast<std::size_t>(address) + quantity > 0x10000) {
+		if (static_cast<std::size_t>(address) + quantity > ModbusAddressCount) {
 			return Fail(code, reply, ModbusExceptionIllegalDataAddress);
 		}
 
-		ResultStatus status = View::ReadWords(Table, address, std::span<uint16>(wordBuffer.data(), quantity));
+		std::size_t byteCount = 2 * quantity;
+		ResultStatus status = View::ReadBytes(Table, address, byteCount, reply.subspan(ModbusReadHeaderSize, byteCount));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
 
 		reply[0] = code;
-		reply[1] = static_cast<uint8>(2 * quantity);
-		for (std::size_t index = 0; index < quantity; index++) {
-			PduPutU16(reply, ModbusReadHeaderSize + 2 * index, wordBuffer[index]);
-		}
-
-		return ModbusReadHeaderSize + 2 * quantity;
+		reply[1] = static_cast<uint8>(byteCount);
+		return ModbusReadHeaderSize + byteCount;
 	}
 
 
@@ -302,7 +297,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		if (static_cast<std::size_t>(address) + quantity > 0x10000) {
+		if (static_cast<std::size_t>(address) + quantity > ModbusAddressCount) {
 			return Fail(code, reply, ModbusExceptionIllegalDataAddress);
 		}
 
@@ -330,8 +325,8 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		std::array<bool, 1> bits{value == WriteSingleCoilPdu::OnValue};
-		ResultStatus status = View::WriteBits(RegisterTable::Coil, PduGetU16(pdu, 1), std::span<const bool>(bits));
+		std::array<uint8, 1> packed{static_cast<uint8>(value == WriteSingleCoilPdu::OnValue ? 1 : 0)};
+		ResultStatus status = View::WritePackedBits(RegisterTable::Coil, PduGetU16(pdu, 1), 1, std::span<const uint8>(packed));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
@@ -347,8 +342,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		std::array<uint16, 1> words{PduGetU16(pdu, 3)};
-		ResultStatus status = View::WriteWords(RegisterTable::Holding, PduGetU16(pdu, 1), std::span<const uint16>(words));
+		ResultStatus status = View::WriteBytes(RegisterTable::Holding, PduGetU16(pdu, 1), pdu.subspan(3, 2));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
@@ -375,11 +369,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		for (std::size_t index = 0; index < quantity; index++) {
-			coilBuffer[index] = ((pdu[WriteMultipleCoilsPdu::RequestHeaderSize + index / 8] >> (index % 8)) & 1) != 0;
-		}
-
-		ResultStatus status = View::WriteBits(RegisterTable::Coil, address, std::span<const bool>(coilBuffer.data(), quantity));
+		ResultStatus status = View::WritePackedBits(RegisterTable::Coil, address, quantity, pdu.subspan(WriteMultipleCoilsPdu::RequestHeaderSize, byteCount));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
@@ -406,11 +396,7 @@ private:
 			return Fail(code, reply, ModbusExceptionIllegalDataValue);
 		}
 
-		for (std::size_t index = 0; index < quantity; index++) {
-			wordBuffer[index] = PduGetU16(pdu, WriteMultipleRegistersPdu::RequestHeaderSize + 2 * index);
-		}
-
-		ResultStatus status = View::WriteWords(RegisterTable::Holding, address, std::span<const uint16>(wordBuffer.data(), quantity));
+		ResultStatus status = View::WriteBytes(RegisterTable::Holding, address, pdu.subspan(WriteMultipleRegistersPdu::RequestHeaderSize, byteCount));
 		if (status != ResultStatus::ok) {
 			return Fail(code, reply, ExceptionOf(status));
 		}
