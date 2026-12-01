@@ -1,4 +1,6 @@
 #include <Utilities/Math/Compensation/Gravity/Gravity.h>
+#include <Utilities/Math/Models/Constants.h>
+#include <Utilities/Math/Simulation/Angles.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
 #include <cmath>
@@ -76,6 +78,15 @@ int main() {
 		VHAL_CHECK(counterweight.SetOffset(std::numeric_limits<float>::quiet_NaN()) == ResultStatus::invalidParameter);
 		VHAL_CHECK(counterweight.SetOffset(std::numeric_limits<float>::infinity()) == ResultStatus::outOfRange);
 		VHAL_CHECK(Near<float>(counterweight.Torque(0.0f), 0.9903325f));
+	}
+
+	// The standard gravity is one shared constant: 9.80665 m/s^2 in both precisions, and the simulation's name for it is the same value,
+	// so the compensation and the simulation cannot drift apart. The float literal is the nearest float to the double value.
+	{
+		VHAL_CHECK(Models::StandardGravity<double>() == 9.80665);
+		VHAL_CHECK(Models::StandardGravity<float>() == 9.80665f);
+		VHAL_CHECK(Simulation::StandardGravity<double>() == Models::StandardGravity<double>());
+		VHAL_CHECK(Simulation::StandardGravity<float>() == Models::StandardGravity<float>());
 	}
 
 	return VhalCheck::Finish("TestGravity");

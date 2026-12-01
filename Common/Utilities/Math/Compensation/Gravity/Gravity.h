@@ -1,10 +1,12 @@
 #pragma once
 #include <Utilities/Math/Compensation/Gravity/Builder.h>
+#include <Utilities/Math/Models/Constants.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Trig.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <concepts>
+#include <numbers>
 #include <type_traits>
 
 
@@ -40,8 +42,8 @@ private:
 	static_assert(Real(0) < config.MassValue(), "Gravity: the link mass must be positive");
 	static_assert(Real(0) < config.LengthValue(), "Gravity: the link length must be positive");
 
-	static constexpr Real standardGravity = static_cast<Real>(9.80665);
-	static constexpr Real radiansPerTurn = static_cast<Real>(6.283185307179586476925286766559);
+	static constexpr Real standardGravity = Models::StandardGravity<Real>();
+	static constexpr Real radiansPerTurn = Real(2) * std::numbers::pi_v<Real>;
 	static constexpr Real moment = config.MassValue() * standardGravity * config.LengthValue();
 	static constexpr Real offset = hasOffset ? config.OffsetValue() : static_cast<Real>(0);
 
