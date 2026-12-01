@@ -152,7 +152,7 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 |---|---|---|---|
 | `float`: `Points(12).Table()` | 312, 48 | 800, 48 | 2444, 48 |
 | `float`: `Points(64).Table().Learning(0.1, 0.5)` | 492, 260 | 1020, 260 | 2668, 260 |
-| `IQ<20>`: `Points(12).Table()` | 452, 48 | not probed | 2616, 48 |
-| `IQ<20>`: `Points(64).Table().Learning(0.1, 0.5)` | 656, 260 | not probed | 2860, 260 |
+| `IQ<20>`: `Points(12).Table()` | 452, 48 | 884, 48 | 2616, 48 |
+| `IQ<20>`: `Points(64).Table().Learning(0.1, 0.5)` | 656, 260 | 1076, 260 | 2860, 260 |
 
-The RAM is 4 bytes per point (the table) and 4 bytes of learning state. The learning code is in the image only when the module is declared: the float learning row is 180 bytes of hard-float text above the table row, and the IQ learning row is 204 bytes above its table row on Cortex-M4. The IQ probes are built for Cortex-M4 hard float and Cortex-M0+ only, as the brief of the compensation track sets.
+The RAM is 4 bytes per point (the table) and 4 bytes of learning state. The learning code is in the image only when the module is declared: the float learning row is 180 bytes of hard-float text above the table row, and the IQ learning row is 204 bytes above its table row on Cortex-M4. On Cortex-M4 with soft float the IQ learning row is 192 bytes above its table row.
