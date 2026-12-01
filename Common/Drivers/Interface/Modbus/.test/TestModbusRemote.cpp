@@ -12,6 +12,7 @@
 #include <Utilities/Data/RegisterMap/RegisterMapRemote.h>
 #include <array>
 #include <cstddef>
+#include <type_traits>
 
 
 // The Modbus remote over the loopback: a server with the shared binding of MotorDescription answers the remote's reads and writes
@@ -72,6 +73,12 @@ using Server = ModbusServer<Link, RtuFramer, ModbusView<MotorMap>, +[] {
 
 
 using Remote = ModbusRemote<MotorDescription, Plc>;
+
+
+// The view takes the shared form, and the description alone is not a bound map.
+static_assert(BoundRegisterMap<MotorMap>);
+static_assert(!BoundRegisterMap<MotorDescription>);
+static_assert(std::is_same_v<ModbusView<MotorMap>::ListType, MotorMap::Merged::ListType>);
 
 
 Server* loopServer = nullptr;
