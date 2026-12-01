@@ -11,7 +11,7 @@ vhal_test(
 
 vhal_size(size/Size.cmake)
 
-vhal_check(CheckWikiSnippets.cmake ARGS Estimation)
+vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Estimation)
 
 vhal_fail(
   CompileFail
