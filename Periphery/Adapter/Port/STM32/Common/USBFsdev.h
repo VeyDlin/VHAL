@@ -1,6 +1,7 @@
 #pragma once
 #include <Adapter/USBDeviceAdapter.h>
 #include <Adapter/Utilities/USBTypes.h>
+#include <Adapter/Port/STM32/Common/PortBlockSearch.h>
 #include <System/System.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <concepts>
@@ -1087,44 +1088,52 @@ protected:
 	// Returns the first aligned block of size bytes that is free in the packet memory above the buffer table. The
 	// reserved block is taken as used, so the second block of a double-buffered endpoint cannot overlap the first.
 	bool FindPmaBlock(uint16 size, uint16 reservedAddress, uint16 reservedSize, uint16& address) const {
-		uint32 candidate = BufferTableSize();
-		while (candidate + size <= Family::PmaSize) {
-			uint32 conflictEnd = 0;
-			if (reservedSize != 0) {
-				conflictEnd = ConflictEnd(candidate, size, reservedAddress, reservedSize);
-			}
-
-			for (uint32 number = 0; number < Family::HardwareEndpointCount && conflictEnd == 0; ++number) {
-				const EndpointState& other = endpoints[number];
-				if (other.sizeTx != 0) {
-					conflictEnd = ConflictEnd(candidate, size, other.pmaTx, other.sizeTx);
-				}
-
-				if (conflictEnd == 0 && other.sizeRx != 0) {
-					conflictEnd = ConflictEnd(candidate, size, other.pmaRx, other.sizeRx);
-				}
-			}
-
-			if (conflictEnd == 0) {
-				address = static_cast<uint16>(candidate);
-				return true;
-			}
-
-			candidate = AlignUp(conflictEnd);
+		const PmaSearch search{this, reservedAddress, reservedSize};
+		uint32 found = 0;
+		if (!PortBlockSearch::FindFirstFit(BufferTableSize(), Family::PmaSize, size, BufferAlignment, &PmaConflictEnd, &search, found)) {
+			return false;
 		}
 
-		return false;
+		address = static_cast<uint16>(found);
+		return true;
 	}
 
 
-	static uint32 ConflictEnd(uint32 start, uint32 size, uint32 blockStart, uint32 blockSize) {
-		bool overlap = start < blockStart + blockSize && blockStart < start + size;
-		return overlap ? blockStart + blockSize : 0;
-	}
+	// The search's context: the port and the reserved block (reservedSize 0 when there is none).
+	struct PmaSearch {
+		const USBFsdev* port;
+		uint32 reservedAddress;
+		uint32 reservedSize;
+	};
 
 
-	static uint32 AlignUp(uint32 value) {
-		return (value + BufferAlignment - 1) & ~(BufferAlignment - 1);
+	static uint32 PmaConflictEnd(const void* context, uint32 start, uint32 size) {
+		const PmaSearch& search = *static_cast<const PmaSearch*>(context);
+		if (search.reservedSize != 0) {
+			const uint32 reservedEnd = PortBlockSearch::OverlapEnd(start, size, search.reservedAddress, search.reservedSize);
+			if (reservedEnd != 0) {
+				return reservedEnd;
+			}
+		}
+
+		for (uint32 number = 0; number < Family::HardwareEndpointCount; ++number) {
+			const EndpointState& other = search.port->endpoints[number];
+			if (other.sizeTx != 0) {
+				const uint32 end = PortBlockSearch::OverlapEnd(start, size, other.pmaTx, other.sizeTx);
+				if (end != 0) {
+					return end;
+				}
+			}
+
+			if (other.sizeRx != 0) {
+				const uint32 end = PortBlockSearch::OverlapEnd(start, size, other.pmaRx, other.sizeRx);
+				if (end != 0) {
+					return end;
+				}
+			}
+		}
+
+		return 0;
 	}
 
 
