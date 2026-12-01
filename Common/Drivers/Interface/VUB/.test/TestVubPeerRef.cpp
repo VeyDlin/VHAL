@@ -21,25 +21,25 @@ using Node = VUB::Node<1>;
 // time for node 0x0C: the reference to node 0x0A, kept from before, is refused and names nothing.
 void TestChurnedSlotRefusesOldRef() {
 	Table table;
-	Result<Ref> first = table.Table().Add(Node{{0x0A}});
+	Result<Ref> first = table.Peers().Add(Node{{0x0A}});
 	SIM_EXPECT(first.IsOk());
 	const Ref kept = first.Value();
 	SIM_EXPECT(kept.index == 0);
-	SIM_EXPECT(table.Table().Forget(kept) == ResultStatus::ok);
+	SIM_EXPECT(table.Peers().Forget(kept) == ResultStatus::ok);
 
 	// The removal above is the first of slot 0's removals; these 255 add and remove node 0x0B in slot 0: 256 removals in all.
 	for (int cycle = 0; cycle < 255; cycle++) {
-		Result<Ref> other = table.Table().Add(Node{{0x0B}});
+		Result<Ref> other = table.Peers().Add(Node{{0x0B}});
 		SIM_EXPECT(other.IsOk());
 		SIM_EXPECT(other.Value().index == 0);
-		SIM_EXPECT(table.Table().Forget(other.Value()) == ResultStatus::ok);
+		SIM_EXPECT(table.Peers().Forget(other.Value()) == ResultStatus::ok);
 	}
 
-	Result<Ref> last = table.Table().Add(Node{{0x0C}});
+	Result<Ref> last = table.Peers().Add(Node{{0x0C}});
 	SIM_EXPECT(last.IsOk());
 	SIM_EXPECT(last.Value().index == 0);
 	SIM_EXPECT(table.IndexOf(kept).Error() == ResultStatus::notFound);
-	SIM_EXPECT(table.Table().Forget(kept) == ResultStatus::notFound);
+	SIM_EXPECT(table.Peers().Forget(kept) == ResultStatus::notFound);
 	SIM_EXPECT(table.IndexOf(last.Value()).Value() == 0);
 }
 
@@ -47,16 +47,16 @@ void TestChurnedSlotRefusesOldRef() {
 // A node removed and re-added in another slot: the reference kept from before resolves to the node's new slot.
 void TestMovedNodeResolvesToNewSlot() {
 	Table table;
-	Result<Ref> first = table.Table().Add(Node{{0x0A}});
+	Result<Ref> first = table.Peers().Add(Node{{0x0A}});
 	SIM_EXPECT(first.IsOk());
 	const Ref kept = first.Value();
-	SIM_EXPECT(table.Table().Forget(kept) == ResultStatus::ok);
+	SIM_EXPECT(table.Peers().Forget(kept) == ResultStatus::ok);
 
-	Result<Ref> other = table.Table().Add(Node{{0x0B}});
+	Result<Ref> other = table.Peers().Add(Node{{0x0B}});
 	SIM_EXPECT(other.IsOk());
 	SIM_EXPECT(other.Value().index == 0);
 
-	Result<Ref> moved = table.Table().Add(Node{{0x0A}});
+	Result<Ref> moved = table.Peers().Add(Node{{0x0A}});
 	SIM_EXPECT(moved.IsOk());
 	SIM_EXPECT(moved.Value().index == 1);
 
@@ -70,11 +70,11 @@ void TestMovedNodeResolvesToNewSlot() {
 // matter when the address is in the table: the lookup searches by address.
 void TestNeverAddedAddressIsRefused() {
 	Table table;
-	SIM_EXPECT(table.Table().Add(Node{{0x0A}}).IsOk());
+	SIM_EXPECT(table.Peers().Add(Node{{0x0A}}).IsOk());
 
 	const Ref stranger{0, Node{{0x0C}}};
 	SIM_EXPECT(table.IndexOf(stranger).Error() == ResultStatus::notFound);
-	SIM_EXPECT(table.Table().Forget(stranger) == ResultStatus::notFound);
+	SIM_EXPECT(table.Peers().Forget(stranger) == ResultStatus::notFound);
 
 	const Ref byAddress{1, Node{{0x0A}}};
 	SIM_EXPECT(table.IndexOf(byAddress).IsOk());
@@ -91,7 +91,7 @@ void TestRefSizeAtWidthOne() {
 // Expire frees an idle entry: a reference taken before the expiry is refused after it.
 void TestExpireFreesRef() {
 	Idle table;
-	Result<Ref> added = table.Table().Add(Node{{0x0A}});
+	Result<Ref> added = table.Peers().Add(Node{{0x0A}});
 	SIM_EXPECT(added.IsOk());
 	const Ref ref = added.Value();
 
@@ -105,7 +105,7 @@ void TestExpireFreesRef() {
 void TestEveryoneNeedsBroadcast() {
 	using Bcast = VUB::Address<1, 2, false, true>;
 	Bcast table;
-	const Ref everyone = table.Table().Everyone();
+	const Ref everyone = table.Peers().Everyone();
 	SIM_EXPECT(everyone.index == 255);
 	SIM_EXPECT(table.IndexOf(everyone).Error() == ResultStatus::notFound);
 }

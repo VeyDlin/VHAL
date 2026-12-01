@@ -17,13 +17,13 @@ namespace VUB {
 // flags byte with the all-ones address and the mask form, Forward lets the block return forward verdicts (it needs Ttl), Learn enters an
 // unknown source addressed to this node, TtlStart is the count of an own packet, and IdleMs frees a peer that has been silent that long
 // (0: no expiry). The header of a packet is flags (Broadcast), count (Ttl), destination, source, and the mask (a mask packet only).
-template<std::size_t Width, std::size_t Peers, bool Ttl = false, bool Broadcast = false, bool Forward = false, bool Learn = false, uint8 TtlStart = 0, uint32 IdleMs = 0>
+template<std::size_t Width, std::size_t Entries, bool Ttl = false, bool Broadcast = false, bool Forward = false, bool Learn = false, uint8 TtlStart = 0, uint32 IdleMs = 0>
 class Address {
 public:
 	static constexpr std::size_t addressBytes = Width;
-	static constexpr std::size_t peerCount = Peers;
+	static constexpr std::size_t peerCount = Entries;
 	static constexpr std::size_t header = 2 * Width + (Ttl ? 1 : 0) + (Broadcast ? 1 + Width : 0);
-	static constexpr uint32 fingerprint = (static_cast<uint32>(Width) << 24) | (static_cast<uint32>(Peers) << 16) | (Ttl ? 0x01u : 0u) | (Broadcast ? 0x02u : 0u) | (Forward ? 0x04u : 0u) | (Learn ? 0x08u : 0u);
+	static constexpr uint32 fingerprint = (static_cast<uint32>(Width) << 24) | (static_cast<uint32>(Entries) << 16) | (Ttl ? 0x01u : 0u) | (Broadcast ? 0x02u : 0u) | (Forward ? 0x04u : 0u) | (Learn ? 0x08u : 0u);
 	static constexpr bool forwards = Forward;
 	static constexpr bool hasCount = Ttl;
 	static constexpr bool learns = Learn;
@@ -33,7 +33,7 @@ public:
 	using Busy = bool (*)(uint8 peer);
 
 
-	// The handle of Table(): enters and forgets nodes by address and by reference. Everyone is the all-ones target (Broadcast only).
+	// The handle of Peers(): enters and forgets nodes by address and by reference. Everyone is the all-ones target (Broadcast only).
 	class Handle {
 	public:
 		explicit Handle(Address& owner) : block(owner) {}
@@ -74,17 +74,17 @@ public:
 
 
 private:
-	uint8 table[Peers][Width] = {};
-	bool used[Peers] = {};
-	bool heardSet[Peers] = {};
-	uint32 heardUs[Peers] = {};
+	uint8 table[Entries][Width] = {};
+	bool used[Entries] = {};
+	bool heardSet[Entries] = {};
+	uint32 heardUs[Entries] = {};
 	uint8 own[Width] = {};
 
 
 	static constexpr bool Check() {
 		Require<"VUB: an address of width 0 is a chain without .Address: remove the Address block">(Width >= 1);
 		Require<"VUB: an address is at most 12 bytes">(Width <= 12);
-		Require<"VUB: the peer table is 1 to 254 entries: 255 is the no-peer index">(Peers >= 1 && Peers <= 254);
+		Require<"VUB: the peer table is 1 to 254 entries: 255 is the no-peer index">(Entries >= 1 && Entries <= 254);
 		Require<"VUB: Forward() needs Ttl(): a ring of forwarders would not end">(!Forward || Ttl);
 		return true;
 	}
@@ -106,7 +106,7 @@ public:
 		}
 
 		const bool everyone = meta.reach == Reach::everyone;
-		if (!everyone && (meta.peer >= Peers || !used[meta.peer])) {
+		if (!everyone && (meta.peer >= Entries || !used[meta.peer])) {
 			return ResultStatus::notFound;
 		}
 
@@ -262,7 +262,7 @@ public:
 
 
 	Result<std::span<const uint8>> AddressOf(uint8 peer) const {
-		if (peer >= Peers || !used[peer]) {
+		if (peer >= Entries || !used[peer]) {
 			return ResultStatus::notFound;
 		}
 
@@ -287,7 +287,7 @@ public:
 
 
 	ResultStatus Remove(uint8 peer) {
-		if (peer >= Peers || !used[peer]) {
+		if (peer >= Entries || !used[peer]) {
 			return ResultStatus::notFound;
 		}
 
@@ -296,7 +296,7 @@ public:
 	}
 
 
-	Handle Table() {
+	Handle Peers() {
 		return Handle(*this);
 	}
 
@@ -305,7 +305,7 @@ public:
 	// address, else notFound. A removed node has no entry, so a reference to it is refused.
 	Result<uint8> IndexOf(const PeerRef<Width>& ref) const {
 		const std::span<const uint8> address(ref.address.address);
-		if (ref.index < Peers && used[ref.index] && EqualBytes(std::span<const uint8>(table[ref.index], Width), address)) {
+		if (ref.index < Entries && used[ref.index] && EqualBytes(std::span<const uint8>(table[ref.index], Width), address)) {
 			return ref.index;
 		}
 
@@ -327,7 +327,7 @@ public:
 			return noPeer;
 		} else {
 			const uint32 idleUs = IdleMs * 1000u;
-			for (uint8 peer = 0; peer < Peers; peer++) {
+			for (uint8 peer = 0; peer < Entries; peer++) {
 				if (!used[peer]) {
 					continue;
 				}
@@ -427,7 +427,7 @@ private:
 
 
 	uint8 PeerIndex(std::span<const uint8> address) const {
-		for (uint8 peer = 0; peer < Peers; peer++) {
+		for (uint8 peer = 0; peer < Entries; peer++) {
 			if (used[peer] && EqualBytes(std::span<const uint8>(table[peer], Width), address)) {
 				return peer;
 			}
@@ -438,7 +438,7 @@ private:
 
 
 	uint8 FreeIndex() const {
-		for (uint8 peer = 0; peer < Peers; peer++) {
+		for (uint8 peer = 0; peer < Entries; peer++) {
 			if (!used[peer]) {
 				return peer;
 			}

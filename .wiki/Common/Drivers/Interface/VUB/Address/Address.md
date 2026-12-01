@@ -1,6 +1,6 @@
 # VUB::Address
 
-The address block sits between the layers above it and the hops below. It writes the header of each packet this node sends, reads the header of each packet it receives, and keeps the peer table: the index of each neighbour, and its address. The built-in block is `VUB::Address<Width, Peers, Ttl, Broadcast, Forward, Learn, TtlStart, IdleMs>`. Its options are template arguments. The chain builder's steps (`.Ttl()`, `.Broadcast()`, `.Forward()`, `.Learn()`, `.Idle(ms)`) choose them when the stack is wired; that mapping is not built yet.
+The address block sits between the layers above it and the hops below. It writes the header of each packet this node sends, reads the header of each packet it receives, and keeps the peer table: the index of each neighbour, and its address. The built-in block is `VUB::Address<Width, Entries, Ttl, Broadcast, Forward, Learn, TtlStart, IdleMs>`. Its options are template arguments. The chain builder's steps (`.Ttl()`, `.Broadcast()`, `.Forward()`, `.Learn()`, `.Idle(ms)`) choose them when the stack is wired; that mapping is not built yet.
 
 Its contract is `VUB::CheckAddressBlock<Block>()` in `Address/Contract.h`. A block that lacks a required member fails with that member's message. The contract is the only thing the stack needs from a block, so a user block written to it goes in the same place (`UserBlocks.h` in the tests has two).
 
@@ -34,13 +34,13 @@ A packet for this node is delivered once and never forwarded. A source of all on
 
 ## The peer table
 
-The table has `Peers` entries of `W` bytes. `Add` enters an address (a used address is `invalidParameter`; a full table is `busy`), `Remove` frees an entry, `PeerOf` and `AddressOf` convert between an address and its index, and `Own` and `SetOwn` read and set this node's address. `Expire` frees an entry that has been silent for `IdleMs`, one entry per call, and skips a peer that a layer above reports busy. An entry added by `Add` starts its idle time at the first `Expire` call, so it is not freed at once. The table holds no port: the route table, which says which link a peer's packets arrive on, is a separate part of the stack.
+The table has `Entries` entries of `W` bytes. `Add` enters an address (a used address is `invalidParameter`; a full table is `busy`), `Remove` frees an entry, `PeerOf` and `AddressOf` convert between an address and its index, and `Own` and `SetOwn` read and set this node's address. `Expire` frees an entry that has been silent for `IdleMs`, one entry per call, and skips a peer that a layer above reports busy. An entry added by `Add` starts its idle time at the first `Expire` call, so it is not freed at once. The table holds no port: the route table, which says which link a peer's packets arrive on, is a separate part of the stack.
 
 `Add(meta, in, out)` writes the header for `meta.peer`, with this node as the source, then the payload. A broadcast (`Reach::everyone`) needs `Broadcast`; a mask is not written by this block.
 
 ### Nodes and peer references
 
-`VUB::Node<W>` is an address of `W` bytes: `VUB::Node<1>{{0x03}}`. `Table()` returns the handle of the peer table. Its `Add(node)` enters a node and returns a `VUB::PeerRef<W>`; its `Forget(ref)` frees the entry the reference names. `Everyone()` is the all-ones target, and the block must have `Broadcast`.
+`VUB::Node<W>` is an address of `W` bytes: `VUB::Node<1>{{0x03}}`. `Peers()` returns the handle of the peer table. Its `Add(node)` enters a node and returns a `VUB::PeerRef<W>`; its `Forget(ref)` frees the entry the reference names. `Everyone()` is the all-ones target, and the block must have `Broadcast`.
 
 A `PeerRef<W>` is the node's address with the index of its entry as a hint. A lookup takes the hinted entry when that entry holds the address; otherwise it searches the table by address; otherwise it returns `notFound`. A reference to a removed node is therefore refused even when another node takes its index, and a reference to a node that moved to another entry still resolves. The index 255 is no entry. At `W` 1 a reference is 2 bytes.
 
