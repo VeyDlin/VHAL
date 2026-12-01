@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/Math/Compensation/Cogging/Builder.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/Setters.h>
@@ -63,7 +64,7 @@ constexpr bool DifferenceFits(Type a, Type b) {
 	} else {
 		const Type difference = a - b;
 
-		return std::isfinite(difference);
+		return IsFinite(difference);
 	}
 }
 

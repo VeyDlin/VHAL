@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Robotics/Point.h>
 #include <Utilities/Math/Robotics/Spline/Thomas.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -177,12 +178,12 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 		for (std::size_t index = 0; index < n; ++index) {
-			if (!std::isfinite(points[index].x) || !std::isfinite(points[index].y)) {
+			if (!IsFinite(points[index].x) || !IsFinite(points[index].y)) {
 				return ResultStatus::invalidParameter;
 			}
 			if (index + 1 < n) {
 				const Real spacing = points[index + 1].x - points[index].x;
-				if (!(spacing > Real(0)) || !std::isfinite(spacing)) {
+				if (!(spacing > Real(0)) || !IsFinite(spacing)) {
 					return ResultStatus::invalidParameter;
 				}
 			}
