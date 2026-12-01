@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include "Descriptors.h"
+#include "ScriptedFsdevAdapter.h"
 #include "SimAssert.h"
 #include "SimHost.h"
 #include "SimUSBDeviceAdapter.h"
@@ -10,7 +11,11 @@
 
 // SET_FEATURE(DEVICE_REMOTE_WAKEUP) is a request error when the configuration descriptor does not advertise remote wakeup
 // (bmAttributes bit 5). The two configurations below differ only in that bit, so the same request is checked against both.
-// CLEAR_FEATURE needs no such check and is accepted either way.
+// CLEAR_FEATURE needs no such check and is accepted either way. The rules run on the simulator and on the G4 port's register model.
+
+
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
 
 
 namespace {
@@ -56,14 +61,15 @@ USBDescriptorSet MakeSet(std::span<const uint8> configuration) {
 }
 
 
-struct Fixture {
-	SimUSBDeviceAdapter sim;
+template<typename Adapter>
+struct FixtureOf {
+	Adapter sim;
 	VendorFunction function;
 	std::array<USBFunction*, 1> functions;
 	USBDevice device;
 
 
-	explicit Fixture(std::span<const uint8> configuration)
+	explicit FixtureOf(std::span<const uint8> configuration)
 		: function(Interfaces, Endpoints),
 		  functions{ &function },
 		  device(sim, MakeSet(configuration), functions) {
@@ -82,8 +88,9 @@ struct Fixture {
 
 
 // The host enables remote wakeup on a configuration that advertises it.
+template<typename Adapter>
 void CheckAdvertisedConfigurationAccepts() {
-	Fixture fixture(AdvertisingConfiguration);
+	FixtureOf<Adapter> fixture(AdvertisingConfiguration);
 	fixture.Configure();
 
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 3, 1, 0x0000, 0)), ResultStatus::ok);
@@ -93,8 +100,9 @@ void CheckAdvertisedConfigurationAccepts() {
 
 // The same request on a configuration that does not advertise it stalls, and the flag stays clear. The stall does not leave
 // endpoint 0 stuck: the next request is answered.
+template<typename Adapter>
 void CheckSilentConfigurationStalls() {
-	Fixture fixture(SilentConfiguration);
+	FixtureOf<Adapter> fixture(SilentConfiguration);
 	fixture.Configure();
 
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 3, 1, 0x0000, 0)), ResultStatus::accessError);
@@ -113,10 +121,20 @@ void CheckSilentConfigurationStalls() {
 
 
 // The other device feature numbers are still refused, whichever configuration is used.
+template<typename Adapter>
 void CheckOtherFeaturesStill() {
-	Fixture advertising(AdvertisingConfiguration);
+	FixtureOf<Adapter> advertising(AdvertisingConfiguration);
 	advertising.Configure();
 	SIM_EXPECT_EQ(SimHost::Control(advertising.sim, SimHost::MakeSetup(0x00, 3, 2, 0x0000, 0)), ResultStatus::accessError);
+}
+
+
+// Runs every remote wakeup rule on one adapter type.
+template<typename Adapter>
+void RunAll() {
+	CheckAdvertisedConfigurationAccepts<Adapter>();
+	CheckSilentConfigurationStalls<Adapter>();
+	CheckOtherFeaturesStill<Adapter>();
 }
 
 
@@ -124,8 +142,7 @@ void CheckOtherFeaturesStill() {
 
 
 int main() {
-	CheckAdvertisedConfigurationAccepts();
-	CheckSilentConfigurationStalls();
-	CheckOtherFeaturesStill();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestRemoteWakeupRule");
 }

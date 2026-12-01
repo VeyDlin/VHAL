@@ -1,6 +1,7 @@
 #include <VHAL.h>
 #include "DeviceFixture.h"
 #include "Descriptors.h"
+#include "ScriptedFsdevAdapter.h"
 #include "SimAssert.h"
 #include "SimHost.h"
 #include <array>
@@ -8,12 +9,18 @@
 
 // Routing: class and vendor requests reach the function that owns their interface or endpoint, a request nobody owns
 // stalls, and each bulk completion reaches its function while endpoint 0 completions stay with the core.
+// The routing runs on the simulator and on the G4 port's register model (ScriptedFsdevAdapter).
+
+
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
 
 
 namespace {
 
 
-void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
+template<typename Sim>
+void ExpectIn(Sim& sim, const USBSetupBytes& setup, std::span<const uint8> expected) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::ok);
@@ -21,21 +28,24 @@ void ExpectIn(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup, std::span<co
 }
 
 
-void ExpectStall(SimUSBDeviceAdapter& sim, const USBSetupBytes& setup) {
+template<typename Sim>
+void ExpectStall(Sim& sim, const USBSetupBytes& setup) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(sim, setup, std::span<const uint8>(), in, received), ResultStatus::accessError);
 }
 
 
-void ConfigureTo(DeviceFixture& fixture) {
+template<typename Fixture>
+void ConfigureTo(Fixture& fixture) {
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 5, 5, 0x0000, 0)), ResultStatus::ok);
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 9, 1, 0x0000, 0)), ResultStatus::ok);
 }
 
 
+template<typename Adapter>
 void TestClassAndVendorRequestsRouted() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -76,8 +86,9 @@ void TestClassAndVendorRequestsRouted() {
 }
 
 
+template<typename Adapter>
 void TestBulkCompletionsRouted() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	ConfigureTo(fixture);
@@ -116,11 +127,19 @@ void TestBulkCompletionsRouted() {
 }
 
 
+// Runs every routing rule on one adapter type.
+template<typename Adapter>
+void RunAll() {
+	TestClassAndVendorRequestsRouted<Adapter>();
+	TestBulkCompletionsRouted<Adapter>();
+}
+
+
 }
 
 
 int main() {
-	TestClassAndVendorRequestsRouted();
-	TestBulkCompletionsRouted();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestRouting");
 }
