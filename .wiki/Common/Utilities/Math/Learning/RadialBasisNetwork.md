@@ -137,6 +137,7 @@ The run-time value of an `IQ` is taken with `FromFloat`: the constructor from a 
 
 The sigma modification (a leak term of the learning law) is not in this module yet: its source is not read. The builder refuses
 `SigmaModification`, so a configuration that names it does not compile. The refusal message is `RBF: the sigma modification is deferred`.
+The size table's largest configuration (8 by 8 centres, double, the learning law, the weight bound and the freeze) does not include it.
 
 ```text
 Learning::RadialBasisBuilder<double>()
