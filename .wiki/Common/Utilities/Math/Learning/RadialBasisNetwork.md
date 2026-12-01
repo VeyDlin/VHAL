@@ -3,7 +3,7 @@
 A radial-basis-function network: its value is the sum of weighted Gaussian basis functions on a grid of centres. The output is a
 feedforward value, for example the value that a `PID::Controller` takes through `SetFeedforward`.
 
-The header is `Utilities/Math/Learning/RadialBasisNetwork.h`. The number type is `float` or `double`, given once in the builder.
+The header is `Utilities/Math/Learning/RadialBasisNetwork.h`. The number type is `float`, `double` or `IQ<Q>`, given once in the builder.
 
 ## Equations
 
@@ -25,8 +25,116 @@ The interpolating form of the network, `s(x) = sum_j lambda_j phi(||x - y_j||)`,
 The input is clamped to the interval of the grid before the basis functions are evaluated. An input beyond the grid has the output of
 the nearest edge.
 
-The exponential is `ConstexprMath::Exponential`, so no library call runs at run time. Its relative error is 1e-6 for `float` and 1e-14
-for `double` (`ConstexprMath.h`).
+The exponential of a `float` or `double` network is `ConstexprMath::Exponential`, so no library call runs at run time. Its relative error is
+1e-6 for `float` and 1e-14 for `double` (`ConstexprMath.h`). The exponential of an `IQ<Q>` network is `exp(IQ)` (`IQExp.h`), below 2.2 LSB
+for `Q` up to 28.
+
+## The learning law
+
+The learning law is derived here from the gradient step on the squared output error, `J = e^2 / 2` with `e` the amount the output should
+add. Its gradient in `w` is `-e phi(x)`, so the descent step is
+
+    w <- w + gamma e phi(x)
+
+and its sampled form, with the sampling time `Ts = 1 / hertz`, is `w_i(k+1) = w_i(k) + Ts gamma phi_i(x_k) e_k`. The error `e` is the
+feedback term of the controller: when the feedback has to supply a positive correction, the feedforward is too small, and the weights
+grow where the basis is large. This is the feedback-error arrangement described in the words of this page; its origin is not cited here.
+
+One update at a fixed input multiplies the error by `1 - Ts gamma sum_i phi_i^2`, which keeps the error from growing when
+`0 < Ts gamma N < 2`. Since `phi_i` is at most 1, `Ts gamma N < 2` is the condition the builder checks, and `SetLearningRate` refuses a
+gain that breaks it.
+
+`WeightBound(W)` is a modelling rule of the caller, not a saturation: each weight is clamped to `[-W, W]` after each learning step, and
+`SetWeight` refuses a value beyond `W`. With `N` centres the output is then within `N W`.
+
+## One axis, eight centres, float, learning
+
+```cpp
+#include <Utilities/Math/Learning/RadialBasisNetwork.h>
+#include <Utilities/Result/ResultStatus.h>
+
+using Learner = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<float>()
+		.Centres(8, -1.0f, 1.0f)
+		.Learning(0.5f)
+		.FixedRate(1000)
+		.WeightBound(4.0f)
+		.Freezable();
+}>;
+
+Learner network;
+
+// Once per tick: the basis of the reference, then the step with the feedback term of the controller.
+float feedforwardAndLearn(float reference, float feedbackTerm) {
+	network.Update(reference);
+	network.Learn(feedbackTerm);
+	return network.Output();
+}
+
+// The setters of the learning law. A refused value keeps the old one.
+ResultStatus setGain(float gain) {
+	return network.SetLearningRate(gain);
+}
+
+ResultStatus setBound(float bound) {
+	return network.SetWeightBound(bound);
+}
+
+void freeze(bool value) {
+	network.SetFrozen(value);
+}
+```
+
+`Learn` moves each weight by `Ts gamma phi_i(x) e`, with the basis of the last `Update`. A frozen network keeps its weights. `Learning`
+needs `FixedRate`, and `Freezable` needs `Learning`.
+
+`SetLearningRate(g)` returns `invalidParameter` for a gain that is not finite or is below zero, and for a step `Ts g N` at or above 2;
+it returns `outOfRange` for a gain or step that does not fit the number type. `SetWeightBound(w)` returns `invalidParameter` for a bound
+below zero and `outOfRange` when `N w` does not fit the type; a lowered bound clamps the weights already held.
+
+## The IQ form
+
+An `IQ<Q>` network needs `WeightBound`: its output is bounded by `N W`, which the builder checks against the range of the type
+(`2^(31 - Q)`). The basis argument `d^2 / (2 s^2)` must fit the type at the largest distance of each axis, and the learning step is
+formed in `float` and rounded to the type once, after the clamp.
+
+```cpp
+#include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/Learning/RadialBasisNetwork.h>
+
+using IqLearner = Learning::RadialBasisNetwork<+[] {
+	return Learning::RadialBasisBuilder<IQ<24>>()
+		.Centres(4, -1.0f, 1.0f)
+		.Learning(0.5f)
+		.FixedRate(1000)
+		.WeightBound(1.0f);
+}>;
+
+IqLearner network;
+
+void tick(float reference, float feedbackTerm) {
+	network.Update(IQ<24>::FromFloat(reference));
+	network.Learn(IQ<24>::FromFloat(feedbackTerm));
+}
+```
+
+The run-time value of an `IQ` is taken with `FromFloat`: the constructor from a `float` is `consteval`, so it takes constants only.
+
+## The sigma modification is deferred
+
+The sigma modification (a leak term of the learning law) is not in this module yet: its source is not read. The builder refuses
+`SigmaModification`, so a configuration that names it does not compile. The refusal message is `RBF: the sigma modification is deferred`.
+
+```text
+Learning::RadialBasisBuilder<double>()
+	.Centres(8, 8, -3.5, 3.5, -2.0, 2.0)
+	.Learning(0.5)
+	.SigmaModification(0.01)   // refused: RBF: the sigma modification is deferred
+	.WeightBound(4.0)
+	.Freezable()
+	.Weights(0.0)
+	.FixedRate(1000);
+```
 
 ## One axis, four centres, float
 
@@ -99,7 +207,7 @@ float feedforwardValue(float reference) {
 `SetWeight(index, value)` sets one weight and returns a `ResultStatus`. A refused value keeps the old weight:
 
 - `invalidParameter`: the index is beyond the grid, or the value is not finite;
-- `outOfRange`: the value does not fit the number type.
+- `outOfRange`: the value does not fit the number type, or, with a `WeightBound`, its magnitude is above the bound.
 
 ```cpp
 #include <Utilities/Math/Learning/RadialBasisNetwork.h>
@@ -125,4 +233,10 @@ Each message starts with `Learning: `, and names the module that breaks a rule:
 - a centre is finite, fits the number type, and the high centre is above the low one;
 - `Width` is given once, is finite, fits the number type, and is above zero;
 - `Weights` is given once, and its value is finite and fits the number type;
-- a network without `Centres` is refused.
+- a network without `Centres` is refused;
+- `Learning` is given once, its gain is finite, fits the number type and is not below zero; `FixedRate` is given once and is above zero;
+- `Learning` needs `FixedRate`, and `Freezable` is given once and needs `Learning`;
+- `WeightBound` is given once, is finite, fits the number type, and is above zero; `N W` must fit the number type;
+- an `IQ` network needs `WeightBound`, and its basis argument must fit the number type at the largest distance of each axis;
+- `Ts gamma N` must be below 2, checked on the finished network;
+- `SigmaModification` is refused with `RBF: the sigma modification is deferred`.
