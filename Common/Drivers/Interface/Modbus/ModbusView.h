@@ -1,4 +1,5 @@
 #pragma once
+#include <Drivers/Interface/Modbus/PDU/PduCommon.h>
 #include <Drivers/Interface/Modbus/PDU/ReadHoldingRegisters.h>
 #include <Drivers/Interface/Modbus/PDU/WriteMultipleRegisters.h>
 #include <Utilities/CompileTime/Require.h>
@@ -227,7 +228,7 @@ public:
 		}
 
 		for (std::size_t index = 0; index < out.size(); index++) {
-			out[index] = static_cast<uint16>((part[2 * index] << 8) | part[2 * index + 1]);
+			out[index] = PduGetU16(part, 2 * index);
 		}
 		return ResultStatus::ok;
 	}
@@ -242,8 +243,7 @@ public:
 
 		std::array<uint8, 2 * writeWordLimit> bytes{};
 		for (std::size_t index = 0; index < values.size(); index++) {
-			bytes[2 * index] = static_cast<uint8>(values[index] >> 8);
-			bytes[2 * index + 1] = static_cast<uint8>(values[index] & 0xFF);
+			PduPutU16(bytes, 2 * index, values[index]);
 		}
 		return WriteBytes(table, address, std::span<const uint8>(bytes.data(), 2 * values.size()));
 	}

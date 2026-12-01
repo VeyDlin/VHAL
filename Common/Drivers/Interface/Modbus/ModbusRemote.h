@@ -1,6 +1,7 @@
 #pragma once
 #include <Drivers/Interface/Modbus/ModbusClient.h>
 #include <Drivers/Interface/Modbus/ModbusResult.h>
+#include <Drivers/Interface/Modbus/PDU/PduCommon.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
@@ -90,8 +91,7 @@ private:
 	static Value FromWords(const std::array<uint16, Count>& words) {
 		std::array<uint8, 2 * Count> bytes{};
 		for (std::size_t index = 0; index < Count; index++) {
-			bytes[2 * index] = static_cast<uint8>(words[index] >> 8);
-			bytes[2 * index + 1] = static_cast<uint8>(words[index] & 0xFF);
+			PduPutU16(bytes, 2 * index, words[index]);
 		}
 		return FromBytes<ByteOrder::big, Value>(bytes);
 	}
@@ -137,7 +137,7 @@ private:
 		std::array<uint8, sizeof(Value)> bytes = ToBytes<ByteOrder::big>(value);
 		std::array<uint16, count> words{};
 		for (std::size_t index = 0; index < count; index++) {
-			words[index] = static_cast<uint16>((bytes[2 * index] << 8) | bytes[2 * index + 1]);
+			words[index] = PduGetU16(bytes, 2 * index);
 		}
 		if constexpr (count == 1) {
 			return client.WriteSingleRegister(address, words[0]).status;
