@@ -6,6 +6,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 
 
@@ -66,6 +67,7 @@ private:
 	static constexpr AdrcSettings<Type> settings = Make().settings;
 	static_assert(settings.inputGain != Type(0), "ADRC: InputGain must not be zero");
 	static_assert(settings.controlBandwidth > Type(0) && settings.observerBandwidth > Type(0), "ADRC: the bandwidths must be positive");
+	static_assert(!isSecondOrder || settings.controlBandwidth <= std::numeric_limits<Type>::max() / settings.controlBandwidth, "ADRC: the second order gain wc squared must fit the number type");
 	static_assert(settings.frequency > 0, "ADRC: the tick rate must be positive");
 
 
@@ -180,7 +182,8 @@ public:
 
 
 	// Replaces the control bandwidth wc (1/s). A NaN, an infinity or a value that is not positive is refused with invalidParameter; a value
-	// that does not fit the number type with outOfRange. The old bandwidth stays.
+	// that does not fit the number type with outOfRange, and so is a second order wc whose square does not fit (the gain kp = wc^2). The
+	// old bandwidth stays.
 	template<typename F>
 	requires Setters::SetterValue<F, Type>
 	constexpr ResultStatus SetControlBandwidth(F value) {
@@ -192,6 +195,9 @@ public:
 		}
 
 		const Type next = Setters::ToNumber<Type>(value);
+		if (!IsFinite(ProportionalGain(next))) {
+			return ResultStatus::outOfRange;
+		}
 		kp = ProportionalGain(next);
 		kd = Type(2) * next;
 		return ResultStatus::ok;

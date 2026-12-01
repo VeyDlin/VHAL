@@ -475,6 +475,28 @@ void CheckControlAndGainSetters() {
 }
 
 
+// The second order gain kp = wc^2 must fit the number type too. A wc whose square overflows is refused with outOfRange, and the old wc
+// (5, so kp = 25) stays: with reference 1 and zero estimates the command is kp. The value 2 sqrt(max) fits the type, and its square is
+// 4 max, which does not.
+template<typename T>
+void CheckSecondOrderBandwidthSquareRefused() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.SecondOrder()
+			.InputGain(T(1))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+
+	const T overflowingBandwidth = T(2) * std::sqrt(std::numeric_limits<T>::max());
+
+	Loop loop;
+	loop.SetReference(T(1));
+	VHAL_CHECK(loop.SetControlBandwidth(overflowingBandwidth) == ResultStatus::outOfRange);
+	VHAL_CHECK_NEAR(loop.Resolve(T(0)), T(25), Tolerance<T>());
+}
+
+
 // The input gain setter against the builder. The block built with InputGain(3) and the block built with InputGain(2) and then SetInputGain(3)
 // are driven by the same plant (first order, f = 0.5, b0 = 3, reference 1). Each tick their commands must agree within the tolerance: the
 // stored reciprocal of the setter's value is the value the builder stores, so the two blocks run the same operations. A zero or an
@@ -589,6 +611,8 @@ int main() {
 	CheckObserverBandwidthSetter<double>();
 	CheckControlAndGainSetters<float>();
 	CheckControlAndGainSetters<double>();
+	CheckSecondOrderBandwidthSquareRefused<float>();
+	CheckSecondOrderBandwidthSquareRefused<double>();
 	CheckInputGainSetterMatchesBuilder<float>();
 	CheckInputGainSetterMatchesBuilder<double>();
 	CheckResetAfterNaN<float>();
