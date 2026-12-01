@@ -1,4 +1,4 @@
-// expect: Smith: FirstOrder needs a positive gain and time constant
+// expect: Smith: FirstOrder needs a positive gain
 #include <Utilities/Math/Control/Smith/SmithBuilder.h>
 
 

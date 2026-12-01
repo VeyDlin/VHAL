@@ -112,6 +112,16 @@ using Smallest = Control::SmithPredictor<SmallestPid<T>, +[] {
 }>;
 
 
+// The boundary of the builder rule: half a period is accepted (a pole at zero), and the predictor builds and steps with it.
+template<typename T>
+using Boundary = Control::SmithPredictor<SmallestPid<T>, +[] {
+	return Control::SmithBuilder<T>()
+		.MaxDelay(16)
+		.FirstOrder(T(1), T(0.5))
+		.NominalDelay(4);
+}>;
+
+
 template<typename T>
 using Largest = Control::SmithPredictor<LargestPid<T>, +[] {
 	return Control::SmithBuilder<T>()
@@ -163,6 +173,19 @@ void CheckSetNominalDelayReachesMatch() {
 }
 
 
+// At half a period the model's pole is zero, and the predictor builds and runs: the command stays inside a generous bound over a
+// run with a unit reference and a measurement of zero (a NaN fails both comparisons).
+template<typename T>
+void CheckBoundaryBuilds() {
+	Boundary<T> loop;
+	loop.SetReference(T(1));
+	for (std::size_t tick = 0; tick < Ticks; ++tick) {
+		const T command = loop.Resolve(T(0));
+		VHAL_CHECK(command < T(1000) && command > T(-1000));
+	}
+}
+
+
 template<typename T>
 void CheckSetterAcceptsTheRange() {
 	Smallest<T> loop;
@@ -185,6 +208,8 @@ int main() {
 	CheckRefusedDelayKeepsModel<double>();
 	CheckSetNominalDelayReachesMatch<float>();
 	CheckSetNominalDelayReachesMatch<double>();
+	CheckBoundaryBuilds<float>();
+	CheckBoundaryBuilds<double>();
 	CheckSetterAcceptsTheRange<float>();
 	CheckSetterAcceptsTheRange<double>();
 

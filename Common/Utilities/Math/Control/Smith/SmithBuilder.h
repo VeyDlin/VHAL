@@ -64,10 +64,12 @@ struct SmithBuilder {
 	}
 
 
-	// The first-order model K / (tau s + 1): the gain and the time constant in periods, both positive.
+	// The first-order model K / (tau s + 1): the gain positive, and the time constant in periods at least half a period. Below half a
+	// period the model's pole is negative and the model rings, so its output is not bounded by the gain times the command.
 	constexpr SmithBuilder<Type, Tags..., SmithTag::FirstOrder> FirstOrder(Type gain, Type timeConstant) const {
 		Require<"Smith: FirstOrder is given twice">(!Has<SmithTag::FirstOrder>);
-		Require<"Smith: FirstOrder needs a positive gain and time constant">(gain > Type(0) && timeConstant > Type(0));
+		Require<"Smith: FirstOrder needs a positive gain">(gain > Type(0));
+		Require<"Smith: FirstOrder needs a time constant of at least half a period">(timeConstant >= Type(1) / Type(2));
 		SmithSettings<Type> next = settings;
 		next.gain = gain;
 		next.timeConstant = timeConstant;
