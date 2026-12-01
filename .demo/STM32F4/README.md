@@ -33,7 +33,9 @@ clock switch, 4 flash latency). The board then stops in its main loop, with no U
 ## The console
 
 The device is a CDC-ACM serial port. The line coding the host sets is accepted and not used, because the data moves at USB speed.
-Each line that ends with CR, LF or CR LF is echoed and then answered. Lines longer than 64 characters are refused.
+The console is the library's command line (`Common/Utilities/CommandLine`). Each line that ends with CR, LF or CR LF is echoed and then
+answered, and a prompt follows each answer. `help` is the library's Help module: it lists the commands from their declarations.
+The main loop never waits for the host. Text the transmit ring cannot take is dropped and counted (`CdcPrint::GetDropped()`).
 
 | Command | Answer |
 |---------|--------|
@@ -58,10 +60,10 @@ Then, for example:
 
 ```text
 help
-commands:
-  help     lists the commands
-  led on   lights the LED
-  ...
+  led     (group) the LED: led on, led off
+  key     prints the key state
+  uptime  prints the milliseconds since start
+  id      prints the device ID and the unique ID
 key
 key released
 ```
@@ -94,4 +96,4 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpee
 - `main.cpp`: calls `BSP::Init()` and then `DemoUSBCdc::Run()`.
 - `BSP/`: the clocks, the pins, the interrupts, the unique ID, the LED and the key. `BSP/IRQ/` has the SysTick and OTG FS handlers.
 - `Application/DemoUSBCdc/`: the console. `Descriptors/CdcDescriptors.h` has the device and configuration descriptors and
-  their compile-time checks.
+  their compile-time checks. `Console/CdcPrint.h` is the print over the port, with the TX ring size and its reason.
