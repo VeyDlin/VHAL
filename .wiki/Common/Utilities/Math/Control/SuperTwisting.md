@@ -41,6 +41,17 @@ The paper's Theorem 3 gives finite-time convergence under these gains, with the 
 to (5). The TAC 2012 paper of the same authors, with a strict Lyapunov function, was not read: the constants here are those of the CDC
 paper.
 
+The builder's boundary is the sufficient condition of Theorem 3, not a necessary one. Theorem 3 needs the matrix Q of eq. (7) to be
+positive definite; its determinant is `(k1^2 / 2) (k2 - 3 L - 2 L^2 / k1^2)`, so Q is positive definite exactly above the boundary. The
+builder refuses a sign gain at or below the boundary, so it refuses some gains that would still converge, because the theorem does not
+say that they fail. At `k1 = 4` and `L = 4` the boundary is 14: `Gains(4, 13.86)` is refused, and `Gains(4, 14.14)` is accepted.
+
+The block also decreases the Lyapunov function V of eq. (2) without a margin gamma on the continuous model, on a state grid: the worst
+case over the perturbation `|rho2| <= L` of Vdot is at most zero. At `k1 = 4` and `L = 4` that holds for every sign gain `k2 >= 6`, so it
+holds at `14.14` and fails below 6 (at `k2 = 5.5` the state `x1 = 1`, `x2 = 6` gives Vdot up to 2). Between 6 and the boundary the decrease
+holds but Theorem 3 does not assert convergence, which is the gap the builder keeps. At `x1 = 0` with `x2 != 0` the decrease holds in the
+limit, since Vdot goes to minus infinity as `|x1|` goes to zero.
+
 ## Configurations
 
 Smallest, the two gains as given:

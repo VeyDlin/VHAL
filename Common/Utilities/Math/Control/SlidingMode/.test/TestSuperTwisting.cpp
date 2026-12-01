@@ -1,6 +1,8 @@
 #include <Utilities/Math/Control/SlidingMode/SuperTwisting.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <VhalCheck.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -126,11 +128,18 @@ double HighestEigenvalue(SymmetricTwo m) {
 }
 
 
+// The Theorem 3 matrix Q of the gain condition, Q = (k1 / 2) [[2 k2 + k1^2 - 2 L, -(k1 + 2 L / k1)], [-(k1 + 2 L / k1), 1]]. The
+// determinant of the bracket is (2 k2 + k1^2 - 2 L) - (k1 + 2 L / k1)^2 = 2 (k2 - 3 L - 2 L^2 / k1^2), so det Q = (k1^2 / 2) (k2 - boundary).
+// At k1 = 4 and L = 4 that is 8 k2 - 112, and Q is positive definite exactly when k2 is above the boundary 14.
+SymmetricTwo QMatrix(double k1, double k2, double bound) {
+	const double halfK1 = k1 / 2.0;
+	return SymmetricTwo{halfK1 * (2.0 * k2 + k1 * k1 - 2.0 * bound), halfK1 * (-(k1 + 2.0 * bound / k1)), halfK1};
+}
+
+
 double ConvergenceBound(double k1, double k2, double bound, double x1, double x2) {
 	const SymmetricTwo pMatrix{(4.0 * k2 + k1 * k1) / 2.0, -k1 / 2.0, 1.0};
-	const double halfK1 = k1 / 2.0;
-	const SymmetricTwo qMatrix{halfK1 * (2.0 * k2 + k1 * k1 - 2.0 * bound), halfK1 * (-(k1 + 2.0 * bound / k1)), halfK1};
-	const double gamma = std::sqrt(LowestEigenvalue(pMatrix)) * LowestEigenvalue(qMatrix) / HighestEigenvalue(pMatrix);
+	const double gamma = std::sqrt(LowestEigenvalue(pMatrix)) * LowestEigenvalue(QMatrix(k1, k2, bound)) / HighestEigenvalue(pMatrix);
 
 	const double root = std::sqrt(std::fabs(x1));
 	const double sign = x1 < 0.0 ? -1.0 : 1.0;
@@ -213,6 +222,85 @@ void CheckConditionValue() {
 }
 
 
+// Check 1, the quantity of Theorem 3: lambda_min(Q) > 0 on a grid of sign gains around the boundary. The sufficient condition of the
+// theorem is positive definiteness of Q, so the grid has k2 = boundary (1 + e) with e on both sides, and the predicate must be true
+// exactly when e > 0. The builder's refusal is pinned to the same quantity: 13.86 is refused, 14.14 is accepted.
+bool QIsPositive(double k1, double k2, double bound) {
+	return LowestEigenvalue(QMatrix(k1, k2, bound)) > 0.0;
+}
+
+
+void CheckQPositiveOnBoundary() {
+	VHAL_CHECK(!QIsPositive(4.0, 13.86, 4.0));
+	VHAL_CHECK(QIsPositive(4.0, 14.14, 4.0));
+
+	const std::array<double, 4> k1s{1.0, 2.0, 4.0, 8.0};
+	const std::array<double, 7> offsets{-0.05, -0.01, -0.001, 0.001, 0.01, 0.05, 0.5};
+	for (const double k1 : k1s) {
+		const double boundary = 3.0 * 4.0 + 2.0 * 4.0 * 4.0 / (k1 * k1);
+		for (const double offset : offsets) {
+			const double k2 = boundary * (1.0 + offset);
+			VHAL_CHECK(QIsPositive(k1, k2, 4.0) == (offset > 0.0));
+		}
+	}
+}
+
+
+// Check 2, the decrease of V on the continuous model with no gamma. With xi1 = sqrt(|x1|) sign(x1) and xi2 = x2, the model
+//   x1' = x2 - k1 xi1,   x2' = -k2 sign(x1) + rho,   |rho| <= L,
+// gives (V of eq. (2) as coded above; the derivative was checked against a finite difference of V along the model)
+//   Vdot = -(k1 / |xi1|) Q0 + rho (2 xi2 - k1 xi1),   Q0 = (k2 + k1^2 / 2) xi1^2 - k1 xi1 xi2 + xi2^2 / 2.
+// The worst case over |rho| <= L is VdotMax = -(k1 / |xi1|) Q0 + L |2 xi2 - k1 xi1|, and the check is VdotMax <= 0 on the state grid.
+// Derivation of the k2 threshold at k1 = 4 and L = 4: the condition is Q0 >= |xi1| |2 xi2 - 4 xi1|. Q0 and the right side are both
+// quadratic and both even under (xi1, xi2) -> -(xi1, xi2), so scale to xi1 = 1 and write t = xi2. Then the condition is
+//   t >= 2:  t^2 / 2 - 6 t + k2 + 12 >= 0, whose least value on t >= 2 is k2 - 6 at t = 6, so k2 >= 6;
+//   t <  2:  t^2 / 2 - 2 t + k2 + 4 >= 0, whose least value on t < 2 is k2 + 2, so k2 >= 6 is not needed here.
+// So the sign-free decrease holds for every state with x1 != 0 exactly when k2 >= 6 at L = 4, k1 = 4. The worst point below the
+// threshold is xi1 = 1, xi2 = 6 (x1 = 1, x2 = 6), where VdotMax = -(4) (13.5 - 24 + 18) + 4 * 8 = 2 at k2 = 5.5.
+// The limit x1 -> 0 with x2 != 0 is not on the grid. There Q0 -> xi2^2 / 2 > 0 and the first term goes to minus infinity as |xi1| goes to
+// 0, while the second term stays finite, so VdotMax goes to minus infinity and the inequality holds in the limit. The origin has V = 0
+// and is given VdotMax = 0.
+double WorstDecrease(double k1, double k2, double bound, double x1, double x2) {
+	if (x1 == 0.0) {
+		return x2 == 0.0 ? 0.0 : -std::numeric_limits<double>::infinity();
+	}
+	const double root = std::sqrt(std::fabs(x1));
+	const double xi1 = x1 < 0.0 ? -root : root;
+	const double xi2 = x2;
+	const double q0 = (k2 + k1 * k1 / 2.0) * xi1 * xi1 - k1 * xi1 * xi2 + xi2 * xi2 / 2.0;
+	return -(k1 / std::fabs(xi1)) * q0 + bound * std::fabs(2.0 * xi2 - k1 * xi1);
+}
+
+
+constexpr std::array<double, 10> gridMagnitudes{0.001, 0.01, 0.1, 0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 16.0};
+
+
+// The state grid: the origin, and x1 = +-m with x2 = 0 or +-m', for m and m' in gridMagnitudes. It holds xi1 = 1, xi2 = 6 (x1 = 1, x2 = 6).
+double WorstDecreaseOnGrid(double k1, double k2, double bound) {
+	double worst = WorstDecrease(k1, k2, bound, 0.0, 0.0);
+	for (const double magnitude : gridMagnitudes) {
+		for (int sign1 = -1; sign1 <= 1; sign1 += 2) {
+			const double x1 = sign1 * magnitude;
+			worst = std::max(worst, WorstDecrease(k1, k2, bound, x1, 0.0));
+			for (const double second : gridMagnitudes) {
+				for (int sign2 = -1; sign2 <= 1; sign2 += 2) {
+					worst = std::max(worst, WorstDecrease(k1, k2, bound, x1, sign2 * second));
+				}
+			}
+		}
+	}
+	return worst;
+}
+
+
+void CheckSignFreeDecrease() {
+	VHAL_CHECK(WorstDecreaseOnGrid(4.0, 14.14, 4.0) <= 0.0);
+	VHAL_CHECK(WorstDecreaseOnGrid(4.0, 6.5, 4.0) <= 0.0);
+	// Teeth: below the threshold of 6, a grid point has VdotMax > 0.
+	VHAL_CHECK(WorstDecreaseOnGrid(4.0, 5.5, 4.0) > 0.0);
+}
+
+
 // The convergence check: the run enters the envelope in the first 9 seconds and stays in it to the end, and the entry is before the
 // bound of eq. (5). The bound is derived from the gains the block holds, not from the run.
 template<typename Loop>
@@ -256,6 +344,8 @@ int main() {
 	CheckRefusals();
 	CheckNanAndReset();
 	CheckConditionValue();
+	CheckQPositiveOnBoundary();
+	CheckSignFreeDecrease();
 	CheckOnConditionConverges();
 	CheckComputedGainsConverge();
 	return VhalCheck::Finish("TestSuperTwisting");
