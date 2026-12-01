@@ -409,6 +409,14 @@ public:
 	}
 
 
+	// Sends a start of frame with the given number, for a test that needs a chosen frame where HostSof() counts on. The frame field
+	// keeps its 14 bits, and the SOF flag is raised as HostSof() raises it.
+	void HostStartOfFrame(uint32 number) {
+		frame = number & 0x3FFF;
+		registers[SimOtgFsRegister::Gintsts / 4] |= SimOtgFsBit::GintstsSof;
+	}
+
+
 	bool IsSuspended() const {
 		return suspended;
 	}
