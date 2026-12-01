@@ -157,48 +157,6 @@ class Madgwick {
 	Type beta = config.beta;
 
 
-	// One step: the normalized gradient is the correction, and the attitude integrates the gyro rate less beta times it.
-	void Step(const ColumnVector<3, Type>& gyro, const ColumnVector<4, Type>& gradient, Type dt) {
-		Type length = Type(0);
-		for (std::size_t index = 0; index < 4; ++index) {
-			length += gradient.elements[index] * gradient.elements[index];
-		}
-		length = SquareRoot<Type>(length);
-		correction = ColumnVector<4, Type>{};
-		if (length > Type(0)) {
-			for (std::size_t index = 0; index < 4; ++index) {
-				correction.elements[index] = gradient.elements[index] / length;
-			}
-		}
-
-		const Quaternion<Type> spin = attitude * Quaternion<Type>{ Type(0), gyro.elements[0], gyro.elements[1], gyro.elements[2] };
-		const Type half = Type(0.5);
-		const Quaternion<Type> rate{
-			half * spin.w - beta * correction.elements[0],
-			half * spin.x - beta * correction.elements[1],
-			half * spin.y - beta * correction.elements[2],
-			half * spin.z - beta * correction.elements[3]
-		};
-		attitude = Quaternion<Type>{
-			attitude.w + dt * rate.w,
-			attitude.x + dt * rate.x,
-			attitude.y + dt * rate.y,
-			attitude.z + dt * rate.z
-		}.Normalized();
-	}
-
-
-	// The unit direction of a sample, or false when its norm is zero, not a number or infinite.
-	bool Measured(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& unit) const {
-		const Type norm = Vector3::Length<Type>(accel);
-		if (!std::isfinite(norm) || !(norm > Type(0))) {
-			return false;
-		}
-		unit = Vector3::Scale<Type>(accel, Type(1) / norm);
-		return true;
-	}
-
-
 public:
 	// The attitude, the body to earth quaternion, for the next tick.
 	Quaternion<Type> Attitude() const {
@@ -275,6 +233,49 @@ public:
 		}
 		beta = static_cast<Type>(value);
 		return ResultStatus::ok;
+	}
+
+
+private:
+	// One step: the normalized gradient is the correction, and the attitude integrates the gyro rate less beta times it.
+	void Step(const ColumnVector<3, Type>& gyro, const ColumnVector<4, Type>& gradient, Type dt) {
+		Type length = Type(0);
+		for (std::size_t index = 0; index < 4; ++index) {
+			length += gradient.elements[index] * gradient.elements[index];
+		}
+		length = SquareRoot<Type>(length);
+		correction = ColumnVector<4, Type>{};
+		if (length > Type(0)) {
+			for (std::size_t index = 0; index < 4; ++index) {
+				correction.elements[index] = gradient.elements[index] / length;
+			}
+		}
+
+		const Quaternion<Type> spin = attitude * Quaternion<Type>{ Type(0), gyro.elements[0], gyro.elements[1], gyro.elements[2] };
+		const Type half = Type(0.5);
+		const Quaternion<Type> rate{
+			half * spin.w - beta * correction.elements[0],
+			half * spin.x - beta * correction.elements[1],
+			half * spin.y - beta * correction.elements[2],
+			half * spin.z - beta * correction.elements[3]
+		};
+		attitude = Quaternion<Type>{
+			attitude.w + dt * rate.w,
+			attitude.x + dt * rate.x,
+			attitude.y + dt * rate.y,
+			attitude.z + dt * rate.z
+		}.Normalized();
+	}
+
+
+	// The unit direction of a sample, or false when its norm is zero, not a number or infinite.
+	bool Measured(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& unit) const {
+		const Type norm = Vector3::Length<Type>(accel);
+		if (!std::isfinite(norm) || !(norm > Type(0))) {
+			return false;
+		}
+		unit = Vector3::Scale<Type>(accel, Type(1) / norm);
+		return true;
 	}
 };
 

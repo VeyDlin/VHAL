@@ -122,62 +122,6 @@ class Mahony {
 	[[no_unique_address]] MahonyDetail::Bias<Type, hasBias> gyroBias;
 
 
-	// One step of the attitude and the bias, given the correction of this tick.
-	void Step(const ColumnVector<3, Type>& gyro, const ColumnVector<3, Type>& omegaMes, Type dt) {
-		correction = omegaMes;
-		ColumnVector<3, Type> rate = Vector3::Add<Type>(gyro, Vector3::Scale<Type>(omegaMes, proportional));
-		if constexpr (hasBias) {
-			rate = Vector3::Add<Type>(rate, Vector3::Scale<Type>(gyroBias.value, Type(-1)));
-			gyroBias.value = Vector3::Add<Type>(gyroBias.value, Vector3::Scale<Type>(omegaMes, -integral * dt));
-		}
-
-		const Quaternion<Type> spin = attitude * Quaternion<Type>{ Type(0), rate.elements[0], rate.elements[1], rate.elements[2] };
-		const Type half = Type(0.5) * dt;
-		attitude = Quaternion<Type>{
-			attitude.w + half * spin.w,
-			attitude.x + half * spin.x,
-			attitude.y + half * spin.y,
-			attitude.z + half * spin.z
-		}.Normalized();
-	}
-
-
-	// A norm that can divide the sample: above zero and finite. A zero, NaN or infinite norm skips the sample.
-	static bool IsSample(Type norm) {
-		return std::isfinite(norm) && norm > Type(0);
-	}
-
-
-	// The accelerometer term: the measured gravity direction crossed with its estimate in the body. Returns false when the norm is zero,
-	// not a number or infinite, and the update is skipped.
-	bool AccelerometerTerm(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& term) const {
-		const Type norm = Vector3::Length<Type>(accel);
-		if (!IsSample(norm)) {
-			return false;
-		}
-		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(accel, Type(1) / norm);
-		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(Vector3::Make<Type>(Type(0), Type(0), Type(1)));
-		term = Vector3::Cross<Type>(measured, estimated);
-		return true;
-	}
-
-
-	// The magnetometer term: the measured field's direction crossed with the estimate of the reference, which is the horizontal part of
-	// the field in the earth frame. Skipped, with a zero term, when the norm is zero, not a number or infinite.
-	ColumnVector<3, Type> MagnetometerTerm(const ColumnVector<3, Type>& mag) const {
-		const Type norm = Vector3::Length<Type>(mag);
-		if (!IsSample(norm)) {
-			return Vector3::Make<Type>(Type(0), Type(0), Type(0));
-		}
-		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(mag, Type(1) / norm);
-		const ColumnVector<3, Type> field = attitude.Rotate(measured);
-		const Type horizontal = SquareRoot<Type>(field.elements[0] * field.elements[0] + field.elements[1] * field.elements[1]);
-		const ColumnVector<3, Type> reference = Vector3::Make<Type>(horizontal, Type(0), field.elements[2]);
-		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(reference);
-		return Vector3::Cross<Type>(measured, estimated);
-	}
-
-
 public:
 	// The attitude, the body to earth quaternion, for the next tick.
 	Quaternion<Type> Attitude() const {
@@ -262,6 +206,63 @@ public:
 		proportional = storedProportional;
 		integral = static_cast<Type>(integralGain);
 		return ResultStatus::ok;
+	}
+
+
+private:
+	// One step of the attitude and the bias, given the correction of this tick.
+	void Step(const ColumnVector<3, Type>& gyro, const ColumnVector<3, Type>& omegaMes, Type dt) {
+		correction = omegaMes;
+		ColumnVector<3, Type> rate = Vector3::Add<Type>(gyro, Vector3::Scale<Type>(omegaMes, proportional));
+		if constexpr (hasBias) {
+			rate = Vector3::Add<Type>(rate, Vector3::Scale<Type>(gyroBias.value, Type(-1)));
+			gyroBias.value = Vector3::Add<Type>(gyroBias.value, Vector3::Scale<Type>(omegaMes, -integral * dt));
+		}
+
+		const Quaternion<Type> spin = attitude * Quaternion<Type>{ Type(0), rate.elements[0], rate.elements[1], rate.elements[2] };
+		const Type half = Type(0.5) * dt;
+		attitude = Quaternion<Type>{
+			attitude.w + half * spin.w,
+			attitude.x + half * spin.x,
+			attitude.y + half * spin.y,
+			attitude.z + half * spin.z
+		}.Normalized();
+	}
+
+
+	// A norm that can divide the sample: above zero and finite. A zero, NaN or infinite norm skips the sample.
+	static bool IsSample(Type norm) {
+		return std::isfinite(norm) && norm > Type(0);
+	}
+
+
+	// The accelerometer term: the measured gravity direction crossed with its estimate in the body. Returns false when the norm is zero,
+	// not a number or infinite, and the update is skipped.
+	bool AccelerometerTerm(const ColumnVector<3, Type>& accel, ColumnVector<3, Type>& term) const {
+		const Type norm = Vector3::Length<Type>(accel);
+		if (!IsSample(norm)) {
+			return false;
+		}
+		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(accel, Type(1) / norm);
+		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(Vector3::Make<Type>(Type(0), Type(0), Type(1)));
+		term = Vector3::Cross<Type>(measured, estimated);
+		return true;
+	}
+
+
+	// The magnetometer term: the measured field's direction crossed with the estimate of the reference, which is the horizontal part of
+	// the field in the earth frame. Skipped, with a zero term, when the norm is zero, not a number or infinite.
+	ColumnVector<3, Type> MagnetometerTerm(const ColumnVector<3, Type>& mag) const {
+		const Type norm = Vector3::Length<Type>(mag);
+		if (!IsSample(norm)) {
+			return Vector3::Make<Type>(Type(0), Type(0), Type(0));
+		}
+		const ColumnVector<3, Type> measured = Vector3::Scale<Type>(mag, Type(1) / norm);
+		const ColumnVector<3, Type> field = attitude.Rotate(measured);
+		const Type horizontal = SquareRoot<Type>(field.elements[0] * field.elements[0] + field.elements[1] * field.elements[1]);
+		const ColumnVector<3, Type> reference = Vector3::Make<Type>(horizontal, Type(0), field.elements[2]);
+		const ColumnVector<3, Type> estimated = attitude.Conjugate().Rotate(reference);
+		return Vector3::Cross<Type>(measured, estimated);
 	}
 };
 
