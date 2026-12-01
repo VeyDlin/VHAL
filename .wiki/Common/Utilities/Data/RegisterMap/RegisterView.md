@@ -99,10 +99,6 @@ value, the entry's current value with the covered elements replaced, and the wri
 read the entry again, and does not check it again. A write that covers the whole entry does not read it. Only the first and the last
 entry of a request can be a part.
 
-The second read keeps an uncovered element that the device changed between the two passes, for example from an interrupt or
-another task. The stored value then differs from the checked one in those uncovered elements only, and the covered elements are
-the ones the check accepted. A check that relates covered and uncovered elements sees the value of the first read.
-
 | Status | Meaning, nothing written |
 |---|---|
 | `ok` | every entry was written |
