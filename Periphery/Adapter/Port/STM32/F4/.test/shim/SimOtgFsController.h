@@ -450,6 +450,10 @@ public:
 		SimOtgRxEntry done;
 		done.pktsts = SimOtgFsPktsts::SetupComplete;
 		PushRx(done);
+		// RM0090 (Rev 22), "Internal data flow": "The core internally sets the IN NAK and OUT NAK bits for the control IN/OUT endpoints
+		// on which the SETUP packet was received." Both directions of endpoint 0 hold NAK until the port arms a transfer (CNAK).
+		registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Ctl) / 4] |= SimOtgFsBit::EpNaksts;
+		registers[(SimOtgFsRegister::InBase + SimOtgFsRegister::Ctl) / 4] |= SimOtgFsBit::EpNaksts;
 		registers[(SimOtgFsRegister::OutBase + SimOtgFsRegister::Int) / 4] |= SimOtgFsBit::IntStup;
 		return SimOtgHandshake::Ack;
 	}
