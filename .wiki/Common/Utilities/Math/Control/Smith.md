@@ -39,10 +39,9 @@ read, and no equation here is taken from it. The bilinear identity is the one st
 ## Number types and bounds
 
 The block is floating point only: `SmithBuilder<T>` takes `float` or `double`, and any other type is refused at compile time. A
-fixed-point (IQ) form was considered and not built. The feedback `yp(k) = ym(k) + (y(k) - ymd(k))` depends on the measurement, which has
-no declared range, and `Resolve` has no refusal path for an intermediate that leaves the range, so a fixed-point sum could saturate
-without a report. A measurement range and a status for the block would add an interface that no configuration on the owner's page asks
-for.
+fixed-point (IQ) form is not built. The feedback `yp(k) = ym(k) + (y(k) - ymd(k))` depends on the measurement, which has no declared
+range, and `Resolve` has no refusal path for an intermediate that leaves the range, so a fixed-point sum could saturate without a report.
+A measurement range and a status for the block would add an interface that no configuration in this set asks for.
 
 The builder refuses a time constant below half a period. The model's pole is `a = (2 tau - 1) / (2 tau + 1)` in the sign of the
 difference equation `y(k) = b0 (x(k) + x(k-1)) + a y(k-1)`, and the sum of the absolute impulse response of the first-order section is

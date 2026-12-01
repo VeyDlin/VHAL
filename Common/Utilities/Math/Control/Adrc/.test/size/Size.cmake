@@ -25,7 +25,7 @@ set(vhalSizeIncludes
 set(adrcRows
   "adrc1_float|base_float|First order, float, the proportional law and the observer (smallest configuration)"
   "adrc2_float|base_float|Second order, float, output limits and output rate limit (typical configuration)"
-  "adrc4_float|base_float|Second order, float, output limits, rate limit and disturbance clamp (largest built so far)")
+  "adrc4_float|base_float|Second order, float, output limits, rate limit and disturbance clamp (largest configuration)")
 
 # The text limits of the rows in bytes of cost, per CPU: the measured costs of the build, which is deterministic. A row over its limit
 # fails the script.

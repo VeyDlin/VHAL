@@ -4,7 +4,7 @@
 
 // Below half a period the model's pole is negative (a = (2 tau - 1) / (2 tau + 1) < 0): the model rings, and the bound on its output
 // that the predictor's feedback relies on does not hold.
-constexpr auto Rejected =Control::SmithBuilder<float>()
+constexpr auto Rejected = Control::SmithBuilder<float>()
 	.MaxDelay(16)
 	.FirstOrder(1.0f, 0.25f);
 

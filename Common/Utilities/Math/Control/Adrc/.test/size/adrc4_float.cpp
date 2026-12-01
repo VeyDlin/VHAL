@@ -4,8 +4,8 @@
 #include <cstring>
 
 
-// The largest configuration of the modules built so far, in float: a second-order observer with output limits, the output rate limit
-// and the disturbance clamp. The tracking differentiator is not built yet. The loop converts each byte to a measurement, steps the block,
+// The largest configuration, in float: a second-order observer with output limits, the output rate limit
+// and the disturbance clamp. The tracking differentiator is deferred to issue #97. The loop converts each byte to a measurement, steps the block,
 // and sums the bits of the applied input.
 
 

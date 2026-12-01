@@ -3,7 +3,7 @@
 
 
 // A delay of zero periods is no delay line: the nominal delay starts at one period.
-constexpr auto Rejected =Control::SmithBuilder<float>()
+constexpr auto Rejected = Control::SmithBuilder<float>()
 	.MaxDelay(16)
 	.FirstOrder(1.0f, 2.0f)
 	.NominalDelay(0);

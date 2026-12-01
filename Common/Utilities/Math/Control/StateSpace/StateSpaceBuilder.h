@@ -21,9 +21,16 @@ namespace Control {
 namespace StateSpaceTag {
 
 
-struct Feedback {};
-struct Reference {};
-struct FixedRate {};
+struct Feedback {
+};
+
+
+struct Reference {
+};
+
+
+struct FixedRate {
+};
 
 
 }

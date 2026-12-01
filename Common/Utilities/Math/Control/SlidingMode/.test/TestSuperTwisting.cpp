@@ -13,7 +13,7 @@
 // paper is not used here.
 //
 // The sliding variable x1 = s and the integrator state x2 = z + d give the system of eq. (1) with k3 the sign gain. The API calls the
-// sign gain k2, as the owner's page does; the source calls it k3. The derived special case of Theorem 3 for a perturbation bound L
+// sign gain k2; the source calls it k3. The derived special case of Theorem 3 for a perturbation bound L
 // on the second channel (delta1 = 0, delta2 = L) is
 //   k1 > 0,   k2 > 3 L + 2 L^2 / k1^2,
 // which is eq. (7) with the delta1 terms set to zero: k2 > k1 (6 L + 4 (L / k1)^2) / (2 k1).

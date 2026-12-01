@@ -33,7 +33,7 @@ which the gains above follow.
 ## Number types
 
 The block is floating point only: `AdrcBuilder<T>` takes `float` or `double`, and any other type is refused at compile time. A fixed-point
-(IQ) form was measured and dropped. The observer's states of a high-gain ESO peak during transients well above the output limits and the
+(IQ) form is not built. The observer's states of a high-gain ESO peak during transients well above the output limits and the
 measurement, and no static bound from those limits covers the peak. A saturating fixed-point observer would then corrupt the estimate
 without a sign of it, so the block has no fixed-point form.
 
@@ -69,8 +69,8 @@ using Typical = Control::Adrc<+[] {
 }>;
 ```
 
-The largest configuration of the modules built so far adds the disturbance clamp, so the second-order block has every module except the
-tracking differentiator, which is not built.
+The largest configuration adds the disturbance clamp, so the second-order block has every module except the tracking differentiator,
+which is deferred to issue #97.
 
 ```cpp
 #include <Utilities/Math/Control/Adrc/Adrc.h>
@@ -159,17 +159,22 @@ void Members(Full& loop) {
 }
 ```
 
-The setters are declared only with their modules: `SetOutputLimits` with `OutputLimits`, `SetRateLimit` with `OutputRateLimit`, and
-`SetDisturbanceLimit` with `DisturbanceClamp`. A refused value returns `ResultStatus` and keeps the old value: `outOfRange` for a value
-that does not fit the number type, `invalidParameter` for a NaN, an infinity, an inverted pair of limits, or a rate or clamp that is not
-positive.
+`SetReference`, `SetControlBandwidth` (wc), `SetObserverBandwidth` (wo) and `SetInputGain` (b0) are declared for every block. The setters
+`SetOutputLimits`, `SetRateLimit` and `SetDisturbanceLimit` are declared only with their modules: `OutputLimits`, `OutputRateLimit` and
+`DisturbanceClamp`. `Reset` clears the observer state and the rate state, and keeps the reference, the gains, the limits and the clamp.
+
+A refused value returns `ResultStatus` and keeps the old value: `outOfRange` for a value that does not fit the number type,
+`invalidParameter` for a NaN, an infinity, an inverted pair of limits, a rate or clamp that is not positive, a bandwidth that is not
+positive, a zero input gain, or an observer bandwidth with `wo h` at 2 or more. The last bound is the stability of the observer's forward
+Euler step: its error has the eigenvalue `1 - h wo`, which is inside the unit circle only for `h wo` below 2. The builder states the same
+bound at compile time, so `Bandwidths(20, 3000)` at 1 kHz is refused.
 
 ## Accuracy
 
-The checks are in `TestAdrc`, on float and double. The observer's error decays as `exp(-wo t)`: a second-order closed loop with a
-constant disturbance of 2 is run for 6 s at wc = 5, where the transient `(1 + wc t) exp(-wc t)` is about 3e-12, and the output reaches the
-reference and `Disturbance` reaches the disturbance within 1e-3 (float) and 1e-6 (double). The Euler truncation of the plant and the
-observer at 1 kHz is the stated limit of these tolerances; it is an estimate, not a derived bound.
+The checks are in `TestAdrc`, on float and double. The observer's error decays as `exp(-wo t)`. A second-order closed loop with a
+constant disturbance of 2 runs for 4 s at wc = 5, the smallest whole number of seconds at which the transient `(1 + wc t) exp(-wc t)` is
+below 1e-6, and the output reaches the reference and `Disturbance` reaches the disturbance within 1e-3 (float) and 1e-6 (double). The
+Euler truncation of the plant and the observer at 1 kHz is the stated limit of these tolerances; it is an estimate, not a derived bound.
 
 The output limit holds exactly: the first applied input of a saturated loop is the upper limit, and every applied input is inside the
 limits. The rate limit moves the applied input by `rate / 1000` per tick, which is exact in the arithmetic of five ticks (within 1e-6 for
@@ -185,6 +190,6 @@ The cost is the block's own code and state, measured against the baseline of the
 |---|---:|---:|---:|---:|
 | First order, float, the proportional law and the observer (smallest) | 96 | 12 | 2428 | 12 |
 | Second order, float, output limits and output rate limit (typical) | 240 | 32 | 3136 | 32 |
-| Second order, float, output limits, rate limit and disturbance clamp (largest built so far) | 276 | 36 | 3184 | 36 |
+| Second order, float, output limits, rate limit and disturbance clamp (largest configuration) | 276 | 36 | 3184 | 36 |
 
 The RAM is the observer state and the configured values (the limits, the rate and the clamp, each present only when its module is chosen).

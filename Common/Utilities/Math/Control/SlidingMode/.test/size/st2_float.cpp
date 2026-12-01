@@ -4,7 +4,7 @@
 #include <cstring>
 
 
-// The largest configuration built so far in float: the perturbation bound (the gains computed from it), output limits and an output
+// The largest configuration in float: the perturbation bound (the gains computed from it), output limits and an output
 // rate limit, with the fixed rate. The loop is the one of the smallest probe.
 
 

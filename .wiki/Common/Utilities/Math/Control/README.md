@@ -23,19 +23,19 @@ by the size probes of its block's `.test/size` folder.
 Every controller block is floating point only: `float` or `double`, and any other type is refused at compile time. A fixed-point (IQ)
 form is not built for any of them, for a reason per block:
 
-- `StateSpace`: the state and the matrix products have no range that the block can declare; the owner's configurations ask for no IQ form.
+- `StateSpace`: the state and the matrix products have no range that the block can declare, so no bound on them is given.
 - `Adrc`: the observer's states peak during transients well above the output limits, so a fixed-point form would saturate in the
-  observer; the form was measured and dropped (see its page).
+  observer, and the block carries no range checks for that.
 - `SuperTwisting`: the square root of the sliding variable and the product of the sign gain with the period need range checks that the
-  block does not carry; the owner's configurations ask for no IQ form of it.
+  block does not carry.
 - `Smith`: the prediction sum `y + ym - ymd` depends on the measurement, which has no declared range, and `Resolve` has no refusal path
   for an intermediate that leaves the range.
 
 ## Not built: TrackingDifferentiator (issue #97)
 
-The tracking differentiator of Han's ADRC (the fhan function) is deferred to issue #97. The one open restatement of it that was found has
-an inconsistency between its step `h` and its filter constant `h0`, so it is not accepted, and the ADRC ships without the module. The owner's largest ADRC configuration uses the tracking differentiator and is
-therefore not built in this set; the `Adrc` page says the same.
+The tracking differentiator of Han's ADRC (the fhan function) is deferred to issue #97. The restatement of it that was found has an
+inconsistency between its step `h` and its filter constant `h0`, so it is not accepted, and the ADRC ships without the module. A
+configuration that uses the tracking differentiator is therefore not built in this set; the `Adrc` page says the same.
 
 ## Examples
 

@@ -161,9 +161,9 @@ setter refusal, the constant check and the compile-fail snippet `gains_outside_b
 
 ## Number types
 
-`float` and `double`. The block has no IQ form in this wave: the owner's configurations and the wave's order ask for IQ forms of the ADRC
-and the Smith predictor only. The square root of the sliding variable and the sign gain's product with the period `k2 h` are the IQ
-products that would need the range checks of the ADRC's form, and they are not written here.
+`float` and `double`. The block has no IQ form: the square root of the sliding variable and the sign gain's product with the period `k2 h`
+are the products a fixed-point form would need range checks for, and the block carries none. The README gives the reason with the other
+blocks.
 
 ## Size
 
