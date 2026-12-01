@@ -1415,21 +1415,21 @@ private:
 	// The peer's state, as a layer declares it from its Process. The change is applied after the layers have run.
 	static void PeerThunk(void* owner, bool up) {
 		Stack* self = static_cast<Stack*>(owner);
-		self->linkRecord.Get().peerUp = up;
+		self->template HopOf<0>().linkRecord.Get().peerUp = up;
 	}
 
 
 	// The link's state, as the link reports it. It only records the state; Process acts on it.
 	static void ReportLinkThunk(void* owner, bool up) {
 		Stack* self = static_cast<Stack*>(owner);
-		self->linkRecord.Get().Report(up);
+		self->template HopOf<0>().linkRecord.Get().Report(up);
 	}
 
 
 	// The physical link's state as of the last Process: the state the link reports, not the connection.
 	static bool LinkUpThunk(void* owner) {
 		Stack* self = static_cast<Stack*>(owner);
-		return self->linkRecord.Get().linkUp;
+		return self->template HopOf<0>().linkRecord.Get().linkUp;
 	}
 
 
@@ -1464,9 +1464,9 @@ private:
 	static std::size_t RoomThunk(void* owner) {
 		Stack* self = static_cast<Stack*>(owner);
 		if constexpr (streamLink) {
-			return ReceiveRingFree(*self);
+			return ReceiveRingFree(self->template HopOf<0>());
 		} else {
-			return static_cast<std::size_t>(receiveCapacity - self->rxQueue.Count());
+			return static_cast<std::size_t>(receiveCapacity - self->template HopOf<0>().rxQueue.Count());
 		}
 	}
 
