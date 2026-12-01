@@ -125,8 +125,8 @@ public:
 	// when the innovation covariance S = H P- H' + R is not positive definite.
 	//
 	// The same update is written out in ExtendedKalman.h and not shared with it. The measurement matrix H is a constant of the type here,
-	// so its products fold into immediates; a shared form would read H through the model, and that costs 16 to 20 bytes of M4 text on
-	// rows 5 to 7 of the size table.
+	// so its products fold into immediates; a shared form would read H through the model, and that costs M4 text on rows 5 to 7 of the
+	// size table.
 	ResultStatus Update(const ColumnVector<measurementSize, Type>& measurement) {
 		if constexpr (Config::steady) {
 			const ColumnVector<measurementSize, Type> residual = measurement - config.measurement * state;
