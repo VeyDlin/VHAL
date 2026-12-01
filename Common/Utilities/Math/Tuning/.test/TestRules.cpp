@@ -20,12 +20,12 @@ void CheckZieglerNichols() {
 	const double ku = 4.0;
 	const double pu = 10.0;
 
-	Tuning::Gains<float> p = Tuning::Rule::ZieglerNichols<float, Tuning::Form::P>(4.0f, 10.0f);
+	Tuning::Gains<float, Tuning::Form::P> p = Tuning::Rule::ZieglerNichols<float, Tuning::Form::P>(4.0f, 10.0f);
 	VHAL_CHECK_NEAR(p.proportional, ku / 2.0, 1e-5);
 	VHAL_CHECK_NEAR(p.integral, 0.0, 1e-5);
 	VHAL_CHECK_NEAR(p.derivative, 0.0, 1e-5);
 
-	Tuning::Gains<float> pi = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PI>(4.0f, 10.0f);
+	Tuning::Gains<float, Tuning::Form::PI> pi = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PI>(4.0f, 10.0f);
 	VHAL_CHECK_NEAR(pi.proportional, ku / 2.2, 1e-5);
 	VHAL_CHECK_NEAR(pi.integral, (ku / 2.2) / (pu / 1.2), 1e-5);
 	VHAL_CHECK_NEAR(pi.derivative, 0.0, 1e-5);
@@ -41,7 +41,7 @@ void CheckTyreusLuyben() {
 	const double ku = 4.0;
 	const double pu = 10.0;
 
-	Tuning::Gains<float> pi = Tuning::Rule::TyreusLuyben<float, Tuning::Form::PI>(4.0f, 10.0f);
+	Tuning::Gains<float, Tuning::Form::PI> pi = Tuning::Rule::TyreusLuyben<float, Tuning::Form::PI>(4.0f, 10.0f);
 	VHAL_CHECK_NEAR(pi.proportional, ku / 3.2, 1e-5);
 	VHAL_CHECK_NEAR(pi.integral, (ku / 3.2) / (2.2 * pu), 1e-5);
 	VHAL_CHECK_NEAR(pi.derivative, 0.0, 1e-5);
@@ -57,13 +57,13 @@ void CheckTyreusLuyben() {
 // Ki = Kc / tauI. The two models hit the two branches of the minimum.
 void CheckSimc() {
 	Tuning::Fopdt<float> slow(1.0f, 10.0f, 1.0f);
-	Tuning::Gains<float> first = Tuning::Rule::Simc<float, Tuning::Form::PI>(slow, 1.0f);
+	Tuning::Gains<float, Tuning::Form::PI> first = Tuning::Rule::Simc<float, Tuning::Form::PI>(slow, 1.0f);
 	VHAL_CHECK_NEAR(first.proportional, 10.0 / (1.0 * (1.0 + 1.0)), 1e-5);
 	VHAL_CHECK_NEAR(first.integral, (10.0 / 2.0) / 8.0, 1e-5);
 	VHAL_CHECK_NEAR(first.derivative, 0.0, 1e-5);
 
 	Tuning::Fopdt<float> fast(2.0f, 2.0f, 1.0f);
-	Tuning::Gains<float> second = Tuning::Rule::Simc<float, Tuning::Form::PI>(fast, 1.0f);
+	Tuning::Gains<float, Tuning::Form::PI> second = Tuning::Rule::Simc<float, Tuning::Form::PI>(fast, 1.0f);
 	VHAL_CHECK_NEAR(second.proportional, 2.0 / (2.0 * (1.0 + 1.0)), 1e-5);
 	VHAL_CHECK_NEAR(second.integral, (0.5) / 2.0, 1e-5);
 	VHAL_CHECK_NEAR(second.derivative, 0.0, 1e-5);

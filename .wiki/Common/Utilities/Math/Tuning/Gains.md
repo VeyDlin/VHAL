@@ -1,6 +1,6 @@
 # Gains
 
-`Tuning::Gains<RealType>` is the result of a tuning rule: the gains of a PID controller in the parallel form, which is the form the controller stores.
+`Tuning::Gains<RealType, Form>` is the result of a tuning rule: the gains of a PID controller in the parallel form, which is the form the controller stores. The form says which terms the rule gives, and it is part of the type, so a PI rule's gains cannot be applied to a controller by mistake: [Apply](Apply.md) checks it at compile time.
 
 ```cpp
 #include <Utilities/Math/Tuning/Gains.h>
@@ -12,7 +12,9 @@
 | `integral` | The integral gain `Ki = Kp / Ti`. |
 | `derivative` | The derivative gain `Kd = Kp Td`. |
 
-All three members start at zero, so a rule that does not use a term (the proportional-only form has no integral or derivative) leaves that member zero.
+`Form` is one of `Tuning::Form::P`, `Tuning::Form::PI` and `Tuning::Form::PID`. The form defaults to `PID`, so `Tuning::Gains<float>` is the gains of the PID form.
+
+A field the form does not use is zero when a rule returns it, so a rule that does not use a term (the proportional-only form has no integral or derivative) leaves that member zero. A field that the user sets by hand and the form does not use is not read by [Apply](Apply.md), which sets the controller's module of that term to zero.
 
 `RealType` is `float` or `double`. The rules of [Rule](Rule.md) return it.
 
@@ -20,9 +22,9 @@ All three members start at zero, so a rule that does not use a term (the proport
 #include <Utilities/Math/Tuning/Gains.h>
 
 float ParallelSum(float kp, float ti) {
-	Tuning::Gains<float> gains;
+	Tuning::Gains<float, Tuning::Form::PI> gains;
 	gains.proportional = kp;
 	gains.integral = kp / ti;
-	return gains.proportional + gains.integral + gains.derivative;
+	return gains.proportional + gains.integral;
 }
 ```

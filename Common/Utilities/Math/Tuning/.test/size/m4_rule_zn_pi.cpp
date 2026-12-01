@@ -3,6 +3,6 @@
 
 
 float SizeRun(float target, float dt) {
-	Tuning::Gains<float> gains = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PI>(target, dt);
+	Tuning::Gains<float, Tuning::Form::PI> gains = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PI>(target, dt);
 	return gains.proportional + gains.integral;
 }

@@ -38,10 +38,10 @@ The model refuses its own values in its constructor: the gain and the time const
 
 float TuneFromResults(float ultimateGain, float ultimatePeriod) {
 	Tuning::Gains<float> ziegler = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PID>(ultimateGain, ultimatePeriod);
-	Tuning::Gains<float> tyreus = Tuning::Rule::TyreusLuyben<float, Tuning::Form::PI>(ultimateGain, ultimatePeriod);
+	Tuning::Gains<float, Tuning::Form::PI> tyreus = Tuning::Rule::TyreusLuyben<float, Tuning::Form::PI>(ultimateGain, ultimatePeriod);
 
 	Tuning::Fopdt<float> model(1.5f, 20.0f, 2.0f);
-	Tuning::Gains<float> simc = Tuning::Rule::Simc<float, Tuning::Form::PI>(model, 8.0f);
+	Tuning::Gains<float, Tuning::Form::PI> simc = Tuning::Rule::Simc<float, Tuning::Form::PI>(model, 8.0f);
 
 	return ziegler.proportional + tyreus.integral + simc.derivative;
 }
@@ -50,7 +50,7 @@ float TuneFromResults(float ultimateGain, float ultimatePeriod) {
 The gains then go to the controller, through its setters, which refuse a value and keep the old one (the `result` of a tuner and a `controller` of the PID module are the caller's):
 
 ```text
-Tuning::Gains<float> gains = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PI>(result.gain, result.period);
+Tuning::Gains<float, Tuning::Form::PI> gains = Tuning::Rule::ZieglerNichols<float, Tuning::Form::PI>(result.gain, result.period);
 ResultStatus status = controller.SetProportional(gains.proportional);
 ResultStatus integralStatus = controller.SetIntegral(gains.integral);
 ```

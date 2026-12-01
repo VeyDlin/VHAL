@@ -18,24 +18,17 @@
 namespace Tuning {
 
 
-enum class Form {
-	P,
-	PI,
-	PID
-};
-
-
 namespace Rule {
 
 
 // Ziegler and Nichols as restated in the chart of Co: P Kp = Ku / 2; PI Kp = Ku / 2.2, Ti = Pu / 1.2; PID Kp = Ku / 1.7, Ti = Pu / 2,
 // Td = Pu / 8.
 template<std::floating_point RealType, Form Shape>
-Gains<RealType> ZieglerNichols(RealType ultimateGain, RealType ultimatePeriod) {
+Gains<RealType, Shape> ZieglerNichols(RealType ultimateGain, RealType ultimatePeriod) {
 	SystemAssert(ultimateGain > RealType(0));
 	SystemAssert(ultimatePeriod > RealType(0));
 
-	Gains<RealType> gains;
+	Gains<RealType, Shape> gains;
 	if constexpr (Shape == Form::P) {
 		gains.proportional = ultimateGain / RealType(2);
 	} else if constexpr (Shape == Form::PI) {
@@ -53,12 +46,12 @@ Gains<RealType> ZieglerNichols(RealType ultimateGain, RealType ultimatePeriod) {
 // Tyreus and Luyben as restated in the chart of Co: PI Kp = Ku / 3.2, Ti = 2.2 Pu; PID Kp = Ku / 2.2, Ti = 2.2 Pu, Td = Pu / 6.3.
 // The chart gives no proportional-only rule.
 template<std::floating_point RealType, Form Shape>
-Gains<RealType> TyreusLuyben(RealType ultimateGain, RealType ultimatePeriod) {
+Gains<RealType, Shape> TyreusLuyben(RealType ultimateGain, RealType ultimatePeriod) {
 	static_assert(Shape != Form::P, "Tyreus-Luyben has no proportional-only rule: use PI or PID");
 	SystemAssert(ultimateGain > RealType(0));
 	SystemAssert(ultimatePeriod > RealType(0));
 
-	Gains<RealType> gains;
+	Gains<RealType, Shape> gains;
 	if constexpr (Shape == Form::PI) {
 		gains.proportional = ultimateGain / RealType(3.2);
 	} else {
@@ -73,7 +66,7 @@ Gains<RealType> TyreusLuyben(RealType ultimateGain, RealType ultimatePeriod) {
 // SIMC (Skogestad 2003) for the first-order plus dead time model: Kp = tau1 / (K (tauc + theta)), Ki = Kp / tauI with
 // tauI = min(tau1, 4 (tauc + theta)). The closed-loop time constant tauc must be positive; the gain of the model must be positive.
 template<std::floating_point RealType, Form Shape>
-Gains<RealType> Simc(const Fopdt<RealType>& model, RealType closedLoopTimeConstant) {
+Gains<RealType, Shape> Simc(const Fopdt<RealType>& model, RealType closedLoopTimeConstant) {
 	static_assert(Shape == Form::PI, "SIMC here is the PI rule: the PID rule needs a second-order model");
 	SystemAssert(closedLoopTimeConstant > RealType(0));
 
@@ -84,7 +77,7 @@ Gains<RealType> Simc(const Fopdt<RealType>& model, RealType closedLoopTimeConsta
 		integralTime = fourResponseTime;
 	}
 
-	Gains<RealType> gains;
+	Gains<RealType, Shape> gains;
 	gains.proportional = model.timeConstant / (model.gain * responseTime);
 	gains.integral = gains.proportional / integralTime;
 	return gains;
