@@ -1025,7 +1025,7 @@ private:
 	void NoteReceiveFill() {
 		if constexpr (highWater) {
 			if constexpr (streamLink) {
-				RaiseHighWater(highWaterState.Get().ring, ReceiveRingSize());
+				RaiseHighWater(highWaterState.Get().ring, ReceiveRingSize(*this));
 			} else {
 				RaiseHighWater(highWaterState.Get().ring, rxQueue.Count());
 			}
@@ -1435,7 +1435,7 @@ private:
 	static std::size_t RoomThunk(void* owner) {
 		Stack* self = static_cast<Stack*>(owner);
 		if constexpr (streamLink) {
-			return self->ReceiveRingFree();
+			return ReceiveRingFree(*self);
 		} else {
 			return static_cast<std::size_t>(receiveCapacity - self->rxQueue.Count());
 		}
@@ -1494,7 +1494,7 @@ private:
 	void DropOnDown() {
 		LinkRecord& record = linkRecord.Get();
 		if constexpr (streamLink) {
-			DropLinkDown(ReceiveRingClear());
+			DropLinkDown(ReceiveRingClear(*this));
 		}
 
 		if constexpr (streamLink && hasFraming) {
@@ -1562,32 +1562,35 @@ private:
 
 
 	// The bytes the receive ring holds, of a byte-stream link. A snapshot, for the high-water mark and the room the link sees.
-	uint16 ReceiveRingSize() const {
+	template<typename HopState>
+	static uint16 ReceiveRingSize(const HopState& hop) {
 		if constexpr (framingTimed) {
-			return timed.Size();
+			return hop.timed.Size();
 		} else {
-			return ring.Size();
+			return hop.ring.Size();
 		}
 	}
 
 
 	// The room of the receive ring, of a byte-stream link.
-	std::size_t ReceiveRingFree() const {
+	template<typename HopState>
+	static std::size_t ReceiveRingFree(const HopState& hop) {
 		if constexpr (framingTimed) {
-			return timed.GetFreeSpace();
+			return hop.timed.GetFreeSpace();
 		} else {
-			return ring.GetFreeSpace();
+			return hop.ring.GetFreeSpace();
 		}
 	}
 
 
 	// Drops the bytes the receive ring holds at the call, of a byte-stream link, and returns how many there were. Drop reads the held
 	// count once, so a byte the receive interrupt stores after the call stays in the ring for the next frame.
-	std::size_t ReceiveRingClear() {
+	template<typename HopState>
+	static std::size_t ReceiveRingClear(HopState& hop) {
 		if constexpr (framingTimed) {
-			return timed.Drop(ringCapacity);
+			return hop.timed.Drop(ringCapacity);
 		} else {
-			return ring.Drop(ringCapacity);
+			return hop.ring.Drop(ringCapacity);
 		}
 	}
 
