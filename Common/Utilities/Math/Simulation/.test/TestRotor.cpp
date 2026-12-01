@@ -39,8 +39,8 @@ constexpr GoldenCase goldenCases[] = {
 };
 
 
-// The golden values of the speed derivative, bit for bit. They come from the wave-1 expression of Rotor::Derivative at commit
-// 07e5dd2^, (torque - load - viscous * speed - coulomb * Sign(speed)) / inertia with load zero, evaluated on the host with
+// The golden values of the speed derivative, bit for bit. They come from the expression of Rotor::Derivative before its friction
+// terms moved to Models/Friction.h, at commit 07e5dd2^, (torque - load - viscous * speed - coulomb * Sign(speed)) / inertia with load zero, evaluated on the host with
 // -ffp-contract=off and printed as hexadecimal floats. A float value is exact in the double that holds it.
 constexpr double floatGolden[] = {
 	0x1.22e8a8p+3,

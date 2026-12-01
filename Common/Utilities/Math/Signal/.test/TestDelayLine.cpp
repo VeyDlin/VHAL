@@ -6,7 +6,7 @@
 
 
 // Host tests of the transport delay: the values come back after the depth of pushes, zero before, on float, double and IQ. The
-// Simulation name is an alias of the same type.
+// Simulation::DelayLine is an alias of the same type.
 
 
 static_assert(std::is_same_v<Simulation::DelayLine<double, 8>, Signal::DelayLine<double, 8>>);

@@ -40,7 +40,7 @@ constexpr GoldenCase goldenCases[] = {
 
 
 // The golden values of the motor and load derivatives, bit for bit, per case: the motor value, then the load value. They come from
-// the wave-1 expressions of TwoMassShaft::Derivative at commit 07e5dd2^, with the spring stiffness * twist + damping * twistRate and
+// the expressions of TwoMassShaft::Derivative before its friction terms moved to Models/Friction.h, at commit 07e5dd2^, with the spring stiffness * twist + damping * twistRate and
 // load zero, evaluated on the host with -ffp-contract=off and printed as hexadecimal floats.
 constexpr double floatGolden[6][2] = {
 	{-0x1.22e8cep+3, 0x1.ed9df8p+6},

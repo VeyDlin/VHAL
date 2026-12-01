@@ -1,4 +1,5 @@
-# Host tests of the math helpers that are not part of a sub-module (interpolation, random numbers and the trigonometric functions). Each
+# Host tests of the math helpers that are not part of a sub-module (interpolation, random numbers, the trigonometric functions, the
+# setter checks of Setters.h, the sign of MathUtilities.h and the turn wrap of Turns.h). Each
 # Test*.cpp file is one executable, built with the Common include root. The C++ blocks of Trig.md are compiled by the Filter folder's
 # CheckWikiSnippets.cmake, which takes a page of this folder by its file name.
 

@@ -4,7 +4,7 @@
 #include <VhalCheck.h>
 
 
-// Host tests of Turns::WrapTurns: the short way round a cycle on float, double and IQ, and the FOC spelling of the same function.
+// Host tests of Turns::WrapTurns: the short way round a cycle on float, double and IQ, and the FOC name of the same function.
 
 
 namespace {
@@ -30,7 +30,7 @@ int main() {
 	CheckWrap<double>();
 	CheckWrap<iq24>();
 
-	// The FOC spelling is the same function.
+	// The FOC name refers to the same function.
 	VHAL_CHECK(FOC::WrapTurns(0.75f) == -0.25f);
 
 	return VhalCheck::Finish("TestTurns");
