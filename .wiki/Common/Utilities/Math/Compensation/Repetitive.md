@@ -25,7 +25,7 @@ The structure is the plug-in repetitive control of Wang, Wang and Wang (ACC 2005
 
     u(k) = (1 / M) sum_{i = 0..M-1} v(k - N - i),        v(k) = u(k) + L e(k)
 
-which is `u(k) = Q [u(k - N) + L e(k - N)]` with `Q` the causal moving average. The block stores `v` in one ring of `N + M - 1` values. With one tap, the correction is the learned value one period earlier.
+which is `u(k) = Q [u(k - N) + L e(k - N)]` with `Q` the causal moving average. The block stores `v` in a `Signal::DelayLine` of `N + M - 1` values, and the average is the sum of the `M` taps read from it, divided by `M`. The shared `Filter/MovingAverage.h` is not used: it averages the samples it is given, so on the delayed stream it would need a second window of `M` values. With one tap, the correction is the learned value one period earlier.
 
 The paper's own `Q` in its Eq. (2), `(z + 2 + z^-1) / 4`, is zero-phase and has no lag. The block's `Q` is a causal moving average: its `|Q| <= 1` holds at every frequency, but its lag is `(M - 1) / 2` samples, and the block has no phase lead to remove it.
 
@@ -52,13 +52,13 @@ This block has no phase lead of `q` samples, which would shorten the memory to `
 
 ## Size
 
-The sizes are measured by `SizeProfiles.cmake`, with the object static in each probe so that its ring is counted in RAM. The ring holds `N + M - 1` floats.
+The sizes are measured by `SizeProfiles.cmake`, with the object static in each probe so that its delay line is counted in RAM. The delay line holds `N + M - 1` floats.
 
 | Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) | RAM |
 |---|---|---|---|---|
 | `Period(200).QFilter(1).Learning(0.5f)` | 72 | 440 | 1012 | 804 |
 | `Period(200).QFilter(5).Learning(0.5f)` | 92 | 772 | 1728 | 820 |
 
-The RAM is the ring of `N + M - 1` floats, 800 bytes for a period of 200 and one tap, plus the four-byte head index. The five-tap filter adds 4 bytes per extra tap in RAM and about 20 bytes of hard-float text over the one-tap form. The block has no IQ form. Its memory accumulates the learning term of every period, and the configuration does not bound the error, so a stored value can leave the IQ range at run time, where a saturating product gives no refusal. It stays `float` or `double`.
+The RAM is the delay line of `N + M - 1` floats, 800 bytes for a period of 200 and one tap, plus the four-byte write index. The five-tap filter adds 4 bytes per extra tap in RAM and about 20 bytes of hard-float text over the one-tap form. The block has no IQ form. Its memory accumulates the learning term of every period, and the configuration does not bound the error, so a stored value can leave the IQ range at run time, where a saturating product gives no refusal. It stays `float` or `double`.
 
 The table is the image of the probe minus the image of the entry with no block, as for the other blocks.

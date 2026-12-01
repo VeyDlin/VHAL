@@ -1,6 +1,6 @@
 #pragma once
 #include <Utilities/Math/Compensation/Repetitive/Builder.h>
-#include <array>
+#include <Utilities/Math/Signal/DelayLine.h>
 #include <concepts>
 #include <cstddef>
 
@@ -14,7 +14,7 @@ namespace Compensation {
 //   u(k) = (1 / M) sum_{i = 0..M-1} v(k - N - i),        v(k) = u(k) + L e(k),
 //
 // which is u(k) = Q [u(k - N) + L e(k - N)] of Wang, Wang and Wang (ACC 2005, Fig. 1, with Phi = 1 and K_g = L), with Q the moving
-// average. The block keeps v in one ring of N + M - 1 values. The caller adds the correction to its PID output:
+// average. The block keeps v in a delay line of N + M - 1 values (Signal::DelayLine). The caller adds the correction to its PID output:
 //
 //   float correction = repetitive.Process(referenceMinusFeedback);
 //
@@ -51,8 +51,7 @@ private:
 	static constexpr std::size_t capacity = period + taps - 1;
 	static constexpr Real learning = config.LearningValue();
 
-	std::array<Real, capacity> history{};
-	std::size_t head = 0;
+	Signal::DelayLine<Real, capacity> line;
 
 
 public:
@@ -64,13 +63,12 @@ public:
 		Real sum = Real(0);
 
 		for (std::size_t i = 0; i < taps; ++i) {
-			sum += history[(head + capacity - period - i) % capacity];
+			sum += line.Delayed(period + i);
 		}
 
 		const Real correction = sum / static_cast<Real>(taps);
 
-		history[head] = correction + learning * error;
-		head = (head + 1) % capacity;
+		line.Push(correction + learning * error);
 
 		return correction;
 	}
@@ -78,8 +76,7 @@ public:
 
 	// Clears the memory: the next period starts from zero, as a fresh object does.
 	void Reset() {
-		history.fill(Real(0));
-		head = 0;
+		line = Signal::DelayLine<Real, capacity>{};
 	}
 };
 
