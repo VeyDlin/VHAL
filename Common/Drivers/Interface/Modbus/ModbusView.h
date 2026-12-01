@@ -173,10 +173,13 @@ struct ModbusView {
 
 	static constexpr std::size_t entryCount = Bound::count;
 	static constexpr std::size_t slotCount = entryCount;
-	static constexpr std::size_t wordLimit = ReadHoldingRegistersPdu::MaxQuantity;
-	static constexpr std::size_t writeWordLimit = WriteMultipleRegistersPdu::MaxQuantity;
 	static constexpr std::array<ModbusViewSlot, entryCount> slots = ModbusViewSlotsOf<Bound>(std::make_index_sequence<entryCount>{});
 	static constexpr bool checked = ModbusViewCheck(slots);
+
+
+private:
+	static constexpr std::size_t wordLimit = ReadHoldingRegistersPdu::MaxQuantity;
+	static constexpr std::size_t writeWordLimit = WriteMultipleRegistersPdu::MaxQuantity;
 	static constexpr std::size_t largestValue = ModbusViewLargest(slots);
 	static constexpr std::array<RegisterMapIndexOf<entryCount>, entryCount> sorted = ModbusViewSortedOf<RegisterMapIndexOf<entryCount>>(slots);
 	static constexpr std::size_t placedCount = ModbusViewPlacedOf(slots);
