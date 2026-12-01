@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Tuning/Extremum/Parabola.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
@@ -192,12 +193,12 @@ private:
 	static_assert(!config.MarginRepeated(), "GoldenSearch: give NoiseMargin once");
 	static_assert(!config.MaxTiesRepeated(), "GoldenSearch: give MaxTies once");
 	static_assert(!config.ParabolicRepeated(), "GoldenSearch: give Parabolic once");
-	static_assert(!hasBracket || (std::isfinite(lowLimit) && std::isfinite(highLimit)), "GoldenSearch: the bracket must be finite");
+	static_assert(!hasBracket || (IsFinite(lowLimit) && IsFinite(highLimit)), "GoldenSearch: the bracket must be finite");
 	static_assert(!hasBracket || lowLimit < highLimit, "GoldenSearch: the bracket low must be below the high");
 	static_assert(!hasTolerance || toleranceLimit > Real(0), "GoldenSearch: the tolerance must be positive");
 	static_assert(!hasTolerance || !hasBracket || toleranceLimit < highLimit - lowLimit,
 		"GoldenSearch: the tolerance must be below the bracket width");
-	static_assert(std::isfinite(marginLimit) && marginLimit >= Real(0), "GoldenSearch: the noise margin must not be negative");
+	static_assert(IsFinite(marginLimit) && marginLimit >= Real(0), "GoldenSearch: the noise margin must not be negative");
 	static_assert(maxTies >= 1, "GoldenSearch: MaxTies needs at least one tie");
 
 	Stage stage = Stage::first;
@@ -233,7 +234,7 @@ public:
 
 	// The objective measured at the requested point.
 	ResultStatus Report(Real value) {
-		if (stage == Stage::done || !awaiting || !std::isfinite(value)) {
+		if (stage == Stage::done || !awaiting || !IsFinite(value)) {
 			return ResultStatus::invalidParameter;
 		}
 

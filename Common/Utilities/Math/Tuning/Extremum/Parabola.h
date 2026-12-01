@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <concepts>
@@ -26,8 +27,8 @@ template<std::floating_point RealType>
 class ParabolicVertex {
 public:
 	static ParabolicVertexResult<RealType> Fit(RealType x0, RealType f0, RealType x1, RealType f1, RealType x2, RealType f2) {
-		const bool finite = std::isfinite(x0) && std::isfinite(x1) && std::isfinite(x2) && std::isfinite(f0) && std::isfinite(f1) &&
-			std::isfinite(f2);
+		const bool finite = IsFinite(x0) && IsFinite(x1) && IsFinite(x2) && IsFinite(f0) && IsFinite(f1) &&
+			IsFinite(f2);
 		const bool ordered = x0 < x1 && x1 < x2;
 		if (!finite || !ordered) {
 			return ParabolicVertexResult<RealType>{x1, ResultStatus::invalidParameter};
@@ -42,7 +43,7 @@ public:
 		}
 
 		const RealType vertex = x1 - RealType(0.5) * numerator / denominator;
-		if (!std::isfinite(vertex)) {
+		if (!IsFinite(vertex)) {
 			return ParabolicVertexResult<RealType>{x1, ResultStatus::invalidParameter};
 		}
 

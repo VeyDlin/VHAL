@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Tuning/Model/Fopdt.h>
 #include <cmath>
 #include <concepts>
@@ -195,8 +196,8 @@ private:
 	static constexpr Real stepLimit = config.StepValue();
 	static constexpr Real rateLimit = config.RateValue();
 	static constexpr Real periodLimit = rateLimit > Real(0) ? Real(1) / rateLimit : Real(0);
-	static constexpr bool stepFinite = std::isfinite(stepLimit);
-	static constexpr bool rateFinite = std::isfinite(rateLimit);
+	static constexpr bool stepFinite = IsFinite(stepLimit);
+	static constexpr bool rateFinite = IsFinite(rateLimit);
 
 	static_assert(hasStep, "StepTwoPoint: give a Step");
 	static_assert(hasRate, "StepTwoPoint: give a FixedRate");
@@ -241,7 +242,7 @@ public:
 			return state;
 		}
 
-		if (!std::isfinite(sample)) {
+		if (!IsFinite(sample)) {
 			state = StepTwoPointState::invalid;
 			return state;
 		}

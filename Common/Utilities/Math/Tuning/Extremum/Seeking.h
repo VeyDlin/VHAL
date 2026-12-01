@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Filter/LowPassFilter.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Tuning/Extremum/Dither.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
@@ -281,11 +282,11 @@ private:
 	static_assert(!config.InitialRepeated(), "ExtremumSeeker: give Initial once");
 	static_assert(!config.RateRepeated(), "ExtremumSeeker: give FixedRate once");
 	static_assert(!config.LimitsRepeated(), "ExtremumSeeker: give Limits once");
-	static_assert(std::isfinite(amplitudeLimit) && amplitudeLimit > Real(0), "ExtremumSeeker: the dither amplitude must be positive");
-	static_assert(std::isfinite(frequencyLimit) && frequencyLimit > Real(0), "ExtremumSeeker: the dither frequency must be positive");
-	static_assert(std::isfinite(rateLimit) && rateLimit > Real(0), "ExtremumSeeker: the fixed rate must be positive");
-	static_assert(std::isfinite(gainLimit) && gainLimit > Real(0), "ExtremumSeeker: the gain must be positive");
-	static_assert(std::isfinite(initialLimit), "ExtremumSeeker: the initial estimate must be finite");
+	static_assert(IsFinite(amplitudeLimit) && amplitudeLimit > Real(0), "ExtremumSeeker: the dither amplitude must be positive");
+	static_assert(IsFinite(frequencyLimit) && frequencyLimit > Real(0), "ExtremumSeeker: the dither frequency must be positive");
+	static_assert(IsFinite(rateLimit) && rateLimit > Real(0), "ExtremumSeeker: the fixed rate must be positive");
+	static_assert(IsFinite(gainLimit) && gainLimit > Real(0), "ExtremumSeeker: the gain must be positive");
+	static_assert(IsFinite(initialLimit), "ExtremumSeeker: the initial estimate must be finite");
 	static_assert(highPassLimit > Real(0) && highPassLimit < frequencyLimit,
 		"ExtremumSeeker: the high-pass corner must be below the dither frequency");
 	static_assert(demodulationLimit > Real(0) && demodulationLimit < frequencyLimit,
@@ -337,7 +338,7 @@ public:
 
 	// The objective measured at the value of Input. It is washed, multiplied by the sine of the tick, demodulated, and integrated.
 	ResultStatus Update(Real measured) {
-		if (!awaiting || !std::isfinite(measured)) {
+		if (!awaiting || !IsFinite(measured)) {
 			return ResultStatus::invalidParameter;
 		}
 

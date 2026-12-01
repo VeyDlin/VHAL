@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <cmath>
@@ -160,8 +161,8 @@ private:
 	static_assert(!config.StartRepeated(), "HillClimber: give Start once");
 	static_assert(!config.StepRepeated(), "HillClimber: give Step once");
 	static_assert(!config.AdaptiveRepeated(), "HillClimber: give AdaptiveStep once");
-	static_assert(!hasStart || std::isfinite(startLimit), "HillClimber: the start must be finite");
-	static_assert(!hasStep || (std::isfinite(stepLimit) && stepLimit > Real(0)), "HillClimber: the step must be positive");
+	static_assert(!hasStart || IsFinite(startLimit), "HillClimber: the start must be finite");
+	static_assert(!hasStep || (IsFinite(stepLimit) && stepLimit > Real(0)), "HillClimber: the step must be positive");
 	static_assert(!adaptive || growLimit > Real(1), "HillClimber: AdaptiveStep needs Grow above one");
 	static_assert(!adaptive || (shrinkLimit > Real(0) && shrinkLimit < Real(1)),
 		"HillClimber: AdaptiveStep needs Shrink in the open interval from zero to one");
@@ -198,7 +199,7 @@ public:
 
 	// The objective measured at the requested point.
 	ResultStatus Report(Real value) {
-		if (!awaiting || !std::isfinite(value)) {
+		if (!awaiting || !IsFinite(value)) {
 			return ResultStatus::invalidParameter;
 		}
 

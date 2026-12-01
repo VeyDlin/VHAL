@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Tuning/Relay/Builder.h>
 #include <Utilities/Math/Tuning/Ultimate.h>
 #include <cmath>
@@ -56,7 +57,7 @@ private:
 	static constexpr Real biasLimit = config.BiasValue();
 	static constexpr Real rateLimit = config.RateValue();
 	static constexpr bool hasRate = config.HasRate();
-	static constexpr bool relayFinite = std::isfinite(amplitudeLimit) && std::isfinite(hysteresisLimit) && std::isfinite(biasLimit);
+	static constexpr bool relayFinite = IsFinite(amplitudeLimit) && IsFinite(hysteresisLimit) && IsFinite(biasLimit);
 
 	static_assert(hasRelay, "RelayTuner: give a Relay");
 	static_assert(hasMeasure, "RelayTuner: give a Measure");
@@ -66,7 +67,7 @@ private:
 	static_assert(!config.MeasureRepeated(), "RelayTuner: give Measure once");
 	static_assert(!config.TimeoutRepeated(), "RelayTuner: give Timeout once");
 	static_assert(!config.RateRepeated(), "RelayTuner: give FixedRate once");
-	static_assert(!hasRate || (std::isfinite(rateLimit) && rateLimit > Real(0)), "RelayTuner: the fixed rate must be positive");
+	static_assert(!hasRate || (IsFinite(rateLimit) && rateLimit > Real(0)), "RelayTuner: the fixed rate must be positive");
 	static_assert(!hasRelay || relayFinite, "RelayTuner: the relay values must be finite");
 	static_assert(!hasRelay || hysteresisLimit >= Real(0), "RelayTuner: the hysteresis must not be negative");
 	static_assert(!hasRelay || amplitudeLimit > hysteresisLimit, "RelayTuner: the relay amplitude must be above the hysteresis");
@@ -106,7 +107,7 @@ public:
 			return Finished();
 		}
 
-		if (!std::isfinite(measurement)) {
+		if (!IsFinite(measurement)) {
 			state = RelayState::aborted;
 			return Finished();
 		}
