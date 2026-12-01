@@ -57,6 +57,8 @@ public:
 	uint32 oversizedOutPackets = 0;
 	// IN packets longer than the span the caller gave InToken(), which the copy cut to that span.
 	uint32 oversizedInPackets = 0;
+	// The frame number the controller shows in FNR. A test sets it, and the port reads it at a start-of-frame interrupt.
+	uint16 frameNumber = 0;
 	// Register accesses the port has made since ResetAccessCounts(). Reads and writes are counted apart, so a test can count the
 	// accesses the port makes before one of its writes.
 	uint32 registerReads = 0;
@@ -98,6 +100,7 @@ public:
 		discardedOutPackets = 0;
 		oversizedOutPackets = 0;
 		oversizedInPackets = 0;
+		frameNumber = 0;
 		beforeEprWrite = nullptr;
 		afterEprWrite = nullptr;
 		ResetAccessCounts();
@@ -241,6 +244,36 @@ public:
 	}
 
 
+	// The device address the controller answers at (DADDR, RM0440). The port writes it at the status stage of SET_ADDRESS.
+	uint8 DeviceAddress() const {
+		return static_cast<uint8>(daddr & USBFsdevDaddr::AddressMask);
+	}
+
+
+	// True while the controller drives resume signalling (CNTR RESUME). The port sets it in RemoteWakeup() and clears it after its ESOF ticks.
+	bool ResumeSignalling() const {
+		return (cntr & USBFsdevCntr::Resume) != 0;
+	}
+
+
+	// One SETUP token from the host on endpoint 0. The controller stores the bytes in the RX buffer of endpoint 0, sets SETUP and CTR_RX,
+	// and holds both directions at NAK until the software answers (RM0440, USB chapter). The token is always ACKed while the RX side is
+	// enabled, and no answer is given while it is disabled.
+	SimHandshake SetupToken(std::span<const uint8> setup) {
+		if ((epr[0] & USBFsdevEpr::RxStatus) == USBFsdevEpr::RxDisabled) {
+			return SimHandshake::None;
+		}
+
+		uint16 address = ReadBdWord(0, USBFsdevBuffer::AddrRx);
+		uint16 countField = ReadBdWord(0, USBFsdevBuffer::CountRx);
+		std::memcpy(packetMemory + address, setup.data(), setup.size());
+		WriteBdWord(0, USBFsdevBuffer::CountRx, static_cast<uint16>((countField & ~USBFsdevBuffer::CountMask) | setup.size()));
+		epr[0] = static_cast<uint16>(epr[0] | USBFsdevEpr::Setup | USBFsdevEpr::CtrRx);
+		SetStatus(0, static_cast<uint16>(USBFsdevEpr::TxStatus | USBFsdevEpr::RxStatus), static_cast<uint16>(USBFsdevEpr::TxNak | USBFsdevEpr::RxNak));
+		return SimHandshake::Ack;
+	}
+
+
 	// Register read, at the offset from RegisterBase.
 	uint16 ReadRegister(uint32 offset) {
 		registerReads++;
@@ -266,6 +299,10 @@ public:
 
 		if (offset == USBFsdevRegister::Bcdr) {
 			return bcdr;
+		}
+
+		if (offset == USBFsdevRegister::Fnr) {
+			return frameNumber;
 		}
 
 		return 0;
