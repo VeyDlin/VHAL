@@ -19,8 +19,8 @@
 // (h^2 / 8) max |r''|, with h = 1 / 64 turn and r(theta) = A sin(2 pi 4 theta), A = 0.05 N m, |r''| <= A (8 pi)^2 = 31.6 N m per turn^2.
 // That is 9.6e-4 N m, and the check allows 1e-3 N m at every tick, at every angle. The speed ripple is the linear response of the rotor to
 // its torque ripple; with the table the torque ripple is at most 1e-3 N m against 0.05 N m without it, so the peak-to-peak speed ripple
-// with the table must be at most a tenth of the ripple without it (about 0.02 by the same ratio, with a margin for the harmonics beyond
-// the fourth).
+// with the table is at most 1e-3 / 0.05 = 0.02 of the ripple without it. The check uses that ratio with no margin. A failing run is
+// reported with its measured value, and the ratio is not widened.
 namespace {
 
 
@@ -30,7 +30,7 @@ constexpr double driveTorque = 0.2;
 constexpr double cogAmplitude = 0.05;
 constexpr double cogHarmonic = 4.0;
 constexpr double residualBound = 1.0e-3;
-constexpr double rippleRatio = 0.1;
+constexpr double rippleRatio = 0.02;
 
 
 // J = 0.01 kg m^2 and b = 0.02 N m s/rad: the speed settles at 10 rad/s with a time constant of 0.5 s.
