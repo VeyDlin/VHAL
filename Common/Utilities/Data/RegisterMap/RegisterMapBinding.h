@@ -1,4 +1,5 @@
 #pragma once
+#include <System/System.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
@@ -131,6 +132,19 @@ ResultStatus RegisterMapReadEntry(const Entry& entry, const Source& source, std:
 }
 
 
+// Merges bytes into the destination of size bytes, at offset: the bytes of a part of an array over its current bytes. The bounds are
+// checked here, in the one place the merge writes.
+inline ResultStatus RegisterMapMergeBytes(uint8* destination, std::size_t size, std::size_t offset, std::span<const uint8> bytes) {
+	if (offset > size || bytes.size() > size - offset) {
+		return ResultStatus::badAddress;
+	}
+	for (std::size_t index = 0; index < bytes.size(); index++) {
+		destination[offset + index] = bytes[index];
+	}
+	return ResultStatus::ok;
+}
+
+
 // The checks of a write of bytes to an entry, in the order of the rules: access, cover, range, the check function. merged receives
 // the value the write stores. A scalar takes a write of all its bytes only; an array takes a write of part of it, merged with its
 // current value.
@@ -151,8 +165,9 @@ ResultStatus RegisterMapCheckWrite(const Entry& entry, const Source& source, std
 			merged = FromBytes<order, Value>(bytes);
 		} else {
 			std::array<uint8, sizeof(Value)> current = ToBytes<order>(source.Get());
-			for (std::size_t index = 0; index < bytes.size(); index++) {
-				current[byteOffset + index] = bytes[index];
+			ResultStatus merge = RegisterMapMergeBytes(current.data(), current.size(), byteOffset, bytes);
+			if (merge != ResultStatus::ok) {
+				return merge;
 			}
 			merged = FromBytes<order, Value>(current);
 		}
@@ -180,22 +195,33 @@ ResultStatus RegisterMapCheckOnly(const Entry& entry, const Source& source, std:
 }
 
 
-// The write of bytes to an entry: the checks, then the set function.
 // The status of a write pass: a set function that does not return ok fails the pass, and the neutral API reports error.
 constexpr ResultStatus RegisterMapWritePassStatus(ResultStatus status) {
 	return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
 }
 
 
-template<ByteOrder order, typename Entry, typename Source>
-ResultStatus RegisterMapApplyWrite(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<const uint8> bytes) {
-	typename Entry::Value merged{};
-	ResultStatus status = RegisterMapCheckWrite<order>(entry, source, byteOffset, bytes, merged);
-	if (status != ResultStatus::ok) {
-		return status;
+// A critical section held for one scope. Open takes it once; the destructor leaves it when it was taken.
+struct RegisterMapSection {
+	bool open = false;
+
+
+	void Open() {
+		if (!open) {
+			System::CriticalSection(true);
+			open = true;
+		}
 	}
-	return RegisterMapWritePassStatus(source.Set(merged));
-}
+
+
+	~RegisterMapSection() {
+		if (open) {
+			System::CriticalSection(false);
+		}
+	}
+};
+
+
 
 
 // True when a write of byteCount bytes at byteOffset does not cover the whole value. Such a write of an array is merged with the
@@ -206,24 +232,6 @@ constexpr bool RegisterMapIsPart(std::size_t byteOffset, std::size_t byteCount) 
 }
 
 
-// The check pass of a write that a later write pass stores. A part of an entry is merged once here, and its merged bytes are kept in
-// kept, which holds at least sizeof(Value) bytes. A whole value keeps nothing: its bytes are its value.
-template<ByteOrder order, typename Entry, typename Source>
-ResultStatus RegisterMapCheckKeep(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<const uint8> bytes, std::span<uint8> kept) {
-	using Value = typename Entry::Value;
-	Value merged{};
-	ResultStatus status = RegisterMapCheckWrite<order>(entry, source, byteOffset, bytes, merged);
-	if (status != ResultStatus::ok || !RegisterMapIsPart<Value>(byteOffset, bytes.size())) {
-		return status;
-	}
-	std::array<uint8, sizeof(Value)> packed = ToBytes<order>(merged);
-	for (std::size_t index = 0; index < sizeof(Value); index++) {
-		kept[index] = packed[index];
-	}
-	return ResultStatus::ok;
-}
-
-
 // The write pass of a whole value: stores the value of its bytes. No check runs here and the source is not read.
 template<ByteOrder order, typename Value, typename Source>
 ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> bytes) {
@@ -231,14 +239,63 @@ ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> 
 }
 
 
-// The write pass of a write that RegisterMapCheckKeep checked: a part stores the value the check pass merged, kept; a whole value stores
-// the value of its bytes. kept holds the merged bytes of a part, and is read only for a part.
-template<ByteOrder order, typename Value, typename Source>
-ResultStatus RegisterMapStoreKept(const Source& source, std::size_t byteOffset, std::span<const uint8> bytes, std::span<const uint8> kept) {
-	if (RegisterMapIsPart<Value>(byteOffset, bytes.size())) {
-		return RegisterMapWritePassStatus(source.Set(FromBytes<order, Value>(kept)));
+// The write pass of a part of an array: reads the live value, merges the bytes into it and stores the result. The bounds were checked in
+// the check pass.
+template<ByteOrder order, typename Entry>
+ResultStatus RegisterMapStorePart(const Entry& entry, std::size_t byteOffset, std::span<const uint8> bytes) {
+	using Value = typename Entry::Value;
+	std::array<uint8, sizeof(Value)> current = ToBytes<order>(entry.source.Get());
+	RegisterMapMergeBytes(current.data(), current.size(), byteOffset, bytes);
+	return RegisterMapWritePassStatus(entry.source.Set(FromBytes<order, Value>(current)));
+}
+
+
+// The write pass of an entry, after its check pass. A scalar and a whole array store the value of their bytes. A part of an array reads
+// the live value and stores the merge; a Variable part runs that read, merge and store in one short critical section, and a computed part
+// takes none. An Atomic() entry is already in the section its check pass opened, so its part takes none here either.
+template<ByteOrder order, typename Entry>
+ResultStatus RegisterMapStoreEntry(const Entry& entry, std::size_t byteOffset, std::span<const uint8> bytes) {
+	using Value = typename Entry::Value;
+	if constexpr (!RegisterMapShape<Value>::isArray) {
+		return RegisterMapStoreWhole<order, Value>(entry.source, bytes);
+	} else {
+		if (!RegisterMapIsPart<Value>(byteOffset, bytes.size())) {
+			return RegisterMapStoreWhole<order, Value>(entry.source, bytes);
+		}
+		if constexpr (!Entry::AtomicStep::isAtomic && !Entry::Source::kWritesThroughFunction) {
+			RegisterMapSection section;
+			section.Open();
+			return RegisterMapStorePart<order>(entry, byteOffset, bytes);
+		} else {
+			return RegisterMapStorePart<order>(entry, byteOffset, bytes);
+		}
 	}
-	return RegisterMapWritePassStatus(source.Set(FromBytes<order, Value>(bytes)));
+}
+
+
+// The two passes of a write, once its Atomic() section (if any) is held: the check pass merges the bytes with the snapshot of the value and
+// runs the checks, then the write pass stores.
+template<ByteOrder order, typename Entry, typename Source>
+ResultStatus RegisterMapApplyUnlocked(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<const uint8> bytes) {
+	typename Entry::Value merged{};
+	ResultStatus status = RegisterMapCheckWrite<order>(entry, source, byteOffset, bytes, merged);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+	return RegisterMapStoreEntry<order>(entry, byteOffset, bytes);
+}
+
+
+// The write of bytes to an entry. An Atomic() entry holds one critical section across both passes.
+template<ByteOrder order, typename Entry, typename Source>
+ResultStatus RegisterMapApplyWrite(const Entry& entry, const Source& source, std::size_t byteOffset, std::span<const uint8> bytes) {
+	if constexpr (Entry::AtomicStep::isAtomic) {
+		RegisterMapSection section;
+		section.Open();
+		return RegisterMapApplyUnlocked<order>(entry, source, byteOffset, bytes);
+	} else {
+		return RegisterMapApplyUnlocked<order>(entry, source, byteOffset, bytes);
+	}
 }
 
 

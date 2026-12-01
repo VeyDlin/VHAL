@@ -323,6 +323,14 @@ ResultStatus SetCoilComputed(std::array<bool, 3> value) {
 }
 
 
+int coilComputedChecks = 0;
+
+bool CheckCoilComputed(std::array<bool, 3>) {
+	coilComputedChecks++;
+	return true;
+}
+
+
 std::array<uint16, 2> ReadCheckedBlock() {
 	return checkedBlock;
 }
@@ -368,16 +376,24 @@ ResultStatus SetComputedBlock(std::array<uint16, 3> value) {
 }
 
 
+int computedChecks = 0;
+
+bool CheckComputedBlock(std::array<uint16, 3>) {
+	computedChecks++;
+	return true;
+}
+
+
 using PartialTable = RegisterView<+[] {
 	return RegisterViewBuilder()
 		.Coils(0x0100, Variable(&coilBlock))
 		.HoldingRegisters(0x0200, Variable(&firstBlock, &CheckFirstBlock))
 		.HoldingRegisters(0x0203, Variable(&secondBlock, &CheckSecondBlock))
 		.HoldingRegisters(0x0210, Computed(&ReadFixedBlock))
-		.HoldingRegisters(0x0220, Computed(&ReadComputedBlock, &SetComputedBlock))
+		.HoldingRegisters(0x0220, Computed(&ReadComputedBlock, &SetComputedBlock, &CheckComputedBlock))
 		.HoldingRegisters(0x0223, Variable(&wideValue))
 		.HoldingRegisters(0x0240, Computed(&ReadCheckedBlock, &SetCheckedBlock, &CheckCheckedBlock))
-		.Coils(0x0300, Computed(&ReadCoilComputed, &SetCoilComputed));
+		.Coils(0x0300, Computed(&ReadCoilComputed, &SetCoilComputed, &CheckCoilComputed));
 }>;
 
 
@@ -464,13 +480,16 @@ void TestWritePartialReadOnlyArray() {
 }
 
 
-// A partial write of a computed array: get runs once, in the check pass, and set gets the merged value that the check saw.
+// A partial write of a computed array: get runs twice, in the check pass (the snapshot) and in the write pass (the live read). The check
+// runs once, and set gets the live value with the request's element merged in.
 void TestWritePartialComputedArray() {
 	computedBlock = { 10, 11, 12 };
 	computedGets = 0;
+	computedChecks = 0;
 	std::array<uint16, 1> one{ 0x0077 };
 	SimCheck(PartialTable::WriteWords(RegisterTable::Holding, 0x0221, one) == ResultStatus::ok);
-	SimCheck(computedGets == 1);
+	SimCheck(computedGets == 2);
+	SimCheck(computedChecks == 1);
 	SimCheck(computedSeen[0] == 10);
 	SimCheck(computedSeen[1] == 0x0077);
 	SimCheck(computedSeen[2] == 12);
@@ -488,13 +507,16 @@ void TestWriteWholeComputedArrayNoGet() {
 }
 
 
-// A partial write of a computed coil array: get runs once, in the check pass, and set gets the merged coils that the check saw.
+// A partial write of a computed coil array: get runs twice (the snapshot in the check pass, the live read in the write pass), and the
+// check runs once.
 void TestWritePartialComputedCoilsGets() {
 	coilComputed = { true, false, true };
 	coilComputedGets = 0;
+	coilComputedChecks = 0;
 	std::array<bool, 1> one{ true };
 	SimCheck(PartialTable::WriteBits(RegisterTable::Coil, 0x0301, one) == ResultStatus::ok);
-	SimCheck(coilComputedGets == 1);
+	SimCheck(coilComputedGets == 2);
+	SimCheck(coilComputedChecks == 1);
 	SimCheck(coilComputed[0]);
 	SimCheck(coilComputed[1]);
 	SimCheck(coilComputed[2]);
@@ -521,7 +543,7 @@ void TestWritePartialWithWholeNumberInOneRequest() {
 	wideValue = 0;
 	std::array<uint16, 3> values{ 0x0077, 0x1111, 0x2222 };
 	SimCheck(PartialTable::WriteWords(RegisterTable::Holding, 0x0222, values) == ResultStatus::ok);
-	SimCheck(computedGets == 1);
+	SimCheck(computedGets == 2);
 	SimCheck(computedBlock[0] == 10);
 	SimCheck(computedBlock[1] == 11);
 	SimCheck(computedBlock[2] == 0x0077);
@@ -544,7 +566,178 @@ void TestWritePartialRejectedByComputedCheck() {
 }
 
 
+// The write passes of a partial write, with hooks that change the other elements of the array between the check and the write.
+std::array<uint16, 3> keptBlock{ 1, 2, 3 };
+int keptChecks = 0;
+
+bool CheckKeptBlock(std::array<uint16, 3>) {
+	keptChecks++;
+	keptBlock[0] = 99;
+	return true;
+}
+
+
+std::array<uint16, 3> changedBlock{ 1, 2, 3 };
+int changedGets = 0;
+int changedChecks = 0;
+
+std::array<uint16, 3> ReadChangedBlock() {
+	changedGets++;
+	return changedBlock;
+}
+
+
+ResultStatus SetChangedBlock(std::array<uint16, 3> value) {
+	changedBlock = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckChangedBlock(std::array<uint16, 3>) {
+	changedChecks++;
+	changedBlock[0] = 99;
+	return true;
+}
+
+
+using HookTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0500, Variable(&keptBlock, &CheckKeptBlock))
+		.HoldingRegisters(0x0503, Computed(&ReadChangedBlock, &SetChangedBlock, &CheckChangedBlock));
+}>;
+
+
+// The atomic table: every entry is Atomic(), so each write holds one critical section across its read, merge, check and write.
+std::array<uint16, 3> atomicVar{ 1, 2, 3 };
+std::array<uint16, 3> atomicComputed{ 1, 2, 3 };
+int atomicGets = 0;
+int atomicChecks = 0;
+bool atomicOutside = false;
+
+
+// Records a hook that runs outside the one section of an atomic write.
+void NoteAtomic() {
+	if (simCriticalDepth != 1) {
+		atomicOutside = true;
+	}
+}
+
+
+bool CheckAtomicVar(std::array<uint16, 3>) {
+	NoteAtomic();
+	return true;
+}
+
+
+std::array<uint16, 3> ReadAtomicComputed() {
+	NoteAtomic();
+	atomicGets++;
+	return atomicComputed;
+}
+
+
+ResultStatus SetAtomicComputed(std::array<uint16, 3> value) {
+	NoteAtomic();
+	atomicComputed = value;
+	return ResultStatus::ok;
+}
+
+
+bool CheckAtomicComputed(std::array<uint16, 3>) {
+	NoteAtomic();
+	atomicChecks++;
+	return true;
+}
+
+
+// Atomic() applies to the last entry of a chain, so each kind has its own table, with its one entry last.
+using AtomicVarTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0400, Variable(&atomicVar, &CheckAtomicVar))
+		.Atomic();
+}>;
+
+
+using AtomicTable = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0403, Computed(&ReadAtomicComputed, &SetAtomicComputed, &CheckAtomicComputed))
+		.Atomic();
+}>;
+
+
+// A Variable array changed by its check keeps the change: the write pass merges the request with the live array. One section, one check.
+void TestWriteVariableKeepsOtherElements() {
+	keptBlock = { 1, 2, 3 };
+	keptChecks = 0;
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 1> one{ 0x0077 };
+	SimCheck(HookTable::WriteWords(RegisterTable::Holding, 0x0501, one) == ResultStatus::ok);
+	SimCheck(keptChecks == 1);
+	SimCheck(keptBlock[0] == 99);
+	SimCheck(keptBlock[1] == 0x0077);
+	SimCheck(keptBlock[2] == 3);
+	SimCheck(simCriticalEnters - enters == 1);
+}
+
+
+// The same for a computed array: two gets (the snapshot and the live read), one check, and no section, since it is not Atomic().
+void TestWriteComputedKeepsOtherElements() {
+	changedBlock = { 1, 2, 3 };
+	changedGets = 0;
+	changedChecks = 0;
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 1> one{ 0x0077 };
+	SimCheck(HookTable::WriteWords(RegisterTable::Holding, 0x0504, one) == ResultStatus::ok);
+	SimCheck(changedGets == 2);
+	SimCheck(changedChecks == 1);
+	SimCheck(changedBlock[0] == 99);
+	SimCheck(changedBlock[1] == 0x0077);
+	SimCheck(changedBlock[2] == 3);
+	SimCheck(simCriticalEnters - enters == 0);
+}
+
+
+// An Atomic() Variable array: one section, entered once, and every hook of the write runs inside it.
+void TestWriteAtomicVariableOneSection() {
+	atomicVar = { 1, 2, 3 };
+	atomicOutside = false;
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 1> one{ 0x0077 };
+	SimCheck(AtomicVarTable::WriteWords(RegisterTable::Holding, 0x0401, one) == ResultStatus::ok);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(!atomicOutside);
+	SimCheck(simCriticalDepth == 0);
+	SimCheck(atomicVar[0] == 1);
+	SimCheck(atomicVar[1] == 0x0077);
+	SimCheck(atomicVar[2] == 3);
+}
+
+
+// An Atomic() computed array: one section across the snapshot, the check, the live read and the set.
+void TestWriteAtomicComputedOneSection() {
+	atomicComputed = { 1, 2, 3 };
+	atomicGets = 0;
+	atomicChecks = 0;
+	atomicOutside = false;
+	uint32 enters = simCriticalEnters;
+	std::array<uint16, 1> one{ 0x0077 };
+	SimCheck(AtomicTable::WriteWords(RegisterTable::Holding, 0x0404, one) == ResultStatus::ok);
+	SimCheck(simCriticalEnters - enters == 1);
+	SimCheck(!atomicOutside);
+	SimCheck(atomicGets == 2);
+	SimCheck(atomicChecks == 1);
+	SimCheck(simCriticalDepth == 0);
+	SimCheck(atomicComputed[0] == 1);
+	SimCheck(atomicComputed[1] == 0x0077);
+	SimCheck(atomicComputed[2] == 3);
+}
+
+
 int main() {
+	TestWriteVariableKeepsOtherElements();
+	TestWriteComputedKeepsOtherElements();
+	TestWriteAtomicVariableOneSection();
+	TestWriteAtomicComputedOneSection();
 	TestWritePartialComputedCoilsGets();
 	TestWriteWholeComputedCoilsNoGet();
 	TestWritePartialWithWholeNumberInOneRequest();
