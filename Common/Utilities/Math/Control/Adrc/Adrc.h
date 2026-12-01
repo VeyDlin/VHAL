@@ -257,6 +257,42 @@ public:
 	}
 
 
+	// Replaces the control bandwidth wc (1/s). A NaN, an infinity or a value that is not positive is refused with invalidParameter; a value
+	// that does not fit the number type with outOfRange. The old bandwidth stays.
+	template<typename F>
+	requires Setters::SetterValue<F, Type>
+	constexpr ResultStatus SetControlBandwidth(F value) {
+		if (!IsFinite(value) || !(value > F(0))) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!Setters::ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+
+		const Type next = Setters::ToNumber<Type>(value);
+		kp = ProportionalGain(next);
+		kd = Type(2) * next;
+		return ResultStatus::ok;
+	}
+
+
+	// Replaces the input gain b0. A NaN or an infinity, or a zero, is refused with invalidParameter; a value that does not fit the number
+	// type with outOfRange. The old gain stays.
+	template<typename F>
+	requires Setters::SetterValue<F, Type>
+	constexpr ResultStatus SetInputGain(F value) {
+		if (!IsFinite(value) || value == F(0)) {
+			return ResultStatus::invalidParameter;
+		}
+		if (!Setters::ValueFits<Type>(value)) {
+			return ResultStatus::outOfRange;
+		}
+
+		b0 = Setters::ToNumber<Type>(value);
+		return ResultStatus::ok;
+	}
+
+
 	// Replaces the observer bandwidth wo (1/s). A NaN, an infinity or a value that is not positive is refused with invalidParameter, and so
 	// is a value with wo h at 2 or more: the forward Euler step of the observer is stable only below 2. A value that does not fit the
 	// number type is refused with outOfRange. The old bandwidth stays.

@@ -278,6 +278,39 @@ void CheckObserverBandwidthSetter() {
 }
 
 
+// The control bandwidth and the input gain setters. With reference 10 and a first estimate z1 = 0, the first command is
+// wc * 10 / b0. With wc = 5 and b0 = 2 it is 25 (the builder's value); with wc = 10 it is 50, and with b0 = 4 it is 12.5.
+template<typename T>
+void CheckControlAndGainSetters() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+
+	Loop refused;
+	refused.SetReference(T(10));
+	VHAL_CHECK(refused.SetControlBandwidth(T(0)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetControlBandwidth(T(-1)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetControlBandwidth(std::numeric_limits<T>::infinity()) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetInputGain(T(0)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(refused.SetInputGain(std::numeric_limits<T>::quiet_NaN()) == ResultStatus::invalidParameter);
+	VHAL_CHECK_NEAR(refused.Resolve(T(0)), T(25), Tolerance<T>());
+
+	Loop control;
+	control.SetReference(T(10));
+	VHAL_CHECK(control.SetControlBandwidth(T(10)) == ResultStatus::ok);
+	VHAL_CHECK_NEAR(control.Resolve(T(0)), T(50), Tolerance<T>());
+
+	Loop gain;
+	gain.SetReference(T(10));
+	VHAL_CHECK(gain.SetInputGain(T(4)) == ResultStatus::ok);
+	VHAL_CHECK_NEAR(gain.Resolve(T(0)), T(12.5), Tolerance<T>());
+}
+
+
 }
 
 
@@ -298,6 +331,8 @@ int main() {
 	CheckRateSetters<double>();
 	CheckObserverBandwidthSetter<float>();
 	CheckObserverBandwidthSetter<double>();
+	CheckControlAndGainSetters<float>();
+	CheckControlAndGainSetters<double>();
 
 	return VhalCheck::Finish("TestAdrc");
 }
