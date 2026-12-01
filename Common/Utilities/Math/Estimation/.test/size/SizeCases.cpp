@@ -334,6 +334,21 @@ void Setup() {
 Sample Process(Sample value) {
 	return differentiator.Update(value);
 }
+#elif SIZE_CASE == 17
+using Attitude = Estimation::Mahony<+[] {
+	return Estimation::MahonyBuilder<float>().Gains(1.0f, 0.3f).GyroBias();
+}>;
+
+Attitude attitude;
+
+void Setup() {
+	attitude.Reset(Quaternion<float>{});
+}
+
+Sample Process(Sample value) {
+	attitude.Update(ColumnVector<3, float>{{ 0.0f, 0.0f, value }}, ColumnVector<3, float>{{ 0.0f, 0.0f, 1.0f }}, 0.001f);
+	return attitude.Attitude().w;
+}
 #else
 void Setup() {
 }
