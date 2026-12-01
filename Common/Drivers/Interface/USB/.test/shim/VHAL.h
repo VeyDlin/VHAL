@@ -18,6 +18,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 
 // The low and high words of the tick. A model advances them together, and GetTick joins them.
@@ -45,6 +46,25 @@ inline uint64 System::GetTick() {
 // The port computes GetMs() as the tick times msPerTick, which is 1, so it returns the tick itself.
 inline uint64 System::GetMs() {
 	return GetTick();
+}
+
+
+// A delay sleeps on the wall clock. A manual tick moves by the delay, so a model's wait ends in its own time, as the tick does.
+inline void System::DelayMs(uint32 delay) {
+	if (!simManualTick) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+		return;
+	}
+
+	uint64 next = GetTick() + delay;
+	System::tickLow = static_cast<uint32>(next);
+	simTickHigh = static_cast<uint32>(next >> 32);
+}
+
+
+// The tick counts whole milliseconds, so a microsecond delay is rounded up to the next millisecond.
+inline void System::DelayUs(uint32 delay) {
+	DelayMs((delay + 999) / 1000);
 }
 
 

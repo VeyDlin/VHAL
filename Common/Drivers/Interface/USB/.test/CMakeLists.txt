@@ -8,6 +8,7 @@ set(usbTestIncludes
   "${VHAL_ROOT}/Common"
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${VHAL_ROOT}/Common/Drivers/Interface/USB/.tool/common"
+  "${VHAL_ROOT}/Common/Drivers/Memory/NOR/.test"
   "${VHAL_ROOT}/.demo/STM32G4/Application")
 
 vhal_test(GLOB Test*.cpp INCLUDES ${usbTestIncludes})
