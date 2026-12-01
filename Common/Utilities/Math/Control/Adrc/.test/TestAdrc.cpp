@@ -396,6 +396,54 @@ void CheckControlAndGainSetters() {
 }
 
 
+// The input gain setter against the builder. The block built with InputGain(3) and the block built with InputGain(2) and then SetInputGain(3)
+// are driven by the same plant (first order, f = 0.5, b0 = 3, reference 1). Each tick their commands must agree within the tolerance: the
+// stored reciprocal of the setter's value is the value the builder stores, so the two blocks run the same operations. A zero or an
+// infinity is refused and leaves the old gain. After 3 s the output is the reference (the transient is exp(-5 t), below 1e-6 at 3 s).
+template<typename T>
+void CheckInputGainSetterMatchesBuilder() {
+	using Built = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(3))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+	using Set = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.FixedRate(1000);
+	}>;
+
+	const T h = T(1) / T(1000);
+	const T disturbance = T(0.5);
+	const T plantGain = T(3);
+	const T reference = T(1);
+
+	Built built;
+	Set set;
+	built.SetReference(reference);
+	set.SetReference(reference);
+	VHAL_CHECK(set.SetInputGain(std::numeric_limits<T>::infinity()) == ResultStatus::invalidParameter);
+	VHAL_CHECK(set.SetInputGain(T(0)) == ResultStatus::invalidParameter);
+	VHAL_CHECK(set.SetInputGain(plantGain) == ResultStatus::ok);
+
+	T y = 0;
+
+	for (std::size_t tick = 0; tick < 3000; tick++) {
+		const T uBuilt = built.Resolve(y);
+		const T uSet = set.Resolve(y);
+
+		VHAL_CHECK_NEAR(uSet, uBuilt, Tolerance<T>());
+		y = y + h * (disturbance + plantGain * uBuilt);
+	}
+
+	VHAL_CHECK_NEAR(y, reference, Tolerance<T>());
+}
+
+
 // A NaN measurement makes the observer state NaN, and no later tick clears it. Reset returns the observer state and the rate state to
 // zero and keeps the reference: the first command after Reset is again 25 (wc 5 times 10 over b0 2), and the rate state starts again at
 // zero, so the first applied value is 0.1.
@@ -460,6 +508,8 @@ int main() {
 	CheckObserverBandwidthSetter<double>();
 	CheckControlAndGainSetters<float>();
 	CheckControlAndGainSetters<double>();
+	CheckInputGainSetterMatchesBuilder<float>();
+	CheckInputGainSetterMatchesBuilder<double>();
 	CheckResetAfterNaN<float>();
 	CheckResetAfterNaN<double>();
 
