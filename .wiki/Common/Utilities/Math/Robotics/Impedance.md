@@ -171,9 +171,8 @@ of the laws section applied per axis).
 - The arm type's joint count is checked at compile time against the one that `Cartesian<Arm>()` records (`Impedance: the arm's joint
   count differs from Cartesian<Arm>()` for another arm).
 
-The example is the planar arm of the arm page: three modified rows, the third on the tip (the arm's tip is the origin of its last
-frame). A two-row modified arm has its tip on the second joint's axis, so its linear Jacobian has rank one; the three rows are needed
-for a planar Cartesian space.
+The example is the owner's planar arm, the smallest of the arm page: two standard rows of one metre each, whose linear Jacobian has rank two
+away from the straight configuration.
 
 ```cpp
 #include <Utilities/Math/Robotics/Arm/Arm.h>
@@ -182,10 +181,9 @@ for a planar Cartesian space.
 
 using Planar = Robotics::Arm<+[] {
 	return Robotics::ArmBuilder<float>()
-		.Modified()
-		.Revolute(0.0f, 0.0f, 0.0f, 0.0f)
+		.Standard()
 		.Revolute(1.0f, 0.0f, 0.0f, 0.0f)
-		.Revolute(0.5f, 0.0f, 0.0f, 0.0f);
+		.Revolute(1.0f, 0.0f, 0.0f, 0.0f);
 }>;
 
 
@@ -203,14 +201,14 @@ using CompliancePlanar = Robotics::Impedance<+[] {
 void Use() {
 	CompliancePlanar control;
 	Planar arm;
-	ColumnVector<3, float> q{};
+	ColumnVector<2, float> q{};
 	q.elements[0] = 0.1f;
 	q.elements[1] = 0.15f;
-	ColumnVector<3, float> jointVelocity{};
+	ColumnVector<2, float> jointVelocity{};
 	ColumnVector<3, float> referencePosition{};
 	ColumnVector<3, float> referenceVelocity{};
 	ColumnVector<3, float> referenceAcceleration{};
-	ColumnVector<3, float> torque = control.Torque(arm, q, jointVelocity, referencePosition, referenceVelocity, referenceAcceleration);
+	ColumnVector<2, float> torque = control.Torque(arm, q, jointVelocity, referencePosition, referenceVelocity, referenceAcceleration);
 	(void)torque;
 }
 ```
