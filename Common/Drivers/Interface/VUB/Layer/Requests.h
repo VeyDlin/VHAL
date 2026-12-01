@@ -692,6 +692,13 @@ public:
 	}
 
 
+	// The address block freed a peer index (removed, expired, or given to another address): the stack calls this on the layer, and every open
+	// request sent to that index is closed with noConnection, so a peer that takes the index cannot settle it (see RequesterOf::ResetPeer).
+	void ResetPeer(uint8 peer) requires (std::is_same_v<MetaType, AddressMeta>) {
+		requester.ResetPeer(peer);
+	}
+
+
 	// The requester's send and its fire, through the layer: the handle calls them. The requester part does the work.
 	// The peer is NoPeer in a chain without an address block, so the requester takes its non-addressed form there.
 	template<auto Id, auto OnFinal, auto OnInterim>

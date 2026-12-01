@@ -448,7 +448,79 @@ void TestConcurrentFinalKeepsItsPeer() {
 }
 
 
+// The handler of the freed-peer tests: how many finals it was called with, and the result of the last one.
+inline std::size_t freedFinals = 0;
+inline ResultStatus freedResult = ResultStatus::ok;
+
+
+void OnFreedFinal(const VUB::Final<PeerStatus, VUB::NoBody>& reply) {
+	freedFinals++;
+	freedResult = reply.result;
+}
+
+
+// A request to peer A is open when the address block removes A and gives its index to peer B. The stack resets the index on the layer, so the
+// request ends with noConnection, and B's final with A's number and tag does not settle anything.
+void TestFreedPeerClosesItsRequest() {
+	Block table;
+	const Ref peerA = table.Peers().Add(Node{{0x02}}).Value();
+	PeerTable layer;
+	layer.SetSession(1);
+	PeerProbe probe;
+	PeerTable::Handle handle(layer, PeerProbeOutbox(probe));
+	freedFinals = 0;
+	freedResult = ResultStatus::ok;
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnFreedFinal>(peerA.index, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	const uint16 number = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const std::array<uint8, 6> answer = PeerFinal(number, probe.last[4]);
+
+	SIM_EXPECT(table.Peers().Forget(peerA) == ResultStatus::ok);
+	layer.ResetPeer(peerA.index);
+	layer.Process(0, PeerProbeOutbox(probe));
+	SIM_EXPECT(freedFinals == 1);
+	SIM_EXPECT(freedResult == ResultStatus::noConnection);
+
+	const Ref peerB = table.Peers().Add(Node{{0x03}}).Value();
+	SIM_EXPECT(peerB.index == peerA.index);
+	VUB::AddressMeta fromB;
+	fromB.peer = peerB.index;
+	(void)layer.Take(fromB, std::span<const uint8>(answer.data(), answer.size()));
+	SIM_EXPECT(freedFinals == 1);
+}
+
+
+// A reset closes only the requests of the freed index: a request to the other peer stays open and is settled by its own final.
+void TestFreedPeerLeavesOtherPeersOpen() {
+	PeerTable layer;
+	layer.SetSession(1);
+	PeerProbe probe;
+	PeerTable::Handle handle(layer, PeerProbeOutbox(probe));
+	freedFinals = 0;
+	freedResult = ResultStatus::ok;
+	const Result<VUB::RequestId> first = handle.Send<PeerCommand::start, &OnFreedFinal>(1, VUB::NoBody{});
+	const Result<VUB::RequestId> second = handle.Send<PeerCommand::start, &OnFreedFinal>(0, VUB::NoBody{});
+	SIM_EXPECT(first.IsOk());
+	SIM_EXPECT(second.IsOk());
+	const uint16 keptNumber = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const std::array<uint8, 6> keptAnswer = PeerFinal(keptNumber, probe.last[4]);
+
+	layer.ResetPeer(1);
+	layer.Process(0, PeerProbeOutbox(probe));
+	SIM_EXPECT(freedFinals == 1);
+	SIM_EXPECT(freedResult == ResultStatus::noConnection);
+
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	(void)layer.Take(fromZero, std::span<const uint8>(keptAnswer.data(), keptAnswer.size()));
+	SIM_EXPECT(freedFinals == 2);
+	SIM_EXPECT(freedResult == ResultStatus::ok);
+}
+
+
 int main() {
+	TestFreedPeerClosesItsRequest();
+	TestFreedPeerLeavesOtherPeersOpen();
 	TestConcurrentFinalKeepsItsPeer();
 	TestQueuedRequestGoesToItsPeer();
 	TestQueuedRequestsKeepTheirPeers();

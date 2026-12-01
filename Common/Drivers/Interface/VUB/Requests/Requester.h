@@ -433,6 +433,20 @@ public:
 	}
 
 
+	// The address block freed the peer index: every open request sent to that index is closed with noConnection. A packet of such a request
+	// that a concurrent layer still queues is dropped by PacketWanted, since its slot is no longer open.
+	void ResetPeer(uint8 peer) requires (addressed) {
+		RequestSection<Plan::concurrent> section;
+		if constexpr (Plan::openCount > 0) {
+			for (Slot& slot : slots) {
+				if (slot.stage == RequestStage::open && SamePeer(slot, peer)) {
+					slot.Settle(ResultStatus::noConnection);
+				}
+			}
+		}
+	}
+
+
 	// The outcome of a REQUEST: a failure settles its request, and a command with no reply settles it with ok. A command with a reply waits for
 	// its final, and the outcome ok is only the delivery.
 	void OnOutcome(const Outcome& outcome) {
