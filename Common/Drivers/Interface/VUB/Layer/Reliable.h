@@ -419,7 +419,8 @@ public:
 	// starting or the window is full, and messageTooLong for a payload over PayloadBytes. The first Send that returns busy starts the
 	// session: its sync goes out at the next Process.
 	Result<std::size_t> Add(const Meta& meta, std::span<const uint8> in, std::span<uint8> out) {
-		if (!Record(NoPeer{}).bootGiven) {
+		const NoPeer peer{};
+		if (!Record(peer).bootGiven) {
 			return ResultStatus::noInit;
 		}
 
@@ -429,7 +430,7 @@ public:
 
 		uint16 ack = 0;
 		uint8 ackTag = 0;
-		bool piggyback = PeekOwed(ack, ackTag);
+		bool piggyback = PeekOwed(peer,ack, ackTag);
 		if ((meta.flags & Meta::NoAcknowledgeFlag) != 0) {
 			Fields fields{};
 			fields.flags = piggyback ? AcknowledgesFlag : 0;
@@ -444,31 +445,31 @@ public:
 			CopyBytes(out.data(), head.data(), headLength);
 			CopyBytes(out.data() + headLength, in.data(), in.size());
 			if (piggyback) {
-				PopOwed();
+				PopOwed(peer);
 			}
 
 			return headLength + in.size();
 		}
 
-		if (!Record(NoPeer{}).established) {
-			if (!SyncInFlight() && !SyncAwaitingRelease()) {
-				Record(NoPeer{}).needSync = true;
+		if (!Record(peer).established) {
+			if (!SyncInFlight(peer) && !SyncAwaitingRelease(peer)) {
+				Record(peer).needSync = true;
 			}
 
 			return ResultStatus::busy;
 		}
 
 		// With one slot, a pending packet already takes the only free slot, so the span check adds nothing.
-		if (Record(NoPeer{}).inFlight >= options.window || (WindowCapacity > 1 && SpanExceeded(Record(NoPeer{}).nextSequence))) {
+		if (Record(peer).inFlight >= options.window || (WindowCapacity > 1 && SpanExceeded(peer,Record(peer).nextSequence))) {
 			return ResultStatus::busy;
 		}
 
-		uint16 sequence = Record(NoPeer{}).nextSequence;
+		uint16 sequence = Record(peer).nextSequence;
 		Fields fields{};
 		fields.flags = static_cast<uint8>(SequencedFlag | (piggyback ? AcknowledgesFlag : 0));
-		fields.tag = Record(NoPeer{}).tag;
+		fields.tag = Record(peer).tag;
 		fields.sequence = sequence;
-		fields.delta = BaseDelta(sequence);
+		fields.delta = BaseDelta(peer, sequence);
 		fields.ackTag = ackTag;
 		fields.ack = ack;
 		std::array<uint8, header> head{};
@@ -477,24 +478,24 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		Slot* slot = FindFree();
+		Slot* slot = FindFree(peer);
 		if (slot == nullptr) {
 			return ResultStatus::busy;
 		}
 
-		Record(NoPeer{}).nextSequence = static_cast<uint16>((sequence + 1) & Mask());
+		Record(peer).nextSequence = static_cast<uint16>((sequence + 1) & Mask());
 		slot->sequence = sequence;
 		slot->length = static_cast<uint16>(in.size());
 		slot->sync = false;
 		slot->attempts = 1;
 		slot->dueUs = lastNowUs + TimeoutUs(1);
 		slot->state = SlotState::pending;
-		Record(NoPeer{}).inFlight++;
+		Record(peer).inFlight++;
 		CopyBytes(slot->bytes.data() + header, in.data(), in.size());
 		CopyBytes(out.data(), head.data(), headLength);
 		CopyBytes(out.data() + headLength, in.data(), in.size());
 		if (piggyback) {
-			PopOwed();
+			PopOwed(peer);
 		}
 
 		return headLength + in.size();
@@ -505,6 +506,7 @@ public:
 	// window and not a duplicate; a duplicate is acknowledged again and not passed up; a sync is acknowledged and not passed up; an
 	// acknowledgement or a resync request is taken and not passed up. A packet of another session is not passed up and not acknowledged.
 	Result<Taken> Take(const Meta&, std::span<const uint8> packet) {
+		const NoPeer peer{};
 		if (packet.empty()) {
 			return ResultStatus::invalidData;
 		}
@@ -516,7 +518,7 @@ public:
 				return ResultStatus::invalidData;
 			}
 
-			ReceiveResync(packet[1]);
+			ReceiveResync(peer,packet[1]);
 			return Taken{2, false};
 		}
 
@@ -525,18 +527,18 @@ public:
 				return ResultStatus::invalidData;
 			}
 
-			ReceiveCounterReply(GetLe16(packet.data() + 1), packet[3]);
+			ReceiveCounterReply(peer,GetLe16(packet.data() + 1), packet[3]);
 			return Taken{4, false};
 		}
 
 		if (flags == (ControlFlag | AcknowledgesFlag)) {
 			if (packet.size() == 2 + seqBytes) {
-				ReceiveAcknowledgement(packet[1], GetSequence(packet.data() + 2));
+				ReceiveAcknowledgement(peer,packet[1], GetSequence(packet.data() + 2));
 				return Taken{2 + seqBytes, false};
 			}
 
 			if (packet.size() == 4 + seqBytes) {
-				ReceiveSyncAcknowledgement(packet[1], GetSequence(packet.data() + 2), GetLe16(packet.data() + 2 + seqBytes));
+				ReceiveSyncAcknowledgement(peer,packet[1], GetSequence(packet.data() + 2), GetLe16(packet.data() + 2 + seqBytes));
 				return Taken{4 + seqBytes, false};
 			}
 
@@ -597,14 +599,14 @@ public:
 		}
 
 		if (acknowledges) {
-			ReceiveAcknowledgement(ackTag, ack);
+			ReceiveAcknowledgement(peer,ackTag, ack);
 		}
 
 		if (!sequenced) {
 			return Taken{at, true};
 		}
 
-		bool deliver = ReceiveSequenced(tag, sequence, delta, sync, boot, counter, packet.subspan(at));
+		bool deliver = ReceiveSequenced(peer,tag, sequence, delta, sync, boot, counter, packet.subspan(at));
 		return Taken{at, deliver};
 	}
 
@@ -613,10 +615,11 @@ public:
 	// and the resends that are due. Settles the outcomes of the packets acknowledged or reset since the last call. While the connection is
 	// down nothing is sent and no timeout runs.
 	void Process(uint32 nowUs, const Outbox& outbox) {
+		const NoPeer peer{};
 		lastNowUs = nowUs;
-		SettleSlots();
-		if (Record(NoPeer{}).restartReport) {
-			Record(NoPeer{}).restartReport = false;
+		SettleSlots(peer);
+		if (Record(peer).restartReport) {
+			Record(peer).restartReport = false;
 			if constexpr (HoldsHandler(options.restartFn)) {
 				(*options.restartFn)();
 			}
@@ -627,48 +630,49 @@ public:
 		}
 
 		if constexpr (InOrder) {
-			if (ReleaseInOrder(outbox) && Record(NoPeer{}).held.syncAcked) {
-				Record(NoPeer{}).held.syncAcked = false;
-				Record(NoPeer{}).established = true;
+			if (ReleaseInOrder(peer,outbox) && Record(peer).held.syncAcked) {
+				Record(peer).held.syncAcked = false;
+				Record(peer).established = true;
 			}
 		}
 
-		if (!Record(NoPeer{}).linkUp) {
+		if (!Record(peer).linkUp) {
 			return;
 		}
 
-		if (Record(NoPeer{}).owesResync) {
-			std::array<uint8, 2> request = {ResyncFlag, Record(NoPeer{}).resyncTag};
+		if (Record(peer).owesResync) {
+			std::array<uint8, 2> request = {ResyncFlag, Record(peer).resyncTag};
 			if (outbox.Send(std::span<const uint8>(request.data(), request.size())) != ResultStatus::busy) {
-				Record(NoPeer{}).owesResync = false;
+				Record(peer).owesResync = false;
 			}
 		}
 
-		if (Record(NoPeer{}).owesCounter) {
-			std::array<uint8, 4> reply = {static_cast<uint8>(ResyncFlag | ControlFlag), 0, 0, Record(NoPeer{}).heldCounter};
-			PutLe16(reply.data() + 1, Record(NoPeer{}).heldBoot);
+		if (Record(peer).owesCounter) {
+			std::array<uint8, 4> reply = {static_cast<uint8>(ResyncFlag | ControlFlag), 0, 0, Record(peer).heldCounter};
+			PutLe16(reply.data() + 1, Record(peer).heldBoot);
 			if (outbox.Send(std::span<const uint8>(reply.data(), reply.size())) != ResultStatus::busy) {
-				Record(NoPeer{}).owesCounter = false;
+				Record(peer).owesCounter = false;
 			}
 		}
 
-		StartSync();
-		FlushSyncAcknowledgement(outbox);
+		StartSync(peer);
+		FlushSyncAcknowledgement(peer,outbox);
 		// The owed acknowledgement of a sync goes first: at most one packet, and only while a peer's session is starting. Then the resends
 		// that are due go ahead of the owed acknowledgements of data: each one carries the oldest owed acknowledgement, and the rest go alone
 		// after it. The other way round, on a link with room for one packet, a peer that keeps sending gives an acknowledgement owed at every
 		// Process, and the resends stay refused as busy for as long as it sends.
-		RunTimers(nowUs, outbox);
-		FlushAcknowledgements(outbox);
+		RunTimers(peer,nowUs, outbox);
+		FlushAcknowledgements(peer,outbox);
 	}
 
 
 	// The connection changed. Down: nothing is sent until up. Up: every packet still waiting is due at once, so it is resent in this call.
 	void OnLink(bool up, uint32 nowUs) {
+		const NoPeer peer{};
 		lastNowUs = nowUs;
-		Record(NoPeer{}).linkUp = up;
+		Record(peer).linkUp = up;
 		if (up) {
-			for (Slot& slot : Record(NoPeer{}).slots) {
+			for (Slot& slot : Record(peer).slots) {
 				if (slot.state == SlotState::pending) {
 					// With a layer above that asks DeliveryWanted, the try that was under way when the connection was lost does not count: its copy
 					// waited in the stack's queue or was lost with the link. The send at the return takes the try's place.
@@ -689,8 +693,9 @@ public:
 	// counter kept in flash. Call it ahead of the first send; until then Send returns noInit and no session starts. The value applies to the
 	// sessions that start after the call.
 	void SetSession(uint16 value) {
-		Record(NoPeer{}).bootValue = value;
-		Record(NoPeer{}).bootGiven = true;
+		const NoPeer peer{};
+		Record(peer).bootValue = value;
+		Record(peer).bootGiven = true;
 	}
 
 
@@ -737,7 +742,8 @@ private:
 
 	// A peer restart is reported: it is counted when the layer is counted.
 	void ReportRestart() {
-		Record(NoPeer{}).restartReport = true;
+		const NoPeer peer{};
+		Record(peer).restartReport = true;
 		if constexpr (options.counted) {
 			CountDrop(counts.peerRestarts);
 		}
@@ -782,16 +788,16 @@ private:
 
 
 	// The oldest packet the sender has not settled: the oldest pending packet, or the next number when none is pending.
-	uint16 SenderBase() const {
+	uint16 SenderBase(NoPeer peer) const {
 		uint16 mask = Mask();
-		uint16 base = Record(NoPeer{}).nextSequence;
+		uint16 base = Record(peer).nextSequence;
 		uint16 oldest = 0;
-		for (const Slot& slot : Record(NoPeer{}).slots) {
+		for (const Slot& slot : Record(peer).slots) {
 			if (slot.state != SlotState::pending) {
 				continue;
 			}
 
-			uint16 distance = static_cast<uint16>((Record(NoPeer{}).nextSequence - slot.sequence) & mask);
+			uint16 distance = static_cast<uint16>((Record(peer).nextSequence - slot.sequence) & mask);
 			if (distance > oldest) {
 				oldest = distance;
 				base = slot.sequence;
@@ -804,8 +810,8 @@ private:
 
 	// The window base of a packet with the number sequence, as the delta from it. The sender keeps every pending packet within one window,
 	// so the delta is smaller than the window.
-	uint8 BaseDelta(uint16 sequence) const {
-		return static_cast<uint8>((sequence - SenderBase()) & Mask());
+	uint8 BaseDelta(NoPeer peer, uint16 sequence) const {
+		return static_cast<uint8>((sequence - SenderBase(peer)) & Mask());
 	}
 
 
@@ -851,8 +857,8 @@ private:
 	}
 
 
-	Slot* FindFree() {
-		for (Slot& slot : Record(NoPeer{}).slots) {
+	Slot* FindFree(NoPeer peer) {
+		for (Slot& slot : Record(peer).slots) {
 			if (slot.state == SlotState::free) {
 				return &slot;
 			}
@@ -862,8 +868,8 @@ private:
 	}
 
 
-	Slot* FindPending(uint16 sequence) {
-		for (Slot& slot : Record(NoPeer{}).slots) {
+	Slot* FindPending(NoPeer peer, uint16 sequence) {
+		for (Slot& slot : Record(peer).slots) {
 			if (slot.state == SlotState::pending && slot.sequence == sequence) {
 				return &slot;
 			}
@@ -873,8 +879,8 @@ private:
 	}
 
 
-	bool SyncInFlight() const {
-		for (const Slot& slot : Record(NoPeer{}).slots) {
+	bool SyncInFlight(NoPeer peer) const {
+		for (const Slot& slot : Record(peer).slots) {
 			if (slot.state == SlotState::pending && slot.sync) {
 				return true;
 			}
@@ -885,9 +891,9 @@ private:
 
 
 	// True when the sync is acknowledged and the session waits for the held packets ahead of it to go up (the in-order option only).
-	bool SyncAwaitingRelease() const {
+	bool SyncAwaitingRelease(NoPeer peer) const {
 		if constexpr (InOrder) {
-			return Record(NoPeer{}).held.syncAcked;
+			return Record(peer).held.syncAcked;
 		} else {
 			return false;
 		}
@@ -896,52 +902,52 @@ private:
 
 	// The acknowledgement of a sync is kept alone: one waiting acknowledgement, the last one owed. It is sent alone, with the boot value of
 	// this receiver, and a newer one replaces it: the sender sends the sync again while it waits.
-	void OweSyncAcknowledgement(uint16 sequence, uint8 tag) {
-		Record(NoPeer{}).owesSyncAck = true;
-		Record(NoPeer{}).syncAckSequence = sequence;
-		Record(NoPeer{}).syncAckTag = tag;
+	void OweSyncAcknowledgement(NoPeer peer, uint16 sequence, uint8 tag) {
+		Record(peer).owesSyncAck = true;
+		Record(peer).syncAckSequence = sequence;
+		Record(peer).syncAckTag = tag;
 	}
 
 
 	// The acknowledgements owed to the peer, a ring of 2 * WindowCapacity numbers, each with the tag of its session. PushOwed drops the
 	// number when the ring is full: the peer resends the packet, and it is acknowledged then.
-	bool PeekOwed(uint16& value, uint8& tag) const {
+	bool PeekOwed(NoPeer peer, uint16& value, uint8& tag) const {
 		uint16 readSlot = 0;
-		if (Record(NoPeer{}).owedCursor.Available(static_cast<uint16>(Record(NoPeer{}).owed.size()), readSlot) == 0) {
+		if (Record(peer).owedCursor.Available(static_cast<uint16>(Record(peer).owed.size()), readSlot) == 0) {
 			return false;
 		}
 
-		value = Record(NoPeer{}).owed[readSlot];
-		tag = Record(NoPeer{}).owedTags[readSlot];
+		value = Record(peer).owed[readSlot];
+		tag = Record(peer).owedTags[readSlot];
 		return true;
 	}
 
 
-	void PopOwed() {
-		Record(NoPeer{}).owedCursor.Consume(static_cast<uint16>(Record(NoPeer{}).owed.size()), Record(NoPeer{}).owedCursor.ReadSlot(), 1);
+	void PopOwed(NoPeer peer) {
+		Record(peer).owedCursor.Consume(static_cast<uint16>(Record(peer).owed.size()), Record(peer).owedCursor.ReadSlot(), 1);
 	}
 
 
-	void PushOwed(uint16 value, uint8 tag) {
+	void PushOwed(NoPeer peer, uint16 value, uint8 tag) {
 		uint16 writeSlot = 0;
-		if (Record(NoPeer{}).owedCursor.Room(static_cast<uint16>(Record(NoPeer{}).owed.size()), writeSlot) == 0) {
+		if (Record(peer).owedCursor.Room(static_cast<uint16>(Record(peer).owed.size()), writeSlot) == 0) {
 			return;
 		}
 
-		Record(NoPeer{}).owed[writeSlot] = value;
-		Record(NoPeer{}).owedTags[writeSlot] = tag;
-		Record(NoPeer{}).owedCursor.Produce(static_cast<uint16>(Record(NoPeer{}).owed.size()), writeSlot, 1);
+		Record(peer).owed[writeSlot] = value;
+		Record(peer).owedTags[writeSlot] = tag;
+		Record(peer).owedCursor.Produce(static_cast<uint16>(Record(peer).owed.size()), writeSlot, 1);
 	}
 
 
 	// An acknowledgement of a data packet is taken when its tag is the tag of the sender's current session. A sync is never acknowledged
 	// this way: its acknowledgement carries the receiver's boot value (see ReceiveSyncAcknowledgement), so a sync slot is not settled here.
-	void ReceiveAcknowledgement(uint8 tag, uint16 sequence) {
-		if (tag != Record(NoPeer{}).tag) {
+	void ReceiveAcknowledgement(NoPeer peer, uint8 tag, uint16 sequence) {
+		if (tag != Record(peer).tag) {
 			return;
 		}
 
-		Slot* slot = FindPending(sequence);
+		Slot* slot = FindPending(peer,sequence);
 		if (slot != nullptr && !slot->sync) {
 			slot->state = SlotState::acked;
 		}
@@ -951,22 +957,22 @@ private:
 	// The acknowledgement of a sync names the plain tag of the sync and its number, and carries the receiver's boot value. It is taken while
 	// the sync waits: the session's tag becomes the one bound to that receiver, and the session is established (with InOrder, in Process,
 	// once the held packets have gone up: see HeldStore). An acknowledgement that finds no waiting sync changes nothing.
-	void ReceiveSyncAcknowledgement(uint8 tag, uint16 sequence, uint16 receiverBoot) {
-		if (tag != Record(NoPeer{}).tag) {
+	void ReceiveSyncAcknowledgement(NoPeer peer, uint8 tag, uint16 sequence, uint16 receiverBoot) {
+		if (tag != Record(peer).tag) {
 			return;
 		}
 
-		Slot* slot = FindPending(sequence);
+		Slot* slot = FindPending(peer,sequence);
 		if (slot == nullptr || !slot->sync) {
 			return;
 		}
 
 		slot->state = SlotState::acked;
-		Record(NoPeer{}).tag = ReliableWire::BoundTagOf(Record(NoPeer{}).bootValue, Record(NoPeer{}).counter, receiverBoot);
+		Record(peer).tag = ReliableWire::BoundTagOf(Record(peer).bootValue, Record(peer).counter, receiverBoot);
 		if constexpr (InOrder) {
-			Record(NoPeer{}).held.syncAcked = true;
+			Record(peer).held.syncAcked = true;
 		} else {
-			Record(NoPeer{}).established = true;
+			Record(peer).established = true;
 		}
 	}
 
@@ -974,33 +980,33 @@ private:
 	// A resync request names the session it refers to. One for another tag is not for this session, and is ignored. One for the current
 	// tag, while the session is established, means the peer lost the session: the packets waiting for acknowledgement are reset, and the next
 	// Send starts a session with a counter of its own.
-	void ReceiveResync(uint8 tag) {
-		if (!Record(NoPeer{}).established || tag != Record(NoPeer{}).tag) {
+	void ReceiveResync(NoPeer peer, uint8 tag) {
+		if (!Record(peer).established || tag != Record(peer).tag) {
 			return;
 		}
 
-		ResetSending();
+		ResetSending(peer);
 	}
 
 
 	// The peer lost the session of the sending side. The session is not established, the packets waiting for acknowledgement are
 	// reset, and the next Send starts a session with a counter of its own. A sync still waiting is dropped with no outcome: the session it
 	// would start is one the peer does not hold. The restart handler runs at the next Process.
-	void ResetSending() {
-		Record(NoPeer{}).established = false;
-		Record(NoPeer{}).newSession = true;
+	void ResetSending(NoPeer peer) {
+		Record(peer).established = false;
+		Record(peer).newSession = true;
 		if constexpr (InOrder) {
-			Record(NoPeer{}).held.syncAcked = false;
+			Record(peer).held.syncAcked = false;
 		}
 
-		for (Slot& slot : Record(NoPeer{}).slots) {
+		for (Slot& slot : Record(peer).slots) {
 			if (slot.state != SlotState::pending) {
 				continue;
 			}
 
 			if (slot.sync) {
 				slot.state = SlotState::free;
-				Record(NoPeer{}).inFlight--;
+				Record(peer).inFlight--;
 			} else {
 				slot.state = SlotState::reset;
 			}
@@ -1013,46 +1019,46 @@ private:
 	// A counter reply names the boot value and the counter the receiver holds. It is for this sender when the boot value is its own and no
 	// session of it is established, and when the held counter is not behind the sender's counter. The sender then drops the sync in flight
 	// and starts its next session after the held counter, so that the receiver takes that sync as newer. An established sender ignores it.
-	void ReceiveCounterReply(uint16 boot, uint8 counter) {
-		if (Record(NoPeer{}).established || !Record(NoPeer{}).bootGiven || boot != Record(NoPeer{}).bootValue) {
+	void ReceiveCounterReply(NoPeer peer, uint16 boot, uint8 counter) {
+		if (Record(peer).established || !Record(peer).bootGiven || boot != Record(peer).bootValue) {
 			return;
 		}
 
-		uint8 current = Record(NoPeer{}).newSession ? Record(NoPeer{}).nextCounter : Record(NoPeer{}).counter;
+		uint8 current = Record(peer).newSession ? Record(peer).nextCounter : Record(peer).counter;
 		if (static_cast<uint8>(counter - current) >= 128) {
 			return;
 		}
 
 		if constexpr (InOrder) {
-			Record(NoPeer{}).held.syncAcked = false;
+			Record(peer).held.syncAcked = false;
 		}
 
-		for (Slot& slot : Record(NoPeer{}).slots) {
+		for (Slot& slot : Record(peer).slots) {
 			if (slot.state == SlotState::pending && slot.sync) {
 				slot.state = SlotState::free;
-				Record(NoPeer{}).inFlight--;
+				Record(peer).inFlight--;
 			}
 		}
 
-		Record(NoPeer{}).nextCounter = static_cast<uint8>(counter + 1);
-		Record(NoPeer{}).newSession = true;
-		Record(NoPeer{}).needSync = true;
+		Record(peer).nextCounter = static_cast<uint8>(counter + 1);
+		Record(peer).newSession = true;
+		Record(peer).needSync = true;
 	}
 
 
 	// Opens the receiving side's session: the boot value and counter of the sender's session. The base starts at the sync's number, whatever
 	// it is, so the first data packet is the one after it. Nothing of the old session is kept.
-	void OpenSession(uint16 boot, uint8 counter, uint16 sequence) {
-		Record(NoPeer{}).open = true;
-		Record(NoPeer{}).heldBoot = boot;
-		Record(NoPeer{}).heldCounter = counter;
-		Record(NoPeer{}).receiveTag = ReliableWire::BoundTagOf(boot, counter, Record(NoPeer{}).bootValue);
-		Record(NoPeer{}).base = sequence;
-		Record(NoPeer{}).seen = 0;
-		Record(NoPeer{}).owesResync = false;
-		Record(NoPeer{}).owedCursor.Reset();
+	void OpenSession(NoPeer peer, uint16 boot, uint8 counter, uint16 sequence) {
+		Record(peer).open = true;
+		Record(peer).heldBoot = boot;
+		Record(peer).heldCounter = counter;
+		Record(peer).receiveTag = ReliableWire::BoundTagOf(boot, counter, Record(peer).bootValue);
+		Record(peer).base = sequence;
+		Record(peer).seen = 0;
+		Record(peer).owesResync = false;
+		Record(peer).owedCursor.Reset();
 		if constexpr (InOrder) {
-			Record(NoPeer{}).held.head = 0;
+			Record(peer).held.head = 0;
 		}
 	}
 
@@ -1062,30 +1068,30 @@ private:
 	// and the restart runs. With no session held, nothing is reset here: the reset comes with the resync of the first refused packet. A
 	// sync of the held counter is a copy of the held session's sync: it is acknowledged again. A sync of an older counter is stale: it is
 	// ignored and not acknowledged. Returns true when the session was opened.
-	bool ReceiveSync(uint16 boot, uint8 counter, uint16 sequence) {
-		if (Record(NoPeer{}).open && boot == Record(NoPeer{}).heldBoot) {
-			uint8 distance = static_cast<uint8>(counter - Record(NoPeer{}).heldCounter);
+	bool ReceiveSync(NoPeer peer, uint16 boot, uint8 counter, uint16 sequence) {
+		if (Record(peer).open && boot == Record(peer).heldBoot) {
+			uint8 distance = static_cast<uint8>(counter - Record(peer).heldCounter);
 			if (distance == 0) {
-				OweSyncAcknowledgement(sequence, ReliableWire::TagOf(boot, counter));
+				OweSyncAcknowledgement(peer,sequence, ReliableWire::TagOf(boot, counter));
 				return false;
 			}
 
 			if (distance >= 128) {
-				Record(NoPeer{}).owesCounter = true;
+				Record(peer).owesCounter = true;
 				return false;
 			}
 		}
 
-		if (Record(NoPeer{}).open) {
-			if (boot != Record(NoPeer{}).heldBoot) {
+		if (Record(peer).open) {
+			if (boot != Record(peer).heldBoot) {
 				// The peer rebooted, so the session of our packets is gone at the peer too: they are reset here, at once.
-				ResetSending();
+				ResetSending(peer);
 			} else {
 				ReportRestart();
 			}
 		}
 
-		OpenSession(boot, counter, sequence);
+		OpenSession(peer,boot, counter, sequence);
 		return true;
 	}
 
@@ -1093,61 +1099,61 @@ private:
 	// Receiving side. Returns true when the packet is a data packet that goes up: inside the window, and not a duplicate. A sync is never
 	// passed up. Each packet first moves the base to the sender's base when that is newer, so the window follows what the sender settled.
 	// With InOrder a data packet inside the window is held instead (see HoldPacket), and it goes up from Process.
-	bool ReceiveSequenced(uint8 tag, uint16 sequence, uint8 delta, bool sync, uint16 boot, uint8 counter,
+	bool ReceiveSequenced(NoPeer peer, uint8 tag, uint16 sequence, uint8 delta, bool sync, uint16 boot, uint8 counter,
 		[[maybe_unused]] std::span<const uint8> payload) {
 		uint16 mask = Mask();
-		if (sync && !ReceiveSync(boot, counter, sequence)) {
+		if (sync && !ReceiveSync(peer,boot, counter, sequence)) {
 			return false;
 		}
 
 		// A sync has just opened the session with its own tag, which is checked against its boot value and counter in Take.
-		if (!sync && (!Record(NoPeer{}).open || tag != Record(NoPeer{}).receiveTag)) {
-			Record(NoPeer{}).owesResync = true;
-			Record(NoPeer{}).resyncTag = tag;
+		if (!sync && (!Record(peer).open || tag != Record(peer).receiveTag)) {
+			Record(peer).owesResync = true;
+			Record(peer).resyncTag = tag;
 			return false;
 		}
 
 		uint16 senderBase = static_cast<uint16>((sequence - delta) & mask);
-		uint16 moved = static_cast<uint16>((senderBase - Record(NoPeer{}).base) & mask);
+		uint16 moved = static_cast<uint16>((senderBase - Record(peer).base) & mask);
 		if (moved != 0 && moved < ((mask >> 1) + 1)) {
-			MoveBase(senderBase);
+			MoveBase(peer,senderBase);
 		}
 
-		uint16 ahead = static_cast<uint16>((sequence - Record(NoPeer{}).base) & mask);
+		uint16 ahead = static_cast<uint16>((sequence - Record(peer).base) & mask);
 		if (ahead < options.window && ahead < WindowCapacity) {
 			if constexpr (InOrder) {
 				if (!sync) {
-					return HoldPacket(ahead, payload);
+					return HoldPacket(peer,ahead, payload);
 				}
 			}
 
 			if (sync) {
-				OweSyncAcknowledgement(sequence, tag);
+				OweSyncAcknowledgement(peer,sequence, tag);
 			} else {
-				PushOwed(sequence, tag);
+				PushOwed(peer,sequence, tag);
 			}
 
 			if constexpr (TracksAhead) {
 				uint32 bit = 1u << ahead;
-				if ((Record(NoPeer{}).seen & bit) != 0) {
+				if ((Record(peer).seen & bit) != 0) {
 					return false;
 				}
 
 				if (ahead == 0) {
-					AdvanceBase();
+					AdvanceBase(peer);
 				} else {
-					Record(NoPeer{}).seen |= bit;
+					Record(peer).seen |= bit;
 				}
 			} else {
-				AdvanceBase();
+				AdvanceBase(peer);
 			}
 
 			return !sync;
 		}
 
-		uint16 behind = static_cast<uint16>((Record(NoPeer{}).base - sequence) & mask);
+		uint16 behind = static_cast<uint16>((Record(peer).base - sequence) & mask);
 		if (behind >= 1 && behind <= options.window) {
-			PushOwed(sequence, tag);
+			PushOwed(peer,sequence, tag);
 		}
 
 		return false;
@@ -1156,39 +1162,39 @@ private:
 
 	// The base moves forward to target. The numbers below it are settled at the sender, so they are dropped from the window. With InOrder
 	// the held packets below the target are dropped as well: the sender has given them up, so they are not acknowledged and do not go up.
-	void MoveBase(uint16 target) {
+	void MoveBase(NoPeer peer, uint16 target) {
 		if constexpr (InOrder) {
-			uint16 shift = static_cast<uint16>((target - Record(NoPeer{}).base) & Mask());
-			Record(NoPeer{}).seen = shift >= 32 ? 0 : (Record(NoPeer{}).seen >> shift);
-			Record(NoPeer{}).base = target;
-			Record(NoPeer{}).held.head = static_cast<uint8>((static_cast<std::size_t>(Record(NoPeer{}).held.head) + shift) % WindowCapacity);
+			uint16 shift = static_cast<uint16>((target - Record(peer).base) & Mask());
+			Record(peer).seen = shift >= 32 ? 0 : (Record(peer).seen >> shift);
+			Record(peer).base = target;
+			Record(peer).held.head = static_cast<uint8>((static_cast<std::size_t>(Record(peer).held.head) + shift) % WindowCapacity);
 		} else if constexpr (TracksAhead) {
-			uint16 shift = static_cast<uint16>((target - Record(NoPeer{}).base) & Mask());
-			Record(NoPeer{}).seen = shift >= 32 ? 0 : (Record(NoPeer{}).seen >> shift);
-			Record(NoPeer{}).base = target;
-			if ((Record(NoPeer{}).seen & 1u) != 0) {
-				AdvanceBase();
+			uint16 shift = static_cast<uint16>((target - Record(peer).base) & Mask());
+			Record(peer).seen = shift >= 32 ? 0 : (Record(peer).seen >> shift);
+			Record(peer).base = target;
+			if ((Record(peer).seen & 1u) != 0) {
+				AdvanceBase(peer);
 			}
 		} else {
-			Record(NoPeer{}).base = target;
+			Record(peer).base = target;
 		}
 	}
 
 
 	// The lowest number is received: the base moves past it, and past every following number that is already received.
-	void AdvanceBase() {
+	void AdvanceBase(NoPeer peer) {
 		uint16 mask = Mask();
-		Record(NoPeer{}).base = static_cast<uint16>((Record(NoPeer{}).base + 1) & mask);
+		Record(peer).base = static_cast<uint16>((Record(peer).base + 1) & mask);
 		if constexpr (TracksAhead) {
-			Record(NoPeer{}).seen >>= 1;
-			while ((Record(NoPeer{}).seen & 1u) != 0) {
-				Record(NoPeer{}).base = static_cast<uint16>((Record(NoPeer{}).base + 1) & mask);
-				Record(NoPeer{}).seen >>= 1;
+			Record(peer).seen >>= 1;
+			while ((Record(peer).seen & 1u) != 0) {
+				Record(peer).base = static_cast<uint16>((Record(peer).base + 1) & mask);
+				Record(peer).seen >>= 1;
 			}
 		}
 
 		if constexpr (InOrder) {
-			Record(NoPeer{}).held.head = static_cast<uint8>((Record(NoPeer{}).held.head + 1) % WindowCapacity);
+			Record(peer).held.head = static_cast<uint8>((Record(peer).held.head + 1) % WindowCapacity);
 		}
 	}
 
@@ -1196,40 +1202,40 @@ private:
 	// In order: keeps a data packet inside the window until the packets below it have gone up. It is acknowledged when it goes up, so an
 	// acknowledgement means the packet was passed up. A copy of a held packet is not kept again. A payload larger than PayloadCapacity is
 	// not kept and not acknowledged.
-	bool HoldPacket(uint16 ahead, std::span<const uint8> payload) {
+	bool HoldPacket(NoPeer peer, uint16 ahead, std::span<const uint8> payload) {
 		uint32 bit = 1u << ahead;
-		if (payload.size() > PayloadCapacity || (Record(NoPeer{}).seen & bit) != 0) {
+		if (payload.size() > PayloadCapacity || (Record(peer).seen & bit) != 0) {
 			return false;
 		}
 
-		std::size_t slot = (static_cast<std::size_t>(Record(NoPeer{}).held.head) + ahead) % WindowCapacity;
-		CopyBytes(Record(NoPeer{}).held.payloads[slot].data(), payload.data(), payload.size());
-		Record(NoPeer{}).held.lengths[slot] = static_cast<uint16>(payload.size());
-		Record(NoPeer{}).seen |= bit;
+		std::size_t slot = (static_cast<std::size_t>(Record(peer).held.head) + ahead) % WindowCapacity;
+		CopyBytes(Record(peer).held.payloads[slot].data(), payload.data(), payload.size());
+		Record(peer).held.lengths[slot] = static_cast<uint16>(payload.size());
+		Record(peer).seen |= bit;
 		return false;
 	}
 
 
 	// In order: the base moves past the held packet at the base, which has gone up. The packet and its slot are then free.
-	void ShiftBase() {
-		Record(NoPeer{}).base = static_cast<uint16>((Record(NoPeer{}).base + 1) & Mask());
-		Record(NoPeer{}).seen >>= 1;
-		Record(NoPeer{}).held.head = static_cast<uint8>((Record(NoPeer{}).held.head + 1) % WindowCapacity);
+	void ShiftBase(NoPeer peer) {
+		Record(peer).base = static_cast<uint16>((Record(peer).base + 1) & Mask());
+		Record(peer).seen >>= 1;
+		Record(peer).held.head = static_cast<uint8>((Record(peer).held.head + 1) % WindowCapacity);
 	}
 
 
 	// In order: passes up the held packets from the base on, in sequence, while the base is held. Each one that goes up is acknowledged. A
 	// packet the outbox refuses stays held, and the next Process tries it again. The base stops at the first number that is not held: the
 	// sender's next packet moves the base past a gap it has given up. Returns false when the outbox refused a packet.
-	bool ReleaseInOrder(const Outbox& outbox) {
-		while ((Record(NoPeer{}).seen & 1u) != 0) {
-			std::span<const uint8> payload(Record(NoPeer{}).held.payloads[Record(NoPeer{}).held.head].data(), Record(NoPeer{}).held.lengths[Record(NoPeer{}).held.head]);
+	bool ReleaseInOrder(NoPeer peer, const Outbox& outbox) {
+		while ((Record(peer).seen & 1u) != 0) {
+			std::span<const uint8> payload(Record(peer).held.payloads[Record(peer).held.head].data(), Record(peer).held.lengths[Record(peer).held.head]);
 			if (outbox.Deliver(payload) != ResultStatus::ok) {
 				return false;
 			}
 
-			PushOwed(Record(NoPeer{}).base, Record(NoPeer{}).receiveTag);
-			ShiftBase();
+			PushOwed(peer,Record(peer).base, Record(peer).receiveTag);
+			ShiftBase(peer);
 		}
 
 		return true;
@@ -1238,9 +1244,9 @@ private:
 
 	// Whether a packet numbered next would lie a window or more after an unsettled packet. The sender sends only inside one window, so
 	// the receiver's window covers every packet in flight.
-	bool SpanExceeded(uint16 next) const {
+	bool SpanExceeded(NoPeer peer, uint16 next) const {
 		uint16 mask = Mask();
-		for (const Slot& slot : Record(NoPeer{}).slots) {
+		for (const Slot& slot : Record(peer).slots) {
 			if (slot.state == SlotState::pending && static_cast<uint16>((next - slot.sequence) & mask) >= options.window) {
 				return true;
 			}
@@ -1252,19 +1258,19 @@ private:
 
 	// Reports the packets acknowledged or reset, and frees their slots. The handler runs ahead of the slot being freed, so the payload it
 	// is given stays in place during the call.
-	void SettleSlots() {
-		for (Slot& slot : Record(NoPeer{}).slots) {
+	void SettleSlots(NoPeer peer) {
+		for (Slot& slot : Record(peer).slots) {
 			if (slot.state == SlotState::acked) {
-				Settle(slot, ResultStatus::ok);
+				Settle(peer,slot, ResultStatus::ok);
 			} else if (slot.state == SlotState::reset) {
-				Settle(slot, ResultStatus::reset);
+				Settle(peer,slot, ResultStatus::reset);
 			}
 		}
 	}
 
 
 	// A sync has no outcome: it carries no packet of the application.
-	void Settle(Slot& slot, ResultStatus status) {
+	void Settle(NoPeer peer, Slot& slot, ResultStatus status) {
 		if constexpr (HoldsHandler(options.outcomeFn)) {
 			if (!slot.sync) {
 				Outcome outcome{status, slot.sequence, slot.attempts,
@@ -1274,7 +1280,7 @@ private:
 		}
 
 		slot.state = SlotState::free;
-		Record(NoPeer{}).inFlight--;
+		Record(peer).inFlight--;
 	}
 
 
@@ -1282,60 +1288,60 @@ private:
 	// that is sent again keeps its counter. The sync is sent in this Process, through RunTimers, at once. The sync has the first number of
 	// the boot, masked to the sequence width, and the data of the session starts after it. So a late acknowledgement of another boot's sync
 	// does not name it.
-	void StartSync() {
-		if (!Record(NoPeer{}).needSync || SyncInFlight()) {
+	void StartSync(NoPeer peer) {
+		if (!Record(peer).needSync || SyncInFlight(peer)) {
 			return;
 		}
 
-		Slot* slot = FindFree();
+		Slot* slot = FindFree(peer);
 		if (slot == nullptr) {
 			return;
 		}
 
-		if (Record(NoPeer{}).newSession) {
-			Record(NoPeer{}).counter = Record(NoPeer{}).nextCounter;
-			Record(NoPeer{}).nextCounter = static_cast<uint8>(Record(NoPeer{}).nextCounter + 1);
-			Record(NoPeer{}).tag = ReliableWire::TagOf(Record(NoPeer{}).bootValue, Record(NoPeer{}).counter);
-			Record(NoPeer{}).newSession = false;
+		if (Record(peer).newSession) {
+			Record(peer).counter = Record(peer).nextCounter;
+			Record(peer).nextCounter = static_cast<uint8>(Record(peer).nextCounter + 1);
+			Record(peer).tag = ReliableWire::TagOf(Record(peer).bootValue, Record(peer).counter);
+			Record(peer).newSession = false;
 		}
 
-		Record(NoPeer{}).needSync = false;
-		uint16 number = static_cast<uint16>(ReliableWire::FirstOf(Record(NoPeer{}).bootValue) & Mask());
-		Record(NoPeer{}).nextSequence = static_cast<uint16>((number + 1) & Mask());
+		Record(peer).needSync = false;
+		uint16 number = static_cast<uint16>(ReliableWire::FirstOf(Record(peer).bootValue) & Mask());
+		Record(peer).nextSequence = static_cast<uint16>((number + 1) & Mask());
 		slot->sequence = number;
 		slot->length = 0;
 		slot->sync = true;
 		slot->attempts = 0;
 		slot->dueUs = lastNowUs;
 		slot->state = SlotState::pending;
-		Record(NoPeer{}).inFlight++;
+		Record(peer).inFlight++;
 	}
 
 
 	// Sends the owed acknowledgement of a sync: the flags, the tag and number of the sync, and the boot value of this receiver. It is sent
 	// alone, and kept until the link takes it.
-	void FlushSyncAcknowledgement(const Outbox& outbox) {
-		if (!Record(NoPeer{}).owesSyncAck) {
+	void FlushSyncAcknowledgement(NoPeer peer, const Outbox& outbox) {
+		if (!Record(peer).owesSyncAck) {
 			return;
 		}
 
-		std::array<uint8, 6> reply = {static_cast<uint8>(ControlFlag | AcknowledgesFlag), Record(NoPeer{}).syncAckTag, 0, 0, 0, 0};
-		PutSequence(reply.data() + 2, Record(NoPeer{}).syncAckSequence);
-		PutLe16(reply.data() + 2 + SeqBytes(), Record(NoPeer{}).bootValue);
+		std::array<uint8, 6> reply = {static_cast<uint8>(ControlFlag | AcknowledgesFlag), Record(peer).syncAckTag, 0, 0, 0, 0};
+		PutSequence(reply.data() + 2, Record(peer).syncAckSequence);
+		PutLe16(reply.data() + 2 + SeqBytes(), Record(peer).bootValue);
 		std::size_t length = 4 + SeqBytes();
 		// A busy outbox, and one that answers noConnection while the connection is down under Fail, keep the acknowledgement owed (see Outbox).
 		ResultStatus status = outbox.Send(std::span<const uint8>(reply.data(), length));
 		if (status != ResultStatus::busy && status != ResultStatus::noConnection) {
-			Record(NoPeer{}).owesSyncAck = false;
+			Record(peer).owesSyncAck = false;
 		}
 	}
 
 
 	// Sends the owed acknowledgements, each alone, and stops at the first one the link refuses.
-	void FlushAcknowledgements(const Outbox& outbox) {
+	void FlushAcknowledgements(NoPeer peer, const Outbox& outbox) {
 		uint16 ack = 0;
 		uint8 ackTag = 0;
-		while (PeekOwed(ack, ackTag)) {
+		while (PeekOwed(peer,ack, ackTag)) {
 			Fields fields{};
 			fields.flags = static_cast<uint8>(ControlFlag | AcknowledgesFlag);
 			fields.ackTag = ackTag;
@@ -1346,7 +1352,7 @@ private:
 				return;
 			}
 
-			PopOwed();
+			PopOwed(peer);
 		}
 	}
 
@@ -1354,19 +1360,19 @@ private:
 	// Sends the resends that are due. A packet that has used its tries is reported as retryExhausted at its timeout. A sync that has used
 	// its tries is dropped without an outcome: the next Send starts the session again, with the same counter. A data packet that is due is
 	// first offered to the layer above when it declares DeliveryWanted: one it does not want is not sent, and its outcome is operationCancelled.
-	void RunTimers(uint32 nowUs, const Outbox& outbox) {
+	void RunTimers(NoPeer peer, uint32 nowUs, const Outbox& outbox) {
 		uint16 base = 0;
 		if constexpr (resendsWanted) {
-			base = SenderBase();
+			base = SenderBase(peer);
 		}
 
 		for (std::size_t index = 0; index < WindowCapacity; index++) {
 			Slot* found = nullptr;
 			if constexpr (resendsWanted) {
 				// The packets are visited in the order of their numbers from the sender's base, the order they were given in.
-				found = FindPending(static_cast<uint16>((base + index) & Mask()));
+				found = FindPending(peer,static_cast<uint16>((base + index) & Mask()));
 			} else {
-				found = &Record(NoPeer{}).slots[index];
+				found = &Record(peer).slots[index];
 			}
 
 			if (found == nullptr || found->state != SlotState::pending || !Ticks::Reached(nowUs, found->dueUs)) {
@@ -1377,9 +1383,9 @@ private:
 			if (slot.attempts > options.retries) {
 				if (slot.sync) {
 					slot.state = SlotState::free;
-					Record(NoPeer{}).inFlight--;
+					Record(peer).inFlight--;
 				} else {
-					Settle(slot, ResultStatus::retryExhausted);
+					Settle(peer,slot, ResultStatus::retryExhausted);
 				}
 
 				continue;
@@ -1388,12 +1394,12 @@ private:
 			if constexpr (HoldsHandler(options.wantedFn)) {
 				std::span<const uint8> payload(slot.bytes.data() + header, slot.length);
 				if (!slot.sync && !(*options.wantedFn)(OwnerValue(), payload)) {
-					Settle(slot, ResultStatus::operationCancelled);
+					Settle(peer,slot, ResultStatus::operationCancelled);
 					continue;
 				}
 			}
 
-			if (!Transmit(slot, outbox)) {
+			if (!Transmit(peer,slot, outbox)) {
 				continue;
 			}
 
@@ -1413,20 +1419,20 @@ private:
 
 	// Sends a slot's packet again, with its header rebuilt: an acknowledgement owed to the peer rides on it. Returns false when the
 	// link's queue is full; the slot is then tried again in the next Process.
-	bool Transmit(Slot& slot, const Outbox& outbox) {
+	bool Transmit(NoPeer peer, Slot& slot, const Outbox& outbox) {
 		Fields fields{};
 		fields.flags = static_cast<uint8>(SequencedFlag | (slot.sync ? SyncFlag : 0));
-		fields.tag = Record(NoPeer{}).tag;
+		fields.tag = Record(peer).tag;
 		fields.sequence = slot.sequence;
-		fields.delta = BaseDelta(slot.sequence);
+		fields.delta = BaseDelta(peer, slot.sequence);
 		if (slot.sync) {
-			fields.boot = Record(NoPeer{}).bootValue;
-			fields.counter = Record(NoPeer{}).counter;
+			fields.boot = Record(peer).bootValue;
+			fields.counter = Record(peer).counter;
 		}
 
 		uint16 ack = 0;
 		uint8 ackTag = 0;
-		bool piggyback = PeekOwed(ack, ackTag);
+		bool piggyback = PeekOwed(peer,ack, ackTag);
 		if (piggyback) {
 			fields.flags = static_cast<uint8>(fields.flags | AcknowledgesFlag);
 			fields.ackTag = ackTag;
@@ -1447,7 +1453,7 @@ private:
 		}
 
 		if (piggyback) {
-			PopOwed();
+			PopOwed(peer);
 		}
 
 		return true;
