@@ -1,11 +1,11 @@
-// Smallest arm, Cortex-M4 (single-precision FPU): two revolute joints, forward kinematics and Jacobian at one configuration.
+// Smallest arm, Cortex-M4 (single-precision FPU): two revolute joints in the standard convention, forward kinematics and Jacobian at one configuration.
 #include <Utilities/Math/Robotics/Arm/Arm.h>
 
 
 using Planar = Robotics::Arm<+[] {
 	return Robotics::ArmBuilder<float>()
-		.Modified()
-		.Revolute(0.0f, 0.0f, 0.0f, 0.0f)
+		.Standard()
+		.Revolute(1.0f, 0.0f, 0.0f, 0.0f)
 		.Revolute(1.0f, 0.0f, 0.0f, 0.0f);
 }>;
 

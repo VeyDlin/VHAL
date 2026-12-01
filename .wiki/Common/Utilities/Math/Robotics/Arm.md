@@ -1,13 +1,17 @@
 # Arm
 
 `Common/Utilities/Math/Robotics/Arm/Arm.h`: the forward kinematics, the geometric Jacobian and the damped least squares inverse
-kinematics of a serial arm from its Denavit-Hartenberg parameters, in the modified (Craig) convention. Units: metres, and angles and
-revolute variables in turns (one turn is 2 pi radians). The number type is `float` or `double`. Up to six joints, revolute or prismatic.
-
-The standard convention is not in this version (see the notes at the end).
+kinematics of a serial arm from its Denavit-Hartenberg parameters, in the modified (Craig) or the standard (distal) convention, chosen by
+the builder. Units: metres, and angles and revolute variables in turns (one turn is 2 pi radians). The number type is `float` or
+`double`. Up to six joints, revolute or prismatic.
 
 ## Sources
 
+- The standard convention: Kuchenbecker, K. J., "MEAM 520: Denavit-Hartenberg (DH)", Lecture 5, University of Pennsylvania, MEAM
+  Department, 2012, p. 15, the transform `A_i = Rot_z(theta_i) Trans_z(d_i) Trans_x(a_i) Rot_x(alpha_i)` and its matrix, and p. 14, the
+  four parameters (as restated there, citing Denavit and Hartenberg 1955, "A kinematic notation for lower-pair mechanisms based on
+  matrices"). The source's indices are used: `d_i` and `theta_i` are on `z_{i-1}`. Read as the source file of this track, not from the
+  original paper.
 - The modified convention: the parameters are assigned as in Armstrong, Khatib and Burdick (1986), section 6 and Table A1 of the
   paper (the convention, `alpha_{i-1}` and `a_{i-1}` in row `i`). The geometric definition of the modified parameters (the transverse
   vector normal to one of the two joint axes, the joint axis `z_i` of frame `i`) is in NASA Technical Paper 2585 (1986), section
@@ -36,11 +40,21 @@ joint is
 The pose is `T_1 T_2 ... T_N`. The last frame's origin lies on the last joint's axis, so a tip that is offset from that axis needs a
 row of its own. The planar arm of the examples below has its tip on the third frame.
 
+The standard convention (`Standard()`) is the other choice of the table. Its transform of joint `i` is
+
+    T_i = Rz(theta + q) Tz(d) Tx(a) Rx(alpha)        revolute, q in turns
+    T_i = Rz(theta) Tz(d + q) Tx(a) Rx(alpha)        prismatic, q in metres
+
+with the joint's axis the `z` axis of the frame before the joint, so a planar two-link arm needs two rows (its tip is the origin of the
+second frame). The two conventions describe the same chains: the regrouping of the standard product into the modified rows is in the
+section "Standard and modified" below.
+
 ## Builder
 
 `Robotics::ArmBuilder<T>` (`T` is `float` or `double`):
 
-- `Modified()` is required. A configuration without it is refused: `Arm: Convention is required`.
+- One of `Modified()` or `Standard()` is required. A configuration without either is refused: `Arm: Convention is required`. Both is
+  refused: `Arm: Modified and Standard are exclusive`.
 - `Revolute(a, alpha, d, theta)` and `Prismatic(a, alpha, d, theta)` add one joint row, in order from the base. `a` and `d` are
   metres, `alpha` and `theta` are turns.
 - One to six joints. Seven or more: `Arm: at most six joints`.
@@ -163,7 +177,7 @@ void Tick(Planar& planar, ColumnVector<3, float>& q, const Matrix<4, 4, float>& 
 
 ## Smallest and largest
 
-Smallest: two revolute joints, forward kinematics and Jacobian at one configuration.
+Smallest: two revolute joints in the standard convention, forward kinematics and Jacobian at one configuration.
 
 ```cpp
 #include <Utilities/Math/Robotics/Arm/Arm.h>
@@ -171,8 +185,8 @@ Smallest: two revolute joints, forward kinematics and Jacobian at one configurat
 
 using Planar = Robotics::Arm<+[] {
 	return Robotics::ArmBuilder<float>()
-		.Modified()
-		.Revolute(0.0f, 0.0f, 0.0f, 0.0f)
+		.Standard()
+		.Revolute(1.0f, 0.0f, 0.0f, 0.0f)
 		.Revolute(1.0f, 0.0f, 0.0f, 0.0f);
 }>;
 
@@ -192,8 +206,24 @@ void Use() {
 }
 ```
 
-Turns on: two revolute joints, the Jacobian of the tip; the second joint is one metre from the first. Without the inverse kinematics it has
-no `Solve`, `SetDamping` or limits, so it costs the forward kinematics and the Jacobian only.
+Turns on: two revolute joints, the Jacobian of the tip; each link is one metre. Without the inverse kinematics it has no `Solve`,
+`SetDamping` or limits, so it costs the forward kinematics and the Jacobian only. At `q = (0.1, 0.2)` the tip is
+`(cos(2 pi 0.1) + cos(2 pi 0.3), sin(2 pi 0.1) + sin(2 pi 0.3))`.
+
+The same planar arm in the modified convention, for comparison: it needs a third row, since its last frame sits on the last joint axis
+(the tip is on the third frame, which is the second link). The `Planar` of the inverse kinematics example below is that form.
+
+## Standard and modified
+
+Tx(a) and Rx(alpha) about the same x axis commute, so the standard product `S_1 ... S_N` is the modified product of `N + 1` rows (a
+derivation of this track, from the two transforms above):
+
+- row 1: `(a = 0, alpha = 0, d = d_1, theta = theta_1)`;
+- row `j`, for `j = 2 .. N`: `(a = a_{j-1}, alpha = alpha_{j-1}, d = d_j, theta = theta_j)`;
+- row `N + 1`: `(a = a_N, alpha = alpha_N, d = 0, theta = 0)`, with its variable fixed at zero.
+
+A standard chain and this regrouped modified table give the same pose at the same variables (the last at zero), and the same first `N`
+Jacobian columns, since each joint is the same line in the base frame. The test `TestArmStandard` checks both on a three-joint chain.
 
 ## Tests
 
@@ -219,8 +249,13 @@ longer factors); removing the joint clamp fails the joint limit test; swapping t
 fails the pose test. `TestArm` and `TestArmTable` also fail on the revolute column without its `2 pi` factor and on the sign of the
 twist in the transform.
 
-Compile-fail snippets (`.test/BuilderErrors`): no convention; seven joints; `StepLimit` without `InverseKinematics`; `SetDamping` without
-`InverseKinematics`.
+`Robotics/.test/TestArmStandard.cpp`: the standard planar two-link arm against the closed form (both conventions: the modified one with its
+third row), one standard row at `q = 0` against the matrix of its transform by hand, and the regrouping of a three-joint standard chain
+against the four-row modified table, in the pose and in the Jacobian (bound 1e-12 each). Teeth (each run and reverted): the rotation
+entry without `cos(alpha)` fails 13 checks; the Jacobian taken from the frame after the joint, instead of the one before, fails 18.
+
+Compile-fail snippets (`.test/BuilderErrors`): no convention; both conventions; seven joints; `StepLimit` without `InverseKinematics`;
+`SetDamping` without `InverseKinematics`.
 
 ## Cost
 
@@ -231,14 +266,14 @@ pose inverse kinematics.
 
 | Configuration | Cortex-M4 text (bytes) | Cortex-M0+ text (bytes) |
 |---|---|---|
-| Smallest (two joints, forward kinematics and Jacobian) | 1276 | 3332 |
-| Typical (three joints, position inverse kinematics, float) | 2204 | 5180 |
+| Smallest (two joints, standard, forward kinematics and Jacobian) | 1284 | 3340 |
+| Typical (three joints, position inverse kinematics, float) | 2200 | 5176 |
 | Largest (six joints, limits, pose inverse kinematics, step limit, double) | 14912 | 20828 |
 
 ## Notes
 
-- The standard convention is deferred: its source is not read. A `Standard()` call is refused at compile time until it is (the message
-  and the compile-fail snippet are part of the standard convention's change).
+- The standard convention's source is the one of the Sources section (the lecture's pages 14 and 15); the other sources listed in the
+  track's notes were not read and are not cited.
 - The tolerances are compile-time constants (`1e-5`); the damping is run-time (`SetDamping`).
 - The Jacobian's angular rows are in turns per turn; a program that needs radians multiplies them by `2 pi`. The task error's orientation
   is in turns for the same reason.

@@ -5,7 +5,7 @@ configured has no code in the image. Units are metres and seconds; angles and an
 
 | Block | Page | Does |
 |---|---|---|
-| `Arm` | [Arm](Arm.md) | The forward kinematics, the geometric Jacobian and the damped least squares inverse kinematics of a serial arm from its Denavit-Hartenberg parameters, modified convention, up to six joints; joint limits and a step limit |
+| `Arm` | [Arm](Arm.md) | The forward kinematics, the geometric Jacobian and the damped least squares inverse kinematics of a serial arm from its Denavit-Hartenberg parameters, modified or standard convention, up to six joints; joint limits and a step limit |
 | `DifferentialDrive` | [DifferentialDrive](DifferentialDrive.md) | The odometry of a two-wheeled vehicle, midpoint or exact arc integration |
 | `Spline::Cubic` | [CubicSpline](CubicSpline.md) | An interpolating cubic through knots, with one of three end conditions; the tridiagonal solve is `Spline/Thomas.h` |
 | `Spline::QuinticSegment` | [Splines](Splines.md) | A point-to-point quintic with position, velocity and acceleration at both ends; a plain class |
