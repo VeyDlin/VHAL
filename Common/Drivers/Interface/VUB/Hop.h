@@ -9,7 +9,9 @@
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace VUB {
 
@@ -117,6 +119,31 @@ public:
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
 	[[no_unique_address]] State<countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<highWater, HighWaterState, 15> highWaterState;
+};
+
+
+// The hop state of one block of a chain: a port gives a HopState of its own chain, typed by the port's link; any other block gives none.
+template<typename Entry, bool IsPort = (Entry::kind == BlockKind::port)>
+struct PortStateEntry {
+	using type = std::tuple<>;
+};
+
+
+template<typename Entry>
+struct PortStateEntry<Entry, true> {
+	using type = std::tuple<HopState<Entry::BlockType::make>>;
+};
+
+
+// The hop states of the ports of a chain, in port order (design 7.3, option B). The stack keeps this tuple as its runtime storage. A chain
+// without ports has an empty tuple, and a chain's builder value never holds it (the states are not constants).
+template<typename Tuple>
+struct PortStatesOf;
+
+
+template<typename... Entries>
+struct PortStatesOf<std::tuple<Entries...>> {
+	using type = decltype(std::tuple_cat(std::declval<typename PortStateEntry<Entries>::type>()...));
 };
 
 

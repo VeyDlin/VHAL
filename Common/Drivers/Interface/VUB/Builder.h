@@ -483,6 +483,15 @@ concept BuildablePolicy = requires {
 // with a constexpr value of the options. The settings methods return the same type. Policy is the memory policy of the stack's storage
 // (see Memory); the entries and the settings do not depend on it.
 //
+// The block of a port: the function that makes the port's hop. The stack reads make to type the port's state (Hop.h), and Hop is the chain
+// that make returns, so the builder checks the hop without a second call.
+template<auto (*Make)()>
+struct PortMake {
+	static constexpr auto make = Make;
+	using Hop = decltype(Make());
+};
+
+
 // Options of a block that come after it: the builder can read and replace the options of its last block with LastOptions and
 // WithLastOptions. A sugar method for a built-in block checks the block with LastIs and then sets the options, so for example
 // Retries(n) after Reliable() is a method on the builder that calls WithLastOptions. A user block gets the same by its type alone.
@@ -515,13 +524,13 @@ public:
 
 
 	// One port of a chain with an address: one hop, which is the chain that Make returns (design 2.3). A port holds hop blocks only, and
-	// the chain has an address above its ports.
+	// the chain has an address above its ports. The entry records Make (PortMake), so the stack types the port's state from it.
 	template<auto (*Make)()>
-	constexpr Builder<Policy, Entries..., BlockEntry<BlockKind::port, decltype(Make()), None>> Port() const {
+	constexpr Builder<Policy, Entries..., BlockEntry<BlockKind::port, PortMake<Make>, None>> Port() const {
 		using Hop = decltype(Make());
 		Require<"VUB: a port needs an address above it: add Address<...>() before the ports">(AddressCount() == 1);
 		Require<"VUB: a port holds one hop: a layer above the address is end to end and goes above Address()">(Hop::HopBlocksOnly());
-		return Append(BlockEntry<BlockKind::port, Hop, None>{});
+		return Append(BlockEntry<BlockKind::port, PortMake<Make>, None>{});
 	}
 
 
