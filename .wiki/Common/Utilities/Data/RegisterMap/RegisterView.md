@@ -6,6 +6,10 @@ The entries a Modbus server serves: holding registers, input registers, coils an
 The view owns no storage. Each entry points at a user variable with static storage, or at functions that read and write a
 value.
 
+> **Note.** `RegisterView` is the Modbus shorthand. It is `ModbusView` of a `RegisterMap` built with the Modbus builder, and the
+> two are the same template. The universal form, with the device and shared forms, the binding and the typed access by id, is
+> on [RegisterMap](RegisterMap). The address API of the view is on [ModbusView](../../../Drivers/Interface/Modbus/ModbusView).
+
 ```cpp
 extern uint16 setpoint;
 extern bool relayState;

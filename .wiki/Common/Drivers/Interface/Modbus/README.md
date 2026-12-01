@@ -14,6 +14,8 @@ Stage 1 has the RTU framer only. A TCP or ASCII framer plugs in at the same plac
 | Transport (line, timing, direction) | `Transport.h` (concept), `RTU/RtuTransport.h` | [RtuTransport](RTU/RtuTransport) |
 | Client | `ModbusClient.h` | [ModbusClient](ModbusClient) |
 | Server | `ModbusServer.h` | [ModbusServer](ModbusServer) |
+| View (the Modbus projection of a register map, served by the server) | `ModbusView.h` | [ModbusView](ModbusView) |
+| Remote (a client's typed reads and writes of a register map, by id) | `ModbusRemote.h` | [ModbusView](ModbusView#client-side) |
 | Broadcast (writes to address 0) | `ModbusBroadcast.h` | [ModbusBroadcast](ModbusBroadcast) |
 | Register bus (for the register map's templates) | `ModbusRegisterBus.h` | [ModbusRegisterBus](ModbusRegisterBus) |
 
