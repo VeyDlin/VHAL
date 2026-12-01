@@ -81,6 +81,8 @@ private:
 	static constexpr Type initialInverseGain = Type(1) / settings.inputGain;
 
 
+	// The gains of the second order law alone: beta3 of the observer and kd of the law. A first order block holds neither.
+	using SecondOrderField = std::conditional_t<isSecondOrder, Type, NoState>;
 	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, NoState>;
 	using RateField = std::conditional_t<hasRate, OutputRateState<Type>, NoState>;
 	using ClampField = std::conditional_t<hasClamp, Type, NoState>;
@@ -93,9 +95,9 @@ private:
 	Type inverseInputGain = initialInverseGain;
 	Type beta1 = ObserverGain1(settings.observerBandwidth);
 	Type beta2 = ObserverGain2(settings.observerBandwidth);
-	Type beta3 = ObserverGain3(settings.observerBandwidth);
+	[[no_unique_address]] SecondOrderField beta3 = InitialBeta3();
 	Type kp = ProportionalGain(settings.controlBandwidth);
-	Type kd = Type(2) * settings.controlBandwidth;
+	[[no_unique_address]] SecondOrderField kd = InitialKd();
 
 	Type z1{};
 	Type z2{};
@@ -201,7 +203,9 @@ public:
 			return ResultStatus::outOfRange;
 		}
 		kp = ProportionalGain(next);
-		kd = Type(2) * next;
+		if constexpr (isSecondOrder) {
+			kd = Type(2) * next;
+		}
 		return ResultStatus::ok;
 	}
 
@@ -248,7 +252,9 @@ public:
 
 		beta1 = ObserverGain1(next);
 		beta2 = ObserverGain2(next);
-		beta3 = ObserverGain3(next);
+		if constexpr (isSecondOrder) {
+			beta3 = ObserverGain3(next);
+		}
 		return ResultStatus::ok;
 	}
 
@@ -312,6 +318,24 @@ private:
 
 	static constexpr Type ProportionalGain(Type control) {
 		return isSecondOrder ? control * control : control;
+	}
+
+
+	static constexpr SecondOrderField InitialBeta3() {
+		if constexpr (isSecondOrder) {
+			return ObserverGain3(settings.observerBandwidth);
+		} else {
+			return NoState{};
+		}
+	}
+
+
+	static constexpr SecondOrderField InitialKd() {
+		if constexpr (isSecondOrder) {
+			return Type(2) * settings.controlBandwidth;
+		} else {
+			return NoState{};
+		}
 	}
 
 

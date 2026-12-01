@@ -188,7 +188,7 @@ The cost is the block's own code and state, measured against the baseline of the
 
 | Case | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| First order, float, the proportional law and the observer (smallest) | 104 | 40 | 2452 | 40 |
+| First order, float, the proportional law and the observer (smallest) | 104 | 32 | 2452 | 32 |
 | Second order, float, output limits and output rate limit (typical) | 232 | 60 | 3172 | 60 |
 | Second order, float, output limits, rate limit and disturbance clamp (largest configuration) | 268 | 64 | 3216 | 64 |
 
