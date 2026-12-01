@@ -403,11 +403,17 @@ public:
 
 
 	Result<ElementType> Peek() const {
+		EnterSection();
 		uint16 readSlot = 0;
 		if (cursor.Available(BufferSize, readSlot) == 0) {
+			LeaveSection();
 			return ResultStatus::empty;
 		}
-		return storage.Data()[readSlot];
+
+		ElementType data = storage.Data()[readSlot];
+		LeaveSection();
+
+		return data;
 	}
 
 

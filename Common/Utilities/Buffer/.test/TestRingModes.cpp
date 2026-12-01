@@ -175,6 +175,7 @@ void LockedTakesOneSectionPerAccess() {
 	VHAL_CHECK_EQ(SectionsTaken([&] { ring.Push(static_cast<uint8>(1)); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Front(); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Peek(0); }), 1u);
+	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Peek(); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Drop(1); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { ring.Push(static_cast<uint8>(2)); }), 1u);
 	VHAL_CHECK_EQ(SectionsTaken([&] { (void)ring.Pop(); }), 1u);
