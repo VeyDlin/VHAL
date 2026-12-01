@@ -61,6 +61,7 @@ const double a1 = resistance * inertia;
 const double a0 = torqueConstant * torqueConstant;
 
 
+// The fit at 1 kHz, so the model it returns is in seconds.
 using Fit = Tuning::StepFitter<+[] {
 	return Tuning::StepFitterBuilder<double>().Step(6.0).Samples(200).Grid(16, 16).FixedRate(1000);
 }>;
@@ -75,10 +76,12 @@ double SpeedStep(double time) {
 }
 
 
-// The residual's model: backward-Euler first order with the fit's gain, time constant and dead time in whole samples.
+// The residual's model: backward-Euler first order with the fit's gain, and its time constant and dead time in whole samples. The model is
+// in seconds, so the samples are the seconds over the sample time.
 double ResidualRms(const Tuning::Fopdt<double>& model, const double* record) {
-	const double pole = model.timeConstant / (model.timeConstant + 1.0);
-	const int dead = static_cast<int>(model.deadTime);
+	const double timeConstantSamples = model.timeConstant / sampleTime;
+	const double pole = timeConstantSamples / (timeConstantSamples + 1.0);
+	const int dead = static_cast<int>(std::lround(model.deadTime / sampleTime));
 	double squares = 0.0;
 	double response = 0.0;
 	for (int n = 0; n < sampleCount; n = n + 1) {
@@ -116,6 +119,7 @@ int main() {
 
 	const Tuning::Fopdt<double> model = fit.Model();
 	const double dcGain = 1.0 / torqueConstant;
+	// The bound is one percent of the DC gain, a requirement with a margin of about eight times the measured 0.12 percent. It is not derived.
 	VHAL_CHECK(std::fabs(model.gain - dcGain) <= 0.01 * dcGain);
 
 	const double finalValue = torqueConstant * stepVolts / a0;
@@ -123,13 +127,11 @@ int main() {
 	VHAL_CHECK(residualRelative <= residualRequirement);
 
 	// SIMC on the model in seconds. The dead time is zero, so tauc is one sample.
-	const double timeConstant = model.timeConstant * sampleTime;
-	const double deadTime = model.deadTime * sampleTime;
+	const double deadTime = model.deadTime;
 	const double closedLoopTime = deadTime > 0.0 ? deadTime : sampleTime;
-	const Tuning::Fopdt<double> seconds(model.gain, timeConstant, deadTime);
-	const Tuning::Gains<double, Tuning::Form::PI> gains = Tuning::Rule::Simc<double, Tuning::Form::PI>(seconds, closedLoopTime);
-	const double expectedProportional = timeConstant / (model.gain * closedLoopTime);
-	const double expectedIntegral = expectedProportional / std::fmin(timeConstant, 4.0 * (closedLoopTime + deadTime));
+	const Tuning::Gains<double, Tuning::Form::PI> gains = Tuning::Rule::Simc<double, Tuning::Form::PI>(model, closedLoopTime);
+	const double expectedProportional = model.timeConstant / (model.gain * closedLoopTime);
+	const double expectedIntegral = expectedProportional / std::fmin(model.timeConstant, 4.0 * (closedLoopTime + deadTime));
 	VHAL_CHECK(std::fabs(gains.proportional - expectedProportional) <= 1e-9 * expectedProportional);
 	VHAL_CHECK(std::fabs(gains.integral - expectedIntegral) <= 1e-9 * expectedIntegral);
 
@@ -154,6 +156,7 @@ int main() {
 		current = current + simulationStep * (command - resistance * current - torqueConstant * speed) / inductance;
 		speed = speed + simulationStep * torqueConstant * current / inertia;
 	}
+	// The command stays within the supply, and the speed settles within 2 percent after 0.3 s: a requirement of the header, not derived.
 	VHAL_CHECK(maxCommand <= nominalVoltage);
 	VHAL_CHECK(std::fabs(speed - reference) <= 0.02 * reference);
 

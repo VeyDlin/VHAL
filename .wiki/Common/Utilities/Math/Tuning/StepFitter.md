@@ -17,12 +17,13 @@ Smallest:
 
 using Fit = Tuning::StepFitter<+[] {
 	return Tuning::StepFitterBuilder<float>()
+		.FixedRate(1000)
 		.Samples(200)
 		.Grid(16, 16);
 }>;
 ```
 
-Turns on: a unit step, a record of 200 samples, and a grid of 16 time constants by 16 dead times, with no noise filter.
+Turns on: a unit step, a record of 200 samples, a grid of 16 time constants by 16 dead times, with no noise filter, and a sample rate of 1000 Hz.
 
 Largest:
 
@@ -46,11 +47,11 @@ Turns on: a noise filter at 20 Hz in front of the record, and in the model, so t
 | `Samples(count)` | The record length, from 8 to 4096, from the instant of the step. |
 | `Grid(tauCells, deadCells)` | The time constants and the dead times of the search: from two to 64 time constants, from one to 64 dead times. The record must hold at least twice `deadCells` samples. |
 | `Filter(cutoff)` | The cut-off of the noise filter in hertz. The model passes the same filter. It needs `FixedRate`, and the cut-off is below half the rate. |
-| `FixedRate(hertz)` | The sample rate, needed by `Filter`. |
+| `FixedRate(hertz)` | The sample rate. It is required: the model is returned in seconds over this rate. |
 
-The grid is fixed at compile time. Time constant `i` is `(i + 1) Samples / (2 tauCells)` samples, so the grid runs from `Samples / (2 tauCells)` to `Samples / 2`. Dead time `j` is `j Samples / (2 deadCells)` samples, whole samples, so the dead times run from zero to just under `Samples / 2`.
+The grid is fixed at compile time. Time constant `i` is `(i + 1) Samples / (2 tauCells)` samples, so the grid runs from `Samples / (2 tauCells)` to `Samples / 2`. Dead time `j` is `j Samples / (2 deadCells)` samples, rounded to the nearest whole sample, so the dead times run from zero to just under `Samples / 2`. With one dead cell the grid holds the dead time zero only.
 
-The configuration refuses, at compile time, a missing `Samples` or `Grid`, a call given twice, a step that is not finite or is zero, a record outside 8 to 4096 samples, a grid outside its ranges, a record shorter than twice the dead-time count, a filter without a rate, and a cut-off at or above half the rate. The messages start with `StepFitter: `.
+The configuration refuses, at compile time, a missing `FixedRate`, `Samples` or `Grid`, a call given twice, a step that is not finite or is zero, a record outside 8 to 4096 samples, a grid outside its ranges, a record shorter than twice the dead-time count, a filter without a rate, and a cut-off at or above half the rate. The messages start with `StepFitter: `.
 
 ## Use
 
@@ -61,6 +62,7 @@ Once per tick, pass the output sample. The output is measured from the baseline 
 
 using Fit = Tuning::StepFitter<+[] {
 	return Tuning::StepFitterBuilder<float>()
+		.FixedRate(1000)
 		.Samples(200)
 		.Grid(16, 16);
 }>;
@@ -75,7 +77,7 @@ float OnTick(Fit& fit, float output) {
 
 The state runs `collecting` for the first `Samples` ticks, then `fitting` for one tick per grid cell, then `done`. A NaN or infinite output makes the state `invalid`, and so does a best cell whose gain is not positive. Once `done` or `invalid`, further samples do not change the state.
 
-`Model()` gives the gain, the time constant and the dead time, in samples, and is valid only when the state is `done`.
+`Model()` gives the gain, and the time constant and the dead time in seconds, and is valid only when the state is `done`. The seconds are the samples over `FixedRate`, so the model goes to `Rule::Simc` as it is.
 
 ## Method
 
@@ -87,7 +89,7 @@ For each cell the gain is the least-squares gain of the filtered record `y` on t
 
 The poles `exp(-1 / tau)` and the grid's time constants are computed at compile time, and the filter's coefficients too, so a tick costs one pass over the record and no exponential or trigonometric call.
 
-The dead time is a whole number of samples. A true dead time between two samples is therefore read as one of the two neighbouring samples, with an error of at most one sample.
+The grid's dead times are whole samples, so a fitted dead time is a grid value. A true dead time between two grid values is fitted to one of the grid values, and the grid's spacing is `Samples / (2 deadCells)` samples.
 
 ## Sources
 

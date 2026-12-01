@@ -11,15 +11,18 @@
 // The noise filter is in the fit, not in the plant: the fit filters each measured sample, and its model passes the same filter, so a
 // record that is already filtered would be filtered twice and is not what the fit takes.
 //
-// Grid: Samples 200 and Grid(16, 16). The time constants are (i + 1) 200 / 32 samples, from 6.25 to 100. The dead times are j 6 samples,
-// from 0 to 90. The test response has tau = 37.5 (i = 5) and dead time 24 (j = 4), so its cell is on the grid.
+// The fit runs at a rate of 1000 Hz, so its model is in seconds: the time constant and the dead time of a sample count n are n / 1000 s.
+//
+// Grid: Samples 200 and Grid(16, 16). The time constants are (i + 1) 200 / 32 samples, from 6.25 to 100. The dead times are the whole
+// samples nearest to j 200 / 32 = 6.25 j, which are 0, 6, 13, 19, 25, 31, 38, 44, 50, 56, 63, 69, 75, 81, 88 and 94. The test responses
+// are on the grid: tau = 37.5 (i = 5) with dead time 25 (j = 4), tau = 62.5 (i = 9) with dead time 50 (j = 8), and dead time 94 (j = 15).
 //
 // Bounds, derived before the run. The record is exact in the model, so the cell of the truth has a residual of the rounding only. The
 // gain is K = sum(y g) / sum(g^2), a ratio of two sums of 200 terms, each with a relative error of at most gamma = N u / (1 - N u), with u
 // the unit roundoff (2^-24 for float, 2^-53 for double). For float gamma is 1.2e-5, and the ratio is within twice that: the gain bound is
 // 1e-4 relative in float. For double the bound is 1e-10 relative. The time constant and the dead time are the grid values, which are
-// exact in both types; their bound is 1e-3 samples. The data are generated in double, so the record carries its own rounding, which is
-// at most u times the record value; that moves the gain by the same relative amount, inside the bound above.
+// exact in both types; their bound is 1e-3 samples, which is 1e-6 s at 1000 Hz. The data are generated in double, so the record carries
+// its own rounding, which is at most u times the record value; that moves the gain by the same relative amount, inside the bound above.
 //
 // The step sizes give the gain a sign, so an upward response fitted with a step down is a negative gain and is refused as invalid.
 //
@@ -40,6 +43,7 @@ namespace {
 
 constexpr uint32 SampleCount = 200;
 constexpr uint32 CellCount = 256;
+constexpr double rate = 1000.0;
 
 
 // The measured record of the test plant at one sample per tick.
@@ -79,31 +83,46 @@ void CheckRecovery(double gain, double tau, uint32 dead, double gainBound) {
 
 	const Tuning::Fopdt<Real> model = fit.Model();
 	VHAL_CHECK(std::fabs(static_cast<double>(model.gain) - gain) <= gainBound * gain);
-	VHAL_CHECK(std::fabs(static_cast<double>(model.timeConstant) - tau) <= 1e-3);
-	VHAL_CHECK(std::fabs(static_cast<double>(model.deadTime) - static_cast<double>(dead)) <= 1e-3);
+	VHAL_CHECK(std::fabs(static_cast<double>(model.timeConstant) - tau / rate) <= 1e-6);
+	VHAL_CHECK(std::fabs(static_cast<double>(model.deadTime) - static_cast<double>(dead) / rate) <= 1e-6);
 }
 
 
-// The plain fit, in float: the cell of tau 37.5 and dead time 24 with gain 2, and the state sequence of the run: collecting for the
+// The plain fit, in float: the cell of tau 37.5 and dead time 25 with gain 2, and the state sequence of the run: collecting for the
 // record, fitting for the 256 cells, done after the last.
 void CheckPlainFloat() {
 	using Fit = Tuning::StepFitter<+[] {
 		return Tuning::StepFitterBuilder<float>()
 			.Samples(200)
-			.Grid(16, 16);
+			.Grid(16, 16)
+			.FixedRate(1000);
 	}>;
-	CheckRecovery<Fit>(2.0, 37.5, 24, 1e-4);
+	CheckRecovery<Fit>(2.0, 37.5, 25, 1e-4);
 }
 
 
-// The plain fit, in double, with a second cell: tau 62.5 (i = 9) and dead time 48 (j = 8), gain 0.5.
+// The plain fit, in double, with a second cell: tau 62.5 (i = 9) and dead time 50 (j = 8), gain 0.5.
 void CheckPlainDouble() {
 	using Fit = Tuning::StepFitter<+[] {
 		return Tuning::StepFitterBuilder<double>()
 			.Samples(200)
-			.Grid(16, 16);
+			.Grid(16, 16)
+			.FixedRate(1000);
 	}>;
-	CheckRecovery<Fit>(0.5, 62.5, 48, 1e-10);
+	CheckRecovery<Fit>(0.5, 62.5, 50, 1e-10);
+}
+
+
+// The top cell of the dead-time grid: j = 15 is 93.75 samples, which the grid rounds to the whole sample 94. The earlier grid stopped at
+// 90 samples, so a dead time of 94 was fitted three samples short.
+void CheckTopDeadTime() {
+	using Fit = Tuning::StepFitter<+[] {
+		return Tuning::StepFitterBuilder<float>()
+			.Samples(200)
+			.Grid(16, 16)
+			.FixedRate(1000);
+	}>;
+	CheckRecovery<Fit>(2.0, 37.5, 94, 1e-4);
 }
 
 
@@ -117,7 +136,7 @@ void CheckFilteredDouble() {
 			.Samples(200)
 			.Grid(16, 16);
 	}>;
-	CheckRecovery<Fit>(2.0, 37.5, 24, 1e-10);
+	CheckRecovery<Fit>(2.0, 37.5, 25, 1e-10);
 }
 
 
@@ -136,17 +155,18 @@ double GainInformation(double tau, uint32 dead) {
 }
 
 
-// The noisy fit in float, on the cell of tau 37.5 and dead time 24 with gain 2: the cell is the truth, and the gain is within the bound
+// The noisy fit in float, on the cell of tau 37.5 and dead time 25 with gain 2: the cell is the truth, and the gain is within the bound
 // of four standard deviations of its linear estimate.
 void CheckNoisyFloat() {
 	using Fit = Tuning::StepFitter<+[] {
 		return Tuning::StepFitterBuilder<float>()
 			.Samples(200)
-			.Grid(16, 16);
+			.Grid(16, 16)
+			.FixedRate(1000);
 	}>;
 	constexpr double gain = 2.0;
 	constexpr double tau = 37.5;
-	constexpr uint32 dead = 24;
+	constexpr uint32 dead = 25;
 	constexpr double sigma = 0.02;
 
 	double record[SampleCount];
@@ -166,8 +186,8 @@ void CheckNoisyFloat() {
 	VHAL_CHECK(fit.State() == Tuning::StepFitState::done);
 
 	const Tuning::Fopdt<float> model = fit.Model();
-	VHAL_CHECK(std::fabs(static_cast<double>(model.timeConstant) - tau) <= 1e-3);
-	VHAL_CHECK(std::fabs(static_cast<double>(model.deadTime) - static_cast<double>(dead)) <= 1e-3);
+	VHAL_CHECK(std::fabs(static_cast<double>(model.timeConstant) - tau / rate) <= 1e-6);
+	VHAL_CHECK(std::fabs(static_cast<double>(model.deadTime) - static_cast<double>(dead) / rate) <= 1e-6);
 	VHAL_CHECK(std::fabs(static_cast<double>(model.gain) - gain) <= bound);
 }
 
@@ -178,10 +198,11 @@ void CheckNegativeGainInvalid() {
 		return Tuning::StepFitterBuilder<float>()
 			.Step(-1.0f)
 			.Samples(200)
-			.Grid(16, 16);
+			.Grid(16, 16)
+			.FixedRate(1000);
 	}>;
 	double record[SampleCount];
-	Generate(2.0, 37.5, 24, record);
+	Generate(2.0, 37.5, 25, record);
 
 	Fit fit;
 	for (uint32 tick = 0; tick < SampleCount + CellCount; tick = tick + 1) {
@@ -197,7 +218,8 @@ void CheckNanInvalid() {
 	using Fit = Tuning::StepFitter<+[] {
 		return Tuning::StepFitterBuilder<float>()
 			.Samples(200)
-			.Grid(16, 16);
+			.Grid(16, 16)
+			.FixedRate(1000);
 	}>;
 	Fit fit;
 	VHAL_CHECK(fit.Step(0.5f) == Tuning::StepFitState::collecting);
@@ -212,6 +234,7 @@ void CheckNanInvalid() {
 int main() {
 	CheckPlainFloat();
 	CheckPlainDouble();
+	CheckTopDeadTime();
 	CheckFilteredDouble();
 	CheckNoisyFloat();
 	CheckNegativeGainInvalid();

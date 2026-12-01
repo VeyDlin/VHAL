@@ -5,6 +5,7 @@
 
 using Fit = Tuning::StepFitter<+[] {
 	return Tuning::StepFitterBuilder<float>()
+		.FixedRate(1000)
 		.Samples(200)
 		.Grid(16, 16);
 }>;

@@ -220,14 +220,15 @@ enum class StepFitState {
 // The least-squares fit of a FOPDT model to a step response, as a non-blocking stepper. The record is collected sample by sample, each
 // passed through the noise filter. Then each tick evaluates one cell of the grid: the model's unit response is the sampled first-order
 // response with the dead time in whole samples, through the same filter, and the gain is the least-squares gain K = sum(y g) / (u sum(g^2)).
-// The cell with the largest sum(y g)^2 / sum(g^2) has the least residual. The time constant and the dead time are in samples.
+// The cell with the largest sum(y g)^2 / sum(g^2) has the least residual. The time constant and the dead time of the grid are in samples.
 //
 // The model's poles are computed at compile time per grid cell, and the filter's coefficients too, so a tick costs one pass over the
 // record and no trigonometric or exponential call. The coefficients are those of Filter/LowPassFilter.h (backward Euler, the time constant
 // 1 / cut-off in samples times the rate); the test checks the fit against that class.
 //
-// The dead time is a whole number of samples, so the fit's dead time is the grid's value, and the error of a true dead time between two
-// samples is at most one sample.
+// The dead times of the grid are whole samples: j Samples / (2 deadCells) rounded to the nearest sample, for j from 0 to deadCells - 1.
+// With one dead cell the grid holds the dead time zero only. The model is returned in seconds over the FixedRate, which every fit needs,
+// so its time constant and dead time go to the rules without a conversion.
 template<auto Make>
 requires StepFitterBuilderType<decltype(Make())>
 class StepFitter {
@@ -253,6 +254,7 @@ private:
 	static_assert(!config.SamplesRepeated(), "StepFitter: give Samples once");
 	static_assert(!config.GridRepeated(), "StepFitter: give Grid once");
 	static_assert(!config.FilterRepeated(), "StepFitter: give Filter once");
+	static_assert(hasRate, "StepFitter: give a FixedRate");
 	static_assert(!config.FixedRateRepeated(), "StepFitter: give FixedRate once");
 	static_assert(!config.StepGiven() || (std::isfinite(stepLimit) && stepLimit != Real(0)),
 		"StepFitter: the step must be finite and not zero");
@@ -267,7 +269,7 @@ private:
 	static_assert(!hasFilter || !hasRate || cutoffLimit < static_cast<Real>(config.RateValue()) / Real(2),
 		"StepFitter: the cut-off must be below half the sample rate");
 
-	static constexpr uint32 deadStep = hasGrid && deadCount > 0 ? sampleCount / (2 * deadCount) : 1;
+	static constexpr Real rateLimit = hasRate ? static_cast<Real>(config.RateValue()) : Real(1);
 	static constexpr uint32 cellCount = tauCount * deadCount;
 	static constexpr uint32 storageCount = sampleCount > 0 ? sampleCount : 1;
 	static constexpr Real filterTimeConstant = hasFilter && hasRate
@@ -334,10 +336,10 @@ public:
 	}
 
 
-	// The model of a done fit: the gain, the time constant and the dead time, in samples. The state must be done.
+	// The model of a done fit: the gain, and the time constant and the dead time in seconds over the FixedRate. The state must be done.
 	Fopdt<Real> Model() const {
 		SystemAssert(state == StepFitState::done);
-		return Fopdt<Real>(gainValue, timeConstantValue, deadTimeValue);
+		return Fopdt<Real>(gainValue, timeConstantValue / rateLimit, deadTimeValue / rateLimit);
 	}
 
 
@@ -346,7 +348,8 @@ private:
 	void EvaluateCell() {
 		const uint32 tauIndex = cellIndex / deadCount;
 		const uint32 deadIndex = cellIndex - tauIndex * deadCount;
-		const uint32 dead = deadIndex * deadStep;
+		// The dead time j Samples / (2 deadCells) rounded to the nearest whole sample: floor((j S + D) / (2 D)) for D dead cells.
+		const uint32 dead = (deadIndex * sampleCount + deadCount) / (2 * deadCount);
 		const Real pole = poleTable[tauIndex];
 
 		Real power = Real(1);
