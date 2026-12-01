@@ -297,9 +297,13 @@ public:
 
 			if (left >= 0 && right < 4) {
 				const ParabolicVertexResult<Real> vertex = ParabolicVertex<Real>::Fit(
-					points[left], values[left],
-					points[best], values[best],
-					points[right], values[right]);
+					points[left],
+					values[left],
+					points[best],
+					values[best],
+					points[right],
+					values[right]
+				);
 				if (vertex.status == ResultStatus::ok && vertex.vertex >= points[left] && vertex.vertex <= points[right]) {
 					return vertex.vertex;
 				}
