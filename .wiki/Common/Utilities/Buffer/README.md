@@ -234,23 +234,28 @@ The cost of the two forms, measured on a Cortex-M4 (`-Os`) with the program of t
 
 | Form | Barrier instructions (`dmb`) | Text over the baseline |
 |---|---:|---:|
-| single core (`VHAL_SINGLE_CORE`, the size table's form) | 0 | 212 |
-| multi core (release and acquire) | 5 | 204 |
+| single core (`VHAL_SINGLE_CORE`, the size table's form) | 0 | 208 |
+| multi core (release and acquire) | 5 | 196 |
 
-The multi-core form adds 20 bytes of barrier code to the program, and its text is 8 bytes smaller in total.
+The multi-core form adds 20 bytes of barrier code (five `dmb` instructions of 4 bytes each) to the program, and its text is 12 bytes smaller in total.
 
 ### Members by Mode
 
 | Member | `locked` | `singleWriter` | `callerLocked` |
 |---|---|---|---|
 | `Push` (all forms, `TryPush` included) | any context | producer only | caller serializes |
-| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Front()`, `Peek(index)`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
+| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
+| `Front()` and `Peek(index)`, returning `const` pointers | any context | consumer only | caller serializes |
+| `Front()` and `Peek(index)`, returning mutable pointers | the caller holds the section | not offered | caller serializes |
+| `Emplace(fill)` | any context | not offered | caller serializes |
 | `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `MaxSize` | any context | a snapshot of both indexes | caller serializes |
 | `Clear` | any context | not offered: a compile error that names `Drop` | caller serializes |
 
-`Front()` and `Peek(index)` are offered in every mode. `Drop(count)` removes up to `count` of the oldest elements and returns how many, in every mode.
+`Front()` and `Peek(index)` are offered in every mode. In singleWriter mode they return `const` pointers only. In locked and callerLocked modes they also return mutable pointers, so the element can be changed in the storage. `Drop(count)` removes up to `count` of the oldest elements and returns how many, in every mode.
 
-A call of a member that a mode does not offer is a compile error. The error names the reason, such as `RingBuffer::Clear is not offered in singleWriter mode`.
+`Emplace(fill)` is offered in locked and callerLocked modes. It calls `fill` with the free slot and publishes the slot when `fill` returns, so the producer builds the element in place. It returns `filled` when the ring is full, and `fill` is not called then. `fill` runs inside the critical section of a locked ring, so it must not call the ring.
+
+A call of a member that a mode does not offer is a compile error. The error names the reason, such as `RingBuffer::Clear is not offered in singleWriter mode`. Two refusals print the compiler's own messages: a mutable `Front()` in singleWriter mode fails with `error: invalid conversion from 'const unsigned char*' to 'uint8*' {aka 'unsigned char*'} [-fpermissive]`, and `Emplace` in singleWriter mode fails with `error: no matching function for call to 'RingBuffer<...>::Emplace(...)'` followed by `note: constraints not satisfied`.
 
 ### Pointer Lifetime
 
@@ -283,6 +288,7 @@ The last four rows exist only in a ring with `RingMarks::transactional`.
 | `Push(const ElementType*)` | `ResultStatus` | Push element by pointer. Returns `ResultStatus::error` if null, `ResultStatus::notReady` if the storage is not ready. |
 | `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). |
 | `TryPush(const ElementType)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
+| `Emplace(fill)` | `ResultStatus` | Build the element in its free slot: `fill` receives an `ElementType&`, and the slot is published when it returns. Returns `ResultStatus::filled` if full (`fill` is not called), `ResultStatus::notReady` if the storage is not ready. Locked and callerLocked only. See [Members by Mode](#members-by-mode). |
 | `Pop()` | `Result<ElementType>` | Remove and return the oldest element. Returns `ResultStatus::empty` if empty, and `ResultStatus::busy` (nothing removed) while elements are marked by `MarkRead`; call `CommitReads` or `RollbackReads` first. |
 | `Pop(std::span<ElementType>)` | `uint16` | Remove up to `out.size()` oldest elements into `out`. Returns the count, 0 while elements are marked. |
 | `TryPop(ElementType&)` | `bool` | Remove the oldest element into the reference. Returns false when the ring is empty or marked reads are uncommitted. Inline. |

@@ -80,6 +80,41 @@ void PeekAndIndex() {
 }
 
 
+void MutableFrontAndPeek() {
+	RingBuffer<uint8, 8, Memory::Inside, RingAccess::callerLocked> buf;
+	buf.Push(1);
+	buf.Push(2);
+	buf.Push(3);
+
+	// Front and Peek(index) return mutable pointers in this mode: the element is changed in the storage
+	uint8* front = buf.Front(); // *front == 1
+	*front = 10;
+	uint8* second = buf.Peek(1); // *second == 2
+	*second = 20;
+	VHAL_CHECK_EQ(buf.Peek().Value(), static_cast<uint8>(10));
+	VHAL_CHECK_EQ(buf[1], static_cast<uint8>(20));
+}
+
+
+void EmplaceInSlot() {
+	RingBuffer<uint16, 2, Memory::Inside, RingAccess::locked> buf;
+
+	// Emplace calls the function with the free slot, and the slot is published when it returns
+	ResultStatus first = buf.Emplace([](uint16& slot) {
+		slot = 300;
+	}); // first == ResultStatus::ok
+	VHAL_CHECK_EQ(first, ResultStatus::ok);
+
+	// A full ring returns ResultStatus::filled and does not call the function
+	buf.Push(static_cast<uint16>(400));
+	ResultStatus second = buf.Emplace([](uint16& slot) {
+		slot = 500;
+	}); // second == ResultStatus::filled
+	VHAL_CHECK_EQ(second, ResultStatus::filled);
+	VHAL_CHECK_EQ(*buf.Front(), static_cast<uint16>(300));
+}
+
+
 void TransactionalReads() {
 	RingBuffer<uint8, 256, Memory::Inside, RingAccess::locked, RingMarks::transactional> buf;
 	// The buffer holds data: four elements are pushed for the example to read.
@@ -124,6 +159,8 @@ int main() {
 	BasicPushPop();
 	PushPointer();
 	PeekAndIndex();
+	MutableFrontAndPeek();
+	EmplaceInSlot();
 	TransactionalReads();
 	TryPushPop();
 
