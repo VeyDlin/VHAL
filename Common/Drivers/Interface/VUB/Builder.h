@@ -76,6 +76,25 @@ struct BlockEntry {
 	}
 
 
+	// Whether the block keeps state per peer (perPeer = true) and so has ResetPeer(peer), the hook a freed peer index reaches (C-25).
+	// A block that does not keep per-peer state passes.
+	static constexpr bool PerPeerResets() {
+		if constexpr (Kind == BlockKind::layer) {
+			if constexpr (requires { Block::perPeer; }) {
+				if constexpr (Block::perPeer) {
+					return requires(Block& block) { block.ResetPeer(static_cast<uint8>(0)); };
+				} else {
+					return true;
+				}
+			} else {
+				return true;
+			}
+		} else {
+			return true;
+		}
+	}
+
+
 	// Whether the block is a layer that declares its peer (reportsPeer = true): it can take the connection down from Process.
 	static constexpr bool ReportsPeer() {
 		if constexpr (Kind == BlockKind::layer) {
@@ -768,6 +787,12 @@ public:
 	}
 
 
+	// Whether each layer of the chain that keeps state per peer (perPeer) has ResetPeer, the hook a freed peer index reaches.
+	static constexpr bool PerPeersReset() {
+		return (true && ... && Entries::PerPeerResets());
+	}
+
+
 	// Whether the chain can ever tell that the connection is down: the link reports its state, or a layer reports its peer.
 	static constexpr bool CanReportDown() {
 		return ChainLinkTraits().reportsState || PeersReport();
@@ -901,6 +926,7 @@ public:
 			peerLayers <= 1);
 		Require<"VUB: a layer that declares reportsPeer must be the lowest layer of the chain: it is a hop-level block, below every other layer">(
 			peerLayers == 0 || reports[lowestLayer]);
+		Require<"VUB: a layer with perPeer declares ResetPeer(peer): a freed peer index reaches it">(PerPeersReset());
 
 		constexpr LinkTraits traits = ChainLinkTraits();
 		if constexpr (PacketLink<LinkType>) {

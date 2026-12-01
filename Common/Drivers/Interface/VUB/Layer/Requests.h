@@ -520,6 +520,8 @@ public:
 	static constexpr bool wantsOwner = true;
 	static constexpr bool ownerOptional = true;
 	static constexpr bool usesLinkState = Commands::hasFailWhileDown;
+	// A layer with an address block keeps its requests and tickets per peer, so a freed peer index must reach it (ResetPeer, C-25).
+	static constexpr bool perPeer = std::is_same_v<MetaType, AddressMeta>;
 	// A layer that answers health requests reads the stack's counters through the CountingOutbox its Process takes.
 	static constexpr bool usesCounters = Plan::answerHealth;
 	// A layer that sends the counters on needs the stack's high-water marks, and Reliable's counters below it (checked by the stack).

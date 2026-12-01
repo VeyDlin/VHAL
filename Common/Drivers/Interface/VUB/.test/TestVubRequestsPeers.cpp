@@ -207,6 +207,12 @@ void TestFireAndCancelRefuseRemovedTarget() {
 using PeerTable = VUB::RequestsOf<PeerCommands, VUB::Handlers<>, VUB::RequestsOptions{2, 0, 0, false}, VUB::AddressMeta>;
 
 
+// The addressed layer keeps its state per peer, so it declares perPeer and has the ResetPeer that the builder requires (C-25). The same
+// layer without an address block keeps no per-peer state and declares nothing.
+static_assert(PeerTable::perPeer);
+static_assert(!VUB::RequestsOf<PeerCommands, VUB::Handlers<>, VUB::RequestsOptions{2, 0, 0, false}, VUB::Meta>::perPeer);
+
+
 // What the outbox records of each packet: the peer its meta names, and the packet's bytes.
 struct PeerProbe {
 	uint8 lastPeer = 255;
