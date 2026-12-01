@@ -201,6 +201,11 @@ int main() {
 		VHAL_CHECK_NEAR(dob.Gain(), 10.0, 0.0);
 		VHAL_CHECK_NEAR(dob.InputGain(), 100.0, 0.0);
 
+		// A denormal input gain is finite and not zero, but its reciprocal overflows, so the estimate would be infinite: it is refused.
+		VHAL_CHECK_EQ(dob.SetNominal(10.0, 1e-310), ResultStatus::outOfRange);
+		VHAL_CHECK_NEAR(dob.Gain(), 10.0, 0.0);
+		VHAL_CHECK_NEAR(dob.InputGain(), 100.0, 0.0);
+
 		VHAL_CHECK_EQ(dob.SetQTimeConstant(0.002), ResultStatus::ok);
 		VHAL_CHECK_NEAR(dob.TimeConstant(), 0.002, 0.0);
 		VHAL_CHECK_EQ(dob.SetNominal(20.0, 100.0), ResultStatus::ok);

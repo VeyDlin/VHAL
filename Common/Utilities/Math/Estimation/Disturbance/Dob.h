@@ -4,6 +4,7 @@
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
+#include <limits>
 
 
 // A disturbance observer for a first-order nominal plant, y' = -a y + b (u + d), where u is the input, y the output and d the disturbance
@@ -35,6 +36,15 @@
 // regulation of DC-motor based on load torque estimation method", IPEC-Tokyo (1983), pp. 1209-1218, and Ohnishi, Shibata, Murakami,
 // IEEE/ASME Transactions on Mechatronics 1(1), pp. 56-67 (1996). Neither of those two was read; they are cited as the guide lists them.
 namespace Estimation {
+
+
+// An input gain whose reciprocal is finite: a magnitude of the smallest normal number or more. Below it, 1 / b overflows (a denormal b has a
+// reciprocal above the largest number), and the estimate would be infinite. Zero and NaN are not accepted either.
+template<std::floating_point T>
+constexpr bool DobInputGainFits(T value) {
+	const T magnitude = value < T(0) ? -value : value;
+	return magnitude >= std::numeric_limits<T>::min();
+}
 
 
 // The configuration of a disturbance observer. The number type is a floating type. The Q order is 1 or 2; the second-order stage exists
@@ -69,7 +79,8 @@ struct DobBuilder {
 
 	// The rules between the modules, checked on the finished builder.
 	constexpr void Check() const {
-		Require<"DOB: Nominal(a, b) is required, with the input gain b not zero">(inputGain != T(0));
+		Require<"DOB: Nominal(a, b) is required, with the input gain b of at least the smallest normal number in magnitude">(
+			DobInputGainFits<T>(inputGain));
 		Require<"DOB: QFilter(tq) is required, with a time constant above zero">(timeConstant > T(0));
 		Require<"DOB: the Q filter order is 1 or 2">(order == 1 || order == 2);
 		Require<"DOB: FixedRate(hz) is required, with a rate above zero">(hertz > 0);
@@ -181,7 +192,8 @@ public:
 
 
 	// Sets the nominal model. A value that is not a number is refused with outOfRange; an input gain of zero is refused with
-	// invalidParameter. A refused value keeps the old model.
+	// invalidParameter, and an input gain whose reciprocal overflows (a magnitude below the smallest normal number) with outOfRange.
+	// A refused value keeps the old model.
 	template<std::floating_point F>
 	ResultStatus SetNominal(F outputGain, F inputGainValue) {
 		if (!Setters::ValueFits<Type>(outputGain) || !Setters::ValueFits<Type>(inputGainValue)) {
@@ -190,6 +202,9 @@ public:
 		const Type inputGainNow = static_cast<Type>(inputGainValue);
 		if (inputGainNow == Type(0)) {
 			return ResultStatus::invalidParameter;
+		}
+		if (!DobInputGainFits<Type>(inputGainNow)) {
+			return ResultStatus::outOfRange;
 		}
 		gain = static_cast<Type>(outputGain);
 		inputGain = inputGainNow;
