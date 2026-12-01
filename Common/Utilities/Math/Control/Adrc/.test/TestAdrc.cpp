@@ -204,6 +204,41 @@ void CheckDisturbanceClamp() {
 }
 
 
+// The first-order clamp holds the estimate z2 (the disturbance of y' = f + b0 u) in [-0.5, 0.5]. The plant has f = 2 and b0 = 2, and the
+// unclamped estimate rises to 2, so it passes 0.5 at some tick; the clamped estimate is held at exactly 0.5 there and never leaves
+// [-0.5, 0.5]. The run is 3 s, as in CheckFirstOrderTracksWithDisturbance.
+template<typename T>
+void CheckFirstOrderDisturbanceClamp() {
+	using Loop = Control::Adrc<+[] {
+		return Control::AdrcBuilder<T>()
+			.FirstOrder()
+			.InputGain(T(2))
+			.Bandwidths(T(5), T(20))
+			.DisturbanceClamp(T(0.5))
+			.FixedRate(1000);
+	}>;
+
+	const T h = T(1) / T(1000);
+	const T disturbance = T(2);
+	Loop loop;
+	loop.SetReference(T(1));
+
+	T y = 0;
+	T largest = 0;
+	for (std::size_t tick = 0; tick < 3000; tick++) {
+		const T u = loop.Resolve(y);
+		VHAL_CHECK(loop.Disturbance() <= T(0.5));
+		VHAL_CHECK(loop.Disturbance() >= T(-0.5));
+		if (loop.Disturbance() > largest) {
+			largest = loop.Disturbance();
+		}
+		y = y + h * (disturbance + T(2) * u);
+	}
+
+	VHAL_CHECK(largest == T(0.5));
+}
+
+
 // The setters refuse a value with ResultStatus and keep the old one: an inverted or NaN limit, a rate that is not positive, and a
 // negative clamp. The old limits then clamp the first command, 25, to 1 (the upper limit), and a valid new pair of limits applies.
 template<typename T>
@@ -366,6 +401,8 @@ int main() {
 	CheckOutputRateLimit<double>();
 	CheckDisturbanceClamp<float>();
 	CheckDisturbanceClamp<double>();
+	CheckFirstOrderDisturbanceClamp<float>();
+	CheckFirstOrderDisturbanceClamp<double>();
 	CheckLimitSetters<float>();
 	CheckLimitSetters<double>();
 	CheckRateSetters<float>();
