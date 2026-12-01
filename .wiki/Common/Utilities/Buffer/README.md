@@ -267,7 +267,7 @@ In locked mode the caller makes sure that no other context pops or drops the ele
 
 Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror`, once per optimisation and per CPU (the Cortex-M4 with `-mfpu=fpv4-sp-d16 -mfloat-abi=hard`), with the single-core form of a singleWriter ring. The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
 
-Each cell is the text in bytes of the operation of the ring, as the method above measures it.
+Each cell is the text in bytes of the operation of the ring, as the method above measures it. The method is not a test of the repository: the size table of the module (`.test/size/Size.cmake`) measures whole programs of a ring of 64 bytes, and its rows do not give these figures.
 
 | Mode | Operation | Cortex-M0+ `-Os` | Cortex-M4 `-Os` | Cortex-M0+ `-O2` | Cortex-M4 `-O2` |
 |---|---|---:|---:|---:|---:|
