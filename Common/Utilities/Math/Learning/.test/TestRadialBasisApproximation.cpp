@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 
 // Host tests of the approximation by the radial-basis network: exact interpolation of the grid values by solving Phi w = f with
@@ -22,7 +23,7 @@
 //
 // 2. Interpolation of sin(x) on [-pi, pi] (a test function, not a plant) with N centres at spacing h and width s = h, for N = 8, 16 and
 //    32. The error is measured over the interval (401 points). The constants of the Gaussian interpolation bound of Schaback (1995) and
-//    Wendland (2005) are not read (question 5 of the design), so no bound is claimed here. The test checks only that the measured error
+//    Wendland (2005) are not used, so no bound is claimed here. The test checks only that the measured error
 //    falls as the grid is refined: the error at 16 centres is below that at 8, and the error at 32 is below that at 16. It is a
 //    measurement of the rate, not a bound.
 
@@ -149,6 +150,9 @@ void CheckSineInterpolationRate() {
 	double error8 = SineInterpolationError<8>(network8);
 	double error16 = SineInterpolationError<16>(network16);
 	double error32 = SineInterpolationError<32>(network32);
+	std::printf("sine interpolation, width = spacing: error 8 centres %.3e, 16 centres %.3e, 32 centres %.3e\n", error8, error16, error32);
+	std::printf("measured rate in the spacing h: 8 to 16 centres %.2f, 16 to 32 centres %.2f\n", std::log2(error8 / error16),
+		std::log2(error16 / error32));
 	VHAL_CHECK(error16 < error8);
 	VHAL_CHECK(error32 < error16);
 }
