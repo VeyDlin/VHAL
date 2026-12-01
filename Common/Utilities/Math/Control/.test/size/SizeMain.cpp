@@ -3,9 +3,9 @@
 #include <cstddef>
 
 
-// The program's entry: it calls the probe's SizeRun on a buffer the compiler cannot see through, so the block is not folded at compile
-// time. The buffer is the same in every program, so it cancels in the difference with the baseline. System::Abort is defined here,
-// because the size programs have no port.
+// The program's entry for the size probes of the control blocks (ADRC, super-twisting, Smith, state space): it calls the probe's SizeRun
+// on a buffer the compiler cannot see through, so the block is not folded at compile time. The buffer is the same in every program, so it
+// cancels in the difference with the baseline. System::Abort is defined here, because the size programs have no port.
 
 
 uint64 SizeRun(const uint8* data, std::size_t length);

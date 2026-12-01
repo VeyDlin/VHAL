@@ -51,9 +51,16 @@ function(vhalSizeProgram resultVar opt cpu name source)
   set(objectFile "${VHAL_WORK_DIR}/${name}.o")
   set(image "${VHAL_WORK_DIR}/${name}.elf")
 
+  # The entry is vhalSizeMain when the script sets it, otherwise the SizeMain.cpp of the script's folder.
+  if(DEFINED vhalSizeMain)
+    set(mainSource "${vhalSizeMain}")
+  else()
+    set(mainSource "${vhalSizeDir}/SizeMain.cpp")
+  endif()
+
   execute_process(
     COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-${opt}" "-mcpu=${cpu}" ${floatFlags} ${vhalSizeIncludes}
-      -c -o "${mainObject}" "${vhalSizeDir}/SizeMain.cpp"
+      -c -o "${mainObject}" "${mainSource}"
     RESULT_VARIABLE mainResult
     ERROR_VARIABLE mainErr
     OUTPUT_QUIET)

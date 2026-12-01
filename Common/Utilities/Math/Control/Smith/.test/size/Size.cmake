@@ -6,6 +6,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(vhalSizeDir "${CMAKE_CURRENT_LIST_DIR}")
+set(vhalSizeMain "${VHAL_ROOT}/Common/Utilities/Math/Control/.test/size/SizeMain.cpp")
 include("${VHAL_ROOT}/.test/VhalSize.cmake")
 
 vhalSizeToolchainVersion(vhalArmVersion)
