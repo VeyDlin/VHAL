@@ -3,6 +3,8 @@
 #include "Descriptors.h"
 #include "SimAssert.h"
 #include "SimHost.h"
+#include "ScriptedFsdevAdapter.h"
+#include "SimUSBDeviceAdapter.h"
 #include <array>
 #include <span>
 
@@ -12,11 +14,16 @@
 // leaves it at DATA1 when N is even and at DATA0 when N is odd. A zero-length packet is one of those packets.
 
 
+// The G4 port needs SystemCoreClock for its delay loops (see TestAdapterRulesG4.cpp).
+uint32 SystemCoreClock = 0;
+
+
 namespace {
 
 
+template<typename Adapter>
 void TestSetupInterruptsInDataStage() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -42,8 +49,9 @@ void TestSetupInterruptsInDataStage() {
 }
 
 
+template<typename Adapter>
 void TestSetupInterruptsOutDataStage() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -83,8 +91,9 @@ void TestSetupInterruptsOutDataStage() {
 }
 
 
+template<typename Adapter>
 void TestSetAddressAbandonedBySetup() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -115,7 +124,8 @@ void TestSetAddressAbandonedBySetup() {
 
 // Runs one IN request on endpoint 0 and returns the toggle of the next packet afterwards. expected is what the host must
 // receive.
-bool ToggleAfterInRequest(DeviceFixture& fixture, const USBSetupBytes& setup, std::span<const uint8> expected) {
+template<typename Adapter>
+bool ToggleAfterInRequest(DeviceFixtureOf<Adapter>& fixture, const USBSetupBytes& setup, std::span<const uint8> expected) {
 	std::array<uint8, 256> in = {};
 	uint32 received = 0;
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, setup, std::span<const uint8>(), in, received), ResultStatus::ok);
@@ -124,8 +134,9 @@ bool ToggleAfterInRequest(DeviceFixture& fixture, const USBSetupBytes& setup, st
 }
 
 
+template<typename Adapter>
 void TestZeroLengthPacketRule() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 
@@ -149,8 +160,9 @@ void TestZeroLengthPacketRule() {
 
 // A device suspended from Configured answers its configuration requests as configured, the state it returns to on resume. A
 // SET_CONFIGURATION(0) that arrives while suspended is accepted, and resume then returns the device to Address.
+template<typename Adapter>
 void TestConfiguredRequestsAnsweredWhileSuspended() {
-	DeviceFixture fixture;
+	DeviceFixtureOf<Adapter> fixture;
 	SIM_EXPECT_EQ(fixture.Start(), ResultStatus::ok);
 	fixture.sim.InjectBusReset();
 	SIM_EXPECT_EQ(SimHost::Control(fixture.sim, SimHost::MakeSetup(0x00, 5, 5, 0x0000, 0)), ResultStatus::ok);
@@ -184,11 +196,18 @@ void TestConfiguredRequestsAnsweredWhileSuspended() {
 }
 
 
+template<typename Adapter>
+void RunAll() {
+	TestSetupInterruptsInDataStage<Adapter>();
+	TestSetupInterruptsOutDataStage<Adapter>();
+	TestSetAddressAbandonedBySetup<Adapter>();
+	TestZeroLengthPacketRule<Adapter>();
+	TestConfiguredRequestsAnsweredWhileSuspended<Adapter>();
+}
+
+
 int main() {
-	TestSetupInterruptsInDataStage();
-	TestSetupInterruptsOutDataStage();
-	TestSetAddressAbandonedBySetup();
-	TestZeroLengthPacketRule();
-	TestConfiguredRequestsAnsweredWhileSuspended();
+	RunAll<SimUSBDeviceAdapter>();
+	RunAll<ScriptedFsdevAdapter>();
 	return SimTest::Finish("TestControlStages");
 }

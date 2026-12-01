@@ -37,6 +37,8 @@ private:
 	std::array<bool, 16> outPid = {};
 	uint32 controlCompletionCount = 0;
 	ControlCompletion lastControlCompletion;
+	// Endpoint 0 stages whose first packet moved with DATA0, as SimUSBDeviceAdapter counts them. Zero when every stage starts at DATA1.
+	uint32 toggleMismatchCount = 0;
 
 
 public:
@@ -116,6 +118,13 @@ public:
 	}
 
 
+	// Endpoint 0 stages that started with DATA0 instead of DATA1 (USB 2.0 section 8.6.2). A stage counts when its first packet moves
+	// with DATA0 from the model, or when the port expects DATA0 for the host's first OUT packet of the stage.
+	uint32 GetToggleMismatchCount() const {
+		return toggleMismatchCount;
+	}
+
+
 	// The host takes the armed IN transfer, one token at a time, until the transfer completes or the core NAKs or STALLs. The bytes are
 	// copied to out from its start, as the contract's HostIn does.
 	ResultStatus HostIn(uint8 address, std::span<uint8> out, uint32& received) {
@@ -139,6 +148,10 @@ public:
 			IrqHandler();
 			if (answer != SimHandshake::Ack) {
 				break;
+			}
+
+			if (token == 0 && USBEndpoint::IsControl(address) && !dataOne) {
+				toggleMismatchCount++;
 			}
 
 			data.insert(data.end(), packet.begin(), packet.begin() + length);
@@ -180,6 +193,8 @@ public:
 
 		const uint32 endpoint = USBEndpoint::Number(address);
 		// One call sends one stage. A control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 starts at DATA1 each time.
+		// The port expects DATA0 for this stage's first packet when its OUT toggle is clear at the start.
+		const bool stageStartsWithDataZero = endpoint == 0 && !GetDataToggle(address);
 		if (endpoint == 0) {
 			outPid[0] = true;
 		}
@@ -194,6 +209,10 @@ public:
 			IrqHandler();
 			if (answer != SimHandshake::Ack) {
 				break;
+			}
+
+			if (offset == 0 && stageStartsWithDataZero) {
+				toggleMismatchCount++;
 			}
 
 			outPid[endpoint] = !outPid[endpoint];
