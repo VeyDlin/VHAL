@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/Models/Constants.h>
 #include <cmath>
 #include <concepts>
 
@@ -20,11 +21,8 @@ constexpr T Pi() {
 }
 
 
-// Standard gravity, m/s^2: the conventional value, 9.80665, of the General Conference on Weights and Measures (1901).
-template<std::floating_point T>
-constexpr T StandardGravity() {
-	return static_cast<T>(9.80665);
-}
+// Standard gravity, m/s^2, from the shared constant of Models (Models/Constants.h), so the plants and the compensation agree.
+using Models::StandardGravity;
 
 
 // The angle in [0, 2 pi) with the same value modulo 2 pi.

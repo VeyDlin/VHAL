@@ -549,7 +549,57 @@ void TestWriteMultipleRegistersOfABlock() {
 }
 
 
+// The wire bytes of a four-register write and read, and of a sixteen-coil packed write and read, over a view of those values. The
+// expected bytes are worked by hand: the register bytes big-endian, the coil bytes least significant bit first (0xA5 is coils 0, 2, 5
+// and 7 on, and 0x3C is coils 10 to 13 on). The bytes are the ones the word and coil buffers gave before they were removed.
+std::array<uint16, 4> quadRegisters{};
+std::array<bool, 16> sixteenCoils{};
+
+
+using QuadView = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0000, Variable(&quadRegisters))
+		.Coils(0x0000, Variable(&sixteenCoils));
+}>;
+
+
+using QuadServer = ModbusServer<Link, RtuFramer, QuadView, +[] {
+	return ServerBuilder()
+		.SlaveAddress(1);
+}>;
+
+
+void TestFourRegistersAndSixteenCoilsOnTheWire() {
+	ResetState();
+	quadRegisters = {};
+	sixteenCoils = {};
+	FakeLine line;
+	SetLine(line);
+	Link link(line);
+	SIM_EXPECT(link.Begin() == ResultStatus::ok);
+	QuadServer server(link);
+
+	Served registers = Serve(line, server, ScriptedSeal({0x01, 0x10, 0x00, 0x00, 0x00, 0x04, 0x08, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04}));
+	SIM_EXPECT(registers.status == ResultStatus::ok);
+	SIM_EXPECT((registers.reply == ScriptedSeal({0x01, 0x10, 0x00, 0x00, 0x00, 0x04})));
+	SIM_EXPECT(quadRegisters[0] == 1 && quadRegisters[1] == 2 && quadRegisters[2] == 3 && quadRegisters[3] == 4);
+
+	Served readRegisters = Serve(line, server, ScriptedSeal({0x01, 0x03, 0x00, 0x00, 0x00, 0x04}));
+	SIM_EXPECT((readRegisters.reply == ScriptedSeal({0x01, 0x03, 0x08, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04})));
+
+	Served coils = Serve(line, server, ScriptedSeal({0x01, 0x0F, 0x00, 0x00, 0x00, 0x10, 0x02, 0xA5, 0x3C}));
+	SIM_EXPECT(coils.status == ResultStatus::ok);
+	SIM_EXPECT((coils.reply == ScriptedSeal({0x01, 0x0F, 0x00, 0x00, 0x00, 0x10})));
+	SIM_EXPECT(sixteenCoils[0] && !sixteenCoils[1] && sixteenCoils[2] && !sixteenCoils[3] && !sixteenCoils[4] && sixteenCoils[5] && !sixteenCoils[6] && sixteenCoils[7]);
+	SIM_EXPECT(!sixteenCoils[8] && !sixteenCoils[9] && sixteenCoils[10] && sixteenCoils[11] && sixteenCoils[12] && sixteenCoils[13] && !sixteenCoils[14] && !sixteenCoils[15]);
+
+	Served readCoils = Serve(line, server, ScriptedSeal({0x01, 0x01, 0x00, 0x00, 0x00, 0x10}));
+	SIM_EXPECT((readCoils.reply == ScriptedSeal({0x01, 0x01, 0x02, 0xA5, 0x3C})));
+}
+
+
 int main() {
+	TestFourRegistersAndSixteenCoilsOnTheWire();
 	TestWriteSingleCoilOfABlock();
 	TestWriteSingleRegisterOfABlock();
 	TestWriteMultipleCoilsOfABlock();
