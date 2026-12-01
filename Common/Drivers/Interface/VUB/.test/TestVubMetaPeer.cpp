@@ -4,6 +4,7 @@
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
+#include <type_traits>
 
 
 // A chain without an address block: its packets carry no peer, so every delivery reports peer 0 and the reach own. The layer and the
@@ -106,8 +107,15 @@ void TestMetaLayoutAndAddressDefaults() {
 }
 
 
+// The stack's meta type is the chain's: a chain without an address block carries the flags alone.
+void TestChainMetaTypeIsMetaWithoutAddress() {
+	SIM_EXPECT((std::is_same_v<MetaPeerStack::MetaType, VUB::Meta>));
+}
+
+
 int main() {
 	TestReliableRoundTripWithoutAddressKeepsPeerZero();
 	TestMetaLayoutAndAddressDefaults();
+	TestChainMetaTypeIsMetaWithoutAddress();
 	return SimFinish("TestVubMetaPeer");
 }

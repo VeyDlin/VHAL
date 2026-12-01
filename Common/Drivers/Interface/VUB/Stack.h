@@ -241,6 +241,10 @@ public:
 	static constexpr bool countDrops = Chain::countDrops;
 	static constexpr bool wantsOwners = Builder::WantsOwners();
 	static constexpr std::size_t requestsIndex = Builder::RequestsIndex();
+	// The meta of the chain's packets: an AddressMeta when the chain has an address block, else the flags alone. A send or a receive keeps the
+	// type it was given, so a peer is not cut off by a copy into a Meta.
+	static constexpr bool hasAddress = Builder::AddressCount() > 0;
+	using MetaType = std::conditional_t<hasAddress, AddressMeta, Meta>;
 
 
 	constexpr explicit Stack(LinkType& linkObject)
@@ -276,7 +280,7 @@ public:
 	// On a concurrent stack the call may come from another task. There ok means the payload is staged: the encode and the queueing happen
 	// in Process, and a refusal there is counted in Drops() and not returned. Busy means the staging ring is full, and the payload is not
 	// taken. The size and the connection are checked here as well.
-	ResultStatus Send(std::span<const uint8> payload, const Meta& meta = Meta()) {
+	ResultStatus Send(std::span<const uint8> payload, const MetaType& meta = MetaType()) {
 		if constexpr (!concurrent) {
 			return SendLocked(payload, meta);
 		} else if constexpr (stageQueued) {
@@ -730,8 +734,8 @@ private:
 	// returns its failure to that caller and is not counted. A packet with no caller (a layer's own packet, a bulk packet) is counted
 	// where it is refused: a layer's Add under layerError, a transform's Encode under transformError. A busy refusal is not counted: the
 	// layer keeps the packet and sends it again.
-	template<std::size_t From>
-	ResultStatus SendFrom(std::span<const uint8> packet, const Meta& meta, Lane lane, bool caller) {
+	template<std::size_t From, typename Carried>
+	ResultStatus SendFrom(std::span<const uint8> packet, const Carried& meta, Lane lane, bool caller) {
 		if constexpr (From >= count) {
 			return Stage(packet, meta, lane);
 		} else {
@@ -785,9 +789,9 @@ private:
 
 	// The meta of a packet that the layer at From added. A packet of a layer that resends its packets when the connection returns is marked,
 	// unless it needs no acknowledgement: such a packet is not kept by the layer, so it is not sent again by it.
-	template<std::size_t From>
-	static Meta ResentMeta(const Meta& meta) {
-		Meta marked = meta;
+	template<std::size_t From, typename Carried>
+	static Carried ResentMeta(const Carried& meta) {
+		Carried marked = meta;
 		if constexpr (ResendsWanted<StoredAt<From>>) {
 			if ((meta.flags & Meta::NoAcknowledgeFlag) == 0) {
 				marked.flags = static_cast<uint8>(marked.flags | Meta::ResentBelowFlag);
@@ -809,7 +813,7 @@ private:
 
 
 	// The body of Send. Runs in the critical section of a concurrent stack.
-	ResultStatus SendLocked(std::span<const uint8> payload, const Meta& meta) {
+	ResultStatus SendLocked(std::span<const uint8> payload, const MetaType& meta) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
 				return ResultStatus::notReady;
@@ -867,7 +871,7 @@ private:
 
 	// The send of a concurrent stack. The payload is checked for its size, then copied into the staging ring under a short critical section:
 	// the ring's head is written from any task, so the push cannot run beside another push. Busy when the ring is full.
-	ResultStatus StageSend(std::span<const uint8> payload, const Meta& meta) {
+	ResultStatus StageSend(std::span<const uint8> payload, const MetaType& meta) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
 				return ResultStatus::notReady;
@@ -886,7 +890,7 @@ private:
 
 
 	// The staging push, in the critical section of StageSend. Under Fail a down connection refuses the payload, as SendLocked does.
-	ResultStatus StagePush(std::span<const uint8> payload, const Meta& meta) {
+	ResultStatus StagePush(std::span<const uint8> payload, const MetaType& meta) {
 		if constexpr (hasLinkState) {
 			if (whileDown == Down::Fail && !LinkUp()) {
 				return ResultStatus::noConnection;
