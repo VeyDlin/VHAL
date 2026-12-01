@@ -363,12 +363,16 @@ public:
 	constexpr void Update(ValueType x, ValueType y) requires twoDimensional {
 		ValueType clampedX = std::clamp(x, config.lowX, config.highX);
 		ValueType clampedY = std::clamp(y, config.lowY, config.highY);
+		// The basis of each centre on the y axis is computed once per tick, not once per pair.
+		std::array<ValueType, countY> basisYs{};
+		for (uint32 j = 0; j < countY; ++j) {
+			basisYs[j] = Basis(clampedY, config.lowY + static_cast<ValueType>(j) * spacingY, inverseY);
+		}
 		ValueType sum = ValueType(0);
 		for (uint32 i = 0; i < countX; ++i) {
 			ValueType basisX = Basis(clampedX, config.lowX + static_cast<ValueType>(i) * spacingX, inverseX);
 			for (uint32 j = 0; j < countY; ++j) {
-				ValueType basisY = Basis(clampedY, config.lowY + static_cast<ValueType>(j) * spacingY, inverseY);
-				ValueType phi = basisX * basisY;
+				ValueType phi = basisX * basisYs[j];
 				if constexpr (learns) {
 					learning.basis[i * countY + j] = phi;
 				}
