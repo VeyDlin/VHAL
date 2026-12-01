@@ -160,7 +160,7 @@ public:
 			return status;
 		}
 
-		return Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+		return Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t outOffset = 2 * (first - start);
 			return RegisterMapReadEntry<ByteOrder::big>(entry, entry.source, byteOffset, out.subspan(outOffset, 2 * (last - first)));
@@ -189,7 +189,7 @@ public:
 		// Only the first and the last entry of the request can be a part. The check pass keeps the merged bytes of a part: the first
 		// part at 0, the last at largestValue. The write pass stores them, and reads no source.
 		std::array<uint8, 2 * largestValue> kept{};
-		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
 			std::span<uint8> part = std::span<uint8>(kept).subspan(first == start ? 0 : largestValue);
@@ -199,7 +199,7 @@ public:
 			return status;
 		}
 
-		status = Walk<false>(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk(table, start, registers, [&](const auto& entry, std::size_t first, std::size_t last) {
 			using Value = typename std::remove_cvref_t<decltype(entry)>::Value;
 			std::size_t byteOffset = 2 * (first - entry.modbus.address);
 			std::size_t partOffset = 2 * (first - start);
@@ -261,7 +261,7 @@ public:
 			return status;
 		}
 
-		return Walk<false>(table, start, out.size(), [&](const auto& entry, std::size_t first, std::size_t last) {
+		return Walk(table, start, out.size(), [&](const auto& entry, std::size_t first, std::size_t last) {
 			return ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
 				out[position - start] = bit;
 			});
@@ -298,7 +298,7 @@ public:
 		for (std::size_t index = 0; index < byteCount; index++) {
 			out[index] = 0;
 		}
-		return Walk<false>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+		return Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return ReadBitsOf(entry, first, last, [&](std::size_t position, bool bit) {
 				std::size_t index = position - start;
 				if (bit) {
@@ -397,14 +397,14 @@ private:
 		}
 
 		std::array<uint8, 2 * largestValue> kept{};
-		status = Walk<true>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return BitsOf<false>(entry, first, last, bit, std::span<uint8>(kept).subspan(first == start ? 0 : largestValue));
 		});
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = Walk<true>(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
+		status = Walk(table, start, quantity, [&](const auto& entry, std::size_t first, std::size_t last) {
 			return BitsOf<true>(entry, first, last, bit, std::span<uint8>(kept).subspan(first == start ? 0 : largestValue));
 		});
 		return status == ResultStatus::ok ? ResultStatus::ok : ResultStatus::error;
@@ -448,9 +448,8 @@ private:
 
 
 	// Calls operation(entry, first, last) for each entry the request covers, in address order. first and last are the registers of
-	// the request inside the entry. byTable selects how the entry is reached: a table of per-entry functions (the coil writes, which
-	// measure smaller so) or a fold over the index sequence (the other walks).
-	template<bool byTable, typename Operation>
+	// the request inside the entry. The entry is reached by a fold over the index sequence.
+	template<typename Operation>
 	static ResultStatus Walk(RegisterTable table, std::size_t address, std::size_t registers, Operation operation) {
 		std::size_t end = address + registers;
 		std::size_t position = address;
@@ -459,27 +458,15 @@ private:
 			const ModbusViewSlot& slot = slots[index];
 			std::size_t last = slot.address + slot.count < end ? slot.address + slot.count : end;
 
-			ResultStatus status = Run<byTable>(index, operation, position, last);
+			ResultStatus status = Dispatch(index, [&](const auto& entry) {
+				return operation(entry, position, last);
+			});
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 			position = last;
 		}
 		return ResultStatus::ok;
-	}
-
-
-	template<typename Operation, std::size_t Index>
-	static ResultStatus RunEntry(const void* operation, std::size_t first, std::size_t last) {
-		return (*static_cast<const Operation*>(operation))(RegisterMapNth<Index, ListType>::Of(Bound::bound.list), first, last);
-	}
-
-
-	template<typename Operation, std::size_t... Indexes>
-	static ResultStatus RunAt(std::size_t index, const Operation& operation, std::size_t first, std::size_t last, std::index_sequence<Indexes...>) {
-		using Fn = ResultStatus (*)(const void*, std::size_t, std::size_t);
-		static constexpr Fn table[] = {&RunEntry<Operation, Indexes>...};
-		return table[index](&operation, first, last);
 	}
 
 
@@ -497,14 +484,4 @@ private:
 	}
 
 
-	template<bool byTable, typename Operation>
-	static ResultStatus Run(std::size_t index, const Operation& operation, std::size_t first, std::size_t last) {
-		if constexpr (byTable) {
-			return RunAt(index, operation, first, last, std::make_index_sequence<entryCount>{});
-		} else {
-			return Dispatch(index, [&](const auto& entry) {
-				return operation(entry, first, last);
-			});
-		}
-	}
 };
