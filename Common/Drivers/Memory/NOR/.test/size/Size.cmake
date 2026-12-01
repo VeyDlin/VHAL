@@ -71,7 +71,9 @@ foreach(opt IN LISTS norSizeOptimisations)
       "raw|raw contract, IRawFlash alone|${vhalSizeDir}/SizeRaw.cpp"
       "spiNor3|SpiNor<Address3> on the plain bus|${vhalSizeDir}/SizeSpiNor3.cpp"
       "spiNor3Block|SpiNor<Address3> with the 512 B block adapter|${vhalSizeDir}/SizeSpiNor3Block.cpp"
-      "spiNor34|SpiNor<Address3> and SpiNor<Address4>|${vhalSizeDir}/SizeSpiNor34.cpp")
+      "spiNor34|SpiNor<Address3> and SpiNor<Address4>|${vhalSizeDir}/SizeSpiNor34.cpp"
+      "directRead|one read through the adapter's calls|${vhalSizeDir}/SizeDirect.cpp"
+      "busRead|one read through SpiFlashBus|${vhalSizeDir}/SizeBus.cpp")
 
     foreach(row IN LISTS rows)
       string(REPLACE "|" ";" rowParts "${row}")

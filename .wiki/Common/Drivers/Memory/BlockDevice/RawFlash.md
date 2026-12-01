@@ -68,6 +68,7 @@ The erase and program waits are the part's datasheet maxima, given in `RawFlashB
 
 ## Limits
 
-- `IsReadOnly` returns `ok`: the protection bits are not read by this adapter, so a write into a protected range is not refused here.
+- A write into a protected region of the part (the block protect bits of the status register) is refused by the part. The sync that writes the unit returns `readOnly`, and that unit's data is dropped; the other units still write. The write that buffered it returned `ok`, so the caller learns of the refusal at the sync.
+- `IsReadOnly` returns `ok`: the protection is reported by the refused sync, not by this query.
 - The block count is 32-bit. A part of 2^32 blocks or more is refused by `Attach`.
 - A power loss during a flush loses the unit in the buffer, and the program in flight. The window is one unit.

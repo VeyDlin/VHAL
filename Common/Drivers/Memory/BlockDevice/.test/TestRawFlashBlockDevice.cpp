@@ -100,16 +100,17 @@ struct Part {
 	SpiNor<Address3> flash;
 
 
-	Part() : fixture(MakeFixture()), chip(fixture), bus(chip), flash(bus, MakeConfig()) {
+	explicit Part(uint8 protection = 0) : fixture(MakeFixture(protection)), chip(fixture), bus(chip), flash(bus, MakeConfig()) {
 		flash.Init();
 	}
 
 
-	static SimNorFixture MakeFixture() {
+	static SimNorFixture MakeFixture(uint8 protection) {
 		SimNorFixture result;
 		result.capacity = static_cast<uint32>(SpiNorIC::W25Q128JV.capacity);
 		result.jedecId = SpiNorIC::W25Q128JV.jedecId;
 		result.deviceId = 0x17;
+		result.protection = protection;
 		result.timing = SimNorTiming::Typical();
 		return result;
 	}
@@ -370,6 +371,25 @@ void TestPresenceAndWritable() {
 }
 
 
+// The top 256 KB of the part is protected (BP = 001, TB = 0). A buffered write into it succeeds, and the sync that writes it back
+// returns readOnly, as the medium is read-only there. The rest of the part still syncs.
+void TestProtectedRegionIsReadOnly() {
+	Part part(0x04);
+	RawFlashBlockDevice disk(part.flash, BlockSize(512));
+	RB_EQ(disk.Attach(), ResultStatus::ok);
+
+	const uint32 protectedBlock = disk.GetBlockCount() - 512;
+	std::vector<uint8> data = Pattern(512, 0x66);
+	RB_EQ(disk.Write(protectedBlock, data), ResultStatus::ok);
+	RB_EQ(disk.Sync(), ResultStatus::readOnly);
+	RB_EQ(part.chip.Counters().protectedWrite, 0);
+
+	RB_EQ(disk.Write(0, data), ResultStatus::ok);
+	RB_EQ(disk.Sync(), ResultStatus::ok);
+	RB_EQ(Bytes(part.chip, 0, 512) == data, 1);
+}
+
+
 } // namespace
 
 
@@ -387,6 +407,7 @@ int main() {
 	TestRangeArguments();
 	TestNotAttached();
 	TestPresenceAndWritable();
+	TestProtectedRegionIsReadOnly();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRawFlashBlockDevice: %d check(s) failed\n", failureCount);

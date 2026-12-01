@@ -482,6 +482,54 @@ void TestChipEraseOneDie() {
 }
 
 
+// A 1 MB part with its block protect bits set in the status register.
+SimNorFixture Protected(uint8 protection, SimNorTiming timing) {
+	SimNorFixture fixture = Chip(1024 * 1024, timing);
+	fixture.protection = protection;
+	return fixture;
+}
+
+
+// BP = 001 with TB = 0 protects the top 256 KB (0xC0000 to 0xFFFFF). A program or an erase in it is refused and counted, and the
+// status register shows the bits. The bottom of the array is still writable.
+void TestBlockProtectTop() {
+	SimSpiNor chip(Protected(0x04, SimNorTiming::Typical()));
+	SIM_EQ(Status(chip) & 0x1C, 0x04);
+
+	Program(chip, 0xC0000, std::vector<uint8>{ 0x00 });
+	Settle(3);
+	SIM_EQ(chip.Counters().protectedWrite, 1);
+	SIM_EQ(chip.Array()[0xC0000], 0xFF);
+
+	Erase(chip, 0x20, 0xFF000);
+	SIM_EQ(chip.Counters().protectedWrite, 2);
+	SIM_EQ(chip.Counters().sectorErases, 0);
+
+	Program(chip, 0xBFFFF, std::vector<uint8>{ 0x00 });
+	Settle(3);
+	SIM_EQ(chip.Counters().protectedWrite, 2);
+	SIM_EQ(chip.Array()[0xBFFFF], 0x00);
+}
+
+
+// SEC = 1 with TB = 1 and BP = 001 protects the bottom 4 KB sector only. A chip erase is refused while any region is protected.
+void TestSectorProtectBottomAndChipErase() {
+	SimSpiNor chip(Protected(0x40 | 0x20 | 0x04, SimNorTiming::Typical()));
+
+	Program(chip, 0x0000, std::vector<uint8>{ 0x00 });
+	SIM_EQ(chip.Counters().protectedWrite, 1);
+	Program(chip, 0x1000, std::vector<uint8>{ 0x00 });
+	Settle(3);
+	SIM_EQ(chip.Counters().programs, 1);
+
+	WriteEnable(chip);
+	Window(chip, std::vector<uint8>{ 0xC7 });
+	SIM_EQ(chip.Counters().protectedWrite, 2);
+	SIM_EQ(chip.Counters().chipErases, 0);
+	SIM_EQ(chip.Array()[0x1000], 0x00);
+}
+
+
 } // namespace
 
 
@@ -508,6 +556,8 @@ int main() {
 	TestDieSelectBoundaries();
 	TestDieSelectAcceptedWhileBusy();
 	TestChipEraseOneDie();
+	TestBlockProtectTop();
+	TestSectorProtectBottomAndChipErase();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSimSpiNor: %d check(s) failed\n", failureCount);

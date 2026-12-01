@@ -201,6 +201,14 @@ void WriteSyncReadAt8192() {
 }
 
 
+// The data buffer must hold whole blocks: a 512-byte buffer over 4096-byte blocks is refused when the function is configured, so the
+// device does not attach.
+void TestBufferSmallerThanBlockRefused() {
+	MscTest::MscDevice<512, RawDisk<4096>> fixture;
+	SIM_EXPECT(fixture.Attach() != ResultStatus::ok);
+}
+
+
 } // namespace
 
 
@@ -211,5 +219,6 @@ int main() {
 	WriteSyncReadAt512();
 	WriteSyncReadAt4096();
 	WriteSyncReadAt8192();
+	TestBufferSmallerThanBlockRefused();
 	return SimTest::Finish("TestMscRawFlash");
 }

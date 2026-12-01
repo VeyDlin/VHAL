@@ -208,6 +208,11 @@ public:
 			return status;
 		}
 
+		status = CheckWritable(address.unit, data.size());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		status = WaitForPending();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -251,6 +256,11 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		status = CheckWritable(address.unit, geometry.eraseSize);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		status = WaitForPending();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -289,7 +299,12 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		ResultStatus status = WaitForPending();
+		ResultStatus status = CheckChipEraseAllowed();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = WaitForPending();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -420,6 +435,74 @@ private:
 
 	ResultStatus ReadId(std::array<uint8, 3>& id) {
 		return bus.Read(Opcode(opcodeReadId), std::span<uint8>(id));
+	}
+
+
+	// The protected region of the block protect bits (SEC, TB and BP2 to BP0 of status register 1). The table is the datasheet's memory
+	// protection table for CMP = 0 (W25Q128JV 7.1.15). SEC = 0 protects 256 KB, doubling for each step of BP from 1 to 6, and BP = 7
+	// protects the whole array. SEC = 1 protects 4 KB, doubling for each step from 1 to 4; the codes 5 to 7 are not in the table, so they
+	// protect the whole array. TB = 1 is the lower end of the array. Returns false when nothing is protected.
+	static bool ProtectedRegion(uint8 status, uint64 capacity, uint64& start, uint64& end) {
+		uint8 bp = static_cast<uint8>((status >> 2) & 0x07);
+		bool sector = ((status >> 6) & 0x01) != 0;
+		bool lower = ((status >> 5) & 0x01) != 0;
+
+		if (bp == 0) {
+			return false;
+		}
+
+		uint64 size = capacity;
+		if (sector) {
+			if (bp <= 4) {
+				size = static_cast<uint64>(4096) << (bp - 1);
+			}
+		} else if (bp <= 6) {
+			size = static_cast<uint64>(256u * 1024u) << (bp - 1);
+		}
+
+		if (size > capacity) {
+			size = capacity;
+		}
+
+		start = lower ? 0 : capacity - size;
+		end = start + size;
+		return true;
+	}
+
+
+	// accessError when the range lies in a protected region. The protection of a stacked part is per die and is not decoded: any
+	// protection bit on it is notSupported.
+	ResultStatus CheckWritable(uint64 start, uint64 length) {
+		uint8 status = 0;
+		ResultStatus result = ReadStatus1(status);
+		if (result != ResultStatus::ok) {
+			return result;
+		}
+
+		if (geometry.dieCount > 1) {
+			return (status & 0x7C) != 0 ? ResultStatus::notSupported : ResultStatus::ok;
+		}
+
+		uint64 protectedStart = 0;
+		uint64 protectedEnd = 0;
+		if (!ProtectedRegion(status, geometry.capacity, protectedStart, protectedEnd)) {
+			return ResultStatus::ok;
+		}
+
+		bool overlaps = start < protectedEnd && protectedStart < start + length;
+		return overlaps ? ResultStatus::accessError : ResultStatus::ok;
+	}
+
+
+	// A chip erase is refused while any block protect bit is set: the part ignores it (the chip erase needs an unprotected array).
+	ResultStatus CheckChipEraseAllowed() {
+		uint8 status = 0;
+		ResultStatus result = ReadStatus1(status);
+		if (result != ResultStatus::ok) {
+			return result;
+		}
+
+		return (status & 0x1C) != 0 ? ResultStatus::accessError : ResultStatus::ok;
 	}
 
 

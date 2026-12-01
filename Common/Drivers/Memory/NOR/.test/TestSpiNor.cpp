@@ -534,6 +534,52 @@ void TestStackedWaitsForPending() {
 }
 
 
+// With the top 256 KB protected, an erase and a program into it are accessError and never sent; the rest of the part is writable, and
+// a chip erase is refused while any block is protected.
+void TestProtectedRegionRefused() {
+	SimNorFixture fixture = W25Q128Fixture(SimNorTiming::Typical());
+	fixture.protection = 0x04;
+	SimSpiNor chip(fixture);
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	const uint32 protectedStart = 16u * 1024u * 1024u - 256u * 1024u;
+	NOR_EQ(flash.Erase(At(0xFF0000)), ResultStatus::accessError);
+	NOR_EQ(flash.Program(At(protectedStart), std::vector<uint8>{ 0x00 }), ResultStatus::accessError);
+	NOR_EQ(flash.EraseAll(), ResultStatus::accessError);
+	NOR_EQ(chip.Counters().sectorErases, 0);
+	NOR_EQ(chip.Counters().programs, 0);
+	NOR_EQ(chip.Counters().chipErases, 0);
+
+	NOR_EQ(flash.Program(At(protectedStart - 16), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	NOR_EQ(chip.Array()[protectedStart - 16], 0x00);
+	NOR_EQ(chip.Counters().protectedWrite, 0);
+	NOR_EQ(chip.Counters().writeWithoutWel, 0);
+}
+
+
+// A stacked part with any protection bit set is notSupported: its protection is per die and is not decoded.
+void TestStackedProtectionNotDecoded() {
+	SimNorFixture fixture = W25M512Fixture(SimNorTiming::Typical());
+	fixture.protection = 0x04;
+	SimSpiNor chip(fixture);
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address4>::Config config;
+	config.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::notSupported);
+	NOR_EQ(chip.Counters().sectorErases, 0);
+}
+
+
 } // namespace
 
 
@@ -562,6 +608,8 @@ int main() {
 	TestEraseAllNotSupportedOnStacked();
 	TestSingleDieSendsNoDieSelect();
 	TestStackedWaitsForPending();
+	TestProtectedRegionRefused();
+	TestStackedProtectionNotDecoded();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSpiNor: %d check(s) failed\n", failureCount);

@@ -54,6 +54,7 @@ struct SimNorTiming {
 struct SimNorFixture {
 	uint32 capacity = 0;
 	uint32 dieCount = 1;
+	uint8 protection = 0;               // The block protect bits of the status register: SEC (bit 6), TB (bit 5), BP2 to BP0 (bits 4 to 2).
 	std::array<uint8, 3> jedecId{};
 	uint8 deviceId = 0;
 	SimNorTiming timing{};
@@ -83,6 +84,7 @@ struct SimNorCounters {
 	uint32 dieSelectOnSingleDie = 0;
 	uint32 badDieId = 0;
 	uint32 accessWithoutDieSelect = 0;
+	uint32 protectedWrite = 0;
 };
 
 
@@ -214,7 +216,47 @@ private:
 		if (wel) {
 			status = static_cast<uint8>(status | 0x02);
 		}
-		return status;
+		return static_cast<uint8>(status | (fixture.protection & 0x7C));
+	}
+
+
+	// The protected region of the block protect bits, in the table of the datasheet (7.1.15, CMP = 0, read). SEC = 0 protects 256 KB
+	// doubling per BP step from 1 to 6, and all of the array at 7. SEC = 1 protects 4 KB doubling per step from 1 to 4 (the sector
+	// rows), and the codes 5 to 7 are not in the table, so they protect the whole array here. TB = 1 is the lower end.
+	bool ProtectedRegion(uint64& start, uint64& end) const {
+		uint8 bp = static_cast<uint8>((fixture.protection >> 2) & 0x07);
+		bool sector = ((fixture.protection >> 6) & 0x01) != 0;
+		bool lower = ((fixture.protection >> 5) & 0x01) != 0;
+		uint64 capacity = fixture.capacity;
+
+		if (bp == 0) {
+			return false;
+		}
+
+		uint64 size = capacity;
+		if (sector && bp <= 4) {
+			size = static_cast<uint64>(4096) << (bp - 1);
+		} else if (!sector && bp <= 6) {
+			size = static_cast<uint64>(256 * 1024) << (bp - 1);
+		}
+
+		if (size > capacity) {
+			size = capacity;
+		}
+
+		start = lower ? 0 : capacity - size;
+		end = start + size;
+		return true;
+	}
+
+
+	bool Protected(uint64 from, uint64 length) const {
+		uint64 start = 0;
+		uint64 end = 0;
+		if (!ProtectedRegion(start, end)) {
+			return false;
+		}
+		return from < end && start < from + length;
 	}
 
 
@@ -418,6 +460,14 @@ private:
 		if (!wel) {
 			counters.writeWithoutWel++;
 			refused = true;
+			return;
+		}
+
+		uint64 start = 0;
+		uint64 end = 0;
+		if (ProtectedRegion(start, end)) {
+			counters.protectedWrite++;
+			refused = true;
 		}
 	}
 
@@ -484,6 +534,15 @@ private:
 
 		dieBase = activeDie * DieBytes();
 		effectiveAddress = dieBase + addressValue;
+
+		if (IsWriteKind(kind)) {
+			uint64 length = kind == Kind::Program ? 1 : EraseUnitBytes(kind);
+			if (Protected(effectiveAddress, length)) {
+				counters.protectedWrite++;
+				refused = true;
+				return;
+			}
+		}
 		readColumn = effectiveAddress;
 		programBase = effectiveAddress & ~(pageBytes - 1);
 		programColumn = effectiveAddress & (pageBytes - 1);

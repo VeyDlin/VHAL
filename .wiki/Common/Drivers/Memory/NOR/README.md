@@ -62,9 +62,9 @@ The driver never switches the address mode (B7h and E9h are not sent) and never 
 | Method | Starts or does | Ends with |
 |--------|----------------|-----------|
 | `Read(address, data)` | Fast read of any range inside the part. Waits for a running operation first | Returns when the data is in `data` |
-| `Program(address, data)` | Write enable, then page program. The range must lie inside one 256-byte page | `WaitReady` |
-| `Erase(address)` | Write enable, then the 4 KB sector erase. The address must start a sector | `WaitReady` |
-| `EraseAll()` | The chip erase of a single-die part. `notSupported` on a stacked part | `WaitReady` |
+| `Program(address, data)` | Write enable, then page program. The range must lie inside one 256-byte page. `accessError` in a protected region | `WaitReady` |
+| `Erase(address)` | Write enable, then the 4 KB sector erase. The address must start a sector. `accessError` in a protected region | `WaitReady` |
+| `EraseAll()` | The chip erase of a single-die part. `notSupported` on a stacked part; `accessError` while a block protect bit is set | `WaitReady` |
 | `IsBusy()` | Reads the BUSY bit of the operation the driver started | `false` when none runs |
 | `WaitReady(timeoutMs)` | Polls the BUSY bit | `ok`, or `timeout` when the part does not finish in time |
 
@@ -128,7 +128,7 @@ ResultStatus ReadSecondDie(SpiNor<Address4>& flash, std::span<uint8> data) {
 
 ## Limits
 
-- The write protection bits (block protect, top and bottom, sector) are not read or set by this driver. A write into a protected range is not refused here.
+- The block protect bits (SEC, TB and BP2 to BP0) are read before each program, erase and chip erase. A program or erase that lies in the protected region returns `accessError` and nothing is sent; a chip erase is refused while any block protect bit is set. The region is the datasheet's table for the default CMP = 0 (the W25Q128JV's table, 7.1.15). The driver does not set the bits (the status write is not in this build), and on a stacked part a set protection bit is `notSupported`, since its protection is per die and is not decoded.
 - The Winbond JV parts above 16 MiB other than the W25M512JW are not in the table. Each is added with its ID, capacity, die count and maxima read from its datasheet.
 - A serial NOR part above 4 GiB is refused by `Init` (`notSupported`).
 
@@ -139,10 +139,11 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
-| `SpiNor<Address3>` on the plain bus | 2888 | 400 | 3084 | 400 |
-| `SpiNor<Address3>` with the 512 B block adapter | 3848 | 4604 | 4144 | 4604 |
-| `SpiNor<Address3>` and `SpiNor<Address4>` | 4260 | 400 | 4392 | 400 |
+| `SpiNor<Address3>` on the plain bus | 3164 | 400 | 3380 | 400 |
+| `SpiNor<Address3>` with the 512 B block adapter | 4160 | 4604 | 4476 | 4604 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 4812 | 400 | 4928 | 400 |
+| One read through `SpiFlashBus`, over the same read with the adapter's calls | 552 | 400 | 564 | 400 |
 
-The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1372 bytes on Cortex-M4 and 1308 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code.
+The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1648 bytes on Cortex-M4 and 1548 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without.
 
 The RAM of the driver rows (400 bytes) is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or a driver pulls in once an object of the class is created. The raw contract alone has no such object and no RAM.

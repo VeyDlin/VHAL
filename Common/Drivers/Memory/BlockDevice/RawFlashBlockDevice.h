@@ -18,7 +18,8 @@
 // The part is named by the raw flash object. Attach checks its geometry, which must be byte-addressed (addressUnit 1), with a 4 KB
 // erase unit and a program unit that divides 4 KB. The waits are the caller's bounds from the part's datasheet maxima.
 //
-// Sync flushes the buffer. IsReadOnly reports ok: the protection bits are not read by this driver.
+// Sync flushes the buffer. A unit the part refuses as protected is dropped with readOnly, so the sync that writes it returns readOnly
+// and the other units still write. IsReadOnly reports ok; the refusal is the signal for a write into a protected region.
 //
 //   RawFlashBlockDevice::Config diskConfig;
 //   diskConfig.blockSize = 512;
@@ -208,12 +209,18 @@ private:
 	}
 
 
+	// A part's refusal of an access to a protected region is the medium's read-only state, as IBlockDevice reports it.
+	static ResultStatus AsReadOnly(ResultStatus status) {
+		return status == ResultStatus::accessError ? ResultStatus::readOnly : status;
+	}
+
+
 	ResultStatus EraseUnit(uint32 unit) {
 		RawFlashAddress address;
 		address.unit = unit * unitBytes;
 		ResultStatus status = flash.Erase(address);
 		if (status != ResultStatus::ok) {
-			return status;
+			return AsReadOnly(status);
 		}
 
 		return flash.WaitReady(config.eraseTimeoutMs);
@@ -228,7 +235,7 @@ private:
 			address.unit = unit * unitBytes + offset;
 			ResultStatus status = flash.Program(address, image.subspan(offset, pageBytes));
 			if (status != ResultStatus::ok) {
-				return status;
+				return AsReadOnly(status);
 			}
 
 			status = flash.WaitReady(config.programTimeoutMs);
@@ -316,16 +323,34 @@ private:
 		}
 
 		ResultStatus status = EraseUnit(bufferUnit);
+		if (status == ResultStatus::readOnly) {
+			DiscardBuffer();
+			return status;
+		}
+
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		status = ProgramUnit(bufferUnit, std::span<const uint8>(buffer));
+		if (status == ResultStatus::readOnly) {
+			DiscardBuffer();
+			return status;
+		}
+
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		bufferDirty = false;
 		return ResultStatus::ok;
+	}
+
+
+	// A refused unit is dropped: its write was not accepted, and the buffer must not hold it for the next call. A timeout or another
+	// error keeps the unit dirty, so a later Sync can try again.
+	void DiscardBuffer() {
+		bufferDirty = false;
+		bufferValid = false;
 	}
 };
