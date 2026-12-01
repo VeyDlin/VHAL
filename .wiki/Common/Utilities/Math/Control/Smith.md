@@ -33,6 +33,10 @@ tick before, so the model has one period of its own: the nominal delay is counte
 When the plant is the model with its output delayed by `d` periods, and the nominal delay is `d`, `y(k) = ymd(k)`, so `yp(k) = ym(k)`:
 the PID sees the undelayed model output. The predictor's own tests check this bit for bit.
 
+The nominal model is compile-time only. Its gain, time constant, integrator and buffer size are builder values, read at compile time,
+and no run-time setter changes them: there is no `SetModel`. Only the nominal delay has a run-time setter (`SetNominalDelay`). A
+run-time model would need its own issue.
+
 Sources: the structure above is derived on this page from the predictor's definition; the original paper on the Smith predictor was not
 read, and no equation here is taken from it. The bilinear identity is the one stated above, for one period.
 
