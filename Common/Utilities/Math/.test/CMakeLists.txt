@@ -23,3 +23,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/Math/Turns.h"
   INCLUDES
     "${VHAL_ROOT}/Common")
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Finite.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")
