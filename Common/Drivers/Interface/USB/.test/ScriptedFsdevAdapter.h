@@ -1,7 +1,9 @@
 #pragma once
 #include <VHAL.h>
+#include "ScriptedHostState.h"
 #include "SimAssert.h"
 #include "SimFsdevController.h"
+#include "SimFsdevHostPids.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -10,40 +12,26 @@
 
 
 // The G4 fsdev port on the register model of SimFsdevController.h, with the scripted host the contract suites call. The model is the
-// singleton the port's register hooks reach, so each adapter object starts from a reset of it. The port keeps no endpoint table that it
-// exposes, and no stall count, transfer room or OUT PID of the host, so the adapter keeps those from the calls the port accepted.
-class ScriptedFsdevAdapter : public USBFsdev<SimFsdevFamily> {
+// singleton the port's register hooks reach, so each adapter object starts from a reset of it. The bookkeeping the port does not expose
+// (endpoint table, stall count, transfer room, endpoint 0 completions) is kept by ScriptedHostState, and the host's DATA PIDs by
+// SimFsdevHostPids.
+class ScriptedFsdevAdapter : public ScriptedHostState<USBFsdev<SimFsdevFamily>> {
 public:
 	// The most tokens one scripted call sends. A transfer of the rules has a few packets, so the bound only stops a transfer that never ends.
 	static constexpr uint32 MaxTokensPerCall = 64;
 	static constexpr uint32 MaxPacketBytes = 64;
 
-	// The last completed endpoint 0 transfer, as the core received it (the same shape as SimUSBDeviceAdapter::ControlCompletion).
-	struct ControlCompletion {
-		uint8 address = 0;
-		uint32 byteCount = 0;
-	};
-
 
 private:
-	std::array<EndpointConfig, 32> configs;
-	std::array<bool, 32> opened = {};
-	std::array<uint32, 32> stallCounts = {};
-	// The OUT transfers: the size the port was asked to fill, and the bytes of it the port has kept so far.
-	std::array<std::size_t, 16> outRoom = {};
-	std::array<std::size_t, 16> outKept = {};
-	// The DATA PID the host sends next on each OUT number (true is DATA1). The host toggles it on each ACK, starts a data stage at DATA1
-	// after a SETUP, and resets it to DATA0 on CLEAR_FEATURE(ENDPOINT_HALT), as SimFsdevHost does.
-	std::array<bool, 16> outPid = {};
-	uint32 controlCompletionCount = 0;
-	ControlCompletion lastControlCompletion;
+	// The DATA PIDs the host expects, as the fsdev host of the port tests does (SimFsdevHostPids.h).
+	SimFsdevHostPids pids;
 	// Endpoint 0 stages whose first packet moved with DATA0, as SimUSBDeviceAdapter counts them. Zero when every stage starts at DATA1.
 	uint32 toggleMismatchCount = 0;
 
 
 public:
 	ScriptedFsdevAdapter()
-		: USBFsdev(SimFsdevController::RegisterBase) {
+		: ScriptedHostState(SimFsdevController::RegisterBase) {
 		simFsdev.Reset();
 	}
 
@@ -55,7 +43,7 @@ public:
 
 	// The scripted host. Each event is served by the port's interrupt before the call returns, as the vector would serve it.
 	void InjectBusReset(USBSpeed = USBSpeed::Full) {
-		outPid.fill(false);
+		pids.ResetOutPids();
 		simFsdev.RaiseIstrFlags(USBFsdevIstr::Reset);
 		IrqHandler();
 		OpenControlEndpoint(0x80);
@@ -65,7 +53,7 @@ public:
 
 	// A SETUP token: the host's next OUT on endpoint 0 is the data stage, which starts at DATA1.
 	void InjectSetup(const USBSetupBytes& setup) {
-		outPid[0] = true;
+		pids.StartControlOutStage();
 		simFsdev.SetupToken(std::span<const uint8>(setup.bytes, USBSetupBytes::Size));
 		IrqHandler();
 	}
@@ -104,17 +92,6 @@ public:
 		}
 
 		return ResultStatus::ok;
-	}
-
-
-	// Endpoint 0 completions the core has received, and the last one. Counted as SimUSBDeviceAdapter counts them.
-	uint32 GetControlCompletionCount() const {
-		return controlCompletionCount;
-	}
-
-
-	ControlCompletion GetLastControlCompletion() const {
-		return lastControlCompletion;
 	}
 
 
@@ -191,12 +168,12 @@ public:
 			return ResultStatus::notExist;
 		}
 
-		const uint32 endpoint = USBEndpoint::Number(address);
+		const uint8 endpoint = static_cast<uint8>(USBEndpoint::Number(address));
 		// One call sends one stage. A control stage starts at DATA1 (USB 2.0 section 8.6.4), so endpoint 0 starts at DATA1 each time.
 		// The port expects DATA0 for this stage's first packet when its OUT toggle is clear at the start.
 		const bool stageStartsWithDataZero = endpoint == 0 && !GetDataToggle(address);
 		if (endpoint == 0) {
-			outPid[0] = true;
+			pids.StartControlOutStage();
 		}
 
 		const std::size_t maxPacketSize = config->maxPacketSize;
@@ -205,7 +182,7 @@ public:
 		SimHandshake answer = SimHandshake::None;
 		do {
 			const std::size_t chunk = std::min(maxPacketSize, data.size() - offset);
-			answer = simFsdev.OutToken(static_cast<uint8>(endpoint), data.subspan(offset, chunk), outPid[endpoint]);
+			answer = simFsdev.OutToken(endpoint, data.subspan(offset, chunk), pids.ExpectsOutDataOne(endpoint));
 			IrqHandler();
 			if (answer != SimHandshake::Ack) {
 				break;
@@ -215,12 +192,11 @@ public:
 				toggleMismatchCount++;
 			}
 
-			outPid[endpoint] = !outPid[endpoint];
-			if (outKept[endpoint] + chunk > outRoom[endpoint]) {
+			pids.OutPacketAcked(endpoint);
+			if (!KeepOutPacket(endpoint, chunk)) {
 				break;
 			}
 
-			outKept[endpoint] += chunk;
 			kept += chunk;
 			offset += chunk;
 		} while (offset < data.size());
@@ -243,12 +219,6 @@ public:
 	}
 
 
-	const EndpointConfig* FindEndpoint(uint8 address) const {
-		const std::size_t slot = SlotOf(address);
-		return opened[slot] ? &configs[slot] : nullptr;
-	}
-
-
 	// A transfer is armed while the endpoint's status is VALID in its register: the controller holds a packet for the host or takes one.
 	bool HasArmedTransfer(uint8 address) const {
 		const uint16 value = ReadEpr(USBEndpoint::Number(address));
@@ -257,11 +227,6 @@ public:
 		}
 
 		return (value & USBFsdevEpr::RxStatus) == USBFsdevEpr::RxValid;
-	}
-
-
-	uint32 GetStallCount(uint8 address) const {
-		return stallCounts[SlotOf(address)];
 	}
 
 
@@ -278,95 +243,13 @@ public:
 	}
 
 
-	ResultStatus OpenEndpoint(const EndpointConfig& config) override {
-		const ResultStatus status = USBFsdev::OpenEndpoint(config);
-		if (status == ResultStatus::ok) {
-			const std::size_t slot = SlotOf(config.address);
-			configs[slot] = config;
-			opened[slot] = true;
-		}
-
-		return status;
-	}
-
-
-	ResultStatus CloseEndpoint(uint8 address) override {
-		const ResultStatus status = USBFsdev::CloseEndpoint(address);
-		if (status == ResultStatus::ok) {
-			opened[SlotOf(address)] = false;
-		}
-
-		return status;
-	}
-
-
-	// Closes the endpoints of numbers 1 to 15, as the port does. Endpoint 0 stays open.
-	void CloseAllEndpoints() override {
-		USBFsdev::CloseAllEndpoints();
-		for (uint8 number = 1; number < 16; number++) {
-			opened[SlotOf(USBEndpoint::MakeIn(number))] = false;
-			opened[SlotOf(USBEndpoint::MakeOut(number))] = false;
-		}
-	}
-
-
-	ResultStatus StartOutTransfer(uint8 address, std::span<uint8> buffer) override {
-		const ResultStatus status = USBFsdev::StartOutTransfer(address, buffer);
-		if (status == ResultStatus::ok) {
-			outRoom[USBEndpoint::Number(address)] = buffer.size();
-			outKept[USBEndpoint::Number(address)] = 0;
-		}
-
-		return status;
-	}
-
-
-	ResultStatus Stall(uint8 address) override {
-		const ResultStatus status = USBFsdev::Stall(address);
-		if (status == ResultStatus::ok) {
-			stallCounts[SlotOf(address)]++;
-		}
-
-		return status;
-	}
-
-
+	// CLEAR_FEATURE(ENDPOINT_HALT) on an OUT address is the host's request: its DATA PID is DATA0 again.
 	ResultStatus ClearStall(uint8 address) override {
 		const ResultStatus status = USBFsdev::ClearStall(address);
-		if (status == ResultStatus::ok && !USBEndpoint::IsIn(address)) {
-			outPid[USBEndpoint::Number(address)] = false;
+		if (status == ResultStatus::ok) {
+			pids.ClearHalt(address);
 		}
 
 		return status;
-	}
-
-
-protected:
-	// Counts the endpoint 0 completions, then passes the event on to the core's callback as the port does.
-	void CallTransferComplete(uint8 address, uint32 byteCount) override {
-		if (USBEndpoint::IsControl(address)) {
-			controlCompletionCount++;
-			lastControlCompletion.address = address;
-			lastControlCompletion.byteCount = byteCount;
-		}
-
-		USBFsdev::CallTransferComplete(address, byteCount);
-	}
-
-
-private:
-	// The table index of an endpoint address: the 16 OUT numbers, then the 16 IN numbers.
-	static std::size_t SlotOf(uint8 address) {
-		return (USBEndpoint::IsIn(address) ? 16U : 0U) + USBEndpoint::Number(address);
-	}
-
-
-	// A bus reset leaves the control pipe open with 64-byte packets, as the port does.
-	void OpenControlEndpoint(uint8 address) {
-		EndpointConfig& config = configs[SlotOf(address)];
-		config.address = address;
-		config.type = USBEndpointType::Control;
-		config.maxPacketSize = MaxPacketBytes;
-		opened[SlotOf(address)] = true;
 	}
 };

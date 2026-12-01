@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include "SimOtgFsAdapter.h"
 #include <Drivers/Interface/USB/.test/AdapterRules.h>
+#include <Drivers/Interface/USB/.test/ScriptedHostState.h>
 #include <algorithm>
 #include <array>
 #include <span>
@@ -9,29 +10,12 @@
 
 
 // The F4 OTG FS port on the register model, with the scripted host the contract rules call. The model is the singleton the port's
-// hooks reach, so each adapter object starts from a power-up of it. The port keeps no endpoint table, stall count, transfer room or
-// resume state that it exposes, so the adapter keeps those from the calls the port accepted, and the rules check what the port does.
-class ScriptedF4Adapter : public SimOtgFsAdapter {
+// hooks reach, so each adapter object starts from a power-up of it. The bookkeeping the port does not expose (endpoint table, stall
+// count, transfer room, endpoint 0 completions) is kept by ScriptedHostState, and the adapter checks the rest through the registers.
+class ScriptedF4Adapter : public ScriptedHostState<SimOtgFsAdapter> {
 public:
 	// The most tokens one scripted call sends. A transfer of the rules has a few packets, so the bound only stops a transfer that never ends.
 	static constexpr uint32 MaxTokensPerCall = 64;
-
-	// The last completed endpoint 0 transfer, as the core received it (the same shape as ScriptedFsdevAdapter::ControlCompletion).
-	struct ControlCompletion {
-		uint8 address = 0;
-		uint32 byteCount = 0;
-	};
-
-
-private:
-	std::array<EndpointConfig, 32> configs;
-	std::array<bool, 32> opened = {};
-	std::array<uint32, 32> stallCounts = {};
-	// The OUT transfers: the size the port was asked to fill, and the bytes of it the port has kept so far.
-	std::array<std::size_t, 16> outRoom = {};
-	std::array<std::size_t, 16> outKept = {};
-	uint32 controlCompletionCount = 0;
-	ControlCompletion lastControlCompletion;
 
 
 public:
@@ -79,17 +63,6 @@ public:
 	void InjectResume() {
 		SimOtgFsController::Current().HostResume();
 		ServeInterrupts();
-	}
-
-
-	// Endpoint 0 completions the core has received, and the last one. Counted as ScriptedFsdevAdapter counts them.
-	uint32 GetControlCompletionCount() const {
-		return controlCompletionCount;
-	}
-
-
-	ControlCompletion GetLastControlCompletion() const {
-		return lastControlCompletion;
 	}
 
 
@@ -187,11 +160,10 @@ public:
 				break;
 			}
 
-			if (outKept[endpoint] + chunk > outRoom[endpoint]) {
+			if (!KeepOutPacket(static_cast<uint8>(endpoint), chunk)) {
 				break;
 			}
 
-			outKept[endpoint] += chunk;
 			kept += chunk;
 			offset += chunk;
 		} while (offset < data.size());
@@ -213,12 +185,6 @@ public:
 	}
 
 
-	const EndpointConfig* FindEndpoint(uint8 address) const {
-		const std::size_t slot = SlotOf(address);
-		return opened[slot] ? &configs[slot] : nullptr;
-	}
-
-
 	// A transfer is armed while its endpoint is enabled, no disable is pending and the endpoint is not NAKing. An abandoned transfer is
 	// still enabled in the register until the core completes its disable at the next token, but a SETUP sets the NAK status of both
 	// directions of endpoint 0 (RM0090, "Internal data flow"), so the core no longer accepts its data.
@@ -227,11 +193,6 @@ public:
 		const uint32 control = base + USBEndpoint::Number(address) * SimOtgFsRegister::EndpointStride + SimOtgFsRegister::Ctl;
 		const uint32 value = SimOtgFsController::Current().Peek(control);
 		return (value & SimOtgFsBit::EpEpena) != 0 && (value & SimOtgFsBit::EpEpdis) == 0 && (value & SimOtgFsBit::EpNaksts) == 0;
-	}
-
-
-	uint32 GetStallCount(uint8 address) const {
-		return stallCounts[SlotOf(address)];
 	}
 
 
@@ -248,22 +209,9 @@ public:
 	}
 
 
-	ResultStatus OpenEndpoint(const EndpointConfig& config) override {
-		const ResultStatus status = SimOtgFsAdapter::OpenEndpoint(config);
-		if (status == ResultStatus::ok) {
-			const std::size_t slot = SlotOf(config.address);
-			configs[slot] = config;
-			opened[slot] = true;
-		}
-
-		return status;
-	}
-
-
 	ResultStatus CloseEndpoint(uint8 address) override {
-		const ResultStatus status = SimOtgFsAdapter::CloseEndpoint(address);
+		const ResultStatus status = ScriptedHostState::CloseEndpoint(address);
 		if (status == ResultStatus::ok) {
-			opened[SlotOf(address)] = false;
 			PollAfterClose(address);
 		}
 
@@ -272,8 +220,7 @@ public:
 
 
 	void CloseAllEndpoints() override {
-		SimOtgFsAdapter::CloseAllEndpoints();
-		CloseEndpointsExceptControl();
+		ScriptedHostState::CloseAllEndpoints();
 		ServeInterrupts();
 	}
 
@@ -285,47 +232,7 @@ public:
 	}
 
 
-	ResultStatus StartOutTransfer(uint8 address, std::span<uint8> buffer) override {
-		const ResultStatus status = SimOtgFsAdapter::StartOutTransfer(address, buffer);
-		if (status == ResultStatus::ok) {
-			outRoom[USBEndpoint::Number(address)] = buffer.size();
-			outKept[USBEndpoint::Number(address)] = 0;
-		}
-
-		return status;
-	}
-
-
-	ResultStatus Stall(uint8 address) override {
-		const ResultStatus status = SimOtgFsAdapter::Stall(address);
-		if (status == ResultStatus::ok) {
-			stallCounts[SlotOf(address)]++;
-		}
-
-		return status;
-	}
-
-
-protected:
-	// Counts the endpoint 0 completions, then passes the event on to the core's callback as the port does.
-	void CallTransferComplete(uint8 address, uint32 byteCount) override {
-		if (USBEndpoint::IsControl(address)) {
-			controlCompletionCount++;
-			lastControlCompletion.address = address;
-			lastControlCompletion.byteCount = byteCount;
-		}
-
-		SimOtgFsAdapter::CallTransferComplete(address, byteCount);
-	}
-
-
 private:
-	// The table index of an endpoint address: the 16 OUT numbers, then the 16 IN numbers.
-	static std::size_t SlotOf(uint8 address) {
-		return (USBEndpoint::IsIn(address) ? 16U : 0U) + USBEndpoint::Number(address);
-	}
-
-
 	// The interrupt between two host events. The core makes a pending global OUT NAK effective first, as it does on its own; the port
 	// asks for it when it closes or abandons an OUT transfer.
 	void ServeInterrupts() {
@@ -379,23 +286,5 @@ private:
 
 		FollowAddress();
 		return answer;
-	}
-
-
-	// A bus reset closes every endpoint but the control pipe, which the port opens again with 64-byte packets.
-	void CloseEndpointsExceptControl() {
-		for (uint8 number = 1; number < 16; number++) {
-			opened[SlotOf(USBEndpoint::MakeOut(number))] = false;
-			opened[SlotOf(USBEndpoint::MakeIn(number))] = false;
-		}
-	}
-
-
-	void OpenControlEndpoint(uint8 address) {
-		EndpointConfig& config = configs[SlotOf(address)];
-		config.address = address;
-		config.type = USBEndpointType::Control;
-		config.maxPacketSize = 64;
-		opened[SlotOf(address)] = true;
 	}
 };
