@@ -29,7 +29,7 @@ enum class RingMarks : uint8 {
 
 // Reads an index that the other context publishes. A single core needs only the compiler kept from moving the data reads above the
 // read of the index; a multi-core port needs an acquire load.
-inline uint16 LoadPublished(const std::atomic<uint16>& index) {
+_AInline uint16 LoadPublished(const std::atomic<uint16>& index) {
 #if defined(VHAL_SINGLE_CORE)
 	uint16 value = index.load(std::memory_order_relaxed);
 	std::atomic_signal_fence(std::memory_order_acquire);
@@ -42,7 +42,7 @@ inline uint16 LoadPublished(const std::atomic<uint16>& index) {
 
 // Publishes an index after the data it covers. A single core needs only the compiler kept from moving the store above the data writes;
 // a multi-core port needs a release store.
-inline void StorePublished(std::atomic<uint16>& index, uint16 value) {
+_AInline void StorePublished(std::atomic<uint16>& index, uint16 value) {
 #if defined(VHAL_SINGLE_CORE)
 	std::atomic_signal_fence(std::memory_order_release);
 	index.store(value, std::memory_order_relaxed);
@@ -180,12 +180,41 @@ public:
 	}
 
 
+	// Consumer: whether no element is held, and the slot of the oldest one. The single-element reads use this form: it compares the two
+	// indexes, where Available counts the held elements.
+	_AInline bool Empty(uint16& readSlot) const {
+		if constexpr (Concurrent) {
+			readSlot = indexes.tail.load(std::memory_order_relaxed);
+			return readSlot == LoadPublished(indexes.head);
+		} else {
+			readSlot = indexes.readIndex;
+			return indexes.size == 0;
+		}
+	}
+
+
 	// The slot of the oldest element.
 	uint16 ReadSlot() const {
 		if constexpr (Concurrent) {
 			return indexes.tail.load(std::memory_order_relaxed);
 		} else {
 			return indexes.readIndex;
+		}
+	}
+
+
+	// Producer: whether no element can be added, and the slot where the next one goes. The single-element writes use this form: a singleWriter
+	// ring is full when the slot after the head is the tail, so no count is taken.
+	template <uint16 Capacity>
+	_AInline bool Full(uint16& writeSlot) const {
+		if constexpr (Concurrent) {
+			constexpr uint16 slots = SlotCount(Capacity);
+			writeSlot = indexes.head.load(std::memory_order_relaxed);
+			return AdvanceIn<slots>(writeSlot, 1) == LoadPublished(indexes.tail);
+		} else {
+			uint16 used = indexes.size;
+			writeSlot = AdvanceIn<Capacity>(indexes.readIndex, used);
+			return used == Capacity;
 		}
 	}
 

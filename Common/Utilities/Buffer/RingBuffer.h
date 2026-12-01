@@ -106,7 +106,7 @@ public:
 
 		EnterSection();
 		uint16 writeSlot = 0;
-		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
+		if (cursor.template Full<BufferSize>(writeSlot)) {
 			LeaveSection();
 			return ResultStatus::filled;
 		}
@@ -218,7 +218,7 @@ public:
 		}
 
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return false;
 		}
@@ -240,7 +240,7 @@ public:
 		}
 
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return ResultStatus::empty;
 		}
@@ -301,7 +301,7 @@ public:
 	const ElementType* Front() const {
 		EnterSection();
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return nullptr;
 		}
@@ -335,7 +335,7 @@ public:
 	ElementType* Front() requires(Access != RingAccess::singleWriter) {
 		EnterSection();
 		uint16 readSlot = 0;
-		if (cursor.Available(BufferSize, readSlot) == 0) {
+		if (cursor.Empty(readSlot)) {
 			LeaveSection();
 			return nullptr;
 		}
