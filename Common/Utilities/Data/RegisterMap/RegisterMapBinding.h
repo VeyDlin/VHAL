@@ -1,9 +1,9 @@
 #pragma once
 #include <Utilities/DataTypes.h>
 #include <Utilities/CompileTime/Require.h>
-#include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
+#include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Data/RegisterMap/RegisterMapSources.h>
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <span>
 #include <type_traits>
+#include <utility>
 
 
 // A bound map: a description with the sources of its values. The device form declares the sources inline, and is the short alias
@@ -30,8 +31,9 @@
 //           .Source<Value::temperature>(Computed(&ReadTemperature));
 //   }>;
 //
-// Both are the one class template RegisterMapBinding. The checks run when the map is instantiated. A write is all or nothing per
-// record, and a batch is checked in full before any write.
+// Both are the one class template RegisterMapBinding. The binding merges each description entry with the source of its id, once, when
+// the map is instantiated; the checks run in the merge. The operations then visit the merged entries, each visit once. A write is all or
+// nothing per record, and a batch is checked in full before any write.
 
 
 // One record of a batch: the id, the byte offset in the value, and the bytes to store there.
@@ -55,14 +57,15 @@ struct RegisterMapLookupItem {
 };
 
 
-// The lookup table of a description: its ids in ascending order, each with its declaration index.
-template<typename IndexType, typename Shape>
-constexpr std::array<RegisterMapLookupItem<IndexType>, Shape::count> RegisterMapBuildLookup() {
-	std::array<RegisterMapLookupItem<IndexType>, Shape::count> items{};
-	for (std::size_t index = 0; index < Shape::count; index++) {
-		items[index] = RegisterMapLookupItem<IndexType>{ Shape::built.IdAt(index), static_cast<IndexType>(index) };
+// The lookup table of a chain: its ids in ascending order, each with its declaration index.
+template<typename IndexType, typename Chain>
+constexpr std::array<RegisterMapLookupItem<IndexType>, Chain::count> RegisterMapBuildLookup() {
+	constexpr std::array<uint16, Chain::count> ids = Chain::Ids();
+	std::array<RegisterMapLookupItem<IndexType>, Chain::count> items{};
+	for (std::size_t index = 0; index < Chain::count; index++) {
+		items[index] = RegisterMapLookupItem<IndexType>{ ids[index], static_cast<IndexType>(index) };
 	}
-	for (std::size_t index = 1; index < Shape::count; index++) {
+	for (std::size_t index = 1; index < Chain::count; index++) {
 		std::size_t position = index;
 		while (position > 0 && items[position - 1].id > items[position].id) {
 			RegisterMapLookupItem<IndexType> held = items[position - 1];
@@ -72,14 +75,6 @@ constexpr std::array<RegisterMapLookupItem<IndexType>, Shape::count> RegisterMap
 		}
 	}
 	return items;
-}
-
-
-// True when the two entries have the same id. A visitor instantiates its operation only for a pair with the same id, so an operation is
-// never built with the types of two different values.
-template<typename Entry, typename Record>
-constexpr bool RegisterMapSameId() {
-	return static_cast<uint16>(Entry::id) == static_cast<uint16>(Record::id);
 }
 
 
@@ -207,35 +202,74 @@ ResultStatus RegisterMapSetValue(const Entry& entry, const Source& source, Value
 }
 
 
-// The checks of a binding, which run when the map is instantiated. Every value has one source, each source is for a value of the
-// description, the source's value type is the entry's, and a writable value has a set function. Returns the number of values.
+// The record of a source by its index, or RegisterMapNoEntry when the index is past the records. The record is named only when the
+// index is in range, so an unbound value does not name a record that is not there.
+template<bool Found, std::size_t Index, typename Records>
+struct RegisterMapRecordIf {
+	using type = RegisterMapNoEntry;
+};
+
+
+template<std::size_t Index, typename Records>
+struct RegisterMapRecordIf<true, Index, Records> {
+	using type = typename RegisterMapNth<Index, Records>::type;
+};
+
+
+// The types of the merged entry of description entry I: its own id, value type and steps, and the source of its id.
+template<std::size_t I, typename Shape, typename Sources>
+struct RegisterMapMergedAt {
+	using Desc = typename RegisterMapNth<I, typename Shape::ListType>::type;
+	static constexpr std::size_t sourceIndex = Sources::IndexOfId(static_cast<uint16>(Desc::id));
+	using Record = typename RegisterMapRecordIf<(sourceIndex < Sources::count), sourceIndex, typename Sources::ListType>::type;
+	using Merged = RegisterMapEntry<Desc::id, typename Desc::Value, typename Record::Source>;
+};
+
+
+// The merged entry of description entry I. The checks of the binding run here: each value has a source, the source's value type is the
+// value's, a writable value has a set function, and an input or discrete placement has no set function.
+template<std::size_t I, typename Shape, typename Sources>
+constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMergeAt(const Sources& sources) {
+	using Info = RegisterMapMergedAt<I, Shape, Sources>;
+	using Desc = typename Info::Desc;
+	using Merged = typename Info::Merged;
+	Require<"RegisterMap: a value has no source">(Info::sourceIndex < Sources::count);
+	const Desc& desc = RegisterMapNth<I, typename Shape::ListType>::Of(Shape::built.list);
+	Merged merged{};
+	merged.access = desc.access;
+	merged.hasRange = desc.hasRange;
+	merged.rangeMin = desc.rangeMin;
+	merged.rangeMax = desc.rangeMax;
+	merged.hasModbus = desc.hasModbus;
+	merged.table = desc.table;
+	merged.address = desc.address;
+	merged.atomic = desc.atomic;
+	if constexpr (Info::sourceIndex < Sources::count) {
+		using Record = typename Info::Record;
+		const Record& record = RegisterMapNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list);
+		merged.source = record.source;
+		Require<"RegisterMap: a source's value type differs from the entry's type">(std::is_same_v<typename Record::Value, typename Desc::Value>);
+		Require<"RegisterMap: a writable value needs a source with a set function">(desc.access == RegisterAccess::Read || Record::Source::kWritable);
+		Require<"RegisterMap: input registers and discrete inputs cannot take a set function">(
+			!(desc.hasModbus && (desc.table == RegisterTable::Input || desc.table == RegisterTable::Discrete) && Record::Source::kWritesThroughFunction));
+	}
+	return merged;
+}
+
+
+// The merged chain of the description Shape and the sources of a binding. Every source must be for a value of the description.
+template<typename Shape, typename Sources, std::size_t... I>
+constexpr RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merged...> RegisterMapMergeIndices(const Sources& sources, std::index_sequence<I...>) {
+	Require<"RegisterMap: a source is bound to an id the description does not have">(sources.IdsIn(Shape::built));
+	return RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merged...>{
+		RegisterMapListOf(RegisterMapMergeAt<I, Shape, Sources>(sources)...)
+	};
+}
+
+
 template<typename Shape, typename Sources>
-constexpr std::size_t RegisterMapCheckBinding(const Sources& sources) {
-	for (std::size_t index = 0; index < Shape::count; index++) {
-		Shape::built.VisitIndex(index, [&sources](auto& entry) {
-			using EntryType = std::remove_cvref_t<decltype(entry)>;
-			using Value = typename EntryType::Value;
-			uint16 id = static_cast<uint16>(EntryType::id);
-			Require<"RegisterMap: a value has no source">(sources.HasId(id));
-			sources.VisitId(id, [&entry](auto& record) {
-				using SourceType = std::remove_cvref_t<decltype(record.source)>;
-				Require<"RegisterMap: a source's value type differs from the entry's type">(std::is_same_v<typename SourceType::Value, Value>);
-				Require<"RegisterMap: a writable value needs a source with a set function">(entry.access == RegisterAccess::Read || SourceType::kWritable);
-				Require<"RegisterMap: input registers and discrete inputs cannot take a set function">(
-					!(entry.hasModbus && (entry.table == RegisterTable::Input || entry.table == RegisterTable::Discrete) && SourceType::kWritesThroughFunction));
-				return ResultStatus::ok;
-			});
-			return ResultStatus::ok;
-		});
-	}
-	for (std::size_t index = 0; index < Sources::count; index++) {
-		sources.VisitIndex(index, [](auto& record) {
-			uint16 id = static_cast<uint16>(std::remove_cvref_t<decltype(record)>::id);
-			Require<"RegisterMap: a source is bound to an id the description does not have">(Shape::built.HasId(id));
-			return ResultStatus::ok;
-		});
-	}
-	return Shape::count;
+constexpr auto RegisterMapMerge(const Sources& sources) {
+	return RegisterMapMergeIndices<Shape>(sources, std::make_index_sequence<Shape::count>{});
 }
 
 
@@ -245,12 +279,13 @@ template<typename Shape, auto (*Bind)()>
 struct RegisterMapBinding {
 	using Description = Shape;
 	using Sources = decltype(Bind());
+	using Merged = decltype(RegisterMapMerge<Shape>(Bind()));
 	using IndexType = RegisterMapIndexOf<Shape::count>;
 
-	static constexpr Sources bound = Bind();
+	static constexpr Merged bound = RegisterMapMerge<Shape>(Bind());
 	static constexpr bool isDescribed = true;
 	static constexpr bool isBound = true;
-	static constexpr std::size_t count = RegisterMapCheckBinding<Shape>(bound);
+	static constexpr std::size_t count = bound.Size();
 
 	template<auto Id>
 	using TypeOf = typename Shape::template TypeOf<Id>;
@@ -266,21 +301,15 @@ struct RegisterMapBinding {
 	// Stores a value, in the order of the rules: access, range, check, then the set function.
 	template<auto Id>
 	static ResultStatus Set(TypeOf<Id> value) {
-		return RegisterMapSetValue(Shape::template Find<Id>(), bound.template Find<Id>().source, value);
+		return RegisterMapSetValue(bound.template Find<Id>(), bound.template Find<Id>().source, value);
 	}
 
 
 	// Reads the bytes of the value with the id, from byteOffset.
 	template<ByteOrder order>
 	static ResultStatus ReadBytes(uint16 id, std::size_t byteOffset, std::span<uint8> out) {
-		return Shape::built.VisitId(id, [&id, &byteOffset, &out](auto& entry) {
-			return bound.VisitId(id, [&entry, &byteOffset, &out](auto& record) {
-				if constexpr (RegisterMapSameId<std::remove_cvref_t<decltype(entry)>, std::remove_cvref_t<decltype(record)>>()) {
-					return RegisterMapReadEntry<order>(entry, record.source, byteOffset, out);
-				} else {
-					return ResultStatus::badAddress;
-				}
-			});
+		return bound.VisitId(id, [&byteOffset, &out](auto& entry) {
+			return RegisterMapReadEntry<order>(entry, entry.source, byteOffset, out);
 		});
 	}
 
@@ -288,14 +317,8 @@ struct RegisterMapBinding {
 	// Writes bytes to the value with the id, at byteOffset. A write is all or nothing for the value.
 	template<ByteOrder order>
 	static ResultStatus WriteBytes(uint16 id, std::size_t byteOffset, std::span<const uint8> bytes) {
-		return Shape::built.VisitId(id, [&id, &byteOffset, &bytes](auto& entry) {
-			return bound.VisitId(id, [&entry, &byteOffset, &bytes](auto& record) {
-				if constexpr (RegisterMapSameId<std::remove_cvref_t<decltype(entry)>, std::remove_cvref_t<decltype(record)>>()) {
-					return RegisterMapApplyWrite<order>(entry, record.source, byteOffset, bytes);
-				} else {
-					return ResultStatus::badAddress;
-				}
-			});
+		return bound.VisitId(id, [&byteOffset, &bytes](auto& entry) {
+			return RegisterMapApplyWrite<order>(entry, entry.source, byteOffset, bytes);
 		});
 	}
 
@@ -329,9 +352,9 @@ struct RegisterMapBinding {
 
 	// The declaration index of the value with the id, or the count when the map has no such value.
 	static std::size_t IndexOf(uint16 id) {
-		constexpr std::array<RegisterMapLookupItem<IndexType>, Shape::count> table = RegisterMapBuildLookup<IndexType, Shape>();
+		constexpr std::array<RegisterMapLookupItem<IndexType>, Merged::count> table = RegisterMapBuildLookup<IndexType, Merged>();
 		std::size_t low = 0;
-		std::size_t high = Shape::count;
+		std::size_t high = Merged::count;
 		while (low < high) {
 			std::size_t middle = low + (high - low) / 2;
 			if (table[middle].id == id) {
@@ -343,13 +366,13 @@ struct RegisterMapBinding {
 				high = middle;
 			}
 		}
-		return Shape::count;
+		return Merged::count;
 	}
 
 
 	// What the map knows of the value at the declaration index given.
 	static ValueInfo InfoAt(std::size_t index) {
-		return Shape::InfoAt(index);
+		return bound.InfoAt(index);
 	}
 
 
@@ -357,25 +380,19 @@ private:
 	// The check of a record (apply false) or its write (apply true).
 	template<ByteOrder order, bool apply>
 	static ResultStatus RecordStatus(const ByteRecord& record) {
-		return Shape::built.VisitId(record.id, [&record](auto& entry) {
-			return bound.VisitId(record.id, [&entry, &record](auto& source) {
-				if constexpr (RegisterMapSameId<std::remove_cvref_t<decltype(entry)>, std::remove_cvref_t<decltype(source)>>()) {
-					if constexpr (apply) {
-						return RegisterMapApplyWrite<order>(entry, source.source, record.byteOffset, record.bytes);
-					} else {
-						return RegisterMapCheckOnly<order>(entry, source.source, record.byteOffset, record.bytes);
-					}
-				} else {
-					return ResultStatus::badAddress;
-				}
-			});
+		return bound.VisitId(record.id, [&record](auto& entry) {
+			if constexpr (apply) {
+				return RegisterMapApplyWrite<order>(entry, entry.source, record.byteOffset, record.bytes);
+			} else {
+				return RegisterMapCheckOnly<order>(entry, entry.source, record.byteOffset, record.bytes);
+			}
 		});
 	}
 };
 
 
-// The bound interface of an interface map, for a consumer that needs a description only (a client). The concepts take the bound
-// form too, so the two forms are one template.
+// The bound interface of a description, for a consumer that needs no sources (a client). The concepts take the bound form too, so the
+// two forms are one template.
 template<typename Map>
 concept DescribedRegisterMap = Map::isDescribed && requires {
 	typename Map::Description;
@@ -393,13 +410,13 @@ concept BoundRegisterMap = DescribedRegisterMap<Map> && Map::isBound && requires
 };
 
 
-// The device form: the sources are declared inline, and the description is the same chain with the sources kept out of the shared part.
+// The device form: the sources are declared inline, and the description is the same entries with the sources kept out of its shared part.
 template<auto (*Make)()>
 using RegisterMap = RegisterMapBinding<RegisterMapDescription<Make>, Make>;
 
 
 // The start of the shared form's sources. Each source is added with Source<Id>(source), and Atomic() follows it.
 template<typename Description>
-constexpr RegisterMapChain<RegisterMapStart, RegisterMapNoEntry> BindingBuilder() {
+constexpr RegisterMapChain<> BindingBuilder() {
 	return RegisterMapBuilder();
 }

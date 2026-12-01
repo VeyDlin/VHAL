@@ -2,6 +2,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
+#include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Data/RegisterMap/RegisterTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
@@ -24,7 +25,9 @@
 //           .Entry<Value::temperature, int16>().ReadOnly().Modbus(RegisterTable::Input, 0x0011);
 //   }>;
 //
-// The checks run when the description is instantiated, so a wrong entry is a compile error with its message.
+// The checks run when the description is instantiated, so a wrong entry is a compile error with its message. The entries are one
+// parameter pack: a step or an entry does not nest the type of the chain before it, so the depth of a constant does not grow with the
+// number of entries.
 
 
 // True for an id: an enum class with a uint16 underlying type.
@@ -96,18 +99,19 @@ struct RegisterMapNoSource {
 };
 
 
-// The value type of a state with no entry open. Looking up an unknown id names it in its error.
+// The value type of a state with no entry. Looking up an unknown id names it in its error.
 struct RegisterMapNoValue {
 };
 
 
-// An entry being built: its id, its value type, its source, and the steps applied to it. The steps are values, so a constant
-// expression reads them. An absent step has its default value and its flag off.
+// An entry: its id, its value type, its source, and its steps. The steps are values, so a constant expression reads them. An absent
+// step has its default value and its flag off.
 template<auto IdValue, typename ValueType, typename SourceType = RegisterMapNoSource>
 struct RegisterMapEntry {
 	using IdType = decltype(IdValue);
 	using Value = ValueType;
 	using Element = typename RegisterMapShape<ValueType>::Element;
+	using Source = SourceType;
 
 	static constexpr bool isOpen = true;
 	static constexpr IdType id = IdValue;
@@ -124,22 +128,13 @@ struct RegisterMapEntry {
 };
 
 
-// The state with no entry open: at the start of a description, or after a step that opened none.
+// The state of a chain with no entry: the result of a lookup of an unknown id, and the last entry of an empty chain.
 struct RegisterMapNoEntry {
 	static constexpr bool isOpen = false;
 	using Value = RegisterMapNoValue;
+	using Element = RegisterMapNoValue;
+	using Source = RegisterMapNoSource;
 };
-
-
-// True when the entry is open and its id is the id given.
-template<typename Entry>
-constexpr bool RegisterMapOpenHasId(uint16 id) {
-	if constexpr (Entry::isOpen) {
-		return static_cast<uint16>(Entry::id) == id;
-	} else {
-		return false;
-	}
-}
 
 
 // What a map knows of an entry.
@@ -149,7 +144,7 @@ constexpr ValueInfo RegisterMapInfoOf(const Entry& entry) {
 }
 
 
-// The value type of an entry, or a named error when the entry is the state with no entry open.
+// The value type of an entry, or a named error when the entry is the state with no entry.
 template<typename Entry>
 struct RegisterMapValueOf {
 	static_assert(Entry::isOpen, "RegisterMap: no value has this id");
@@ -157,75 +152,47 @@ struct RegisterMapValueOf {
 };
 
 
-// The chain before the first entry. It holds no entry.
-struct RegisterMapStart {
-	static constexpr std::size_t count = 0;
-
-
-	template<auto Id>
-	constexpr bool Contains() const {
-		return false;
-	}
-
-
-	template<auto Id>
-	constexpr RegisterMapNoEntry Find() const {
-		return RegisterMapNoEntry{};
-	}
-
-
-	constexpr std::size_t Size() const {
-		return count;
-	}
-
-
-	constexpr bool HasId(uint16) const {
-		return false;
-	}
-
-
-	constexpr uint16 IdAt(std::size_t) const {
-		return 0;
-	}
-
-
-	constexpr ValueInfo InfoAt(std::size_t) const {
-		return ValueInfo{};
-	}
-
-
-	template<typename Action>
-	constexpr ResultStatus VisitIndex(std::size_t, Action) const {
-		return ResultStatus::badAddress;
-	}
-
-
-	template<typename Action>
-	constexpr ResultStatus VisitId(uint16, Action) const {
-		return ResultStatus::badAddress;
-	}
+// The last entry of a chain, or RegisterMapNoEntry for an empty chain.
+template<typename... Entries>
+struct RegisterMapLastOf {
+	using type = RegisterMapNoEntry;
 };
 
 
-// True when the entry is open and has the id given.
-template<typename Entry, auto Id>
-constexpr bool RegisterMapIdIs() {
-	if constexpr (Entry::isOpen) {
-		return Entry::id == Id;
-	} else {
-		return false;
-	}
-}
+template<typename Head, typename... Tail>
+struct RegisterMapLastOf<Head, Tail...> {
+	using type = typename RegisterMapNth<sizeof...(Tail), RegisterMapList<Head, Tail...>>::type;
+};
 
 
-// The entries of a description, in declaration order. Previous holds the entries before Open, and Open is the entry being built
-// or RegisterMapNoEntry. Each step returns a new chain.
-template<typename Previous, typename Open>
+// The entries of a description, in declaration order, as one parameter pack. Each step returns a new chain of the same entries, or of
+// the entries with one appended.
+template<typename... Entries>
 struct RegisterMapChain {
-	static constexpr std::size_t count = Previous::count + (Open::isOpen ? std::size_t{ 1 } : std::size_t{ 0 });
+	using ListType = RegisterMapList<Entries...>;
+	using LastEntry = typename RegisterMapLastOf<Entries...>::type;
 
-	Previous previous;
-	Open open;
+	static constexpr std::size_t count = sizeof...(Entries);
+
+	ListType list;
+
+
+	// The ids of the entries, in declaration order.
+	static constexpr std::array<uint16, count> Ids() {
+		return std::array<uint16, count>{ static_cast<uint16>(Entries::id)... };
+	}
+
+
+	// The declaration index of the entry with the id given, or the count when no entry has it.
+	static constexpr std::size_t IndexOfId(uint16 id) {
+		constexpr std::array<uint16, count> ids = Ids();
+		for (std::size_t index = 0; index < count; index++) {
+			if (ids[index] == id) {
+				return index;
+			}
+		}
+		return count;
+	}
 
 
 	// The number of entries. Reading it as a value evaluates the chain, so its checks run.
@@ -236,93 +203,71 @@ struct RegisterMapChain {
 
 	// True when an entry of the chain has the id given.
 	template<auto Id>
-	constexpr bool Contains() const {
-		return RegisterMapIdIs<Open, Id>() || previous.template Contains<Id>();
+	static constexpr bool Contains() {
+		return IndexOfId(static_cast<uint16>(Id)) < count;
+	}
+
+
+	// True when an entry of the chain has the id given, at run time.
+	constexpr bool HasId(uint16 id) const {
+		return IndexOfId(id) < count;
+	}
+
+
+	// True when every id of this chain is an id of other. Other is a chain with HasId.
+	template<typename Other>
+	constexpr bool IdsIn(const Other& other) const {
+		return (true && ... && other.HasId(static_cast<uint16>(Entries::id)));
 	}
 
 
 	// The entry with the id given, or RegisterMapNoEntry when none has it.
 	template<auto Id>
 	constexpr auto Find() const {
-		if constexpr (RegisterMapIdIs<Open, Id>()) {
-			return open;
+		if constexpr (Contains<Id>()) {
+			return RegisterMapNth<IndexOfId(static_cast<uint16>(Id)), ListType>::Of(list);
 		} else {
-			return previous.template Find<Id>();
+			return RegisterMapNoEntry{};
 		}
-	}
-
-
-	// True when an entry of the chain has the id given, at run time.
-	constexpr bool HasId(uint16 id) const {
-		return RegisterMapOpenHasId<Open>(id) || previous.HasId(id);
-	}
-
-
-	// The id of the entry at the declaration index given.
-	constexpr uint16 IdAt(std::size_t index) const {
-		if constexpr (Open::isOpen) {
-			if (index == Previous::count) {
-				return static_cast<uint16>(Open::id);
-			}
-		}
-		return previous.IdAt(index);
 	}
 
 
 	// What the map knows of the entry at the declaration index given.
 	constexpr ValueInfo InfoAt(std::size_t index) const {
-		if constexpr (Open::isOpen) {
-			if (index == Previous::count) {
-				return RegisterMapInfoOf(open);
-			}
-		}
-		return previous.InfoAt(index);
+		return RegisterMapListVisit<ValueInfo>(list, index, [](auto& entry) {
+			return RegisterMapInfoOf(entry);
+		}, ValueInfo{});
 	}
 
 
 	// Calls action with the entry at the declaration index given, and returns its status. An index the chain does not have is a bad address.
 	template<typename Action>
 	constexpr ResultStatus VisitIndex(std::size_t index, Action action) const {
-		if constexpr (Open::isOpen) {
-			if (index == Previous::count) {
-				return action(open);
-			}
-		}
-		return previous.VisitIndex(index, action);
+		return RegisterMapListVisit<ResultStatus>(list, index, action, ResultStatus::badAddress);
 	}
 
 
 	// Calls action with the entry of the id given, and returns its status. An id the chain does not have is a bad address.
 	template<typename Action>
 	constexpr ResultStatus VisitId(uint16 id, Action action) const {
-		if constexpr (Open::isOpen) {
-			if (RegisterMapOpenHasId<Open>(id)) {
-				return action(open);
-			}
-		}
-		return previous.VisitId(id, action);
+		return VisitIndex(IndexOfId(id), action);
 	}
 
 
-	// Adds an entry after the chain. The open entry, if any, is closed into the chain first.
+	// Adds an entry after the chain.
 	template<typename NewEntry>
-	constexpr auto Append(NewEntry entry) const {
-		if constexpr (Open::isOpen) {
-			return RegisterMapChain<RegisterMapChain<Previous, Open>, NewEntry>{ *this, entry };
-		} else {
-			return RegisterMapChain<Previous, NewEntry>{ previous, entry };
-		}
+	constexpr RegisterMapChain<Entries..., NewEntry> Append(const NewEntry& entry) const {
+		return RegisterMapChain<Entries..., NewEntry>{ RegisterMapListAppend(list, entry) };
 	}
 
 
 	// Opens an entry of a value type, with no source: a description.
 	template<auto IdValue, typename ValueType>
-	constexpr auto Entry() const {
-		using NewEntry = RegisterMapEntry<IdValue, ValueType>;
+	constexpr RegisterMapChain<Entries..., RegisterMapEntry<IdValue, ValueType>> Entry() const {
 		Require<"RegisterMap: value ids are an enum class with a uint16 underlying type">(RegisterMapIsEnumId<decltype(IdValue)>());
 		Require<"RegisterMap: a value type is an integer, bool, or an array of them">(RegisterMapIsValueType<ValueType>());
 		Require<"RegisterMap: two entries share one id">(!Contains<IdValue>());
-		return Append(NewEntry{});
+		return Append(RegisterMapEntry<IdValue, ValueType>{});
 	}
 
 
@@ -350,8 +295,22 @@ struct RegisterMapChain {
 	}
 
 
+	// Applies a step to the last entry. A step with no entry is a compile error.
+	template<typename Step>
+	constexpr auto Edit(Step step) const {
+		if constexpr (count == 0) {
+			Require<"RegisterMap: a step follows an entry: start one with Entry<Id, Type>()">(false);
+			return RegisterMapChain<Entries...>{ list };
+		} else {
+			LastEntry edited = RegisterMapNth<count - 1, ListType>::Of(list);
+			step(edited);
+			return RegisterMapChain<Entries...>{ RegisterMapListReplaceLast(list, edited) };
+		}
+	}
+
+
 	// The access is Read.
-	constexpr RegisterMapChain<Previous, Open> ReadOnly() const {
+	constexpr auto ReadOnly() const {
 		return Edit([](auto& entry) {
 			entry.access = RegisterAccess::Read;
 		});
@@ -360,8 +319,8 @@ struct RegisterMapChain {
 
 	// The values from min to max are accepted by a write, each element of the value. The literals must fit the value's element type.
 	template<typename Low, typename High>
-	constexpr RegisterMapChain<Previous, Open> Range(Low low, High high) const {
-		using Element = typename Open::Element;
+	constexpr auto Range(Low low, High high) const {
+		using Element = typename LastEntry::Element;
 		Require<"RegisterMap: a range's literal does not fit the entry's type">(RegisterMapRangeFits<Element>(low) && RegisterMapRangeFits<Element>(high));
 		Require<"RegisterMap: a range's minimum is above its maximum">(static_cast<Element>(low) <= static_cast<Element>(high));
 		return Edit([low, high](auto& entry) {
@@ -373,8 +332,8 @@ struct RegisterMapChain {
 
 
 	// A Modbus placement: a holding or input register table, or a coil or discrete table, at the address given.
-	constexpr RegisterMapChain<Previous, Open> Modbus(RegisterTable table, uint16 address) const {
-		using Value = typename Open::Value;
+	constexpr auto Modbus(RegisterTable table, uint16 address) const {
+		using Value = typename LastEntry::Value;
 		if (table == RegisterTable::Coil || table == RegisterTable::Discrete) {
 			Require<"RegisterMap: a coil or discrete input is a bool or an array of bool">(RegisterMapIsBitValue<Value>());
 		} else {
@@ -390,38 +349,25 @@ struct RegisterMapChain {
 
 
 	// The VUB rule: the value is copied in a critical section.
-	constexpr RegisterMapChain<Previous, Open> Atomic() const {
+	constexpr auto Atomic() const {
 		return Edit([](auto& entry) {
 			entry.atomic = true;
 		});
-	}
-
-
-	// Applies a step to the open entry. A step with no open entry is a compile error.
-	template<typename Step>
-	constexpr RegisterMapChain<Previous, Open> Edit(Step step) const {
-		if constexpr (Open::isOpen) {
-			Open edited = open;
-			step(edited);
-			return RegisterMapChain<Previous, Open>{ previous, edited };
-		} else {
-			Require<"RegisterMap: a step follows an entry: start one with Entry<Id, Type>()">(false);
-			return *this;
-		}
 	}
 };
 
 
 // The start of a description. Each entry opens with Entry<Id, Type>().
-constexpr RegisterMapChain<RegisterMapStart, RegisterMapNoEntry> RegisterMapBuilder() {
-	return RegisterMapChain<RegisterMapStart, RegisterMapNoEntry>{ RegisterMapStart{}, RegisterMapNoEntry{} };
+constexpr RegisterMapChain<> RegisterMapBuilder() {
+	return RegisterMapChain<>{ RegisterMapList<>{} };
 }
 
 
-// The description built by Make. Its values are the entries of the builder, and its type is a fixed list of them.
+// The description built by Make. Its values are the entries of the builder, and its type is the list of them.
 template<auto (*Make)()>
 struct RegisterMapDescription {
 	using Chain = decltype(Make());
+	using ListType = typename Chain::ListType;
 
 	static constexpr Chain built = Make();
 	static constexpr bool isDescribed = true;
