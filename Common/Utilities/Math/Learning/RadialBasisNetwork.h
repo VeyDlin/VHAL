@@ -178,6 +178,7 @@ public:
 		Require<"Learning: a centre does not fit the number type">(
 			Setters::ValueFits<Type>(lowX) && Setters::ValueFits<Type>(highX) && Setters::ValueFits<Type>(lowY) && Setters::ValueFits<Type>(highY));
 		Require<"Learning: the high centre is not above the low centre">(highX > lowX && highY > lowY);
+		Require<"Learning: the number of centres does not fit a 32-bit index">(static_cast<uint64>(countX) * countY <= 0xFFFFFFFFull);
 
 		Settings<Type> next = settings;
 		next.lowX = ToType<Type>(lowX);
