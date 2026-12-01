@@ -447,7 +447,7 @@ public:
 	// stack that is not concurrent: its send runs in the caller's context and takes the control queue, which Process uses without a lock,
 	// so it is refused here. An application on a concurrent stack sends through Stack::Send.
 	template<std::size_t Index>
-	Outbox LayerOutbox() {
+	OutboxOf<MetaType> LayerOutbox() {
 		static_assert(Index < count, "the chain has no block at this index");
 		static_assert(std::tuple_element_t<(Index < count ? Index : 0), Tuple>::kind == BlockKind::layer,
 			"LayerOutbox is for a layer: the block at this index is not a layer");
@@ -455,7 +455,7 @@ public:
 			!concurrent,
 			"LayerOutbox is for a stack that is not concurrent: on a concurrent stack a layer sends from its own Process, "
 			"and the application sends through Stack::Send");
-		return Outbox(this, &Stack::template AppSendThunk<Index + 1>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
+		return OutboxOf<MetaType>(this, &Stack::template AppSendThunk<Index + 1>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
 	}
 
 
@@ -471,7 +471,7 @@ public:
 		using HandleType = typename StoredAt<(Index < count ? Index : 0)>::Handle;
 		if constexpr (concurrent) {
 			return HandleType(std::get<(Index < count ? Index : 0)>(blocks),
-				Outbox(this, &Stack::RefusedSendThunk, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>()));
+				OutboxOf<MetaType>(this, &Stack::RefusedSendThunk, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>()));
 		} else {
 			return HandleType(std::get<(Index < count ? Index : 0)>(blocks), LayerOutbox<(Index < count ? Index : 0)>());
 		}
@@ -834,7 +834,7 @@ private:
 
 
 	// The send of a handle's outbox on a concurrent stack: the layer keeps what it is given and sends from its own Process.
-	static ResultStatus RefusedSendThunk(void*, std::span<const uint8>, const Meta&) {
+	static ResultStatus RefusedSendThunk(void*, std::span<const uint8>, const MetaType&) {
 		return ResultStatus::notSupported;
 	}
 
@@ -842,14 +842,14 @@ private:
 	// The application-side send into the blocks from From on: the packet enters at From, from the caller's context. A refusal goes back to
 	// the caller and none is counted. Only a stack that is not concurrent has one (LayerOutbox).
 	template<std::size_t From>
-	static ResultStatus AppSendThunk(void* owner, std::span<const uint8> packet, const Meta& meta) {
+	static ResultStatus AppSendThunk(void* owner, std::span<const uint8> packet, const MetaType& meta) {
 		Stack* self = static_cast<Stack*>(owner);
 		return self->template AppSend<From>(packet, meta);
 	}
 
 
 	template<std::size_t From>
-	ResultStatus AppSend(std::span<const uint8> packet, const Meta& meta) {
+	ResultStatus AppSend(std::span<const uint8> packet, const MetaType& meta) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
 				return ResultStatus::notReady;
@@ -1270,7 +1270,7 @@ private:
 				}
 
 				if constexpr (LayerUsesCounters<Index>()) {
-					CountingOutbox outbox(
+					CountingOutboxOf<MetaType> outbox(
 						this,
 						&Stack::template SendThunk<Index>,
 						PeerFor<Index>(),
@@ -1280,7 +1280,7 @@ private:
 					);
 					std::get<Index>(blocks).Process(now, outbox);
 				} else {
-					Outbox outbox(this, &Stack::template SendThunk<Index>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
+					OutboxOf<MetaType> outbox(this, &Stack::template SendThunk<Index>, PeerFor<Index>(), DeliverFor<Index>(), LinkFor<Index>());
 					std::get<Index>(blocks).Process(now, outbox);
 				}
 			}
@@ -1348,7 +1348,7 @@ private:
 	// the layer could not send is counted, and busy is not, since the layer keeps the packet and sends it again. Under Fail, a layer's
 	// packet is refused only while the link is down: a down peer does not stop it.
 	template<std::size_t Index>
-	static ResultStatus SendThunk(void* owner, std::span<const uint8> packet, const Meta& meta) {
+	static ResultStatus SendThunk(void* owner, std::span<const uint8> packet, const MetaType& meta) {
 		Stack* self = static_cast<Stack*>(owner);
 		ResultStatus result = self->template LayerSend<Index>(packet, meta);
 		if constexpr (layerHolds) {
@@ -1366,7 +1366,7 @@ private:
 	// the gap or Ready refuse the packet with nothing taken. In a chain with a layer that declares its peer (peersReport), every layer's
 	// packets go on the own lane, which is the chain's property; in any other chain they go on the control lane.
 	template<std::size_t Index>
-	ResultStatus LayerSend(std::span<const uint8> packet, const Meta& meta) {
+	ResultStatus LayerSend(std::span<const uint8> packet, const MetaType& meta) {
 		if constexpr (!inMemory) {
 			if (!Ready()) {
 				return ResultStatus::notReady;

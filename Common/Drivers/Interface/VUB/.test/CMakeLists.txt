@@ -93,6 +93,7 @@ set(vubPlainTests
   TestVubLoopback.cpp
   TestVubMemory.cpp
   TestVubMetaPeer.cpp
+  TestVubMetaSend.cpp
   TestVubOutage.cpp
   TestVubPcRelease.cpp
   TestVubPcSerial.cpp

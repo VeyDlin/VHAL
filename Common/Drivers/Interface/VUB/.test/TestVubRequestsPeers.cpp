@@ -221,9 +221,8 @@ struct PeerProbe {
 };
 
 
-ResultStatus PeerProbeSend(void* owner, std::span<const uint8> packet, const VUB::Meta& meta) {
+ResultStatus PeerProbeSend(void* owner, std::span<const uint8> packet, const VUB::AddressMeta& addressed) {
 	PeerProbe* probe = static_cast<PeerProbe*>(owner);
-	const VUB::AddressMeta& addressed = static_cast<const VUB::AddressMeta&>(meta);
 	probe->lastPeer = addressed.peer;
 	probe->count++;
 	for (std::size_t index = 0; index < packet.size() && index < probe->last.size(); index++) {
@@ -234,8 +233,8 @@ ResultStatus PeerProbeSend(void* owner, std::span<const uint8> packet, const VUB
 }
 
 
-VUB::Outbox PeerProbeOutbox(PeerProbe& probe) {
-	return VUB::Outbox(&probe, &PeerProbeSend, nullptr, nullptr);
+VUB::OutboxOf<VUB::AddressMeta> PeerProbeOutbox(PeerProbe& probe) {
+	return VUB::OutboxOf<VUB::AddressMeta>(&probe, &PeerProbeSend, nullptr, nullptr);
 }
 
 
@@ -316,9 +315,8 @@ struct QueueProbe {
 };
 
 
-ResultStatus QueueProbeSend(void* owner, std::span<const uint8> packet, const VUB::Meta& meta) {
+ResultStatus QueueProbeSend(void* owner, std::span<const uint8> packet, const VUB::AddressMeta& addressed) {
 	QueueProbe* probe = static_cast<QueueProbe*>(owner);
-	const VUB::AddressMeta& addressed = static_cast<const VUB::AddressMeta&>(meta);
 	if (probe->refuses && addressed.peer == probe->refusedPeer) {
 		return ResultStatus::noConnection;
 	}
@@ -333,8 +331,8 @@ ResultStatus QueueProbeSend(void* owner, std::span<const uint8> packet, const VU
 }
 
 
-VUB::Outbox QueueProbeOutbox(QueueProbe& probe) {
-	return VUB::Outbox(&probe, &QueueProbeSend, nullptr, nullptr);
+VUB::OutboxOf<VUB::AddressMeta> QueueProbeOutbox(QueueProbe& probe) {
+	return VUB::OutboxOf<VUB::AddressMeta>(&probe, &QueueProbeSend, nullptr, nullptr);
 }
 
 
@@ -561,9 +559,8 @@ struct ServerProbe {
 };
 
 
-ResultStatus ServerProbeSend(void* owner, std::span<const uint8> packet, const VUB::Meta& meta) {
+ResultStatus ServerProbeSend(void* owner, std::span<const uint8> packet, const VUB::AddressMeta& addressed) {
 	ServerProbe* probe = static_cast<ServerProbe*>(owner);
-	const VUB::AddressMeta& addressed = static_cast<const VUB::AddressMeta&>(meta);
 	if (probe->count < probe->peers.size()) {
 		probe->peers[probe->count] = addressed.peer;
 		probe->numbers[probe->count] = static_cast<uint16>(packet[1] | (packet[2] << 8));
@@ -575,8 +572,8 @@ ResultStatus ServerProbeSend(void* owner, std::span<const uint8> packet, const V
 }
 
 
-VUB::Outbox ServerProbeOutbox(ServerProbe& probe) {
-	return VUB::Outbox(&probe, &ServerProbeSend, nullptr, nullptr);
+VUB::OutboxOf<VUB::AddressMeta> ServerProbeOutbox(ServerProbe& probe) {
+	return VUB::OutboxOf<VUB::AddressMeta>(&probe, &ServerProbeSend, nullptr, nullptr);
 }
 
 

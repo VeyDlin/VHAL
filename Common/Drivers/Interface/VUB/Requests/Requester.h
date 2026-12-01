@@ -213,21 +213,21 @@ public:
 	// below, a send while no session is given returns noInit. A concurrent layer queues the request for Process (see Launch). A chain with an
 	// address block sends to the peer it names (the overload below).
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> Start(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) requires (!addressed) {
+	Result<RequestId> Start(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (!addressed) {
 		return StartAt<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
 	}
 
 
 	// The send to a peer of the address block: the request is taken from that peer's final.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> Start(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) requires (addressed) {
+	Result<RequestId> Start(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (addressed) {
 		return StartAt<Id, OnFinal, OnInterim>(peer, body, outbox);
 	}
 
 
 	// The request of an Await: the same as Start, with the waiter of the task in place of a final handler. The waiter's deliver writes the final.
 	template<auto Id, auto OnInterim>
-	Result<RequestId> StartAwaited(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox, AwaitWaiter* waiter) {
+	Result<RequestId> StartAwaited(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox, AwaitWaiter* waiter) {
 		using CommandType = CommandOf<Commands, Id>;
 		static_assert(!addressed, "an await of a layer with an address block is not built yet: it has no peer");
 		static_assert(Plan::openCount > 0, "Await needs requester slots: give the layer Open(n) with n of at least 1");
@@ -248,14 +248,14 @@ public:
 
 	// The fire of a command with no reply: one packet, with the no-acknowledgement flag, so it has no slot and no outcome. It needs no session.
 	template<auto Id>
-	ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) requires (!addressed) {
+	ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (!addressed) {
 		return FireAt<Id>(NoPeer{}, body, outbox);
 	}
 
 
 	// The fire to a peer of the address block.
 	template<auto Id>
-	ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) requires (addressed) {
+	ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (addressed) {
 		return FireAt<Id>(peer, body, outbox);
 	}
 
@@ -310,7 +310,7 @@ public:
 
 	// Sends each queued built-in request: its number and tag are taken in this call, and a ping's stamp is the clock of this Process. A busy send
 	// keeps it queued for the next Process. A request sent here arms its deadline from this Process's clock.
-	void SendBuiltIns(uint32 nowUs, const Outbox& outbox) {
+	void SendBuiltIns(uint32 nowUs, const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0 && Plan::sendsBuiltIn) {
 			for (Slot& slot : slots) {
@@ -344,7 +344,7 @@ public:
 
 	// Sends each held CANCEL that can go at once: its request is acknowledged, or the layer has no Reliable below. A CANCEL the stack does
 	// not take at once stays held, and is tried again at the next call.
-	void SendHeldCancels(const Outbox& outbox) {
+	void SendHeldCancels(const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::requesterCancels) {
 			for (Slot& slot : slots) {
@@ -361,20 +361,20 @@ public:
 	// The cancel of the request with the number, made for the command with the id Id. It sends the CANCEL at once when the request can take it, and
 	// otherwise holds it. A second cancel changes nothing. Returns notFound when no open request has the number.
 	template<auto Id>
-	ResultStatus Cancel(uint16 number, const Outbox& outbox) requires (!addressed) {
+	ResultStatus Cancel(uint16 number, const OutboxOf<MetaType>& outbox) requires (!addressed) {
 		return CancelAt<Id>(NoPeer{}, number, outbox);
 	}
 
 
 	// The cancel of the request of a peer of the address block with the number: the CANCEL goes to that peer.
 	template<auto Id>
-	ResultStatus Cancel(uint8 peer, uint16 number, const Outbox& outbox) requires (addressed) {
+	ResultStatus Cancel(uint8 peer, uint16 number, const OutboxOf<MetaType>& outbox) requires (addressed) {
 		return CancelAt<Id>(peer, number, outbox);
 	}
 
 
 	// Cancels every open request of a cancellable command. Each request gets its own CANCEL, sent at once or held, as Cancel does.
-	void CancelAll(const Outbox& outbox) {
+	void CancelAll(const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::requesterCancels) {
 			for (Slot& slot : slots) {
@@ -539,7 +539,7 @@ public:
 
 	// Sends the queued packets in order, from Process, outside every section. A packet the outbox refuses as busy stays first in the queue, and
 	// the ones behind it wait. Any other refusal is final: a request the packet names is settled with that result.
-	void DrainOutgoing(const Outbox& outbox) {
+	void DrainOutgoing(const OutboxOf<MetaType>& outbox) {
 		if constexpr (Plan::queued) {
 			while (true) {
 				OutgoingPacket front;
@@ -637,7 +637,7 @@ private:
 	// The request of Start with the peer it goes to. An addressed chain passes its peer, and the others pass NoPeer, so the code is the same
 	// as before the peer existed.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	[[gnu::always_inline]] Result<RequestId> StartAt(PeerArg peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+	[[gnu::always_inline]] Result<RequestId> StartAt(PeerArg peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
 		using CommandType = CommandOf<Commands, Id>;
 		static_assert(Plan::openCount > 0, "Send needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(CommandType::level != 1, "a Fire command has no reply: send it with Fire()");
@@ -660,7 +660,7 @@ private:
 
 	// The fire of Fire with the peer it goes to (see StartAt).
 	template<auto Id>
-	[[gnu::always_inline]] ResultStatus FireAt(PeerArg peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+	[[gnu::always_inline]] ResultStatus FireAt(PeerArg peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
 		using CommandType = CommandOf<Commands, Id>;
 		static_assert(CommandType::level == 1, "Fire takes a command with no reply: a command with a reply is sent with Send");
 		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
@@ -793,7 +793,7 @@ private:
 
 	// The cancel of a request of a peer (see Cancel): the CANCEL is sent at once when the request can take it, and otherwise held.
 	template<auto Id>
-	[[gnu::always_inline]] ResultStatus CancelAt(PeerArg peer, uint16 number, const Outbox& outbox) {
+	[[gnu::always_inline]] ResultStatus CancelAt(PeerArg peer, uint16 number, const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::requesterCancels) {
 			Slot* slot = FindOpenOfCommand<Id>(peer, number);
@@ -847,7 +847,7 @@ private:
 
 	// True when a FailWhileDown command is refused because the connection is down. The check is made in a section of a concurrent layer.
 	template<bool FailWhileDown>
-	bool LinkRefuses(const Outbox& outbox) const {
+	bool LinkRefuses(const OutboxOf<MetaType>& outbox) const {
 		if constexpr (Plan::usesLink && FailWhileDown) {
 			return link.down || !outbox.LinkUp();
 		} else {
@@ -869,7 +869,7 @@ private:
 		RequestFinalFn finalFn,
 		RequestInterimFn interimFn,
 		AwaitWaiter* waiter,
-		const Outbox& outbox)
+		const OutboxOf<MetaType>& outbox)
 	{
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
@@ -924,7 +924,7 @@ private:
 
 
 	// The send of one packet of the layer: queued in a concurrent layer, or sent through the outbox of the layer.
-	ResultStatus Transmit(PeerArg peer, std::span<const uint8> packet, uint8 flags, const Outbox& outbox) {
+	ResultStatus Transmit(PeerArg peer, std::span<const uint8> packet, uint8 flags, const OutboxOf<MetaType>& outbox) {
 		if constexpr (Plan::concurrent) {
 			return EnqueueAt(peer, packet, flags);
 		} else {
@@ -1136,7 +1136,7 @@ private:
 	// request that is still queued when the deadline has passed ends with the deadline's result and is not sent. A busy send keeps it queued
 	// for the next Process; any other refusal ends it at once, and its handler gets that result. An accepted request takes its number and tag,
 	// and keeps the deadline it has.
-	void SendBuiltIn(Slot& slot, uint32 nowUs, const Outbox& outbox) {
+	void SendBuiltIn(Slot& slot, uint32 nowUs, const OutboxOf<MetaType>& outbox) {
 		if (slot.armNeeded) {
 			slot.armNeeded = false;
 			slot.deadlineUs = nowUs + Plan::builtInTimeoutMs * Ticks::usPerMs;
@@ -1200,7 +1200,7 @@ private:
 	// The packet of a command with no reply: no slot, and the number and tag are used only when the packet is taken or sent, with the
 	// no-acknowledgement flag.
 	template<bool FailWhileDown>
-	ResultStatus LaunchFire(PeerArg peer, std::size_t commandIndex, std::array<uint8, requestBytes>& packet, std::size_t bodyLength, const Outbox& outbox) {
+	ResultStatus LaunchFire(PeerArg peer, std::size_t commandIndex, std::array<uint8, requestBytes>& packet, std::size_t bodyLength, const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if (LinkRefuses<FailWhileDown>(outbox)) {
 			return ResultStatus::noConnection;
@@ -1352,7 +1352,7 @@ private:
 
 	// Sends the CANCEL of a request that asked for one, when it can go at once: the request is acknowledged, or there is no Reliable below.
 	// A send the stack refuses leaves the cancel held; it is sent by the next call.
-	void TrySendCancel(Slot& slot, const Outbox& outbox) {
+	void TrySendCancel(Slot& slot, const OutboxOf<MetaType>& outbox) {
 		if constexpr (Plan::requesterCancels) {
 			if (!slot.cancel.requested || slot.cancel.sent) {
 				return;

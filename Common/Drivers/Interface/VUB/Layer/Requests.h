@@ -353,7 +353,7 @@ public:
 	// The requests this layer gives the application: its handle is built by the stack for the layer's position.
 	class Handle {
 	public:
-		Handle(RequestsOf& owner, Outbox sender) : layer(&owner), outbox(sender) {
+		Handle(RequestsOf& owner, OutboxOf<MetaType> sender) : layer(&owner), outbox(sender) {
 		}
 
 
@@ -508,7 +508,7 @@ public:
 
 	private:
 		RequestsOf* layer;
-		Outbox outbox;
+		OutboxOf<MetaType> outbox;
 	};
 
 
@@ -707,7 +707,7 @@ public:
 	// The requester's send and its fire, through the layer: the handle calls them. The requester part does the work.
 	// The peer is NoPeer in a chain without an address block, so the requester takes its non-addressed form there.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> StartRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+	Result<RequestId> StartRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
 		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
 			return requester.template Start<Id, OnFinal, OnInterim>(peer, body, outbox);
 		} else {
@@ -718,7 +718,7 @@ public:
 
 
 	template<auto Id>
-	ResultStatus FireRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+	ResultStatus FireRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
 		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
 			return requester.template Fire<Id>(peer, body, outbox);
 		} else {
@@ -741,7 +741,7 @@ public:
 	// passes. The limit is the command's reply deadline plus a grace of 250 ms, so the request's own deadline ends the wait first. A command with
 	// no reply has no deadline of its own: its wait ends with the outcome of the delivery.
 	template<auto Id, auto Interim>
-	typename AwaitResultOf<Commands, Id>::Type AwaitRequest(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+	typename AwaitResultOf<Commands, Id>::Type AwaitRequest(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
 		using CommandType = CommandOf<Commands, Id>;
 		constexpr uint32 replyMs = CommandInfoOf<Commands, Id>().replyTimeoutMs;
 		constexpr uint32 limitMs = replyMs > 0 ? replyMs + AwaitGraceMs : 0xFFFFFFFFu;
@@ -790,7 +790,7 @@ public:
 
 	// The cancel calls of the handle: the requester does the work.
 	template<auto Id>
-	ResultStatus CancelRequest(PeerArgOf<MetaType> peer, uint16 number, const Outbox& outbox) {
+	ResultStatus CancelRequest(PeerArgOf<MetaType> peer, uint16 number, const OutboxOf<MetaType>& outbox) {
 		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
 			return requester.template Cancel<Id>(peer, number, outbox);
 		} else {
@@ -800,7 +800,7 @@ public:
 	}
 
 
-	ResultStatus CancelAllRequests(const Outbox& outbox) {
+	ResultStatus CancelAllRequests(const OutboxOf<MetaType>& outbox) {
 		requester.CancelAll(outbox);
 		return ResultStatus::ok;
 	}

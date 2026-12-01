@@ -433,7 +433,7 @@ public:
 
 
 	// The send of a packet to a peer: an AddressMeta names the peer, and a Meta has none, so a chain without an address block sends as before.
-	static ResultStatus SendTo(const Outbox& outbox, PeerArg peer, std::span<const uint8> packet) {
+	static ResultStatus SendTo(const OutboxOf<MetaType>& outbox, PeerArg peer, std::span<const uint8> packet) {
 		if constexpr (std::is_same_v<MetaType, Meta>) {
 			(void)peer;
 			return outbox.Send(packet);
@@ -448,7 +448,7 @@ public:
 	// Sends what one ticket has waiting, in order: its interim, the interim that refuses a cancel, and its final. A busy send keeps its packet for
 	// the next Process and ends the ticket's turn. The state is read and written inside sections; each send is made outside them, since the
 	// send may call the link.
-	void SendTicket(Slot& slot, const Outbox& outbox) {
+	void SendTicket(Slot& slot, const OutboxOf<MetaType>& outbox) {
 		if constexpr (anyInterim) {
 			std::array<uint8, RequestWire::InterimSize> packet{};
 			bool pending = false;
@@ -529,7 +529,7 @@ public:
 
 	// Sends what is waiting, in order: the refusals, then each ticket's interim and final. A busy send keeps its packet for the next Process;
 	// any other result ends it.
-	void SendResponses(const Outbox& outbox) {
+	void SendResponses(const OutboxOf<MetaType>& outbox) {
 		if constexpr (refusalCount > 0) {
 			while (const RefusalOf* front = refusals.Front()) {
 				const RefusalOf& refusal = *front;
