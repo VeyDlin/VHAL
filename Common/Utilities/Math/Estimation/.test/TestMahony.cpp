@@ -48,7 +48,7 @@
 // the rounding does not cancel, and the bound is the stated 5e-3.
 //
 // Refusals: a non-positive k_P or NaN is refused with invalidParameter, a negative k_I with invalidParameter, a non-zero k_I without
-// the GyroBias module with invalidParameter, and an infinite k_P with outOfRange. The old gains stay (R1).
+// the GyroBias module with invalidParameter, and an infinite k_P with outOfRange. A refused gain is not stored, and the old gains stay.
 
 
 namespace {

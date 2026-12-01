@@ -36,7 +36,7 @@
 // Float. The tilt run in float: the same 4e-4 chatter bound, plus the rounding of 10^4 ticks at 1e-7 each, which is 1e-3 at most, so the
 // bound is 2e-3.
 //
-// Refusals: a negative beta is refused with invalidParameter; a NaN or an infinite beta with outOfRange. The old beta stays (R1).
+// Refusals: a negative beta is refused with invalidParameter; a NaN or an infinite beta with outOfRange. A refused beta is not stored, and the old beta stays.
 
 
 namespace {
