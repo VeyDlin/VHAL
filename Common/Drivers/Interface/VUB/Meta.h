@@ -74,6 +74,18 @@ inline uint8 PeerArgFrom(const AddressMeta& meta) {
 }
 
 
+// The peer argument of a peer index that a hook receives: NoPeer for a Meta, which has no peer, and the index for an AddressMeta.
+template<typename MetaType>
+PeerArgOf<MetaType> PeerArgAt(uint8 peer) {
+	if constexpr (std::is_same_v<MetaType, Meta>) {
+		(void)peer;
+		return NoPeer{};
+	} else {
+		return peer;
+	}
+}
+
+
 // Sets the peer of a packet's meta. A Meta has no peer, so the call does nothing; an AddressMeta takes it.
 inline void SetPeerOf(Meta&, NoPeer) {
 }

@@ -577,12 +577,11 @@ public:
 	static void DeliveryRestart(void* owner, uint8 peer) {
 		if constexpr (Value.ownerBelow) {
 			RequestsOf* self = static_cast<RequestsOf*>(owner);
-			self->OnPeerRestart();
+			self->OnPeerRestart(PeerArgAt<MetaType>(peer));
 		} else {
 			(void)owner;
+			(void)peer;
 		}
-
-		(void)peer;
 	}
 
 
@@ -590,11 +589,10 @@ public:
 	// a request that its requester has closed (by its deadline, or by the link's loss) is not sent again. A CANCEL is wanted while its request is
 	// open. Every other packet is wanted.
 	static bool DeliveryWanted(void* owner, uint8 peer, std::span<const uint8> payload) requires (Value.open > 0) {
-		(void)peer;
 		const RequestsOf* self = static_cast<const RequestsOf*>(owner);
 		if constexpr (Plan::requesterCancels) {
 			if (payload.size() >= RequestWire::CancelSize && payload[0] == RequestWire::KindCancel) {
-				return self->requester.IsOpen(GetLe16(payload.data() + 1), payload[3]);
+				return self->requester.IsOpen(PeerArgAt<MetaType>(peer), GetLe16(payload.data() + 1), payload[3]);
 			}
 		}
 
@@ -602,7 +600,7 @@ public:
 			return true;
 		}
 
-		return self->requester.IsOpen(GetLe16(payload.data() + 2), payload[4]);
+		return self->requester.IsOpen(PeerArgAt<MetaType>(peer), GetLe16(payload.data() + 2), payload[4]);
 	}
 
 
@@ -828,14 +826,19 @@ public:
 
 
 private:
-	// The restart: the requester's open requests close with reset, and the responder's tickets and refusals are dropped.
-	void OnPeerRestart() {
+	// The restart of a peer: the requester's open requests of the peer close with reset, and the responder's tickets and refusals of the peer are
+	// dropped. A chain without an address block has one peer, so its restart drops all of them.
+	void OnPeerRestart(PeerArgOf<MetaType> peer) {
 		if constexpr (Plan::openCount > 0) {
-			requester.OnRestart();
+			requester.OnRestart(peer);
 		}
 
 		if constexpr (Plan::answers) {
-			responder.OnRestart();
+			if constexpr (perPeer) {
+				responder.ClosePeer(peer);
+			} else {
+				responder.OnRestart();
+			}
 		}
 	}
 

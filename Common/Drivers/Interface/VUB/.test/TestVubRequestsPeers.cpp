@@ -741,7 +741,101 @@ void TestResetClosesTicketsOfThePeer() {
 }
 
 
+// The requests layer of an addressed chain with Reliable below: its outcomes come from Reliable, and the restart of a peer reaches it.
+using OwnedPeerTable = VUB::RequestsOf<PeerCommands, VUB::Handlers<>, VUB::RequestsOptions{.open = 2, .ownerBelow = true}, VUB::AddressMeta>;
+
+
+// The wanted question names the peer: a packet of peer 1's request is wanted for peer 1, and not for peer 0, which has no such request.
+void TestDeliveryWantedNamesThePeer() {
+	PeerTable layer;
+	layer.SetSession(1);
+	PeerProbe probe;
+	PeerTable::Handle handle(layer, PeerProbeOutbox(probe));
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnPeerFinal>(1, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	const std::span<const uint8> packet(probe.last.data(), 5);
+	SIM_EXPECT(PeerTable::DeliveryWanted(&layer, 1, packet));
+	SIM_EXPECT(!PeerTable::DeliveryWanted(&layer, 0, packet));
+}
+
+
+// A restart of peer 1 closes the requests of peer 1 with reset, and leaves the request of peer 0 open: its final still settles it.
+void TestRestartClosesOnlyThePeersRequests() {
+	OwnedPeerTable layer;
+	PeerProbe probe;
+	OwnedPeerTable::Handle handle(layer, PeerProbeOutbox(probe));
+	freedFinals = 0;
+	freedResult = ResultStatus::ok;
+	const Result<VUB::RequestId> first = handle.Send<PeerCommand::start, &OnFreedFinal>(1, VUB::NoBody{});
+	const Result<VUB::RequestId> second = handle.Send<PeerCommand::start, &OnFreedFinal>(0, VUB::NoBody{});
+	SIM_EXPECT(first.IsOk());
+	SIM_EXPECT(second.IsOk());
+	const uint16 keptNumber = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const std::array<uint8, 6> keptAnswer = PeerFinal(keptNumber, probe.last[4]);
+
+	OwnedPeerTable::DeliveryRestart(&layer, 1);
+	layer.Process(0, PeerProbeOutbox(probe));
+	SIM_EXPECT(freedFinals == 1);
+	SIM_EXPECT(freedResult == ResultStatus::reset);
+
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	(void)layer.Take(fromZero, std::span<const uint8>(keptAnswer.data(), keptAnswer.size()));
+	SIM_EXPECT(freedFinals == 2);
+	SIM_EXPECT(freedResult == ResultStatus::ok);
+}
+
+
+// The command of a link test: it fails while its link is down, so its send is refused when the link of its peer is down.
+enum class LinkCommand : uint8 {
+	start = 0x12
+};
+
+
+using LinkCommands = VUB::CommandSet<+[]() {
+	return VUB::Commands()
+		.Command<LinkCommand::start>()
+			.Reply<PeerStatus>()
+			.ReplyTimeoutMs(5000)
+			.FailWhileDown();
+}>;
+
+
+using LinkTable = VUB::RequestsOf<LinkCommands, VUB::Handlers<>, VUB::RequestsOptions{.open = 2, .concurrent = true}, VUB::AddressMeta>;
+
+
+// The link of each peer: the bit of the peer in linkUpPeers.
+inline uint8 linkUpPeers = 0x01;
+
+
+bool PeerLinkBits(void*, uint8 peer) {
+	return ((linkUpPeers >> peer) & 0x01) != 0;
+}
+
+
+// The link of peer 1 is down: a send to peer 1 is refused with noConnection, and a send to peer 0, whose link is up, is accepted.
+void TestLinkDownOfOnePeerRefusesOnlyItsRequests() {
+	linkUpPeers = 0x01;
+	LinkTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	VUB::OutboxOf<VUB::AddressMeta> outbox(&probe, &QueueProbeSend, nullptr, nullptr, nullptr, &PeerLinkBits);
+	LinkTable::Handle handle(layer, outbox);
+	const Result<VUB::RequestId> refused = handle.Send<LinkCommand::start, &OnPeerFinal>(1, VUB::NoBody{});
+	SIM_EXPECT(refused.IsErr());
+	SIM_EXPECT(refused.Error() == ResultStatus::noConnection);
+	const Result<VUB::RequestId> accepted = handle.Send<LinkCommand::start, &OnPeerFinal>(0, VUB::NoBody{});
+	SIM_EXPECT(accepted.IsOk());
+	layer.Process(0, outbox);
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT(probe.sentPeers[0] == 0);
+}
+
+
 int main() {
+	TestDeliveryWantedNamesThePeer();
+	TestRestartClosesOnlyThePeersRequests();
+	TestLinkDownOfOnePeerRefusesOnlyItsRequests();
 	TestResponderTicketsAreBoundToTheirPeer();
 	TestCancelNamesItsPeer();
 	TestResetSettlesQueuedRequestOfThePeer();

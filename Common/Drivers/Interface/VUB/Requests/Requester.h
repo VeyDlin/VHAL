@@ -161,8 +161,6 @@ private:
 	// A requester of a chain with an address block (its meta is an AddressMeta) keeps the peer of each slot and sends each packet to it.
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
-	static_assert(!addressed || !Plan::ownerBelow,
-		"a layer with an address block is built only without Reliable below: its per-peer outcomes are not built yet");
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
@@ -420,15 +418,18 @@ public:
 	}
 
 
-	// The peer restarted: every open request is closed with reset.
-	void OnRestart() {
+	// The peer restarted: every open request of the peer is closed with reset. A chain without an address block has one peer, so every open
+	// request is closed there.
+	void OnRestart(PeerArg peer) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
-				if (slot.stage == RequestStage::open) {
+				if (slot.stage == RequestStage::open && SamePeer(slot, peer)) {
 					slot.Settle(ResultStatus::reset);
 				}
 			}
+		} else {
+			(void)peer;
 		}
 	}
 
@@ -464,8 +465,8 @@ public:
 				return;
 			}
 
-			// An outcome comes from Reliable below, which an addressed layer is refused, so the peer is not named here.
-			Slot* slot = FindOpen(PeerArg{}, GetLe16(payload.data() + 2), payload[4]);
+			// The outcome names the peer of its record, so the request is the one that was sent to that peer.
+			Slot* slot = FindOpen(PeerArgAt<MetaType>(outcome.peer), GetLe16(payload.data() + 2), payload[4]);
 			if (slot == nullptr) {
 				return;
 			}
@@ -490,8 +491,8 @@ public:
 
 
 	// True while the request of a peer, a number and a tag is open on the requester side. Reliable asks it through DeliveryWanted.
-	bool IsOpen(uint16 number, uint8 tag) const requires (!addressed) {
-		return IsOpenAt(NoPeer{}, number, tag);
+	bool IsOpen(PeerArg peer, uint16 number, uint8 tag) const {
+		return IsOpenAt(peer, number, tag);
 	}
 
 
@@ -847,10 +848,16 @@ private:
 
 	// True when a FailWhileDown command is refused because the connection is down. The check is made in a section of a concurrent layer.
 	template<bool FailWhileDown>
-	bool LinkRefuses(const OutboxOf<MetaType>& outbox) const {
+	bool LinkRefuses(PeerArg peer, const OutboxOf<MetaType>& outbox) const {
 		if constexpr (Plan::usesLink && FailWhileDown) {
-			return link.down || !outbox.LinkUp();
+			if constexpr (addressed) {
+				return link.down || !outbox.LinkUp(peer);
+			} else {
+				(void)peer;
+				return link.down || !outbox.LinkUp();
+			}
 		} else {
+			(void)peer;
 			(void)outbox;
 			return false;
 		}
@@ -878,7 +885,7 @@ private:
 			}
 		}
 
-		if (LinkRefuses<FailWhileDown>(outbox)) {
+		if (LinkRefuses<FailWhileDown>(peer, outbox)) {
 			return ResultStatus::noConnection;
 		}
 
@@ -1202,7 +1209,7 @@ private:
 	template<bool FailWhileDown>
 	ResultStatus LaunchFire(PeerArg peer, std::size_t commandIndex, std::array<uint8, requestBytes>& packet, std::size_t bodyLength, const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
-		if (LinkRefuses<FailWhileDown>(outbox)) {
+		if (LinkRefuses<FailWhileDown>(peer, outbox)) {
 			return ResultStatus::noConnection;
 		}
 

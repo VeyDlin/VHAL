@@ -283,6 +283,10 @@ builder sets the layer's option `ownerBelow` to true for that chain. Without Rel
 the layer has no outcomes and no restarts, and its code for them is not built. A request then ends with its final, its deadline, or the
 loss of the connection for a `FailWhileDown` command.
 
+On an addressed chain (its meta is an `AddressMeta`) these are per peer. A peer restart closes the requests and tickets of that peer only,
+and the requests to other peers stay open. A `FailWhileDown` command sent to a peer whose link is down ends with `noConnection`, and a send to
+a peer whose link is up is not refused for it. The link of the whole connection still refuses every request while it is down.
+
 ## When the handlers run
 
 - A final or an interim that arrives on the wire runs its handler inside the walk that takes the packet, so the handler can send at once.
