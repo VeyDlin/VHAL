@@ -70,6 +70,12 @@ foreach(opt IN LISTS bufferSizeOptimisations)
       "ringLocked|RingBuffer<uint8, 64>, locked|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=locked"
       "ringSingleWriter|RingBuffer<uint8, 64>, singleWriter|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=singleWriter"
       "ringCallerLocked|RingBuffer<uint8, 64>, callerLocked|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=callerLocked"
+      "ringPopLocked|RingBuffer<uint8, 64>, locked, Pop|${vhalSizeDir}/SizePop.cpp|-DSIZE_ACCESS=locked"
+      "ringPopCallerLocked|RingBuffer<uint8, 64>, callerLocked, Pop|${vhalSizeDir}/SizePop.cpp|-DSIZE_ACCESS=callerLocked"
+      "ringTryPopLocked|RingBuffer<uint8, 64>, locked, TryPop|${vhalSizeDir}/SizeTryPop.cpp|-DSIZE_ACCESS=locked"
+      "ringTryPopCallerLocked|RingBuffer<uint8, 64>, callerLocked, TryPop|${vhalSizeDir}/SizeTryPop.cpp|-DSIZE_ACCESS=callerLocked"
+      "ringMarksLocked|RingBuffer<uint8, 64>, locked, transactional|${vhalSizeDir}/SizeMarks.cpp|-DSIZE_ACCESS=locked"
+      "ringMarksCallerLocked|RingBuffer<uint8, 64>, callerLocked, transactional|${vhalSizeDir}/SizeMarks.cpp|-DSIZE_ACCESS=callerLocked"
       "packetLocked|PacketQueue<64, 8>, locked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=locked"
       "packetSingleWriter|PacketQueue<64, 8>, singleWriter|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=singleWriter"
       "packetCallerLocked|PacketQueue<64, 8>, callerLocked|${vhalSizeDir}/SizePacket.cpp|-DSIZE_ACCESS=callerLocked")
