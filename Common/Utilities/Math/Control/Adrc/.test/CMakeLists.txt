@@ -1,0 +1,9 @@
+# Host tests of the ADRC block: the linear extended state observer and the proportional-derivative law, first and second order, float and
+# double, closed loops against plants integrated in the test.
+
+vhal_test(
+  GLOB Test*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
