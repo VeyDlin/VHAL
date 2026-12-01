@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Control/StateSpace/StateSpaceBuilder.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -16,27 +17,22 @@
 namespace Control {
 
 
-// The field of a gain whose module is not chosen: it has no value, and it takes no space.
-struct NoGain {
-};
-
-
-// The initial value of a gain field: the configured matrix when the module is chosen, otherwise NoGain.
+// The initial value of a gain field: the configured matrix when the module is chosen, otherwise NoState.
 template<typename Field, typename Value>
 constexpr Field InitialField(const Value& value) {
-	if constexpr (std::is_same_v<Field, NoGain>) {
-		return NoGain{};
+	if constexpr (std::is_same_v<Field, NoState>) {
+		return NoState{};
 	} else {
 		return value;
 	}
 }
 
 
-// True when every element of a matrix is finite. A NaN or an infinity is not equal to itself, so its difference with itself is not zero.
+// True when every element of a matrix is finite (IsFinite of ControlCommon.h, element by element).
 template<std::size_t R, std::size_t C, MatrixScalar T>
 constexpr bool AllFinite(const Matrix<R, C, T>& value) {
 	for (std::size_t index = 0; index < R * C; index++) {
-		if (value.elements[index] - value.elements[index] != T(0)) {
+		if (!IsFinite(value.elements[index])) {
 			return false;
 		}
 	}
@@ -75,8 +71,8 @@ private:
 	static constexpr Matrix<P, N, Type> systemC = settings.c;
 	static constexpr Matrix<P, M, Type> systemD = settings.d;
 
-	using FeedbackField = std::conditional_t<hasFeedback, Matrix<M, N, Type>, NoGain>;
-	using ReferenceField = std::conditional_t<hasReference, Matrix<M, P, Type>, NoGain>;
+	using FeedbackField = std::conditional_t<hasFeedback, Matrix<M, N, Type>, NoState>;
+	using ReferenceField = std::conditional_t<hasReference, Matrix<M, P, Type>, NoState>;
 
 
 	ColumnVector<N, Type> state{};

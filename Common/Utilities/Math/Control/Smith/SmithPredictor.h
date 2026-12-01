@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Control/Smith/SmithBuilder.h>
 #include <Utilities/Math/Filter/Arithmetic.h>
 #include <Utilities/Math/Filter/Discretize.h>
@@ -24,10 +25,6 @@
 //
 // Pid is a PID::Controller type, and Make is the builder of the nominal model. The tests are in .test/TestSmith.cpp.
 namespace Control {
-
-
-struct SmithNoState {
-};
 
 
 template<typename Pid, auto (*Make)()>
@@ -72,7 +69,7 @@ private:
 
 	Pid pid;
 	FirstOrderSection<Type> lag;
-	[[no_unique_address]] std::conditional_t<Has<SmithTag::Integrator>, FirstOrderSection<Type>, SmithNoState> integrator;
+	[[no_unique_address]] std::conditional_t<Has<SmithTag::Integrator>, FirstOrderSection<Type>, NoState> integrator;
 	Signal::DelayLine<Type, maxDelay> delay;
 	std::size_t nominalDelay = initialDelay;
 	Type modelOutput = Type(0);

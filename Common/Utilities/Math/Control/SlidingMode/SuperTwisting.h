@@ -1,8 +1,8 @@
 #pragma once
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Control/SlidingMode/SuperTwistingBuilder.h>
 #include <Utilities/Math/ConstexprMath.h>
 #include <Utilities/Math/MathUtilities.h>
-#include <Utilities/Math/Motion/RateKernel.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
 #include <Utilities/Math/SquareRoot.h>
@@ -27,17 +27,6 @@
 // margin. With Gains(k1, k2) and Perturbation(L) together, the gains are checked and refused when they fail the condition. The sign
 // gain keeps the name k2 of the API; the source calls it k3. The sign of zero is zero.
 namespace Control {
-
-
-struct SuperTwistingNoState {
-};
-
-
-template<typename Type>
-struct SuperTwistingRate {
-	Type limit{};
-	Type previous{};
-};
 
 
 namespace SuperTwistingDetail {
@@ -85,44 +74,8 @@ private:
 	static constexpr Type initialK2 = hasGains ? config.k2 : perturbationK2;
 	static constexpr Type period = Type(1) / static_cast<Type>(config.frequency);
 
-	using LimitField = std::conditional_t<hasLimits, Signal::Range<Type>, SuperTwistingNoState>;
-	using RateField = std::conditional_t<hasRate, SuperTwistingRate<Type>, SuperTwistingNoState>;
-
-	static constexpr LimitField InitialLimits() {
-		if constexpr (hasLimits) {
-			return config.limits;
-		} else {
-			return LimitField{};
-		}
-	}
-
-
-	static constexpr RateField InitialRate() {
-		if constexpr (hasRate) {
-			return RateField{config.rate, Type(0)};
-		} else {
-			return RateField{};
-		}
-	}
-
-
-	// True for a value that is neither a NaN nor an infinity: x - x is zero only for a finite x.
-	template<typename F>
-	static constexpr bool IsFinite(F value) {
-		return value - value == F(0);
-	}
-
-
-	static constexpr Type Clamp(Type value, Type low, Type high) {
-		if (value < low) {
-			return low;
-		}
-		if (value > high) {
-			return high;
-		}
-		return value;
-	}
-
+	using LimitField = std::conditional_t<hasLimits, Signal::Range<Type>, NoState>;
+	using RateField = std::conditional_t<hasRate, OutputRateState<Type>, NoState>;
 
 	Type k1 = initialK1;
 	Type k2 = initialK2;
@@ -130,32 +83,6 @@ private:
 	[[no_unique_address]] RateField rateState = InitialRate();
 	Type sliding{};
 	Type integrator{};
-
-
-	// The output: the command held in the limits, then moved at most one rate step from the previous output.
-	Type Apply(Type command) {
-		Type applied = command;
-
-		if constexpr (hasLimits) {
-			applied = Clamp(applied, limits.minimum, limits.maximum);
-		}
-		if constexpr (hasRate) {
-			const Type step = rateState.limit * period;
-			applied = Motion::MoveToward<Type>(rateState.previous, applied, step, step);
-			rateState.previous = applied;
-		}
-		return applied;
-	}
-
-
-	// True when a sign gain k2 with the square root gain k1 satisfies the condition for the bound (always true without a bound).
-	static constexpr bool ConditionHolds(Type gainK1, Type gainK2) {
-		if constexpr (hasPerturbation) {
-			return gainK2 > SuperTwistingDetail::SignGainBoundary<Type>(gainK1, config.bound);
-		} else {
-			return true;
-		}
-	}
 
 
 public:
@@ -248,6 +175,49 @@ public:
 		const Type applied = Apply(command);
 
 		integrator = integrator - k2 * sign * period;
+		return applied;
+	}
+
+
+private:
+	static constexpr LimitField InitialLimits() {
+		if constexpr (hasLimits) {
+			return config.limits;
+		} else {
+			return NoState{};
+		}
+	}
+
+
+	static constexpr RateField InitialRate() {
+		if constexpr (hasRate) {
+			return OutputRateState<Type>{config.rate, Type(0)};
+		} else {
+			return NoState{};
+		}
+	}
+
+
+	// True when a sign gain k2 with the square root gain k1 satisfies the condition for the bound (always true without a bound).
+	static constexpr bool ConditionHolds(Type gainK1, Type gainK2) {
+		if constexpr (hasPerturbation) {
+			return gainK2 > SuperTwistingDetail::SignGainBoundary<Type>(gainK1, config.bound);
+		} else {
+			return true;
+		}
+	}
+
+
+	// The output: the command held in the limits, then moved at most one rate step from the previous output.
+	Type Apply(Type command) {
+		Type applied = command;
+
+		if constexpr (hasLimits) {
+			applied = HoldInLimits<Type>(applied, limits);
+		}
+		if constexpr (hasRate) {
+			applied = MoveAtRate<Type>(applied, rateState, period);
+		}
 		return applied;
 	}
 };

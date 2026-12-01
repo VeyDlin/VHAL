@@ -1,6 +1,6 @@
 #pragma once
 #include <Utilities/Math/Control/Adrc/AdrcBuilder.h>
-#include <Utilities/Math/Motion/RateKernel.h>
+#include <Utilities/Math/Control/ControlCommon.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -34,18 +34,6 @@
 // The observer steps by forward Euler, whose error has the eigenvalue 1 - h wo. The block therefore requires wo h below 2, both at
 // compile time and in SetObserverBandwidth.
 namespace Control {
-
-
-struct AdrcNoState {
-};
-
-
-// The state of the output rate limit: the largest change per second, and the applied input of the previous tick.
-template<typename Type>
-struct AdrcRateState {
-	Type limit{};
-	Type previous{};
-};
 
 
 template<auto (*Make)()>
@@ -84,9 +72,9 @@ private:
 	static_assert(settings.observerBandwidth * h < Type(2), "ADRC: the observer bandwidth times the tick must be below 2");
 
 
-	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, AdrcNoState>;
-	using RateField = std::conditional_t<hasRate, AdrcRateState<Type>, AdrcNoState>;
-	using ClampField = std::conditional_t<hasClamp, Type, AdrcNoState>;
+	using LimitsField = std::conditional_t<hasLimits, Signal::Range<Type>, NoState>;
+	using RateField = std::conditional_t<hasRate, OutputRateState<Type>, NoState>;
+	using ClampField = std::conditional_t<hasClamp, Type, NoState>;
 
 
 	// The gains the setters change, from the bandwidths: the observer gains beta1, beta2, beta3 (from wo), the law gains kp and kd (from wc),
@@ -100,7 +88,7 @@ private:
 
 	Type z1{};
 	Type z2{};
-	[[no_unique_address]] std::conditional_t<isSecondOrder, Type, AdrcNoState> z3{};
+	[[no_unique_address]] std::conditional_t<isSecondOrder, Type, NoState> z3{};
 	[[no_unique_address]] LimitsField limits = InitialLimits();
 	[[no_unique_address]] RateField rateState = InitialRate();
 	[[no_unique_address]] ClampField clampLimit = InitialClamp();
@@ -311,16 +299,16 @@ private:
 		if constexpr (hasLimits) {
 			return settings.outputLimits;
 		} else {
-			return AdrcNoState{};
+			return NoState{};
 		}
 	}
 
 
 	static constexpr RateField InitialRate() {
 		if constexpr (hasRate) {
-			return AdrcRateState<Type>{settings.rateLimit, Type(0)};
+			return OutputRateState<Type>{settings.rateLimit, Type(0)};
 		} else {
-			return AdrcNoState{};
+			return NoState{};
 		}
 	}
 
@@ -329,15 +317,8 @@ private:
 		if constexpr (hasClamp) {
 			return settings.disturbanceLimit;
 		} else {
-			return AdrcNoState{};
+			return NoState{};
 		}
-	}
-
-
-	// True for a value that is neither a NaN nor an infinity: x - x is zero only for a finite x.
-	template<typename F>
-	static constexpr bool IsFinite(F value) {
-		return value - value == F(0);
 	}
 
 
@@ -356,12 +337,10 @@ private:
 		Type applied = command;
 
 		if constexpr (hasLimits) {
-			applied = std::clamp(applied, limits.minimum, limits.maximum);
+			applied = HoldInLimits<Type>(applied, limits);
 		}
 		if constexpr (hasRate) {
-			const Type step = rateState.limit * h;
-			applied = Motion::MoveToward<Type>(rateState.previous, applied, step, step);
-			rateState.previous = applied;
+			applied = MoveAtRate<Type>(applied, rateState, h);
 		}
 		return applied;
 	}
