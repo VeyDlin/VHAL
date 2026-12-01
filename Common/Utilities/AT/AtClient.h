@@ -1277,23 +1277,24 @@ private:
 
 		System::CriticalSection(true);
 
-		if (queue.IsFull()) {
+		ResultStatus queued = queue.Emplace([&](Request& slot) {
+			slot.length = text.length;
+			std::copy_n(text.characters.data(), text.length, slot.text.data());
+			slot.command = command;
+			slot.complete = complete;
+			slot.parse = parse;
+			slot.kind = kind;
+			slot.state = RequestState::queued;
+			slot.status = AtStatus{};
+			slot.replyStored = kind != ReplyKind::single;
+			slot.replyBad = false;
+		});
+
+		if (queued != ResultStatus::ok) {
 			System::CriticalSection(false);
 			return AtStatus{ResultStatus::busy};
 		}
 
-		Request entry{};
-		entry.length = text.length;
-		std::copy_n(text.characters.data(), text.length, entry.text.data());
-		entry.command = command;
-		entry.complete = complete;
-		entry.parse = parse;
-		entry.kind = kind;
-		entry.state = RequestState::queued;
-		entry.status = AtStatus{};
-		entry.replyStored = kind != ReplyKind::single;
-		entry.replyBad = false;
-		queue.Push(entry);
 		queueNext++;
 
 		System::CriticalSection(false);
@@ -2292,28 +2293,28 @@ private:
 
 		System::CriticalSection(true);
 
-		if (queue.IsFull()) {
+		ResultStatus queued = queue.Emplace([&](Request& slot) {
+			slot.length = text.length;
+			std::copy_n(text.characters.data(), text.length, slot.text.data());
+			slot.command = command;
+			slot.complete = complete;
+			slot.parse = nullptr;
+			slot.kind = ReplyKind::none;
+			slot.state = RequestState::queued;
+			slot.status = AtStatus{};
+			slot.replyStored = true;
+
+			if constexpr (HasData) {
+				slot.prompt.payload = payload;
+				slot.prompt.sent = false;
+			}
+		});
+
+		if (queued != ResultStatus::ok) {
 			System::CriticalSection(false);
 			return AtStatus{ResultStatus::busy};
 		}
 
-		Request entry{};
-		entry.length = text.length;
-		std::copy_n(text.characters.data(), text.length, entry.text.data());
-		entry.command = command;
-		entry.complete = complete;
-		entry.parse = nullptr;
-		entry.kind = ReplyKind::none;
-		entry.state = RequestState::queued;
-		entry.status = AtStatus{};
-		entry.replyStored = true;
-
-		if constexpr (HasData) {
-			entry.prompt.payload = payload;
-			entry.prompt.sent = false;
-		}
-
-		queue.Push(entry);
 		queueNext++;
 		System::CriticalSection(false);
 		return AtStatus{};
