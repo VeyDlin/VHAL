@@ -1,5 +1,6 @@
 #include <Drivers/Memory/NOR/SpiNor.h>
 #include <Drivers/Memory/NOR/IC/W25Q128JV.h>
+#include <Drivers/Memory/NOR/IC/W25M512JW.h>
 #include <Drivers/Interface/FlashBus/SpiFlashBus.h>
 #include "SimSpiNor.h"
 #include <cstdio>
@@ -38,6 +39,18 @@ SimNorFixture W25Q128Fixture(SimNorTiming timing) {
 }
 
 
+// The W25M512JW: two 32 MB dies, the 9Fh bytes and the ABh device ID of the part.
+SimNorFixture W25M512Fixture(SimNorTiming timing) {
+	SimNorFixture fixture;
+	fixture.capacity = static_cast<uint32>(SpiNorIC::W25M512JW.capacity);
+	fixture.dieCount = SpiNorIC::W25M512JW.dieCount;
+	fixture.jedecId = SpiNorIC::W25M512JW.jedecId;
+	fixture.deviceId = 0x18;
+	fixture.timing = timing;
+	return fixture;
+}
+
+
 RawFlashAddress At(uint32 unit) {
 	RawFlashAddress address;
 	address.unit = unit;
@@ -53,6 +66,9 @@ void ExpectNoBreach(const SimNorCounters& counters, int line) {
 	ExpectEqual(counters.misalignedErase, 0, "misalignedErase", line);
 	ExpectEqual(counters.incompleteCommand, 0, "incompleteCommand", line);
 	ExpectEqual(counters.addressBeyondCapacity, 0, "addressBeyondCapacity", line);
+	ExpectEqual(counters.accessWithoutDieSelect, 0, "accessWithoutDieSelect", line);
+	ExpectEqual(counters.dieSelectOnSingleDie, 0, "dieSelectOnSingleDie", line);
+	ExpectEqual(counters.badDieId, 0, "badDieId", line);
 }
 
 
@@ -369,6 +385,155 @@ void TestEraseAll() {
 }
 
 
+// The 3-byte policy refuses a 64 MB stacked part, and the 4-byte policy refuses a part of 16 MiB (its 3-byte class). Neither sends.
+void TestAddressPolicyRange() {
+	SimSpiNor stacked(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> stackedBus(stacked);
+	SpiNor<Address3>::Config stackedConfig;
+	stackedConfig.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address3> narrow(stackedBus, stackedConfig);
+	NOR_EQ(narrow.Init(), ResultStatus::notSupported);
+	NOR_EQ(stacked.Counters().commands, 0);
+
+	SimSpiNor small(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> smallBus(small);
+	SpiNor<Address4>::Config smallConfig;
+	smallConfig.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address4> wide(smallBus, smallConfig);
+	NOR_EQ(wide.Init(), ResultStatus::notSupported);
+	NOR_EQ(small.Counters().commands, 0);
+}
+
+
+// The stacked part's ID and geometry: 9Fh gives EFh, 61h, 19h; two dies of 32 MB; the 4-byte policy.
+void TestStackedInit() {
+	SimSpiNor chip(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address4>::Config config;
+	config.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> flash(bus, config);
+
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	RawFlashGeometry geometry = flash.GetGeometry();
+	NOR_EQ(geometry.capacity, 64u * 1024u * 1024u);
+	NOR_EQ(geometry.dieCount, 2);
+
+	RawFlashIdentity identity;
+	NOR_EQ(flash.Identify(identity), ResultStatus::ok);
+	NOR_EQ(identity.manufacturer, 0xEF);
+	NOR_EQ(identity.memoryType, 0x61);
+	NOR_EQ(identity.capacityCode, 0x19);
+}
+
+
+// An erase and a program in the second die: C2h with die 1 goes before each, and the data lands in die 1 only.
+void TestStackedEraseProgramRead() {
+	SimSpiNor chip(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address4>::Config config;
+	config.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	const uint32 secondDie = 32u * 1024u * 1024u;
+	NOR_EQ(flash.Erase(At(secondDie)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+
+	std::vector<uint8> data{ 0x12, 0x34, 0x56, 0x78 };
+	NOR_EQ(flash.Program(At(secondDie + 0x20), data), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(5), ResultStatus::ok);
+
+	std::vector<uint8> back(4, 0);
+	NOR_EQ(flash.Read(At(secondDie + 0x20), back), ResultStatus::ok);
+	NOR_EQ(back == data, 1);
+
+	std::vector<uint8> first(4, 0);
+	NOR_EQ(flash.Read(At(0x20), first), ResultStatus::ok);
+	NOR_EQ(first[0], 0xFF);
+	NOR_EQ(chip.Array()[secondDie + 0x20], 0x12);
+	NOR_EQ(chip.Counters().threeByteAboveSixteenMb, 0);
+	NOR_NO_BREACH(chip);
+}
+
+
+// A read from the last bytes of die 0 into die 1 is two commands, each with its C2h.
+void TestReadCrossesDieEdge() {
+	SimSpiNor chip(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address4>::Config config;
+	config.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	const uint32 secondDie = 32u * 1024u * 1024u;
+	NOR_EQ(flash.Program(At(secondDie - 2), std::vector<uint8>{ 0x11, 0x22 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(5), ResultStatus::ok);
+	NOR_EQ(flash.Program(At(secondDie), std::vector<uint8>{ 0x33, 0x44 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(5), ResultStatus::ok);
+
+	uint32 selectsBefore = chip.Counters().dieSelects;
+	std::vector<uint8> data(4, 0);
+	NOR_EQ(flash.Read(At(secondDie - 2), data), ResultStatus::ok);
+	NOR_EQ(data[0], 0x11);
+	NOR_EQ(data[1], 0x22);
+	NOR_EQ(data[2], 0x33);
+	NOR_EQ(data[3], 0x44);
+	NOR_EQ(chip.Counters().dieSelects - selectsBefore, 2);
+	NOR_NO_BREACH(chip);
+}
+
+
+// A whole-part erase is notSupported on a stacked part, and nothing is sent.
+void TestEraseAllNotSupportedOnStacked() {
+	SimSpiNor chip(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address4>::Config config;
+	config.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	uint32 before = chip.Counters().commands;
+
+	NOR_EQ(flash.EraseAll(), ResultStatus::notSupported);
+	NOR_EQ(chip.Counters().commands, before);
+}
+
+
+// A single-die part gets no C2h at all.
+void TestSingleDieSendsNoDieSelect() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	NOR_EQ(flash.Program(At(0x1000), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+	std::vector<uint8> data(1, 0);
+	NOR_EQ(flash.Read(At(0x1000), data), ResultStatus::ok);
+	NOR_EQ(chip.Counters().dieSelects, 0);
+	NOR_NO_BREACH(chip);
+}
+
+
+// A die select waits for the operation of the other die the driver started: nothing is sent while busy.
+void TestStackedWaitsForPending() {
+	SimSpiNor chip(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address4>::Config config;
+	config.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0)), ResultStatus::ok);
+	NOR_EQ(flash.Program(At(32u * 1024u * 1024u), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(5), ResultStatus::ok);
+	NOR_NO_BREACH(chip);
+}
+
+
 } // namespace
 
 
@@ -390,6 +555,13 @@ int main() {
 	TestPowerDownAndWake();
 	TestReset();
 	TestEraseAll();
+	TestAddressPolicyRange();
+	TestStackedInit();
+	TestStackedEraseProgramRead();
+	TestReadCrossesDieEdge();
+	TestEraseAllNotSupportedOnStacked();
+	TestSingleDieSendsNoDieSelect();
+	TestStackedWaitsForPending();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSpiNor: %d check(s) failed\n", failureCount);

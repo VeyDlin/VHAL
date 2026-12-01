@@ -5,13 +5,33 @@
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
 #include <Utilities/Time/Ticks.h>
 #include <array>
+#include <cstddef>
 #include <span>
 
 
-// The address policy of 3-byte opcodes: parts up to 16 MiB. A part above that limit is refused by Init (notSupported).
+// The address policies of the driver. Address3 is the 3-byte opcode set, for parts up to 16 MiB. Address4 is the dedicated 4-byte
+// opcode set, for parts above 16 MiB and up to 4 GiB; the driver never switches the address mode, so the 4-byte codes are the
+// ones the part lists for the 4-byte address instructions (W25M512JW Table 1, and the W25Q family's 4-byte set). A policy names a
+// part's class: Init refuses a part outside the policy's capacity range with notSupported.
 struct Address3 {
 	static constexpr uint8 addressBytes = 3;
+	static constexpr uint64 capacityFloor = 0;
 	static constexpr uint64 capacityLimit = 16u * 1024u * 1024u;
+	static constexpr uint8 readOpcode = 0x03;
+	static constexpr uint8 fastReadOpcode = 0x0B;
+	static constexpr uint8 programOpcode = 0x02;
+	static constexpr uint8 sectorEraseOpcode = 0x20;
+};
+
+
+struct Address4 {
+	static constexpr uint8 addressBytes = 4;
+	static constexpr uint64 capacityFloor = 16u * 1024u * 1024u;
+	static constexpr uint64 capacityLimit = 4ull * 1024u * 1024u * 1024u;
+	static constexpr uint8 readOpcode = 0x13;
+	static constexpr uint8 fastReadOpcode = 0x0C;
+	static constexpr uint8 programOpcode = 0x12;
+	static constexpr uint8 sectorEraseOpcode = 0x21;
 };
 
 
@@ -19,6 +39,10 @@ struct Address3 {
 // JEDEC ID and checks it against that part. Every command waits for the operation the driver started before it, up to the bound
 // of that operation (Config::busyTimeoutMs, or the part's maximum when it is 0), so the part never receives a command it would
 // ignore.
+//
+// A stacked part (dieCount above 1) has equal dies. The driver sends C2h with the die index before each access to that die, and it
+// keeps no die state, because the selected die after a reset is not known. A read that crosses a die edge is split. A single-die
+// part gets no C2h.
 //
 // Program and erase return once the part accepts the command; WaitReady ends the operation.
 //
@@ -39,9 +63,7 @@ private:
 	static constexpr uint8 opcodeWriteEnable = 0x06;
 	static constexpr uint8 opcodeReadStatus1 = 0x05;
 	static constexpr uint8 opcodeReadId = 0x9F;
-	static constexpr uint8 opcodeFastRead = 0x0B;
-	static constexpr uint8 opcodePageProgram = 0x02;
-	static constexpr uint8 opcodeSectorErase = 0x20;
+	static constexpr uint8 opcodeSelectDie = 0xC2;
 	static constexpr uint8 opcodeChipErase = 0xC7;
 	static constexpr uint8 opcodePowerDown = 0xB9;
 	static constexpr uint8 opcodeReleasePowerDown = 0xAB;
@@ -64,14 +86,14 @@ public:
 	}
 
 
-	// Checks the chip index and the part, reads the JEDEC ID, and sets the geometry. notExist when no part answers, notRecognized
-	// when the ID is not the named part's, and notSupported when the part is above the address policy's limit.
+	// Checks the chip index and the part, reads the JEDEC ID, and sets the geometry. notSupported when the part is outside the
+	// policy's capacity range, notExist when no part answers, and notRecognized when the ID is not the named part's.
 	ResultStatus Init() {
 		if (config.chipIndex >= bus.ChipCount() || config.part == nullptr) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (config.part->capacity > AddressPolicy::capacityLimit) {
+		if (config.part->capacity > AddressPolicy::capacityLimit || config.part->capacity <= AddressPolicy::capacityFloor) {
 			return ResultStatus::notSupported;
 		}
 
@@ -93,7 +115,7 @@ public:
 		geometry.addressUnit = 1;
 		geometry.programSize = config.part->pageBytes;
 		geometry.eraseSize = config.part->sectorBytes;
-		geometry.dieCount = 1;
+		geometry.dieCount = config.part->dieCount;
 		return ResultStatus::ok;
 	}
 
@@ -143,9 +165,31 @@ public:
 			return status;
 		}
 
-		FlashTransaction transaction = Transaction(opcodeFastRead, address);
-		transaction.dummyCycles = static_cast<uint8>(fastReadDummyClocks);
-		return bus.Read(transaction, data);
+		uint64 position = address.unit;
+		uint64 dieBytes = DieBytes();
+		while (!data.empty()) {
+			uint64 die = position / dieBytes;
+			uint64 local = position - die * dieBytes;
+			uint64 room = dieBytes - local;
+			std::size_t chunk = data.size() < room ? data.size() : static_cast<std::size_t>(room);
+
+			status = SelectDie(die);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			FlashTransaction transaction = Addressed(AddressPolicy::fastReadOpcode, static_cast<uint32>(local));
+			transaction.dummyCycles = static_cast<uint8>(fastReadDummyClocks);
+			status = bus.Read(transaction, data.first(chunk));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			data = data.subspan(chunk);
+			position += chunk;
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -169,12 +213,20 @@ public:
 			return status;
 		}
 
+		uint64 die = address.unit / DieBytes();
+		uint32 local = static_cast<uint32>(address.unit - die * DieBytes());
+
+		status = SelectDie(die);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		status = WriteEnable();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = bus.Write(Transaction(opcodePageProgram, address), data);
+		status = bus.Write(Addressed(AddressPolicy::programOpcode, local), data);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -204,12 +256,20 @@ public:
 			return status;
 		}
 
+		uint64 die = address.unit / DieBytes();
+		uint32 local = static_cast<uint32>(address.unit - die * DieBytes());
+
+		status = SelectDie(die);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		status = WriteEnable();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = bus.Command(Transaction(opcodeSectorErase, address));
+		status = bus.Command(Addressed(AddressPolicy::sectorEraseOpcode, local));
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -219,10 +279,14 @@ public:
 	}
 
 
-	// Starts the chip erase. The caller ends it with WaitReady, which can take minutes on a large part.
+	// Starts the chip erase. A stacked part erases one die with this command, so the whole-part erase is notSupported there.
 	ResultStatus EraseAll() override {
 		if (geometry.capacity == 0) {
 			return ResultStatus::noInit;
+		}
+
+		if (geometry.dieCount > 1) {
+			return ResultStatus::notSupported;
 		}
 
 		ResultStatus status = WaitForPending();
@@ -235,9 +299,7 @@ public:
 			return status;
 		}
 
-		FlashTransaction transaction;
-		transaction.opcode = opcodeChipErase;
-		status = bus.Command(transaction);
+		status = bus.Command(Opcode(opcodeChipErase));
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -290,13 +352,13 @@ public:
 
 	// Power down (B9h). The part ignores everything but Wake until then.
 	ResultStatus PowerDown() {
-		return bus.Command(Transaction(opcodePowerDown, RawFlashAddress{}));
+		return bus.Command(Opcode(opcodePowerDown));
 	}
 
 
 	// Release from power down (ABh), then the release time.
 	ResultStatus Wake() {
-		ResultStatus status = bus.Command(Transaction(opcodeReleasePowerDown, RawFlashAddress{}));
+		ResultStatus status = bus.Command(Opcode(opcodeReleasePowerDown));
 		System::DelayUs(releaseDelayUs);
 		return status;
 	}
@@ -304,23 +366,48 @@ public:
 
 	// Enable reset (66h) and reset (99h), back to back, then the reset time.
 	ResultStatus Reset() {
-		ResultStatus status = bus.Command(Transaction(opcodeEnableReset, RawFlashAddress{}));
+		ResultStatus status = bus.Command(Opcode(opcodeEnableReset));
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = bus.Command(Transaction(opcodeReset, RawFlashAddress{}));
+		status = bus.Command(Opcode(opcodeReset));
 		System::DelayUs(resetDelayUs);
 		return status;
 	}
 
 
 private:
-	// The transaction of a command with the address policy's address bytes.
-	static FlashTransaction Transaction(uint8 opcode, RawFlashAddress address) {
+	uint64 DieBytes() const {
+		uint32 dies = geometry.dieCount == 0 ? 1 : geometry.dieCount;
+		return geometry.capacity / dies;
+	}
+
+
+	// C2h with the die index as its one byte. Sent only on a stacked part, before an access to that die.
+	ResultStatus SelectDie(uint64 die) {
+		if (geometry.dieCount <= 1) {
+			return ResultStatus::ok;
+		}
+
+		uint8 id = static_cast<uint8>(die);
+		FlashTransaction transaction = Opcode(opcodeSelectDie);
+		return bus.Write(transaction, std::span<const uint8>(&id, 1));
+	}
+
+
+	// A command with no address.
+	static FlashTransaction Opcode(uint8 opcode) {
 		FlashTransaction transaction;
 		transaction.opcode = opcode;
-		transaction.address = address.unit;
+		return transaction;
+	}
+
+
+	// A command with the policy's address bytes, the address being inside the die.
+	static FlashTransaction Addressed(uint8 opcode, uint32 localAddress) {
+		FlashTransaction transaction = Opcode(opcode);
+		transaction.address = localAddress;
 		transaction.addressBytes = AddressPolicy::addressBytes;
 		return transaction;
 	}
@@ -332,23 +419,17 @@ private:
 
 
 	ResultStatus ReadId(std::array<uint8, 3>& id) {
-		FlashTransaction transaction;
-		transaction.opcode = opcodeReadId;
-		return bus.Read(transaction, std::span<uint8>(id));
+		return bus.Read(Opcode(opcodeReadId), std::span<uint8>(id));
 	}
 
 
 	ResultStatus ReadStatus1(uint8& status) {
-		FlashTransaction transaction;
-		transaction.opcode = opcodeReadStatus1;
-		return bus.Read(transaction, std::span<uint8>(&status, 1));
+		return bus.Read(Opcode(opcodeReadStatus1), std::span<uint8>(&status, 1));
 	}
 
 
 	ResultStatus WriteEnable() {
-		FlashTransaction transaction;
-		transaction.opcode = opcodeWriteEnable;
-		return bus.Command(transaction);
+		return bus.Command(Opcode(opcodeWriteEnable));
 	}
 
 

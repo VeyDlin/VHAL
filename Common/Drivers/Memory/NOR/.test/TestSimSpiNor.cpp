@@ -84,6 +84,31 @@ void Erase(SimSpiNor& chip, uint8 opcode, uint32 address) {
 }
 
 
+// The four address bytes of a 4-byte command, most significant first.
+std::vector<uint8> Address4(uint32 address) {
+	return std::vector<uint8>{ static_cast<uint8>(address >> 24), static_cast<uint8>(address >> 16), static_cast<uint8>(address >> 8),
+		static_cast<uint8>(address) };
+}
+
+
+// A stacked part of two 32 MB dies, the W25M512JW's shape with its 9Fh and ABh bytes.
+SimNorFixture TwoDie(SimNorTiming timing) {
+	SimNorFixture fixture;
+	fixture.capacity = 64u * 1024u * 1024u;
+	fixture.dieCount = 2;
+	fixture.jedecId = std::array<uint8, 3>{ 0xEF, 0x61, 0x19 };
+	fixture.deviceId = 0x18;
+	fixture.timing = timing;
+	return fixture;
+}
+
+
+void Erase4(SimSpiNor& chip, uint8 opcode, uint32 address) {
+	WriteEnable(chip);
+	Window(chip, Concat(std::vector<uint8>{ opcode }, Address4(address)));
+}
+
+
 uint8 Status(SimSpiNor& chip) {
 	return ReadWindow(chip, std::vector<uint8>{ 0x05 }, 1)[0];
 }
@@ -357,6 +382,106 @@ void TestAddressBeyondCapacity() {
 }
 
 
+// The 4-byte opcodes (13h read, 12h program, 21h sector erase) are accepted, and no 3-byte command is counted on a part above 16 MB.
+void TestFourByteOpcodes() {
+	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	Window(chip, std::vector<uint8>{ 0x06 });
+	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Address4(0x10)));
+	SIM_EQ(chip.Counters().programs, 0);
+
+	WriteEnable(chip);
+	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x5A })));
+	Settle(3);
+	SIM_EQ(chip.Counters().programs, 1);
+	SIM_EQ(chip.Array()[0x10], 0x5A);
+
+	std::vector<uint8> data = ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0x10)), 1);
+	SIM_EQ(data[0], 0x5A);
+	SIM_EQ(chip.Counters().threeByteAboveSixteenMb, 0);
+}
+
+
+// C2h selects the die: the next access goes to that die's part of the array, and die 0 is active again after a reset.
+void TestDieSelectRoutesAccess() {
+	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	Window(chip, std::vector<uint8>{ 0xC2, 0x01 });
+	SIM_EQ(chip.ActiveDie(), 1);
+	SIM_EQ(chip.Counters().dieSelects, 1);
+
+	WriteEnable(chip);
+	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x3C })));
+	Settle(3);
+	SIM_EQ(chip.Array()[(32u * 1024u * 1024u) + 0x10], 0x3C);
+	SIM_EQ(chip.Array()[0x10], 0xFF);
+
+	WriteEnable(chip);
+	Window(chip, std::vector<uint8>{ 0x66 });
+	Window(chip, std::vector<uint8>{ 0x99 });
+	SIM_EQ(chip.ActiveDie(), 0);
+	SIM_EQ(chip.Counters().resets, 1);
+}
+
+
+// An access that no C2h preceded is counted on a stacked part; each access clears the mark.
+void TestAccessWithoutDieSelectCounted() {
+	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0)), 1);
+	SIM_EQ(chip.Counters().accessWithoutDieSelect, 1);
+
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
+	ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0)), 1);
+	SIM_EQ(chip.Counters().accessWithoutDieSelect, 1);
+
+	ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0)), 1);
+	SIM_EQ(chip.Counters().accessWithoutDieSelect, 2);
+}
+
+
+// A single-die part takes no C2h; one sent to it is counted. A die index past the dies is refused and counted.
+void TestDieSelectBoundaries() {
+	SimSpiNor single(Chip(1024 * 1024, SimNorTiming::Typical()));
+	Window(single, std::vector<uint8>{ 0xC2, 0x00 });
+	SIM_EQ(single.Counters().dieSelectOnSingleDie, 1);
+
+	SimSpiNor stacked(TwoDie(SimNorTiming::Typical()));
+	Window(stacked, std::vector<uint8>{ 0xC2, 0x05 });
+	SIM_EQ(stacked.Counters().badDieId, 1);
+	SIM_EQ(stacked.ActiveDie(), 0);
+}
+
+
+// C2h is accepted while a program or erase is busy, and it does not count as an ignored command.
+void TestDieSelectAcceptedWhileBusy() {
+	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	Erase4(chip, 0x21, 0);
+	SIM_EQ(chip.IsBusy(), 1);
+
+	Window(chip, std::vector<uint8>{ 0xC2, 0x01 });
+	SIM_EQ(chip.ActiveDie(), 1);
+	SIM_EQ(chip.Counters().ignoredWhileBusy, 0);
+}
+
+
+// A chip erase clears the active die only.
+void TestChipEraseOneDie() {
+	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	Window(chip, std::vector<uint8>{ 0xC2, 0x01 });
+	Program(chip, 0x10, std::vector<uint8>{ 0x00 });
+	Settle(3);
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
+	Program(chip, 0x10, std::vector<uint8>{ 0x00 });
+	Settle(3);
+
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
+	WriteEnable(chip);
+	Window(chip, std::vector<uint8>{ 0xC7 });
+	Settle(40000);
+	SIM_EQ(chip.Array()[0x10], 0xFF);
+	SIM_EQ(chip.Array()[(32u * 1024u * 1024u) + 0x10], 0x00);
+	SIM_EQ(chip.Counters().chipErases, 1);
+}
+
+
 } // namespace
 
 
@@ -377,6 +502,12 @@ int main() {
 	TestModeCommandsCounted();
 	TestThreeByteAboveSixteenMb();
 	TestAddressBeyondCapacity();
+	TestFourByteOpcodes();
+	TestDieSelectRoutesAccess();
+	TestAccessWithoutDieSelectCounted();
+	TestDieSelectBoundaries();
+	TestDieSelectAcceptedWhileBusy();
+	TestChipEraseOneDie();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSimSpiNor: %d check(s) failed\n", failureCount);

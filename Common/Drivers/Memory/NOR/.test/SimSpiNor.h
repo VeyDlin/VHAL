@@ -11,16 +11,20 @@
 // enforces the rules of the design (section 8.1). A breach is counted and has no effect on the array, so a test asserts that the
 // driver caused none. Busy times run on the simulated clock (VhalSim).
 //
-// Fixture values come from the test, not from a datasheet: the program time is a test value, because the extract's tPP is blank.
-// The erase times of Typical() and Maximum() are the W25Q128JV AC table (read, sources.md).
+// A stacked part (dieCount above 1) has equal dies. The active die is the one the last C2h selected (die 0 after power-up and
+// after a reset); a command's address is inside the active die, and the array holds each die in order. A breach of the die
+// rule is an access that no C2h preceded (accessWithoutDieSelect).
+//
+// Fixture values come from the test, not from a datasheet: the program time is a test value where the datasheet gives none. The
+// erase times of Typical() and Maximum() are the W25Q128JV AC table (read, sources.md).
 
 
 struct SimNorTiming {
-	uint32 programMs = 3;               // Test value (tPP is not in the extract).
-	uint32 sectorEraseMs = 0;           // 4 KB erase (0x20).
+	uint32 programMs = 3;               // Test value (tPP is blank in the W25Q128JV extract).
+	uint32 sectorEraseMs = 0;           // 4 KB erase (0x20 and 0x21).
 	uint32 block32EraseMs = 0;          // 32 KB erase (0x52).
-	uint32 block64EraseMs = 0;          // 64 KB erase (0xD8).
-	uint32 chipEraseMs = 0;             // Chip erase (0xC7, 0x60).
+	uint32 block64EraseMs = 0;          // 64 KB erase (0xD8 and 0xDC).
+	uint32 chipEraseMs = 0;             // Chip erase of the active die (0xC7, 0x60).
 
 
 	// The typical erase times of the W25Q128JV AC table (tSE, tBE1, tBE2, tCE).
@@ -46,9 +50,10 @@ struct SimNorTiming {
 };
 
 
-// What a fixture is: the capacity, the JEDEC ID bytes (9Fh), the device ID (ABh), and the timing.
+// What a fixture is: the capacity, the number of dies, the JEDEC ID bytes (9Fh), the device ID (ABh), and the timing.
 struct SimNorFixture {
 	uint32 capacity = 0;
+	uint32 dieCount = 1;
 	std::array<uint8, 3> jedecId{};
 	uint8 deviceId = 0;
 	SimNorTiming timing{};
@@ -74,6 +79,10 @@ struct SimNorCounters {
 	uint32 chipErases = 0;
 	uint32 resets = 0;
 	uint32 reads = 0;
+	uint32 dieSelects = 0;
+	uint32 dieSelectOnSingleDie = 0;
+	uint32 badDieId = 0;
+	uint32 accessWithoutDieSelect = 0;
 };
 
 
@@ -84,6 +93,7 @@ private:
 		Status,
 		JedecId,
 		ReleaseId,
+		DieSelect,
 		Read,
 		Program,
 		SectorErase,
@@ -105,14 +115,18 @@ private:
 	bool wel = false;
 	bool powerDown = false;
 	bool resetArmed = false;
+	bool dieSelectedSinceAccess = false;
+	uint32 activeDie = 0;
 	uint64 busyUntilMs = 0;
 
 	Kind kind = Kind::None;
 	uint8 opcode = 0;
 	uint32 addressValue = 0;
 	uint32 addressBytesLeft = 0;
+	uint32 commandAddressBytes = 0;
 	uint32 dummyBytesLeft = 0;
 	uint32 effectiveAddress = 0;
+	uint32 dieBase = 0;
 	uint32 readColumn = 0;
 	uint32 programColumn = 0;
 	uint32 programBase = 0;
@@ -165,6 +179,11 @@ public:
 	}
 
 
+	uint32 ActiveDie() const {
+		return activeDie;
+	}
+
+
 	bool IsBusy() const {
 		return System::GetMs() < busyUntilMs;
 	}
@@ -181,6 +200,12 @@ public:
 
 
 private:
+	uint32 DieBytes() const {
+		uint32 dies = fixture.dieCount == 0 ? 1 : fixture.dieCount;
+		return fixture.capacity / dies;
+	}
+
+
 	uint8 Status1() const {
 		uint8 status = 0;
 		if (IsBusy()) {
@@ -201,8 +226,10 @@ private:
 		opcode = 0;
 		addressValue = 0;
 		addressBytesLeft = 0;
+		commandAddressBytes = 0;
 		dummyBytesLeft = 0;
 		effectiveAddress = 0;
+		dieBase = 0;
 		readColumn = 0;
 		programColumn = 0;
 		programBase = 0;
@@ -233,7 +260,7 @@ private:
 			return;
 		}
 
-		if (IsBusy() && value != 0x05) {
+		if (IsBusy() && value != 0x05 && value != 0xC2) {
 			counters.ignoredWhileBusy++;
 			refused = true;
 			return;
@@ -269,6 +296,15 @@ private:
 				powerDown = true;
 				break;
 
+			case 0xC2:
+				kind = Kind::DieSelect;
+				addressBytesLeft = 1;
+				counters.dieSelects++;
+				if (fixture.dieCount == 1) {
+					counters.dieSelectOnSingleDie++;
+				}
+				break;
+
 			case 0x66:
 				resetArmed = true;
 				break;
@@ -277,6 +313,8 @@ private:
 				if (resetArmed) {
 					resetArmed = false;
 					wel = false;
+					activeDie = 0;
+					dieSelectedSinceAccess = false;
 					counters.resets++;
 				} else {
 					counters.unknownCommands++;
@@ -290,27 +328,47 @@ private:
 				break;
 
 			case 0x03:
-				StartAddressed(Kind::Read, 0);
+				StartAddressed(Kind::Read, 0, 3);
 				break;
 
 			case 0x0B:
-				StartAddressed(Kind::Read, 1);
+				StartAddressed(Kind::Read, 1, 3);
+				break;
+
+			case 0x13:
+				StartAddressed(Kind::Read, 0, 4);
+				break;
+
+			case 0x0C:
+				StartAddressed(Kind::Read, 1, 4);
 				break;
 
 			case 0x02:
-				StartAddressed(Kind::Program, 0);
+				StartAddressed(Kind::Program, 0, 3);
+				break;
+
+			case 0x12:
+				StartAddressed(Kind::Program, 0, 4);
 				break;
 
 			case 0x20:
-				StartAddressed(Kind::SectorErase, 0);
+				StartAddressed(Kind::SectorErase, 0, 3);
+				break;
+
+			case 0x21:
+				StartAddressed(Kind::SectorErase, 0, 4);
 				break;
 
 			case 0x52:
-				StartAddressed(Kind::Block32Erase, 0);
+				StartAddressed(Kind::Block32Erase, 0, 3);
 				break;
 
 			case 0xD8:
-				StartAddressed(Kind::Block64Erase, 0);
+				StartAddressed(Kind::Block64Erase, 0, 3);
+				break;
+
+			case 0xDC:
+				StartAddressed(Kind::Block64Erase, 0, 4);
 				break;
 
 			case 0xC7:
@@ -325,18 +383,29 @@ private:
 	}
 
 
-	// A command with a 3-byte address, and optionally one dummy byte (fast read). A write command needs write enable.
-	void StartAddressed(Kind commandKind, uint32 dummyBytes) {
+	// A breach of the die rule: an access that no C2h preceded on a stacked part. Every access clears the mark.
+	void NoteAccess() {
+		if (fixture.dieCount > 1 && !dieSelectedSinceAccess) {
+			counters.accessWithoutDieSelect++;
+		}
+		dieSelectedSinceAccess = false;
+	}
+
+
+	// A command with an address of addressBytes bytes, and optionally dummy bytes (fast read). A write command needs write enable.
+	void StartAddressed(Kind commandKind, uint32 dummyBytes, uint32 addressBytes) {
 		kind = commandKind;
-		addressBytesLeft = 3;
+		addressBytesLeft = addressBytes;
+		commandAddressBytes = addressBytes;
 		dummyBytesLeft = dummyBytes;
+		NoteAccess();
 
 		if (IsWriteKind(commandKind) && !wel) {
 			counters.writeWithoutWel++;
 			refused = true;
 		}
 
-		if (fixture.capacity > sixteenMb) {
+		if (addressBytes == 3 && fixture.capacity > sixteenMb) {
 			counters.threeByteAboveSixteenMb++;
 		}
 	}
@@ -344,6 +413,7 @@ private:
 
 	void StartWriteWithoutAddress(Kind commandKind) {
 		kind = commandKind;
+		NoteAccess();
 
 		if (!wel) {
 			counters.writeWithoutWel++;
@@ -393,22 +463,30 @@ private:
 	}
 
 
-	// The address is complete. A 3-byte address on a part above 16 MB reaches only the lower 16 MB, and an address past the
-	// capacity of a part up to 16 MB is refused.
+	// The address is complete. C2h selects the die. An access takes an address inside the active die: a 3-byte address reaches only
+	// the first 16 MB of a part above that size, and an address past the die is refused and counted.
 	void AddressComplete() {
-		uint32 reach = addressValue;
-		if (fixture.capacity > sixteenMb) {
-			reach = addressValue & 0x00FFFFFFu;
-		} else if (addressValue >= fixture.capacity) {
+		if (kind == Kind::DieSelect) {
+			if (addressValue < fixture.dieCount) {
+				activeDie = addressValue;
+			} else {
+				counters.badDieId++;
+			}
+			dieSelectedSinceAccess = true;
+			return;
+		}
+
+		if (addressValue >= DieBytes()) {
 			counters.addressBeyondCapacity++;
 			refused = true;
 			return;
 		}
 
-		effectiveAddress = reach;
-		readColumn = reach;
-		programBase = reach & ~(pageBytes - 1);
-		programColumn = reach & (pageBytes - 1);
+		dieBase = activeDie * DieBytes();
+		effectiveAddress = dieBase + addressValue;
+		readColumn = effectiveAddress;
+		programBase = effectiveAddress & ~(pageBytes - 1);
+		programColumn = effectiveAddress & (pageBytes - 1);
 
 		if (kind == Kind::Read) {
 			counters.reads++;
@@ -447,7 +525,7 @@ private:
 					return 0xFF;
 				}
 				uint8 value = array[readColumn];
-				readColumn = (readColumn + 1) % fixture.capacity;
+				readColumn = dieBase + ((readColumn - dieBase + 1) % DieBytes());
 				return value;
 			}
 
@@ -483,8 +561,9 @@ private:
 		}
 
 		if (kind == Kind::ChipErase) {
-			for (uint8& value : array) {
-				value = 0xFF;
+			uint32 start = activeDie * DieBytes();
+			for (uint32 index = 0; index < DieBytes(); index++) {
+				array[start + index] = 0xFF;
 			}
 			counters.chipErases++;
 			wel = false;

@@ -9,6 +9,7 @@
 struct SpiNorChip {
 	std::array<uint8, 3> jedecId{};     // Manufacturer, memory type and capacity code (9Fh).
 	uint64 capacity = 0;                // Bytes in the array.
+	uint32 dieCount = 1;                // Equal dies in the array. A stacked part selects its die with C2h.
 	uint32 pageBytes = 256;             // Program unit: a program never crosses it.
 	uint32 sectorBytes = 4096;          // The uniform erase unit.
 	uint32 programMaxMs = 0;            // Page program maximum.

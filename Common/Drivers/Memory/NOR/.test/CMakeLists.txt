@@ -14,6 +14,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/NOR/SpiNor.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/NOR/SpiNorChip.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/NOR/IC/W25Q128JV.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/NOR/IC/W25M512JW.h"
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Periphery"
