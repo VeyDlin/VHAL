@@ -227,7 +227,7 @@ struct AwaitResultOf<Commands, Id, true> {
 // the connection's loss; a command with no reply is sent with Fire, which has no delivery at all. The handler of a request runs from Process,
 // and a final made in a handler goes out in the same Process. The handlers of a final, an interim, and a command with no reply run where the
 // packet is taken, so a handler that sends a request sends it at once.
-template<typename Commands, typename HandlerSet, RequestsOptions Value = RequestsOptions{}>
+template<typename Commands, typename HandlerSet, RequestsOptions Value = RequestsOptions{}, typename MetaType = Meta>
 class RequestsOf {
 public:
 	using Options = RequestsOptions;
@@ -235,7 +235,7 @@ public:
 	using EventPart = EventsOf<Commands, HandlerSet, Plan>;
 
 	template<Options value>
-	using Configured = RequestsOf<Commands, HandlerSet, value>;
+	using Configured = RequestsOf<Commands, HandlerSet, value, MetaType>;
 
 
 	// The options of the layer, after the layer in the chain: each method reads them with LastOptions, changes one field, and returns the
@@ -365,6 +365,15 @@ public:
 		}
 
 
+		// The same request sent to a peer of the address block: its final is taken from that peer. Only a layer whose meta is an AddressMeta
+		// has this form; AddressedRequests calls it with the peer its target names.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> Send(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			layer->SetCallPeer(peer);
+			return layer->template StartRequest<Id, OnFinal, OnInterim>(body, outbox);
+		}
+
+
 		// The same for a command with no body: a request of it, with its final and interim handlers (both optional).
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
 		Result<RequestId> Send() const requires (std::is_same_v<typename CommandOf<Commands, Id>::BodyType, NoBody>) {
@@ -375,6 +384,14 @@ public:
 		// A request of a command with no reply: the packet goes without a slot and without an outcome.
 		template<auto Id>
 		ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body) const {
+			return layer->template FireRequest<Id>(body, outbox);
+		}
+
+
+		// The same fire sent to a peer of the address block (see Send with a peer).
+		template<auto Id>
+		ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			layer->SetCallPeer(peer);
 			return layer->template FireRequest<Id>(body, outbox);
 		}
 
@@ -395,6 +412,15 @@ public:
 		}
 
 
+		// The same cancel for the request of a peer of the address block (see Send with a peer).
+		template<auto Id>
+		ResultStatus Cancel(uint8 peer, RequestId id) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			static_assert(CommandInfoOf<Commands, Id>().cancellable, "Cancel names a command that is not Cancellable(): add .Cancellable() after its Reply");
+			layer->SetCallPeer(peer);
+			return layer->template CancelRequest<Id>(id.number, outbox);
+		}
+
+
 		// The cancel of every open request of a cancellable command. Each request gets its own CANCEL, sent or held as Cancel does.
 		ResultStatus CancelAll() const {
 			static_assert(Plan::cancellable, "CancelAll needs a command that is Cancellable(): add .Cancellable() after a Reply");
@@ -406,6 +432,7 @@ public:
 		// On a concurrent layer the packet is queued for Process, and the call returns ok or busy.
 		template<auto Id>
 		ResultStatus Emit(const typename EventOf<Commands, Id>::BodyType& body) const {
+			static_assert(!std::is_same_v<MetaType, AddressMeta>, "an event of a layer with an address block is not built yet: it has no peer");
 			if constexpr (Value.concurrent) {
 				return layer->template EmitQueued<Id>(body);
 			} else {
@@ -505,7 +532,7 @@ public:
 
 private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
-	[[no_unique_address]] RequesterOf<Commands, Plan> requester{};
+	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
 	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
 
@@ -583,7 +610,7 @@ public:
 
 
 	// Takes a packet by its kind: each kind has one branch, and the part that owns the kind takes the packet.
-	Result<Taken> Take(const Meta&, std::span<const uint8> packet) {
+	Result<Taken> Take(const MetaType& meta, std::span<const uint8> packet) {
 		if (packet.empty()) {
 			return ResultStatus::invalidData;
 		}
@@ -593,10 +620,12 @@ public:
 		}
 
 		if (packet[0] == RequestWire::KindInterim) {
+			requester.SetCallPeer(PeerArgFrom(meta));
 			return TakeInterim(packet);
 		}
 
 		if (packet[0] == RequestWire::KindFinal) {
+			requester.SetCallPeer(PeerArgFrom(meta));
 			return TakeFinal(packet);
 		}
 
@@ -679,6 +708,12 @@ public:
 	}
 
 
+	// Names the peer of the next request, fire or cancel of the handle (see the requester's SetCallPeer). Only an addressed layer names one.
+	void SetCallPeer(PeerArgOf<MetaType> peer) {
+		requester.SetCallPeer(peer);
+	}
+
+
 	// The event of a concurrent layer: the packet is queued for Process. The queue is the requester's, and ok or busy is what it returns.
 	template<auto Id>
 	ResultStatus EmitQueued(const typename EventOf<Commands, Id>::BodyType& body) {
@@ -698,7 +733,8 @@ public:
 		constexpr uint32 limitMs = replyMs > 0 ? replyMs + AwaitGraceMs : 0xFFFFFFFFu;
 		if constexpr (CommandType::level == 2) {
 			AwaitWaiter waiter{};
-			waiter.deliver = &RequesterOf<Commands, Plan>::template DeliverAwait<Id>;
+			waiter.deliver = &RequesterOf<Commands, Plan, MetaType>::template DeliverAwait<Id>;
+			requester.SetCallPeer(PeerArgOf<MetaType>{});
 			Result<RequestId> sent = requester.template StartAwaited<Id, Interim>(body, outbox, &waiter);
 			if (sent.IsErr()) {
 				return sent.Error();
@@ -712,7 +748,8 @@ public:
 		} else {
 			using FinalType = typename AwaitResultOf<Commands, Id>::Type;
 			AwaitWaiterOf<FinalType> waiter{};
-			waiter.deliver = &RequesterOf<Commands, Plan>::template DeliverAwait<Id>;
+			waiter.deliver = &RequesterOf<Commands, Plan, MetaType>::template DeliverAwait<Id>;
+			requester.SetCallPeer(PeerArgOf<MetaType>{});
 			Result<RequestId> sent = requester.template StartAwaited<Id, Interim>(body, outbox, &waiter);
 			if (sent.IsErr()) {
 				FinalType refused{};

@@ -66,12 +66,24 @@ struct RequestCancelSlot {
 // the layer is awaitable. A ping and a health request are slots with the command indexes PingSlotCommand and HealthSlotCommand: their final
 // handler is the request's own, and while a ping is queued its number field holds the padding. The slot's own calls take no command type: a
 // Send site adds only its encoding and its final handler.
-template<bool Interim, bool Cancel, bool Waits>
+// The peer a request was sent to. Only a slot of a chain with an address block keeps one; any other slot reads peer 0.
+struct RequestPeer {
+	uint8 peer = 0;
+};
+
+
+// The stand-in of RequestPeer for a slot with no address block: its own type, so it takes no byte of the slot.
+struct NoRequestPeer {
+};
+
+
+template<bool Interim, bool Cancel, bool Waits, bool Peered>
 struct RequestSlot {
 	RequestFinalFn finalFn = nullptr;
 	[[no_unique_address]] std::conditional_t<Interim, RequestInterimSlot, NoStorage> interim{};
 	[[no_unique_address]] std::conditional_t<Cancel, RequestCancelSlot, NoStorage> cancel{};
 	[[no_unique_address]] std::conditional_t<Waits, AwaitSlot, NoAwaitSlot> await{};
+	[[no_unique_address]] std::conditional_t<Peered, RequestPeer, NoRequestPeer> target{};
 	uint32 deadlineUs = 0;
 	uint16 number = 0;
 	ResultStatus result = ResultStatus::ok;
@@ -79,6 +91,25 @@ struct RequestSlot {
 	uint8 tag = 0;
 	uint8 command = 0;
 	bool armNeeded = false;
+
+
+	// The peer the request was sent to: NoPeer in a slot of a chain without an address block.
+	std::conditional_t<Peered, uint8, NoPeer> Peer() const {
+		if constexpr (Peered) {
+			return target.peer;
+		} else {
+			return NoPeer{};
+		}
+	}
+
+
+	void SetPeer(std::conditional_t<Peered, uint8, NoPeer> peer) {
+		if constexpr (Peered) {
+			target.peer = peer;
+		} else {
+			(void)peer;
+		}
+	}
 
 
 	// Ends a request that is waiting for its handler: the first result wins, and the handler is called once, in Process.
@@ -124,16 +155,24 @@ struct NoLateReply {
 // The requester side of the requests layer: the open requests, their numbers and tags, and the link state of a FailWhileDown command. The
 // layer gives its plan (the counts and flags it was built with), so a part that is off has no member of its own and takes no storage.
 // A concurrent layer keeps the packets it sends in a queue that Process drains; the application's calls only add to the queue and to the slots.
-template<typename Commands, typename Plan>
+template<typename Commands, typename Plan, typename MetaType = Meta>
 class RequesterOf {
 private:
-	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable>;
+	// A requester of a chain with an address block (its meta is an AddressMeta) keeps the peer of each slot and sends each packet to it.
+	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
+	using PeerArg = PeerArgOf<MetaType>;
+	static_assert(!addressed || (!Plan::concurrent && !Plan::ownerBelow),
+		"a layer with an address block is built only without a concurrent layer or Reliable below: their per-peer parts are not built yet");
+	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
 	[[no_unique_address]] std::conditional_t<Plan::usesLink, RequestLink, NoStorage> link{};
 	[[no_unique_address]] std::conditional_t<(Plan::sends && !Plan::ownerBelow), RequestSession, NoStorage> session{};
 	[[no_unique_address]] std::conditional_t<Plan::counted, LateReplyCount, NoLateReply> late{};
 	[[no_unique_address]] std::conditional_t<Plan::queued, OutgoingQueue<Plan::largestPacket, Plan::pendingCount>, NoOutgoing> outgoing{};
+	// The peer of the call in progress: set by SetCallPeer before a send, a cancel or a take, and read by the calls it makes. NoPeer in a chain
+	// without an address block, so it takes no storage there.
+	[[no_unique_address]] PeerArg callPeer{};
 	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest;
 
 
@@ -167,6 +206,13 @@ public:
 		} else {
 			(void)value;
 		}
+	}
+
+
+	// Names the peer of the call that follows: the send, the fire, the cancel or the take of a packet from that peer. A chain without an address
+	// block has no peer, so the call does nothing there and the calls keep the code they had before the peer existed.
+	void SetCallPeer(PeerArg peer) {
+		callPeer = peer;
 	}
 
 
@@ -234,6 +280,7 @@ public:
 	ResultStatus Ping(uint16 padding) {
 		RequestSection<Plan::concurrent> section;
 		static_assert(Plan::sendsPing, "Ping needs the layer's Step .Ping(maxPadding)");
+		static_assert(!addressed, "a ping of a layer with an address block is not built yet: it has no peer");
 		static_assert(Plan::openCount > 0, "Ping needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(std::is_same_v<decltype(Handler), PingFn>, "a ping handler has the signature void (ResultStatus, uint32)");
 		if (padding > Plan::pingPadding) {
@@ -251,6 +298,7 @@ public:
 	ResultStatus Health() {
 		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
 		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
+		static_assert(!addressed, "a health request of a layer with an address block is not built yet: it has no peer");
 		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
 		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
@@ -443,12 +491,12 @@ public:
 	}
 
 
-	// True while the request of a number and tag is open on the requester side. Reliable asks it through DeliveryWanted.
+	// True while the request of a peer, a number and a tag is open on the requester side. Reliable asks it through DeliveryWanted.
 	bool IsOpen(uint16 number, uint8 tag) const {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0) {
 			for (const Slot& slot : slots) {
-				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag) {
+				if (slot.stage == RequestStage::open && SamePeer(slot) && slot.number == number && slot.tag == tag) {
 					return true;
 				}
 			}
@@ -764,6 +812,7 @@ private:
 			return status;
 		}
 
+		slot->SetPeer(callPeer);
 		slot->number = number;
 		slot->tag = tag;
 		slot->command = static_cast<uint8>(commandIndex);
@@ -796,8 +845,9 @@ private:
 		if constexpr (Plan::concurrent) {
 			return Enqueue(packet, flags);
 		} else {
-			Meta meta{};
+			MetaType meta{};
 			meta.flags = flags;
+			SetPeerOf(meta, callPeer);
 			return outbox.Send(packet, meta);
 		}
 	}
@@ -985,6 +1035,7 @@ private:
 			}
 		}
 
+		SetCallPeer(slot.Peer());
 		ResultStatus status = Transmit(std::span<const uint8>(packet.data(), length), 0, outbox);
 		if (status == ResultStatus::busy) {
 			return;
@@ -1094,11 +1145,22 @@ private:
 	}
 
 
+	// True when the slot was sent to the peer. A chain without an address block has one peer, so the test is not made there.
+	bool SamePeer(const Slot& slot) const {
+		if constexpr (addressed) {
+			return slot.Peer() == callPeer;
+		} else {
+			(void)slot;
+			return true;
+		}
+	}
+
+
 	// The open request of a number and tag: only an open one (one that is not closed) is returned.
 	Slot* FindOpen(uint16 number, uint8 tag) {
 		if constexpr (Plan::openCount > 0) {
-			const std::size_t index = TypeList::IndexWhereItem(slots, [number, tag](const Slot& slot) {
-				return slot.stage == RequestStage::open && slot.number == number && slot.tag == tag;
+			const std::size_t index = TypeList::IndexWhereItem(slots, [this, number, tag](const Slot& slot) {
+				return slot.stage == RequestStage::open && SamePeer(slot) && slot.number == number && slot.tag == tag;
 			});
 			if (index < slots.size()) {
 				return &slots[index];
@@ -1116,8 +1178,8 @@ private:
 	template<auto Id>
 	Slot* FindOpenOfCommand(uint16 number) {
 		constexpr uint8 command = static_cast<uint8>(CommandIndexOf<Id>());
-		const std::size_t index = TypeList::IndexWhereItem(slots, [number, command](const Slot& slot) {
-			return slot.stage == RequestStage::open && slot.number == number && slot.command == command;
+		const std::size_t index = TypeList::IndexWhereItem(slots, [this, number, command](const Slot& slot) {
+			return slot.stage == RequestStage::open && SamePeer(slot) && slot.number == number && slot.command == command;
 		});
 		if (index < slots.size()) {
 			return &slots[index];
@@ -1156,6 +1218,7 @@ private:
 			packet[0] = RequestWire::KindCancel;
 			PutLe16(packet.data() + 1, slot.number);
 			packet[3] = slot.tag;
+			SetCallPeer(slot.Peer());
 			if (Transmit(std::span<const uint8>(packet.data(), packet.size()), 0, outbox) == ResultStatus::ok) {
 				slot.cancel.sent = true;
 			}

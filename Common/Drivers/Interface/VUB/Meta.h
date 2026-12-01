@@ -1,5 +1,6 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <type_traits>
 
 namespace VUB {
 
@@ -49,6 +50,37 @@ inline uint8 PeerOf(const Meta&) {
 
 inline uint8 PeerOf(const AddressMeta& meta) {
 	return meta.peer;
+}
+
+
+// The peer argument of a call that names a peer. A chain without an address block passes NoPeer, an empty type that takes no register and
+// no byte, so its calls compile to the code they had before the peer existed; a chain with an address block passes the peer byte.
+struct NoPeer {
+};
+
+
+template<typename MetaType>
+using PeerArgOf = std::conditional_t<std::is_same_v<MetaType, Meta>, NoPeer, uint8>;
+
+
+// The peer argument of a packet's meta: NoPeer for a Meta, and the peer of an AddressMeta.
+inline NoPeer PeerArgFrom(const Meta&) {
+	return NoPeer{};
+}
+
+
+inline uint8 PeerArgFrom(const AddressMeta& meta) {
+	return meta.peer;
+}
+
+
+// Sets the peer of a packet's meta. A Meta has no peer, so the call does nothing; an AddressMeta takes it.
+inline void SetPeerOf(Meta&, NoPeer) {
+}
+
+
+inline void SetPeerOf(AddressMeta& meta, uint8 peer) {
+	meta.peer = peer;
 }
 
 }

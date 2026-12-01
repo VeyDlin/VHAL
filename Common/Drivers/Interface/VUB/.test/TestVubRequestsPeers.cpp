@@ -1,12 +1,16 @@
 #include "SimCheck.h"
 #include <Drivers/Interface/VUB/Address/Address.h>
 #include <Drivers/Interface/VUB/Address/Values.h>
+#include <Drivers/Interface/VUB/Meta.h>
+#include <Drivers/Interface/VUB/Outbox.h>
 #include <Drivers/Interface/VUB/Requests.h>
 #include <Drivers/Interface/VUB/Requests/Addressed.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <array>
 #include <cstddef>
+#include <span>
 
 
 // The requests of a chain with an address block take a target. The stack's handle turns the target into a peer index through the block's
@@ -198,7 +202,94 @@ void TestFireAndCancelRefuseRemovedTarget() {
 }
 
 
+// The requests layer of a chain with an address block: its meta is an AddressMeta, so a request carries the peer it was sent to.
+using PeerTable = VUB::RequestsOf<PeerCommands, VUB::Handlers<>, VUB::RequestsOptions{2, 0, 0, false}, VUB::AddressMeta>;
+
+
+// What the outbox records of each packet: the peer its meta names, and the packet's bytes.
+struct PeerProbe {
+	uint8 lastPeer = 255;
+	std::size_t count = 0;
+	std::array<uint8, 16> last{};
+};
+
+
+ResultStatus PeerProbeSend(void* owner, std::span<const uint8> packet, const VUB::Meta& meta) {
+	PeerProbe* probe = static_cast<PeerProbe*>(owner);
+	const VUB::AddressMeta& addressed = static_cast<const VUB::AddressMeta&>(meta);
+	probe->lastPeer = addressed.peer;
+	probe->count++;
+	for (std::size_t index = 0; index < packet.size() && index < probe->last.size(); index++) {
+		probe->last[index] = packet[index];
+	}
+
+	return ResultStatus::ok;
+}
+
+
+VUB::Outbox PeerProbeOutbox(PeerProbe& probe) {
+	return VUB::Outbox(&probe, &PeerProbeSend, nullptr, nullptr);
+}
+
+
+inline std::size_t peerFinals = 0;
+
+
+void OnPeerFinal(const VUB::Final<PeerStatus, VUB::NoBody>& reply) {
+	(void)reply;
+	peerFinals++;
+}
+
+
+// A final that names the request's number and tag: the reply of the device, from the peer that the outbox recorded.
+std::array<uint8, 6> PeerFinal(uint16 number, uint8 tag) {
+	return {0x03, static_cast<uint8>(number & 0xFF), static_cast<uint8>(number >> 8), tag, 0x00, 0x00};
+}
+
+
+// The request names its peer on the wire: the meta of the packet carries the peer the handle was given.
+void TestRequestCarriesItsPeer() {
+	PeerTable layer;
+	layer.SetSession(1);
+	PeerProbe probe;
+	PeerTable::Handle handle(layer, PeerProbeOutbox(probe));
+	const uint8 peer = 1;
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnPeerFinal>(peer, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	SIM_EXPECT(probe.count == 1);
+	SIM_EXPECT(probe.lastPeer == 1);
+}
+
+
+// A final is taken by its peer: the final of peer 1 for the number of peer 1's request settles it, and the same bytes from peer 0 do not.
+void TestFinalIsTakenByItsPeer() {
+	PeerTable layer;
+	layer.SetSession(1);
+	PeerProbe probe;
+	PeerTable::Handle handle(layer, PeerProbeOutbox(probe));
+	const uint8 peer = 1;
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnPeerFinal>(peer, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	const uint16 number = static_cast<uint16>(probe.last[2] | (probe.last[3] << 8));
+	const uint8 tag = probe.last[4];
+	const std::array<uint8, 6> answer = PeerFinal(number, tag);
+	peerFinals = 0;
+
+	VUB::AddressMeta fromZero;
+	fromZero.peer = 0;
+	(void)layer.Take(fromZero, std::span<const uint8>(answer.data(), answer.size()));
+	SIM_EXPECT(peerFinals == 0);
+
+	VUB::AddressMeta fromOne;
+	fromOne.peer = 1;
+	(void)layer.Take(fromOne, std::span<const uint8>(answer.data(), answer.size()));
+	SIM_EXPECT(peerFinals == 1);
+}
+
+
 int main() {
+	TestRequestCarriesItsPeer();
+	TestFinalIsTakenByItsPeer();
 	TestTargetNamesItsPeer();
 	TestHintIsOnlyAHint();
 	TestRemovedTargetIsRefused();
