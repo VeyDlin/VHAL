@@ -407,6 +407,31 @@ public:
 	}
 
 
+	// The address block freed the peer index: the tickets of that peer are closed, and its refusals are dropped unsent, so no reply reaches the
+	// peer that takes the index. A ticket that the handler still holds is not live any more (its stage is free), so its answer is refused.
+	void ClosePeer(PeerArg peer) {
+		RequestSection<Plan::concurrent> section;
+		if constexpr (ticketCount > 0) {
+			for (Slot& slot : tickets) {
+				if (slot.stage != TicketStage::free && PeerMatches(slot.peer, peer)) {
+					slot.stage = TicketStage::free;
+				}
+			}
+		}
+
+		if constexpr (refusalCount > 0) {
+			uint16 held = refusals.Size();
+			for (uint16 index = 0; index < held; index++) {
+				RefusalOf refusal = *refusals.Front();
+				refusals.Drop(1);
+				if (!PeerMatches(refusal.peer, peer)) {
+					refusals.Push(refusal);
+				}
+			}
+		}
+	}
+
+
 	// The send of a packet to a peer: an AddressMeta names the peer, and a Meta has none, so a chain without an address block sends as before.
 	static ResultStatus SendTo(const Outbox& outbox, PeerArg peer, std::span<const uint8> packet) {
 		if constexpr (std::is_same_v<MetaType, Meta>) {

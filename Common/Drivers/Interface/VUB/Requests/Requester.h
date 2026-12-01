@@ -433,16 +433,23 @@ public:
 	}
 
 
-	// The address block freed the peer index: every open request sent to that index is closed with noConnection. A packet of such a request
-	// that a concurrent layer still queues is dropped by PacketWanted, since its slot is no longer open.
+	// The address block freed the peer index: every request sent to that index, open or queued, is closed with noConnection, and the packets
+	// queued for that index are dropped unsent, whatever their kind. A chain whose requests are not queued has no queue to drop from.
 	void ResetPeer(uint8 peer) requires (addressed) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
-				if (slot.stage == RequestStage::open && SamePeer(slot, peer)) {
+				if (slot.stage == RequestStage::queued && SamePeer(slot, peer)) {
+					slot.stage = RequestStage::ready;
+					slot.result = ResultStatus::noConnection;
+				} else if (slot.stage == RequestStage::open && SamePeer(slot, peer)) {
 					slot.Settle(ResultStatus::noConnection);
 				}
 			}
+		}
+
+		if constexpr (addressed && Plan::queued) {
+			peerQueue.DropPeer(peer);
 		}
 	}
 
@@ -545,7 +552,7 @@ public:
 
 					front = outgoing.Front();
 					peer = QueuedPeer();
-					if (PacketWanted(peer, front) == false) {
+					if (QueuedDropped() || PacketWanted(peer, front) == false) {
 						PopQueued();
 						continue;
 					}
@@ -972,6 +979,16 @@ private:
 			return peerQueue.Front();
 		} else {
 			return NoPeer{};
+		}
+	}
+
+
+	// True when the front packet was dropped with its peer by ResetPeer. A chain without an address block drops none. Called in a section.
+	bool QueuedDropped() const {
+		if constexpr (addressed && Plan::queued) {
+			return peerQueue.FrontDropped();
+		} else {
+			return false;
 		}
 	}
 

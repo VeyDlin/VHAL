@@ -642,9 +642,87 @@ void TestCancelNamesItsPeer() {
 }
 
 
+// A queued request to the freed peer is settled with noConnection, and Process sends nothing to that peer.
+void TestResetSettlesQueuedRequestOfThePeer() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	freedFinals = 0;
+	freedResult = ResultStatus::ok;
+	const Result<VUB::RequestId> sent = handle.Send<PeerCommand::start, &OnFreedFinal>(1, VUB::NoBody{});
+	SIM_EXPECT(sent.IsOk());
+	layer.ResetPeer(1);
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 0);
+	SIM_EXPECT(freedFinals == 1);
+	SIM_EXPECT(freedResult == ResultStatus::noConnection);
+}
+
+
+// A queued fire to the freed peer is dropped with the reset, and a queued fire to another peer is still sent.
+void TestResetDropsQueuedFiresOfThePeer() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	SIM_EXPECT(handle.Fire<PeerCommand::note>(1, VUB::NoBody{}) == ResultStatus::ok);
+	SIM_EXPECT(handle.Fire<PeerCommand::note>(0, VUB::NoBody{}) == ResultStatus::ok);
+	layer.ResetPeer(1);
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT(probe.sentPeers[0] == 0);
+}
+
+
+// A fire queued to the peer before the reset is dropped, and a fire queued after it, to the peer that takes the index, is sent.
+void TestResetDoesNotDropFiresQueuedAfterIt() {
+	QueuedPeerTable layer;
+	layer.SetSession(1);
+	QueueProbe probe;
+	QueuedPeerTable::Handle handle(layer, QueueProbeOutbox(probe));
+	SIM_EXPECT(handle.Fire<PeerCommand::note>(1, VUB::NoBody{}) == ResultStatus::ok);
+	layer.ResetPeer(1);
+	SIM_EXPECT(handle.Fire<PeerCommand::note>(1, VUB::NoBody{}) == ResultStatus::ok);
+	layer.Process(0, QueueProbeOutbox(probe));
+	SIM_EXPECT(probe.sent == 1);
+	SIM_EXPECT(probe.sentPeers[0] == 1);
+}
+
+
+// A reset closes the tickets of the freed peer: a cancel from that peer finds no ticket, and the same number from the peer is a new request.
+void TestResetClosesTicketsOfThePeer() {
+	PeerServer server;
+	server.SetSession(1);
+	ServerProbe probe;
+	serverStarts = 0;
+	serverCancels = 0;
+	const std::array<uint8, 5> request = StartRequest(7, 2);
+	const std::array<uint8, 4> cancel = CancelOf(7, 2);
+	VUB::AddressMeta fromOne;
+	fromOne.peer = 1;
+	(void)server.Take(fromOne, std::span<const uint8>(request.data(), request.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverStarts == 1);
+
+	server.ResetPeer(1);
+	(void)server.Take(fromOne, std::span<const uint8>(cancel.data(), cancel.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverCancels == 0);
+
+	(void)server.Take(fromOne, std::span<const uint8>(request.data(), request.size()));
+	server.Process(0, ServerProbeOutbox(probe));
+	SIM_EXPECT(serverStarts == 2);
+}
+
+
 int main() {
 	TestResponderTicketsAreBoundToTheirPeer();
 	TestCancelNamesItsPeer();
+	TestResetSettlesQueuedRequestOfThePeer();
+	TestResetDropsQueuedFiresOfThePeer();
+	TestResetDoesNotDropFiresQueuedAfterIt();
+	TestResetClosesTicketsOfThePeer();
 	TestFreedPeerClosesItsRequest();
 	TestFreedPeerLeavesOtherPeersOpen();
 	TestConcurrentFinalKeepsItsPeer();

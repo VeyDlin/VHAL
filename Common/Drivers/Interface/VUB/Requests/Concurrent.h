@@ -98,15 +98,34 @@ class PeerQueue {
 
 private:
 	std::array<uint8, Count> peers{};
+	// A packet whose peer was freed is marked here, and DrainOutgoing drops it unsent. The packet stays in the queue until its turn, so
+	// the queue is not rewritten: a packet that is pushed after the mark has its own flag clear.
+	std::array<bool, Count> dropped{};
 	std::size_t head = 0;
 	std::size_t tail = 0;
+	std::size_t held = 0;
 
 
 public:
 	// Adds the peer of a packet that OutgoingQueue has taken: the queue is not full.
 	void Push(uint8 peer) {
 		peers[tail] = peer;
+		dropped[tail] = false;
 		tail = (tail + 1) % Count;
+		held++;
+	}
+
+
+	// Marks every queued packet to the peer as dropped. Called in a section, with the queue's lock.
+	void DropPeer(uint8 peer) {
+		std::size_t slot = head;
+		for (std::size_t index = 0; index < held; index++) {
+			if (peers[slot] == peer) {
+				dropped[slot] = true;
+			}
+
+			slot = (slot + 1) % Count;
+		}
 	}
 
 
@@ -116,9 +135,16 @@ public:
 	}
 
 
+	// True when the front packet was dropped with its peer. The queue is not empty.
+	bool FrontDropped() const {
+		return dropped[head];
+	}
+
+
 	// Removes the peer of the front packet, with the packet.
 	void Pop() {
 		head = (head + 1) % Count;
+		held--;
 	}
 };
 

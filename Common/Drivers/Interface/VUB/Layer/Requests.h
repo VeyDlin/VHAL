@@ -696,6 +696,9 @@ public:
 	// request sent to that index is closed with noConnection, so a peer that takes the index cannot settle it (see RequesterOf::ResetPeer).
 	void ResetPeer(uint8 peer) requires (std::is_same_v<MetaType, AddressMeta>) {
 		requester.ResetPeer(peer);
+		if constexpr (Plan::answers) {
+			responder.ClosePeer(peer);
+		}
 	}
 
 
