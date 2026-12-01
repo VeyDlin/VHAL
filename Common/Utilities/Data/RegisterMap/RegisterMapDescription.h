@@ -364,7 +364,8 @@ struct RegisterMapChain {
 			Require<"RegisterMap: a step follows an entry: start one with Entry<Id, Type>()">(false);
 			return RegisterMapChain<Entries...>{ list };
 		} else {
-			auto edited = step(RegisterMapNth<count - 1, ListType>::Of(list));
+			using Edited = decltype(step(RegisterMapNth<count - 1, ListType>::Of(list)));
+			Edited edited = step(RegisterMapNth<count - 1, ListType>::Of(list));
 			return ReplacedLast(edited, std::make_index_sequence<count - 1>{});
 		}
 	}
