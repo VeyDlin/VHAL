@@ -587,8 +587,7 @@ class AtClient {
 
 
 	// One request: its text, the command, its handlers, and what the reply has given so far. A queue slot is reused by later requests, so
-	// Emplace sets every field here except reply, which replyStored guards: a field it leaves out keeps the value of the request that used
-	// the slot before. Add a new field to both Emplace sites, EnqueueOf and EnqueuePrompt.
+	// Reset sets every field here except reply, which replyStored guards. A new field is reset in Reset.
 	struct Request {
 		std::array<char, RequestChars> text{};
 		std::size_t length = 0;
@@ -606,6 +605,33 @@ class AtClient {
 		[[no_unique_address]] PromptStore prompt{};
 		[[no_unique_address]] AwaitStore awaitState{};
 		alignas(8) std::byte reply[ReplyBytes]{};
+
+
+		// Sets the request for a new use of its slot. A request with a single reply has no reply stored yet; any other kind has nothing
+		// that can be missing, so replyStored is set for it.
+		void Reset(
+			const AtTextBuffer<RequestChars>& source,
+			std::size_t newCommand,
+			Completion newComplete,
+			ParseFunction newParse,
+			ReplyKind newKind)
+		{
+			length = source.length;
+			std::copy_n(source.characters.data(), source.length, text.data());
+			command = newCommand;
+			complete = newComplete;
+			parse = newParse;
+			kind = newKind;
+			state = RequestState::queued;
+			status = AtStatus{};
+			replyStored = newKind != ReplyKind::single;
+			replyBad = false;
+			startMs = 0;
+			drainStartMs = 0;
+			drainFinalSeen = false;
+			awaitState = AwaitStore{};
+			prompt = PromptStore{};
+		}
 	};
 
 
@@ -1280,21 +1306,7 @@ private:
 		System::CriticalSection(true);
 
 		ResultStatus queued = queue.Emplace([&](Request& slot) {
-			slot.length = text.length;
-			std::copy_n(text.characters.data(), text.length, slot.text.data());
-			slot.command = command;
-			slot.complete = complete;
-			slot.parse = parse;
-			slot.kind = kind;
-			slot.state = RequestState::queued;
-			slot.status = AtStatus{};
-			slot.replyStored = kind != ReplyKind::single;
-			slot.replyBad = false;
-			slot.startMs = 0;
-			slot.drainStartMs = 0;
-			slot.drainFinalSeen = false;
-			slot.awaitState = AwaitStore{};
-			slot.prompt = PromptStore{};
+			slot.Reset(text, command, complete, parse, kind);
 		});
 
 		if (queued != ResultStatus::ok) {
@@ -2302,21 +2314,7 @@ private:
 		System::CriticalSection(true);
 
 		ResultStatus queued = queue.Emplace([&](Request& slot) {
-			slot.length = text.length;
-			std::copy_n(text.characters.data(), text.length, slot.text.data());
-			slot.command = command;
-			slot.complete = complete;
-			slot.parse = nullptr;
-			slot.kind = ReplyKind::none;
-			slot.state = RequestState::queued;
-			slot.status = AtStatus{};
-			slot.replyStored = true;
-			slot.replyBad = false;
-			slot.startMs = 0;
-			slot.drainStartMs = 0;
-			slot.drainFinalSeen = false;
-			slot.awaitState = AwaitStore{};
-			slot.prompt = PromptStore{};
+			slot.Reset(text, command, complete, nullptr, ReplyKind::none);
 
 			if constexpr (HasData) {
 				slot.prompt.payload = payload;
