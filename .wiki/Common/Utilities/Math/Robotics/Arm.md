@@ -146,7 +146,14 @@ void Tick(Planar& planar, float jointOne, float jointTwo) {
 form for a generic configuration in double and float, at a base rotation of a quarter turn, and the Jacobian against the closed form and
 against central differences (bound 1e-8, derived in the test comment).
 
-Teeth: the revolute linear column without its `2 pi` factor fails five checks of `TestArm`.
+`Robotics/.test/TestArmTable.cpp`: the six-joint arm of Armstrong, Khatib and Burdick (1986), Table A1, with the rows of the table in turns.
+The pose at q = 0 (tip at (0.4115, 0.1501, 0.4331) m, identity rotation) and at a quarter turn of the base are derived by hand from the
+table in the test comment. The paper gives no pose, so these values are derived in this track and are not read from the source. A
+geometric check needs no pose: the wrist centre is at the same distance from the axis of joint 2 at two base angles. The Jacobian is
+checked against central differences (bound 1e-8, derived in the test comment).
+
+Teeth: the revolute linear column without its `2 pi` factor fails five checks of `TestArm`; the sign of the twist in the transform fails
+eight checks of `TestArmTable`.
 
 Compile-fail snippets (`.test/BuilderErrors`): no convention; seven joints.
 
