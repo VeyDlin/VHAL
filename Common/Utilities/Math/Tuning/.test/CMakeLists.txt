@@ -11,4 +11,12 @@ vhal_test(
 
 vhal_check(CheckWikiSnippets.cmake)
 
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Common/Utilities/Math/Filter/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
 vhal_size(SizeProfiles.cmake)
