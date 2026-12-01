@@ -16,7 +16,7 @@ float Torque(const Cogging& cogging, float angleTurns) {
 }
 ```
 
-The configuration is a captureless lambda that returns a `CoggingBuilder`. The number type is `float` or `double`.
+The configuration is a captureless lambda that returns a `CoggingBuilder`. The number type is `float`, `double` or `IQ<Q>`. The example above is the float form; the IQ form is in the section below.
 
 ## The table
 
@@ -24,9 +24,10 @@ The table has `N` points over one turn. Entry `k` is the torque at the angle `k 
 
     turn     = angle - floor(angle)
     position = turn N
-    tau_c    = T[k] + (position - k) (T[k + 1] - T[k]),   k = floor(position), with T[N] = T[0]
+    k        = floor(position), with T[N] = T[0]
+    tau_c    = T[k] (1 - (position - k)) + T[k + 1] (position - k)
 
-At a point the value is the point itself, and the value is continuous across the turn, since the last segment ends at the first point. The interpolation is the straight line, with no source formula: it is the plain linear interpolation of the table.
+At a point the value is the point itself, and the value is continuous across the turn, since the last segment ends at the first point. The interpolation is the straight line, with no source formula: it is the plain linear interpolation of the table. It is written as a convex combination of the two points, so its value lies between them.
 
 ## Learning
 
@@ -42,11 +43,11 @@ Each module is a builder call. A module that is not called is absent from the ob
 
 | Call | Meaning | Unit |
 |---|---|---|
-| `Points(count)` | The number of points over one turn. Three or more | count |
+| `Points(count)` | The number of points over one turn. Three or more, and below the largest value of the number type (2048 for `IQ<20>`) | count |
 | `Table()` | The table of points, set by `SetPoint`. Required | |
-| `Learning(gain, speed)` | The learning mode: the gain of one visit, `0 < gain <= 1`, and the run speed | fraction; turns/s |
+| `Learning(gain, speed)` | The learning mode: the gain of one visit, `0 < gain <= 1`, and the run speed. The arguments are `double` constants | fraction; turns/s |
 
-The rules are checked on the finished builder: a compensation needs a `Table`, `Points` must be at least 3, and the learning gain must be in `(0, 1]`. Each message names this class.
+The rules are checked on the finished builder: a compensation needs a `Table`, `Points` must be at least 3, the learning gain must be in `(0, 1]`, and for an IQ table the run speed must fit the number type. Each message names this class.
 
 The largest configuration has 64 points and the learning mode:
 
@@ -58,20 +59,50 @@ using CoggingLearn = Compensation::Cogging<+[] {
 	return Compensation::CoggingBuilder<float>()
 		.Points(64)
 		.Table()
-		.Learning(0.1f, 0.5f);
+		.Learning(0.1, 0.5);
 }>;
 ```
+
+## IQ form
+
+An IQ table holds torques up to `2^(31 - Q)` N m: `IQ<20>` holds magnitudes up to 2048 N m, and its resolution is `2^-20` N m. The configuration is the same, with the IQ type in place of `float`:
+
+```cpp
+#include <Utilities/Math/Compensation/Cogging/Cogging.h>
+#include <Utilities/Math/IQMath/IQ.h>
+
+
+using CoggingIq = Compensation::Cogging<+[] {
+	return Compensation::CoggingBuilder<IQ<20>>()
+		.Points(64)
+		.Table()
+		.Learning(0.1, 0.5);
+}>;
+
+
+IQ<20> Torque(const CoggingIq& cogging, IQ<20> angleTurns) {
+	return cogging.Torque(angleTurns);
+}
+```
+
+The IQ form takes IQ angles and torques. Its refusals keep the table, so no value saturates silently:
+
+- `SetPoint` refuses a value that does not fit with `outOfRange`. A value of 2048 N m or more does not fit `IQ<20>`.
+- `Learn` refuses a visit whose difference from the cell does not fit with `outOfRange`, and the cell keeps its value.
+- `StopLearning` refuses a mean removal whose result does not fit with `outOfRange`. The table keeps its values, and the learning goes on, so a later `StopLearning` can succeed after the table is changed.
+
+The mean of an IQ table is taken on the raw values in 64 bits, so the sum cannot overflow. The interpolation is a convex combination, so it stays in range without a check.
 
 ## Methods
 
 | Method | Returns | Meaning |
 |---|---|---|
-| `Torque(angleTurns)` | `float` | The torque to feed forward, N m, at an angle in turns (wrapped to one turn) |
-| `SetPoint(index, value)` | `ResultStatus` | Sets point `index` to `value`, N m. An index of `Points` or more is `invalidParameter`, a NaN is `invalidParameter`, an infinite value is `outOfRange`; the old value stays |
+| `Torque(angleTurns)` | `Real` | The torque to feed forward, N m, at an angle in turns (wrapped to one turn) |
+| `SetPoint(index, value)` | `ResultStatus` | Sets point `index` to `value`, N m. An index of `Points` or more is `invalidParameter`, a NaN is `invalidParameter`, and a value that does not fit the number type (an infinite value included) is `outOfRange`; the old value stays |
 | `StartLearning()` | `ResultStatus` | Starts the learning mode. Declared with `Learning` only |
-| `Learn(angleTurns, measuredTorque)` | `ResultStatus` | One visit of the learning run. `notReady` when the learning is not running; a NaN is `invalidParameter`, an infinite value `outOfRange`. Declared with `Learning` only |
-| `StopLearning()` | `ResultStatus` | Stops the learning and removes the mean over the turn. `notReady` when the learning is not running. Declared with `Learning` only |
-| `RunSpeed()` | `float` | The run speed of the learning, turns per second. Declared with `Learning` only |
+| `Learn(angleTurns, measuredTorque)` | `ResultStatus` | One visit of the learning run. `notReady` when the learning is not running; a NaN is `invalidParameter`; a value, or a difference from the cell, that does not fit is `outOfRange`, and the cell keeps its value. Declared with `Learning` only |
+| `StopLearning()` | `ResultStatus` | Stops the learning and removes the mean over the turn. `notReady` when the learning is not running; a result that does not fit is `outOfRange`, the table keeps its values and the learning goes on. Declared with `Learning` only |
+| `RunSpeed()` | `Real` | The run speed of the learning, turns per second. Declared with `Learning` only |
 
 ## Use
 
@@ -85,7 +116,7 @@ using CoggingLearn = Compensation::Cogging<+[] {
 	return Compensation::CoggingBuilder<float>()
 		.Points(64)
 		.Table()
-		.Learning(0.1f, 0.5f);
+		.Learning(0.1, 0.5);
 }>;
 
 
@@ -109,7 +140,9 @@ The learning run's speed is `RunSpeed()`, turns per second; the caller holds the
 
 ## Checks
 
-The host tests (`Compensation` label) check the interpolation on a line with a known slope, the wrap of the angle, the refusals of `SetPoint`, and the learning on a declared profile. The profile is a harmonic test input, `0.2 N m sin(2 pi 3 k / 4)` plus a constant offset of 0.7 N m. It is not the cogging torque of any motor, and no motor set in the repository claims a cogging figure. The learned table after the mean removal is within `2e-6` N m of the profile, a bound of `2 * 0.9 * 0.5^20`, the error of 20 visits at gain 0.5.
+The host tests (`Compensation` label) check the interpolation on a line with a known slope, the wrap of the angle, the refusals of `SetPoint`, and the learning on a declared profile, for `float`, `double` and `IQ<20>`. The profile is a harmonic test input, `0.2 N m sin(2 pi 3 k / 4)` plus a constant offset of 0.7 N m. It is not the cogging torque of any motor, and no motor set in the repository claims a cogging figure. The learned table after the mean removal is within `2e-6` N m of the profile for `double`, a bound of `2 * 0.9 * 0.5^20`, the error of 20 visits at gain 0.5. For `IQ<20>` the bound is `1e-5` N m, about ten `2^-20` N m steps: the transient of 20 visits, the steady error of a rounded update at gain 0.5 (at most two steps), and the mean removal.
+
+The closed loop test (`TestCoggingLoop`) runs a rotor with the table set point by point to a declared four-cycles-per-turn profile. Each tick the profile is subtracted from the drive torque and the table is read at the rotor's angle, and the speed ripple of the loop stays within the bound derived in the test, 1e-3 N m of the interpolation error.
 
 ## Size
 
@@ -117,7 +150,9 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 
 | Configuration | Cortex-M4, hard float (text, RAM) | Cortex-M4, soft float (text, RAM) | Cortex-M0+ (text, RAM) |
 |---|---|---|---|
-| `Points(12).Table()` | 288, 48 | 776, 48 | 2428, 48 |
-| `Points(64).Table().Learning(0.1f, 0.5f)` | 412, 260 | 908, 260 | 2552, 260 |
+| `float`: `Points(12).Table()` | 312, 48 | 800, 48 | 2444, 48 |
+| `float`: `Points(64).Table().Learning(0.1, 0.5)` | 492, 260 | 1020, 260 | 2668, 260 |
+| `IQ<20>`: `Points(12).Table()` | 452, 48 | not probed | 2616, 48 |
+| `IQ<20>`: `Points(64).Table().Learning(0.1, 0.5)` | 656, 260 | not probed | 2860, 260 |
 
-The RAM is 4 bytes per point (the table) and 4 bytes of learning state. The largest row is 124 bytes of hard-float text above the smallest, which holds the learning code and the larger point count. A table with no learning has no learning code.
+The RAM is 4 bytes per point (the table) and 4 bytes of learning state. The learning code is in the image only when the module is declared: the float learning row is 180 bytes of hard-float text above the table row, and the IQ learning row is 204 bytes above its table row on Cortex-M4. The IQ probes are built for Cortex-M4 hard float and Cortex-M0+ only, as the brief of the compensation track sets.
