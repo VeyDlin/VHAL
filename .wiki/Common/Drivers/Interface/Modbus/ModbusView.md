@@ -68,4 +68,5 @@ no source; it holds the client reference only.
 ## Errors
 
 The server maps the view's status to an exception: `badAddress` and `accessError` give exception 02, `invalidData` gives 03, and
-`error` gives 04. A refused write leaves the source as it was.
+`error` gives 04. A request refused by a check (02 or 03) writes nothing. A set function that fails (04) stops the write pass, and the
+entries stored before it stay written.
