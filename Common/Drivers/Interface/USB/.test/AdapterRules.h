@@ -781,8 +781,8 @@ void TestSetupRules() {
 	SIM_EXPECT_EQ(log.completionCounts.count, 0);
 	SIM_EXPECT_EQ(log.setups, 2);
 
-	// A SETUP is DATA0 (USB 2.0 section 8.6.2), and both endpoint 0 toggles go back to DATA0 with it, even when no stage is
-	// armed afterwards. A 64-byte IN stage with its zero-length packet leaves the IN toggle at DATA1 first.
+	// A 64-byte IN stage with its zero-length packet leaves the IN toggle at DATA1 (USB 2.0 section 8.6.4). A SETUP does not
+	// reset the toggles: each control stage starts at DATA1 when it is armed (the stage-start rule).
 	std::array<uint8, 64> stagePayload = {};
 	std::array<uint8, 256> stageHost = {};
 	uint32 stageHostCount = 0;
@@ -794,8 +794,6 @@ void TestSetupRules() {
 	}
 
 	sim.InjectSetup(USBSetupBytes());
-	SIM_EXPECT(!sim.GetDataToggle(0x80));
-	SIM_EXPECT(!sim.GetDataToggle(0x00));
 
 	// A pending address takes effect when the status IN completes, before the core hears about the completion. The event log
 	// records the address at each completion, so no event is reassigned here.

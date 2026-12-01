@@ -1749,9 +1749,7 @@ protected:
 		pendingAddressValid = false;
 		uint16 statusBits = static_cast<uint16>(USBFsdevEpr::TxStatus | USBFsdevEpr::RxStatus);
 		uint16 nakBits = static_cast<uint16>(USBFsdevEpr::TxNak | USBFsdevEpr::RxNak);
-		// The SETUP is DATA0, and both endpoint 0 toggles go back to DATA0 with it (USB 2.0 section 8.6.2).
-		uint16 dtogBits = static_cast<uint16>(USBFsdevEpr::DtogTx | USBFsdevEpr::DtogRx);
-		EprWrite(0, USBFsdevEpr::CtrRx, static_cast<uint16>(statusBits | dtogBits), nakBits);
+		EprWrite(0, USBFsdevEpr::CtrRx, statusBits, nakBits);
 		CallSetup(setup);
 	}
 
