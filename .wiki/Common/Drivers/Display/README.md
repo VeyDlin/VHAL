@@ -11,7 +11,7 @@ display.
 
 Why it lives in `Common/Drivers/` and not in `Periphery/Adapter/`: the adapters are the interfaces of the MCU's own
 peripherals (SPI, GPIO, ...). A display is an external chip on a bus, like the temperature sensors and the battery
-chargers, whose interfaces sit next to their drivers. `ITermistor` is in `Common/Drivers/Termistor/` for the same reason.
+chargers, whose interfaces sit next to their drivers. `ITermistor` is in `Common/Drivers/Thermocouple/Thermistor/` for the same reason.
 
 ---
 
