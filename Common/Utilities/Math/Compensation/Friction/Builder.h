@@ -26,7 +26,7 @@ private:
 	T bandValue{};
 	T staticValue{};
 	T stribeckSpeedValue{};
-	T exponentValue{};
+	int exponentValue{};
 	bool hasCoulomb = false;
 	bool hasViscous = false;
 	bool hasBand = false;
@@ -59,8 +59,8 @@ public:
 
 
 	// The Stribeck curve: the static torque Fs at zero speed, N m (at least the Coulomb torque), the Stribeck speed vs in turns/s, and
-	// the exponent delta of the curve (a positive value; 2 is the Gaussian form of the curve).
-	constexpr FrictionBuilder& Stribeck(T staticTorque, T stribeckSpeed, T exponent) {
+	// the exponent delta of the curve, which is 1 (Tustin's exponential) or 2 (the Gaussian form, TAC95 Eq. (4)). Any other value is refused.
+	constexpr FrictionBuilder& Stribeck(T staticTorque, T stribeckSpeed, int exponent) {
 		staticValue = staticTorque;
 		stribeckSpeedValue = stribeckSpeed;
 		exponentValue = exponent;
@@ -114,7 +114,7 @@ public:
 	}
 
 
-	constexpr T ExponentValue() const {
+	constexpr int ExponentValue() const {
 		return exponentValue;
 	}
 };

@@ -115,7 +115,7 @@ float FeedforwardCurrent(const Friction& friction, float speedTurns, float torqu
     F(v) = Fc + (Fs - Fc) exp(-|v / vs|^delta)
     tau  = F(v) s(v) + Fv v
 
-`Fs` is the static torque, N m, `vs` the Stribeck speed in turns/s, and `delta` the exponent, which must be positive. The equation is Olsson's static model with the Stribeck curve (thesis, Eq. (2.6) and (2.7), printed p. 28, and the static form (3.3), printed p. 47), with the sign `s(v)` smoothed by the band as above. Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eq. (4), printed p. 420) give the same curve with `delta = 2`, and that is the value of the owner's configuration. The thesis does not prescribe a value: it says the choice depends on the application and comes from simple experiments (printed p. 28).
+`Fs` is the static torque, N m, `vs` the Stribeck speed in turns/s, and `delta` the exponent, an `int` that must be 1 or 2. Any other exponent is refused at build time with `Friction: Stribeck exponent must be 1 or 2`. The equation is Olsson's static model with the Stribeck curve (thesis, Eq. (2.6) and (2.7), printed p. 28, and the static form (3.3), printed p. 47), with the sign `s(v)` smoothed by the band as above. Canudas de Wit, Olsson, Astrom and Lischinsky (IEEE TAC 40(3), 1995, Eq. (4), printed p. 420) give the same curve with `delta = 2`, and that is the value of the owner's configuration. `delta = 1` is the exponential form that the thesis lists with Tustin (1947), printed p. 28. The thesis does not prescribe a value: it says the choice depends on the application and comes from simple experiments (printed p. 28).
 
 ```cpp
 #include <Utilities/Math/Compensation/Friction/Friction.h>
@@ -133,18 +133,18 @@ float Compensate(FrictionStribeck& friction, float speedTurnsPerSecond) {
 }
 ```
 
-The Stribeck torque needs a Coulomb torque (it is the base of the curve), `Fs` must not be below `Fc`, the Stribeck speed and the exponent must be positive. `SetStribeck(value)` refuses a value below the Coulomb torque (`invalidParameter`), and `SetCoulomb` refuses a value above the static torque. The number type is `float` or `double`; the IQ form waits for its range check.
+The Stribeck torque needs a Coulomb torque (it is the base of the curve), `Fs` must not be below `Fc`, the Stribeck speed must be positive, and the exponent must be 1 or 2. `SetStribeck(value)` refuses a value below the Coulomb torque (`invalidParameter`), and `SetCoulomb` refuses a value above the static torque. The number type is `float` or `double`; the IQ form waits for its range check.
 
-The Stribeck curve is computed with `std::exp` and `std::pow` (the C library). The curve's float error is at most about `1e-8` N m for a torque of 0.015 N m, as the test derives. The curve's size is below in its own row.
+The Stribeck curve uses no C library function. The power is one product (`delta = 1`) or two (`delta = 2`), and the exponential is `ConstexprMath::Exponential`, whose relative error against `std::exp` is below `1e-6` for `float` over |x| <= 80 (its wiki page). Its absolute error on the curve is at most about `2e-8` N m for the static torque of 0.015 N m, as the test derives. The curve's size is in its own row.
 
 ## Size
 
-The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM is zero in the rows without the Stribeck curve: the friction block has no state of its own there. The Stribeck row's RAM is the measured figure of its probe, 392 bytes, which is the state that the C library's `exp` and `pow` reach; the split of that figure is not made here.
+The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of the probe minus the image of an entry with no block. The M4 hard row is the single-precision FPU of the part; the M4 soft row is the same part with the soft-float library; M0+ has no FPU. The RAM is zero in every row: the friction block has no state of its own, and the Stribeck curve uses no library that reserves RAM.
 
 | Configuration | Cortex-M4, hard float (text, bytes) | Cortex-M4, soft float (text) | Cortex-M0+ (text) | RAM |
 |---|---|---|---|---|
 | `Coulomb(0.01f)` | 60 | 756 | 1432 | 0 |
 | `Coulomb(0.01f).Viscous(0.002f).Band(1.0e-3f)` | 88 | 768 | 1440 | 0 |
-| `Coulomb(0.01f).Stribeck(0.015f, 1.0f, 2)` | 840 | 1676 | 3640 | 392 |
+| `Coulomb(0.01f).Stribeck(0.015f, 1.0f, 2)` | 304 | 1164 | 3140 | 0 |
 
-The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 780 bytes of hard-float text over the viscous and band row; the probe does not split that between the curve and the C library's `exp` and `pow`. The `LuGre` module is not in this table yet: it is measured when it is added.
+The viscous term and the band add 28 bytes of hard-float code over the Coulomb-only form. The Stribeck curve adds 216 bytes of hard-float text over the viscous and band row. The earlier form, with the C library's `exp` and `pow`, cost 780 bytes of hard-float text and 392 bytes of RAM for the same configuration. The `LuGre` module is not in this table yet: it is measured when it is added.

@@ -15,9 +15,10 @@
 // that equation in double, at the speeds of the test.
 //
 // Bounds, derived before the run. A float term of the block is at most Fs = 0.015 N m in magnitude. The chain of the block has at most
-// nine float operations (the division, the power, the exponential, the product, the sum and the sign's product), each with a relative
-// rounding of 2^-24, and the exponential and the power are within two units in the last place. So the error is at most about
-// 9 * 6e-8 * 0.015 + 4 * 1.2e-7 * 0.015 = 1e-8 N m. The checks allow 1e-7 N m, which is ten times that.
+// seven float operations (the division, the power as one or two products, the sum, the product with the sign, and the sum of the
+// viscous term), each with a relative rounding of 2^-24 (6e-8). The exponential is ConstexprMath::Exponential, whose relative error for
+// float over |x| <= 80 is below 1e-6 (its wiki page). So the error is at most about 7 * 6e-8 * 0.015 + 1e-6 * 0.015 = 2.3e-8 N m. The
+// checks allow 1e-7 N m, which is more than four times that.
 namespace {
 
 

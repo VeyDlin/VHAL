@@ -40,14 +40,14 @@ private:
 	static_assert(!hasStribeck || hasCoulomb, "Friction: Stribeck needs Coulomb");
 	static_assert(!hasStribeck || !(config.StaticValue() < config.CoulombValue()), "Friction: Stribeck Fs below Coulomb");
 	static_assert(!hasStribeck || Real(0) < config.StribeckSpeedValue(), "Friction: Stribeck speed must be positive");
-	static_assert(!hasStribeck || Real(0) < config.ExponentValue(), "Friction: Stribeck exponent must be positive");
+	static_assert(!hasStribeck || config.ExponentValue() == 1 || config.ExponentValue() == 2, "Friction: Stribeck exponent must be 1 or 2");
 
 	Real coulombTorque = config.CoulombValue();
 	Real viscousCoefficient = config.ViscousValue();
 	Real bandWidth = config.BandValue();
 	Real staticTorque = config.StaticValue();
 	Real stribeckSpeed = config.StribeckSpeedValue();
-	Real exponent = config.ExponentValue();
+	int exponent = config.ExponentValue();
 
 
 public:
