@@ -40,7 +40,7 @@ public:
 
 
 		// Enters a node and returns its reference. busy when the table is full; invalidParameter for an address already used.
-		Result<PeerRef> Add(const Node<Width>& node) {
+		Result<PeerRef<Width>> Add(const Node<Width>& node) {
 			Result<uint8> index = block.Add(std::span<const uint8>(node.address));
 			if (index.IsErr()) {
 				return index.Error();
@@ -50,8 +50,8 @@ public:
 		}
 
 
-		// Frees the entry the reference names. notFound for a reference whose entry was freed (its generation has moved on).
-		ResultStatus Forget(PeerRef ref) {
+		// Frees the entry the reference names. notFound when no entry holds the reference's address.
+		ResultStatus Forget(const PeerRef<Width>& ref) {
 			Result<uint8> index = block.IndexOf(ref);
 			if (index.IsErr()) {
 				return index.Error();
@@ -61,8 +61,10 @@ public:
 		}
 
 
-		PeerRef Everyone() const requires (Broadcast) {
-			return PeerRef{noPeer, 0};
+		PeerRef<Width> Everyone() const requires (Broadcast) {
+			PeerRef<Width> everyone{noPeer, {}};
+			everyone.address.address.fill(0xFF);
+			return everyone;
 		}
 
 
@@ -74,7 +76,6 @@ public:
 private:
 	uint8 table[Peers][Width] = {};
 	bool used[Peers] = {};
-	uint8 generation[Peers] = {};
 	bool heardSet[Peers] = {};
 	uint32 heardUs[Peers] = {};
 	uint8 own[Width] = {};
@@ -291,7 +292,6 @@ public:
 		}
 
 		used[peer] = false;
-		generation[peer]++;
 		return ResultStatus::ok;
 	}
 
@@ -301,13 +301,20 @@ public:
 	}
 
 
-	// The index a reference names. notFound when the index is out of range, the entry is free, or the entry's generation has moved on.
-	Result<uint8> IndexOf(PeerRef ref) const {
-		if (ref.index >= Peers || !used[ref.index] || generation[ref.index] != ref.generation) {
+	// The index a reference names: the hinted entry when it is in use with the reference's address, else the entry that holds the
+	// address, else notFound. A removed node has no entry, so a reference to it is refused.
+	Result<uint8> IndexOf(const PeerRef<Width>& ref) const {
+		const std::span<const uint8> address(ref.address.address);
+		if (ref.index < Peers && used[ref.index] && EqualBytes(std::span<const uint8>(table[ref.index], Width), address)) {
+			return ref.index;
+		}
+
+		const uint8 peer = PeerIndex(address);
+		if (peer == noPeer) {
 			return ResultStatus::notFound;
 		}
 
-		return ref.index;
+		return peer;
 	}
 
 
@@ -340,7 +347,6 @@ public:
 				}
 
 				used[peer] = false;
-				generation[peer]++;
 				return peer;
 			}
 
@@ -410,8 +416,13 @@ private:
 	}
 
 
-	PeerRef RefOf(uint8 peer) const {
-		return PeerRef{peer, generation[peer]};
+	PeerRef<Width> RefOf(uint8 peer) const {
+		PeerRef<Width> ref{peer, {}};
+		for (std::size_t byte = 0; byte < Width; byte++) {
+			ref.address.address[byte] = table[peer][byte];
+		}
+
+		return ref;
 	}
 
 

@@ -14,20 +14,23 @@ struct Node {
 };
 
 
-// A reference to a peer table entry: the index and the generation the entry had when it was added. Remove and Expire bump the
-// generation of the index they free, so a reference to a freed entry is refused (notFound) even when a new node takes the index.
+// A reference to a peer: the node's address, with the index of its table entry as a hint. A lookup takes the hinted entry when it holds
+// this address, else it searches the table by address, else the reference is refused (notFound). The address decides, so no counter
+// can wrap, and a reference to a removed node never names another node. A node that moved to another entry still resolves. Index 255
+// is no table entry: a reference with that hint searches by address only (the handle's Everyone() has the all-ones address).
+template<std::size_t Width>
 struct PeerRef {
 	uint8 index = 255;
-	uint8 generation = 0;
+	Node<Width> address{};
 
 
 	bool operator==(const PeerRef& other) const = default;
 };
 
 
-// The destination of a request: a peer, or everyone. The everyone target has the index 255, which is no table entry (the handle's
-// Everyone() of a block with Broadcast).
-using Target = PeerRef;
+// The destination of a request: a peer, or everyone, as a PeerRef of the block's width.
+template<std::size_t Width>
+using Target = PeerRef<Width>;
 
 
 }
