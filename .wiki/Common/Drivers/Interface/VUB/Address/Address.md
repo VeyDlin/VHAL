@@ -38,8 +38,15 @@ The table has `Peers` entries of `W` bytes. `Add` enters an address (a used addr
 
 `Add(meta, in, out)` writes the header for `meta.peer`, with this node as the source, then the payload. A broadcast (`Reach::everyone`) needs `Broadcast`; a mask is not written by this block.
 
+### Nodes and peer references
+
+`VUB::Node<W>` is an address of `W` bytes: `VUB::Node<1>{{0x03}}`. `Table()` returns the handle of the peer table. Its `Add(node)` enters a node and returns a `VUB::PeerRef<W>`; its `Forget(ref)` frees the entry the reference names. `Everyone()` is the all-ones target, and the block must have `Broadcast`.
+
+A `PeerRef<W>` is the node's address with the index of its entry as a hint. A lookup takes the hinted entry when that entry holds the address; otherwise it searches the table by address; otherwise it returns `notFound`. A reference to a removed node is therefore refused even when another node takes its index, and a reference to a node that moved to another entry still resolves. The index 255 is no entry. At `W` 1 a reference is 2 bytes.
+
+`VUB::Target<W>` is an alias of `PeerRef<W>`, the destination of a request.
+
 ## Not yet built
 
-- The handle (`Peers()`, with `Add`, `Forget`, `Everyone` and the peer references) and its value types (`Node<W>`, `PeerRef`, `Target`) are not built; they are the next part of this block.
 - The stack does not use the block yet. The receive walk, the routes and the forwarding are the upper stack's work.
 - The chain builder does not yet map its steps to the template arguments.
