@@ -1,10 +1,12 @@
-# Measures what the raw contract, the SPI NOR driver, its 4-byte policy and the block adapter cost on a Cortex-M0+ and a Cortex-M4, at
-# -Os, in bytes of text and of RAM. Each cost is a program minus the baseline of the same CPU, which makes the same entry with no
-# driver. RAM is data plus bss: a static block adapter shows its 4 KB buffer as RAM. The rows are the design's probes 1, 2, 3 and 6:
-# the contract alone, the driver on the plain bus, the adapter over the driver, and the 4-byte policy on a stacked part.
+# Measures what the raw contract, the SPI NOR driver, its 4-byte policy, the block adapter and the mass storage function cost on a
+# Cortex-M0+ and a Cortex-M4, at -Os, in bytes of text and of RAM. Each cost is a program minus the baseline of the same CPU, which
+# makes the same entry with no driver, except the mass storage rows, which are minus the block adapter row of the same block size. RAM
+# is data plus bss: a static block adapter shows its 4 KB buffer as RAM. The rows are the design's probes 1, 2, 3, 6, 9 and 10: the
+# contract alone, the driver on the plain bus, the adapter over the driver at 512 and at 4096 bytes, the 4-byte policy on a stacked
+# part, and the mass storage function over each block size. The second table is the sizeof of the RAM objects, read from the compiler.
 #
-# The script prints a markdown table, then the toolchain. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent or
-# older than GCC 14. It fails when a program does not build.
+# The script prints a markdown table, then the sizeof table, then the toolchain. It prints the VHAL_SKIP marker and passes when the ARM
+# compiler is absent or older than GCC 14. It fails when a program does not build.
 cmake_minimum_required(VERSION 3.25)
 
 set(vhalSizeDir "${CMAKE_CURRENT_LIST_DIR}")
@@ -30,16 +32,31 @@ set(norSizeCpus cortex-m0plus cortex-m4)
 set(norSizeOptimisations Os)
 
 
-# One row: the text and the RAM of a program minus the baseline of its CPU. Sets resultVar to "ok" when the row is printed, or to
-# "failed" when a program does not build.
-function(norSizeRow resultVar opt cpu baseline label name source)
+# One row: the text and the RAM of a program minus the baseline of its CPU, or minus the program of an earlier row when baseName is not
+# empty. Sets resultVar to "ok" when the row is printed, or to "failed" when a program does not build. The measured program is kept as
+# norProgram_<name>, for the rows that use it as their baseline.
+function(norSizeRow resultVar opt cpu baseline label name source baseName)
   vhalSizeProgram(program "${opt}" "${cpu}" "${name}-${opt}-${cpu}" "${source}")
   if(program STREQUAL "failed")
     set(${resultVar} "failed" PARENT_SCOPE)
     return()
   endif()
 
-  string(REPLACE " " ";" baselineParts "${baseline}")
+  if(baseName STREQUAL "")
+    set(baseProgram "${baseline}")
+  elseif(NOT DEFINED norProgram_${baseName})
+    message("BUILD FAILED: ${name} needs the row ${baseName}")
+    set(${resultVar} "failed" PARENT_SCOPE)
+    return()
+  elseif("${norProgram_${baseName}}" STREQUAL "failed")
+    message("BUILD FAILED: ${name} needs the row ${baseName}")
+    set(${resultVar} "failed" PARENT_SCOPE)
+    return()
+  else()
+    set(baseProgram "${norProgram_${baseName}}")
+  endif()
+
+  string(REPLACE " " ";" baselineParts "${baseProgram}")
   list(GET baselineParts 0 baselineText)
   list(GET baselineParts 1 baselineRam)
   string(REPLACE " " ";" programParts "${program}")
@@ -49,7 +66,36 @@ function(norSizeRow resultVar opt cpu baseline label name source)
   math(EXPR costText "${programText} - ${baselineText}")
   math(EXPR costRam "${programRam} - ${baselineRam}")
   message("| -${opt} | ${cpu} | ${label} | ${costText} | ${costRam} |")
+  set(norProgram_${name} "${program}" PARENT_SCOPE)
   set(${resultVar} "ok" PARENT_SCOPE)
+endfunction()
+
+
+# Reads the sizeof of the RAM objects from the compiler: each declaration of the incomplete Show in SizeObjects.cpp fails to compile,
+# and its diagnostic names the value. Sets norSizeOf_<variable>_<cpu> to the number, and fails the script when the compile passes or a
+# value is missing.
+function(norSizeObjects cpu)
+  vhalSizeFloatFlags(floatFlags "${cpu}")
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${vhalSizeFlags} "-Os" "-mcpu=${cpu}" ${floatFlags} ${vhalSizeIncludes}
+      -fsyntax-only "${vhalSizeDir}/SizeObjects.cpp"
+    RESULT_VARIABLE compileResult
+    ERROR_VARIABLE compileErr
+    OUTPUT_QUIET)
+  if(compileResult EQUAL 0)
+    message(FATAL_ERROR "SizeObjects.cpp compiled: the sizeof probe must fail to compile")
+  endif()
+
+  string(REPLACE "\r" "" compileErr "${compileErr}")
+  foreach(variable IN ITEMS showRawFlashBlockDevice showMscFunction512 showMscFunction4096)
+    string(REGEX MATCH "Show<([0-9]+)> ${variable}" matched "${compileErr}")
+    if(matched STREQUAL "")
+      message("${compileErr}")
+      message(FATAL_ERROR "SizeObjects.cpp: the sizeof of ${variable} was not in the compiler output")
+    endif()
+
+    set(norSizeOf_${variable}_${cpu} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+  endforeach()
 endfunction()
 
 
@@ -71,6 +117,9 @@ foreach(opt IN LISTS norSizeOptimisations)
       "raw|raw contract, IRawFlash alone|${vhalSizeDir}/SizeRaw.cpp"
       "spiNor3|SpiNor<Address3> on the plain bus|${vhalSizeDir}/SizeSpiNor3.cpp"
       "spiNor3Block|SpiNor<Address3> with the 512 B block adapter|${vhalSizeDir}/SizeSpiNor3Block.cpp"
+      "spiNor3Block4096|SpiNor<Address3> with the 4096 B block adapter|${vhalSizeDir}/SizeSpiNor3Block4096.cpp"
+      "msc512|MscFunction<512> over the 512 B block adapter|${vhalSizeDir}/SizeMsc512.cpp|spiNor3Block"
+      "msc4096|MscFunction<4096> over the 4096 B block adapter|${vhalSizeDir}/SizeMsc4096.cpp|spiNor3Block4096"
       "spiNor34|SpiNor<Address3> and SpiNor<Address4>|${vhalSizeDir}/SizeSpiNor34.cpp"
       "directRead|one read through the adapter's calls|${vhalSizeDir}/SizeDirect.cpp"
       "busRead|one read through SpiFlashBus|${vhalSizeDir}/SizeBus.cpp")
@@ -80,8 +129,13 @@ foreach(opt IN LISTS norSizeOptimisations)
       list(GET rowParts 0 rowName)
       list(GET rowParts 1 rowLabel)
       list(GET rowParts 2 rowSource)
+      set(rowBase "")
+      list(LENGTH rowParts rowPartCount)
+      if(rowPartCount GREATER 3)
+        list(GET rowParts 3 rowBase)
+      endif()
 
-      norSizeRow(rowResult "${opt}" "${cpu}" "${baseline}" "${rowLabel}" "${rowName}" "${rowSource}")
+      norSizeRow(rowResult "${opt}" "${cpu}" "${baseline}" "${rowLabel}" "${rowName}" "${rowSource}" "${rowBase}")
 
       if(rowResult STREQUAL "failed")
         math(EXPR norSizeFailures "${norSizeFailures} + 1")
@@ -89,6 +143,21 @@ foreach(opt IN LISTS norSizeOptimisations)
     endforeach()
   endforeach()
 endforeach()
+
+foreach(cpu IN LISTS norSizeCpus)
+  norSizeObjects("${cpu}")
+endforeach()
+
+message("")
+message("The sizeof of the RAM objects at -Os, in bytes:")
+message("")
+message("| Object | Cortex-M0+ | Cortex-M4 |")
+message("|---|---:|---:|")
+message("| RawFlashBlockDevice, any block size | ${norSizeOf_showRawFlashBlockDevice_cortex-m0plus} | ${norSizeOf_showRawFlashBlockDevice_cortex-m4} |")
+message("| MscFunction<512> | ${norSizeOf_showMscFunction512_cortex-m0plus} | ${norSizeOf_showMscFunction512_cortex-m4} |")
+message("| MscFunction<4096> | ${norSizeOf_showMscFunction4096_cortex-m0plus} | ${norSizeOf_showMscFunction4096_cortex-m4} |")
+message("")
+message("The block adapter's sizeof is the same at both block sizes: its 4 KB buffer is a member either way.")
 
 message("")
 execute_process(

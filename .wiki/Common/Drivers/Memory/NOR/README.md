@@ -134,16 +134,27 @@ ResultStatus ReadSecondDie(SpiNor<Address4>& flash, std::span<uint8> data) {
 
 ## Size
 
-Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each row is the cost of its program over a program with the same entry and no driver, in bytes:
+Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each row is the cost of its program over a program with the same entry and no driver, except the `MscFunction` rows, which are over the block adapter row of the same block size, in bytes:
 
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
 | `SpiNor<Address3>` on the plain bus | 3164 | 400 | 3380 | 400 |
 | `SpiNor<Address3>` with the 512 B block adapter | 4160 | 4604 | 4476 | 4604 |
+| `SpiNor<Address3>` with the 4096 B block adapter | 4168 | 4604 | 4484 | 4604 |
+| `MscFunction<512>` over the 512 B block adapter | 4188 | 736 | 4464 | 736 |
+| `MscFunction<4096>` over the 4096 B block adapter | 4196 | 4320 | 4464 | 4320 |
 | `SpiNor<Address3>` and `SpiNor<Address4>` | 4812 | 400 | 4928 | 400 |
 | One read through `SpiFlashBus`, over the same read with the adapter's calls | 552 | 400 | 564 | 400 |
 
-The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1648 bytes on Cortex-M4 and 1548 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without.
+The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1648 bytes on Cortex-M4 and 1548 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
+
+The `sizeof` of each RAM object is the same on both CPUs, read at compile time by the probe's `Show<sizeof(T)>` declaration:
+
+| Object | `sizeof` |
+|--------|---------:|
+| `RawFlashBlockDevice`, block size 512 or 4096 | 4132 |
+| `MscFunction<512>` | 736 |
+| `MscFunction<4096>` | 4320 |
 
 The RAM of the driver rows (400 bytes) is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or a driver pulls in once an object of the class is created. The raw contract alone has no such object and no RAM.
