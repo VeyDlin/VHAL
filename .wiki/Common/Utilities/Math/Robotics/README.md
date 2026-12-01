@@ -11,7 +11,7 @@ configured has no code in the image. Units are metres and seconds; angles and an
 | `Spline::QuinticSegment` | [Splines](Splines.md) | A point-to-point quintic with position, velocity and acceleration at both ends; a plain class |
 | `PurePursuit` | [PathFollowing](PathFollowing.md) | Pure pursuit on a polyline: the curvature, or the steering angle with a wheelbase; the lookahead fixed or from the speed |
 | `Stanley` | [PathFollowing](PathFollowing.md) | Stanley lateral control of a polyline from the front axle: the steering angle in turns, the gain (softening not in this version) |
-| `Impedance` | [Impedance](Impedance.md) | One-axis impedance (force out, with a force limit and inertia shaping) and admittance (position out, the exact sample update) |
+| `Impedance` | [Impedance](Impedance.md) | One-axis or Cartesian impedance (force out; Cartesian through an arm's Jacobian to joint torques, with a per-axis force limit; inertia shaping on one axis) and one-axis admittance (position out, the exact sample update) |
 
 The configuration is a captureless lambda that returns a builder. The number type is `float` or `double`.
 

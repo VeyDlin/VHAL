@@ -1,4 +1,4 @@
-// expect: Impedance: Axis is required
+// expect: Impedance: Axis or Cartesian is required
 #include <Utilities/Math/Robotics/Control/Impedance.h>
 
 using Compliance = Robotics::Impedance<+[] {
