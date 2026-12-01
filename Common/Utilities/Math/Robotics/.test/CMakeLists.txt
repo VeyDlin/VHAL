@@ -7,6 +7,7 @@ vhal_test(
 
 vhal_headers(
   ../Mobile/DifferentialDrive.h
+  ../Spline/Quintic.h
   INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Robotics)

@@ -6,6 +6,7 @@ configured has no code in the image. Units are metres and seconds; angles and an
 | Block | Page | Does |
 |---|---|---|
 | `DifferentialDrive` | [DifferentialDrive](DifferentialDrive.md) | The odometry of a two-wheeled vehicle, midpoint or exact arc integration |
+| `Spline::QuinticSegment` | [Splines](Splines.md) | A point-to-point quintic with position, velocity and acceleration at both ends; a plain class |
 
 The configuration is a captureless lambda that returns a builder. The number type is `float` or `double`.
 
