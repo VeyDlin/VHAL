@@ -110,6 +110,26 @@ constexpr RegisterMapList<Entries...> RegisterMapListReplaceLast(const RegisterM
 }
 
 
+// The indexes 0 to Size - 1 in ascending order of keyOf(index), by an insertion sort. Equal keys keep the order of their indexes.
+template<typename IndexType, std::size_t Size, typename KeyOf>
+constexpr std::array<IndexType, Size> RegisterMapSortedOrder(KeyOf keyOf) {
+	std::array<IndexType, Size> order{};
+	for (std::size_t index = 0; index < Size; index++) {
+		order[index] = static_cast<IndexType>(index);
+	}
+	for (std::size_t index = 1; index < Size; index++) {
+		std::size_t position = index;
+		while (position > 0 && keyOf(order[position - 1]) > keyOf(order[position])) {
+			IndexType held = order[position - 1];
+			order[position - 1] = order[position];
+			order[position] = held;
+			position--;
+		}
+	}
+	return order;
+}
+
+
 // The result of the action for the element at index, or fallback when the list has no such element. Only the element's own action is
 // called; the other elements are not visited. The check is one fold over the indexes, so no call nests in another.
 template<typename Result, typename Action, typename... Entries, std::size_t... Indexes>

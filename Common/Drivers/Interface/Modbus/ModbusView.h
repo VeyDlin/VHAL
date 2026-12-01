@@ -112,20 +112,9 @@ constexpr uint32 ModbusViewKeyOf(const ModbusViewSlot& slot) {
 // type is the one of the lookup: one byte for up to 255 slots.
 template<typename IndexType, std::size_t Size>
 constexpr std::array<IndexType, Size> ModbusViewSortedOf(const std::array<ModbusViewSlot, Size>& slots) {
-	std::array<IndexType, Size> order{};
-	for (std::size_t index = 0; index < Size; index++) {
-		order[index] = static_cast<IndexType>(index);
-	}
-	for (std::size_t index = 1; index < Size; index++) {
-		std::size_t position = index;
-		while (position > 0 && ModbusViewKeyOf(slots[order[position - 1]]) > ModbusViewKeyOf(slots[order[position]])) {
-			IndexType held = order[position - 1];
-			order[position - 1] = order[position];
-			order[position] = held;
-			position--;
-		}
-	}
-	return order;
+	return RegisterMapSortedOrder<IndexType, Size>([&slots](IndexType index) {
+		return ModbusViewKeyOf(slots[index]);
+	});
 }
 
 

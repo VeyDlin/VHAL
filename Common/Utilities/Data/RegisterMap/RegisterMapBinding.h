@@ -54,20 +54,9 @@ using RegisterMapIndexOf = std::conditional_t<(Count <= 255), uint8, uint16>;
 template<typename IndexType, typename Chain>
 constexpr std::array<IndexType, Chain::count> RegisterMapBuildOrder() {
 	constexpr std::array<uint16, Chain::count> ids = Chain::Ids();
-	std::array<IndexType, Chain::count> order{};
-	for (std::size_t index = 0; index < Chain::count; index++) {
-		order[index] = static_cast<IndexType>(index);
-	}
-	for (std::size_t index = 1; index < Chain::count; index++) {
-		std::size_t position = index;
-		while (position > 0 && ids[order[position - 1]] > ids[order[position]]) {
-			IndexType held = order[position - 1];
-			order[position - 1] = order[position];
-			order[position] = held;
-			position--;
-		}
-	}
-	return order;
+	return RegisterMapSortedOrder<IndexType, Chain::count>([ids](IndexType index) {
+		return ids[index];
+	});
 }
 
 
