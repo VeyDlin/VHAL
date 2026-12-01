@@ -124,5 +124,11 @@ int main() {
 		VHAL_CHECK(table.Learn(0.0, 5.0) == ResultStatus::notReady);
 	}
 
+	// The fraction of a turn is in [0, 1). A float slightly below zero rounds to exactly 1 when it is wrapped (-1e-9 + 1 is 1.0f), so the
+	// wrap takes the guard that maps such a value to 0, and the result stays below one.
+	VHAL_CHECK(Compensation::CoggingDetail::WrapTurn<float>(-1.0e-9f) < 1.0f);
+	VHAL_CHECK(Compensation::CoggingDetail::WrapTurn<float>(-1.0e-9f) >= 0.0f);
+	VHAL_CHECK(Compensation::CoggingDetail::WrapTurn<float>(2.25f) == 0.25f);
+
 	return VhalCheck::Finish("TestCogging");
 }

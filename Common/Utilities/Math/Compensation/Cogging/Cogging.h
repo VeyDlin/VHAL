@@ -22,7 +22,10 @@ constexpr Type WrapTurn(Type angleTurns) {
 	if constexpr (IQType<Type>) {
 		return Type::FromRaw(angleTurns.raw & (Type::one - 1));
 	} else {
-		return angleTurns - std::floor(angleTurns);
+		// A result that rounds up to one is zero, as FOC::Tag::AbsoluteSensor::Fraction does: the float path never returns one.
+		const Type fraction = angleTurns - std::floor(angleTurns);
+
+		return fraction >= Type(1) ? Type(0) : fraction;
 	}
 }
 
