@@ -82,10 +82,10 @@ status = Table::WriteBits(RegisterTable::Coil, 0x0000, coils);
 
 | Function | Use |
 |---|---|
-| `ReadWords(table, address, span<uint16>)` | registers of the holding or input table |
+| `ReadWords(table, address, span<uint16>)` | reads up to 125 registers of the holding or input table (the FC 03 and FC 04 limit); a longer request is `invalidParameter` |
 | `ReadBits(table, address, span<bool>)` | coils or discrete inputs |
 | `ReadPackedBits(table, address, quantity, span<uint8>)` | coils or discrete inputs, packed least significant bit first into `(quantity + 7) / 8` bytes. Each entry is read once, so a computed value runs once per call. Used by the Modbus server |
-| `WriteWords(table, address, span<const uint16>)` | writes up to 123 holding registers (the FC 10 limit) |
+| `WriteWords(table, address, span<const uint16>)` | writes up to 123 holding registers (the FC 10 limit); a longer request is `invalidParameter` |
 | `WriteBits(table, address, span<const bool>)` | writes coils |
 
 A read may cover part of an entry, and it returns `badAddress` when an address of the range has no entry. Nothing is read

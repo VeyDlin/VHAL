@@ -192,6 +192,13 @@ int main() {
 	std::array<uint16, 124> tooManyWrite{};
 	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, tooManyWrite) == ResultStatus::invalidParameter);
 
+	// The limits themselves pass the count check: a read of 125 registers and a write of 123 are not invalidParameter. What the
+	// map does with the addresses is not what this checks.
+	std::array<uint16, 125> atReadLimit{};
+	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, atReadLimit) != ResultStatus::invalidParameter);
+	std::array<uint16, 123> atWriteLimit{};
+	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0010, atWriteLimit) != ResultStatus::invalidParameter);
+
 	// The byte read is for the register tables only: a coil or discrete read is notSupported, as the word read is.
 	std::array<uint8, 2> coilBytes{};
 	SIM_EXPECT(View::ReadBytes(RegisterTable::Coil, 0x0010, 2, coilBytes) == ResultStatus::notSupported);
