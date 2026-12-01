@@ -45,6 +45,13 @@ public:
 	}
 
 
+	// Sets the state to a value, so the next output moves from it and not from zero. A washout primes at its first measurement.
+	LowPassFilter& Prime(Type value) {
+		output = value;
+		return *this;
+	}
+
+
 	// Changes the sampling time and keeps the cut-off frequency and the state. The coefficients follow the new time constant in samples,
 	// so a filter whose loop changes rate stays at its cut-off frequency.
 	LowPassFilter& SetSamplingTime(Type samplingTime) {

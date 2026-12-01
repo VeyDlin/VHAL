@@ -35,11 +35,32 @@ void CheckDefaultConstructor() {
 }
 
 
+// Prime sets the state: a filter primed at 5 and fed 5 holds 5, with no step from zero.
+void CheckPrimeHoldsTheValue() {
+	LowPassFilter<float> filter(10.0f, 1.0f);
+	filter.Prime(5.0f);
+	VHAL_CHECK(filter.Get() == 5.0f);
+	filter.Set(5.0f).Resolve();
+	VHAL_CHECK_NEAR(filter.Get(), 5.0, 1e-6);
+}
+
+
+// Prime moves the state the way a step does: from 5, a zero input decays by the pole 10 / 11.
+void CheckPrimeDecaysFromTheValue() {
+	LowPassFilter<float> filter(10.0f, 1.0f);
+	filter.Prime(5.0f);
+	filter.Set(0.0f).Resolve();
+	VHAL_CHECK_NEAR(filter.Get(), 5.0 * 10.0 / 11.0, 1e-5);
+}
+
+
 }
 
 
 int main() {
 	CheckStepResponse();
 	CheckDefaultConstructor();
+	CheckPrimeHoldsTheValue();
+	CheckPrimeDecaysFromTheValue();
 	return VhalCheck::Finish("TestLowPassFilter");
 }
