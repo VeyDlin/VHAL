@@ -173,6 +173,16 @@ int main() {
 	SIM_EXPECT(View::WriteWords(RegisterTable::Holding, 0x0011, halfWide) == ResultStatus::badAddress);
 	SIM_EXPECT(wide == 0x03040506);
 
+	// The register bytes of a 32-bit and a 64-bit entry are their big-endian bytes, as the master reads them (written by hand).
+	std::array<uint8, 4> wideBytes{};
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0011, 4, wideBytes) == ResultStatus::ok);
+	SIM_EXPECT(wideBytes[0] == 0x03 && wideBytes[1] == 0x04 && wideBytes[2] == 0x05 && wideBytes[3] == 0x06);
+	long64 = 0x0102030405060708;
+	std::array<uint8, 8> longBytes{};
+	SIM_EXPECT(View::ReadBytes(RegisterTable::Holding, 0x0020, 8, longBytes) == ResultStatus::ok);
+	SIM_EXPECT(longBytes[0] == 0x01 && longBytes[1] == 0x02 && longBytes[2] == 0x03 && longBytes[3] == 0x04);
+	SIM_EXPECT(longBytes[4] == 0x05 && longBytes[5] == 0x06 && longBytes[6] == 0x07 && longBytes[7] == 0x08);
+
 	// A request of more than 125 words is refused before it is read or written.
 	std::array<uint16, 126> tooMany{};
 	SIM_EXPECT(View::ReadWords(RegisterTable::Holding, 0x0010, tooMany) == ResultStatus::invalidParameter);
