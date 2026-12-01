@@ -1,0 +1,14 @@
+# Host tests of the robotics blocks: the differential drive odometry, with its wiki snippets and its size table.
+
+vhal_test(
+  GLOB Test*.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common")
+
+vhal_headers(
+  ../Mobile/DifferentialDrive.h
+  INCLUDES "${VHAL_ROOT}/Common")
+
+vhal_check(../../Filter/.test/CheckWikiSnippets.cmake ARGS Robotics)
+
+vhal_size(SizeDifferentialDrive.cmake)

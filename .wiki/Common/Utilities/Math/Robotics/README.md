@@ -1,0 +1,25 @@
+# Robotics
+
+`Common/Utilities/Math/Robotics`: the kinematics and the path blocks of a robot, each selected by a builder, so a block that is not
+configured has no code in the image. Units are metres and seconds; angles and angular speeds are in turns (W4).
+
+| Block | Page | Does |
+|---|---|---|
+| `DifferentialDrive` | [DifferentialDrive](DifferentialDrive.md) | The odometry of a two-wheeled vehicle, midpoint or exact arc integration |
+
+The configuration is a captureless lambda that returns a builder. The number type is `float` or `double`.
+
+```cpp
+#include <Utilities/Math/Robotics/Mobile/DifferentialDrive.h>
+
+
+using Odometry = Robotics::DifferentialDrive<+[] {
+	return Robotics::DifferentialDriveBuilder<float>()
+		.WheelRadius(0.05f)
+		.Track(0.30f)
+		.ExactArc();
+}>;
+
+
+Odometry drive;
+```
