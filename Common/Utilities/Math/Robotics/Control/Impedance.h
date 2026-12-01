@@ -1,7 +1,9 @@
 #pragma once
 #include <Utilities/Math/ConstexprMath.h>
+#include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
+#include <cstddef>
 #include <type_traits>
 
 
@@ -148,6 +150,8 @@ private:
 	bool hasShaping = false;
 	T periodValue{};
 	bool hasPeriod = false;
+	bool hasCartesian = false;
+	std::size_t cartesianJointCount = 0;
 
 
 public:
@@ -168,6 +172,16 @@ public:
 	// One axis: a position on a line.
 	constexpr ImpedanceBuilder& Axis() {
 		hasAxis = true;
+		return *this;
+	}
+
+
+	// Cartesian space: the position of the tip of the arm ArmType (its joint count is taken from it), with the same law on each of the
+	// three axes and the joint torques through the arm's linear Jacobian. The arm is given to Torque, not stored.
+	template<typename ArmType>
+	constexpr ImpedanceBuilder& Cartesian() {
+		hasCartesian = true;
+		cartesianJointCount = ArmType::jointCount;
 		return *this;
 	}
 
@@ -242,6 +256,16 @@ public:
 
 	constexpr bool HasAxis() const {
 		return hasAxis;
+	}
+
+
+	constexpr bool HasCartesian() const {
+		return hasCartesian;
+	}
+
+
+	constexpr std::size_t CartesianJoints() const {
+		return cartesianJointCount;
 	}
 
 
@@ -364,7 +388,10 @@ private:
 
 	static_assert(config.HasMode(), "Impedance: Impedance() or Admittance() is required");
 	static_assert(!config.HasBothModes(), "Impedance: Impedance() and Admittance() are exclusive");
-	static_assert(config.HasAxis(), "Impedance: Axis is required");
+	static_assert(config.HasAxis() || config.HasCartesian(), "Impedance: Axis or Cartesian is required");
+	static_assert(!config.HasAxis() || !config.HasCartesian(), "Impedance: Axis and Cartesian are exclusive");
+	static_assert(!config.IsAdmittance() || !config.HasCartesian(), "Impedance: Cartesian admittance is not in this version");
+	static_assert(!config.HasCartesian() || !config.HasShaping(), "Impedance: InertiaShaping in Cartesian space is not in this version");
 	static_assert(config.HasMass(), "Impedance: Mass is required");
 	static_assert(config.HasDamping(), "Impedance: Damping is required");
 	static_assert(config.HasStiffness(), "Impedance: Stiffness is required");
@@ -382,6 +409,8 @@ private:
 	static constexpr bool admittance = config.IsAdmittance();
 	static constexpr bool saturated = config.HasSaturation();
 	static constexpr bool shaped = config.HasShaping();
+	static constexpr bool cartesian = config.HasCartesian();
+	static constexpr std::size_t cartesianJoints = config.CartesianJoints();
 	static constexpr Real desiredMass = config.MassValue();
 	static constexpr Real desiredDamping = config.DampingValue();
 	static constexpr Real plantMass = config.PlantMassValue();
@@ -428,6 +457,7 @@ public:
 	Real Force(Real referencePosition, Real referenceVelocity, Real referenceAcceleration, Real position, Real velocity) const {
 		static_assert(!admittance, "Impedance: Force is the impedance law; an Admittance has Step");
 		static_assert(!shaped, "Impedance: with InertiaShaping the law takes the measured acceleration: call ForceShaped");
+		static_assert(!cartesian, "Impedance: Force is the axis law; a Cartesian impedance has Torque");
 
 		return Limit(desiredMass * referenceAcceleration - desiredDamping * (velocity - referenceVelocity) - stiffness * (position - referencePosition));
 	}
@@ -466,6 +496,45 @@ public:
 
 		admittanceState.position = Real(0);
 		admittanceState.velocity = Real(0);
+	}
+
+
+	// The Cartesian impedance law: the force on each axis of the tip, F_k = M_d a_k - B_d (v_k - v_d,k) - K_d (p_k - p_d,k), limited per
+	// axis, and the joint torques tau = J_v^T F. The tip position p is the arm's forward kinematics at q, its velocity v the linear rows
+	// of the Jacobian times the joint velocity. Units: metres, metres per second, turns per second for the joint velocity, and the torque in
+	// newton metres per turn (the conjugate of a turn-valued joint variable). The arm is passed in (its joint count is checked).
+	template<typename ArmType>
+	ColumnVector<cartesianJoints, Real> Torque(const ArmType& arm,
+		const ColumnVector<cartesianJoints, Real>& q,
+		const ColumnVector<cartesianJoints, Real>& jointVelocity,
+		const ColumnVector<3, Real>& referencePosition,
+		const ColumnVector<3, Real>& referenceVelocity,
+		const ColumnVector<3, Real>& referenceAcceleration) const requires (cartesian) {
+		static_assert(ArmType::jointCount == cartesianJoints, "Impedance: the arm's joint count differs from Cartesian<Arm>()");
+
+		const Matrix<4, 4, Real> tip = arm.Forward(q);
+		const Matrix<6, cartesianJoints, Real> jacobian = arm.Jacobian(q);
+		ColumnVector<3, Real> force{};
+		for (std::size_t axis = 0; axis < 3; axis++) {
+			Real tipVelocity = Real(0);
+			for (std::size_t joint = 0; joint < cartesianJoints; joint++) {
+				tipVelocity += jacobian(axis, joint) * jointVelocity.elements[joint];
+			}
+
+			const Real value = desiredMass * referenceAcceleration.elements[axis]
+				- desiredDamping * (tipVelocity - referenceVelocity.elements[axis])
+				- stiffness * (tip(axis, 3) - referencePosition.elements[axis]);
+			force.elements[axis] = Limit(value);
+		}
+
+		ColumnVector<cartesianJoints, Real> torque{};
+		for (std::size_t joint = 0; joint < cartesianJoints; joint++) {
+			for (std::size_t axis = 0; axis < 3; axis++) {
+				torque.elements[joint] += jacobian(axis, joint) * force.elements[axis];
+			}
+		}
+
+		return torque;
 	}
 
 
