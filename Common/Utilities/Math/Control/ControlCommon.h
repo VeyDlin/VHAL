@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Motion/RateKernel.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Math/Signal/Range.h>
@@ -8,7 +9,7 @@
 #include <cstdint>
 
 
-// The parts that the control blocks share: the field of a module that is not chosen, the finite test, and the output stage of a block
+// The parts that the control blocks share: the field of a module that is not chosen, the setter checks, and the output stage of a block
 // (the output limits, then the output rate limit). The blocks differ in their state and their laws, not in these.
 namespace Control {
 
@@ -16,14 +17,6 @@ namespace Control {
 // The field of a module that is not chosen: it has no value, and it takes no space.
 struct NoState {
 };
-
-
-// True for a value that is neither a NaN nor an infinity. std::isfinite is used because x - x of an infinity is not a constant
-// expression, so a compile-time check of an infinity would fail with no message of its own.
-template<typename F>
-constexpr bool IsFinite(F value) {
-	return std::isfinite(value);
-}
 
 
 // The tick period h in seconds, the inverse of the tick rate in hertz. The rate is positive (the builders refuse zero).

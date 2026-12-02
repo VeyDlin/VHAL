@@ -1,12 +1,11 @@
 #pragma once
 #include <Utilities/Math/Robotics/Path/Path.h>
 #include <Utilities/Math/Robotics/Pose.h>
-#include <Utilities/Math/Trig.h>
+#include <Utilities/Math/TurnTrig.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <numbers>
 #include <span>
 
 
@@ -190,17 +189,15 @@ public:
 		Point<Real> target{};
 		const bool found = cursor.Lookahead(path, rear, lookahead, target);
 
-		const Real radians = Real(2) * std::numbers::pi_v<Real> * pose.theta;
-		const Real cosine = Cos(radians);
-		const Real sine = Sin(radians);
+		const Real cosine = TurnTrig::Cos<Real>(pose.theta);
+		const Real sine = TurnTrig::Sin<Real>(pose.theta);
 		const Real dx = target.x - rear.x;
 		const Real dy = target.y - rear.y;
 		const Real lateral = -sine * dx + cosine * dy;
 		const Real curvature = Real(2) * lateral / (lookahead * lookahead);
 
 		if constexpr (wheeled) {
-			const Real steeringRadians = Atan2(config.WheelbaseValue() * curvature, Real(1));
-			steeringValue = steeringRadians / (Real(2) * std::numbers::pi_v<Real>);
+			steeringValue = TurnTrig::Atan2<Real>(config.WheelbaseValue() * curvature, Real(1));
 		} else {
 			steeringValue = curvature;
 		}

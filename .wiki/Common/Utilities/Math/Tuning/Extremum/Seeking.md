@@ -90,5 +90,5 @@ The state is the oscillator, the demodulation filter, the washout (a `LowPassFil
 
 | Probe | Text (bytes) | RAM (bytes) |
 |---|---|---|
-| `m4_seek_float`, Cortex-M4 with FPU | 432 | 84 |
-| `m0_seek_float`, Cortex-M0+ soft float | 3488 | 84 |
+| `m4_seek_float`, Cortex-M4 with FPU | 424 | 84 |
+| `m0_seek_float`, Cortex-M0+ soft float | 3428 | 84 |

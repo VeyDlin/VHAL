@@ -28,6 +28,12 @@ functions here do not, and their image cost is the instruction only.
 The software form is bit-level: the input's exponent is halved, the mantissa of the root is found by four Newton steps from a
 linear start, and the result is scaled by a power of two. It is within one ulp of the correctly rounded root.
 
+## Constant expressions
+
+`SquareRoot` is a constant expression. A constant evaluation takes the software form on every target, since an instruction or the C
+library cannot run at compile time; a run-time call takes the target's form from the table. The same value is within one ulp of the
+correctly rounded root either way.
+
 ## Results
 
 - A zero input gives zero with its sign; infinity gives infinity; NaN gives NaN.

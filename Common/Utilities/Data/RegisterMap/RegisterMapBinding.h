@@ -1,10 +1,10 @@
 #pragma once
 #include <System/System.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapDescription.h>
-#include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Data/RegisterMap/RegisterMapSources.h>
 #include <Utilities/Data/RegisterMap/RegisterMapAccess.h>
 #include <Utilities/Data/RegisterMap/RegisterMapShape.h>
@@ -56,7 +56,7 @@ using RegisterMapIndexOf = std::conditional_t<(Count <= 255), uint8, uint16>;
 template<typename IndexType, typename Chain>
 constexpr std::array<IndexType, Chain::count> RegisterMapBuildOrder() {
 	constexpr std::array<uint16, Chain::count> ids = Chain::Ids();
-	return RegisterMapSortedOrder<IndexType, Chain::count>([ids](IndexType index) {
+	return FlatSortedOrder<IndexType, Chain::count>([ids](IndexType index) {
 		return ids[index];
 	});
 }
@@ -85,14 +85,14 @@ struct RegisterMapRecordIf {
 
 template<std::size_t Index, typename Records>
 struct RegisterMapRecordIf<true, Index, Records> {
-	using type = typename RegisterMapNth<Index, Records>::type;
+	using type = typename FlatNth<Index, Records>::type;
 };
 
 
 // The types of the merged entry of description entry I: its own id, value type and steps, and the source of its id.
 template<std::size_t I, typename Shape, typename Sources>
 struct RegisterMapMergedAt {
-	using Desc = typename RegisterMapNth<I, typename Shape::ListType>::type;
+	using Desc = typename FlatNth<I, typename Shape::ListType>::type;
 	static constexpr std::size_t sourceIndex = Sources::IndexOfId(static_cast<uint16>(Desc::id));
 	using Record = typename RegisterMapRecordIf<(sourceIndex < Sources::count), sourceIndex, typename Sources::ListType>::type;
 	using RecordAtomic = typename Record::AtomicStep;
@@ -110,19 +110,19 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 	using Desc = typename Info::Desc;
 	using Merged = typename Info::Merged;
 	Require<"RegisterMap: a value has no source">(Info::sourceIndex < Sources::count);
-	const Desc& desc = RegisterMapNth<I, typename Shape::ListType>::Of(Shape::built.list);
+	const Desc& desc = FlatNth<I, typename Shape::ListType>::Of(Shape::built.list);
 	Merged merged{};
 	merged.access = desc.access;
 	merged.range = desc.range;
 	merged.modbus = desc.modbus;
 	if constexpr (Info::recordAtomic) {
-		merged.atomic = RegisterMapNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list).atomic;
+		merged.atomic = FlatNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list).atomic;
 	} else {
 		merged.atomic = desc.atomic;
 	}
 	if constexpr (Info::sourceIndex < Sources::count) {
 		using Record = typename Info::Record;
-		const Record& record = RegisterMapNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list);
+		const Record& record = FlatNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list);
 		merged.source = record.source;
 		Require<"RegisterMap: a source's value type differs from the entry's type">(std::is_same_v<typename Record::Value, typename Desc::Value>);
 		Require<"RegisterMap: a writable value needs a source with a set function">(desc.access == RegisterAccess::Read || Record::Source::kWritable);
@@ -146,7 +146,7 @@ template<typename Shape, typename Sources, bool Shared, std::size_t... I>
 constexpr RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merged...> RegisterMapMergeIndices(const Sources& sources, std::index_sequence<I...>) {
 	Require<"RegisterMap: a source is bound to an id the description does not have">(sources.IdsIn(Shape::built));
 	return RegisterMapChain<typename RegisterMapMergedAt<I, Shape, Sources>::Merged...>{
-		RegisterMapListOf(RegisterMapMergeAt<I, Shape, Sources, Shared>(sources)...)
+		FlatListOf(RegisterMapMergeAt<I, Shape, Sources, Shared>(sources)...)
 	};
 }
 
