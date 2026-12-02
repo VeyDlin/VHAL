@@ -1,12 +1,11 @@
 #pragma once
 #include <Utilities/Math/Robotics/Path/Path.h>
 #include <Utilities/Math/Robotics/Pose.h>
-#include <Utilities/Math/Trig.h>
+#include <Utilities/Math/TurnTrig.h>
 #include <Utilities/Math/Turns.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <concepts>
 #include <cstddef>
-#include <numbers>
 #include <span>
 
 
@@ -118,7 +117,7 @@ public:
 		const PathProjection<Real> projection = cursor.Project(path, front);
 
 		const Real heading = Turns::WrapTurns(pose.theta - projection.direction);
-		const Real crossTrack = Atan2(gain * projection.crossTrack, speed) / (Real(2) * std::numbers::pi_v<Real>);
+		const Real crossTrack = TurnTrig::Atan2<Real>(gain * projection.crossTrack, speed);
 		steeringValue = crossTrack - heading;
 		return ResultStatus::ok;
 	}

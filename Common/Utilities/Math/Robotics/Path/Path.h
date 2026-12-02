@@ -1,11 +1,10 @@
 #pragma once
 #include <Utilities/Math/Robotics/Point.h>
-#include <Utilities/Math/Trig.h>
+#include <Utilities/Math/TurnTrig.h>
 #include <algorithm>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
-#include <numbers>
 #include <span>
 
 
@@ -127,7 +126,7 @@ public:
 		result.point = bestPoint;
 		result.segment = best;
 		result.crossTrack = (bestPoint.x - position.x) * leftX + (bestPoint.y - position.y) * leftY;
-		result.direction = Atan2(dy, dx) / (T(2) * std::numbers::pi_v<T>);
+		result.direction = TurnTrig::Atan2<T>(dy, dx);
 		return result;
 	}
 
