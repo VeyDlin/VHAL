@@ -6,7 +6,6 @@
 #include <Utilities/Math/FOC/ParkRotation.h>
 #include <Utilities/Math/FOC/SlidingModeObserver.h>
 #include <Utilities/Math/FOC/SpeedMeasure.h>
-#include <Utilities/Math/FOC/TurnTrig.h>
 #include <Utilities/Math/FOC/Modules/Angle/AbsoluteSensor.h>
 #include <Utilities/Math/FOC/Modules/Option/LibraryTrig.h>
 #include <Utilities/Math/FOC/Modules/Sensing/CurrentSense.h>
@@ -17,6 +16,7 @@
 #include <Utilities/Math/PID/Controller.h>
 #include <Utilities/Math/SquareRoot.h>
 #include <Utilities/Math/Trig.h>
+#include <Utilities/Math/TurnTrig.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cmath>

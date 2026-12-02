@@ -44,6 +44,29 @@ Result<CholeskyDecomposition<2, double>, ResultStatus> factored = CholeskyDecomp
 
 The upper element 99 is not read.
 
+### Factor as a constant expression
+
+`Factor(input, decomposition)` returns the status directly, `ok` or `singular`, and fills the decomposition given. This form is a constant
+expression, so a builder that inverts a matrix at compile time uses it: the Kalman builder's steady gain is one. `Factor(input)` wraps it
+in a `Result`.
+
+```cpp
+#include <Utilities/Math/Matrix/Cholesky.h>
+#include <Utilities/Math/Matrix/Matrix.h>
+
+constexpr CholeskyDecomposition<2, double> ConstantFactor() {
+	Matrix<2, 2, double> system;
+	system(0, 0) = 4.0;
+	system(1, 0) = 2.0;
+	system(1, 1) = 3.0;
+	CholeskyDecomposition<2, double> decomposition;
+	CholeskyDecomposition<2, double>::Factor(system, decomposition);
+	return decomposition;
+}
+```
+
+A constant evaluation takes the software square root of `SquareRoot.h`, which is within one ulp of the correctly rounded root.
+
 ### Solve
 
 Solves A x = rhs: forward substitution with L, then backward with L^T.
@@ -59,7 +82,7 @@ The solution is (1, 1).
 
 ### Inverse
 
-The inverse of A, column by column.
+The inverse of A, column by column. It is a constant expression, as is `Solve`.
 
 ```cpp
 Matrix<2, 2, double> inverse = factored.Value().Inverse();

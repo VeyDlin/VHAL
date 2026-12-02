@@ -192,8 +192,8 @@ void Transform(float Ia, float Ib, float Ic, float vAlpha, float vBeta) {
 
 #### ParkTransformation — αβ → dq
 
-The angle is in turns (one electrical turn is 1). The float path converts to radians inside the block; the IQ path shifts the raw
-value to a binary phase and takes no multiply.
+The angle is in turns (one electrical turn is 1). The float path converts to radians in `TurnTrig` (`Math/TurnTrig.h`); the IQ path shifts
+the raw value to a binary phase and takes no multiply.
 
 ```cpp
 #include <Utilities/Math/FOC/ParkTransformation.h>

@@ -96,8 +96,8 @@ using SourceAtomicMap = RegisterMapBinding<SourceAtomicDescription, +[] {
 }>;
 
 
-static_assert(RegisterMapNth<0, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "a source's Atomic() is dropped in the merged entry");
-static_assert(!RegisterMapNth<1, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "an entry without Atomic() is atomic");
+static_assert(FlatNth<0, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "a source's Atomic() is dropped in the merged entry");
+static_assert(!FlatNth<1, SourceAtomicMap::Merged::ListType>::type::AtomicStep::isAtomic, "an entry without Atomic() is atomic");
 
 
 // A set function that is busy fails the write pass, and the neutral API reports that as error.

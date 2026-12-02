@@ -24,7 +24,7 @@ A point mass `m` at the distance `l` from the joint is pulled down by its weight
 
     tau_g(theta) = m g l cos(2 pi theta)
 
-`m` is the link mass in kg, `l` the distance from the joint to the centre of mass in m, and `g` the standard acceleration due to gravity, 9.80665 m/s^2 (980.665 cm/s^2, the value the 3rd CGPM of 1901 adopted, declaration 2, item 3, of the BIPM). The result is in N m. The angle is in turns, the loop's unit, and the cosine is the one of `Trig.h`, evaluated at `2 pi` times the turns. The torque is zero when the link is vertical (a quarter turn from the horizontal) and reverses when it is past that.
+`m` is the link mass in kg, `l` the distance from the joint to the centre of mass in m, and `g` the standard acceleration due to gravity, 9.80665 m/s^2 (980.665 cm/s^2, the value the 3rd CGPM of 1901 adopted, declaration 2, item 3, of the BIPM). The result is in N m. The angle is in turns, the loop's unit, and the cosine in turns is `TurnTrig::Cos` of `Math/TurnTrig.h`. The torque is zero when the link is vertical (a quarter turn from the horizontal) and reverses when it is past that.
 
 ## Configuration
 
@@ -106,4 +106,4 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 | `Link(0.5f, 0.1f)` | 352 | 836 | 2444 |
 | `Link(0.5f, 0.1f).Offset(0.2f)` | 360 | 848 | 2456 |
 
-The offset adds 8 bytes of hard-float code, and 12 bytes in the soft-float rows: one add of the constant. The cosine is the one of `Trig.h`, and most of each row is that shared float code.
+The offset adds 8 bytes of hard-float code, and 12 bytes in the soft-float rows: one add of the constant. The cosine is `TurnTrig::Cos`, and most of each row is the shared float code of `Trig.h` that it calls.

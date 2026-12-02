@@ -3,14 +3,13 @@
 #include <Utilities/Math/Geometry/Rotation.h>
 #include <Utilities/Math/Matrix/Cholesky.h>
 #include <Utilities/Math/Matrix/Matrix.h>
-#include <Utilities/Math/Trig.h>
+#include <Utilities/Math/TurnTrig.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <limits>
-#include <numbers>
 
 
 // The forward kinematics, the geometric Jacobian and the inverse kinematics of a serial arm from its Denavit-Hartenberg parameters, in
@@ -375,7 +374,7 @@ public:
 			const Real rz = tip(2, 3) - axisFrame(2, 3);
 
 			if (joint.kind == JointKind::revolute) {
-				const Real turn = Real(2) * std::numbers::pi_v<Real>;
+				const Real turn = TurnTrig::TwoPi<Real>();
 				jacobian(0, index) = turn * (zy * rz - zz * ry);
 				jacobian(1, index) = turn * (zz * rx - zx * rz);
 				jacobian(2, index) = turn * (zx * ry - zy * rx);
@@ -468,19 +467,18 @@ public:
 
 private:
 	// The transform of joint index at its variable, in the modified convention: Rx(alpha) Tx(a) Rz(theta) Tz(d), with the variable
-	// added to theta (revolute) or to d (prismatic). The angles are turns, converted here to radians.
+	// added to theta (revolute) or to d (prismatic). The angles are turns, the unit of TurnTrig.
 	Matrix<4, 4, Real> JointTransform(std::size_t index, Real value) const {
 		const JointDescriptor<Real>& joint = config.Joint(index);
-		const Real turn = Real(2) * std::numbers::pi_v<Real>;
 		const bool revolute = joint.kind == JointKind::revolute;
-		const Real theta = revolute ? turn * (joint.theta + value) : turn * joint.theta;
+		const Real theta = revolute ? joint.theta + value : joint.theta;
 		const Real d = revolute ? joint.d : joint.d + value;
-		const Real alpha = turn * joint.alpha;
+		const Real alpha = joint.alpha;
 
-		const Real sinTheta = Sin(theta);
-		const Real cosTheta = Cos(theta);
-		const Real sinAlpha = Sin(alpha);
-		const Real cosAlpha = Cos(alpha);
+		const Real sinTheta = TurnTrig::Sin<Real>(theta);
+		const Real cosTheta = TurnTrig::Cos<Real>(theta);
+		const Real sinAlpha = TurnTrig::Sin<Real>(alpha);
+		const Real cosAlpha = TurnTrig::Cos<Real>(alpha);
 
 		Matrix<4, 4, Real> transform{};
 		if constexpr (convention == Convention::standard) {
@@ -540,7 +538,7 @@ private:
 
 			const Quaternion<Real> difference = FromRotationMatrix(goal) * FromRotationMatrix(current).Conjugate();
 			const ColumnVector<3, Real> rotation = SO3Log(difference);
-			const Real turn = Real(2) * std::numbers::pi_v<Real>;
+			const Real turn = TurnTrig::TwoPi<Real>();
 			for (std::size_t row = 0; row < 3; row++) {
 				error.elements[3 + row] = rotation.elements[row] / turn;
 			}

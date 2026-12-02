@@ -19,7 +19,19 @@ vhal_headers(
 
 vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Turns.md)
 
+vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS TurnTrig.md)
+
 vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/Math/Turns.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/TurnTrig.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common")
+
+vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/Math/Finite.h"
   INCLUDES
     "${VHAL_ROOT}/Common")

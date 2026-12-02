@@ -1,6 +1,6 @@
 #pragma once
-#include <Utilities/Math/FOC/TurnTrig.h>
 #include <Utilities/Math/IQMath/IQ.h>
+#include <Utilities/Math/TurnTrig.h>
 
 
 // The one rotation of the field oriented blocks. The forward Park transformation of (alpha, beta) at the electrical angle theta

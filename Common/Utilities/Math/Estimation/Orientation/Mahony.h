@@ -4,6 +4,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Builder.h>
 #include <Utilities/Math/Estimation/Orientation/Vector3.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Geometry/Quaternion.h>
 #include <Utilities/Math/Matrix/Matrix.h>
 #include <Utilities/Math/Setters.h>
@@ -234,11 +235,9 @@ private:
 
 
 	// A gyro sample with a component that is not a number or is infinite skips the update: it would make the attitude and the bias NaN,
-	// and Reset keeps the bias. A finite component times zero is zero, and a NaN or an infinite one is not, so the sum is zero only when
-	// every component is finite.
+	// and Reset keeps the bias. Each component is tested on its own.
 	static bool GyroIsFinite(const ColumnVector<3, Type>& gyro) {
-		const Type zero = gyro.elements[0] * Type(0) + gyro.elements[1] * Type(0) + gyro.elements[2] * Type(0);
-		return zero == Type(0);
+		return IsFinite(gyro.elements[0]) && IsFinite(gyro.elements[1]) && IsFinite(gyro.elements[2]);
 	}
 
 

@@ -1,9 +1,9 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
-#include <Utilities/Data/RegisterMap/RegisterMapList.h>
 #include <Utilities/Data/RegisterMap/RegisterMapShape.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
@@ -217,7 +217,7 @@ struct RegisterMapLastOf {
 
 template<typename Head, typename... Tail>
 struct RegisterMapLastOf<Head, Tail...> {
-	using type = typename RegisterMapNth<sizeof...(Tail), RegisterMapList<Head, Tail...>>::type;
+	using type = typename FlatNth<sizeof...(Tail), FlatList<Head, Tail...>>::type;
 };
 
 
@@ -225,7 +225,7 @@ struct RegisterMapLastOf<Head, Tail...> {
 // the entries with one appended.
 template<typename... Entries>
 struct RegisterMapChain {
-	using ListType = RegisterMapList<Entries...>;
+	using ListType = FlatList<Entries...>;
 	using LastEntry = typename RegisterMapLastOf<Entries...>::type;
 
 	static constexpr std::size_t count = sizeof...(Entries);
@@ -278,7 +278,7 @@ struct RegisterMapChain {
 	template<auto Id>
 	constexpr auto Find() const {
 		if constexpr (Contains<Id>()) {
-			return RegisterMapNth<IndexOfId(static_cast<uint16>(Id)), ListType>::Of(list);
+			return FlatNth<IndexOfId(static_cast<uint16>(Id)), ListType>::Of(list);
 		} else {
 			return RegisterMapNoEntry{};
 		}
@@ -287,7 +287,7 @@ struct RegisterMapChain {
 
 	// What the map knows of the entry at the declaration index given.
 	constexpr ValueInfo InfoAt(std::size_t index) const {
-		return RegisterMapListVisit<ValueInfo>(list, index, [](auto& entry) {
+		return FlatListVisit<ValueInfo>(list, index, [](auto& entry) {
 			return RegisterMapInfoOf(entry);
 		}, ValueInfo{});
 	}
@@ -296,7 +296,7 @@ struct RegisterMapChain {
 	// Calls action with the entry at the declaration index given, and returns its status. An index the chain does not have is a bad address.
 	template<typename Action>
 	constexpr ResultStatus VisitIndex(std::size_t index, Action action) const {
-		return RegisterMapListVisit<ResultStatus>(list, index, action, ResultStatus::badAddress);
+		return FlatListVisit<ResultStatus>(list, index, action, ResultStatus::badAddress);
 	}
 
 
@@ -305,7 +305,7 @@ struct RegisterMapChain {
 	// Adds an entry after the chain.
 	template<typename NewEntry>
 	constexpr RegisterMapChain<Entries..., NewEntry> Append(const NewEntry& entry) const {
-		return RegisterMapChain<Entries..., NewEntry>{ RegisterMapListAppend(list, entry) };
+		return RegisterMapChain<Entries..., NewEntry>{ FlatListAppend(list, entry) };
 	}
 
 
@@ -350,9 +350,9 @@ struct RegisterMapChain {
 			Require<"RegisterMap: a step follows an entry: start one with Entry<Id, Type>()">(false);
 			return RegisterMapChain<Entries...>{ list };
 		} else {
-			LastEntry edited = RegisterMapNth<count - 1, ListType>::Of(list);
+			LastEntry edited = FlatNth<count - 1, ListType>::Of(list);
 			step(edited);
-			return RegisterMapChain<Entries...>{ RegisterMapListReplaceLast(list, edited) };
+			return RegisterMapChain<Entries...>{ FlatListReplaceLast(list, edited) };
 		}
 	}
 
@@ -365,8 +365,8 @@ struct RegisterMapChain {
 			Require<"RegisterMap: a step follows an entry: start one with Entry<Id, Type>()">(false);
 			return RegisterMapChain<Entries...>{ list };
 		} else {
-			using Edited = decltype(step(RegisterMapNth<count - 1, ListType>::Of(list)));
-			Edited edited = step(RegisterMapNth<count - 1, ListType>::Of(list));
+			using Edited = decltype(step(FlatNth<count - 1, ListType>::Of(list)));
+			Edited edited = step(FlatNth<count - 1, ListType>::Of(list));
 			return ReplacedLast(edited, std::make_index_sequence<count - 1>{});
 		}
 	}
@@ -374,10 +374,10 @@ struct RegisterMapChain {
 
 	// The chain with the last entry replaced by edited, whose type may differ. The entries before it keep their types.
 	template<typename Edited, std::size_t... Prefix>
-	constexpr RegisterMapChain<typename RegisterMapNth<Prefix, ListType>::type..., Edited> ReplacedLast(const Edited& edited, std::index_sequence<Prefix...>) const {
-		using NewList = RegisterMapList<typename RegisterMapNth<Prefix, ListType>::type..., Edited>;
-		return RegisterMapChain<typename RegisterMapNth<Prefix, ListType>::type..., Edited>{
-			NewList{ { RegisterMapLeaf<Prefix, typename RegisterMapNth<Prefix, ListType>::type>{ RegisterMapLeafOf<Prefix>(list) }..., RegisterMapLeaf<count - 1, Edited>{ edited } } }
+	constexpr RegisterMapChain<typename FlatNth<Prefix, ListType>::type..., Edited> ReplacedLast(const Edited& edited, std::index_sequence<Prefix...>) const {
+		using NewList = FlatList<typename FlatNth<Prefix, ListType>::type..., Edited>;
+		return RegisterMapChain<typename FlatNth<Prefix, ListType>::type..., Edited>{
+			NewList{ { FlatLeaf<Prefix, typename FlatNth<Prefix, ListType>::type>{ FlatLeafOf<Prefix>(list) }..., FlatLeaf<count - 1, Edited>{ edited } } }
 		};
 	}
 
@@ -430,7 +430,7 @@ struct RegisterMapChain {
 
 // The start of a description. Each entry opens with Entry<Id, Type>().
 constexpr RegisterMapChain<> RegisterMapBuilder() {
-	return RegisterMapChain<>{ RegisterMapList<>{} };
+	return RegisterMapChain<>{ FlatList<>{} };
 }
 
 
@@ -449,8 +449,8 @@ constexpr RegisterMapEntry<Entry::id, typename Entry::Value, RegisterMapNoSource
 
 template<typename Chain, std::size_t... I>
 constexpr auto RegisterMapDropSourcesAt(const Chain& chain, std::index_sequence<I...>) {
-	return RegisterMapChain<decltype(RegisterMapDropSource(RegisterMapNth<I, typename Chain::ListType>::Of(chain.list)))...>{
-		RegisterMapListOf(RegisterMapDropSource(RegisterMapNth<I, typename Chain::ListType>::Of(chain.list))...)
+	return RegisterMapChain<decltype(RegisterMapDropSource(FlatNth<I, typename Chain::ListType>::Of(chain.list)))...>{
+		FlatListOf(RegisterMapDropSource(FlatNth<I, typename Chain::ListType>::Of(chain.list))...)
 	};
 }
 

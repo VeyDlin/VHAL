@@ -155,8 +155,8 @@ The sizes are measured by `SizeProfiles.cmake` at `-Os`, each row the image of t
 | Configuration | Cortex-M4, hard float (text, RAM) | Cortex-M4, soft float (text, RAM) | Cortex-M0+ (text, RAM) |
 |---|---|---|---|
 | `float`: `Points(12).Table()` | 368, 48 | 852, 48 | 2500, 48 |
-| `float`: `Points(64).Table().Learning(0.1, 0.5)` | 596, 260 | 1120, 260 | 2780, 260 |
+| `float`: `Points(64).Table().Learning(0.1, 0.5)` | 592, 260 | 1076, 260 | 2724, 260 |
 | `IQ<20>`: `Points(12).Table()` | 452, 48 | 884, 48 | 2616, 48 |
 | `IQ<20>`: `Points(64).Table().Learning(0.1, 0.5)` | 656, 260 | 1076, 260 | 2860, 260 |
 
-The RAM is 4 bytes per point (the table) and 4 bytes of learning state. The learning code is in the image only when the module is declared: the float learning row is 228 bytes of hard-float text above the table row, and the IQ learning row is 204 bytes above its table row on Cortex-M4. On Cortex-M4 with soft float the float learning row is 268 bytes above its table row and the IQ learning row is 192 bytes above its table row.
+The RAM is 4 bytes per point (the table) and 4 bytes of learning state. The learning code is in the image only when the module is declared: the float learning row is 224 bytes above the table row on every target, and the IQ learning row is 204 bytes above its table row on Cortex-M4 with hard float, 192 with soft float, and 244 on Cortex-M0+.

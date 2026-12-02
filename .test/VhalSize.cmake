@@ -189,3 +189,124 @@ function(vhalSizeTable name title cpus probes rows limitPrefix)
     message(FATAL_ERROR "The ${name} size table has ${failures} failed programs or exceeded limits")
   endif()
 endfunction()
+
+
+# Pads a value with spaces on the right to the width, for the name column.
+function(vhalSizePadRight resultVar value width)
+  string(LENGTH "${value}" valueLength)
+  math(EXPR padCount "${width} - ${valueLength}")
+  set(padding "")
+  if(padCount GREATER 0)
+    string(REPEAT " " ${padCount} padding)
+  endif()
+  set(${resultVar} "${value}${padding}" PARENT_SCOPE)
+endfunction()
+
+
+# Pads a value with spaces on the left to the width, for the number columns.
+function(vhalSizePadLeft resultVar value width)
+  string(LENGTH "${value}" valueLength)
+  math(EXPR padCount "${width} - ${valueLength}")
+  set(padding "")
+  if(padCount GREATER 0)
+    string(REPEAT " " ${padCount} padding)
+  endif()
+  set(${resultVar} "${padding}${value}" PARENT_SCOPE)
+endfunction()
+
+
+# Prints one row of a linked table: the name in 22 columns, then text and ram in 8 columns each.
+function(vhalSizeRow name text ram)
+  vhalSizePadRight(nameCell "${name}" 22)
+  vhalSizePadLeft(textCell "${text}" 8)
+  vhalSizePadLeft(ramCell "${ram}" 8)
+  message("${nameCell} ${textCell} ${ramCell}")
+endfunction()
+
+
+# Links one image of a linked table: the entry and the source are built under the flags and the include flags, and the two objects are
+# linked with the linker flags of the frame. Sets resultVar to "text ram" of the image, or fails the script when a step fails.
+function(vhalSizeLinkImage resultVar name flags includes entry source)
+  set(entryObject "${VHAL_WORK_DIR}/entry-${name}.o")
+  set(object "${VHAL_WORK_DIR}/${name}.o")
+  set(image "${VHAL_WORK_DIR}/${name}.elf")
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${flags} ${includes} -c -o "${entryObject}" "${entry}"
+    RESULT_VARIABLE entryResult
+    ERROR_VARIABLE entryErr
+    OUTPUT_QUIET)
+  if(NOT entryResult EQUAL 0)
+    message("${entryErr}")
+    message(FATAL_ERROR "BUILD FAILED: the entry for ${name}")
+  endif()
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${flags} ${includes} -c -o "${object}" "${source}"
+    RESULT_VARIABLE objectResult
+    ERROR_VARIABLE objectErr
+    OUTPUT_QUIET)
+  if(NOT objectResult EQUAL 0)
+    message("${objectErr}")
+    message(FATAL_ERROR "BUILD FAILED: ${name}")
+  endif()
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${flags} "${entryObject}" "${object}" -o "${image}" ${vhalSizeLinkFlags}
+    RESULT_VARIABLE linkResult
+    ERROR_VARIABLE linkErr
+    OUTPUT_QUIET)
+  if(NOT linkResult EQUAL 0)
+    message("${linkErr}")
+    message(FATAL_ERROR "LINK FAILED: ${name}")
+  endif()
+
+  vhalSizeImage(measured "${image}")
+  set(${resultVar} "${measured}" PARENT_SCOPE)
+endfunction()
+
+
+# Measures a linked table. Each probe of sizeDir (a .cpp named with its configuration: m4_ hard float, m4s_ soft float, m0_ soft float) is
+# linked with the entry source, and its row is the image minus the image of the same entry linked with the baseline source under the same
+# flags, so the row is the cost of the probe and the shared code it reaches, and not of the entry. Text is the flash cost, and RAM is the
+# data plus bss. Prints the header and one row per probe, and fails the script when a probe does not build. The arguments are the entry and
+# the baseline sources, the probe folder, the include flags, and the flags of the three configurations.
+function(vhalSizeLinkedTable entryMain entryBaseline sizeDir includes hardFlags softFlags m0Flags)
+  vhalSizeLinkImage(baselineM4Hard "baseline-m4hard" "${hardFlags}" "${includes}" "${entryMain}" "${entryBaseline}")
+  vhalSizeLinkImage(baselineM4Soft "baseline-m4soft" "${softFlags}" "${includes}" "${entryMain}" "${entryBaseline}")
+  vhalSizeLinkImage(baselineM0 "baseline-m0" "${m0Flags}" "${includes}" "${entryMain}" "${entryBaseline}")
+
+  vhalSizeRow(probe text ram)
+
+  file(GLOB probeSources "${sizeDir}/*.cpp")
+  list(SORT probeSources)
+
+  foreach(source IN LISTS probeSources)
+    get_filename_component(name "${source}" NAME_WE)
+
+    if(name MATCHES "^m4_")
+      set(flags "${hardFlags}")
+      set(baseline "${baselineM4Hard}")
+    elseif(name MATCHES "^m4s_")
+      set(flags "${softFlags}")
+      set(baseline "${baselineM4Soft}")
+    elseif(name MATCHES "^m0_")
+      set(flags "${m0Flags}")
+      set(baseline "${baselineM0}")
+    else()
+      message(FATAL_ERROR "size probe ${name} has no m4_, m4s_ or m0_ prefix")
+    endif()
+
+    string(REPLACE " " ";" baselineFields "${baseline}")
+    list(GET baselineFields 0 baseText)
+    list(GET baselineFields 1 baseRam)
+
+    vhalSizeLinkImage(measured "${name}" "${flags}" "${includes}" "${entryMain}" "${source}")
+    string(REPLACE " " ";" measuredFields "${measured}")
+    list(GET measuredFields 0 measuredText)
+    list(GET measuredFields 1 measuredRam)
+    math(EXPR text "${measuredText} - ${baseText}")
+    math(EXPR ram "${measuredRam} - ${baseRam}")
+    vhalSizeRow("${name}" "${text}" "${ram}")
+  endforeach()
+endfunction()

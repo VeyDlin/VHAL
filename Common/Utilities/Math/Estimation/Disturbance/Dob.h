@@ -3,6 +3,7 @@
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Math/Estimation/Builder.h>
+#include <Utilities/Math/Finite.h>
 #include <Utilities/Math/Setters.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <bit>
@@ -101,17 +102,6 @@ struct DobBuilder {
 namespace DobDetail {
 
 
-// Whether a float or double is a finite number: its exponent bits are not all ones, which is an infinity or a NaN. The bits are read as an
-// integer, so the test makes no floating-point library call on the path of the filter.
-template<typename T>
-requires (std::same_as<T, float> || std::same_as<T, double>)
-constexpr bool IsFiniteValue(T value) {
-	using Bits = std::conditional_t<std::same_as<T, float>, std::uint32_t, std::uint64_t>;
-	constexpr Bits exponent = static_cast<Bits>(std::same_as<T, float> ? 0x7F800000ull : 0x7FF0000000000000ull);
-	return (std::bit_cast<Bits>(value) & exponent) != exponent;
-}
-
-
 // The state of the second-order stage: a value only when the order is 2.
 template<typename Type>
 struct Stage {
@@ -161,7 +151,7 @@ public:
 	Type Update(Type output, Type command) {
 		const Type derivative = (output - previousOutput) * rate;
 		const Type disturbance = (derivative + gain * previousOutput) * inverseInputGain - previousCommand;
-		if (!DobDetail::IsFiniteValue(disturbance) || !DobDetail::IsFiniteValue(command)) {
+		if (!IsFinite(disturbance) || !IsFinite(command)) {
 			return Held();
 		}
 
