@@ -15,8 +15,9 @@ private:
 	Matrix<N, N, T> lower;
 
 public:
-	static Result<CholeskyDecomposition, ResultStatus> Factor(const Matrix<N, N, T>& input) {
-		CholeskyDecomposition decomposition;
+	// The factors, with the status returned directly: ok, or singular when a diagonal value is not positive. This form is a constant
+	// expression, so a builder that inverts a matrix at compile time uses it; Factor returns the same result in a Result.
+	static constexpr ResultStatus Factor(const Matrix<N, N, T>& input, CholeskyDecomposition& decomposition) {
 		for (std::size_t column = 0; column < N; column++) {
 			T diagonal = input(column, column);
 			for (std::size_t inner = 0; inner < column; inner++) {
@@ -40,11 +41,22 @@ public:
 			}
 		}
 
+		return ResultStatus::ok;
+	}
+
+
+	static Result<CholeskyDecomposition, ResultStatus> Factor(const Matrix<N, N, T>& input) {
+		CholeskyDecomposition decomposition;
+		const ResultStatus status = Factor(input, decomposition);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		return decomposition;
 	}
 
 	// Solves A x = rhs: forward with L, then backward with L^T.
-	ColumnVector<N, T> Solve(const ColumnVector<N, T>& rhs) const {
+	constexpr ColumnVector<N, T> Solve(const ColumnVector<N, T>& rhs) const {
 		ColumnVector<N, T> solution = rhs;
 		for (std::size_t row = 0; row < N; row++) {
 			for (std::size_t column = 0; column < row; column++) {
@@ -66,7 +78,7 @@ public:
 	}
 
 	// The inverse, column by column: column j is the solution for the j-th unit vector.
-	Matrix<N, N, T> Inverse() const {
+	constexpr Matrix<N, N, T> Inverse() const {
 		Matrix<N, N, T> result;
 		for (std::size_t column = 0; column < N; column++) {
 			ColumnVector<N, T> unit = ColumnVector<N, T>::Zero();
@@ -81,7 +93,7 @@ public:
 	}
 
 	// The square of the product of the diagonal of L.
-	T Determinant() const {
+	constexpr T Determinant() const {
 		T product = T{1};
 		for (std::size_t index = 0; index < N; index++) {
 			product *= lower(index, index) * lower(index, index);

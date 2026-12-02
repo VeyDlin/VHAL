@@ -104,8 +104,10 @@ void Loop(float measured, float command) {
 `SteadyState(tolerance)` replaces the covariance recurrence by its limit. The builder iterates the recurrence of the filter at compile
 time, from `P = 0`: the time update `P- = F P F' + Q` (Welch and Bishop, eq 1.10), the gain `K = P- H' (H P- H' + R)^-1` (eq 1.11) and
 `P = (I - K H) P-` (eq 1.13). It stops when the gain changes by at most `tolerance` times the larger of one and the gain's largest element
-(default `1e-6`). The limit is a constant of the filter type, and the filter runs with it: the state is predicted by `x- = F x + B u` and
-updated by `x = x- + K (z - H x-)`, with no covariance update. `SteadyGainValue()` returns the limit.
+(default `1e-6`). The inverse of the innovation covariance is the Cholesky factor and inverse of `Matrix/Cholesky.h`, whose status form of
+`Factor` and whose `Inverse` are constant expressions; a diagonal that is not positive is refused at compile time. The limit is a constant
+of the filter type, and the filter runs with it: the state is predicted by `x- = F x + B u` and updated by `x = x- + K (z - H x-)`, with
+no covariance update. `SteadyGainValue()` returns the limit.
 
 A recurrence that does not reach the tolerance within 10000 passes is a compile error: the message reads "Kalman: the steady gain does not
 converge within the iteration cap; the filter is not steady". A tolerance of zero or less is refused at compile time too.

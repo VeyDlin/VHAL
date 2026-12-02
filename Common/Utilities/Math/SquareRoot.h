@@ -105,9 +105,14 @@ constexpr T Software(T value) {
 }
 
 
-// The square root of a float or double: the hardware form where the target has one, and the software form otherwise.
+// The square root of a float or double: the hardware form where the target has one, and the software form otherwise. A constant
+// evaluation takes the software form, since no instruction and no library call of the target runs at compile time; a run-time call takes
+// the target's form.
 template<std::floating_point T>
-inline T SquareRoot(T value) {
+constexpr T SquareRoot(T value) {
+	if (std::is_constant_evaluated()) {
+		return SquareRootDetail::Software(value);
+	}
 #if defined(__arm__) && defined(__ARM_FP)
 	if constexpr (std::is_same_v<T, float> && (__ARM_FP & 4)) {
 		float result;

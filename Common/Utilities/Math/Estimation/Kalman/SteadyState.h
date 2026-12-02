@@ -1,6 +1,8 @@
 #pragma once
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Math/Matrix/Cholesky.h>
 #include <Utilities/Math/Matrix/Matrix.h>
+#include <Utilities/Result/ResultStatus.h>
 #include <cmath>
 #include <cstddef>
 
@@ -9,7 +11,8 @@
 // P- = F P F' + Q (Welch and Bishop, eq 1.10) and the measurement update with the gain K = P- H' S^-1, S = H P- H' + R (eq 1.11), and
 // P = (I - K H) P- (eq 1.13). The gain of each pass is computed from the covariance of the previous one, and the recurrence is iterated
 // from P = 0 until the gain changes by at most the tolerance, relative to the larger of one and the gain's largest element. The iteration
-// runs at compile time inside the builder, so the gain is a constant of the filter type. The iteration cap is a compile error.
+// runs at compile time inside the builder, so the gain is a constant of the filter type. The inverse of S is the Cholesky factor and
+// inverse of Matrix/Cholesky.h, whose status form of Factor and Inverse are constant expressions. The iteration cap is a compile error.
 //
 // The convergence rate is not bounded here: the cap decides, and a recurrence that needs more passes is refused with a message.
 namespace Estimation {
@@ -22,50 +25,15 @@ namespace SteadyStateDetail {
 inline constexpr std::size_t passCap = 10000;
 
 
-// The inverse of a small square matrix by Gauss-Jordan elimination with partial pivoting. The innovation covariance is positive
-// definite when the measurement noise is, so a zero pivot is a configuration that the builder refuses.
+// The inverse of a small square matrix, by the shared Cholesky factor and inverse. The innovation covariance is positive definite when
+// the measurement noise is, so a diagonal value that is not positive is a configuration that the builder refuses.
 template<MatrixScalar T, std::size_t M>
-constexpr Matrix<M, M, T> InverseOf(Matrix<M, M, T> value) {
-	Matrix<M, M, T> inverse = Matrix<M, M, T>::Identity();
-	for (std::size_t column = 0; column < M; column++) {
-		std::size_t pivot = column;
-		for (std::size_t row = column + 1; row < M; row++) {
-			if (std::abs(value(row, column)) > std::abs(value(pivot, column))) {
-				pivot = row;
-			}
-		}
+constexpr Matrix<M, M, T> InverseOf(const Matrix<M, M, T>& value) {
+	CholeskyDecomposition<M, T> decomposition;
+	Require<"Kalman: the innovation covariance of the steady gain is singular">(
+		CholeskyDecomposition<M, T>::Factor(value, decomposition) == ResultStatus::ok);
 
-		for (std::size_t j = 0; j < M; j++) {
-			const T swapValue = value(column, j);
-			value(column, j) = value(pivot, j);
-			value(pivot, j) = swapValue;
-
-			const T swapInverse = inverse(column, j);
-			inverse(column, j) = inverse(pivot, j);
-			inverse(pivot, j) = swapInverse;
-		}
-
-		const T diagonal = value(column, column);
-		Require<"Kalman: the innovation covariance of the steady gain is singular">(diagonal != T{0});
-		for (std::size_t j = 0; j < M; j++) {
-			value(column, j) = value(column, j) / diagonal;
-			inverse(column, j) = inverse(column, j) / diagonal;
-		}
-
-		for (std::size_t row = 0; row < M; row++) {
-			if (row == column) {
-				continue;
-			}
-
-			const T factor = value(row, column);
-			for (std::size_t j = 0; j < M; j++) {
-				value(row, j) = value(row, j) - factor * value(column, j);
-				inverse(row, j) = inverse(row, j) - factor * inverse(column, j);
-			}
-		}
-	}
-
-	return inverse;
+	return decomposition.Inverse();
 }
 
 
