@@ -22,6 +22,7 @@
 
 struct SimNorTiming {
 	uint32 programMs = 3;               // Page program maximum (tPP, 9.6).
+	uint32 writeStatusMs = 15;          // Status register write maximum (tW, 9.6).
 	uint32 sectorEraseMs = 0;           // 4 KB erase (0x20 and 0x21).
 	uint32 block32EraseMs = 0;          // 32 KB erase (0x52).
 	uint32 block64EraseMs = 0;          // 64 KB erase (0xD8 and 0xDC).
@@ -31,6 +32,7 @@ struct SimNorTiming {
 	// The typical erase times of the W25Q128JV AC table (tSE, tBE1, tBE2, tCE).
 	static SimNorTiming Typical() {
 		SimNorTiming timing;
+		timing.writeStatusMs = 10;
 		timing.sectorEraseMs = 45;
 		timing.block32EraseMs = 120;
 		timing.block64EraseMs = 150;
@@ -42,6 +44,7 @@ struct SimNorTiming {
 	// The maximum erase times of the W25Q128JV AC table.
 	static SimNorTiming Maximum() {
 		SimNorTiming timing;
+		timing.writeStatusMs = 15;
 		timing.sectorEraseMs = 400;
 		timing.block32EraseMs = 1600;
 		timing.block64EraseMs = 2000;
@@ -87,6 +90,7 @@ struct SimNorCounters {
 	uint32 badDieId = 0;
 	uint32 accessWithoutDieSelect = 0;
 	uint32 protectedWrite = 0;
+	uint32 writeStatusWrites = 0;
 	uint32 beginWriteBytes = 0;
 	uint32 waitWriteBytes = 0;
 };
@@ -98,6 +102,7 @@ private:
 		None,
 		Status,
 		Status2,
+		WriteStatus1,
 		JedecId,
 		ReleaseId,
 		DieSelect,
@@ -115,10 +120,12 @@ private:
 	SimNorFixture fixture;
 	std::vector<uint8> array;
 	SimNorCounters counters;
+	uint8 protection = 0;
 
 	bool windowOpen = false;
 	bool opcodeSeen = false;
 	bool refused = false;
+	bool dieBreach = false;
 	bool wel = false;
 	bool powerDown = false;
 	bool resetArmed = false;
@@ -139,10 +146,11 @@ private:
 	uint32 programBase = 0;
 	uint32 programmedBytes = 0;
 	uint32 idIndex = 0;
+	uint32 statusBytes = 0;
 
 
 public:
-	explicit SimSpiNor(SimNorFixture chip) : fixture(chip), array(chip.capacity, static_cast<uint8>(0xFF)) {
+	explicit SimSpiNor(SimNorFixture chip) : fixture(chip), array(chip.capacity, static_cast<uint8>(0xFF)), protection(chip.protection) {
 	}
 
 
@@ -162,7 +170,7 @@ public:
 		for (uint32 index = 0; index < size; index++) {
 			WriteByte(static_cast<uint8>(buffer[index]));
 		}
-		return ResultStatus::ok;
+		return dieBreach ? ResultStatus::invalidParameter : ResultStatus::ok;
 	}
 
 
@@ -171,7 +179,7 @@ public:
 		for (uint32 index = 0; index < size; index++) {
 			buffer[index] = static_cast<DataType>(ReadByte());
 		}
-		return ResultStatus::ok;
+		return dieBreach ? ResultStatus::invalidParameter : ResultStatus::ok;
 	}
 
 
@@ -235,7 +243,7 @@ private:
 		if (wel) {
 			status = static_cast<uint8>(status | 0x02);
 		}
-		return static_cast<uint8>(status | (fixture.protection & 0x7C));
+		return static_cast<uint8>(status | (protection & 0x7C));
 	}
 
 
@@ -243,9 +251,9 @@ private:
 	// doubling per BP step from 1 to 6, and all of the array at 7. SEC = 1 protects 4 KB doubling per step from 1 to 4 (the sector
 	// rows), and the codes 5 to 7 are not in the table, so they protect the whole array here. TB = 1 is the lower end.
 	bool ProtectedRegion(uint64& start, uint64& end) const {
-		uint8 bp = static_cast<uint8>((fixture.protection >> 2) & 0x07);
-		bool sector = ((fixture.protection >> 6) & 0x01) != 0;
-		bool lower = ((fixture.protection >> 5) & 0x01) != 0;
+		uint8 bp = static_cast<uint8>((protection >> 2) & 0x07);
+		bool sector = ((protection >> 6) & 0x01) != 0;
+		bool lower = ((protection >> 5) & 0x01) != 0;
 		uint64 capacity = fixture.capacity;
 
 		if (bp == 0) {
@@ -283,6 +291,7 @@ private:
 		windowOpen = true;
 		opcodeSeen = false;
 		refused = false;
+		dieBreach = false;
 		kind = Kind::None;
 		opcode = 0;
 		addressValue = 0;
@@ -296,6 +305,7 @@ private:
 		programBase = 0;
 		programmedBytes = 0;
 		idIndex = 0;
+		statusBytes = 0;
 	}
 
 
@@ -346,6 +356,14 @@ private:
 
 			case 0x35:
 				kind = Kind::Status2;
+				break;
+
+			case 0x01:
+				kind = Kind::WriteStatus1;
+				if (!wel) {
+					counters.writeWithoutWel++;
+					refused = true;
+				}
 				break;
 
 			case 0x9F:
@@ -448,12 +466,17 @@ private:
 	}
 
 
-	// A breach of the die rule: an access that no C2h preceded on a stacked part. Every access clears the mark.
+	// A breach of the die rule: an access that no C2h preceded on a stacked part. Every access clears the mark. The breach is
+	// counted and refused with invalidParameter, and the access has no effect.
 	void NoteAccess() {
-		if (fixture.dieCount > 1 && !dieSelectedSinceAccess) {
-			counters.accessWithoutDieSelect++;
-		}
+		bool breach = fixture.dieCount > 1 && !dieSelectedSinceAccess;
 		dieSelectedSinceAccess = false;
+
+		if (breach) {
+			counters.accessWithoutDieSelect++;
+			dieBreach = true;
+			refused = true;
+		}
 	}
 
 
@@ -527,6 +550,17 @@ private:
 
 		if (dummyBytesLeft > 0) {
 			dummyBytesLeft--;
+			return;
+		}
+
+		if (kind == Kind::WriteStatus1) {
+			if (statusBytes == 0) {
+				protection = value;
+				counters.writeStatusWrites++;
+				wel = false;
+				StartBusy(fixture.timing.writeStatusMs);
+			}
+			statusBytes++;
 			return;
 		}
 

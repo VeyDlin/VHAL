@@ -182,49 +182,59 @@ void TestIdentify() {
 }
 
 
-// The named parts of this build: each fixture carries the datasheet's 9Fh bytes and the part's capacity, and Init and Identify read
-// them. The fixture's device ID is the ABh byte of the same table.
+// The named parts of this build: each fixture carries one of the datasheet's 9Fh answers and the part's capacity, and Init and
+// Identify read them. The primary ID is the IM/JM option (70h), the alternate the IQ/JQ option (40h). The fixture's device ID is
+// the ABh byte of the same table.
 void TestNamedParts() {
 	const SpiNorChip* parts[] = { &SpiNorIC::W25Q16JV, &SpiNorIC::W25Q64JV, &SpiNorIC::W25Q128JV };
 	const uint8 deviceIds[] = { 0x14, 0x16, 0x17 };
 	const uint64 capacities[] = { 2u * 1024u * 1024u, 8u * 1024u * 1024u, 16u * 1024u * 1024u };
+	const std::array<uint8, 3> alternateIds[] = {
+		std::array<uint8, 3>{ 0xEF, 0x40, 0x15 },
+		std::array<uint8, 3>{ 0xEF, 0x40, 0x17 },
+		std::array<uint8, 3>{ 0xEF, 0x40, 0x18 }
+	};
 
 	for (uint32 index = 0; index < 3; index++) {
 		NOR_EQ(parts[index]->capacity, capacities[index]);
+		NOR_EQ(parts[index]->alternateJedecId == alternateIds[index], true);
 
-		SimNorFixture fixture;
-		fixture.capacity = static_cast<uint32>(capacities[index]);
-		fixture.jedecId = parts[index]->jedecId;
-		fixture.deviceId = deviceIds[index];
-		fixture.timing = SimNorTiming::Typical();
+		for (uint32 variant = 0; variant < 2; variant++) {
+			std::array<uint8, 3> id = variant == 0 ? parts[index]->jedecId : alternateIds[index];
+			SimNorFixture fixture;
+			fixture.capacity = static_cast<uint32>(capacities[index]);
+			fixture.jedecId = id;
+			fixture.deviceId = deviceIds[index];
+			fixture.timing = SimNorTiming::Typical();
 
-		SimSpiNor chip(fixture);
-		SpiFlashBus<SimSpiNor> bus(chip);
-		SpiNor<Address3>::Config config;
-		config.part = parts[index];
-		SpiNor<Address3> flash(bus, config);
+			SimSpiNor chip(fixture);
+			SpiFlashBus<SimSpiNor> bus(chip);
+			SpiNor<Address3>::Config config;
+			config.part = parts[index];
+			SpiNor<Address3> flash(bus, config);
 
-		NOR_EQ(flash.Init(), ResultStatus::ok);
-		NOR_EQ(flash.GetGeometry().capacity, capacities[index]);
-		NOR_EQ(flash.GetGeometry().dieCount, 1);
+			NOR_EQ(flash.Init(), ResultStatus::ok);
+			NOR_EQ(flash.GetGeometry().capacity, capacities[index]);
+			NOR_EQ(flash.GetGeometry().dieCount, 1);
 
-		RawFlashIdentity identity;
-		NOR_EQ(flash.Identify(identity), ResultStatus::ok);
-		NOR_EQ(identity.manufacturer, parts[index]->jedecId[0]);
-		NOR_EQ(identity.memoryType, parts[index]->jedecId[1]);
-		NOR_EQ(identity.capacityCode, parts[index]->jedecId[2]);
-		NOR_EQ(identity.sfdpPresent, false);
-		NOR_NO_BREACH(chip);
+			RawFlashIdentity identity;
+			NOR_EQ(flash.Identify(identity), ResultStatus::ok);
+			NOR_EQ(identity.manufacturer, id[0]);
+			NOR_EQ(identity.memoryType, id[1]);
+			NOR_EQ(identity.capacityCode, id[2]);
+			NOR_EQ(identity.sfdpPresent, false);
+			NOR_NO_BREACH(chip);
+		}
 	}
 }
 
 
-// A fixture with an ID that is not the named part's is read and reported: the identity bytes are filled, and Init and Identify
-// return notRecognized. The bytes are the W25Q16JV IQ/JQ option's 9Fh answer (8.1.1, printed page 19).
+// A fixture with an ID that is neither the named part's primary nor its alternate is read and reported: the identity bytes are
+// filled, and Init and Identify return notRecognized. The bytes are a test value, no part's 9Fh answer.
 void TestUnknownIdFixture() {
 	SimNorFixture fixture;
 	fixture.capacity = static_cast<uint32>(SpiNorIC::W25Q16JV.capacity);
-	fixture.jedecId = std::array<uint8, 3>{ 0xEF, 0x40, 0x15 };
+	fixture.jedecId = std::array<uint8, 3>{ 0xEF, 0x40, 0x14 };
 	fixture.deviceId = 0x14;
 	fixture.timing = SimNorTiming::Typical();
 
@@ -238,7 +248,7 @@ void TestUnknownIdFixture() {
 	NOR_EQ(flash.Identify(identity), ResultStatus::notRecognized);
 	NOR_EQ(identity.manufacturer, 0xEF);
 	NOR_EQ(identity.memoryType, 0x40);
-	NOR_EQ(identity.capacityCode, 0x15);
+	NOR_EQ(identity.capacityCode, 0x14);
 	NOR_EQ(flash.Init(), ResultStatus::notRecognized);
 	NOR_EQ(flash.GetGeometry().capacity, 0);
 }
@@ -666,6 +676,98 @@ void TestBusNeverBeginsAsyncWrite() {
 }
 
 
+// SetProtection writes status register 1 after a write enable. The part is busy for tW (10 ms typical), and the next read waits
+// for it. The new bits protect the top 256 KB in the decode, so an erase and a program there are accessError. A stacked part is
+// notSupported, and a part with CMP set takes no protection write.
+void TestSetProtection() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.SetProtection(0x04), ResultStatus::ok);
+	NOR_EQ(chip.Counters().writeStatusWrites, 1);
+	NOR_EQ(chip.Counters().writeWithoutWel, 0);
+
+	uint64 before = System::GetMs();
+	std::vector<uint8> data(1, 0);
+	NOR_EQ(flash.Read(At(0), data), ResultStatus::ok);
+	NOR_EQ(System::GetMs() - before, 10);
+
+	const uint32 protectedStart = 16u * 1024u * 1024u - 256u * 1024u;
+	NOR_EQ(flash.Erase(At(0xFF0000)), ResultStatus::accessError);
+	NOR_EQ(flash.Program(At(protectedStart), std::vector<uint8>{ 0x00 }), ResultStatus::accessError);
+	NOR_EQ(flash.Program(At(protectedStart - 16), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+	NOR_EQ(chip.Array()[protectedStart - 16], 0x00);
+	NOR_NO_BREACH(chip);
+
+	SimSpiNor stacked(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> stackedBus(stacked);
+	SpiNor<Address4>::Config stackedConfig;
+	stackedConfig.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> wide(stackedBus, stackedConfig);
+	NOR_EQ(wide.Init(), ResultStatus::ok);
+	uint32 commandsBefore = stacked.Counters().commands;
+	NOR_EQ(wide.SetProtection(0x04), ResultStatus::notSupported);
+	NOR_EQ(stacked.Counters().commands, commandsBefore);
+}
+
+
+// The 32 KB and 64 KB erases use the part's opcodes and bounds and check their alignment. A 4-byte build has no 32 KB opcode, so
+// its EraseBlock32 is notSupported; EraseBlock64 sends DC on the selected die.
+void TestBlockEraseMethods() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Program(At(0x8010), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+	NOR_EQ(flash.EraseBlock32(At(0x8000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(1600), ResultStatus::ok);
+	NOR_EQ(chip.Array()[0x8010], 0xFF);
+	NOR_EQ(chip.Counters().block32Erases, 1);
+
+	uint32 commandsBefore = chip.Counters().commands;
+	NOR_EQ(flash.EraseBlock32(At(0x8001)), ResultStatus::invalidParameter);
+	NOR_EQ(chip.Counters().commands, commandsBefore);
+
+	NOR_EQ(flash.Program(At(0x10010), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+	NOR_EQ(flash.EraseBlock64(At(0x10000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(2000), ResultStatus::ok);
+	NOR_EQ(chip.Array()[0x10010], 0xFF);
+	NOR_EQ(chip.Counters().block64Erases, 1);
+	NOR_NO_BREACH(chip);
+
+	SimSpiNor stacked(W25M512Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> stackedBus(stacked);
+	SpiNor<Address4>::Config stackedConfig;
+	stackedConfig.part = &SpiNorIC::W25M512JW;
+	SpiNor<Address4> wide(stackedBus, stackedConfig);
+	NOR_EQ(wide.Init(), ResultStatus::ok);
+	commandsBefore = stacked.Counters().commands;
+	NOR_EQ(wide.EraseBlock32(At(0)), ResultStatus::notSupported);
+	NOR_EQ(stacked.Counters().commands, commandsBefore);
+
+	const uint32 secondDie = 32u * 1024u * 1024u;
+	NOR_EQ(wide.Program(At(secondDie + 0x10), std::vector<uint8>{ 0x00 }), ResultStatus::ok);
+	NOR_EQ(wide.WaitReady(5), ResultStatus::ok);
+	uint32 selectsBefore = stacked.Counters().dieSelects;
+	NOR_EQ(wide.EraseBlock64(At(secondDie)), ResultStatus::ok);
+	NOR_EQ(wide.WaitReady(2000), ResultStatus::ok);
+	NOR_EQ(stacked.Array()[secondDie + 0x10], 0xFF);
+	NOR_EQ(stacked.Counters().block64Erases, 1);
+	NOR_EQ(stacked.Counters().dieSelects - selectsBefore, 1);
+	NOR_NO_BREACH(stacked);
+}
+
+
 // A page program with no caller bound waits the part's page program maximum before the next access, so the read that follows
 // finds the part ready. The W25Q128JV maximum is 3 ms (9.6 AC Electrical Characteristics, tPP).
 void TestProgramWaitUsesPartMaximum() {
@@ -749,6 +851,7 @@ void TestComplementProtectRefusesWrites() {
 	NOR_EQ(flash.Program(At(0), std::vector<uint8>{ 0x00 }), ResultStatus::notSupported);
 	NOR_EQ(flash.Erase(At(0)), ResultStatus::notSupported);
 	NOR_EQ(flash.EraseAll(), ResultStatus::notSupported);
+	NOR_EQ(flash.SetProtection(0x04), ResultStatus::notSupported);
 	NOR_EQ(chip.Counters().commands, before);
 
 	std::vector<uint8> data(1, 0);
@@ -806,6 +909,8 @@ int main() {
 	TestProtectedRegionRefused();
 	TestComplementProtectRefusesWrites();
 	TestStackedProtectionNotDecoded();
+	TestSetProtection();
+	TestBlockEraseMethods();
 	TestProgramWaitUsesPartMaximum();
 	TestBusyPartFromBeforeResetWaits();
 	TestPowerDownWaitsForPending();

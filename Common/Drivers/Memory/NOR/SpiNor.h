@@ -21,6 +21,8 @@ struct Address3 {
 	static constexpr uint8 fastReadOpcode = 0x0B;
 	static constexpr uint8 programOpcode = 0x02;
 	static constexpr uint8 sectorEraseOpcode = 0x20;
+	static constexpr uint8 block32EraseOpcode = 0x52;
+	static constexpr uint8 block64EraseOpcode = 0xD8;
 };
 
 
@@ -32,6 +34,8 @@ struct Address4 {
 	static constexpr uint8 fastReadOpcode = 0x0C;
 	static constexpr uint8 programOpcode = 0x12;
 	static constexpr uint8 sectorEraseOpcode = 0x21;
+	static constexpr uint8 block32EraseOpcode = 0x00;
+	static constexpr uint8 block64EraseOpcode = 0xDC;
 };
 
 
@@ -63,6 +67,7 @@ private:
 	static constexpr uint8 opcodeWriteEnable = 0x06;
 	static constexpr uint8 opcodeReadStatus1 = 0x05;
 	static constexpr uint8 opcodeReadStatus2 = 0x35;
+	static constexpr uint8 opcodeWriteStatus1 = 0x01;
 	static constexpr uint8 opcodeReadId = 0x9F;
 	static constexpr uint8 opcodeSelectDie = 0xC2;
 	static constexpr uint8 opcodeChipErase = 0xC7;
@@ -72,6 +77,8 @@ private:
 	static constexpr uint8 opcodeReset = 0x99;
 	static constexpr uint8 statusBusy = 0x01;
 	static constexpr uint32 fastReadDummyClocks = 8;
+	static constexpr uint32 block32Bytes = 32u * 1024u;
+	static constexpr uint32 block64Bytes = 64u * 1024u;
 	static constexpr uint32 releaseDelayUs = 30;
 	static constexpr uint32 resetDelayUs = 30;
 
@@ -109,7 +116,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
-		if (id != config.part->jedecId) {
+		if (!IdMatches(*config.part, id)) {
 			return ResultStatus::notRecognized;
 		}
 
@@ -158,7 +165,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
-		if (config.part != nullptr && id == config.part->jedecId) {
+		if (config.part != nullptr && IdMatches(*config.part, id)) {
 			return ResultStatus::ok;
 		}
 
@@ -263,29 +270,47 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		ResultStatus status = CheckRange(geometry, address, geometry.eraseSize);
-		if (status != ResultStatus::ok) {
-			return status;
+		return EraseUnit(address, geometry.eraseSize, AddressPolicy::sectorEraseOpcode, config.part->sectorEraseMaxMs);
+	}
+
+
+	// Starts the erase of the 32 KB block at address. The address must be the first byte of the block. A 4-byte build has no
+	// 32 KB opcode, so it returns notSupported.
+	ResultStatus EraseBlock32(RawFlashAddress address) {
+		if (geometry.capacity == 0) {
+			return ResultStatus::noInit;
 		}
 
-		if (address.unit % geometry.eraseSize != 0) {
-			return ResultStatus::invalidParameter;
+		if (AddressPolicy::block32EraseOpcode == 0) {
+			return ResultStatus::notSupported;
 		}
 
-		status = CheckWritable(address.unit, geometry.eraseSize);
-		if (status != ResultStatus::ok) {
-			return status;
+		return EraseUnit(address, block32Bytes, AddressPolicy::block32EraseOpcode, config.part->block32EraseMaxMs);
+	}
+
+
+	// Starts the erase of the 64 KB block at address. The address must be the first byte of the block.
+	ResultStatus EraseBlock64(RawFlashAddress address) {
+		if (geometry.capacity == 0) {
+			return ResultStatus::noInit;
 		}
 
-		status = WaitPartReady();
-		if (status != ResultStatus::ok) {
-			return status;
+		return EraseUnit(address, block64Bytes, AddressPolicy::block64EraseOpcode, config.part->block64EraseMaxMs);
+	}
+
+
+	// Writes status register 1 after a write enable, for the block protect bits. The part is busy for tW, and the next command
+	// waits for it. A stacked part is notSupported (its protection is per die and is not decoded), and so is a part with CMP set.
+	ResultStatus SetProtection(uint8 status1) {
+		if (geometry.capacity == 0) {
+			return ResultStatus::noInit;
 		}
 
-		uint64 die = address.unit / DieBytes();
-		uint32 local = static_cast<uint32>(address.unit - die * DieBytes());
+		if (geometry.dieCount > 1 || complementProtect) {
+			return ResultStatus::notSupported;
+		}
 
-		status = SelectDie(die);
+		ResultStatus status = WaitPartReady();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -295,13 +320,7 @@ public:
 			return status;
 		}
 
-		status = bus.Command(Addressed(AddressPolicy::sectorEraseOpcode, local));
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		BeginOperation(config.part->sectorEraseMaxMs);
-		return ResultStatus::ok;
+		return bus.Write(Opcode(opcodeWriteStatus1), std::span<const uint8>(&status1, 1));
 	}
 
 
@@ -459,6 +478,16 @@ private:
 	}
 
 
+	// The part's 9Fh answer, in either of its ordering options.
+	static bool IdMatches(const SpiNorChip& part, const std::array<uint8, 3>& id) {
+		if (id == part.jedecId) {
+			return true;
+		}
+
+		return part.alternateJedecId != std::array<uint8, 3>{} && id == part.alternateJedecId;
+	}
+
+
 	ResultStatus ReadId(std::array<uint8, 3>& id) {
 		return bus.Read(Opcode(opcodeReadId), std::span<uint8>(id));
 	}
@@ -493,6 +522,55 @@ private:
 		start = lower ? 0 : capacity - size;
 		end = start + size;
 		return true;
+	}
+
+
+	// Starts the erase of one unit of unitBytes with the policy's opcode: the range and the alignment are checked, the protection
+	// is read, and the part is selected and enabled before the command. The caller ends it with WaitReady.
+	ResultStatus EraseUnit(RawFlashAddress address, uint32 unitBytes, uint8 opcode, uint32 maxMs) {
+		if (geometry.capacity == 0) {
+			return ResultStatus::noInit;
+		}
+
+		ResultStatus status = CheckRange(geometry, address, unitBytes);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (address.unit % unitBytes != 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		status = CheckWritable(address.unit, unitBytes);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = WaitPartReady();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint64 die = address.unit / DieBytes();
+		uint32 local = static_cast<uint32>(address.unit - die * DieBytes());
+
+		status = SelectDie(die);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = WriteEnable();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = bus.Command(Addressed(opcode, local));
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		BeginOperation(maxMs);
+		return ResultStatus::ok;
 	}
 
 

@@ -8,6 +8,7 @@
 // from the datasheet, and the operation has no bound from this table.
 struct SpiNorChip {
 	std::array<uint8, 3> jedecId{};     // Manufacturer, memory type and capacity code (9Fh).
+	std::array<uint8, 3> alternateJedecId{}; // The second 9Fh answer of the same part, for its other ordering option. Zeros when there is none.
 	uint64 capacity = 0;                // Bytes in the array.
 	uint32 dieCount = 1;                // Equal dies in the array. A stacked part selects its die with C2h.
 	uint32 pageBytes = 256;             // Program unit: a program never crosses it.

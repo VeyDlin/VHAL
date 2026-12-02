@@ -10,7 +10,7 @@ Headers:
 
 ## Naming the part
 
-The user names the part. The driver does not guess it from the chip, and `Init` refuses an ID that does not match:
+The user names the part. The driver does not guess it from the chip, and `Init` refuses an ID that is neither of the part's two datasheet answers (the IM/JM 70h memory type and the IQ/JQ 40h type):
 
 ```cpp
 #include <Drivers/Interface/FlashBus/SpiFlashBus.h>
@@ -55,7 +55,7 @@ The policy is a type argument, so a build names only the opcodes it uses:
 | `SpiNor<Address3>` | 3-byte: read 03h, fast read 0Bh, program 02h, sector erase 20h | up to 16 MiB |
 | `SpiNor<Address4>` | 4-byte: read 13h, fast read 0Ch, program 12h, sector erase 21h | above 16 MiB, up to 4 GiB |
 
-The driver never switches the address mode (B7h and E9h are not sent) and never writes the extended address register, so the 4-byte opcodes are used on every part above 16 MiB. A 32 KB erase has no 4-byte code on these parts, so the driver has no 32 KB erase.
+The driver never switches the address mode (B7h and E9h are not sent) and never writes the extended address register, so the 4-byte opcodes are used on every part above 16 MiB. A 32 KB erase has no 4-byte code on these parts, so `EraseBlock32` returns `notSupported` on `Address4`; `EraseBlock64` uses DCh there.
 
 ## Operations
 
@@ -64,7 +64,10 @@ The driver never switches the address mode (B7h and E9h are not sent) and never 
 | `Read(address, data)` | Fast read of any range inside the part. Waits for a running operation first | Returns when the data is in `data` |
 | `Program(address, data)` | Write enable, then page program. The range must lie inside one 256-byte page. `accessError` in a protected region | `WaitReady` |
 | `Erase(address)` | Write enable, then the 4 KB sector erase. The address must start a sector. `accessError` in a protected region | `WaitReady` |
+| `EraseBlock32(address)` | Write enable, then the 32 KB block erase (52h). `notSupported` on a 4-byte build. The address must start a block | `WaitReady` |
+| `EraseBlock64(address)` | Write enable, then the 64 KB block erase (D8h, or DCh on a 4-byte build). The address must start a block | `WaitReady` |
 | `EraseAll()` | The chip erase of a single-die part. `notSupported` on a stacked part; `accessError` while a block protect bit is set | `WaitReady` |
+| `SetProtection(status1)` | Write enable, then status register 1 (01h) with the byte, for the block protect bits. `notSupported` on a stacked part or a part with CMP set | the next command waits tW |
 | `IsBusy()` | Reads the BUSY bit of the operation the driver started | `false` when none runs |
 | `WaitReady(timeoutMs)` | Polls the BUSY bit | `ok`, or `timeout` when the part does not finish in time |
 
@@ -128,7 +131,7 @@ ResultStatus ReadSecondDie(SpiNor<Address4>& flash, std::span<uint8> data) {
 
 ## Limits
 
-- The block protect bits (SEC, TB and BP2 to BP0) are read before each program, erase and chip erase. A program or erase that lies in the protected region returns `accessError` and nothing is sent; a chip erase is refused while any block protect bit is set. The region is the datasheet's table for the default CMP = 0 (the W25Q128JV's table, 7.1.15). The driver does not set the bits (the status write is not in this build), and on a stacked part a set protection bit is `notSupported`, since its protection is per die and is not decoded. A part whose CMP bit is set (`Init` reads status register 2) protects the complement of that table, which the driver does not decode, so its writes are `notSupported` and its reads still work.
+- The block protect bits (SEC, TB and BP2 to BP0) are read before each program, erase and chip erase. A program or erase that lies in the protected region returns `accessError` and nothing is sent; a chip erase is refused while any block protect bit is set. The region is the datasheet's table for the default CMP = 0 (the W25Q128JV's table, 7.1.15). `SetProtection` writes status register 1 for a caller that sets the bits; the block adapter does not call it. On a stacked part a set protection bit is `notSupported`, since its protection is per die and is not decoded, and `SetProtection` there is `notSupported` too. A part whose CMP bit is set (`Init` reads status register 2) protects the complement of that table, which the driver does not decode, so its writes are `notSupported` and its reads still work.
 - The driver reads the JEDEC ID (9Fh) only. SFDP (5Ah) is not read, so `Identify` reports `sfdpPresent` as false and `Init` accepts only a named part. An unknown part whose SFDP table would describe it is `notRecognized` until the SFDP register bytes are sourced and read.
 - The Winbond JV parts above 16 MiB other than the W25M512JW are not in the table. Each is added with its ID, capacity, die count and maxima read from its datasheet.
 - A serial NOR part above 4 GiB is refused by `Init` (`notSupported`).
@@ -140,15 +143,15 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
-| `SpiNor<Address3>` on the plain bus | 3300 | 400 | 3516 | 400 |
-| `SpiNor<Address3>` with the 512 B block adapter | 4252 | 4604 | 4564 | 4604 |
-| `SpiNor<Address3>` with the 4096 B block adapter | 4256 | 4604 | 4572 | 4604 |
-| `MscFunction<512>` over the 512 B block adapter | 4192 | 736 | 4464 | 736 |
-| `MscFunction<4096>` over the 4096 B block adapter | 4204 | 4320 | 4464 | 4320 |
-| `SpiNor<Address3>` and `SpiNor<Address4>` | 5016 | 400 | 5128 | 400 |
+| `SpiNor<Address3>` on the plain bus | 3372 | 400 | 3584 | 400 |
+| `SpiNor<Address3>` with the 512 B block adapter | 4292 | 4604 | 4616 | 4604 |
+| `SpiNor<Address3>` with the 4096 B block adapter | 4296 | 4604 | 4624 | 4604 |
+| `MscFunction<512>` over the 512 B block adapter | 4200 | 736 | 4464 | 736 |
+| `MscFunction<4096>` over the 4096 B block adapter | 4196 | 4320 | 4464 | 4320 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 5144 | 400 | 5268 | 400 |
 | One read through `SpiFlashBus`, over the same read with the adapter's calls | 552 | 400 | 564 | 400 |
 
-The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1716 bytes on Cortex-M4 and 1612 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
+The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1772 bytes on Cortex-M4 and 1684 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
 
 The `sizeof` of each RAM object is the same on both CPUs, read at compile time by the probe's `Show<sizeof(T)>` declaration:
 

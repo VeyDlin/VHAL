@@ -360,6 +360,27 @@ void TestStatusRegister2() {
 }
 
 
+// A status register write needs WEL, sets the block protect bits, clears WEL and is busy for tW.
+void TestWriteStatusRegister1() {
+	SimSpiNor chip(Chip(1024 * 1024, SimNorTiming::Typical()));
+
+	Window(chip, std::vector<uint8>{ 0x01, 0x04 });
+	SIM_EQ(chip.Counters().writeWithoutWel, 1);
+	SIM_EQ(Status(chip) & 0x1C, 0);
+
+	WriteEnable(chip);
+	Window(chip, std::vector<uint8>{ 0x01, 0x04 });
+	SIM_EQ(chip.Counters().writeStatusWrites, 1);
+	SIM_EQ(Status(chip) & 0x1C, 0x04);
+	SIM_EQ(chip.IsBusy(), 1);
+	SIM_EQ(chip.IsWriteEnabled(), 0);
+
+	Settle(10);
+	SIM_EQ(chip.IsBusy(), 0);
+	SIM_EQ(Status(chip) & 0x1C, 0x04);
+}
+
+
 // The mode commands and the extended address register are counted, and they change nothing.
 void TestModeCommandsCounted() {
 	SimSpiNor chip(Chip(1024 * 1024, SimNorTiming::Typical()));
@@ -395,16 +416,19 @@ void TestAddressBeyondCapacity() {
 // The 4-byte opcodes (13h read, 12h program, 21h sector erase) are accepted, and no 3-byte command is counted on a part above 16 MB.
 void TestFourByteOpcodes() {
 	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
 	Window(chip, std::vector<uint8>{ 0x06 });
 	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Address4(0x10)));
 	SIM_EQ(chip.Counters().programs, 0);
 
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
 	WriteEnable(chip);
 	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x5A })));
 	Settle(3);
 	SIM_EQ(chip.Counters().programs, 1);
 	SIM_EQ(chip.Array()[0x10], 0x5A);
 
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
 	std::vector<uint8> data = ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0x10)), 1);
 	SIM_EQ(data[0], 0x5A);
 	SIM_EQ(chip.Counters().threeByteAboveSixteenMb, 0);
@@ -447,6 +471,43 @@ void TestAccessWithoutDieSelectCounted() {
 }
 
 
+// An access with no preceding C2h on a stacked part is refused with invalidParameter and has no effect on the array. After a C2h
+// the same access is accepted, and each access clears the mark.
+void TestAccessWithoutDieSelectRefused() {
+	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
+	WriteEnable(chip);
+	Window(chip, Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x5A })));
+	Settle(3);
+	SIM_EQ(chip.Array()[0x10], 0x5A);
+
+	std::vector<uint8> data(1, 0);
+	std::vector<uint8> read = Concat(std::vector<uint8>{ 0x13 }, Address4(0x10));
+	chip.Continuous(true);
+	ResultStatus headerStatus = chip.WriteArray(read.data(), static_cast<uint32>(read.size()));
+	ResultStatus readStatus = chip.ReadArray(data.data(), 1);
+	chip.Continuous(false);
+	SIM_EQ(headerStatus, ResultStatus::invalidParameter);
+	SIM_EQ(readStatus, ResultStatus::invalidParameter);
+	SIM_EQ(data[0], 0xFF);
+	SIM_EQ(chip.Counters().accessWithoutDieSelect, 1);
+
+	WriteEnable(chip);
+	std::vector<uint8> program = Concat(std::vector<uint8>{ 0x12 }, Concat(Address4(0x10), std::vector<uint8>{ 0x00 }));
+	chip.Continuous(true);
+	ResultStatus programStatus = chip.WriteArray(program.data(), static_cast<uint32>(program.size()));
+	chip.Continuous(false);
+	SIM_EQ(programStatus, ResultStatus::invalidParameter);
+	SIM_EQ(chip.Array()[0x10], 0x5A);
+	SIM_EQ(chip.Counters().programs, 1);
+
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
+	std::vector<uint8> accepted = ReadWindow(chip, Concat(std::vector<uint8>{ 0x13 }, Address4(0x10)), 1);
+	SIM_EQ(accepted[0], 0x5A);
+}
+
+
 // A single-die part takes no C2h; one sent to it is counted. A die index past the dies is refused and counted.
 void TestDieSelectBoundaries() {
 	SimSpiNor single(Chip(1024 * 1024, SimNorTiming::Typical()));
@@ -463,6 +524,7 @@ void TestDieSelectBoundaries() {
 // C2h is accepted while a program or erase is busy, and it does not count as an ignored command.
 void TestDieSelectAcceptedWhileBusy() {
 	SimSpiNor chip(TwoDie(SimNorTiming::Typical()));
+	Window(chip, std::vector<uint8>{ 0xC2, 0x00 });
 	Erase4(chip, 0x21, 0);
 	SIM_EQ(chip.IsBusy(), 1);
 
@@ -558,12 +620,14 @@ int main() {
 	TestResetSequence();
 	TestJedecId();
 	TestStatusRegister2();
+	TestWriteStatusRegister1();
 	TestModeCommandsCounted();
 	TestThreeByteAboveSixteenMb();
 	TestAddressBeyondCapacity();
 	TestFourByteOpcodes();
 	TestDieSelectRoutesAccess();
 	TestAccessWithoutDieSelectCounted();
+	TestAccessWithoutDieSelectRefused();
 	TestDieSelectBoundaries();
 	TestDieSelectAcceptedWhileBusy();
 	TestChipEraseOneDie();

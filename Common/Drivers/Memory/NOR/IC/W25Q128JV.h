@@ -13,6 +13,7 @@ namespace SpiNorIC {
 
 inline constexpr SpiNorChip W25Q128JV{
 	.jedecId = { 0xEF, 0x70, 0x18 },
+	.alternateJedecId = { 0xEF, 0x40, 0x18 },
 	.capacity = 16u * 1024u * 1024u,
 	.pageBytes = 256,
 	.sectorBytes = 4096,
