@@ -203,6 +203,22 @@ void TestBlockCountLimit() {
 }
 
 
+// The block range is compared without a wrap. A count of 2^32 - 1 blocks has its last block at 0xFFFFFFFE; two blocks from
+// 0xFFFFFFFE are out of range, and one block from there is inside.
+void TestBlockRangeNoWrap() {
+	uint64 capacity = static_cast<uint64>(0xFFFFFFFFu) * 512;
+	GeometryFake fake = Geometry(capacity, 4096, 256);
+	RawFlashBlockDevice disk(fake, BlockSize(512));
+	RB_EQ(disk.Attach(), ResultStatus::ok);
+	RB_EQ(disk.GetBlockCount(), 0xFFFFFFFFu);
+
+	std::vector<uint8> two(1024, 0);
+	RB_EQ(disk.Read(0xFFFFFFFEu, two), ResultStatus::outOfRange);
+	std::vector<uint8> one(512, 0);
+	RB_EQ(disk.Read(0xFFFFFFFEu, one), ResultStatus::ok);
+}
+
+
 // Eight sequential 512-byte blocks are one 4 KB unit: one erase at the sync.
 void TestSequentialBlocksShareOneErase() {
 	Part part;
@@ -397,6 +413,7 @@ int main() {
 	TestAttachGeometryRefusals();
 	TestBlockSizeRule();
 	TestBlockCountLimit();
+	TestBlockRangeNoWrap();
 	TestSequentialBlocksShareOneErase();
 	TestRevisitCostsAnotherErase();
 	TestReadSeesBuffer();
