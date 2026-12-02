@@ -62,7 +62,7 @@ protected:
 
 		std::size_t blocks = byteCount / blockSize;
 
-		if (static_cast<std::size_t>(firstBlock) + blocks > blockCount) {
+		if (firstBlock > blockCount || blocks > static_cast<std::size_t>(blockCount - firstBlock)) {
 			return ResultStatus::outOfRange;
 		}
 
