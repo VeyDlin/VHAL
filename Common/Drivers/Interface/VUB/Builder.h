@@ -91,7 +91,7 @@ struct BlockEntry {
 	}
 
 
-	// Whether the block is an address block that forwards (Forward()). Forwarding is not built yet, so the check refuses it.
+	// Whether the block is an address block that forwards (Forward()). A forwarding chain has ports, so the check refuses it otherwise.
 	static constexpr bool Forwards() {
 		if constexpr (Kind == BlockKind::address) {
 			if constexpr (requires { Block::forwards; }) {
@@ -287,7 +287,7 @@ struct Settings {
 	bool countDrops = false;
 	// Routes(n): the entries of the route table of a chain with two or more ports (design 4.2). Zero is no table.
 	std::size_t routeCount = 0;
-	// RouteIdleMs(ms): a route not heard for that long is not found. Zero keeps a route until it is replaced or its port goes down.
+	// RouteIdleMs(ms): a route not heard for that long is not found. Zero keeps a route until its port goes down.
 	uint32 routeIdleMs = 0;
 };
 

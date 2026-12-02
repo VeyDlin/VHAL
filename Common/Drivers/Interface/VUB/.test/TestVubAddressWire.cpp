@@ -10,10 +10,12 @@
 
 
 // The built-in block in its three forms: a count byte and forwarding (Wire), the flags byte with the broadcast, the mask and learning
-// (Bcast), and width 12 with neither option (Plain).
+// (Bcast), and width 12 with neither option (Plain). Clamped has a start value of 4 for the count of an own packet.
 using Wire = VUB::Address<1, 4, true, false, true, false, 8>;
 using Bcast = VUB::Address<1, 8, true, true, true, true, 8>;
 using Plain = VUB::Address<12, 1>;
+using Clamped = VUB::Address<1, 4, true, false, true, false, 4>;
+using Started = VUB::Address<1, 4, true, false, true>;
 
 
 static_assert(VUB::CheckAddressBlock<Wire>());
@@ -77,6 +79,39 @@ void TestWireForwardsAndLowersCount() {
 	SIM_EXPECT(packet[1] == 0x03);
 	SIM_EXPECT(packet[2] == 0x01);
 	SIM_EXPECT(packet[3] == 0x55);
+}
+
+
+// The forwarder lowers a count above its own start value to that value first: a count of 255 at a node with TtlStart 4 goes on with 3,
+// not 254. A count at or below the start value takes the ordinary one per hop.
+void TestWireClampsTheCountToTheStartValue() {
+	Clamped block;
+	SIM_EXPECT(SetOneOwn(block, 0x02) == ResultStatus::ok);
+	uint8 high[4] = {0xFF, 0x03, 0x01, 0x55};
+	SIM_EXPECT(block.Read(0, Bytes(high, 4), 0).Value().verdict == VUB::Verdict::forward);
+	block.Forwarded(std::span<uint8>(high, 4));
+	SIM_EXPECT(high[0] == 0x03);
+	uint8 low[4] = {0x03, 0x03, 0x01, 0x55};
+	block.Forwarded(std::span<uint8>(low, 4));
+	SIM_EXPECT(low[0] == 0x02);
+}
+
+
+// Without TtlStart the count of an own packet is 16 (design 6.3): 10 03 01 55.
+void TestWireDefaultStartIsSixteen() {
+	Started block;
+	SIM_EXPECT(SetOneOwn(block, 0x01) == ResultStatus::ok);
+	const uint8 peerThree[1] = {0x03};
+	SIM_EXPECT(block.Add(Bytes(peerThree, 1)).Value() == 0);
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	const uint8 payload[1] = {0x55};
+	uint8 out[4] = {};
+	SIM_EXPECT(block.Add(meta, Bytes(payload, 1), std::span<uint8>(out, 4)).Value() == 4);
+	SIM_EXPECT(out[0] == 0x10);
+	SIM_EXPECT(out[1] == 0x03);
+	SIM_EXPECT(out[2] == 0x01);
+	SIM_EXPECT(out[3] == 0x55);
 }
 
 
@@ -228,6 +263,8 @@ int main() {
 	TestWireDeliveredToDestination();
 	TestWireDestinationTakesCountZero();
 	TestWireForwardsAndLowersCount();
+	TestWireClampsTheCountToTheStartValue();
+	TestWireDefaultStartIsSixteen();
 	TestWireCountZeroEndsThePacket();
 	TestWireRefusesMalformed();
 	TestBroadcastRefusesReservedFlags();

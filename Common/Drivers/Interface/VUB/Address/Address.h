@@ -15,9 +15,10 @@ namespace VUB {
 
 // The built-in address block (design 3.1, 4.2, 4.3, 5.1). The options are template arguments: Ttl adds the count byte, Broadcast adds the
 // flags byte with the all-ones address and the mask form, Forward lets the block return forward verdicts (it needs Ttl), Learn enters an
-// unknown source addressed to this node, TtlStart is the count of an own packet, and IdleMs frees a peer that has been silent that long
-// (0: no expiry). The header of a packet is flags (Broadcast), count (Ttl), destination, source, and the mask (a mask packet only).
-template<std::size_t Width, std::size_t Entries, bool Ttl = false, bool Broadcast = false, bool Forward = false, bool Learn = false, uint8 TtlStart = 0, uint32 IdleMs = 0>
+// unknown source addressed to this node, TtlStart is the count of an own packet (16 by design), and IdleMs frees a peer that has been
+// silent that long (0: no expiry). The header of a packet is flags (Broadcast), count (Ttl), destination, source, and the mask (a mask
+// packet only).
+template<std::size_t Width, std::size_t Entries, bool Ttl = false, bool Broadcast = false, bool Forward = false, bool Learn = false, uint8 TtlStart = 16, uint32 IdleMs = 0>
 class Address {
 public:
 	static constexpr std::size_t addressBytes = Width;
@@ -236,12 +237,22 @@ public:
 	}
 
 
-	// Lowers the count of a packet being forwarded, in place (design 2.2): the count byte is at offset 1 with Broadcast, else 0.
+	// Lowers the count of a packet being forwarded, in place (design 2.2): the count byte is at offset 1 with Broadcast, else 0. A count
+	// above this node's start value is lowered to it first, so a received header cannot buy more hops than this node's configuration allows.
 	void Forwarded(std::span<uint8> packet) {
 		if constexpr (Ttl) {
 			const std::size_t countAt = Broadcast ? 1 : 0;
-			if (packet.size() > countAt && packet[countAt] > 0) {
-				packet[countAt]--;
+			if (packet.size() > countAt) {
+				uint8 count = packet[countAt];
+				if (count > TtlStart) {
+					count = TtlStart;
+				}
+
+				if (count > 0) {
+					count--;
+				}
+
+				packet[countAt] = count;
 			}
 		}
 	}

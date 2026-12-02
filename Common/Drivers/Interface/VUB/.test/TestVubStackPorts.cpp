@@ -53,6 +53,25 @@ using PortsStack = VUB::Stack<+[] {
 }>;
 
 
+// The same chain with a route idle time of 1 ms: a route not heard for 1000 microseconds is gone (design 4.2, the clock is microseconds).
+using IdlePortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<VUB::Address<1, 4, true, true, true, true, 4>>()
+		.Routes(8)
+		.RouteIdleMs(1)
+		.Port<+[] {
+			return VUB::Hop().Link<PacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<PacketEnd>();
+		}>()
+		.MaxPayload(32)
+		.OnReceive<&PortsReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 // The two lines of the ports: the stack's end of each is its link, and the test drives the other end.
 struct PortLinkPair {
 	PacketLine first{VUB::Faults{}};
@@ -85,8 +104,9 @@ struct PortsSink {
 
 
 // The sink of a line end that feeds the stack's port: the packets the far end sent arrive at that port.
+template<typename StackType>
 struct PortsFeed {
-	PortsStack& stack;
+	StackType& stack;
 	std::size_t port;
 
 
@@ -96,9 +116,9 @@ struct PortsFeed {
 
 	void FeedPacket(std::span<const uint8> packet) {
 		if (port == 0) {
-			stack.FeedPacket<0>(packet);
+			stack.template FeedPacket<0>(packet);
 		} else {
-			stack.FeedPacket<1>(packet);
+			stack.template FeedPacket<1>(packet);
 		}
 	}
 };
@@ -165,6 +185,90 @@ void TestRoutedPacketArrivesOnTheLearnedPortOnly() {
 	SIM_EXPECT(atFirst.packetCount == 0);
 	SIM_EXPECT(IsOnePacket(atSecond, forwarded));
 	SIM_EXPECT(portsDelivered == 1);
+}
+
+
+// A packet with count 255 on a node with TtlStart 4 is forwarded with 3: the forwarder lowers the count to its own start value before
+// the hop, so a received header cannot buy more hops than this node's configuration allows (security finding of the forwarding commit).
+// The destination 0x05 was learned on port 1, so the copy goes there only.
+void TestForwardClampsCountToTheNodesStart() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	testNowUs = 1000;
+	const std::array<uint8, 5> fromFive{0x00, 0x04, 0x01, 0x05, 0xA1};
+	SIM_EXPECT(ports.second.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed secondFeed{stack, 1};
+	ports.second.DeliverToA(secondFeed);
+	stack.Process();
+
+	testNowUs = 2000;
+	const std::array<uint8, 5> high{0x00, 0xFF, 0x05, 0x02, 0xBB};
+	SIM_EXPECT(ports.first.b.Send(high) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	PortsSink atSecond;
+	stack.Process();
+	ports.second.DeliverToB(atSecond);
+	const std::array<uint8, 5> forwarded{0x00, 0x03, 0x05, 0x02, 0xBB};
+	SIM_EXPECT(IsOnePacket(atSecond, forwarded));
+}
+
+
+// A fresh route stays on its port when the same source arrives on another port, and it moves once the idle time has passed (security
+// finding of the forwarding commit). The route's port is read from the port an own packet leaves on.
+void TestFreshRouteStaysUntilIdle() {
+	ResetPortsState();
+	PortLinkPair ports;
+	IdlePortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	// 0x05 is heard on port 1.
+	testNowUs = 1000;
+	const std::array<uint8, 5> fromFive{0x00, 0x04, 0x01, 0x05, 0xA1};
+	SIM_EXPECT(ports.second.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed secondFeed{stack, 1};
+	ports.second.DeliverToA(secondFeed);
+	stack.Process();
+
+	// 500 microseconds later the same source arrives on port 0: the route is fresh and stays on port 1.
+	testNowUs = 1500;
+	SIM_EXPECT(ports.first.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	stack.Process();
+
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	const std::array<uint8, 1> payload{0xE5};
+	ports.first.a.StartRound(4);
+	ports.second.a.StartRound(4);
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	PortsSink atFirst;
+	PortsSink atSecond;
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(atSecond.packetCount == 1);
+
+	// 1500 microseconds after it was heard the route has gone: the same arrival on port 0 moves it there.
+	testNowUs = 2500;
+	SIM_EXPECT(ports.first.b.Send(fromFive) == ResultStatus::ok);
+	ports.first.DeliverToA(firstFeed);
+	stack.Process();
+	ports.first.a.StartRound(4);
+	ports.second.a.StartRound(4);
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	PortsSink atFirstAgain;
+	PortsSink atSecondAgain;
+	ports.first.DeliverToB(atFirstAgain);
+	ports.second.DeliverToB(atSecondAgain);
+	SIM_EXPECT(atFirstAgain.packetCount == 1);
+	SIM_EXPECT(atSecondAgain.packetCount == 0);
 }
 
 
@@ -253,6 +357,8 @@ void TestOwnPacketToALearnedPeerLeavesOnItsPort() {
 
 int main() {
 	TestRoutedPacketArrivesOnTheLearnedPortOnly();
+	TestForwardClampsCountToTheNodesStart();
+	TestFreshRouteStaysUntilIdle();
 	TestUnknownUnicastSkipsTheArrivalPort();
 	TestBroadcastIsDeliveredAndCopiedToEveryOtherPort();
 	TestOwnPacketToALearnedPeerLeavesOnItsPort();

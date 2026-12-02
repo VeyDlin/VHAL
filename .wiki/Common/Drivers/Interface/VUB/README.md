@@ -91,7 +91,9 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Transform<T>()` | a change of each packet, with its growth | none | the transform's buffers, sized by its growth |
 | `.Layer<T>()` | a layer with a header, state or time | none | the layer's own state and its packet buffers |
 | `.Address<T>()` | the address block of the node: one per chain, given as `Address<T>()` and not as a layer; a block of a width of 1 to 12 bytes and a peer table of 1 to 254 entries | none | the block's own members, checked when the block is named |
-| `.Port<+[] { return VUB::Hop()...; }>()` | one hop of a chain with an address, a chain of its own with one link; two to 16 of them after the address, in place of the chain's link. A stack with ports is not built yet: the stack refuses it until the ports are wired | none yet |
+| `.Port<+[] { return VUB::Hop()...; }>()` | one hop of a chain with an address, a chain of its own with one link; two to 16 of them after the address, in place of the chain's link | none | one hop state per port, about 0.5 KB with the default buffers |
+| `.Routes(n)` | the route table of a chain with two or more ports: for each address, the port its packets arrive on (see [ports, routes and forwarding](#ports-routes-and-forwarding)) | none | `n` entries, each the address width plus 6 bytes, rounded up |
+| `.RouteIdleMs(ms)` | the idle time of a route; 0 never expires one | 0 | none |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
 | `ReceiveRing(bytes)` | the receive ring of a byte-stream link | 256 bytes | the ring's bytes; a packet link has none |
 | `ReceiveQueue(packets)` | the receive queue of a packet link | 4 packets | packets times the link's `MaxPacket`; a byte-stream link has none |
@@ -108,8 +110,8 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `WhileDown(policy)` | what the packets do while the connection is down: `VUB::Down::Wait` or `VUB::Down::Fail` (see [Link state](#link-state)) | `Wait` | none; `Fail` needs a link that reports its state or a layer that reports its peer |
 
 The builder checks, with ports: a port needs an address above it and holds hop blocks only (a link, a framing, a transform, or a layer that
-declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them. A chain with ports is refused by the stack
-until the ports are wired. The other checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
+declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them; a port's link takes the chain's largest packet,
+whose payload, layer headers, transform growths and address header add up to it. The other checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
 traits with `Framed()` only when it is a packet link, `HalfDuplex()` or `FullDuplex()`, and a non-zero `MaxPacket(n)`; the packet built
 from the payload, the headers and the growths fits the link's `MaxPacket`; the sizes and the handler are given; a block that uses time
 has a clock. The lengths and indexes are 16-bit: a packet, a framed packet and a link's `MaxPacket` are at most 65535 bytes, and the
@@ -364,6 +366,38 @@ A chain with one link answers the state of that link for every peer. A chain wit
   layer that reports its peer has no second queue, and its size does not change.
 
 The test kit can take a line down and up, see the [test kit](TestKit/README).
+
+## Ports, routes and forwarding
+
+A chain with an address block may have two to sixteen ports in place of its link: `.Port<+[] { return VUB::Hop()...Link<T>(); }>()`, one
+hop per link (design 2.3). The stack keeps one hop state per port, and the blocks above the address exist once. A packet for this node is
+delivered; a packet for another node is forwarded to the ports the routes name.
+
+The route table (`.Routes(n)`, `.RouteIdleMs(ms)`) is keyed by the sender's address. A route is learned from each arrival whose verdict is
+`own`, `forward` or `ownAndForward`: the source's address takes the port the packet arrived on and the time. A fresh route stays on its
+port: an arrival of the same source on another port neither moves the route nor refreshes its time, so a route moves only after
+`RouteIdleMs` has passed without an arrival on its port, or when its port goes down (a port that goes down clears its routes). A
+legitimate move therefore waits at most `RouteIdleMs`, and a moved peer's first packets may be dropped until its route is learned again,
+since routes are learned from arrivals only. With `RouteIdleMs(0)` a route never goes idle, so it moves only when its port goes down.
+
+A full route table learns a new source only into an idle entry. When no entry is idle the new source is not learned, and the replies to it
+go out on every port that is up, as an unknown unicast does.
+
+A forwarder lowers a received packet's count to at most its own `TtlStart` before the hop, then forwards it with one less, so a header
+cannot buy more hops than the forwarder's configuration allows. The forwarding failures have their own counters, described under
+[drop counters](#drop-counters).
+
+### The trust model
+
+VUB has no authentication. A node that can send on a link can claim any source address, as on Modbus or a CAN bus: the address header
+says who sent a packet and for whom, and nothing proves it. A product that needs authentication adds it in a layer above the address.
+
+### Trees and loops
+
+Forwarding assumes a tree: a packet goes to every port but the one it arrived on, so in a tree each node receives one copy. VUB has no
+duplicate suppression; a loop in the wiring is a misconfiguration, not something the stack detects. The count bounds its traffic: every
+forward lowers it, the forwarder clamps it to its own `TtlStart` first, and a packet at count 0 is delivered but not forwarded, so a
+loop ends after at most `TtlStart` hops and only that end is counted, as `layerError`.
 
 ## Flags
 
@@ -1514,7 +1548,8 @@ not tested.
 Built: the core, the link state, the test kit, the host tests, the built-in blocks (CRC, COBS, length prefix, gap framing, delivery,
 keep-alive), the requests layer (requests with a typed body and one final reply, interim replies, cancel, `Fire`, `NoReply` commands,
 the handlers of the commands a device serves, events, counters, ping, health, and `Await` on a concurrent stack; see Layer/Requests),
-the size table, the links on a microcontroller and on a PC, and the board check on the STM32G431 over UART, USB CDC and USB bulk.
+the address block with ports, routes and forwarding (stage 4, in progress), the size table, the links on a microcontroller and on a PC,
+and the board check on the STM32G431 over UART, USB CDC and USB bulk.
 
-Not built: addressing, large data, encryption, values and subscriptions, and the SPI links. The CRC engines are the shared library's
-(see the [CRC](../../../Utilities/Checksum/CRC/Crc) page).
+Not built: the per-peer state of the layers on an addressed chain, broadcast replies, large data, encryption, values and subscriptions,
+and the SPI links. The CRC engines are the shared library's (see the [CRC](../../../Utilities/Checksum/CRC/Crc) page).

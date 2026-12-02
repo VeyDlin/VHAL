@@ -16,7 +16,7 @@ All multi-byte fields are little-endian. Addresses are byte arrays; the first by
 | 4 | source | W | always (this node's address; never all ones) |
 | 5 | mask | W | the flags bit 0 is set |
 
-The header is `2W + Ttl + Broadcast + (Broadcast ? W : 0)` bytes at most. A reserved flags bit (any bit above bit 0) refuses the packet. The count is the number of forwards still allowed; each forwarder takes one, and a packet with count 0 is not forwarded, though its destination still takes it.
+The header is `2W + Ttl + Broadcast + (Broadcast ? W : 0)` bytes at most. A reserved flags bit (any bit above bit 0) refuses the packet. The count is the number of forwards still allowed; each forwarder takes one, and a packet with count 0 is not forwarded, though its destination still takes it. An own packet starts at `TtlStart` (16 by default). A forwarder lowers a received count to at most its own `TtlStart` before the hop, so a header cannot buy more hops than the forwarder's configuration allows.
 
 ## Receive verdicts
 
@@ -48,5 +48,5 @@ A `PeerRef<W>` is the node's address with the index of its entry as a hint. A lo
 
 ## Not yet built
 
-- The stack does not use the block yet. The receive walk, the routes and the forwarding are the upper stack's work.
-- The chain builder does not yet map its steps to the template arguments.
+- The chain builder does not yet map its steps (`.Ttl()`, `.Broadcast()`, `.Forward()`, `.Learn()`, `.Idle(ms)`) to the template arguments; the arguments are written in the chain.
+- The peer table is the block's; the route table, which says which port an address was heard on, is the stack's (`Address/Routes.h`), and the stack uses both.

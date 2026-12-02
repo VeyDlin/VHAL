@@ -244,10 +244,12 @@ public:
 	using PortStates = typename PortStatesOf<typename Builder::PortTuple, packetBytes, built.settings.countDrops, built.settings.highWater>::type;
 	template<std::size_t Port>
 	using HopTypeOf = typename Detail::HopPick<Stack, PortStates, Port, hasPorts>::type;
-	// The route table of a chain with ports (design 4.2). Its addresses have the width of the chain's address block.
+	// The route table of a chain with ports (design 4.2). Its addresses have the width of the chain's address block, and its idle time
+	// is the builder's milliseconds in the clock's microseconds.
 	static constexpr std::size_t routeCount = built.settings.routeCount;
 	static constexpr bool hasRoutes = routeCount > 0;
-	using RouteTable = VUB::Routes<Builder::AddressWidth(), routeCount, built.settings.routeIdleMs>;
+	static constexpr uint32 routeIdleUs = static_cast<uint32>(static_cast<uint64>(built.settings.routeIdleMs) * 1000);
+	using RouteTable = VUB::Routes<Builder::AddressWidth(), routeCount, routeIdleUs>;
 	// The receive walk of a packet starts at the lowest block of the chain: on a stack with ports, that is the address, the last block.
 	static constexpr std::size_t receiveStart = hasPorts ? count : (streamLink ? (count >= 2 ? count - 2 : 0) : (count >= 1 ? count - 1 : 0));
 	static constexpr std::size_t sendQueue = Chain::sendQueue;
