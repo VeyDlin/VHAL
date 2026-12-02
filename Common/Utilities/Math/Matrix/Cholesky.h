@@ -17,6 +17,10 @@ private:
 public:
 	// The factors, with the status returned directly: ok, or singular when a diagonal value is not positive. This form is a constant
 	// expression, so a builder that inverts a matrix at compile time uses it; Factor returns the same result in a Result.
+	//
+	// The loop is written out here rather than shared with Factor: a shared core, whether a free function of the decomposition or a
+	// member, changes the code that the Result path generates, by 12 bytes in the Arm inverse kinematics. The two forms are kept as they
+	// are for the size of their users.
 	static constexpr ResultStatus Factor(const Matrix<N, N, T>& input, CholeskyDecomposition& decomposition) {
 		for (std::size_t column = 0; column < N; column++) {
 			T diagonal = input(column, column);
@@ -47,9 +51,27 @@ public:
 
 	static Result<CholeskyDecomposition, ResultStatus> Factor(const Matrix<N, N, T>& input) {
 		CholeskyDecomposition decomposition;
-		const ResultStatus status = Factor(input, decomposition);
-		if (status != ResultStatus::ok) {
-			return status;
+		for (std::size_t column = 0; column < N; column++) {
+			T diagonal = input(column, column);
+			for (std::size_t inner = 0; inner < column; inner++) {
+				diagonal -= decomposition.lower(column, inner) * decomposition.lower(column, inner);
+			}
+
+			// The negated comparison also rejects a NaN.
+			if (!(diagonal > T{0})) {
+				return ResultStatus::singular;
+			}
+
+			T root = SquareRoot(diagonal);
+			decomposition.lower(column, column) = root;
+			for (std::size_t row = column + 1; row < N; row++) {
+				T value = input(row, column);
+				for (std::size_t inner = 0; inner < column; inner++) {
+					value -= decomposition.lower(row, inner) * decomposition.lower(column, inner);
+				}
+
+				decomposition.lower(row, column) = value / root;
+			}
 		}
 
 		return decomposition;
