@@ -520,6 +520,73 @@ void TestForwardToFullQueueCountsQueueFull() {
 }
 
 
+// A packet link that records the order in which the ports of one stack sent, so the rotation of design 4.5 is visible.
+struct OrderedLink {
+	static constexpr VUB::LinkTraits traits = VUB::LinkTraits().Framed().MaxPacket(64).FullDuplex();
+
+
+	ResultStatus Send(std::span<const uint8> packet) {
+		(void)packet;
+		if (sentCount < sentOrder.size()) {
+			sentOrder[sentCount] = id;
+		}
+
+		sentCount++;
+		return ResultStatus::ok;
+	}
+
+
+	inline static std::array<uint8, 8> sentOrder{};
+	inline static std::size_t sentCount = 0;
+	uint8 id = 0;
+};
+
+
+// Two ports on ordered links, no route table, no link state: an own packet with no route goes to both ports.
+using OrderedPortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.Address<VUB::Address<1, 4>>()
+		.Port<+[] {
+			return VUB::Hop().Link<OrderedLink>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<OrderedLink>();
+		}>()
+		.MaxPayload(16)
+		.OnReceive<&PortsReceive>();
+}>;
+
+
+// The ports take turns: the cursor advances on each Process, and the egress starts at the port it names, so two queued packets leave in
+// the turn of design 4.5 rather than always in port order.
+void TestThePortsTakeTurnsToSend() {
+	ResetPortsState();
+	OrderedLink first;
+	first.id = 0;
+	OrderedLink second;
+	second.id = 1;
+	OrderedLink::sentCount = 0;
+	OrderedPortsStack stack(first, second);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	SIM_EXPECT(stack.Peers().Add(VUB::Node<1>{{0x05}}).IsOk());
+
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	const std::array<uint8, 1> payload{0xE5};
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	SIM_EXPECT(OrderedLink::sentCount == 2);
+	SIM_EXPECT(OrderedLink::sentOrder[0] == 1);
+	SIM_EXPECT(OrderedLink::sentOrder[1] == 0);
+
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	SIM_EXPECT(OrderedLink::sentCount == 4);
+	SIM_EXPECT(OrderedLink::sentOrder[2] == 0);
+	SIM_EXPECT(OrderedLink::sentOrder[3] == 1);
+}
+
+
 // An unknown unicast from port 0 (0x07 is in no table and no route) goes to every port except the arrival port, so port 1 gets it and
 // port 0 does not (row 8, 4.3 step 2). The count is lowered by one on the copy.
 void TestUnknownUnicastSkipsTheArrivalPort() {
@@ -613,6 +680,7 @@ int main() {
 	TestApplicationSendWithEveryPortDown();
 	TestForwardToDownPortCountsLinkDown();
 	TestForwardToFullQueueCountsQueueFull();
+	TestThePortsTakeTurnsToSend();
 	TestUnknownUnicastSkipsTheArrivalPort();
 	TestBroadcastIsDeliveredAndCopiedToEveryOtherPort();
 	TestOwnPacketToALearnedPeerLeavesOnItsPort();

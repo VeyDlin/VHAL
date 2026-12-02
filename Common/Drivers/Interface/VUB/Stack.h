@@ -461,9 +461,10 @@ public:
 			SampleLink<0>(now);
 		}
 
-		// A stack with ports takes the packets of each port in port order (the rotation of design 4.5 comes later); a stack without them has one hop.
+		// A stack with ports takes the packets and sends in the rotating order of design 4.5; a stack without them has one hop.
 		if constexpr (hasPorts) {
-			DrainPorts(std::make_index_sequence<portCount>{});
+			portCursor.Get() = static_cast<uint8>((static_cast<std::size_t>(portCursor.Get()) + 1) % portCount);
+			DrainPortsRotating(std::make_index_sequence<portCount>{});
 		} else if constexpr (streamLink) {
 			DrainRing<0>(now);
 		} else {
@@ -489,17 +490,30 @@ public:
 		}
 
 		if constexpr (hasPorts) {
-			EgressPorts(now, std::make_index_sequence<portCount>{});
+			EgressPortsRotating(now, std::make_index_sequence<portCount>{});
 		} else {
 			Egress(now);
 		}
 	}
 
 
-	// The receive of each port, and the egress of each port, in port order.
+	// The receive of each port, and the egress of each port, in the rotating order of design 4.5: one cursor advances on each Process, and
+	// each port takes its turn from there, so no port waits for another port's whole queue.
 	template<std::size_t... Index>
-	void DrainPorts(std::index_sequence<Index...>) {
-		(DrainQueue<Index>(), ...);
+	void DrainPortsRotating(std::index_sequence<Index...>) {
+		for (std::size_t offset = 0; offset < portCount; offset++) {
+			const std::size_t port = (static_cast<std::size_t>(portCursor.Get()) + offset) % portCount;
+			((port == Index ? DrainQueue<Index>() : void()), ...);
+		}
+	}
+
+
+	template<std::size_t... Index>
+	void EgressPortsRotating(uint32 now, std::index_sequence<Index...>) {
+		for (std::size_t offset = 0; offset < portCount; offset++) {
+			const std::size_t port = (static_cast<std::size_t>(portCursor.Get()) + offset) % portCount;
+			((port == Index ? Egress<Index>(now) : void()), ...);
+		}
 	}
 
 
@@ -529,12 +543,6 @@ public:
 		if constexpr (HopTypeOf<Port>::hasLinkState) {
 			ApplyConnection<Port>(now, false, HopOf<Port>().linkRecord.Get().linkUp);
 		}
-	}
-
-
-	template<std::size_t... Index>
-	void EgressPorts(uint32 now, std::index_sequence<Index...>) {
-		(Egress<Index>(now), ...);
 	}
 
 
@@ -796,6 +804,8 @@ private:
 	// The failures of a forwarded copy (design 4.6). Only a chain with ports and CountDrops() keeps them; a chain without ports forwards
 	// nothing, and its Drops() reports zeros there.
 	[[no_unique_address]] State<hasPorts && countDrops, ForwardCounts, 21> forwardCounts;
+	// The port the next Process starts its receive and egress from (design 4.5). A chain without ports keeps none.
+	[[no_unique_address]] State<hasPorts, uint8, 22> portCursor;
 
 
 	// Whether the storage of the stack itself is ready. A storage that is not built has no memory to lack, and is ready.

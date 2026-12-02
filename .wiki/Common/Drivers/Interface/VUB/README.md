@@ -104,7 +104,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `Memory<Policy>()` | where the stack's buffers are kept: `Memory::Inside`, or `Memory::FromHeap<heap>` (see [Memory](#memory)); one step per stack | `Memory::Inside` | in the stack object, or in the heap with `FromHeap` |
 | `CountDrops()` | the drop counters and `Drops()` (see [Drop counters](#drop-counters)) | off | 16 bytes: eight 16-bit counters |
 | `HighWater()` | the highest fill of the receive ring and of the control queue, for a layer that reads them (see [Counters](#counters-usescounters-counted-and-highwater)) | off | 2 bytes |
-| `PerProcess(packets)` | the most packets one `Process` call sends | 8 | none |
+| `PerProcess(packets)` | the most packets one `Process` call sends; with ports, each port sends up to this many | 8 | none |
 | `Clock<&Fn>()` | the clock, a function returning microseconds as `uint32` | required when a block uses time | none |
 | `OnReceive<&Fn>()` | the receive handler, `void(const VUB::Meta&, std::span<const uint8>)` | required | none |
 | `WhileDown(policy)` | what the packets do while the connection is down: `VUB::Down::Wait` or `VUB::Down::Fail` (see [Link state](#link-state)) | `Wait` | none; `Fail` needs a link that reports its state or a layer that reports its peer |
@@ -394,6 +394,10 @@ An own packet goes out on the ports that are up: a control packet on every up po
 application packet on its route's port, or on every up port when it has no route, is a broadcast or a mask. When no port of that set is up,
 a control packet is skipped, and an application packet waits on port 0 under `Down::Wait` or is refused `noConnection` under `Down::Fail`.
 The admission is all or nothing: when a port that would take a copy has no room, the send returns `busy` and nothing is queued.
+
+The ports take turns: one cursor advances on each `Process`, the ports are drained from it in their order, and the egress starts there
+too, so two busy ports do not always put the same port first. Each port sends at most `PerProcess` packets in one `Process`, so a node
+with two ports sends up to twice `PerProcess`.
 
 ### The trust model
 
