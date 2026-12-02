@@ -614,9 +614,21 @@ public:
 	}
 
 
-	// A copy of the counters. Present only when the stack counts its drops (CountDrops()).
-	// On a stack with ports the counts of every hop are summed (design H12). A stack without ports has one hop: its own counts.
-	DropCounters Drops() const requires (countDrops) {
+	// A copy of the counters. Present only when the stack counts its drops (CountDrops()). The forwarding counters are beside the drop
+	// counters and are zero on a chain that cannot forward.
+	DropReport Drops() const requires (countDrops) {
+		DropReport report;
+		static_cast<DropCounters&>(report) = DropCountersSnapshot();
+		if constexpr (hasPorts) {
+			report.forward = forwardCounts.Get();
+		}
+
+		return report;
+	}
+
+
+	// The drop counters of the stack: the counts of every hop are summed (design H12). A stack without ports has one hop: its own counts.
+	DropCounters DropCountersSnapshot() const {
 		if constexpr (hasPorts) {
 			DropCounters total;
 			SumPortDrops(total, std::make_index_sequence<portCount>{});
@@ -781,6 +793,9 @@ private:
 	[[no_unique_address]] State<hopMembers && highWater, HighWaterState, 15> highWaterState;
 	// The routes of a chain with ports, keyed by address (design 4.2). A chain without a route table has none.
 	[[no_unique_address]] State<hasRoutes, RouteTable, 20> routes;
+	// The failures of a forwarded copy (design 4.6). Only a chain with ports and CountDrops() keeps them; a chain without ports forwards
+	// nothing, and its Drops() reports zeros there.
+	[[no_unique_address]] State<hasPorts && countDrops, ForwardCounts, 21> forwardCounts;
 
 
 	// Whether the storage of the stack itself is ready. A storage that is not built has no memory to lack, and is ready.
@@ -1093,14 +1108,17 @@ private:
 	}
 
 
-	// The fan-out at the address of a stack with ports (design 4.4). A control packet and a broadcast or mask packet go to every port; an
-	// application packet to a known destination goes to the port of its route, and to every port when the route is not known. The
-	// admission is all or nothing: the send queues of the target ports are checked before any copy is queued, so a busy port refuses the
-	// whole send and the caller keeps the packet. The copies are not counted here: the caller sees the status.
+	// The fan-out at the address of a stack with ports (design 4.4). A control packet goes to every port that is up; a down port is
+	// skipped and counted linkDown there. An application packet to a known destination goes to the port of its route; one whose route is
+	// not known, and a broadcast or a mask, goes to every port that is up. When no port of the set is up, a control packet is skipped
+	// everywhere, and an application packet waits on port 0 under Wait or is refused with noConnection under Fail. The admission is all
+	// or nothing: the send queues of the ports that take a copy are checked before any copy is queued, so a busy port refuses the whole
+	// send and the caller keeps the packet. The copies are not counted: the caller sees the status.
 	ResultStatus FanOut(std::span<const uint8> packet, const MetaType& meta, [[maybe_unused]] bool caller) {
+		const bool control = (meta.flags & Meta::ControlFlag) != 0;
 		std::size_t target = portCount;
 		if constexpr (hasRoutes) {
-			if ((meta.flags & Meta::ControlFlag) == 0 && meta.reach == Reach::own) {
+			if (!control && meta.reach == Reach::own) {
 				Result<std::span<const uint8>> address = AddressBlock().AddressOf(meta.peer);
 				if (address.IsOk()) {
 					Result<uint8> port = routes.Get().Find(address.Value(), ReadNow());
@@ -1111,12 +1129,37 @@ private:
 			}
 		}
 
-		if (!RoomOn(target, std::make_index_sequence<portCount>{})) {
+		const std::size_t up = CountUp(target, std::make_index_sequence<portCount>{});
+		if (up == 0) {
+			if (control) {
+				CountSkipped(target, std::make_index_sequence<portCount>{});
+				return ResultStatus::ok;
+			}
+
+			if (whileDown == Down::Fail) {
+				return ResultStatus::noConnection;
+			}
+
+			// Wait: one copy on port 0, which stays queued until the connection is up.
+			if (!RoomOn(0, false, std::make_index_sequence<portCount>{})) {
+				return ResultStatus::busy;
+			}
+
+			ResultStatus status = ResultStatus::ok;
+			StageEach(packet, meta.flags, 0, false, portCount, status, std::make_index_sequence<portCount>{});
+			return status;
+		}
+
+		if (control) {
+			CountSkipped(target, std::make_index_sequence<portCount>{});
+		}
+
+		if (!RoomOn(target, true, std::make_index_sequence<portCount>{})) {
 			return ResultStatus::busy;
 		}
 
 		ResultStatus status = ResultStatus::ok;
-		StageEach(packet, meta.flags, target, portCount, status, std::make_index_sequence<portCount>{});
+		StageEach(packet, meta.flags, target, true, portCount, status, std::make_index_sequence<portCount>{});
 		return status;
 	}
 
@@ -1127,10 +1170,37 @@ private:
 	}
 
 
+	// The ports of the target set that are up.
 	template<std::size_t... Index>
-	bool RoomOn(std::size_t target, std::index_sequence<Index...>) {
+	std::size_t CountUp(std::size_t target, std::index_sequence<Index...>) {
+		std::size_t up = 0;
+		((up += (IsTarget(target, Index) && PortLinkUp<Index>()) ? 1 : 0), ...);
+		return up;
+	}
+
+
+	// Counts each skipped control copy on a down port under linkDown there (design 4.4).
+	template<std::size_t... Index>
+	void CountSkipped(std::size_t target, std::index_sequence<Index...>) {
+		((IsTarget(target, Index) && !PortLinkUp<Index>() ? DropSkipped<Index>() : void()), ...);
+	}
+
+
+	// Counts a control copy skipped on a down port, under linkDown of that port.
+	template<std::size_t Port>
+	void DropSkipped() {
+		if constexpr (countDrops) {
+			CountDrop(HopOf<Port>().drops.Get().linkDown);
+		}
+	}
+
+
+	// Whether every port that will take a copy has room for it: a full send queue has none. With upOnly, a down port takes no copy and is
+	// not checked; a port without a queue sends in the call.
+	template<std::size_t... Index>
+	bool RoomOn(std::size_t target, bool upOnly, std::index_sequence<Index...>) {
 		bool room = true;
-		((room = room && (!IsTarget(target, Index) || HopRoom<Index>())), ...);
+		((room = room && (!IsTarget(target, Index) || (upOnly && !PortLinkUp<Index>()) || HopRoom<Index>())), ...);
 		return room;
 	}
 
@@ -1146,11 +1216,12 @@ private:
 	}
 
 
-	// Gives the packet to every target port except the skipped one: the arrival port of a forward (portCount skips none).
+	// Gives the packet to every target port except the skipped one, and with upOnly only to a port that is up. The arrival port of a
+	// forward is skipped; a fan-out from this node skips none (portCount).
 	template<std::size_t... Index>
-	void StageEach(std::span<const uint8> packet, uint8 flags, std::size_t target, std::size_t skip, ResultStatus& status,
+	void StageEach(std::span<const uint8> packet, uint8 flags, std::size_t target, bool upOnly, std::size_t skip, ResultStatus& status,
 		std::index_sequence<Index...>) {
-		((IsTarget(target, Index) && Index != skip ? StageInto<Index>(packet, flags, status) : void()), ...);
+		((IsTarget(target, Index) && Index != skip && (!upOnly || PortLinkUp<Index>()) ? StageInto<Index>(packet, flags, status) : void()), ...);
 	}
 
 
@@ -1369,7 +1440,7 @@ private:
 	StackCounters Snapshot() const {
 		StackCounters snapshot;
 		if constexpr (countDrops) {
-			snapshot.drops = Drops();
+			snapshot.drops = DropCountersSnapshot();
 		}
 
 		CollectReliable<0>(snapshot);
@@ -1618,6 +1689,7 @@ private:
 	template<std::size_t Port>
 	ResultStatus ForwardFrom(std::span<uint8> packet, const Arrival& read) {
 		AddressBlock().Forwarded(packet);
+		std::size_t target = portCount;
 		if (read.verdict == Verdict::forward && read.reach == Reach::own) {
 			if constexpr (hasRoutes) {
 				Result<uint8> port = routes.Get().Find(read.destination, ReadNow());
@@ -1627,16 +1699,76 @@ private:
 						return ResultStatus::invalidData;
 					}
 
-					ResultStatus status = ResultStatus::ok;
-					StageEach(packet, 0, port.Value(), Port, status, std::make_index_sequence<portCount>{});
-					return status;
+					target = port.Value();
 				}
 			}
 		}
 
 		ResultStatus status = ResultStatus::ok;
-		StageEach(packet, 0, portCount, Port, status, std::make_index_sequence<portCount>{});
+		ForwardEach<Port>(packet, target, status, std::make_index_sequence<portCount>{});
 		return status;
+	}
+
+
+	// Queues one copy of a forwarded packet on each target port, except the arrival port and the ports that are down. A port that is down
+	// under Fail takes no copy and counts forwardLinkDown; under Wait the copy waits in its queue like any other (design 4.3 step 3).
+	template<std::size_t ArrivalPort, std::size_t... Index>
+	void ForwardEach(std::span<const uint8> packet, std::size_t target, ResultStatus& status, std::index_sequence<Index...>) {
+		((IsTarget(target, Index) && Index != ArrivalPort ? ForwardTo<Index>(packet, status) : void()), ...);
+	}
+
+
+	template<std::size_t Port>
+	void ForwardTo(std::span<const uint8> packet, ResultStatus& status) {
+		if constexpr (HopTypeOf<Port>::sendQueued) {
+			// The packet is complete at the address level; a port's transforms are not built yet, so the copy is the packet itself.
+			if (packet.size() > PortMaxPacket<Port>()) {
+				CountForward(&ForwardCounts::forwardTooLong);
+				return;
+			}
+
+			if (!PortLinkUp<Port>() && whileDown == Down::Fail) {
+				CountForward(&ForwardCounts::forwardLinkDown);
+				return;
+			}
+
+			ResultStatus result = HopOf<Port>().control.Push(packet, 0);
+			NoteControlFill<Port>(result);
+			if (result == ResultStatus::busy) {
+				CountForward(&ForwardCounts::forwardQueueFull);
+			} else if (result != ResultStatus::ok) {
+				CountForward(&ForwardCounts::forwardTooLong);
+			}
+
+			if (status == ResultStatus::ok) {
+				status = result;
+			}
+		} else {
+			// A forwarding port always has a send queue (the builder's C-8 rule); a chain without one sends in the call.
+			ResultStatus result = SendDirect<Port>(packet, 0, false);
+			if (result == ResultStatus::busy) {
+				CountForward(&ForwardCounts::forwardQueueFull);
+			}
+
+			if (status == ResultStatus::ok) {
+				status = result;
+			}
+		}
+	}
+
+
+	// The largest packet the port's link takes.
+	template<std::size_t Port>
+	static constexpr std::size_t PortMaxPacket() {
+		return TraitsOf<typename HopTypeOf<Port>::LinkType>().maxPacket;
+	}
+
+
+	// Counts one failure of a forwarded copy (design 4.6). A chain without CountDrops or without ports keeps no forwarding counter.
+	void CountForward(uint16 ForwardCounts::*counter) {
+		if constexpr (hasPorts && countDrops) {
+			CountDrop(forwardCounts.Get().*counter);
+		}
 	}
 
 
@@ -2446,7 +2578,7 @@ private:
 				}
 
 				connected = HopOf<Port>().linkRecord.Get().connected;
-			} else if constexpr (hasLinkState) {
+			} else if constexpr (HopTypeOf<Port>::hasLinkState) {
 				if (!HopOf<Port>().linkRecord.Get().connected) {
 					return;
 				}

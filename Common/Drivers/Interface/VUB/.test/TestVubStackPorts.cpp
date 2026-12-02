@@ -92,6 +92,24 @@ using ReportingPortsStack = VUB::Stack<+[] {
 }>;
 
 
+// The same chain with the default Wait policy: an application packet sent while every port is down waits on port 0.
+using WaitingReportingPortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<VUB::Address<1, 4, true, true, true, true, 4>>()
+		.Routes(8)
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.MaxPayload(32)
+		.OnReceive<&PortsReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 // The two lines of the ports: the stack's end of each is its link, and the test drives the other end.
 struct PortLinkPair {
 	PacketLine first{VUB::Faults{}};
@@ -356,6 +374,152 @@ void TestPortDownClearsItsRoutes() {
 }
 
 
+// A control packet goes to the ports that are up only: a down port is skipped and counted linkDown on that port (design 4.4).
+void TestControlPacketSkipsADownPort() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	ReportingPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	SIM_EXPECT(stack.Peers().Add(VUB::Node<1>{{0x05}}).IsOk());
+	stack.Process();
+
+	second.SetLinkUp(false);
+	testNowUs = 100;
+	stack.Process();
+
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	meta.flags = VUB::Meta::ControlFlag;
+	const std::array<uint8, 1> payload{0xE5};
+	first.a.StartRound(4);
+	second.a.StartRound(4);
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	PortsSink atFirst;
+	PortsSink atSecond;
+	first.DeliverToB(atFirst);
+	second.DeliverToB(atSecond);
+	SIM_EXPECT(atFirst.packetCount == 1);
+	SIM_EXPECT(atSecond.packetCount == 0);
+	SIM_EXPECT(stack.Drops().linkDown == 1);
+	SIM_EXPECT(stack.Drops().forward.forwardLinkDown == 0);
+}
+
+
+// An application packet with every port down waits on port 0 under Wait, and is refused with noConnection under Fail (design 4.4).
+void TestApplicationSendWithEveryPortDown() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	WaitingReportingPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	SIM_EXPECT(stack.Peers().Add(VUB::Node<1>{{0x05}}).IsOk());
+	stack.Process();
+
+	first.SetLinkUp(false);
+	second.SetLinkUp(false);
+	testNowUs = 100;
+	stack.Process();
+
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	const std::array<uint8, 1> payload{0xE5};
+	first.a.StartRound(4);
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	PortsSink atFirst;
+	first.DeliverToB(atFirst);
+	SIM_EXPECT(atFirst.packetCount == 0);
+
+	// Port 0 comes back: the copy that waited on it goes out.
+	first.SetLinkUp(true);
+	testNowUs = 200;
+	first.a.StartRound(4);
+	stack.Process();
+	first.DeliverToB(atFirst);
+	SIM_EXPECT(atFirst.packetCount == 1);
+
+	// The same with Fail: no port up is noConnection, and nothing is queued.
+	ResetPortsState();
+	ReportingPacketLine third{VUB::Faults{}};
+	ReportingPacketLine fourth{VUB::Faults{}};
+	ReportingPortsStack failing(third.a, fourth.a);
+	SIM_EXPECT(failing.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	SIM_EXPECT(failing.Peers().Add(VUB::Node<1>{{0x05}}).IsOk());
+	failing.Process();
+	third.SetLinkUp(false);
+	fourth.SetLinkUp(false);
+	testNowUs = 300;
+	failing.Process();
+	third.a.StartRound(4);
+	SIM_EXPECT(failing.Send(payload, meta) == ResultStatus::noConnection);
+	failing.Process();
+	PortsSink atThird;
+	third.DeliverToB(atThird);
+	SIM_EXPECT(atThird.packetCount == 0);
+}
+
+
+// A forwarded copy for a down port under Fail is not queued and counts forwardLinkDown (design 4.3 step 3, item D).
+void TestForwardToDownPortCountsLinkDown() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	ReportingPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	stack.Process();
+
+	// 0x05 is heard on port 1; then port 1 goes down and its route is cleared.
+	testNowUs = 1000;
+	const std::array<uint8, 5> fromFive{0x00, 0x04, 0x01, 0x05, 0xA1};
+	SIM_EXPECT(second.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed secondFeed{stack, 1};
+	second.DeliverToA(secondFeed);
+	stack.Process();
+	second.SetLinkUp(false);
+	testNowUs = 2000;
+	stack.Process();
+	PortsSink atSecond;
+	second.DeliverToB(atSecond);
+
+	// A packet from port 0 for 0x05 has no route now, so it is forwarded to port 1 only, the port it did not arrive on, and that port is
+	// down under Fail: the copy is counted and not queued.
+	testNowUs = 3000;
+	const std::array<uint8, 5> toFive{0x00, 0x04, 0x05, 0x02, 0xB2};
+	SIM_EXPECT(first.b.Send(toFive) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	first.DeliverToA(firstFeed);
+	stack.Process();
+	second.DeliverToB(atSecond);
+	SIM_EXPECT(atSecond.packetCount == 0);
+	SIM_EXPECT(stack.Drops().forward.forwardLinkDown == 1);
+	SIM_EXPECT(stack.Drops().forward.forwardTooLong == 0);
+	SIM_EXPECT(stack.Drops().forward.forwardQueueFull == 0);
+}
+
+
+// A forwarded copy whose target queue is full counts forwardQueueFull and is not queued (design 4.6). The queue holds one packet.
+void TestForwardToFullQueueCountsQueueFull() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	// Two unknown-destination packets from port 0 in one Process: the first copy fills port 1's queue, the second finds it full.
+	testNowUs = 1000;
+	const std::array<uint8, 5> unknown{0x00, 0x04, 0x07, 0x02, 0xC3};
+	SIM_EXPECT(ports.first.b.Send(unknown) == ResultStatus::ok);
+	SIM_EXPECT(ports.first.b.Send(unknown) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	stack.Process();
+	SIM_EXPECT(stack.Drops().forward.forwardQueueFull == 1);
+	SIM_EXPECT(stack.Drops().forward.forwardTooLong == 0);
+	SIM_EXPECT(stack.Drops().forward.forwardLinkDown == 0);
+}
+
+
 // An unknown unicast from port 0 (0x07 is in no table and no route) goes to every port except the arrival port, so port 1 gets it and
 // port 0 does not (row 8, 4.3 step 2). The count is lowered by one on the copy.
 void TestUnknownUnicastSkipsTheArrivalPort() {
@@ -445,6 +609,10 @@ int main() {
 	TestFreshRouteStaysUntilIdle();
 	TestPerPortLinkState();
 	TestPortDownClearsItsRoutes();
+	TestControlPacketSkipsADownPort();
+	TestApplicationSendWithEveryPortDown();
+	TestForwardToDownPortCountsLinkDown();
+	TestForwardToFullQueueCountsQueueFull();
 	TestUnknownUnicastSkipsTheArrivalPort();
 	TestBroadcastIsDeliveredAndCopiedToEveryOtherPort();
 	TestOwnPacketToALearnedPeerLeavesOnItsPort();

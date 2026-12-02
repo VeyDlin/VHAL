@@ -386,8 +386,14 @@ A full route table learns a new source only into an idle entry. When no entry is
 go out on every port that is up, as an unknown unicast does.
 
 A forwarder lowers a received packet's count to at most its own `TtlStart` before the hop, then forwards it with one less, so a header
-cannot buy more hops than the forwarder's configuration allows. The forwarding failures have their own counters, described under
-[drop counters](#drop-counters).
+cannot buy more hops than the forwarder's configuration allows. A forwarded copy goes to the ports the destination's route names, or to
+every port but the one it arrived on; a port that is down takes no copy under `Down::Fail` and takes it in its queue under `Down::Wait`.
+The forwarding failures have their own counters, described under [drop counters](#drop-counters).
+
+An own packet goes out on the ports that are up: a control packet on every up port, with each down port skipped and counted `linkDown`; an
+application packet on its route's port, or on every up port when it has no route, is a broadcast or a mask. When no port of that set is up,
+a control packet is skipped, and an application packet waits on port 0 under `Down::Wait` or is refused `noConnection` under `Down::Fail`.
+The admission is all or nothing: when a port that would take a copy has no room, the send returns `busy` and nothing is queued.
 
 ### The trust model
 
@@ -424,7 +430,17 @@ counters. A stack without `CountDrops()` keeps no counter, no code counts, and `
 | `transformError` | a transform's `Decode` returned an error, or its `Encode` failed for a packet with no caller (see below) |
 | `layerError` | a layer's `Take` returned an error, or a layer's `Add` or `Next` failed for a packet with no caller, or a layer's packet from `Process` was too long, or a packet it passed up with `Deliver` was too long |
 | `sendError` | the link or the framing refused a packet with an error other than `busy` |
-| `linkDown` | a packet queued when the connection went down under `VUB::Down::Fail`, or a byte of the receive ring that a down discarded |
+| `linkDown` | a packet queued when the connection went down under `VUB::Down::Fail`, a byte of the receive ring that a down discarded, or a control packet skipped on a down port |
+
+`Drops()` returns a `VUB::DropReport`: the drop counters above, with the forwarding counters beside them. A chain that cannot forward
+reports zeros there, and the health reply's `StackCounters` keeps the drop counters alone.
+
+| Forwarding counter | A forwarded copy dropped because |
+|---|---|
+| `forwardEncodeError` | a port's transforms refused the encode (a port has no transforms yet, so this stays zero until they are built) |
+| `forwardTooLong` | the encoded packet is longer than the port's link takes |
+| `forwardLinkDown` | the port was down under `Down::Fail`, so the copy was not queued |
+| `forwardQueueFull` | the port's control queue was full |
 
 A packet with no caller is one the stack makes itself: a bulk packet from a layer's `Next`, or a packet a layer sends from `Process`.
 When such a packet is refused, it is counted. A packet the application passes to `Send` is different: `Send` returns the failure to the
