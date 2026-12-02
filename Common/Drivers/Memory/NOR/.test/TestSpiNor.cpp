@@ -1,8 +1,11 @@
 #include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/NOR/IC/W25Q16JV.h>
+#include <Drivers/Memory/NOR/IC/W25Q64JV.h>
 #include <Drivers/Memory/NOR/IC/W25Q128JV.h>
 #include <Drivers/Memory/NOR/IC/W25M512JW.h>
 #include <Drivers/Interface/FlashBus/SpiFlashBus.h>
 #include "SimSpiNor.h"
+#include <array>
 #include <cstdio>
 #include <vector>
 
@@ -69,6 +72,9 @@ void ExpectNoBreach(const SimNorCounters& counters, int line) {
 	ExpectEqual(counters.accessWithoutDieSelect, 0, "accessWithoutDieSelect", line);
 	ExpectEqual(counters.dieSelectOnSingleDie, 0, "dieSelectOnSingleDie", line);
 	ExpectEqual(counters.badDieId, 0, "badDieId", line);
+	ExpectEqual(counters.threeByteAboveSixteenMb, 0, "threeByteAboveSixteenMb", line);
+	ExpectEqual(counters.modeCommands, 0, "modeCommands", line);
+	ExpectEqual(counters.unknownCommands, 0, "unknownCommands", line);
 }
 
 
@@ -176,6 +182,68 @@ void TestIdentify() {
 }
 
 
+// The named parts of this build: each fixture carries the datasheet's 9Fh bytes and the part's capacity, and Init and Identify read
+// them. The fixture's device ID is the ABh byte of the same table.
+void TestNamedParts() {
+	const SpiNorChip* parts[] = { &SpiNorIC::W25Q16JV, &SpiNorIC::W25Q64JV, &SpiNorIC::W25Q128JV };
+	const uint8 deviceIds[] = { 0x14, 0x16, 0x17 };
+	const uint64 capacities[] = { 2u * 1024u * 1024u, 8u * 1024u * 1024u, 16u * 1024u * 1024u };
+
+	for (uint32 index = 0; index < 3; index++) {
+		NOR_EQ(parts[index]->capacity, capacities[index]);
+
+		SimNorFixture fixture;
+		fixture.capacity = static_cast<uint32>(capacities[index]);
+		fixture.jedecId = parts[index]->jedecId;
+		fixture.deviceId = deviceIds[index];
+		fixture.timing = SimNorTiming::Typical();
+
+		SimSpiNor chip(fixture);
+		SpiFlashBus<SimSpiNor> bus(chip);
+		SpiNor<Address3>::Config config;
+		config.part = parts[index];
+		SpiNor<Address3> flash(bus, config);
+
+		NOR_EQ(flash.Init(), ResultStatus::ok);
+		NOR_EQ(flash.GetGeometry().capacity, capacities[index]);
+		NOR_EQ(flash.GetGeometry().dieCount, 1);
+
+		RawFlashIdentity identity;
+		NOR_EQ(flash.Identify(identity), ResultStatus::ok);
+		NOR_EQ(identity.manufacturer, parts[index]->jedecId[0]);
+		NOR_EQ(identity.memoryType, parts[index]->jedecId[1]);
+		NOR_EQ(identity.capacityCode, parts[index]->jedecId[2]);
+		NOR_EQ(identity.sfdpPresent, false);
+		NOR_NO_BREACH(chip);
+	}
+}
+
+
+// A fixture with an ID that is not the named part's is read and reported: the identity bytes are filled, and Init and Identify
+// return notRecognized. The bytes are the W25Q16JV IQ/JQ option's 9Fh answer (8.1.1, printed page 19).
+void TestUnknownIdFixture() {
+	SimNorFixture fixture;
+	fixture.capacity = static_cast<uint32>(SpiNorIC::W25Q16JV.capacity);
+	fixture.jedecId = std::array<uint8, 3>{ 0xEF, 0x40, 0x15 };
+	fixture.deviceId = 0x14;
+	fixture.timing = SimNorTiming::Typical();
+
+	SimSpiNor chip(fixture);
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q16JV;
+	SpiNor<Address3> flash(bus, config);
+
+	RawFlashIdentity identity;
+	NOR_EQ(flash.Identify(identity), ResultStatus::notRecognized);
+	NOR_EQ(identity.manufacturer, 0xEF);
+	NOR_EQ(identity.memoryType, 0x40);
+	NOR_EQ(identity.capacityCode, 0x15);
+	NOR_EQ(flash.Init(), ResultStatus::notRecognized);
+	NOR_EQ(flash.GetGeometry().capacity, 0);
+}
+
+
 // Erase, wait, program a page, wait, and read it back: the array holds the page, and no breach was sent.
 void TestEraseProgramRead() {
 	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
@@ -210,12 +278,13 @@ void TestProgramAcrossPageRefused() {
 	config.part = &SpiNorIC::W25Q128JV;
 	SpiNor<Address3> flash(bus, config);
 	NOR_EQ(flash.Init(), ResultStatus::ok);
+	uint32 commandsAfterInit = chip.Counters().commands;
 
 	std::vector<uint8> data(32, 0x00);
 	NOR_EQ(flash.Program(At(0xF0), data), ResultStatus::invalidParameter);
 	std::vector<uint8> none;
 	NOR_EQ(flash.Program(At(0x100), none), ResultStatus::invalidParameter);
-	NOR_EQ(chip.Counters().commands, 1);
+	NOR_EQ(chip.Counters().commands, commandsAfterInit);
 	NOR_NO_BREACH(chip);
 }
 
@@ -597,6 +666,97 @@ void TestBusNeverBeginsAsyncWrite() {
 }
 
 
+// A page program with no caller bound waits the part's page program maximum before the next access, so the read that follows
+// finds the part ready. The W25Q128JV maximum is 3 ms (9.6 AC Electrical Characteristics, tPP).
+void TestProgramWaitUsesPartMaximum() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Maximum()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	std::vector<uint8> page(256, 0x5A);
+	NOR_EQ(flash.Program(At(0), page), ResultStatus::ok);
+	uint64 before = System::GetMs();
+
+	std::vector<uint8> readBack(4, 0);
+	NOR_EQ(flash.Read(At(0), readBack), ResultStatus::ok);
+	NOR_EQ(System::GetMs() - before, 3);
+	NOR_EQ(readBack[0], 0x5A);
+	NOR_NO_BREACH(chip);
+}
+
+
+// A part left busy by an operation the driver did not start, as after an MCU reset during an erase, is waited for before the read.
+// The driver starts every access with a status read, so it does not send a command the part would ignore.
+void TestBusyPartFromBeforeResetWaits() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	// The model starts an erase on its own, as a previous run of the firmware would have.
+	chip.Continuous(true);
+	chip.WriteArray(std::array<uint8, 1>{ 0x06 }.data(), 1);
+	chip.Continuous(false);
+	std::array<uint8, 4> erase{ 0x20, 0x00, 0x00, 0x00 };
+	chip.Continuous(true);
+	chip.WriteArray(erase.data(), 4);
+	chip.Continuous(false);
+	NOR_EQ(chip.IsBusy(), true);
+
+	uint64 before = System::GetMs();
+	std::vector<uint8> data(4, 0);
+	NOR_EQ(flash.Read(At(0), data), ResultStatus::ok);
+	NOR_EQ(System::GetMs() - before >= 45, true);
+	NOR_EQ(chip.Counters().ignoredWhileBusy, 0);
+}
+
+
+// Power down waits for the operation the driver started, so the part never receives it while busy.
+void TestPowerDownWaitsForPending() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	uint64 before = System::GetMs();
+	NOR_EQ(flash.PowerDown(), ResultStatus::ok);
+	NOR_EQ(System::GetMs() - before >= 45, true);
+	NOR_EQ(chip.Counters().ignoredWhileBusy, 0);
+}
+
+
+// With CMP = 1 the block protect bits protect the complement of the table the driver decodes. Writes are notSupported, because the
+// protected region is not decoded, while reads stay available.
+void TestComplementProtectRefusesWrites() {
+	SimNorFixture fixture = W25Q128Fixture(SimNorTiming::Typical());
+	fixture.status2 = 0x40;
+	SimSpiNor chip(fixture);
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	uint32 before = chip.Counters().commands;
+	NOR_EQ(flash.Program(At(0), std::vector<uint8>{ 0x00 }), ResultStatus::notSupported);
+	NOR_EQ(flash.Erase(At(0)), ResultStatus::notSupported);
+	NOR_EQ(flash.EraseAll(), ResultStatus::notSupported);
+	NOR_EQ(chip.Counters().commands, before);
+
+	std::vector<uint8> data(1, 0);
+	NOR_EQ(flash.Read(At(0), data), ResultStatus::ok);
+	NOR_NO_BREACH(chip);
+}
+
+
 // A stacked part with any protection bit set is notSupported: its protection is per die and is not decoded.
 void TestStackedProtectionNotDecoded() {
 	SimNorFixture fixture = W25M512Fixture(SimNorTiming::Typical());
@@ -623,6 +783,8 @@ int main() {
 	TestInitArguments();
 	TestInitAboveSixteenMbRefused();
 	TestIdentify();
+	TestNamedParts();
+	TestUnknownIdFixture();
 	TestEraseProgramRead();
 	TestProgramAcrossPageRefused();
 	TestEraseAlignmentRefused();
@@ -642,7 +804,11 @@ int main() {
 	TestSingleDieSendsNoDieSelect();
 	TestStackedWaitsForPending();
 	TestProtectedRegionRefused();
+	TestComplementProtectRefusesWrites();
 	TestStackedProtectionNotDecoded();
+	TestProgramWaitUsesPartMaximum();
+	TestBusyPartFromBeforeResetWaits();
+	TestPowerDownWaitsForPending();
 	TestBusNeverBeginsAsyncWrite();
 
 	if (failureCount != 0) {

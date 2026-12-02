@@ -4,6 +4,7 @@
 # is data plus bss: a static block adapter shows its 4 KB buffer as RAM. The rows are the design's probes 1, 2, 3, 6, 9 and 10: the
 # contract alone, the driver on the plain bus, the adapter over the driver at 512 and at 4096 bytes, the 4-byte policy on a stacked
 # part, and the mass storage function over each block size. The second table is the sizeof of the RAM objects, read from the compiler.
+# The probe also checks that the raw and driver images link no block or mass storage symbol.
 #
 # The script prints a markdown table, then the sizeof table, then the toolchain. It prints the VHAL_SKIP marker and passes when the ARM
 # compiler is absent or older than GCC 14. It fails when a program does not build.
@@ -141,6 +142,35 @@ foreach(opt IN LISTS norSizeOptimisations)
         math(EXPR norSizeFailures "${norSizeFailures} + 1")
       endif()
     endforeach()
+
+    # Probe: a build of the raw contract alone, and one with the driver, links no block adapter or mass storage symbol. A user of
+    # those layers pays nothing for the adapter.
+    execute_process(
+      COMMAND "${VHAL_ARM_CXX}" -print-prog-name=nm
+      OUTPUT_VARIABLE norNm
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET)
+    if(norNm STREQUAL "" OR norNm STREQUAL "nm")
+      message("VHAL_SKIP: the nm of the ARM toolchain was not found: the no-block-symbol probe of ${cpu} was not run")
+    else()
+      foreach(row IN ITEMS raw spiNor3)
+        if("${norProgram_${row}}" STREQUAL "failed")
+          continue()
+        endif()
+
+        execute_process(
+          COMMAND "${norNm}" -C "${VHAL_WORK_DIR}/${row}-Os-${cpu}.elf"
+          RESULT_VARIABLE norNmResult
+          OUTPUT_VARIABLE norNmOut
+          ERROR_QUIET)
+        if(NOT norNmResult EQUAL 0)
+          message(FATAL_ERROR "${norNm} could not read the ${row} image of ${cpu}")
+        endif()
+        if(norNmOut MATCHES "RawFlashBlockDevice|MscFunction")
+          message(FATAL_ERROR "The ${row} image of ${cpu} links a block adapter or mass storage symbol")
+        endif()
+      endforeach()
+    endif()
   endforeach()
 endforeach()
 

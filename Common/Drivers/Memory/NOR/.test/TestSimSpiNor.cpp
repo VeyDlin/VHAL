@@ -350,6 +350,16 @@ void TestJedecId() {
 }
 
 
+// Status register 2 comes from the fixture: the CMP bit is bit 6 of the byte.
+void TestStatusRegister2() {
+	SimNorFixture fixture = Chip(1024 * 1024, SimNorTiming::Typical());
+	fixture.status2 = 0x42;
+	SimSpiNor chip(fixture);
+	std::vector<uint8> status = ReadWindow(chip, std::vector<uint8>{ 0x35 }, 1);
+	SIM_EQ(status[0], 0x42);
+}
+
+
 // The mode commands and the extended address register are counted, and they change nothing.
 void TestModeCommandsCounted() {
 	SimSpiNor chip(Chip(1024 * 1024, SimNorTiming::Typical()));
@@ -547,6 +557,7 @@ int main() {
 	TestPowerDown();
 	TestResetSequence();
 	TestJedecId();
+	TestStatusRegister2();
 	TestModeCommandsCounted();
 	TestThreeByteAboveSixteenMb();
 	TestAddressBeyondCapacity();

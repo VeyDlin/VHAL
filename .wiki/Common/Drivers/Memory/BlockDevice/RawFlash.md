@@ -64,7 +64,7 @@ ResultStatus WriteBlock(RawFlashBlockDevice& disk, uint32 block, std::span<const
 
 ## Waits
 
-The erase and program waits are the part's datasheet maxima, given in `RawFlashBlockDevice::Config`: `eraseTimeoutMs` (400 for a 4 KB erase) and `programTimeoutMs` (the page program maximum; 5 for the W25M512JW, and the caller's to set for a part whose maximum is not read). A timeout returns `timeout` from the call.
+The erase and program waits are the part's datasheet maxima, given in `RawFlashBlockDevice::Config`: `eraseTimeoutMs` (400 for a 4 KB erase) and `programTimeoutMs` (the page program maximum; 3 for the W25Q family and 5 for the W25M512JW, and the caller's to set for a part whose maximum is not read). A timeout returns `timeout` from the call.
 
 ## Limits
 

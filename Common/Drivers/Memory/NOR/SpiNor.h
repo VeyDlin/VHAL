@@ -11,8 +11,8 @@
 
 // The address policies of the driver. Address3 is the 3-byte opcode set, for parts up to 16 MiB. Address4 is the dedicated 4-byte
 // opcode set, for parts above 16 MiB and up to 4 GiB; the driver never switches the address mode, so the 4-byte codes are the
-// ones the part lists for the 4-byte address instructions (W25M512JW Table 1, and the W25Q family's 4-byte set). A policy names a
-// part's class: Init refuses a part outside the policy's capacity range with notSupported.
+// ones the part lists for the 4-byte address instructions (W25Q256JV 8.1.2 Table 1 and 8.1.4 Table 3, and W25M512JW Table 1).
+// A policy names a part's class: Init refuses a part outside the policy's capacity range with notSupported.
 struct Address3 {
 	static constexpr uint8 addressBytes = 3;
 	static constexpr uint64 capacityFloor = 0;
@@ -62,6 +62,7 @@ public:
 private:
 	static constexpr uint8 opcodeWriteEnable = 0x06;
 	static constexpr uint8 opcodeReadStatus1 = 0x05;
+	static constexpr uint8 opcodeReadStatus2 = 0x35;
 	static constexpr uint8 opcodeReadId = 0x9F;
 	static constexpr uint8 opcodeSelectDie = 0xC2;
 	static constexpr uint8 opcodeChipErase = 0xC7;
@@ -78,6 +79,7 @@ private:
 	Config config;
 	RawFlashGeometry geometry;
 	bool operationPending = false;
+	bool complementProtect = false;
 	uint32 pendingBoundMs = 0;
 
 
@@ -111,6 +113,15 @@ public:
 			return ResultStatus::notRecognized;
 		}
 
+		uint8 status2 = 0;
+		status = ReadStatus2(status2);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// CMP reverses the block protect table. The driver decodes the default table only, so a part with CMP set takes no writes.
+		complementProtect = (status2 & 0x40) != 0;
+
 		geometry.capacity = config.part->capacity;
 		geometry.addressUnit = 1;
 		geometry.programSize = config.part->pageBytes;
@@ -127,8 +138,13 @@ public:
 
 	// The identity from 9Fh. notExist when no part answers, and notRecognized when the ID is not the named part's.
 	ResultStatus Identify(RawFlashIdentity& identity) override {
+		ResultStatus status = WaitPartReady();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		std::array<uint8, 3> id{};
-		ResultStatus status = ReadId(id);
+		status = ReadId(id);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -160,7 +176,7 @@ public:
 			return status;
 		}
 
-		status = WaitForPending();
+		status = WaitPartReady();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -213,7 +229,7 @@ public:
 			return status;
 		}
 
-		status = WaitForPending();
+		status = WaitPartReady();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -261,7 +277,7 @@ public:
 			return status;
 		}
 
-		status = WaitForPending();
+		status = WaitPartReady();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -304,7 +320,7 @@ public:
 			return status;
 		}
 
-		status = WaitForPending();
+		status = WaitPartReady();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -367,6 +383,11 @@ public:
 
 	// Power down (B9h). The part ignores everything but Wake until then.
 	ResultStatus PowerDown() {
+		ResultStatus status = WaitPartReady();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		return bus.Command(Opcode(opcodePowerDown));
 	}
 
@@ -381,7 +402,12 @@ public:
 
 	// Enable reset (66h) and reset (99h), back to back, then the reset time.
 	ResultStatus Reset() {
-		ResultStatus status = bus.Command(Opcode(opcodeEnableReset));
+		ResultStatus status = WaitPartReady();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = bus.Command(Opcode(opcodeEnableReset));
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -471,8 +497,13 @@ private:
 
 
 	// accessError when the range lies in a protected region. The protection of a stacked part is per die and is not decoded: any
-	// protection bit on it is notSupported.
+	// protection bit on it is notSupported. The complement table (CMP = 1) is not decoded either, so a part with it set takes no
+	// writes.
 	ResultStatus CheckWritable(uint64 start, uint64 length) {
+		if (complementProtect) {
+			return ResultStatus::notSupported;
+		}
+
 		uint8 status = 0;
 		ResultStatus result = ReadStatus1(status);
 		if (result != ResultStatus::ok) {
@@ -495,7 +526,12 @@ private:
 
 
 	// A chip erase is refused while any block protect bit is set: the part ignores it (the chip erase needs an unprotected array).
+	// The complement table is not decoded, so a part with it set takes no chip erase either.
 	ResultStatus CheckChipEraseAllowed() {
+		if (complementProtect) {
+			return ResultStatus::notSupported;
+		}
+
 		uint8 status = 0;
 		ResultStatus result = ReadStatus1(status);
 		if (result != ResultStatus::ok) {
@@ -511,19 +547,50 @@ private:
 	}
 
 
+	ResultStatus ReadStatus2(uint8& status) {
+		return bus.Read(Opcode(opcodeReadStatus2), std::span<uint8>(&status, 1));
+	}
+
+
 	ResultStatus WriteEnable() {
 		return bus.Command(Opcode(opcodeWriteEnable));
 	}
 
 
-	// The operation of the next command waits for the running one, up to the bound the caller set, or the part's maximum.
-	ResultStatus WaitForPending() {
-		if (!operationPending) {
-			return ResultStatus::ok;
+	// The BUSY bit of status 1. A status read is accepted while the part is busy, so the driver can always poll it.
+	bool StatusBusy() {
+		uint8 status = 0;
+		if (ReadStatus1(status) != ResultStatus::ok) {
+			return true;
 		}
 
-		uint32 bound = config.busyTimeoutMs != 0 ? config.busyTimeoutMs : pendingBoundMs;
-		return WaitReady(bound);
+		return (status & statusBusy) != 0;
+	}
+
+
+	// Waits for the part to be ready before a command. The bound is the caller's, if set, then the maximum of the operation this
+	// driver started, then the longest operation of the part, for a part left busy by a run before an MCU reset.
+	ResultStatus WaitPartReady() {
+		uint32 bound = config.busyTimeoutMs;
+		if (bound == 0) {
+			if (operationPending) {
+				bound = pendingBoundMs;
+			} else if (config.part != nullptr) {
+				bound = config.part->chipEraseMaxMs;
+			}
+		}
+
+		uint64 startMs = System::GetMs();
+		while (StatusBusy()) {
+			if (bound == 0 || Ticks::Exceeded(System::GetMs(), startMs, static_cast<uint64>(bound))) {
+				return ResultStatus::timeout;
+			}
+
+			System::DelayMs(1);
+		}
+
+		operationPending = false;
+		return ResultStatus::ok;
 	}
 
 

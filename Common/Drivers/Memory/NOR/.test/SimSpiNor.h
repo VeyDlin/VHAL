@@ -9,18 +9,19 @@
 // A host model of a serial NOR chip, on the window interface of the SPI fake: Continuous(true) opens a chip-select window,
 // WriteArray and ReadArray move bytes in it, and Continuous(false) closes it. The model parses the bytes as the chip does, and it
 // enforces the rules of the design (section 8.1). A breach is counted and has no effect on the array, so a test asserts that the
-// driver caused none. Busy times run on the simulated clock (VhalSim).
+// driver caused none. Busy times run on the simulated clock (VhalSim). The JEDEC ID is a fixture; the SFDP register is not
+// modeled, because its bytes are not yet sourced (rule 9).
 //
 // A stacked part (dieCount above 1) has equal dies. The active die is the one the last C2h selected (die 0 after power-up and
 // after a reset); a command's address is inside the active die, and the array holds each die in order. A breach of the die
 // rule is an access that no C2h preceded (accessWithoutDieSelect).
 //
-// Fixture values come from the test, not from a datasheet: the program time is a test value where the datasheet gives none. The
-// erase times of Typical() and Maximum() are the W25Q128JV AC table (read, sources.md).
+// The erase times of Typical() and Maximum() and the page program time are the W25Q128JV Rev I AC table (9.6, read in this
+// track, sources.md). A test that needs another time sets the field.
 
 
 struct SimNorTiming {
-	uint32 programMs = 3;               // Test value (tPP is blank in the W25Q128JV extract).
+	uint32 programMs = 3;               // Page program maximum (tPP, 9.6).
 	uint32 sectorEraseMs = 0;           // 4 KB erase (0x20 and 0x21).
 	uint32 block32EraseMs = 0;          // 32 KB erase (0x52).
 	uint32 block64EraseMs = 0;          // 64 KB erase (0xD8 and 0xDC).
@@ -54,7 +55,8 @@ struct SimNorTiming {
 struct SimNorFixture {
 	uint32 capacity = 0;
 	uint32 dieCount = 1;
-	uint8 protection = 0;               // The block protect bits of the status register: SEC (bit 6), TB (bit 5), BP2 to BP0 (bits 4 to 2).
+	uint8 protection = 0;               // The block protect bits of status register 1: SEC (bit 6), TB (bit 5), BP2 to BP0 (bits 4 to 2).
+	uint8 status2 = 0;                  // Status register 2: CMP is bit 6.
 	std::array<uint8, 3> jedecId{};
 	uint8 deviceId = 0;
 	SimNorTiming timing{};
@@ -95,6 +97,7 @@ private:
 	enum class Kind : uint8 {
 		None,
 		Status,
+		Status2,
 		JedecId,
 		ReleaseId,
 		DieSelect,
@@ -341,6 +344,10 @@ private:
 				kind = Kind::Status;
 				break;
 
+			case 0x35:
+				kind = Kind::Status2;
+				break;
+
 			case 0x9F:
 				kind = Kind::JedecId;
 				break;
@@ -585,6 +592,9 @@ private:
 		switch (kind) {
 			case Kind::Status:
 				return Status1();
+
+			case Kind::Status2:
+				return fixture.status2;
 
 			case Kind::JedecId: {
 				uint8 value = fixture.jedecId[idIndex % 3];
