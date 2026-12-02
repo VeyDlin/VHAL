@@ -72,6 +72,26 @@ using IdlePortsStack = VUB::Stack<+[] {
 }>;
 
 
+// The same chain with ports that report their link state, as a USB link does: each port's state is sampled and applied on its own, and
+// WhileDown(Fail) is allowed because the ports can see a link go down (design 4.7).
+using ReportingPortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<VUB::Address<1, 4, true, true, true, true, 4>>()
+		.Routes(8)
+		.WhileDown(VUB::Down::Fail)
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.MaxPayload(32)
+		.OnReceive<&PortsReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 // The two lines of the ports: the stack's end of each is its link, and the test drives the other end.
 struct PortLinkPair {
 	PacketLine first{VUB::Faults{}};
@@ -272,6 +292,70 @@ void TestFreshRouteStaysUntilIdle() {
 }
 
 
+// Each port has its own link state: taking the link of port 1 down leaves port 0 up, counts the fall once on port 1, and the state comes
+// back when the link does (design 4.7).
+void TestPerPortLinkState() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	ReportingPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	stack.Process();
+	SIM_EXPECT(stack.LinkUp<0>());
+	SIM_EXPECT(stack.LinkUp<1>());
+
+	second.SetLinkUp(false);
+	testNowUs = 100;
+	stack.Process();
+	SIM_EXPECT(stack.LinkUp<0>());
+	SIM_EXPECT(!stack.LinkUp<1>());
+	SIM_EXPECT(stack.LinkDowns<1>() == 1);
+	SIM_EXPECT(stack.LinkDowns<0>() == 0);
+
+	second.SetLinkUp(true);
+	testNowUs = 200;
+	stack.Process();
+	SIM_EXPECT(stack.LinkUp<1>());
+}
+
+
+// A link that goes down takes the routes of its port with it (design 4.7): an own packet for the peer, whose route was on the down port,
+// now goes to every port that is up, so port 0 gets it, which it did not while the route lived on port 1.
+void TestPortDownClearsItsRoutes() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	ReportingPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	stack.Process();
+
+	// 0x05 is heard on port 1: its route is learned there.
+	testNowUs = 1000;
+	const std::array<uint8, 5> fromFive{0x00, 0x04, 0x01, 0x05, 0xA1};
+	SIM_EXPECT(second.b.Send(fromFive) == ResultStatus::ok);
+	PortsFeed secondFeed{stack, 1};
+	second.DeliverToA(secondFeed);
+	stack.Process();
+
+	// The link of port 1 goes down, and Process clears the route.
+	second.SetLinkUp(false);
+	testNowUs = 2000;
+	stack.Process();
+	SIM_EXPECT(!stack.LinkUp<1>());
+
+	VUB::AddressMeta meta;
+	meta.peer = 0;
+	const std::array<uint8, 1> payload{0xE5};
+	first.a.StartRound(4);
+	second.a.StartRound(4);
+	SIM_EXPECT(stack.Send(payload, meta) == ResultStatus::ok);
+	stack.Process();
+	PortsSink atFirst;
+	first.DeliverToB(atFirst);
+	SIM_EXPECT(atFirst.packetCount == 1);
+}
+
+
 // An unknown unicast from port 0 (0x07 is in no table and no route) goes to every port except the arrival port, so port 1 gets it and
 // port 0 does not (row 8, 4.3 step 2). The count is lowered by one on the copy.
 void TestUnknownUnicastSkipsTheArrivalPort() {
@@ -359,6 +443,8 @@ int main() {
 	TestRoutedPacketArrivesOnTheLearnedPortOnly();
 	TestForwardClampsCountToTheNodesStart();
 	TestFreshRouteStaysUntilIdle();
+	TestPerPortLinkState();
+	TestPortDownClearsItsRoutes();
 	TestUnknownUnicastSkipsTheArrivalPort();
 	TestBroadcastIsDeliveredAndCopiedToEveryOtherPort();
 	TestOwnPacketToALearnedPeerLeavesOnItsPort();

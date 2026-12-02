@@ -327,7 +327,9 @@ its state the answer is always true. A chain whose layers do not ask is unchange
 
 On a chain with an address block, the outbox also answers `outbox.LinkUp(peer)`: the state of the link that the peer's packets use. The
 delivery layer takes each record's link from it in `Process`, so a record whose link is down sends nothing while the other records go on.
-A chain with one link answers the state of that link for every peer. A chain without an address block has no `LinkUp(peer)`.
+A chain with one link answers the state of that link for every peer. A chain with ports answers the state of the port that the peer's
+route names, or whether any port is up when no route is known: a port samples and applies its own link state, and a link that goes down
+clears the routes of its port. `LinkUp()` answers whether any port's link is up. A chain without an address block has no `LinkUp(peer)`.
 
 - The connection is up when the link is up and no layer has declared the peer down. `LinkUp()` says so as of the last `Process`, and
   `LinkDowns()` counts the falls from up to down. Both exist only when the link reports or a layer reports its peer.

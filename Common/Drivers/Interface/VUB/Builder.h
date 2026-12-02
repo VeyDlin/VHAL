@@ -1074,9 +1074,26 @@ public:
 	}
 
 
-	// Whether the chain can ever tell that the connection is down: the link reports its state, or a layer reports its peer.
+	// Whether a port's hop link reports its state: a port takes the link of its own hop chain, not the chain's link (design 4.7).
+	template<typename Entry>
+	static constexpr bool PortReportsState() {
+		if constexpr (Entry::kind == BlockKind::port) {
+			return Entry::BlockType::Hop::ChainLinkTraits().reportsState;
+		} else {
+			return false;
+		}
+	}
+
+
+	static constexpr bool PortsReportState() {
+		return (false || ... || PortReportsState<Entries>());
+	}
+
+
+	// Whether the chain can ever tell that the connection is down: the link reports its state, a layer reports its peer, or a port's link
+	// reports its state.
 	static constexpr bool CanReportDown() {
-		return ChainLinkTraits().reportsState || PeersReport();
+		return ChainLinkTraits().reportsState || PeersReport() || PortsReportState();
 	}
 
 

@@ -244,6 +244,15 @@ public:
 	using PortStates = typename PortStatesOf<typename Builder::PortTuple, packetBytes, built.settings.countDrops, built.settings.highWater>::type;
 	template<std::size_t Port>
 	using HopTypeOf = typename Detail::HopPick<Stack, PortStates, Port, hasPorts>::type;
+	// Whether any port's hop reports its link state. A chain with ports has no link of its own, so the chain's own hasLinkState is false.
+	template<std::size_t... Index>
+	static constexpr bool AnyPortLinkState(std::index_sequence<Index...>) {
+		return (false || ... || HopTypeOf<Index>::hasLinkState);
+	}
+
+
+	// Whether a port of the chain reports its link state: a layer above the address asks the ports per peer (design 4.7).
+	static constexpr bool hasPortLinkState = hasPorts && AnyPortLinkState(std::make_index_sequence<(hasPorts ? portCount : 0)>{});
 	// The route table of a chain with ports (design 4.2). Its addresses have the width of the chain's address block, and its idle time
 	// is the builder's milliseconds in the clock's microseconds.
 	static constexpr std::size_t routeCount = built.settings.routeCount;
@@ -302,7 +311,7 @@ public:
 		}
 
 		if constexpr (linkReports) {
-			link->SetStateSink(StateSink(this, &Stack::ReportLinkThunk));
+			link->SetStateSink(StateSink(this, &Stack::template ReportLinkThunk<0>));
 		}
 
 		if constexpr (linkReceives) {
@@ -323,8 +332,37 @@ public:
 		, receiverDetach(link)
 		, blocks(MakeBlocks(std::make_index_sequence<count>{}))
 		, ports(links...) {
+		InitPorts(std::make_index_sequence<portCount>{});
 		if constexpr (wantsOwners) {
 			SetOwners<0>();
+		}
+	}
+
+
+	// Gives each port's link its state sink and its receiver, and starts a port that does not report its state as up, as the one-link
+	// constructor does.
+	template<std::size_t... Index>
+	void InitPorts(std::index_sequence<Index...>) {
+		(InitPort<Index>(), ...);
+	}
+
+
+	template<std::size_t Port>
+	void InitPort() {
+		auto& hop = HopOf<Port>();
+		if constexpr (HopTypeOf<Port>::hasLinkState) {
+			LinkRecord& record = hop.linkRecord.Get();
+			record.reportedUp = !HopTypeOf<Port>::linkReports;
+			record.linkUp = !HopTypeOf<Port>::linkReports;
+			record.connected = !HopTypeOf<Port>::linkReports;
+		}
+
+		if constexpr (HopTypeOf<Port>::linkReports) {
+			hop.link->SetStateSink(StateSink(this, &Stack::template ReportLinkThunk<Port>));
+		}
+
+		if constexpr (HopTypeOf<Port>::linkReceives) {
+			hop.link->SetReceiver(MakeReceiver<Port>());
 		}
 	}
 
@@ -417,7 +455,9 @@ public:
 			link->Poll(MakeReceiver());
 		}
 
-		if constexpr (hasLinkState) {
+		if constexpr (hasPorts) {
+			SamplePorts(now, std::make_index_sequence<portCount>{});
+		} else if constexpr (hasLinkState) {
 			SampleLink<0>(now);
 		}
 
@@ -437,7 +477,9 @@ public:
 			ExpirePeers(now);
 		}
 
-		if constexpr (hasLinkState) {
+		if constexpr (hasPorts) {
+			ApplyPorts(now, std::make_index_sequence<portCount>{});
+		} else if constexpr (hasLinkState) {
 			ApplyConnection<0>(now, false, HopOf<Port>().linkRecord.Get().linkUp);
 		}
 
@@ -458,6 +500,35 @@ public:
 	template<std::size_t... Index>
 	void DrainPorts(std::index_sequence<Index...>) {
 		(DrainQueue<Index>(), ...);
+	}
+
+
+	// Reads what each port's link reported, and applies the connection of each port after the layers have run (design 4.7).
+	template<std::size_t... Index>
+	void SamplePorts(uint32 now, std::index_sequence<Index...>) {
+		(SamplePort<Index>(now), ...);
+	}
+
+
+	template<std::size_t Port>
+	void SamplePort(uint32 now) {
+		if constexpr (HopTypeOf<Port>::hasLinkState) {
+			SampleLink<Port>(now);
+		}
+	}
+
+
+	template<std::size_t... Index>
+	void ApplyPorts(uint32 now, std::index_sequence<Index...>) {
+		(ApplyPort<Index>(now), ...);
+	}
+
+
+	template<std::size_t Port>
+	void ApplyPort(uint32 now) {
+		if constexpr (HopTypeOf<Port>::hasLinkState) {
+			ApplyConnection<Port>(now, false, HopOf<Port>().linkRecord.Get().linkUp);
+		}
 	}
 
 
@@ -586,16 +657,16 @@ public:
 
 
 	// Whether the stack is connected: the link is up and no layer has declared the peer down, as of the last Process. Present only when the
-	// link reports its state or a layer reports its peer.
+	// link of that port reports its state or a layer of its hop reports its peer.
 	template<std::size_t Port = 0>
-	bool LinkUp() const requires (hasLinkState) {
+	bool LinkUp() const requires (HopTypeOf<Port>::hasLinkState) {
 		return HopOf<Port>().linkRecord.Get().connected;
 	}
 
 
 	// How many times the connection went from up to down. Present only when LinkUp is.
 	template<std::size_t Port = 0>
-	uint16 LinkDowns() const requires (hasLinkState) {
+	uint16 LinkDowns() const requires (HopTypeOf<Port>::hasLinkState) {
 		return HopOf<Port>().linkRecord.Get().downs;
 	}
 
@@ -1599,6 +1670,52 @@ private:
 	}
 
 
+	// Whether one port's link is up. A port whose link cannot report is always up. The port's own state is the one Process sampled last.
+	template<std::size_t Port>
+	bool PortLinkUp() {
+		if constexpr (HopTypeOf<Port>::hasLinkState) {
+			return HopOf<Port>().linkRecord.Get().linkUp;
+		} else {
+			return true;
+		}
+	}
+
+
+	template<std::size_t... Index>
+	bool AnyPortLinkUp(std::index_sequence<Index...>) {
+		return (false || ... || PortLinkUp<Index>());
+	}
+
+
+	// Whether the port with a runtime index is up: a chain with ports picks the port by index at run time.
+	template<std::size_t... Index>
+	bool PortLinkUpAt(std::size_t port, std::index_sequence<Index...>) {
+		bool up = false;
+		((port == Index ? (up = PortLinkUp<Index>(), true) : false), ...);
+		return up;
+	}
+
+
+	// The link state of a peer: the state of the port its route names, or any port that is up when no route is known.
+	bool PeerLinkUp(uint8 peer) {
+		if constexpr (hasPorts) {
+			if constexpr (hasRoutes) {
+				Result<std::span<const uint8>> address = AddressBlock().AddressOf(peer);
+				if (address.IsOk()) {
+					Result<uint8> port = routes.Get().Find(address.Value(), ReadNow());
+					if (port.IsOk()) {
+						return PortLinkUpAt(port.Value(), std::make_index_sequence<portCount>{});
+					}
+				}
+			}
+
+			return AnyPortLinkUp(std::make_index_sequence<portCount>{});
+		} else {
+			return HopOf<0>().linkRecord.Get().linkUp;
+		}
+	}
+
+
 	// Takes the received bytes out of the ring, through the framing. A byte-stream link only. A framing that uses time gets each byte with
 	// its time, and is then polled with the time of this call, so a frame that ends in silence comes out.
 	template<std::size_t Port>
@@ -1752,13 +1869,15 @@ private:
 	}
 
 
-	// The link query of a layer. Only a layer that declares usesLinkState on a link that reports its state gets one; any other layer gets
-	// none, and its outbox answers that the link is up.
+	// The link query of a layer. Only a layer that declares usesLinkState on a chain with a reporting link, or with a port whose link reports,
+	// gets one; any other layer gets none, and its outbox answers that the link is up.
 	template<std::size_t Index>
 	static LinkFunction LinkFor() {
 		using Entry = std::tuple_element_t<Index, Tuple>;
 		if constexpr (linkReports && Entry::UsesLinkState()) {
 			return &Stack::LinkUpThunk;
+		} else if constexpr (hasPortLinkState && Entry::UsesLinkState()) {
+			return &Stack::PortsLinkUpThunk;
 		} else {
 			return nullptr;
 		}
@@ -1770,7 +1889,7 @@ private:
 	template<std::size_t Index>
 	static PeerLinkOf<MetaType> LinkPeerFor() {
 		using Entry = std::tuple_element_t<Index, Tuple>;
-		if constexpr (std::is_same_v<MetaType, AddressMeta> && linkReports && Entry::UsesLinkState()) {
+		if constexpr (std::is_same_v<MetaType, AddressMeta> && (linkReports || hasPortLinkState) && Entry::UsesLinkState()) {
 			return &Stack::LinkPeerThunk;
 		} else {
 			return {};
@@ -1878,10 +1997,11 @@ private:
 	}
 
 
-	// The link's state, as the link reports it. It only records the state; Process acts on it.
+	// The link's state of one port, as its link reports it. It only records the state; Process acts on it.
+	template<std::size_t Port = 0>
 	static void ReportLinkThunk(void* owner, bool up) {
 		Stack* self = static_cast<Stack*>(owner);
-		self->template HopOf<0>().linkRecord.Get().Report(up);
+		self->template HopOf<Port>().linkRecord.Get().Report(up);
 	}
 
 
@@ -1892,46 +2012,58 @@ private:
 	}
 
 
-	// The link state of a peer. A chain has one link so far, and the peer's packets use it: the state of LinkUpThunk.
-	static bool LinkPeerThunk(void* owner, uint8) {
-		return LinkUpThunk(owner);
+	// The same for a chain with ports: whether any of its ports is up. A chain without ports does not use it, so its code is not built there.
+	static bool PortsLinkUpThunk(void* owner) {
+		Stack* self = static_cast<Stack*>(owner);
+		return self->AnyPortLinkUp(std::make_index_sequence<portCount>{});
+	}
+
+
+	// The link state of a peer: the port its route names, or any port that is up when no route is known.
+	static bool LinkPeerThunk(void* owner, uint8 peer) {
+		Stack* self = static_cast<Stack*>(owner);
+		return self->PeerLinkUp(peer);
 	}
 
 
 	// The receiver of this stack, for a link that receives in an interrupt or is polled. Its functions are the stack's Feed and FeedPacket
-	// and its room, so a byte or a packet that does not fit counts as it does for the application.
+	// of that port, and its room, so a byte or a packet that does not fit counts as it does for the application.
+	template<std::size_t Port = 0>
 	Receiver MakeReceiver() {
 		if constexpr (streamLink) {
-			return Receiver(this, &Stack::ReceiveBytesThunk, nullptr, &Stack::RoomThunk);
+			return Receiver(this, &Stack::template ReceiveBytesThunk<Port>, nullptr, &Stack::template RoomThunk<Port>);
 		} else {
-			return Receiver(this, nullptr, &Stack::ReceivePacketThunk, &Stack::RoomThunk);
+			return Receiver(this, nullptr, &Stack::template ReceivePacketThunk<Port>, &Stack::template RoomThunk<Port>);
 		}
 	}
 
 
 	// Feeds the bytes of a byte-stream link through Feed, one by one.
+	template<std::size_t Port = 0>
 	static void ReceiveBytesThunk(void* owner, std::span<const uint8> bytes) {
 		Stack* self = static_cast<Stack*>(owner);
 		for (uint8 value : bytes) {
-			self->Feed(value);
+			self->template Feed<Port>(value);
 		}
 	}
 
 
 	// Feeds one packet of a packet link through FeedPacket.
+	template<std::size_t Port = 0>
 	static void ReceivePacketThunk(void* owner, std::span<const uint8> packet) {
 		Stack* self = static_cast<Stack*>(owner);
-		self->FeedPacket(packet);
+		self->template FeedPacket<Port>(packet);
 	}
 
 
 	// The room of the receive ring (a byte-stream link) or of the receive queue (a packet link).
+	template<std::size_t Port = 0>
 	static std::size_t RoomThunk(void* owner) {
 		Stack* self = static_cast<Stack*>(owner);
 		if constexpr (streamLink) {
-			return ReceiveRingFree(self->template HopOf<0>());
+			return ReceiveRingFree(self->template HopOf<Port>());
 		} else {
-			return static_cast<std::size_t>(receiveCapacity - self->template HopOf<0>().rxQueue.Count());
+			return static_cast<std::size_t>(receiveCapacity - self->template HopOf<Port>().rxQueue.Count());
 		}
 	}
 
@@ -1968,6 +2100,14 @@ private:
 		if (wentDown) {
 			record.connected = false;
 			CountDrop(record.downs);
+			if constexpr (hasRoutes) {
+				// A link that goes down takes the routes of its port with it, so the next arrival for the address learns another port at
+				// once (design 4.7). A peer that only went quiet does not: its port is still up.
+				if (fallen || !linkUpNow) {
+					routes.Get().PortDown(static_cast<uint8>(Port));
+				}
+			}
+
 			DropOnDown<Port>();
 			ResetFraming();
 			TellLayers<0>(false, now);
