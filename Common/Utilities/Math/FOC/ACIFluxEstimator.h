@@ -1,10 +1,10 @@
 #pragma once
 #include <VHAL.h>
 #include <cmath>
-#include <Utilities/Math/FOC/TurnTrig.h>
 #include <Utilities/Math/NumberRange.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/Trig.h>
+#include <Utilities/Math/TurnTrig.h>
 #include <numbers>
 
 
@@ -116,8 +116,8 @@ public:
 		using std::atan2;
 
 		// Calculate Sine and Cosine terms (the flux angle is in turns)
-		sinVal = FOC::TurnTrig::Sin<T>(out.thetaFlux);
-		cosVal = FOC::TurnTrig::Cos<T>(out.thetaFlux);
+		sinVal = TurnTrig::Sin<T>(out.thetaFlux);
+		cosVal = TurnTrig::Cos<T>(out.thetaFlux);
 
 		// Park transformation on the measured stator current
 		idsE = in.iqsS * sinVal + in.idsS * cosVal;
