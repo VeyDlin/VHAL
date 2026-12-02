@@ -905,6 +905,24 @@ public:
 	}
 
 
+	// Whether one port's link takes a packet of the chain's packet bound (design 4.8). The bound includes the address header, and a packet
+	// that a port forwards is no larger than it, so one check per port covers the sends and the forwards.
+	template<typename Entry>
+	static constexpr bool PortFits(const Settings& values) {
+		if constexpr (Entry::kind == BlockKind::port) {
+			using Hop = typename Entry::BlockType::Hop;
+			return PacketBound(values) <= Hop::ChainLinkTraits().maxPacket;
+		} else {
+			return true;
+		}
+	}
+
+
+	static constexpr bool PortsFit(const Settings& values) {
+		return (true && ... && PortFits<Entries>(values));
+	}
+
+
 	// Whether every block of this chain is a hop block: a link, a framing, a transform, or a layer that is hop-level (its hopLevel).
 	static constexpr bool HopBlocksOnly() {
 		return (true && ... && IsHopBlock<Entries>());
@@ -1179,6 +1197,8 @@ public:
 		Require<"VUB: a chain with Port blocks needs two to 16 of them: one link is written directly after the address">(
 			ports == 0 || (ports >= 2 && ports <= 16));
 		Require<"VUB: a port holds one packet link: a stream link, a transform or a framing in a port is not built yet">(PortsArePackets());
+		Require<"VUB: a packet is larger than the MaxPacket of a port's link: lower MaxPayload or the blocks' headers and growths">(
+			PortsFit(values));
 		Require<"VUB: Routes() needs two or more ports: a route is the port an address was heard on">(
 			values.routeCount == 0 || ports >= 2);
 		Require<"VUB: Routes() needs an address block: the route table is keyed by address">(values.routeCount == 0 || AddressCount() > 0);

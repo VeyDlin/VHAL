@@ -126,6 +126,26 @@ using OneLinkStates = typename VUB::PortStatesOf<typename OneHop::PortTuple, top
 static_assert(std::tuple_size_v<OneLinkStates> == 0);
 
 
+// The receive handler of the fitting chain below: every chain of the checks takes one.
+void FitReceive(const VUB::AddressMeta&, std::span<const uint8>) {
+}
+
+
+// A packet of exactly the port's MaxPacket builds: the payload of 59 and the address header of 5 (flags, count, destination, source and the
+// mask, which Broadcast reserves) are 64 bytes, the link's largest packet (design 4.8). The check is the one of each port, so it holds for both.
+constexpr auto fitPorts = VUB::Builder()
+	.MaxPayload(59)
+	.Address<VUB::Address<1, 4, true, true, true, true, 4>>()
+	.Port<+[] {
+		return VUB::Hop().Link<VUB::PacketEnd<64, 16>>();
+	}>()
+	.Port<+[] {
+		return VUB::Hop().Link<VUB::PacketEnd<64, 16>>();
+	}>()
+	.OnReceive<&FitReceive>();
+static_assert(decltype(fitPorts)::Check(fitPorts.settings));
+
+
 int main() {
 	TestPortsAreBlocks();
 	TestHopHoldsOneLink();
