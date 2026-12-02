@@ -26,7 +26,7 @@ An address is a `RawFlashAddress`: `unit` counts address units, and `offset` is 
 
 | Method | Does | Results |
 |--------|------|---------|
-| `Identify(identity)` | Reads the part's identity | `notExist` when no part answers, `notRecognized` when it answers and is unknown |
+| `Identify(identity)` | Reads the part's identity; this phase accepts named parts only and does not read SFDP | `notExist` when no part answers, `notRecognized` when it answers and is not the named part |
 | `Read(address, data)` | Reads `data.size()` bytes | `outOfRange` past the capacity |
 | `Program(address, data)` | Starts a program inside one program unit | `invalidParameter` across a unit edge. Ends with `WaitReady` |
 | `Erase(address)` | Starts the erase of one erase unit | `invalidParameter` unless the address starts the unit. Ends with `WaitReady` |

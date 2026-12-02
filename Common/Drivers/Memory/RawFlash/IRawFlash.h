@@ -27,7 +27,7 @@ struct RawFlashIdentity {
 	uint8 manufacturer = 0;
 	uint8 memoryType = 0;
 	uint8 capacityCode = 0;
-	bool sfdpPresent = false;
+	bool sfdpPresent = false;   // The part has an SFDP register. Phase 1 reads the JEDEC ID only, so a driver reports false.
 };
 
 
@@ -52,8 +52,8 @@ public:
 	virtual RawFlashGeometry GetGeometry() const = 0;
 
 
-	// Reads the identity from the part. notRecognized when the part answers but is not known and has no SFDP table.
-	// notExist when no part answers on the bus.
+	// Reads the identity from the part. Phase 1 accepts named parts only and does not read the SFDP table.
+	// notRecognized when the part answers but is not the named part, and notExist when no part answers on the bus.
 	virtual ResultStatus Identify(RawFlashIdentity& identity) = 0;
 
 
