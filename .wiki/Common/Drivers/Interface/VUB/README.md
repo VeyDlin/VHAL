@@ -337,7 +337,9 @@ clears the routes of its port. `LinkUp()` answers whether any port's link is up.
   a down, and it is counted.
 - On a change, `Process` does these, in this order: the framing's partial frame is reset (`Reset()`, when the framing has it); on a
   down, the bytes in the receive ring are discarded and counted under `linkDown`, and the frame being written is dropped (`Fail`) or
-  starts again from its first byte (`Wait`); each layer with an `OnLink(up, now)` is told, in chain order.
+  starts again from its first byte (`Wait`); each layer with an `OnLink(up, now)` is told, in chain order. A chain with ports gives the
+  layer `OnLink(port, up, now)` instead, so it can tell which port changed; a layer that takes only the form without the port is still
+  told, and a one-link chain keeps that form.
 - A peer that is down is not a link that is down. While the link is up and only the peer is down, the layers' own packets (from their
   `Process` or their outbox) still go out, so a layer can ping the peer and the peer can come back. The application's packets and the
   bulk packets wait. While the link is down, nothing goes out, the layers' packets included. Whole packets in the receive queue still go
@@ -769,7 +771,9 @@ struct LineFraming {
 };
 ```
 
-A layer with `OnLink(bool up, uint32 now)` is told of each change of the connection, in chain order, from `Process`. A layer that
+A layer with `OnLink(bool up, uint32 now)` is told of each change of the connection, in chain order, from `Process`. A layer of a chain
+with ports takes `OnLink(uint8 port, bool up, uint32 now)` instead, so it names the port that changed; a layer that takes only the form
+without the port is still told, with no port. A layer that
 declares `reportsPeer = true` may declare its peer down or up from its `Process`, with `outbox.SetPeer(up)`. The stack applies it after
 the layers have run, as a change of the connection. This layer declares its peer down when nothing has been heard for 1000
 microseconds:

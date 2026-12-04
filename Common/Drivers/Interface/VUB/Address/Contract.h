@@ -111,6 +111,14 @@ concept HasSetOwn = requires(Block& block, std::span<const uint8> own) {
 };
 
 
+// The optional member PortDown(port): the stack calls it when the link of that port goes down, ahead of clearing the port's routes
+// (design 4.7). A block without it compiles and pays nothing.
+template<typename Block>
+concept HasPortDown = requires(Block& block, uint8 port) {
+	block.PortDown(port);
+};
+
+
 // The peer table has 1 to 254 entries: 255 is the no-peer index. False when the block has no peerCount.
 template<typename Block>
 constexpr bool PeerCountInRange() {

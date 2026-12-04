@@ -2242,17 +2242,25 @@ private:
 		if (wentDown) {
 			record.connected = false;
 			CountDrop(record.downs);
-			if constexpr (hasRoutes) {
-				// A link that goes down takes the routes of its port with it, so the next arrival for the address learns another port at
-				// once (design 4.7). A peer that only went quiet does not: its port is still up.
-				if (fallen || !linkUpNow) {
+			if (fallen || !linkUpNow) {
+				if constexpr (hasAddress) {
+					// The block's optional hook (design 4.7, the contract's PortDown): this port's link went down. A block without the member
+					// compiles and keeps no code for it.
+					if constexpr (HasPortDown<std::remove_reference_t<decltype(AddressBlock())>>) {
+						AddressBlock().PortDown(static_cast<uint8>(Port));
+					}
+				}
+
+				if constexpr (hasRoutes) {
+					// A link that goes down takes the routes of its port with it, so the next arrival for the address learns another port at
+					// once (design 4.7). A peer that only went quiet does not: its port is still up.
 					routes.Get().PortDown(static_cast<uint8>(Port));
 				}
 			}
 
 			DropOnDown<Port>();
 			ResetFraming();
-			TellLayers<0>(false, now);
+			TellLayers<0, Port>(false, now);
 		}
 
 		if (next && !record.connected) {
@@ -2262,7 +2270,7 @@ private:
 			}
 
 			ResetFraming();
-			TellLayers<0>(true, now);
+			TellLayers<0, Port>(true, now);
 		}
 	}
 
@@ -2390,19 +2398,23 @@ private:
 	}
 
 
-	// Tells each layer that has an OnLink, in chain order, that the connection is up or down.
-	template<std::size_t Index>
+	// Tells each layer that has an OnLink, in chain order, that the connection is up or down. A chain with ports gives the port index, so a
+	// layer can tell which port changed; a layer of such a chain that takes only the old form without the port still works, and a one-link
+	// chain keeps the old form and its rows.
+	template<std::size_t Index, std::size_t Port = 0>
 	void TellLayers(bool up, uint32 now) {
 		if constexpr (Index < count) {
 			using Entry = std::tuple_element_t<Index, Tuple>;
 			if constexpr (Entry::kind == BlockKind::layer) {
 				using LayerType = typename Entry::BlockType;
-				if constexpr (requires(LayerType& layer, bool value, uint32 time) { layer.OnLink(value, time); }) {
+				if constexpr (hasPorts && requires(LayerType& layer, uint8 port, bool value, uint32 time) { layer.OnLink(port, value, time); }) {
+					std::get<Index>(blocks).OnLink(static_cast<uint8>(Port), up, now);
+				} else if constexpr (requires(LayerType& layer, bool value, uint32 time) { layer.OnLink(value, time); }) {
 					std::get<Index>(blocks).OnLink(up, now);
 				}
 			}
 
-			TellLayers<Index + 1>(up, now);
+			TellLayers<Index + 1, Port>(up, now);
 		}
 	}
 

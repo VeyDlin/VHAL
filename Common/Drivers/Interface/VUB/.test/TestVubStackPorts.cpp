@@ -110,6 +110,112 @@ using WaitingReportingPortsStack = VUB::Stack<+[] {
 }>;
 
 
+// An address block with the optional PortDown hook: the stack calls it when a port's link goes down. The built-in Address lacks the
+// member, so a chain on it keeps no code for the hook.
+class PortDownBlock : public VUB::Address<1, 4, true, true, true, true, 4> {
+public:
+	void PortDown(uint8 port) {
+		lastPort = port;
+		downCount++;
+	}
+
+
+	uint8 lastPort = 255;
+	uint32 downCount = 0;
+};
+
+
+static_assert(VUB::HasPortDown<PortDownBlock>);
+static_assert(!VUB::HasPortDown<VUB::Address<1, 4>>);
+
+
+// Two reporting ports on the block with the hook.
+using HookedPortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<PortDownBlock>()
+		.Routes(8)
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.MaxPayload(32)
+		.OnReceive<&PortsReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
+// A layer that records each OnLink it is told, with the port index of a chain with ports. Every layer of an addressed chain keeps state
+// per peer and resets a freed peer.
+template<typename MetaType>
+struct PortWatchOf {
+	static constexpr std::size_t header = 0;
+	static constexpr uint32 fingerprint = 0x50575448;
+	static constexpr bool usesTime = false;
+	static constexpr bool makesBulk = false;
+	static constexpr bool perPeer = true;
+
+
+	Result<std::size_t> Add(const VUB::Meta&, std::span<const uint8> in, std::span<uint8> out) {
+		for (std::size_t index = 0; index < in.size(); index++) {
+			out[index] = in[index];
+		}
+
+		return in.size();
+	}
+
+
+	Result<VUB::Taken> Take(const VUB::Meta&, std::span<const uint8>) {
+		return VUB::Taken{0, true};
+	}
+
+
+	void Process(uint32, const VUB::OutboxOf<MetaType>&) {
+	}
+
+
+	void OnLink(uint8 port, bool up, uint32) {
+		lastPort = port;
+		lastUp = up;
+		if (!up) {
+			downs++;
+		}
+	}
+
+
+	void ResetPeer(uint8) {
+	}
+
+
+	uint8 lastPort = 255;
+	bool lastUp = false;
+	uint32 downs = 0;
+};
+
+
+using PortWatch = PortWatchOf<VUB::AddressMeta>;
+
+
+// The watched chain: the layer above the address, two reporting ports below it.
+using WatchedPortsStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.Layer<PortWatch>()
+		.Address<VUB::Address<1, 4, true, true, true, true, 4>>()
+		.Routes(8)
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().Link<ReportingPacketEnd>();
+		}>()
+		.MaxPayload(32)
+		.OnReceive<&PortsReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 // The two lines of the ports: the stack's end of each is its link, and the test drives the other end.
 struct PortLinkPair {
 	PacketLine first{VUB::Faults{}};
@@ -587,6 +693,56 @@ void TestThePortsTakeTurnsToSend() {
 }
 
 
+// The address block's optional PortDown hook is told of a link down of each port, ahead of the routes of that port being cleared.
+void TestPortDownHookOfTheBlock() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	HookedPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	stack.Process();
+	SIM_EXPECT(stack.Find<PortDownBlock>().downCount == 0);
+
+	second.SetLinkUp(false);
+	testNowUs = 100;
+	stack.Process();
+	SIM_EXPECT(stack.Find<PortDownBlock>().downCount == 1);
+	SIM_EXPECT(stack.Find<PortDownBlock>().lastPort == 1);
+
+	first.SetLinkUp(false);
+	testNowUs = 200;
+	stack.Process();
+	SIM_EXPECT(stack.Find<PortDownBlock>().downCount == 2);
+	SIM_EXPECT(stack.Find<PortDownBlock>().lastPort == 0);
+}
+
+
+// A layer above the address is told of a port's change with that port's index, so a multi-port chain names the port that changed
+// (design 4.7); a one-link chain keeps OnLink(up, now) and its rows.
+void TestOnLinkCarriesThePortIndex() {
+	ResetPortsState();
+	ReportingPacketLine first{VUB::Faults{}};
+	ReportingPacketLine second{VUB::Faults{}};
+	WatchedPortsStack stack(first.a, second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+	stack.Process();
+	SIM_EXPECT(stack.Find<PortWatch>().downs == 0);
+
+	second.SetLinkUp(false);
+	testNowUs = 100;
+	stack.Process();
+	SIM_EXPECT(stack.Find<PortWatch>().downs == 1);
+	SIM_EXPECT(stack.Find<PortWatch>().lastPort == 1);
+	SIM_EXPECT(stack.Find<PortWatch>().lastUp == false);
+
+	first.SetLinkUp(false);
+	testNowUs = 200;
+	stack.Process();
+	SIM_EXPECT(stack.Find<PortWatch>().downs == 2);
+	SIM_EXPECT(stack.Find<PortWatch>().lastPort == 0);
+}
+
+
 // An unknown unicast from port 0 (0x07 is in no table and no route) goes to every port except the arrival port, so port 1 gets it and
 // port 0 does not (row 8, 4.3 step 2). The count is lowered by one on the copy.
 void TestUnknownUnicastSkipsTheArrivalPort() {
@@ -676,6 +832,8 @@ int main() {
 	TestFreshRouteStaysUntilIdle();
 	TestPerPortLinkState();
 	TestPortDownClearsItsRoutes();
+	TestPortDownHookOfTheBlock();
+	TestOnLinkCarriesThePortIndex();
 	TestControlPacketSkipsADownPort();
 	TestApplicationSendWithEveryPortDown();
 	TestForwardToDownPortCountsLinkDown();

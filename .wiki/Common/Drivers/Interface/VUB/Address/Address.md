@@ -2,7 +2,7 @@
 
 The address block sits between the layers above it and the hops below. It writes the header of each packet this node sends, reads the header of each packet it receives, and keeps the peer table: the index of each neighbour, and its address. The built-in block is `VUB::Address<Width, Entries, Ttl, Broadcast, Forward, Learn, TtlStart, IdleMs>`. Its options are template arguments. The chain builder's steps (`.Ttl()`, `.Broadcast()`, `.Forward()`, `.Learn()`, `.Idle(ms)`) choose them when the stack is wired; that mapping is not built yet.
 
-Its contract is `VUB::CheckAddressBlock<Block>()` in `Address/Contract.h`. A block that lacks a required member fails with that member's message. The contract is the only thing the stack needs from a block, so a user block written to it goes in the same place (`UserBlocks.h` in the tests has two).
+Its contract is `VUB::CheckAddressBlock<Block>()` in `Address/Contract.h`. A block that lacks a required member fails with that member's message. The optional member `PortDown(uint8 port)` is detected with a `requires` check: the stack calls it when the link of that port goes down, ahead of clearing the port's routes. A block without it compiles and keeps no code for it. The contract is the only thing the stack needs from a block, so a user block written to it goes in the same place (`UserBlocks.h` in the tests has two).
 
 ## Header
 
