@@ -31,6 +31,15 @@ struct FramedState {
 };
 
 
+// The echo reference of a half-duplex hop: the packet it encoded last is in the hop's first send buffer, and this is its length and the
+// time its frame was completed. A new frame starts only after the echo has come back or the turnaround time has passed.
+struct EchoState {
+	uint32 sentUs = 0;
+	uint16 length = 0;
+	bool pending = false;
+};
+
+
 // Whether the frame being written carries a packet that a layer below sends again (see ResentBelowFlag). Only a stream chain with such a
 // layer keeps the mark; any other chain has an empty member.
 struct FrameMark {
@@ -88,6 +97,12 @@ public:
 	static constexpr std::size_t framingIndex = Chain::framingIndex;
 	static constexpr bool framesResent = Chain::framesResent;
 	static constexpr bool framingTimed = Chain::framingTimed;
+	// A half-duplex stream hop hears its own frames and drops them: its last encoded packet is kept for the compare, and a new frame
+	// starts only after the echo or the turnaround time. A port is under an address, so its hop always matches an echo.
+	static constexpr bool halfDuplex = streamLink && hasFraming && TraitsOf<LinkType>().duplex == Duplex::Half;
+	static constexpr bool hasSteps = Builder::HasSteps();
+	static constexpr std::size_t echoParity = Builder::LastStepParity();
+	static constexpr uint32 turnaroundUs = Chain::built.settings.turnaroundUs;
 	static constexpr bool sendQueued = Chain::sendQueued;
 	static constexpr bool countDrops = CountsDrops;
 	static constexpr bool highWater = Marks;
@@ -113,7 +128,10 @@ public:
 	// The hop's stored blocks: its transforms and its framing, with the chain's wired options. A chain without a port above its state
 	// holds its own blocks here too; the link itself is the user's object and is not stored.
 	[[no_unique_address]] Blocks blocks;
-	[[no_unique_address]] Buffer<Builder::HasStepOfParity(0), packetBytes, 1, Policy> sendA;
+	// The first send buffer holds the packet last encoded, which is the echo reference of a half-duplex hop. A hop with no transform
+	// has no step buffer, so it keeps the reference here; its bytes stay until the next encode, which the echo wait allows only after
+	// the echo came back or the turnaround time passed.
+	[[no_unique_address]] Buffer<Builder::HasStepOfParity(0) || (halfDuplex && !hasSteps), packetBytes, 1, Policy> sendA;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(1), packetBytes, 2, Policy> sendB;
 	[[no_unique_address]] Buffer<streamLink && hasFraming, framedBytes, 6, Policy> framed;
 	[[no_unique_address]] State<streamLink && hasFraming, FramedState, 7> framedState;
@@ -137,6 +155,7 @@ public:
 		PacketQueue<receiveBytes, receiveCapacity, Policy, RingAccess::singleWriter>,
 		Disabled<11>> rxQueue;
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
+	[[no_unique_address]] State<halfDuplex, EchoState, 18> echo;
 	[[no_unique_address]] State<countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<highWater, HighWaterState, 15> highWaterState;
 };

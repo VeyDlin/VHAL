@@ -108,6 +108,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `Clock<&Fn>()` | the clock, a function returning microseconds as `uint32` | required when a block uses time | none |
 | `OnReceive<&Fn>()` | the receive handler, `void(const VUB::Meta&, std::span<const uint8>)` | required | none |
 | `WhileDown(policy)` | what the packets do while the connection is down: `VUB::Down::Wait` or `VUB::Down::Fail` (see [Link state](#link-state)) | `Wait` | none; `Fail` needs a link that reports its state or a layer that reports its peer |
+| `TurnaroundUs(us)` | the turnaround time of a half-duplex hop: it starts no frame until the echo of its last frame has come back or this time has passed (see [half-duplex lines and echoes](#half-duplex-lines-and-echoes)) | 1000 us | 8 bytes per half-duplex hop, and its first send buffer when the hop has no transform |
 
 The builder checks, with ports: a port needs an address above it and holds hop blocks only (a link, a framing, a transform, or a layer that
 declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them; with ports, a transform and a framing go into a
@@ -419,6 +420,18 @@ Forwarding assumes a tree: a packet goes to every port but the one it arrived on
 duplicate suppression; a loop in the wiring is a misconfiguration, not something the stack detects. The count bounds its traffic: every
 forward lowers it, the forwarder clamps it to its own `TtlStart` first, and a packet at count 0 is delivered but not forwarded, so a
 loop ends after at most `TtlStart` hops and only that end is counted, as `layerError`.
+
+### Half-duplex lines and echoes
+
+A half-duplex line, such as an RS-485 bus, returns every frame to the node that sent it. A hop on such a link keeps the packet it encoded
+last, in the send buffer of its last step, and compares each de-framed packet with it before any decode. A packet equal to that
+reference is the hop's own echo: it is dropped at the hop, with no count, since an echo is expected on the line. A forwarded copy is
+encoded by the outgoing hop, so its echo is dropped by that hop too.
+
+The hop starts no new frame while its last frame has no echo and its `TurnaroundUs(us)` has not passed, so the reference stays valid.
+The wait ends with the echo or with the turnaround time; a silent line is not an error and is not counted. A late echo after the
+turnaround is a packet like any other, and an addressed chain drops it as a loop (its source is this node). The echo code exists on a
+half-duplex hop of an addressed chain (a bus) and on every port; a chain without an address keeps none.
 
 ## Flags
 

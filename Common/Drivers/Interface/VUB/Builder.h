@@ -289,6 +289,8 @@ struct Settings {
 	std::size_t routeCount = 0;
 	// RouteIdleMs(ms): a route not heard for that long is not found. Zero keeps a route until its port goes down.
 	uint32 routeIdleMs = 0;
+	// TurnaroundUs(us): a half-duplex hop starts no frame until the echo of its last frame has come back or this time has passed.
+	uint32 turnaroundUs = 1000;
 };
 
 
@@ -734,6 +736,15 @@ public:
 	}
 
 
+	// The turnaround time of a half-duplex hop: the hop starts no frame until the echo of its last frame has come back or this time has
+	// passed, in microseconds (design 3.2 row 1, item C).
+	constexpr Builder TurnaroundUs(uint32 us) const {
+		Builder next = *this;
+		next.settings.turnaroundUs = us;
+		return next;
+	}
+
+
 	// The clock: a function that returns microseconds as uint32. Wrap-safe differences are taken by the blocks.
 	template<uint32 (*Fn)()>
 	constexpr Builder Clock() const {
@@ -1036,6 +1047,34 @@ public:
 		std::size_t total = 0;
 		((total += (Entries::kind == BlockKind::layer || Entries::kind == BlockKind::transform) ? 1 : 0), ...);
 		return total;
+	}
+
+
+	// Whether the chain has a step: a layer, an address block or a transform, which encodes a packet. A chain with none is a bare
+	// framing over a link, and its packet is the caller's.
+	static constexpr bool HasSteps() {
+		const std::array<BlockKind, count> kinds = Kinds();
+		for (std::size_t index = 0; index < count; index++) {
+			if (kinds[index] == BlockKind::layer || kinds[index] == BlockKind::address || kinds[index] == BlockKind::transform) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// The parity of the buffer that the last step wrote: the packet the framing frames is in that buffer. Zero when the chain has no step.
+	static constexpr std::size_t LastStepParity() {
+		const std::array<BlockKind, count> kinds = Kinds();
+		std::size_t parity = 0;
+		for (std::size_t index = 0; index < count; index++) {
+			if (kinds[index] == BlockKind::layer || kinds[index] == BlockKind::address || kinds[index] == BlockKind::transform) {
+				parity = index % 2;
+			}
+		}
+
+		return parity;
 	}
 
 

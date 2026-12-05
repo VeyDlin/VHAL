@@ -228,6 +228,13 @@ public:
 	static constexpr bool framesResent = Chain::framesResent;
 	using FramingEntry = typename Chain::FramingEntry;
 	static constexpr bool framingTimed = Chain::framingTimed;
+	// A half-duplex addressed stream chain hears its own frames and drops them: its last encoded packet stays in the buffer of its last
+	// step, and a new frame starts only after the echo or the turnaround time. A chain without an address keeps no echo code: a bus is
+	// addressed, and a bare framing chain has no step buffer to hold the reference.
+	static constexpr bool halfDuplex = streamLink && hasFraming && TraitsOf<LinkType>().duplex == Duplex::Half
+		&& Builder::AddressCount() > 0;
+	static constexpr std::size_t echoParity = Builder::LastStepParity();
+	static constexpr uint32 turnaroundUs = built.settings.turnaroundUs;
 	static constexpr bool hasBulk = Builder::BulkCount() > 0;
 	// Whether the stack keeps its storage in Memory::Inside, which is always ready: its Ready() is constant true.
 	static constexpr bool inMemory = std::is_same_v<Policy, DefaultMemory> || std::is_same_v<Policy, Memory::Inside>;
@@ -778,6 +785,8 @@ private:
 	[[no_unique_address]] Storage blocks;
 	// The hop state of each port, in port order (design 7.3, option B). A chain without ports has an empty tuple, so it costs nothing.
 	[[no_unique_address]] PortStates ports;
+	// The first send buffer holds the packet last encoded, which is the echo reference of a half-duplex chain. An addressed chain has
+	// an address step, so the buffer of its last step's parity exists.
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(0), packetBytes, 1, Policy> sendA;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(1), packetBytes, 2, Policy> sendB;
 	[[no_unique_address]] Buffer<hasBulk, packetBytes, 3, Policy> pulled;
@@ -806,6 +815,7 @@ private:
 		PacketQueue<receiveBytes, receiveCapacity, Policy, RingAccess::singleWriter>,
 		Disabled<11>> rxQueue;
 	[[no_unique_address]] State<hasLinkState, LinkRecord, 12> linkRecord;
+	[[no_unique_address]] State<halfDuplex, EchoState, 23> echo;
 	[[no_unique_address]] State<hopMembers && countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<layerHolds, HoldState, 18> holdState;
 	// The meta of the packet the receive walk is on, for a chain with an address block (the walk's signature keeps the code of a chain without one).
@@ -886,6 +896,60 @@ private:
 	}
 
 
+	// Whether the port's hop may start a new frame: a half-duplex hop waits until the echo of its last frame has come back or its
+	// turnaround time has passed, so its echo reference stays valid. A hop that is not half-duplex is always ready.
+	template<std::size_t Port = 0>
+	bool EchoReady(uint32 now) {
+		if constexpr (HopTypeOf<Port>::halfDuplex) {
+			EchoState& echo = HopOf<Port>().echo.Get();
+			if (echo.pending && static_cast<uint32>(now - echo.sentUs) >= HopTypeOf<Port>::turnaroundUs) {
+				echo.pending = false;
+			}
+
+			return !echo.pending;
+		} else {
+			return true;
+		}
+	}
+
+
+	// The hop's buffer that holds the packet it encoded last: the buffer of its last step. A hop with no step keeps the reference in its
+	// first buffer.
+	template<std::size_t Port>
+	std::span<uint8> EchoBuffer() {
+		if constexpr (HopTypeOf<Port>::echoParity == 0) {
+			return HopOf<Port>().sendA.Span();
+		} else {
+			return HopOf<Port>().sendB.Span();
+		}
+	}
+
+
+	// Whether a de-framed packet is the echo of the hop's last frame: it is the same bytes as its last encoded packet, before any decode.
+	// An echo is expected on a half-duplex line, so it is dropped at the hop and not counted.
+	template<std::size_t Port = 0>
+	bool EchoMatch(std::span<const uint8> packet) {
+		if constexpr (HopTypeOf<Port>::halfDuplex) {
+			EchoState& echo = HopOf<Port>().echo.Get();
+			if (!echo.pending || packet.size() != echo.length) {
+				return false;
+			}
+
+			std::span<const uint8> reference = EchoBuffer<Port>().first(echo.length);
+			for (std::size_t index = 0; index < echo.length; index++) {
+				if (packet[index] != reference[index]) {
+					return false;
+				}
+			}
+
+			echo.pending = false;
+			return true;
+		} else {
+			return false;
+		}
+	}
+
+
 	// Whether a packet with no queue may be given to the link now, checked before any layer runs on it: the connection, the framed packet
 	// in progress and the gap of a stream link, and the link's Ready() of a packet link. An application packet waits for the connection
 	// under Down::Wait and is refused with noConnection under Down::Fail. A layer's own packet goes while only the peer is down.
@@ -918,6 +982,10 @@ private:
 			}
 		}
 
+		if (!EchoReady<Port>(now)) {
+			return ResultStatus::busy;
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -938,6 +1006,13 @@ private:
 
 			if (LayerHolding()) {
 				return ResultStatus::busy;
+			}
+
+			// A half-duplex hop encodes no packet while its frame is being written or its echo is waited for; the reference must stay.
+			if constexpr (HopTypeOf<Port>::halfDuplex) {
+				if (HopOf<Port>().framedState.Get().valid || !EchoReady<Port>(ReadNow())) {
+					return ResultStatus::busy;
+				}
 			}
 
 			if (HopOf<Port>().control.Full()) {
@@ -1237,6 +1312,13 @@ private:
 	template<std::size_t Port>
 	bool HopRoom() {
 		if constexpr (HopTypeOf<Port>::sendQueued) {
+			// A half-duplex hop encodes no packet while its frame is being written or its echo is waited for; the reference must stay.
+			if constexpr (HopTypeOf<Port>::halfDuplex) {
+				if (HopOf<Port>().framedState.Get().valid || !EchoReady<Port>(ReadNow())) {
+					return false;
+				}
+			}
+
 			return !HopOf<Port>().control.Full();
 		} else {
 			return DirectAdmit<Port>(false, ReadNow()) == ResultStatus::ok;
@@ -1441,6 +1523,13 @@ private:
 		while (StagedFront(packet, flags)) {
 			if (LayerHolding()) {
 				return;
+			}
+
+			// A half-duplex hop encodes no packet while its frame is being written or its echo is waited for; the reference must stay.
+			if constexpr (HopTypeOf<Port>::halfDuplex) {
+				if (HopOf<Port>().framedState.Get().valid || !EchoReady<Port>(now)) {
+					return;
+				}
 			}
 
 			if constexpr (sendQueued) {
@@ -1815,6 +1904,14 @@ private:
 
 	template<std::size_t Port>
 	void ForwardTo(std::span<const uint8> packet, ResultStatus& status) {
+		// A half-duplex hop encodes no packet while its frame is being written or its echo is waited for; the reference must stay.
+		if constexpr (HopTypeOf<Port>::halfDuplex) {
+			if (HopOf<Port>().framedState.Get().valid || !EchoReady<Port>(ReadNow())) {
+				CountForward(&ForwardCounts::forwardQueueFull);
+				return;
+			}
+		}
+
 		// The copy goes through the outgoing port's own transforms before it is measured or queued (design 4.3 step 3).
 		ResultStatus encodedStatus = ResultStatus::ok;
 		std::span<const uint8> encoded = EncodeHop<Port>(packet, 0, encodedStatus);
@@ -2030,14 +2127,21 @@ private:
 		auto& hop = HopOf<Port>();
 		switch (state) {
 			case FrameStatus::packet: {
+				std::span<uint8> packet = hop.rx.Span().first(length);
+				// An echo is the hop's own last frame, before any decode: it is dropped here and not counted.
+				if constexpr (HopTypeOf<Port>::halfDuplex) {
+					if (EchoMatch<Port>(packet)) {
+						break;
+					}
+				}
+
 				if constexpr (hasPorts) {
 					// The port's own transforms decode the packet before the address block reads it.
-					std::span<uint8> packet = hop.rx.Span().first(length);
 					if (DecodeHop<Port, HopTypeOf<Port>::count>(packet) == ResultStatus::ok) {
 						ReceivePacket<Port>(packet);
 					}
 				} else {
-					ReceivePacket<Port>(hop.rx.Span().first(length));
+					ReceivePacket<Port>(packet);
 				}
 				break;
 			}
@@ -2244,6 +2348,13 @@ private:
 		}
 
 		if constexpr (hopMembers && sendQueued) {
+			// A half-duplex hop encodes no packet while its frame is being written or its echo is waited for; the reference must stay.
+			if constexpr (HopTypeOf<Port>::halfDuplex) {
+				if (HopOf<Port>().framedState.Get().valid || !EchoReady<Port>(ReadNow())) {
+					return ResultStatus::busy;
+				}
+			}
+
 			if constexpr (peersReport) {
 				if (HopOf<Port>().ownQueue.Full()) {
 					return ResultStatus::busy;
@@ -2419,6 +2530,11 @@ private:
 	void DropOnDown() {
 		auto& hop = HopOf<Port>();
 		LinkRecord& record = hop.linkRecord.Get();
+		if constexpr (HopTypeOf<Port>::halfDuplex) {
+			// A down line returns no echo.
+			hop.echo.Get().pending = false;
+		}
+
 		if constexpr (HopTypeOf<Port>::streamLink) {
 			DropLinkDown<Port>(ReceiveRingClear<Port>(hop));
 		}
@@ -2477,6 +2593,10 @@ private:
 		if constexpr (HopTypeOf<Port>::framesResent) {
 			if (hop.framedState.Get().valid && hop.frameMark.resent) {
 				hop.framedState.Get().valid = false;
+				if constexpr (HopTypeOf<Port>::halfDuplex) {
+					// The marked frame is dropped before its echo, so the hop need not wait for it.
+					hop.echo.Get().pending = false;
+				}
 			}
 		}
 	}
@@ -2563,6 +2683,11 @@ private:
 	bool Offer(std::span<const uint8> packet, uint8 flags, uint32 now, [[maybe_unused]] bool own) {
 		if constexpr (HopTypeOf<Port>::streamLink) {
 			if constexpr (HopTypeOf<Port>::hasFraming) {
+				// A half-duplex hop starts no frame while its last frame is unanswered; the caller keeps the packet.
+				if (!EchoReady<Port>(now)) {
+					return false;
+				}
+
 				if constexpr (HopTypeOf<Port>::framingTimed) {
 					if (!std::get<HopTypeOf<Port>::framingIndex>(HopOf<Port>().blocks).Ready(now)) {
 						return false;
@@ -2579,6 +2704,20 @@ private:
 				}
 
 				auto& hop = HopOf<Port>();
+				if constexpr (HopTypeOf<Port>::halfDuplex) {
+					// The encoded packet is the echo reference: it stays in the hop's first send buffer until the echo came back or the
+					// turnaround time passed. The buffer holds the packet already when a transform wrote it there.
+					EchoState& echo = hop.echo.Get();
+					std::span<uint8> reference = EchoBuffer<Port>();
+					if (packet.data() != reference.data()) {
+						CopyBytes(reference.data(), packet.data(), packet.size());
+					}
+
+					echo.length = static_cast<uint16>(packet.size());
+					echo.sentUs = now;
+					echo.pending = true;
+				}
+
 				hop.framedState.Get().length = static_cast<uint16>(length.Value());
 				hop.framedState.Get().sent = 0;
 				hop.framedState.Get().valid = true;
@@ -2619,6 +2758,11 @@ private:
 			if (written.IsErr()) {
 				Drop<Port>(&DropCounts::sendError);
 				state.valid = false;
+				if constexpr (HopTypeOf<Port>::halfDuplex) {
+					// Nothing reached the line, so no echo will come.
+					hop.echo.Get().pending = false;
+				}
+
 				return true;
 			}
 
@@ -2633,6 +2777,11 @@ private:
 			}
 
 			state.valid = false;
+			if constexpr (HopTypeOf<Port>::halfDuplex) {
+				// The turnaround time runs from the last byte of the frame.
+				hop.echo.Get().sentUs = now;
+			}
+
 			return true;
 		} else {
 			return true;
@@ -2787,6 +2936,13 @@ private:
 					HopOf<Port>().control.Pop();
 					sentPackets++;
 					continue;
+				}
+			}
+
+			// A half-duplex hop encodes no packet while its frame is being written or its echo is waited for.
+			if constexpr (HopTypeOf<Port>::halfDuplex) {
+				if (HopOf<Port>().framedState.Get().valid || !EchoReady<Port>(now)) {
+					return;
 				}
 			}
 
