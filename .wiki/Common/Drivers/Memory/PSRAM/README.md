@@ -23,12 +23,17 @@ The user names the part. `Init` resets the part, reads the three ID bytes its ch
 eight for a report. The ID bytes, the capacity, the page, the clock limits and the power and reset times come from the datasheet
 record of the track.
 
-The data clock is `Config::clockHz`. Every transfer carries it as its clock limit (`FlashTransaction::maxClockHz`), so a bus faster
-than the data clock runs the reset and the data at the data clock. The Read ID transfers carry the part's Read ID maximum (33 MHz, the
-stricter source) as their limit when the data clock is above it; at or below 33 MHz they carry no limit, so a bus with no clock setter
-runs them. The bus must be set to at least
-`Config::clockHz` before `Init`: the driver cannot read the bus clock (`IFlashBus` has no clock query), so a slower bus is not
-detected, and its window bound is then computed for a clock the bus does not run at. This is a precondition the caller keeps.
+The data clock is `Config::clockHz`. The clock limits depend on the bus, which says so by `IFlashBus::CanLimitClock()`:
+
+- On a bus that can limit its clock (its adapter has a clock setter), every transfer carries a limit (`FlashTransaction::maxClockHz`).
+  The data transfers and the reset carry `clockHz`, so a bus faster than the data clock runs them at the data clock. The Read ID
+  transfers carry `min(clockHz, 33 MHz)`, the part's Read ID maximum (33 MHz, the stricter source). The bus must be set to at least
+  `Config::clockHz` before `Init`: the driver cannot read the bus clock (`IFlashBus` has no clock query), so a slower bus is not
+  detected, and its window bound is then computed for a clock the bus does not run at. This is a precondition the caller keeps.
+- On a bus that cannot limit its clock, no transfer carries a limit (`maxClockHz` is 0), and `Init` refuses a `clockHz` above 33 MHz
+  with `invalidParameter`. The bus clock is then the caller's statement: the bus must already run at `Config::clockHz` before `Init`,
+  and the driver cannot check it. This is the behaviour before the clock limits were added.
+
 `Init` refuses with `invalidParameter` when the clock is above the part's maximum (133 MHz), or when the Read ID window it sends
 (seven bytes from Init, twelve from Identify) cannot meet the CE# low maximum at the clock it runs at.
 
@@ -163,7 +168,7 @@ the same entry and no driver, in bytes:
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | `IRandomAccessMemory` alone | -4 | 0 | -12 | 0 |
-| `SpiPsram` on the plain bus | 1656 | 400 | 2164 | 400 |
+| `SpiPsram` on the plain bus | 1716 | 400 | 2232 | 400 |
 
 The contract row is at or below the baseline: the stub's range check inlines to less than the baseline's 64-bit add, so the
 contract adds no measurable text. The driver row includes the contract and the plain bus; it is smaller than `SpiNor<Address3>`

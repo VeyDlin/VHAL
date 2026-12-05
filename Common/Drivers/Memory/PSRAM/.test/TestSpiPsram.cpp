@@ -138,6 +138,11 @@ public:
 	}
 
 
+	bool CanLimitClock() const override {
+		return inner.CanLimitClock();
+	}
+
+
 	ResultStatus Command(const FlashTransaction& transaction) override {
 		Record(transaction);
 		return inner.Command(transaction);
@@ -350,35 +355,104 @@ void TestDataClockIsConfigured() {
 }
 
 
-// The Read ID transfer carries the 33 MHz limit only when the data clock is above it. At 25 MHz it carries no limit (0), and at 33 MHz
-// exactly it carries none either, since the bus cannot run it above its maximum. At 133 MHz it carries the 33 MHz limit.
-void TestReadIdLimitOnlyAboveReadIdMax() {
+// A bus with a clock setter carries the limits: the Read ID transfer runs at min(clockHz, 33 MHz) and the data transfers at clockHz.
+// The 24 MHz case runs on a bus at 84 MHz and the 133 MHz case on one at 168 MHz, each above its data clock, so the clamp sets the
+// window clock.
+void TestSetterBusLimits() {
 	VhalSim::SetMs(0);
-	SimSpiPsram low(Fixture(25'000'000, 8));
+	SimSpiPsram low(Fixture(84'000'000, 8));
 	SpiFlashBus<SimSpiPsram> lowPlain(low);
 	RecordingBus lowBus(lowPlain);
-	SpiPsram lowPsram(lowBus, Config(25'000'000, 8));
+	SpiPsram lowPsram(lowBus, Config(24'000'000, 8));
 	PSRAM_EQ(lowPsram.Init(), ResultStatus::ok);
-	PSRAM_EQ(lowBus.LimitOf(0x9F), 0);
+	PSRAM_EQ(lowBus.LimitOf(0x9F), 24'000'000);
+	PSRAM_EQ(lowBus.LimitOf(0x66), 24'000'000);
+	std::vector<uint8> lowData = Pattern(16);
+	PSRAM_EQ(lowPsram.Write(0, lowData), ResultStatus::ok);
+	PSRAM_EQ(lowBus.LimitOf(0x02), 24'000'000);
+	PSRAM_EQ(low.WindowClocks()[0], 24'000'000);
+	PSRAM_EQ(low.WindowClocks()[2], 24'000'000);
+	PSRAM_EQ(low.WindowClocks().back(), 24'000'000);
+	PSRAM_EQ(low.Counters().clockChangeInWindow, 0);
 	PSRAM_NO_BREACH(low);
 
 	VhalSim::SetMs(0);
-	SimSpiPsram edge(Fixture(33'000'000, 3));
-	SpiFlashBus<SimSpiPsram> edgePlain(edge);
-	RecordingBus edgeBus(edgePlain);
-	SpiPsram edgePsram(edgeBus, Config(33'000'000, 3));
-	PSRAM_EQ(edgePsram.Init(), ResultStatus::ok);
-	PSRAM_EQ(edgeBus.LimitOf(0x9F), 0);
-	PSRAM_NO_BREACH(edge);
-
-	VhalSim::SetMs(0);
-	SimSpiPsram high(Fixture(133'000'000, 8));
+	SimSpiPsram high(Fixture(168'000'000, 8));
 	SpiFlashBus<SimSpiPsram> highPlain(high);
 	RecordingBus highBus(highPlain);
 	SpiPsram highPsram(highBus, Config(133'000'000, 8));
 	PSRAM_EQ(highPsram.Init(), ResultStatus::ok);
 	PSRAM_EQ(highBus.LimitOf(0x9F), 33'000'000);
+	PSRAM_EQ(highBus.LimitOf(0x66), 133'000'000);
+	std::vector<uint8> highData = Pattern(16);
+	PSRAM_EQ(highPsram.Write(0, highData), ResultStatus::ok);
+	PSRAM_EQ(highBus.LimitOf(0x02), 133'000'000);
+	PSRAM_EQ(high.WindowClocks()[2], 33'000'000);
+	PSRAM_EQ(high.WindowClocks().back(), 133'000'000);
+	PSRAM_EQ(high.Counters().clockChangeInWindow, 0);
 	PSRAM_NO_BREACH(high);
+}
+
+
+// An adapter with the window calls of the sim and no clock setter, so the bus built over it cannot limit the clock.
+class NoSetterSim {
+private:
+	SimSpiPsram& inner;
+
+
+public:
+	explicit NoSetterSim(SimSpiPsram& chip) : inner(chip) {
+	}
+
+
+	void Continuous(bool enable) {
+		inner.Continuous(enable);
+	}
+
+
+	template<typename DataType>
+	ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		return inner.WriteArray(buffer, size);
+	}
+
+
+	template<typename DataType>
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
+		return inner.ReadArray(buffer, size);
+	}
+};
+
+
+// A bus with no clock setter carries no limits: every transfer has maxClockHz 0, and the bus runs at the clock the caller set. Init
+// and a data transfer work at 33 MHz, the Read ID maximum, and Init refuses 34 MHz before any command.
+void TestNoSetterBusAt33And34() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(33'000'000, 3));
+	NoSetterSim adapter(chip);
+	SpiFlashBus<NoSetterSim> plain(adapter);
+	PSRAM_EQ(plain.CanLimitClock(), false);
+	RecordingBus bus(plain);
+	SpiPsram psram(bus, Config(33'000'000, 3));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(psram.GetCapacity(), capacityBytes);
+	PSRAM_EQ(bus.LimitOf(0x9F), 0);
+	PSRAM_EQ(bus.LimitOf(0x66), 0);
+	std::vector<uint8> data = Pattern(16);
+	PSRAM_EQ(psram.Write(0, data), ResultStatus::ok);
+	std::vector<uint8> readBack(16, 0);
+	PSRAM_EQ(psram.Read(0, readBack), ResultStatus::ok);
+	PSRAM_EQ(readBack == data, 1);
+	PSRAM_EQ(bus.LimitOf(0x02), 0);
+	PSRAM_EQ(chip.Counters().idReads, 1);
+	PSRAM_NO_BREACH(chip);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram fast(Fixture(34'000'000, 3));
+	NoSetterSim fastAdapter(fast);
+	SpiFlashBus<NoSetterSim> fastPlain(fastAdapter);
+	SpiPsram refused(fastPlain, Config(34'000'000, 3));
+	PSRAM_EQ(refused.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(fast.Counters().commands, 0);
 }
 
 
@@ -745,7 +819,8 @@ int main() {
 	TestInitRefusesClock();
 	TestInitSlowIdFastData();
 	TestDataClockIsConfigured();
-	TestReadIdLimitOnlyAboveReadIdMax();
+	TestSetterBusLimits();
+	TestNoSetterBusAt33And34();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
 	TestInitNoPart();

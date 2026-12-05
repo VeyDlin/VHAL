@@ -24,13 +24,16 @@ struct SpiPsramIdentity {
 //
 // Every transfer is one chip-select window, and the driver splits each range at the 1 KiB page edge and at the window bound of
 // Config::ceMaxUs and Config::clockHz, so no window crosses a page and no data window holds CE# low longer than tCEM. The data
-// transfers run at Config::clockHz: every transfer carries it as its clock limit (IFlashBus::maxClockHz), so a bus faster than the
-// data clock runs them at the data clock. The Read ID transfers carry the part's Read ID maximum as their limit when the data clock is
-// above it, and no limit at or below it. Init refuses a clock above the part's maximum clock.
+// transfers run at Config::clockHz. On a bus that can limit its clock (IFlashBus::CanLimitClock), every transfer carries it as its
+// clock limit (IFlashBus::maxClockHz), so a bus faster than the data clock runs them at the data clock, and the Read ID transfers
+// carry min(Config::clockHz, the part's Read ID maximum). Init refuses a clock above the part's maximum clock.
 //
-// The driver cannot read the bus clock (IFlashBus has no clock query), so a bus slower than Config::clockHz is not detected: the
-// window bound is then computed for a clock the bus does not run at, and a CE# low window can exceed tCEM. The bus must be set to
-// at least Config::clockHz before Init.
+// A bus that cannot limit its clock carries no limit, so Init also refuses a clock above the Read ID maximum (33 MHz). The bus clock
+// is then the caller's statement: the bus must already run at Config::clockHz before Init.
+//
+// The driver cannot read the bus clock (IFlashBus has no clock query), so on a bus that can limit it a bus slower than
+// Config::clockHz is not detected: the window bound is then computed for a clock the bus does not run at, and a CE# low window can
+// exceed tCEM. The bus must be set to at least Config::clockHz before Init.
 //
 //   SpiPsram::Config config;
 //   config.part = &SpiPsramIC::APS6404L;
@@ -79,7 +82,8 @@ public:
 
 	// Checks the configuration, waits the power-up time, resets the part, reads the three ID bytes its check needs and checks them
 	// against the named part. Sets the capacity. invalidParameter for a missing part, a bad chip index, a zero or excessive clock
-	// or CE# bound, a clock above the part's maximum, a window that cannot carry one read byte, or a seven-byte
+	// or CE# bound, a clock above the part's maximum, a clock above the Read ID maximum on a bus that cannot limit its clock, a
+	// window that cannot carry one read byte, or a seven-byte
 	// ID window that does not fit tCEM. notExist and notRecognized come from the ID.
 	ResultStatus Init() {
 		ResultStatus status = CheckConfig();
@@ -249,6 +253,12 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
+		// A bus that cannot set its clock sends no limit, so the bus clock is the caller's clockHz. The Read ID maximum bounds it: the
+		// ID transfer cannot be limited on such a bus.
+		if (!bus.CanLimitClock() && config.clockHz > config.part->readIdMaxClockHz) {
+			return ResultStatus::invalidParameter;
+		}
+
 		// The bit count of the window is microseconds times kilohertz divided by 1000; the byte budget is that divided by 8,
 		// rounded down. The product must fit 32 bits, so a CE# bound that would overflow it is refused like the other invalid
 		// parameters. The clock is truncated to whole kHz, which can only lower the budget, never raise it.
@@ -285,10 +295,9 @@ private:
 	}
 
 
-	// The clock limit of the Read ID transfers. Only a data clock above the Read ID maximum needs a limit; at or below it the transfer
-	// carries none, so a bus with no clock setter can run it.
-	uint32 IdLimitHz() const {
-		return config.clockHz > config.part->readIdMaxClockHz ? config.part->readIdMaxClockHz : 0;
+	// The clock limit to send with a transfer: the given clock on a bus that can limit its clock, and none (0) on a bus that cannot.
+	uint32 Limit(uint32 hz) const {
+		return bus.CanLimitClock() ? hz : 0;
 	}
 
 
@@ -307,7 +316,7 @@ private:
 		FlashTransaction transaction;
 		transaction.opcode = opcode;
 		transaction.chip = config.chipIndex;
-		transaction.maxClockHz = config.clockHz;
+		transaction.maxClockHz = Limit(config.clockHz);
 		return transaction;
 	}
 
@@ -328,7 +337,7 @@ private:
 		FlashTransaction transaction = Opcode(opcodeReadId);
 		transaction.addressBytes = static_cast<uint8>(addressBytes);
 		transaction.address = 0;
-		transaction.maxClockHz = IdLimitHz();
+		transaction.maxClockHz = Limit(IdClockHz());
 		std::array<uint8, identityBytes> id{};
 		ResultStatus status = bus.Read(transaction, std::span<uint8>(id.data(), count));
 		if (status != ResultStatus::ok) {

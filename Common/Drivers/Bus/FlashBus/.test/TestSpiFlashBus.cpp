@@ -308,6 +308,7 @@ void TestCapabilities() {
 	SpiFlashBus<FakeSpiAdapter> bus(spi);
 	FB_EQ(bus.MaxLines(), FlashLines::single);
 	FB_EQ(bus.SupportsDtr(), false);
+	FB_EQ(bus.CanLimitClock(), true);
 }
 
 
@@ -511,6 +512,8 @@ void TestClockLimitBelowPortRefused() {
 void TestClockLimitRefusedWithoutSetter() {
 	NoClockSpi spi;
 	SpiFlashBus<NoClockSpi> bus(spi);
+
+	FB_EQ(bus.CanLimitClock(), false);
 
 	FlashTransaction transaction = Command(0x9F);
 	transaction.maxClockHz = 33'000'000;

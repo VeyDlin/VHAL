@@ -60,6 +60,12 @@ public:
 	}
 
 
+	// The adapter's clock setter decides it, at compile time: an adapter with SetClock and ClockHz can limit the clock.
+	bool CanLimitClock() const override {
+		return SpiClockAdapter<Adapter>;
+	}
+
+
 	ResultStatus Command(const FlashTransaction& transaction) override {
 		return Send(transaction, std::span<const uint8>());
 	}

@@ -52,6 +52,11 @@ public:
 	virtual uint32 ChipCount() const = 0;
 
 
+	// True when the bus can run a transaction at its maxClockHz. A bus that cannot set its clock returns false, and then a transaction
+	// with a limit returns notSupported.
+	virtual bool CanLimitClock() const = 0;
+
+
 	// Sends a command with no data (write enable, erase, reset).
 	virtual ResultStatus Command(const FlashTransaction& transaction) = 0;
 
