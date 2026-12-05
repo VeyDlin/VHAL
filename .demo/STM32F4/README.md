@@ -92,10 +92,12 @@ that code, and its command set is unchanged.
 | PSRAM MISO | PA6 | SPI1, AF5 |
 | PSRAM MOSI | PA7 | SPI1, AF5 |
 
-The bus runs at 24 MHz (APB2 96 MHz / 4), the fastest clock at or below the PSRAM's 33 MHz Read ID limit. `psram` reads the ID and
-the capacity, then writes and reads a 4 KiB pattern at `0x3F0` (across the 1 KiB page edges) and 256 bytes at `0x7FFF00` (the last
-page), and prints PASS or FAIL with the first mismatch. The Init ID window and the pattern use the default 3 us CE# bound; the full
-eight-byte EID is a separate Identify at 8 us.
+The bus runs at 24 MHz (APB2 96 MHz / 4), the fastest clock at or below the PSRAM's 33 MHz Read ID limit. The command first prints
+the clock, the SPI1 CR1 and SR registers, and two direct `9Fh` ID reads (24 MHz and 6 MHz, prescaler /16); it then prints Init's
+status and, on a failure, the raw bytes Init read. On success it prints the ID, the capacity and the full EID (a separate Identify
+at 8 us), writes and reads a 4 KiB pattern at `0x3F0` across the 1 KiB page edges and 256 bytes at `0x7FFF00`, and prints PASS or
+FAIL with the first mismatch. The Init ID window and the pattern use the default 3 us CE# bound. The PSRAM build's console transmit
+ring is 512 bytes, so this diagnostic reply fits.
 
 Build:
 
@@ -104,7 +106,7 @@ cmake --preset RelSpeed -B build/RelSpeed
 cmake --build build/RelSpeed --target USBCdcPsramF411 -j 2
 ```
 
-The output is `build/RelSpeed/USBCdcPsramF411.elf`, with 86,612 bytes of flash and 12,200 bytes of RAM in the RelSpeed build. Flash
+The output is `build/RelSpeed/USBCdcPsramF411.elf`, with 88,588 bytes of flash and 12,456 bytes of RAM in the RelSpeed build. Flash
 it with the same ST-Link command, naming that file:
 
 ```sh

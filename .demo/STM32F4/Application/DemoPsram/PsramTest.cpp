@@ -15,6 +15,7 @@ namespace DemoPsram {
 		// ID limit that the F411 can divide from 96 MHz.
 		constexpr uint32 BusClockHz = 96'000'000;
 		constexpr uint32 SpiMaxHz = 24'000'000;
+		constexpr uint32 RawSlowMaxHz = 6'000'000;
 		constexpr uint8 SpiAlternate = 5;
 		constexpr uint32 PatternAddress = 0x3F0;
 		constexpr uint32 TopAddress = 0x7FFF00;
@@ -130,7 +131,21 @@ namespace DemoPsram {
 		}
 
 
-		// Enables SPI1, its three alternate pins and the chip select, and sets the adapter's clock. Returns the clock the adapter runs.
+		// Sets the adapter's clock from the requested maximum. Returns the clock the prescaler gives.
+		ResultStatus SetSpiClock(uint32 maxSpeedHz, uint32& clockHz) {
+			SPIAdapterF4::Parameters parameters;
+			parameters.maxSpeedHz = maxSpeedHz;
+			Result<uint32> result = spi.SetParameters(parameters);
+			if (!result.IsOk()) {
+				return result.Error();
+			}
+
+			clockHz = result.Value();
+			return ResultStatus::ok;
+		}
+
+
+		// Enables SPI1, its three alternate pins and the chip select, and sets the fast clock.
 		ResultStatus ConfigureSpi(uint32& clockHz) {
 			LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_SPI1);
 
@@ -157,14 +172,46 @@ namespace DemoPsram {
 			}
 			chipSelect.SetState(true);
 
-			SPIAdapterF4::Parameters parameters;
-			parameters.maxSpeedHz = SpiMaxHz;
-			Result<uint32> result = spi.SetParameters(parameters);
-			if (!result.IsOk()) {
-				return result.Error();
+			return SetSpiClock(SpiMaxHz, clockHz);
+		}
+
+
+		void PrintRegisters(Print& out) {
+			out.Write("psram cr1 0x");
+			out.Write(SPI1->CR1, Print::Format::Hex);
+			out.Write(" sr 0x");
+			out.Write(SPI1->SR, Print::Format::Hex);
+			out.Line();
+		}
+
+
+		// A direct 9Fh read with a 24-bit address and three data bytes, at the given clock, before the driver initialises. It shows
+		// the raw bytes of the ID window without the driver's check.
+		ResultStatus ReadRawId(Print& out, uint32 maxSpeedHz) {
+			uint32 clockHz = 0;
+			ResultStatus status = SetSpiClock(maxSpeedHz, clockHz);
+			if (status != ResultStatus::ok) {
+				return Fail(out, "spi clock ", status);
 			}
 
-			clockHz = result.Value();
+			out.Write("psram raw ");
+			out.Write(clockHz);
+			out.Write(" ");
+			std::array<uint8, InitIdBytes> id{};
+			FlashTransaction transaction;
+			transaction.opcode = 0x9F;
+			transaction.addressBytes = 3;
+			transaction.address = 0;
+			status = bus.Read(transaction, std::span<uint8>(id));
+			if (status == ResultStatus::ok) {
+				WriteHexBytes(out, id.data(), InitIdBytes);
+				out.Line();
+			} else {
+				out.Write("read ");
+				WriteStatus(out, status);
+				out.Line();
+			}
+
 			return ResultStatus::ok;
 		}
 
@@ -227,8 +274,23 @@ namespace DemoPsram {
 			return Fail(out, "spi ", status);
 		}
 
-		out.Write("psram clock ");
+		out.Write("psram clk ");
 		out.WriteLine(clockHz);
+		PrintRegisters(out);
+
+		status = ReadRawId(out, SpiMaxHz);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+		status = ReadRawId(out, RawSlowMaxHz);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = SetSpiClock(SpiMaxHz, clockHz);
+		if (status != ResultStatus::ok) {
+			return Fail(out, "spi clock ", status);
+		}
 
 		SpiPsram::Config config;
 		config.part = &SpiPsramIC::APS6404L;
@@ -236,7 +298,13 @@ namespace DemoPsram {
 		SpiPsram psram(bus, config);
 
 		status = psram.Init();
+		out.Write("psram init ");
+		WriteStatus(out, status);
+		out.Line();
 		if (status != ResultStatus::ok) {
+			out.Write("psram init id ");
+			WriteHexBytes(out, psram.GetIdentity().id.data(), InitIdBytes);
+			out.Line();
 			return Fail(out, "init ", status);
 		}
 
