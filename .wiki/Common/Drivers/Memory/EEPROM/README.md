@@ -1,9 +1,10 @@
-# I2C EEPROM
+# EEPROM
 
-A serial EEPROM on an I2C bus, behind the random-access memory contract. The code has three parts: the chip classes, which give the
-geometry and the device address of a chip; `I2cEeprom`, which moves bytes in and out of the device with the page split and the write
+A serial EEPROM behind the random-access memory contract, on an I2C bus or on an SPI bus. This page covers the I2C family; the SPI
+(25xx and M95) family is on the [SPI EEPROM](SpiEeprom.md) page, beside it. The I2C code has three parts: the chip classes, which give
+the geometry and the device address of a chip; `I2cEeprom`, which moves bytes in and out of the device with the page split and the write
 cycle; and the helpers of [Random Access Memory](../RandomAccess/README.md), `BumpAllocator` and `Record<T>`, which place and read a
-typed record in the device.
+typed record in the device. The same helpers serve `SpiEeprom`.
 
 Headers:
 
