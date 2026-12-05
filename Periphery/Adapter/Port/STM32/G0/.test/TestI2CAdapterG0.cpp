@@ -305,8 +305,8 @@ void TestTimingMeetsBusLimitsAcrossClocks() {
 						const char* failure = I2CV2TimingFailure(simInitTiming, clockHz, speedHz, analog != 0, digital, G0AnalogMinNs, G0AnalogMaxNs, spec, true);
 						if (failure != nullptr) {
 							failureCount++;
-							std::fprintf(stderr, "TestI2CAdapterG0.cpp: %u MHz, %s, analog %d, digital %u: %s (TIMINGR 0x%08X)\n",
-								mhz, fast ? "Fast" : "Standard", analog, digital, failure, simInitTiming);
+							std::fprintf(stderr, "TestI2CAdapterG0.cpp: %llu MHz, %s, analog %d, digital %llu: %s (TIMINGR 0x%08llX)\n",
+								static_cast<unsigned long long>(mhz), fast ? "Fast" : "Standard", analog, static_cast<unsigned long long>(digital), failure, static_cast<unsigned long long>(simInitTiming));
 						}
 					} else {
 						EXPECT(status == ResultStatus::notSupported);

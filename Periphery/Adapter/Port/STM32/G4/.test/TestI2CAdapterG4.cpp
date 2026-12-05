@@ -638,8 +638,8 @@ void TestTimingMeetsBusLimitsAcrossClocks() {
 						const char* failure = TimingFailure(simInitTiming, clockHz, speedHz, analog != 0, digital, spec, true);
 						if (failure != nullptr) {
 							failureCount++;
-							std::fprintf(stderr, "TestI2CAdapterG4.cpp: %u MHz, %s, analog %d, digital %u: %s (TIMINGR 0x%08X)\n",
-								mhz, fast ? "Fast" : "Standard", analog, digital, failure, simInitTiming);
+							std::fprintf(stderr, "TestI2CAdapterG4.cpp: %llu MHz, %s, analog %d, digital %llu: %s (TIMINGR 0x%08llX)\n",
+								static_cast<unsigned long long>(mhz), fast ? "Fast" : "Standard", analog, static_cast<unsigned long long>(digital), failure, static_cast<unsigned long long>(simInitTiming));
 						}
 					} else {
 						EXPECT(status == ResultStatus::notSupported);
@@ -734,8 +734,8 @@ void TestClosedFormEqualsLoopForm() {
 						compared++;
 						if(wanted != got || (wanted && expected != actual)) {
 							failureCount++;
-							std::fprintf(stderr, "TestI2CAdapterG4.cpp: %u MHz, %s, analog %d, tAF max %u, digital %u: loop 0x%08X (%d), closed 0x%08X (%d)\n",
-								mhz, fast ? "Fast" : "Standard", analog, analogMaxValues[maxIndex], digital, expected, wanted, actual, got);
+							std::fprintf(stderr, "TestI2CAdapterG4.cpp: %llu MHz, %s, analog %d, tAF max %llu, digital %llu: loop 0x%08llX (%d), closed 0x%08llX (%d)\n",
+								static_cast<unsigned long long>(mhz), fast ? "Fast" : "Standard", analog, static_cast<unsigned long long>(analogMaxValues[maxIndex]), static_cast<unsigned long long>(digital), static_cast<unsigned long long>(expected), wanted, static_cast<unsigned long long>(actual), got);
 						}
 					}
 				}
