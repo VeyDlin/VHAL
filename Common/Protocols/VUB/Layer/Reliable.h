@@ -106,6 +106,8 @@ struct ReliableOptions {
 	uint16 backoffMaxMs = 0;
 	uint16 payloadBytes = PayloadCapacity;
 	bool counted = false;
+	// With sessions off the layer has no sync, no boot value and no tags: see Sessionless() and the wiki page.
+	bool sessions = true;
 	bool wantsOwner = false;
 	void (* const* outcomeFn)(const Outcome&) = nullptr;
 	void (* const* restartFn)() = nullptr;
@@ -154,7 +156,9 @@ public:
 	static constexpr std::size_t peerCount = PeerCount;
 	// A layer of an address block keeps its records per peer, so a freed peer index reaches it (ResetPeer).
 	static constexpr bool perPeer = IsAddressMeta<MetaType>;
-	static constexpr std::size_t header = 11;
+	// The largest header: 11 bytes with sessions (flags, tag, number, delta, boot value, counter, acknowledgement tag and number), 6 bytes
+	// without (flags, number, delta, acknowledgement number).
+	static constexpr std::size_t header = options.sessions ? 11 : 6;
 	static constexpr uint32 fingerprint = 0x52454C33;
 	static constexpr bool usesTime = true;
 	static constexpr bool makesBulk = false;
@@ -269,6 +273,15 @@ public:
 			next.counted = true;
 			return Step(this->WithLastOptions(next));
 		}
+
+
+		// The layer keeps no sessions: no sync, no boot value, no resync and no tags. Send works from construction, and the header has no
+		// tag, counter or boot value. Both ends must use the same option. SetSession is then refused, and SetStart gives the first number.
+		constexpr Step Sessionless() const {
+			Options next = this->LastOptions();
+			next.sessions = false;
+			return Step(this->WithLastOptions(next));
+		}
 	};
 
 
@@ -381,6 +394,8 @@ private:
 		uint8 nextCounter = 0;
 		uint8 counter = 0;
 		uint8 tag = 0;
+		// A sessionless sender has sent a packet: SetStart is refused from then on.
+		bool started = false;
 		uint16 nextSequence = 0;
 		uint8 inFlight = 0;
 		std::array<Slot, WindowCapacity> slots{};
@@ -454,8 +469,10 @@ public:
 
 		Peer& peer = Record(peerIndex);
 
-		if (!peer.bootGiven) {
-			return ResultStatus::noInit;
+		if constexpr (options.sessions) {
+			if (!peer.bootGiven) {
+				return ResultStatus::noInit;
+			}
 		}
 
 		if (in.size() > options.payloadBytes) {
@@ -485,12 +502,14 @@ public:
 			return headLength + in.size();
 		}
 
-		if (!peer.established) {
-			if (!SyncInFlight(peer) && !SyncAwaitingRelease(peer)) {
-				peer.needSync = true;
-			}
+		if constexpr (options.sessions) {
+			if (!peer.established) {
+				if (!SyncInFlight(peer) && !SyncAwaitingRelease(peer)) {
+					peer.needSync = true;
+				}
 
-			return ResultStatus::busy;
+				return ResultStatus::busy;
+			}
 		}
 
 		// With one slot, a pending packet already takes the only free slot, so the span check adds nothing.
@@ -518,6 +537,10 @@ public:
 		}
 
 		peer.nextSequence = static_cast<uint16>((sequence + 1) & Mask());
+		if constexpr (!options.sessions) {
+			peer.started = true;
+		}
+
 		slot->sequence = sequence;
 		slot->length = static_cast<uint16>(in.size());
 		slot->sync = false;
@@ -549,6 +572,10 @@ public:
 
 		if (packet.empty()) {
 			return ResultStatus::invalidData;
+		}
+
+		if constexpr (!options.sessions) {
+			return TakeSessionless(peer, packet);
 		}
 
 		uint8 flags = packet[0];
@@ -721,10 +748,29 @@ public:
 	// counter kept in flash. Call it ahead of the first send; until then Send returns noInit and no session starts. The value applies to the
 	// sessions that start after the call.
 	void SetSession(uint16 value) {
+		static_assert(options.sessions, "VUB: SetSession() on a sessionless Reliable: the layer keeps no sessions, so there is no boot value to give");
 		for (Peer& record : peers) {
 			record.bootValue = value;
 			record.bootGiven = true;
 		}
+	}
+
+
+	// The first sequence number of a layer without sessions: the next packet takes this number, and the later ones follow it. A sender with
+	// a random source gives a random number, so a restarted sender is unlikely to reuse the numbers of its previous run. The number is
+	// masked to the sequence width. Called ahead of the first Send: after a packet was sent it returns busy and changes nothing.
+	ResultStatus SetStart(uint16 sequence) requires (!options.sessions) {
+		for (Peer& record : peers) {
+			if (record.started) {
+				return ResultStatus::busy;
+			}
+		}
+
+		for (Peer& record : peers) {
+			record.nextSequence = static_cast<uint16>(sequence & Mask());
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -770,9 +816,13 @@ private:
 		}
 
 		if constexpr (InOrder) {
-			if (ReleaseInOrder(peer,outbox) && peer.held.syncAcked) {
-				peer.held.syncAcked = false;
-				peer.established = true;
+			if constexpr (options.sessions) {
+				if (ReleaseInOrder(peer,outbox) && peer.held.syncAcked) {
+					peer.held.syncAcked = false;
+					peer.established = true;
+				}
+			} else {
+				ReleaseInOrder(peer,outbox);
 			}
 		}
 
@@ -780,33 +830,97 @@ private:
 			return;
 		}
 
-		if (peer.owesResync) {
-			std::array<uint8, 2> request = {ResyncFlag, peer.resyncTag};
-			MetaType meta{};
-			SetPeerOf(meta, peerIndex);
-			if (outbox.Send(std::span<const uint8>(request.data(), request.size()), meta) != ResultStatus::busy) {
-				peer.owesResync = false;
+		if constexpr (options.sessions) {
+			if (peer.owesResync) {
+				std::array<uint8, 2> request = {ResyncFlag, peer.resyncTag};
+				MetaType meta{};
+				SetPeerOf(meta, peerIndex);
+				if (outbox.Send(std::span<const uint8>(request.data(), request.size()), meta) != ResultStatus::busy) {
+					peer.owesResync = false;
+				}
 			}
-		}
 
-		if (peer.owesCounter) {
-			std::array<uint8, 4> reply = {static_cast<uint8>(ResyncFlag | ControlFlag), 0, 0, peer.heldCounter};
-			PutLe16(reply.data() + 1, peer.heldBoot);
-			MetaType meta{};
-			SetPeerOf(meta, peerIndex);
-			if (outbox.Send(std::span<const uint8>(reply.data(), reply.size()), meta) != ResultStatus::busy) {
-				peer.owesCounter = false;
+			if (peer.owesCounter) {
+				std::array<uint8, 4> reply = {static_cast<uint8>(ResyncFlag | ControlFlag), 0, 0, peer.heldCounter};
+				PutLe16(reply.data() + 1, peer.heldBoot);
+				MetaType meta{};
+				SetPeerOf(meta, peerIndex);
+				if (outbox.Send(std::span<const uint8>(reply.data(), reply.size()), meta) != ResultStatus::busy) {
+					peer.owesCounter = false;
+				}
 			}
-		}
 
-		StartSync(peer);
-		FlushSyncAcknowledgement(peerIndex, peer, outbox);
+			StartSync(peer);
+			FlushSyncAcknowledgement(peerIndex, peer, outbox);
+		}
 		// The owed acknowledgement of a sync goes first: at most one packet, and only while a peer's session is starting. Then the resends
 		// that are due go ahead of the owed acknowledgements of data: each one carries the oldest owed acknowledgement, and the rest go alone
 		// after it. The other way round, on a link with room for one packet, a peer that keeps sending gives an acknowledgement owed at every
 		// Process, and the resends stay refused as busy for as long as it sends.
 		RunTimers(peerIndex, peer, nowUs, outbox);
 		FlushAcknowledgements(peerIndex, peer, outbox);
+	}
+
+
+	// The packet of a layer without sessions. The acknowledgement alone is the flags 0x12 and its number. A sequenced packet is its flags,
+	// its number and its window base delta, and an acknowledgement after it is its number. Resync requests, counter replies and syncs
+	// are refused, since a layer without sessions sends none of them.
+	Result<Taken> TakeSessionless(Peer& peer, std::span<const uint8> packet) {
+		uint8 flags = packet[0];
+		std::size_t seqBytes = SeqBytes();
+		if (flags == (ControlFlag | AcknowledgesFlag)) {
+			if (packet.size() != 1 + seqBytes) {
+				return ResultStatus::invalidData;
+			}
+
+			AcknowledgeSequence(peer, GetSequence(packet.data() + 1));
+			return Taken{1 + seqBytes, false};
+		}
+
+		if ((flags & 0xE0) != 0 || (flags & (SyncFlag | ResyncFlag | ControlFlag)) != 0) {
+			return ResultStatus::invalidData;
+		}
+
+		bool sequenced = (flags & SequencedFlag) != 0;
+		bool acknowledges = (flags & AcknowledgesFlag) != 0;
+		std::size_t at = 1;
+		uint16 sequence = 0;
+		uint8 delta = 0;
+		if (sequenced) {
+			if (packet.size() < at + seqBytes + 1) {
+				return ResultStatus::invalidData;
+			}
+
+			sequence = GetSequence(packet.data() + at);
+			delta = packet[at + seqBytes];
+			at += seqBytes + 1;
+		}
+
+		if (acknowledges) {
+			if (packet.size() < at + seqBytes) {
+				return ResultStatus::invalidData;
+			}
+
+			AcknowledgeSequence(peer, GetSequence(packet.data() + at));
+			at += seqBytes;
+		}
+
+		if (!sequenced) {
+			return Taken{at, true};
+		}
+
+		bool deliver = ReceiveSequenced(peer, 0, sequence, delta, false, 0, 0, packet.subspan(at));
+		return Taken{at, deliver};
+	}
+
+
+	// Settles the packet of a sequence number that waits for its acknowledgement: it is ok at the next Process. Used by a layer without
+	// sessions, which has no tag to check.
+	void AcknowledgeSequence(Peer& peer, uint16 sequence) {
+		Slot* slot = FindPending(peer, sequence);
+		if (slot != nullptr && !slot->sync) {
+			slot->state = SlotState::acked;
+		}
 	}
 
 
@@ -943,23 +1057,31 @@ private:
 		head[at] = fields.flags;
 		at++;
 		if ((fields.flags & SequencedFlag) != 0) {
-			head[at] = fields.tag;
-			at++;
+			if constexpr (options.sessions) {
+				head[at] = fields.tag;
+				at++;
+			}
+
 			PutSequence(head.data() + at, fields.sequence);
 			at += SeqBytes();
 			head[at] = fields.delta;
 			at++;
-			if ((fields.flags & SyncFlag) != 0) {
-				PutLe16(head.data() + at, fields.boot);
-				at += 2;
-				head[at] = fields.counter;
-				at++;
+			if constexpr (options.sessions) {
+				if ((fields.flags & SyncFlag) != 0) {
+					PutLe16(head.data() + at, fields.boot);
+					at += 2;
+					head[at] = fields.counter;
+					at++;
+				}
 			}
 		}
 
 		if ((fields.flags & AcknowledgesFlag) != 0) {
-			head[at] = fields.ackTag;
-			at++;
+			if constexpr (options.sessions) {
+				head[at] = fields.ackTag;
+				at++;
+			}
+
 			PutSequence(head.data() + at, fields.ack);
 			at += SeqBytes();
 		}
@@ -1217,27 +1339,60 @@ private:
 	}
 
 
+	// Without sessions: the receive base is set to base, and the received marks are cleared. Used for the first packet of the run and for a
+	// restart of the sender.
+	void OpenBase(Peer& peer, uint16 base) {
+		peer.open = true;
+		peer.base = base;
+		peer.seen = 0;
+		if constexpr (InOrder) {
+			peer.held.head = 0;
+		}
+	}
+
+
 	// Receiving side. Returns true when the packet is a data packet that goes up: inside the window, and not a duplicate. A sync is never
 	// passed up. Each packet first moves the base to the sender's base when that is newer, so the window follows what the sender settled.
 	// With InOrder a data packet inside the window is held instead (see HoldPacket), and it goes up from Process.
-	bool ReceiveSequenced(Peer& peer,uint8 tag, uint16 sequence, uint8 delta, bool sync, uint16 boot, uint8 counter,
-		[[maybe_unused]] std::span<const uint8> payload) {
+	bool ReceiveSequenced(Peer& peer,uint8 tag, uint16 sequence, uint8 delta, bool sync, [[maybe_unused]] uint16 boot,
+		[[maybe_unused]] uint8 counter, [[maybe_unused]] std::span<const uint8> payload) {
 		uint16 mask = Mask();
-		if (sync && !ReceiveSync(peer,boot, counter, sequence)) {
-			return false;
-		}
-
-		// A sync has just opened the session with its own tag, which is checked against its boot value and counter in Take.
-		if (!sync && (!peer.open || tag != peer.receiveTag)) {
-			peer.owesResync = true;
-			peer.resyncTag = tag;
-			return false;
-		}
-
 		uint16 senderBase = static_cast<uint16>((sequence - delta) & mask);
-		uint16 moved = static_cast<uint16>((senderBase - peer.base) & mask);
-		if (moved != 0 && moved < ((mask >> 1) + 1)) {
-			MoveBase(peer,senderBase);
+		uint16 half = static_cast<uint16>((mask >> 1) + 1);
+		if constexpr (options.sessions) {
+			if (sync && !ReceiveSync(peer,boot, counter, sequence)) {
+				return false;
+			}
+
+			// A sync has just opened the session with its own tag, which is checked against its boot value and counter in Take.
+			if (!sync && (!peer.open || tag != peer.receiveTag)) {
+				peer.owesResync = true;
+				peer.resyncTag = tag;
+				return false;
+			}
+
+			uint16 moved = static_cast<uint16>((senderBase - peer.base) & mask);
+			if (moved != 0 && moved < half) {
+				MoveBase(peer,senderBase);
+			}
+		} else {
+			// The base is taken from the first packet. After that, a packet of the same run has a sender base at most one window behind
+			// the receive base. A packet carries the sender's oldest unsettled number p when it is sent, and Add numbers a new packet only
+			// while it is below p plus the window, so the next number is at most p plus the window after a send. A link that keeps the
+			// order passes up only packets sent before this one, so every number received is below that next number, and the receive
+			// base is at most p plus the window. The distance behind the base is therefore at most the window, and a larger one is a
+			// restart. A sender base ahead of the base moves the base forward, as with sessions.
+			if (!peer.open) {
+				OpenBase(peer, senderBase);
+			} else {
+				uint16 behind = static_cast<uint16>((peer.base - senderBase) & mask);
+				if (behind > options.window && behind <= half) {
+					ReportRestart(peer);
+					OpenBase(peer, senderBase);
+				} else if (behind > half) {
+					MoveBase(peer, senderBase);
+				}
+			}
 		}
 
 		uint16 ahead = static_cast<uint16>((sequence - peer.base) & mask);
