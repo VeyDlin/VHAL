@@ -108,4 +108,4 @@ The contract does not drive the hardware. A link with a task of its own needs no
 | Wi-Fi chip that moves frames | the driver's buffer; `ReleaseFrame()` frees the slot | reported by the driver task |
 | USB CDC-NCM | a receive-queue slot; `ReleaseFrame()` pops it | `dataPathActive && linkUp`; changes from the USB interrupt and from `SetLinkUp()` |
 
-`NcmFunction` implements the contract; the [NCM page](../../Drivers/USB/Class/CDC/NcmFunction.md) lists its methods. The USBNetwork demo uses it through `EthernetLink&`. The host test of the contract is `TestEthernetLink` on the loopback link, under `./test.cmd Network`.
+`NcmFunction` implements the contract; the [NCM page](../USB/Class/CDC/NcmFunction.md) lists its methods. The USBNetwork demo uses it through `EthernetLink&`. The host test of the contract is `TestEthernetLink` on the loopback link, under `./test.cmd Network`.

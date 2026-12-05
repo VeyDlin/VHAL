@@ -20,4 +20,4 @@ vhal_headers(
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Periphery")
 
-vhal_check(../../../Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/EthernetLink.md)
+vhal_check(../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/EthernetLink.md)

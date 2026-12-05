@@ -2,8 +2,8 @@
 
 Host tests for the USB device stack on the PC. A software controller stands in for the hardware, and a scripted host drives the device core through it. The tests need no board.
 
-Documentation: [`.wiki/Common/Protocols/USB/.test/README.md`](../../../../../../.wiki/Common/Protocols/USB/.test/README.md)
-(also on the documentation site under Drivers, Interface, USB, `.test`).
+Documentation: [`.wiki/Common/Protocols/USB/.test/README.md`](../../../../.wiki/Common/Protocols/USB/.test/README.md)
+(also on the documentation site under Protocols, USB, `.test`).
 
 ## Run
 

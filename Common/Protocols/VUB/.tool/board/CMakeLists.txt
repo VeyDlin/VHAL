@@ -12,17 +12,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # The Common folder is the include root of the library headers. DemoProducts.h, the identities of the demo, is in the USB tool folder.
-get_filename_component(VUBCHECK_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
+get_filename_component(VUBCHECK_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 get_filename_component(VUBCHECK_IDS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../USB/.tool/common" ABSOLUTE)
 # The core's Stack.h includes System/System.h, which is in the Periphery folder.
-get_filename_component(VUBCHECK_PERIPHERY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../Periphery" ABSOLUTE)
+get_filename_component(VUBCHECK_PERIPHERY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../Periphery" ABSOLUTE)
 # The host shim stands in for the umbrella VHAL.h, which needs a port configuration this host build does not have. It comes first.
 set(VUBCHECK_SHIM_DIR "${VUBCHECK_PERIPHERY_DIR}/Adapter/.test/shim")
 
 # The offline tests: the number parser, and the host loopback of the PC side against the demo's device side. The loopback runs on
 # an in-memory line and needs no device. They need no system library, so they are registered before the library check and run
 # where vubcheck is skipped.
-set(VUBCHECK_DEMO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../.demo/STM32G4/Application")
+set(VUBCHECK_DEMO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../.demo/STM32G4/Application")
 
 find_package(Threads REQUIRED)
 

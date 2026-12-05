@@ -2,8 +2,8 @@
 
 Checks the USB classes of the STM32G4 demo boards (`.demo/STM32G4`) end to end, on a real board. It prints PASS or FAIL for each step, and it exits non-zero when a check fails.
 
-Documentation: [`.wiki/Common/Protocols/USB/.tool/usbclasscheck/README.md`](../../../../../../.wiki/Common/Protocols/USB/.tool/usbclasscheck/README.md)
-(also on the documentation site under Drivers, Interface, USB, `.tool`, `usbclasscheck`).
+Documentation: [`.wiki/Common/Protocols/USB/.tool/usbclasscheck/README.md`](../../../../../.wiki/Common/Protocols/USB/.tool/usbclasscheck/README.md)
+(also on the documentation site under Protocols, USB, `.tool`, `usbclasscheck`).
 
 ## Build
 

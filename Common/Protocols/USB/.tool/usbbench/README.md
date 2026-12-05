@@ -2,8 +2,8 @@
 
 Host-side throughput and data-check benchmark for the USB benchmark firmware in `.demo/STM32G4`. It reports MB/s, data errors and the device counters after each run. It runs on libusb (Windows, Linux and macOS), or on native WinUSB on Windows.
 
-Documentation: [`.wiki/Common/Protocols/USB/.tool/usbbench/README.md`](../../../../../../.wiki/Common/Protocols/USB/.tool/usbbench/README.md)
-(also on the documentation site under Drivers, Interface, USB, `.tool`, `usbbench`).
+Documentation: [`.wiki/Common/Protocols/USB/.tool/usbbench/README.md`](../../../../../.wiki/Common/Protocols/USB/.tool/usbbench/README.md)
+(also on the documentation site under Protocols, USB, `.tool`, `usbbench`).
 
 ## Build
 
