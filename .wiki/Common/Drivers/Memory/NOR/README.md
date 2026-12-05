@@ -145,17 +145,17 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
-| `SpiNor<Address3>` on the plain bus | 3520 | 400 | 3744 | 400 |
-| `SpiNor<Address3>` with the 512 B block adapter | 4444 | 4604 | 4772 | 4604 |
-| `SpiNor<Address3>` with the 4096 B block adapter | 4448 | 4604 | 4780 | 4604 |
-| `MscFunction<512>` over the 512 B block adapter | 4204 | 736 | 4464 | 736 |
-| `MscFunction<4096>` over the 4096 B block adapter | 4200 | 4320 | 4464 | 4320 |
-| `SpiNor<Address3>` and `SpiNor<Address4>` | 5312 | 400 | 5436 | 400 |
-| One read through `SpiFlashBus`, over the same read with the adapter's calls | 596 | 400 | 624 | 400 |
+| `SpiNor<Address3>` on the plain bus | 3516 | 400 | 3736 | 400 |
+| `SpiNor<Address3>` with the 512 B block adapter | 4436 | 4604 | 4764 | 4604 |
+| `SpiNor<Address3>` with the 4096 B block adapter | 4440 | 4604 | 4772 | 4604 |
+| `MscFunction<512>` over the 512 B block adapter | 4196 | 736 | 4464 | 736 |
+| `MscFunction<4096>` over the 4096 B block adapter | 4208 | 4320 | 4464 | 4320 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 5304 | 400 | 5428 | 400 |
+| One read through `SpiFlashBus`, over the same read with the adapter's calls | 592 | 400 | 616 | 400 |
 
 The shared read of `IReadableMemory` (`GetCapacity` and `Read(uint32, span)`, in `IRawFlash`) adds 96 bytes of text on Cortex-M0+ and 104 on Cortex-M4 to each `SpiNor<Address3>` program, and 104 and 112 to the `SpiNor<Address4>` row. The cause is the two methods and the 32-bit capacity clamp, which the driver's vtable now references. The RAM columns do not move. The raw contract row does not move either: its probe object is called through a known type, so the compiler most likely devirtualises the calls and the vtable is not linked into that image (not checked in the map file). The plain-bus row was 3648 (M0+) and 3416 (M4) before this change; the table above replaces the earlier figures, which were not re-measured on this branch.
 
-The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1792 bytes on Cortex-M4 and 1692 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
+The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1788 bytes on Cortex-M4 and 1692 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
 
 The `sizeof` of each RAM object is the same on both CPUs, read at compile time by the probe's `Show<sizeof(T)>` declaration:
 

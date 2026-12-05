@@ -163,7 +163,7 @@ the same entry and no driver, in bytes:
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | `IRandomAccessMemory` alone | -4 | 0 | -12 | 0 |
-| `SpiPsram` on the plain bus | 1664 | 400 | 2172 | 400 |
+| `SpiPsram` on the plain bus | 1656 | 400 | 2164 | 400 |
 
 The contract row is at or below the baseline: the stub's range check inlines to less than the baseline's 64-bit add, so the
 contract adds no measurable text. The driver row includes the contract and the plain bus; it is smaller than `SpiNor<Address3>`

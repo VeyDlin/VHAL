@@ -196,15 +196,12 @@ private:
 			return ResultStatus::notSupported;
 		}
 
-		if (transaction.addressBytes != 0 && transaction.addressBytes != 3 && transaction.addressBytes != 4) {
+		if (transaction.addressBytes > 4) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (transaction.addressBytes == 0 && transaction.address != 0) {
-			return ResultStatus::invalidParameter;
-		}
-
-		if (transaction.addressBytes == 3 && (transaction.address >> 24) != 0) {
+		// The address must fit its byte count. A 4-byte address fits every 32-bit value, so only the narrower widths are shifted.
+		if (transaction.addressBytes < 4 && (transaction.address >> (8 * transaction.addressBytes)) != 0) {
 			return ResultStatus::invalidParameter;
 		}
 

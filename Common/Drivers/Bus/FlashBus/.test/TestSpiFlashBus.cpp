@@ -144,7 +144,37 @@ void TestCommandFourByteAddress() {
 }
 
 
-// An address that does not fit the byte count, or a byte count that is not 0, 3 or 4, is refused before a byte is sent.
+// A 1-byte address (an EEPROM of the 25xx family) sends the one byte after the opcode.
+void TestCommandOneByteAddress() {
+	FakeSpiAdapter spi;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+	FlashTransaction transaction = Command(0x03);
+	transaction.address = 0x7F;
+	transaction.addressBytes = 1;
+	FB_EQ(bus.Command(transaction), ResultStatus::ok);
+
+	FB_BYTES(Summarise(spi.events).written, std::vector<uint8>{ 0x03, 0x7F });
+}
+
+
+// A 2-byte address (an EEPROM of the 25xx family) sends the high byte first, then the low byte, with no dummy clocks between.
+void TestCommandTwoByteAddress() {
+	FakeSpiAdapter spi;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+	FlashTransaction transaction = Command(0x02);
+	transaction.address = 0x1234;
+	transaction.addressBytes = 2;
+	std::vector<uint8> data{ 0xAB, 0xCD };
+	FB_EQ(bus.Write(transaction, data), ResultStatus::ok);
+
+	Window window = Summarise(spi.events);
+	FB_EQ(window.selects, 1);
+	FB_EQ(window.releases, 1);
+	FB_BYTES(window.written, std::vector<uint8>{ 0x02, 0x12, 0x34, 0xAB, 0xCD });
+}
+
+
+// An address that does not fit the byte count, or a byte count that is not 0 to 4, is refused before a byte is sent.
 void TestAddressRefused() {
 	FakeSpiAdapter spi;
 	SpiFlashBus<FakeSpiAdapter> bus(spi);
@@ -159,9 +189,19 @@ void TestAddressRefused() {
 	noBytes.addressBytes = 0;
 	FB_EQ(bus.Command(noBytes), ResultStatus::invalidParameter);
 
-	FlashTransaction twoBytes = Command(0x20);
-	twoBytes.addressBytes = 2;
-	FB_EQ(bus.Command(twoBytes), ResultStatus::invalidParameter);
+	FlashTransaction oneByteTooBig = Command(0x20);
+	oneByteTooBig.address = 0x100;
+	oneByteTooBig.addressBytes = 1;
+	FB_EQ(bus.Command(oneByteTooBig), ResultStatus::invalidParameter);
+
+	FlashTransaction twoByteTooBig = Command(0x20);
+	twoByteTooBig.address = 0x10000;
+	twoByteTooBig.addressBytes = 2;
+	FB_EQ(bus.Command(twoByteTooBig), ResultStatus::invalidParameter);
+
+	FlashTransaction fiveBytes = Command(0x20);
+	fiveBytes.addressBytes = 5;
+	FB_EQ(bus.Command(fiveBytes), ResultStatus::invalidParameter);
 
 	FB_EQ(Summarise(spi.events).events, 0);
 }
@@ -502,6 +542,8 @@ int main() {
 	TestCommandOpcodeOnly();
 	TestCommandThreeByteAddress();
 	TestCommandFourByteAddress();
+	TestCommandOneByteAddress();
+	TestCommandTwoByteAddress();
 	TestAddressRefused();
 	TestReadWithDummyClocks();
 	TestDummyClocksNotWholeBytes();

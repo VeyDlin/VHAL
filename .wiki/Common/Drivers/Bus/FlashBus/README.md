@@ -14,7 +14,7 @@ Headers:
 | Field | Meaning |
 |-------|---------|
 | `opcode` | The command byte |
-| `address`, `addressBytes` | The address, and how many of its bytes are sent (0, 3 or 4) |
+| `address`, `addressBytes` | The address, and how many of its bytes are sent (0 to 4; 1 and 2 serve the 25xx EEPROM family) |
 | `alternate`, `alternateBytes` | Mode bytes after the address (0 to 4), first byte in bits 31 to 24 |
 | `dummyCycles` | Clocks with the data lines idle. A plain SPI bus sends them as `0xFF` bytes, so the count is a multiple of 8 |
 | `opcodeLines`, `addressLines`, `alternateLines`, `dataLines` | The line width of each phase |
@@ -68,7 +68,7 @@ The plain bus carries single lines and no double data rate, on one chip:
 
 - A transaction with a wider line, or with double data rate, returns `notSupported` before a byte is sent.
 - A chip index other than 0 returns `invalidParameter`.
-- An address that does not fit its byte count returns `invalidParameter`, and so does a byte count that is not 0, 3 or 4.
+- An address that does not fit its byte count returns `invalidParameter`, and so does a byte count above 4. The byte count may be 0 to 4; 1 and 2 bytes send the high byte first, as 3 and 4 do.
 - A dummy count that is not a whole byte returns `notSupported`.
 
 The chip select is released even when the adapter refuses a byte.

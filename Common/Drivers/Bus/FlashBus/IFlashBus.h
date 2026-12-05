@@ -18,7 +18,8 @@ struct FlashTransaction {
 	uint8 opcode = 0;
 	FlashLines opcodeLines = FlashLines::single;
 	uint32 address = 0;                 // The address, first byte in the top bits of the bytes sent. On NOR it is a byte address.
-	uint8 addressBytes = 0;             // 0, 3 or 4: how many of the address bytes the bus sends.
+	uint8 addressBytes = 0;             // 0 to 4: how many address bytes the bus sends. The byte with the highest address bits goes out first.
+	                                    // One and two bytes serve the 25xx EEPROM family. The address must fit the bytes it is sent in.
 	FlashLines addressLines = FlashLines::single;
 	uint8 alternateBytes = 0;           // Mode bytes sent after the address: 0 (none) to 4.
 	uint32 alternate = 0;               // The mode bytes, first byte in the top bits (bits 31 to 24).
