@@ -55,7 +55,30 @@ struct RequestsOptions {
 	bool answerHealth = false;
 	uint16 answerHealthBytes = 0;
 	void (* const* healthFn)(std::span<uint8>) = nullptr;
+	// The reply slots of a responder: how many slots its replies are spread over, and how long one slot lasts. 0 gives one slot of no
+	// delay, so a layer that does not set them builds no delay code.
+	uint16 replySlots = 0;
+	uint32 replySlotUs = 0;
 };
+
+
+// True when the reply window of every command with a reply covers the last reply slot of the responder: the slot count times the slot
+// length must be shorter than the requester's deadline. A layer with no reply slots has no window to check.
+template<std::size_t Count>
+constexpr bool ReplyWindowFits(const std::array<CommandInfo, Count>& table, uint16 slots, uint32 slotUs) {
+	if (slots == 0) {
+		return true;
+	}
+
+	const uint64 windowUs = static_cast<uint64>(slots) * slotUs;
+	for (const CommandInfo& info : table) {
+		if (info.level >= 3 && static_cast<uint64>(info.replyTimeoutMs) * 1000 <= windowUs) {
+			return false;
+		}
+	}
+
+	return true;
+}
 
 
 // The counters of a layer that is Counted(): the refusals and the Delivered events lost. Each one stops at 65535. The replies that match no
@@ -171,6 +194,11 @@ struct RequestsPlan {
 	static constexpr uint16 healthBytes = Value.healthBytes;
 	static constexpr uint16 answerHealthBytes = Value.answerHealthBytes;
 	static constexpr void (* const* healthFill)(std::span<uint8>) = Value.healthFn;
+	// The reply slots of the responder: replies wait for their slot after their request's arrival. 0 builds no delay state.
+	static constexpr uint16 replySlots = Value.replySlots;
+	static constexpr uint32 replySlotUs = Value.replySlotUs;
+	// A gathered command in the set: only then does a requester keep a final's peer out of its match, or a slot open after a final.
+	static constexpr bool anyGathered = AnyCommandFlag(Commands::commandTable, &CommandInfo::gathered);
 	// The largest packet a requester slot sends for a built-in request, and the bytes of the one reply buffer of a responder.
 	static constexpr std::size_t builtInRequestBytes = std::max(PingRequestBytes(sendsPing, pingPadding), HealthRequestBytes(asksHealth));
 	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes);
@@ -194,6 +222,10 @@ struct RequestsPlan {
 	static_assert(!asksHealth || openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
 	static_assert(!answerHealth || counted, "AnswerHealth needs this layer's Counted(): add .Counted() to the requests layer");
 	static_assert(!queued || Value.pending > 0, "Pending needs at least 1 packet: give the layer Pending(n) with n of at least 1");
+	static_assert(Value.replySlots == 0 || (Value.replySlots <= 255 && Value.replySlotUs > 0),
+		"VUB: ReplySlots needs ReplySlotUs, and is 1 to 255");
+	static_assert(ReplyWindowFits(Commands::commandTable, Value.replySlots, Value.replySlotUs),
+		"VUB: the reply window is shorter than the last slot: ReplyTimeoutMs x 1000 must exceed ReplySlots x ReplySlotUs");
 };
 
 
@@ -266,6 +298,27 @@ public:
 		constexpr Step Refusals(uint8 count) const {
 			Options next = this->LastOptions();
 			next.refusals = count;
+			return Step(this->WithLastOptions(next));
+		}
+
+
+		// The reply slots of the responder: its replies are spread over count slots of ReplySlotUs each, and a reply waits for its slot
+		// after its request's arrival, so several nodes do not answer at once. 1 to 255; needs ReplySlotUs.
+		constexpr Step ReplySlots(uint16 count) const {
+			Options next = this->LastOptions();
+			next.replySlots = count;
+			return Step(this->WithLastOptions(next));
+		}
+
+
+		// The length of one reply slot, in microseconds. Given alone it is one slot of that length, which delays nothing.
+		constexpr Step ReplySlotUs(uint32 us) const {
+			Options next = this->LastOptions();
+			next.replySlotUs = us;
+			if (next.replySlots == 0) {
+				next.replySlots = 1;
+			}
+
 			return Step(this->WithLastOptions(next));
 		}
 
@@ -373,6 +426,14 @@ public:
 		}
 
 
+		// The same request sent to every node of the address block: a broadcast. The command is Broadcastable(), and a command with a
+		// reply is Gathered(): the slot takes one final per answering node until its deadline. Only an addressed layer has this form.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> SendEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			return layer->template StartRequestEveryone<Id, OnFinal, OnInterim>(body, outbox);
+		}
+
+
 		// The same for a command with no body: a request of it, with its final and interim handlers (both optional).
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
 		Result<RequestId> Send() const requires (std::is_same_v<typename CommandOf<Commands, Id>::BodyType, NoBody>) {
@@ -391,6 +452,13 @@ public:
 		template<auto Id>
 		ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
 			return layer->template FireRequest<Id>(peer, body, outbox);
+		}
+
+
+		// The same fire sent to every node of the address block. Only an addressed layer has this form.
+		template<auto Id>
+		ResultStatus FireEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			return layer->template FireRequestEveryone<Id>(body, outbox);
 		}
 
 
@@ -678,7 +746,11 @@ public:
 		}
 
 		if constexpr (Plan::answers) {
-			responder.SendResponses(outbox);
+			if constexpr (Plan::replySlots > 0) {
+				responder.SendResponses(nowUs, outbox);
+			} else {
+				responder.SendResponses(outbox);
+			}
 		}
 
 		// The packets of the handlers run in this Process: the drain comes after them, and the oldest packet goes first.
@@ -726,6 +798,20 @@ public:
 			(void)peer;
 			return requester.template Fire<Id>(body, outbox);
 		}
+	}
+
+
+	// The request of the handle's SendEveryone: only an addressed layer has it.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (std::is_same_v<MetaType, AddressMeta>) {
+		return requester.template StartEveryone<Id, OnFinal, OnInterim>(body, outbox);
+	}
+
+
+	// The fire of the handle's FireEveryone: only an addressed layer has it.
+	template<auto Id>
+	ResultStatus FireRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (std::is_same_v<MetaType, AddressMeta>) {
+		return requester.template FireEveryone<Id>(body, outbox);
 	}
 
 
@@ -931,7 +1017,12 @@ private:
 			return ResultStatus::notSupported;
 		} else {
 			static_assert(!Plan::ticketed || Value.tickets > 0, "the layer serves a command and has no tickets: give Tickets(n) with n of at least 1");
-			ResultStatus status = responder.Take(PeerArgFrom(meta), packet);
+			ResultStatus status = ResultStatus::ok;
+			if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+				status = responder.Take(PeerArgFrom(meta), packet, meta.reach != Reach::own);
+			} else {
+				status = responder.Take(PeerArgFrom(meta), packet);
+			}
 			if constexpr (Value.counted) {
 				if (status == ResultStatus::busy) {
 					CountDrop(counts.refused);

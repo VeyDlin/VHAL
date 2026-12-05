@@ -214,6 +214,11 @@ the value is its id on the wire. Ids 0xF0 to 0xFF are reserved for the layer. A 
   down returns `noConnection` (see [Loss, restart and link down](#loss-restart-and-link-down)).
 - `.ReplyTimeoutMs(ms)`: the requester's deadline for a command with a reply. A `Send` of such a command needs it.
 - `.TicketTimeoutMs(ms)`: the device's deadline for a ticket. A served command with a reply needs it.
+- `.Broadcastable()`: the command may be sent to a broadcast or a mask target. A command with a reply is also `.Gathered()`; a command
+  without a reply is sent with `Fire`, since a broadcast carries no acknowledgement.
+- `.Gathered()`: the command with a reply answers a broadcast with one final per node. Its requester slot takes a final from each
+  answering node until its deadline, and the handler runs once per final and once more at the deadline (see
+  [Broadcast requests](#broadcast-requests-and-gathered-replies)).
 
 Both timeouts are from 1 to 2147483 milliseconds.
 
@@ -232,6 +237,8 @@ The layer's step options set its size and its features. Each builds only what it
 | `.BuiltInTimeoutMs(ms)` | the deadline of a ping or a health request | 1000 ms |
 | `.Pending(n)` | packets a concurrent layer holds for `Process` | 4 |
 | `.Awaitable()` | the requests may be awaited on a concurrent layer | off |
+| `.ReplySlots(n)` | the replies of the responder are spread over `n` slots; needs `.ReplySlotUs` (see [reply slots](#reply-slots)) | 0: no delay |
+| `.ReplySlotUs(us)` | the length of one reply slot, in microseconds | 0 |
 
 The counts of `Open`, `Tickets`, `Refusals` and `Pending` are 8-bit: each is from 0 to 255.
 
@@ -254,9 +261,26 @@ Errors come back at once, with nothing sent and no number used:
 - `noConnection`: the command is `FailWhileDown` and the connection is down, or the link has not come up.
 - `noInit`: Reliable has no session, or, with no Reliable below, `SetSession` has not been called. A `Fire` needs no session.
 
-The final handler is `void (*)(const VUB::Final<Status, Reply>&)`. A `Final` has three fields. `result` is `ok` for a reply that arrived, and
-otherwise the local or refusal result. `status` and `body` hold the reply. A command with no body has `VUB::NoBody` as its reply type.
+The final handler is `void (*)(const VUB::Final<Status, Reply>&)`. A `Final` has four fields. `result` is `ok` for a reply that arrived, and
+otherwise the local or refusal result. `status` and `body` hold the reply. `from` is the peer that answered, read with `From()`: 0 for a
+chain without an address block, the peer's index on an addressed chain, and 255 when no node answered (a deadline or an outcome, and the
+closing call of a gathered request). A command with no body has `VUB::NoBody` as its reply type.
 The interim handler is `void (*)(const VUB::Progress<Status>&)`, with the fields `result` and `status`.
+
+### Broadcast requests and gathered replies
+
+On an addressed chain a request may name everyone: the handle of an addressed layer has `SendEveryone<Id, &OnFinal>(body)` and
+`FireEveryone<Id>(body)`, and `AddressedRequests::Send` and `Fire` take the all-ones target there too. A broadcast request carries
+`NoAcknowledgeFlag`, so it has no delivery and is sent once. The command must be `.Broadcastable()`; a command with a reply must also be
+`.Gathered()`, and a command without a reply is sent with `Fire`, not `Send`. Both rules are compile errors.
+
+A gathered request opens one slot as usual. Each FINAL with the slot's number and tag is handed to the handler with the answering peer in
+`Final::From()`, and the slot stays open: the next node's final runs the handler too. At the deadline the slot closes with a closing call
+whose result is `timeout` and whose `from` is 255, so a handler can tell the end of the replies from a reply. No duplicate suppression is
+added: a broadcast has none, and the replies carry `NoAcknowledgeFlag`, so Reliable does not send one again.
+
+A reply to a broadcast is sent once, without acknowledgement: the responder marks it `NoAcknowledgeFlag` when the request's reach was
+`everyone` or `mask`. A reply to a unicast request keeps its acknowledgement.
 
 ### Requester slots and numbers
 
@@ -339,6 +363,14 @@ A final made in a handler goes out in the same `Process`, after the handler's in
 
 A request whose number is open on the responder is handled by its tag. The same tag is a duplicate and is ignored. Another tag is refused
 with `busy`. A peer restart closes every ticket, and the final of an open ticket is discarded.
+
+### Reply slots
+
+With `.ReplySlots(n)` and `.ReplySlotUs(us)` the responder spreads its replies over `n` slots of `us` microseconds, and a ticket answers no
+earlier than its slot's time after the request arrived: slot `i mod n` at `i mod n` x `us`, where `i` is the ticket's index. The `n` slots
+are counted from the first `Process` after the request. A request whose reply is not due yet keeps it in the ticket; the deadline of the
+ticket is unaffected. The requester's `.ReplyTimeoutMs` of every command with a reply must be longer than the whole window,
+`n x us` microseconds (C-17). With `.ReplySlotUs` alone the layer has one slot, which adds no delay, so the step alone changes no timing.
 
 ### Refusals
 
@@ -876,6 +908,12 @@ Each rule is a `static_assert` or a failed check with the message shown.
 | A handler whose signature does not match its command (`CheckHandlers`, `CheckFinal`, `CheckProgress`) | the messages of the handler list checks, in `Requests/Handlers.h` |
 | A `Cancel` of a command that is not `Cancellable()`, or a `CancelAll` in a set with no cancellable command | a compile error at the call |
 | A `Ticket::Cancelled` in a set with no cancellable command | a compile error at the call |
+| A `Broadcastable()` command with a reply and no `Gathered()` | `VUB: a broadcast command with a reply is Gathered(): one delivered final per node cannot be matched` |
+| A `Send` of a broadcast command without a reply (`NoReply()`) | `VUB: a delivered command has no outcome on a broadcast: call Fire, not Send` |
+| `Gathered()` on a command without a `Reply<Status>()` | `Gathered() is for a command with a Reply<Status>()` |
+| `ReplySlots` of 0 or above 255, or `ReplySlots` without `ReplySlotUs` | `VUB: ReplySlots needs ReplySlotUs, and is 1 to 255` |
+| A reply window shorter than the last slot | `VUB: the reply window is shorter than the last slot: ReplyTimeoutMs x 1000 must exceed ReplySlots x ReplySlotUs` |
+| A command that is not `Broadcastable()` sent to the all-ones target | `notSupported` at the call, since the target is a run-time value |
 
 The rules of the layer's stack, which the stack checks when it is built, have these messages:
 

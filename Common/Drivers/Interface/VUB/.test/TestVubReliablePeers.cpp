@@ -203,6 +203,26 @@ void TestAnIndexPastThePeerCountIsRefused() {
 }
 
 
+// A broadcast packet has no record and no delivery: with the no-acknowledgement flag, a packet naming the no-peer index is passed through
+// as an unsequenced packet, with its bytes after the one-byte header. The same packet without the flag names no record and is refused.
+void TestABroadcastPacketPassesWithoutARecord() {
+	Peers layer;
+	std::array<uint8, 2> payload = {0x5A, 0x5B};
+	std::array<uint8, 32> out{};
+
+	VUB::AddressMeta meta = MetaTo(VUB::NoPeerIndex);
+	meta.flags = VUB::Meta::NoAcknowledgeFlag;
+	Result<std::size_t> added = layer.Add(meta, payload, out);
+	SIM_EXPECT(added.IsOk());
+	SIM_EXPECT(added.Value() == 3);
+	SIM_EXPECT(out[0] == 0x00);
+	SIM_EXPECT(out[1] == 0x5A);
+	SIM_EXPECT(out[2] == 0x5B);
+
+	SIM_EXPECT(StatusOf(layer.Add(MetaTo(VUB::NoPeerIndex), payload, out)) == ResultStatus::invalidParameter);
+}
+
+
 // A freed index settles the peer's open packet with noConnection, and nothing of the old peer is sent after it. A late acknowledgement of
 // the old packet, on the same index, settles nothing: the record starts again with no session.
 void TestAFreedPeerSettlesItsPacketAndSendsNothingMore() {
@@ -354,6 +374,7 @@ int main() {
 	TestAnAckOfOnePeerDoesNotSettleTheSlotOfAnother();
 	TestPeersHaveIndependentSessions();
 	TestAnIndexPastThePeerCountIsRefused();
+	TestABroadcastPacketPassesWithoutARecord();
 	TestAFreedPeerSettlesItsPacketAndSendsNothingMore();
 	TestTheOutcomeAndTheWantedQuestionNameThePeerOfTheRecord();
 	TestEachRecordFollowsTheLinkOfItsPeer();

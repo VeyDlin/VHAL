@@ -33,4 +33,18 @@ template<std::size_t Width>
 using Target = PeerRef<Width>;
 
 
+// True when the target is the all-ones address: the broadcast target. A node's own address is never all ones (an address block refuses it),
+// so an all-ones address names every node, as the wire rule of the broadcast says.
+template<std::size_t Width>
+constexpr bool IsEveryone(const PeerRef<Width>& target) {
+	for (uint8 byte : target.address.address) {
+		if (byte != 0xFF) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+
 }

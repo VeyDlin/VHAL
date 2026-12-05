@@ -21,12 +21,21 @@ class Ticket;
 
 
 // The final of a request on the requester side: the result of the request, and, for a reply, the status and the body. result is ok
-// for a reply that arrived; any other value is a local or a refusal outcome.
+// for a reply that arrived; any other value is a local or a refusal outcome. from is the peer that answered the request: 0 for a chain
+// without an address block, the peer's index on an addressed chain, and 255 when no node answered (a deadline, an outcome, or the closing
+// call of a gathered request). Its default is the peer of a chain without an address block; an addressed chain sets it on every final.
 template<typename StatusT, typename BodyT>
 struct Final {
 	ResultStatus result = ResultStatus::ok;
 	StatusT status{};
 	BodyT body{};
+	uint8 from = 0;
+
+
+	// The peer that answered: see from.
+	uint8 From() const {
+		return from;
+	}
 };
 
 

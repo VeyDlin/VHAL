@@ -430,7 +430,26 @@ public:
 	[[gnu::always_inline]] Result<std::size_t> Add(const MetaType& meta, std::span<const uint8> in, std::span<uint8> out) {
 		const PeerArg peerIndex = PeerArgFrom(meta);
 		if (!PeerInRange(peerIndex)) {
-			return ResultStatus::invalidParameter;
+			// A packet that needs no acknowledgement keeps no record: a broadcast request and its replies name no peer. Any other packet
+			// must name a record.
+			if ((meta.flags & Meta::NoAcknowledgeFlag) == 0) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (in.size() > options.payloadBytes) {
+				return ResultStatus::messageTooLong;
+			}
+
+			Fields fields{};
+			std::array<uint8, header> head{};
+			std::size_t headLength = PutHeader(head, fields);
+			if (out.size() < headLength + in.size()) {
+				return ResultStatus::invalidParameter;
+			}
+
+			CopyBytes(out.data(), head.data(), headLength);
+			CopyBytes(out.data() + headLength, in.data(), in.size());
+			return headLength + in.size();
 		}
 
 		Peer& peer = Record(peerIndex);

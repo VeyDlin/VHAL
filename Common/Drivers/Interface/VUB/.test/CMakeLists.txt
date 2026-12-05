@@ -92,6 +92,7 @@ set(vubPlainTests
   TestVubFramingStacks.cpp
   TestVubFramingWiki.cpp
   TestVubGap.cpp
+  TestVubGathered.cpp
   TestVubHidLink.cpp
   TestVubHidReport.cpp
   TestVubKeepAlive.cpp

@@ -20,7 +20,9 @@
 enum class PeerCommand : uint8 {
 	start = 0x12,
 	stop = 0x13,
-	note = 0x14
+	note = 0x14,
+	hear = 0x15,
+	yell = 0x16
 };
 
 
@@ -40,11 +42,20 @@ using PeerCommands = VUB::CommandSet<+[]() {
 			.Reply<PeerStatus>()
 			.ReplyTimeoutMs(2000)
 		.Command<PeerCommand::note>()
-			.Fire();
+			.Fire()
+		.Command<PeerCommand::hear>()
+			.Reply<PeerStatus>()
+			.Broadcastable()
+			.Gathered()
+			.ReplyTimeoutMs(5000)
+			.TicketTimeoutMs(60000)
+		.Command<PeerCommand::yell>()
+			.Fire()
+			.Broadcastable();
 }>;
 
 
-using Block = VUB::Address<1, 4>;
+using Block = VUB::Address<1, 4, false, true>;
 using Ref = VUB::PeerRef<1>;
 using Node = VUB::Node<1>;
 
@@ -55,6 +66,8 @@ struct Record {
 	int sends = 0;
 	int fires = 0;
 	int cancels = 0;
+	int everyoneSends = 0;
+	int everyoneFires = 0;
 };
 
 
@@ -76,10 +89,24 @@ public:
 	}
 
 
+	template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+	Result<VUB::RequestId> SendEveryone(const typename VUB::CommandOf<PeerCommands, Id>::BodyType&) const {
+		record->everyoneSends++;
+		return VUB::RequestId{1};
+	}
+
+
 	template<auto Id>
 	ResultStatus Fire(uint8 peer, const typename VUB::CommandOf<PeerCommands, Id>::BodyType&) const {
 		record->lastPeer = peer;
 		record->fires++;
+		return ResultStatus::ok;
+	}
+
+
+	template<auto Id>
+	ResultStatus FireEveryone(const typename VUB::CommandOf<PeerCommands, Id>::BodyType&) const {
+		record->everyoneFires++;
 		return ResultStatus::ok;
 	}
 
@@ -162,6 +189,33 @@ void TestUnknownTargetIsRefused() {
 	SIM_EXPECT(sent.IsErr());
 	SIM_EXPECT(sent.Error() == ResultStatus::notFound);
 	SIM_EXPECT(record.sends == 0);
+}
+
+
+// The all-ones target is the broadcast: a Broadcastable() command reaches the layer's everyone form. A command that is not Broadcastable()
+// is refused at the call, since the target is a run-time value.
+void TestEveryoneTargetReachesTheEveryoneForm() {
+	Block table;
+	SIM_EXPECT(table.Peers().Add(Node{{0x02}}).IsOk());
+	const Ref everyone = table.Peers().Everyone();
+
+	Record record;
+	FakeHandle fake(record);
+	VUB::AddressedRequests<FakeHandle, Block> requests(fake, table);
+	SIM_EXPECT((requests.Send<PeerCommand::hear, nullptr>(everyone, VUB::NoBody{}).IsOk()));
+	SIM_EXPECT(record.everyoneSends == 1);
+	SIM_EXPECT(record.sends == 0);
+
+	SIM_EXPECT(requests.Fire<PeerCommand::yell>(everyone, VUB::NoBody{}) == ResultStatus::ok);
+	SIM_EXPECT(record.everyoneFires == 1);
+	SIM_EXPECT(record.fires == 0);
+
+	const Result<VUB::RequestId> refusedSend = requests.Send<PeerCommand::start, nullptr>(everyone, VUB::NoBody{});
+	SIM_EXPECT(refusedSend.IsErr());
+	SIM_EXPECT(refusedSend.Error() == ResultStatus::notSupported);
+	SIM_EXPECT(requests.Fire<PeerCommand::note>(everyone, VUB::NoBody{}) == ResultStatus::notSupported);
+	SIM_EXPECT(record.sends == 0);
+	SIM_EXPECT(record.fires == 0);
 }
 
 
@@ -855,6 +909,7 @@ int main() {
 	TestHintIsOnlyAHint();
 	TestRemovedTargetIsRefused();
 	TestUnknownTargetIsRefused();
+	TestEveryoneTargetReachesTheEveryoneForm();
 	TestFireAndCancelNameTheirPeer();
 	TestFireAndCancelRefuseRemovedTarget();
 	return SimFinish("TestVubRequestsPeers");

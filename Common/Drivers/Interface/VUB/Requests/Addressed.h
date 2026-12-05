@@ -35,9 +35,18 @@ public:
 	}
 
 
-	// A request of a command with a reply, sent to the target's peer. The same rules as the layer's Send apply to the outcome.
+	// A request of a command with a reply, sent to the target's peer. The same rules as the layer's Send apply to the outcome. A target of
+	// the all-ones address is the broadcast: the command is Broadcastable(), and with a reply Gathered().
 	template<auto Id, auto OnFinal, auto OnInterim = nullptr>
 	Result<RequestId> Send(const Target<Block::addressBytes>& target, const typename CommandOf<CommandSet, Id>::BodyType& body) const {
+		if (IsEveryone(target)) {
+			if constexpr (CommandInfoOf<CommandSet, Id>().broadcastable) {
+				return handle.template SendEveryone<Id, OnFinal, OnInterim>(body);
+			} else {
+				return ResultStatus::notSupported;
+			}
+		}
+
 		Result<uint8> peer = block->IndexOf(target);
 		if (peer.IsErr()) {
 			return peer.Error();
@@ -55,9 +64,18 @@ public:
 	}
 
 
-	// A request of a command with no reply, sent to the target's peer. It has no outcome.
+	// A request of a command with no reply, sent to the target's peer. It has no outcome. A target of the all-ones address is the
+	// broadcast: the command is Broadcastable(), and a command with no reply is sent this way, not with Send.
 	template<auto Id>
 	ResultStatus Fire(const Target<Block::addressBytes>& target, const typename CommandOf<CommandSet, Id>::BodyType& body) const {
+		if (IsEveryone(target)) {
+			if constexpr (CommandInfoOf<CommandSet, Id>().broadcastable) {
+				return handle.template FireEveryone<Id>(body);
+			} else {
+				return ResultStatus::notSupported;
+			}
+		}
+
 		Result<uint8> peer = block->IndexOf(target);
 		if (peer.IsErr()) {
 			return peer.Error();

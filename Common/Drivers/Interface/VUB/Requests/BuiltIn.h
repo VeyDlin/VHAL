@@ -95,6 +95,13 @@ void RunPing(ResultStatus result, uint8, std::span<const uint8> roundTrip) {
 }
 
 
+// The same on a chain with an address block: the answering peer is passed but a ping handler does not read it.
+template<auto Handler>
+void RunPingPeered(ResultStatus result, uint8 status, std::span<const uint8> roundTrip, uint8) {
+	RunPing<Handler>(result, status, roundTrip);
+}
+
+
 // The final handler of a health slot. The FINAL's body is the 28 counter bytes and then the user body. A reply that is not ok, or whose body
 // is too short, has the result set and no counters. A local end has no body, so its report has only the result set.
 template<auto Handler>
@@ -116,6 +123,13 @@ void RunHealth(ResultStatus result, uint8 status, std::span<const uint8> body) {
 	}
 
 	Handler(report);
+}
+
+
+// The same on a chain with an address block: the answering peer is passed but a health handler does not read it.
+template<auto Handler>
+void RunHealthPeered(ResultStatus result, uint8 status, std::span<const uint8> body, uint8) {
+	RunHealth<Handler>(result, status, body);
 }
 
 

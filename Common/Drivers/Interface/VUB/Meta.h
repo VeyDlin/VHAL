@@ -32,6 +32,11 @@ enum class Reach : uint8 {
 };
 
 
+// The peer index that names no table entry: the sender of a packet that is not in the table, the destination of a broadcast, and the
+// answering peer of a final that no node sent.
+inline constexpr uint8 NoPeerIndex = 255;
+
+
 // The meta of a chain with an address block: the flags of Meta, and the peer and the reach. The peer is the table index of the peer:
 // the destination when the packet is sent, the sender when it is received; 255 is a sender that is not in the peer table.
 struct AddressMeta : Meta {
