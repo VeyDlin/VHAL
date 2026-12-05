@@ -6,6 +6,13 @@
 #include <span>
 
 
+// How often a program may touch the same bytes between two erases.
+enum class RewriteRule : uint8 {
+	clearBits,      // A program ANDs into the old contents, so the same bytes can be programmed again (NOR, F4 flash).
+	once            // A write unit is programmed once after its erase. The exception is all zeros (G0 and G4 flash).
+};
+
+
 // The geometry of a raw flash part, known once the part is initialised. NAND-only fields are in NandGeometry, not here.
 struct RawFlashGeometry {
 	uint64 capacity = 0;                // Bytes in the array. Zero before the part is initialised. Used for reporting and the range check.
@@ -13,6 +20,8 @@ struct RawFlashGeometry {
 	uint32 programSize = 0;             // Bytes in one program unit (a NOR page, a NAND page). A program never crosses it.
 	uint32 eraseSize = 0;               // Bytes in the one uniform erase unit: a NOR 4 KB sector, a NAND block.
 	uint32 dieCount = 1;                // Dies in the part. 1 for a single-die part; a multi-die part reports its dies.
+	uint32 writeUnit = 1;               // Bytes in the smallest program: an address and a size are multiples of it. 8 on G0 and G4 (a double word).
+	RewriteRule rewrite = RewriteRule::clearBits;   // Whether programmed data may be programmed again before its erase.
 };
 
 
