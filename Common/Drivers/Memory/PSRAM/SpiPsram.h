@@ -25,8 +25,8 @@ struct SpiPsramIdentity {
 // Every transfer is one chip-select window, and the driver splits each range at the 1 KiB page edge and at the window bound of
 // Config::ceMaxUs and Config::clockHz, so no window crosses a page and no data window holds CE# low longer than tCEM. The data
 // transfers run at Config::clockHz: every transfer carries it as its clock limit (IFlashBus::maxClockHz), so a bus faster than the
-// data clock runs them at the data clock. The Read ID transfers carry the lower of the data clock and the part's Read ID maximum.
-// Init refuses a clock above the part's maximum clock.
+// data clock runs them at the data clock. The Read ID transfers carry the part's Read ID maximum as their limit when the data clock is
+// above it, and no limit at or below it. Init refuses a clock above the part's maximum clock.
 //
 // The driver cannot read the bus clock (IFlashBus has no clock query), so a bus slower than Config::clockHz is not detected: the
 // window bound is then computed for a clock the bus does not run at, and a CE# low window can exceed tCEM. The bus must be set to
@@ -279,9 +279,16 @@ private:
 	}
 
 
-	// The clock of the Read ID transfers: the data clock, lowered to the Read ID maximum by the transaction's limit.
+	// The clock of the Read ID transfers: the data clock, lowered to the Read ID maximum.
 	uint32 IdClockHz() const {
 		return config.clockHz < config.part->readIdMaxClockHz ? config.clockHz : config.part->readIdMaxClockHz;
+	}
+
+
+	// The clock limit of the Read ID transfers. Only a data clock above the Read ID maximum needs a limit; at or below it the transfer
+	// carries none, so a bus with no clock setter can run it.
+	uint32 IdLimitHz() const {
+		return config.clockHz > config.part->readIdMaxClockHz ? config.part->readIdMaxClockHz : 0;
 	}
 
 
@@ -321,7 +328,7 @@ private:
 		FlashTransaction transaction = Opcode(opcodeReadId);
 		transaction.addressBytes = static_cast<uint8>(addressBytes);
 		transaction.address = 0;
-		transaction.maxClockHz = IdClockHz();
+		transaction.maxClockHz = IdLimitHz();
 		std::array<uint8, identityBytes> id{};
 		ResultStatus status = bus.Read(transaction, std::span<uint8>(id.data(), count));
 		if (status != ResultStatus::ok) {

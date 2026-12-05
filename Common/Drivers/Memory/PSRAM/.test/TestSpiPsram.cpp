@@ -93,6 +93,79 @@ std::vector<uint8> Pattern(std::size_t size) {
 }
 
 
+// A bus that forwards every transaction to the plain bus under it, and records the opcode and the clock limit of each one.
+class RecordingBus : public IFlashBus {
+public:
+	struct Sent {
+		uint8 opcode = 0;
+		uint32 maxClockHz = 0;
+	};
+
+
+private:
+	IFlashBus& inner;
+	std::vector<Sent> sent;
+
+
+public:
+	explicit RecordingBus(IFlashBus& under) : inner(under) {
+	}
+
+
+	// The clock limit of the first transaction with the opcode, or 0xFFFFFFFF when none was sent.
+	uint32 LimitOf(uint8 opcode) const {
+		for (const Sent& entry : sent) {
+			if (entry.opcode == opcode) {
+				return entry.maxClockHz;
+			}
+		}
+		return 0xFFFFFFFFu;
+	}
+
+
+	FlashLines MaxLines() const override {
+		return inner.MaxLines();
+	}
+
+
+	bool SupportsDtr() const override {
+		return inner.SupportsDtr();
+	}
+
+
+	uint32 ChipCount() const override {
+		return inner.ChipCount();
+	}
+
+
+	ResultStatus Command(const FlashTransaction& transaction) override {
+		Record(transaction);
+		return inner.Command(transaction);
+	}
+
+
+	ResultStatus Write(const FlashTransaction& transaction, std::span<const uint8> data) override {
+		Record(transaction);
+		return inner.Write(transaction, data);
+	}
+
+
+	ResultStatus Read(const FlashTransaction& transaction, std::span<uint8> data) override {
+		Record(transaction);
+		return inner.Read(transaction, data);
+	}
+
+
+private:
+	void Record(const FlashTransaction& transaction) {
+		Sent entry;
+		entry.opcode = transaction.opcode;
+		entry.maxClockHz = transaction.maxClockHz;
+		sent.push_back(entry);
+	}
+};
+
+
 // Init resets the part, reads the ID and sets the capacity. The ID read is the eight-byte answer of the board part.
 void TestInit() {
 	VhalSim::SetMs(0);
@@ -274,6 +347,38 @@ void TestDataClockIsConfigured() {
 	}
 	PSRAM_EQ(chip.Counters().clockChangeInWindow, 0);
 	PSRAM_NO_BREACH(chip);
+}
+
+
+// The Read ID transfer carries the 33 MHz limit only when the data clock is above it. At 25 MHz it carries no limit (0), and at 33 MHz
+// exactly it carries none either, since the bus cannot run it above its maximum. At 133 MHz it carries the 33 MHz limit.
+void TestReadIdLimitOnlyAboveReadIdMax() {
+	VhalSim::SetMs(0);
+	SimSpiPsram low(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> lowPlain(low);
+	RecordingBus lowBus(lowPlain);
+	SpiPsram lowPsram(lowBus, Config(25'000'000, 8));
+	PSRAM_EQ(lowPsram.Init(), ResultStatus::ok);
+	PSRAM_EQ(lowBus.LimitOf(0x9F), 0);
+	PSRAM_NO_BREACH(low);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram edge(Fixture(33'000'000, 3));
+	SpiFlashBus<SimSpiPsram> edgePlain(edge);
+	RecordingBus edgeBus(edgePlain);
+	SpiPsram edgePsram(edgeBus, Config(33'000'000, 3));
+	PSRAM_EQ(edgePsram.Init(), ResultStatus::ok);
+	PSRAM_EQ(edgeBus.LimitOf(0x9F), 0);
+	PSRAM_NO_BREACH(edge);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram high(Fixture(133'000'000, 8));
+	SpiFlashBus<SimSpiPsram> highPlain(high);
+	RecordingBus highBus(highPlain);
+	SpiPsram highPsram(highBus, Config(133'000'000, 8));
+	PSRAM_EQ(highPsram.Init(), ResultStatus::ok);
+	PSRAM_EQ(highBus.LimitOf(0x9F), 33'000'000);
+	PSRAM_NO_BREACH(high);
 }
 
 
@@ -640,6 +745,7 @@ int main() {
 	TestInitRefusesClock();
 	TestInitSlowIdFastData();
 	TestDataClockIsConfigured();
+	TestReadIdLimitOnlyAboveReadIdMax();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
 	TestInitNoPart();

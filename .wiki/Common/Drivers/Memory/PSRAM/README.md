@@ -24,8 +24,9 @@ eight for a report. The ID bytes, the capacity, the page, the clock limits and t
 record of the track.
 
 The data clock is `Config::clockHz`. Every transfer carries it as its clock limit (`FlashTransaction::maxClockHz`), so a bus faster
-than the data clock runs the reset and the data at the data clock. The Read ID transfers carry the lower of the data clock and the
-part's Read ID maximum (33 MHz, the stricter source), so the ID window runs at that clock. The bus must be set to at least
+than the data clock runs the reset and the data at the data clock. The Read ID transfers carry the part's Read ID maximum (33 MHz, the
+stricter source) as their limit when the data clock is above it; at or below 33 MHz they carry no limit, so a bus with no clock setter
+runs them. The bus must be set to at least
 `Config::clockHz` before `Init`: the driver cannot read the bus clock (`IFlashBus` has no clock query), so a slower bus is not
 detected, and its window bound is then computed for a clock the bus does not run at. This is a precondition the caller keeps.
 `Init` refuses with `invalidParameter` when the clock is above the part's maximum (133 MHz), or when the Read ID window it sends
