@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the F4 I2C peripheral for the host tests. It has the CMSIS bit names and the LL functions that
-// I2CAdapterF4.h reaches, and nothing else. The test drives the bus by hand: it sets the status flags before each
+// the I2C adapters reach, and nothing else. The test drives the bus by hand: it sets the status flags before each
 // interrupt, and it reads back what the adapter wrote to DR and CR1. The model sees every write, whether it comes through
 // an LL call or a direct register access: a rising START bit starts a transfer, and a DR write after it is the address
 // byte, which clears START as the hardware does. In auto mode, START raises SB and the address byte acknowledges or refuses
