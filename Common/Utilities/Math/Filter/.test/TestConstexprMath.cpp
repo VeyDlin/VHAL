@@ -333,6 +333,163 @@ void CheckArctangentAtCompileTime() {
 }
 
 
+// The largest relative error of ConstexprMath::Logarithm<T> over the grid of x in [lower, upper]. The bound is the relative
+// error of a value at least 1, so a reference near zero is not used.
+template<std::floating_point T>
+double MaxLogarithmError(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int step = 0; step <= steps; ++step) {
+		double x = lower * std::pow(upper / lower, static_cast<double>(step) / steps);
+		T value = static_cast<T>(x);
+		double reference = std::log(static_cast<double>(value));
+		if (std::fabs(reference) < 1e-3) {
+			continue;
+		}
+		double error = std::fabs(static_cast<double>(ConstexprMath::Logarithm<T>(value)) - reference) / std::fabs(reference);
+		if (error > worst) {
+			worst = error;
+		}
+	}
+	return worst;
+}
+
+
+// The largest relative error of ConstexprMath::CubeRoot<T> over the grid of x in [lower, upper].
+template<std::floating_point T>
+double MaxCubeRootError(double lower, double upper, int steps) {
+	double worst = 0.0;
+	for (int step = 0; step <= steps; ++step) {
+		double x = lower * std::pow(upper / lower, static_cast<double>(step) / steps);
+		T value = static_cast<T>(x);
+		double reference = std::cbrt(static_cast<double>(value));
+		double error = std::fabs(static_cast<double>(ConstexprMath::CubeRoot<T>(value)) - reference) / reference;
+		if (error > worst) {
+			worst = error;
+		}
+	}
+	return worst;
+}
+
+
+void CheckLogarithmDouble() {
+	VHAL_CHECK(MaxLogarithmError<double>(1e-6, 1e6, 12000) <= 1e-14);
+}
+
+
+void CheckLogarithmFloat() {
+	VHAL_CHECK(MaxLogarithmError<float>(1e-6, 1e6, 12000) <= 1e-6);
+}
+
+
+// Every positive finite value is scaled into [1, 2) exactly, so the result is normal and the bound holds at the extremes too.
+void CheckLogarithmExtremes() {
+	const double doubleValues[] = {
+		std::numeric_limits<double>::denorm_min(),
+		std::numeric_limits<double>::min(),
+		std::numeric_limits<double>::max(),
+		1.0,
+		2.0,
+		0.5,
+	};
+	for (double value : doubleValues) {
+		double reference = std::log(value);
+		if (reference == 0.0) {
+			VHAL_CHECK(ConstexprMath::Logarithm<double>(value) == 0.0);
+			continue;
+		}
+		double relative = std::fabs(ConstexprMath::Logarithm<double>(value) - reference) / std::fabs(reference);
+		VHAL_CHECK(relative <= 1e-14);
+	}
+
+	const float floatValues[] = {
+		std::numeric_limits<float>::denorm_min(),
+		std::numeric_limits<float>::min(),
+		std::numeric_limits<float>::max(),
+		1.0f,
+		2.0f,
+		0.5f,
+	};
+	for (float value : floatValues) {
+		double reference = std::log(static_cast<double>(value));
+		if (reference == 0.0) {
+			VHAL_CHECK(ConstexprMath::Logarithm<float>(value) == 0.0f);
+			continue;
+		}
+		double relative = std::fabs(static_cast<double>(ConstexprMath::Logarithm<float>(value)) - reference) / std::fabs(reference);
+		VHAL_CHECK(relative <= 1e-6);
+	}
+}
+
+
+void CheckLogarithmSpecialValues() {
+	const double doubleInfinity = std::numeric_limits<double>::infinity();
+	VHAL_CHECK(std::isnan(ConstexprMath::Logarithm<double>(std::nan(""))));
+	VHAL_CHECK(std::isnan(ConstexprMath::Logarithm<double>(-1.0)));
+	VHAL_CHECK(ConstexprMath::Logarithm<double>(0.0) == -doubleInfinity);
+	VHAL_CHECK(ConstexprMath::Logarithm<double>(doubleInfinity) == doubleInfinity);
+}
+
+
+void CheckLogarithmAtCompileTime() {
+	constexpr double value = ConstexprMath::Logarithm<double>(10.0);
+	VHAL_CHECK_NEAR(value, std::log(10.0), 1e-14);
+}
+
+
+void CheckCubeRootDouble() {
+	VHAL_CHECK(MaxCubeRootError<double>(1e-6, 1e6, 12000) <= 1e-14);
+}
+
+
+void CheckCubeRootFloat() {
+	VHAL_CHECK(MaxCubeRootError<float>(1e-6, 1e6, 12000) <= 1e-6);
+}
+
+
+void CheckCubeRootExtremes() {
+	const double doubleValues[] = {
+		std::numeric_limits<double>::denorm_min(),
+		std::numeric_limits<double>::min(),
+		std::numeric_limits<double>::max(),
+		-1e6,
+		-1e-6,
+	};
+	for (double value : doubleValues) {
+		double reference = std::cbrt(value);
+		double relative = std::fabs(ConstexprMath::CubeRoot<double>(value) - reference) / std::fabs(reference);
+		VHAL_CHECK(relative <= 1e-14);
+	}
+
+	const float floatValues[] = {
+		std::numeric_limits<float>::denorm_min(),
+		std::numeric_limits<float>::min(),
+		std::numeric_limits<float>::max(),
+		-1e6f,
+		-1e-6f,
+	};
+	for (float value : floatValues) {
+		double reference = std::cbrt(static_cast<double>(value));
+		double relative = std::fabs(static_cast<double>(ConstexprMath::CubeRoot<float>(value)) - reference) / std::fabs(reference);
+		VHAL_CHECK(relative <= 1e-6);
+	}
+}
+
+
+void CheckCubeRootSpecialValues() {
+	const double doubleInfinity = std::numeric_limits<double>::infinity();
+	VHAL_CHECK(std::isnan(ConstexprMath::CubeRoot<double>(std::nan(""))));
+	VHAL_CHECK(ConstexprMath::CubeRoot<double>(0.0) == 0.0);
+	VHAL_CHECK(ConstexprMath::CubeRoot<double>(doubleInfinity) == doubleInfinity);
+	VHAL_CHECK(ConstexprMath::CubeRoot<double>(-doubleInfinity) == -doubleInfinity);
+}
+
+
+void CheckCubeRootAtCompileTime() {
+	constexpr double value = ConstexprMath::CubeRoot<double>(27.0);
+	VHAL_CHECK_NEAR(value, 3.0, 1e-14);
+}
+
+
 }
 
 
@@ -349,6 +506,16 @@ int main() {
 	CheckArctangentDouble();
 	CheckArctangentFloat();
 	CheckArctangentAtCompileTime();
+	CheckLogarithmDouble();
+	CheckLogarithmFloat();
+	CheckLogarithmExtremes();
+	CheckLogarithmSpecialValues();
+	CheckLogarithmAtCompileTime();
+	CheckCubeRootDouble();
+	CheckCubeRootFloat();
+	CheckCubeRootExtremes();
+	CheckCubeRootSpecialValues();
+	CheckCubeRootAtCompileTime();
 	CheckTangentFloatUpToQuarterPi();
 	CheckTangentFloatAboveQuarterPi();
 	CheckTangentDoubleUpToOnePointFour();
