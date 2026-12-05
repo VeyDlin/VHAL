@@ -131,6 +131,23 @@ void TestBlockingMasterReadRunsClock() {
 
 
 
+// A clock change calls SetParameters again on the enabled instance. LL_SPI_Init accepts only a disabled instance, so the adapter
+// must disable it first; otherwise the second call returns error and the clock never changes.
+void TestSetParametersTwiceChangesTheClock() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	SPIAdapterF4::Parameters parameters;
+	parameters.maxSpeedHz = 1'000'000;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
+
+	parameters.maxSpeedHz = 2'000'000;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
+}
+
+
+
 // A write leaves the last received byte in the receive register. The read that follows must discard it; otherwise the first read
 // byte is the write phase's byte and every byte is shifted. The PSRAM ID read is a command/address write and then a three-byte read.
 void TestWritePhaseByteIsDroppedBeforeRead() {
@@ -258,6 +275,7 @@ int main() {
 	TestOverrunDuringReadIsReported();
 	TestSizesAboveSixteenBitsAreRefused();
 	TestBlockingMasterReadRunsClock();
+	TestSetParametersTwiceChangesTheClock();
 	TestWritePhaseByteIsDroppedBeforeRead();
 	TestSlaveReadTimesOutWithoutMasterClock();
 	TestAbortWaitForIdleBusTimesOut();
