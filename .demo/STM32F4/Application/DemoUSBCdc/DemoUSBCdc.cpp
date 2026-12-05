@@ -11,6 +11,9 @@
 #ifdef VHAL_DEMO_PSRAM
 #include <DemoPsram/PsramTest.h>
 #endif
+#ifdef VHAL_DEMO_FLASH
+#include <DemoFlash/FlashTest.h>
+#endif
 #include <array>
 #include <span>
 #include <string_view>
@@ -105,6 +108,14 @@ namespace DemoUSBCdc {
 #endif
 
 
+#ifdef VHAL_DEMO_FLASH
+	// The internal flash board check on sectors 5 to 7. The flash target adds it; the default demo does not compile it.
+	static ResultStatus FlashCommand(CommandCall<DemoContext> call) {
+		return DemoFlash::Run(call.out);
+	}
+#endif
+
+
 	// The led group: led on and led off.
 	using LedCommandSet = CommandSet<+[] {
 		return CommandSetBuilder()
@@ -124,6 +135,9 @@ namespace DemoUSBCdc {
 			.Command("id", "prints the device ID and the unique ID", &IdCommand)
 #ifdef VHAL_DEMO_PSRAM
 			.Command("psram", "reads the PSRAM and tests a 4 KiB pattern", &PsramCommand)
+#endif
+#ifdef VHAL_DEMO_FLASH
+			.Command("flash", "erases sector 5, programs a 4 KiB pattern and checks it", &FlashCommand)
 #endif
 			;
 	}>;
