@@ -13,29 +13,33 @@
 // The commands are READ (03h), WRITE (02h), WREN (06h), RDSR (05h) and WRSR (01h). The part with a 9-bit address takes its A8 bit in
 // bit 3 of the READ and WRITE opcodes.
 //
-//   EEPROM::SpiEeprom::Config config{ .part = &SpiEepromIC::Microchip25xx256, .supplyRange = 2, .clockHz = 10000000 };
+//   EEPROM::SpiEeprom::Config config{ .part = &SpiEepromIC::Microchip25xx256, .supplyMilliVolts = 4500, .clockHz = 10000000 };
 //   EEPROM::SpiEeprom eeprom(bus, config);
 //   ResultStatus status = eeprom.Init();
 //
 // Writes: a WREN goes before every page write, because the write enable latch clears after each write cycle. A write never crosses a
-// page edge: the driver splits it there. After each page the driver polls the status register (RDSR) until WIP clears, or until the
-// write cycle of the datasheet has passed. A chip that is still busy at the time of a call is waited for, because the chip ignores a
-// command sent during its write cycle.
+// page edge: the driver splits it there. Every write cycle the driver starts is waited for before the call returns, by polling the status
+// register (RDSR) until WIP clears, or until the write cycle of the datasheet has passed. So a Read, Write or SetProtection sends no status
+// read of its own, unless an earlier write cycle did not end: the flag cyclePending stays set from the WRITE or WRSR that starts a cycle
+// until a wait sees WIP clear. Init waits for a cycle that is running at start, for example one left by a reset.
+//
+// A chip that does not answer may read its status as busy. Then Init returns timeout after the write cycle, and no write is sent.
 //
 // Protection: Init reads the block protect bits. A write whose last byte reaches the protected start is refused with readOnly before
 // any bus call. The driver never changes the protection on its own; SetProtection writes the bits through WRSR, and it reads them back.
 //
-// Clock: on a bus that can limit its clock (IFlashBus::CanLimitClock), every transaction carries the part's maximum for the configured
-// supply range as its clock limit, so the bus runs it at the lower of that and its own clock. On a bus that cannot limit its clock, the
-// transactions carry no limit, and Init refuses a configured clock above the range maximum.
+// Supply and clock: the supply in millivolts picks the highest range of the part whose minimum is at or below it. On a bus that can
+// limit its clock (IFlashBus::CanLimitClock), every transaction carries that range's maximum as its clock limit, so the bus runs it at
+// the lower of that and its own clock. On a bus that cannot limit its clock, the transactions carry no limit, and Init refuses a configured
+// clock above the range maximum. The 25LC parts are rated from 2.5 V, so a supply below 2500 mV is not for them.
 namespace EEPROM {
 	class SpiEeprom: public IRandomAccessMemory {
 	public:
 		struct Config {
 			const SpiEepromChip* part = nullptr;
-			uint8 supplyRange = 0;     // The index of the board's supply range in part->supplies, 0 to 2.
-			uint32 clockHz = 0;        // The clock the bus runs at. Init refuses a clock above the range maximum on a bus that cannot limit it.
-			uint8 chipIndex = 0;       // The chip select on the bus. Init refuses an index at or above ChipCount().
+			uint32 supplyMilliVolts = 0; // The board's supply. Init refuses zero and a supply below the first range of the part.
+			uint32 clockHz = 0;          // The clock the bus runs at. Init refuses a clock above the range maximum on a bus that cannot limit it.
+			uint8 chipIndex = 0;         // The chip select on the bus. Init refuses an index at or above ChipCount().
 		};
 
 
@@ -55,6 +59,9 @@ namespace EEPROM {
 		Config config;
 		uint32 capacity = 0;
 		uint32 protectedFrom = 0;
+		uint32 clockLimitHz = 0;
+		uint8 lastStatus = 0;        // The status of the last wait: WIP clear, so the block protect and write-protect bits are the chip's.
+		bool cyclePending = false;   // A WRITE or WRSR was sent and no wait has yet seen its write cycle end.
 
 
 	public:
@@ -73,22 +80,25 @@ namespace EEPROM {
 		SpiEeprom &operator=(const SpiEeprom &) = delete;
 
 
-		// Checks the configuration, then reads the block protect bits. Sets the capacity and the writable range. invalidParameter for a
-		// missing part, a bad chip index or supply range, a geometry the driver cannot address, a zero write cycle or clock limit, and a
-		// configured clock above the range maximum on a bus that cannot limit its clock. Every refusal is made before the bus is called.
+		// Checks the configuration, waits for a write cycle that is running, then takes the block protect bits from the status it saw. Sets the
+		// capacity and the writable range. invalidParameter for a missing part, a bad chip index, a zero or too low supply, a geometry the driver
+		// cannot address, a zero write cycle or clock limit, and a configured clock above the range maximum on a bus that cannot limit its clock.
+		// Every refusal is made before the bus is called. timeout when the chip stays busy past the write cycle, which a chip that does not
+		// answer does.
 		ResultStatus Init() {
-			ResultStatus status = CheckConfig();
+			uint32 limitHz = 0;
+			ResultStatus status = CheckConfig(limitHz);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			uint8 value = 0;
-			status = ReadStatus(value);
+			clockLimitHz = limitHz;
+			status = WaitForWriteCycle();
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			protectedFrom = config.part->protectedStart[BlockProtectOf(value)];
+			protectedFrom = config.part->protectedStart[BlockProtectOf(lastStatus)];
 			capacity = config.part->capacity;
 			return ResultStatus::ok;
 		}
@@ -106,7 +116,7 @@ namespace EEPROM {
 		}
 
 
-		// Reads data.size() bytes at address, in one READ command. The read waits for a write cycle that is still running.
+		// Reads data.size() bytes at address, in one READ command. A read waits first only when an earlier write cycle did not end.
 		ResultStatus Read(uint32 address, std::span<uint8> data) override {
 			if (capacity == 0) {
 				return ResultStatus::noInit;
@@ -121,8 +131,7 @@ namespace EEPROM {
 				return ResultStatus::ok;
 			}
 
-			uint8 status = 0;
-			ResultStatus waited = WaitForWriteCycle(status);
+			ResultStatus waited = WaitIfPending();
 			if (waited != ResultStatus::ok) {
 				return waited;
 			}
@@ -131,8 +140,8 @@ namespace EEPROM {
 		}
 
 
-		// Writes data.size() bytes at address. The write waits for an earlier write cycle, is split at page edges, and each page is
-		// followed by the wait for its own write cycle. The first failure stops the write and is returned.
+		// Writes data.size() bytes at address. The write is split at page edges, and each page is followed by the wait for its own write
+		// cycle. The first failure stops the write and is returned.
 		ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 			if (capacity == 0) {
 				return ResultStatus::noInit;
@@ -153,8 +162,7 @@ namespace EEPROM {
 				return ResultStatus::readOnly;
 			}
 
-			uint8 status = 0;
-			ResultStatus result = WaitForWriteCycle(status);
+			ResultStatus result = WaitIfPending();
 			if (result != ResultStatus::ok) {
 				return result;
 			}
@@ -168,12 +176,13 @@ namespace EEPROM {
 					return result;
 				}
 
+				cyclePending = true;
 				result = bus.Write(Addressed(opcodeWrite, position), data.first(chunk));
 				if (result != ResultStatus::ok) {
 					return result;
 				}
 
-				result = WaitForWriteCycle(status);
+				result = WaitForWriteCycle();
 				if (result != ResultStatus::ok) {
 					return result;
 				}
@@ -198,29 +207,29 @@ namespace EEPROM {
 				return ResultStatus::invalidParameter;
 			}
 
-			uint8 status = 0;
-			ResultStatus result = WaitForWriteCycle(status);
+			ResultStatus result = WaitIfPending();
 			if (result != ResultStatus::ok) {
 				return result;
 			}
 
-			uint8 value = static_cast<uint8>((status & statusKeptBits) | (blockProtect << statusBlockShift));
+			uint8 value = static_cast<uint8>((lastStatus & statusKeptBits) | (blockProtect << statusBlockShift));
 			result = WriteEnable();
 			if (result != ResultStatus::ok) {
 				return result;
 			}
 
+			cyclePending = true;
 			result = bus.Write(Opcode(opcodeWriteStatus), std::span<const uint8>(&value, 1));
 			if (result != ResultStatus::ok) {
 				return result;
 			}
 
-			result = WaitForWriteCycle(status);
+			result = WaitForWriteCycle();
 			if (result != ResultStatus::ok) {
 				return result;
 			}
 
-			uint8 applied = BlockProtectOf(status);
+			uint8 applied = BlockProtectOf(lastStatus);
 			protectedFrom = config.part->protectedStart[applied];
 			return applied == blockProtect ? ResultStatus::ok : ResultStatus::readOnly;
 		}
@@ -233,15 +242,16 @@ namespace EEPROM {
 		}
 
 
-		// The checks made before any bus call: the part and the chip index, the supply range, the geometry the three address widths can
-		// reach, a non-zero write cycle and clock, and the clock limit on a bus that cannot limit its clock.
-		ResultStatus CheckConfig() const {
+		// The checks made before any bus call: the part and the chip index, the supply, the geometry the three address widths can reach, a
+		// non-zero write cycle and clock, and the clock limit on a bus that cannot limit its clock. limitHz is the maximum of the supply range.
+		ResultStatus CheckConfig(uint32& limitHz) const {
 			if (config.part == nullptr || config.chipIndex >= bus.ChipCount()) {
 				return ResultStatus::invalidParameter;
 			}
 
 			const SpiEepromChip& part = *config.part;
-			if (static_cast<std::size_t>(config.supplyRange) >= part.supplies.size()) {
+			std::size_t range = 0;
+			if (config.supplyMilliVolts == 0 || !SupplyRange(part, config.supplyMilliVolts, range)) {
 				return ResultStatus::invalidParameter;
 			}
 
@@ -268,16 +278,29 @@ namespace EEPROM {
 			}
 
 			// A zero limit would send no clock limit at all, so a part table without a clock is refused.
-			uint32 maxHz = part.supplies[config.supplyRange].maxClockHz;
-			if (maxHz == 0) {
+			limitHz = part.supplies[range].maxClockHz;
+			if (limitHz == 0) {
 				return ResultStatus::invalidParameter;
 			}
 
-			if (!bus.CanLimitClock() && config.clockHz > maxHz) {
+			if (!bus.CanLimitClock() && config.clockHz > limitHz) {
 				return ResultStatus::invalidParameter;
 			}
 
 			return ResultStatus::ok;
+		}
+
+
+		// The highest range of the part whose minimum is at or below the supply. False when the supply is below the first range.
+		static bool SupplyRange(const SpiEepromChip& part, uint32 milliVolts, std::size_t& range) {
+			for (std::size_t candidate = part.supplies.size(); candidate > 0; candidate--) {
+				if (milliVolts >= part.supplies[candidate - 1].minMilliVolts) {
+					range = candidate - 1;
+					return true;
+				}
+			}
+
+			return false;
 		}
 
 
@@ -287,7 +310,7 @@ namespace EEPROM {
 				return 0;
 			}
 
-			return config.part->supplies[config.supplyRange].maxClockHz;
+			return clockLimitHz;
 		}
 
 
@@ -326,23 +349,30 @@ namespace EEPROM {
 		}
 
 
-		ResultStatus ReadStatus(uint8& value) {
-			return bus.Read(Opcode(opcodeReadStatus), std::span<uint8>(&value, 1));
+		// Waits for a write cycle the driver started and did not see end. Without one, nothing is sent.
+		ResultStatus WaitIfPending() {
+			if (!cyclePending) {
+				return ResultStatus::ok;
+			}
+
+			return WaitForWriteCycle();
 		}
 
 
-		// Polls the status register until WIP clears. The last poll is made at the deadline, so a chip that is ready at the datasheet time
-		// is not reported as a timeout. The status of the last poll is returned in status, so its block protect bits are the chip's.
-		ResultStatus WaitForWriteCycle(uint8& status) {
+		// Polls the status register until WIP clears, and keeps the status of the last poll in lastStatus. The last poll is made at the
+		// deadline, so a chip that is ready at the datasheet time is not reported as a timeout. A wait that sees WIP clear clears cyclePending;
+		// a timeout or a bus error leaves it set.
+		ResultStatus WaitForWriteCycle() {
 			uint64 deadline = System::GetMs() + config.part->writeCycleMs;
 
 			while (true) {
-				ResultStatus result = ReadStatus(status);
+				ResultStatus result = ReadStatus(lastStatus);
 				if (result != ResultStatus::ok) {
 					return result;
 				}
 
-				if ((status & statusWip) == 0) {
+				if ((lastStatus & statusWip) == 0) {
+					cyclePending = false;
 					return ResultStatus::ok;
 				}
 
@@ -352,6 +382,11 @@ namespace EEPROM {
 
 				System::DelayMs(1);
 			}
+		}
+
+
+		ResultStatus ReadStatus(uint8& value) {
+			return bus.Read(Opcode(opcodeReadStatus), std::span<uint8>(&value, 1));
 		}
 
 

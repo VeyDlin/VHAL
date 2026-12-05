@@ -59,7 +59,7 @@ public:
 
 uint64 SizeRun(const uint8* data, std::size_t length) {
 	SizeFlashBus bus;
-	EEPROM::SpiEeprom::Config config{ .part = &SpiEepromIC::Microchip25xx256, .supplyRange = 2, .clockHz = 10000000 };
+	EEPROM::SpiEeprom::Config config{ .part = &SpiEepromIC::Microchip25xx256, .supplyMilliVolts = 4500, .clockHz = 10000000 };
 	EEPROM::SpiEeprom eeprom(bus, config);
 	IRandomAccessMemory &memory = eeprom;
 

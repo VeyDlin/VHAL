@@ -159,10 +159,10 @@ SimSpiEepromFixture ChipM95(uint32 maxClockHz) {
 
 
 // A config that names a part, a supply range, and the bus clock. The chip index is 0.
-EepromConfig MakeConfig(const SpiEepromChip& part, uint8 supplyRange, uint32 clockHz) {
+EepromConfig MakeConfig(const SpiEepromChip& part, uint32 supplyMilliVolts, uint32 clockHz) {
 	EepromConfig config;
 	config.part = &part;
-	config.supplyRange = supplyRange;
+	config.supplyMilliVolts = supplyMilliVolts;
 	config.clockHz = clockHz;
 	return config;
 }
@@ -181,7 +181,7 @@ FlashTransaction Raw(uint8 opcode, uint32 address = 0, uint8 addressBytes = 0) {
 // The model rules, on the raw bus. A write without the latch is ignored, a write rolls over inside its page, and a command during a
 // write cycle is ignored. Each rule is a breach counter of the model.
 void TestModelRules() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 pair[2] = { 0x11, 0x22 };
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
@@ -221,7 +221,7 @@ void TestModelRules() {
 
 // The model's block protection: a WRSR sets the BP bits, and a write that reaches the protected part is discarded and counted.
 void TestModelProtectionAndA8() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 bp = 0x0A;
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
@@ -246,7 +246,7 @@ void TestModelProtectionAndA8() {
 
 	// The 25xx040 family takes A8 as bit 3 of the opcode: 0x0A writes and 0x0B reads the upper half of its 512 bytes. The bus sends
 	// the low byte of the address only, so the address field is 0xF0 for 0x1F0.
-	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 	SP_EQ(small.spi.Command(Raw(0x06)), ResultStatus::ok);
 	SP_EQ(small.spi.Write(Raw(0x0A, 0xF0, 1), std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	SP_EQ(small.chip.lastOpcode, 0x0A);
@@ -262,7 +262,7 @@ void TestModelProtectionAndA8() {
 
 // The model's clock: a window that runs above the datasheet maximum is counted, and a clock limit on the bus reaches the adapter.
 void TestModelWindowClock() {
-	Rig rig(Chip256(3000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(3000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 status = 0;
 	SP_EQ(rig.spi.Read(Raw(0x05), std::span<uint8>(&status, 1)), ResultStatus::ok);
@@ -279,7 +279,7 @@ void TestModelWindowClock() {
 
 // The driver's bus calls are correct: the address width and the A8 opcode of each part, and no wrong opcode for a part.
 void TestAddressRule() {
-	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 	SP_EQ(small.eeprom.Init(), ResultStatus::ok);
 	uint8 value = 0x33;
 	SP_EQ(small.eeprom.Write(0x123, std::span<const uint8>(&value, 1)), ResultStatus::ok);
@@ -296,7 +296,7 @@ void TestAddressRule() {
 	SP_EQ(small.chip.lastOpcode, 0x03);
 	SP_EQ(small.chip.lastAddress, 0x0F0);
 
-	Rig mid(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig mid(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(mid.eeprom.Init(), ResultStatus::ok);
 	SP_EQ(mid.eeprom.Write(0x1234, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	SP_EQ(mid.chip.lastOpcode, 0x02);
@@ -304,7 +304,7 @@ void TestAddressRule() {
 	SP_EQ(mid.chip.lastAddress, 0x1234);
 	SP_EQ(mid.chip.array[0x1234], 0x33);
 
-	Rig big(ChipM95(16000000), MakeConfig(SpiEepromIC::STM95M02, 2, 16000000));
+	Rig big(ChipM95(16000000), MakeConfig(SpiEepromIC::STM95M02, 4500, 16000000));
 	SP_EQ(big.eeprom.Init(), ResultStatus::ok);
 	SP_EQ(big.eeprom.Write(0x2ABCD, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	SP_EQ(big.chip.lastOpcode, 0x02);
@@ -315,9 +315,9 @@ void TestAddressRule() {
 
 
 // The write cycle: after each write the driver polls WIP until it clears. A write of one byte takes the write cycle of 5 ms; the
-// first poll is made at once and the last at the deadline, so six polls follow the write and one more comes before it.
+// first poll is made at once and the last at the deadline, so six polls follow the write. The write sends no status read before it.
 void TestWipPollCount() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
 
 	uint64 start = System::GetMs();
@@ -325,7 +325,7 @@ void TestWipPollCount() {
 	uint8 value = 1;
 	SP_EQ(rig.eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	SP_EQ(System::GetMs() - start, 5);
-	SP_EQ(rig.chip.statusReads - polls, 7);
+	SP_EQ(rig.chip.statusReads - polls, 6);
 	SP_EQ(rig.chip.pageWrites, 1);
 }
 
@@ -334,7 +334,7 @@ void TestWipPollCount() {
 void TestWipTimeout() {
 	SimSpiEepromFixture slow = Chip256(10000000);
 	slow.writeCycleMs = 50;
-	Rig rig(slow, MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(slow, MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
 
 	uint8 value = 1;
@@ -343,37 +343,99 @@ void TestWipTimeout() {
 }
 
 
-// A write or a read that comes while the chip is in a write cycle waits for it. The model counts a command that it ignores, so the
-// driver must not send one.
-void TestBusyChipIsWaitedOut() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
-	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
+// Init on a chip that is still in a write cycle at start (one left by a reset) waits for it, so no command is sent to the busy chip.
+void TestInitWaitsForBusyChip() {
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 earlier = 0x77;
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
 	SP_EQ(rig.spi.Write(Raw(0x02, 100, 2), std::span<const uint8>(&earlier, 1)), ResultStatus::ok);
 
 	uint64 start = System::GetMs();
-	uint8 value = 0x42;
-	SP_EQ(rig.eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::ok);
-	SP_EQ(System::GetMs() - start >= 5, 1);
+	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
+	SP_EQ(System::GetMs() - start, 5);
 	SP_EQ(rig.chip.ignoredWhileBusy, 0);
+	SP_EQ(rig.chip.pageWrites, 1);
+}
 
-	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
-	SP_EQ(rig.spi.Write(Raw(0x02, 200, 2), std::span<const uint8>(&earlier, 1)), ResultStatus::ok);
 
+// A chip that is still busy after a timed-out write is waited for by the next read: the driver sends a status read first, and the read
+// returns timeout while the cycle lasts. Once the cycle ends, the read is made without any status read.
+void TestReadAfterTimedOutWriteWaits() {
+	SimSpiEepromFixture slow = Chip256(10000000);
+	slow.writeCycleMs = 50;
+	Rig rig(slow, MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
+	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
+
+	uint8 value = 0x42;
+	SP_EQ(rig.eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::timeout);
+
+	uint32 polls = rig.chip.statusReads;
 	uint8 read = 0;
+	SP_EQ(rig.eeprom.Read(0, std::span<uint8>(&read, 1)), ResultStatus::timeout);
+	SP_EQ(rig.chip.statusReads - polls > 0, 1);
+	SP_EQ(rig.chip.readsWhileBusy, 0);
+
+	System::DelayMs(50);
+	polls = rig.chip.statusReads;
 	SP_EQ(rig.eeprom.Read(0, std::span<uint8>(&read, 1)), ResultStatus::ok);
 	SP_EQ(read, 0x42);
+	SP_EQ(rig.chip.statusReads - polls, 1);
 	SP_EQ(rig.chip.readsWhileBusy, 0);
-	SP_EQ(rig.chip.ignoredWhileBusy, 0);
+}
+
+
+// A read after a completed write sends no status read: the write waited for its own cycle, so nothing is pending.
+void TestReadAfterCompletedWriteSendsNoStatus() {
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
+	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
+
+	uint8 value = 0x31;
+	SP_EQ(rig.eeprom.Write(0x20, std::span<const uint8>(&value, 1)), ResultStatus::ok);
+
+	uint32 polls = rig.chip.statusReads;
+	size_t sent = rig.tap.seen.size();
+	uint8 read = 0;
+	SP_EQ(rig.eeprom.Read(0x20, std::span<uint8>(&read, 1)), ResultStatus::ok);
+	SP_EQ(read, 0x31);
+	SP_EQ(rig.chip.statusReads - polls, 0);
+	SP_EQ(rig.tap.seen.size() - sent, 1);
+}
+
+
+// The supply in millivolts picks the highest range whose minimum is at or below it. The clock limit of every transaction shows the range
+// picked: 1800 mV is the 3 MHz range of the 25xx040A, 2500 mV the 5 MHz, and 4500 mV the 10 MHz. One millivolt below a minimum picks the
+// range below, and a supply above the top range takes the top one.
+void TestSupplyPicksRange() {
+	struct Case {
+		uint32 supplyMilliVolts;
+		uint32 expectedHz;
+	};
+
+	const Case cases[] = {
+		{ 1800, 3000000 },
+		{ 2499, 3000000 },
+		{ 2500, 5000000 },
+		{ 4499, 5000000 },
+		{ 4500, 10000000 },
+		{ 5500, 10000000 }
+	};
+
+	for (const Case& entry : cases) {
+		Rig rig(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, entry.supplyMilliVolts, 10000000));
+		SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
+		SP_EQ(rig.tap.seen.size() > 0, 1);
+		for (const FlashTransaction& transaction : rig.tap.seen) {
+			SP_EQ(transaction.maxClockHz, entry.expectedHz);
+		}
+	}
 }
 
 
 // A write crosses a page edge and is split there. Ten bytes from 12 in a 16-byte page are two writes; 150 bytes from 10 in a 64-byte
 // page are three (54, 64, 32); 300 bytes from 200 in a 256-byte page are two (56, 244).
 void TestPageSplit() {
-	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 	SP_EQ(small.eeprom.Init(), ResultStatus::ok);
 	uint8 ten[10];
 	for (uint32 index = 0; index < 10; index++) {
@@ -389,7 +451,7 @@ void TestPageSplit() {
 	SP_EQ(small.chip.array[11], 0xFF);
 	SP_EQ(small.chip.array[22], 0xFF);
 
-	Rig mid(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig mid(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(mid.eeprom.Init(), ResultStatus::ok);
 	uint8 buffer[150];
 	for (uint32 index = 0; index < 150; index++) {
@@ -405,7 +467,7 @@ void TestPageSplit() {
 	SP_EQ(mid.chip.array[9], 0xFF);
 	SP_EQ(mid.chip.array[160], 0xFF);
 
-	Rig big(ChipM95(16000000), MakeConfig(SpiEepromIC::STM95M02, 2, 16000000));
+	Rig big(ChipM95(16000000), MakeConfig(SpiEepromIC::STM95M02, 4500, 16000000));
 	SP_EQ(big.eeprom.Init(), ResultStatus::ok);
 	static uint8 wide[300];
 	for (uint32 index = 0; index < 300; index++) {
@@ -425,7 +487,7 @@ void TestPageSplit() {
 
 // The last byte of the array is writable and a write past it is refused by the range check before the bus is called.
 void TestLastByteAndRange() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
 	SP_EQ(rig.eeprom.GetCapacity(), 32768);
 
@@ -448,7 +510,7 @@ void TestLastByteAndRange() {
 
 // Before Init the capacity is 0, and the calls that need the part return noInit without a bus call.
 void TestNoInitBeforeInit() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 value = 1;
 	SP_EQ(rig.eeprom.GetCapacity(), 0);
@@ -463,7 +525,7 @@ void TestNoInitBeforeInit() {
 
 // Init reads the block protect bits that the chip holds, and the writable range ends at the protected start of that code.
 void TestInitReadsProtection() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 bp = 0x08;
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
@@ -479,7 +541,7 @@ void TestInitReadsProtection() {
 // A write into the protected part is refused with readOnly before any bus call. The last byte of a write decides it: a write that
 // ends at the protected start is refused, and a write that ends one byte before it is written.
 void TestProtectedWriteIsRefused() {
-	Rig rig(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig rig(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 
 	uint8 quarter = 0x04;
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
@@ -514,7 +576,7 @@ void TestProtectedWriteIsRefused() {
 // SetProtection writes the BP bits through WRSR and keeps the bit above them. Codes 0 to 3 give the four protected starts of the
 // datasheet; a code above 3 is invalidParameter with no bus call.
 void TestSetProtection() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 wpen = 0x80;
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
@@ -544,7 +606,7 @@ void TestSetProtection() {
 // The W pin low with bit 7 set discards WRSR. SetProtection reads the bits back after the write cycle, so the refusal is readOnly and
 // the writable range stays as it was.
 void TestSetProtectionReadBack() {
-	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig rig(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 
 	uint8 wpen = 0x80;
 	SP_EQ(rig.spi.Command(Raw(0x06)), ResultStatus::ok);
@@ -562,7 +624,7 @@ void TestSetProtectionReadBack() {
 // The clock of a bus that can limit it: every transaction carries the part's maximum for the supply range, and the window runs at
 // the lower of that and the bus clock. The bus clock is restored after each window.
 void TestClockLimitOnLimitingBus() {
-	Rig rig(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig rig(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
 
 	uint8 value = 0x21;
@@ -575,7 +637,7 @@ void TestClockLimitOnLimitingBus() {
 	}
 
 	// The lowest range of the 25xx040 family is 3 MHz, and the limit follows the range named in the configuration.
-	Rig low(Chip040(3000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 0, 3000000));
+	Rig low(Chip040(3000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 1800, 3000000));
 	SP_EQ(low.eeprom.Init(), ResultStatus::ok);
 	SP_EQ(low.eeprom.Write(0x10, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	SP_EQ(low.chip.windowsAboveMaxClock, 0);
@@ -584,7 +646,7 @@ void TestClockLimitOnLimitingBus() {
 	}
 
 	// On a limiting bus the configured clock is not compared with the limit, because the bus lowers each window to it.
-	Rig fast(Chip040(3000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 0, 50000000));
+	Rig fast(Chip040(3000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 1800, 50000000));
 	SP_EQ(fast.eeprom.Init(), ResultStatus::ok);
 }
 
@@ -595,11 +657,11 @@ void TestClockOnNonLimitingBus() {
 	fixture.reportsClock = false;
 	fixture.startClockHz = 3000000;
 
-	Rig high(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 0, 3000001));
+	Rig high(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 1800, 3000001));
 	SP_EQ(high.eeprom.Init(), ResultStatus::invalidParameter);
 	SP_EQ(high.tap.seen.size(), 0);
 
-	Rig equal(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 0, 3000000));
+	Rig equal(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 1800, 3000000));
 	SP_EQ(equal.eeprom.Init(), ResultStatus::ok);
 
 	uint8 value = 0x66;
@@ -613,7 +675,7 @@ void TestClockOnNonLimitingBus() {
 	// The range of each part is its own: the 25xx256 at its 10 MHz range takes 10 MHz and refuses 10 MHz plus one.
 	SimSpiEepromFixture top = Chip256(10000000);
 	top.reportsClock = false;
-	Rig topOk(top, MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig topOk(top, MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(topOk.eeprom.Init(), ResultStatus::ok);
 	Rig topHigh(top, MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000001));
 	SP_EQ(topHigh.eeprom.Init(), ResultStatus::invalidParameter);
@@ -648,43 +710,47 @@ void TestConfigRefusals() {
 	Rig none(fixture, EepromConfig{});
 	SP_EQ(none.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig chipIndex(fixture, EepromConfig{ .part = &SpiEepromIC::Microchip25xx040A, .supplyRange = 2, .clockHz = 10000000, .chipIndex = 1 });
+	Rig chipIndex(fixture, EepromConfig{ .part = &SpiEepromIC::Microchip25xx040A, .supplyMilliVolts = 4500, .clockHz = 10000000, .chipIndex = 1 });
 	SP_EQ(chipIndex.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig range(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 3, 10000000));
+	Rig range(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 1799, 10000000));
 	SP_EQ(range.eeprom.Init(), ResultStatus::invalidParameter);
+
+	Rig supplyZero(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 0, 10000000));
+	SP_EQ(supplyZero.eeprom.Init(), ResultStatus::invalidParameter);
+	SP_EQ(supplyZero.tap.seen.size(), 0);
 
 	Rig zeroClock(fixture, MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 0));
 	SP_EQ(zeroClock.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig pageZero(fixture, MakeConfig(noPage, 2, 10000000));
+	Rig pageZero(fixture, MakeConfig(noPage, 4500, 10000000));
 	SP_EQ(pageZero.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig pageOdd(fixture, MakeConfig(oddPage, 2, 10000000));
+	Rig pageOdd(fixture, MakeConfig(oddPage, 4500, 10000000));
 	SP_EQ(pageOdd.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig addressZero(fixture, MakeConfig(noAddress, 2, 10000000));
+	Rig addressZero(fixture, MakeConfig(noAddress, 4500, 10000000));
 	SP_EQ(addressZero.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig addressFour(fixture, MakeConfig(fourAddress, 2, 10000000));
+	Rig addressFour(fixture, MakeConfig(fourAddress, 4500, 10000000));
 	SP_EQ(addressFour.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig a8Two(fixture, MakeConfig(a8Wide, 2, 10000000));
+	Rig a8Two(fixture, MakeConfig(a8Wide, 4500, 10000000));
 	SP_EQ(a8Two.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig oneByteFull(fixture, MakeConfig(noA8, 2, 10000000));
+	Rig oneByteFull(fixture, MakeConfig(noA8, 4500, 10000000));
 	SP_EQ(oneByteFull.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig noCapacityRig(fixture, MakeConfig(noCapacity, 2, 10000000));
+	Rig noCapacityRig(fixture, MakeConfig(noCapacity, 4500, 10000000));
 	SP_EQ(noCapacityRig.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig cycleZero(fixture, MakeConfig(noCycle, 2, 10000000));
+	Rig cycleZero(fixture, MakeConfig(noCycle, 4500, 10000000));
 	SP_EQ(cycleZero.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig clockZeroLimit(fixture, MakeConfig(noClock, 0, 3000000));
+	Rig clockZeroLimit(fixture, MakeConfig(noClock, 1800, 3000000));
 	SP_EQ(clockZeroLimit.eeprom.Init(), ResultStatus::invalidParameter);
 
-	Rig twoByteFull(Chip256(10000000), MakeConfig(wide, 2, 10000000));
+	Rig twoByteFull(Chip256(10000000), MakeConfig(wide, 4500, 10000000));
 	SP_EQ(twoByteFull.eeprom.Init(), ResultStatus::invalidParameter);
 
 	SP_EQ(none.tap.seen.size() + chipIndex.tap.seen.size() + range.tap.seen.size() + zeroClock.tap.seen.size(), 0);
@@ -754,15 +820,15 @@ void TestDriverCopyAndConversion() {
 
 // Record<T> over each part, with the same body as the other chip models (RecordTests.h).
 void TestRecordOverEachPart() {
-	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig small(Chip040(10000000), MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 	SP_EQ(small.eeprom.Init(), ResultStatus::ok);
 	failureCount += RunRecordTests(small.eeprom, MemoryRange{ 4, 36 });
 
-	Rig mid(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 2, 10000000));
+	Rig mid(Chip256(10000000), MakeConfig(SpiEepromIC::Microchip25xx256, 4500, 10000000));
 	SP_EQ(mid.eeprom.Init(), ResultStatus::ok);
 	failureCount += RunRecordTests(mid.eeprom, MemoryRange{ 4, 36 });
 
-	Rig big(ChipM95(16000000), MakeConfig(SpiEepromIC::STM95M02, 2, 16000000));
+	Rig big(ChipM95(16000000), MakeConfig(SpiEepromIC::STM95M02, 4500, 16000000));
 	SP_EQ(big.eeprom.Init(), ResultStatus::ok);
 	failureCount += RunRecordTests(big.eeprom, MemoryRange{ 4, 36 });
 }
@@ -772,7 +838,7 @@ void TestRecordOverEachPart() {
 void TestRecordReportsTimeout() {
 	SimSpiEepromFixture slow = Chip040(10000000);
 	slow.writeCycleMs = 50;
-	Rig rig(slow, MakeConfig(SpiEepromIC::Microchip25xx040A, 2, 10000000));
+	Rig rig(slow, MakeConfig(SpiEepromIC::Microchip25xx040A, 4500, 10000000));
 	SP_EQ(rig.eeprom.Init(), ResultStatus::ok);
 
 	RandomAccess::BumpAllocator allocator(rig.eeprom, rig.eeprom.GetWritableRange());
@@ -791,7 +857,10 @@ int main() {
 	TestAddressRule();
 	TestWipPollCount();
 	TestWipTimeout();
-	TestBusyChipIsWaitedOut();
+	TestInitWaitsForBusyChip();
+	TestReadAfterTimedOutWriteWaits();
+	TestReadAfterCompletedWriteSendsNoStatus();
+	TestSupplyPicksRange();
 	TestPageSplit();
 	TestLastByteAndRange();
 	TestNoInitBeforeInit();
