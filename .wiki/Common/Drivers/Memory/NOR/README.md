@@ -135,6 +135,7 @@ ResultStatus ReadSecondDie(SpiNor<Address4>& flash, std::span<uint8> data) {
 - The driver reads the JEDEC ID (9Fh) only. SFDP (5Ah) is not read, so `Identify` reports `sfdpPresent` as false and `Init` accepts only a named part. An unknown part whose SFDP table would describe it is `notRecognized` until the SFDP register bytes are sourced and read.
 - The Winbond JV parts above 16 MiB other than the W25M512JW are not in the table. Each is added with its ID, capacity, die count and maxima read from its datasheet.
 - A serial NOR part above 4 GiB is refused by `Init` (`notSupported`).
+- Every transaction carries `maxClockHz` zero, so each runs at the bus clock. The part table holds no slow-command maximum (the 9Fh, 05h, 35h and 03h limits are not in it), so the driver sets none: a limit is added only once the table names one, with its datasheet citation. The fast read (0Bh) and the writes run at the bus clock.
 
 ## Size
 
