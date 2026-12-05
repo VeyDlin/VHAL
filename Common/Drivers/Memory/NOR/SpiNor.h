@@ -56,6 +56,9 @@ struct Address4 {
 template<class AddressPolicy>
 class SpiNor : public IRawFlash {
 public:
+	// Keeps the shared Read(uint32, span) visible next to the raw Read(RawFlashAddress, span) declared below.
+	using IRawFlash::Read;
+
 	struct Config {
 		uint32 busyTimeoutMs = 0;      // 0: the part's maximum for each operation.
 		uint8 chipIndex = 0;           // The chip select on the bus. Init refuses an index at or above ChipCount().

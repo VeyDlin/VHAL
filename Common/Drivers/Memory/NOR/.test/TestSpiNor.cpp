@@ -480,6 +480,24 @@ void TestReadableMemoryRange() {
 }
 
 
+// On a concrete SpiNor object the shared read is visible by name with a uint32 address, and it reads the bytes of the raw read.
+void TestSharedReadOnConcreteType() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	std::vector<uint8> shared(8, 0);
+	std::vector<uint8> raw(8, 0);
+	NOR_EQ(flash.Read(0x1000u, shared), ResultStatus::ok);
+	NOR_EQ(flash.Read(At(0x1000), raw), ResultStatus::ok);
+	NOR_EQ(shared == raw, 1);
+	NOR_NO_BREACH(chip);
+}
+
+
 // Power down: after Wake the part answers, and no command was ignored.
 void TestPowerDownAndWake() {
 	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
@@ -968,6 +986,7 @@ int main() {
 	TestReadableMemoryNoInit();
 	TestReadableMemoryMatchesRawRead();
 	TestReadableMemoryRange();
+	TestSharedReadOnConcreteType();
 	TestPowerDownAndWake();
 	TestReset();
 	TestEraseAll();
