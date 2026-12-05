@@ -23,20 +23,21 @@ struct SpiPsramIdentity {
 // have completed.
 //
 // Every transfer is one chip-select window, and the driver splits each range at the 1 KiB page edge and at the window bound of
-// Config::ceMaxUs and Config::clockHz, so no window crosses a page and no data window holds CE# low longer than tCEM. The bus clock
-// is the clock of every transfer, because IFlashBus has no call that changes it; Init refuses a clock above the part's Read ID
-// maximum.
+// Config::ceMaxUs and Config::clockHz, so no window crosses a page and no data window holds CE# low longer than tCEM. The data
+// transfers run at Config::clockHz, which the bus must run at, because the window bound is computed from it. The Read ID transfers
+// carry the part's Read ID maximum as their clock limit (IFlashBus::maxClockHz), so the bus runs them at the lower of the two.
+// Init refuses a clock above the part's maximum clock.
 //
 //   SpiPsram::Config config;
 //   config.part = &SpiPsramIC::APS6404L;
-//   config.clockHz = 25'000'000;
+//   config.clockHz = 133'000'000;
 //   config.ceMaxUs = 8;
 //   SpiPsram psram(bus, config);
 class SpiPsram : public IRandomAccessMemory {
 public:
 	struct Config {
 		const SpiPsramChip* part = nullptr;
-		uint32 clockHz = 0;          // The clock of every transfer. Init refuses one above the Read ID maximum.
+		uint32 clockHz = 0;          // The data clock, which the bus must run at. Init refuses one above the part's maximum.
 		uint32 ceMaxUs = 3;          // The CE# low maximum (tCEM). 3 fits both grades and lets Init read its three ID bytes at 25 MHz;
 		                             // 8 is the standard grade and lets Identify read the full eight-byte EID at 25 MHz.
 		uint8 chipIndex = 0;         // The chip select on the bus. Init refuses an index at or above ChipCount().
@@ -73,7 +74,7 @@ public:
 
 	// Checks the configuration, waits the power-up time, resets the part, reads the three ID bytes its check needs and checks them
 	// against the named part. Sets the capacity. invalidParameter for a missing part, a bad chip index, a zero or excessive clock
-	// or CE# bound, a clock above a limit of the commands Init sends, a window that cannot carry one read byte, or a seven-byte
+	// or CE# bound, a clock above the part's maximum, a window that cannot carry one read byte, or a seven-byte
 	// ID window that does not fit tCEM. notExist and notRecognized come from the ID.
 	ResultStatus Init() {
 		ResultStatus status = CheckConfig();
@@ -237,7 +238,9 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (config.clockHz > config.part->readIdMaxClockHz || config.clockHz > config.part->maxClockHz) {
+		// The data clock is the part's fast-read maximum at most. The driver splits every window at the page edge (ChunkBytes), so no
+		// burst crosses a page, and the 84 MHz limit of a page crossing (AP 9.5 note, 16.6) never applies.
+		if (config.clockHz > config.part->maxClockHz) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -267,7 +270,13 @@ private:
 		}
 
 		uint64 required = static_cast<uint64>(bytes) * 8u * 1'000'000'000u;
-		return required <= (availableNs - holdNs) * config.clockHz;
+		return required <= (availableNs - holdNs) * IdClockHz();
+	}
+
+
+	// The clock of the Read ID transfers: the data clock, lowered to the Read ID maximum by the transaction's limit.
+	uint32 IdClockHz() const {
+		return config.clockHz < config.part->readIdMaxClockHz ? config.clockHz : config.part->readIdMaxClockHz;
 	}
 
 
@@ -306,6 +315,7 @@ private:
 		FlashTransaction transaction = Opcode(opcodeReadId);
 		transaction.addressBytes = static_cast<uint8>(addressBytes);
 		transaction.address = 0;
+		transaction.maxClockHz = config.part->readIdMaxClockHz;
 		std::array<uint8, identityBytes> id{};
 		ResultStatus status = bus.Read(transaction, std::span<uint8>(id.data(), count));
 		if (status != ResultStatus::ok) {

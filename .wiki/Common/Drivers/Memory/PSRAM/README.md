@@ -23,10 +23,14 @@ The user names the part. `Init` resets the part, reads the three ID bytes its ch
 eight for a report. The ID bytes, the capacity, the page, the clock limits and the power and reset times come from the datasheet
 record of the track.
 
-The bus clock is `Config::clockHz`, the clock of every transfer, because `IFlashBus` has no call that changes it. `Init` sends the
-reset and the Read ID at that clock, so it refuses with `invalidParameter` when the clock is above the Read ID maximum (33 MHz, the
-stricter source), above the part's maximum (133 MHz), or when the Read ID window it sends (seven bytes from Init, twelve from
-Identify) cannot meet the CE# low maximum.
+The data clock is `Config::clockHz`. The bus must run at it, because the window bound is computed from it. The reset and the data
+run at that clock. The Read ID transfers carry the part's Read ID maximum (33 MHz, the stricter source) as their clock limit
+(`FlashTransaction::maxClockHz`), so the bus runs them at the lower of the two. `Init` refuses with `invalidParameter` when the clock
+is above the part's maximum (133 MHz), or when the Read ID window it sends (seven bytes from Init, twelve from Identify) cannot meet
+the CE# low maximum at the clock it runs at.
+
+A driver at 133 MHz therefore reads its ID at 33 MHz and moves its data at 133 MHz. The data windows never cross a page, so the
+84 MHz limit of a page crossing does not bind (`SpiPsram.h`, the page split in `ChunkBytes`).
 
 `tCEM` is the CE# low pulse width, and the datasheets give it no exemption (AP 16.6 Table 10; ESP 10.5 Table 10-5). The command
 termination rule requires every read and write to raise CE# high so the part enters standby and refreshes (AP 9.6; ESP 5.5), and

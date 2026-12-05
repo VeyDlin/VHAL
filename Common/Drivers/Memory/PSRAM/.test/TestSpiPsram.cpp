@@ -193,12 +193,13 @@ void TestInitIdWindowAtExactBoundary() {
 }
 
 
-// A clock above the Read ID maximum is invalidParameter, and so is a clock above the part's maximum.
+// A data clock above the part's maximum (133 MHz, ESP 1) is invalidParameter, and so is a clock above a lower part maximum. The Read ID
+// maximum (33 MHz) is no longer the bound of the data clock: the ID transfers run at it through their own limit.
 void TestInitRefusesClock() {
 	VhalSim::SetMs(0);
 	SimSpiPsram chip(Fixture(25'000'000, 8));
 	SpiFlashBus<SimSpiPsram> bus(chip);
-	SpiPsram psram(bus, Config(34'000'000, 8));
+	SpiPsram psram(bus, Config(134'000'000, 8));
 	PSRAM_EQ(psram.Init(), ResultStatus::invalidParameter);
 	PSRAM_EQ(chip.Counters().commands, 0);
 
@@ -209,6 +210,37 @@ void TestInitRefusesClock() {
 	SpiPsram slow(bus, config);
 	PSRAM_EQ(slow.Init(), ResultStatus::invalidParameter);
 	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
+// Init at the part's fast-read clock: the reset windows and the data run at 133 MHz, and the Read ID window runs at 33 MHz, its limit.
+// The model records the clock of every window and counts no clock change inside one. The data after Init reads back at 133 MHz.
+void TestInitSlowIdFastData() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(133'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(133'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(chip.Counters().idReads, 1);
+
+	const std::vector<uint32>& windows = chip.WindowClocks();
+	PSRAM_EQ(windows.size(), 3);
+	if (windows.size() == 3) {
+		PSRAM_EQ(windows[0], 133'000'000);
+		PSRAM_EQ(windows[1], 133'000'000);
+		PSRAM_EQ(windows[2], 33'000'000);
+	}
+	PSRAM_EQ(chip.SetClocks().size(), 2);
+	PSRAM_EQ(chip.ClockHz(), 133'000'000);
+
+	std::vector<uint8> data = Pattern(16);
+	PSRAM_EQ(psram.Write(0, data), ResultStatus::ok);
+	std::vector<uint8> readBack(16, 0);
+	PSRAM_EQ(psram.Read(0, readBack), ResultStatus::ok);
+	PSRAM_EQ(readBack == data, 1);
+	PSRAM_EQ(chip.WindowClocks().back(), 133'000'000);
+	PSRAM_EQ(chip.Counters().clockChangeInWindow, 0);
+	PSRAM_NO_BREACH(chip);
 }
 
 
@@ -573,6 +605,7 @@ int main() {
 	TestInitIdWindowBoundary();
 	TestInitIdWindowAtExactBoundary();
 	TestInitRefusesClock();
+	TestInitSlowIdFastData();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
 	TestInitNoPart();
