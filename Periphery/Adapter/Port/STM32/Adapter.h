@@ -2,8 +2,14 @@
 #include "Platform.h"
 
 
+// ==================== STM32F1 ====================
+#if defined(VHAL_STM32_F1)
+
+	#include <Adapter/Port/STM32/F1/GPIOAdapterF1.h>
+
+
 // ==================== STM32F4 ====================
-#if defined(VHAL_STM32_F4)
+#elif defined(VHAL_STM32_F4)
 
 	#include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
 

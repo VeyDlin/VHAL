@@ -1,0 +1,16 @@
+# Host tests of the STM32 F1 adapters, built with optimisation and linked with the threads library. The shim replaces the umbrella
+# header VHAL.h and the peripheral headers, and comes first, then Periphery, then Common. The GPIO scenarios are shared with the
+# other STM32 ports, so the adapter test folder is on the include path for GpioExtiScenarios.h.
+
+vhal_test(
+  GLOB Test*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery/Adapter/.test"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
