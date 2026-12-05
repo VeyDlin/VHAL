@@ -11,16 +11,19 @@
 #include <array>
 #include <cstddef>
 #include <string_view>
+#include <type_traits>
 
 
-// The Help module. It prints the commands and groups of the set, from their declarations, for three kinds of line:
+// The Help module. It prints the commands and groups of the set, from their declarations, for four kinds of line:
 //
 //   help                 the top level
 //   help <path>          the level at a path of group and command names, for example: help motor pid gain
 //   <path> -h            the same, with the path before the last word, for example: motor -h
+//   <group path>         the same as help <group path>, for example: motor pid
 //
 // The word help is a help request only when no command of the set is named help. A path ends at its first command. Words after that
-// command are ignored. A word that names nothing at its level prints: unknown command 'xyz', try help.
+// command are ignored. A group path alone lists its level. A word that names nothing at its level prints: unknown command 'xyz', try
+// help.
 //
 // The output is:
 //   a level:    the group's help text, when it is a group, then one line per entry: its name, and its help text, marked (group)
@@ -28,8 +31,10 @@
 //               kind, its range or values, and its default
 //
 // Help reads the line from LineEditing when it is listed, so the line is whole, with its edits. Without LineEditing, Help keeps its own
-// copy of the line, up to LineSize characters, because the console keeps none. A line that is longer than that copy is not a help
-// request in that case. Help takes the line it answers: the console raises no events for it, and no command runs.
+// copy of the line, of LineSize characters, because the console keeps none. LineSize must hold the longest help line of the set, and a
+// HelpModule with a larger copy is listed when the default Help is too small. A line that overflows the copy and starts with help is
+// refused as InputOverflow, not read as a command. Help takes the line it answers: the console raises no events for it, and no command
+// runs (the InputOverflow refusal is the one event).
 //
 // Help must be listed before any module that takes characters, keys or events, except LineEditing and History (see CommandModules.h).
 // A module listed earlier that takes a character hides it from Help, so Help's copy of the line would differ from the console's.
@@ -37,6 +42,7 @@
 // A set with no commands and no groups cannot have help, and a listed Help is a compile error for it.
 //
 //   using App = CommandLine<AppCommands, AppContext, Help>;
+//   using App = CommandLine<AppCommands, AppContext, HelpModule<128>>;   // a larger line copy
 
 
 // The next word of text from position, or an empty view when the text has no more words.
@@ -60,6 +66,48 @@ inline void CommandHelpPad(Print& out, std::size_t count) {
 	for (std::size_t index = 0; index < count; index++) {
 		out.Write(" ");
 	}
+}
+
+
+// The child set of a group item, and whether an item is a group.
+template<typename Item>
+struct CommandHelpGroupItem {
+	static constexpr bool IsGroup = false;
+};
+
+
+template<typename Set>
+struct CommandHelpGroupItem<GroupItem<Set>> {
+	static constexpr bool IsGroup = true;
+	using Child = Set;
+};
+
+
+// The longest path from a level to a command, with the space before each word. Every group is non-empty, so a path through a group is
+// longer than the group name alone, and this length also covers the paths that end at a group.
+template<typename Set>
+constexpr std::size_t CommandHelpPathLength() {
+	std::size_t longest = 0;
+
+	CommandPackForEach(Set::Built.items, [&](const auto& item) {
+		using Item = std::remove_cvref_t<decltype(item)>;
+
+		if constexpr (CommandHelpGroupItem<Item>::IsGroup) {
+			longest = std::max(longest, 1 + item.name.size() + CommandHelpPathLength<typename CommandHelpGroupItem<Item>::Child>());
+		} else if constexpr (requires { item.arguments; }) {
+			longest = std::max(longest, 1 + item.name.size());
+		}
+	});
+
+	return longest;
+}
+
+
+// The longest help line of a set: the word help, the longest path, and a trailing -h with the space before it. A line of group names
+// alone is shorter than the longest path.
+template<typename Set>
+constexpr std::size_t CommandHelpLineLength() {
+	return 7 + CommandHelpPathLength<Set>();
 }
 
 
@@ -264,14 +312,14 @@ struct CommandHelpLookup {
 };
 
 
-struct Help {
+template<std::size_t Capacity>
+struct HelpModule {
 public:
 	static constexpr bool KeepsLineCopy = true;
+	static constexpr std::size_t LineSize = Capacity;
 
 
 private:
-	static constexpr std::size_t LineSize = 64;
-
 	std::array<char, LineSize> line{};
 	std::size_t length = 0;
 	bool tooLong = false;
@@ -337,11 +385,16 @@ public:
 	}
 
 
-	// Answers a help request. Returns true for a help request, and the console then raises no events for the line.
+	// Answers a help request. Returns true for a help request, and the console then raises no events for the line, except the
+	// InputOverflow of a line that overflowed the copy. A line buffer has no length limit, so the copy is checked only without one.
 	template<typename Console>
 	bool OnLineEnd(Console& console) {
 		using Commands = typename Console::Commands;
 		static_assert(Commands::EntryCount > 0, "Help needs a command or a group in the set");
+
+		if constexpr (!Console::template HasModule<CommandLineBufferFeature>()) {
+			static_assert(CommandHelpLineLength<Commands>() <= LineSize, "the Help line copy is shorter than the longest help line");
+		}
 
 		std::string_view text(line.data(), length);
 		bool kept = console.template WithModule<CommandLineBufferFeature>([&]<typename Editor>(Editor& editor) {
@@ -350,8 +403,12 @@ public:
 
 		bool answered = false;
 
-		if (!lost && (kept || !tooLong)) {
-			answered = Answer<Commands>(console.Output(), text);
+		if (!lost) {
+			if (kept || !tooLong) {
+				answered = Answer<Commands>(console.Output(), text);
+			} else {
+				answered = RefuseLongHelp<Commands>(console, text);
+			}
 		}
 
 		Clear();
@@ -360,6 +417,30 @@ public:
 
 
 private:
+	// A line that overflows the copy is refused as lost input when it starts with help and the set has no command named help, because
+	// every such line is a help request. Any other long line runs as a command, as it did before.
+	template<typename Commands, typename Console>
+	bool RefuseLongHelp(Console& console, std::string_view text) {
+		std::size_t scan = 0;
+		std::string_view first = CommandHelpWord(text, scan);
+
+		if (first != "help") {
+			return false;
+		}
+
+		std::array<uint16, 1> groups{};
+		CommandHelpLookup top{first};
+		Commands::VisitLevel(groups.data(), 0, top);
+
+		if (top.found != nullptr) {
+			return false;
+		}
+
+		console.RaiseMessage(CommandEventKind::InputOverflow);
+		return true;
+	}
+
+
 	void Clear() {
 		length = 0;
 		tooLong = false;
@@ -367,7 +448,8 @@ private:
 	}
 
 
-	// Reads the words of the line. A help request is help followed by a path, or a path followed by -h.
+	// Reads the words of the line. A request is help followed by a path, or a path followed by -h. A path of group names alone is
+	// a request for its level; any other line runs as a command.
 	template<typename Commands>
 	bool Answer(Print& out, std::string_view text) {
 		std::size_t scan = 0;
@@ -391,17 +473,18 @@ private:
 		CommandHelpLookup top{first};
 		Commands::VisitLevel(groups.data(), 0, top);
 
+		bool request = false;
 		std::size_t skip = 0;
-		std::size_t limit = 0;
+		std::size_t limit = count;
 
 		if (first == "help" && top.found == nullptr) {
 			// A trailing -h is a request, so it is not a word of the path after help.
+			request = true;
 			skip = 1;
 			limit = last == "-h" ? count - 1 : count;
 		} else if (count >= 2 && last == "-h") {
+			request = true;
 			limit = count - 1;
-		} else {
-			return false;
 		}
 
 		std::size_t depth = 0;
@@ -422,6 +505,10 @@ private:
 			Commands::VisitLevel(groups.data(), depth, lookup);
 
 			if (lookup.found == nullptr) {
+				if (!request) {
+					return false;
+				}
+
 				out.Write("unknown command '");
 				out.Write(word);
 				out.Write("', try help");
@@ -436,9 +523,17 @@ private:
 				names[depth] = found->name;
 				depth++;
 			} else {
+				if (!request) {
+					return false;
+				}
+
 				command = found->index;
 				named = true;
 			}
+		}
+
+		if (!request && depth == 0) {
+			return false;
 		}
 
 		if (named) {
@@ -453,3 +548,7 @@ private:
 		return true;
 	}
 };
+
+
+// The default Help: a line copy of 64 characters, enough for the help lines of most sets.
+using Help = HelpModule<64>;

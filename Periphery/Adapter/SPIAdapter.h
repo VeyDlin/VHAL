@@ -288,6 +288,11 @@ public:
 	}
 
 
+	// Holds one chip-select window across the transfers between the two calls. Every WriteArray, ReadArray and
+	// WriteReadArray from Continuous(true) to Continuous(false) reaches the device as one window, whether the port drives
+	// chip select through Parameters::chipSelectPin or through the SPI peripheral. A port that cannot hold the window must
+	// refuse the transfer. BeginWriteBytes and the asynchronous calls do not join the window: a port that supports them
+	// returns busy while the window is open.
 	virtual void Continuous(bool enable) {
 		if(enable) {
 			ChipSelect(true);

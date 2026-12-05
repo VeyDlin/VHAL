@@ -200,6 +200,7 @@ Each of these is a compile error with the message in the second column.
 | Context of a handler not the application type or a base | `the context of a handler is not the application type or one of its bases` |
 | A listed module needs a feature no listed module provides | `a module needs a feature that no listed module provides` |
 | `Help` listed with a set that has no commands or groups | `Help needs a command or a group in the set` |
+| `Help` whose line copy is shorter than the set's longest help line | `the Help line copy is shorter than the longest help line` |
 | A module that takes characters, keys or events listed before `Help` (`LineEditing` and `History` exempt) | `Help must be listed before a module that takes characters, keys or events` |
 
 The rules are checked by the snippets in `Common/Utilities/CommandLine/.test/BuilderErrors/`, one snippet per rule.
@@ -254,7 +255,7 @@ Every event goes to a module that takes it (`OnEvent`), then to the set's `Defau
 | Event | When | Standard text |
 |---|---|---|
 | `CommandFailed` | a handler returned a status other than `ok` | `key: invalidParameter` (the status name) |
-| `UnknownCommand` | a name matches no command, or a group name is given alone | `unknown command 'xyz', try help` |
+| `UnknownCommand` | a name matches no command | `unknown command 'xyz', try help` |
 | `ArgumentError` | a missing argument, an extra one, a value that is not a number, out of range, a string too long or not closed | `key: code must be 0..255`, `key: code is missing`, `key: too many arguments`, `key: code must be a number`, `key: code must be on, off, true, false, 1 or 0`, `key: mode must be a listed value`, `key: label must be at most 8 characters`, `key: missing closing quote` |
 | `EmptyLine` | Enter on an empty line or a line of spaces | (prompt only) |
 | `Word` | the default-only build: a word is final, when the next word starts or at Enter; with `LineEditing`, the words of the edited line are raised at Enter | (nothing) |
@@ -355,21 +356,24 @@ The console methods that modules use are `Output()`, `Application()`, `Type(char
 | `help motor pid gain` | The command's name and help text, `usage: motor pid gain <value>`, then one line per argument |
 | `key -h` | The same as `help key` |
 | `motor -h` | The same as `help motor` |
+| `motor pid` | A group path alone: the same as `help motor pid` |
 
 A command's argument line gives its kind and range, or its values, and its default: `number 0..255`, `number -1000..1000, default 0`, `on or off, default off`, `one of fast, slow`, `text of at most 8 characters, default "none"`, or `value` for a custom type. `<name>` is required and `[name]` optional.
 
 Rules:
 - The word `help` is a request only when no command of the set is named `help`.
 - A path is read word by word, and ends at its first command. Words after that command are ignored.
+- A line of group names alone is a request for that level: `motor pid` answers as `help motor pid`.
 - A word that names nothing at its level prints `unknown command 'xyz', try help`.
 - A request takes the line: no events are raised and no command runs. A `key -h` with a missing argument still prints the help.
 - A trailing `-h` is always a request, even where it would be a valid string argument.
 
-Without `LineEditing`, Help keeps its own copy of the line, up to 64 characters (`LineSize`), because the console keeps none. Backspace removes from the copy as it does from the console. A line longer than that is not a request, and it runs as a normal line. Lost input (`InputOverflow`), Ctrl+C and a terminal change drop the copy. With `LineEditing` listed, Help reads the line from its buffer, and the copy is not used.
+Without `LineEditing`, Help keeps its own copy of the line, of `LineSize` characters, because the console keeps none. `Help` is `HelpModule<64>`; a set whose longest help line is longer lists a `HelpModule<LineSize>` with a large enough copy, and the default `Help` refuses such a set at compile time (`the Help line copy is shorter than the longest help line`). Backspace removes from the copy as it does from the console. A line that overflows the copy and starts with `help`, where no command of the set is named `help`, is refused as `InputOverflow`: the standard text is `input lost`, and the line is not read as an unknown command. Any other long line runs as a normal line. Lost input (`InputOverflow`), Ctrl+C and a terminal change drop the copy. With `LineEditing` listed, Help reads the line from its buffer, the copy is not used, and its length is not limited.
 
 Limits:
 - Help must be listed before any module that takes characters, keys or events, except `LineEditing` and `History`. This is a compile error otherwise (see Modules).
 - A set with no commands and no groups has nothing to describe: a listed `Help` is a compile error.
+- The copy must hold the longest help line of the set. The default `Help` holds 64 characters; `HelpModule<N>` holds N.
 
 ---
 
@@ -412,7 +416,7 @@ The figures are measured with arm-none-eabi-g++ 15.2.1 and the flags above.
 Run-time memory, the parts of the console object:
 - the input ring, 32 bytes, or the size of a listed `InputRing<N>`, with the two places of refused Ctrl+C presses and their counters (the bss figures above include them);
 - the parser's state: a row per group level (the word buffer, 16 bytes, and the name row, at the longest name's length), a row per argument of the largest command (its slot and count), and one value area of the largest command's values;
-- the module objects, such as `Help`'s 64-byte line copy, and the editing modules: `LineEditing<64>` is 88 bytes and `History<4, 128>` is 160 bytes, measured on the host (the sizes of the object, not of the G431 build);
+- the module objects, such as `Help`'s 64-byte line copy (`HelpModule<N>` has a copy of N bytes), and the editing modules: `LineEditing<64>` is 88 bytes and `History<4, 128>` is 160 bytes, measured on the host (the sizes of the object, not of the G431 build);
 - `LongCommands`: the step-state slot, the largest state of the set and its alignment, and the run's name and flag. Without a long command the slot is one byte, and the run's name (16 bytes on the host) is kept once `LongCommands` is listed;
 - `HiddenInput`, `Ansi` and `FloatArguments` have no state. Each takes one byte in the module pack. The parser's secret flag is one byte in every console, listed `HiddenInput` or not.
 
@@ -427,7 +431,7 @@ The host tests are in `Common/Utilities/CommandLine/.test`, built with `-std=c++
 - `TestCommandTree.cpp`, `TestCommandArguments.cpp`, `TestCommandCalls.cpp`: the declarations, the tables, the readers and the handler calls;
 - `TestCommandLine.cpp`: the console, every event and range, the line ends, the quotes, Ctrl+C, the terminal and Backspace at every position of each line;
 - `TestCommandRing.cpp`, `TestCommandModules.cpp`: the ring, including refused Ctrl+C presses, their places, the Pop that waits for a due Interrupt, and four threaded runs of 300,000 presses, on rings of 4 and 2 bytes, each from position 0 and from 2^32 - 3, checked against the Interrupts and the bytes, and the module hooks with dummy modules;
-- `TestCommandHelp.cpp`: the Help requests, the output of each level and command, and the lines Help must leave alone;
+- `TestCommandHelp.cpp`: the Help requests, bare group paths, a line too long for the copy, a larger `HelpModule`, the output of each level and command, and the lines Help must leave alone;
 - `TestCommandLineEditing.cpp`: every editing key at the start, middle and end of a line, the buffer limit, Tab as a space, Ctrl+C and the line end clearing the buffer, and Help reading the edited line;
 - `TestCommandHistory.cpp`: Up and Down across the entry and byte limits, the draft, empty and repeated lines, and a wrap of the ring;
 - `TestCommandCompletion.cpp`: unique, shared and no prefixes, groups and enum values, the second Tab, and Completion with and without `LineEditing`;

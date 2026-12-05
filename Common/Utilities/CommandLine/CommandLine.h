@@ -256,6 +256,21 @@ public:
 	}
 
 
+	// Whether a listed module provides Feature. A module that must know its configuration at compile time reads it with this.
+	template<typename Feature>
+	static constexpr bool HasModule() {
+		return CommandProvided<Feature, Modules...>();
+	}
+
+
+	// Raises an event with only its kind. A module uses it to refuse a line it could not read (Help raises InputOverflow).
+	void RaiseMessage(CommandEventKind kind) {
+		CommandEvent event;
+		event.kind = kind;
+		Raise(event);
+	}
+
+
 private:
 	void SyncTerminal() {
 		bool open = terminalOpen.load(std::memory_order_acquire);
@@ -601,13 +616,6 @@ private:
 		event.kind = CommandEventKind::Word;
 		event.text = parser.WordText();
 		event.truncated = parser.WordTruncated();
-		Raise(event);
-	}
-
-
-	void RaiseMessage(CommandEventKind kind) {
-		CommandEvent event;
-		event.kind = kind;
 		Raise(event);
 	}
 

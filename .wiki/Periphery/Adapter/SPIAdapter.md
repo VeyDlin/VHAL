@@ -97,7 +97,7 @@ Rules for a caller:
 |--------|--------|-------------|
 | `SetParameters(Parameters val)` | `Result<uint32>` | Apply config. Returns actual clock prescaler value |
 | `SetTimeout(uint32 val)` | `void` | Set timeout for sync operations (ms) |
-| `Continuous(bool enable)` | `void` | Keep CS asserted across multiple transfers |
+| `Continuous(bool enable)` | `void` | Holds one chip-select window across `WriteArray`, `ReadArray` and `WriteReadArray` until `Continuous(false)`; `BeginWriteBytes` and the asynchronous calls return `busy` inside the window |
 | `ChipSelect(bool isSelect)` | `void` | Manually assert/release CS |
 | `IrqHandler()` | `void` | Must be called from SPI IRQ handler |
 | `AbortReceive()` | `void` | Abort active receive |
@@ -134,6 +134,12 @@ ASPI(spi_host_device_t spiHost, int mosi, int miso, int sclk, int cs = -1, uint3
 - `Mode::Slave` returns `ResultStatus::notSupported`.
 - Transfers return `noInit` until `SetParameters()` has initialized the device.
 
+### Continuous Window
+
+`Continuous(true)` acquires the bus. Every `WriteArray`, `ReadArray` and `WriteReadArray` until `Continuous(false)` sends its transactions with `SPI_TRANS_CS_KEEP_ACTIVE`, so the device sees one chip-select window across all of them, including a transfer that is split into chunks. The close sends an empty transaction without the flag, which deasserts CS, and then releases the bus. With a GPIO chip select (`cs = -1` and `chipSelectPin` set) the base class asserts and releases the pin, so both wirings hold the same window.
+
+`BeginWriteBytes` and the asynchronous calls own their own window and return `busy` while a `Continuous` window is open. Finish the window first.
+
 ### Interrupt Context and IRAM
 
 The post-transaction callback is `SPIAdapterESP::PostTransactionCallback`, a static member without `IRAM_ATTR`. The ESP-IDF documentation says the callback "should be in IRAM for best performance" and may crash during flash operation "when the driver is initialized with ESP_INTR_FLAG_IRAM" (`spi_master.h`, `post_cb`). The port does not set that flag, and it leaves `spi_bus_config_t::intr_flags` at 0, so the ISR is disabled during flash operations and the callback never runs with the flash cache off. The ESP-IDF guide says the same in its "Transferring Speed" section: "the ISR is disabled during flash operation by default. To keep sending transactions during flash operations, enable CONFIG_SPI_MASTER_ISR_IN_IRAM and set ESP_INTR_FLAG_IRAM in the member spi_bus_config_t::intr_flags" (`docs/en/api-reference/peripherals/spi_master.rst`).
@@ -146,11 +152,11 @@ The post-transaction callback is `SPIAdapterESP::PostTransactionCallback`, a sta
 - A synchronous transfer of one area of up to the limit costs one driver call, so a pixel write above 4096 bytes is several transfers with chip select held. The display driver should send a whole area with one write (`ST7789::WritePixelBytes`), not per 256 pixels. In the display test the estimated SPI transaction count for a full frame went from 192 to 84 (an estimate from the code, not a bus probe).
 - The ESP32 SPI DMA needs the transmit buffer in internal RAM (DRAM). A `static` array in `.bss` qualifies; a PSRAM buffer does not.
 - `BeginWriteBytes` takes a buffer of any size up to `maxBulkTransactions` (8) transfers, which is 32 KB at the 4096-byte transfer limit. A 135 x 80 RGB565 band is 21600 bytes and takes six.
-- The `WriteByteArrayAsync` path (`WriteArrayAsync` and the other `*Async` calls) is one transfer per call, with no chunking, and asserts chip select for that transfer only. Use `BeginWriteBytes` for a write that must span several transfers.
+- The `WriteByteArrayAsync` path (`WriteArrayAsync` and the other `*Async` calls) is one transfer per call, with no chunking, and asserts chip select for that transfer only outside a `Continuous` window. Use `BeginWriteBytes` for a write that must span several transfers.
 
 ### Background Write on ESP32
 
-`BeginWriteBytes` queues the transfers on the ESP-IDF transaction queue. It is the only port path that holds chip select across transfers, and it works as follows:
+`BeginWriteBytes` queues the transfers on the ESP-IDF transaction queue. It holds chip select across its own transfers and returns `busy` while a `Continuous` window is open. It works as follows:
 
 - A single transfer is queued with no flags. It needs no bus acquisition.
 - Several transfers are queued with `SPI_TRANS_CS_KEEP_ACTIVE` on all but the last, after `spi_device_acquire_bus()`. The bus is released by `WaitWriteBytes` once every transfer has been collected.
