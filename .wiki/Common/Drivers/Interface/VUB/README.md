@@ -14,6 +14,16 @@ HID interface, each a template over the VHAL adapter or USB function. On a PC ([
 HID, on Windows and Linux, so the PC side of a product uses the same blocks. The [board check](.tool/board/README) runs each link between
 an STM32G431 and a PC.
 
+| Link | Header | Kind | Reliable | Reports its state | Receives |
+|---|---|---|---|---|---|
+| `VUB::UartLink` | `Link/UartLink.h` | stream, not framed | no | no | the receive interrupt |
+| `VUB::CdcLink` | `Link/CdcLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured and DTR | `Poll` from `Process` |
+| `VUB::BulkLink` | `Link/BulkLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured | `Poll` from `Process` |
+| `VUB::HidLink` | `Link/HidLink.h` | packet, framed by its report | no | no | the output delegate, in the interrupt |
+
+The link pages give the traits, the buffers and the receive path of each link; the table is the short choice. A stream link needs a
+framing above it (COBS, length prefix or gap framing); a packet link has none.
+
 ## The chain
 
 A chain is written from the application down to the link. The smallest chain is a link, a payload size and a receive handler. The
@@ -506,21 +516,38 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (a) packet link only | 452 | 492 | 716 | 492 |
-| (b) stream link, COBS | 548 | 356 | 832 | 356 |
-| (c) (b) + CRC-16/MODBUS, default engine (bitwise) | 724 | 392 | 968 | 392 |
-| (b) with CRC-16, nothing else | 724 | 392 | 968 | 392 |
-| (b) with CRC-16, SendQueue(4) and CountDrops() | 988 | 604 | 1252 | 604 |
-| (d) (b) + CRC-16/MODBUS, table engine named | 1228 | 392 | 1472 | 392 |
-| (e) stream link, length prefix 1, CRC-8 bitwise | 652 | 404 | 908 | 404 |
-| (f) stream link, gap framing, CRC-16 table | 2308 | 1448 | 2392 | 1448 |
-| (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3512 | 796 | 3996 | 796 |
-| (h) (g) with the in-order option | 3980 | 932 | 4512 | 932 |
-| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 3120 | 592 | 3576 | 592 |
-| breakdown of (i): the same without VUB::ReliableOf | 692 | 392 | 944 | 392 |
-| CompactStreamingProtocol<20, 4> (bootloader use) | 2040 | 1096 | 2092 | 1096 |
-| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1444 | 460 | 1776 | 460 |
-| (k) (g) + VUB::KeepAlive (default times) | 4280 | 820 | 4796 | 820 |
+| (a) packet link only | 388 | 444 | 388 | 444 |
+| (b) stream link, COBS | 504 | 352 | 524 | 352 |
+| (c) (b) + CRC-16/MODBUS, default engine (bitwise) | 676 | 388 | 688 | 388 |
+| (b) with CRC-16, nothing else | 676 | 388 | 688 | 388 |
+| (b) with CRC-16, SendQueue(4) and CountDrops() | 888 | 560 | 1160 | 560 |
+| (d) (b) + CRC-16/MODBUS, table engine named | 1180 | 388 | 1192 | 388 |
+| (e) stream link, length prefix 1, CRC-8 bitwise | 604 | 400 | 616 | 400 |
+| (f) stream link, gap framing, CRC-16 table | 2292 | 1444 | 2108 | 1444 |
+| (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
+| (h) (g) with the in-order option | 3616 | 920 | 4184 | 920 |
+| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2948 | 576 | 3400 | 576 |
+| breakdown of (i): the same without VUB::ReliableOf | 656 | 388 | 660 | 388 |
+| CompactStreamingProtocol<20, 4> (bootloader use) | 2036 | 1096 | 2080 | 1096 |
+| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1400 | 456 | 1740 | 456 |
+| (k) (g) + VUB::KeepAlive (default times) | 4192 | 808 | 4744 | 808 |
+
+The stage 4 rows Z1 to Z7 (design 10.3) are measured against the baseline named in each row: Z1 against the same link with no address
+(row (b) with CRC-16 and nothing else), Z2 against Z1, Z3 against Z2, Z4 against Z1 with width 1, Z5 against two single-link stacks of
+the same links, Z6 against Z1, and Z7 against Z2. Z3's Reliable is `ReliableOf<40,1,true,4>`: the fourth argument matches Z2's
+four-entry peer table. Z6 is block A of design 2.4, the polled master; its RAM is 8 bytes below Z1's because the user block has no idle
+time and a smaller table than the built-in block. The rows are `ConfigZ.cpp` with `SIZE_Z=1` to `7`; Z5's baseline is
+`BaselineTwoStream.cpp`, in the size folder.
+
+| Stage 4 row | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---:|---:|---:|---:|
+| (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 432 | 68 | 416 | 68 |
+| (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 280 | 32 | 308 | 32 |
+| (Z3) Z2 + ReliableOf<40,1,true,4> | 3152 | 704 | 3660 | 704 |
+| (Z4) width 12, Address<12,1> | 124 | 108 | 116 | 108 |
+| (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2700 | 924 | 3060 | 924 |
+| (Z6) block A of design 2.4 | 88 | -8 | 72 | -8 |
+| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1492 | 44 | 1788 | 44 |
 
 On Cortex-M0+, the text of rows (g), (i) and (k) can move by 4 bytes with the link order of two functions. The functions themselves keep
 their sizes: the padding between two of them depends on the order the linker places them in.
@@ -1597,9 +1624,11 @@ not tested.
 
 Built: the core, the link state, the test kit, the host tests, the built-in blocks (CRC, COBS, length prefix, gap framing, delivery,
 keep-alive), the requests layer (requests with a typed body and one final reply, interim replies, cancel, `Fire`, `NoReply` commands,
-the handlers of the commands a device serves, events, counters, ping, health, and `Await` on a concurrent stack; see Layer/Requests),
-the address block with ports, routes and forwarding (stage 4, in progress), the size table, the links on a microcontroller and on a PC,
-and the board check on the STM32G431 over UART, USB CDC and USB bulk.
+the handlers of the commands a device serves, events, counters, ping, health, `Await` on a concurrent stack, broadcast requests with
+gathered replies and reply slots, and addressed ping and health; see Layer/Requests), the address block with ports, routes,
+forwarding, a user address block, the staged and pulled peer byte, the per-peer state of Reliable and Requests (stage 4), the size
+table Z0 to Z7, the links on a microcontroller and on a PC, and the board check on the STM32G431 over UART, USB CDC and USB bulk.
 
-Not built: the per-peer state of the layers on an addressed chain, broadcast replies, large data, encryption, values and subscriptions,
-and the SPI links. The CRC engines are the shared library's (see the [CRC](../../../Utilities/Checksum/CRC/Crc) page).
+Not built: the ping byte that carries the hop count on a chain with `Ttl()`, large data, encryption, values and subscriptions, and
+the SPI links. KeepAlive and events remain for a chain without an address. The CRC engines are the shared library's (see the
+[CRC](../../../Utilities/Checksum/CRC/Crc) page).

@@ -1,6 +1,7 @@
 #pragma once
 #include <Drivers/Interface/VUB/Address/Contract.h>
 #include <Drivers/Interface/VUB/Address/Routes.h>
+#include <Drivers/Interface/VUB/Address/Values.h>
 #include <Drivers/Interface/VUB/Blocks.h>
 #include <Drivers/Interface/VUB/Builder.h>
 #include <Drivers/Interface/VUB/Chain.h>
@@ -409,17 +410,37 @@ public:
 
 
 		auto Add(const auto& node) {
-			return stack.AddressBlock().Peers().Add(node);
+			Result<uint8> index = stack.AddressBlock().Add(std::span<const uint8>(node.address));
+			if (index.IsErr()) {
+				return Result<PeerRef<Builder::AddressWidth()>>(index.Error());
+			}
+
+			PeerRef<Builder::AddressWidth()> ref{};
+			ref.index = index.Value();
+			ref.address = node;
+			return Result<PeerRef<Builder::AddressWidth()>>(ref);
 		}
 
 
 		ResultStatus Forget(const auto& ref) {
-			Result<uint8> index = stack.AddressBlock().IndexOf(ref);
+			using BlockType = std::remove_reference_t<decltype(stack.AddressBlock())>;
+			Result<uint8> index = ResultStatus::notFound;
+			if (ref.index < BlockType::peerCount) {
+				Result<std::span<const uint8>> address = stack.AddressBlock().AddressOf(ref.index);
+				if (address.IsOk() && SameAddress(address.Value(), ref.address.address)) {
+					index = ref.index;
+				}
+			}
+
+			if (index.IsErr()) {
+				index = stack.AddressBlock().PeerOf(std::span<const uint8>(ref.address.address));
+			}
+
 			if (index.IsErr()) {
 				return index.Error();
 			}
 
-			ResultStatus status = stack.AddressBlock().Peers().Forget(ref);
+			ResultStatus status = stack.AddressBlock().Remove(index.Value());
 			if (status == ResultStatus::ok) {
 				stack.FreePeer(index.Value());
 			}
@@ -429,6 +450,22 @@ public:
 
 
 	private:
+		// True when the bytes of an entry are the address of the reference.
+		static bool SameAddress(std::span<const uint8> entry, const auto& address) {
+			if (entry.size() != address.size()) {
+				return false;
+			}
+
+			for (std::size_t index = 0; index < entry.size(); index++) {
+				if (entry[index] != address[index]) {
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+
 		Stack& stack;
 	};
 
@@ -1771,15 +1808,20 @@ private:
 	}
 
 
-	// Frees each peer the block expires at this time, one per call of the block, and resets its index in the layers.
+	// Frees each peer the block expires at this time, one per call of the block, and resets its index in the layers. A block without an
+	// Expire member has no idle time, so nothing expires.
 	void ExpirePeers(uint32 now) {
-		for (;;) {
-			Result<uint8> freed = AddressBlock().Expire(now, nullptr);
-			if (freed.IsErr() || freed.Value() == noPeerIndex) {
-				return;
-			}
+		if constexpr (requires { AddressBlock().Expire(now, nullptr); }) {
+			for (;;) {
+				Result<uint8> freed = AddressBlock().Expire(now, nullptr);
+				if (freed.IsErr() || freed.Value() == noPeerIndex) {
+					return;
+				}
 
-			FreePeer(freed.Value());
+				FreePeer(freed.Value());
+			}
+		} else {
+			(void)now;
 		}
 	}
 

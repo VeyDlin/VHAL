@@ -67,7 +67,14 @@ set(vubSizeRows
   "health asks, next to a served command and ping, with the counters, ReliableOf<40, 4>|ConfigHealth.cpp|-DSIZE_LAYER=3 -DSIZE_COUNTED=1 -DSIZE_PING=1|ConfigHealth.cpp|-DSIZE_LAYER=3 -DSIZE_COUNTED=1 -DSIZE_PING=1 -DSIZE_HEALTH=1"
   "health answers, next to a served command and ping, with the counters, ReliableOf<40, 4>|ConfigHealth.cpp|-DSIZE_LAYER=3 -DSIZE_COUNTED=1 -DSIZE_PING=1|ConfigHealth.cpp|-DSIZE_LAYER=3 -DSIZE_COUNTED=1 -DSIZE_PING=1 -DSIZE_HEALTH=2"
   "health both, next to a served command and ping, with the counters, ReliableOf<40, 4>|ConfigHealth.cpp|-DSIZE_LAYER=3 -DSIZE_COUNTED=1 -DSIZE_PING=1|ConfigHealth.cpp|-DSIZE_LAYER=3 -DSIZE_COUNTED=1 -DSIZE_PING=1 -DSIZE_HEALTH=3"
-  "health asks in a program with no requester (send path), served command with the counters, ReliableOf<40, 4>|ConfigHealth.cpp|-DSIZE_LAYER=1 -DSIZE_COUNTED=1|ConfigHealth.cpp|-DSIZE_LAYER=1 -DSIZE_COUNTED=1 -DSIZE_HEALTH=1")
+  "health asks in a program with no requester (send path), served command with the counters, ReliableOf<40, 4>|ConfigHealth.cpp|-DSIZE_LAYER=1 -DSIZE_COUNTED=1|ConfigHealth.cpp|-DSIZE_LAYER=1 -DSIZE_COUNTED=1 -DSIZE_HEALTH=1"
+  "(Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS|ConfigMinimal.cpp||ConfigZ.cpp|-DSIZE_Z=1"
+  "(Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000)|ConfigZ.cpp|-DSIZE_Z=1|ConfigZ.cpp|-DSIZE_Z=2"
+  "(Z3) Z2 + ReliableOf<40,1,true,4>|ConfigZ.cpp|-DSIZE_Z=2|ConfigZ.cpp|-DSIZE_Z=3"
+  "(Z4) width 12, Address<12,1>|ConfigZ.cpp|-DSIZE_Z=1|ConfigZ.cpp|-DSIZE_Z=4"
+  "(Z5) two ports, Forward(), Ttl(), Routes(4), Learn()|BaselineTwoStream.cpp||ConfigZ.cpp|-DSIZE_Z=5"
+  "(Z6) block A of section 2.4|ConfigZ.cpp|-DSIZE_Z=1|ConfigZ.cpp|-DSIZE_Z=6"
+  "(Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs)|ConfigZ.cpp|-DSIZE_Z=2|ConfigZ.cpp|-DSIZE_Z=7")
 
 # Sets vubSizeText and vubSizeRam (text, and data plus bss) of a linked image, and vubSizeData and vubSizeBss, read with the size tool.
 # A failure of the size tool stops the script, because a missing reading would make the table wrong.
