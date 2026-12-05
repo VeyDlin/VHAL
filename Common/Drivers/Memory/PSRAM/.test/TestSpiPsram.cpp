@@ -174,6 +174,25 @@ void TestInitIdWindowBoundary() {
 }
 
 
+// The exact seven-byte ID window needs 18.811 MHz at 3 us: 18.81 MHz is refused by the exact bound, and 18.82 MHz is accepted.
+// The 32-bit window formula must keep the verdict at 18.81, 25 and 33 MHz; 25 and 33 are the two default tests above.
+void TestInitIdWindowAtExactBoundary() {
+	VhalSim::SetMs(0);
+	SimSpiPsram below(Fixture(18'810'000, 3));
+	SpiFlashBus<SimSpiPsram> belowBus(below);
+	SpiPsram belowPsram(belowBus, DefaultConfig(18'810'000));
+	PSRAM_EQ(belowPsram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(below.Counters().commands, 0);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram above(Fixture(18'820'000, 3));
+	SpiFlashBus<SimSpiPsram> aboveBus(above);
+	SpiPsram abovePsram(aboveBus, DefaultConfig(18'820'000));
+	PSRAM_EQ(abovePsram.Init(), ResultStatus::ok);
+	PSRAM_EQ(above.Counters().maxBytesInWindow, 7);
+}
+
+
 // A clock above the Read ID maximum is invalidParameter, and so is a clock above the part's maximum.
 void TestInitRefusesClock() {
 	VhalSim::SetMs(0);
@@ -243,6 +262,11 @@ void TestInitRefusals() {
 	oddPageConfig.part = &oddPage;
 	SpiPsram ninth(bus, oddPageConfig);
 	PSRAM_EQ(ninth.Init(), ResultStatus::invalidParameter);
+
+	// A CE# bound of one second at 33 MHz would make the microseconds-times-kilohertz product overflow 32 bits, so Init refuses
+	// it rather than compute a window from a wrapped product.
+	SpiPsram wideCe(bus, Config(33'000'000, 1'000'000));
+	PSRAM_EQ(wideCe.Init(), ResultStatus::invalidParameter);
 
 	PSRAM_EQ(chip.Counters().commands, 0);
 }
@@ -547,6 +571,7 @@ int main() {
 	TestInitDefaultCeAt33();
 	TestInitDefaultAt25();
 	TestInitIdWindowBoundary();
+	TestInitIdWindowAtExactBoundary();
 	TestInitRefusesClock();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();

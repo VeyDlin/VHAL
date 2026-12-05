@@ -241,11 +241,19 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
-		uint64 raw = static_cast<uint64>(config.ceMaxUs) * config.clockHz / 8'000'000u;
-		if (raw <= static_cast<uint64>(readHeaderBytes) + 1u) {
+		// The bit count of the window is microseconds times kilohertz divided by 1000; the byte budget is that divided by 8,
+		// rounded down. The product must fit 32 bits, so a CE# bound that would overflow it is refused like the other invalid
+		// parameters. The clock is truncated to whole kHz, which can only lower the budget, never raise it.
+		uint32 clockKHz = config.clockHz / 1000u;
+		if (clockKHz != 0 && config.ceMaxUs > 0xFFFFFFFFu / clockKHz) {
 			return ResultStatus::invalidParameter;
 		}
-		windowBytes = static_cast<uint32>(raw - 1u);
+
+		uint32 raw = (config.ceMaxUs * clockKHz) / 8000u;
+		if (raw <= readHeaderBytes + 1u) {
+			return ResultStatus::invalidParameter;
+		}
+		windowBytes = raw - 1u;
 		return ResultStatus::ok;
 	}
 
