@@ -24,9 +24,21 @@ the clock limits and the power and reset times come from the datasheet record of
 
 The bus clock is `Config::clockHz`, the clock of every transfer, because `IFlashBus` has no call that changes it. `Init` sends the
 reset and the Read ID at that clock, so it refuses with `invalidParameter` when the clock is above the Read ID maximum (33 MHz, the
-stricter source), above the part's maximum (133 MHz), or when the 12-byte Read ID window cannot meet the CE# low maximum. With the
-default `ceMaxUs` of 3 us, the ID window fits only at about 32.3 MHz or more; a 25 MHz bus sets `ceMaxUs` to 8, the standard grade
-of the part. The 3 us default is correct for both the standard and the extended grade, so a standard user may raise it.
+stricter source), above the part's maximum (133 MHz), or when the 12-byte Read ID window cannot meet the CE# low maximum.
+
+`tCEM` is the CE# low pulse width, and the datasheets give it no exemption (AP 16.6 Table 10; ESP 10.5 Table 10-5). The command
+termination rule requires every read and write to raise CE# high so the part enters standby and refreshes (AP 9.6; ESP 5.5), and
+Read ID is a read, "similar to Fast Read" (AP 12.1; ESP 6.4). The 12-byte ID command is therefore held to tCEM: 2.91 us at 33 MHz,
+under the 3 us extended bound, and 3.84 us at 25 MHz, over it. Reset Enable and Reset are one byte each (0.32 us at 25 MHz), so
+they never bind at a permitted clock. The legal `Init` clock by grade is:
+
+| Grade | tCEM | `Init` clock |
+|-------|-----:|-------------:|
+| Extended, and the `Config` default | 3 us | 32.25 to 33 MHz |
+| Standard | 8 us | 12.04 to 33 MHz |
+
+The 3 us default is correct for both grades but needs a clock above 32.25 MHz for the ID read; a 25 MHz bus sets `ceMaxUs = 8`,
+the standard grade.
 
 ```cpp
 #include <Drivers/Interface/FlashBus/SpiFlashBus.h>
