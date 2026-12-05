@@ -553,7 +553,7 @@ private:
 		if (injectedParameters.triggerSource.Get() == LL_ADC_INJ_TRIG_SOFTWARE) {
 			LL_ADC_INJ_StartConversionSWStart(adcHandle);
 		} else {
-			LL_ADC_INJ_SetTriggerEdge(adcHandle, LL_ADC_INJ_TRIG_EXT_RISING);
+			LL_ADC_INJ_StartConversionExtTrig(adcHandle, LL_ADC_INJ_TRIG_EXT_RISING);
 		}
 
 		return ResultStatus::ok;

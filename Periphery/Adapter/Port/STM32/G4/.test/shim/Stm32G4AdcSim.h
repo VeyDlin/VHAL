@@ -59,16 +59,18 @@ struct ADC_Common_TypeDef {
 #define ADC_IER_AWD3IE   (1U << 9)
 #define ADC_CR_ADEN      (1U << 0)
 #define ADC_CR_ADSTART   (1U << 2)
+#define ADC_CFGR_EXTEN_0   (1U << 10)
+#define ADC_CFGR_EXTEN_Msk (3U << 10)
 #define ADC_CR_JADSTART  (1U << 3)
 #define ADC_CFGR_AWD1SGL (1U << 22)
 #define ADC_CFGR_AWD1EN  (1U << 23)
 #define ADC_CFGR_JAWD1EN (1U << 24)
-#define ADC_CFGR_AWD1CH_MASK (0x1FU << 26)
+#define ADC_CFGR_AWD1CH_Msk (0x1FU << 26)
 #define ADC_CFGR_AWD1CH_Pos 26U
-#define ADC_JSQR_JL_MASK (3U << 0)
-#define ADC_JSQR_JEXTSEL_MASK (0x1FU << 2)
-#define ADC_JSQR_JEXTEN_MASK (3U << 7)
-#define ADC_JSQR_JSQ1_SHIFT 9U
+#define ADC_JSQR_JL_Msk (3U << 0)
+#define ADC_JSQR_JEXTSEL_Msk (0x1FU << 2)
+#define ADC_JSQR_JEXTEN_Msk (3U << 7)
+#define ADC_JSQR_JSQ1_Pos 9U
 
 
 struct LL_ADC_InitTypeDef {
@@ -115,6 +117,7 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_CHANNEL_18                        18U
 #define LL_ADC_REG_TRIG_SOFTWARE                 0U
 #define LL_ADC_REG_TRIG_EXT_TIM1_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_RISING               (ADC_CFGR_EXTEN_0)
 #define LL_ADC_REG_TRIG_EXT_TIM1_TRGO2           0U
 #define LL_ADC_REG_TRIG_EXT_TIM1_CH1             0U
 #define LL_ADC_REG_TRIG_EXT_TIM1_CH2             0U
@@ -256,25 +259,26 @@ inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
 		adc->ISR |= ADC_ISR_EOC;
 	}
 }
-inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
+inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR & ADC_CFGR_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
+inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR = (adc->CFGR & ~ADC_CFGR_EXTEN_Msk) | edge; }
 inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *) { return 0; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 
 // The injected group. A software start sets JADSTART and, as a completed group, the end-of-sequence flag.
 inline void LL_ADC_INJ_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
-	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JEXTSEL_MASK) | ((source & 0x1FU) << 2);
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JEXTSEL_Msk) | ((source & 0x1FU) << 2);
 }
 
 inline void LL_ADC_INJ_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) {
-	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JEXTEN_MASK) | edge;
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JEXTEN_Msk) | edge;
 }
 
 inline void LL_ADC_INJ_SetSequencerLength(ADC_TypeDef *adc, uint32 length) {
-	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL_MASK) | (length & 3U);
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL_Msk) | (length & 3U);
 }
 
 inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 channel) {
-	uint32 shift = ADC_JSQR_JSQ1_SHIFT + 6U * rank;
+	uint32 shift = ADC_JSQR_JSQ1_Pos + 6U * rank;
 	adc->JSQR = (adc->JSQR & ~(0x1FU << shift)) | ((channel & 0x1FU) << shift);
 }
 

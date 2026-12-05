@@ -178,7 +178,7 @@ void TestInjectedStartWithSoftwareTriggerStartsConversion() {
 
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
 	EXPECT((regs.CR2 & ADC_CR2_JSWSTART) != 0U);
-	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_JEOCIE) != 0U);
 }
 
 
@@ -194,7 +194,7 @@ void TestInjectedStartWithExternalTriggerArmsIt() {
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
 
 	EXPECT(((regs.CR2 >> 16) & 0xFU) == 3U);
-	EXPECT((regs.CR2 & ADC_CR2_JEXTEN_MASK) == LL_ADC_INJ_TRIG_EXT_RISING);
+	EXPECT((regs.CR2 & ADC_CR2_JEXTEN_Msk) == LL_ADC_INJ_TRIG_EXT_RISING);
 	EXPECT((regs.CR2 & ADC_CR2_JSWSTART) == 0U);
 }
 
@@ -279,7 +279,7 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 	});
 
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
-	regs.SR |= ADC_SR_JEOS;
+	regs.SR |= ADC_SR_JEOC;
 	adapter.IrqHandler();
 
 	EXPECT(calls == 1);
@@ -287,7 +287,7 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 	EXPECT(seenChannel == 0);
 	EXPECT(seen == 0x0123);
 	EXPECT(adapter.LastData() == 0);
-	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_JEOCIE) == 0U);
 }
 
 
@@ -300,7 +300,7 @@ void TestAbortInjectedDisablesEndInterrupt() {
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
 
 	adapter.AbortInjected();
-	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_JEOCIE) == 0U);
 }
 
 

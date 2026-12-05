@@ -360,6 +360,40 @@ void TestAbortWatchDogLeavesOverrunInterrupt() {
 }
 
 
+// A regular group with an external trigger takes the rising edge in CFGR1 EXTEN, and the async read sets ADSTART, so the
+// hardware trigger is honoured (RM0444 section 15.3.12).
+void TestRegularExternalTriggerArmsAndAsyncReadStarts() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::ok);
+
+	EXPECT((regs.CFGR1 & ADC_CFGR1_EXTEN_Msk) == LL_ADC_REG_TRIG_EXT_RISING);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+}
+
+
+
+// A software-triggered group clears EXTEN and its async read starts at once.
+void TestRegularSoftwareAsyncReadStartsNow() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::ok);
+
+	EXPECT((regs.CFGR1 & ADC_CFGR1_EXTEN_Msk) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+}
+
+
 } // namespace
 
 
@@ -383,6 +417,8 @@ int main() {
 	TestWatchdogRefusesThresholdAboveResolution();
 	TestWatchdogDefaultParametersAreAccepted();
 	TestAbortWatchDogLeavesOverrunInterrupt();
+	TestRegularExternalTriggerArmsAndAsyncReadStarts();
+	TestRegularSoftwareAsyncReadStartsNow();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

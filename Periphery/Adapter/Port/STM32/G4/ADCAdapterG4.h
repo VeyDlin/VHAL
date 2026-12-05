@@ -37,7 +37,7 @@ private:
 
 
 
-	// Starts the group and clears its end flag. The software start uses JADSTART; an external trigger has its edge set, which arms it.
+	// Starts the group and clears its end flag. Both sources set JADSTART (RM0440 section 21.4.15); an external source has its edge set first.
 	ResultStatus ArmInjected() {
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
@@ -50,11 +50,12 @@ private:
 
 		LL_ADC_ClearFlag_JEOS(adcHandle);
 
-		if (injectedParameters.triggerSource.Get() == LL_ADC_INJ_TRIG_SOFTWARE) {
-			LL_ADC_INJ_StartConversion(adcHandle);
-		} else {
+		// JADSTART is set for both sources. RM0440 section 21.4.15: an injected hardware trigger is ignored while JADSTART = 0.
+		// For an external source the edge is set first, so the armed trigger starts the group on its event.
+		if (injectedParameters.triggerSource.Get() != LL_ADC_INJ_TRIG_SOFTWARE) {
 			LL_ADC_INJ_SetTriggerEdge(adcHandle, LL_ADC_INJ_TRIG_EXT_RISING);
 		}
+		LL_ADC_INJ_StartConversion(adcHandle);
 
 		return ResultStatus::ok;
 	}
@@ -185,7 +186,7 @@ public:
 		if (val.number == 1) {
 			adcHandle->TR1 = thresholds;
 
-			uint32 cfgr = adcHandle->CFGR & ~(ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_MASK);
+			uint32 cfgr = adcHandle->CFGR & ~(ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk);
 			cfgr |= ADC_CFGR_AWD1EN;
 			if (!val.allChannels) {
 				cfgr |= ADC_CFGR_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR_AWD1CH_Pos);
@@ -536,6 +537,11 @@ protected:
 			return ResultStatus::error;
 		}
 
+		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
+		if (regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
+			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
+		}
+
 		LL_ADC_SetGainCompensation(adcHandle, 0);
 		LL_ADC_SetOverSamplingScope(adcHandle, LL_ADC_OVS_DISABLE);
 
@@ -659,9 +665,8 @@ protected:
 		LL_ADC_EnableIT_OVR(adcHandle);
 
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
-			 LL_ADC_REG_StartConversion(adcHandle);
-		}
+		// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0440 21.4.15).
+		LL_ADC_REG_StartConversion(adcHandle);
 
 		return ResultStatus::ok;
 	}
