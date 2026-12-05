@@ -17,11 +17,12 @@ The class derives from `IWDGAdapterIwdg` (`Adapter/Port/STM32/Common/IWDGAdapter
 
 | Method | Notes |
 |--------|-------|
-| `SetParameters()` | Unlocks the registers (key 0x5555), writes the prescaler (divider 4) and the reload value (4095). |
+| `SetParameters()` | Unlocks the registers (key 0x5555), then picks the smallest divider (4 x 2^PR, PR 0 to 6) whose table maximum reaches `minDeadlineMs`, and the smallest reload value (RL) that reaches it. A minimum above the largest timeout (26214 ms at 40 kHz) returns `invalidParameter` and writes nothing. |
 | `Start()` | Writes the start key (0xCCCC), waits until the prescaler and reload registers are updated, then reloads. |
 | `Reset()` | Writes the reload key (0xAAAA). Call it before the deadline. |
 
 ## Not supported
 
-- The prescaler and the reload value are fixed at divider 4 and reload 4095. `minDeadlineMs` is not used, so the deadline is the one the fixed values give (about 0.4 s at 40 kHz).
+- The timeout is `4 x 2^PR x (RL + 1) / f` (RM0008, section 19.4 and Table 96). `GetDeadlineMs()` returns it rounded up to whole milliseconds, so it is never below the minimum. At 40 kHz, a 1000 ms minimum gives PR 2 and RL 2499, a 1 ms minimum gives PR 0 and RL 9.
+- The clock is the one the constructor is given. The LSI varies (30 to 60 kHz, RM0008 section 6), so the timeout does too unless the LSI is calibrated.
 - The reset-cause flags are not read by this adapter. The window watchdog is a separate peripheral (WWDG) and has no adapter here.

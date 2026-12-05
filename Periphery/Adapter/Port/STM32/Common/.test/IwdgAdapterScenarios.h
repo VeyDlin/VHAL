@@ -56,7 +56,9 @@ inline void TestStartWritesStartKeyThenReload() {
 
 
 
-// SetParameters() unlocks the registers with the write-access key, then writes the prescaler and the reload value.
+// SetParameters() unlocks the registers with the write-access key, then writes the prescaler and the reload value. The timeout is
+// 4 x 2^PR x (RL + 1) / f (RM0008 section 19.4 and Table 96). At 40 kHz a 1000 ms minimum is the first prescaler whose table maximum
+// reaches it, /16 (PR 2): RL = 2499 gives 4 x 4 x 2500 / 40000 s = 1000 ms.
 template<typename Adapter>
 inline void TestSetParametersProgramsPrescalerAndReload() {
 	regs = IWDG_TypeDef{};
@@ -64,11 +66,66 @@ inline void TestSetParametersProgramsPrescalerAndReload() {
 	Adapter iwdg(&regs, 40000);
 
 	typename Adapter::Parameters parameters;
+	parameters.minDeadlineMs = 1000;
 	EXPECT(iwdg.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(simKeyWrites.size() == 1);
 	EXPECT_EQ(simKeyWrites.size() > 0 ? simKeyWrites[0] : 0, SimKeyEnableAccess);
-	EXPECT_EQ(regs.PR, LL_IWDG_PRESCALER_4);
+	EXPECT_EQ(regs.PR, 2);
+	EXPECT_EQ(regs.RLR, 2499);
+	EXPECT_EQ(iwdg.GetDeadlineMs(), 1000);
+}
+
+
+
+
+// A minimum of 1 ms at 40 kHz is the shortest timeout: /4 with RL = 9 gives 4 x 10 / 40000 s = 1 ms.
+template<typename Adapter>
+inline void TestShortestMinimumUsesDivideByFour() {
+	regs = IWDG_TypeDef{};
+	Adapter iwdg(&regs, 40000);
+
+	typename Adapter::Parameters parameters;
+	parameters.minDeadlineMs = 1;
+	EXPECT(iwdg.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT_EQ(regs.PR, 0);
+	EXPECT_EQ(regs.RLR, 9);
+	EXPECT_EQ(iwdg.GetDeadlineMs(), 1);
+}
+
+
+
+
+// The table maximum at /256 with RL = 0xFFF is 26214.4 ms. A 26214 ms minimum is met by PR 6 with RL 4095, and the deadline is
+// rounded up to 26215 ms, so it is never below the minimum.
+template<typename Adapter>
+inline void TestMinimumAtTableMaximumUsesLastPrescaler() {
+	regs = IWDG_TypeDef{};
+	Adapter iwdg(&regs, 40000);
+
+	typename Adapter::Parameters parameters;
+	parameters.minDeadlineMs = 26214;
+	EXPECT(iwdg.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT_EQ(regs.PR, 6);
 	EXPECT_EQ(regs.RLR, 4095);
+	EXPECT(iwdg.GetDeadlineMs() >= 26214);
+}
+
+
+
+
+// A minimum above the table maximum (26214.4 ms at 40 kHz) cannot be met. SetParameters() refuses it and writes no register.
+template<typename Adapter>
+inline void TestMinimumAboveTableMaximumIsRefused() {
+	regs = IWDG_TypeDef{};
+	simKeyWrites.clear();
+	Adapter iwdg(&regs, 40000);
+
+	typename Adapter::Parameters parameters;
+	parameters.minDeadlineMs = 26215;
+	EXPECT(iwdg.SetParameters(parameters) == ResultStatus::invalidParameter);
+	EXPECT(simKeyWrites.empty());
+	EXPECT_EQ(regs.PR, 0);
+	EXPECT_EQ(regs.RLR, 0);
 }
 
 
@@ -98,6 +155,9 @@ int RunIwdgScenarios(const char* name) {
 
 	TestStartWritesStartKeyThenReload<Adapter>();
 	TestSetParametersProgramsPrescalerAndReload<Adapter>();
+	TestShortestMinimumUsesDivideByFour<Adapter>();
+	TestMinimumAtTableMaximumUsesLastPrescaler<Adapter>();
+	TestMinimumAboveTableMaximumIsRefused<Adapter>();
 	TestResetOnlyReloadsCounter<Adapter>();
 
 	if (failureCount != 0) {
