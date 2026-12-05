@@ -22,7 +22,7 @@ enum class USBSpeed : uint8 {
 };
 
 
-// The 8-byte SETUP packet as received, byte for byte. USBSetupPacket::Parse() in Drivers/Interface/USB/USBProtocol.h
+// The 8-byte SETUP packet as received, byte for byte. USBSetupPacket::Parse() in Protocols/USB/USBProtocol.h
 // decodes it, so the adapter does not need to know the request layout.
 struct USBSetupBytes {
 	static constexpr uint8 Size = 8;

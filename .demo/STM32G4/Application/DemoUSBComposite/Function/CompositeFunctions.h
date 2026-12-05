@@ -1,9 +1,9 @@
 #pragma once
-#include <Drivers/Interface/USB/Class/CDC/CdcAcmFunction.h>
-#include <Drivers/Interface/USB/Class/HID/HidFunction.h>
-#include <Drivers/Interface/USB/Class/HID/HidKeyboard.h>
-#include <Drivers/Interface/USB/Class/HID/HidMouse.h>
-#include <Drivers/Interface/USB/Class/Vendor/VendorBulkFunction.h>
+#include <Protocols/USB/Class/CDC/CdcAcmFunction.h>
+#include <Protocols/USB/Class/HID/HidFunction.h>
+#include <Protocols/USB/Class/HID/HidKeyboard.h>
+#include <Protocols/USB/Class/HID/HidMouse.h>
+#include <Protocols/USB/Class/Vendor/VendorBulkFunction.h>
 #include <cstddef>
 
 

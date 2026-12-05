@@ -1,8 +1,8 @@
 #include <DemoUSBBench/DemoUSBBench.h>
 #include <DemoUSBBench/Descriptors/BenchDescriptors.h>
 #include <DemoUSBBench/Function/BenchFunction.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <array>
 
 

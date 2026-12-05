@@ -23,4 +23,4 @@ concept RegisterBus = requires(Bus& bus, RegisterRef where, std::span<uint8> in,
 
 The bytes move in the order the device sends them. The free templates apply the descriptor's byte order.
 
-The buses for this project are in `Common/Drivers/Interface/RegisterBus/`: `I2CRegisterBus.h` and `SpiRegisterBus.h`.
+The buses for this project are in `Common/Drivers/Bus/RegisterBus/`: `I2CRegisterBus.h` and `SpiRegisterBus.h`.

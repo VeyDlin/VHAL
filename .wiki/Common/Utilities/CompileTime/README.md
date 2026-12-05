@@ -77,16 +77,16 @@ The prefixes in use in the tree, from the `Require<"...">` and `RequireValue<"..
 
 | Prefix | Module |
 |---|---|
-| `AT` | `Utilities/AT` |
+| `AT` | `Protocols/AT` |
 | `CRC` | `Utilities/Checksum/CRC` |
 | `CommandLine` | `Utilities/CommandLine` |
 | `Fat12` | `Utilities/FileSystem` |
-| `Modbus` | `Drivers/Interface/Modbus` |
+| `Modbus` | `Protocols/Modbus` |
 | `Regex` | `Utilities/Regex` |
-| `RegisterBus` | `Drivers/Interface/RegisterBus` |
+| `RegisterBus` | `Drivers/Bus/RegisterBus` |
 | `RegisterMap` | `Utilities/Data/RegisterMap` |
-| `RTU` | `Drivers/Interface/Modbus/RTU` |
-| `USB` | `Drivers/Interface/USB` |
-| `VUB` | `Drivers/Interface/VUB` |
+| `RTU` | `Protocols/Modbus/RTU` |
+| `USB` | `Protocols/USB` |
+| `VUB` | `Protocols/VUB` |
 
 The host tests of this module use the prefix `CompileTime`. A module that adds a check takes its own prefix, in the same form.

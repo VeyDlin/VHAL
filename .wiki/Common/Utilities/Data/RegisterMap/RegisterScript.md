@@ -2,7 +2,7 @@
 
 Header: `#include <Utilities/Data/RegisterMap/RegisterScript.h>`
 
-A register sequence as a `constexpr` byte stream in flash. [RegisterScriptRun](../../../Drivers/Interface/RegisterBus/RegisterScriptRun)
+A register sequence as a `constexpr` byte stream in flash. [RegisterScriptRun](../../../Drivers/Bus/RegisterBus/RegisterScriptRun)
 runs it; this page builds it. The stream starts with four head bytes: the device (7-bit I2C address), the table, and the length of
 the rest little-endian. Each row starts with a kind byte: the op in bits 7-4, the image bit at 3, the poll interval at 2, the value
 width at 1 (0 for 8 bits, 1 for 16) and the address width at 0.

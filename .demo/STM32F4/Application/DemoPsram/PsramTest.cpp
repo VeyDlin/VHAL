@@ -1,7 +1,7 @@
 #include <DemoPsram/PsramTest.h>
 #include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
 #include <Adapter/Port/STM32/F4/SPIAdapterF4.h>
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Drivers/Memory/PSRAM/IC/APS6404L.h>
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 #include <array>

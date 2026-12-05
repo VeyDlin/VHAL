@@ -3,11 +3,11 @@
 #include <DemoUSBNetwork/Network/EthernetFrame.h>
 #include <DemoUSBNetwork/Network/NetworkResponder.h>
 #include <DemoProducts.h>
-#include <Drivers/Interface/Network/EthernetLink.h>
-#include <Drivers/Interface/USB/Class/CDC/NcmFunction.h>
-#include <Drivers/Interface/USB/Descriptor/USBHexStringDescriptor.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/Network/EthernetLink.h>
+#include <Protocols/USB/Class/CDC/NcmFunction.h>
+#include <Protocols/USB/Descriptor/USBHexStringDescriptor.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <array>
 #include <cstddef>
 #include <span>

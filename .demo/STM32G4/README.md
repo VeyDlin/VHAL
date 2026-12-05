@@ -1,11 +1,11 @@
 # STM32G4 demo (STM32G431)
 
 A demo project for the STM32G4 family on VHAL, next to `.demo/STM32G0`. It holds USB device demos for the firmware of the
-USB device stack (`Common/Drivers/Interface/USB`), and the regex board check (`Common/Utilities/Regex`). One demo is built at a
+USB device stack (`Common/Protocols/USB`), and the regex board check (`Common/Utilities/Regex`). One demo is built at a
 time, chosen with the CMake cache variable `VHAL_DEMO`:
 
 - `USBBench` (default): the USB benchmark. It enumerates as pid.codes `1209:0001` with one WinUSB vendor interface and
-  two bulk endpoints, and answers the vendor requests of `Common/Drivers/Interface/USB/.tool/common/BenchProtocol.h`. That
+  two bulk endpoints, and answers the vendor requests of `Common/Protocols/USB/.tool/common/BenchProtocol.h`. That
   header is shared with the PC benchmark `usbbench`.
 - `USBComposite`: a keyboard, a mouse, a serial command line and a vendor loopback channel on one device (`1209:0002`).
 - `USBStorage`: a RAM disk with a FAT12 volume on a mass storage device (`1209:0003`). The host mounts it with no formatting.
@@ -20,8 +20,8 @@ time, chosen with the CMake cache variable `VHAL_DEMO`:
   Build it with `VHAL_REGEX_FIND` in `CMAKE_CXX_FLAGS_RELEASE` (see below) to check `Find` and its stack too.
 - `Modbus`: the Modbus RTU slave board check (`Application/DemoModbus`). It is slave address 1 on USART1, the console adapter
   (PA9 and PA10, COM3 on the PC), at 9600 baud, 8 data bits, even parity and one stop bit (8E1). The line is plain TTL with no
-  transceiver and no DE or RE pin. The PC side is `Common/Drivers/Interface/Modbus/.tool/board/ModbusBoardCheck.ps1`, described in
-  `.wiki/Common/Drivers/Interface/Modbus/RTU/README.md` (Board check). The view:
+  transceiver and no DE or RE pin. The PC side is `Common/Protocols/Modbus/.tool/board/ModbusBoardCheck.ps1`, described in
+  `.wiki/Common/Protocols/Modbus/RTU/README.md` (Board check). The view:
 
   | Table | Address | Entry | Access |
   |---|---|---|---|
@@ -49,10 +49,10 @@ time, chosen with the CMake cache variable `VHAL_DEMO`:
   (`sessionSource` in the status block says which). The volatile `vubStatus` block for SWD holds the stage, the serial and USB
   results, the UART receive error counts, and for each stack the session, the payloads received and echoed, the echo refusals and
   drops, the delivery outcomes, the last statuses and the drop counters. The PC check is `vubcheck`, in
-  `Common/Drivers/Interface/VUB/.tool/board`, described in `.wiki/Common/Drivers/Interface/VUB/.tool/board/README.md`.
+  `Common/Protocols/VUB/.tool/board`, described in `.wiki/Common/Protocols/VUB/.tool/board/README.md`.
 
 The demo identities (PIDs, GUIDs, vendor codes and the composite's endpoint map) are in
-`Common/Drivers/Interface/USB/.tool/common/DemoProducts.h`, which the PC tools share too. The IDs are pid.codes test values
+`Common/Protocols/USB/.tool/common/DemoProducts.h`, which the PC tools share too. The IDs are pid.codes test values
 (`1209:0001` to `1209:0010` are test PIDs): never ship a product with them. Each demo has its own PID, because Windows caches
 the descriptors of a VID and PID pair.
 
@@ -151,7 +151,7 @@ cmake --build build/RelSpeed-Vub
 ```
 
 Its outputs are `build/RelSpeed-Vub/VubG431.elf` and `.bin`. Flash it with `sh flash.sh build/RelSpeed-Vub/VubG431.bin`, then run
-the checks of `.wiki/Common/Drivers/Interface/VUB/.tool/board/README.md`.
+the checks of `.wiki/Common/Protocols/VUB/.tool/board/README.md`.
 
 The mode of the VUB demo is the cache variable `VHAL_VUB_MODE`: `Echo` (the default) is the link check above, and `Requests` is the
 requests demo, a simulated actuator on USART1 and the CDC serial port, checked with `vubcheck --requests`. The mode is a compile
@@ -330,7 +330,7 @@ into the new image: the demo only fills the region.
   end of the loaded image with `VhalDfuRegionStart`, which CMake defines for this demo only. A build whose image grows into the
   region fails with a message. The start and size are `VHAL_DFU_REGION_START` and `VHAL_DFU_REGION_SIZE` in `CMakeLists.txt`.
   If you change them, change the interface name in `Application/DemoUSBDfu/Descriptors/DfuDescriptors.h` too, and the values
-  `DfuRegionStart` and `DfuRegionSize` in `Common/Drivers/Interface/USB/.tool/common/DemoProducts.h`. `Target/DfuRegionTarget.h`
+  `DfuRegionStart` and `DfuRegionSize` in `Common/Protocols/USB/.tool/common/DemoProducts.h`. `Target/DfuRegionTarget.h`
   asserts that they match the CMake values, and the PC tool reads them.
 - CRC: when a download completes, the console prints `download complete bytes=N crc32=0x........` once, and the status line
   shows the same as `last=`. The CRC is the IEEE CRC-32 (the zlib one) of the N bytes from `0x08018000`, which are the bytes of
@@ -563,4 +563,4 @@ figures above are the linker's, not a measurement.
   SRAM is not used).
 - `arm-none-eabi.cmake`, `CMakePresets.json`, `CMakeLists.txt`: build on `vhal.cmake`. `CMakeLists.txt` finds VHAL two
   levels up (`.demo/STM32G4/../..`), lists the demos from the folders, and includes the shared headers from
-  `Common/Drivers/Interface/USB/.tool/common` (`BenchProtocol.h`, `DemoProducts.h`).
+  `Common/Protocols/USB/.tool/common` (`BenchProtocol.h`, `DemoProducts.h`).

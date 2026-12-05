@@ -7,7 +7,7 @@
 #include <span>
 
 
-// The buffered function the transport needs. CdcAcmFunction and VendorBulkFunction both have it (see Drivers/Interface/USB/Class).
+// The buffered function the transport needs. CdcAcmFunction and VendorBulkFunction both have it (see Protocols/USB/Class).
 // IsConfigured() is the session state, and GetSessionGeneration() changes at every configuration and reset, so the transport can see a
 // session it did not watch end.
 template<typename TFunction>

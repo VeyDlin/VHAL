@@ -39,7 +39,7 @@ set(VHAL_SERIES G4)
 
 # The demo identities (DemoProducts.h) and the benchmark protocol (BenchProtocol.h) are shared with the PC tools, so they stay in the
 # USB tool folder and the demos include them from there.
-get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Drivers/Interface/USB/.tool/common" ABSOLUTE)
+get_filename_component(TOOL_COMMON_DIR "${VHAL_DIR}/Common/Protocols/USB/.tool/common" ABSOLUTE)
 
 # --- Chip / Board ---
 set(VHAL_LINKER_SCRIPT STM32G431XB_FLASH.ld)

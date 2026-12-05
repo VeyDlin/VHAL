@@ -2,9 +2,9 @@
 #include <DemoUSBDfu/Descriptors/DfuDescriptors.h>
 #include <DemoUSBDfu/Status/DfuStatusText.h>
 #include <DemoUSBDfu/Target/DfuRegionTarget.h>
-#include <Drivers/Interface/USB/Class/DFU/DfuFunction.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Class/DFU/DfuFunction.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <array>
 #include <cstdint>

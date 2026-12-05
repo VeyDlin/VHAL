@@ -2,9 +2,9 @@
 #include <DemoUSBStorage/Descriptors/StorageDescriptors.h>
 #include <DemoUSBStorage/Disk/CountingBlockDevice.h>
 #include <DemoUSBStorage/Disk/StorageVolume.h>
-#include <Drivers/Interface/USB/Class/MSC/MscFunction.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Class/MSC/MscFunction.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <array>
 #include <cstddef>
 #include <string_view>

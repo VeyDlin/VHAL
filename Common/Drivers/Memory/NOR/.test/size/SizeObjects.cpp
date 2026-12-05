@@ -1,4 +1,4 @@
-#include <Drivers/Interface/USB/Class/MSC/MscFunction.h>
+#include <Protocols/USB/Class/MSC/MscFunction.h>
 #include <Drivers/Memory/BlockDevice/RawFlashBlockDevice.h>
 
 // The sizes of the RAM objects of this table, read at compile time. Each declaration of an incomplete Show fails to compile, and the

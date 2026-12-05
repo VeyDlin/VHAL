@@ -1,5 +1,5 @@
 #pragma once
-#include <Drivers/Interface/Modbus/ModbusView.h>
+#include <Protocols/Modbus/ModbusView.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapBinding.h>

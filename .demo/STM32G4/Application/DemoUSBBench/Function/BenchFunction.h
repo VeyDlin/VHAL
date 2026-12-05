@@ -1,8 +1,8 @@
 #pragma once
 #include <BenchProtocol.h>
-#include <Drivers/Interface/USB/Class/Vendor/VendorBulkStreamFunction.h>
-#include <Drivers/Interface/USB/Device/USBFunction.h>
-#include <Drivers/Interface/USB/USBProtocol.h>
+#include <Protocols/USB/Class/Vendor/VendorBulkStreamFunction.h>
+#include <Protocols/USB/Device/USBFunction.h>
+#include <Protocols/USB/USBProtocol.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <System/System.h>
 #include <algorithm>

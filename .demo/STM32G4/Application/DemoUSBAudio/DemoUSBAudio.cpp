@@ -2,9 +2,9 @@
 #include <DemoUSBAudio/Audio/AudioSignal.h>
 #include <DemoUSBAudio/Descriptors/AudioDescriptors.h>
 #include <DemoProducts.h>
-#include <Drivers/Interface/USB/Class/Audio/AudioFunction.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Class/Audio/AudioFunction.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <array>
 #include <cstddef>
 #include <span>

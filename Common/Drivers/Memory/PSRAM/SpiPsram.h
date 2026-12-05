@@ -1,6 +1,6 @@
 #pragma once
 #include <VHAL.h>
-#include <Drivers/Interface/FlashBus/IFlashBus.h>
+#include <Drivers/Bus/FlashBus/IFlashBus.h>
 #include <Drivers/Memory/PSRAM/SpiPsramChip.h>
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <array>

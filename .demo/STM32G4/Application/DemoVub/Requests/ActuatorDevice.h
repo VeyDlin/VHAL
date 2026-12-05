@@ -1,9 +1,9 @@
 #pragma once
-#include <Drivers/Interface/VUB/.tool/common/ActuatorCommands.h>
-#include <Drivers/Interface/VUB/Framing/Cobs.h>
-#include <Drivers/Interface/VUB/Layer/Reliable.h>
-#include <Drivers/Interface/VUB/Stack.h>
-#include <Drivers/Interface/VUB/Transform/Crc.h>
+#include <Protocols/VUB/.tool/common/ActuatorCommands.h>
+#include <Protocols/VUB/Framing/Cobs.h>
+#include <Protocols/VUB/Layer/Reliable.h>
+#include <Protocols/VUB/Stack.h>
+#include <Protocols/VUB/Transform/Crc.h>
 #include <Utilities/Checksum/CRC/Preset/Crc16Modbus.h>
 #include <Utilities/DataTypes.h>
 #include <array>

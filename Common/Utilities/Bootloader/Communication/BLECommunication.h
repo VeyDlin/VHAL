@@ -1,7 +1,7 @@
 #pragma once
 #include "../ICommunication.h"
 #include <Adapter/BLEAdapter.h>
-#include <Drivers/Interface/User/StreamingProtocol/CompactStreamingProtocol.h>
+#include <Protocols/StreamingProtocol/CompactStreamingProtocol.h>
 #include <array>
 #include <atomic>
 #include <cstring>

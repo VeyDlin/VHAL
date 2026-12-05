@@ -12,7 +12,7 @@ The adapter does not set up the clock, the pins or the interrupt. The BSP does, 
 
 ## Clock and Interrupt (BSP)
 
-The BSP gives the peripheral a 48 MHz clock from HSI48. CRS trims HSI48 against the USB start-of-frame, so no crystal is needed. The BSP then enables the USB bus clock and sets the interrupt. The code below is the bench firmware's `BSP::InitUsbClock()` (`.demo/STM32G4/BSP/BSP.cpp`), which is the reference for this port. The [USB stack page](../../../../../Common/Drivers/Interface/USB/README.md#1-clock-and-interrupt-in-the-bsp) shows the same code in its build steps.
+The BSP gives the peripheral a 48 MHz clock from HSI48. CRS trims HSI48 against the USB start-of-frame, so no crystal is needed. The BSP then enables the USB bus clock and sets the interrupt. The code below is the bench firmware's `BSP::InitUsbClock()` (`.demo/STM32G4/BSP/BSP.cpp`), which is the reference for this port. The [USB stack page](../../../../../Common/Protocols/USB/README.md#1-clock-and-interrupt-in-the-bsp) shows the same code in its build steps.
 
 ```cpp
 void BSP::InitUsbClock() {

@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Drivers/Interface/USB/.test/RoutingRules.h>
+#include <Protocols/USB/.test/RoutingRules.h>
 #include "ScriptedF4Adapter.h"
 
 

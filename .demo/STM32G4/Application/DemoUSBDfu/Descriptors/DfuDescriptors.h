@@ -1,11 +1,11 @@
 #pragma once
 #include <DemoProducts.h>
-#include <Drivers/Interface/USB/Class/DFU/USBDfuBuilder.h>
-#include <Drivers/Interface/USB/Class/DFU/USBDfuProtocol.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBConfigurationBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
-#include <Drivers/Interface/USB/Descriptor/MsOs20/USBMsOs20DescriptorSet.h>
-#include <Drivers/Interface/USB/Descriptor/USBDescriptorComposition.h>
+#include <Protocols/USB/Class/DFU/USBDfuBuilder.h>
+#include <Protocols/USB/Class/DFU/USBDfuProtocol.h>
+#include <Protocols/USB/Descriptor/Builder/USBConfigurationBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBDescriptors.h>
+#include <Protocols/USB/Descriptor/MsOs20/USBMsOs20DescriptorSet.h>
+#include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 
 
 namespace DemoUSBDfu {

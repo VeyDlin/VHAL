@@ -13,7 +13,7 @@ Headers:
 The user names the part. The driver does not guess it from the chip, and `Init` refuses an ID that is neither of the part's two datasheet answers (the IM/JM 70h memory type and the IQ/JQ 40h type):
 
 ```cpp
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Drivers/Memory/NOR/SpiNor.h>
 #include <Drivers/Memory/NOR/IC/W25Q128JV.h>
 

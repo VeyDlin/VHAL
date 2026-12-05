@@ -4,8 +4,8 @@
 #include <DemoUSBComposite/Function/CdcPrint.h>
 #include <DemoUSBComposite/Function/CompositeFunctions.h>
 #include <DemoUSBComposite/Status/CompositeStatus.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <algorithm>
 #include <array>
 #include <span>

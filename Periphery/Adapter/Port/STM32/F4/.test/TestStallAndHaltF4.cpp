@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Drivers/Interface/USB/.test/StallAndHaltRules.h>
+#include <Protocols/USB/.test/StallAndHaltRules.h>
 #include "ScriptedF4Adapter.h"
 
 

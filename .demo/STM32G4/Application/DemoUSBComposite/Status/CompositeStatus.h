@@ -1,6 +1,6 @@
 #pragma once
 #include <DemoUSBComposite/Function/CompositeFunctions.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <Utilities/Console/Print.h>
 
 

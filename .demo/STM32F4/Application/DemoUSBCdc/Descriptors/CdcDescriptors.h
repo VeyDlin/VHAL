@@ -1,8 +1,8 @@
 #pragma once
-#include <Drivers/Interface/USB/Class/CDC/USBCdcAcmBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBConfigurationBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
-#include <Drivers/Interface/USB/Descriptor/USBDescriptorComposition.h>
+#include <Protocols/USB/Class/CDC/USBCdcAcmBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBConfigurationBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBDescriptors.h>
+#include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 
 
 namespace DemoUSBCdc {

@@ -1,7 +1,7 @@
 #include <Drivers/Memory/BlockDevice/RawFlashBlockDevice.h>
 #include <Drivers/Memory/NOR/SpiNor.h>
 #include <Drivers/Memory/NOR/IC/W25Q128JV.h>
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include "SimSpiNor.h"
 #include <cstdio>
 #include <vector>

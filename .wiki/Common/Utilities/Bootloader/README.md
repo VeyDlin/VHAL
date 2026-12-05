@@ -660,7 +660,7 @@ The constructor sets `ble.onEvent`, because the adapter has one event slot. An a
 
 ## USBCommunication -- USB Transport
 
-`USBCommunication<TFunction>` carries the bootloader protocol over USB: an `ICommunication` over a buffered USB function, either the CDC-ACM serial port (`CdcAcmFunction`, see [CDC-ACM](../../Drivers/Interface/USB/Class/CDC/README.md)) or a vendor bulk function (`VendorBulkFunction`). The function is owned by the application and must outlive the transport. The bootloader calls the transport's `Process()` from its own `Process()`, so the application does not call it.
+`USBCommunication<TFunction>` carries the bootloader protocol over USB: an `ICommunication` over a buffered USB function, either the CDC-ACM serial port (`CdcAcmFunction`, see [CDC-ACM](../../Protocols/USB/Class/CDC/README.md)) or a vendor bulk function (`VendorBulkFunction`). The function is owned by the application and must outlive the transport. The bootloader calls the transport's `Process()` from its own `Process()`, so the application does not call it.
 
 ```cpp
 using AppSerial = CdcAcmFunction<512, 256, 4>;
