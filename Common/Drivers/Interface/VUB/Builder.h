@@ -573,6 +573,7 @@ public:
 		using Hop = decltype(Make());
 		Require<"VUB: a port needs an address above it: add Address<...>() before the ports">(AddressCount() == 1);
 		Require<"VUB: a port holds one hop: a layer above the address is end to end and goes above Address()">(Hop::HopBlocksOnly());
+		CheckPort<Hop>();
 		return Append(BlockEntry<BlockKind::port, PortMake<Make>, None>{});
 	}
 
@@ -887,31 +888,15 @@ public:
 	}
 
 
-	// Whether one port holds a packet link and nothing else: its hop has one block, the link, and it is not a stream link. Stream
-	// links, transforms and framings in a port are not built yet.
-	template<typename Entry>
-	static constexpr bool PortIsPacket() {
-		if constexpr (Entry::kind == BlockKind::port) {
-			using Hop = typename Entry::BlockType::Hop;
-			return Hop::count == 1 && !Hop::IsStreamLink();
-		} else {
-			return true;
-		}
-	}
-
-
-	static constexpr bool PortsArePackets() {
-		return (true && ... && PortIsPacket<Entries>());
-	}
-
-
-	// Whether one port's link takes a packet of the chain's packet bound (design 4.8). The bound includes the address header, and a packet
-	// that a port forwards is no larger than it, so one check per port covers the sends and the forwards.
+	// Whether one port's link takes a packet of the chain's packet bound (design 4.8). The bound includes the address header, and the
+	// port's transforms and framing grow it; a packet that a port forwards is no larger, so one check per port covers every send and
+	// forward on that port.
 	template<typename Entry>
 	static constexpr bool PortFits(const Settings& values) {
 		if constexpr (Entry::kind == BlockKind::port) {
 			using Hop = typename Entry::BlockType::Hop;
-			return PacketBound(values) <= Hop::ChainLinkTraits().maxPacket;
+			const std::size_t portPacket = Hop::PacketBoundOf(PacketBound(values));
+			return Hop::FramedBoundOf(portPacket) <= Hop::ChainLinkTraits().maxPacket;
 		} else {
 			return true;
 		}
@@ -920,6 +905,91 @@ public:
 
 	static constexpr bool PortsFit(const Settings& values) {
 		return (true && ... && PortFits<Entries>(values));
+	}
+
+
+	// Whether the packet and the framed packet of one port fit the 16-bit lengths.
+	template<typename Entry>
+	static constexpr bool PortBoundFits(const Settings& values) {
+		if constexpr (Entry::kind == BlockKind::port) {
+			using Hop = typename Entry::BlockType::Hop;
+			const std::size_t portPacket = Hop::PacketBoundOf(PacketBound(values));
+			return portPacket <= 65535 && Hop::FramedBoundOf(portPacket) <= 65535;
+		} else {
+			return true;
+		}
+	}
+
+
+	static constexpr bool PortBoundsFit(const Settings& values) {
+		return (true && ... && PortBoundFits<Entries>(values));
+	}
+
+
+	// Whether a port's hop framing uses time. The clock stays on the chain, so a hop that reads it needs a chain clock like any block.
+	template<typename Entry>
+	static constexpr bool PortNeedsTime() {
+		if constexpr (Entry::kind == BlockKind::port) {
+			return Entry::BlockType::Hop::NeedsTime();
+		} else {
+			return false;
+		}
+	}
+
+
+	static constexpr bool PortsNeedTime() {
+		return (false || ... || PortNeedsTime<Entries>());
+	}
+
+
+	// The checks of one port's hop chain, run at the Port() call so the message names the port. A hop holds one link at its bottom: a
+	// stream link has one framing right above the link, and a packet link has none. The size of the hop's packet against its link is
+	// the chain's check (C-9), since it reads the chain's MaxPayload.
+	template<typename Hop>
+	static constexpr bool CheckPort() {
+		constexpr std::size_t hopCount = Hop::count;
+		Require<"VUB: a port needs a link: the hop's chain ends with Link<Type>()">(hopCount > 0);
+		if constexpr (hopCount > 0) {
+			constexpr std::array<BlockKind, hopCount> kinds = Hop::Kinds();
+			std::size_t links = 0;
+			std::size_t framings = 0;
+			for (std::size_t index = 0; index < hopCount; index++) {
+				if (kinds[index] == BlockKind::link) {
+					links++;
+				}
+
+				if (kinds[index] == BlockKind::framing) {
+					framings++;
+				}
+			}
+
+			Require<"VUB: the link must be the last block of the chain">(kinds[hopCount - 1] == BlockKind::link);
+			Require<"VUB: a chain has more than one link">(links <= 1);
+			Require<"VUB: a chain has two framings">(framings <= 1);
+			using Link = typename Hop::LinkType;
+			if constexpr (PacketLink<Link>) {
+				Require<"VUB: a packet link takes no framing: remove the Framing<Type>() block">(framings == 0);
+				Require<"VUB: a packet link must be Framed(): its packets have boundaries of their own">(TraitsOf<Link>().framed);
+			} else if constexpr (StreamLink<Link>) {
+				Require<"VUB: a stream link needs a framing: add Framing<Type>() right above the link">(framings == 1);
+				Require<"VUB: the framing must be right above the link">(framings == 0 || Hop::FramingIndex() == hopCount - 2);
+				Require<"VUB: a stream link cannot be Framed(): its bytes have no packet boundaries">(!TraitsOf<Link>().framed);
+			}
+
+			if constexpr (LinkBlock<Link>) {
+				Require<"VUB: the link must say HalfDuplex() or FullDuplex()">(TraitsOf<Link>().duplex != Duplex::Unset);
+				Require<"VUB: a link has no MaxPacket: set MaxPacket(n) in its traits">(TraitsOf<Link>().maxPacket > 0);
+				Require<"VUB: the MaxPacket of the link is 65536 bytes or more: the received lengths are 16-bit">(TraitsOf<Link>().maxPacket <= 65535);
+				Require<"VUB: a link with ReportsState() needs SetStateSink(VUB::StateSink): the stack gives its state object there">(
+					!TraitsOf<Link>().reportsState || ReportingLink<Link>);
+				Require<"VUB: a link has both SetReceiver and Poll: a link receives in an interrupt or is polled, not both, since two writers would share the receive ring or queue">(
+					!(ReceivingLink<Link> && PollingLink<Link>));
+			} else {
+				Require<"VUB: the link does not satisfy VUB::LinkBlock: a link needs traits, and Write (a byte stream) or Send (packets)">(false);
+			}
+		}
+
+		return true;
 	}
 
 
@@ -1128,11 +1198,18 @@ public:
 	}
 
 
-	// The largest packet the blocks build from a payload of settings.maxPayload bytes: the sum of the layer headers and transform growths.
-	static constexpr std::size_t PacketBound(const Settings& values) {
-		std::size_t bound = values.maxPayload;
+	// The largest packet the blocks build from a packet of this bound: the layer headers and transform growths of the chain added to it.
+	// A port's hop takes the bound of the chain above it, which its own transforms then grow.
+	static constexpr std::size_t PacketBoundOf(std::size_t packet) {
+		std::size_t bound = packet;
 		((bound = Entries::PacketAdd(bound)), ...);
 		return bound;
+	}
+
+
+	// The largest packet the blocks build from a payload of settings.maxPayload bytes: the sum of the layer headers and transform growths.
+	static constexpr std::size_t PacketBound(const Settings& values) {
+		return PacketBoundOf(values.maxPayload);
 	}
 
 
@@ -1198,6 +1275,7 @@ public:
 		const std::array<BlockKind, count> kinds = Kinds();
 		std::size_t links = 0;
 		std::size_t framings = 0;
+		std::size_t transforms = 0;
 		for (std::size_t index = 0; index < count; index++) {
 			if (kinds[index] == BlockKind::link) {
 				links++;
@@ -1206,6 +1284,10 @@ public:
 			if (kinds[index] == BlockKind::framing) {
 				framings++;
 			}
+
+			if (kinds[index] == BlockKind::transform) {
+				transforms++;
+			}
 		}
 
 		const std::size_t ports = PortCount();
@@ -1213,9 +1295,12 @@ public:
 		Require<"VUB: a chain has a Link and Port blocks: the link goes into a port">(links == 0 || ports == 0);
 		Require<"VUB: a chain with Port blocks needs two to 16 of them: one link is written directly after the address">(
 			ports == 0 || (ports >= 2 && ports <= 16));
-		Require<"VUB: a port holds one packet link: a stream link, a transform or a framing in a port is not built yet">(PortsArePackets());
+		Require<"VUB: with Port blocks, a transform and a framing go into a port: a hop's chain holds them">(
+			ports == 0 || (transforms == 0 && framings == 0));
 		Require<"VUB: a packet is larger than the MaxPacket of a port's link: lower MaxPayload or the blocks' headers and growths">(
 			PortsFit(values));
+		Require<"VUB: a packet of 65536 bytes or more does not fit the 16-bit lengths: lower MaxPayload or the block headers and growths">(
+			PortBoundsFit(values));
 		Require<"VUB: Routes() needs two or more ports: a route is the port an address was heard on">(
 			values.routeCount == 0 || ports >= 2);
 		Require<"VUB: Routes() needs an address block: the route table is keyed by address">(values.routeCount == 0 || AddressCount() > 0);
@@ -1301,7 +1386,8 @@ public:
 		Require<"VUB: MaxPayload() is not given or is zero: set the largest application payload">(values.maxPayload > 0);
 		Require<"VUB: OnReceive<&Fn>() is missing: the receive handler takes each packet">(values.hasReceive);
 		Require<"VUB: PerProcess() is zero">(values.perProcess > 0);
-		Require<"VUB: a block needs time and the chain has no clock: add Clock<&Fn>() to the builder">(!NeedsTime() || values.hasClock);
+		Require<"VUB: a block needs time and the chain has no clock: add Clock<&Fn>() to the builder">(
+			(!NeedsTime() && !PortsNeedTime()) || values.hasClock);
 		return true;
 	}
 

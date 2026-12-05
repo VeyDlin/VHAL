@@ -91,7 +91,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Transform<T>()` | a change of each packet, with its growth | none | the transform's buffers, sized by its growth |
 | `.Layer<T>()` | a layer with a header, state or time | none | the layer's own state and its packet buffers |
 | `.Address<T>()` | the address block of the node: one per chain, given as `Address<T>()` and not as a layer; a block of a width of 1 to 12 bytes and a peer table of 1 to 254 entries | none | the block's own members, checked when the block is named |
-| `.Port<+[] { return VUB::Hop()...; }>()` | one hop of a chain with an address, a chain of its own with one link; two to 16 of them after the address, in place of the chain's link | none | one hop state per port, about 0.5 KB with the default buffers |
+| `.Port<+[] { return VUB::Hop()...; }>()` | one hop of a chain with an address: a chain of its own with transforms, one framing on a stream link, and one link; two to 16 of them after the address, in place of the chain's link | none | one hop state per port, about 0.5 KB with the default buffers, and the port's blocks |
 | `.Routes(n)` | the route table of a chain with two or more ports: for each address, the port its packets arrive on (see [ports, routes and forwarding](#ports-routes-and-forwarding)) | none | `n` entries, each the address width plus 6 bytes, rounded up |
 | `.RouteIdleMs(ms)` | the idle time of a route; 0 never expires one | 0 | none |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
@@ -110,8 +110,9 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `WhileDown(policy)` | what the packets do while the connection is down: `VUB::Down::Wait` or `VUB::Down::Fail` (see [Link state](#link-state)) | `Wait` | none; `Fail` needs a link that reports its state or a layer that reports its peer |
 
 The builder checks, with ports: a port needs an address above it and holds hop blocks only (a link, a framing, a transform, or a layer that
-declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them; a port's link takes the chain's largest packet,
-whose payload, layer headers, transform growths and address header add up to it. The other checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
+declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them; with ports, a transform and a framing go into a
+port, not into the chain above them; a port's link takes the chain's largest packet after that port's transforms and framing, so the
+payload, the layer headers, the address header and the port's own growths add up to it. The other checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
 traits with `Framed()` only when it is a packet link, `HalfDuplex()` or `FullDuplex()`, and a non-zero `MaxPacket(n)`; the packet built
 from the payload, the headers and the growths fits the link's `MaxPacket`; the sizes and the handler are given; a block that uses time
 has a clock. The lengths and indexes are 16-bit: a packet, a framed packet and a link's `MaxPacket` are at most 65535 bytes, and the
@@ -377,6 +378,12 @@ A chain with an address block may have two to sixteen ports in place of its link
 hop per link (design 2.3). The stack keeps one hop state per port, and the blocks above the address exist once. A packet for this node is
 delivered; a packet for another node is forwarded to the ports the routes name.
 
+Each port holds its own hop chain: its transforms, one framing on a stream link, and its link. A packet that leaves the node on a port
+goes through that port's transforms and framing; a forwarded copy is encoded by the outgoing port's chain, so two ports may use different
+transforms and framings. A packet that arrives on a port is de-framed by that port's framing, decoded by its transforms, and only then
+read by the address block. The transforms and the framing of a port cost only that port, and a chain without ports keeps its own chain
+unchanged.
+
 The route table (`.Routes(n)`, `.RouteIdleMs(ms)`) is keyed by the sender's address. A route is learned from each arrival whose verdict is
 `own`, `forward` or `ownAndForward`: the source's address takes the port the packet arrived on and the time. A fresh route stays on its
 port: an arrival of the same source on another port neither moves the route nor refreshes its time, so a route moves only after
@@ -443,7 +450,7 @@ reports zeros there, and the health reply's `StackCounters` keeps the drop count
 
 | Forwarding counter | A forwarded copy dropped because |
 |---|---|
-| `forwardEncodeError` | a port's transforms refused the encode (a port has no transforms yet, so this stays zero until they are built) |
+| `forwardEncodeError` | a port's transforms refused the encode of a forwarded copy |
 | `forwardTooLong` | the encoded packet is longer than the port's link takes |
 | `forwardLinkDown` | the port was down under `Down::Fail`, so the copy was not queued |
 | `forwardQueueFull` | the port's control queue was full |

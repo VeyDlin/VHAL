@@ -71,16 +71,21 @@ class HopState {
 public:
 	using Chain = Detail::ChainOf<Make>;
 	using Builder = typename Chain::Builder;
+	using Tuple = typename Chain::Tuple;
+	using Blocks = typename Chain::Storage;
 	using LinkType = typename Chain::LinkType;
 	using Policy = typename Chain::Policy;
 
 
+	static constexpr std::size_t count = Chain::count;
 	static constexpr bool streamLink = Chain::streamLink;
 	static constexpr bool linkReports = Chain::linkReports;
 	static constexpr bool linkReceives = Chain::linkReceives;
+	static constexpr bool linkPolled = Chain::linkPolled;
 	static constexpr bool peersReport = Chain::peersReport;
 	static constexpr bool hasLinkState = Chain::hasLinkState;
 	static constexpr bool hasFraming = Chain::hasFraming;
+	static constexpr std::size_t framingIndex = Chain::framingIndex;
 	static constexpr bool framesResent = Chain::framesResent;
 	static constexpr bool framingTimed = Chain::framingTimed;
 	static constexpr bool sendQueued = Chain::sendQueued;
@@ -97,13 +102,17 @@ public:
 	constexpr explicit HopState(LinkType& linkObject)
 		: link(&linkObject)
 		, detach(link)
-		, receiverDetach(link) {
+		, receiverDetach(link)
+		, blocks(Chain::MakeStorage()) {
 	}
 
 
 	LinkType* link;
 	[[no_unique_address]] Detach<linkReports, LinkType> detach;
 	[[no_unique_address]] ReceiverDetach<linkReceives, LinkType> receiverDetach;
+	// The hop's stored blocks: its transforms and its framing, with the chain's wired options. A chain without a port above its state
+	// holds its own blocks here too; the link itself is the user's object and is not stored.
+	[[no_unique_address]] Blocks blocks;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(0), packetBytes, 1, Policy> sendA;
 	[[no_unique_address]] Buffer<Builder::HasStepOfParity(1), packetBytes, 2, Policy> sendB;
 	[[no_unique_address]] Buffer<streamLink && hasFraming, framedBytes, 6, Policy> framed;
@@ -148,7 +157,9 @@ struct PortStateEntry {
 
 template<typename Entry, std::size_t PacketBytes, bool CountsDrops, bool Marks>
 struct PortStateEntry<Entry, PacketBytes, CountsDrops, Marks, true> {
-	using type = std::tuple<HopState<Entry::BlockType::make, PacketBytes, CountsDrops, Marks>>;
+	using Hop = typename Entry::BlockType::Hop;
+	// The hop's buffers hold the packet after its own transforms, so the state takes the chain's bound grown by them.
+	using type = std::tuple<HopState<Entry::BlockType::make, Hop::PacketBoundOf(PacketBytes), CountsDrops, Marks>>;
 };
 
 

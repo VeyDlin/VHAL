@@ -146,6 +146,38 @@ struct ChainOf {
 	using StoredAt = typename StoredOf<std::tuple_element_t<Index, Tuple>, OptionsAt<Index>>::type;
 
 
+	// The block stored for entry Index: a link is not stored, and a block that declares Configured is default-constructed, since its
+	// options are in its type. Any other block is built from its options, which the chain wires for it.
+	template<std::size_t Index>
+	static constexpr StoredAt<Index> MakeStored() {
+		using Entry = std::tuple_element_t<Index, Tuple>;
+		if constexpr (Entry::kind == BlockKind::link) {
+			return None{};
+		} else if constexpr (ConfiguredEntry<Entry, OptionsAt<Index>>) {
+			return StoredAt<Index>{};
+		} else if constexpr (std::is_same_v<typename Entry::OptionsType, None>) {
+			return typename Entry::BlockType{};
+		} else {
+			return typename Entry::BlockType(OptionsAt<Index>);
+		}
+	}
+
+
+	template<std::size_t... Index>
+	static constexpr std::tuple<StoredAt<Index>...> MakeStorageOf(std::index_sequence<Index...>) {
+		return std::tuple<StoredAt<Index>...>(MakeStored<Index>()...);
+	}
+
+
+	// The stored blocks of the chain, in chain order: the blocks a stack or a hop keeps for its layers, transforms and framing.
+	static constexpr auto MakeStorage() {
+		return MakeStorageOf(std::make_index_sequence<count>{});
+	}
+
+
+	using Storage = decltype(MakeStorage());
+
+
 	template<std::size_t... Index>
 	static constexpr bool AnyResendsWanted(std::index_sequence<Index...>) {
 		return (false || ... || ResendsWanted<StoredAt<Index>>);
@@ -160,6 +192,7 @@ struct ChainOf {
 	static constexpr bool streamLink = Builder::IsStreamLink();
 	static constexpr bool linkReports = linkTraits.reportsState;
 	static constexpr bool linkReceives = ReceivingLink<LinkType>;
+	static constexpr bool linkPolled = PollingLink<LinkType>;
 	static constexpr bool peersReport = Builder::PeersReport();
 	static constexpr bool hasLinkState = linkReports || peersReport;
 	static constexpr std::size_t packetBytes = Builder::PacketBound(built.settings);
