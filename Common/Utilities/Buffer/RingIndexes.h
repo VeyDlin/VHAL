@@ -12,10 +12,15 @@
 //                 stores and read with loads that order the data of an element ahead of its index: release and acquire on a
 //                 multi-core port, and a compiler fence alone when the port defines VHAL_SINGLE_CORE (one core, no barrier).
 //   callerLocked  the caller serializes every access; no critical section and no barrier
+//   singleWriterOverwrite
+//                 one producer context writes, one consumer context reads; no critical section. The producer overwrites the oldest
+//                 element when the ring is full, and the consumer reads the newest window by index instead of popping. RingBuffer
+//                 offers this mode; a PacketQueue does not.
 enum class RingAccess : uint8 {
 	locked,
 	singleWriter,
-	callerLocked
+	callerLocked,
+	singleWriterOverwrite
 };
 
 
@@ -82,6 +87,59 @@ public:
 	void Reset() {
 		head.store(0, std::memory_order_relaxed);
 		tail.store(0, std::memory_order_relaxed);
+	}
+};
+
+
+// The index of a singleWriterOverwrite ring: the slot the writer fills next, published after the element written into it. That slot
+// is also the oldest place of the window, so the storage holds exactly the capacity and a push never refuses for a full ring. The
+// writer owns the index and the reader loads it with LoadPublished.
+class OverwriteIndexes {
+public:
+	std::atomic<uint16> write;
+
+
+	constexpr OverwriteIndexes()
+		: write(0) {
+	}
+
+
+	OverwriteIndexes(const OverwriteIndexes& other)
+		: write(other.write.load(std::memory_order_relaxed)) {
+	}
+
+
+	OverwriteIndexes& operator=(const OverwriteIndexes& other) {
+		write.store(other.write.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		return *this;
+	}
+
+
+	void Reset() {
+		write.store(0, std::memory_order_relaxed);
+	}
+
+
+	// The slots that hold a window of capacity elements: exactly the capacity.
+	static constexpr uint16 SlotCount(uint16 capacity) {
+		return capacity;
+	}
+
+
+	// The slot places after index, in a ring of Slots slots, with the size known at compile time. The slot is the one RingCursor
+	// gives: a power-of-two ring wraps with one AND, and any other size keeps the compare-and-subtract.
+	template <uint16 Slots>
+	static uint16 AdvanceIn(uint16 index, uint32 places) {
+		if constexpr (std::has_single_bit(Slots)) {
+			return static_cast<uint16>((static_cast<uint32>(index) + places) & (static_cast<uint32>(Slots) - 1));
+		} else {
+			uint32 slot = static_cast<uint32>(index) + places;
+			if (slot >= Slots) {
+				slot -= Slots;
+			}
+
+			return static_cast<uint16>(slot);
+		}
 	}
 };
 
