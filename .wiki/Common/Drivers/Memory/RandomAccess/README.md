@@ -1,12 +1,16 @@
 # Random Access Memory
 
 The contracts of a byte-addressable memory: a readable memory (`IReadableMemory`) and a memory that is also writable with no erase
-and no busy (`IRandomAccessMemory`). A serial PSRAM implements the second (see [Serial PSRAM](../PSRAM/README.md)). The raw flash
-contract (`IRawFlash`) is separate; its read half can adopt `IReadableMemory` later, when a consumer needs one read view of both.
+and no busy (`IRandomAccessMemory`). A serial PSRAM and an I2C EEPROM implement the second. The same folder holds the two helpers
+that every implementation shares: the bump allocator that places a record in a usable range, and the typed record itself. The raw
+flash contract (`IRawFlash`) is separate; its read half can adopt `IReadableMemory` later, when a consumer needs one read view of
+both.
 
-Header:
+Headers:
 
-- `#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>`: both contracts
+- `#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>`: both contracts and `MemoryRange`
+- `#include <Drivers/Memory/RandomAccess/BumpAllocator.h>`: the placement, `BumpAllocator`
+- `#include <Drivers/Memory/RandomAccess/Record.h>`: a typed record, `Record<T>`
 
 ## The contracts
 
@@ -22,11 +26,46 @@ Rules:
   from any context.
 - **Initialisation:** before a successful initialisation `GetCapacity` returns 0, and the calls return `noInit`.
 - **Range:** `address` and `data.size()` must lie inside the capacity; a range past it is `outOfRange`. An empty range at the
-  capacity is `ok`. The shared check is `CheckRange(capacity, address, size)`, which compares in 64 bits once per call.
+  capacity is `ok`. The shared check is `CheckRange(capacity, address, size)`, which compares a 32-bit address with a 32-bit
+  capacity once per call; the size is a `size_t`.
+- **Address width:** an address and `GetCapacity()` are 32-bit. Every byte-addressable part this tree drives is below 4 GiB, and the
+  narrower type keeps the range check and the drivers' address math free of 64-bit division.
 
 A part with erase units, such as a NOR flash, is not a random-access memory: it has a program unit, an erase unit and a busy state,
-and a write clears bits instead of replacing them. It keeps the `IRawFlash` contract. A PSRAM has none of those, so it implements
-`IRandomAccessMemory` and a caller cannot erase it or wait for it.
+and a write clears bits instead of replacing them. It keeps the `IRawFlash` contract. A PSRAM and a serial EEPROM have none of those,
+so they implement `IRandomAccessMemory` and a caller cannot erase them or wait for them. The EEPROM splits its writes at page edges
+and waits for its write cycle inside `Write`, so the contract still holds.
+
+## The usable range and the allocator
+
+A memory can be larger than the part a caller may use: the upper half of the 24AA02E48 is permanently write-protected. `MemoryRange`
+names such a window, with `start` included and `end` excluded. `BumpAllocator` hands out the next free address of the window and
+never reuses one:
+
+```cpp
+#include <Drivers/Memory/RandomAccess/BumpAllocator.h>
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
+
+// A memory and the part of it that accepts records: from byte 4 to byte 36.
+ResultStatus PlaceRecord(IRandomAccessMemory& memory, uint32 size) {
+    RandomAccess::BumpAllocator allocator(memory, MemoryRange{ 4, 36 });
+    Result<uint32> address = allocator.Allocate(size);
+    if (address.IsErr()) {
+        return address.Error();
+    }
+    return ResultStatus::ok;
+}
+```
+
+`Allocate(size)` returns `outOfRange` when the range is not inside the memory or the size does not fit. A refused allocation
+consumes nothing, so a smaller size still gets the old next address. An empty allocation is accepted, even at the end. The allocator
+is not part of the memory contract: it only hands out addresses, and the memory's `Read` and `Write` are the data path.
+
+## Records
+
+`Record<T>` is a typed value placed by the allocator and read or written through the memory contract. It is the persistent-data wrapper of
+a firmware: the same record works over an EEPROM, an FRAM or a PSRAM. NOR flash is not a target, because it needs an erase; records
+in flash come from the flash log store of #24. See [Record](Record.md) for its methods, its error rules and its layout.
 
 ## Reading through the contract
 
@@ -35,10 +74,10 @@ and a write clears bits instead of replacing them. It keeps the `IRawFlash` cont
 #include <span>
 
 // Reads a range through the contract, so the caller does not depend on the part or its bus.
-ResultStatus ReadRange(IReadableMemory& memory, uint64 address, std::span<uint8> out) {
+ResultStatus ReadRange(IReadableMemory& memory, uint32 address, std::span<uint8> out) {
 	return memory.Read(address, out);
 }
 ```
 
-A read-only consumer takes `IReadableMemory&`, and a consumer that writes takes `IRandomAccessMemory&`. The PSRAM driver is the
-first implementation; a RAM window or a file buffer can be another.
+A read-only consumer takes `IReadableMemory&`, and a consumer that writes takes `IRandomAccessMemory&`. The PSRAM driver and the I2C
+EEPROM driver are the implementations; a RAM window or a file buffer can be another.

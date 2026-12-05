@@ -27,6 +27,7 @@ struct RegisterDescriptor {
 	ByteOrder byteOrder = ByteOrder::big;
 	RegisterAccess access = RegisterAccess::ReadWrite;
 	RegisterTable table = RegisterTable::Holding;
+	bool readClears = false;
 
 
 	// deviceAddress is the 7-bit I2C address. SPI and Modbus ignore it.
@@ -74,6 +75,15 @@ struct RegisterDescriptor {
 	constexpr RegisterDescriptor ReadWrite() const {
 		RegisterDescriptor result = *this;
 		result.access = RegisterAccess::ReadWrite;
+		return result;
+	}
+
+
+	// Marks a register whose flags are cleared by the read itself. A sequence must not read it to test a value: the read changes
+	// the value. The image skips it in Load and Verify; the script builder refuses it as the target of a read-compare step.
+	constexpr RegisterDescriptor ReadClears() const {
+		RegisterDescriptor result = *this;
+		result.readClears = true;
 		return result;
 	}
 

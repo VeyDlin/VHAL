@@ -79,10 +79,11 @@ enable. Each transfer is one chip-select window, and the driver splits a range a
 
 - the 1 KiB page edge, so a window never crosses a page; the part's linear burst may cross only once and only at 84 MHz or less,
   so the split lets the driver run to the part's full clock;
-- the CE# low maximum, `Config::ceMaxUs` (tCEM). A data window holds `floor(ceMaxUs * clockHz / 8e6) - 1` bytes on the wire,
+- the CE# low maximum, `Config::ceMaxUs` (tCEM). A data window holds `floor(ceMaxUs * clockKHz / 8000) - 1` bytes on the wire,
   header included; the subtraction is the one-byte margin for the CE# setup and hold times. The read header is 5 bytes (opcode,
   address and the wait byte); the write header is 4. At 25 MHz and 8 us a window is 24 bytes, so a read moves 19 data bytes and a
-  write 20.
+  write 20. The product `ceMaxUs * clockKHz` must fit 32 bits; a configuration that would overflow it is refused at Init with
+  `invalidParameter`, so the window math never needs a 64-bit division.
 
 The Read ID windows cannot be split: Init's seven bytes and Identify's twelve are each checked against tCEM exactly (their clocks
 plus the setup and hold times). At 25 MHz and the default 3 us Init fits and Identify does not; `Identify` returns
@@ -155,7 +156,7 @@ the same entry and no driver, in bytes:
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | `IRandomAccessMemory` alone | -4 | 0 | -12 | 0 |
-| `SpiPsram` on the plain bus | 2556 | 400 | 2444 | 400 |
+| `SpiPsram` on the plain bus | 1580 | 400 | 2080 | 400 |
 
 The contract row is at or below the baseline: the stub's range check inlines to less than the baseline's 64-bit add, so the
 contract adds no measurable text. The driver row includes the contract and the plain bus; it is smaller than `SpiNor<Address3>`
@@ -163,7 +164,13 @@ contract adds no measurable text. The driver row includes the contract and the p
 of RAM is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or driver pulls in
 once an object of the class is created; the driver object itself is 56 bytes on both CPUs. The driver row moved from 2460/2368 bytes
 when Init changed to read three ID bytes: the count parameter of the identity read, the cleared identity and the exact ID-window
-check add 96 bytes on Cortex-M4 and 76 on Cortex-M0+. The `IRawFlash` row and the other NOR rows do not move.
+check add 96 bytes on Cortex-M4 and 76 on Cortex-M0+. It moved again when the random-access contract became 32-bit (2420/2304, and the sizeof of `SpiPsram` fell from 56 to 44: the
+page split is a mask over the power-of-two 1 KiB page), and once more when `CheckConfig`'s time math became 32-bit: the driver row
+is now 1580/2080 (M4/M0+), 976/364 bytes below the 2556/2444 of the 64-bit form. The bit count is microseconds times kilohertz
+divided by 1000, the byte budget is that divided by 8 rounded down, and a product that would overflow 32 bits is refused at Init.
+The `__udivmoddi4` (800/398 bytes) and `__aeabi_uldivmod` (48/62) are gone from the image. On M4 the remaining overflow check is
+the hardware divide; on M0+ it is the small 32-bit `__aeabi_uidiv`, not a 64-bit helper. The `IRawFlash` row and the other NOR
+rows do not move.
 
 The raw flash rows of the NOR table are unchanged, because `IRawFlash` is not modified by this driver: the raw contract there is
 still 192 bytes of text on Cortex-M4 and 284 on Cortex-M0+, with no RAM.

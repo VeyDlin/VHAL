@@ -130,6 +130,102 @@ constexpr T Exponential(T x) {
 }
 
 
+// ln(x). The argument is scaled by an exact power of two into the mantissa range [1/sqrt(2), sqrt(2)), where
+// ln(m) = 2 atanh((m - 1) / (m + 1)) and the series of atanh sums the odd powers of z = (m - 1) / (m + 1). The range is centred on
+// one, so the logarithm of a value near one does not cancel against the exponent term. Twelve terms cover |z| <= 0.172 to below the
+// rounding of float and twenty terms to below the rounding of double. The scaling is exact, so the result is the logarithm of the
+// original argument with the series' rounding and the one multiplication of the exponent by ln 2. A subnormal argument is
+// multiplied up by twos, so it is never divided and never loses a bit before the series.
+//
+// Every argument has a defined result: a NaN returns NaN, a negative argument returns NaN, and zero returns -infinity.
+// A positive infinity returns +infinity.
+//
+// Accuracy: relative error below 1e-6 for float and below 1e-14 for double over every positive finite argument; see the wiki page.
+template<std::floating_point T>
+constexpr T Logarithm(T x) {
+	constexpr T infinity = std::numeric_limits<T>::infinity();
+	constexpr T ln2 = static_cast<T>(0.69314718055994530941723212145818L);
+	constexpr bool single = std::is_same_v<T, float>;
+	constexpr int terms = single ? 12 : 20;
+
+	if (x != x) {
+		return x;
+	}
+	if (x == infinity) {
+		return infinity;
+	}
+	if (x < T(0)) {
+		return std::numeric_limits<T>::quiet_NaN();
+	}
+	if (x == T(0)) {
+		return -infinity;
+	}
+
+	constexpr T sqrtHalf = static_cast<T>(0.70710678118654752440084436210485L);
+	constexpr T sqrtTwo = static_cast<T>(1.4142135623730950488016887242097L);
+
+	int exponent = 0;
+	T mantissa = x;
+	while (mantissa >= sqrtTwo) {
+		mantissa /= T(2);
+		exponent++;
+	}
+	while (mantissa < sqrtHalf) {
+		mantissa *= T(2);
+		exponent--;
+	}
+
+	T z = (mantissa - T(1)) / (mantissa + T(1));
+	T zSquared = z * z;
+	T sum = T(0);
+	for (int n = terms; n >= 1; --n) {
+		sum = T(1) / static_cast<T>(2 * n - 1) + zSquared * sum;
+	}
+
+	return T(2) * z * sum + static_cast<T>(exponent) * ln2;
+}
+
+
+// The cube root of x. The magnitude is scaled by exact powers of 8 into [1, 8), where Newton's iteration g = (2g + m / g^2) / 3
+// converges from 1 within 24 steps to the rounding of the type, and the power of 2 is applied after the root. A zero returns zero,
+// a negative x returns the negative root, and a NaN or an infinity is returned unchanged.
+//
+// Accuracy: relative error below 1e-6 for float and below 1e-14 for double; the tests check the extremes and the wiki page states
+// the measured bounds.
+template<std::floating_point T>
+constexpr T CubeRoot(T x) {
+	constexpr T infinity = std::numeric_limits<T>::infinity();
+	if (x != x || x == infinity || x == -infinity || x == T(0)) {
+		return x;
+	}
+
+	bool negative = x < T(0);
+	T magnitude = negative ? -x : x;
+	int scale = 0;
+	while (magnitude >= T(8)) {
+		magnitude /= T(8);
+		scale++;
+	}
+	while (magnitude < T(1)) {
+		magnitude *= T(8);
+		scale--;
+	}
+
+	T guess = T(1);
+	for (int step = 0; step < 24; ++step) {
+		guess = (T(2) * guess + magnitude / (guess * guess)) / T(3);
+	}
+
+	for (; scale > 0; --scale) {
+		guess *= T(2);
+	}
+	for (; scale < 0; ++scale) {
+		guess /= T(2);
+	}
+	return negative ? -guess : guess;
+}
+
+
 // e^x - 1, accurate for small x (where e^x - 1 would lose its digits). For |x| <= 1/2 it is x times the series
 // (e^x - 1) / x = sum of x^n / (n + 1)!, summed by Horner's rule; above that it is Exponential(x) - 1, which has no cancellation.
 // Accuracy (derived in the wiki page): the series is cut after x^14, a truncation of at most x^15 / 16! <= 1e-17 relative to x for

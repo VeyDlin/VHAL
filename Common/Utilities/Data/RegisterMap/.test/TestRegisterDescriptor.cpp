@@ -37,6 +37,15 @@ static_assert(Measured.table == RegisterTable::Input);
 static_assert(Measured.ByteCount() == 2);
 
 
+// The read-to-clear marker is a property of the register; a read of it clears its flags. The builder keeps the other fields.
+constexpr auto IntStatus = RegisterDescriptor<uint8>(0x68, 0x1D).ReadOnly().ReadClears();
+static_assert(IntStatus.readClears);
+static_assert(!ChargeControl.readClears);
+static_assert(!ChargeStatus.readClears);
+static_assert(!IntStatus.CanWrite() && IntStatus.CanRead());
+static_assert(IntStatus.address == 0x1D);
+
+
 // The bus reference carries device, address, width and table.
 static_assert(Measured.Ref().device == 0x68);
 static_assert(Measured.Ref().address == 0x3B);
