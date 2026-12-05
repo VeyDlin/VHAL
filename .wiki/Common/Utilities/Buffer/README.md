@@ -159,20 +159,20 @@ The third template argument selects where the elements are kept. Each policy is 
 | Policy | Elements are | Object holds | Use |
 |---|---|---|---|
 | `Memory::Inside` (default) | an array of the object | the elements and the indexes | a fixed ring in a static or stack object |
-| `Memory::FromHeap<heap>` | a pinned block of `heap` | a pointer and the indexes | a ring whose size is chosen from a heap; the block is freed with the ring |
+| `Memory::PinnedFromHeap<heap>` | a pinned block of `heap` | a pointer and the indexes | a ring whose size is chosen from a heap; the block is freed with the ring |
 | `Memory::External` | memory the caller passes | a pointer, a length and the indexes | a ring over a buffer that a DMA or another module owns |
 
 ```cpp
 RingBuffer<uint8, 256> fixed;                                            // Memory::Inside
 
 Memory::Heap<> heap(arena, sizeof(arena));                                // a static object
-RingBuffer<uint8, 256, Memory::FromHeap<heap>> pooled;                    // a pinned block of heap
+RingBuffer<uint8, 256, Memory::PinnedFromHeap<heap>> pooled;                    // a pinned block of heap
 
 uint8 dmaBuffer[256];
 RingBuffer<uint8, 256, Memory::External> given{std::span<uint8>(dmaBuffer)};
 ```
 
-- `FromHeap` takes its block when the ring is constructed and releases it when the ring is destroyed. The heap must be a static object, and it must be constructed before the ring. A debug build asserts this. A ring that is a static object in another translation unit is built on first use (a function-local static), so the heap exists by then.
+- `PinnedFromHeap` takes its block when the ring is constructed and releases it when the ring is destroyed. The heap must be a static object, and it must be constructed before the ring. A debug build asserts this. A ring that is a static object in another translation unit is built on first use (a function-local static), so the heap exists by then.
 - `External` needs a span of at least as many elements as the ring's storage: `BufferSize` in locked, callerLocked and singleWriterOverwrite mode, and `BufferSize + 1` in singleWriter mode, which keeps one slot empty for its indexes. A shorter span leaves the ring not ready.
 - A ring that is not ready refuses its writes: `Push` returns `ResultStatus::notReady` and the bulk `Push` returns 0. `Size()` stays 0, and `Pop` and `Peek` return empty.
 - The policy changes only where the elements are. The operations and the transactional reads are the same for every policy.
@@ -180,8 +180,8 @@ RingBuffer<uint8, 256, Memory::External> given{std::span<uint8>(dmaBuffer)};
 Memory costs of the locked mode, measured on Cortex-M0+ and M4 with a ring of 16 `uint8` elements:
 
 - `Inside` takes 22 bytes in the object (16 elements and 6 bytes of indexes).
-- `FromHeap` takes 12 bytes in the object (a pointer and the indexes). Its block takes the heap's block header (12 bytes on Cortex-M0+) and the elements, with the block size rounded up to 8 bytes. A ring of 16 bytes therefore costs 40 bytes in all, 18 bytes more than `Inside`.
-- The flash cost of `FromHeap` is the heap's allocator, once per program (about 1 KB of text on Cortex-M0+), and about 96 bytes of text for each further ring that uses it (16 bytes for an `Inside` ring of the same type).
+- `PinnedFromHeap` takes 12 bytes in the object (a pointer and the indexes). Its block takes the heap's block header (12 bytes on Cortex-M0+) and the elements, with the block size rounded up to 8 bytes. A ring of 16 bytes therefore costs 40 bytes in all, 18 bytes more than `Inside`.
+- The flash cost of `PinnedFromHeap` is the heap's allocator, once per program (about 1 KB of text on Cortex-M0+), and about 96 bytes of text for each further ring that uses it (16 bytes for an `Inside` ring of the same type).
 
 ### Access Modes
 
@@ -352,7 +352,7 @@ The last four rows exist only in a ring with `RingMarks::transactional`. The mem
 | `Size()` | `uint16` | Current number of elements. |
 | `MaxSize()` | `uint32` | Buffer capacity (template parameter). |
 | `GetFreeSpace()` | `uint16` | Number of elements that can still be pushed. |
-| `Ready()` | `bool` | Whether the storage has its memory: always for `Memory::Inside`, once the heap gave the block for `Memory::FromHeap`, and when the span holds the capacity for `Memory::External`. A ring that is not ready refuses its writes and holds no elements. |
+| `Ready()` | `bool` | Whether the storage has its memory: always for `Memory::Inside`, once the heap gave the block for `Memory::PinnedFromHeap`, and when the span holds the capacity for `Memory::External`. A ring that is not ready refuses its writes and holds no elements. |
 | `Clear()` | `void` | Remove all elements and marks. Not offered in singleWriter mode. |
 | `MarkRead(count)` | `ResultStatus` | Mark `count` elements as tentatively read. Returns `ResultStatus::error` (nothing marked) if `count` exceeds the unmarked elements. |
 | `CommitReads()` | `void` | Remove all elements marked by `MarkRead`. |

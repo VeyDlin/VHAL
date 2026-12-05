@@ -26,7 +26,7 @@ Memory::Heap<> vubStorageHeap(vubStorageArena, sizeof(vubStorageArena));
 
 
 void TestBufferFromHeapTooSmall() {
-	VUB::Buffer<true, 256, 1, Memory::FromHeap<vubStorageTinyHeap>> buffer;
+	VUB::Buffer<true, 256, 1, Memory::PinnedFromHeap<vubStorageTinyHeap>> buffer;
 	SIM_EXPECT(!buffer.Ready());
 	SIM_EXPECT(buffer.Span().size() == 0);
 	SIM_EXPECT(std::as_const(buffer).Span().size() == 0);
@@ -34,7 +34,7 @@ void TestBufferFromHeapTooSmall() {
 
 
 void TestBufferFromHeapReady() {
-	VUB::Buffer<true, 32, 2, Memory::FromHeap<vubStorageHeap>> buffer;
+	VUB::Buffer<true, 32, 2, Memory::PinnedFromHeap<vubStorageHeap>> buffer;
 	SIM_EXPECT(buffer.Ready());
 	SIM_EXPECT(buffer.Span().size() == 32);
 	buffer.Span()[31] = 9;
@@ -43,7 +43,7 @@ void TestBufferFromHeapReady() {
 
 
 void TestRingFromHeapTooSmall() {
-	RingBuffer<uint8, 512, Memory::FromHeap<vubStorageTinyHeap>, RingAccess::singleWriter> ring;
+	RingBuffer<uint8, 512, Memory::PinnedFromHeap<vubStorageTinyHeap>, RingAccess::singleWriter> ring;
 	SIM_EXPECT(!ring.Ready());
 	SIM_EXPECT(ring.Push(static_cast<uint8>(1)) == ResultStatus::notReady);
 	SIM_EXPECT(ring.Size() == 0);
@@ -51,7 +51,7 @@ void TestRingFromHeapTooSmall() {
 
 
 void TestTimedRingFromHeapTooSmall() {
-	VUB::TimedRing<512, Memory::FromHeap<vubStorageTinyHeap>> timed;
+	VUB::TimedRing<512, Memory::PinnedFromHeap<vubStorageTinyHeap>> timed;
 	SIM_EXPECT(!timed.Ready());
 	SIM_EXPECT(timed.Push(1, 2) == ResultStatus::notReady);
 	SIM_EXPECT(timed.Size() == 0);
@@ -59,7 +59,7 @@ void TestTimedRingFromHeapTooSmall() {
 
 
 void TestTimedRingFromHeapReady() {
-	VUB::TimedRing<16, Memory::FromHeap<vubStorageHeap>> timed;
+	VUB::TimedRing<16, Memory::PinnedFromHeap<vubStorageHeap>> timed;
 	SIM_EXPECT(timed.Ready());
 	SIM_EXPECT(timed.Push(7, 1234) == ResultStatus::ok);
 	uint8 value = 0;
@@ -72,7 +72,7 @@ void TestTimedRingFromHeapReady() {
 
 
 void TestPacketQueueFromHeapTooSmall() {
-	PacketQueue<8, 64, Memory::FromHeap<vubStorageTinyHeap>, RingAccess::callerLocked> queue;
+	PacketQueue<8, 64, Memory::PinnedFromHeap<vubStorageTinyHeap>, RingAccess::callerLocked> queue;
 	SIM_EXPECT(!queue.Ready());
 	const uint8 one[] = {1};
 	SIM_EXPECT(queue.Push(std::span<const uint8>(one, 1), 0) == ResultStatus::notReady);
@@ -81,14 +81,14 @@ void TestPacketQueueFromHeapTooSmall() {
 
 
 void TestPacketQueueFromHeapReady() {
-	PacketQueue<4, 16, Memory::FromHeap<vubStorageHeap>, RingAccess::callerLocked> queue;
+	PacketQueue<4, 16, Memory::PinnedFromHeap<vubStorageHeap>, RingAccess::callerLocked> queue;
 	SIM_EXPECT(queue.Ready());
 	SIM_EXPECT(queue.Count() == 0);
 }
 
 
 void TestDisabledStoragesAreReady() {
-	VUB::Buffer<false, 256, 8, Memory::FromHeap<vubStorageTinyHeap>> buffer;
+	VUB::Buffer<false, 256, 8, Memory::PinnedFromHeap<vubStorageTinyHeap>> buffer;
 	SIM_EXPECT(buffer.Ready());
 	SIM_EXPECT(buffer.Span().size() == 0);
 

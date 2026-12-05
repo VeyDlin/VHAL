@@ -452,14 +452,14 @@ public:
 	}
 
 
-	// The memory policy of the stack's storage: Memory::Inside, or Memory::FromHeap<heap> for the elements of the buffers, queues and
+	// The memory policy of the stack's storage: Memory::Inside, or Memory::PinnedFromHeap<heap> for the elements of the buffers, queues and
 	// rings of the stack. Without this step the stack keeps them with Memory::Inside. A chain takes one step: a second one is a compile
 	// error. The step gives the same entries and settings with that policy.
 	template<typename NewPolicy>
 	constexpr Builder<NewPolicy, Entries...> Memory() const {
 		static_assert(
 			BuildablePolicy<NewPolicy>,
-			"the memory step needs a policy whose storage is built with no arguments: Memory::Inside or Memory::FromHeap<heap>"
+			"the memory step needs a policy whose storage is built with no arguments: Memory::Inside or Memory::PinnedFromHeap<heap>"
 		);
 		if constexpr (!std::is_same_v<Policy, DefaultMemory>) {
 			Require<"VUB: one memory step per stack: remove the second Memory<Policy>() call">(false);

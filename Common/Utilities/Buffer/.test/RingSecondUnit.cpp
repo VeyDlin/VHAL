@@ -11,7 +11,7 @@ extern Memory::Heap<> ringTestHeap;
 
 
 int RingSecondUnitPushes() {
-	static RingBuffer<uint8, 16, Memory::FromHeap<ringTestHeap>> ring;
+	static RingBuffer<uint8, 16, Memory::PinnedFromHeap<ringTestHeap>> ring;
 	ring.Push(static_cast<uint8>(1));
 	ring.Push(static_cast<uint8>(2));
 	ring.Push(static_cast<uint8>(3));

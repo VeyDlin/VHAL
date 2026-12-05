@@ -24,7 +24,7 @@ Memory::Heap<> memoryTinyHeap(memoryTinyArena, sizeof(memoryTinyArena));
 
 using HeapReliable = VUB::Stack<+[] {
 	return VUB::Builder()
-		.Memory<Memory::FromHeap<memoryTestHeap>>()
+		.Memory<Memory::PinnedFromHeap<memoryTestHeap>>()
 		.CountDrops()
 		.SendQueue(4)
 		.Layer<ReliableLayer>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(40).OnOutcome<&ReliableOutcome>().OnRestart<&ReliableRestart>()
@@ -51,7 +51,7 @@ using InsideReliable = VUB::Stack<+[] {
 
 using TinyReliable = VUB::Stack<+[] {
 	return VUB::Builder()
-		.Memory<Memory::FromHeap<memoryTinyHeap>>()
+		.Memory<Memory::PinnedFromHeap<memoryTinyHeap>>()
 		.CountDrops()
 		.SendQueue(4)
 		.Layer<ReliableLayer>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(40).OnOutcome<&ReliableOutcome>().OnRestart<&ReliableRestart>()

@@ -451,7 +451,7 @@ public:
 
 	// Whether every storage of the stack and of its layers has its memory. A stack on Memory::Inside is always ready, so Ready() is constant
 	// true there. While the stack is not ready, Send and every call that queues return notReady, Process does nothing, and the receive
-	// calls drop what they are given. A storage with FromHeap memory is not ready when the heap has no block for it.
+	// calls drop what they are given. A storage with PinnedFromHeap memory is not ready when the heap has no block for it.
 	constexpr bool Ready() const {
 		if constexpr (inMemory) {
 			return true;

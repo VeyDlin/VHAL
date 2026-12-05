@@ -6,8 +6,9 @@
 #include <span>
 #include <utility>
 
-// Host tests of the storage policies: Inside, External and FromHeap. The heap of the FromHeap cases is a static object with
-// external linkage, as a container's policy needs.
+// Host tests of the storage policies: Inside, External and PinnedFromHeap. The heap of the PinnedFromHeap cases is a static
+// object with external linkage, as a ring's policy needs. The container storages are tested in TestVectorStorage.cpp and
+// TestStringStorage.cpp.
 
 
 #define ST_EXPECT(condition) SIM_CHECK(static_cast<bool>(condition))
@@ -55,7 +56,7 @@ void ExternalCase() {
 
 
 void FromHeapCase() {
-	using Block = Memory::FromHeap<storageTestHeap>::Storage<std::uint32_t, 4>;
+	using Block = Memory::PinnedFromHeap<storageTestHeap>::Storage<std::uint32_t, 4>;
 
 	std::size_t usedBefore = storageTestHeap.UsedBytes();
 	{
@@ -76,8 +77,8 @@ void FromHeapCase() {
 
 
 void FromHeapAlignmentCase() {
-	Memory::FromHeap<storageTestHeap>::Storage<std::uint8_t, 3> bytes;
-	Memory::FromHeap<storageTestHeap>::Storage<std::uint64_t, 2> words;
+	Memory::PinnedFromHeap<storageTestHeap>::Storage<std::uint8_t, 3> bytes;
+	Memory::PinnedFromHeap<storageTestHeap>::Storage<std::uint64_t, 2> words;
 	ST_EXPECT(bytes.Ready());
 	ST_EXPECT(words.Ready());
 	ST_EXPECT(reinterpret_cast<std::uintptr_t>(words.Data()) % alignof(std::uint64_t) == 0);
@@ -85,7 +86,7 @@ void FromHeapAlignmentCase() {
 
 
 void FromHeapMoveCase() {
-	using Block = Memory::FromHeap<storageTestHeap>::Storage<std::uint32_t, 4>;
+	using Block = Memory::PinnedFromHeap<storageTestHeap>::Storage<std::uint32_t, 4>;
 
 	std::size_t usedBefore = storageTestHeap.UsedBytes();
 	{
@@ -113,7 +114,7 @@ void FromHeapMoveCase() {
 
 
 void FromHeapExhaustedCase() {
-	Memory::FromHeap<storageTinyHeap>::Storage<std::uint8_t, 4096> large;
+	Memory::PinnedFromHeap<storageTinyHeap>::Storage<std::uint8_t, 4096> large;
 	ST_EXPECT(!large.Ready());
 	ST_EXPECT(large.Data() == nullptr);
 }
