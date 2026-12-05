@@ -7,6 +7,10 @@
 
 	#include <Adapter/Port/STM32/F1/GPIOAdapterF1.h>
 
+	#ifdef VHAL_STM32_F1_UART
+		#include <Adapter/Port/STM32/F1/UARTAdapterF1.h>
+	#endif
+
 
 // ==================== STM32F4 ====================
 #elif defined(VHAL_STM32_F4)
