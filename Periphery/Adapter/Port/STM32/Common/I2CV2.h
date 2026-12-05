@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Time/Ticks.h>
 
 
 // Register-level driver of the I2C v2 peripheral of the STM32G0 and STM32G4 (RM0444 and RM0440, the I2C section). The code lives here
@@ -8,6 +9,18 @@
 //   TimingStandard16MHz   TIMINGR for Standard mode with HsiClockHz
 //   TimingFast16MHz       TIMINGR for Fast mode with HsiClockHz
 // The family file includes the part's LL header before this file: the LL names are not dependent, so they must be declared first.
+//
+// Master (blocking and asynchronous):
+//   - Register addresses of 0, 1 or 2 bytes, sent high byte first. Any other size, a 7-bit device address above 0x7F, and a
+//     transfer with neither register nor data are invalidParameter. A read of 0 bytes is invalidParameter.
+//   - A read with a register address is a write of the register, then a repeated START, then the read.
+//   - A transfer over 255 bytes uses RELOAD: the transfer continues in chunks of at most 255 bytes.
+//   - A NACK of the address or of a data byte ends the transfer with a STOP. The blocking calls return error. The asynchronous
+//     transfer reports AcknowledgeFailure through onError and ends in error, as the F4 port does.
+//   - Arbitration loss ends the transfer without a STOP, and a bus error or an overrun ends it with a STOP. Both are reported
+//     through onError on the asynchronous path.
+//   - Every wait is bounded by the timeout of SetTimeout, measured with the system tick.
+//   - CheckDeviceAsync and ScanAsync are notSupported.
 //
 // Slave behaviour:
 //   - 7-bit own address (Parameters::slaveAddress), clock stretching enabled by default.
@@ -23,7 +36,41 @@
 template<typename Family>
 class I2CV2 : public I2CAdapter<I2C_TypeDef> {
 private:
+	// The master phases of an asynchronous transfer. A write with a register address is one segment. A read with a register
+	// address is a write segment of the register bytes, then a read segment that starts with a repeated START.
+	enum class MasterPhase {
+		Write,
+		Read
+	};
+
+	// What a blocking or asynchronous step waits for on the bus.
+	enum class MasterWait {
+		Txis,
+		Rxne,
+		Tc,
+		Tcr,
+		Stop,
+		BusFree
+	};
+
+	// How a blocking wait ended.
+	enum class MasterOutcome {
+		Done,
+		Nack,
+		BusError,
+		Arbitration,
+		Timeout
+	};
+
+
+	static constexpr uint32 MaxChunkBytes = 255;
+	static constexpr uint8 MaxDeviceAddress = 0x7F;
+
 	bool slaveTransferIsRead = false;
+	MasterPhase masterPhase = MasterPhase::Write;
+	bool masterIsRead = false;
+	uint8 registerBytesSent = 0;
+	uint32 masterBytesLeft = 0;
 
 
 
@@ -34,7 +81,9 @@ public:
 
 
 	virtual void IrqEventHandler() override {
-		if(parameters.mode == Mode::Slave) {
+		if(parameters.mode == Mode::Master) {
+			MasterIrqEvent();
+		} else {
 			SlaveIrqEvent();
 		}
 	}
@@ -43,6 +92,11 @@ public:
 
 	virtual void IrqErrorHandler() override {
 		if(!LL_I2C_IsEnabledIT_ERR(i2cHandle)) {
+			return;
+		}
+
+		if(parameters.mode == Mode::Master) {
+			MasterErrorHandler();
 			return;
 		}
 
@@ -78,6 +132,18 @@ public:
 
 
 
+	// The clock and the pins are set up only while the bus is idle, so a transfer keeps the settings it started with.
+	virtual ResultStatus SetParameters(Parameters val) override {
+		if(state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
+
+		parameters = val;
+		return Initialization();
+	}
+
+
+
 	virtual ResultStatus StartSlaveListen() override {
 		LL_I2C_EnableOwnAddress1(i2cHandle);
 		LL_I2C_EnableIT_ADDR(i2cHandle);
@@ -102,8 +168,20 @@ public:
 
 
 
-	virtual ResultStatus CheckDevice(uint8, uint16) override {
-		return ResultStatus::notSupported;
+	// Probes the device with a START, the address and a STOP, and no data. The call is repeated up to repeat times, and at least once.
+	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat) override {
+		if(deviceAddress > MaxDeviceAddress) {
+			return ResultStatus::invalidParameter;
+		}
+
+		ResultStatus status = ResultStatus::ok;
+		uint16 attempts = 0;
+		do {
+			status = CheckDeviceOnce(deviceAddress);
+			attempts++;
+		} while(status == ResultStatus::error && attempts < repeat);
+
+		return status;
 	}
 
 
@@ -114,8 +192,19 @@ public:
 
 
 
-	virtual Result<uint8> Scan(uint8 *, uint8) override {
-		return { ResultStatus::notSupported };
+	// Probes the addresses 0x08 to 0x77. The other addresses are reserved by the I2C specification (UM10204). The scan stops
+	// when the list is full.
+	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+		uint8 count = 0;
+
+		for(uint8 address = 0x08; address <= 0x77 && count < size; address++) {
+			if(CheckDevice(address, 1) == ResultStatus::ok) {
+				listBuffer[count] = address;
+				count++;
+			}
+		}
+
+		return Ok<uint8>(count);
 	}
 
 
@@ -126,26 +215,42 @@ public:
 
 
 
-	virtual ResultStatus WriteByteArray(uint8, uint16, uint8, uint8*, uint32) override {
-		return ResultStatus::notSupported;
+	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(!ValidTransfer(device, addressSize, dataSize, false)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return WriteBlocking(device, address, addressSize, writeData, dataSize);
 	}
 
 
 
-	virtual ResultStatus ReadByteArray(uint8, uint16, uint8, uint8*, uint32) override {
-		return ResultStatus::notSupported;
+	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(!ValidTransfer(device, addressSize, dataSize, true)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return ReadBlocking(device, address, addressSize, readData, dataSize);
 	}
 
 
 
-	virtual ResultStatus WriteByteArrayAsync(uint8, uint16, uint8, uint8*, uint32) override {
-		return ResultStatus::notSupported;
+	virtual ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(!ValidTransfer(device, addressSize, dataSize, false)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return StartMasterAsync(device, address, addressSize, writeData, dataSize, false);
 	}
 
 
 
-	virtual ResultStatus ReadByteArrayAsync(uint8, uint16, uint8, uint8*, uint32) override {
-		return ResultStatus::notSupported;
+	virtual ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(!ValidTransfer(device, addressSize, dataSize, true)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return StartMasterAsync(device, address, addressSize, readData, dataSize, true);
 	}
 
 
@@ -203,6 +308,27 @@ protected:
 
 
 private:
+	static bool ValidTransfer(uint8 device, uint8 addressSize, uint32 dataSize, bool isRead) {
+		if(device > MaxDeviceAddress || addressSize > 2) {
+			return false;
+		}
+
+		if(isRead) {
+			return dataSize > 0;
+		}
+
+		return addressSize > 0 || dataSize > 0;
+	}
+
+
+
+	static uint8 RegisterByte(uint16 address, uint8 addressSize, uint32 index) {
+		uint32 shift = 8U * (addressSize - 1U - index);
+		return static_cast<uint8>((static_cast<uint32>(address) >> shift) & 0xFFU);
+	}
+
+
+
 	inline void SlaveIrqEvent() {
 		if(LL_I2C_IsActiveFlag_ADDR(i2cHandle)) {
 			SlaveAddressMatch();
@@ -279,5 +405,449 @@ private:
 		LL_I2C_DisableIT_RX(i2cHandle);
 		LL_I2C_ClearFlag_TXE(i2cHandle);
 		slaveTransferIsRead = false;
+	}
+
+
+
+	// ---- Master, blocking -------------------------------------------------------------------------------------------------------
+
+
+
+	ResultStatus CheckDeviceOnce(uint8 device) {
+		if(PrepareBlocking() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		StartChunk(device, false, 0, false, true);
+
+		MasterOutcome outcome = WaitMaster(MasterWait::Stop);
+		if(outcome == MasterOutcome::Done) {
+			LL_I2C_ClearFlag_STOP(i2cHandle);
+			return ResultStatus::ok;
+		}
+
+		return FailTransfer(outcome);
+	}
+
+
+
+	ResultStatus WriteBlocking(uint8 device, uint16 address, uint8 addressSize, uint8 *data, uint32 size) {
+		ResultStatus status = PrepareBlocking();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 total = addressSize + size;
+		StartChunk(device, false, total, false, true);
+		uint32 chunkLeft = total > MaxChunkBytes ? MaxChunkBytes : total;
+
+		for(uint32 i = 0; i < total; i++) {
+			if(chunkLeft == 0) {
+				MasterOutcome outcome = WaitMaster(MasterWait::Tcr);
+				if(outcome != MasterOutcome::Done) {
+					return FailTransfer(outcome);
+				}
+				chunkLeft = total - i > MaxChunkBytes ? MaxChunkBytes : total - i;
+				StartChunk(device, false, total - i, false, false);
+			}
+
+			uint8 value = i < addressSize ? RegisterByte(address, addressSize, i) : data[i - addressSize];
+
+			MasterOutcome outcome = WaitMaster(MasterWait::Txis);
+			if(outcome != MasterOutcome::Done) {
+				return FailTransfer(outcome);
+			}
+			LL_I2C_TransmitData8(i2cHandle, value);
+			chunkLeft--;
+		}
+
+		MasterOutcome outcome = WaitMaster(MasterWait::Stop);
+		if(outcome != MasterOutcome::Done) {
+			return FailTransfer(outcome);
+		}
+		LL_I2C_ClearFlag_STOP(i2cHandle);
+		return ResultStatus::ok;
+	}
+
+
+
+	ResultStatus ReadBlocking(uint8 device, uint16 address, uint8 addressSize, uint8 *data, uint32 size) {
+		ResultStatus status = PrepareBlocking();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(addressSize > 0) {
+			// The register address goes out in a write segment that ends in software, so the read can repeat the START.
+			StartChunk(device, false, addressSize, true, true);
+			for(uint8 i = 0; i < addressSize; i++) {
+				MasterOutcome outcome = WaitMaster(MasterWait::Txis);
+				if(outcome != MasterOutcome::Done) {
+					return FailTransfer(outcome);
+				}
+				LL_I2C_TransmitData8(i2cHandle, RegisterByte(address, addressSize, i));
+			}
+
+			MasterOutcome outcome = WaitMaster(MasterWait::Tc);
+			if(outcome != MasterOutcome::Done) {
+				return FailTransfer(outcome);
+			}
+		}
+
+		StartChunk(device, true, size, false, true);
+		uint32 chunkLeft = size > MaxChunkBytes ? MaxChunkBytes : size;
+
+		for(uint32 i = 0; i < size; i++) {
+			if(chunkLeft == 0) {
+				MasterOutcome outcome = WaitMaster(MasterWait::Tcr);
+				if(outcome != MasterOutcome::Done) {
+					return FailTransfer(outcome);
+				}
+				chunkLeft = size - i > MaxChunkBytes ? MaxChunkBytes : size - i;
+				StartChunk(device, true, size - i, false, false);
+			}
+
+			MasterOutcome outcome = WaitMaster(MasterWait::Rxne);
+			if(outcome != MasterOutcome::Done) {
+				return FailTransfer(outcome);
+			}
+			data[i] = LL_I2C_ReceiveData8(i2cHandle);
+			chunkLeft--;
+		}
+
+		MasterOutcome outcome = WaitMaster(MasterWait::Stop);
+		if(outcome != MasterOutcome::Done) {
+			return FailTransfer(outcome);
+		}
+		LL_I2C_ClearFlag_STOP(i2cHandle);
+		return ResultStatus::ok;
+	}
+
+
+
+	// Waits for the bus to be free and turns the peripheral on. A transfer that is still running asynchronously is busy.
+	ResultStatus PrepareBlocking() {
+		if(state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
+
+		uint64 tickStart = System::GetMs();
+		while(LL_I2C_IsActiveFlag_BUSY(i2cHandle)) {
+			if(Ticks::Exceeded(System::GetMs(), tickStart, static_cast<uint64>(timeout))) {
+				return ResultStatus::busy;
+			}
+		}
+
+		if(!LL_I2C_IsEnabled(i2cHandle)) {
+			LL_I2C_Enable(i2cHandle);
+		}
+		return ResultStatus::ok;
+	}
+
+
+
+	// Writes CR2 for one chunk of a segment. The chunk holds at most 255 bytes. A longer segment sets RELOAD, and the last chunk
+	// ends with AUTOEND. A software-ended segment ends with TC instead, so the caller can repeat the START.
+	void StartChunk(uint8 device, bool isRead, uint32 remaining, bool softwareEnd, bool start) {
+		uint32 bytes = remaining > MaxChunkBytes ? MaxChunkBytes : remaining;
+		uint32 value = (static_cast<uint32>(device) << 1) | (bytes << I2C_CR2_NBYTES_Pos);
+
+		if(isRead) {
+			value |= I2C_CR2_RD_WRN;
+		}
+
+		if(remaining > MaxChunkBytes) {
+			value |= I2C_CR2_RELOAD;
+		} else if(!softwareEnd) {
+			value |= I2C_CR2_AUTOEND;
+		}
+
+		if(start) {
+			value |= I2C_CR2_START;
+		}
+
+		i2cHandle->CR2 = value;
+	}
+
+
+
+	// Waits for one bus event, bounded by the timeout. A NACK, an arbitration loss or a bus error ends the wait early. The
+	// flags are read through the LL functions, as the F4 port reads them, so a simulated peripheral sees each poll.
+	MasterOutcome WaitMaster(MasterWait wait) {
+		uint64 tickStart = System::GetMs();
+		while(true) {
+			if(LL_I2C_IsActiveFlag_NACK(i2cHandle)) {
+				return MasterOutcome::Nack;
+			}
+
+			if(LL_I2C_IsActiveFlag_ARLO(i2cHandle)) {
+				return MasterOutcome::Arbitration;
+			}
+
+			if(LL_I2C_IsActiveFlag_BERR(i2cHandle) || LL_I2C_IsActiveFlag_OVR(i2cHandle)) {
+				return MasterOutcome::BusError;
+			}
+
+			if(MasterEventSet(wait)) {
+				return MasterOutcome::Done;
+			}
+
+			if(Ticks::Exceeded(System::GetMs(), tickStart, static_cast<uint64>(timeout))) {
+				return MasterOutcome::Timeout;
+			}
+		}
+	}
+
+
+
+	bool MasterEventSet(MasterWait wait) {
+		switch(wait) {
+			case MasterWait::Txis:
+				return LL_I2C_IsActiveFlag_TXIS(i2cHandle) != 0;
+			case MasterWait::Rxne:
+				return LL_I2C_IsActiveFlag_RXNE(i2cHandle) != 0;
+			case MasterWait::Tc:
+				return LL_I2C_IsActiveFlag_TC(i2cHandle) != 0;
+			case MasterWait::Tcr:
+				return LL_I2C_IsActiveFlag_TCR(i2cHandle) != 0;
+			case MasterWait::Stop:
+				return LL_I2C_IsActiveFlag_STOP(i2cHandle) != 0;
+			case MasterWait::BusFree:
+				return LL_I2C_IsActiveFlag_BUSY(i2cHandle) == 0;
+		}
+		return false;
+	}
+
+
+
+	// Ends a blocking transfer that failed. A NACK, a bus error or an overrun is followed by a STOP, and the STOP is waited for.
+	// An arbitration loss releases the bus by itself. A timeout returns without a STOP, as the F4 port does.
+	ResultStatus FailTransfer(MasterOutcome outcome) {
+		switch(outcome) {
+			case MasterOutcome::Done:
+				return ResultStatus::ok;
+			case MasterOutcome::Timeout:
+				return ResultStatus::timeout;
+			case MasterOutcome::Arbitration:
+				LL_I2C_ClearFlag_ARLO(i2cHandle);
+				return ResultStatus::error;
+			case MasterOutcome::Nack:
+				LL_I2C_ClearFlag_NACK(i2cHandle);
+				break;
+			case MasterOutcome::BusError:
+				LL_I2C_ClearFlag_BERR(i2cHandle);
+				LL_I2C_ClearFlag_OVR(i2cHandle);
+				break;
+		}
+
+		LL_I2C_GenerateStopCondition(i2cHandle);
+
+		uint64 tickStart = System::GetMs();
+		while(!LL_I2C_IsActiveFlag_STOP(i2cHandle)) {
+			if(Ticks::Exceeded(System::GetMs(), tickStart, static_cast<uint64>(timeout))) {
+				return ResultStatus::error;
+			}
+		}
+		LL_I2C_ClearFlag_STOP(i2cHandle);
+		return ResultStatus::error;
+	}
+
+
+
+	// ---- Master, asynchronous ---------------------------------------------------------------------------------------------------
+
+
+
+	ResultStatus StartMasterAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *buffer, uint32 size, bool isRead) {
+		if(state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
+
+		state = ResultStatus::busy;
+		deviceAddress = device;
+		registerAddress = address;
+		registerAddressSize = addressSize;
+		registerBytesSent = 0;
+		masterIsRead = isRead;
+
+		txDataNeed = 0;
+		txDataCounter = 0;
+		txDataPointer = nullptr;
+		rxDataNeed = 0;
+		rxDataCounter = 0;
+		rxDataPointer = nullptr;
+
+		if(isRead) {
+			rxDataNeed = size;
+			rxDataPointer = buffer;
+		} else {
+			txDataNeed = size;
+			txDataPointer = buffer;
+		}
+
+		if(!isRead) {
+			masterPhase = MasterPhase::Write;
+			masterBytesLeft = addressSize + size;
+		} else if(addressSize > 0) {
+			masterPhase = MasterPhase::Write;
+			masterBytesLeft = addressSize;
+		} else {
+			masterPhase = MasterPhase::Read;
+			masterBytesLeft = size;
+		}
+
+		if(!LL_I2C_IsEnabled(i2cHandle)) {
+			LL_I2C_Enable(i2cHandle);
+		}
+
+		LL_I2C_EnableIT_TX(i2cHandle);
+		LL_I2C_EnableIT_RX(i2cHandle);
+		LL_I2C_EnableIT_TC(i2cHandle);
+		LL_I2C_EnableIT_STOP(i2cHandle);
+		LL_I2C_EnableIT_NACK(i2cHandle);
+		LL_I2C_EnableIT_ERR(i2cHandle);
+
+		if(masterPhase == MasterPhase::Write) {
+			// A read with a register ends its write segment in software, so the TC event starts the read.
+			StartChunk(device, false, masterBytesLeft, isRead, true);
+		} else {
+			StartChunk(device, true, masterBytesLeft, false, true);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+	void MasterIrqEvent() {
+		if(LL_I2C_IsActiveFlag_NACK(i2cHandle)) {
+			LL_I2C_ClearFlag_NACK(i2cHandle);
+			LL_I2C_GenerateStopCondition(i2cHandle);
+			EndTransfer(ResultStatus::error);
+			CallError(Error::AcknowledgeFailure);
+			return;
+		}
+
+		if(LL_I2C_IsActiveFlag_STOP(i2cHandle)) {
+			LL_I2C_ClearFlag_STOP(i2cHandle);
+			bool segmentsDone = masterBytesLeft == 0 && !(masterPhase == MasterPhase::Write && masterIsRead);
+			if(segmentsDone) {
+				CompleteTransfer();
+			} else {
+				EndTransfer(ResultStatus::error);
+				CallError(Error::MisplacedStartStop);
+			}
+			return;
+		}
+
+		if(LL_I2C_IsActiveFlag_TCR(i2cHandle)) {
+			StartChunk(static_cast<uint8>(deviceAddress), masterPhase == MasterPhase::Read, masterBytesLeft, false, false);
+			return;
+		}
+
+		if(LL_I2C_IsActiveFlag_TC(i2cHandle)) {
+			// The register address is sent: the repeated START starts the read segment.
+			masterPhase = MasterPhase::Read;
+			masterBytesLeft = rxDataNeed;
+			StartChunk(static_cast<uint8>(deviceAddress), true, masterBytesLeft, false, true);
+			return;
+		}
+
+		if(LL_I2C_IsActiveFlag_TXIS(i2cHandle)) {
+			if(masterPhase == MasterPhase::Write && masterBytesLeft > 0) {
+				LL_I2C_TransmitData8(i2cHandle, NextWriteByte());
+				masterBytesLeft--;
+			}
+			return;
+		}
+
+		if(LL_I2C_IsActiveFlag_RXNE(i2cHandle)) {
+			if(masterPhase == MasterPhase::Read && masterBytesLeft > 0) {
+				*rxDataPointer = LL_I2C_ReceiveData8(i2cHandle);
+				rxDataPointer++;
+				rxDataCounter++;
+				masterBytesLeft--;
+			}
+			return;
+		}
+	}
+
+
+
+	uint8 NextWriteByte() {
+		if(registerBytesSent < registerAddressSize) {
+			uint8 value = RegisterByte(registerAddress, registerAddressSize, registerBytesSent);
+			registerBytesSent++;
+			return value;
+		}
+
+		uint8 value = *txDataPointer;
+		txDataPointer++;
+		txDataCounter++;
+		return value;
+	}
+
+
+
+	void MasterErrorHandler() {
+		Error found[3] = { Error::None, Error::None, Error::None };
+		uint8 count = 0;
+		bool stopNeeded = false;
+
+		if(LL_I2C_IsActiveFlag_BERR(i2cHandle)) {
+			LL_I2C_ClearFlag_BERR(i2cHandle);
+			found[count++] = Error::MisplacedStartStop;
+			stopNeeded = true;
+		}
+
+		if(LL_I2C_IsActiveFlag_ARLO(i2cHandle)) {
+			LL_I2C_ClearFlag_ARLO(i2cHandle);
+			found[count++] = Error::ArbitrationLost;
+		}
+
+		if(LL_I2C_IsActiveFlag_OVR(i2cHandle)) {
+			LL_I2C_ClearFlag_OVR(i2cHandle);
+			found[count++] = Error::OverUnderRun;
+			stopNeeded = true;
+		}
+
+		if(count == 0) {
+			return;
+		}
+
+		// Arbitration loss releases the bus by itself. A bus error or an overrun leaves it held until the master sends STOP.
+		if(stopNeeded && state == ResultStatus::busy) {
+			LL_I2C_GenerateStopCondition(i2cHandle);
+		}
+
+		EndTransfer(ResultStatus::error);
+
+		for(uint8 i = 0; i < count; i++) {
+			CallError(found[i]);
+		}
+	}
+
+
+
+	void CompleteTransfer() {
+		EndTransfer(ResultStatus::ready);
+
+		if(onComplete != nullptr) {
+			onComplete();
+		}
+	}
+
+
+
+	// Turns the master interrupts off and sets the state the transfer ends in: ready, or error after a failed bus event.
+	void EndTransfer(ResultStatus endState) {
+		LL_I2C_DisableIT_TX(i2cHandle);
+		LL_I2C_DisableIT_RX(i2cHandle);
+		LL_I2C_DisableIT_TC(i2cHandle);
+		LL_I2C_DisableIT_STOP(i2cHandle);
+		LL_I2C_DisableIT_NACK(i2cHandle);
+		LL_I2C_DisableIT_ERR(i2cHandle);
+
+		state = endState;
 	}
 };

@@ -47,7 +47,7 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 void ResetCase() {
 	SimResetModel();
 	regs.CR1 = 0;
-	regs.CR2 = 0;
+	regs.CR2.value = 0;
 	regs.OAR1 = 0;
 	regs.OAR2 = 0;
 	regs.ISR = 0;
@@ -220,6 +220,58 @@ void TestArbitrationLossAndOverrunAbort() {
 }
 
 
+void MasterAt(I2CAdapterG0 &adapter) {
+	I2CAdapterG0::Parameters params;
+	params.speed = I2CAdapterG0::Speed::Standard;
+	params.mode = I2CAdapterG0::Mode::Master;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+
+	// The initialisation writes CR2 once (the auto-end mode). The transfer checks see only the writes of the transfer.
+	simCr2Writes.clear();
+}
+
+
+uint32 NBytesOf(uint32 cr2) {
+	return (cr2 & I2C_CR2_NBYTES_Msk) >> I2C_CR2_NBYTES_Pos;
+}
+
+
+void TestBlockingReadWithTwoByteRegisterRepeatsStart() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	simRxQueue = { 0x11, 0x22 };
+	I2CAdapterG0 adapter(&regs, 16000000);
+	MasterAt(adapter);
+
+	uint8 out[2] = { 0, 0 };
+	EXPECT(adapter.ReadByteArray(0x50, 0x1234, 2, out, 2) == ResultStatus::ok);
+	EXPECT(out[0] == 0x11 && out[1] == 0x22);
+	EXPECT(simWritten.size() == 2 && simWritten[0] == 0x12 && simWritten[1] == 0x34);
+	EXPECT_EQ(simCr2Writes.size(), 2);
+	EXPECT(simCr2Writes.size() == 2 && (simCr2Writes[1] & I2C_CR2_RD_WRN) != 0);
+}
+
+
+void TestWriteLongerThan255UsesReload() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	I2CAdapterG0 adapter(&regs, 16000000);
+	MasterAt(adapter);
+
+	static uint8 data[600];
+	for (uint32 i = 0; i < 600; i++) {
+		data[i] = static_cast<uint8>(i);
+	}
+
+	EXPECT(adapter.WriteByteArray(0x50, 0x05, 1, data, 600) == ResultStatus::ok);
+	EXPECT_EQ(simWritten.size(), 601);
+	EXPECT_EQ(simCr2Writes.size(), 3);
+	EXPECT(simCr2Writes.size() == 3 && NBytesOf(simCr2Writes[2]) == 91);
+}
+
+
 void TestTimingIsTheSixteenMegahertzTable() {
 	ResetCase();
 	I2CAdapterG0 adapter(&regs, 16000000);
@@ -274,6 +326,8 @@ int main() {
 	TestTimingIsTheSixteenMegahertzTable();
 	TestOtherKernelClockIsNotSupported();
 	TestAnalogFilterFollowsParameters();
+	TestBlockingReadWithTwoByteRegisterRepeatsStart();
+	TestWriteLongerThan255UsesReload();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

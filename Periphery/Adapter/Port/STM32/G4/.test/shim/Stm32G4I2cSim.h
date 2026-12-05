@@ -1,8 +1,12 @@
 #pragma once
 // Register model of the I2C v2 peripheral (STM32G0 and STM32G4) for the host tests. It has the CMSIS bit names and the LL functions
-// that I2CV2.h and the family files reach, and nothing else. The test drives the bus by hand: it sets the interrupt status bits in
-// ISR before each interrupt, and it reads back what the adapter wrote to TXDR, CR2 and OAR1. ICR is write-one-to-clear, as on the
-// part, so a test sees every flag the adapter cleared. The clock is the same as the F4 model's: SimStepTick runs on each ISR read.
+// that I2CV2.h and the family files reach, and nothing else.
+//
+// Two modes. In manual mode (the default) the test sets the interrupt status bits in ISR before each interrupt, and reads back
+// what the adapter wrote to TXDR, CR2 and OAR1. In auto mode (simMasterAuto) a master transfer runs on the model: a CR2 write with
+// START raises the address result (TXIS or RXNE when the device acknowledges, NACKF when it does not), each TXDR write or RXDR read
+// moves the byte count on, and the end of a chunk raises TCR (RELOAD), TC (software end) or STOPF (AUTOEND or a STOP write).
+// ICR is write-one-to-clear, as on the part. Every status read advances the clock, as in the F4 model.
 #include <System/System.h>
 #include <SimTick.h>
 #include <deque>
@@ -89,22 +93,40 @@ struct I2C_TypeDef;
 inline std::vector<uint32> simWritten;
 inline std::vector<uint32> simCr2Writes;
 inline std::deque<uint8> simRxQueue;
+inline std::vector<uint32> simAckDevices;
+inline bool simMasterAuto = false;
 inline uint32 simInitTiming = 0;
 inline uint32 simInitOwnAddress1 = 0;
 inline uint32 simInitOwnAddressSize = 0;
 inline uint32 simInitAnalogFilter = 0;
 inline uint32 simInitDigitalFilter = 0;
+inline uint32 simStartCount = 0;
+inline uint32 simStopCount = 0;
+
+// The auto-mode transfer in progress.
+inline uint32 simRemaining = 0;
+inline bool simAutoEnd = false;
+inline bool simReload = false;
+inline bool simReadChunk = false;
 
 
 inline void SimResetModel() {
 	simWritten.clear();
 	simCr2Writes.clear();
 	simRxQueue.clear();
+	simAckDevices.clear();
+	simMasterAuto = false;
 	simInitTiming = 0;
 	simInitOwnAddress1 = 0;
 	simInitOwnAddressSize = 0;
 	simInitAnalogFilter = 0;
 	simInitDigitalFilter = 0;
+	simStartCount = 0;
+	simStopCount = 0;
+	simRemaining = 0;
+	simAutoEnd = false;
+	simReload = false;
+	simReadChunk = false;
 }
 
 
@@ -115,8 +137,11 @@ inline uint32 SimStepTickRead(uint32 value) {
 }
 
 
-// The transmit data register. A write records the byte and clears the TXIS and TXE flags, as the part does once the byte is moved
-// to the shift register.
+// Auto mode: a chunk of the transfer has no bytes left. A reload raises TCR for the adapter to program the next chunk, a
+// software end raises TC, and an automatic end raises STOPF and clears BUSY.
+inline void SimChunkDone(I2C_TypeDef *owner);
+
+
 struct SimTransmitDataRegister {
 	I2C_TypeDef *owner = nullptr;
 
@@ -124,21 +149,13 @@ struct SimTransmitDataRegister {
 };
 
 
-// The receive data register. A read returns the next queued byte, or 0xEE when none is queued.
 struct SimReceiveDataRegister {
-	operator uint32() const {
-		if (simRxQueue.empty()) {
-			return 0xEE;
-		}
+	I2C_TypeDef *owner = nullptr;
 
-		uint8 value = simRxQueue.front();
-		simRxQueue.pop_front();
-		return value;
-	}
+	operator uint32() const;
 };
 
 
-// The interrupt clear register. A write clears every flag whose bit is set in the value.
 struct SimInterruptClearRegister {
 	I2C_TypeDef *owner = nullptr;
 
@@ -146,15 +163,12 @@ struct SimInterruptClearRegister {
 };
 
 
-// The control register 2. Every write is recorded, so a test sees the slave addressing and the transfer size the adapter set.
+// The control register 2. Every write is recorded. In auto mode a START write starts a chunk, and a STOP write ends the transfer.
 struct SimControlRegister2 {
+	I2C_TypeDef *owner = nullptr;
 	uint32 value = 0;
 
-	SimControlRegister2& operator=(uint32 newValue) {
-		value = newValue;
-		simCr2Writes.push_back(newValue);
-		return *this;
-	}
+	SimControlRegister2& operator=(uint32 newValue);
 
 	operator uint32() const {
 		return value;
@@ -177,7 +191,9 @@ struct I2C_TypeDef {
 
 
 	I2C_TypeDef() {
+		CR2.owner = this;
 		ICR.owner = this;
+		RXDR.owner = this;
 		TXDR.owner = this;
 	}
 };
@@ -194,10 +210,127 @@ struct LL_I2C_InitTypeDef {
 };
 
 
+// Starts a chunk on the model: the address result, then the first byte or the end of an empty chunk.
+inline void SimStartChunk(I2C_TypeDef *owner, uint32 cr2) {
+	uint32 device = (cr2 & I2C_CR2_SADD_Msk) >> 1;
+	simStartCount++;
+	simReadChunk = (cr2 & I2C_CR2_RD_WRN) != 0;
+	simRemaining = (cr2 & I2C_CR2_NBYTES_Msk) >> I2C_CR2_NBYTES_Pos;
+	simAutoEnd = (cr2 & I2C_CR2_AUTOEND) != 0;
+	simReload = (cr2 & I2C_CR2_RELOAD) != 0;
+
+	owner->ISR &= ~(I2C_ISR_TXIS | I2C_ISR_TXE | I2C_ISR_RXNE | I2C_ISR_NACKF | I2C_ISR_STOPF | I2C_ISR_TC | I2C_ISR_TCR);
+	owner->ISR |= I2C_ISR_BUSY;
+	owner->ISR &= ~I2C_ISR_DIR;
+	if (simReadChunk) {
+		owner->ISR |= I2C_ISR_DIR;
+	}
+
+	bool acknowledged = false;
+	for (uint32 known : simAckDevices) {
+		if (known == device) {
+			acknowledged = true;
+		}
+	}
+
+	if (!acknowledged) {
+		owner->ISR |= I2C_ISR_NACKF;
+		return;
+	}
+
+	if (simRemaining == 0) {
+		SimChunkDone(owner);
+		return;
+	}
+
+	if (simReadChunk) {
+		if (!simRxQueue.empty()) {
+			owner->ISR |= I2C_ISR_RXNE;
+		}
+	} else {
+		owner->ISR |= I2C_ISR_TXIS | I2C_ISR_TXE;
+	}
+}
+
+
+inline void SimChunkDone(I2C_TypeDef *owner) {
+	if (simReload) {
+		owner->ISR |= I2C_ISR_TCR;
+	} else if (simAutoEnd) {
+		owner->ISR |= I2C_ISR_STOPF;
+		owner->ISR &= ~I2C_ISR_BUSY;
+	} else {
+		owner->ISR |= I2C_ISR_TC;
+	}
+}
+
+
+inline SimControlRegister2& SimControlRegister2::operator=(uint32 newValue) {
+	simCr2Writes.push_back(newValue);
+
+	if (simMasterAuto && (newValue & I2C_CR2_STOP) != 0) {
+		simStopCount++;
+		owner->ISR |= I2C_ISR_STOPF;
+		owner->ISR &= ~I2C_ISR_BUSY;
+		newValue &= ~I2C_CR2_STOP;
+	}
+
+	value = newValue & ~(I2C_CR2_START | I2C_CR2_STOP);
+	if (simMasterAuto && (newValue & I2C_CR2_START) != 0) {
+		SimStartChunk(owner, newValue);
+	} else if (simMasterAuto && (owner->ISR & I2C_ISR_TCR) != 0) {
+		// A reload: the adapter programmed the next chunk with START clear.
+		owner->ISR &= ~I2C_ISR_TCR;
+		simRemaining = (newValue & I2C_CR2_NBYTES_Msk) >> I2C_CR2_NBYTES_Pos;
+		simAutoEnd = (newValue & I2C_CR2_AUTOEND) != 0;
+		simReload = (newValue & I2C_CR2_RELOAD) != 0;
+		if (simReadChunk) {
+			if (!simRxQueue.empty()) {
+				owner->ISR |= I2C_ISR_RXNE;
+			}
+		} else {
+			owner->ISR |= I2C_ISR_TXIS | I2C_ISR_TXE;
+		}
+	}
+	return *this;
+}
+
+
 inline SimTransmitDataRegister& SimTransmitDataRegister::operator=(uint32 value) {
 	simWritten.push_back(value & 0xFFU);
 	owner->ISR &= ~(I2C_ISR_TXIS | I2C_ISR_TXE);
+
+	if (simMasterAuto) {
+		simRemaining--;
+		if (simRemaining > 0) {
+			owner->ISR |= I2C_ISR_TXIS | I2C_ISR_TXE;
+		} else {
+			SimChunkDone(owner);
+		}
+	}
 	return *this;
+}
+
+
+inline SimReceiveDataRegister::operator uint32() const {
+	uint8 value = 0xEE;
+	if (!simRxQueue.empty()) {
+		value = simRxQueue.front();
+		simRxQueue.pop_front();
+	}
+
+	if (simMasterAuto) {
+		owner->ISR &= ~I2C_ISR_RXNE;
+		simRemaining--;
+		if (simRemaining > 0) {
+			if (!simRxQueue.empty()) {
+				owner->ISR |= I2C_ISR_RXNE;
+			}
+		} else {
+			SimChunkDone(owner);
+		}
+	}
+	return value;
 }
 
 
@@ -246,6 +379,7 @@ inline void LL_I2C_DisableAutoEndMode(I2C_TypeDef *i2cx) { i2cx->CR2 = i2cx->CR2
 
 inline void LL_I2C_Enable(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_CR1_PE; }
 inline void LL_I2C_Disable(I2C_TypeDef *i2cx) { i2cx->CR1 &= ~I2C_CR1_PE; }
+inline uint32 LL_I2C_IsEnabled(I2C_TypeDef *i2cx) { return (i2cx->CR1 & I2C_CR1_PE) != 0; }
 
 
 inline void LL_I2C_EnableIT_ADDR(I2C_TypeDef *i2cx) { i2cx->CR1 |= I2C_CR1_ADDRIE; }
@@ -295,3 +429,6 @@ inline uint32 LL_I2C_GetTransferDirection(I2C_TypeDef *i2cx) { return i2cx->ISR 
 
 inline void LL_I2C_TransmitData8(I2C_TypeDef *i2cx, uint8 data) { i2cx->TXDR = data; }
 inline uint8 LL_I2C_ReceiveData8(I2C_TypeDef *i2cx) { return static_cast<uint8>(static_cast<uint32>(i2cx->RXDR)); }
+
+inline void LL_I2C_GenerateStartCondition(I2C_TypeDef *) { }
+inline void LL_I2C_GenerateStopCondition(I2C_TypeDef *i2cx) { i2cx->CR2 = i2cx->CR2 | I2C_CR2_STOP; }

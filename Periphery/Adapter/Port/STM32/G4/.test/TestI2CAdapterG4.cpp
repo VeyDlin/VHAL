@@ -5,10 +5,12 @@
 #include <vector>
 
 
-// Host tests of the G4 I2C slave: the own address that Init and StartSlaveListen program, the write and the read transactions with
-// their callbacks, the refusal of another address, and the error path that aborts a transfer. The register model is in
-// shim/Stm32G4I2cSim.h. The test sets ISR before each interrupt, so every step of a transaction is fixed.
-// The G0 slave runs the same cases through the same model (Periphery/Adapter/Port/STM32/G0/.test).
+// Host tests of the G4 I2C adapter on the shared I2C v2 core. The slave cases cover the own address that Init and the listen
+// program, the write and read callbacks, STOP, the refusal of another address, and the abort on a bus error, arbitration loss
+// and overrun. The master cases cover the blocking and the asynchronous transfers: the register address high byte first, the
+// repeated START of a read, RELOAD for transfers over 255 bytes, NACK, timeout, the argument rules, Scan and CheckDevice, and the
+// asynchronous completion, error and busy paths. The register model is in shim/Stm32G4I2cSim.h.
+// The G0 test runs the same core on the same model.
 
 
 namespace {
@@ -22,6 +24,7 @@ std::vector<bool> addressMatches;
 std::vector<uint8> received;
 std::vector<bool> stops;
 int endTransferCount = 0;
+int completeCount = 0;
 
 
 void Expect(bool condition, const char* expression, int line) {
@@ -47,7 +50,7 @@ void ExpectEqual(unsigned long long actual, unsigned long long expected, const c
 void ResetCase() {
 	SimResetModel();
 	regs.CR1 = 0;
-	regs.CR2 = 0;
+	regs.CR2.value = 0;
 	regs.OAR1 = 0;
 	regs.OAR2 = 0;
 	regs.ISR = 0;
@@ -56,6 +59,7 @@ void ResetCase() {
 	received.clear();
 	stops.clear();
 	endTransferCount = 0;
+	completeCount = 0;
 }
 
 
@@ -68,6 +72,10 @@ uint32 AddressMatchIsr(uint8 address, bool isRead) {
 void WireCallbacks(I2CAdapterG4 &adapter) {
 	adapter.onError = [](I2CAdapterG4::Error error) {
 		errors.push_back(error);
+	};
+
+	adapter.onComplete = []() {
+		completeCount++;
 	};
 
 	adapter.onSlaveAddressMatch = [](bool isRead) {
@@ -102,6 +110,57 @@ void ListenAt(I2CAdapterG4 &adapter, uint8 address) {
 }
 
 
+void MasterAt(I2CAdapterG4 &adapter) {
+	I2CAdapterG4::Parameters params;
+	params.speed = I2CAdapterG4::Speed::Standard;
+	params.mode = I2CAdapterG4::Mode::Master;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+
+	// The initialisation writes CR2 once (the auto-end mode). The transfer checks see only the writes of the transfer.
+	simCr2Writes.clear();
+}
+
+
+bool SameWire(const std::vector<uint32> &expected) {
+	if (simWritten.size() != expected.size()) {
+		return false;
+	}
+	for (size_t i = 0; i < expected.size(); i++) {
+		if (simWritten[i] != expected[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+
+uint32 NBytesOf(uint32 cr2) {
+	return (cr2 & I2C_CR2_NBYTES_Msk) >> I2C_CR2_NBYTES_Pos;
+}
+
+
+int CountStarts() {
+	int count = 0;
+	for (uint32 cr2 : simCr2Writes) {
+		if (cr2 & I2C_CR2_START) {
+			count++;
+		}
+	}
+	return count;
+}
+
+
+int CountStops() {
+	int count = 0;
+	for (uint32 cr2 : simCr2Writes) {
+		if (cr2 & I2C_CR2_STOP) {
+			count++;
+		}
+	}
+	return count;
+}
+
+
 void TestOwnAddressIsInBitsSevenToOne() {
 	ResetCase();
 	I2CAdapterG4 adapter(&regs, 16000000);
@@ -122,7 +181,6 @@ void TestWriteTransactionCallbacks() {
 
 	regs.ISR = AddressMatchIsr(0x50, false);
 	adapter.IrqHandler();
-	EXPECT_EQ(addressMatches.size(), 1);
 	EXPECT(addressMatches.size() == 1 && addressMatches[0] == false);
 	EXPECT((regs.ISR & I2C_ISR_ADDR) == 0);
 	EXPECT(regs.CR1 & I2C_CR1_RXIE);
@@ -131,12 +189,10 @@ void TestWriteTransactionCallbacks() {
 	simRxQueue = { 0x12 };
 	regs.ISR = I2C_ISR_RXNE;
 	adapter.IrqHandler();
-	EXPECT_EQ(received.size(), 1);
 	EXPECT(received.size() == 1 && received[0] == 0x12);
 
 	regs.ISR = I2C_ISR_STOPF;
 	adapter.IrqHandler();
-	EXPECT_EQ(stops.size(), 1);
 	EXPECT(stops.size() == 1 && stops[0] == false);
 	EXPECT_EQ(endTransferCount, 1);
 	EXPECT((regs.ISR & I2C_ISR_STOPF) == 0);
@@ -157,8 +213,7 @@ void TestReadTransactionCallbacks() {
 
 	regs.ISR = I2C_ISR_TXIS;
 	adapter.IrqHandler();
-	EXPECT_EQ(simWritten.size(), 1);
-	EXPECT(simWritten.size() == 1 && simWritten[0] == 0x77);
+	EXPECT(SameWire({ 0x77 }));
 
 	regs.ISR = I2C_ISR_STOPF;
 	adapter.IrqHandler();
@@ -220,6 +275,322 @@ void TestArbitrationLossAndOverrunAbort() {
 }
 
 
+void TestBlockingWriteWithOneByteRegister() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 data[3] = { 1, 2, 3 };
+	EXPECT(adapter.WriteByteArray(0x50, 0x10, 1, data, 3) == ResultStatus::ok);
+	EXPECT(SameWire({ 0x10, 1, 2, 3 }));
+	EXPECT_EQ(simCr2Writes.size(), 1);
+	EXPECT((simCr2Writes[0] & I2C_CR2_SADD_Msk) == 0xA0);
+	EXPECT(simCr2Writes[0] & I2C_CR2_START);
+	EXPECT((simCr2Writes[0] & I2C_CR2_RD_WRN) == 0);
+	EXPECT_EQ(NBytesOf(simCr2Writes[0]), 4);
+	EXPECT(simCr2Writes[0] & I2C_CR2_AUTOEND);
+}
+
+
+void TestBlockingReadWithTwoByteRegisterRepeatsStart() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	simRxQueue = { 0x11, 0x22 };
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 out[2] = { 0, 0 };
+	EXPECT(adapter.ReadByteArray(0x50, 0x1234, 2, out, 2) == ResultStatus::ok);
+	EXPECT(out[0] == 0x11 && out[1] == 0x22);
+
+	// The register address goes out high byte first, in the write phase of the read.
+	EXPECT(SameWire({ 0x12, 0x34 }));
+	EXPECT_EQ(simCr2Writes.size(), 2);
+	EXPECT((simCr2Writes[0] & I2C_CR2_RD_WRN) == 0);
+	EXPECT(simCr2Writes[0] & I2C_CR2_START);
+	EXPECT_EQ(NBytesOf(simCr2Writes[0]), 2);
+	EXPECT((simCr2Writes[0] & I2C_CR2_AUTOEND) == 0);
+	EXPECT(simCr2Writes[1] & I2C_CR2_RD_WRN);
+	EXPECT(simCr2Writes[1] & I2C_CR2_START);
+	EXPECT_EQ(NBytesOf(simCr2Writes[1]), 2);
+	EXPECT(simCr2Writes[1] & I2C_CR2_AUTOEND);
+}
+
+
+void TestWriteLongerThan255UsesReload() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	static uint8 data[600];
+	for (uint32 i = 0; i < 600; i++) {
+		data[i] = static_cast<uint8>(i);
+	}
+
+	// One register byte and 600 data bytes: 255, 255 and 91 bytes per chunk.
+	EXPECT(adapter.WriteByteArray(0x50, 0x05, 1, data, 600) == ResultStatus::ok);
+	EXPECT_EQ(simWritten.size(), 601);
+	EXPECT(simWritten.size() == 601 && simWritten[0] == 0x05);
+	bool same = simWritten.size() == 601;
+	for (uint32 i = 0; same && i < 600; i++) {
+		same = simWritten[i + 1] == data[i];
+	}
+	EXPECT(same);
+
+	EXPECT_EQ(simCr2Writes.size(), 3);
+	EXPECT_EQ(NBytesOf(simCr2Writes[0]), 255);
+	EXPECT(simCr2Writes[0] & I2C_CR2_RELOAD);
+	EXPECT((simCr2Writes[0] & I2C_CR2_AUTOEND) == 0);
+	EXPECT_EQ(NBytesOf(simCr2Writes[1]), 255);
+	EXPECT(simCr2Writes[1] & I2C_CR2_RELOAD);
+	EXPECT((simCr2Writes[1] & I2C_CR2_START) == 0);
+	EXPECT_EQ(NBytesOf(simCr2Writes[2]), 91);
+	EXPECT((simCr2Writes[2] & I2C_CR2_RELOAD) == 0);
+	EXPECT(simCr2Writes[2] & I2C_CR2_AUTOEND);
+}
+
+
+void TestReadLongerThan255UsesReload() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	for (uint32 i = 0; i < 600; i++) {
+		simRxQueue.push_back(static_cast<uint8>(i * 3));
+	}
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	static uint8 out[600];
+	EXPECT(adapter.ReadByteArray(0x50, 0, 0, out, 600) == ResultStatus::ok);
+	bool same = true;
+	for (uint32 i = 0; i < 600; i++) {
+		same = same && out[i] == static_cast<uint8>(i * 3);
+	}
+	EXPECT(same);
+
+	EXPECT_EQ(simCr2Writes.size(), 3);
+	EXPECT(simCr2Writes[0] & I2C_CR2_RD_WRN);
+	EXPECT_EQ(NBytesOf(simCr2Writes[0]), 255);
+	EXPECT(simCr2Writes[0] & I2C_CR2_RELOAD);
+	EXPECT_EQ(NBytesOf(simCr2Writes[1]), 255);
+	EXPECT(simCr2Writes[1] & I2C_CR2_RELOAD);
+	EXPECT_EQ(NBytesOf(simCr2Writes[2]), 90);
+	EXPECT(simCr2Writes[2] & I2C_CR2_AUTOEND);
+}
+
+
+void TestBlockingNackEndsWithStopAndReturnsError() {
+	ResetCase();
+	simMasterAuto = true;
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 data[1] = { 1 };
+	EXPECT(adapter.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::error);
+	EXPECT(simWritten.empty());
+	EXPECT_EQ(CountStops(), 1);
+	// The blocking calls do not report through onError, as on the F4 port.
+	EXPECT(errors.empty());
+}
+
+
+void TestBlockingTimeoutWithoutDevice() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	MasterAt(adapter);
+	adapter.SetTimeout(5);
+
+	uint8 data[1] = { 1 };
+	EXPECT(adapter.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::timeout);
+}
+
+
+void TestArgumentRulesAreRefusedBeforeTheBus() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	I2CAdapterG4 adapter(&regs, 16000000);
+	MasterAt(adapter);
+
+	uint8 data[1] = { 1 };
+	EXPECT(adapter.WriteByteArray(0x50, 0, 3, data, 1) == ResultStatus::invalidParameter);
+	EXPECT(adapter.WriteByteArray(0x80, 0, 1, data, 1) == ResultStatus::invalidParameter);
+	EXPECT(adapter.WriteByteArray(0x50, 0, 0, data, 0) == ResultStatus::invalidParameter);
+	EXPECT(adapter.ReadByteArray(0x50, 0, 1, data, 0) == ResultStatus::invalidParameter);
+	EXPECT(adapter.ReadByteArray(0x50, 0, 4, data, 1) == ResultStatus::invalidParameter);
+	EXPECT(simCr2Writes.empty());
+}
+
+
+void TestCheckDeviceAcknowledgedAndRetried() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x20 };
+	I2CAdapterG4 adapter(&regs, 16000000);
+	MasterAt(adapter);
+
+	EXPECT(adapter.CheckDevice(0x20, 1) == ResultStatus::ok);
+
+	ResetCase();
+	simMasterAuto = true;
+	I2CAdapterG4 silent(&regs, 16000000);
+	MasterAt(silent);
+	EXPECT(silent.CheckDevice(0x20, 3) == ResultStatus::error);
+	EXPECT_EQ(CountStarts(), 3);
+}
+
+
+void TestScanFindsOnlyAckedAddresses() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x30, 0x50 };
+	I2CAdapterG4 adapter(&regs, 16000000);
+	MasterAt(adapter);
+
+	uint8 list[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	Result<uint8> found = adapter.Scan(list, 8);
+	EXPECT(found.IsOk());
+	EXPECT_EQ(found.Value(), 2);
+	EXPECT(list[0] == 0x30 && list[1] == 0x50);
+}
+
+
+void TestAsyncWriteCompletesAtStop() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 data[2] = { 0xAA, 0xBB };
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 2) == ResultStatus::ok);
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 2) == ResultStatus::busy);
+
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	EXPECT(SameWire({ 0x10, 0xAA, 0xBB }));
+
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT_EQ(completeCount, 1);
+	EXPECT(adapter.Await() == ResultStatus::ok);
+
+	EXPECT_EQ(simCr2Writes.size(), 1);
+	EXPECT((simCr2Writes[0] & I2C_CR2_SADD_Msk) == 0xA0);
+	EXPECT_EQ(NBytesOf(simCr2Writes[0]), 3);
+	EXPECT(simCr2Writes[0] & I2C_CR2_AUTOEND);
+}
+
+
+void TestAsyncReadRepeatsStartAfterRegister() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+	simRxQueue = { 0x7A, 0x7B };
+
+	uint8 out[2] = { 0, 0 };
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x20, 1, out, 2) == ResultStatus::ok);
+
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	EXPECT(SameWire({ 0x20 }));
+
+	// The write phase is complete: the read starts with a repeated START.
+	regs.ISR = I2C_ISR_TC;
+	adapter.IrqHandler();
+	EXPECT_EQ(simCr2Writes.size(), 2);
+	EXPECT(simCr2Writes[1] & I2C_CR2_RD_WRN);
+	EXPECT(simCr2Writes[1] & I2C_CR2_START);
+	EXPECT_EQ(NBytesOf(simCr2Writes[1]), 2);
+
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	EXPECT(out[0] == 0x7A && out[1] == 0x7B);
+
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT_EQ(completeCount, 1);
+}
+
+
+void TestAsyncReadWithoutRegisterStartsAtOnce() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+	simRxQueue = { 0x01 };
+
+	uint8 out[1] = { 0 };
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0, 0, out, 1) == ResultStatus::ok);
+	EXPECT_EQ(simCr2Writes.size(), 1);
+	EXPECT(simCr2Writes[0] & I2C_CR2_RD_WRN);
+	EXPECT(simCr2Writes[0] & I2C_CR2_START);
+
+	regs.ISR = I2C_ISR_RXNE;
+	adapter.IrqHandler();
+	EXPECT(out[0] == 0x01);
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT_EQ(completeCount, 1);
+}
+
+
+void TestAsyncNackEndsWithStopAndReportsError() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 data[1] = { 1 };
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+
+	regs.ISR = I2C_ISR_NACKF;
+	adapter.IrqHandler();
+	EXPECT(errors.size() == 1 && errors[0] == I2CAdapterG4::Error::AcknowledgeFailure);
+	EXPECT_EQ(CountStops(), 1);
+	EXPECT_EQ(completeCount, 0);
+	EXPECT(adapter.Await() == ResultStatus::error);
+}
+
+
+void TestAsyncBusErrorStopsAndArbitrationDoesNot() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 data[1] = { 1 };
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	regs.ISR = I2C_ISR_BERR;
+	adapter.IrqHandler();
+	EXPECT(errors.size() == 1 && errors[0] == I2CAdapterG4::Error::MisplacedStartStop);
+	EXPECT_EQ(CountStops(), 1);
+
+	int stopsBefore = CountStops();
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	regs.ISR = I2C_ISR_ARLO;
+	adapter.IrqHandler();
+	EXPECT(errors.size() == 2 && errors[1] == I2CAdapterG4::Error::ArbitrationLost);
+	EXPECT_EQ(CountStops(), stopsBefore);
+}
+
+
 }
 
 
@@ -230,6 +601,20 @@ int main() {
 	TestAddressForAnotherDeviceIsRefused();
 	TestBusErrorAbortsTransferAndServesNext();
 	TestArbitrationLossAndOverrunAbort();
+	TestBlockingWriteWithOneByteRegister();
+	TestBlockingReadWithTwoByteRegisterRepeatsStart();
+	TestWriteLongerThan255UsesReload();
+	TestReadLongerThan255UsesReload();
+	TestBlockingNackEndsWithStopAndReturnsError();
+	TestBlockingTimeoutWithoutDevice();
+	TestArgumentRulesAreRefusedBeforeTheBus();
+	TestCheckDeviceAcknowledgedAndRetried();
+	TestScanFindsOnlyAckedAddresses();
+	TestAsyncWriteCompletesAtStop();
+	TestAsyncReadRepeatsStartAfterRegister();
+	TestAsyncReadWithoutRegisterStartsAtOnce();
+	TestAsyncNackEndsWithStopAndReportsError();
+	TestAsyncBusErrorStopsAndArbitrationDoesNot();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
