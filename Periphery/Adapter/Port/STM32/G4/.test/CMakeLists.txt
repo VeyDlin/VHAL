@@ -1,6 +1,6 @@
 # Host tests of the STM32 G4 adapters, built with optimisation and linked with the threads library. The shim replaces the umbrella
-# header VHAL.h and the peripheral headers. The clock and the System functions come from the F4 host shim, which is on the include
-# path after this folder's shim.
+# header VHAL.h and the peripheral headers. The clock, the tick (SimTick.h) and the System functions come from the F4 host shim,
+# which is on the include path after this folder's shim.
 
 vhal_test(
   GLOB Test*.cpp
@@ -14,3 +14,5 @@ vhal_test(
     -pthread
   LIBS
     -pthread)
+
+vhal_size(size/SizeG4I2c.cmake)

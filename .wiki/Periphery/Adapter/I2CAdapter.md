@@ -113,7 +113,23 @@ AI2C(i2c_port_num_t port, int sda, int scl);
 
 ## STM32 G4 Port
 
-`AI2C` is `I2CAdapterG4` (`Periphery/Adapter/Port/STM32/G4/I2CAdapterG4.h`), on the I2C v2 IP (the same IP as G0). `HandleType` is `I2C_TypeDef`. The port is slave only: the master operations (`Read`, `Write`, `*ByteArray`, `CheckDevice`, `Scan`) return `ResultStatus::notSupported`.
+`AI2C` is `I2CAdapterG4` (`Periphery/Adapter/Port/STM32/G4/I2CAdapterG4.h`), on the I2C v2 IP (the same IP as G0). `HandleType` is `I2C_TypeDef`. The register code is shared with the G0 port in `Periphery/Adapter/Port/STM32/Common/I2CV2.h`.
+
+The master, blocking and asynchronous, is the same on both ports:
+
+- `ReadByteArray`, `WriteByteArray`, `CheckDevice` and `Scan` block and poll with the `SetTimeout` value. `WriteByteArrayAsync` and `ReadByteArrayAsync` run on the event and error interrupts and call `onComplete` when the STOP ends the transfer.
+- A register address of 0, 1 or 2 bytes goes out high byte first. A read with a register is a write of the register, a repeated START, then the read. A read with a register size of 0 starts at once.
+- A transfer over 255 bytes continues in chunks of at most 255 bytes (RELOAD). The 600-byte transfers are in the host tests.
+- Invalid: a register size above 2, a device address above 0x7F, a transfer with neither register nor data, and a read of 0 bytes. They return `ResultStatus::invalidParameter`.
+- A NACK of the address or of a data byte sends a STOP. The blocking calls return `ResultStatus::error`. The asynchronous call also calls `onError(AcknowledgeFailure)`.
+- Arbitration loss ends the transfer without a STOP. A bus error or an overrun ends it with a STOP. The asynchronous call reports each through `onError`.
+- `CheckDeviceAsync` and `ScanAsync` return `ResultStatus::notSupported`.
+- Timing is computed from the kernel clock the adapter is constructed with, the speed and the input filters. The rule and the bus limits are in [Common/I2CV2](Port/STM32/Common/I2CV2.md). `SetParameters()` returns `ResultStatus::notSupported` when no value meets the limits.
+- The port has no 10-bit addressing. `FastPlus` (1 MHz) returns `ResultStatus::notSupported`.
+
+## STM32 G0 Port
+
+`AI2C` is `I2CAdapterG0` (`Periphery/Adapter/Port/STM32/G0/I2CAdapterG0.h`). The slave and the master are the same as the G4 port's, from the shared `Common/I2CV2.h`. The slave listen, the callbacks, the error abort and the master above apply to it too.
 
 - Slave listen: `SetSlaveLiisten(true)` enables the own address (`Parameters::slaveAddress`, 7-bit), the address, NACK, error and STOP interrupts. Clock stretching follows `clockStretching` and is enabled by default.
 - Callbacks run from the interrupt, in this order for one transaction:
@@ -122,7 +138,7 @@ AI2C(i2c_port_num_t port, int sda, int scl);
   - `onSlaveWrite()` for every byte the master reads, called once per byte.
   - `onSlaveStop(wasRead)` and `onSlaveEndTransfer()` on every STOP.
 - A bus error, arbitration loss or overrun calls `onError` and aborts the current transfer. The listen state stays armed, so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
-- Timing is computed for a 16 MHz kernel clock (HSI16) with a zero prescaler. Other clock frequencies return `ResultStatus::notSupported` from `SetParameters()`. Only `Standard` (100 kHz) and `Fast` (400 kHz) are accepted.
+- Timing is computed from the kernel clock, the speed and the input filters, as on the G4 port ([Common/I2CV2](Port/STM32/Common/I2CV2.md)). `Standard` (100 kHz) and `Fast` (400 kHz) are accepted; `FastPlus` returns `ResultStatus::notSupported`.
 - Interrupts: call `IrqHandler()` from one vector that serves both `I2C_EV` and `I2C_ER`. It dispatches to `IrqErrorHandler()` when BERR, ARLO or OVR is set, and to `IrqEventHandler()` otherwise.
 
 ```cpp
