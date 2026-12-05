@@ -27,6 +27,7 @@ public:
 	static constexpr uint32 fingerprint = (static_cast<uint32>(Width) << 24) | (static_cast<uint32>(Entries) << 16) | (Ttl ? 0x01u : 0u) | (Broadcast ? 0x02u : 0u) | (Forward ? 0x04u : 0u) | (Learn ? 0x08u : 0u);
 	static constexpr bool forwards = Forward;
 	static constexpr bool hasCount = Ttl;
+	static constexpr uint8 ttlStart = TtlStart;
 	static constexpr bool learns = Learn;
 	static constexpr uint8 noPeer = 255;
 
@@ -188,6 +189,7 @@ public:
 		uint8 count = 0;
 		if constexpr (Ttl) {
 			count = packet[countAt];
+			arrival.ttl = count;
 		}
 
 		const bool canForward = Forward && count > 0;

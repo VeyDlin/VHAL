@@ -280,7 +280,9 @@ whose result is `timeout` and whose `from` is 255, so a handler can tell the end
 added: a broadcast has none, and the replies carry `NoAcknowledgeFlag`, so Reliable does not send one again.
 
 A reply to a broadcast is sent once, without acknowledgement: the responder marks it `NoAcknowledgeFlag` when the request's reach was
-`everyone` or `mask`. A reply to a unicast request keeps its acknowledgement.
+`everyone` or `mask`. A reply to a unicast request keeps its acknowledgement. A reply to a broadcast whose source is not in the
+responder's peer table has no address to go to: the stack drops it and counts it in `Drops().replyNoPeer`. A gathered requester takes a
+final only from a peer in its table; a final from an unknown source (the no-peer index) is a late reply.
 
 ### Requester slots and numbers
 
@@ -567,6 +569,10 @@ On a chain with an address block the request names the peer: `Ping<&Handler>(pee
 target. The request's meta carries the peer, so only a final from that peer settles it. The answering side sends its reply to the peer
 that asked; a reply to a broadcast carries `NoAcknowledgeFlag`, is sent once and has no delivery. The one built-in reply buffer keeps
 that peer, and a freed peer drops the waiting reply.
+
+On a chain whose address block carries the count (the Ttl kind), the ping request body is the stamp, the block's start count, then the
+padding; the reply body is the stamp, the hops, then the padding, where hops is the start count minus the count the request arrived with.
+A chain whose block has no count keeps the stamp-and-padding body, and the builder gives the layer no count fields.
 
 The request is sent by the next `Process`, which stamps it with that Process's clock. A send that the layer below refuses as busy is tried
 again in the next `Process`, with that Process's stamp. The deadline runs from the first `Process` after the call, whether or not the

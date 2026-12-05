@@ -291,9 +291,10 @@ public:
 	static constexpr bool countDrops = Chain::countDrops;
 	static constexpr bool wantsOwners = Builder::WantsOwners();
 	static constexpr std::size_t requestsIndex = Builder::RequestsIndex();
-	// The meta of the chain's packets: an AddressMeta when the chain has an address block, else the flags alone. A send or a receive keeps the
-	// type it was given, so a peer is not cut off by a copy into a Meta.
+	// The meta of the chain's packets: an AddressMeta when the chain has an address block, else the flags alone. A send or a receive keeps
+	// the type it was given, so a peer is not cut off by a copy into a Meta. The count byte is filled only when the block carries it.
 	static constexpr bool hasAddress = Builder::AddressCount() > 0;
+	static constexpr bool addressHasTtl = Builder::AddressHasTtl();
 	using MetaType = std::conditional_t<hasAddress, AddressMeta, Meta>;
 	// The bytes the stack keeps for the peer of a packet that waits at the top: one per staged slot and one for the pulled slot. A chain
 	// without an address block keeps none.
@@ -691,6 +692,7 @@ public:
 			report.forward = forwardCounts.Get();
 		}
 
+		report.replyNoPeer = noPeerReplies.Get();
 		return report;
 	}
 
@@ -876,13 +878,15 @@ private:
 	[[no_unique_address]] State<hopMembers && countDrops, DropState, 17> drops;
 	[[no_unique_address]] State<layerHolds, HoldState, 18> holdState;
 	// The meta of the packet the receive walk is on, for a chain with an address block (the walk's signature keeps the code of a chain without one).
-	[[no_unique_address]] State<hasAddress, AddressMeta, 19> walkMeta;
+	[[no_unique_address]] State<hasAddress, MetaType, 19> walkMeta;
 	[[no_unique_address]] State<hopMembers && highWater, HighWaterState, 15> highWaterState;
 	// The routes of a chain with ports, keyed by address (design 4.2). A chain without a route table has none.
 	[[no_unique_address]] State<hasRoutes, RouteTable, 20> routes;
 	// The failures of a forwarded copy (design 4.6). Only a chain with ports and CountDrops() keeps them; a chain without ports forwards
 	// nothing, and its Drops() reports zeros there.
 	[[no_unique_address]] State<hasPorts && countDrops, ForwardCounts, 21> forwardCounts;
+	// The replies to a broadcast whose source is not in the peer table, dropped because the stack has no address for them.
+	[[no_unique_address]] State<countDrops, uint16, 24> noPeerReplies;
 	// The port the next Process starts its receive and egress from (design 4.5). A chain without ports keeps none.
 	[[no_unique_address]] State<hasPorts, uint8, 22> portCursor;
 
@@ -1179,6 +1183,14 @@ private:
 				return SendFrom<From + 1>(out.first(added.Value()), ResentMeta<From>(meta), lane, caller);
 			} else if constexpr (Entry::kind == BlockKind::address) {
 				// The address block writes the header for the peer the meta names, and the packet goes on below it with the same meta.
+				// A broadcast reply whose source is not in the table has no peer to address: it is dropped and counted.
+				if constexpr (IsAddressMeta<MetaType>) {
+					if (PeerOf(meta) == NoPeerIndex && meta.reach == Reach::own && (meta.flags & Meta::NoAcknowledgeFlag) != 0) {
+						CountNoPeerReply();
+						return ResultStatus::notFound;
+					}
+				}
+
 				std::span<uint8> out = StepBuffer<From>();
 				Result<std::size_t> added = std::get<From>(blocks).Add(meta, packet, out);
 				if (added.IsErr()) {
@@ -1877,6 +1889,10 @@ private:
 				}
 
 				const Arrival& read = arrival.Value();
+				if constexpr (addressHasTtl) {
+					walkMeta.Get().ttl = read.ttl;
+				}
+
 				if (read.verdict == Verdict::ignore) {
 					return ResultStatus::ok;
 				}
@@ -1903,7 +1919,7 @@ private:
 					return ResultStatus::invalidData;
 				}
 
-				AddressMeta& carried = walkMeta.Get();
+				MetaType& carried = walkMeta.Get();
 				SetPeerOf(carried, read.peer);
 				carried.reach = read.reach;
 				return ReceiveBelow<Below - 1, Port>(packet.subspan(read.consumed));
@@ -1948,7 +1964,7 @@ private:
 	template<std::size_t Port = 0>
 	void ReceivePacket(std::span<uint8> packet) {
 		if constexpr (hasAddress) {
-			walkMeta.Get() = AddressMeta{};
+			walkMeta.Get() = MetaType{};
 		}
 
 		(void)ReceiveBelow<receiveStart, Port>(packet);
@@ -2070,6 +2086,14 @@ private:
 	void CountForward(uint16 ForwardCounts::*counter) {
 		if constexpr (hasPorts && countDrops) {
 			CountDrop(forwardCounts.Get().*counter);
+		}
+	}
+
+
+	// Counts a reply to a broadcast whose source is not in the peer table. A stack without CountDrops counts nothing.
+	void CountNoPeerReply() {
+		if constexpr (countDrops) {
+			CountDrop(noPeerReplies.Get());
 		}
 	}
 
@@ -2359,7 +2383,7 @@ private:
 	template<std::size_t Index>
 	static PeerLinkOf<MetaType> LinkPeerFor() {
 		using Entry = std::tuple_element_t<Index, Tuple>;
-		if constexpr (std::is_same_v<MetaType, AddressMeta> && (linkReports || hasPortLinkState) && Entry::UsesLinkState()) {
+		if constexpr (IsAddressMeta<MetaType> && (linkReports || hasPortLinkState) && Entry::UsesLinkState()) {
 			return &Stack::LinkPeerThunk;
 		} else {
 			return {};
@@ -2381,7 +2405,7 @@ private:
 		std::span<uint8> slot = self->rx.Span();
 		CopyBytes(slot.data(), packet.data(), packet.size());
 		if constexpr (hasAddress) {
-			self->walkMeta.Get() = AddressMeta{};
+			self->walkMeta.Get() = MetaType{};
 		}
 
 		return self->template ReceiveBelow<Index>(slot.first(packet.size()));

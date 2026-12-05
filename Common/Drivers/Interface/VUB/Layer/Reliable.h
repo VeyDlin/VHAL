@@ -153,7 +153,7 @@ public:
 	// The number of records the layer keeps, one per peer. The builder checks it against the address block's peerCount.
 	static constexpr std::size_t peerCount = PeerCount;
 	// A layer of an address block keeps its records per peer, so a freed peer index reaches it (ResetPeer).
-	static constexpr bool perPeer = std::is_same_v<MetaType, AddressMeta>;
+	static constexpr bool perPeer = IsAddressMeta<MetaType>;
 	static constexpr std::size_t header = 11;
 	static constexpr uint32 fingerprint = 0x52454C33;
 	static constexpr bool usesTime = true;
@@ -672,7 +672,7 @@ public:
 		// A chain without an address block has one record, and every record follows the link. On an addressed chain each record takes its
 		// link from the outbox in Process (ProcessPeer), so OnLink only starts the resends of the records that come up.
 		for (Peer& record : peers) {
-			if constexpr (!std::is_same_v<MetaType, AddressMeta>) {
+			if constexpr (!IsAddressMeta<MetaType>) {
 				record.linkUp = up;
 			}
 
@@ -699,7 +699,7 @@ public:
 	// peer is settled before the record starts again: an acknowledged one with ok, a reset one with reset, and each other one with noConnection.
 	// The boot value of the node and the link state are kept, since they belong to the node and the link. Nothing of the old peer is sent after
 	// this call, and a late acknowledgement with the old tag settles nothing, since the record has no tag or session.
-	void ResetPeer(uint8 peerIndex) requires (std::is_same_v<MetaType, AddressMeta>) {
+	void ResetPeer(uint8 peerIndex) requires (IsAddressMeta<MetaType>) {
 			Peer& peer = Record(peerIndex);
 
 		SettleSlots(peerIndex, peer);
@@ -753,7 +753,7 @@ private:
 	// is down nothing is sent and no timeout runs. Process calls it once for each record.
 	void ProcessPeer(PeerArg peerIndex, Peer& peer, uint32 nowUs, const OutboxOf<MetaType>& outbox) {
 		// On an addressed chain the record follows the link of its peer, as the outbox reports it at this Process.
-		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+		if constexpr (IsAddressMeta<MetaType>) {
 			peer.linkUp = outbox.LinkUp(PeerValueOf(peerIndex));
 		}
 

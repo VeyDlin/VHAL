@@ -38,12 +38,21 @@ inline constexpr uint8 NoPeerIndex = 255;
 
 
 // The meta of a chain with an address block: the flags of Meta, and the peer and the reach. The peer is the table index of the peer:
-// the destination when the packet is sent, the sender when it is received; 255 is a sender that is not in the peer table.
+// the destination when the packet is sent, the sender when it is received; 255 is a sender that is not in the peer table. ttl is the
+// count a received packet arrived with, on a chain whose address block carries the count (the Ttl kind); another chain leaves it zero
+// and reads none of it.
 struct AddressMeta : Meta {
 	uint8 peer = 0;
 
 	Reach reach = Reach::own;
+
+	uint8 ttl = 0;
 };
+
+
+// True for the meta of a chain with an address block.
+template<typename MetaType>
+inline constexpr bool IsAddressMeta = std::is_same_v<MetaType, AddressMeta>;
 
 
 // The peer of a packet. A Meta has none, so the answer is 0, the index of a chain without an address block; an AddressMeta gives its

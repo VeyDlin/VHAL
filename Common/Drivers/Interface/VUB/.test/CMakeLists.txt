@@ -71,6 +71,7 @@ set(vubPlainTests
   TestVubBusLine.cpp
   TestVubRing.cpp
   TestVubTreeFour.cpp
+  TestVubTtlPing.cpp
   TestVubPeerRef.cpp
   TestVubPeerTable.cpp
   TestVubRouteTable.cpp
@@ -105,6 +106,7 @@ set(vubPlainTests
   TestVubMemory.cpp
   TestVubMetaPeer.cpp
   TestVubMetaSend.cpp
+  TestVubNoPeerReply.cpp
   TestVubOutage.cpp
   TestVubPcRelease.cpp
   TestVubPcSerial.cpp

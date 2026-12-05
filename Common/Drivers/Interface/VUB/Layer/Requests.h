@@ -59,6 +59,11 @@ struct RequestsOptions {
 	// delay, so a layer that does not set them builds no delay code.
 	uint16 replySlots = 0;
 	uint32 replySlotUs = 0;
+	// The count of the chain's address block: true when the block carries the count (the Ttl kind), and the start count an own packet
+	// gets. Set by the builder from the address block; both are false and zero on a chain without one, so the ping code and rows are the
+	// ones of a chain without the count.
+	bool hasTtl = false;
+	uint8 ttlStart = 0;
 };
 
 
@@ -197,11 +202,15 @@ struct RequestsPlan {
 	// The reply slots of the responder: replies wait for their slot after their request's arrival. 0 builds no delay state.
 	static constexpr uint16 replySlots = Value.replySlots;
 	static constexpr uint32 replySlotUs = Value.replySlotUs;
+	// The chain's address block carries the count (the Ttl kind), and the start count of an own packet. Both are off on a chain without
+	// one, and the ping then keeps its old bytes and code.
+	static constexpr bool hasTtl = Value.hasTtl;
+	static constexpr uint8 ttlStart = Value.ttlStart;
 	// A gathered command in the set: only then does a requester keep a final's peer out of its match, or a slot open after a final.
 	static constexpr bool anyGathered = AnyCommandFlag(Commands::commandTable, &CommandInfo::gathered);
 	// The largest packet a requester slot sends for a built-in request, and the bytes of the one reply buffer of a responder.
-	static constexpr std::size_t builtInRequestBytes = std::max(PingRequestBytes(sendsPing, pingPadding), HealthRequestBytes(asksHealth));
-	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes);
+	static constexpr std::size_t builtInRequestBytes = std::max(PingRequestBytes(sendsPing, pingPadding, hasTtl), HealthRequestBytes(asksHealth));
+	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes, hasTtl);
 	// The largest packet of the layer: a queued packet of a concurrent layer is at most this long.
 	static constexpr std::size_t largestPacket = std::max({
 		RequestWire::RequestHeader + Commands::largestRequest,
@@ -210,8 +219,8 @@ struct RequestsPlan {
 		RequestWire::FinalErrorSize,
 		RequestWire::EventHeader + Commands::largestEvent,
 		RequestWire::CancelSize,
-		BuiltInReplyBytes(Value.answerPing, Value.answerPadding, Value.answerHealth, Value.answerHealthBytes),
-		PingRequestBytes(Value.ping, Value.pingPadding),
+		BuiltInReplyBytes(Value.answerPing, Value.answerPadding, Value.answerHealth, Value.answerHealthBytes, Value.hasTtl),
+		PingRequestBytes(Value.ping, Value.pingPadding, Value.hasTtl),
 		HealthRequestBytes(Value.health || Value.answerHealth),
 		HealthReplyBytes(Value.health, Value.healthBytes),
 		HealthReplyBytes(Value.answerHealth, Value.answerHealthBytes)});
@@ -413,7 +422,7 @@ public:
 		// A request of a command with a reply: the body is sent, the final goes to OnFinal and the interim replies to OnInterim (both
 		// optional). A busy refusal is returned at once, with no number used. Without Reliable below, noInit is returned until SetSession.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
-		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const requires (!std::is_same_v<MetaType, AddressMeta>) {
+		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const requires (!IsAddressMeta<MetaType>) {
 			return layer->template StartRequest<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
 		}
 
@@ -421,7 +430,7 @@ public:
 		// The same request sent to a peer of the address block: its final is taken from that peer. Only a layer whose meta is an AddressMeta
 		// has this form; AddressedRequests calls it with the peer its target names.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
-		Result<RequestId> Send(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		Result<RequestId> Send(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
 			return layer->template StartRequest<Id, OnFinal, OnInterim>(peer, body, outbox);
 		}
 
@@ -429,7 +438,7 @@ public:
 		// The same request sent to every node of the address block: a broadcast. The command is Broadcastable(), and a command with a
 		// reply is Gathered(): the slot takes one final per answering node until its deadline. Only an addressed layer has this form.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
-		Result<RequestId> SendEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		Result<RequestId> SendEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
 			return layer->template StartRequestEveryone<Id, OnFinal, OnInterim>(body, outbox);
 		}
 
@@ -450,14 +459,14 @@ public:
 
 		// The same fire sent to a peer of the address block (see Send with a peer).
 		template<auto Id>
-		ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
 			return layer->template FireRequest<Id>(peer, body, outbox);
 		}
 
 
 		// The same fire sent to every node of the address block. Only an addressed layer has this form.
 		template<auto Id>
-		ResultStatus FireEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus FireEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
 			return layer->template FireRequestEveryone<Id>(body, outbox);
 		}
 
@@ -480,7 +489,7 @@ public:
 
 		// The same cancel for the request of a peer of the address block (see Send with a peer).
 		template<auto Id>
-		ResultStatus Cancel(uint8 peer, RequestId id) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus Cancel(uint8 peer, RequestId id) const requires (IsAddressMeta<MetaType>) {
 			static_assert(CommandInfoOf<Commands, Id>().cancellable, "Cancel names a command that is not Cancellable(): add .Cancellable() after its Reply");
 			return layer->template CancelRequest<Id>(peer, id.number, outbox);
 		}
@@ -497,7 +506,7 @@ public:
 		// On a concurrent layer the packet is queued for Process, and the call returns ok or busy.
 		template<auto Id>
 		ResultStatus Emit(const typename EventOf<Commands, Id>::BodyType& body) const {
-			static_assert(!std::is_same_v<MetaType, AddressMeta>, "an event of a layer with an address block is not built yet: it has no peer");
+			static_assert(!IsAddressMeta<MetaType>, "an event of a layer with an address block is not built yet: it has no peer");
 			if constexpr (Value.concurrent) {
 				return layer->template EmitQueued<Id>(body);
 			} else {
@@ -556,14 +565,14 @@ public:
 		// A ping to the peer: the handler gets the result and the round trip. The request is sent by the next Process. Padding above the
 		// layer's maximum returns messageTooLong. Only a layer with the Step .Ping(maxPadding) has it.
 		template<auto Handler>
-		ResultStatus Ping(uint16 padding = 0) const requires (!std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus Ping(uint16 padding = 0) const requires (!IsAddressMeta<MetaType>) {
 			return layer->template PingRequest<Handler>(padding);
 		}
 
 
 		// A ping to a peer of the address block: the request's meta names the peer, and only a final from that peer settles it.
 		template<auto Handler>
-		ResultStatus Ping(uint8 peer, uint16 padding = 0) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus Ping(uint8 peer, uint16 padding = 0) const requires (IsAddressMeta<MetaType>) {
 			return layer->template PingRequest<Handler>(peer, padding);
 		}
 
@@ -571,14 +580,14 @@ public:
 		// A health request to the peer: the handler gets the peer's HealthReport<U>. The request is sent by the next Process, with the same
 		// session, slot and deadline rules as Ping. Only a layer with the Step .Health<U>() has it.
 		template<auto Handler>
-		ResultStatus Health() const requires (!std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus Health() const requires (!IsAddressMeta<MetaType>) {
 			return layer->template HealthRequest<Handler>();
 		}
 
 
 		// A health request to a peer of the address block: the request's meta names the peer, and only a final from that peer settles it.
 		template<auto Handler>
-		ResultStatus Health(uint8 peer) const requires (std::is_same_v<MetaType, AddressMeta>) {
+		ResultStatus Health(uint8 peer) const requires (IsAddressMeta<MetaType>) {
 			return layer->template HealthRequest<Handler>(peer);
 		}
 
@@ -603,7 +612,7 @@ public:
 	static constexpr bool ownerOptional = true;
 	static constexpr bool usesLinkState = Commands::hasFailWhileDown;
 	// A layer with an address block keeps its requests and tickets per peer, so a freed peer index must reach it (ResetPeer, C-25).
-	static constexpr bool perPeer = std::is_same_v<MetaType, AddressMeta>;
+	static constexpr bool perPeer = IsAddressMeta<MetaType>;
 	// A layer that answers health requests reads the stack's counters through the CountingOutbox its Process takes.
 	static constexpr bool usesCounters = Plan::answerHealth;
 	// A layer that sends the counters on needs the stack's high-water marks, and Reliable's counters below it (checked by the stack).
@@ -781,7 +790,7 @@ public:
 
 	// The address block freed a peer index (removed, expired, or given to another address): the stack calls this on the layer, and every open
 	// request sent to that index is closed with noConnection, so a peer that takes the index cannot settle it (see RequesterOf::ResetPeer).
-	void ResetPeer(uint8 peer) requires (std::is_same_v<MetaType, AddressMeta>) {
+	void ResetPeer(uint8 peer) requires (IsAddressMeta<MetaType>) {
 		requester.ResetPeer(peer);
 		if constexpr (Plan::answers) {
 			responder.ClosePeer(peer);
@@ -793,7 +802,7 @@ public:
 	// The peer is NoPeer in a chain without an address block, so the requester takes its non-addressed form there.
 	template<auto Id, auto OnFinal, auto OnInterim>
 	Result<RequestId> StartRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
-		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+		if constexpr (IsAddressMeta<MetaType>) {
 			return requester.template Start<Id, OnFinal, OnInterim>(peer, body, outbox);
 		} else {
 			(void)peer;
@@ -804,7 +813,7 @@ public:
 
 	template<auto Id>
 	ResultStatus FireRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
-		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+		if constexpr (IsAddressMeta<MetaType>) {
 			return requester.template Fire<Id>(peer, body, outbox);
 		} else {
 			(void)peer;
@@ -815,14 +824,14 @@ public:
 
 	// The request of the handle's SendEveryone: only an addressed layer has it.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> StartRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (std::is_same_v<MetaType, AddressMeta>) {
+	Result<RequestId> StartRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (IsAddressMeta<MetaType>) {
 		return requester.template StartEveryone<Id, OnFinal, OnInterim>(body, outbox);
 	}
 
 
 	// The fire of the handle's FireEveryone: only an addressed layer has it.
 	template<auto Id>
-	ResultStatus FireRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (std::is_same_v<MetaType, AddressMeta>) {
+	ResultStatus FireRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (IsAddressMeta<MetaType>) {
 		return requester.template FireEveryone<Id>(body, outbox);
 	}
 
@@ -890,7 +899,7 @@ public:
 	// The cancel calls of the handle: the requester does the work.
 	template<auto Id>
 	ResultStatus CancelRequest(PeerArgOf<MetaType> peer, uint16 number, const OutboxOf<MetaType>& outbox) {
-		if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+		if constexpr (IsAddressMeta<MetaType>) {
 			return requester.template Cancel<Id>(peer, number, outbox);
 		} else {
 			(void)peer;
@@ -906,25 +915,25 @@ public:
 
 
 	template<auto Handler>
-	ResultStatus PingRequest(uint16 padding) requires (!std::is_same_v<MetaType, AddressMeta>) {
+	ResultStatus PingRequest(uint16 padding) requires (!IsAddressMeta<MetaType>) {
 		return requester.template Ping<Handler>(padding);
 	}
 
 
 	template<auto Handler>
-	ResultStatus PingRequest(uint8 peer, uint16 padding) requires (std::is_same_v<MetaType, AddressMeta>) {
+	ResultStatus PingRequest(uint8 peer, uint16 padding) requires (IsAddressMeta<MetaType>) {
 		return requester.template Ping<Handler>(peer, padding);
 	}
 
 
 	template<auto Handler>
-	ResultStatus HealthRequest() requires (!std::is_same_v<MetaType, AddressMeta>) {
+	ResultStatus HealthRequest() requires (!IsAddressMeta<MetaType>) {
 		return requester.template Health<Handler>();
 	}
 
 
 	template<auto Handler>
-	ResultStatus HealthRequest(uint8 peer) requires (std::is_same_v<MetaType, AddressMeta>) {
+	ResultStatus HealthRequest(uint8 peer) requires (IsAddressMeta<MetaType>) {
 		return requester.template Health<Handler>(peer);
 	}
 
@@ -962,7 +971,7 @@ private:
 		}
 
 		if constexpr (Plan::openCount > 0) {
-			if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+			if constexpr (IsAddressMeta<MetaType>) {
 				requester.TakeFinal(meta.peer, packet);
 			} else {
 				(void)meta;
@@ -985,7 +994,7 @@ private:
 
 		if constexpr (Plan::openCount > 0 && Plan::anyInterim) {
 			ResultStatus status = ResultStatus::ok;
-			if constexpr (std::is_same_v<MetaType, AddressMeta>) {
+			if constexpr (IsAddressMeta<MetaType>) {
 				status = requester.TakeInterim(meta.peer, packet);
 			} else {
 				(void)meta;
@@ -1042,8 +1051,13 @@ private:
 		} else {
 			static_assert(!Plan::ticketed || Value.tickets > 0, "the layer serves a command and has no tickets: give Tickets(n) with n of at least 1");
 			ResultStatus status = ResultStatus::ok;
-			if constexpr (std::is_same_v<MetaType, AddressMeta>) {
-				status = responder.Take(PeerArgFrom(meta), packet, meta.reach != Reach::own);
+			if constexpr (IsAddressMeta<MetaType>) {
+				uint8 ttl = 0;
+				if constexpr (Plan::hasTtl) {
+					ttl = meta.ttl;
+				}
+
+				status = responder.Take(PeerArgFrom(meta), packet, meta.reach != Reach::own, ttl);
 			} else {
 				status = responder.Take(PeerArgFrom(meta), packet);
 			}

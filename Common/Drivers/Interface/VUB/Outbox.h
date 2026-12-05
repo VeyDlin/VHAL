@@ -14,7 +14,7 @@ struct NoPeerLink {
 
 
 template<typename MetaType>
-using PeerLinkOf = std::conditional_t<std::is_same_v<MetaType, AddressMeta>, bool (*)(void*, uint8), NoPeerLink>;
+using PeerLinkOf = std::conditional_t<IsAddressMeta<MetaType>, bool (*)(void*, uint8), NoPeerLink>;
 
 
 
@@ -72,7 +72,7 @@ public:
 
 	// The link state of a peer: the state of the ports that the peer's packets use. A stack that gives no function for the peer answers
 	// LinkUp(). Present only on an outbox of a chain with an address block.
-	bool LinkUp(uint8 peer) const requires (std::is_same_v<MetaType, AddressMeta>) {
+	bool LinkUp(uint8 peer) const requires (IsAddressMeta<MetaType>) {
 		if (linkPeerFn == nullptr) {
 			return LinkUp();
 		}

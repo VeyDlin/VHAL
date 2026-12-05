@@ -36,9 +36,11 @@ struct ForwardCounts {
 
 
 // The counters Drops() reports: the drop counters, with the forwarding counters beside them. A stack that cannot forward reports zeros
-// there. The health reply's StackCounters keeps the drop counters alone (design item A).
+// there. replyNoPeer counts a reply to a broadcast whose source is not in the peer table: the stack has no address to send it to. The
+// health reply's StackCounters keeps the drop counters alone (design item A).
 struct DropReport : DropCounters {
 	ForwardCounts forward;
+	uint16 replyNoPeer = 0;
 };
 
 

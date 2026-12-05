@@ -26,11 +26,13 @@ enum class Verdict : uint8 {
 
 
 // What an address block returns for one received packet. consumed is the number of header bytes taken from the front of the packet,
-// 0 is allowed. peer is the table index of the sender, 255 for a source that is not in the table. source is the sender's address and
+// 0 is allowed. peer is the table index of the sender, 255 for a source that is not in the table. ttl is the count the packet arrived
+// with, when the block carries a count (the Ttl kind); a block without one leaves it zero. source is the sender's address and
 // destination the destination's bytes (the mask value for a mask); both are views into the packet or into the block's table.
 struct Arrival {
 	std::size_t consumed = 0;
 	uint8 peer = 255;
+	uint8 ttl = 0;
 	Verdict verdict = Verdict::drop;
 	Reach reach = Reach::own;
 	std::span<const uint8> source;

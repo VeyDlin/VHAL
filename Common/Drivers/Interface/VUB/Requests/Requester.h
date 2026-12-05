@@ -1280,7 +1280,7 @@ private:
 		std::size_t length = 0;
 		if constexpr (Plan::sendsPing) {
 			if (IsPing(slot)) {
-				length = EncodePingRequest(packet, number, tag, nowUs, slot.number);
+				length = EncodePingRequest<Plan::hasTtl>(packet, number, tag, nowUs, slot.number, Plan::ttlStart);
 			}
 		}
 
@@ -1442,7 +1442,8 @@ private:
 			return FindOpen(peer, number, tag);
 		} else if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
-				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag && (SamePeer(slot, peer) || IsGathered(slot))) {
+				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag
+					&& PeerValue(peer) != NoPeerIndex && (SamePeer(slot, peer) || IsGathered(slot))) {
 					return &slot;
 				}
 			}

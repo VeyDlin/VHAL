@@ -541,13 +541,13 @@ time and a smaller table than the built-in block. The rows are `ConfigZ.cpp` wit
 
 | Stage 4 row | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 432 | 68 | 416 | 68 |
-| (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 280 | 32 | 308 | 32 |
-| (Z3) Z2 + ReliableOf<40,1,true,4> | 3152 | 704 | 3660 | 704 |
-| (Z4) width 12, Address<12,1> | 124 | 108 | 116 | 108 |
-| (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2700 | 924 | 3060 | 924 |
+| (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 424 | 68 | 412 | 68 |
+| (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 288 | 32 | 344 | 32 |
+| (Z3) Z2 + ReliableOf<40,1,true,4> | 3128 | 708 | 3656 | 708 |
+| (Z4) width 12, Address<12,1> | 124 | 108 | 120 | 108 |
+| (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2696 | 924 | 3092 | 924 |
 | (Z6) block A of design 2.4 | 88 | -8 | 72 | -8 |
-| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1492 | 44 | 1788 | 44 |
+| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1492 | 48 | 1784 | 48 |
 
 On Cortex-M0+, the text of rows (g), (i) and (k) can move by 4 bytes with the link order of two functions. The functions themselves keep
 their sizes: the padding between two of them depends on the order the linker places them in.
@@ -1222,6 +1222,10 @@ its send takes the control queue from the caller's context while `Process` uses 
 of the layer at `I`, and `Requests()` gives the handle of the first layer that declares `static constexpr bool requestsLayer = true`. On a
 chain built with `Concurrent()` the handle still exists, and its send refuses with `notSupported`: the layer sends from its own `Process`. A chain without such a layer
 does not compile where `Requests()` is called.
+
+On an addressed chain, `Requests/Addressed.h` has a standalone wrapper, `AddressedRequests`, that turns a `Target` into the peer index the
+layer's handle takes. It stays out of a chain without an address: such a chain does not include the header and pays nothing for it. The
+stack's `Requests()` returns the layer's own handle, which takes peer indices.
 
 ```cpp
 // The relay: a layer without a header, so its handle sends the payload as it is. The handle is the relay's requests handle.

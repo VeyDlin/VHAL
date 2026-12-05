@@ -1085,6 +1085,42 @@ public:
 	}
 
 
+	// Whether an entry is an address block that carries the count (the Ttl kind).
+	template<typename Entry>
+	static constexpr bool CarriesCount() {
+		if constexpr (Entry::kind == BlockKind::address) {
+			if constexpr (requires { Entry::BlockType::hasCount; }) {
+				return Entry::BlockType::hasCount;
+			} else {
+				return false;
+			}
+		} else {
+			return false;
+		}
+	}
+
+
+	// Whether the chain's address block carries the count (the Ttl kind).
+	static constexpr bool AddressHasTtl() {
+		return (false || ... || CarriesCount<Entries>());
+	}
+
+
+	// The start count of the chain's address block, or zero when it has none.
+	static constexpr uint8 AddressTtlStart() {
+		if constexpr (AddressCount() > 0) {
+			using AddressEntry = std::tuple_element_t<AddressIndex(), Tuple>;
+			if constexpr (requires { AddressEntry::BlockType::ttlStart; }) {
+				return AddressEntry::BlockType::ttlStart;
+			} else {
+				return 0;
+			}
+		} else {
+			return 0;
+		}
+	}
+
+
 	// The peers of the chain: the peerCount of its address block, or one when the chain has no address block.
 	template<typename Entry>
 	static constexpr std::size_t PeersAt(std::size_t current) {

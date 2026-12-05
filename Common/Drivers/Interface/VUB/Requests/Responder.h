@@ -247,7 +247,7 @@ public:
 	// runs at once, after the requests received earlier in the walk. noAck marks a reply to a broadcast, so it is sent once; a chain without
 	// an address block leaves it false and builds none of the mark. Returns ok when the packet is consumed, busy when the refusal ring has
 	// no room for its answer in a Counted() layer (the layer counts that in refused), and the error of a packet that is not consumed.
-	[[gnu::noinline]] ResultStatus Take(PeerArg peer, std::span<const uint8> packet, bool noAck = false) {
+	[[gnu::noinline]] ResultStatus Take(PeerArg peer, std::span<const uint8> packet, bool noAck = false, uint8 ttl = 0) {
 		if (packet.size() < RequestWire::RequestHeader) {
 			return ResultStatus::invalidData;
 		}
@@ -261,7 +261,7 @@ public:
 
 		if constexpr (Plan::answerPing) {
 			if (id == BuiltInWire::IdPing) {
-				return TakePing(peer, noAck, number, tag, packet);
+				return TakePing(peer, noAck, ttl, number, tag, packet);
 			}
 		}
 
@@ -859,14 +859,16 @@ private:
 
 
 	// The built-in ping: its reply goes into the one reply buffer, which Process sends. A second ping while the buffer is unsent is refused busy,
-	// and a ping whose padding is above the layer's maximum is refused invalidData (its reply would not fit the buffer).
-	ResultStatus TakePing(PeerArg peer, bool noAck, uint16 number, uint8 tag, std::span<const uint8> packet) {
+	// and a ping whose padding is above the layer's maximum is refused invalidData (its reply would not fit the buffer). On a chain whose
+	// address block carries the count, the request has a start count byte and the reply carries the hops the packet took.
+	ResultStatus TakePing(PeerArg peer, bool noAck, uint8 ttl, uint16 number, uint8 tag, std::span<const uint8> packet) {
 		if constexpr (Plan::answerPing) {
-			if (packet.size() < BuiltInWire::PingRequest) {
+			constexpr std::size_t body = BuiltInWire::PingRequest + (Plan::hasTtl ? 1 : 0);
+			if (packet.size() < body) {
 				return ResultStatus::invalidData;
 			}
 
-			if (packet.size() - BuiltInWire::PingRequest > Plan::answerPadding) {
+			if (packet.size() - body > Plan::answerPadding) {
 				return RefuseOrBusy(peer, noAck, number, tag, RequestWire::CodeInvalidData);
 			}
 
@@ -875,6 +877,11 @@ private:
 			}
 
 			EncodePingReply(this->builtInReply, packet);
+			if constexpr (Plan::hasTtl) {
+				// The request's byte at PingRequest is its start count; the reply's byte at PingReply is the hops the packet took.
+				this->builtInReply.bytes[BuiltInWire::PingReply] = static_cast<uint8>(packet[BuiltInWire::PingRequest] - ttl);
+			}
+
 			if constexpr (addressed) {
 				this->builtInPeer = PeerIndexOf(peer);
 				this->builtInNoAck = noAck;
@@ -882,6 +889,7 @@ private:
 
 			return ResultStatus::ok;
 		} else {
+			(void)ttl;
 			(void)number;
 			(void)tag;
 			(void)packet;

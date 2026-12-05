@@ -259,6 +259,28 @@ void TestLocalEndNamesNoPeer() {
 }
 
 
+// A gathered slot takes a final only from a peer the requester knows: a final from the no-peer index (a source not in the address
+// block's table) is a late reply, and the handler does not run for it.
+void TestGatheredFinalFromUnknownPeerIsLate() {
+	ResetGatherState();
+	testNowUs = 0;
+	GatherRequester layer;
+	layer.SetSession(1);
+	GatherProbe probe;
+	GatherRequester::Handle handle(layer, GatherProbeOutbox(probe));
+	SIM_EXPECT((handle.template SendEveryone<GatherCommand::ask, &OnGatheredFinal>(VUB::NoBody{}).IsOk()));
+	const uint16 number = ProbeNumber(probe);
+	const uint8 tag = ProbeTag(probe);
+	layer.Process(0, GatherProbeOutbox(probe));
+	const std::array<uint8, 6> answer = GatherFinal(number, tag);
+	(void)layer.Take(FromPeer(255), std::span<const uint8>(answer.data(), answer.size()));
+	SIM_EXPECT(gatheredFinals == 0);
+	(void)layer.Take(FromPeer(1), std::span<const uint8>(answer.data(), answer.size()));
+	SIM_EXPECT(gatheredFinals == 1);
+	SIM_EXPECT(gatheredFrom[0] == 1);
+}
+
+
 // What the responder's outbox records: the meta of each packet, and the number and kind of the packet.
 struct ReplyProbe {
 	std::size_t count = 0;
@@ -503,6 +525,7 @@ int main() {
 	TestBroadcastRequestNamesEveryone();
 	TestGatheredSlotTakesFinalsFromEachPeer();
 	TestPeerMatchOfFinals();
+	TestGatheredFinalFromUnknownPeerIsLate();
 	TestLocalEndNamesNoPeer();
 	TestDelayedRepliesFollowTheirSlots();
 	TestUnicastReplyIsAcknowledged();
