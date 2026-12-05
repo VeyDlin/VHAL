@@ -61,8 +61,11 @@ inline DMA_TypeDef dmaModelDma1;
 #define ADC_CFGR1_AWD1EN  (1U << 23)
 #define ADC_CFGR1_AWD1CH  (0x1FU << 26)
 #define ADC_CFGR1_AWD1CH_Pos 26U
-#define ADC_AWDTR_HT_SHIFT 16U
-#define ADC_AWDTR_LT_MASK  0x0FFFU
+#define ADC_CFGR1_EXTEN_0    (1U << 10)
+#define ADC_CFGR1_EXTEN_Msk  (3U << 10)
+#define LL_ADC_REG_TRIG_EXT_RISING (ADC_CFGR1_EXTEN_0)
+#define ADC_CR_ADEN          (1U << 0)
+#define ADC_CR_ADSTART       (1U << 2)
 
 
 struct LL_ADC_InitTypeDef {
@@ -75,9 +78,6 @@ struct LL_ADC_InitTypeDef {
 
 struct LL_ADC_CommonInitTypeDef {
 	uint32 CommonClock = 0;
-	uint32 Multimode = 0;
-	uint32 MultiDMATransfer = 0;
-	uint32 MultiTwoSamplingDelay = 0;
 };
 
 
@@ -119,9 +119,6 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_DELAY_INTERNAL_REGUL_STAB_US            0U
 #define LL_ADC_DMA_REG_REGULAR_DATA                    0U
 #define LL_ADC_LP_MODE_NONE                            0U
-#define LL_ADC_MULTI_INDEPENDENT                       0U
-#define LL_ADC_MULTI_REG_DMA_EACH_ADC                  0U
-#define LL_ADC_MULTI_TWOSMP_DELAY_5CYCLES              0U
 #define LL_ADC_OVS_DISABLE                             0U
 #define LL_ADC_REG_CONV_CONTINUOUS                     0U
 #define LL_ADC_REG_CONV_SINGLE                         0U
@@ -269,10 +266,11 @@ struct LL_ADC_REG_InitTypeDef {
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
 inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
 inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *, LL_ADC_REG_InitTypeDef *) { return SUCCESS; }
-inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *) { return 0; }
-inline void LL_ADC_Enable(ADC_TypeDef *) { }
-inline void LL_ADC_REG_StartConversion(ADC_TypeDef *) { }
-inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
+inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) { return (adc->CR & ADC_CR_ADEN) != 0; }
+inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADEN; }
+inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADSTART; }
+inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR1 & ADC_CFGR1_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
+inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_EXTEN_Msk) | edge; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *) { return 0; }
 inline uint32 LL_ADC_IsEnabledIT_EOC(ADC_TypeDef *) { return 0; }

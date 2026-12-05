@@ -8,6 +8,10 @@ Alias: `AADC`. The constructor takes the ADC instance: `AADC adc1 = { ADC1 };`.
 
 Enabled by `#define VHAL_STM32_G0_ADC`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port.
 
+## Regular Trigger
+
+With an external regular trigger the adapter sets the rising edge in EXTEN when the group is configured. The read then sets ADSTART, which arms the trigger, and the conversion starts at the next edge (RM0444 section 15.3.12). A software trigger sets no edge and the read starts the conversion at once.
+
 ## Asynchronous Read by DMA
 
 `ReadByteArrayAsync(uint8* buffer, uint16 size)` with a DMA attached moves the conversions by DMA. The buffer holds one item per sample:

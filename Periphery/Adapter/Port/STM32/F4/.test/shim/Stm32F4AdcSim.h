@@ -37,18 +37,18 @@ struct ADC_Common_TypeDef {
 // Register bits the model reads or writes.
 #define ADC_CR2_ADON     (1U << 0)
 #define ADC_CR1_AWDIE    (1U << 6)
-#define ADC_CR1_JEOSIE   (1U << 7)
+#define ADC_CR1_JEOCIE   (1U << 7)
 #define ADC_CR1_OVRIE    (1U << 26)
 #define ADC_CR1_AWDEN    (1U << 23)
 #define ADC_CR1_AWDSGL   (1U << 9)
 #define ADC_CR1_AWDCH    (0x1FU << 0)
 #define ADC_CR1_EOCIE    (1U << 5)
 #define ADC_SR_AWD       (1U << 0)
-#define ADC_SR_JEOS      (1U << 2)
+#define ADC_SR_JEOC      (1U << 2)
 #define ADC_CR2_JSWSTART (1U << 22)
-#define ADC_CR2_JEXTEN_MASK (3U << 20)
-#define ADC_CR2_JEXTSEL_MASK (0xFU << 16)
-#define ADC_JSQR_JL_MASK (3U << 20)
+#define ADC_CR2_JEXTEN_Msk (3U << 20)
+#define ADC_CR2_JEXTSEL_Msk (0xFU << 16)
+#define ADC_JSQR_JL_Msk (3U << 20)
 #define ADC_SR_EOC       (1U << 1)
 #define ADC_SR_OVR       (1U << 5)
 
@@ -208,7 +208,7 @@ inline uint32 LL_ADC_INJ_IsTriggerSourceSWStart(ADC_TypeDef *) { return 0; }
 // the trigger source in CR2 JEXTSEL, and the trigger edge in CR2 JEXTEN. A software start ends the group at once unless a
 // test turns the conversion off.
 inline void LL_ADC_INJ_SetSequencerLength(ADC_TypeDef *adc, uint32 length) {
-	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL_MASK) | length;
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL_Msk) | length;
 }
 
 inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 channel) {
@@ -217,17 +217,17 @@ inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 c
 }
 
 inline void LL_ADC_INJ_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
-	adc->CR2 = (adc->CR2 & ~ADC_CR2_JEXTSEL_MASK) | ((source & 0xFU) << 16);
+	adc->CR2 = (adc->CR2 & ~ADC_CR2_JEXTSEL_Msk) | ((source & 0xFU) << 16);
 }
 
-inline void LL_ADC_INJ_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) {
-	adc->CR2 = (adc->CR2 & ~ADC_CR2_JEXTEN_MASK) | edge;
+inline void LL_ADC_INJ_StartConversionExtTrig(ADC_TypeDef *adc, uint32 edge) {
+	adc->CR2 |= edge;
 }
 
 inline void LL_ADC_INJ_StartConversionSWStart(ADC_TypeDef *adc) {
 	adc->CR2 |= ADC_CR2_JSWSTART;
 	if (simConversionCompletes) {
-		adc->SR |= ADC_SR_JEOS;
+		adc->SR |= ADC_SR_JEOC;
 	}
 }
 
@@ -242,25 +242,25 @@ inline uint32 LL_ADC_IsActiveFlag_EOCS(ADC_TypeDef *adc) {
 }
 inline uint32 LL_ADC_IsActiveFlag_JEOS(ADC_TypeDef *adc) {
 	SimStepTick();
-	return (adc->SR & ADC_SR_JEOS) != 0;
+	return (adc->SR & ADC_SR_JEOC) != 0;
 }
 inline uint32 LL_ADC_IsActiveFlag_OVR(ADC_TypeDef *adc) { return (adc->SR & ADC_SR_OVR) != 0; }
 
 inline uint32 LL_ADC_IsEnabledIT_AWD1(ADC_TypeDef *adc) { return (adc->CR1 & ADC_CR1_AWDIE) != 0; }
 inline uint32 LL_ADC_IsEnabledIT_EOCS(ADC_TypeDef *adc) { return (adc->CR1 & ADC_CR1_EOCIE) != 0; }
-inline uint32 LL_ADC_IsEnabledIT_JEOS(ADC_TypeDef *adc) { return (adc->CR1 & ADC_CR1_JEOSIE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_JEOS(ADC_TypeDef *adc) { return (adc->CR1 & ADC_CR1_JEOCIE) != 0; }
 inline uint32 LL_ADC_IsEnabledIT_OVR(ADC_TypeDef *adc) { return (adc->CR1 & ADC_CR1_OVRIE) != 0; }
 
 inline void LL_ADC_ClearFlag_AWD1(ADC_TypeDef *adc) { adc->SR &= ~ADC_SR_AWD; }
 inline void LL_ADC_ClearFlag_EOCS(ADC_TypeDef *adc) { adc->SR &= ~ADC_SR_EOC; }
-inline void LL_ADC_ClearFlag_JEOS(ADC_TypeDef *adc) { adc->SR &= ~ADC_SR_JEOS; }
-inline void LL_ADC_EnableIT_JEOS(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_JEOSIE; }
+inline void LL_ADC_ClearFlag_JEOS(ADC_TypeDef *adc) { adc->SR &= ~ADC_SR_JEOC; }
+inline void LL_ADC_EnableIT_JEOS(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_JEOCIE; }
 inline void LL_ADC_ClearFlag_OVR(ADC_TypeDef *adc) { adc->SR &= ~ADC_SR_OVR; }
 
 inline void LL_ADC_EnableIT_EOCS(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_EOCIE; }
 inline void LL_ADC_EnableIT_OVR(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_OVRIE; }
 inline void LL_ADC_DisableIT_EOCS(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_EOCIE; }
-inline void LL_ADC_DisableIT_JEOS(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_JEOSIE; }
+inline void LL_ADC_DisableIT_JEOS(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_JEOCIE; }
 inline void LL_ADC_EnableIT_AWD1(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_AWDIE; }
 inline void LL_ADC_DisableIT_AWD1(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_AWDIE; }
 inline void LL_ADC_DisableIT_OVR(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_OVRIE; }

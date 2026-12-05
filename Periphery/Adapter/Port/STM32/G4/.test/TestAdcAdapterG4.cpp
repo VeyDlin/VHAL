@@ -41,7 +41,7 @@ void TestInjectedGroupOfTwoFillsRanksInOrder() {
 	ADCAdapterG4 adapter(&regs);
 
 	EXPECT(adapter.ConfigInjectedGroup({ { 3, 1000 }, { 7, 1000 } }) == ResultStatus::ok);
-	EXPECT((regs.JSQR & ADC_JSQR_JL_MASK) == 1U);
+	EXPECT((regs.JSQR & ADC_JSQR_JL_Msk) == 1U);
 	EXPECT(((regs.JSQR >> 9) & 0x1FU) == 3U);
 	EXPECT(((regs.JSQR >> 15) & 0x1FU) == 7U);
 }
@@ -54,7 +54,7 @@ void TestInjectedGroupOfOneFillsFirstSlot() {
 	ADCAdapterG4 adapter(&regs);
 
 	EXPECT(adapter.ConfigInjectedGroup({ { 5, 1000 } }) == ResultStatus::ok);
-	EXPECT((regs.JSQR & ADC_JSQR_JL_MASK) == 0U);
+	EXPECT((regs.JSQR & ADC_JSQR_JL_Msk) == 0U);
 	EXPECT(((regs.JSQR >> 9) & 0x1FU) == 5U);
 }
 
@@ -83,7 +83,8 @@ void TestInjectedStartWithSoftwareTriggerStartsConversion() {
 
 
 
-// An external trigger is armed: its source goes to JSQR JEXTSEL, the edge to JEXTEN, and no software start is made.
+// An external trigger is armed: its source goes to JSQR JEXTSEL, the edge to JEXTEN, and JADSTART is set. RM0440 section 21.4.15
+// says an injected hardware trigger takes effect once JADSTART = 1, and is ignored while JADSTART = 0.
 void TestInjectedStartWithExternalTriggerArmsIt() {
 	ResetCase();
 	ADCAdapterG4 adapter(&regs);
@@ -94,8 +95,8 @@ void TestInjectedStartWithExternalTriggerArmsIt() {
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
 
 	EXPECT(((regs.JSQR >> 2) & 0x1FU) == 3U);
-	EXPECT((regs.JSQR & ADC_JSQR_JEXTEN_MASK) == LL_ADC_INJ_TRIG_EXT_RISING);
-	EXPECT((regs.CR & ADC_CR_JADSTART) == 0U);
+	EXPECT((regs.JSQR & ADC_JSQR_JEXTEN_Msk) == LL_ADC_INJ_TRIG_EXT_RISING);
+	EXPECT((regs.CR & ADC_CR_JADSTART) != 0U);
 }
 
 
@@ -583,6 +584,40 @@ void TestAbortWatchDogLeavesOverrunInterrupt() {
 }
 
 
+// A regular group with an external trigger takes the rising edge in CFGR EXTEN, and the async read sets ADSTART, so the
+// hardware trigger is honoured (RM0440 section 21.4.15).
+void TestRegularExternalTriggerArmsAndAsyncReadStarts() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::ok);
+
+	EXPECT((regs.CFGR & ADC_CFGR_EXTEN_Msk) == LL_ADC_REG_TRIG_EXT_RISING);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+}
+
+
+
+// A software-triggered group clears EXTEN and its async read starts at once.
+void TestRegularSoftwareAsyncReadStartsNow() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::ok);
+
+	EXPECT((regs.CFGR & ADC_CFGR_EXTEN_Msk) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+}
+
+
 } // namespace
 
 
@@ -614,6 +649,8 @@ int main() {
 	TestWatchdogTwoSixBitRoundTrip();
 	TestWatchdogDefaultParametersAreAccepted();
 	TestAbortWatchDogLeavesOverrunInterrupt();
+	TestRegularExternalTriggerArmsAndAsyncReadStarts();
+	TestRegularSoftwareAsyncReadStartsNow();
 	TestSetSamplingEventEnablesAndDisablesInterrupt();
 	TestSamplingInterruptReportsSampling();
 	TestAbortSamplingDisablesInterrupt();

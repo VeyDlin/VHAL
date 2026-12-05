@@ -14,7 +14,7 @@ Enabled by `#define VHAL_STM32_G4_ADC`, which `Periphery/Adapter/Port/STM32/Adap
 
 The channels are written to JSQR in order (RM0440 section 21.7.16): rank 1 is JSQ1, and the length is JL, the group length minus one. The result of the first channel is in JDR1. The sampling time of each channel goes to SMPR when the channel is set.
 
-- `StartInjected()`: with a software trigger it sets JADSTART; with an external trigger it arms the trigger by setting the rising edge in JEXTEN. It enables the end-of-sequence interrupt, so `onInterrupt(Irq::Injected, 0)` runs when the group ends. The interrupt is disabled after the end in single mode, and `AbortInjected()` disables it in any mode. It returns `noInit` before a group is configured.
+- `StartInjected()`: it sets JADSTART for either source. With an external trigger the rising edge is set in JEXTEN first, and the hardware trigger takes effect once JADSTART is set (RM0440 section 21.4.15). A hardware trigger while JADSTART is clear is ignored. It enables the end-of-sequence interrupt, so `onInterrupt(Irq::Injected, 0)` runs when the group ends. The interrupt is disabled after the end in single mode, and `AbortInjected()` disables it in any mode. It returns `noInit` before a group is configured.
 - `ReadInjected(rank)`: returns the JDR of the rank, 1 to 4, as `Result<uint16>`. Any other rank is `invalidParameter`.
 - `ReadInjectedGroup(out)`: enables the ADC if needed, starts the group, waits for its end with the adapter timeout, then copies the result of each rank into `out`. `out` shorter than the group is `invalidParameter`, and the wait ends with `timeout`.
 
@@ -35,6 +35,10 @@ The default `high` of `WatchdogParameters` is `FullScale`, the top of the range 
 ## Sampling Interrupt
 
 `SetSamplingEvent(true)` sets EOSMPIE, the end-of-sampling interrupt enable (RM0440 section 21.4.23). The flag is set at the end of each regular sampling phase, and the interrupt calls `onInterrupt(Irq::Sampling, 0)` and clears the flag. `SetSamplingEvent(false)` clears the enable. `AbortSampling()` clears the enable and the flag.
+
+## Regular trigger
+
+With an external regular trigger the adapter sets the rising edge in EXTEN when the group is configured. The read then sets ADSTART, which arms the trigger, and the conversion starts at the next edge (RM0440 section 21.4.15). A software trigger sets no edge and the read starts the conversion at once.
 
 ## Refused
 

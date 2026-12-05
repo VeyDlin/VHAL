@@ -414,12 +414,6 @@ protected:
 
 		LL_ADC_CommonInitTypeDef initCommon = {
 			.CommonClock = LL_ADC_CLOCK_SYNC_PCLK_DIV4, // TODO: CommonClock!
-
-			#if defined(ADC_MULTIMODE_SUPPORT)
-				.Multimode = LL_ADC_MULTI_INDEPENDENT, // TODO: Multimode!
-				.MultiDMATransfer = LL_ADC_MULTI_REG_DMA_EACH_ADC,
-				.MultiTwoSamplingDelay = LL_ADC_MULTI_TWOSMP_DELAY_5CYCLES // TODO: MultiTwoSamplingDelay!
-			#endif
 		};
 		if(LL_ADC_CommonInit(__LL_ADC_COMMON_INSTANCE(adcHandle), &initCommon) != ErrorStatus::SUCCESS) {
 			return ResultStatus::error;
@@ -458,6 +452,11 @@ protected:
 		};
 		if(LL_ADC_REG_Init(adcHandle, &init) != ErrorStatus::SUCCESS) {
 			return ResultStatus::error;
+		}
+
+		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
+		if (regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
+			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
 		}
 
 		return ResultStatus::ok;
@@ -589,9 +588,8 @@ protected:
 			LL_ADC_EnableIT_OVR(adcHandle);
 			LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_UNLIMITED);
 
-			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
-				LL_ADC_REG_StartConversion(adcHandle);
-			}
+			// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0444 15.3.12).
+			LL_ADC_REG_StartConversion(adcHandle);
 
 			return ResultStatus::ok;
 		}
@@ -601,9 +599,8 @@ protected:
 		LL_ADC_EnableIT_OVR(adcHandle);
 
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
-			LL_ADC_REG_StartConversion(adcHandle);
-		}
+		// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0444 15.3.12).
+		LL_ADC_REG_StartConversion(adcHandle);
 
 		return ResultStatus::ok;
 	}
