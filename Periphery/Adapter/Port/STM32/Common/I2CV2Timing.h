@@ -12,6 +12,10 @@
 //
 // The prescaler is the smallest one that fits the SCL counts in their 8-bit fields, and the first prescaler that meets every
 // condition is taken. A clock where no prescaler meets them has no timing: Compute returns false.
+//
+// Each bound is a count of I2CCLK ticks. Every bound is a rounded quotient of a product by one second (in ticks), so the product is
+// rounded once, here, and the prescaler is then a small integer division. The rounding identities (a ceiling or a floor of a value
+// shifted by an integer) give the same counts as rounding each step, so the values match the loop form of the search.
 struct I2CV2Timing {
 	// The bus limits of one speed, in nanoseconds.
 	struct BusLimits {
@@ -45,50 +49,52 @@ struct I2CV2Timing {
 
 		const BusLimits &limits = speedHz == StandardHz ? StandardLimits : FastLimits;
 
-		std::int64_t f = clockHz;
-		std::int64_t speed = speedHz;
-		std::int64_t d = digitalFilter;
-		std::int64_t tafMin = analogFilter ? analogMinNs : 0;
-		std::int64_t tafMax = analogFilter ? analogMaxNs : 0;
+		const std::int64_t f = clockHz;
+		const std::int64_t speed = speedHz;
+		const std::int64_t tafMin = analogFilter ? analogMinNs : 0;
+		const std::int64_t tafMax = analogFilter ? analogMaxNs : 0;
+		const std::int32_t d = digitalFilter;
 
-		// Times in this function are kept as nanoseconds times the clock in hertz, so one I2CCLK tick is 1e9 of these units.
-		// A count of ticks k with a prescaler tp is k * tp * NsPerSecond against a time t * f.
-		std::int64_t sync = (tafMin * f) / NsPerSecond + d + 2;
+		// The bounds in ticks. The hold and data-valid numerators are positive for the family values (the fall time is longer than
+		// tAF, and tVD;DAT is longer than the rise time and tAF).
+		const std::int32_t sync = static_cast<std::int32_t>(tafMin * f / NsPerSecond) + d + 2;
+		const std::int32_t lowTicks = CeilTicks(limits.lowNs * f);
+		const std::int32_t highTicks = CeilTicks(limits.highNs * f);
+		const std::int32_t holdTicks = CeilTicks((limits.fallNs - tafMin) * f) - (d + 3);
+		const std::int32_t validTicks = static_cast<std::int32_t>((limits.dataValidMaxNs - limits.riseNs - tafMax) * f / NsPerSecond) - (d + 4);
+		const std::int32_t setupTicks = CeilTicks((limits.riseNs + limits.setupNs) * f);
 
-		for(std::int64_t presc = 0; presc <= MaxPrescaler; presc++) {
-			std::int64_t tp = presc + 1;
+		for(std::int32_t presc = 0; presc <= MaxPrescaler; presc++) {
+			const std::int32_t tp = presc + 1;
 
 			// SCLL + 1 and SCLH + 1: the SCL low and high phases, each long enough with its synchronisation.
-			std::int64_t low = CountFor(limits.lowNs * f, sync, tp);
-			std::int64_t high = CountFor(limits.highNs * f, sync, tp);
+			std::int32_t low = CountFor(lowTicks - sync, tp);
+			const std::int32_t high = CountFor(highTicks - sync, tp);
 
 			// The bit rate is at most the speed: the shortest period has at least 1 / speed. The low phase takes the rest.
-			std::int64_t period = (low + high) * tp + 2 * sync;
+			const std::int64_t period = (low + high) * tp + 2 * sync;
 			if(period * speed < f) {
-				low += CeilDivide(f - period * speed, speed * tp);
+				low += CeilDivide(static_cast<std::int32_t>(f - period * speed), static_cast<std::int32_t>(speed * tp));
 			}
 
 			if(low - 1 > MaxCount || high - 1 > MaxCount) {
 				continue;
 			}
 
-			// SDADEL gives the data hold time: at least the fall time less the analog filter and (DNF + 3) ticks, and at most the
-			// data valid time less the rise time, the analog filter and (DNF + 4) ticks. It is in the same units as the period.
-			std::int64_t hold = (limits.fallNs - tafMin) * f - (d + 3) * NsPerSecond;
-			std::int64_t sdadel = CeilDivide(hold, tp * NsPerSecond);
-			std::int64_t valid = (limits.dataValidMaxNs - limits.riseNs - tafMax) * f - (d + 4) * NsPerSecond;
-			if(valid < 0 || sdadel * tp * NsPerSecond > valid || sdadel > MaxDelay) {
+			// SDADEL gives the data hold time, and at most the data valid time. Both are whole steps of tp.
+			const std::int32_t sdadel = CeilDivide(holdTicks, tp);
+			if(sdadel * tp > validTicks || sdadel > MaxDelay) {
 				continue;
 			}
 
 			// SCLDEL gives the data setup time: (SCLDEL + 1) ticks of the prescaler cover the rise time and tSU;DAT.
-			std::int64_t setup = CeilDivide((limits.riseNs + limits.setupNs) * f, tp * NsPerSecond);
-			std::int64_t scldel = setup > 0 ? setup - 1 : 0;
+			const std::int32_t setup = CeilDivide(setupTicks, tp);
+			const std::int32_t scldel = setup > 0 ? setup - 1 : 0;
 			if(scldel > MaxDelay) {
 				continue;
 			}
 
-			timing = static_cast<std::uint32_t>((presc << 28) | (scldel << 20) | (sdadel << 16) | ((high - 1) << 8) | (low - 1));
+			timing = (static_cast<std::uint32_t>(presc) << 28) | (static_cast<std::uint32_t>(scldel) << 20) | (static_cast<std::uint32_t>(sdadel) << 16) | (static_cast<std::uint32_t>(high - 1) << 8) | static_cast<std::uint32_t>(low - 1);
 			return true;
 		}
 
@@ -99,26 +105,32 @@ struct I2CV2Timing {
 
 private:
 	static constexpr std::int64_t NsPerSecond = 1000000000;
-	static constexpr std::int64_t MaxPrescaler = 15;
-	static constexpr std::int64_t MaxCount = 255;
-	static constexpr std::int64_t MaxDelay = 15;
+	static constexpr std::int32_t MaxPrescaler = 15;
+	static constexpr std::int32_t MaxCount = 255;
+	static constexpr std::int32_t MaxDelay = 15;
 
 
 
-	// The smallest count k, at least 1, with (k * tp + sync) ticks covering the wanted time. The wanted time is in the units of
-	// Compute, so it is compared with k * tp * NsPerSecond + sync * NsPerSecond.
-	static std::int64_t CountFor(std::int64_t wanted, std::int64_t sync, std::int64_t tp) {
-		std::int64_t count = CeilDivide(wanted - sync * NsPerSecond, tp * NsPerSecond);
-		return count < 1 ? 1 : count;
+	// The ticks of a nanosecond product (ns times Hz), rounded up. The product is positive.
+	static std::int32_t CeilTicks(std::int64_t nsHz) {
+		return static_cast<std::int32_t>((nsHz + NsPerSecond - 1) / NsPerSecond);
 	}
 
 
 
 	// The quotient rounded up, or 0 for a numerator that is not positive.
-	static std::int64_t CeilDivide(std::int64_t numerator, std::int64_t denominator) {
+	static std::int32_t CeilDivide(std::int32_t numerator, std::int32_t denominator) {
 		if(numerator <= 0) {
 			return 0;
 		}
 		return (numerator + denominator - 1) / denominator;
+	}
+
+
+
+	// The smallest count of prescaler steps, at least 1, that covers the ticks after the synchronisation.
+	static std::int32_t CountFor(std::int32_t ticks, std::int32_t tp) {
+		std::int32_t count = CeilDivide(ticks, tp);
+		return count < 1 ? 1 : count;
 	}
 };

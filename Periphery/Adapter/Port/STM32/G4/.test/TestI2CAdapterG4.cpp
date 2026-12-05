@@ -663,6 +663,90 @@ void TestRmExampleMeetsBusLimits() {
 }
 
 
+// The loop form of the timing search, kept as the reference the closed form of Common/I2CV2Timing.h must match. It tries each
+// prescaler and rounds each step on its own.
+bool ReferenceCompute(std::uint32_t clockHz, std::uint32_t speedHz, bool analogFilter, std::uint32_t analogMinNs, std::uint32_t analogMaxNs, std::uint8_t digitalFilter, std::uint32_t &timing) {
+	const std::int64_t NsPerSecond = 1000000000;
+	const I2CV2BusSpec &limits = speedHz == 100000 ? I2CV2StandardSpec : I2CV2FastSpec;
+	const std::int64_t f = clockHz;
+	const std::int64_t speed = speedHz;
+	const std::int64_t d = digitalFilter;
+	const std::int64_t tafMin = analogFilter ? analogMinNs : 0;
+	const std::int64_t tafMax = analogFilter ? analogMaxNs : 0;
+	auto ceilDiv = [](std::int64_t numerator, std::int64_t denominator) -> std::int64_t {
+		return numerator <= 0 ? 0 : (numerator + denominator - 1) / denominator;
+	};
+	const std::int64_t sync = (tafMin * f) / NsPerSecond + d + 2;
+
+	for(std::int64_t presc = 0; presc <= 15; presc++) {
+		const std::int64_t tp = presc + 1;
+		std::int64_t low = ceilDiv(limits.lowNs * f - sync * NsPerSecond, tp * NsPerSecond);
+		std::int64_t high = ceilDiv(limits.highNs * f - sync * NsPerSecond, tp * NsPerSecond);
+		low = low < 1 ? 1 : low;
+		high = high < 1 ? 1 : high;
+
+		const std::int64_t period = (low + high) * tp + 2 * sync;
+		if(period * speed < f) {
+			low += ceilDiv(f - period * speed, speed * tp);
+		}
+
+		if(low - 1 > 255 || high - 1 > 255) {
+			continue;
+		}
+
+		const std::int64_t hold = (limits.fallNs - tafMin) * f - (d + 3) * NsPerSecond;
+		const std::int64_t sdadel = ceilDiv(hold, tp * NsPerSecond);
+		const std::int64_t valid = (limits.dataValidMaxNs - limits.riseNs - tafMax) * f - (d + 4) * NsPerSecond;
+		if(valid < 0 || sdadel * tp * NsPerSecond > valid || sdadel > 15) {
+			continue;
+		}
+
+		const std::int64_t setup = ceilDiv((limits.riseNs + limits.setupNs) * f, tp * NsPerSecond);
+		const std::int64_t scldel = setup > 0 ? setup - 1 : 0;
+		if(scldel > 15) {
+			continue;
+		}
+
+		timing = static_cast<std::uint32_t>((presc << 28) | (scldel << 20) | (sdadel << 16) | ((high - 1) << 8) | (low - 1));
+		return true;
+	}
+
+	return false;
+}
+
+
+// The closed form gives the same answer as the loop form at every clock from 4 to 170 MHz, for both speeds, the analog filter on and
+// off, every DNF from 0 to 15, and both families' analog filter delays (G4 50 to 90 ns, G0 50 to 260 ns).
+void TestClosedFormEqualsLoopForm() {
+	const std::uint32_t analogMaxValues[2] = { 90, 260 };
+	int compared = 0;
+
+	for(std::uint32_t mhz = 4; mhz <= 170; mhz++) {
+		for(int fast = 0; fast < 2; fast++) {
+			for(int analog = 0; analog < 2; analog++) {
+				for(std::uint32_t maxIndex = 0; maxIndex < 2; maxIndex++) {
+					for(std::uint32_t digital = 0; digital <= 15; digital++) {
+						std::uint32_t speedHz = fast ? 400000U : 100000U;
+						std::uint32_t expected = 0;
+						std::uint32_t actual = 0;
+						bool wanted = ReferenceCompute(mhz * 1000000U, speedHz, analog != 0, 50, analogMaxValues[maxIndex], static_cast<std::uint8_t>(digital), expected);
+						bool got = I2CV2Timing::Compute(mhz * 1000000U, speedHz, analog != 0, 50, analogMaxValues[maxIndex], static_cast<std::uint8_t>(digital), actual);
+						compared++;
+						if(wanted != got || (wanted && expected != actual)) {
+							failureCount++;
+							std::fprintf(stderr, "TestI2CAdapterG4.cpp: %u MHz, %s, analog %d, tAF max %u, digital %u: loop 0x%08X (%d), closed 0x%08X (%d)\n",
+								mhz, fast ? "Fast" : "Standard", analog, analogMaxValues[maxIndex], digital, expected, wanted, actual, got);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	EXPECT(compared == 167 * 2 * 2 * 2 * 16);
+}
+
+
 void TestSixteenMegahertzStandardAndFastAreSupported() {
 	ResetCase();
 	I2CAdapterG4 adapter(&regs, 16000000);
@@ -703,6 +787,7 @@ int main() {
 	TestTimingMeetsBusLimitsAcrossClocks();
 	TestRmExampleMeetsBusLimits();
 	TestSixteenMegahertzStandardAndFastAreSupported();
+	TestClosedFormEqualsLoopForm();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
