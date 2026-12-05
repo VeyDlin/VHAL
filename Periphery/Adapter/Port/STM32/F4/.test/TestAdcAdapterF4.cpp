@@ -304,6 +304,156 @@ void TestAbortInjectedDisablesEndInterrupt() {
 }
 
 
+// The watchdog number is 1: the F4 has one analog watchdog.
+void TestWatchdogRefusesNumberTwo() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(adapter.DisableWatchdog(2) == ResultStatus::invalidParameter);
+}
+
+
+
+// A low threshold above the high threshold is refused.
+void TestWatchdogRefusesLowAboveHigh() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.low = 0x800;
+	parameters.high = 0x100;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+}
+
+
+
+// The thresholds are 12 bits (RM0383 section 11.3.7), so 0x1000 cannot be held and is refused. The default high threshold 0xFFFF
+// is refused for the same reason, so a caller sets high explicitly.
+void TestWatchdogRefusesThresholdAboveTwelveBits() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 0x1000;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	parameters.high = 0xFFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.HTR == 0U);
+}
+
+
+
+// A single channel: the thresholds go to HTR and LTR, the channel to CR1 AWDCH, the single-channel bit is set, and the watchdog
+// and its interrupt are enabled.
+void TestWatchdogSetWritesThresholdsAndSingleChannel() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.channel = 5;
+	parameters.low = 0x100;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 0xE00U);
+	EXPECT(regs.LTR == 0x100U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDCH) == 5U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDSGL) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDIE) != 0U);
+}
+
+
+
+// All channels: the single-channel bit is cleared, so the watchdog guards every regular channel (RM0383 Table 40).
+void TestWatchdogAllChannelsClearsSingleChannelBit() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT((regs.CR1 & ADC_CR1_AWDSGL) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) != 0U);
+}
+
+
+
+// The F4 injects channels 0 to 18 (RM0383 section 11.3.7): channel 19 is refused.
+void TestWatchdogRefusesChannelAboveEighteen() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.channel = 19;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+}
+
+
+
+// The watchdog interrupt calls onInterrupt with the watchdog source and its number, and clears the flag.
+void TestWatchdogInterruptReportsNumber() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	int calls = 0;
+	uint8 seenChannel = 0xFF;
+	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+	});
+
+	regs.SR |= ADC_SR_AWD;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterF4::Irq::Watchdog);
+	EXPECT(seenChannel == 1);
+	EXPECT((regs.SR & ADC_SR_AWD) == 0U);
+}
+
+
+
+// DisableWatchdog turns the watchdog and its interrupt off.
+void TestDisableWatchdogClearsEnableAndInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::ok);
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDIE) == 0U);
+}
+
+
+
+// AbortWatchDog turns the watchdog and its interrupt off as well.
+void TestAbortWatchDogClearsEnableAndInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDIE) == 0U);
+}
+
+
+
 } // namespace
 
 
@@ -325,6 +475,15 @@ int main() {
 	TestReadInjectedGroupTimesOutWhenGroupNeverEnds();
 	TestInjectedInterruptReportsEndAndLeavesRegularDataAlone();
 	TestAbortInjectedDisablesEndInterrupt();
+	TestWatchdogRefusesNumberTwo();
+	TestWatchdogRefusesLowAboveHigh();
+	TestWatchdogRefusesThresholdAboveTwelveBits();
+	TestWatchdogSetWritesThresholdsAndSingleChannel();
+	TestWatchdogAllChannelsClearsSingleChannelBit();
+	TestWatchdogRefusesChannelAboveEighteen();
+	TestWatchdogInterruptReportsNumber();
+	TestDisableWatchdogClearsEnableAndInterrupt();
+	TestAbortWatchDogClearsEnableAndInterrupt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

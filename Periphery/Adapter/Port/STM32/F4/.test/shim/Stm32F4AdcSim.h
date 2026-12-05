@@ -21,6 +21,8 @@ struct ADC_TypeDef {
 	uint32 DR = 0;
 	uint32 JSQR = 0;
 	uint32 JDR[4] = { 0, 0, 0, 0 };
+	uint32 HTR = 0;
+	uint32 LTR = 0;
 };
 
 
@@ -37,6 +39,9 @@ struct ADC_Common_TypeDef {
 #define ADC_CR1_AWDIE    (1U << 6)
 #define ADC_CR1_JEOSIE   (1U << 7)
 #define ADC_CR1_OVRIE    (1U << 26)
+#define ADC_CR1_AWDEN    (1U << 23)
+#define ADC_CR1_AWDSGL   (1U << 9)
+#define ADC_CR1_AWDCH    (0x1FU << 0)
 #define ADC_CR1_EOCIE    (1U << 5)
 #define ADC_SR_AWD       (1U << 0)
 #define ADC_SR_JEOS      (1U << 2)
@@ -256,4 +261,6 @@ inline void LL_ADC_EnableIT_EOCS(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_EOCIE; 
 inline void LL_ADC_EnableIT_OVR(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_OVRIE; }
 inline void LL_ADC_DisableIT_EOCS(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_EOCIE; }
 inline void LL_ADC_DisableIT_JEOS(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_JEOSIE; }
+inline void LL_ADC_EnableIT_AWD1(ADC_TypeDef *adc) { adc->CR1 |= ADC_CR1_AWDIE; }
+inline void LL_ADC_DisableIT_AWD1(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_AWDIE; }
 inline void LL_ADC_DisableIT_OVR(ADC_TypeDef *adc) { adc->CR1 &= ~ADC_CR1_OVRIE; }

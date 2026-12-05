@@ -1,6 +1,6 @@
 # ADCAdapterF4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group and the injected group are supported; the watchdog and calibration are not.
+The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group, the injected group and the analog watchdog 1 are supported; calibration is not.
 
 Header: `#include <Adapter/Port/STM32/F4/ADCAdapterF4.h>`
 
@@ -20,9 +20,10 @@ The BSP does the following before the first `SetParameters()`:
 | `Read<T>()`, `ReadArray<T>()` | Blocking single read, see below. |
 | `ReadAsync<T>()`, `ReadArrayAsync<T>()` | Interrupt-driven read of the regular group. |
 | `AbortRegular()` | Stops the asynchronous regular read. |
-| `IrqHandler()` | Serves the end of a regular conversion, the end of an injected group, and the overrun flag. Each handler runs only when its interrupt is enabled. |
+| `IrqHandler()` | Serves the end of a regular conversion, the end of an injected group, the watchdog and the overrun flag. Each handler runs only when its interrupt is enabled. |
 | `ConfigInjectedGroup()`, `SetInjectedChannel()`, `InjectedInitialization()` | Injected group of up to 4 channels, see below. |
 | `StartInjected()`, `ReadInjected()`, `ReadInjectedGroup()` | Start the group, read one rank, or start and read the whole group, see below. |
+| `SetWatchdog()`, `DisableWatchdog()`, `AbortWatchDog()` | Analog watchdog 1, see below. |
 
 ### Blocking read
 
@@ -48,9 +49,19 @@ The channels are written to JSQR right-aligned (RM0383 section 11.12.12): a grou
 
 The external trigger uses the injected JEXTSEL codes of RM0383 Table 43, which are not the regular codes of `TriggerSource`. Pass those codes as the `TriggerSourceOption` value. The `TriggerSource` struct has the regular codes only.
 
+### Analog watchdog
+
+The F4 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParameters`:
+
+- `number` must be 1; any other number is `invalidParameter`. `DisableWatchdog()` checks the same.
+- `low` must not exceed `high`, and both must fit in 12 bits (RM0383 section 11.3.7). A threshold above `0xFFF` is `invalidParameter`. The default `high` of `0xFFFF` is refused for that reason, so set `high` explicitly.
+- The thresholds are compared before the alignment, so the resolution does not change them.
+- `allChannels` guards every regular channel (CR1 AWDSGL clear). Otherwise `channel` guards one regular channel (AWDCH), and a channel above 18 is `invalidParameter`.
+
+`SetWatchdog()` writes the thresholds, selects the channels, clears the flag and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, 1)`. `DisableWatchdog()` and `AbortWatchDog()` clear the enable, the interrupt and the flag.
+
 ## Not supported
 
 - Calibration: `Calibration()` returns `notSupported`.
-- Watchdog: `AbortWatchDog()` clears the flag, but the watchdog is not configured by this adapter.
 - Sampling and configuration-ready interrupts: `AbortSampling()` and `AbortConfigurationReady()` do nothing.
 - DMA. The asynchronous read is interrupt-driven, one result per interrupt.

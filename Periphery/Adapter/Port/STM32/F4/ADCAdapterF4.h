@@ -13,6 +13,8 @@ protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
 
+	constexpr static uint16 watchdogThresholdMax = 0xFFF;
+
 	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
 	uint8 injectedLength = 0;
 
@@ -70,7 +72,7 @@ public:
 
 
 	virtual void AbortWatchDog() override {
-		LL_ADC_ClearFlag_AWD1(adcHandle);
+		DisableWatchdogUnit();
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
 	}
@@ -83,6 +85,53 @@ public:
 
 	virtual ResultStatus Calibration() override {
 		return ResultStatus::notSupported;
+	}
+
+
+
+
+	// The analog watchdog 1 (RM0383 section 11.3.7). The thresholds are 12 bits, compared before the alignment, so the resolution
+	// does not change them. CR1 AWDSGL selects one channel (AWDCH) or all regular channels (Table 40), AWDEN enables the watchdog,
+	// and AWDIE enables its interrupt.
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if (val.number != 1) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (val.low > val.high || val.high > watchdogThresholdMax) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!val.allChannels && val.channel > 18) {
+			return ResultStatus::invalidParameter;
+		}
+
+		adcHandle->HTR = val.high;
+		adcHandle->LTR = val.low;
+
+		uint32 cr1 = adcHandle->CR1 & ~(ADC_CR1_AWDEN | ADC_CR1_AWDSGL | ADC_CR1_AWDCH);
+		cr1 |= ADC_CR1_AWDEN;
+		if (!val.allChannels) {
+			cr1 |= ADC_CR1_AWDSGL | static_cast<uint32>(val.channel);
+		}
+		adcHandle->CR1 = cr1;
+
+		LL_ADC_ClearFlag_AWD1(adcHandle);
+		LL_ADC_EnableIT_AWD1(adcHandle);
+
+		return ResultStatus::ok;
+	}
+
+
+
+
+	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if (number != 1) {
+			return ResultStatus::invalidParameter;
+		}
+
+		DisableWatchdogUnit();
+		return ResultStatus::ok;
 	}
 
 
@@ -217,7 +266,7 @@ protected:
 
 		state = ResultStatus::ready;
 
-		CallInterrupt(Irq::Watchdog);
+		CallInterrupt(Irq::Watchdog, 1);
 	}
 
 
@@ -465,6 +514,15 @@ protected:
 
 
 private:
+	// Clears the watchdog enable and its interrupt, then the flag.
+	void DisableWatchdogUnit() {
+		adcHandle->CR1 &= ~ADC_CR1_AWDEN;
+		LL_ADC_DisableIT_AWD1(adcHandle);
+		LL_ADC_ClearFlag_AWD1(adcHandle);
+	}
+
+
+
 	// Starts the group and clears its end flag. The software start uses JSWSTART; an external trigger has its edge set, which arms it.
 	ResultStatus ArmInjected() {
 		if (!LL_ADC_IsEnabled(adcHandle)) {

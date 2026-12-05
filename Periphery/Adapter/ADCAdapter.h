@@ -62,6 +62,17 @@ public:
 	};
 
 
+	// Analog watchdog. number selects the watchdog (1 to 3, or 1 on a port with one). allChannels guards every channel;
+	// otherwise channel is the one guarded. low and high are the thresholds, which must be exact on the watchdog.
+	struct WatchdogParameters {
+		uint8 number = 1;
+		bool allChannels = false;
+		uint8 channel = 0;
+		uint16 low = 0;
+		uint16 high = 0xFFFF;
+	};
+
+
 
 protected:
 	HandleType *adcHandle = nullptr;
@@ -218,6 +229,19 @@ public:
 	// Starts the injected group, waits for its end within the timeout, then copies the result of each rank into out.
 	// out must hold at least as many results as the group has channels.
 	virtual ResultStatus ReadInjectedGroup(std::span<uint16>) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Sets the thresholds and the channels of one analog watchdog, clears its flag, and enables it and its interrupt. The
+	// interrupt calls onInterrupt(Irq::Watchdog, number).
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Disables one analog watchdog and its interrupt.
+	virtual ResultStatus DisableWatchdog(uint8) {
 		return ResultStatus::notSupported;
 	}
 
