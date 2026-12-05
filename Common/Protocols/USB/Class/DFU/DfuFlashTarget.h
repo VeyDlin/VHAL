@@ -20,8 +20,8 @@
 // region with errTARGET, before anything is erased: a page that runs past the region would erase memory that is not the region's.
 //
 // The adapter is a template argument and only its methods are used: Unlock(key1, key2), Lock(), PageErase(uint8*), WriteData(uint32*,
-// const void*, size_t), Read(uint8*) returning a Result of the byte. The FLASHAdapter of the family satisfies this; the host tests
-// use a fake with the same methods. Begin() and Read() run in interrupt context, so the reads must not wait.
+// const void*, size_t), Read(const uint8*, std::span<uint8>) returning a ResultStatus. The FLASHAdapter of the family satisfies this;
+// the host tests use a fake with the same methods. Begin() and Read() run in interrupt context, so the reads must not wait.
 template<typename FlashType>
 class DfuFlashTarget : public IDfuTarget {
 public:
@@ -101,12 +101,13 @@ public:
 	Result<uint32> Read(uint32 offset, std::span<uint8> data) override {
 		uint32 count = 0;
 		while (count < data.size() && offset + count < regionSize) {
-			Result<uint8> value = flash.Read(regionStart + offset + count);
-			if (!value.IsOk()) {
-				return Result<uint32>(Err<ResultStatus>(value.Error()));
+			uint8 value = 0;
+			ResultStatus status = ReadByte(offset + count, value);
+			if (status != ResultStatus::ok) {
+				return Result<uint32>(Err<ResultStatus>(status));
 			}
 
-			data[count] = value.Value();
+			data[count] = value;
 			count++;
 		}
 
@@ -142,6 +143,13 @@ public:
 
 
 private:
+	// Reads the byte at a region offset through the adapter's span read. One byte per call, so the adapter is asked as often as the
+	// target has always asked it.
+	ResultStatus ReadByte(uint32 offset, uint8& value) {
+		return flash.Read(regionStart + offset, std::span<uint8>(&value, 1));
+	}
+
+
 	// Takes the bytes of a block into the units, programming each full unit. The caller holds the flash unlocked.
 	DfuStatus WriteBytes(std::span<const uint8> data) {
 		for (uint8 value : data) {
@@ -183,8 +191,8 @@ private:
 		}
 
 		for (std::size_t index = 0; index < WriteUnit; index++) {
-			Result<uint8> readBack = flash.Read(regionStart + address + index);
-			if (!readBack.IsOk() || readBack.Value() != bytes[index]) {
+			uint8 readBack = 0;
+			if (ReadByte(address + static_cast<uint32>(index), readBack) != ResultStatus::ok || readBack != bytes[index]) {
 				return DfuStatus::errVERIFY;
 			}
 		}
@@ -205,8 +213,8 @@ private:
 		}
 
 		for (uint32 index = 0; index < pageSize; index++) {
-			Result<uint8> value = flash.Read(regionStart + pageOffset + index);
-			if (!value.IsOk() || value.Value() != 0xFF) {
+			uint8 value = 0;
+			if (ReadByte(pageOffset + index, value) != ResultStatus::ok || value != 0xFF) {
 				return DfuStatus::errCHECK_ERASED;
 			}
 		}

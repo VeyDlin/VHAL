@@ -38,8 +38,12 @@ public:
 		return ResultStatus::ok;
 	}
 
-	Result<uint8> Read(uint8 *address) override {
-		return *address;
+	ResultStatus Read(const uint8 *address, std::span<uint8> data) override {
+		for (size_t index = 0; index < data.size(); index++) {
+			data[index] = address[index];
+		}
+
+		return ResultStatus::ok;
 	}
 
 	ResultStatus WriteData(uint32 *address, const void *data, size_t size) override {

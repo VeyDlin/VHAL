@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 
@@ -67,14 +68,18 @@ public:
 	}
 
 
-	Result<uint8> Read(uint8* address) {
+	ResultStatus Read(const uint8* address, std::span<uint8> data) {
 		uintptr_t value = reinterpret_cast<uintptr_t>(address);
 
-		if (value < base || value - base >= memory.size()) {
+		if (value < base || value - base + data.size() > memory.size()) {
 			return ResultStatus::badAddress;
 		}
 
-		return memory[value - base];
+		for (std::size_t index = 0; index < data.size(); index++) {
+			data[index] = memory[value - base + index];
+		}
+
+		return ResultStatus::ok;
 	}
 
 

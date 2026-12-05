@@ -28,6 +28,20 @@ vhal_test(
   LIBS
     -pthread)
 
+# The FLASH adapter on its register model (shim/Stm32G0FlashSim.h). The model's own header comes first in the shim folder.
+vhal_test(
+  GLOB TestFlash*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
 # Host tests of the STM32 G0 I2C adapter, built with optimisation and linked with the threads library. The G0 I2C runs on the G4
 # register model (the same I2C v2 peripheral), so the G4 shim comes after the G0 shim, and the F4 shim after it for the tick (SimTick.h).
 
