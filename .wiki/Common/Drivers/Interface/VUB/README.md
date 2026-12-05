@@ -306,6 +306,8 @@ application go, and then the bulk packets. In any other chain the layers' packet
 application and from the layers' `Process`) go ahead of bulk packets. A layer that makes bulk packets (`makesBulk`) is asked for its next
 packet through `Next` only when the link is free and no control packet waits. The stack asks the layers in chain order and takes the first
 one that has data. The packet from `Next` is complete at the layer's level: the layer added its own header, and the blocks below add theirs.
+On a chain with an address block the pulled slot keeps the peer of a packet that a block below its producer refused as busy, so the
+packet is offered again to the same peer; a chain without an address block keeps no peer byte.
 
 ## Link state
 
@@ -1458,7 +1460,9 @@ taken: the sender sends it again. `messageTooLong` and `noConnection` (under `Fa
 `StageQueue(packets)` sets the size of the staging ring. It is 0 by default: a concurrent stack without `StageQueue(n)` has no staging ring
 and no code for one, its layers still get the concurrent flag, and its `Send` does not compile. The ring takes the largest payload
 (`MaxPayload`) per packet, so its RAM is `(packets + 1) * (MaxPayload() + 3) + 4` bytes, rounded up to an even count. A stack without
-`Concurrent()` has no staging ring, and no code for it.
+`Concurrent()` has no staging ring, and no code for it. On a chain with an address block the ring also keeps one byte per staged slot
+for the peer the send named, so a staged packet reaches its own peer after `Process` moves it on; a chain without an address block
+keeps no peer byte.
 
 A layer that guards its own shared state the same way declares an options member `bool concurrent = false`, with a `Step` and
 `Configured` (see Two ways to take options). The stack sets the member from `Concurrent()`, and the layer reads it as a constant:

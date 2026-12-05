@@ -56,7 +56,7 @@ concept ResendsWanted = requires {
 template<std::size_t Index, typename Chain>
 constexpr typename std::tuple_element_t<Index, typename Chain::Tuple>::OptionsType WiredOptionsOf(const Chain& chain) {
 	using Entry = std::tuple_element_t<Index, typename Chain::Tuple>;
-	typename Entry::OptionsType value = ListAt<Index>(chain.entries).options;
+	typename Entry::OptionsType value = EntryAt<Index>(chain.entries).options;
 	if constexpr (Entry::kind == BlockKind::layer && HasOwnerBelowMember<decltype(value)>) {
 		if constexpr (Index + 1 < std::tuple_size_v<typename Chain::Tuple>) {
 			using Below = std::tuple_element_t<Index + 1, typename Chain::Tuple>;

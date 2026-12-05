@@ -77,6 +77,7 @@ set(vubPlainTests
   TestVubPortBuilder.cpp
   TestVubPortChain.cpp
   TestVubStackPorts.cpp
+  TestVubStagedPeer.cpp
   TestVubBuilder.cpp
   TestVubBulkLink.cpp
   TestVubCdcLink.cpp

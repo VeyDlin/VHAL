@@ -294,6 +294,10 @@ public:
 	// type it was given, so a peer is not cut off by a copy into a Meta.
 	static constexpr bool hasAddress = Builder::AddressCount() > 0;
 	using MetaType = std::conditional_t<hasAddress, AddressMeta, Meta>;
+	// The bytes the stack keeps for the peer of a packet that waits at the top: one per staged slot and one for the pulled slot. A chain
+	// without an address block keeps none.
+	static constexpr std::size_t stagedPeerBytes = (hasAddress && stageQueued) ? stageCapacity : 0;
+	static constexpr std::size_t pulledPeerBytes = (hasAddress && hasBulk) ? 1 : 0;
 	// The index of the address block (count when the chain has none), and the receive handler of a chain with one.
 	static constexpr std::size_t addressIndex = Builder::AddressIndex();
 	// The no-peer index of the address block: the block's Expire returns it when no peer is freed.
@@ -758,9 +762,15 @@ public:
 
 
 private:
+	// A byte the stack keeps for the peer of a packet that waits above the address block. A chain without an address block has none.
+	struct PeerValue {
+		uint8 value = 0;
+	};
+
+
 	// The bulk slot of the stack holds one packet at a time: the held packet, which waits for the link in the held buffer, or a pulled packet,
-	// which a block below its producer refused as busy and which stays in the pulled buffer. The pulled packet keeps its length and flags
-	// here, and the slot holds pulledSlot plus the index of its producer, so the packet is offered again at its producer.
+	// which a block below its producer refused as busy and which stays in the pulled buffer. The pulled packet keeps its length, flags and
+	// peer here, and the slot holds pulledSlot plus the index of its producer, so the packet is offered again at its producer.
 	struct HeldState {
 		static constexpr uint8 emptySlot = 0;
 		static constexpr uint8 heldSlot = 1;
@@ -770,12 +780,21 @@ private:
 		uint16 length = 0;
 		uint8 flags = 0;
 		uint8 slot = emptySlot;
+		[[no_unique_address]] State<hasAddress, PeerValue, 15> peer;
 	};
 
 
 	// The bits of the layers whose send from their Process was refused as busy, until each layer's next Process (see layerHolds).
 	struct HoldState {
 		HoldMask busy = 0;
+	};
+
+
+	// The peer of each packet in the staging ring, in the order the ring holds them. The array exists only on an addressed concurrent
+	// stack: a chain without an address block stores no peer.
+	struct StagePeers {
+		std::array<uint8, stageCapacity> peers{};
+		uint16 head = 0;
 	};
 
 
@@ -799,6 +818,7 @@ private:
 	// the serialization. The staging queue is written by any task inside StageSend's critical section, and read inside its own.
 	[[no_unique_address]] std::conditional_t<hopMembers && sendQueued, PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>, Disabled<8>> control;
 	[[no_unique_address]] std::conditional_t<stageQueued, PacketQueue<stageBytes, stageCapacity, Policy, RingAccess::callerLocked>, Disabled<16>> staged;
+	[[no_unique_address]] State<hasAddress && stageQueued, StagePeers, 16> stagePeers;
 	[[no_unique_address]] std::conditional_t<
 		peersReport && sendQueued,
 		PacketQueue<packetBytes, sendCapacity, Policy, RingAccess::callerLocked>,
@@ -1509,7 +1529,15 @@ private:
 			}
 		}
 
-		return staged.Push(payload, meta.flags);
+		ResultStatus status = staged.Push(payload, meta.flags);
+		if constexpr (hasAddress && stageQueued) {
+			if (status == ResultStatus::ok) {
+				uint32 slot = (static_cast<uint32>(stagePeers.Get().head) + staged.Count() - 1) % stageCapacity;
+				stagePeers.Get().peers[slot] = PeerArgFrom(meta);
+			}
+		}
+
+		return status;
 	}
 
 
@@ -1520,7 +1548,8 @@ private:
 	void DrainStaged([[maybe_unused]] uint32 now) {
 		std::span<const uint8> packet;
 		uint8 flags = 0;
-		while (StagedFront(packet, flags)) {
+		uint8 peer = 0;
+		while (StagedFront(packet, flags, peer)) {
 			if (LayerHolding()) {
 				return;
 			}
@@ -1561,6 +1590,10 @@ private:
 
 			MetaType meta{};
 			meta.flags = flags;
+			if constexpr (hasAddress) {
+				meta.peer = peer;
+			}
+
 			if (SendFrom<0>(packet, meta, Lane::control, false) == ResultStatus::busy) {
 				return;
 			}
@@ -1572,18 +1605,31 @@ private:
 
 	// The oldest staged packet, without taking it out. Its bytes stay valid until StagedPop: a slot that is held is not written by Send.
 	// The read of the indexes is in a short critical section, since another task's push writes the head.
-	bool StagedFront(std::span<const uint8>& packet, uint8& flags) {
+	bool StagedFront(std::span<const uint8>& packet, uint8& flags, uint8& peer) {
 		System::CriticalSection(true);
 		bool found = staged.Front(packet, flags) == ResultStatus::ok;
+		if constexpr (hasAddress && stageQueued) {
+			if (found) {
+				peer = stagePeers.Get().peers[stagePeers.Get().head];
+			}
+		} else {
+			(void)peer;
+		}
+
 		System::CriticalSection(false);
 		return found;
 	}
 
 
-	// Drops the oldest staged packet, in a short critical section: the tail is one of the indexes a push reads.
+	// Drops the oldest staged packet, in a short critical section: the tail is one of the indexes a push reads. The peer ring advances
+	// with it.
 	void StagedPop() {
 		System::CriticalSection(true);
 		staged.Pop();
+		if constexpr (hasAddress && stageQueued) {
+			stagePeers.Get().head = static_cast<uint16>((static_cast<uint32>(stagePeers.Get().head) + 1) % stageCapacity);
+		}
+
 		System::CriticalSection(false);
 	}
 
@@ -2828,6 +2874,10 @@ private:
 								HeldState& waiting = HopOf<Port>().heldState.Get();
 								waiting.length = static_cast<uint16>(produced.Value());
 								waiting.flags = meta.flags;
+								if constexpr (hasAddress) {
+									waiting.peer.Get().value = meta.peer;
+								}
+
 								waiting.slot = static_cast<uint8>(HeldState::pulledSlot + Index);
 								return 0;
 							}
@@ -2855,6 +2905,10 @@ private:
 		HeldState& waiting = HopOf<Port>().heldState.Get();
 		MetaType meta{};
 		meta.flags = waiting.flags;
+		if constexpr (hasAddress) {
+			meta.peer = waiting.peer.Get().value;
+		}
+
 		ResultStatus status = SendFrom<Index + 1>(HopOf<Port>().pulled.Span().first(waiting.length), meta, Lane::bulk, false);
 		if (status == ResultStatus::busy) {
 			return 0;

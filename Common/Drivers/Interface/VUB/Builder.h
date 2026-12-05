@@ -4,6 +4,7 @@
 #include <Drivers/Interface/VUB/LinkState.h>
 #include <Drivers/Interface/VUB/LinkTraits.h>
 #include <Drivers/Interface/VUB/Meta.h>
+#include <Utilities/CompileTime/FlatList.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
@@ -356,80 +357,13 @@ constexpr LinkTraits TraitsOf() {
 }
 
 
-// The entries of a chain as a recursive value list, in the style of RegisterViewList. A std::tuple inside a constant value that is made
+// The entries of a chain as a flat value list, from Common/Utilities/CompileTime. A std::tuple inside a constant value that is made
 // through a function pointer (the Make of Stack) does not compile with the current GCC, so the constant part of the builder uses this
-// list, and only the run-time storage of the stack is a std::tuple.
-template<typename... Entries>
-struct List {
-};
-
-
-template<typename Head, typename... Tail>
-struct List<Head, Tail...> {
-	Head head;
-	List<Tail...> tail;
-};
-
-
-// The list with entry added at the end.
-template<typename Entry>
-constexpr List<Entry> ListAppend(const List<>&, const Entry& entry) {
-	return List<Entry>{entry, List<>{}};
-}
-
-
-template<typename Head, typename... Tail, typename Entry>
-constexpr List<Head, Tail..., Entry> ListAppend(const List<Head, Tail...>& list, const Entry& entry) {
-	return List<Head, Tail..., Entry>{list.head, ListAppend(list.tail, entry)};
-}
-
-
-// The type and access of entry I of a list.
-template<std::size_t Index, typename List>
-struct Nth;
-
-
-template<typename Head, typename... Tail>
-struct Nth<0, List<Head, Tail...>> {
-	using type = Head;
-
-
-	static constexpr Head& Of(List<Head, Tail...>& list) {
-		return list.head;
-	}
-
-
-	static constexpr const Head& Of(const List<Head, Tail...>& list) {
-		return list.head;
-	}
-};
-
-
-template<std::size_t Index, typename Head, typename... Tail>
-struct Nth<Index, List<Head, Tail...>> {
-	using type = typename Nth<Index - 1, List<Tail...>>::type;
-
-
-	static constexpr type& Of(List<Head, Tail...>& list) {
-		return Nth<Index - 1, List<Tail...>>::Of(list.tail);
-	}
-
-
-	static constexpr const type& Of(const List<Head, Tail...>& list) {
-		return Nth<Index - 1, List<Tail...>>::Of(list.tail);
-	}
-};
-
-
+// list, and only the run-time storage of the stack is a std::tuple. The flat list indexes any entry in a constant depth, so a long
+// chain of ports does not nest its compile-time calls.
 template<std::size_t Index, typename... Entries>
-constexpr const typename Nth<Index, List<Entries...>>::type& ListAt(const List<Entries...>& list) {
-	return Nth<Index, List<Entries...>>::Of(list);
-}
-
-
-template<std::size_t Index, typename... Entries>
-constexpr typename Nth<Index, List<Entries...>>::type& ListAt(List<Entries...>& list) {
-	return Nth<Index, List<Entries...>>::Of(list);
+constexpr const typename FlatNth<Index, FlatList<Entries...>>::type& EntryAt(const FlatList<Entries...>& list) {
+	return FlatNth<Index, FlatList<Entries...>>::Of(list);
 }
 
 
@@ -557,14 +491,14 @@ public:
 	using BuilderAfter = typename StepOf<Block, Builder<Policy, Entries..., Entry>>::type;
 
 
-	List<Entries...> entries;
+	FlatList<Entries...> entries;
 	Settings settings;
 
 
 	constexpr Builder() = default;
 
 
-	constexpr Builder(List<Entries...> list, Settings values) : entries(list), settings(values) {
+	constexpr Builder(FlatList<Entries...> list, Settings values) : entries(list), settings(values) {
 	}
 
 
@@ -831,7 +765,7 @@ public:
 
 	constexpr typename LastEntry::OptionsType LastOptions() const {
 		if constexpr (count > 0) {
-			return ListAt<count - 1>(entries).options;
+			return EntryAt<count - 1>(entries).options;
 		} else {
 			Require<"VUB: LastOptions() needs a block before it">(false);
 			return {};
@@ -843,8 +777,11 @@ public:
 	template<typename Options>
 	constexpr Builder WithLastOptions(const Options& value) const {
 		if constexpr (count > 0 && std::is_same_v<typename LastEntry::OptionsType, Options>) {
+			using Last = typename FlatNth<count - 1, FlatList<Entries...>>::type;
+			Last last = EntryAt<count - 1>(entries);
+			last.options = value;
 			Builder next = *this;
-			ListAt<count - 1>(next.entries).options = value;
+			next.entries = FlatListReplaceLast(entries, last);
 			return next;
 		} else {
 			Require<"VUB: WithLastOptions() needs a block before it, with options of the same type">(false);
@@ -1354,10 +1291,6 @@ public:
 			AddressCount() == 0 || values.receiveFn == nullptr);
 		Require<"VUB: a chain without an address block takes the handler OnReceive<&Fn>(const Meta&, span)">(
 			AddressCount() > 0 || values.addressReceiveFn == nullptr);
-		Require<"VUB: a concurrent stack with an address block is not built yet: its staged packets carry no peer">(
-			AddressCount() == 0 || !values.concurrent);
-		Require<"VUB: a layer that makes bulk packets is not built with an address block yet: its held packet carries no peer">(
-			AddressCount() == 0 || BulkCount() == 0);
 		if constexpr (count > 0 && ports == 0) {
 			Require<"VUB: the link must be the last block of the chain">(kinds[count - 1] == BlockKind::link);
 		}
@@ -1453,7 +1386,7 @@ private:
 
 	template<typename Entry>
 	constexpr Builder<Policy, Entries..., Entry> Append(Entry entry) const {
-		return Builder<Policy, Entries..., Entry>(ListAppend(entries, entry), settings);
+		return Builder<Policy, Entries..., Entry>(FlatListAppend(entries, entry), settings);
 	}
 
 
