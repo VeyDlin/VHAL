@@ -16,8 +16,11 @@
 
 namespace {
 
+using HeapString = Memory::String<0, Memory::FromHeap<>>;
+
 // True when s holds exactly the text, with its terminator in place.
-bool TextIs(const Memory::String<>& s, const char* text) {
+template <std::size_t Capacity, typename Policy>
+bool TextIs(const Memory::String<Capacity, Policy>& s, const char* text) {
 	const std::size_t expectedLength = std::strlen(text);
 	if (s.Length() != expectedLength) {
 		return false;
@@ -37,11 +40,11 @@ void SubstrUsesOutputAllocatorWhenSourceRefuses() {
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator sourceAlloc(inner);
 	MallocAllocator outAlloc;
-	Memory::String<> s("abcdef", &sourceAlloc);
-	Memory::String<> out(&outAlloc);
+	HeapString s("abcdef", &sourceAlloc);
+	HeapString out(&outAlloc);
 
 	sourceAlloc.refusing = true;
-	VHAL_CHECK(s.Substr(1, out, 3));
+	VHAL_CHECK_EQ(s.Substr(1, out, 3), ResultStatus::ok);
 	VHAL_CHECK(TextIs(out, "bcd"));
 }
 
@@ -51,15 +54,15 @@ void SubstrIntoOutputWithoutAllocatorUsesSourceAllocator() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("abcdef", &alloc);
-	Memory::String<> out;
+	HeapString s("abcdef", &alloc);
+	HeapString out;
 
 	alloc.refusing = true;
-	VHAL_CHECK(!s.Substr(1, out, 3));
+	VHAL_CHECK(s.Substr(1, out, 3) != ResultStatus::ok);
 	VHAL_CHECK(out.Empty());
 
 	alloc.refusing = false;
-	VHAL_CHECK(s.Substr(1, out, 3));
+	VHAL_CHECK_EQ(s.Substr(1, out, 3), ResultStatus::ok);
 	VHAL_CHECK(TextIs(out, "bcd"));
 }
 
@@ -70,11 +73,11 @@ void SubstrRefusedKeepsOutputText() {
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator outAlloc(inner);
 	MallocAllocator sourceAlloc;
-	Memory::String<> s("abcdef", &sourceAlloc);
-	Memory::String<> out("xyz", &outAlloc);
+	HeapString s("abcdef", &sourceAlloc);
+	HeapString out("xyz", &outAlloc);
 
 	outAlloc.refusing = true;
-	VHAL_CHECK(!s.Substr(1, out, 3));
+	VHAL_CHECK(s.Substr(1, out, 3) != ResultStatus::ok);
 	VHAL_CHECK(TextIs(out, "xyz"));
 	VHAL_CHECK(TextIs(s, "abcdef"));
 }
@@ -82,9 +85,9 @@ void SubstrRefusedKeepsOutputText() {
 
 void SubstrIntoItselfWithWorkingAllocator() {
 	MallocAllocator heap;
-	Memory::String<> s("abcdef", &heap);
+	HeapString s("abcdef", &heap);
 
-	VHAL_CHECK(s.Substr(2, s, 3));
+	VHAL_CHECK_EQ(s.Substr(2, s, 3), ResultStatus::ok);
 	VHAL_CHECK(TextIs(s, "cde"));
 }
 
@@ -94,19 +97,27 @@ void AppendOwnPartRefusedKeepsText() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("abcdef", &alloc);
+	HeapString s("abcdef", &alloc);
+
+	// The offset is volatile so that the compiler does not fold the source into the empty-text literal of Data() and warn about a
+	// read past it; the string holds six characters.
+	volatile std::size_t offset = 1;
+	const char* part = s.Data() + offset;
+	VHAL_CHECK(*part == 'b');
 
 	alloc.refusing = true;
-	VHAL_CHECK(!s.Append(s.Data() + 1));
+	VHAL_CHECK(s.Append(part) != ResultStatus::ok);
 	VHAL_CHECK(TextIs(s, "abcdef"));
 }
 
 
 void InsertOwnPartWithWorkingAllocator() {
 	MallocAllocator heap;
-	Memory::String<> s("abcdef", &heap);
+	HeapString s("abcdef", &heap);
 
-	VHAL_CHECK(s.Insert(0, s.Data() + 4));
+	char* part = s.At(4);
+	VHAL_CHECK(part != nullptr);
+	VHAL_CHECK_EQ(s.Insert(0, part), ResultStatus::ok);
 	VHAL_CHECK(TextIs(s, "efabcdef"));
 }
 

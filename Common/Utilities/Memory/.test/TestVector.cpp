@@ -18,9 +18,9 @@ void VectorUsesOnlyItsAllocator() {
 	SimRecordingAllocator recording(adapter);
 
 	{
-		Memory::Vector<int> v(&recording);
+		Memory::Vector<int, 0, Memory::FromHeap<>> v(&recording);
 		for (int i = 0; i < 40; i++) {
-			SIM_CHECK(v.PushBack(i));
+			SIM_CHECK(v.PushBack(i) == ResultStatus::ok);
 		}
 		SIM_CHECK(v.Size() == 40);
 		SIM_CHECK(v[39] == 39);
@@ -34,43 +34,50 @@ void VectorUsesOnlyItsAllocator() {
 
 // A Vector with no allocator cannot make a buffer. Every growing operation refuses and leaves the vector empty.
 void VectorWithoutAllocatorRefuses() {
-	Memory::Vector<int> v;
-	SIM_CHECK(!v.PushBack(1));
+	Memory::Vector<int, 0, Memory::FromHeap<>> v;
+	SIM_CHECK(v.PushBack(1) == ResultStatus::notReady);
 	SIM_CHECK(v.EmplaceBack(2) == nullptr);
-	SIM_CHECK(!v.Reserve(4));
-	SIM_CHECK(!v.Resize(3));
-	SIM_CHECK(!v.Insert(0, 5));
+	SIM_CHECK(v.Reserve(4) == ResultStatus::notReady);
+	SIM_CHECK(v.Resize(3) == ResultStatus::notReady);
+	SIM_CHECK(v.Insert(0, 5) == ResultStatus::notReady);
 	SIM_CHECK(v.Size() == 0);
 	SIM_CHECK(v.Capacity() == 0);
+	SIM_CHECK(!v.Ready());
 
-	Memory::Vector<int> copy(v);
+	Memory::Vector<int, 0, Memory::FromHeap<>> copy(v);
 	SIM_CHECK(copy.Empty());
-	SIM_CHECK(copy.Assign(v));
+	SIM_CHECK(copy.Assign(v) == ResultStatus::ok);
 
-	Memory::Vector<int> assigned;
+	Memory::Vector<int, 0, Memory::FromHeap<>> assigned;
 	assigned = v;
 	SIM_CHECK(assigned.Empty());
 }
 
-// Front and Back of a container that can be empty return a pointer, which is null when the container is empty.
+// Front, Back and At of a container that can be empty return a pointer, which is null when the container is empty or the index is
+// past the end.
 void VectorAccessorsOnEmptyReturnNull() {
 	static uint8_t buffer[256];
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> adapter(heap);
 
-	Memory::Vector<int> empty(&adapter);
+	Memory::Vector<int, 0, Memory::FromHeap<>> empty(&adapter);
 	SIM_CHECK(empty.Front() == nullptr);
 	SIM_CHECK(empty.Back() == nullptr);
+	SIM_CHECK(empty.At(0) == nullptr);
 
-	const Memory::Vector<int>& constEmpty = empty;
+	const Memory::Vector<int, 0, Memory::FromHeap<>>& constEmpty = empty;
 	SIM_CHECK(constEmpty.Front() == nullptr);
 	SIM_CHECK(constEmpty.Back() == nullptr);
+	SIM_CHECK(constEmpty.At(0) == nullptr);
 
-	Memory::Vector<int> filled(&adapter);
-	SIM_CHECK(filled.PushBack(1));
-	SIM_CHECK(filled.PushBack(2));
+	Memory::Vector<int, 0, Memory::FromHeap<>> filled(&adapter);
+	SIM_CHECK(filled.PushBack(1) == ResultStatus::ok);
+	SIM_CHECK(filled.PushBack(2) == ResultStatus::ok);
 	SIM_CHECK(*filled.Front() == 1);
 	SIM_CHECK(*filled.Back() == 2);
+	SIM_CHECK(filled.At(0) != nullptr);
+	SIM_CHECK(*filled.At(1) == 2);
+	SIM_CHECK(filled.At(2) == nullptr);
 }
 
 // A capacity whose byte count does not fit in size_t is refused. The vector keeps its elements and capacity.
@@ -78,12 +85,12 @@ void VectorRefusesCapacityThatOverflows() {
 	static uint8_t buffer[2048];
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> adapter(heap);
-	Memory::Vector<int> v(&adapter);
-	SIM_CHECK(v.PushBack(5));
+	Memory::Vector<int, 0, Memory::FromHeap<>> v(&adapter);
+	SIM_CHECK(v.PushBack(5) == ResultStatus::ok);
 
 	const std::size_t maxSize = std::numeric_limits<std::size_t>::max();
-	SIM_CHECK(!v.Reserve(maxSize / 4));
-	SIM_CHECK(!v.Resize(maxSize / 2));
+	SIM_CHECK(v.Reserve(maxSize / 4) != ResultStatus::ok);
+	SIM_CHECK(v.Resize(maxSize / 2) != ResultStatus::ok);
 	SIM_CHECK(v.Capacity() == 4);
 	SIM_CHECK(v.Size() == 1);
 	SIM_CHECK(v[0] == 5);
@@ -96,9 +103,9 @@ void PushFromOwnElementAcrossGrowth() {
 	static uint8_t buffer[2048];
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> adapter(heap);
-	Memory::Vector<int> v(&adapter);
+	Memory::Vector<int, 0, Memory::FromHeap<>> v(&adapter);
 	for (int i = 1; i <= 4; i++) {
-		SIM_CHECK(v.PushBack(i));
+		SIM_CHECK(v.PushBack(i) == ResultStatus::ok);
 	}
 
 	int* added = v.EmplaceBack(v[0]);
@@ -107,18 +114,19 @@ void PushFromOwnElementAcrossGrowth() {
 	SIM_CHECK(*added == 1);
 
 	for (int i = 0; i < 3; i++) {
-		SIM_CHECK(v.PushBack(10 + i));
+		SIM_CHECK(v.PushBack(10 + i) == ResultStatus::ok);
 	}
 	SIM_CHECK(v.Size() == 8);
-	SIM_CHECK(v.PushBack(std::move(v[1])));
+	SIM_CHECK(v.PushBack(std::move(v[1])) == ResultStatus::ok);
 	SIM_CHECK(v.Size() == 9);
 	SIM_CHECK(v[8] == 2);
 }
 
-// The default allocator type is IAllocator, and a heap is not an IAllocator: a Vector over a heap type calls the heap
-// directly, so the heap has no virtual table.
-void VectorDefaultsToIAllocator() {
-	static_assert(std::is_same_v<Memory::Vector<int>, Memory::Vector<int, Memory::IAllocator>>);
+// The default policy is Inside, and the default allocator type of FromHeap is IAllocator: a heap is not an IAllocator, so a
+// Vector over a heap type calls it directly and the heap has no virtual table.
+void VectorDefaultsToInsideAndIAllocator() {
+	static_assert(std::is_same_v<Memory::Vector<int, 4>, Memory::Vector<int, 4, Memory::Inside>>);
+	static_assert(std::is_same_v<Memory::FromHeap<>, Memory::FromHeap<Memory::IAllocator, true>>);
 	static_assert(!std::is_base_of_v<Memory::IAllocator, Memory::Heap<>>);
 	static_assert(!std::is_polymorphic_v<Memory::Heap<>>);
 }
@@ -129,15 +137,15 @@ void VectorOverHeapTypeUsesTheHeap() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 
 	{
-		Memory::Vector<int, Memory::Heap<>> v(&heap);
+		Memory::Vector<int, 0, Memory::FromHeap<Memory::Heap<>>> v(&heap);
 		for (int i = 0; i < 40; i++) {
-			SIM_CHECK(v.PushBack(i));
+			SIM_CHECK(v.PushBack(i) == ResultStatus::ok);
 		}
 		SIM_CHECK(v.Size() == 40);
 		SIM_CHECK(v[39] == 39);
 		SIM_CHECK(heap.UsedBytes() > 0);
 
-		Memory::Vector<int, Memory::Heap<>> copy(v);
+		Memory::Vector<int, 0, Memory::FromHeap<Memory::Heap<>>> copy(v);
 		SIM_CHECK(copy.Size() == 40);
 		SIM_CHECK(copy[5] == 5);
 
@@ -152,10 +160,25 @@ void VectorOverHeapTypeUsesTheHeap() {
 // A pool is an IAllocator, so it serves the default form, and it also serves the heap-type form.
 void VectorOverPoolAllocatorType() {
 	Memory::PoolAllocator<32, 2> pool;
-	Memory::Vector<int, Memory::PoolAllocator<32, 2>> v(&pool);
-	SIM_CHECK(v.PushBack(3));
+	Memory::Vector<int, 0, Memory::FromHeap<Memory::PoolAllocator<32, 2>>> v(&pool);
+	SIM_CHECK(v.PushBack(3) == ResultStatus::ok);
 	SIM_CHECK(v.Size() == 1);
 	SIM_CHECK(v[0] == 3);
+}
+
+// A static vector keeps its elements in the object, needs no heap, and refuses a push past its capacity with filled.
+void VectorInsideIsStaticAndRefusesWhenFull() {
+	Memory::Vector<int, 2> v;
+	SIM_CHECK(v.Ready());
+	SIM_CHECK(v.Capacity() == 2);
+	SIM_CHECK(v.PushBack(1) == ResultStatus::ok);
+	SIM_CHECK(v.PushBack(2) == ResultStatus::ok);
+	SIM_CHECK(v.PushBack(3) == ResultStatus::filled);
+	SIM_CHECK(v.Size() == 2);
+	SIM_CHECK(*v.Back() == 2);
+	SIM_CHECK(v.Reserve(3) == ResultStatus::filled);
+	SIM_CHECK(v.Resize(3) == ResultStatus::filled);
+	SIM_CHECK(v.Size() == 2);
 }
 
 }
@@ -166,8 +189,9 @@ int main() {
 	VectorAccessorsOnEmptyReturnNull();
 	VectorRefusesCapacityThatOverflows();
 	PushFromOwnElementAcrossGrowth();
-	VectorDefaultsToIAllocator();
+	VectorDefaultsToInsideAndIAllocator();
 	VectorOverHeapTypeUsesTheHeap();
 	VectorOverPoolAllocatorType();
+	VectorInsideIsStaticAndRefusesWhenFull();
 	return MemorySim::Finish("TestVector");
 }
