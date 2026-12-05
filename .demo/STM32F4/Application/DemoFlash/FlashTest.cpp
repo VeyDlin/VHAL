@@ -11,6 +11,7 @@ namespace DemoFlash {
 		// The F411 sector map (RM0383 section 3.3, Table 4): sectors 0 to 3 are 16 KiB, sector 4 is 64 KiB,
 		// and sectors 5 to 7 are 128 KiB each. Sector 5 starts at 0x08020000, so the code image has to end below it.
 		constexpr uint32 CodeEnd = 0x08020000UL;
+		constexpr uint32 CheckedSector = 5;
 		constexpr uint32 RegionStart = 0x08020000UL;
 		constexpr uint32 RegionSize = 0x60000UL;
 		constexpr uint32 CodeRegionStart = 0x08010000UL;
@@ -25,6 +26,12 @@ namespace DemoFlash {
 		// The datasheet maximum of a 128 KiB sector erase at x32 is 2000 ms (STM32F411 datasheet DS10314, erase time table). The adapter
 		// caps the wait at the same bound, so this only sets how long the check is willing to wait.
 		constexpr uint32 SectorEraseWaitMs = 2000;
+
+		// The image is in flash from the load address of .data, _sidata, for the size of .data (STM32F411XE_FLASH.ld). Its end is
+		// read at run time: the script's FLASH region is the whole 512 KB, so nothing else keeps the code out of sector 5.
+		extern "C" uint8 _sidata;
+		extern "C" uint8 _sdata;
+		extern "C" uint8 _edata;
 
 		using InternalFlashF4 = InternalFlash<FLASHAdapterF4>;
 		using FlashRegion = InternalFlashF4::FlashRegion;
@@ -56,6 +63,15 @@ namespace DemoFlash {
 
 
 	ResultStatus Run(Print& out) {
+		// The guard: the image, as loaded, must end at or below sector 5. Nothing is erased when it does not.
+		uint32 imageStart = static_cast<uint32>(reinterpret_cast<uintptr_t>(&_sidata));
+		uint32 dataSize = static_cast<uint32>(reinterpret_cast<uintptr_t>(&_edata) - reinterpret_cast<uintptr_t>(&_sdata));
+		uint32 imageEnd = imageStart + dataSize;
+		if (!flashAdapter.EndsBelowSector(imageEnd, CheckedSector)) {
+			out.WriteLine("flash FAIL: the image reaches sector 5, nothing erased");
+			return ResultStatus::ok;
+		}
+
 		// A region that starts in the code is refused before the adapter is touched.
 		FlashRegion codeRegion{ CodeRegionStart, RegionSize };
 		if (internalFlash.Init(flashAdapter, codeRegion, CodeEnd, Key1, Key2) == ResultStatus::ok) {
