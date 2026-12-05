@@ -1,6 +1,6 @@
 #pragma once
 #include <Adapter/TIMAdapter.h>
-#include <Adapter/Port/STM32/Common/TIMInputCaptureSTM32.h>
+#include <type_traits>
 
 
 
@@ -454,7 +454,7 @@ protected:
 		}
 
 		for(const InputCaptureParameters &channel : list) {
-			TIMInputCaptureSTM32::Apply(timHandle, channel);
+			Apply(timHandle, channel);
 		}
 
 		return ResultStatus::ok;
@@ -583,6 +583,49 @@ private:
 		}
 		SystemAbort();
 		return 0;
+	}
+
+
+
+	// The input select: direct, indirect or TRC, in the CCMR1 or CCMR2 byte of the channel.
+	template<typename Parameters>
+	static constexpr uint32 CastInputSelection(const Parameters& channel) {
+		using Selection = std::remove_cvref_t<decltype(channel.selection)>;
+		switch (channel.selection) {
+			case Selection::Direct:   return LL_TIM_ACTIVEINPUT_DIRECTTI;
+			case Selection::Indirect: return LL_TIM_ACTIVEINPUT_INDIRECTTI;
+			case Selection::TRC:      return LL_TIM_ACTIVEINPUT_TRC;
+		}
+		SystemAbort();
+		return 0;
+	}
+
+
+
+	// The CC1P and CC1NP pair that selects the edge. Both edges is the pair 1 and 1 (RM0444, the CCxP and CCxNP description
+	// of TIMx_CCER).
+	template<typename Parameters>
+	static constexpr uint32 CastInputPolarity(const Parameters& channel) {
+		using Polarity = std::remove_cvref_t<decltype(channel.polarity)>;
+		switch (channel.polarity) {
+			case Polarity::Rising:        return LL_TIM_IC_POLARITY_RISING;
+			case Polarity::Falling:       return LL_TIM_IC_POLARITY_FALLING;
+			case Polarity::RisingFalling: return LL_TIM_IC_POLARITY_BOTHEDGE;
+		}
+		SystemAbort();
+		return 0;
+	}
+
+
+
+	// Writes the active input, prescaler, filter and polarity of the channel. The values are LL values, as this header
+	// defines them.
+	template<typename HandleType, typename Parameters>
+	static void Apply(HandleType *timHandle, const Parameters& channel) {
+		LL_TIM_IC_SetActiveInput(timHandle, channel.channel.template Get<1>(), CastInputSelection(channel));
+		LL_TIM_IC_SetPrescaler(timHandle, channel.channel.template Get<1>(), channel.prescaler.Get());
+		LL_TIM_IC_SetFilter(timHandle, channel.channel.template Get<1>(), channel.filter.Get());
+		LL_TIM_IC_SetPolarity(timHandle, channel.channel.template Get<1>(), CastInputPolarity(channel));
 	}
 };
 
