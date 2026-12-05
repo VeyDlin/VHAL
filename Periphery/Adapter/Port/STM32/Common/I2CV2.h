@@ -1,14 +1,15 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
 #include <Utilities/Time/Ticks.h>
+#include <Adapter/Port/STM32/Common/I2CV2Timing.h>
 
 
 // Register-level driver of the I2C v2 peripheral of the STM32G0 and STM32G4 (RM0444 and RM0440, the I2C section). The code lives here
 // once. A family derives its adapter from I2CV2<Family>, and the family file supplies the Family policy:
-//   HsiClockHz            the kernel clock the timing values are for, in hertz (16 MHz, HSI16)
-//   TimingStandard16MHz   TIMINGR for Standard mode with HsiClockHz
-//   TimingFast16MHz       TIMINGR for Fast mode with HsiClockHz
-// The family file includes the part's LL header before this file: the LL names are not dependent, so they must be declared first.
+//   AnalogFilterMinNs     the analog filter delay tAF, minimum, in nanoseconds (the part datasheet)
+//   AnalogFilterMaxNs     the analog filter delay tAF, maximum, in nanoseconds (the part datasheet)
+// The TIMINGR value is computed from the kernel clock the adapter is constructed with (Common/I2CV2Timing.h). The family file
+// includes the part's LL header before this file: the LL names are not dependent, so they must be declared first.
 //
 // Master (blocking and asynchronous):
 //   - Register addresses of 0, 1 or 2 bytes, sent high byte first. Any other size, a 7-bit device address above 0x7F, and a
@@ -31,8 +32,9 @@
 //   - onError(...) on bus error, arbitration loss and overrun. The listen state stays armed,
 //     so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
 //
-// Timing: the values are for the kernel clock HsiClockHz with PRESC = 0 (62.5 ns tick at 16 MHz). Other speeds or clock
-// frequencies return ResultStatus::notSupported from SetParameters.
+// Timing: TIMINGR is computed from the kernel clock, the speed, the analog filter and the digital filter (Common/I2CV2Timing.h,
+// RM0444 section 32.4.5 and 32.4.9). SetParameters returns ResultStatus::notSupported for FastPlus, and when no TIMINGR value
+// meets the bus limits for the clock and the filters.
 template<typename Family>
 class I2CV2 : public I2CAdapter<I2C_TypeDef> {
 private:
@@ -257,22 +259,20 @@ public:
 
 protected:
 	virtual ResultStatus Initialization() override {
-		ResultStatus status = BeforeInitialization();
-		if(status != ResultStatus::ok) {
-			return status;
-		}
-
-		if(inputBusClockHz != Family::HsiClockHz) {
-			return ResultStatus::notSupported;
+		// The arguments are checked before the user's pre-initialisation hook runs, since nothing is set up for them.
+		if(parameters.digitalFilter > I2CV2Timing::MaxDigitalFilter) {
+			return ResultStatus::invalidParameter;
 		}
 
 		uint32 timing = 0;
-		if(parameters.speed == Speed::Fast) {
-			timing = Family::TimingFast16MHz;
-		} else if(parameters.speed == Speed::Standard) {
-			timing = Family::TimingStandard16MHz;
-		} else {
+		uint32 speedHz = static_cast<uint32>(parameters.speed) * 1000U;
+		if(!I2CV2Timing::Compute(inputBusClockHz, speedHz, parameters.analogFilter, Family::AnalogFilterMinNs, Family::AnalogFilterMaxNs, parameters.digitalFilter, timing)) {
 			return ResultStatus::notSupported;
+		}
+
+		ResultStatus status = BeforeInitialization();
+		if(status != ResultStatus::ok) {
+			return status;
 		}
 
 		// LL_I2C_Init writes OAR1 as a raw register value: the 7-bit address goes to bits 7:1.

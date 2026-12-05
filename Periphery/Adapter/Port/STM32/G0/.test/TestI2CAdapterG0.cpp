@@ -1,6 +1,8 @@
 #include <VHAL.h>
 #include <Stm32G4I2cSim.h>
+#include <I2CV2TimingSpec.h>
 #include <Adapter/Port/STM32/G0/I2CAdapterG0.h>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 
@@ -272,27 +274,70 @@ void TestWriteLongerThan255UsesReload() {
 }
 
 
-void TestTimingIsTheSixteenMegahertzTable() {
-	ResetCase();
-	I2CAdapterG0 adapter(&regs, 16000000);
+// The G0 analog filter delay tAF is the STM32G071 datasheet value: 50 ns to 260 ns. The bus limits are in I2CV2TimingSpec.h.
+const std::int64_t G0AnalogMinNs = 50;
+const std::int64_t G0AnalogMaxNs = 260;
 
-	I2CAdapterG0::Parameters params;
-	params.speed = I2CAdapterG0::Speed::Standard;
-	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
-	EXPECT_EQ(simInitTiming, 0x00324F4F);
 
-	params.speed = I2CAdapterG0::Speed::Fast;
-	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
-	EXPECT_EQ(simInitTiming, 0x00320D19);
+void TestTimingMeetsBusLimitsAcrossClocks() {
+	const uint32 digitalValues[3] = { 0, 3, 15 };
+	int supported = 0;
+
+	for (uint32 mhz = 4; mhz <= 170; mhz++) {
+		for (int fast = 0; fast < 2; fast++) {
+			for (int analog = 0; analog < 2; analog++) {
+				for (uint32 digital : digitalValues) {
+					ResetCase();
+					uint32 clockHz = mhz * 1000000U;
+					I2CAdapterG0 adapter(&regs, clockHz);
+					I2CAdapterG0::Speed speed = fast ? I2CAdapterG0::Speed::Fast : I2CAdapterG0::Speed::Standard;
+					uint32 speedHz = fast ? 400000U : 100000U;
+					const I2CV2BusSpec &spec = fast ? I2CV2FastSpec : I2CV2StandardSpec;
+
+					I2CAdapterG0::Parameters params;
+					params.speed = speed;
+					params.mode = I2CAdapterG0::Mode::Master;
+					params.analogFilter = analog != 0;
+					params.digitalFilter = static_cast<uint8>(digital);
+					ResultStatus status = adapter.SetParameters(params);
+					if (status == ResultStatus::ok) {
+						supported++;
+						const char* failure = I2CV2TimingFailure(simInitTiming, clockHz, speedHz, analog != 0, digital, G0AnalogMinNs, G0AnalogMaxNs, spec, true);
+						if (failure != nullptr) {
+							failureCount++;
+							std::fprintf(stderr, "TestI2CAdapterG0.cpp: %u MHz, %s, analog %d, digital %u: %s (TIMINGR 0x%08X)\n",
+								mhz, fast ? "Fast" : "Standard", analog, digital, failure, simInitTiming);
+						}
+					} else {
+						EXPECT(status == ResultStatus::notSupported);
+						EXPECT(I2CV2SdadelHasNoValue(clockHz, analog != 0, digital, G0AnalogMinNs, G0AnalogMaxNs, spec));
+					}
+				}
+			}
+		}
+	}
+
+	EXPECT(supported > 0);
 }
 
 
-void TestOtherKernelClockIsNotSupported() {
+void TestEightMegahertzIsComputed() {
 	ResetCase();
 	I2CAdapterG0 adapter(&regs, 8000000);
 
 	I2CAdapterG0::Parameters params;
 	params.speed = I2CAdapterG0::Speed::Standard;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+	EXPECT(I2CV2TimingFailure(simInitTiming, 8000000, 100000, false, 0, G0AnalogMinNs, G0AnalogMaxNs, I2CV2StandardSpec, true) == nullptr);
+}
+
+
+void TestFastPlusIsNotSupported() {
+	ResetCase();
+	I2CAdapterG0 adapter(&regs, 16000000);
+
+	I2CAdapterG0::Parameters params;
+	params.speed = I2CAdapterG0::Speed::FastPlus;
 	EXPECT(adapter.SetParameters(params) == ResultStatus::notSupported);
 }
 
@@ -323,8 +368,9 @@ int main() {
 	TestAddressForAnotherDeviceIsRefused();
 	TestBusErrorAbortsTransferAndServesNext();
 	TestArbitrationLossAndOverrunAbort();
-	TestTimingIsTheSixteenMegahertzTable();
-	TestOtherKernelClockIsNotSupported();
+	TestTimingMeetsBusLimitsAcrossClocks();
+	TestEightMegahertzIsComputed();
+	TestFastPlusIsNotSupported();
 	TestAnalogFilterFollowsParameters();
 	TestBlockingReadWithTwoByteRegisterRepeatsStart();
 	TestWriteLongerThan255UsesReload();

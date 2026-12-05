@@ -1,6 +1,8 @@
 #include <VHAL.h>
 #include <Stm32G4I2cSim.h>
+#include <I2CV2TimingSpec.h>
 #include <Adapter/Port/STM32/G4/I2CAdapterG4.h>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 
@@ -591,6 +593,89 @@ void TestAsyncBusErrorStopsAndArbitrationDoesNot() {
 }
 
 
+
+// The timing invariant of the shared spec (shim/I2CV2TimingSpec.h), with the G4 analog filter delay of 50 ns to 90 ns.
+const std::int64_t AnalogMinNs = 50;
+const std::int64_t AnalogMaxNs = 90;
+const I2CV2BusSpec StandardSpec = I2CV2StandardSpec;
+const I2CV2BusSpec FastSpec = I2CV2FastSpec;
+
+
+const char* TimingFailure(uint32 timing, uint32 clockHz, uint32 speedHz, bool analog, uint32 digital, const I2CV2BusSpec &spec, bool withBitRate) {
+	return I2CV2TimingFailure(timing, clockHz, speedHz, analog, digital, AnalogMinNs, AnalogMaxNs, spec, withBitRate);
+}
+
+
+// Sets the speed and the filters of the adapter, and returns the status of SetParameters.
+ResultStatus SetTiming(I2CAdapterG4 &adapter, I2CAdapterG4::Speed speed, bool analog, uint8 digital) {
+	I2CAdapterG4::Parameters params;
+	params.speed = speed;
+	params.mode = I2CAdapterG4::Mode::Master;
+	params.analogFilter = analog;
+	params.digitalFilter = digital;
+	return adapter.SetParameters(params);
+}
+
+
+void TestTimingMeetsBusLimitsAcrossClocks() {
+	const uint32 digitalValues[3] = { 0, 3, 15 };
+	int supported = 0;
+
+	for (uint32 mhz = 4; mhz <= 170; mhz++) {
+		for (int fast = 0; fast < 2; fast++) {
+			for (int analog = 0; analog < 2; analog++) {
+				for (uint32 digital : digitalValues) {
+					ResetCase();
+					uint32 clockHz = mhz * 1000000U;
+					I2CAdapterG4 adapter(&regs, clockHz);
+					I2CAdapterG4::Speed speed = fast ? I2CAdapterG4::Speed::Fast : I2CAdapterG4::Speed::Standard;
+					uint32 speedHz = fast ? 400000U : 100000U;
+					const I2CV2BusSpec &spec = fast ? FastSpec : StandardSpec;
+
+					ResultStatus status = SetTiming(adapter, speed, analog != 0, static_cast<uint8>(digital));
+					if (status == ResultStatus::ok) {
+						supported++;
+						const char* failure = TimingFailure(simInitTiming, clockHz, speedHz, analog != 0, digital, spec, true);
+						if (failure != nullptr) {
+							failureCount++;
+							std::fprintf(stderr, "TestI2CAdapterG4.cpp: %u MHz, %s, analog %d, digital %u: %s (TIMINGR 0x%08X)\n",
+								mhz, fast ? "Fast" : "Standard", analog, digital, failure, simInitTiming);
+						}
+					} else {
+						EXPECT(status == ResultStatus::notSupported);
+						EXPECT(I2CV2SdadelHasNoValue(clockHz, analog != 0, digital, AnalogMinNs, AnalogMaxNs, spec));
+					}
+				}
+			}
+		}
+	}
+
+	EXPECT(supported > 0);
+}
+
+
+// The RM0444 examples of Table 173 for 16 MHz: Standard 100 kHz, TIMINGR 0x30420F13, and Fast 400 kHz, TIMINGR 0x10320309, both
+// with the analog filter on and DNF 0. The examples meet the bus limits. The bit-rate condition is left out for them, because the
+// examples put a longer SCL synchronisation in the period than the shortest one the invariant assumes.
+void TestRmExampleMeetsBusLimits() {
+	EXPECT(TimingFailure(0x30420F13, 16000000, 100000, true, 0, StandardSpec, false) == nullptr);
+	EXPECT(TimingFailure(0x10320309, 16000000, 400000, true, 0, FastSpec, false) == nullptr);
+}
+
+
+void TestSixteenMegahertzStandardAndFastAreSupported() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	EXPECT(SetTiming(adapter, I2CAdapterG4::Speed::Standard, true, 0) == ResultStatus::ok);
+	EXPECT(SetTiming(adapter, I2CAdapterG4::Speed::Fast, true, 0) == ResultStatus::ok);
+	EXPECT(SetTiming(adapter, I2CAdapterG4::Speed::Fast, true, 3) == ResultStatus::ok);
+	EXPECT(SetTiming(adapter, I2CAdapterG4::Speed::Fast, true, 15) == ResultStatus::notSupported);
+	EXPECT(I2CV2SdadelHasNoValue(16000000, true, 15, AnalogMinNs, AnalogMaxNs, FastSpec));
+	EXPECT(SetTiming(adapter, I2CAdapterG4::Speed::FastPlus, true, 0) == ResultStatus::notSupported);
+	EXPECT(SetTiming(adapter, I2CAdapterG4::Speed::Fast, true, 16) == ResultStatus::invalidParameter);
+}
+
+
 }
 
 
@@ -615,6 +700,9 @@ int main() {
 	TestAsyncReadWithoutRegisterStartsAtOnce();
 	TestAsyncNackEndsWithStopAndReportsError();
 	TestAsyncBusErrorStopsAndArbitrationDoesNot();
+	TestTimingMeetsBusLimitsAcrossClocks();
+	TestRmExampleMeetsBusLimits();
+	TestSixteenMegahertzStandardAndFastAreSupported();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
