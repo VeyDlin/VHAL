@@ -5,3 +5,7 @@ vhal_test(
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_ROOT}/Periphery")
+
+vhal_size(size/Size.cmake)
+
+vhal_check(CheckWikiSnippets.cmake)

@@ -8,7 +8,7 @@
 #include <span>
 #include <utility>
 
-// Host tests of the RingBuffer storage policies: External, FromHeap and the not-ready refusal. The static ring of a second
+// Host tests of the RingBuffer storage policies: External, PinnedFromHeap and the not-ready refusal. The static ring of a second
 // translation unit (RingSecondUnit.cpp) is built from the heap defined here.
 
 
@@ -87,7 +87,7 @@ void ExternalTooSmall() {
 void FromHeapRing() {
 	std::size_t usedBefore = ringTestHeap.UsedBytes();
 	{
-		RingBuffer<uint8, 16, Memory::FromHeap<ringTestHeap>> ring;
+		RingBuffer<uint8, 16, Memory::PinnedFromHeap<ringTestHeap>> ring;
 		RS_EXPECT(ringTestHeap.UsedBytes() > usedBefore);
 
 		std::array<uint8, 10> ten = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
@@ -104,7 +104,7 @@ void FromHeapRing() {
 
 
 void FromHeapExhausted() {
-	RingBuffer<uint8, 4096, Memory::FromHeap<ringTinyHeap>> ring;
+	RingBuffer<uint8, 4096, Memory::PinnedFromHeap<ringTinyHeap>> ring;
 	RS_EQ(ring.Push(static_cast<uint8>(1)) == ResultStatus::notReady, 1);
 	std::array<uint8, 1> one = {1};
 	RS_EQ(ring.Push(std::span<const uint8>(one)), 0);
@@ -115,11 +115,11 @@ void FromHeapExhausted() {
 void FromHeapMovedRing() {
 	std::size_t usedBefore = ringTestHeap.UsedBytes();
 	{
-		RingBuffer<uint8, 16, Memory::FromHeap<ringTestHeap>> source;
+		RingBuffer<uint8, 16, Memory::PinnedFromHeap<ringTestHeap>> source;
 		std::array<uint8, 3> three = {1, 2, 3};
 		RS_EQ(source.Push(std::span<const uint8>(three)), 3);
 
-		RingBuffer<uint8, 16, Memory::FromHeap<ringTestHeap>> target(std::move(source));
+		RingBuffer<uint8, 16, Memory::PinnedFromHeap<ringTestHeap>> target(std::move(source));
 		RS_EQ(target.Size(), 3);
 		RS_EQ(target.Pop().ValueOr(0), 1);
 
@@ -146,10 +146,10 @@ void ReadyPerPolicy() {
 	RingBuffer<uint8, 8, Memory::External> tooSmall{std::span<uint8>(small)};
 	RS_EXPECT(!tooSmall.Ready());
 
-	RingBuffer<uint8, 16, Memory::FromHeap<ringTestHeap>> heap;
+	RingBuffer<uint8, 16, Memory::PinnedFromHeap<ringTestHeap>> heap;
 	RS_EXPECT(heap.Ready());
 
-	RingBuffer<uint8, 4096, Memory::FromHeap<ringTinyHeap>> exhausted;
+	RingBuffer<uint8, 4096, Memory::PinnedFromHeap<ringTinyHeap>> exhausted;
 	RS_EXPECT(!exhausted.Ready());
 }
 

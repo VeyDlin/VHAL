@@ -234,7 +234,7 @@ void ExternalArraysInCallerLocked() {
 }
 
 
-// Ready() per policy of a packet queue: Inside is always ready; FromHeap is ready when the heap gave its block, and not when it did not.
+// Ready() per policy of a packet queue: Inside is always ready; PinnedFromHeap is ready when the heap gave its block, and not when it did not.
 alignas(8) uint8 queueTestArena[1024];
 Memory::Heap<> queueTestHeap(queueTestArena, sizeof(queueTestArena));
 
@@ -246,10 +246,10 @@ void ReadyPerPolicy() {
 	PacketQueue<4, 2> inside;
 	VHAL_CHECK(inside.Ready());
 
-	PacketQueue<4, 2, Memory::FromHeap<queueTestHeap>> heap;
+	PacketQueue<4, 2, Memory::PinnedFromHeap<queueTestHeap>> heap;
 	VHAL_CHECK(heap.Ready());
 
-	PacketQueue<4, 2, Memory::FromHeap<queueTinyHeap>> exhausted;
+	PacketQueue<4, 2, Memory::PinnedFromHeap<queueTinyHeap>> exhausted;
 	VHAL_CHECK(!exhausted.Ready());
 	const uint8 one[] = {1};
 	VHAL_CHECK_EQ(exhausted.Push(std::span<const uint8>(one, 1), 0), ResultStatus::notReady);

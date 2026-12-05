@@ -20,7 +20,7 @@
 
 
 // A ring of BufferSize elements in one of the access modes of RingAccess. Policy says where the elements are kept (Memory::Inside,
-// Memory::FromHeap or Memory::External). A ring holds BufferSize elements in every mode.
+// Memory::PinnedFromHeap or Memory::External). A ring holds BufferSize elements in every mode.
 //
 // The locked and callerLocked modes keep a read index and a count, so their storage holds BufferSize elements. The singleWriter mode
 // keeps head and tail indexes (RingIndexes), which leave one slot empty: its storage holds BufferSize + 1 elements, and
@@ -138,7 +138,7 @@ public:
 	}
 
 
-	// Whether the storage has its memory: always for Memory::Inside, once the heap has given the block for Memory::FromHeap, and when the
+	// Whether the storage has its memory: always for Memory::Inside, once the heap has given the block for Memory::PinnedFromHeap, and when the
 	// span holds Capacity elements for Memory::External. A ring that is not ready refuses its writes and holds no elements.
 	bool Ready() const {
 		return storage.Ready();

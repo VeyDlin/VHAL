@@ -12,14 +12,18 @@
 
 
 // Host tests of String editing and of String under a refusing allocator: erase, substring, appending the string to itself, and
-// the text kept when a growing operation is refused.
+// the text kept when a growing operation is refused. The heap strings start with no elements, as the old growing string did, so
+// their growth steps are the ones the bounds below describe.
 
 
 namespace {
 
+using HeapString = Memory::String<0, Memory::FromHeap<>>;
+
 // True when s holds exactly the text, with its terminator in place. Indexing Data()[Length()] is in bounds
 // whenever the terminator is there, so a broken string fails the check rather than reading past its buffer.
-bool TextIs(const Memory::String<>& s, const char* text) {
+template <std::size_t Capacity, typename Policy>
+bool TextIs(const Memory::String<Capacity, Policy>& s, const char* text) {
 	const std::size_t expectedLength = std::strlen(text);
 	if (s.Length() != expectedLength) {
 		return false;
@@ -35,25 +39,25 @@ bool TextIs(const Memory::String<>& s, const char* text) {
 
 void StringBasicOperations() {
 	MallocAllocator heap;
-	Memory::String<> s("hello", &heap);
+	HeapString s("hello", &heap);
 	VHAL_CHECK_EQ(s.Length(), static_cast<std::size_t>(5));
-	s.Append(" world");
+	VHAL_CHECK_EQ(s.Append(" world"), ResultStatus::ok);
 	VHAL_CHECK_EQ(s.ToView(), std::string_view("hello world"));
 	VHAL_CHECK_EQ(s.Find("world"), static_cast<std::size_t>(6));
-	Memory::String<> head(&heap);
-	VHAL_CHECK(s.Substr(0, head, 5));
+	HeapString head(&heap);
+	VHAL_CHECK_EQ(s.Substr(0, head, 5), ResultStatus::ok);
 	VHAL_CHECK_EQ(head.ToView(), std::string_view("hello"));
 	VHAL_CHECK(s.StartsWith("hell"));
 	VHAL_CHECK(s.EndsWith("world"));
-	s.Insert(0, ">> ");
+	VHAL_CHECK_EQ(s.Insert(0, ">> "), ResultStatus::ok);
 	VHAL_CHECK_EQ(s.ToView(), std::string_view(">> hello world"));
 }
 
 
 void StringEraseWithNposCountRemovesToEnd() {
 	MallocAllocator heap;
-	Memory::String<> s("abcdef", &heap);
-	s.Erase(1, Memory::String<>::Npos);
+	HeapString s("abcdef", &heap);
+	s.Erase(1, HeapString::Npos);
 	VHAL_CHECK_EQ(s.Length(), static_cast<std::size_t>(1));
 	VHAL_CHECK_EQ(s.ToView(), std::string_view("a"));
 }
@@ -61,17 +65,17 @@ void StringEraseWithNposCountRemovesToEnd() {
 
 void StringSubstrCountOverflowIsClamped() {
 	MallocAllocator heap;
-	Memory::String<> s("abcdef", &heap);
-	Memory::String<> part(&heap);
-	VHAL_CHECK(s.Substr(2, part, Memory::String<>::Npos - 1));
+	HeapString s("abcdef", &heap);
+	HeapString part(&heap);
+	VHAL_CHECK_EQ(s.Substr(2, part, HeapString::Npos - 1), ResultStatus::ok);
 	VHAL_CHECK_EQ(part.ToView(), std::string_view("cdef"));
 }
 
 
 void StringAppendOfItself() {
 	MallocAllocator heap;
-	Memory::String<> s("abcdefg", &heap);
-	s.Append(s);
+	HeapString s("abcdefg", &heap);
+	VHAL_CHECK_EQ(s.Append(s), ResultStatus::ok);
 	VHAL_CHECK_EQ(s.ToView(), std::string_view("abcdefgabcdefg"));
 }
 
@@ -81,7 +85,7 @@ void StringAppendStringFailureKeepsContent() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("abc", &alloc);
+	HeapString s("abc", &alloc);
 
 	alloc.refusing = true;
 	s.Append("defgh");
@@ -95,7 +99,7 @@ void StringAppendCharFailureKeepsContent() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("abc", &alloc);
+	HeapString s("abc", &alloc);
 
 	alloc.refusing = true;
 	s.Append('d');
@@ -109,8 +113,7 @@ void StringInsertFailureMidwayKeepsContent() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	// Append grows the buffer to capacity 8 holding five elements: three inserted characters fit, the fourth does not.
-	Memory::String<> s("ab", &alloc);
+	HeapString s("ab", &alloc);
 	s.Append("cd");
 
 	alloc.refusing = true;
@@ -125,7 +128,7 @@ void StringInsertCharFailureKeepsContent() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("abc", &alloc);
+	HeapString s("abc", &alloc);
 
 	alloc.refusing = true;
 	s.Insert(1, 'x');
@@ -141,7 +144,7 @@ void StringConstructFailureYieldsEmpty() {
 	RefusingAllocator alloc(inner);
 
 	alloc.refusing = true;
-	Memory::String<> s("abcdef", &alloc);
+	HeapString s("abcdef", &alloc);
 
 	VHAL_CHECK(TextIs(s, ""));
 }
@@ -152,8 +155,8 @@ void StringCopyAssignFailureKeepsOldContent() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> source("source text", &alloc);
-	Memory::String<> target("xy", &alloc);
+	HeapString source("source text", &alloc);
+	HeapString target("xy", &alloc);
 
 	alloc.refusing = true;
 	target = source;
@@ -169,71 +172,70 @@ void StringCheckedOperationsReportFailureAndKeepText() {
 	RefusingAllocator alloc(inner);
 
 	// Full buffers (capacity 4 holding "abc"): every growing operation needs an allocation.
-	Memory::String<> appendChar("abc", &alloc);
+	HeapString appendChar("abc", &alloc);
 	alloc.refusing = true;
-	VHAL_CHECK(!appendChar.Append('d'));
+	VHAL_CHECK_EQ(appendChar.Append('d'), ResultStatus::outOfMemory);
 	alloc.refusing = false;
 	VHAL_CHECK(TextIs(appendChar, "abc"));
 
-	Memory::String<> appendText("abc", &alloc);
+	HeapString appendText("abc", &alloc);
 	alloc.refusing = true;
-	VHAL_CHECK(!appendText.Append("d"));
+	VHAL_CHECK_EQ(appendText.Append("d"), ResultStatus::outOfMemory);
 	alloc.refusing = false;
 	VHAL_CHECK(TextIs(appendText, "abc"));
 
-	Memory::String<> appendSelf("abc", &alloc);
+	HeapString appendSelf("abc", &alloc);
 	alloc.refusing = true;
-	VHAL_CHECK(!appendSelf.Append(appendSelf));
+	VHAL_CHECK_EQ(appendSelf.Append(appendSelf), ResultStatus::outOfMemory);
 	alloc.refusing = false;
 	VHAL_CHECK(TextIs(appendSelf, "abc"));
 
-	Memory::String<> insertChar("abc", &alloc);
+	HeapString insertChar("abc", &alloc);
 	alloc.refusing = true;
-	VHAL_CHECK(!insertChar.Insert(1, 'x'));
+	VHAL_CHECK_EQ(insertChar.Insert(1, 'x'), ResultStatus::outOfMemory);
 	alloc.refusing = false;
 	VHAL_CHECK(TextIs(insertChar, "abc"));
 
-	Memory::String<> insertText("abc", &alloc);
+	HeapString insertText("abc", &alloc);
 	alloc.refusing = true;
-	VHAL_CHECK(!insertText.Insert(0, "x"));
+	VHAL_CHECK_EQ(insertText.Insert(0, "x"), ResultStatus::outOfMemory);
 	alloc.refusing = false;
 	VHAL_CHECK(TextIs(insertText, "abc"));
 
-	Memory::String<> source("source", &alloc);
-	Memory::String<> assignTarget("xy", &alloc);
+	HeapString source("source", &alloc);
+	HeapString assignTarget("xy", &alloc);
 	alloc.refusing = true;
-	VHAL_CHECK(!assignTarget.Assign(source));
+	VHAL_CHECK_EQ(assignTarget.Assign(source), ResultStatus::outOfMemory);
 	alloc.refusing = false;
 	VHAL_CHECK(TextIs(assignTarget, "xy"));
 	VHAL_CHECK(TextIs(source, "source"));
 }
 
 
-void StringIndexPastEndReportsFalse() {
+void StringIndexPastEndReportsOutOfRange() {
 	std::uint8_t buffer[4096];
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("ab", &alloc);
-	VHAL_CHECK(s.Insert(2, 'x'));
-	VHAL_CHECK(!s.Insert(10, 'y'));
-	VHAL_CHECK(!s.Insert(10, "y"));
+	HeapString s("ab", &alloc);
+	VHAL_CHECK_EQ(s.Insert(2, 'x'), ResultStatus::ok);
+	VHAL_CHECK_EQ(s.Insert(10, 'y'), ResultStatus::outOfRange);
+	VHAL_CHECK_EQ(s.Insert(10, "y"), ResultStatus::outOfRange);
 	VHAL_CHECK(TextIs(s, "abx"));
 }
 
 
-// A refused substring leaves the output and the source unchanged. Substr builds its result without an allocator, so it refuses
-// a non-empty substring whatever the state of the allocator; the check holds for that reason too.
+// A refused substring leaves the output and the source unchanged.
 void StringSubstrFailureKeepsOutUnchanged() {
 	std::uint8_t buffer[4096];
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("abcdef", &alloc);
-	Memory::String<> out("xyz", &alloc);
+	HeapString s("abcdef", &alloc);
+	HeapString out("xyz", &alloc);
 
 	alloc.refusing = true;
-	VHAL_CHECK(!s.Substr(1, out, 3));
+	VHAL_CHECK(s.Substr(1, out, 3) != ResultStatus::ok);
 	VHAL_CHECK(TextIs(out, "xyz"));
 	VHAL_CHECK(TextIs(s, "abcdef"));
 }
@@ -244,11 +246,11 @@ void StringInsertOwnSubrangeOnSuccess() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::String<> s("ab", &alloc);
-	VHAL_CHECK(s.Append("cd"));
+	HeapString s("ab", &alloc);
+	VHAL_CHECK_EQ(s.Append("cd"), ResultStatus::ok);
 
 	// The source lies inside the buffer that the insertion rewrites.
-	VHAL_CHECK(s.Insert(0, s.Data() + 2));
+	VHAL_CHECK_EQ(s.Insert(0, s.Data() + 2), ResultStatus::ok);
 	VHAL_CHECK(TextIs(s, "cdabcd"));
 }
 
@@ -265,7 +267,7 @@ int main() {
 	StringConstructFailureYieldsEmpty();
 	StringCopyAssignFailureKeepsOldContent();
 	StringCheckedOperationsReportFailureAndKeepText();
-	StringIndexPastEndReportsFalse();
+	StringIndexPastEndReportsOutOfRange();
 	StringSubstrFailureKeepsOutUnchanged();
 	StringInsertOwnSubrangeOnSuccess();
 
