@@ -27,6 +27,15 @@ inline uint64 System::GetTick() {
 inline void System::DelayUs(uint32) { }
 
 
+// The 64-bit clock is the tick, as on the port, where the millisecond is the tick. Reading it advances it, as GetTick does.
+inline uint64 System::GetMs() {
+	return GetTick();
+}
+
+
+inline void System::DelayMs(uint32) { }
+
+
 inline void System::Abort(const char* message, const char* file, uint32 line) {
 	std::fprintf(stderr, "sim abort: %s (%s:%" PRIu32 ")\n", message != nullptr ? message : "no message", file != nullptr ? file : "?", line);
 	std::abort();

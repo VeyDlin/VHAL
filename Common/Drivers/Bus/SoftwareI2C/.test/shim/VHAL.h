@@ -29,6 +29,18 @@ inline void System::DelayUs(uint32 delay) {
 }
 
 
+// The 64-bit clock is the virtual clock in milliseconds, read without advancing it.
+inline uint64 System::GetMs() {
+	return simNowUs / 1000;
+}
+
+
+// A delay moves the virtual clock, as a busy wait does on a port.
+inline void System::DelayMs(uint32 delay) {
+	simNowUs += static_cast<uint64>(delay) * 1000;
+}
+
+
 inline void System::Abort(const char *message, const char *file, uint32 line) {
 	std::fprintf(stderr, "sim abort: %s (%s:%" PRIu32 ")\n", message != nullptr ? message : "no message", file != nullptr ? file : "?", line);
 	std::abort();
