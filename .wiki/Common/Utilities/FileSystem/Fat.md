@@ -48,7 +48,7 @@ FatFileSystem<SectorBytes, MaxOpenFiles, MaxOpenDirectories, MaxPathBytes, MaxNa
 | `MaxNameBytes` | 256 | The UTF-8 name buffer of a directory entry |
 | `Writable` | true | A false build answers every write call with `readOnly` and has none of the write code |
 
-The module's RAM is one `SectorBytes` buffer, the two tables, a 260-unit long-name buffer and the name buffer. The `Volume` that names it is as large as the largest module of its list, and `sizeof` reports it.
+The module's RAM is one `SectorBytes` buffer, the two tables, a 260-unit long-name buffer and the name buffer. The `Volume` that names it is as large as the largest module of its list, and `sizeof` reports it. The folder's size table gives the cost of the read-only build, the read-write build and the Volume over one FAT module on a Cortex-M4 and a Cortex-M0+.
 
 ## Mount
 
@@ -65,9 +65,20 @@ A read-only mount option (`MountOptions::readOnly`) or a medium whose `IsReadOnl
 - `OpenDirectory` and `ReadDirectory` return one entry per call, the name copied into the caller's span with `nameTruncated` when it does not fit. `notFound` is the end.
 - A 512-byte and a 4096-byte sector volume both work: `FatFileSystem<4096>` holds the larger sector, and a 512-byte block divides it.
 
-## Limits (read path)
+## Writing
 
-- Writes, create, truncate, rename, remove and directories are the next step; a write open on a writable mount is `notSupported` until then.
+`Open` with `create`, `write`, `truncate` or `append` writes; the other calls are `Rename`, `Remove`, `MakeDirectory` and `RemoveDirectory`. A short name that already is a uniform-case 8.3 name is used as it is; every other name gets an 8.3 alias such as `LONGFI~1.TXT` and the long-name entries that carry the UTF-8 name. A directory grows by one cluster when its slots run out; the fixed root of FAT12 and FAT16 cannot grow and answers `noSpaceLeftOnDevice` when full.
+
+Both FAT copies are written for every FAT change: the first copy's sector is read, changed and written, then the other copies are written from the same sector. FSInfo is a hint only: the module neither trusts nor updates it.
+
+**Power-loss order.** The module writes a new data cluster first, then the FAT entry that links it, and the directory entry that publishes the new size and first cluster last. A shrink updates the directory entry before it frees the chain, and a delete marks the directory entry before it frees the chain. A write cut at any step therefore leaves the file old or new, never pointing at a cluster that the FAT can hand to another file. A cut can leave an allocated cluster that no entry refers to (a leak) and can leave the two FAT copies different; the mount reads the first copy. A rename writes the new entry and then deletes the old, so a cut can leave both names, which share one chain; it never cross-links. The tests cut a write at every step of an append, a truncate, a write into an empty file and a create, mount the image again, and require old or new, no cross-link, and a chain at least as long as the size.
+
+## Limits
+
+- Paths are absolute from the root; `.` and `..` in a path are `invalidParameter`. Directory listings skip the dot entries.
 - The full FAT upcase table is not implemented: matching folds ASCII letters only. Non-ASCII names are compared byte for byte.
 - A long name is stored in `MaxNameBytes` UTF-8 bytes; a longer non-ASCII name cannot be matched and is reported truncated in a listing.
+- The module has no clock: a written entry gets 2020-01-01 00:00:00 as its modification time. A read reports the time that is on the disk.
+- FSInfo is ignored, so another driver may read a stale free count after this module writes.
+- A rename of an open file leaves the open handle on the old, deleted entry; close it before renaming or removing it.
 - `Fat12ImageBuilder` images mount with `MountOptions::readOnly`.

@@ -51,6 +51,26 @@ struct Layout {
 	uint32 FatOffset() const {
 		return reservedSectors * bytesPerSector;
 	}
+
+
+	uint32 MaxCluster() const {
+		return clusterCount + 1;
+	}
+
+
+	uint32 RootSector() const {
+		return rootStart;
+	}
+
+
+	uint32 DataSector(uint32 cluster, uint32 sectorInCluster) const {
+		return firstDataSector + (cluster - 2) * sectorsPerCluster + sectorInCluster;
+	}
+
+
+	uint32 ClusterBytes() const {
+		return clusterBytes;
+	}
 };
 
 

@@ -81,7 +81,7 @@ The Volume refers to its device while mounted; the application keeps the device 
 
 ## Errors
 
-Device errors pass through as the device's status. A bad format is `notRecognized`. Corruption uses the nearest existing `ResultStatus`. The public set: `ok`, `notRecognized`, `notReady`, `notSupported`, `invalidParameter`, `outOfRange`, `badFileNumber`, `noSuchFileOrDirectory`, `fileExists`, `isDirectory`, `notDirectory`, `directoryNotEmpty`, `noSpaceLeftOnDevice`, `readOnly`, `fileNameTooLong`, `ioError`, `crcError`, `deviceOrResourceBusy`, `noInit`, `notFound`. A module may return another `ResultStatus` when its cause is exact; the module's page lists it.
+Device errors pass through as the device's status. A bad format is `notRecognized`. Corruption uses the nearest existing `ResultStatus`. The public set: `ok`, `notRecognized`, `notReady`, `notSupported`, `invalidParameter`, `outOfRange`, `badFileNumber`, `noSuchFileOrDirectory`, `fileExists`, `isDirectory`, `notDirectory`, `directoryNotEmpty`, `noSpaceLeftOnDevice`, `readOnly`, `fileNameTooLong`, `accessError`, `permissionDenied`, `fileTooLarge`, `tooManyOpenFiles`, `ioError`, `crcError`, `powerFailure`, `deviceOrResourceBusy`, `noInit`, `notFound`. A module may return another `ResultStatus` when its cause is exact; the module's page lists it.
 
 ## Versions
 

@@ -94,6 +94,9 @@ private:
 		DirRef parent;
 		uint32 sector = 0;
 		uint32 offset = 0;
+		uint32 setSector = 0;
+		uint32 setOffset = 0;
+		uint32 setCount = 0;
 		bool root = false;
 	};
 
@@ -110,6 +113,10 @@ private:
 	std::array<char, MaxNameBytes> name{};
 	uint32 nameLength = 0;
 	bool nameTruncated = false;
+	uint32 nextFreeCluster = 2;
+	uint32 entrySetSector = 0;
+	uint32 entrySetOffset = 0;
+	uint32 entrySetCount = 0;
 
 
 public:
@@ -222,6 +229,10 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		if ((HasMode(mode, OpenMode::truncate) || HasMode(mode, OpenMode::append)) && !HasMode(mode, OpenMode::write)) {
+			return ResultStatus::invalidParameter;
+		}
+
 		bool wantsWrite = HasMode(mode, OpenMode::write) || HasMode(mode, OpenMode::create) || HasMode(mode, OpenMode::truncate) || HasMode(mode, OpenMode::append);
 		if (wantsWrite) {
 			if constexpr (!Writable) {
@@ -231,13 +242,15 @@ public:
 			if (readOnly) {
 				return ResultStatus::readOnly;
 			}
-
-			return ResultStatus::notSupported;
 		}
 
 		ResolvedEntry resolved;
 		status = Resolve(path, resolved);
 		if (status != ResultStatus::ok) {
+			if (status == ResultStatus::noSuchFileOrDirectory && HasMode(mode, OpenMode::create)) {
+				return CreateFile(path, mode, handle);
+			}
+
 			return status;
 		}
 
@@ -245,14 +258,7 @@ public:
 			return ResultStatus::isDirectory;
 		}
 
-		uint32 slot = MaxOpenFiles;
-		for (uint32 index = 0; index < MaxOpenFiles; index++) {
-			if (!files[index].active) {
-				slot = index;
-				break;
-			}
-		}
-
+		uint32 slot = FindFreeFileSlot();
 		if (slot == MaxOpenFiles) {
 			return ResultStatus::tooManyOpenFiles;
 		}
@@ -265,14 +271,22 @@ public:
 		file.cluster = file.firstCluster;
 		file.clusterIndex = 0;
 		file.size = resolved.entry.size;
-		file.position = 0;
+		file.position = HasMode(mode, OpenMode::append) ? file.size : 0;
 		file.readable = HasMode(mode, OpenMode::read);
-		file.writable = false;
-		file.append = false;
+		file.writable = HasMode(mode, OpenMode::write) || HasMode(mode, OpenMode::truncate) || HasMode(mode, OpenMode::append);
+		file.append = HasMode(mode, OpenMode::append);
 		file.entrySector = resolved.sector;
 		file.entryOffset = resolved.offset;
 		handle.index = static_cast<uint16>(slot);
 		handle.generation = file.generation;
+		if (HasMode(mode, OpenMode::truncate)) {
+			status = TruncateFile(file);
+			if (status != ResultStatus::ok) {
+				file.active = false;
+				return status;
+			}
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -325,23 +339,26 @@ public:
 
 
 	ResultStatus Write(FileHandle handle, std::span<const uint8> data, std::size_t& bytesWritten) override {
-		(void)handle;
-		(void)data;
 		bytesWritten = 0;
-		ResultStatus status = CheckPresent();
+		ResultStatus status = CheckWritable();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		if constexpr (!Writable) {
-			return ResultStatus::readOnly;
+		FileSlot* file = FindFile(handle);
+		if (file == nullptr) {
+			return ResultStatus::badFileNumber;
 		}
 
-		if (readOnly) {
-			return ResultStatus::readOnly;
+		if (!file->writable) {
+			return ResultStatus::accessError;
 		}
 
-		return ResultStatus::notSupported;
+		if (file->append) {
+			file->position = file->size;
+		}
+
+		return WriteData(*file, data, bytesWritten);
 	}
 
 
@@ -550,32 +567,233 @@ public:
 
 
 	ResultStatus Rename(std::string_view from, std::string_view to) override {
-		(void)from;
-		(void)to;
-		return WriteRefusal();
+		ResultStatus status = CheckWritable();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (from.size() > MaxPathBytes || to.size() > MaxPathBytes) {
+			return ResultStatus::fileNameTooLong;
+		}
+
+		ResolvedEntry source;
+		status = Resolve(from, source);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (source.root) {
+			return ResultStatus::permissionDenied;
+		}
+
+		ResolvedEntry existing;
+		status = Resolve(to, existing);
+		if (status == ResultStatus::ok) {
+			return ResultStatus::fileExists;
+		}
+
+		if (status != ResultStatus::noSuchFileOrDirectory) {
+			return status;
+		}
+
+		DirRef targetParent;
+		std::string_view leaf;
+		status = ResolveParent(to, targetParent, leaf);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		bool sameParent = targetParent.fixedRoot == source.parent.fixedRoot && targetParent.cluster == source.parent.cluster;
+		if (source.entry.IsDirectory() && !sameParent) {
+			return ResultStatus::notSupported;
+		}
+
+		std::array<std::array<uint8, 32>, FatInternal::MaxLongNameEntries + 1> slots{};
+		uint32 slotCount = 0;
+		status = BuildNameEntries(leaf, targetParent, source.entry.attributes, source.entry.FirstCluster(), source.entry.size, slots, slotCount);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		FatInternal::DirEntry shortEntry = FatInternal::ParseEntry(std::span<const uint8>(slots[slotCount - 1]));
+		shortEntry.writeDate = source.entry.writeDate;
+		shortEntry.writeTime = source.entry.writeTime;
+		FatInternal::StoreEntry(std::span<uint8>(slots[slotCount - 1]), shortEntry);
+
+		uint32 shortSector = 0;
+		uint32 shortOffset = 0;
+		status = WriteSlots(targetParent, slots, slotCount, shortSector, shortOffset);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return DeleteEntrySet(source);
 	}
 
 
 	ResultStatus Remove(std::string_view path) override {
-		(void)path;
-		return WriteRefusal();
+		ResultStatus status = CheckWritable();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (path.size() > MaxPathBytes) {
+			return ResultStatus::fileNameTooLong;
+		}
+
+		ResolvedEntry resolved;
+		status = Resolve(path, resolved);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (resolved.root) {
+			return ResultStatus::permissionDenied;
+		}
+
+		if (resolved.entry.IsDirectory()) {
+			return RemoveDirectory(path);
+		}
+
+		status = DeleteEntrySet(resolved);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 firstCluster = resolved.entry.FirstCluster();
+		if (firstCluster >= 2) {
+			return FreeChain(firstCluster);
+		}
+
+		return ResultStatus::ok;
 	}
 
 
 	ResultStatus MakeDirectory(std::string_view path) override {
-		(void)path;
-		return WriteRefusal();
+		ResultStatus status = CheckWritable();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (path.size() > MaxPathBytes) {
+			return ResultStatus::fileNameTooLong;
+		}
+
+		DirRef parent;
+		std::string_view leaf;
+		status = ResolveParent(path, parent, leaf);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (leaf.size() > MaxNameBytes) {
+			return ResultStatus::fileNameTooLong;
+		}
+
+		ResolvedEntry existing;
+		status = FindEntry(parent, leaf, existing);
+		if (status == ResultStatus::ok) {
+			return ResultStatus::fileExists;
+		}
+
+		if (status != ResultStatus::noSuchFileOrDirectory) {
+			return status;
+		}
+
+		uint32 cluster = 0;
+		status = AllocateCluster(cluster);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ZeroCluster(cluster);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		FatInternal::DirEntry dot;
+		dot.name = {'.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+		dot.attributes = FatInternal::AttrDirectory;
+		dot.writeDate = FatInternal::DefaultWriteDate;
+		dot.firstClusterHigh = static_cast<uint16>(cluster >> 16);
+		dot.firstClusterLow = static_cast<uint16>(cluster & 0xFFFF);
+		status = WriteEntryAt(layout.DataSector(cluster, 0), 0, dot);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 parentCluster = 0;
+		if (!parent.fixedRoot && !(layout.IsFat32() && parent.cluster == layout.rootCluster)) {
+			parentCluster = parent.cluster;
+		}
+
+		FatInternal::DirEntry dotDot = dot;
+		dotDot.name = {'.', '.', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+		dotDot.firstClusterHigh = static_cast<uint16>(parentCluster >> 16);
+		dotDot.firstClusterLow = static_cast<uint16>(parentCluster & 0xFFFF);
+		status = WriteEntryAt(layout.DataSector(cluster, 0), 32, dotDot);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		std::array<std::array<uint8, 32>, FatInternal::MaxLongNameEntries + 1> slots{};
+		uint32 slotCount = 0;
+		status = BuildNameEntries(leaf, parent, FatInternal::AttrDirectory, cluster, 0, slots, slotCount);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 shortSector = 0;
+		uint32 shortOffset = 0;
+		return WriteSlots(parent, slots, slotCount, shortSector, shortOffset);
 	}
 
 
 	ResultStatus RemoveDirectory(std::string_view path) override {
-		(void)path;
-		return WriteRefusal();
+		ResultStatus status = CheckWritable();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (path.size() > MaxPathBytes) {
+			return ResultStatus::fileNameTooLong;
+		}
+
+		ResolvedEntry resolved;
+		status = Resolve(path, resolved);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (resolved.root) {
+			return ResultStatus::permissionDenied;
+		}
+
+		if (!resolved.entry.IsDirectory()) {
+			return ResultStatus::notDirectory;
+		}
+
+		uint32 cluster = resolved.entry.FirstCluster();
+		if (cluster < 2 || cluster > layout.MaxCluster()) {
+			return ResultStatus::invalidData;
+		}
+
+		status = DirectoryIsEmpty(cluster);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DeleteEntrySet(resolved);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return FreeChain(cluster);
 	}
 
 
 private:
-	ResultStatus WriteRefusal() const {
+	ResultStatus CheckWritable() const {
 		ResultStatus status = CheckPresent();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -589,7 +807,7 @@ private:
 			return ResultStatus::readOnly;
 		}
 
-		return ResultStatus::notSupported;
+		return ResultStatus::ok;
 	}
 
 
@@ -646,6 +864,940 @@ private:
 	ResultStatus ReadSector(uint32 sectorIndex) {
 		uint32 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
 		return device->Read(block, std::span<uint8>(sector.data(), layout.bytesPerSector));
+	}
+
+
+	ResultStatus WriteSector(uint32 sectorIndex) {
+		uint32 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
+		return device->Write(block, std::span<const uint8>(sector.data(), layout.bytesPerSector));
+	}
+
+
+	// Writes a byte range of one FAT entry to every FAT copy. The first copy's sector is read, changed and written, so the
+	// copies stay in step and a divergent second copy is repaired.
+	ResultStatus WriteFatBytes(uint32 byteOffset, std::span<const uint8> data) {
+		uint32 done = 0;
+		while (done < data.size()) {
+			uint32 fatByte = byteOffset + done;
+			uint32 sectorInFat = fatByte / layout.bytesPerSector;
+			uint32 inSector = fatByte % layout.bytesPerSector;
+			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.bytesPerSector - inSector);
+			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(done), chunk, sector.begin() + static_cast<std::ptrdiff_t>(inSector));
+			status = WriteSector(layout.reservedSectors + sectorInFat);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			for (uint32 copy = 1; copy < layout.fatCount; copy++) {
+				status = WriteSector(layout.reservedSectors + copy * layout.fatSectors + sectorInFat);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+			}
+
+			done += static_cast<uint32>(chunk);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus FatSet(uint32 cluster, uint32 value) {
+		if (cluster < 2 || cluster > layout.MaxCluster()) {
+			return ResultStatus::outOfRange;
+		}
+
+		uint32 offset = layout.FatEntryOffset(cluster);
+		if (layout.type == FileSystemType::fat12) {
+			uint8 raw[2] = {};
+			ResultStatus status = ReadFatBytes(offset, raw);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			uint16 pair = static_cast<uint16>(raw[0] | (static_cast<uint16>(raw[1]) << 8));
+			if ((cluster & 1) != 0) {
+				pair = static_cast<uint16>((pair & 0x000F) | ((value & 0x0FFF) << 4));
+			} else {
+				pair = static_cast<uint16>((pair & 0xF000) | (value & 0x0FFF));
+			}
+
+			raw[0] = static_cast<uint8>(pair & 0xFF);
+			raw[1] = static_cast<uint8>(pair >> 8);
+			return WriteFatBytes(offset, raw);
+		}
+
+		if (layout.type == FileSystemType::fat16) {
+			uint8 raw[2] = {static_cast<uint8>(value & 0xFF), static_cast<uint8>((value >> 8) & 0xFF)};
+			return WriteFatBytes(offset, raw);
+		}
+
+		uint8 raw[4] = {};
+		ResultStatus status = ReadFatBytes(offset, raw);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 old = static_cast<uint32>(raw[0]) | (static_cast<uint32>(raw[1]) << 8) | (static_cast<uint32>(raw[2]) << 16) | (static_cast<uint32>(raw[3]) << 24);
+		uint32 merged = (old & 0xF0000000u) | (value & 0x0FFFFFFFu);
+		raw[0] = static_cast<uint8>(merged & 0xFF);
+		raw[1] = static_cast<uint8>((merged >> 8) & 0xFF);
+		raw[2] = static_cast<uint8>((merged >> 16) & 0xFF);
+		raw[3] = static_cast<uint8>((merged >> 24) & 0xFF);
+		return WriteFatBytes(offset, raw);
+	}
+
+
+	ResultStatus AllocateCluster(uint32& cluster) {
+		uint32 start = nextFreeCluster >= 2 ? nextFreeCluster : 2;
+		for (uint32 pass = 0; pass < 2; pass++) {
+			uint32 begin = pass == 0 ? start : 2;
+			uint32 end = pass == 0 ? layout.MaxCluster() : (start > 2 ? start - 1 : 1);
+			for (uint32 candidate = begin; candidate <= end; candidate++) {
+				uint32 value = 0;
+				ResultStatus status = FatGet(candidate, value);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				if (value == 0) {
+					status = FatSet(candidate, layout.EndOfChain());
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+
+					cluster = candidate;
+					nextFreeCluster = candidate + 1;
+					return ResultStatus::ok;
+				}
+			}
+		}
+
+		return ResultStatus::noSpaceLeftOnDevice;
+	}
+
+
+	ResultStatus FreeChain(uint32 first) {
+		uint32 cluster = first;
+		uint32 guard = 0;
+		while (cluster >= 2 && cluster <= layout.MaxCluster()) {
+			uint32 next = 0;
+			ResultStatus status = FatGet(cluster, next);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = FatSet(cluster, 0);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (layout.IsEndOfChain(next)) {
+				return ResultStatus::ok;
+			}
+
+			if (next < 2 || next > layout.MaxCluster() || layout.IsBadCluster(next)) {
+				return ResultStatus::invalidData;
+			}
+
+			guard++;
+			if (guard > layout.clusterCount) {
+				return ResultStatus::invalidData;
+			}
+
+			cluster = next;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ZeroCluster(uint32 cluster) {
+		std::fill(sector.begin(), sector.begin() + layout.bytesPerSector, 0);
+		for (uint32 index = 0; index < layout.sectorsPerCluster; index++) {
+			ResultStatus status = WriteSector(layout.DataSector(cluster, index));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteEntryBytesAt(uint32 sectorIndex, uint32 offset, std::span<const uint8> bytes) {
+		ResultStatus status = ReadSector(sectorIndex);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		std::copy_n(bytes.begin(), FatInternal::EntryBytes, sector.begin() + static_cast<std::ptrdiff_t>(offset));
+		return WriteSector(sectorIndex);
+	}
+
+
+	ResultStatus WriteEntryAt(uint32 sectorIndex, uint32 offset, const FatInternal::DirEntry& entry) {
+		std::array<uint8, FatInternal::EntryBytes> bytes{};
+		FatInternal::StoreEntry(std::span<uint8>(bytes), entry);
+		return WriteEntryBytesAt(sectorIndex, offset, bytes);
+	}
+
+
+	ResultStatus MarkDeletedAt(uint32 sectorIndex, uint32 offset) {
+		ResultStatus status = ReadSector(sectorIndex);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		sector[offset] = 0xE5;
+		return WriteSector(sectorIndex);
+	}
+
+
+	uint32 FindFreeFileSlot() const {
+		for (uint32 index = 0; index < MaxOpenFiles; index++) {
+			if (!files[index].active) {
+				return index;
+			}
+		}
+
+		return MaxOpenFiles;
+	}
+
+
+	ResultStatus ClusterAt(uint32 first, uint32 index, uint32& cluster) {
+		if (first < 2) {
+			return ResultStatus::notFound;
+		}
+
+		uint32 current = first;
+		for (uint32 step = 0; step < index; step++) {
+			uint32 next = 0;
+			ResultStatus status = FatNext(current, next);
+			if (status == ResultStatus::notFound) {
+				return ResultStatus::notFound;
+			}
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			current = next;
+			if (step > layout.clusterCount) {
+				return ResultStatus::invalidData;
+			}
+		}
+
+		cluster = current;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteClusterPart(uint32 cluster, uint32 offsetInCluster, std::span<const uint8> data) {
+		std::size_t done = 0;
+		while (done < data.size()) {
+			uint32 offset = offsetInCluster + static_cast<uint32>(done);
+			uint32 sectorInCluster = offset / layout.bytesPerSector;
+			uint32 inSector = offset % layout.bytesPerSector;
+			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.bytesPerSector - inSector);
+			ResultStatus status = ReadSector(layout.DataSector(cluster, sectorInCluster));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(done), chunk, sector.begin() + static_cast<std::ptrdiff_t>(inSector));
+			status = WriteSector(layout.DataSector(cluster, sectorInCluster));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			done += chunk;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus UpdateFileEntry(const FileSlot& file) {
+		ResultStatus status = ReadSector(file.entrySector);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		FatInternal::DirEntry entry = FatInternal::ParseEntry(std::span<const uint8>(sector.data() + file.entryOffset, FatInternal::EntryBytes));
+		entry.firstClusterHigh = static_cast<uint16>(file.firstCluster >> 16);
+		entry.firstClusterLow = static_cast<uint16>(file.firstCluster & 0xFFFF);
+		entry.size = static_cast<uint32>(file.size);
+		FatInternal::StoreEntry(std::span<uint8>(sector.data() + file.entryOffset, FatInternal::EntryBytes), entry);
+		return WriteSector(file.entrySector);
+	}
+
+
+	ResultStatus WriteRaw(FileSlot& file, uint64 position, std::span<const uint8> data) {
+		std::size_t done = 0;
+		while (done < data.size()) {
+			uint32 index = static_cast<uint32>((position + done) / layout.ClusterBytes());
+			uint32 inCluster = static_cast<uint32>((position + done) % layout.ClusterBytes());
+			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.ClusterBytes() - inCluster);
+			uint32 cluster = 0;
+			ResultStatus status = ClusterAt(file.firstCluster, index, cluster);
+			if (status == ResultStatus::notFound) {
+				status = AllocateCluster(cluster);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				status = ZeroCluster(cluster);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				if (file.firstCluster < 2) {
+					file.firstCluster = cluster;
+				} else {
+					uint32 previous = 0;
+					status = ClusterAt(file.firstCluster, index - 1, previous);
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+
+					status = FatSet(previous, cluster);
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+				}
+			} else if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = WriteClusterPart(cluster, inCluster, data.subspan(done, chunk));
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			done += chunk;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteData(FileSlot& file, std::span<const uint8> data, std::size_t& bytesWritten) {
+		bytesWritten = 0;
+		if (data.empty()) {
+			return ResultStatus::ok;
+		}
+
+		uint32 oldFirst = file.firstCluster;
+		uint64 oldSize = file.size;
+		uint64 position = file.position;
+		if (position + data.size() > 0xFFFFFFFFull) {
+			return ResultStatus::fileTooLarge;
+		}
+
+		if (position > file.size) {
+			std::array<uint8, 512> zeros{};
+			uint64 gap = position - file.size;
+			uint64 at = file.size;
+			while (gap > 0) {
+				std::size_t chunk = static_cast<std::size_t>(std::min<uint64>(gap, zeros.size()));
+				ResultStatus status = WriteRaw(file, at, std::span<const uint8>(zeros.data(), chunk));
+				if (status != ResultStatus::ok) {
+					file.firstCluster = oldFirst;
+					return status;
+				}
+
+				at += chunk;
+				gap -= chunk;
+			}
+		}
+
+		ResultStatus status = WriteRaw(file, position, data);
+		if (status != ResultStatus::ok) {
+			file.firstCluster = oldFirst;
+			file.size = oldSize;
+			return status;
+		}
+
+		file.size = std::max<uint64>(file.size, position + data.size());
+		status = UpdateFileEntry(file);
+		if (status != ResultStatus::ok) {
+			file.firstCluster = oldFirst;
+			file.size = oldSize;
+			return status;
+		}
+
+		file.position = position + data.size();
+		bytesWritten = data.size();
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus TruncateFile(FileSlot& file) {
+		uint32 oldFirst = file.firstCluster;
+		uint64 oldSize = file.size;
+		file.firstCluster = 0;
+		file.size = 0;
+		file.position = 0;
+		file.cluster = 0;
+		file.clusterIndex = 0;
+		ResultStatus status = UpdateFileEntry(file);
+		if (status != ResultStatus::ok) {
+			file.firstCluster = oldFirst;
+			file.size = oldSize;
+			return status;
+		}
+
+		if (oldFirst >= 2) {
+			status = FreeChain(oldFirst);
+		}
+
+		return status;
+	}
+
+
+	// The parent directory and the last component of a path that names an entry to create or rename.
+	ResultStatus ResolveParent(std::string_view path, DirRef& parent, std::string_view& leaf) {
+		std::string_view rest = path;
+		while (!rest.empty() && rest.front() == '/') {
+			rest.remove_prefix(1);
+		}
+
+		while (!rest.empty() && rest.back() == '/') {
+			rest.remove_suffix(1);
+		}
+
+		if (rest.empty()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		std::size_t slash = rest.rfind('/');
+		leaf = slash == std::string_view::npos ? rest : rest.substr(slash + 1);
+		if (leaf.empty() || leaf == "." || leaf == "..") {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (slash == std::string_view::npos) {
+			parent = Root();
+			return ResultStatus::ok;
+		}
+
+		std::string_view parentPath = rest.substr(0, slash);
+		while (!parentPath.empty() && parentPath.back() == '/') {
+			parentPath.remove_suffix(1);
+		}
+
+		if (parentPath.empty()) {
+			parent = Root();
+			return ResultStatus::ok;
+		}
+
+		ResolvedEntry resolved;
+		ResultStatus status = Resolve(parentPath, resolved);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (resolved.root) {
+			parent = Root();
+			return ResultStatus::ok;
+		}
+
+		if (!resolved.entry.IsDirectory()) {
+			return ResultStatus::notDirectory;
+		}
+
+		uint32 cluster = resolved.entry.FirstCluster();
+		if (cluster < 2 || cluster > layout.MaxCluster()) {
+			return ResultStatus::invalidData;
+		}
+
+		parent.fixedRoot = false;
+		parent.cluster = cluster;
+		return ResultStatus::ok;
+	}
+
+
+	static char UpperAscii(char value) {
+		return value >= 'a' && value <= 'z' ? static_cast<char>(value - 'a' + 'A') : value;
+	}
+
+
+	static bool IsShortNameChar(char value) {
+		if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9')) {
+			return true;
+		}
+
+		for (char allowed : std::string_view("!#$%&'()-@^_`{}~")) {
+			if (value == allowed) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	bool ShortNameExists(DirRef directory, const std::array<uint8, 11>& shortName) {
+		DirCursor cursor = StartCursor(directory);
+		while (true) {
+			FatInternal::DirEntry entry;
+			uint32 sectorIndex = 0;
+			uint32 entryOffset = 0;
+			ResultStatus status = NextEntry(cursor, entry, sectorIndex, entryOffset);
+			if (status == ResultStatus::notFound) {
+				return false;
+			}
+
+			if (status != ResultStatus::ok) {
+				return false;
+			}
+
+			if (entry.IsEnd()) {
+				return false;
+			}
+
+			if (entry.IsDeleted() || entry.IsLongName() || entry.IsVolumeLabel()) {
+				continue;
+			}
+
+			bool equal = true;
+			for (uint32 index = 0; index < 11; index++) {
+				if (FatInternal::FoldAscii(static_cast<char>(entry.name[index])) != FatInternal::FoldAscii(static_cast<char>(shortName[index]))) {
+					equal = false;
+					break;
+				}
+			}
+
+			if (equal) {
+				return true;
+			}
+		}
+	}
+
+
+	// True when name is a uniform-case 8.3 name that the short entry can hold as it is.
+	bool MakeShortName(std::string_view name, std::array<uint8, 11>& shortName, uint8& caseFlags) {
+		std::size_t dot = name.rfind('.');
+		std::string_view base = dot == std::string_view::npos ? name : name.substr(0, dot);
+		std::string_view extension = dot == std::string_view::npos ? std::string_view() : name.substr(dot + 1);
+		if (dot != std::string_view::npos && name.find('.') != dot) {
+			return false;
+		}
+
+		if (base.empty() || base.size() > 8 || extension.size() > 3) {
+			return false;
+		}
+
+		bool upperBase = false;
+		bool lowerBase = false;
+		bool upperExtension = false;
+		bool lowerExtension = false;
+		for (char value : base) {
+			if (!IsShortNameChar(value)) {
+				return false;
+			}
+
+			upperBase = upperBase || (value >= 'A' && value <= 'Z');
+			lowerBase = lowerBase || (value >= 'a' && value <= 'z');
+		}
+
+		for (char value : extension) {
+			if (!IsShortNameChar(value)) {
+				return false;
+			}
+
+			upperExtension = upperExtension || (value >= 'A' && value <= 'Z');
+			lowerExtension = lowerExtension || (value >= 'a' && value <= 'z');
+		}
+
+		if ((upperBase && lowerBase) || (upperExtension && lowerExtension)) {
+			return false;
+		}
+
+		shortName.fill(' ');
+		for (std::size_t index = 0; index < base.size(); index++) {
+			shortName[index] = static_cast<uint8>(UpperAscii(base[index]));
+		}
+
+		for (std::size_t index = 0; index < extension.size(); index++) {
+			shortName[8 + index] = static_cast<uint8>(UpperAscii(extension[index]));
+		}
+
+		caseFlags = 0;
+		if (lowerBase) {
+			caseFlags = static_cast<uint8>(caseFlags | 0x08);
+		}
+
+		if (lowerExtension) {
+			caseFlags = static_cast<uint8>(caseFlags | 0x10);
+		}
+
+		return true;
+	}
+
+
+	// An alias for a long name: up to six source characters, a tilde and a number, then the extension. The first alias that
+	// the directory does not use wins.
+	bool MakeAlias(std::string_view name, DirRef directory, std::array<uint8, 11>& shortName) {
+		std::size_t dot = name.rfind('.');
+		std::string_view base = dot == std::string_view::npos ? name : name.substr(0, dot);
+		std::string_view extension = dot == std::string_view::npos ? std::string_view() : name.substr(dot + 1);
+
+		std::array<char, 6> cleanBase{};
+		uint32 baseLength = 0;
+		for (char value : base) {
+			if (baseLength == cleanBase.size()) {
+				break;
+			}
+
+			if (IsShortNameChar(value)) {
+				cleanBase[baseLength++] = UpperAscii(value);
+			}
+		}
+
+		if (baseLength == 0) {
+			cleanBase = {'F', 'I', 'L', 'E', 0, 0};
+			baseLength = 4;
+		}
+
+		std::array<char, 3> cleanExtension{};
+		uint32 extensionLength = 0;
+		for (char value : extension) {
+			if (extensionLength == cleanExtension.size()) {
+				break;
+			}
+
+			if (IsShortNameChar(value)) {
+				cleanExtension[extensionLength++] = UpperAscii(value);
+			}
+		}
+
+		for (uint32 number = 1; number <= 999999; number++) {
+			std::array<char, 8> suffix{};
+			uint32 suffixLength = 0;
+			suffix[suffixLength++] = '~';
+			std::array<char, 8> digits{};
+			uint32 digitCount = 0;
+			uint32 remainder = number;
+			while (remainder > 0 && digitCount < digits.size()) {
+				digits[digitCount++] = static_cast<char>('0' + remainder % 10);
+				remainder /= 10;
+			}
+
+			for (uint32 index = digitCount; index > 0; index--) {
+				suffix[suffixLength++] = digits[index - 1];
+			}
+
+			uint32 keep = std::min<uint32>(baseLength, 8 - suffixLength);
+			shortName.fill(' ');
+			for (uint32 index = 0; index < keep; index++) {
+				shortName[index] = static_cast<uint8>(cleanBase[index]);
+			}
+
+			for (uint32 index = 0; index < suffixLength; index++) {
+				shortName[keep + index] = static_cast<uint8>(suffix[index]);
+			}
+
+			for (uint32 index = 0; index < extensionLength; index++) {
+				shortName[8 + index] = static_cast<uint8>(cleanExtension[index]);
+			}
+
+			if (!ShortNameExists(directory, shortName)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	using NameSlot = std::array<uint8, 32>;
+
+
+	// The 32-byte slots of a new entry: the long-name entries, then the short entry. slotCount is 1 for a short name.
+	ResultStatus BuildNameEntries(std::string_view name, DirRef directory, uint8 attributes, uint32 firstCluster, uint32 size, std::array<NameSlot, FatInternal::MaxLongNameEntries + 1>& slots, uint32& slotCount) {
+		std::array<uint8, 11> shortName{};
+		uint8 caseFlags = 0;
+		bool needsLongName = !MakeShortName(name, shortName, caseFlags);
+		if (needsLongName) {
+			std::array<uint16, FatInternal::MaxLongNameUnits> units{};
+			uint32 unitCount = 0;
+			if (!FatInternal::Utf8ToUtf16(name, std::span<uint16>(units), unitCount) || unitCount == 0 || unitCount > FatInternal::MaxLongNameUnits) {
+				return ResultStatus::fileNameTooLong;
+			}
+
+			if (!MakeAlias(name, directory, shortName)) {
+				return ResultStatus::fileExists;
+			}
+
+			uint8 checksum = FatInternal::LongNameChecksum(shortName);
+			uint32 longCount = (unitCount + 12) / 13;
+			for (uint32 sequence = longCount; sequence >= 1; sequence--) {
+				FatInternal::LongNameEntry entry;
+				entry.sequence = static_cast<uint8>(sequence | (sequence == longCount ? 0x40 : 0x00));
+				entry.checksum = checksum;
+				entry.characters.fill(0xFFFF);
+				for (uint32 index = 0; index < 13; index++) {
+					uint32 unitIndex = (sequence - 1) * 13 + index;
+					entry.characters[index] = unitIndex < unitCount ? units[unitIndex] : static_cast<uint16>(unitIndex == unitCount ? 0x0000 : 0xFFFF);
+				}
+
+				FatInternal::StoreLongName(std::span<uint8>(slots[longCount - sequence]), entry);
+			}
+
+			slotCount = longCount;
+		} else {
+			slotCount = 0;
+		}
+
+		FatInternal::DirEntry entry;
+		entry.name = shortName;
+		entry.caseFlags = caseFlags;
+		entry.attributes = attributes;
+		entry.writeDate = FatInternal::DefaultWriteDate;
+		entry.writeTime = FatInternal::DefaultWriteTime;
+		entry.firstClusterHigh = static_cast<uint16>(firstCluster >> 16);
+		entry.firstClusterLow = static_cast<uint16>(firstCluster & 0xFFFF);
+		entry.size = size;
+		FatInternal::StoreEntry(std::span<uint8>(slots[slotCount]), entry);
+		slotCount++;
+		return ResultStatus::ok;
+	}
+
+
+	struct SlotRun {
+		DirCursor cursor;
+		uint32 count = 0;
+	};
+
+
+	// The first run of count free slots of a directory. A deleted entry is a free slot; an end entry makes the rest of the
+	// directory free, and a cluster directory grows by one cluster at a time while the run is too short.
+	ResultStatus FindSlotRun(DirRef directory, uint32 needed, SlotRun& run) {
+		DirCursor cursor = StartCursor(directory);
+		DirCursor start = cursor;
+		uint32 runLength = 0;
+		while (true) {
+			DirCursor current = cursor;
+			FatInternal::DirEntry entry;
+			uint32 sectorIndex = 0;
+			uint32 entryOffset = 0;
+			ResultStatus status = NextEntry(cursor, entry, sectorIndex, entryOffset);
+			if (status == ResultStatus::notFound) {
+				if (directory.fixedRoot) {
+					return ResultStatus::noSpaceLeftOnDevice;
+				}
+
+				uint32 cluster = 0;
+				status = AllocateCluster(cluster);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				status = ZeroCluster(cluster);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				status = FatSet(current.cluster, cluster);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				cursor = current;
+				cursor.cluster = cluster;
+				cursor.clusterIndex++;
+				cursor.offset = 0;
+				cursor.end = false;
+				uint32 slots = layout.ClusterBytes() / FatInternal::EntryBytes;
+				if (runLength == 0) {
+					start = cursor;
+				}
+
+				if (runLength + slots >= needed) {
+					run.cursor = start;
+					run.count = needed;
+					return ResultStatus::ok;
+				}
+
+				runLength += slots;
+				continue;
+			}
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			bool free = entry.IsDeleted() || entry.IsEnd();
+			if (free) {
+				if (runLength == 0) {
+					start = current;
+				}
+
+				runLength++;
+				if (runLength >= needed) {
+					run.cursor = start;
+					run.count = needed;
+					return ResultStatus::ok;
+				}
+			} else {
+				runLength = 0;
+			}
+		}
+	}
+
+
+	ResultStatus WriteSlots(DirRef directory, const std::array<NameSlot, FatInternal::MaxLongNameEntries + 1>& slots, uint32 slotCount, uint32& shortSector, uint32& shortOffset) {
+		SlotRun run;
+		ResultStatus status = FindSlotRun(directory, slotCount, run);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		DirCursor cursor = run.cursor;
+		for (uint32 index = 0; index < slotCount; index++) {
+			FatInternal::DirEntry entry;
+			uint32 sectorIndex = 0;
+			uint32 entryOffset = 0;
+			status = NextEntry(cursor, entry, sectorIndex, entryOffset);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = WriteEntryBytesAt(sectorIndex, entryOffset, slots[index]);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (index + 1 == slotCount) {
+				shortSector = sectorIndex;
+				shortOffset = entryOffset;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus DeleteEntrySet(const ResolvedEntry& resolved) {
+		ResultStatus status = MarkDeletedAt(resolved.sector, resolved.offset);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (resolved.setCount <= 1) {
+			return ResultStatus::ok;
+		}
+
+		DirCursor cursor = StartCursor(resolved.parent);
+		while (true) {
+			FatInternal::DirEntry entry;
+			uint32 sectorIndex = 0;
+			uint32 entryOffset = 0;
+			status = NextEntry(cursor, entry, sectorIndex, entryOffset);
+			if (status != ResultStatus::ok) {
+				return status == ResultStatus::notFound ? ResultStatus::invalidData : status;
+			}
+
+			if (sectorIndex == resolved.setSector && entryOffset == resolved.setOffset) {
+				for (uint32 index = 1; index < resolved.setCount; index++) {
+					status = NextEntry(cursor, entry, sectorIndex, entryOffset);
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+
+					status = MarkDeletedAt(sectorIndex, entryOffset);
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+				}
+
+				return ResultStatus::ok;
+			}
+		}
+	}
+
+
+	ResultStatus DirectoryIsEmpty(uint32 cluster) {
+		DirRef directory;
+		directory.fixedRoot = false;
+		directory.cluster = cluster;
+		DirCursor cursor = StartCursor(directory);
+		while (true) {
+			FatInternal::DirEntry entry;
+			uint32 sectorIndex = 0;
+			uint32 entryOffset = 0;
+			ResultStatus status = NextEntry(cursor, entry, sectorIndex, entryOffset);
+			if (status == ResultStatus::notFound) {
+				return ResultStatus::ok;
+			}
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (entry.IsEnd()) {
+				return ResultStatus::ok;
+			}
+
+			if (entry.IsDeleted() || entry.IsLongName() || entry.IsVolumeLabel() || entry.IsDot() || entry.IsDotDot()) {
+				continue;
+			}
+
+			return ResultStatus::directoryNotEmpty;
+		}
+	}
+
+
+	ResultStatus CreateFile(std::string_view path, OpenMode mode, FileHandle& handle) {
+		DirRef parent;
+		std::string_view leaf;
+		ResultStatus status = ResolveParent(path, parent, leaf);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (leaf.size() > MaxNameBytes) {
+			return ResultStatus::fileNameTooLong;
+		}
+
+		std::array<NameSlot, FatInternal::MaxLongNameEntries + 1> slots{};
+		uint32 slotCount = 0;
+		status = BuildNameEntries(leaf, parent, FatInternal::AttrArchive, 0, 0, slots, slotCount);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 shortSector = 0;
+		uint32 shortOffset = 0;
+		status = WriteSlots(parent, slots, slotCount, shortSector, shortOffset);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 slot = FindFreeFileSlot();
+		if (slot == MaxOpenFiles) {
+			return ResultStatus::tooManyOpenFiles;
+		}
+
+		FileSlot& file = files[slot];
+		file = FileSlot{};
+		file.active = true;
+		file.generation = AllocateGeneration();
+		file.readable = HasMode(mode, OpenMode::read);
+		file.writable = HasMode(mode, OpenMode::write) || HasMode(mode, OpenMode::append) || HasMode(mode, OpenMode::truncate);
+		file.append = HasMode(mode, OpenMode::append);
+		file.entrySector = shortSector;
+		file.entryOffset = shortOffset;
+		handle.index = static_cast<uint16>(slot);
+		handle.generation = file.generation;
+		return ResultStatus::ok;
 	}
 
 
@@ -886,6 +2038,11 @@ private:
 	ResultStatus ReadNamedEntry(DirCursor& cursor, FatInternal::DirEntry& entry, uint32& sectorIndex, uint32& entryOffset) {
 		LfnState lfn;
 		ResetLfn(lfn);
+		bool setStarted = false;
+		uint32 setSector = 0;
+		uint32 setOffset = 0;
+		uint32 setCount = 0;
+		entrySetCount = 0;
 		while (true) {
 			ResultStatus status = NextEntry(cursor, entry, sectorIndex, entryOffset);
 			if (status != ResultStatus::ok) {
@@ -899,10 +2056,21 @@ private:
 
 			if (entry.IsDeleted()) {
 				ResetLfn(lfn);
+				setStarted = false;
+				setCount = 0;
 				continue;
 			}
 
 			if (entry.IsLongName()) {
+				if (!setStarted) {
+					setStarted = true;
+					setSector = sectorIndex;
+					setOffset = entryOffset;
+					setCount = 1;
+				} else {
+					setCount++;
+				}
+
 				FatInternal::LongNameEntry longEntry = FatInternal::ParseLongName(std::span<const uint8>(sector.data() + entryOffset, FatInternal::EntryBytes));
 				AddLongName(lfn, longEntry);
 				continue;
@@ -910,7 +2078,18 @@ private:
 
 			if (entry.IsVolumeLabel()) {
 				ResetLfn(lfn);
+				setStarted = false;
+				setCount = 0;
 				continue;
+			}
+
+			if (!setStarted) {
+				setStarted = true;
+				setSector = sectorIndex;
+				setOffset = entryOffset;
+				setCount = 1;
+			} else {
+				setCount++;
 			}
 
 			bool useLong = lfn.active && lfn.valid && lfn.expected == 0 && lfn.checksum == FatInternal::LongNameChecksum(entry.name);
@@ -933,9 +2112,14 @@ private:
 
 			ResetLfn(lfn);
 			if (entry.IsDot() || entry.IsDotDot()) {
+				setStarted = false;
+				setCount = 0;
 				continue;
 			}
 
+			entrySetSector = setSector;
+			entrySetOffset = setOffset;
+			entrySetCount = setCount;
 			return ResultStatus::ok;
 		}
 	}
@@ -961,6 +2145,9 @@ private:
 				resolved.parent = directory;
 				resolved.sector = sectorIndex;
 				resolved.offset = entryOffset;
+				resolved.setSector = entrySetSector;
+				resolved.setOffset = entrySetOffset;
+				resolved.setCount = entrySetCount;
 				resolved.root = false;
 				return ResultStatus::ok;
 			}
