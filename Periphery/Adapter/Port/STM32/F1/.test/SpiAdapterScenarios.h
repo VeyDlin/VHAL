@@ -1,9 +1,9 @@
 #pragma once
-// Host scenarios of the STM32 SPI adapters (F1 and F4): the overrun report of a write, the clock of a blocking master read, the size
-// limit of the 16-bit transfer counters, and continuous receive stopping without touching a write. A test includes VHAL.h, the
-// register model (Common/.test/shim/Stm32SpiSim.h) and its adapter, then calls RunSpiScenarios<Adapter>(name). Each interrupt is
-// driven by hand, so every step is fixed.
-#include <Adapter/Port/STM32/Common/SPIAdapterSpi.h>
+// Host scenarios of the STM32F1 SPI adapter: the overrun report of a write, the clock of a blocking master read, the size limit of
+// the 16-bit transfer counters, and continuous receive stopping without touching a write. A test includes VHAL.h, the register
+// model (shim/Stm32F1SpiSim.h) and its adapter, then calls RunSpiScenarios<Adapter>(name). Each interrupt is driven by hand, so
+// every step is fixed.
+#include <Adapter/Port/STM32/F1/SPIAdapterF1.h>
 #include <cstdio>
 #include <vector>
 
@@ -17,7 +17,7 @@ inline int failureCount = 0;
 inline const char* scenarioName = "";
 
 inline SPI_TypeDef regs;
-inline std::vector<SPIAdapterSpi::Error> errors;
+inline std::vector<SPIAdapterF1::Error> errors;
 inline int txInterruptCount = 0;
 
 
@@ -371,6 +371,8 @@ int RunSpiScenarios(const char* name) {
 	std::printf("TestSpiAdapter%s: all checks passed\n", name);
 	return 0;
 }
+
+
 
 
 }

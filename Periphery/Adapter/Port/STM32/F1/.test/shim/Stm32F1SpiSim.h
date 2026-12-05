@@ -1,10 +1,10 @@
 #pragma once
-// Register model of the SPI peripheral (SPI v1, F1 and F4) for the host tests. It has the CMSIS bit names and the LL functions that
-// SPIAdapterSpi.h and its family wrappers reach, and nothing else. The F4-only calls (protocol and frame-format flag) are
-// modelled for the F4 wrapper; the F1 wrapper does not make them. The transmitter is always empty (TXE stays set). Each data
-// write clocks one byte in: the next byte of the receive queue, or 0xEE when the queue is empty. If the receive register is
-// still full, the overrun flag is raised instead, as on the device. The test drives the interrupt handler by hand, so each
-// call sees the flags the model has set.
+// Register model of the SPI peripheral of the STM32F1 (SPI v1, RM0008 section 25) for the host tests. It has the CMSIS bit names
+// and the LL functions that SPIAdapterF1.h reaches, and nothing else. The F1 has no protocol select (LL_SPI_SetStandard) and no
+// frame-format flag read (LL_SPI_IsActiveFlag_FRE), so neither is modelled here. The transmitter is always empty (TXE stays set).
+// Each data write clocks one byte in: the next byte of the receive queue, or 0xEE when the queue is empty. If the receive register
+// is still full, the overrun flag is raised instead, as on the device. The test drives the interrupt handler by hand, so each call
+// sees the flags the model has set.
 #include <System/System.h>
 #include <SimTick.h>
 #include <deque>
@@ -26,7 +26,6 @@
 #define SPI_SR_MODF      (1U << 5)
 #define SPI_SR_OVR       (1U << 6)
 #define SPI_SR_BSY       (1U << 7)
-#define SPI_SR_FRE       (1U << 8)
 
 
 // LL constants. The values are distinct codes; the model does not decode them.
@@ -52,7 +51,6 @@
 #define LL_SPI_PHASE_2EDGE                0x00000001U
 #define LL_SPI_POLARITY_HIGH              0x00000002U
 #define LL_SPI_POLARITY_LOW               0x00000000U
-#define LL_SPI_PROTOCOL_MOTOROLA          0x00000000U
 
 
 typedef enum {
@@ -115,7 +113,6 @@ inline void __disable_irq() {
 
 
 inline void LL_SPI_ClearFlag_CRCERR(SPI_TypeDef *spi) { spi->SR &= ~SPI_SR_CRCERR; }
-inline void LL_SPI_ClearFlag_FRE(SPI_TypeDef *spi) { spi->SR &= ~SPI_SR_FRE; }
 inline void LL_SPI_ClearFlag_OVR(SPI_TypeDef *spi) { spi->SR &= ~SPI_SR_OVR; }
 
 // The mode fault clears SPE, as the device does.
@@ -141,7 +138,6 @@ inline uint32 LL_SPI_IsEnabledIT_TXE(SPI_TypeDef *spi) { return (spi->CR2 & SPI_
 // A flag read advances the tick (SimTick.h), since a wait loop reads the flag on every pass.
 inline uint32 LL_SPI_IsActiveFlag_BSY(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_BSY) != 0; }
 inline uint32 LL_SPI_IsActiveFlag_CRCERR(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_CRCERR) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_FRE(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_FRE) != 0; }
 inline uint32 LL_SPI_IsActiveFlag_MODF(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_MODF) != 0; }
 inline uint32 LL_SPI_IsActiveFlag_OVR(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_OVR) != 0; }
 inline uint32 LL_SPI_IsActiveFlag_RXNE(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_RXNE) != 0; }
@@ -156,8 +152,6 @@ inline ErrorStatus LL_SPI_Init(SPI_TypeDef *spi, LL_SPI_InitTypeDef *) {
 
 	return SUCCESS;
 }
-
-inline void LL_SPI_SetStandard(SPI_TypeDef *, uint32) { }
 
 
 // A write clocks one byte in. The byte is lost to an overrun when the receive register is still full.

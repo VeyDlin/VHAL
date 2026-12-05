@@ -4,7 +4,7 @@ The [SPI adapter](../../../SPIAdapter.md) on the STM32F1 SPI1, SPI2 and SPI3 per
 
 Header: `#include <Adapter/Port/STM32/F1/SPIAdapterF1.h>`
 
-Class: `SPIAdapterF1`. Alias: `ASPI`. The class derives from `SPIAdapterSpi` (`Adapter/Port/STM32/Common/SPIAdapterSpi.h`), which the F4 adapter also derives from: the transfers, the waits, the interrupts and the clock choice are one implementation.
+Class: `SPIAdapterF1`. Alias: `ASPI`. The class is standalone: it has its own copy of the transfers, the waits, the interrupts and the clock choice, separate from the F4 copy, so each family is edited on its own.
 
 ## What the BSP must do
 
@@ -15,7 +15,7 @@ Class: `SPIAdapterF1`. Alias: `ASPI`. The class derives from `SPIAdapterSpi` (`A
 
 ## What works
 
-The methods are those of the shared SPI adapter: `SetParameters()`, the blocking and asynchronous writes, reads and full-duplex transfers, continuous receive, the aborts and the error callback. Each is as on the F4 (see SPIAdapterF4.md). The error flags are `OVR` and `MODF`, and `CRCERR` is cleared without a report.
+The methods are `SetParameters()`, the blocking and asynchronous writes, reads and full-duplex transfers, continuous receive, the aborts and the error callback. Each is as on the F4 (see SPIAdapterF4.md). The error flags are `OVR` and `MODF`, and `CRCERR` is cleared without a report.
 
 ## Not supported
 

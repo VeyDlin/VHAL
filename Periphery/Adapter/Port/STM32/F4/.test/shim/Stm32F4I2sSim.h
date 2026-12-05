@@ -5,7 +5,7 @@
 // always on in the model.
 #include <System/System.h>
 #include <SimTick.h>
-#include <Stm32SpiSim.h>
+#include <Stm32F4SpiSim.h>
 
 
 // SR bit of the I2S underrun flag. The SPI sim has no such bit.
