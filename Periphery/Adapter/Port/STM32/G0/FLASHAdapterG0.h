@@ -34,6 +34,13 @@ using AFLASH = class FLASHAdapterG0;
 
 
 class FLASHAdapterG0: public FLASHAdapter<FLASH_TypeDef> {
+public:
+	// The write unit of a program is a double word, and a unit is programmed once after its erase (the all-zero value is the
+	// one exception, RM0444 PROGERR).
+	static constexpr uint32 ProgramUnitBytes = 8;
+	static constexpr bool ProgramOnce = true;
+
+
 private:
 	static constexpr uint32 FlashKey1 = 0x45670123UL;
 	static constexpr uint32 FlashKey2 = 0xCDEF89ABUL;
@@ -66,6 +73,20 @@ private:
 	static constexpr uint32 ClearMask = ErrorMask | FLASH_SR_EOP;
 	static constexpr uint32 CacheEnableMask = FLASH_ACR_ICEN;
 	static constexpr uint32 CacheResetMask = FLASH_ACR_ICRST;
+
+	// The erase started by StartSectorErase() and the cache state to restore when it ends.
+	bool eraseInFlight = false;
+	uint32 cachesBeforeErase = 0;
+
+	// Set by HandleNmi() when the flash reports a double ECC error. Only the NMI writes it; Read() clears it and checks it.
+	static inline volatile bool eccFailed = false;
+	static inline volatile uint32 eccAddress = 0;
+
+	// FLASH_ECCR (RM0444 section 3.7.6): ECCD (bit 31) reports a double error and ECCC (bit 30) a corrected one, both cleared by
+	// writing 1. ADDR_ECC[15:0] (bits 15:0) is the failing double-word offset.
+	static constexpr uint32 EccDoubleErrorMask = 1UL << 31;
+	static constexpr uint32 EccCorrectionMask = 1UL << 30;
+	static constexpr uint32 EccAddressMask = 0x0000FFFFUL;
 #if defined(FLASH_CR_BKER)
 	static constexpr uint32 BankSelectMask = FLASH_CR_BKER;
 	// Dual-bank parts use 8 PNB bits in single-bank mode (256 pages); the CMSIS mask only covers the dual-bank width.
@@ -77,7 +98,7 @@ private:
 
 
 public:
-	FLASHAdapterG0() = default;
+	FLASHAdapterG0() : FLASHAdapter(FLASH) { }
 	FLASHAdapterG0(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
 
 
@@ -100,12 +121,34 @@ public:
 	}
 
 
-	virtual Result<uint8> Read(uint8 *address) override {
-		if (!IsFlashArea(reinterpret_cast<uint32>(address), sizeof(uint8))) {
+	// Reads data.size() bytes. A double ECC error raised by the read (see HandleNmi()) makes the result readError, because the
+	// bytes that came back may be wrong.
+	virtual ResultStatus Read(const uint8 *address, std::span<uint8> data) override {
+		if (!IsFlashArea(reinterpret_cast<uintptr_t>(address), data.size())) {
 			return ResultStatus::invalidParameter;
 		}
 
-		return Ok<uint8>(*address);
+		ClearEccRecord();
+		std::memcpy(data.data(), address, data.size());
+
+		return EccRecordSet() ? ResultStatus::readError : ResultStatus::ok;
+	}
+
+
+	// Called first from the BSP's NMI_Handler. Returns true when the NMI was a double ECC error of the flash: the failing address
+	// is recorded and the flag cleared, and the interrupted read returns readError. Returns false for any other NMI. Without this
+	// hook a double ECC error stays fatal. The log store on this family needs the hook: a power cut in a double-word program can
+	// leave one.
+	static bool HandleNmi() {
+		uint32 ecc = FLASH->ECCR;
+		if ((ecc & EccDoubleErrorMask) == 0) {
+			return false;
+		}
+
+		eccAddress = ecc & EccAddressMask;
+		eccFailed = true;
+		FLASH->ECCR = ecc & (EccDoubleErrorMask | EccCorrectionMask);
+		return true;
 	}
 
 
@@ -120,7 +163,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (reinterpret_cast<uint32>(address) % WriteGranule != 0) {
+		if (reinterpret_cast<uintptr_t>(address) % WriteGranule != 0) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -130,7 +173,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (!IsFlashArea(reinterpret_cast<uint32>(address), size)) {
+		if (!IsFlashArea(reinterpret_cast<uintptr_t>(address), size)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -158,17 +201,24 @@ public:
 
 	// Any byte of a page selects that page, because the hardware erases whole pages only.
 	virtual ResultStatus PageErase(uint8 *address) override {
-		uint32 addressValue = reinterpret_cast<uint32>(address);
-		if (addressValue < FLASH_BASE) {
-			return ResultStatus::invalidParameter;
+		return SectorErase(GetSectorNumber(static_cast<uint32>(reinterpret_cast<uintptr_t>(address))));
+	}
+
+
+	// Erases one page and waits for it, bounded by PageEraseTimeoutMs.
+	virtual ResultStatus SectorErase(uint32 sectorNumber) override {
+		ResultStatus status = StartSectorErase(sectorNumber);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
-		return SectorErase((addressValue - FLASH_BASE) / PageSize);
+		return WaitOperation(GetEraseTimeoutMs(sectorNumber));
 	}
 
 
 	// 'sectorNumber' is the page index counted from FLASH_BASE. The page must lie inside the configured region.
-	virtual ResultStatus SectorErase(uint32 sectorNumber) override {
+	// Returns once the erase is started. Caches stay off until WaitOperation() ends the erase.
+	virtual ResultStatus StartSectorErase(uint32 sectorNumber) override {
 		uint64 pageStart = static_cast<uint64>(FLASH_BASE) + static_cast<uint64>(sectorNumber) * PageSize;
 		if (!IsFlashArea(pageStart, PageSize)) {
 			return ResultStatus::invalidParameter;
@@ -178,7 +228,57 @@ public:
 			return ResultStatus::accessError;
 		}
 
-		return ErasePage(sectorNumber);
+		return StartErasePage(sectorNumber);
+	}
+
+
+	// Waits up to timeoutMs for the started erase. ok when no erase is running. A timeout leaves the erase running, so the
+	// caller may wait again; the caches are restored only when the erase has ended.
+	virtual ResultStatus WaitOperation(uint32 timeoutMs) override {
+		if (!eraseInFlight) {
+			return ResultStatus::ok;
+		}
+
+		if (!WaitNotBusy(timeoutMs)) {
+			return ResultStatus::timeout;
+		}
+
+		flashHandle->CR &= ~FLASH_CR_PER;
+		eraseInFlight = false;
+		ResetAndRestoreCaches(cachesBeforeErase);
+
+		return GetStatus();
+	}
+
+
+	virtual bool IsOperationBusy() override {
+		return (flashHandle->SR & BusyMask) != 0;
+	}
+
+
+	// The page of an address, counted from FLASH_BASE. NoSector outside the flash.
+	virtual uint32 GetSectorNumber(uint32 address) const override {
+		if (address < static_cast<uint32>(FLASH_BASE)) {
+			return NoSector;
+		}
+
+		uint32 page = (address - static_cast<uint32>(FLASH_BASE)) / PageSize;
+		return page < GetPageCount() ? page : NoSector;
+	}
+
+
+	virtual uint32 GetSectorStart(uint32 sectorNumber) const override {
+		return sectorNumber < GetPageCount() ? static_cast<uint32>(FLASH_BASE) + sectorNumber * PageSize : 0;
+	}
+
+
+	virtual uint32 GetSectorSize(uint32 sectorNumber) const override {
+		return sectorNumber < GetPageCount() ? PageSize : 0;
+	}
+
+
+	virtual uint32 GetEraseTimeoutMs(uint32 sectorNumber) const override {
+		return sectorNumber < GetPageCount() ? PageEraseTimeoutMs : 0;
 	}
 
 
@@ -407,6 +507,24 @@ private:
 	// Pages per bank on a dual-bank part. The banks split the device flash evenly, so the count is the total page count
 	// halved, and the total comes from the factory flash-size register (in KB, 2 KB pages: KB / 2 pages, KB / 4 per bank).
 	// The size is read rather than assumed because the flash size differs between G0 variants.
+	// The page count of the whole flash, from the factory flash-size register (in KB).
+	uint32 GetPageCount() const {
+		uint32 flashKb = static_cast<uint32>(*reinterpret_cast<volatile uint32 *>(FLASHSIZE_BASE)) & 0x0000FFFFUL;
+
+		return flashKb * 1024UL / PageSize;
+	}
+
+
+	void ClearEccRecord() {
+		eccFailed = false;
+	}
+
+
+	bool EccRecordSet() const {
+		return eccFailed;
+	}
+
+
 	uint32 BankPageCount() const {
 		uint32 flashKb = static_cast<uint32>(*reinterpret_cast<volatile uint32 *>(FLASHSIZE_BASE)) & 0x0000FFFFUL;
 
@@ -488,7 +606,9 @@ private:
 	}
 
 
-	ResultStatus ErasePage(uint32 pageIndex) {
+	// Sets the page erase going and returns. The caches are suspended here and restored by WaitOperation(), once the
+	// erase has ended, because the flash must not be read while it runs.
+	ResultStatus StartErasePage(uint32 pageIndex) {
 		uint32 bankBits = 0;
 		uint32 pageInBank = pageIndex;
 
@@ -503,24 +623,22 @@ private:
 		}
 #endif
 
-		if (!WaitNotBusy(PageEraseTimeoutMs)) {
+		// A previous operation that has not ended is waited for. The longest one is the mass erase.
+		if (!WaitNotBusy(MassEraseTimeoutMs)) {
 			return ResultStatus::timeout;
 		}
 
 		ClearStatusFlags();
-		uint32 cachesEnabled = SuspendCaches();
+		cachesBeforeErase = SuspendCaches();
 
 		uint32 cr = flashHandle->CR;
 		cr &= ~(PageNumberMask | BankSelectMask);
 		cr |= (pageInBank << FLASH_CR_PNB_Pos) | bankBits | FLASH_CR_PER;
 		flashHandle->CR = cr;
+		flashHandle->CR |= FLASH_CR_STRT;
 
-		ResultStatus status = StartAndWait(PageEraseTimeoutMs);
-		flashHandle->CR &= ~FLASH_CR_PER;
-
-		ResetAndRestoreCaches(cachesEnabled);
-
-		return status;
+		eraseInFlight = true;
+		return ResultStatus::ok;
 	}
 
 

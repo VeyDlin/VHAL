@@ -27,7 +27,7 @@ namespace DemoUSBDfu {
 	// One block of this demo is one page (DfuTransferSize equals RegionPageSize). The write erases the page, programs it one double word
 	// at a time with a read-back of each, and then checks that the page is blank. The per-operation times below are assumptions, not
 	// datasheet figures, and they are to be measured on the board:
-	//   - the page erase takes at most PageEraseAssumedMs. That is the FLASH adapter's own bound (PageEraseTimeoutMs, 100 ms).
+	//   - the page erase takes at most PageEraseAssumedMs. The FLASH adapter's own bound is 25 ms (the datasheet maximum), so 100 ms is a margin over it.
 	//   - one double word with its read-back takes at most ProgramUnitAssumedMs. The adapter's bound is 10 ms per double word.
 	//   - the blank check and the rest of the block take at most CheckMarginMs.
 	// A block that runs longer than the timeout is still answered busy by DfuFunction, so the host polls again. A short assumption

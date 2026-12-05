@@ -40,12 +40,19 @@ struct Parameters {
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `Read(uint8* address)` | `Result<uint8>` | Read byte at address |
+| `Read(const uint8* address, std::span<uint8> data)` | `ResultStatus` | Copy `data.size()` bytes from `address`; `readError` on an ECC double error (G0, G4) |
 | `Write(uint16* address, uint16 data)` | `ResultStatus` | Write halfword |
 | `WriteData(uint32* address, const void* data, size_t size)` | `ResultStatus` | Write arbitrary data block |
-| `PageErase(uint8* address)` | `ResultStatus` | Erase a flash page |
-| `SectorErase(uint32 sectorNumber)` | `ResultStatus` | Erase a flash sector |
+| `PageErase(uint8* address)` | `ResultStatus` | Erase a flash page: `StartSectorErase` then `WaitOperation` |
+| `SectorErase(uint32 sectorNumber)` | `ResultStatus` | Erase a flash sector: `StartSectorErase` then `WaitOperation` |
 | `MassErase()` | `ResultStatus` | Erase entire flash |
+| `StartSectorErase(uint32 sectorNumber)` | `ResultStatus` | Start an erase and return; the part is busy until `WaitOperation` ends it |
+| `WaitOperation(uint32 timeoutMs)` | `ResultStatus` | Wait up to `timeoutMs` for the started erase; `timeout` if it has not ended |
+| `IsOperationBusy()` | `bool` | True while an erase or program runs |
+| `GetSectorNumber(uint32 address)` | `uint32` | Sector or page index of an address; `NoSector` when the address is not in the map |
+| `GetSectorStart(uint32 sectorNumber)` / `GetSectorSize(uint32 sectorNumber)` | `uint32` | Device address and size of a sector or page |
+| `GetEraseTimeoutMs(uint32 sectorNumber)` | `uint32` | Datasheet maximum of the erase, in milliseconds |
+| `HandleNmi()` (G0, G4, static) | `bool` | Called from the NMI handler; true when the NMI was a double ECC error, which it clears |
 
 ### Status
 
