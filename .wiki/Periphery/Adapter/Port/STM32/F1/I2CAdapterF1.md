@@ -4,7 +4,7 @@ The [I2C adapter](../../../I2CAdapter.md) on the STM32F1 I2C1 and I2C2 periphera
 
 Header: `#include <Adapter/Port/STM32/F1/I2CAdapterF1.h>`
 
-Class: `I2CAdapterF1`. Alias: `AI2C`. The class derives from `I2CAdapterI2c` (`Adapter/Port/STM32/Common/I2CAdapterI2c.h`), which the F4 adapter also derives from. The transfers, the interrupt state machine and the timeouts are the shared code.
+Class: `I2CAdapterF1`. Alias: `AI2C`. The class is standalone: it has its own copy of the transfers, the interrupt state machine and the timeouts, separate from the F4 copy, so each family is edited on its own.
 
 ## What the BSP must do
 

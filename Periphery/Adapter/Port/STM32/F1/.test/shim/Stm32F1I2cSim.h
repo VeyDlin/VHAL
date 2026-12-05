@@ -1,10 +1,10 @@
 #pragma once
-// Register model of the F4 I2C peripheral for the host tests. It has the CMSIS bit names and the LL functions that
-// the I2C adapters reach, and nothing else. The test drives the bus by hand: it sets the status flags before each
-// interrupt, and it reads back what the adapter wrote to DR and CR1. The model sees every write, whether it comes through
-// an LL call or a direct register access: a rising START bit starts a transfer, and a DR write after it is the address
-// byte, which clears START as the hardware does. In auto mode, START raises SB and the address byte acknowledges or refuses
-// the device through ADDR or AF, so the blocking CheckDevice and Scan run unchanged.
+// Register model of the STM32F1 I2C peripheral (I2C v1, RM0008 chapter 26) for the host tests. It has the CMSIS bit names and the
+// LL functions that I2CAdapterF1.h reaches, and nothing else. The test drives the bus by hand: it sets the status flags before each
+// interrupt, and it reads back what the adapter wrote to DR and CR1. The model sees every write, whether it comes through an LL
+// call or a direct register access: a rising START bit starts a transfer, and a DR write after it is the address byte, which
+// clears START as the hardware does. In auto mode, START raises SB and the address byte acknowledges or refuses the device through
+// ADDR or AF, so the blocking CheckDevice and Scan run unchanged.
 #include <System/System.h>
 #include <SimTick.h>
 #include <deque>
@@ -49,7 +49,7 @@
 #define I2C_SR2_BUSY_Pos 1U
 
 
-// HAL flag status, as in stm32f4xx_hal_def.h.
+// Flag status, as in the HAL definitions.
 typedef enum {
 	RESET = 0,
 	SET = 1

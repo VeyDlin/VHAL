@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Stm32I2cSim.h>
+#include <Stm32F4I2cSim.h>
 #include <Adapter/Port/STM32/F4/I2CAdapterF4.h>
 #include <chrono>
 #include <cstdio>
@@ -697,7 +697,7 @@ void TestBlockingAddressSizeMustBeOneOrTwo() {
 
 
 // ES0287 2.9.1: a bus error alone, in controller mode, is spurious. The flag is cleared, no error is reported, no STOP is sent, and
-// the read goes on: the ADDR of the read still completes the transfer normally.
+// the read goes on.
 void TestSpuriousBusErrorIsClearedAndTransferContinues() {
 	ResetCase();
 	I2CAdapterF4 adapter(&regs, 42000000);
@@ -716,7 +716,7 @@ void TestSpuriousBusErrorIsClearedAndTransferContinues() {
 
 
 // ES0287 2.9.3 and ES096 2.8.4: ResetPeripheral() pulses the software reset and programs the parameters again. It refuses while a
-// transfer runs, and then the reset is not sent.
+// transfer runs, and then no reset is sent.
 void TestResetPeripheralPulsesResetAndReprograms() {
 	ResetCase();
 	simResetCount = 0;
