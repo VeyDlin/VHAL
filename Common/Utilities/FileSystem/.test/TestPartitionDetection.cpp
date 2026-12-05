@@ -1,5 +1,6 @@
 #include <Drivers/Memory/BlockDevice/IBlockDevice.h>
 #include <Utilities/Data/ByteOrderCodec.h>
+#include <Utilities/FileSystem/Partition/GptPartitionScheme.h>
 #include <Utilities/FileSystem/Partition/MbrPartitionScheme.h>
 #include <Utilities/FileSystem/Partition/PartitionBlockDevice.h>
 #include <Utilities/FileSystem/Partition/PartitionDetector.h>
@@ -25,6 +26,8 @@ int failureCount = 0;
 
 using MbrDetector4 = PartitionDetector<4, MbrPartitionScheme>;
 using MbrDetector2 = PartitionDetector<2, MbrPartitionScheme>;
+using GptDetector4 = PartitionDetector<4, GptPartitionScheme>;
+using FullDetector4 = PartitionDetector<4, MbrPartitionScheme, GptPartitionScheme>;
 
 
 void ExpectEqual(unsigned long long actual, unsigned long long expected, const char* expression, int line) {
@@ -174,6 +177,139 @@ void WriteProtectiveMbr(Disk& disk) {
 }
 
 
+// CRC-32/ISO-HDLC written from its definition, so the images of the test do not depend on the library under test: polynomial
+// 0x04C11DB7 in reflected form, initial value all ones, final XOR all ones. Its check value is 0xCBF43926.
+uint32 ReferenceCrc32(std::span<const uint8> data) {
+	uint32 crc = 0xFFFFFFFFu;
+	for (uint8 value : data) {
+		crc ^= value;
+		for (uint32 bit = 0; bit < 8; bit++) {
+			crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+		}
+	}
+
+	return crc ^ 0xFFFFFFFFu;
+}
+
+
+constexpr uint32 GptEntryCount = 128;
+constexpr uint32 GptEntrySize = 128;
+
+
+// One GPT partition entry: the two LBA fields. The type GUID is non-zero, so the entry is in use.
+struct GptPartition {
+	uint64 firstBlock;
+	uint64 lastBlock;
+};
+
+
+// The LBA layout of a GPT disk: the primary header at LBA 1, the entry array after it, the backup array before the last LBA, and
+// the backup header at the last LBA. The usable range is between the two arrays (UEFI 2.10, 5.3.1).
+struct GptLayout {
+	uint64 firstUsable;
+	uint64 lastUsable;
+	uint64 primaryEntryLba;
+	uint64 backupEntryLba;
+	uint64 backupHeaderLba;
+};
+
+
+GptLayout MakeGptLayout(uint32 blockSize, uint32 blockCount) {
+	uint64 entryBytes = static_cast<uint64>(GptEntryCount) * GptEntrySize;
+	uint64 entryBlocks = (entryBytes + blockSize - 1) / blockSize;
+
+	GptLayout layout;
+	layout.primaryEntryLba = 2;
+	layout.firstUsable = 2 + entryBlocks;
+	layout.backupHeaderLba = blockCount - 1;
+	layout.backupEntryLba = layout.backupHeaderLba - entryBlocks;
+	layout.lastUsable = layout.backupEntryLba - 1;
+	return layout;
+}
+
+
+// Writes the entry array of UEFI 2.10, 5.3.3, Table 5.6: the type GUID at 0, the first LBA at 32, the last LBA at 40 and the name
+// at 56. The array is contiguous in the disk image, so it may span blocks.
+void WriteEntryArray(Disk& disk, uint64 firstLba, std::span<const GptPartition> partitions) {
+	uint8* base = disk.Block(static_cast<uint32>(firstLba));
+	std::size_t arrayBytes = static_cast<std::size_t>(GptEntryCount) * GptEntrySize;
+	std::fill_n(base, arrayBytes, 0);
+
+	for (std::size_t index = 0; index < partitions.size(); index++) {
+		uint8* entry = base + index * GptEntrySize;
+		for (uint32 byte = 0; byte < 16; byte++) {
+			entry[byte] = 0x11;
+		}
+
+		std::span<uint8> entryBytes(entry, GptEntrySize);
+		Put64(entryBytes, 32, partitions[index].firstBlock);
+		Put64(entryBytes, 40, partitions[index].lastBlock);
+	}
+}
+
+
+uint32 EntryArrayCrc(Disk& disk, uint64 firstLba, bool corrupt) {
+	const uint8* base = disk.Block(static_cast<uint32>(firstLba));
+	std::size_t arrayBytes = static_cast<std::size_t>(GptEntryCount) * GptEntrySize;
+	uint32 crc = ReferenceCrc32(std::span<const uint8>(base, arrayBytes));
+	return corrupt ? crc ^ 1u : crc;
+}
+
+
+// Writes the GPT header of UEFI 2.10, 5.3.2, Table 5.5: the signature, the revision 1.0, the 92-byte header, the CRCs, the two
+// header LBAs, the usable range, the disk GUID, the entry array location and size. A corrupt flag changes the stored header CRC
+// alone, so the header is rejected while every field stays readable.
+void WriteGptHeader(Disk& disk, uint64 myLba, uint64 alternateLba, const GptLayout& layout, uint64 entryLba, uint32 arrayCrc, bool corrupt) {
+	std::span<uint8> block(disk.Block(static_cast<uint32>(myLba)), disk.GetBlockSize());
+	std::fill(block.begin(), block.end(), 0);
+
+	const char signature[8] = {'E', 'F', 'I', ' ', 'P', 'A', 'R', 'T'};
+	for (std::size_t index = 0; index < 8; index++) {
+		block[index] = static_cast<uint8>(signature[index]);
+	}
+
+	Put32(block, 8, 0x00010000);
+	Put32(block, 12, 92);
+	Put64(block, 24, myLba);
+	Put64(block, 32, alternateLba);
+	Put64(block, 40, layout.firstUsable);
+	Put64(block, 48, layout.lastUsable);
+	for (std::size_t index = 56; index < 72; index++) {
+		block[index] = 0x22;
+	}
+
+	Put64(block, 72, entryLba);
+	Put32(block, 80, GptEntryCount);
+	Put32(block, 84, GptEntrySize);
+	Put32(block, 88, arrayCrc);
+
+	uint32 headerCrc = ReferenceCrc32(block.first(92));
+	if (corrupt) {
+		headerCrc ^= 1u;
+	}
+
+	Put32(block, 16, headerCrc);
+}
+
+
+// Builds a whole GPT disk: the protective MBR, both entry arrays, and both headers. The primary and the backup may hold different
+// entries, so a test can tell which one was read. A corrupt flag breaks one CRC of the primary or of the backup header.
+void BuildGpt(
+	Disk& disk,
+	std::span<const GptPartition> primary,
+	std::span<const GptPartition> backup,
+	bool corruptPrimaryHeader = false,
+	bool corruptPrimaryArray = false,
+	bool corruptBackupHeader = false) {
+	GptLayout layout = MakeGptLayout(disk.GetBlockSize(), disk.GetBlockCount());
+	WriteProtectiveMbr(disk);
+	WriteEntryArray(disk, layout.primaryEntryLba, primary);
+	WriteEntryArray(disk, layout.backupEntryLba, backup);
+	WriteGptHeader(disk, 1, layout.backupHeaderLba, layout, layout.primaryEntryLba, EntryArrayCrc(disk, layout.primaryEntryLba, corruptPrimaryArray), corruptPrimaryHeader);
+	WriteGptHeader(disk, layout.backupHeaderLba, 1, layout, layout.backupEntryLba, EntryArrayCrc(disk, layout.backupEntryLba, false), corruptBackupHeader);
+}
+
+
 std::array<uint8, 4096> Scratch() {
 	return std::array<uint8, 4096>{};
 }
@@ -282,6 +418,156 @@ void TestScratchTooSmall() {
 }
 
 
+void TestReferenceCrc32() {
+	const uint8 check[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+	PD_EQ(ReferenceCrc32(check), 0xCBF43926u);
+}
+
+
+void TestGptPrimary() {
+	Disk disk(512, 512);
+	GptPartition parts[2] = {{100, 199}, {300, 399}};
+	BuildGpt(disk, parts, parts);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::ok);
+	PD_EQ(table.Count(), 2);
+	PD_EQ(table.At(0).firstBlock, 100);
+	PD_EQ(table.At(0).blockCount, 100);
+	PD_EQ(table.At(1).firstBlock, 300);
+	PD_EQ(table.At(1).blockCount, 100);
+}
+
+
+void TestGptSchemeAlone() {
+	Disk disk(512, 512);
+	GptPartition parts[1] = {{100, 199}};
+	BuildGpt(disk, parts, parts);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(GptDetector4::Detect(disk, scratch, table), ResultStatus::ok);
+	PD_EQ(table.Count(), 1);
+	PD_EQ(table.At(0).firstBlock, 100);
+	PD_EQ(table.At(0).blockCount, 100);
+}
+
+
+void TestGptBadHeaderCrcFallsBack() {
+	Disk disk(512, 512);
+	GptPartition primary[1] = {{100, 199}};
+	GptPartition backup[1] = {{300, 399}};
+	BuildGpt(disk, primary, backup, true, false, false);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::ok);
+	PD_EQ(table.Count(), 1);
+	PD_EQ(table.At(0).firstBlock, 300);
+	PD_EQ(table.At(0).blockCount, 100);
+}
+
+
+void TestGptBadArrayCrcFallsBack() {
+	Disk disk(512, 512);
+	GptPartition primary[1] = {{100, 199}};
+	GptPartition backup[1] = {{300, 399}};
+	BuildGpt(disk, primary, backup, false, true, false);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::ok);
+	PD_EQ(table.Count(), 1);
+	PD_EQ(table.At(0).firstBlock, 300);
+	PD_EQ(table.At(0).blockCount, 100);
+}
+
+
+void TestGptBothTablesInvalid() {
+	Disk disk(512, 512);
+	GptPartition primary[1] = {{100, 199}};
+	GptPartition backup[1] = {{300, 399}};
+	BuildGpt(disk, primary, backup, true, false, true);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::invalidData);
+}
+
+
+void TestGptNeedsProtectiveMbr() {
+	Disk disk(512, 512);
+	GptPartition parts[1] = {{100, 199}};
+	BuildGpt(disk, parts, parts);
+	std::fill_n(disk.Block(0), 512, 0);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(GptDetector4::Detect(disk, scratch, table), ResultStatus::notRecognized);
+}
+
+
+void TestGptOverlapRefused() {
+	Disk disk(512, 512);
+	GptPartition parts[2] = {{100, 200}, {150, 250}};
+	BuildGpt(disk, parts, parts);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::invalidData);
+}
+
+
+void TestGptPastDiskRefused() {
+	Disk disk(512, 512);
+	GptPartition parts[1] = {{100, 600}};
+	BuildGpt(disk, parts, parts);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::invalidData);
+}
+
+
+void TestGptPastLastUsableRefused() {
+	Disk disk(512, 512);
+	GptPartition parts[1] = {{100, 500}};
+	BuildGpt(disk, parts, parts);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::invalidData);
+}
+
+
+void TestSector4096Mbr() {
+	Disk disk(4096, 64);
+	WriteMbr(disk, {{0x0C, 16, 32}});
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(MbrDetector4::Detect(disk, scratch, table), ResultStatus::ok);
+	PD_EQ(table.Count(), 1);
+	PD_EQ(table.At(0).firstBlock, 16);
+	PD_EQ(table.At(0).blockCount, 32);
+}
+
+
+void TestSector4096Gpt() {
+	Disk disk(4096, 64);
+	GptPartition parts[1] = {{10, 20}};
+	BuildGpt(disk, parts, parts);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(FullDetector4::Detect(disk, scratch, table), ResultStatus::ok);
+	PD_EQ(table.Count(), 1);
+	PD_EQ(table.At(0).firstBlock, 10);
+	PD_EQ(table.At(0).blockCount, 11);
+}
+
+
 void TestPartitionDeviceMapsBlocks() {
 	Disk disk(512, 256);
 	WriteMbr(disk, {{0x0C, 10, 4}});
@@ -349,6 +635,18 @@ int main() {
 	TestMbrTableTooSmall();
 	TestProtectiveMbrIsNotAnMbrTable();
 	TestScratchTooSmall();
+	TestReferenceCrc32();
+	TestGptPrimary();
+	TestGptSchemeAlone();
+	TestGptBadHeaderCrcFallsBack();
+	TestGptBadArrayCrcFallsBack();
+	TestGptBothTablesInvalid();
+	TestGptNeedsProtectiveMbr();
+	TestGptOverlapRefused();
+	TestGptPastDiskRefused();
+	TestGptPastLastUsableRefused();
+	TestSector4096Mbr();
+	TestSector4096Gpt();
 	TestPartitionDeviceMapsBlocks();
 	TestPartitionDeviceRefusesBadRange();
 	TestPartitionDeviceFollowsReadOnly();

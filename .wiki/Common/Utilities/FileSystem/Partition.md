@@ -6,6 +6,7 @@ Headers:
 
 - `#include <Utilities/FileSystem/Partition/PartitionTable.h>`: `PartitionRange` and the fixed `PartitionTable<MaxPartitions>`
 - `#include <Utilities/FileSystem/Partition/MbrPartitionScheme.h>`: the MBR scheme
+- `#include <Utilities/FileSystem/Partition/GptPartitionScheme.h>`: the GPT scheme
 - `#include <Utilities/FileSystem/Partition/PartitionDetector.h>`: the compile-time list
 - `#include <Utilities/FileSystem/Partition/PartitionBlockDevice.h>`: one partition as a block device
 
@@ -13,24 +14,31 @@ Headers:
 
 The MBR layout is UEFI Specification 2.10, 5.2.1: the signature `0x55 0xAA` at byte 510 of the first logical block, and four 16-byte records at byte 446, each with the partition type at byte 4, the first LBA at byte 8 and the LBA count at byte 12 (Table 5.1 and Table 5.2; also the MBR article, "Partition tables entries"). A record of type zero or count zero is skipped. A record of type `0xEE` is the protective MBR of a GPT disk (5.2.3, Table 5.4), so the MBR scheme answers `notRecognized` and the next scheme reads the GPT.
 
+The GPT layout is UEFI 2.10, 5.3: a GPT header at LBA 1 (5.3.2, Table 5.5), and the partition entry array after it (5.3.3, Table 5.6). The scheme first requires the protective MBR. It then checks the primary header's signature, revision, size, reserved field, its own LBA, its CRC32, and the CRC32 of the entry array. Every used entry must lie inside the usable range and must not overlap another. When the primary is invalid, the scheme reads the header at the last LBA and its entry array, and returns the backup's partitions. The backup is read only then.
+
+The header CRC is CRC-32/ISO-HDLC over `HeaderSize` bytes with the CRC field at offset 16 zeroed, and the array CRC covers `NumberOfPartitionEntries * SizeOfPartitionEntry` bytes, with no padding of the last block.
+
 The schemes are the template arguments of `PartitionDetector`, tried in order. The first result other than `notRecognized` ends the search; the table is emptied before each scheme, so a scheme that adds entries and then answers `notRecognized` leaves nothing behind.
 
 ```cpp
 #include <Drivers/Memory/BlockDevice/IBlockDevice.h>
+#include <Utilities/FileSystem/Partition/GptPartitionScheme.h>
 #include <Utilities/FileSystem/Partition/MbrPartitionScheme.h>
 #include <Utilities/FileSystem/Partition/PartitionDetector.h>
 #include <Utilities/FileSystem/Partition/PartitionTable.h>
 #include <array>
 
-PartitionTable<4> ReadTable(IBlockDevice& disk) {
+PartitionTable<8> ReadTable(IBlockDevice& disk) {
 	std::array<uint8, 4096> scratch{};
-	PartitionTable<4> table;
-	PartitionDetector<4, MbrPartitionScheme>::Detect(disk, scratch, table);
+	PartitionTable<8> table;
+	PartitionDetector<8, MbrPartitionScheme, GptPartitionScheme>::Detect(disk, scratch, table);
 	return table;
 }
 ```
 
-`Detect` reads the first block of the medium, so the scratch span holds at least one block. A medium whose block is smaller than 512 bytes is `notSupported`; a scratch span that is too small is `invalidParameter`.
+A build that reads only MBR disks names `MbrPartitionScheme` alone. That build has no GPT type, no GPT header parser and no CRC32 in it, and the size table of the folder shows the difference.
+
+`Detect` reads the first block of the medium, so the scratch span holds at least one block. A medium whose block is smaller than 512 bytes is `notSupported`, as is a GPT whose partition entry is larger than one block; a scratch span that is too small is `invalidParameter`.
 
 Results:
 
@@ -38,9 +46,10 @@ Results:
 |--------|---------|
 | `ok` | The scheme recognized its layout; the table holds its partitions |
 | `notRecognized` | The first block does not hold this layout, or holds a protective MBR |
-| `invalidData` | A record lies past the end of the medium, or two records overlap |
+| `invalidData` | A record lies past the end of the medium or the usable range, two records overlap, or a GPT header or entry array fails its check |
 | `filled` | The medium holds more partitions than `MaxPartitions` |
-| the read error | The first block could not be read |
+| `notSupported` | The block is smaller than 512 bytes, or a GPT entry is larger than one block |
+| the read error | A block could not be read |
 
 ## Partition Device
 

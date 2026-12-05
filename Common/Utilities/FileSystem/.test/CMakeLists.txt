@@ -14,6 +14,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/PartitionTable.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/PartitionBlockDevice.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/MbrPartitionScheme.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/GptPartitionScheme.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/PartitionDetector.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
@@ -21,5 +22,7 @@ vhal_headers(
     -Wconversion)
 
 vhal_fail(PartitionErrors INCLUDES "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)
 
 vhal_check(../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Utilities/FileSystem)
