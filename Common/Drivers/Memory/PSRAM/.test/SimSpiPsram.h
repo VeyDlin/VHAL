@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Result/Result.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -38,6 +39,7 @@ struct SimPsramCounters {
 	uint32 slowReadAboveLimit = 0;
 	uint32 idWithoutReset = 0;
 	uint32 idAboveLimit = 0;
+	uint32 clockChangeInWindow = 0;
 	uint32 ceLowTooLong = 0;
 	uint32 pageCrossings = 0;
 	uint32 pageCrossAbove84 = 0;
@@ -76,6 +78,9 @@ private:
 	SimPsramCounters counters;
 	uint64 powerUpAtMs = 0;
 	uint32 clockHz = 0;
+
+	std::vector<uint32> windowClocks;
+	std::vector<uint32> setClocks;
 
 	bool windowOpen = false;
 	bool opcodeSeen = false;
@@ -135,9 +140,33 @@ public:
 	}
 
 
-	// The bus clock of the following windows. A test uses it to model a bus that changes speed.
-	void SetClock(uint32 hz) {
+	// The bus clock of the following windows. The bus sets it between windows; the model returns the clock it set, which is the
+	// requested one. A change inside an open window is counted (clockChangeInWindow) and still applied.
+	Result<uint32> SetClock(uint32 hz) {
+		if (windowOpen) {
+			counters.clockChangeInWindow++;
+		}
+
+		setClocks.push_back(hz);
 		clockHz = hz;
+		return Ok<uint32>(clockHz);
+	}
+
+
+	uint32 ClockHz() const {
+		return clockHz;
+	}
+
+
+	// The clock of each window the model opened, in order. A test checks the clock of every transaction with it.
+	const std::vector<uint32>& WindowClocks() const {
+		return windowClocks;
+	}
+
+
+	// Every SetClock request, in order.
+	const std::vector<uint32>& SetClocks() const {
+		return setClocks;
 	}
 
 
@@ -160,6 +189,7 @@ public:
 private:
 	void StartWindow() {
 		windowOpen = true;
+		windowClocks.push_back(clockHz);
 		opcodeSeen = false;
 		refused = false;
 		kind = Kind::none;

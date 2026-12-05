@@ -1,6 +1,8 @@
 #pragma once
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <limits>
 #include <span>
 
 
@@ -32,7 +34,8 @@ struct RawFlashIdentity {
 
 
 // The contract of a part that is a byte array with erase units: SPI NOR now, and parallel NOR later. Its rules hold for every
-// implementation.
+// implementation. The read half is the shared IReadableMemory contract: GetCapacity and Read(uint32, span) are implemented here, and
+// Read(uint32, span) forwards to Read(RawFlashAddress, span) at offset 0. The raw read keeps its own signature.
 //
 // Context: thread context only. Every call may block for a bounded time, and an interrupt must never call them.
 // Erase before write: the caller erases; the part does not check.
@@ -44,12 +47,47 @@ struct RawFlashIdentity {
 // Geometry: constant once the part is initialised. Callable from any context.
 // Addresses: every address is a RawFlashAddress in the part's unit. On NOR the unit is a byte and the offset is 0. The range
 // check compares in 64 bits once per call, so the capacity fits; the driver's command math is 32-bit after that check.
-class IRawFlash {
+class IRawFlash : public IReadableMemory {
 public:
+	using IReadableMemory::Read;
+
+
 	virtual ~IRawFlash() = default;
 
 
 	virtual RawFlashGeometry GetGeometry() const = 0;
+
+
+	// The capacity of the part as a 32-bit byte count, the width of the shared contract. A part above 4 GiB reports 4 GiB - 1, so a
+	// byte at the very top of such a part is outside the shared read; the raw read still reaches it.
+	uint32 GetCapacity() const override {
+		uint64 capacity = GetGeometry().capacity;
+
+		if (capacity > std::numeric_limits<uint32>::max()) {
+			return std::numeric_limits<uint32>::max();
+		}
+
+		return static_cast<uint32>(capacity);
+	}
+
+
+	// The shared read of IReadableMemory. Before initialisation it is noInit. Otherwise the byte range is checked against the 32-bit
+	// capacity, and the read goes to the raw read at offset 0.
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
+		uint32 capacity = GetCapacity();
+
+		if (capacity == 0) {
+			return ResultStatus::noInit;
+		}
+
+		ResultStatus status = IReadableMemory::CheckRange(capacity, address, data.size());
+
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Read(RawFlashAddress{address, 0}, data);
+	}
 
 
 	// Reads the identity from the part. Phase 1 accepts named parts only and does not read the SFDP table.

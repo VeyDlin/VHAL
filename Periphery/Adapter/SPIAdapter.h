@@ -50,6 +50,7 @@ protected:
 
 
 	Parameters parameters;
+	uint32 clockHz = 0;             // The clock the last successful SetParameters installed. Zero until one has succeeded.
 
 	bool continuousAsyncRxMode = false;
 	ResultStatus rxState = ResultStatus::ready;
@@ -334,6 +335,7 @@ public:
 			return initStatus;
 		}
 
+		clockHz = prescaler;
 
 		if(parameters.chipSelectPin == nullptr) {
 			return Ok<uint32>(prescaler);
@@ -354,6 +356,21 @@ public:
 		ChipSelect(false);
 
 		return Result<uint32>::Capture(gpioStatus, prescaler);
+	}
+
+
+	// The clock the port runs at, in hertz. Zero when it is not known.
+	uint32 ClockHz() const {
+		return clockHz;
+	}
+
+
+	// Sets the fastest clock the port reaches at or below maxSpeedHz, with the other parameters unchanged, and returns the clock it
+	// set. The port may set a clock above maxSpeedHz when it reaches no lower one; the caller compares the two.
+	virtual Result<uint32> SetClock(uint32 maxSpeedHz) {
+		Parameters next = parameters;
+		next.maxSpeedHz = maxSpeedHz;
+		return SetParameters(next);
 	}
 
 

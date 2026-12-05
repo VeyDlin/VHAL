@@ -97,7 +97,9 @@ Rules for a caller:
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `SetParameters(Parameters val)` | `Result<uint32>` | Apply config. Returns actual clock prescaler value |
+| `SetParameters(Parameters val)` | `Result<uint32>` | Apply config. Returns the actual clock in hertz (the bus clock over the prescaler installed). Zero when the port's bus clock is not known |
+| `SetClock(uint32 maxSpeedHz)` | `Result<uint32>` | Sets the fastest clock at or below `maxSpeedHz`, with the other parameters unchanged. Returns the clock it set, which can be above the limit when the port reaches no lower one. A `SpiFlashBus` uses it for a transaction's clock limit |
+| `ClockHz()` | `uint32` | The clock the last successful `SetParameters` or `SetClock` installed, in hertz. Zero until one has succeeded |
 | `SetTimeout(uint32 val)` | `void` | Set timeout for sync operations (ms) |
 | `Continuous(bool enable)` | `void` | Holds one chip-select window across `WriteArray`, `ReadArray` and `WriteReadArray` until `Continuous(false)`; `BeginWriteBytes` and the asynchronous calls return `busy` inside the window |
 | `ChipSelect(bool isSelect)` | `void` | Manually assert/release CS |
