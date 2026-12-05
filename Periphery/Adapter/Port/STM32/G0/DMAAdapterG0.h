@@ -195,11 +195,11 @@ public:
 		ClearAllFlags();
 
 		if (parameters.direction == Direction::MemoryToPeripheral) {
-			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), (uint32)from);
-			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), (uint32)to);
+			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<std::uintptr_t>(from)));
+			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<std::uintptr_t>(to)));
 		} else {
-			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), (uint32)from);
-			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), (uint32)to);
+			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<std::uintptr_t>(from)));
+			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<std::uintptr_t>(to)));
 		}
 
 		LL_DMA_SetDataLength(dmaHandle, LLChannel(), count);

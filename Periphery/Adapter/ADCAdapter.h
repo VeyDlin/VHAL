@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <span>
 
 #define VHAL_ADC_ADAPTER
 
@@ -61,6 +62,20 @@ public:
 	};
 
 
+	// Analog watchdog. number selects the watchdog (1 to 3, or 1 on a port with one). allChannels guards every channel;
+	// otherwise channel is the one guarded. low and high are thresholds in result units at the current resolution, right
+	// aligned as Read returns them. FullScale as high means the top of that range, (1 << n) - 1.
+	struct WatchdogParameters {
+		static constexpr uint16 FullScale = 0xFFFF;
+
+		uint8 number = 1;
+		bool allChannels = false;
+		uint8 channel = 0;
+		uint16 low = 0;
+		uint16 high = FullScale;
+	};
+
+
 
 protected:
 	HandleType *adcHandle = nullptr;
@@ -115,7 +130,7 @@ public:
 
 	template <typename DataType>
 	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
-		return ReadByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+		return ReadByteArray(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
 	}
 
 
@@ -139,7 +154,7 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
-		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
 	}
 
 
@@ -162,7 +177,7 @@ public:
 
 	virtual ResultStatus ConfigRegularGroup(RegularParameters val, const std::initializer_list<RegularChannel>& regularGroup) {
 		regularParameters = val;
-		auto regular = RegularInitialization(regularGroup.size());
+		auto regular = RegularInitialization(static_cast<uint8>(regularGroup.size()));
 		if(regular != ResultStatus::ok) {
 			return regular;
 		}
@@ -192,6 +207,51 @@ public:
 		}
 
 	    return InjectedInitialization(rank - 1);
+	}
+
+
+	virtual ResultStatus ConfigInjectedGroup(InjectedParameters val, const std::initializer_list<InjecteChannel>& injectedGroup) {
+		injectedParameters = val;
+		return ConfigInjectedGroup(injectedGroup);
+	}
+
+
+	// Starts the injected group. A software trigger starts a conversion now. An external trigger is armed, and the
+	// conversion starts on its event. The end-of-sequence interrupt is enabled and calls onInterrupt(Irq::Injected, 0).
+	virtual ResultStatus StartInjected() {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Reads the result of injected rank 1 to 4. The rank is the position of the channel in the injected group.
+	virtual Result<uint16> ReadInjected(uint8) {
+		return { ResultStatus::notSupported };
+	}
+
+
+	// Starts the injected group, waits for its end within the timeout, then copies the result of each rank into out.
+	// out must hold at least as many results as the group has channels.
+	virtual ResultStatus ReadInjectedGroup(std::span<uint16>) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Sets the thresholds and the channels of one analog watchdog, clears its flag, and enables it and its interrupt. The
+	// interrupt calls onInterrupt(Irq::Watchdog, number).
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Disables one analog watchdog and its interrupt.
+	virtual ResultStatus DisableWatchdog(uint8) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Enables or disables the end-of-sampling interrupt. The interrupt calls onInterrupt(Irq::Sampling, 0).
+	virtual ResultStatus SetSamplingEvent(bool) {
+		return ResultStatus::notSupported;
 	}
 
 
@@ -267,6 +327,42 @@ protected:
 		if(onError != nullptr) {
 			onError(error);
 		}
+	}
+
+
+	// Converts the thresholds of a watchdog from result units at the current resolution into the units it compares.
+	// compareBits is the width of the data the watchdog compares: the resolution for a watchdog on the right-aligned result,
+	// 12 for a watchdog on the left-aligned 12-bit data, and 8 for the G4 watchdogs 2 and 3 (RM0440 Table 174). A watchdog
+	// that compares more bits than the result has gets the thresholds shifted up. One that compares fewer must hold them
+	// exactly: low is a multiple of 2^(n - compareBits), and high is one less than such a multiple, or FullScale. Any other
+	// value is refused, never rounded.
+	ResultStatus ConvertWatchdogThresholds(const WatchdogParameters &val, uint8 compareBits, uint16 &outLow, uint16 &outHigh) const {
+		uint32 resolutionBits = static_cast<uint32>(static_cast<uint8>(parameters.resolution));
+		uint32 fullScale = (1U << resolutionBits) - 1U;
+		uint32 low = val.low;
+		uint32 high = val.high == WatchdogParameters::FullScale ? fullScale : val.high;
+
+		if (high > fullScale || low > high) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 compared = static_cast<uint32>(compareBits);
+		if (compared >= resolutionBits) {
+			uint32 shiftUp = compared - resolutionBits;
+			outLow = static_cast<uint16>(low << shiftUp);
+			outHigh = static_cast<uint16>(high << shiftUp);
+			return ResultStatus::ok;
+		}
+
+		uint32 shiftDown = resolutionBits - compared;
+		uint32 dropped = (1U << shiftDown) - 1U;
+		if ((low & dropped) != 0U || ((high + 1U) & dropped) != 0U) {
+			return ResultStatus::invalidParameter;
+		}
+
+		outLow = static_cast<uint16>(low >> shiftDown);
+		outHigh = static_cast<uint16>(high >> shiftDown);
+		return ResultStatus::ok;
 	}
 
 

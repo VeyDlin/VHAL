@@ -10,6 +10,8 @@ using AADC = class ADCAdapterG0;
 class ADCAdapterG0: public ADCAdapter<ADC_TypeDef, ADMA> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
+	constexpr static uint32 allChannelsMask = 0x7FFFF;
+	constexpr static uint8 watchdogCompareBits = 12;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
 
 
@@ -57,6 +59,73 @@ public:
 	}
 
 
+	// The analog watchdogs 1 to 3 (RM0444 section 15.7). Watchdog 1 guards one channel (CFGR1 AWD1CH, with AWD1SGL set) or all
+	// regular channels. Watchdogs 2 and 3 take a bit per channel in AWD2CR and AWD3CR, so one channel is one bit and all
+	// channels is the mask of the 19 channels. The thresholds are 12 bits (AWDxTR: HT in bits 27:16, LT in bits 11:0), and at a
+	// lower resolution their low bits must be zero, so a threshold that would be rounded is refused.
+	// Every G0 watchdog compares the left-aligned 12-bit data (RM0444 Table 77 and section 15.7.2), so the thresholds are
+	// converted to 12 bits, and the register holds HT in bits 27:16 and LT in bits 11:0.
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if (val.number < 1 || val.number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!val.allChannels && val.channel > 18) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint16 low = 0;
+		uint16 high = 0;
+		if (ConvertWatchdogThresholds(val, watchdogCompareBits, low, high) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 thresholds = (static_cast<uint32>(high) << 16) | static_cast<uint32>(low);
+
+		if (val.number == 1) {
+			adcHandle->AWD1TR = thresholds;
+
+			uint32 cfgr1 = adcHandle->CFGR1 & ~(ADC_CFGR1_AWD1EN | ADC_CFGR1_AWD1SGL | ADC_CFGR1_AWD1CH);
+			cfgr1 |= ADC_CFGR1_AWD1EN;
+			if (!val.allChannels) {
+				cfgr1 |= ADC_CFGR1_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR1_AWD1CH_Pos);
+			}
+			adcHandle->CFGR1 = cfgr1;
+
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			LL_ADC_EnableIT_AWD1(adcHandle);
+		} else if (val.number == 2) {
+			adcHandle->AWD2TR = thresholds;
+			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			LL_ADC_EnableIT_AWD2(adcHandle);
+		} else {
+			adcHandle->AWD3TR = thresholds;
+			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			LL_ADC_EnableIT_AWD3(adcHandle);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+
+	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if (number < 1 || number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		DisableWatchdogUnit(number);
+		return ResultStatus::ok;
+	}
+
+
+
+
 	virtual inline void IrqHandler() override {
 		EndSamplingInterrupt();
 		ConversionInterrupt();
@@ -82,16 +151,26 @@ public:
 
 
 	virtual void AbortWatchDog() override {
-		LL_ADC_ClearFlag_AWD1(adcHandle);
-		LL_ADC_ClearFlag_AWD2(adcHandle);
-		LL_ADC_ClearFlag_AWD3(adcHandle);
-		LL_ADC_DisableIT_OVR(adcHandle);
+		DisableWatchdogUnit(1);
+		DisableWatchdogUnit(2);
+		DisableWatchdogUnit(3);
 		state = ResultStatus::ready;
 	}
 
 
-	virtual void AbortSampling() override {
+	virtual ResultStatus SetSamplingEvent(bool enable) override {
+		if (enable) {
+			LL_ADC_EnableIT_EOSMP(adcHandle);
+		} else {
+			LL_ADC_DisableIT_EOSMP(adcHandle);
+		}
+		return ResultStatus::ok;
+	}
 
+
+	virtual void AbortSampling() override {
+		LL_ADC_DisableIT_EOSMP(adcHandle);
+		LL_ADC_ClearFlag_EOSMP(adcHandle);
 		state = ResultStatus::ready;
 	}
 
@@ -187,7 +266,7 @@ protected:
 			return;
 		}
 
-		CallInterrupt(Irq::Sampling);
+		CallInterrupt(Irq::Sampling, 0);
 
 		LL_ADC_ClearFlag_EOSMP(adcHandle);
 	}
@@ -254,13 +333,13 @@ protected:
 		if (LL_ADC_IsActiveFlag_AWD2(adcHandle) && LL_ADC_IsEnabledIT_AWD2(adcHandle)) {
 			LL_ADC_ClearFlag_AWD2(adcHandle);
 			state = ResultStatus::ready;
-			CallInterrupt(Irq::Watchdog, 1);
+			CallInterrupt(Irq::Watchdog, 2);
 		}
 
 		if (LL_ADC_IsActiveFlag_AWD3(adcHandle) && LL_ADC_IsEnabledIT_AWD3(adcHandle)) {
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 			state = ResultStatus::ready;
-			CallInterrupt(Irq::Watchdog, 1);
+			CallInterrupt(Irq::Watchdog, 3);
 		}
 	}
 
@@ -335,12 +414,6 @@ protected:
 
 		LL_ADC_CommonInitTypeDef initCommon = {
 			.CommonClock = LL_ADC_CLOCK_SYNC_PCLK_DIV4, // TODO: CommonClock!
-
-			#if defined(ADC_MULTIMODE_SUPPORT)
-				.Multimode = LL_ADC_MULTI_INDEPENDENT, // TODO: Multimode!
-				.MultiDMATransfer = LL_ADC_MULTI_REG_DMA_EACH_ADC,
-				.MultiTwoSamplingDelay = LL_ADC_MULTI_TWOSMP_DELAY_5CYCLES // TODO: MultiTwoSamplingDelay!
-			#endif
 		};
 		if(LL_ADC_CommonInit(__LL_ADC_COMMON_INSTANCE(adcHandle), &initCommon) != ErrorStatus::SUCCESS) {
 			return ResultStatus::error;
@@ -381,6 +454,11 @@ protected:
 			return ResultStatus::error;
 		}
 
+		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
+		if (regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
+			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -388,6 +466,7 @@ protected:
 
 
 
+	// The G0 ADC has no injected group: RM0444 Rev 6, section 15, lists only the regular sequencer.
 	virtual ResultStatus InjectedInitialization(uint8) override {
 		return ResultStatus::notSupported;
 	}
@@ -499,7 +578,7 @@ protected:
 			// The count is in bytes. The DMA divides it by its item width, which CheckDma() has matched to the resolution,
 			// so a 6 or 8-bit conversion fills one byte per sample.
 			uint32 adcDataAddr = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
-			dmaStatus = dma->Start((const uint8*)adcDataAddr, buffer, dataNeed * GetResolutionByte());
+			dmaStatus = dma->Start(reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddr)), buffer, dataNeed * GetResolutionByte());
 			if (dmaStatus != ResultStatus::ok) {
 				state = ResultStatus::ready;
 				return dmaStatus;
@@ -509,9 +588,8 @@ protected:
 			LL_ADC_EnableIT_OVR(adcHandle);
 			LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_UNLIMITED);
 
-			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
-				LL_ADC_REG_StartConversion(adcHandle);
-			}
+			// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0444 15.3.12).
+			LL_ADC_REG_StartConversion(adcHandle);
 
 			return ResultStatus::ok;
 		}
@@ -521,15 +599,15 @@ protected:
 		LL_ADC_EnableIT_OVR(adcHandle);
 
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
-			LL_ADC_REG_StartConversion(adcHandle);
-		}
+		// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0444 15.3.12).
+		LL_ADC_REG_StartConversion(adcHandle);
 
 		return ResultStatus::ok;
 	}
 
 
 
+	// The G0 ADC has no injected group in hardware (RM0444 Rev 6, section 15), so this is not a missing port.
 	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &, uint8) override {
 		return { ResultStatus::notSupported };
 	}
@@ -553,6 +631,25 @@ protected:
 
 
 private:
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag.
+	void DisableWatchdogUnit(uint8 number) {
+		if (number == 1) {
+			adcHandle->CFGR1 &= ~ADC_CFGR1_AWD1EN;
+			LL_ADC_DisableIT_AWD1(adcHandle);
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+		} else if (number == 2) {
+			adcHandle->AWD2CR = 0;
+			LL_ADC_DisableIT_AWD2(adcHandle);
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+		} else {
+			adcHandle->AWD3CR = 0;
+			LL_ADC_DisableIT_AWD3(adcHandle);
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+		}
+	}
+
+
+
 	// The DMA must carry the ADC1 request, move peripheral-to-memory, and use one item per sample: a byte at 6 and 8 bits,
 	// a halfword at 10 and 12 bits. A byte read of the left-aligned register would take the wrong bits, so 6 and 8 bits
 	// with left alignment are refused.
