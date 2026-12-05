@@ -3,6 +3,7 @@
 // names and bit values that FLASHAdapterF4.h uses (stm32f411xe.h). Plain memory, except SR: its error flags are write-one-to-clear,
 // as on the device, so the adapter's flag clears are checked. The model runs no operation; a test sets the raw state through .value.
 #include <cstdint>
+#include <SimTick.h>
 
 
 // Write-one-to-clear: a store clears the flags it holds, and a read gives them. The flags are EOP, OPERR, WRPERR, PGAERR, PGPERR and
@@ -22,7 +23,10 @@ struct FlashStatusModel {
 		return *this = (value | bits);
 	}
 
+	// A read of the flag advances the host clock one step, as a read of a peripheral flag does in the other F4 models, so a wait loop
+	// that polls the flag ends after its timeout.
 	operator uint32_t() const {
+		SimStepTick();
 		return value;
 	}
 };

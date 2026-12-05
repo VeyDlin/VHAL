@@ -1,4 +1,5 @@
 #include <Drivers/Memory/RawFlash/InternalFlash.h>
+#include <VhalSystem.h>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -183,6 +184,7 @@ public:
 
 
 	// A wait of timeoutMs. The erase ends when its remaining time is within the wait, and the sector reads erased from then on.
+	// The wait takes the time it waits, on the host clock that InternalFlash reads.
 	ResultStatus WaitOperation(uint32 timeoutMs) {
 		if (!eraseRunning) {
 			return ResultStatus::ok;
@@ -190,9 +192,11 @@ public:
 
 		if (remainingMs > timeoutMs) {
 			remainingMs -= timeoutMs;
+			VhalSim::clockMs += timeoutMs;
 			return ResultStatus::timeout;
 		}
 
+		VhalSim::clockMs += remainingMs;
 		remainingMs = 0;
 		eraseRunning = false;
 		for (uint32 address = starts[eraseSector]; address < starts[eraseSector + 1]; address++) {
@@ -526,7 +530,48 @@ void TestEraseWaitIsBoundedByDatasheetMaximum() {
 	IF_EQ(flash.Erase(At(0)), ResultStatus::ok);
 	IF_EQ(flash.WaitReady(5000), ResultStatus::timeout);
 	IF_EQ(flash.IsBusy(), true);
+	// The bound has passed. The erase is still running after it, so the next wait is timeout too.
+	IF_EQ(flash.WaitReady(5000), ResultStatus::timeout);
+	IF_EQ(flash.IsBusy(), true);
+}
+
+
+// Several waits after one erase share its bound. Four waits of 400 ms, with the bound at 1000 ms, take 1000 ms in all: the third is cut to
+// the 200 ms left, and the fourth returns at once.
+void TestRepeatedWaitsShareTheBound() {
+	F4Flash model;
+	model.simulatedEraseMs = 1500;
+	model.eraseBoundMs = 1000;
+	InternalFlash<F4Flash> flash;
+	IF_EQ(Bring(flash, model, 0x08004000UL, 0x8000), ResultStatus::ok);
+
+	IF_EQ(flash.Erase(At(0)), ResultStatus::ok);
+	uint64 start = System::GetMs();
+	IF_EQ(flash.WaitReady(400), ResultStatus::timeout);
+	IF_EQ(System::GetMs() - start, 400);
+	IF_EQ(flash.WaitReady(400), ResultStatus::timeout);
+	IF_EQ(System::GetMs() - start, 800);
+	IF_EQ(flash.WaitReady(400), ResultStatus::timeout);
+	IF_EQ(System::GetMs() - start, 1000);
+	IF_EQ(flash.WaitReady(400), ResultStatus::timeout);
+	IF_EQ(System::GetMs() - start, 1000);
+	IF_EQ(flash.IsBusy(), true);
+}
+
+
+// An erase that ends inside the bound completes on a later short wait, and the waits together stay inside the bound.
+void TestWaitWithinBoundCompletes() {
+	F4Flash model;
+	model.simulatedEraseMs = 900;
+	model.eraseBoundMs = 1000;
+	InternalFlash<F4Flash> flash;
+	IF_EQ(Bring(flash, model, 0x08004000UL, 0x8000), ResultStatus::ok);
+
+	IF_EQ(flash.Erase(At(0)), ResultStatus::ok);
+	uint64 start = System::GetMs();
+	IF_EQ(flash.WaitReady(300), ResultStatus::timeout);
 	IF_EQ(flash.WaitReady(5000), ResultStatus::ok);
+	IF_EQ(System::GetMs() - start, 900);
 	IF_EQ(flash.IsBusy(), false);
 }
 
@@ -606,6 +651,8 @@ int main() {
 	TestOnceRefusesRewriteOfProgrammedUnit();
 	TestEraseStartsAndWaitEnds();
 	TestEraseWaitIsBoundedByDatasheetMaximum();
+	TestRepeatedWaitsShareTheBound();
+	TestWaitWithinBoundCompletes();
 	TestEraseRefusesNonUnitStartAndEraseAll();
 	TestWrongKeysRefused();
 	TestEccReadReturnsReadError();

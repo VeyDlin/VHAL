@@ -187,6 +187,52 @@ void TestEndsBelowSector() {
 }
 
 
+// A halfword write needs a unit of 2 bytes or more: at x8 (1700 to 2099 mV) it is refused before the flash is touched. At x16 and at
+// x32 the unit check passes, and the write goes on to the region check; an address outside the region is refused there (error), which
+// touches nothing.
+void TestHalfWordWriteFollowsUnit() {
+	ResetModel();
+	FLASHAdapterF4 adapter;
+	Bind(adapter, 1800);
+	F4_EQ(adapter.Write(reinterpret_cast<uint16_t*>(0x20000100UL), 0x1234), ResultStatus::invalidParameter);
+	F4_EQ(FakeFlashRegisters.CR & FLASH_CR_PG, 0);
+
+	ResetModel();
+	FLASHAdapterF4 x16;
+	Bind(x16, 2300);
+	F4_EQ(x16.Write(reinterpret_cast<uint16_t*>(0x30000000UL), 0x1234), ResultStatus::error);
+
+	ResetModel();
+	FLASHAdapterF4 x32;
+	Bind(x32, 3300);
+	F4_EQ(x32.Write(reinterpret_cast<uint16_t*>(0x30000000UL), 0x1234), ResultStatus::error);
+}
+
+
+// A busy part does not hang the caller: each wait gives up after its datasheet bound and returns timeout. One of each kind: the halfword
+// program (ProgramTimeoutMs), the mass erase (the bound of its PSIZE), and the option-byte programming (the largest bound, see the adapter).
+void TestBusyPartTimesOut() {
+	ResetModel();
+	FLASHAdapterF4 program;
+	Bind(program, 3300);
+	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
+	F4_EQ(program.Write(reinterpret_cast<uint16_t*>(0x20000100UL), 0x1234), ResultStatus::timeout);
+	F4_EQ(FakeFlashRegisters.CR & FLASH_CR_PG, 0);
+
+	ResetModel();
+	FLASHAdapterF4 erase;
+	Bind(erase, 3300);
+	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
+	F4_EQ(erase.MassErase(), ResultStatus::timeout);
+
+	ResetModel();
+	FLASHAdapterF4 options;
+	Bind(options, 3300);
+	FakeFlashRegisters.SR.value = FLASH_SR_BSY;
+	F4_EQ(options.WriteOptionBytes(0), ResultStatus::timeout);
+}
+
+
 } // namespace
 
 
@@ -197,6 +243,8 @@ int main() {
 	TestMissingOrOutOfRangeSupplyRefused();
 	TestLockedPartRefusesErase();
 	TestEndsBelowSector();
+	TestHalfWordWriteFollowsUnit();
+	TestBusyPartTimesOut();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestFlashAdapterF4: %d check(s) failed\n", failureCount);

@@ -5,6 +5,8 @@
 vhal_test(
   GLOB Test*.cpp
   INCLUDES
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
@@ -13,6 +15,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/RawFlash/IRawFlash.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/RawFlash/InternalFlash.h"
   INCLUDES
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)

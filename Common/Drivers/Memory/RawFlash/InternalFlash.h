@@ -1,4 +1,5 @@
 #pragma once
+#include <VHAL.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
 #include <Utilities/DataTypes.h>
 #include <cstdint>
@@ -38,6 +39,7 @@ private:
 	uint32 keyOne = 0;
 	uint32 keyTwo = 0;
 	uint32 eraseBoundMs = 0;
+	uint64 eraseStartMs = 0;
 	bool erasing = false;
 	bool ready = false;
 
@@ -74,6 +76,7 @@ public:
 		keyTwo = key2;
 		erasing = false;
 		eraseBoundMs = 0;
+		eraseStartMs = 0;
 		ready = true;
 
 		return ResultStatus::ok;
@@ -187,9 +190,11 @@ public:
 			return status;
 		}
 
+		uint64 startMs = System::GetMs();
 		status = flash->StartSectorErase(sector);
 		if (status == ResultStatus::ok) {
 			erasing = true;
+			eraseStartMs = startMs;
 			eraseBoundMs = flash->GetEraseTimeoutMs(sector);
 		}
 
@@ -208,16 +213,24 @@ public:
 	}
 
 
-	// Waits up to timeoutMs for the erase that Erase started. An erase that runs past its datasheet maximum returns timeout at that
-	// maximum, however long the caller allowed.
+	// Waits up to timeoutMs for the erase that Erase started. The erase has eraseBoundMs from its start in all: the waits after the first
+	// share what is left of that, and once it is spent WaitReady returns timeout at once.
 	ResultStatus WaitReady(uint32 timeoutMs) override {
 		if (!ready) {
 			return ResultStatus::noInit;
 		}
 
 		uint32 waitMs = timeoutMs;
-		if (erasing && eraseBoundMs < waitMs) {
-			waitMs = eraseBoundMs;
+		if (erasing) {
+			uint64 spentMs = System::GetMs() - eraseStartMs;
+			if (spentMs >= eraseBoundMs) {
+				return ResultStatus::timeout;
+			}
+
+			uint64 leftMs = eraseBoundMs - spentMs;
+			if (leftMs < waitMs) {
+				waitMs = static_cast<uint32>(leftMs);
+			}
 		}
 
 		ResultStatus status = flash->WaitOperation(waitMs);

@@ -67,6 +67,14 @@ protected:
 	// whole millisecond, which is a tick of margin over the longest of them.
 	static constexpr uint32 ProgramTimeoutMs = 2;
 
+	// The datasheet maximum of a mass erase (DS10314 Table 45, tME), by PSIZE: x16 11 s, x32 8 s. The x8 row is not in the text of the
+	// datasheet this was checked against, so the largest bound of the table (x8, 16 s) is used there. Rows are x8, x16 and x32.
+	static constexpr uint32 MassEraseMaxMs[3] = { 16000, 11000, 8000 };
+
+	// The bound of the option-byte programming. DS10314 gives no option-byte programming time in the text checked, so the largest
+	// bound of the table (a 128 KB sector erase at x8, 16 s) is used. Both are upper limits; a busy part returns timeout at them.
+	static constexpr uint32 OptionByteMaxMs = 16000;
+
 public:
 	FLASHAdapterF4() : FLASHAdapter(FLASH) { }
 	FLASHAdapterF4(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
@@ -125,9 +133,10 @@ public:
 		return ResultStatus::ok;
 	}
 
-	// A halfword write sets PSIZE x16 itself, so it does not follow the supply; it still needs the parallelism to be given.
+	// A halfword write sets PSIZE x16. It needs a unit of 2 bytes or more: at x8 (1700 to 2099 mV, RM0383 Table 6) the part allows no
+	// x16 program, so it is refused. The write is bounded by ProgramTimeoutMs.
 	virtual ResultStatus Write(uint16 *address, uint16 data) override {
-		if (!parallelismSet) {
+		if (!parallelismSet || programUnit < 2) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -139,7 +148,9 @@ public:
 			return ResultStatus::error;
 		}
 
-		while (IsBusy());
+		if (!WaitNotBusy(ProgramTimeoutMs)) {
+			return ResultStatus::timeout;
+		}
 
 		ClearStatusFlags();
 		flashHandle->CR &= ~(FLASH_CR_PSIZE);
@@ -147,8 +158,11 @@ public:
 		flashHandle->CR |= FLASH_CR_PG;
 		*address = data;
 
-		while (IsBusy());
+		bool done = WaitNotBusy(ProgramTimeoutMs);
 		flashHandle->CR &= ~FLASH_CR_PG;
+		if (!done) {
+			return ResultStatus::timeout;
+		}
 
 		return GetStatus();
 	}
@@ -313,15 +327,20 @@ public:
 			return ResultStatus::error;
 		}
 
-		while (IsBusy());
+		if (!WaitNotBusy(MassEraseMaxMs[parallelismRow])) {
+			return ResultStatus::timeout;
+		}
 
 		ClearStatusFlags();
 		flashHandle->CR &= ~FLASH_CR_PSIZE;
 		flashHandle->CR |= FLASH_CR_MER | programSizeBits;
 		flashHandle->CR |= FLASH_CR_STRT;
 
-		while (IsBusy());
+		bool done = WaitNotBusy(MassEraseMaxMs[parallelismRow]);
 		flashHandle->CR &= ~FLASH_CR_MER;
+		if (!done) {
+			return ResultStatus::timeout;
+		}
 
 		return GetStatus();
 	}
@@ -358,11 +377,15 @@ public:
 		// Start programming
 		flashHandle->OPTCR |= FLASH_OPTCR_OPTSTRT;
 
-		// Wait for completion
-		while (IsBusy());
+		// Wait for completion, bounded by OptionByteMaxMs. The option bytes are locked again either way.
+		bool done = WaitNotBusy(OptionByteMaxMs);
 
 		// Lock Option Bytes
 		LockOptionBytes();
+
+		if (!done) {
+			return ResultStatus::timeout;
+		}
 
 		return GetStatus();
 	}
@@ -425,11 +448,15 @@ public:
 		// Start programming
 		flashHandle->OPTCR |= FLASH_OPTCR_OPTSTRT;
 
-		// Wait for completion
-		while (IsBusy());
+		// Wait for completion, bounded by OptionByteMaxMs. The option bytes are locked again either way.
+		bool done = WaitNotBusy(OptionByteMaxMs);
 
 		// Lock Option Bytes
 		LockOptionBytes();
+
+		if (!done) {
+			return ResultStatus::timeout;
+		}
 
 		return GetStatus();
 	}

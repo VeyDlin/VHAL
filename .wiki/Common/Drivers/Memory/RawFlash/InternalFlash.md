@@ -32,8 +32,8 @@ Before `Init` the geometry is all defaults, and every operation returns `noInit`
 ## Operations
 
 - **Read**: `CheckRange`, then the adapter's `Read`. On G0 and G4 a double ECC error on the read returns `readError`.
-- **Program**: the address and the size must be whole write units, and the program must stay inside one erase unit. A unit that is written in pieces is refused, because a part that refuses a second program would be left with a partly written unit. Program waits for the write before it returns, so `WaitReady` has nothing to end.
-- **Erase**: the address must start an erase unit. `Erase` starts the erase and returns. `WaitReady(timeoutMs)` ends it, and never waits longer than the datasheet maximum of that sector. Caches stay off on G0 and G4 until the erase has ended.
+- **Program**: the address and the size must be whole write units, and the program must stay inside one erase unit. A unit that is written in pieces is refused, because a part that refuses a second program would be left with a partly written unit. Program waits for the write before it returns, so `WaitReady` has nothing to end. On F4 the unit-by-unit write is host-untested: the host's pointers can sit above the 32-bit region, so the board check alone covers it.
+- **Erase**: the address must start an erase unit. `Erase` starts the erase, records the start time, and returns. `WaitReady(timeoutMs)` ends it. The erase has its datasheet maximum of that sector from its start in all: each wait is cut to what is left of that, and once it is spent `WaitReady` returns `timeout` at once. Caches stay off on G0 and G4 until the erase has ended.
 - **EraseAll** is `notSupported`: the device's full flash is not the region's to erase. **Identify** is `notSupported`: the MCU has no identity to read through this path.
 
 ## NMI
