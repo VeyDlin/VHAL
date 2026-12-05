@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Result/Result.h>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -147,10 +148,38 @@ private:
 	uint32 programmedBytes = 0;
 	uint32 idIndex = 0;
 	uint32 statusBytes = 0;
+	uint32 clockHz = 0;
+	std::vector<uint32> windowClocks;
+	std::vector<uint32> setClocks;
 
 
 public:
 	explicit SimSpiNor(SimNorFixture chip) : fixture(chip), array(chip.capacity, static_cast<uint8>(0xFF)), protection(chip.protection) {
+	}
+
+
+	// The bus clock of the following windows. The bus sets it between windows, and the model returns the clock it set.
+	Result<uint32> SetClock(uint32 hz) {
+		setClocks.push_back(hz);
+		clockHz = hz;
+		return Ok<uint32>(clockHz);
+	}
+
+
+	uint32 ClockHz() const {
+		return clockHz;
+	}
+
+
+	// The clock of each window the model opened, in order. A test checks the clock of every transaction with it.
+	const std::vector<uint32>& WindowClocks() const {
+		return windowClocks;
+	}
+
+
+	// Every SetClock request, in order.
+	const std::vector<uint32>& SetClocks() const {
+		return setClocks;
 	}
 
 
@@ -289,6 +318,7 @@ private:
 
 	void StartWindow() {
 		windowOpen = true;
+		windowClocks.push_back(clockHz);
 		opcodeSeen = false;
 		refused = false;
 		dieBreach = false;

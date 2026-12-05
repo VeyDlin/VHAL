@@ -498,6 +498,32 @@ void TestSharedReadOnConcreteType() {
 }
 
 
+// The NOR driver sets no clock limit on its ID, status and fast-read transactions, so every window runs at the bus clock, and the
+// driver never switches the bus: the only SetClock call is the test's own.
+void TestCommandsRunAtBusClock() {
+	constexpr uint32 busHz = 50'000'000;
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	NOR_EQ(chip.SetClock(busHz).Value(), busHz);
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	std::vector<uint8> data(16, 0);
+	NOR_EQ(flash.Read(At(0x1000), data), ResultStatus::ok);
+
+	NOR_EQ(chip.WindowClocks().empty(), 0);
+	for (uint32 hz : chip.WindowClocks()) {
+		NOR_EQ(hz, busHz);
+	}
+	NOR_EQ(chip.SetClocks().size(), 1);
+	NOR_NO_BREACH(chip);
+}
+
+
 // Power down: after Wake the part answers, and no command was ignored.
 void TestPowerDownAndWake() {
 	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
@@ -987,6 +1013,7 @@ int main() {
 	TestReadableMemoryMatchesRawRead();
 	TestReadableMemoryRange();
 	TestSharedReadOnConcreteType();
+	TestCommandsRunAtBusClock();
 	TestPowerDownAndWake();
 	TestReset();
 	TestEraseAll();
