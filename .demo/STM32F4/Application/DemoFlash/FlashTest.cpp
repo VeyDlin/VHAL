@@ -73,6 +73,13 @@ namespace DemoFlash {
 			return ResultStatus::ok;
 		}
 
+		// The board's VDD is 3.3 V, so the PSIZE is x32 (RM0383 section 3.5.2 Table 6). The F4 adapter refuses Init without it.
+		FLASHAdapterF4::Parameters supply = flashAdapter.GetParameters();
+		supply.supplyMv = 3300;
+		if (!Step(out, "supply", flashAdapter.SetParameters(supply))) {
+			return ResultStatus::ok;
+		}
+
 		// A region that starts in the code is refused before the adapter is touched.
 		FlashRegion codeRegion{ CodeRegionStart, RegionSize };
 		if (internalFlash.Init(flashAdapter, codeRegion, CodeEnd, Key1, Key2) == ResultStatus::ok) {
