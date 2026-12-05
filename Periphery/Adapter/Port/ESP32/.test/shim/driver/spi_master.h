@@ -194,9 +194,13 @@ inline void SpiRunTransaction(spi_device_handle_t handle, spi_transaction_t *tra
 				window.txBytes.push_back(tx[index]);
 			}
 		} else {
-			// The driver leaves MOSI undriven for a transaction without a transmit buffer; the card sees the pull-up as ones.
+			// spi_master.h:143 calls a NULL tx_buffer "no MOSI phase", and spi_master.rst:129 says the write phase is
+			// skipped. In full duplex with a receive buffer the driver still enables MOSI (spi_master.c:772) and loads no
+			// TX data (spi_hal_iram.c:238-244), so the hardware shifts the unloaded TX FIFO. The model records 0x00 there.
+			// The exact byte is an assumption; the fact is that the driver does not put 0xFF on MOSI, which is the level an
+			// SD card needs while it answers.
 			for (size_t index = 0; index < record.txBytes; index++) {
-				window.txBytes.push_back(0xFF);
+				window.txBytes.push_back(0x00);
 			}
 		}
 
