@@ -48,6 +48,7 @@ struct Layout {
 	uint32 firstDataSector = 0;
 	uint32 clusterCount = 0;
 	uint32 rootCluster = 0;
+	uint32 spcShift = 0;
 
 
 	uint32 ClusterBytes() const {
@@ -85,27 +86,15 @@ struct Layout {
 	}
 
 
-	// The byte offset of a cluster's entry in one FAT copy.
-	uint32 FatEntryOffset(uint32 cluster) const {
-		if (type == FileSystemType::fat12) {
-			return cluster + cluster / 2;
-		}
-
-		if (type == FileSystemType::fat16) {
-			return cluster * 2;
-		}
-
-		return cluster * 4;
-	}
-
-
 	uint32 RootSector() const {
 		return reservedSectors + fatCount * fatSectors;
 	}
 
 
+	// The sector of a cluster's data, in the volume. The mount checks that the last cluster's sector lies inside the volume,
+	// so a bounded cluster and the power-of-two sectors per cluster give a 32-bit sum that cannot overflow.
 	uint32 DataSector(uint32 cluster, uint32 sectorInCluster) const {
-		return firstDataSector + (cluster - 2) * sectorsPerCluster + sectorInCluster;
+		return firstDataSector + ((cluster - 2) << spcShift) + sectorInCluster;
 	}
 };
 

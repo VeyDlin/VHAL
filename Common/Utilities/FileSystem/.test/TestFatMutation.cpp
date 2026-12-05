@@ -100,6 +100,8 @@ void TestMutation() {
 		}
 
 		mounted++;
+		std::array<char, 32> mutationName{};
+		bool haveMutationFile = false;
 		DirectoryHandle directory;
 		if (fileSystem.OpenDirectory("/", directory) == ResultStatus::ok) {
 			DirectoryEntry entry;
@@ -119,6 +121,11 @@ void TestMutation() {
 					continue;
 				}
 
+				if (!haveMutationFile) {
+					mutationName = name;
+					haveMutationFile = true;
+				}
+
 				FileHandle file;
 				if (fileSystem.Open(std::string_view(name.data()), OpenMode::read, file) == ResultStatus::ok) {
 					std::array<uint8, 1024> buffer{};
@@ -129,6 +136,27 @@ void TestMutation() {
 			}
 
 			fileSystem.CloseDirectory(directory);
+		}
+
+		// The write, rename and remove paths on the corrupted image. Every call is bounded and every status is ignored; the
+		// point is that the module returns and stays inside its buffers.
+		if (haveMutationFile) {
+			FileHandle file;
+			if (fileSystem.Open(std::string_view(mutationName.data()), OpenMode::read | OpenMode::write, file) == ResultStatus::ok) {
+				std::array<uint8, 8> data = {1, 2, 3, 4, 5, 6, 7, 8};
+				std::size_t written = 0;
+				fileSystem.Write(file, data, written);
+				fileSystem.Close(file);
+			}
+
+			if (fileSystem.Rename(std::string_view(mutationName.data()), "/MUT.TXT") == ResultStatus::ok) {
+				fileSystem.Remove("/MUT.TXT");
+			} else {
+				fileSystem.Remove(std::string_view(mutationName.data()));
+			}
+
+			fileSystem.MakeDirectory("/MUTDIR");
+			fileSystem.RemoveDirectory("/MUTDIR");
 		}
 
 		DirectoryHandle subDirectory;
@@ -142,6 +170,17 @@ void TestMutation() {
 			}
 
 			fileSystem.CloseDirectory(subDirectory);
+		}
+
+		FileHandle subFile;
+		if (fileSystem.Open("/SUB/IN.TXT", OpenMode::read | OpenMode::write, subFile) == ResultStatus::ok) {
+			std::array<uint8, 4> data = {9, 10, 11, 12};
+			std::size_t written = 0;
+			fileSystem.Write(subFile, data, written);
+			fileSystem.Close(subFile);
+			if (fileSystem.Rename("/SUB/IN.TXT", "/SUB/MUT.TXT") == ResultStatus::ok) {
+				fileSystem.Remove("/SUB/MUT.TXT");
+			}
 		}
 	}
 

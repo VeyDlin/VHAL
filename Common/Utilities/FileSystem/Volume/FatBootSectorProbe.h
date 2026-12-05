@@ -67,13 +67,17 @@ public:
 			return FileSystemType::unknown;
 		}
 
-		uint64 rootDirSectors = (static_cast<uint64>(rootEntries) * 32 + bytesPerSector - 1) / bytesPerSector;
+		// The sector and cluster sizes are powers of two, so the two divisions are shifts and no 64-bit division helper
+		// is linked.
+		uint32 sectorShift = bytesPerSector == 512 ? 9 : bytesPerSector == 1024 ? 10 : bytesPerSector == 2048 ? 11 : 12;
+		uint32 spcShift = sectorsPerCluster == 1 ? 0 : sectorsPerCluster == 2 ? 1 : sectorsPerCluster == 4 ? 2 : sectorsPerCluster == 8 ? 3 : sectorsPerCluster == 16 ? 4 : sectorsPerCluster == 32 ? 5 : sectorsPerCluster == 64 ? 6 : 7;
+		uint64 rootDirSectors = (static_cast<uint64>(rootEntries) * 32 + bytesPerSector - 1) >> sectorShift;
 		uint64 overhead = reservedSectors + static_cast<uint64>(fatCount) * fatSize + rootDirSectors;
 		if (overhead >= totalSectors) {
 			return FileSystemType::unknown;
 		}
 
-		uint64 clusterCount = (totalSectors - overhead) / sectorsPerCluster;
+		uint64 clusterCount = (totalSectors - overhead) >> spcShift;
 		if (clusterCount == 0) {
 			return FileSystemType::unknown;
 		}
