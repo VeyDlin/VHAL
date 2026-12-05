@@ -11,11 +11,12 @@
 
 namespace DemoPsram {
 	namespace {
-		// SPI1 is on APB2, which the BSP runs at 96 MHz. The prescaler /4 gives 24 MHz, the fastest clock at or below the 33 MHz Read
-		// ID limit that the F411 can divide from 96 MHz.
+		// SPI1 is on APB2, which the BSP runs at 96 MHz. The data runs at 48 MHz (prescaler /2). The Read ID limit is 33 MHz, so the
+		// bus lowers the clock to 24 MHz (/4) for each ID read and restores 48 MHz after it (the IFlashBus clock limit).
 		constexpr uint32 BusClockHz = 96'000'000;
-		constexpr uint32 SpiMaxHz = 24'000'000;
+		constexpr uint32 SpiMaxHz = 48'000'000;
 		constexpr uint32 RawSlowMaxHz = 6'000'000;
+		constexpr uint32 ReadIdMaxHz = 33'000'000;
 		constexpr uint8 SpiAlternate = 5;
 		constexpr uint32 PatternAddress = 0x3F0;
 		constexpr uint32 TopAddress = 0x7FFF00;
@@ -24,7 +25,7 @@ namespace DemoPsram {
 		constexpr uint32 PatternMultiplier = 37;
 		constexpr uint32 PatternIncrement = 11;
 		// The PSRAM's standard-grade CE# low maximum. The Init ID window and the pattern use the default 3 us; the full EID is read
-		// by a separate Identify, which needs 8 us at 24 MHz.
+		// by a separate Identify, which needs 8 us at its 24 MHz ID clock.
 		constexpr uint32 FullIdCeMaxUs = 8;
 		constexpr std::size_t InitIdBytes = 3;
 		constexpr std::size_t FullIdBytes = 8;
@@ -65,6 +66,17 @@ namespace DemoPsram {
 			template<typename DataType>
 			ResultStatus ReadArray(DataType* buffer, uint32 size) {
 				return spi.ReadArray(buffer, size);
+			}
+
+
+			// The clock calls let the bus lower the clock for the Read ID and restore it after (IFlashBus clock limit).
+			uint32 ClockHz() const {
+				return spi.ClockHz();
+			}
+
+
+			Result<uint32> SetClock(uint32 maxSpeedHz) {
+				return spi.SetClock(maxSpeedHz);
 			}
 		};
 
@@ -199,8 +211,8 @@ namespace DemoPsram {
 		}
 
 
-		// A direct 9Fh read with a 24-bit address and three data bytes at the current clock, before the driver initialises. It
-		// shows the raw bytes of the ID window without the driver's check.
+		// A direct 9Fh read with a 24-bit address and three data bytes, before the driver initialises. It carries the 33 MHz Read ID
+		// limit, so above it the bus lowers the clock for this read. It shows the raw bytes of the ID window without the driver's check.
 		void ReadRawId(Print& out, const char* label, uint32 clockHz) {
 			out.Write("psram raw ");
 			out.Write(label);
@@ -212,6 +224,7 @@ namespace DemoPsram {
 			transaction.opcode = 0x9F;
 			transaction.addressBytes = 3;
 			transaction.address = 0;
+			transaction.maxClockHz = ReadIdMaxHz;
 			ResultStatus status = bus.Read(transaction, std::span<uint8>(id));
 			if (status == ResultStatus::ok) {
 				WriteHexBytes(out, id.data(), InitIdBytes);
@@ -286,7 +299,7 @@ namespace DemoPsram {
 		PrintRegisters(out);
 
 		TryClock(out, SpiMaxHz, clockHz);
-		ReadRawId(out, "24", clockHz);
+		ReadRawId(out, "fast", clockHz);
 		TryClock(out, RawSlowMaxHz, clockHz);
 		ReadRawId(out, "6", clockHz);
 		TryClock(out, SpiMaxHz, clockHz);

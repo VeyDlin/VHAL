@@ -139,26 +139,31 @@ ResultStatus CheckPart(Bus& bus) {
 
 ## Board check
 
-The F4 demo's `USBCdcPsramF411` target ran on the STM32F411 (MiniF4) at 24 MHz (APB2 96 MHz / 4) with the default 3 us CE# bound.
-The `psram` command over the USB CDC console printed:
+The F4 demo's `USBCdcPsramF411` target ran on the STM32F411 (MiniF4) with the data at 48 MHz (APB2 96 MHz / 2) and the default
+3 us CE# bound. Its flash bus adapter forwards `ClockHz` and `SetClock`, so the bus can limit its clock: each Read ID carries 33 MHz,
+and the bus runs it at 24 MHz (/4), then restores 48 MHz. The `psram` command over the USB CDC console printed (three runs, all PASS):
 
 ```text
-psram setup 0x0 at 24000000
-cr1 0x34C sr 0x2
-raw 24 MHz: 0D 5D 52
-raw 6 MHz: 0D 5D 52
-init 0x0
-id 0D 5D 52
-capacity 8388608
-eid 0D 5D 52 D2 70 0B B9 BB
-4 KiB at 0x3F0: PASS
-top 256 at 0x7FFF00: PASS
+psram setup 0x0 at 48000000
+psram cr1 0x344 sr 0x2
+psram set 48000000 0x0 at 48000000
+psram raw fast 48000000 0D 5D 52
+psram set 6000000 0x0 at 6000000
+psram raw 6 6000000 0D 5D 52
+psram set 48000000 0x0 at 48000000
+psram init 0x0
+psram id 0D 5D 52
+psram capacity 8388608
+psram eid 0D 5D 52 D2 70 0B B9 BB
+psram 4 KiB at 0x3F0: PASS
+psram top 256 at 0x7FFF00: PASS
 psram PASS
 ```
 
-The 4 KiB pattern starts at `0x3F0` and crosses the 1 KiB page edges; the top page is `0x7FFF00`. The 6 MHz raw read used the /16
-prescaler. Control register 0x34C has MSTR, BR /4, SPE, SSI and SSM, mode 0. The bus stays at 24 MHz for Init and the pattern
-because `IFlashBus` has no clock switch.
+The 4 KiB pattern starts at `0x3F0` and crosses the 1 KiB page edges; the top page is `0x7FFF00`. The "raw fast" line prints the bus
+clock, 48 MHz; that read carries the 33 MHz limit and ran at 24 MHz. The 6 MHz raw read used the /16 prescaler. Control register 0x344
+has MSTR, BR /2, SPE, SSI and SSM, mode 0. With an adapter that has no clock setter, the driver keeps the bus at or below 33 MHz for
+every transfer (see the clock rule above).
 
 ## Size
 
