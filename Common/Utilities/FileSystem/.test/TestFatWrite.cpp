@@ -361,7 +361,7 @@ void CutEveryWrite(FileSystemType type, uint32 clusters, std::vector<FatTest::En
 		ChainCheck check(fixture.layout, fixture.disk.Bytes(), false);
 		bool chains = check.Run();
 		if (!chains) {
-			std::fprintf(stderr, "chain check failed at cut %u of %u\n", cut, cleanWrites);
+			std::fprintf(stderr, "chain check failed at cut %u of %u\n", static_cast<unsigned>(cut), static_cast<unsigned>(cleanWrites));
 		}
 
 		FW_TRUE(chains);
