@@ -1,0 +1,327 @@
+#pragma once
+// Register model of the G4 ADC for the host tests. It has the LL functions and constants that ADCAdapterG4.h reaches, and
+// nothing else. The register fields the tests read or write hold the RM0440 bit positions: the injected sequence (JSQR), the
+// injected data (JDR1 to JDR4), the trigger fields, the interrupt enables, the flags and the watchdog thresholds. Every other
+// constant is zero, because no path under test reads it. The clock comes from the shared F4 host shim, which the test
+// build puts on its include path.
+#include <System/System.h>
+#include <SimTick.h>
+
+
+typedef enum {
+	SUCCESS = 0,
+	ERROR = 1
+} ErrorStatus;
+
+
+struct ADC_TypeDef {
+	uint32 ISR = 0;
+	uint32 IER = 0;
+	uint32 CR = 0;
+	uint32 CFGR = 0;
+	uint32 TR1 = 0;
+	uint32 TR2 = 0;
+	uint32 TR3 = 0;
+	uint32 AWD2CR = 0;
+	uint32 AWD3CR = 0;
+	uint32 JSQR = 0;
+	uint32 DR = 0;
+	uint32 JDR[4] = { 0, 0, 0, 0 };
+};
+
+
+struct ADC_Common_TypeDef {
+	uint32 CCR = 0;
+};
+
+
+#define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
+
+
+// Register bits the model reads or writes (RM0440 sections 21.7.1 to 21.7.18).
+#define ADC_ISR_ADRDY    (1U << 0)
+#define ADC_ISR_EOSMP    (1U << 1)
+#define ADC_ISR_EOC      (1U << 2)
+#define ADC_ISR_EOS      (1U << 3)
+#define ADC_ISR_OVR      (1U << 4)
+#define ADC_ISR_JEOC     (1U << 5)
+#define ADC_ISR_JEOS     (1U << 6)
+#define ADC_ISR_AWD1     (1U << 7)
+#define ADC_ISR_AWD2     (1U << 8)
+#define ADC_ISR_AWD3     (1U << 9)
+#define ADC_IER_EOSMPIE  (1U << 1)
+#define ADC_IER_EOCIE    (1U << 2)
+#define ADC_IER_OVRIE    (1U << 4)
+#define ADC_IER_JEOCIE   (1U << 5)
+#define ADC_IER_JEOSIE   (1U << 6)
+#define ADC_IER_AWD1IE   (1U << 7)
+#define ADC_IER_AWD2IE   (1U << 8)
+#define ADC_IER_AWD3IE   (1U << 9)
+#define ADC_CR_ADEN      (1U << 0)
+#define ADC_CR_ADSTART   (1U << 2)
+#define ADC_CR_JADSTART  (1U << 3)
+#define ADC_CFGR_AWD1SGL (1U << 22)
+#define ADC_CFGR_AWD1EN  (1U << 23)
+#define ADC_CFGR_JAWD1EN (1U << 24)
+#define ADC_CFGR_AWD1CH_MASK (0x1FU << 26)
+#define ADC_JSQR_JL_MASK (3U << 0)
+#define ADC_JSQR_JEXTSEL_MASK (0x1FU << 2)
+#define ADC_JSQR_JEXTEN_MASK (3U << 7)
+#define ADC_JSQR_JSQ1_SHIFT 9U
+
+
+struct LL_ADC_InitTypeDef {
+	uint32 Resolution = 0;
+	uint32 DataAlignment = 0;
+	uint32 LowPowerMode = 0;
+};
+
+
+struct LL_ADC_CommonInitTypeDef {
+	uint32 CommonClock = 0;
+};
+
+
+struct LL_ADC_REG_InitTypeDef {
+	uint32 TriggerSource = 0;
+	uint32 SequencerLength = 0;
+	uint32 SequencerDiscont = 0;
+	uint32 ContinuousMode = 0;
+	uint32 DMATransfer = 0;
+	uint32 Overrun = 0;
+};
+
+
+// LL constants. The values that a path under test reads are the RM0440 codes; the rest are zero.
+#define LL_ADC_CHANNEL_0                         0U
+#define LL_ADC_CHANNEL_1                         1U
+#define LL_ADC_CHANNEL_2                         2U
+#define LL_ADC_CHANNEL_3                         3U
+#define LL_ADC_CHANNEL_4                         4U
+#define LL_ADC_CHANNEL_5                         5U
+#define LL_ADC_CHANNEL_6                         6U
+#define LL_ADC_CHANNEL_7                         7U
+#define LL_ADC_CHANNEL_8                         8U
+#define LL_ADC_CHANNEL_9                         9U
+#define LL_ADC_CHANNEL_10                        10U
+#define LL_ADC_CHANNEL_11                        11U
+#define LL_ADC_CHANNEL_12                        12U
+#define LL_ADC_CHANNEL_13                        13U
+#define LL_ADC_CHANNEL_14                        14U
+#define LL_ADC_CHANNEL_15                        15U
+#define LL_ADC_CHANNEL_16                        16U
+#define LL_ADC_CHANNEL_17                        17U
+#define LL_ADC_CHANNEL_18                        18U
+#define LL_ADC_REG_TRIG_SOFTWARE                 0U
+#define LL_ADC_REG_TRIG_EXT_TIM1_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM1_TRGO2           0U
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH1             0U
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH2             0U
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH3             0U
+#define LL_ADC_REG_TRIG_EXT_TIM2_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH1             0U
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH2             0U
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH3             0U
+#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM3_CH1             0U
+#define LL_ADC_REG_TRIG_EXT_TIM3_CH4             0U
+#define LL_ADC_REG_TRIG_EXT_TIM4_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM4_CH1             0U
+#define LL_ADC_REG_TRIG_EXT_TIM4_CH4             0U
+#define LL_ADC_REG_TRIG_EXT_TIM6_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM7_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM8_TRGO            0U
+#define LL_ADC_REG_TRIG_EXT_TIM8_TRGO2           0U
+#define LL_ADC_REG_TRIG_EXT_TIM8_CH1             0U
+#define LL_ADC_REG_TRIG_EXT_TIM15_TRGO           0U
+#define LL_ADC_REG_TRIG_EXT_TIM20_TRGO           0U
+#define LL_ADC_REG_TRIG_EXT_TIM20_TRGO2          0U
+#define LL_ADC_REG_TRIG_EXT_TIM20_CH1            0U
+#define LL_ADC_REG_TRIG_EXT_TIM20_CH2            0U
+#define LL_ADC_REG_TRIG_EXT_TIM20_CH3            0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG1           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG2           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG3           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG4           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG5           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG6           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG7           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG8           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG9           0U
+#define LL_ADC_REG_TRIG_EXT_HRTIM_TRG10          0U
+#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11          0U
+#define LL_ADC_REG_TRIG_EXT_EXTI_LINE2           0U
+#define LL_ADC_REG_TRIG_EXT_LPTIM_OUT            0U
+#define LL_ADC_REG_RANK_1                        0U
+#define LL_ADC_REG_RANK_2                        0U
+#define LL_ADC_REG_RANK_3                        0U
+#define LL_ADC_REG_RANK_4                        0U
+#define LL_ADC_REG_RANK_5                        0U
+#define LL_ADC_REG_RANK_6                        0U
+#define LL_ADC_REG_RANK_7                        0U
+#define LL_ADC_REG_RANK_8                        0U
+#define LL_ADC_REG_RANK_9                        0U
+#define LL_ADC_REG_RANK_10                       0U
+#define LL_ADC_REG_RANK_11                       0U
+#define LL_ADC_REG_RANK_12                       0U
+#define LL_ADC_REG_RANK_13                       0U
+#define LL_ADC_REG_RANK_14                       0U
+#define LL_ADC_REG_RANK_15                       0U
+#define LL_ADC_REG_RANK_16                       0U
+#define LL_ADC_REG_SEQ_SCAN_DISABLE              0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_4RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_5RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_6RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_7RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_8RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_9RANKS        0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_10RANKS       0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_11RANKS       0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_12RANKS       0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_13RANKS       0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_14RANKS       0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_15RANKS       0U
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_16RANKS       0U
+#define LL_ADC_CLOCK_SYNC_PCLK_DIV4              0U
+#define LL_ADC_DATA_ALIGN_LEFT                   0U
+#define LL_ADC_DATA_ALIGN_RIGHT                  0U
+#define LL_ADC_INJ_SEQ_DISCONT_DISABLE           0U
+#define LL_ADC_REG_CONV_CONTINUOUS               0U
+#define LL_ADC_REG_CONV_SINGLE                   0U
+#define LL_ADC_REG_DMA_TRANSFER_NONE             0U
+#define LL_ADC_REG_OVR_DATA_PRESERVED            0U
+#define LL_ADC_REG_SEQ_DISCONT_DISABLE           0U
+#define LL_ADC_RESOLUTION_6B                     0U
+#define LL_ADC_RESOLUTION_8B                     0U
+#define LL_ADC_RESOLUTION_10B                    0U
+#define LL_ADC_RESOLUTION_12B                    0U
+#define LL_ADC_LP_MODE_NONE                      0U
+#define LL_ADC_OVS_DISABLE                       0U
+#define LL_ADC_SINGLE_ENDED                      0U
+#define LL_ADC_SAMPLINGTIME_2CYCLES_5            0U
+#define LL_ADC_SAMPLINGTIME_6CYCLES_5            0U
+#define LL_ADC_SAMPLINGTIME_12CYCLES_5           0U
+#define LL_ADC_SAMPLINGTIME_24CYCLES_5           0U
+#define LL_ADC_SAMPLINGTIME_47CYCLES_5           0U
+#define LL_ADC_SAMPLINGTIME_92CYCLES_5           0U
+#define LL_ADC_SAMPLINGTIME_247CYCLES_5          0U
+#define LL_ADC_SAMPLINGTIME_640CYCLES_5          0U
+// The injected sequence: the length is JL (bits 1:0), the trigger source JEXTSEL (bits 6:2), the edge JEXTEN (bits 8:7), and
+// the channel of rank r is JSQr, 6 bits apart from bit 9. The rank constants are the rank index.
+#define LL_ADC_INJ_TRIG_SOFTWARE                 0U
+#define LL_ADC_INJ_TRIG_EXT_RISING               (1U << 7)
+#define LL_ADC_INJ_TRIG_EXT_FALLING              (2U << 7)
+#define LL_ADC_INJ_TRIG_INDEPENDENT              0U
+#define LL_ADC_INJ_SEQ_SCAN_DISABLE              0U
+#define LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS        1U
+#define LL_ADC_INJ_SEQ_SCAN_ENABLE_3RANKS        2U
+#define LL_ADC_INJ_SEQ_SCAN_ENABLE_4RANKS        3U
+#define LL_ADC_INJ_RANK_1                        0U
+#define LL_ADC_INJ_RANK_2                        1U
+#define LL_ADC_INJ_RANK_3                        2U
+#define LL_ADC_INJ_RANK_4                        3U
+#define LL_ADC_AWD1                              1U
+#define LL_ADC_AWD2                              2U
+#define LL_ADC_AWD3                              3U
+inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
+inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
+inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *, LL_ADC_REG_InitTypeDef *) { return SUCCESS; }
+inline void LL_ADC_SetGainCompensation(ADC_TypeDef *, uint32) { }
+inline void LL_ADC_SetOverSamplingScope(ADC_TypeDef *, uint32) { }
+inline void LL_ADC_DisableDeepPowerDown(ADC_TypeDef *) { }
+inline void LL_ADC_EnableInternalRegulator(ADC_TypeDef *) { }
+#define LL_ADC_DELAY_INTERNAL_REGUL_STAB_US 10U
+
+inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
+inline void LL_ADC_SetChannelSingleDiff(ADC_TypeDef *, uint32, uint32) { }
+inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *, uint32, uint32) { }
+inline void LL_ADC_StartCalibration(ADC_TypeDef *, uint32) { }
+inline uint32 LL_ADC_IsCalibrationOnGoing(ADC_TypeDef *) { return 0; }
+
+inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) { return (adc->CR & ADC_CR_ADEN) != 0; }
+inline void LL_ADC_Enable(ADC_TypeDef *adc) {
+	adc->CR |= ADC_CR_ADEN;
+	adc->ISR |= ADC_ISR_ADRDY;
+}
+
+// A software start ends the conversion at once unless a test turns this off, which leaves the end-of-conversion flag down.
+inline bool simConversionCompletes = true;
+
+inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
+	adc->CR |= ADC_CR_ADSTART;
+	if (simConversionCompletes) {
+		adc->ISR |= ADC_ISR_EOC;
+	}
+}
+inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
+inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *) { return 0; }
+inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
+
+// The injected group. A software start sets JADSTART and, as a completed group, the end-of-sequence flag.
+inline void LL_ADC_INJ_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JEXTSEL_MASK) | ((source & 0x1FU) << 2);
+}
+
+inline void LL_ADC_INJ_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) {
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JEXTEN_MASK) | edge;
+}
+
+inline void LL_ADC_INJ_SetSequencerLength(ADC_TypeDef *adc, uint32 length) {
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL_MASK) | (length & 3U);
+}
+
+inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 channel) {
+	uint32 shift = ADC_JSQR_JSQ1_SHIFT + 6U * rank;
+	adc->JSQR = (adc->JSQR & ~(0x1FU << shift)) | ((channel & 0x1FU) << shift);
+}
+
+inline void LL_ADC_INJ_StartConversion(ADC_TypeDef *adc) {
+	adc->CR |= ADC_CR_JADSTART;
+	if (simConversionCompletes) {
+		adc->ISR |= ADC_ISR_JEOS | ADC_ISR_JEOC;
+	}
+}
+
+inline uint16 LL_ADC_INJ_ReadConversionData12(ADC_TypeDef *adc, uint32 rank) { return static_cast<uint16>(adc->JDR[rank]); }
+
+inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->ISR & ADC_ISR_EOC) != 0;
+}
+inline uint32 LL_ADC_IsActiveFlag_JEOS(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->ISR & ADC_ISR_JEOS) != 0;
+}
+inline uint32 LL_ADC_IsActiveFlag_OVR(ADC_TypeDef *adc) { return (adc->ISR & ADC_ISR_OVR) != 0; }
+inline uint32 LL_ADC_IsActiveFlag_AWD1(ADC_TypeDef *adc) { return (adc->ISR & ADC_ISR_AWD1) != 0; }
+inline uint32 LL_ADC_IsActiveFlag_AWD2(ADC_TypeDef *adc) { return (adc->ISR & ADC_ISR_AWD2) != 0; }
+inline uint32 LL_ADC_IsActiveFlag_AWD3(ADC_TypeDef *adc) { return (adc->ISR & ADC_ISR_AWD3) != 0; }
+inline uint32 LL_ADC_IsActiveFlag_EOSMP(ADC_TypeDef *adc) { return (adc->ISR & ADC_ISR_EOSMP) != 0; }
+
+inline uint32 LL_ADC_IsEnabledIT_EOC(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_EOCIE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_OVR(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_OVRIE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_JEOS(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_JEOSIE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_AWD1(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_AWD1IE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_AWD2(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_AWD2IE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_AWD3(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_AWD3IE) != 0; }
+inline uint32 LL_ADC_IsEnabledIT_EOSMP(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_EOSMPIE) != 0; }
+
+inline void LL_ADC_ClearFlag_EOC(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_EOC; }
+inline void LL_ADC_ClearFlag_EOS(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_EOS; }
+inline void LL_ADC_ClearFlag_OVR(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_OVR; }
+inline void LL_ADC_ClearFlag_JEOS(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_JEOS; }
+inline void LL_ADC_ClearFlag_AWD1(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_AWD1; }
+inline void LL_ADC_ClearFlag_AWD2(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_AWD2; }
+inline void LL_ADC_ClearFlag_AWD3(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_AWD3; }
+inline void LL_ADC_ClearFlag_EOSMP(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_EOSMP; }
+
+inline void LL_ADC_EnableIT_EOC(ADC_TypeDef *adc) { adc->IER |= ADC_IER_EOCIE; }
+inline void LL_ADC_EnableIT_OVR(ADC_TypeDef *adc) { adc->IER |= ADC_IER_OVRIE; }
+inline void LL_ADC_EnableIT_JEOS(ADC_TypeDef *adc) { adc->IER |= ADC_IER_JEOSIE; }
+inline void LL_ADC_EnableIT_EOSMP(ADC_TypeDef *adc) { adc->IER |= ADC_IER_EOSMPIE; }
+inline void LL_ADC_DisableIT_EOC(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_EOCIE; }
+inline void LL_ADC_DisableIT_OVR(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_OVRIE; }
+inline void LL_ADC_DisableIT_JEOS(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_JEOSIE; }
+inline void LL_ADC_DisableIT_EOSMP(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_EOSMPIE; }
