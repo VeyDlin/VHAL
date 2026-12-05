@@ -50,7 +50,7 @@ struct Range {
 
 
 uint32 NextRandom(std::mt19937& random) {
-	return random();
+	return static_cast<uint32>(random());
 }
 
 

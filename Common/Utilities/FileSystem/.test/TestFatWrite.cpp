@@ -246,7 +246,6 @@ private:
 		}
 
 		uint32 cluster = firstCluster;
-		uint32 clusterIndex = 0;
 		uint32 entryIndex = 0;
 		uint32 totalEntries = fixedRoot ? layout.rootEntries : layout.clusterBytes / 32;
 		std::size_t sector = 0;
@@ -272,7 +271,6 @@ private:
 					}
 
 					cluster = value;
-					clusterIndex++;
 					entryIndex = 0;
 					continue;
 				}
