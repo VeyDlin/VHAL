@@ -29,7 +29,7 @@ Isochronous endpoints are in the adapter and the G4 port: one packet per frame, 
 
 The STM32F411 OTG FS port (`dwc2`) is in the tree, see [USBDeviceAdapterF4](../../../../Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
 
-CDC-NCM, the network adapter, carries Ethernet frames only (see [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/README.md) do not run over it. The USBNetwork demo answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUSBNetwork`.
+CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/README.md) do not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUSBNetwork`.
 
 ### Host-agnostic
 
