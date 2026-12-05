@@ -12,6 +12,9 @@ vhal_test(
     -Wconversion)
 
 vhal_headers(
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Contract/FileSystemTypes.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Contract/IFileSystem.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Contract/Volume.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/PartitionTable.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/PartitionBlockDevice.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/MbrPartitionScheme.h"
@@ -30,6 +33,8 @@ vhal_headers(
 vhal_fail(PartitionErrors INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_fail(VolumeErrors INCLUDES "${VHAL_ROOT}/Common")
+
+vhal_fail(ContractErrors INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_size(size/Size.cmake)
 
