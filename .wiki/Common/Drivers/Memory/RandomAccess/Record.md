@@ -98,6 +98,14 @@ record that is not placed in any memory: every call returns `noInit`.
 - **Bytes.** `T` must be trivially copyable, checked by `static_assert`. The bytes of `T` go to the memory as they are, so padding
   bytes are written too. Use packed types for a record with padding.
 
+## Persistent data
+
+A record is the persistent data of a firmware: settings that survive power-off. It runs over an EEPROM today, and over an FRAM or an
+MRAM when those drivers exist, with no change. A PSRAM works too, and costs nothing, but it does not survive power-off.
+
+NOR flash is not a target. A write to NOR flash can clear bits but not set them, so a record needs an erase first, and the erase unit
+is larger than the record. Records in flash come from the flash log store of #24, not from `Record<T>`.
+
 ## Layout
 
 The address of each record is set by the order of construction: the first record takes the range start, the next takes the address

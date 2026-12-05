@@ -61,8 +61,8 @@ is not part of the memory contract: it only hands out addresses, and the memory'
 ## Records
 
 `Record<T>` is a typed value placed by the allocator and read or written through the memory contract. It is the persistent-data wrapper of
-a firmware: the same record works over an EEPROM, an FRAM or a PSRAM. See [Record](Record.md) for its methods, its error rules and
-its layout.
+a firmware: the same record works over an EEPROM, an FRAM or a PSRAM. NOR flash is not a target, because it needs an erase; records
+in flash come from the flash log store of #24. See [Record](Record.md) for its methods, its error rules and its layout.
 
 ## Reading through the contract
 
