@@ -23,7 +23,7 @@ private:
 		uint8 length = 0;
 	};
 
-	RingBuffer<Slot, static_cast<uint16>(Slots), Memory::Inside, RingAccess::callerLocked> queue;
+	RingBuffer<Slot, static_cast<uint32>(Slots), Memory::Inside, RingAccess::callerLocked> queue;
 
 
 public:

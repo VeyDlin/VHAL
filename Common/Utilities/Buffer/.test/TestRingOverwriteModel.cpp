@@ -7,8 +7,8 @@
 
 
 // Host tests of RingBuffer in the singleWriterOverwrite mode against a model: seeded random pushes and reads, where the model keeps
-// the newest Capacity values and the places that nothing has been written into read zero. The capacities include 1, where every push
-// overwrites the only place, and 255, where the index wraps many times.
+// the newest Capacity values and the places that nothing has been written into read zero. The capacities are powers of two from 1,
+// where every push overwrites the only place, to 256, where the mask wraps many times.
 
 
 namespace {
@@ -74,11 +74,10 @@ void RunAtCapacity(uint32 seed) {
 int main() {
 	RunAtCapacity<1>(1000);
 	RunAtCapacity<2>(2000);
-	RunAtCapacity<3>(3000);
-	RunAtCapacity<5>(4000);
-	RunAtCapacity<7>(5000);
-	RunAtCapacity<16>(6000);
-	RunAtCapacity<255>(7000);
+	RunAtCapacity<4>(3000);
+	RunAtCapacity<8>(4000);
+	RunAtCapacity<16>(5000);
+	RunAtCapacity<256>(6000);
 
 	return VhalCheck::Finish("TestRingOverwriteModel");
 }

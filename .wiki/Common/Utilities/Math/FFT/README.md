@@ -170,10 +170,10 @@ Sizes of one `Analyze<256>` in a program of its own, built with `-Os` and nano l
 | `float`, `FrameCollector` | 1112 | 3648 | 5856 | 3648 |
 | `iq24`, plain array | 1648 | 2596 | 2312 | 2596 |
 | `iq24`, `AdcSamples<iq24, 12>` | 1680 | 2084 | 2340 | 2084 |
-| `iq24`, `LatestSamples` | 1696 | 2600 | 2368 | 2600 |
+| `iq24`, `LatestSamples` | 1692 | 2600 | 2368 | 2600 |
 | `iq24`, `FrameCollector` | 1904 | 3648 | 2584 | 3648 |
 
-Every RAM count includes the transform's 1024-byte work array and its 516-byte amplitude output. Each row adds the source's own storage: the 1024-byte input array for the plain row, the 512-byte code buffer for `AdcSamples`, the 1024-byte ring and its 16-bit write index for `LatestSamples`, and the two 1024-byte buffers of `FrameCollector`. The float rows carry no library state: the magnitude's root has no `errno`, so the float rows no longer link the nano libc error state that `sqrtf` pulled in. Against the earlier build they are 104 bytes of Cortex-M4 text and 168 bytes of Cortex-M0+ text smaller, and 392 bytes of RAM less (measured on the plain row; the other three float rows shift by the same amounts, and their RAM now equals the `iq24` RAM). The `iq24` rows have no library state. The M0+ text includes the soft-float helpers. The M0+ `iq24` rows call `__aeabi_lmul` for the 64-bit products.
+Every RAM count includes the transform's 1024-byte work array and its 516-byte amplitude output. Each row adds the source's own storage: the 1024-byte input array for the plain row, the 512-byte code buffer for `AdcSamples`, the 1024-byte ring and its 32-bit write count for `LatestSamples`, and the two 1024-byte buffers of `FrameCollector`. The float rows carry no library state: the magnitude's root has no `errno`, so the float rows no longer link the nano libc error state that `sqrtf` pulled in. Against the earlier build they are 104 bytes of Cortex-M4 text and 168 bytes of Cortex-M0+ text smaller, and 392 bytes of RAM less (measured on the plain row; the other three float rows shift by the same amounts, and their RAM now equals the `iq24` RAM). The `iq24` rows have no library state. The M0+ text includes the soft-float helpers. The M0+ `iq24` rows call `__aeabi_lmul` for the 64-bit products.
 
 Against a converted frame, `AdcSamples` saves one frame of `Size * sizeof(Number)` bytes: 1024 bytes at 256 for float or `iq24`, and 4096 bytes at 1024 for `iq24`. The raw codes stay, because the ADC writes them.
 

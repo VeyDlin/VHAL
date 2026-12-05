@@ -7,6 +7,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstring>
 #include <limits>
@@ -29,8 +30,9 @@
 //
 // The singleWriterOverwrite mode is a window of the newest BufferSize elements. One producer context calls Push, which overwrites the
 // oldest element when the ring is full instead of refusing; one consumer context calls Newest, which copies the element at an index
-// from the newest. It keeps one write index, so its storage holds exactly BufferSize elements, and it takes no critical section. The
-// reader never takes a pointer, because the writer can overwrite the element while the reader reads it: Newest returns a copy.
+// from the newest. It keeps one 32-bit write count and a power-of-two mask, so its storage holds exactly BufferSize elements, its
+// capacity may pass the 16-bit indexes of the other modes, and it takes no critical section. The reader never takes a pointer,
+// because the writer can overwrite the element while the reader reads it: Newest returns a copy.
 //
 // The pointers from Front() and Peek(index) stay valid until the element is popped or dropped. In locked mode the caller makes sure no
 // other context pops meanwhile.
@@ -39,7 +41,7 @@
 // GetUncommittedCount exist only then. A ring with RingMarks::none has no mark count and no check of one.
 template <
 	typename ElementType,
-	uint16 BufferSize,
+	uint32 BufferSize,
 	typename Policy = Memory::Inside,
 	RingAccess Access = RingAccess::locked,
 	RingMarks Marks = RingMarks::none>
@@ -48,6 +50,9 @@ class RingBuffer {
 	static_assert(
 		Access != RingAccess::singleWriter || BufferSize < std::numeric_limits<uint16>::max(),
 		"A singleWriter RingBuffer keeps N + 1 indexes: N must be below 65535");
+	static_assert(
+		Access != RingAccess::singleWriterOverwrite || std::has_single_bit(BufferSize),
+		"A singleWriterOverwrite RingBuffer needs a power-of-two capacity: its write count is masked into the slots");
 	static_assert(
 		Access != RingAccess::singleWriterOverwrite || std::is_trivially_copyable_v<ElementType>,
 		"A singleWriterOverwrite RingBuffer needs a trivially copyable element: the writer and the reader access one slot as a whole value");
@@ -68,8 +73,16 @@ private:
 		OverwriteIndexes,
 		RingCursor<Access == RingAccess::singleWriter, transactional>>;
 
+	// The overwrite mode counts to 2^32, so its slot count and capacity can pass the 16-bit indexes of the other cursors. The other
+	// modes keep the uint16 slot count they always had, and their code is the same.
+	using SlotCount = std::conditional_t<isOverwrite, uint32, uint16>;
+
 	static constexpr bool isLocked = Access == RingAccess::locked;
-	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
+	static constexpr SlotCount slotCount = static_cast<SlotCount>(Cursor::SlotCount(BufferSize));
+	static constexpr uint32 overwriteMask = BufferSize - 1;
+
+	// The host tests of the overwrite mode set the 32-bit count, so a test can reach its wrap without 2^32 pushes.
+	friend struct RingBufferTestAccess;
 
 	// The cursor comes before the storage, so the indexes of a ring lie in front of its elements in every mode.
 	Cursor cursor;
@@ -396,8 +409,8 @@ public:
 	// so this returns a copy and never a pointer. Before BufferSize elements have been pushed, the places of the window that hold no
 	// element yet read as zero, as long as the ring has not been reused since it was constructed. An index at or above BufferSize is
 	// not allowed. The function is inline: it is the per-sample form of a hot path, and inlining lets the compiler fold the index of
-	// the caller with the write index.
-	_AInline ElementType Newest(uint16 index) const {
+	// the caller with the write count.
+	_AInline ElementType Newest(uint32 index) const {
 		static_assert(
 			isOverwrite,
 			"RingBuffer::Newest is not offered in a ring that does not overwrite the oldest element");
@@ -406,8 +419,8 @@ public:
 			return ElementType{};
 		}
 
-		uint16 writeSlot = LoadPublished(cursor.write);
-		return LoadSlot(storage.Data()[Cursor::template AdvanceIn<BufferSize>(writeSlot, static_cast<uint32>(BufferSize - 1 - index))]);
+		uint32 published = LoadPublished(cursor.count);
+		return LoadSlot(storage.Data()[OverwriteIndexes::NewestSlot(published, index, overwriteMask)]);
 	}
 
 
@@ -442,7 +455,7 @@ public:
 	}
 
 
-	constexpr uint16 MaxSize() const {
+	constexpr uint32 MaxSize() const {
 		return BufferSize;
 	}
 
@@ -539,12 +552,12 @@ public:
 
 
 private:
-	// Producer: writes one element at the write slot and publishes the next slot after it. The slot the writer fills is the oldest place
-	// of the window, so the element it replaces is the one that leaves the window.
+	// Producer: writes one element at the slot of the count and publishes the next count. That slot is the oldest place of the window,
+	// so the element it replaces is the one that leaves the window.
 	void WriteOverwrite(const ElementType& element) {
-		uint16 writeSlot = cursor.write.load(std::memory_order_relaxed);
-		StoreSlot(storage.Data()[writeSlot], element);
-		StorePublished(cursor.write, Cursor::template AdvanceIn<BufferSize>(writeSlot, 1));
+		uint32 written = cursor.count.load(std::memory_order_relaxed);
+		StoreSlot(storage.Data()[OverwriteIndexes::WriteSlot(written, overwriteMask)], element);
+		StorePublished(cursor.count, OverwriteIndexes::Next(written));
 	}
 
 

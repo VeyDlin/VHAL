@@ -23,7 +23,7 @@ public:
 ```
 
 - `Number` is `float`, `double` or `IQ<Q>`, and it must be the transform's `Number`. It must fit one 32-bit word, so `double` is not allowed on a target where a 64-bit store is two bus accesses.
-- `Size` is a power of two, at least 2, and at most 32768. It is the length of the window, so it is the transform's `Size`.
+- `Size` is a power of two, at least 2. It is the length of the window, so it is the transform's `Size`; the shared ring's 32-bit count has no smaller bound, so a transform up to 131072 samples is served.
 
 ## Window
 
@@ -57,8 +57,8 @@ void Analyze() {
 
 The samples are kept in the shared `RingBuffer` in its `singleWriterOverwrite` access mode, which is one writer and one reader with no critical section. The writer is the interrupt that calls `Push`, and the reader is the code that calls `Analyze`.
 
-- `Push` writes the slot of the new sample with a relaxed atomic store, then publishes the next write index with a release store. It does no read-modify-write, so it needs no atomic instruction and works on a Cortex-M0. The slots are accessed with relaxed atomic loads and stores, which compile to plain word accesses on Cortex-M0 and M4.
-- The reader loads the write index with an acquire load before each sample, so it never reads a slot whose sample is not complete. The index is 16 bits and wraps at `Size`.
+- `Push` writes the slot of the new sample with a relaxed atomic store, then publishes the next write count with a release store. It does no read-modify-write, so it needs no atomic instruction and works on a Cortex-M0. The slots are accessed with relaxed atomic loads and stores, which compile to plain word accesses on Cortex-M0 and M4.
+- The reader loads the write count with an acquire load before each sample, so it never reads a slot whose sample is not complete. The count is 32 bits and wraps at 2^32; `Size` is a power of two and divides 2^32, so the slot after the wrap continues the window.
 - `operator[]` returns the sample by value. An element that the interrupt overwrites while the reader reads it gives the previous value or the new one, never a mix.
 
 A sample is never torn. The window can be mixed, though. The reader takes the index afresh for each sample, so a `Push` during an `Analyze` moves the window for the samples read after it. Each such sample is at most `K` samples newer than its place in the window when the load began, where `K` is the number of pushes during the load, and never older. Neighbours can then repeat or skip across the seam.
@@ -67,12 +67,13 @@ For an exact window, mask the interrupt for the length of the `Analyze` call. Th
 
 ## Cost
 
-The ring holds `Size * sizeof(Number)` bytes and one 16-bit write index. Reading it is one acquire load of the index and one array read per sample, which is a few instructions. Against the former private ring of this class, the program's text is 12 bytes smaller and its RAM is 4 bytes smaller, because the index replaces two 32-bit words and inlining folds the index arithmetic.
+The ring holds `Size * sizeof(Number)` bytes and one 32-bit write count. Reading it is one acquire load of the count and one array read per sample, which is a few instructions. Against the former private ring of this class, the program's text is 12 to 16 bytes smaller and its RAM is 4 bytes smaller, because the count replaces the two 32-bit words of the old counter and inlining folds the index arithmetic.
 
 ## Rules
 
-- `Size` must be a power of two, at least 2, and at most 32768, the largest power of two the shared ring's 16-bit capacity can hold. A static assertion rejects other sizes.
+- `Size` must be a power of two, at least 2. A static assertion rejects other sizes.
 - `Number` must fit one 32-bit word, so one slot access is one bus access.
 - A single writer. Two interrupts pushing into one ring is not allowed.
+- The write count is 32 bits and wraps at 2^32. `Size` divides 2^32, so the wrap needs no reset and the slot after it continues the window.
 - The window is read from the newest: `Newest(index)` in the ring, `operator[](index)` here, which counts from the oldest. No pointer or reference is offered, because the writer can overwrite the element during the read.
 - A freshly constructed ring reads every unwritten place as zero. A ring that has been reused or moved into keeps the elements left in its storage.

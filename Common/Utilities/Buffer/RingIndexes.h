@@ -14,8 +14,9 @@
 //   callerLocked  the caller serializes every access; no critical section and no barrier
 //   singleWriterOverwrite
 //                 one producer context writes, one consumer context reads; no critical section. The producer overwrites the oldest
-//                 element when the ring is full, and the consumer reads the newest window by index instead of popping. RingBuffer
-//                 offers this mode; a PacketQueue does not.
+//                 element when the ring is full, and the consumer reads the newest window by index instead of popping. The mode keeps
+//                 a 32-bit count and a power-of-two mask, so its capacity may pass 65535. RingBuffer offers this mode; a PacketQueue
+//                 does not.
 enum class RingAccess : uint8 {
 	locked,
 	singleWriter,
@@ -48,6 +49,28 @@ _AInline uint16 LoadPublished(const std::atomic<uint16>& index) {
 // Publishes an index after the data it covers. A single core needs only the compiler kept from moving the store above the data writes;
 // a multi-core port needs a release store.
 _AInline void StorePublished(std::atomic<uint16>& index, uint16 value) {
+#if defined(VHAL_SINGLE_CORE)
+	std::atomic_signal_fence(std::memory_order_release);
+	index.store(value, std::memory_order_relaxed);
+#else
+	index.store(value, std::memory_order_release);
+#endif
+}
+
+
+// The 32-bit forms for the singleWriterOverwrite count, which runs the whole uint32 range and wraps.
+_AInline uint32 LoadPublished(const std::atomic<uint32>& index) {
+#if defined(VHAL_SINGLE_CORE)
+	uint32 value = index.load(std::memory_order_relaxed);
+	std::atomic_signal_fence(std::memory_order_acquire);
+	return value;
+#else
+	return index.load(std::memory_order_acquire);
+#endif
+}
+
+
+_AInline void StorePublished(std::atomic<uint32>& index, uint32 value) {
 #if defined(VHAL_SINGLE_CORE)
 	std::atomic_signal_fence(std::memory_order_release);
 	index.store(value, std::memory_order_relaxed);
@@ -91,55 +114,57 @@ public:
 };
 
 
-// The index of a singleWriterOverwrite ring: the slot the writer fills next, published after the element written into it. That slot
-// is also the oldest place of the window, so the storage holds exactly the capacity and a push never refuses for a full ring. The
-// writer owns the index and the reader loads it with LoadPublished.
+// The count of a singleWriterOverwrite ring: the number of pushes since the ring was constructed. The slot of a push is the count
+// masked by capacity - 1, and the count runs over the whole uint32 range and wraps. A power-of-two capacity divides 2^32, so the slot
+// after the wrap continues the ring. The count is also the place of the oldest element: the slot of the next push. The writer owns the
+// count and the reader loads it with LoadPublished.
 class OverwriteIndexes {
 public:
-	std::atomic<uint16> write;
+	std::atomic<uint32> count;
 
 
 	constexpr OverwriteIndexes()
-		: write(0) {
+		: count(0) {
 	}
 
 
 	OverwriteIndexes(const OverwriteIndexes& other)
-		: write(other.write.load(std::memory_order_relaxed)) {
+		: count(other.count.load(std::memory_order_relaxed)) {
 	}
 
 
 	OverwriteIndexes& operator=(const OverwriteIndexes& other) {
-		write.store(other.write.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		count.store(other.count.load(std::memory_order_relaxed), std::memory_order_relaxed);
 		return *this;
 	}
 
 
 	void Reset() {
-		write.store(0, std::memory_order_relaxed);
+		count.store(0, std::memory_order_relaxed);
 	}
 
 
 	// The slots that hold a window of capacity elements: exactly the capacity.
-	static constexpr uint16 SlotCount(uint16 capacity) {
+	static constexpr uint32 SlotCount(uint32 capacity) {
 		return capacity;
 	}
 
 
-	// The slot places after index, in a ring of Slots slots, with the size known at compile time. The slot is the one RingCursor
-	// gives: a power-of-two ring wraps with one AND, and any other size keeps the compare-and-subtract.
-	template <uint16 Slots>
-	static uint16 AdvanceIn(uint16 index, uint32 places) {
-		if constexpr (std::has_single_bit(Slots)) {
-			return static_cast<uint16>((static_cast<uint32>(index) + places) & (static_cast<uint32>(Slots) - 1));
-		} else {
-			uint32 slot = static_cast<uint32>(index) + places;
-			if (slot >= Slots) {
-				slot -= Slots;
-			}
+	// The slot written by the push at this count, in a ring of mask + 1 slots. The mask is capacity - 1.
+	static uint32 WriteSlot(uint32 written, uint32 mask) {
+		return written & mask;
+	}
 
-			return static_cast<uint16>(slot);
-		}
+
+	// The count after one push. It wraps at 2^32; the mask divides 2^32, so the slot after the wrap continues the ring.
+	static uint32 Next(uint32 written) {
+		return written + 1;
+	}
+
+
+	// The slot of the element places before the newest one at this published count, in a ring of mask + 1 slots.
+	static uint32 NewestSlot(uint32 published, uint32 places, uint32 mask) {
+		return (published - 1 - places) & mask;
 	}
 };
 

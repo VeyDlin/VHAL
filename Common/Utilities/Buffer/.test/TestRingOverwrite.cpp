@@ -13,6 +13,15 @@
 // the oldest element. The storage holds exactly BufferSize elements.
 
 
+// The friend of RingBuffer: a test sets the 32-bit count, so the wrap needs no 2^32 pushes.
+struct RingBufferTestAccess {
+	template <typename Ring>
+	static void SetCount(Ring& ring, uint32 count) {
+		ring.cursor.count.store(count, std::memory_order_relaxed);
+	}
+};
+
+
 namespace {
 
 
@@ -31,8 +40,8 @@ uint32 SectionsTaken(Call&& call) {
 void FreshRingReadsZero() {
 	Window ring;
 	VHAL_CHECK(ring.Ready());
-	VHAL_CHECK_EQ(ring.MaxSize(), static_cast<uint16>(4));
-	for (uint16 index = 0; index < ring.MaxSize(); index++) {
+	VHAL_CHECK_EQ(ring.MaxSize(), static_cast<uint32>(4));
+	for (uint32 index = 0; index < ring.MaxSize(); index++) {
 		VHAL_CHECK_EQ(ring.Newest(index), static_cast<uint8>(0));
 	}
 }
@@ -86,7 +95,7 @@ void TryPushAlwaysWrites() {
 }
 
 
-// Capacity one is a window of the last element, and capacity three wraps at every fourth push.
+// Capacity one is a window of the last element, and capacity four wraps at every fifth push.
 void SmallCapacitiesWrap() {
 	RingBuffer<uint8, 1, Memory::Inside, RingAccess::singleWriterOverwrite> one;
 	VHAL_CHECK_EQ(one.Newest(0), static_cast<uint8>(0));
@@ -95,36 +104,38 @@ void SmallCapacitiesWrap() {
 	VHAL_CHECK_EQ(one.Push(static_cast<uint8>(8)), ResultStatus::ok);
 	VHAL_CHECK_EQ(one.Newest(0), static_cast<uint8>(8));
 
-	RingBuffer<uint8, 3, Memory::Inside, RingAccess::singleWriterOverwrite> three;
-	VHAL_CHECK_EQ(three.Push(static_cast<uint8>(1)), ResultStatus::ok);
-	VHAL_CHECK_EQ(three.Push(static_cast<uint8>(2)), ResultStatus::ok);
-	VHAL_CHECK_EQ(three.Newest(0), static_cast<uint8>(2));
-	VHAL_CHECK_EQ(three.Newest(1), static_cast<uint8>(1));
-	VHAL_CHECK_EQ(three.Newest(2), static_cast<uint8>(0));
+	RingBuffer<uint8, 4, Memory::Inside, RingAccess::singleWriterOverwrite> four;
+	VHAL_CHECK_EQ(four.Push(static_cast<uint8>(1)), ResultStatus::ok);
+	VHAL_CHECK_EQ(four.Push(static_cast<uint8>(2)), ResultStatus::ok);
+	VHAL_CHECK_EQ(four.Newest(0), static_cast<uint8>(2));
+	VHAL_CHECK_EQ(four.Newest(1), static_cast<uint8>(1));
+	VHAL_CHECK_EQ(four.Newest(2), static_cast<uint8>(0));
+	VHAL_CHECK_EQ(four.Newest(3), static_cast<uint8>(0));
 
 	for (uint8 value = 3; value <= 7; value++) {
-		VHAL_CHECK_EQ(three.Push(value), ResultStatus::ok);
+		VHAL_CHECK_EQ(four.Push(value), ResultStatus::ok);
 	}
-	VHAL_CHECK_EQ(three.Newest(0), static_cast<uint8>(7));
-	VHAL_CHECK_EQ(three.Newest(1), static_cast<uint8>(6));
-	VHAL_CHECK_EQ(three.Newest(2), static_cast<uint8>(5));
+	VHAL_CHECK_EQ(four.Newest(0), static_cast<uint8>(7));
+	VHAL_CHECK_EQ(four.Newest(1), static_cast<uint8>(6));
+	VHAL_CHECK_EQ(four.Newest(2), static_cast<uint8>(5));
+	VHAL_CHECK_EQ(four.Newest(3), static_cast<uint8>(4));
 }
 
 
 // A ring over memory of exactly BufferSize elements is ready and overwrites in place. A shorter span is not ready, refuses every
 // push, and reads zero.
 void ExternalNeedsExactlyN() {
-	constexpr uint16 capacity = 6;
+	constexpr uint32 capacity = 8;
 	std::array<uint8, capacity> memory = {};
 	RingBuffer<uint8, capacity, Memory::External, RingAccess::singleWriterOverwrite> ring{std::span<uint8>(memory)};
 	VHAL_CHECK(ring.Ready());
 
-	for (uint8 value = 1; value <= 8; value++) {
+	for (uint8 value = 1; value <= 10; value++) {
 		VHAL_CHECK_EQ(ring.Push(value), ResultStatus::ok);
 	}
-	VHAL_CHECK_EQ(ring.Newest(0), static_cast<uint8>(8));
-	VHAL_CHECK_EQ(ring.Newest(1), static_cast<uint8>(7));
-	VHAL_CHECK_EQ(ring.Newest(5), static_cast<uint8>(3));
+	VHAL_CHECK_EQ(ring.Newest(0), static_cast<uint8>(10));
+	VHAL_CHECK_EQ(ring.Newest(1), static_cast<uint8>(9));
+	VHAL_CHECK_EQ(ring.Newest(7), static_cast<uint8>(3));
 
 	std::array<uint8, capacity - 1> shortMemory = {};
 	RingBuffer<uint8, capacity, Memory::External, RingAccess::singleWriterOverwrite> shortRing{std::span<uint8>(shortMemory)};
@@ -160,20 +171,50 @@ void MoveCarriesTheWindow() {
 }
 
 
-// The largest capacity of the uint16 index: 65535 places, and the write index wraps at the end of the uint16 range.
+// The largest capacity of the mode: 131072 places, above the 16-bit index of the other modes, and the mask wraps the count.
 void LargestCapacityWraps() {
-	static RingBuffer<uint8, 65535, Memory::Inside, RingAccess::singleWriterOverwrite> ring;
-	constexpr uint32 capacity = 65535;
+	static RingBuffer<uint8, 131072, Memory::Inside, RingAccess::singleWriterOverwrite> ring;
+	constexpr uint32 capacity = 131072;
 	constexpr uint32 pushes = capacity + 10;
 	for (uint32 value = 0; value < pushes; value++) {
 		VHAL_CHECK_EQ(ring.Push(static_cast<uint8>(value)), ResultStatus::ok);
 	}
 
 	// The newest place holds the last push, and every place holds the value that many pushes before it.
-	for (uint16 index = 0; index < 4; index++) {
+	for (uint32 index = 0; index < 4; index++) {
 		VHAL_CHECK_EQ(ring.Newest(index), static_cast<uint8>((pushes - 1 - index) & 0xFF));
 	}
-	VHAL_CHECK_EQ(ring.Newest(static_cast<uint16>(capacity - 1)), static_cast<uint8>((pushes - capacity) & 0xFF));
+	VHAL_CHECK_EQ(ring.Newest(capacity - 1), static_cast<uint8>((pushes - capacity) & 0xFF));
+}
+
+
+// The 32-bit count reaches its end and wraps to zero; the mask keeps the window continuous across the wrap. The test sets the count
+// directly, so it needs no 2^32 pushes.
+void CountWrapsAtThirtyTwoBits() {
+	Window ring;
+	for (uint8 value = 1; value <= 4; value++) {
+		VHAL_CHECK_EQ(ring.Push(value), ResultStatus::ok);
+	}
+
+	// The next push writes slot 0, so the count is the largest value with the same four slots before it.
+	RingBufferTestAccess::SetCount(ring, 0xFFFFFFFF - 3);
+	for (uint32 place = 0; place < 4; place++) {
+		VHAL_CHECK_EQ(ring.Newest(place), static_cast<uint8>(4 - place));
+	}
+
+	const uint8 pushed[] = {5, 6, 7, 8, 9};
+	const uint8 windows[5][4] = {
+		{5, 4, 3, 2},
+		{6, 5, 4, 3},
+		{7, 6, 5, 4},
+		{8, 7, 6, 5},
+		{9, 8, 7, 6}};
+	for (uint32 step = 0; step < 5; step++) {
+		VHAL_CHECK_EQ(ring.Push(pushed[step]), ResultStatus::ok);
+		for (uint32 place = 0; place < 4; place++) {
+			VHAL_CHECK_EQ(ring.Newest(place), windows[step][place]);
+		}
+	}
 }
 
 
@@ -197,6 +238,7 @@ int main() {
 	NoCriticalSections();
 	MoveCarriesTheWindow();
 	LargestCapacityWraps();
+	CountWrapsAtThirtyTwoBits();
 	ConstantInitialized();
 
 	return VhalCheck::Finish("TestRingOverwrite");
