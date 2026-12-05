@@ -130,6 +130,7 @@ public:
 		System::CriticalSection(true);
 		old = std::move(onReceive);
 		onReceive = std::move(handler);
+		OnReceiveChanged();
 		System::CriticalSection(false);
 	}
 
@@ -230,6 +231,12 @@ protected:
 	// Applies the parameters with the controller stopped: mode, timing from inputBusClockHz, retransmission, bus-off
 	// recovery. Calls BeforeInitialization() and AfterInitialization().
 	virtual ResultStatus Initialization() = 0;
+
+
+	// Called inside SetOnReceive(), with the interrupt masked and the new handler already stored. A port whose interrupt
+	// depends on the handler overrides it. The default does nothing.
+	virtual inline void OnReceiveChanged() {
+	}
 
 
 	virtual inline void CallReceive(const Frame& frame) {
