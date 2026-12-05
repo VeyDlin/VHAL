@@ -1,9 +1,22 @@
-# Host tests of the tick helpers: the wrap edges, the 64-bit forms, the millisecond split, and the examples of the wiki page. The header is
-# checked alone, as its consumers include it. BuilderErrors holds the calls that mix a uint64 with another type, which do not compile.
+# Host tests of the tick helpers and of WaitFor. The header of the tick helpers is checked alone, as its consumers include it.
+# BuilderErrors holds the calls that mix a uint64 with another type, which do not compile. TestWaitFor takes the shim, which replaces
+# the umbrella header VHAL.h, and comes first, then Periphery, then Common.
 
 vhal_test(
-  GLOB Test*.cpp
+  TestTicks.cpp
   INCLUDES
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
+  TestTicksReadme.cpp
+  INCLUDES
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
+  TestWaitFor.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
 
 vhal_fail(BuilderErrors INCLUDES "${VHAL_ROOT}/Common")
@@ -13,4 +26,4 @@ vhal_headers(
   INCLUDES
     "${VHAL_ROOT}/Common")
 
-vhal_declared(Test*.cpp TestTicks.cpp TestTicksReadme.cpp)
+vhal_declared(Test*.cpp TestTicks.cpp TestTicksReadme.cpp TestWaitFor.cpp)

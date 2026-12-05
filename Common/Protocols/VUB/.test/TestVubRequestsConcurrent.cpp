@@ -68,8 +68,8 @@ void System::CriticalSection(bool isEnable) {
 }
 
 
-// The tick and the RTOS delay handle of the program's System. Await waits with WaitCondition, which reads the tick and calls the handle. The tick
-// is moved only by the main thread (the abandoned-wait test moves it), and no RTOS handle is set, so the wait polls.
+// The tick and the RTOS delay handle of the program's System. Await waits with WaitFor, which reads the tick and calls the handle when one is
+// set. The tick is moved only by the main thread (the abandoned-wait test moves it), and no RTOS handle is set, so the wait polls.
 inline volatile uint32 System::tickLow = 0;
 inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
@@ -1085,7 +1085,7 @@ void TestAwaitAbandonedThenLateAnswerFreesSlotOnce() {
 		StopOnHang("the responder did not park the request of the Await");
 	}
 
-	// The Await's limit is a tick of the system (WaitCondition), so the tick passes it; the stack's clock passes the request's deadline, so the
+	// The Await's limit is a millisecond of the system clock (WaitFor), so the tick passes it; the stack's clock passes the request's deadline, so the
 	// rounds free the slot.
 	uint32 savedUs = nowUs.load();
 	nowUs.store(savedUs + 10000000);

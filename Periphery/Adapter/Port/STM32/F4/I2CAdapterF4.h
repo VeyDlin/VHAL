@@ -1,5 +1,4 @@
 #pragma once
-#include <Utilities/WaitCondition/WaitCondition.h>
 #include <Adapter/I2CAdapter.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>

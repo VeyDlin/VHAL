@@ -35,7 +35,7 @@ using Binding = AtClientBinding<>;
 AtClient<Sensor, Binding, AtQueue<2>, AtRows<8>, AtAwait> sensor(out);
 ```
 
-The application sets the RTOS handle once, as for `WaitCondition`:
+The application sets the RTOS handle once, as for `WaitFor`:
 
 ```cpp
 System::rtosDelayMsHandle = [](uint32 delay) -> bool {
@@ -106,8 +106,8 @@ void MainLoop() {
 
 ## The Wait and the Safety Limit
 
-- The wait is `WaitCondition::WaitFor<RtosYield>` on the request's done flag. `RtosYield` gives the processor to the other tasks for one millisecond between polls, through `System::rtosDelayMsHandle`.
-- The clock is `System::GetTick32()`, the same clock that the application passes to `Process()`. The request's timeouts and the wait's limit are both in that clock's milliseconds.
+- The wait is `WaitFor` on the request's done flag. Between polls it calls `System::DelayMs(1)`, which gives the processor to the other tasks for one millisecond through `System::rtosDelayMsHandle`.
+- The wait's clock is `System::GetMs()`, a 64-bit millisecond count. The request's timeouts are in the milliseconds that the application passes to `Process()`, so that clock must be the same millisecond clock.
 - The limit is the queue depth times the set's longest timeout plus the drain time (the set's default timeout):
 
   ```
@@ -165,7 +165,7 @@ The snippets are in `Common/Protocols/AT/.test/BuilderErrors/await_*.cpp`.
 
 ## Costs
 
-- A client without `AtAwait` has no `Await` code, and no reference to `WaitCondition` or to the RTOS handle. Its size is unchanged.
+- A client without `AtAwait` has no `Await` code, and no reference to `WaitFor` or to the RTOS handle. Its size is unchanged.
 - With `AtAwait`, each queued request has an abandonment flag and two row counts, about 12 bytes on a 32-bit MCU.
 - With `AtAwait` and `AtRows<N>`, every queue entry holds the whole row storage, N rows of the set's largest row type, since an awaited rows reply is copied into its entry. A client with `AtQueue<1>` pays for one entry only.
 - The `Await` calls add code for each form they are used with. A form that is not called costs nothing.

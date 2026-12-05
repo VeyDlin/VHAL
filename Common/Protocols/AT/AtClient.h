@@ -1553,13 +1553,13 @@ private:
 	// Waits until the request in slot is done, or until the safety limit passes. Returns true when the request is done: the caller then owns the
 	// entry, and frees it with PopHead. Returns false when the limit passed first: the entry is abandoned, and Process() frees it.
 	bool AwaitDone(std::size_t slot) {
-		ResultStatus waited = WaitCondition::WaitFor<WaitCondition::RtosYield>(
+		bool waited = WaitFor(
 			[this, slot]() -> bool {
 				return EntryDone(slot);
 			},
 			AwaitLimitMs);
 
-		if (waited == ResultStatus::ok) {
+		if (waited) {
 			return true;
 		}
 

@@ -7,7 +7,7 @@
 #include <vector>
 
 
-// Host tests of the Await calls. The RTOS handle plays another task: each time WaitCondition yields, it advances the fake tick by one
+// Host tests of the Await calls. The RTOS handle plays another task: each time WaitFor yields, it advances the fake tick by one
 // millisecond, runs Process() with that tick, and lets a scripted module answer each request line the client writes. Each script entry is
 // the module's answer to one write, fed in chunks of at most 60 bytes, since the client's ring holds 64. Expected lines and times are
 // written here by hand: the request is the design's AT line, a reply is the design's info line and final, and a time is the design's
