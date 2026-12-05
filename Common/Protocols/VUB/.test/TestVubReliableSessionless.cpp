@@ -54,6 +54,21 @@ using SessionlessCheck = VUB::Stack<+[] {
 }>;
 
 
+// The sessionless chain with the in-order option: a packet ahead of a gap is held until the gap fills.
+using SessionlessInOrder = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.SendQueue(4)
+		.Layer<VUB::ReliableOf<40, 4, true>>().Sessionless().Retries(3).TimeoutMs(200).PayloadBytes(40).OnOutcome<&ReliableOutcome>()
+		.OnRestart<&ReliableRestart>()
+		.Link<PacketEnd>()
+		.MaxPayload(40)
+		.ReceiveQueue(4)
+		.OnReceive<&ReliableReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 // A sequenced packet of the layer with 16-bit numbers: the flags 0x01, the number (little-endian), the window base delta, and the payload
 // of id (two bytes, little-endian).
 inline std::array<uint8, 6> SessionlessData(uint16 sequence, uint8 delta, uint16 id) {
@@ -400,7 +415,51 @@ void TestDeliveryOverFaultyLinkForManySeeds() {
 }
 
 
+// Without sessions and with the in-order option, a packet ahead of a gap is held: it is not passed up until the gap fills, and then the
+// held packets go up in order with the packet that filled the gap.
+void TestSessionlessInOrderHoldsUntilTheGapFills() {
+	ResetReliableState();
+	PacketLine line(VUB::Faults{});
+	SessionlessInOrder far(line.b);
+	Inject(far, SessionlessData(0x0010, 0, 1));
+	SIM_EXPECT(testDelivered[1] == 1);
+	Inject(far, SessionlessData(0x0012, 1, 3));
+	SIM_EXPECT(testDelivered[3] == 0);
+	Inject(far, SessionlessData(0x0011, 0, 2));
+	SIM_EXPECT(testDelivered[2] == 1);
+	SIM_EXPECT(testDelivered[3] == 1);
+	SIM_EXPECT(testRestarts == 0);
+}
+
+
+// The in-order chain over a link that keeps the order, with drops and duplicates, for 200 seeds: each packet is passed up once or
+// reported retryExhausted. Corruption is left out, since the chain has no check to refuse it.
+void TestSessionlessInOrderDeliveryForManySeeds() {
+	const std::size_t total = 20;
+	for (uint32 seed = 1; seed <= 200; seed++) {
+		ResetReliableState();
+		VUB::Faults faults;
+		faults.seed = seed;
+		faults.dropPercent = 10;
+		faults.duplicatePercent = 5;
+		faults.maxDelayUs = 200;
+		faults.keepsOrder = true;
+		PacketLine line(faults);
+		SessionlessInOrder near(line.a);
+		SessionlessInOrder far(line.b);
+		near.Process();
+		far.Process();
+		RunSessionlessTraffic(line, near, far, total, 100, 60000000);
+		std::size_t failed = 0;
+		std::size_t okCount = CheckSessionlessOnce(total, failed);
+		SIM_EXPECT(okCount + failed == total);
+	}
+}
+
+
 int main() {
+	TestSessionlessInOrderHoldsUntilTheGapFills();
+	TestSessionlessInOrderDeliveryForManySeeds();
 	TestSendWorksFromConstruction();
 	TestSetStartSetsTheFirstNumberOnTheWire();
 	TestSecondPacketHasTheBaseDeltaOfTheFirst();

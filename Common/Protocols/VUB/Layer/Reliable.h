@@ -168,6 +168,10 @@ public:
 	// and its copies in a queue are marked, so the stack drops them when the connection returns and the layer sends the wanted ones again.
 	static constexpr bool resendsWanted = HoldsHandler(options.wantedFn);
 
+	// A window of one: at most one packet is unsettled, so it always sits in the first slot, and the owed acknowledgement is the newest
+	// one alone (see PushOwed). Compiled in only for this window; the other windows keep the search and the ring.
+	static constexpr bool SingleWindow = options.window == 1;
+
 	// The flags in the first byte of every packet of the layer.
 	static constexpr uint8 SequencedFlag = 0x01;
 	static constexpr uint8 AcknowledgesFlag = 0x02;
@@ -379,6 +383,22 @@ private:
 	};
 
 
+	// The acknowledgements owed to a peer by a layer with a window above one: a ring of 2 * WindowCapacity numbers, each with its tag.
+	struct OwedRing {
+		std::array<uint16, 2 * WindowCapacity> owed{};
+		std::array<uint8, 2 * WindowCapacity> owedTags{};
+		RingCursor<false> owedCursor;
+	};
+
+
+	// The acknowledgement owed to a peer by a layer with a window of one: the newest one, with present set while it is owed.
+	struct OwedLatest {
+		bool present = false;
+		uint16 value = 0;
+		uint8 tag = 0;
+	};
+
+
 	// The state kept for one peer: the sending side (its session and window) and the receiving side (the session it holds and the
 	// acknowledgements owed). The layer has no table of peers.
 	struct Peer {
@@ -414,9 +434,8 @@ private:
 		bool owesSyncAck = false;
 		uint16 syncAckSequence = 0;
 		uint8 syncAckTag = 0;
-		std::array<uint16, 2 * WindowCapacity> owed{};
-		std::array<uint8, 2 * WindowCapacity> owedTags{};
-		RingCursor<false> owedCursor;
+		// The acknowledgements owed: a ring for a window above one, the newest one alone for a window of one (see OwedRing and OwedLatest).
+		[[no_unique_address]] std::conditional_t<SingleWindow, OwedLatest, OwedRing> owedStore{};
 
 		bool restartReport = false;
 
@@ -513,7 +532,7 @@ public:
 		}
 
 		// With one slot, a pending packet already takes the only free slot, so the span check adds nothing.
-		if (peer.inFlight >= options.window || (WindowCapacity > 1 && SpanExceeded(peer,peer.nextSequence))) {
+		if (peer.inFlight >= options.window || (!SingleWindow && SpanExceeded(peer,peer.nextSequence))) {
 			return ResultStatus::busy;
 		}
 
@@ -1024,22 +1043,27 @@ private:
 
 	// The oldest packet the sender has not settled: the oldest pending packet, or the next number when none is pending.
 	uint16 SenderBase(Peer& peer) const {
-		uint16 mask = Mask();
-		uint16 base = peer.nextSequence;
-		uint16 oldest = 0;
-		for (const Slot& slot : peer.slots) {
-			if (slot.state != SlotState::pending) {
-				continue;
+		if constexpr (SingleWindow) {
+			// The one unsettled packet, when there is one, is the oldest; otherwise the next number is.
+			return peer.slots[0].state == SlotState::pending ? peer.slots[0].sequence : peer.nextSequence;
+		} else {
+			uint16 mask = Mask();
+			uint16 base = peer.nextSequence;
+			uint16 oldest = 0;
+			for (const Slot& slot : peer.slots) {
+				if (slot.state != SlotState::pending) {
+					continue;
+				}
+
+				uint16 distance = static_cast<uint16>((peer.nextSequence - slot.sequence) & mask);
+				if (distance > oldest) {
+					oldest = distance;
+					base = slot.sequence;
+				}
 			}
 
-			uint16 distance = static_cast<uint16>((peer.nextSequence - slot.sequence) & mask);
-			if (distance > oldest) {
-				oldest = distance;
-				base = slot.sequence;
-			}
+			return base;
 		}
-
-		return base;
 	}
 
 
@@ -1100,25 +1124,36 @@ private:
 	}
 
 
+	// With a window of one the packet in flight is always in the first slot: a slot is only freed when it settles, and the next packet
+	// is sent only when none is in flight, so the first slot is the free one whenever a packet is sent.
 	Slot* FindFree(Peer& peer) {
-		for (Slot& slot : peer.slots) {
-			if (slot.state == SlotState::free) {
-				return &slot;
+		if constexpr (SingleWindow) {
+			return peer.slots[0].state == SlotState::free ? &peer.slots[0] : nullptr;
+		} else {
+			for (Slot& slot : peer.slots) {
+				if (slot.state == SlotState::free) {
+					return &slot;
+				}
 			}
-		}
 
-		return nullptr;
+			return nullptr;
+		}
 	}
 
 
 	Slot* FindPending(Peer& peer,uint16 sequence) {
-		for (Slot& slot : peer.slots) {
-			if (slot.state == SlotState::pending && slot.sequence == sequence) {
-				return &slot;
+		if constexpr (SingleWindow) {
+			Slot& only = peer.slots[0];
+			return only.state == SlotState::pending && only.sequence == sequence ? &only : nullptr;
+		} else {
+			for (Slot& slot : peer.slots) {
+				if (slot.state == SlotState::pending && slot.sequence == sequence) {
+					return &slot;
+				}
 			}
-		}
 
-		return nullptr;
+			return nullptr;
+		}
 	}
 
 
@@ -1152,34 +1187,76 @@ private:
 	}
 
 
-	// The acknowledgements owed to the peer, a ring of 2 * WindowCapacity numbers, each with the tag of its session. PushOwed drops the
-	// number when the ring is full: the peer resends the packet, and it is acknowledged then.
+	// The acknowledgements owed to the peer: with a window above one, a ring of 2 * WindowCapacity numbers, each with the tag of its session.
+	// PushOwed drops the number when the ring is full: the peer resends the packet, and it is acknowledged then.
 	bool PeekOwed(Peer& peer,uint16& value, uint8& tag) const {
-		uint16 readSlot = 0;
-		if (peer.owedCursor.Available(static_cast<uint16>(peer.owed.size()), readSlot) == 0) {
-			return false;
-		}
+		if constexpr (SingleWindow) {
+			if (!peer.owedStore.present) {
+				return false;
+			}
 
-		value = peer.owed[readSlot];
-		tag = peer.owedTags[readSlot];
-		return true;
+			value = peer.owedStore.value;
+			tag = peer.owedStore.tag;
+			return true;
+		} else {
+			uint16 readSlot = 0;
+			if (peer.owedStore.owedCursor.Available(static_cast<uint16>(peer.owedStore.owed.size()), readSlot) == 0) {
+				return false;
+			}
+
+			value = peer.owedStore.owed[readSlot];
+			tag = peer.owedStore.owedTags[readSlot];
+			return true;
+		}
 	}
 
 
 	void PopOwed(Peer& peer) {
-		peer.owedCursor.Consume(static_cast<uint16>(peer.owed.size()), peer.owedCursor.ReadSlot(), 1);
+		if constexpr (SingleWindow) {
+			peer.owedStore.present = false;
+		} else {
+			peer.owedStore.owedCursor.Consume(static_cast<uint16>(peer.owedStore.owed.size()), peer.owedStore.owedCursor.ReadSlot(), 1);
+		}
 	}
 
 
+	// Owes an acknowledgement to the peer. With a window of one the store holds the newest one, and a newer number replaces an older one
+	// that is still owed. The proof, which rests on the window and on the order of the link:
+	//   1. With a window of one the sender has one packet unsettled, and it sends the next packet only after that one settled. So the
+	//      only acknowledgement the sender waits for is the one of its unsettled packet. An older acknowledgement owed in the store was
+	//      for a packet the sender had already settled, by an acknowledgement (so it was sent) or by giving up (so it is no longer waited
+	//      for, and an acknowledgement of it is ignored).
+	//   2. On a link that keeps the order, every copy of an older packet arrives before every copy of a newer one. A copy of a packet is
+	//      sent only while that packet is unsettled, and the newer packet is sent only after the older one settled. So the newer number
+	//      arrives after the older numbers, and replacing the older owed number loses nothing the sender needs.
+	//   3. On a link that reorders, a copy of an older packet can arrive after a newer acknowledgement is owed, and then the newer one is
+	//      replaced. The sender then times out on its newer packet, sends it again, and the copy is acknowledged, since a packet behind
+	//      the base is acknowledged. That costs one resend. Each packet is still passed up once, and settles.
 	void PushOwed(Peer& peer,uint16 value, uint8 tag) {
-		uint16 writeSlot = 0;
-		if (peer.owedCursor.Room(static_cast<uint16>(peer.owed.size()), writeSlot) == 0) {
-			return;
-		}
+		if constexpr (SingleWindow) {
+			peer.owedStore.present = true;
+			peer.owedStore.value = value;
+			peer.owedStore.tag = tag;
+		} else {
+			uint16 writeSlot = 0;
+			if (peer.owedStore.owedCursor.Room(static_cast<uint16>(peer.owedStore.owed.size()), writeSlot) == 0) {
+				return;
+			}
 
-		peer.owed[writeSlot] = value;
-		peer.owedTags[writeSlot] = tag;
-		peer.owedCursor.Produce(static_cast<uint16>(peer.owed.size()), writeSlot, 1);
+			peer.owedStore.owed[writeSlot] = value;
+			peer.owedStore.owedTags[writeSlot] = tag;
+			peer.owedStore.owedCursor.Produce(static_cast<uint16>(peer.owedStore.owed.size()), writeSlot, 1);
+		}
+	}
+
+
+	// Drops every acknowledgement owed to the peer: a session that starts again owes none of the old one.
+	void ClearOwed(Peer& peer) {
+		if constexpr (SingleWindow) {
+			peer.owedStore.present = false;
+		} else {
+			peer.owedStore.owedCursor.Reset();
+		}
 	}
 
 
@@ -1299,7 +1376,7 @@ private:
 		peer.base = sequence;
 		peer.seen = 0;
 		peer.owesResync = false;
-		peer.owedCursor.Reset();
+		ClearOwed(peer);
 		if constexpr (InOrder) {
 			peer.held.head = 0;
 		}
