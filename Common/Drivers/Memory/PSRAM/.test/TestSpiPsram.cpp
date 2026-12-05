@@ -1,0 +1,459 @@
+#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Memory/PSRAM/IC/APS6404L.h>
+#include <Drivers/Memory/PSRAM/SpiPsram.h>
+#include "SimSpiPsram.h"
+#include <array>
+#include <cstdio>
+#include <vector>
+
+
+// Host tests of the serial PSRAM driver over the chip model of this folder and the plain SPI bus. Every test asserts that the model
+// counted no breach: no window over tCEM, no page crossing, no ID without a reset, no unknown or quad command. The capacity is
+// 8 MiB and the page is 1 KiB; the clock and the CE# bound of the model and of the driver are the same in each test.
+
+
+namespace {
+
+
+int failureCount = 0;
+
+
+void ExpectEqual(long long actual, long long expected, const char* expression, int line) {
+	if (actual != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestSpiPsram.cpp:%d: %s is %lld, expected %lld\n", line, expression, actual, expected);
+	}
+}
+
+
+#define PSRAM_EQ(actual, expected) ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
+
+
+constexpr uint32 capacityBytes = 8u * 1024u * 1024u;
+constexpr uint32 pageBytes = 1024;
+
+
+SimPsramFixture Fixture(uint32 clockHz, uint32 ceMaxUs) {
+	SimPsramFixture fixture;
+	fixture.clockHz = clockHz;
+	fixture.ceMaxUs = ceMaxUs;
+	return fixture;
+}
+
+
+SpiPsram::Config Config(uint32 clockHz, uint32 ceMaxUs) {
+	SpiPsram::Config config;
+	config.part = &SpiPsramIC::APS6404L;
+	config.clockHz = clockHz;
+	config.ceMaxUs = ceMaxUs;
+	return config;
+}
+
+
+// No breach was counted by the model: no window over tCEM, no page crossing (the driver splits at the page edge), no ID without a
+// reset or above its clock, no slow or quad command, no incomplete or out-of-range command.
+void ExpectNoBreach(const SimPsramCounters& counters, int line) {
+	ExpectEqual(counters.ceLowTooLong, 0, "ceLowTooLong", line);
+	ExpectEqual(counters.pageCrossings, 0, "pageCrossings", line);
+	ExpectEqual(counters.pageCrossAbove84, 0, "pageCrossAbove84", line);
+	ExpectEqual(counters.idWithoutReset, 0, "idWithoutReset", line);
+	ExpectEqual(counters.idAboveLimit, 0, "idAboveLimit", line);
+	ExpectEqual(counters.slowReads, 0, "slowReads", line);
+	ExpectEqual(counters.slowReadAboveLimit, 0, "slowReadAboveLimit", line);
+	ExpectEqual(counters.addressBeyondCapacity, 0, "addressBeyondCapacity", line);
+	ExpectEqual(counters.incompleteCommand, 0, "incompleteCommand", line);
+	ExpectEqual(counters.commandBeforePowerUp, 0, "commandBeforePowerUp", line);
+	ExpectEqual(counters.unknownCommands, 0, "unknownCommands", line);
+	ExpectEqual(counters.quadCommands, 0, "quadCommands", line);
+	ExpectEqual(counters.wrapToggles, 0, "wrapToggles", line);
+	ExpectEqual(counters.resetWithoutEnable, 0, "resetWithoutEnable", line);
+	ExpectEqual(counters.resetCancels, 0, "resetCancels", line);
+}
+
+
+#define PSRAM_NO_BREACH(chip) ExpectNoBreach((chip).Counters(), __LINE__)
+
+
+std::vector<uint8> Pattern(std::size_t size) {
+	std::vector<uint8> data(size, 0);
+	for (std::size_t index = 0; index < size; index++) {
+		data[index] = static_cast<uint8>((index * 37u + 11u) & 0xFFu);
+	}
+	return data;
+}
+
+
+// Init resets the part, reads the ID and sets the capacity. The ID read is the eight-byte answer of the board part.
+void TestInit() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(psram.GetCapacity(), capacityBytes);
+	PSRAM_EQ(psram.GetIdentity().id[0], 0x0D);
+	PSRAM_EQ(psram.GetIdentity().id[1], 0x5D);
+	PSRAM_EQ(psram.GetIdentity().id[2], 0x52);
+	PSRAM_EQ(psram.GetIdentity().knownGoodDie, 1);
+	PSRAM_EQ(psram.GetIdentity().densityCode, 0x40);
+	PSRAM_EQ(chip.Counters().resets, 1);
+	PSRAM_EQ(chip.Counters().idReads, 1);
+	PSRAM_EQ(chip.Counters().commands, 3);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The default CE# bound of 3 us fits the 12-byte ID window at 33 MHz, so the default Config initialises at 33 MHz.
+void TestInitDefaultCeAt33() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(33'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram::Config config;
+	config.part = &SpiPsramIC::APS6404L;
+	config.clockHz = 33'000'000;
+	SpiPsram psram(bus, config);
+
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(psram.GetCapacity(), capacityBytes);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// At 25 MHz the 12-byte ID window does not fit 3 us, so Init refuses the default Config with invalidParameter and sends nothing.
+void TestInitRefusesDefaultCeAt25() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram::Config config;
+	config.part = &SpiPsramIC::APS6404L;
+	config.clockHz = 25'000'000;
+	SpiPsram psram(bus, config);
+
+	PSRAM_EQ(psram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(psram.GetCapacity(), 0);
+	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
+// A clock above the Read ID maximum is invalidParameter, and so is a clock above the part's maximum.
+void TestInitRefusesClock() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(34'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(chip.Counters().commands, 0);
+
+	SpiPsramChip slowPart = SpiPsramIC::APS6404L;
+	slowPart.maxClockHz = 20'000'000;
+	SpiPsram::Config config = Config(25'000'000, 8);
+	config.part = &slowPart;
+	SpiPsram slow(bus, config);
+	PSRAM_EQ(slow.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
+// The other configuration refusals: no part, a chip not on the bus, a zero clock, a zero CE# bound, a window too small and a part
+// with no capacity or page.
+void TestInitRefusals() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+
+	SpiPsram::Config noPart = Config(25'000'000, 8);
+	noPart.part = nullptr;
+	SpiPsram first(bus, noPart);
+	PSRAM_EQ(first.Init(), ResultStatus::invalidParameter);
+
+	SpiPsram::Config badChip = Config(25'000'000, 8);
+	badChip.chipIndex = 1;
+	SpiPsram second(bus, badChip);
+	PSRAM_EQ(second.Init(), ResultStatus::invalidParameter);
+
+	SpiPsram third(bus, Config(0, 8));
+	PSRAM_EQ(third.Init(), ResultStatus::invalidParameter);
+
+	SpiPsram fourth(bus, Config(25'000'000, 0));
+	PSRAM_EQ(fourth.Init(), ResultStatus::invalidParameter);
+
+	SpiPsram fifth(bus, Config(25'000'000, 1));
+	PSRAM_EQ(fifth.Init(), ResultStatus::invalidParameter);
+
+	SpiPsram sixth(bus, Config(25'000'000, 2'000'000));
+	PSRAM_EQ(sixth.Init(), ResultStatus::invalidParameter);
+
+	SpiPsramChip emptyPart = SpiPsramIC::APS6404L;
+	emptyPart.capacity = 0;
+	SpiPsram::Config emptyConfig = Config(25'000'000, 8);
+	emptyConfig.part = &emptyPart;
+	SpiPsram seventh(bus, emptyConfig);
+	PSRAM_EQ(seventh.Init(), ResultStatus::invalidParameter);
+
+	SpiPsramChip noPage = SpiPsramIC::APS6404L;
+	noPage.pageBytes = 0;
+	SpiPsram::Config noPageConfig = Config(25'000'000, 8);
+	noPageConfig.part = &noPage;
+	SpiPsram eighth(bus, noPageConfig);
+	PSRAM_EQ(eighth.Init(), ResultStatus::invalidParameter);
+
+	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
+// A vendor ID, a fail KGD and a 32 Mbit density are notRecognized; the capacity stays empty and the calls are noInit.
+void TestInitRefusesWrongPart() {
+	VhalSim::SetMs(0);
+	SimPsramFixture fixture = Fixture(25'000'000, 8);
+	fixture.id[0] = 0x0E;
+	SimSpiPsram vendorChip(fixture);
+	SpiFlashBus<SimSpiPsram> vendorBus(vendorChip);
+	SpiPsram vendor(vendorBus, Config(25'000'000, 8));
+	PSRAM_EQ(vendor.Init(), ResultStatus::notRecognized);
+	PSRAM_EQ(vendor.GetCapacity(), 0);
+	PSRAM_EQ(vendor.Read(0, std::span<uint8>()), ResultStatus::noInit);
+
+	SimPsramFixture failFixture = Fixture(25'000'000, 8);
+	failFixture.id[1] = 0x55;
+	SimSpiPsram failChip(failFixture);
+	SpiFlashBus<SimSpiPsram> failBus(failChip);
+	SpiPsram fail(failBus, Config(25'000'000, 8));
+	PSRAM_EQ(fail.Init(), ResultStatus::notRecognized);
+
+	SimPsramFixture densityFixture = Fixture(25'000'000, 8);
+	densityFixture.id[2] = 0x32;
+	SimSpiPsram densityChip(densityFixture);
+	SpiFlashBus<SimSpiPsram> densityBus(densityChip);
+	SpiPsram density(densityBus, Config(25'000'000, 8));
+	PSRAM_EQ(density.Init(), ResultStatus::notRecognized);
+}
+
+
+// A bus that answers all FF or all 00 has no part, and Init reports notExist.
+void TestInitNoPart() {
+	VhalSim::SetMs(0);
+	SimPsramFixture allFf = Fixture(25'000'000, 8);
+	allFf.id = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+	SimSpiPsram ffChip(allFf);
+	SpiFlashBus<SimSpiPsram> ffBus(ffChip);
+	SpiPsram ff(ffBus, Config(25'000'000, 8));
+	PSRAM_EQ(ff.Init(), ResultStatus::notExist);
+
+	SimPsramFixture all00 = Fixture(25'000'000, 8);
+	all00.id = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	SimSpiPsram zeroChip(all00);
+	SpiFlashBus<SimSpiPsram> zeroBus(zeroChip);
+	SpiPsram zero(zeroBus, Config(25'000'000, 8));
+	PSRAM_EQ(zero.Init(), ResultStatus::notExist);
+}
+
+
+// A write and a read of 40 bytes across a page edge: the driver splits at the page, so no window crosses it.
+void TestReadWriteAcrossPage() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	std::vector<uint8> pattern = Pattern(40);
+	PSRAM_EQ(psram.Write(0x3F0, pattern), ResultStatus::ok);
+	std::vector<uint8> read(40, 0);
+	PSRAM_EQ(psram.Read(0x3F0, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+
+	PSRAM_EQ(chip.Counters().writes, 3);
+	PSRAM_EQ(chip.Counters().reads, 3);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 24);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// A 1000-byte write and read stay inside the page and the 24-byte window: 50 write windows and 53 read windows at 25 MHz and 8 us.
+void TestLongTransfer() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	std::vector<uint8> pattern = Pattern(1000);
+	PSRAM_EQ(psram.Write(0x1000, pattern), ResultStatus::ok);
+	std::vector<uint8> read(1000, 0);
+	PSRAM_EQ(psram.Read(0x1000, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+
+	PSRAM_EQ(chip.Counters().writes, 50);
+	PSRAM_EQ(chip.Counters().reads, 53);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 24);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The last bytes of the part are addressable: 16 bytes ending exactly at the capacity.
+void TestTopOfPart() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	std::vector<uint8> pattern = Pattern(16);
+	uint64 top = static_cast<uint64>(capacityBytes) - 16u;
+	PSRAM_EQ(psram.Write(top, pattern), ResultStatus::ok);
+	std::vector<uint8> read(16, 0);
+	PSRAM_EQ(psram.Read(top, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The range rules: an empty range at the capacity is ok, one byte past it is outOfRange, and the 64-bit address is checked before
+// the bus address is formed. Before Init the calls are noInit.
+void TestRanges() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+
+	std::span<uint8> empty;
+	PSRAM_EQ(psram.Read(0, empty), ResultStatus::noInit);
+	PSRAM_EQ(psram.Write(0, empty), ResultStatus::noInit);
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+
+	PSRAM_EQ(psram.Read(capacityBytes, empty), ResultStatus::ok);
+	PSRAM_EQ(psram.Write(capacityBytes, empty), ResultStatus::ok);
+	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) + 1u, empty), ResultStatus::outOfRange);
+
+	std::vector<uint8> one(1, 0x5A);
+	std::vector<uint8> two(2, 0);
+	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) - 1u, one), ResultStatus::ok);
+	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) - 1u, two), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Write(static_cast<uint64>(capacityBytes), one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(static_cast<uint64>(1) << 32, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Write(static_cast<uint64>(1) << 32, one), ResultStatus::outOfRange);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The ID read can be repeated: Identify resets the part, reads the ID and fills the caller's identity.
+void TestIdentify() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	SpiPsramIdentity identity;
+	PSRAM_EQ(psram.Identify(identity), ResultStatus::ok);
+	PSRAM_EQ(identity.id[0], 0x0D);
+	PSRAM_EQ(identity.id[1], 0x5D);
+	PSRAM_EQ(identity.id[2], 0x52);
+	PSRAM_EQ(chip.Counters().resets, 1);
+	PSRAM_EQ(chip.Counters().idReads, 1);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The public reset sends 66h and 99h, and the part is ready for a read after it.
+void TestReset() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	PSRAM_EQ(psram.Reset(), ResultStatus::ok);
+	PSRAM_EQ(chip.Counters().resets, 1);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// At 33 MHz and the default 3 us the data window is 11 bytes: 8 bytes are two write windows of 7 and 1, two read windows of 6
+// and 2, while the ID window of 12 bytes is accepted by its exact bound.
+void TestTcemSplitAt33() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(33'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(33'000'000, 3));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
+	chip.ClearCounters();
+
+	std::vector<uint8> pattern = Pattern(8);
+	PSRAM_EQ(psram.Write(0x100, pattern), ResultStatus::ok);
+	std::vector<uint8> read(8, 0);
+	PSRAM_EQ(psram.Read(0x100, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+
+	PSRAM_EQ(chip.Counters().writes, 2);
+	PSRAM_EQ(chip.Counters().reads, 2);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 11);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The driver sends no quad command, no wrap toggle and no slow read.
+void TestCommandSet() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+
+	std::vector<uint8> pattern = Pattern(8);
+	PSRAM_EQ(psram.Write(0x10, pattern), ResultStatus::ok);
+	std::vector<uint8> read(8, 0);
+	PSRAM_EQ(psram.Read(0x10, read), ResultStatus::ok);
+
+	PSRAM_EQ(chip.Counters().slowReads, 0);
+	PSRAM_EQ(chip.Counters().quadCommands, 0);
+	PSRAM_EQ(chip.Counters().wrapToggles, 0);
+	PSRAM_EQ(chip.Counters().unknownCommands, 0);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+} // namespace
+
+
+int main() {
+	TestInit();
+	TestInitDefaultCeAt33();
+	TestInitRefusesDefaultCeAt25();
+	TestInitRefusesClock();
+	TestInitRefusals();
+	TestInitRefusesWrongPart();
+	TestInitNoPart();
+	TestReadWriteAcrossPage();
+	TestLongTransfer();
+	TestTopOfPart();
+	TestRanges();
+	TestIdentify();
+	TestReset();
+	TestTcemSplitAt33();
+	TestCommandSet();
+
+	if (failureCount != 0) {
+		std::fprintf(stderr, "TestSpiPsram: %d check(s) failed\n", failureCount);
+		return 1;
+	}
+
+	std::printf("TestSpiPsram: all checks passed\n");
+	return 0;
+}
