@@ -128,6 +128,7 @@ set(vubPlainTests
   TestVubReliableSyncReset.cpp
   TestVubReliableWiki.cpp
   TestVubReliableWire.cpp
+  TestVubReliableWindowOne.cpp
   TestVubRequestsBody.cpp
   TestVubRequestsCancel.cpp
   TestVubRequestsCommands.cpp
