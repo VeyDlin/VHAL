@@ -1162,6 +1162,10 @@ private:
 				} else {
 					uint32 previous = 0;
 					status = ClusterAt(file.firstCluster, index - 1, previous);
+					if (status == ResultStatus::notFound) {
+						return ResultStatus::invalidData;
+					}
+
 					if (status != ResultStatus::ok) {
 						return status;
 					}

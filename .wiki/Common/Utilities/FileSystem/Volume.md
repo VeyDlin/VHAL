@@ -32,7 +32,7 @@ FileSystemType WhichFileSystem(IBlockDevice& volume) {
 
 The fields are the BPB of Microsoft's FAT32 File System Specification, version 1.03, "Boot Sector and BPB", and the type is the count of clusters of "FAT Type Determination": below 4085 clusters is FAT12, below 65525 is FAT16, and the rest is FAT32. The text at `BS_FilSysType` is informational and is not read.
 
-The probe requires the `0x55 0xAA` signature at bytes 510 and 511, a power-of-two sector size of 512 to 4096 bytes, a power-of-two cluster of at most 128 sectors, a non-zero reserved region, a non-zero FAT count, a non-zero sector count and FAT size, a data region of at least one cluster, and a FAT large enough for the clusters it describes. A FAT32 volume must have zero in the 16-bit sector count, the root entry count and the 16-bit FAT size; a FAT12 or FAT16 volume must have a 16-bit FAT size and a root directory. A volume whose sector count is larger than the medium is refused, as the specification says such a volume is damaged.
+The probe requires the `0x55 0xAA` signature at bytes 510 and 511, a power-of-two sector size of 512 to 4096 bytes, a power-of-two cluster of at most 128 sectors, a non-zero reserved region, a FAT count of one or two, a non-zero sector count and FAT size, a root entry count that fills whole sectors, a data region of at least one cluster, and a FAT large enough for the clusters it describes. A FAT32 volume must have zero in the 16-bit sector count, the root entry count and the 16-bit FAT size; a FAT12 or FAT16 volume must have a 16-bit FAT size and a root directory. A volume whose sector count is larger than the medium is refused, as the specification says such a volume is damaged.
 
 ## exFAT
 
