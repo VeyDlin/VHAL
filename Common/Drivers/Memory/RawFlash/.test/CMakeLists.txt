@@ -1,5 +1,6 @@
-# Host tests of the raw flash contract: the geometry and the shared address and range check. The header check compiles the
-# contract header alone.
+# Host tests of the raw flash contract: the geometry and the shared address and range check, and InternalFlash on a fake port
+# adapter (the region checks, the write unit, the once rule, the bounded erase wait and the NMI forward). The header check compiles
+# the contract header and InternalFlash.h alone.
 
 vhal_test(
   GLOB Test*.cpp
@@ -10,6 +11,7 @@ vhal_test(
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/RawFlash/IRawFlash.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/RawFlash/InternalFlash.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
   OPTIONS
