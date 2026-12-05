@@ -32,10 +32,14 @@ void ResetModel() {
 	simInitCalls = 0;
 	simLastInit = LL_GPIO_InitTypeDef();
 	simLastInitPort = nullptr;
+	simLastPinMode = 0;
+	simLastPinPull = 0;
+	simPullWrites = 0;
 }
 
 
-// Returns true when the last LL_GPIO_Init call wrote the fields the test expects.
+// Returns true when the last LL_GPIO_Init call wrote the fields the test expects. The pull is the zero value of a pin without one,
+// which LL_GPIO_Init does not read outside the input mode.
 bool LastInitIs(uint32 mode, uint32 speed, uint32 outputType, uint32 pull) {
 	return simInitCalls > 0 && simLastInit.Mode == mode && simLastInit.Speed == speed && simLastInit.OutputType == outputType
 		&& simLastInit.Pull == pull;
@@ -46,14 +50,14 @@ void OutputModesMapToTheLl() {
 	ResetModel();
 	GPIOAdapterF1 io(GPIOB, 3);
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::Output, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Medium }) == ResultStatus::ok);
-	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_OUTPUT, LL_GPIO_SPEED_FREQ_MEDIUM, LL_GPIO_OUTPUT_PUSHPULL, LL_GPIO_PULL_NO));
+	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_OUTPUT, LL_GPIO_SPEED_FREQ_MEDIUM, LL_GPIO_OUTPUT_PUSHPULL, LL_GPIO_PULL_DOWN));
 	GPIO_MODE_CHECK(simLastInitPort == GPIOB);
 	GPIO_MODE_CHECK(simLastInit.Pin == (1u << 3));
 
 	ResetModel();
 	GPIOAdapterF1 openDrain(GPIOB, 4);
 	GPIO_MODE_CHECK(openDrain.SetParameters({ GPIOAdapterF1::Mode::OpenDrain, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
-	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_OUTPUT, LL_GPIO_SPEED_FREQ_LOW, LL_GPIO_OUTPUT_OPENDRAIN, LL_GPIO_PULL_NO));
+	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_OUTPUT, LL_GPIO_SPEED_FREQ_LOW, LL_GPIO_OUTPUT_OPENDRAIN, LL_GPIO_PULL_DOWN));
 }
 
 
@@ -78,17 +82,44 @@ void InputPullsMapToTheLl() {
 }
 
 
+void FloatingInputTakesNoPull() {
+	// Pull::None is the floating input (CNF 01): the LL input mode with a pull would read as pull-down on the F1.
+	ResetModel();
+	GPIOAdapterF1 io(GPIOA, 7);
+	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::Input, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
+	GPIO_MODE_CHECK(simLastInit.Mode == LL_GPIO_MODE_FLOATING);
+}
+
+
+void InterruptInputFollowsThePull() {
+	ResetModel();
+	GPIOAdapterF1 floating(GPIOA, 8);
+	floating.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	GPIO_MODE_CHECK(floating.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
+	GPIO_MODE_CHECK(simLastPinMode == LL_GPIO_MODE_FLOATING);
+	GPIO_MODE_CHECK(simPullWrites == 0);
+
+	ResetModel();
+	GPIOAdapterF1 pulled(GPIOA, 9);
+	pulled.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	GPIO_MODE_CHECK(pulled.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::Up, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
+	GPIO_MODE_CHECK(simLastPinMode == LL_GPIO_MODE_INPUT);
+	GPIO_MODE_CHECK(simLastPinPull == LL_GPIO_PULL_UP);
+	GPIO_MODE_CHECK(simPullWrites == 1);
+}
+
+
 void AlternateModesMapToTheLl() {
 	ResetModel();
 	GPIOAdapterF1 io(GPIOA, 9);
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::Alternate, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::High }) == ResultStatus::ok);
-	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_ALTERNATE, LL_GPIO_SPEED_FREQ_HIGH, LL_GPIO_OUTPUT_PUSHPULL, LL_GPIO_PULL_NO));
+	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_ALTERNATE, LL_GPIO_SPEED_FREQ_HIGH, LL_GPIO_OUTPUT_PUSHPULL, LL_GPIO_PULL_DOWN));
 
 	// The open-drain alternate mode is the alternate mode with the open-drain output type, not an input.
 	ResetModel();
 	GPIOAdapterF1 openDrain(GPIOA, 10);
 	GPIO_MODE_CHECK(openDrain.SetParameters({ GPIOAdapterF1::Mode::AlternateOpenDrain, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Medium }) == ResultStatus::ok);
-	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_ALTERNATE, LL_GPIO_SPEED_FREQ_MEDIUM, LL_GPIO_OUTPUT_OPENDRAIN, LL_GPIO_PULL_NO));
+	GPIO_MODE_CHECK(LastInitIs(LL_GPIO_MODE_ALTERNATE, LL_GPIO_SPEED_FREQ_MEDIUM, LL_GPIO_OUTPUT_OPENDRAIN, LL_GPIO_PULL_DOWN));
 }
 
 
@@ -203,6 +234,8 @@ int main() {
 	OutputModesMapToTheLl();
 	VeryHighSpeedIsTheFiftyMegahertzSpeed();
 	InputPullsMapToTheLl();
+	FloatingInputTakesNoPull();
+	InterruptInputFollowsThePull();
 	AlternateModesMapToTheLl();
 	AnalogModeMapsToTheLl();
 	AlternateInitRefusesAnAlternateNumber();

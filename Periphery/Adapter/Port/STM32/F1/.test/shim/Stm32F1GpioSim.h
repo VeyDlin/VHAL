@@ -58,7 +58,6 @@ struct LL_GPIO_InitTypeDef {
 #define LL_GPIO_OUTPUT_OPENDRAIN    0x00000004u
 #define LL_GPIO_PULL_DOWN           0x00000000u
 #define LL_GPIO_PULL_UP             0x00000001u
-#define LL_GPIO_PULL_NO             0x00000002u
 
 
 // The clock enables of the RCC_APB2ENR bits. The GPIO ports hang on APB2 on the F1, and so does AFIO.
@@ -147,8 +146,21 @@ inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *port, LL_GPIO_InitTypeDef *init) {
 }
 
 
-inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32, uint32) { }
-inline void LL_GPIO_SetPinMode(GPIO_TypeDef *, uint32, uint32) { }
+// The pin mode and pull of the last call, and the number of pull writes, which a test reads.
+inline uint32 simLastPinMode = 0;
+inline uint32 simLastPinPull = 0;
+inline uint32 simPullWrites = 0;
+
+
+inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32, uint32 pull) {
+	simLastPinPull = pull;
+	simPullWrites++;
+}
+
+
+inline void LL_GPIO_SetPinMode(GPIO_TypeDef *, uint32, uint32 mode) {
+	simLastPinMode = mode;
+}
 inline uint32 LL_GPIO_IsOutputPinSet(GPIO_TypeDef *, uint32) { return 0; }
 inline uint32 LL_GPIO_IsInputPinSet(GPIO_TypeDef *, uint32) { return 0; }
 inline void LL_GPIO_SetOutputPin(GPIO_TypeDef *, uint32) { }

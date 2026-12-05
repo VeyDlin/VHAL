@@ -26,16 +26,16 @@ Class: `GPIOAdapterF1`. Alias: `AGPIO`. The constructor takes the port (`GPIOA`,
 
 | Mode | CRx mode | Output type | Pull |
 |------|----------|-------------|------|
-| `Input` | input | (none) | ODR, from `Pull` |
+| `Input` | input with pull, or floating when `Pull` is `None` | (none) | ODR, from `Pull` |
 | `Output` | output | push-pull | none |
 | `OpenDrain` | output | open-drain | none |
 | `Alternate` | alternate | push-pull | none |
 | `AlternateOpenDrain` | alternate | open-drain | none |
 | `Analog` | analog | (none) | none |
-| `InterruptRising`, `InterruptFalling`, `InterruptRisingFalling` | input | (none) | ODR, from `Pull` |
-| `EventRising`, `EventFalling`, `EventRisingFalling` | input | (none) | ODR, from `Pull` |
+| `InterruptRising`, `InterruptFalling`, `InterruptRisingFalling` | as `Input` | (none) | as `Input` |
+| `EventRising`, `EventFalling`, `EventRisingFalling` | as `Input` | (none) | as `Input` |
 
-`Speed::Low`, `Medium`, `High` and `VeryHigh` select 2, 10 and 50 MHz. The F1 has no faster setting, so `VeryHigh` is the 50 MHz setting.
+An input with `Pull::None` is floating (CNF 01). An input with `Pull::Up` or `Pull::Down` is CNF 10 with the pull in ODR, because the F1 has no no-pull setting in that mode. `Speed::Low`, `Medium`, `High` and `VeryHigh` select 2, 10 and 50 MHz. The F1 has no faster setting, so `VeryHigh` is the 50 MHz setting.
 
 ### Interrupt and event modes
 

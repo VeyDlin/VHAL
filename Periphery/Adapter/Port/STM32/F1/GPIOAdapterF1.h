@@ -122,8 +122,7 @@ protected:
 				return ResultStatus::notAvailable;
 			}
 
-			LL_GPIO_SetPinPull(port, pin, CastPull());
-			LL_GPIO_SetPinMode(port, pin, LL_GPIO_MODE_INPUT);
+			ConfigureInputPin();
 
 			ConfigureExti();
 
@@ -140,8 +139,7 @@ protected:
 				return ResultStatus::notAvailable;
 			}
 
-			LL_GPIO_SetPinPull(port, pin, CastPull());
-			LL_GPIO_SetPinMode(port, pin, LL_GPIO_MODE_INPUT);
+			ConfigureInputPin();
 
 			ConfigureExti();
 
@@ -263,6 +261,18 @@ private:
 
 
 
+	// Sets the pin as an input. The F1 reads an input with no pull as floating (CNF 01), and an input with a pull as CNF 10
+	// with the pull in ODR (RM0008, section 9.2.1). The pull is written only for an input that has one.
+	void ConfigureInputPin() {
+		if(parameters.pull != Pull::None) {
+			LL_GPIO_SetPinPull(port, pin, CastPull());
+		}
+
+		LL_GPIO_SetPinMode(port, pin, CastInputMode());
+	}
+
+
+
 	// Selects the port and the edges of the EXTI line, and sets the interrupt or the event mask. The AFIO clock is enabled
 	// here, because the port selection lives in AFIO_EXTICR.
 	void ConfigureExti() {
@@ -361,9 +371,15 @@ private:
 
 			case Mode::Input:
 			default:
-				return LL_GPIO_MODE_INPUT;
+				return CastInputMode();
 			break;
 		}
+	}
+
+
+
+	constexpr uint32 CastInputMode() const {
+		return parameters.pull == Pull::None ? LL_GPIO_MODE_FLOATING : LL_GPIO_MODE_INPUT;
 	}
 
 
@@ -394,8 +410,10 @@ private:
 
 	constexpr uint32 CastPull() const {
 		switch (parameters.pull) {
+			// The floating input takes no pull, and LL_GPIO_Init reads this field only for an input with a pull. The F1 LL has
+			// no no-pull value, so the field is zero here.
 			case Pull::None:
-				return LL_GPIO_PULL_NO;
+				return LL_GPIO_PULL_DOWN;
 			break;
 
 			case Pull::Up:
@@ -407,7 +425,7 @@ private:
 			break;
 
 			default:
-				return LL_GPIO_PULL_NO;
+				return LL_GPIO_PULL_DOWN;
 			break;
 		}
 	}
