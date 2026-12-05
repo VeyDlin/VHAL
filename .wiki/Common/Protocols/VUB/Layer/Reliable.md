@@ -198,6 +198,44 @@ So a sender whose counter is behind the held counter of its boot value recovers:
 
 A sync is resent like any packet. When it has used its tries, it is dropped without an outcome, and the session is not established. The next `Send` starts it again with the same counter, so `Send` is busy for as long as the peer does not acknowledge the sync.
 
+## Without sessions
+
+`Sessionless()` turns the sessions off. The layer then keeps no sync, no boot value, no resync request, no counter reply and no tag, and
+its code for them is not built. Both ends must use the same option. A chain that does not call `Sessionless()` is unchanged.
+
+- `Send` works from construction. It never returns `noInit`, and it sends no sync.
+- `SetSession` is a compile error: a sessionless layer has no boot value to take (snippet `reliable_sessionless_set_session`).
+- `SetStart(sequence)` sets the number of the first packet. Without it the first number is 0. It is called ahead of the first `Send`: once a
+  packet was sent, it returns `busy` and changes nothing. The number is masked to the sequence width. A sender with a random source (a PC)
+  calls it with a random number.
+- The header is the flags, then for a sequenced packet the number and the window base delta, then, when the acknowledgement flag is set, the
+  acknowledged number. An acknowledgement alone is the flags 0x12 and its number, 3 bytes with 16-bit numbers. The header is at most 6 bytes
+  (11 with sessions). A resync request (0x08) and a sync are refused.
+- The receiver has no base until its first data packet. That packet sets the base to the window base it carries (its number less its
+  delta), and it is handled as usual.
+- After that, let `d` be the receive base less the window base of a packet, modulo 2^bits:
+  - `d` at most the window: the packet is of the same run and is handled as with sessions. A packet in the window is new unless already
+    marked, and one behind the base is a resend: it is acknowledged and not passed up.
+  - `d` above the window, and at most half the number range: the sender restarted. The base is set to the packet's window base, the received
+    marks are cleared, and the packet is new.
+  - `d` above half the range: the window base is ahead of the base by less than half the range, and the base moves forward as with sessions.
+
+Why `d` is at most the window within one run: a packet carries the sender's oldest unsettled number `p` when it is sent. A new packet is
+numbered only while it is less than `p` plus the window, so the next number is at most `p` plus the window after the send. On a link that
+keeps the order, the receiver has taken only packets sent before this one, so every number it has taken is below that next number, and its
+base is at most `p` plus the window.
+
+The guarantees:
+
+- Within one run of both peers, on a link that keeps the order, every packet is passed up once or reported `retryExhausted`, as with sessions.
+- After the sender restarts, up to `window` packets can be reported `ok` without being passed up. Either the receiver takes them as resends
+  of the old run, or an acknowledgement of the old run that is still on the link settles them. `SetStart` with a random value makes either
+  case about `window` in `2^sequenceBits`.
+- After the receiver restarts, a resend of a packet passed up before the restart is passed up again.
+- The sender's restart is reported to the receiver's restart handler. A receiver's restart is not reported to the sender: nothing in the
+  stream tells it that the base was lost. The layer above restarts its own exchange after a restart that this layer reports, as
+  `CompactStreamingProtocol` does.
+
 ## Acknowledgements
 
 Each sequenced packet is acknowledged by its own number and its tag. An acknowledgement is taken only when its tag is the tag of the sender's current session. An acknowledgement of an earlier session, with the number of a packet in flight, does not acknowledge that packet.
@@ -314,6 +352,7 @@ The options are set by the methods right after the block. Each has a default.
 | `TimeoutMs(ms)` | timeout until the first resend, in milliseconds | 200 |
 | `Window(n)` | packets unsettled at once: 1 to `WindowCapacity`, and at most 32 | 4, or `WindowCapacity` when that is smaller |
 | `SequenceBits(bits)` | width of the sequence and acknowledgement numbers: 8 or 16. Use 8 only on a path that keeps the send order. | 16 |
+| `Sessionless()` | no sessions: no sync, boot value, resync request or tag; `SetSession` is a compile error, and `SetStart(n)` gives the first number (see Without sessions) | off: sessions on |
 | `BackoffMaxMs(ms)` | the timeout doubles after each try, up to this cap; 0 keeps it fixed | 0 |
 | `PayloadBytes(n)` | the largest payload; larger payloads are refused with `messageTooLong` | `PayloadCapacity` |
 | `OnOutcome<&Fn>()` | the outcome handler | none |
@@ -374,7 +413,8 @@ rows with the layer:
 |---|---:|---:|
 | (g) (c) + `VUB::Reliable` (Retries 3, Window 4) | 3512 | 796 |
 | (h) (g) with the in-order option | 3980 | 932 |
-| (i) COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 3120 | 592 |
+| (i) COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 2948 | 576 |
+| (i) sessionless, COBS, CRC-8, `VUB::ReliableOf` window 1, Retries 3 | 2028 | 568 |
 | (k) (g) + `VUB::KeepAlive` (default times) | 4280 | 820 |
 
 The options are template arguments of the stored layer, so an option that is off is compiled out: with `BackoffMaxMs` 0 the backoff code
@@ -418,6 +458,9 @@ session and the window) has no symbol of its own in the image: it is inlined int
 - A sync that gets no acknowledgement gives `busy` from `Send` for as long as it is unanswered, and no outcome. The application learns of the peer's absence only from the `busy` answers.
 - A receiver that holds a session takes a sync as newer only when its counter is 1 to 127 ahead. The sender's counter moves by one for each session, so after an accepted session the next one is one ahead. A receiver that has no session takes any counter. A sync that is behind the held counter is answered with a counter reply, not taken as newer.
 - The bound tag is one byte as well. When a sender or a receiver reboots, the new session's bound tag can be the old session's: the old tag plus the old receiver's mixed byte equals the new tag plus the new receiver's mixed byte, about 1 in 256 for boot values taken at random (never for boot values that follow each other with counters up to one apart). A data packet of the old session that arrives after the new session's sync then goes up in the new session when its number is in the window. The window moves to a packet's number when its delta is 0 and the number is less than 0x8000 ahead of the window's base, so the number only has to be within that distance. Only a path that reorders packets brings an old packet after the new sync: the sender sends no packet of the old session after the sync, so on a path that keeps the order (a UART, USB, TCP) the old packets arrive before the sync and are refused. A request layer above then runs such a request a second time.
+- Without sessions, an acknowledgement has no tag. After a sender restart, an acknowledgement of the old run that is still on the link can
+  settle a packet of the new run with the same number: the sender reports `ok`, and the packet may never have been passed up. The option
+  does not add a field for this, to keep the header short (see Without sessions).
 - In order: see the limits of the option in In order.
 
 ## Not built

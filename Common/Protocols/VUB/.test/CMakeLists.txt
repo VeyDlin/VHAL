@@ -124,6 +124,7 @@ set(vubPlainTests
   TestVubReliableReplay.cpp
   TestVubReliableRestart.cpp
   TestVubReliableSession.cpp
+  TestVubReliableSessionless.cpp
   TestVubReliableSyncReset.cpp
   TestVubReliableWiki.cpp
   TestVubReliableWire.cpp
