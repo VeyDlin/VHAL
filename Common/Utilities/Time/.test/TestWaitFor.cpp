@@ -73,7 +73,7 @@ void TestTimeoutInMilliseconds() {
 	ResetClock(1000);
 	int calls = 0;
 
-	bool held = WaitFor([&]() -> bool {
+	bool held = WaitForYield([&]() -> bool {
 		calls++;
 		return false;
 	}, 10);
@@ -91,7 +91,7 @@ void TestPredicateTrueBeforeLimit() {
 	ResetClock(1000);
 	int calls = 0;
 
-	bool held = WaitFor([&]() -> bool {
+	bool held = WaitForYield([&]() -> bool {
 		calls++;
 		return simClockMs >= 1005;
 	}, 10);
@@ -110,7 +110,7 @@ void TestNoWrapAcrossThirtyTwoBits() {
 	ResetClock(start);
 	int calls = 0;
 
-	bool held = WaitFor([&]() -> bool {
+	bool held = WaitForYield([&]() -> bool {
 		calls++;
 		return false;
 	}, 10);
@@ -127,7 +127,7 @@ void TestPredicateTrueAfterThirtyTwoBits() {
 	const uint64 start = (static_cast<uint64>(1) << 32) - 3;
 	ResetClock(start);
 
-	bool held = WaitFor([&]() -> bool {
+	bool held = WaitForYield([&]() -> bool {
 		return simClockMs >= (static_cast<uint64>(1) << 32) + 2;
 	}, 10);
 
@@ -141,13 +141,51 @@ void TestPredicateTrueAfterThirtyTwoBits() {
 void TestHookYieldsThroughDelayMs() {
 	ResetClock(0);
 
-	bool held = WaitFor([&]() -> bool {
+	bool held = WaitForYield([&]() -> bool {
 		return false;
 	}, 3);
 
 	WF_EQ(held, 0);
 	WF_EQ(simDelayCalls, 3);
 	WF_EQ(simLastDelay, 1);
+	WF_EQ(simClockMs, 3);
+}
+
+
+// WaitFor never yields: with a hook set, it polls back to back and never calls DelayMs or the hook. The predicate moves the clock by
+// 1 ms on each call, as the time that passes while the port polls. From 0 with a limit of 3, there are three calls and no yield.
+void TestWaitForNeverYields() {
+	ResetClock(0);
+	int calls = 0;
+
+	bool held = WaitFor([&]() -> bool {
+		calls++;
+		simClockMs = simClockMs + 1;
+		return false;
+	}, 3);
+
+	WF_EQ(held, 0);
+	WF_EQ(calls, 3);
+	WF_EQ(simDelayCalls, 0);
+	WF_EQ(simClockMs, 3);
+}
+
+
+// WaitForYield with no hook set does not call DelayMs: it polls back to back, as WaitFor does. The same clock as the case above.
+void TestYieldWithoutHookPollsWithoutDelay() {
+	ResetClock(0);
+	System::rtosDelayMsHandle = nullptr;
+	int calls = 0;
+
+	bool held = WaitForYield([&]() -> bool {
+		calls++;
+		simClockMs = simClockMs + 1;
+		return false;
+	}, 3);
+
+	WF_EQ(held, 0);
+	WF_EQ(calls, 3);
+	WF_EQ(simDelayCalls, 0);
 	WF_EQ(simClockMs, 3);
 }
 
@@ -184,6 +222,8 @@ int main() {
 	TestNoWrapAcrossThirtyTwoBits();
 	TestPredicateTrueAfterThirtyTwoBits();
 	TestHookYieldsThroughDelayMs();
+	TestWaitForNeverYields();
+	TestYieldWithoutHookPollsWithoutDelay();
 	TestNoHookPollsWithoutDelay();
 
 	if (failureCount == 0) {

@@ -889,7 +889,7 @@ public:
 	// Waits until the final is in the waiter or the limit passes. Returns true when the wait was abandoned: the requester then clears the pointer
 	// of the request to the waiter, so a final that arrives after the abandon is not written into this task's stack. A final written first is kept.
 	bool WaitAwaited(AwaitWaiter& waiter, uint32 limitMs) {
-		bool held = WaitFor([this, &waiter]() {
+		bool held = WaitForYield([this, &waiter]() {
 			return requester.AwaitDone(waiter);
 		}, limitMs);
 		return !held && requester.Abandon(waiter);
