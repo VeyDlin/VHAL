@@ -24,6 +24,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/FatBootSectorProbe.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/ExFatBootSectorProbe.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/VolumeProbe.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatInternal.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatFileSystem.h"
   INCLUDES
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
@@ -35,6 +37,8 @@ vhal_fail(PartitionErrors INCLUDES "${VHAL_ROOT}/Common")
 vhal_fail(VolumeErrors INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_fail(ContractErrors INCLUDES "${VHAL_ROOT}/Common")
+
+vhal_fail(FatErrors INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_size(size/Size.cmake)
 
