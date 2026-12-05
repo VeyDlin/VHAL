@@ -124,6 +124,29 @@ ResultStatus CheckPart(Bus& bus) {
   `WaitReady`.
 - A transfer is thread context only. The driver never runs from an interrupt.
 
+## Board check
+
+The F4 demo's `USBCdcPsramF411` target ran on the STM32F411 (MiniF4) at 24 MHz (APB2 96 MHz / 4) with the default 3 us CE# bound.
+The `psram` command over the USB CDC console printed:
+
+```text
+psram setup 0x0 at 24000000
+cr1 0x34C sr 0x2
+raw 24 MHz: 0D 5D 52
+raw 6 MHz: 0D 5D 52
+init 0x0
+id 0D 5D 52
+capacity 8388608
+eid 0D 5D 52 D2 70 0B B9 BB
+4 KiB at 0x3F0: PASS
+top 256 at 0x7FFF00: PASS
+psram PASS
+```
+
+The 4 KiB pattern starts at `0x3F0` and crosses the 1 KiB page edges; the top page is `0x7FFF00`. The 6 MHz raw read used the /16
+prescaler. Control register 0x34C has MSTR, BR /4, SPE, SSI and SSM, mode 0. The bus stays at 24 MHz for Init and the pattern
+because `IFlashBus` has no clock switch.
+
 ## Size
 
 Measured at `-Os` by the probe in `Common/Drivers/Memory/PSRAM/.test/size`. Each row is the cost of its program over a program with
