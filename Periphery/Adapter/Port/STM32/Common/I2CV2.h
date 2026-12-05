@@ -71,6 +71,8 @@ private:
 	bool slaveTransferIsRead = false;
 	MasterPhase masterPhase = MasterPhase::Write;
 	bool masterIsRead = false;
+	// A NACK was seen in an asynchronous transfer. The error is reported at the STOP that the controller sends after it.
+	bool nackPending = false;
 	uint8 registerBytesSent = 0;
 	uint32 masterBytesLeft = 0;
 
@@ -620,8 +622,10 @@ private:
 
 
 
-	// Ends a blocking transfer that failed. A NACK, a bus error or an overrun is followed by a STOP, and the STOP is waited for.
-	// An arbitration loss releases the bus by itself. A timeout returns without a STOP, as the F4 port does.
+	// Ends a blocking transfer that failed, as the reference driver ends it (STM32 HAL, I2C_IsErrorOccurred). A NACK is followed by the
+	// controller's own STOP: the adapter waits for it and writes no STOP. A bus error or an overrun clears its flag, and an
+	// arbitration loss releases the bus by itself; no STOP is written for any of them. Every failure flushes the transmit data and
+	// clears the address and count fields of CR2. A timeout returns without any of that, as the F4 port does.
 	ResultStatus FailTransfer(MasterOutcome outcome) {
 		switch(outcome) {
 			case MasterOutcome::Done:
@@ -630,9 +634,10 @@ private:
 				return ResultStatus::timeout;
 			case MasterOutcome::Arbitration:
 				LL_I2C_ClearFlag_ARLO(i2cHandle);
-				return ResultStatus::error;
+				break;
 			case MasterOutcome::Nack:
 				LL_I2C_ClearFlag_NACK(i2cHandle);
+				WaitAutomaticStop();
 				break;
 			case MasterOutcome::BusError:
 				LL_I2C_ClearFlag_BERR(i2cHandle);
@@ -640,16 +645,51 @@ private:
 				break;
 		}
 
-		LL_I2C_GenerateStopCondition(i2cHandle);
+		FlushTransmitData();
+		ClearAddressAndCount();
+		return ResultStatus::error;
+	}
 
+
+
+	// Waits for the STOP that the controller sends by itself after a NACK, bounded by the timeout, and clears its flag. As the
+	// reference driver does, a STOP that does not come is requested once with CR2.STOP while the bus is busy, and the wait runs
+	// again. When it still does not come, the wait gives up and the flag stays set.
+	void WaitAutomaticStop() {
 		uint64 tickStart = System::GetMs();
+		bool requested = false;
 		while(!LL_I2C_IsActiveFlag_STOP(i2cHandle)) {
 			if(Ticks::Exceeded(System::GetMs(), tickStart, static_cast<uint64>(timeout))) {
-				return ResultStatus::error;
+				if(requested || !LL_I2C_IsActiveFlag_BUSY(i2cHandle)) {
+					return;
+				}
+				LL_I2C_GenerateStopCondition(i2cHandle);
+				requested = true;
+				tickStart = System::GetMs();
 			}
 		}
 		LL_I2C_ClearFlag_STOP(i2cHandle);
-		return ResultStatus::error;
+	}
+
+
+
+	// A transmit data interrupt that is still pending gets a dummy byte, and TXDR is flushed when it holds a byte (the reference
+	// driver does both).
+	void FlushTransmitData() {
+		if(LL_I2C_IsActiveFlag_TXIS(i2cHandle)) {
+			LL_I2C_TransmitData8(i2cHandle, 0);
+		}
+		if(!LL_I2C_IsActiveFlag_TXE(i2cHandle)) {
+			LL_I2C_ClearFlag_TXE(i2cHandle);
+		}
+	}
+
+
+
+	// Clears the slave address, the byte count, RELOAD and the direction of CR2, as the reference driver does after a failure. The
+	// STOP, START and AUTOEND bits are left alone.
+	void ClearAddressAndCount() {
+		i2cHandle->CR2 = i2cHandle->CR2 & ~(I2C_CR2_SADD | I2C_CR2_NBYTES | I2C_CR2_RELOAD | I2C_CR2_RD_WRN);
 	}
 
 
@@ -669,6 +709,7 @@ private:
 		registerAddressSize = addressSize;
 		registerBytesSent = 0;
 		masterIsRead = isRead;
+		nackPending = false;
 
 		txDataNeed = 0;
 		txDataCounter = 0;
@@ -721,15 +762,22 @@ private:
 
 	void MasterIrqEvent() {
 		if(LL_I2C_IsActiveFlag_NACK(i2cHandle)) {
+			// The controller sends the STOP by itself: the error is reported at that STOP, when the flag is cleared.
 			LL_I2C_ClearFlag_NACK(i2cHandle);
-			LL_I2C_GenerateStopCondition(i2cHandle);
-			EndTransfer(ResultStatus::error);
-			CallError(Error::AcknowledgeFailure);
+			nackPending = true;
 			return;
 		}
 
 		if(LL_I2C_IsActiveFlag_STOP(i2cHandle)) {
 			LL_I2C_ClearFlag_STOP(i2cHandle);
+			if(nackPending) {
+				nackPending = false;
+				FlushTransmitData();
+				ClearAddressAndCount();
+				EndTransfer(ResultStatus::error);
+				CallError(Error::AcknowledgeFailure);
+				return;
+			}
 			bool segmentsDone = masterBytesLeft == 0 && !(masterPhase == MasterPhase::Write && masterIsRead);
 			if(segmentsDone) {
 				CompleteTransfer();
@@ -792,12 +840,10 @@ private:
 	void MasterErrorHandler() {
 		Error found[3] = { Error::None, Error::None, Error::None };
 		uint8 count = 0;
-		bool stopNeeded = false;
 
 		if(LL_I2C_IsActiveFlag_BERR(i2cHandle)) {
 			LL_I2C_ClearFlag_BERR(i2cHandle);
 			found[count++] = Error::MisplacedStartStop;
-			stopNeeded = true;
 		}
 
 		if(LL_I2C_IsActiveFlag_ARLO(i2cHandle)) {
@@ -808,18 +854,16 @@ private:
 		if(LL_I2C_IsActiveFlag_OVR(i2cHandle)) {
 			LL_I2C_ClearFlag_OVR(i2cHandle);
 			found[count++] = Error::OverUnderRun;
-			stopNeeded = true;
 		}
 
 		if(count == 0) {
 			return;
 		}
 
-		// Arbitration loss releases the bus by itself. A bus error or an overrun leaves it held until the master sends STOP.
-		if(stopNeeded && state == ResultStatus::busy) {
-			LL_I2C_GenerateStopCondition(i2cHandle);
-		}
-
+		// As the reference driver, no STOP is written: the bus error, the overrun and the arbitration loss end the transfer, which
+		// flushes the transmit data and clears the address and count fields.
+		FlushTransmitData();
+		ClearAddressAndCount();
 		EndTransfer(ResultStatus::error);
 
 		for(uint8 i = 0; i < count; i++) {

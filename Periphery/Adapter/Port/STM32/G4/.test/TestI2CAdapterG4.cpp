@@ -400,7 +400,10 @@ void TestBlockingNackEndsWithStopAndReturnsError() {
 	uint8 data[1] = { 1 };
 	EXPECT(adapter.WriteByteArray(0x50, 0x10, 1, data, 1) == ResultStatus::error);
 	EXPECT(simWritten.empty());
-	EXPECT_EQ(CountStops(), 1);
+	// The controller sends the STOP after the NACK by itself: no CR2.STOP is written, and the STOPF flag is cleared by the adapter.
+	EXPECT_EQ(simNackStops, 1);
+	EXPECT_EQ(CountStops(), 0);
+	EXPECT((regs.ISR & (I2C_ISR_STOPF | I2C_ISR_NACKF)) == 0);
 	// The blocking calls do not report through onError, as on the F4 port.
 	EXPECT(errors.empty());
 }
@@ -562,12 +565,113 @@ void TestAsyncNackEndsWithStopAndReportsError() {
 	uint8 data[1] = { 1 };
 	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
 
+	// The NACK alone does not end the transfer: the controller's own STOP does, and the error is reported at that STOP.
 	regs.ISR = I2C_ISR_NACKF;
 	adapter.IrqHandler();
+	EXPECT(errors.empty());
+	EXPECT_EQ(CountStops(), 0);
+
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
 	EXPECT(errors.size() == 1 && errors[0] == I2CAdapterG4::Error::AcknowledgeFailure);
-	EXPECT_EQ(CountStops(), 1);
+	EXPECT_EQ(CountStops(), 0);
 	EXPECT_EQ(completeCount, 0);
+	EXPECT((regs.ISR & I2C_ISR_STOPF) == 0);
 	EXPECT(adapter.Await() == ResultStatus::error);
+}
+
+
+// A NACK on the address or on a data byte, in each mode the adapter uses (automatic end, software end, RELOAD), must not leave a
+// STOP behind for the next transfer. The failing call returns error, and the next good transfer completes on the wire.
+void RunNackThenGoodTransfer(const char* name, int mode, bool dataNack) {
+	ResetCase();
+	simMasterAuto = true;
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	simAckDevices.clear();
+	simAckDevices.push_back(dataNack ? 0x50U : 0x51U);
+	std::vector<uint8> payload(mode == 2 ? 300U : 4U, 0x5AU);
+	uint8 readBuffer[2] = { 0, 0 };
+	ResultStatus failed = ResultStatus::ok;
+
+	if (mode == 1) {
+		// The register byte of the write segment is the first data byte of the transfer.
+		if (dataNack) {
+			simNackDataAt = 1;
+		}
+		failed = adapter.ReadByteArray(0x50, 0x10, 1, readBuffer, 2);
+	} else {
+		if (dataNack) {
+			simNackDataAt = mode == 2 ? 10U : 3U;
+		}
+		failed = adapter.WriteByteArray(0x50, 0x10, 1, payload.data(), static_cast<uint32>(payload.size()));
+	}
+
+	EXPECT(failed == ResultStatus::error);
+	if (failed != ResultStatus::error) {
+		std::fprintf(stderr, "case %s: first transfer result %d\n", name, static_cast<int>(failed));
+	}
+	EXPECT_EQ(simNackStops, 1);
+	EXPECT_EQ(CountStops(), 0);
+	EXPECT((regs.ISR & (I2C_ISR_STOPF | I2C_ISR_NACKF)) == 0);
+	EXPECT(errors.empty());
+
+	// The good transfer: the device acknowledges, and the bytes go out with no stale STOP.
+	simAckDevices.clear();
+	simAckDevices.push_back(0x50);
+	simWritten.clear();
+	simCr2Writes.clear();
+	uint8 good[2] = { 0xAA, 0xBB };
+	ResultStatus recovered = adapter.WriteByteArray(0x50, 0x10, 1, good, 2);
+	if (recovered != ResultStatus::ok) {
+		std::fprintf(stderr, "case %s: good transfer after the NACK returned %d\n", name, static_cast<int>(recovered));
+	}
+	EXPECT(recovered == ResultStatus::ok);
+	EXPECT(SameWire({ 0x10, 0xAA, 0xBB }));
+	EXPECT_EQ(CountStops(), 0);
+	EXPECT_EQ(simNackStops, 1);
+}
+
+
+void TestNackThenGoodTransferInEveryMode() {
+	RunNackThenGoodTransfer("address NACK, automatic end", 0, false);
+	RunNackThenGoodTransfer("address NACK, software end", 1, false);
+	RunNackThenGoodTransfer("address NACK, RELOAD", 2, false);
+	RunNackThenGoodTransfer("data NACK, automatic end", 0, true);
+	RunNackThenGoodTransfer("data NACK, software end", 1, true);
+	RunNackThenGoodTransfer("data NACK, RELOAD", 2, true);
+}
+
+
+// The asynchronous path: a NACK is followed by the controller's STOP, and the next transfer completes at its own STOP.
+void TestAsyncNackThenGoodTransferCompletes() {
+	ResetCase();
+	I2CAdapterG4 adapter(&regs, 16000000);
+	WireCallbacks(adapter);
+	MasterAt(adapter);
+
+	uint8 data[1] = { 1 };
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	regs.ISR = I2C_ISR_NACKF;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT(errors.size() == 1 && errors[0] == I2CAdapterG4::Error::AcknowledgeFailure);
+	EXPECT(adapter.Await() == ResultStatus::error);
+
+	int stopWritesBefore = CountStops();
+	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_TXIS;
+	adapter.IrqHandler();
+	regs.ISR = I2C_ISR_STOPF;
+	adapter.IrqHandler();
+	EXPECT_EQ(completeCount, 1);
+	EXPECT(adapter.Await() == ResultStatus::ok);
+	EXPECT_EQ(CountStops(), stopWritesBefore);
 }
 
 
@@ -582,7 +686,9 @@ void TestAsyncBusErrorStopsAndArbitrationDoesNot() {
 	regs.ISR = I2C_ISR_BERR;
 	adapter.IrqHandler();
 	EXPECT(errors.size() == 1 && errors[0] == I2CAdapterG4::Error::MisplacedStartStop);
-	EXPECT_EQ(CountStops(), 1);
+	// As the reference driver, a bus error writes no STOP: it flushes the transmit data, clears the address and count fields and ends.
+	EXPECT_EQ(CountStops(), 0);
+	EXPECT((regs.CR2.value & (I2C_CR2_SADD | I2C_CR2_NBYTES | I2C_CR2_RELOAD | I2C_CR2_RD_WRN)) == 0);
 
 	int stopsBefore = CountStops();
 	EXPECT(adapter.WriteByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
@@ -788,6 +894,8 @@ int main() {
 	TestRmExampleMeetsBusLimits();
 	TestSixteenMegahertzStandardAndFastAreSupported();
 	TestClosedFormEqualsLoopForm();
+	TestNackThenGoodTransferInEveryMode();
+	TestAsyncNackThenGoodTransferCompletes();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

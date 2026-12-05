@@ -27,12 +27,14 @@
 #define I2C_CR1_GCEN       (1U << 19)
 
 // CR2 bits and fields.
+#define I2C_CR2_SADD       (0x3FFU)
 #define I2C_CR2_SADD_Msk   (0x3FFU)
 #define I2C_CR2_RD_WRN     (1U << 10)
 #define I2C_CR2_START      (1U << 13)
 #define I2C_CR2_STOP       (1U << 14)
 #define I2C_CR2_NACK       (1U << 15)
 #define I2C_CR2_NBYTES_Pos 16U
+#define I2C_CR2_NBYTES     (0xFFU << 16)
 #define I2C_CR2_NBYTES_Msk (0xFFU << 16)
 #define I2C_CR2_RELOAD     (1U << 24)
 #define I2C_CR2_AUTOEND    (1U << 25)
@@ -108,6 +110,13 @@ inline uint32 simRemaining = 0;
 inline bool simAutoEnd = false;
 inline bool simReload = false;
 inline bool simReadChunk = false;
+// A STOP write while no transfer runs stays set in CR2, and the next START is ended by that STOP at once.
+inline bool simStopLatched = false;
+// The data byte that the device does not acknowledge, counted over the TXDR writes of the auto model (0 for none). It is cleared
+// when the NACK happens, so a test sets it once.
+inline uint32 simNackDataAt = 0;
+// The STOP conditions the controller sent by itself after a NACK.
+inline uint32 simNackStops = 0;
 
 
 inline void SimResetModel() {
@@ -127,6 +136,9 @@ inline void SimResetModel() {
 	simAutoEnd = false;
 	simReload = false;
 	simReadChunk = false;
+	simStopLatched = false;
+	simNackDataAt = 0;
+	simNackStops = 0;
 }
 
 
@@ -210,6 +222,15 @@ struct LL_I2C_InitTypeDef {
 };
 
 
+// A NACK on the address or on a data byte: the controller sends the STOP by itself, in automatic and software end mode alike (RM0444,
+// the controller transmitter). The transfer ends, the NACKF and STOPF flags are set, and BUSY is cleared. No STOP is written.
+inline void SimNackStop(I2C_TypeDef *owner) {
+	owner->ISR |= I2C_ISR_NACKF | I2C_ISR_STOPF;
+	owner->ISR &= ~(I2C_ISR_BUSY | I2C_ISR_TXIS | I2C_ISR_TXE | I2C_ISR_TC | I2C_ISR_TCR);
+	simNackStops++;
+}
+
+
 // Starts a chunk on the model: the address result, then the first byte or the end of an empty chunk.
 inline void SimStartChunk(I2C_TypeDef *owner, uint32 cr2) {
 	uint32 device = (cr2 & I2C_CR2_SADD_Msk) >> 1;
@@ -234,7 +255,7 @@ inline void SimStartChunk(I2C_TypeDef *owner, uint32 cr2) {
 	}
 
 	if (!acknowledged) {
-		owner->ISR |= I2C_ISR_NACKF;
+		SimNackStop(owner);
 		return;
 	}
 
@@ -269,13 +290,28 @@ inline SimControlRegister2& SimControlRegister2::operator=(uint32 newValue) {
 	simCr2Writes.push_back(newValue);
 
 	if (simMasterAuto && (newValue & I2C_CR2_STOP) != 0) {
-		simStopCount++;
-		owner->ISR |= I2C_ISR_STOPF;
-		owner->ISR &= ~I2C_ISR_BUSY;
-		newValue &= ~I2C_CR2_STOP;
+		if ((owner->ISR & I2C_ISR_BUSY) != 0) {
+			// A STOP while a transfer runs ends it after the current byte.
+			simStopCount++;
+			owner->ISR |= I2C_ISR_STOPF;
+			owner->ISR &= ~I2C_ISR_BUSY;
+			newValue &= ~I2C_CR2_STOP;
+		} else {
+			simStopLatched = true;
+		}
 	}
 
-	value = newValue & ~(I2C_CR2_START | I2C_CR2_STOP);
+	if (simMasterAuto && (newValue & I2C_CR2_START) != 0 && simStopLatched) {
+		// The latched STOP is detected at once: the START ends with no address phase, and the STOP bit clears.
+		simStopLatched = false;
+		value = newValue & ~(I2C_CR2_START | I2C_CR2_STOP);
+		owner->ISR &= ~(I2C_ISR_TXIS | I2C_ISR_TXE | I2C_ISR_RXNE | I2C_ISR_NACKF | I2C_ISR_TC | I2C_ISR_TCR);
+		owner->ISR |= I2C_ISR_STOPF;
+		owner->ISR &= ~I2C_ISR_BUSY;
+		return *this;
+	}
+
+	value = (newValue & ~(I2C_CR2_START | I2C_CR2_STOP)) | (simStopLatched ? I2C_CR2_STOP : 0U);
 	if (simMasterAuto && (newValue & I2C_CR2_START) != 0) {
 		SimStartChunk(owner, newValue);
 	} else if (simMasterAuto && (owner->ISR & I2C_ISR_TCR) != 0) {
@@ -299,6 +335,14 @@ inline SimControlRegister2& SimControlRegister2::operator=(uint32 newValue) {
 inline SimTransmitDataRegister& SimTransmitDataRegister::operator=(uint32 value) {
 	simWritten.push_back(value & 0xFFU);
 	owner->ISR &= ~(I2C_ISR_TXIS | I2C_ISR_TXE);
+
+	if (simMasterAuto && simNackDataAt != 0) {
+		simNackDataAt--;
+		if (simNackDataAt == 0) {
+			SimNackStop(owner);
+			return *this;
+		}
+	}
 
 	if (simMasterAuto) {
 		simRemaining--;
@@ -340,7 +384,7 @@ inline SimInterruptClearRegister& SimInterruptClearRegister::operator=(uint32 bi
 }
 
 
-inline ErrorStatus LL_I2C_Init(I2C_TypeDef *i2cx, LL_I2C_InitTypeDef *init) {
+inline ErrorStatus LL_I2C_Init(I2C_TypeDef *i2cx, const LL_I2C_InitTypeDef *init) {
 	simInitTiming = init->Timing;
 	simInitOwnAddress1 = init->OwnAddress1;
 	simInitOwnAddressSize = init->OwnAddrSize;
