@@ -91,7 +91,7 @@ inline bool ParseDhcp(std::span<const uint8> message, DhcpMessage& result) {
 	result.flags = ReadBe16(message, 10);
 	result.clientAddress = ReadBe32(message, 12);
 	result.relayAddress = ReadBe32(message, 24);
-	std::copy_n(message.begin() + 28, 6, result.clientMac.begin());
+	std::copy_n(message.begin() + 28, 6, result.clientMac.bytes);
 
 	bool sawMessageType = false;
 	std::size_t offset = DhcpFixedSize + DhcpCookieSize;
@@ -212,7 +212,7 @@ inline std::size_t WriteDhcpReply(
 	WriteBe32(message, 16, leasedAddress);
 	WriteBe32(message, 20, deviceAddress);
 	WriteBe32(message, 24, request.relayAddress);
-	std::copy(request.clientMac.begin(), request.clientMac.end(), message.begin() + 28);
+	std::copy_n(request.clientMac.bytes, 6, message.begin() + 28);
 	WriteBe32(message, DhcpFixedSize, DhcpMagicCookie);
 
 	uint8 messageType = answer == DhcpAnswer::ack ? DhcpMessageAck : DhcpMessageOffer;

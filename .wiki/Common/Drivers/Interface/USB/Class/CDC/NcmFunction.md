@@ -2,7 +2,7 @@
 
 CDC-NCM (USB CDC Subclass Specification for Network Control Model Devices 1.0) makes the device an Ethernet adapter. The host sees a network interface, and each side moves whole Ethernet frames inside network transfer blocks (NTBs). The stack implements NTB-16 only. The stack is tested in the host simulator only; no hardware measurement is recorded for NCM yet.
 
-The function carries Ethernet frames only. VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../../../Network/Http/README.md) do not run over it. The USBNetwork demo answers DHCP, ARP and ping with its own small responder, in the demo's `Network` folder (`.demo/STM32G4/Application/DemoUSBNetwork/Network`).
+The function is an [EthernetLink](../../../Network/EthernetLink.md): code written against that contract sends and receives frames, reads the link state and its MAC, and runs over NCM as it does over a MAC with a PHY or a Wi-Fi chip. The USBNetwork demo uses the contract. VHAL has no TCP/IP stack on STM32 yet, so [SocketAdapter](../../../../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../../../Network/Http/README.md) do not run over it; until the stack of #14 step 2 exists, the demo answers DHCP, ARP and ping with its own small responder in `.demo/STM32G4/Application/DemoUSBNetwork/Network`.
 
 The serial port, CDC-ACM, is on the [CDC Class page](README.md).
 
@@ -63,10 +63,15 @@ if (MakeUSBHexStringDescriptor(HostMac, macDescriptor) != ResultStatus::ok) {
 }
 
 device.SetRuntimeString(ethernet.MacStringIndex(), macDescriptor);
+
+// The device's own address on the link, reported by GetMacAddress(); it must differ from the host's.
+const MacAddress DeviceMac = { { 0x02, 0x00, 0x00, 0xAB, 0xCD, 0xF0 } };
+ethernet.SetMacAddress(DeviceMac);
+
 device.Start(USBDeviceAdapter::Parameters());
 ```
 
-`MakeUSBHexStringDescriptor()` is in `Descriptor/USBHexStringDescriptor.h`; the MAC index is the one the function's layout gives, so the application does not number the strings itself.
+`MakeUSBHexStringDescriptor()` is in `Descriptor/USBHexStringDescriptor.h`; the MAC index is the one the function's layout gives, so the application does not number the strings itself. `SetMacAddress()` stores the device's own address, the one the [EthernetLink](../../../Network/EthernetLink.md) contract reports; it is refused once the device is configured.
 
 ## Function
 
@@ -77,23 +82,28 @@ device.Start(USBDeviceAdapter::Parameters());
 | `InNtbSize` | The largest NTB the device sends, dwNtbInMaxSize. 2048 to 65535 bytes | 2048 |
 | `OutNtbSize` | The largest NTB the host sends, dwNtbOutMaxSize. 2048 to 65535 bytes | 2048 |
 | `TxFrames` | Frames `SendFrame()` queues for the next IN block | 4 |
-| `RxFrames` | Received frames waiting for `ReceiveFrame()` | 4 |
+| `RxFrames` | Received frames waiting for `PeekFrame()` or `ReceiveFrame()` | 4 |
 
-RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) * 1517` bytes of frame slots (1514 bytes of data, a 2-byte length and a 1-byte flags field a slot on the 32-bit target), plus 512 bytes of NTB builder tables. The object holds more than the buffers: the counters, the delegates, the control reply and notification buffers and the NTB parameters. Those are not in the figures below. The buffers and tables of the defaults take 16744 bytes; `2048, 2048, 2, 2` takes 10676 bytes.
+RAM: the buffers take `InNtbSize + OutNtbSize` bytes and `(TxFrames + RxFrames) * 1517` bytes of frame slots (1514 bytes of data, a 2-byte length and a 1-byte flags field a slot on the 32-bit target), plus 512 bytes of NTB builder tables. The object holds more than the buffers: the counters, the delegates, the control reply and notification buffers, the NTB parameters, the device's MAC and the link state handler. Those are not in the figures below. The buffers and tables of the defaults take 16744 bytes; `2048, 2048, 2, 2` takes 10676 bytes. The `EthernetLink` base adds a vptr, and the MAC and link state handler add 14 bytes: the object of `2048, 2048, 3, 3` grows from 12556 to 12576 bytes on the 32-bit target, 20 bytes in all, and the vtable is in flash. Every `NcmFunction` user pays the 20 bytes, whether or not it calls through the contract; the USBNetwork demo still spends 1496 bytes less RAM because it no longer copies the received frame into a buffer of its own.
 
 | Method | Context | Description |
 |--------|---------|-------------|
-| `SendFrame(frame)` | Thread | Queues one frame, 14 to 1514 bytes. `notReady` while the data path is closed, `busy` when the queue is full or the call comes from interrupt context, `invalidParameter` for another size. The frame is copied |
+| `SendFrame(frame)` | Thread | Queues one frame, 14 to 1514 bytes. `notReady` while the link is down (the data path is closed or the application reports it down), `busy` when the queue is full or the call comes from interrupt context, `invalidParameter` for another size. The frame is copied |
 | `NextFrameLength()` | Thread | Length of the oldest received frame, or 0 (also from interrupt context) |
 | `ReceiveFrame(frame)` | Thread | Copies the oldest received frame and removes it. Returns its length, or 0 when none waits, `frame` is shorter, or the call comes from interrupt context; check `NextFrameLength()` first |
+| `PeekFrame()` | Thread | The oldest received frame as a view into the receive queue, or an empty span when none waits, or from interrupt context. The view is valid until `ReleaseFrame()`, or until the session ends |
+| `ReleaseFrame(frame)` | Thread | Gives a view from `PeekFrame()` back and removes the frame. `notFound` when no frame waits or the session ended since the peek, `invalidParameter` when `frame` is not the outstanding view, `busy` from interrupt context |
 | `IsDataPathActive()` | Any | True while the host has alternate 1 selected |
-| `SetLinkUp(bool)`, `IsLinkUp()` | Thread | The application's link state, up by default. A change while the path is open is sent by the next `Process()`. A change the host already holds sends nothing, so a change that is undone before `Process()` sends nothing either |
+| `SetLinkUp(bool)`, `IsLinkUp()` | Thread | The application's link state, up by default; `IsLinkUp()` is true while the path is open and the application reports the link up. While the path is open, a change is sent as NETWORK_CONNECTION by the next `Process()`. A change the host already holds sends nothing, so a change that is undone before `Process()` sends nothing either. The link state handler runs on every change of `IsLinkUp()` |
+| `SetMacAddress(mac)`, `GetMacAddress()` | Thread, before Start | The device's own address on the link. The run-time string carries the host's address instead. `busy` once configured; a function that was not given one reports a zero address |
+| `GetMtu()` | Any | 1500 bytes: the largest payload without the 14-byte header |
 | `GetCounters()` | Thread | Frames received, dropped on receive, sent, dropped on send; NTBs received, malformed, sent, dropped stale (`ntbsDroppedStale`). An NTB of a session that ended before its parse, or while it ran, counts as dropped stale: it is not received, and no rule counts it. A frame of an NTB that never reached the host (withdrawn before the endpoint took it, or abandoned in flight by a session end) counts as dropped on send, not as sent. So do the queued frames a session end clears; the received frames it clears count as dropped on receive |
 | `GetMalformedCount(status)` | Thread | NTBs that broke the given `USBNcmNtb16Status` rule |
 | `GetPacketFilter()` | Any | The bitmap of the last SET_ETHERNET_PACKET_FILTER. Stored, not used for filtering |
 | `MacStringIndex()` | Any | The run-time string index of the MAC address, for `USBDevice::SetRuntimeString()` |
-| `SetDataPathStartedHandler()`, `SetDataPathStoppedHandler()` | Thread, before Start | `Callback::Delegate<void()>`. Started when alternate 1 opens the path; stopped when it closes, if it was open. Both run in interrupt context, so they are short, and they must not call `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()` or other queue API. `busy` once configured |
+| `SetDataPathStartedHandler()`, `SetDataPathStoppedHandler()` | Thread, before Start | `Callback::Delegate<void()>`. Started when alternate 1 opens the path; stopped when it closes, if it was open. Both run in interrupt context, so they are short, and they must not call `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()`, `PeekFrame()` or `ReleaseFrame()` or other queue API. `busy` once configured |
 | `SetFrameReceivedHandler()` | Thread, before Start | `Callback::Delegate<void()>`. Called from `Process()` after an NTB delivered at least one frame. `busy` once configured |
+| `SetLinkStateHandler()` | Thread, before Start | `Callback::Delegate<void(bool)>`. Called with the new `IsLinkUp()` value: in thread context from `SetLinkUp()`, in interrupt context when the data path opens or closes. It is short and must not call the queue API. `busy` once configured |
 
 The class requests, on the communication interface. Anything else is stalled, and so is a request with the wrong direction or length:
 
@@ -134,7 +144,7 @@ Context:
 | Code | Context | Rule |
 |------|---------|------|
 | `OnTransferComplete`, `OnEndpointHaltChanged`, `OnSetInterface`, `OnConfigured`, `OnDeconfigured`, `OnBusReset`, `OnControlRequest`, `OnControlDataReceived` | Interrupt | Short. They start transfers and set flags. They never parse, pack or copy frames |
-| `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()`, `SetLinkUp()`, `Process()` | Thread | The queues are touched by the thread only. The interrupt asks for a session reset with a flag, and the thread applies it before it reads a queue. `SendFrame()` returns `busy`, `ReceiveFrame()` and `NextFrameLength()` return 0 when called from interrupt context (`System::IsInterrupt()`), so a handler that calls them by mistake changes nothing |
+| `SendFrame()`, `ReceiveFrame()`, `NextFrameLength()`, `PeekFrame()`, `ReleaseFrame()`, `SetLinkUp()`, `Process()` | Thread | The queues are touched by the thread only. The interrupt asks for a session reset with a flag, and the thread applies it before it reads a queue. The frame calls return `busy`, 0 or an empty span when called from interrupt context (`System::IsInterrupt()`), so a handler that calls them by mistake changes nothing |
 | The state the interrupt reads | Both | Read and written inside `System::CriticalSection` when the thread side changes it. The blocks are built outside the sections |
 
 Limits and choices:
@@ -161,5 +171,6 @@ The host tests are in `.test` and run with `./test.cmd USB`. The serial port's t
 - `TestNcmInput.cpp`: the host's NTB input size on a function that advertises 4096 bytes: a size lowered before packing, a size lowered while the IN endpoint is halted with the block waiting (the block is withdrawn, not sent, and its frames are counted as dropped), a block that fits after the halt (sent once), a block withdrawn by the end of a session, and the datagram limit of the 8-byte form.
 - `TestNcmParameters.cpp`: the input size, the datagram limit and the packet filter across alternate 1 (kept), alternate 0, a configuration and a bus reset (reset).
 - `TestNcmData.cpp`: blocks in both directions with byte-exact expected NTBs written by hand (two frames, one frame, a whole-packet block with its zero-length packet), the sequence restart with the session, the input size limit, frames queued while a block is in flight, malformed blocks counted by rule with the next good block delivered, a full receive queue, a chain of two NDPs, and a zero-length OUT transfer.
+- `TestNcmContract.cpp`: the `EthernetLink` half: the MAC and MTU, the link state and its handler across the data path and the application's state, the receive view and the release (including a foreign span and a session end), the send path through the base, and the frame calls from interrupt context.
 - `TestNcmNtb16.cpp`: the NTB-16 codec on its own: the parameter structure, the parser's rules (including the blocks of 12 to 15 bytes, which have no room for an NDP), the builder's layout and padding, and round trips.
 - `BuilderErrors/ncm_*.cpp`: the compile errors of the NCM builder, each with the message it must give.
