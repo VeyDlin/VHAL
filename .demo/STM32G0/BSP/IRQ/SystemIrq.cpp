@@ -15,18 +15,6 @@ void HardFault_Handler() {
 
 
 
-void SVC_Handler() {
-	OS::RTOS::HandleSvcInterrupt();
-}
-
-
-
-void PendSV_Handler() {
-	OS::RTOS::HandlePendSvInterrupt();
-}
-
-
-
 void SysTick_Handler() {
 	System::TickHandler();
 	OS::RTOS::HandleSysTickInterrupt();

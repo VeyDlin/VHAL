@@ -77,17 +77,16 @@ Useful in code that runs both during init (before `Start()`) and at runtime.
 
 ## Interrupt Handlers
 
-Your BSP interrupt file must forward three handlers to the RTOS. Without these, context switching and timing will not work.
+The FreeRTOS SVC and PendSV handlers are not written in C++. The kernel's `vPortSVCHandler` and `xPortPendSVHandler` must be the vector table entries themselves, so the port's `FreeRTOSConfig.h` maps them onto the startup vectors:
 
 ```cpp
-extern "C" void PendSV_Handler() {
-    RTOS::HandlePendSvInterrupt();
-}
+#define vPortSVCHandler SVC_Handler
+#define xPortPendSVHandler PendSV_Handler
+```
 
-extern "C" void SVC_Handler() {
-    RTOS::HandleSvcInterrupt();
-}
+Your BSP interrupt file only needs the SysTick handler. It is a normal C function, and it calls `RTOS::HandleSysTickInterrupt()` for FreeRTOS scheduling:
 
+```cpp
 extern "C" void SysTick_Handler() {
     System::TickHandler();              // VHAL system tick
     RTOS::HandleSysTickInterrupt();     // FreeRTOS tick
@@ -95,6 +94,8 @@ extern "C" void SysTick_Handler() {
 ```
 
 `SysTick_Handler` must call both — `System::TickHandler()` for VHAL's delay/tick infrastructure and `RTOS::HandleSysTickInterrupt()` for FreeRTOS scheduling.
+
+History: `RTOS::HandleSvcInterrupt()` and `RTOS::HandlePendSvInterrupt()` were removed in issue #112. A C++ handler that calls the kernel's PendSV handler corrupts the task context at -O0 on Cortex-M4F, because the call with `bl` overwrites the saved EXC_RETURN in r14.
 
 > **Note:** Set SysTick and PendSV to the lowest interrupt priority in your BSP init, otherwise FreeRTOS assertions may fire:
 > ```cpp

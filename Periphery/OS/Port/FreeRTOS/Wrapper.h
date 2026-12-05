@@ -18,8 +18,6 @@ using namespace std::chrono_literals;
 
 namespace OS {
 #if defined(__ARM_ARCH)
-	extern "C" void vPortSVCHandler(void);
-	extern "C" void xPortPendSVHandler(void);
 	extern "C" void xPortSysTickHandler(void);
 #endif
 
@@ -107,24 +105,6 @@ namespace OS {
 		inline static bool wIsSchedulerRun() {
 #if (INCLUDE_xTaskGetSchedulerState == 1 )
 			return xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED;
-#else
-			SystemAbort();
-#endif
-		}
-
-
-		inline static void wHandlePendSvInterrupt() {
-#if defined(__ARM_ARCH)
-			xPortPendSVHandler();
-#else
-			SystemAbort();
-#endif
-		}
-
-
-		inline static void wHandleSvcInterrupt() {
-#if defined(__ARM_ARCH)
-			vPortSVCHandler();
 #else
 			SystemAbort();
 #endif
