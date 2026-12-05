@@ -69,6 +69,7 @@ set(vubPlainTests
   TestVubAddressWire.cpp
   TestVubBusEcho.cpp
   TestVubBusLine.cpp
+  TestVubRing.cpp
   TestVubPeerRef.cpp
   TestVubPeerTable.cpp
   TestVubRouteTable.cpp
