@@ -83,7 +83,7 @@ void Fill() {
 - The allocator type is folded into the policy. `Memory::FromHeap<>` is `IAllocator`, which chooses the allocator at run time through a pointer. `Memory::FromHeap<Memory::Heap<>>` names a heap type: the container calls it directly, with no virtual table and no adapter.
 - The block is movable. The storage keeps a `Handle`, not a raw pointer, and `Data()` reads the current address from it, so a heap `Defragment()` may move the block under a container and the container keeps its elements.
 - The allocator must outlive the storage. The storage gives the block back in its destructor.
-- The block must be aligned for `ElementType`. The data of a movable heap block is 8-byte aligned, which covers every type up to 8 bytes of alignment. An allocator that returns a block with a lower alignment leaves the storage not ready, and the container then refuses every write.
+- The block must be aligned for `ElementType`. The data of a movable heap block is 8-byte aligned, which covers every type up to 8 bytes of alignment. The storage checks the block it takes when it is constructed; an allocator that returns a block with a lower alignment leaves the storage not ready, and the container then refuses every write.
 - `Grow` is an option of the policy, true by default. Growth needs an allocator and a block that can be replaced, and only a heap block has both; a growth policy of its own would have nothing to attach to for `Inside` and `External`, and an option lets a heap container keep a fixed capacity for a predictable time and memory.
 
 ## PinnedFromHeap

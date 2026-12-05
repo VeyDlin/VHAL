@@ -98,6 +98,12 @@ struct Inside {
 		}
 
 
+		// The storage has no allocator: a copy takes the storage of the source container.
+		constexpr bool HasAllocator() const {
+			return false;
+		}
+
+
 	private:
 		alignas(ElementType) std::array<std::byte, sizeof(ElementType) * CapacityLimit> items = {};
 	};
@@ -135,9 +141,11 @@ struct FromHeap {
 		ContainerStorage(ContainerStorage&& other) noexcept
 			: handle(other.handle)
 			, allocator(other.allocator)
-			, capacity(other.capacity) {
+			, capacity(other.capacity)
+			, ready(other.ready) {
 			other.handle = Handle();
 			other.capacity = 0;
+			other.ready = false;
 		}
 
 
@@ -147,8 +155,10 @@ struct FromHeap {
 				handle = other.handle;
 				allocator = other.allocator;
 				capacity = other.capacity;
+				ready = other.ready;
 				other.handle = Handle();
 				other.capacity = 0;
+				other.ready = false;
 			}
 
 			return *this;
@@ -160,12 +170,11 @@ struct FromHeap {
 		}
 
 
-		// True when the storage can hold elements: its block is valid, or it holds no element and an allocator can still give a block.
+		// True when the storage has its memory: once the block it was built for is there, or when it was built for no elements
+		// and an allocator can still give a block. False when the allocator refused the block, and then the container holds no
+		// elements and refuses every write.
 		bool Ready() const {
-			if (capacity == 0) {
-				return allocator != nullptr;
-			}
-			return handle.IsValid();
+			return ready;
 		}
 
 
@@ -186,6 +195,11 @@ struct FromHeap {
 
 		AllocatorType* Allocator() const {
 			return allocator;
+		}
+
+
+		bool HasAllocator() const {
+			return allocator != nullptr;
 		}
 
 
@@ -213,6 +227,7 @@ struct FromHeap {
 
 			handle = fresh;
 			capacity = wanted;
+			ready = true;
 			return true;
 		}
 
@@ -221,6 +236,7 @@ struct FromHeap {
 		Handle handle;
 		AllocatorType* allocator = nullptr;
 		std::size_t capacity = 0;
+		bool ready = false;
 
 
 		ContainerStorage(AllocatorType* allocator, std::size_t wanted)
@@ -230,7 +246,12 @@ struct FromHeap {
 
 
 		void Allocate(std::size_t wanted) {
-			if (allocator == nullptr || wanted == 0 || wanted > static_cast<std::size_t>(-1) / sizeof(ElementType)) {
+			if (allocator == nullptr || wanted > static_cast<std::size_t>(-1) / sizeof(ElementType)) {
+				return;
+			}
+
+			if (wanted == 0) {
+				ready = true;
 				return;
 			}
 
@@ -246,6 +267,7 @@ struct FromHeap {
 
 			handle = fresh;
 			capacity = wanted;
+			ready = true;
 		}
 
 
@@ -255,6 +277,7 @@ struct FromHeap {
 			}
 			handle = Handle();
 			capacity = 0;
+			ready = false;
 		}
 	};
 };
@@ -418,6 +441,12 @@ struct External {
 
 		// The memory is the caller's span, so it cannot grow. The container refuses before it asks.
 		bool Reserve(std::size_t) {
+			return false;
+		}
+
+
+		// The storage has no allocator: a copy takes the storage of the source container.
+		constexpr bool HasAllocator() const {
 			return false;
 		}
 

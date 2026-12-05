@@ -225,7 +225,7 @@ public:
 		if (IsInOwnBuffer(text, offset)) {
 			Text copy = data.Sibling(insertLength + 1);
 			if (!copy.Ready()) {
-				return ResultStatus::notReady;
+				return data.HasAllocator() ? ResultStatus::outOfMemory : ResultStatus::notReady;
 			}
 			if (copy.Capacity() < insertLength + 1) {
 				return ResultStatus::filled;
@@ -257,7 +257,11 @@ public:
 			return status;
 		}
 
-		EnsureTerminator();
+		status = EnsureTerminator();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		return data.Insert(index, character);
 	}
 
@@ -365,12 +369,18 @@ public:
 			return ResultStatus::ok;
 		}
 
-		Text result = out.data.Sibling(count + 1);
-		if (!result.Ready()) {
+		// The output string's allocator serves when it has one, even if it refuses; the source's serves otherwise.
+		Text result;
+		if (out.data.HasAllocator()) {
+			result = out.data.Sibling(count + 1);
+			if (!result.Ready()) {
+				return ResultStatus::outOfMemory;
+			}
+		} else {
 			result = data.Sibling(count + 1);
-		}
-		if (!result.Ready()) {
-			return ResultStatus::notReady;
+			if (!result.Ready()) {
+				return ResultStatus::notReady;
+			}
 		}
 		if (result.Capacity() < count + 1) {
 			return ResultStatus::filled;
@@ -466,7 +476,11 @@ private:
 			return status;
 		}
 
-		EnsureTerminator();
+		status = EnsureTerminator();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		for (std::size_t position = 0; position < insertLength; position++) {
 			if (data.Insert(index + position, text[position]) != ResultStatus::ok) {
 				return ResultStatus::outOfMemory;
@@ -491,10 +505,11 @@ private:
 	}
 
 
-	void EnsureTerminator() {
+	ResultStatus EnsureTerminator() {
 		if (data.Empty()) {
-			data.PushBack('\0');
+			return data.PushBack('\0');
 		}
+		return ResultStatus::ok;
 	}
 
 

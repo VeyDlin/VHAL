@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <span>
 
 
@@ -134,6 +135,48 @@ void VectorFromHeapWithoutAllocatorRefuses() {
 }
 
 
+// An allocator whose block is not aligned for the element leaves the storage not ready, and the vector refuses every write.
+namespace {
+
+class MisalignedAllocator : public Memory::IAllocator {
+public:
+	Memory::Handle Allocate(std::size_t size) override {
+		Memory::Entry* entry = new Memory::Entry;
+		entry->Activate(static_cast<std::uint8_t*>(std::malloc(size + 1)) + 1, size);
+		return Memory::Handle(entry);
+	}
+
+
+	void Deallocate(Memory::Handle& handle) override {
+		if (!handle.IsValid()) {
+			return;
+		}
+
+		Memory::Entry* entry = handle.GetEntry();
+		std::free(static_cast<std::uint8_t*>(entry->data) - 1);
+		handle.Invalidate();
+		delete entry;
+	}
+
+
+	Memory::Handle Reallocate(Memory::Handle&, std::size_t) override {
+		return Memory::Handle();
+	}
+};
+
+}
+
+
+void VectorFromHeapWithMisalignedBlockRefuses() {
+	MisalignedAllocator allocator;
+	Memory::Vector<int, 4, Memory::FromHeap<>> v(&allocator);
+	VHAL_CHECK(!v.Ready());
+	VHAL_CHECK_EQ(v.Capacity(), static_cast<std::size_t>(0));
+	VHAL_CHECK_EQ(v.PushBack(1), ResultStatus::notReady);
+	VHAL_CHECK(v.Data() == nullptr);
+}
+
+
 // The growth is an option of FromHeap: with Grow false the block is a heap block that never grows, and a push past Capacity
 // refuses with filled.
 void VectorFromHeapWithoutGrowthRefusesWhenFull() {
@@ -201,6 +244,7 @@ int main() {
 	VectorExternalBody();
 	VectorFromHeapSurvivesADefragMove();
 	VectorFromHeapWithoutAllocatorRefuses();
+	VectorFromHeapWithMisalignedBlockRefuses();
 	VectorFromHeapWithoutGrowthRefusesWhenFull();
 	VectorExternalTooSmallRefuses();
 	VectorElementAlignment<1>();

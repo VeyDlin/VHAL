@@ -150,6 +150,13 @@ public:
 	}
 
 
+	// Whether the storage can make memory of its own. False for Memory::Inside and Memory::External, and for a FromHeap vector
+	// that was given no allocator.
+	bool HasAllocator() const {
+		return storage.HasAllocator();
+	}
+
+
 	// Appends one element. Returns filled when a fixed vector is full, notReady when the storage has no memory, and outOfMemory
 	// when the allocator refuses the growth. When value lies in this vector's own buffer, it is copied before the buffer may move.
 	ResultStatus PushBack(const T& value) {
