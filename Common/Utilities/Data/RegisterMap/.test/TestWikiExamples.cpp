@@ -25,6 +25,8 @@ namespace DescriptorPage {
 	static_assert(packed[0] == 0x12);
 	static_assert(Measured.Ref().addressWidth == 2);
 	static_assert(ChargeControl.ByteCount() == 1);
+	constexpr auto IntStatus = RegisterDescriptor<uint8>(0x68, 0x1D).ReadOnly().ReadClears();
+	static_assert(IntStatus.readClears);
 }
 
 
