@@ -17,6 +17,20 @@ inline volatile uint32 System::tickLow = 0;
 inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
+// The 64-bit clock reads the same fake tick. The millisecond clock of a port is the tick times one, so the shim does the same.
+inline uint64 System::GetMs() {
+	return tickLow;
+}
+
+
+// Only the RTOS hook yields. Without a hook the wait polls, as the tests of the adapters expect.
+inline void System::DelayMs(uint32 delay) {
+	if (rtosDelayMsHandle) {
+		rtosDelayMsHandle(delay);
+	}
+}
+
+
 // The number of critical sections open now. An enter adds one and a leave removes one.
 inline int simCriticalDepth = 0;
 

@@ -49,6 +49,20 @@ inline volatile uint32 System::tickLow = 0;
 inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
+// The 64-bit clock reads the same tick, widened. The tick never passes 2^32 in these tests, so no wrap is tested here.
+inline uint64 System::GetMs() {
+	return tickLow;
+}
+
+
+// Only the RTOS hook yields. Without a hook the wait polls.
+inline void System::DelayMs(uint32 delay) {
+	if (rtosDelayMsHandle) {
+		rtosDelayMsHandle(delay);
+	}
+}
+
+
 inline std::atomic<uint32> nowUs{0};
 
 

@@ -237,7 +237,7 @@ A module is a type in the set's list or the client's list. A module that is not 
 | `AtDataMode` | the set, `.Modules(AtDataMode)` | the `.Prompt()` form and `SendData`, `Data()` URCs, declared finals such as `SEND OK`, a 32-byte chunk buffer | nothing. A prompt command or a `Data()` URC without it is a compile error | [AtDataMode](Modules/AtDataMode.md) |
 | `AtQueue<N>` | the client | the queue depth N. Each queued request holds its text and its reply | depth 2, the default | [AtClient](AtClient.md) |
 | `AtRows<N>` | the client | one list of N rows, for `Rows` and `ReadRows` | nothing without a `Rows` or `ReadRows` call. Such a call without the module is a compile error | [AtRows](Modules/AtRows.md) |
-| `AtAwait` | the client | the `Await` calls | nothing: no code, and no reference to `WaitCondition` or to the RTOS handle | [AtAwait](Modules/AtAwait.md) |
+| `AtAwait` | the client | the `Await` calls | nothing: no code, and no reference to `WaitForYield` or to the RTOS handle | [AtAwait](Modules/AtAwait.md) |
 | `AtEcho` | the client | dropping the echo of a request | the flag is set only when the module is listed, so the compare never runs without it. Its code stays in the client (see [AtEcho](Modules/AtEcho.md#costs)) | [AtEcho](Modules/AtEcho.md) |
 
 ---

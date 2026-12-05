@@ -20,7 +20,7 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
-#include <Utilities/WaitCondition/WaitCondition.h>
+#include <Utilities/Time/WaitFor.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -889,10 +889,10 @@ public:
 	// Waits until the final is in the waiter or the limit passes. Returns true when the wait was abandoned: the requester then clears the pointer
 	// of the request to the waiter, so a final that arrives after the abandon is not written into this task's stack. A final written first is kept.
 	bool WaitAwaited(AwaitWaiter& waiter, uint32 limitMs) {
-		ResultStatus status = WaitCondition::WaitFor<WaitCondition::RtosYield>([this, &waiter]() {
+		bool held = WaitForYield([this, &waiter]() {
 			return requester.AwaitDone(waiter);
 		}, limitMs);
-		return status != ResultStatus::ok && requester.Abandon(waiter);
+		return !held && requester.Abandon(waiter);
 	}
 
 

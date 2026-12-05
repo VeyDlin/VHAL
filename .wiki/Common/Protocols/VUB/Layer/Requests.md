@@ -781,9 +781,9 @@ VUB::Final<Job::JobStatus, Job::JobReport> AwaitRun(RequesterHandle handle, uint
 - The waiter is an object on the caller's stack. The request's slot points at it, and `Process` writes the final into it, inside a section,
   with its typed decode. No final handler runs for an awaited request.
 - A refused send is returned in `result`, and no wait starts.
-- The wait is `WaitCondition::WaitFor<WaitCondition::RtosYield>`: one poll per millisecond through `System::rtosDelayMsHandle`, the RTOS delay
-  of the port. Each poll checks the final inside a section. With no handle set, the polls repeat without a pause, so the task spends its time
-  in the polls until the final or the limit.
+- The wait is `WaitForYield`: one poll per millisecond, each yield through `System::DelayMs(1)`, which calls `System::rtosDelayMsHandle` when it is
+  set. Each poll checks the final inside a section. With no handle set, `DelayMs` busy-waits one millisecond on the port, so the task
+  spends its time in the polls until the final or the limit.
 - A command with no reply returns its `ResultStatus`, the outcome of its delivery. Its request has no deadline of its own, so the wait ends
   with that outcome. While the link is down under `Down::Wait`, the request waits for the link, and the wait waits with it. A command with
   `FailWhileDown()` ends its wait with `noConnection` as soon as the link goes down, since its request does not wait for the link.

@@ -1,6 +1,6 @@
 #pragma once
 #include "IAdapter.h"
-#include <Utilities/WaitCondition/WaitCondition.h>
+#include <Utilities/Time/WaitFor.h>
 
 #define VHAL_I2C_ADAPTER
 
@@ -166,15 +166,15 @@ public:
 	// does not stop the transfer: the state stays busy until the interrupt completes it, and the next Await sees that completion.
 	virtual ResultStatus Await() {
 		// TODO: [VHAL] [I2C] [ADAPTER] [ADD] add slave listen
-		ResultStatus waitStatus = WaitCondition::WaitFor(
+		bool done = WaitFor(
 			[this]() -> bool {
 				return state == ResultStatus::ready || state == ResultStatus::error;
 			},
 			timeout
 		);
 
-		if (waitStatus != ResultStatus::ok) {
-			return waitStatus;
+		if (!done) {
+			return ResultStatus::timeout;
 		}
 
 		if (state == ResultStatus::ready) {

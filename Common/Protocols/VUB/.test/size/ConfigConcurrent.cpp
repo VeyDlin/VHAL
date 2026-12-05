@@ -59,6 +59,19 @@ volatile uint32 System::tickLow = 0;
 std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
+// The 64-bit clock reads the probe tick, and the delay yields only through the RTOS hook, as WaitFor expects.
+uint64 System::GetMs() {
+	return System::tickLow;
+}
+
+
+void System::DelayMs(uint32 delay) {
+	if (System::rtosDelayMsHandle) {
+		System::rtosDelayMsHandle(delay);
+	}
+}
+
+
 enum class SizeStatus : uint8 {
 	done = 0
 };

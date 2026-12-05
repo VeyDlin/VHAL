@@ -15,6 +15,20 @@ inline volatile uint32 System::tickLow = 0;
 inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
+// The 64-bit clock reads the same fake tick, widened to 64 bits. The AT tests never move the tick past 2^32, so no wrap is tested here.
+inline uint64 System::GetMs() {
+	return tickLow;
+}
+
+
+// Only the RTOS hook yields, as it did for the wait before WaitFor. Without a hook the wait polls.
+inline void System::DelayMs(uint32 delay) {
+	if (rtosDelayMsHandle) {
+		rtosDelayMsHandle(delay);
+	}
+}
+
+
 // The number of critical sections open now. An enter adds one and a leave removes one.
 inline int simCriticalDepth = 0;
 
