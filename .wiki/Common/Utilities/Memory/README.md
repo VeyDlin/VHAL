@@ -7,22 +7,31 @@ Heap, handles and the containers that keep their data in a heap block. Namespace
 | `Memory/Heap.h` | `Heap`, the defragmentation, lock and out-of-memory policies, pinned blocks |
 | `Memory/Handle.h` | `Handle` and the entry table slot `Entry` |
 | `Memory/IAllocator.h` | `IAllocator` and `AllocatorOf` (the virtual view of a heap) |
-| `Memory/Vector.h`, `String.h`, `PoolAllocator.h`, `SharedPtr.h` | containers and a pool, each with an explicit allocator |
+| `Memory/Storage.h` | the storage policies `Inside`, `FromHeap`, `PinnedFromHeap` and `External` |
+| `Memory/Vector.h`, `String.h` | the containers, in the storage a policy names |
+| `Memory/PoolAllocator.h`, `SharedPtr.h` | a pool and a shared object, each with an explicit allocator |
 
 ## Heap
 
 ```cpp
 #include <Utilities/Memory/Heap.h>
+#include <Utilities/Memory/IAllocator.h>
+#include <cstdint>
 
 uint8_t buffer[4096];
-Memory::Heap<> heap(buffer, sizeof(buffer));           // external buffer
+Memory::Heap<> heap{buffer, sizeof(buffer)};           // external buffer
 Memory::Heap<> owned(4096);                            // internal buffer, from operator new[]
 
-Memory::Handle block = heap.Allocate(64);
-void* data = block.Data();                             // valid until the next call that can move the block
-heap.Deallocate(block);
-
 Memory::AllocatorOf<Memory::Heap<>> adapter(heap);     // the same heap as an IAllocator, for containers
+
+void Use() {
+	Memory::Handle block = heap.Allocate(64);
+	void* data = block.Data();                         // valid until the next call that can move the block
+	heap.Deallocate(block);
+	(void)owned;
+	(void)data;
+	(void)adapter;
+}
 ```
 
 The template takes three policies. Each one has a default, so `Memory::Heap<>` is the plain heap.
@@ -34,10 +43,14 @@ The template takes three policies. Each one has a default, so `Memory::Heap<>` i
 | Out of memory | `NoOom` (nothing happens) | `OomHandler<&Function>`: calls `Function()` when a request is refused |
 
 ```cpp
+#include <Utilities/Memory/Heap.h>
+#include <cstdint>
+
 void OnFull() {
 }
 
-Memory::Heap<Memory::IncrementalDefrag<4>, Memory::NoLock, Memory::OomHandler<&OnFull>> heap(buffer, sizeof(buffer));
+uint8_t buffer[256];
+Memory::Heap<Memory::IncrementalDefrag<4>, Memory::NoLock, Memory::OomHandler<&OnFull>> heap{buffer, sizeof(buffer)};
 ```
 
 Queries: `TotalBytes()` (usable capacity), `UsedBytes()` (sizes of the used blocks), `FreeBytes()` (the unallocated tail, less the entry table, plus the free blocks), `FragmentationPercent()` (free bytes between used blocks, as a share of the used region), `IsConstructed()` (debug builds only check it; always true with `NDEBUG`).
@@ -63,11 +76,19 @@ Freed blocks merge with the free blocks next to them. Free space at the end of t
 A pinned block is a block that never moves. It is for code that keeps a pointer to the data: an interrupt, a DMA transfer, a kernel object.
 
 ```cpp
-void* storage = heap.AllocatePinned(64, alignof(uint32_t));   // nullptr when refused
-Memory::Handle pinned = heap.AllocatePinnedHandle(64, 8);     // the same block, with a handle
-heap.Deallocate(pinned);                                      // refused: the block stays valid
-heap.Reallocate(pinned, 128);                                 // refused: returns an invalid handle
-heap.ReleasePinned(storage);                                  // the only way to free it
+#include <Utilities/Memory/Heap.h>
+#include <cstdint>
+
+uint8_t buffer[256];
+Memory::Heap<> heap{buffer, sizeof(buffer)};
+
+void UsePinned() {
+	void* storage = heap.AllocatePinned(64, alignof(uint32_t));   // nullptr when refused
+	Memory::Handle pinned = heap.AllocatePinnedHandle(64, 8);     // the same block, with a handle
+	heap.Deallocate(pinned);                                      // refused: the block stays valid
+	heap.Reallocate(pinned, 128);                                 // refused: returns an invalid handle
+	heap.ReleasePinned(storage);                                  // the only way to free it
+}
 ```
 
 Rules:
@@ -86,58 +107,84 @@ Allocation (`Allocate`, `Reallocate`, `AllocatePinned`, `AllocatePinnedHandle`) 
 
 ## Containers
 
-`Vector`, `String`, `PoolAllocator` and `SharedPtr` take their allocator explicitly. There is no default heap: a container with no allocator cannot grow, and its growing operations return false (`PushBack`, `Reserve`, `Assign`) or an empty result (`String` constructors and `operator+`).
+`Vector` and `String` take a storage policy as their last template argument, as `RingBuffer` does. The policy says where the elements are:
 
-The second template parameter names the allocator type. The default, `IAllocator`, takes any allocator through a pointer and calls it through a virtual table, which allows the choice at run time. A heap type (`Memory::Heap<>`) or a pool (`Memory::PoolAllocator<...>`) named as the type has its members called directly, with no virtual table and no adapter. `Memory::Heap` is not an `IAllocator`; wrap it in `AllocatorOf` to use it through the default form.
+| Policy | Memory | Ready |
+|---|---|---|
+| `Memory::Inside` (the default) | a member array of the container | always true |
+| `Memory::FromHeap<AllocatorType, Grow>` | a block from an allocator | false when the allocator refuses the block |
+| `Memory::External` | the span passed to the constructor | false when the span holds fewer than Capacity elements |
+
+`Capacity` is the initial capacity for `FromHeap` and the whole capacity for `Inside` and `External`. Only `FromHeap` may grow past it. The allocator type is folded into the policy: `Memory::FromHeap<>` is `IAllocator`, chosen at run time, and `Memory::FromHeap<Memory::Heap<>>` calls a heap type directly with no virtual table. `Grow` is an option of the policy, true by default; with `Grow` false a heap block holds `Capacity` elements and a push past them is refused with `filled`.
 
 ```cpp
-Memory::Vector<int> values(&adapter);                                          // IAllocator, from AllocatorOf<Memory::Heap<>> adapter(heap)
-Memory::Vector<int, Memory::Heap<>> fixed(&heap);                              // the heap type, called directly
+#include <Utilities/Memory/Heap.h>
+#include <Utilities/Memory/String.h>
+#include <Utilities/Memory/Vector.h>
+#include <cstdint>
+#include <span>
 
-Memory::String<Memory::Heap<>> text("hello", &heap);                           // String is a class template: Memory::String<> in a declaration
-text.Append(" world");
+uint8_t arena[512];
+Memory::Heap<> heap{arena, sizeof(arena)};
+Memory::AllocatorOf<Memory::Heap<>> allocator(heap);
 
-Memory::SharedPtr<int, Memory::Heap<>> direct = Memory::AllocateShared<int, Memory::Heap<>>(&heap, 42);
+Memory::Vector<int, 8> fixed;                                  // a static vector
+Memory::Vector<int, 8, Memory::FromHeap<>> grown(&allocator);  // a heap vector, grows past 8
+int memory[8] = {};
+Memory::Vector<int, 8, Memory::External> borrowed{std::span<int>(memory)};
+
+Memory::String<16> name("sensor");                             // a static string
+Memory::String<16, Memory::FromHeap<>> text("hello", &allocator);
 ```
 
-`String` keeps its text as a `char` vector with a terminator. `String::ToView()` returns a `std::string_view`. `String::Substr` builds its result with the allocator of the output string when that string has one, and with the allocator of the source string otherwise; a refused allocation returns false and leaves the output unchanged. `Append` and `Insert` copy a source that lies in the string's own text with the string's allocator.
+A write on a fixed container that is full returns `ResultStatus::filled`; a write on a storage that is not ready returns `notReady`; a refused allocator returns `outOfMemory`. A push never crashes. `Front()`, `Back()` and `At(index)` return a pointer, which is null when the container is empty or the index is past the end. `operator[]` has the precondition `index < Size()` and asserts it.
+
+`String` keeps its text as a `char` vector with a terminator and provides Capacity characters plus the terminator. `String::ToView()` returns a `std::string_view`. `String::Substr` builds its result from the output string's storage when that storage can make memory, and from the source string's otherwise; an `External` string cannot make the separate memory a substring needs, so `Substr` refuses it.
 
 `SharedPtr` is compared with `std::shared_ptr`. `std::shared_ptr` allocates its control block from `operator new` (or from an allocator through `std::allocate_shared`), and the object it points to stays at the address it was given. `Memory::SharedPtr` keeps the object in a heap block and reaches it through a `Handle`, so the object follows a block that `Defragment()` moves. It takes the allocator it is given and no other. It is kept for that reason.
 
 ## Storage
 
-`Utilities/Memory/Storage.h` holds the storage policies of a container. A container takes a policy as a template argument, with `Memory::Inside` as the default, and keeps the storage as a member:
+`Utilities/Memory/Storage.h` holds the storage policies. A policy provides two storages:
 
-```cpp
-typename Policy::template Storage<ElementType, Capacity> storage;
+```text
+typename Policy::template Storage<ElementType, Capacity>            // slots that are assigned
+typename Policy::template ContainerStorage<ElementType, Capacity>   // elements that are constructed
 ```
 
-A storage has `Ready()`, which is false when the storage has no memory, and `Data()`, which points to `Capacity` elements only while `Ready()` is true. A container refuses its writes while `Ready()` is false, and a container that is not ready holds no elements. `RingBuffer` is the container that uses the policies (see the Buffer page).
+`Storage` is for `RingBuffer`, `PacketQueue` and the VUB buffers: the slots are assigned, so a slot holds a constructed element from the start. `ContainerStorage` is for `Vector` and `String`: only the elements up to `Size()` are constructed, and the rest of the memory holds no object.
 
-| Policy | Memory | Ready |
+Both have `Ready()` and `Data()`. `ContainerStorage` also has `Capacity()`, `Reserve(newCapacity)` and the constant `Growth`. The full contract is on the [Storage](Storage.md) page.
+
+| Policy | Ring storage | Container storage |
 |---|---|---|
-| `Memory::Inside` | an array of the object | always true |
-| `Memory::FromHeap<heap>` | a pinned block of `heap`, taken in the constructor and released in the destructor | false when the heap has no block of that size |
-| `Memory::External` | the span passed to the constructor | false when the span holds fewer than `Capacity` elements |
+| `Memory::Inside` | `std::array<ElementType, Capacity>` | raw bytes aligned for `ElementType` |
+| `Memory::FromHeap<AllocatorType, Grow>` | not offered | a movable block of the allocator; `Reserve` reallocates it when `Grow` |
+| `Memory::PinnedFromHeap<heap>` | a pinned block of `heap` | not offered |
+| `Memory::External` | the caller's span | the caller's span |
 
 ```cpp
-alignas(8) uint8 arena[512];
-Memory::Heap<> heap(arena, sizeof(arena));            // namespace scope: the policy needs a static object
+#include <Utilities/Memory/Heap.h>
+#include <Utilities/Memory/Storage.h>
+#include <cstdint>
+
+alignas(8) uint8_t arena[512];
+Memory::Heap<> heap{arena, sizeof(arena)};            // namespace scope: the pinned policy needs a static object
 
 void Fill() {
-	Memory::FromHeap<heap>::Storage<uint32, 8> block; // 8 uint32 in a pinned block
-	block.Data()[0] = 1;                              // the block does not move
+	Memory::PinnedFromHeap<heap>::Storage<uint32_t, 8> block; // 8 uint32 in a pinned block
+	block.Data()[0] = 1;                                      // the block does not move
 }
 ```
 
-Rules for `FromHeap`:
-- The heap is a static object with external linkage. The heap object is constructed before a `FromHeap` storage is built and is destroyed after it, because the storage gives its block back to the heap in its destructor. A debug build asserts this, through the magic word that the heap sets in its constructor. A static storage in another translation unit may be constructed before the heap, so such a container is a function-local static, or it is created after the heap is initialised in `main`.
+Rules for `PinnedFromHeap`:
+- The heap is a static object with external linkage. The heap object is constructed before a `PinnedFromHeap` storage is built and is destroyed after it, because the storage gives its block back to the heap in its destructor. A debug build asserts this, through the magic word that the heap sets in its constructor. A static storage in another translation unit may be constructed before the heap, so such a container is a function-local static, or it is created after the heap is initialised in `main`.
 - A pinned block is aligned to `alignof(ElementType)` or more. `Data()` stays valid until the storage is destroyed. An interrupt or a DMA may keep the pointer.
 - `Reallocate` and `Deallocate` refuse a pinned block, and only `ReleasePinned` frees it.
-- A `FromHeap` storage cannot be copied, only moved. A move takes the block: the target holds it, and the source keeps no block and is not ready. A container that moves its storage must reset its own state too, as `RingBuffer` does.
+- A `PinnedFromHeap` storage cannot be copied, only moved. A move takes the block: the target holds it, and the source keeps no block and is not ready. A container that moves its storage must reset its own state too, as `RingBuffer` does.
 - With `NDEBUG`, the magic word and the assert are compiled out.
 
-Storage costs, Cortex-M0+ and M4, measured with a `RingBuffer<uint8, 16>` (see the Buffer page): the `Inside` ring is byte-equal to the ring without the storage parameter. The `FromHeap` ring adds the heap's allocator once (about 0.9 KB of text) and about 96 bytes of text for each further ring of another type. Per ring, the object is 12 bytes instead of 22 bytes, and the block takes a 12-byte header and its elements.
+A `FromHeap` container storage keeps a `Handle`, not a raw pointer, so a heap defragmentation may move its block; `Data()` names the current address and the elements move with it. The allocator must outlive the storage. An allocator that cannot give a block aligned for `ElementType` leaves the storage not ready, and the container then refuses every write.
 
 ## Measurements
 
@@ -156,12 +203,18 @@ Header layout, Cortex-M0+ (layout arithmetic, not measured on a target):
 
 Text of the linked image, the `text` column of `arm-none-eabi-size`, which includes the read-only data. Link line: `arm-none-eabi-g++ -std=c++23 -fno-exceptions -fno-rtti -Os -ffunction-sections -fdata-sections -Wl,--gc-sections --specs=nano.specs --specs=nosys.specs`, with `-mcpu=cortex-m0plus -mthumb` for M0+ and `-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard` for M4F, and `-DNDEBUG` for the `NDEBUG` columns. Each program is a `main` with a `Heap<>` over a 512-byte static buffer, used only through the container. A stub defines `System::IsInterrupt()` and `System::Abort()`.
 
-| Program | M0+ debug | M0+ `NDEBUG` | M4F debug | M4F `NDEBUG` |
+| Program | M0+ text | M0+ RAM | M4F text | M4F RAM |
 |---|---|---|---|---|
-| `Memory::Vector<int, Memory::Heap<>>`, 20 `PushBack` | 1956 B | 1928 B | 1864 B | 1836 B |
-| `Memory::String<Memory::Heap<>>`, `"hello"`, then one `Append(" world")` | 2269 B | 2237 B | 2181 B | 2153 B |
+| `Memory::Vector<int, 8>`, 32 `PushBack`, read each element | 96 | 36 | 104 | 36 |
+| `Memory::Vector<int, 8, Memory::FromHeap<>>`, 32 `PushBack`, read each element | 1732 | 952 | 1656 | 952 |
+| `Memory::Vector<int, 8, Memory::FromHeap<Memory::Heap<>>>`, 32 `PushBack`, read each element | 1640 | 944 | 1560 | 944 |
+| `Memory::Vector<int, 8, Memory::External>`, 32 `PushBack`, read each element | 124 | 48 | 136 | 48 |
+| `Memory::String<8>`, `"hello"`, `Append(" world")`, read each character | 345 | 16 | 353 | 16 |
+| `Memory::String<8, Memory::FromHeap<>>`, the same calls | 2056 | 952 | 2020 | 952 |
+| `Memory::String<8, Memory::FromHeap<Memory::Heap<>>>`, the same calls | 1937 | 944 | 1893 | 944 |
+| `Memory::String<8, Memory::External>`, the same calls | 413 | 28 | 413 | 28 |
 
-The Vector program contains no instance of the aligned or pinned path. The debug build adds the interrupt assertion and the magic word, which is the difference between the debug and `NDEBUG` columns.
+The measured programs are in `Common/Utilities/Memory/.test/size`; `./test.cmd Memory -V` prints the table. The RAM column is the program's data plus bss, which is the container and its storage; the heap rows include their 512-byte arena and the block. The `FromHeap` rows of a heap type do not pay for the virtual table of `IAllocator`; the `IAllocator` rows do.
 
 Placement of pinned blocks (prototype, host, 4096-byte arena, 50000 steps, 20 percent of the requests are pinned, two defragmentation steps per step; `Mean` is the mean over all steps):
 

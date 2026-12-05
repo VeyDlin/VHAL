@@ -15,15 +15,17 @@
 
 namespace {
 
+using HeapVector = Memory::Vector<int, 0, Memory::FromHeap<>>;
+
 // Four elements in a vector of capacity four: the next growing operation needs an allocation.
-void FillFour(Memory::Vector<int>& v) {
+void FillFour(HeapVector& v) {
 	for (int i = 1; i <= 4; ++i) {
 		v.PushBack(i);
 	}
 }
 
 
-bool HoldsOneToFour(const Memory::Vector<int>& v) {
+bool HoldsOneToFour(const HeapVector& v) {
 	if (v.Size() != 4) {
 		return false;
 	}
@@ -66,18 +68,18 @@ void VectorPushBackWhenGrowFailsKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
+	HeapVector v(&alloc);
 	FillFour(v);
 	VHAL_CHECK_EQ(v.Capacity(), static_cast<std::size_t>(4));
 
 	alloc.refusing = true;
-	v.PushBack(5);
+	VHAL_CHECK_EQ(v.PushBack(5), ResultStatus::outOfMemory);
 
 	VHAL_CHECK(HoldsOneToFour(v));
 	VHAL_CHECK_EQ(v.Capacity(), static_cast<std::size_t>(4));
 
 	alloc.refusing = false;
-	v.PushBack(5);
+	VHAL_CHECK_EQ(v.PushBack(5), ResultStatus::ok);
 	VHAL_CHECK_EQ(v.Size(), static_cast<std::size_t>(5));
 	VHAL_CHECK_EQ(v[4], 5);
 }
@@ -88,7 +90,7 @@ void VectorPushBackCopyWhenGrowFailsKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
+	HeapVector v(&alloc);
 	FillFour(v);
 
 	alloc.refusing = true;
@@ -104,7 +106,7 @@ void VectorEmplaceBackWhenGrowFailsKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
+	HeapVector v(&alloc);
 	FillFour(v);
 
 	alloc.refusing = true;
@@ -120,7 +122,7 @@ void VectorEmplaceBackWhenGrowFailsConstructsNothing() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<Live> v(&alloc);
+	Memory::Vector<Live, 0, Memory::FromHeap<>> v(&alloc);
 	for (int i = 1; i <= 4; ++i) {
 		v.PushBack(Live(i));
 	}
@@ -139,11 +141,11 @@ void VectorInsertWhenGrowFailsKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
+	HeapVector v(&alloc);
 	FillFour(v);
 
 	alloc.refusing = true;
-	v.Insert(0, 9);
+	VHAL_CHECK_EQ(v.Insert(0, 9), ResultStatus::outOfMemory);
 
 	VHAL_CHECK(HoldsOneToFour(v));
 }
@@ -154,11 +156,11 @@ void VectorReserveWhenAllocationFailsKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
+	HeapVector v(&alloc);
 	FillFour(v);
 
 	alloc.refusing = true;
-	v.Reserve(100);
+	VHAL_CHECK_EQ(v.Reserve(100), ResultStatus::outOfMemory);
 
 	VHAL_CHECK(HoldsOneToFour(v));
 	VHAL_CHECK_EQ(v.Capacity(), static_cast<std::size_t>(4));
@@ -170,11 +172,11 @@ void VectorResizeUpWhenAllocationFailsKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
+	HeapVector v(&alloc);
 	FillFour(v);
 
 	alloc.refusing = true;
-	v.Resize(10);
+	VHAL_CHECK_EQ(v.Resize(10), ResultStatus::outOfMemory);
 
 	VHAL_CHECK(HoldsOneToFour(v));
 	VHAL_CHECK_EQ(v.Capacity(), static_cast<std::size_t>(4));
@@ -186,7 +188,7 @@ void VectorPushAfterFailedGrowRecovers() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<char> v(&alloc);
+	Memory::Vector<char, 0, Memory::FromHeap<>> v(&alloc);
 	v.PushBack('a');
 	v.PushBack('b');
 	v.PushBack('c');
@@ -208,26 +210,26 @@ void VectorGrowingOperationsReportSuccessAndFailure() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> v(&alloc);
-	VHAL_CHECK(v.PushBack(1));
-	VHAL_CHECK(v.PushBack(2));
-	VHAL_CHECK(v.PushBack(3));
-	VHAL_CHECK(v.PushBack(4));
+	HeapVector v(&alloc);
+	VHAL_CHECK_EQ(v.PushBack(1), ResultStatus::ok);
+	VHAL_CHECK_EQ(v.PushBack(2), ResultStatus::ok);
+	VHAL_CHECK_EQ(v.PushBack(3), ResultStatus::ok);
+	VHAL_CHECK_EQ(v.PushBack(4), ResultStatus::ok);
 
 	alloc.refusing = true;
-	VHAL_CHECK(!v.PushBack(5));
+	VHAL_CHECK_EQ(v.PushBack(5), ResultStatus::outOfMemory);
 	VHAL_CHECK(v.EmplaceBack(5) == nullptr);
-	VHAL_CHECK(!v.Insert(0, 9));
-	VHAL_CHECK(!v.Reserve(100));
-	VHAL_CHECK(!v.Resize(100));
-	VHAL_CHECK(v.Reserve(v.Capacity()));
-	VHAL_CHECK(v.Resize(v.Size()));
+	VHAL_CHECK_EQ(v.Insert(0, 9), ResultStatus::outOfMemory);
+	VHAL_CHECK_EQ(v.Reserve(100), ResultStatus::outOfMemory);
+	VHAL_CHECK_EQ(v.Resize(100), ResultStatus::outOfMemory);
+	VHAL_CHECK_EQ(v.Reserve(v.Capacity()), ResultStatus::ok);
+	VHAL_CHECK_EQ(v.Resize(v.Size()), ResultStatus::ok);
 	VHAL_CHECK_EQ(v.Size(), static_cast<std::size_t>(4));
 
 	alloc.refusing = false;
 	VHAL_CHECK(v.EmplaceBack(5) != nullptr);
-	VHAL_CHECK(v.Reserve(100));
-	VHAL_CHECK(v.Resize(7));
+	VHAL_CHECK_EQ(v.Reserve(100), ResultStatus::ok);
+	VHAL_CHECK_EQ(v.Resize(7), ResultStatus::ok);
 	VHAL_CHECK_EQ(v.Size(), static_cast<std::size_t>(7));
 }
 
@@ -237,9 +239,11 @@ void VectorCopyAssignWhenAllocationFailsKeepsOldContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> source(&alloc);
+	HeapVector source(&alloc);
+	// Five elements in a buffer of eight: the target, with a buffer of four, needs a larger one to hold them.
 	FillFour(source);
-	Memory::Vector<int> target(&alloc);
+	VHAL_CHECK_EQ(source.PushBack(5), ResultStatus::ok);
+	HeapVector target(&alloc);
 	target.PushBack(7);
 	target.PushBack(8);
 
@@ -257,11 +261,11 @@ void VectorCopyConstructWhenAllocationFailsYieldsEmpty() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> source(&alloc);
+	HeapVector source(&alloc);
 	FillFour(source);
 
 	alloc.refusing = true;
-	Memory::Vector<int> copy(source);
+	HeapVector copy(source);
 
 	VHAL_CHECK_EQ(copy.Size(), static_cast<std::size_t>(0));
 	VHAL_CHECK_EQ(copy.Capacity(), static_cast<std::size_t>(0));
@@ -274,14 +278,14 @@ void VectorAssignCopiesAndReportsSuccess() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> source(&alloc);
+	HeapVector source(&alloc);
 	FillFour(source);
-	Memory::Vector<int> target;
+	HeapVector target;
 
-	VHAL_CHECK(target.Assign(source));
+	VHAL_CHECK_EQ(target.Assign(source), ResultStatus::ok);
 	VHAL_CHECK(HoldsOneToFour(target));
 	VHAL_CHECK(HoldsOneToFour(source));
-	VHAL_CHECK(target.Assign(target));
+	VHAL_CHECK_EQ(target.Assign(target), ResultStatus::ok);
 	VHAL_CHECK(HoldsOneToFour(target));
 }
 
@@ -291,13 +295,15 @@ void VectorAssignWhenAllocationFailsReportsFalseAndKeepsContents() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> source(&alloc);
+	HeapVector source(&alloc);
+	// Five elements in a buffer of eight: the target, with a buffer of four, needs a larger one to hold them.
 	FillFour(source);
-	Memory::Vector<int> target(&alloc);
+	VHAL_CHECK_EQ(source.PushBack(5), ResultStatus::ok);
+	HeapVector target(&alloc);
 	target.PushBack(7);
 
 	alloc.refusing = true;
-	VHAL_CHECK(!target.Assign(source));
+	VHAL_CHECK_EQ(target.Assign(source), ResultStatus::outOfMemory);
 
 	VHAL_CHECK_EQ(target.Size(), static_cast<std::size_t>(1));
 	VHAL_CHECK_EQ(target[0], 7);
@@ -310,13 +316,13 @@ void VectorAssignEmptySourceEmptiesTarget() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<int> target(&alloc);
+	HeapVector target(&alloc);
 	target.PushBack(1);
-	Memory::Vector<int> empty(&alloc);
+	HeapVector empty(&alloc);
 
 	alloc.refusing = true;
 	// Nothing to allocate for an empty source, so even a refusing allocator succeeds.
-	VHAL_CHECK(target.Assign(empty));
+	VHAL_CHECK_EQ(target.Assign(empty), ResultStatus::ok);
 	VHAL_CHECK_EQ(target.Size(), static_cast<std::size_t>(0));
 }
 
@@ -326,29 +332,29 @@ void VectorAssignDestroysOldElementsExactlyOnce() {
 	Memory::Heap<> heap(buffer, sizeof(buffer));
 	Memory::AllocatorOf<Memory::Heap<>> inner(heap);
 	RefusingAllocator alloc(inner);
-	Memory::Vector<Live> source(&alloc);
+	Memory::Vector<Live, 0, Memory::FromHeap<>> source(&alloc);
 	for (int i = 1; i <= 3; ++i) {
 		source.PushBack(Live(i));
 	}
-	Memory::Vector<Live> target(&alloc);
+	Memory::Vector<Live, 0, Memory::FromHeap<>> target(&alloc);
 	for (int i = 10; i <= 11; ++i) {
 		target.PushBack(Live(i));
 	}
 	VHAL_CHECK_EQ(Live::count, 5);
 
-	VHAL_CHECK(target.Assign(source));
+	VHAL_CHECK_EQ(target.Assign(source), ResultStatus::ok);
 	VHAL_CHECK_EQ(target.Size(), static_cast<std::size_t>(3));
 	VHAL_CHECK_EQ(Live::count, 6);
 }
 
 
 // Insert past the end is refused, and an insert at the end is not.
-void VectorInsertPastEndReportsFalse() {
+void VectorInsertPastEndReportsOutOfRange() {
 	MallocAllocator heap;
-	Memory::Vector<int> v(&heap);
-	VHAL_CHECK(v.PushBack(1));
-	VHAL_CHECK(!v.Insert(2, 9));
-	VHAL_CHECK(v.Insert(1, 2));
+	HeapVector v(&heap);
+	VHAL_CHECK_EQ(v.PushBack(1), ResultStatus::ok);
+	VHAL_CHECK_EQ(v.Insert(2, 9), ResultStatus::outOfRange);
+	VHAL_CHECK_EQ(v.Insert(1, 2), ResultStatus::ok);
 	VHAL_CHECK_EQ(v.Size(), static_cast<std::size_t>(2));
 }
 
@@ -369,7 +375,7 @@ int main() {
 	VectorAssignWhenAllocationFailsReportsFalseAndKeepsContents();
 	VectorAssignEmptySourceEmptiesTarget();
 	VectorAssignDestroysOldElementsExactlyOnce();
-	VectorInsertPastEndReportsFalse();
+	VectorInsertPastEndReportsOutOfRange();
 
 	return VhalCheck::Finish("TestVectorRefusal");
 }
