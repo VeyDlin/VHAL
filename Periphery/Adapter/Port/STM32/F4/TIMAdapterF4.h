@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/TIMAdapter.h>
+#include <Adapter/Port/STM32/Common/TIMInputCaptureSTM32.h>
 
 
 // TIM (general purpose and advanced timer) adapter for STM32F4. It covers every timer the chip defines. TIM8 is absent on
@@ -383,10 +384,7 @@ protected:
 	// The remapping is written to OR. A remapping of zero writes nothing, so the default option leaves OR as it is.
 	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& list) override {
 		for(const InputCaptureParameters &channel : list) {
-			LL_TIM_IC_SetActiveInput(timHandle, channel.channel.Get<1>(), CastInputSelection(channel));
-			LL_TIM_IC_SetPrescaler(timHandle, channel.channel.Get<1>(), channel.prescaler.Get());
-			LL_TIM_IC_SetFilter(timHandle, channel.channel.Get<1>(), channel.filter.Get());
-			LL_TIM_IC_SetPolarity(timHandle, channel.channel.Get<1>(), CastInputPolarity(channel));
+			TIMInputCaptureSTM32::Apply(timHandle, channel);
 			if (channel.remapping.Get() != 0) {
 				LL_TIM_SetRemap(timHandle, channel.remapping.Get());
 			}
@@ -458,27 +456,6 @@ protected:
 	}
 
 
-private:
-	constexpr uint32 CastInputSelection(const InputCaptureParameters& channel) const {
-		switch (channel.selection) {
-			case InputSelection::Direct:   return LL_TIM_ACTIVEINPUT_DIRECTTI;
-			case InputSelection::Indirect: return LL_TIM_ACTIVEINPUT_INDIRECTTI;
-			case InputSelection::TRC:      return LL_TIM_ACTIVEINPUT_TRC;
-		}
-		SystemAbort();
-		return 0;
-	}
-
-
-	constexpr uint32 CastInputPolarity(const InputCaptureParameters& channel) const {
-		switch (channel.polarity) {
-			case InputPolarity::Rising:        return LL_TIM_IC_POLARITY_RISING;
-			case InputPolarity::Falling:       return LL_TIM_IC_POLARITY_FALLING;
-			case InputPolarity::RisingFalling: return LL_TIM_IC_POLARITY_BOTHEDGE;
-		}
-		SystemAbort();
-		return 0;
-	}
 };
 
 

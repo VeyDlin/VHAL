@@ -244,6 +244,11 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
+		// A continuous output repeats the buffer, so the DMA must be circular. A normal transfer stops after one pass.
+		if (!dma->GetParameters().circularMode) {
+			return ResultStatus::invalidParameter;
+		}
+
 		return dma->CheckPeripheral(
 			ADMA::Peripheral::Channel7.Get(),
 			ADMA::Direction::MemoryToPeripheral,
