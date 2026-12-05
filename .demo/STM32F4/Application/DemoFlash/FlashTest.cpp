@@ -6,6 +6,13 @@
 #include <span>
 
 
+// The image is in flash from the load address of .data, _sidata, for the size of .data (STM32F411XE_FLASH.ld). Its end is
+// read at run time: the script's FLASH region is the whole 512 KB, so nothing else keeps the code out of sector 5.
+extern "C" uint8 _sidata;
+extern "C" uint8 _sdata;
+extern "C" uint8 _edata;
+
+
 namespace DemoFlash {
 	namespace {
 		// The F411 sector map (RM0383 section 3.3, Table 4): sectors 0 to 3 are 16 KiB, sector 4 is 64 KiB,
@@ -26,12 +33,6 @@ namespace DemoFlash {
 		// The datasheet maximum of a 128 KiB sector erase at x32 is 2000 ms (STM32F411 datasheet DS10314, erase time table). The adapter
 		// caps the wait at the same bound, so this only sets how long the check is willing to wait.
 		constexpr uint32 SectorEraseWaitMs = 2000;
-
-		// The image is in flash from the load address of .data, _sidata, for the size of .data (STM32F411XE_FLASH.ld). Its end is
-		// read at run time: the script's FLASH region is the whole 512 KB, so nothing else keeps the code out of sector 5.
-		extern "C" uint8 _sidata;
-		extern "C" uint8 _sdata;
-		extern "C" uint8 _edata;
 
 		using InternalFlashF4 = InternalFlash<FLASHAdapterF4>;
 		using FlashRegion = InternalFlashF4::FlashRegion;
