@@ -6,7 +6,7 @@ Header: `#include <Adapter/Port/STM32/F1/IWDGAdapterF1.h>`
 
 Class: `IWDGAdapterF1`. Alias: `AIWDG`. The constructor takes the IWDG instance and the clock of its low-speed oscillator in Hz (default 40000).
 
-The class derives from `IWDGAdapterIwdg` (`Adapter/Port/STM32/Common/IWDGAdapterIwdg.h`), which the F4 adapter also derives from. The register map and the LL functions are the same on both families.
+The class is a standalone adapter: it has its own copy of the code, and the F4 adapter has its own copy too (the families are kept apart on purpose). The register map and the LL functions are the same on both families, but each copy is edited on its own.
 
 ## What the BSP must do
 

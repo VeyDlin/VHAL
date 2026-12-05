@@ -1,7 +1,7 @@
 #pragma once
-// Host scenarios of the STM32 IWDG adapters (F1 and F4): the key sequence of Start() and Reset(), and the prescaler and reload
-// that SetParameters() programs after the write-access key. A test includes VHAL.h, the register model
-// (Common/.test/shim/Stm32IwdgSim.h) and its adapter, then calls RunIwdgScenarios<Adapter>(name).
+// Host scenarios of the STM32F4 IWDG adapter: the key sequence of Start() and Reset(), and the prescaler and reload that
+// SetParameters() programs after the write-access key, with the RM0090 timeout formula. A test includes VHAL.h, the register model
+// (shim/Stm32F4IwdgSim.h) and its adapter, then calls RunIwdgScenarios<Adapter>(name).
 #include <cstdio>
 #include <vector>
 
@@ -57,8 +57,8 @@ inline void TestStartWritesStartKeyThenReload() {
 
 
 // SetParameters() unlocks the registers with the write-access key, then writes the prescaler and the reload value. The timeout is
-// 4 x 2^PR x (RL + 1) / f (RM0008 section 19.4 and Table 96). At 40 kHz a 1000 ms minimum is the first prescaler whose table maximum
-// reaches it, /16 (PR 2): RL = 2499 gives 4 x 4 x 2500 / 40000 s = 1000 ms.
+// 4 x 2^PR x (RL + 1) / f. At 40 kHz a 1000 ms minimum is the first prescaler whose table maximum reaches it, /16 (PR 2):
+// RL = 2499 gives 4 x 4 x 2500 / 40000 s = 1000 ms.
 template<typename Adapter>
 inline void TestSetParametersProgramsPrescalerAndReload() {
 	regs = IWDG_TypeDef{};
