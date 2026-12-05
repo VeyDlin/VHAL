@@ -79,6 +79,97 @@ struct RingFeed {
 };
 
 
+// A cycle of three nodes with four links: A and B are joined twice, B and C once, and C and A once. A and B have three ports and C has
+// two, so every node but C has a third port to forward a copy out of. The nodes have a start count of 2.
+using CycleStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<VUB::Address<1, 4, true, true, true, false, 2>>()
+		.Port<+[] {
+			return VUB::Hop().SendQueue(8).Link<PacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().SendQueue(8).Link<PacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().SendQueue(8).Link<PacketEnd>();
+		}>()
+		.MaxPayload(8)
+		.OnReceive<&RingReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
+// The third node of the cycle has two ports, so it forwards a copy out of its one other port only.
+using CycleTwoStack = VUB::Stack<+[] {
+	return VUB::Builder()
+		.CountDrops()
+		.Address<VUB::Address<1, 4, true, true, true, false, 2>>()
+		.Port<+[] {
+			return VUB::Hop().SendQueue(8).Link<PacketEnd>();
+		}>()
+		.Port<+[] {
+			return VUB::Hop().SendQueue(8).Link<PacketEnd>();
+		}>()
+		.MaxPayload(8)
+		.OnReceive<&RingReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
+// The four-link cycle: two links join A and B, one joins B and C, and one joins C and A. A has ports 0 and 1 to B and port 2 to C; B
+// has ports 0 and 1 to A and port 2 to C; C has port 0 to B and port 1 to A.
+struct Cycle {
+	PacketLine abOne{VUB::Faults{}};
+	PacketLine abTwo{VUB::Faults{}};
+	PacketLine bc{VUB::Faults{}};
+	PacketLine ca{VUB::Faults{}};
+	CycleStack a{abOne.a, abTwo.a, ca.b};
+	CycleStack b{abOne.b, abTwo.b, bc.a};
+	CycleTwoStack c{bc.b, ca.a};
+
+
+	void Address() {
+		SIM_EXPECT(a.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+		SIM_EXPECT(b.SetAddress(VUB::Node<1>{{0x02}}) == ResultStatus::ok);
+		SIM_EXPECT(c.SetAddress(VUB::Node<1>{{0x03}}) == ResultStatus::ok);
+	}
+};
+
+
+// Hands every link's packets to both port ends, then runs the three nodes once.
+void CycleRound(Cycle& cycle) {
+	RingFeed<CycleStack, 0> toA0{cycle.a};
+	RingFeed<CycleStack, 1> toA1{cycle.a};
+	RingFeed<CycleStack, 2> toA2{cycle.a};
+	RingFeed<CycleStack, 0> toB0{cycle.b};
+	RingFeed<CycleStack, 1> toB1{cycle.b};
+	RingFeed<CycleStack, 2> toB2{cycle.b};
+	RingFeed<CycleTwoStack, 0> toC0{cycle.c};
+	RingFeed<CycleTwoStack, 1> toC1{cycle.c};
+
+	cycle.abOne.DeliverToA(toA0);
+	cycle.abOne.DeliverToB(toB0);
+	cycle.abTwo.DeliverToA(toA1);
+	cycle.abTwo.DeliverToB(toB1);
+	cycle.bc.DeliverToA(toB2);
+	cycle.bc.DeliverToB(toC0);
+	cycle.ca.DeliverToA(toC1);
+	cycle.ca.DeliverToB(toA2);
+
+	cycle.a.Process();
+	cycle.b.Process();
+	cycle.c.Process();
+}
+
+
+void CycleRounds(Cycle& cycle, std::size_t rounds) {
+	for (std::size_t round = 0; round < rounds; round++) {
+		CycleRound(cycle);
+	}
+}
+
+
 // Hands every wire's packets to the port at its far end, then runs the three nodes once.
 void RingRound(Ring& ring) {
 	RingFeed<RingStack, 0> toA0{ring.a};
@@ -222,10 +313,38 @@ void TestBroadcastAtCountZeroIsDeliveredOnceAndEnds() {
 }
 
 
+// A packet from outside the cycle enters at A with count 2. A is not the destination, so it forwards the packet to its other two
+// ports; B, on three ports, forwards its copy to its other two ports; C, on two ports, forwards its copy to its other port. The three
+// copies that reach count 0 are not for a node and cannot be forwarded, so each ends as one layerError at the node it reached: A, B
+// and C count one each, and nothing is delivered. The run ends there: two more rounds move nothing.
+void TestFourLinkCycleMultipliesCopiesUpToTheCount() {
+	ResetRingState();
+	Cycle cycle;
+	cycle.Address();
+
+	// Flags 0, count 2, dst 07, src 09 (outside the cycle), payload 55.
+	const std::array<uint8, 5> packet{0x00, 0x02, 0x07, 0x09, 0x55};
+	cycle.a.FeedPacket<0>(packet);
+	CycleRounds(cycle, 4);
+
+	SIM_EXPECT(ringDelivered == 0);
+	SIM_EXPECT(cycle.a.Drops().layerError == 1);
+	SIM_EXPECT(cycle.b.Drops().layerError == 1);
+	SIM_EXPECT(cycle.c.Drops().layerError == 1);
+
+	CycleRounds(cycle, 2);
+	SIM_EXPECT(ringDelivered == 0);
+	SIM_EXPECT(cycle.a.Drops().layerError == 1);
+	SIM_EXPECT(cycle.b.Drops().layerError == 1);
+	SIM_EXPECT(cycle.c.Drops().layerError == 1);
+}
+
+
 int main() {
 	TestOwnSendFloodsBothWaysAndEndsAtCountZero();
 	TestAnInjectedPacketEndsOnceAtCountZero();
 	TestMaskAtCountZeroIsDeliveredOnceAndEnds();
 	TestBroadcastAtCountZeroIsDeliveredOnceAndEnds();
+	TestFourLinkCycleMultipliesCopiesUpToTheCount();
 	return SimFinish("TestVubRing");
 }
