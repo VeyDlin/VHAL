@@ -113,7 +113,11 @@ AI2C(i2c_port_num_t port, int sda, int scl);
 
 ## STM32 G4 Port
 
-`AI2C` is `I2CAdapterG4` (`Periphery/Adapter/Port/STM32/G4/I2CAdapterG4.h`), on the I2C v2 IP (the same IP as G0). `HandleType` is `I2C_TypeDef`. The port is slave only: the master operations (`Read`, `Write`, `*ByteArray`, `CheckDevice`, `Scan`) return `ResultStatus::notSupported`.
+`AI2C` is `I2CAdapterG4` (`Periphery/Adapter/Port/STM32/G4/I2CAdapterG4.h`), on the I2C v2 IP (the same IP as G0). `HandleType` is `I2C_TypeDef`. The port is slave only: the master operations (`Read`, `Write`, `*ByteArray`, `CheckDevice`, `Scan`) return `ResultStatus::notSupported`. The register code is shared with the G0 port in `Periphery/Adapter/Port/STM32/Common/I2CV2.h`.
+
+## STM32 G0 Port
+
+`AI2C` is `I2CAdapterG0` (`Periphery/Adapter/Port/STM32/G0/I2CAdapterG0.h`). The slave is the same as the G4 port's, from the shared `Common/I2CV2.h`, and the slave listen, the callbacks and the error abort below apply to it too. The port is slave only, as the G4 port is.
 
 - Slave listen: `SetSlaveLiisten(true)` enables the own address (`Parameters::slaveAddress`, 7-bit), the address, NACK, error and STOP interrupts. Clock stretching follows `clockStretching` and is enabled by default.
 - Callbacks run from the interrupt, in this order for one transaction:
