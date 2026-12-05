@@ -29,7 +29,7 @@ typedef struct {
 	W1CRegister SR;
 	volatile uint32_t CR;
 	W1CRegister ECCR;
-	volatile uint32_t RESERVED;
+	volatile uint32_t RESERVED1;
 	volatile uint32_t OPTR;
 } FLASH_TypeDef;
 
@@ -67,7 +67,6 @@ inline uint32_t FakeFlashSizeRegister = 0;
 #define FLASH_SR_RDERR (1UL << 14)
 #define FLASH_SR_OPTVERR (1UL << 15)
 #define FLASH_SR_BSY (1UL << 16)
-#define FLASH_SR_CFGBSY (1UL << 18)
 
 #define FLASH_CR_PG (1UL << 0)
 #define FLASH_CR_PER (1UL << 1)
