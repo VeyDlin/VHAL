@@ -1,6 +1,6 @@
 # Buffer
 
-Ring buffers and packet queues for embedded systems, built on the VHAL framework. Their elements are kept in a storage that the template parameter selects: an array inside the object, a pinned block of a heap, or memory the caller gives. Their access is chosen by a template parameter too: a critical section for each call, one producer and one consumer without a section, or a caller that serializes the calls itself.
+Ring buffers and packet queues for embedded systems, built on the VHAL framework. Their elements are kept in a storage that the template parameter selects: an array inside the object, a pinned block of a heap, or memory the caller gives. Their access is chosen by a template parameter too: a critical section for each call, one producer and one consumer without a section, a caller that serializes the calls itself, or one producer whose window overwrites its oldest element.
 
 ---
 
@@ -13,6 +13,7 @@ Ring buffers and packet queues for embedded systems, built on the VHAL framework
   - [Transactional Reads](#transactional-reads)
   - [Storage](#storage)
   - [Access Modes](#access-modes)
+  - [Overwrite Mode](#overwrite-mode)
   - [Ordering of a singleWriter Ring](#ordering-of-a-singlewriter-ring)
   - [Members by Mode](#members-by-mode)
   - [Pointer Lifetime](#pointer-lifetime)
@@ -47,11 +48,11 @@ if (result.IsOk()) {
 ## RingBuffer
 
 ```cpp
-template<typename ElementType, uint16 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked, RingMarks Marks = RingMarks::none>
+template<typename ElementType, uint32 BufferSize, typename Policy = Memory::Inside, RingAccess Access = RingAccess::locked, RingMarks Marks = RingMarks::none>
 class RingBuffer;
 ```
 
-A fixed-capacity circular (ring) buffer of `BufferSize` elements. When full, `Push` returns `ResultStatus::filled` rather than overwriting old data. With `Marks = RingMarks::transactional` the ring supports transactional reads via `MarkRead` / `CommitReads` / `RollbackReads`, which let you peek at data and only remove it once processing succeeds. A ring with `RingMarks::none`, the default, has none of these members.
+A fixed-capacity circular (ring) buffer of `BufferSize` elements. In every mode but `singleWriterOverwrite`, when full, `Push` returns `ResultStatus::filled` rather than overwriting old data. With `Marks = RingMarks::transactional` the ring supports transactional reads via `MarkRead` / `CommitReads` / `RollbackReads`, which let you peek at data and only remove it once processing succeeds. A ring with `RingMarks::none`, the default, has none of these members.
 
 `Policy` is the storage policy of the ring (see [Storage](#storage)). It defaults to `Memory::Inside`, so `RingBuffer<T, N>` keeps the elements in the object. `Access` is the access mode (see [Access Modes](#access-modes)). It defaults to `RingAccess::locked`.
 
@@ -172,7 +173,7 @@ RingBuffer<uint8, 256, Memory::External> given{std::span<uint8>(dmaBuffer)};
 ```
 
 - `FromHeap` takes its block when the ring is constructed and releases it when the ring is destroyed. The heap must be a static object, and it must be constructed before the ring. A debug build asserts this. A ring that is a static object in another translation unit is built on first use (a function-local static), so the heap exists by then.
-- `External` needs a span of at least as many elements as the ring's storage: `BufferSize` in locked and callerLocked mode, and `BufferSize + 1` in singleWriter mode, which keeps one slot empty for its indexes. A shorter span leaves the ring not ready.
+- `External` needs a span of at least as many elements as the ring's storage: `BufferSize` in locked, callerLocked and singleWriterOverwrite mode, and `BufferSize + 1` in singleWriter mode, which keeps one slot empty for its indexes. A shorter span leaves the ring not ready.
 - A ring that is not ready refuses its writes: `Push` returns `ResultStatus::notReady` and the bulk `Push` returns 0. `Size()` stays 0, and `Pop` and `Peek` return empty.
 - The policy changes only where the elements are. The operations and the transactional reads are the same for every policy.
 
@@ -190,6 +191,7 @@ Memory costs of the locked mode, measured on Cortex-M0+ and M4 with a ring of 16
 |---|---|---|---|---|---|
 | `RingAccess::locked` (default) | any context, any member | one per call, and one for a whole bulk copy | none needed | `BufferSize` elements | several writers, such as a task and an interrupt that both push |
 | `RingAccess::singleWriter` | one producer calls `Push`; one consumer calls every other member | none | release store after the data, acquire load of the other index | `BufferSize + 1` elements | an interrupt that produces and a main loop that consumes |
+| `RingAccess::singleWriterOverwrite` | one producer calls `Push`; one consumer calls `Newest` | none | release store after the element, acquire load of the write count | `BufferSize` elements | an interrupt that keeps the newest samples and a main loop that reads the window |
 | `RingAccess::callerLocked` | the caller makes sure one call runs at a time | none | none | `BufferSize` elements | one thread, or a caller that already holds a section |
 
 A singleWriter ring takes no critical section, so the producer may be an interrupt that runs while the consumer is in the middle of a call. Each index is written by one context only, and the release and acquire orders make the data of an element visible before the index that publishes it. A callerLocked ring keeps the read index and the count that a locked ring keeps, with no critical section and no barrier.
@@ -216,12 +218,44 @@ ring.Drop(ring.Size()); // returns 2
 The mode that fits a case:
 
 - An interrupt produces and the main loop consumes: `singleWriter`.
+- An interrupt keeps the newest samples and the main loop reads the window: `singleWriterOverwrite`.
 - One thread uses the ring, or a layer that already holds a critical section calls it: `callerLocked`.
 - Several contexts push to the same ring: `locked`.
 
+### Overwrite Mode
+
+`RingAccess::singleWriterOverwrite` is a window of the newest `BufferSize` elements. One producer context calls `Push`, which writes at the oldest place of the window: before the ring is full that place has never been written, and afterwards it holds the element that leaves the window. A push never returns `filled`, so the window always advances. One consumer context calls `Newest(index)`, where `0` is the newest element and `BufferSize - 1` is the oldest place of the window.
+
+The mode keeps one 32-bit write count and a mask, so its storage holds exactly `BufferSize` elements. The capacity is a power of two and may pass the 16-bit indexes of the other modes: the count runs over the whole `uint32` range, and the low bits of the count are the slot. A capacity above 65535, such as the 131072 samples of a large FFT, is allowed. `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `Clear`, `Pop`, `Drop`, `Front`, `Peek` and the indexed reads of the oldest element are not offered. `Newest` returns the element by value: the writer can overwrite the slot while the reader reads it, so a pointer or reference would not stay valid.
+
+```cpp
+// 256 newest samples from an interrupt, read as a window by the main loop.
+RingBuffer<float, 256, Memory::Inside, RingAccess::singleWriterOverwrite> window;
+
+// Interrupt context: after 256 pushes, each push replaces the oldest sample.
+window.Push(static_cast<float>(1.0f));
+window.Push(static_cast<float>(2.0f));
+
+// Main loop: 0 is the newest sample; the places before the first pushes read zero.
+float newest = window.Newest(0);    // 2.0f
+float oldest = window.Newest(255);  // 0.0f, nothing has been written there yet
+```
+
+A fresh ring reads every unwritten place as zero, so a window that is not full yet is silence followed by the pushed samples. A ring that has been reused or moved into keeps the elements that were left in its storage; construct a fresh ring when the zero fill matters.
+
+The concurrency contract of the mode:
+
+- There is one writer and one reader. `Push` is called by the writer only, and `Newest` by the reader only.
+- `Push` stores the element with a relaxed atomic store, then publishes the next write count with a release store. `Newest` loads the count with an acquire load, then the element with a relaxed atomic load. An element is always read whole, never as a mix of two.
+- The count is 32 bits and wraps at 2^32. The capacity is a power of two, so the slot after the wrap continues the window.
+- The reader loads the count once per `Newest` call, so the window can be mixed while it is written. An element is at most `K` places newer than its place in the window when the read began, where `K` is the number of pushes during the read; it is never older. Neighbours can then repeat or skip across the seam.
+- For an exact window, the reader masks the writer's interrupt for the whole read.
+
+An element type of the mode is trivially copyable and at most 32 bits, so one slot access is one bus access. The capacity must be a power of two; a static assertion refuses other sizes. `Memory::External` needs exactly `BufferSize` elements, even above 65535.
+
 ### Ordering of a singleWriter Ring
 
-A singleWriter ring publishes each index after the data it covers, and reads the other context's index before it reads the data. The port decides the form of these orderings with its declaration of the core count. A port that defines `VHAL_SINGLE_CORE` in its `Platform.h` has one core: the compiler keeps the accesses in order with `std::atomic_signal_fence` and relaxed accesses, and no barrier instruction is emitted. Any other port uses a release store and an acquire load.
+A singleWriter ring and a singleWriterOverwrite ring publish each index after the data it covers, and read the other context's index before they read the data. The port decides the form of these orderings with its declaration of the core count. A port that defines `VHAL_SINGLE_CORE` in its `Platform.h` has one core: the compiler keeps the accesses in order with `std::atomic_signal_fence` and relaxed accesses, and no barrier instruction is emitted. Any other port uses a release store and an acquire load.
 
 | Port | Defines `VHAL_SINGLE_CORE` |
 |---|---|
@@ -241,21 +275,24 @@ The multi-core form adds two barrier instructions of 4 bytes each to each operat
 
 ### Members by Mode
 
-| Member | `locked` | `singleWriter` | `callerLocked` |
-|---|---|---|---|
-| `Push` (all forms, `TryPush` included) | any context | producer only | caller serializes |
-| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | caller serializes |
-| `Front()` and `Peek(index)`, returning `const` pointers | any context | consumer only | caller serializes |
-| `Front()` and `Peek(index)`, returning mutable pointers | the caller holds the section | not offered | caller serializes |
-| `Emplace(fill)` | any context | not offered | caller serializes |
-| `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `MaxSize` | any context | a snapshot of both indexes | caller serializes |
-| `Clear` | any context | not offered: a compile error that names `Drop` | caller serializes |
+| Member | `locked` | `singleWriter` | `singleWriterOverwrite` | `callerLocked` |
+|---|---|---|---|---|
+| `Push` (all forms, `TryPush` included) | any context | producer only | producer only; the element forms overwrite the oldest element | caller serializes |
+| `Pop()`, `Pop(span)`, `TryPop`, `Peek()`, `operator[]`, `PeekMultiple`, `Drop`, `MarkRead`, `CommitReads`, `RollbackReads`, `GetUncommittedCount` | any context | consumer only | not offered | caller serializes |
+| `Front()` and `Peek(index)`, returning `const` pointers | any context | consumer only | not offered: `Newest(index)` returns a copy | caller serializes |
+| `Newest(index)` | not offered | not offered | consumer only | not offered |
+| `Front()` and `Peek(index)`, returning mutable pointers | the caller holds the section | not offered | not offered | caller serializes |
+| `Emplace(fill)` | any context | not offered | not offered | caller serializes |
+| `Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`, `MaxSize` | any context | a snapshot of both indexes | `MaxSize` only: the mode keeps no count, and its capacity may pass 65535 | caller serializes |
+| `Clear` | any context | not offered: a compile error that names `Drop` | not offered: a compile error that names the mode | caller serializes |
 
-`Front()` and `Peek(index)` are offered in every mode. In singleWriter mode they return `const` pointers only. In locked and callerLocked modes they also return mutable pointers, so the element can be changed in the storage. `Drop(count)` removes up to `count` of the oldest elements and returns how many, in every mode.
+`Front()` and `Peek(index)` are offered in every mode but `singleWriterOverwrite`. In singleWriter mode they return `const` pointers only. In locked and callerLocked modes they also return mutable pointers, so the element can be changed in the storage. `Drop(count)` removes up to `count` of the oldest elements and returns how many, in every mode but `singleWriterOverwrite`.
+
+`Newest(index)` is offered in the singleWriterOverwrite mode. It returns the element at `index` from the newest (`0` is the newest), copied out of the storage. The index and the capacity are 32-bit values, and the capacity must be a power of two. `Push(span)` is not offered in that mode either: a bulk push would overwrite more of the window than the caller holds.
 
 `Emplace(fill)` is offered in locked and callerLocked modes. It calls `fill` with the free slot and publishes the slot when `fill` returns, so the producer builds the element in place. It returns `filled` when the ring is full, and `fill` is not called then. `fill` runs inside the critical section of a locked ring, so it must not call the ring.
 
-A call of a member that a mode does not offer is a compile error. The error names the reason, such as `RingBuffer::Clear is not offered in singleWriter mode`. Two refusals print the compiler's own messages: a mutable `Front()` in singleWriter mode fails with `error: invalid conversion from 'const unsigned char*' to 'uint8*' {aka 'unsigned char*'} [-fpermissive]`, and `Emplace` in singleWriter mode fails with `error: no matching function for call to 'RingBuffer<...>::Emplace(...)'` followed by `note: constraints not satisfied`.
+A call of a member that a mode does not offer is a compile error. The error names the reason, such as `RingBuffer::Clear is not offered in singleWriter mode`. The refusals print the compiler's own messages: a mutable `Front()` in singleWriter mode fails with `error: invalid conversion from 'const unsigned char*' to 'uint8*' {aka 'unsigned char*'} [-fpermissive]`, and `Emplace` in singleWriter mode fails with `error: no matching function for call to 'RingBuffer<...>::Emplace(...)'` followed by `note: constraints not satisfied`. In singleWriterOverwrite mode the members that read or remove the oldest element, or report a count, fail with `note: constraints not satisfied`; `Clear` fails with `error: static assertion failed: RingBuffer::Clear is not offered in singleWriterOverwrite mode: the writer keeps the newest elements`. `Newest` in another mode fails with `error: static assertion failed: RingBuffer::Newest is not offered in a ring that does not overwrite the oldest element`, and a capacity that is not a power of two fails with `error: static assertion failed: A singleWriterOverwrite RingBuffer needs a power-of-two capacity: its write count is masked into the slots`.
 
 ### Pointer Lifetime
 
@@ -263,35 +300,41 @@ A call of a member that a mode does not offer is a compile error. The error name
 
 In locked mode the caller makes sure that no other context pops or drops the element while the pointer is in use: either one consumer context runs, or the caller holds a critical section. A producer never moves an element, so a push does not invalidate the pointer.
 
+The singleWriterOverwrite mode offers no pointer: the writer can overwrite the place while the reader reads it, so `Newest(index)` returns a copy instead. A copy is one whole element and never a mix of two.
+
 ### Cost of the Modes
 
-Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror`, once per optimisation and per CPU (the Cortex-M4 with `-mfpu=fpv4-sp-d16 -mfloat-abi=hard`), with the single-core form of a singleWriter ring. The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
+Each operation is measured as its own function. The function takes the ring by reference, is `noinline`, and makes one call of the operation: `Push(value)`, `Front()` with `Drop(1)` when a front exists, `Pop()`, or `TryPop(out)`; the singleWriterOverwrite rows add `TryPush(value)` and `Newest(index)`. The figure is the text of the function in its object file, with the functions it calls out of line, and the stubbed critical section of a port left out. The object is built with `-std=c++23 -mthumb -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra -Werror`, once per optimisation and per CPU (the Cortex-M4 with `-mfpu=fpv4-sp-d16 -mfloat-abi=hard`), with the single-core form of the cursors, by arm-none-eabi-g++ 15.2.1 (Arm GNU Toolchain 15.2.Rel1). The figures are bytes of text only: a ring's RAM is the storage and the indexes, shown in the size table of the module.
 
 Each cell is the text in bytes of the operation of the ring, as the method above measures it. The method is not a test of the repository: the size table of the module (`.test/size/Size.cmake`) measures whole programs of a ring of 64 bytes, and its rows do not give these figures.
 
 | Mode | Operation | Cortex-M0+ `-Os` | Cortex-M4 `-Os` | Cortex-M0+ `-O2` | Cortex-M4 `-O2` |
 |---|---|---:|---:|---:|---:|
-| `locked`, `callerLocked` | `Push(value)` | 28 | 28 | 32 | 32 |
-| `locked`, `callerLocked` | `Front()` and `Drop(1)` | 32 | 32 | 40 | 32 |
-| `locked`, `callerLocked` | `Pop()` | 34 | 32 | 36 | 32 |
-| `locked`, `callerLocked` | `TryPop(out)` | 32 | 32 | 40 | 32 |
-| `singleWriter` | `Push(value)` | 34 | 34 | 40 | 40 |
-| `singleWriter` | `Front()` and `Drop(1)` | 66 | 62 | 88 | 64 |
-| `singleWriter` | `Pop()` | 34 | 36 | 40 | 40 |
-| `singleWriter` | `TryPop(out)` | 34 | 36 | 40 | 40 |
+| `locked`, `callerLocked` | `Push(value)` | 26 | 26 | 26 | 26 |
+| `locked`, `callerLocked` | `Front()` and `Drop(1)` | 30 | 30 | 34 | 26 |
+| `locked`, `callerLocked` | `Pop()` | 32 | 30 | 32 | 26 |
+| `locked`, `callerLocked` | `TryPop(out)` | 34 | 34 | 36 | 38 |
+| `singleWriter` | `Push(value)` | 32 | 32 | 36 | 34 |
+| `singleWriter` | `Front()` and `Drop(1)` | 64 | 60 | 82 | 60 |
+| `singleWriter` | `Pop()` | 32 | 34 | 36 | 34 |
+| `singleWriter` | `TryPop(out)` | 38 | 36 | 38 | 36 |
+| `singleWriterOverwrite` | `Push(value)` | 14 | 18 | 16 | 16 |
+| `singleWriterOverwrite` | `Newest(index)` | 18 | 18 | 18 | 18 |
+| `singleWriterOverwrite` | `TryPush(value)` | 16 | 20 | 18 | 18 |
 
-`Pop()` returns a `Result<uint8>`, so its cells carry the cost of that return. `locked` and `callerLocked` have the same figures, because the critical section is the only difference between them and a stubbed section is empty. The singleWriter `Front()` and `Drop(1)` is the largest operation of the table in every build.
+`Pop()` returns a `Result<uint8>`, so its cells carry the cost of that return. `locked` and `callerLocked` have the same figures, because the critical section is the only difference between them and a stubbed section is empty. The singleWriter `Front()` and `Drop(1)` is the largest operation of the table in every build. The singleWriterOverwrite mode's `Push(value)` and `Newest(index)` are measured by the module's whole-program size rows, not by this table.
 
 ### RingBuffer API Reference
 
-The last four rows exist only in a ring with `RingMarks::transactional`.
+The last four rows exist only in a ring with `RingMarks::transactional`. The members that remove the oldest element (`Pop`, `Pop(span)`, `TryPop`, `Drop`), the members that look at it (`Front`, `Peek`, `operator[]`, `PeekMultiple`) and the count members (`Size`, `IsFull`, `IsEmpty`, `GetFreeSpace`) are not offered in singleWriterOverwrite mode, which offers `Newest`.
 
 | Method | Return | Description |
 |---|---|---|
-| `Push(const ElementType&)` | `ResultStatus` | Push element by const reference; the element is copied once, into its slot. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. |
+| `Push(const ElementType&)` | `ResultStatus` | Push element by const reference; the element is copied once, into its slot. Returns `ResultStatus::filled` if full, `ResultStatus::notReady` if the storage is not ready. In singleWriterOverwrite mode a full ring overwrites the oldest element and returns `ok`. |
 | `Push(const ElementType*)` | `ResultStatus` | Push element by pointer. Returns `ResultStatus::error` if null, `ResultStatus::notReady` if the storage is not ready. |
-| `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). |
-| `TryPush(const ElementType&)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. |
+| `Push(std::span<const ElementType>)` | `uint16` | Push as many elements as fit. Returns the count pushed (0 if the storage is not ready). Not offered in singleWriterOverwrite mode. |
+| `TryPush(const ElementType&)` | `bool` | Push one element. Returns false when the ring is full or not ready. Inline. In singleWriterOverwrite mode it returns false only when the storage is not ready. |
+| `Newest(index)` | `ElementType` | The element at `index` from the newest (`0` is the newest), copied out of the storage. The index is 32-bit. SingleWriterOverwrite only. |
 | `Emplace(fill)` | `ResultStatus` | Build the element in its free slot: `fill` receives an `ElementType&`, and the slot is published when it returns. Returns `ResultStatus::filled` if full (`fill` is not called), `ResultStatus::notReady` if the storage is not ready. Locked and callerLocked only. See [Members by Mode](#members-by-mode). |
 | `Pop()` | `Result<ElementType>` | Remove and return the oldest element. Returns `ResultStatus::empty` if empty, and `ResultStatus::busy` (nothing removed) while elements are marked by `MarkRead`; call `CommitReads` or `RollbackReads` first. |
 | `Pop(std::span<ElementType>)` | `uint16` | Remove up to `out.size()` oldest elements into `out`. Returns the count, 0 while elements are marked. |
@@ -307,7 +350,7 @@ The last four rows exist only in a ring with `RingMarks::transactional`.
 | `IsFull()` | `bool` | True if buffer is at capacity. |
 | `IsEmpty()` | `bool` | True if buffer has no elements. |
 | `Size()` | `uint16` | Current number of elements. |
-| `MaxSize()` | `uint16` | Buffer capacity (template parameter). |
+| `MaxSize()` | `uint32` | Buffer capacity (template parameter). |
 | `GetFreeSpace()` | `uint16` | Number of elements that can still be pushed. |
 | `Ready()` | `bool` | Whether the storage has its memory: always for `Memory::Inside`, once the heap gave the block for `Memory::FromHeap`, and when the span holds the capacity for `Memory::External`. A ring that is not ready refuses its writes and holds no elements. |
 | `Clear()` | `void` | Remove all elements and marks. Not offered in singleWriter mode. |
@@ -325,7 +368,7 @@ template<std::size_t SlotBytes, uint16 Slots, typename Policy = Memory::Inside, 
 class PacketQueue;
 ```
 
-A queue of `Slots` packets. Each packet is at most `SlotBytes` bytes long, and each slot keeps the length of its packet and one flags byte. The length is a `uint8` when `SlotBytes` is 255 or less, and a `uint16` otherwise. The queue takes the same access modes and storage policies as a ring.
+A queue of `Slots` packets. Each packet is at most `SlotBytes` bytes long, and each slot keeps the length of its packet and one flags byte. The length is a `uint8` when `SlotBytes` is 255 or less, and a `uint16` otherwise. The queue takes the `locked`, `singleWriter` and `callerLocked` modes and the same storage policies as a ring; the `singleWriterOverwrite` window is a ring mode only.
 
 ```cpp
 PacketQueue<64, 8> packets; // up to 8 packets of 64 bytes
@@ -388,5 +431,7 @@ PacketQueue<64, 8, Memory::External, RingAccess::callerLocked> queue{
 A `locked` ring or queue takes `System::CriticalSection(true/false)` around each call, so it is safe to use from an interrupt or from a concurrent context in a bare-metal or RTOS environment. A bulk call holds one critical section for the whole copy.
 
 A `singleWriter` ring or queue is safe for one producer context and one consumer context, with no critical section. The producer is the only context that changes the head, and the consumer is the only context that changes the tail. The mode is not safe for more than one producer or more than one consumer.
+
+A `singleWriterOverwrite` ring is safe for one producer context and one consumer context, with no critical section. The producer is the only context that changes the write index, and it overwrites the oldest place of the window when the window is full. The consumer reads whole elements with `Newest`. The window can be mixed while it is written, and a reader that needs an exact window masks the producer's interrupt. The mode is not safe for more than one producer or more than one consumer.
 
 A `callerLocked` ring or queue takes no critical section. The caller is responsible for serializing every call, for example by holding its own section or by running in one thread.

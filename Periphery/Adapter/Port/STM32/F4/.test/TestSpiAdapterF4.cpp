@@ -131,6 +131,41 @@ void TestBlockingMasterReadRunsClock() {
 
 
 
+// A clock change calls SetParameters again on the enabled instance. LL_SPI_Init accepts only a disabled instance, so the adapter
+// must disable it first; otherwise the second call returns error and the clock never changes.
+void TestSetParametersTwiceChangesTheClock() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	SPIAdapterF4::Parameters parameters;
+	parameters.maxSpeedHz = 1'000'000;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
+
+	parameters.maxSpeedHz = 2'000'000;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
+}
+
+
+
+// A write leaves the last received byte in the receive register. The read that follows must discard it; otherwise the first read
+// byte is the write phase's byte and every byte is shifted. The PSRAM ID read is a command/address write and then a three-byte read.
+void TestWritePhaseByteIsDroppedBeforeRead() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	simSpiRxQueue = { 0xA0, 0xA1, 0xA2, 0xA3, 0x11, 0x22, 0x33 };
+	uint8 header[4] = { 0x9F, 0x00, 0x00, 0x00 };
+	uint8 id[3] = { 0, 0, 0 };
+
+	EXPECT(adapter.WriteArray<uint8>(header, 4) == ResultStatus::ok);
+	EXPECT(adapter.ReadArray<uint8>(id, 3) == ResultStatus::ok);
+	EXPECT_EQ(id[0], 0x11);
+	EXPECT_EQ(id[1], 0x22);
+	EXPECT_EQ(id[2], 0x33);
+}
+
+
+
 // The adapter in slave mode, which only receives when the master clocks a byte in. The test sets the mode through this subclass.
 class SlaveAdapter : public SPIAdapterF4 {
 public:
@@ -240,6 +275,8 @@ int main() {
 	TestOverrunDuringReadIsReported();
 	TestSizesAboveSixteenBitsAreRefused();
 	TestBlockingMasterReadRunsClock();
+	TestSetParametersTwiceChangesTheClock();
+	TestWritePhaseByteIsDroppedBeforeRead();
 	TestSlaveReadTimesOutWithoutMasterClock();
 	TestAbortWaitForIdleBusTimesOut();
 	TestSingleReadClocksOneByte();

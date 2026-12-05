@@ -32,6 +32,22 @@ void ConsumerDropsInSingleWriter() {
 }
 
 
+void OverwriteWindow() {
+	// 256 newest samples from an interrupt, read as a window by the main loop.
+	RingBuffer<float, 256, Memory::Inside, RingAccess::singleWriterOverwrite> window;
+
+	// Interrupt context: after 256 pushes, each push replaces the oldest sample.
+	window.Push(static_cast<float>(1.0f));
+	window.Push(static_cast<float>(2.0f));
+
+	// Main loop: 0 is the newest sample; the places before the first pushes read zero.
+	float newest = window.Newest(0);    // 2.0f
+	float oldest = window.Newest(255);  // 0.0f, nothing has been written there yet
+	VHAL_CHECK(newest == 2.0f);
+	VHAL_CHECK(oldest == 0.0f);
+}
+
+
 void LookAndDrop() {
 	RingBuffer<uint8, 8, Memory::Inside, RingAccess::callerLocked> ring;
 	ring.Push(static_cast<uint8>(1));
@@ -110,6 +126,7 @@ void PacketQueueExternal() {
 int main() {
 	ReceiveInterruptAndMainLoop();
 	ConsumerDropsInSingleWriter();
+	OverwriteWindow();
 	LookAndDrop();
 	ExternalNeedsOneSlotMore();
 	PacketQueueBasics();

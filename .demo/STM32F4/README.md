@@ -80,6 +80,40 @@ key
 key released
 ```
 
+## PSRAM test build
+
+A second target, `USBCdcPsramF411`, adds the `psram` console command and the SPI1 pins. The default target above does not compile
+that code, and its command set is unchanged.
+
+| Signal | Pin | Notes |
+|--------|-----|-------|
+| PSRAM CS | PA4 | GPIO output, software chip select |
+| PSRAM SCK | PA5 | SPI1, AF5 |
+| PSRAM MISO | PA6 | SPI1, AF5 |
+| PSRAM MOSI | PA7 | SPI1, AF5 |
+
+The bus runs at 24 MHz (APB2 96 MHz / 4), the fastest clock at or below the PSRAM's 33 MHz Read ID limit. The command first prints
+the clock, the SPI1 CR1 and SR registers, and two direct `9Fh` ID reads (24 MHz and 6 MHz, prescaler /16); it then prints Init's
+status and, on a failure, the raw bytes Init read. Each step prints its status and the command continues after a failure, so one
+run shows the raw reads, Init's status and the pattern. On success it prints the ID, the capacity and the full EID (a separate
+Identify at 8 us), writes and reads a 4 KiB pattern at `0x3F0` across the 1 KiB page edges and 256 bytes at `0x7FFF00`, and prints
+PASS or FAIL with the first mismatch. The Init ID window and the pattern use the default 3 us CE# bound. The PSRAM build's console
+transmit ring is 512 bytes, so this diagnostic reply fits.
+
+Build:
+
+```sh
+cmake --preset RelSpeed -B build/RelSpeed
+cmake --build build/RelSpeed --target USBCdcPsramF411 -j 2
+```
+
+The output is `build/RelSpeed/USBCdcPsramF411.elf`, with 89,252 bytes of flash and 12,456 bytes of RAM in the RelSpeed build. Flash
+it with the same ST-Link command, naming that file:
+
+```sh
+openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpeed/USBCdcPsramF411.elf verify reset exit"
+```
+
 ## Build
 
 Both presets build with `arm-none-eabi-g++`. Run from this folder:
@@ -109,3 +143,4 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpee
 - `BSP/`: the clocks, the pins, the interrupts, the unique ID, the LED and the key. `BSP/IRQ/` has the SysTick and OTG FS handlers.
 - `Application/DemoUSBCdc/`: the console. `Descriptors/CdcDescriptors.h` has the device and configuration descriptors and
   their compile-time checks. `Console/CdcPrint.h` is the print over the port, with the TX ring size and its reason.
+- `Application/DemoPsram/`: the `psram` command and its SPI1 setup, built only into `USBCdcPsramF411`.

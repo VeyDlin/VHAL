@@ -124,6 +124,7 @@ inline void LL_SPI_ClearFlag_MODF(SPI_TypeDef *spi) {
 }
 
 inline void LL_SPI_Enable(SPI_TypeDef *spi) { spi->CR1 |= SPI_CR1_SPE; }
+inline void LL_SPI_Disable(SPI_TypeDef *spi) { spi->CR1 &= ~SPI_CR1_SPE; }
 inline uint32 LL_SPI_IsEnabled(SPI_TypeDef *spi) { return (spi->CR1 & SPI_CR1_SPE) != 0; }
 
 inline void LL_SPI_EnableIT_ERR(SPI_TypeDef *spi) { spi->CR2 |= SPI_CR2_ERRIE; }
@@ -146,7 +147,12 @@ inline uint32 LL_SPI_IsActiveFlag_RXNE(SPI_TypeDef *spi) { SimStepTick(); return
 // The transmitter is always empty in the model: each write is accepted at once.
 inline uint32 LL_SPI_IsActiveFlag_TXE(SPI_TypeDef *) { SimStepTick(); return 1; }
 
-inline ErrorStatus LL_SPI_Init(SPI_TypeDef *, LL_SPI_InitTypeDef *) {
+// The real LL_SPI_Init accepts only a disabled instance; an enabled one returns ERROR without changing the configuration.
+inline ErrorStatus LL_SPI_Init(SPI_TypeDef *spi, LL_SPI_InitTypeDef *) {
+	if (LL_SPI_IsEnabled(spi)) {
+		return ERROR;
+	}
+
 	return SUCCESS;
 }
 
