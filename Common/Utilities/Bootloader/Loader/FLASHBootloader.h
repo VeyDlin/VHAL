@@ -185,18 +185,7 @@ protected:
 
 
     virtual ResultStatus OnReadMemory(uint32 address, std::span<uint8> data) override {
-        // One byte per call: the adapter is asked for each byte, as it always was.
-        for (size_t i = 0; i < data.size(); i++) {
-            ResultStatus status = flashAdapter.Read(
-                reinterpret_cast<const uint8*>(address + i),
-                data.subspan(i, 1)
-            );
-            if (status != ResultStatus::ok) {
-                return status;
-            }
-        }
-
-        return ResultStatus::ok;
+        return flashAdapter.Read(reinterpret_cast<const uint8*>(address), data);
     }
     
     
