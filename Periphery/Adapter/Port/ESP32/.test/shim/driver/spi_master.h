@@ -143,7 +143,7 @@ inline SpiMasterModel spiMasterModel;
 
 // Clears every model record. A test calls it before it builds an adapter.
 inline void ResetSpiMasterModel() {
-	spiMasterModel = {};
+	spiMasterModel = SpiMasterModel{};
 }
 
 
@@ -252,7 +252,7 @@ inline esp_err_t spi_bus_free(spi_host_device_t host_id) {
 		return ESP_ERR_INVALID_ARG;
 	}
 
-	spiMasterModel.hosts[static_cast<size_t>(host_id)] = {};
+	spiMasterModel.hosts[static_cast<size_t>(host_id)] = SpiModelHost{};
 	return ESP_OK;
 }
 

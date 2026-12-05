@@ -155,9 +155,8 @@ void TestSingleWriteReadIsOneWindow() {
 }
 
 
-// Characterisation: with the driver chip select, a Continuous window of two writes is two windows today. This is the defect
-// of issue #104, recorded as it stands; the port change turns this test into one window.
-void TestContinuousTwoWritesSplitToday() {
+// A Continuous window of two writes is one chip-select window.
+void TestContinuousTwoWritesAreOneWindow() {
 	ResetSpiMasterModel();
 	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
 	SetUpAdapter(spi);
@@ -169,13 +168,123 @@ void TestContinuousTwoWritesSplitToday() {
 	SPI_TRUE(spi.WriteArray(second, 3) == ResultStatus::ok);
 	spi.Continuous(false);
 
-	SPI_TRUE(spiMasterModel.windows.size() == 2);
-	if (spiMasterModel.windows.size() == 2) {
-		SPI_TRUE(spiMasterModel.windows[0].closed);
-		SPI_TRUE(spiMasterModel.windows[1].closed);
-		ExpectBytes(spiMasterModel.windows[0].txBytes, { 0xAA, 0xBB }, __LINE__);
-		ExpectBytes(spiMasterModel.windows[1].txBytes, { 0xCC, 0xDD, 0xEE }, __LINE__);
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		const SpiModelWindow& window = spiMasterModel.windows[0];
+		SPI_TRUE(window.closed);
+		ExpectBytes(window.txBytes, { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE }, __LINE__);
 	}
+}
+
+
+// The issue's case: two writes and one read between Continuous(true) and Continuous(false) are one window. A read clocks 0xFF
+// out of MOSI, and the scripted reply comes back inside the same window.
+void TestContinuousWriteWriteReadAreOneWindow() {
+	ResetSpiMasterModel();
+	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+	SetUpAdapter(spi);
+	spiMasterModel.readReply = { 0x5A };
+
+	uint8 first[2] = { 0xAA, 0xBB };
+	uint8 second[1] = { 0xCC };
+	uint8 value = 0;
+	spi.Continuous(true);
+	SPI_TRUE(spi.WriteArray(first, 2) == ResultStatus::ok);
+	SPI_TRUE(spi.WriteArray(second, 1) == ResultStatus::ok);
+	SPI_TRUE(spi.ReadArray(&value, 1) == ResultStatus::ok);
+	spi.Continuous(false);
+
+	SPI_TRUE(value == 0x5A);
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		const SpiModelWindow& window = spiMasterModel.windows[0];
+		SPI_TRUE(window.closed);
+		ExpectBytes(window.txBytes, { 0xAA, 0xBB, 0xCC, 0xFF }, __LINE__);
+		ExpectBytes(window.rxBytes, { 0x5A }, __LINE__);
+	}
+}
+
+
+// Opening the window acquires the bus and closing it releases the bus, even when no transfer runs in between.
+void TestContinuousAcquiresAndReleasesTheBus() {
+	ResetSpiMasterModel();
+	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+	SetUpAdapter(spi);
+
+	spi.Continuous(true);
+	SPI_TRUE(spiMasterModel.acquireCount == 1);
+	SPI_TRUE(spiMasterModel.hosts[SPI2_HOST].acquiring != nullptr);
+
+	spi.Continuous(false);
+	SPI_TRUE(spiMasterModel.releaseCount == 1);
+	SPI_TRUE(spiMasterModel.hosts[SPI2_HOST].acquiring == nullptr);
+}
+
+
+// BeginWriteBytes owns its window outside Continuous, so it is refused while the window is open.
+void TestBeginWriteInsideWindowIsBusy() {
+	ResetSpiMasterModel();
+	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+	SetUpAdapter(spi);
+
+	uint8 first[2] = { 0x11, 0x22 };
+	uint8 data[2] = { 0x33, 0x44 };
+	spi.Continuous(true);
+	SPI_TRUE(spi.WriteArray(first, 2) == ResultStatus::ok);
+	SPI_TRUE(spi.BeginWriteBytes(data, 2) == ResultStatus::busy);
+	spi.Continuous(false);
+
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		SPI_TRUE(spiMasterModel.windows[0].closed);
+		ExpectBytes(spiMasterModel.windows[0].txBytes, { 0x11, 0x22 }, __LINE__);
+	}
+}
+
+
+// The asynchronous calls assert CS for their own transfer, so they are refused while a window is open.
+void TestQueueAsyncInsideWindowIsBusy() {
+	ResetSpiMasterModel();
+	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+	SetUpAdapter(spi);
+
+	uint8 first[2] = { 0x11, 0x22 };
+	uint8 data[2] = { 0x33, 0x44 };
+	spi.Continuous(true);
+	SPI_TRUE(spi.WriteArray(first, 2) == ResultStatus::ok);
+	SPI_TRUE(spi.WriteArrayAsync(data, 2) == ResultStatus::busy);
+	spi.Continuous(false);
+
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		SPI_TRUE(spiMasterModel.windows[0].closed);
+		ExpectBytes(spiMasterModel.windows[0].txBytes, { 0x11, 0x22 }, __LINE__);
+	}
+}
+
+
+// Destroying an adapter closes its open window and releases the bus before the device is removed.
+void TestDeinitializeClosesWindow() {
+	ResetSpiMasterModel();
+	{
+		SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+		SetUpAdapter(spi);
+
+		uint8 data[2] = { 0x71, 0x72 };
+		spi.Continuous(true);
+		SPI_TRUE(spi.WriteArray(data, 2) == ResultStatus::ok);
+		SPI_TRUE(spiMasterModel.windows.size() == 1);
+		if (spiMasterModel.windows.size() == 1) {
+			SPI_TRUE(!spiMasterModel.windows[0].closed);
+		}
+	}
+
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		SPI_TRUE(spiMasterModel.windows[0].closed);
+	}
+	SPI_TRUE(spiMasterModel.releaseCount == 1);
+	SPI_TRUE(!spiMasterModel.removedWhileAcquired);
 }
 
 
@@ -246,7 +355,12 @@ int main() {
 	TestChunkedWriteIsOneWindow();
 	TestSingleReadIsOneWindow();
 	TestSingleWriteReadIsOneWindow();
-	TestContinuousTwoWritesSplitToday();
+	TestContinuousTwoWritesAreOneWindow();
+	TestContinuousWriteWriteReadAreOneWindow();
+	TestContinuousAcquiresAndReleasesTheBus();
+	TestBeginWriteInsideWindowIsBusy();
+	TestQueueAsyncInsideWindowIsBusy();
+	TestDeinitializeClosesWindow();
 	TestBeginWriteSingleTransferIsOneWindow();
 	TestBeginWriteSeveralTransfersAreOneWindow();
 	TestGpioChipSelectWindowHolds();
