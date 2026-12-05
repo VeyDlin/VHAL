@@ -32,7 +32,7 @@ A part's slow command can have a lower maximum clock than its fast read. `maxClo
 - A limit at or above the bus clock does not switch the clock.
 - The clock checked against the limit is the clock the adapter reports it set. A port whose nearest clock is above the limit returns `notSupported` before a byte is sent.
 - An adapter with no clock setter (`ClockHz` and `SetClock`), or a bus whose clock is not known (`ClockHz` returns 0), returns `notSupported` for a transaction with a limit, before a byte is sent.
-- `CanLimitClock()` is true exactly when the adapter has the clock setter, decided at compile time. A chip driver that sends limits checks it first; a driver that sends none (`maxClockHz` 0) runs on any bus, and then the bus clock is the caller's to set.
+- `CanLimitClock()` is true when the adapter has the clock setter and its `ClockHz()` is not 0. An adapter whose clock is unknown (0, as on the ESP32 port) cannot limit it, so it is treated as one with no setter. A chip driver that sends limits checks it first; a driver that sends none (`maxClockHz` 0) runs on any bus, and then the bus clock is the caller's to set.
 
 ```cpp
 #include <Drivers/Bus/FlashBus/SpiFlashBus.h>

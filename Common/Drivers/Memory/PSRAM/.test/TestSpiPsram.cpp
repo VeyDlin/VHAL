@@ -423,6 +423,75 @@ public:
 };
 
 
+// An adapter with a clock setter whose clock is unknown: ClockHz returns 0 (as the ESP32 port does), and SetClock forwards to the sim.
+class UnknownClockSim {
+private:
+	SimSpiPsram& inner;
+
+
+public:
+	explicit UnknownClockSim(SimSpiPsram& chip) : inner(chip) {
+	}
+
+
+	void Continuous(bool enable) {
+		inner.Continuous(enable);
+	}
+
+
+	template<typename DataType>
+	ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		return inner.WriteArray(buffer, size);
+	}
+
+
+	template<typename DataType>
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
+		return inner.ReadArray(buffer, size);
+	}
+
+
+	Result<uint32> SetClock(uint32 hz) {
+		return inner.SetClock(hz);
+	}
+
+
+	uint32 ClockHz() const {
+		return 0;
+	}
+};
+
+
+// A bus whose clock is unknown can set it but cannot report it, so it cannot limit the clock: no transfer carries a limit, and Init
+// works at 33 MHz and refuses 34 MHz before any command.
+void TestUnknownClockBus33And34() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(33'000'000, 3));
+	UnknownClockSim adapter(chip);
+	SpiFlashBus<UnknownClockSim> plain(adapter);
+	PSRAM_EQ(plain.CanLimitClock(), false);
+	RecordingBus bus(plain);
+	SpiPsram psram(bus, Config(33'000'000, 3));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(bus.LimitOf(0x9F), 0);
+	std::vector<uint8> data = Pattern(16);
+	PSRAM_EQ(psram.Write(0, data), ResultStatus::ok);
+	std::vector<uint8> readBack(16, 0);
+	PSRAM_EQ(psram.Read(0, readBack), ResultStatus::ok);
+	PSRAM_EQ(readBack == data, 1);
+	PSRAM_EQ(bus.LimitOf(0x02), 0);
+	PSRAM_NO_BREACH(chip);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram fast(Fixture(34'000'000, 3));
+	UnknownClockSim fastAdapter(fast);
+	SpiFlashBus<UnknownClockSim> fastPlain(fastAdapter);
+	SpiPsram refused(fastPlain, Config(34'000'000, 3));
+	PSRAM_EQ(refused.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(fast.Counters().commands, 0);
+}
+
+
 // A bus with no clock setter carries no limits: every transfer has maxClockHz 0, and the bus runs at the clock the caller set. Init
 // and a data transfer work at 33 MHz, the Read ID maximum, and Init refuses 34 MHz before any command.
 void TestNoSetterBusAt33And34() {
@@ -821,6 +890,7 @@ int main() {
 	TestDataClockIsConfigured();
 	TestSetterBusLimits();
 	TestNoSetterBusAt33And34();
+	TestUnknownClockBus33And34();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
 	TestInitNoPart();

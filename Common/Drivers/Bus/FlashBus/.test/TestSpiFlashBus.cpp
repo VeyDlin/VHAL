@@ -305,6 +305,7 @@ void TestChipIndexRefused() {
 // The bus reports single lines and no double data rate.
 void TestCapabilities() {
 	FakeSpiAdapter spi;
+	spi.clockHz = 84'000'000;
 	SpiFlashBus<FakeSpiAdapter> bus(spi);
 	FB_EQ(bus.MaxLines(), FlashLines::single);
 	FB_EQ(bus.SupportsDtr(), false);
@@ -525,6 +526,18 @@ void TestClockLimitRefusedWithoutSetter() {
 }
 
 
+// An adapter with a clock setter whose clock is unknown (ClockHz is 0) cannot limit the clock, so the bus says so. The default fake has
+// a clock of 0.
+void TestCanLimitClockNeedsKnownClock() {
+	FakeSpiAdapter spi;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+	FB_EQ(bus.CanLimitClock(), false);
+
+	spi.clockHz = 84'000'000;
+	FB_EQ(bus.CanLimitClock(), true);
+}
+
+
 // A bus whose clock is unknown (zero) cannot check a limit, so the transaction is refused before any byte is sent.
 void TestClockLimitRefusedWithUnknownClock() {
 	FakeSpiAdapter spi;
@@ -562,6 +575,7 @@ int main() {
 	TestClockLimitBelowPortRefused();
 	TestClockLimitRefusedWithoutSetter();
 	TestClockLimitRefusedWithUnknownClock();
+	TestCanLimitClockNeedsKnownClock();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSpiFlashBus: %d check(s) failed\n", failureCount);

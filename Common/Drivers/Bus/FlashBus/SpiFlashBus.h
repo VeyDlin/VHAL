@@ -60,9 +60,14 @@ public:
 	}
 
 
-	// The adapter's clock setter decides it, at compile time: an adapter with SetClock and ClockHz can limit the clock.
+	// An adapter with a clock setter can limit the clock only when it can report its clock. An adapter whose ClockHz is 0 (unknown,
+	// as on the ESP32 port) cannot check a limit, so it is treated as an adapter with no setter.
 	bool CanLimitClock() const override {
-		return SpiClockAdapter<Adapter>;
+		if constexpr (SpiClockAdapter<Adapter>) {
+			return adapter.ClockHz() != 0;
+		} else {
+			return false;
+		}
 	}
 
 
