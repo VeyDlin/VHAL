@@ -131,6 +131,8 @@ public:
 
 
 
+	// A read clocks the bus with MOSI held high: every byte received is accompanied by 0xFF on MOSI, because a master
+	// receives only while it clocks. A device that watches MOSI while it answers needs that level.
 	template <typename DataType>
 	inline Result<DataType> Read(uint32 size = 1) {
 		DataType data;
@@ -144,6 +146,7 @@ public:
 
 
 
+	// A read clocks 0xFF on MOSI for every received byte, as Read does.
 	template <typename DataType>
 	inline ResultStatus ReadArray(DataType* buffer, uint32 size) {
 		ChipSelect(true);

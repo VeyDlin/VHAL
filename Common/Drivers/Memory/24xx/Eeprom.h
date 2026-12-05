@@ -30,6 +30,7 @@ namespace EEPROM {
 		uint16 pageSize = 0;        // Bytes in one page. A write does not cross a page edge in one bus transaction.
 		uint8 addressBytes = 0;     // Bytes in the word address, sent most significant first: 1 or 2. One byte reaches 256 bytes.
 		uint32 writeCycleMs = 0;    // Datasheet maximum of one internal write cycle, in milliseconds.
+		uint32 writeProtectedStart = 0; // First byte of the permanently write-protected part; 0 when the whole device is writable.
 	};
 
 
@@ -141,6 +142,13 @@ namespace EEPROM {
 
 			if (!IsInRange(memAddress, dataSize)) {
 				return ResultStatus::outOfRange;
+			}
+
+			// A chip ignores a write into its permanently write-protected part, so without this refusal the caller would see ok for
+			// a write that never happened. A write that touches the part, even with its last byte, is refused whole before the bus
+			// is called.
+			if (geometry.writeProtectedStart != 0 && memAddress + dataSize > geometry.writeProtectedStart) {
+				return ResultStatus::readOnly;
 			}
 
 			ResultStatus status = WaitForWriteCycle();

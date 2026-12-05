@@ -52,10 +52,12 @@ struct Parameters {
 |--------|--------|-------------|
 | `Write(DataType data)` | `ResultStatus` | Write a single value (auto CS) |
 | `WriteArray(DataType* buffer, uint32 size)` | `ResultStatus` | Write an array (auto CS) |
-| `Read(uint32 size)` | `Result<DataType>` | Read a single value (auto CS) |
-| `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array (auto CS) |
+| `Read(uint32 size)` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
+| `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array (auto CS; clocks 0xFF on MOSI) |
 | `WriteRead(DataType data)` | `Result<DataType>` | Full-duplex single value (auto CS) |
 | `WriteReadArray(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Full-duplex array (auto CS) |
+
+A read clocks the bus with MOSI held high: every byte received is accompanied by 0xFF on MOSI, because a master receives only while it clocks. A device that watches MOSI while it answers needs that level.
 
 ## Asynchronous API
 
@@ -133,6 +135,7 @@ ASPI(spi_host_device_t spiHost, int mosi, int miso, int sclk, int cs = -1, uint3
 - If the device cannot be added (for example an unsupported clock), `SetParameters()` returns `error` and the bus stays allocated until reset; a later `SetParameters()` with valid parameters reuses it.
 - `Mode::Slave` returns `ResultStatus::notSupported`.
 - Transfers return `noInit` until `SetParameters()` has initialized the device.
+- A read sends 0xFF on MOSI for every byte it clocks, through a shared buffer in internal RAM. The ESP-IDF driver loads no TX data when `tx_buffer` is NULL but still enables MOSI in full duplex with a receive buffer, so a NULL buffer would put the unloaded TX FIFO on the line.
 
 ### Continuous Window
 

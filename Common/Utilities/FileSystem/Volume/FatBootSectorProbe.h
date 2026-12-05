@@ -48,11 +48,14 @@ public:
 		}
 
 		uint32 fatCount = bootSector[16];
-		if (fatCount == 0) {
+		if (fatCount != 1 && fatCount != 2) {
 			return FileSystemType::unknown;
 		}
 
 		uint32 rootEntries = ByteOrderCodec::Get<uint16, ByteOrder::little>(bootSector, 17);
+		if (rootEntries != 0 && ((rootEntries * 32) & (bytesPerSector - 1)) != 0) {
+			return FileSystemType::unknown;
+		}
 		uint32 totalSectors16 = ByteOrderCodec::Get<uint16, ByteOrder::little>(bootSector, 19);
 		uint32 fatSize16 = ByteOrderCodec::Get<uint16, ByteOrder::little>(bootSector, 22);
 		uint32 totalSectors32 = ByteOrderCodec::Get<uint32, ByteOrder::little>(bootSector, 32);
