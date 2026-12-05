@@ -1,11 +1,11 @@
 #pragma once
 // Register model of the F4 I2S block, which is the SPI block in I2S mode, for the host tests. It has the LL functions that
-// I2SAdapterF4.h reaches, and nothing else, and it uses the SPI register layout from Stm32F4SpiSim.h. The test sets the status
+// I2SAdapterF4.h reaches, and nothing else, and it uses the SPI register layout from Stm32SpiSim.h. The test sets the status
 // flags by hand. A flag read advances the tick (SimTick.h), so a wait loop ends after its timeout in polls. The bus clock is
 // always on in the model.
 #include <System/System.h>
 #include <SimTick.h>
-#include <Stm32F4SpiSim.h>
+#include <Stm32SpiSim.h>
 
 
 // SR bit of the I2S underrun flag. The SPI sim has no such bit.
