@@ -20,8 +20,32 @@ Headers:
 | `opcodeLines`, `addressLines`, `alternateLines`, `dataLines` | The line width of each phase |
 | `dtr` | Double data rate for the address and data phases |
 | `chip` | The chip select on the bus, 0 to `ChipCount() - 1` |
+| `maxClockHz` | The highest clock the transaction may run at. Zero means no limit |
 
 The bus has three calls: `Command` sends a transaction with no data (write enable, erase, reset), `Write` sends one with data, and `Read` sends one and reads back the data.
+
+## The clock limit
+
+A part's slow command can have a lower maximum clock than its fast read. `maxClockHz` names that limit for one transaction, and the transaction runs at the lower of the bus clock and the limit:
+
+- The bus sets its clock to the limit before the chip-select window and restores the bus clock after it, on every path, including an error.
+- A limit at or above the bus clock does not switch the clock.
+- The clock checked against the limit is the clock the adapter reports it set. A port whose nearest clock is above the limit returns `notSupported` before a byte is sent.
+- An adapter with no clock setter (`ClockHz` and `SetClock`), or a bus whose clock is not known (`ClockHz` returns 0), returns `notSupported` for a transaction with a limit, before a byte is sent.
+
+```cpp
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
+
+// Reads the JEDEC ID at 33 MHz, whatever the bus clock: the part's Read ID maximum.
+template<typename Adapter>
+ResultStatus ReadIdSlow(Adapter& spi, std::span<uint8, 3> id) {
+	SpiFlashBus<Adapter> bus(spi);
+	FlashTransaction transaction;
+	transaction.opcode = 0x9F;
+	transaction.maxClockHz = 33'000'000;
+	return bus.Read(transaction, id);
+}
+```
 
 ## The plain SPI bus
 

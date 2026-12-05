@@ -12,7 +12,7 @@ The BSP enables the instance clock before `SetParameters()`, configures the pins
 
 | Method | Notes |
 |--------|-------|
-| `SetParameters()` | Returns `busy` while a transfer runs. Otherwise installs the parameters and returns the prescaler. |
+| `SetParameters()` | Returns `busy` while a transfer runs. Otherwise installs the parameters and returns the clock they give: the bus clock over the prescaler, in hertz. A limit below the slowest prescaler installs the `/256` prescaler and returns its clock. With no bus clock the clock is unknown and zero is returned. |
 | `Write`, `WriteArray` | Blocking transmit. |
 | `WriteAsync`, `WriteArrayAsync` | Interrupt-driven transmit. `TXE` is enabled, and `onInterrupt(Irq::Tx)` fires at the end. A size of 0 returns `invalidParameter`. |
 | `WriteRead`, `WriteReadArray` | Blocking full duplex. |

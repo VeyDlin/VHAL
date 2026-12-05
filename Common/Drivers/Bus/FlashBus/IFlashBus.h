@@ -27,6 +27,8 @@ struct FlashTransaction {
 	FlashLines dataLines = FlashLines::single;
 	bool dtr = false;                   // Double data rate for the address and data phases (single data rate when false).
 	uint8 chip = 0;                     // The chip select to use, 0 to ChipCount() - 1. The bus selects that chip around the transaction.
+	uint32 maxClockHz = 0;              // The highest clock the transaction may run at. Zero means no limit. A bus whose clock is above
+	                                    // it runs the transaction at this limit, then restores its clock.
 };
 
 

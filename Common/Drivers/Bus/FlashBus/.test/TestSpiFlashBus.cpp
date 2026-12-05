@@ -295,6 +295,206 @@ void TestReleaseOnFailure() {
 }
 
 
+// A fake SPI with no clock setter: the bus must still build over it, and it must refuse a clock limit it cannot check.
+struct NoClockSpi {
+	std::vector<FakeSpiEvent> events;
+
+
+	void Continuous(bool enable) {
+		events.push_back(FakeSpiEvent{ enable ? FakeSpiKind::Select : FakeSpiKind::Release, std::vector<uint8>() });
+	}
+
+
+	template<typename DataType>
+	ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		FakeSpiEvent event{ FakeSpiKind::Write, std::vector<uint8>() };
+		for (uint32 index = 0; index < size; index++) {
+			event.bytes.push_back(static_cast<uint8>(buffer[index]));
+		}
+		events.push_back(event);
+		return ResultStatus::ok;
+	}
+
+
+	template<typename DataType>
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
+		(void)buffer;
+		(void)size;
+		return ResultStatus::ok;
+	}
+};
+
+
+// A fake SPI with a clock whose writes fail, to check that the bus restores its clock after an error.
+struct RefusingClockSpi {
+	std::vector<FakeSpiEvent> events;
+	std::vector<uint32> setClockRequests;
+	uint32 clockHz = 84'000'000;
+
+
+	Result<uint32> SetClock(uint32 maxSpeedHz) {
+		setClockRequests.push_back(maxSpeedHz);
+		clockHz = maxSpeedHz;
+		return Ok<uint32>(clockHz);
+	}
+
+
+	uint32 ClockHz() const {
+		return clockHz;
+	}
+
+
+	void Continuous(bool enable) {
+		events.push_back(FakeSpiEvent{ enable ? FakeSpiKind::Select : FakeSpiKind::Release, std::vector<uint8>() });
+	}
+
+
+	template<typename DataType>
+	ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		(void)buffer;
+		(void)size;
+		return ResultStatus::busError;
+	}
+
+
+	template<typename DataType>
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
+		(void)buffer;
+		(void)size;
+		return ResultStatus::busError;
+	}
+};
+
+
+void ExpectClocks(const std::vector<uint32>& actual, const std::vector<uint32>& expected, const char* name, int line) {
+	if (actual != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestSpiFlashBus.cpp:%d: %s differs: %zu entries, expected %zu\n", line, name, actual.size(),
+			expected.size());
+	}
+}
+
+
+#define FB_CLOCKS(actual, ...) ExpectClocks(actual, __VA_ARGS__, #actual, __LINE__)
+
+
+// A transaction with a limit below the bus clock sets the limit for its window, then restores the bus clock.
+void TestClockLimitRunsAtLimitAndRestores() {
+	FakeSpiAdapter spi;
+	spi.clockHz = 84'000'000;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+
+	FlashTransaction transaction = Command(0x9F);
+	transaction.maxClockHz = 33'000'000;
+	FB_EQ(bus.Command(transaction), ResultStatus::ok);
+
+	FB_CLOCKS(spi.setClockRequests, std::vector<uint32>{ 33'000'000, 84'000'000 });
+	FB_CLOCKS(spi.windowClocks, std::vector<uint32>{ 33'000'000 });
+	FB_EQ(spi.ClockHz(), 84'000'000);
+}
+
+
+// A read takes the same path: its window runs at the limit and the bus clock is restored after it.
+void TestClockLimitOnRead() {
+	FakeSpiAdapter spi;
+	spi.clockHz = 84'000'000;
+	spi.reply = std::vector<uint8>{ 0x0D, 0x5D, 0x52 };
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+
+	FlashTransaction transaction = Command(0x9F);
+	transaction.maxClockHz = 33'000'000;
+	std::array<uint8, 3> id{};
+	FB_EQ(bus.Read(transaction, std::span<uint8>(id)), ResultStatus::ok);
+
+	FB_BYTES(std::vector<uint8>(id.begin(), id.end()), std::vector<uint8>{ 0x0D, 0x5D, 0x52 });
+	FB_CLOCKS(spi.windowClocks, std::vector<uint32>{ 33'000'000 });
+	FB_CLOCKS(spi.setClockRequests, std::vector<uint32>{ 33'000'000, 84'000'000 });
+	FB_EQ(spi.ClockHz(), 84'000'000);
+}
+
+
+// A limit at or above the bus clock, or no limit, does not switch the clock.
+void TestClockNoSwitchWhenNotNeeded() {
+	FakeSpiAdapter spi;
+	spi.clockHz = 33'000'000;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+
+	FlashTransaction equal = Command(0x9F);
+	equal.maxClockHz = 33'000'000;
+	FB_EQ(bus.Command(equal), ResultStatus::ok);
+
+	FlashTransaction above = Command(0x03);
+	above.maxClockHz = 84'000'000;
+	FB_EQ(bus.Command(above), ResultStatus::ok);
+
+	FB_EQ(bus.Command(Command(0x06)), ResultStatus::ok);
+
+	FB_CLOCKS(spi.setClockRequests, std::vector<uint32>{});
+	FB_CLOCKS(spi.windowClocks, std::vector<uint32>{ 33'000'000, 33'000'000, 33'000'000 });
+}
+
+
+// A window that fails still restores the bus clock, and the error is the one the window returned.
+void TestClockRestoredAfterError() {
+	RefusingClockSpi spi;
+	SpiFlashBus<RefusingClockSpi> bus(spi);
+
+	FlashTransaction transaction = Command(0x9F);
+	transaction.maxClockHz = 33'000'000;
+	FB_EQ(bus.Command(transaction), ResultStatus::busError);
+
+	FB_CLOCKS(spi.setClockRequests, std::vector<uint32>{ 33'000'000, 84'000'000 });
+	FB_EQ(spi.ClockHz(), 84'000'000);
+	FB_EQ(spi.events.size(), 2);
+}
+
+
+// The port's nearest clock is 40 MHz, above the 33 MHz limit: the transaction is refused before any byte is sent, and the
+// clock is restored.
+void TestClockLimitBelowPortRefused() {
+	FakeSpiAdapter spi;
+	spi.clockHz = 84'000'000;
+	spi.minClockHz = 40'000'000;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+
+	FlashTransaction transaction = Command(0x9F);
+	transaction.maxClockHz = 33'000'000;
+	FB_EQ(bus.Command(transaction), ResultStatus::notSupported);
+
+	FB_EQ(spi.events.size(), 0);
+	FB_CLOCKS(spi.setClockRequests, std::vector<uint32>{ 33'000'000, 84'000'000 });
+	FB_EQ(spi.ClockHz(), 84'000'000);
+}
+
+
+// An adapter with no clock setter refuses a transaction with a limit, before any byte is sent. A transaction with no limit runs.
+void TestClockLimitRefusedWithoutSetter() {
+	NoClockSpi spi;
+	SpiFlashBus<NoClockSpi> bus(spi);
+
+	FlashTransaction transaction = Command(0x9F);
+	transaction.maxClockHz = 33'000'000;
+	FB_EQ(bus.Command(transaction), ResultStatus::notSupported);
+	FB_EQ(spi.events.size(), 0);
+
+	FB_EQ(bus.Command(Command(0x06)), ResultStatus::ok);
+	FB_EQ(spi.events.size(), 3);
+}
+
+
+// A bus whose clock is unknown (zero) cannot check a limit, so the transaction is refused before any byte is sent.
+void TestClockLimitRefusedWithUnknownClock() {
+	FakeSpiAdapter spi;
+	SpiFlashBus<FakeSpiAdapter> bus(spi);
+
+	FlashTransaction transaction = Command(0x9F);
+	transaction.maxClockHz = 33'000'000;
+	FB_EQ(bus.Command(transaction), ResultStatus::notSupported);
+	FB_EQ(spi.events.size(), 0);
+	FB_CLOCKS(spi.setClockRequests, std::vector<uint32>{});
+}
+
+
 } // namespace
 
 
@@ -310,6 +510,13 @@ int main() {
 	TestChipIndexRefused();
 	TestCapabilities();
 	TestReleaseOnFailure();
+	TestClockLimitRunsAtLimitAndRestores();
+	TestClockLimitOnRead();
+	TestClockNoSwitchWhenNotNeeded();
+	TestClockRestoredAfterError();
+	TestClockLimitBelowPortRefused();
+	TestClockLimitRefusedWithoutSetter();
+	TestClockLimitRefusedWithUnknownClock();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSpiFlashBus: %d check(s) failed\n", failureCount);
