@@ -230,7 +230,20 @@ protected:
 		}
 
 
+		// The last byte is still in the shift register when the loop ends. Wait for the bus to go idle, then discard the byte the
+		// write phase received, so a following read starts with its own first byte and the chip select rises after the last clock.
+		while (LL_SPI_IsActiveFlag_BSY(spiHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				// Keep SPI enabled even on timeout
+				txState = ResultStatus::ready;
+				return ResultStatus::timeout;
+			}
+		}
+
 		if (parameters.direction == Direction::TxRx) {
+			if (LL_SPI_IsActiveFlag_RXNE(spiHandle)) {
+				lastRxData = LL_SPI_ReceiveData8(spiHandle);
+			}
 			LL_SPI_ClearFlag_OVR(spiHandle);
 		}
 
@@ -287,6 +300,15 @@ protected:
 			*rxDataPointer++ = lastRxData;
 		}
 
+
+		// The last byte may still be on the wire; wait for the bus to go idle before the caller raises the chip select.
+		while (LL_SPI_IsActiveFlag_BSY(spiHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				// Keep SPI enabled even on timeout
+				rxState = ResultStatus::ready;
+				return ResultStatus::timeout;
+			}
+		}
 
 		// Keep SPI enabled between transfers
 		rxState = ResultStatus::ready;
