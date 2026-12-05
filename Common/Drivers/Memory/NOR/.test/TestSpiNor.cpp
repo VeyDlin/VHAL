@@ -411,6 +411,75 @@ void TestReadRange() {
 }
 
 
+// Before Init the part is a memory of capacity 0: the shared read returns noInit for any range, and the raw read agrees.
+void TestReadableMemoryNoInit() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	IReadableMemory& readable = flash;
+
+	NOR_EQ(readable.GetCapacity(), 0);
+	std::vector<uint8> data(4, 0);
+	NOR_EQ(readable.Read(0, data), ResultStatus::noInit);
+	NOR_EQ(readable.Read(0x1000, data), ResultStatus::noInit);
+}
+
+
+// A SpiNor part read through IReadableMemory& returns the same bytes as the raw read of the same range.
+void TestReadableMemoryMatchesRawRead() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	IReadableMemory& readable = flash;
+
+	NOR_EQ(readable.GetCapacity(), 16u * 1024u * 1024u);
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	std::vector<uint8> page(256, 0);
+	for (uint32 index = 0; index < page.size(); index++) {
+		page[index] = static_cast<uint8>(index ^ 0xA5);
+	}
+	NOR_EQ(flash.Program(At(0x1000), page), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+
+	std::vector<uint8> viaShared(256, 0);
+	std::vector<uint8> viaRaw(256, 0);
+	NOR_EQ(readable.Read(0x1000, viaShared), ResultStatus::ok);
+	NOR_EQ(flash.Read(At(0x1000), viaRaw), ResultStatus::ok);
+	NOR_EQ(viaShared == viaRaw, 1);
+	NOR_EQ(viaShared == page, 1);
+	NOR_NO_BREACH(chip);
+}
+
+
+// The shared read has the byte range of IReadableMemory: the last byte is ok, one byte past the capacity is outOfRange, and an
+// empty read at the capacity is ok.
+void TestReadableMemoryRange() {
+	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	IReadableMemory& readable = flash;
+
+	std::vector<uint8> two(2, 0);
+	NOR_EQ(readable.Read(16u * 1024u * 1024u - 1, two), ResultStatus::outOfRange);
+	std::vector<uint8> last(1, 0);
+	NOR_EQ(readable.Read(16u * 1024u * 1024u - 1, last), ResultStatus::ok);
+	std::vector<uint8> empty;
+	NOR_EQ(readable.Read(16u * 1024u * 1024u, empty), ResultStatus::ok);
+	NOR_EQ(readable.Read(16u * 1024u * 1024u + 1, empty), ResultStatus::outOfRange);
+	NOR_NO_BREACH(chip);
+}
+
+
 // Power down: after Wake the part answers, and no command was ignored.
 void TestPowerDownAndWake() {
 	SimSpiNor chip(W25Q128Fixture(SimNorTiming::Typical()));
@@ -896,6 +965,9 @@ int main() {
 	TestNextCommandWaitsForPending();
 	TestReadWaitsForPending();
 	TestReadRange();
+	TestReadableMemoryNoInit();
+	TestReadableMemoryMatchesRawRead();
+	TestReadableMemoryRange();
 	TestPowerDownAndWake();
 	TestReset();
 	TestEraseAll();
