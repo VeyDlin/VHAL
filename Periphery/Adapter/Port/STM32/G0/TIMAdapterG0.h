@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/TIMAdapter.h>
+#include <Adapter/Port/STM32/Common/TIMInputCaptureSTM32.h>
 
 
 
@@ -252,7 +253,7 @@ public:
 	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
 		SystemAssert(prescaler <= 0xFFFF);
 		LL_TIM_SetPrescaler(timHandle, prescaler);
-		parameters.prescaler = prescaler;
+		parameters.prescaler = static_cast<uint16>(prescaler);
 		return ResultStatus::ok;
 	}
 
@@ -439,8 +440,50 @@ protected:
 
 
 
-	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& /*list*/) override {
-		return ResultStatus::notSupported;
+	// Input capture on the G0 timers, from RM0444. Section 22.3.5 (TIM2 to TIM4) and 21.3.7 (TIM1) describe the four channels.
+	// Section 24.3.5 (TIM14) and 25.4.6 (TIM15 to TIM17) describe TIM14, TIM16 and TIM17 with one channel, and TIM15 with two.
+	// The select, prescaler and filter are in the CCMRx byte of the channel (IC1F in bits 7 to 4, as in the F4). The polarity
+	// is CC1P and CC1NP in TIMx_CCER (section 22.4.11, TIM2 to TIM4): 00 rising, 01 falling and 11 both edges. 10 is
+	// reserved. The remapping is in the option registers, which this port does not write, so a nonzero remapping is refused.
+	// Every channel is checked before any is written, so a list with one refused channel changes nothing.
+	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& list) override {
+		for(const InputCaptureParameters &channel : list) {
+			if (channel.remapping.Get() != 0 || GetChannelIndex(channel.channel) >= GetChannelCount()) {
+				return ResultStatus::notSupported;
+			}
+		}
+
+		for(const InputCaptureParameters &channel : list) {
+			TIMInputCaptureSTM32::Apply(timHandle, channel);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// The number of channels of the timer: TIM14, TIM16 and TIM17 have one, TIM15 has two, the others have four.
+	uint8 GetChannelCount() const {
+#if defined(TIM14)
+		if (timHandle == TIM14) {
+			return 1;
+		}
+#endif
+#if defined(TIM15)
+		if (timHandle == TIM15) {
+			return 2;
+		}
+#endif
+#if defined(TIM16)
+		if (timHandle == TIM16) {
+			return 1;
+		}
+#endif
+#if defined(TIM17)
+		if (timHandle == TIM17) {
+			return 1;
+		}
+#endif
+		return 4;
 	}
 
 

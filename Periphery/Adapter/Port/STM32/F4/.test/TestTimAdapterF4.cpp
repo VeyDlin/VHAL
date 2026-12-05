@@ -419,6 +419,37 @@ void TestGetCaptureReadsCaptureRegister() {
 }
 
 
+// The list starts at channel 3, and channel 4 follows. Each entry is read back by its own channel, not by its list position.
+void TestParametersAreReadBackByChannel() {
+	ResetCase();
+	TIMAdapterF4 adapter(&regs, 84000000U);
+
+	EXPECT(adapter.ConfigInputCaptureParameters({
+		Capture(TIMAdapterF4::Channel::C3, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterF4::InputPolarity::Falling, TIMAdapterF4::InputSelection::Direct),
+		Capture(TIMAdapterF4::Channel::C4, LL_TIM_ICPSC_DIV1, LL_TIM_IC_FILTER_FDIV1, TIMAdapterF4::InputPolarity::Rising, TIMAdapterF4::InputSelection::Direct)
+	}) == ResultStatus::ok);
+
+	EXPECT(adapter.GetInputCaptureParameters(TIMAdapterF4::Channel::C3).channel == TIMAdapterF4::Channel::C3);
+	EXPECT(adapter.GetInputCaptureParameters(TIMAdapterF4::Channel::C3).polarity == TIMAdapterF4::InputPolarity::Falling);
+	EXPECT(adapter.GetInputCaptureParameters(TIMAdapterF4::Channel::C4).channel == TIMAdapterF4::Channel::C4);
+	EXPECT(adapter.GetInputCaptureParameters(TIMAdapterF4::Channel::C4).polarity == TIMAdapterF4::InputPolarity::Rising);
+
+	TIMAdapterF4::OutputCompareParameters compare3;
+	compare3.channel = TIMAdapterF4::Channel::C3;
+	compare3.mode = TIMAdapterF4::OutputCompare::Pwm;
+	compare3.compare = 300;
+
+	TIMAdapterF4::OutputCompareParameters compare4;
+	compare4.channel = TIMAdapterF4::Channel::C4;
+	compare4.mode = TIMAdapterF4::OutputCompare::Pwm;
+	compare4.compare = 400;
+
+	EXPECT(adapter.ConfigOutputCompareParameters({ compare3, compare4 }) == ResultStatus::ok);
+	EXPECT_EQ(adapter.GetOutputCompareParameters(TIMAdapterF4::Channel::C3).compare, 300);
+	EXPECT_EQ(adapter.GetOutputCompareParameters(TIMAdapterF4::Channel::C4).compare, 400);
+}
+
+
 } // namespace
 
 
@@ -436,6 +467,7 @@ int main() {
 	TestCompare4EventWhenChannel4IsOutput();
 	TestDivisionIsWrittenToTimer();
 	TestGetCaptureReadsCaptureRegister();
+	TestParametersAreReadBackByChannel();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

@@ -97,6 +97,8 @@ struct InputCaptureParameters {
 | `EnableDMARequest(initializer_list<DMARequestOption>)` | `ResultStatus` | Enable timer DMA requests |
 | `DisableDMARequest(initializer_list<DMARequestOption>)` | `ResultStatus` | Disable timer DMA requests |
 
+The output compare and input capture entries are stored by their channel, not by their position in the list, so `GetOutputCompareParameters(channel)` and `GetInputCaptureParameters(channel)` return the entry of that channel whatever the list order. The break and dead-time entries have no channel field, so they are still stored by position.
+
 Timer DMA request support is port-specific. The base implementation returns `ResultStatus::notSupported`; STM32 G4 provides request options for capture/compare channels 1–4, update, trigger, and commutation.
 
 ## Runtime API
