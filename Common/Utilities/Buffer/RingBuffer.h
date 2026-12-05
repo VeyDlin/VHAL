@@ -7,6 +7,7 @@
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstring>
 #include <limits>
@@ -27,6 +28,12 @@
 // calls every other member; it takes no critical section. The callerLocked mode takes no critical section either, and the caller
 // serializes every access.
 //
+// The singleWriterOverwrite mode is a window of the newest BufferSize elements. One producer context calls Push, which overwrites the
+// oldest element when the ring is full instead of refusing; one consumer context calls Newest, which copies the element at an index
+// from the newest. It keeps one 32-bit write count and a power-of-two mask, so its storage holds exactly BufferSize elements, its
+// capacity may pass the 16-bit indexes of the other modes, and it takes no critical section. The reader never takes a pointer,
+// because the writer can overwrite the element while the reader reads it: Newest returns a copy.
+//
 // The pointers from Front() and Peek(index) stay valid until the element is popped or dropped. In locked mode the caller makes sure no
 // other context pops meanwhile.
 //
@@ -34,7 +41,7 @@
 // GetUncommittedCount exist only then. A ring with RingMarks::none has no mark count and no check of one.
 template <
 	typename ElementType,
-	uint16 BufferSize,
+	uint32 BufferSize,
 	typename Policy = Memory::Inside,
 	RingAccess Access = RingAccess::locked,
 	RingMarks Marks = RingMarks::none>
@@ -43,15 +50,39 @@ class RingBuffer {
 	static_assert(
 		Access != RingAccess::singleWriter || BufferSize < std::numeric_limits<uint16>::max(),
 		"A singleWriter RingBuffer keeps N + 1 indexes: N must be below 65535");
+	static_assert(
+		Access != RingAccess::singleWriterOverwrite || std::has_single_bit(BufferSize),
+		"A singleWriterOverwrite RingBuffer needs a power-of-two capacity: its write count is masked into the slots");
+	static_assert(
+		Access != RingAccess::singleWriterOverwrite || std::is_trivially_copyable_v<ElementType>,
+		"A singleWriterOverwrite RingBuffer needs a trivially copyable element: the writer and the reader access one slot as a whole value");
+	static_assert(
+		Access != RingAccess::singleWriterOverwrite || sizeof(ElementType) <= sizeof(uint32),
+		"A singleWriterOverwrite RingBuffer needs an element of at most 32 bits, so one slot access is one bus access");
+	static_assert(
+		Access != RingAccess::singleWriterOverwrite || Marks == RingMarks::none,
+		"A singleWriterOverwrite RingBuffer has no marked reads: the writer overwrites elements instead of removing them");
 
 
 private:
 	static constexpr bool transactional = Marks == RingMarks::transactional;
+	static constexpr bool isOverwrite = Access == RingAccess::singleWriterOverwrite;
 
-	using Cursor = RingCursor<Access == RingAccess::singleWriter, transactional>;
+	using Cursor = std::conditional_t<
+		isOverwrite,
+		OverwriteIndexes,
+		RingCursor<Access == RingAccess::singleWriter, transactional>>;
+
+	// The overwrite mode counts to 2^32, so its slot count and capacity can pass the 16-bit indexes of the other cursors. The other
+	// modes keep the uint16 slot count they always had, and their code is the same.
+	using SlotCount = std::conditional_t<isOverwrite, uint32, uint16>;
 
 	static constexpr bool isLocked = Access == RingAccess::locked;
-	static constexpr uint16 slotCount = Cursor::SlotCount(BufferSize);
+	static constexpr SlotCount slotCount = static_cast<SlotCount>(Cursor::SlotCount(BufferSize));
+	static constexpr uint32 overwriteMask = BufferSize - 1;
+
+	// The host tests of the overwrite mode set the 32-bit count, so a test can reach its wrap without 2^32 pushes.
+	friend struct RingBufferTestAccess;
 
 	// The cursor comes before the storage, so the indexes of a ring lie in front of its elements in every mode.
 	Cursor cursor;
@@ -100,7 +131,7 @@ public:
 		requires(
 			sizeof...(Arguments) > 0
 			&& std::constructible_from<
-				typename Policy::template Storage<ElementType, RingCursor<Access == RingAccess::singleWriter>::SlotCount(BufferSize)>,
+				typename Policy::template Storage<ElementType, Cursor::SlotCount(BufferSize)>,
 				Arguments...>)
 	explicit RingBuffer(Arguments&&... arguments)
 		: storage(std::forward<Arguments>(arguments)...) {
@@ -114,24 +145,30 @@ public:
 	}
 
 
-	// Producer: pushes one element at the back.
+	// Producer: pushes one element at the back. In the singleWriterOverwrite mode it overwrites the oldest element when the ring is
+	// full; every other mode refuses a full ring with filled.
 	ResultStatus Push(const ElementType& inElement) {
 		if (!storage.Ready()) {
 			return ResultStatus::notReady;
 		}
 
-		EnterSection();
-		uint16 writeSlot = 0;
-		if (cursor.template Full<BufferSize>(writeSlot)) {
+		if constexpr (isOverwrite) {
+			WriteOverwrite(inElement);
+			return ResultStatus::ok;
+		} else {
+			EnterSection();
+			uint16 writeSlot = 0;
+			if (cursor.template Full<BufferSize>(writeSlot)) {
+				LeaveSection();
+				return ResultStatus::filled;
+			}
+
+			storage.Data()[writeSlot] = inElement;
+			cursor.template ProduceOne<BufferSize>(writeSlot);
 			LeaveSection();
-			return ResultStatus::filled;
+
+			return ResultStatus::ok;
 		}
-
-		storage.Data()[writeSlot] = inElement;
-		cursor.template ProduceOne<BufferSize>(writeSlot);
-		LeaveSection();
-
-		return ResultStatus::ok;
 	}
 
 
@@ -139,7 +176,7 @@ public:
 	// element is built outside the ring. Returns filled when the ring is full, and notReady when it is not ready. fill runs inside the
 	// critical section of a locked ring, so it must not call the ring. Offered in the locked and callerLocked modes only.
 	template <typename Fill>
-	ResultStatus Emplace(Fill&& fill) requires(Access != RingAccess::singleWriter) {
+	ResultStatus Emplace(Fill&& fill) requires(Access != RingAccess::singleWriter && !isOverwrite) {
 		if (!storage.Ready()) {
 			return ResultStatus::notReady;
 		}
@@ -170,8 +207,9 @@ public:
 
 
 	// Producer: pushes as many of elements as fit and returns how many were pushed. The whole copy runs in one critical section, where a
-	// Push() per element would take one each. The copy is at most two segments: up to the end of the buffer and from its start.
-	uint16 Push(std::span<const ElementType> elements) {
+	// Push() per element would take one each. The copy is at most two segments: up to the end of the buffer and from its start. Not
+	// offered in the singleWriterOverwrite mode, where a bulk push would overwrite more of the window than it holds.
+	uint16 Push(std::span<const ElementType> elements) requires(!isOverwrite) {
 		if (!storage.Ready()) {
 			return 0;
 		}
@@ -204,29 +242,35 @@ public:
 
 
 	// Producer: pushes one element, or returns false when the ring is full or not ready. One index is read and one is written, and the
-	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code.
+	// function is inline: it is the per-element form for a hot path, where the Result of Push and the bulk forms cost code. In the
+	// singleWriterOverwrite mode it returns false only when the storage is not ready.
 	_AInline bool TryPush(PushArgument inElement) {
 		if (!storage.Ready()) {
 			return false;
 		}
 
-		EnterSection();
-		uint16 writeSlot = 0;
-		if (cursor.template Room<BufferSize>(writeSlot) == 0) {
-			LeaveSection();
-			return false;
-		}
+		if constexpr (isOverwrite) {
+			WriteOverwrite(inElement);
+			return true;
+		} else {
+			EnterSection();
+			uint16 writeSlot = 0;
+			if (cursor.template Room<BufferSize>(writeSlot) == 0) {
+				LeaveSection();
+				return false;
+			}
 
-		storage.Data()[writeSlot] = inElement;
-		cursor.template ProduceOne<BufferSize>(writeSlot);
-		LeaveSection();
-		return true;
+			storage.Data()[writeSlot] = inElement;
+			cursor.template ProduceOne<BufferSize>(writeSlot);
+			LeaveSection();
+			return true;
+		}
 	}
 
 
 	// Consumer: takes the oldest element into outElement, and returns false when there is none or a marked read is uncommitted. The
-	// per-element form of Pop().
-	bool TryPop(ElementType& outElement) {
+	// per-element form of Pop(). In the singleWriterOverwrite mode there is no oldest element to take, and the member is not offered.
+	bool TryPop(ElementType& outElement) requires(!isOverwrite) {
 		EnterSection();
 		if (MarksPending()) {
 			LeaveSection();
@@ -246,8 +290,8 @@ public:
 	}
 
 
-	// Consumer: pops the oldest element.
-	Result<ElementType> Pop() {
+	// Consumer: pops the oldest element. Not offered in the singleWriterOverwrite mode: its window is read from the newest.
+	Result<ElementType> Pop() requires(!isOverwrite) {
 		EnterSection();
 		// Marked elements must stay in place until CommitReads or RollbackReads
 		if (MarksPending()) {
@@ -272,7 +316,7 @@ public:
 	// Consumer: pops up to out.size() elements into out and returns how many were popped. Like Pop(), it refuses with 0 while marked reads
 	// are uncommitted. The copy runs in one critical section, in at most two segments, so keep out to what the caller can afford
 	// to copy with interrupts masked.
-	uint16 Pop(std::span<ElementType> out) {
+	uint16 Pop(std::span<ElementType> out) requires(!isOverwrite) {
 		EnterSection();
 		// Marked elements must stay in place until CommitReads or RollbackReads
 		if (MarksPending()) {
@@ -303,8 +347,8 @@ public:
 
 
 	// Consumer: removes up to count of the oldest elements without copying them, and returns how many were removed. Like Pop(), it
-	// removes nothing while marked reads are uncommitted.
-	_AInline uint16 Drop(uint16 count) {
+	// removes nothing while marked reads are uncommitted. Not offered in the singleWriterOverwrite mode.
+	_AInline uint16 Drop(uint16 count) requires(!isOverwrite) {
 		EnterSection();
 		uint16 dropped = cursor.template Drop<BufferSize>(count);
 		LeaveSection();
@@ -314,7 +358,7 @@ public:
 
 
 	// Consumer: the oldest element, in place, or nullptr when the ring is empty. Marked elements are included.
-	const ElementType* Front() const {
+	const ElementType* Front() const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
 		if (cursor.Empty(readSlot)) {
@@ -330,7 +374,7 @@ public:
 
 
 	// Consumer: the element at index (0 is the oldest), in place, or nullptr when index is not held.
-	const ElementType* Peek(uint16 index) const {
+	const ElementType* Peek(uint16 index) const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
 		if (index >= cursor.Available(BufferSize, readSlot)) {
@@ -348,24 +392,44 @@ public:
 	// Consumer, in place and for update: the oldest element, or nullptr when the ring is empty. Offered in the locked and callerLocked
 	// modes. The section of a locked ring covers the read of the indexes, as for Front() const; the element is not guarded after the call,
 	// so the caller keeps it from being popped or dropped while it updates the element (in a locked ring, by holding the section).
-	ElementType* Front() requires(Access != RingAccess::singleWriter) {
+	ElementType* Front() requires(Access != RingAccess::singleWriter && !isOverwrite) {
 		return const_cast<ElementType*>(std::as_const(*this).Front());
 	}
 
 
 	// Consumer, in place and for update: the element at index (0 is the oldest), or nullptr when index is not held. The same rules as
 	// Front() apply.
-	ElementType* Peek(uint16 index) requires(Access != RingAccess::singleWriter) {
+	ElementType* Peek(uint16 index) requires(Access != RingAccess::singleWriter && !isOverwrite) {
 		return const_cast<ElementType*>(std::as_const(*this).Peek(index));
 	}
 
 
-	bool IsFull() const {
+	// Consumer: the element at index from the newest, where 0 is the newest element and BufferSize - 1 is the oldest place of the
+	// window, copied out. Offered in the singleWriterOverwrite mode only. The writer can overwrite the slot while the reader reads it,
+	// so this returns a copy and never a pointer. Before BufferSize elements have been pushed, the places of the window that hold no
+	// element yet read as zero, as long as the ring has not been reused since it was constructed. An index at or above BufferSize is
+	// not allowed. The function is inline: it is the per-sample form of a hot path, and inlining lets the compiler fold the index of
+	// the caller with the write count.
+	_AInline ElementType Newest(uint32 index) const {
+		static_assert(
+			isOverwrite,
+			"RingBuffer::Newest is not offered in a ring that does not overwrite the oldest element");
+
+		if (!storage.Ready()) {
+			return ElementType{};
+		}
+
+		uint32 published = LoadPublished(cursor.count);
+		return LoadSlot(storage.Data()[OverwriteIndexes::NewestSlot(published, index, overwriteMask)]);
+	}
+
+
+	bool IsFull() const requires(!isOverwrite) {
 		return cursor.Size(BufferSize) == BufferSize;
 	}
 
 
-	bool IsEmpty() const {
+	bool IsEmpty() const requires(!isOverwrite) {
 		return cursor.Size(BufferSize) == 0;
 	}
 
@@ -376,6 +440,9 @@ public:
 		static_assert(
 			Access != RingAccess::singleWriter,
 			"RingBuffer::Clear is not offered in singleWriter mode: the consumer empties the ring with Drop(Size())");
+		static_assert(
+			Access != RingAccess::singleWriterOverwrite,
+			"RingBuffer::Clear is not offered in singleWriterOverwrite mode: the writer keeps the newest elements");
 
 		EnterSection();
 		cursor.Reset();
@@ -383,22 +450,22 @@ public:
 	}
 
 
-	uint16 Size() const {
+	uint16 Size() const requires(!isOverwrite) {
 		return cursor.Size(BufferSize);
 	}
 
 
-	constexpr uint16 MaxSize() const {
+	constexpr uint32 MaxSize() const {
 		return BufferSize;
 	}
 
 
-	uint16 GetFreeSpace() const {
+	uint16 GetFreeSpace() const requires(!isOverwrite) {
 		return static_cast<uint16>(BufferSize - cursor.Size(BufferSize));
 	}
 
 
-	Result<ElementType> Peek() const {
+	Result<ElementType> Peek() const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
 		if (cursor.Available(BufferSize, readSlot) == 0) {
@@ -413,7 +480,7 @@ public:
 	}
 
 
-	ElementType operator[](uint16 inIndex) const {
+	ElementType operator[](uint16 inIndex) const requires(!isOverwrite) {
 		EnterSection();
 		uint16 readSlot = 0;
 		uint16 held = cursor.Available(BufferSize, readSlot);
@@ -428,7 +495,7 @@ public:
 
 	// Peek at multiple elements without removing them
 	// Returns actual number of elements peeked (may be less than requested)
-	uint16 PeekMultiple(ElementType* outBuffer, uint16 count, uint16 offset = 0) const {
+	uint16 PeekMultiple(ElementType* outBuffer, uint16 count, uint16 offset = 0) const requires(!isOverwrite) {
 		EnterSection();
 
 		uint16 readSlot = 0;
@@ -452,7 +519,7 @@ public:
 
 
 	// Mark elements as read but don't remove them yet
-	ResultStatus MarkRead(uint16 count) requires transactional {
+	ResultStatus MarkRead(uint16 count) requires(transactional && !isOverwrite) {
 		EnterSection();
 		bool marked = cursor.MarkRead(BufferSize, count);
 		LeaveSection();
@@ -462,7 +529,7 @@ public:
 
 
 	// Commit all marked reads - actually remove them from buffer
-	void CommitReads() requires transactional {
+	void CommitReads() requires(transactional && !isOverwrite) {
 		// One step, not one per element: a whole transfer can be committed at once, and the interrupts stay masked meanwhile.
 		EnterSection();
 		cursor.template CommitReads<BufferSize>();
@@ -471,7 +538,7 @@ public:
 
 
 	// Rollback marked reads - cancel uncommitted reads
-	void RollbackReads() requires transactional {
+	void RollbackReads() requires(transactional && !isOverwrite) {
 		EnterSection();
 		cursor.RollbackReads();
 		LeaveSection();
@@ -479,12 +546,34 @@ public:
 
 
 	// Get number of uncommitted reads
-	uint16 GetUncommittedCount() const requires transactional {
+	uint16 GetUncommittedCount() const requires(transactional && !isOverwrite) {
 		return cursor.Uncommitted();
 	}
 
 
 private:
+	// Producer: writes one element at the slot of the count and publishes the next count. That slot is the oldest place of the window,
+	// so the element it replaces is the one that leaves the window.
+	void WriteOverwrite(const ElementType& element) {
+		uint32 written = cursor.count.load(std::memory_order_relaxed);
+		StoreSlot(storage.Data()[OverwriteIndexes::WriteSlot(written, overwriteMask)], element);
+		StorePublished(cursor.count, OverwriteIndexes::Next(written));
+	}
+
+
+	// A slot is read and written as one whole value. The writer is an interrupt that can preempt the reader between any two
+	// instructions, so a plain access would be a data race on the slot. The load and the store are relaxed: the release store of the
+	// index and the acquire load of it order the slot against the index.
+	static void StoreSlot(ElementType& slot, const ElementType& element) {
+		std::atomic_ref<ElementType>(slot).store(element, std::memory_order_relaxed);
+	}
+
+
+	static ElementType LoadSlot(const ElementType& slot) {
+		return std::atomic_ref<const ElementType>(slot).load(std::memory_order_relaxed);
+	}
+
+
 	// Copies count elements between two buffers that do not overlap. A trivially copyable type is copied by one CopyBytes call of the
 	// whole count, which is one memcpy; any other type goes through std::copy_n, which uses its copy assignment. A zero count copies
 	// nothing.

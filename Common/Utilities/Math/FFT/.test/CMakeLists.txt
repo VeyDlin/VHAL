@@ -4,7 +4,9 @@
 vhal_test(
   GLOB Test*.cpp
   INCLUDES
+    "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery"
   OPTIONS
     -pthread
   LIBS
@@ -13,7 +15,9 @@ vhal_test(
 vhal_test(
   GLOB Demo*.cpp
   INCLUDES
+    "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery"
   OPTIONS
     -pthread
   LIBS
@@ -22,4 +26,6 @@ vhal_test(
 vhal_fail(
   BuilderErrors
   INCLUDES
-    "${VHAL_ROOT}/Common")
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery")
