@@ -21,8 +21,9 @@ file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
 set(vhalSizeIncludes -I "${VHAL_ROOT}/Common")
 
-# The programs: the baseline, the two partition scheme lists, the partition device, and the two probe lists.
-set(fsProbes baseline mbr_table mbr_gpt_table partition_device fat_probe fat_exfat_probe)
+# The programs: the baseline, the partition scheme lists, the partition device, the boot-sector probes, and the three FAT and
+# Volume rows.
+set(fsProbes baseline mbr_table mbr_gpt_table partition_device fat_probe fat_exfat_probe fat_read fat_write volume_fat)
 
 # The rows: the probe, its baseline, and the label the table prints.
 set(fsRows
@@ -30,7 +31,10 @@ set(fsRows
   "mbr_gpt_table|baseline|MBR and GPT partition tables"
   "partition_device|baseline|Partition block device"
   "fat_probe|baseline|FAT12/16/32 boot-sector probe"
-  "fat_exfat_probe|baseline|FAT and exFAT boot-sector probes")
+  "fat_exfat_probe|baseline|FAT and exFAT boot-sector probes"
+  "fat_read|baseline|FAT read-only build"
+  "fat_write|baseline|FAT read-write build"
+  "volume_fat|baseline|Volume over one FAT module")
 
 set(fsCpus cortex-m4 cortex-m0plus)
 
@@ -46,5 +50,11 @@ set(fsLimit_fat_probe_cortex-m4 1224)
 set(fsLimit_fat_probe_cortex-m0plus 1176)
 set(fsLimit_fat_exfat_probe_cortex-m4 1444)
 set(fsLimit_fat_exfat_probe_cortex-m0plus 1528)
+set(fsLimit_fat_read_cortex-m4 6452)
+set(fsLimit_fat_read_cortex-m0plus 6956)
+set(fsLimit_fat_write_cortex-m4 12790)
+set(fsLimit_fat_write_cortex-m0plus 13430)
+set(fsLimit_volume_fat_cortex-m4 12914)
+set(fsLimit_volume_fat_cortex-m0plus 13606)
 
 vhalSizeTable(FileSystem "### Volume detection, cost against the baseline, -Os" "${fsCpus}" "${fsProbes}" "${fsRows}" fsLimit)
