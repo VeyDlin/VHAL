@@ -36,7 +36,7 @@ An address is a `RawFlashAddress`: `unit` counts address units, and `offset` is 
 | `IsBusy()` | `true` while a program or erase this driver started runs | |
 | `WaitReady(timeoutMs)` | Waits for that operation | `ok`, or `timeout`. A timeout of 0 only polls |
 
-`IRawFlash` derives from `IReadableMemory` (see [Random Access Memory](../RandomAccess/README.md)), so a read-only consumer can take one `IReadableMemory&` and read a NOR part or a PSRAM. The shared read takes a `uint32` byte address and a `uint32` capacity: the shared range check compares in 32 bits, and a part above 4 GiB reports 4 GiB - 1 from `GetCapacity()`, so the byte at the very top of such a part is only reachable through the raw read. Both `Read` overloads stay visible through `using IReadableMemory::Read;`. Program, erase, busy and wait are unchanged, and a raw flash part still erases before a write.
+`IRawFlash` derives from `IReadableMemory` (see [Random Access Memory](../RandomAccess/README.md)), so a read-only consumer can take one `IReadableMemory&` and read a NOR part or a PSRAM. The shared read takes a `uint32` byte address and a `uint32` capacity: the shared range check compares in 32 bits, and a part above 4 GiB reports 4 GiB - 1 from `GetCapacity()`, so the byte at the very top of such a part is only reachable through the raw read. Both `Read` overloads stay visible through `using IReadableMemory::Read;` in `IRawFlash`. A driver that declares its own raw `Read` hides them, so it repeats `using IRawFlash::Read;` (`SpiNor` does), and a concrete driver object then reaches both. Program, erase, busy and wait are unchanged, and a raw flash part still erases before a write.
 
 The range check of the raw read is `CheckRange`, which compares in 64 bits once per call:
 
