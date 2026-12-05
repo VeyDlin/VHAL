@@ -5,28 +5,20 @@
 using AI2C = class I2CAdapterF1;
 
 
-// I2C master on the STM32F1 peripheral (I2C v1, RM0008 section 26). The shared adapter does the transfers. The F1 errata of
-// ES096 that touch this adapter are handled here:
-//   - 2.8.5: standard mode runs at 88 kHz, not 100 kHz, because the repeated START setup time can be violated at 88 to 100 kHz.
-//   - 2.8.7: a stuck analog filter can hold BUSY set after reset. RecoverBus() drives SCL and SDA by hand to release it.
-// The F4 errata are not the same, so the F4 adapter keeps the speed as it is set.
-class I2CAdapterF1 : public I2CAdapterI2c {
+// The errata constants of the STM32F1 (ES096 Rev 15, medium density):
+//   2.8.5  standard mode above 88 kHz can violate Tsu;sta, so standard mode is limited to 88 kHz (the F4 has the same limit)
+//   2.8.4  misplaced STOP: the shared ResetPeripheral() is the workaround on both families
+//   2.8.7  analog filter holds a line low: RecoverBus() below, F1 only
+//   The spurious bus error of ES0287 2.9.1 is not in ES096, so the F1 keeps the bus error as an error.
+struct I2cFamilyF1 {
+	static constexpr uint32 standardModeMaxHz = 88000;
+	static constexpr bool spuriousBusErrorIgnored = false;
+};
+
+
+// I2C master on the STM32F1 peripheral (I2C v1, RM0008 chapter 26). The shared adapter does the transfers with the F1 constants.
+class I2CAdapterF1 : public I2CAdapterI2c<I2cFamilyF1> {
 public:
-	// Pulses the software reset of the peripheral (CR1 SWRST). The application calls it after a wait that ran out, as the
-	// ES096 2.8.4 workaround asks, when a misplaced STOP has left the peripheral unable to send a START. It refuses while a
-	// transfer is running.
-	ResultStatus ResetPeripheral() {
-		if (state == ResultStatus::busy) {
-			return ResultStatus::busy;
-		}
-
-		LL_I2C_EnableReset(i2cHandle);
-		LL_I2C_DisableReset(i2cHandle);
-		return ResultStatus::ok;
-	}
-
-
-
 	// Releases a bus whose analog filter holds a line low (ES096 2.8.7). The SCL and SDA pins are driven by hand, open drain, in the
 	// order of the errata: SDA is high and then low, and SCL is low, high, and SDA is high again. Each level is read back and a
 	// line that does not follow is reported as error; the peripheral then stays disabled and the pins stay as outputs. On success
@@ -99,16 +91,6 @@ protected:
 	// The number of reads of a line that is polled after it is driven. The analog filter follows the pin after a transition, so the
 	// level is read again for a while before the line is called stuck.
 	static constexpr uint32 levelPollLimit = 1000;
-
-
-
-	virtual uint32 ClockSpeedHz() const override {
-		if (parameters.speed == Speed::Standard) {
-			return 88000;
-		}
-
-		return I2CAdapterI2c::ClockSpeedHz();
-	}
 
 
 

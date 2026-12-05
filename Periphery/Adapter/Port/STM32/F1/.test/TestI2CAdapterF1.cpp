@@ -3,6 +3,7 @@
 #include <Adapter/Port/STM32/F1/I2CAdapterF1.h>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 
 // Host tests of the F1 I2C adapter, which adds the ES096 workarounds to the shared I2C v1 adapter (its core is tested by the F4
@@ -15,6 +16,7 @@ namespace {
 int failureCount = 0;
 
 I2C_TypeDef regs;
+std::vector<I2CAdapterF1::Error> errors;
 
 
 void Expect(bool condition, const char* expression, int line) {
@@ -154,11 +156,49 @@ void TestRecoverBusReportsAStuckLine() {
 
 
 
+// ES096 has no spurious bus error item, so on the F1 a bus error in a read is still reported as an error and a STOP is sent.
+void TestBusErrorStaysAnErrorOnF1() {
+	regs.CR1 = 0;
+	regs.CR2 = 0;
+	regs.SR1.suppressed = 0;
+	regs.SR2.suppressed = 0;
+	regs.SR1 = 0;
+	regs.SR2 = 0;
+	I2CAdapterF1 i2c(&regs, 36000000);
+	errors.clear();
+	i2c.onError = [](I2CAdapterF1::Error error) {
+		errors.push_back(error);
+	};
+	simStopCount = 0;
+	uint8 data[1] = { 0x01 };
+
+	EXPECT(i2c.ReadByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	regs.SR1 = I2C_SR1_BERR;
+	i2c.IrqErrorHandler();
+
+	EXPECT_EQ(errors.size(), 1);
+	EXPECT_EQ(simStopCount, 1);
+}
+
+
+// ResetPeripheral() is the shared workaround for the misplaced STOP (ES096 2.8.4); on the F1 it pulses the reset and reprograms.
+void TestResetPeripheralOnF1() {
+	regs = I2C_TypeDef{};
+	I2CAdapterF1 i2c(&regs, 36000000);
+	simResetCount = 0;
+
+	EXPECT(i2c.ResetPeripheral() == ResultStatus::ok);
+	EXPECT_EQ(simResetCount, 1);
+}
+
+
 int RunF1Scenarios() {
 	TestStandardModeRunsAt88kHz();
 	TestFastModeKeepsItsClock();
 	TestRecoverBusDrivesTheErrataSequence();
 	TestRecoverBusReportsAStuckLine();
+	TestBusErrorStaysAnErrorOnF1();
+	TestResetPeripheralOnF1();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestI2CAdapterF1: %d check(s) failed\n", failureCount);

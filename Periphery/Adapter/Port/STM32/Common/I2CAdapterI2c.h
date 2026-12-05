@@ -22,6 +22,10 @@
 // and ScanAsync, and continuous reception.
 
 
+// Family is the struct of the family's errata constants, defined in the family's adapter header:
+//   standardModeMaxHz          the highest standard-mode clock (ES096 2.8.5, ES0287 2.9.4: 88 kHz on both families)
+//   spuriousBusErrorIgnored    a bus error alone in controller mode is cleared and the transfer goes on (ES0287 2.9.1; F4 only)
+template<typename Family>
 class I2CAdapterI2c : public I2CAdapter<I2C_TypeDef> {
 private:
 	// Where the master is in a transfer. The event interrupt moves it on from one bus event to the next.
@@ -42,6 +46,21 @@ private:
 public:
 	I2CAdapterI2c() = default;
 	I2CAdapterI2c(I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
+
+
+
+	// Pulses the software reset (CR1 SWRST) and programs the parameters again. The workaround for a misplaced STOP that stops a
+	// START from being generated (ES096 2.8.4 on F1, ES0287 2.9.3 on F4, both families): the application calls it after the
+	// MisplacedStartStop error. It refuses while a transfer is running, and it is not called from an interrupt.
+	ResultStatus ResetPeripheral() {
+		if (state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
+
+		LL_I2C_EnableReset(i2cHandle);
+		LL_I2C_DisableReset(i2cHandle);
+		return Initialization();
+	}
 
 
 
@@ -84,6 +103,11 @@ public:
 		}
 
 		if (count == 0) {
+			return;
+		}
+
+		// ES0287 2.9.1: in controller mode a bus error can be spurious. The flag is cleared above and the transfer goes on normally.
+		if (Family::spuriousBusErrorIgnored && count == 1 && found[0] == Error::MisplacedStartStop && parameters.mode == Mode::Master) {
 			return;
 		}
 
@@ -472,9 +496,14 @@ protected:
 
 
 protected:
-	// The bus clock in hertz for the configured speed. The F4 uses the speed as it is; a port may limit it.
+	// The bus clock in hertz for the configured speed. Standard mode is limited to the family's maximum (88 kHz on both families).
 	virtual uint32 ClockSpeedHz() const {
-		return static_cast<uint32>(parameters.speed) * 1000U;
+		uint32 hz = static_cast<uint32>(parameters.speed) * 1000U;
+		if (parameters.speed == Speed::Standard && hz > Family::standardModeMaxHz) {
+			return Family::standardModeMaxHz;
+		}
+
+		return hz;
 	}
 
 
