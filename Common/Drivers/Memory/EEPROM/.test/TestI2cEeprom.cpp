@@ -1,13 +1,19 @@
 #include <VHAL.h>
-#include <Drivers/Memory/24xx/Data.h>
-#include <Drivers/Memory/24xx/IC/24AA02E48.h>
-#include <Drivers/Memory/24xx/IC/AT24C256C.h>
+#include <Drivers/Memory/RandomAccess/BumpAllocator.h>
+#include <Drivers/Memory/RandomAccess/Record.h>
+#include <Drivers/Memory/EEPROM/I2cEeprom.h>
+#include <Drivers/Memory/EEPROM/IC/24AA02E48.h>
+#include <Drivers/Memory/EEPROM/IC/AT24C256C.h>
+#include "RecordTests.h"
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <type_traits>
 
 // Host tests for the EEPROM driver against a fake I2C bus with a 24xx chip model (shim/VHAL.h). The chip models the page wrap,
-// the write cycle with NACK while busy, the 7-bit device address, and the capacity. Each check names the defect it covers.
+// the write cycle with NACK while busy, the 7-bit device address, the capacity and the permanently write-protected part that
+// ignores a write. The driver is tested through the random-access memory contract, and Record<T> through the same body as the
+// PSRAM chip model (RecordTests.h). Each check names the defect it covers.
 
 
 namespace {
@@ -19,7 +25,7 @@ int failureCount = 0;
 void Expect(bool condition, const char* expression, int line) {
 	if (!condition) {
 		failureCount++;
-		std::fprintf(stderr, "TestEeprom.cpp:%d: check failed: %s\n", line, expression);
+		std::fprintf(stderr, "TestI2cEeprom.cpp:%d: check failed: %s\n", line, expression);
 	}
 }
 
@@ -27,7 +33,7 @@ void Expect(bool condition, const char* expression, int line) {
 void ExpectEqual(long long actual, long long expected, const char* expression, int line) {
 	if (actual != expected) {
 		failureCount++;
-		std::fprintf(stderr, "TestEeprom.cpp:%d: %s is %lld, expected %lld\n", line, expression, actual, expected);
+		std::fprintf(stderr, "TestI2cEeprom.cpp:%d: %s is %lld, expected %lld\n", line, expression, actual, expected);
 	}
 }
 
@@ -36,19 +42,8 @@ void ExpectEqual(long long actual, long long expected, const char* expression, i
 #define EE_EQ(actual, expected) ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
 
 
-// A Result<bool> that is an error counts as false.
-bool IsTrue(Result<bool> result) {
-	return result.IsOk() && result.Value();
-}
-
-
-bool IsFalse(Result<bool> result) {
-	return result.IsOk() && !result.Value();
-}
-
-
-struct Fill62 {
-	uint8 bytes[62];
+struct Fill128 {
+	uint8 bytes[128];
 };
 
 
@@ -57,35 +52,30 @@ struct Fill256 {
 };
 
 
-struct Fill32K {
-	uint8 bytes[32768];
-};
-
-
-// The compile-time rules of Data<T>: no conversion to the value or to a Result, no assignment from the value, and no
-// increment or decrement. Each one would hide a bus error or make a read-modify-write look atomic.
-using DataU32 = EEPROM::Data<uint32>;
+// The compile-time rules of Record<T>: no conversion to the value or to a Result, no assignment from the value, and no increment or
+// decrement. Each one would hide a bus error or make a read-modify-write look atomic.
+using RecordU32 = RandomAccess::Record<uint32>;
 
 
 template<typename T>
-concept CanPostIncrement = requires(T d) { d++; };
+concept CanPostIncrement = requires(T record) { record++; };
 
 template<typename T>
-concept CanPreIncrement = requires(T d) { ++d; };
+concept CanPreIncrement = requires(T record) { ++record; };
 
 template<typename T>
-concept CanPostDecrement = requires(T d) { d--; };
+concept CanPostDecrement = requires(T record) { record--; };
 
 template<typename T>
-concept CanPreDecrement = requires(T d) { --d; };
+concept CanPreDecrement = requires(T record) { --record; };
 
 
-static_assert(!std::is_convertible_v<DataU32, uint32>, "Data<T> must not convert to T");
-static_assert(!std::is_assignable_v<DataU32&, uint32>, "Data<T> must not assign a value");
-static_assert(!CanPostIncrement<DataU32>, "Data<T> must not have a post-increment");
-static_assert(!CanPreIncrement<DataU32>, "Data<T> must not have a pre-increment");
-static_assert(!CanPostDecrement<DataU32>, "Data<T> must not have a post-decrement");
-static_assert(!CanPreDecrement<DataU32>, "Data<T> must not have a pre-decrement");
+static_assert(!std::is_convertible_v<RecordU32, uint32>, "Record<T> must not convert to T");
+static_assert(!std::is_assignable_v<RecordU32&, uint32>, "Record<T> must not assign a value");
+static_assert(!CanPostIncrement<RecordU32>, "Record<T> must not have a post-increment");
+static_assert(!CanPreIncrement<RecordU32>, "Record<T> must not have a pre-increment");
+static_assert(!CanPostDecrement<RecordU32>, "Record<T> must not have a post-decrement");
+static_assert(!CanPreDecrement<RecordU32>, "Record<T> must not have a pre-decrement");
 
 
 // The 7-bit address rule: the chip class gives the 7-bit address 0x50 with the pins in bits 2:0, and the bus refuses the
@@ -97,6 +87,7 @@ void TestAddressRule() {
 
 	EE_EQ(eeprom.IsMemoryReady(), ResultStatus::ok);
 	EE_EQ(bus.lastDevice, 0x50);
+	EE_EQ(eeprom.GetCapacity(), 32768);
 
 	Chip24xx pinnedChip(0x54, 32768, 64, 2, 5);
 	AI2C pinnedBus(pinnedChip);
@@ -109,12 +100,12 @@ void TestAddressRule() {
 	EE_EQ(bus.CheckDevice(0xA0), ResultStatus::badAddress);
 
 	uint8 value = 0x5A;
-	EE_EQ(eeprom.WriteMemory(&value, 1, 0x1234), ResultStatus::ok);
+	EE_EQ(eeprom.Write(0x1234, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	EE_EQ(bus.lastDevice, 0x50);
 	EE_EQ(bus.lastAddressBytes, 2);
 	EE_EQ(chip.memory[0x1234], 0x5A);
 
-	Chip24xx smallChip(0x50, 256, 8, 1, 5);
+	Chip24xx smallChip(0x50, 256, 8, 1, 5, 0x80);
 	AI2C smallBus(smallChip);
 	EEPROM::Chip24AA02E48 small(smallBus);
 
@@ -122,69 +113,48 @@ void TestAddressRule() {
 	EE_EQ(smallBus.lastDevice, 0x50);
 
 	uint8 smallValue = 0x33;
-	EE_EQ(small.WriteMemory(&smallValue, 1, 0x10), ResultStatus::ok);
+	EE_EQ(small.Write(0x10, std::span<const uint8>(&smallValue, 1)), ResultStatus::ok);
 	EE_EQ(smallBus.lastAddressBytes, 1);
 	EE_EQ(smallChip.memory[0x10], 0x33);
 }
 
 
-// The geometry of the chip classes: the 24AA02E48 is 256 bytes of 8-byte pages with a one-byte address, and the AT24C256C is
-// 32768 bytes of 64-byte pages with a two-byte address. A record that fills the device is accepted, and one byte more is refused.
-void TestCapacity() {
-	Chip24xx smallChip(0x50, 256, 8, 1, 5);
+// The capacity is the whole device, and the writable range stops at the protected part. A record that fills the writable range is
+// placed, one byte more is refused, and a record of the whole device is refused, so a Record never lands in the protected half.
+void TestCapacityAndWritableRange() {
+	Chip24xx smallChip(0x50, 256, 8, 1, 5, 0x80);
 	AI2C smallBus(smallChip);
 	EEPROM::Chip24AA02E48 small(smallBus);
 
-	EEPROM::Data<Fill256> full(small);
-	EE_EQ(full.GetAllocation(), ResultStatus::ok);
-	EEPROM::Data<uint8> extra(small);
+	EE_EQ(small.GetCapacity(), 256);
+
+	MemoryRange smallRange = small.GetWritableRange();
+	EE_EQ(smallRange.start, 0);
+	EE_EQ(smallRange.end, 0x80);
+
+	RandomAccess::BumpAllocator wholeDevice(small, smallRange);
+	RandomAccess::Record<Fill256> protectedRecord(wholeDevice);
+	EE_EQ(protectedRecord.GetAllocation(), ResultStatus::outOfRange);
+
+	RandomAccess::BumpAllocator allocator(small, smallRange);
+	RandomAccess::Record<Fill128> fullRange(allocator);
+	EE_EQ(fullRange.GetAllocation(), ResultStatus::ok);
+	EE_EQ(fullRange.GetAddress().Value(), 0);
+
+	RandomAccess::Record<uint8> extra(allocator);
 	EE_EQ(extra.GetAllocation(), ResultStatus::outOfRange);
+	EE_EQ(smallChip.acceptedWrites, 0);
+	EE_EQ(smallChip.ignoredWrites, 0);
 
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<Fill32K> wholeDevice(eeprom);
-	EE_EQ(wholeDevice.GetAllocation(), ResultStatus::ok);
-	EEPROM::Data<uint8> pastEnd(eeprom);
-	EE_EQ(pastEnd.GetAllocation(), ResultStatus::outOfRange);
-}
+	EE_EQ(eeprom.GetCapacity(), 32768);
 
-
-// A full device returns outOfRange from every call on the record, and the address is not read from the error value.
-void TestFullDeviceReturnsError() {
-	Chip24xx smallChip(0x50, 256, 8, 1, 5);
-	AI2C smallBus(smallChip);
-	EEPROM::Chip24AA02E48 small(smallBus);
-
-	EEPROM::Data<Fill256> full(small);
-	EEPROM::Data<uint32> late(small);
-
-	EE_EQ(late.GetAllocation(), ResultStatus::outOfRange);
-
-	Result<uint32> read = late.Get();
-	EE_EXPECT(read.IsErr());
-	EE_EQ(read.Error(), ResultStatus::outOfRange);
-
-	EE_EXPECT(late.GetAddress().IsErr());
-	EE_EQ(late.Set(1), ResultStatus::outOfRange);
-	EE_EQ(smallChip.acceptedWrites, 0);
-	EE_EQ(full.GetAllocation(), ResultStatus::ok);
-}
-
-
-// A default record is not placed in any device: every call returns noInit, and nothing reaches the bus.
-void TestDefaultRecordIsNotPlaced() {
-	DataU32 blank;
-
-	EE_EQ(blank.GetAllocation(), ResultStatus::noInit);
-	EE_EQ(blank.GetAddress().Error(), ResultStatus::noInit);
-	EE_EQ(DataU32::dataSize, 4);
-
-	Result<uint32> read = blank.Get();
-	EE_EXPECT(read.IsErr());
-	EE_EQ(read.Error(), ResultStatus::noInit);
-	EE_EQ(blank.Set(1), ResultStatus::noInit);
+	MemoryRange range = eeprom.GetWritableRange();
+	EE_EQ(range.start, 0);
+	EE_EQ(range.end, 32768);
 }
 
 
@@ -195,22 +165,18 @@ void TestPageWrapSplitsAtEdge() {
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<Fill62> pad(eeprom);
-	EEPROM::Data<uint32> word(eeprom);
-	EE_EQ(word.GetAddress().Value(), 62);
-
-	Fill62 pattern{};
+	uint8 pattern[62];
 	for (uint32 i = 0; i < 62; i++) {
-		pattern.bytes[i] = 0xAA;
+		pattern[i] = 0xAA;
 	}
 
-	EE_EQ(pad.Set(pattern), ResultStatus::ok);
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(pattern, 62)), ResultStatus::ok);
 
 	uint32 value = 0x11223344;
 	uint8 expected[4];
 	std::memcpy(expected, &value, sizeof(value));
 
-	EE_EQ(word.Set(value), ResultStatus::ok);
+	EE_EQ(eeprom.Write(62, std::span<const uint8>(expected, 4)), ResultStatus::ok);
 
 	EE_EQ(chip.memory[0], 0xAA);
 	EE_EQ(chip.memory[1], 0xAA);
@@ -235,7 +201,7 @@ void TestRawWriteSplitsAcrossPages() {
 	}
 
 	uint32 before = chip.acceptedWrites;
-	EE_EQ(eeprom.WriteMemory(buffer, 150, 10), ResultStatus::ok);
+	EE_EQ(eeprom.Write(10, std::span<const uint8>(buffer, 150)), ResultStatus::ok);
 	EE_EQ(chip.acceptedWrites - before, 3);
 
 	for (uint32 i = 0; i < 150; i++) {
@@ -249,7 +215,7 @@ void TestRawWriteSplitsAcrossPages() {
 
 // The 24AA02E48 has 8-byte pages, so a 10-byte write from address 4 splits into 4 bytes and 6 bytes.
 void TestSmallPageSplit() {
-	Chip24xx chip(0x50, 256, 8, 1, 5);
+	Chip24xx chip(0x50, 256, 8, 1, 5, 0x80);
 	AI2C bus(chip);
 	EEPROM::Chip24AA02E48 small(bus);
 
@@ -259,7 +225,7 @@ void TestSmallPageSplit() {
 	}
 
 	uint32 before = chip.acceptedWrites;
-	EE_EQ(small.WriteMemory(buffer, 10, 4), ResultStatus::ok);
+	EE_EQ(small.Write(4, std::span<const uint8>(buffer, 10)), ResultStatus::ok);
 	EE_EQ(chip.acceptedWrites - before, 2);
 
 	for (uint32 i = 0; i < 10; i++) {
@@ -278,14 +244,11 @@ void TestWriteCycleWait() {
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<uint32> first(eeprom);
-	EEPROM::Data<uint32> second(eeprom);
-
+	uint8 value = 1;
 	uint64 start = System::GetMs();
-	EE_EQ(first.Set(1), ResultStatus::ok);
-	EE_EQ(second.Set(2), ResultStatus::ok);
-	EE_EQ(first.Set(3), ResultStatus::ok);
-
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::ok);
+	EE_EQ(eeprom.Write(1, std::span<const uint8>(&value, 1)), ResultStatus::ok);
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	EE_EXPECT(System::GetMs() - start >= 15);
 
 	uint8 raw = 0x77;
@@ -294,7 +257,7 @@ void TestWriteCycleWait() {
 
 	System::DelayMs(10);
 	chip.writeCycleMs = 50;
-	EE_EQ(first.Set(9), ResultStatus::timeout);
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::timeout);
 }
 
 
@@ -306,51 +269,46 @@ void TestAckPollCount() {
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<uint32> record(eeprom);
-
+	uint8 value = 1;
 	uint64 start = System::GetMs();
-	EE_EQ(record.Set(1), ResultStatus::ok);
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	EE_EQ(System::GetMs() - start, 5);
 	EE_EQ(bus.probeCount, 7);
 	EE_EQ(bus.writeCallCount, 1);
 }
 
 
-// A write made while the chip is still in an earlier write cycle waits for that cycle first. The first attempt is accepted, so
-// the retries are not used, and the record reads back.
+// A write made while the chip is still in an earlier write cycle waits for that cycle first. The write is one bus call, and the
+// byte reads back.
 void TestBusyChipAtCallTimeIsWaitedOut() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<uint32> record(eeprom);
-	eeprom.retry = 3;
-
 	uint8 earlier = 0x77;
 	EE_EQ(bus.WriteByteArray(0x50, 100, 2, &earlier, 1), ResultStatus::ok);
 
 	uint32 before = bus.writeCallCount;
-	EE_EQ(record.Set(0x0A0B0C0D), ResultStatus::ok);
+	uint32 value = 0x0A0B0C0D;
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(reinterpret_cast<const uint8 *>(&value), sizeof(value))), ResultStatus::ok);
 	EE_EQ(bus.writeCallCount - before, 1);
 
-	Result<uint32> stored = record.Get();
-	EE_EXPECT(stored.IsOk());
-	EE_EQ(stored.Value(), 0x0A0B0C0D);
+	uint32 stored = 0;
+	EE_EQ(eeprom.Read(0, std::span<uint8>(reinterpret_cast<uint8 *>(&stored), sizeof(stored))), ResultStatus::ok);
+	EE_EQ(stored, 0x0A0B0C0D);
 }
 
 
-// A chip that stays busy past the driver's 5 ms write cycle gives timeout, and the write is not repeated: a repeat would wait the
-// same time again.
-void TestTimeoutIsNotRetried() {
+// A chip that stays busy past the driver's 5 ms write cycle gives timeout. The driver makes one write call: the contract has no
+// retry, so the caller decides whether to repeat it.
+void TestTimeout() {
 	Chip24xx chip(0x50, 32768, 64, 2, 50);
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<uint32> record(eeprom);
-	eeprom.retry = 3;
-
+	uint8 value = 1;
 	uint32 before = bus.writeCallCount;
-	EE_EQ(record.Set(1), ResultStatus::timeout);
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::timeout);
 	EE_EQ(bus.writeCallCount - before, 1);
 }
 
@@ -366,12 +324,12 @@ void TestGeometryIsChecked() {
 	noPage.pageSize = 0;
 	noPage.addressBytes = 1;
 	noPage.writeCycleMs = 5;
-	EEPROM::Eeprom zeroPage(bus, 0x50, noPage);
+	EEPROM::I2cEeprom zeroPage(bus, 0x50, noPage);
 
 	uint8 value = 0x5A;
 	EE_EQ(zeroPage.IsMemoryReady(), ResultStatus::invalidParameter);
-	EE_EQ(zeroPage.ReadMemory(&value, 1, 0), ResultStatus::invalidParameter);
-	EE_EQ(zeroPage.WriteMemory(&value, 1, 0), ResultStatus::invalidParameter);
+	EE_EQ(zeroPage.Read(0, std::span<uint8>(&value, 1)), ResultStatus::invalidParameter);
+	EE_EQ(zeroPage.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::invalidParameter);
 	EE_EQ(bus.probeCount, 0);
 	EE_EQ(bus.readCallCount, 0);
 	EE_EQ(bus.writeCallCount, 0);
@@ -384,9 +342,9 @@ void TestGeometryIsChecked() {
 	tooBig.pageSize = 64;
 	tooBig.addressBytes = 2;
 	tooBig.writeCycleMs = 5;
-	EEPROM::Eeprom wide(bigBus, 0x50, tooBig);
+	EEPROM::I2cEeprom wide(bigBus, 0x50, tooBig);
 
-	EE_EQ(wide.WriteMemory(&value, 1, 65536), ResultStatus::invalidParameter);
+	EE_EQ(wide.Write(65536, std::span<const uint8>(&value, 1)), ResultStatus::invalidParameter);
 	EE_EQ(bigChip.acceptedWrites, 0);
 	EE_EQ(bigChip.memory[0], 0xFF);
 
@@ -395,9 +353,20 @@ void TestGeometryIsChecked() {
 	narrow.pageSize = 8;
 	narrow.addressBytes = 1;
 	narrow.writeCycleMs = 5;
-	EEPROM::Eeprom narrowEeprom(bus, 0x50, narrow);
+	EEPROM::I2cEeprom narrowEeprom(bus, 0x50, narrow);
 
-	EE_EQ(narrowEeprom.WriteMemory(&value, 1, 0), ResultStatus::invalidParameter);
+	EE_EQ(narrowEeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::invalidParameter);
+	EE_EQ(bus.writeCallCount, 0);
+
+	// The page split uses a mask, so a page size that is not a power of two is refused before the bus is called.
+	EEPROM::Geometry oddPage;
+	oddPage.capacity = 256;
+	oddPage.pageSize = 6;
+	oddPage.addressBytes = 1;
+	oddPage.writeCycleMs = 5;
+	EEPROM::I2cEeprom oddPageEeprom(bus, 0x50, oddPage);
+
+	EE_EQ(oddPageEeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::invalidParameter);
 	EE_EQ(bus.writeCallCount, 0);
 }
 
@@ -407,14 +376,18 @@ void TestGeometryIsChecked() {
 void TestBadAddressIsNotSent() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
 	AI2C bus(chip);
-	EEPROM::AT24C256C eeprom(bus);
 
-	eeprom.SetAddress(0xA0);
+	EEPROM::Geometry geometry;
+	geometry.capacity = 32768;
+	geometry.pageSize = 64;
+	geometry.addressBytes = 2;
+	geometry.writeCycleMs = 5;
+	EEPROM::I2cEeprom eeprom(bus, 0xA0, geometry);
 
 	uint8 value = 0x5A;
 	EE_EQ(eeprom.IsMemoryReady(), ResultStatus::badAddress);
-	EE_EQ(eeprom.ReadMemory(&value, 1, 0), ResultStatus::badAddress);
-	EE_EQ(eeprom.WriteMemory(&value, 1, 0), ResultStatus::badAddress);
+	EE_EQ(eeprom.Read(0, std::span<uint8>(&value, 1)), ResultStatus::badAddress);
+	EE_EQ(eeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::badAddress);
 	EE_EQ(bus.probeCount, 0);
 	EE_EQ(bus.readCallCount, 0);
 	EE_EQ(bus.writeCallCount, 0);
@@ -422,41 +395,23 @@ void TestBadAddressIsNotSent() {
 }
 
 
-// An Eeprom cannot be copied, because two copies would hand out the same bytes. A Data<T> is not made from an Eeprom by
+// An I2cEeprom cannot be copied, because two copies would hand out the same bytes. A Record<T> is not made from an I2cEeprom by
 // conversion, because that would reserve space without a name.
 void TestDriverCopyAndConversion() {
 	constexpr bool copyable = std::is_copy_constructible_v<EEPROM::AT24C256C>;
 	constexpr bool assignable = std::is_copy_assignable_v<EEPROM::AT24C256C>;
-	constexpr bool converts = std::is_convertible_v<EEPROM::Eeprom &, DataU32>;
+	constexpr bool converts = std::is_convertible_v<EEPROM::I2cEeprom &, RecordU32>;
+	constexpr bool isMemory = std::is_base_of_v<IRandomAccessMemory, EEPROM::AT24C256C>;
 
 	EE_EXPECT(!copyable);
 	EE_EXPECT(!assignable);
 	EE_EXPECT(!converts);
+	EE_EXPECT(isMemory);
 }
 
 
-// Retries: Data<T>::Set retries a NACKed write up to retry times, and returns the last status when they are used up.
-void TestRetryReturnsLastStatus() {
-	Chip24xx chip(0x50, 32768, 64, 2, 5);
-	AI2C bus(chip);
-	EEPROM::AT24C256C eeprom(bus);
-
-	EEPROM::Data<uint32> record(eeprom);
-
-	eeprom.retry = 3;
-	bus.forcedNacks = 2;
-	uint32 before = bus.writeCallCount;
-	EE_EQ(record.Set(7), ResultStatus::ok);
-	EE_EQ(bus.writeCallCount - before, 3);
-
-	eeprom.retry = 2;
-	bus.forcedNacks = 2;
-	EE_EQ(record.Set(8), ResultStatus::nack);
-}
-
-
-// Raw reads and writes are checked against the capacity: a range that runs past the last byte is outOfRange, and a null
-// buffer with a size is invalidParameter. A zero-size call does nothing.
+// The contract's range rule: a range inside the capacity is accepted and one past it is outOfRange. An empty range at the
+// capacity is accepted, and one past the capacity is refused.
 void TestRawBounds() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
 	AI2C bus(chip);
@@ -464,30 +419,31 @@ void TestRawBounds() {
 
 	uint8 buffer[4] = { 0, 0, 0, 0 };
 
-	EE_EQ(eeprom.ReadMemory(buffer, 4, 32766), ResultStatus::outOfRange);
-	EE_EQ(eeprom.ReadMemory(buffer, 2, 32767), ResultStatus::outOfRange);
-	EE_EQ(eeprom.ReadMemory(buffer, 2, 32766), ResultStatus::ok);
-	EE_EQ(eeprom.ReadMemory(buffer, 0, 40000), ResultStatus::ok);
-	EE_EQ(eeprom.ReadMemory(nullptr, 2, 0), ResultStatus::invalidParameter);
+	EE_EQ(eeprom.Read(32766, std::span<uint8>(buffer, 4)), ResultStatus::outOfRange);
+	EE_EQ(eeprom.Read(32767, std::span<uint8>(buffer, 2)), ResultStatus::outOfRange);
+	EE_EQ(eeprom.Read(32766, std::span<uint8>(buffer, 2)), ResultStatus::ok);
+	EE_EQ(eeprom.Read(32768, std::span<uint8>(buffer, 0)), ResultStatus::ok);
+	EE_EQ(eeprom.Read(32769, std::span<uint8>(buffer, 0)), ResultStatus::outOfRange);
+	EE_EQ(eeprom.Read(32768, std::span<uint8>(buffer, 1)), ResultStatus::outOfRange);
 
-	EE_EQ(eeprom.WriteMemory(buffer, 3, 32767), ResultStatus::outOfRange);
-	EE_EQ(eeprom.WriteMemory(buffer, 1, 32767), ResultStatus::ok);
-	EE_EQ(eeprom.WriteMemory(nullptr, 2, 0), ResultStatus::invalidParameter);
+	EE_EQ(eeprom.Write(32767, std::span<const uint8>(buffer, 3)), ResultStatus::outOfRange);
+	EE_EQ(eeprom.Write(32767, std::span<const uint8>(buffer, 1)), ResultStatus::ok);
+	EE_EQ(eeprom.Write(32768, std::span<const uint8>(buffer, 0)), ResultStatus::ok);
 	EE_EQ(chip.acceptedWrites, 1);
 
-	Chip24xx smallChip(0x50, 256, 8, 1, 5);
+	Chip24xx smallChip(0x50, 256, 8, 1, 5, 0x80);
 	AI2C smallBus(smallChip);
 	EEPROM::Chip24AA02E48 small(smallBus);
 
-	EE_EQ(small.WriteMemory(buffer, 2, 255), ResultStatus::outOfRange);
-	EE_EQ(small.ReadMemory(buffer, 2, 255), ResultStatus::outOfRange);
+	EE_EQ(small.Write(255, std::span<const uint8>(buffer, 2)), ResultStatus::outOfRange);
+	EE_EQ(small.Read(255, std::span<uint8>(buffer, 2)), ResultStatus::outOfRange);
 }
 
 
 // The EUI-48 is stored at FAh-FFh in array order: FAh holds the first octet (the OUI) and FFh the last. The read returns
 // the six bytes in that order, from address 0xFA with the one-byte word address of the chip.
 void TestEui48Read() {
-	Chip24xx chip(0x50, 256, 8, 1, 5);
+	Chip24xx chip(0x50, 256, 8, 1, 5, 0x80);
 	AI2C bus(chip);
 	EEPROM::Chip24AA02E48 small(bus);
 
@@ -522,75 +478,67 @@ void TestEui48Read() {
 // the write with readOnly before the bus is called, so an ignored write is never reported as ok. The half below the region is
 // writable, and a write that spans the edge is refused whole: no part of it reaches the bus.
 void TestWriteProtection() {
-	Chip24xx chip(0x50, 256, 8, 1, 5);
+	Chip24xx chip(0x50, 256, 8, 1, 5, 0x80);
 	AI2C bus(chip);
 	EEPROM::Chip24AA02E48 small(bus);
 
+	// The model behaves as the datasheet says: a write into the protected part is acknowledged and ignored.
+	uint8 ignored = 0x5A;
+	EE_EQ(bus.WriteByteArray(0x50, 0x80, 1, &ignored, 1), ResultStatus::ok);
+	EE_EQ(chip.ignoredWrites, 1);
+	EE_EQ(chip.memory[0x80], 0xFF);
+
 	uint8 value = 0x5A;
-	EE_EQ(small.WriteMemory(&value, 1, 0x7F), ResultStatus::ok);
+	EE_EQ(small.Write(0x7F, std::span<const uint8>(&value, 1)), ResultStatus::ok);
 	EE_EQ(bus.lastAddress, 0x7F);
 	EE_EQ(chip.memory[0x7F], 0x5A);
 
 	uint32 writes = bus.writeCallCount;
 	uint32 probes = bus.probeCount;
 
-	EE_EQ(small.WriteMemory(&value, 1, 0x80), ResultStatus::readOnly);
+	EE_EQ(small.Write(0x80, std::span<const uint8>(&value, 1)), ResultStatus::readOnly);
 	EE_EQ(bus.writeCallCount, writes);
 	EE_EQ(bus.probeCount, probes);
 	EE_EQ(chip.memory[0x80], 0xFF);
+	EE_EQ(chip.ignoredWrites, 1);
 
 	uint8 pair[2] = { 0xA5, 0x5A };
-	EE_EQ(small.WriteMemory(pair, 2, 0x7F), ResultStatus::readOnly);
+	EE_EQ(small.Write(0x7F, std::span<const uint8>(pair, 2)), ResultStatus::readOnly);
 	EE_EQ(bus.writeCallCount, writes);
 	EE_EQ(bus.probeCount, probes);
 	EE_EQ(chip.memory[0x7F], 0x5A);
 	EE_EQ(chip.memory[0x80], 0xFF);
+	EE_EQ(chip.ignoredWrites, 1);
 }
 
 
-// Data<T> comparisons compare the stored value with the argument, and report a bus error instead of a false.
-void TestDataComparisons() {
+// Record<T> over the EEPROM driver and its chip model, with the same body as the PSRAM chip model.
+void TestRecordOverEeprom() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<int32> number(eeprom);
-	EE_EQ(number.Set(5), ResultStatus::ok);
-
-	EE_EXPECT(IsTrue(number > 1));
-	EE_EXPECT(IsTrue(number < 10));
-	EE_EXPECT(IsFalse(number < 5));
-	EE_EXPECT(IsFalse(number > 5));
-	EE_EXPECT(IsTrue(number == 5));
-	EE_EXPECT(IsFalse(number != 5));
-	EE_EXPECT(IsTrue(number != 6));
-
-	eeprom.retry = 1;
-	bus.forcedNacks = 1;
-	Result<bool> failed = (number == 5);
-	EE_EXPECT(failed.IsErr());
-	EE_EQ(failed.Error(), ResultStatus::nack);
+	failureCount += RunRecordTests(eeprom, MemoryRange{ 4, 36 });
 }
 
 
-// Data<T> read and write errors reach the caller. A NACK on the read is an error result, not a zero value.
-void TestDataErrorsReturned() {
+// Record<T> reports a bus error from the memory contract: a NACKed read is an error Result, and a NACKed write is the status.
+void TestRecordBusErrors() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
 	AI2C bus(chip);
 	EEPROM::AT24C256C eeprom(bus);
 
-	EEPROM::Data<uint32> record(eeprom);
+	RandomAccess::BumpAllocator allocator(eeprom, eeprom.GetWritableRange());
+	RandomAccess::Record<uint32> record(allocator);
 	EE_EQ(record.Set(0x01020304u), ResultStatus::ok);
 
-	eeprom.retry = 1;
 	bus.forcedNacks = 1;
 	Result<uint32> read = record.Get();
 	EE_EXPECT(read.IsErr());
 	EE_EQ(read.Error(), ResultStatus::nack);
 
-	Result<uint32> again = record.Get();
-	EE_EXPECT(again.IsOk());
-	EE_EQ(again.Value(), 0x01020304u);
+	bus.forcedNacks = 1;
+	EE_EQ(record.Set(6), ResultStatus::nack);
 }
 
 
@@ -599,31 +547,28 @@ void TestDataErrorsReturned() {
 
 int main() {
 	TestAddressRule();
-	TestCapacity();
-	TestFullDeviceReturnsError();
-	TestDefaultRecordIsNotPlaced();
+	TestCapacityAndWritableRange();
 	TestPageWrapSplitsAtEdge();
 	TestRawWriteSplitsAcrossPages();
 	TestSmallPageSplit();
 	TestWriteCycleWait();
-	TestRetryReturnsLastStatus();
-	TestRawBounds();
-	TestEui48Read();
-	TestWriteProtection();
-	TestDataComparisons();
-	TestDataErrorsReturned();
 	TestAckPollCount();
 	TestBusyChipAtCallTimeIsWaitedOut();
-	TestTimeoutIsNotRetried();
+	TestTimeout();
 	TestGeometryIsChecked();
 	TestBadAddressIsNotSent();
 	TestDriverCopyAndConversion();
+	TestRawBounds();
+	TestEui48Read();
+	TestWriteProtection();
+	TestRecordOverEeprom();
+	TestRecordBusErrors();
 
 	if (failureCount == 0) {
-		std::printf("TestEeprom: all checks passed\n");
+		std::printf("TestI2cEeprom: all checks passed\n");
 		return 0;
 	}
 
-	std::printf("TestEeprom: %d check(s) failed\n", failureCount);
+	std::printf("TestI2cEeprom: %d check(s) failed\n", failureCount);
 	return 1;
 }

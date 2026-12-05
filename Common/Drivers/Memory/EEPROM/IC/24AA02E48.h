@@ -1,6 +1,7 @@
 ﻿#pragma once
-#include "../Eeprom.h"
+#include "../I2cEeprom.h"
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <span>
 
 
 namespace EEPROM {
@@ -8,7 +9,7 @@ namespace EEPROM {
 	// 7-bit device address is always 0x50. The write cycle takes up to 5 ms. The upper half of the array (0x80 to 0xFF) is
 	// permanently write-protected, and the factory EUI-48 node address lies in its last six bytes, 0xFA to 0xFF. Source: Microchip
 	// DS20002124J, sections 5, 6.3 and 9 with Figure 9-2.
-	class Chip24AA02E48: public Eeprom {
+	class Chip24AA02E48: public I2cEeprom {
 	public:
 		// The first byte of the array that the chip permanently protects.
 		static constexpr uint32 writeProtectedFrom = 0x80;
@@ -28,7 +29,7 @@ namespace EEPROM {
 
 
 		Chip24AA02E48(AI2C &i2cBus):
-			Eeprom(i2cBus, 0x50, chipGeometry)
+			I2cEeprom(i2cBus, 0x50, chipGeometry)
 		{
 
 		}
@@ -38,7 +39,7 @@ namespace EEPROM {
 		// in the order the address is written. A bus error is returned, never a zero address.
 		Result<MacAddress> ReadEui48() {
 			MacAddress address{};
-			ResultStatus status = ReadMemory(address.bytes, MacAddress::size, eui48Address);
+			ResultStatus status = Read(eui48Address, std::span<uint8>(address.bytes, MacAddress::size));
 			return Result<MacAddress>::Capture(status, address);
 		}
 	};

@@ -27,25 +27,25 @@ void ExpectEqual(long long actual, long long expected, const char* expression, i
 
 // Forwards to the protected check of the contract, so the tests can call it.
 struct RangeChecker : public IRandomAccessMemory {
-	uint64 capacity = 0;
+	uint32 capacity = 0;
 
 
-	uint64 GetCapacity() const override {
+	uint32 GetCapacity() const override {
 		return capacity;
 	}
 
 
-	ResultStatus Read(uint64 address, std::span<uint8> data) override {
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
 		return CheckRange(capacity, address, data.size());
 	}
 
 
-	ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+	ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 		return CheckRange(capacity, address, data.size());
 	}
 
 
-	static ResultStatus Check(uint64 capacity, uint64 address, std::size_t size) {
+	static ResultStatus Check(uint32 capacity, uint32 address, std::size_t size) {
 		return CheckRange(capacity, address, size);
 	}
 };
@@ -73,13 +73,16 @@ void TestStartAtAndPastCapacity() {
 }
 
 
-// The comparison is in 64 bits. In a memory of 2^33 bytes, a range from address 2^32 - 1 has room for 2^32 + 1 bytes: that many
-// end exactly at the capacity, and one more is outside. A 32-bit sum would wrap the end and accept it.
-void TestSixtyFourBitCompare() {
-	uint64 fourGiB = static_cast<uint64>(1) << 32;
-	uint64 capacity = static_cast<uint64>(1) << 33;
-	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFFu, static_cast<std::size_t>(fourGiB + 1)), ResultStatus::ok);
-	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFFu, static_cast<std::size_t>(fourGiB + 2)), ResultStatus::outOfRange);
+// The address and the capacity are 32-bit. In the largest memory, 0xFFFFFFFF bytes, the last address is 0xFFFFFFFE: its last byte
+// is accepted, and a second byte from there is outOfRange. A start at the capacity is accepted only for an empty range.
+void TestThirtyTwoBitBoundary() {
+	uint32 capacity = 0xFFFFFFFFu;
+
+	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFEu, 1), ResultStatus::ok);
+	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFEu, 2), ResultStatus::outOfRange);
+	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFEu, 0xFFFFFFFFu), ResultStatus::outOfRange);
+	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFFu, 0), ResultStatus::ok);
+	RAM_EQ(RangeChecker::Check(capacity, 0xFFFFFFFFu, 1), ResultStatus::outOfRange);
 }
 
 
@@ -98,7 +101,7 @@ int main() {
 	TestRangeInside();
 	TestRangePastEnd();
 	TestStartAtAndPastCapacity();
-	TestSixtyFourBitCompare();
+	TestThirtyTwoBitBoundary();
 	TestZeroCapacity();
 
 	if (failureCount != 0) {
