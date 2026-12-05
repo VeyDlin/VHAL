@@ -52,6 +52,13 @@ static_assert(OpsOf(Camera) == ((1u << 9) | (1u << 4)));
 static_assert(!UsesImageOf(Camera));
 
 
+// A row that ends before its count byte is malformed: OpsOf returns 0 rather than reading past the stream.
+constexpr std::array<uint8, 6> truncatedBurst{ 0x68, 0x00, 0x02, 0x00, 0x70, 0x00 };
+static_assert(OpsOf(std::span<const uint8>(truncatedBurst.data(), truncatedBurst.size())) == 0);
+constexpr std::array<uint8, 5> truncatedList{ 0x68, 0x00, 0x01, 0x00, 0x90 };
+static_assert(OpsOf(std::span<const uint8>(truncatedList.data(), truncatedList.size())) == 0);
+
+
 // A typed row and the same raw row are the same bytes. Both have a four-byte head and a three-byte write row.
 constexpr RegisterScript<7> TypedWrite = ScriptBuilder<0x68, RegisterTable::Holding>()
 	.Write<Config>(0x03)

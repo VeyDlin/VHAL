@@ -91,12 +91,18 @@ constexpr std::size_t RowLength(std::span<const uint8> script, std::size_t offse
 		case 6:
 			return 1 + addressWidth + 1 + (image ? 1 : 0);
 		case 7: {
+			if (offset + 1 + addressWidth >= script.size()) {
+				return 0;
+			}
 			uint8 count = script[offset + 1 + addressWidth];
 			return 1 + addressWidth + 1 + count;
 		}
 		case 8:
 			return 1 + addressWidth + valueWidth;
 		case 9: {
+			if (offset + 1 >= script.size()) {
+				return 0;
+			}
 			uint8 count = script[offset + 1];
 			return 2 + static_cast<std::size_t>(count) * (addressWidth + valueWidth);
 		}
