@@ -19,11 +19,11 @@
 // Call Stop() before switching the controller's clock off. With the clock off, IrqHandler() cannot clear a flag.
 //
 // Reception: frames are accepted into FIFO 0 only. The RX1 vector serves the FIFO 1 overrun flags, and nothing is routed
-// to FIFO 1. onReceive may be assigned before or after Start(). Start() switches the FIFO 0 interrupt on, so a handler
-// assigned before the first frame arrives is served from that frame. A frame that arrives with no handler is left for
-// Receive(), and the FIFO 0 interrupt switches itself off. A handler assigned after that waits for the next interrupt of
-// this controller (a transmit, an error or a FIFO overrun). On a quiet bus that can be the overrun, which loses a frame.
-// To move from Receive() to a handler, assign it, then call Stop() and Start().
+// to FIFO 1. onReceive may be assigned before or after Start(), with SetOnReceive(). Start() switches the FIFO 0 interrupt
+// on, so a handler assigned before the first frame arrives is served from that frame. A frame that arrives with no handler
+// is left for Receive(), and the FIFO 0 interrupt switches itself off. A handler assigned after that is served at once:
+// SetOnReceive() switches the interrupt on again, and the frame waiting in FIFO 0 raises it (RM0090 section 32.8). Clearing
+// the handler switches it off. A plain assignment to the field does neither.
 //
 // Timestamps: Frame::timestamp is the 16-bit RDTR.TIME value captured at the start of frame, in bit times. TTCM is off.
 // It wraps every 65536 bit times.
@@ -342,6 +342,23 @@ public:
 
 
 protected:
+	// While the controller runs, the handler sets FMPIE0 and clearing it resets FMPIE0. The FIFO 0 pending interrupt is
+	// level-triggered: it is generated while FMP0 is not 00b and FMPIE0 is set (RM0090 section 32.8, and FMPIE0 in section
+	// 32.9.2), so a frame that waits from before the handler raises it as soon as the enable is set. Before Start(), the
+	// enable is left to Start().
+	virtual inline void OnReceiveChanged() override {
+		if (!IsStarted()) {
+			return;
+		}
+
+		if (onReceive != nullptr) {
+			canHandle->IER |= CAN_IER_FMPIE0;
+		} else {
+			canHandle->IER &= ~CAN_IER_FMPIE0;
+		}
+	}
+
+
 	virtual ResultStatus Initialization() override {
 		ResultStatus status = BeforeInitialization();
 		if (status != ResultStatus::ok) {
