@@ -795,8 +795,28 @@ void TestFastPlusIsRefusedBeforeHooks() {
 } // namespace
 
 
+// The bus never frees, and the clock starts 16 ms short of 2^32, so the 40 ms timeout ends after the 32-bit wrap. The wait runs its full
+// 40 ms across the wrap: the clock has passed 2^32 when CheckDevice returns busy, and no transfer started.
+void TestBusyWaitTimesOutAcrossThirtyTwoBitWrap() {
+	ResetCase();
+	simManualTick = true;
+	System::tickLow = 0xFFFFFFF0u;
+	simTickHigh = 0;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	adapter.SetTimeout(40);
+	regs.SR2 = I2C_SR2_BUSY;
+
+	const uint64 begin = System::GetMs();
+	EXPECT(adapter.CheckDevice(0x55, 1) == ResultStatus::busy);
+	EXPECT(System::GetMs() - begin >= 40);
+	EXPECT(System::GetMs() >= (static_cast<uint64>(1) << 32));
+	EXPECT_EQ(simStartCount, 0);
+}
+
+
 int main() {
 	TestClockSpeedIsInHertz();
+	TestBusyWaitTimesOutAcrossThirtyTwoBitWrap();
 	TestCheckDeviceTimesOutWhileBusStaysBusy();
 	TestCheckDeviceAddressWaitTimesOut();
 	TestCheckDeviceBusyAfterAcknowledgeTimesOut();
