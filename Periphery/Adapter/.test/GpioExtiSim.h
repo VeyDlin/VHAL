@@ -82,7 +82,16 @@ inline void LL_AHB1_GRP1_EnableClock(uint32) { }
 inline void LL_AHB2_GRP1_EnableClock(uint32) { }
 inline void LL_APB2_GRP1_EnableClock(uint32) { }
 
-inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *, LL_GPIO_InitTypeDef *) { return ErrorStatus::SUCCESS; }
+inline LL_GPIO_InitTypeDef simLastInit{};
+inline int simInitCount = 0;
+
+
+inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *, LL_GPIO_InitTypeDef *init) {
+	simLastInit = *init;
+	simInitCount++;
+	return ErrorStatus::SUCCESS;
+}
+
 inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32, uint32) { }
 inline void LL_GPIO_SetPinMode(GPIO_TypeDef *, uint32, uint32) { }
 inline uint32 LL_GPIO_IsOutputPinSet(GPIO_TypeDef *, uint32) { return 0; }
