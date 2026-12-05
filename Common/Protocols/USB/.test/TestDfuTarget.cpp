@@ -71,14 +71,15 @@ public:
 	}
 
 
-	Result<uint8> Read(uint8* address) {
+	ResultStatus Read(const uint8* address, std::span<uint8> data) {
 		uint32 call = readCalls;
 		readCalls++;
 		if (readFails || call >= failReadFrom) {
-			return Result<uint8>(Err<ResultStatus>(ResultStatus::readError));
+			return ResultStatus::readError;
 		}
 
-		return Result<uint8>(Ok<uint8>(*address));
+		std::memcpy(data.data(), address, data.size());
+		return ResultStatus::ok;
 	}
 
 

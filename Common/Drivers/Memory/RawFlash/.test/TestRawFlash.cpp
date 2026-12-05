@@ -65,6 +65,20 @@ void TestGeometryDefaults() {
 }
 
 
+// The write unit defaults to one byte and the rewrite rule to clearBits, so every existing NOR driver keeps its behaviour. A part
+// that programs a double word once is described by writeUnit 8 and the once rule.
+void TestWriteUnitAndRewriteDefaults() {
+	RawFlashGeometry geometry;
+	RF_EQ(geometry.writeUnit, 1);
+	RF_EQ(geometry.rewrite, RewriteRule::clearBits);
+
+	geometry.writeUnit = 8;
+	geometry.rewrite = RewriteRule::once;
+	RF_EQ(geometry.writeUnit, 8);
+	RF_EQ(geometry.rewrite, RewriteRule::once);
+}
+
+
 // A range inside the part is accepted, and one that ends exactly at the capacity is accepted too.
 void TestRangeInside() {
 	RawFlashGeometry geometry = NorGeometry(16u * 1024u * 1024u);
@@ -241,6 +255,7 @@ void TestCapacityClampsAboveFourGiB() {
 
 int main() {
 	TestGeometryDefaults();
+	TestWriteUnitAndRewriteDefaults();
 	TestRangeInside();
 	TestRangePastEnd();
 	TestStartAtAndPastCapacity();
