@@ -63,6 +63,10 @@
 		#include <Adapter/Port/STM32/F4/CANAdapterF4.h>
 	#endif
 
+	#if defined(VHAL_STM32_F4_USB) && defined(USB_OTG_FS)
+		#include <Adapter/Port/STM32/F4/USBDeviceAdapterF4.h>
+	#endif
+
 
 // ==================== STM32G0 ====================
 #elif defined(VHAL_STM32_G0)

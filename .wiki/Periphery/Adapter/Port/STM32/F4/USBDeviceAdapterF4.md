@@ -6,7 +6,7 @@ Header: `#include <Adapter/Port/STM32/F4/USBDeviceAdapterF4.h>`
 
 Class: `USBDeviceAdapterF4`. Alias: `AUSB`. The constructor takes the peripheral handle, which defaults to `USB_OTG_FS`.
 
-`Port/STM32/Adapter.h` has no switch for this port. The application includes the header directly after the CMSIS device header, as the demo does (`.demo/STM32F4/BSP/BSP.h`).
+Enabled by `#define VHAL_STM32_F4_USB`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port. The check also needs the device's `USB_OTG_FS` definition, so a part without OTG FS gets no USB port. Including the header directly after the CMSIS device header also works.
 
 The adapter does not set up the clock, the pins or the interrupt. The BSP does, before the first `SetParameters()`.
 
