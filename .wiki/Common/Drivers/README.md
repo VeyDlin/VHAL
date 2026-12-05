@@ -599,6 +599,12 @@ Shared contract: [Block Device](Memory/BlockDevice/README.md) (`IBlockDevice`, `
 | nRF24L01 | planned |
 | [nRF8001](Radio/nRF8001/README.md) | done |
 
+## Thermistor
+
+| Part | Status |
+|---|---|
+| [Thermistor](Thermistor/README.md) | done |
+
 ## Thermocouple
 
 | Part | Status |
@@ -612,7 +618,6 @@ Shared contract: [Block Device](Memory/BlockDevice/README.md) (`IBlockDevice`, `
 | MLX90614 | planned |
 | MLX90640 | planned |
 | MLX90641 | planned |
-| [Thermistor](Thermocouple/Thermistor/README.md) | done |
 
 ## Touch
 
