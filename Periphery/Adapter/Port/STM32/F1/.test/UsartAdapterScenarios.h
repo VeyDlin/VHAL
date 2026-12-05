@@ -1,13 +1,13 @@
 #pragma once
 // Host tests for the USART adapter's frame. With parity on and 8 data bits the word is 9 bits, so the word length bit M is set,
 // and the received 9-bit frame gives its data byte with the parity bit left out. With 7 data bits and parity the word is 8 bits
-// and the parity bit is masked off. Seven data bits without parity has no word on the F4 and the F1, so SetParameters refuses it
-// before any register is written.
+// and the parity bit is masked off. Seven data bits without parity has no word on the F1, so SetParameters refuses it before any
+// register is written.
 //
-// The host scenarios of the STM32 USART adapters (F1 and F4): the word length of each parity and data-bit choice, the refused
-// word, the change of parameters on a running port, the wraparound of the read and write waits, and the wait timeouts. A test
-// includes VHAL.h, the register model of the USART and its adapter, then calls RunUsartScenarios<Adapter>(name). The register
-// model is in Common/.test/shim/Stm32UsartSim.h.
+// The host scenarios of the STM32F1 USART adapter: the word length of each parity and data-bit choice, the refused word, the
+// change of parameters on a running port, the wraparound of the read and write waits, and the wait timeouts. A test includes
+// VHAL.h, the register model of the USART and its adapter, then calls RunUsartScenarios<Adapter>(name). The register model is in
+// shim/Stm32F1UartSim.h.
 #include <cstdio>
 
 
@@ -23,7 +23,7 @@ inline const char* scenarioName = "";
 inline void Expect(bool condition, const char* expression, int line) {
 	if (!condition) {
 		failureCount++;
-		std::fprintf(stderr, "TestUartAdapterF4.cpp:%d: check failed: %s\n", line, expression);
+		std::fprintf(stderr, "TestUartAdapter%s: line %d: check failed: %s\n", scenarioName, line, expression);
 	}
 }
 
@@ -31,7 +31,7 @@ inline void Expect(bool condition, const char* expression, int line) {
 inline void ExpectEqual(unsigned long long actual, unsigned long long expected, const char* expression, int line) {
 	if (actual != expected) {
 		failureCount++;
-		std::fprintf(stderr, "TestUartAdapterF4.cpp:%d: %s is %llu, expected %llu\n", line, expression, actual, expected);
+		std::fprintf(stderr, "TestUartAdapter%s: line %d: %s is %llu, expected %llu\n", scenarioName, line, expression, actual, expected);
 	}
 }
 
@@ -41,6 +41,8 @@ inline void ExpectEqual(unsigned long long actual, unsigned long long expected, 
 
 
 inline USART_TypeDef regs;
+
+
 
 
 // Even parity with the default 8 data bits: M is set and a 9-bit frame 0x1A5 gives the data byte 0xA5.
@@ -60,6 +62,8 @@ inline void TestEvenParityIsNineBitWord() {
 	EXPECT(uart.ReadArray(&received, 1) == ResultStatus::ok);
 	EXPECT_EQ(received, 0xA5);
 }
+
+
 
 
 // Even parity with 7 data bits: the word is 8 bits, M is clear and the parity bit 0x80 is masked off.
@@ -82,7 +86,9 @@ inline void TestSevenDataBitsWithParityIsEightBitWord() {
 }
 
 
-// Seven data bits without parity has no F4 word: SetParameters returns notSupported and writes no register.
+
+
+// Seven data bits without parity has no F1 word: SetParameters returns notSupported and writes no register.
 template<typename Adapter>
 inline void TestSevenDataBitsWithoutParityIsRefused() {
 	regs = USART_TypeDef{};
@@ -95,6 +101,8 @@ inline void TestSevenDataBitsWithoutParityIsRefused() {
 	EXPECT_EQ(regs.CR1, 0);
 	EXPECT_EQ(regs.BRR, 0);
 }
+
+
 
 
 // A refused change on a running port leaves the stored frame as it was: 8E1 stays 8E1 and 0x1A5 still reads 0xA5.
@@ -122,6 +130,8 @@ inline void TestRefusedChangeKeepsStoredFrame() {
 }
 
 
+
+
 // A change on a running port is applied: 8N1 at 115200 becomes 8E1 at 9600, so M is set and the port is enabled again.
 template<typename Adapter>
 inline void TestChangeOnRunningPortApplies() {
@@ -143,6 +153,8 @@ inline void TestChangeOnRunningPortApplies() {
 }
 
 
+
+
 // A read with no frame waits for its whole timeout. The clock's low word is ten ticks short of the 32-bit wrap when the read
 // starts, so the wait's uint32 start is compared across the wrap. The difference of the two counts still gives the timeout, and
 // the read gives up after it. The full clock carries the wrap into its high word.
@@ -160,6 +172,8 @@ inline void TestReadWaitAcrossThirtyTwoBitWrapWaitsItsTimeout() {
 	EXPECT(System::GetTick() - begin >= 50);
 	EXPECT_EQ(simTickHigh, 1);
 }
+
+
 
 
 // A read with no frame waits its whole timeout in a later epoch of the clock: the high word is 1 and the low word is 10, so the
@@ -180,6 +194,8 @@ inline void TestReadWaitInLaterEpochWaitsItsTimeout() {
 }
 
 
+
+
 // The transmit register never empties, so the wait before each byte runs out its timeout and the write gives up at once.
 template<typename Adapter>
 inline void TestWriteWaitForEmptyTransmitRegisterTimesOut() {
@@ -192,6 +208,8 @@ inline void TestWriteWaitForEmptyTransmitRegisterTimesOut() {
 	EXPECT(uart.WriteArray(data, 1) == ResultStatus::timeout);
 	EXPECT(System::GetTick() - begin >= 20);
 }
+
+
 
 
 // The byte goes out but the transmission complete flag never rises, so the wait after the last byte runs out its timeout.
@@ -209,6 +227,7 @@ inline void TestWriteWaitForTransmissionCompleteTimesOut() {
 	EXPECT(System::GetTick() - begin >= 20);
 	simTransmitCompletes = true;
 }
+
 
 
 
@@ -235,6 +254,8 @@ int RunUsartScenarios(const char* name) {
 	std::printf("TestUartAdapter%s: all checks passed\n", name);
 	return 0;
 }
+
+
 
 
 }

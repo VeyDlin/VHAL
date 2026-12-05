@@ -1,6 +1,6 @@
 #pragma once
-// Register model of the USART of the STM32 F1 and F4 for the host tests. It has the CMSIS bit names and the LL functions that
-// UARTAdapterUsart.h reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises RXNE as the hardware
+// Register model of the F4 USART for the host tests. It has the CMSIS bit names and the LL functions that UARTAdapterF4.h
+// reaches, and nothing else. The test puts a received frame in with SimUsartReceive(), which raises RXNE as the hardware
 // does. Reading the data register clears RXNE. The transmitter is always empty, so a write is accepted at once.
 #include <System/System.h>
 #include <SimTick.h>
@@ -33,8 +33,7 @@
 #define USART_CR3_EIE    (1U << 0)
 
 
-// LL constants. The values are the register bits, as on the F4 device. The F1 has no OVER8 bit (RM0008, CR1 bit 15 is
-// reserved), so the F1 adapter refuses 8x oversampling.
+// LL constants. The values are the register bits, as on the F4 device.
 #define LL_USART_DIRECTION_TX        USART_CR1_TE
 #define LL_USART_DIRECTION_RX        USART_CR1_RE
 #define LL_USART_DIRECTION_TX_RX     (USART_CR1_TE | USART_CR1_RE)
