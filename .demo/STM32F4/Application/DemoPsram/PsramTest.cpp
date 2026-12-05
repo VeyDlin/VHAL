@@ -99,16 +99,16 @@ namespace DemoPsram {
 		}
 
 
-		ResultStatus Fail(Print& out, const char* what, ResultStatus status) {
+		bool Fail(Print& out, const char* what, ResultStatus status) {
 			out.Write("psram FAIL: ");
 			out.Write(what);
 			WriteStatus(out, status);
 			out.Line();
-			return ResultStatus::ok;
+			return false;
 		}
 
 
-		ResultStatus FailAt(Print& out, uint32 address, uint8 expected, uint8 actual) {
+		bool FailAt(Print& out, uint32 address, uint8 expected, uint8 actual) {
 			out.Write("psram FAIL at 0x");
 			out.Write(address, Print::Format::Hex);
 			out.Write(" expected 0x");
@@ -116,7 +116,7 @@ namespace DemoPsram {
 			out.Write(" actual 0x");
 			WriteHexByte(out, actual);
 			out.Line();
-			return ResultStatus::ok;
+			return false;
 		}
 
 
@@ -185,16 +185,26 @@ namespace DemoPsram {
 		}
 
 
-		// A direct 9Fh read with a 24-bit address and three data bytes, at the given clock, before the driver initialises. It shows
-		// the raw bytes of the ID window without the driver's check.
-		ResultStatus ReadRawId(Print& out, uint32 maxSpeedHz) {
-			uint32 clockHz = 0;
+		// Tries a clock and prints its status and the clock the bus keeps. A failure leaves the bus at its previous clock, so the
+		// diagnostics after it still read the part at the clock it actually has.
+		void TryClock(Print& out, uint32 maxSpeedHz, uint32& clockHz) {
 			ResultStatus status = SetSpiClock(maxSpeedHz, clockHz);
-			if (status != ResultStatus::ok) {
-				return Fail(out, "spi clock ", status);
-			}
+			out.Write("psram set ");
+			out.Write(maxSpeedHz);
+			out.Write(" ");
+			WriteStatus(out, status);
+			out.Write(" at ");
+			out.Write(clockHz);
+			out.Line();
+		}
 
+
+		// A direct 9Fh read with a 24-bit address and three data bytes at the current clock, before the driver initialises. It
+		// shows the raw bytes of the ID window without the driver's check.
+		void ReadRawId(Print& out, const char* label, uint32 clockHz) {
 			out.Write("psram raw ");
+			out.Write(label);
+			out.Write(" ");
 			out.Write(clockHz);
 			out.Write(" ");
 			std::array<uint8, InitIdBytes> id{};
@@ -202,22 +212,19 @@ namespace DemoPsram {
 			transaction.opcode = 0x9F;
 			transaction.addressBytes = 3;
 			transaction.address = 0;
-			status = bus.Read(transaction, std::span<uint8>(id));
+			ResultStatus status = bus.Read(transaction, std::span<uint8>(id));
 			if (status == ResultStatus::ok) {
 				WriteHexBytes(out, id.data(), InitIdBytes);
-				out.Line();
 			} else {
 				out.Write("read ");
 				WriteStatus(out, status);
-				out.Line();
 			}
-
-			return ResultStatus::ok;
+			out.Line();
 		}
 
 
-		// The 4 KiB pattern over the page edges. Returns ok when every byte reads back; otherwise it prints the first mismatch.
-		ResultStatus CheckPattern(Print& out, SpiPsram& psram) {
+		// The 4 KiB pattern over the page edges. Returns true when every byte reads back; otherwise it prints the first mismatch.
+		bool CheckPattern(Print& out, SpiPsram& psram) {
 			for (std::size_t index = 0; index < PatternBytes; index++) {
 				pattern[index] = static_cast<uint8>((index * PatternMultiplier + PatternIncrement) & 0xFFu);
 			}
@@ -239,12 +246,12 @@ namespace DemoPsram {
 			}
 
 			out.WriteLine("psram 4 KiB at 0x3F0: PASS");
-			return ResultStatus::ok;
+			return true;
 		}
 
 
-		// The last full page. Returns ok when every byte reads back; otherwise it prints the first mismatch.
-		ResultStatus CheckTopPage(Print& out, SpiPsram& psram) {
+		// The last full page. Returns true when every byte reads back; otherwise it prints the first mismatch.
+		bool CheckTopPage(Print& out, SpiPsram& psram) {
 			ResultStatus status = psram.Write(TopAddress, std::span<const uint8>(pattern.data(), TopBytes));
 			if (status != ResultStatus::ok) {
 				return Fail(out, "write top page ", status);
@@ -262,35 +269,27 @@ namespace DemoPsram {
 			}
 
 			out.WriteLine("psram top 256 at 0x7FFF00: PASS");
-			return ResultStatus::ok;
+			return true;
 		}
 	}
 
 
 	ResultStatus Run(Print& out) {
+		bool passed = true;
 		uint32 clockHz = 0;
 		ResultStatus status = ConfigureSpi(clockHz);
-		if (status != ResultStatus::ok) {
-			return Fail(out, "spi ", status);
-		}
-
-		out.Write("psram clk ");
-		out.WriteLine(clockHz);
+		out.Write("psram setup ");
+		WriteStatus(out, status);
+		out.Write(" at ");
+		out.Write(clockHz);
+		out.Line();
 		PrintRegisters(out);
 
-		status = ReadRawId(out, SpiMaxHz);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-		status = ReadRawId(out, RawSlowMaxHz);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		status = SetSpiClock(SpiMaxHz, clockHz);
-		if (status != ResultStatus::ok) {
-			return Fail(out, "spi clock ", status);
-		}
+		TryClock(out, SpiMaxHz, clockHz);
+		ReadRawId(out, "24", clockHz);
+		TryClock(out, RawSlowMaxHz, clockHz);
+		ReadRawId(out, "6", clockHz);
+		TryClock(out, SpiMaxHz, clockHz);
 
 		SpiPsram::Config config;
 		config.part = &SpiPsramIC::APS6404L;
@@ -301,45 +300,46 @@ namespace DemoPsram {
 		out.Write("psram init ");
 		WriteStatus(out, status);
 		out.Line();
-		if (status != ResultStatus::ok) {
+		if (status == ResultStatus::ok) {
+			out.Write("psram id ");
+			WriteHexBytes(out, psram.GetIdentity().id.data(), InitIdBytes);
+			out.Line();
+			out.Write("psram capacity ");
+			out.WriteLine(psram.GetCapacity());
+
+			SpiPsram::Config fullConfig = config;
+			fullConfig.ceMaxUs = FullIdCeMaxUs;
+			SpiPsram fullId(bus, fullConfig);
+			SpiPsramIdentity identity;
+			status = fullId.Identify(identity);
+			if (status == ResultStatus::ok) {
+				out.Write("psram eid ");
+				WriteHexBytes(out, identity.id.data(), FullIdBytes);
+				out.Line();
+			} else {
+				out.Write("psram eid unavailable ");
+				WriteStatus(out, status);
+				out.Line();
+			}
+		} else {
 			out.Write("psram init id ");
 			WriteHexBytes(out, psram.GetIdentity().id.data(), InitIdBytes);
 			out.Line();
-			return Fail(out, "init ", status);
+			passed = false;
 		}
 
-		out.Write("psram id ");
-		WriteHexBytes(out, psram.GetIdentity().id.data(), InitIdBytes);
-		out.Line();
-		out.Write("psram capacity ");
-		out.WriteLine(psram.GetCapacity());
+		if (!CheckPattern(out, psram)) {
+			passed = false;
+		}
+		if (!CheckTopPage(out, psram)) {
+			passed = false;
+		}
 
-		SpiPsram::Config fullConfig = config;
-		fullConfig.ceMaxUs = FullIdCeMaxUs;
-		SpiPsram fullId(bus, fullConfig);
-		SpiPsramIdentity identity;
-		status = fullId.Identify(identity);
-		if (status == ResultStatus::ok) {
-			out.Write("psram eid ");
-			WriteHexBytes(out, identity.id.data(), FullIdBytes);
-			out.Line();
+		if (passed) {
+			out.WriteLine("psram PASS");
 		} else {
-			out.Write("psram eid unavailable ");
-			WriteStatus(out, status);
-			out.Line();
+			out.WriteLine("psram FAIL");
 		}
-
-		status = CheckPattern(out, psram);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		status = CheckTopPage(out, psram);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		out.WriteLine("psram PASS");
 		return ResultStatus::ok;
 	}
 }
