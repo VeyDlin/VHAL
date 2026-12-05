@@ -21,7 +21,9 @@ enum class BlockKind : uint8 {
 	link,
 	framing,
 	transform,
-	layer
+	layer,
+	address,
+	port
 };
 
 
@@ -218,14 +220,16 @@ concept TransformBlock = requires(
 // A layer that declares usesCounters = true reads the stack's counters from a CountingOutbox, which Process takes as const
 // CountingOutbox&; a layer that does not takes const Outbox&, which a CountingOutbox also converts to. Further optional members are
 // described on the wiki page (Optional members): wantsOwner, largestPacket, requestsLayer, and a nested Handle.
-template<typename Layer>
+// MetaT is the meta type of the chain the layer is in: Meta, or AddressMeta in a chain with an address block (the layer's own Take and Add
+// then take the AddressMeta, so the concept is checked with it).
+template<typename Layer, typename MetaT = Meta>
 concept LayerBlock = requires(
 	Layer& layer,
-	const Meta& meta,
+	MetaT& meta,
 	std::span<const uint8> in,
 	std::span<uint8> out,
 	std::span<const uint8> packet,
-	const CountingOutbox& outbox,
+	const CountingOutboxOf<MetaT>& outbox,
 	uint32 nowUs
 ) {
 	typename Constant<Layer::header>;
@@ -240,7 +244,7 @@ concept LayerBlock = requires(
 	{ layer.Process(nowUs, outbox) } -> std::same_as<void>;
 } && (!Layer::makesBulk || requires(
 	Layer& bulkLayer,
-	Meta& meta,
+	MetaT& meta,
 	std::span<uint8> out
 ) {
 	{ bulkLayer.Next(meta, out) } -> std::same_as<Result<std::size_t>>;

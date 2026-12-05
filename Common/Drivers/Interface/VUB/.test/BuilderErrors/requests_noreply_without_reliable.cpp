@@ -28,5 +28,5 @@ using Layer = VUB::RequestsOf<Set, VUB::Handlers<>, VUB::RequestsOptions{1, 0, 0
 
 
 inline void SendReset(Layer& layer, const VUB::Outbox& outbox) {
-	(void)layer.template StartRequest<SnippetCommand::reset, &OnReset, nullptr>(VUB::NoBody{}, outbox);
+	(void)layer.template StartRequest<SnippetCommand::reset, &OnReset, nullptr>(VUB::NoPeer{}, VUB::NoBody{}, outbox);
 }

@@ -55,7 +55,35 @@ struct RequestsOptions {
 	bool answerHealth = false;
 	uint16 answerHealthBytes = 0;
 	void (* const* healthFn)(std::span<uint8>) = nullptr;
+	// The reply slots of a responder: how many slots its replies are spread over, and how long one slot lasts. 0 gives one slot of no
+	// delay, so a layer that does not set them builds no delay code.
+	uint16 replySlots = 0;
+	uint32 replySlotUs = 0;
+	// The count of the chain's address block: true when the block carries the count (the Ttl kind), and the start count an own packet
+	// gets. Set by the builder from the address block; both are false and zero on a chain without one, so the ping code and rows are the
+	// ones of a chain without the count.
+	bool hasTtl = false;
+	uint8 ttlStart = 0;
 };
+
+
+// True when the reply window of every command with a reply covers the last reply slot of the responder: the slot count times the slot
+// length must be shorter than the requester's deadline. A layer with no reply slots has no window to check.
+template<std::size_t Count>
+constexpr bool ReplyWindowFits(const std::array<CommandInfo, Count>& table, uint16 slots, uint32 slotUs) {
+	if (slots == 0) {
+		return true;
+	}
+
+	const uint64 windowUs = static_cast<uint64>(slots) * slotUs;
+	for (const CommandInfo& info : table) {
+		if (info.level >= 3 && static_cast<uint64>(info.replyTimeoutMs) * 1000 <= windowUs) {
+			return false;
+		}
+	}
+
+	return true;
+}
 
 
 // The counters of a layer that is Counted(): the refusals and the Delivered events lost. Each one stops at 65535. The replies that match no
@@ -171,9 +199,18 @@ struct RequestsPlan {
 	static constexpr uint16 healthBytes = Value.healthBytes;
 	static constexpr uint16 answerHealthBytes = Value.answerHealthBytes;
 	static constexpr void (* const* healthFill)(std::span<uint8>) = Value.healthFn;
+	// The reply slots of the responder: replies wait for their slot after their request's arrival. 0 builds no delay state.
+	static constexpr uint16 replySlots = Value.replySlots;
+	static constexpr uint32 replySlotUs = Value.replySlotUs;
+	// The chain's address block carries the count (the Ttl kind), and the start count of an own packet. Both are off on a chain without
+	// one, and the ping then keeps its old bytes and code.
+	static constexpr bool hasTtl = Value.hasTtl;
+	static constexpr uint8 ttlStart = Value.ttlStart;
+	// A gathered command in the set: only then does a requester keep a final's peer out of its match, or a slot open after a final.
+	static constexpr bool anyGathered = AnyCommandFlag(Commands::commandTable, &CommandInfo::gathered);
 	// The largest packet a requester slot sends for a built-in request, and the bytes of the one reply buffer of a responder.
-	static constexpr std::size_t builtInRequestBytes = std::max(PingRequestBytes(sendsPing, pingPadding), HealthRequestBytes(asksHealth));
-	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes);
+	static constexpr std::size_t builtInRequestBytes = std::max(PingRequestBytes(sendsPing, pingPadding, hasTtl), HealthRequestBytes(asksHealth));
+	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes, hasTtl);
 	// The largest packet of the layer: a queued packet of a concurrent layer is at most this long.
 	static constexpr std::size_t largestPacket = std::max({
 		RequestWire::RequestHeader + Commands::largestRequest,
@@ -182,8 +219,8 @@ struct RequestsPlan {
 		RequestWire::FinalErrorSize,
 		RequestWire::EventHeader + Commands::largestEvent,
 		RequestWire::CancelSize,
-		BuiltInReplyBytes(Value.answerPing, Value.answerPadding, Value.answerHealth, Value.answerHealthBytes),
-		PingRequestBytes(Value.ping, Value.pingPadding),
+		BuiltInReplyBytes(Value.answerPing, Value.answerPadding, Value.answerHealth, Value.answerHealthBytes, Value.hasTtl),
+		PingRequestBytes(Value.ping, Value.pingPadding, Value.hasTtl),
 		HealthRequestBytes(Value.health || Value.answerHealth),
 		HealthReplyBytes(Value.health, Value.healthBytes),
 		HealthReplyBytes(Value.answerHealth, Value.answerHealthBytes)});
@@ -194,6 +231,10 @@ struct RequestsPlan {
 	static_assert(!asksHealth || openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
 	static_assert(!answerHealth || counted, "AnswerHealth needs this layer's Counted(): add .Counted() to the requests layer");
 	static_assert(!queued || Value.pending > 0, "Pending needs at least 1 packet: give the layer Pending(n) with n of at least 1");
+	static_assert(Value.replySlots == 0 || (Value.replySlots <= 255 && Value.replySlotUs > 0),
+		"VUB: ReplySlots needs ReplySlotUs, and is 1 to 255");
+	static_assert(ReplyWindowFits(Commands::commandTable, Value.replySlots, Value.replySlotUs),
+		"VUB: the reply window is shorter than the last slot: ReplyTimeoutMs x 1000 must exceed ReplySlots x ReplySlotUs");
 };
 
 
@@ -227,7 +268,7 @@ struct AwaitResultOf<Commands, Id, true> {
 // the connection's loss; a command with no reply is sent with Fire, which has no delivery at all. The handler of a request runs from Process,
 // and a final made in a handler goes out in the same Process. The handlers of a final, an interim, and a command with no reply run where the
 // packet is taken, so a handler that sends a request sends it at once.
-template<typename Commands, typename HandlerSet, RequestsOptions Value = RequestsOptions{}>
+template<typename Commands, typename HandlerSet, RequestsOptions Value = RequestsOptions{}, typename MetaType = Meta>
 class RequestsOf {
 public:
 	using Options = RequestsOptions;
@@ -235,7 +276,7 @@ public:
 	using EventPart = EventsOf<Commands, HandlerSet, Plan>;
 
 	template<Options value>
-	using Configured = RequestsOf<Commands, HandlerSet, value>;
+	using Configured = RequestsOf<Commands, HandlerSet, value, MetaType>;
 
 
 	// The options of the layer, after the layer in the chain: each method reads them with LastOptions, changes one field, and returns the
@@ -266,6 +307,27 @@ public:
 		constexpr Step Refusals(uint8 count) const {
 			Options next = this->LastOptions();
 			next.refusals = count;
+			return Step(this->WithLastOptions(next));
+		}
+
+
+		// The reply slots of the responder: its replies are spread over count slots of ReplySlotUs each, and a reply waits for its slot
+		// after its request's arrival, so several nodes do not answer at once. 1 to 255; needs ReplySlotUs.
+		constexpr Step ReplySlots(uint16 count) const {
+			Options next = this->LastOptions();
+			next.replySlots = count;
+			return Step(this->WithLastOptions(next));
+		}
+
+
+		// The length of one reply slot, in microseconds. Given alone it is one slot of that length, which delays nothing.
+		constexpr Step ReplySlotUs(uint32 us) const {
+			Options next = this->LastOptions();
+			next.replySlotUs = us;
+			if (next.replySlots == 0) {
+				next.replySlots = 1;
+			}
+
 			return Step(this->WithLastOptions(next));
 		}
 
@@ -353,15 +415,31 @@ public:
 	// The requests this layer gives the application: its handle is built by the stack for the layer's position.
 	class Handle {
 	public:
-		Handle(RequestsOf& owner, Outbox sender) : layer(&owner), outbox(sender) {
+		Handle(RequestsOf& owner, OutboxOf<MetaType> sender) : layer(&owner), outbox(sender) {
 		}
 
 
 		// A request of a command with a reply: the body is sent, the final goes to OnFinal and the interim replies to OnInterim (both
 		// optional). A busy refusal is returned at once, with no number used. Without Reliable below, noInit is returned until SetSession.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
-		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const {
-			return layer->template StartRequest<Id, OnFinal, OnInterim>(body, outbox);
+		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const requires (!IsAddressMeta<MetaType>) {
+			return layer->template StartRequest<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
+		}
+
+
+		// The same request sent to a peer of the address block: its final is taken from that peer. Only a layer whose meta is an AddressMeta
+		// has this form; AddressedRequests calls it with the peer its target names.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> Send(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
+			return layer->template StartRequest<Id, OnFinal, OnInterim>(peer, body, outbox);
+		}
+
+
+		// The same request sent to every node of the address block: a broadcast. The command is Broadcastable(), and a command with a
+		// reply is Gathered(): the slot takes one final per answering node until its deadline. Only an addressed layer has this form.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> SendEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
+			return layer->template StartRequestEveryone<Id, OnFinal, OnInterim>(body, outbox);
 		}
 
 
@@ -375,7 +453,21 @@ public:
 		// A request of a command with no reply: the packet goes without a slot and without an outcome.
 		template<auto Id>
 		ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body) const {
-			return layer->template FireRequest<Id>(body, outbox);
+			return layer->template FireRequest<Id>(NoPeer{}, body, outbox);
+		}
+
+
+		// The same fire sent to a peer of the address block (see Send with a peer).
+		template<auto Id>
+		ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
+			return layer->template FireRequest<Id>(peer, body, outbox);
+		}
+
+
+		// The same fire sent to every node of the address block. Only an addressed layer has this form.
+		template<auto Id>
+		ResultStatus FireEveryone(const typename CommandOf<Commands, Id>::BodyType& body) const requires (IsAddressMeta<MetaType>) {
+			return layer->template FireRequestEveryone<Id>(body, outbox);
 		}
 
 
@@ -391,7 +483,15 @@ public:
 		template<auto Id>
 		ResultStatus Cancel(RequestId id) const {
 			static_assert(CommandInfoOf<Commands, Id>().cancellable, "Cancel names a command that is not Cancellable(): add .Cancellable() after its Reply");
-			return layer->template CancelRequest<Id>(id.number, outbox);
+			return layer->template CancelRequest<Id>(NoPeer{}, id.number, outbox);
+		}
+
+
+		// The same cancel for the request of a peer of the address block (see Send with a peer).
+		template<auto Id>
+		ResultStatus Cancel(uint8 peer, RequestId id) const requires (IsAddressMeta<MetaType>) {
+			static_assert(CommandInfoOf<Commands, Id>().cancellable, "Cancel names a command that is not Cancellable(): add .Cancellable() after its Reply");
+			return layer->template CancelRequest<Id>(peer, id.number, outbox);
 		}
 
 
@@ -406,6 +506,7 @@ public:
 		// On a concurrent layer the packet is queued for Process, and the call returns ok or busy.
 		template<auto Id>
 		ResultStatus Emit(const typename EventOf<Commands, Id>::BodyType& body) const {
+			static_assert(!IsAddressMeta<MetaType>, "an event of a layer with an address block is not built yet: it has no peer");
 			if constexpr (Value.concurrent) {
 				return layer->template EmitQueued<Id>(body);
 			} else {
@@ -464,16 +565,30 @@ public:
 		// A ping to the peer: the handler gets the result and the round trip. The request is sent by the next Process. Padding above the
 		// layer's maximum returns messageTooLong. Only a layer with the Step .Ping(maxPadding) has it.
 		template<auto Handler>
-		ResultStatus Ping(uint16 padding = 0) const {
+		ResultStatus Ping(uint16 padding = 0) const requires (!IsAddressMeta<MetaType>) {
 			return layer->template PingRequest<Handler>(padding);
+		}
+
+
+		// A ping to a peer of the address block: the request's meta names the peer, and only a final from that peer settles it.
+		template<auto Handler>
+		ResultStatus Ping(uint8 peer, uint16 padding = 0) const requires (IsAddressMeta<MetaType>) {
+			return layer->template PingRequest<Handler>(peer, padding);
 		}
 
 
 		// A health request to the peer: the handler gets the peer's HealthReport<U>. The request is sent by the next Process, with the same
 		// session, slot and deadline rules as Ping. Only a layer with the Step .Health<U>() has it.
 		template<auto Handler>
-		ResultStatus Health() const {
+		ResultStatus Health() const requires (!IsAddressMeta<MetaType>) {
 			return layer->template HealthRequest<Handler>();
+		}
+
+
+		// A health request to a peer of the address block: the request's meta names the peer, and only a final from that peer settles it.
+		template<auto Handler>
+		ResultStatus Health(uint8 peer) const requires (IsAddressMeta<MetaType>) {
+			return layer->template HealthRequest<Handler>(peer);
 		}
 
 
@@ -484,7 +599,7 @@ public:
 
 	private:
 		RequestsOf* layer;
-		Outbox outbox;
+		OutboxOf<MetaType> outbox;
 	};
 
 
@@ -496,6 +611,8 @@ public:
 	static constexpr bool wantsOwner = true;
 	static constexpr bool ownerOptional = true;
 	static constexpr bool usesLinkState = Commands::hasFailWhileDown;
+	// A layer with an address block keeps its requests and tickets per peer, so a freed peer index must reach it (ResetPeer, C-25).
+	static constexpr bool perPeer = IsAddressMeta<MetaType>;
 	// A layer that answers health requests reads the stack's counters through the CountingOutbox its Process takes.
 	static constexpr bool usesCounters = Plan::answerHealth;
 	// A layer that sends the counters on needs the stack's high-water marks, and Reliable's counters below it (checked by the stack).
@@ -505,8 +622,8 @@ public:
 
 private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
-	[[no_unique_address]] RequesterOf<Commands, Plan> requester{};
-	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan>, NoStorage> responder{};
+	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
+	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan, MetaType>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
 
 
@@ -546,12 +663,13 @@ public:
 
 
 	// The peer restarted: every open request is closed with reset, and every ticket of the peer is closed (its final is discarded).
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8 peer) {
 		if constexpr (Value.ownerBelow) {
 			RequestsOf* self = static_cast<RequestsOf*>(owner);
-			self->OnPeerRestart();
+			self->OnPeerRestart(PeerArgAt<MetaType>(peer));
 		} else {
 			(void)owner;
+			(void)peer;
 		}
 	}
 
@@ -559,11 +677,11 @@ public:
 	// Reliable asks whether a packet is still wanted when it is due to be sent again. A REQUEST is wanted while its requester slot is open:
 	// a request that its requester has closed (by its deadline, or by the link's loss) is not sent again. A CANCEL is wanted while its request is
 	// open. Every other packet is wanted.
-	static bool DeliveryWanted(void* owner, std::span<const uint8> payload) requires (Value.open > 0) {
+	static bool DeliveryWanted(void* owner, uint8 peer, std::span<const uint8> payload) requires (Value.open > 0) {
 		const RequestsOf* self = static_cast<const RequestsOf*>(owner);
 		if constexpr (Plan::requesterCancels) {
 			if (payload.size() >= RequestWire::CancelSize && payload[0] == RequestWire::KindCancel) {
-				return self->requester.IsOpen(GetLe16(payload.data() + 1), payload[3]);
+				return self->requester.IsOpen(PeerArgAt<MetaType>(peer), GetLe16(payload.data() + 1), payload[3]);
 			}
 		}
 
@@ -571,7 +689,7 @@ public:
 			return true;
 		}
 
-		return self->requester.IsOpen(GetLe16(payload.data() + 2), payload[4]);
+		return self->requester.IsOpen(PeerArgAt<MetaType>(peer), GetLe16(payload.data() + 2), payload[4]);
 	}
 
 
@@ -583,26 +701,26 @@ public:
 
 
 	// Takes a packet by its kind: each kind has one branch, and the part that owns the kind takes the packet.
-	Result<Taken> Take(const Meta&, std::span<const uint8> packet) {
+	Result<Taken> Take(const MetaType& meta, std::span<const uint8> packet) {
 		if (packet.empty()) {
 			return ResultStatus::invalidData;
 		}
 
 		if (packet[0] == RequestWire::KindRequest) {
-			return TakeRequest(packet);
+			return TakeRequest(meta, packet);
 		}
 
 		if (packet[0] == RequestWire::KindInterim) {
-			return TakeInterim(packet);
+			return TakeInterim(meta, packet);
 		}
 
 		if (packet[0] == RequestWire::KindFinal) {
-			return TakeFinal(packet);
+			return TakeFinal(meta, packet);
 		}
 
 		if constexpr (Plan::cancellable) {
 			if (packet[0] == RequestWire::KindCancel) {
-				return TakeCancel(packet);
+				return TakeCancel(meta, packet);
 			}
 		}
 
@@ -621,7 +739,7 @@ public:
 	// The outbox is a CountingOutbox when the layer answers health requests (usesCounters), since the reply carries the stack's counters.
 	template<typename OutboxType>
 	void Process(uint32 nowUs, const OutboxType& outbox) {
-		static_assert(!Plan::answerHealth || std::is_same_v<OutboxType, CountingOutbox>,
+		static_assert(!Plan::answerHealth || std::is_same_v<OutboxType, CountingOutboxOf<MetaType>>,
 			"a layer that answers health requests is given the CountingOutbox of the stack");
 		if constexpr (Plan::openCount > 0) {
 			requester.Arm(nowUs);
@@ -649,7 +767,11 @@ public:
 		}
 
 		if constexpr (Plan::answers) {
-			responder.SendResponses(outbox);
+			if constexpr (Plan::replySlots > 0) {
+				responder.SendResponses(nowUs, outbox);
+			} else {
+				responder.SendResponses(outbox);
+			}
 		}
 
 		// The packets of the handlers run in this Process: the drain comes after them, and the oldest packet goes first.
@@ -666,16 +788,51 @@ public:
 	}
 
 
+	// The address block freed a peer index (removed, expired, or given to another address): the stack calls this on the layer, and every open
+	// request sent to that index is closed with noConnection, so a peer that takes the index cannot settle it (see RequesterOf::ResetPeer).
+	void ResetPeer(uint8 peer) requires (IsAddressMeta<MetaType>) {
+		requester.ResetPeer(peer);
+		if constexpr (Plan::answers) {
+			responder.ClosePeer(peer);
+		}
+	}
+
+
 	// The requester's send and its fire, through the layer: the handle calls them. The requester part does the work.
+	// The peer is NoPeer in a chain without an address block, so the requester takes its non-addressed form there.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> StartRequest(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
-		return requester.template Start<Id, OnFinal, OnInterim>(body, outbox);
+	Result<RequestId> StartRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
+		if constexpr (IsAddressMeta<MetaType>) {
+			return requester.template Start<Id, OnFinal, OnInterim>(peer, body, outbox);
+		} else {
+			(void)peer;
+			return requester.template Start<Id, OnFinal, OnInterim>(body, outbox);
+		}
 	}
 
 
 	template<auto Id>
-	ResultStatus FireRequest(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
-		return requester.template Fire<Id>(body, outbox);
+	ResultStatus FireRequest(PeerArgOf<MetaType> peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
+		if constexpr (IsAddressMeta<MetaType>) {
+			return requester.template Fire<Id>(peer, body, outbox);
+		} else {
+			(void)peer;
+			return requester.template Fire<Id>(body, outbox);
+		}
+	}
+
+
+	// The request of the handle's SendEveryone: only an addressed layer has it.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (IsAddressMeta<MetaType>) {
+		return requester.template StartEveryone<Id, OnFinal, OnInterim>(body, outbox);
+	}
+
+
+	// The fire of the handle's FireEveryone: only an addressed layer has it.
+	template<auto Id>
+	ResultStatus FireRequestEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (IsAddressMeta<MetaType>) {
+		return requester.template FireEveryone<Id>(body, outbox);
 	}
 
 
@@ -692,13 +849,13 @@ public:
 	// passes. The limit is the command's reply deadline plus a grace of 250 ms, so the request's own deadline ends the wait first. A command with
 	// no reply has no deadline of its own: its wait ends with the outcome of the delivery.
 	template<auto Id, auto Interim>
-	typename AwaitResultOf<Commands, Id>::Type AwaitRequest(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
+	typename AwaitResultOf<Commands, Id>::Type AwaitRequest(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) {
 		using CommandType = CommandOf<Commands, Id>;
 		constexpr uint32 replyMs = CommandInfoOf<Commands, Id>().replyTimeoutMs;
 		constexpr uint32 limitMs = replyMs > 0 ? replyMs + AwaitGraceMs : 0xFFFFFFFFu;
 		if constexpr (CommandType::level == 2) {
 			AwaitWaiter waiter{};
-			waiter.deliver = &RequesterOf<Commands, Plan>::template DeliverAwait<Id>;
+			waiter.deliver = &RequesterOf<Commands, Plan, MetaType>::template DeliverAwait<Id>;
 			Result<RequestId> sent = requester.template StartAwaited<Id, Interim>(body, outbox, &waiter);
 			if (sent.IsErr()) {
 				return sent.Error();
@@ -712,7 +869,7 @@ public:
 		} else {
 			using FinalType = typename AwaitResultOf<Commands, Id>::Type;
 			AwaitWaiterOf<FinalType> waiter{};
-			waiter.deliver = &RequesterOf<Commands, Plan>::template DeliverAwait<Id>;
+			waiter.deliver = &RequesterOf<Commands, Plan, MetaType>::template DeliverAwait<Id>;
 			Result<RequestId> sent = requester.template StartAwaited<Id, Interim>(body, outbox, &waiter);
 			if (sent.IsErr()) {
 				FinalType refused{};
@@ -741,26 +898,43 @@ public:
 
 	// The cancel calls of the handle: the requester does the work.
 	template<auto Id>
-	ResultStatus CancelRequest(uint16 number, const Outbox& outbox) {
-		return requester.template Cancel<Id>(number, outbox);
+	ResultStatus CancelRequest(PeerArgOf<MetaType> peer, uint16 number, const OutboxOf<MetaType>& outbox) {
+		if constexpr (IsAddressMeta<MetaType>) {
+			return requester.template Cancel<Id>(peer, number, outbox);
+		} else {
+			(void)peer;
+			return requester.template Cancel<Id>(number, outbox);
+		}
 	}
 
 
-	ResultStatus CancelAllRequests(const Outbox& outbox) {
+	ResultStatus CancelAllRequests(const OutboxOf<MetaType>& outbox) {
 		requester.CancelAll(outbox);
 		return ResultStatus::ok;
 	}
 
 
 	template<auto Handler>
-	ResultStatus PingRequest(uint16 padding) {
+	ResultStatus PingRequest(uint16 padding) requires (!IsAddressMeta<MetaType>) {
 		return requester.template Ping<Handler>(padding);
 	}
 
 
 	template<auto Handler>
-	ResultStatus HealthRequest() {
+	ResultStatus PingRequest(uint8 peer, uint16 padding) requires (IsAddressMeta<MetaType>) {
+		return requester.template Ping<Handler>(peer, padding);
+	}
+
+
+	template<auto Handler>
+	ResultStatus HealthRequest() requires (!IsAddressMeta<MetaType>) {
 		return requester.template Health<Handler>();
+	}
+
+
+	template<auto Handler>
+	ResultStatus HealthRequest(uint8 peer) requires (IsAddressMeta<MetaType>) {
+		return requester.template Health<Handler>(peer);
 	}
 
 
@@ -771,27 +945,38 @@ public:
 
 
 private:
-	// The restart: the requester's open requests close with reset, and the responder's tickets and refusals are dropped.
-	void OnPeerRestart() {
+	// The restart of a peer: the requester's open requests of the peer close with reset, and the responder's tickets and refusals of the peer are
+	// dropped. A chain without an address block has one peer, so its restart drops all of them.
+	void OnPeerRestart(PeerArgOf<MetaType> peer) {
 		if constexpr (Plan::openCount > 0) {
-			requester.OnRestart();
+			requester.OnRestart(peer);
 		}
 
 		if constexpr (Plan::answers) {
-			responder.OnRestart();
+			if constexpr (perPeer) {
+				responder.ClosePeer(peer);
+			} else {
+				responder.OnRestart();
+			}
 		}
 	}
 
 
 	// Takes a FINAL of one of this layer's requests: the requester closes the request and calls its handler. A FINAL of code ok has a status
 	// byte; without it the packet is refused, and the request it names stays open.
-	Result<Taken> TakeFinal(std::span<const uint8> packet) {
+	Result<Taken> TakeFinal(const MetaType& meta, std::span<const uint8> packet) {
+		(void)meta;
 		if (packet.size() < RequestWire::FinalErrorSize || (packet[4] == RequestWire::CodeOk && packet.size() < RequestWire::FinalHeader)) {
 			return ResultStatus::invalidData;
 		}
 
 		if constexpr (Plan::openCount > 0) {
-			requester.TakeFinal(packet);
+			if constexpr (IsAddressMeta<MetaType>) {
+				requester.TakeFinal(meta.peer, packet);
+			} else {
+				(void)meta;
+				requester.TakeFinal(packet);
+			}
 		} else {
 			requester.CountLate();
 		}
@@ -801,13 +986,21 @@ private:
 
 
 	// Takes an INTERIM of an open request. The requester checks the index and the status, and calls the handler at once.
-	Result<Taken> TakeInterim(std::span<const uint8> packet) {
+	Result<Taken> TakeInterim(const MetaType& meta, std::span<const uint8> packet) {
+		(void)meta;
 		if (packet.size() < RequestWire::InterimSize) {
 			return ResultStatus::invalidData;
 		}
 
 		if constexpr (Plan::openCount > 0 && Plan::anyInterim) {
-			ResultStatus status = requester.TakeInterim(packet);
+			ResultStatus status = ResultStatus::ok;
+			if constexpr (IsAddressMeta<MetaType>) {
+				status = requester.TakeInterim(meta.peer, packet);
+			} else {
+				(void)meta;
+				status = requester.TakeInterim(packet);
+			}
+
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -850,13 +1043,24 @@ private:
 
 	// Takes a REQUEST, the responder's side. A request with a reply takes a ticket, or is refused from the ring; a command with no reply runs at
 	// once, after the requests already received in this walk. The packet is consumed in every case that is not an error.
-	Result<Taken> TakeRequest(std::span<const uint8> packet) {
+	Result<Taken> TakeRequest(const MetaType& meta, std::span<const uint8> packet) {
 		if constexpr (!Plan::answers) {
+			(void)meta;
 			(void)packet;
 			return ResultStatus::notSupported;
 		} else {
 			static_assert(!Plan::ticketed || Value.tickets > 0, "the layer serves a command and has no tickets: give Tickets(n) with n of at least 1");
-			ResultStatus status = responder.Take(packet);
+			ResultStatus status = ResultStatus::ok;
+			if constexpr (IsAddressMeta<MetaType>) {
+				uint8 ttl = 0;
+				if constexpr (Plan::hasTtl) {
+					ttl = meta.ttl;
+				}
+
+				status = responder.Take(PeerArgFrom(meta), packet, meta.reach != Reach::own, ttl);
+			} else {
+				status = responder.Take(PeerArgFrom(meta), packet);
+			}
 			if constexpr (Value.counted) {
 				if (status == ResultStatus::busy) {
 					CountDrop(counts.refused);
@@ -874,12 +1078,13 @@ private:
 
 
 	// Takes a CANCEL, the responder's side. The packet is consumed unless it is malformed.
-	Result<Taken> TakeCancel(std::span<const uint8> packet) {
+	Result<Taken> TakeCancel(const MetaType& meta, std::span<const uint8> packet) {
 		if constexpr (!Plan::served) {
+			(void)meta;
 			(void)packet;
 			return ResultStatus::notSupported;
 		} else {
-			ResultStatus status = responder.TakeCancel(packet);
+			ResultStatus status = responder.TakeCancel(PeerArgFrom(meta), packet);
 			if (status != ResultStatus::ok) {
 				return status;
 			}

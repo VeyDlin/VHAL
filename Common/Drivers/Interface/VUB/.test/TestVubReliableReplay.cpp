@@ -95,11 +95,11 @@ constexpr VUB::ReliableOptions<40, 4> ReceiverOptionsOf{.window = Window, .seque
 
 // The layers of the sending and receiving sides with those options.
 template<uint8 Window, uint8 SequenceBits>
-using SenderLayerOf = VUB::ReliableOf<40, 4, false, SenderOptionsOf<Window, SequenceBits>>;
+using SenderLayerOf = VUB::ReliableOf<40, 4, false, 1, SenderOptionsOf<Window, SequenceBits>>;
 
 
 template<uint8 Window, uint8 SequenceBits>
-using ReceiverLayerOf = VUB::ReliableOf<40, 4, false, ReceiverOptionsOf<Window, SequenceBits>>;
+using ReceiverLayerOf = VUB::ReliableOf<40, 4, false, 1, ReceiverOptionsOf<Window, SequenceBits>>;
 
 
 // Hands every packet of from to the layer to. The packets that are passed up are counted by id; the sync's tag and counter are kept.
@@ -454,10 +454,10 @@ void CheckWindowBaseAfterGiveUp() {
 	ReplayWire nearWire{};
 	ReplayWire farWire{};
 	constexpr VUB::ReliableOptions<40, Capacity> farOptions{.window = window, .sequenceBits = 16, .restartFn = &VUB::RestartHandler<&ReplayRestart>};
-	VUB::ReliableOf<40, Capacity, false, farOptions> far;
+	VUB::ReliableOf<40, Capacity, false, 1, farOptions> far;
 	constexpr VUB::ReliableOptions<40, Capacity> nearOptions{
 		.retries = 1, .timeoutMs = 100, .window = window, .sequenceBits = 16, .outcomeFn = &VUB::OutcomeHandler<&ReplayOutcome>};
-	VUB::ReliableOf<40, Capacity, false, nearOptions> near;
+	VUB::ReliableOf<40, Capacity, false, 1, nearOptions> near;
 	near.SetSession(0x5555);
 	Establish(near, nearWire, far, farWire);
 

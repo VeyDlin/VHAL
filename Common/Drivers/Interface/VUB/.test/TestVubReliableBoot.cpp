@@ -25,8 +25,8 @@ using BootOrderLayer = VUB::ReliableOf<40, 4, true>;
 
 // The layers with 8-bit numbers, without and with the in-order option.
 constexpr VUB::ReliableOptions<40, 4> EightBitOptions{.sequenceBits = 8};
-using EightBitLayer = VUB::ReliableOf<40, 4, false, EightBitOptions>;
-using EightBitOrderLayer = VUB::ReliableOf<40, 4, true, EightBitOptions>;
+using EightBitLayer = VUB::ReliableOf<40, 4, false, 1, EightBitOptions>;
+using EightBitOrderLayer = VUB::ReliableOf<40, 4, true, 1, EightBitOptions>;
 
 
 // The packets a side sent, kept as bytes, and the ids it passed up, in order.
@@ -424,9 +424,9 @@ void TestSessionStartsAtTheNumberOfTheSync() {
 
 // The layers of the reboot tests: 8-bit numbers with one slot, and 16-bit numbers with a window of 32.
 constexpr VUB::ReliableOptions<40, 1> OneSlotEightBitOptions{.sequenceBits = 8};
-using OneSlotEightBitLayer = VUB::ReliableOf<40, 1, false, OneSlotEightBitOptions>;
+using OneSlotEightBitLayer = VUB::ReliableOf<40, 1, false, 1, OneSlotEightBitOptions>;
 constexpr VUB::ReliableOptions<40, 32> WideWindowOptions{.window = 32};
-using WideWindowLayer = VUB::ReliableOf<40, 32, false, WideWindowOptions>;
+using WideWindowLayer = VUB::ReliableOf<40, 32, false, 1, WideWindowOptions>;
 
 
 // The bytes of the reboot tests with 16-bit numbers. S has boot 0x1234: its first sync has number 0x012C and tag 0x65, its sync of counter 1

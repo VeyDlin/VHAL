@@ -61,7 +61,7 @@ public:
 	}
 
 
-	static void DeliveryRestart(void*) {
+	static void DeliveryRestart(void*, uint8) {
 	}
 
 
@@ -139,7 +139,7 @@ public:
 	}
 
 
-	static void DeliveryRestart(void*) {
+	static void DeliveryRestart(void*, uint8) {
 	}
 
 

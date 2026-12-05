@@ -95,6 +95,13 @@ void RunPing(ResultStatus result, uint8, std::span<const uint8> roundTrip) {
 }
 
 
+// The same on a chain with an address block: the answering peer is passed but a ping handler does not read it.
+template<auto Handler>
+void RunPingPeered(ResultStatus result, uint8 status, std::span<const uint8> roundTrip, uint8) {
+	RunPing<Handler>(result, status, roundTrip);
+}
+
+
 // The final handler of a health slot. The FINAL's body is the 28 counter bytes and then the user body. A reply that is not ok, or whose body
 // is too short, has the result set and no counters. A local end has no body, so its report has only the result set.
 template<auto Handler>
@@ -119,9 +126,17 @@ void RunHealth(ResultStatus result, uint8 status, std::span<const uint8> body) {
 }
 
 
+// The same on a chain with an address block: the answering peer is passed but a health handler does not read it.
+template<auto Handler>
+void RunHealthPeered(ResultStatus result, uint8 status, std::span<const uint8> body, uint8) {
+	RunHealth<Handler>(result, status, body);
+}
+
+
 // The length of the largest packet of a ping request, or of its reply, for the layer's options: zero when the layer has no such ping.
-constexpr std::size_t PingRequestBytes(bool sends, uint16 maxPadding) {
-	return sends ? BuiltInWire::PingRequest + maxPadding : 0;
+// hasCount adds the byte that carries the start count, or the reply's hop count, on a chain whose address block has the count.
+constexpr std::size_t PingRequestBytes(bool sends, uint16 maxPadding, bool hasCount = false) {
+	return sends ? BuiltInWire::PingRequest + (hasCount ? 1 : 0) + maxPadding : 0;
 }
 
 
@@ -138,15 +153,16 @@ constexpr std::size_t HealthReplyBytes(bool used, std::size_t userBytes) {
 
 
 // The length of a ping reply with the padding of its maximum, zero when the layer does not answer pings.
-constexpr std::size_t PingReplyBytes(bool answers, uint16 maxPadding) {
-	return answers ? BuiltInWire::PingReply + maxPadding : 0;
+constexpr std::size_t PingReplyBytes(bool answers, uint16 maxPadding, bool hasCount = false) {
+	return answers ? BuiltInWire::PingReply + (hasCount ? 1 : 0) + maxPadding : 0;
 }
 
 
 // The bytes of the largest built-in reply of a layer: the ping reply with the padding of its maximum, or the health reply, whichever is
 // larger. Zero when the layer answers neither. The one reply buffer of a responder holds the largest of them.
-constexpr std::size_t BuiltInReplyBytes(bool answersPing, uint16 maxPadding, bool answersHealth, std::size_t userBytes) {
-	return std::max(PingReplyBytes(answersPing, maxPadding), HealthReplyBytes(answersHealth, userBytes));
+constexpr std::size_t BuiltInReplyBytes(bool answersPing, uint16 maxPadding, bool answersHealth, std::size_t userBytes,
+	bool hasCount = false) {
+	return std::max(PingReplyBytes(answersPing, maxPadding, hasCount), HealthReplyBytes(answersHealth, userBytes));
 }
 
 
@@ -219,19 +235,26 @@ template<void (*Fn)(std::span<uint8>)>
 inline constexpr void (*HealthFillHandler)(std::span<uint8>) = Fn;
 
 
-// Writes a ping REQUEST: the kind, the id, the number, the tag, the stamp (the sender's clock) and the padding, whose bytes are the low byte of
-// each index. Returns the packet's length.
-inline std::size_t EncodePingRequest(std::span<uint8> packet, uint16 number, uint8 tag, uint32 stampUs, uint16 padding) {
+// Writes a ping REQUEST: the kind, the id, the number, the tag, the stamp (the sender's clock), the start count when the chain's block
+// has the count, and the padding, whose bytes are the low byte of each index. Returns the packet's length.
+template<bool HasCount = false>
+inline std::size_t EncodePingRequest(std::span<uint8> packet, uint16 number, uint8 tag, uint32 stampUs, uint16 padding, uint8 startCount = 0) {
 	packet[0] = RequestWire::KindRequest;
 	packet[1] = BuiltInWire::IdPing;
 	PutLe16(packet.data() + 2, number);
 	packet[4] = tag;
 	PutLe32(packet.data() + RequestWire::RequestHeader, stampUs);
-	for (uint16 index = 0; index < padding; index++) {
-		packet[BuiltInWire::PingRequest + index] = static_cast<uint8>(index);
+	std::size_t at = BuiltInWire::PingRequest;
+	if constexpr (HasCount) {
+		packet[at] = startCount;
+		at++;
 	}
 
-	return BuiltInWire::PingRequest + padding;
+	for (uint16 index = 0; index < padding; index++) {
+		packet[at + index] = static_cast<uint8>(index);
+	}
+
+	return at + padding;
 }
 
 

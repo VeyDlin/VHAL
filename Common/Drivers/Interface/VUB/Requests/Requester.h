@@ -35,8 +35,13 @@ enum class RequestStage : uint8 {
 };
 
 
-// The handler of a final: the result, the status and the body of the final packet. A handler that is called ready (a deadline, an
-// outcome, a link loss) gets no status and no body.
+// The handler of a final on a chain with an address block: the result, the status and the body of the final packet, and the peer that
+// answered (255 when no node did). A handler that is called ready (a deadline, an outcome, a link loss) gets no status and no body.
+using PeeredRequestFinalFn = void (*)(ResultStatus, uint8, std::span<const uint8>, uint8);
+
+
+// The handler of a final on a chain without an address block: the same, with no peer. The peer argument is compiled out there, so such a
+// chain pays nothing for it.
 using RequestFinalFn = void (*)(ResultStatus, uint8, std::span<const uint8>);
 
 
@@ -66,12 +71,25 @@ struct RequestCancelSlot {
 // the layer is awaitable. A ping and a health request are slots with the command indexes PingSlotCommand and HealthSlotCommand: their final
 // handler is the request's own, and while a ping is queued its number field holds the padding. The slot's own calls take no command type: a
 // Send site adds only its encoding and its final handler.
-template<bool Interim, bool Cancel, bool Waits>
+// The peer a request was sent to. Only a slot of a chain with an address block keeps one; any other slot reads peer 0.
+struct RequestPeer {
+	uint8 peer = 0;
+};
+
+
+// The stand-in of RequestPeer for a slot with no address block: its own type, so it takes no byte of the slot.
+struct NoRequestPeer {
+};
+
+
+template<bool Interim, bool Cancel, bool Waits, bool Peered>
 struct RequestSlot {
-	RequestFinalFn finalFn = nullptr;
+	using FinalFn = std::conditional_t<Peered, PeeredRequestFinalFn, RequestFinalFn>;
+	FinalFn finalFn = nullptr;
 	[[no_unique_address]] std::conditional_t<Interim, RequestInterimSlot, NoStorage> interim{};
 	[[no_unique_address]] std::conditional_t<Cancel, RequestCancelSlot, NoStorage> cancel{};
 	[[no_unique_address]] std::conditional_t<Waits, AwaitSlot, NoAwaitSlot> await{};
+	[[no_unique_address]] std::conditional_t<Peered, RequestPeer, NoRequestPeer> target{};
 	uint32 deadlineUs = 0;
 	uint16 number = 0;
 	ResultStatus result = ResultStatus::ok;
@@ -79,6 +97,25 @@ struct RequestSlot {
 	uint8 tag = 0;
 	uint8 command = 0;
 	bool armNeeded = false;
+
+
+	// The peer the request was sent to: NoPeer in a slot of a chain without an address block.
+	std::conditional_t<Peered, uint8, NoPeer> Peer() const {
+		if constexpr (Peered) {
+			return target.peer;
+		} else {
+			return NoPeer{};
+		}
+	}
+
+
+	void SetPeer(std::conditional_t<Peered, uint8, NoPeer> peer) {
+		if constexpr (Peered) {
+			target.peer = peer;
+		} else {
+			(void)peer;
+		}
+	}
 
 
 	// Ends a request that is waiting for its handler: the first result wins, and the handler is called once, in Process.
@@ -124,16 +161,21 @@ struct NoLateReply {
 // The requester side of the requests layer: the open requests, their numbers and tags, and the link state of a FailWhileDown command. The
 // layer gives its plan (the counts and flags it was built with), so a part that is off has no member of its own and takes no storage.
 // A concurrent layer keeps the packets it sends in a queue that Process drains; the application's calls only add to the queue and to the slots.
-template<typename Commands, typename Plan>
+template<typename Commands, typename Plan, typename MetaType = Meta>
 class RequesterOf {
 private:
-	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable>;
+	// A requester of a chain with an address block (its meta is an AddressMeta) keeps the peer of each slot and sends each packet to it.
+	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
+	using PeerArg = PeerArgOf<MetaType>;
+	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
 	[[no_unique_address]] std::conditional_t<Plan::usesLink, RequestLink, NoStorage> link{};
 	[[no_unique_address]] std::conditional_t<(Plan::sends && !Plan::ownerBelow), RequestSession, NoStorage> session{};
 	[[no_unique_address]] std::conditional_t<Plan::counted, LateReplyCount, NoLateReply> late{};
 	[[no_unique_address]] std::conditional_t<Plan::queued, OutgoingQueue<Plan::largestPacket, Plan::pendingCount>, NoOutgoing> outgoing{};
+	// The peer of each queued packet, in step with outgoing: only an addressed concurrent layer has it.
+	[[no_unique_address]] std::conditional_t<(addressed && Plan::queued), PeerQueue<Plan::pendingCount>, NoPeerQueue> peerQueue{};
 	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest;
 
 
@@ -172,33 +214,34 @@ public:
 
 	// The requester's send, from the caller's context. The body is encoded here; the rest of the request is Launch, which takes no command
 	// types. A refusal of the send (busy, or a refusal of the stack) returns at once with no slot taken and no number used. With no Reliable
-	// below, a send while no session is given returns noInit. A concurrent layer queues the request for Process (see Launch).
+	// below, a send while no session is given returns noInit. A concurrent layer queues the request for Process (see Launch). A chain with an
+	// address block sends to the peer it names (the overload below).
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> Start(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
-		using CommandType = CommandOf<Commands, Id>;
-		static_assert(Plan::openCount > 0, "Send needs requester slots: give the layer Open(n) with n of at least 1");
-		static_assert(CommandType::level != 1, "a Fire command has no reply: send it with Fire()");
-		static_assert(CommandType::level != 2 || Plan::ownerBelow,
-			"a command with a delivery outcome needs Reliable below Requests; use .Fire() for no delivery at all");
-		static_assert(CheckFinal<Commands, Id, OnFinal>());
-		static_assert(CheckReplyDeadline<Id>());
+	Result<RequestId> Start(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (!addressed) {
+		return StartAt<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
+	}
 
-		if constexpr (!std::is_same_v<decltype(OnInterim), std::nullptr_t>) {
-			static_assert(CheckProgress<Commands, Id, OnInterim>());
-		}
 
-		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
-		constexpr CommandInfo info = Commands::commandTable[commandIndex];
-		std::array<uint8, requestBytes> packet{};
-		std::size_t bodyLength = EncodeBody<Id>(body, packet);
-		return Launch<info.failWhileDown>(commandIndex, packet, bodyLength, &RunFinal<Id, OnFinal>, InterimOf<Id, OnInterim>(), nullptr, outbox);
+	// The send to a peer of the address block: the request is taken from that peer's final.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> Start(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (addressed) {
+		return StartAt<Id, OnFinal, OnInterim>(peer, body, outbox);
+	}
+
+
+	// The send to every node of the address block: a broadcast request. It carries no acknowledgement, so it has no delivery; a command
+	// with a reply is Gathered(), and the slot takes a final from each answering node until its deadline.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (addressed) {
+		return StartAt<Id, OnFinal, OnInterim, Reach::everyone>(NoPeerIndex, body, outbox);
 	}
 
 
 	// The request of an Await: the same as Start, with the waiter of the task in place of a final handler. The waiter's deliver writes the final.
 	template<auto Id, auto OnInterim>
-	Result<RequestId> StartAwaited(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox, AwaitWaiter* waiter) {
+	Result<RequestId> StartAwaited(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox, AwaitWaiter* waiter) {
 		using CommandType = CommandOf<Commands, Id>;
+		static_assert(!addressed, "an await of a layer with an address block is not built yet: it has no peer");
 		static_assert(Plan::openCount > 0, "Await needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(CommandType::level != 1, "a Fire command has no reply: it cannot be awaited");
 		static_assert(CommandType::level != 2 || Plan::ownerBelow, "Await of a command with no reply needs Reliable below Requests");
@@ -211,27 +254,35 @@ public:
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
 		std::size_t bodyLength = EncodeBody<Id>(body, packet);
-		return Launch<info.failWhileDown>(commandIndex, packet, bodyLength, nullptr, InterimOf<Id, OnInterim>(), waiter, outbox);
+		return Launch<info.failWhileDown>(NoPeer{}, commandIndex, packet, bodyLength, nullptr, InterimOf<Id, OnInterim>(), waiter, outbox);
 	}
 
 
 	// The fire of a command with no reply: one packet, with the no-acknowledgement flag, so it has no slot and no outcome. It needs no session.
 	template<auto Id>
-	ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body, const Outbox& outbox) {
-		using CommandType = CommandOf<Commands, Id>;
-		static_assert(CommandType::level == 1, "Fire takes a command with no reply: a command with a reply is sent with Send");
-		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
-		constexpr CommandInfo info = Commands::commandTable[commandIndex];
-		std::array<uint8, requestBytes> packet{};
-		std::size_t bodyLength = EncodeBody<Id>(body, packet);
-		return LaunchFire<info.failWhileDown>(commandIndex, packet, bodyLength, outbox);
+	ResultStatus Fire(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (!addressed) {
+		return FireAt<Id>(NoPeer{}, body, outbox);
+	}
+
+
+	// The fire to a peer of the address block.
+	template<auto Id>
+	ResultStatus Fire(uint8 peer, const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (addressed) {
+		return FireAt<Id>(peer, body, outbox);
+	}
+
+
+	// The fire to every node of the address block.
+	template<auto Id>
+	ResultStatus FireEveryone(const typename CommandOf<Commands, Id>::BodyType& body, const OutboxOf<MetaType>& outbox) requires (addressed) {
+		return FireAt<Id, Reach::everyone>(NoPeerIndex, body, outbox);
 	}
 
 
 	// A ping: a slot takes the request, and the next Process sends it. A full table returns busy with no number used. A padding above the
 	// layer's maximum returns messageTooLong. Without Reliable below, a ping while no session is given returns noInit.
 	template<auto Handler>
-	ResultStatus Ping(uint16 padding) {
+	ResultStatus Ping(uint16 padding) requires (!addressed) {
 		RequestSection<Plan::concurrent> section;
 		static_assert(Plan::sendsPing, "Ping needs the layer's Step .Ping(maxPadding)");
 		static_assert(Plan::openCount > 0, "Ping needs requester slots: give the layer Open(n) with n of at least 1");
@@ -240,7 +291,22 @@ public:
 			return ResultStatus::messageTooLong;
 		}
 
-		return QueueBuiltIn(BuiltInWire::PingSlotCommand, &RunPing<Handler>, padding);
+		return QueueBuiltIn(BuiltInWire::PingSlotCommand, &RunPing<Handler>, NoPeer{}, padding);
+	}
+
+
+	// A ping to a peer of the address block: the slot names the peer, and only that peer's final settles it.
+	template<auto Handler>
+	ResultStatus Ping(uint8 peer, uint16 padding) requires (addressed) {
+		RequestSection<Plan::concurrent> section;
+		static_assert(Plan::sendsPing, "Ping needs the layer's Step .Ping(maxPadding)");
+		static_assert(Plan::openCount > 0, "Ping needs requester slots: give the layer Open(n) with n of at least 1");
+		static_assert(std::is_same_v<decltype(Handler), PingFn>, "a ping handler has the signature void (ResultStatus, uint32)");
+		if (padding > Plan::pingPadding) {
+			return ResultStatus::messageTooLong;
+		}
+
+		return QueueBuiltIn(BuiltInWire::PingSlotCommand, &RunPingPeered<Handler>, peer, padding);
 	}
 
 
@@ -248,13 +314,25 @@ public:
 	// freed. A local end (a deadline, a link loss, a restart) gives the handler a report with only the result set. The session, the slots and
 	// the deadline are those of Ping.
 	template<auto Handler>
-	ResultStatus Health() {
+	ResultStatus Health() requires (!addressed) {
 		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
 		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
 		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
 		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
-		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealth<Handler>, 0);
+		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealth<Handler>, NoPeer{}, 0);
+	}
+
+
+	// A health request to a peer of the address block: the slot names the peer, and only that peer's final settles it.
+	template<auto Handler>
+	ResultStatus Health(uint8 peer) requires (addressed) {
+		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
+		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
+		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
+		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
+		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
+		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealthPeered<Handler>, peer, 0);
 	}
 
 
@@ -276,7 +354,7 @@ public:
 
 	// Sends each queued built-in request: its number and tag are taken in this call, and a ping's stamp is the clock of this Process. A busy send
 	// keeps it queued for the next Process. A request sent here arms its deadline from this Process's clock.
-	void SendBuiltIns(uint32 nowUs, const Outbox& outbox) {
+	void SendBuiltIns(uint32 nowUs, const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0 && Plan::sendsBuiltIn) {
 			for (Slot& slot : slots) {
@@ -310,7 +388,7 @@ public:
 
 	// Sends each held CANCEL that can go at once: its request is acknowledged, or the layer has no Reliable below. A CANCEL the stack does
 	// not take at once stays held, and is tried again at the next call.
-	void SendHeldCancels(const Outbox& outbox) {
+	void SendHeldCancels(const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::requesterCancels) {
 			for (Slot& slot : slots) {
@@ -327,30 +405,20 @@ public:
 	// The cancel of the request with the number, made for the command with the id Id. It sends the CANCEL at once when the request can take it, and
 	// otherwise holds it. A second cancel changes nothing. Returns notFound when no open request has the number.
 	template<auto Id>
-	ResultStatus Cancel(uint16 number, const Outbox& outbox) {
-		RequestSection<Plan::concurrent> section;
-		if constexpr (Plan::requesterCancels) {
-			Slot* slot = FindOpenOfCommand<Id>(number);
-			if (slot == nullptr) {
-				return ResultStatus::notFound;
-			}
+	ResultStatus Cancel(uint16 number, const OutboxOf<MetaType>& outbox) requires (!addressed) {
+		return CancelAt<Id>(NoPeer{}, number, outbox);
+	}
 
-			if (!slot->cancel.requested) {
-				slot->cancel.requested = true;
-				TrySendCancel(*slot, outbox);
-			}
 
-			return ResultStatus::ok;
-		} else {
-			(void)number;
-			(void)outbox;
-			return ResultStatus::notFound;
-		}
+	// The cancel of the request of a peer of the address block with the number: the CANCEL goes to that peer.
+	template<auto Id>
+	ResultStatus Cancel(uint8 peer, uint16 number, const OutboxOf<MetaType>& outbox) requires (addressed) {
+		return CancelAt<Id>(peer, number, outbox);
 	}
 
 
 	// Cancels every open request of a cancellable command. Each request gets its own CANCEL, sent at once or held, as Cancel does.
-	void CancelAll(const Outbox& outbox) {
+	void CancelAll(const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::requesterCancels) {
 			for (Slot& slot : slots) {
@@ -396,15 +464,39 @@ public:
 	}
 
 
-	// The peer restarted: every open request is closed with reset.
-	void OnRestart() {
+	// The peer restarted: every open request of the peer is closed with reset. A chain without an address block has one peer, so every open
+	// request is closed there.
+	void OnRestart(PeerArg peer) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
-				if (slot.stage == RequestStage::open) {
+				if (slot.stage == RequestStage::open && SamePeer(slot, peer)) {
 					slot.Settle(ResultStatus::reset);
 				}
 			}
+		} else {
+			(void)peer;
+		}
+	}
+
+
+	// The address block freed the peer index: every request sent to that index, open or queued, is closed with noConnection, and the packets
+	// queued for that index are dropped unsent, whatever their kind. A chain whose requests are not queued has no queue to drop from.
+	void ResetPeer(uint8 peer) requires (addressed) {
+		RequestSection<Plan::concurrent> section;
+		if constexpr (Plan::openCount > 0) {
+			for (Slot& slot : slots) {
+				if (slot.stage == RequestStage::queued && SamePeer(slot, peer)) {
+					slot.stage = RequestStage::ready;
+					slot.result = ResultStatus::noConnection;
+				} else if (slot.stage == RequestStage::open && SamePeer(slot, peer)) {
+					slot.Settle(ResultStatus::noConnection);
+				}
+			}
+		}
+
+		if constexpr (addressed && Plan::queued) {
+			peerQueue.DropPeer(peer);
 		}
 	}
 
@@ -419,7 +511,8 @@ public:
 				return;
 			}
 
-			Slot* slot = FindOpen(GetLe16(payload.data() + 2), payload[4]);
+			// The outcome names the peer of its record, so the request is the one that was sent to that peer.
+			Slot* slot = FindOpen(PeerArgAt<MetaType>(outcome.peer), GetLe16(payload.data() + 2), payload[4]);
 			if (slot == nullptr) {
 				return;
 			}
@@ -443,161 +536,61 @@ public:
 	}
 
 
-	// True while the request of a number and tag is open on the requester side. Reliable asks it through DeliveryWanted.
-	bool IsOpen(uint16 number, uint8 tag) const {
-		RequestSection<Plan::concurrent> section;
-		if constexpr (Plan::openCount > 0) {
-			for (const Slot& slot : slots) {
-				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag) {
-					return true;
-				}
-			}
-		} else {
-			(void)number;
-			(void)tag;
-		}
-
-		return false;
+	// True while the request of a peer, a number and a tag is open on the requester side. Reliable asks it through DeliveryWanted.
+	bool IsOpen(PeerArg peer, uint16 number, uint8 tag) const {
+		return IsOpenAt(peer, number, tag);
 	}
 
 
 	// Takes a FINAL of one of this layer's requests. A FINAL closes its request, and its handler is called here, with the body the packet has.
 	// A bad body or status closes it as invalidData; a late or duplicate final is dropped. The packet has its error size at least, and its status
 	// when its code is ok.
-	void TakeFinal(std::span<const uint8> packet) {
-		if constexpr (Plan::openCount > 0) {
-			RequestFinalFn handler = nullptr;
-			ResultStatus result = ResultStatus::ok;
-			uint8 status = 0;
-			std::span<const uint8> body;
-			{
-				RequestSection<Plan::concurrent> section;
-				Slot* slot = FindOpen(GetLe16(packet.data() + 1), packet[3]);
-				if (slot == nullptr) {
-					CountLate();
-					return;
-				}
+	void TakeFinal(std::span<const uint8> packet) requires (!addressed) {
+		TakeFinalAt(NoPeer{}, packet);
+	}
 
-				uint8 code = packet[4];
-				if (code != RequestWire::CodeOk) {
-					result = RequestWire::ResultOfCode(code);
-				} else if (packet[5] >= RequestWire::StatusReservedFrom) {
-					result = ResultStatus::invalidData;
-				} else {
-					status = packet[5];
-					body = packet.subspan(RequestWire::FinalHeader);
-				}
 
-				if constexpr (Plan::sendsPing) {
-					if (IsPing(*slot)) {
-						if (result == ResultStatus::ok && (status != 0 || body.size() < BuiltInWire::PingStamp)) {
-							result = ResultStatus::invalidData;
-						}
-
-						if (result == ResultStatus::ok) {
-							slot->deadlineUs = GetLe32(body.data());
-						}
-
-						slot->Settle(result);
-						return;
-					}
-				}
-
-				slot->stage = RequestStage::free;
-				if constexpr (Plan::awaitable) {
-					if (slot->await.waiter != nullptr) {
-						AwaitWaiter* waiter = slot->await.waiter;
-						slot->await.waiter = nullptr;
-						waiter->deliver(*waiter, result, status, body);
-						return;
-					}
-				}
-
-				handler = slot->finalFn;
-			}
-
-			if constexpr (Plan::concurrent) {
-				if (handler != nullptr) {
-					handler(result, status, body);
-				}
-			} else {
-				handler(result, status, body);
-			}
-		} else {
-			(void)packet;
-		}
+	// Takes the FINAL of a peer of the address block: only the request that peer's number and tag name is closed.
+	void TakeFinal(uint8 peer, std::span<const uint8> packet) requires (addressed) {
+		TakeFinalAt(peer, packet);
 	}
 
 
 	// Takes an INTERIM of an open request: the index must rise, and the status must be a user status. The handler is called here, at once,
 	// so no reply waits in a queue. The deadline of the request is re-armed in Process. The packet has its size at least.
-	ResultStatus TakeInterim(std::span<const uint8> packet) {
-		if constexpr (Plan::openCount > 0 && Plan::anyInterim) {
-			RequestInterimFn handler = nullptr;
-			bool refused = false;
-			uint8 status = packet[5];
-			{
-				RequestSection<Plan::concurrent> section;
-				Slot* slot = FindOpen(GetLe16(packet.data() + 1), packet[3]);
-				uint8 index = packet[4];
-				if (slot == nullptr) {
-					CountLate();
-					return ResultStatus::ok;
-				}
+	ResultStatus TakeInterim(std::span<const uint8> packet) requires (!addressed) {
+		return TakeInterimAt(NoPeer{}, packet);
+	}
 
-				if (IsBuiltIn(*slot)) {
-					return ResultStatus::ok;
-				}
 
-				if constexpr (Plan::cancellable) {
-					refused = status == RequestWire::StatusCancelRefused;
-				}
-
-				if (status >= RequestWire::StatusReservedFrom && !refused) {
-					return ResultStatus::invalidData;
-				}
-
-				if (index == 0 || index <= slot->interim.lastIndex) {
-					return ResultStatus::ok;
-				}
-
-				slot->interim.lastIndex = index;
-				slot->armNeeded = true;
-				handler = slot->interim.interimFn;
-			}
-
-			if (handler != nullptr) {
-				if (refused) {
-					handler(ResultStatus::notSupported, 0);
-				} else {
-					handler(ResultStatus::ok, status);
-				}
-			}
-		}
-
-		(void)packet;
-		return ResultStatus::ok;
+	// The same for an INTERIM of a peer of the address block.
+	ResultStatus TakeInterim(uint8 peer, std::span<const uint8> packet) requires (addressed) {
+		return TakeInterimAt(peer, packet);
 	}
 
 
 	// The concurrent part: the packets of the layer wait here for Process, oldest first. Enqueue adds one, from any task; a full queue
 	// returns busy and the packet is not taken. Only a concurrent layer has the queue.
-	ResultStatus Enqueue(std::span<const uint8> packet, uint8 flags) {
-		RequestSection<true> section;
-		if (outgoing.Full()) {
-			return ResultStatus::busy;
-		}
+	// The concurrent part: the packets of the layer wait here for Process, oldest first. Enqueue adds one, from any task; a full queue
+	// returns busy and the packet is not taken. Only a concurrent layer has the queue.
+	ResultStatus Enqueue(std::span<const uint8> packet, uint8 flags) requires (!addressed) {
+		return EnqueueAt(NoPeer{}, packet, flags);
+	}
 
-		return outgoing.Push(packet, flags);
+
+	// The same for a packet to a peer of the address block.
+	ResultStatus Enqueue(uint8 peer, std::span<const uint8> packet, uint8 flags) requires (addressed) {
+		return EnqueueAt(peer, packet, flags);
 	}
 
 
 	// Sends the queued packets in order, from Process, outside every section. A packet the outbox refuses as busy stays first in the queue, and
 	// the ones behind it wait. Any other refusal is final: a request the packet names is settled with that result.
-	void DrainOutgoing(const Outbox& outbox) {
+	void DrainOutgoing(const OutboxOf<MetaType>& outbox) {
 		if constexpr (Plan::queued) {
 			while (true) {
 				OutgoingPacket front;
+				PeerArg peer{};
 				{
 					RequestSection<true> section;
 					if (outgoing.Empty()) {
@@ -605,14 +598,25 @@ public:
 					}
 
 					front = outgoing.Front();
-					if (PacketWanted(front) == false) {
-						outgoing.Pop();
+					peer = QueuedPeer();
+					if (QueuedDropped() || PacketWanted(peer, front) == false) {
+						PopQueued();
 						continue;
 					}
 				}
 
-				Meta meta{};
+				MetaType meta{};
 				meta.flags = front.flags;
+				SetPeerOf(meta, peer);
+				if constexpr (addressed) {
+					// A queued packet to the no-peer index is a packet to everyone: it has no acknowledgement, and the address block
+					// writes the all-ones destination.
+					if (peer == NoPeerIndex) {
+						meta.reach = Reach::everyone;
+						meta.flags = static_cast<uint8>(meta.flags | Meta::NoAcknowledgeFlag);
+					}
+				}
+
 				ResultStatus status = outbox.Send(front.bytes, meta);
 				if (status == ResultStatus::busy) {
 					return;
@@ -620,10 +624,10 @@ public:
 
 				RequestSection<true> section;
 				if (status != ResultStatus::ok) {
-					SettleRefused(front, status);
+					SettleRefused(peer, front, status);
 				}
 
-				outgoing.Pop();
+				PopQueued();
 			}
 		} else {
 			(void)outbox;
@@ -686,6 +690,222 @@ public:
 
 
 private:
+	// The request of Start with the peer it goes to. An addressed chain passes its peer, and the others pass NoPeer, so the code is the same
+	// as before the peer existed.
+	template<auto Id, auto OnFinal, auto OnInterim, Reach PacketReach = Reach::own>
+	[[gnu::always_inline]] Result<RequestId> StartAt(
+		PeerArg peer,
+		const typename CommandOf<Commands, Id>::BodyType& body,
+		const OutboxOf<MetaType>& outbox)
+	{
+		using CommandType = CommandOf<Commands, Id>;
+		static_assert(Plan::openCount > 0, "Send needs requester slots: give the layer Open(n) with n of at least 1");
+		static_assert(CommandType::level != 1, "a Fire command has no reply: send it with Fire()");
+		static_assert(CommandType::level != 2 || Plan::ownerBelow,
+			"a command with a delivery outcome needs Reliable below Requests; use .Fire() for no delivery at all");
+		static_assert(!CommandInfoOf<Commands, Id>().broadcastable || CommandType::level != 2,
+			"VUB: a delivered command has no outcome on a broadcast: call Fire, not Send");
+		static_assert(CheckFinal<Commands, Id, OnFinal>());
+		static_assert(CheckReplyDeadline<Id>());
+
+		if constexpr (!std::is_same_v<decltype(OnInterim), std::nullptr_t>) {
+			static_assert(CheckProgress<Commands, Id, OnInterim>());
+		}
+
+		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
+		constexpr CommandInfo info = Commands::commandTable[commandIndex];
+		std::array<uint8, requestBytes> packet{};
+		std::size_t bodyLength = EncodeBody<Id>(body, packet);
+		return Launch<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, Ending<Id, OnFinal>(), InterimOf<Id, OnInterim>(), nullptr, outbox);
+	}
+
+
+	// The fire of Fire with the peer it goes to (see StartAt).
+	template<auto Id, Reach PacketReach = Reach::own>
+	[[gnu::always_inline]] ResultStatus FireAt(
+		PeerArg peer,
+		const typename CommandOf<Commands, Id>::BodyType& body,
+		const OutboxOf<MetaType>& outbox)
+	{
+		using CommandType = CommandOf<Commands, Id>;
+		static_assert(CommandType::level == 1, "Fire takes a command with no reply: a command with a reply is sent with Send");
+		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
+		constexpr CommandInfo info = Commands::commandTable[commandIndex];
+		std::array<uint8, requestBytes> packet{};
+		std::size_t bodyLength = EncodeBody<Id>(body, packet);
+		return LaunchFire<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, outbox);
+	}
+
+
+	// The FINAL of a request, from the peer it came from (see TakeFinal). A FINAL closes its request, and its handler is called here, with the
+	// body the packet has. A bad body or status closes it as invalidData; a late or duplicate final is dropped.
+	[[gnu::always_inline]] void TakeFinalAt(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::openCount > 0) {
+			typename Slot::FinalFn handler = nullptr;
+			ResultStatus result = ResultStatus::ok;
+			uint8 status = 0;
+			uint8 from = 0;
+			std::span<const uint8> body;
+			{
+				RequestSection<Plan::concurrent> section;
+				Slot* slot = FindFinalSlot(peer, GetLe16(packet.data() + 1), packet[3]);
+				if (slot == nullptr) {
+					CountLate();
+					return;
+				}
+
+				uint8 code = packet[4];
+				if (code != RequestWire::CodeOk) {
+					result = RequestWire::ResultOfCode(code);
+				} else if (packet[5] >= RequestWire::StatusReservedFrom) {
+					result = ResultStatus::invalidData;
+				} else {
+					status = packet[5];
+					body = packet.subspan(RequestWire::FinalHeader);
+				}
+
+				if constexpr (Plan::sendsPing) {
+					if (IsPing(*slot)) {
+						if (result == ResultStatus::ok && (status != 0 || body.size() < BuiltInWire::PingStamp)) {
+							result = ResultStatus::invalidData;
+						}
+
+						if (result == ResultStatus::ok) {
+							slot->deadlineUs = GetLe32(body.data());
+						}
+
+						slot->Settle(result);
+						return;
+					}
+				}
+
+				// A gathered slot takes one final from each answering node and stays open until its deadline. The handler is called here
+				// for each of them, with the answering peer. A set with no gathered command closes its slot as it always has.
+				if constexpr (addressed) {
+					from = PeerValue(peer);
+				}
+
+				bool closes = true;
+				if constexpr (Plan::anyGathered) {
+					closes = !IsGathered(*slot);
+				}
+
+				if (closes) {
+					slot->stage = RequestStage::free;
+					if constexpr (Plan::awaitable) {
+						if (slot->await.waiter != nullptr) {
+							AwaitWaiter* waiter = slot->await.waiter;
+							slot->await.waiter = nullptr;
+							waiter->deliver(*waiter, result, status, body);
+							return;
+						}
+					}
+				}
+
+				handler = slot->finalFn;
+			}
+
+			if constexpr (addressed) {
+				if constexpr (Plan::concurrent) {
+					if (handler != nullptr) {
+						handler(result, status, body, from);
+					}
+				} else {
+					handler(result, status, body, from);
+				}
+			} else {
+				if constexpr (Plan::concurrent) {
+					if (handler != nullptr) {
+						handler(result, status, body);
+					}
+				} else {
+					handler(result, status, body);
+				}
+			}
+		} else {
+			(void)peer;
+			(void)packet;
+		}
+	}
+
+
+	// The INTERIM of a request, from the peer it came from (see TakeInterim). The handler is called here, at once.
+	[[gnu::always_inline]] ResultStatus TakeInterimAt(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::openCount > 0 && Plan::anyInterim) {
+			RequestInterimFn handler = nullptr;
+			bool refused = false;
+			uint8 status = packet[5];
+			{
+				RequestSection<Plan::concurrent> section;
+				Slot* slot = FindOpen(peer, GetLe16(packet.data() + 1), packet[3]);
+				uint8 index = packet[4];
+				if (slot == nullptr) {
+					CountLate();
+					return ResultStatus::ok;
+				}
+
+				if (IsBuiltIn(*slot)) {
+					return ResultStatus::ok;
+				}
+
+				if constexpr (Plan::cancellable) {
+					refused = status == RequestWire::StatusCancelRefused;
+				}
+
+				if (status >= RequestWire::StatusReservedFrom && !refused) {
+					return ResultStatus::invalidData;
+				}
+
+				if (index == 0 || index <= slot->interim.lastIndex) {
+					return ResultStatus::ok;
+				}
+
+				slot->interim.lastIndex = index;
+				slot->armNeeded = true;
+				handler = slot->interim.interimFn;
+			}
+
+			if (handler != nullptr) {
+				if (refused) {
+					handler(ResultStatus::notSupported, 0);
+				} else {
+					handler(ResultStatus::ok, status);
+				}
+			}
+		} else {
+			(void)peer;
+		}
+
+		(void)packet;
+		return ResultStatus::ok;
+	}
+
+
+	// The cancel of a request of a peer (see Cancel): the CANCEL is sent at once when the request can take it, and otherwise held.
+	template<auto Id>
+	[[gnu::always_inline]] ResultStatus CancelAt(PeerArg peer, uint16 number, const OutboxOf<MetaType>& outbox) {
+		RequestSection<Plan::concurrent> section;
+		if constexpr (Plan::requesterCancels) {
+			Slot* slot = FindOpenOfCommand<Id>(peer, number);
+			if (slot == nullptr) {
+				return ResultStatus::notFound;
+			}
+
+			if (!slot->cancel.requested) {
+				slot->cancel.requested = true;
+				TrySendCancel(*slot, outbox);
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)peer;
+			(void)number;
+			(void)outbox;
+			return ResultStatus::notFound;
+		}
+	}
+
+
 	// The check of the reply's deadline that Start and StartAwaited share: a command with a reply needs ReplyTimeoutMs.
 	template<auto Id>
 	static constexpr bool CheckReplyDeadline() {
@@ -717,10 +937,16 @@ private:
 
 	// True when a FailWhileDown command is refused because the connection is down. The check is made in a section of a concurrent layer.
 	template<bool FailWhileDown>
-	bool LinkRefuses(const Outbox& outbox) const {
+	bool LinkRefuses(PeerArg peer, const OutboxOf<MetaType>& outbox) const {
 		if constexpr (Plan::usesLink && FailWhileDown) {
-			return link.down || !outbox.LinkUp();
+			if constexpr (addressed) {
+				return link.down || !outbox.LinkUp(peer);
+			} else {
+				(void)peer;
+				return link.down || !outbox.LinkUp();
+			}
 		} else {
+			(void)peer;
 			(void)outbox;
 			return false;
 		}
@@ -730,15 +956,16 @@ private:
 	// The request of a command with a reply, from its encoded packet: the slot, the number and the packet are taken in one section. The packet
 	// goes out through Transmit: a plain layer sends it at once, and a concurrent layer queues it for Process, which arms the deadline. A
 	// refusal of the send returns at once with no slot taken and no number used.
-	template<bool FailWhileDown>
+	template<bool FailWhileDown, Reach PacketReach = Reach::own>
 	Result<RequestId> Launch(
+		PeerArg peer,
 		std::size_t commandIndex,
 		std::array<uint8, requestBytes>& packet,
 		std::size_t bodyLength,
-		RequestFinalFn finalFn,
+		typename Slot::FinalFn finalFn,
 		RequestInterimFn interimFn,
 		AwaitWaiter* waiter,
-		const Outbox& outbox)
+		const OutboxOf<MetaType>& outbox)
 	{
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
@@ -747,7 +974,7 @@ private:
 			}
 		}
 
-		if (LinkRefuses<FailWhileDown>(outbox)) {
+		if (LinkRefuses<FailWhileDown>(peer, outbox)) {
 			return ResultStatus::noConnection;
 		}
 
@@ -759,11 +986,12 @@ private:
 		uint16 number = FreeNumber();
 		uint8 tag = numbers.nextTag;
 		WriteHeader(Commands::commandTable[commandIndex].id, number, tag, packet);
-		ResultStatus status = Transmit(std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
+		ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
+		slot->SetPeer(peer);
 		slot->number = number;
 		slot->tag = tag;
 		slot->command = static_cast<uint8>(commandIndex);
@@ -791,43 +1019,101 @@ private:
 	}
 
 
-	// The send of one packet of the layer: queued in a concurrent layer, or sent through the outbox of the layer.
-	ResultStatus Transmit(std::span<const uint8> packet, uint8 flags, const Outbox& outbox) {
+	// The send of one packet of the layer: queued in a concurrent layer, or sent through the outbox of the layer. A packet to everyone
+	// carries no acknowledgement, so it has no delivery. A queued packet to everyone is marked by the no-peer index in its peer slot. The
+	// reach is a compile-time constant, so a unicast send builds none of this.
+	template<Reach PacketReach = Reach::own>
+	ResultStatus Transmit(PeerArg peer, std::span<const uint8> packet, uint8 flags, const OutboxOf<MetaType>& outbox) {
+		if constexpr (addressed && PacketReach != Reach::own && !Plan::concurrent) {
+			flags = static_cast<uint8>(flags | Meta::NoAcknowledgeFlag);
+		}
+
 		if constexpr (Plan::concurrent) {
-			return Enqueue(packet, flags);
+			return EnqueueAt(peer, packet, flags);
 		} else {
-			Meta meta{};
+			MetaType meta{};
 			meta.flags = flags;
+			if constexpr (addressed) {
+				meta.reach = PacketReach;
+			}
+
+			SetPeerOf(meta, peer);
 			return outbox.Send(packet, meta);
 		}
+	}
+
+
+	// Adds a packet to the queue of a concurrent layer, with the peer it goes to. A full queue returns busy and takes no packet.
+	ResultStatus EnqueueAt(PeerArg peer, std::span<const uint8> packet, uint8 flags) {
+		RequestSection<true> section;
+		if (outgoing.Full()) {
+			return ResultStatus::busy;
+		}
+
+		if constexpr (addressed) {
+			peerQueue.Push(peer);
+		} else {
+			(void)peer;
+		}
+
+		return outgoing.Push(packet, flags);
 	}
 
 
 	// True when a queued packet still has to go out. A REQUEST with a slot is wanted while its request is open, and so is a CANCEL while its
 	// request is open: a request closed by its deadline, by a cancel or by a restart, while its packet waited, is not sent. A fire and an event
 	// have no slot and no acknowledgement, and are always wanted. Called in a section.
-	bool PacketWanted(const OutgoingPacket& packet) const {
+	bool PacketWanted(PeerArg peer, const OutgoingPacket& packet) const {
 		if ((packet.flags & Meta::NoAcknowledgeFlag) != 0) {
 			return true;
 		}
 
 		if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
-			return IsOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
+			return IsOpenAt(peer, GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 		}
 
 		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
-			return IsOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
+			return IsOpenAt(peer, GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 		}
 
 		return true;
 	}
 
 
+	// The peer of the front packet of the queue. A chain without an address block has one peer, so it names NoPeer. Called in a section.
+	PeerArg QueuedPeer() const {
+		if constexpr (addressed) {
+			return peerQueue.Front();
+		} else {
+			return NoPeer{};
+		}
+	}
+
+
+	// True when the front packet was dropped with its peer by ResetPeer. A chain without an address block drops none. Called in a section.
+	bool QueuedDropped() const {
+		if constexpr (addressed && Plan::queued) {
+			return peerQueue.FrontDropped();
+		} else {
+			return false;
+		}
+	}
+
+
+	// Removes the front packet with its peer, once it has been sent or is no longer wanted. Called in a section.
+	void PopQueued() {
+		outgoing.Pop();
+		if constexpr (addressed) {
+			peerQueue.Pop();
+		}
+	}
+
+
 	// Handles a queued packet that the outbox refused for good. A REQUEST settles its request with the refusal. A CANCEL of an open request is
 	// held again: its mark is cleared, so the next Process queues it once more. Called in a section.
-	void SettleRefused(const OutgoingPacket& packet, ResultStatus status) {
+	void SettleRefused(PeerArg peer, const OutgoingPacket& packet, ResultStatus status) {
 		if (packet.bytes.size() >= RequestWire::RequestHeader && packet.bytes[0] == RequestWire::KindRequest) {
-			Slot* slot = FindOpen(GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
+			Slot* slot = FindOpen(peer, GetLe16(packet.bytes.data() + 2), packet.bytes[4]);
 			if (slot != nullptr) {
 				slot->Settle(status);
 			}
@@ -835,7 +1121,7 @@ private:
 
 		if constexpr (Plan::requesterCancels) {
 			if (packet.bytes.size() >= RequestWire::CancelSize && packet.bytes[0] == RequestWire::KindCancel) {
-				Slot* slot = FindOpen(GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
+				Slot* slot = FindOpen(peer, GetLe16(packet.bytes.data() + 1), packet.bytes[3]);
 				if (slot != nullptr) {
 					slot->cancel.sent = false;
 				}
@@ -847,10 +1133,11 @@ private:
 	// The handler of a ready request. The slot is freed inside a section of a concurrent layer; the handler runs outside it. A request with a
 	// waiter gets its result in the waiter, inside the section, and no handler.
 	void DeliverSlot(Slot& slot, uint32 nowUs) {
-		RequestFinalFn handler = nullptr;
+		typename Slot::FinalFn handler = nullptr;
 		ResultStatus result = ResultStatus::ok;
 		std::array<uint8, BuiltInWire::PingStamp> roundTrip;
 		std::span<const uint8> body;
+		uint8 from = 0;
 		{
 			RequestSection<Plan::concurrent> section;
 			if (slot.stage != RequestStage::ready) {
@@ -863,6 +1150,12 @@ private:
 					PutLe32(roundTrip.data(), nowUs - slot.deadlineUs);
 					body = roundTrip;
 				}
+			}
+
+			// A request that ends locally ended without an answering node, so it names none: a deadline, an outcome, or the closing call of
+			// a gathered request.
+			if constexpr (addressed) {
+				from = NoPeerIndex;
 			}
 
 			slot.stage = RequestStage::free;
@@ -878,12 +1171,22 @@ private:
 			handler = slot.finalFn;
 		}
 
-		if constexpr (Plan::concurrent) {
-			if (handler != nullptr) {
-				handler(result, 0, body);
+		if constexpr (addressed) {
+			if constexpr (Plan::concurrent) {
+				if (handler != nullptr) {
+					handler(result, 0, body, from);
+				}
+			} else {
+				handler(result, 0, body, from);
 			}
 		} else {
-			handler(result, 0, body);
+			if constexpr (Plan::concurrent) {
+				if (handler != nullptr) {
+					handler(result, 0, body);
+				}
+			} else {
+				handler(result, 0, body);
+			}
 		}
 	}
 
@@ -924,9 +1227,10 @@ private:
 	}
 
 
-	// Takes a slot for a built-in request and queues it: the next Process sends it. The slot's number field holds the padding of a ping until
-	// then. A full table returns busy, and a layer with no Reliable below and no session returns noInit; both use no number.
-	ResultStatus QueueBuiltIn(uint8 command, RequestFinalFn finalFn, uint32 padding) {
+	// Takes a slot for a built-in request and queues it: the next Process sends it, to the peer it names. The slot's number field holds the
+	// padding of a ping until then. A full table returns busy, and a layer with no Reliable below and no session returns noInit; both use no
+	// number.
+	ResultStatus QueueBuiltIn(uint8 command, typename Slot::FinalFn finalFn, PeerArg peer, uint32 padding) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
 			if (!session.given) {
@@ -944,6 +1248,7 @@ private:
 		slot->armNeeded = true;
 		slot->result = ResultStatus::ok;
 		slot->finalFn = finalFn;
+		slot->SetPeer(peer);
 		slot->number = static_cast<uint16>(padding);
 		if constexpr (Plan::requesterCancels) {
 			slot->cancel = RequestCancelSlot{};
@@ -957,7 +1262,7 @@ private:
 	// request that is still queued when the deadline has passed ends with the deadline's result and is not sent. A busy send keeps it queued
 	// for the next Process; any other refusal ends it at once, and its handler gets that result. An accepted request takes its number and tag,
 	// and keeps the deadline it has.
-	void SendBuiltIn(Slot& slot, uint32 nowUs, const Outbox& outbox) {
+	void SendBuiltIn(Slot& slot, uint32 nowUs, const OutboxOf<MetaType>& outbox) {
 		if (slot.armNeeded) {
 			slot.armNeeded = false;
 			slot.deadlineUs = nowUs + Plan::builtInTimeoutMs * Ticks::usPerMs;
@@ -975,7 +1280,7 @@ private:
 		std::size_t length = 0;
 		if constexpr (Plan::sendsPing) {
 			if (IsPing(slot)) {
-				length = EncodePingRequest(packet, number, tag, nowUs, slot.number);
+				length = EncodePingRequest<Plan::hasTtl>(packet, number, tag, nowUs, slot.number, Plan::ttlStart);
 			}
 		}
 
@@ -985,7 +1290,7 @@ private:
 			}
 		}
 
-		ResultStatus status = Transmit(std::span<const uint8>(packet.data(), length), 0, outbox);
+		ResultStatus status = Transmit(slot.Peer(), std::span<const uint8>(packet.data(), length), 0, outbox);
 		if (status == ResultStatus::busy) {
 			return;
 		}
@@ -1020,17 +1325,17 @@ private:
 
 	// The packet of a command with no reply: no slot, and the number and tag are used only when the packet is taken or sent, with the
 	// no-acknowledgement flag.
-	template<bool FailWhileDown>
-	ResultStatus LaunchFire(std::size_t commandIndex, std::array<uint8, requestBytes>& packet, std::size_t bodyLength, const Outbox& outbox) {
+	template<bool FailWhileDown, Reach PacketReach = Reach::own>
+	ResultStatus LaunchFire(PeerArg peer, std::size_t commandIndex, std::array<uint8, requestBytes>& packet, std::size_t bodyLength, const OutboxOf<MetaType>& outbox) {
 		RequestSection<Plan::concurrent> section;
-		if (LinkRefuses<FailWhileDown>(outbox)) {
+		if (LinkRefuses<FailWhileDown>(peer, outbox)) {
 			return ResultStatus::noConnection;
 		}
 
 		uint16 number = FreeNumber();
 		uint8 tag = numbers.nextTag;
 		WriteHeader(Commands::commandTable[commandIndex].id, number, tag, packet);
-		ResultStatus status = Transmit(std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), Meta::NoAcknowledgeFlag, outbox);
+		ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), Meta::NoAcknowledgeFlag, outbox);
 		if (status == ResultStatus::ok) {
 			Advance(number);
 		}
@@ -1094,16 +1399,93 @@ private:
 	}
 
 
-	// The open request of a number and tag: only an open one (one that is not closed) is returned.
-	Slot* FindOpen(uint16 number, uint8 tag) {
-		if constexpr (Plan::openCount > 0) {
-			const std::size_t index = TypeList::IndexWhereItem(slots, [number, tag](const Slot& slot) {
-				return slot.stage == RequestStage::open && slot.number == number && slot.tag == tag;
-			});
-			if (index < slots.size()) {
-				return &slots[index];
+	// True when the slot was sent to the peer. A chain without an address block has one peer, so the test is not made there.
+	bool SamePeer(const Slot& slot, PeerArg peer) const {
+		if constexpr (addressed) {
+			return slot.Peer() == peer;
+		} else {
+			(void)slot;
+			(void)peer;
+			return true;
+		}
+	}
+
+
+	// The peer index a peer argument names: 0 for a chain without an address block.
+	static uint8 PeerValue(PeerArg peer) {
+		if constexpr (addressed) {
+			return peer;
+		} else {
+			(void)peer;
+			return 0;
+		}
+	}
+
+
+	// True when the slot's command is Gathered(): its final comes from each answering node, so the slot matches a final by number and
+	// tag alone and stays open until its deadline. A built-in slot is never gathered.
+	static bool IsGathered(const Slot& slot) {
+		if constexpr (Plan::sendsBuiltIn) {
+			if (IsBuiltIn(slot)) {
+				return false;
+			}
+		}
+
+		return Commands::commandTable[slot.command].gathered;
+	}
+
+
+	// The open request a final closes or serves: the peer is part of the match, unless the slot's command is Gathered(), whose finals
+	// come from every node of the broadcast.
+	Slot* FindFinalSlot(PeerArg peer, uint16 number, uint8 tag) {
+		if constexpr (!Plan::anyGathered) {
+			return FindOpen(peer, number, tag);
+		} else if constexpr (Plan::openCount > 0) {
+			for (Slot& slot : slots) {
+				if (slot.stage == RequestStage::open && slot.number == number && slot.tag == tag
+					&& PeerValue(peer) != NoPeerIndex && (SamePeer(slot, peer) || IsGathered(slot))) {
+					return &slot;
+				}
 			}
 		} else {
+			(void)peer;
+			(void)number;
+			(void)tag;
+		}
+
+		return nullptr;
+	}
+
+
+	// True while the request of a peer, a number and a tag is open on the requester side.
+	bool IsOpenAt(PeerArg peer, uint16 number, uint8 tag) const {
+		RequestSection<Plan::concurrent> section;
+		if constexpr (Plan::openCount > 0) {
+			for (const Slot& slot : slots) {
+				if (slot.stage == RequestStage::open && SamePeer(slot, peer) && slot.number == number && slot.tag == tag) {
+					return true;
+				}
+			}
+		} else {
+			(void)peer;
+			(void)number;
+			(void)tag;
+		}
+
+		return false;
+	}
+
+
+	// The open request of a peer, a number and a tag: only an open one (one that is not closed) is returned.
+	Slot* FindOpen(PeerArg peer, uint16 number, uint8 tag) {
+		if constexpr (Plan::openCount > 0) {
+			for (Slot& slot : slots) {
+				if (slot.stage == RequestStage::open && SamePeer(slot, peer) && slot.number == number && slot.tag == tag) {
+					return &slot;
+				}
+			}
+		} else {
+			(void)peer;
 			(void)number;
 			(void)tag;
 		}
@@ -1114,10 +1496,10 @@ private:
 
 	// The open request with the number, made by the command with the id Id, or nullptr.
 	template<auto Id>
-	Slot* FindOpenOfCommand(uint16 number) {
+	Slot* FindOpenOfCommand(PeerArg peer, uint16 number) {
 		constexpr uint8 command = static_cast<uint8>(CommandIndexOf<Id>());
-		const std::size_t index = TypeList::IndexWhereItem(slots, [number, command](const Slot& slot) {
-			return slot.stage == RequestStage::open && slot.number == number && slot.command == command;
+		const std::size_t index = TypeList::IndexWhereItem(slots, [this, peer, number, command](const Slot& slot) {
+			return slot.stage == RequestStage::open && SamePeer(slot, peer) && slot.number == number && slot.command == command;
 		});
 		if (index < slots.size()) {
 			return &slots[index];
@@ -1142,7 +1524,7 @@ private:
 
 	// Sends the CANCEL of a request that asked for one, when it can go at once: the request is acknowledged, or there is no Reliable below.
 	// A send the stack refuses leaves the cancel held; it is sent by the next call.
-	void TrySendCancel(Slot& slot, const Outbox& outbox) {
+	void TrySendCancel(Slot& slot, const OutboxOf<MetaType>& outbox) {
 		if constexpr (Plan::requesterCancels) {
 			if (!slot.cancel.requested || slot.cancel.sent) {
 				return;
@@ -1156,7 +1538,7 @@ private:
 			packet[0] = RequestWire::KindCancel;
 			PutLe16(packet.data() + 1, slot.number);
 			packet[3] = slot.tag;
-			if (Transmit(std::span<const uint8>(packet.data(), packet.size()), 0, outbox) == ResultStatus::ok) {
+			if (Transmit(slot.Peer(), std::span<const uint8>(packet.data(), packet.size()), 0, outbox) == ResultStatus::ok) {
 				slot.cancel.sent = true;
 			}
 		} else {
@@ -1182,18 +1564,50 @@ private:
 	}
 
 
-	// The handler of a final: the result and, for a reply, the status and the body, decoded from the bytes of the packet.
+	// The final handler of a chain without an address block: the result and, for a reply, the status and the body, decoded from the bytes
+	// of the packet. The peer of the chain is 0.
 	template<auto Id, auto OnFinal>
 	static void RunFinal(ResultStatus result, uint8 status, std::span<const uint8> body) {
+		RunFinalAt<Id, OnFinal>(result, status, body, 0);
+	}
+
+
+	// The final handler of a chain with an address block: the same, and the peer that answered.
+	template<auto Id, auto OnFinal>
+	static void RunFinalPeered(ResultStatus result, uint8 status, std::span<const uint8> body, uint8 from) {
+		RunFinalAt<Id, OnFinal>(result, status, body, from);
+	}
+
+
+	// The final handler of a Send of the id Id, with the signature its chain has: the peer is passed only on an addressed chain.
+	template<auto Id, auto OnFinal>
+	static constexpr typename Slot::FinalFn Ending() {
+		if constexpr (addressed) {
+			return &RunFinalPeered<Id, OnFinal>;
+		} else {
+			return &RunFinal<Id, OnFinal>;
+		}
+	}
+
+
+	template<auto Id, auto OnFinal>
+	static void RunFinalAt(ResultStatus result, uint8 status, std::span<const uint8> body, uint8 from) {
 		using CommandType = CommandOf<Commands, Id>;
 		if constexpr (CommandType::level == 2) {
 			(void)status;
 			(void)body;
+			(void)from;
 			OnFinal(result);
 		} else {
 			using FinalType = Final<typename CommandType::StatusType, typename CommandType::ReplyType>;
 			FinalType reply{};
 			reply.result = result;
+			if constexpr (addressed) {
+				reply.from = from;
+			} else {
+				(void)from;
+			}
+
 			reply.status = static_cast<typename CommandType::StatusType>(status);
 			if (result == ResultStatus::ok) {
 				ResultStatus decoded = Decode(body, reply.body);

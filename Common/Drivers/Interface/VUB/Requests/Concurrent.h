@@ -5,6 +5,7 @@
 #include <Utilities/Result/ResultStatus.h>
 #include <System/System.h>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <span>
@@ -86,6 +87,70 @@ public:
 
 private:
 	PacketQueue<Bytes, static_cast<uint16>(Count), Memory::Inside, RingAccess::callerLocked> packets;
+};
+
+
+// The peer of each packet in the queue of an addressed concurrent layer, oldest first: a ring of Count bytes, in step with OutgoingQueue, which
+// holds the same packets. The callers lock it as they lock the queue: a push and a pop happen in the same section as the queue's.
+template<std::size_t Count>
+class PeerQueue {
+	static_assert(Count > 0 && Count <= 255, "Pending counts from 1 to 255 packets: the count of Pending is a uint8");
+
+private:
+	std::array<uint8, Count> peers{};
+	// A packet whose peer was freed is marked here, and DrainOutgoing drops it unsent. The packet stays in the queue until its turn, so
+	// the queue is not rewritten: a packet that is pushed after the mark has its own flag clear.
+	std::array<bool, Count> dropped{};
+	std::size_t head = 0;
+	std::size_t tail = 0;
+	std::size_t held = 0;
+
+
+public:
+	// Adds the peer of a packet that OutgoingQueue has taken: the queue is not full.
+	void Push(uint8 peer) {
+		peers[tail] = peer;
+		dropped[tail] = false;
+		tail = (tail + 1) % Count;
+		held++;
+	}
+
+
+	// Marks every queued packet to the peer as dropped. Called in a section, with the queue's lock.
+	void DropPeer(uint8 peer) {
+		std::size_t slot = head;
+		for (std::size_t index = 0; index < held; index++) {
+			if (peers[slot] == peer) {
+				dropped[slot] = true;
+			}
+
+			slot = (slot + 1) % Count;
+		}
+	}
+
+
+	// The peer of the front packet. The queue is not empty.
+	uint8 Front() const {
+		return peers[head];
+	}
+
+
+	// True when the front packet was dropped with its peer. The queue is not empty.
+	bool FrontDropped() const {
+		return dropped[head];
+	}
+
+
+	// Removes the peer of the front packet, with the packet.
+	void Pop() {
+		head = (head + 1) % Count;
+		held--;
+	}
+};
+
+
+// The stand-in of PeerQueue for a layer that has no queue of addressed packets. It is its own type, so it takes no storage.
+struct NoPeerQueue {
 };
 
 

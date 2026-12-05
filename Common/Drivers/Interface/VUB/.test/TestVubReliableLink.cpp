@@ -139,12 +139,12 @@ struct WantingLayer {
 	}
 
 
-	static void DeliveryRestart(void*) {
+	static void DeliveryRestart(void*, uint8) {
 		ReliableRestart();
 	}
 
 
-	static bool DeliveryWanted(void*, std::span<const uint8>) {
+	static bool DeliveryWanted(void*, uint8, std::span<const uint8>) {
 		wantedAsked++;
 		return wantedAnswer;
 	}

@@ -14,6 +14,16 @@ HID interface, each a template over the VHAL adapter or USB function. On a PC ([
 HID, on Windows and Linux, so the PC side of a product uses the same blocks. The [board check](.tool/board/README) runs each link between
 an STM32G431 and a PC.
 
+| Link | Header | Kind | Reliable | Reports its state | Receives |
+|---|---|---|---|---|---|
+| `VUB::UartLink` | `Link/UartLink.h` | stream, not framed | no | no | the receive interrupt |
+| `VUB::CdcLink` | `Link/CdcLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured and DTR | `Poll` from `Process` |
+| `VUB::BulkLink` | `Link/BulkLink.h` | stream | yes: the USB stack keeps the bytes in order | yes: configured | `Poll` from `Process` |
+| `VUB::HidLink` | `Link/HidLink.h` | packet, framed by its report | no | no | the output delegate, in the interrupt |
+
+The link pages give the traits, the buffers and the receive path of each link; the table is the short choice. A stream link needs a
+framing above it (COBS, length prefix or gap framing); a packet link has none.
+
 ## The chain
 
 A chain is written from the application down to the link. The smallest chain is a link, a payload size and a receive handler. The
@@ -90,6 +100,10 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Framing<T>()` | packet boundaries in a byte stream; one, right above a stream link | none; required on a stream link | the framing's buffers, sized by its growth |
 | `.Transform<T>()` | a change of each packet, with its growth | none | the transform's buffers, sized by its growth |
 | `.Layer<T>()` | a layer with a header, state or time | none | the layer's own state and its packet buffers |
+| `.Address<T>()` | the address block of the node: one per chain, given as `Address<T>()` and not as a layer; a block of a width of 1 to 12 bytes and a peer table of 1 to 254 entries | none | the block's own members, checked when the block is named |
+| `.Port<+[] { return VUB::Hop()...; }>()` | one hop of a chain with an address: a chain of its own with transforms, one framing on a stream link, and one link; two to 16 of them after the address, in place of the chain's link | none | one hop state per port, about 0.5 KB with the default buffers, and the port's blocks |
+| `.Routes(n)` | the route table of a chain with two or more ports: for each address, the port its packets arrive on (see [ports, routes and forwarding](#ports-routes-and-forwarding)) | none | `n` entries, each the address width plus 6 bytes, rounded up |
+| `.RouteIdleMs(ms)` | the idle time of a route; 0 never expires one | 0 | none |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
 | `ReceiveRing(bytes)` | the receive ring of a byte-stream link | 256 bytes | the ring's bytes; a packet link has none |
 | `ReceiveQueue(packets)` | the receive queue of a packet link | 4 packets | packets times the link's `MaxPacket`; a byte-stream link has none |
@@ -100,12 +114,16 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `Memory<Policy>()` | where the stack's buffers are kept: `Memory::Inside`, or `Memory::FromHeap<heap>` (see [Memory](#memory)); one step per stack | `Memory::Inside` | in the stack object, or in the heap with `FromHeap` |
 | `CountDrops()` | the drop counters and `Drops()` (see [Drop counters](#drop-counters)) | off | 16 bytes: eight 16-bit counters |
 | `HighWater()` | the highest fill of the receive ring and of the control queue, for a layer that reads them (see [Counters](#counters-usescounters-counted-and-highwater)) | off | 2 bytes |
-| `PerProcess(packets)` | the most packets one `Process` call sends | 8 | none |
+| `PerProcess(packets)` | the most packets one `Process` call sends; with ports, each port sends up to this many | 8 | none |
 | `Clock<&Fn>()` | the clock, a function returning microseconds as `uint32` | required when a block uses time | none |
 | `OnReceive<&Fn>()` | the receive handler, `void(const VUB::Meta&, std::span<const uint8>)` | required | none |
 | `WhileDown(policy)` | what the packets do while the connection is down: `VUB::Down::Wait` or `VUB::Down::Fail` (see [Link state](#link-state)) | `Wait` | none; `Fail` needs a link that reports its state or a layer that reports its peer |
+| `TurnaroundUs(us)` | the turnaround time of a half-duplex hop: it starts no frame until the echo of its last frame has come back or this time has passed (see [half-duplex lines and echoes](#half-duplex-lines-and-echoes)) | 1000 us | 8 bytes per half-duplex hop, and its first send buffer when the hop has no transform |
 
-The builder checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
+The builder checks, with ports: a port needs an address above it and holds hop blocks only (a link, a framing, a transform, or a layer that
+declares `hopLevel`); a chain has a link or ports, not both; ports are two to 16 of them; with ports, a transform and a framing go into a
+port, not into the chain above them; a port's link takes the chain's largest packet after that port's transforms and framing, so the
+payload, the layer headers, the address header and the port's own growths add up to it. The other checks: one link, the link last; a byte-stream link has one framing right above it, a packet link has none; a link has
 traits with `Framed()` only when it is a packet link, `HalfDuplex()` or `FullDuplex()`, and a non-zero `MaxPacket(n)`; the packet built
 from the payload, the headers and the growths fits the link's `MaxPacket`; the sizes and the handler are given; a block that uses time
 has a clock. The lengths and indexes are 16-bit: a packet, a framed packet and a link's `MaxPacket` are at most 65535 bytes, and the
@@ -298,6 +316,8 @@ application go, and then the bulk packets. In any other chain the layers' packet
 application and from the layers' `Process`) go ahead of bulk packets. A layer that makes bulk packets (`makesBulk`) is asked for its next
 packet through `Next` only when the link is free and no control packet waits. The stack asks the layers in chain order and takes the first
 one that has data. The packet from `Next` is complete at the layer's level: the layer added its own header, and the blocks below add theirs.
+On a chain with an address block the pulled slot keeps the peer of a packet that a block below its producer refused as busy, so the
+packet is offered again to the same peer; a chain without an address block keeps no peer byte.
 
 ## Link state
 
@@ -319,13 +339,21 @@ stack keeps one peer state, and the last `SetPeer` in a `Process` would overwrit
 A layer that declares `usesLinkState` asks the physical link's state from `Process` with `outbox.LinkUp()`. On a link that does not report
 its state the answer is always true. A chain whose layers do not ask is unchanged.
 
+On a chain with an address block, the outbox also answers `outbox.LinkUp(peer)`: the state of the link that the peer's packets use. The
+delivery layer takes each record's link from it in `Process`, so a record whose link is down sends nothing while the other records go on.
+A chain with one link answers the state of that link for every peer. A chain with ports answers the state of the port that the peer's
+route names, or whether any port is up when no route is known: a port samples and applies its own link state, and a link that goes down
+clears the routes of its port. `LinkUp()` answers whether any port's link is up. A chain without an address block has no `LinkUp(peer)`.
+
 - The connection is up when the link is up and no layer has declared the peer down. `LinkUp()` says so as of the last `Process`, and
   `LinkDowns()` counts the falls from up to down. Both exist only when the link reports or a layer reports its peer.
 - The interrupt only records the report, and `Process` acts on it. A link that goes down and up between two calls of `Process` is still
   a down, and it is counted.
 - On a change, `Process` does these, in this order: the framing's partial frame is reset (`Reset()`, when the framing has it); on a
   down, the bytes in the receive ring are discarded and counted under `linkDown`, and the frame being written is dropped (`Fail`) or
-  starts again from its first byte (`Wait`); each layer with an `OnLink(up, now)` is told, in chain order.
+  starts again from its first byte (`Wait`); each layer with an `OnLink(up, now)` is told, in chain order. A chain with ports gives the
+  layer `OnLink(port, up, now)` instead, so it can tell which port changed; a layer that takes only the form without the port is still
+  told, and a one-link chain keeps that form.
 - A peer that is down is not a link that is down. While the link is up and only the peer is down, the layers' own packets (from their
   `Process` or their outbox) still go out, so a layer can ping the peer and the peer can come back. The application's packets and the
   bulk packets wait. While the link is down, nothing goes out, the layers' packets included. Whole packets in the receive queue still go
@@ -357,6 +385,66 @@ its state the answer is always true. A chain whose layers do not ask is unchange
 
 The test kit can take a line down and up, see the [test kit](TestKit/README).
 
+## Ports, routes and forwarding
+
+A chain with an address block may have two to sixteen ports in place of its link: `.Port<+[] { return VUB::Hop()...Link<T>(); }>()`, one
+hop per link (design 2.3). The stack keeps one hop state per port, and the blocks above the address exist once. A packet for this node is
+delivered; a packet for another node is forwarded to the ports the routes name.
+
+Each port holds its own hop chain: its transforms, one framing on a stream link, and its link. A packet that leaves the node on a port
+goes through that port's transforms and framing; a forwarded copy is encoded by the outgoing port's chain, so two ports may use different
+transforms and framings. A packet that arrives on a port is de-framed by that port's framing, decoded by its transforms, and only then
+read by the address block. The transforms and the framing of a port cost only that port, and a chain without ports keeps its own chain
+unchanged.
+
+The route table (`.Routes(n)`, `.RouteIdleMs(ms)`) is keyed by the sender's address. A route is learned from each arrival whose verdict is
+`own`, `forward` or `ownAndForward`: the source's address takes the port the packet arrived on and the time. A fresh route stays on its
+port: an arrival of the same source on another port neither moves the route nor refreshes its time, so a route moves only after
+`RouteIdleMs` has passed without an arrival on its port, or when its port goes down (a port that goes down clears its routes). A
+legitimate move therefore waits at most `RouteIdleMs`, and a moved peer's first packets may be dropped until its route is learned again,
+since routes are learned from arrivals only. With `RouteIdleMs(0)` a route never goes idle, so it moves only when its port goes down.
+
+A full route table learns a new source only into an idle entry. When no entry is idle the new source is not learned, and the replies to it
+go out on every port that is up, as an unknown unicast does.
+
+A forwarder lowers a received packet's count to at most its own `TtlStart` before the hop, then forwards it with one less, so a header
+cannot buy more hops than the forwarder's configuration allows. A forwarded copy goes to the ports the destination's route names, or to
+every port but the one it arrived on; a port that is down takes no copy under `Down::Fail` and takes it in its queue under `Down::Wait`.
+The forwarding failures have their own counters, described under [drop counters](#drop-counters).
+
+An own packet goes out on the ports that are up: a control packet on every up port, with each down port skipped and counted `linkDown`; an
+application packet on its route's port, or on every up port when it has no route, is a broadcast or a mask. When no port of that set is up,
+a control packet is skipped, and an application packet waits on port 0 under `Down::Wait` or is refused `noConnection` under `Down::Fail`.
+The admission is all or nothing: when a port that would take a copy has no room, the send returns `busy` and nothing is queued.
+
+The ports take turns: one cursor advances on each `Process`, the ports are drained from it in their order, and the egress starts there
+too, so two busy ports do not always put the same port first. Each port sends at most `PerProcess` packets in one `Process`, so a node
+with two ports sends up to twice `PerProcess`.
+
+### The trust model
+
+VUB has no authentication. A node that can send on a link can claim any source address, as on Modbus or a CAN bus: the address header
+says who sent a packet and for whom, and nothing proves it. A product that needs authentication adds it in a layer above the address.
+
+### Trees and loops
+
+Forwarding assumes a tree: a packet goes to every port but the one it arrived on, so in a tree each node receives one copy. VUB has no
+duplicate suppression; a loop in the wiring is a misconfiguration, not something the stack detects. The count bounds its traffic: every
+forward lowers it, the forwarder clamps it to its own `TtlStart` first, and a packet at count 0 is delivered but not forwarded, so a
+loop ends after at most `TtlStart` hops and only that end is counted, as `layerError`.
+
+### Half-duplex lines and echoes
+
+A half-duplex line, such as an RS-485 bus, returns every frame to the node that sent it. A hop on such a link keeps the packet it encoded
+last, in the send buffer of its last step, and compares each de-framed packet with it before any decode. A packet equal to that
+reference is the hop's own echo: it is dropped at the hop, with no count, since an echo is expected on the line. A forwarded copy is
+encoded by the outgoing hop, so its echo is dropped by that hop too.
+
+The hop starts no new frame while its last frame has no echo and its `TurnaroundUs(us)` has not passed, so the reference stays valid.
+The wait ends with the echo or with the turnaround time; a silent line is not an error and is not counted. A late echo after the
+turnaround is a packet like any other, and an addressed chain drops it as a loop (its source is this node). The echo code exists on a
+half-duplex hop of an addressed chain (a bus) and on every port; a chain without an address keeps none.
+
 ## Flags
 
 `VUB::Meta` has a `flags` field. The block that makes a packet sets it: the application through the `meta` argument of `Send`, a layer
@@ -380,7 +468,17 @@ counters. A stack without `CountDrops()` keeps no counter, no code counts, and `
 | `transformError` | a transform's `Decode` returned an error, or its `Encode` failed for a packet with no caller (see below) |
 | `layerError` | a layer's `Take` returned an error, or a layer's `Add` or `Next` failed for a packet with no caller, or a layer's packet from `Process` was too long, or a packet it passed up with `Deliver` was too long |
 | `sendError` | the link or the framing refused a packet with an error other than `busy` |
-| `linkDown` | a packet queued when the connection went down under `VUB::Down::Fail`, or a byte of the receive ring that a down discarded |
+| `linkDown` | a packet queued when the connection went down under `VUB::Down::Fail`, a byte of the receive ring that a down discarded, or a control packet skipped on a down port |
+
+`Drops()` returns a `VUB::DropReport`: the drop counters above, with the forwarding counters beside them. A chain that cannot forward
+reports zeros there, and the health reply's `StackCounters` keeps the drop counters alone.
+
+| Forwarding counter | A forwarded copy dropped because |
+|---|---|
+| `forwardEncodeError` | a port's transforms refused the encode of a forwarded copy |
+| `forwardTooLong` | the encoded packet is longer than the port's link takes |
+| `forwardLinkDown` | the port was down under `Down::Fail`, so the copy was not queued |
+| `forwardQueueFull` | the port's control queue was full |
 
 A packet with no caller is one the stack makes itself: a bulk packet from a layer's `Next`, or a packet a layer sends from `Process`.
 When such a packet is refused, it is counted. A packet the application passes to `Send` is different: `Send` returns the failure to the
@@ -418,21 +516,38 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 
 | Configuration | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (a) packet link only | 452 | 492 | 716 | 492 |
-| (b) stream link, COBS | 548 | 356 | 832 | 356 |
-| (c) (b) + CRC-16/MODBUS, default engine (bitwise) | 724 | 392 | 968 | 392 |
-| (b) with CRC-16, nothing else | 724 | 392 | 968 | 392 |
-| (b) with CRC-16, SendQueue(4) and CountDrops() | 988 | 604 | 1252 | 604 |
-| (d) (b) + CRC-16/MODBUS, table engine named | 1228 | 392 | 1472 | 392 |
-| (e) stream link, length prefix 1, CRC-8 bitwise | 652 | 404 | 908 | 404 |
-| (f) stream link, gap framing, CRC-16 table | 2308 | 1448 | 2392 | 1448 |
-| (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3512 | 796 | 3996 | 796 |
-| (h) (g) with the in-order option | 3980 | 932 | 4512 | 932 |
-| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 3120 | 592 | 3576 | 592 |
-| breakdown of (i): the same without VUB::ReliableOf | 692 | 392 | 944 | 392 |
-| CompactStreamingProtocol<20, 4> (bootloader use) | 2040 | 1096 | 2092 | 1096 |
-| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1444 | 460 | 1776 | 460 |
-| (k) (g) + VUB::KeepAlive (default times) | 4280 | 820 | 4796 | 820 |
+| (a) packet link only | 388 | 444 | 388 | 444 |
+| (b) stream link, COBS | 504 | 352 | 524 | 352 |
+| (c) (b) + CRC-16/MODBUS, default engine (bitwise) | 676 | 388 | 688 | 388 |
+| (b) with CRC-16, nothing else | 676 | 388 | 688 | 388 |
+| (b) with CRC-16, SendQueue(4) and CountDrops() | 888 | 560 | 1160 | 560 |
+| (d) (b) + CRC-16/MODBUS, table engine named | 1180 | 388 | 1192 | 388 |
+| (e) stream link, length prefix 1, CRC-8 bitwise | 604 | 400 | 616 | 400 |
+| (f) stream link, gap framing, CRC-16 table | 2292 | 1444 | 2108 | 1444 |
+| (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
+| (h) (g) with the in-order option | 3616 | 920 | 4184 | 920 |
+| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2948 | 576 | 3400 | 576 |
+| breakdown of (i): the same without VUB::ReliableOf | 656 | 388 | 660 | 388 |
+| CompactStreamingProtocol<20, 4> (bootloader use) | 2036 | 1096 | 2080 | 1096 |
+| (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1400 | 456 | 1740 | 456 |
+| (k) (g) + VUB::KeepAlive (default times) | 4192 | 808 | 4744 | 808 |
+
+The stage 4 rows Z1 to Z7 (design 10.3) are measured against the baseline named in each row: Z1 against the same link with no address
+(row (b) with CRC-16 and nothing else), Z2 against Z1, Z3 against Z2, Z4 against Z1 with width 1, Z5 against two single-link stacks of
+the same links, Z6 against Z1, and Z7 against Z2. Z3's Reliable is `ReliableOf<40,1,true,4>`: the fourth argument matches Z2's
+four-entry peer table. Z6 is block A of design 2.4, the polled master; its RAM is 8 bytes below Z1's because the user block has no idle
+time and a smaller table than the built-in block. The rows are `ConfigZ.cpp` with `SIZE_Z=1` to `7`; Z5's baseline is
+`BaselineTwoStream.cpp`, in the size folder.
+
+| Stage 4 row | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---:|---:|---:|---:|
+| (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 424 | 68 | 412 | 68 |
+| (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 288 | 32 | 344 | 32 |
+| (Z3) Z2 + ReliableOf<40,1,true,4> | 3128 | 708 | 3656 | 708 |
+| (Z4) width 12, Address<12,1> | 124 | 108 | 120 | 108 |
+| (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2696 | 924 | 3092 | 924 |
+| (Z6) block A of design 2.4 | 88 | -8 | 72 | -8 |
+| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1492 | 48 | 1784 | 48 |
 
 On Cortex-M0+, the text of rows (g), (i) and (k) can move by 4 bytes with the link order of two functions. The functions themselves keep
 their sizes: the padding between two of them depends on the order the linker places them in.
@@ -705,7 +820,9 @@ struct LineFraming {
 };
 ```
 
-A layer with `OnLink(bool up, uint32 now)` is told of each change of the connection, in chain order, from `Process`. A layer that
+A layer with `OnLink(bool up, uint32 now)` is told of each change of the connection, in chain order, from `Process`. A layer of a chain
+with ports takes `OnLink(uint8 port, bool up, uint32 now)` instead, so it names the port that changed; a layer that takes only the form
+without the port is still told, with no port. A layer that
 declares `reportsPeer = true` may declare its peer down or up from its `Process`, with `outbox.SetPeer(up)`. The stack applies it after
 the layers have run, as a change of the connection. This layer declares its peer down when nothing has been heard for 1000
 microseconds:
@@ -1106,6 +1223,10 @@ of the layer at `I`, and `Requests()` gives the handle of the first layer that d
 chain built with `Concurrent()` the handle still exists, and its send refuses with `notSupported`: the layer sends from its own `Process`. A chain without such a layer
 does not compile where `Requests()` is called.
 
+On an addressed chain, `Requests/Addressed.h` has a standalone wrapper, `AddressedRequests`, that turns a `Target` into the peer index the
+layer's handle takes. It stays out of a chain without an address: such a chain does not include the header and pays nothing for it. The
+stack's `Requests()` returns the layer's own handle, which takes peer indices.
+
 ```cpp
 // The relay: a layer without a header, so its handle sends the payload as it is. The handle is the relay's requests handle.
 struct Relay {
@@ -1167,14 +1288,14 @@ void SendThroughRelay(RelayBoard& board) {
 
 A layer that declares `static constexpr bool wantsOwner = true` sits directly above a `VUB::Reliable`. The builder gives Reliable two
 static functions of the layer: `static void DeliveryOutcome(const VUB::Outcome&)`, called for each outcome, and
-`static void DeliveryRestart(void*)`, called when the peer restarts. The stack stores the address of the layer in Reliable when it is
+`static void DeliveryRestart(void*, uint8)`, called when the peer restarts with the index of its record (0 without an address block). The stack stores the address of the layer in Reliable when it is
 built, so `Outcome::owner` and the argument of the restart are that address, and two stacks in one program do not share a handler. The
 stack must therefore stay where it was built: the address is taken at construction, and a copy or a move of the stack would leave the
 owner pointing at the old one.
 A layer above with `wantsOwner` takes both handlers, so the application's `OnOutcome` and `OnRestart` on that Reliable do not compile.
 `OnRestartOwner<&Fn>()` is the restart with the owner pointer for a Reliable with no such layer above it; there the owner is null.
 
-A layer above with `wantsOwner` may also declare `static bool DeliveryWanted(void* owner, std::span<const uint8> payload)`. Reliable asks
+A layer above with `wantsOwner` may also declare `static bool DeliveryWanted(void* owner, uint8 peer, std::span<const uint8> payload)`. Reliable asks
 it before a data packet is sent again: when the answer is no, the packet is not sent, and its outcome is `operationCancelled`. The Reliable
 layer's outcomes list has the rule. The first send of a packet is not asked about, and with no `DeliveryWanted` above, Reliable has no
 check and no code for it.
@@ -1213,7 +1334,7 @@ struct Owned {
 		}
 	}
 
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8) {
 		static_cast<Owned*>(owner)->restarts++;
 	}
 
@@ -1370,7 +1491,9 @@ taken: the sender sends it again. `messageTooLong` and `noConnection` (under `Fa
 `StageQueue(packets)` sets the size of the staging ring. It is 0 by default: a concurrent stack without `StageQueue(n)` has no staging ring
 and no code for one, its layers still get the concurrent flag, and its `Send` does not compile. The ring takes the largest payload
 (`MaxPayload`) per packet, so its RAM is `(packets + 1) * (MaxPayload() + 3) + 4` bytes, rounded up to an even count. A stack without
-`Concurrent()` has no staging ring, and no code for it.
+`Concurrent()` has no staging ring, and no code for it. On a chain with an address block the ring also keeps one byte per staged slot
+for the peer the send named, so a staged packet reaches its own peer after `Process` moves it on; a chain without an address block
+keeps no peer byte.
 
 A layer that guards its own shared state the same way declares an options member `bool concurrent = false`, with a `Step` and
 `Configured` (see Two ways to take options). The stack sets the member from `Concurrent()`, and the layer reads it as a constant:
@@ -1505,8 +1628,11 @@ not tested.
 
 Built: the core, the link state, the test kit, the host tests, the built-in blocks (CRC, COBS, length prefix, gap framing, delivery,
 keep-alive), the requests layer (requests with a typed body and one final reply, interim replies, cancel, `Fire`, `NoReply` commands,
-the handlers of the commands a device serves, events, counters, ping, health, and `Await` on a concurrent stack; see Layer/Requests),
-the size table, the links on a microcontroller and on a PC, and the board check on the STM32G431 over UART, USB CDC and USB bulk.
+the handlers of the commands a device serves, events, counters, ping, health, `Await` on a concurrent stack, broadcast requests with
+gathered replies and reply slots, and addressed ping and health; see Layer/Requests), the address block with ports, routes,
+forwarding, a user address block, the staged and pulled peer byte, the per-peer state of Reliable and Requests (stage 4), the size
+table Z0 to Z7, the links on a microcontroller and on a PC, and the board check on the STM32G431 over UART, USB CDC and USB bulk.
 
-Not built: addressing, large data, encryption, values and subscriptions, and the SPI links. The CRC engines are the shared library's
-(see the [CRC](../../../Utilities/Checksum/CRC/Crc) page).
+Not built: the ping byte that carries the hop count on a chain with `Ttl()`, large data, encryption, values and subscriptions, and
+the SPI links. KeepAlive and events remain for a chain without an address. The CRC engines are the shared library's (see the
+[CRC](../../../Utilities/Checksum/CRC/Crc) page).

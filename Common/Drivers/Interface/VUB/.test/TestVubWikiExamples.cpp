@@ -867,7 +867,7 @@ struct Owned {
 		}
 	}
 
-	static void DeliveryRestart(void* owner) {
+	static void DeliveryRestart(void* owner, uint8) {
 		static_cast<Owned*>(owner)->restarts++;
 	}
 

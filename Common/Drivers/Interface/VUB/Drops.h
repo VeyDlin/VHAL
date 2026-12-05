@@ -25,6 +25,25 @@ struct DropCounters : DropCounts {
 };
 
 
+// The counters of a forwarded packet that a port refused (design 4.6). Only a chain with ports and CountDrops() keeps them; a chain
+// without ports has no forwarding code and no such counter.
+struct ForwardCounts {
+	uint16 forwardEncodeError = 0;  // a port's transforms refused the encode
+	uint16 forwardTooLong = 0;      // the encoded packet is longer than the port's MaxPacket
+	uint16 forwardLinkDown = 0;     // the port was down under Down::Fail, so the copy was not queued
+	uint16 forwardQueueFull = 0;    // the port's control queue was full
+};
+
+
+// The counters Drops() reports: the drop counters, with the forwarding counters beside them. A stack that cannot forward reports zeros
+// there. replyNoPeer counts a reply to a broadcast whose source is not in the peer table: the stack has no address to send it to. The
+// health reply's StackCounters keeps the drop counters alone (design item A).
+struct DropReport : DropCounters {
+	ForwardCounts forward;
+	uint16 replyNoPeer = 0;
+};
+
+
 // The counters a layer gets from Outbox::Counters() when it declares usesCounters = true: the drop counters, the resends and peer restarts
 // of Reliable (zero unless Reliable is Counted()), and the highest fill of the receive ring and of the control queue, saturating at 255
 // (zero unless the stack is HighWater()).

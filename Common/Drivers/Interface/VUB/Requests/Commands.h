@@ -105,6 +105,8 @@ struct CommandOptions {
 	bool interim = false;
 	bool cancellable = false;
 	bool failWhileDown = false;
+	bool broadcastable = false;
+	bool gathered = false;
 	uint32 replyTimeoutMs = 0;
 	uint32 ticketTimeoutMs = 0;
 };
@@ -127,6 +129,8 @@ struct CommandInfo {
 	bool interim = false;
 	bool cancellable = false;
 	bool failWhileDown = false;
+	bool broadcastable = false;
+	bool gathered = false;
 };
 
 
@@ -180,6 +184,8 @@ struct CommandSpec {
 		info.interim = options.interim;
 		info.cancellable = options.cancellable;
 		info.failWhileDown = options.failWhileDown;
+		info.broadcastable = options.broadcastable;
+		info.gathered = options.gathered;
 		return info;
 	}
 };
@@ -357,6 +363,26 @@ struct OpenCommand {
 	}
 
 
+	// The command may be sent to a broadcast or a mask target. A command with a reply is Gathered(): its final comes from each answering
+	// node, and no single reply can be matched to the request. A command without a reply is sent with Fire, since a broadcast carries no
+	// delivery acknowledgement.
+	constexpr OpenCommand Broadcastable() const {
+		OpenCommand next = *this;
+		next.options.broadcastable = true;
+		return next;
+	}
+
+
+	// The command with a reply answers a broadcast with one final per node; its requester slot gathers the finals until its deadline, and
+	// the handler runs once per final and once more at the deadline.
+	constexpr OpenCommand Gathered() const {
+		static_assert(ReplyTraits<ReplyT>::level == 3, "Gathered() is for a command with a Reply<Status>()");
+		OpenCommand next = *this;
+		next.options.gathered = true;
+		return next;
+	}
+
+
 	constexpr CommandsBuilder<ChainNode<ChainT, CommandSpec<Id, BodyT, ReplyT>>> Close() const {
 		static_assert(ReplyTraits<ReplyT>::level != 0, "a command needs Reply<Status>(), NoReply() or Fire() after its Request()");
 		using Item = CommandSpec<Id, BodyT, ReplyT>;
@@ -491,6 +517,20 @@ constexpr std::array<EventInfo, Count> BuildEventTable(const ChainT& chain) {
 	std::size_t index = 0;
 	FillEvents(chain, table, index);
 	return table;
+}
+
+
+// True when every command that may be broadcast and has a reply is Gathered(): the finals of a broadcast come from several nodes, so one
+// final per answer is the only match.
+template<std::size_t Count>
+constexpr bool BroadcastsAreGathered(const std::array<CommandInfo, Count>& table) {
+	for (const CommandInfo& info : table) {
+		if (info.broadcastable && info.level >= 3 && !info.gathered) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 
@@ -635,6 +675,8 @@ public:
 	// the limit fails for its count alone.
 	static_assert(commandCount > 240 || NoDuplicateIds(commandTable), "two commands have the same id value");
 	static_assert(eventCount > 240 || NoDuplicateIds(eventTable), "two events have the same id value");
+	static_assert(BroadcastsAreGathered(commandTable),
+		"VUB: a broadcast command with a reply is Gathered(): one delivered final per node cannot be matched");
 
 
 	// The info of the command with this id, or nullptr when the set has none.
