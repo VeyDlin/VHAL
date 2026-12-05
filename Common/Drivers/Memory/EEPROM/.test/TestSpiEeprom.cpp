@@ -403,6 +403,35 @@ void TestReadAfterCompletedWriteSendsNoStatus() {
 }
 
 
+// A part with two ranges leaves its third entry as {0, 0}. That entry is unused, so the supply above the second minimum picks the second
+// range, and a supply below the first is still refused.
+void TestTwoRangePartSkipsUnusedRange() {
+	static constexpr SpiEepromChip twoRange{
+		.capacity = 512,
+		.pageBytes = 16,
+		.addressBytes = 1,
+		.addressBit8InOpcode = true,
+		.writeCycleMs = 5,
+		.protectedStart = { 512, 0x180, 0x100, 0 },
+		.supplies = {{
+			{ 1800, 3000000 },
+			{ 2500, 5000000 },
+			{ 0, 0 }
+		}}
+	};
+
+	Rig high(Chip040(10000000), MakeConfig(twoRange, 3000, 10000000));
+	SP_EQ(high.eeprom.Init(), ResultStatus::ok);
+	SP_EQ(high.tap.seen.size() > 0, 1);
+	for (const FlashTransaction& transaction : high.tap.seen) {
+		SP_EQ(transaction.maxClockHz, 5000000);
+	}
+
+	Rig low(Chip040(10000000), MakeConfig(twoRange, 1799, 10000000));
+	SP_EQ(low.eeprom.Init(), ResultStatus::invalidParameter);
+}
+
+
 // The supply in millivolts picks the highest range whose minimum is at or below it. The clock limit of every transaction shows the range
 // picked: 1800 mV is the 3 MHz range of the 25xx040A, 2500 mV the 5 MHz, and 4500 mV the 10 MHz. One millivolt below a minimum picks the
 // range below, and a supply above the top range takes the top one.
@@ -861,6 +890,7 @@ int main() {
 	TestReadAfterTimedOutWriteWaits();
 	TestReadAfterCompletedWriteSendsNoStatus();
 	TestSupplyPicksRange();
+	TestTwoRangePartSkipsUnusedRange();
 	TestPageSplit();
 	TestLastByteAndRange();
 	TestNoInitBeforeInit();

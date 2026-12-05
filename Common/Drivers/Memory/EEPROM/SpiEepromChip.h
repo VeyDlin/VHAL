@@ -21,5 +21,5 @@ struct SpiEepromChip {
 	bool addressBit8InOpcode = false;          // The ninth address bit (A8) is bit 3 of the READ and WRITE opcodes, and the address byte is the low eight.
 	uint32 writeCycleMs = 0;                   // The longest write cycle (WRITE and WRSR), in whole milliseconds, rounded up.
 	std::array<uint32, 4> protectedStart{};    // The first protected byte for each block protect code (BP1:BP0 = 0 to 3). The capacity when none.
-	std::array<SpiEepromSupply, 3> supplies{}; // The three supply ranges, lowest first.
+	std::array<SpiEepromSupply, 3> supplies{}; // The three supply ranges, lowest first. A part with fewer ranges leaves the unused entries last, as {0, 0}; the driver skips them.
 };

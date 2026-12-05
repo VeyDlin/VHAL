@@ -291,10 +291,16 @@ namespace EEPROM {
 		}
 
 
-		// The highest range of the part whose minimum is at or below the supply. False when the supply is below the first range.
+		// The highest used range of the part whose minimum is at or below the supply. An unused entry (a zero clock) is skipped. False when
+		// the supply is below the first range.
 		static bool SupplyRange(const SpiEepromChip& part, uint32 milliVolts, std::size_t& range) {
 			for (std::size_t candidate = part.supplies.size(); candidate > 0; candidate--) {
-				if (milliVolts >= part.supplies[candidate - 1].minMilliVolts) {
+				const SpiEepromSupply& supply = part.supplies[candidate - 1];
+				if (supply.maxClockHz == 0) {
+					continue;
+				}
+
+				if (milliVolts >= supply.minMilliVolts) {
 					range = candidate - 1;
 					return true;
 				}
