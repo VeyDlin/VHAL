@@ -8,6 +8,9 @@
 #include <Utilities/CommandLine/CommandHelp.h>
 #include <Utilities/CommandLine/CommandLine.h>
 #include <Utilities/CommandLine/CommandSet.h>
+#ifdef VHAL_DEMO_PSRAM
+#include <DemoPsram/PsramTest.h>
+#endif
 #include <array>
 #include <span>
 #include <string_view>
@@ -94,6 +97,14 @@ namespace DemoUSBCdc {
 	}
 
 
+#ifdef VHAL_DEMO_PSRAM
+	// The PSRAM board check. The PSRAM target adds it; the default demo does not compile it.
+	static ResultStatus PsramCommand(CommandCall<DemoContext> call) {
+		return DemoPsram::Run(call.out);
+	}
+#endif
+
+
 	// The led group: led on and led off.
 	using LedCommandSet = CommandSet<+[] {
 		return CommandSetBuilder()
@@ -110,7 +121,11 @@ namespace DemoUSBCdc {
 			.Group<LedCommandSet>("led", "the LED: led on, led off")
 			.Command("key", "prints the key state", &KeyCommand)
 			.Command("uptime", "prints the milliseconds since start", &UptimeCommand)
-			.Command("id", "prints the device ID and the unique ID", &IdCommand);
+			.Command("id", "prints the device ID and the unique ID", &IdCommand)
+#ifdef VHAL_DEMO_PSRAM
+			.Command("psram", "reads the PSRAM and tests a 4 KiB pattern", &PsramCommand)
+#endif
+			;
 	}>;
 
 
