@@ -4,11 +4,18 @@ A FAT12 volume built at compile time, so a small RAM disk mounts on Windows, Lin
 
 Header: `#include <Utilities/FileSystem/Fat12ImageBuilder.h>`
 
+The folder also holds the volume detection: [Partition View](Partition.md) reads an MBR or GPT table and shows each partition as a block device.
+
 ## Usage
 
 The chain is a captureless lambda, as for `USBDescriptors`. `Fat12Image` gives the bytes in an array of exact size:
 
 ```cpp
+#include <Drivers/Memory/BlockDevice/RamBlockDevice.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/FileSystem/Fat12ImageBuilder.h>
+#include <span>
+
 namespace Data {
 inline constexpr uint8 Blob[] = { 1, 2, 3, 0x80, 0xFF };
 }
