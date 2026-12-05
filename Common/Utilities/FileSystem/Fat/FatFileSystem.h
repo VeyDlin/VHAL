@@ -1627,6 +1627,9 @@ private:
 				}
 
 				runLength += slots;
+				// The slots of the new cluster are counted; the next entry is the end of the cluster, so a further
+				// extension follows when the run is still too short.
+				cursor.offset = layout.ClusterBytes();
 				continue;
 			}
 

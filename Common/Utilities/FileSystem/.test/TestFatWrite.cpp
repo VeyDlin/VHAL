@@ -615,6 +615,45 @@ void TestPowerCutCreate() {
 }
 
 
+void TestDirectoryGrows() {
+	Fixture fixture(FileSystemType::fat16, 5000, {});
+	Fat fileSystem;
+	FW_STATUS(fileSystem.Mount(fixture.disk), ResultStatus::ok);
+	FW_STATUS(fileSystem.MakeDirectory("/MANY"), ResultStatus::ok);
+
+	// Each name has two long-name entries and one short entry, so eight files need more slots than one 512-byte cluster
+	// (16 slots) holds after the dot entries.
+	for (uint32 index = 0; index < 8; index++) {
+		std::string path = "/MANY/A long name " + std::to_string(index) + ".txt";
+		std::string text = "file " + std::to_string(index);
+		FW_STATUS(WriteFile(fileSystem, path, OpenMode::write | OpenMode::create, Text(text)), ResultStatus::ok);
+	}
+
+	for (uint32 index = 0; index < 8; index++) {
+		std::string path = "/MANY/A long name " + std::to_string(index) + ".txt";
+		std::vector<uint8> data;
+		FW_STATUS(ReadFile(fileSystem, path, data), ResultStatus::ok);
+		std::string expected = "file " + std::to_string(index);
+		FW_EQ(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()) == expected, 1);
+	}
+
+	DirectoryHandle directory;
+	FW_STATUS(fileSystem.OpenDirectory("/MANY", directory), ResultStatus::ok);
+	DirectoryEntry entry;
+	std::array<char, 64> name{};
+	uint32 count = 0;
+	while (fileSystem.ReadDirectory(directory, entry, name) == ResultStatus::ok) {
+		count++;
+	}
+
+	FW_EQ(count, 8);
+	FW_STATUS(fileSystem.CloseDirectory(directory), ResultStatus::ok);
+
+	ChainCheck check(fixture.layout, fixture.disk.Bytes());
+	FW_TRUE(check.Run());
+}
+
+
 void TestReadOnlyBuild() {
 	FatFileSystem<512, 4, 2, 128, 256, false> fileSystem;
 	Fixture fixture(FileSystemType::fat16, 5000, {{"A.TXT", "", Text("a"), false, false, false, {}}});
@@ -657,6 +696,7 @@ int main() {
 	TestPowerCutTruncate();
 	TestPowerCutWriteToEmpty();
 	TestPowerCutCreate();
+	TestDirectoryGrows();
 	TestReadOnlyBuild();
 	TestStaleHandleAfterRemount();
 
