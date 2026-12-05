@@ -10,8 +10,8 @@ using AADC = class ADCAdapterG0;
 class ADCAdapterG0: public ADCAdapter<ADC_TypeDef, ADMA> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
-	constexpr static uint16 watchdogThresholdMax = 0xFFF;
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
+	constexpr static uint8 watchdogCompareBits = 12;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
 
 
@@ -63,16 +63,10 @@ public:
 	// regular channels. Watchdogs 2 and 3 take a bit per channel in AWD2CR and AWD3CR, so one channel is one bit and all
 	// channels is the mask of the 19 channels. The thresholds are 12 bits (AWDxTR: HT in bits 27:16, LT in bits 11:0), and at a
 	// lower resolution their low bits must be zero, so a threshold that would be rounded is refused.
+	// Every G0 watchdog compares the left-aligned 12-bit data (RM0444 Table 77 and section 15.7.2), so the thresholds are
+	// converted to 12 bits, and the register holds HT in bits 27:16 and LT in bits 11:0.
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
 		if (val.number < 1 || val.number > 3) {
-			return ResultStatus::invalidParameter;
-		}
-
-		if (val.low > val.high || val.high > watchdogThresholdMax) {
-			return ResultStatus::invalidParameter;
-		}
-
-		if ((val.low & WatchdogLowBitsMask()) != 0 || (val.high & WatchdogLowBitsMask()) != 0) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -80,7 +74,13 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		uint32 thresholds = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+		uint16 low = 0;
+		uint16 high = 0;
+		if (ConvertWatchdogThresholds(val, watchdogCompareBits, low, high) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 thresholds = (static_cast<uint32>(high) << 16) | static_cast<uint32>(low);
 
 		if (val.number == 1) {
 			adcHandle->AWD1TR = thresholds;
@@ -154,7 +154,6 @@ public:
 		DisableWatchdogUnit(1);
 		DisableWatchdogUnit(2);
 		DisableWatchdogUnit(3);
-		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
 	}
 

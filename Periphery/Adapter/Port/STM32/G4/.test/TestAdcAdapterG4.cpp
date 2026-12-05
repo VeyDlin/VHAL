@@ -219,7 +219,7 @@ void TestWatchdogRefusesNumberOutsideThree() {
 	ResetCase();
 	ADCAdapterG4 adapter(&regs);
 	ADCAdapterG4::WatchdogParameters parameters;
-	parameters.high = 0x0F0;
+	parameters.high = 0xEF;
 
 	parameters.number = 0;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
@@ -261,41 +261,63 @@ void TestWatchdogOneRefusesThresholdAboveTwelveBits() {
 
 // Watchdogs 2 and 3 compare 8-bit data (RM0440 Table 174), so a threshold above 0xFF is refused, and the default high of
 // 0xFFFF is one of them. The 8-bit high goes to bits 23:16 of TR2 and the low to bits 7:0.
-void TestWatchdogTwoRefusesThresholdAboveEightBits() {
+// Watchdog 2 compares DATA[11:4] at 12 bits, so the thresholds must be multiples of 16 (low) or one less than a multiple of 16
+// (high). A low of 0x0F and a high of 0xF0 cannot be held, and are refused without writing.
+void TestWatchdogTwoRefusesInexactEdgesAtTwelveBits() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.low = 0x0F;
+	parameters.high = 0xEF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+
+	parameters.low = 0;
+	parameters.high = 0xF0;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+
+	parameters.high = 0x1000;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.TR2 == 0U);
+}
+
+
+
+// The exact edges are accepted: a low of 0x10 and a high of 0xEF give LT8 1 and HT8 14, and FullScale gives HT8 0xFF.
+void TestWatchdogTwoAcceptsExactEdgesAtTwelveBits() {
 	ResetCase();
 	ADCAdapterG4 adapter(&regs);
 	ADCAdapterG4::WatchdogParameters parameters;
 	parameters.number = 2;
 	parameters.low = 0x10;
-	parameters.high = 0x100;
-
-	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
-	EXPECT(regs.TR2 == 0U);
-
-	parameters.high = 0xE0;
+	parameters.high = 0xEF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
-	EXPECT(regs.TR2 == ((0xE0U << 16) | 0x10U));
-	EXPECT((regs.IER & ADC_IER_AWD2IE) != 0U);
+	EXPECT(regs.TR2 == ((0x0EU << 16) | 0x01U));
+
+	parameters.low = 0;
+	parameters.high = ADCAdapterG4::WatchdogParameters::FullScale;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.TR2 == (0xFFU << 16));
 }
 
 
 
 // At 8-bit resolution the comparison uses the top 8 bits, so the low 4 bits of each threshold of watchdog 1 must be zero
 // (RM0440 Table 173). A threshold with a low bit set is refused rather than rounded.
-void TestWatchdogOneRefusesInexactThresholdAtEightBits() {
+// At 8 bits the thresholds of watchdog 1 are 8-bit results, shifted into the left-aligned 12-bit data (RM0440 Table 173).
+// 200 goes to HT as 0xC80 and 10 to LT as 0xA0, so no threshold is rounded.
+void TestWatchdogOneEightBitThresholdsAreResultUnits() {
 	ResetCase();
 	ResolutionAdapterG4 eight(&regs, ADCAdapterG4::Resolution::B8);
 	ADCAdapterG4::WatchdogParameters parameters;
-	parameters.high = 0x1F1;
+	parameters.low = 10;
+	parameters.high = 200;
 
-	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::invalidParameter);
-	parameters.high = 0x1F0;
 	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.TR1 == ((0xC80U << 16) | 0xA0U));
 
-	ResetCase();
-	ResolutionAdapterG4 twelve(&regs, ADCAdapterG4::Resolution::B12);
-	parameters.high = 0x1F1;
-	EXPECT(twelve.SetWatchdog(parameters) == ResultStatus::ok);
+	parameters.high = 256;
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::invalidParameter);
 }
 
 
@@ -343,7 +365,7 @@ void TestWatchdogTwoChannelIsOneBitOfMask() {
 	ADCAdapterG4::WatchdogParameters parameters;
 	parameters.number = 2;
 	parameters.channel = 3;
-	parameters.high = 0xE0;
+	parameters.high = 0xEF;
 
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
 	EXPECT(regs.AWD2CR == (1U << 3));
@@ -375,7 +397,7 @@ void TestWatchdogRefusesChannelAboveEighteen() {
 	ADCAdapterG4::WatchdogParameters parameters;
 	parameters.number = 2;
 	parameters.channel = 19;
-	parameters.high = 0xE0;
+	parameters.high = 0xEF;
 
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
 	parameters.number = 1;
@@ -513,6 +535,54 @@ void TestAbortSamplingDisablesInterrupt() {
 
 
 
+// Watchdog 2 at 6 bits: the thresholds are left shifted by 2 into DATA[11:4]. The low of 4 goes to LT8 0x10 and the high of 60
+// to HT8 0xF0. The default high, FullScale, is 63, so HT8 is 0xFC.
+void TestWatchdogTwoSixBitRoundTrip() {
+	ResetCase();
+	ResolutionAdapterG4 six(&regs, ADCAdapterG4::Resolution::B6);
+	ADCAdapterG4::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.low = 4;
+	parameters.high = 60;
+	EXPECT(six.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.TR2 == ((0xF0U << 16) | 0x10U));
+
+	parameters.low = 0;
+	parameters.high = ADCAdapterG4::WatchdogParameters::FullScale;
+	EXPECT(six.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.TR2 == (0xFCU << 16));
+}
+
+
+
+// The default parameters are accepted on each of the three watchdogs. Their high is FullScale, the top of the 12-bit range.
+void TestWatchdogDefaultParametersAreAccepted() {
+	for (uint8 number = 1; number <= 3; number++) {
+		ResetCase();
+		ADCAdapterG4 adapter(&regs);
+		ADCAdapterG4::WatchdogParameters parameters;
+		parameters.number = number;
+
+		EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	}
+}
+
+
+
+// AbortWatchDog stops the watchdogs and leaves the overrun interrupt alone.
+void TestAbortWatchDogLeavesOverrunInterrupt() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	LL_ADC_EnableIT_OVR(&regs);
+	ADCAdapterG4::WatchdogParameters parameters;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CFGR & ADC_CFGR_AWD1EN) == 0U);
+	EXPECT((regs.IER & ADC_IER_OVRIE) != 0U);
+}
+
+
 } // namespace
 
 
@@ -530,8 +600,9 @@ int main() {
 	TestWatchdogRefusesNumberOutsideThree();
 	TestWatchdogRefusesLowAboveHigh();
 	TestWatchdogOneRefusesThresholdAboveTwelveBits();
-	TestWatchdogTwoRefusesThresholdAboveEightBits();
-	TestWatchdogOneRefusesInexactThresholdAtEightBits();
+	TestWatchdogTwoRefusesInexactEdgesAtTwelveBits();
+	TestWatchdogTwoAcceptsExactEdgesAtTwelveBits();
+	TestWatchdogOneEightBitThresholdsAreResultUnits();
 	TestWatchdogOneSetsChannelAndEnables();
 	TestWatchdogOneAllChannelsClearsSingleChannelBit();
 	TestWatchdogTwoChannelIsOneBitOfMask();
@@ -540,6 +611,9 @@ int main() {
 	TestWatchdogInterruptReportsNumber();
 	TestDisableWatchdogTwoLeavesOthers();
 	TestAbortWatchDogDisablesAllThree();
+	TestWatchdogTwoSixBitRoundTrip();
+	TestWatchdogDefaultParametersAreAccepted();
+	TestAbortWatchDogLeavesOverrunInterrupt();
 	TestSetSamplingEventEnablesAndDisablesInterrupt();
 	TestSamplingInterruptReportsSampling();
 	TestAbortSamplingDisablesInterrupt();

@@ -24,13 +24,13 @@ The external trigger uses the injected JEXTSEL codes of RM0440 Table 167 (ADC1/2
 
 `SetWatchdog(WatchdogParameters)` has three watchdogs, numbered 1 to 3 (RM0440, section 21.4.28). `DisableWatchdog(number)` turns one off, and `AbortWatchDog()` turns all three off.
 
-- Watchdog 1 compares 12-bit data and guards one channel (`CFGR` `AWD1CH`, with `AWD1SGL` set) or all regular channels (`AWD1SGL` cleared). Its thresholds are `TR1`: HT in bits 27:16 and LT in bits 11:0.
-- Watchdogs 2 and 3 compare 8-bit data (RM0440 Table 173). Their thresholds are `TR2` and `TR3`: HT in bits 23:16 and LT in bits 7:0, so both are at most `0xFF`. They take a bit per channel in `AWD2CR` and `AWD3CR`; all channels set the mask of the 19 channels (bits 18:0).
-- At 6, 8 or 10-bit resolution the comparison of watchdog 1 is on the left-aligned 12-bit data, so the low 12 minus the resolution bits of each threshold must be zero. A threshold that is not exact is refused, never rounded.
+- Watchdog 1 compares the left-aligned 12-bit data and guards
+- Watchdogs 2 and 3 compare DATA[11:4] (RM0440 Table 174), so their thresholds are 8-bit values, and a result of `n` bits has its low `n - 8` bits dropped.
+- The thresholds are in result units at the current resolution, right aligned as `Read` returns them. Watchdog 1 takes the value shifted left by 12 minus the resolution bits, so nothing is rounded. Watchdogs 2 and 3 need `low` to be a multiple of 2 to the power `n - 8`, and `high` to be one less than such a multiple or `FullScale`; otherwise the call is `invalidParameter`.
 
-`SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`.
+`SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
 
-The default `high` of `WatchdogParameters` is `0xFFFF`, which is above both limits, so it is refused on every watchdog. Set `high` explicitly.
+The default `high` of `WatchdogParameters` is `FullScale`, the top of the range at the current resolution, so the default parameters are accepted on every watchdog.
 
 ## Sampling Interrupt
 
@@ -42,8 +42,8 @@ The default `high` of `WatchdogParameters` is `0xFFFF`, which is above both limi
 |------|--------|
 | `SetInjectedChannel()` with a rank outside 1 to 4 | `invalidParameter` |
 | `SetWatchdog()` with a number outside 1 to 3, or a `low` above `high` | `invalidParameter` |
-| `SetWatchdog()` with a threshold above 12 bits on watchdog 1, or above 8 bits on watchdogs 2 and 3 | `invalidParameter` |
-| `SetWatchdog()` with a watchdog 1 threshold whose low bits are not zero at the resolution | `invalidParameter` |
+| `SetWatchdog()` with a `high` above the top of the range at the resolution | `invalidParameter` |
+| `SetWatchdog()` on watchdogs 2 and 3 with a `low` that is not a multiple of 2 to the power `n - 8`, or a `high` that is not one less than such a multiple or `FullScale` | `invalidParameter` |
 | `SetWatchdog()` with a channel above 18 unless `allChannels` | `invalidParameter` |
 | `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 

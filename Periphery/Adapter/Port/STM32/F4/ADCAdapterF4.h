@@ -73,7 +73,6 @@ public:
 
 	virtual void AbortWatchDog() override {
 		DisableWatchdogUnit();
-		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
 	}
 
@@ -100,12 +99,20 @@ public:
 	// The analog watchdog 1 (RM0383 section 11.3.7). The thresholds are 12 bits, compared before the alignment, so the resolution
 	// does not change them. CR1 AWDSGL selects one channel (AWDCH) or all regular channels (Table 40), AWDEN enables the watchdog,
 	// and AWDIE enables its interrupt.
+	// The F4 compares the converted value before alignment, so the thresholds are at the current resolution (RM0383 11.3.7).
+	// HTR and LTR hold 12 bits (RM0383 11.12.7), so a resolution above 12 bits cannot be held and is refused.
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
 		if (val.number != 1) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (val.low > val.high || val.high > watchdogThresholdMax) {
+		uint16 low = 0;
+		uint16 high = 0;
+		if (ConvertWatchdogThresholds(val, static_cast<uint8>(parameters.resolution), low, high) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (high > watchdogThresholdMax) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -113,8 +120,8 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		adcHandle->HTR = val.high;
-		adcHandle->LTR = val.low;
+		adcHandle->HTR = high;
+		adcHandle->LTR = low;
 
 		uint32 cr1 = adcHandle->CR1 & ~(ADC_CR1_AWDEN | ADC_CR1_AWDSGL | ADC_CR1_AWDCH);
 		cr1 |= ADC_CR1_AWDEN;

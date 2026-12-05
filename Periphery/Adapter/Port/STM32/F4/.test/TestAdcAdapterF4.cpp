@@ -333,14 +333,13 @@ void TestWatchdogRefusesLowAboveHigh() {
 
 // The thresholds are 12 bits (RM0383 section 11.3.7), so 0x1000 cannot be held and is refused. The default high threshold 0xFFFF
 // is refused for the same reason, so a caller sets high explicitly.
+// 0x1000 is above the 12-bit range, the top of which is FullScale, so it is refused and writes nothing.
 void TestWatchdogRefusesThresholdAboveTwelveBits() {
 	ResetCase();
 	ADCAdapterF4 adapter(&regs);
 	ADCAdapterF4::WatchdogParameters parameters;
 	parameters.high = 0x1000;
 
-	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
-	parameters.high = 0xFFFF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
 	EXPECT(regs.HTR == 0U);
 }
@@ -467,6 +466,75 @@ void TestSetSamplingEventRefusedOnF4() {
 
 
 
+class ResolutionAdapterF4 : public ADCAdapterF4 {
+public:
+	ResolutionAdapterF4(ADC_TypeDef *adc, Resolution resolutionValue): ADCAdapterF4(adc) {
+		parameters.resolution = resolutionValue;
+	}
+};
+
+
+
+// The default parameters are accepted. Their high is FullScale, the top of the 12-bit range, so HTR is 0xFFF.
+void TestWatchdogDefaultParametersAreAccepted() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 0xFFFU);
+	EXPECT(regs.LTR == 0U);
+}
+
+
+
+// At 8 bits the thresholds are 8-bit results, right aligned, and FullScale is 255. The F4 compares before alignment, so
+// the register takes the value as it is.
+void TestWatchdogEightBitThresholdsAreResultUnits() {
+	ResetCase();
+	ResolutionAdapterF4 eight(&regs, ADCAdapterF4::Resolution::B8);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.low = 10;
+	parameters.high = 200;
+
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 200U);
+	EXPECT(regs.LTR == 10U);
+
+	parameters.high = 0xFFFF;
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 0xFFU);
+}
+
+
+
+// At 8 bits a high above 255 is refused, and nothing is written.
+void TestWatchdogRefusesThresholdAboveResolution() {
+	ResetCase();
+	ResolutionAdapterF4 eight(&regs, ADCAdapterF4::Resolution::B8);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 256;
+
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.HTR == 0U);
+}
+
+
+
+// AbortWatchDog stops the watchdog and leaves the overrun interrupt alone.
+void TestAbortWatchDogLeavesOverrunInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	LL_ADC_EnableIT_OVR(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_OVRIE) != 0U);
+}
+
+
 } // namespace
 
 
@@ -498,6 +566,10 @@ int main() {
 	TestDisableWatchdogClearsEnableAndInterrupt();
 	TestAbortWatchDogClearsEnableAndInterrupt();
 	TestSetSamplingEventRefusedOnF4();
+	TestWatchdogDefaultParametersAreAccepted();
+	TestWatchdogEightBitThresholdsAreResultUnits();
+	TestWatchdogRefusesThresholdAboveResolution();
+	TestAbortWatchDogLeavesOverrunInterrupt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

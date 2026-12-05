@@ -53,6 +53,7 @@ inline DMA_TypeDef dmaModelDma1;
 #define ADC_ISR_AWD2     (1U << 8)
 #define ADC_ISR_AWD3     (1U << 9)
 #define ADC_IER_EOSMPIE  (1U << 1)
+#define ADC_IER_OVRIE    (1U << 4)
 #define ADC_IER_AWD1IE   (1U << 7)
 #define ADC_IER_AWD2IE   (1U << 8)
 #define ADC_IER_AWD3IE   (1U << 9)
@@ -295,6 +296,10 @@ inline void LL_ADC_DisableIT_AWD1(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_AWD1I
 inline void LL_ADC_DisableIT_AWD2(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_AWD2IE; }
 inline void LL_ADC_DisableIT_AWD3(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_AWD3IE; }
 
+inline uint32 LL_ADC_IsEnabledIT_OVR(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_OVRIE) != 0; }
+inline void LL_ADC_EnableIT_OVR(ADC_TypeDef *adc) { adc->IER |= ADC_IER_OVRIE; }
+inline void LL_ADC_DisableIT_OVR(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_OVRIE; }
+
 // The end-of-sampling flag and interrupt (RM0444 IER and ISR bit 1).
 inline uint32 LL_ADC_IsActiveFlag_EOSMP(ADC_TypeDef *adc) { return (adc->ISR & ADC_ISR_EOSMP) != 0; }
 inline uint32 LL_ADC_IsEnabledIT_EOSMP(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_EOSMPIE) != 0; }
@@ -317,14 +322,12 @@ template <typename... Args>
 inline void LL_ADC_DisableIT_EOC(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_DisableIT_EOS(Args&&...) { }
-template <typename... Args>
-inline void LL_ADC_DisableIT_OVR(Args&&...) { }
+
 template <typename... Args>
 inline void LL_ADC_EnableIT_EOC(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_EnableIT_EOS(Args&&...) { }
-template <typename... Args>
-inline void LL_ADC_EnableIT_OVR(Args&&...) { }
+
 template <typename... Args>
 inline void LL_ADC_EnableInternalRegulator(Args&&...) { }
 template <typename... Args>
@@ -499,8 +502,7 @@ template <typename... Args>
 inline uint32 LL_ADC_IsEnabledIT_CCRDY(Args&&...) { return 0U; }
 template <typename... Args>
 inline uint32 LL_ADC_IsEnabledIT_EOS(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_ADC_IsEnabledIT_OVR(Args&&...) { return 0U; }
+
 template <typename... Args>
 inline uint32 LL_ADC_REG_GetDMATransfer(Args&&...) { return 0U; }
 template <typename... Args>

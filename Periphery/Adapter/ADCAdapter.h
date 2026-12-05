@@ -63,13 +63,16 @@ public:
 
 
 	// Analog watchdog. number selects the watchdog (1 to 3, or 1 on a port with one). allChannels guards every channel;
-	// otherwise channel is the one guarded. low and high are the thresholds, which must be exact on the watchdog.
+	// otherwise channel is the one guarded. low and high are thresholds in result units at the current resolution, right
+	// aligned as Read returns them. FullScale as high means the top of that range, (1 << n) - 1.
 	struct WatchdogParameters {
+		static constexpr uint16 FullScale = 0xFFFF;
+
 		uint8 number = 1;
 		bool allChannels = false;
 		uint8 channel = 0;
 		uint16 low = 0;
-		uint16 high = 0xFFFF;
+		uint16 high = FullScale;
 	};
 
 
@@ -327,15 +330,39 @@ protected:
 	}
 
 
-	// The low bits of an analog watchdog threshold that must be zero at this resolution. The comparison is on the left-aligned
-	// 12-bit data, so a lower resolution leaves the low 12 - n bits of the data at zero (RM0444 Table 77).
-	virtual inline uint16 WatchdogLowBitsMask() {
-		switch (parameters.resolution) {
-			case Resolution::B6: return 0x3F;
-			case Resolution::B8: return 0x0F;
-			case Resolution::B10: return 0x03;
-			default: return 0;
+	// Converts the thresholds of a watchdog from result units at the current resolution into the units it compares.
+	// compareBits is the width of the data the watchdog compares: the resolution for a watchdog on the right-aligned result,
+	// 12 for a watchdog on the left-aligned 12-bit data, and 8 for the G4 watchdogs 2 and 3 (RM0440 Table 174). A watchdog
+	// that compares more bits than the result has gets the thresholds shifted up. One that compares fewer must hold them
+	// exactly: low is a multiple of 2^(n - compareBits), and high is one less than such a multiple, or FullScale. Any other
+	// value is refused, never rounded.
+	ResultStatus ConvertWatchdogThresholds(const WatchdogParameters &val, uint8 compareBits, uint16 &outLow, uint16 &outHigh) const {
+		uint32 resolutionBits = static_cast<uint32>(static_cast<uint8>(parameters.resolution));
+		uint32 fullScale = (1U << resolutionBits) - 1U;
+		uint32 low = val.low;
+		uint32 high = val.high == WatchdogParameters::FullScale ? fullScale : val.high;
+
+		if (high > fullScale || low > high) {
+			return ResultStatus::invalidParameter;
 		}
+
+		uint32 compared = static_cast<uint32>(compareBits);
+		if (compared >= resolutionBits) {
+			uint32 shiftUp = compared - resolutionBits;
+			outLow = static_cast<uint16>(low << shiftUp);
+			outHigh = static_cast<uint16>(high << shiftUp);
+			return ResultStatus::ok;
+		}
+
+		uint32 shiftDown = resolutionBits - compared;
+		uint32 dropped = (1U << shiftDown) - 1U;
+		if ((low & dropped) != 0U || ((high + 1U) & dropped) != 0U) {
+			return ResultStatus::invalidParameter;
+		}
+
+		outLow = static_cast<uint16>(low >> shiftDown);
+		outHigh = static_cast<uint16>(high >> shiftDown);
+		return ResultStatus::ok;
 	}
 
 

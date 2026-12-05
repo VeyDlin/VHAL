@@ -10,9 +10,9 @@ using AADC = class ADCAdapterG4;
 class ADCAdapterG4: public ADCAdapter<ADC_TypeDef> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
-	constexpr static uint16 watchdogOneMax = 0xFFF;
-	constexpr static uint16 watchdogEightBitMax = 0xFF;
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
+	constexpr static uint8 watchdogOneCompareBits = 12;
+	constexpr static uint8 watchdogTwoThreeCompareBits = 8;
 
 	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
 	uint8 injectedLength = 0;
@@ -161,21 +161,11 @@ public:
 	// AWD3CR, so all channels is the mask of the 19 channels. Thresholds are written as HT in bits 27:16 and LT in bits 11:0 of
 	// TR1, and as HT in bits 23:16 and LT in bits 7:0 of TR2 and TR3. At a lower resolution the low bits of a watchdog 1
 	// threshold must be zero, so a threshold that would be rounded is refused.
+	// Watchdog 1 compares the left-aligned 12-bit data, and watchdogs 2 and 3 compare DATA[11:4] (RM0440 Tables 173 and 174).
+	// Thresholds are converted to those widths. TR1 holds HT in bits 27:16 and LT in bits 11:0. TR2 and TR3 hold HT in bits
+	// 23:16 and LT in bits 7:0, and all channels of watchdogs 2 and 3 are the 19-bit mask in AWD2CR and AWD3CR.
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
 		if (val.number < 1 || val.number > 3) {
-			return ResultStatus::invalidParameter;
-		}
-
-		if (val.low > val.high) {
-			return ResultStatus::invalidParameter;
-		}
-
-		uint16 maxThreshold = val.number == 1 ? watchdogOneMax : watchdogEightBitMax;
-		if (val.high > maxThreshold) {
-			return ResultStatus::invalidParameter;
-		}
-
-		if (val.number == 1 && ((val.low & WatchdogLowBitsMask()) != 0 || (val.high & WatchdogLowBitsMask()) != 0)) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -183,8 +173,17 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		uint8 compareBits = val.number == 1 ? watchdogOneCompareBits : watchdogTwoThreeCompareBits;
+		uint16 low = 0;
+		uint16 high = 0;
+		if (ConvertWatchdogThresholds(val, compareBits, low, high) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 thresholds = (static_cast<uint32>(high) << 16) | static_cast<uint32>(low);
+
 		if (val.number == 1) {
-			adcHandle->TR1 = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+			adcHandle->TR1 = thresholds;
 
 			uint32 cfgr = adcHandle->CFGR & ~(ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_MASK);
 			cfgr |= ADC_CFGR_AWD1EN;
@@ -196,13 +195,13 @@ public:
 			LL_ADC_ClearFlag_AWD1(adcHandle);
 			LL_ADC_EnableIT_AWD1(adcHandle);
 		} else if (val.number == 2) {
-			adcHandle->TR2 = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+			adcHandle->TR2 = thresholds;
 			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
 
 			LL_ADC_ClearFlag_AWD2(adcHandle);
 			LL_ADC_EnableIT_AWD2(adcHandle);
 		} else {
-			adcHandle->TR3 = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+			adcHandle->TR3 = thresholds;
 			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
 
 			LL_ADC_ClearFlag_AWD3(adcHandle);
@@ -255,7 +254,6 @@ public:
 		DisableWatchdogUnit(1);
 		DisableWatchdogUnit(2);
 		DisableWatchdogUnit(3);
-		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
 	}
 

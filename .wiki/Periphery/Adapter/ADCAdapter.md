@@ -195,3 +195,15 @@ if (result.IsOk()) {
     uint16 adcValue = result.Value();
 }
 ```
+
+
+## Analog watchdog thresholds
+
+`WatchdogParameters` holds `low` and `high` in result units at the current resolution, right aligned as `Read` returns them. At 8 bits the range is 0 to 255. The default `high` is `WatchdogParameters::FullScale` (0xFFFF), which means the top of the range, `(1 << n) - 1`. Any other `high` above that range is `invalidParameter`.
+
+The port converts the thresholds into its register format with the same rule on every port:
+
+- A watchdog that compares the full resolution, or more bits, takes the value shifted up. Nothing is refused for this reason.
+- A watchdog that compares fewer bits than the resolution, such as the G4 watchdogs 2 and 3 with 8 bits, needs `low` to be a multiple of 2 to the power `n - 8`, and `high` to be one less than such a multiple, or `FullScale`. Any other value is `invalidParameter`. Nothing is rounded.
+
+The default parameters are accepted on every watchdog of every port.

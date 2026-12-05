@@ -54,11 +54,10 @@ The external trigger uses the injected JEXTSEL codes of RM0383 Table 43, which a
 The F4 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParameters`:
 
 - `number` must be 1; any other number is `invalidParameter`. `DisableWatchdog()` checks the same.
-- `low` must not exceed `high`, and both must fit in 12 bits (RM0383 section 11.3.7). A threshold above `0xFFF` is `invalidParameter`. The default `high` of `0xFFFF` is refused for that reason, so set `high` explicitly.
-- The thresholds are compared before the alignment, so the resolution does not change them.
+- `low` must not exceed `high`. The thresholds are in result units at the current resolution, right aligned as `Read` returns them, so at 8 bits the range is 0 to 255. `FullScale` (the default `high`) is the top of that range, and any other `high` above it is `invalidParameter`. The F4 compares before alignment, so the register takes the value as it is (RM0383 section 11.3.7), and a resolution above 12 bits, which HTR and LTR cannot hold, is refused.
 - `allChannels` guards every regular channel (CR1 AWDSGL clear). Otherwise `channel` guards one regular channel (AWDCH), and a channel above 18 is `invalidParameter`.
 
-`SetWatchdog()` writes the thresholds, selects the channels, clears the flag and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, 1)`. `DisableWatchdog()` and `AbortWatchDog()` clear the enable, the interrupt and the flag.
+`SetWatchdog()` writes the thresholds, selects the channels, clears the flag and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, 1)`. `DisableWatchdog()` and `AbortWatchDog()` clear the enable, the interrupt and the flag. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
 
 ## Not supported
 
