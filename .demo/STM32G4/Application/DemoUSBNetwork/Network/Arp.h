@@ -39,9 +39,9 @@ inline bool ParseArp(std::span<const uint8> packet, ArpMessage& message) {
 	}
 
 	message.operation = ReadBe16(packet, 6);
-	std::copy_n(packet.begin() + 8, 6, message.senderMac.begin());
+	std::copy_n(packet.begin() + 8, 6, message.senderMac.bytes);
 	message.senderAddress = ReadBe32(packet, 14);
-	std::copy_n(packet.begin() + 18, 6, message.targetMac.begin());
+	std::copy_n(packet.begin() + 18, 6, message.targetMac.bytes);
 	message.targetAddress = ReadBe32(packet, 24);
 	return true;
 }
@@ -67,9 +67,9 @@ inline std::size_t WriteArpReply(std::span<uint8> frame, const MacAddress& devic
 	packet[4] = 6;
 	packet[5] = 4;
 	WriteBe16(packet, 6, ArpOperationReply);
-	std::copy(deviceMac.begin(), deviceMac.end(), packet.begin() + 8);
+	std::copy_n(deviceMac.bytes, 6, packet.begin() + 8);
 	WriteBe32(packet, 14, deviceAddress);
-	std::copy(request.senderMac.begin(), request.senderMac.end(), packet.begin() + 18);
+	std::copy_n(request.senderMac.bytes, 6, packet.begin() + 18);
 	WriteBe32(packet, 24, request.senderAddress);
 	return ArpFrameSize;
 }
