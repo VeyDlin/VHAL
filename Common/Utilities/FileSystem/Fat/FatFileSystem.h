@@ -258,6 +258,16 @@ public:
 			return ResultStatus::isDirectory;
 		}
 
+		uint32 firstCluster = EntryCluster(resolved.entry);
+		status = CheckFileCluster(firstCluster, resolved.entry.size);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (HasMode(mode, OpenMode::truncate) && (FileEntryOpen(resolved.sector, resolved.offset) || FileChainOpen(firstCluster))) {
+			return ResultStatus::deviceOrResourceBusy;
+		}
+
 		uint32 slot = FindFreeFileSlot();
 		if (slot == MaxOpenFiles) {
 			return ResultStatus::tooManyOpenFiles;
@@ -267,7 +277,7 @@ public:
 		file = FileSlot{};
 		file.active = true;
 		file.generation = AllocateGeneration();
-		file.firstCluster = resolved.entry.FirstCluster();
+		file.firstCluster = firstCluster;
 		file.cluster = file.firstCluster;
 		file.clusterIndex = 0;
 		file.size = resolved.entry.size;
@@ -586,6 +596,26 @@ public:
 			return ResultStatus::permissionDenied;
 		}
 
+		uint32 sourceCluster = EntryCluster(source.entry);
+		if (source.entry.IsDirectory()) {
+			if (sourceCluster < 2 || sourceCluster > layout.MaxCluster()) {
+				return ResultStatus::invalidData;
+			}
+
+			if (DirectoryHasOpenFile(sourceCluster) || DirectoryOpen(sourceCluster)) {
+				return ResultStatus::deviceOrResourceBusy;
+			}
+		} else {
+			status = CheckFileCluster(sourceCluster, source.entry.size);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (FileEntryOpen(source.sector, source.offset) || FileChainOpen(sourceCluster)) {
+				return ResultStatus::deviceOrResourceBusy;
+			}
+		}
+
 		ResolvedEntry existing;
 		status = Resolve(to, existing);
 		if (status == ResultStatus::ok) {
@@ -610,7 +640,7 @@ public:
 
 		std::array<std::array<uint8, 32>, FatInternal::MaxLongNameEntries + 1> slots{};
 		uint32 slotCount = 0;
-		status = BuildNameEntries(leaf, targetParent, source.entry.attributes, source.entry.FirstCluster(), source.entry.size, slots, slotCount);
+		status = BuildNameEntries(leaf, targetParent, source.entry.attributes, sourceCluster, source.entry.size, slots, slotCount);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -655,13 +685,17 @@ public:
 			return RemoveDirectory(path);
 		}
 
+		uint32 firstCluster = EntryCluster(resolved.entry);
+		if (FileEntryOpen(resolved.sector, resolved.offset) || FileChainOpen(firstCluster)) {
+			return ResultStatus::deviceOrResourceBusy;
+		}
+
 		status = DeleteEntrySet(resolved);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		uint32 firstCluster = resolved.entry.FirstCluster();
-		if (firstCluster >= 2) {
+		if (firstCluster >= 2 && firstCluster <= layout.MaxCluster()) {
 			return FreeChain(firstCluster);
 		}
 
@@ -773,9 +807,13 @@ public:
 			return ResultStatus::notDirectory;
 		}
 
-		uint32 cluster = resolved.entry.FirstCluster();
+		uint32 cluster = EntryCluster(resolved.entry);
 		if (cluster < 2 || cluster > layout.MaxCluster()) {
 			return ResultStatus::invalidData;
+		}
+
+		if (DirectoryHasOpenFile(cluster) || DirectoryOpen(cluster)) {
+			return ResultStatus::deviceOrResourceBusy;
 		}
 
 		status = DirectoryIsEmpty(cluster);
@@ -861,40 +899,58 @@ private:
 	}
 
 
-	ResultStatus ReadSector(uint32 sectorIndex) {
-		uint32 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
-		return device->Read(block, std::span<uint8>(sector.data(), layout.bytesPerSector));
+	// A volume sector. The sector number from the disk is bounded against the volume, and the device block index in 64 bits,
+	// because a sector index near 2^32 times a sector-to-block factor up to 8 does not fit 32 bits.
+	ResultStatus ReadSector(uint64 sectorIndex) {
+		if (sectorIndex >= layout.totalSectors) {
+			return ResultStatus::invalidData;
+		}
+
+		uint64 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
+		if (block >= device->GetBlockCount()) {
+			return ResultStatus::outOfRange;
+		}
+
+		return device->Read(static_cast<uint32>(block), std::span<uint8>(sector.data(), layout.bytesPerSector));
 	}
 
 
-	ResultStatus WriteSector(uint32 sectorIndex) {
-		uint32 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
-		return device->Write(block, std::span<const uint8>(sector.data(), layout.bytesPerSector));
+	ResultStatus WriteSector(uint64 sectorIndex) {
+		if (sectorIndex >= layout.totalSectors) {
+			return ResultStatus::invalidData;
+		}
+
+		uint64 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
+		if (block >= device->GetBlockCount()) {
+			return ResultStatus::outOfRange;
+		}
+
+		return device->Write(static_cast<uint32>(block), std::span<const uint8>(sector.data(), layout.bytesPerSector));
 	}
 
 
 	// Writes a byte range of one FAT entry to every FAT copy. The first copy's sector is read, changed and written, so the
 	// copies stay in step and a divergent second copy is repaired.
-	ResultStatus WriteFatBytes(uint32 byteOffset, std::span<const uint8> data) {
-		uint32 done = 0;
+	ResultStatus WriteFatBytes(uint64 byteOffset, std::span<const uint8> data) {
+		uint64 done = 0;
 		while (done < data.size()) {
-			uint32 fatByte = byteOffset + done;
-			uint32 sectorInFat = fatByte / layout.bytesPerSector;
-			uint32 inSector = fatByte % layout.bytesPerSector;
+			uint64 fatByte = byteOffset + done;
+			uint64 sectorInFat = fatByte / layout.bytesPerSector;
+			uint32 inSector = static_cast<uint32>(fatByte % layout.bytesPerSector);
 			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.bytesPerSector - inSector);
-			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
+			ResultStatus status = ReadSector(static_cast<uint64>(layout.reservedSectors) + sectorInFat);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
 			std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(done), chunk, sector.begin() + static_cast<std::ptrdiff_t>(inSector));
-			status = WriteSector(layout.reservedSectors + sectorInFat);
+			status = WriteSector(static_cast<uint64>(layout.reservedSectors) + sectorInFat);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
 			for (uint32 copy = 1; copy < layout.fatCount; copy++) {
-				status = WriteSector(layout.reservedSectors + copy * layout.fatSectors + sectorInFat);
+				status = WriteSector(static_cast<uint64>(layout.reservedSectors) + static_cast<uint64>(copy) * layout.fatSectors + sectorInFat);
 				if (status != ResultStatus::ok) {
 					return status;
 				}
@@ -912,7 +968,7 @@ private:
 			return ResultStatus::outOfRange;
 		}
 
-		uint32 offset = layout.FatEntryOffset(cluster);
+		uint64 offset = layout.FatEntryOffset(cluster);
 		if (layout.type == FileSystemType::fat12) {
 			uint8 raw[2] = {};
 			ResultStatus status = ReadFatBytes(offset, raw);
@@ -1030,7 +1086,7 @@ private:
 	}
 
 
-	ResultStatus WriteEntryBytesAt(uint32 sectorIndex, uint32 offset, std::span<const uint8> bytes) {
+	ResultStatus WriteEntryBytesAt(uint64 sectorIndex, uint32 offset, std::span<const uint8> bytes) {
 		ResultStatus status = ReadSector(sectorIndex);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -1041,14 +1097,14 @@ private:
 	}
 
 
-	ResultStatus WriteEntryAt(uint32 sectorIndex, uint32 offset, const FatInternal::DirEntry& entry) {
+	ResultStatus WriteEntryAt(uint64 sectorIndex, uint32 offset, const FatInternal::DirEntry& entry) {
 		std::array<uint8, FatInternal::EntryBytes> bytes{};
 		FatInternal::StoreEntry(std::span<uint8>(bytes), entry);
 		return WriteEntryBytesAt(sectorIndex, offset, bytes);
 	}
 
 
-	ResultStatus MarkDeletedAt(uint32 sectorIndex, uint32 offset) {
+	ResultStatus MarkDeletedAt(uint64 sectorIndex, uint32 offset) {
 		ResultStatus status = ReadSector(sectorIndex);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -1070,9 +1126,99 @@ private:
 	}
 
 
+	// The first cluster of a directory entry that the module uses. FAT12 and FAT16 hold the cluster in the low word alone; the
+	// high word of an entry on those volumes is not a cluster number.
+	uint32 EntryCluster(const FatInternal::DirEntry& entry) const {
+		return layout.IsFat32() ? entry.FirstCluster() : entry.firstClusterLow;
+	}
+
+
+	// A file's first cluster: zero for an empty file, and a cluster of the volume for a file with data. Anything else is
+	// corruption, and no write may follow it.
+	ResultStatus CheckFileCluster(uint32 firstCluster, uint32 size) const {
+		if (size == 0) {
+			return firstCluster == 0 ? ResultStatus::ok : ResultStatus::invalidData;
+		}
+
+		return firstCluster >= 2 && firstCluster <= layout.MaxCluster() ? ResultStatus::ok : ResultStatus::invalidData;
+	}
+
+
+	bool FileEntryOpen(uint32 sector, uint32 offset) const {
+		for (uint32 index = 0; index < MaxOpenFiles; index++) {
+			if (files[index].active && files[index].entrySector == sector && files[index].entryOffset == offset) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	bool FileChainOpen(uint32 firstCluster) const {
+		if (firstCluster < 2) {
+			return false;
+		}
+
+		for (uint32 index = 0; index < MaxOpenFiles; index++) {
+			if (files[index].active && files[index].firstCluster == firstCluster) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	bool DirectoryOpen(uint32 cluster) const {
+		for (uint32 index = 0; index < MaxOpenDirectories; index++) {
+			if (directories[index].active && !directories[index].fixedRoot && directories[index].cluster == cluster) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+	// An open file whose directory entry lives in the given directory's chain. Removing or renaming that directory would
+	// delete or move the entry under the open handle.
+	bool DirectoryHasOpenFile(uint32 cluster) {
+		uint32 current = cluster;
+		uint32 guard = 0;
+		while (current >= 2 && current <= layout.MaxCluster()) {
+			for (uint32 sector = 0; sector < layout.sectorsPerCluster; sector++) {
+				uint64 dataSector = layout.DataSector(current, sector);
+				for (uint32 index = 0; index < MaxOpenFiles; index++) {
+					if (files[index].active && static_cast<uint64>(files[index].entrySector) == dataSector) {
+						return true;
+					}
+				}
+			}
+
+			uint32 next = 0;
+			if (FatNext(current, next) != ResultStatus::ok) {
+				return false;
+			}
+
+			current = next;
+			guard++;
+			if (guard > layout.clusterCount) {
+				return false;
+			}
+		}
+
+		return false;
+	}
+
+
 	ResultStatus ClusterAt(uint32 first, uint32 index, uint32& cluster) {
 		if (first < 2) {
 			return ResultStatus::notFound;
+		}
+
+		if (first > layout.MaxCluster()) {
+			return ResultStatus::invalidData;
 		}
 
 		uint32 current = first;
@@ -1316,7 +1462,7 @@ private:
 			return ResultStatus::notDirectory;
 		}
 
-		uint32 cluster = resolved.entry.FirstCluster();
+		uint32 cluster = EntryCluster(resolved.entry);
 		if (cluster < 2 || cluster > layout.MaxCluster()) {
 			return ResultStatus::invalidData;
 		}
@@ -1702,6 +1848,11 @@ private:
 			return ResultStatus::ok;
 		}
 
+		status = MarkDeletedAt(resolved.setSector, resolved.setOffset);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
 		DirCursor cursor = StartCursor(resolved.parent);
 		while (true) {
 			FatInternal::DirEntry entry;
@@ -1808,20 +1959,20 @@ private:
 	}
 
 
-	ResultStatus ReadFatBytes(uint32 byteOffset, std::span<uint8> out) {
-		uint32 done = 0;
+	ResultStatus ReadFatBytes(uint64 byteOffset, std::span<uint8> out) {
+		uint64 done = 0;
 		while (done < out.size()) {
-			uint32 fatByte = byteOffset + done;
-			uint32 sectorInFat = fatByte / layout.bytesPerSector;
-			uint32 inSector = fatByte % layout.bytesPerSector;
+			uint64 fatByte = byteOffset + done;
+			uint64 sectorInFat = fatByte / layout.bytesPerSector;
+			uint32 inSector = static_cast<uint32>(fatByte % layout.bytesPerSector);
 			std::size_t chunk = std::min<std::size_t>(out.size() - done, layout.bytesPerSector - inSector);
-			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
+			ResultStatus status = ReadSector(static_cast<uint64>(layout.reservedSectors) + sectorInFat);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
 			std::copy_n(sector.begin() + static_cast<std::ptrdiff_t>(inSector), chunk, out.begin() + static_cast<std::ptrdiff_t>(done));
-			done += static_cast<uint32>(chunk);
+			done += chunk;
 		}
 
 		return ResultStatus::ok;
@@ -1833,7 +1984,7 @@ private:
 			return ResultStatus::outOfRange;
 		}
 
-		uint32 offset = layout.FatEntryOffset(cluster);
+		uint64 offset = layout.FatEntryOffset(cluster);
 		if (layout.type == FileSystemType::fat12) {
 			uint8 raw[2] = {};
 			ResultStatus status = ReadFatBytes(offset, raw);
@@ -1971,7 +2122,12 @@ private:
 				}
 			}
 
-			sectorIndex = layout.DataSector(cursor.cluster, cursor.offset / layout.bytesPerSector);
+			uint64 dataSector = layout.DataSector(cursor.cluster, cursor.offset / layout.bytesPerSector);
+			if (dataSector >= layout.totalSectors) {
+				return ResultStatus::invalidData;
+			}
+
+			sectorIndex = static_cast<uint32>(dataSector);
 			entryOffset = cursor.offset % layout.bytesPerSector;
 		}
 
@@ -2003,7 +2159,7 @@ private:
 			return;
 		}
 
-		if (!state.active) {
+		if (!state.active || last) {
 			if (!last) {
 				state.valid = false;
 				return;
@@ -2212,12 +2368,13 @@ private:
 				return ResultStatus::notDirectory;
 			}
 
-			if (found.entry.FirstCluster() < 2 || found.entry.FirstCluster() > layout.MaxCluster()) {
+			uint32 foundCluster = EntryCluster(found.entry);
+			if (foundCluster < 2 || foundCluster > layout.MaxCluster()) {
 				return ResultStatus::invalidData;
 			}
 
 			current.fixedRoot = false;
-			current.cluster = found.entry.FirstCluster();
+			current.cluster = foundCluster;
 			rest.remove_prefix(slash + 1);
 			while (!rest.empty() && rest.front() == '/') {
 				rest.remove_prefix(1);
@@ -2252,7 +2409,7 @@ private:
 			return ResultStatus::notDirectory;
 		}
 
-		uint32 cluster = resolved.entry.FirstCluster();
+		uint32 cluster = EntryCluster(resolved.entry);
 		if (cluster < 2 || cluster > layout.MaxCluster()) {
 			return ResultStatus::invalidData;
 		}
