@@ -10,11 +10,33 @@ using AADC = class ADCAdapterG4;
 class ADCAdapterG4: public ADCAdapter<ADC_TypeDef> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
+	constexpr static uint16 watchdogOneMax = 0xFFF;
+	constexpr static uint16 watchdogEightBitMax = 0xFF;
+	constexpr static uint32 allChannelsMask = 0x7FFFF;
 
 	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
 	uint8 injectedLength = 0;
 
 private:
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag.
+	void DisableWatchdogUnit(uint8 number) {
+		if (number == 1) {
+			adcHandle->CFGR &= ~ADC_CFGR_AWD1EN;
+			LL_ADC_DisableIT_AWD1(adcHandle);
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+		} else if (number == 2) {
+			adcHandle->AWD2CR = 0;
+			LL_ADC_DisableIT_AWD2(adcHandle);
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+		} else {
+			adcHandle->AWD3CR = 0;
+			LL_ADC_DisableIT_AWD3(adcHandle);
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+		}
+	}
+
+
+
 	// Starts the group and clears its end flag. The software start uses JADSTART; an external trigger has its edge set, which arms it.
 	ResultStatus ArmInjected() {
 		if (!LL_ADC_IsEnabled(adcHandle)) {
@@ -134,6 +156,77 @@ public:
 
 
 
+	// The analog watchdogs 1 to 3 (RM0440 section 21.7). Watchdog 1 compares 12-bit data and guards one channel (CFGR AWD1CH,
+	// with AWD1SGL set) or all regular channels. Watchdogs 2 and 3 compare 8-bit data, and take a bit per channel in AWD2CR and
+	// AWD3CR, so all channels is the mask of the 19 channels. Thresholds are written as HT in bits 27:16 and LT in bits 11:0 of
+	// TR1, and as HT in bits 23:16 and LT in bits 7:0 of TR2 and TR3. At a lower resolution the low bits of a watchdog 1
+	// threshold must be zero, so a threshold that would be rounded is refused.
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if (val.number < 1 || val.number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (val.low > val.high) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint16 maxThreshold = val.number == 1 ? watchdogOneMax : watchdogEightBitMax;
+		if (val.high > maxThreshold) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (val.number == 1 && ((val.low & WatchdogLowBitsMask()) != 0 || (val.high & WatchdogLowBitsMask()) != 0)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!val.allChannels && val.channel > 18) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (val.number == 1) {
+			adcHandle->TR1 = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+
+			uint32 cfgr = adcHandle->CFGR & ~(ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_MASK);
+			cfgr |= ADC_CFGR_AWD1EN;
+			if (!val.allChannels) {
+				cfgr |= ADC_CFGR_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR_AWD1CH_Pos);
+			}
+			adcHandle->CFGR = cfgr;
+
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			LL_ADC_EnableIT_AWD1(adcHandle);
+		} else if (val.number == 2) {
+			adcHandle->TR2 = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			LL_ADC_EnableIT_AWD2(adcHandle);
+		} else {
+			adcHandle->TR3 = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			LL_ADC_EnableIT_AWD3(adcHandle);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+
+	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if (number < 1 || number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		DisableWatchdogUnit(number);
+		return ResultStatus::ok;
+	}
+
+
+
+
 	virtual inline void IrqHandler() override {
 		ConversionInterrupt();
 		InjectedInterrupt();
@@ -158,7 +251,9 @@ public:
 
 
 	virtual void AbortWatchDog() override {
-		LL_ADC_ClearFlag_AWD1(adcHandle);
+		DisableWatchdogUnit(1);
+		DisableWatchdogUnit(2);
+		DisableWatchdogUnit(3);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
 	}
@@ -317,14 +412,23 @@ protected:
 
 
 	inline void WatchDogInterrupt() {
-		if (!LL_ADC_IsActiveFlag_AWD1(adcHandle) || !LL_ADC_IsEnabledIT_AWD1(adcHandle)) {
-			return;
+		if (LL_ADC_IsActiveFlag_AWD1(adcHandle) && LL_ADC_IsEnabledIT_AWD1(adcHandle)) {
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			state = ResultStatus::ready;
+			CallInterrupt(Irq::Watchdog, 1);
 		}
-		LL_ADC_ClearFlag_AWD1(adcHandle);
 
-		state = ResultStatus::ready;
+		if (LL_ADC_IsActiveFlag_AWD2(adcHandle) && LL_ADC_IsEnabledIT_AWD2(adcHandle)) {
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			state = ResultStatus::ready;
+			CallInterrupt(Irq::Watchdog, 2);
+		}
 
-		CallInterrupt(Irq::Watchdog);
+		if (LL_ADC_IsActiveFlag_AWD3(adcHandle) && LL_ADC_IsEnabledIT_AWD3(adcHandle)) {
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			state = ResultStatus::ready;
+			CallInterrupt(Irq::Watchdog, 3);
+		}
 	}
 
 

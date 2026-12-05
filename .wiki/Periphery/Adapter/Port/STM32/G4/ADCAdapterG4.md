@@ -20,10 +20,27 @@ The channels are written to JSQR in order (RM0440 section 21.7.16): rank 1 is JS
 
 The external trigger uses the injected JEXTSEL codes of RM0440 Table 167 (ADC1/2), which are not the regular codes of `TriggerSource`. Pass the injected code as the `TriggerSourceOption` value.
 
+## Analog Watchdog
+
+`SetWatchdog(WatchdogParameters)` has three watchdogs, numbered 1 to 3 (RM0440, section 21.7). `DisableWatchdog(number)` turns one off, and `AbortWatchDog()` turns all three off.
+
+- Watchdog 1 compares 12-bit data and guards one channel (`CFGR` `AWD1CH`, with `AWD1SGL` set) or all regular channels (`AWD1SGL` cleared). Its thresholds are `TR1`: HT in bits 27:16 and LT in bits 11:0.
+- Watchdogs 2 and 3 compare 8-bit data (RM0440 Table 173). Their thresholds are `TR2` and `TR3`: HT in bits 23:16 and LT in bits 7:0, so both are at most `0xFF`. They take a bit per channel in `AWD2CR` and `AWD3CR`; all channels set the mask of the 19 channels (bits 18:0).
+- At 6, 8 or 10-bit resolution the comparison of watchdog 1 is on the left-aligned 12-bit data, so the low 12 minus the resolution bits of each threshold must be zero. A threshold that is not exact is refused, never rounded.
+
+`SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`.
+
+The default `high` of `WatchdogParameters` is `0xFFFF`, which is above both limits, so it is refused on every watchdog. Set `high` explicitly.
+
 ## Refused
 
 | Call | Result |
 |------|--------|
 | `SetInjectedChannel()` with a rank outside 1 to 4 | `invalidParameter` |
+| `SetWatchdog()` with a number outside 1 to 3, or a `low` above `high` | `invalidParameter` |
+| `SetWatchdog()` with a threshold above 12 bits on watchdog 1, or above 8 bits on watchdogs 2 and 3 | `invalidParameter` |
+| `SetWatchdog()` with a watchdog 1 threshold whose low bits are not zero at the resolution | `invalidParameter` |
+| `SetWatchdog()` with a channel above 18 unless `allChannels` | `invalidParameter` |
+| `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
 A DMA is not attached on this port, so there is no DMA check to run.

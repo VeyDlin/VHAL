@@ -64,6 +64,7 @@ struct ADC_Common_TypeDef {
 #define ADC_CFGR_AWD1EN  (1U << 23)
 #define ADC_CFGR_JAWD1EN (1U << 24)
 #define ADC_CFGR_AWD1CH_MASK (0x1FU << 26)
+#define ADC_CFGR_AWD1CH_Pos 26U
 #define ADC_JSQR_JL_MASK (3U << 0)
 #define ADC_JSQR_JEXTSEL_MASK (0x1FU << 2)
 #define ADC_JSQR_JEXTEN_MASK (3U << 7)
@@ -315,6 +316,12 @@ inline void LL_ADC_ClearFlag_JEOS(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_JEOS;
 inline void LL_ADC_ClearFlag_AWD1(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_AWD1; }
 inline void LL_ADC_ClearFlag_AWD2(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_AWD2; }
 inline void LL_ADC_ClearFlag_AWD3(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_AWD3; }
+inline void LL_ADC_EnableIT_AWD1(ADC_TypeDef *adc) { adc->IER |= ADC_IER_AWD1IE; }
+inline void LL_ADC_EnableIT_AWD2(ADC_TypeDef *adc) { adc->IER |= ADC_IER_AWD2IE; }
+inline void LL_ADC_EnableIT_AWD3(ADC_TypeDef *adc) { adc->IER |= ADC_IER_AWD3IE; }
+inline void LL_ADC_DisableIT_AWD1(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_AWD1IE; }
+inline void LL_ADC_DisableIT_AWD2(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_AWD2IE; }
+inline void LL_ADC_DisableIT_AWD3(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_AWD3IE; }
 inline void LL_ADC_ClearFlag_EOSMP(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_EOSMP; }
 
 inline void LL_ADC_EnableIT_EOC(ADC_TypeDef *adc) { adc->IER |= ADC_IER_EOCIE; }
