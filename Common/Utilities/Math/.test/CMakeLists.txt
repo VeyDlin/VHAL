@@ -8,6 +8,8 @@ vhal_test(
   INCLUDES
     "${VHAL_ROOT}/Common")
 
+vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS ConstexprMath.md)
+
 vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Trig.md)
 
 vhal_check(../Filter/.test/CheckWikiSnippets.cmake ARGS Setters.md)
