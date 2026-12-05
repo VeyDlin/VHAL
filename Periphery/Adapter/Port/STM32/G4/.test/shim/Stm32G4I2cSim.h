@@ -1,6 +1,6 @@
 #pragma once
 // Register model of the I2C v2 peripheral (STM32G0 and STM32G4) for the host tests. It has the CMSIS bit names and the LL functions
-// that I2CV2.h and the family files reach, and nothing else.
+// that the G4 I2C adapter reaches, and nothing else.
 //
 // Two modes. In manual mode (the default) the test sets the interrupt status bits in ISR before each interrupt, and reads back
 // what the adapter wrote to TXDR, CR2 and OAR1. In auto mode (simMasterAuto) a master transfer runs on the model: a CR2 write with

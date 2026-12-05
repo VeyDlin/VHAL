@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Stm32G4I2cSim.h>
+#include <Stm32G0I2cSim.h>
 #include <I2CV2TimingSpec.h>
 #include <Adapter/Port/STM32/G0/I2CAdapterG0.h>
 #include <cstdint>
@@ -7,7 +7,7 @@
 #include <vector>
 
 
-// Host tests of the G0 I2C slave, on the same I2C v2 register model as the G4 (G4/.test/shim). The cases are the G4 slave cases:
+// Host tests of the G0 I2C slave, on the I2C v2 register model of this folder (shim/Stm32G0I2cSim.h), the same model as the G4. The cases are the G4 slave cases:
 // the own address on the wire, the write and read callbacks, STOP, the refusal of another address, and the abort on a bus error,
 // arbitration loss and overrun. The G0 also checks the timing and the analog filter the parameters ask for, and refuses a kernel
 // clock the timing values are not for. The test sets ISR before each interrupt, so every step of a transaction is fixed.
