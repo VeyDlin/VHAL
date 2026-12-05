@@ -53,6 +53,27 @@ vhal_test(
     "${VHAL_ROOT}/Common")
 
 vhal_test(
+  TestRingOverwrite.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
+  TestRingOverwriteModel.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
+  TestRingOverwriteThreads.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
   TestPacketQueue.cpp
   INCLUDES
     shim
@@ -94,6 +115,15 @@ vhal_test(
   DEFINES
     VHAL_SINGLE_CORE)
 
+vhal_test(
+  TestSingleCoreOverwriteThreads.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  DEFINES
+    VHAL_SINGLE_CORE)
+
 # The Windows header defines the GetFreeSpace macro, so the test includes it first; its checks run on Windows only.
 vhal_test(
   TestWindowsGetFreeSpace.cpp
@@ -120,9 +150,13 @@ vhal_declared(
   TestRingModes.cpp
   TestRingAccessModel.cpp
   TestRingSingleWriterThreads.cpp
+  TestRingOverwrite.cpp
+  TestRingOverwriteModel.cpp
+  TestRingOverwriteThreads.cpp
   TestPacketQueue.cpp
   TestRingAccessReadme.cpp
   TestSingleCoreRingModes.cpp
   TestSingleCorePacketQueue.cpp
   TestSingleCoreThreads.cpp
+  TestSingleCoreOverwriteThreads.cpp
   TestWindowsGetFreeSpace.cpp)

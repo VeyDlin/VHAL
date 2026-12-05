@@ -353,7 +353,7 @@ public:
 				table[nextCluster + link] = last ? Fat12EndOfChain : static_cast<uint16>(nextCluster + link + 1);
 			}
 
-			Fat12PutEntry(volume, rootOffset + rootIndex * 32, entry.shortName, Fat12AttrArchive, static_cast<uint32>(first), entry.size);
+			Fat12PutEntry(volume, rootOffset + rootIndex * 32, entry.shortName, Fat12AttrArchive, static_cast<uint32>(first), static_cast<uint32>(entry.size));
 
 			std::size_t dataOffset = dataStart * Fat12SectorBytes + (first >= 2 ? (first - 2) * clusterBytes : 0);
 			Fat12CopyFile(entry, volume.bytes.data() + dataOffset);

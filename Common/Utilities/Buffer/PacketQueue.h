@@ -22,7 +22,8 @@
 // tail indexes (RingIndexes), which leave one slot empty, so its arrays hold Slots + 1 entries: Memory::External needs that many.
 //
 // Access works as for RingBuffer: locked takes a critical section for each access, singleWriter has one producer (Push) and one
-// consumer (every other member except the counts), and callerLocked leaves the serialization to the caller.
+// consumer (every other member except the counts), and callerLocked leaves the serialization to the caller. The singleWriterOverwrite
+// window is a RingBuffer mode only.
 //
 // The spans from Front() and Peek() stay valid until the packet is popped or dropped. In locked mode the caller makes sure no other
 // context pops meanwhile.
@@ -33,6 +34,9 @@ class PacketQueue {
 	static_assert(
 		Access != RingAccess::singleWriter || Slots < std::numeric_limits<uint16>::max(),
 		"A singleWriter PacketQueue keeps Slots + 1 indexes: Slots must be below 65535");
+	static_assert(
+		Access != RingAccess::singleWriterOverwrite,
+		"A PacketQueue has no singleWriterOverwrite mode: only RingBuffer offers it");
 
 
 public:

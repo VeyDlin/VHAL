@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include <Drivers/Memory/24xx/Data.h>
-#include <Drivers/Memory/24AA02E48/24AA02E48.h>
+#include <Drivers/Memory/24xx/IC/24AA02E48.h>
 #include <Drivers/Memory/24xx/IC/AT24C256C.h>
 #include <cstdio>
 #include <cstring>
@@ -484,6 +484,70 @@ void TestRawBounds() {
 }
 
 
+// The EUI-48 is stored at FAh-FFh in array order: FAh holds the first octet (the OUI) and FFh the last. The read returns
+// the six bytes in that order, from address 0xFA with the one-byte word address of the chip.
+void TestEui48Read() {
+	Chip24xx chip(0x50, 256, 8, 1, 5);
+	AI2C bus(chip);
+	EEPROM::Chip24AA02E48 small(bus);
+
+	const uint8 node[6] = { 0x00, 0x04, 0xA3, 0x12, 0x34, 0x56 };
+	for (uint32 i = 0; i < 6; i++) {
+		chip.memory[0xFA + i] = node[i];
+	}
+
+	uint32 reads = bus.readCallCount;
+	Result<MacAddress> eui = small.ReadEui48();
+	EE_EXPECT(eui.IsOk());
+	if (eui.IsOk()) {
+		for (uint32 i = 0; i < 6; i++) {
+			EE_EQ(eui.Value().bytes[i], node[i]);
+		}
+	}
+
+	EE_EQ(bus.readCallCount - reads, 1);
+	EE_EQ(bus.lastDevice, 0x50);
+	EE_EQ(bus.lastAddress, 0xFA);
+	EE_EQ(bus.lastAddressBytes, 1);
+
+	// A read that the bus NACKs is an error, not a zero address.
+	bus.forcedNacks = 1;
+	Result<MacAddress> failed = small.ReadEui48();
+	EE_EXPECT(failed.IsErr());
+	EE_EQ(failed.Error(), ResultStatus::nack);
+}
+
+
+// The upper half of the array (80h-FFh) is permanently write-protected, and the chip ignores a write there. The driver refuses
+// the write with readOnly before the bus is called, so an ignored write is never reported as ok. The half below the region is
+// writable, and a write that spans the edge is refused whole: no part of it reaches the bus.
+void TestWriteProtection() {
+	Chip24xx chip(0x50, 256, 8, 1, 5);
+	AI2C bus(chip);
+	EEPROM::Chip24AA02E48 small(bus);
+
+	uint8 value = 0x5A;
+	EE_EQ(small.WriteMemory(&value, 1, 0x7F), ResultStatus::ok);
+	EE_EQ(bus.lastAddress, 0x7F);
+	EE_EQ(chip.memory[0x7F], 0x5A);
+
+	uint32 writes = bus.writeCallCount;
+	uint32 probes = bus.probeCount;
+
+	EE_EQ(small.WriteMemory(&value, 1, 0x80), ResultStatus::readOnly);
+	EE_EQ(bus.writeCallCount, writes);
+	EE_EQ(bus.probeCount, probes);
+	EE_EQ(chip.memory[0x80], 0xFF);
+
+	uint8 pair[2] = { 0xA5, 0x5A };
+	EE_EQ(small.WriteMemory(pair, 2, 0x7F), ResultStatus::readOnly);
+	EE_EQ(bus.writeCallCount, writes);
+	EE_EQ(bus.probeCount, probes);
+	EE_EQ(chip.memory[0x7F], 0x5A);
+	EE_EQ(chip.memory[0x80], 0xFF);
+}
+
+
 // Data<T> comparisons compare the stored value with the argument, and report a bus error instead of a false.
 void TestDataComparisons() {
 	Chip24xx chip(0x50, 32768, 64, 2, 5);
@@ -544,6 +608,8 @@ int main() {
 	TestWriteCycleWait();
 	TestRetryReturnsLastStatus();
 	TestRawBounds();
+	TestEui48Read();
+	TestWriteProtection();
 	TestDataComparisons();
 	TestDataErrorsReturned();
 	TestAckPollCount();

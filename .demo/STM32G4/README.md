@@ -396,13 +396,13 @@ the PC needs no configuration.
   rule), `rxDropped` (frames the receive queue refused), `txRefused` (answers the transmit queue refused: no data path, or the queue
   was full) and `usbErr`.
 - Sizes: the NCM function is `NcmFunction<2048, 2048, 3, 2>`: 2048-byte NTBs in both directions (the spec's minimum), three frames
-  queued for the host and two received frames. The demo keeps one receive and one reply frame of 1514 bytes each.
-  RAM 18992 B of 22 KB (84 %), counted with the 1024-byte stack block, so 3536 B are free. Of that, 4096 B are the NTB buffers, 4551 B
-  the transmit queue (3 frames of 1517 B: 1514 bytes of frame, its length and a flags byte), 3034 B the receive queue (2 frames),
-  3028 B the two frame buffers, and 1024 B the stack. The rest, 3259 B, is the console ring (544 B with its transmit chunk) and
-  everything else the image keeps in RAM, not itemised here. With four transmit frames the image would take 20509 B, which leaves
-  2019 B free, under the 2 KB margin, so three is the depth. FLASH 77148 B of 128 KB (59 %). These are the linker's figures, not a
-  measurement on a board.
+  queued for the host and two received frames. The demo keeps one reply frame of 1514 bytes; the received frame is a view into the
+  receive queue, so the second frame buffer is gone. RAM 17488 B of 22 KB (78 %), FLASH 76104 B of 128 KB (58 %), from the linker of
+  the RelSpeed build with `VHAL_DEMO=USBNetwork`. Of the RAM, 4096 B are the NTB buffers, 4551 B the transmit queue (3 frames of
+  1517 B: 1514 bytes of frame, its length and a flags byte), 3034 B the receive queue (2 frames), 1514 B the reply frame, and 1024 B
+  the stack (counted by the linker script). The rest, 3269 B, is the console ring (544 B with its transmit chunk) and everything else
+  the image keeps in RAM, not itemised here. These are the linker's figures, not a measurement on a board. With four transmit frames
+  the image would take 19005 B of RAM; the demo keeps three, as before.
 
 Try it on Windows 11:
 

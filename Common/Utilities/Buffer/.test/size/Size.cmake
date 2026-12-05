@@ -69,6 +69,7 @@ foreach(opt IN LISTS bufferSizeOptimisations)
     set(rows
       "ringLocked|RingBuffer<uint8, 64>, locked|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=locked"
       "ringSingleWriter|RingBuffer<uint8, 64>, singleWriter|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=singleWriter"
+      "ringOverwrite|RingBuffer<uint8, 64>, singleWriterOverwrite|${vhalSizeDir}/SizeOverwrite.cpp|-DSIZE_ACCESS=singleWriterOverwrite"
       "ringCallerLocked|RingBuffer<uint8, 64>, callerLocked|${vhalSizeDir}/SizeRing.cpp|-DSIZE_ACCESS=callerLocked"
       "ringPopLocked|RingBuffer<uint8, 64>, locked, Pop|${vhalSizeDir}/SizePop.cpp|-DSIZE_ACCESS=locked"
       "ringPopCallerLocked|RingBuffer<uint8, 64>, callerLocked, Pop|${vhalSizeDir}/SizePop.cpp|-DSIZE_ACCESS=callerLocked"

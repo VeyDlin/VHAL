@@ -45,7 +45,7 @@ const Bytes DhcpCookie = { 0x63, 0x82, 0x53, 0x63 };
 // The device's identity as the responder is given it: the device MAC above, 192.168.7.1, and the lease 192.168.7.2.
 DemoNetwork::NetworkIdentity Identity() {
 	DemoNetwork::NetworkIdentity identity;
-	identity.mac = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+	identity.mac = MacAddress{ { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE } };
 	identity.address = 0xC0A80701;
 	identity.leasedAddress = 0xC0A80702;
 	return identity;

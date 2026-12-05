@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/USBDeviceAdapter.h>
+#include <Drivers/Interface/Network/EthernetLink.h>
 #include <Drivers/Interface/USB/Class/CDC/NcmNtb16.h>
 #include <Drivers/Interface/USB/Class/CDC/USBCdcNcmBuilder.h>
 #include <Drivers/Interface/USB/Class/CDC/USBCdcProtocol.h>
@@ -17,7 +18,9 @@
 
 // A CDC-NCM function: an Ethernet link. The host sees a network adapter, and each side moves whole Ethernet frames inside network
 // transfer blocks (NTBs, NCM 1.0 section 3) over the bulk pair. The class builder USBCdcNcmBuilder lays out the interfaces; this class
-// answers the NCM requests, runs the alternate settings of the data interface and moves the frames.
+// answers the NCM requests, runs the alternate settings of the data interface and moves the frames. It implements EthernetLink:
+// SendFrame() is the link's send, PeekFrame() and ReleaseFrame() hand the received frames over, IsLinkUp() is true while the host has
+// the data path open and the application reports the link up, and the link state handler runs on every change of that value.
 //
 // Template parameters (the RAM the function reserves, see the wiki page):
 //   InNtbSize   the largest NTB the device sends to the host, dwNtbInMaxSize. 2048 to 65535 bytes.
@@ -47,18 +50,23 @@
 //            NTB the same way, whether it waits or is in flight: the endpoint abandons an NTB in flight without a completion.
 //
 // Context. The USBFunction callbacks run in interrupt context and never allocate. The interrupt does not parse, pack or copy frames:
-// it only starts transfers and sets the flags that Process() acts on. SendFrame(), ReceiveFrame(), NextFrameLength(), SetLinkUp() and
-// Process() run in thread context, and so do the delegates of Process(). Only the state the interrupt reads is taken in short
-// critical sections. The control replies and the data flags are kept in the object, because the adapter reads the reply buffers until
-// their stage completes.
+// it only starts transfers and sets the flags that Process() acts on. SendFrame(), ReceiveFrame(), NextFrameLength(), PeekFrame(),
+// ReleaseFrame(), SetLinkUp() and Process() run in thread context, and so do the delegates of Process(). Only the state the interrupt
+// reads is taken in short critical sections. The control replies and the data flags are kept in the object, because the adapter reads
+// the reply buffers until their stage completes.
 //
 // The queues belong to thread context. A session change the interrupt makes is applied by the next thread call, which clears the queues
 // first; PumpIn() does not read them past a pending change. The delegates of the data path run in interrupt context, so they must not call
-// SendFrame(), ReceiveFrame(), NextFrameLength() or other queue API. The three calls refuse (busy, 0, 0) while System::IsInterrupt() is set.
+// SendFrame(), ReceiveFrame(), NextFrameLength(), PeekFrame() or ReleaseFrame() or other queue API. Those calls refuse (busy, 0, empty,
+// busy) while System::IsInterrupt() is set.
+//
+// The link state. IsLinkUp() is true while the host has the data path open and the application reports the link up. The handler of
+// SetLinkStateHandler() runs on every change of that value, with the new state: in thread context from SetLinkUp(), and in interrupt
+// context when the data path opens or closes. It must be short and must not call the queue API.
 //
 // The MAC address. The Ethernet descriptor names the host's MAC address through a run-time string. MacStringIndex() gives its index for
 // USBDevice::SetRuntimeString(); the descriptor is built with MakeUSBHexStringDescriptor() from the 6 MAC bytes. The device's own IP
-// stack must use another address.
+// stack uses another address, the one SetMacAddress() stores and GetMacAddress() reports; set it before the device starts.
 //
 // Requests (on the communication interface; anything else is stalled):
 //   GET_NTB_PARAMETERS (IN, 28 bytes), GET_NTB_FORMAT (IN, 2 bytes), SET_NTB_FORMAT (NTB-16 only: value 1 stalls),
@@ -66,7 +74,7 @@
 //   SET_ETHERNET_PACKET_FILTER (OUT, no data; stored and acknowledged, the filter is not used).
 // Not advertised, so not implemented: encapsulated commands, net address, CRC mode and the maximum datagram size.
 template<uint16 InNtbSize = 2048, uint16 OutNtbSize = 2048, std::size_t TxFrames = 4, std::size_t RxFrames = 4>
-class NcmFunction : public USBFunction {
+class NcmFunction : public USBFunction, public EthernetLink {
 	static_assert(InNtbSize >= USBNcmMinNtbSize, "dwNtbInMaxSize is at least 2048 bytes");
 	static_assert(OutNtbSize >= USBNcmMinNtbSize, "dwNtbOutMaxSize is at least 2048 bytes");
 	static_assert(TxFrames >= 1 && RxFrames >= 1, "each frame queue holds at least one frame");
@@ -78,6 +86,9 @@ public:
 	using DataPathDelegate = Callback::Delegate<void()>;
 	// A received NTB delivered at least one frame. It runs in Process(), in thread context.
 	using FrameReceivedDelegate = Callback::Delegate<void()>;
+	// The link state changed. It runs in the link's context: thread context from SetLinkUp(), interrupt context when the data path opens
+	// or closes. It must be short, and it must not call the queue API.
+	using LinkStateDelegate = EthernetLink::LinkStateDelegate;
 
 
 	// The counters of the function, all kept in thread context.
@@ -114,6 +125,9 @@ private:
 	DataPathDelegate startedHandler;
 	DataPathDelegate stoppedHandler;
 	FrameReceivedDelegate frameHandler;
+	LinkStateDelegate linkStateHandler;
+	// The device's own address on the link. The run-time string carries the host's address instead (see the class comment).
+	MacAddress macAddress{};
 	Counters counters;
 	std::array<uint32, NtbStatusCount> malformed{};
 	uint8 macStringIndex = 0;
@@ -220,6 +234,31 @@ public:
 	}
 
 
+	// The device's own address on the link, reported by GetMacAddress(). Set it before the device starts; busy once the function is
+	// configured. It is not the host's address of the run-time string.
+	ResultStatus SetMacAddress(MacAddress value) {
+		System::CriticalSection(true);
+		if (configured) {
+			System::CriticalSection(false);
+			return ResultStatus::busy;
+		}
+
+		macAddress = value;
+		System::CriticalSection(false);
+		return ResultStatus::ok;
+	}
+
+
+	MacAddress GetMacAddress() const override {
+		return macAddress;
+	}
+
+
+	uint16 GetMtu() const override {
+		return static_cast<uint16>(USBCdcMaxSegmentSize - EthernetLink::FrameHeaderSize);
+	}
+
+
 	// The handlers are refused (busy) once the function is configured, because the callables run from the device's context.
 	ResultStatus SetDataPathStartedHandler(DataPathDelegate value) {
 		System::CriticalSection(true);
@@ -260,10 +299,25 @@ public:
 	}
 
 
-	// Queues one Ethernet frame (14 to 1514 bytes, without FCS) for the next IN NTB. Thread context. notReady while the data path is not
-	// open, busy when the queue is full or the call comes from interrupt context, invalidParameter for a frame of another size. The frame
-	// is copied, so the caller reuses its buffer.
-	ResultStatus SendFrame(std::span<const uint8> frame) {
+	// The link state handler: it runs with the new IsLinkUp() value, in thread context from SetLinkUp() and in interrupt context when the
+	// data path opens or closes. Set it before the device starts; busy once the function is configured.
+	ResultStatus SetLinkStateHandler(LinkStateDelegate value) override {
+		System::CriticalSection(true);
+		if (configured) {
+			System::CriticalSection(false);
+			return ResultStatus::busy;
+		}
+
+		linkStateHandler = value;
+		System::CriticalSection(false);
+		return ResultStatus::ok;
+	}
+
+
+	// Queues one Ethernet frame (14 to 1514 bytes, without FCS) for the next IN NTB. Thread context. notReady while the link is down or
+	// the data path is not open, busy when the queue is full or the call comes from interrupt context, invalidParameter for a frame of
+	// another size. The frame is copied, so the caller reuses its buffer.
+	ResultStatus SendFrame(std::span<const uint8> frame) override {
 		// The queue is thread context only, so an interrupt caller is refused before the queue is touched.
 		if (System::IsInterrupt()) {
 			return ResultStatus::busy;
@@ -275,9 +329,9 @@ public:
 
 		ApplySessionReset();
 		System::CriticalSection(true);
-		bool active = dataPathActive;
+		bool enabled = dataPathActive && linkUp;
 		System::CriticalSection(false);
-		if (!active) {
+		if (!enabled) {
 			return ResultStatus::notReady;
 		}
 
@@ -334,6 +388,48 @@ public:
 	}
 
 
+	// The oldest received frame as a view into the receive queue, or an empty span when none waits. Thread context: from interrupt context
+	// it returns an empty span. The view stays valid until ReleaseFrame(), or until the session ends (alternate 0, a configuration, a
+	// deconfiguration or a bus reset): the next thread call clears the queue, and the old view is gone.
+	std::span<const uint8> PeekFrame() override {
+		if (System::IsInterrupt()) {
+			return {};
+		}
+
+		ApplySessionReset();
+		std::span<const uint8> head;
+		uint8 flags = 0;
+		if (rxQueue.Peek(0, head, flags) != ResultStatus::ok) {
+			return {};
+		}
+
+		return head;
+	}
+
+
+	// Gives a view from PeekFrame() back and removes the frame. Thread context: from interrupt context it returns busy. notFound when no
+	// frame waits or the session ended since the peek, invalidParameter when frame is not the outstanding view.
+	ResultStatus ReleaseFrame(std::span<const uint8> frame) override {
+		if (System::IsInterrupt()) {
+			return ResultStatus::busy;
+		}
+
+		ApplySessionReset();
+		std::span<const uint8> head;
+		uint8 flags = 0;
+		if (rxQueue.Peek(0, head, flags) != ResultStatus::ok) {
+			return ResultStatus::notFound;
+		}
+
+		if (head.data() != frame.data() || head.size() != frame.size()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		static_cast<void>(rxQueue.Pop());
+		return ResultStatus::ok;
+	}
+
+
 	// True while the host has the data path open (alternate 1 is selected).
 	bool IsDataPathActive() const {
 		return dataPathActive;
@@ -341,17 +437,24 @@ public:
 
 
 	// The link state the application reports. While the data path is open, a change is sent as NETWORK_CONNECTION by the next Process().
-	// The default is up.
+	// IsLinkUp() changes with it, and the link state handler runs in this call when it does. The default is up.
 	void SetLinkUp(bool up) {
 		System::CriticalSection(true);
+		bool wasUp = dataPathActive && linkUp;
 		linkUp = up;
 		linkChangePending = dataPathActive && HostWillSeeUp() != up;
+		bool nowUp = dataPathActive && linkUp;
+		LinkStateDelegate handler = linkStateHandler;
 		System::CriticalSection(false);
+		if (nowUp != wasUp && handler) {
+			handler(nowUp);
+		}
 	}
 
 
-	bool IsLinkUp() const {
-		return linkUp;
+	// True while the host has the data path open and the application reports the link up: frames can flow now.
+	bool IsLinkUp() const override {
+		return dataPathActive && linkUp;
 	}
 
 
@@ -690,6 +793,10 @@ private:
 			startedHandler();
 		}
 
+		if (linkUp && linkStateHandler) {
+			linkStateHandler(true);
+		}
+
 		TryStartNotification(context);
 		return ResultStatus::ok;
 	}
@@ -715,6 +822,7 @@ private:
 	// in this session is dropped. The endpoints are not touched here; the caller closes them or the core does.
 	void ResetDataPath() {
 		bool wasActive = dataPathActive;
+		bool wasUp = dataPathActive && linkUp;
 		if (inReady || inFlight) {
 			withdrawnBlocks++;
 			withdrawnFrames += inNtbFrames;
@@ -735,6 +843,10 @@ private:
 		sessionEpoch++;
 		if (wasActive && stoppedHandler) {
 			stoppedHandler();
+		}
+
+		if (wasUp && linkStateHandler) {
+			linkStateHandler(false);
 		}
 	}
 

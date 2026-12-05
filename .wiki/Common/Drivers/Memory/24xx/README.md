@@ -6,7 +6,7 @@ Headers:
 
 - `#include <Drivers/Memory/24xx/Eeprom.h>`: the base class and the `Geometry` of a chip
 - `#include <Drivers/Memory/24xx/Data.h>`: a record, `Data<T>`
-- `#include <Drivers/Memory/24xx/IC/AT24C256C.h>` and `#include <Drivers/Memory/24AA02E48/24AA02E48.h>`: the chip classes
+- `#include <Drivers/Memory/24xx/IC/AT24C256C.h>` and `#include <Drivers/Memory/24xx/IC/24AA02E48.h>`: the chip classes
 
 ```cpp
 EEPROM::AT24C256C eeprom(BSP::i2c1, false, false, false);   // 7-bit address 0x50
@@ -31,18 +31,35 @@ Result<Settings> loaded = settings.Get();
 | `AT24C256C(i2c, a0, a1, a2)` | 32768 bytes | 64 bytes | 2 bytes | `0x50` plus the pins in bits 2:0 | 5 ms |
 | `Chip24AA02E48(i2c)` | 256 bytes | 8 bytes | 1 byte | `0x50` | 5 ms |
 
-The chip classes pass a 7-bit device address to the I2C adapter. The adapter port builds the control byte (`0xA0` for a write at `0x50`). A class never stores the 8-bit control byte, because the adapter would shift it a second time.
+The chip classes pass a 7-bit device address to the I2C adapter. The adapter port builds the control byte (`0xA0` for a write at `0x50`). A class never stores the 8-bit control byte, because the adapter would shift it a second time. The 24AA02E48 also has a permanently write-protected upper half, which its `Geometry` names with `writeProtectedStart = 0x80` (see Writes).
 
 Datasheet values used here:
 
 - AT24C256C: 256 Kbit, 64-byte page write, a two-byte word address, and the device address `1010 A2 A1 A0 R/W`. A write cycle takes up to 5 ms. A write that crosses the page end rolls over inside the page. Sources: [Microchip device addressing](https://onlinedocs.microchip.com/oxy/GUID-FEEC2B39-7B05-43C4-AB92-C76A6F28FB70-en-US-2/GUID-10D69718-8BB5-49ED-90C1-D1FCE55222A8.html) and [Microchip page write](https://onlinedocs.microchip.com/oxy/GUID-FEEC2B39-7B05-43C4-AB92-C76A6F28FB70-en-US-2/GUID-EE1346FF-A5FE-4EE8-A6E8-B5A41D33EFF3.html).
-- 24AA02E48: 2 Kbit, an 8-byte page write, a one-byte word address, and the A0 to A2 pins are not connected, so the device address is fixed. The write cycle is 5 ms maximum. Source: the Microchip 24AA02E48 datasheet. These figures were taken from search excerpts and are not yet checked against the full document; check them against the Microchip datasheet before relying on them for a new design.
+- 24AA02E48: 2 Kbit, an 8-byte page write (Features, page 1), a one-byte word address, and the A0 to A2 pins are don't cares, so the device address is fixed at `0x50` (5.1, page 8). The write cycle is 5 ms maximum (TWC, page 4). The upper half of the array (`0x80` to `0xFF`) is permanently write-protected: writes to it are inhibited and reads are not affected (6.3, page 9). Source: Microchip 24AA02E48/24AA025E48/24AA02E64/24AA025E64 datasheet, DS20002124J, 2022.
 
-The EUI-48 node address of the 24AA02E48 is not modelled.
+## EUI-48
 
-To add a chip, derive from `Eeprom` and pass the 7-bit address and a `Geometry` (capacity, page size, address bytes, write cycle in ms) from the datasheet. A geometry the driver cannot address is refused (see Eeprom below).
+The 24AA02E48 is programmed at the factory with a six-byte EUI-48 node address in array addresses `0xFA` to `0xFF`, in address order: `0xFA` holds the first octet (the OUI) and `0xFF` the last (section 9 and Figure 9-2, page 14). `ReadEui48()` reads those six bytes and returns the tree's `MacAddress`:
+
+```cpp
+EEPROM::Chip24AA02E48 eeprom(BSP::i2c1);
+Result<MacAddress> node = eeprom.ReadEui48();
+
+if (node.IsOk()) {
+    // node.Value().bytes[0] is the first octet, as it is written in the datasheet.
+}
+```
+
+A bus error is returned, never a zero address. The EUI-48 lies in the write-protected half, so it is read-only; `ReadEui48()` is the only access the driver offers to those bytes.
+
+The protected half is not available to `Data<T>` records. Placement still counts the full 256 bytes, so a record that reaches `0x80` is placed and its `Set()` returns `readOnly`. A record layout for this chip must fit in the lower 128 bytes.
+
+To add a chip, derive from `Eeprom` and pass the 7-bit address and a `Geometry` (capacity, page size, address bytes, write cycle in ms, and a write-protected start when the chip has one) from the datasheet. A geometry the driver cannot address is refused (see Eeprom below).
 
 ## Writes
+
+`WriteMemory()` refuses a write that touches the permanently write-protected part of the array with `readOnly`, before the bus is called. A write that starts below the region and crosses into it is refused whole, so no part of it is written. Without the refusal the chip would ignore the write and still acknowledge it, and the caller would see `ok` for a write that never happened.
 
 `WriteMemory()` first waits for the write cycle of an earlier write, so a chip that is still busy is not written to. It then splits the write at page edges. Each page write is followed by an ACK poll: the driver calls `CheckDevice()` until the chip acknowledges, or until the write cycle time of the datasheet has passed. The last poll is made at the deadline. A chip that does not answer in time gives `timeout`, whether it is busy or absent. The limit is checked after each poll, so a port call that blocks for its own timeout can go past it.
 
@@ -56,8 +73,8 @@ The status of a write is the port's status. The host model returns `nack` at onc
 |--------|---------|-------------|
 | `IsMemoryReady()` | `ResultStatus` | `ok` when the chip acknowledges its address |
 | `ReadMemory(data, size, address)` | `ResultStatus` | Reads `size` bytes. `outOfRange` when the range leaves the device, `invalidParameter` for a null buffer |
-| `WriteMemory(data, size, address)` | `ResultStatus` | Writes `size` bytes in page-sized pieces, each followed by the write cycle wait. Same range rules |
-| `GetGeometry()` | `Geometry` | The capacity, page size, address bytes and write cycle of the chip |
+| `WriteMemory(data, size, address)` | `ResultStatus` | Writes `size` bytes in page-sized pieces, each followed by the write cycle wait. Same range rules, and `readOnly` when the range touches the write-protected part |
+| `GetGeometry()` | `Geometry` | The capacity, page size, address bytes, write cycle and write-protected start of the chip |
 | `SetAddress(address7)` | `void` | Changes the 7-bit device address |
 | `retry` | `uint8` | Attempts for each `Data<T>` call. The default is 1 |
 
@@ -112,6 +129,7 @@ These change the API of the driver as it stood before this rework.
 - The chip classes have no default constructor, and they pass a 7-bit address with the `0x50` base. They used to pass the 8-bit control byte.
 - `AT24C256C`: the pin arguments set bits 0 to 2 of the 7-bit address. They used to set bits 1 to 3 of the control byte, which the adapter then shifted again.
 - `_24AA02E48` is renamed `Chip24AA02E48`, and its A0 to A2 arguments are removed, because those pins are not connected.
+- The 24AA02E48 header moves from `<Drivers/Memory/24AA02E48/24AA02E48.h>` to `<Drivers/Memory/24xx/IC/24AA02E48.h>`, beside the other chip of the family. An include of the old path must change.
 - `Eeprom` is not copyable. `Data(Eeprom&)` is explicit.
 - `Data<T>`: the members are private. `dataSize` is a `static constexpr uint32` (it was a `uint16` member). `GetAddress()` returns `Result<uint32>` and is an error when the record is not placed. `GetAllocation()` is new.
 - `Data<T>`: `GetData()`, the conversions to `Result<T>` and to `T`, `operator=` and `operator==` that returns `bool` are removed. The comparisons return `Result<bool>`. `++` and `--` are removed.
@@ -119,6 +137,6 @@ These change the API of the driver as it stood before this rework.
 
 ## Tests
 
-`.test` holds host tests (`TestEeprom.cpp`). The shim has a fake I2C bus with a 24xx chip behind it. The chip models the page wrap, the write cycle with NACK while busy, the 7-bit device address, and the capacity. The tests cover the page split, the ACK poll (its probe count and its timeout), a busy chip at call time, the retry rules (a timeout is not repeated), the geometry and address checks, the raw bounds, the exact fill of a device, the comparisons, and the compile-time rules of `Data<T>` and `Eeprom`.
+`.test` holds host tests (`TestEeprom.cpp`). The shim has a fake I2C bus with a 24xx chip behind it. The chip models the page wrap, the write cycle with NACK while busy, the 7-bit device address, and the capacity. The tests cover the page split, the ACK poll (its probe count and its timeout), a busy chip at call time, the retry rules (a timeout is not repeated), the geometry and address checks, the raw bounds, the exact fill of a device, the comparisons, the compile-time rules of `Data<T>` and `Eeprom`, the EUI-48 read (its address and byte order), and the write guard (refused at `0x80`, accepted at `0x7F`, and a write that spans the edge refused whole before the bus is called).
 
 Run them with `./test.cmd 24xx` from the repository root.

@@ -37,12 +37,12 @@ set(VHAL_CPU_FLAGS "-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb")
 include(${VHAL_DIR}/vhal.cmake)
 
 # --- Target ---
-# The demo folder is the whole application; Application/ is searched for the demo's headers.
+# The default demo: the console with the led, key, uptime and id commands. Application/ is the include root of the demo's headers.
 vhal_target(${PROJECT_NAME}
     SOURCES
         main.cpp
         BSP
-        Application
+        Application/DemoUSBCdc
     INCLUDES
         BSP
         Application
@@ -51,3 +51,20 @@ vhal_target(${PROJECT_NAME}
 # The data section is loaded from flash into RAM (AT> FLASH), which newer binutils report as an RWX load segment. The layout
 # is the usual one for STM32 scripts and is correct, so the warning is silenced here.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--no-warn-rwx-segments)
+
+# --- PSRAM test target ---
+# The same console with the psram command added. It is a separate target, so the default demo does not compile the PSRAM code or
+# change its commands. The command uses SPI1 on PA4 (chip select), PA5 (SCK), PA6 (MISO) and PA7 (MOSI).
+vhal_target(USBCdcPsramF411
+    SOURCES
+        main.cpp
+        BSP
+        Application/DemoUSBCdc
+        Application/DemoPsram
+    INCLUDES
+        BSP
+        Application
+)
+
+target_compile_definitions(USBCdcPsramF411 PRIVATE VHAL_DEMO_PSRAM VHAL_STM32_F4_SPI)
+target_link_options(USBCdcPsramF411 PRIVATE -Wl,--no-warn-rwx-segments)

@@ -3,6 +3,7 @@
 // model behind it, and System gives a fake clock for the ACK polling. The bus takes 7-bit addresses: an 8-bit control byte
 // such as 0xA0 is refused with badAddress, as the ESP32 port refuses it (the F4 port does not). The chip model follows the
 // datasheet: a write cycle that NACKs while it is busy, and a write that stays inside its page.
+#include <VhalSystem.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <cstdint>
@@ -10,25 +11,7 @@
 #include <vector>
 
 
-// The clock of the simulation, in milliseconds. DelayMs advances it, so a busy chip becomes ready while the driver polls.
-inline uint64 simNowMs = 0;
-
-
-class System {
-public:
-	static uint64 GetMs();
-	static void DelayMs(uint32 delay);
-};
-
-
-inline uint64 System::GetMs() {
-	return simNowMs;
-}
-
-
-inline void System::DelayMs(uint32 delay) {
-	simNowMs += delay;
-}
+// The clock of the simulation comes from VhalSystem.h: DelayMs advances it, so a busy chip becomes ready while the driver polls.
 
 
 // A serial EEPROM of the 24xx family. The capacity, page size and address bytes are the datasheet values of the chip.
@@ -82,6 +65,7 @@ public:
 	Chip24xx *chip = nullptr;
 	uint8 lastDevice = 0;
 	uint8 lastAddressBytes = 0;
+	uint16 lastAddress = 0;
 	uint32 probeCount = 0;
 	uint32 writeCallCount = 0;
 	uint32 readCallCount = 0;
@@ -111,6 +95,7 @@ public:
 		readCallCount++;
 		lastDevice = device;
 		lastAddressBytes = addressSize;
+		lastAddress = address;
 
 		if (device >= 128) {
 			return ResultStatus::badAddress;
@@ -133,6 +118,7 @@ public:
 		writeCallCount++;
 		lastDevice = device;
 		lastAddressBytes = addressSize;
+		lastAddress = address;
 
 		if (device >= 128) {
 			return ResultStatus::badAddress;

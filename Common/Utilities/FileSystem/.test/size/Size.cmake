@@ -1,0 +1,60 @@
+# Measures what volume detection costs on a Cortex-M4 and a Cortex-M0+, at -Os, in bytes. Each row is a probe program minus the
+# baseline program, which reads the same medium and runs the same loop with no detection in it. The medium stores zero bytes in
+# volatile storage, so the compiler cannot fold a scheme or a probe away: a build that names GPT or exFAT links its code, and a
+# build that does not name it links none of it. The table prints text and RAM (data plus bss), and the script fails when a cost
+# grows above its limit or a program does not build. It prints the VHAL_SKIP marker and passes when the ARM compiler is absent
+# or older than GCC 14.
+cmake_minimum_required(VERSION 3.25)
+
+set(vhalSizeDir "${CMAKE_CURRENT_LIST_DIR}")
+set(vhalSizeMain "${vhalSizeDir}/SizeMain.cpp")
+include("${VHAL_ROOT}/.test/VhalSize.cmake")
+
+vhalSizeToolchainVersion(vhalArmVersion)
+if(vhalArmVersion STREQUAL "")
+  message("VHAL_SKIP: ${VHAL_ARM_CXX} is absent or older than GCC 14: the volume detection size table was not measured")
+  return()
+endif()
+
+file(REMOVE_RECURSE "${VHAL_WORK_DIR}")
+file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
+
+set(vhalSizeIncludes -I "${VHAL_ROOT}/Common")
+
+# The programs: the baseline, the partition scheme lists, the partition device, the boot-sector probes, and the three FAT and
+# Volume rows.
+set(fsProbes baseline mbr_table mbr_gpt_table partition_device fat_probe fat_exfat_probe fat_read fat_write volume_fat)
+
+# The rows: the probe, its baseline, and the label the table prints.
+set(fsRows
+  "mbr_table|baseline|MBR partition table"
+  "mbr_gpt_table|baseline|MBR and GPT partition tables"
+  "partition_device|baseline|Partition block device"
+  "fat_probe|baseline|FAT12/16/32 boot-sector probe"
+  "fat_exfat_probe|baseline|FAT and exFAT boot-sector probes"
+  "fat_read|baseline|FAT read-only build"
+  "fat_write|baseline|FAT read-write build"
+  "volume_fat|baseline|Volume over one FAT module")
+
+set(fsCpus cortex-m4 cortex-m0plus)
+
+# The text limits in bytes of cost. They are the measured costs of this build, which is deterministic; a row over its limit fails
+# the script. Every row's RAM is the baseline's, so the table prints 0.
+set(fsLimit_mbr_table_cortex-m4 300)
+set(fsLimit_mbr_table_cortex-m0plus 344)
+set(fsLimit_mbr_gpt_table_cortex-m4 2372)
+set(fsLimit_mbr_gpt_table_cortex-m0plus 3192)
+set(fsLimit_partition_device_cortex-m4 304)
+set(fsLimit_partition_device_cortex-m0plus 604)
+set(fsLimit_fat_probe_cortex-m4 1244)
+set(fsLimit_fat_probe_cortex-m0plus 1196)
+set(fsLimit_fat_exfat_probe_cortex-m4 1464)
+set(fsLimit_fat_exfat_probe_cortex-m0plus 1548)
+set(fsLimit_fat_read_cortex-m4 6484)
+set(fsLimit_fat_read_cortex-m0plus 6976)
+set(fsLimit_fat_write_cortex-m4 12838)
+set(fsLimit_fat_write_cortex-m0plus 13474)
+set(fsLimit_volume_fat_cortex-m4 12962)
+set(fsLimit_volume_fat_cortex-m0plus 13650)
+
+vhalSizeTable(FileSystem "### Volume detection, cost against the baseline, -Os" "${fsCpus}" "${fsProbes}" "${fsRows}" fsLimit)

@@ -3,6 +3,7 @@
 #include <DemoUSBNetwork/Network/EthernetFrame.h>
 #include <DemoUSBNetwork/Network/NetworkResponder.h>
 #include <DemoProducts.h>
+#include <Drivers/Interface/Network/EthernetLink.h>
 #include <Drivers/Interface/USB/Class/CDC/NcmFunction.h>
 #include <Drivers/Interface/USB/Descriptor/USBHexStringDescriptor.h>
 #include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
@@ -21,8 +22,8 @@ constexpr uint64 StatusIntervalMs = 1000;
 
 
 // The NCM function: NTBs of 2048 bytes each way (the minimum the spec allows), three frames queued for the host and two received frames
-// waiting for the responder. Each queued frame costs 1517 bytes of RAM, so the depths are the largest that keep the image within 20 KB
-// (the README has the figures). A burst of replies beyond the queue is refused and counted as txRefused.
+// waiting for the responder. Each queued frame costs 1517 bytes of RAM. The receive view is not copied, so the image keeps no second
+// 1514-byte frame buffer; the README has the figures. A burst of replies beyond the queue is refused and counted as txRefused.
 using NetworkNcm = NcmFunction<2048, 2048, 3, 2>;
 
 
@@ -43,14 +44,13 @@ static DemoNetwork::NetworkCounters counters;
 static uint32 txRefused = 0;
 
 
-// One frame in each direction. The responder reads rxFrame and writes replyFrame; the NCM function copies both, so the buffers are reused
-// on every frame.
-static std::array<uint8, DemoNetwork::EthernetMaxFrameSize> rxFrame{};
+// The reply frame. The link lends the received frame in its own buffer, so the responder reads it and writes the answer here; the
+// NCM function copies the answer into its send queue, so this buffer is reused on every frame.
 static std::array<uint8, DemoNetwork::EthernetMaxFrameSize> replyFrame{};
 
 
 // Reads the unique ID once and derives from it the serial number, the host's MAC (the string the host shows for its own adapter) and the
-// device's MAC. The same bytes give the same values after a reboot.
+// device's MAC, which the link reports. The same bytes give the same values after a reboot.
 static ResultStatus SetIdentity() {
 	std::array<uint8, BSP::UniqueIdSize> uniqueId{};
 	BSP::ReadUniqueId(uniqueId);
@@ -66,8 +66,8 @@ static ResultStatus SetIdentity() {
 	}
 
 	std::array<uint8, 6> hostMac{};
-	std::array<uint8, 6> deviceMac{};
-	DemoProducts::NetworkMacsFromUniqueId(uniqueId.data(), hostMac.data(), deviceMac.data());
+	MacAddress deviceMac{};
+	DemoProducts::NetworkMacsFromUniqueId(uniqueId.data(), hostMac.data(), deviceMac.bytes);
 	status = MakeUSBHexStringDescriptor(hostMac, macDescriptor);
 	if (status != ResultStatus::ok) {
 		return status;
@@ -78,28 +78,39 @@ static ResultStatus SetIdentity() {
 		return status;
 	}
 
-	identity.mac = deviceMac;
+	status = ncmFunction.SetMacAddress(deviceMac);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	identity.mac = ncmFunction.GetMacAddress();
 	identity.address = DemoProducts::NetworkDeviceAddress;
 	identity.leasedAddress = DemoProducts::NetworkLeasedAddress;
 	return ResultStatus::ok;
 }
 
 
-// Takes every frame the host has sent, answers it when it is one the device answers, and queues the answer. The loop ends when the
-// receive queue is empty; the NCM function refills it only in Process(), so the loop cannot run on without end.
+// Takes every frame the link has received, answers it when it is one the device answers, and queues the answer. The receive view is
+// given back before the answer is queued, because the link lends its own buffer and the answer is built in replyFrame. The loop ends
+// when no frame waits; the NCM function refills it only in Process(), so the loop cannot run on without end.
 static void PumpNetwork() {
-	while (ncmFunction.NextFrameLength() != 0) {
-		uint16 length = ncmFunction.ReceiveFrame(rxFrame);
-		if (length == 0) {
+	EthernetLink& link = ncmFunction;
+	while (true) {
+		std::span<const uint8> frame = link.PeekFrame();
+		if (frame.empty()) {
 			break;
 		}
 
-		std::size_t replyLength = DemoNetwork::AnswerFrame(std::span<const uint8>(rxFrame).first(length), replyFrame, identity, counters);
+		std::size_t replyLength = DemoNetwork::AnswerFrame(frame, replyFrame, identity, counters);
+		if (link.ReleaseFrame(frame) != ResultStatus::ok) {
+			break;
+		}
+
 		if (replyLength == 0) {
 			continue;
 		}
 
-		if (ncmFunction.SendFrame(std::span<const uint8>(replyFrame).first(replyLength)) != ResultStatus::ok) {
+		if (link.SendFrame(std::span<const uint8>(replyFrame).first(replyLength)) != ResultStatus::ok) {
 			txRefused++;
 		}
 	}
