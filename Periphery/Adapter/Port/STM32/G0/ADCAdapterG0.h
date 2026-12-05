@@ -159,8 +159,19 @@ public:
 	}
 
 
-	virtual void AbortSampling() override {
+	virtual ResultStatus SetSamplingEvent(bool enable) override {
+		if (enable) {
+			LL_ADC_EnableIT_EOSMP(adcHandle);
+		} else {
+			LL_ADC_DisableIT_EOSMP(adcHandle);
+		}
+		return ResultStatus::ok;
+	}
 
+
+	virtual void AbortSampling() override {
+		LL_ADC_DisableIT_EOSMP(adcHandle);
+		LL_ADC_ClearFlag_EOSMP(adcHandle);
 		state = ResultStatus::ready;
 	}
 
@@ -256,7 +267,7 @@ protected:
 			return;
 		}
 
-		CallInterrupt(Irq::Sampling);
+		CallInterrupt(Irq::Sampling, 0);
 
 		LL_ADC_ClearFlag_EOSMP(adcHandle);
 	}

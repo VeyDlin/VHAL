@@ -78,6 +78,13 @@ public:
 	}
 
 
+	// The F4 has no end-of-sampling flag or interrupt: RM0383 section 11.12.1 lists the ADC_SR bits, and Table 44 lists the
+	// interrupts, and neither has one. So the sampling event is refused.
+	virtual ResultStatus SetSamplingEvent(bool) override {
+		return ResultStatus::notSupported;
+	}
+
+
 	virtual void AbortSampling() override { }
 
 	virtual void AbortConfigurationReady() override { }

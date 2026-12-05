@@ -22,7 +22,7 @@ The external trigger uses the injected JEXTSEL codes of RM0440 Table 167 (ADC1/2
 
 ## Analog Watchdog
 
-`SetWatchdog(WatchdogParameters)` has three watchdogs, numbered 1 to 3 (RM0440, section 21.7). `DisableWatchdog(number)` turns one off, and `AbortWatchDog()` turns all three off.
+`SetWatchdog(WatchdogParameters)` has three watchdogs, numbered 1 to 3 (RM0440, section 21.4.28). `DisableWatchdog(number)` turns one off, and `AbortWatchDog()` turns all three off.
 
 - Watchdog 1 compares 12-bit data and guards one channel (`CFGR` `AWD1CH`, with `AWD1SGL` set) or all regular channels (`AWD1SGL` cleared). Its thresholds are `TR1`: HT in bits 27:16 and LT in bits 11:0.
 - Watchdogs 2 and 3 compare 8-bit data (RM0440 Table 173). Their thresholds are `TR2` and `TR3`: HT in bits 23:16 and LT in bits 7:0, so both are at most `0xFF`. They take a bit per channel in `AWD2CR` and `AWD3CR`; all channels set the mask of the 19 channels (bits 18:0).
@@ -31,6 +31,10 @@ The external trigger uses the injected JEXTSEL codes of RM0440 Table 167 (ADC1/2
 `SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`.
 
 The default `high` of `WatchdogParameters` is `0xFFFF`, which is above both limits, so it is refused on every watchdog. Set `high` explicitly.
+
+## Sampling Interrupt
+
+`SetSamplingEvent(true)` sets EOSMPIE, the end-of-sampling interrupt enable (RM0440 section 21.4.23). The flag is set at the end of each regular sampling phase, and the interrupt calls `onInterrupt(Irq::Sampling, 0)` and clears the flag. `SetSamplingEvent(false)` clears the enable. `AbortSampling()` clears the enable and the flag.
 
 ## Refused
 

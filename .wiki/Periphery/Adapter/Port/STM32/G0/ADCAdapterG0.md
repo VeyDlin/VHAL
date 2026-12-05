@@ -60,6 +60,10 @@ The G0 ADC has no injected group in hardware: RM0444 Rev 6, section 15, lists on
 
 The default `high` of `WatchdogParameters` is `0xFFFF`, which is above 12 bits, so it is refused. Set `high` explicitly.
 
+## Sampling Interrupt
+
+`SetSamplingEvent(true)` sets EOSMPIE, the end-of-sampling interrupt enable (RM0444 section 15.4.4). The flag is set at the end of each sampling phase, and the interrupt calls `onInterrupt(Irq::Sampling, 0)` and clears the flag. `SetSamplingEvent(false)` clears the enable. `AbortSampling()` clears the enable and the flag.
+
 ## Completion and Errors
 
 The DMA completion calls `onInterrupt(Irq::Conversion)`. A DMA error calls `onError` with `Error::Overrun`. The overrun interrupt is enabled in DMA mode too, so an overrun of the conversions calls `onError` with `Error::Overrun` as well.

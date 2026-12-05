@@ -246,6 +246,12 @@ public:
 	}
 
 
+	// Enables or disables the end-of-sampling interrupt. The interrupt calls onInterrupt(Irq::Sampling, 0).
+	virtual ResultStatus SetSamplingEvent(bool) {
+		return ResultStatus::notSupported;
+	}
+
+
 
 
 	// TODO: [VHAL] [ADC] [ADAPTER] [ADD SUPPORT] ConfigCommonSampling()

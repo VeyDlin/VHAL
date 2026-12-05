@@ -156,7 +156,7 @@ public:
 
 
 
-	// The analog watchdogs 1 to 3 (RM0440 section 21.7). Watchdog 1 compares 12-bit data and guards one channel (CFGR AWD1CH,
+	// The analog watchdogs 1 to 3 (RM0440 section 21.4.28). Watchdog 1 compares 12-bit data and guards one channel (CFGR AWD1CH,
 	// with AWD1SGL set) or all regular channels. Watchdogs 2 and 3 compare 8-bit data, and take a bit per channel in AWD2CR and
 	// AWD3CR, so all channels is the mask of the 19 channels. Thresholds are written as HT in bits 27:16 and LT in bits 11:0 of
 	// TR1, and as HT in bits 23:16 and LT in bits 7:0 of TR2 and TR3. At a lower resolution the low bits of a watchdog 1
@@ -228,6 +228,7 @@ public:
 
 
 	virtual inline void IrqHandler() override {
+		EndSamplingInterrupt();
 		ConversionInterrupt();
 		InjectedInterrupt();
 		WatchDogInterrupt();
@@ -259,8 +260,19 @@ public:
 	}
 
 
+	virtual ResultStatus SetSamplingEvent(bool enable) override {
+		if (enable) {
+			LL_ADC_EnableIT_EOSMP(adcHandle);
+		} else {
+			LL_ADC_DisableIT_EOSMP(adcHandle);
+		}
+		return ResultStatus::ok;
+	}
+
+
 	virtual void AbortSampling() override {
-		// TODO: [VHAL] [ADC] [G4] [ADD SUPPORT]
+		LL_ADC_DisableIT_EOSMP(adcHandle);
+		LL_ADC_ClearFlag_EOSMP(adcHandle);
 	}
 
 	virtual void AbortConfigurationReady() override {
@@ -408,6 +420,18 @@ protected:
 	}
 
 
+
+
+
+	// The end-of-sampling flag calls onInterrupt(Irq::Sampling, 0) when its interrupt is enabled. The flag is cleared first.
+	inline void EndSamplingInterrupt() {
+		if (!LL_ADC_IsActiveFlag_EOSMP(adcHandle) || !LL_ADC_IsEnabledIT_EOSMP(adcHandle)) {
+			return;
+		}
+		LL_ADC_ClearFlag_EOSMP(adcHandle);
+
+		CallInterrupt(Irq::Sampling, 0);
+	}
 
 
 

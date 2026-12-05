@@ -260,6 +260,57 @@ void TestAbortWatchDogDisablesAllThree() {
 }
 
 
+// Enabling the sampling event sets the end-of-sampling interrupt, and disabling it clears the interrupt (RM0444 section 15.4.4).
+void TestSetSamplingEventEnablesAndDisablesInterrupt() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+	EXPECT((regs.IER & ADC_IER_EOSMPIE) != 0U);
+
+	EXPECT(adapter.SetSamplingEvent(false) == ResultStatus::ok);
+	EXPECT((regs.IER & ADC_IER_EOSMPIE) == 0U);
+}
+
+
+
+// The end-of-sampling interrupt calls onInterrupt with Irq::Sampling and channel 0, and clears the flag.
+void TestSamplingInterruptReportsSampling() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+	int calls = 0;
+	ADCAdapterG0::Irq seenIrq = ADCAdapterG0::Irq::Conversion;
+	uint8 seenChannel = 0xFF;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+	});
+
+	regs.ISR |= ADC_ISR_EOSMP;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterG0::Irq::Sampling);
+	EXPECT(seenChannel == 0);
+	EXPECT((regs.ISR & ADC_ISR_EOSMP) == 0U);
+}
+
+
+
+// AbortSampling turns the end-of-sampling interrupt off, so a later flag does not call the callback.
+void TestAbortSamplingDisablesInterrupt() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+
+	adapter.AbortSampling();
+	EXPECT((regs.IER & ADC_IER_EOSMPIE) == 0U);
+}
+
+
+
 } // namespace
 
 
@@ -276,6 +327,9 @@ int main() {
 	TestWatchdogInterruptReportsNumber();
 	TestDisableWatchdogTwoLeavesOthers();
 	TestAbortWatchDogDisablesAllThree();
+	TestSetSamplingEventEnablesAndDisablesInterrupt();
+	TestSamplingInterruptReportsSampling();
+	TestAbortSamplingDisablesInterrupt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

@@ -214,7 +214,7 @@ public:
 
 
 
-// Watchdogs 1 to 3 exist on the G4 (RM0440 section 21.7). Number 0 and 4 are refused by both set and disable.
+// Watchdogs 1 to 3 exist on the G4 (RM0440 section 21.4.28). Number 0 and 4 are refused by both set and disable.
 void TestWatchdogRefusesNumberOutsideThree() {
 	ResetCase();
 	ADCAdapterG4 adapter(&regs);
@@ -259,7 +259,7 @@ void TestWatchdogOneRefusesThresholdAboveTwelveBits() {
 
 
 
-// Watchdogs 2 and 3 compare 8-bit data (RM0440 section 21.7), so a threshold above 0xFF is refused, and the default high of
+// Watchdogs 2 and 3 compare 8-bit data (RM0440 Table 174), so a threshold above 0xFF is refused, and the default high of
 // 0xFFFF is one of them. The 8-bit high goes to bits 23:16 of TR2 and the low to bits 7:0.
 void TestWatchdogTwoRefusesThresholdAboveEightBits() {
 	ResetCase();
@@ -462,6 +462,57 @@ void TestAbortWatchDogDisablesAllThree() {
 }
 
 
+// Enabling the sampling event sets the end-of-sampling interrupt, and disabling it clears the interrupt (RM0440 section 21.4.23).
+void TestSetSamplingEventEnablesAndDisablesInterrupt() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+	EXPECT((regs.IER & ADC_IER_EOSMPIE) != 0U);
+
+	EXPECT(adapter.SetSamplingEvent(false) == ResultStatus::ok);
+	EXPECT((regs.IER & ADC_IER_EOSMPIE) == 0U);
+}
+
+
+
+// The end-of-sampling interrupt calls onInterrupt with Irq::Sampling and channel 0, and clears the flag.
+void TestSamplingInterruptReportsSampling() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+	int calls = 0;
+	ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
+	uint8 seenChannel = 0xFF;
+	adapter.SetOnInterrupt([&](ADCAdapterG4::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+	});
+
+	regs.ISR |= ADC_ISR_EOSMP;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterG4::Irq::Sampling);
+	EXPECT(seenChannel == 0);
+	EXPECT((regs.ISR & ADC_ISR_EOSMP) == 0U);
+}
+
+
+
+// AbortSampling turns the end-of-sampling interrupt off.
+void TestAbortSamplingDisablesInterrupt() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+
+	adapter.AbortSampling();
+	EXPECT((regs.IER & ADC_IER_EOSMPIE) == 0U);
+}
+
+
+
 } // namespace
 
 
@@ -489,6 +540,9 @@ int main() {
 	TestWatchdogInterruptReportsNumber();
 	TestDisableWatchdogTwoLeavesOthers();
 	TestAbortWatchDogDisablesAllThree();
+	TestSetSamplingEventEnablesAndDisablesInterrupt();
+	TestSamplingInterruptReportsSampling();
+	TestAbortSamplingDisablesInterrupt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

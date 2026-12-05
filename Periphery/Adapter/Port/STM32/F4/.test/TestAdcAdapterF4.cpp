@@ -454,6 +454,19 @@ void TestAbortWatchDogClearsEnableAndInterrupt() {
 
 
 
+
+
+// The F4 has no end-of-sampling flag or interrupt (RM0383 section 11.12.1 and Table 44), so the sampling event is refused.
+void TestSetSamplingEventRefusedOnF4() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::notSupported);
+	EXPECT(adapter.SetSamplingEvent(false) == ResultStatus::notSupported);
+}
+
+
+
 } // namespace
 
 
@@ -484,6 +497,7 @@ int main() {
 	TestWatchdogInterruptReportsNumber();
 	TestDisableWatchdogClearsEnableAndInterrupt();
 	TestAbortWatchDogClearsEnableAndInterrupt();
+	TestSetSamplingEventRefusedOnF4();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

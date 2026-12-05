@@ -63,5 +63,6 @@ The F4 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 ## Not supported
 
 - Calibration: `Calibration()` returns `notSupported`.
-- Sampling and configuration-ready interrupts: `AbortSampling()` and `AbortConfigurationReady()` do nothing.
+- Sampling event: `SetSamplingEvent()` returns `notSupported`. The F4 has no end-of-sampling flag or interrupt (RM0383 section 11.12.1 lists the ADC_SR bits, and Table 44 lists the interrupts). `AbortSampling()` does nothing.
+- Configuration-ready interrupt: `AbortConfigurationReady()` does nothing.
 - DMA. The asynchronous read is interrupt-driven, one result per interrupt.

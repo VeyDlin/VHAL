@@ -76,6 +76,7 @@ struct InjecteChannel {
 | `ReadInjectedGroup(std::span<uint16> out)` | `ResultStatus` | Start the group, wait for its end, and copy each rank into `out` |
 | `SetWatchdog(const WatchdogParameters&)` | `ResultStatus` | Thresholds and channels of one analog watchdog; enables it and its interrupt (`notSupported` in the base) |
 | `DisableWatchdog(uint8 number)` | `ResultStatus` | Disables one analog watchdog and its interrupt (`notSupported` in the base) |
+| `SetSamplingEvent(bool enable)` | `ResultStatus` | Enables or disables the end-of-sampling interrupt, which calls `onInterrupt(Irq::Sampling, 0)` (`notSupported` in the base) |
 | `Read<DataType>()` | `Result<DataType>` | Synchronous single conversion |
 | `ReadArray<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Synchronous multi-channel read |
 | `ReadAsync<DataType>(DataType& data)` | `ResultStatus` | Start async conversion |
