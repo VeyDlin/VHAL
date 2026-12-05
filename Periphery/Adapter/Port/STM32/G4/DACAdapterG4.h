@@ -202,6 +202,11 @@ protected:
 private:
 	// The DMA must carry the request of this channel, move 16-bit items in the memory-to-peripheral direction.
 	ResultStatus CheckDma() const {
+		// A continuous output repeats the buffer, so the DMA must be circular. A normal transfer stops after one pass.
+		if (!dma->GetParameters().circularMode) {
+			return ResultStatus::invalidParameter;
+		}
+
 		return dma->CheckPeripheral(
 			DmaRequest(),
 			ADMA::Direction::MemoryToPeripheral,

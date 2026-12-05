@@ -55,13 +55,14 @@ uint32 AddressOf(const void *address) {
 }
 
 
-// A DMA with the DAC request, channel 7, and the given direction and width. The stream is the one the test constructs the
-// adapter with.
+// A circular DMA with the DAC request, channel 7, and the given direction and width. The stream is the one the test
+// constructs the adapter with.
 void ConfigureDma(ADMA &dma, ADMA::Direction direction, ADMA::DataWidth width) {
 	ADMA::Parameters params;
 	params.peripheral = ADMA::Peripheral::Channel7;
 	params.direction = direction;
 	params.addressMode = ADMA::AddressMode::IncrementingToFixed;
+	params.circularMode = true;
 	params.dataWidth = width;
 
 	EXPECT(dma.SetParameters(params) == ResultStatus::ok);
@@ -362,6 +363,29 @@ void TestContinuousRefusesPeripheralIncrement() {
 
 
 
+// A normal (not circular) DMA stops after one pass of the buffer, so a continuous output on it is refused and nothing starts.
+void TestContinuousRefusesNormalDma() {
+	ResetCase();
+	DACAdapterF4 adapter(&regs, 1);
+	SetTimer6Trigger(adapter);
+	uint16 samples[4] = { 1, 2, 3, 4 };
+	ADMA dma(DMA1, 5);
+	ADMA::Parameters params;
+	params.peripheral = ADMA::Peripheral::Channel7;
+	params.direction = ADMA::Direction::MemoryToPeripheral;
+	params.addressMode = ADMA::AddressMode::IncrementingToFixed;
+	params.circularMode = false;
+	params.dataWidth = ADMA::DataWidth::B16;
+	EXPECT(dma.SetParameters(params) == ResultStatus::ok);
+	adapter.SetDMA(&dma);
+
+	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::invalidParameter);
+	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
+	EXPECT((regs.CR & DAC_CR_DMAEN1) == 0);
+}
+
+
+
 // A second start while the stream runs is busy, and the running transfer keeps its settings.
 void TestContinuousWhileRunningIsBusy() {
 	ResetCase();
@@ -443,6 +467,7 @@ int main() {
 	TestContinuousRefusesBadCount();
 	TestContinuousRefusesSoftwareTrigger();
 	TestContinuousRefusesPeripheralIncrement();
+	TestContinuousRefusesNormalDma();
 	TestContinuousWhileRunningIsBusy();
 	TestStopDmaStopsStreamAndRequest();
 	TestUnderrunIsReportedPerChannel();

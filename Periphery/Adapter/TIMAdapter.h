@@ -257,21 +257,23 @@ public:
 
 
 
+	// Each entry is stored at the index of its channel, so the getters read it back by channel whatever the list order.
 	virtual ResultStatus ConfigOutputCompareParameters(const std::initializer_list<OutputCompareParameters>& list) {
-		uint8 i = 0;
 		for(auto &channel : list) {
-			outputCompareParameters[i++] = channel;
-			SystemAssert(i <= maxChannels);
+			uint8 index = GetChannelIndex(channel.channel);
+			SystemAssert(index < maxChannels);
+			outputCompareParameters[index] = channel;
 		}
 	    return OutputCompareInitialization(list);
 	}
 
 
+	// Each entry is stored at the index of its channel, so the getters read it back by channel whatever the list order.
 	virtual ResultStatus ConfigInputCaptureParameters(const std::initializer_list<InputCaptureParameters>& list) {
-		uint8 i = 0;
 		for(auto &channel : list) {
-			inputCaptureParameters[i++] = channel;
-			SystemAssert(i <= maxChannels);
+			uint8 index = GetChannelIndex(channel.channel);
+			SystemAssert(index < maxChannels);
+			inputCaptureParameters[index] = channel;
 		}
 	    return InputCaptureInitialization(list);
 	}
