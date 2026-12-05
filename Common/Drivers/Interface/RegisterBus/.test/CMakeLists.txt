@@ -27,3 +27,5 @@ vhal_fail(
     shim
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)
