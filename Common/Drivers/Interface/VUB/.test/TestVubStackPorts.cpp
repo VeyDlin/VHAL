@@ -794,6 +794,60 @@ void TestBroadcastIsDeliveredAndCopiedToEveryOtherPort() {
 }
 
 
+// A mask packet whose value matches this node (value 0x00, mask 0xF0 at node 0x01) is matched by the mask rule only: it is delivered
+// once with the mask reach and forwarded to every port but the arrival one, its count lowered by one (row 7, decision 6).
+void TestMaskIsDeliveredAndForwarded() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	testNowUs = 1000;
+	const std::array<uint8, 6> mask{0x01, 0x04, 0x00, 0x02, 0xF0, 0x55};
+	SIM_EXPECT(ports.first.b.Send(mask) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	PortsSink atFirst;
+	PortsSink atSecond;
+	stack.Process();
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+
+	SIM_EXPECT(portsDelivered == 1);
+	SIM_EXPECT(portsLastReach == VUB::Reach::mask);
+	SIM_EXPECT(portsLastPayload == 0x55);
+	const std::array<uint8, 6> forwarded{0x01, 0x03, 0x00, 0x02, 0xF0, 0x55};
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(IsOnePacket(atSecond, forwarded));
+}
+
+
+// A mask that does not match this node is forwarded to every port but the arrival one, and nothing is delivered: node 0x01 against
+// value 0x40 under mask 0xF0 matches nothing here (row 8).
+void TestMaskThatDoesNotMatchIsForwardedOnly() {
+	ResetPortsState();
+	PortLinkPair ports;
+	PortsStack stack(ports.first.a, ports.second.a);
+	SIM_EXPECT(stack.SetAddress(VUB::Node<1>{{0x01}}) == ResultStatus::ok);
+
+	testNowUs = 1000;
+	const std::array<uint8, 6> mask{0x01, 0x04, 0x40, 0x02, 0xF0, 0x66};
+	SIM_EXPECT(ports.first.b.Send(mask) == ResultStatus::ok);
+	PortsFeed firstFeed{stack, 0};
+	ports.first.DeliverToA(firstFeed);
+	PortsSink atFirst;
+	PortsSink atSecond;
+	stack.Process();
+	ports.first.DeliverToB(atFirst);
+	ports.second.DeliverToB(atSecond);
+
+	SIM_EXPECT(portsDelivered == 0);
+	const std::array<uint8, 6> forwarded{0x01, 0x03, 0x40, 0x02, 0xF0, 0x66};
+	SIM_EXPECT(atFirst.packetCount == 0);
+	SIM_EXPECT(IsOnePacket(atSecond, forwarded));
+}
+
+
 // An own packet to a learned peer leaves on the route's port only: the header is the destination, then this node, with the count of an
 // own packet (TtlStart 4), and nothing goes out on port 0 (4.4, the route port up).
 void TestOwnPacketToALearnedPeerLeavesOnItsPort() {
@@ -841,6 +895,8 @@ int main() {
 	TestThePortsTakeTurnsToSend();
 	TestUnknownUnicastSkipsTheArrivalPort();
 	TestBroadcastIsDeliveredAndCopiedToEveryOtherPort();
+	TestMaskIsDeliveredAndForwarded();
+	TestMaskThatDoesNotMatchIsForwardedOnly();
 	TestOwnPacketToALearnedPeerLeavesOnItsPort();
 	return SimFinish("TestVubStackPorts");
 }
