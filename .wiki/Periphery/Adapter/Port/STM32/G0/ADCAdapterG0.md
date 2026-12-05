@@ -41,6 +41,8 @@ The adapter does not set the DMAMUX request or the widths. The application confi
 | `ReadByteArrayAsync()` while a read runs | `busy` |
 | `InjectedInitialization()`, `SetInjectedChannel()` | `notSupported` |
 
+The G0 ADC has no injected group in hardware: RM0444 Rev 6, section 15, lists only the regular sequencer. So `notSupported` is the hardware limit, not a missing port.
+
 ## Completion and Errors
 
 The DMA completion calls `onInterrupt(Irq::Conversion)`. A DMA error calls `onError` with `Error::Overrun`. The overrun interrupt is enabled in DMA mode too, so an overrun of the conversions calls `onError` with `Error::Overrun` as well.

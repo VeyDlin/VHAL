@@ -388,6 +388,7 @@ protected:
 
 
 
+	// The G0 ADC has no injected group: RM0444 Rev 6, section 15, lists only the regular sequencer.
 	virtual ResultStatus InjectedInitialization(uint8) override {
 		return ResultStatus::notSupported;
 	}
@@ -530,6 +531,7 @@ protected:
 
 
 
+	// The G0 ADC has no injected group in hardware (RM0444 Rev 6, section 15), so this is not a missing port.
 	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &, uint8) override {
 		return { ResultStatus::notSupported };
 	}
