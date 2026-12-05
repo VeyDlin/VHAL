@@ -1,0 +1,287 @@
+#include <VHAL.h>
+#include <Stm32G0AdcSim.h>
+#include <Adapter/Port/STM32/G0/ADCAdapterG0.h>
+#include <cstdio>
+
+
+// Host tests for the G0 ADC adapter. The register model is in shim/Stm32G0AdcSim.h.
+
+
+namespace {
+
+
+int failureCount = 0;
+
+ADC_TypeDef regs;
+
+
+void Expect(bool condition, const char* expression, int line) {
+	if (!condition) {
+		failureCount++;
+		std::fprintf(stderr, "TestAdcAdapterG0.cpp:%d: check failed: %s\n", line, expression);
+	}
+}
+
+
+#define EXPECT(condition) Expect((condition), #condition, __LINE__)
+
+
+void ResetCase() {
+	regs = ADC_TypeDef();
+}
+
+
+// The adapter with a chosen resolution. The resolution is protected in the adapter, so the test sets it through this subclass.
+class ResolutionAdapter : public ADCAdapterG0 {
+public:
+	ResolutionAdapter(ADC_TypeDef *adc, Resolution resolutionValue): ADCAdapterG0(adc) {
+		parameters.resolution = resolutionValue;
+	}
+};
+
+
+
+// The G0 has three analog watchdogs: 0 and 4 are refused.
+void TestWatchdogRefusesNumberOutsideThree() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.high = 0xE00;
+
+	parameters.number = 0;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	parameters.number = 4;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(adapter.DisableWatchdog(4) == ResultStatus::invalidParameter);
+}
+
+
+
+// A low threshold above the high threshold is refused.
+void TestWatchdogRefusesLowAboveHigh() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.low = 0x800;
+	parameters.high = 0x100;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+}
+
+
+
+// The thresholds are 12 bits (RM0444 section 15.7), so 0x1000 cannot be held and is refused on every watchdog.
+void TestWatchdogRefusesThresholdAboveTwelveBits() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.high = 0x1000;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.AWD2TR == 0U);
+}
+
+
+
+// At 8-bit resolution the comparison uses the top 8 bits, so the four low bits of each threshold must be zero (RM0444 Table 77).
+// A threshold with a low bit set is refused rather than rounded; 12-bit resolution accepts it.
+void TestWatchdogRefusesInexactThresholdAtEightBits() {
+	ResetCase();
+	ResolutionAdapter eight(&regs, ADCAdapterG0::Resolution::B8);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.high = 0x1F1;
+
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	parameters.high = 0x1F0;
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::ok);
+
+	ResetCase();
+	ResolutionAdapter twelve(&regs, ADCAdapterG0::Resolution::B12);
+	parameters.high = 0x1F1;
+	EXPECT(twelve.SetWatchdog(parameters) == ResultStatus::ok);
+}
+
+
+
+// Watchdog 1 on one channel: HT in AWD1TR bits 27:16, LT in bits 11:0, the channel in CFGR1 AWD1CH, the single-channel bit set,
+// and the watchdog and its interrupt enabled.
+void TestWatchdogOneSetsThresholdsAndSingleChannel() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.channel = 5;
+	parameters.low = 0x100;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(((regs.AWD1TR >> 16) & 0xFFFU) == 0xE00U);
+	EXPECT((regs.AWD1TR & 0xFFFU) == 0x100U);
+	EXPECT(((regs.CFGR1 >> 26) & 0x1FU) == 5U);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1SGL) != 0U);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) != 0U);
+	EXPECT((regs.IER & ADC_IER_AWD1IE) != 0U);
+}
+
+
+
+// Watchdog 1 on all channels: the single-channel bit is cleared.
+void TestWatchdogOneAllChannelsClearsSingleChannelBit() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1SGL) == 0U);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) != 0U);
+}
+
+
+
+// Watchdog 2 takes a channel bitmask in AWD2CR: channel 3 sets bit 3 only, and the thresholds go to AWD2TR.
+void TestWatchdogTwoChannelIsOneBitOfMask() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.channel = 3;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.AWD2CR == (1U << 3));
+	EXPECT(((regs.AWD2TR >> 16) & 0xFFFU) == 0xE00U);
+	EXPECT((regs.IER & ADC_IER_AWD2IE) != 0U);
+}
+
+
+
+// Watchdog 3 with all channels sets the mask of the 19 channels.
+void TestWatchdogThreeAllChannelsSetsFullMask() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.number = 3;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.AWD3CR == 0x7FFFFU);
+	EXPECT((regs.IER & ADC_IER_AWD3IE) != 0U);
+}
+
+
+
+// The channel of watchdogs 1 to 3 is 0 to 18; channel 19 is refused.
+void TestWatchdogRefusesChannelAboveEighteen() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.channel = 19;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	parameters.number = 1;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.AWD2CR == 0U);
+}
+
+
+
+// The watchdog 2 interrupt calls onInterrupt with its number.
+void TestWatchdogInterruptReportsNumber() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	int calls = 0;
+	uint8 seenChannel = 0xFF;
+	ADCAdapterG0::Irq seenIrq = ADCAdapterG0::Irq::Conversion;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+	});
+
+	regs.ISR |= ADC_ISR_AWD2;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterG0::Irq::Watchdog);
+	EXPECT(seenChannel == 2);
+	EXPECT((regs.ISR & ADC_ISR_AWD2) == 0U);
+}
+
+
+
+// DisableWatchdog turns off the chosen watchdog and its interrupt, and leaves the others as they were.
+void TestDisableWatchdogTwoLeavesOthers() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+	parameters.number = 1;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	parameters.number = 2;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	EXPECT(adapter.DisableWatchdog(2) == ResultStatus::ok);
+	EXPECT(regs.AWD2CR == 0U);
+	EXPECT((regs.IER & ADC_IER_AWD2IE) == 0U);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) != 0U);
+	EXPECT((regs.IER & ADC_IER_AWD1IE) != 0U);
+}
+
+
+
+// AbortWatchDog turns all three watchdogs and their interrupts off.
+void TestAbortWatchDogDisablesAllThree() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+	for (uint8 number = 1; number <= 3; number++) {
+		parameters.number = number;
+		EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	}
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) == 0U);
+	EXPECT(regs.AWD2CR == 0U);
+	EXPECT(regs.AWD3CR == 0U);
+	EXPECT((regs.IER & (ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE)) == 0U);
+}
+
+
+} // namespace
+
+
+int main() {
+	TestWatchdogRefusesNumberOutsideThree();
+	TestWatchdogRefusesLowAboveHigh();
+	TestWatchdogRefusesThresholdAboveTwelveBits();
+	TestWatchdogRefusesInexactThresholdAtEightBits();
+	TestWatchdogOneSetsThresholdsAndSingleChannel();
+	TestWatchdogOneAllChannelsClearsSingleChannelBit();
+	TestWatchdogTwoChannelIsOneBitOfMask();
+	TestWatchdogThreeAllChannelsSetsFullMask();
+	TestWatchdogRefusesChannelAboveEighteen();
+	TestWatchdogInterruptReportsNumber();
+	TestDisableWatchdogTwoLeavesOthers();
+	TestAbortWatchDogDisablesAllThree();
+
+	if (failureCount != 0) {
+		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
+		return 1;
+	}
+
+	std::printf("all G0 ADC checks passed\n");
+	return 0;
+}

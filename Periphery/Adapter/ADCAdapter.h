@@ -321,6 +321,18 @@ protected:
 	}
 
 
+	// The low bits of an analog watchdog threshold that must be zero at this resolution. The comparison is on the left-aligned
+	// 12-bit data, so a lower resolution leaves the low 12 - n bits of the data at zero (RM0444 Table 77).
+	virtual inline uint16 WatchdogLowBitsMask() {
+		switch (parameters.resolution) {
+			case Resolution::B6: return 0x3F;
+			case Resolution::B8: return 0x0F;
+			case Resolution::B10: return 0x03;
+			default: return 0;
+		}
+	}
+
+
 	virtual inline uint8 GetResolutionByte() {
 		return static_cast<uint8>(parameters.resolution) > 8 ? 2 : 1;
 	}

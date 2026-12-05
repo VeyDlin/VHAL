@@ -40,8 +40,25 @@ The adapter does not set the DMAMUX request or the widths. The application confi
 | 6 or 8-bit resolution with left alignment and a DMA attached | `invalidParameter` |
 | `ReadByteArrayAsync()` while a read runs | `busy` |
 | `InjectedInitialization()`, `SetInjectedChannel()` | `notSupported` |
+| `SetWatchdog()` with a number outside 1 to 3, or a channel above 18 unless `allChannels` | `invalidParameter` |
+| `SetWatchdog()` with `low` above `high`, or a threshold above 12 bits | `invalidParameter` |
+| `SetWatchdog()` with a threshold whose low bits are not zero at the resolution | `invalidParameter` |
+| `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
 The G0 ADC has no injected group in hardware: RM0444 Rev 6, section 15, lists only the regular sequencer. So `notSupported` is the hardware limit, not a missing port.
+
+## Analog Watchdog
+
+`SetWatchdog(WatchdogParameters)` has three watchdogs, numbered 1 to 3 (RM0444 Rev 6, section 15.7). `DisableWatchdog(number)` turns one off, and `AbortWatchDog()` turns all three off.
+
+- Watchdog 1 guards one channel (`CFGR1` `AWD1CH`, with `AWD1SGL` set) or all regular channels (`AWD1SGL` cleared).
+- Watchdogs 2 and 3 take a bit per channel in `AWD2CR` and `AWD3CR`: one channel sets one bit, all channels set the mask of the 19 channels (bits 18:0).
+- The thresholds are 12 bits: `high` goes to HT in bits 27:16 and `low` to LT in bits 11:0 of `AWDxTR`.
+- At 6, 8 or 10-bit resolution the comparison is on the left-aligned 12-bit data, so the low 12 minus the resolution bits of each threshold must be zero. A threshold that is not exact is refused, never rounded.
+
+`SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`, so the callback knows which watchdog fired.
+
+The default `high` of `WatchdogParameters` is `0xFFFF`, which is above 12 bits, so it is refused. Set `high` explicitly.
 
 ## Completion and Errors
 

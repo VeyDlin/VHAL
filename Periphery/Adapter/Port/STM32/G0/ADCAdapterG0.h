@@ -10,6 +10,8 @@ using AADC = class ADCAdapterG0;
 class ADCAdapterG0: public ADCAdapter<ADC_TypeDef, ADMA> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
+	constexpr static uint16 watchdogThresholdMax = 0xFFF;
+	constexpr static uint32 allChannelsMask = 0x7FFFF;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
 
 
@@ -57,6 +59,73 @@ public:
 	}
 
 
+	// The analog watchdogs 1 to 3 (RM0444 section 15.7). Watchdog 1 guards one channel (CFGR1 AWD1CH, with AWD1SGL set) or all
+	// regular channels. Watchdogs 2 and 3 take a bit per channel in AWD2CR and AWD3CR, so one channel is one bit and all
+	// channels is the mask of the 19 channels. The thresholds are 12 bits (AWDxTR: HT in bits 27:16, LT in bits 11:0), and at a
+	// lower resolution their low bits must be zero, so a threshold that would be rounded is refused.
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if (val.number < 1 || val.number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (val.low > val.high || val.high > watchdogThresholdMax) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if ((val.low & WatchdogLowBitsMask()) != 0 || (val.high & WatchdogLowBitsMask()) != 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!val.allChannels && val.channel > 18) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 thresholds = (static_cast<uint32>(val.high) << 16) | static_cast<uint32>(val.low);
+
+		if (val.number == 1) {
+			adcHandle->AWD1TR = thresholds;
+
+			uint32 cfgr1 = adcHandle->CFGR1 & ~(ADC_CFGR1_AWD1EN | ADC_CFGR1_AWD1SGL | ADC_CFGR1_AWD1CH);
+			cfgr1 |= ADC_CFGR1_AWD1EN;
+			if (!val.allChannels) {
+				cfgr1 |= ADC_CFGR1_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR1_AWD1CH_Pos);
+			}
+			adcHandle->CFGR1 = cfgr1;
+
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			LL_ADC_EnableIT_AWD1(adcHandle);
+		} else if (val.number == 2) {
+			adcHandle->AWD2TR = thresholds;
+			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			LL_ADC_EnableIT_AWD2(adcHandle);
+		} else {
+			adcHandle->AWD3TR = thresholds;
+			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			LL_ADC_EnableIT_AWD3(adcHandle);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+
+	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if (number < 1 || number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		DisableWatchdogUnit(number);
+		return ResultStatus::ok;
+	}
+
+
+
+
 	virtual inline void IrqHandler() override {
 		EndSamplingInterrupt();
 		ConversionInterrupt();
@@ -82,9 +151,9 @@ public:
 
 
 	virtual void AbortWatchDog() override {
-		LL_ADC_ClearFlag_AWD1(adcHandle);
-		LL_ADC_ClearFlag_AWD2(adcHandle);
-		LL_ADC_ClearFlag_AWD3(adcHandle);
+		DisableWatchdogUnit(1);
+		DisableWatchdogUnit(2);
+		DisableWatchdogUnit(3);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
 	}
@@ -254,13 +323,13 @@ protected:
 		if (LL_ADC_IsActiveFlag_AWD2(adcHandle) && LL_ADC_IsEnabledIT_AWD2(adcHandle)) {
 			LL_ADC_ClearFlag_AWD2(adcHandle);
 			state = ResultStatus::ready;
-			CallInterrupt(Irq::Watchdog, 1);
+			CallInterrupt(Irq::Watchdog, 2);
 		}
 
 		if (LL_ADC_IsActiveFlag_AWD3(adcHandle) && LL_ADC_IsEnabledIT_AWD3(adcHandle)) {
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 			state = ResultStatus::ready;
-			CallInterrupt(Irq::Watchdog, 1);
+			CallInterrupt(Irq::Watchdog, 3);
 		}
 	}
 
@@ -500,7 +569,7 @@ protected:
 			// The count is in bytes. The DMA divides it by its item width, which CheckDma() has matched to the resolution,
 			// so a 6 or 8-bit conversion fills one byte per sample.
 			uint32 adcDataAddr = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
-			dmaStatus = dma->Start((const uint8*)adcDataAddr, buffer, dataNeed * GetResolutionByte());
+			dmaStatus = dma->Start(reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddr)), buffer, dataNeed * GetResolutionByte());
 			if (dmaStatus != ResultStatus::ok) {
 				state = ResultStatus::ready;
 				return dmaStatus;
@@ -555,6 +624,25 @@ protected:
 
 
 private:
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag.
+	void DisableWatchdogUnit(uint8 number) {
+		if (number == 1) {
+			adcHandle->CFGR1 &= ~ADC_CFGR1_AWD1EN;
+			LL_ADC_DisableIT_AWD1(adcHandle);
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+		} else if (number == 2) {
+			adcHandle->AWD2CR = 0;
+			LL_ADC_DisableIT_AWD2(adcHandle);
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+		} else {
+			adcHandle->AWD3CR = 0;
+			LL_ADC_DisableIT_AWD3(adcHandle);
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+		}
+	}
+
+
+
 	// The DMA must carry the ADC1 request, move peripheral-to-memory, and use one item per sample: a byte at 6 and 8 bits,
 	// a halfword at 10 and 12 bits. A byte read of the left-aligned register would take the wrong bits, so 6 and 8 bits
 	// with left alignment are refused.
