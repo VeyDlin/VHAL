@@ -7,6 +7,7 @@ vhal_test(
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/.test"
   OPTIONS
     -Wconversion)
 

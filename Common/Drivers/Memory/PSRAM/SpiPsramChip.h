@@ -9,7 +9,7 @@ struct SpiPsramChip {
 	uint8 kgdPass = 0;             // The known-good-die pass code (9Fh, second byte).
 	uint8 densityMask = 0;         // The mask of the density field in the first EID byte.
 	uint8 densityCode = 0;         // The masked density code of the part.
-	uint64 capacity = 0;           // Bytes in the array.
+	uint32 capacity = 0;           // Bytes in the array.
 	uint32 pageBytes = 1024;       // The page: a burst never crosses it in this driver.
 	uint32 maxClockHz = 0;         // The part's maximum clock.
 	uint32 readIdMaxClockHz = 0;   // The maximum clock of the Read ID command.

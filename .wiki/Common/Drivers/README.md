@@ -10,7 +10,7 @@
 One section per category, one row per part. A row is `done` when the driver is in the repository, linked to its page where one
 exists, and `planned` when it is not written yet.
 
-- A family folder (`24xx`, `BQ2579x`) holds the shared driver, and a part folder sits on it where the part differs.
+- A family folder (`EEPROM`, `BQ2579x`) holds the shared driver, and a part folder sits on it where the part differs.
 - Shared contracts stay at the category level: `IDisplay` in [Display](Display/README.md), and `IBlockDevice` with
   [Block Device](Memory/BlockDevice/README.md) in Memory.
 - Buses and protocol stacks are not listed on this page.
@@ -390,8 +390,8 @@ Shared contract: [Block Device](Memory/BlockDevice/README.md) (`IBlockDevice`, `
 
 | Part | Status |
 |---|---|
-| [24AA02E48](Memory/24xx/README.md) | done |
-| [24xx](Memory/24xx/README.md) | done |
+| [24AA02E48](Memory/EEPROM/README.md) | done |
+| [EEPROM](Memory/EEPROM/README.md) | done |
 | APS6404L | planned |
 | GD25Qxx | planned |
 | MB85RC256V_FM24CL64 | planned |
@@ -599,6 +599,12 @@ Shared contract: [Block Device](Memory/BlockDevice/README.md) (`IBlockDevice`, `
 | nRF24L01 | planned |
 | [nRF8001](Radio/nRF8001/README.md) | done |
 
+## Thermistor
+
+| Part | Status |
+|---|---|
+| [Thermistor](Thermistor/README.md) | done |
+
 ## Thermocouple
 
 | Part | Status |
@@ -612,7 +618,6 @@ Shared contract: [Block Device](Memory/BlockDevice/README.md) (`IBlockDevice`, `
 | MLX90614 | planned |
 | MLX90640 | planned |
 | MLX90641 | planned |
-| [Thermistor](Thermocouple/Thermistor/README.md) | done |
 
 ## Touch
 
