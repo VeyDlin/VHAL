@@ -1,6 +1,6 @@
 # ADCAdapterF4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group is supported; the injected group, the watchdog and calibration are not.
+The [ADC adapter](../../../ADCAdapter.md) on the STM32F4 ADC. The regular group and the injected group are supported; the watchdog and calibration are not.
 
 Header: `#include <Adapter/Port/STM32/F4/ADCAdapterF4.h>`
 
@@ -20,7 +20,9 @@ The BSP does the following before the first `SetParameters()`:
 | `Read<T>()`, `ReadArray<T>()` | Blocking single read, see below. |
 | `ReadAsync<T>()`, `ReadArrayAsync<T>()` | Interrupt-driven read of the regular group. |
 | `AbortRegular()` | Stops the asynchronous regular read. |
-| `IrqHandler()` | Serves the end of a regular conversion and the overrun flag. The watchdog and injected handlers run only when their interrupts are enabled, which this adapter does not do. |
+| `IrqHandler()` | Serves the end of a regular conversion, the end of an injected group, and the overrun flag. Each handler runs only when its interrupt is enabled. |
+| `ConfigInjectedGroup()`, `SetInjectedChannel()`, `InjectedInitialization()` | Injected group of up to 4 channels, see below. |
+| `StartInjected()`, `ReadInjected()`, `ReadInjectedGroup()` | Start the group, read one rank, or start and read the whole group, see below. |
 
 ### Blocking read
 
@@ -34,9 +36,20 @@ The first use enables the ADC and waits for the stabilisation delay. The blockin
 
 The asynchronous read has the same size rule: a size below one result returns `invalidParameter`, and the conversion is not started. A buffer of one byte at 12-bit resolution is refused, since one result takes two bytes.
 
+### Injected group
+
+`ConfigInjectedGroup(parameters, group)` sets the trigger and the continuous mode, then the channels. `ConfigInjectedGroup(list)` keeps the default parameters, which are a software trigger and a single conversion. A group takes up to 4 channels; a fifth is refused with `invalidParameter`.
+
+The channels are written to JSQR right-aligned (RM0383 section 11.12.12): a group of two takes the slots JSQ3 and JSQ4, and the result of the first channel of the group is in JDR1. The sampling time of each channel goes to SMPR when the channel is set.
+
+- `StartInjected()`: with a software trigger it starts a conversion, with an external trigger it arms the trigger (the edge is set to rising). It enables the end-of-sequence interrupt, so `onInterrupt(Irq::Injected, 0)` runs when the group ends. The interrupt is disabled after the end in single mode, and `AbortInjected()` disables it in any mode. It returns `noInit` before a group is configured.
+- `ReadInjected(rank)`: returns the JDR of the rank, 1 to 4, as `Result<uint16>`. The rank is the position of the channel in the group. Any other rank is `invalidParameter`.
+- `ReadInjectedGroup(out)`: enables the ADC if needed, starts the group, waits for its end with the adapter timeout, then copies the result of each rank into `out`. `out` shorter than the group is `invalidParameter`, and the wait ends with `timeout`.
+
+The external trigger uses the injected JEXTSEL codes of RM0383 Table 43, which are not the regular codes of `TriggerSource`. Pass those codes as the `TriggerSourceOption` value. The `TriggerSource` struct has the regular codes only.
+
 ## Not supported
 
-- The injected group: `ConfigInjectedGroup()` and `SetInjectedChannel()` return `notSupported`.
 - Calibration: `Calibration()` returns `notSupported`.
 - Watchdog: `AbortWatchDog()` clears the flag, but the watchdog is not configured by this adapter.
 - Sampling and configuration-ready interrupts: `AbortSampling()` and `AbortConfigurationReady()` do nothing.

@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <span>
 
 #define VHAL_ADC_ADAPTER
 
@@ -115,7 +116,7 @@ public:
 
 	template <typename DataType>
 	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
-		return ReadByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+		return ReadByteArray(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
 	}
 
 
@@ -139,7 +140,7 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
-		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
+		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
 	}
 
 
@@ -162,7 +163,7 @@ public:
 
 	virtual ResultStatus ConfigRegularGroup(RegularParameters val, const std::initializer_list<RegularChannel>& regularGroup) {
 		regularParameters = val;
-		auto regular = RegularInitialization(regularGroup.size());
+		auto regular = RegularInitialization(static_cast<uint8>(regularGroup.size()));
 		if(regular != ResultStatus::ok) {
 			return regular;
 		}
@@ -192,6 +193,32 @@ public:
 		}
 
 	    return InjectedInitialization(rank - 1);
+	}
+
+
+	virtual ResultStatus ConfigInjectedGroup(InjectedParameters val, const std::initializer_list<InjecteChannel>& injectedGroup) {
+		injectedParameters = val;
+		return ConfigInjectedGroup(injectedGroup);
+	}
+
+
+	// Starts the injected group. A software trigger starts a conversion now. An external trigger is armed, and the
+	// conversion starts on its event. The end-of-sequence interrupt is enabled and calls onInterrupt(Irq::Injected, 0).
+	virtual ResultStatus StartInjected() {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Reads the result of injected rank 1 to 4. The rank is the position of the channel in the injected group.
+	virtual Result<uint16> ReadInjected(uint8) {
+		return { ResultStatus::notSupported };
+	}
+
+
+	// Starts the injected group, waits for its end within the timeout, then copies the result of each rank into out.
+	// out must hold at least as many results as the group has channels.
+	virtual ResultStatus ReadInjectedGroup(std::span<uint16>) {
+		return ResultStatus::notSupported;
 	}
 
 

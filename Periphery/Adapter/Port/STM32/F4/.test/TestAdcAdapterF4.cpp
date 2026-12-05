@@ -2,6 +2,7 @@
 #include <Stm32F4AdcSim.h>
 #include <Adapter/Port/STM32/F4/ADCAdapterF4.h>
 #include <cstdio>
+#include <span>
 
 
 // Host tests for the F4 ADC adapter: the size a read must have to hold one result. The register model is in
@@ -133,6 +134,176 @@ void TestInterruptReadStoresEightBitResult() {
 }
 
 
+// The injected group of one or two channels is right-aligned in JSQR: a group of two takes the slots JSQ3 and JSQ4
+// (RM0383 section 11.12.12). JL holds the number of conversions minus one.
+void TestInjectedGroupOfTwoFillsLastSlots() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 3, 1000 }, { 7, 1000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 20) & 3U) == 1U);
+	EXPECT(((regs.JSQR >> 10) & 0x1FU) == 3U);
+	EXPECT(((regs.JSQR >> 15) & 0x1FU) == 7U);
+}
+
+
+
+// A group of one channel takes only JSQ4 (RM0383 section 11.12.12).
+void TestInjectedGroupOfOneFillsLastSlot() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 5, 1000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 20) & 3U) == 0U);
+	EXPECT(((regs.JSQR >> 15) & 0x1FU) == 5U);
+}
+
+
+
+// The injected group has four ranks at most, so a fifth channel is refused.
+void TestInjectedGroupRefusesFifthChannel() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 0, 1000 }, { 1, 1000 }, { 2, 1000 }, { 3, 1000 }, { 4, 1000 } }) == ResultStatus::invalidParameter);
+}
+
+
+
+// With the default parameters the trigger is software, so StartInjected sets JSWSTART and enables the end-of-sequence interrupt.
+void TestInjectedStartWithSoftwareTriggerStartsConversion() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((regs.CR2 & ADC_CR2_JSWSTART) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) != 0U);
+}
+
+
+
+// An external trigger is armed: its source goes to CR2 JEXTSEL, the edge to CR2 JEXTEN, and no software start is made.
+void TestInjectedStartWithExternalTriggerArmsIt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::InjectedParameters parameters;
+	parameters.triggerSource = ADCAdapterF4::TriggerSourceOption { 3U };
+
+	EXPECT(adapter.ConfigInjectedGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+
+	EXPECT(((regs.CR2 >> 16) & 0xFU) == 3U);
+	EXPECT((regs.CR2 & ADC_CR2_JEXTEN_MASK) == LL_ADC_INJ_TRIG_EXT_RISING);
+	EXPECT((regs.CR2 & ADC_CR2_JSWSTART) == 0U);
+}
+
+
+
+// ReadInjected returns the JDR of the rank. Ranks 1 to 4 are valid; any other rank is refused.
+void TestReadInjectedReturnsRankData() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	regs.JDR[1] = 0x0123;
+
+	Result<uint16> value = adapter.ReadInjected(2);
+	EXPECT(value.IsOk());
+	EXPECT(value.Value() == 0x0123);
+	EXPECT(adapter.ReadInjected(0).IsErr());
+	EXPECT(adapter.ReadInjected(5).IsErr());
+}
+
+
+
+// ReadInjectedGroup starts the group and copies the result of each rank. A buffer shorter than the group is refused.
+void TestReadInjectedGroupCopiesRanks() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
+	regs.JDR[0] = 0x0111;
+	regs.JDR[1] = 0x0222;
+	uint16 shortBuffer[1] = { 0 };
+	uint16 buffer[2] = { 0, 0 };
+
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(shortBuffer, 1)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(buffer, 2)) == ResultStatus::ok);
+	EXPECT(buffer[0] == 0x0111);
+	EXPECT(buffer[1] == 0x0222);
+}
+
+
+
+// The group never ends, so the wait for its end runs out the timeout.
+void TestReadInjectedGroupTimesOutWhenGroupNeverEnds() {
+	ResetCase();
+	simConversionCompletes = false;
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	adapter.SetTimeout(20);
+	uint16 buffer[1] = { 0 };
+
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(buffer, 1)) == ResultStatus::timeout);
+}
+
+
+
+// The adapter that exposes the regular data it stores, so a test can see whether an interrupt touched it.
+class ProbeAdapterF4 : public ADCAdapterF4 {
+public:
+	ProbeAdapterF4(ADC_TypeDef *adc): ADCAdapterF4(adc) { }
+
+	uint16 LastData() const {
+		return lastData;
+	}
+};
+
+
+
+// The end of an injected group calls onInterrupt with the injected source, and the callback reads the rank through
+// ReadInjected. The regular data register is not read: the injected interrupt used to store DR into lastData.
+void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
+	ResetCase();
+	ProbeAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	regs.DR = 0xDEAD;
+	regs.JDR[0] = 0x0123;
+	int calls = 0;
+	uint16 seen = 0;
+	uint8 seenChannel = 0xFF;
+	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+		seen = adapter.ReadInjected(1).Value();
+	});
+
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	regs.SR |= ADC_SR_JEOS;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterF4::Irq::Injected);
+	EXPECT(seenChannel == 0);
+	EXPECT(seen == 0x0123);
+	EXPECT(adapter.LastData() == 0);
+	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) == 0U);
+}
+
+
+
+// AbortInjected stops the end-of-sequence interrupt that StartInjected enabled.
+void TestAbortInjectedDisablesEndInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+
+	adapter.AbortInjected();
+	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) == 0U);
+}
+
+
 } // namespace
 
 
@@ -144,6 +315,16 @@ int main() {
 	TestBlockingReadStoresEightBitResult();
 	TestInterruptReadStoresTwelveBitResultLowByteFirst();
 	TestInterruptReadStoresEightBitResult();
+	TestInjectedGroupOfTwoFillsLastSlots();
+	TestInjectedGroupOfOneFillsLastSlot();
+	TestInjectedGroupRefusesFifthChannel();
+	TestInjectedStartWithSoftwareTriggerStartsConversion();
+	TestInjectedStartWithExternalTriggerArmsIt();
+	TestReadInjectedReturnsRankData();
+	TestReadInjectedGroupCopiesRanks();
+	TestReadInjectedGroupTimesOutWhenGroupNeverEnds();
+	TestInjectedInterruptReportsEndAndLeavesRegularDataAlone();
+	TestAbortInjectedDisablesEndInterrupt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

@@ -2,6 +2,7 @@
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
+#include <span>
 
 
 using AADC = class ADCAdapterF4;
@@ -11,6 +12,9 @@ class ADCAdapterF4: public ADCAdapter<ADC_TypeDef> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
+
+	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
+	uint8 injectedLength = 0;
 
 
 public:
@@ -58,6 +62,7 @@ public:
 
 
 	virtual void AbortInjected() override {
+		LL_ADC_DisableIT_JEOS(adcHandle);
 		LL_ADC_ClearFlag_JEOS(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -78,6 +83,75 @@ public:
 
 	virtual ResultStatus Calibration() override {
 		return ResultStatus::notSupported;
+	}
+
+
+
+
+	// The software trigger starts the group now. An external trigger is armed: its edge is set and the event starts the group.
+	// The end-of-sequence interrupt is enabled, so the group calls onInterrupt(Irq::Injected, 0) when it ends.
+	virtual ResultStatus StartInjected() override {
+		if (injectedLength == 0) {
+			return ResultStatus::noInit;
+		}
+
+		LL_ADC_EnableIT_JEOS(adcHandle);
+		return ArmInjected();
+	}
+
+
+
+
+	virtual Result<uint16> ReadInjected(uint8 rank) override {
+		if (rank < 1 || rank > 4) {
+			return { ResultStatus::invalidParameter };
+		}
+
+		return Ok<uint16>(static_cast<uint16>(LL_ADC_INJ_ReadConversionData12(adcHandle, injectedRankArray[rank - 1])));
+	}
+
+
+
+
+	// Blocking read of the whole group. The end-of-sequence interrupt stays off, so the handler does not clear the flag this
+	// read waits for.
+	virtual ResultStatus ReadInjectedGroup(std::span<uint16> out) override {
+		if (injectedLength == 0) {
+			return ResultStatus::noInit;
+		}
+
+		if (out.size() < static_cast<std::size_t>(injectedLength)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			LL_ADC_Enable(adcHandle);
+			System::DelayUs(stabilizationTime);
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			return ResultStatus::notAvailable;
+		}
+
+		LL_ADC_DisableIT_JEOS(adcHandle);
+		ResultStatus status = ArmInjected();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 tickStart = System::GetTick32();
+		while (!LL_ADC_IsActiveFlag_JEOS(adcHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				return ResultStatus::timeout;
+			}
+		}
+		LL_ADC_ClearFlag_JEOS(adcHandle);
+
+		for (uint8 i = 0; i < injectedLength; i++) {
+			out[i] = static_cast<uint16>(LL_ADC_INJ_ReadConversionData12(adcHandle, injectedRankArray[i]));
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -116,31 +190,19 @@ protected:
 
 
 
+	// The results stay in the JDR registers, which ReadInjected reads. The regular data register is not touched here.
 	inline void InjectedInterrupt() {
 		if (!LL_ADC_IsActiveFlag_JEOS(adcHandle) || !LL_ADC_IsEnabledIT_JEOS(adcHandle)) {
 			return;
 		}
 
-		if (
-			LL_ADC_INJ_IsTriggerSourceSWStart(adcHandle)
-			&&
-			(LL_ADC_INJ_GetSequencerLength(adcHandle) || LL_ADC_REG_GetFlagEndOfConversion(adcHandle))
-			&&
-			(
-				LL_ADC_INJ_GetTrigAuto(adcHandle) == LL_ADC_INJ_TRIG_INDEPENDENT &&
-				LL_ADC_REG_IsTriggerSourceSWStart(adcHandle) &&
-				injectedParameters.continuousMode == ContinuousMode::Single
-			)
-		) {
+		LL_ADC_ClearFlag_JEOS(adcHandle);
+
+		if (injectedParameters.continuousMode == ContinuousMode::Single) {
 			LL_ADC_DisableIT_JEOS(adcHandle);
 		}
 
-		LL_ADC_ClearFlag_JEOS(adcHandle);
-
-		lastData = ReadConversionData();
-		state = ResultStatus::ready;
-
-		CallInterrupt(Irq::Injected);
+		CallInterrupt(Irq::Injected, 0);
 	}
 
 
@@ -243,8 +305,22 @@ protected:
 
 
 
-	virtual ResultStatus InjectedInitialization(uint8) override {
-		return ResultStatus::notSupported;
+	// Writes the injected sequence. JL holds the length minus one, and the channels fill the last slots of JSQ (RM0383
+	// section 11.12.12): a group of n channels takes the slots 4 - n + 1 to 4.
+	virtual ResultStatus InjectedInitialization(uint8 rankLength) override {
+		if (rankLength < 1 || rankLength > 4) {
+			return ResultStatus::invalidParameter;
+		}
+
+		LL_ADC_INJ_SetTriggerSource(adcHandle, injectedParameters.triggerSource.Get());
+		LL_ADC_INJ_SetSequencerLength(adcHandle, injectedLengthArray[rankLength - 1]);
+
+		for (uint8 i = 0; i < rankLength; i++) {
+			LL_ADC_INJ_SetSequencerRanks(adcHandle, injectedRankArray[4 - rankLength + i], CastChannel(injectedChannels[i]));
+		}
+
+		injectedLength = rankLength;
+		return ResultStatus::ok;
 	}
 
 
@@ -358,8 +434,20 @@ protected:
 
 
 
-	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &, uint8) override {
-		return { ResultStatus::notSupported };
+	// The channel is kept until InjectedInitialization writes JSQR, which needs the length of the group. The sampling time goes
+	// to SMPR now.
+	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &channel, uint8 rank) override {
+		if (rank < 1 || rank > 4) {
+			return { ResultStatus::invalidParameter };
+		}
+
+		uint32 outSamplingTimeNs = 0;
+		uint32 samplingTime = CastSamplingTime(channel.maxSamplingTimeNs, outSamplingTimeNs);
+
+		injectedChannels[rank - 1] = channel.channel;
+		LL_ADC_SetChannelSamplingTime(adcHandle, CastChannel(channel.channel), samplingTime);
+
+		return Ok<uint32>(outSamplingTimeNs);
 	}
 
 
@@ -377,6 +465,30 @@ protected:
 
 
 private:
+	// Starts the group and clears its end flag. The software start uses JSWSTART; an external trigger has its edge set, which arms it.
+	ResultStatus ArmInjected() {
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			LL_ADC_Enable(adcHandle);
+			System::DelayUs(stabilizationTime);
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			return ResultStatus::notAvailable;
+		}
+
+		LL_ADC_ClearFlag_JEOS(adcHandle);
+
+		if (injectedParameters.triggerSource.Get() == LL_ADC_INJ_TRIG_SOFTWARE) {
+			LL_ADC_INJ_StartConversionSWStart(adcHandle);
+		} else {
+			LL_ADC_INJ_SetTriggerEdge(adcHandle, LL_ADC_INJ_TRIG_EXT_RISING);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
 	constexpr uint32 CastResolution() const {
 		switch (parameters.resolution) {
 			case Resolution::B12: return LL_ADC_RESOLUTION_12B;
@@ -442,6 +554,19 @@ private:
 		SystemAssert(val <= 16 && val >= 1);
 		return sequencerLengthArray[val - 1];
 	}
+
+
+
+	static constexpr uint32 injectedLengthArray[] = {
+		LL_ADC_INJ_SEQ_SCAN_DISABLE,
+		LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS,
+		LL_ADC_INJ_SEQ_SCAN_ENABLE_3RANKS,
+		LL_ADC_INJ_SEQ_SCAN_ENABLE_4RANKS,
+	};
+
+	static constexpr uint32 injectedRankArray[] = {
+		LL_ADC_INJ_RANK_1, LL_ADC_INJ_RANK_2, LL_ADC_INJ_RANK_3, LL_ADC_INJ_RANK_4
+	};
 
 
 

@@ -70,6 +70,10 @@ struct InjecteChannel {
 | `SetParameters(Parameters val)` | `ResultStatus` | Apply base configuration |
 | `ConfigRegularGroup(RegularParameters, initializer_list<RegularChannel>)` | `ResultStatus` | Configure regular conversion group |
 | `ConfigInjectedGroup(initializer_list<InjecteChannel>)` | `ResultStatus` | Configure injected conversion group |
+| `ConfigInjectedGroup(InjectedParameters, initializer_list<InjecteChannel>)` | `ResultStatus` | Configure injected conversion group with its trigger and mode |
+| `StartInjected()` | `ResultStatus` | Start the injected group (software trigger) or arm its external trigger, and enable its end interrupt |
+| `ReadInjected(uint8 rank)` | `Result<uint16>` | Result of injected rank 1 to 4 (`notSupported` in the base) |
+| `ReadInjectedGroup(std::span<uint16> out)` | `ResultStatus` | Start the group, wait for its end, and copy each rank into `out` |
 | `Read<DataType>()` | `Result<DataType>` | Synchronous single conversion |
 | `ReadArray<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Synchronous multi-channel read |
 | `ReadAsync<DataType>(DataType& data)` | `ResultStatus` | Start async conversion |
