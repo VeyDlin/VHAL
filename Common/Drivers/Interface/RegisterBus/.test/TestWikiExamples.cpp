@@ -1,10 +1,15 @@
 #include <Drivers/Interface/RegisterBus/I2CRegisterBus.h>
+#include <Drivers/Interface/RegisterBus/RegisterScriptRun.h>
 #include <Drivers/Interface/RegisterBus/SpiRegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
+#include <Utilities/Data/RegisterMap/RegisterImage.h>
+#include <Utilities/Data/RegisterMap/RegisterScript.h>
 #include <Utilities/Result/Result.h>
 #include "FakeBus.h"
+#include "FakeRegisterBus.h"
 #include "FakeSpi.h"
 #include "SimCheck.h"
+#include <array>
 #include <cstdio>
 
 
@@ -86,11 +91,37 @@ namespace SpiFramingPage {
 }
 
 
+namespace ScriptRunPage {
+	void Run() {
+		FakeRegisterBus bus;
+		constexpr RegisterScript<7> Script = RawScript<0x68, 8, 8>()
+			.Write(0x10, 0x5A)
+			.Build();
+		RegisterFailure failure = RunScript<OpsOf(Script), UsesImageOf(Script)>(Script.Bytes(), RefOf(bus), RegisterImageView{});
+		SimCheck(failure.status == ResultStatus::ok);
+		SimCheck(bus.memory[0x10] == 0x5A);
+
+		constexpr auto Config = RegisterDescriptor<uint8>(0x68, 0x1A).ReadWrite();
+		using Image = RegisterImage<Config>;
+		constexpr RegisterScript<7> Slot = ScriptBuilder<0x68, RegisterTable::Holding>()
+			.WriteFromSlot<Config>(0)
+			.Build();
+		Image image{};
+		SimCheck(image.Set<Config>(0x03) == ResultStatus::ok);
+		std::array<uint8, 8> scratch{};
+		RegisterFailure slotFailure = RunScript<OpsOf(Slot), UsesImageOf(Slot)>(Slot.Bytes(), RefOf(bus), image.View(scratch));
+		SimCheck(slotFailure.status == ResultStatus::ok);
+		SimCheck(bus.memory[0x1A] == 0x03);
+	}
+}
+
+
 int main() {
 	ReadmeExample::Run();
 	I2cPage::Run();
 	SpiPage::Run();
 	SpiFramingPage::Run();
+	ScriptRunPage::Run();
 
 	if (simFailures != 0) {
 		std::printf("TestWikiExamples (bus): %d check(s) failed\n", simFailures);
