@@ -70,6 +70,13 @@ struct InjecteChannel {
 | `SetParameters(Parameters val)` | `ResultStatus` | Apply base configuration |
 | `ConfigRegularGroup(RegularParameters, initializer_list<RegularChannel>)` | `ResultStatus` | Configure regular conversion group |
 | `ConfigInjectedGroup(initializer_list<InjecteChannel>)` | `ResultStatus` | Configure injected conversion group |
+| `ConfigInjectedGroup(InjectedParameters, initializer_list<InjecteChannel>)` | `ResultStatus` | Configure injected conversion group with its trigger and mode |
+| `StartInjected()` | `ResultStatus` | Start the injected group (software trigger) or arm its external trigger, and enable its end interrupt |
+| `ReadInjected(uint8 rank)` | `Result<uint16>` | Result of injected rank 1 to 4 (`notSupported` in the base) |
+| `ReadInjectedGroup(std::span<uint16> out)` | `ResultStatus` | Start the group, wait for its end, and copy each rank into `out` |
+| `SetWatchdog(const WatchdogParameters&)` | `ResultStatus` | Thresholds and channels of one analog watchdog; enables it and its interrupt (`notSupported` in the base) |
+| `DisableWatchdog(uint8 number)` | `ResultStatus` | Disables one analog watchdog and its interrupt (`notSupported` in the base) |
+| `SetSamplingEvent(bool enable)` | `ResultStatus` | Enables or disables the end-of-sampling interrupt, which calls `onInterrupt(Irq::Sampling, 0)` (`notSupported` in the base) |
 | `Read<DataType>()` | `Result<DataType>` | Synchronous single conversion |
 | `ReadArray<DataType>(DataType* buffer, uint32 size)` | `ResultStatus` | Synchronous multi-channel read |
 | `ReadAsync<DataType>(DataType& data)` | `ResultStatus` | Start async conversion |
@@ -188,3 +195,15 @@ if (result.IsOk()) {
     uint16 adcValue = result.Value();
 }
 ```
+
+
+## Analog watchdog thresholds
+
+`WatchdogParameters` holds `low` and `high` in result units at the current resolution, right aligned as `Read` returns them. At 8 bits the range is 0 to 255. The default `high` is `WatchdogParameters::FullScale` (0xFFFF), which means the top of the range, `(1 << n) - 1`. Any other `high` above that range is `invalidParameter`.
+
+The port converts the thresholds into its register format with the same rule on every port:
+
+- A watchdog that compares the full resolution, or more bits, takes the value shifted up. Nothing is refused for this reason.
+- A watchdog that compares fewer bits than the resolution, such as the G4 watchdogs 2 and 3 with 8 bits, needs `low` to be a multiple of 2 to the power `n - 8`, and `high` to be one less than such a multiple, or `FullScale`. Any other value is `invalidParameter`. Nothing is rounded.
+
+The default parameters are accepted on every watchdog of every port.

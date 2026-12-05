@@ -8,10 +8,43 @@ Alias: `AADC`. The constructor takes the ADC instance: `AADC adc1 = { ADC1 };`.
 
 Enabled by `#define VHAL_STM32_G4_ADC`, which `Periphery/Adapter/Port/STM32/Adapter.h` checks before it includes the port.
 
+## Injected group
+
+`ConfigInjectedGroup(parameters, group)` sets the trigger and the continuous mode, then the channels. `ConfigInjectedGroup(list)` keeps the default parameters, a software trigger and a single conversion. A group takes up to 4 channels; a fifth is refused with `invalidParameter`.
+
+The channels are written to JSQR in order (RM0440 section 21.7.16): rank 1 is JSQ1, and the length is JL, the group length minus one. The result of the first channel is in JDR1. The sampling time of each channel goes to SMPR when the channel is set.
+
+- `StartInjected()`: with a software trigger it sets JADSTART; with an external trigger it arms the trigger by setting the rising edge in JEXTEN. It enables the end-of-sequence interrupt, so `onInterrupt(Irq::Injected, 0)` runs when the group ends. The interrupt is disabled after the end in single mode, and `AbortInjected()` disables it in any mode. It returns `noInit` before a group is configured.
+- `ReadInjected(rank)`: returns the JDR of the rank, 1 to 4, as `Result<uint16>`. Any other rank is `invalidParameter`.
+- `ReadInjectedGroup(out)`: enables the ADC if needed, starts the group, waits for its end with the adapter timeout, then copies the result of each rank into `out`. `out` shorter than the group is `invalidParameter`, and the wait ends with `timeout`.
+
+The external trigger uses the injected JEXTSEL codes of RM0440 Table 167 (ADC1/2), which are not the regular codes of `TriggerSource`. Pass the injected code as the `TriggerSourceOption` value.
+
+## Analog Watchdog
+
+`SetWatchdog(WatchdogParameters)` has three watchdogs, numbered 1 to 3 (RM0440, section 21.4.28). `DisableWatchdog(number)` turns one off, and `AbortWatchDog()` turns all three off.
+
+- Watchdog 1 compares the left-aligned 12-bit data and guards
+- Watchdogs 2 and 3 compare DATA[11:4] (RM0440 Table 174), so their thresholds are 8-bit values, and a result of `n` bits has its low `n - 8` bits dropped.
+- The thresholds are in result units at the current resolution, right aligned as `Read` returns them. Watchdog 1 takes the value shifted left by 12 minus the resolution bits, so nothing is rounded. Watchdogs 2 and 3 need `low` to be a multiple of 2 to the power `n - 8`, and `high` to be one less than such a multiple or `FullScale`; otherwise the call is `invalidParameter`.
+
+`SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
+
+The default `high` of `WatchdogParameters` is `FullScale`, the top of the range at the current resolution, so the default parameters are accepted on every watchdog.
+
+## Sampling Interrupt
+
+`SetSamplingEvent(true)` sets EOSMPIE, the end-of-sampling interrupt enable (RM0440 section 21.4.23). The flag is set at the end of each regular sampling phase, and the interrupt calls `onInterrupt(Irq::Sampling, 0)` and clears the flag. `SetSamplingEvent(false)` clears the enable. `AbortSampling()` clears the enable and the flag.
+
 ## Refused
 
 | Call | Result |
 |------|--------|
-| `SetInjectedChannel()` | `notSupported` |
+| `SetInjectedChannel()` with a rank outside 1 to 4 | `invalidParameter` |
+| `SetWatchdog()` with a number outside 1 to 3, or a `low` above `high` | `invalidParameter` |
+| `SetWatchdog()` with a `high` above the top of the range at the resolution | `invalidParameter` |
+| `SetWatchdog()` on watchdogs 2 and 3 with a `low` that is not a multiple of 2 to the power `n - 8`, or a `high` that is not one less than such a multiple or `FullScale` | `invalidParameter` |
+| `SetWatchdog()` with a channel above 18 unless `allChannels` | `invalidParameter` |
+| `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
-The injected group is not implemented on this port. A DMA is not attached on this port, so there is no DMA check to run.
+A DMA is not attached on this port, so there is no DMA check to run.

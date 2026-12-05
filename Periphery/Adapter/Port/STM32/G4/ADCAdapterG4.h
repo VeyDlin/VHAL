@@ -1,6 +1,7 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Time/Ticks.h>
+#include <span>
 
 
 using AADC = class ADCAdapterG4;
@@ -9,8 +10,70 @@ using AADC = class ADCAdapterG4;
 class ADCAdapterG4: public ADCAdapter<ADC_TypeDef> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
+	constexpr static uint32 allChannelsMask = 0x7FFFF;
+	constexpr static uint8 watchdogOneCompareBits = 12;
+	constexpr static uint8 watchdogTwoThreeCompareBits = 8;
+
+	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
+	uint8 injectedLength = 0;
 
 private:
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag.
+	void DisableWatchdogUnit(uint8 number) {
+		if (number == 1) {
+			adcHandle->CFGR &= ~ADC_CFGR_AWD1EN;
+			LL_ADC_DisableIT_AWD1(adcHandle);
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+		} else if (number == 2) {
+			adcHandle->AWD2CR = 0;
+			LL_ADC_DisableIT_AWD2(adcHandle);
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+		} else {
+			adcHandle->AWD3CR = 0;
+			LL_ADC_DisableIT_AWD3(adcHandle);
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+		}
+	}
+
+
+
+	// Starts the group and clears its end flag. The software start uses JADSTART; an external trigger has its edge set, which arms it.
+	ResultStatus ArmInjected() {
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			LL_ADC_Enable(adcHandle);
+			System::DelayUs(stabilizationTime);
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			return ResultStatus::notAvailable;
+		}
+
+		LL_ADC_ClearFlag_JEOS(adcHandle);
+
+		if (injectedParameters.triggerSource.Get() == LL_ADC_INJ_TRIG_SOFTWARE) {
+			LL_ADC_INJ_StartConversion(adcHandle);
+		} else {
+			LL_ADC_INJ_SetTriggerEdge(adcHandle, LL_ADC_INJ_TRIG_EXT_RISING);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+	static constexpr uint32 injectedLengthArray[] = {
+		LL_ADC_INJ_SEQ_SCAN_DISABLE,
+		LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS,
+		LL_ADC_INJ_SEQ_SCAN_ENABLE_3RANKS,
+		LL_ADC_INJ_SEQ_SCAN_ENABLE_4RANKS,
+	};
+
+	static constexpr uint32 injectedRankArray[] = {
+		LL_ADC_INJ_RANK_1, LL_ADC_INJ_RANK_2, LL_ADC_INJ_RANK_3, LL_ADC_INJ_RANK_4
+	};
+
+
+
 	static constexpr uint32 sequencerLengthArray[] = {
 		LL_ADC_REG_SEQ_SCAN_DISABLE,
 		LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS,  LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS,
@@ -93,7 +156,78 @@ public:
 
 
 
+	// The analog watchdogs 1 to 3 (RM0440 section 21.4.28). Watchdog 1 compares 12-bit data and guards one channel (CFGR AWD1CH,
+	// with AWD1SGL set) or all regular channels. Watchdogs 2 and 3 compare 8-bit data, and take a bit per channel in AWD2CR and
+	// AWD3CR, so all channels is the mask of the 19 channels. Thresholds are written as HT in bits 27:16 and LT in bits 11:0 of
+	// TR1, and as HT in bits 23:16 and LT in bits 7:0 of TR2 and TR3. At a lower resolution the low bits of a watchdog 1
+	// threshold must be zero, so a threshold that would be rounded is refused.
+	// Watchdog 1 compares the left-aligned 12-bit data, and watchdogs 2 and 3 compare DATA[11:4] (RM0440 Tables 173 and 174).
+	// Thresholds are converted to those widths. TR1 holds HT in bits 27:16 and LT in bits 11:0. TR2 and TR3 hold HT in bits
+	// 23:16 and LT in bits 7:0, and all channels of watchdogs 2 and 3 are the 19-bit mask in AWD2CR and AWD3CR.
+	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if (val.number < 1 || val.number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!val.allChannels && val.channel > 18) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint8 compareBits = val.number == 1 ? watchdogOneCompareBits : watchdogTwoThreeCompareBits;
+		uint16 low = 0;
+		uint16 high = 0;
+		if (ConvertWatchdogThresholds(val, compareBits, low, high) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 thresholds = (static_cast<uint32>(high) << 16) | static_cast<uint32>(low);
+
+		if (val.number == 1) {
+			adcHandle->TR1 = thresholds;
+
+			uint32 cfgr = adcHandle->CFGR & ~(ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_MASK);
+			cfgr |= ADC_CFGR_AWD1EN;
+			if (!val.allChannels) {
+				cfgr |= ADC_CFGR_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR_AWD1CH_Pos);
+			}
+			adcHandle->CFGR = cfgr;
+
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			LL_ADC_EnableIT_AWD1(adcHandle);
+		} else if (val.number == 2) {
+			adcHandle->TR2 = thresholds;
+			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			LL_ADC_EnableIT_AWD2(adcHandle);
+		} else {
+			adcHandle->TR3 = thresholds;
+			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
+
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			LL_ADC_EnableIT_AWD3(adcHandle);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+
+	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if (number < 1 || number > 3) {
+			return ResultStatus::invalidParameter;
+		}
+
+		DisableWatchdogUnit(number);
+		return ResultStatus::ok;
+	}
+
+
+
+
 	virtual inline void IrqHandler() override {
+		EndSamplingInterrupt();
 		ConversionInterrupt();
 		InjectedInterrupt();
 		WatchDogInterrupt();
@@ -109,6 +243,7 @@ public:
 
 
 	virtual void AbortInjected() override {
+		LL_ADC_DisableIT_JEOS(adcHandle);
 		LL_ADC_ClearFlag_JEOS(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -116,14 +251,26 @@ public:
 
 
 	virtual void AbortWatchDog() override {
-		LL_ADC_ClearFlag_AWD1(adcHandle);
-		LL_ADC_DisableIT_OVR(adcHandle);
+		DisableWatchdogUnit(1);
+		DisableWatchdogUnit(2);
+		DisableWatchdogUnit(3);
 		state = ResultStatus::ready;
 	}
 
 
+	virtual ResultStatus SetSamplingEvent(bool enable) override {
+		if (enable) {
+			LL_ADC_EnableIT_EOSMP(adcHandle);
+		} else {
+			LL_ADC_DisableIT_EOSMP(adcHandle);
+		}
+		return ResultStatus::ok;
+	}
+
+
 	virtual void AbortSampling() override {
-		// TODO: [VHAL] [ADC] [G4] [ADD SUPPORT]
+		LL_ADC_DisableIT_EOSMP(adcHandle);
+		LL_ADC_ClearFlag_EOSMP(adcHandle);
 	}
 
 	virtual void AbortConfigurationReady() override {
@@ -145,6 +292,75 @@ public:
 	    }
 
 	    return ResultStatus::ok;
+	}
+
+
+
+
+	// The software trigger starts the group now. An external trigger is armed: its edge is set and the event starts the group.
+	// The end-of-sequence interrupt is enabled, so the group calls onInterrupt(Irq::Injected, 0) when it ends.
+	virtual ResultStatus StartInjected() override {
+		if (injectedLength == 0) {
+			return ResultStatus::noInit;
+		}
+
+		LL_ADC_EnableIT_JEOS(adcHandle);
+		return ArmInjected();
+	}
+
+
+
+
+	virtual Result<uint16> ReadInjected(uint8 rank) override {
+		if (rank < 1 || rank > 4) {
+			return { ResultStatus::invalidParameter };
+		}
+
+		return Ok<uint16>(LL_ADC_INJ_ReadConversionData12(adcHandle, injectedRankArray[rank - 1]));
+	}
+
+
+
+
+	// Blocking read of the whole group. The end-of-sequence interrupt stays off, so the handler does not clear the flag this
+	// read waits for.
+	virtual ResultStatus ReadInjectedGroup(std::span<uint16> out) override {
+		if (injectedLength == 0) {
+			return ResultStatus::noInit;
+		}
+
+		if (out.size() < static_cast<std::size_t>(injectedLength)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			LL_ADC_Enable(adcHandle);
+			System::DelayUs(stabilizationTime);
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			return ResultStatus::notAvailable;
+		}
+
+		LL_ADC_DisableIT_JEOS(adcHandle);
+		ResultStatus status = ArmInjected();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		uint32 tickStart = System::GetTick32();
+		while (!LL_ADC_IsActiveFlag_JEOS(adcHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				return ResultStatus::timeout;
+			}
+		}
+		LL_ADC_ClearFlag_JEOS(adcHandle);
+
+		for (uint8 i = 0; i < injectedLength; i++) {
+			out[i] = static_cast<uint16>(LL_ADC_INJ_ReadConversionData12(adcHandle, injectedRankArray[i]));
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -186,41 +402,55 @@ protected:
 
 
 
+	// The results stay in the JDR registers, which ReadInjected reads. The regular data register is not touched here.
 	inline void InjectedInterrupt() {
 		if (!LL_ADC_IsActiveFlag_JEOS(adcHandle) || !LL_ADC_IsEnabledIT_JEOS(adcHandle)) {
 			return;
 		}
 
-		if (
-	        LL_ADC_INJ_IsTriggerSourceSWStart(adcHandle) &&
-	        LL_ADC_INJ_GetTrigAuto(adcHandle) == LL_ADC_INJ_TRIG_INDEPENDENT &&
-	        LL_ADC_REG_IsTriggerSourceSWStart(adcHandle) &&
-	        injectedParameters.continuousMode == ContinuousMode::Single
-		) {
+		LL_ADC_ClearFlag_JEOS(adcHandle);
+
+		if (injectedParameters.continuousMode == ContinuousMode::Single) {
 			LL_ADC_DisableIT_JEOS(adcHandle);
 		}
 
-		LL_ADC_ClearFlag_JEOS(adcHandle);
-
-		lastData = ReadConversionData();
-		state = ResultStatus::ready;
-
-		CallInterrupt(Irq::Injected);
+		CallInterrupt(Irq::Injected, 0);
 	}
 
 
 
 
 
-	inline void WatchDogInterrupt() {
-		if (!LL_ADC_IsActiveFlag_AWD1(adcHandle) || !LL_ADC_IsEnabledIT_AWD1(adcHandle)) {
+	// The end-of-sampling flag calls onInterrupt(Irq::Sampling, 0) when its interrupt is enabled. The flag is cleared first.
+	inline void EndSamplingInterrupt() {
+		if (!LL_ADC_IsActiveFlag_EOSMP(adcHandle) || !LL_ADC_IsEnabledIT_EOSMP(adcHandle)) {
 			return;
 		}
-		LL_ADC_ClearFlag_AWD1(adcHandle);
+		LL_ADC_ClearFlag_EOSMP(adcHandle);
 
-		state = ResultStatus::ready;
+		CallInterrupt(Irq::Sampling, 0);
+	}
 
-		CallInterrupt(Irq::Watchdog);
+
+
+	inline void WatchDogInterrupt() {
+		if (LL_ADC_IsActiveFlag_AWD1(adcHandle) && LL_ADC_IsEnabledIT_AWD1(adcHandle)) {
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			state = ResultStatus::ready;
+			CallInterrupt(Irq::Watchdog, 1);
+		}
+
+		if (LL_ADC_IsActiveFlag_AWD2(adcHandle) && LL_ADC_IsEnabledIT_AWD2(adcHandle)) {
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			state = ResultStatus::ready;
+			CallInterrupt(Irq::Watchdog, 2);
+		}
+
+		if (LL_ADC_IsActiveFlag_AWD3(adcHandle) && LL_ADC_IsEnabledIT_AWD3(adcHandle)) {
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			state = ResultStatus::ready;
+			CallInterrupt(Irq::Watchdog, 3);
+		}
 	}
 
 
@@ -316,24 +546,23 @@ protected:
 
 
 
+	// Writes the injected sequence. JL holds the length minus one, and rank r takes JSQr, so the channels fill the first slots
+	// (RM0440 section 21.7.16).
 	virtual ResultStatus InjectedInitialization(uint8 rankLength) override {
-	    LL_ADC_INJ_InitTypeDef init = {
-	        .TriggerSource = injectedParameters.triggerSource.Get(),
-	        .SequencerLength = CastSequencerLength(rankLength),
-	        .SequencerDiscont = LL_ADC_INJ_SEQ_DISCONT_DISABLE,
-	        .TrigAuto = LL_ADC_INJ_TRIG_INDEPENDENT
-	    };
+		if (rankLength < 1 || rankLength > 4) {
+			return ResultStatus::invalidParameter;
+		}
 
-	    if (LL_ADC_INJ_Init(adcHandle, &init) != ErrorStatus::SUCCESS) {
-	        return ResultStatus::error;
-	    }
+		LL_ADC_INJ_SetTriggerSource(adcHandle, injectedParameters.triggerSource.Get());
+		LL_ADC_INJ_SetSequencerLength(adcHandle, injectedLengthArray[rankLength - 1]);
 
-	    LL_ADC_SetGainCompensation(adcHandle, 0);
-	    LL_ADC_SetOverSamplingScope(adcHandle, LL_ADC_OVS_DISABLE);
+		for (uint8 i = 0; i < rankLength; i++) {
+			LL_ADC_INJ_SetSequencerRanks(adcHandle, injectedRankArray[i], CastChannel(injectedChannels[i]));
+		}
 
-	    return ResultStatus::ok;
+		injectedLength = rankLength;
+		return ResultStatus::ok;
 	}
-
 
 
 
@@ -439,9 +668,20 @@ protected:
 
 
 
-	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &, uint8) override {
-		// TODO: [VHAL] [ADC] [G4] [ADD SUPPORT]
-		return { ResultStatus::notSupported };
+	// The channel is kept until InjectedInitialization writes JSQR, which needs the length of the group. The sampling time goes
+	// to SMPR now.
+	virtual Result<uint32> SetInjectedChannel(const InjecteChannel &channel, uint8 rank) override {
+		if (rank < 1 || rank > 4) {
+			return { ResultStatus::invalidParameter };
+		}
+
+		uint32 outSamplingTimeNs = 0;
+		uint32 samplingTime = CastSamplingTime(channel.maxSamplingTimeNs, outSamplingTimeNs);
+
+		injectedChannels[rank - 1] = channel.channel;
+		LL_ADC_SetChannelSamplingTime(adcHandle, CastChannel(channel.channel), samplingTime);
+
+		return Ok<uint32>(outSamplingTimeNs);
 	}
 
 

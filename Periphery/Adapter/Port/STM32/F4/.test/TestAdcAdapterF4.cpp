@@ -2,6 +2,7 @@
 #include <Stm32F4AdcSim.h>
 #include <Adapter/Port/STM32/F4/ADCAdapterF4.h>
 #include <cstdio>
+#include <span>
 
 
 // Host tests for the F4 ADC adapter: the size a read must have to hold one result. The register model is in
@@ -133,6 +134,407 @@ void TestInterruptReadStoresEightBitResult() {
 }
 
 
+// The injected group of one or two channels is right-aligned in JSQR: a group of two takes the slots JSQ3 and JSQ4
+// (RM0383 section 11.12.12). JL holds the number of conversions minus one.
+void TestInjectedGroupOfTwoFillsLastSlots() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 3, 1000 }, { 7, 1000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 20) & 3U) == 1U);
+	EXPECT(((regs.JSQR >> 10) & 0x1FU) == 3U);
+	EXPECT(((regs.JSQR >> 15) & 0x1FU) == 7U);
+}
+
+
+
+// A group of one channel takes only JSQ4 (RM0383 section 11.12.12).
+void TestInjectedGroupOfOneFillsLastSlot() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 5, 1000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 20) & 3U) == 0U);
+	EXPECT(((regs.JSQR >> 15) & 0x1FU) == 5U);
+}
+
+
+
+// The injected group has four ranks at most, so a fifth channel is refused.
+void TestInjectedGroupRefusesFifthChannel() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 0, 1000 }, { 1, 1000 }, { 2, 1000 }, { 3, 1000 }, { 4, 1000 } }) == ResultStatus::invalidParameter);
+}
+
+
+
+// With the default parameters the trigger is software, so StartInjected sets JSWSTART and enables the end-of-sequence interrupt.
+void TestInjectedStartWithSoftwareTriggerStartsConversion() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((regs.CR2 & ADC_CR2_JSWSTART) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) != 0U);
+}
+
+
+
+// An external trigger is armed: its source goes to CR2 JEXTSEL, the edge to CR2 JEXTEN, and no software start is made.
+void TestInjectedStartWithExternalTriggerArmsIt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::InjectedParameters parameters;
+	parameters.triggerSource = ADCAdapterF4::TriggerSourceOption { 3U };
+
+	EXPECT(adapter.ConfigInjectedGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+
+	EXPECT(((regs.CR2 >> 16) & 0xFU) == 3U);
+	EXPECT((regs.CR2 & ADC_CR2_JEXTEN_MASK) == LL_ADC_INJ_TRIG_EXT_RISING);
+	EXPECT((regs.CR2 & ADC_CR2_JSWSTART) == 0U);
+}
+
+
+
+// ReadInjected returns the JDR of the rank. Ranks 1 to 4 are valid; any other rank is refused.
+void TestReadInjectedReturnsRankData() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	regs.JDR[1] = 0x0123;
+
+	Result<uint16> value = adapter.ReadInjected(2);
+	EXPECT(value.IsOk());
+	EXPECT(value.Value() == 0x0123);
+	EXPECT(adapter.ReadInjected(0).IsErr());
+	EXPECT(adapter.ReadInjected(5).IsErr());
+}
+
+
+
+// ReadInjectedGroup starts the group and copies the result of each rank. A buffer shorter than the group is refused.
+void TestReadInjectedGroupCopiesRanks() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
+	regs.JDR[0] = 0x0111;
+	regs.JDR[1] = 0x0222;
+	uint16 shortBuffer[1] = { 0 };
+	uint16 buffer[2] = { 0, 0 };
+
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(shortBuffer, 1)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(buffer, 2)) == ResultStatus::ok);
+	EXPECT(buffer[0] == 0x0111);
+	EXPECT(buffer[1] == 0x0222);
+}
+
+
+
+// The group never ends, so the wait for its end runs out the timeout.
+void TestReadInjectedGroupTimesOutWhenGroupNeverEnds() {
+	ResetCase();
+	simConversionCompletes = false;
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	adapter.SetTimeout(20);
+	uint16 buffer[1] = { 0 };
+
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(buffer, 1)) == ResultStatus::timeout);
+}
+
+
+
+// The adapter that exposes the regular data it stores, so a test can see whether an interrupt touched it.
+class ProbeAdapterF4 : public ADCAdapterF4 {
+public:
+	ProbeAdapterF4(ADC_TypeDef *adc): ADCAdapterF4(adc) { }
+
+	uint16 LastData() const {
+		return lastData;
+	}
+};
+
+
+
+// The end of an injected group calls onInterrupt with the injected source, and the callback reads the rank through
+// ReadInjected. The regular data register is not read: the injected interrupt used to store DR into lastData.
+void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
+	ResetCase();
+	ProbeAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	regs.DR = 0xDEAD;
+	regs.JDR[0] = 0x0123;
+	int calls = 0;
+	uint16 seen = 0;
+	uint8 seenChannel = 0xFF;
+	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+		seen = adapter.ReadInjected(1).Value();
+	});
+
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	regs.SR |= ADC_SR_JEOS;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterF4::Irq::Injected);
+	EXPECT(seenChannel == 0);
+	EXPECT(seen == 0x0123);
+	EXPECT(adapter.LastData() == 0);
+	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) == 0U);
+}
+
+
+
+// AbortInjected stops the end-of-sequence interrupt that StartInjected enabled.
+void TestAbortInjectedDisablesEndInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+
+	adapter.AbortInjected();
+	EXPECT((regs.CR1 & ADC_CR1_JEOSIE) == 0U);
+}
+
+
+// The watchdog number is 1: the F4 has one analog watchdog.
+void TestWatchdogRefusesNumberTwo() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.number = 2;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(adapter.DisableWatchdog(2) == ResultStatus::invalidParameter);
+}
+
+
+
+// A low threshold above the high threshold is refused.
+void TestWatchdogRefusesLowAboveHigh() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.low = 0x800;
+	parameters.high = 0x100;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+}
+
+
+
+// The thresholds are 12 bits (RM0383 section 11.3.7), so 0x1000 cannot be held and is refused. The default high threshold 0xFFFF
+// is refused for the same reason, so a caller sets high explicitly.
+// 0x1000 is above the 12-bit range, the top of which is FullScale, so it is refused and writes nothing.
+void TestWatchdogRefusesThresholdAboveTwelveBits() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 0x1000;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.HTR == 0U);
+}
+
+
+
+// A single channel: the thresholds go to HTR and LTR, the channel to CR1 AWDCH, the single-channel bit is set, and the watchdog
+// and its interrupt are enabled.
+void TestWatchdogSetWritesThresholdsAndSingleChannel() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.channel = 5;
+	parameters.low = 0x100;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 0xE00U);
+	EXPECT(regs.LTR == 0x100U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDCH) == 5U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDSGL) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) != 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDIE) != 0U);
+}
+
+
+
+// All channels: the single-channel bit is cleared, so the watchdog guards every regular channel (RM0383 Table 40).
+void TestWatchdogAllChannelsClearsSingleChannelBit() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT((regs.CR1 & ADC_CR1_AWDSGL) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) != 0U);
+}
+
+
+
+// The F4 injects channels 0 to 18 (RM0383 section 11.3.7): channel 19 is refused.
+void TestWatchdogRefusesChannelAboveEighteen() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.channel = 19;
+	parameters.high = 0xFFF;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+}
+
+
+
+// The watchdog interrupt calls onInterrupt with the watchdog source and its number, and clears the flag.
+void TestWatchdogInterruptReportsNumber() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.allChannels = true;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	int calls = 0;
+	uint8 seenChannel = 0xFF;
+	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8 channel) {
+		calls++;
+		seenIrq = irqType;
+		seenChannel = channel;
+	});
+
+	regs.SR |= ADC_SR_AWD;
+	adapter.IrqHandler();
+
+	EXPECT(calls == 1);
+	EXPECT(seenIrq == ADCAdapterF4::Irq::Watchdog);
+	EXPECT(seenChannel == 1);
+	EXPECT((regs.SR & ADC_SR_AWD) == 0U);
+}
+
+
+
+// DisableWatchdog turns the watchdog and its interrupt off.
+void TestDisableWatchdogClearsEnableAndInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::ok);
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDIE) == 0U);
+}
+
+
+
+// AbortWatchDog turns the watchdog and its interrupt off as well.
+void TestAbortWatchDogClearsEnableAndInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 0xFFF;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_AWDIE) == 0U);
+}
+
+
+
+
+
+// The F4 has no end-of-sampling flag or interrupt (RM0383 section 11.12.1 and Table 44), so the sampling event is refused.
+void TestSetSamplingEventRefusedOnF4() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::notSupported);
+	EXPECT(adapter.SetSamplingEvent(false) == ResultStatus::notSupported);
+}
+
+
+
+class ResolutionAdapterF4 : public ADCAdapterF4 {
+public:
+	ResolutionAdapterF4(ADC_TypeDef *adc, Resolution resolutionValue): ADCAdapterF4(adc) {
+		parameters.resolution = resolutionValue;
+	}
+};
+
+
+
+// The default parameters are accepted. Their high is FullScale, the top of the 12-bit range, so HTR is 0xFFF.
+void TestWatchdogDefaultParametersAreAccepted() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 0xFFFU);
+	EXPECT(regs.LTR == 0U);
+}
+
+
+
+// At 8 bits the thresholds are 8-bit results, right aligned, and FullScale is 255. The F4 compares before alignment, so
+// the register takes the value as it is.
+void TestWatchdogEightBitThresholdsAreResultUnits() {
+	ResetCase();
+	ResolutionAdapterF4 eight(&regs, ADCAdapterF4::Resolution::B8);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.low = 10;
+	parameters.high = 200;
+
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 200U);
+	EXPECT(regs.LTR == 10U);
+
+	parameters.high = 0xFFFF;
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT(regs.HTR == 0xFFU);
+}
+
+
+
+// At 8 bits a high above 255 is refused, and nothing is written.
+void TestWatchdogRefusesThresholdAboveResolution() {
+	ResetCase();
+	ResolutionAdapterF4 eight(&regs, ADCAdapterF4::Resolution::B8);
+	ADCAdapterF4::WatchdogParameters parameters;
+	parameters.high = 256;
+
+	EXPECT(eight.SetWatchdog(parameters) == ResultStatus::invalidParameter);
+	EXPECT(regs.HTR == 0U);
+}
+
+
+
+// AbortWatchDog stops the watchdog and leaves the overrun interrupt alone.
+void TestAbortWatchDogLeavesOverrunInterrupt() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	LL_ADC_EnableIT_OVR(&regs);
+	ADCAdapterF4::WatchdogParameters parameters;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CR1 & ADC_CR1_AWDEN) == 0U);
+	EXPECT((regs.CR1 & ADC_CR1_OVRIE) != 0U);
+}
+
+
 } // namespace
 
 
@@ -144,6 +546,30 @@ int main() {
 	TestBlockingReadStoresEightBitResult();
 	TestInterruptReadStoresTwelveBitResultLowByteFirst();
 	TestInterruptReadStoresEightBitResult();
+	TestInjectedGroupOfTwoFillsLastSlots();
+	TestInjectedGroupOfOneFillsLastSlot();
+	TestInjectedGroupRefusesFifthChannel();
+	TestInjectedStartWithSoftwareTriggerStartsConversion();
+	TestInjectedStartWithExternalTriggerArmsIt();
+	TestReadInjectedReturnsRankData();
+	TestReadInjectedGroupCopiesRanks();
+	TestReadInjectedGroupTimesOutWhenGroupNeverEnds();
+	TestInjectedInterruptReportsEndAndLeavesRegularDataAlone();
+	TestAbortInjectedDisablesEndInterrupt();
+	TestWatchdogRefusesNumberTwo();
+	TestWatchdogRefusesLowAboveHigh();
+	TestWatchdogRefusesThresholdAboveTwelveBits();
+	TestWatchdogSetWritesThresholdsAndSingleChannel();
+	TestWatchdogAllChannelsClearsSingleChannelBit();
+	TestWatchdogRefusesChannelAboveEighteen();
+	TestWatchdogInterruptReportsNumber();
+	TestDisableWatchdogClearsEnableAndInterrupt();
+	TestAbortWatchDogClearsEnableAndInterrupt();
+	TestSetSamplingEventRefusedOnF4();
+	TestWatchdogDefaultParametersAreAccepted();
+	TestWatchdogEightBitThresholdsAreResultUnits();
+	TestWatchdogRefusesThresholdAboveResolution();
+	TestAbortWatchDogLeavesOverrunInterrupt();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
