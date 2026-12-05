@@ -218,17 +218,9 @@ Open (donor) `Core/Src/stm32XXxx_it.c` (the name depends on the STM32 series, e.
 
 **System interrupts** — find the handlers `NMI_Handler`, `HardFault_Handler`, `SysTick_Handler` and copy them into `BSP/IRQ/SystemIrq.cpp`. Function prototypes go in `BSP/IRQ/SystemIrq.h`.
 
-If you use FreeRTOS, you also need to add `SVC_Handler` and `PendSV_Handler` with RTOS calls:
+If you use FreeRTOS, do not write `SVC_Handler` or `PendSV_Handler` yourself. `BSP/FreeRTOSConfig.h` maps the kernel handlers onto the vector table entries (`#define vPortSVCHandler SVC_Handler` and `#define xPortPendSVHandler PendSV_Handler`), so the startup code calls them directly. A C++ wrapper would corrupt the task context at -O0. Only SysTick still goes through a C++ handler:
 
 ```cpp
-void SVC_Handler(void) {
-    OS::RTOS::HandleSvcInterrupt();
-}
-
-void PendSV_Handler(void) {
-    OS::RTOS::HandlePendSvInterrupt();
-}
-
 void SysTick_Handler(void) {
     System::TickHandler();
     OS::RTOS::HandleSysTickInterrupt();

@@ -105,8 +105,14 @@ header file. */
 #define configASSERT( x ) if ((x) == 0) {taskDISABLE_INTERRUPTS(); for( ;; );}
 /* USER CODE END 1 */
 
-/* FreeRTOS interrupt handlers are called from BSP/IRQ/SystemIrq.cpp
-   via OS::RTOS::HandlePendSvInterrupt(), HandleSvcInterrupt(), HandleSysTickInterrupt() */
+/* The kernel's ARM SVC and PendSV handlers must be the vector table entries
+   themselves. The kernel saves r14 (EXC_RETURN) on entry, and a C++ wrapper
+   that calls it with bl overwrites r14 at -O0, which faults on the next
+   context switch. The defines below map the kernel names onto the vector
+   names, so the startup code calls the kernel handlers directly. SysTick
+   stays a normal C function that calls OS::RTOS::HandleSysTickInterrupt(). */
+#define vPortSVCHandler SVC_Handler
+#define xPortPendSVHandler PendSV_Handler
 
 /* USER CODE BEGIN Defines */
 /* Section where parameter definitions can be added (for instance, to override default ones in FreeRTOS.h) */
