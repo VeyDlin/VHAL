@@ -1,6 +1,6 @@
-# Host tests of the STM32 G0 adapters, built with optimisation and linked with the threads library. The shim replaces the umbrella
-# header VHAL.h and the peripheral headers, which the G0 DMA adapter reaches too. The clock and the System functions come from the
-# F4 host shim, which is on the include path after this folder's shim.
+# Host tests of the STM32 G0 adapters, the ADC and the timer, built with optimisation and linked with the threads library. Each
+# test file has its own shim in this folder. The F4 host shim supplies the clock and the System functions the ADC tests use, and
+# it sits on the include path after this folder's shim.
 
 vhal_test(
   GLOB Test*.cpp

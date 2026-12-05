@@ -28,3 +28,12 @@
 [submodule "Periphery/OS/Port/FreeRTOS/Kernel"]
 	path = Periphery/OS/Port/FreeRTOS/Kernel
 	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+[submodule "Periphery/Adapter/Port/STM32/F1/Drivers/HAL"]
+	path = Periphery/Adapter/Port/STM32/F1/Drivers/HAL
+	url = https://github.com/STMicroelectronics/stm32f1xx-hal-driver.git
+[submodule "Periphery/Adapter/Port/STM32/F1/Drivers/CMSIS/Device"]
+	path = Periphery/Adapter/Port/STM32/F1/Drivers/CMSIS/Device
+	url = https://github.com/STMicroelectronics/cmsis-device-f1.git
+[submodule "Periphery/Adapter/Port/STM32/F1/Drivers/CMSIS/Core"]
+	path = Periphery/Adapter/Port/STM32/F1/Drivers/CMSIS/Core
+	url = https://github.com/STMicroelectronics/cmsis_core.git

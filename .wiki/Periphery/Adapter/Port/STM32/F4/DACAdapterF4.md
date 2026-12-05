@@ -90,7 +90,7 @@ Before it starts the DMA, the adapter checks the attached DMA:
 | Peripheral width | 16 bits |
 | Memory width | 16 bits |
 
-A DMA that does not match is refused with `invalidParameter`, and the channel is not started. The adapter does not configure the DMA. The application sets it with the DMA adapter's `SetParameters()`, enables the DMA clock, and enables the stream's NVIC line. Set `circularMode` for a loop; in normal mode the output stops at the end of the buffer.
+A DMA that does not match is refused with `invalidParameter`, and the channel is not started. The adapter does not configure the DMA. The application sets it with the DMA adapter's `SetParameters()`, enables the DMA clock, and enables the stream's NVIC line. Set `circularMode`: a DMA in normal mode is refused with `invalidParameter`, because the output would stop at the end of the buffer.
 
 | Call | Result |
 |------|--------|
