@@ -1,28 +1,29 @@
 ﻿#pragma once
 #include <VHAL.h>
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Utilities/Time/Ticks.h>
 #include <algorithm>
+#include <span>
 
 
-// A serial EEPROM on an I2C bus. A chip class (IC/) gives the geometry and the 7-bit device address, and Data<T> places a
-// record in the device.
+// A serial EEPROM on an I2C bus, behind the random-access memory contract. A chip class (IC/) gives the geometry and the 7-bit
+// device address, and the driver moves the bytes with the page split and the write cycle that the chip needs. The 24xx family is
+// the I2C one; the SPI (25xx) and Microwire (93xx) families are later drivers in this folder.
 //
 //   EEPROM::AT24C256C eeprom(i2c, false, false, false);   // 7-bit address 0x50
-//   EEPROM::Data<Sensor> sensor(eeprom);                   // the next free place in the device
-//   ResultStatus status = sensor.Set(value);
-//   Result<Sensor> loaded = sensor.Get();
+//   IRandomAccessMemory &memory = eeprom;
+//   ResultStatus status = memory.Write(address, data);
+//   ResultStatus read = memory.Read(address, buffer);
 //
-// Addresses: the I2C adapter takes 7-bit device addresses. The chip class adds its address pins to the base address. The
-// adapter port builds the 8-bit control byte (for example 0xA0 for a write at address 0x50). The driver refuses a device
-// address of 0x80 or more before the bus is called.
+// Addresses: the I2C adapter takes 7-bit device addresses. The chip class adds its address pins to the base address. The adapter
+// port builds the 8-bit control byte (for example 0xA0 for a write at address 0x50). The driver refuses a device address of 0x80
+// or more before the bus is called.
 //
 // Writes: a write first waits for the write cycle of an earlier write, so a chip that is still busy is not written to. A write
 // that crosses a page edge is split at the edge, and after each page the driver polls the device with a probe until it
 // acknowledges, or until the datasheet write cycle time has passed. A device that does not answer in that time gives timeout,
-// whether it is busy or absent.
-//
-// Layout: Data<T> takes its address in construction order. The same records must be built in the same order every time,
-// because a change of order or size moves every later record.
+// whether it is busy or absent. A write that touches the part the chip permanently protects is refused with readOnly before the
+// bus is called, because the chip would ignore it and still acknowledge.
 namespace EEPROM {
 	// The geometry of a serial EEPROM, from its datasheet.
 	struct Geometry {
@@ -34,39 +35,19 @@ namespace EEPROM {
 	};
 
 
-	template<typename DataType>
-	struct Data;
-
-
-	class Eeprom {
-		template<typename DataType>
-		friend struct Data;
-
+	class I2cEeprom: public IRandomAccessMemory {
 	public:
-		// Attempts for Data<T>::Get() and Data<T>::Set(). A failed read is repeated at once. Each write attempt waits for the write
-		// cycle before it starts, and a timeout is not repeated.
-		uint8 retry = 1;
+		virtual ~I2cEeprom() = default;
 
 
-	private:
-		AI2C *i2c = nullptr;
-		uint8 deviceAddress = 0;
-		Geometry geometry;
-		uint32 addressPointer = 0;
+		// Two copies would hand out the same bytes, so an I2cEeprom is not copied.
+		I2cEeprom(const I2cEeprom &) = delete;
 
 
-	public:
-		virtual ~Eeprom() = default;
+		I2cEeprom &operator=(const I2cEeprom &) = delete;
 
 
-		// Two copies would hand out the same bytes to two records, so an Eeprom is not copied.
-		Eeprom(const Eeprom &) = delete;
-
-
-		Eeprom &operator=(const Eeprom &) = delete;
-
-
-		Eeprom(AI2C &i2cBus, uint8 address7, Geometry chipGeometry):
+		I2cEeprom(AI2C &i2cBus, uint8 address7, Geometry chipGeometry):
 			i2c(&i2cBus),
 			deviceAddress(address7),
 			geometry(chipGeometry)
@@ -75,8 +56,16 @@ namespace EEPROM {
 		}
 
 
-		void SetAddress(uint8 address7) {
-			deviceAddress = address7;
+	private:
+		AI2C *i2c = nullptr;
+		uint8 deviceAddress = 0;
+		Geometry geometry;
+
+
+	public:
+		// The capacity of the chip, which is the range the contract checks every call against.
+		uint64 GetCapacity() const override {
+			return geometry.capacity;
 		}
 
 
@@ -85,6 +74,16 @@ namespace EEPROM {
 		}
 
 
+		// The part of the array that accepts records: from byte 0 to the permanently protected part, or the whole capacity when
+		// the chip protects nothing. An allocator over this range never places a record in the protected part.
+		MemoryRange GetWritableRange() const {
+			uint64 end = geometry.writeProtectedStart == 0 ? geometry.capacity : geometry.writeProtectedStart;
+			return MemoryRange{0, end};
+		}
+
+
+		// Whether the chip answers its address. The random-access contract has no readiness check, so a caller that needs one asks
+		// the driver.
 		ResultStatus IsMemoryReady() {
 			ResultStatus usable = CheckUsable();
 			if (usable != ResultStatus::ok) {
@@ -95,59 +94,54 @@ namespace EEPROM {
 		}
 
 
-		// Reads dataOutSize bytes from memAddress. A read may run across page edges, and the chip continues to the next page.
-		ResultStatus ReadMemory(uint8 *dataOut, uint32 dataOutSize, uint32 memAddress) {
+		// Reads data.size() bytes at address. A read may run across page edges, and the chip continues to the next page.
+		ResultStatus Read(uint64 address, std::span<uint8> data) override {
 			ResultStatus usable = CheckUsable();
 			if (usable != ResultStatus::ok) {
 				return usable;
 			}
 
-			if (dataOutSize == 0) {
+			ResultStatus range = CheckRange(geometry.capacity, address, data.size());
+			if (range != ResultStatus::ok) {
+				return range;
+			}
+
+			if (data.empty()) {
 				return ResultStatus::ok;
-			}
-
-			if (dataOut == nullptr) {
-				return ResultStatus::invalidParameter;
-			}
-
-			if (!IsInRange(memAddress, dataOutSize)) {
-				return ResultStatus::outOfRange;
 			}
 
 			return i2c->ReadByteArray(
 				deviceAddress,
-				static_cast<uint16>(memAddress),
+				static_cast<uint16>(address),
 				geometry.addressBytes,
-				dataOut,
-				dataOutSize
+				data.data(),
+				static_cast<uint32>(data.size())
 			);
 		}
 
 
-		// Writes dataSize bytes at memAddress. The write waits for an earlier write cycle, is split at page edges, and each page
+		// Writes data.size() bytes at address. The write waits for an earlier write cycle, is split at page edges, and each page
 		// write is followed by the wait for its own write cycle. The first failure stops the write and is returned.
-		ResultStatus WriteMemory(const uint8 *data, uint32 dataSize, uint32 memAddress) {
+		ResultStatus Write(uint64 address, std::span<const uint8> data) override {
 			ResultStatus usable = CheckUsable();
 			if (usable != ResultStatus::ok) {
 				return usable;
 			}
 
-			if (dataSize == 0) {
+			ResultStatus range = CheckRange(geometry.capacity, address, data.size());
+			if (range != ResultStatus::ok) {
+				return range;
+			}
+
+			if (data.empty()) {
 				return ResultStatus::ok;
-			}
-
-			if (data == nullptr) {
-				return ResultStatus::invalidParameter;
-			}
-
-			if (!IsInRange(memAddress, dataSize)) {
-				return ResultStatus::outOfRange;
 			}
 
 			// A chip ignores a write into its permanently write-protected part, so without this refusal the caller would see ok for
 			// a write that never happened. A write that touches the part, even with its last byte, is refused whole before the bus
 			// is called.
-			if (geometry.writeProtectedStart != 0 && memAddress + dataSize > geometry.writeProtectedStart) {
+			uint64 lastAddress = address + static_cast<uint64>(data.size());
+			if (geometry.writeProtectedStart != 0 && lastAddress > geometry.writeProtectedStart) {
 				return ResultStatus::readOnly;
 			}
 
@@ -156,21 +150,21 @@ namespace EEPROM {
 				return status;
 			}
 
-			uint32 written = 0;
+			std::size_t written = 0;
 
-			while (written < dataSize) {
-				uint32 address = memAddress + written;
-				uint32 roomInPage = geometry.pageSize - address % geometry.pageSize;
-				uint32 chunk = std::min(dataSize - written, roomInPage);
+			while (written < data.size()) {
+				uint64 pageAddress = address + written;
+				uint32 roomInPage = geometry.pageSize - static_cast<uint32>(pageAddress % geometry.pageSize);
+				std::size_t chunk = std::min(data.size() - written, static_cast<std::size_t>(roomInPage));
 
 				// The port only reads the buffer, so the const is cast away for the call. A port that writes into the buffer
 				// breaks this.
 				status = i2c->WriteByteArray(
 					deviceAddress,
-					static_cast<uint16>(address),
+					static_cast<uint16>(pageAddress),
 					geometry.addressBytes,
-					const_cast<uint8 *>(data + written),
-					chunk
+					const_cast<uint8 *>(data.data() + written),
+					static_cast<uint32>(chunk)
 				);
 				if (status != ResultStatus::ok) {
 					return status;
@@ -189,18 +183,6 @@ namespace EEPROM {
 
 
 	private:
-		// Reserves dataSize bytes after the last reserved byte. The last byte of a record may be the last byte of the device.
-		Result<uint32> GetMemoryAddress(uint32 dataSize) {
-			if (dataSize > geometry.capacity - addressPointer) {
-				return ResultStatus::outOfRange;
-			}
-
-			uint32 address = addressPointer;
-			addressPointer += dataSize;
-			return address;
-		}
-
-
 		// The checks made before any bus call: a chip is attached, its 7-bit address is in range, and the geometry is one the
 		// adapter can address. A zero page size would divide by zero, a capacity past 65536 bytes wraps the 16-bit word address,
 		// and a one-byte word address reaches 256 bytes only.
@@ -230,11 +212,6 @@ namespace EEPROM {
 			}
 
 			return ResultStatus::ok;
-		}
-
-
-		bool IsInRange(uint32 memAddress, uint32 size) const {
-			return memAddress <= geometry.capacity && size <= geometry.capacity - memAddress;
 		}
 
 

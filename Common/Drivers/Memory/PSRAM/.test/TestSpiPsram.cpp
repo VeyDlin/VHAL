@@ -2,6 +2,7 @@
 #include <Drivers/Memory/PSRAM/IC/APS6404L.h>
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 #include "SimSpiPsram.h"
+#include "RecordTests.h"
 #include <array>
 #include <cstdio>
 #include <vector>
@@ -496,6 +497,19 @@ void TestTcemSplitAt33() {
 }
 
 
+// Record<T> over the PSRAM driver and its chip model, with the same body as the EEPROM chip model.
+void TestRecordOverPsram() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+
+	failureCount += RunRecordTests(psram, MemoryRange{ 4, 36 });
+	PSRAM_NO_BREACH(chip);
+}
+
+
 // The driver sends no quad command, no wrap toggle and no slow read.
 void TestCommandSet() {
 	VhalSim::SetMs(0);
@@ -538,6 +552,7 @@ int main() {
 	TestResetAndIdentifyRefusals();
 	TestReset();
 	TestTcemSplitAt33();
+	TestRecordOverPsram();
 	TestCommandSet();
 
 	if (failureCount != 0) {

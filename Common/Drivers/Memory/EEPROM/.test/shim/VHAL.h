@@ -2,7 +2,8 @@
 // Desktop stand-in for the VHAL umbrella header, for the EEPROM host tests. The I2C adapter is a fake bus with one 24xx chip
 // model behind it, and System gives a fake clock for the ACK polling. The bus takes 7-bit addresses: an 8-bit control byte
 // such as 0xA0 is refused with badAddress, as the ESP32 port refuses it (the F4 port does not). The chip model follows the
-// datasheet: a write cycle that NACKs while it is busy, and a write that stays inside its page.
+// datasheet: a write cycle that NACKs while it is busy, a write that stays inside its page, and the write-protected part that
+// ignores a write to it.
 #include <VhalSystem.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -14,7 +15,9 @@
 // The clock of the simulation comes from VhalSystem.h: DelayMs advances it, so a busy chip becomes ready while the driver polls.
 
 
-// A serial EEPROM of the 24xx family. The capacity, page size and address bytes are the datasheet values of the chip.
+// A serial EEPROM of the 24xx family. The capacity, page size and address bytes are the datasheet values of the chip. A chip with
+// a permanently write-protected part ignores the bytes of a write into it, as the datasheet says, and starts no write cycle when
+// it ignores the whole write.
 class Chip24xx {
 public:
 	uint8 address7 = 0;
@@ -22,17 +25,20 @@ public:
 	uint16 pageSize = 0;
 	uint8 addressBytes = 0;
 	uint64 writeCycleMs = 0;
+	uint32 protectedFrom = 0;
 	uint64 busyUntilMs = 0;
 	uint32 acceptedWrites = 0;
+	uint32 ignoredWrites = 0;
 	std::vector<uint8> memory;
 
 
-	Chip24xx(uint8 chipAddress7, uint32 chipCapacity, uint16 chipPageSize, uint8 chipAddressBytes, uint64 chipWriteCycleMs):
+	Chip24xx(uint8 chipAddress7, uint32 chipCapacity, uint16 chipPageSize, uint8 chipAddressBytes, uint64 chipWriteCycleMs, uint32 chipProtectedFrom = 0):
 		address7(chipAddress7),
 		capacity(chipCapacity),
 		pageSize(chipPageSize),
 		addressBytes(chipAddressBytes),
 		writeCycleMs(chipWriteCycleMs),
+		protectedFrom(chipProtectedFrom),
 		memory(chipCapacity, 0xFF)
 	{ }
 
@@ -43,14 +49,27 @@ public:
 
 
 	// Programs a write that starts at address. Bytes past the end of the page wrap to the start of the same page, as a
-	// 24xx chip does, and the write cycle starts when the stop condition arrives.
+	// 24xx chip does, and the write cycle starts when the stop condition arrives. A byte at or past protectedFrom is ignored and
+	// changes nothing.
 	void Program(uint32 address, const uint8 *data, uint32 size) {
 		uint32 start = address % capacity;
 		uint32 offset = start % pageSize;
 		uint32 pageStart = start - offset;
+		bool programmed = false;
 
 		for (uint32 i = 0; i < size; i++) {
-			memory[pageStart + (offset + i) % pageSize] = data[i];
+			uint32 target = pageStart + (offset + i) % pageSize;
+			if (protectedFrom != 0 && target >= protectedFrom) {
+				continue;
+			}
+
+			memory[target] = data[i];
+			programmed = true;
+		}
+
+		if (!programmed) {
+			ignoredWrites++;
+			return;
 		}
 
 		acceptedWrites++;

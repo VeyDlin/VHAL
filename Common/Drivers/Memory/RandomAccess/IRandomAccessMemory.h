@@ -5,6 +5,14 @@
 #include <span>
 
 
+// A byte range of a memory: start is included and end is excluded. A range is a caller's window into a memory; the memory
+// contract itself covers the whole capacity.
+struct MemoryRange {
+	uint64 start = 0;
+	uint64 end = 0;
+};
+
+
 // A byte-addressable memory that can be read: a PSRAM, a raw flash part, a RAM window. The read half of a memory, shared by the
 // random-access memory and the raw flash contract. A part with erase units adds its own write and erase rules; this contract only
 // promises a read of a byte range.
