@@ -26,7 +26,10 @@ Rules:
   from any context.
 - **Initialisation:** before a successful initialisation `GetCapacity` returns 0, and the calls return `noInit`.
 - **Range:** `address` and `data.size()` must lie inside the capacity; a range past it is `outOfRange`. An empty range at the
-  capacity is `ok`. The shared check is `CheckRange(capacity, address, size)`, which compares in 64 bits once per call.
+  capacity is `ok`. The shared check is `CheckRange(capacity, address, size)`, which compares a 32-bit address with a 32-bit
+  capacity once per call; the size is a `size_t`.
+- **Address width:** an address and `GetCapacity()` are 32-bit. Every byte-addressable part this tree drives is below 4 GiB, and the
+  narrower type keeps the range check and the drivers' address math free of 64-bit division.
 
 A part with erase units, such as a NOR flash, is not a random-access memory: it has a program unit, an erase unit and a busy state,
 and a write clears bits instead of replacing them. It keeps the `IRawFlash` contract. A PSRAM and a serial EEPROM have none of those,
@@ -44,9 +47,9 @@ never reuses one:
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 
 // A memory and the part of it that accepts records: from byte 4 to byte 36.
-ResultStatus PlaceRecord(IRandomAccessMemory& memory, uint64 size) {
+ResultStatus PlaceRecord(IRandomAccessMemory& memory, uint32 size) {
     RandomAccess::BumpAllocator allocator(memory, MemoryRange{ 4, 36 });
-    Result<uint64> address = allocator.Allocate(size);
+    Result<uint32> address = allocator.Allocate(size);
     if (address.IsErr()) {
         return address.Error();
     }
@@ -71,7 +74,7 @@ in flash come from the flash log store of #24. See [Record](Record.md) for its m
 #include <span>
 
 // Reads a range through the contract, so the caller does not depend on the part or its bus.
-ResultStatus ReadRange(IReadableMemory& memory, uint64 address, std::span<uint8> out) {
+ResultStatus ReadRange(IReadableMemory& memory, uint32 address, std::span<uint8> out) {
 	return memory.Read(address, out);
 }
 ```

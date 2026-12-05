@@ -30,7 +30,7 @@ void TestAllocateToRangeEnd() {
 	FakeMemory memory;
 	RandomAccess::BumpAllocator allocator(memory, MemoryRange{ 8, 24 });
 
-	Result<uint64> first = allocator.Allocate(4);
+	Result<uint32> first = allocator.Allocate(4);
 	ALLOC_EQ(first.IsOk(), 1);
 	ALLOC_EQ(first.Value(), 8);
 
@@ -38,7 +38,7 @@ void TestAllocateToRangeEnd() {
 	ALLOC_EQ(allocator.Allocate(4).Value(), 16);
 	ALLOC_EQ(allocator.Allocate(4).Value(), 20);
 
-	Result<uint64> atEnd = allocator.Allocate(0);
+	Result<uint32> atEnd = allocator.Allocate(0);
 	ALLOC_EQ(atEnd.IsOk(), 1);
 	ALLOC_EQ(atEnd.Value(), 24);
 
@@ -53,11 +53,11 @@ void TestRefusedAllocationKeepsPosition() {
 
 	ALLOC_EQ(allocator.Allocate(9).Error(), ResultStatus::outOfRange);
 
-	Result<uint64> whole = allocator.Allocate(8);
+	Result<uint32> whole = allocator.Allocate(8);
 	ALLOC_EQ(whole.IsOk(), 1);
 	ALLOC_EQ(whole.Value(), 0);
 
-	Result<uint64> atEnd = allocator.Allocate(0);
+	Result<uint32> atEnd = allocator.Allocate(0);
 	ALLOC_EQ(atEnd.IsOk(), 1);
 	ALLOC_EQ(atEnd.Value(), 8);
 }
@@ -74,7 +74,7 @@ void TestRangeIsChecked() {
 	ALLOC_EQ(inverted.Allocate(0).Error(), ResultStatus::outOfRange);
 
 	RandomAccess::BumpAllocator empty(memory, MemoryRange{ 64, 64 });
-	Result<uint64> atEnd = empty.Allocate(0);
+	Result<uint32> atEnd = empty.Allocate(0);
 	ALLOC_EQ(atEnd.IsOk(), 1);
 	ALLOC_EQ(atEnd.Value(), 64);
 	ALLOC_EQ(empty.Allocate(1).Error(), ResultStatus::outOfRange);
@@ -87,7 +87,7 @@ void TestAllocatedAddressIsInTheMemory() {
 	FakeMemory memory;
 	RandomAccess::BumpAllocator allocator(memory, MemoryRange{ 8, 12 });
 
-	Result<uint64> address = allocator.Allocate(1);
+	Result<uint32> address = allocator.Allocate(1);
 	ALLOC_EQ(address.Value(), 8);
 
 	uint8 value = 0x5A;

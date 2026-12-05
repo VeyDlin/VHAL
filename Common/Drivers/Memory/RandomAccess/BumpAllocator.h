@@ -10,8 +10,8 @@ namespace RandomAccess {
 	class BumpAllocator {
 	private:
 		IRandomAccessMemory &memory;
-		uint64 next = 0;
-		uint64 end = 0;
+		uint32 next = 0;
+		uint32 end = 0;
 
 
 	public:
@@ -32,8 +32,8 @@ namespace RandomAccess {
 
 		// Reserves size bytes after the last reserved byte. outOfRange when the range is not inside the memory or the size does
 		// not fit; a refused allocation leaves the next address unchanged. An empty allocation is accepted, even at the end.
-		Result<uint64> Allocate(uint64 size) {
-			uint64 capacity = memory.GetCapacity();
+		Result<uint32> Allocate(uint32 size) {
+			uint32 capacity = memory.GetCapacity();
 
 			if (next > end || end > capacity) {
 				return ResultStatus::outOfRange;
@@ -43,7 +43,7 @@ namespace RandomAccess {
 				return ResultStatus::outOfRange;
 			}
 
-			uint64 address = next;
+			uint32 address = next;
 			next += size;
 			return address;
 		}

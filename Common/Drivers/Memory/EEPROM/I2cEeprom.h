@@ -64,7 +64,7 @@ namespace EEPROM {
 
 	public:
 		// The capacity of the chip, which is the range the contract checks every call against.
-		uint64 GetCapacity() const override {
+		uint32 GetCapacity() const override {
 			return geometry.capacity;
 		}
 
@@ -77,7 +77,7 @@ namespace EEPROM {
 		// The part of the array that accepts records: from byte 0 to the permanently protected part, or the whole capacity when
 		// the chip protects nothing. An allocator over this range never places a record in the protected part.
 		MemoryRange GetWritableRange() const {
-			uint64 end = geometry.writeProtectedStart == 0 ? geometry.capacity : geometry.writeProtectedStart;
+			uint32 end = geometry.writeProtectedStart == 0 ? geometry.capacity : geometry.writeProtectedStart;
 			return MemoryRange{0, end};
 		}
 
@@ -95,7 +95,7 @@ namespace EEPROM {
 
 
 		// Reads data.size() bytes at address. A read may run across page edges, and the chip continues to the next page.
-		ResultStatus Read(uint64 address, std::span<uint8> data) override {
+		ResultStatus Read(uint32 address, std::span<uint8> data) override {
 			ResultStatus usable = CheckUsable();
 			if (usable != ResultStatus::ok) {
 				return usable;
@@ -122,7 +122,7 @@ namespace EEPROM {
 
 		// Writes data.size() bytes at address. The write waits for an earlier write cycle, is split at page edges, and each page
 		// write is followed by the wait for its own write cycle. The first failure stops the write and is returned.
-		ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+		ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 			ResultStatus usable = CheckUsable();
 			if (usable != ResultStatus::ok) {
 				return usable;
@@ -140,7 +140,7 @@ namespace EEPROM {
 			// A chip ignores a write into its permanently write-protected part, so without this refusal the caller would see ok for
 			// a write that never happened. A write that touches the part, even with its last byte, is refused whole before the bus
 			// is called.
-			uint64 lastAddress = address + static_cast<uint64>(data.size());
+			uint32 lastAddress = address + static_cast<uint32>(data.size());
 			if (geometry.writeProtectedStart != 0 && lastAddress > geometry.writeProtectedStart) {
 				return ResultStatus::readOnly;
 			}
@@ -150,11 +150,12 @@ namespace EEPROM {
 				return status;
 			}
 
+			uint32 pageMask = static_cast<uint32>(geometry.pageSize) - 1;
 			std::size_t written = 0;
 
 			while (written < data.size()) {
-				uint64 pageAddress = address + written;
-				uint32 roomInPage = geometry.pageSize - static_cast<uint32>(pageAddress % geometry.pageSize);
+				uint32 pageAddress = address + static_cast<uint32>(written);
+				uint32 roomInPage = geometry.pageSize - (pageAddress & pageMask);
 				std::size_t chunk = std::min(data.size() - written, static_cast<std::size_t>(roomInPage));
 
 				// The port only reads the buffer, so the const is cast away for the call. A port that writes into the buffer
@@ -184,8 +185,9 @@ namespace EEPROM {
 
 	private:
 		// The checks made before any bus call: a chip is attached, its 7-bit address is in range, and the geometry is one the
-		// adapter can address. A zero page size would divide by zero, a capacity past 65536 bytes wraps the 16-bit word address,
-		// and a one-byte word address reaches 256 bytes only.
+		// adapter can address. A zero page size would make the page mask meaningless, a capacity past 65536 bytes wraps the
+		// 16-bit word address, and a one-byte word address reaches 256 bytes only. The page size must be a power of two, because
+		// the page split uses a mask.
 		ResultStatus CheckUsable() const {
 			if (i2c == nullptr) {
 				return ResultStatus::noInit;
@@ -200,6 +202,10 @@ namespace EEPROM {
 			}
 
 			if (geometry.pageSize == 0) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if ((geometry.pageSize & (geometry.pageSize - 1)) != 0) {
 				return ResultStatus::invalidParameter;
 			}
 

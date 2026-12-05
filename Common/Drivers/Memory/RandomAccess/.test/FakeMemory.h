@@ -9,7 +9,7 @@
 // byte that a test did not write reads 0.
 class FakeMemory : public IRandomAccessMemory {
 public:
-	static constexpr uint64 capacityBytes = 64;
+	static constexpr uint32 capacityBytes = 64;
 
 	uint8 bytes[capacityBytes] = {};
 	bool initialized = true;
@@ -17,12 +17,12 @@ public:
 	uint32 writeCalls = 0;
 
 
-	uint64 GetCapacity() const override {
+	uint32 GetCapacity() const override {
 		return initialized ? capacityBytes : 0;
 	}
 
 
-	ResultStatus Read(uint64 address, std::span<uint8> data) override {
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
 		ResultStatus status = CheckRange(GetCapacity(), address, data.size());
 		if (status != ResultStatus::ok) {
 			return status;
@@ -37,7 +37,7 @@ public:
 	}
 
 
-	ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+	ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 		ResultStatus status = CheckRange(GetCapacity(), address, data.size());
 		if (status != ResultStatus::ok) {
 			return status;

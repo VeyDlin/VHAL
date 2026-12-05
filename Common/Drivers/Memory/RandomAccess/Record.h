@@ -23,12 +23,12 @@ namespace RandomAccess {
 		static_assert(std::is_trivially_copyable_v<DataType>, "RandomAccess::Record copies the bytes of DataType to the bus, so DataType must be trivially copyable");
 
 	public:
-		static constexpr std::size_t dataSize = sizeof(DataType);
+		static constexpr uint32 dataSize = static_cast<uint32>(sizeof(DataType));
 
 
 	private:
 		IRandomAccessMemory *memory = nullptr;
-		uint64 dataAddress = 0;
+		uint32 dataAddress = 0;
 		ResultStatus allocation = ResultStatus::noInit;
 
 
@@ -42,7 +42,7 @@ namespace RandomAccess {
 		explicit Record(BumpAllocator &allocator):
 			memory(&allocator.GetMemory())
 		{
-			Result<uint64> address = allocator.Allocate(dataSize);
+			Result<uint32> address = allocator.Allocate(dataSize);
 
 			if (address.IsOk()) {
 				dataAddress = address.Value();
@@ -54,7 +54,7 @@ namespace RandomAccess {
 
 
 		// Binds the record to an address of a memory. The memory checks the range on each call.
-		Record(IRandomAccessMemory &memoryRef, uint64 address):
+		Record(IRandomAccessMemory &memoryRef, uint32 address):
 			memory(&memoryRef),
 			dataAddress(address),
 			allocation(ResultStatus::ok)
@@ -64,7 +64,7 @@ namespace RandomAccess {
 
 
 		// The first byte of the record. An error when the record is not placed.
-		Result<uint64> GetAddress() const {
+		Result<uint32> GetAddress() const {
 			if (allocation != ResultStatus::ok) {
 				return allocation;
 			}

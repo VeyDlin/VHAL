@@ -46,17 +46,17 @@ struct SizeI2C : public AI2C {
 // A small random-access memory with no bus, so the Record<T> row shows the wrapper and the interface calls without a driver.
 class StubMemory : public IRandomAccessMemory {
 public:
-	static constexpr uint64 capacityBytes = 64;
+	static constexpr uint32 capacityBytes = 64;
 
 	uint8 bytes[capacityBytes] = {};
 
 
-	uint64 GetCapacity() const override {
+	uint32 GetCapacity() const override {
 		return capacityBytes;
 	}
 
 
-	ResultStatus Read(uint64 address, std::span<uint8> data) override {
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
 		ResultStatus status = CheckRange(capacityBytes, address, data.size());
 		if (status != ResultStatus::ok) {
 			return status;
@@ -70,7 +70,7 @@ public:
 	}
 
 
-	ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+	ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 		ResultStatus status = CheckRange(capacityBytes, address, data.size());
 		if (status != ResultStatus::ok) {
 			return status;

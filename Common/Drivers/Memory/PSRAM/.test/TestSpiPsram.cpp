@@ -236,6 +236,14 @@ void TestInitRefusals() {
 	SpiPsram eighth(bus, noPageConfig);
 	PSRAM_EQ(eighth.Init(), ResultStatus::invalidParameter);
 
+	// The page split uses a mask, so a page size that is not a power of two is refused before a command.
+	SpiPsramChip oddPage = SpiPsramIC::APS6404L;
+	oddPage.pageBytes = 1000;
+	SpiPsram::Config oddPageConfig = Config(25'000'000, 8);
+	oddPageConfig.part = &oddPage;
+	SpiPsram ninth(bus, oddPageConfig);
+	PSRAM_EQ(ninth.Init(), ResultStatus::invalidParameter);
+
 	PSRAM_EQ(chip.Counters().commands, 0);
 }
 
@@ -345,7 +353,7 @@ void TestTopOfPart() {
 	chip.ClearCounters();
 
 	std::vector<uint8> pattern = Pattern(16);
-	uint64 top = static_cast<uint64>(capacityBytes) - 16u;
+	uint32 top = capacityBytes - 16u;
 	PSRAM_EQ(psram.Write(top, pattern), ResultStatus::ok);
 	std::vector<uint8> read(16, 0);
 	PSRAM_EQ(psram.Read(top, read), ResultStatus::ok);
@@ -356,8 +364,8 @@ void TestTopOfPart() {
 }
 
 
-// The range rules: an empty range at the capacity is ok, one byte past it is outOfRange, and the 64-bit address is checked before
-// the bus address is formed. Before Init the calls are noInit.
+// The range rules: an empty range at the capacity is ok, one byte past it is outOfRange, and an address far outside the capacity is
+// refused before the bus address is formed. Before Init the calls are noInit.
 void TestRanges() {
 	VhalSim::SetMs(0);
 	SimSpiPsram chip(Fixture(25'000'000, 8));
@@ -371,15 +379,15 @@ void TestRanges() {
 
 	PSRAM_EQ(psram.Read(capacityBytes, empty), ResultStatus::ok);
 	PSRAM_EQ(psram.Write(capacityBytes, empty), ResultStatus::ok);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) + 1u, empty), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(capacityBytes + 1u, empty), ResultStatus::outOfRange);
 
 	std::vector<uint8> one(1, 0x5A);
 	std::vector<uint8> two(2, 0);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) - 1u, one), ResultStatus::ok);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) - 1u, two), ResultStatus::outOfRange);
-	PSRAM_EQ(psram.Write(static_cast<uint64>(capacityBytes), one), ResultStatus::outOfRange);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(1) << 32, one), ResultStatus::outOfRange);
-	PSRAM_EQ(psram.Write(static_cast<uint64>(1) << 32, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(capacityBytes - 1u, one), ResultStatus::ok);
+	PSRAM_EQ(psram.Read(capacityBytes - 1u, two), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Write(capacityBytes, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(0xFFFFFFFFu, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Write(0xFFFFFFFFu, one), ResultStatus::outOfRange);
 	PSRAM_NO_BREACH(chip);
 }
 

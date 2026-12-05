@@ -62,7 +62,7 @@ private:
 	IFlashBus& bus;
 	Config config;
 	uint32 windowBytes = 0;          // Bytes on the wire in one data window, header included.
-	uint64 capacity = 0;
+	uint32 capacity = 0;
 	SpiPsramIdentity identity;
 
 
@@ -107,7 +107,7 @@ public:
 	}
 
 
-	uint64 GetCapacity() const override {
+	uint32 GetCapacity() const override {
 		return capacity;
 	}
 
@@ -146,7 +146,7 @@ public:
 
 
 	// Reads data.size() bytes at address. The bus is read in windows that stay inside one page and inside the CE# bound.
-	ResultStatus Read(uint64 address, std::span<uint8> data) override {
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
 		if (capacity == 0) {
 			return ResultStatus::noInit;
 		}
@@ -156,7 +156,7 @@ public:
 			return status;
 		}
 
-		uint64 position = address;
+		uint32 position = address;
 		while (!data.empty()) {
 			std::size_t chunk = ChunkBytes(position, data.size(), readHeaderBytes);
 			status = bus.Read(Addressed(opcodeRead, position, readDummyClocks), data.first(chunk));
@@ -165,7 +165,7 @@ public:
 			}
 
 			data = data.subspan(chunk);
-			position += chunk;
+			position += static_cast<uint32>(chunk);
 		}
 
 		return ResultStatus::ok;
@@ -173,7 +173,7 @@ public:
 
 
 	// Writes data.size() bytes at address. The bus is written in windows that stay inside one page and inside the CE# bound.
-	ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+	ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 		if (capacity == 0) {
 			return ResultStatus::noInit;
 		}
@@ -183,7 +183,7 @@ public:
 			return status;
 		}
 
-		uint64 position = address;
+		uint32 position = address;
 		while (!data.empty()) {
 			std::size_t chunk = ChunkBytes(position, data.size(), writeHeaderBytes);
 			status = bus.Write(Addressed(opcodeWrite, position, 0), data.first(chunk));
@@ -192,7 +192,7 @@ public:
 			}
 
 			data = data.subspan(chunk);
-			position += chunk;
+			position += static_cast<uint32>(chunk);
 		}
 
 		return ResultStatus::ok;
@@ -228,6 +228,11 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
+		// The page split uses a mask, so the page size must be a power of two.
+		if ((config.part->pageBytes & (config.part->pageBytes - 1)) != 0) {
+			return ResultStatus::invalidParameter;
+		}
+
 		if (config.clockHz == 0 || config.ceMaxUs == 0 || config.ceMaxUs > maxCeMaxUs) {
 			return ResultStatus::invalidParameter;
 		}
@@ -259,8 +264,8 @@ private:
 
 
 	// The bytes of a range that fit one page and one data window. The caller has checked the range and has data.
-	std::size_t ChunkBytes(uint64 position, std::size_t remaining, uint32 headerBytes) const {
-		uint32 pageOffset = static_cast<uint32>(position % config.part->pageBytes);
+	std::size_t ChunkBytes(uint32 position, std::size_t remaining, uint32 headerBytes) const {
+		uint32 pageOffset = position & (config.part->pageBytes - 1);
 		std::size_t pageRoom = config.part->pageBytes - pageOffset;
 		std::size_t windowRoom = windowBytes - headerBytes;
 		std::size_t chunk = remaining < pageRoom ? remaining : pageRoom;
@@ -278,9 +283,9 @@ private:
 
 
 	// A transaction with the part's three address bytes.
-	FlashTransaction Addressed(uint8 opcode, uint64 address, uint32 dummyClocks) const {
+	FlashTransaction Addressed(uint8 opcode, uint32 address, uint32 dummyClocks) const {
 		FlashTransaction transaction = Opcode(opcode);
-		transaction.address = static_cast<uint32>(address);
+		transaction.address = address;
 		transaction.addressBytes = static_cast<uint8>(addressBytes);
 		transaction.dummyCycles = static_cast<uint8>(dummyClocks);
 		return transaction;

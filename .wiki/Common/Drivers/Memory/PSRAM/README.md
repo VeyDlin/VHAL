@@ -155,7 +155,7 @@ the same entry and no driver, in bytes:
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | `IRandomAccessMemory` alone | -4 | 0 | -12 | 0 |
-| `SpiPsram` on the plain bus | 2556 | 400 | 2444 | 400 |
+| `SpiPsram` on the plain bus | 2420 | 400 | 2304 | 400 |
 
 The contract row is at or below the baseline: the stub's range check inlines to less than the baseline's 64-bit add, so the
 contract adds no measurable text. The driver row includes the contract and the plain bus; it is smaller than `SpiNor<Address3>`
@@ -163,7 +163,11 @@ contract adds no measurable text. The driver row includes the contract and the p
 of RAM is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or driver pulls in
 once an object of the class is created; the driver object itself is 56 bytes on both CPUs. The driver row moved from 2460/2368 bytes
 when Init changed to read three ID bytes: the count parameter of the identity read, the cleared identity and the exact ID-window
-check add 96 bytes on Cortex-M4 and 76 on Cortex-M0+. The `IRawFlash` row and the other NOR rows do not move.
+check add 96 bytes on Cortex-M4 and 76 on Cortex-M0+. It moved again when the random-access contract became 32-bit: the driver row
+is now 2420/2304 (M4/M0+), 136/140 bytes below the 2556/2444 of the 64-bit form, and the sizeof of `SpiPsram` falls from 56 to 44.
+The page split is a mask over the power-of-two 1 KiB page, which removes the 32-bit divide the M0+ image carried. The remaining
+`__udivmoddi4` is the 64-bit time math of `CheckConfig`, which is not address arithmetic. The `IRawFlash` row and the other NOR
+rows do not move.
 
 The raw flash rows of the NOR table are unchanged, because `IRawFlash` is not modified by this driver: the raw contract there is
 still 192 bytes of text on Cortex-M4 and 284 on Cortex-M0+, with no RAM.

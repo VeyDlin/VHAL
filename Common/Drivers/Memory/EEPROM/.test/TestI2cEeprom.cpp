@@ -357,6 +357,17 @@ void TestGeometryIsChecked() {
 
 	EE_EQ(narrowEeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::invalidParameter);
 	EE_EQ(bus.writeCallCount, 0);
+
+	// The page split uses a mask, so a page size that is not a power of two is refused before the bus is called.
+	EEPROM::Geometry oddPage;
+	oddPage.capacity = 256;
+	oddPage.pageSize = 6;
+	oddPage.addressBytes = 1;
+	oddPage.writeCycleMs = 5;
+	EEPROM::I2cEeprom oddPageEeprom(bus, 0x50, oddPage);
+
+	EE_EQ(oddPageEeprom.Write(0, std::span<const uint8>(&value, 1)), ResultStatus::invalidParameter);
+	EE_EQ(bus.writeCallCount, 0);
 }
 
 

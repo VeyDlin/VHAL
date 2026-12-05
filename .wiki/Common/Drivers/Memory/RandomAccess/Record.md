@@ -24,11 +24,11 @@ class RamMemory: public IRandomAccessMemory {
 public:
     uint8 bytes[64] = {};
 
-    uint64 GetCapacity() const override {
-        return sizeof(bytes);
+    uint32 GetCapacity() const override {
+        return static_cast<uint32>(sizeof(bytes));
     }
 
-    ResultStatus Read(uint64 address, std::span<uint8> data) override {
+    ResultStatus Read(uint32 address, std::span<uint8> data) override {
         ResultStatus status = CheckRange(GetCapacity(), address, data.size());
         if (status != ResultStatus::ok) {
             return status;
@@ -41,7 +41,7 @@ public:
         return ResultStatus::ok;
     }
 
-    ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+    ResultStatus Write(uint32 address, std::span<const uint8> data) override {
         ResultStatus status = CheckRange(GetCapacity(), address, data.size());
         if (status != ResultStatus::ok) {
             return status;
@@ -80,7 +80,7 @@ record that is not placed in any memory: every call returns `noInit`.
 | `Record(allocator)` | | Reserves `sizeof(T)` bytes after the last reserved byte of the allocator's range |
 | `Record(memory, address)` | | Binds the record to an address; the memory checks the range on each call |
 | `GetAllocation()` | `ResultStatus` | `ok` when placed, the allocator's status otherwise, `noInit` for the default constructor |
-| `GetAddress()` | `Result<uint64>` | The first byte of the record. An error, the allocation status, when the record is not placed |
+| `GetAddress()` | `Result<uint32>` | The first byte of the record. An error, the allocation status, when the record is not placed |
 | `Get()` | `Result<T>` | Reads the record through `IRandomAccessMemory::Read`. An error is returned, never a zero value |
 | `Set(value)` | `ResultStatus` | Writes the record through `IRandomAccessMemory::Write` |
 | `==`, `!=`, `<`, `>` | `Result<bool>` | Reads the record and compares it with the argument. A read error is returned, never a false |

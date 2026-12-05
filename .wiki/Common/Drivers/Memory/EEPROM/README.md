@@ -163,7 +163,7 @@ The driver makes one attempt. `Record<T>::Set()` returns the driver's status and
 |--------|---------|-------------|
 | `Read(address, data)` | `ResultStatus` | Reads `data.size()` bytes at a byte address. `outOfRange` when the range leaves the capacity |
 | `Write(address, data)` | `ResultStatus` | Writes in page-sized pieces, each followed by the write cycle wait. Same range rules, and `readOnly` when the range touches the write-protected part |
-| `GetCapacity()` | `uint64` | The capacity of the chip, as the contract reports it |
+| `GetCapacity()` | `uint32` | The capacity of the chip, as the contract reports it |
 | `IsMemoryReady()` | `ResultStatus` | `ok` when the chip acknowledges its address |
 | `GetWritableRange()` | `MemoryRange` | `0` to the protected start, or the whole capacity when the chip protects nothing |
 | `GetGeometry()` | `Geometry` | The capacity, page size, address bytes, write cycle and write-protected start of the chip |
@@ -209,7 +209,7 @@ These change the API of the driver as it stood before this rework.
 - The folder `Memory/24xx` is renamed `Memory/EEPROM`, `Eeprom.h` is renamed `I2cEeprom.h`, and the class `Eeprom` is renamed
   `I2cEeprom`. The test file follows as `TestI2cEeprom.cpp`, and the test label is `EEPROM`.
 - `I2cEeprom` implements `IRandomAccessMemory`. `ReadMemory(data, size, address)` and `WriteMemory(data, size, address)` are replaced
-  by the contract's `Read(address, data)` and `Write(address, data)`, with `uint64` addresses and spans.
+  by the contract's `Read(address, data)` and `Write(address, data)`, with 32-bit addresses and spans.
 - `GetMemoryAddress()` and the bump pointer inside the driver are removed. Use a `RandomAccess::BumpAllocator` over
   `GetWritableRange()`.
 - `SetAddress()`, the `retry` member and the retry loops are removed. The contract and `Record<T>` make one call; a caller repeats a
@@ -249,19 +249,32 @@ form (the driver with `EEPROM::Data<T>`) before this rework:
 |---------|--------:|-------:|---------:|--------:|
 | `Eeprom` alone, before | 588 | 400 | 612 | 400 |
 | `Eeprom` with `Data<T>`, before | 896 | 400 | 1176 | 400 |
-| I2cEeprom alone, through the contract | 1688 | 400 | 1436 | 400 |
-| I2cEeprom with `Record<T>` | 1972 | 400 | 1772 | 400 |
-| `Record<T>` over a stub memory | 744 | 400 | 820 | 400 |
+| `I2cEeprom` alone, through the contract | 788 | 400 | 840 | 400 |
+| `I2cEeprom` with `Record<T>` | 1016 | 400 | 1056 | 400 |
+| `Record<T>` over a stub memory | 664 | 400 | 656 | 400 |
 
-The object layout, from the compiler: `AT24C256C` 28 bytes (was 36) and `Record<uint32>` 24 bytes (was 12) on both CPUs.
+The object layout, from the compiler: `AT24C256C` 28 bytes (was 36) and `Record<uint32>` 12 bytes (the same as the old `Data`) on
+both CPUs.
 
-The interface costs most of the driver row's increase: 1100 bytes of text on Cortex-M4 and 824 on Cortex-M0+. The driver keeps its
-vtable (the destructor pair, `GetCapacity`, `Read`, `Write`), where the old object had a virtual destructor already; the probe calls
-`Read` and `Write` through `IRandomAccessMemory&`, so the calls are indirect and the page-split and wait code no longer inlines into
-the probe. The object shrinks from 36 to 28 bytes, because the retry byte and the bump pointer leave. The record row grows by 1076
-(M4) and 596 (M0+) over the old `Data` row, but the wrapper's own share is smaller: the record row minus the driver row is 284/336
-now against 308/564 before, because the retry loop is gone. `Record<uint32>` grows from 12 to 24 bytes (a `uint64` address with its
-8-byte alignment). The stub row, 744/820 bytes, is the wrapper and a minimal memory without any driver.
+The 64-bit contract was measured first: with `uint64` addresses the driver row was 1688/1436 and the record row 1972/1772, and the
+symbol list showed `__udivmoddi4` (800 bytes on M4, 398 on M0+), `__aeabi_uldivmod` (48/62) and the clz helpers: the page split's
+64-bit `%`. The contract is now 32-bit and the power-of-two page uses a mask, so those helpers are gone and the driver row is
+788/840.
 
-The PSRAM and NOR size rows do not move: `SpiPsram` stays at 2556/2444 bytes of text (M4/M0+) and 400 of RAM, the
-`IRandomAccessMemory` contract row at -4/-12, and the NOR rows at their values (`IRawFlash` 192/284, `SpiNor<Address3>` 3372/3584).
+What remains over the old 588/612 is 200 bytes on M4 and 228 on M0+, item by item:
+
+- the vtable grows from 16 to 28 bytes (the destructor pair plus `GetCapacity`, `Read`, `Write`): 12 bytes;
+- `GetCapacity` is a new 4-byte function;
+- `CheckUsable` grows by 6 bytes on M4 and 10 on M0+ for the power-of-two page check that makes the mask safe;
+- `Read` (60/64 bytes) and `Write` (164/184) are emitted out of line because the calls are virtual through `IRandomAccessMemory&`;
+  the old probe inlined `ReadMemory`/`WriteMemory` with constant arguments into `SizeRun`, which shrinks from 180/196 to 132/148.
+  The net is 224 bytes of new functions minus 48 of inlined code, plus the 22/26 above.
+
+The record row's own share (the row minus the driver row) is 228 bytes on M4 and 216 on M0+, against 308/564 for the old `Data`:
+the retry loop is gone, and the address is 32-bit, so the object is back to 12 bytes. On M0+ the whole record row, 1056, is below
+the old 1176. The stub row, 664/656, is the wrapper, the allocator and a minimal memory without any driver.
+
+The PSRAM row shrinks from 2556/2444 to 2420/2304 (M4/M0+) when its 64-bit address math and the 32-bit page divide leave; its
+sizeof falls from 56 to 44. The `IRandomAccessMemory` contract row stays at -4/-12. The remaining `__udivmoddi4` in the PSRAM
+image is the pre-existing 64-bit time math of `CheckConfig`, not the contract. The NOR rows do not move: `IRawFlash` 192/284,
+`SpiNor<Address3>` 3372/3584.
