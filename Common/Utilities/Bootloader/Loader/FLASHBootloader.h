@@ -56,10 +56,11 @@ protected:
             return ResultStatus::invalidParameter;
         }
 
-        return flashAdapter.SetParameters({
-            .startAddress = memoryStartAddress,
-            .endAddress = memoryStartAddress + memorySize
-        });
+        // The adapter's supply is the board's, not the bootloader's, so the parameters keep it and change only the range.
+        AFLASH::Parameters parameters = flashAdapter.GetParameters();
+        parameters.startAddress = memoryStartAddress;
+        parameters.endAddress = memoryStartAddress + memorySize;
+        return flashAdapter.SetParameters(parameters);
     }
     
 

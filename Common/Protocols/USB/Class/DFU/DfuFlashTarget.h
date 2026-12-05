@@ -22,6 +22,8 @@
 // The adapter is a template argument and only its methods are used: Unlock(key1, key2), Lock(), PageErase(uint8*), WriteData(uint32*,
 // const void*, size_t), Read(const uint8*, std::span<uint8>) returning a ResultStatus. The FLASHAdapter of the family satisfies this;
 // the host tests use a fake with the same methods. Begin() and Read() run in interrupt context, so the reads must not wait.
+// The target does not set the adapter's parameters. On F4 the caller must give the supply (SetParameters with supplyMv) before the
+// target is used, or every program is refused; G0 and G4 do not need it.
 template<typename FlashType>
 class DfuFlashTarget : public IDfuTarget {
 public:

@@ -58,6 +58,11 @@ public:
 	}
 
 
+	const Parameters& GetParameters() const {
+		return parameters;
+	}
+
+
 	ResultStatus Unlock() {
 		return ResultStatus::ok;
 	}
