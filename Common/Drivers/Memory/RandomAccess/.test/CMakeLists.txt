@@ -1,4 +1,5 @@
-# Host tests of the memory contracts: the shared read range check. The header check compiles the contract header alone.
+# Host tests of the memory contracts, the bump allocator and Record<T>: the shared read range check, the addresses the allocator
+# hands out, and the typed record over a memory. The header check compiles each header alone.
 
 vhal_test(
   GLOB Test*.cpp
@@ -9,6 +10,15 @@ vhal_test(
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/IRandomAccessMemory.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/BumpAllocator.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/Record.h"
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -Wconversion)
+
+vhal_fail(
+  RefusedRecord
   INCLUDES
     "${VHAL_ROOT}/Common"
   OPTIONS

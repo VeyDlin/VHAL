@@ -12,17 +12,17 @@ namespace {
 
 class Memory : public IRandomAccessMemory {
 public:
-	uint64 GetCapacity() const override {
+	uint32 GetCapacity() const override {
 		return 16u * 1024u * 1024u;
 	}
 
 
-	ResultStatus Read(uint64 address, std::span<uint8> data) override {
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
 		return CheckRange(GetCapacity(), address, data.size());
 	}
 
 
-	ResultStatus Write(uint64 address, std::span<const uint8> data) override {
+	ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 		return CheckRange(GetCapacity(), address, data.size());
 	}
 };

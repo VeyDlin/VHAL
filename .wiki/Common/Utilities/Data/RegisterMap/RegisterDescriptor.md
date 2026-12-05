@@ -28,6 +28,11 @@ holding table.
 | `Order(ByteOrder)` | `big` (default) or `little` for the value's bytes. `ByteOrder` is declared in `Utilities/Data/ByteConverter.h` |
 | `Table(RegisterTable)` | the Modbus table: `Holding`, `Input`, `Coil` or `Discrete`. I2C and SPI ignore it |
 | `ReadOnly()`, `WriteOnly()`, `ReadWrite()` | the access rule |
+| `ReadClears()` | marks a register whose flags are cleared by the read itself |
+
+A read-to-clear register cannot be read to test a value: the read changes the value. The image skips such a register in `Load`
+and `Verify`; the script builder refuses it as the target of `WriteVerified`, `Expect`, `Modify` and `Poll`, and as a burst read
+start. The `readClears` member is the marker.
 
 ## Queries
 

@@ -16,6 +16,7 @@ vhal_headers(
   ${registerBusHeaders}
   INCLUDES
     "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery"
     "."
   OPTIONS
     -Wconversion)
@@ -26,3 +27,5 @@ vhal_fail(
     shim
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common")
+
+vhal_size(size/Size.cmake)

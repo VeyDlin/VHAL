@@ -1,6 +1,9 @@
 #include <Utilities/Data/RegisterMap/BitField.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
+#include <Utilities/Data/RegisterMap/RegisterFailure.h>
+#include <Utilities/Data/RegisterMap/RegisterImage.h>
+#include <Utilities/Data/RegisterMap/RegisterScript.h>
 #include <Utilities/Data/RegisterMap/RegisterSet.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <Utilities/Result/Result.h>
@@ -8,6 +11,7 @@
 #include "SimCheck.h"
 #include <array>
 #include <cstdio>
+#include <span>
 
 
 // The snippets of the RegisterMap wiki pages, each in its own namespace, so they compile as written. A check follows each
@@ -25,6 +29,8 @@ namespace DescriptorPage {
 	static_assert(packed[0] == 0x12);
 	static_assert(Measured.Ref().addressWidth == 2);
 	static_assert(ChargeControl.ByteCount() == 1);
+	constexpr auto IntStatus = RegisterDescriptor<uint8>(0x68, 0x1D).ReadOnly().ReadClears();
+	static_assert(IntStatus.readClears);
 }
 
 
@@ -130,11 +136,91 @@ namespace BusPage {
 }
 
 
+namespace ImagePage {
+	constexpr auto Config = RegisterDescriptor<uint8>(0x68, 0x1A).ReadWrite();
+	constexpr auto GyroDlpf = BitField<3>(Config, 0);
+	using Image = RegisterImage<Config>;
+
+
+	void Run(FakeRegisterBus& bus) {
+		Image image{};
+		ResultStatus ok = image.Set<GyroDlpf>(3);
+		SimCheck(ok == ResultStatus::ok);
+		SimCheck(image.Get<Config>() == 0x03);
+		ResultStatus bad = image.Set<GyroDlpf>(8);
+		SimCheck(bad == ResultStatus::outOfRange);
+		SimCheck(image.Get<Config>() == 0x03);
+		ResultStatus whole = image.Set<Config>(0x05);
+		SimCheck(whole == ResultStatus::ok);
+
+		bus.memory[0x1A] = 0x00;
+		RegisterFailure loaded = image.Load(bus);
+		SimCheck(loaded.status == ResultStatus::ok);
+		SimCheck(image.Get<Config>() == 0x00);
+
+		SimCheck(image.Set<Config>(0x07) == ResultStatus::ok);
+		RegisterFailure stored = image.Store(bus);
+		SimCheck(stored.status == ResultStatus::ok);
+		SimCheck(bus.memory[0x1A] == 0x07);
+		RegisterFailure verified = image.Verify(bus);
+		SimCheck(verified.status == ResultStatus::ok);
+
+		std::array<uint8, 8> scratch{};
+		RegisterImageView view = image.View(scratch);
+		uint8 slot[2] = {};
+		uint8 width = view.readSlot(view.context, 0, std::span<uint8>(slot, 1));
+		SimCheck(width == 1 && slot[0] == 0x07);
+		uint8 run[1] = { 0x01 };
+		SimCheck(view.writeRun(view.context, 0, std::span<const uint8>(run, 1)) == ResultStatus::ok);
+		SimCheck(image.Get<Config>() == 0x01);
+	}
+}
+
+
+namespace ScriptPage {
+	constexpr RegisterScript<41> Camera = RawScript<0x3C, 16, 8>()
+		.Pairs({
+			{ 0x0103, 0x01 },
+			{ 0x0100, 0x00 },
+			{ 0x3008, 0x82 },
+			{ 0x3103, 0x11 },
+			{ 0x3017, 0xFF }
+		})
+		.Delay(10)
+		.Pairs({
+			{ 0x3018, 0xFF },
+			{ 0x3034, 0x1A },
+			{ 0x3035, 0x21 },
+			{ 0x3036, 0x69 },
+			{ 0x3037, 0x13 }
+		})
+		.Build();
+
+	constexpr uint16 VendorOps = (1u << 9) | (1u << 4);
+	static_assert(OpsOf(Camera) == VendorOps);
+
+	constexpr auto Config = RegisterDescriptor<uint8>(0x68, 0x1A).ReadWrite();
+	constexpr RegisterScript<7> Init = ScriptBuilder<0x68, RegisterTable::Holding>()
+		.Write<Config>(0x03)
+		.Build();
+	static_assert(Init.size == 7);
+}
+
+
+namespace FailurePage {
+	constexpr RegisterFailure pass{ 3, 0, ResultStatus::ok };
+	static_assert(pass.index == 3);
+	static_assert(pass.pair == 0);
+	static_assert(pass.status == ResultStatus::ok);
+}
+
+
 int main() {
 	FakeRegisterBus bus;
 	AccessPage::Run(bus);
 	BitFieldPage::Run(bus);
 	ViewPage::Run();
+	ImagePage::Run(bus);
 
 	if (simFailures != 0) {
 		std::printf("TestWikiExamples: %d check(s) failed\n", simFailures);

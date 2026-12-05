@@ -2,6 +2,7 @@
 #include <Drivers/Memory/PSRAM/IC/APS6404L.h>
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 #include "SimSpiPsram.h"
+#include "RecordTests.h"
 #include <array>
 #include <cstdio>
 #include <vector>
@@ -173,6 +174,25 @@ void TestInitIdWindowBoundary() {
 }
 
 
+// The exact seven-byte ID window needs 18.811 MHz at 3 us: 18.81 MHz is refused by the exact bound, and 18.82 MHz is accepted.
+// The 32-bit window formula must keep the verdict at 18.81, 25 and 33 MHz; 25 and 33 are the two default tests above.
+void TestInitIdWindowAtExactBoundary() {
+	VhalSim::SetMs(0);
+	SimSpiPsram below(Fixture(18'810'000, 3));
+	SpiFlashBus<SimSpiPsram> belowBus(below);
+	SpiPsram belowPsram(belowBus, DefaultConfig(18'810'000));
+	PSRAM_EQ(belowPsram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(below.Counters().commands, 0);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram above(Fixture(18'820'000, 3));
+	SpiFlashBus<SimSpiPsram> aboveBus(above);
+	SpiPsram abovePsram(aboveBus, DefaultConfig(18'820'000));
+	PSRAM_EQ(abovePsram.Init(), ResultStatus::ok);
+	PSRAM_EQ(above.Counters().maxBytesInWindow, 7);
+}
+
+
 // A clock above the Read ID maximum is invalidParameter, and so is a clock above the part's maximum.
 void TestInitRefusesClock() {
 	VhalSim::SetMs(0);
@@ -234,6 +254,19 @@ void TestInitRefusals() {
 	noPageConfig.part = &noPage;
 	SpiPsram eighth(bus, noPageConfig);
 	PSRAM_EQ(eighth.Init(), ResultStatus::invalidParameter);
+
+	// The page split uses a mask, so a page size that is not a power of two is refused before a command.
+	SpiPsramChip oddPage = SpiPsramIC::APS6404L;
+	oddPage.pageBytes = 1000;
+	SpiPsram::Config oddPageConfig = Config(25'000'000, 8);
+	oddPageConfig.part = &oddPage;
+	SpiPsram ninth(bus, oddPageConfig);
+	PSRAM_EQ(ninth.Init(), ResultStatus::invalidParameter);
+
+	// A CE# bound of one second at 33 MHz would make the microseconds-times-kilohertz product overflow 32 bits, so Init refuses
+	// it rather than compute a window from a wrapped product.
+	SpiPsram wideCe(bus, Config(33'000'000, 1'000'000));
+	PSRAM_EQ(wideCe.Init(), ResultStatus::invalidParameter);
 
 	PSRAM_EQ(chip.Counters().commands, 0);
 }
@@ -344,7 +377,7 @@ void TestTopOfPart() {
 	chip.ClearCounters();
 
 	std::vector<uint8> pattern = Pattern(16);
-	uint64 top = static_cast<uint64>(capacityBytes) - 16u;
+	uint32 top = capacityBytes - 16u;
 	PSRAM_EQ(psram.Write(top, pattern), ResultStatus::ok);
 	std::vector<uint8> read(16, 0);
 	PSRAM_EQ(psram.Read(top, read), ResultStatus::ok);
@@ -355,8 +388,8 @@ void TestTopOfPart() {
 }
 
 
-// The range rules: an empty range at the capacity is ok, one byte past it is outOfRange, and the 64-bit address is checked before
-// the bus address is formed. Before Init the calls are noInit.
+// The range rules: an empty range at the capacity is ok, one byte past it is outOfRange, and an address far outside the capacity is
+// refused before the bus address is formed. Before Init the calls are noInit.
 void TestRanges() {
 	VhalSim::SetMs(0);
 	SimSpiPsram chip(Fixture(25'000'000, 8));
@@ -370,15 +403,15 @@ void TestRanges() {
 
 	PSRAM_EQ(psram.Read(capacityBytes, empty), ResultStatus::ok);
 	PSRAM_EQ(psram.Write(capacityBytes, empty), ResultStatus::ok);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) + 1u, empty), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(capacityBytes + 1u, empty), ResultStatus::outOfRange);
 
 	std::vector<uint8> one(1, 0x5A);
 	std::vector<uint8> two(2, 0);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) - 1u, one), ResultStatus::ok);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(capacityBytes) - 1u, two), ResultStatus::outOfRange);
-	PSRAM_EQ(psram.Write(static_cast<uint64>(capacityBytes), one), ResultStatus::outOfRange);
-	PSRAM_EQ(psram.Read(static_cast<uint64>(1) << 32, one), ResultStatus::outOfRange);
-	PSRAM_EQ(psram.Write(static_cast<uint64>(1) << 32, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(capacityBytes - 1u, one), ResultStatus::ok);
+	PSRAM_EQ(psram.Read(capacityBytes - 1u, two), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Write(capacityBytes, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Read(0xFFFFFFFFu, one), ResultStatus::outOfRange);
+	PSRAM_EQ(psram.Write(0xFFFFFFFFu, one), ResultStatus::outOfRange);
 	PSRAM_NO_BREACH(chip);
 }
 
@@ -496,6 +529,19 @@ void TestTcemSplitAt33() {
 }
 
 
+// Record<T> over the PSRAM driver and its chip model, with the same body as the EEPROM chip model.
+void TestRecordOverPsram() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(25'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+
+	failureCount += RunRecordTests(psram, MemoryRange{ 4, 36 });
+	PSRAM_NO_BREACH(chip);
+}
+
+
 // The driver sends no quad command, no wrap toggle and no slow read.
 void TestCommandSet() {
 	VhalSim::SetMs(0);
@@ -525,6 +571,7 @@ int main() {
 	TestInitDefaultCeAt33();
 	TestInitDefaultAt25();
 	TestInitIdWindowBoundary();
+	TestInitIdWindowAtExactBoundary();
 	TestInitRefusesClock();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
@@ -538,6 +585,7 @@ int main() {
 	TestResetAndIdentifyRefusals();
 	TestReset();
 	TestTcemSplitAt33();
+	TestRecordOverPsram();
 	TestCommandSet();
 
 	if (failureCount != 0) {
