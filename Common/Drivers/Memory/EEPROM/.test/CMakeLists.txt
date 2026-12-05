@@ -10,5 +10,18 @@ vhal_test(
 
 vhal_size(size/Size.cmake)
 
+vhal_headers(
+  "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/SpiEeprom.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/SpiEepromChip.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/IC/Microchip25xx040A.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/IC/Microchip25xx256.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/IC/STM95M02.h"
+  INCLUDES
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -Wconversion)
+
 # The page of the driver is compiled by the NOR folder's snippet check, which takes any folder of .wiki.
 vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/EEPROM)

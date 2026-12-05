@@ -97,6 +97,7 @@ foreach(opt IN LISTS eepromSizeOptimisations)
     set(rows
       "i2c-eeprom|I2cEeprom driver alone|${vhalSizeDir}/SizeI2cEeprom.cpp"
       "i2c-eeprom-record|I2cEeprom with Record<T>|${vhalSizeDir}/SizeI2cEepromRecord.cpp"
+      "spi-eeprom|SpiEeprom driver alone|${vhalSizeDir}/SizeSpiEeprom.cpp"
       "record-stub|Record<T> over a stub memory|${vhalSizeDir}/SizeRecordStub.cpp")
 
     foreach(row IN LISTS rows)
