@@ -244,6 +244,39 @@ void TestInitSlowIdFastData() {
 }
 
 
+// The bus runs above Config::clockHz. Every window the driver sends runs at the configured clock: the reset windows, the Read ID
+// window at its 33 MHz limit (the lower of the two), and the data windows at 133 MHz, not at the 168 MHz bus clock. No clock change
+// happens inside a window.
+void TestDataClockIsConfigured() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(168'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, Config(133'000'000, 8));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+
+	const std::vector<uint32>& windows = chip.WindowClocks();
+	PSRAM_EQ(windows.size(), 3);
+	if (windows.size() == 3) {
+		PSRAM_EQ(windows[0], 133'000'000);
+		PSRAM_EQ(windows[1], 133'000'000);
+		PSRAM_EQ(windows[2], 33'000'000);
+	}
+
+	std::size_t beforeData = windows.size();
+	std::vector<uint8> data = Pattern(16);
+	PSRAM_EQ(psram.Write(0, data), ResultStatus::ok);
+	std::vector<uint8> readBack(16, 0);
+	PSRAM_EQ(psram.Read(0, readBack), ResultStatus::ok);
+	PSRAM_EQ(readBack == data, 1);
+	PSRAM_EQ(windows.size() - beforeData, 2);
+	for (std::size_t index = beforeData; index < windows.size(); index++) {
+		PSRAM_EQ(windows[index], 133'000'000);
+	}
+	PSRAM_EQ(chip.Counters().clockChangeInWindow, 0);
+	PSRAM_NO_BREACH(chip);
+}
+
+
 // The other configuration refusals: no part, a chip not on the bus, a zero clock, a zero CE# bound, a window too small and a part
 // with no capacity or page.
 void TestInitRefusals() {
@@ -606,6 +639,7 @@ int main() {
 	TestInitIdWindowAtExactBoundary();
 	TestInitRefusesClock();
 	TestInitSlowIdFastData();
+	TestDataClockIsConfigured();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
 	TestInitNoPart();

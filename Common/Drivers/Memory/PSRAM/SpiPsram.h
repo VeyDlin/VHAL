@@ -24,9 +24,13 @@ struct SpiPsramIdentity {
 //
 // Every transfer is one chip-select window, and the driver splits each range at the 1 KiB page edge and at the window bound of
 // Config::ceMaxUs and Config::clockHz, so no window crosses a page and no data window holds CE# low longer than tCEM. The data
-// transfers run at Config::clockHz, which the bus must run at, because the window bound is computed from it. The Read ID transfers
-// carry the part's Read ID maximum as their clock limit (IFlashBus::maxClockHz), so the bus runs them at the lower of the two.
+// transfers run at Config::clockHz: every transfer carries it as its clock limit (IFlashBus::maxClockHz), so a bus faster than the
+// data clock runs them at the data clock. The Read ID transfers carry the lower of the data clock and the part's Read ID maximum.
 // Init refuses a clock above the part's maximum clock.
+//
+// The driver cannot read the bus clock (IFlashBus has no clock query), so a bus slower than Config::clockHz is not detected: the
+// window bound is then computed for a clock the bus does not run at, and a CE# low window can exceed tCEM. The bus must be set to
+// at least Config::clockHz before Init.
 //
 //   SpiPsram::Config config;
 //   config.part = &SpiPsramIC::APS6404L;
@@ -37,7 +41,8 @@ class SpiPsram : public IRandomAccessMemory {
 public:
 	struct Config {
 		const SpiPsramChip* part = nullptr;
-		uint32 clockHz = 0;          // The data clock, which the bus must run at. Init refuses one above the part's maximum.
+		uint32 clockHz = 0;          // The data clock. The bus must run at it or faster, and it clamps the bus to it. Init refuses one above the
+		                             // part's maximum.
 		uint32 ceMaxUs = 3;          // The CE# low maximum (tCEM). 3 fits both grades and lets Init read its three ID bytes at 25 MHz;
 		                             // 8 is the standard grade and lets Identify read the full eight-byte EID at 25 MHz.
 		uint8 chipIndex = 0;         // The chip select on the bus. Init refuses an index at or above ChipCount().
@@ -290,11 +295,12 @@ private:
 	}
 
 
-	// A transaction with no address.
+	// A transaction with no address. Its clock limit is the data clock, so the bus never runs it above Config::clockHz.
 	FlashTransaction Opcode(uint8 opcode) const {
 		FlashTransaction transaction;
 		transaction.opcode = opcode;
 		transaction.chip = config.chipIndex;
+		transaction.maxClockHz = config.clockHz;
 		return transaction;
 	}
 
@@ -315,7 +321,7 @@ private:
 		FlashTransaction transaction = Opcode(opcodeReadId);
 		transaction.addressBytes = static_cast<uint8>(addressBytes);
 		transaction.address = 0;
-		transaction.maxClockHz = config.part->readIdMaxClockHz;
+		transaction.maxClockHz = IdClockHz();
 		std::array<uint8, identityBytes> id{};
 		ResultStatus status = bus.Read(transaction, std::span<uint8>(id.data(), count));
 		if (status != ResultStatus::ok) {
