@@ -367,6 +367,38 @@ void TestIdentify() {
 }
 
 
+// Reset and Identify refuse the same configuration defects as Init: no part, a chip not on the bus, a zero clock and a clock above
+// the part's maximum. Nothing reaches the bus.
+void TestResetAndIdentifyRefusals() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 8));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsramIdentity identity;
+
+	SpiPsram::Config noPart = Config(25'000'000, 8);
+	noPart.part = nullptr;
+	SpiPsram first(bus, noPart);
+	PSRAM_EQ(first.Reset(), ResultStatus::invalidParameter);
+	PSRAM_EQ(first.Identify(identity), ResultStatus::invalidParameter);
+
+	SpiPsram::Config badChip = Config(25'000'000, 8);
+	badChip.chipIndex = 1;
+	SpiPsram second(bus, badChip);
+	PSRAM_EQ(second.Reset(), ResultStatus::invalidParameter);
+	PSRAM_EQ(second.Identify(identity), ResultStatus::invalidParameter);
+
+	SpiPsram third(bus, Config(0, 8));
+	PSRAM_EQ(third.Reset(), ResultStatus::invalidParameter);
+	PSRAM_EQ(third.Identify(identity), ResultStatus::invalidParameter);
+
+	SpiPsram fourth(bus, Config(134'000'000, 8));
+	PSRAM_EQ(fourth.Reset(), ResultStatus::invalidParameter);
+	PSRAM_EQ(fourth.Identify(identity), ResultStatus::invalidParameter);
+
+	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
 // The public reset sends 66h and 99h, and the part is ready for a read after it.
 void TestReset() {
 	VhalSim::SetMs(0);
@@ -445,6 +477,7 @@ int main() {
 	TestTopOfPart();
 	TestRanges();
 	TestIdentify();
+	TestResetAndIdentifyRefusals();
 	TestReset();
 	TestTcemSplitAt33();
 	TestCommandSet();
