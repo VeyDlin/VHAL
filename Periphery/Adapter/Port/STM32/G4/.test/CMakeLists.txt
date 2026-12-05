@@ -7,6 +7,7 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
