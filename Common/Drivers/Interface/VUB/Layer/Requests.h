@@ -556,16 +556,30 @@ public:
 		// A ping to the peer: the handler gets the result and the round trip. The request is sent by the next Process. Padding above the
 		// layer's maximum returns messageTooLong. Only a layer with the Step .Ping(maxPadding) has it.
 		template<auto Handler>
-		ResultStatus Ping(uint16 padding = 0) const {
+		ResultStatus Ping(uint16 padding = 0) const requires (!std::is_same_v<MetaType, AddressMeta>) {
 			return layer->template PingRequest<Handler>(padding);
+		}
+
+
+		// A ping to a peer of the address block: the request's meta names the peer, and only a final from that peer settles it.
+		template<auto Handler>
+		ResultStatus Ping(uint8 peer, uint16 padding = 0) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			return layer->template PingRequest<Handler>(peer, padding);
 		}
 
 
 		// A health request to the peer: the handler gets the peer's HealthReport<U>. The request is sent by the next Process, with the same
 		// session, slot and deadline rules as Ping. Only a layer with the Step .Health<U>() has it.
 		template<auto Handler>
-		ResultStatus Health() const {
+		ResultStatus Health() const requires (!std::is_same_v<MetaType, AddressMeta>) {
 			return layer->template HealthRequest<Handler>();
+		}
+
+
+		// A health request to a peer of the address block: the request's meta names the peer, and only a final from that peer settles it.
+		template<auto Handler>
+		ResultStatus Health(uint8 peer) const requires (std::is_same_v<MetaType, AddressMeta>) {
+			return layer->template HealthRequest<Handler>(peer);
 		}
 
 
@@ -599,8 +613,6 @@ public:
 
 private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
-	static_assert(!std::is_same_v<MetaType, AddressMeta> || (!Plan::answerPing && !Plan::answerHealth),
-		"a responder of a layer with an address block is not built yet: it has no peer");
 	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
 	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan, MetaType>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
@@ -718,7 +730,7 @@ public:
 	// The outbox is a CountingOutbox when the layer answers health requests (usesCounters), since the reply carries the stack's counters.
 	template<typename OutboxType>
 	void Process(uint32 nowUs, const OutboxType& outbox) {
-		static_assert(!Plan::answerHealth || std::is_same_v<OutboxType, CountingOutbox>,
+		static_assert(!Plan::answerHealth || std::is_same_v<OutboxType, CountingOutboxOf<MetaType>>,
 			"a layer that answers health requests is given the CountingOutbox of the stack");
 		if constexpr (Plan::openCount > 0) {
 			requester.Arm(nowUs);
@@ -894,14 +906,26 @@ public:
 
 
 	template<auto Handler>
-	ResultStatus PingRequest(uint16 padding) {
+	ResultStatus PingRequest(uint16 padding) requires (!std::is_same_v<MetaType, AddressMeta>) {
 		return requester.template Ping<Handler>(padding);
 	}
 
 
 	template<auto Handler>
-	ResultStatus HealthRequest() {
+	ResultStatus PingRequest(uint8 peer, uint16 padding) requires (std::is_same_v<MetaType, AddressMeta>) {
+		return requester.template Ping<Handler>(peer, padding);
+	}
+
+
+	template<auto Handler>
+	ResultStatus HealthRequest() requires (!std::is_same_v<MetaType, AddressMeta>) {
 		return requester.template Health<Handler>();
+	}
+
+
+	template<auto Handler>
+	ResultStatus HealthRequest(uint8 peer) requires (std::is_same_v<MetaType, AddressMeta>) {
+		return requester.template Health<Handler>(peer);
 	}
 
 

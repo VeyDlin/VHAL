@@ -282,17 +282,31 @@ public:
 	// A ping: a slot takes the request, and the next Process sends it. A full table returns busy with no number used. A padding above the
 	// layer's maximum returns messageTooLong. Without Reliable below, a ping while no session is given returns noInit.
 	template<auto Handler>
-	ResultStatus Ping(uint16 padding) {
+	ResultStatus Ping(uint16 padding) requires (!addressed) {
 		RequestSection<Plan::concurrent> section;
 		static_assert(Plan::sendsPing, "Ping needs the layer's Step .Ping(maxPadding)");
-		static_assert(!addressed, "a ping of a layer with an address block is not built yet: it has no peer");
 		static_assert(Plan::openCount > 0, "Ping needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(std::is_same_v<decltype(Handler), PingFn>, "a ping handler has the signature void (ResultStatus, uint32)");
 		if (padding > Plan::pingPadding) {
 			return ResultStatus::messageTooLong;
 		}
 
-		return QueueBuiltIn(BuiltInWire::PingSlotCommand, &RunPing<Handler>, padding);
+		return QueueBuiltIn(BuiltInWire::PingSlotCommand, &RunPing<Handler>, NoPeer{}, padding);
+	}
+
+
+	// A ping to a peer of the address block: the slot names the peer, and only that peer's final settles it.
+	template<auto Handler>
+	ResultStatus Ping(uint8 peer, uint16 padding) requires (addressed) {
+		RequestSection<Plan::concurrent> section;
+		static_assert(Plan::sendsPing, "Ping needs the layer's Step .Ping(maxPadding)");
+		static_assert(Plan::openCount > 0, "Ping needs requester slots: give the layer Open(n) with n of at least 1");
+		static_assert(std::is_same_v<decltype(Handler), PingFn>, "a ping handler has the signature void (ResultStatus, uint32)");
+		if (padding > Plan::pingPadding) {
+			return ResultStatus::messageTooLong;
+		}
+
+		return QueueBuiltIn(BuiltInWire::PingSlotCommand, &RunPingPeered<Handler>, peer, padding);
 	}
 
 
@@ -300,14 +314,25 @@ public:
 	// freed. A local end (a deadline, a link loss, a restart) gives the handler a report with only the result set. The session, the slots and
 	// the deadline are those of Ping.
 	template<auto Handler>
-	ResultStatus Health() {
+	ResultStatus Health() requires (!addressed) {
 		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
 		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
-		static_assert(!addressed, "a health request of a layer with an address block is not built yet: it has no peer");
 		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
 		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
 		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
-		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealth<Handler>, 0);
+		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealth<Handler>, NoPeer{}, 0);
+	}
+
+
+	// A health request to a peer of the address block: the slot names the peer, and only that peer's final settles it.
+	template<auto Handler>
+	ResultStatus Health(uint8 peer) requires (addressed) {
+		using UserType = typename HealthHandlerOf<decltype(Handler)>::UserType;
+		static_assert(Plan::asksHealth, "Health needs the layer's Step .Health<U>()");
+		static_assert(Plan::openCount > 0, "Health needs requester slots: give the layer Open(n) with n of at least 1");
+		static_assert(HealthHandlerOf<decltype(Handler)>::valid, "a health handler has the signature void (const VUB::HealthReport<U>&)");
+		static_assert(BodyViewOf<UserType>.maxSize == Plan::healthBytes, "the health handler's user body is not the body of the layer's Step .Health<U>()");
+		return QueueBuiltIn(BuiltInWire::HealthSlotCommand, &RunHealthPeered<Handler>, peer, 0);
 	}
 
 
@@ -1202,9 +1227,10 @@ private:
 	}
 
 
-	// Takes a slot for a built-in request and queues it: the next Process sends it. The slot's number field holds the padding of a ping until
-	// then. A full table returns busy, and a layer with no Reliable below and no session returns noInit; both use no number.
-	ResultStatus QueueBuiltIn(uint8 command, typename Slot::FinalFn finalFn, uint32 padding) {
+	// Takes a slot for a built-in request and queues it: the next Process sends it, to the peer it names. The slot's number field holds the
+	// padding of a ping until then. A full table returns busy, and a layer with no Reliable below and no session returns noInit; both use no
+	// number.
+	ResultStatus QueueBuiltIn(uint8 command, typename Slot::FinalFn finalFn, PeerArg peer, uint32 padding) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
 			if (!session.given) {
@@ -1222,6 +1248,7 @@ private:
 		slot->armNeeded = true;
 		slot->result = ResultStatus::ok;
 		slot->finalFn = finalFn;
+		slot->SetPeer(peer);
 		slot->number = static_cast<uint16>(padding);
 		if constexpr (Plan::requesterCancels) {
 			slot->cancel = RequestCancelSlot{};

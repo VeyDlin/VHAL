@@ -491,6 +491,12 @@ public:
 				}
 			}
 		}
+
+		if constexpr (builtIns && addressed) {
+			if (this->builtInReply.held && this->builtInPeer == peer) {
+				this->builtInReply.held = false;
+			}
+		}
 	}
 
 

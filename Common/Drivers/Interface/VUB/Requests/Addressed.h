@@ -105,6 +105,30 @@ public:
 	}
 
 
+	// A ping to the target's peer: the handler gets the result and the round trip. notFound when the target names no entry.
+	template<auto Handler>
+	ResultStatus Ping(const Target<Block::addressBytes>& target, uint16 padding = 0) const {
+		Result<uint8> peer = block->IndexOf(target);
+		if (peer.IsErr()) {
+			return peer.Error();
+		}
+
+		return handle.template Ping<Handler>(peer.Value(), padding);
+	}
+
+
+	// A health request to the target's peer: the handler gets the peer's report. notFound when the target names no entry.
+	template<auto Handler>
+	ResultStatus Health(const Target<Block::addressBytes>& target) const {
+		Result<uint8> peer = block->IndexOf(target);
+		if (peer.IsErr()) {
+			return peer.Error();
+		}
+
+		return handle.template Health<Handler>(peer.Value());
+	}
+
+
 	// A cancel with no target: a compile error.
 	template<auto Id>
 	ResultStatus Cancel(RequestId) const {

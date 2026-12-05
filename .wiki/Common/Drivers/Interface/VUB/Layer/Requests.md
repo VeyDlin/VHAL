@@ -563,6 +563,11 @@ same chain, with or without its own commands. A side that does both has both ste
 - `messageTooLong` when `padding` is above the layer's `maxPadding`.
 - `noInit` without Reliable below, while no session is given (see [Session](#session)).
 
+On a chain with an address block the request names the peer: `Ping<&Handler>(peer, padding)`, and the addressed requests handle takes a
+target. The request's meta carries the peer, so only a final from that peer settles it. The answering side sends its reply to the peer
+that asked; a reply to a broadcast carries `NoAcknowledgeFlag`, is sent once and has no delivery. The one built-in reply buffer keeps
+that peer, and a freed peer drops the waiting reply.
+
 The request is sent by the next `Process`, which stamps it with that Process's clock. A send that the layer below refuses as busy is tried
 again in the next `Process`, with that Process's stamp. The deadline runs from the first `Process` after the call, whether or not the
 request has been sent by then. A request that could not be sent ends with the result of its deadline, and nothing of it is sent after that.
@@ -626,7 +631,9 @@ The counters are copied as they lie, so the layer needs a little-endian host (a 
 deadline, a link loss, a restart) has the result set and nothing else. A reply whose body is shorter than `U` has `invalidData`. A longer one
 is read for the fields `U` has.
 
-The health request uses the deadline of `.BuiltInTimeoutMs(ms)`, as ping does, and it takes the same slot, session and `busy` rules. The layer
+The health request uses the deadline of `.BuiltInTimeoutMs(ms)`, as ping does, and it takes the same slot, session and `busy` rules. On an
+addressed chain the asking side names the peer (`Health<&Handler>(peer)`), the answering side replies to the peer that asked, and the
+built-in reply buffer keeps that peer until the reply is sent or the peer is freed. The layer
 has one reply buffer for its built-in requests, which holds the larger of the ping reply and the health reply. A second built-in request while
 the buffer is unsent is refused `busy` through the refusal ring. A refusal that finds the ring full is counted in `refused` on a `Counted()`
 layer, as a refused served command is, and is dropped otherwise. A queued health request follows the same deadline rule as a ping (see

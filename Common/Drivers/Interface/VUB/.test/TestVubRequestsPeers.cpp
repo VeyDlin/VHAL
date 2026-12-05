@@ -68,6 +68,8 @@ struct Record {
 	int cancels = 0;
 	int everyoneSends = 0;
 	int everyoneFires = 0;
+	int pings = 0;
+	int healths = 0;
 };
 
 
@@ -107,6 +109,22 @@ public:
 	template<auto Id>
 	ResultStatus FireEveryone(const typename VUB::CommandOf<PeerCommands, Id>::BodyType&) const {
 		record->everyoneFires++;
+		return ResultStatus::ok;
+	}
+
+
+	template<auto Handler>
+	ResultStatus Ping(uint8 peer, uint16) const {
+		record->lastPeer = peer;
+		record->pings++;
+		return ResultStatus::ok;
+	}
+
+
+	template<auto Handler>
+	ResultStatus Health(uint8 peer) const {
+		record->lastPeer = peer;
+		record->healths++;
 		return ResultStatus::ok;
 	}
 
@@ -189,6 +207,33 @@ void TestUnknownTargetIsRefused() {
 	SIM_EXPECT(sent.IsErr());
 	SIM_EXPECT(sent.Error() == ResultStatus::notFound);
 	SIM_EXPECT(record.sends == 0);
+}
+
+
+// A ping and a health request take the target's peer, like the other calls of the addressed handle.
+void OnPingCall(ResultStatus, uint32) {
+}
+
+
+void OnHealthCall(const VUB::HealthReport<VUB::NoBody>&) {
+}
+
+
+void TestPingAndHealthNameTheirPeer() {
+	Block table;
+	SIM_EXPECT(table.Peers().Add(Node{{0x02}}).IsOk());
+	Result<Ref> second = table.Peers().Add(Node{{0x03}});
+	SIM_EXPECT(second.IsOk());
+
+	Record record;
+	FakeHandle fake(record);
+	VUB::AddressedRequests<FakeHandle, Block> requests(fake, table);
+	SIM_EXPECT(requests.template Ping<&OnPingCall>(second.Value(), 0) == ResultStatus::ok);
+	SIM_EXPECT(record.pings == 1);
+	SIM_EXPECT(record.lastPeer == 1);
+	SIM_EXPECT(requests.template Health<&OnHealthCall>(second.Value()) == ResultStatus::ok);
+	SIM_EXPECT(record.healths == 1);
+	SIM_EXPECT(record.lastPeer == 1);
 }
 
 
@@ -910,6 +955,7 @@ int main() {
 	TestRemovedTargetIsRefused();
 	TestUnknownTargetIsRefused();
 	TestEveryoneTargetReachesTheEveryoneForm();
+	TestPingAndHealthNameTheirPeer();
 	TestFireAndCancelNameTheirPeer();
 	TestFireAndCancelRefuseRemovedTarget();
 	return SimFinish("TestVubRequestsPeers");
