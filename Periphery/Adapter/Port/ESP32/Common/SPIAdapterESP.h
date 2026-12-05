@@ -1,6 +1,7 @@
 #pragma once
 #include <Adapter/SPIAdapter.h>
 #include <esp_memory_utils.h>
+#include <cstring>
 
 
 using ASPI = class SPIAdapterESP;
@@ -12,6 +13,13 @@ protected:
 	// Queue depth of the device, so the largest number of transfers one BeginWriteBytes can queue: 8 transfers of up to
 	// 4096 bytes, which covers 32 KB (a 135 x 80 RGB565 band is 21600 bytes, six transfers).
 	static constexpr uint32 maxBulkTransactions = 8;
+
+	// A read must put 0xFF on MOSI while it clocks. The driver loads no TX data when tx_buffer is NULL
+	// (spi_hal_iram.c:238-244) but still enables MOSI in full duplex with a receive buffer (spi_master.c:772), so the port
+	// passes this buffer instead. It is in .bss, which is internal DMA-capable RAM, and is read-only after the fill.
+	static constexpr uint32 readDummySize = defaultMaxTransferSize;
+	static inline uint8 readDummy[readDummySize];
+	static inline bool readDummyReady = false;
 
 	spi_host_device_t host = SPI2_HOST;
 	spi_device_handle_t devHandle = nullptr;
@@ -25,6 +33,8 @@ protected:
 	uint32 chunkSize = defaultMaxTransferSize;
 	bool busOwner = false;
 	bool asyncPending = false;
+	bool asyncHasTx = false;
+	bool asyncHasRx = false;
 
 	spi_transaction_t asyncTrans = {};
 
@@ -256,13 +266,24 @@ private:
 			return;
 		}
 
-		if (trans->tx_buffer) {
+		// A read supplies a 0xFF transmit buffer, so the buffers no longer say which direction the caller asked for.
+		// QueueAsync records the direction for the one asynchronous transaction.
+		if (self->asyncHasTx) {
 			self->txState = ResultStatus::ready;
 			self->CallInterrupt(Irq::Tx);
 		}
-		if (trans->rx_buffer) {
+		if (self->asyncHasRx) {
 			self->rxState = ResultStatus::ready;
 			self->CallInterrupt(Irq::Rx);
+		}
+	}
+
+
+	// Fills the shared read buffer once. The fill is idempotent, so two first reads racing write the same bytes.
+	static void PrepareReadDummy() {
+		if (!readDummyReady) {
+			std::memset(readDummy, 0xFF, sizeof(readDummy));
+			readDummyReady = true;
 		}
 	}
 
@@ -430,10 +451,20 @@ private:
 			return asyncStatus;
 		}
 
+		// A read has no caller transmit buffer, so it clocks the shared 0xFF buffer. The chunk is capped at that buffer.
+		bool isRead = (txBuffer == nullptr) && (rxBuffer != nullptr);
+		uint32 transferLimit = chunkSize;
+		if (isRead) {
+			PrepareReadDummy();
+			if (transferLimit > readDummySize) {
+				transferLimit = readDummySize;
+			}
+		}
+
 		// Inside a Continuous window the bus is already acquired and every transaction keeps CS active; the window close
-		// ends it. Outside a window a transfer above the chunk size acquires the bus and keeps CS active across the chunks.
+		// ends it. Outside a window a transfer above the limit acquires the bus and keeps CS active across the chunks.
 		bool windowOpen = enableContinuous && (csPin >= 0);
-		bool holdBus = !windowOpen && (csPin >= 0) && (size > chunkSize);
+		bool holdBus = !windowOpen && (csPin >= 0) && (size > transferLimit);
 		if (holdBus && spi_device_acquire_bus(devHandle, portMAX_DELAY) != ESP_OK) {
 			return ResultStatus::error;
 		}
@@ -444,12 +475,12 @@ private:
 		ResultStatus status = ResultStatus::ok;
 		uint32 remaining = size;
 		while (remaining > 0) {
-			uint32 bytes = (remaining > chunkSize) ? chunkSize : remaining;
+			uint32 bytes = (remaining > transferLimit) ? transferLimit : remaining;
 			bool isLast = (bytes == remaining);
 
 			spi_transaction_t trans = {};
 			trans.length = bytes * 8;
-			trans.tx_buffer = txBuffer;
+			trans.tx_buffer = isRead ? readDummy : txBuffer;
 			trans.rx_buffer = rxBuffer;
 			if (rxBuffer) {
 				trans.rxlength = bytes * 8;
@@ -463,7 +494,7 @@ private:
 				break;
 			}
 
-			if (txBuffer) {
+			if (!isRead && txBuffer) {
 				txBuffer += bytes;
 			}
 			if (rxBuffer) {
@@ -487,7 +518,17 @@ private:
 			// An asynchronous transfer asserts CS for its own window, so it cannot run inside an open window.
 			return ResultStatus::busy;
 		}
-		if (size > chunkSize) {
+
+		// A read has no caller transmit buffer, so it clocks the shared 0xFF buffer. The transfer is capped at that buffer.
+		bool isRead = (txBuffer == nullptr) && (rxBuffer != nullptr);
+		uint32 transferLimit = chunkSize;
+		if (isRead) {
+			PrepareReadDummy();
+			if (transferLimit > readDummySize) {
+				transferLimit = readDummySize;
+			}
+		}
+		if (size > transferLimit) {
 			return ResultStatus::outOfRange;
 		}
 
@@ -501,12 +542,14 @@ private:
 
 		asyncTrans = {};
 		asyncTrans.length = size * 8;
-		asyncTrans.tx_buffer = txBuffer;
+		asyncTrans.tx_buffer = isRead ? readDummy : txBuffer;
 		asyncTrans.rx_buffer = rxBuffer;
 		if (rxBuffer) {
 			asyncTrans.rxlength = size * 8;
 		}
 		asyncTrans.user = this;
+		asyncHasTx = (txBuffer != nullptr);
+		asyncHasRx = (rxBuffer != nullptr);
 
 		if (txBuffer) {
 			txState = ResultStatus::busy;

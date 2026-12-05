@@ -133,6 +133,50 @@ void TestSingleReadIsOneWindow() {
 }
 
 
+// A read clocks 0xFF out of MOSI for every byte: a master receives only while it clocks, and an SD card needs MOSI high while
+// it answers. The STM32 and ENS ports send 0xFF for a read; the ESP32 driver loads no TX data for a NULL tx_buffer.
+void TestReadSendsOnesOnMosi() {
+	ResetSpiMasterModel();
+	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+	SetUpAdapter(spi);
+	spiMasterModel.readReply = { 0x12, 0x34, 0x56, 0x78 };
+
+	uint8 rx[4] = { 0, 0, 0, 0 };
+	SPI_TRUE(spi.ReadArray(rx, 4) == ResultStatus::ok);
+	SPI_TRUE(rx[0] == 0x12);
+	SPI_TRUE(rx[1] == 0x34);
+	SPI_TRUE(rx[2] == 0x56);
+	SPI_TRUE(rx[3] == 0x78);
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		const SpiModelWindow& window = spiMasterModel.windows[0];
+		SPI_TRUE(window.closed);
+		ExpectBytes(window.txBytes, { 0xFF, 0xFF, 0xFF, 0xFF }, __LINE__);
+		ExpectBytes(window.rxBytes, { 0x12, 0x34, 0x56, 0x78 }, __LINE__);
+	}
+}
+
+
+// The asynchronous read uses the same 0xFF transmit buffer, and its completion callback reports only the receive side.
+void TestAsyncReadSendsOnesOnMosi() {
+	ResetSpiMasterModel();
+	SPIAdapterESP spi(SPI2_HOST, 44, 39, 43, 42);
+	SetUpAdapter(spi);
+	spiMasterModel.readReply = { 0x9A };
+
+	uint8 value = 0;
+	SPI_TRUE(spi.ReadArrayAsync(&value, 1) == ResultStatus::ok);
+	SPI_TRUE(value == 0x9A);
+	SPI_TRUE(spiMasterModel.windows.size() == 1);
+	if (spiMasterModel.windows.size() == 1) {
+		const SpiModelWindow& window = spiMasterModel.windows[0];
+		SPI_TRUE(window.closed);
+		ExpectBytes(window.txBytes, { 0xFF }, __LINE__);
+		ExpectBytes(window.rxBytes, { 0x9A }, __LINE__);
+	}
+}
+
+
 // One WriteReadArray outside Continuous is one window with the transmit bytes and the scripted receive bytes.
 void TestSingleWriteReadIsOneWindow() {
 	ResetSpiMasterModel();
@@ -354,6 +398,8 @@ int main() {
 	TestSingleWriteIsOneWindow();
 	TestChunkedWriteIsOneWindow();
 	TestSingleReadIsOneWindow();
+	TestReadSendsOnesOnMosi();
+	TestAsyncReadSendsOnesOnMosi();
 	TestSingleWriteReadIsOneWindow();
 	TestContinuousTwoWritesAreOneWindow();
 	TestContinuousWriteWriteReadAreOneWindow();
