@@ -10,7 +10,9 @@
 // not erase the code: a region that starts below protectedEnd is refused at Init.
 //
 // The adapter type must provide: SetParameters, Unlock, Lock, Read(const uint8*, span), WriteData, StartSectorErase, WaitOperation,
-// IsOperationBusy, GetSectorNumber, GetSectorStart, GetSectorSize, GetEraseTimeoutMs, NoSector, ProgramUnitBytes and ProgramOnce. A
+// IsOperationBusy, GetSectorNumber, GetSectorStart, GetSectorSize, GetEraseTimeoutMs, GetProgramUnitBytes, GetParameters, NoSector and
+// ProgramOnce. The write unit is read from the adapter when the region is checked, because a port's parallelism can depend on
+// its parameters (the F4 PSIZE follows the supply). A
 // family with ECC also provides static HandleNmi(), which InternalFlash forwards.
 //
 // Addresses are relative to the region: the first byte of the region is address 0. Program and Erase unlock the flash with the keys
@@ -55,7 +57,8 @@ public:
 			return status;
 		}
 
-		typename AdapterType::Parameters parameters;
+		// The adapter's own parameters, so the supply the port was given is kept, and only the region is changed.
+		typename AdapterType::Parameters parameters = flashAdapter.GetParameters();
 		parameters.startAddress = newRegion.start;
 		parameters.endAddress = newRegion.start + newRegion.size;
 
@@ -88,7 +91,7 @@ public:
 		geometry.programSize = eraseUnit;
 		geometry.eraseSize = eraseUnit;
 		geometry.dieCount = 1;
-		geometry.writeUnit = AdapterType::ProgramUnitBytes;
+		geometry.writeUnit = flash->GetProgramUnitBytes();
 		geometry.rewrite = AdapterType::ProgramOnce ? RewriteRule::once : RewriteRule::clearBits;
 
 		return geometry;
@@ -129,7 +132,11 @@ public:
 		}
 
 		uint64 size = data.size();
-		uint64 unit = AdapterType::ProgramUnitBytes;
+		uint64 unit = flash->GetProgramUnitBytes();
+		if (unit == 0) {
+			return ResultStatus::invalidParameter;
+		}
+
 		if (size == 0) {
 			return ResultStatus::ok;
 		}
@@ -259,7 +266,8 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 
-		if (unit % AdapterType::ProgramUnitBytes != 0) {
+		uint32 writeUnit = flashAdapter.GetProgramUnitBytes();
+		if (writeUnit == 0 || unit % writeUnit != 0) {
 			return ResultStatus::invalidParameter;
 		}
 

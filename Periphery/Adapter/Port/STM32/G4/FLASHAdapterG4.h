@@ -43,6 +43,11 @@ public:
 	static constexpr uint32 ProgramUnitBytes = 8;
 	static constexpr bool ProgramOnce = true;
 
+	// The write unit of a program, as InternalFlash reads it. Fixed on this part.
+	uint32 GetProgramUnitBytes() const {
+		return ProgramUnitBytes;
+	}
+
 
 private:
 	static constexpr uint32 FlashKey1 = 0x45670123UL;
@@ -58,8 +63,9 @@ private:
 	static constexpr uint8 RdpLevel0 = 0xAA;
 	static constexpr uint8 RdpLevel1 = 0x55;
 	static constexpr uint8 RdpLevel2 = 0xCC;
-	static constexpr uint32 ProgramTimeoutMs = 10;
-	// The datasheet maximum of a 2 KB page erase (DS12288 Table 47, G474: 24.47 ms), rounded up to whole milliseconds.
+	// The datasheet maximum of one double-word program (DS12288 Table 47, tprog: 83.35 us), rounded up to a whole millisecond.
+	static constexpr uint32 ProgramTimeoutMs = 2;
+	// The datasheet maximum of a 2 KB page erase (DS12288 Table 47, tERASE: 24.47 ms), rounded up to whole milliseconds.
 	static constexpr uint32 PageEraseTimeoutMs = 25;
 	static constexpr uint32 MassEraseTimeoutMs = 1000;
 	static constexpr uint32 OptionTimeoutMs = 1000;
@@ -79,7 +85,8 @@ private:
 	static inline volatile bool eccFailed = false;
 	static inline volatile uint32 eccAddress = 0;
 
-	// FLASH_ECCR: ECCD (bit 31) and ECCD2 (bit 29) report a double error, ECCC (bit 30) and ECCC2 (bit 28) a corrected one.
+	// FLASH_ECCR (RM0440 section 3.7.7): ECCD (bit 31) and ECCD2 (bit 29) report a double error, ECCC (bit 30) and ECCC2 (bit 28) a
+	// corrected one. The ECC behaviour is in section 3.3.2.
 	// The flags are cleared by writing 1. ADDR_ECC is the low field of the register.
 	static constexpr uint32 EccDoubleErrorMask = (1UL << 31) | (1UL << 29);
 	static constexpr uint32 EccCorrectionMask = (1UL << 30) | (1UL << 28);

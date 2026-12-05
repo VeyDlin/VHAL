@@ -81,6 +81,16 @@ public:
 	}
 
 
+	const Parameters& GetParameters() const {
+		return parameters;
+	}
+
+
+	uint32 GetProgramUnitBytes() const {
+		return ProgramUnitBytes;
+	}
+
+
 	ResultStatus Unlock(uint32 key1, uint32 key2) {
 		if (key1 != KeyOne || key2 != KeyTwo) {
 			return ResultStatus::accessError;

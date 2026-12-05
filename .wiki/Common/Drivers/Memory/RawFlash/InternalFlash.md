@@ -22,8 +22,10 @@
 |-------|-------|
 | `capacity` | the region size |
 | `programSize`, `eraseSize` | the erase unit of the region (sector, or page on G0 and G4) |
-| `writeUnit` | `ProgramUnitBytes` of the adapter: 4 on F4 (one word), 8 on G0 and G4 (one double word) |
+| `writeUnit` | `GetProgramUnitBytes()` of the adapter: on F4 it follows the supply (4 bytes at 2.7 to 3.6 V, 2 at 2.1 to 2.7 V, 1 at 1.7 to 2.1 V, RM0383 section 3.5.2 Table 6); 8 on G0 and G4 (one double word) |
 | `rewrite` | `clearBits` on F4 (a program ANDs into the old data); `once` on G0 and G4 (a unit that is not erased refuses a program, unless it is all zero) |
+
+On F4 the supply is given in the adapter's parameters (`supplyMv`) before `Init`. `Init` keeps those parameters and changes only the region, so a missing or out-of-range supply makes `Init` return `invalidParameter`.
 
 Before `Init` the geometry is all defaults, and every operation returns `noInit`.
 
@@ -40,7 +42,7 @@ Before `Init` the geometry is all defaults, and every operation returns `noInit`
 
 ## Adapter
 
-An adapter type must provide `SetParameters`, `Unlock`, `Lock`, `Read(const uint8*, std::span<uint8>)`, `WriteData`, `StartSectorErase`, `WaitOperation`, `IsOperationBusy`, `GetSectorNumber`, `GetSectorStart`, `GetSectorSize`, `GetEraseTimeoutMs`, `NoSector`, `ProgramUnitBytes` and `ProgramOnce`. See [FLASHAdapter](../../../../Periphery/Adapter/FLASHAdapter.md).
+An adapter type must provide `SetParameters`, `Unlock`, `Lock`, `Read(const uint8*, std::span<uint8>)`, `WriteData`, `StartSectorErase`, `WaitOperation`, `IsOperationBusy`, `GetSectorNumber`, `GetSectorStart`, `GetSectorSize`, `GetEraseTimeoutMs`, `GetProgramUnitBytes()`, `GetParameters()`, `NoSector` and `ProgramOnce`. See [FLASHAdapter](../../../../Periphery/Adapter/FLASHAdapter.md).
 
 ## Example
 
@@ -59,6 +61,16 @@ struct DemoPortFlash {
 	static constexpr uint32 NoSector = 0xFFFFFFFFUL;
 	static constexpr uint32 ProgramUnitBytes = 4;
 	static constexpr bool ProgramOnce = false;
+
+	Parameters parameters{};
+
+	const Parameters& GetParameters() const {
+		return parameters;
+	}
+
+	uint32 GetProgramUnitBytes() const {
+		return ProgramUnitBytes;
+	}
 
 	ResultStatus SetParameters(const Parameters&) {
 		return ResultStatus::ok;

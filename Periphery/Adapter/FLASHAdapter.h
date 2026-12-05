@@ -19,6 +19,9 @@ public:
 	struct Parameters {
 		uint32 startAddress = 0;
 		uint32 endAddress = 0;
+		// The VDD supply in millivolts. Only a port whose program parallelism follows the supply reads it (F4, RM0383 section
+		// 3.5.2); the others ignore it. 0 means not given, and such a port refuses the parameters.
+		uint32 supplyMv = 0;
 	};
 
 
@@ -37,6 +40,11 @@ public:
 	virtual ResultStatus SetParameters(const Parameters &params) {
 		parameters = params;
 		return Initialization();
+	}
+
+	// The parameters the port holds, so a caller can change one field and set them again.
+	const Parameters &GetParameters() const {
+		return parameters;
 	}
 
 	virtual ResultStatus Unlock(uint32 key1, uint32 key2) = 0;

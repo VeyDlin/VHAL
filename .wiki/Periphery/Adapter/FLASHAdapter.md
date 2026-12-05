@@ -53,6 +53,12 @@ struct Parameters {
 | `GetSectorStart(uint32 sectorNumber)` / `GetSectorSize(uint32 sectorNumber)` | `uint32` | Device address and size of a sector or page |
 | `GetEraseTimeoutMs(uint32 sectorNumber)` | `uint32` | Datasheet maximum of the erase, in milliseconds |
 | `HandleNmi()` (G0, G4, static) | `bool` | Called from the NMI handler; true when the NMI was a double ECC error, which it clears |
+| `GetParameters()` | `const Parameters&` | The parameters the port holds, so a caller changes one field and sets them again |
+| `GetProgramUnitBytes()` | `uint32` | The write unit at the current program parallelism: F4 4, 2 or 1 by supply, G0 and G4 8; 0 when an F4 has no supply |
+
+`Parameters` has `supplyMv`, the VDD supply in millivolts. F4 reads it: 2700 to 3600 mV is x32 (4-byte unit), 2100 to 2699 mV x16, 1700 to 2099 mV x8 (RM0383 section 3.5.2, Table 6). A missing or out-of-range supply refuses `SetParameters` with `invalidParameter` and changes nothing, and an F4 erase, program or mass erase refuses until the supply is given. The erase bound of an F4 sector follows the PSIZE (DS10314 Table 45, tERASE): at x32 500, 1100 and 2000 ms for 16, 64 and 128 KB; at x16 600, 1400 and 2600 ms; at x8 2400, 4000 and 16000 ms.
+
+Erase bounds of the other families: G0 page erase 40 ms (DS12232 Table 44, tERASE 40.0 ms), G4 page erase 25 ms (DS12288 Table 47, tERASE 24.47 ms). The program bound is 2 ms on F4, G0 and G4, the datasheet maximum of one unit rounded up (F4 100 us at x16 and x32, 800 us at x8; G0 125 us; G4 83.35 us).
 
 ### Status
 

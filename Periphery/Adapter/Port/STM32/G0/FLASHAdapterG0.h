@@ -40,6 +40,11 @@ public:
 	static constexpr uint32 ProgramUnitBytes = 8;
 	static constexpr bool ProgramOnce = true;
 
+	// The write unit of a program, as InternalFlash reads it. Fixed on this part.
+	uint32 GetProgramUnitBytes() const {
+		return ProgramUnitBytes;
+	}
+
 
 private:
 	static constexpr uint32 FlashKey1 = 0x45670123UL;
@@ -51,8 +56,10 @@ private:
 	static constexpr uint8 RdpLevel0 = 0xAA;
 	static constexpr uint8 RdpLevel1 = 0x55;
 	static constexpr uint8 RdpLevel2 = 0xCC;
-	static constexpr uint32 ProgramTimeoutMs = 10;
-	static constexpr uint32 PageEraseTimeoutMs = 100;
+	// The datasheet maximum of one 64-bit program (DS12232 Table 44, tprog: 125 us), rounded up to a whole millisecond.
+	static constexpr uint32 ProgramTimeoutMs = 2;
+	// The datasheet maximum of a 2 KB page erase (DS12232 Table 44, tERASE: 40.0 ms).
+	static constexpr uint32 PageEraseTimeoutMs = 40;
 	static constexpr uint32 MassEraseTimeoutMs = 1000;
 	static constexpr uint32 OptionTimeoutMs = 1000;
 	// G0 has one busy flag per bank (BSY1, BSY2 on dual-bank parts) plus CFGBSY for option and configuration writes.
