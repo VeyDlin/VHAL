@@ -34,6 +34,9 @@ builder, described on its page.
 | `BitField.h` | `BitField<Width>(register, shift)`, a part of a register | [BitField](BitField) |
 | `RegisterAccess.h` | `Read`, `Write`, `Modify` over a bus | [RegisterAccess](RegisterAccess) |
 | `RegisterSet.h` | `RegisterSet<...>`, a list of registers with the duplicate check | [RegisterSet](RegisterSet) |
+| `RegisterImage.h` | `RegisterImage<...>`, a RAM copy with typed access, bursts and the script view | [RegisterImage](RegisterImage) |
+| `RegisterScript.h` | `RegisterScript<N>`, `RawScript`, `ScriptBuilder`, `OpsOf`: a register sequence in flash | [RegisterScript](RegisterScript) |
+| `RegisterFailure.h` | `RegisterFailure`, the step index, pair and status of a sequence | [RegisterFailure](RegisterFailure) |
 | `RegisterView.h` | `RegisterViewBuilder`, `Variable`, `Computed`, `RegisterView<Make>`: the entries a Modbus server serves | [RegisterView](RegisterView) |
 | `RegisterBus.h` | `RegisterTable`, `RegisterRef`, the `RegisterBus` concept a bus implements | [RegisterBus](RegisterBus) |
 

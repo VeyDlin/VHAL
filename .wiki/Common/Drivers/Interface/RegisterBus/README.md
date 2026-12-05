@@ -7,6 +7,7 @@ concept, so the same `Read`, `Write` and `Modify` templates work on every bus. A
 |---|---|---|
 | `I2CRegisterBus.h` | `I2CAdapter`, through its `ReadArray` and `WriteArray` | [I2CRegisterBus](I2CRegisterBus) |
 | `SpiRegisterBus.h` | `SPIAdapter`, through `Continuous`, `WriteArray` and `ReadArray` | [SpiRegisterBus](SpiRegisterBus) |
+| `RegisterScriptRun.h` | any `RegisterBus`: the interpreter of a constexpr register script | [RegisterScriptRun](RegisterScriptRun) |
 
 The descriptor and the access functions are described in [RegisterMap](../../../Utilities/Data/RegisterMap/README).
 
