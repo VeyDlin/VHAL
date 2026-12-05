@@ -124,7 +124,8 @@ The master, blocking and asynchronous, is the same on both ports:
 - A NACK of the address or of a data byte sends a STOP. The blocking calls return `ResultStatus::error`. The asynchronous call also calls `onError(AcknowledgeFailure)`.
 - Arbitration loss ends the transfer without a STOP. A bus error or an overrun ends it with a STOP. The asynchronous call reports each through `onError`.
 - `CheckDeviceAsync` and `ScanAsync` return `ResultStatus::notSupported`.
-- The port has no 10-bit addressing, and FastPlus is refused, as the timing table has no value for it.
+- Timing is computed from the kernel clock the adapter is constructed with, the speed and the input filters. The rule and the bus limits are in [Common/I2CV2](Port/STM32/Common/I2CV2.md). `SetParameters()` returns `ResultStatus::notSupported` when no value meets the limits.
+- The port has no 10-bit addressing. `FastPlus` (1 MHz) returns `ResultStatus::notSupported`.
 
 ## STM32 G0 Port
 
@@ -137,7 +138,7 @@ The master, blocking and asynchronous, is the same on both ports:
   - `onSlaveWrite()` for every byte the master reads, called once per byte.
   - `onSlaveStop(wasRead)` and `onSlaveEndTransfer()` on every STOP.
 - A bus error, arbitration loss or overrun calls `onError` and aborts the current transfer. The listen state stays armed, so the next transaction is served normally. A STOP callback may not follow the aborted transfer.
-- Timing is computed for a 16 MHz kernel clock (HSI16) with a zero prescaler. Other clock frequencies return `ResultStatus::notSupported` from `SetParameters()`. Only `Standard` (100 kHz) and `Fast` (400 kHz) are accepted.
+- Timing is computed from the kernel clock, the speed and the input filters, as on the G4 port ([Common/I2CV2](Port/STM32/Common/I2CV2.md)). `Standard` (100 kHz) and `Fast` (400 kHz) are accepted; `FastPlus` returns `ResultStatus::notSupported`.
 - Interrupts: call `IrqHandler()` from one vector that serves both `I2C_EV` and `I2C_ER`. It dispatches to `IrqErrorHandler()` when BERR, ARLO or OVR is set, and to `IrqEventHandler()` otherwise.
 
 ```cpp
