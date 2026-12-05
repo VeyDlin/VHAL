@@ -104,6 +104,9 @@ private:
 	IBlockDevice* device = nullptr;
 	FatInternal::Layout layout;
 	uint32 deviceBlockSize = 0;
+	uint32 sectorShift = 0;
+	uint32 blockShift = 0;
+	uint32 clusterShift = 0;
 	bool mounted = false;
 	bool readOnly = false;
 	std::array<uint8, SectorBytes> sector{};
@@ -131,7 +134,7 @@ public:
 		}
 
 		deviceBlockSize = volume.GetBlockSize();
-		if (deviceBlockSize < 512 || deviceBlockSize > SectorBytes) {
+		if (deviceBlockSize < 512 || deviceBlockSize > SectorBytes || (deviceBlockSize & (deviceBlockSize - 1)) != 0) {
 			return ResultStatus::notSupported;
 		}
 
@@ -159,14 +162,18 @@ public:
 		uint32 fatSize32 = ByteOrderCodec::Get<uint32, ByteOrder::little>(sector, 36);
 		parsed.totalSectors = totalSectors16 != 0 ? totalSectors16 : totalSectors32;
 		parsed.fatSectors = fatSize16 != 0 ? fatSize16 : fatSize32;
-		parsed.rootDirSectors = parsed.rootEntries == 0 ? 0 : (parsed.rootEntries * 32 + parsed.bytesPerSector - 1) / parsed.bytesPerSector;
+		uint32 bytesPerSector = parsed.bytesPerSector;
+		sectorShift = bytesPerSector == 512 ? 9 : bytesPerSector == 1024 ? 10 : bytesPerSector == 2048 ? 11 : 12;
+		parsed.rootDirSectors = parsed.rootEntries == 0 ? 0 : (parsed.rootEntries * 32 + bytesPerSector - 1) >> sectorShift;
 		uint64 firstDataSector = static_cast<uint64>(parsed.reservedSectors) + static_cast<uint64>(parsed.fatCount) * parsed.fatSectors + parsed.rootDirSectors;
 		if (firstDataSector >= parsed.totalSectors || firstDataSector > 0xFFFFFFFFull) {
 			return ResultStatus::notRecognized;
 		}
 
 		parsed.firstDataSector = static_cast<uint32>(firstDataSector);
-		parsed.clusterCount = (parsed.totalSectors - parsed.firstDataSector) / parsed.sectorsPerCluster;
+		uint32 sectorsPerCluster = parsed.sectorsPerCluster;
+		parsed.spcShift = sectorsPerCluster == 1 ? 0 : sectorsPerCluster == 2 ? 1 : sectorsPerCluster == 4 ? 2 : sectorsPerCluster == 8 ? 3 : sectorsPerCluster == 16 ? 4 : sectorsPerCluster == 32 ? 5 : sectorsPerCluster == 64 ? 6 : 7;
+		parsed.clusterCount = (parsed.totalSectors - parsed.firstDataSector) >> parsed.spcShift;
 		if (parsed.clusterCount == 0) {
 			return ResultStatus::notRecognized;
 		}
@@ -178,8 +185,23 @@ public:
 			}
 		}
 
-		if (parsed.bytesPerSector < deviceBlockSize || parsed.bytesPerSector > SectorBytes || parsed.bytesPerSector % deviceBlockSize != 0) {
+		if (bytesPerSector < deviceBlockSize || bytesPerSector > SectorBytes || (bytesPerSector & (deviceBlockSize - 1)) != 0) {
 			return ResultStatus::notSupported;
+		}
+
+		// The data-sector sum stays 32 bits only while the last cluster's last sector fits the volume; the block index stays
+		// 32 bits only while the total sector count fits the device's blocks after the block shift.
+		uint32 blockSizeShift = deviceBlockSize <= 512 ? 9 : deviceBlockSize <= 1024 ? 10 : deviceBlockSize <= 2048 ? 11 : 12;
+		blockShift = sectorShift - blockSizeShift;
+		clusterShift = sectorShift + parsed.spcShift;
+		uint32 dataSectors = parsed.totalSectors - parsed.firstDataSector;
+		uint32 lastOffset = ((parsed.clusterCount - 1) << parsed.spcShift) + (sectorsPerCluster - 1);
+		if (lastOffset >= dataSectors) {
+			return ResultStatus::notRecognized;
+		}
+
+		if (parsed.totalSectors > (volume.GetBlockCount() >> blockShift)) {
+			return ResultStatus::notRecognized;
 		}
 
 		ResultStatus protection = volume.IsReadOnly();
@@ -321,16 +343,16 @@ public:
 		std::size_t total = data.size() < remaining ? data.size() : static_cast<std::size_t>(remaining);
 		std::size_t done = 0;
 		while (done < total) {
-			uint32 clusterIndex = static_cast<uint32>(file->position / layout.ClusterBytes());
+			uint32 clusterIndex = static_cast<uint32>(file->position >> clusterShift);
 			status = PositionCluster(*file, clusterIndex);
 			if (status != ResultStatus::ok) {
 				bytesRead = done;
 				return status;
 			}
 
-			uint32 inCluster = static_cast<uint32>(file->position % layout.ClusterBytes());
-			uint32 sectorInCluster = inCluster / layout.bytesPerSector;
-			uint32 inSector = inCluster % layout.bytesPerSector;
+			uint32 inCluster = static_cast<uint32>(file->position & (layout.ClusterBytes() - 1));
+			uint32 sectorInCluster = inCluster >> sectorShift;
+			uint32 inSector = inCluster & (layout.bytesPerSector - 1);
 			std::size_t chunk = std::min<std::size_t>(total - done, layout.bytesPerSector - inSector);
 			status = ReadSector(layout.DataSector(file->cluster, sectorInCluster));
 			if (status != ResultStatus::ok) {
@@ -899,64 +921,108 @@ private:
 	}
 
 
-	// A volume sector. The sector number from the disk is bounded against the volume, and the device block index in 64 bits,
-	// because a sector index near 2^32 times a sector-to-block factor up to 8 does not fit 32 bits.
-	ResultStatus ReadSector(uint64 sectorIndex) {
+	// A volume sector. The sector number is bounded against the volume, and the total sector count against the device's
+	// blocks, so the block shift fits 32 bits.
+	ResultStatus ReadSector(uint32 sectorIndex) {
 		if (sectorIndex >= layout.totalSectors) {
 			return ResultStatus::invalidData;
 		}
 
-		uint64 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
+		uint32 block = sectorIndex << blockShift;
 		if (block >= device->GetBlockCount()) {
 			return ResultStatus::outOfRange;
 		}
 
-		return device->Read(static_cast<uint32>(block), std::span<uint8>(sector.data(), layout.bytesPerSector));
+		return device->Read(block, std::span<uint8>(sector.data(), layout.bytesPerSector));
 	}
 
 
-	ResultStatus WriteSector(uint64 sectorIndex) {
+	ResultStatus WriteSector(uint32 sectorIndex) {
 		if (sectorIndex >= layout.totalSectors) {
 			return ResultStatus::invalidData;
 		}
 
-		uint64 block = sectorIndex * (layout.bytesPerSector / deviceBlockSize);
+		uint32 block = sectorIndex << blockShift;
 		if (block >= device->GetBlockCount()) {
 			return ResultStatus::outOfRange;
 		}
 
-		return device->Write(static_cast<uint32>(block), std::span<const uint8>(sector.data(), layout.bytesPerSector));
+		return device->Write(block, std::span<const uint8>(sector.data(), layout.bytesPerSector));
+	}
+
+
+	// The FAT sector and the byte within it of a cluster's entry. A FAT12 or FAT16 offset is small because the type bounds
+	// the cluster count. A FAT32 offset would be cluster*4; the sector is cluster >> (sectorShift - 2) and the byte is the
+	// masked low bits shifted back, so neither product can overflow.
+	void FatEntryPosition(uint32 cluster, uint32& sectorInFat, uint32& inSector) const {
+		if (layout.type == FileSystemType::fat12) {
+			uint32 offset = cluster + (cluster >> 1);
+			sectorInFat = offset >> sectorShift;
+			inSector = offset & (layout.bytesPerSector - 1);
+		} else if (layout.type == FileSystemType::fat16) {
+			sectorInFat = cluster >> (sectorShift - 1);
+			inSector = (cluster & ((layout.bytesPerSector >> 1) - 1)) << 1;
+		} else {
+			sectorInFat = cluster >> (sectorShift - 2);
+			inSector = (cluster & ((layout.bytesPerSector >> 2) - 1)) << 2;
+		}
+	}
+
+
+	ResultStatus ReadFatEntryBytes(uint32 sectorInFat, uint32 inSector, std::span<uint8> out) {
+		uint32 done = 0;
+		while (done < out.size()) {
+			if (sectorInFat >= layout.fatSectors) {
+				return ResultStatus::invalidData;
+			}
+
+			std::size_t chunk = std::min<std::size_t>(out.size() - done, layout.bytesPerSector - inSector);
+			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			std::copy_n(sector.begin() + static_cast<std::ptrdiff_t>(inSector), chunk, out.begin() + static_cast<std::ptrdiff_t>(done));
+			done += static_cast<uint32>(chunk);
+			sectorInFat++;
+			inSector = 0;
+		}
+
+		return ResultStatus::ok;
 	}
 
 
 	// Writes a byte range of one FAT entry to every FAT copy. The first copy's sector is read, changed and written, so the
 	// copies stay in step and a divergent second copy is repaired.
-	ResultStatus WriteFatBytes(uint64 byteOffset, std::span<const uint8> data) {
-		uint64 done = 0;
+	ResultStatus WriteFatEntryBytes(uint32 sectorInFat, uint32 inSector, std::span<const uint8> data) {
+		uint32 done = 0;
 		while (done < data.size()) {
-			uint64 fatByte = byteOffset + done;
-			uint64 sectorInFat = fatByte / layout.bytesPerSector;
-			uint32 inSector = static_cast<uint32>(fatByte % layout.bytesPerSector);
+			if (sectorInFat >= layout.fatSectors) {
+				return ResultStatus::invalidData;
+			}
+
 			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.bytesPerSector - inSector);
-			ResultStatus status = ReadSector(static_cast<uint64>(layout.reservedSectors) + sectorInFat);
+			ResultStatus status = ReadSector(layout.reservedSectors + sectorInFat);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
 			std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(done), chunk, sector.begin() + static_cast<std::ptrdiff_t>(inSector));
-			status = WriteSector(static_cast<uint64>(layout.reservedSectors) + sectorInFat);
+			status = WriteSector(layout.reservedSectors + sectorInFat);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
 			for (uint32 copy = 1; copy < layout.fatCount; copy++) {
-				status = WriteSector(static_cast<uint64>(layout.reservedSectors) + static_cast<uint64>(copy) * layout.fatSectors + sectorInFat);
+				status = WriteSector(layout.reservedSectors + copy * layout.fatSectors + sectorInFat);
 				if (status != ResultStatus::ok) {
 					return status;
 				}
 			}
 
 			done += static_cast<uint32>(chunk);
+			sectorInFat++;
+			inSector = 0;
 		}
 
 		return ResultStatus::ok;
@@ -968,10 +1034,12 @@ private:
 			return ResultStatus::outOfRange;
 		}
 
-		uint64 offset = layout.FatEntryOffset(cluster);
+		uint32 sectorInFat = 0;
+		uint32 inSector = 0;
+		FatEntryPosition(cluster, sectorInFat, inSector);
 		if (layout.type == FileSystemType::fat12) {
 			uint8 raw[2] = {};
-			ResultStatus status = ReadFatBytes(offset, raw);
+			ResultStatus status = ReadFatEntryBytes(sectorInFat, inSector, raw);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -985,16 +1053,16 @@ private:
 
 			raw[0] = static_cast<uint8>(pair & 0xFF);
 			raw[1] = static_cast<uint8>(pair >> 8);
-			return WriteFatBytes(offset, raw);
+			return WriteFatEntryBytes(sectorInFat, inSector, raw);
 		}
 
 		if (layout.type == FileSystemType::fat16) {
 			uint8 raw[2] = {static_cast<uint8>(value & 0xFF), static_cast<uint8>((value >> 8) & 0xFF)};
-			return WriteFatBytes(offset, raw);
+			return WriteFatEntryBytes(sectorInFat, inSector, raw);
 		}
 
 		uint8 raw[4] = {};
-		ResultStatus status = ReadFatBytes(offset, raw);
+		ResultStatus status = ReadFatEntryBytes(sectorInFat, inSector, raw);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -1005,7 +1073,7 @@ private:
 		raw[1] = static_cast<uint8>((merged >> 8) & 0xFF);
 		raw[2] = static_cast<uint8>((merged >> 16) & 0xFF);
 		raw[3] = static_cast<uint8>((merged >> 24) & 0xFF);
-		return WriteFatBytes(offset, raw);
+		return WriteFatEntryBytes(sectorInFat, inSector, raw);
 	}
 
 
@@ -1086,7 +1154,7 @@ private:
 	}
 
 
-	ResultStatus WriteEntryBytesAt(uint64 sectorIndex, uint32 offset, std::span<const uint8> bytes) {
+	ResultStatus WriteEntryBytesAt(uint32 sectorIndex, uint32 offset, std::span<const uint8> bytes) {
 		ResultStatus status = ReadSector(sectorIndex);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -1097,14 +1165,14 @@ private:
 	}
 
 
-	ResultStatus WriteEntryAt(uint64 sectorIndex, uint32 offset, const FatInternal::DirEntry& entry) {
+	ResultStatus WriteEntryAt(uint32 sectorIndex, uint32 offset, const FatInternal::DirEntry& entry) {
 		std::array<uint8, FatInternal::EntryBytes> bytes{};
 		FatInternal::StoreEntry(std::span<uint8>(bytes), entry);
 		return WriteEntryBytesAt(sectorIndex, offset, bytes);
 	}
 
 
-	ResultStatus MarkDeletedAt(uint64 sectorIndex, uint32 offset) {
+	ResultStatus MarkDeletedAt(uint32 sectorIndex, uint32 offset) {
 		ResultStatus status = ReadSector(sectorIndex);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -1188,9 +1256,9 @@ private:
 		uint32 guard = 0;
 		while (current >= 2 && current <= layout.MaxCluster()) {
 			for (uint32 sector = 0; sector < layout.sectorsPerCluster; sector++) {
-				uint64 dataSector = layout.DataSector(current, sector);
+				uint32 dataSector = layout.DataSector(current, sector);
 				for (uint32 index = 0; index < MaxOpenFiles; index++) {
-					if (files[index].active && static_cast<uint64>(files[index].entrySector) == dataSector) {
+					if (files[index].active && files[index].entrySector == dataSector) {
 						return true;
 					}
 				}
@@ -1248,8 +1316,8 @@ private:
 		std::size_t done = 0;
 		while (done < data.size()) {
 			uint32 offset = offsetInCluster + static_cast<uint32>(done);
-			uint32 sectorInCluster = offset / layout.bytesPerSector;
-			uint32 inSector = offset % layout.bytesPerSector;
+			uint32 sectorInCluster = offset >> sectorShift;
+			uint32 inSector = offset & (layout.bytesPerSector - 1);
 			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.bytesPerSector - inSector);
 			ResultStatus status = ReadSector(layout.DataSector(cluster, sectorInCluster));
 			if (status != ResultStatus::ok) {
@@ -1287,8 +1355,8 @@ private:
 	ResultStatus WriteRaw(FileSlot& file, uint64 position, std::span<const uint8> data) {
 		std::size_t done = 0;
 		while (done < data.size()) {
-			uint32 index = static_cast<uint32>((position + done) / layout.ClusterBytes());
-			uint32 inCluster = static_cast<uint32>((position + done) % layout.ClusterBytes());
+			uint32 index = static_cast<uint32>((position + done) >> clusterShift);
+			uint32 inCluster = static_cast<uint32>((position + done) & (layout.ClusterBytes() - 1));
 			std::size_t chunk = std::min<std::size_t>(data.size() - done, layout.ClusterBytes() - inCluster);
 			uint32 cluster = 0;
 			ResultStatus status = ClusterAt(file.firstCluster, index, cluster);
@@ -1959,35 +2027,17 @@ private:
 	}
 
 
-	ResultStatus ReadFatBytes(uint64 byteOffset, std::span<uint8> out) {
-		uint64 done = 0;
-		while (done < out.size()) {
-			uint64 fatByte = byteOffset + done;
-			uint64 sectorInFat = fatByte / layout.bytesPerSector;
-			uint32 inSector = static_cast<uint32>(fatByte % layout.bytesPerSector);
-			std::size_t chunk = std::min<std::size_t>(out.size() - done, layout.bytesPerSector - inSector);
-			ResultStatus status = ReadSector(static_cast<uint64>(layout.reservedSectors) + sectorInFat);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-
-			std::copy_n(sector.begin() + static_cast<std::ptrdiff_t>(inSector), chunk, out.begin() + static_cast<std::ptrdiff_t>(done));
-			done += chunk;
-		}
-
-		return ResultStatus::ok;
-	}
-
-
 	ResultStatus FatGet(uint32 cluster, uint32& value) {
 		if (cluster < 2 || cluster > layout.MaxCluster()) {
 			return ResultStatus::outOfRange;
 		}
 
-		uint64 offset = layout.FatEntryOffset(cluster);
+		uint32 sectorInFat = 0;
+		uint32 inSector = 0;
+		FatEntryPosition(cluster, sectorInFat, inSector);
 		if (layout.type == FileSystemType::fat12) {
 			uint8 raw[2] = {};
-			ResultStatus status = ReadFatBytes(offset, raw);
+			ResultStatus status = ReadFatEntryBytes(sectorInFat, inSector, raw);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -1996,7 +2046,7 @@ private:
 			value = (cluster & 1) != 0 ? (pair >> 4) : (pair & 0x0FFF);
 		} else if (layout.type == FileSystemType::fat16) {
 			uint8 raw[2] = {};
-			ResultStatus status = ReadFatBytes(offset, raw);
+			ResultStatus status = ReadFatEntryBytes(sectorInFat, inSector, raw);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -2004,7 +2054,7 @@ private:
 			value = static_cast<uint16>(raw[0] | (static_cast<uint16>(raw[1]) << 8));
 		} else {
 			uint8 raw[4] = {};
-			ResultStatus status = ReadFatBytes(offset, raw);
+			ResultStatus status = ReadFatEntryBytes(sectorInFat, inSector, raw);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -2098,8 +2148,8 @@ private:
 				return ResultStatus::notFound;
 			}
 
-			sectorIndex = layout.RootSector() + cursor.offset / layout.bytesPerSector;
-			entryOffset = cursor.offset % layout.bytesPerSector;
+			sectorIndex = layout.RootSector() + (cursor.offset >> sectorShift);
+			entryOffset = cursor.offset & (layout.bytesPerSector - 1);
 		} else {
 			uint32 regionBytes = layout.ClusterBytes();
 			if (cursor.offset >= regionBytes) {
@@ -2122,13 +2172,8 @@ private:
 				}
 			}
 
-			uint64 dataSector = layout.DataSector(cursor.cluster, cursor.offset / layout.bytesPerSector);
-			if (dataSector >= layout.totalSectors) {
-				return ResultStatus::invalidData;
-			}
-
-			sectorIndex = static_cast<uint32>(dataSector);
-			entryOffset = cursor.offset % layout.bytesPerSector;
+			sectorIndex = layout.DataSector(cursor.cluster, cursor.offset >> sectorShift);
+			entryOffset = cursor.offset & (layout.bytesPerSector - 1);
 		}
 
 		ResultStatus status = ReadSector(sectorIndex);
