@@ -418,6 +418,32 @@ void TestScratchTooSmall() {
 }
 
 
+void TestBlockTooSmall() {
+	Disk disk(256, 64);
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(MbrDetector4::Detect(disk, scratch, table), ResultStatus::notSupported);
+	PD_STATUS(GptDetector4::Detect(disk, scratch, table), ResultStatus::notSupported);
+}
+
+
+void TestGptEntryLargerThanBlock() {
+	Disk disk(512, 512);
+	GptPartition parts[1] = {{100, 199}};
+	BuildGpt(disk, parts, parts);
+
+	std::span<uint8> header(disk.Block(1), 512);
+	Put32(header, 84, 1024);
+	Put32(header, 16, 0);
+	Put32(header, 16, ReferenceCrc32(header.first(92)));
+
+	std::array<uint8, 4096> scratch = Scratch();
+	PartitionTable<4> table;
+	PD_STATUS(GptDetector4::Detect(disk, scratch, table), ResultStatus::notSupported);
+}
+
+
 void TestReferenceCrc32() {
 	const uint8 check[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
 	PD_EQ(ReferenceCrc32(check), 0xCBF43926u);
@@ -568,6 +594,17 @@ void TestSector4096Gpt() {
 }
 
 
+void TestPartitionTableRefusals() {
+	PartitionTable<2> table;
+	PD_STATUS(table.Add({0, 0}), ResultStatus::invalidParameter);
+	PD_STATUS(table.Add({0xFFFFFFFFu, 2}), ResultStatus::outOfRange);
+	PD_STATUS(table.Add({8, 4}), ResultStatus::ok);
+	PD_STATUS(table.Add({11, 4}), ResultStatus::invalidData);
+	PD_STATUS(table.Add({20, 4}), ResultStatus::ok);
+	PD_STATUS(table.Add({30, 4}), ResultStatus::filled);
+}
+
+
 void TestPartitionDeviceMapsBlocks() {
 	Disk disk(512, 256);
 	WriteMbr(disk, {{0x0C, 10, 4}});
@@ -603,6 +640,13 @@ void TestPartitionDeviceRefusesBadRange() {
 	PD_STATUS(pastEnd.Attach(), ResultStatus::outOfRange);
 	PD_EQ(pastEnd.GetBlockCount(), 0);
 
+	std::array<uint8, 512> data{};
+	PD_STATUS(pastEnd.Read(0, data), ResultStatus::noInit);
+	PD_STATUS(pastEnd.Write(0, data), ResultStatus::noInit);
+	PD_STATUS(pastEnd.Sync(), ResultStatus::noInit);
+	PD_STATUS(pastEnd.IsReadOnly(), ResultStatus::noInit);
+	PD_STATUS(pastEnd.IsPresent(), ResultStatus::noInit);
+
 	PartitionBlockDevice empty(disk, {0, 0});
 	PD_STATUS(empty.Attach(), ResultStatus::invalidParameter);
 
@@ -635,6 +679,7 @@ int main() {
 	TestMbrTableTooSmall();
 	TestProtectiveMbrIsNotAnMbrTable();
 	TestScratchTooSmall();
+	TestBlockTooSmall();
 	TestReferenceCrc32();
 	TestGptPrimary();
 	TestGptSchemeAlone();
@@ -645,8 +690,10 @@ int main() {
 	TestGptOverlapRefused();
 	TestGptPastDiskRefused();
 	TestGptPastLastUsableRefused();
+	TestGptEntryLargerThanBlock();
 	TestSector4096Mbr();
 	TestSector4096Gpt();
+	TestPartitionTableRefusals();
 	TestPartitionDeviceMapsBlocks();
 	TestPartitionDeviceRefusesBadRange();
 	TestPartitionDeviceFollowsReadOnly();

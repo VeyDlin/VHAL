@@ -252,7 +252,11 @@ private:
 
 	// Checks the entry array CRC, then reads the entries again and adds every used one to the table.
 	template<uint32 MaxPartitions>
-	static ResultStatus ReadEntries(IBlockDevice& device, std::span<uint8> scratch, const Header& header, PartitionTable<MaxPartitions>& table) {
+	static ResultStatus ReadEntries(
+		IBlockDevice& device,
+		std::span<uint8> scratch,
+		const Header& header,
+		PartitionTable<MaxPartitions>& table) {
 		uint32 blockSize = device.GetBlockSize();
 		uint64 arrayBytes = static_cast<uint64>(header.entryCount) * header.entrySize;
 		uint64 arrayBlocks = arrayBytes / blockSize + (arrayBytes % blockSize != 0 ? 1 : 0);
