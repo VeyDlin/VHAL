@@ -21,14 +21,16 @@ file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
 set(vhalSizeIncludes -I "${VHAL_ROOT}/Common")
 
-# The programs: the baseline, the two partition scheme lists, and the partition device.
-set(fsProbes baseline mbr_table mbr_gpt_table partition_device)
+# The programs: the baseline, the two partition scheme lists, the partition device, and the two probe lists.
+set(fsProbes baseline mbr_table mbr_gpt_table partition_device fat_probe fat_exfat_probe)
 
 # The rows: the probe, its baseline, and the label the table prints.
 set(fsRows
   "mbr_table|baseline|MBR partition table"
   "mbr_gpt_table|baseline|MBR and GPT partition tables"
-  "partition_device|baseline|Partition block device")
+  "partition_device|baseline|Partition block device"
+  "fat_probe|baseline|FAT12/16/32 boot-sector probe"
+  "fat_exfat_probe|baseline|FAT and exFAT boot-sector probes")
 
 set(fsCpus cortex-m4 cortex-m0plus)
 
@@ -40,5 +42,9 @@ set(fsLimit_mbr_gpt_table_cortex-m4 2372)
 set(fsLimit_mbr_gpt_table_cortex-m0plus 3192)
 set(fsLimit_partition_device_cortex-m4 304)
 set(fsLimit_partition_device_cortex-m0plus 604)
+set(fsLimit_fat_probe_cortex-m4 1224)
+set(fsLimit_fat_probe_cortex-m0plus 1176)
+set(fsLimit_fat_exfat_probe_cortex-m4 1444)
+set(fsLimit_fat_exfat_probe_cortex-m0plus 1528)
 
 vhalSizeTable(FileSystem "### Volume detection, cost against the baseline, -Os" "${fsCpus}" "${fsProbes}" "${fsRows}" fsLimit)

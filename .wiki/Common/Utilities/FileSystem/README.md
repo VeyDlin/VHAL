@@ -4,7 +4,7 @@ A FAT12 volume built at compile time, so a small RAM disk mounts on Windows, Lin
 
 Header: `#include <Utilities/FileSystem/Fat12ImageBuilder.h>`
 
-The folder also holds the volume detection: [Partition View](Partition.md) reads an MBR or GPT table and shows each partition as a block device.
+The folder also holds the volume detection: [Partition View](Partition.md) reads an MBR or GPT table and shows each partition as a block device, and [Volume Probe](Volume.md) names the file system of a volume.
 
 ## Usage
 

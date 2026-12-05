@@ -6,6 +6,7 @@
 vhal_test(
   GLOB Test*.cpp
   INCLUDES
+    "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
@@ -16,12 +17,19 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/MbrPartitionScheme.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/GptPartitionScheme.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Partition/PartitionDetector.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/VolumeType.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/FatBootSectorProbe.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/ExFatBootSectorProbe.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/VolumeProbe.h"
   INCLUDES
+    "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
     -Wconversion)
 
 vhal_fail(PartitionErrors INCLUDES "${VHAL_ROOT}/Common")
+
+vhal_fail(VolumeErrors INCLUDES "${VHAL_ROOT}/Common")
 
 vhal_size(size/Size.cmake)
 
