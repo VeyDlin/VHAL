@@ -1,9 +1,9 @@
 #pragma once
 #include <DemoProducts.h>
-#include <Drivers/Interface/USB/Class/MSC/USBMscBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBConfigurationBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
-#include <Drivers/Interface/USB/Descriptor/USBDescriptorComposition.h>
+#include <Protocols/USB/Class/MSC/USBMscBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBConfigurationBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBDescriptors.h>
+#include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 
 
 // The descriptors of the storage device: one mass storage interface (Bulk-Only Transport, SCSI transparent) with a bulk IN 0x81 and a

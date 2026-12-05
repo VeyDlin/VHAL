@@ -1,4 +1,4 @@
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>

@@ -1,8 +1,8 @@
 #include <DemoModbus/DemoModbus.h>
 #include <Shared/WrappingClock.h>
-#include <Drivers/Interface/Modbus/ModbusServer.h>
-#include <Drivers/Interface/Modbus/RTU/RtuFramer.h>
-#include <Drivers/Interface/Modbus/RTU/RtuTransport.h>
+#include <Protocols/Modbus/ModbusServer.h>
+#include <Protocols/Modbus/RTU/RtuFramer.h>
+#include <Protocols/Modbus/RTU/RtuTransport.h>
 #include <Utilities/Data/RegisterMap/RegisterView.h>
 #include <array>
 #include <cstddef>

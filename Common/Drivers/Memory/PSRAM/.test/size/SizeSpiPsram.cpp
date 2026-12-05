@@ -1,4 +1,4 @@
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Drivers/Memory/PSRAM/IC/APS6404L.h>
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 #include <Utilities/DataTypes.h>

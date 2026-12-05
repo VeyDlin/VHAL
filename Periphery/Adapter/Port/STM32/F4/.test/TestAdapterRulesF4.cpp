@@ -1,6 +1,6 @@
 #include <VHAL.h>
 #include "ScriptedF4Adapter.h"
-#include <Drivers/Interface/USB/.test/AdapterRules.h>
+#include <Protocols/USB/.test/AdapterRules.h>
 
 
 // The fixture of the F4 port: the adapter, the endpoints the hardware has, and what the port does not support. Each false trait states

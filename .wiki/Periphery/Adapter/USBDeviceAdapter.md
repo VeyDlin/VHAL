@@ -1,6 +1,6 @@
 # USBDeviceAdapter
 
-The device-side USB controller interface. It describes what the hardware does: endpoints, transfers, the pull-up, the address and the interrupt. It knows nothing about USB requests. The [device core](../../Common/Drivers/Interface/USB/Device/README.md) reads the packets the adapter reports and decides what they mean.
+The device-side USB controller interface. It describes what the hardware does: endpoints, transfers, the pull-up, the address and the interrupt. It knows nothing about USB requests. The [device core](../../Common/Protocols/USB/Device/README.md) reads the packets the adapter reports and decides what they mean.
 
 Header: `#include <Adapter/USBDeviceAdapter.h>`
 

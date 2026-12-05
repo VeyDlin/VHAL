@@ -1,4 +1,4 @@
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Drivers/Memory/NOR/IC/W25M512JW.h>
 #include <Drivers/Memory/NOR/SpiNor.h>
 #include <Utilities/DataTypes.h>

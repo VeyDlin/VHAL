@@ -147,5 +147,5 @@ is stored as it is.
 | A writable value whose source has no set function | `RegisterMap: a writable value needs a source with a set function` |
 | A view of a description | `RegisterMap: the view needs a bound map` (the start of the message in `ModbusView`) |
 
-See [RegisterView](RegisterView) for the Modbus shorthand, and [ModbusView](../../../Drivers/Interface/Modbus/ModbusView) for the
+See [RegisterView](RegisterView) for the Modbus shorthand, and [ModbusView](../../../Protocols/Modbus/ModbusView) for the
 address API that serves a map.

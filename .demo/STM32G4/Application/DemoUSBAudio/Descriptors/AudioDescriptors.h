@@ -1,9 +1,9 @@
 #pragma once
 #include <DemoProducts.h>
-#include <Drivers/Interface/USB/Class/Audio/USBAudioBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBConfigurationBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
-#include <Drivers/Interface/USB/Descriptor/USBDescriptorComposition.h>
+#include <Protocols/USB/Class/Audio/USBAudioBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBConfigurationBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBDescriptors.h>
+#include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 
 
 // The descriptors of the audio device: one USB Audio 1.0 function with a microphone (mono, isochronous IN 0x81) and a speaker

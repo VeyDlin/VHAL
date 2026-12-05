@@ -1,9 +1,9 @@
 #pragma once
 #include <VHAL.h>
 #include <DemoProducts.h>
-#include <Drivers/Interface/USB/Class/DFU/DfuFlashTarget.h>
-#include <Drivers/Interface/USB/Class/DFU/IDfuTarget.h>
-#include <Drivers/Interface/USB/Class/DFU/USBDfuProtocol.h>
+#include <Protocols/USB/Class/DFU/DfuFlashTarget.h>
+#include <Protocols/USB/Class/DFU/IDfuTarget.h>
+#include <Protocols/USB/Class/DFU/USBDfuProtocol.h>
 #include <Utilities/Result/Result.h>
 #include <cstddef>
 #include <cstdint>

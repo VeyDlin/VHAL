@@ -1,6 +1,6 @@
 # Block Device
 
-A medium of equal blocks: a RAM disk, a flash disk, an SD card. A consumer reads and writes whole blocks through the interface, and the mass storage function (see [Mass Storage Class](../../Interface/USB/Class/MSC/README.md)) is the first consumer. The interface is the same for every medium, so the function does not change with the hardware.
+A medium of equal blocks: a RAM disk, a flash disk, an SD card. A consumer reads and writes whole blocks through the interface, and the mass storage function (see [Mass Storage Class](../../../Protocols/USB/Class/MSC/README.md)) is the first consumer. The interface is the same for every medium, so the function does not change with the hardware.
 
 Headers:
 
@@ -51,4 +51,4 @@ A flash or card driver implements `IBlockDevice` and keeps the rules above. The 
 
 ## Tests
 
-The RAM disk is tested through the mass storage tests in `Common/Drivers/Interface/USB/.test` (`TestMscMedia.cpp`, run by `./test.cmd USB`), which use a disk with a fault switch (`FaultyDisk`) that fails the access to a chosen block. The FAT12 image that the disk mounts is checked by `TestFat12ImageBuilder.cpp`.
+The RAM disk is tested through the mass storage tests in `Common/Protocols/USB/.test` (`TestMscMedia.cpp`, run by `./test.cmd USB`), which use a disk with a fault switch (`FaultyDisk`) that fails the access to a chosen block. The FAT12 image that the disk mounts is checked by `TestFat12ImageBuilder.cpp`.

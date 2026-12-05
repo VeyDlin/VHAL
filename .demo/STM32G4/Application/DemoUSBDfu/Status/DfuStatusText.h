@@ -1,6 +1,6 @@
 #pragma once
-#include <Drivers/Interface/USB/Class/DFU/USBDfuProtocol.h>
-#include <Drivers/Interface/USB/USBProtocol.h>
+#include <Protocols/USB/Class/DFU/USBDfuProtocol.h>
+#include <Protocols/USB/USBProtocol.h>
 #include <Utilities/Console/Print.h>
 
 

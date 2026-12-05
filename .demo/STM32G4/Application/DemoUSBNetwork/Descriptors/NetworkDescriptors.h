@@ -1,9 +1,9 @@
 #pragma once
 #include <DemoProducts.h>
-#include <Drivers/Interface/USB/Class/CDC/USBCdcNcmBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBConfigurationBuilder.h>
-#include <Drivers/Interface/USB/Descriptor/Builder/USBDescriptors.h>
-#include <Drivers/Interface/USB/Descriptor/USBDescriptorComposition.h>
+#include <Protocols/USB/Class/CDC/USBCdcNcmBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBConfigurationBuilder.h>
+#include <Protocols/USB/Descriptor/Builder/USBDescriptors.h>
+#include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 
 
 // The descriptors of the network device: one CDC-NCM function, a communication interface with the notification endpoint 0x83 and the

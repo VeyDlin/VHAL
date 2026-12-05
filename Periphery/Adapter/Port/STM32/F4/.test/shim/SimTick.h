@@ -5,7 +5,7 @@
 // peripheral flag calls SimStepTick, and a wait loop reads a flag on every pass, so a wait ends after its timeout in polls.
 // That gives the same result on a slow machine, and a test chooses its timeout and its start tick.
 // The System functions, the tick words and the critical-section depth are defined once, in the shim the USB host tests share.
-#include <Drivers/Interface/USB/.test/shim/VHAL.h>
+#include <Protocols/USB/.test/shim/VHAL.h>
 
 
 // The most flag reads one test binary may make. A test's waits end by their timeouts in far fewer reads, so a wait that does not end

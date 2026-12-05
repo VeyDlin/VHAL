@@ -1,6 +1,6 @@
 #pragma once
 #include <Utilities/Bootloader/ICommunication.h>
-#include <Drivers/Interface/User/StreamingProtocol/CompactStreamingProtocol.h>
+#include <Protocols/StreamingProtocol/CompactStreamingProtocol.h>
 #include <array>
 #include <atomic>
 #include <cstdio>

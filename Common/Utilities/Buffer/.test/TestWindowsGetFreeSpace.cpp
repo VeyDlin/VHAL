@@ -8,7 +8,7 @@
 
 #include <VHAL.h>
 #include <VhalCheck.h>
-#include <Drivers/Interface/VUB/Storage.h>
+#include <Protocols/VUB/Storage.h>
 #include <Utilities/Buffer/RingBuffer.h>
 #include <Utilities/DataTypes.h>
 

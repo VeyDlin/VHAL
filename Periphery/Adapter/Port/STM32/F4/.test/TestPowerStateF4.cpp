@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Drivers/Interface/USB/.test/PowerStateRules.h>
+#include <Protocols/USB/.test/PowerStateRules.h>
 #include "ScriptedF4Adapter.h"
 
 

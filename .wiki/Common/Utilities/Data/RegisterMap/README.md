@@ -17,14 +17,14 @@ templates. The page for each header is in the table below.
 A device serves its own values to a master. The universal form is [RegisterMap](RegisterMap): a map of ids, types, access and
 placements, in the device form (sources inline) or the shared form (a description, and a binding that gives the sources). A
 client reads and writes the same description by id through a remote. The Modbus projection of a map is
-[ModbusView](../../../Drivers/Interface/Modbus/ModbusView), and `RegisterView` is its shorthand for a map built with the Modbus
+[ModbusView](../../../Protocols/Modbus/ModbusView), and `RegisterView` is its shorthand for a map built with the Modbus
 builder, described on its page.
 
 | Header | What it gives | Page |
 |---|---|---|
 | `RegisterMapBinding.h` | `RegisterMap`, `RegisterMapBinding`, `BindingBuilder`, the concepts | [RegisterMap](RegisterMap) |
 | `RegisterView.h` | `RegisterViewBuilder`, `Variable`, `Computed`, `RegisterView<Make>`, the Modbus shorthand | [RegisterView](RegisterView) |
-| `ModbusView.h` (in `Drivers/Interface/Modbus`) | `ModbusView<Map>`, the address API, `ModbusRemote` | [ModbusView](../../../Drivers/Interface/Modbus/ModbusView) |
+| `ModbusView.h` (in `Protocols/Modbus`) | `ModbusView<Map>`, the address API, `ModbusRemote` | [ModbusView](../../../Protocols/Modbus/ModbusView) |
 
 ## Headers
 
@@ -40,15 +40,15 @@ builder, described on its page.
 | `RegisterView.h` | `RegisterViewBuilder`, `Variable`, `Computed`, `RegisterView<Make>`: the entries a Modbus server serves | [RegisterView](RegisterView) |
 | `RegisterBus.h` | `RegisterTable`, `RegisterRef`, the `RegisterBus` concept a bus implements | [RegisterBus](RegisterBus) |
 
-The bus implementations are in `Common/Drivers/Interface/RegisterBus/`: `I2CRegisterBus.h` and `SpiRegisterBus.h`
-([register bus pages](../../../Drivers/Interface/RegisterBus/README)).
+The bus implementations are in `Common/Drivers/Bus/RegisterBus/`: `I2CRegisterBus.h` and `SpiRegisterBus.h`
+([register bus pages](../../../Drivers/Bus/RegisterBus/README)).
 
 ## Example
 
 ```cpp
 #include <Utilities/Data/RegisterMap/BitField.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
-#include <Drivers/Interface/RegisterBus/I2CRegisterBus.h>
+#include <Drivers/Bus/RegisterBus/I2CRegisterBus.h>
 
 // A charger over I2C at 0x09. The register is one byte; bit 3 disables charging.
 constexpr auto ChargeControl = RegisterDescriptor<uint8>(0x09, 0x01).ReadWrite();

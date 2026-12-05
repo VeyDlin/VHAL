@@ -44,7 +44,7 @@ The 3 us default therefore initialises at 25 MHz; the full eight-byte EID needs 
 the default).
 
 ```cpp
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include <Drivers/Memory/PSRAM/IC/APS6404L.h>
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 #include <span>

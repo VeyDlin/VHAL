@@ -2,9 +2,9 @@
 #include <BSP.h>
 #include <DemoUSBCdc/Console/CdcPrint.h>
 #include <DemoUSBCdc/Descriptors/CdcDescriptors.h>
-#include <Drivers/Interface/USB/Class/CDC/CdcAcmFunction.h>
-#include <Drivers/Interface/USB/Descriptor/USBSerialNumber.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Class/CDC/CdcAcmFunction.h>
+#include <Protocols/USB/Descriptor/USBSerialNumber.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <Utilities/CommandLine/CommandHelp.h>
 #include <Utilities/CommandLine/CommandLine.h>
 #include <Utilities/CommandLine/CommandSet.h>

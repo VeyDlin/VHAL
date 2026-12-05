@@ -3,7 +3,7 @@
 #include <Drivers/Memory/NOR/IC/W25Q64JV.h>
 #include <Drivers/Memory/NOR/IC/W25Q128JV.h>
 #include <Drivers/Memory/NOR/IC/W25M512JW.h>
-#include <Drivers/Interface/FlashBus/SpiFlashBus.h>
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
 #include "SimSpiNor.h"
 #include <array>
 #include <cstdio>

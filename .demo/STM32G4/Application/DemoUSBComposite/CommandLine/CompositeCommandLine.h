@@ -2,7 +2,7 @@
 #include <DemoProducts.h>
 #include <DemoUSBComposite/Function/CdcPrint.h>
 #include <DemoUSBComposite/Function/CompositeFunctions.h>
-#include <Drivers/Interface/USB/Device/USBDevice.h>
+#include <Protocols/USB/Device/USBDevice.h>
 #include <Utilities/CommandLine/CommandLine.h>
 #include <Utilities/CommandLine/CommandLongCommands.h>
 #include <Utilities/CommandLine/CommandRing.h>

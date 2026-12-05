@@ -1,5 +1,5 @@
 #include <VHAL.h>
-#include <Drivers/Interface/USB/.test/ControlStageRules.h>
+#include <Protocols/USB/.test/ControlStageRules.h>
 #include "ScriptedF4Adapter.h"
 
 

@@ -1,8 +1,8 @@
 #pragma once
 #include <VHAL.h>
 #include "SimOtgFsAdapter.h"
-#include <Drivers/Interface/USB/.test/AdapterRules.h>
-#include <Drivers/Interface/USB/.test/ScriptedHostState.h>
+#include <Protocols/USB/.test/AdapterRules.h>
+#include <Protocols/USB/.test/ScriptedHostState.h>
 #include <algorithm>
 #include <array>
 #include <span>

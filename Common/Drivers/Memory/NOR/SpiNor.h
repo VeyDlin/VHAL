@@ -1,6 +1,6 @@
 #pragma once
 #include <VHAL.h>
-#include <Drivers/Interface/FlashBus/IFlashBus.h>
+#include <Drivers/Bus/FlashBus/IFlashBus.h>
 #include <Drivers/Memory/NOR/SpiNorChip.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
 #include <Utilities/Time/Ticks.h>

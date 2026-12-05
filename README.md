@@ -70,7 +70,7 @@ A register is described once with `RegisterDescriptor`. `Read`, `Write` and `Mod
 ```cpp
 #include <Utilities/Data/RegisterMap/BitField.h>
 #include <Utilities/Data/RegisterMap/RegisterAccess.h>
-#include <Drivers/Interface/RegisterBus/I2CRegisterBus.h>
+#include <Drivers/Bus/RegisterBus/I2CRegisterBus.h>
 
 
 // A charger over I2C at 0x09. The register is one byte; bit 3 disables charging.
@@ -83,7 +83,7 @@ void DisableCharging(I2CRegisterBus<I2CAdapterG4>& bus) {
 }
 ```
 
-Each access is one bus transaction. UART framing, byte-order conversion beyond the descriptor's byte order, and scheduling belong to the application or a protocol driver. For a framed transport, see [VUB](https://veydlin.github.io/VHAL/docs/Common/Drivers/Interface/VUB).
+Each access is one bus transaction. UART framing, byte-order conversion beyond the descriptor's byte order, and scheduling belong to the application or a protocol driver. For a framed transport, see [VUB](https://veydlin.github.io/VHAL/docs/Common/Protocols/VUB).
 
 ## Architecture
 

@@ -8,7 +8,7 @@ value.
 
 > **Note.** `RegisterView` is the Modbus shorthand. It is `ModbusView` of a `RegisterMap` built with the Modbus builder, and the
 > two are the same template. The universal form, with the device and shared forms, the binding and the typed access by id, is
-> on [RegisterMap](RegisterMap). The address API of the view is on [ModbusView](../../../Drivers/Interface/Modbus/ModbusView).
+> on [RegisterMap](RegisterMap). The address API of the view is on [ModbusView](../../../Protocols/Modbus/ModbusView).
 
 ```cpp
 extern uint16 setpoint;
