@@ -33,6 +33,10 @@ protected:
 	uint32 bulkInFlight = 0;
 	bool bulkBusHeld = false;
 
+	// Whether a transfer ran since Continuous(true) opened the driver chip-select window. A window with no transfer has no CS
+	// asserted, so its close sends nothing.
+	bool continuousHasTransfer = false;
+
 
 public:
 	SPIAdapterESP() = default;
@@ -83,6 +87,56 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 		return ResultStatus::ok;
+	}
+
+
+	// Holds one chip-select window across the transfers between this call and Continuous(false). With the driver's chip
+	// select the bus is acquired here and every transfer inside carries SPI_TRANS_CS_KEEP_ACTIVE; the close sends an empty
+	// transaction without the flag, which deasserts CS, and then releases the bus. With a GPIO chip select the base class
+	// asserts and releases the pin. BeginWriteBytes and the asynchronous calls return busy while the window is open.
+	void Continuous(bool enable) override {
+		if (csPin < 0) {
+			SPIAdapter::Continuous(enable);
+			return;
+		}
+
+		if (enable) {
+			if (enableContinuous || devHandle == nullptr) {
+				return;
+			}
+			if (bulkInFlight > 0 || bulkBusHeld) {
+				if (WaitBulk(portMAX_DELAY) != ResultStatus::ok) {
+					return;
+				}
+			}
+			if (asyncPending) {
+				spi_transaction_t *finished = nullptr;
+				if (spi_device_get_trans_result(devHandle, &finished, portMAX_DELAY) != ESP_OK) {
+					return;
+				}
+				asyncPending = false;
+			}
+			if (spi_device_acquire_bus(devHandle, portMAX_DELAY) != ESP_OK) {
+				return;
+			}
+
+			continuousHasTransfer = false;
+			enableContinuous = true;
+			return;
+		}
+
+		if (!enableContinuous) {
+			return;
+		}
+
+		if (continuousHasTransfer) {
+			CloseWindow();
+		}
+		continuousHasTransfer = false;
+		enableContinuous = false;
+		if (devHandle != nullptr) {
+			spi_device_release_bus(devHandle);
+		}
 	}
 
 
@@ -213,6 +267,20 @@ private:
 	}
 
 
+	// Ends a driver chip-select window with an empty transaction. check_trans_valid (spi_master.c:1113-1122) accepts a
+	// transaction with no transmit or receive phase, and without SPI_TRANS_CS_KEEP_ACTIVE the driver deasserts CS when it
+	// ends; the device sees no extra clocked byte. The IDF drivers close with a final data transaction instead, so the CS
+	// pulse of an empty transaction is the one assumption the board check must confirm.
+	void CloseWindow() {
+		if (devHandle == nullptr) {
+			return;
+		}
+
+		spi_transaction_t close = {};
+		spi_device_transmit(devHandle, &close);
+	}
+
+
 	void Deinitialize() {
 		if (bulkInFlight > 0 || bulkBusHeld) {
 			// Same reasoning as below: the transfers finish on their own, and the device cannot be removed before they do.
@@ -225,6 +293,11 @@ private:
 			spi_transaction_t *finished = nullptr;
 			spi_device_get_trans_result(devHandle, &finished, portMAX_DELAY);
 			asyncPending = false;
+		}
+
+		// A window left open must close before the device is removed: the close deasserts CS and releases the bus.
+		if (enableContinuous) {
+			Continuous(false);
 		}
 
 		if (devHandle) {
@@ -258,6 +331,10 @@ private:
 	ResultStatus QueueBulk(uint8 *buffer, uint32 size) {
 		if (devHandle == nullptr) {
 			return ResultStatus::noInit;
+		}
+		if (enableContinuous) {
+			// A background write owns its own chip-select window, so it cannot run inside an open window.
+			return ResultStatus::busy;
 		}
 		if (size == 0) {
 			return ResultStatus::ok;
@@ -353,9 +430,15 @@ private:
 			return asyncStatus;
 		}
 
-		bool holdBus = (csPin >= 0) && (size > chunkSize);
+		// Inside a Continuous window the bus is already acquired and every transaction keeps CS active; the window close
+		// ends it. Outside a window a transfer above the chunk size acquires the bus and keeps CS active across the chunks.
+		bool windowOpen = enableContinuous && (csPin >= 0);
+		bool holdBus = !windowOpen && (csPin >= 0) && (size > chunkSize);
 		if (holdBus && spi_device_acquire_bus(devHandle, portMAX_DELAY) != ESP_OK) {
 			return ResultStatus::error;
+		}
+		if (windowOpen) {
+			continuousHasTransfer = true;
 		}
 
 		ResultStatus status = ResultStatus::ok;
@@ -371,7 +454,7 @@ private:
 			if (rxBuffer) {
 				trans.rxlength = bytes * 8;
 			}
-			if (holdBus && !isLast) {
+			if (windowOpen || (holdBus && !isLast)) {
 				trans.flags = SPI_TRANS_CS_KEEP_ACTIVE;
 			}
 
@@ -399,6 +482,10 @@ private:
 	ResultStatus QueueAsync(uint8 *txBuffer, uint8 *rxBuffer, uint32 size) {
 		if (devHandle == nullptr) {
 			return ResultStatus::noInit;
+		}
+		if (enableContinuous) {
+			// An asynchronous transfer asserts CS for its own window, so it cannot run inside an open window.
+			return ResultStatus::busy;
 		}
 		if (size > chunkSize) {
 			return ResultStatus::outOfRange;
