@@ -470,6 +470,8 @@ private:
 	}
 
 
+	// Both edges is CC1P=1 with CC1NP=1 on every F4 timer that has the CC1NP bit. RM0383 gives this as "non-inverted/both edges"
+	// in the TIMx_CCER register description: section 12.4.9 (TIM1), 13.4.9 (TIM2 to TIM5), 14.4.7 (TIM9) and 14.5.6 (TIM10 and TIM11).
 	constexpr uint32 CastInputPolarity(const InputCaptureParameters& channel) const {
 		switch (channel.polarity) {
 			case InputPolarity::Rising:        return LL_TIM_IC_POLARITY_RISING;
