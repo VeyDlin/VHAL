@@ -267,6 +267,63 @@ void TestStopContinuousReceiveKeepsWriteRunning() {
 }
 
 
+// The clock SetParameters returns, and ClockHz reports, is the bus clock divided by the prescaler it installs. A clock at 84 MHz
+// with a 33 MHz limit takes the /4 prescaler: 21 MHz.
+void TestReturnedClockIsTheInstalledPrescaler() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs, 84'000'000);
+	SPIAdapterF4::Parameters parameters;
+	parameters.maxSpeedHz = 33'000'000;
+	Result<uint32> result = adapter.SetParameters(parameters);
+	EXPECT(result.IsOk());
+	EXPECT_EQ(result.Value(), 21'000'000);
+	EXPECT_EQ(adapter.ClockHz(), 21'000'000);
+}
+
+
+// A limit below the lowest prescaler's clock installs the /256 prescaler, and the clock it returns is the bus clock over 256, not
+// a register value. The bus clock is 84 MHz, so the clock is 328125 Hz.
+void TestBelowRangeInstallsSlowestClock() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs, 84'000'000);
+	SPIAdapterF4::Parameters parameters;
+	parameters.maxSpeedHz = 100;
+	Result<uint32> result = adapter.SetParameters(parameters);
+	EXPECT(result.IsOk());
+	EXPECT_EQ(result.Value(), 328'125);
+	EXPECT_EQ(adapter.ClockHz(), 328'125);
+}
+
+
+// SetClock keeps the other parameters, and sets the fastest clock at or below its limit.
+void TestSetClockKeepsParametersAndSetsLimit() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs, 84'000'000);
+	SPIAdapterF4::Parameters parameters;
+	parameters.maxSpeedHz = 1'000'000;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+
+	Result<uint32> result = adapter.SetClock(33'000'000);
+	EXPECT(result.IsOk());
+	EXPECT_EQ(result.Value(), 21'000'000);
+	EXPECT_EQ(adapter.ClockHz(), 21'000'000);
+	EXPECT((regs.CR1 & SPI_CR1_SPE) != 0);
+}
+
+
+// A port with no bus clock does not know its clock: it returns zero, and the clock is unknown.
+void TestUnknownBusClockIsZero() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	SPIAdapterF4::Parameters parameters;
+	parameters.maxSpeedHz = 1'000'000;
+	Result<uint32> result = adapter.SetParameters(parameters);
+	EXPECT(result.IsOk());
+	EXPECT_EQ(result.Value(), 0);
+	EXPECT_EQ(adapter.ClockHz(), 0);
+}
+
+
 } // namespace
 
 
@@ -282,6 +339,10 @@ int main() {
 	TestSingleReadClocksOneByte();
 	TestAsyncReadClocksAndFillsBuffer();
 	TestStopContinuousReceiveKeepsWriteRunning();
+	TestReturnedClockIsTheInstalledPrescaler();
+	TestBelowRangeInstallsSlowestClock();
+	TestSetClockKeepsParametersAndSetsLimit();
+	TestUnknownBusClockIsZero();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

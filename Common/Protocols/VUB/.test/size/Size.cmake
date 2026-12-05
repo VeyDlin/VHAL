@@ -45,6 +45,7 @@ set(vubSizeRows
   "(g) (c) + VUB::Reliable (Retries 3, Window 4)|BaselineStream.cpp||ConfigG.cpp|"
   "(h) (g) with the in-order option|BaselineStream.cpp||ConfigH.cpp|"
   "(i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3|BaselineStream.cpp||ConfigI.cpp|"
+  "(i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3|BaselineStream.cpp||ConfigISessionless.cpp|"
   "breakdown of (i): the same without VUB::ReliableOf|BaselineStream.cpp||ConfigIPlain.cpp|"
   "CompactStreamingProtocol<20, 4> (bootloader use)|BaselinePacket.cpp||ConfigCompact.cpp|"
   "(j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times)|BaselineStream.cpp||ConfigJ.cpp|"

@@ -3,8 +3,8 @@
 The contracts of a byte-addressable memory: a readable memory (`IReadableMemory`) and a memory that is also writable with no erase
 and no busy (`IRandomAccessMemory`). A serial PSRAM and an I2C EEPROM implement the second. The same folder holds the two helpers
 that every implementation shares: the bump allocator that places a record in a usable range, and the typed record itself. The raw
-flash contract (`IRawFlash`) is separate; its read half can adopt `IReadableMemory` later, when a consumer needs one read view of
-both.
+flash contract (`IRawFlash`) derives from `IReadableMemory`, so its read half is this contract, and its program, erase and busy
+rules stay its own.
 
 Headers:
 

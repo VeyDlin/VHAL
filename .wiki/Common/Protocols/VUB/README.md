@@ -526,7 +526,8 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 | (f) stream link, gap framing, CRC-16 table | 2292 | 1444 | 2108 | 1444 |
 | (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
 | (h) (g) with the in-order option | 3616 | 920 | 4184 | 920 |
-| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2948 | 576 | 3400 | 576 |
+| (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2796 | 572 | 3284 | 572 |
+| (i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 1884 | 564 | 2272 | 564 |
 | breakdown of (i): the same without VUB::ReliableOf | 656 | 388 | 660 | 388 |
 | CompactStreamingProtocol<20, 4> (bootloader use) | 2036 | 1096 | 2080 | 1096 |
 | (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1400 | 456 | 1740 | 456 |
@@ -543,7 +544,7 @@ time and a smaller table than the built-in block. The rows are `ConfigZ.cpp` wit
 |---|---:|---:|---:|---:|
 | (Z1) one link, Address<1,1>, CRC-16/MODBUS over COBS | 424 | 68 | 412 | 68 |
 | (Z2) Z1 + Ttl(), Broadcast(), Address<1,4>, Idle(60000) | 288 | 32 | 344 | 32 |
-| (Z3) Z2 + ReliableOf<40,1,true,4> | 3128 | 708 | 3656 | 708 |
+| (Z3) Z2 + ReliableOf<40,1,true,4> | 3040 | 676 | 3632 | 676 |
 | (Z4) width 12, Address<12,1> | 124 | 108 | 120 | 108 |
 | (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2696 | 924 | 3092 | 924 |
 | (Z6) block A of design 2.4 | 88 | -8 | 72 | -8 |
@@ -606,11 +607,11 @@ the wire that has not been fed. Every fragment and every acknowledgement goes th
 - Configuration (i) uses the default ring of 256 bytes. The protocol's ring is 80 bytes. A bootloader that sets `ReceiveRing` smaller
   is not measured here.
 
-Against the protocol, configuration (i) is 1064 bytes larger in text on the M4 (3120 against 2056) and 940 bytes larger on the M0+
-(3576 against 2636). Its RAM is 524 bytes smaller on the M4 (592 against 1116) and on the M0+ (592 against 1116). A stack with the
-protocol's properties is meant to be no larger than the protocol on the same target, so configuration (i) does not meet that goal in text.
-The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 692 bytes of text on the M4, and the layer
-adds 2428 bytes. The layer carries what the protocol does not: sequence numbers with sessions and a sync, a window, a ring of owed
+Against the protocol, configuration (i) is 760 bytes larger in text on the M4 (2796 against 2036) and 1204 bytes larger on the M0+
+(3284 against 2080). Its RAM is 524 bytes smaller on the M4 (572 against 1096) and on the M0+ (572 against 1096). A stack with the
+protocol's properties is meant to be no larger than the protocol on the same target, so configuration (i) does not meet that goal in text. The sessionless row is the same stack built with `Sessionless()`, which drops the sync, the boot value, the resync requests and the tags. On the M4 it is 1884 bytes of text, 152 bytes below the protocol, and its RAM is 564 bytes, 532 below it. On the M0+ it is 2272 bytes of text, 192 above the protocol, and its RAM is 564 bytes, 532 below it.
+The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 656 bytes of text on the M4, and the layer
+adds 2140 bytes. The layer carries what the protocol does not: sequence numbers with sessions and a sync, a window, the owed
 acknowledgements, retries with timeouts, and outcome reporting (see [VUB::Reliable](Layer/Reliable)). The measurement gives the size of
 the layer as a whole; it does not split the layer's code further.
 

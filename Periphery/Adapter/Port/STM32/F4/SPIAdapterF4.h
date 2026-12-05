@@ -126,8 +126,11 @@ protected:
 			{LL_SPI_BAUDRATEPRESCALER_DIV256, 	256}
 		};
 
+		// The slowest prescaler is the fallback: it is installed, and the clock it gives is returned. With no bus clock the clock is
+		// not known, and zero is returned.
 		if(parameters.maxSpeedHz == 0 || inputBusClockHz == 0) {
-			return baudRatePrescalers[baudArraySize - 1].value;
+			baudRatePrescaler = baudRatePrescalers[baudArraySize - 1].value;
+			return inputBusClockHz / baudRatePrescalers[baudArraySize - 1].prescaler;
 		}
 
 		for (uint8 i = 0; i < baudArraySize; i++) {
@@ -139,7 +142,8 @@ protected:
 			}
 		}
 
-		return baudRatePrescalers[baudArraySize - 1].value;
+		baudRatePrescaler = baudRatePrescalers[baudArraySize - 1].value;
+		return inputBusClockHz / baudRatePrescalers[baudArraySize - 1].prescaler;
 	}
 
 

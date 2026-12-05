@@ -92,8 +92,9 @@ that code, and its command set is unchanged.
 | PSRAM MISO | PA6 | SPI1, AF5 |
 | PSRAM MOSI | PA7 | SPI1, AF5 |
 
-The bus runs at 24 MHz (APB2 96 MHz / 4), the fastest clock at or below the PSRAM's 33 MHz Read ID limit. The command first prints
-the clock, the SPI1 CR1 and SR registers, and two direct `9Fh` ID reads (24 MHz and 6 MHz, prescaler /16); it then prints Init's
+The data runs at 48 MHz (APB2 96 MHz / 2). Each Read ID carries the PSRAM's 33 MHz limit, so the bus lowers the clock to 24 MHz (/4)
+for it and restores 48 MHz after. The command first prints the clock, the SPI1 CR1 and SR registers, and two direct `9Fh` ID reads
+(one with the 33 MHz limit, and one at 6 MHz, prescaler /16); it then prints Init's
 status and, on a failure, the raw bytes Init read. Each step prints its status and the command continues after a failure, so one
 run shows the raw reads, Init's status and the pattern. On success it prints the ID, the capacity and the full EID (a separate
 Identify at 8 us), writes and reads a 4 KiB pattern at `0x3F0` across the 1 KiB page edges and 256 bytes at `0x7FFF00`, and prints

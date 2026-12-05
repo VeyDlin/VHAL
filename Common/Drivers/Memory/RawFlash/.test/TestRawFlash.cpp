@@ -1,4 +1,5 @@
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
+#include <array>
 #include <cstdio>
 
 
@@ -126,6 +127,115 @@ void TestZeroCapacity() {
 }
 
 
+// A part for the shared read: it records each raw read it is asked for, and every other operation is a stub.
+struct RecordingPart : public IRawFlash {
+	RawFlashGeometry geometry;
+	RawFlashAddress lastRead;
+	int readCount = 0;
+
+	RawFlashGeometry GetGeometry() const override {
+		return geometry;
+	}
+
+	ResultStatus Identify(RawFlashIdentity& identity) override {
+		(void)identity;
+		return ResultStatus::notExist;
+	}
+
+	ResultStatus Read(RawFlashAddress address, std::span<uint8> data) override {
+		(void)data;
+		lastRead = address;
+		readCount++;
+		return ResultStatus::ok;
+	}
+
+	ResultStatus Program(RawFlashAddress address, std::span<const uint8> data) override {
+		(void)address;
+		(void)data;
+		return ResultStatus::notSupported;
+	}
+
+	ResultStatus Erase(RawFlashAddress address) override {
+		(void)address;
+		return ResultStatus::notSupported;
+	}
+
+	ResultStatus EraseAll() override {
+		return ResultStatus::notSupported;
+	}
+
+	bool IsBusy() override {
+		return false;
+	}
+
+	ResultStatus WaitReady(uint32 timeoutMs) override {
+		(void)timeoutMs;
+		return ResultStatus::ok;
+	}
+};
+
+
+// The shared read forwards a byte address as a RawFlashAddress with offset 0, and GetCapacity returns the geometry's capacity.
+void TestSharedReadForwardsWithOffsetZero() {
+	RecordingPart part;
+	part.geometry = NorGeometry(16u * 1024u * 1024u);
+	IRawFlash& flash = part;
+	std::array<uint8, 4> data{};
+
+	RF_EQ(flash.GetCapacity(), 16u * 1024u * 1024u);
+	RF_EQ(flash.Read(0x1234u, data), ResultStatus::ok);
+	RF_EQ(part.readCount, 1);
+	RF_EQ(part.lastRead.unit, 0x1234u);
+	RF_EQ(part.lastRead.offset, 0);
+}
+
+
+// The shared read checks the range before it forwards: a range past the capacity is outOfRange and is never forwarded, the last
+// byte is forwarded, and an empty read at the capacity is forwarded.
+void TestSharedReadRange() {
+	RecordingPart part;
+	part.geometry = NorGeometry(16u * 1024u * 1024u);
+	IRawFlash& flash = part;
+	std::array<uint8, 2> two{};
+	std::array<uint8, 1> one{};
+	std::array<uint8, 0> none{};
+
+	RF_EQ(flash.Read(16u * 1024u * 1024u - 1, two), ResultStatus::outOfRange);
+	RF_EQ(part.readCount, 0);
+	RF_EQ(flash.Read(16u * 1024u * 1024u - 1, one), ResultStatus::ok);
+	RF_EQ(part.readCount, 1);
+	RF_EQ(flash.Read(16u * 1024u * 1024u, none), ResultStatus::ok);
+	RF_EQ(part.readCount, 2);
+	RF_EQ(flash.Read(16u * 1024u * 1024u + 1, none), ResultStatus::outOfRange);
+	RF_EQ(part.readCount, 2);
+}
+
+
+// Before initialisation the capacity is 0, and every shared read is noInit without a forwarded read.
+void TestSharedReadNoInit() {
+	RecordingPart part;
+	part.geometry = NorGeometry(0);
+	IRawFlash& flash = part;
+	std::array<uint8, 4> data{};
+
+	RF_EQ(flash.GetCapacity(), 0);
+	RF_EQ(flash.Read(0, data), ResultStatus::noInit);
+	RF_EQ(flash.Read(0, std::span<uint8>()), ResultStatus::noInit);
+	RF_EQ(part.readCount, 0);
+}
+
+
+// The capacity is 32-bit. A part whose geometry is above 4 GiB reports the largest 32-bit capacity, so the shared range check
+// never accepts a byte past what the 32-bit address can name.
+void TestCapacityClampsAboveFourGiB() {
+	RecordingPart part;
+	part.geometry = NorGeometry(static_cast<uint64>(1) << 33);
+	IRawFlash& flash = part;
+
+	RF_EQ(flash.GetCapacity(), 0xFFFFFFFFu);
+}
+
+
 } // namespace
 
 
@@ -138,6 +248,10 @@ int main() {
 	TestNorOffsetRefused();
 	TestNandShapedAddress();
 	TestZeroCapacity();
+	TestSharedReadForwardsWithOffsetZero();
+	TestSharedReadRange();
+	TestSharedReadNoInit();
+	TestCapacityClampsAboveFourGiB();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRawFlash: %d check(s) failed\n", failureCount);
