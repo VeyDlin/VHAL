@@ -56,17 +56,17 @@ VHAL command line
 >
 ```
 
-Errors are the library's standard texts: `hello` gives `unknown command 'hello', try help`, a bare `led` (a group without a
-subcommand) gives the same unknown-command text, `key extra` gives `key: too many arguments`, and input the ring could not hold is
-reported as `input lost`.
+Errors are the library's standard texts: `hello` gives `unknown command 'hello', try help`, a bare `led` lists the LED group as
+`help led` does, `key extra` gives `key: too many arguments`, and input the ring could not hold is reported as `input lost`.
 
 Input limits, as measured on the host with the console's own declarations:
 
 - The parser keeps no line, so a command line has no length limit of its own.
 - The input ring holds 128 bytes between two main loop passes (`InputRing<128>`). The main loop reads at most 64 bytes per pass, the
   size of one bulk packet, so a host write is never lost while the console runs its lines.
-- `help` is answered only for a line of 64 characters or less. The Help module keeps a 64-character copy of the line. A longer line
-  that starts with `help` is parsed as a command and gets `unknown command 'help', try help`.
+- The Help module keeps a 64-character copy of the line (`Help`), and this set's longest help line is shorter than that. A longer line
+  that starts with `help` is refused as `input lost`, not read as an unknown command. A set with a longer help line lists a
+  `HelpModule<N>` with a copy of N characters, and the default `Help` refuses it at compile time.
 
 Then, for example:
 

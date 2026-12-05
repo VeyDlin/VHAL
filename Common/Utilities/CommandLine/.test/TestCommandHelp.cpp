@@ -4,6 +4,7 @@
 #include <Utilities/CommandLine/CommandLine.h>
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 
 // The Help module. The expected texts are written from the layout rules in CommandHelp.h: names padded to the longest name of a level
@@ -13,6 +14,30 @@
 using NamedHelpCommands = CommandSet<+[] {
 	return CommandSetBuilder()
 		.Command("help", "a command named help", &SimKey, Argument<uint8>("code"));
+}>;
+
+
+// The same commands without a Default(), so the standard texts are what the console prints.
+using PlainCommands = CommandSet<+[] {
+	return CommandSetBuilder()
+		.Command("key", "press a key", &SimKey, Argument<uint8>("code"))
+		.Group<SimMotor>("motor", "motor control");
+}>;
+
+
+// A group name of 60 characters, so help <name> is 65 characters: longer than the default Help copy of 64.
+inline constexpr std::string_view LongGroupName = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+
+using LongNameChild = CommandSet<+[] {
+	return CommandSetBuilder()
+		.Command("go", "go there", &SimKey, Argument<uint8>("code"));
+}>;
+
+
+using LongNameCommands = CommandSet<+[] {
+	return CommandSetBuilder()
+		.Group<LongNameChild>(LongGroupName, "a long group");
 }>;
 
 
@@ -84,6 +109,21 @@ int main() {
 
 		Type(console, "motor -h\r");
 		CommandExpect(out.Text() == "motor -h\r\n" + MotorLevel + "> ");
+		CommandExpect(app.defaults == 0);
+	}
+
+	// A group path on its own answers with the same list as help <path>, and takes the line.
+	{
+		CommandSim::RecordingPrint out;
+		SimApp app;
+		CommandLine<SimCommands, SimApp, Help> console(app, out);
+
+		Type(console, "motor\r");
+		CommandExpect(out.Text() == "motor\r\n" + MotorLevel + "> ");
+		out.Clear();
+
+		Type(console, "motor pid \r");
+		CommandExpect(out.Text() == "motor pid \r\npid: pid tuning\r\n  gain  set the gain\r\n> ");
 		CommandExpect(app.defaults == 0);
 	}
 
@@ -248,7 +288,7 @@ int main() {
 		CommandExpect(app.interrupts == 1);
 	}
 
-	// A line longer than the copy of Help is not a help request. It runs as a line, so the unknown word goes to the default handler.
+	// A line longer than the copy of Help that starts as a help request is refused as lost input, not read as a command.
 	{
 		CommandSim::RecordingPrint out;
 		SimApp app;
@@ -258,6 +298,42 @@ int main() {
 		Type(console, "help" + spaces + "\r");
 		CommandExpect(out.Text() == "help" + spaces + "\r\n> ");
 		CommandExpect(app.defaults == 1);
+		CommandExpect(app.defaultKind == static_cast<int>(CommandEventKind::InputOverflow));
+	}
+
+	// Without a Default(), the refusal is the standard input-overflow text.
+	{
+		CommandSim::RecordingPrint out;
+		SimApp app;
+		CommandLine<PlainCommands, SimApp, Help> console(app, out);
+
+		std::string spaces(66, ' ');
+		Type(console, "help" + spaces + "\r");
+		CommandExpect(out.Text() == "help" + spaces + "\r\ninput lost\r\n> ");
+	}
+
+	// A line too long for the copy that is not a help request still runs as a command.
+	{
+		CommandSim::RecordingPrint out;
+		SimApp app;
+		CommandLine<PlainCommands, SimApp, Help> console(app, out);
+
+		std::string spaces(66, ' ');
+		Type(console, "key 7" + spaces + "\r");
+		CommandExpect(out.Text() == "key 7" + spaces + "\r\n> ");
+		CommandExpect(app.keyCode == 7);
+	}
+
+	// A help line longer than the default copy is answered when the listed HelpModule has a copy that holds it.
+	{
+		CommandSim::RecordingPrint out;
+		SimApp app;
+		CommandLine<LongNameCommands, SimApp, HelpModule<80>> console(app, out);
+
+		std::string name(LongGroupName);
+		Type(console, "help " + name + "\r");
+		CommandExpect(out.Text() == "help " + name + "\r\n" + name + ": a long group\r\n  go  go there\r\n> ");
+		CommandExpect(app.defaults == 0);
 	}
 
 	return CommandSim::Finish("TestCommandHelp");
