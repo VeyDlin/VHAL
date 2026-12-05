@@ -77,8 +77,13 @@ void ResetChip(SimSpiPsram& chip) {
 }
 
 
+std::vector<uint8> ReadIdBytes(SimSpiPsram& chip, uint32 count) {
+	return ReadWindow(chip, Concat(std::vector<uint8>{ 0x9F }, Address(0)), count);
+}
+
+
 std::vector<uint8> ReadId(SimSpiPsram& chip) {
-	return ReadWindow(chip, Concat(std::vector<uint8>{ 0x9F }, Address(0)), 8);
+	return ReadIdBytes(chip, 8);
 }
 
 
@@ -266,6 +271,40 @@ void TestIdWindowTooLongAt25() {
 }
 
 
+// The short ID read of the Init check is three data bytes, a seven-byte window. It fits 3 us at 25 MHz.
+void TestShortIdWindowAt25() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 3));
+	PowerUp();
+	ResetChip(chip);
+
+	std::vector<uint8> id = ReadIdBytes(chip, 3);
+	SIM_EQ(id[0], 0x0D);
+	SIM_EQ(id[2], 0x52);
+	SIM_EQ(chip.Counters().ceLowTooLong, 0);
+	SIM_EQ(chip.Counters().idReads, 1);
+}
+
+
+// The short ID window needs about 18.8 MHz at 3 us: 19 MHz is accepted and 18.7 MHz, just below the exact bound, is refused.
+void TestShortIdWindowBoundary() {
+	VhalSim::SetMs(0);
+	SimSpiPsram above(Fixture(19'000'000, 3));
+	PowerUp();
+	ResetChip(above);
+	ReadIdBytes(above, 3);
+	SIM_EQ(above.Counters().ceLowTooLong, 0);
+	SIM_EQ(above.Counters().idReads, 1);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram below(Fixture(18'700'000, 3));
+	PowerUp();
+	ResetChip(below);
+	ReadIdBytes(below, 3);
+	SIM_EQ(below.Counters().ceLowTooLong, 1);
+}
+
+
 // An address at or above the capacity is counted and refused.
 void TestAddressBeyondCapacity() {
 	VhalSim::SetMs(0);
@@ -335,6 +374,8 @@ int main() {
 	TestCeBoundary();
 	TestIdWindowFitsAt33();
 	TestIdWindowTooLongAt25();
+	TestShortIdWindowAt25();
+	TestShortIdWindowBoundary();
 	TestAddressBeyondCapacity();
 	TestIncompleteCommand();
 	TestQuadAndUnknown();

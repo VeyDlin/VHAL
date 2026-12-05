@@ -19,26 +19,29 @@ block adapter over a raw flash part does not apply; a RAM block device is a sepa
 
 ## Naming the part and the clock
 
-The user names the part. `Init` resets the part, reads the ID and checks it against that part; the ID bytes, the capacity, the page,
-the clock limits and the power and reset times come from the datasheet record of the track.
+The user names the part. `Init` resets the part, reads the three ID bytes its check needs and checks them; `Identify` reads all
+eight for a report. The ID bytes, the capacity, the page, the clock limits and the power and reset times come from the datasheet
+record of the track.
 
 The bus clock is `Config::clockHz`, the clock of every transfer, because `IFlashBus` has no call that changes it. `Init` sends the
 reset and the Read ID at that clock, so it refuses with `invalidParameter` when the clock is above the Read ID maximum (33 MHz, the
-stricter source), above the part's maximum (133 MHz), or when the 12-byte Read ID window cannot meet the CE# low maximum.
+stricter source), above the part's maximum (133 MHz), or when the Read ID window it sends (seven bytes from Init, twelve from
+Identify) cannot meet the CE# low maximum.
 
 `tCEM` is the CE# low pulse width, and the datasheets give it no exemption (AP 16.6 Table 10; ESP 10.5 Table 10-5). The command
 termination rule requires every read and write to raise CE# high so the part enters standby and refreshes (AP 9.6; ESP 5.5), and
-Read ID is a read, "similar to Fast Read" (AP 12.1; ESP 6.4). The 12-byte ID command is therefore held to tCEM: 2.91 us at 33 MHz,
-under the 3 us extended bound, and 3.84 us at 25 MHz, over it. Reset Enable and Reset are one byte each (0.32 us at 25 MHz), so
-they never bind at a permitted clock. The legal `Init` clock by grade is:
+Read ID is a read, "similar to Fast Read" (AP 12.1; ESP 6.4). Init's three-byte answer is a seven-byte window (four command bytes
+and three data bytes): 1.87 us at 33 MHz and 2.24 us at 25 MHz. Identify's eight-byte answer is twelve bytes: 2.91 us at 33 MHz
+and 3.84 us at 25 MHz. Reset Enable and Reset are one byte each (0.32 us at 25 MHz), so they never bind at a permitted clock. The
+legal clock by grade and call is:
 
-| Grade | tCEM | `Init` clock |
-|-------|-----:|-------------:|
-| Extended, and the `Config` default | 3 us | 32.25 to 33 MHz |
-| Standard | 8 us | 12.04 to 33 MHz |
+| Grade | tCEM | `Init` (7 bytes) | `Identify` (12 bytes) |
+|-------|-----:|-----------------:|----------------------:|
+| Extended, and the `Config` default | 3 us | 18.81 to 33 MHz | 32.25 to 33 MHz |
+| Standard | 8 us | 7.02 to 33 MHz | 12.04 to 33 MHz |
 
-The 3 us default is correct for both grades but needs a clock above 32.25 MHz for the ID read; a 25 MHz bus sets `ceMaxUs = 8`,
-the standard grade.
+The 3 us default therefore initialises at 25 MHz; the full eight-byte EID needs `ceMaxUs = 8` at 25 MHz (or a bus at 33 MHz with
+the default).
 
 ```cpp
 #include <Drivers/Interface/FlashBus/SpiFlashBus.h>
@@ -46,15 +49,14 @@ the standard grade.
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 #include <span>
 
-// Adapter is the port's SPI adapter, or any class with Continuous, WriteArray and ReadArray. The bus runs at 25 MHz, so the
-// standard grade of the part sets the 8 us CE# bound.
+// Adapter is the port's SPI adapter, or any class with Continuous, WriteArray and ReadArray. The default 3 us CE# bound lets
+// Init read its seven-byte ID window at 25 MHz.
 template<typename Adapter>
 ResultStatus ReadPattern(Adapter& spi, std::span<uint8> data) {
 	SpiFlashBus<Adapter> bus(spi);
 	SpiPsram::Config config;
 	config.part = &SpiPsramIC::APS6404L;
 	config.clockHz = 25'000'000;
-	config.ceMaxUs = 8;
 	SpiPsram psram(bus, config);
 
 	ResultStatus status = psram.Init();
@@ -66,8 +68,9 @@ ResultStatus ReadPattern(Adapter& spi, std::span<uint8> data) {
 }
 ```
 
-`Init` returns `ok` when the ID is the named part's, `notExist` when the bus answers all `FF` or all `00`, `notRecognized` when the
-manufacturer, the known-good-die code or the density is not the part's, and `invalidParameter` for a configuration refusal.
+`Init` returns `ok` when the three ID bytes are the named part's, `notExist` when the bus answers all `FF` or all `00`,
+`notRecognized` when the manufacturer, the known-good-die code or the density is not the part's, and `invalidParameter` for a
+configuration refusal.
 
 ## Read, write and the two split rules
 
@@ -81,22 +84,25 @@ enable. Each transfer is one chip-select window, and the driver splits a range a
   address and the wait byte); the write header is 4. At 25 MHz and 8 us a window is 24 bytes, so a read moves 19 data bytes and a
   write 20.
 
-The Read ID is the one window that cannot be split: its 12 bytes are checked against tCEM exactly (96 clocks plus the setup and
-hold times), which is why the default 3 us needs about 32.3 MHz.
+The Read ID windows cannot be split: Init's seven bytes and Identify's twelve are each checked against tCEM exactly (their clocks
+plus the setup and hold times). At 25 MHz and the default 3 us Init fits and Identify does not; `Identify` returns
+`invalidParameter` rather than send a window over the bound.
 
 ## Reset and identity
 
 `Reset()` sends Reset Enable (`66h`) and Reset (`99h`) in two chip-select windows, as the timing figures of the datasheets show,
 then waits the reset time. `Identify()` resets first, because the part reads the ID only after a reset, then sends `9Fh` with a
 24-bit address and reads eight bytes: manufacturer `0D`, known-good-die `5D` for a passing die, and the 48-bit EID whose first
-three bits are the density (`010` is 64 Mbit). The rest of the EID is unique to the die and is not compared. `Init` keeps the
-identity, and `GetIdentity()` returns it without a second read.
+three bits are the density (`010` is 64 Mbit). The rest of the EID is unique to the die and is not compared. `Init` reads only the
+first three of those bytes (its seven-byte window) and keeps them; `GetIdentity()` returns them without a second read, with the
+five unread bytes 0. Identify fills all eight.
 
 ```cpp
 #include <Drivers/Memory/PSRAM/IC/APS6404L.h>
 #include <Drivers/Memory/PSRAM/SpiPsram.h>
 
-// Resets the part and reads its identity; the PSRAM reads the ID only after a reset.
+// Resets the part and reads its identity; the PSRAM reads the ID only after a reset. The full eight-byte EID is twelve bytes on
+// the wire, so at 25 MHz it needs ceMaxUs = 8; Init's seven-byte window fits the default 3 us.
 template<typename Bus>
 ResultStatus CheckPart(Bus& bus) {
 	SpiPsram::Config config;
@@ -126,13 +132,15 @@ the same entry and no driver, in bytes:
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | `IRandomAccessMemory` alone | -4 | 0 | -12 | 0 |
-| `SpiPsram` on the plain bus | 2460 | 400 | 2368 | 400 |
+| `SpiPsram` on the plain bus | 2556 | 400 | 2444 | 400 |
 
 The contract row is at or below the baseline: the stub's range check inlines to less than the baseline's 64-bit add, so the
 contract adds no measurable text. The driver row includes the contract and the plain bus; it is smaller than `SpiNor<Address3>`
 (3372 bytes of text on Cortex-M4 and 3584 on Cortex-M0+), because it has no erase, status, protection or wait code. The 400 bytes
 of RAM is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or driver pulls in
-once an object of the class is created; the driver object itself is 56 bytes on both CPUs.
+once an object of the class is created; the driver object itself is 56 bytes on both CPUs. The driver row moved from 2460/2368 bytes
+when Init changed to read three ID bytes: the count parameter of the identity read, the cleared identity and the exact ID-window
+check add 96 bytes on Cortex-M4 and 76 on Cortex-M0+. The `IRawFlash` row and the other NOR rows do not move.
 
 The raw flash rows of the NOR table are unchanged, because `IRawFlash` is not modified by this driver: the raw contract there is
 still 192 bytes of text on Cortex-M4 and 284 on Cortex-M0+, with no RAM.

@@ -50,6 +50,15 @@ SpiPsram::Config Config(uint32 clockHz, uint32 ceMaxUs) {
 }
 
 
+// The Part and the clock only, so ceMaxUs keeps its default of 3 us.
+SpiPsram::Config DefaultConfig(uint32 clockHz) {
+	SpiPsram::Config config;
+	config.part = &SpiPsramIC::APS6404L;
+	config.clockHz = clockHz;
+	return config;
+}
+
+
 // No breach was counted by the model: no window over tCEM, no page crossing (the driver splits at the page edge), no ID without a
 // reset or above its clock, no slow or quad command, no incomplete or out-of-range command.
 void ExpectNoBreach(const SimPsramCounters& counters, int line) {
@@ -95,11 +104,13 @@ void TestInit() {
 	PSRAM_EQ(psram.GetIdentity().id[0], 0x0D);
 	PSRAM_EQ(psram.GetIdentity().id[1], 0x5D);
 	PSRAM_EQ(psram.GetIdentity().id[2], 0x52);
+	PSRAM_EQ(psram.GetIdentity().id[7], 0);
 	PSRAM_EQ(psram.GetIdentity().knownGoodDie, 1);
 	PSRAM_EQ(psram.GetIdentity().densityCode, 0x40);
 	PSRAM_EQ(chip.Counters().resets, 1);
 	PSRAM_EQ(chip.Counters().idReads, 1);
 	PSRAM_EQ(chip.Counters().commands, 3);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 7);
 	PSRAM_NO_BREACH(chip);
 }
 
@@ -116,24 +127,49 @@ void TestInitDefaultCeAt33() {
 
 	PSRAM_EQ(psram.Init(), ResultStatus::ok);
 	PSRAM_EQ(psram.GetCapacity(), capacityBytes);
-	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 7);
 	PSRAM_NO_BREACH(chip);
 }
 
 
-// At 25 MHz the 12-byte ID window does not fit 3 us, so Init refuses the default Config with invalidParameter and sends nothing.
-void TestInitRefusesDefaultCeAt25() {
+// At 25 MHz and the default 3 us the seven-byte ID window of Init fits, so the default Config initialises and reads the three
+// bytes its check needs.
+void TestInitDefaultAt25() {
 	VhalSim::SetMs(0);
 	SimSpiPsram chip(Fixture(25'000'000, 3));
 	SpiFlashBus<SimSpiPsram> bus(chip);
-	SpiPsram::Config config;
-	config.part = &SpiPsramIC::APS6404L;
-	config.clockHz = 25'000'000;
-	SpiPsram psram(bus, config);
+	SpiPsram psram(bus, DefaultConfig(25'000'000));
 
-	PSRAM_EQ(psram.Init(), ResultStatus::invalidParameter);
-	PSRAM_EQ(psram.GetCapacity(), 0);
-	PSRAM_EQ(chip.Counters().commands, 0);
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	PSRAM_EQ(psram.GetCapacity(), capacityBytes);
+	PSRAM_EQ(psram.GetIdentity().id[0], 0x0D);
+	PSRAM_EQ(psram.GetIdentity().id[1], 0x5D);
+	PSRAM_EQ(psram.GetIdentity().id[2], 0x52);
+	PSRAM_EQ(psram.GetIdentity().id[7], 0);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 7);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// The seven-byte ID window needs about 18.8 MHz at 3 us: 19 MHz initialises and 18.7 MHz, just below the exact bound, is refused
+// before any byte is sent.
+void TestInitIdWindowBoundary() {
+	VhalSim::SetMs(0);
+	SimSpiPsram above(Fixture(19'000'000, 3));
+	SpiFlashBus<SimSpiPsram> aboveBus(above);
+	SpiPsram abovePsram(aboveBus, DefaultConfig(19'000'000));
+	PSRAM_EQ(abovePsram.Init(), ResultStatus::ok);
+	PSRAM_EQ(abovePsram.GetCapacity(), capacityBytes);
+	PSRAM_EQ(above.Counters().maxBytesInWindow, 7);
+	PSRAM_NO_BREACH(above);
+
+	VhalSim::SetMs(0);
+	SimSpiPsram below(Fixture(18'700'000, 3));
+	SpiFlashBus<SimSpiPsram> belowBus(below);
+	SpiPsram belowPsram(belowBus, DefaultConfig(18'700'000));
+	PSRAM_EQ(belowPsram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(belowPsram.GetCapacity(), 0);
+	PSRAM_EQ(below.Counters().commands, 0);
 }
 
 
@@ -361,9 +397,29 @@ void TestIdentify() {
 	PSRAM_EQ(identity.id[0], 0x0D);
 	PSRAM_EQ(identity.id[1], 0x5D);
 	PSRAM_EQ(identity.id[2], 0x52);
+	PSRAM_EQ(identity.id[3], 0xD2);
+	PSRAM_EQ(identity.id[7], 0xBB);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
 	PSRAM_EQ(chip.Counters().resets, 1);
 	PSRAM_EQ(chip.Counters().idReads, 1);
 	PSRAM_NO_BREACH(chip);
+}
+
+
+// Identify reads the full eight-byte EID, so at 25 MHz and the default 3 us its 12-byte window does not fit: it is refused with
+// invalidParameter and nothing reaches the bus. Init at the same clock succeeds with its seven-byte window.
+void TestIdentifyRefusesFullIdAt25Default() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(25'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram psram(bus, DefaultConfig(25'000'000));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	SpiPsramIdentity identity;
+	PSRAM_EQ(psram.Identify(identity), ResultStatus::invalidParameter);
+	PSRAM_EQ(chip.Counters().commands, 0);
+	PSRAM_EQ(psram.GetCapacity(), capacityBytes);
 }
 
 
@@ -415,14 +471,14 @@ void TestReset() {
 
 
 // At 33 MHz and the default 3 us the data window is 11 bytes: 8 bytes are two write windows of 7 and 1, two read windows of 6
-// and 2, while the ID window of 12 bytes is accepted by its exact bound.
+// and 2, while the seven-byte Init ID window is accepted by its exact bound.
 void TestTcemSplitAt33() {
 	VhalSim::SetMs(0);
 	SimSpiPsram chip(Fixture(33'000'000, 3));
 	SpiFlashBus<SimSpiPsram> bus(chip);
 	SpiPsram psram(bus, Config(33'000'000, 3));
 	PSRAM_EQ(psram.Init(), ResultStatus::ok);
-	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 7);
 	chip.ClearCounters();
 
 	std::vector<uint8> pattern = Pattern(8);
@@ -467,7 +523,8 @@ void TestCommandSet() {
 int main() {
 	TestInit();
 	TestInitDefaultCeAt33();
-	TestInitRefusesDefaultCeAt25();
+	TestInitDefaultAt25();
+	TestInitIdWindowBoundary();
 	TestInitRefusesClock();
 	TestInitRefusals();
 	TestInitRefusesWrongPart();
@@ -477,6 +534,7 @@ int main() {
 	TestTopOfPart();
 	TestRanges();
 	TestIdentify();
+	TestIdentifyRefusesFullIdAt25Default();
 	TestResetAndIdentifyRefusals();
 	TestReset();
 	TestTcemSplitAt33();

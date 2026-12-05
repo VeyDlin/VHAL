@@ -8,7 +8,8 @@
 #include <span>
 
 
-// What the part says about itself: the eight identification bytes of 9Fh, the known-good-die flag and the density code.
+// What the part says about itself: the eight identification bytes of 9Fh, the known-good-die flag and the density code. Init fills
+// the first three bytes, which are the manufacturer, the known-good-die code and the density; Identify reads all eight.
 struct SpiPsramIdentity {
 	std::array<uint8, 8> id{};
 	bool knownGoodDie = false;
@@ -17,8 +18,9 @@ struct SpiPsramIdentity {
 
 
 // A serial PSRAM driver on the memory bus (IFlashBus). The part is named by Config::part (a SpiPsramChip of IC/). Init resets the
-// part, reads the identification and checks it against that part. The part has no erase, no write enable and no busy bit; a read
-// or write returns when its bus transactions have completed.
+// part, reads the three identification bytes its check needs and checks them against that part; Identify resets and reads all
+// eight, for a report. The part has no erase, no write enable and no busy bit; a read or write returns when its bus transactions
+// have completed.
 //
 // Every transfer is one chip-select window, and the driver splits each range at the 1 KiB page edge and at the window bound of
 // Config::ceMaxUs and Config::clockHz, so no window crosses a page and no data window holds CE# low longer than tCEM. The bus clock
@@ -35,7 +37,8 @@ public:
 	struct Config {
 		const SpiPsramChip* part = nullptr;
 		uint32 clockHz = 0;          // The clock of every transfer. Init refuses one above the Read ID maximum.
-		uint32 ceMaxUs = 3;          // The CE# low maximum (tCEM). 3 fits both grades; a standard-grade part may use 8.
+		uint32 ceMaxUs = 3;          // The CE# low maximum (tCEM). 3 fits both grades and lets Init read its three ID bytes at 25 MHz;
+		                             // 8 is the standard grade and lets Identify read the full eight-byte EID at 25 MHz.
 		uint8 chipIndex = 0;         // The chip select on the bus. Init refuses an index at or above ChipCount().
 	};
 
@@ -51,6 +54,7 @@ private:
 	static constexpr uint32 writeHeaderBytes = 4;     // Opcode and three address bytes.
 	static constexpr uint32 idHeaderBytes = 4;        // Opcode and three address bytes.
 	static constexpr uint32 addressBytes = 3;
+	static constexpr uint32 initIdentityBytes = 3;    // Manufacturer, known-good-die code and the density byte.
 	static constexpr uint32 identityBytes = 8;
 	static constexpr uint32 holdNs = 23;              // tCSP 2.5 ns and tCHD 20 ns, rounded up.
 	static constexpr uint32 maxCeMaxUs = 1'000'000;   // A CE# low longer than one second is not a SPI part.
@@ -67,13 +71,18 @@ public:
 	}
 
 
-	// Checks the configuration, waits the power-up time, resets the part, reads its ID and checks it against the named part. Sets
-	// the capacity. invalidParameter for a missing part, a bad chip index, a zero or excessive clock or CE# bound, a clock above a
-	// limit of the commands Init sends, or a window that cannot carry one read byte. notExist and notRecognized come from the ID.
+	// Checks the configuration, waits the power-up time, resets the part, reads the three ID bytes its check needs and checks them
+	// against the named part. Sets the capacity. invalidParameter for a missing part, a bad chip index, a zero or excessive clock
+	// or CE# bound, a clock above a limit of the commands Init sends, a window that cannot carry one read byte, or a seven-byte
+	// ID window that does not fit tCEM. notExist and notRecognized come from the ID.
 	ResultStatus Init() {
 		ResultStatus status = CheckConfig();
 		if (status != ResultStatus::ok) {
 			return status;
+		}
+
+		if (!ExactFits(idHeaderBytes + initIdentityBytes)) {
+			return ResultStatus::invalidParameter;
 		}
 
 		System::DelayUs(config.part->powerUpUs);
@@ -83,12 +92,12 @@ public:
 			return status;
 		}
 
-		status = ReadIdentity(identity);
+		status = ReadIdentity(identity, initIdentityBytes);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = Classify(identity);
+		status = Classify(identity, initIdentityBytes);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -103,18 +112,23 @@ public:
 	}
 
 
-	// The identity read by the last Init or Identify, for a report or a test.
+	// The identity read by the last Init or Identify, for a report or a test. Init fills the first three bytes and Identify all
+	// eight; a byte not read is 0.
 	const SpiPsramIdentity& GetIdentity() const {
 		return identity;
 	}
 
 
-	// Reads the identification after a reset. notExist when no part answers (all FF or all 00), notRecognized when the part
-	// answers but is not the named one.
+	// Reads all eight identification bytes after a reset. notExist when no part answers (all FF or all 00), notRecognized when the
+	// part answers but is not the named one. invalidParameter when the 12-byte ID window does not fit tCEM at the configured clock.
 	ResultStatus Identify(SpiPsramIdentity& out) {
 		ResultStatus status = CheckConfig();
 		if (status != ResultStatus::ok) {
 			return status;
+		}
+
+		if (!ExactFits(idHeaderBytes + identityBytes)) {
+			return ResultStatus::invalidParameter;
 		}
 
 		status = Reset();
@@ -122,12 +136,12 @@ public:
 			return status;
 		}
 
-		status = ReadIdentity(out);
+		status = ReadIdentity(out, identityBytes);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		return Classify(out);
+		return Classify(out, identityBytes);
 	}
 
 
@@ -227,18 +241,20 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 		windowBytes = static_cast<uint32>(raw - 1u);
+		return ResultStatus::ok;
+	}
 
-		// The Read ID command cannot be split: its 96 clocks plus tCSP and tCHD must fit the CE# low maximum exactly.
+
+	// The exact tCEM bound of a Read ID window: its bytes plus tCSP and tCHD must fit the CE# low maximum. The Init read is seven
+	// bytes (four command bytes and three data bytes) and the full Identify read is twelve; neither command can be split.
+	bool ExactFits(uint32 bytes) const {
 		uint64 availableNs = static_cast<uint64>(config.ceMaxUs) * 1000u;
 		if (availableNs <= holdNs) {
-			return ResultStatus::invalidParameter;
-		}
-		uint64 required = static_cast<uint64>(idHeaderBytes + identityBytes) * 8u * 1'000'000'000u;
-		if (required > (availableNs - holdNs) * config.clockHz) {
-			return ResultStatus::invalidParameter;
+			return false;
 		}
 
-		return ResultStatus::ok;
+		uint64 required = static_cast<uint64>(bytes) * 8u * 1'000'000'000u;
+		return required <= (availableNs - holdNs) * config.clockHz;
 	}
 
 
@@ -271,27 +287,33 @@ private:
 	}
 
 
-	ResultStatus ReadIdentity(SpiPsramIdentity& out) {
+	// Reads count identification bytes into the first count bytes of the identity; the rest is cleared.
+	ResultStatus ReadIdentity(SpiPsramIdentity& out, uint32 count) {
+		out.id = {};
 		FlashTransaction transaction = Opcode(opcodeReadId);
 		transaction.addressBytes = static_cast<uint8>(addressBytes);
 		transaction.address = 0;
 		std::array<uint8, identityBytes> id{};
-		ResultStatus status = bus.Read(transaction, std::span<uint8>(id));
+		ResultStatus status = bus.Read(transaction, std::span<uint8>(id.data(), count));
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		out.id = id;
+		for (uint32 index = 0; index < count; index++) {
+			out.id[index] = id[index];
+		}
+
 		return ResultStatus::ok;
 	}
 
 
-	// The identification is the named part's when the manufacturer and density match and the die passed.
-	ResultStatus Classify(SpiPsramIdentity& out) const {
+	// The identification is the named part's when the manufacturer and density match and the die passed. count is the number of
+	// ID bytes that were read: three after Init, eight after Identify.
+	ResultStatus Classify(SpiPsramIdentity& out, uint32 count) const {
 		out.knownGoodDie = out.id[1] == config.part->kgdPass;
 		out.densityCode = static_cast<uint8>(out.id[2] & config.part->densityMask);
 
-		if (IsNoPart(out.id)) {
+		if (IsNoPart(out.id, count)) {
 			return ResultStatus::notExist;
 		}
 
@@ -303,10 +325,10 @@ private:
 	}
 
 
-	static bool IsNoPart(const std::array<uint8, 8>& id) {
+	static bool IsNoPart(const std::array<uint8, 8>& id, uint32 count) {
 		bool allFf = true;
 		bool all00 = true;
-		for (std::size_t index = 0; index < id.size(); index++) {
+		for (uint32 index = 0; index < count; index++) {
 			allFf = allFf && id[index] == 0xFF;
 			all00 = all00 && id[index] == 0x00;
 		}

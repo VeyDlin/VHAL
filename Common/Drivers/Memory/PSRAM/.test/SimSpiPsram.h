@@ -67,7 +67,6 @@ private:
 	};
 
 	static constexpr uint32 identityBytes = 8;
-	static constexpr uint32 idHeaderBytes = 4;        // Opcode and three address bytes.
 	static constexpr uint32 holdNs = 23;              // tCSP 2.5 ns and tCHD 20 ns, rounded up.
 	static constexpr uint32 pageCrossMaxHz = 84'000'000;
 	static constexpr uint32 wrapBytes = 32;
@@ -180,9 +179,8 @@ private:
 	void EndWindow() {
 		if (windowOpen && opcodeSeen) {
 			uint32 allowed = CeWindowBytes();
-			uint32 idWindow = idHeaderBytes + identityBytes;
-			if (kind == Kind::id && IdentityFits() && bytesInWindow <= idWindow) {
-				allowed = idWindow;
+			if (kind == Kind::id && ExactFits(bytesInWindow)) {
+				allowed = bytesInWindow;
 			}
 
 			if (bytesInWindow > allowed) {
@@ -229,14 +227,15 @@ private:
 	}
 
 
-	// The exact tCEM bound of the 12-byte Read ID window: its 96 clocks plus tCSP and tCHD must fit the CE# low maximum.
-	bool IdentityFits() const {
+	// The exact tCEM bound of a Read ID window: its bytes plus tCSP and tCHD must fit the CE# low maximum. The Init read is seven
+	// bytes (four command bytes and three data bytes); the full Identify read is twelve.
+	bool ExactFits(uint32 bytes) const {
 		uint64 availableNs = static_cast<uint64>(fixture.ceMaxUs) * 1000u;
 		if (availableNs <= holdNs) {
 			return false;
 		}
 
-		uint64 required = static_cast<uint64>(idHeaderBytes + identityBytes) * 8u * 1'000'000'000u;
+		uint64 required = static_cast<uint64>(bytes) * 8u * 1'000'000'000u;
 		return required <= (availableNs - holdNs) * clockHz;
 	}
 
