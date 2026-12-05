@@ -45,6 +45,8 @@ These are public so that the editing modules can work on the line. An applicatio
 | `Changes()` | A count of the changes to the line. Completion uses it to tell whether the line changed |
 | `Parsed()` | The parser, read only. Completion reads the token at the end with `EditPoint()` |
 | `WithModule<Feature>(visitor)` | Calls the visitor with the first listed module that provides `Feature`. Returns false when none does |
+| `HasModule<Feature>()` | Whether a listed module provides `Feature`, at compile time. Help uses it to tell whether a line buffer is listed |
+| `RaiseMessage(kind)` | Raises an event with only its kind. Help raises `InputOverflow` for a help line too long for its copy |
 
 The change count is also raised by a line end and by Ctrl+C, so a new line never looks like an old one.
 
