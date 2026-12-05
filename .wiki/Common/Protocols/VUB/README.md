@@ -527,6 +527,7 @@ The row with `SendQueue(4)` and `CountDrops()` is the same chain as the row abov
 | (g) (c) + VUB::Reliable (Retries 3, Window 4) | 3340 | 780 | 3876 | 780 |
 | (h) (g) with the in-order option | 3616 | 920 | 4184 | 920 |
 | (i) COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2948 | 576 | 3400 | 576 |
+| (i) sessionless, COBS, CRC-8, VUB::ReliableOf window 1, Retries 3 | 2028 | 568 | 2384 | 568 |
 | breakdown of (i): the same without VUB::ReliableOf | 656 | 388 | 660 | 388 |
 | CompactStreamingProtocol<20, 4> (bootloader use) | 2036 | 1096 | 2080 | 1096 |
 | (j) stream link, COBS, CRC-16/MODBUS (default engine), VUB::KeepAlive (default times) | 1400 | 456 | 1740 | 456 |
@@ -606,11 +607,11 @@ the wire that has not been fed. Every fragment and every acknowledgement goes th
 - Configuration (i) uses the default ring of 256 bytes. The protocol's ring is 80 bytes. A bootloader that sets `ReceiveRing` smaller
   is not measured here.
 
-Against the protocol, configuration (i) is 1064 bytes larger in text on the M4 (3120 against 2056) and 940 bytes larger on the M0+
-(3576 against 2636). Its RAM is 524 bytes smaller on the M4 (592 against 1116) and on the M0+ (592 against 1116). A stack with the
-protocol's properties is meant to be no larger than the protocol on the same target, so configuration (i) does not meet that goal in text.
-The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 692 bytes of text on the M4, and the layer
-adds 2428 bytes. The layer carries what the protocol does not: sequence numbers with sessions and a sync, a window, a ring of owed
+Against the protocol, configuration (i) is 912 bytes larger in text on the M4 (2948 against 2036) and 1320 bytes larger on the M0+
+(3400 against 2080). Its RAM is 520 bytes smaller on the M4 (576 against 1096) and on the M0+ (576 against 1096). A stack with the
+protocol's properties is meant to be no larger than the protocol on the same target, so configuration (i) does not meet that goal in text. The sessionless row is the same stack built with `Sessionless()`, which drops the sync, the boot value, the resync requests and the tags. On the M4 it is 2028 bytes of text, 8 bytes below the protocol, and its RAM is 568 bytes, 528 below it. On the M0+ it is 2384 bytes of text, 304 above the protocol, and its RAM is 568 bytes, 528 below it.
+The breakdown row shows where the text goes: without `VUB::ReliableOf`, configuration (i) is 656 bytes of text on the M4, and the layer
+adds 2292 bytes. The layer carries what the protocol does not: sequence numbers with sessions and a sync, a window, a ring of owed
 acknowledgements, retries with timeouts, and outcome reporting (see [VUB::Reliable](Layer/Reliable)). The measurement gives the size of
 the layer as a whole; it does not split the layer's code further.
 
