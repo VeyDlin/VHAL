@@ -45,6 +45,20 @@ vhal_test(
   LIBS
     -pthread)
 
+# The power adapter on its register model (shim/Stm32G0PwrSim.h). The model's own header comes first in the shim folder.
+vhal_test(
+  GLOB TestPower*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
 # The FLASH adapter on its register model (shim/Stm32G0FlashSim.h). The model's own header comes first in the shim folder.
 vhal_test(
   GLOB TestFlash*.cpp

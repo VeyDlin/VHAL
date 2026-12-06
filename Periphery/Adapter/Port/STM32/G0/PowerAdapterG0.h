@@ -100,7 +100,18 @@ public:
 	PowerAdapterG0(PWR_TypeDef *power):PowerAdapter(power) { }
 
 
+	~PowerAdapterG0() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus EnterLowPower(ModeOption mode) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (mode == Mode::Sleep) {
 			LL_LPM_EnableSleep();
 			__DSB();
@@ -160,6 +171,10 @@ public:
 
 
 	virtual ResultStatus EnableWakeupPin(WakeupPinOption pin, Edge edge) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 mask = GetWakeupMask(pin);
 		if (mask == 0) {
 			return ResultStatus::invalidParameter;
@@ -183,6 +198,10 @@ public:
 
 
 	virtual ResultStatus DisableWakeupPin(WakeupPinOption pin) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 mask = GetWakeupMask(pin);
 		if (mask == 0) {
 			return ResultStatus::invalidParameter;
@@ -254,6 +273,10 @@ public:
 
 	// Standby and Shutdown set the standby flag; a wakeup from another source has no pin flag, so notAvailable.
 	virtual Result<WakeupPinOption> GetWakeupPin() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_PWR_IsActiveFlag_SB() == 0) {
 			return ResultStatus::notAvailable;
 		}
@@ -300,6 +323,10 @@ public:
 
 	// The PVD output is routed to EXTI line 16, so both edges raise the interrupt and IrqHandler() reads the level.
 	virtual ResultStatus EnableVoltageMonitor(ThresholdOption threshold) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		#if defined(PWR_CR2_PVDE)
 			uint8 index = threshold.Get();
 			if (index >= thresholdCount) {
@@ -335,6 +362,10 @@ public:
 
 
 	virtual ResultStatus DisableVoltageMonitor() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		#if defined(PWR_CR2_PVDE)
 			LL_PWR_DisablePVD();
 
@@ -377,6 +408,76 @@ public:
 			LL_EXTI_ClearFallingFlag_0_31(LL_EXTI_LINE_16);
 			CallVoltageChange(IsVoltageLow());
 		#endif
+	}
+
+
+	// Stops the power port. The PWR clock must be on, because the wakeup pins are written through it: the call returns notReady
+	// and changes nothing while it is off. The voltage monitor is switched off with its EXTI line, and every wakeup pin the chip
+	// has is disabled, through the port's own calls. LL_PWR_DeInit is not called: it resets PWR through RCC, which would clear
+	// the voltage scaling (PWR_CR1.VOS) and the backup-domain access the clock tree needs. The low-power mode (PWR_CR1.LPMS) and
+	// the voltage scaling stay as they are.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsPowerClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
+		#if defined(PWR_CR2_PVDE)
+			status = DisableVoltageMonitor();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		#if defined(PWR_CR3_EWUP1)
+			status = DisableWakeupPin(WakeupPin::WKUP1);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		#if defined(PWR_CR3_EWUP2)
+			status = DisableWakeupPin(WakeupPin::WKUP2);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		#if defined(PWR_CR3_EWUP3)
+			status = DisableWakeupPin(WakeupPin::WKUP3);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		#if defined(PWR_CR3_EWUP4)
+			status = DisableWakeupPin(WakeupPin::WKUP4);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		#if defined(PWR_CR3_EWUP5)
+			status = DisableWakeupPin(WakeupPin::WKUP5);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		#if defined(PWR_CR3_EWUP6)
+			status = DisableWakeupPin(WakeupPin::WKUP6);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		peripheryState = PeripheryState::deinitialized;
+
+		return AfterDeinitialization();
 	}
 
 
