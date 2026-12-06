@@ -57,8 +57,18 @@ inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *, LL_GPIO_InitTypeDef *init) {
 	return ErrorStatus::SUCCESS;
 }
 
-inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32, uint32) { }
-inline void LL_GPIO_SetPinMode(GPIO_TypeDef *, uint32, uint32) { }
+inline uint32 simLastPinMaskWritten = 0;
+inline uint32 simLastPinModeWritten = 0;
+inline uint32 simLastPinPullWritten = 0;
+
+inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32 pinMask, uint32 pull) {
+	simLastPinMaskWritten = pinMask;
+	simLastPinPullWritten = pull;
+}
+inline void LL_GPIO_SetPinMode(GPIO_TypeDef *, uint32 pinMask, uint32 mode) {
+	simLastPinMaskWritten = pinMask;
+	simLastPinModeWritten = mode;
+}
 inline uint32 LL_GPIO_IsOutputPinSet(GPIO_TypeDef *, uint32) { return 0; }
 inline uint32 LL_GPIO_IsInputPinSet(GPIO_TypeDef *, uint32) { return 0; }
 inline void LL_GPIO_SetOutputPin(GPIO_TypeDef *, uint32) { }

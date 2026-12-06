@@ -44,6 +44,14 @@ public:
 
 
 
+	// The IWDG cannot be stopped once it is started (RM0090 section 20.3), so this returns notSupported. It calls no hook and
+	// leaves the state as it is, and the watchdog keeps running.
+	virtual ResultStatus Deinitialization() override {
+		return ResultStatus::notSupported;
+	}
+
+
+
 	// The timeout is rounded up to whole milliseconds so that it is never below the minimum that SetParameters() was given.
 	virtual inline uint32 GetDeadlineMs() const override {
 		uint64 ticks = (static_cast<uint64>(baseDivider) << prescaler) * (reloadCounter + 1);

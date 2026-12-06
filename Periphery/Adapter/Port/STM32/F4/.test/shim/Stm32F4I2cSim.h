@@ -68,6 +68,12 @@ typedef enum {
 struct I2C_TypeDef;
 
 
+typedef enum {
+	SUCCESS = 0,
+	ERROR = 1
+} ErrorStatus;
+
+
 // Model state. The test resets it before each case.
 inline std::vector<uint32> simWritten;
 inline std::deque<uint8> simRxQueue;
@@ -332,6 +338,31 @@ inline void LL_I2C_GenerateStartCondition(I2C_TypeDef *i2cx) {
 
 inline void LL_I2C_GenerateStopCondition(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_STOP;
+}
+
+
+// The instances that LL_I2C_DeInit reset, in call order. A test sets simI2cDeInitFails to make the reset return ERROR (1).
+inline std::vector<const I2C_TypeDef*> simI2cDeInitCalls;
+inline bool simI2cDeInitFails = false;
+
+
+// Resets the registers of the instance to their reset values. The vendor call resets only this instance's RCC bit, and it
+// returns SUCCESS (0) for I2C1 to I2C3. The control and status registers are written one at a time: the proxies keep their owner.
+inline uint32 LL_I2C_DeInit(I2C_TypeDef *i2cx) {
+	simI2cDeInitCalls.push_back(i2cx);
+	if (simI2cDeInitFails) {
+		return 1U;
+	}
+
+	i2cx->CR1 = 0;
+	i2cx->CR2 = 0;
+	i2cx->OAR1 = 0;
+	i2cx->OAR2 = 0;
+	i2cx->SR1 = 0;
+	i2cx->SR2 = 0;
+	i2cx->CCR = 0;
+	i2cx->TRISE = 0;
+	return 0U;
 }
 
 

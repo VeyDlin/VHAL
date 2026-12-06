@@ -42,7 +42,9 @@
 
 // The SPI instances, at their device addresses, so the adapter can tell them apart.
 #define SPI1 (reinterpret_cast<SPI_TypeDef *>(0x40013000U))
-#define SPI2 (reinterpret_cast<SPI_TypeDef *>(0x40003800U))
+// SPI2 is a real register block in the host tests, so a test can configure it and read the registers back.
+inline SPI_TypeDef simSpi2Instance;
+#define SPI2 (&simSpi2Instance)
 #define SPI3 (reinterpret_cast<SPI_TypeDef *>(0x40003C00U))
 #define SPI4 (reinterpret_cast<SPI_TypeDef *>(0x40013400U))
 #define SPI5 (reinterpret_cast<SPI_TypeDef *>(0x40015000U))
@@ -78,6 +80,12 @@ inline void LL_I2S_Enable(SPI_TypeDef *spi) {
 
 inline void LL_I2S_Disable(SPI_TypeDef *spi) {
 	spi->CR1 &= ~SPI_CR1_SPE;
+}
+
+
+// As in the vendor driver, the I2S block is the SPI instance: this reaches the LL_SPI_DeInit record of Stm32F4SpiSim.h.
+inline ErrorStatus LL_I2S_DeInit(const SPI_TypeDef *spi) {
+	return LL_SPI_DeInit(spi);
 }
 
 

@@ -82,6 +82,13 @@ public:
 	TIMAdapterF4(TIM_TypeDef *timer, uint32 busClockHz, Bitness bit = Bitness::B16): TIMAdapter(timer, busClockHz, bit) { }
 
 
+	~TIMAdapterF4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual inline void IrqHandler() override {
 
 		// Capture compare 1 event
@@ -157,6 +164,26 @@ public:
 	}
 
 
+
+	// Resets this timer through its own RCC reset bit (LL_TIM_DeInit). The reset stops the counter, and it clears the
+	// interrupt enables, the DMA requests and the outputs of this timer only, so no transfer or interrupt of it keeps running.
+	// The clock, the pins and the NVIC vectors are left to the BSP's afterPeripheryDeinitialization. A failed reset returns
+	// error and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(LL_TIM_DeInit(timHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 public:
 	virtual inline void EnableCounter(bool enableTimerCounter) override {
 		if(enableTimerCounter) {
@@ -221,6 +248,10 @@ public:
 
 
 	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		SystemAssert(prescaler <= 0xFFFF);
 		LL_TIM_SetPrescaler(timHandle, prescaler);
 		parameters.prescaler = static_cast<uint16>(prescaler);

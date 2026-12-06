@@ -166,6 +166,10 @@ Shared vectors: on F4 and G4 the lines 5 to 9 and 10 to 15 share `EXTI9_5_IRQn` 
 
 A pin in an event mode raises no interrupt, so its `IrqHandler()` is not needed.
 
+### Deinitialization on F4
+
+`Deinitialization()` releases the EXTI line of the pin only when this port owns it, then sets the pin to analog with no pull. It does not call `LL_GPIO_DeInit()`, which resets the whole port. There is no destructor: a temporary port built by `AlternateInit()`, `AlternateOpenDrainInit()` or `AnalogInit()` leaves its pin configured after the call, and a local port that goes out of scope does the same.
+
 ## BSP Configuration Example
 
 ```cpp
