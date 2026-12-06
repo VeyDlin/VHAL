@@ -18,9 +18,37 @@ public:
 	FLASHAdapter001() = default;
 	FLASHAdapter001(CMSDK_MTPREG_TypeDef *mtp, uint32 busClockHz) : FLASHAdapter(mtp), inputBusClockHz(busClockHz) {}
 
+	virtual ~FLASHAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Stops the controller: the interrupt enables are cleared, and the control register is locked with the clock setting that
+	// Initialization wrote, as Lock() does. The sector lock register (MTP_ACLR) stays as it was.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		flashHandle->MTP_IER = 0;
+		flashHandle->MTP_CR = GetCrClockValue();
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 	// Defaults match the other ports, so generic code (FLASHBootloader) can call Unlock() without platform keys.
 	ResultStatus Unlock(uint32 key1 = UnlockKey, uint32 key2 = 0) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// The part has one key register, so a second key cannot be applied and is refused before any register is written
 		if (key2 != 0) {
 			return ResultStatus::notSupported;
@@ -34,11 +62,19 @@ public:
 	}
 
 	ResultStatus Lock() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		flashHandle->MTP_CR = GetCrClockValue();
 		return ResultStatus::ok;
 	}
 
 	ResultStatus Read(const uint8 *address, std::span<uint8> data) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		for (size_t index = 0; index < data.size(); index++) {
 			data[index] = address[index];
 		}
@@ -47,6 +83,10 @@ public:
 	}
 
 	ResultStatus WriteData(uint32 *address, const void *data, size_t size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		auto status = Unlock(UnlockKey, 0);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -80,6 +120,10 @@ public:
 	}
 
 	ResultStatus Write(uint16 *address, uint16 data) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		auto status = Unlock(UnlockKey, 0);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -104,6 +148,10 @@ public:
 	}
 
 	ResultStatus PageErase(uint8 *address) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// MTP uses sector erase, map page to sector
 		uintptr_t addr = reinterpret_cast<uintptr_t>(address);
 		if (addr < MtpBase || addr >= MtpBase + MtpSize) {
@@ -114,6 +162,10 @@ public:
 	}
 
 	ResultStatus SectorErase(uint32 sectorNumber) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (sectorNumber >= SectorCount) {
 			return ResultStatus::error;
 		}
@@ -135,6 +187,10 @@ public:
 	}
 
 	ResultStatus MassErase() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		for (uint32 i = 0; i < SectorCount; i++) {
 			auto status = SectorErase(i);
 			if (status != ResultStatus::ok) {
@@ -145,6 +201,10 @@ public:
 	}
 
 	ResultStatus GetStatus() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 sr = flashHandle->MTP_SR;
 		// Bit 1: busy
 		if (sr & 0x02) {
@@ -154,16 +214,28 @@ public:
 	}
 
 	ResultStatus ClearStatusFlags() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		flashHandle->MTP_CLR = 0xFFFFFFFF;
 		return ResultStatus::ok;
 	}
 
 	// Option bytes - not supported on MTP
 	Result<uint32> ReadOptionBytes() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus WriteOptionBytes(uint32 /*optionBytes*/) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -181,18 +253,34 @@ public:
 	}
 
 	ResultStatus SetReadProtectionLevel(FlashProtectionLevel /*level*/) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus DisableReadProtection() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus UnlockOptionBytes() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus LockOptionBytes() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 

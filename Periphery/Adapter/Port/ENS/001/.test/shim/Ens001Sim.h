@@ -110,5 +110,5 @@ inline CMSDK_ADC_TypeDef simAdc;
 
 // The memory-mapped flash controller, at the base address of the device header.
 inline CMSDK_MTPREG_TypeDef simMtp;
-#define CMSDK_MTP_BASE (0x10000000UL)
+#define CMSDK_MTP_BASE (0x10000000U)
 #define CMSDK_MTPREG (&simMtp)
