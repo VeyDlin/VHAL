@@ -10,41 +10,41 @@
 
 
 // The register bits the model and the adapter read or write (RM0008 section 11.12, the values of stm32f103xb.h).
-#define ADC_SR_AWD       (0x1UL << 0)
-#define ADC_SR_EOS       (0x1UL << 1)
-#define ADC_SR_JEOS      (0x1UL << 2)
-#define ADC_SR_JSTRT     (0x1UL << 3)
-#define ADC_SR_STRT      (0x1UL << 4)
+#define ADC_SR_AWD       (0x1U << 0)
+#define ADC_SR_EOS       (0x1U << 1)
+#define ADC_SR_JEOS      (0x1U << 2)
+#define ADC_SR_JSTRT     (0x1U << 3)
+#define ADC_SR_STRT      (0x1U << 4)
 
-#define ADC_CR1_AWDCH    (0x1FUL << 0)
-#define ADC_CR1_EOSIE    (0x1UL << 5)
-#define ADC_CR1_AWDIE    (0x1UL << 6)
-#define ADC_CR1_JEOSIE   (0x1UL << 7)
-#define ADC_CR1_SCAN     (0x1UL << 8)
-#define ADC_CR1_AWDSGL   (0x1UL << 9)
-#define ADC_CR1_JAUTO    (0x1UL << 10)
-#define ADC_CR1_DUALMOD  (0xFUL << 16)
-#define ADC_CR1_JAWDEN   (0x1UL << 22)
-#define ADC_CR1_AWDEN    (0x1UL << 23)
+#define ADC_CR1_AWDCH    (0x1FU << 0)
+#define ADC_CR1_EOSIE    (0x1U << 5)
+#define ADC_CR1_AWDIE    (0x1U << 6)
+#define ADC_CR1_JEOSIE   (0x1U << 7)
+#define ADC_CR1_SCAN     (0x1U << 8)
+#define ADC_CR1_AWDSGL   (0x1U << 9)
+#define ADC_CR1_JAUTO    (0x1U << 10)
+#define ADC_CR1_DUALMOD  (0xFU << 16)
+#define ADC_CR1_JAWDEN   (0x1U << 22)
+#define ADC_CR1_AWDEN    (0x1U << 23)
 
-#define ADC_CR2_ADON     (0x1UL << 0)
-#define ADC_CR2_CONT     (0x1UL << 1)
-#define ADC_CR2_CAL      (0x1UL << 2)
-#define ADC_CR2_RSTCAL   (0x1UL << 3)
-#define ADC_CR2_DMA      (0x1UL << 8)
-#define ADC_CR2_ALIGN    (0x1UL << 11)
-#define ADC_CR2_JEXTSEL  (0x7UL << 12)
-#define ADC_CR2_JEXTTRIG (0x1UL << 15)
-#define ADC_CR2_EXTSEL   (0x7UL << 17)
-#define ADC_CR2_EXTTRIG  (0x1UL << 20)
-#define ADC_CR2_JSWSTART (0x1UL << 21)
-#define ADC_CR2_SWSTART  (0x1UL << 22)
-#define ADC_CR2_TSVREFE  (0x1UL << 23)
+#define ADC_CR2_ADON     (0x1U << 0)
+#define ADC_CR2_CONT     (0x1U << 1)
+#define ADC_CR2_CAL      (0x1U << 2)
+#define ADC_CR2_RSTCAL   (0x1U << 3)
+#define ADC_CR2_DMA      (0x1U << 8)
+#define ADC_CR2_ALIGN    (0x1U << 11)
+#define ADC_CR2_JEXTSEL  (0x7U << 12)
+#define ADC_CR2_JEXTTRIG (0x1U << 15)
+#define ADC_CR2_EXTSEL   (0x7U << 17)
+#define ADC_CR2_EXTTRIG  (0x1U << 20)
+#define ADC_CR2_JSWSTART (0x1U << 21)
+#define ADC_CR2_SWSTART  (0x1U << 22)
+#define ADC_CR2_TSVREFE  (0x1U << 23)
 
-#define ADC_SQR1_L       (0xFUL << 20)
-#define ADC_JSQR_JL      (0x3UL << 20)
-#define ADC_HTR_HT       (0xFFFUL << 0)
-#define ADC_LTR_LT       (0xFFFUL << 0)
+#define ADC_SQR1_L       (0xFU << 20)
+#define ADC_JSQR_JL      (0x3U << 20)
+#define ADC_HTR_HT       (0xFFFU << 0)
+#define ADC_LTR_LT       (0xFFFU << 0)
 
 
 // CR2 of the model. The part clears CAL and RSTCAL once their work is done, so the model clears them on the read after they
@@ -115,24 +115,24 @@ inline ADC_TypeDef simAdc2;
 
 
 // The trigger sources of the regular group (EXTSEL, RM0008 Table 67) and of the injected group (JEXTSEL, Table 68).
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH1      (0x0UL << 17)
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH2      (0x1UL << 17)
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH3      (0x2UL << 17)
-#define LL_ADC_REG_TRIG_EXT_TIM2_CH2      (0x3UL << 17)
-#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO     (0x4UL << 17)
-#define LL_ADC_REG_TRIG_EXT_TIM4_CH4      (0x5UL << 17)
-#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11   (0x6UL << 17)
-#define LL_ADC_REG_TRIG_SOFTWARE          (0x7UL << 17)
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH1      (0x0U << 17)
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH2      (0x1U << 17)
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH3      (0x2U << 17)
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH2      (0x3U << 17)
+#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO     (0x4U << 17)
+#define LL_ADC_REG_TRIG_EXT_TIM4_CH4      (0x5U << 17)
+#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11   (0x6U << 17)
+#define LL_ADC_REG_TRIG_SOFTWARE          (0x7U << 17)
 #define LL_ADC_REG_TRIG_EXT_RISING        ADC_CR2_EXTTRIG
 
-#define LL_ADC_INJ_TRIG_EXT_TIM1_TRGO     (0x0UL << 12)
-#define LL_ADC_INJ_TRIG_EXT_TIM1_CH4      (0x1UL << 12)
-#define LL_ADC_INJ_TRIG_EXT_TIM2_TRGO     (0x2UL << 12)
-#define LL_ADC_INJ_TRIG_EXT_TIM2_CH1      (0x3UL << 12)
-#define LL_ADC_INJ_TRIG_EXT_TIM3_CH4      (0x4UL << 12)
-#define LL_ADC_INJ_TRIG_EXT_TIM4_TRGO     (0x5UL << 12)
-#define LL_ADC_INJ_TRIG_EXT_EXTI_LINE15   (0x6UL << 12)
-#define LL_ADC_INJ_TRIG_SOFTWARE          (0x7UL << 12)
+#define LL_ADC_INJ_TRIG_EXT_TIM1_TRGO     (0x0U << 12)
+#define LL_ADC_INJ_TRIG_EXT_TIM1_CH4      (0x1U << 12)
+#define LL_ADC_INJ_TRIG_EXT_TIM2_TRGO     (0x2U << 12)
+#define LL_ADC_INJ_TRIG_EXT_TIM2_CH1      (0x3U << 12)
+#define LL_ADC_INJ_TRIG_EXT_TIM3_CH4      (0x4U << 12)
+#define LL_ADC_INJ_TRIG_EXT_TIM4_TRGO     (0x5U << 12)
+#define LL_ADC_INJ_TRIG_EXT_EXTI_LINE15   (0x6U << 12)
+#define LL_ADC_INJ_TRIG_SOFTWARE          (0x7U << 12)
 #define LL_ADC_INJ_TRIG_EXT_RISING        ADC_CR2_JEXTTRIG
 
 
@@ -150,25 +150,25 @@ inline ADC_TypeDef simAdc2;
 
 // The regular sequence length (L of SQR1, the field value is the number of ranks minus one) and the injected length (JL).
 #define LL_ADC_REG_SEQ_SCAN_DISABLE       0x00000000U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS (0x1UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS (0x2UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_4RANKS (0x3UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_5RANKS (0x4UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_6RANKS (0x5UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_7RANKS (0x6UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_8RANKS (0x7UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_9RANKS (0x8UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_10RANKS (0x9UL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_11RANKS (0xAUL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_12RANKS (0xBUL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_13RANKS (0xCUL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_14RANKS (0xDUL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_15RANKS (0xEUL << 20)
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_16RANKS (0xFUL << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS (0x1U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS (0x2U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_4RANKS (0x3U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_5RANKS (0x4U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_6RANKS (0x5U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_7RANKS (0x6U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_8RANKS (0x7U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_9RANKS (0x8U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_10RANKS (0x9U << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_11RANKS (0xAU << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_12RANKS (0xBU << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_13RANKS (0xCU << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_14RANKS (0xDU << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_15RANKS (0xEU << 20)
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_16RANKS (0xFU << 20)
 #define LL_ADC_INJ_SEQ_SCAN_DISABLE       0x00000000U
-#define LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS (0x1UL << 20)
-#define LL_ADC_INJ_SEQ_SCAN_ENABLE_3RANKS (0x2UL << 20)
-#define LL_ADC_INJ_SEQ_SCAN_ENABLE_4RANKS (0x3UL << 20)
+#define LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS (0x1U << 20)
+#define LL_ADC_INJ_SEQ_SCAN_ENABLE_3RANKS (0x2U << 20)
+#define LL_ADC_INJ_SEQ_SCAN_ENABLE_4RANKS (0x3U << 20)
 
 
 // Ranks and channels are the model's own numbers: rank n is the n-th position of the group, and channel n is input n.
@@ -292,7 +292,7 @@ inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *ADCx, uint32 Rank, uint32 
 		shift = (Rank - 7U) * 5U;
 	}
 
-	*reg = (*reg & ~(0x1FUL << shift)) | ((Channel & 0x1FUL) << shift);
+	*reg = (*reg & ~(0x1FU << shift)) | ((Channel & 0x1FU) << shift);
 }
 
 
@@ -341,7 +341,7 @@ inline void LL_ADC_INJ_SetSequencerLength(ADC_TypeDef *ADCx, uint32 SequencerNbR
 // The injected ranks are JSQ1 at bits 4 to 0 up to JSQ4 at bits 19 to 15 (RM0008 11.12.12).
 inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *ADCx, uint32 Rank, uint32 Channel) {
 	uint32 shift = (Rank - 1U) * 5U;
-	ADCx->JSQR = (ADCx->JSQR & ~(0x1FUL << shift)) | ((Channel & 0x1FUL) << shift);
+	ADCx->JSQR = (ADCx->JSQR & ~(0x1FU << shift)) | ((Channel & 0x1FU) << shift);
 }
 
 
@@ -370,7 +370,7 @@ inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *ADCx, uint32 Channel, uin
 		shift = (Channel - 10U) * 3U;
 	}
 
-	*reg = (*reg & ~(0x7UL << shift)) | ((SamplingTime & 0x7UL) << shift);
+	*reg = (*reg & ~(0x7U << shift)) | ((SamplingTime & 0x7U) << shift);
 }
 
 

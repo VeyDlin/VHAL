@@ -47,13 +47,13 @@ typedef enum {
 // LL constants. The trigger codes are the TSEL1 field of CR, as the F1 header has them for channel 1 (RM0008 Table 74).
 #define LL_DAC_CHANNEL_1                          1U
 #define LL_DAC_CHANNEL_2                          2U
-#define LL_DAC_DELAY_STARTUP_VOLTAGE_SETTLING_US  15UL
+#define LL_DAC_DELAY_STARTUP_VOLTAGE_SETTLING_US  15U
 #define LL_DAC_DMA_REG_DATA_12BITS_RIGHT_ALIGNED  0x00000000U
-#define LL_DAC_NOISE_LFSR_UNMASK_BIT0             0x00000000UL
-#define LL_DAC_OUTPUT_BUFFER_ENABLE               0x00000000UL
+#define LL_DAC_NOISE_LFSR_UNMASK_BIT0             0x00000000U
+#define LL_DAC_OUTPUT_BUFFER_ENABLE               0x00000000U
 #define LL_DAC_OUTPUT_BUFFER_DISABLE              (DAC_CR_BOFF1)
-#define LL_DAC_WAVE_AUTO_GENERATION_NONE          0x00000000UL
-#define LL_DAC_TRIG_EXT_TIM6_TRGO                 0x00000000UL
+#define LL_DAC_WAVE_AUTO_GENERATION_NONE          0x00000000U
+#define LL_DAC_TRIG_EXT_TIM6_TRGO                 0x00000000U
 #define LL_DAC_TRIG_EXT_TIM3_TRGO                 (DAC_CR_TSEL1_0)
 #define LL_DAC_TRIG_EXT_TIM7_TRGO                 (DAC_CR_TSEL1_1)
 #define LL_DAC_TRIG_EXT_TIM5_TRGO                 (DAC_CR_TSEL1_1 | DAC_CR_TSEL1_0)
