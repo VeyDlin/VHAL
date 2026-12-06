@@ -91,6 +91,21 @@ vhal_test(
   LIBS
     -pthread)
 
+# Host tests of the STM32 G0 DAC adapter. The register model of DAC1 is shim/Stm32G0DacSim.h, and the DMA model comes with it.
+vhal_test(
+  GLOB TestDac*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
 # Host tests of the STM32 G0 USART adapter. The register model of the two USART instances is shim/Stm32G0UsartSim.h.
 vhal_test(
   GLOB TestUart*.cpp
