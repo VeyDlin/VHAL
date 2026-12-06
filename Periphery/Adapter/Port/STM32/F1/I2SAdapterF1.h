@@ -23,7 +23,7 @@
 //
 // Not supported: Direction::TxRx (the F1 has no I2Sext block, so there is no full duplex), Standard::PDM (no PDM block on the F1),
 // TDM and mono (the I2S block always carries two channels), and the DMA requests (the adapter is interrupt driven, as the F4 one).
-// The errata refusals are listed in I2SAdapterF1.md.
+// The errata refusals and limits are listed in I2SAdapterF1.md.
 
 
 #include <Adapter/I2SAdapter.h>
@@ -528,13 +528,9 @@ private:
 			return ResultStatus::notSupported;
 		}
 
-		// ES0340 2.11.1: SPI3 as an I2S slave in Philips or PCM mode gets WS too early, and the first samples are lost or shifted.
-		// Only the MSB and LSB justified modes work on SPI3 as a slave. The connectivity sheet (ES022) has no such item. The
-		// refusal is kept on every part with the block, since this adapter has no part gate of its own (see I2SAdapterF1.md).
-		if (i2sHandle == SPI3 && parameters.mode == Mode::Slave && parameters.standard != Standard::MSB
-			&& parameters.standard != Standard::LSB) {
-			return ResultStatus::notSupported;
-		}
+		// ES0340 2.11.1: a slave SPI3 in Philips or PCM mode can lose or shift the first samples when WS arrives early. The
+		// timing depends on the master, so the adapter accepts the standard and does not refuse it. MSB or LSB justified
+		// avoids the erratum. The connectivity sheet (ES022) has no such item (see I2SAdapterF1.md).
 		return ResultStatus::ok;
 	}
 

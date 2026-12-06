@@ -31,7 +31,6 @@ Neither check keeps state of its own, so a reset clears both. A block that is in
 | `Standard::PDM` | `notSupported` | The F1 has no PDM block. |
 | slot count other than 2, or mono active slots | `notSupported` | The block carries two channels. |
 | Master, `Standard::PCMLong`, `DataFormat::B16Extended` | `notSupported` | ES0340 2.12.1, ES022 2.11.1 (below). |
-| Slave on SPI3, `Standard::Philips` or `PCMShort` or `PCMLong` | `notSupported` | ES0340 2.11.1 (below). |
 | Any handle other than SPI2 or SPI3 | `notSupported` | The block is on these two instances only. |
 | Master with a bus clock of 0 | `notReady` | The divider needs the clock. |
 | Divider outside 4 to 511 | `invalidParameter` | The rate cannot be made from this clock. |
@@ -56,14 +55,14 @@ The numbers are those of each sheet's table of contents: ES0340 Rev 17 (high den
 - WS in PCM long with 16-bit data extended to 32 bits (ES0340 2.12.1, ES022 2.11.1): a master generates WS every 16 bits. Refused for a master, as the table above shows. The non-extended format is accepted.
 - Slave WS level when the I2S is enabled (ES0340 2.12.2, ES022 2.11.2): if the I2S is enabled while the master already runs the clock, with WS at the wrong level, the slave starts at once and stays out of step. The BSP enables the slave I2S when the master holds WS high for the I2S (Philips) protocol, and low for MSB or LSB justified.
 - Slave desynchronisation after glitches (ES0340 2.12.3, ES022 2.11.3): no error is reported. The BSP can watch WS through its EXTI line and the clock through an input capture, and disable and enable the I2S to resynchronise. The adapter does not do this.
-- SPI3 as an I2S slave, Philips or PCM (ES0340 2.11.1; the connectivity sheet has no such item): WS arrives too early for the first samples. There is no workaround, so the adapter refuses the slave on SPI3 in those standards. The MSB and LSB modes work. The refusal is kept on every part with the block, because the adapter has no part gate of its own.
+- SPI3 as an I2S slave, Philips or PCM (ES0340 2.11.1; the connectivity sheet has no such item): on high-density parts, WS can arrive too early, and the first samples can be lost or shifted. The timing depends on the master, so the adapter does not refuse the standard, and it has no part gate. MSB or LSB justified avoids the erratum: choose one of those on SPI3 as a slave.
 - SPI2 as an I2S slave, transmit or full duplex (ES0340 2.11.3; the connectivity sheet has no such item): the TXE flag can go high twice before RXNE, so a word can be lost. The erratum's workaround is for the master to stop the clock for every transfer, with no DMA. The adapter cannot see the master's clock, so the BSP must keep to it on a high-density part. Slave receive without CRC is not affected.
 - GPIO pin conflict of I2S2 with USART3 (ES0340 2.3.12, ES022 2.3.5): see `GPIOAdapterF1.md`. With I2S2 used before, PB12 conflicts with USART3_CK, so the I2S2 clock must be off and SPI2 reset before USART3 runs synchronously.
 - SPI CRC items (ES0340 2.11.2 and 2.11.4, ES022 2.10.1 and 2.10.2): not reached, because the I2S path has no CRC.
 
 ## DMA
 
-The adapter is interrupt driven, as the F4 one is, and it does not use DMA. The DMA adapter has no I2S or SPI request entry to check. The channels of the I2S requests are, by the RM0008 request tables as remembered for this page: SPI2 receive and transmit on DMA1 channels 4 and 5, and SPI3 receive and transmit on DMA2 channels 1 and 2. RM0008 is not in the reference set, so these were not checked against the text; the check is open. A BSP that adds DMA must confirm them, and the errata of the DMA page apply.
+The adapter is interrupt driven, as the F4 one is, and it does not use DMA. A BSP that adds DMA takes the channels of the I2S requests from the RM0008 DMA request tables, and the errata of the DMA page apply.
 
 ## Not supported
 
@@ -78,4 +77,4 @@ The size probe is `size/SizeI2sF1.cpp`, built for the Cortex-M3 of the F103 high
 
 | Object | text | data | bss |
 |--------|------|------|-----|
-| `SizeI2sF1.o` | 3058 | 4 | 304 |
+| `SizeI2sF1.o` | 3054 | 4 | 304 |

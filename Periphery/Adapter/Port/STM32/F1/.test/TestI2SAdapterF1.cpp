@@ -138,25 +138,6 @@ void TestMasterPcmLongExtendedIsRefused() {
 }
 
 
-// ES0340 2.11.1: a slave SPI3 in Philips or PCM mode gets its WS too early. Only the MSB and LSB justified modes are
-// allowed on SPI3 as a slave. SPI2 as a slave is not affected by this erratum.
-void TestSlaveSpi3PhilipsAndPcmAreRefused() {
-	ResetModel();
-	Adapter spi3(SPI3);
-
-	EXPECT(spi3.SetParameters(SlaveTx(Adapter::Standard::Philips)) == ResultStatus::notSupported);
-	EXPECT(spi3.SetParameters(SlaveTx(Adapter::Standard::PCMShort)) == ResultStatus::notSupported);
-	EXPECT(spi3.SetParameters(SlaveTx(Adapter::Standard::PCMLong)) == ResultStatus::notSupported);
-	EXPECT_EQ(simSpi3.I2SCFGR, 0);
-
-	EXPECT(spi3.SetParameters(SlaveTx(Adapter::Standard::MSB)) == ResultStatus::ok);
-	EXPECT(spi3.SetParameters(SlaveTx(Adapter::Standard::LSB)) == ResultStatus::ok);
-
-	Adapter spi2(SPI2);
-	EXPECT(spi2.SetParameters(SlaveTx(Adapter::Standard::Philips)) == ResultStatus::ok);
-}
-
-
 // The I2S block exists on SPI2 and SPI3 only, so the other instances are refused before any register is written.
 void TestOtherInstanceIsRefused() {
 	ResetModel();
@@ -337,7 +318,6 @@ int main() {
 	TestPdmIsRefused();
 	TestSlotCountIsTwoOrRefused();
 	TestMasterPcmLongExtendedIsRefused();
-	TestSlaveSpi3PhilipsAndPcmAreRefused();
 	TestOtherInstanceIsRefused();
 	TestMasterDividerWithMasterClock();
 	TestOddDividerWithoutMasterClock();
