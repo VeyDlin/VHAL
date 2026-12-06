@@ -41,6 +41,13 @@ public:
 	}
 
 
+	~RNGAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// Fallback for a wired RNG interrupt. Latches the seed or clock error so the next Read() reports it. The flags are
 	// cleared here because the line stays asserted while they are set. Not declared in the RNGAdapter contract, so it
 	// is not virtual and the BSP must call it on the concrete RNGAdapterG0 type.
@@ -75,6 +82,26 @@ public:
 				return ResultStatus::timeout;
 			}
 		}
+	}
+
+
+	// Stops the generator. LL_RNG_DeInit pulses the RNG's own AHB1 reset bit: the G0 has one RNG, so no other instance shares that
+	// bit, and the bus clock stays on. The reset clears RNGEN, the flags and DR. A refused LL call returns error and changes nothing
+	// else. Read() is refused from then on, because it checks initialized, which this call clears.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(LL_RNG_DeInit(rngHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		initialized = false;
+		errorPending = false;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

@@ -136,6 +136,21 @@ vhal_test(
   LIBS
     -pthread)
 
+# Host tests of the STM32 G0 RNG adapter. The register model of the RNG and of its AHB1 clock and reset bits is shim/Stm32G0RngSim.h.
+vhal_test(
+  GLOB TestRng*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
 # Host tests of the STM32 G0 USART adapter. The register model of the two USART instances is shim/Stm32G0UsartSim.h.
 vhal_test(
   GLOB TestUart*.cpp
