@@ -24,6 +24,10 @@ namespace RequestWire {
 	inline constexpr uint8 KindAsk = 0x07;
 	inline constexpr uint8 KindPart = 0x08;
 	inline constexpr uint8 KindEnd = 0x09;
+	// The upload kinds: UPLOAD ASK is the receiver's ask on an upload, with the layout of ASK, and UPLOAD PART is the sender's part on an upload,
+	// with the layout of PART. Each kind has one direction, so a layer that runs downloads and uploads cannot mix their packets.
+	inline constexpr uint8 KindUploadAsk = 0x0A;
+	inline constexpr uint8 KindUploadPart = 0x0B;
 	inline constexpr std::size_t RequestHeader = 5;
 	inline constexpr std::size_t InterimSize = 6;
 	inline constexpr std::size_t FinalHeader = 6;
@@ -36,6 +40,10 @@ namespace RequestWire {
 	inline constexpr std::size_t PartHeader = 4;
 	inline constexpr std::size_t EndSize = 5;
 	inline constexpr std::size_t EndCrcSize = 9;
+	// The START tail of an upload request: it follows the user body, and carries size, partBytes, width and dataTag, and the CRC-32 after
+	// them when the source knows it.
+	inline constexpr std::size_t UploadTailSize = 11;
+	inline constexpr std::size_t UploadTailCrcSize = 15;
 	inline constexpr uint8 CodeOk = 0;
 	inline constexpr uint8 CodeCancelled = 1;
 	inline constexpr uint8 CodeNotSupported = 2;
@@ -206,7 +214,7 @@ namespace RequestWire {
 	// Writes an ASK into out: kind, number, tag, flags, dataTag, the count of ranges, then each range as first (width bytes) and length (2
 	// bytes). The count is the size of ranges, which holds 255 at most, and every range has a length of at least 1 and a first part that the
 	// width holds. Returns the length, or 0 when a value does not fit or out is too small.
-	inline std::size_t EncodeAsk(const AskFields& ask, std::span<const PartRange> ranges, uint8 width, std::span<uint8> out) {
+	inline std::size_t EncodeAskOfKind(uint8 kind, const AskFields& ask, std::span<const PartRange> ranges, uint8 width, std::span<uint8> out) {
 		if (!ValidPartWidth(width) || ranges.size() > 255) {
 			return 0;
 		}
@@ -217,7 +225,7 @@ namespace RequestWire {
 			return 0;
 		}
 
-		out[0] = KindAsk;
+		out[0] = kind;
 		PutLe16(out.data() + 1, ask.number);
 		out[3] = ask.tag;
 		out[4] = ask.flags;
@@ -241,10 +249,22 @@ namespace RequestWire {
 	}
 
 
+	// Writes an ASK of a download into out. See EncodeAskOfKind.
+	inline std::size_t EncodeAsk(const AskFields& ask, std::span<const PartRange> ranges, uint8 width, std::span<uint8> out) {
+		return EncodeAskOfKind(KindAsk, ask, ranges, width, out);
+	}
+
+
+	// Writes an UPLOAD ASK into out, with the layout of an ASK. See EncodeAskOfKind.
+	inline std::size_t EncodeUploadAsk(const AskFields& ask, std::span<const PartRange> ranges, uint8 width, std::span<uint8> out) {
+		return EncodeAskOfKind(KindUploadAsk, ask, ranges, width, out);
+	}
+
+
 	// Reads an ASK into ask and ranges. The count byte must match the bytes that follow it, and the ranges must fit the span: a packet with
 	// more ranges than the span holds returns false, and so does a range of length 0. Returns false for another kind or a bad length.
-	inline bool DecodeAsk(std::span<const uint8> packet, uint8 width, AskFields& ask, std::span<PartRange> ranges) {
-		if (!ValidPartWidth(width) || packet.size() < AskHeader || packet[0] != KindAsk) {
+	inline bool DecodeAskOfKind(uint8 kind, std::span<const uint8> packet, uint8 width, AskFields& ask, std::span<PartRange> ranges) {
+		if (!ValidPartWidth(width) || packet.size() < AskHeader || packet[0] != kind) {
 			return false;
 		}
 
@@ -280,9 +300,21 @@ namespace RequestWire {
 	}
 
 
-	// Writes a PART into out: kind, number, tag, the index (width bytes), and the bytes of the part. Returns the length, or 0 when the index
-	// does not fit the width, the part is empty, or out is too small.
-	inline std::size_t EncodePart(const PartFields& part, std::span<const uint8> bytes, uint8 width, std::span<uint8> out) {
+	// Reads an ASK of a download. See DecodeAskOfKind.
+	inline bool DecodeAsk(std::span<const uint8> packet, uint8 width, AskFields& ask, std::span<PartRange> ranges) {
+		return DecodeAskOfKind(KindAsk, packet, width, ask, ranges);
+	}
+
+
+	// Reads an UPLOAD ASK. See DecodeAskOfKind.
+	inline bool DecodeUploadAsk(std::span<const uint8> packet, uint8 width, AskFields& ask, std::span<PartRange> ranges) {
+		return DecodeAskOfKind(KindUploadAsk, packet, width, ask, ranges);
+	}
+
+
+	// Writes a PART of a download, or an UPLOAD PART with kind, into out: kind, number, tag, the index (width bytes), and the bytes of the part.
+	// Returns the length, or 0 when the index does not fit the width, the part is empty, or out is too small.
+	inline std::size_t EncodePartOfKind(uint8 kind, const PartFields& part, std::span<const uint8> bytes, uint8 width, std::span<uint8> out) {
 		if (!ValidPartWidth(width) || part.index > MaxPartIndex(width) || bytes.empty()) {
 			return 0;
 		}
@@ -293,7 +325,7 @@ namespace RequestWire {
 			return 0;
 		}
 
-		out[0] = KindPart;
+		out[0] = kind;
 		PutLe16(out.data() + 1, part.number);
 		out[3] = part.tag;
 		for (uint8 byte = 0; byte < width; byte++) {
@@ -308,10 +340,22 @@ namespace RequestWire {
 	}
 
 
-	// Reads a PART. bytes is set to the data after the index. Returns false for another kind, a width that is not 1 to 4 bytes, or a packet
-	// with no data after the index.
-	inline bool DecodePart(std::span<const uint8> packet, uint8 width, PartFields& part, std::span<const uint8>& bytes) {
-		if (!ValidPartWidth(width) || packet.empty() || packet[0] != KindPart) {
+	// Writes a PART of a download into out. See EncodePartOfKind.
+	inline std::size_t EncodePart(const PartFields& part, std::span<const uint8> bytes, uint8 width, std::span<uint8> out) {
+		return EncodePartOfKind(KindPart, part, bytes, width, out);
+	}
+
+
+	// Writes an UPLOAD PART into out. See EncodePartOfKind.
+	inline std::size_t EncodeUploadPart(const PartFields& part, std::span<const uint8> bytes, uint8 width, std::span<uint8> out) {
+		return EncodePartOfKind(KindUploadPart, part, bytes, width, out);
+	}
+
+
+	// Reads a PART, or an UPLOAD PART with kind, into part and bytes: bytes is set to the data after the index. Returns false for another kind,
+	// a width that is not 1 to 4 bytes, or a packet with no data after the index.
+	inline bool DecodePartOfKind(uint8 kind, std::span<const uint8> packet, uint8 width, PartFields& part, std::span<const uint8>& bytes) {
+		if (!ValidPartWidth(width) || packet.empty() || packet[0] != kind) {
 			return false;
 		}
 
@@ -329,6 +373,56 @@ namespace RequestWire {
 
 		bytes = packet.subspan(headerBytes);
 		return true;
+	}
+
+
+	// Reads a PART of a download. See DecodePartOfKind.
+	inline bool DecodePart(std::span<const uint8> packet, uint8 width, PartFields& part, std::span<const uint8>& bytes) {
+		return DecodePartOfKind(KindPart, packet, width, part, bytes);
+	}
+
+
+	// Reads an UPLOAD PART. See DecodePartOfKind.
+	inline bool DecodeUploadPart(std::span<const uint8> packet, uint8 width, PartFields& part, std::span<const uint8>& bytes) {
+		return DecodePartOfKind(KindUploadPart, packet, width, part, bytes);
+	}
+
+
+	// Writes the START tail of an upload request into out: size(4), partBytes(2), width(1) and dataTag(4), then the CRC-32 when hasCrc. The
+	// number and tag are the request's own, so the tail has none. Returns the length, or 0 when the width is not 1 to 4 bytes, the part size is
+	// 0, or out is too small.
+	inline std::size_t EncodeUploadTail(const StartFields& start, std::span<uint8> out) {
+		const std::size_t length = start.hasCrc ? UploadTailCrcSize : UploadTailSize;
+		if (out.size() < length || !ValidPartWidth(start.width) || start.partBytes == 0) {
+			return 0;
+		}
+
+		PutLe32(out.data(), start.size);
+		PutLe16(out.data() + 4, start.partBytes);
+		out[6] = start.width;
+		PutLe32(out.data() + 7, start.dataTag);
+		if (start.hasCrc) {
+			PutLe32(out.data() + 11, start.crc);
+		}
+
+		return length;
+	}
+
+
+	// Reads the START tail of an upload request, which the caller cuts from the packet after the user body. The length of the tail selects
+	// the form: 11 bytes without a CRC, 15 with one. Returns false for another length, a width that is not 1 to 4 bytes, or a part size of 0.
+	inline bool DecodeUploadTail(std::span<const uint8> tail, StartFields& start) {
+		if (tail.size() != UploadTailSize && tail.size() != UploadTailCrcSize) {
+			return false;
+		}
+
+		start.size = GetLe32(tail.data());
+		start.partBytes = GetLe16(tail.data() + 4);
+		start.width = tail[6];
+		start.dataTag = GetLe32(tail.data() + 7);
+		start.hasCrc = tail.size() == UploadTailCrcSize;
+		start.crc = start.hasCrc ? GetLe32(tail.data() + 11) : 0;
+		return ValidPartWidth(start.width) && start.partBytes != 0;
 	}
 
 
