@@ -56,10 +56,11 @@ protected:
             return ResultStatus::invalidParameter;
         }
 
-        return flashAdapter.SetParameters({
-            .startAddress = memoryStartAddress,
-            .endAddress = memoryStartAddress + memorySize
-        });
+        // The adapter's supply is the board's, not the bootloader's, so the parameters keep it and change only the range.
+        AFLASH::Parameters parameters = flashAdapter.GetParameters();
+        parameters.startAddress = memoryStartAddress;
+        parameters.endAddress = memoryStartAddress + memorySize;
+        return flashAdapter.SetParameters(parameters);
     }
     
 
@@ -185,17 +186,7 @@ protected:
 
 
     virtual ResultStatus OnReadMemory(uint32 address, std::span<uint8> data) override {
-        for (size_t i = 0; i < data.size(); i++) {
-            Result<uint8> result = flashAdapter.Read(
-                reinterpret_cast<uint8*>(address + i)
-            );
-            if (result.IsErr()) {
-                return result.Error();
-            }
-            data[i] = result.Value();
-        }
-
-        return ResultStatus::ok;
+        return flashAdapter.Read(reinterpret_cast<const uint8*>(address), data);
     }
     
     

@@ -16,7 +16,7 @@
 // Each bound is a count of I2CCLK ticks. Every bound is a rounded quotient of a product by one second (in ticks), so the product is
 // rounded once, here, and the prescaler is then a small integer division. The rounding identities (a ceiling or a floor of a value
 // shifted by an integer) give the same counts as rounding each step, so the values match the loop form of the search.
-struct I2CV2Timing {
+struct I2CTimingG4 {
 	// The bus limits of one speed, in nanoseconds.
 	struct BusLimits {
 		std::int64_t lowNs;

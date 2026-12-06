@@ -68,3 +68,21 @@ vhal_target(USBCdcPsramF411
 
 target_compile_definitions(USBCdcPsramF411 PRIVATE VHAL_DEMO_PSRAM VHAL_STM32_F4_SPI)
 target_link_options(USBCdcPsramF411 PRIVATE -Wl,--no-warn-rwx-segments)
+
+# --- Internal flash test target ---
+# The same console with the flash command added: an erase, a program and a read back on sectors 5 to 7. Prepared, not run on a board
+# yet. The FLASH region of STM32F411XE_FLASH.ld is 512K from 0x08000000 and does not stop the code at sector 4, so the image has to be
+# checked to end at or below 0x08020000 before this target is flashed.
+vhal_target(USBCdcFlashF411
+    SOURCES
+        main.cpp
+        BSP
+        Application/DemoUSBCdc
+        Application/DemoFlash
+    INCLUDES
+        BSP
+        Application
+)
+
+target_compile_definitions(USBCdcFlashF411 PRIVATE VHAL_DEMO_FLASH)
+target_link_options(USBCdcFlashF411 PRIVATE -Wl,--no-warn-rwx-segments)
