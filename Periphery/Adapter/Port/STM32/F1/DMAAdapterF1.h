@@ -362,9 +362,13 @@ private:
 
 
 	bool IsClockEnabled() const {
-		if (IsDma2()) {
-			return LL_AHB1_GRP1_IsEnabledClock(LL_AHB1_GRP1_PERIPH_DMA2) != 0;
-		}
+		// The DMA2 clock bit is absent from the headers of the parts without DMA2, so the branch is compiled only where it exists.
+		#if defined(LL_AHB1_GRP1_PERIPH_DMA2)
+			if (IsDma2()) {
+				return LL_AHB1_GRP1_IsEnabledClock(LL_AHB1_GRP1_PERIPH_DMA2) != 0;
+			}
+		#endif
+
 		return LL_AHB1_GRP1_IsEnabledClock(LL_AHB1_GRP1_PERIPH_DMA1) != 0;
 	}
 
