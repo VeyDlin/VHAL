@@ -236,11 +236,53 @@ public:
 	}
 
 
+	virtual ~USBFsdev() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// The clock is checked first, so a refused call changes nothing. Then the BSP's before-hook runs, which switches the board's D+ pull-up
+	// off (the F1 has no pull-up register). The device is detached as Disconnect() does, the USB block is reset through its own RCC bit,
+	// and the software state is cleared, so SetParameters() brings the device back. A caller in thread context must mask the USB interrupt
+	// (NVIC) around the call, as for Disconnect().
+	ResultStatus Deinitialization() override {
+		if (!Family::IsClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		Disconnect();
+		Family::ResetPeripheral();
+		initialized = false;
+		connected = false;
+		suspended = false;
+		pendingAddressValid = false;
+		resumeTicksLeft = 0;
+		suspendMaskTicksLeft = 0;
+		for (uint32 number = 0; number < Family::HardwareEndpointCount; ++number) {
+			endpoints[number] = EndpointState();
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	// Sets the highest endpoint number the buffer table covers, eight bytes for each number from 0 up, so the endpoints above it take no table
 	// space. The table is sized by the next SetParameters(), which places endpoint 0 above it, so the call does not move buffers already placed.
 	// busy while connected, or while an endpoint other than 0 is open, and invalidParameter for a number the hardware does not have. The device core
 	// calls it before SetParameters(). OpenEndpoint() refuses a number above the table.
 	ResultStatus SetHighestEndpointNumber(uint8 number) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsConnected() || AnyEndpointOpen()) {
 			return ResultStatus::busy;
 		}
@@ -257,6 +299,10 @@ public:
 	// The F1 has no pull-up register. The board's D+ pull-up is a fixed resistor, so the device is attached from power-up. The
 	// call marks the bus connected, and reports notSupported, which the core's Start() takes as success.
 	ResultStatus Connect() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -272,6 +318,10 @@ public:
 	// A caller in thread context must mask the USB interrupt (NVIC) around the call: IrqHandler() may change CNTR and the transfer
 	// state of the endpoints meanwhile.
 	ResultStatus Disconnect() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -312,6 +362,10 @@ public:
 
 	// The address is applied at the status completion of SET_ADDRESS, in FinishIn() of endpoint 0.
 	ResultStatus SetAddress(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (address > USBFsdevDaddr::AddressMask) {
 			return ResultStatus::invalidParameter;
 		}
@@ -327,6 +381,10 @@ public:
 	// around the call: IrqHandler() may change EPnR of the same number meanwhile, and the write-back here would restore a
 	// stale value.
 	ResultStatus OpenEndpoint(const EndpointConfig& config) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -504,6 +562,10 @@ public:
 
 
 	ResultStatus CloseEndpoint(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 number = USBEndpoint::Number(address);
 		if (number == 0) {
 			return ResultStatus::invalidParameter;
@@ -570,6 +632,10 @@ public:
 	// every interrupt on this port, and so does masking the USB line in NVIC. IrqHandler() may complete the endpoint or change
 	// its EPnR meanwhile.
 	ResultStatus StartInTransfer(uint8 address, std::span<const uint8> data, bool sendZeroLengthPacket) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!USBEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -631,6 +697,10 @@ public:
 	// every interrupt on this port, and so does masking the USB line in NVIC. IrqHandler() may complete the endpoint or change
 	// its EPnR meanwhile.
 	ResultStatus StartOutTransfer(uint8 address, std::span<uint8> buffer) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (USBEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -686,6 +756,10 @@ public:
 	// Halts both directions of endpoint 0 with one call, and one direction of the other endpoints.
 	// A caller in thread context must mask the USB interrupt (NVIC) around the call: IrqHandler() may change EPnR of the same number meanwhile.
 	ResultStatus Stall(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 number = USBEndpoint::Number(address);
 		if (number >= Family::HardwareEndpointCount) {
 			return ResultStatus::notExist;
@@ -746,6 +820,10 @@ public:
 	// halted and has no toggle to reset, so the call is acknowledged and changes nothing. A caller in thread context must mask
 	// the USB interrupt (NVIC) around the call: IrqHandler() may change EPnR of the same number meanwhile.
 	ResultStatus ClearStall(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 number = USBEndpoint::Number(address);
 		if (number >= Family::HardwareEndpointCount) {
 			return ResultStatus::notExist;
@@ -822,6 +900,10 @@ public:
 	// A caller in thread context must mask the USB interrupt (NVIC) around the call: IrqHandler() may change CNTR meanwhile, and the
 	// write-back here would restore a stale value.
 	ResultStatus RemoteWakeup() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized || !connected || !suspended || resumeTicksLeft != 0) {
 			return ResultStatus::notReady;
 		}

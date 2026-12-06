@@ -89,6 +89,18 @@ The F103 has no internal pull-up register (`BCDR` is G4 and F4 only). D+ needs a
 
 `notSupported` is the honest answer for a fixed pull-up. The shared connection rules accept `notSupported` only where `IsConnected()` shows the state the call left (see `ExpectConnected` and `ExpectDisconnected` in `Common/Protocols/USB/.test/AdapterHelpers.h`).
 
+## Deinitialization
+
+`Deinitialization()` takes the device off the bus and resets the peripheral. The order is:
+
+1. The clock check: without the USB clock (`USBEN` in `RCC_APB1ENR`) the call returns `notReady` and changes nothing.
+2. `beforePeripheryDeinitialization`, the BSP hook. The port cannot switch the D+ pull-up off, so the hook is where the board removes the pull-up (for example a GPIO that drives D+ low through a transistor, or a pull-up on a switchable pin). If the BSP sets no hook, the pull-up stays on and the host still sees the device after the call. A failing hook stops the call, and the device stays as it was.
+3. `Disconnect()`: transfers in flight are abandoned, and `IsConnected()` turns false.
+4. The USB reset bit (`USBRST` in `RCC_APB1RSTR`) is pulsed, which clears the peripheral's registers. The clock bit is not touched.
+5. The software state is cleared, and `afterPeripheryDeinitialization` runs.
+
+The operations that return a status return `noInit` after the call: `Connect()`, `Disconnect()`, `SetHighestEndpointNumber()`, `SetAddress()`, `OpenEndpoint()`, `CloseEndpoint()`, `StartInTransfer()`, `StartOutTransfer()`, `Stall()`, `ClearStall()` and `RemoteWakeup()`. `SetParameters()` brings the device back, and then `Connect()` attaches it. The destructor calls `Deinitialization()` only for an initialized adapter. The BSP must mask the USB interrupt (NVIC) around the call, as for `Disconnect()`, because `IrqHandler()` may run meanwhile.
+
 ## Endpoints and Packet Memory
 
 - Endpoint 0 uses 128 bytes of packet memory: 64 transmit and 64 receive. Opened at initialization.
