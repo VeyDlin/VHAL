@@ -6,11 +6,22 @@ vhal_test(
     shim
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
-    "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/.test")
+    "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/.test"
+    "${VHAL_ROOT}/Common/Drivers/Memory/FlashLog/.test")
 
 vhal_size(size/Size.cmake)
 
+vhal_size(size/SizeFlashEeprom.cmake)
+
+vhal_fail(
+  RefusedFlashEeprom
+  INCLUDES
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -Wconversion)
+
 vhal_headers(
+  "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/FlashEeprom.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/SpiEeprom.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/SpiEepromChip.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/EEPROM/IC/Microchip25xx040A.h"
