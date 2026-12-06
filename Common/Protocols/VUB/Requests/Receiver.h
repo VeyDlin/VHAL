@@ -18,11 +18,11 @@
 namespace VUB {
 
 
-// The receiver of the downloads of a requester: one entry per transfer the layer runs, each bound to the request whose START it takes. The
-// requester holds one of these, and calls it with a host: the requester's view of its slots, which supplies the request of a slot, the
-// deadline arm, the sends, and the start of a request. The receiver keeps no pointer to the requester, so it has no storage beyond its
-// entries.
-template<typename Commands, typename Plan>
+// The receiver of the transfers of a requester or a responder: one entry per transfer the layer runs, each bound to the request whose start it
+// takes. A download is received by a requester, and its start is a START packet. An upload is received by a responder, and its start is the
+// tail of the request. The host is a view of the layer that holds the entries: it supplies the request of a slot, the deadline arm, the sends,
+// and the start of a request. The receiver keeps no pointer to its host, so it has no storage beyond its entries.
+template<typename Commands, typename Plan, TransferDirection direction>
 class TransferReceiver {
 public:
 	using Entry = ReceiveTransfer<Plan::transferWindow>;
@@ -159,39 +159,64 @@ public:
 	// Takes the START of a download, from the peer of the request it opens. A START that the receiver cannot take ends the transfer at once,
 	// with invalidParameter, and a CANCEL of the request goes out from the next Process. A START that opens no download of this layer is dropped.
 	template<typename Host>
-	ResultStatus TakeStart(Host& host, typename Host::PeerArg peer, std::span<const uint8> packet) {
+	ResultStatus TakeStart(Host& host, typename Host::PeerArg peer, std::span<const uint8> packet) requires (direction == TransferDirection::download) {
 		RequestWire::StartFields start{};
 		if (!RequestWire::DecodeStart(packet, start)) {
 			return ResultStatus::invalidData;
 		}
 
 		RequestSection<Plan::concurrent> section;
-		typename Host::Slot* slot = host.FindOpen(peer, start.number, start.tag);
-		if (slot == nullptr) {
+		Entry* entry = EntryOfRequest(host, peer, start.number, start.tag);
+		if (entry == nullptr) {
 			return ResultStatus::ok;
 		}
 
-		Entry* entry = For(host.SlotIndexOf(*slot));
-		if (entry == nullptr || entry->started || entry->finished || Commands::commandTable[slot->command].transfer != CommandTransfer::download) {
-			return ResultStatus::ok;
-		}
-
-		ResultStatus refusal = StartRefusal(start);
+		ResultStatus refusal = Accept(*entry, start);
 		if (refusal != ResultStatus::ok) {
 			entry->cancelPending = true;
 			Finish(*entry, refusal);
-			return ResultStatus::ok;
 		}
 
-		entry->Begin(start.size, start.partBytes, start.width, start.dataTag);
 		return ResultStatus::ok;
 	}
 
 
-	// Takes a PART of a download. A part is written to the sink at its offset when it is in the window and not held; a busy sink drops it
-	// unmarked and pauses the next ask; any other error ends the transfer with a CANCEL. A part of a closed request, or a duplicate, is dropped.
+	// Takes the start of an upload: the tail that the host cut from the packet of the request after its body, with the request's number and tag.
+	// A tail that does not decode is invalidData. A tail the receiver cannot take ends the transfer with the refusal, which the sink gets too and
+	// which is returned, so the host can send the request's error final. A tail of a request that opens no upload of this layer is dropped.
+	template<typename Host>
+	ResultStatus TakeTail(Host& host, typename Host::PeerArg peer, uint16 number, uint8 tag, std::span<const uint8> tail) requires (direction == TransferDirection::upload) {
+		RequestWire::StartFields start{};
+		if (!RequestWire::DecodeUploadTail(tail, start)) {
+			return ResultStatus::invalidData;
+		}
+
+		RequestSection<Plan::concurrent> section;
+		Entry* entry = EntryOfRequest(host, peer, number, tag);
+		if (entry == nullptr) {
+			return ResultStatus::ok;
+		}
+
+		ResultStatus refusal = Accept(*entry, start);
+		if (refusal != ResultStatus::ok) {
+			Finish(*entry, refusal);
+		}
+
+		return refusal;
+	}
+
+
+	// Takes a PART of a transfer: a PART of a download, or an UPLOAD PART of an upload, whose kind the direction gives. A part is written to the
+	// sink at its offset when it is in the window and not held; a busy sink drops it unmarked and pauses the next ask; any other error ends the
+	// transfer with a CANCEL. A part of a closed request, or a duplicate, is dropped. An upload ignores a packet of another kind.
 	template<typename Host>
 	ResultStatus TakePart(Host& host, typename Host::PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (direction == TransferDirection::upload) {
+			if (packet.empty() || packet[0] != PartKindOf(direction)) {
+				return ResultStatus::ok;
+			}
+		}
+
 		if (packet.size() < RequestWire::PartHeader) {
 			return ResultStatus::invalidData;
 		}
@@ -209,7 +234,7 @@ public:
 
 		RequestWire::PartFields part{};
 		std::span<const uint8> bytes;
-		if (!RequestWire::DecodePart(packet, entry->width, part, bytes)) {
+		if (!RequestWire::DecodePartOfKind(PartKindOf(direction), packet, entry->width, part, bytes)) {
 			return ResultStatus::invalidData;
 		}
 
@@ -262,7 +287,41 @@ public:
 
 
 private:
+	// The command kind this direction receives: a download's command carries a download, and an upload's carries an upload.
+	static constexpr CommandTransfer transferKind = direction == TransferDirection::download ? CommandTransfer::download : CommandTransfer::upload;
+
 	std::array<Entry, Plan::transferCount> entries{};
+
+
+	// Begins the transfer of an entry from the fields of its start: the START of a download, or the tail of an upload. The first refusal of the
+	// fields is returned, and the entry is left as it was. ok begins the transfer, whose first ask goes out at the next Process.
+	static ResultStatus Accept(Entry& entry, const RequestWire::StartFields& start) {
+		ResultStatus refusal = StartRefusal(start);
+		if (refusal != ResultStatus::ok) {
+			return refusal;
+		}
+
+		entry.Begin(start.size, start.partBytes, start.width, start.dataTag);
+		return ResultStatus::ok;
+	}
+
+
+	// The entry of the request with the number and tag from the peer, when that entry can take the start of the transfer: the request is open,
+	// its entry is claimed and has not started or finished, and its command carries a transfer of this direction. Called in a section.
+	template<typename Host>
+	Entry* EntryOfRequest(Host& host, typename Host::PeerArg peer, uint16 number, uint8 tag) {
+		typename Host::Slot* slot = host.FindOpen(peer, number, tag);
+		if (slot == nullptr) {
+			return nullptr;
+		}
+
+		Entry* entry = For(host.SlotIndexOf(*slot));
+		if (entry == nullptr || entry->started || entry->finished || Commands::commandTable[slot->command].transfer != transferKind) {
+			return nullptr;
+		}
+
+		return entry;
+	}
 
 
 	// The receiver's work of one transfer, in Process: the state is read and written in sections, and the packet is sent outside them.
@@ -293,10 +352,17 @@ private:
 			askNumber = slot.number;
 			askTag = slot.tag;
 			if (entry.cancelPending) {
-				sendCancel = true;
-				cancel[0] = RequestWire::KindCancel;
-				PutLe16(cancel.data() + 1, slot.number);
-				cancel[3] = slot.tag;
+				if constexpr (direction == TransferDirection::upload) {
+					// The sink of an upload failed: its ticket ends with invalidData, and the requester learns the error from the final. No CANCEL goes out.
+					entry.cancelPending = false;
+					host.Settle(static_cast<std::size_t>(entry.slot), ResultStatus::invalidData);
+					return;
+				} else {
+					sendCancel = true;
+					cancel[0] = RequestWire::KindCancel;
+					PutLe16(cancel.data() + 1, slot.number);
+					cancel[3] = slot.tag;
+				}
 			} else if (entry.started && !entry.finished) {
 				const uint32 timeoutUs = host.TimeoutUsOf(slot.command);
 				if (entry.rearm || entry.arrived) {
@@ -329,7 +395,7 @@ private:
 					ask.tag = slot.tag;
 					ask.flags = static_cast<uint8>(done ? RequestWire::AskDoneFlag : 0);
 					ask.dataTag = entry.dataTag;
-					length = RequestWire::EncodeAsk(ask, std::span<const RequestWire::PartRange>(ranges.data(), count), entry.width, packet);
+					length = RequestWire::EncodeAskOfKind(AskKindOf(direction), ask, std::span<const RequestWire::PartRange>(ranges.data(), count), entry.width, packet);
 				}
 			}
 		}
@@ -366,7 +432,7 @@ private:
 			// StallAsks: the ASKs in a row with no new part. The k-th ends the transfer with timeout, and its request is settled with it.
 			entry.stalled++;
 			if (entry.stalled >= Plan::stallAsks) {
-				host.SlotAt(askSlot).Settle(ResultStatus::timeout);
+				host.Settle(askSlot, ResultStatus::timeout);
 			}
 		}
 	}

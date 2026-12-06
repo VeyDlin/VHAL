@@ -13,11 +13,13 @@
 namespace VUB {
 
 
-// The sender of one download, held by a ticket of a responder. Begin takes the source; the START goes out first, then the parts that the
-// receiver asks for, read from the source into the packet at each call. Asks is the queue of the ranges the receiver asked for, in order, and
-// queued counts them. A failure is the code of an error final that the next Process sends. The layer's Plan gives the part size, the largest
-// transfer and the ask count; the number and the tag of the request are given with each packet, so the engine holds no request identity.
-template<typename Plan>
+// The sender of one transfer, held by a ticket of a responder (a download) or by a slot of a requester (an upload). Begin takes the source. A
+// download sends its START first; an upload sends none, and the host fills the START tail of its request with TailPacket. After that, the
+// parts that the receiver asks for are read from the source into the packet at each call. Asks is the queue of the ranges the receiver asked
+// for, in order, and queued counts them. A failure is the code of an error final that the next Process sends. The layer's Plan gives the part
+// size, the largest transfer and the ask count; the number and the tag of the request are given with each packet, so the engine holds no
+// request identity.
+template<typename Plan, TransferDirection direction>
 struct TransferSender {
 	// What an ASK did, for the host: ignored changes nothing, done ends the download with the final, and queued arms the ticket's deadline.
 	enum class AskOutcome : uint8 {
@@ -38,7 +40,8 @@ struct TransferSender {
 	std::array<RequestWire::PartRange, Plan::askCount> asks{};
 
 
-	// Takes the source of a download, with the status of its final. The START goes out with the next packet, so no part is read before it.
+	// Takes the source, with the status of its final. A download's START goes out with the next packet, so no part is read before it. An upload
+	// has no START: its request carries the tail, which the host asks for with TailPacket.
 	void Begin(ISource& newSource, uint8 finalStatus) {
 		source = &newSource;
 		size = newSource.Size();
@@ -47,7 +50,7 @@ struct TransferSender {
 		status = finalStatus;
 		failure = 0;
 		queued = 0;
-		startPending = true;
+		startPending = direction == TransferDirection::download;
 	}
 
 
@@ -58,17 +61,28 @@ struct TransferSender {
 	}
 
 
-	// Takes an ASK of the download. The ranges it asks for join the queue, in order; an ASK that names a part past the data, or that the queue
-	// has no room for, is ignored. A data tag that is not the source's sets the failure. invalidData when the ASK does not decode.
+	// Takes an ASK of the transfer. The ranges it asks for join the queue, in order; an ASK that names a part past the data, or that the queue
+	// has no room for, is ignored. A data tag that is not the source's sets the failure. invalidData when the ASK does not decode. An upload
+	// ignores a packet of another kind, since the layer routes its asks by kind.
 	ResultStatus TakeAsk(std::span<const uint8> packet, AskOutcome& outcome) {
 		outcome = AskOutcome::ignored;
+		if constexpr (direction == TransferDirection::upload) {
+			if (packet.empty() || packet[0] != AskKindOf(direction)) {
+				return ResultStatus::ok;
+			}
+		}
+
+		if (packet.size() < RequestWire::AskHeader) {
+			return ResultStatus::invalidData;
+		}
+
 		if (packet[9] > Plan::askCount) {
 			return ResultStatus::ok;
 		}
 
 		std::array<RequestWire::PartRange, Plan::askCount> ranges{};
 		RequestWire::AskFields ask{};
-		if (!RequestWire::DecodeAsk(packet, width, ask, ranges)) {
+		if (!RequestWire::DecodeAskOfKind(AskKindOf(direction), packet, width, ask, ranges)) {
 			return ResultStatus::invalidData;
 		}
 
@@ -111,20 +125,28 @@ struct TransferSender {
 	}
 
 
-	// The START of the download. Its part size is the configured one, or the room of the packet when none is configured. The width of the part
-	// number follows from the largest transfer and that part size. Returns the length of the packet; invalidParameter when out has no room.
-	Result<std::size_t> StartPacket(uint16 number, uint8 tag, std::span<uint8> out) {
+	// The part size of an upload or a download: the configured one, or, when none is configured, the room of a packet of room bytes below the
+	// part header of the widest part number. Returns 0 when the room holds no part at all.
+	static uint32 ChosenPartBytes(std::size_t room) {
 		constexpr std::size_t headerBytes = RequestWire::PartHeader + RequestWire::MaxPartWidth;
-		uint32 newPartBytes = Plan::partBytes;
-		if (newPartBytes == 0) {
-			if (out.size() <= headerBytes) {
-				return ResultStatus::invalidParameter;
-			}
-
-			newPartBytes = static_cast<uint32>(std::min<std::size_t>(out.size() - headerBytes, 0xFFFFu));
+		if (Plan::partBytes != 0) {
+			return Plan::partBytes;
 		}
 
-		if (static_cast<std::size_t>(newPartBytes) + headerBytes > out.size()) {
+		if (room <= headerBytes) {
+			return 0;
+		}
+
+		return static_cast<uint32>(std::min<std::size_t>(room - headerBytes, 0xFFFFu));
+	}
+
+
+	// The START of the download. Its part size is the configured one, or the room of the packet when none is configured. The width of the part
+	// number follows from the largest transfer and that part size. Returns the length of the packet; invalidParameter when out has no room.
+	Result<std::size_t> StartPacket(uint16 number, uint8 tag, std::span<uint8> out) requires (direction == TransferDirection::download) {
+		constexpr std::size_t headerBytes = RequestWire::PartHeader + RequestWire::MaxPartWidth;
+		const uint32 newPartBytes = ChosenPartBytes(out.size());
+		if (newPartBytes == 0 || static_cast<std::size_t>(newPartBytes) + headerBytes > out.size()) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -148,8 +170,34 @@ struct TransferSender {
 	}
 
 
+	// The START tail of an upload request, filled into out: the size, the part size, the width and the data tag of the source. The part size is
+	// the configured one, or the room of an UPLOAD PART of largestPacket bytes when none is configured. The request's number and tag come first,
+	// so the tail carries none. Returns the length of the tail, or invalidParameter when out has no room for it.
+	Result<std::size_t> TailPacket(std::span<uint8> out, std::size_t largestPacket) requires (direction == TransferDirection::upload) {
+		const uint32 newPartBytes = ChosenPartBytes(largestPacket);
+		if (newPartBytes == 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		const uint8 newWidth = RequestWire::PartWidthFor(PartCount(Plan::maxTransferBytes, newPartBytes) - 1);
+		RequestWire::StartFields start{};
+		start.size = size;
+		start.partBytes = static_cast<uint16>(newPartBytes);
+		start.width = newWidth;
+		start.dataTag = source->Tag();
+		std::size_t length = RequestWire::EncodeUploadTail(start, out);
+		if (length == 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		partBytes = newPartBytes;
+		width = newWidth;
+		return length;
+	}
+
+
 	// The part at the head of the queue, read from the source into the packet. A busy source keeps the range for the next call. Another read
-	// error ends the download at the next Process. The host marks the packet as not acknowledged.
+	// error ends the transfer at the next Process. The host marks the packet as not acknowledged.
 	Result<std::size_t> PartPacket(uint16 number, uint8 tag, std::span<uint8> out) {
 		const std::size_t header = RequestWire::PartHeader + width;
 		const uint32 first = asks[0].first;
@@ -173,7 +221,7 @@ struct TransferSender {
 		part.number = number;
 		part.tag = tag;
 		part.index = first;
-		std::size_t length = RequestWire::EncodePart(part, out.subspan(header, bytes), width, out);
+		std::size_t length = RequestWire::EncodePartOfKind(PartKindOf(direction), part, out.subspan(header, bytes), width, out);
 		if (length == 0) {
 			return ResultStatus::invalidParameter;
 		}
@@ -196,6 +244,56 @@ struct TransferSender {
 	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called.
 	static uint32 PartCount(uint32 size, uint32 partBytes) {
 		return static_cast<uint32>((static_cast<uint64>(size) + partBytes - 1) / partBytes);
+	}
+};
+
+
+// The entry of an upload of a requester: the sender of one transfer, kept by the layer for each transfer it runs. A claimed entry is bound to
+// the slot of its request once the request is open, and it is freed when the request closes. ending is set by the ask that says done; the END
+// goes out once after it, and endSent records that it went.
+template<typename Plan>
+struct UploadEntry {
+	// The slot the entry is bound to. A claimed entry whose request is not bound yet holds noSlot, which no request slot has.
+	static constexpr uint8 noSlot = 0xFF;
+
+	TransferSender<Plan, TransferDirection::upload> sender{};
+	// The START tail of the request of the upload, filled when the upload is claimed: the request's send copies it after the user body.
+	std::array<uint8, RequestWire::UploadTailSize> tail{};
+	std::size_t tailLength = 0;
+	uint8 slot = noSlot;
+	bool claimed = false;
+	bool ending = false;
+	bool endSent = false;
+
+
+	// Takes the entry for an upload of source. Nothing is bound until the request's slot is.
+	void Claim(ISource& source) {
+		claimed = true;
+		slot = noSlot;
+		ending = false;
+		endSent = false;
+		sender.Begin(source, RequestWire::CodeOk);
+	}
+
+
+	// Binds the entry to the slot of its request, and takes the binding back when the request cannot be sent.
+	void Bind(uint8 slotIndex) {
+		slot = slotIndex;
+	}
+
+
+	void Unbind() {
+		slot = noSlot;
+	}
+
+
+	// Frees the entry: its request has closed, so its source is not read any more.
+	void Release() {
+		claimed = false;
+		slot = noSlot;
+		ending = false;
+		endSent = false;
+		sender.Release();
 	}
 };
 
