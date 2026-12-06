@@ -76,6 +76,11 @@ public:
 	};
 
 
+private:
+	// The wakeup pins this port armed, as EWUP bits of PWR_CSR. Deinitialization() disables these pins and no others.
+	uint32 enabledWakeupMask = 0;
+
+
 public:
 	PowerAdapterF4() = default;
 
@@ -156,6 +161,7 @@ public:
 
 		// EWUP arms the pin for Standby only. The pin wakes Stop only through its EXTI line, which the BSP sets up.
 		SET_BIT(powerHandle->CSR, wakeupBit);
+		enabledWakeupMask |= wakeupBit;
 
 		return ResultStatus::ok;
 	}
@@ -176,6 +182,7 @@ public:
 		}
 
 		CLEAR_BIT(powerHandle->CSR, wakeupBit);
+		enabledWakeupMask &= ~wakeupBit;
 
 		return ResultStatus::ok;
 	}
@@ -348,7 +355,7 @@ public:
 	}
 
 
-	// Turns off what this adapter switched on: the voltage monitor with its EXTI line, and the wakeup pins it armed. The clock
+	// Turns off what this adapter switched on: the voltage monitor with its EXTI line, and the wakeup pins it armed. A pin the BSP set stays on. The clock
 	// tree, the voltage scaling and the backup-domain access are left as they are, because LL_PWR_DeInit would reset them and
 	// the clock tree depends on them. The BSP's afterPeripheryDeinitialization stays with the PWR clock and the NVIC line.
 	virtual ResultStatus Deinitialization() override {
@@ -357,27 +364,20 @@ public:
 			return status;
 		}
 
+		// Without the PWR clock the register writes are lost, so the call must not report success.
+		if (!IsPwrClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
 		status = DisableVoltageMonitor();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = DisableWakeupPin(WakeupPin::WKUP1);
-		if (status != ResultStatus::ok) {
-			return status;
+		if (enabledWakeupMask != 0) {
+			CLEAR_BIT(powerHandle->CSR, enabledWakeupMask);
+			enabledWakeupMask = 0;
 		}
-#if defined(PWR_CSR_EWUP2)
-		status = DisableWakeupPin(WakeupPin::WKUP2);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-#endif
-#if defined(PWR_CSR_EWUP3)
-		status = DisableWakeupPin(WakeupPin::WKUP3);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-#endif
 
 		peripheryState = PeripheryState::deinitialized;
 		return AfterDeinitialization();
