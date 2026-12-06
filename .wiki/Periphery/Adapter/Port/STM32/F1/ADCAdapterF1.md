@@ -50,6 +50,8 @@ The asynchronous read has the same size rule: a size below one result returns `i
 
 ### Regular group by DMA
 
+The DMA path exists only with `#define VHAL_STM32_F1_DMA`. Without it the adapter has no `SetDMA()` override and no DMA code, and the interrupt read is the only asynchronous read.
+
 With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` reads the regular data register into the buffer with the DMA, and the end-of-conversion interrupt stays off. The DMA is checked first. `ADC1` takes the request of DMA1 channel 1, and `ADC3` the request of DMA2 channel 5 (RM0008 13.3.7, Tables 78 and 79). `ADC2` has no DMA request (RM0008 11.8), so a DMA set on it returns `notSupported`. The DMA must move peripheral-to-memory with a fixed peripheral address, and its item is a halfword.
 
 The F1 has no DDS bit and no overrun flag (RM0008 11.12.1 and 11.12.3). The request is CR2.DMA, set at each start, and a normal DMA clears it at its transfer complete, so the next start begins clean; a circular DMA keeps it. A complete transfer calls `onInterrupt(Irq::Conversion, 0)` once. A DMA error calls `onError(Error::Overrun)`, because the data did not reach memory. `AbortRegular()` stops the DMA and clears CR2.DMA.

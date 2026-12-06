@@ -1,6 +1,6 @@
 # ADCAdapterG4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. The adapter is `ADCAdapter<ADC_TypeDef, DMAAdapterG4>`, so a DMA can serve the regular group. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
+The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. With `#define VHAL_STM32_G4_DMA` the adapter is `ADCAdapter<ADC_TypeDef, ADMA>`, so a DMA can serve the regular group. Without that define it is `ADCAdapter<ADC_TypeDef>`: it has no `SetDMA()` and no DMA code, and the reads still clear the ADC's DMA request bits. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
 
 Header: `#include <Adapter/Port/STM32/G4/ADCAdapterG4.h>`
 
