@@ -55,6 +55,7 @@ namespace VubBoard {
 	void PrintUsage() {
 		std::fprintf(stderr,
 			"usage: vubcheck --link uart|cdc|bulk|hid [--port COMn] [--count N] [--seed N] [--loss K] [--inflight N] [--timeout S] [--requests]\n"
+			"       vubcheck --link uart|cdc [--port COMn] [--loss K] [--timeout S] --download N | --upload N\n"
 			"  Every number is decimal digits only: no sign, no space, no other text.\n"
 			"  --link     the link of the board: uart (USART1 on COM3, COBS and CRC-16/MODBUS), cdc (the USB serial port, COBS),\n"
 			"             bulk (the vendor bulk interface, by its interface GUID, LengthPrefix<2>), hid (the vendor HID interface, by\n"
@@ -70,7 +71,11 @@ namespace VubBoard {
 			"  --requests the requests check instead of the echo check: random requests of the actuator demo, each final counted\n"
 			"             once, the replies compared, the interims checked in order, sweeps cancelled at three points, the device's\n"
 			"             events and pings checked, and the device's counters compared at the end.\n"
-			"             Only uart and cdc have the requests on the board (VHAL_VUB_MODE=Requests)\n");
+			"             Only uart and cdc have the requests on the board (VHAL_VUB_MODE=Requests)\n"
+			"  --download N  downloads N bytes (1 to 16777216) of the device's pattern into a file in the temporary folder, and checks\n"
+			"             every byte of the file. The file is removed. Not with --requests, and only uart and cdc\n"
+			"  --upload N    uploads N bytes of the pattern, which the device checks. Not with --requests, and only uart and cdc\n"
+			"             --download and --upload are one transfer each, and print the bytes, the time, the rate and the result\n");
 	}
 
 
@@ -107,6 +112,11 @@ namespace VubBoard {
 				}
 			} else if (argument == "--requests") {
 				options.requests = true;
+			} else if ((argument == "--download" || argument == "--upload") && hasValue && options.transfer == TransferMode::none) {
+				options.transfer = argument == "--download" ? TransferMode::download : TransferMode::upload;
+				if (!ParseDecimalInto(argv[++index], MaxTransferBytes, options.transferBytes) || options.transferBytes == 0) {
+					return false;
+				}
 			} else {
 				return false;
 			}
@@ -114,6 +124,11 @@ namespace VubBoard {
 
 		bool knownLink = options.link == "uart" || options.link == "cdc" || options.link == "bulk" || options.link == "hid";
 		if (!knownLink || options.count == 0 || options.inflight == 0 || options.timeoutSeconds == 0) {
+			return false;
+		}
+
+		// A transfer is a requests-mode run of its own: it is not the requests check, and only uart and cdc have the requests on the board.
+		if (options.transfer != TransferMode::none && (options.requests || options.link == "bulk" || options.link == "hid")) {
 			return false;
 		}
 
@@ -151,9 +166,11 @@ int main(int argc, char** argv) {
 			return 2;
 		}
 
+		// A transfer runs over the requests layer as the requests check does, so it takes the requests chain.
+		bool requestsChain = options.requests || options.transfer != TransferMode::none;
 		if (options.link == "uart") {
 			UartLinkType link(serial);
-			if (options.requests) {
+			if (requestsChain) {
 				UartRequestsChain stack(link);
 				return RunRequestsOf(stack, link, options);
 			}
@@ -163,7 +180,7 @@ int main(int argc, char** argv) {
 		}
 
 		CdcLinkType link(serial);
-		if (options.requests) {
+		if (requestsChain) {
 			CdcRequestsChain stack(link);
 			return RunRequestsOf(stack, link, options);
 		}

@@ -3,6 +3,7 @@
 #include "EchoCheck.h"
 #include "Pacing.h"
 #include "RequestCheck.h"
+#include "TransferCheck.h"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,8 @@ namespace VubBoard {
 		std::size_t timeoutSeconds = 120;
 		std::size_t inflight = 4;
 		bool requests = false;
+		TransferMode transfer = TransferMode::none;
+		std::uint64_t transferBytes = 0;
 	};
 
 
@@ -126,13 +129,18 @@ namespace VubBoard {
 	}
 
 
-	// The requests check of the options, with the seed the echo check uses: the given one, or one from the random device.
+	// The requests check of the options, with the seed the echo check uses: the given one, or one from the random device. A transfer given in
+	// the options runs instead of the check (--download or --upload), over the same requests layer.
 	template<typename StackType, typename LinkType>
 	int RunRequestsOf(StackType& stack, LinkType& link, const Options& options) {
 		std::random_device device;
 		uint32 seed = options.seedGiven ? options.seed : device();
 		uint16 session = static_cast<uint16>(device());
 		stack.template Find<VUB::Reliable>().SetSession(session);
+		if (options.transfer != TransferMode::none) {
+			return RunTransfer(stack, link, options.link.c_str(), options.transfer, options.transferBytes, options.loss, options.timeoutSeconds);
+		}
+
 		return RunRequests(stack, link, options.link.c_str(), options.count, options.inflight, options.loss, options.timeoutSeconds, seed);
 	}
 }
