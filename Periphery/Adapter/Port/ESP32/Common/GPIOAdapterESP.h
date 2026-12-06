@@ -39,6 +39,30 @@ public:
 	}
 
 
+	// Gives the pin back to the state that gpio_reset_pin() documents (esp_driver_gpio/include/driver/gpio.h): the GPIO function
+	// with input and output disabled, the interrupt off, and the pull-up on for an output-capable pad. The pull-up is the one
+	// pull the driver turns on, so the pin does not float. gpio_reset_pin() acts on this pin only. It also clears the system
+	// reservation of the pin (esp_gpio_revoke in esp_hw_support/esp_gpio_reserve.c). The interrupt handler is detached only after
+	// the reset succeeds, so a failed call leaves the adapter as it was. The ISR service is process-wide and stays installed.
+	// The destructor only detaches the interrupt handler, so the driver never calls a destroyed adapter. It does not reset the pin:
+	// AlternateInit() and AnalogInit() build a temporary adapter that must keep its pin.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (gpio_reset_pin(static_cast<gpio_num_t>(pin)) != ESP_OK) {
+			return ResultStatus::error;
+		}
+
+		DetachInterrupt();
+		outputState = false;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 protected:
 	virtual inline bool GetPinState() override {
 		return static_cast<bool>(gpio_get_level(static_cast<gpio_num_t>(pin)));

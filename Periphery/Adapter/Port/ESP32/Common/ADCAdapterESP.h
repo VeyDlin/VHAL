@@ -44,9 +44,8 @@ public:
 		: unit(adcUnit) { }
 
 	~ADCAdapterESP() {
-		DeleteCalibrations();
-		if (unitHandle) {
-			adc_oneshot_del_unit(unitHandle);
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
 		}
 	}
 
@@ -116,6 +115,24 @@ public:
 	}
 
 
+	// Deletes the calibration handles, then the oneshot unit. A failed unit delete returns error and keeps the unit handle, so a
+	// second call deletes it. The calibration handles are already gone by then, and Calibration() creates them again.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	void SetAttenuation(AttenuationOption val) {
 		attenuation = static_cast<adc_atten_t>(val.Get());
 	}
@@ -143,6 +160,9 @@ public:
 
 
 	Result<uint32> RawToVoltage(uint32 raw, uint8 rank = 1) {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!IsRankConfigured(rank)) {
 			return ResultStatus::outOfRange;
 		}
@@ -172,15 +192,9 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
-		DeleteCalibrations();
-		for (uint8 i = 0; i < maxRegularChannels; i++) {
-			regularChannels[i] = {};
-		}
-		regularCount = 0;
-
-		if (unitHandle) {
-			adc_oneshot_del_unit(unitHandle);
-			unitHandle = nullptr;
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		adc_oneshot_unit_init_cfg_t init_config = {};
@@ -195,12 +209,12 @@ protected:
 	}
 
 
-	ResultStatus RegularInitialization(uint8 rankLength) override {
+	ResultStatus RegularInitialization(uint8) override {
 		return ResultStatus::ok;
 	}
 
 
-	ResultStatus InjectedInitialization(uint8 rankLength) override {
+	ResultStatus InjectedInitialization(uint8) override {
 		return ResultStatus::notSupported;
 	}
 
@@ -231,12 +245,15 @@ protected:
 	}
 
 
-	Result<uint32> SetInjectedChannel(const InjecteChannel &channel, uint8 rank) override {
+	Result<uint32> SetInjectedChannel(const InjecteChannel &, uint8) override {
 		return ResultStatus::notSupported;
 	}
 
 
 	ResultStatus ReadByteArray(uint8 *buffer, uint16 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		uint8 resBytes = GetResolutionByte();
 		uint16 count = size / resBytes;
 
@@ -261,7 +278,10 @@ protected:
 	}
 
 
-	ResultStatus ReadByteArrayAsync(uint8 *buffer, uint16 size) override {
+	ResultStatus ReadByteArrayAsync(uint8 *, uint16) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
@@ -296,5 +316,26 @@ private:
 		for (uint8 i = 0; i < maxRegularChannels; i++) {
 			DeleteCalibration(regularChannels[i]);
 		}
+	}
+
+
+	// The release that Deinitialization() and Initialization() share: the calibration handles, then the oneshot unit. The channel
+	// table is cleared only once the unit is gone, so a failed call leaves the configuration in place.
+	ResultStatus ReleaseHandles() {
+		DeleteCalibrations();
+
+		if (unitHandle) {
+			if (adc_oneshot_del_unit(unitHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			unitHandle = nullptr;
+		}
+
+		for (uint8 i = 0; i < maxRegularChannels; i++) {
+			regularChannels[i] = {};
+		}
+		regularCount = 0;
+
+		return ResultStatus::ok;
 	}
 };

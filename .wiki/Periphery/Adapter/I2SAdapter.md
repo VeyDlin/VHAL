@@ -248,6 +248,10 @@ if (mic.Receive(samples, 256) == ResultStatus::ok) {
 }
 ```
 
+### Deinitialization on ESP32
+
+`Deinitialization()` disables each channel this adapter enabled and deletes it, the transmit channel first and then the receive channel. A channel that `StopTransmit()` or `StopReceive()` already disabled is not disabled again, because `i2s_channel_disable()` returns `ESP_ERR_INVALID_STATE` for a disabled channel. The driver also refuses `i2s_del_channel()` on an enabled channel (`components/esp_driver_i2s/i2s_common.c`), so the disable comes first. A failed disable or delete returns `error` and keeps the handle it has not released, and a second call finishes the work. Every transfer and stop operation returns `noInit` until the next successful `SetParameters()`, which creates and enables the channels again. The destructor calls `Deinitialization()` only for an initialized adapter.
+
 ## STM32 Ports
 
 `AI2S` is `I2SAdapterF4`, `I2SAdapterG0` or `I2SAdapterG4` (`Periphery/Adapter/Port/STM32/<family>/I2SAdapter<family>.h`). `HandleType` is `SPI_TypeDef`: the SPI block in I2S mode.
