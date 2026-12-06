@@ -56,14 +56,15 @@ private:
 	static constexpr uint8 RdpLevel0 = static_cast<uint8>(RDP_KEY);
 	static constexpr uint8 RdpLevel1 = 0x00;
 
-#if defined(STM32F101x6) || defined(STM32F102x6) || defined(STM32F103x6) || defined(STM32F101xB) || defined(STM32F102xB) || defined(STM32F103xB)
-	// Low and medium density: 1 KB pages (RM0008 tables 4 and 5).
+// The page size per device macro is the vendor's own table: FLASH_PAGE_SIZE in stm32f1xx_hal_flash_ex.h.
+#if defined(STM32F101x6) || defined(STM32F102x6) || defined(STM32F103x6) || defined(STM32F100xB) || defined(STM32F101xB) || defined(STM32F102xB) || defined(STM32F103xB)
+	// Low and medium density, the value line included: 1 KB pages.
 	static constexpr uint32 PageSize = 1024;
-#elif defined(STM32F101xE) || defined(STM32F101xG) || defined(STM32F103xE) || defined(STM32F103xG) || defined(STM32F105xC) || defined(STM32F107xC)
-	// High density, XL density and connectivity line: 2 KB pages (RM0008 tables 6, 7 and 8).
+#elif defined(STM32F100xE) || defined(STM32F101xE) || defined(STM32F101xG) || defined(STM32F103xE) || defined(STM32F103xG) || defined(STM32F105xC) || defined(STM32F107xC)
+	// High density (the value line included), XL density and connectivity line: 2 KB pages.
 	static constexpr uint32 PageSize = 2048;
 #else
-#error "FLASHAdapterF1 needs the device macro of an STM32F1 density (STM32F101x6 to STM32F107xC) to know its page size"
+#error "FLASHAdapterF1 needs the device macro of an STM32F1 part (STM32F100xB to STM32F107xC) to know its page size"
 #endif
 
 #if defined(FLASH_SR2_BSY)
