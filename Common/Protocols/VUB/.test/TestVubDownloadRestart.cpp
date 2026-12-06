@@ -131,6 +131,9 @@ RestartRun RunRestart(uint32 seed) {
 	ModelLine devToRx(session + 2, 0, dupPercent, maxDelayMs, false);
 	RestartableOf<RestartDevice> device;
 	device.emplace();
+	// The ticket a previous seed held belongs to a device that was destroyed when that run returned: it is forgotten before this run.
+	heldRestartTicket = RestartTicket{};
+	restartReadHeld = false;
 	RestartReceiver receiver{};
 	Outbox devOutbox(&devToRx, &SendIntoLine, nullptr, nullptr);
 	Outbox rxOutbox(&rxToDev, &SendIntoLine, nullptr, nullptr);
