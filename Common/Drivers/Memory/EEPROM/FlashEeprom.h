@@ -1,5 +1,5 @@
 #pragma once
-#include <Drivers/Memory/FlashLog/FlashLog.h>
+#include <Drivers/Memory/FlashLog/FlashGroupLog.h>
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Drivers/Memory/RawFlash/IRawFlash.h>
 #include <Utilities/CompileTime/Require.h>
@@ -11,13 +11,13 @@
 #include <span>
 
 
-// A byte-addressed EEPROM of Capacity bytes, emulated over a FlashLog on an IRawFlash. It is for the parts without an EEPROM, such as
+// A byte-addressed EEPROM of Capacity bytes, emulated over a FlashGroupLog on an IRawFlash. It is for the parts without an EEPROM, such as
 // the internal flash of the F4, G0 and G4 families, and it is an IRandomAccessMemory, so Record<T> and every other user of the
 // contract work on it unchanged.
 //
 // The device is cut into chunks of ChunkSize bytes, and the key of a chunk is its index. A write that covers part of a chunk merges
 // it with the chunk's current content, so a chunk is always whole in the log. A chunk that was never written reads as 0xFF, as an
-// erased EEPROM does. A write is cut into groups of whole chunks, and each group is one FlashLog::WriteGroup. So after a power cut the
+// erased EEPROM does. A write is cut into groups of whole chunks, and each group is one FlashGroupLog::WriteGroup. So after a power cut the
 // chunks of a group read all old or all new. A write of up to GetAtomicBytes() bytes is one group at any address, so it is atomic. A
 // longer write is cut into groups of g chunks, each of them atomic.
 //
@@ -43,7 +43,7 @@ namespace EEPROM {
 		Require<"FlashEeprom: ChunkSize is outside 4 to 64 bytes">(ChunkSize >= 4 && ChunkSize <= 64);
 		Require<"FlashEeprom: Capacity is not a whole number of chunks">(ChunkSize == 0 || Capacity % ChunkSize == 0);
 		Require<"FlashEeprom: the chunk count is more than the keys the log takes">(
-			ChunkSize == 0 || Capacity / ChunkSize <= static_cast<uint32>(FlashLog<1, true>::FirstReservedKey));
+			ChunkSize == 0 || Capacity / ChunkSize <= static_cast<uint32>(FlashGroupLog<1>::FirstReservedKey));
 		return true;
 	}
 
@@ -56,9 +56,9 @@ namespace EEPROM {
 		static constexpr uint32 mirrorBytes = lookup == Lookup::mirror ? Capacity : 0;
 		using Chunk = std::array<uint8, ChunkSize>;
 		using MirrorStorage = std::array<uint8, mirrorBytes>;
-		using GroupItem = typename FlashLog<ChunkSize, true>::GroupItem;
+		using GroupItem = typename FlashGroupLog<ChunkSize>::GroupItem;
 
-		FlashLog<ChunkSize, true> log;
+		FlashGroupLog<ChunkSize> log;
 		bool ready = false;
 		uint32 groupChunks = 0;
 		[[no_unique_address]] MirrorStorage mirror{};
@@ -196,15 +196,15 @@ namespace EEPROM {
 
 
 	private:
-		// Sizes the groups from the unit layout of FlashLog. The live chunks take chunkCount records of a unit, so a group has the records
+		// Sizes the groups from the unit layout of FlashGroupLog. The live chunks take chunkCount records of a unit, so a group has the records
 		// that are left. Init returns outOfMemory when not even one record is left.
 		ResultStatus CheckFit(const RawFlashGeometry& geometry) {
 			if (geometry.eraseSize == 0 || geometry.writeUnit == 0) {
 				return ResultStatus::invalidParameter;
 			}
 
-			uint32 room = FlashLog<ChunkSize, true>::UnitRoom(geometry);
-			uint32 record = FlashLog<ChunkSize, true>::RecordBytes(ChunkSize, geometry.writeUnit);
+			uint32 room = FlashGroupLog<ChunkSize>::UnitRoom(geometry);
+			uint32 record = FlashGroupLog<ChunkSize>::RecordBytes(ChunkSize, geometry.writeUnit);
 			uint32 records = room / record;
 
 			if (records < chunkCount + 1) {

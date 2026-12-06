@@ -1,6 +1,6 @@
 # Flash EEPROM
 
-A byte-addressed EEPROM emulated over the [flash log](../FlashLog/README.md) on an `IRawFlash`. It is for the parts with no EEPROM of their own, such as the internal flash of the F4, G0 and G4 families. It is an `IRandomAccessMemory`, so `Record<T>`, `BumpAllocator` and every other user of the contract work on it unchanged.
+A byte-addressed EEPROM emulated over the [flash group log](../FlashLog/FlashGroupLog.md) on an `IRawFlash`. It is for the parts with no EEPROM of their own, such as the internal flash of the F4, G0 and G4 families. It is an `IRandomAccessMemory`, so `Record<T>`, `BumpAllocator` and every other user of the contract work on it unchanged.
 
 Header:
 
@@ -56,7 +56,7 @@ The group size `g` is the records one unit holds after the live set: `g = (unit 
 
 ## Power cuts
 
-A write is cut into groups of whole chunks, and each group is one `FlashLog::WriteGroup`. After a power cut and a reboot that runs `Init`, the chunks of a group read all old or all new. A write of up to `GetAtomicBytes()` bytes is one group wherever it starts, so it is atomic: a `Record<T>` of that size reads the old value or the new one after a cut, never a mix, whatever its address.
+A write is cut into groups of whole chunks, and each group is one `FlashGroupLog::WriteGroup`. After a power cut and a reboot that runs `Init`, the chunks of a group read all old or all new. A write of up to `GetAtomicBytes()` bytes is one group wherever it starts, so it is atomic: a `Record<T>` of that size reads the old value or the new one after a cut, never a mix, whatever its address.
 
 A longer write is cut into groups of `g` chunks, and each group is atomic. A cut between two groups leaves the earlier groups new and the later ones old, so only the groups are atomic, not the whole write.
 
@@ -84,12 +84,12 @@ For the F411 sector of 16 KB as `U`, write unit 1, and a 1 KB device:
 
 On a G0 or G4 with write unit 8, a 4-byte chunk is padded to a 16-byte record, so the same 1 KB device costs 21.4 flash bytes per 4-byte write and 0.334 erases per KB written. The other two rows do not change, since their records are already a multiple of 8.
 
-A write that compacts blocks for one erase of the unit, then for one program and one read-back for each live record, and the copy-complete record. The reads of the copy grow with the square of the record count of the unit, as the [flash log](../FlashLog/README.md#costs) page explains. On a single-bank part the erase stalls every fetch from flash, so keep writes out of interrupt context.
+A write that compacts blocks for one erase of the unit, then for one program and one read-back for each live record, and the copy-complete record. The reads of the copy grow with the square of the record count of the unit, as the [flash group log](../FlashLog/FlashGroupLog.md#costs) page explains. On a single-bank part the erase stalls every fetch from flash, so keep writes out of interrupt context.
 
-The code size, measured at -Os on top of the flash log over the internal flash with the stub adapter of the size probe, is 1336 bytes of text on a Cortex-M4 and 1360 on a Cortex-M0+ for `scan`, and 1280 and 1380 for `mirror`. `scan` keeps no RAM. `mirror` keeps `Capacity` bytes of RAM, in the object.
+The code size, measured at -Os on top of the flash group log over the internal flash with the stub adapter of the size probe, is 1336 bytes of text on a Cortex-M4 and 1360 on a Cortex-M0+ for `scan`, and 1280 and 1380 for `mirror`. `scan` keeps no RAM. `mirror` keeps `Capacity` bytes of RAM, in the object.
 
 About 390 bytes of the `scan` text on a Cortex-M4 is the layout walk of `Init`, which refuses a foreign log. The walk is kept, because the refusal is part of `Init`. Merging the first and last chunk on every write would save about 100 bytes more, but it would make a full-chunk overwrite read the old chunk, so a damaged old record would fail a write that does not need it; that was rejected. The rows are differences of two probes that call different log operations, so they are approximate.
 
 ## Layers
 
-`FlashEeprom` is a `FlashLog<ChunkSize>` on an `IRawFlash`. The log is the one of the [flash log](../FlashLog/README.md) page, so the rules for the write unit, the rewrite rule and the erase unit are the log's.
+`FlashEeprom` is a `FlashGroupLog<ChunkSize>` on an `IRawFlash`. The log is the one of the [flash group log](../FlashLog/FlashGroupLog.md) page, so the rules for the write unit, the rewrite rule and the erase unit are the log's.

@@ -1,13 +1,12 @@
-#include <Drivers/Memory/FlashLog/FlashLog.h>
+#include <Drivers/Memory/FlashLog/FlashGroupLog.h>
 #include <Drivers/Memory/RawFlash/InternalFlash.h>
 #include <Utilities/DataTypes.h>
 #include <cstddef>
 #include <span>
 #include "SizeAdapter.h"
 
-// The flash log with group writes on, over the MCU flash: the internal flash as an IRawFlash over a region of 64 KB, and a log of 32-byte
-// payloads on it. The program calls Init, Write, WriteGroup, Read and Remove, so the code of each is linked. The adapter is a stub, and
-// no program is run.
+// The group flash log over the MCU flash: the internal flash as an IRawFlash over a region of 64 KB, and a log of 32-byte payloads on it.
+// The program calls Init, Write, WriteGroup, Read and Remove, so the code of each is linked. The adapter is a stub, and no program is run.
 
 
 uint64 SizeRun(const uint8* data, std::size_t length) {
@@ -19,16 +18,16 @@ uint64 SizeRun(const uint8* data, std::size_t length) {
 
 	uint64 sum = static_cast<uint64>(part.Init(adapter, region, 0x08000000UL, 0x45670123UL, 0xCDEF89ABUL)) + length;
 
-	FlashLog<32, true> log;
+	FlashGroupLog<32> log;
 	sum += static_cast<uint64>(log.Init(part));
 
 	std::span<const uint8> payload(data, 16);
 	sum += static_cast<uint64>(log.Write(7, payload));
 
-	FlashLog<32, true>::GroupItem item;
+	FlashGroupLog<32>::GroupItem item;
 	item.key = 8;
 	item.payload = payload;
-	auto group = [&item](uint32 index) -> FlashLog<32, true>::GroupItem {
+	auto group = [&item](uint32 index) -> FlashGroupLog<32>::GroupItem {
 		(void)index;
 		return item;
 	};

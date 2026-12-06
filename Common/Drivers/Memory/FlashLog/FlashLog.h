@@ -18,10 +18,10 @@ constexpr bool FlashLogPayloadChecked() {
 }
 
 
-// An append-only log of records (key, payload) over the erase units of an IRawFlash. The latest committed record of a key wins, and a
+// An append-only log of records (key, payload) over the erase units of an IRawFlash. The latest valid record of a key wins, and a
 // remove is a record of length 0. The store is power-safe: after a power cut at any byte, and a reboot that runs Init, each key reads
-// its old value or its new one. A record is committed only when its marker and its CRC hold, and a unit becomes the active one only
-// after its copy of the live records is complete.
+// its old value or its new one. A record is valid only when its marker and its CRC hold, and a unit becomes the active one only after
+// its copy of the live records is complete.
 //
 // The log covers the whole part: its capacity is split into erase units of geometry.eraseSize, and at least two are needed. The
 // address unit must be one byte (NOR-shaped parts). The write unit is a power of two up to 16, and it divides the erase unit and the
@@ -30,46 +30,30 @@ constexpr bool FlashLogPayloadChecked() {
 //
 // Unit layout: a header of the first write unit or of 8 bytes, whichever is larger. The header is a magic byte, a format version, a
 // 32-bit sequence number and a CRC-16 of the first six bytes. Records follow it. A record is a 16-bit key, a 16-bit length, a CRC-16
-// of the key, the length and the payload, a 16-bit marker, then the payload, padded to the write unit. A unit whose copy is complete
-// ends with a copy-complete record (a reserved key, length 0). Compaction writes it last.
+// of the key, the length and the payload, and the marker 0xA55A, then the payload, padded to the write unit. A unit whose copy is
+// complete ends with a copy-complete record (a reserved key, length 0). Compaction writes it last.
 //
-// Groups: WriteGroup writes several records as one. Every record of a group but the last has the member marker, and the last has the
-// commit marker. A group is committed when its last record holds and no record of it is damaged, so a power cut in the middle of a
-// group leaves none of its records visible. A single Write is a group of one, and its bytes are those of a commit record.
-//
-// The template parameter Groups turns group writes on. With Groups off, WriteGroup is not offered, a record with the member marker reads
-// as broken, and the log writes and reads single records only. The member marker and the group loop of the readers are compiled out.
-//
-// Compaction erases the next unit in turn, writes its header with the next sequence number, copies the latest committed record of each
+// Compaction erases the next unit in turn, writes its header with the next sequence number, copies the latest valid record of each
 // live key, and writes the copy-complete record. The old unit stays complete until then. Init finds the valid unit with the highest
 // sequence. If that unit is complete it is the active one. If not, the copy did not finish, so Init erases it and copies again from the
 // newest complete unit.
 //
-// A record that fails its CRC drops the group it belongs to. A header that is neither erased nor a record of this format stops the scan
-// of its unit, and the next write compacts first. A group that is still open at the erased space of its unit is torn, and the next write
-// compacts first too. Remove writes a tombstone (length 0).
+// A record that fails its CRC is skipped, and the scan goes on after it. A header that is neither erased nor a record of this format
+// stops the scan of its unit, and the next write compacts first. Remove writes a tombstone (length 0).
 //
 // Context: thread context only, like every IRawFlash. Every operation may block for the part's waits: a write that compacts erases one
 // unit, and then copies the live records, so its blocking time is the erase, plus the copies, plus the read-back of each record.
-template<uint32 MaxPayload, bool Groups = false>
+template<uint32 MaxPayload>
 class FlashLog {
 public:
-	// The keys from this one up are reserved for the log. Write, WriteGroup, Read and Remove refuse them.
+	// The keys from this one up are reserved for the log. Write, Read and Remove refuse them.
 	static constexpr uint16 FirstReservedKey = 0xFFF0;
-
-
-	// One record of a group: its key, and its payload. The payload must stay valid until the WriteGroup call that takes it returns.
-	struct GroupItem {
-		uint16 key = 0;
-		std::span<const uint8> payload;
-	};
 
 
 private:
 	static_assert(FlashLogPayloadChecked<MaxPayload>(), "FlashLog: MaxPayload is outside 1 to 65535 bytes");
 	static constexpr uint32 RecordHeaderBytes = 8;
 	static constexpr uint16 RecordMarker = 0xA55A;
-	static constexpr uint16 MemberMarker = 0x5AA5;
 	static constexpr uint16 CopyCompleteKey = 0xFFF0;
 	static constexpr uint8 UnitMagic = 0xA5;
 	static constexpr uint8 UnitVersion = 1;
@@ -83,12 +67,10 @@ private:
 
 	// What a scan finds at an offset of a unit.
 	enum class EntryKind : uint8 {
-		end,             // The erased header of the free space, so the records end here.
-		record,          // A record with the commit marker whose CRC holds. It commits its group.
-		member,          // A record with the member marker whose CRC holds. The group goes on after it.
-		damagedRecord,   // A commit record whose CRC fails. It ends its group, which is then dropped.
-		damagedMember,   // A member record whose CRC fails. Its group is dropped at its commit record.
-		broken           // A header that is neither erased nor a record of this format. The unit is closed here.
+		end,        // The erased header of the free space, so the records end here.
+		valid,      // A record whose marker and CRC hold.
+		damaged,    // A record whose header is sound but whose CRC fails. It is skipped.
+		broken      // A header that is neither erased nor a record of this format. The unit is closed here.
 	};
 
 	// The result of scanning a unit: where its records end, whether the scan stopped at a broken header, and whether its copy
@@ -99,24 +81,12 @@ private:
 		bool complete = false;
 	};
 
-	// One group, as ReadGroup finds it. The group runs from begin to end, its last record is at the end of it, and committed tells
-	// whether the group took effect. For a stop of end or broken, end is the offset of that entry, and the group holds no commit.
-	struct GroupSummary {
-		uint32 begin = 0;
-		uint32 end = 0;
-		EntryKind stop = EntryKind::end;
-		bool committed = false;
-		uint16 key = 0;
-		uint16 length = 0;
-	};
-
 	IRawFlash* flash = nullptr;
 	uint32 unitSize = 0;
 	uint32 unitCount = 0;
 	uint32 writeUnit = 1;
 	uint32 programSize = 0;
 	uint32 headerSize = MinimumHeader;
-	uint32 roomBytes = 0;
 	uint32 activeUnit = 0;
 	uint32 activeSequence = 0;
 	uint32 writePosition = 0;
@@ -126,30 +96,6 @@ private:
 
 
 public:
-	// The bytes of a record of payloadBytes on a write unit: its header, then its payload, padded to the write unit. It is 0 for a write
-	// unit of 0.
-	static uint32 RecordBytes(uint32 payloadBytes, uint32 writeUnit) {
-		if (writeUnit == 0) {
-			return 0;
-		}
-
-		return (RecordHeaderBytes + payloadBytes + writeUnit - 1) / writeUnit * writeUnit;
-	}
-
-
-	// The bytes of an erase unit that records can use: the unit less its header and its copy-complete record. It is 0 when the geometry
-	// has no write unit, or when the header and the copy-complete record do not fit.
-	static uint32 UnitRoom(const RawFlashGeometry& geometry) {
-		if (geometry.writeUnit == 0) {
-			return 0;
-		}
-
-		uint32 header = geometry.writeUnit > MinimumHeader ? geometry.writeUnit : MinimumHeader;
-		uint32 used = header + RecordBytes(0, geometry.writeUnit);
-		return geometry.eraseSize > used ? geometry.eraseSize - used : 0;
-	}
-
-
 	// Attaches the log to a part and recovers it. The part must be initialised. Returns invalidParameter when the geometry does not
 	// suit the log, or when a record of MaxPayload bytes and the copy-complete record do not fit in one erase unit with its header.
 	ResultStatus Init(IRawFlash& part) {
@@ -265,33 +211,15 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		GroupItem item;
-		item.key = key;
-		item.payload = payload;
-
-		auto single = [&item](uint32 index) -> GroupItem {
-			(void)index;
-			return item;
-		};
-
-		return AppendGroup(1, single, false);
-	}
-
-
-	// Writes count records as one group, so that after a power cut either all of them or none is visible. source(index) gives the key and
-	// the payload of record index, and it is called twice for each index, so it must return the same item both times. The group is
-	// written into the active unit whole, or the log compacts first. Returns invalidParameter for a count of 0, a reserved key, or a
-	// payload that is empty or longer than MaxPayload, and filled when the group does not fit in one erase unit. A refused group writes
-	// nothing.
-	template<typename Source>
-	ResultStatus WriteGroup(uint32 count, Source&& source) {
-		static_assert(Groups, "FlashLog: WriteGroup needs FlashLog<MaxPayload, true>");
-
-		if (!ready) {
-			return ResultStatus::noInit;
+		if (key >= FirstReservedKey) {
+			return ResultStatus::invalidParameter;
 		}
 
-		return AppendGroup(count, source, false);
+		if (payload.empty() || payload.size() > MaxPayload) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return Append(key, payload);
 	}
 
 
@@ -311,10 +239,29 @@ public:
 		RecordBuffer buffer{};
 		bool found = false;
 		uint32 foundOffset = 0;
-		uint16 foundLength = 0;
-		ResultStatus status = FindLatest(activeUnit, key, buffer, found, foundOffset, foundLength);
-		if (status != ResultStatus::ok) {
-			return status;
+		uint32 foundLength = 0;
+		uint32 offset = headerSize;
+
+		for (;;) {
+			EntryKind kind = EntryKind::end;
+			uint16 entryKey = 0;
+			uint16 entryLength = 0;
+			ResultStatus status = ReadEntry(activeUnit, offset, buffer, kind, entryKey, entryLength);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (kind == EntryKind::end || kind == EntryKind::broken) {
+				break;
+			}
+
+			if (kind == EntryKind::valid && entryKey == key) {
+				found = true;
+				foundOffset = offset;
+				foundLength = entryLength;
+			}
+
+			offset += PaddedSize(RecordHeaderBytes + entryLength);
 		}
 
 		if (!found || foundLength == 0) {
@@ -329,12 +276,12 @@ public:
 		EntryKind kind = EntryKind::end;
 		uint16 entryKey = 0;
 		uint16 entryLength = 0;
-		status = ReadEntry(activeUnit, foundOffset, buffer, kind, entryKey, entryLength);
+		ResultStatus status = ReadEntry(activeUnit, foundOffset, buffer, kind, entryKey, entryLength);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		if (kind != EntryKind::record && kind != EntryKind::member) {
+		if (kind != EntryKind::valid) {
 			return ResultStatus::crcError;
 		}
 
@@ -352,15 +299,11 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		GroupItem item;
-		item.key = key;
+		if (key >= FirstReservedKey) {
+			return ResultStatus::invalidParameter;
+		}
 
-		auto tombstone = [&item](uint32 index) -> GroupItem {
-			(void)index;
-			return item;
-		};
-
-		return AppendGroup(1, tombstone, true);
+		return Append(key, std::span<const uint8>());
 	}
 
 
@@ -373,35 +316,42 @@ public:
 		}
 
 		RecordBuffer buffer{};
+		uint32 offset = headerSize;
 
-		return VisitCommitted(activeUnit, buffer, [&](uint32 offset, uint16 key, uint16 length) -> ResultStatus {
-			if (length == 0) {
-				return ResultStatus::ok;
-			}
-
-			bool found = false;
-			uint32 latest = 0;
-			uint16 latestLength = 0;
-			ResultStatus status = FindLatest(activeUnit, key, buffer, found, latest, latestLength);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-
-			if (!found || latest != offset) {
-				return ResultStatus::ok;
-			}
-
+		for (;;) {
 			EntryKind kind = EntryKind::end;
-			uint16 entryKey = 0;
-			uint16 entryLength = 0;
-			status = ReadEntry(activeUnit, offset, buffer, kind, entryKey, entryLength);
+			uint16 key = 0;
+			uint16 length = 0;
+			ResultStatus status = ReadEntry(activeUnit, offset, buffer, kind, key, length);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			callback(key, std::span<const uint8>(buffer.data() + RecordHeaderBytes, length));
-			return ResultStatus::ok;
-		});
+			if (kind == EntryKind::end || kind == EntryKind::broken) {
+				break;
+			}
+
+			if (kind == EntryKind::valid && length > 0) {
+				bool superseded = false;
+				status = HasLaterValid(activeUnit, offset + PaddedSize(RecordHeaderBytes + length), key, buffer, superseded);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				if (!superseded) {
+					status = ReadEntry(activeUnit, offset, buffer, kind, key, length);
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+
+					callback(key, std::span<const uint8>(buffer.data() + RecordHeaderBytes, length));
+				}
+			}
+
+			offset += PaddedSize(RecordHeaderBytes + length);
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -506,21 +456,21 @@ private:
 		}
 
 		uint32 header = unit > MinimumHeader ? unit : MinimumHeader;
-		uint32 record = RecordBytes(MaxPayload, unit);
+		uint32 eraseSize = geometry.eraseSize;
+		uint32 record = (RecordHeaderBytes + MaxPayload + unit - 1) / unit * unit;
+		uint32 complete = (RecordHeaderBytes + unit - 1) / unit * unit;
 
 		// The header, the copy-complete record and one record of MaxPayload fit in one erase unit.
-		uint32 room = UnitRoom(geometry);
-		if (header > geometry.eraseSize || room < record) {
+		if (header > eraseSize || static_cast<uint64>(header) + complete + record > eraseSize) {
 			return ResultStatus::invalidParameter;
 		}
 
 		flash = &part;
-		unitSize = geometry.eraseSize;
+		unitSize = eraseSize;
 		unitCount = static_cast<uint32>(units);
 		writeUnit = unit;
 		programSize = geometry.programSize;
 		headerSize = header;
-		roomBytes = room;
 		configured = true;
 		return ResultStatus::ok;
 	}
@@ -643,10 +593,8 @@ private:
 		key = LoadUint16(buffer.data());
 		length = LoadUint16(buffer.data() + 2);
 		uint16 marker = LoadUint16(buffer.data() + 6);
-		bool commit = marker == RecordMarker;
-		bool member = Groups && marker == MemberMarker;
 
-		if ((!commit && !member) || length > MaxPayload || offset + PaddedSize(RecordHeaderBytes + length) > unitSize) {
+		if (marker != RecordMarker || length > MaxPayload || offset + PaddedSize(RecordHeaderBytes + length) > unitSize) {
 			kind = EntryKind::broken;
 			return ResultStatus::ok;
 		}
@@ -658,161 +606,43 @@ private:
 			}
 		}
 
-		bool sound = RecordCrc(buffer.data(), length) == LoadUint16(buffer.data() + 4);
-
-		if (commit) {
-			kind = sound ? EntryKind::record : EntryKind::damagedRecord;
-		} else {
-			kind = sound ? EntryKind::member : EntryKind::damagedMember;
-		}
-
+		kind = RecordCrc(buffer.data(), length) == LoadUint16(buffer.data() + 4) ? EntryKind::valid : EntryKind::damaged;
 		return ResultStatus::ok;
 	}
 
 
-	// Reads the group that starts at offset. The group is its records up to the first commit record. A member record that fails its CRC
-	// makes the group damaged, and a damaged commit record ends it. So the group is committed only when its commit record holds and no
-	// record of it is damaged. An erased header or a broken header ends the scan, and the group then has no commit.
-	ResultStatus ReadGroup(uint32 unit, uint32 offset, RecordBuffer& buffer, GroupSummary& group) {
-		group = GroupSummary{};
-		group.begin = offset;
-		group.end = offset;
-
-		bool damaged = false;
-		uint32 position = offset;
-
-		for (;;) {
-			EntryKind kind = EntryKind::end;
-			uint16 key = 0;
-			uint16 length = 0;
-			ResultStatus status = ReadEntry(unit, position, buffer, kind, key, length);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-
-			if (kind == EntryKind::end || kind == EntryKind::broken) {
-				group.stop = kind;
-				group.end = position;
-				return ResultStatus::ok;
-			}
-
-			position += PaddedSize(RecordHeaderBytes + length);
-
-			if constexpr (Groups) {
-				if (kind == EntryKind::member) {
-					continue;
-				}
-
-				if (kind == EntryKind::damagedMember) {
-					damaged = true;
-					continue;
-				}
-			}
-
-			group.stop = kind;
-			group.end = position;
-			group.key = key;
-			group.length = length;
-			group.committed = kind == EntryKind::record && !damaged;
-			return ResultStatus::ok;
-		}
-	}
-
-
-	// Calls visit(offset, key, length) for each committed record of a unit, in order. A record of a group that is not committed is not
-	// visited. The walk stops at the first status that visit returns other than ok, and returns that status.
-	template<typename Visitor>
-	ResultStatus VisitCommitted(uint32 unit, RecordBuffer& buffer, Visitor&& visit) {
-		uint32 offset = headerSize;
-
-		for (;;) {
-			GroupSummary group;
-			ResultStatus status = ReadGroup(unit, offset, buffer, group);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-
-			if (group.committed) {
-				uint32 position = group.begin;
-
-				while (position < group.end) {
-					EntryKind kind = EntryKind::end;
-					uint16 key = 0;
-					uint16 length = 0;
-					status = ReadEntry(unit, position, buffer, kind, key, length);
-					if (status != ResultStatus::ok) {
-						return status;
-					}
-
-					status = visit(position, key, length);
-					if (status != ResultStatus::ok) {
-						return status;
-					}
-
-					position += PaddedSize(RecordHeaderBytes + length);
-				}
-			}
-
-			if (group.stop == EntryKind::end || group.stop == EntryKind::broken) {
-				return ResultStatus::ok;
-			}
-
-			offset = group.end;
-		}
-	}
-
-
-	// Finds the latest committed record of key in a unit. A tombstone is a committed record too, so found with a length of 0 means the key
-	// was removed. found is false when the unit holds no committed record of key.
-	ResultStatus FindLatest(uint32 unit, uint16 key, RecordBuffer& buffer, bool& found, uint32& foundOffset, uint16& foundLength) {
-		found = false;
-		foundOffset = 0;
-		foundLength = 0;
-
-		return VisitCommitted(unit, buffer, [&](uint32 offset, uint16 entryKey, uint16 length) -> ResultStatus {
-			if (entryKey == key) {
-				found = true;
-				foundOffset = offset;
-				foundLength = length;
-			}
-
-			return ResultStatus::ok;
-		});
-	}
-
-
-	// Scans a unit from its first group to the erased or broken header. The scan of the newest unit tells whether its copy completed, and
-	// where its free space starts. A group that is still open at the erased space is torn, so the unit is closed there.
+	// Scans a unit from its first record to the first erased or broken header. The scan of the newest unit tells whether its copy
+	// completed, and where its free space starts.
 	ResultStatus ScanUnit(uint32 unit, UnitSummary& summary, RecordBuffer& buffer) {
 		summary = UnitSummary{};
 		uint32 offset = headerSize;
 		summary.end = offset;
 
 		for (;;) {
-			GroupSummary group;
-			ResultStatus status = ReadGroup(unit, offset, buffer, group);
+			EntryKind kind = EntryKind::end;
+			uint16 key = 0;
+			uint16 length = 0;
+			ResultStatus status = ReadEntry(unit, offset, buffer, kind, key, length);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			if (group.stop == EntryKind::end) {
-				if (group.end != group.begin) {
-					summary.closed = true;
-				}
-
+			if (kind == EntryKind::end) {
+				summary.end = offset;
 				break;
 			}
 
-			if (group.stop == EntryKind::broken) {
+			if (kind == EntryKind::broken) {
+				summary.end = offset;
 				summary.closed = true;
 				break;
 			}
 
-			if (group.committed && group.key == CopyCompleteKey && group.length == 0) {
+			if (kind == EntryKind::valid && key == CopyCompleteKey && length == 0) {
 				summary.complete = true;
 			}
 
-			offset = group.end;
+			offset += PaddedSize(RecordHeaderBytes + length);
 			summary.end = offset;
 		}
 
@@ -820,15 +650,43 @@ private:
 	}
 
 
-	// Writes a record of key at offset of a unit, with the marker. The payload is already in buffer after the header, and the header is
-	// written here. The record is read back and checked, which surfaces a program error or a torn write.
-	ResultStatus CommitRecord(RecordBuffer& buffer, uint32 unit, uint32 offset, uint16 key, uint32 length, uint16 marker) {
+	// Sets superseded when a valid record of key follows offset in the unit, which makes the record at the earlier offset stale.
+	ResultStatus HasLaterValid(uint32 unit, uint32 from, uint16 key, RecordBuffer& buffer, bool& superseded) {
+		superseded = false;
+		uint32 offset = from;
+
+		for (;;) {
+			EntryKind kind = EntryKind::end;
+			uint16 entryKey = 0;
+			uint16 length = 0;
+			ResultStatus status = ReadEntry(unit, offset, buffer, kind, entryKey, length);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (kind == EntryKind::end || kind == EntryKind::broken) {
+				return ResultStatus::ok;
+			}
+
+			if (kind == EntryKind::valid && entryKey == key) {
+				superseded = true;
+				return ResultStatus::ok;
+			}
+
+			offset += PaddedSize(RecordHeaderBytes + length);
+		}
+	}
+
+
+	// Writes the record of key at offset of a unit. The payload is already in buffer after the header, and the header is written here.
+	// The record is read back and checked, which surfaces a program error or a torn write.
+	ResultStatus CommitRecord(RecordBuffer& buffer, uint32 unit, uint32 offset, uint16 key, uint32 length) {
 		uint32 size = PaddedSize(RecordHeaderBytes + length);
 
 		StoreUint16(buffer.data(), key);
 		StoreUint16(buffer.data() + 2, static_cast<uint16>(length));
 		StoreUint16(buffer.data() + 4, RecordCrc(buffer.data(), length));
-		StoreUint16(buffer.data() + 6, marker);
+		StoreUint16(buffer.data() + 6, RecordMarker);
 
 		for (uint32 index = RecordHeaderBytes + length; index < size; index++) {
 			buffer[index] = 0xFF;
@@ -847,8 +705,7 @@ private:
 			return status;
 		}
 
-		EntryKind expected = marker == RecordMarker ? EntryKind::record : EntryKind::member;
-		if (kind != expected || readKey != key || readLength != length) {
+		if (kind != EntryKind::valid || readKey != key || readLength != length) {
 			return ResultStatus::writeError;
 		}
 
@@ -856,67 +713,34 @@ private:
 	}
 
 
-	// Appends count records to the active unit as one group. A record of a group but the last carries the member marker. The group is
-	// checked whole before anything is written: its records must fit an erase unit, or it is filled. A tombstone (allowTombstone) may have
-	// an empty payload, and a group that is not a tombstone may not.
-	template<typename Source>
-	ResultStatus AppendGroup(uint32 count, Source& source, bool allowTombstone) {
-		if (count == 0) {
-			return ResultStatus::invalidParameter;
-		}
+	// Appends a record of key with payload (empty for a remove) to the active unit. A record that does not fit compacts first.
+	ResultStatus Append(uint16 key, std::span<const uint8> payload) {
+		uint32 length = static_cast<uint32>(payload.size());
+		uint32 size = PaddedSize(RecordHeaderBytes + length);
 
-		uint32 total = 0;
-		for (uint32 index = 0; index < count; index++) {
-			GroupItem item = source(index);
-			uint32 length = static_cast<uint32>(item.payload.size());
-			bool lengthOk = length <= MaxPayload && (allowTombstone || length >= 1);
-
-			if (item.key >= FirstReservedKey || !lengthOk) {
-				return ResultStatus::invalidParameter;
-			}
-
-			total += PaddedSize(RecordHeaderBytes + length);
-		}
-
-		if (total > roomBytes) {
-			return ResultStatus::filled;
-		}
-
-		if (closed || writePosition + total > unitSize) {
+		if (closed || writePosition + size > unitSize) {
 			ResultStatus status = Compact();
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 		}
 
-		if (writePosition + total > unitSize) {
+		if (writePosition + size > unitSize) {
 			return ResultStatus::filled;
 		}
 
 		RecordBuffer buffer{};
-		uint32 offset = writePosition;
-
-		for (uint32 index = 0; index < count; index++) {
-			GroupItem item = source(index);
-			uint32 length = static_cast<uint32>(item.payload.size());
-			for (uint32 at = 0; at < length; at++) {
-				buffer[RecordHeaderBytes + at] = item.payload[at];
-			}
-
-			uint16 marker = RecordMarker;
-			if constexpr (Groups) {
-				marker = index + 1 < count ? MemberMarker : RecordMarker;
-			}
-			ResultStatus status = CommitRecord(buffer, activeUnit, offset, item.key, length, marker);
-			if (status != ResultStatus::ok) {
-				closed = true;
-				return status;
-			}
-
-			offset += PaddedSize(RecordHeaderBytes + length);
+		for (uint32 index = 0; index < length; index++) {
+			buffer[RecordHeaderBytes + index] = payload[index];
 		}
 
-		writePosition = offset;
+		ResultStatus status = CommitRecord(buffer, activeUnit, writePosition, key, length);
+		if (status != ResultStatus::ok) {
+			closed = true;
+			return status;
+		}
+
+		writePosition += size;
 		return ResultStatus::ok;
 	}
 
@@ -937,8 +761,8 @@ private:
 	}
 
 
-	// Erases target, writes its header with sequence, copies the latest committed record of each live key of source (NoUnit for none),
-	// and writes the copy-complete record last. The result is the summary of the finished unit. Its copy fits, because a complete unit holds
+	// Erases target, writes its header with sequence, copies the latest valid record of each live key of source (NoUnit for none), and
+	// writes the copy-complete record last. The result is the summary of the finished unit. Its copy fits, because a complete unit holds
 	// its live records and its own copy-complete record, and that record is the one this copy writes.
 	ResultStatus BuildUnit(uint32 target, uint32 source, uint32 sequence, UnitSummary& result) {
 		ResultStatus status = EraseUnit(target);
@@ -955,47 +779,50 @@ private:
 		uint32 offset = headerSize;
 
 		if (source != NoUnit) {
-			status = VisitCommitted(source, buffer, [&](uint32 position, uint16 key, uint16 length) -> ResultStatus {
-				if (length == 0) {
-					return ResultStatus::ok;
+			uint32 position = headerSize;
+
+			for (;;) {
+				EntryKind kind = EntryKind::end;
+				uint16 key = 0;
+				uint16 length = 0;
+				status = ReadEntry(source, position, buffer, kind, key, length);
+				if (status != ResultStatus::ok) {
+					return status;
 				}
 
-				bool found = false;
-				uint32 latest = 0;
-				uint16 latestLength = 0;
-				ResultStatus copyStatus = FindLatest(source, key, buffer, found, latest, latestLength);
-				if (copyStatus != ResultStatus::ok) {
-					return copyStatus;
-				}
-
-				if (!found || latest != position) {
-					return ResultStatus::ok;
+				if (kind == EntryKind::end || kind == EntryKind::broken) {
+					break;
 				}
 
 				uint32 size = PaddedSize(RecordHeaderBytes + length);
-				if (offset + size > unitSize) {
-					return ResultStatus::filled;
+
+				if (kind == EntryKind::valid && length > 0) {
+					bool superseded = false;
+					status = HasLaterValid(source, position + size, key, buffer, superseded);
+					if (status != ResultStatus::ok) {
+						return status;
+					}
+
+					if (!superseded) {
+						status = ReadEntry(source, position, buffer, kind, key, length);
+						if (status != ResultStatus::ok) {
+							return status;
+						}
+
+						if (offset + size > unitSize) {
+							return ResultStatus::filled;
+						}
+
+						status = CommitRecord(buffer, target, offset, key, length);
+						if (status != ResultStatus::ok) {
+							return status;
+						}
+
+						offset += size;
+					}
 				}
 
-				EntryKind kind = EntryKind::end;
-				uint16 readKey = 0;
-				uint16 readLength = 0;
-				copyStatus = ReadEntry(source, position, buffer, kind, readKey, readLength);
-				if (copyStatus != ResultStatus::ok) {
-					return copyStatus;
-				}
-
-				copyStatus = CommitRecord(buffer, target, offset, key, length, RecordMarker);
-				if (copyStatus != ResultStatus::ok) {
-					return copyStatus;
-				}
-
-				offset += size;
-				return ResultStatus::ok;
-			});
-
-			if (status != ResultStatus::ok) {
-				return status;
+				position += size;
 			}
 		}
 
@@ -1004,7 +831,7 @@ private:
 			return ResultStatus::filled;
 		}
 
-		status = CommitRecord(buffer, target, offset, CopyCompleteKey, 0, RecordMarker);
+		status = CommitRecord(buffer, target, offset, CopyCompleteKey, 0);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
