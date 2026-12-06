@@ -149,7 +149,7 @@ AUART(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int ct
 
 ### Deinitialization on G0
 
-`Deinitialization()` aborts both transfers with their interrupts disabled, then resets this USART alone through its own RCC reset bit (`LL_USART_DeInit`). The other USARTs and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. The public transfer and receive operations return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
+`Deinitialization()` aborts both transfers with their interrupts disabled, then resets this USART or LPUART alone through its own RCC reset bit: `LL_LPUART_DeInit` for LPUART1, `LL_USART_DeInit` for a USART. The other instances and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. The public transfer and receive operations return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
 
 ### Shared vector on G0
 

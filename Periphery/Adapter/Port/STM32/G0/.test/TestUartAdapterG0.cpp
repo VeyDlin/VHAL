@@ -42,8 +42,10 @@ const uint32 ReceiveInterruptMask = USART_CR1_RXNEIE | USART_CR1_PEIE | USART_CR
 void ResetCase() {
 	simUsart1 = USART_TypeDef();
 	simUsart2 = USART_TypeDef();
+	simLpuart1 = USART_TypeDef();
 	simDeInitCalls.clear();
 	simDeInitCr1AtReset = 0;
+	simLpuartDeInitCalls.clear();
 }
 
 
@@ -154,6 +156,38 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 }
 
 
+// An LPUART1 adapter is reset through LL_LPUART_DeInit alone. The USART reset is not called, and the USART instances keep their state.
+void TestLpuartDeinitializationResetsLpuartThroughItsOwnCall() {
+	ResetCase();
+	UartProbe lpuart(LPUART1);
+	UartProbe usart(USART1);
+	StartPort(lpuart);
+	StartPort(usart);
+	uint32 usartCr1Before = simUsart1.CR1;
+
+	EXPECT(lpuart.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simLpuartDeInitCalls.size(), 1);
+	EXPECT(simLpuartDeInitCalls.size() == 1 && simLpuartDeInitCalls[0] == LPUART1);
+	EXPECT(simDeInitCalls.empty());
+	EXPECT_EQ(simLpuart1.CR1, 0);
+	EXPECT_EQ(simUsart1.CR1, usartCr1Before);
+	EXPECT(lpuart.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// A USART adapter is reset through LL_USART_DeInit, and the LPUART reset is not called.
+void TestUsartDeinitializationDoesNotCallTheLpuartReset() {
+	ResetCase();
+	UartProbe usart(USART1);
+	StartPort(usart);
+
+	EXPECT(usart.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simDeInitCalls.size(), 1);
+	EXPECT(simDeInitCalls.size() == 1 && simDeInitCalls[0] == USART1);
+	EXPECT(simLpuartDeInitCalls.empty());
+}
+
+
 // The destructor turns off only an instance that was initialized and is not deinitialized yet.
 void TestDestructorTurnsOffOnlyAnInitializedUsart() {
 	ResetCase();
@@ -184,6 +218,8 @@ void TestDestructorTurnsOffOnlyAnInitializedUsart() {
 
 int main() {
 	TestDeinitializationResetsOnlyItsUsart();
+	TestLpuartDeinitializationResetsLpuartThroughItsOwnCall();
+	TestUsartDeinitializationDoesNotCallTheLpuartReset();
 	TestFailingBeforeHookLeavesUsartRunning();
 	TestHooksRunAroundTheReset();
 	TestOperationsReturnNoInitUntilSetParameters();

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 
 
 // FDCAN on STM32G4 (G431, G441, G471, G473, G474, G483, G484 and the chips with FDCAN1 only). Classic CAN and CAN FD on
@@ -139,7 +140,18 @@ public:
 	}
 
 
+	~CANAdapterG4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus Start() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -171,46 +183,11 @@ public:
 
 
 	virtual ResultStatus Stop() override {
-		ResultStatus status = CheckInstance();
-		if (status != ResultStatus::ok) {
-			return status;
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
 		}
 
-		if (!started) {
-			return ResultStatus::ok;
-		}
-
-		// Cleared first: a bus-off recovery that is raised meanwhile must not restart the controller.
-		started = false;
-
-		// Every queued frame is cancelled, so none goes out when the controller joins the bus again. The wait keeps a
-		// cancelled frame from staying in the FIFO, where it would be sent after the next Start().
-		canHandle->TXBCR = TxBufferAll;
-		bool emptied = WaitForTxFifoEmpty();
-		status = EnterInitMode();
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		// Frames that were sent before the stop, whether their event was already in the FIFO or not yet served by the interrupt,
-		// are reported as sent. The serial gaps left by the cancelled frames are not reported as failed: the application
-		// stopped the controller on purpose.
-		uint32 primask = __get_PRIMASK();
-		__disable_irq();
-		uint32 cancelled = 0;
-		uint32 sent = ReadTxEvents(cancelled);
-		txResolved = txPlaced;
-		__set_PRIMASK(primask);
-		for (uint32 i = 0; i < sent; i++) {
-			CallTransmitComplete();
-		}
-
-		UpdateBusState();
-		if (!emptied) {
-			return ResultStatus::timeout;
-		}
-
-		return ResultStatus::ok;
+		return StopController();
 	}
 
 
@@ -218,6 +195,10 @@ public:
 	// controller runs. A rewritten element is switched off before its new value is written, so no frame matches a mix of
 	// the old and the new filter.
 	virtual ResultStatus SetFilter(uint8 index, const Filter& filter) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -251,6 +232,10 @@ public:
 	// The call has no identifier type, so the index is cleared in both tables: the standard filter at index, and the
 	// extended filter at index when there is one. outOfRange only for an index beyond the standard table.
 	virtual ResultStatus ClearFilter(uint8 index) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -278,6 +263,10 @@ public:
 
 
 	virtual ResultStatus Send(const Frame& frame) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -323,6 +312,10 @@ public:
 
 
 	virtual Result<Frame> Receive() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -378,6 +371,10 @@ public:
 
 
 	virtual ResultStatus RecoverFromBusOff() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -409,6 +406,40 @@ public:
 	}
 
 
+	// Turns the instance off. The controller is stopped, which cancels the queued frames, and it is left in initialization mode.
+	// CCE is then set, and the instance's interrupts and interrupt lines are disabled. Nothing is reset through RCC: the FDCAN
+	// bus clock and the reset bit are shared by every instance, and the message RAM stays as it is, so the other instances keep
+	// their elements. The state goes back to that of a fresh adapter, and the parameters are kept.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = StopController();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = EnterInitMode();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		canHandle->CCCR |= FDCAN_CCCR_CCE;
+		canHandle->IE = 0;
+		canHandle->ILE = 0;
+
+		initialized = false;
+		filterRamReady = false;
+		lastBusState = BusState::Stopped;
+		txPlaced = 0;
+		txResolved = 0;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 protected:
 	bool IsClockEnabled() const {
 		return LL_APB1_GRP1_IsEnabledClock(LL_APB1_GRP1_PERIPH_FDCAN) != 0U;
@@ -429,7 +460,7 @@ protected:
 
 		// Stopped before anything can be refused, so a rejected parameter set never leaves the controller on the bus with the
 		// old timing.
-		status = Stop();
+		status = StopController();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -533,6 +564,52 @@ private:
 	}
 
 
+	// The stop itself, without the check of the state: Initialization() stops the controller before it applies new parameters, and
+	// it runs after a Deinitialization() too.
+	ResultStatus StopController() {
+		ResultStatus status = CheckInstance();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!started) {
+			return ResultStatus::ok;
+		}
+
+		// Cleared first: a bus-off recovery that is raised meanwhile must not restart the controller.
+		started = false;
+
+		// Every queued frame is cancelled, so none goes out when the controller joins the bus again. The wait keeps a
+		// cancelled frame from staying in the FIFO, where it would be sent after the next Start().
+		canHandle->TXBCR = TxBufferAll;
+		bool emptied = WaitForTxFifoEmpty();
+		status = EnterInitMode();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// Frames that were sent before the stop, whether their event was already in the FIFO or not yet served by the interrupt,
+		// are reported as sent. The serial gaps left by the cancelled frames are not reported as failed: the application
+		// stopped the controller on purpose.
+		uint32 primask = __get_PRIMASK();
+		__disable_irq();
+		uint32 cancelled = 0;
+		uint32 sent = ReadTxEvents(cancelled);
+		txResolved = txPlaced;
+		__set_PRIMASK(primask);
+		for (uint32 i = 0; i < sent; i++) {
+			CallTransmitComplete();
+		}
+
+		UpdateBusState();
+		if (!emptied) {
+			return ResultStatus::timeout;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	bool IsStarted() const {
 		return started && initialized && CheckInstance() == ResultStatus::ok && (canHandle->CCCR & FDCAN_CCCR_INIT) == 0;
 	}
@@ -607,7 +684,7 @@ private:
 	}
 
 
-	uint32 GetRamBase() const {
+	std::uintptr_t GetRamBase() const {
 		uint32 instance = 0;
 		#if defined(FDCAN2)
 			if (canHandle == FDCAN2) {
@@ -621,7 +698,7 @@ private:
 			}
 		#endif
 
-		return SRAMCAN_BASE + instance * MessageRamInstanceSize;
+		return static_cast<std::uintptr_t>(SRAMCAN_BASE) + static_cast<std::uintptr_t>(instance) * MessageRamInstanceSize;
 	}
 
 

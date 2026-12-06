@@ -59,8 +59,8 @@ public:
 	}
 
 
-	// Turns the USART off. Both transfers are aborted first, with their interrupts disabled, then LL_USART_DeInit resets this USART
-	// alone through its own RCC reset bit. The other USARTs are not touched.
+	// Turns the USART or the LPUART off. Both transfers are aborted first, with their interrupts disabled, then the instance is reset
+	// alone through its own RCC reset bit: LL_LPUART_DeInit for an LPUART, LL_USART_DeInit for a USART. The other instances are not touched.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if(status != ResultStatus::ok) {
@@ -69,7 +69,7 @@ public:
 
 		AbortAll();
 
-		if(LL_USART_DeInit(uartHandle) != ErrorStatus::SUCCESS) {
+		if(ResetInstance() != ErrorStatus::SUCCESS) {
 			return ResultStatus::error;
 		}
 
@@ -308,6 +308,21 @@ protected:
 
 
 private:
+	// IS_LPUART_INSTANCE is always false on a part without an LPUART, so the LPUART call exists only where the part has one.
+	inline ErrorStatus ResetInstance() {
+#if defined(LPUART1)
+		if(IS_LPUART_INSTANCE(uartHandle)) {
+			return LL_LPUART_DeInit(uartHandle);
+		}
+#endif
+
+		return LL_USART_DeInit(uartHandle);
+	}
+
+
+
+
+
 	inline void ErrorInterrupt() {
 		if(LL_USART_IsActiveFlag_PE(uartHandle) && LL_USART_IsEnabledIT_PE(uartHandle)) {
 			CallError(Error::Parity);

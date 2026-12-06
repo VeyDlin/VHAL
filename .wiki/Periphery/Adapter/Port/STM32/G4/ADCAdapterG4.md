@@ -52,3 +52,15 @@ With an external regular trigger the adapter sets the rising edge in EXTEN when 
 | `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
 A DMA is not attached on this port, so there is no DMA check to run.
+
+## Deinitialization
+
+`Deinitialization()` stops the conversions, the injected group and the interrupts of this ADC through `AbortAll()`, then resets the instance with `LL_ADC_DeInit()`. That call resets this instance's registers only, and it disables the ADC first (see its body in the vendor's `stm32g4xx_ll_adc.c`). The same call turns the instance's voltage regulator off and leaves the ADC in deep power-down, so the adapter does not call the regulator function itself.
+
+- `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
+- `LL_ADC_CommonDeInit()` is never called. The common registers (the prescaler, the temperature sensor and VREFINT enables, and the multimode settings) are shared with the other ADC instances, so they stay as the BSP or `Initialization()` left them.
+- When `LL_ADC_DeInit()` returns error, the call returns `error` and the state stays initialized. The interrupts that `AbortAll()` stopped stay stopped.
+- `afterPeripheryDeinitialization` runs last, after the state is `deinitialized`.
+- After a successful call, every operation that returns a status returns `noInit` until the next `SetParameters()`. The injected group is empty after the reset, so `StartInjected()` returns `noInit` until `ConfigInjectedGroup()` is called again.
+- The destructor calls `Deinitialization()` when the adapter is initialized.
+- The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`.

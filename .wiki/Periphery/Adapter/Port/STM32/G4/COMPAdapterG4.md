@@ -29,3 +29,16 @@ Each adapter serves only its own EXTI line and clears only that flag, so a share
 | Call | Result |
 |------|--------|
 | `Initialization()` or `Enable()` with the SYSCFG clock off | `notReady` |
+
+## Deinitialization
+
+`Deinitialization()` resets this comparator with `LL_COMP_DeInit()`, which clears its control register (`CSR`, RM0440 section on the comparator). The vendor function refuses while the comparator is locked, so a locked comparator returns `error`: the state stays initialized, the after-hook does not run, and the register is unchanged. The lock is cleared only by a device reset, so the BSP must not expect a locked comparator to be turned off in software.
+
+The reset disables the comparator. After it, the adapter masks the interrupt and the event of this comparator's EXTI line (lines 21, 22, 29 to 33, depending on the instance). Each comparator has a line of its own, so the other lines are untouched. The NVIC vector is shared between comparators and stays enabled, as the file's notes on the vectors say.
+
+- `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
+- `afterPeripheryDeinitialization` runs last, after the state is `deinitialized`.
+- After a successful call, `Enable()`, `Disable()`, `SetInputPlus()`, `SetInputMinus()`, `SetInputHysteresis()`, `SetOutputPolarity()`, `SetOutputBlankingSource()` and `SetTriggerMode()` return `noInit` until the next `SetParameters()`. `GetOutputLevel()` and `IrqHandler()` do not check the state.
+- The next `SetParameters()` applies the trigger mode of its parameters again, before the state is initialized.
+- The destructor calls `Deinitialization()` when the adapter is initialized.
+- The SYSCFG clock, the pins and the NVIC stay with the BSP's `afterPeripheryDeinitialization`.

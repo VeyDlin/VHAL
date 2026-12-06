@@ -95,7 +95,18 @@ public:
 	OPAMPAdapterG4(OPAMP_TypeDef *opamp): OPAMPAdapter(opamp) { }
 
 
+	virtual ~OPAMPAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus Enable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckAccess();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -113,6 +124,10 @@ public:
 
 
 	virtual ResultStatus Disable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckAccess();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -126,6 +141,10 @@ public:
 
 
 	virtual ResultStatus SetGain(GainOption gain) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (parameters.mode != Mode::ProgrammableGain) {
 			return ResultStatus::notReady;
 		}
@@ -154,6 +173,10 @@ public:
 	// Offset calibration per RM0440 (CALON, CALSEL, USERTRIM, OUTCAL). The amplifier is off before and after,
 	// and the trim values stay in CSR until the next reset.
 	virtual ResultStatus Calibrate() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckAccess();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -181,6 +204,29 @@ public:
 		LL_OPAMP_SetInternalOutput(opampHandle, internalOutput);
 		return ResultStatus::ok;
 	}
+
+
+	// Resets this amplifier with LL_OPAMP_DeInit(), which clears its own control and timer-controlled mux registers. The call refuses
+	// while the amplifier is locked: it then returns error, and the state and the registers stay as they were. The registers are
+	// behind the SYSCFG clock, so the call returns notReady while that clock is off. The amplifier has no interrupt line.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (LL_APB2_GRP1_IsEnabledClock(LL_APB2_GRP1_PERIPH_SYSCFG) == 0) {
+			return ResultStatus::notReady;
+		}
+
+		if(LL_OPAMP_DeInit(opampHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
 
 
 protected:

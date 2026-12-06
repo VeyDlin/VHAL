@@ -117,6 +117,13 @@ public:
 	COMPAdapterG4(COMP_TypeDef *comp):COMPAdapter(comp) { }
 
 
+	virtual ~COMPAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual inline void IrqHandler() override {
 	    uint32 line = GetExtiLine(compHandle);
 	    uint8 flag = 0;
@@ -166,6 +173,10 @@ public:
 
 
 	virtual ResultStatus Enable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Without the SYSCFG clock the comparator register writes are dropped. Report it instead of returning ok.
 		if (!LL_APB2_GRP1_IsEnabledClock(LL_APB2_GRP1_PERIPH_SYSCFG)) {
 			return ResultStatus::notReady;
@@ -193,6 +204,10 @@ public:
 
 
 	virtual ResultStatus Disable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_COMP_IsEnabled(compHandle)) {
 			LL_COMP_Disable(compHandle);
 		}
@@ -201,6 +216,10 @@ public:
 
 
 	virtual ResultStatus SetInputPlus(InputPlusOption inputPlus) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_COMP_SetInputPlus(compHandle, inputPlus.Get());
 		parameters.inputPlus = inputPlus;
 		return ResultStatus::ok;
@@ -208,6 +227,10 @@ public:
 
 
 	virtual ResultStatus SetInputMinus(InputMinusOption inputMinus) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 	    LL_COMP_SetInputMinus(compHandle, inputMinus.Get());
 	    parameters.inputMinus = inputMinus;
 	    return ResultStatus::ok;
@@ -215,6 +238,10 @@ public:
 
 
 	virtual ResultStatus SetInputHysteresis(InputHysteresisOption inputHysteresis) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 	    LL_COMP_SetInputHysteresis(compHandle, inputHysteresis.Get());
 	    parameters.inputHysteresis = inputHysteresis;
 	    return ResultStatus::ok;
@@ -222,6 +249,10 @@ public:
 
 
 	virtual ResultStatus SetOutputPolarity(OutputPolarity polarity) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 	    LL_COMP_SetOutputPolarity(compHandle, CastOutputPolarity());
 	    parameters.outputPolarity = polarity;
 	    return ResultStatus::ok;
@@ -229,13 +260,73 @@ public:
 
 
 	virtual ResultStatus SetOutputBlankingSource(OutputBlankingSourceOption outputBlankingSource) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 	    LL_COMP_SetOutputBlankingSource(compHandle, outputBlankingSource.Get());
 	    parameters.outputBlankingSource = outputBlankingSource;
 	    return ResultStatus::ok;
 	}
 
 
+	// Turns the comparator off and resets it with LL_COMP_DeInit(). That call refuses while the comparator is locked: the call then
+	// returns error, and the state and the registers stay as they were. The reset disables the comparator, so the EXTI line is
+	// masked only after it, when no event can come from the comparator any more.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(LL_COMP_DeInit(compHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		DisableExtiInterrupt();
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
 	virtual ResultStatus SetTriggerMode(TriggerMode triggerMode) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ApplyTriggerMode(triggerMode);
+	}
+
+
+
+private:
+	// Masks the interrupt and the event of this comparator's EXTI line. Each comparator has a line of its own, so no other user of a
+	// line is touched.
+	void DisableExtiInterrupt() {
+		uint32 extiLine = GetExtiLine(compHandle);
+		if (extiLine == 0) {
+			return;
+		}
+
+		#if defined(COMP7)
+			if ((compHandle == COMP6) || (compHandle == COMP7)) {
+				LL_EXTI_DisableIT_32_63(extiLine);
+				LL_EXTI_DisableEvent_32_63(extiLine);
+			} else {
+				LL_EXTI_DisableIT_0_31(extiLine);
+				LL_EXTI_DisableEvent_0_31(extiLine);
+			}
+		#else
+			LL_EXTI_DisableIT_0_31(extiLine);
+			LL_EXTI_DisableEvent_0_31(extiLine);
+		#endif
+	}
+
+
+	// Sets the EXTI enables and triggers of this comparator. Initialization() calls it before the state is initialized, so the state
+	// check stays in SetTriggerMode() and this function has none.
+	ResultStatus ApplyTriggerMode(TriggerMode triggerMode) {
 		uint32 extiLine = GetExtiLine(compHandle);
 
 		if (triggerMode != TriggerMode::None) {
@@ -395,7 +486,7 @@ protected:
 
 		System::DelayUs(LL_COMP_DELAY_VOLTAGE_SCALER_STAB_US);
 
-		SetTriggerMode(parameters.triggerMode);
+		ApplyTriggerMode(parameters.triggerMode);
 
 		return AfterInitialization();
 	}
