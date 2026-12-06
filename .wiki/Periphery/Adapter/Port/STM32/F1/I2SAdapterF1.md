@@ -64,6 +64,10 @@ The numbers are those of each sheet's table of contents: ES0340 Rev 17 (high den
 
 The adapter is interrupt driven, as the F4 one is, and it does not use DMA. A BSP that adds DMA takes the channels of the I2S requests from the RM0008 DMA request tables, and the errata of the DMA page apply.
 
+## Deinitialization
+
+`Deinitialization()` ends the transfers of both directions, clears the interrupt enables of the block and disables the I2S. It then resets the SPI block of this I2S through `LL_I2S_DeInit()`, which calls `LL_SPI_DeInit()` and pulses only that block's own RCC reset bit (APB1 for SPI2 and SPI3). The block is the one the SPI adapter uses too, so the reset is refused with `busy` while the block is enabled in SPI mode (`SPE` set and `I2SMOD` clear): the SPI adapter owns it then, and the SPI adapter's `Deinitialization()` runs first. An I2S that was never given a block returns `notReady`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. Until the next `SetParameters()` every transfer and stop call returns `noInit`. The destructor turns an initialized I2S off.
+
 ## Not supported
 
 - Full duplex (`Direction::TxRx`), PDM, TDM and mono, and any slot count other than two.
