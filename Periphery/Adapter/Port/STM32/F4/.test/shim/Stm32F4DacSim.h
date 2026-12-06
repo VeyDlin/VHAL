@@ -5,6 +5,7 @@
 // and underrun bits the adapter wrote. The model records what the adapter passes to LL_DAC_Init and how often the channel is
 // enabled.
 #include <System/System.h>
+#include <Stm32F4ErrorStatusSim.h>
 
 
 // CR bits, channel 1 then channel 2.
@@ -20,12 +21,6 @@
 // SR bits: the underrun flags of the two channels.
 #define DAC_SR_DMAUDR1       (1U << 13)
 #define DAC_SR_DMAUDR2       (1U << 29)
-
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 struct DAC_TypeDef {
