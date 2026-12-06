@@ -20,7 +20,7 @@ The page is the sector of the adapter. It is numbered from `FLASH_BASE` across t
 | `STM32F105xC`, `STM32F107xC` | connectivity line | 2 KB | 64 |
 | `STM32F101xG`, `STM32F103xG` | XL (768 KB to 1 MB, two banks) | 2 KB | 64 |
 
-The page comes from the device macro, not from the flash size (RM0008 tables 4 to 8). The flash size is read from the factory register at `FLASHSIZE_BASE`, as 16 bits in KB. A device macro outside the table, such as the F100 value line, is a compile error (`#error`).
+The page comes from the device macro, not from the flash size, by the vendor's own table (`FLASH_PAGE_SIZE` in `stm32f1xx_hal_flash_ex.h`): 1 KB on the F100xB and the low and medium densities, 2 KB on the F100xE, the high and XL densities and the connectivity line. The flash size is read from the factory register at `FLASHSIZE_BASE`, as 16 bits in KB. A device macro outside that table is a compile error (`#error`).
 
 Bank 1 is the whole flash on every part but XL. The XL density has a second bank with its own registers (KEYR2, SR2, CR2 and AR2, as in the CMSIS `stm32f103xg.h`), from `FLASH_BANK1_END` up. The adapter drives both banks: a page in bank 2 is erased through CR2 and AR2, and an unlock or a mass erase covers both banks.
 
