@@ -28,12 +28,21 @@ public:
 	SocketAdapterESP(const SocketAdapterESP&) = delete;
 	SocketAdapterESP& operator=(const SocketAdapterESP&) = delete;
 
+	// A connection that was never set up through SetParameters() can still be open, so it is closed here too.
 	~SocketAdapterESP() override {
-		Close();
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		} else {
+			Close();
+		}
 	}
 
 
 	ResultStatus Open(const char *host, uint16 port) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStackStarted()) {
 			return ResultStatus::noInit;
 		}
@@ -77,12 +86,31 @@ public:
 	}
 
 
+	// Closes the connection, then marks the adapter deinitialized. Call it from the task that uses the socket: a Read() or a
+	// Write() on another task has no lock and may still be inside lwIP. The lwIP stack, the netif, the DNS and the Wi-Fi link
+	// are not this adapter's, so they stay up.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		Close();
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	bool IsOpen() const override {
 		return socketHandle >= 0 || tls != nullptr;
 	}
 
 
 	Result<Ipv4Address> Resolve(const char *host) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStackStarted()) {
 			return ResultStatus::noInit;
 		}
@@ -111,6 +139,10 @@ public:
 
 
 	ResultStatus WriteByteArray(const uint8 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsOpen()) {
 			return ResultStatus::noInit;
 		}
@@ -147,6 +179,10 @@ public:
 
 
 	Result<uint32> ReadByteArray(uint8 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsOpen()) {
 			return ResultStatus::noInit;
 		}
