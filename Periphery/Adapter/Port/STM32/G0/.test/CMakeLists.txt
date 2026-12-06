@@ -121,6 +121,21 @@ vhal_test(
   LIBS
     -pthread)
 
+# Host tests of the STM32 G0 comparator adapter. The register model of COMP1 and COMP2 and of their EXTI lines is shim/Stm32G0CompSim.h.
+vhal_test(
+  GLOB TestComp*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
 # Host tests of the STM32 G0 USART adapter. The register model of the two USART instances is shim/Stm32G0UsartSim.h.
 vhal_test(
   GLOB TestUart*.cpp

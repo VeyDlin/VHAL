@@ -20,8 +20,14 @@ The comparator registers sit in the SYSCFG block. The BSP enables the SYSCFG clo
 
 The BSP forwards `ADC1_COMP_IRQHandler` to `IrqHandler()` of every comparator adapter. Each adapter serves only its own EXTI line (17, 18 or 20), so the shared vector is safe. The adapter does not touch the NVIC.
 
+## Deinitialization
+
+`Deinitialization()` turns the comparator off. It does not call `LL_COMP_DeInit()`: that call writes the whole CSR to 0, and on the G0 the CSR also holds `WINMODE` and `WINOUT`, the window settings of the comparator pair (`LL_COMP_SetCommonWindowMode()` in `stm32g0xx_ll_comp.h`). The adapter clears the rest of its CSR, which stops the comparator, and keeps those two bits, so the other comparator of the pair keeps its window. A locked comparator refuses with `error` and nothing changes, as `LL_COMP_DeInit()` refuses it (`stm32g0xx_ll_comp.c`). The interrupt and the event of the comparator's own EXTI line are turned off. The clock and the pins stay as they are; the BSP's `afterPeripheryDeinitialization` hook handles them. After a successful call the operations return `noInit` until the next `SetParameters()`, and the destructor turns an initialized comparator off.
+
 ## Refused
 
 | Call | Result |
 |------|--------|
 | `Initialization()` or `Enable()` with the SYSCFG clock off | `notReady` |
+| Any operation after `Deinitialization()`, before `SetParameters()` | `noInit` |
+| `Deinitialization()` on a locked comparator | `error` |
