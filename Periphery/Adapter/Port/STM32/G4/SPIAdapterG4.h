@@ -46,7 +46,6 @@ public:
 private:
 	static constexpr uint16 DummyFrame8 = 0xFF;
 	static constexpr uint16 DummyFrame16 = 0xFFFF;
-	static constexpr uint32 MaxAsyncSize = 0xFFFF;
 	static constexpr uint32 FrameEndSpinLimit = 1000000;
 
 	DataWidthOption dataWidth { LL_SPI_DATAWIDTH_8BIT };
@@ -578,10 +577,6 @@ private:
 	ResultStatus StartAsync(uint8 *txBuffer, uint8 *rxBuffer, uint32 size, Irq irqType) {
 		if(size == 0 || size % FrameBytes() != 0) {
 			return ResultStatus::invalidParameter;
-		}
-
-		if(size > MaxAsyncSize) {
-			return ResultStatus::outOfRange;
 		}
 
 		if(txState != ResultStatus::ready || rxState != ResultStatus::ready) {
