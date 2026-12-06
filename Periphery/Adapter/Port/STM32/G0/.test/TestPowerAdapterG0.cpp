@@ -180,6 +180,35 @@ void TestDestructorDeinitializesOnlyAnInitializedAdapter() {
 }
 
 
+// A wakeup pin the BSP enabled in PWR itself is not the adapter's to turn off, so Deinitialization() leaves it set. The pins
+// the adapter enabled (WKUP1 and WKUP6 here) are turned off.
+void TestPinEnabledOutsideAdapterStaysEnabled() {
+	ResetModel(true);
+	PowerAdapterG0 adapter(PWR);
+	StartWithMonitorAndPins(adapter);
+	FakePwrRegisters.CR3 |= PWR_CR3_EWUP2;
+
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+	G0_EQ(FakePwrRegisters.CR3 & PWR_CR3_EWUP2, PWR_CR3_EWUP2);
+	G0_EQ(FakePwrRegisters.CR3 & PWR_CR3_EWUP1, 0);
+	G0_EQ(FakePwrRegisters.CR3 & PWR_CR3_EWUP6, 0);
+}
+
+
+// A pin the adapter enabled and then disabled is not its to turn off again, so a later enable of that pin by the BSP stays on.
+void TestPinEnabledAndDisabledThroughAdapterIsLeftAlone() {
+	ResetModel(true);
+	PowerAdapterG0 adapter(PWR);
+	G0_EQ(adapter.SetParameters(PowerAdapterG0::Parameters{}), ResultStatus::ok);
+	G0_EQ(adapter.EnableWakeupPin(PowerAdapterG0::WakeupPin::WKUP2, PowerAdapterG0::Edge::Rising), ResultStatus::ok);
+	G0_EQ(adapter.DisableWakeupPin(PowerAdapterG0::WakeupPin::WKUP2), ResultStatus::ok);
+	FakePwrRegisters.CR3 |= PWR_CR3_EWUP2;
+
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+	G0_EQ(FakePwrRegisters.CR3 & PWR_CR3_EWUP2, PWR_CR3_EWUP2);
+}
+
+
 } // namespace
 
 
@@ -191,6 +220,8 @@ int main() {
 	TestOperationsRefusedAfterDeinitialization();
 	TestSetParametersRestoresOperations();
 	TestDestructorDeinitializesOnlyAnInitializedAdapter();
+	TestPinEnabledOutsideAdapterStaysEnabled();
+	TestPinEnabledAndDisabledThroughAdapterIsLeftAlone();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestPowerAdapterG0: %d check(s) failed\n", failureCount);

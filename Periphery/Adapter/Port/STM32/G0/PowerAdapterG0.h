@@ -82,6 +82,10 @@ public:
 
 
 private:
+	// The wakeup pins this adapter enabled, as EWUP bits of PWR_CR3. Deinitialization() disables these pins and no others.
+	uint32 enabledWakeupMask = 0;
+
+
 	#if defined(PWR_CR2_PVDE)
 	static constexpr uint8 thresholdCount = 7;
 	static constexpr uint32 fallingLevelArray[thresholdCount] = {
@@ -192,6 +196,7 @@ public:
 		}
 
 		LL_PWR_EnableWakeUpPin(mask);
+		enabledWakeupMask |= mask;
 
 		return ResultStatus::ok;
 	}
@@ -212,6 +217,7 @@ public:
 		}
 
 		LL_PWR_DisableWakeUpPin(mask);
+		enabledWakeupMask &= ~mask;
 
 		return ResultStatus::ok;
 	}
@@ -412,10 +418,10 @@ public:
 
 
 	// Stops the power port. The PWR clock must be on, because the wakeup pins are written through it: the call returns notReady
-	// and changes nothing while it is off. The voltage monitor is switched off with its EXTI line, and every wakeup pin the chip
-	// has is disabled, through the port's own calls. LL_PWR_DeInit is not called: it resets PWR through RCC, which would clear
-	// the voltage scaling (PWR_CR1.VOS) and the backup-domain access the clock tree needs. The low-power mode (PWR_CR1.LPMS) and
-	// the voltage scaling stay as they are.
+	// and changes nothing while it is off. The voltage monitor is switched off with its EXTI line. The wakeup pins this adapter
+	// enabled are disabled, and a pin the BSP enabled in PWR_CR3 stays on. LL_PWR_DeInit is not called: it resets PWR through
+	// RCC, which would clear the voltage scaling (PWR_CR1.VOS) and the backup-domain access the clock tree needs. The low-power
+	// mode (PWR_CR1.LPMS) and the voltage scaling stay as they are.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if (status != ResultStatus::ok) {
@@ -433,47 +439,10 @@ public:
 			}
 		#endif
 
-		#if defined(PWR_CR3_EWUP1)
-			status = DisableWakeupPin(WakeupPin::WKUP1);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		#endif
-
-		#if defined(PWR_CR3_EWUP2)
-			status = DisableWakeupPin(WakeupPin::WKUP2);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		#endif
-
-		#if defined(PWR_CR3_EWUP3)
-			status = DisableWakeupPin(WakeupPin::WKUP3);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		#endif
-
-		#if defined(PWR_CR3_EWUP4)
-			status = DisableWakeupPin(WakeupPin::WKUP4);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		#endif
-
-		#if defined(PWR_CR3_EWUP5)
-			status = DisableWakeupPin(WakeupPin::WKUP5);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		#endif
-
-		#if defined(PWR_CR3_EWUP6)
-			status = DisableWakeupPin(WakeupPin::WKUP6);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
-		#endif
+		if (enabledWakeupMask != 0) {
+			LL_PWR_DisableWakeUpPin(enabledWakeupMask);
+			enabledWakeupMask = 0;
+		}
 
 		peripheryState = PeripheryState::deinitialized;
 
