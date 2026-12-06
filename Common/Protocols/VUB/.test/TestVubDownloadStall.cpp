@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <span>
 
@@ -72,6 +73,8 @@ struct StallLog {
 	std::array<std::array<uint8, 64>, 256> packets{};
 	std::array<std::size_t, 256> lengths{};
 	std::size_t count = 0;
+	// Called after an ASK is recorded, so a test can settle the request or open another one during the send.
+	std::function<void()> onAsk;
 };
 
 
@@ -87,6 +90,12 @@ ResultStatus RecordStall(void* owner, std::span<const uint8> packet, const Meta&
 	}
 
 	log->count++;
+	if (!packet.empty() && packet[0] == RequestWire::KindAsk && log->onAsk) {
+		std::function<void()> callback = log->onAsk;
+		log->onAsk = nullptr;
+		callback();
+	}
+
 	return ResultStatus::ok;
 }
 
@@ -159,6 +168,9 @@ public:
 // The receiver of the tests: one requester with two open requests and one transfer, a window of 16 parts of 50 bytes. The receivers of the
 // tests differ in stallAsks only.
 using StallReceiver = VUB::RequestsOf<StallCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .stallAsks = 3}>;
+
+// The same receiver with one ask to a stall: its first ask is the k-th, so the race below sends one ask that ends its request.
+using StallOneReceiver = VUB::RequestsOf<StallCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .stallAsks = 1}>;
 
 
 struct StallSession {
@@ -386,7 +398,37 @@ void TestBusyPartsAreProgressForStallAsks() {
 }
 
 
+// During the send of the ASK that ends a download (k = 1), the request closes and a new one opens in the freed slot. The new request is not
+// settled by the count of the ask that was sent for the old one: its final is not called, and its sink is not finished.
+void TestRequestClosedDuringAskSendIsNotSettledByTheOldCount() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallOneReceiver layer{};
+	StallOneReceiver::Handle handle(layer, outbox);
+	handle.SetSession(25);
+	StallSink sinkOld{};
+	StallSink sinkNew{};
+	stallFinalCalls = 0;
+	SIM_EXPECT(SendStall(handle, sinkOld).IsOk());
+	StallSession oldSession = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, oldSession, 1000, 3, 0x5A));
+
+	bool replaced = false;
+	log.onAsk = [&]() {
+		replaced = TakeStallFinal(layer, oldSession, RequestWire::CodeOk, static_cast<uint8>(StallStatus::done));
+		Result<RequestId> next = handle.template Send<StallCommand::read, &OnStallFinal>(StallRead{0}, sinkNew);
+		replaced = replaced && next.IsOk();
+	};
+
+	layer.Process(1000, outbox);
+	SIM_EXPECT(replaced);
+	SIM_EXPECT(stallFinalCalls == 1 && stallFinalResult == ResultStatus::ok);
+	SIM_EXPECT(sinkNew.finishes == 0);
+}
+
+
 int main() {
+	TestRequestClosedDuringAskSendIsNotSettledByTheOldCount();
 	TestSilentSenderEndsAfterKAsks();
 	TestAnswersEveryKMinusOneAskFinishes();
 	TestLostFinalAfterDoneEndsAtTheDeadline();

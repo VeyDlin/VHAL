@@ -1868,6 +1868,10 @@ private:
 		std::size_t length = 0;
 		bool done = false;
 		bool sendCancel = false;
+		// The request the ASK is sent for: its slot, number and tag. The outcome is recorded only for that request, after the send.
+		uint8 askSlot = 0;
+		uint16 askNumber = 0;
+		uint8 askTag = 0;
 		PeerArg peer{};
 		{
 			RequestSection<Plan::concurrent> section;
@@ -1877,6 +1881,9 @@ private:
 
 			Slot& slot = slots[entry.slot];
 			peer = slot.Peer();
+			askSlot = entry.slot;
+			askNumber = slot.number;
+			askTag = slot.tag;
 			if (entry.cancelPending) {
 				sendCancel = true;
 				cancel[0] = RequestWire::KindCancel;
@@ -1935,7 +1942,9 @@ private:
 		RequestSection<Plan::concurrent> section;
 		if (sendCancel) {
 			entry.cancelPending = false;
-		} else {
+		} else if (entry.claimed && entry.slot == askSlot && !entry.finished && slots[askSlot].stage == RequestStage::open && slots[askSlot].number == askNumber && slots[askSlot].tag == askTag) {
+			// The request the ASK was sent for is still the one of this entry: the entry may have closed during the send, and its slot been taken
+			// by another request. Only then is the ASK recorded, and its stall counted.
 			if (done) {
 				entry.doneSent = true;
 			} else {
@@ -1948,8 +1957,8 @@ private:
 
 			// StallAsks: the ASKs in a row with no new part. The k-th ends the transfer with timeout, and its request is settled with it.
 			entry.stalled++;
-			if (entry.stalled >= Plan::stallAsks && entry.claimed && slots[entry.slot].stage == RequestStage::open) {
-				slots[entry.slot].Settle(ResultStatus::timeout);
+			if (entry.stalled >= Plan::stallAsks) {
+				slots[askSlot].Settle(ResultStatus::timeout);
 			}
 		}
 	}
