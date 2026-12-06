@@ -39,7 +39,7 @@ The STM32 G0 port returns `notSupported` from `Deinitialization()`. It calls nei
 
 ## Deinitialization
 
-The STM32 F4 port returns `notSupported` from `Deinitialization()`. The watchdog cannot be stopped once started (RM0090 section 20.3), so the call calls no hook and leaves the state as it is. The watchdog keeps running, and `SetParameters()` and `Reset()` keep working.
+The STM32 F4 port returns `notSupported` from `Deinitialization()`. The watchdog cannot be stopped once started (the vendor's `stm32f4xx_hal_iwdg.c`: "Once the IWDG is started, the LSI is forced ON and both cannot be disabled"), so the call calls no hook and leaves the state as it is. The watchdog keeps running, and `SetParameters()` and `Reset()` keep working.
 
 ## ESP32 Port
 

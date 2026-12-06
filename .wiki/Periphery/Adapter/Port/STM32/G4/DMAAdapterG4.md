@@ -67,7 +67,7 @@ A channel stopped with `Stop()` raises its flags while it drains. The adapter cl
 
 ## Deinitialization
 
-`Deinitialization()` ends the run, then resets the channel's own registers with `LL_DMA_DeInit()`: CCR, CNDTR, CPAR and CMAR of the channel, and its DMAMUX request, which goes back to `LL_DMAMUX_REQ_MEM2MEM`. The reset values are those of the DMA section of RM0440. The call touches no other channel, the other DMA instance, the DMA controller's shared registers or the channel's NVIC line. The stored parameters and the callbacks are kept.
+`Deinitialization()` ends the run, then resets the channel's own registers with `LL_DMA_DeInit()`: CCR, CNDTR, CPAR and CMAR of the channel, and its DMAMUX request, which goes back to `LL_DMAMUX_REQ_MEM2MEM`. The reset values are those `LL_DMA_DeInit()` writes (the vendor's `stm32g4xx_ll_dma.c`). The call touches no other channel, the other DMA instance, the DMA controller's shared registers or the channel's NVIC line. The stored parameters and the callbacks are kept.
 
 - The channel's run mode, transfer counter and run flags return to those of a fresh adapter. A later `SetParameters()` configures the channel again.
 - `beforePeripheryDeinitialization` runs first, and a non-`ok` status is returned with nothing changed. `afterPeripheryDeinitialization` runs last, after the state is `deinitialized`.

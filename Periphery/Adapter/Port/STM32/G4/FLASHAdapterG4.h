@@ -106,8 +106,19 @@ public:
 	FLASHAdapterG4(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
 
 
+	~FLASHAdapterG4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// The defaults are the RM0440 keys. The bootloader calls Unlock() without arguments through the AFLASH alias.
 	virtual ResultStatus Unlock(uint32 key1 = FlashKey1, uint32 key2 = FlashKey2) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsLocked()) {
 			return ResultStatus::ok;
 		}
@@ -120,6 +131,10 @@ public:
 
 
 	virtual ResultStatus Lock() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		flashHandle->CR |= FLASH_CR_LOCK;
 		return ResultStatus::ok;
 	}
@@ -128,6 +143,10 @@ public:
 	// Reads data.size() bytes. A double ECC error raised by the read (see HandleNmi()) makes the result readError, because the
 	// bytes that came back may be wrong.
 	virtual ResultStatus Read(const uint8 *address, std::span<uint8> data) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsFlashArea(reinterpret_cast<uintptr_t>(address), data.size())) {
 			return ResultStatus::invalidParameter;
 		}
@@ -142,6 +161,10 @@ public:
 	// 'address' and 'size' must be multiples of 8. The bootloader's writeAlignment has to be 8 on this family (the
 	// default of 4 is refused here, because a 4-byte step would program the same double word twice).
 	virtual ResultStatus WriteData(uint32 *address, const void *data, size_t size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (size == 0) {
 			return ResultStatus::ok;
 		}
@@ -182,18 +205,30 @@ public:
 
 	// The hardware programs double words only; a 16-bit write would need the other half of a programmed double word.
 	virtual ResultStatus Write(uint16 * /*address*/, uint16 /*data*/) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Any byte of a page selects that page, because the hardware erases whole pages only.
 	virtual ResultStatus PageErase(uint8 *address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return SectorErase(GetSectorNumber(static_cast<uint32>(reinterpret_cast<uintptr_t>(address))));
 	}
 
 
 	// Erases one page and waits for it, bounded by PageEraseTimeoutMs.
 	virtual ResultStatus SectorErase(uint32 sectorNumber) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = StartSectorErase(sectorNumber);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -206,6 +241,10 @@ public:
 	// 'sectorNumber' is the page index counted from FLASH_BASE. The page must lie inside the configured region.
 	// Returns once the erase is started. Caches stay off until WaitOperation() ends the erase.
 	virtual ResultStatus StartSectorErase(uint32 sectorNumber) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 pageSize = GetPageSize();
 		uint64 pageStart = static_cast<uint64>(FLASH_BASE) + static_cast<uint64>(sectorNumber) * pageSize;
 		if (!IsFlashArea(pageStart, pageSize)) {
@@ -223,6 +262,10 @@ public:
 	// Waits up to timeoutMs for the started erase. ok when no erase is running. A timeout leaves the erase running, so the
 	// caller may wait again; the caches are restored only when the erase has ended.
 	virtual ResultStatus WaitOperation(uint32 timeoutMs) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!eraseInFlight) {
 			return ResultStatus::ok;
 		}
@@ -272,6 +315,10 @@ public:
 
 	// Erases every bank of the device, including the bootloader itself. Only use it when the whole flash is expendable.
 	virtual ResultStatus MassErase() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsLocked()) {
 			return ResultStatus::accessError;
 		}
@@ -298,6 +345,10 @@ public:
 	// Reports the result of the last operation. Error flags stay set until the next ClearStatusFlags(), which every
 	// erase and program runs first, so the result can be read after the operation returns.
 	virtual ResultStatus GetStatus() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 sr = flashHandle->SR;
 
 		if ((sr & BusyMask) != 0) {
@@ -313,6 +364,10 @@ public:
 
 
 	virtual ResultStatus ClearStatusFlags() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// SR flags are write-1-to-clear: a plain store clears exactly the bits of ClearMask and leaves the rest alone.
 		flashHandle->SR = ClearMask;
 		return ResultStatus::ok;
@@ -320,12 +375,20 @@ public:
 
 
 	virtual Result<uint32> ReadOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return Ok<uint32>(static_cast<uint32>(flashHandle->OPTR));
 	}
 
 
 	// Writes the whole OPTR value. Read-modify-write is the caller's job; this adapter only sets RDP itself.
 	virtual ResultStatus WriteOptionBytes(uint32 optionBytes) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// FLASH_CR is write-protected while LOCK is set, so the OPTSTRT write would be dropped and the call would still
 		// report success. Refusing before the option lock is released also leaves the option lock as it was.
 		if (IsLocked()) {
@@ -386,6 +449,10 @@ public:
 	// Level 2 is permanent. Writing RDP takes effect at the next option reload (see LaunchOptionBytes()).
 	// Writing RDP 1 -> 0 makes the hardware mass-erase the flash.
 	virtual ResultStatus SetReadProtectionLevel(FlashProtectionLevel level) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 rdp = 0;
 
 		switch (level) {
@@ -416,11 +483,19 @@ public:
 
 
 	virtual ResultStatus DisableReadProtection() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return SetReadProtectionLevel(FlashProtectionLevel::Level0);
 	}
 
 
 	virtual ResultStatus UnlockOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsOptionBytesLocked()) {
 			return ResultStatus::ok;
 		}
@@ -433,6 +508,10 @@ public:
 
 
 	virtual ResultStatus LockOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		flashHandle->CR |= FLASH_CR_OPTLOCK;
 		return ResultStatus::ok;
 	}
@@ -463,12 +542,44 @@ public:
 	// Forces the option reload, which resets the MCU. Not part of FLASHAdapter: the application calls it when a new
 	// read-protection level must take effect now. Refused while FLASH_CR is locked, because the write would be dropped.
 	ResultStatus LaunchOptionBytes() {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsLocked()) {
 			return ResultStatus::accessError;
 		}
 
 		flashHandle->CR |= FLASH_CR_OBL_LAUNCH;
 		return ResultStatus::ok;
+	}
+
+
+	// Turns the adapter off. An erase still running is waited for, within the page erase bound, because the flash must not be left
+	// mid-erase; a wait that fails leaves the state as it was. The interrupt enables of this adapter (EOPIE and ERRIE, stm32g431xx.h)
+	// are cleared, and FLASH_CR is locked. Nothing is reset through RCC: the flash interface has no clock or reset of its own. The
+	// wait states (ACR.LATENCY) and the caches (ACR.ICEN and DCEN) are the BSP's and the core's, so they are not written.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (eraseInFlight) {
+			status = WaitOperation(PageEraseTimeoutMs);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		// The enables are cleared while FLASH_CR still takes writes, then the register is locked.
+		flashHandle->CR &= ~(FLASH_CR_EOPIE | FLASH_CR_ERRIE);
+		flashHandle->CR |= FLASH_CR_LOCK;
+
+		eraseInFlight = false;
+		cachesBeforeErase = 0;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

@@ -231,6 +231,10 @@ public:
 	// busy while connected, or while an endpoint other than 0 is open, and invalidParameter for a number the hardware does not have. The device core
 	// calls it before SetParameters(). OpenEndpoint() refuses a number above the table.
 	ResultStatus SetHighestEndpointNumber(uint8 number) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsConnected() || AnyEndpointOpen()) {
 			return ResultStatus::busy;
 		}
@@ -245,6 +249,10 @@ public:
 
 
 	ResultStatus Connect() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -260,6 +268,10 @@ public:
 	// A caller in thread context must mask the USB interrupt (NVIC) around the call: IrqHandler() may change CNTR and the transfer
 	// state of the endpoints meanwhile.
 	ResultStatus Disconnect() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -301,6 +313,10 @@ public:
 
 	// The address is applied at the status completion of SET_ADDRESS, in FinishIn() of endpoint 0.
 	ResultStatus SetAddress(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (address > USBFsdevDaddr::AddressMask) {
 			return ResultStatus::invalidParameter;
 		}
@@ -316,6 +332,10 @@ public:
 	// around the call: IrqHandler() may change EPnR of the same number meanwhile, and the write-back here would restore a
 	// stale value.
 	ResultStatus OpenEndpoint(const EndpointConfig& config) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -493,6 +513,10 @@ public:
 
 
 	ResultStatus CloseEndpoint(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 number = USBEndpoint::Number(address);
 		if (number == 0) {
 			return ResultStatus::invalidParameter;
@@ -559,6 +583,10 @@ public:
 	// every interrupt on this port, and so does masking the USB line in NVIC. IrqHandler() may complete the endpoint or change
 	// its EPnR meanwhile.
 	ResultStatus StartInTransfer(uint8 address, std::span<const uint8> data, bool sendZeroLengthPacket) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!USBEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -620,6 +648,10 @@ public:
 	// every interrupt on this port, and so does masking the USB line in NVIC. IrqHandler() may complete the endpoint or change
 	// its EPnR meanwhile.
 	ResultStatus StartOutTransfer(uint8 address, std::span<uint8> buffer) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (USBEndpoint::IsIn(address)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -675,6 +707,10 @@ public:
 	// Halts both directions of endpoint 0 with one call, and one direction of the other endpoints.
 	// A caller in thread context must mask the USB interrupt (NVIC) around the call: IrqHandler() may change EPnR of the same number meanwhile.
 	ResultStatus Stall(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 number = USBEndpoint::Number(address);
 		if (number >= Family::HardwareEndpointCount) {
 			return ResultStatus::notExist;
@@ -735,6 +771,10 @@ public:
 	// halted and has no toggle to reset, so the call is acknowledged and changes nothing. A caller in thread context must mask
 	// the USB interrupt (NVIC) around the call: IrqHandler() may change EPnR of the same number meanwhile.
 	ResultStatus ClearStall(uint8 address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 number = USBEndpoint::Number(address);
 		if (number >= Family::HardwareEndpointCount) {
 			return ResultStatus::notExist;
@@ -811,6 +851,10 @@ public:
 	// A caller in thread context must mask the USB interrupt (NVIC) around the call: IrqHandler() may change CNTR meanwhile, and the
 	// write-back here would restore a stale value.
 	ResultStatus RemoteWakeup() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized || !connected || !suspended || resumeTicksLeft != 0) {
 			return ResultStatus::notReady;
 		}
@@ -880,6 +924,29 @@ public:
 				break;
 			}
 		}
+	}
+
+
+	// Soft-disconnects from the host first, so the host sees the device detach, then resets the instance through its own RCC reset
+	// bit (Family::ResetPeripheral). The transfers in flight are abandoned by the disconnect. The clock, the pins and the NVIC line
+	// are left to the BSP's afterPeripheryDeinitialization. A failed step returns its status and leaves the state and the after-hook alone.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (initialized) {
+			status = Disconnect();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		Family::ResetPeripheral();
+		ResetCachedState();
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -1850,6 +1917,22 @@ protected:
 			SetCntrBits(0, static_cast<uint16>(USBFsdevCntr::Resume | USBFsdevCntr::EsofM));
 			suspended = false;
 			CallResume();
+		}
+	}
+
+
+private:
+	// Sets the cached state back to that of a fresh adapter: the core is gone, so no address, endpoint or setup stage survives it.
+	// The parameters stay.
+	void ResetCachedState() {
+		initialized = false;
+		connected = false;
+		pendingAddress = 0;
+		pendingAddressValid = false;
+		suspended = false;
+		resumeTicksLeft = 0;
+		for (uint32 number = 0; number < Family::HardwareEndpointCount; ++number) {
+			endpoints[number] = EndpointState();
 		}
 	}
 };

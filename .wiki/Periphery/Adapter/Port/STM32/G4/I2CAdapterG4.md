@@ -26,7 +26,7 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 
 ## Deinitialization
 
-`Deinitialization()` ends the transfer, turns off the interrupts the adapter enabled, and resets the instance with `LL_I2C_DeInit()`. The instance has its own APB1 reset bit (the RCC section of RM0440), so no other peripheral is reset. The reset does not send a STOP: a transfer that was running leaves the bus as the device left it, and the BSP's bus recovery applies. The stored parameters and the callbacks are kept.
+`Deinitialization()` ends the transfer, turns off the interrupts the adapter enabled, and resets the instance with `LL_I2C_DeInit()`. The instance has its own reset bit, which `LL_I2C_DeInit()` pulses alone (the vendor's `stm32g4xx_ll_i2c.c`), so no other peripheral is reset. The reset does not send a STOP: a transfer that was running leaves the bus as the device left it, and the BSP's bus recovery applies. The stored parameters and the callbacks are kept.
 
 - `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
 - `afterPeripheryDeinitialization` runs last, after the state is `deinitialized`. Its status is returned, and the instance stays reset.
