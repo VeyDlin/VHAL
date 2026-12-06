@@ -97,6 +97,14 @@ The F1 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 - Configuration-ready interrupt: `AbortConfigurationReady()` does nothing.
 - Common sampling: `ConfigCommonSampling()` is not implemented (see the TODO in `ADCAdapter.h`).
 
+## Deinitialization
+
+`Deinitialization()` ends the conversions (`AbortAll()`), disables the instance when it is on, and writes the instance's registers back to their reset values in the order of `LL_ADC_DeInit` (`stm32f1xx_ll_adc.c`): the status flags, CR1, CR2, the sampling times, the offsets, the watchdog thresholds and the sequences. The stored parameters are kept, and `SetParameters()` brings the instance back.
+
+`LL_ADC_DeInit` is not called. On the F1 it also clears `DUALMOD` in CR1, the dual mode of the ADC1 and ADC2 pair, and `TSVREFE` in CR2, the temperature sensor and VREFINT enable. Both are shared, so the port keeps them. The clock of the ADC, its pins and its NVIC line stay with the BSP, in `afterPeripheryDeinitialization`.
+
+`Calibration()`, `SetWatchdog()`, `DisableWatchdog()`, `StartInjected()`, `ReadInjected()`, `ReadInjectedGroup()` and `SetSamplingEvent()` return `noInit` until `SetParameters()` brings the instance back. The destructor calls `Deinitialization()` only for an initialized instance.
+
 ## Errata
 
 The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.

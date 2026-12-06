@@ -357,6 +357,150 @@ void TestReadInjectedRankOutOfRangeIsRefused() {
 }
 
 
+// Deinitialization resets the instance's own registers, and leaves DUALMOD and TSVREFE, which the two ADCs share, and the other
+// instance alone.
+void TestDeinitializationResetsItsRegistersAndKeepsTheSharedBits() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1 neighbour(&simAdc2);
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(neighbour.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+
+	simAdc1.CR1 |= ADC_CR1_DUALMOD;
+	simAdc1.CR2 |= ADC_CR2_TSVREFE;
+	simAdc1.SMPR1 = 0x00FFFFFFU;
+	simAdc1.SQR3 = 0x3FFFFFFFU;
+	simAdc1.JSQR = 0x003FFFFFU;
+	simAdc1.LTR = 0x123;
+	simAdc1.JOFR1 = 0x7FF;
+	uint32 neighbourCr1 = simAdc2.CR1;
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	EXPECT(simAdc1.CR1 == ADC_CR1_DUALMOD);
+	EXPECT((simAdc1.CR2 & ADC_CR2_TSVREFE) != 0);
+	EXPECT((simAdc1.CR2 & ~ADC_CR2_TSVREFE) == 0);
+	EXPECT(simAdc1.SMPR1 == 0);
+	EXPECT(simAdc1.SQR3 == 0);
+	EXPECT(simAdc1.JSQR == 0);
+	EXPECT(simAdc1.LTR == 0);
+	EXPECT(simAdc1.HTR == ADC_HTR_HT);
+	EXPECT(simAdc1.JOFR1 == 0);
+
+	EXPECT(simAdc2.CR1 == neighbourCr1);
+}
+
+
+// A running instance is disabled by the deinitialization, and the shared enable of the temperature sensor stays on.
+void TestDeinitializationDisablesARunningInstance() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(adapter.Calibration() == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0);
+	simAdc1.CR2 |= ADC_CR2_TSVREFE;
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) == 0);
+	EXPECT((simAdc1.CR2 & ADC_CR2_TSVREFE) != 0);
+}
+
+
+// Every operation the port checks returns noInit after the deinitialization, with no write, and works again after SetParameters.
+void TestDeinitializedAdapterRefusesCheckedOperationsUntilSetParameters() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	uint32 cr1Before = simAdc1.CR1;
+	uint32 cr2Before = simAdc1.CR2;
+	ADCAdapterF1::WatchdogParameters watchdog;
+	Result<uint16> injectedValue = adapter.ReadInjected(1);
+	uint16 injectedValues[2] = { 0, 0 };
+
+	EXPECT(adapter.Calibration() == ResultStatus::noInit);
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::noInit);
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::noInit);
+	EXPECT(adapter.StartInjected() == ResultStatus::noInit);
+	EXPECT(injectedValue.IsErr() && injectedValue.Error() == ResultStatus::noInit);
+	EXPECT(adapter.ReadInjectedGroup(std::span<uint16>(injectedValues, 2)) == ResultStatus::noInit);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::noInit);
+	EXPECT(simAdc1.CR1 == cr1Before);
+	EXPECT(simAdc1.CR2 == cr2Before);
+
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(adapter.Calibration() == ResultStatus::ok);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::notSupported);
+}
+
+
+// The hooks run in order: before, the port's part, then the after-hook, which sees the adapter already deinitialized. A failing
+// before-hook changes nothing.
+void TestHooksRunInOrderAndAFailingBeforeHookChangesNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	simAdc1.CR1 |= ADC_CR1_SCAN;
+
+	adapter.beforePeripheryDeinitialization = []() { return ResultStatus::busy; };
+	EXPECT(adapter.Deinitialization() == ResultStatus::busy);
+	EXPECT((simAdc1.CR1 & ADC_CR1_SCAN) != 0);
+
+	uint32 trace = 0;
+	adapter.beforePeripheryDeinitialization = [&trace]() {
+		trace = (simAdc1.CR1 & ADC_CR1_SCAN) != 0 ? 1 : 9;
+		return ResultStatus::ok;
+	};
+	adapter.afterPeripheryDeinitialization = [&trace, &adapter]() {
+		trace = (adapter.Calibration() == ResultStatus::noInit && (simAdc1.CR1 & ADC_CR1_SCAN) == 0) ? 2 : 8;
+		return ResultStatus::ok;
+	};
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT(trace == 2);
+}
+
+
+// A failing after-hook is reported, but the instance is already off and the adapter is deinitialized.
+void TestFailingAfterHookIsReportedAfterTheReset() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	adapter.afterPeripheryDeinitialization = []() { return ResultStatus::error; };
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::error);
+	EXPECT(adapter.Calibration() == ResultStatus::noInit);
+}
+
+
+// A never-initialized adapter writes nothing when it is destroyed. An initialized one is deinitialized by its destructor, and a
+// deinitialized one is not deinitialized again.
+void TestDestructorDeinitializesOnlyAnInitializedAdapter() {
+	ResetCase();
+
+	{
+		ADCAdapterF1 idle(&simAdc1);
+		simAdc1.CR1 |= ADC_CR1_SCAN;
+	}
+	EXPECT((simAdc1.CR1 & ADC_CR1_SCAN) != 0);
+
+	{
+		ADCAdapterF1 adapter(&simAdc1);
+		EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	}
+	EXPECT((simAdc1.CR1 & ADC_CR1_SCAN) == 0);
+
+	{
+		ADCAdapterF1 adapter(&simAdc1);
+		EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+		EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+		simAdc1.CR1 |= ADC_CR1_SCAN;
+	}
+	EXPECT((simAdc1.CR1 & ADC_CR1_SCAN) != 0);
+}
+
+
 }
 
 
@@ -388,6 +532,12 @@ int main() {
 	TestInjectedSoftwareStartSetsJswstart();
 	TestStartInjectedWithoutGroupIsNoInit();
 	TestReadInjectedRankOutOfRangeIsRefused();
+	TestDeinitializationResetsItsRegistersAndKeepsTheSharedBits();
+	TestDeinitializationDisablesARunningInstance();
+	TestDeinitializedAdapterRefusesCheckedOperationsUntilSetParameters();
+	TestHooksRunInOrderAndAFailingBeforeHookChangesNothing();
+	TestFailingAfterHookIsReportedAfterTheReset();
+	TestDestructorDeinitializesOnlyAnInitializedAdapter();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestAdcAdapterF1: %d check(s) failed\n", failureCount);

@@ -59,7 +59,75 @@ protected:
 public:
 	ADCAdapterF1() = default;
 	ADCAdapterF1(ADC_TypeDef *adc):ADCAdapter(adc) { }
-	virtual ~ADCAdapterF1() = default;
+	virtual ~ADCAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Turns the ADC instance off and resets its registers, in the order of LL_ADC_DeInit (stm32f1xx_ll_adc.c). The conversions end
+	// first, and the instance is disabled with both triggers set to software, so no external event starts a conversion while it
+	// stops. LL_ADC_DeInit is not called: on the F1 it also clears DUALMOD (the dual mode of the ADC1 and ADC2 pair) and TSVREFE
+	// (the temperature sensor and VREFINT enable), which both ADCs share. This port writes the instance's own registers as the
+	// function does, and keeps those two bits. The cached state is reset to that of a fresh adapter.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+
+		if(LL_ADC_IsEnabled(adcHandle)) {
+			LL_ADC_REG_SetTriggerSource(adcHandle, LL_ADC_REG_TRIG_SOFTWARE);
+			LL_ADC_INJ_SetTriggerSource(adcHandle, LL_ADC_INJ_TRIG_SOFTWARE);
+			LL_ADC_Disable(adcHandle);
+		}
+
+		adcHandle->SR &= ~(ADC_SR_STRT | ADC_SR_JSTRT | ADC_SR_EOS | ADC_SR_JEOS | ADC_SR_AWD);
+
+		// DUALMOD is not in this mask: it belongs to the pair.
+		adcHandle->CR1 &= ~(ADC_CR1_AWDEN | ADC_CR1_JAWDEN | ADC_CR1_DISCNUM | ADC_CR1_JDISCEN | ADC_CR1_DISCEN | ADC_CR1_JAUTO
+			| ADC_CR1_AWDSGL | ADC_CR1_SCAN | ADC_CR1_JEOSIE | ADC_CR1_AWDIE | ADC_CR1_EOSIE | ADC_CR1_AWDCH);
+
+		// TSVREFE is not in this mask: it is shared with the temperature sensor and VREFINT.
+		adcHandle->CR2 &= ~(ADC_CR2_SWSTART | ADC_CR2_EXTTRIG | ADC_CR2_EXTSEL | ADC_CR2_JSWSTART | ADC_CR2_JEXTTRIG | ADC_CR2_JEXTSEL
+			| ADC_CR2_ALIGN | ADC_CR2_DMA | ADC_CR2_RSTCAL | ADC_CR2_CAL | ADC_CR2_CONT | ADC_CR2_ADON);
+
+		adcHandle->SMPR1 &= ~(ADC_SMPR1_SMP17 | ADC_SMPR1_SMP16 | ADC_SMPR1_SMP15 | ADC_SMPR1_SMP14 | ADC_SMPR1_SMP13
+			| ADC_SMPR1_SMP12 | ADC_SMPR1_SMP11 | ADC_SMPR1_SMP10);
+		adcHandle->SMPR2 &= ~(ADC_SMPR2_SMP9 | ADC_SMPR2_SMP8 | ADC_SMPR2_SMP7 | ADC_SMPR2_SMP6 | ADC_SMPR2_SMP5 | ADC_SMPR2_SMP4
+			| ADC_SMPR2_SMP3 | ADC_SMPR2_SMP2 | ADC_SMPR2_SMP1 | ADC_SMPR2_SMP0);
+
+		adcHandle->JOFR1 &= ~ADC_JOFR1_JOFFSET1;
+		adcHandle->JOFR2 &= ~ADC_JOFR2_JOFFSET2;
+		adcHandle->JOFR3 &= ~ADC_JOFR3_JOFFSET3;
+		adcHandle->JOFR4 &= ~ADC_JOFR4_JOFFSET4;
+
+		adcHandle->HTR |= ADC_HTR_HT;
+		adcHandle->LTR &= ~ADC_LTR_LT;
+
+		adcHandle->SQR1 &= ~(ADC_SQR1_L | ADC_SQR1_SQ16 | ADC_SQR1_SQ15 | ADC_SQR1_SQ14 | ADC_SQR1_SQ13);
+		adcHandle->SQR2 &= ~(ADC_SQR2_SQ12 | ADC_SQR2_SQ11 | ADC_SQR2_SQ10 | ADC_SQR2_SQ9 | ADC_SQR2_SQ8 | ADC_SQR2_SQ7);
+		adcHandle->SQR3 &= ~(ADC_SQR3_SQ6 | ADC_SQR3_SQ5 | ADC_SQR3_SQ4 | ADC_SQR3_SQ3 | ADC_SQR3_SQ2 | ADC_SQR3_SQ1);
+		adcHandle->JSQR &= ~(ADC_JSQR_JL | ADC_JSQR_JSQ4 | ADC_JSQR_JSQ3 | ADC_JSQR_JSQ2 | ADC_JSQR_JSQ1);
+
+		injectedLength = 0;
+		for(uint8 index = 0; index < 4; index++) {
+			injectedChannels[index] = 0;
+		}
+
+		state = ResultStatus::ready;
+		dataNeed = 0;
+		dataCounter = 0;
+		dataPointer = nullptr;
+		dataPointerOriginal = nullptr;
+		lastData = 0;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
 
 
 	virtual inline void IrqHandler() override {
@@ -95,6 +163,10 @@ public:
 
 	// The F1 has no end-of-sampling flag or interrupt (RM0008 11.11 and 11.12.1), so the event is refused.
 	virtual ResultStatus SetSamplingEvent(bool) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -102,6 +174,10 @@ public:
 	// Resets the calibration registers, then calibrates. Each step waits until the part clears its bit (RM0008 11.4). The ADC
 	// must be on for two ADC clock cycles before the calibration starts, so ADON is set first, with the power-up wait.
 	virtual ResultStatus Calibration() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
 			System::DelayUs(stabilizationTime);
@@ -135,6 +211,10 @@ public:
 	// all regular channels, and AWDIE enables its interrupt. The thresholds are 12 bits, compared before the alignment. The F1
 	// has one watchdog, so number 2 and 3 are refused, and channels 18 and above do not exist.
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (val.number != 1) {
 			return ResultStatus::invalidParameter;
 		}
@@ -167,6 +247,10 @@ public:
 
 
 	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (number != 1) {
 			return ResultStatus::invalidParameter;
 		}
@@ -179,6 +263,10 @@ public:
 	// The software trigger starts the group now. An external trigger is armed: its edge is set and the event starts the group.
 	// The end-of-sequence interrupt is enabled, so the group calls onInterrupt(Irq::Injected, 0) when it ends.
 	virtual ResultStatus StartInjected() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (injectedLength == 0) {
 			return ResultStatus::noInit;
 		}
@@ -190,6 +278,10 @@ public:
 
 	// The injected results are JDR1 to JDR4, read by rank (RM0008 11.12.13).
 	virtual Result<uint16> ReadInjected(uint8 rank) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (rank < 1 || rank > 4) {
 			return { ResultStatus::invalidParameter };
 		}
@@ -201,6 +293,10 @@ public:
 	// Blocking read of the whole injected group. The end-of-sequence interrupt stays off, so the handler does not clear the flag
 	// this read waits for.
 	virtual ResultStatus ReadInjectedGroup(std::span<uint16> out) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (injectedLength == 0) {
 			return ResultStatus::noInit;
 		}
