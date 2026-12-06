@@ -157,6 +157,7 @@ set(vubPlainTests
   TestVubDownloadBinding.cpp
   TestVubUploadSend.cpp
   TestVubUploadReceive.cpp
+  TestVubUploadModel.cpp
   TestVubStack.cpp
   TestVubStackBulk.cpp
   TestVubStackCounters.cpp
