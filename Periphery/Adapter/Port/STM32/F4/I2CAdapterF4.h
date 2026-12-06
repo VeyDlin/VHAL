@@ -88,6 +88,11 @@ public:
 			return;
 		}
 
+		// ES0287 2.9.1: in controller mode a bus error can be spurious. The flag is cleared above and the transfer goes on normally.
+		if (count == 1 && found[0] == Error::MisplacedStartStop && parameters.mode == Mode::Master) {
+			return;
+		}
+
 		// A failed address or data byte, an overrun, or a misplaced START or STOP leaves the bus held until the master sends
 		// STOP. Arbitration loss releases the bus by itself, so it does not need STOP.
 		bool stopNeeded = false;
@@ -448,7 +453,7 @@ protected:
 		// The clock speed is given in hertz. The speed option is in kilohertz.
 		LL_I2C_InitTypeDef init = {
 			.PeripheralMode = LL_I2C_MODE_I2C,
-			.ClockSpeed = static_cast<uint32>(parameters.speed) * 1000U,
+			.ClockSpeed = ClockSpeedHz(),
 			.DutyCycle = parameters.dutyCycle == DutyCycle::D16_9 ? LL_I2C_DUTYCYCLE_16_9 : LL_I2C_DUTYCYCLE_2,
 			.OwnAddress1 = parameters.slaveAddress,
 			.TypeAcknowledge = LL_I2C_ACK,
@@ -468,6 +473,33 @@ protected:
 		}
 
 		return AfterInitialization();
+	}
+
+
+
+	// ES0287 2.9.4: standard mode is limited to 88 kHz, the setup time of a repeated START is violated between 88 and 100 kHz.
+	uint32 ClockSpeedHz() const {
+		uint32 hz = static_cast<uint32>(parameters.speed) * 1000U;
+		if (parameters.speed == Speed::Standard && hz > 88000U) {
+			return 88000U;
+		}
+
+		return hz;
+	}
+
+
+
+public:
+	// ES0287 2.9.3 and ES096 2.8.4: ResetPeripheral() pulses the software reset (CR1 SWRST) and programs the parameters again. It
+	// refuses while a transfer runs. The application calls it after a MisplacedStartStop error.
+	ResultStatus ResetPeripheral() {
+		if (state == ResultStatus::busy) {
+			return ResultStatus::busy;
+		}
+
+		LL_I2C_EnableReset(i2cHandle);
+		LL_I2C_DisableReset(i2cHandle);
+		return Initialization();
 	}
 
 

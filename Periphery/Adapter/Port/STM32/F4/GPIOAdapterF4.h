@@ -395,6 +395,7 @@ private:
 			break;
 
 			case Mode::Alternate:
+			case Mode::AlternateOpenDrain:
 				return LL_GPIO_MODE_ALTERNATE;
 			break;
 

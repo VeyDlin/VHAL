@@ -17,6 +17,7 @@
 #define I2C_CR1_STOP     (1U << 9)
 #define I2C_CR1_ACK      (1U << 10)
 #define I2C_CR1_POS      (1U << 11)
+#define I2C_CR1_SWRST    (1U << 15)
 
 // CR2 interrupt enables.
 #define I2C_CR2_ITERREN  (1U << 8)
@@ -270,6 +271,26 @@ inline uint32 LL_I2C_IsEnabled(I2C_TypeDef *i2cx) {
 
 inline void LL_I2C_Enable(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_PE;
+}
+
+
+inline void LL_I2C_Disable(I2C_TypeDef *i2cx) {
+	i2cx->CR1 &= ~I2C_CR1_PE;
+}
+
+
+// The software reset pulse (SWRST, CR1 bit 15). The model counts each set, so a test can see the pulse.
+inline uint32 simResetCount = 0;
+
+
+inline void LL_I2C_EnableReset(I2C_TypeDef *i2cx) {
+	i2cx->CR1 |= I2C_CR1_SWRST;
+	simResetCount++;
+}
+
+
+inline void LL_I2C_DisableReset(I2C_TypeDef *i2cx) {
+	i2cx->CR1 &= ~I2C_CR1_SWRST;
 }
 
 

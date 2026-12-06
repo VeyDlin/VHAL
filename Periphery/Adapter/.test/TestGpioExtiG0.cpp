@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include "GpioExtiSim.h"
+#include "GpioExtiShimG0.h"
 #include <Adapter/Port/STM32/G0/GPIOAdapterG0.h>
 #include "GpioExtiScenarios.h"
 

@@ -1,0 +1,399 @@
+#include <VHAL.h>
+#include <Stm32F1AdcSim.h>
+#include <Adapter/Port/STM32/F1/ADCAdapterF1.h>
+#include <cstdio>
+
+
+// Host tests for the F1 ADC adapter (RM0008 section 11). The register model is in shim/Stm32F1AdcSim.h. The tests check the
+// register writes the adapter makes, the sampling table, the calibration, the two read paths and the watchdog, and the
+// refusals of what the F1 does not have: other resolutions, channels above 17, watchdogs 2 and 3, and the sampling event.
+
+
+namespace {
+
+
+int failureCount = 0;
+
+
+void Expect(bool condition, const char* expression, int line) {
+	if (!condition) {
+		failureCount++;
+		std::fprintf(stderr, "TestAdcAdapterF1.cpp:%d: check failed: %s\n", line, expression);
+	}
+}
+
+
+#define EXPECT(condition) Expect(static_cast<bool>(condition), #condition, __LINE__)
+
+
+void ResetCase() {
+	simAdc1 = ADC_TypeDef();
+	simAdc2 = ADC_TypeDef();
+	simCalibrationStalls = false;
+}
+
+
+// The 12-bit parameters are the only ones the F1 has. The software trigger of the regular group is the common start.
+ADCAdapterF1::RegularParameters SoftwareRegular() {
+	ADCAdapterF1::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF1::TriggerSource::Software;
+	return regular;
+}
+
+
+void TestResolutionOtherThanTwelveIsRefused() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::Parameters parameters;
+	parameters.resolution = ADCAdapterF1::Resolution::B10;
+
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::invalidParameter);
+}
+
+
+void TestDefaultParametersSetScanAndRightAlignment() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT((simAdc1.CR1 & ADC_CR1_SCAN) == ADC_CR1_SCAN);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ALIGN) == 0U);
+}
+
+
+void TestLeftAlignmentSetsAlignBit() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::Parameters parameters;
+	parameters.dataAlignment = ADCAdapterF1::DataAlignment::Left;
+
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ALIGN) == ADC_CR2_ALIGN);
+}
+
+
+void TestDisabledScanClearsScanBit() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::Parameters parameters;
+	parameters.scanMode = ADCAdapterF1::ScanMode::Disable;
+
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT((simAdc1.CR1 & ADC_CR1_SCAN) == 0U);
+}
+
+
+// Calibration resets the calibration registers, then calibrates; the part clears each bit when its work is done (RM0008 11.4).
+void TestCalibrationCompletesAndLeavesAdcOn() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.Calibration() == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) == ADC_CR2_ADON);
+	EXPECT((simAdc1.CR2 & (ADC_CR2_CAL | ADC_CR2_RSTCAL)) == 0U);
+}
+
+
+// With the bits held set, the wait for the reset of the calibration registers ends by its timeout.
+void TestCalibrationStallTimesOut() {
+	ResetCase();
+	simCalibrationStalls = true;
+	ADCAdapterF1 adapter(&simAdc1);
+	adapter.SetTimeout(3);
+
+	EXPECT(adapter.Calibration() == ResultStatus::timeout);
+	simCalibrationStalls = false;
+}
+
+
+// Three channels give a sequence length of three (SQR1.L = 2), and the ranks sit five bits apart in SQR3 (RM0008 11.12.9).
+void TestRegularGroupWritesLengthAndRanks() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 }, { 5, 0 }, { 7, 0 } }) == ResultStatus::ok);
+	EXPECT((simAdc1.SQR1 & ADC_SQR1_L) == LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS);
+	EXPECT((simAdc1.SQR3 & 0x1FUL) == 3U);
+	EXPECT(((simAdc1.SQR3 >> 5U) & 0x1FUL) == 5U);
+	EXPECT(((simAdc1.SQR3 >> 10U) & 0x1FUL) == 7U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTSEL) == LL_ADC_REG_TRIG_SOFTWARE);
+}
+
+
+// A sampling time of 1000 ns is not met by 965 ns, so the next entry is taken: 28.5 cycles, field 3, for channel 3 in SMPR2.
+void TestSamplingTimeRoundsUpToTableEntry() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 1000 } }) == ResultStatus::ok);
+	EXPECT(((simAdc1.SMPR2 >> 9U) & 0x7UL) == LL_ADC_SAMPLINGTIME_28CYCLES_5);
+}
+
+
+// Channels 10 to 17 are in SMPR1, three bits each. A zero time takes the shortest entry, which is field 0.
+void TestShortestSamplingTimeOnChannelTen() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	simAdc1.SMPR1 = 0x7UL;
+
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 10, 0 } }) == ResultStatus::ok);
+	EXPECT((simAdc1.SMPR1 & 0x7UL) == LL_ADC_SAMPLINGTIME_1CYCLE_5);
+}
+
+
+// 5000 ns is not met by 3965 ns, so 71.5 cycles (field 6) is taken for channel 12, at bit 6 of SMPR1.
+void TestSamplingTimeOnChannelTwelveInSmpr1() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 12, 5000 } }) == ResultStatus::ok);
+	EXPECT(((simAdc1.SMPR1 >> 6U) & 0x7UL) == LL_ADC_SAMPLINGTIME_71CYCLES_5);
+}
+
+
+// The F1 has channels 0 to 17 only, so channel 18 of the F4 is refused.
+void TestChannelAboveSeventeenIsRefused() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 18, 0 } }) == ResultStatus::invalidParameter);
+}
+
+
+void TestBlockingReadRefusesSizeBelowOneResult() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	uint8 buffer[1] = { 0 };
+
+	EXPECT(adapter.ReadArray<uint8>(buffer, 1) == ResultStatus::invalidParameter);
+}
+
+
+// A software start converts the group. The 12-bit result is returned low byte first, and the end flag is cleared by the read.
+void TestBlockingReadReturnsTwelveBitResult() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	simAdc1.DR = 0x1ABCU;
+
+	uint16 value = 0;
+	EXPECT(adapter.ReadArray<uint16>(&value, 1) == ResultStatus::ok);
+	EXPECT(value == 0x0ABCU);
+	EXPECT((simAdc1.SR & ADC_SR_EOS) == 0U);
+}
+
+
+// With an external trigger nothing starts the conversion in the model, so the read ends by its timeout.
+void TestBlockingReadTimesOutWithoutConversion() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+	adapter.SetTimeout(2);
+
+	uint16 value = 0;
+	EXPECT(adapter.ReadArray<uint16>(&value, 1) == ResultStatus::timeout);
+}
+
+
+void TestAsyncReadRefusesSizeBelowOneResult() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	uint8 buffer[1] = { 0 };
+
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 1) == ResultStatus::invalidParameter);
+}
+
+
+// The async read enables the end-of-conversion interrupt. The handler takes the result into the buffer and calls back.
+void TestEndOfConversionInterruptFillsBufferAndCallsBack() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	simAdc1.DR = 0x456U;
+
+	uint16 buffer[1] = { 0 };
+	bool called = false;
+	ADCAdapterF1::Irq seenIrq = ADCAdapterF1::Irq::Watchdog;
+	adapter.onInterrupt = [&](ADCAdapterF1::Irq irqType, uint8) {
+		called = true;
+		seenIrq = irqType;
+	};
+
+	EXPECT(adapter.ReadArrayAsync<uint16>(buffer, 1) == ResultStatus::ok);
+	adapter.IrqHandler();
+
+	EXPECT(called);
+	EXPECT(seenIrq == ADCAdapterF1::Irq::Conversion);
+	EXPECT(buffer[0] == 0x456U);
+}
+
+
+void TestAbortRegularDisablesEndOfConversionInterrupt() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync<uint16>(buffer, 1) == ResultStatus::ok);
+	adapter.AbortRegular();
+
+	EXPECT(LL_ADC_IsEnabledIT_EOS(&simAdc1) == 0U);
+	EXPECT(adapter.ReadArrayAsync<uint16>(buffer, 1) == ResultStatus::ok);
+}
+
+
+void TestWatchdogWritesThresholdsChannelAndInterruptEnable() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::WatchdogParameters watchdog;
+	watchdog.channel = 5;
+	watchdog.low = 100;
+	watchdog.high = 3000;
+
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT(simAdc1.HTR == 3000U);
+	EXPECT(simAdc1.LTR == 100U);
+	EXPECT((simAdc1.CR1 & ADC_CR1_AWDEN) == ADC_CR1_AWDEN);
+	EXPECT((simAdc1.CR1 & ADC_CR1_AWDSGL) == ADC_CR1_AWDSGL);
+	EXPECT((simAdc1.CR1 & ADC_CR1_AWDCH) == 5U);
+	EXPECT((simAdc1.CR1 & ADC_CR1_AWDIE) == ADC_CR1_AWDIE);
+}
+
+
+void TestWatchdogOverAllChannelsClearsSingleChannelSelect() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::WatchdogParameters watchdog;
+	watchdog.allChannels = true;
+
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT((simAdc1.CR1 & ADC_CR1_AWDEN) == ADC_CR1_AWDEN);
+	EXPECT((simAdc1.CR1 & ADC_CR1_AWDSGL) == 0U);
+}
+
+
+void TestWatchdogChannelAboveSeventeenIsRefused() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::WatchdogParameters watchdog;
+	watchdog.channel = 18;
+
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::invalidParameter);
+}
+
+
+void TestWatchdogNumberTwoIsRefused() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::WatchdogParameters watchdog;
+	watchdog.number = 2;
+
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::invalidParameter);
+}
+
+
+// The F1 has no end-of-sampling interrupt or flag (RM0008 11.11 and 11.12.1), so the event is refused.
+void TestSamplingEventIsRefused() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::notSupported);
+}
+
+
+// Two injected channels give a length of two (JL = 1), and they fill the last two slots: rank 3 at bit 10 and rank 4 at bit 15.
+void TestInjectedGroupWritesLengthAndRanks() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.ConfigInjectedGroup({ { 2, 0 }, { 4, 0 } }) == ResultStatus::ok);
+	EXPECT((simAdc1.JSQR & ADC_JSQR_JL) == LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS);
+	EXPECT(((simAdc1.JSQR >> 10U) & 0x1FUL) == 2U);
+	EXPECT(((simAdc1.JSQR >> 15U) & 0x1FUL) == 4U);
+}
+
+
+void TestInjectedExternalTriggerArmsEdge() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::InjectedParameters injected;
+	injected.triggerSource = ADCAdapterF1::InjectedTriggerSource::Timer1Trigger;
+
+	EXPECT(adapter.ConfigInjectedGroup(injected, { { 2, 0 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_JEXTTRIG) == ADC_CR2_JEXTTRIG);
+	EXPECT((simAdc1.CR2 & ADC_CR2_JEXTSEL) == LL_ADC_INJ_TRIG_EXT_TIM1_TRGO);
+	EXPECT(LL_ADC_IsEnabledIT_JEOS(&simAdc1) == 1U);
+}
+
+
+void TestInjectedSoftwareStartSetsJswstart() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::InjectedParameters injected;
+	injected.triggerSource = ADCAdapterF1::InjectedTriggerSource::Software;
+
+	EXPECT(adapter.ConfigInjectedGroup(injected, { { 2, 0 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_JSWSTART) == ADC_CR2_JSWSTART);
+}
+
+
+void TestStartInjectedWithoutGroupIsNoInit() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.StartInjected() == ResultStatus::noInit);
+}
+
+
+void TestReadInjectedRankOutOfRangeIsRefused() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+
+	EXPECT(adapter.ReadInjected(5).IsErr());
+}
+
+
+}
+
+
+int main() {
+	TestResolutionOtherThanTwelveIsRefused();
+	TestDefaultParametersSetScanAndRightAlignment();
+	TestLeftAlignmentSetsAlignBit();
+	TestDisabledScanClearsScanBit();
+	TestCalibrationCompletesAndLeavesAdcOn();
+	TestCalibrationStallTimesOut();
+	TestRegularGroupWritesLengthAndRanks();
+	TestSamplingTimeRoundsUpToTableEntry();
+	TestShortestSamplingTimeOnChannelTen();
+	TestSamplingTimeOnChannelTwelveInSmpr1();
+	TestChannelAboveSeventeenIsRefused();
+	TestBlockingReadRefusesSizeBelowOneResult();
+	TestBlockingReadReturnsTwelveBitResult();
+	TestBlockingReadTimesOutWithoutConversion();
+	TestAsyncReadRefusesSizeBelowOneResult();
+	TestEndOfConversionInterruptFillsBufferAndCallsBack();
+	TestAbortRegularDisablesEndOfConversionInterrupt();
+	TestWatchdogWritesThresholdsChannelAndInterruptEnable();
+	TestWatchdogOverAllChannelsClearsSingleChannelSelect();
+	TestWatchdogChannelAboveSeventeenIsRefused();
+	TestWatchdogNumberTwoIsRefused();
+	TestSamplingEventIsRefused();
+	TestInjectedGroupWritesLengthAndRanks();
+	TestInjectedExternalTriggerArmsEdge();
+	TestInjectedSoftwareStartSetsJswstart();
+	TestStartInjectedWithoutGroupIsNoInit();
+	TestReadInjectedRankOutOfRangeIsRefused();
+
+	if (failureCount != 0) {
+		std::fprintf(stderr, "TestAdcAdapterF1: %d check(s) failed\n", failureCount);
+		return 1;
+	}
+
+	std::printf("TestAdcAdapterF1: all checks passed\n");
+	return 0;
+}

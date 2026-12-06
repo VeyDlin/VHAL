@@ -1,9 +1,10 @@
 #pragma once
 // Host scenarios for the EXTI gate of an STM32 GPIO port: the handler serves only an owned, unmasked line in an interrupt
-// mode, clears a pending bit it owns, and leaves the bits of other lines and of masked lines alone. A test includes
-// GpioExtiSim.h and the port header, then calls RunGpioExtiScenarios<Port>(name). The same scenarios run on every port, so
-// the G0, G4 and F4 gates cannot drift apart.
+// mode, clears a pending bit it owns, and leaves the bits of other lines and of masked lines alone. A test includes its
+// port's EXTI model and the port header, then calls RunGpioExtiScenarios<Port>(name). The scenarios name only the neutral
+// vocabulary (GpioExtiVocabulary.h), so the same scenarios run on every port, and the G0, G4, F4 and F1 gates cannot drift apart.
 #include <cstdio>
+#include "GpioExtiVocabulary.h"
 
 
 namespace GpioExtiScenarios {
@@ -173,7 +174,7 @@ void OtherLinesOnSharedVectorAreUntouched() {
 	};
 	ConfigureInterrupt(gpio);
 
-	simExti.source[1] = LL_EXTI_CONFIG_PORTB;
+	simExti.source[1] = static_cast<uint32>(GpioExtiVocabulary::Port::B);
 	simExti.imr |= 2;
 	simExti.rpr = 2;
 	gpio.IrqHandler();
