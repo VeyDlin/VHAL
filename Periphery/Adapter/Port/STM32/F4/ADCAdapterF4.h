@@ -55,9 +55,10 @@ public:
 
 
 	// The DMA of the regular group. Its transfer-complete handler ends the read as the end of the sequence does in the interrupt
-	// path. A normal transfer is complete at its last request, so the overrun interrupt is turned off there: a continuous ADC keeps
-	// converting, and it would otherwise report an overrun after a whole transfer. A circular transfer keeps the interrupt, since
-	// its buffer must be kept up with. A DMA error ends the read with Overrun: the data did not reach memory (RM0090 13.8.1).
+	// path. A normal transfer is complete at its last request, and with DDS cleared no request follows it, which avoids an overrun
+	// (RM0090 13.8.1). The overrun interrupt is turned off there, as the interrupt path does at the end of a single read. A circular
+	// transfer keeps the interrupt, since its buffer must be kept up with. A DMA error ends the read with Overrun: the data did not
+	// reach memory.
 	virtual void SetDMA(ADMA *dmaAdapter) override {
 		dma = dmaAdapter;
 		if (dma != nullptr) {
