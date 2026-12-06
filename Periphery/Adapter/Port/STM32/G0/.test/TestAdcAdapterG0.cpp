@@ -28,6 +28,7 @@ void Expect(bool condition, const char* expression, int line) {
 
 void ResetCase() {
 	regs = ADC_TypeDef();
+	simAdcDeInitCalls.clear();
 }
 
 
@@ -394,6 +395,136 @@ void TestRegularSoftwareAsyncReadStartsNow() {
 }
 
 
+// A probe reads the state that the port keeps, which the public API does not show.
+class AdcProbe : public ADCAdapterG0 {
+public:
+	AdcProbe(ADC_TypeDef *adc): ADCAdapterG0(adc) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+};
+
+
+// A running ADC: the default parameters, which SetParameters() applies.
+void StartAdc(ADCAdapterG0 &adapter) {
+	ADCAdapterG0::Parameters parameters;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+}
+
+
+// Deinitialization() ends the transfers, then LL_ADC_DeInit resets this instance alone, once.
+void TestDeinitializationResetsItsAdcOnce() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	StartAdc(adapter);
+	simAdcDeInitCalls.clear();
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT(simAdcDeInitCalls.size() == 1 && simAdcDeInitCalls[0] == &regs);
+	EXPECT(regs.CR == 0);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// A failing before-hook stops the call: the ADC keeps its registers, and the state stays initialized.
+void TestFailingBeforeHookChangesNothing() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	StartAdc(adapter);
+	ADC_TypeDef before = regs;
+	simAdcDeInitCalls.clear();
+	adapter.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::busy;
+	};
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::busy);
+	EXPECT(simAdcDeInitCalls.empty());
+	EXPECT(regs.CR == before.CR);
+	EXPECT(regs.CFGR1 == before.CFGR1);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::initialized);
+}
+
+
+// The before-hook runs before the reset, and the after-hook runs once the instance is reset.
+void TestHooksRunAroundTheReset() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	StartAdc(adapter);
+	simAdcDeInitCalls.clear();
+	size_t resetsSeenByBeforeHook = 99;
+	size_t resetsSeenByAfterHook = 99;
+	adapter.beforePeripheryDeinitialization = [&]() -> ResultStatus {
+		resetsSeenByBeforeHook = simAdcDeInitCalls.size();
+		return ResultStatus::ok;
+	};
+	adapter.afterPeripheryDeinitialization = [&]() -> ResultStatus {
+		resetsSeenByAfterHook = simAdcDeInitCalls.size();
+		return ResultStatus::ok;
+	};
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT(resetsSeenByBeforeHook == 0);
+	EXPECT(resetsSeenByAfterHook == 1);
+}
+
+
+// After the call, the operations that return a status return noInit and write no register. SetParameters() makes them work again.
+void TestOperationsReturnNoInitUntilSetParameters() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	StartAdc(adapter);
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	ADC_TypeDef after = regs;
+
+	uint16 buffer[1] = { 0 };
+	ADCAdapterG0::RegularParameters regularParameters;
+	const std::initializer_list<ADCAdapterG0::RegularChannel> regularGroup = { { 1, 1000 } };
+	ADCAdapterG0::WatchdogParameters watchdog;
+	EXPECT(adapter.ReadArray(buffer, 1) == ResultStatus::noInit);
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::noInit);
+	EXPECT(adapter.ConfigRegularGroup(regularParameters, regularGroup) == ResultStatus::noInit);
+	EXPECT(adapter.StartInjected() == ResultStatus::noInit);
+	EXPECT(adapter.Calibration() == ResultStatus::noInit);
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::noInit);
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::noInit);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::noInit);
+	EXPECT(regs.CR == after.CR);
+	EXPECT(regs.CFGR1 == after.CFGR1);
+	EXPECT(regs.IER == after.IER);
+	EXPECT(regs.AWD1TR == after.AWD1TR);
+
+	StartAdc(adapter);
+	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::ok);
+}
+
+
+// The destructor turns off only an ADC that was initialized and is not deinitialized yet.
+void TestDestructorTurnsOffOnlyAnInitializedAdc() {
+	ResetCase();
+	{
+		ADCAdapterG0 neverInitialized(&regs);
+	}
+	EXPECT(simAdcDeInitCalls.empty());
+
+	{
+		ADCAdapterG0 initialized(&regs);
+		StartAdc(initialized);
+		simAdcDeInitCalls.clear();
+	}
+	EXPECT(simAdcDeInitCalls.size() == 1);
+
+	{
+		ADCAdapterG0 deinitialized(&regs);
+		StartAdc(deinitialized);
+		EXPECT(deinitialized.Deinitialization() == ResultStatus::ok);
+		simAdcDeInitCalls.clear();
+	}
+	EXPECT(simAdcDeInitCalls.empty());
+}
+
+
 } // namespace
 
 
@@ -419,6 +550,11 @@ int main() {
 	TestAbortWatchDogLeavesOverrunInterrupt();
 	TestRegularExternalTriggerArmsAndAsyncReadStarts();
 	TestRegularSoftwareAsyncReadStartsNow();
+	TestDeinitializationResetsItsAdcOnce();
+	TestFailingBeforeHookChangesNothing();
+	TestHooksRunAroundTheReset();
+	TestOperationsReturnNoInitUntilSetParameters();
+	TestDestructorTurnsOffOnlyAnInitializedAdc();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

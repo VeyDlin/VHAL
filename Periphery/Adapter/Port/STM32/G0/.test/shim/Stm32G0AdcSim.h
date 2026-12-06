@@ -5,6 +5,7 @@
 // F4 host shim, which the test build puts on its include path.
 #include <System/System.h>
 #include <SimTick.h>
+#include <vector>
 
 
 typedef enum {
@@ -269,6 +270,14 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_DMA_PRIORITY_VERYHIGH                       0U
 // LL functions. The analog watchdog and end-of-sampling functions below act on the registers; the others do nothing.
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
+
+// Each reset LL_ADC_DeInit ran, in call order. The reset clears the instance registers, as the vendor does for the instance alone.
+inline std::vector<const ADC_TypeDef *> simAdcDeInitCalls;
+inline ErrorStatus LL_ADC_DeInit(ADC_TypeDef *adc) {
+	simAdcDeInitCalls.push_back(adc);
+	*adc = ADC_TypeDef();
+	return SUCCESS;
+}
 inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
 inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *, LL_ADC_REG_InitTypeDef *) { return SUCCESS; }
 inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) { return (adc->CR & ADC_CR_ADEN) != 0; }
@@ -277,7 +286,7 @@ inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADS
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR1 & ADC_CFGR1_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
 inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_EXTEN_Msk) | edge; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
-inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *) { return 0; }
+inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *) { return 1U; }
 inline uint32 LL_ADC_IsEnabledIT_EOC(ADC_TypeDef *) { return 0; }
 inline void LL_ADC_ClearFlag_EOC(ADC_TypeDef *) { }
 
@@ -319,8 +328,7 @@ template <typename... Args>
 inline void LL_ADC_ClearFlag_EOS(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_ClearFlag_OVR(Args&&...) { }
-template <typename... Args>
-inline void LL_ADC_Disable(Args&&...) { }
+inline void LL_ADC_Disable(ADC_TypeDef *adc) { adc->CR &= ~ADC_CR_ADEN; }
 template <typename... Args>
 inline void LL_ADC_DisableIT_EOC(Args&&...) { }
 template <typename... Args>
@@ -492,7 +500,7 @@ inline uint32 LL_ADC_GetCalibrationFactor(Args&&...) { return 0U; }
 template <typename... Args>
 inline uint32 LL_ADC_GetLowPowerMode(Args&&...) { return 0U; }
 template <typename... Args>
-inline uint32 LL_ADC_IsActiveFlag_CCRDY(Args&&...) { return 0U; }
+inline uint32 LL_ADC_IsActiveFlag_CCRDY(Args&&...) { return 1U; }
 template <typename... Args>
 inline uint32 LL_ADC_IsActiveFlag_EOS(Args&&...) { return 0U; }
 template <typename... Args>

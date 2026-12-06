@@ -38,6 +38,13 @@ public:
 	}
 
 
+	~DACAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 
 	virtual inline void IrqHandler() override {
@@ -48,6 +55,10 @@ public:
 
 
 	virtual ResultStatus Write(uint16 val) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_DAC_ConvertData12RightAligned(dacHandle, CastChannel(), val);
 		return ResultStatus::ok;
 	}
@@ -57,6 +68,10 @@ public:
 
 
 	virtual ResultStatus Enable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_DAC_IsEnabled(dacHandle, CastChannel())) {
 			return ResultStatus::ok;
 		}
@@ -71,6 +86,10 @@ public:
 
 
 	virtual ResultStatus Disable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_DAC_IsEnabled(dacHandle, CastChannel())) {
 			LL_DAC_Disable(dacHandle, CastChannel());
 		}
@@ -100,6 +119,10 @@ public:
 
 	// count is in samples of 16 bits. The DMA must move 16-bit items, so the count is not doubled.
 	virtual ResultStatus WriteContinuous(uint16 *buffer, uint32 count) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (dma == nullptr) {
 			return ResultStatus::notAvailable;
 		}
@@ -109,7 +132,7 @@ public:
 			return status;
 		}
 
-		status = dma->Start(buffer, (uint16*)GetDataRegisterAddress(), count);
+		status = dma->Start(buffer, reinterpret_cast<uint16*>(static_cast<uintptr_t>(GetDataRegisterAddress())), count);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -122,6 +145,10 @@ public:
 
 
 	virtual ResultStatus StopDMA() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (dma == nullptr) {
 			return ResultStatus::notAvailable;
 		}
@@ -129,6 +156,28 @@ public:
 		DisableDMARequest();
 		DisableTrigger();
 		return dma->Stop();
+	}
+
+
+	// Turns the channel off. The underrun interrupt, the DMA request and the trigger of this channel are disabled, then the
+	// channel itself. LL_DAC_DeInit is not called: it resets both DAC channels, and the other channel belongs to another adapter.
+	// The DMA channel that feeds this output belongs to its DMA adapter, which stops it. The configuration is kept.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		DisableIT_DmaUnderrun();
+		DisableDMARequest();
+		DisableTrigger();
+
+		if (LL_DAC_IsEnabled(dacHandle, CastChannel())) {
+			LL_DAC_Disable(dacHandle, CastChannel());
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
