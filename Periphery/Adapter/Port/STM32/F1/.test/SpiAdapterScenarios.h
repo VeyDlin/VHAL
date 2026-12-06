@@ -110,13 +110,31 @@ inline void TestSizesAboveSixteenBitsAreRefused() {
 	Adapter adapter(&regs);
 	std::vector<uint8> big(65536, 0);
 
-	EXPECT(adapter.template ReadArrayAsync<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.template WriteArrayAsync<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.template WriteReadArrayAsync<uint8>(big.data(), big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.template ReadArray<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.template WriteArray<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.template WriteReadArray<uint8>(big.data(), big.data(), 65536) == ResultStatus::invalidParameter);
+	EXPECT(adapter.template ReadArrayAsync<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteArrayAsync<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteReadArrayAsync<uint8>(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.template ReadArray<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteArray<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteReadArray<uint8>(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
 	EXPECT_EQ(simSpiWritten.size(), 0);
+}
+
+
+
+// The longest asynchronous transfer the 16-bit counters hold, 65535 bytes, is accepted by each asynchronous call.
+template<typename Adapter>
+inline void TestSizeOf65535IsAccepted() {
+	ResetCase();
+	std::vector<uint8> big(65535, 0);
+
+	Adapter writer(&regs);
+	EXPECT(writer.template WriteArrayAsync<uint8>(big.data(), 65535) == ResultStatus::ok);
+
+	Adapter reader(&regs);
+	EXPECT(reader.template ReadArrayAsync<uint8>(big.data(), 65535) == ResultStatus::ok);
+
+	Adapter duplex(&regs);
+	EXPECT(duplex.template WriteReadArrayAsync<uint8>(big.data(), big.data(), 65535) == ResultStatus::ok);
 }
 
 
@@ -350,6 +368,7 @@ int RunSpiScenarios(const char* name) {
 	TestWriteOnlyDoesNotReportOverrun<Adapter>();
 	TestOverrunDuringReadIsReported<Adapter>();
 	TestSizesAboveSixteenBitsAreRefused<Adapter>();
+	TestSizeOf65535IsAccepted<Adapter>();
 	TestBlockingMasterReadRunsClock<Adapter>();
 	TestSetParametersTwiceChangesTheClock<Adapter>();
 	TestWritePhaseByteIsDroppedBeforeRead<Adapter>();

@@ -343,6 +343,18 @@ protected:
 
 
 
+	// The 16-bit transfer counters of this port hold at most maxCountedTransferSize bytes, so a longer synchronous transfer is refused
+	// before its chip select is asserted.
+	virtual ResultStatus CheckSynchronousSize(uint32 size) override {
+		if (size > maxCountedTransferSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
 	inline virtual ResultStatus WriteByteArray(uint8 *buffer, uint32 size) override {
 		if (txState != ResultStatus::ready) {
 			return ResultStatus::busy;

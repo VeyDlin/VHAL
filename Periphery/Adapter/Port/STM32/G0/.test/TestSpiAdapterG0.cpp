@@ -2,6 +2,7 @@
 #include <Stm32G0SpiSim.h>
 #include <Adapter/Port/STM32/G0/SPIAdapterG0.h>
 #include <cstdio>
+#include <vector>
 
 
 // Host tests of the G0 SPI adapter's Deinitialization(). The register model of SPI1 and SPI2 is in shim/Stm32G0SpiSim.h. The
@@ -163,6 +164,26 @@ void TestOperationsReturnNoInitUntilSetParameters() {
 }
 
 
+// The asynchronous transfers count in 16 bits. A longer transfer is refused with invalidParameter before anything starts: no
+// interrupt is enabled and the control register keeps its value. A transfer of 65535 bytes is still accepted.
+void TestAsyncSizeAboveSixteenBitsIsRefused() {
+	ResetCase();
+	SpiProbe spi(SPI1);
+	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
+	std::vector<uint8> big(65536, 0);
+	uint32 controlBefore = simSpi1.CR2;
+
+	EXPECT(spi.WriteArrayAsync(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(spi.ReadArrayAsync(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(spi.WriteReadArrayAsync(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT_EQ(simSpi1.CR2, controlBefore);
+
+	SpiProbe accepted(SPI1);
+	EXPECT(accepted.SetParameters(MasterParameters()).IsOk());
+	EXPECT(accepted.WriteArrayAsync(big.data(), 65535) == ResultStatus::ok);
+}
+
+
 // The destructor turns off only an instance that was initialized and is not deinitialized yet.
 void TestDestructorTurnsOffOnlyAnInitializedSpi() {
 	ResetCase();
@@ -194,6 +215,7 @@ int main() {
 	TestFailingBeforeHookLeavesSpiRunning();
 	TestHooksRunAroundTheReset();
 	TestOperationsReturnNoInitUntilSetParameters();
+	TestAsyncSizeAboveSixteenBitsIsRefused();
 	TestDestructorTurnsOffOnlyAnInitializedSpi();
 
 	if (failureCount != 0) {

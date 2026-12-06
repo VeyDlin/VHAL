@@ -105,13 +105,30 @@ void TestSizesAboveSixteenBitsAreRefused() {
 	SPIAdapterF4 adapter(&regs);
 	std::vector<uint8> big(65536, 0);
 
-	EXPECT(adapter.ReadArrayAsync<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.WriteArrayAsync<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.WriteReadArrayAsync<uint8>(big.data(), big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.ReadArray<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.WriteArray<uint8>(big.data(), 65536) == ResultStatus::invalidParameter);
-	EXPECT(adapter.WriteReadArray<uint8>(big.data(), big.data(), 65536) == ResultStatus::invalidParameter);
+	EXPECT(adapter.ReadArrayAsync<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteArrayAsync<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteReadArrayAsync<uint8>(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.ReadArray<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteArray<uint8>(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteReadArray<uint8>(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
 	EXPECT_EQ(simSpiWritten.size(), 0);
+}
+
+
+
+// The longest asynchronous transfer the 16-bit counters hold, 65535 bytes, is accepted by each asynchronous call.
+void TestSizeOf65535IsAccepted() {
+	ResetCase();
+	std::vector<uint8> big(65535, 0);
+
+	SPIAdapterF4 writer(&regs);
+	EXPECT(writer.WriteArrayAsync<uint8>(big.data(), 65535) == ResultStatus::ok);
+
+	SPIAdapterF4 reader(&regs);
+	EXPECT(reader.ReadArrayAsync<uint8>(big.data(), 65535) == ResultStatus::ok);
+
+	SPIAdapterF4 duplex(&regs);
+	EXPECT(duplex.WriteReadArrayAsync<uint8>(big.data(), big.data(), 65535) == ResultStatus::ok);
 }
 
 
@@ -331,6 +348,7 @@ int main() {
 	TestWriteOnlyDoesNotReportOverrun();
 	TestOverrunDuringReadIsReported();
 	TestSizesAboveSixteenBitsAreRefused();
+	TestSizeOf65535IsAccepted();
 	TestBlockingMasterReadRunsClock();
 	TestSetParametersTwiceChangesTheClock();
 	TestWritePhaseByteIsDroppedBeforeRead();

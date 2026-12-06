@@ -23,7 +23,13 @@ using ASPI = class SPIAdapterF1;
 class SPIAdapterF1: public SPIAdapter<SPI_TypeDef> {
 private:
 	// The base class counts transfers in 16 bits. A longer transfer is refused, not cut to its low 16 bits.
-	constexpr static uint32 maxTransferSize = 0xFFFFU;
+	virtual ResultStatus CheckSynchronousSize(uint32 size) override {
+		if (size > maxCountedTransferSize) {
+			return ResultStatus::outOfRange;
+		}
+
+		return ResultStatus::ok;
+	}
 
 
 
@@ -251,10 +257,6 @@ protected:
 
 
 	inline virtual ResultStatus WriteByteArray(uint8 *buffer, uint32 size) override {
-		if (size > maxTransferSize) {
-			return ResultStatus::invalidParameter;
-		}
-
 		if (txState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -316,10 +318,6 @@ protected:
 
 
 	inline virtual ResultStatus ReadByteArray(uint8 *buffer, uint32 size) override {
-		if (size > maxTransferSize) {
-			return ResultStatus::invalidParameter;
-		}
-
 		if (rxState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -379,10 +377,6 @@ protected:
 
 
 	inline virtual ResultStatus WriteReadByteArray(uint8 *txBuffer, uint8 *rxBuffer, uint32 size) override {
-		if (size > maxTransferSize) {
-			return ResultStatus::invalidParameter;
-		}
-
 		if (txState != ResultStatus::ready || rxState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -450,7 +444,7 @@ protected:
 
 
 	inline virtual ResultStatus WriteByteArrayAsync(uint8 *buffer, uint32 size) override {
-		if (size == 0 || size > maxTransferSize) {
+		if (size == 0) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -478,7 +472,7 @@ protected:
 	// Receives into the buffer and clocks out dummy bytes at the same time. The transmit counter follows the receive count,
 	// and both directions are busy until each one has finished.
 	inline virtual ResultStatus ReadByteArrayAsync(uint8 *buffer, uint32 size) override {
-		if (size == 0 || size > maxTransferSize) {
+		if (size == 0) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -512,7 +506,7 @@ protected:
 
 
 	inline virtual ResultStatus WriteReadByteArrayAsync(uint8 *txBuffer, uint8 *rxBuffer, uint32 size) override {
-		if (size == 0 || size > maxTransferSize) {
+		if (size == 0) {
 			return ResultStatus::invalidParameter;
 		}
 

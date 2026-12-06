@@ -2,6 +2,7 @@
 #include <Stm32G4SpiSim.h>
 #include <Adapter/Port/STM32/G4/SPIAdapterG4.h>
 #include <cstdio>
+#include <vector>
 
 
 // Host tests of the G4 SPI adapter's Deinitialization(): the instance is reset alone, a refused reset keeps the adapter
@@ -172,6 +173,26 @@ void TestDeinitializationAbortsAsyncReadInFlight() {
 }
 
 
+// The asynchronous transfers count in 16 bits. A longer transfer is refused with invalidParameter before anything starts: no
+// interrupt is enabled and the control register keeps its value. A transfer of 65535 bytes is still accepted.
+void TestAsyncSizeAboveSixteenBitsIsRefused() {
+	ResetSimulation();
+	SpiStateProbe spi(SPI1);
+	EXPECT(!spi.SetParameters(DefaultParameters()).IsErr());
+	std::vector<uint8> big(65536, 0);
+	uint32 controlBefore = simSpi1.CR2;
+
+	EXPECT(spi.WriteArrayAsync(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(spi.ReadArrayAsync(big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT(spi.WriteReadArrayAsync(big.data(), big.data(), 65536) == ResultStatus::outOfRange);
+	EXPECT_EQ(simSpi1.CR2, controlBefore);
+
+	SpiStateProbe accepted(SPI1);
+	EXPECT(!accepted.SetParameters(DefaultParameters()).IsErr());
+	EXPECT(accepted.WriteArrayAsync(big.data(), 65535) == ResultStatus::ok);
+}
+
+
 // The destructor of an initialized adapter resets its instance, and the destructor of a never-initialized one resets nothing.
 void TestDestructorResetsOnlyInitializedInstance() {
 	ResetSimulation();
@@ -200,6 +221,7 @@ int main() {
 	TestOperationsRefuseThenWorkAfterSetParameters();
 	TestHookOrderAndFailingHooks();
 	TestDeinitializationAbortsAsyncReadInFlight();
+	TestAsyncSizeAboveSixteenBitsIsRefused();
 	TestDestructorResetsOnlyInitializedInstance();
 
 	if (failureCount != 0) {
