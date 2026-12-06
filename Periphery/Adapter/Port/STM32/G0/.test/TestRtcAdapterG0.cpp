@@ -1,0 +1,298 @@
+#include <VHAL.h>
+#include <Stm32G0RtcSim.h>
+#include <Adapter/Port/STM32/G0/RTCAdapterG0.h>
+#include <array>
+#include <cstdio>
+
+
+// Host tests of the G0 RTC adapter's Deinitialization(). The register model of the RTC, of the TAMP backup registers and of the clock
+// checks is in shim/Stm32G0RtcSim.h. The checks are: the alarms, the wakeup timer and their interrupts are off, and the calendar, the
+// prescalers, the calibration and the backup registers keep their values; LL_RTC_DeInit is never called; a stopped clock refuses with
+// notReady and changes nothing; a failing before-hook changes nothing; the hooks run around the call; the operations return noInit
+// until SetParameters(), which keeps the calendar; and the destructor turns off only an initialized adapter.
+
+
+namespace {
+
+
+int failureCount = 0;
+
+
+void Expect(bool condition, const char* expression, int line) {
+	if (!condition) {
+		failureCount++;
+		std::fprintf(stderr, "TestRtcAdapterG0.cpp:%d: check failed: %s\n", line, expression);
+	}
+}
+
+
+void ExpectEqual(unsigned long long actual, unsigned long long expected, const char* expression, int line) {
+	if (actual != expected) {
+		failureCount++;
+		std::fprintf(stderr, "TestRtcAdapterG0.cpp:%d: %s is %llu, expected %llu\n", line, expression, actual, expected);
+	}
+}
+
+
+#define EXPECT(condition) Expect(static_cast<bool>(condition), #condition, __LINE__)
+#define EXPECT_EQ(actual, expected) ExpectEqual(static_cast<unsigned long long>(actual), static_cast<unsigned long long>(expected), #actual, __LINE__)
+
+
+// The bits of CR that enable an alarm, the wakeup timer, or one of their interrupts.
+const uint32 AlarmAndWakeupEnableMask = RTC_CR_ALRAE | RTC_CR_ALRBE | RTC_CR_WUTE | RTC_CR_ALRAIE | RTC_CR_ALRBIE | RTC_CR_WUTIE;
+
+
+// The calendar and the backup registers of the model, captured before a call and compared after it.
+struct RtcSnapshot {
+	uint32 TR = 0;
+	uint32 DR = 0;
+	uint32 PRER = 0;
+	uint32 CALR = 0;
+	std::array<uint32, 5> backup = { 0, 0, 0, 0, 0 };
+};
+
+
+void ResetCase() {
+	simRtc = RTC_TypeDef();
+	simTamp = TAMP_TypeDef();
+	simApb1Clock = LL_APB1_GRP1_PERIPH_PWR | LL_APB1_GRP1_PERIPH_RTC;
+	simRtcClock = true;
+	simBackupAccess = false;
+	simRtcDeInitCalls = 0;
+	simExtiRisingPending = 0;
+}
+
+
+RtcSnapshot Capture() {
+	RtcSnapshot snapshot;
+	snapshot.TR = simRtc.TR;
+	snapshot.DR = simRtc.DR;
+	snapshot.PRER = simRtc.PRER;
+	snapshot.CALR = simRtc.CALR;
+	snapshot.backup = { simTamp.BKP0R, simTamp.BKP1R, simTamp.BKP2R, simTamp.BKP3R, simTamp.BKP4R };
+	return snapshot;
+}
+
+
+void ExpectSameCalendarAndBackup(const RtcSnapshot &before) {
+	EXPECT_EQ(simRtc.TR, before.TR);
+	EXPECT_EQ(simRtc.DR, before.DR);
+	EXPECT_EQ(simRtc.PRER, before.PRER);
+	EXPECT_EQ(simRtc.CALR, before.CALR);
+	EXPECT_EQ(simTamp.BKP0R, before.backup[0]);
+	EXPECT_EQ(simTamp.BKP1R, before.backup[1]);
+	EXPECT_EQ(simTamp.BKP2R, before.backup[2]);
+	EXPECT_EQ(simTamp.BKP3R, before.backup[3]);
+	EXPECT_EQ(simTamp.BKP4R, before.backup[4]);
+}
+
+
+// A probe reads the state that the port keeps.
+class RtcProbe : public RTCAdapterG0 {
+public:
+	RtcProbe(RTC_TypeDef *rtc, uint32 clockHz): RTCAdapterG0(rtc, clockHz) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+};
+
+
+// The calendar date and time that the tests set and check.
+RTCAdapterG0::DateTime SampleDateTime() {
+	RTCAdapterG0::DateTime dateTime;
+	dateTime.year = 2026;
+	dateTime.month = 12;
+	dateTime.day = 6;
+	dateTime.hours = 10;
+	dateTime.minutes = 20;
+	dateTime.seconds = 30;
+	return dateTime;
+}
+
+
+// A running RTC on the LSE frequency, with a calendar, two alarms, the wakeup timer and a backup register in use.
+void StartRtc(RtcProbe &rtc) {
+	RTCAdapterG0::Parameters parameters;
+	rtc.SetParameters(parameters);
+	rtc.SetDateTime(SampleDateTime());
+
+	RTCAdapterG0::Alarm alarm;
+	alarm.time.hours = 7;
+	alarm.time.minutes = 0;
+	alarm.time.seconds = 0;
+	rtc.SetAlarm(0, alarm);
+	rtc.SetAlarm(1, alarm);
+	rtc.SetWakeupTimer(1000);
+	rtc.WriteBackupRegister(2, 0xCAFEU);
+}
+
+
+// Deinitialization() stops both alarms, the wakeup timer and their interrupts, and nothing else. The calendar, the prescalers, the
+// calibration and the backup registers keep their values, and LL_RTC_DeInit is never called.
+void TestDeinitializationStopsAlarmsAndWakeupOnly() {
+	ResetCase();
+	RtcProbe rtc(RTC, 32768);
+	StartRtc(rtc);
+	EXPECT((simRtc.CR & AlarmAndWakeupEnableMask) == AlarmAndWakeupEnableMask);
+	RtcSnapshot before = Capture();
+	uint32 apb1Before = simApb1Clock;
+
+	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simRtc.CR & AlarmAndWakeupEnableMask, 0);
+	ExpectSameCalendarAndBackup(before);
+	EXPECT_EQ(simRtcDeInitCalls, 0);
+	EXPECT_EQ(simApb1Clock, apb1Before);
+	EXPECT(rtc.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// A stopped clock refuses the call with notReady, before the before-hook runs, and nothing changes.
+void TestStoppedClockRefusesWithNothingChanged() {
+	ResetCase();
+	RtcProbe rtc(RTC, 32768);
+	StartRtc(rtc);
+	uint32 crBefore = simRtc.CR;
+	RtcSnapshot before = Capture();
+	int beforeHookCalls = 0;
+	rtc.beforePeripheryDeinitialization = [&]() -> ResultStatus {
+		beforeHookCalls++;
+		return ResultStatus::ok;
+	};
+	simRtcClock = false;
+
+	EXPECT(rtc.Deinitialization() == ResultStatus::notReady);
+	EXPECT_EQ(beforeHookCalls, 0);
+	EXPECT_EQ(simRtc.CR, crBefore);
+	ExpectSameCalendarAndBackup(before);
+	EXPECT(rtc.State() == IAdapter::PeripheryState::initialized);
+}
+
+
+// A failing before-hook stops the call: the alarms keep running, and the state stays initialized.
+void TestFailingBeforeHookChangesNothing() {
+	ResetCase();
+	RtcProbe rtc(RTC, 32768);
+	StartRtc(rtc);
+	uint32 crBefore = simRtc.CR;
+	rtc.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::busy;
+	};
+
+	EXPECT(rtc.Deinitialization() == ResultStatus::busy);
+	EXPECT_EQ(simRtc.CR, crBefore);
+	EXPECT(rtc.State() == IAdapter::PeripheryState::initialized);
+}
+
+
+// The before-hook sees the alarms running, and the after-hook sees them off and the state deinitialized.
+void TestHooksRunAroundTheCall() {
+	ResetCase();
+	RtcProbe rtc(RTC, 32768);
+	StartRtc(rtc);
+	bool alarmSeenByBeforeHook = false;
+	bool alarmSeenByAfterHook = true;
+	bool deinitializedSeenByAfterHook = false;
+	rtc.beforePeripheryDeinitialization = [&]() -> ResultStatus {
+		alarmSeenByBeforeHook = (simRtc.CR & RTC_CR_ALRAE) != 0;
+		return ResultStatus::ok;
+	};
+	rtc.afterPeripheryDeinitialization = [&]() -> ResultStatus {
+		alarmSeenByAfterHook = (simRtc.CR & RTC_CR_ALRAE) != 0;
+		deinitializedSeenByAfterHook = rtc.State() == IAdapter::PeripheryState::deinitialized;
+		return ResultStatus::ok;
+	};
+
+	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
+	EXPECT(alarmSeenByBeforeHook);
+	EXPECT(!alarmSeenByAfterHook);
+	EXPECT(deinitializedSeenByAfterHook);
+}
+
+
+// After the call every operation that returns a status returns noInit and changes nothing. SetParameters() then brings the adapter back,
+// the calendar is still the one that was set, and the backup register still holds its value.
+void TestOperationsReturnNoInitAndKeepTheCalendarUntilSetParameters() {
+	ResetCase();
+	RtcProbe rtc(RTC, 32768);
+	StartRtc(rtc);
+	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
+	RtcSnapshot before = Capture();
+	uint32 crBefore = simRtc.CR;
+
+	RTCAdapterG0::Alarm alarm;
+	EXPECT(rtc.SetDateTime(SampleDateTime()) == ResultStatus::noInit);
+	EXPECT(rtc.GetDateTime().IsErr());
+	EXPECT(rtc.GetDateTime().Error() == ResultStatus::noInit);
+	EXPECT(rtc.SetAlarm(0, alarm) == ResultStatus::noInit);
+	EXPECT(rtc.DisableAlarm(0) == ResultStatus::noInit);
+	EXPECT(rtc.SetWakeupTimer(1000) == ResultStatus::noInit);
+	EXPECT(rtc.DisableWakeupTimer() == ResultStatus::noInit);
+	EXPECT(rtc.WriteBackupRegister(1, 0x1234U) == ResultStatus::noInit);
+	EXPECT(rtc.ReadBackupRegister(2).IsErr());
+	EXPECT(rtc.ReadBackupRegister(2).Error() == ResultStatus::noInit);
+	EXPECT_EQ(simRtc.CR, crBefore);
+	ExpectSameCalendarAndBackup(before);
+
+	RTCAdapterG0::Parameters parameters;
+	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT(rtc.State() == IAdapter::PeripheryState::initialized);
+	EXPECT(rtc.IsTimeSet());
+
+	Result<RTCAdapterG0::DateTime> dateTime = rtc.GetDateTime();
+	EXPECT(dateTime.IsOk());
+	EXPECT_EQ(dateTime.Value().year, 2026);
+	EXPECT_EQ(dateTime.Value().month, 12);
+	EXPECT_EQ(dateTime.Value().day, 6);
+	EXPECT_EQ(dateTime.Value().hours, 10);
+	EXPECT_EQ(dateTime.Value().minutes, 20);
+	EXPECT_EQ(dateTime.Value().seconds, 30);
+
+	Result<uint32> backup = rtc.ReadBackupRegister(2);
+	EXPECT(backup.IsOk());
+	EXPECT_EQ(backup.Value(), 0xCAFEU);
+}
+
+
+// A never-initialized adapter's destructor does nothing. An initialized one's destructor stops its alarms and the wakeup timer, and
+// leaves the calendar and the backup registers as they were.
+void TestDestructorTurnsOffOnlyAnInitializedRtc() {
+	ResetCase();
+	{
+		RtcProbe never(RTC, 32768);
+		EXPECT(never.State() == IAdapter::PeripheryState::notInitialized);
+	}
+	EXPECT_EQ(simRtc.CR, 0);
+	EXPECT_EQ(simRtcDeInitCalls, 0);
+
+	RtcSnapshot before;
+	{
+		RtcProbe rtc(RTC, 32768);
+		StartRtc(rtc);
+		before = Capture();
+	}
+	EXPECT_EQ(simRtc.CR & AlarmAndWakeupEnableMask, 0);
+	ExpectSameCalendarAndBackup(before);
+	EXPECT_EQ(simRtcDeInitCalls, 0);
+}
+
+
+} // namespace
+
+
+int main() {
+	TestDeinitializationStopsAlarmsAndWakeupOnly();
+	TestStoppedClockRefusesWithNothingChanged();
+	TestFailingBeforeHookChangesNothing();
+	TestHooksRunAroundTheCall();
+	TestOperationsReturnNoInitAndKeepTheCalendarUntilSetParameters();
+	TestDestructorTurnsOffOnlyAnInitializedRtc();
+
+	if (failureCount != 0) {
+		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
+		return 1;
+	}
+
+	std::printf("all G0 RTC checks passed\n");
+	return 0;
+}

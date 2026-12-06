@@ -71,6 +71,13 @@ public:
 	COMPAdapterG0(COMP_TypeDef *comp):COMPAdapter(comp) { }
 
 
+	~COMPAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual inline void IrqHandler() override {
 		uint32 line = GetExtiLine(compHandle);
 
@@ -103,6 +110,10 @@ public:
 
 
 	virtual ResultStatus Enable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Without the SYSCFG clock the comparator register writes are dropped. Report it instead of returning ok.
 		if (!LL_APB2_GRP1_IsEnabledClock(LL_APB2_GRP1_PERIPH_SYSCFG)) {
 			return ResultStatus::notReady;
@@ -126,6 +137,10 @@ public:
 
 
 	virtual ResultStatus Disable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_COMP_IsEnabled(compHandle)) {
 			LL_COMP_Disable(compHandle);
 		}
@@ -135,6 +150,10 @@ public:
 
 
 	virtual ResultStatus SetInputPlus(InputPlusOption inputPlus) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_COMP_SetInputPlus(compHandle, inputPlus.Get());
 		parameters.inputPlus = inputPlus;
 		return ResultStatus::ok;
@@ -142,6 +161,10 @@ public:
 
 
 	virtual ResultStatus SetInputMinus(InputMinusOption inputMinus) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Read the previous input before the register write, to see whether the scaler is newly selected.
 		bool wasVRefInt = IsVRefIntInput(parameters.inputMinus);
 
@@ -160,6 +183,10 @@ public:
 
 
 	virtual ResultStatus SetInputHysteresis(InputHysteresisOption inputHysteresis) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_COMP_SetInputHysteresis(compHandle, inputHysteresis.Get());
 		parameters.inputHysteresis = inputHysteresis;
 		return ResultStatus::ok;
@@ -167,6 +194,10 @@ public:
 
 
 	virtual ResultStatus SetOutputPolarity(OutputPolarity polarity) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Cast the new value, not the stored one: the stored value is updated after the register write.
 		LL_COMP_SetOutputPolarity(compHandle, CastOutputPolarity(polarity));
 		parameters.outputPolarity = polarity;
@@ -175,6 +206,10 @@ public:
 
 
 	virtual ResultStatus SetOutputBlankingSource(OutputBlankingSourceOption outputBlankingSource) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_COMP_SetOutputBlankingSource(compHandle, outputBlankingSource.Get());
 		parameters.outputBlankingSource = outputBlankingSource;
 		return ResultStatus::ok;
@@ -182,40 +217,38 @@ public:
 
 
 	virtual ResultStatus SetTriggerMode(TriggerMode triggerMode) override {
-		uint32 extiLine = GetExtiLine(compHandle);
-		const uint8 triggerFlags = static_cast<uint8>(triggerMode);
-
-		// G0 puts COMP1, COMP2 and COMP3 on EXTI lines 0..31, so only the _0_31 registers are used.
-		if ((triggerFlags & TriggerModeFlags::Rising) != 0) {
-			LL_EXTI_EnableRisingTrig_0_31(extiLine);
-		} else {
-			LL_EXTI_DisableRisingTrig_0_31(extiLine);
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
 		}
 
-		if ((triggerFlags & TriggerModeFlags::Falling) != 0) {
-			LL_EXTI_EnableFallingTrig_0_31(extiLine);
-		} else {
-			LL_EXTI_DisableFallingTrig_0_31(extiLine);
-		}
-
-		// Clear a flag left from before the reconfiguration, so it does not fire the new interrupt.
-		LL_EXTI_ClearRisingFlag_0_31(extiLine);
-		LL_EXTI_ClearFallingFlag_0_31(extiLine);
-
-		if ((triggerFlags & TriggerModeFlags::Event) != 0) {
-			LL_EXTI_EnableEvent_0_31(extiLine);
-		} else {
-			LL_EXTI_DisableEvent_0_31(extiLine);
-		}
-
-		if ((triggerFlags & TriggerModeFlags::Interrupt) != 0) {
-			LL_EXTI_EnableIT_0_31(extiLine);
-		} else {
-			LL_EXTI_DisableIT_0_31(extiLine);
-		}
-
+		ApplyTriggerMode(triggerMode);
 		parameters.triggerMode = triggerMode;
 		return ResultStatus::ok;
+	}
+
+
+	// Turns the comparator off. LL_COMP_DeInit is not called: it writes the whole CSR, and on G0 the CSR also holds WINMODE and
+	// WINOUT, the window settings of the comparator pair (LL_COMP_SetCommonWindowMode in stm32g0xx_ll_comp.h). This port keeps those
+	// two bits and clears the rest of the CSR, as LL_COMP_DeInit does otherwise. A locked comparator refuses, as LL_COMP_DeInit
+	// does (stm32g0xx_ll_comp.c). The interrupt and the event of its own EXTI line are turned off too; the other lines are not used.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(LL_COMP_IsLocked(compHandle) != 0) {
+			return ResultStatus::error;
+		}
+
+		uint32 extiLine = GetExtiLine(compHandle);
+		LL_EXTI_DisableIT_0_31(extiLine);
+		LL_EXTI_DisableEvent_0_31(extiLine);
+
+		compHandle->CSR &= (COMP_CSR_WINMODE | COMP_CSR_WINOUT);
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -244,13 +277,52 @@ protected:
 		SystemAssert(LL_COMP_Init(compHandle, &init) == ErrorStatus::SUCCESS);
 		System::DelayUs(LL_COMP_DELAY_VOLTAGE_SCALER_STAB_US);
 
-		SetTriggerMode(parameters.triggerMode);
+		// ApplyTriggerMode(), not SetTriggerMode(): the public call refuses while the comparator is deinitialized, and SetParameters()
+		// runs this before it sets the state back to initialized.
+		ApplyTriggerMode(parameters.triggerMode);
 
 		return AfterInitialization();
 	}
 
 
 private:
+	// Writes the EXTI configuration of the comparator's own line for the trigger mode. G0 puts COMP1, COMP2 and COMP3 on EXTI lines
+	// 0..31, so only the _0_31 registers are used.
+	void ApplyTriggerMode(TriggerMode triggerMode) {
+		uint32 extiLine = GetExtiLine(compHandle);
+		const uint8 triggerFlags = static_cast<uint8>(triggerMode);
+
+		if ((triggerFlags & TriggerModeFlags::Rising) != 0) {
+			LL_EXTI_EnableRisingTrig_0_31(extiLine);
+		} else {
+			LL_EXTI_DisableRisingTrig_0_31(extiLine);
+		}
+
+		if ((triggerFlags & TriggerModeFlags::Falling) != 0) {
+			LL_EXTI_EnableFallingTrig_0_31(extiLine);
+		} else {
+			LL_EXTI_DisableFallingTrig_0_31(extiLine);
+		}
+
+		// Clear a flag left from before the reconfiguration, so it does not fire the new interrupt.
+		LL_EXTI_ClearRisingFlag_0_31(extiLine);
+		LL_EXTI_ClearFallingFlag_0_31(extiLine);
+
+		if ((triggerFlags & TriggerModeFlags::Event) != 0) {
+			LL_EXTI_EnableEvent_0_31(extiLine);
+		} else {
+			LL_EXTI_DisableEvent_0_31(extiLine);
+		}
+
+		if ((triggerFlags & TriggerModeFlags::Interrupt) != 0) {
+			LL_EXTI_EnableIT_0_31(extiLine);
+		} else {
+			LL_EXTI_DisableIT_0_31(extiLine);
+		}
+	}
+
+
+
 	// The four VrefInt fractions are the only minus inputs routed through the voltage scaler, so they share one settling time.
 	static bool IsVRefIntInput(InputMinusOption inputMinus) {
 		return inputMinus == InputMinus::VRefInt ||
