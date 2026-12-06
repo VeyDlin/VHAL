@@ -220,6 +220,23 @@ void TestSendRefusals() {
 
 
 
+// The USB and the bxCAN share the 512-byte SRAM (RM0008 section 23.2). With the USB clock on the USB owns it, so SetParameters() refuses
+// with busy before it writes a register, and the same call succeeds once the USB clock is off. The USB side of the same rule is in
+// TestUsbF1Port.cpp (TestClockAndSharedMemoryRefusals).
+void TestSharedSramRefusesWhileUsbClockOn() {
+	ResetCase();
+	simRcc.APB1ENR = static_cast<uint32>(simRcc.APB1ENR | RCC_APB1ENR_USBEN);
+	CANAdapterF1 adapter(CAN1, 36000000U);
+	CANAdapterF1::Parameters params;
+	params.nominalBitrate = 500000;
+	uint32 mcrBefore = simCan1.MCR;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::busy);
+	EXPECT(simCan1.MCR == mcrBefore);
+
+	simRcc.APB1ENR = static_cast<uint32>(simRcc.APB1ENR & ~RCC_APB1ENR_USBEN);
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+}
+
 } // namespace
 
 
@@ -233,6 +250,7 @@ int main() {
 	TestFilterWhileStartedIsBusy();
 	TestSendPlacesFrameInFreeMailbox();
 	TestSendRefusals();
+	TestSharedSramRefusesWhileUsbClockOn();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

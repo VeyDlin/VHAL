@@ -1,8 +1,8 @@
 # Host tests of the STM32 F1 adapters, built with optimisation and linked with the threads library. The shim replaces the umbrella
 # header VHAL.h and the peripheral headers, and comes first, then Periphery, then Common. The GPIO scenarios are shared with the
 # other STM32 ports, so the adapter test folder is on the include path for GpioExtiScenarios.h. The USART scenarios and the USART
-# register model are shared with the F4 port, from the Common folder of the STM32 adapters.
-
+# register model are shared with the F4 port, from the Common folder of the STM32 adapters. The USB tests use the shared rules and
+# the scripted host of the USB device stack (Common/Protocols/USB/.test), with the F1 register model in shim/.
 vhal_test(
   GLOB Test*.cpp
   INCLUDES
@@ -12,6 +12,7 @@ vhal_test(
     "${VHAL_ROOT}/Periphery/Adapter/.test"
     "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
     "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test"
+    "${VHAL_ROOT}/Common/Protocols/USB/.test"
   OPTIONS
     -O2
     -pthread
@@ -25,3 +26,4 @@ vhal_size(size/SizeAdcF1.cmake)
 vhal_size(size/SizeCanF1.cmake)
 vhal_size(size/SizeDacF1.cmake)
 vhal_size(size/SizeI2sF1.cmake)
+vhal_size(size/SizeUsbF1.cmake)
