@@ -150,7 +150,7 @@ public:
 AADC BSP::adc1 = { ADC1 };
 
 void BSP::InitAdapterPeripheryEvents() {
-    adc1.beforePeripheryInit = []() {
+    adc1.beforePeripheryInitialization = []() {
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_ADC);
 
         // Configure analog input pins

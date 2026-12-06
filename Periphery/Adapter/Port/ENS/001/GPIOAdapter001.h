@@ -154,7 +154,7 @@ protected:
 
 
 		if(IsInterrupt()) {
-			SystemAssert(interruptPeripheryInit != nullptr);
+			SystemAssert(interruptPeripheryInitialization != nullptr);
 
 			port->OE &= ~pin;
 			port->IE |= pin;
@@ -167,7 +167,7 @@ protected:
 
 
 		if(IsEvent()) {
-			SystemAssert(eventPeripheryInit != nullptr);
+			SystemAssert(eventPeripheryInitialization != nullptr);
 
 			port->OE &= ~pin;
 			port->IE |= pin;
@@ -211,8 +211,8 @@ protected:
 		// Enable interrupt mask
 		CMSDK_EXTI->IMR |= pin;
 
-		if(interruptPeripheryInit != nullptr) {
-			return interruptPeripheryInit();
+		if(interruptPeripheryInitialization != nullptr) {
+			return interruptPeripheryInitialization();
 		}
 
 		return ResultStatus::ok;
@@ -247,8 +247,8 @@ protected:
 		// Enable event mask
 		CMSDK_EXTI->EMR |= pin;
 
-		if(eventPeripheryInit != nullptr) {
-			return eventPeripheryInit();
+		if(eventPeripheryInitialization != nullptr) {
+			return eventPeripheryInitialization();
 		}
 
 		return ResultStatus::ok;

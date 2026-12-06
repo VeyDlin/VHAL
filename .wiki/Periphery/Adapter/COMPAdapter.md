@@ -81,7 +81,7 @@ public:
 ACOMP BSP::comp1 = { COMP1 };
 
 void BSP::InitAdapterPeripheryEvents() {
-    comp1.beforePeripheryInit = []() {
+    comp1.beforePeripheryInitialization = []() {
         // Configure analog input pins
         AGPIO::AnalogInit({ GPIOA, 1 }); // COMP1_INP
         AGPIO::AnalogInit({ GPIOA, 0 }); // COMP1_INM

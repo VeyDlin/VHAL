@@ -36,7 +36,7 @@ struct Parameters {
 
 | Method | Return | Description | Errors |
 |--------|--------|-------------|--------|
-| `SetParameters(Parameters val)` | `ResultStatus` | Apply protocol, CA certificate and connect timeout. Closes the current connection | `ok`, or the status of the `beforePeripheryInit` hook on the ESP32 port |
+| `SetParameters(Parameters val)` | `ResultStatus` | Apply protocol, CA certificate and connect timeout. Closes the current connection | `ok`, or the status of the `beforePeripheryInitialization` hook on the ESP32 port |
 | `GetParameters()` | `const Parameters&` | Current parameters | None |
 | `SetIoTimeout(uint32 val)` | `void` | Limit for one `Read()` and one `Write()`, in milliseconds (default `10000`). Applied at once to an open connection, so it can change between reads. Before the first `Open()` the value is applied by `Open()`. `0` makes `Read()` non-blocking (see [I/O timeout 0](#io-timeout-0)) | None |
 | `SetTimeout(uint32 val)` | `void` | Sets `Parameters::connectTimeoutMs` and the I/O timeout to `val`. This is the single timeout of earlier versions: existing code keeps its behaviour. Use `SetIoTimeout()` to change only the I/O limit | None |
@@ -95,7 +95,7 @@ Until the stack is started, `Open()` and `Resolve()` return `noInit` and do not 
 
 ### SetParameters
 
-`SetParameters()` runs `beforePeripheryInit` (if set), closes any open connection, then runs `afterPeripheryInit` (if set). A non-`ok` result from the first hook is returned and nothing is closed.
+`SetParameters()` runs `beforePeripheryInitialization` (if set), closes any open connection, then runs `afterPeripheryInitialization` (if set). A non-`ok` result from the first hook is returned and nothing is closed.
 
 ### ESP-IDF Components
 

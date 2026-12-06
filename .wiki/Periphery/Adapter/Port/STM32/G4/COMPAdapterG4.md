@@ -10,7 +10,7 @@ Enabled by `#define VHAL_STM32_G4_COMP`, which `Periphery/Adapter/Port/STM32/Ada
 
 ## SYSCFG Clock
 
-The comparator registers sit in the SYSCFG block, and writes are dropped while its clock is off. The BSP enables the SYSCFG clock (`LL_APB2_GRP1_PERIPH_SYSCFG`) before the first `Initialization()`. While the clock is off, `Initialization()` and `Enable()` return `notReady`. The clock is checked before the `beforePeripheryInit` hook runs.
+The comparator registers sit in the SYSCFG block, and writes are dropped while its clock is off. The BSP enables the SYSCFG clock (`LL_APB2_GRP1_PERIPH_SYSCFG`) before the first `Initialization()`. While the clock is off, `Initialization()` and `Enable()` return `notReady`. The clock is checked before the `beforePeripheryInitialization` hook runs.
 
 ## Interrupts
 

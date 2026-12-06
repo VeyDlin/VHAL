@@ -112,8 +112,8 @@ AGPIO::AnalogInit({ GPIOA, 0 });
 | Callback | Type | Description |
 |----------|------|-------------|
 | `onInterrupt` | `std::function<void(bool state)>` | Called on pin interrupt (passes current state) |
-| `interruptPeripheryInit` | `std::function<ResultStatus()>` | Custom interrupt initialization |
-| `eventPeripheryInit` | `std::function<ResultStatus()>` | Custom event initialization |
+| `interruptPeripheryInitialization` | `std::function<ResultStatus()>` | Custom interrupt initialization |
+| `eventPeripheryInitialization` | `std::function<ResultStatus()>` | Custom event initialization |
 
 Replace `onInterrupt` while its interrupt may run with its setter: `SetOnInterrupt(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 
@@ -128,7 +128,7 @@ AGPIO(uint8 gpioPin, bool gpioInversion = false);
 - `Output` and `OpenDrain` keep the input enabled, so `GetState()` returns the real pad level. `Toggle()` flips the last value written with `Set`/`Reset`/`SetState`, not the pad reading.
 - `Mode::Alternate`, `Mode::AlternateOpenDrain` and the `Mode::Event*` modes return `ResultStatus::notSupported`.
 - The three interrupt modes (`InterruptRising`, `InterruptFalling`, `InterruptRisingFalling`) register a handler through the shared ESP-IDF GPIO ISR service, which is installed on first use. `onInterrupt` runs in interrupt context.
-- `interruptPeripheryInit` is optional on ESP32. When it is not set, initialization succeeds without calling it.
+- `interruptPeripheryInitialization` is optional on ESP32. When it is not set, initialization succeeds without calling it.
 - A copied `AGPIO` does not take over the interrupt handler of the original. The copy starts without an attached interrupt; assignment detaches the interrupt of the target before copying.
 
 Button interrupt:
@@ -158,7 +158,7 @@ Interrupt and event modes configure the EXTI line of the pin in `SetParameters()
 - The pending bit of the line is cleared before the line is enabled.
 - One line, one port: an interrupt or event mode returns `notAvailable` when another port already uses the line. The pin is not changed in that case.
 - Release: a pin that owns its line and moves to any other mode (normal, alternate or analog) clears the interrupt and event masks, the edge enables and the pending bit of the line. A pin on a line owned by another port leaves it alone.
-- The adapter never touches the NVIC. An interrupt mode requires `interruptPeripheryInit` (which enables the NVIC line). An event mode requires `eventPeripheryInit`.
+- The adapter never touches the NVIC. An interrupt mode requires `interruptPeripheryInitialization` (which enables the NVIC line). An event mode requires `eventPeripheryInitialization`.
 
 `IrqHandler()` on STM32 serves only the line of this pin. It returns without touching anything when the pin does not own the line or the line is masked in EXTI_IMR; a masked line keeps its pending bit, and `SetParameters()` clears that bit before it unmasks the line, so an edge from before that is never served. It returns without a call when the line is not pending. Otherwise it clears the pending bit (G0 keeps rising and falling pending bits apart, and both are cleared), so an unmasked line of this pin never keeps the vector firing. It calls `onInterrupt` with the pin state only while the pin is in an interrupt mode; in any other mode the bit is cleared and no call is made. On ESP32 and ENS001 the base handler calls `onInterrupt` only while the pin is in an interrupt mode.
 

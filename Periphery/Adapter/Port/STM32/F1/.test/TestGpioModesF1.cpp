@@ -94,14 +94,14 @@ void FloatingInputTakesNoPull() {
 void InterruptInputFollowsThePull() {
 	ResetModel();
 	GPIOAdapterF1 floating(GPIOA, 8);
-	floating.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	floating.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(floating.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
 	GPIO_MODE_CHECK(simLastPinMode == LL_GPIO_MODE_FLOATING);
 	GPIO_MODE_CHECK(simPullWrites == 0);
 
 	ResetModel();
 	GPIOAdapterF1 pulled(GPIOA, 9);
-	pulled.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	pulled.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(pulled.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::Up, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
 	GPIO_MODE_CHECK(simLastPinMode == LL_GPIO_MODE_INPUT);
 	GPIO_MODE_CHECK(simLastPinPull == LL_GPIO_PULL_UP);
@@ -164,7 +164,7 @@ void InterruptRoutesTheLineThroughAfioBeforeTheEdgeIsSet() {
 	// PB3 is line 3: the AFIO clock is on before the EXTICR write, and the port B field of AFIO_EXTICR1 (bits 15:12) is set.
 	ResetModel();
 	GPIOAdapterF1 io(GPIOB, 3);
-	io.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	io.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::Up, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
 	GPIO_MODE_CHECK((simApb2Clocks & LL_APB2_GRP1_PERIPH_AFIO) != 0);
 	GPIO_MODE_CHECK(((simExti.exticr[0] >> 12U) & 0xFU) == LL_GPIO_AF_EXTI_PORTB);
@@ -180,7 +180,7 @@ void InterruptOnLineThirteenUsesRegisterFour() {
 	// PC13 is line 13: AFIO_EXTICR4 (index 3), field 1 (bits 7:4) holds the port C index 2.
 	ResetModel();
 	GPIOAdapterF1 io(GPIOC, 13);
-	io.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	io.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::InterruptRisingFalling, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
 	GPIO_MODE_CHECK(((simExti.exticr[3] >> 4U) & 0xFU) == LL_GPIO_AF_EXTI_PORTC);
 	GPIO_MODE_CHECK(simExti.imr == (1u << 13));
@@ -192,7 +192,7 @@ void InterruptOnLineThirteenUsesRegisterFour() {
 void EventSetsTheEventMaskOnly() {
 	ResetModel();
 	GPIOAdapterF1 io(GPIOA, 4);
-	io.eventPeripheryInit = []() { return ResultStatus::ok; };
+	io.eventPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::EventFalling, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
 	GPIO_MODE_CHECK(simExti.emr == (1u << 4));
 	GPIO_MODE_CHECK(simExti.imr == 0);
@@ -207,7 +207,7 @@ void LineOwnedByAnotherPortIsRefused() {
 	simExti.source[1] = LL_GPIO_AF_EXTI_PORTB;
 	simExti.imr = 1u << 1;
 	GPIOAdapterF1 io(GPIOA, 1);
-	io.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	io.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::notAvailable);
 	GPIO_MODE_CHECK(simExti.source[1] == LL_GPIO_AF_EXTI_PORTB);
 	GPIO_MODE_CHECK(simExti.imr == (1u << 1));
@@ -217,7 +217,7 @@ void LineOwnedByAnotherPortIsRefused() {
 void LeavingInterruptModeReleasesTheLine() {
 	ResetModel();
 	GPIOAdapterF1 io(GPIOA, 0);
-	io.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	io.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	GPIO_MODE_CHECK(io.SetParameters({ GPIOAdapterF1::Mode::InterruptRising, GPIOAdapterF1::Pull::None, GPIOAdapterF1::Speed::Low }) == ResultStatus::ok);
 	GPIO_MODE_CHECK(simExti.imr == 1u);
 

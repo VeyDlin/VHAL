@@ -147,7 +147,7 @@ public:
 ATIM BSP::timer1 = { TIM1, SystemCoreClock, ATIM::Bitness::B16 };
 
 void BSP::InitAdapterPeripheryEvents() {
-    timer1.beforePeripheryInit = []() {
+    timer1.beforePeripheryInitialization = []() {
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_TIM1);
 
         // PWM output pin

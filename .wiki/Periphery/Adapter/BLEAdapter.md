@@ -348,7 +348,7 @@ The copy constructor and copy assignment are deleted. The destructor clears the 
 
 `SetParameters()` stores the parameters, then runs the port initialization:
 
-1. `beforePeripheryInit` runs, if set. A non-`ok` result is returned and nothing else is done.
+1. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned and nothing else is done.
 2. If the radio is already started, `busy` is returned.
 3. The GATT table is built from the registered services. This only touches memory, so a table that is too large is refused before the radio is initialized.
 4. `nvs_flash_init()` and `nimble_port_init()` run. The NVS result is not checked.
@@ -356,7 +356,7 @@ The copy constructor and copy assignment are deleted. The destructor clears the 
 6. The GATT services are registered. The device name is set, unless it is `nullptr`, and then the appearance is set.
 7. The NimBLE host task starts. The call waits up to 5000 ms for the host to sync with the controller, and returns `timeout` if it does not.
 8. The own address type is chosen with `ble_hs_id_infer_auto()`. Advertising, scanning and `GetAddress()` use it.
-9. The radio is marked as started, and `afterPeripheryInit` runs, if set.
+9. The radio is marked as started, and `afterPeripheryInitialization` runs, if set.
 
 ### ESP-IDF Components
 
@@ -420,7 +420,7 @@ Some calls return the NimBLE result through this mapping:
 
 | Method | Status | When |
 |--------|--------|------|
-| `SetParameters()` | Hook status | `beforePeripheryInit` returns a non-`ok` status |
+| `SetParameters()` | Hook status | `beforePeripheryInitialization` returns a non-`ok` status |
 | | `busy` | The radio is already started |
 | | `outOfRange` | More than 8 services, or more than 32 characteristics |
 | | `invalidParameter` | A UUID is neither 2 nor 16 bytes, or NimBLE rejects a call through the mapping |
@@ -464,7 +464,7 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 - After a failed start, the radio is left initialized and is not retried by the adapter.
 - The NimBLE tables point at the application's `Service` and `Characteristic` objects. They are built once, before the host starts, so those objects must outlive the radio.
 - All callbacks run in the NimBLE host task. `onEvent`, `onPasskeyDisplay`, the characteristic callbacks and the scan callback are called from there.
-- `SetParameters()` on a started radio returns `busy` and changes nothing: `GetParameters()` keeps reporting the parameters the radio uses, and `beforePeripheryInit` does not run.
+- `SetParameters()` on a started radio returns `busy` and changes nothing: `GetParameters()` keeps reporting the parameters the radio uses, and `beforePeripheryInitialization` does not run.
 - A device name that does not fit the advertisement is sent in the scan response. The advertisement carries the flags for general discovery, with BR/EDR not supported.
 - A write longer than the characteristic's capacity is refused with an ATT error. The stored value is not changed. A shorter or equal write is stored straight into the buffer.
 - `Notify()` queues the current bytes immediately: one PDU per subscribed connection. Each PDU holds a copy of the value taken at the call, so a later `SetValue()` does not change it. Consecutive calls each send their own PDU, and none replaces another.
