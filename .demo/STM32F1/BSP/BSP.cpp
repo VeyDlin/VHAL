@@ -132,8 +132,8 @@ void BSP::LedInitialization() {
 }
 
 
-// The console pins are the USART1 defaults, with no AFIO remap: TX on PA9 and RX on PA10 (RM0008, section 9.1, the GPIO
-// configuration of the USART pins). TX is push-pull alternate function at 50 MHz. RX is an input with its pull-up on, so the line
+// The console pins are the USART1 defaults, with no AFIO remap: TX on PA9 and RX on PA10 (DS5319, the pin definitions table).
+// TX is push-pull alternate function at 50 MHz. RX is an input with its pull-up on, so the line
 // idles high while no transmitter drives it.
 void BSP::PeripheralEventInitialization() {
 	consoleSerial.beforePeripheryInitialization = []() -> ResultStatus {
