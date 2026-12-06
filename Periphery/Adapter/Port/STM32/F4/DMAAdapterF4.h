@@ -328,7 +328,9 @@ public:
 		lastTransferSize = 0;
 		runCircular = false;
 
-		if(LL_DMA_DeInit(dmaHandle, dmaChannel) != static_cast<uint32>(ErrorStatus::SUCCESS)) {
+		// LL_DMA_DeInit returns the ErrorStatus value, and 0 is SUCCESS. The enum name is not used here, because the DAC test
+		// includes this header together with a shim that declares ErrorStatus itself.
+		if(LL_DMA_DeInit(dmaHandle, dmaChannel) != 0U) {
 			return ResultStatus::error;
 		}
 

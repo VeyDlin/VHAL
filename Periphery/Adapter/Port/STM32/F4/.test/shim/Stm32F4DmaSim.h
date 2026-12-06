@@ -7,12 +7,6 @@
 #include <vector>
 
 
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
-
-
 // SxCR bits.
 #define DMA_SxCR_EN          (1U << 0)
 #define DMA_SxCR_DMEIE       (1U << 1)
