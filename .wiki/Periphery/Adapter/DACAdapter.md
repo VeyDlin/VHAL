@@ -52,6 +52,11 @@ struct Parameters {
 | `StopDMA()` | `ResultStatus` | Stop DMA output |
 | `GetDataRegisterAddress()` | `uint32` | Get the DAC data holding register address for an external DMA source |
 | `IrqHandler()` | `void` | Call from DAC IRQ |
+| `Deinitialization()` | `ResultStatus` | Turn the channel off (F4 only, see below) |
+
+## Deinitialization on F4
+
+`Deinitialization()` turns this channel off: its output enable, its trigger, its DMA request and its underrun interrupt. The other channel is not touched. `LL_DAC_DeInit()` is not called, because it resets both channels. The DMA stream is not stopped either: the DMA adapter owns it and stops it in its own `Deinitialization()`. The DAC clock, the pin and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. A failing before-hook changes nothing. After a successful call, `Write`, `Enable`, `Disable`, `WriteContinuous` and `StopDMA` return `noInit` until the next `SetParameters()`. The destructor turns an initialized channel off.
 
 ## Callbacks
 

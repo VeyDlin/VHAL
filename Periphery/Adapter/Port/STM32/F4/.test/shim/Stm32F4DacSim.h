@@ -40,20 +40,20 @@ struct LL_DAC_InitTypeDef {
 // LL constants.
 #define LL_DAC_CHANNEL_1                          1U
 #define LL_DAC_CHANNEL_2                          2U
-#define LL_DAC_DELAY_STARTUP_VOLTAGE_SETTLING_US  15UL
+#define LL_DAC_DELAY_STARTUP_VOLTAGE_SETTLING_US  15U
 #define LL_DAC_DMA_REG_DATA_12BITS_RIGHT_ALIGNED  0x00000000U
-#define LL_DAC_NOISE_LFSR_UNMASK_BIT0             0x00000000UL
-#define LL_DAC_OUTPUT_BUFFER_ENABLE               0x00000000UL
-#define LL_DAC_OUTPUT_BUFFER_DISABLE              0x00000002UL
+#define LL_DAC_NOISE_LFSR_UNMASK_BIT0             0x00000000U
+#define LL_DAC_OUTPUT_BUFFER_ENABLE               0x00000000U
+#define LL_DAC_OUTPUT_BUFFER_DISABLE              0x00000002U
 #define LL_DAC_WAVE_AUTO_GENERATION_NONE          0x00000000U
-#define LL_DAC_TRIG_EXT_TIM6_TRGO                 0x00000000UL
-#define LL_DAC_TRIG_EXT_TIM7_TRGO                 0x00000008UL
-#define LL_DAC_TRIG_EXT_TIM8_TRGO                 0x00000010UL
-#define LL_DAC_TRIG_EXT_TIM5_TRGO                 0x00000018UL
-#define LL_DAC_TRIG_EXT_TIM2_TRGO                 0x00000020UL
-#define LL_DAC_TRIG_EXT_TIM4_TRGO                 0x00000028UL
-#define LL_DAC_TRIG_EXT_EXTI_LINE9                0x00000030UL
-#define LL_DAC_TRIG_SOFTWARE                      0x00000038UL
+#define LL_DAC_TRIG_EXT_TIM6_TRGO                 0x00000000U
+#define LL_DAC_TRIG_EXT_TIM7_TRGO                 0x00000008U
+#define LL_DAC_TRIG_EXT_TIM8_TRGO                 0x00000010U
+#define LL_DAC_TRIG_EXT_TIM5_TRGO                 0x00000018U
+#define LL_DAC_TRIG_EXT_TIM2_TRGO                 0x00000020U
+#define LL_DAC_TRIG_EXT_TIM4_TRGO                 0x00000028U
+#define LL_DAC_TRIG_EXT_EXTI_LINE9                0x00000030U
+#define LL_DAC_TRIG_SOFTWARE                      0x00000038U
 
 
 // Model state. The test resets it before each case.
@@ -93,7 +93,7 @@ inline void LL_DAC_Disable(DAC_TypeDef *dac, uint32 channel) {
 }
 
 
-inline uint32 LL_DAC_IsEnabled(DAC_TypeDef *dac, uint32 channel) {
+inline uint32 LL_DAC_IsEnabled(const DAC_TypeDef *dac, uint32 channel) {
 	return (dac->CR & SimDacBit(channel, DAC_CR_EN1, DAC_CR_EN2)) != 0;
 }
 
