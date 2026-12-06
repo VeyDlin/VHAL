@@ -55,15 +55,17 @@ A read that is not a DMA read clears both bits before it starts. The synchronous
 - If the bits already have the wanted value, it writes nothing.
 - If the ADC is disabled, it writes the bits.
 - If the ADC is enabled, it stops a running regular group (`ADSTP`, then it waits until `ADSTART` is cleared, section 15.3.14), disables the ADC (`ADDIS`, then it waits until `ADEN` is cleared, section 15.3.4), writes the bits, and enables the ADC again with the stabilization delay the port uses.
-- A running group is stopped and is not started again. The adapter state becomes `ready`, so the read that was running is abandoned without a callback. A DMA that was running is not stopped by the helper, and `AbortRegular()` is the call that stops it.
+- The helper reports whether it stopped a running group, and it does not change the state.
 - Each wait is bounded by the port timeout. If a wait runs out, the helper returns `timeout` and the bits are not written.
 
 The helper is used by:
 
 - the DMA start, with the request mode above;
-- the synchronous read and the interrupt read, which clear `DMAEN` and `DMACFG`;
-- `AbortRegular()`, which clears them (it returns nothing, so a timeout of that wait is not reported);
-- watchdog 1 in `SetWatchdog()` and `DisableWatchdog()`, which return the status.
+- the synchronous read and the interrupt read, which clear `DMAEN` and `DMACFG`. A read starts its own conversion, so it resumes nothing;
+- `AbortRegular()`, which clears them (it returns nothing, so a timeout of that wait is not reported). `AbortRegular()` ends the read and sets the state to `ready`;
+- watchdog 1 in `SetWatchdog()` and `DisableWatchdog(1)`, which return the status. These resume a group that the write stopped: the ADC is enabled, then ADSTART is set again, the state stays `busy`, and the counters and the buffer position are not reset. The conversions during the gap are lost. The write costs a stop, a disable and an enable while the ADC is on. If the write fails after the group was stopped, the group is not running, so the state becomes `ready` and the read is abandoned.
+
+A DMA that was running is not stopped by the helper, and `AbortRegular()` is the call that stops it.
 
 ## Refused
 
@@ -90,7 +92,7 @@ The G0 ADC has no injected group in hardware: RM0444 Rev 6, section 15, lists on
 - The thresholds are 12 bits: `high` goes to HT in bits 27:16 and `low` to LT in bits 11:0 of `AWDxTR`.
 - The thresholds are in result units at the current resolution, right aligned as `Read` returns them: at 8 bits the range is 0 to 255. Every G0 watchdog compares the left-aligned 12-bit data (RM0444 Table 77 and section 15.7.2), so the register takes the value shifted left by 12 minus the resolution bits. No value is rounded or refused for its low bits.
 
-`SetWatchdog()` writes the thresholds, clears the watchdog's flag, and enables the watchdog and its interrupt. For watchdog 1 the channel selection and the enable are `CFGR1` bits, so they go through the helper in [Writing CFGR1](#writing-cfgr1): on an enabled ADC with a running group, that group is stopped and the ADC is enabled again, and the call returns `timeout` if a wait runs out. `DisableWatchdog(1)` clears the same bits the same way, and clears the channel selection with the enable. Watchdogs 2 and 3 are not in `CFGR1` and are written directly. The interrupt calls `onInterrupt(Irq::Watchdog, number)`, so the callback knows which watchdog fired. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
+`SetWatchdog()` writes the thresholds, clears the watchdog's flag, and enables the watchdog and its interrupt. For watchdog 1 the channel selection and the enable are `CFGR1` bits, so they go through the helper in [Writing CFGR1](#writing-cfgr1). On an enabled ADC the write costs a stop, a disable and an enable, and a regular group that was running is started again afterwards with ADSTART. A continuous acquisition therefore keeps running, with its state and buffer position kept; the conversions during the gap are lost. The call returns `timeout` if a wait runs out. `DisableWatchdog(1)` clears the same bits the same way, and clears the channel selection with the enable. Watchdogs 2 and 3 are not in `CFGR1` and are written directly. The interrupt calls `onInterrupt(Irq::Watchdog, number)`, so the callback knows which watchdog fired. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
 
 The default `high` of `WatchdogParameters` is `FullScale`, the top of the range at the current resolution, so the default parameters are accepted on each watchdog.
 
