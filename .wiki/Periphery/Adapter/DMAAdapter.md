@@ -102,7 +102,7 @@ The run mode is latched when a transfer starts. A `SetParameters()` during a run
 | Priority above 3 | `invalidParameter` |
 | Channel not on the chip | `invalidParameter` |
 
-The port pages are [G0](Port/STM32/G0/DMAAdapterG0.md) and [G4](Port/STM32/G4/DMAAdapterG4.md).
+The port pages are [F1](Port/STM32/F1/DMAAdapterF1.md), [G0](Port/STM32/G0/DMAAdapterG0.md) and [G4](Port/STM32/G4/DMAAdapterG4.md).
 
 ## BSP Configuration Example
 

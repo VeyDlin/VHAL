@@ -117,9 +117,10 @@ void TestClockSpeedIsInHertz() {
 	I2CAdapterF4 adapter(&regs, 42000000);
 
 	I2CAdapterF4::Parameters params;
+	// ES0287 2.9.4: standard mode is limited to 88 kHz on the F4, so the 100 kHz request runs at 88 kHz.
 	params.speed = I2CAdapterF4::Speed::Standard;
 	adapter.SetParameters(params);
-	EXPECT_EQ(simInitClockSpeed, 100000);
+	EXPECT_EQ(simInitClockSpeed, 88000);
 
 	params.speed = I2CAdapterF4::Speed::Fast;
 	adapter.SetParameters(params);
@@ -345,8 +346,8 @@ void TestErrorFlagsAreReported() {
 		uint32 flag;
 		I2CAdapterF4::Error expected;
 	};
+	// A bus error alone is spurious on the F4 (ES0287 2.9.1) and is covered by TestSpuriousBusErrorIsClearedAndTransferContinues.
 	const Case cases[] = {
-		{ I2C_SR1_BERR, I2CAdapterF4::Error::MisplacedStartStop },
 		{ I2C_SR1_ARLO, I2CAdapterF4::Error::ArbitrationLost },
 		{ I2C_SR1_OVR, I2CAdapterF4::Error::OverUnderRun },
 	};
@@ -695,6 +696,48 @@ void TestBlockingAddressSizeMustBeOneOrTwo() {
 
 
 
+// ES0287 2.9.1: a bus error alone, in controller mode, is spurious. The flag is cleared, no error is reported, no STOP is sent, and
+// the read goes on.
+void TestSpuriousBusErrorIsClearedAndTransferContinues() {
+	ResetCase();
+	I2CAdapterF4 adapter(&regs, 42000000);
+	WireCallbacks(adapter);
+	uint8 data[1] = { 0x01 };
+
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	SetFlags(I2C_SR1_BERR);
+	adapter.IrqErrorHandler();
+
+	EXPECT_EQ(errors.size(), 0);
+	EXPECT_EQ(simStopCount, 0);
+	EXPECT(!(regs.SR1 & I2C_SR1_BERR));
+	EXPECT(regs.CR2 & I2C_CR2_ITERREN);
+}
+
+
+// ES0287 2.9.3 and ES096 2.8.4: ResetPeripheral() pulses the software reset and programs the parameters again. It refuses while a
+// transfer runs, and then no reset is sent.
+void TestResetPeripheralPulsesResetAndReprograms() {
+	ResetCase();
+	simResetCount = 0;
+	I2CAdapterF4 adapter(&regs, 42000000);
+	I2CAdapterF4::Parameters params;
+	params.speed = I2CAdapterF4::Speed::Fast;
+	EXPECT(adapter.SetParameters(params) == ResultStatus::ok);
+	simInitClockSpeed = 0;
+
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::ok);
+	EXPECT_EQ(simResetCount, 1);
+	EXPECT((regs.CR1 & I2C_CR1_SWRST) == 0);
+	EXPECT_EQ(simInitClockSpeed, 400000);
+
+	uint8 data[1] = { 0x01 };
+	EXPECT(adapter.ReadByteArrayAsync(0x50, 0x10, 1, data, 1) == ResultStatus::ok);
+	EXPECT(adapter.ResetPeripheral() == ResultStatus::busy);
+	EXPECT_EQ(simResetCount, 1);
+}
+
+
 // Overrun and misplaced START or STOP hold the bus until STOP is sent. Arbitration loss releases the bus by itself.
 void TestBusErrorsSendStopExceptArbitration() {
 	struct Case {
@@ -704,7 +747,6 @@ void TestBusErrorsSendStopExceptArbitration() {
 	};
 	const Case cases[] = {
 		{ I2C_SR1_OVR, I2CAdapterF4::Error::OverUnderRun, 1 },
-		{ I2C_SR1_BERR, I2CAdapterF4::Error::MisplacedStartStop, 1 },
 		{ I2C_SR1_ARLO, I2CAdapterF4::Error::ArbitrationLost, 0 },
 	};
 
@@ -849,6 +891,8 @@ int main() {
 	TestSetParametersRefusedWhileTransferRuns();
 	TestFastPlusIsRefusedBeforeHooks();
 	TestAsyncReadWithoutRegisterStartsAtOnce();
+	TestSpuriousBusErrorIsClearedAndTransferContinues();
+	TestResetPeripheralPulsesResetAndReprograms();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

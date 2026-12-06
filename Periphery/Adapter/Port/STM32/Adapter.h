@@ -2,8 +2,58 @@
 #include "Platform.h"
 
 
+// ==================== STM32F1 ====================
+#if defined(VHAL_STM32_F1)
+
+	#include <Adapter/Port/STM32/F1/GPIOAdapterF1.h>
+
+	#ifdef VHAL_STM32_F1_UART
+		#include <Adapter/Port/STM32/F1/UARTAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_SPI
+		#include <Adapter/Port/STM32/F1/SPIAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_IWDG
+		#include <Adapter/Port/STM32/F1/IWDGAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_I2C
+		#include <Adapter/Port/STM32/F1/I2CAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_DMA
+		#include <Adapter/Port/STM32/F1/DMAAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_POWER
+		#include <Adapter/Port/STM32/F1/PowerAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_RTC
+		#include <Adapter/Port/STM32/F1/RTCAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_TIM
+		#include <Adapter/Port/STM32/F1/TIMAdapterF1.h>
+	#endif
+
+	#ifdef VHAL_STM32_F1_ADC
+		#include <Adapter/Port/STM32/F1/ADCAdapterF1.h>
+	#endif
+
+	#if defined(VHAL_STM32_F1_DAC) && defined(DAC)
+		#include <Adapter/Port/STM32/F1/DACAdapterF1.h>
+	#endif
+
+	#if defined(VHAL_STM32_F1_CAN) && defined(CAN1)
+		#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
+	#endif
+
+
 // ==================== STM32F4 ====================
-#if defined(VHAL_STM32_F4)
+#elif defined(VHAL_STM32_F4)
 
 	#include <Adapter/Port/STM32/F4/GPIOAdapterF4.h>
 

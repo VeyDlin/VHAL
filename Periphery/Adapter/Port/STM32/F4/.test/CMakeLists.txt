@@ -7,6 +7,8 @@ vhal_test(
     shim
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test"
   OPTIONS
     -O2
     -pthread

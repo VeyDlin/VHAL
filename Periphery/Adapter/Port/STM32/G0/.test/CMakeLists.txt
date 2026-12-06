@@ -7,6 +7,7 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
@@ -20,6 +21,22 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# Host tests of the STM32 G0 IWDG adapter. The G0 IWDG is the same v1 peripheral as F1 and F4, with its own register model in shim.
+
+vhal_test(
+  GLOB TestIwdg*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS
@@ -50,6 +67,7 @@ vhal_test(
   INCLUDES
     shim
     "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
   OPTIONS

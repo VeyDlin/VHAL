@@ -35,8 +35,10 @@ public:
 	}
 
 
-	virtual inline constexpr uint32 GetDeadlineMs() const override {
-		return 1000000 / (inputBusClockHz / prescalerValue / reloadCounter);
+	// The timeout is 4 x 2^PR x (RL + 1) / f. It is rounded up to whole milliseconds, so it is never below the time the counter runs.
+	virtual inline uint32 GetDeadlineMs() const override {
+		uint64 ticks = static_cast<uint64>(prescalerValue) * (reloadCounter + 1);
+		return static_cast<uint32>((ticks * 1000 + inputBusClockHz - 1) / inputBusClockHz);
 	}
 
 
