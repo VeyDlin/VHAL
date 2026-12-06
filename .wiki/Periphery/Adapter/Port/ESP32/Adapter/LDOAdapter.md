@@ -42,6 +42,10 @@ struct Parameters {
 | `Release()` | `ResultStatus` | Release LDO channel |
 | `SetVoltage(uint32 voltageMv)` | `ResultStatus` | Adjust voltage (requires `Adjustable` flag) |
 
+## Deinitialization
+
+`Deinitialization()` releases the adapter's reference to the channel with `esp_ldo_release_channel()`. The driver counts the references and switches a channel off only when none is left (`esp_hw_support/ldo/esp_ldo_regulator.c`), so a channel another adapter or user holds stays on. A failing release returns `error` and keeps the reference. The BSP's `afterPeripheryDeinitialization` handles anything else it set up. Until the next successful `SetParameters()`, `Acquire()`, `Release()` and `SetVoltage()` return `noInit`. The destructor drops the reference of an initialized adapter.
+
 ## Usage Example
 
 ```cpp
