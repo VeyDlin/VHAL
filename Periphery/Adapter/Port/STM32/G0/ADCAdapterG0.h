@@ -103,7 +103,7 @@ public:
 			if (!val.allChannels) {
 				watchdogBits |= ADC_CFGR1_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR1_AWD1CH_Pos);
 			}
-			ResultStatus configurationStatus = WriteConfigurationRegisterBits(watchdogOneMask, watchdogBits);
+			ResultStatus configurationStatus = WriteWatchdogOneBits(watchdogBits);
 			if (configurationStatus != ResultStatus::ok) {
 				return configurationStatus;
 			}
@@ -704,10 +704,10 @@ protected:
 
 private:
 	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. Watchdog 1 is cleared in CFGR1 through
-	// WriteConfigurationRegisterBits, so it can fail: then its interrupt stays on, because the watchdog is still enabled.
+	// WriteWatchdogOneBits, so it can fail: then its interrupt stays on, because the watchdog is still enabled.
 	ResultStatus DisableWatchdogUnit(uint8 number) {
 		if (number == 1) {
-			ResultStatus configurationStatus = WriteConfigurationRegisterBits(watchdogOneMask, 0);
+			ResultStatus configurationStatus = WriteWatchdogOneBits(0);
 			if (configurationStatus != ResultStatus::ok) {
 				return configurationStatus;
 			}
@@ -730,10 +730,11 @@ private:
 	// Writes the bits of CFGR1 that the mask selects. The software may program CFGR1 only while ADEN is cleared (RM0444 section 15.12.4),
 	// so with the ADC enabled the write follows the RM0444 procedures: a running regular group is stopped (ADSTP, then ADSTART is
 	// cleared, section 15.3.14), the ADC is disabled (ADDIS, then ADEN is cleared, section 15.3.4), the bits are written, and the ADC is
-	// enabled again with the stabilization delay the port uses. A group that is stopped is not restarted, and the state becomes ready.
-	// Nothing is written when the bits already have the wanted value, so a running group is left alone then. Each wait is bounded and
-	// returns timeout.
-	ResultStatus WriteConfigurationRegisterBits(uint32 mask, uint32 bits) {
+	// enabled again with the stabilization delay the port uses. groupStopped reports whether a running group was stopped, so the caller
+	// can start it again. The state is not changed here. Nothing is written when the bits already have the wanted value. Each wait is
+	// bounded and returns timeout.
+	ResultStatus WriteConfigurationRegisterBits(uint32 mask, uint32 bits, bool &groupStopped) {
+		groupStopped = false;
 		if ((adcHandle->CFGR1 & mask) == bits) {
 			return ResultStatus::ok;
 		}
@@ -751,7 +752,7 @@ private:
 					return ResultStatus::timeout;
 				}
 			}
-			state = ResultStatus::ready;
+			groupStopped = true;
 		}
 
 		LL_ADC_Disable(adcHandle);
@@ -768,6 +769,35 @@ private:
 		System::DelayUs(stabilizationTime);
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			return ResultStatus::notAvailable;
+		}
+		return ResultStatus::ok;
+	}
+
+
+
+	// The reads and AbortRegular write the request without resuming anything: a read starts its own conversion.
+	ResultStatus WriteConfigurationRegisterBits(uint32 mask, uint32 bits) {
+		bool groupStopped = false;
+		return WriteConfigurationRegisterBits(mask, bits, groupStopped);
+	}
+
+
+
+	// Writes the watchdog 1 bits of CFGR1. A regular group that the write stopped is started again, so the read keeps its state and
+	// its buffer position: the state and the counters are not reset here. The conversions during the gap are lost. If the write fails
+	// after the group was stopped, the group is not running any more, so the read is abandoned and the state becomes ready.
+	ResultStatus WriteWatchdogOneBits(uint32 bits) {
+		bool groupStopped = false;
+		ResultStatus writeStatus = WriteConfigurationRegisterBits(watchdogOneMask, bits, groupStopped);
+		if (writeStatus != ResultStatus::ok) {
+			if (groupStopped) {
+				state = ResultStatus::ready;
+			}
+			return writeStatus;
+		}
+
+		if (groupStopped) {
+			LL_ADC_REG_StartConversion(adcHandle);
 		}
 		return ResultStatus::ok;
 	}
