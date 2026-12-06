@@ -180,3 +180,21 @@ inline esp_err_t gpio_isr_handler_remove(gpio_num_t gpio_num) {
 	stub.handlerArgument = nullptr;
 	return ESP_OK;
 }
+
+
+inline esp_err_t gpio_set_direction(gpio_num_t gpio_num, gpio_mode_t mode) {
+	gpioStubRegistry.pins[static_cast<std::size_t>(gpio_num)].mode = mode;
+	return ESP_OK;
+}
+
+
+inline esp_err_t gpio_pullup_en(gpio_num_t gpio_num) {
+	gpioStubRegistry.pins[static_cast<std::size_t>(gpio_num)].pullUp = GPIO_PULLUP_ENABLE;
+	return ESP_OK;
+}
+
+
+inline esp_err_t gpio_pullup_dis(gpio_num_t gpio_num) {
+	gpioStubRegistry.pins[static_cast<std::size_t>(gpio_num)].pullUp = GPIO_PULLUP_DISABLE;
+	return ESP_OK;
+}

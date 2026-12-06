@@ -25,13 +25,8 @@ public:
 		: port(i2cPort), sdaPin(sda), sclPin(scl) { }
 
 	~I2CAdapterESP() override {
-		for (uint8 i = 0; i < maxDevices; i++) {
-			if (devHandles[i]) {
-				i2c_master_bus_rm_device(devHandles[i]);
-			}
-		}
-		if (busHandle) {
-			i2c_del_master_bus(busHandle);
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
 		}
 	}
 
@@ -40,7 +35,30 @@ public:
 	void IrqErrorHandler() override { }
 
 
+	// Removes the devices this adapter attached, then deletes the bus it created. The devices go first, because
+	// i2c_del_master_bus() refuses a bus that still has devices (esp_driver_i2c/i2c_master.c). The bus is released only because
+	// this adapter created it: busHandle is set only when i2c_new_master_bus() succeeded here. A failed call returns error with
+	// the handles it has not released kept, so a second call finishes the work.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	ResultStatus CheckDevice(uint8 address, uint16 repeat = 1) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
@@ -54,12 +72,18 @@ public:
 	}
 
 
-	ResultStatus CheckDeviceAsync(uint8 address, uint16 repeat = 1) override {
+	ResultStatus CheckDeviceAsync(uint8, uint16 = 1) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 
 	Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
@@ -76,12 +100,18 @@ public:
 	}
 
 
-	Result<uint8> ScanAsync(uint8 *listBuffer, uint8 size) override {
+	Result<uint8> ScanAsync(uint8 *, uint8) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 
 	ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8* writeData, uint32 dataSize) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
@@ -129,6 +159,9 @@ public:
 
 
 	ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8* readData, uint32 dataSize) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (busHandle == nullptr) {
 			return ResultStatus::noInit;
 		}
@@ -162,12 +195,18 @@ public:
 	}
 
 
-	ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8* writeData, uint32 dataSize) override {
+	ResultStatus WriteByteArrayAsync(uint8, uint16, uint8, uint8 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 
-	ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8* readData, uint32 dataSize) override {
+	ResultStatus ReadByteArrayAsync(uint8, uint16, uint8, uint8 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
@@ -183,15 +222,9 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
-		if (busHandle) {
-			for (uint8 i = 0; i < maxDevices; i++) {
-				if (devHandles[i]) {
-					i2c_master_bus_rm_device(devHandles[i]);
-					devHandles[i] = nullptr;
-				}
-			}
-			i2c_del_master_bus(busHandle);
-			busHandle = nullptr;
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		if (RecoverBus() != ResultStatus::ok) {
@@ -264,6 +297,28 @@ protected:
 
 
 private:
+	// The release that Deinitialization() and Initialization() share: the attached devices, then the bus this adapter created.
+	ResultStatus ReleaseHandles() {
+		for (uint8 i = 0; i < maxDevices; i++) {
+			if (devHandles[i]) {
+				if (i2c_master_bus_rm_device(devHandles[i]) != ESP_OK) {
+					return ResultStatus::error;
+				}
+				devHandles[i] = nullptr;
+			}
+		}
+
+		if (busHandle) {
+			if (i2c_del_master_bus(busHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			busHandle = nullptr;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	ResultStatus EnsureDeviceHandle(uint8 address, i2c_master_dev_handle_t &handle) {
 		if (address >= maxDevices) {
 			return ResultStatus::badAddress;
