@@ -403,9 +403,9 @@ public:
 
 
 	// Stops the conversions and the interrupts of this ADC, then resets the instance with LL_ADC_DeInit(), which resets the registers
-	// of this instance and no other. The voltage regulator is turned off once the reset has disabled the ADC (RM0440 section
-	// 21.4.6). The common registers (prescaler, temperature sensor, VREFINT and multimode) are shared, so they stay as they are.
-	// A refused reset returns error and keeps the adapter initialized.
+	// of this instance and no other. That reset also turns the voltage regulator off and leaves the ADC in deep power-down, so the
+	// adapter does not call the regulator function itself. The common registers (prescaler, temperature sensor, VREFINT and
+	// multimode) are shared, so they stay as they are. A refused reset returns error and keeps the adapter initialized.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if(status != ResultStatus::ok) {
@@ -416,8 +416,6 @@ public:
 		if(LL_ADC_DeInit(adcHandle) != ErrorStatus::SUCCESS) {
 			return ResultStatus::error;
 		}
-
-		LL_ADC_DisableInternalRegulator(adcHandle);
 
 		for(uint8 &channel : injectedChannels) {
 			channel = 0;

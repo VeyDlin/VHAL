@@ -7,7 +7,7 @@
 
 
 // Host tests of the G4 ADC adapter's Deinitialization(): the instance is reset alone, the conversions and the interrupts are
-// stopped before the reset, the voltage regulator is turned off after the reset, a refused reset returns error and keeps the
+// stopped before the reset, the reset itself leaves the voltage regulator off, a refused reset returns error and keeps the
 // adapter initialized, the hooks run in order, every operation that returns a status refuses with noInit until SetParameters(),
 // the injected group is empty afterwards, and the destructor deinitializes an initialized adapter only. The common registers
 // are never reset: the shim declares no LL_ADC_CommonDeInit(), so a call to it does not compile.
@@ -59,7 +59,6 @@ ADCAdapterG4::Parameters ConfiguredParameters() {
 
 void ResetSimulation() {
 	simAdcDeInitCalls.clear();
-	simAdcRegulatorDisableCalls.clear();
 	simAdcDeInitFails = false;
 }
 
@@ -110,7 +109,6 @@ void TestRefusedResetReturnsErrorAndKeepsState() {
 	EXPECT_EQ(afterCount, 0);
 	EXPECT(adc.State() == IAdapter::PeripheryState::initialized);
 	EXPECT_EQ(simAdcDeInitCalls.size(), 1);
-	EXPECT_EQ(simAdcRegulatorDisableCalls.size(), 0);
 
 	simAdcDeInitFails = false;
 	EXPECT(adc.Deinitialization() == ResultStatus::ok);
@@ -175,21 +173,19 @@ void TestHooksRunInOrderAndFailingBeforeHookChangesNothing() {
 }
 
 
-// The voltage regulator is turned off once the reset has run, on the instance that was deinitialized.
-void TestRegulatorIsTurnedOffAfterReset() {
+// LL_ADC_DeInit() leaves the voltage regulator off and the ADC in deep power-down on the instance that was deinitialized. The
+// adapter does not turn the regulator off itself, so the CR state after the call is the state the reset leaves.
+void TestResetLeavesRegulatorOffAndDeepPowerDown() {
 	ResetSimulation();
 	ADC_TypeDef registers;
 	AdcStateProbe adc(&registers);
 	EXPECT(adc.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 	registers.CR |= ADC_CR_ADVREGEN;
-	simAdcDeInitCalls.clear();
-	simAdcRegulatorDisableCalls.clear();
 
 	EXPECT(adc.Deinitialization() == ResultStatus::ok);
-	EXPECT_EQ(simAdcRegulatorDisableCalls.size(), 1);
-	EXPECT(simAdcRegulatorDisableCalls.size() == 1 && simAdcRegulatorDisableCalls[0].instance == &registers);
-	EXPECT(simAdcRegulatorDisableCalls.size() == 1 && simAdcRegulatorDisableCalls[0].deInitCallsBefore == 1);
 	EXPECT((registers.CR & ADC_CR_ADVREGEN) == 0);
+	EXPECT((registers.CR & ADC_CR_DEEPPWD) != 0);
+	EXPECT((registers.CR & ADC_CR_ADEN) == 0);
 }
 
 
@@ -296,7 +292,7 @@ int main() {
 	TestRefusedResetReturnsErrorAndKeepsState();
 	TestRunningInterruptsAreStoppedBeforeReset();
 	TestHooksRunInOrderAndFailingBeforeHookChangesNothing();
-	TestRegulatorIsTurnedOffAfterReset();
+	TestResetLeavesRegulatorOffAndDeepPowerDown();
 	TestStatusOperationsRefuseWithNoInitAndWriteNothing();
 	TestSetParametersAfterDeinitializationWorksAgain();
 	TestInjectedGroupIsEmptyAfterReset();
