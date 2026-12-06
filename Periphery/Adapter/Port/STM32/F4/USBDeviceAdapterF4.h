@@ -23,6 +23,13 @@ struct USBDwc2FamilyF4 {
 	}
 
 
+	// Pulses the OTG FS reset bit of AHB2, which resets this instance only.
+	static void ResetPeripheral() {
+		RCC->AHB2RSTR |= RCC_AHB2RSTR_OTGFSRST;
+		RCC->AHB2RSTR &= ~RCC_AHB2RSTR_OTGFSRST;
+	}
+
+
 	static uint32 ReadRegister(uintptr_t address) {
 		return *reinterpret_cast<volatile uint32*>(address);
 	}
@@ -51,5 +58,12 @@ class USBDeviceAdapterF4 : public USBDwc2<USBDwc2FamilyF4> {
 public:
 	USBDeviceAdapterF4(USB_OTG_GlobalTypeDef* handle = USB_OTG_FS)
 		: USBDwc2(reinterpret_cast<uintptr_t>(handle)) {
+	}
+
+
+	~USBDeviceAdapterF4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 };

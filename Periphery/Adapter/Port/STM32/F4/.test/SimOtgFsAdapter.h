@@ -13,10 +13,21 @@ struct SimOtgFsFamily {
 	static constexpr uint16 RxFifoWords = USBDwc2F4Limits::RxFifoWords;
 	// Test hook. When cleared, the peripheral clock reads as off.
 	static inline bool clockEnabled = true;
+	// Test hooks. ResetPeripheral() counts the resets of the instance, and records whether the soft disconnect was set when the
+	// reset came. The model is cleared as the RCC reset clears the core.
+	static inline uint32 resetCount = 0;
+	static inline bool disconnectedAtReset = false;
 
 
 	static bool IsClockEnabled() {
 		return clockEnabled;
+	}
+
+
+	static void ResetPeripheral() {
+		resetCount++;
+		disconnectedAtReset = (SimOtgFsController::Current().Peek(SimOtgFsRegister::Dctl) & SimOtgFsBit::DctlSdis) != 0;
+		SimOtgFsController::Current().Reset();
 	}
 
 
@@ -45,4 +56,12 @@ struct SimOtgFsFamily {
 class SimOtgFsAdapter : public USBDwc2<SimOtgFsFamily> {
 public:
 	SimOtgFsAdapter() : USBDwc2(SimOtgFsController::RegisterBase) { }
+
+
+	// The destructor of the F4 device adapter, so the host tests see the same rule.
+	~SimOtgFsAdapter() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
 };
