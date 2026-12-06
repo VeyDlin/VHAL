@@ -97,6 +97,14 @@ The F1 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 - Configuration-ready interrupt: `AbortConfigurationReady()` does nothing.
 - Common sampling: `ConfigCommonSampling()` is not implemented (see the TODO in `ADCAdapter.h`).
 
+## Errata
+
+The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.
+
+Limits, with no adapter workaround:
+
+- ES096 2.5.1 (voltage glitch on ADC input 0): a glitch of under 150 mV, about 10 ns, is generated on PA0 at the start and the end of an injected sequence, whatever the channels. The sheet gives no workaround. The glitch does not change the injected results in single ADC mode. A PA0 used as a digital input is not seen as a spurious transition when it is driven through less than 5 kOhm. The adapter cannot check that source impedance, so the BSP keeps it below 5 kOhm for a digital PA0 while injected conversions run. The sheet's advice for dual mode (channel 0 as an injected channel) does not apply, because the adapter does not configure dual mode.
+
 ## Size
 
 The size probe is `size/SizeAdcF1.cpp`, built for the Cortex-M3 of the F103 at `-Os` with the CMSIS headers of the part. The text, data and bss of the object:
