@@ -63,8 +63,8 @@ protected:
 
 public:
 	std::function<void(bool state)> onInterrupt;
-	std::function<ResultStatus()> interruptPeripheryInit;
-	std::function<ResultStatus()> eventPeripheryInit;
+	std::function<ResultStatus()> interruptPeripheryInitialization;
+	std::function<ResultStatus()> eventPeripheryInitialization;
 
 
 
@@ -277,8 +277,8 @@ protected:
 
 
 	inline virtual ResultStatus InterruptInitialization() {
-		if(interruptPeripheryInit != nullptr) {
-			return interruptPeripheryInit();
+		if(interruptPeripheryInitialization != nullptr) {
+			return interruptPeripheryInitialization();
 		}
 
 		return ResultStatus::ok;
@@ -287,8 +287,8 @@ protected:
 
 
 	inline virtual ResultStatus EventInitialization() {
-		if(eventPeripheryInit != nullptr) {
-			return eventPeripheryInit();
+		if(eventPeripheryInitialization != nullptr) {
+			return eventPeripheryInitialization();
 		}
 
 		return ResultStatus::ok;

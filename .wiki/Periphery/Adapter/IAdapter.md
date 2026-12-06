@@ -48,7 +48,7 @@ Use the setter to replace a callback while its interrupt may run:
 - A setter may be called inside a critical section that is already open. The sections nest.
 - On ESP32 the section masks interrupts on the calling core only. A callback whose interrupt runs on the other core may be swapped only while that interrupt cannot fire, or from the core that installed the driver.
 
-Callbacks that run only in a thread have no setter. These are the `beforePeripheryInitialization`, `afterPeripheryInitialization`, `beforePeripheryDeinitialization` and `afterPeripheryDeinitialization` hooks, the `interruptPeripheryInit` and `eventPeripheryInit` hooks, and the I2C mutex hook.
+Callbacks that run only in a thread have no setter. These are the `beforePeripheryInitialization`, `afterPeripheryInitialization`, `beforePeripheryDeinitialization` and `afterPeripheryDeinitialization` hooks, the `interruptPeripheryInitialization` and `eventPeripheryInitialization` hooks, and the I2C mutex hook.
 
 ## BSP Configuration Example
 

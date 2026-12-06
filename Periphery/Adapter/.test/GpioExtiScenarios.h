@@ -64,7 +64,7 @@ int RunVector(ExtiProbe<Port> &gpio, uint32 line, int limit) {
 
 template<typename Port>
 void ConfigureInterrupt(ExtiProbe<Port> &gpio) {
-	gpio.interruptPeripheryInit = []() { return ResultStatus::ok; };
+	gpio.interruptPeripheryInitialization = []() { return ResultStatus::ok; };
 	gpio.SetParameters({ Port::Mode::InterruptRising, Port::Pull::None, Port::Speed::Low });
 }
 
@@ -131,7 +131,7 @@ void EventModeKeepsPending() {
 	gpio.onInterrupt = [](bool) {
 		handlerCalls++;
 	};
-	gpio.eventPeripheryInit = []() { return ResultStatus::ok; };
+	gpio.eventPeripheryInitialization = []() { return ResultStatus::ok; };
 	gpio.SetParameters({ Port::Mode::EventRising, Port::Pull::None, Port::Speed::Low });
 
 	simExti.rpr = 1;
