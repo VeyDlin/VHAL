@@ -75,3 +75,78 @@ vhal_test(
     -pthread
   LIBS
     -pthread)
+
+# Host tests of the STM32 G0 DMA channel adapter. The register model of DMA1 and its DMAMUX requests is shim/Stm32G0DmaSim.h.
+vhal_test(
+  GLOB TestDma*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# Host tests of the STM32 G0 USART adapter. The register model of the two USART instances is shim/Stm32G0UsartSim.h.
+vhal_test(
+  GLOB TestUart*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# Host tests of the STM32 G0 SPI adapter. The register model of SPI1 and SPI2 is shim/Stm32G0SpiSim.h.
+vhal_test(
+  GLOB TestSpi*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# Host tests of the STM32 G0 I2S adapter. The I2S block is the SPI register model with the I2S names (shim/Stm32G0I2sSim.h).
+vhal_test(
+  GLOB TestI2S*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
+# Host tests of the STM32 G0 GPIO adapter. The register model of GPIOA and GPIOB and of the EXTI lines is shim/Stm32G0GpioSim.h.
+vhal_test(
+  GLOB TestGpio*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)

@@ -61,6 +61,7 @@ inline uint32 simLastPinMaskWritten = 0;
 inline uint32 simLastPinModeWritten = 0;
 inline uint32 simLastPinPullWritten = 0;
 
+inline void LL_GPIO_SetPinOutputType(GPIO_TypeDef *, uint32, uint32) { }
 inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32 pinMask, uint32 pull) {
 	simLastPinMaskWritten = pinMask;
 	simLastPinPullWritten = pull;

@@ -144,6 +144,45 @@ public:
 	DMAAdapterG0(DMA_TypeDef *dma, uint32 channel)
 		: DMAAdapter(dma, channel), running(false), transferComplete(false), transferError(false) { }
 
+	~DMAAdapterG0() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Turns the channel off. The channel is stopped with its interrupts disabled, as Stop() does, and LL_DMA_DeInit then resets
+	// this channel alone: its CCR, CNDTR, CPAR and CMAR, its DMAMUX request and its flags. The controller is not reset, because
+	// LL_DMA_DeInit with LL_DMA_CHANNEL_ALL would reset the other channels as well.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsChannelValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		LL_DMA_DisableChannel(dmaHandle, LLChannel());
+		LL_DMA_DisableIT_TC(dmaHandle, LLChannel());
+		LL_DMA_DisableIT_HT(dmaHandle, LLChannel());
+		LL_DMA_DisableIT_TE(dmaHandle, LLChannel());
+
+		if (LL_DMA_DeInit(dmaHandle, LLChannel()) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		running = false;
+		transferComplete = false;
+		transferError = false;
+		lastTransferSize = 0;
+		runCircular = false;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
 
 
 	// Applies the stored parameters and calls the hooks. A start applies them without the hooks, see StartTransfer().
@@ -233,6 +272,10 @@ public:
 
 	// Stops the channel and its interrupts. The callbacks of a run stopped this way are not called.
 	virtual ResultStatus Stop() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsChannelValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -250,6 +293,10 @@ public:
 
 	// The completion and the error are latched by the interrupt, so the result stays right after the flags are cleared.
 	virtual ResultStatus GetStatus() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsChannelValid()) {
 			return ResultStatus::invalidParameter;
 		}

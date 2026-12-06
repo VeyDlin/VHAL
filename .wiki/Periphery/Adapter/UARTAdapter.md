@@ -147,6 +147,10 @@ AUART(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int ct
 
 `Deinitialization()` ends the transfers and the interrupts of the USART, then resets its own instance through `LL_USART_DeInit()`, which pulses only this USART's RCC reset bit. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. A failed reset returns `error`, and the port stays initialized. The destructor turns an initialized port off.
 
+### Deinitialization on G0
+
+`Deinitialization()` aborts both transfers with their interrupts disabled, then resets this USART alone through its own RCC reset bit (`LL_USART_DeInit`). The other USARTs and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. The public transfer and receive operations return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
+
 ### Shared vector on G0
 
 USART3, USART4 and LPUART1 share `USART3_4_LPUART1_IRQn`. The application's handler for that vector calls `IrqHandler()` of every UART adapter on it. Each adapter reads the flags and the interrupt enables of its own USART only, so the call that belongs to another USART does nothing. No adapter needs to know which USART fired.

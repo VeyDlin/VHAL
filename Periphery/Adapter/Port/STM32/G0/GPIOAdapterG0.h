@@ -40,6 +40,25 @@ public:
 	}
 
 
+	// Puts this pin back to analog input with no pull and a push-pull output, and switches its EXTI line off when this port owns
+	// it. LL_GPIO_DeInit is not used, because it resets every pin of the port. The adapter has no destructor that calls this: a
+	// pin's mode belongs to the pin, and a temporary adapter from AlternateInit() or AnalogInit() must leave the pin configured.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		ReleaseExti();
+		LL_GPIO_SetPinPull(port, pin, LL_GPIO_PULL_NO);
+		LL_GPIO_SetPinOutputType(port, pin, LL_GPIO_OUTPUT_PUSHPULL);
+		LL_GPIO_SetPinMode(port, pin, LL_GPIO_MODE_ANALOG);
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	static inline ResultStatus AlternateInit(AlternateParameters val) {
 		return GPIOAdapter<GPIO_TypeDef>::AlternateInitBase<AGPIO>(val);
 	}

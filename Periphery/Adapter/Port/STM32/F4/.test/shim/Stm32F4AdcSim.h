@@ -13,11 +13,20 @@ struct ADC_TypeDef {
 	uint32 CR1 = 0;
 	uint32 CR2 = 0;
 	uint32 SR = 0;
-	uint32 DR = 0;
-	uint32 JSQR = 0;
-	uint32 JDR[4] = { 0, 0, 0, 0 };
+	uint32 SMPR1 = 0;
+	uint32 SMPR2 = 0;
+	uint32 JOFR1 = 0;
+	uint32 JOFR2 = 0;
+	uint32 JOFR3 = 0;
+	uint32 JOFR4 = 0;
 	uint32 HTR = 0;
 	uint32 LTR = 0;
+	uint32 SQR1 = 0;
+	uint32 SQR2 = 0;
+	uint32 SQR3 = 0;
+	uint32 JSQR = 0;
+	uint32 JDR[4] = { 0, 0, 0, 0 };
+	uint32 DR = 0;
 };
 
 
@@ -26,26 +35,102 @@ struct ADC_Common_TypeDef {
 };
 
 
+// The common registers the test can read. The vendor's ADC macro names the common instance, so ADC->CCR reaches this object.
+inline ADC_Common_TypeDef simAdcCommon;
+
+#define ADC (&simAdcCommon)
 #define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
 
 
-// Register bits the model reads or writes.
-#define ADC_CR2_ADON     (1U << 0)
-#define ADC_CR1_AWDIE    (1U << 6)
-#define ADC_CR1_JEOCIE   (1U << 7)
-#define ADC_CR1_OVRIE    (1U << 26)
-#define ADC_CR1_AWDEN    (1U << 23)
-#define ADC_CR1_AWDSGL   (1U << 9)
+// Register bits. Each has the vendor's name and its bit position in the F4 device header (stm32f411xe.h).
+#define ADC_SR_AWD       (0x1U << 0)
+#define ADC_SR_EOC       (0x1U << 1)
+#define ADC_SR_JEOC      (0x1U << 2)
+#define ADC_SR_JSTRT     (0x1U << 3)
+#define ADC_SR_STRT      (0x1U << 4)
+#define ADC_SR_OVR       (0x1U << 5)
+
 #define ADC_CR1_AWDCH    (0x1FU << 0)
-#define ADC_CR1_EOCIE    (1U << 5)
-#define ADC_SR_AWD       (1U << 0)
-#define ADC_SR_JEOC      (1U << 2)
-#define ADC_CR2_JSWSTART (1U << 22)
-#define ADC_CR2_JEXTEN_Msk (3U << 20)
-#define ADC_CR2_JEXTSEL_Msk (0xFU << 16)
-#define ADC_JSQR_JL_Msk (3U << 20)
-#define ADC_SR_EOC       (1U << 1)
-#define ADC_SR_OVR       (1U << 5)
+#define ADC_CR1_EOCIE    (0x1U << 5)
+#define ADC_CR1_AWDIE    (0x1U << 6)
+#define ADC_CR1_JEOCIE   (0x1U << 7)
+#define ADC_CR1_SCAN     (0x1U << 8)
+#define ADC_CR1_AWDSGL   (0x1U << 9)
+#define ADC_CR1_JAUTO    (0x1U << 10)
+#define ADC_CR1_DISCEN   (0x1U << 11)
+#define ADC_CR1_JDISCEN  (0x1U << 12)
+#define ADC_CR1_DISCNUM  (0x7U << 13)
+#define ADC_CR1_JAWDEN   (0x1U << 22)
+#define ADC_CR1_AWDEN    (0x1U << 23)
+#define ADC_CR1_RES      (0x3U << 24)
+#define ADC_CR1_OVRIE    (0x1U << 26)
+
+#define ADC_CR2_ADON     (0x1U << 0)
+#define ADC_CR2_CONT     (0x1U << 1)
+#define ADC_CR2_DMA      (0x1U << 8)
+#define ADC_CR2_DDS      (0x1U << 9)
+#define ADC_CR2_EOCS     (0x1U << 10)
+#define ADC_CR2_ALIGN    (0x1U << 11)
+#define ADC_CR2_JEXTSEL  (0xFU << 16)
+#define ADC_CR2_JEXTEN   (0x3U << 20)
+#define ADC_CR2_JSWSTART (0x1U << 22)
+#define ADC_CR2_EXTSEL   (0xFU << 24)
+#define ADC_CR2_EXTEN    (0x3U << 28)
+#define ADC_CR2_SWSTART  (0x1U << 30)
+#define ADC_CR2_JEXTEN_Msk ADC_CR2_JEXTEN
+
+#define ADC_SMPR1_SMP10  (0x7U << 0)
+#define ADC_SMPR1_SMP11  (0x7U << 3)
+#define ADC_SMPR1_SMP12  (0x7U << 6)
+#define ADC_SMPR1_SMP13  (0x7U << 9)
+#define ADC_SMPR1_SMP14  (0x7U << 12)
+#define ADC_SMPR1_SMP15  (0x7U << 15)
+#define ADC_SMPR1_SMP16  (0x7U << 18)
+#define ADC_SMPR1_SMP17  (0x7U << 21)
+#define ADC_SMPR1_SMP18  (0x7U << 24)
+#define ADC_SMPR2_SMP0   (0x7U << 0)
+#define ADC_SMPR2_SMP1   (0x7U << 3)
+#define ADC_SMPR2_SMP2   (0x7U << 6)
+#define ADC_SMPR2_SMP3   (0x7U << 9)
+#define ADC_SMPR2_SMP4   (0x7U << 12)
+#define ADC_SMPR2_SMP5   (0x7U << 15)
+#define ADC_SMPR2_SMP6   (0x7U << 18)
+#define ADC_SMPR2_SMP7   (0x7U << 21)
+#define ADC_SMPR2_SMP8   (0x7U << 24)
+#define ADC_SMPR2_SMP9   (0x7U << 27)
+
+#define ADC_JOFR1_JOFFSET1 (0xFFFU << 0)
+#define ADC_JOFR2_JOFFSET2 (0xFFFU << 0)
+#define ADC_JOFR3_JOFFSET3 (0xFFFU << 0)
+#define ADC_JOFR4_JOFFSET4 (0xFFFU << 0)
+#define ADC_HTR_HT       (0xFFFU << 0)
+#define ADC_LTR_LT       (0xFFFU << 0)
+
+#define ADC_SQR1_SQ13    (0x1FU << 0)
+#define ADC_SQR1_SQ14    (0x1FU << 5)
+#define ADC_SQR1_SQ15    (0x1FU << 10)
+#define ADC_SQR1_SQ16    (0x1FU << 15)
+#define ADC_SQR1_L       (0xFU << 20)
+#define ADC_SQR2_SQ7     (0x1FU << 0)
+#define ADC_SQR2_SQ8     (0x1FU << 5)
+#define ADC_SQR2_SQ9     (0x1FU << 10)
+#define ADC_SQR2_SQ10    (0x1FU << 15)
+#define ADC_SQR2_SQ11    (0x1FU << 20)
+#define ADC_SQR2_SQ12    (0x1FU << 25)
+#define ADC_SQR3_SQ1     (0x1FU << 0)
+#define ADC_SQR3_SQ2     (0x1FU << 5)
+#define ADC_SQR3_SQ3     (0x1FU << 10)
+#define ADC_SQR3_SQ4     (0x1FU << 15)
+#define ADC_SQR3_SQ5     (0x1FU << 20)
+#define ADC_SQR3_SQ6     (0x1FU << 25)
+#define ADC_JSQR_JSQ1    (0x1FU << 0)
+#define ADC_JSQR_JSQ2    (0x1FU << 5)
+#define ADC_JSQR_JSQ3    (0x1FU << 10)
+#define ADC_JSQR_JSQ4    (0x1FU << 15)
+#define ADC_JSQR_JL      (0x3U << 20)
+
+#define ADC_CCR_ADCPRE   (0x3U << 16)
+#define ADC_CCR_TSVREFE  (0x1U << 23)
 
 
 struct LL_ADC_InitTypeDef {
@@ -182,6 +267,10 @@ inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) { return (adc->CR2 & ADC_CR2_AD
 inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR2 |= ADC_CR2_ADON; }
 
 inline void LL_ADC_REG_SetFlagEndOfConversion(ADC_TypeDef *, uint32) { }
+inline void LL_ADC_Disable(ADC_TypeDef *adc) { adc->CR2 &= ~ADC_CR2_ADON; }
+inline void LL_ADC_REG_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
+	adc->CR2 = (adc->CR2 & ~ADC_CR2_EXTSEL) | ((source & 0xFU) << 24);
+}
 inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *, uint32, uint32) { }
 inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
 
@@ -203,7 +292,7 @@ inline uint32 LL_ADC_INJ_IsTriggerSourceSWStart(ADC_TypeDef *) { return 0; }
 // the trigger source in CR2 JEXTSEL, and the trigger edge in CR2 JEXTEN. A software start ends the group at once unless a
 // test turns the conversion off.
 inline void LL_ADC_INJ_SetSequencerLength(ADC_TypeDef *adc, uint32 length) {
-	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL_Msk) | length;
+	adc->JSQR = (adc->JSQR & ~ADC_JSQR_JL) | length;
 }
 
 inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 channel) {
@@ -212,7 +301,7 @@ inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 c
 }
 
 inline void LL_ADC_INJ_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
-	adc->CR2 = (adc->CR2 & ~ADC_CR2_JEXTSEL_Msk) | ((source & 0xFU) << 16);
+	adc->CR2 = (adc->CR2 & ~ADC_CR2_JEXTSEL) | ((source & 0xFU) << 16);
 }
 
 inline void LL_ADC_INJ_StartConversionExtTrig(ADC_TypeDef *adc, uint32 edge) {

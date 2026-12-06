@@ -170,6 +170,12 @@ A pin in an event mode raises no interrupt, so its `IrqHandler()` is not needed.
 
 `Deinitialization()` releases the EXTI line of the pin only when this port owns it, then sets the pin to analog with no pull. It does not call `LL_GPIO_DeInit()`, which resets the whole port. There is no destructor: a temporary port built by `AlternateInit()`, `AlternateOpenDrainInit()` or `AnalogInit()` leaves its pin configured after the call, and a local port that goes out of scope does the same.
 
+### Deinitialization on G0
+
+`Deinitialization()` releases the EXTI line of the pin when this port owns it, then puts the pin back to analog input with no pull and push-pull output. It does not call `LL_GPIO_DeInit`, which would reset every pin of the port. The other pins of the port and the other ports are not touched.
+
+The adapter has no destructor that calls `Deinitialization()`. A pin's mode belongs to the pin, not to the object: `AlternateInit()`, `AlternateOpenDrainInit()` and `AnalogInit()` build a temporary adapter, configure the pin and let it go out of scope, and the pin must stay configured. Call `Deinitialization()` explicitly to turn a pin off.
+
 ## BSP Configuration Example
 
 ```cpp

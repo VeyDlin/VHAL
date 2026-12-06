@@ -202,6 +202,7 @@
 
 	#ifdef VHAL_STM32_G4_UART
 		#include "stm32g4xx_ll_usart.h"
+		#include "stm32g4xx_ll_lpuart.h"
 	#endif
 
 	#ifdef VHAL_STM32_G4_TIM

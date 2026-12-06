@@ -6,6 +6,7 @@
 // Timers: TIM1 is advanced; TIM2 has four channels, TIM15 two, and TIM14, TIM16 and TIM17 one each. The model defines the
 // pointers of the timers it has, so the adapter's TIM14, TIM15, TIM16 and TIM17 checks compile.
 #include <System/System.h>
+#include <vector>
 
 
 // CR1, EGR, BDTR and SMCR bits.
@@ -254,6 +255,22 @@ inline ErrorStatus LL_TIM_Init(TIM_TypeDef *tim, LL_TIM_InitTypeDef *init) {
 	tim->ARR = init->Autoreload;
 	tim->RCR = init->RepetitionCounter;
 	tim->CR1 = (tim->CR1 & ~TIM_CR1_CKD) | init->ClockDivision;
+	return SUCCESS;
+}
+
+// The timers that LL_TIM_DeInit reset, in call order. The interrupt enables and the counter enable are recorded as the reset
+// finds them, so a test sees whether the adapter stopped the timer before the reset. The reset returns the registers of the
+// timer to their reset values, as the RCC reset does for this timer alone.
+inline std::vector<const TIM_TypeDef *> simDeInitCalls;
+inline uint32 simDeInitDierAtReset = 0;
+inline uint32 simDeInitCr1AtReset = 0;
+
+
+inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *tim) {
+	simDeInitCalls.push_back(tim);
+	simDeInitDierAtReset = tim->DIER;
+	simDeInitCr1AtReset = tim->CR1;
+	*const_cast<TIM_TypeDef *>(tim) = TIM_TypeDef();
 	return SUCCESS;
 }
 

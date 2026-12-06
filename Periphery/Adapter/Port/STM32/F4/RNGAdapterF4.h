@@ -43,6 +43,13 @@ public:
 	}
 
 
+	~RNGAdapterF4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// Fallback for a wired RNG interrupt. Latches the seed or clock error so the next Read() reports it. The flags are
 	// cleared here because the line stays asserted while they are set. Not declared in the RNGAdapter contract, so it
 	// is not virtual and the BSP must call it on the concrete RNGAdapterF4 type.
@@ -56,6 +63,10 @@ public:
 
 
 	virtual Result<uint32> Read() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::noInit;
 		}
@@ -77,6 +88,26 @@ public:
 				return ResultStatus::timeout;
 			}
 		}
+	}
+
+
+	// Turns the RNG off with LL_RNG_DeInit, which pulses the RNG's own AHB2 reset bit. The RNG has no interrupt enabled by this
+	// port and no transfer in flight, since Read() is blocking, so nothing else is ended. The clock and the kernel clock stay with
+	// the BSP's afterPeripheryDeinitialization. A failed reset returns error and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(LL_RNG_DeInit(rngHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		initialized = false;
+		errorPending = false;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

@@ -256,6 +256,7 @@ if (mic.Receive(samples, 256) == ResultStatus::ok) {
 - `TransmitReceive()` and `TransmitReceiveAsync()` return `notSupported` on every STM32 port. They never return `ok` without moving data.
 - Transmit and receive, blocking, asynchronous and circular, work as the contract above describes. Async and circular sizes must cover whole frames in both halves (see the port header).
 - The BSP enables the bus clock of the instance and selects the I2S kernel clock. Master mode needs `busClockHz`.
+- `Deinitialization()` on G0 resets the transfers with their interrupts disabled, waits for the shift register as `StopTransmit()` does, disables the block, and resets this SPI block alone through `LL_I2S_DeInit`. The other blocks and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. Every transfer and stop operation returns `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
 
 ### Deinitialization on F4
 
