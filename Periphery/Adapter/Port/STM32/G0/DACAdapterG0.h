@@ -109,7 +109,7 @@ public:
 			return status;
 		}
 
-		status = dma->Start(buffer, (uint16*)GetDataRegisterAddress(), count);
+		status = dma->Start(buffer, reinterpret_cast<uint16*>(static_cast<uintptr_t>(GetDataRegisterAddress())), count);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
