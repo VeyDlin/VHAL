@@ -248,4 +248,54 @@ struct TransferSender {
 };
 
 
+// The entry of an upload of a requester: the sender of one transfer, kept by the layer for each transfer it runs. A claimed entry is bound to
+// the slot of its request once the request is open, and it is freed when the request closes. ending is set by the ask that says done; the END
+// goes out once after it, and endSent records that it went.
+template<typename Plan>
+struct UploadEntry {
+	// The slot the entry is bound to. A claimed entry whose request is not bound yet holds noSlot, which no request slot has.
+	static constexpr uint8 noSlot = 0xFF;
+
+	TransferSender<Plan, TransferDirection::upload> sender{};
+	// The START tail of the request of the upload, filled when the upload is claimed: the request's send copies it after the user body.
+	std::array<uint8, RequestWire::UploadTailSize> tail{};
+	std::size_t tailLength = 0;
+	uint8 slot = noSlot;
+	bool claimed = false;
+	bool ending = false;
+	bool endSent = false;
+
+
+	// Takes the entry for an upload of source. Nothing is bound until the request's slot is.
+	void Claim(ISource& source) {
+		claimed = true;
+		slot = noSlot;
+		ending = false;
+		endSent = false;
+		sender.Begin(source, RequestWire::CodeOk);
+	}
+
+
+	// Binds the entry to the slot of its request, and takes the binding back when the request cannot be sent.
+	void Bind(uint8 slotIndex) {
+		slot = slotIndex;
+	}
+
+
+	void Unbind() {
+		slot = noSlot;
+	}
+
+
+	// Frees the entry: its request has closed, so its source is not read any more.
+	void Release() {
+		claimed = false;
+		slot = noSlot;
+		ending = false;
+		endSent = false;
+		sender.Release();
+	}
+};
+
+
 }
