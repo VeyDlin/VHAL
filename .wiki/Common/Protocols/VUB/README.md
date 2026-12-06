@@ -1636,6 +1636,9 @@ gathered replies and reply slots, and addressed ping and health; see Layer/Reque
 forwarding, a user address block, the staged and pulled peer byte, the per-peer state of Reliable and Requests (stage 4), the size
 table Z0 to Z7, the links on a microcontroller and on a PC, and the board check on the STM32G431 over UART, USB CDC and USB bulk.
 
+The transfers of the requests layer (`Download()` and `Upload()` commands, pause and resume, the data tag, the CRC-32) are described in
+[Requests/Transfers](Requests/Transfers).
+
 Not built: the ping byte that carries the hop count on a chain with `Ttl()`, large data, encryption, values and subscriptions, and
 the SPI links. KeepAlive and events remain for a chain without an address. The CRC engines are the shared library's (see the
 [CRC](../../Utilities/Checksum/CRC/Crc) page).
