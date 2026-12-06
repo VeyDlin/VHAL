@@ -318,6 +318,14 @@ void TestBeforeHookFailureChangesNothing() {
 	WIFI_TRUE(espEventHandlers.size() == 2);
 	WIFI_TRUE(espNetifLiveCount == 2);
 	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
+
+	// Once the hook passes, a second call releases everything, so the adapter leaves nothing behind.
+	wifi.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::ok;
+	};
+	WIFI_TRUE(wifi.Deinitialization() == ResultStatus::ok);
+	WIFI_TRUE(espEventHandlers.empty());
+	WIFI_TRUE(espNetifLiveCount == 0);
 }
 
 
