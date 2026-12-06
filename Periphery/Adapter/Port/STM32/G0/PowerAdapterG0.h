@@ -82,6 +82,10 @@ public:
 
 
 private:
+	// The wakeup pins this adapter enabled, as EWUP bits of PWR_CR3. Deinitialization() disables these pins and no others.
+	uint32 enabledWakeupMask = 0;
+
+
 	#if defined(PWR_CR2_PVDE)
 	static constexpr uint8 thresholdCount = 7;
 	static constexpr uint32 fallingLevelArray[thresholdCount] = {
@@ -100,7 +104,18 @@ public:
 	PowerAdapterG0(PWR_TypeDef *power):PowerAdapter(power) { }
 
 
+	~PowerAdapterG0() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus EnterLowPower(ModeOption mode) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (mode == Mode::Sleep) {
 			LL_LPM_EnableSleep();
 			__DSB();
@@ -160,6 +175,10 @@ public:
 
 
 	virtual ResultStatus EnableWakeupPin(WakeupPinOption pin, Edge edge) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 mask = GetWakeupMask(pin);
 		if (mask == 0) {
 			return ResultStatus::invalidParameter;
@@ -177,12 +196,17 @@ public:
 		}
 
 		LL_PWR_EnableWakeUpPin(mask);
+		enabledWakeupMask |= mask;
 
 		return ResultStatus::ok;
 	}
 
 
 	virtual ResultStatus DisableWakeupPin(WakeupPinOption pin) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 mask = GetWakeupMask(pin);
 		if (mask == 0) {
 			return ResultStatus::invalidParameter;
@@ -193,6 +217,7 @@ public:
 		}
 
 		LL_PWR_DisableWakeUpPin(mask);
+		enabledWakeupMask &= ~mask;
 
 		return ResultStatus::ok;
 	}
@@ -254,6 +279,10 @@ public:
 
 	// Standby and Shutdown set the standby flag; a wakeup from another source has no pin flag, so notAvailable.
 	virtual Result<WakeupPinOption> GetWakeupPin() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_PWR_IsActiveFlag_SB() == 0) {
 			return ResultStatus::notAvailable;
 		}
@@ -300,6 +329,10 @@ public:
 
 	// The PVD output is routed to EXTI line 16, so both edges raise the interrupt and IrqHandler() reads the level.
 	virtual ResultStatus EnableVoltageMonitor(ThresholdOption threshold) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		#if defined(PWR_CR2_PVDE)
 			uint8 index = threshold.Get();
 			if (index >= thresholdCount) {
@@ -335,6 +368,10 @@ public:
 
 
 	virtual ResultStatus DisableVoltageMonitor() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		#if defined(PWR_CR2_PVDE)
 			LL_PWR_DisablePVD();
 
@@ -377,6 +414,39 @@ public:
 			LL_EXTI_ClearFallingFlag_0_31(LL_EXTI_LINE_16);
 			CallVoltageChange(IsVoltageLow());
 		#endif
+	}
+
+
+	// Stops the power port. The PWR clock must be on, because the wakeup pins are written through it: the call returns notReady
+	// and changes nothing while it is off. The voltage monitor is switched off with its EXTI line. The wakeup pins this adapter
+	// enabled are disabled, and a pin the BSP enabled in PWR_CR3 stays on. LL_PWR_DeInit is not called: it resets PWR through
+	// RCC, which would clear the voltage scaling (PWR_CR1.VOS) and the backup-domain access the clock tree needs. The low-power
+	// mode (PWR_CR1.LPMS) and the voltage scaling stay as they are.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsPowerClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
+		#if defined(PWR_CR2_PVDE)
+			status = DisableVoltageMonitor();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		#endif
+
+		if (enabledWakeupMask != 0) {
+			LL_PWR_DisableWakeUpPin(enabledWakeupMask);
+			enabledWakeupMask = 0;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+
+		return AfterDeinitialization();
 	}
 
 

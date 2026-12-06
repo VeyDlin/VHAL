@@ -195,6 +195,35 @@ void TestInitializedDestructorTurnsWakeupOff() {
 }
 
 
+// A wakeup pin the BSP set in PWR_CSR itself is not the port's to turn off, so Deinitialization() leaves it set. The port never
+// enabled that pin here.
+void TestPinEnabledOutsideAdapterStaysEnabled() {
+	ResetCase();
+	PowerAdapterF4 power(&regs);
+
+	power.SetParameters(PowerAdapterF4::Parameters{});
+	regs.CSR |= PWR_CSR_EWUP;
+
+	EXPECT(power.Deinitialization() == ResultStatus::ok);
+	EXPECT((regs.CSR & PWR_CSR_EWUP) != 0);
+}
+
+
+// A wakeup pin the port enabled and then disabled is not its to turn off again, so a later enable of that pin by the BSP stays on.
+void TestPinEnabledAndDisabledThroughAdapterIsLeftAlone() {
+	ResetCase();
+	PowerAdapterF4 power(&regs);
+
+	power.SetParameters(PowerAdapterF4::Parameters{});
+	EXPECT(power.EnableWakeupPin(PowerAdapterF4::WakeupPin::WKUP1, PowerAdapterF4::Edge::Rising) == ResultStatus::ok);
+	EXPECT(power.DisableWakeupPin(PowerAdapterF4::WakeupPin::WKUP1) == ResultStatus::ok);
+	regs.CSR |= PWR_CSR_EWUP;
+
+	EXPECT(power.Deinitialization() == ResultStatus::ok);
+	EXPECT((regs.CSR & PWR_CSR_EWUP) != 0);
+}
+
+
 }
 
 
@@ -207,6 +236,8 @@ int main() {
 	TestClockOffReturnsNotReadyAndKeepsState();
 	TestNeverInitializedDestructorDoesNothing();
 	TestInitializedDestructorTurnsWakeupOff();
+	TestPinEnabledOutsideAdapterStaysEnabled();
+	TestPinEnabledAndDisabledThroughAdapterIsLeftAlone();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestPowerDeinitializationF4: %d check(s) failed\n", failureCount);

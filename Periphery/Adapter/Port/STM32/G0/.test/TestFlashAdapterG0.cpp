@@ -3,6 +3,8 @@
 #include <Adapter/Port/STM32/G0/FLASHAdapterG0.h>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <span>
 
 
 // Register-level cases of the G0 FLASH adapter on the model of Stm32G0FlashSim.h: the 2 KB page geometry from FLASHSIZE, the start and
@@ -145,6 +147,134 @@ void TestEccNmiHook() {
 }
 
 
+// The deinitialization ends the erase in flight, which restores the caches that the erase held off, and locks the control register.
+// The wait states and the caches are left exactly as they were: ACR is compared word for word. The port has no LL_FLASH_DeInit.
+void TestDeinitializationKeepsWaitStatesAndCaches() {
+	ResetModel(128);
+	FakeFlashRegisters.ACR = FLASH_ACR_ICEN | (2U << FLASH_ACR_LATENCY_Pos);
+	FLASHAdapterG0 adapter;
+	Bind(adapter, 128);
+	uint32_t acrBefore = FakeFlashRegisters.ACR;
+
+	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+
+	G0_EQ(FakeFlashRegisters.ACR, acrBefore);
+	G0_EQ(FakeFlashRegisters.CR & FLASH_CR_PER_Msk, 0);
+	G0_EQ((FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk) != 0, 1);
+}
+
+
+// A failing before-hook changes nothing: the erase keeps running, the control register stays unlocked and the adapter stays initialized.
+void TestBeforeHookFailureChangesNothing() {
+	ResetModel(128);
+	FLASHAdapterG0 adapter;
+	Bind(adapter, 128);
+	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
+
+	adapter.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::error;
+	};
+
+	G0_EQ(adapter.Deinitialization(), ResultStatus::error);
+	G0_EQ((FakeFlashRegisters.CR & FLASH_CR_PER_Msk) != 0, 1);
+	G0_EQ(FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk, 0);
+	G0_EQ(adapter.GetStatus(), ResultStatus::ok);
+}
+
+
+// The before-hook runs while the erase is still going, and the after-hook runs once the control register is locked.
+void TestHooksRunAroundTheDeinitialization() {
+	ResetModel(128);
+	FLASHAdapterG0 adapter;
+	Bind(adapter, 128);
+	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
+
+	bool eraseRunningInBeforeHook = false;
+	bool lockedInAfterHook = false;
+	adapter.beforePeripheryDeinitialization = [&eraseRunningInBeforeHook]() -> ResultStatus {
+		eraseRunningInBeforeHook = (FakeFlashRegisters.CR & FLASH_CR_PER_Msk) != 0;
+		return ResultStatus::ok;
+	};
+	adapter.afterPeripheryDeinitialization = [&lockedInAfterHook]() -> ResultStatus {
+		lockedInAfterHook = (FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk) != 0;
+		return ResultStatus::ok;
+	};
+
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+	G0_EQ(eraseRunningInBeforeHook, 1);
+	G0_EQ(lockedInAfterHook, 1);
+	G0_EQ(adapter.GetStatus(), ResultStatus::noInit);
+}
+
+
+// After Deinitialization(), every operation that returns a status is refused with noInit before it touches the model.
+void TestOperationsRefusedAfterDeinitialization() {
+	ResetModel(128);
+	FLASHAdapterG0 adapter;
+	Bind(adapter, 128);
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+
+	std::span<uint8> noBytes;
+	G0_EQ(adapter.Unlock(0, 0), ResultStatus::noInit);
+	G0_EQ(adapter.Lock(), ResultStatus::noInit);
+	G0_EQ(adapter.Read(nullptr, noBytes), ResultStatus::noInit);
+	G0_EQ(adapter.WriteData(nullptr, nullptr, 0), ResultStatus::noInit);
+	G0_EQ(adapter.Write(nullptr, 0), ResultStatus::noInit);
+	G0_EQ(adapter.PageErase(nullptr), ResultStatus::noInit);
+	G0_EQ(adapter.SectorErase(FLASHAdapterG0::NoSector), ResultStatus::noInit);
+	G0_EQ(adapter.StartSectorErase(FLASHAdapterG0::NoSector), ResultStatus::noInit);
+	G0_EQ(adapter.WaitOperation(0), ResultStatus::noInit);
+	G0_EQ(adapter.MassErase(), ResultStatus::noInit);
+	G0_EQ(adapter.GetStatus(), ResultStatus::noInit);
+	G0_EQ(adapter.ClearStatusFlags(), ResultStatus::noInit);
+	G0_EQ(adapter.ReadOptionBytes().IsErr(), 1);
+	G0_EQ(adapter.WriteOptionBytes(0), ResultStatus::noInit);
+	G0_EQ(adapter.SetReadProtectionLevel(FLASHAdapterG0::FlashProtectionLevel::Level0), ResultStatus::noInit);
+	G0_EQ(adapter.DisableReadProtection(), ResultStatus::noInit);
+	G0_EQ(adapter.UnlockOptionBytes(), ResultStatus::noInit);
+	G0_EQ(adapter.LockOptionBytes(), ResultStatus::noInit);
+	G0_EQ(adapter.LaunchOptionBytes(), ResultStatus::noInit);
+}
+
+
+// SetParameters() after Deinitialization() sets the state again, and the operations work. The model's LOCK is cleared here
+// by hand, standing in for Unlock(), which the register model does not implement.
+void TestSetParametersRestoresOperations() {
+	ResetModel(128);
+	FLASHAdapterG0 adapter;
+	Bind(adapter, 128);
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+
+	FLASHAdapterG0::Parameters parameters;
+	parameters.startAddress = FLASH_BASE;
+	parameters.endAddress = FLASH_BASE + 128 * Kb;
+	G0_EQ(adapter.SetParameters(parameters), ResultStatus::ok);
+
+	FakeFlashRegisters.CR = 0;
+	G0_EQ(adapter.GetStatus(), ResultStatus::ok);
+	G0_EQ(adapter.StartSectorErase(5), ResultStatus::ok);
+	G0_EQ(adapter.WaitOperation(40), ResultStatus::ok);
+}
+
+
+// The destructor turns an initialized adapter off, which locks the control register. A never-initialized adapter's destructor does nothing.
+void TestDestructorDeinitializesOnlyAnInitializedAdapter() {
+	ResetModel(128);
+	{
+		FLASHAdapterG0 adapter;
+		Bind(adapter, 128);
+	}
+	G0_EQ((FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk) != 0, 1);
+
+	ResetModel(128);
+	{
+		FLASHAdapterG0 adapter;
+	}
+	G0_EQ(FakeFlashRegisters.CR & FLASH_CR_LOCK_Msk, 0);
+}
+
+
 } // namespace
 
 
@@ -155,6 +285,12 @@ int main() {
 	TestRefusals();
 	TestBusyFlagIsReadFromStatus();
 	TestEccNmiHook();
+	TestDeinitializationKeepsWaitStatesAndCaches();
+	TestBeforeHookFailureChangesNothing();
+	TestHooksRunAroundTheDeinitialization();
+	TestOperationsRefusedAfterDeinitialization();
+	TestSetParametersRestoresOperations();
+	TestDestructorDeinitializesOnlyAnInitializedAdapter();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestFlashAdapterG0: %d check(s) failed\n", failureCount);
