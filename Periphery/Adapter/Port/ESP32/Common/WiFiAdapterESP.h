@@ -28,7 +28,19 @@ public:
 	WiFiAdapterESP& operator=(const WiFiAdapterESP&) = delete;
 
 
+	// The handlers hold this adapter, so an initialized one is torn down here. A never-initialized adapter has nothing to release.
+	~WiFiAdapterESP() override {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	ResultStatus ConnectAsync(const StationConfig& config) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::noInit;
 		}
@@ -79,6 +91,10 @@ public:
 
 
 	ResultStatus Disconnect() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::noInit;
 		}
@@ -95,6 +111,10 @@ public:
 
 
 	Result<uint16> Scan(const std::function<void(const AccessPointInfo& info)>& onResult) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::noInit;
 		}
@@ -131,6 +151,10 @@ public:
 
 
 	ResultStatus StartAccessPoint(const AccessPointConfig& config) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::noInit;
 		}
@@ -179,6 +203,10 @@ public:
 
 
 	ResultStatus StopAccessPoint() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::noInit;
 		}
@@ -197,6 +225,10 @@ public:
 
 
 	ResultStatus Stop() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::ok;
 		}
@@ -212,6 +244,10 @@ public:
 
 
 	Result<int8> GetRssi() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state != State::Linked && state != State::Ready) {
 			return ResultStatus::noConnection;
 		}
@@ -226,6 +262,10 @@ public:
 
 
 	Result<MacAddress> GetMacAddress(Interface interface = Interface::Station) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!driverInitialized) {
 			return ResultStatus::noInit;
 		}
@@ -240,6 +280,10 @@ public:
 
 
 	Result<IpInfo> GetIpInfo(Interface interface = Interface::Station) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		esp_netif_t *netif = (interface == Interface::Station) ? stationNetif : accessPointNetif;
 		if (netif == nullptr) {
 			return ResultStatus::noInit;
@@ -259,6 +303,10 @@ public:
 
 
 	ResultStatus SetPowerSave(PowerSave val) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!driverInitialized) {
 			return ResultStatus::noInit;
 		}
@@ -274,6 +322,10 @@ public:
 
 	// The radio accepts 2 to 20 dBm and rounds down to a level it supports. Valid only while the radio is started.
 	ResultStatus SetTxPower(int8 dBm) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == State::Stopped) {
 			return ResultStatus::noInit;
 		}
@@ -288,6 +340,60 @@ public:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	// Releases what this adapter started: the radio, the driver, the two event handlers and the two netifs. The order is the one
+	// of the ESP-IDF example that stops Wi-Fi (examples/common_components/protocol_examples_common/wifi_connect.c,
+	// example_wifi_stop): esp_wifi_stop(), then esp_wifi_deinit(), then the netif. The handlers are unregistered before the netifs
+	// are destroyed, so no event reaches this adapter after the call. The default event loop, lwIP and NVS are not created by
+	// this adapter, so they stay up. A failing step returns its error with the handlers, the netifs and the driver still held, so
+	// a second call finishes the work.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (state != State::Stopped) {
+			if (esp_wifi_stop() != ESP_OK) {
+				return ResultStatus::error;
+			}
+
+			accessPointActive = false;
+			state = State::Stopped;
+		}
+
+		if (driverInitialized && esp_wifi_deinit() != ESP_OK) {
+			return ResultStatus::error;
+		}
+
+		// The handles were returned by esp_event_handler_instance_register(), so the unregister calls succeed.
+		if (wifiEventInstance != nullptr) {
+			esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifiEventInstance);
+			wifiEventInstance = nullptr;
+		}
+
+		if (ipEventInstance != nullptr) {
+			esp_event_handler_instance_unregister(IP_EVENT, ESP_EVENT_ANY_ID, ipEventInstance);
+			ipEventInstance = nullptr;
+		}
+
+		// esp_netif_destroy_default_wifi() also clears the default Wi-Fi handlers and the driver interface of the netif.
+		if (stationNetif != nullptr) {
+			esp_netif_destroy_default_wifi(stationNetif);
+			stationNetif = nullptr;
+		}
+
+		if (accessPointNetif != nullptr) {
+			esp_netif_destroy_default_wifi(accessPointNetif);
+			accessPointNetif = nullptr;
+		}
+
+		driverInitialized = false;
+		lastDisconnectReason = DisconnectReason::None;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -372,11 +478,12 @@ private:
 			return ResultStatus::error;
 		}
 
-		if (esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, EventHandler, this, &wifiEventInstance) != ESP_OK) {
+		// A retry after a failed step registers only the handler that is still missing, so no event runs twice.
+		if (wifiEventInstance == nullptr && esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, EventHandler, this, &wifiEventInstance) != ESP_OK) {
 			return ResultStatus::error;
 		}
 
-		if (esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, EventHandler, this, &ipEventInstance) != ESP_OK) {
+		if (ipEventInstance == nullptr && esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, EventHandler, this, &ipEventInstance) != ESP_OK) {
 			return ResultStatus::error;
 		}
 
