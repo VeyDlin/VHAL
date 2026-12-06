@@ -72,17 +72,46 @@ public:
 		: port(port), gpio(gpio), dma(dma) { }
 
 	~I2SAdapterESP() {
-		Deinit();
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 
 
 	ResultStatus SetParameters(Parameters val) override {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if (status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+	// Disables each channel this adapter enabled, then deletes it: the transmit channel first, then the receive channel. A channel
+	// that StopTransmit() or StopReceive() already disabled is not disabled again, since the driver refuses to disable a disabled
+	// channel. A failed call returns error with the channels it has not released kept, so a second call finishes the work.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
 	ResultStatus Transmit(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		Result<uint32> result = TransmitBytes(reinterpret_cast<const uint8 *>(buffer), size * sizeof(uint16));
 		if (result.IsErr()) {
 			return result.Error();
@@ -95,6 +124,9 @@ public:
 
 
 	ResultStatus Receive(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		Result<uint32> result = ReceiveBytes(reinterpret_cast<uint8 *>(buffer), size * sizeof(uint16));
 		if (result.IsErr()) {
 			return result.Error();
@@ -108,6 +140,9 @@ public:
 
 	// Returns the number of bytes actually written; a short count on timeout is still a success.
 	Result<uint32> TransmitBytes(const uint8 *buffer, uint32 size) {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!txHandle) {
 			return ResultStatus::noInit;
 		}
@@ -126,6 +161,9 @@ public:
 
 	// Returns the number of bytes actually read; a short count on timeout is still a success.
 	Result<uint32> ReceiveBytes(uint8 *buffer, uint32 size) {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!rxHandle) {
 			return ResultStatus::noInit;
 		}
@@ -142,34 +180,55 @@ public:
 	}
 
 
-	ResultStatus TransmitReceive(uint16 *txBuffer, uint16 *rxBuffer, uint32 size) override {
+	ResultStatus TransmitReceive(uint16 *, uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 
-	ResultStatus TransmitAsync(uint16 *buffer, uint32 size) override {
+	ResultStatus TransmitAsync(uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
-	ResultStatus ReceiveAsync(uint16 *buffer, uint32 size) override {
+	ResultStatus ReceiveAsync(uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
-	ResultStatus TransmitReceiveAsync(uint16 *txBuffer, uint16 *rxBuffer, uint32 size) override {
+	ResultStatus TransmitReceiveAsync(uint16 *, uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 
-	ResultStatus TransmitCircular(uint16 *buffer, uint32 size) override {
+	ResultStatus TransmitCircular(uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
-	ResultStatus ReceiveCircular(uint16 *buffer, uint32 size) override {
+	ResultStatus ReceiveCircular(uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 
 	ResultStatus StopTransmit() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!txHandle) {
 			return ResultStatus::noInit;
 		}
@@ -177,6 +236,9 @@ public:
 	}
 
 	ResultStatus StopReceive() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!rxHandle) {
 			return ResultStatus::noInit;
 		}
@@ -209,7 +271,10 @@ protected:
 			return status;
 		}
 
-		Deinit();
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 
 		i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(port, CastRole());
 		chan_cfg.dma_desc_num = dma.bufferCount;
@@ -242,13 +307,13 @@ protected:
 		}
 
 		if (status != ResultStatus::ok) {
-			Deinit();
+			ReleaseHandles();
 			return status;
 		}
 
 		if (txHandle) {
 			if (i2s_channel_enable(txHandle) != ESP_OK) {
-				Deinit();
+				ReleaseHandles();
 				return ResultStatus::error;
 			}
 			txEnabled = true;
@@ -256,7 +321,7 @@ protected:
 
 		if (rxHandle) {
 			if (i2s_channel_enable(rxHandle) != ESP_OK) {
-				Deinit();
+				ReleaseHandles();
 				return ResultStatus::error;
 			}
 			rxEnabled = true;
@@ -521,6 +586,8 @@ private:
 
 	ResultStatus InitPdmMode() {
 		int clockPin = (gpio.bclk >= 0) ? gpio.bclk : gpio.ws;
+		// The PDM clock pin is read only by the PDM paths below, which some targets compile out.
+		(void)clockPin;
 
 #if SOC_I2S_SUPPORTS_PDM_RX
 		if (rxHandle) {
@@ -583,18 +650,35 @@ private:
 	}
 
 
-	void Deinit() {
+	// The release that Deinitialization() and Initialization() share. A channel is disabled only while it is enabled, and deleted
+	// only after that. A failed call keeps the channel it has not released.
+	ResultStatus ReleaseHandles() {
 		if (txHandle) {
-			i2s_channel_disable(txHandle);
-			i2s_del_channel(txHandle);
+			if (txEnabled) {
+				if (i2s_channel_disable(txHandle) != ESP_OK) {
+					return ResultStatus::error;
+				}
+				txEnabled = false;
+			}
+			if (i2s_del_channel(txHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			txHandle = nullptr;
-			txEnabled = false;
 		}
+
 		if (rxHandle) {
-			i2s_channel_disable(rxHandle);
-			i2s_del_channel(rxHandle);
+			if (rxEnabled) {
+				if (i2s_channel_disable(rxHandle) != ESP_OK) {
+					return ResultStatus::error;
+				}
+				rxEnabled = false;
+			}
+			if (i2s_del_channel(rxHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			rxHandle = nullptr;
-			rxEnabled = false;
 		}
+
+		return ResultStatus::ok;
 	}
 };
