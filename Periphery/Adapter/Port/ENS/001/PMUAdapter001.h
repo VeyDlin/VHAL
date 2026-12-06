@@ -62,4 +62,16 @@ public:
 			anacHandle->PMU_CTRL &= ~(1u << 4);
 		}
 	}
+
+
+protected:
+	// PMU has no parameters, so Initialization() configures nothing; it runs the two hooks around that.
+	ResultStatus Initialization() override {
+		ResultStatus status = BeforeInitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		return AfterInitialization();
+	}
 };
