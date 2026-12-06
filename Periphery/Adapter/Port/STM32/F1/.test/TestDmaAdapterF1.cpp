@@ -183,6 +183,24 @@ void TestStartProgramsTheChannelAndEnablesIt() {
 }
 
 
+// A 16-bit channel has half-word items on both sides: PSIZE and MSIZE both take the half-word code (RM0008 13.4.1, CCR).
+void TestSixteenBitItemsSetPeripheralAndMemorySizes() {
+	ResetWithClocks();
+
+	DMAAdapterF1 dma(DMA1, 4);
+	DMAAdapterF1::Parameters parameters;
+	parameters.peripheral = DMAAdapterF1::Peripheral::Usart1Tx;
+	parameters.direction = DMAAdapterF1::Direction::MemoryToPeripheral;
+	parameters.dataWidth = DMAAdapterF1::DataWidth::B16;
+	parameters.periphDataWidth = DMAAdapterF1::DataWidth::B16;
+	EXPECT(dma.SetParameters(parameters) == ResultStatus::ok);
+
+	const DMA_Channel_TypeDef &channel = DMA1->channels[3];
+	EXPECT((channel.CCR & DMA_CCR_PSIZE) == DMA_CCR_PSIZE_0);
+	EXPECT((channel.CCR & DMA_CCR_MSIZE) == DMA_CCR_MSIZE_0);
+}
+
+
 void TestPeripheralSideIsTheDestinationForTransmit() {
 	ResetWithClocks();
 
@@ -477,6 +495,7 @@ int main() {
 	TestMemoryToMemoryRunsOnAnyChannelButNotCircular();
 	TestWidthMismatchAndBadPriorityAreRefused();
 	TestStartProgramsTheChannelAndEnablesIt();
+	TestSixteenBitItemsSetPeripheralAndMemorySizes();
 	TestPeripheralSideIsTheDestinationForTransmit();
 	TestSizeIsCountedInItemsAndBadSizesAreRefused();
 	TestCountLimitIsSixtyFiveThousandItems();

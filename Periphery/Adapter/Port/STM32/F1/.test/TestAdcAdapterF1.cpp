@@ -113,9 +113,9 @@ void TestRegularGroupWritesLengthAndRanks() {
 
 	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 }, { 5, 0 }, { 7, 0 } }) == ResultStatus::ok);
 	EXPECT((simAdc1.SQR1 & ADC_SQR1_L) == LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS);
-	EXPECT((simAdc1.SQR3 & 0x1FUL) == 3U);
-	EXPECT(((simAdc1.SQR3 >> 5U) & 0x1FUL) == 5U);
-	EXPECT(((simAdc1.SQR3 >> 10U) & 0x1FUL) == 7U);
+	EXPECT((simAdc1.SQR3 & 0x1FU) == 3U);
+	EXPECT(((simAdc1.SQR3 >> 5U) & 0x1FU) == 5U);
+	EXPECT(((simAdc1.SQR3 >> 10U) & 0x1FU) == 7U);
 	EXPECT((simAdc1.CR2 & ADC_CR2_EXTSEL) == LL_ADC_REG_TRIG_SOFTWARE);
 }
 
@@ -126,7 +126,7 @@ void TestSamplingTimeRoundsUpToTableEntry() {
 	ADCAdapterF1 adapter(&simAdc1);
 
 	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 1000 } }) == ResultStatus::ok);
-	EXPECT(((simAdc1.SMPR2 >> 9U) & 0x7UL) == LL_ADC_SAMPLINGTIME_28CYCLES_5);
+	EXPECT(((simAdc1.SMPR2 >> 9U) & 0x7U) == LL_ADC_SAMPLINGTIME_28CYCLES_5);
 }
 
 
@@ -134,10 +134,10 @@ void TestSamplingTimeRoundsUpToTableEntry() {
 void TestShortestSamplingTimeOnChannelTen() {
 	ResetCase();
 	ADCAdapterF1 adapter(&simAdc1);
-	simAdc1.SMPR1 = 0x7UL;
+	simAdc1.SMPR1 = 0x7U;
 
 	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 10, 0 } }) == ResultStatus::ok);
-	EXPECT((simAdc1.SMPR1 & 0x7UL) == LL_ADC_SAMPLINGTIME_1CYCLE_5);
+	EXPECT((simAdc1.SMPR1 & 0x7U) == LL_ADC_SAMPLINGTIME_1CYCLE_5);
 }
 
 
@@ -147,7 +147,7 @@ void TestSamplingTimeOnChannelTwelveInSmpr1() {
 	ADCAdapterF1 adapter(&simAdc1);
 
 	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 12, 5000 } }) == ResultStatus::ok);
-	EXPECT(((simAdc1.SMPR1 >> 6U) & 0x7UL) == LL_ADC_SAMPLINGTIME_71CYCLES_5);
+	EXPECT(((simAdc1.SMPR1 >> 6U) & 0x7U) == LL_ADC_SAMPLINGTIME_71CYCLES_5);
 }
 
 
@@ -310,8 +310,8 @@ void TestInjectedGroupWritesLengthAndRanks() {
 
 	EXPECT(adapter.ConfigInjectedGroup({ { 2, 0 }, { 4, 0 } }) == ResultStatus::ok);
 	EXPECT((simAdc1.JSQR & ADC_JSQR_JL) == LL_ADC_INJ_SEQ_SCAN_ENABLE_2RANKS);
-	EXPECT(((simAdc1.JSQR >> 10U) & 0x1FUL) == 2U);
-	EXPECT(((simAdc1.JSQR >> 15U) & 0x1FUL) == 4U);
+	EXPECT(((simAdc1.JSQR >> 10U) & 0x1FU) == 2U);
+	EXPECT(((simAdc1.JSQR >> 15U) & 0x1FU) == 4U);
 }
 
 

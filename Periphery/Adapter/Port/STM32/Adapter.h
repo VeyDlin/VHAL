@@ -43,6 +43,10 @@
 		#include <Adapter/Port/STM32/F1/ADCAdapterF1.h>
 	#endif
 
+	#if defined(VHAL_STM32_F1_DAC) && defined(DAC)
+		#include <Adapter/Port/STM32/F1/DACAdapterF1.h>
+	#endif
+
 	#if defined(VHAL_STM32_F1_CAN) && defined(CAN1)
 		#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
 	#endif
