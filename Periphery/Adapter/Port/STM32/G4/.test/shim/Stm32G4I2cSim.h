@@ -119,11 +119,27 @@ inline uint32 simNackDataAt = 0;
 inline uint32 simNackStops = 0;
 
 
+// One call of LL_I2C_DeInit(): the instance, and its CR1 at the moment of the call, so a test can see which interrupt enables were off
+// before the reset.
+struct SimI2cDeInitCall {
+	const I2C_TypeDef *instance;
+	uint32 cr1Before;
+};
+
+
+// LL_I2C_DeInit() resets the instance through its own APB1 reset bit, so the model resets the registers of that instance only.
+// Each call is recorded in simI2cDeInitCalls, and simI2cDeInitResult is the status the next call returns.
+inline std::vector<SimI2cDeInitCall> simI2cDeInitCalls;
+inline ErrorStatus simI2cDeInitResult = SUCCESS;
+
+
 inline void SimResetModel() {
 	simWritten.clear();
 	simCr2Writes.clear();
 	simRxQueue.clear();
 	simAckDevices.clear();
+	simI2cDeInitCalls.clear();
+	simI2cDeInitResult = SUCCESS;
 	simMasterAuto = false;
 	simInitTiming = 0;
 	simInitOwnAddress1 = 0;
@@ -381,6 +397,25 @@ inline SimReceiveDataRegister::operator uint32() const {
 inline SimInterruptClearRegister& SimInterruptClearRegister::operator=(uint32 bits) {
 	owner->ISR &= ~bits;
 	return *this;
+}
+
+
+// The vendor body resets the instance through its own APB1 reset bit: the model resets the registers of that instance only.
+inline ErrorStatus LL_I2C_DeInit(const I2C_TypeDef *I2Cx) {
+	simI2cDeInitCalls.push_back({ I2Cx, I2Cx->CR1 });
+	if (simI2cDeInitResult == ERROR) {
+		return ERROR;
+	}
+
+	I2C_TypeDef *instance = const_cast<I2C_TypeDef *>(I2Cx);
+	instance->CR1 = 0;
+	instance->CR2.value = 0;
+	instance->OAR1 = 0;
+	instance->OAR2 = 0;
+	instance->TIMINGR = 0;
+	instance->TIMEOUTR = 0;
+	instance->ISR = 0;
+	return SUCCESS;
 }
 
 
