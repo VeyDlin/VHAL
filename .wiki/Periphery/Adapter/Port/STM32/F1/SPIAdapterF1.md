@@ -17,6 +17,10 @@ Class: `SPIAdapterF1`. Alias: `ASPI`. The class is standalone: it has its own co
 
 The methods are `SetParameters()`, the blocking and asynchronous writes, reads and full-duplex transfers, continuous receive, the aborts and the error callback. Each is as on the F4 (see SPIAdapterF4.md). The error flags are `OVR` and `MODF`, and `CRCERR` is cleared without a report.
 
+## Deinitialization
+
+`Deinitialization()` aborts the frame stream in both directions, then resets this SPI alone through its own RCC reset bit (`LL_SPI_DeInit()`, APB2 for SPI1 and APB1 for SPI2 and SPI3). The chip select pin, which `SetParameters()` configured as a GPIO output, is left as it is, and so are the clock and the NVIC line, which stay with the BSP's `afterPeripheryDeinitialization`. An SPI whose block the I2S adapter owns (`I2SMOD` set in `I2SCFGR`) returns `busy`, as `SetParameters()` does; the I2S adapter's `Deinitialization()` runs first. A failed reset returns `error`, and the port stays initialized. The destructor turns an initialized port off.
+
 ## Not supported
 
 - The TI frame format. The F1 SPI has no TI protocol setting and no frame-format error flag (RM0008, SPI chapter), so the F1 adapter neither sets a protocol nor reports `FrameFormat`.

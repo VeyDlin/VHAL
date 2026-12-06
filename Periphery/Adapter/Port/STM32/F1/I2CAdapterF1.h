@@ -61,6 +61,13 @@ public:
 	I2CAdapterF1(I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
 
 
+	~I2CAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 	// Releases a bus whose analog filter holds a line low (ES096 2.8.7). The SCL and SDA pins are driven by hand, open drain, in the
 	// order of the errata: SDA is high and then low, and SCL is low, high, and SDA is high again. Each level is read back and a
@@ -70,6 +77,10 @@ public:
 	// OpenDrain and AlternateOpenDrain, Pull::None and Speed::Medium, SetParameters(), SetState() and GetState().
 	template<typename GpioAdapter>
 	ResultStatus RecoverBus(GpioAdapter &scl, GpioAdapter &sda) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
@@ -129,6 +140,10 @@ public:
 	// START from being generated (ES096 2.8.4): the application calls it after the MisplacedStartStop error. It refuses while a
 	// transfer is running, and it is not called from an interrupt.
 	ResultStatus ResetPeripheral() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}
@@ -146,6 +161,44 @@ public:
 		} else {
 			SlaveIrqEvent();
 		}
+	}
+
+
+
+	// Ends the transfer that runs, if any, with a STOP, as the error path does, so the bus is not left held. Its interrupts
+	// are disabled and its software state is cleared. Then this I2C instance is reset through its own RCC reset bit
+	// (LL_I2C_DeInit). The clock, the pins and the NVIC lines are left to the BSP's afterPeripheryDeinitialization. A failed
+	// reset returns error and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (state == ResultStatus::busy) {
+			LL_I2C_GenerateStopCondition(i2cHandle);
+		}
+
+		EndTransfer(ResultStatus::ready);
+		masterPhase = MasterPhase::WriteAddress;
+		isReadTransfer = false;
+		registerBytesSent = 0;
+		deviceAddress = 0;
+		registerAddress = 0;
+		registerAddressSize = 0;
+		rxDataNeed = 0;
+		rxDataCounter = 0;
+		rxDataPointer = nullptr;
+		txDataNeed = 0;
+		txDataCounter = 0;
+		txDataPointer = nullptr;
+
+		if(LL_I2C_DeInit(i2cHandle) != static_cast<uint32>(ErrorStatus::SUCCESS)) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -226,23 +279,40 @@ public:
 		}
 
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
 
 	virtual ResultStatus StartSlaveListen() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	virtual ResultStatus StopSlaveListen() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 
 	virtual ResultStatus CheckDevice(uint8 device, uint16 repeat) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint16 repeatCount = 0;
 		uint64 tickStart = System::GetMs();
 
@@ -324,6 +394,10 @@ public:
 
 
 	virtual ResultStatus CheckDeviceAsync(uint8, uint16) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -332,6 +406,10 @@ public:
 	// Probes the addresses 0x08 to 0x77. The other addresses are reserved by the I2C specification (UM10204). The scan stops
 	// when the list is full.
 	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 count = 0;
 
 		for (uint8 address = 0x08; address <= 0x77 && count < size; address++) {
@@ -347,12 +425,20 @@ public:
 
 
 	virtual Result<uint8> ScanAsync(uint8 *, uint8) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return { ResultStatus::notSupported };
 	}
 
 
 
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (addressSize == 0 || addressSize > 2) {
 			return ResultStatus::invalidParameter;
 		}
@@ -402,6 +488,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 count = dataSize;
 
 		if (addressSize == 0 || addressSize > 2) {
@@ -508,6 +598,10 @@ public:
 
 
 	virtual ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (addressSize > 2 || (addressSize == 0 && dataSize == 0)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -518,6 +612,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (addressSize > 2 || dataSize == 0) {
 			return ResultStatus::invalidParameter;
 		}

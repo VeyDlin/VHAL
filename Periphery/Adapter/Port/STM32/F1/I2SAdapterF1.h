@@ -77,6 +77,13 @@ public:
 	I2SAdapterF1(SPI_TypeDef *i2s, uint32 busClockHz = 0): I2SAdapter(i2s, busClockHz) { }
 
 
+	~I2SAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// The base class stores the request before Initialization validates it. A rejected request must not stay in
 	// GetParameters() while the hardware keeps the previous configuration, so the previous set is restored. Once the
 	// hardware has been reconfigured the new set stays, even if the AfterInitialization hook then fails.
@@ -92,6 +99,10 @@ public:
 
 	// Sync
 	ResultStatus Transmit(uint16 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -122,6 +133,10 @@ public:
 
 
 	ResultStatus Receive(uint16 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -159,33 +174,57 @@ public:
 
 
 	ResultStatus TransmitReceive(uint16 *, uint16 *, uint32) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Async (interrupt-driven)
 	ResultStatus TransmitAsync(uint16 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartTransmit(buffer, size, false);
 	}
 
 
 	ResultStatus ReceiveAsync(uint16 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartReceive(buffer, size, false);
 	}
 
 
 	ResultStatus TransmitReceiveAsync(uint16 *, uint16 *, uint32) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Circular (continuous streaming, the ISR wraps the buffer until the matching Stop call)
 	ResultStatus TransmitCircular(uint16 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartTransmit(buffer, size, true);
 	}
 
 
 	ResultStatus ReceiveCircular(uint16 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartReceive(buffer, size, true);
 	}
 
@@ -194,6 +233,10 @@ public:
 	// Blocks until the shift register has drained, so it must not be called from onInterrupt or onError: the wait would
 	// spin inside the interrupt.
 	ResultStatus StopTransmit() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -211,6 +254,10 @@ public:
 
 
 	ResultStatus StopReceive() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -222,6 +269,37 @@ public:
 		LL_I2S_Disable(i2sHandle);
 		return ResultStatus::ok;
 	}
+
+
+	// Ends the transfers of both directions, then resets the SPI block of this I2S through LL_I2S_DeInit, which pulses only that
+	// block's own RCC reset bit. A block that is enabled in SPI mode belongs to the SPI adapter and is refused with busy. The
+	// clock, the pins and the NVIC line are left to the BSP's afterPeripheryDeinitialization. A failed reset returns error and
+	// leaves the state and the after-hook alone.
+	ResultStatus Deinitialization() override {
+		if(i2sHandle == nullptr) {
+			return ResultStatus::notReady;
+		}
+
+		if(IsSpiBlockInUse()) {
+			return ResultStatus::busy;
+		}
+
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		ResetTransfers();
+		LL_I2S_Disable(i2sHandle);
+
+		if(LL_I2S_DeInit(i2sHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
 
 
 	void IrqHandler() override {

@@ -48,6 +48,13 @@ inline void SimI2sResetModel() {
 
 inline void LL_I2S_Enable(SPI_TypeDef *spi) { spi->I2SCFGR |= (SPI_I2SCFGR_I2SMOD | SPI_I2SCFGR_I2SE); }
 inline void LL_I2S_Disable(SPI_TypeDef *spi) { spi->I2SCFGR &= ~(SPI_I2SCFGR_I2SMOD | SPI_I2SCFGR_I2SE); }
+
+
+// The vendor LL_I2S_DeInit resets the SPI block the I2S runs on, through LL_SPI_DeInit, so the reset is recorded there.
+inline ErrorStatus LL_I2S_DeInit(SPI_TypeDef *spi) {
+	return LL_SPI_DeInit(spi);
+}
+
 inline uint32 LL_I2S_IsEnabled(SPI_TypeDef *spi) { return (spi->I2SCFGR & SPI_I2SCFGR_I2SE) == SPI_I2SCFGR_I2SE ? 1U : 0U; }
 
 inline void LL_I2S_SetDataFormat(SPI_TypeDef *spi, uint32 dataFormat) {
