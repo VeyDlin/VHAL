@@ -51,6 +51,10 @@ extern "C" void SysTick_Handler(void) {
 
 Every wait is bounded by time, not by a count of reads. The bounds are measured on the 1 ms tick, so the tick must be running during `SetParameters()`.
 
+## Deinitialization
+
+`Deinitialization()` soft-disconnects first (`DCTL.SDIS`), so the host sees the device detach, and abandons the transfers in flight. It then pulses the OTG FS reset bit of `RCC_AHB2RSTR`, which resets this instance only. The core's cached state (the address, the endpoints and the setup stage) returns to that of a fresh adapter, and the parameters stay. Until the next `SetParameters()` the operations that return a status return `noInit`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. The destructor turns an initialized port off.
+
 ## FIFO Layout
 
 The F411 has 1.25 KB of dedicated FIFO RAM, 320 words (RM0383 section 22.1).
