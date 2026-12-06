@@ -69,6 +69,14 @@ The count is set at build time. A build for the high density parts must define `
 - Calibration other than 0. The F1 RTC has no smooth calibration in this port; `SetParameters()` with a non-zero `calibrationPpb` returns `invalidParameter`.
 - Dates past 2099-12-31 23:59:59. The contract range ends there.
 
+## Deinitialization
+
+`Deinitialization()` turns the alarm off: it clears ALRIE in RTC_CRH and the alarm flag ALRF. The adapter enables no other RTC interrupt, so there is no second or overflow interrupt to clear. The counter, the prescaler (PRL), the alarm value, the time marker in DR1 and the other backup registers keep their values, and the clock source selected in RCC_BDCR stays. `LL_RTC_DeInit()` (`stm32f1xx_ll_rtc.c`) is not called: it clears the counter and the prescaler, and writes the backup registers, so it would lose the calendar.
+
+The interrupt is cleared in configuration mode (CNF), as the adapter's other writes are. The call returns `notReady` without the PWR and BKP clocks, with nothing changed. An RTOFF that never sets returns `timeout` and leaves the state as it was. If the exit from configuration times out after the interrupt is already off, the call returns `timeout` too; the state stays initialized, and a second call is safe.
+
+`SetDateTime()`, `GetDateTime()`, `SetAlarm()`, `DisableAlarm()`, `SetWakeupTimer()`, `DisableWakeupTimer()`, `WriteBackupRegister()` and `ReadBackupRegister()` return `noInit` until `SetParameters()` brings the RTC back. The destructor calls `Deinitialization()` only for an initialized adapter. The clocks, the backup-domain access and EXTI line 17 stay with the BSP, in `afterPeripheryDeinitialization`.
+
 ## Errata
 
 ES096 has no RTC erratum for the medium density parts (STM32F10xx8 and STM32F10xxB). ES0340 Rev 17 and ES022 Rev 11 have no RTC entry either. Two BSP duties from their system sections apply to the clock the RTC runs on:
