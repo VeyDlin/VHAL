@@ -67,6 +67,10 @@ MCPWMAdapter(int groupId);
 |----------|------|-------------|
 | `onBrake` | `std::function<void()>` | Brake event triggered |
 
+## Deinitialization
+
+`Deinitialization()` stops the timer and disables it when `Start()` enabled it. It then deletes the generators, the comparators, the operator and the timer, in that order, because `esp_driver_mcpwm` refuses to delete an operator that still has comparators or generators, and a timer only in the init state (`mcpwm_oper.c`, `mcpwm_timer.c`). The generator delete disables the GPIO output of that generator's own pin, as `mcpwm_del_generator()` does. The group and the pins stay with the BSP's `afterPeripheryDeinitialization`. A failing call returns `error` and keeps the handles it has not released, so a second call finishes the work. A `SetParameters()` that fails gives back the handles it created. Until the next successful `SetParameters()`, `AddComparator()`, `AddGenerator()`, `SetCompare()`, `SetDeadTime()`, `Start()` and `Stop()` return `noInit`. The destructor releases an initialized adapter.
+
 ## Usage Example
 
 ```cpp

@@ -16,52 +16,64 @@ public:
 	LDOAdapterESP() = default;
 
 	~LDOAdapterESP() {
-		if (handle) {
-			esp_ldo_release_channel(handle);
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
 		}
 	}
 
 
 	ResultStatus SetParameters(Parameters val) override {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if (status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+	// Drops this adapter's reference to the channel. esp_ldo_release_channel() switches the channel off only when no other user
+	// holds it (esp_hw_support/ldo/esp_ldo_regulator.c, esp_ldo_release_channel), so a shared channel stays on for its other users.
+	// A failing release returns error with the handle kept.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseChannel();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
 	ResultStatus Acquire() override {
-		if (handle) {
-			return ResultStatus::ok;
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
 		}
 
-		esp_ldo_channel_config_t cfg = {};
-		cfg.chan_id = parameters.channelId;
-		cfg.voltage_mv = parameters.voltageMv;
-		cfg.flags.adjustable = parameters.flags.Has(Flag::Adjustable);
-		cfg.flags.owned_by_hw = parameters.flags.Has(Flag::OwnedByHw);
-
-		if (esp_ldo_acquire_channel(&cfg, &handle) != ESP_OK) {
-			return ResultStatus::error;
-		}
-
-		return ResultStatus::ok;
+		return AcquireChannel();
 	}
 
 
 	ResultStatus Release() override {
-		if (!handle) {
-			return ResultStatus::ok;
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
 		}
 
-		if (esp_ldo_release_channel(handle) != ESP_OK) {
-			return ResultStatus::error;
-		}
-
-		handle = nullptr;
-		return ResultStatus::ok;
+		return ReleaseChannel();
 	}
 
 
 	ResultStatus SetVoltage(uint32 voltageMv) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!handle) {
 			return ResultStatus::error;
 		}
@@ -90,11 +102,47 @@ protected:
 			handle = nullptr;
 		}
 
-		status = Acquire();
+		// AcquireChannel() and not Acquire(): the state is still deinitialized after Deinitialization(), and a SetParameters() that
+		// reconfigures the channel must not be refused.
+		status = AcquireChannel();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		return AfterInitialization();
+	}
+
+
+private:
+	ResultStatus AcquireChannel() {
+		if (handle) {
+			return ResultStatus::ok;
+		}
+
+		esp_ldo_channel_config_t cfg = {};
+		cfg.chan_id = parameters.channelId;
+		cfg.voltage_mv = parameters.voltageMv;
+		cfg.flags.adjustable = parameters.flags.Has(Flag::Adjustable);
+		cfg.flags.owned_by_hw = parameters.flags.Has(Flag::OwnedByHw);
+
+		if (esp_ldo_acquire_channel(&cfg, &handle) != ESP_OK) {
+			return ResultStatus::error;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus ReleaseChannel() {
+		if (!handle) {
+			return ResultStatus::ok;
+		}
+
+		if (esp_ldo_release_channel(handle) != ESP_OK) {
+			return ResultStatus::error;
+		}
+
+		handle = nullptr;
+		return ResultStatus::ok;
 	}
 };

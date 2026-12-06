@@ -67,15 +67,12 @@ public:
 		: LEDCAdapter(timer, speedMode) { }
 
 	~LEDCAdapterESP() {
-		// The driver keeps a pointer to this object for the fade-end callback; clear it before the object goes away.
-		UnregisterFadeCallbacks();
-
-		for (uint8 i = 0; i < channelCount; i++) {
-			ledc_stop(
-				static_cast<ledc_mode_t>(speedMode.Get()),
-				static_cast<ledc_channel_t>(channels[i].channel.Get()),
-				0
-			);
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		} else {
+			// The driver keeps a pointer to this object for the fade-end callback; clear it before the object goes away.
+			UnregisterFadeCallbacks();
+			StopChannels();
 		}
 	}
 
@@ -85,11 +82,47 @@ public:
 		UnregisterFadeCallbacks();
 		parameters = val;
 		channelCount = 0;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if (status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+	// Ends the fades this adapter started, clears its fade-end callbacks in the driver, and stops its channels with idle level 0.
+	// The fade service and the LEDC timers belong to the whole driver and may serve other channels, so Deinitialization() leaves
+	// them running; ledc_fade_func_uninstall() is never called. A failing step returns error with the state unchanged.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = EndFades();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		UnregisterFadeCallbacks();
+
+		status = StopChannels();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		channelCount = 0;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
 	ResultStatus AddChannel(ChannelConfig config) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		int slot = FindChannelSlot(config.channel.Get());
 		bool appending = (slot < 0);
 		if (appending) {
@@ -122,6 +155,10 @@ public:
 
 
 	ResultStatus SetDuty(ChannelOption channel, uint32 duty) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		int slot = FindChannelSlot(channel.Get());
 		uint32 hpoint = (slot >= 0) ? channels[slot].hpoint : 0;
 		ledc_mode_t sm = static_cast<ledc_mode_t>(speedMode.Get());
@@ -141,6 +178,10 @@ public:
 
 
 	ResultStatus SetFrequency(uint32 frequencyHz) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		parameters.frequencyHz = frequencyHz;
 		return (ledc_set_freq(
 			static_cast<ledc_mode_t>(speedMode.Get()),
@@ -167,6 +208,9 @@ public:
 
 
 	ResultStatus FadeTo(ChannelOption channel, uint32 targetDuty, uint32 fadeTimeMs) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (EnsureFadeService() != ResultStatus::ok) {
 			return ResultStatus::error;
 		}
@@ -199,11 +243,27 @@ public:
 
 
 	ResultStatus Stop(ChannelOption channel, uint32 idleLevel = 0) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return (ledc_stop(
 			static_cast<ledc_mode_t>(speedMode.Get()),
 			static_cast<ledc_channel_t>(channel.Get()),
 			idleLevel
 		) == ESP_OK) ? ResultStatus::ok : ResultStatus::error;
+	}
+
+
+	// Replaces onFadeEnd. See "Changing a callback while its interrupt may run" in the wiki for when this is safe on ESP32.
+	// The port then runs FadeEndHandlerChanged() outside the section, so the driver learns about the new handler.
+	void SetOnFadeEnd(std::function<void(ChannelOption channel)> handler) {
+		std::function<void(ChannelOption channel)> old;
+		System::CriticalSection(true);
+		old = std::move(onFadeEnd);
+		onFadeEnd = std::move(handler);
+		System::CriticalSection(false);
+		FadeEndHandlerChanged();
 	}
 
 
@@ -288,6 +348,39 @@ private:
 			fadeCallbackRegistered[i] = false;
 			fadeStarted[i] = false;
 		}
+	}
+
+
+	// Ends the fade of every channel that started one. ledc_fade_stop() does nothing on an idle channel, and it exists only on the
+	// targets whose soc_caps define SOC_LEDC_SUPPORT_FADE_STOP (ledc.h). Other targets keep their fade to its target duty, while the
+	// callback is cleared and the output is idle.
+	ResultStatus EndFades() {
+#if SOC_LEDC_SUPPORT_FADE_STOP
+		ledc_mode_t sm = static_cast<ledc_mode_t>(speedMode.Get());
+		for (uint8 i = 0; i < channelCount; i++) {
+			if (!fadeStarted[i]) {
+				continue;
+			}
+
+			if (ledc_fade_stop(sm, static_cast<ledc_channel_t>(channels[i].channel.Get())) != ESP_OK) {
+				return ResultStatus::error;
+			}
+		}
+#endif
+		return ResultStatus::ok;
+	}
+
+
+	// Sets the output of every channel this adapter added to idle level 0 and disconnects it, as ledc_stop() does
+	// (esp_driver_ledc/src/ledc.c, ledc_stop). The channel list is kept when a stop fails, so a second call stops them all again.
+	ResultStatus StopChannels() {
+		ledc_mode_t sm = static_cast<ledc_mode_t>(speedMode.Get());
+		for (uint8 i = 0; i < channelCount; i++) {
+			if (ledc_stop(sm, static_cast<ledc_channel_t>(channels[i].channel.Get()), 0) != ESP_OK) {
+				return ResultStatus::error;
+			}
+		}
+		return ResultStatus::ok;
 	}
 
 

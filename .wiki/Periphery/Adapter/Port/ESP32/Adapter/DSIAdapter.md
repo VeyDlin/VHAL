@@ -102,6 +102,10 @@ Access via `display.config.useDma2d = true;` before calling `Start()`.
 
 Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(handler)` and `SetOnError(handler)`. See [Changing a callback while its interrupt may run](../../../IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 
+## Deinitialization
+
+`Deinitialization()` deletes the DPI panel, then the DBI IO, then the DSI bus: the panel uses the bus through the IO, so the bus goes last (`components/esp_lcd/dsi`, `esp_lcd_mipi_dsi.h`). A failing delete returns `error` and keeps that handle and the ones after it, so a second call finishes the work. The frame buffers belong to the panel and are cleared with it. `SetParameters()` sets the initialized state only when it succeeds, and a failed configuration deletes the bus it created. Once deinitialized, `Start()`, `Stop()`, `DrawBitmap()`, `Mirror()`, `SwapXY()`, `SetGap()`, `InvertColor()`, `DisplayOnOff()`, `DisplaySleep()`, `WriteCommand*()` and `ReadCommand*()` return `noInit`, and `GetFrameBuffer()` returns `nullptr`. The destructor releases an initialized adapter.
+
 ## Usage Example
 
 ```cpp
