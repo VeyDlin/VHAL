@@ -193,6 +193,116 @@ inline void SendCommands(RequesterLink& link) {
 // --- end snippet ---
 
 
+// --- snippet: Layer/Requests.md, the upload ---
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
+#include <Protocols/VUB/Requests.h>
+#include <Protocols/VUB/Requests/Transfer.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cstddef>
+#include <span>
+
+
+enum class BootStatus : uint8 {
+	written = 0,
+	badSize = 1
+};
+
+
+enum class BootCommand : uint8 {
+	write = 0x30
+};
+
+
+struct ImageInfo {
+	uint8 slot = 0;
+};
+
+
+namespace VUB {
+
+template<>
+struct BodyOf<ImageInfo> {
+	static consteval auto Layout() {
+		return Fields<ImageInfo>()
+			.Field<&ImageInfo::slot>();
+	}
+};
+
+}
+
+
+using BootCommands = VUB::CommandSet<+[]() {
+	return VUB::Commands()
+		.Command<BootCommand::write>()
+			.Request<ImageInfo>()
+			.Reply<BootStatus>()
+			.Upload()
+			.ReplyTimeoutMs(1000)
+			.TicketTimeoutMs(5000);
+}>;
+
+
+using WriteTicket = VUB::Ticket<BootCommands, BootCommand::write>;
+
+
+// The flash of the image: a NOR driver in a product, a stub here.
+constexpr uint32 imageCapacity = 0x30000U;
+
+
+class ImageFlash : public IRandomAccessMemory {
+public:
+	uint32 GetCapacity() const override {
+		return imageCapacity;
+	}
+
+
+	ResultStatus Read(uint32, std::span<uint8>) override {
+		return ResultStatus::notSupported;
+	}
+
+
+	ResultStatus Write(uint32, std::span<const uint8>) override {
+		return ResultStatus::notSupported;
+	}
+};
+
+
+inline ImageFlash imageFlash{};
+inline VUB::MemorySink imageSink(imageFlash, 0U, imageCapacity);
+
+
+// The device's handler: it reads the declared size first, and refuses an upload its sink cannot hold before any part is sent.
+void OnWrite(WriteTicket ticket, const ImageInfo& info) {
+	const VUB::DeclaredUpload declared = ticket.Declared();
+	if (info.slot != 0 || declared.size > imageCapacity) {
+		(void)ticket.Finish(BootStatus::badSize);
+		return;
+	}
+
+	(void)ticket.Receive(imageSink, BootStatus::written);
+}
+
+
+using BootHandlers = VUB::Handlers<VUB::On<BootCommand::write, &OnWrite>>;
+
+
+// The PC's side: a source over the image, and the final handler of the request.
+inline VUB::MemorySource imageSource(imageFlash, 0U, imageCapacity, 0x1234U);
+
+
+void OnImageFinal(const VUB::Final<BootStatus, VUB::NoBody>& reply) {
+	(void)reply;
+}
+
+
+template<typename Handle>
+void SendImage(Handle& handle) {
+	(void)handle.template Send<BootCommand::write, &OnImageFinal>(ImageInfo{0}, imageSource);
+}
+// --- end snippet ---
+
+
 int main() {
 	static_assert(sizeof(DeviceLink) > 0);
 	static_assert(sizeof(RequesterLink) > 0);
