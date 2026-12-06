@@ -72,6 +72,14 @@ Frames pass a filter into FIFO 0. With `onReceive` set, the FIFO 0 interrupt rea
 
 A plain assignment to the field does neither, so use `SetOnReceive()`.
 
+## Deinitialization
+
+`Deinitialization()` takes the controller off the bus. It aborts the pending transmit requests (TSR ABRQ), requests initialization mode, then requests sleep mode (SLEEP) and waits for SLAK in MSR. It clears IER, so none of the controller's interrupts stays enabled, and resets the cached bus state to stopped. The filter banks (FMR, FM1R, FS1R, FFA1R, FA1R and the filter registers), the bit timing (BTR) and the APB1 clock are not written. The F1 LL sources have no bxCAN functions (`stm32f1xx_hal_can.c` is the only CAN source), so the registers are written directly, in the order `Stop()` uses.
+
+On an APB1 clock that is off the call returns `notReady`, with nothing changed. A sleep request that is not acknowledged within the adapter's timeout returns `timeout`; the interrupts are then still on, and the call can be repeated. The after-hook runs only on success.
+
+`Start()`, `Stop()`, `SetFilter()`, `ClearFilter()`, `Send()`, `Receive()` and `RecoverFromBusOff()` return `noInit` until `SetParameters()` brings the controller back. `SetParameters()` itself works after the call. The destructor calls `Deinitialization()` only for an initialized adapter. The clock, the pins and the NVIC vectors stay with the BSP, in `afterPeripheryDeinitialization`.
+
 ## Errata
 
 The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.

@@ -74,6 +74,45 @@ public:
 	}
 
 
+	virtual ~RTCAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Turns the alarm off: its interrupt (ALRIE) and its flag. LL_RTC_DeInit is not called, because it clears the counter and
+	// the prescaler and writes the backup domain. The counter, the prescaler, the alarm value, the time marker and the backup
+	// registers keep their values, and the clock source stays selected. The flag is cleared before the configuration is
+	// entered, as WriteAlarm() does, and the interrupt is cleared inside configuration mode, which the adapter's writes use.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsClockReady()) {
+			return ResultStatus::notReady;
+		}
+
+		bool wasEnabled = EnableBackupAccess();
+		LL_RTC_ClearFlag_ALR(rtcHandle);
+		bool disabled = EnterConfiguration();
+		if (disabled) {
+			LL_RTC_DisableIT_ALR(rtcHandle);
+			disabled = LeaveConfiguration();
+		}
+		RestoreBackupAccess(wasEnabled);
+
+		if (!disabled) {
+			return ResultStatus::timeout;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	// The time marker is written by SetDateTime() and kept in the backup domain, so a set clock reads as set after a reset.
 	virtual bool IsTimeSet() const override {
 		if (LL_APB1_GRP1_IsEnabledClock(LL_APB1_GRP1_PERIPH_BKP) == 0) {
@@ -85,6 +124,10 @@ public:
 
 
 	virtual ResultStatus SetDateTime(const DateTime& dateTime) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsValidDateTime(dateTime)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -106,6 +149,10 @@ public:
 	// Reads the counter twice around the sub-second divider and retries when the counter changed, so a read never mixes
 	// the halves of two counter values. Runs once RSF is set, so the value is synchronised.
 	virtual Result<DateTime> GetDateTime() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsTimeSet()) {
 			return ResultStatus::notReady;
 		}
@@ -135,6 +182,10 @@ public:
 
 	// Exact match on the counter value. Only a match that compares all of seconds, minutes, hours and day is possible on F1.
 	virtual ResultStatus SetAlarm(uint8 index, const Alarm& alarm) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= AlarmCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -162,6 +213,10 @@ public:
 
 
 	virtual ResultStatus DisableAlarm(uint8 index) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= AlarmCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -184,11 +239,19 @@ public:
 
 	// No wakeup timer on F1: the RTC has one alarm and no periodic wakeup.
 	virtual ResultStatus SetWakeupTimer(uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	virtual ResultStatus DisableWakeupTimer() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -200,6 +263,10 @@ public:
 
 	// A 32-bit value takes two BKP_DR entries: the low half in the lower entry, the high half in the next one.
 	virtual ResultStatus WriteBackupRegister(uint8 index, uint32 value) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= BackupRegisterCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -221,6 +288,10 @@ public:
 
 
 	virtual Result<uint32> ReadBackupRegister(uint8 index) const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= BackupRegisterCount) {
 			return ResultStatus::outOfRange;
 		}

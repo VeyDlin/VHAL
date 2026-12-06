@@ -60,11 +60,26 @@ public:
 	};
 
 
+private:
+	// The WKUP pins this adapter armed, as bits of the mask. Deinitialization() disarms these pins and no others.
+	uint32 enabledWakeupMask = 0;
+	// True while the PVD runs because this adapter started it. Deinitialization() stops the PVD only then.
+	bool voltageMonitorEnabled = false;
+
+
+
 public:
 	PowerAdapterF1() = default;
 
 
 	PowerAdapterF1(PWR_TypeDef *power): PowerAdapter(power) { }
+
+
+	virtual ~PowerAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
 
 
 	// Sleep returns after the wakeup. Stop returns after the wakeup too, with the HSI as the clock. Standby does not return when
@@ -73,6 +88,10 @@ public:
 	// Stop is not entered while an EXTI line is pending or the RTC alarm flag is set; the hardware then ignores the Stop request
 	// (RM0008 Table 14). The port returns busy and writes nothing in that case, so the caller clears the flags and retries.
 	virtual ResultStatus EnterLowPower(ModeOption mode) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (mode == Mode::Sleep) {
 			// SLEEPDEEP is cleared so WFI idles the core only. The write must complete before WFI.
 			SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
@@ -117,6 +136,10 @@ public:
 
 
 	virtual ResultStatus EnableWakeupPin(WakeupPinOption pin, Edge edge) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsWakeupPin(pin)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -132,12 +155,17 @@ public:
 
 		// EWUP arms the pin for Standby only. The pin wakes Stop only through its EXTI line, which the BSP sets up.
 		powerHandle->CSR |= PWR_CSR_EWUP;
+		enabledWakeupMask |= WakeupMaskOf(pin);
 
 		return ResultStatus::ok;
 	}
 
 
 	virtual ResultStatus DisableWakeupPin(WakeupPinOption pin) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsWakeupPin(pin)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -147,6 +175,7 @@ public:
 		}
 
 		powerHandle->CSR &= ~PWR_CSR_EWUP;
+		enabledWakeupMask &= ~WakeupMaskOf(pin);
 
 		return ResultStatus::ok;
 	}
@@ -204,6 +233,10 @@ public:
 
 
 	virtual Result<WakeupPinOption> GetWakeupPin() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStandbyFlagSet() || (powerHandle->CSR & PWR_CSR_WUF) == 0) {
 			return ResultStatus::notAvailable;
 		}
@@ -223,6 +256,10 @@ public:
 
 
 	virtual ResultStatus EnableVoltageMonitor(ThresholdOption threshold) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 level = threshold.Get();
 		if ((level & ~PWR_CR_PLS) != 0) {
 			return ResultStatus::invalidParameter;
@@ -244,18 +281,18 @@ public:
 		LL_EXTI_EnableIT_0_31(LL_EXTI_LINE_16);
 
 		powerHandle->CR |= PWR_CR_PVDE;
+		voltageMonitorEnabled = true;
 
 		return ResultStatus::ok;
 	}
 
 
 	virtual ResultStatus DisableVoltageMonitor() override {
-		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 
-		powerHandle->CR &= ~PWR_CR_PVDE;
+		StopVoltageMonitor();
 
 		return ResultStatus::ok;
 	}
@@ -283,6 +320,35 @@ public:
 	}
 
 
+	// Turns the adapter off. The PVD and its EXTI line are stopped only when this adapter started them, and the WKUP pin is
+	// disarmed only when this adapter armed it, so a PVD or a pin the BSP enabled stays on. The voltage level, the backup-domain
+	// protection and the clock tree are not written. LL_PWR_DeInit() is not called, because it resets the whole PWR block
+	// through RCC, which would drop those settings.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// Without the PWR clock the register writes are lost, so the call must not report success.
+		if (!IsPwrClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
+		if (voltageMonitorEnabled) {
+			StopVoltageMonitor();
+		}
+
+		if ((enabledWakeupMask & WakeupMaskOf(WakeupPin::WKUP1)) != 0) {
+			powerHandle->CSR &= ~PWR_CSR_EWUP;
+		}
+		enabledWakeupMask = 0;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 protected:
 	virtual ResultStatus Initialization() override {
 		ResultStatus status = BeforeInitialization();
@@ -306,6 +372,24 @@ private:
 
 	bool IsWakeupPin(WakeupPinOption pin) const {
 		return pin == WakeupPin::WKUP1;
+	}
+
+
+	// One bit per pin, numbered by the pin option.
+	static uint32 WakeupMaskOf(WakeupPinOption pin) {
+		return 1U << pin.Get();
+	}
+
+
+	// Switches the PVD off and clears its EXTI line 16 (the PVD output), so no edge is left pending for the next start.
+	void StopVoltageMonitor() {
+		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
+
+		powerHandle->CR &= ~PWR_CR_PVDE;
+		voltageMonitorEnabled = false;
 	}
 
 

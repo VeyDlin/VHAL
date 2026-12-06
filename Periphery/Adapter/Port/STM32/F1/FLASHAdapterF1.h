@@ -108,8 +108,45 @@ public:
 	FLASHAdapterF1(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
 
 
+	virtual ~FLASHAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Turns the adapter off. The flash has no interrupt on this part, so there is none to disable. An erase this adapter started
+	// is ended by clearing its PER bit once the flash is idle, and the control register is then locked, so no program or erase
+	// can start until Unlock(). The wait states (ACR) and the caches are not written. A running operation is not stopped: the
+	// call returns busy, and the caller waits for the operation and calls this again.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (IsOperationBusy()) {
+			return ResultStatus::busy;
+		}
+
+		if (eraseInFlight) {
+			ClearControlBits(eraseBank, ControlPageErase);
+			eraseInFlight = false;
+		}
+
+		LockBanks();
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	// The defaults are the FLASH_KEY1 and FLASH_KEY2 macros of the device header. The bootloader calls Unlock() without arguments through the AFLASH alias.
 	virtual ResultStatus Unlock(uint32 key1 = FlashKey1, uint32 key2 = FlashKey2) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsLocked()) {
 			return ResultStatus::ok;
 		}
@@ -124,9 +161,11 @@ public:
 
 
 	virtual ResultStatus Lock() override {
-		for (uint32 bank = 0; bank < BankCount; bank++) {
-			SetControlBits(bank, ControlLock);
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
 		}
+
+		LockBanks();
 
 		return ResultStatus::ok;
 	}
@@ -134,6 +173,10 @@ public:
 
 	// Reads data.size() bytes. The flash has no ECC on this family, so a read does not fail once the range is checked.
 	virtual ResultStatus Read(const uint8 *address, std::span<uint8> data) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsFlashArea(reinterpret_cast<uintptr_t>(address), data.size())) {
 			return ResultStatus::invalidParameter;
 		}
@@ -146,6 +189,10 @@ public:
 
 	// 'address' and 'size' must be multiples of 2. Every half-word is programmed once, and nothing outside 'size' is written.
 	virtual ResultStatus WriteData(uint32 *address, const void *data, size_t size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (size == 0) {
 			return ResultStatus::ok;
 		}
@@ -188,6 +235,10 @@ public:
 
 	// Programs one half-word at 'address', which must be inside the region and aligned to 2.
 	virtual ResultStatus Write(uint16 *address, uint16 data) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uintptr_t start = reinterpret_cast<uintptr_t>(address);
 		if (start % ProgramUnitBytes != 0 || !IsFlashArea(start, ProgramUnitBytes)) {
 			return ResultStatus::invalidParameter;
@@ -207,12 +258,20 @@ public:
 
 	// Any byte of a page selects that page, because the hardware erases whole pages only.
 	virtual ResultStatus PageErase(uint8 *address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return SectorErase(GetSectorNumber(static_cast<uint32>(reinterpret_cast<uintptr_t>(address))));
 	}
 
 
 	// Erases one page and waits for it, bounded by GetEraseTimeoutMs().
 	virtual ResultStatus SectorErase(uint32 sectorNumber) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = StartSectorErase(sectorNumber);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -225,6 +284,10 @@ public:
 	// 'sectorNumber' is the page index counted from FLASH_BASE. The page must lie inside the configured region.
 	// Returns once the erase is started. WaitOperation() ends it.
 	virtual ResultStatus StartSectorErase(uint32 sectorNumber) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint64 pageStart = static_cast<uint64>(FLASH_BASE) + static_cast<uint64>(sectorNumber) * PageSize;
 		if (!IsFlashArea(pageStart, PageSize)) {
 			return ResultStatus::invalidParameter;
@@ -241,6 +304,10 @@ public:
 	// Waits up to timeoutMs for the started erase. ok when no erase is running. A timeout leaves the erase running, so the caller may
 	// wait again. The control bit of the erase is cleared only when the erase has ended.
 	virtual ResultStatus WaitOperation(uint32 timeoutMs) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!eraseInFlight) {
 			return ResultStatus::ok;
 		}
@@ -295,6 +362,10 @@ public:
 
 	// Erases every bank of the device, including the bootloader itself. Only use it when the whole flash is expendable.
 	virtual ResultStatus MassErase() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsLocked()) {
 			return ResultStatus::accessError;
 		}
@@ -315,6 +386,10 @@ public:
 	// Reports the result of the last operation. Error flags stay set until the next ClearStatusFlags(), which every erase and program runs
 	// first, so the result can be read after the operation returns.
 	virtual ResultStatus GetStatus() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsOperationBusy()) {
 			return ResultStatus::busy;
 		}
@@ -330,6 +405,10 @@ public:
 
 
 	virtual ResultStatus ClearStatusFlags() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// SR flags are write-1-to-clear: a plain store clears exactly the bits of ClearMask and leaves the rest alone.
 		for (uint32 bank = 0; bank < BankCount; bank++) {
 			WriteStatus(bank, ClearMask);
@@ -341,6 +420,10 @@ public:
 
 	// The OBR register: the option byte status as the reset loaded it (OPTERR, RDPRT, the USER bits and the two DATA bytes).
 	virtual Result<uint32> ReadOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return Ok<uint32>(static_cast<uint32>(flashHandle->OBR));
 	}
 
@@ -348,6 +431,10 @@ public:
 	// The F1 option bytes are 16-bit halfwords with an erase in front of each program, so this adapter has no single register that holds the
 	// whole set to write. It writes the read-protection halfword only, through SetReadProtectionLevel().
 	virtual ResultStatus WriteOptionBytes(uint32 optionBytes) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		static_cast<void>(optionBytes);
 		return ResultStatus::notSupported;
 	}
@@ -374,6 +461,10 @@ public:
 	// other option halfwords too, as the HAL's own sequence does, and this adapter does not keep them. The new level takes effect at the
 	// next reset.
 	virtual ResultStatus SetReadProtectionLevel(FlashProtectionLevel level) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 rdp = 0;
 
 		switch (level) {
@@ -414,11 +505,19 @@ public:
 
 
 	virtual ResultStatus DisableReadProtection() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return SetReadProtectionLevel(FlashProtectionLevel::Level0);
 	}
 
 
 	virtual ResultStatus UnlockOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsOptionBytesLocked()) {
 			return ResultStatus::ok;
 		}
@@ -431,6 +530,10 @@ public:
 
 
 	virtual ResultStatus LockOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ClearControlBits(0, ControlOptionWriteEnable);
 		return ResultStatus::ok;
 	}
@@ -551,6 +654,14 @@ private:
 		static_cast<void>(bank);
 #endif
 		flashHandle->CR = value;
+	}
+
+
+	// Sets LOCK in the control register of every bank. Lock() and Deinitialization() both use it.
+	void LockBanks() {
+		for (uint32 bank = 0; bank < BankCount; bank++) {
+			SetControlBits(bank, ControlLock);
+		}
 	}
 
 

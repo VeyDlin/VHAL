@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <span>
 
 
@@ -38,6 +39,20 @@ struct SimFsdevF1Family {
 
 	static bool IsSharedSramInUse() {
 		return canClockEnabled;
+	}
+
+
+	// Test hooks for the reset of the instance: the count of resets, and a callback that runs at each reset, so a test can read the
+	// port's state at that moment.
+	static inline uint32 resetCount = 0;
+	static inline std::function<void()> onReset;
+
+
+	static void ResetPeripheral() {
+		resetCount++;
+		if (onReset) {
+			onReset();
+		}
 	}
 
 

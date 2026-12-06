@@ -1,0 +1,198 @@
+#pragma once
+// Desktop stand-in for ESP-IDF's bt/host/nimble/nimble/nimble/host/include/host/ble_gap.h (v5.5.2): the GAP event records, the
+// advertising, scanning and connection calls that the BLE adapter makes, and their constants. Each call is logged in
+// espStubCallLog. The advertising and scanning calls succeed, and report nothing active.
+#include "esp_stub.h"
+#include "host/ble_hs.h"
+#include "host/ble_uuid.h"
+#include "nimble/ble.h"
+#include "nimble/hci_common.h"
+#include <cstdint>
+
+
+#define BLE_GAP_EVENT_CONNECT 0
+#define BLE_GAP_EVENT_DISCONNECT 1
+#define BLE_GAP_EVENT_DISC 7
+#define BLE_GAP_EVENT_DISC_COMPLETE 8
+#define BLE_GAP_EVENT_ADV_COMPLETE 9
+#define BLE_GAP_EVENT_ENC_CHANGE 10
+#define BLE_GAP_EVENT_PASSKEY_ACTION 11
+#define BLE_GAP_EVENT_SUBSCRIBE 14
+#define BLE_GAP_EVENT_MTU 15
+#define BLE_GAP_EVENT_REPEAT_PAIRING 17
+
+#define BLE_GAP_REPEAT_PAIRING_RETRY 1
+
+#define BLE_GAP_CONN_MODE_NON 0
+#define BLE_GAP_CONN_MODE_UND 2
+#define BLE_GAP_DISC_MODE_GEN 2
+
+
+struct ble_hs_adv_fields;
+struct ble_gap_event;
+
+
+struct ble_gap_conn_desc {
+	ble_addr_t peer_id_addr;
+	uint16_t conn_handle;
+};
+
+
+struct ble_gap_adv_params {
+	uint8_t conn_mode;
+	uint8_t disc_mode;
+	uint16_t itvl_min;
+	uint16_t itvl_max;
+};
+
+
+struct ble_gap_disc_params {
+	uint16_t itvl;
+	uint16_t window;
+	uint8_t passive : 1;
+	uint8_t filter_duplicates : 1;
+};
+
+
+struct ble_gap_disc_desc {
+	uint8_t event_type;
+	uint8_t length_data;
+	ble_addr_t addr;
+	int8_t rssi;
+	const uint8_t *data;
+};
+
+
+struct ble_gap_passkey_params {
+	uint8_t action;
+	uint32_t numcmp;
+};
+
+
+struct ble_gap_repeat_pairing {
+	uint16_t conn_handle;
+};
+
+
+struct ble_gap_event {
+	uint8_t type;
+	union {
+		struct {
+			int status;
+			uint16_t conn_handle;
+		} connect;
+		struct {
+			int reason;
+			struct ble_gap_conn_desc conn;
+		} disconnect;
+		struct ble_gap_disc_desc disc;
+		struct {
+			int status;
+			uint16_t conn_handle;
+		} enc_change;
+		struct {
+			struct ble_gap_passkey_params params;
+			uint16_t conn_handle;
+		} passkey;
+		struct {
+			uint16_t conn_handle;
+			uint16_t channel_id;
+			uint16_t value;
+		} mtu;
+		struct {
+			uint16_t conn_handle;
+			uint16_t attr_handle;
+			uint8_t reason;
+			uint8_t prev_notify : 1;
+			uint8_t cur_notify : 1;
+			uint8_t prev_indicate : 1;
+			uint8_t cur_indicate : 1;
+		} subscribe;
+		struct ble_gap_repeat_pairing repeat_pairing;
+	};
+};
+
+
+typedef int ble_gap_event_fn(struct ble_gap_event *event, void *arg);
+
+
+inline int ble_gap_adv_set_fields(const struct ble_hs_adv_fields *rsp_fields) {
+	(void)rsp_fields;
+	EspStubLog("ble_gap_adv_set_fields");
+	return 0;
+}
+
+
+inline int ble_gap_adv_rsp_set_fields(const struct ble_hs_adv_fields *rsp_fields) {
+	(void)rsp_fields;
+	EspStubLog("ble_gap_adv_rsp_set_fields");
+	return 0;
+}
+
+
+inline int ble_gap_adv_start(uint8_t own_addr_type, const ble_addr_t *direct_addr, int32_t duration_ms, const struct ble_gap_adv_params *adv_params, ble_gap_event_fn *cb, void *cb_arg) {
+	(void)own_addr_type;
+	(void)direct_addr;
+	(void)duration_ms;
+	(void)adv_params;
+	(void)cb;
+	(void)cb_arg;
+	EspStubLog("ble_gap_adv_start");
+	return 0;
+}
+
+
+inline int ble_gap_adv_stop(void) {
+	EspStubLog("ble_gap_adv_stop");
+	return 0;
+}
+
+
+inline int ble_gap_adv_active(void) {
+	return 0;
+}
+
+
+inline int ble_gap_disc(uint8_t own_addr_type, int32_t duration_ms, const struct ble_gap_disc_params *disc_params, ble_gap_event_fn *cb, void *cb_arg) {
+	(void)own_addr_type;
+	(void)duration_ms;
+	(void)disc_params;
+	(void)cb;
+	(void)cb_arg;
+	EspStubLog("ble_gap_disc");
+	return 0;
+}
+
+
+inline int ble_gap_disc_cancel(void) {
+	EspStubLog("ble_gap_disc_cancel");
+	return 0;
+}
+
+
+inline int ble_gap_disc_active(void) {
+	return 0;
+}
+
+
+inline int ble_gap_terminate(uint16_t conn_handle, uint8_t hci_reason) {
+	(void)conn_handle;
+	(void)hci_reason;
+	EspStubLog("ble_gap_terminate");
+	return 0;
+}
+
+
+inline int ble_gap_conn_rssi(uint16_t conn_handle, int8_t *out_rssi) {
+	(void)conn_handle;
+	*out_rssi = 0;
+	return 0;
+}
+
+
+// The stand-in holds no connections, so the lookup fails with ENOTCONN.
+inline int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc *out_desc) {
+	(void)handle;
+	(void)out_desc;
+	return BLE_HS_ENOTCONN;
+}
