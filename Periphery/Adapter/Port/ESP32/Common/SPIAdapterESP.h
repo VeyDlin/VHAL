@@ -55,7 +55,9 @@ public:
 		: host(spiHost), mosiPin(mosi), misoPin(miso), sclkPin(sclk), csPin(cs), maxTransferSize(maxTransfer) { }
 
 	~SPIAdapterESP() {
-		Deinitialize();
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 
 
@@ -70,15 +72,42 @@ public:
 	}
 
 
+	// Ends the transfers in flight and the chip-select window, removes the device, and frees the bus when this adapter initialized
+	// it. A bus that another owner initialized (spi_bus_initialize() returned ESP_ERR_INVALID_STATE) stays allocated. The
+	// order follows the driver: spi_bus_remove_device() refuses a device that still holds the bus or has a transaction queued
+	// (esp_driver_spi/src/gpspi/spi_master.c), and spi_bus_free() is called after the device is gone. A failed call returns error
+	// with the handles it has not released kept, so a second call finishes the work.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	// Asynchronous write on the transaction queue. Every transfer is queued with the chip select kept active except the
 	// last, which needs the bus acquired (ESP-IDF rejects SPI_TRANS_CS_KEEP_ACTIVE otherwise). Completion is polled, so no
 	// callback runs in interrupt context.
 	ResultStatus BeginWriteBytes(const uint8 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return QueueBulk(const_cast<uint8 *>(buffer), size);
 	}
 
 
 	ResultStatus WaitWriteBytes(uint32 timeoutMs) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (timeoutMs == UINT32_MAX) {
 			return WaitBulk(portMAX_DELAY);
 		}
@@ -89,6 +118,9 @@ public:
 	// The classic ESP32 DMA reads internal RAM only (MALLOC_CAP_DMA excludes external PSRAM), so the buffer must lie in
 	// internal memory from its first to its last byte.
 	ResultStatus CheckDmaBuffer(const uint8 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (buffer == nullptr || size == 0) {
 			return ResultStatus::invalidParameter;
 		}
@@ -161,7 +193,10 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
-		Deinitialize();
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 
 		spi_bus_config_t bus_config = {};
 		bus_config.mosi_io_num = mosiPin;
@@ -302,7 +337,9 @@ private:
 	}
 
 
-	void Deinitialize() {
+	// The release that Deinitialization() and Initialization() share. It returns error when the device or the bus does not go,
+	// and keeps the handle for the next call.
+	ResultStatus ReleaseHandles() {
 		if (bulkInFlight > 0 || bulkBusHeld) {
 			// Same reasoning as below: the transfers finish on their own, and the device cannot be removed before they do.
 			WaitBulk(portMAX_DELAY);
@@ -322,14 +359,19 @@ private:
 		}
 
 		if (devHandle) {
-			spi_bus_remove_device(devHandle);
+			if (spi_bus_remove_device(devHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			devHandle = nullptr;
 		}
 
 		if (busOwner) {
-			spi_bus_free(host);
+			if (spi_bus_free(host) != ESP_OK) {
+				return ResultStatus::error;
+			}
 		}
 		busOwner = false;
+		return ResultStatus::ok;
 	}
 
 

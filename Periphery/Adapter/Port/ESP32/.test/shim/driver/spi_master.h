@@ -7,6 +7,7 @@
 #include <esp_err.h>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 
@@ -135,6 +136,8 @@ struct SpiMasterModel {
 	uint32_t acquireCount = 0;
 	uint32_t releaseCount = 0;
 	bool removedWhileAcquired = false;
+	// Names one call that fails once: spi_bus_free or spi_bus_remove_device.
+	const char *failCall = nullptr;
 };
 
 
@@ -255,6 +258,10 @@ inline esp_err_t spi_bus_free(spi_host_device_t host_id) {
 	if (host_id >= SPI_HOST_MAX) {
 		return ESP_ERR_INVALID_ARG;
 	}
+	if (spiMasterModel.failCall != nullptr && std::strcmp(spiMasterModel.failCall, "spi_bus_free") == 0) {
+		spiMasterModel.failCall = nullptr;
+		return ESP_FAIL;
+	}
 
 	spiMasterModel.hosts[static_cast<size_t>(host_id)] = SpiModelHost{};
 	return ESP_OK;
@@ -289,6 +296,10 @@ inline esp_err_t spi_bus_add_device(spi_host_device_t host_id, const spi_device_
 inline esp_err_t spi_bus_remove_device(spi_device_handle_t handle) {
 	if (handle == nullptr || !handle->inUse) {
 		return ESP_ERR_INVALID_ARG;
+	}
+	if (spiMasterModel.failCall != nullptr && std::strcmp(spiMasterModel.failCall, "spi_bus_remove_device") == 0) {
+		spiMasterModel.failCall = nullptr;
+		return ESP_FAIL;
 	}
 
 	SpiModelHost &host = spiMasterModel.hosts[static_cast<size_t>(handle->host)];
