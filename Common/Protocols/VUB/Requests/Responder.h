@@ -245,7 +245,9 @@ private:
 	static constexpr bool anyInterim = Plan::anyInterim;
 	static constexpr std::size_t largestRequest = Commands::largestRequest;
 	static constexpr std::size_t largestReply = Commands::largestReply;
-	static constexpr std::size_t ticketBytes = std::max(largestRequest, RequestWire::FinalHeader + largestReply);
+	// The CRC-32 that a download's FINAL carries after its status, when the layer has TransferCrc: the buffer holds the FINAL with it.
+	static constexpr std::size_t downloadCrcBytes = (Plan::transferCrc && Commands::hasDownload) ? RequestWire::CrcBytes : 0;
+	static constexpr std::size_t ticketBytes = std::max(largestRequest, RequestWire::FinalHeader + std::max<std::size_t>(largestReply, downloadCrcBytes));
 	static constexpr std::array<std::size_t, Commands::commandCount> onIndex = Plan::onIndex;
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
@@ -1370,6 +1372,14 @@ public:
 				return ResultStatus::ok;
 			}
 
+			if constexpr (Plan::transferCrc) {
+				// The END's CRC is checked against the transfer. A mismatch turns an ok END into an error of invalidData.
+				const ResultStatus crcStatus = receiver.CheckEndCrc(index, end.hasCrc, end.crc);
+				if (end.code == RequestWire::CodeOk && crcStatus != ResultStatus::ok) {
+					end.code = RequestWire::CodeInvalidData;
+				}
+			}
+
 			if (end.code != RequestWire::CodeOk) {
 				WriteFinalError(*slot, end.code);
 			} else {
@@ -1423,7 +1433,14 @@ public:
 			}
 
 			if (outcome == TransferSender<Plan, TransferDirection::download>::AskOutcome::done) {
-				QueueFinal(static_cast<uint8>(slot - tickets.data()), slot->generation, slot->number, slot->transfer.status, std::span<const uint8>());
+				if constexpr (Plan::transferCrc) {
+					// The FINAL waits for the CRC of the whole data: CatchUpDownloads sends it when the catch-up is done.
+					if (slot->transfer.CrcReady()) {
+						QueueDownloadFinal(static_cast<uint8>(slot - tickets.data()), slot->generation, slot->number, slot->transfer.status);
+					}
+				} else {
+					QueueFinal(static_cast<uint8>(slot - tickets.data()), slot->generation, slot->number, slot->transfer.status, std::span<const uint8>());
+				}
 			} else if (outcome == TransferSender<Plan, TransferDirection::download>::AskOutcome::queued) {
 				slot->rearm = true;
 			}
@@ -1471,6 +1488,25 @@ public:
 	}
 
 
+	// The catch-up of the CRC of each download whose ask said done: the source is read up to its end, a part's length per call, and the FINAL goes
+	// out once the CRC is whole. Called from Process, before the failed transfers end.
+	void CatchUpDownloads() {
+		if constexpr (Plan::downloads && Plan::transferCrc) {
+			for (Slot& slot : tickets) {
+				RequestSection<Plan::concurrent> section;
+				if (slot.stage != TicketStage::open || slot.transfer.source == nullptr || !slot.transfer.Finishing()) {
+					continue;
+				}
+
+				slot.transfer.CatchUp();
+				if (slot.transfer.CrcReady() && slot.transfer.failure == 0) {
+					QueueDownloadFinal(static_cast<uint8>(&slot - tickets.data()), slot.generation, slot.number, slot.transfer.status);
+				}
+			}
+		}
+	}
+
+
 	// Ends the downloads whose source failed: each one sends its error final, which releases the source. Called from Process.
 	void EndFailedTransfers() {
 		if constexpr (Plan::downloads) {
@@ -1485,6 +1521,19 @@ public:
 
 
 private:
+	// The FINAL of a download whose data is whole: its status, then the CRC-32 of the data when the layer has TransferCrc. The CRC is read before
+	// the final releases the source. Called in a section.
+	ResultStatus QueueDownloadFinal(uint8 index, uint8 generation, uint16 number, uint8 status) {
+		if constexpr (Plan::transferCrc) {
+			std::array<uint8, RequestWire::CrcBytes> crcBytes{};
+			PutLe32(crcBytes.data(), tickets[index].transfer.CrcValue());
+			return QueueFinal(index, generation, number, status, crcBytes);
+		} else {
+			return QueueFinal(index, generation, number, status, std::span<const uint8>());
+		}
+	}
+
+
 	// The start of a download on an open ticket. The START goes out with the next bulk packet, so a source's data is read only after it.
 	// Busy when the layer's transfers all run, and invalidParameter for a source larger than the largest transfer.
 	ResultStatus QueueTransfer(uint8 index, uint8 generation, uint16 number, ISource* source, uint8 finalStatus) {

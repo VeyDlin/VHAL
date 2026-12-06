@@ -1,6 +1,7 @@
 #pragma once
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
+#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -13,6 +14,33 @@
 namespace VUB {
 
 
+// The CRC-32 state of a sender, kept only when the layer has TransferCrc. known: the source gave its CRC in advance, and knownValue is it. Otherwise
+// running is the CRC of the bytes below cursor, which the sender has read in order, and the catch-up reads the rest after the ask that says done.
+// finishing: a download's ask said done, so its FINAL waits until the CRC is whole.
+struct SenderCrc {
+	Checksum::Crc32IsoHdlc running{};
+	uint32 cursor = 0;
+	bool known = false;
+	uint32 knownValue = 0;
+	bool finishing = false;
+
+
+	void Begin(ISource& source) {
+		Result<uint32> sourceCrc = source.Crc32();
+		known = sourceCrc.IsOk();
+		knownValue = known ? sourceCrc.Value() : uint32{0};
+		running.Reset();
+		cursor = 0;
+		finishing = false;
+	}
+};
+
+
+// The empty stand-in of SenderCrc for a layer without TransferCrc.
+struct NoSenderCrc {
+};
+
+
 // The sender of one transfer, held by a ticket of a responder (a download) or by a slot of a requester (an upload). Begin takes the source. A
 // download sends its START first; an upload sends none, and the host fills the START tail of its request with TailPacket. After that, the
 // parts that the receiver asks for are read from the source into the packet at each call. Asks is the queue of the ranges the receiver asked
@@ -21,6 +49,9 @@ namespace VUB {
 // request identity.
 template<typename Plan, TransferDirection direction>
 struct TransferSender {
+	// The bytes of one read of the CRC catch-up: a small stack buffer, read in chunks.
+	static constexpr std::size_t catchUpChunk = 32;
+
 	// What an ASK did, for the host: ignored changes nothing, done ends the download with the final, and queued arms the ticket's deadline.
 	enum class AskOutcome : uint8 {
 		ignored,
@@ -38,6 +69,7 @@ struct TransferSender {
 	uint8 queued = 0;
 	bool startPending = false;
 	std::array<RequestWire::PartRange, Plan::askCount> asks{};
+	[[no_unique_address]] std::conditional_t<Plan::transferCrc, SenderCrc, NoSenderCrc> crc{};
 
 
 	// Takes the source, with the status of its final. A download's START goes out with the next packet, so no part is read before it. An upload
@@ -51,6 +83,9 @@ struct TransferSender {
 		failure = 0;
 		queued = 0;
 		startPending = direction == TransferDirection::download;
+		if constexpr (Plan::transferCrc) {
+			crc.Begin(newSource);
+		}
 	}
 
 
@@ -102,6 +137,10 @@ struct TransferSender {
 
 		if ((ask.flags & RequestWire::AskDoneFlag) != 0) {
 			outcome = AskOutcome::done;
+			if constexpr (Plan::transferCrc) {
+				crc.finishing = true;
+			}
+
 			return ResultStatus::ok;
 		}
 
@@ -163,6 +202,11 @@ struct TransferSender {
 		start.partBytes = static_cast<uint16>(newPartBytes);
 		start.width = newWidth;
 		start.dataTag = source->Tag();
+		if constexpr (Plan::transferCrc) {
+			start.hasCrc = crc.known;
+			start.crc = crc.knownValue;
+		}
+
 		std::size_t length = RequestWire::EncodeStart(start, out);
 		if (length == 0) {
 			return ResultStatus::invalidParameter;
@@ -190,6 +234,11 @@ struct TransferSender {
 		start.partBytes = static_cast<uint16>(newPartBytes);
 		start.width = newWidth;
 		start.dataTag = source->Tag();
+		if constexpr (Plan::transferCrc) {
+			start.hasCrc = crc.known;
+			start.crc = crc.knownValue;
+		}
+
 		std::size_t length = RequestWire::EncodeUploadTail(start, out);
 		if (length == 0) {
 			return ResultStatus::invalidParameter;
@@ -222,6 +271,14 @@ struct TransferSender {
 			return ResultStatus::noDataAvailable;
 		}
 
+		if constexpr (Plan::transferCrc) {
+			// The bytes read in order extend the running CRC; a part read out of order is added by the catch-up instead.
+			if (!crc.known && static_cast<uint64>(crc.cursor) == offset) {
+				crc.running.Add(out.subspan(header, bytes));
+				crc.cursor += bytes;
+			}
+		}
+
 		RequestWire::PartFields part{};
 		part.number = number;
 		part.tag = tag;
@@ -246,6 +303,63 @@ struct TransferSender {
 	}
 
 
+	// The data is whole for the CRC: the source gave its CRC, or the sender has read every byte in order. Always true without TransferCrc.
+	bool CrcReady() const {
+		if constexpr (Plan::transferCrc) {
+			return crc.known || crc.cursor == size;
+		} else {
+			return true;
+		}
+	}
+
+
+	// The CRC-32 of the whole data, for the FINAL or the END: the source's, or the running one once the data is whole.
+	uint32 CrcValue() const {
+		if constexpr (Plan::transferCrc) {
+			return crc.known ? crc.knownValue : static_cast<uint32>(crc.running.Get());
+		} else {
+			return 0;
+		}
+	}
+
+
+	// True when a download's ask said done and its FINAL waits for the CRC. Always false without TransferCrc.
+	bool Finishing() const {
+		if constexpr (Plan::transferCrc) {
+			return crc.finishing;
+		} else {
+			return false;
+		}
+	}
+
+
+	// The catch-up of the CRC: reads the data from the cursor to its end, in chunks of catchUpChunk bytes, and at most one part's length per call.
+	// A busy source waits for the next call; another error ends the transfer through failure. Called after the ask that says done.
+	void CatchUp() {
+		if constexpr (Plan::transferCrc) {
+			std::size_t budget = partBytes;
+			while (failure == 0 && !crc.known && crc.cursor < size && budget > 0) {
+				const std::size_t left = static_cast<std::size_t>(size - crc.cursor);
+				const std::size_t length = std::min<std::size_t>(std::min<std::size_t>(catchUpChunk, left), budget);
+				std::array<uint8, catchUpChunk> chunk{};
+				const ResultStatus read = source->Read(crc.cursor, std::span<uint8>(chunk.data(), length));
+				if (read == ResultStatus::busy) {
+					return;
+				}
+
+				if (read != ResultStatus::ok) {
+					failure = RequestWire::CodeInvalidData;
+					return;
+				}
+
+				crc.running.Add(std::span<const uint8>(chunk.data(), length));
+				crc.cursor += static_cast<uint32>(length);
+				budget -= length;
+			}
+		}
+	}
+
+
 	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called. The division is in 32 bits, which a
 	// 64-bit division would link as a runtime call.
 	static uint32 PartCount(uint32 size, uint32 partBytes) {
@@ -264,7 +378,7 @@ struct UploadEntry {
 
 	TransferSender<Plan, TransferDirection::upload> sender{};
 	// The START tail of the request of the upload, filled when the upload is claimed: the request's send copies it after the user body.
-	std::array<uint8, RequestWire::UploadTailSize> tail{};
+	std::array<uint8, Plan::transferCrc ? RequestWire::UploadTailCrcSize : RequestWire::UploadTailSize> tail{};
 	std::size_t tailLength = 0;
 	uint8 slot = noSlot;
 	bool claimed = false;

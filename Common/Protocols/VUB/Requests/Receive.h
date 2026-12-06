@@ -1,6 +1,7 @@
 #pragma once
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
+#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -13,13 +14,48 @@
 namespace VUB {
 
 
+// The CRC-32 state of a transfer's receiver, kept only when the layer has TransferCrc. running is the CRC of the parts below cursor, and
+// readOffset counts the bytes of the part at cursor that were read back. readBack: the sink answers ReadBack, so the receiver computes the CRC.
+// startKnown and startValue: the START carried a CRC. endKnown and endValue: the FINAL or the END carried one.
+struct ReceiveCrc {
+	Checksum::Crc32IsoHdlc running{};
+	uint32 cursor = 0;
+	std::size_t readOffset = 0;
+	bool readBack = false;
+	bool startKnown = false;
+	uint32 startValue = 0;
+	bool endKnown = false;
+	uint32 endValue = 0;
+
+
+	void Reset() {
+		running.Reset();
+		cursor = 0;
+		readOffset = 0;
+		readBack = false;
+		startKnown = false;
+		startValue = 0;
+		endKnown = false;
+		endValue = 0;
+	}
+};
+
+
+// The empty stand-in of ReceiveCrc for a layer without TransferCrc. Its own type, so it takes no byte in the entry.
+struct NoReceiveCrc {
+};
+
+
 // The state of one download that a requester receives. Its window holds Window parts from base on: the parts below base are written to the
 // sink, and each part in the window has one bit of held (it came and was written) and one bit of asked (it is in an ASK that is not answered
 // yet). A part is in the window at the position of its index modulo Window, so the bits of a part that leaves the window are free for the part
 // Window above it. A held part is never asked; a part that is neither held nor asked is a candidate for the next ASK.
-template<std::size_t Window>
+template<std::size_t Window, bool withCrc = false>
 struct ReceiveTransfer {
 	static constexpr std::size_t windowBytes = Window / 8;
+
+	// The bytes of one read back of the CRC: a small stack buffer, read in chunks.
+	static constexpr std::size_t readBackChunk = 32;
 
 	// The slot the entry is bound to. An entry claimed but not bound yet holds noSlot, which no request slot has.
 	static constexpr uint8 noSlot = 0xFF;
@@ -63,6 +99,7 @@ struct ReceiveTransfer {
 	uint32 stalled = 0;
 	std::array<uint8, windowBytes> held{};
 	std::array<uint8, windowBytes> asked{};
+	[[no_unique_address]] std::conditional_t<withCrc, ReceiveCrc, NoReceiveCrc> crc{};
 
 
 	// Takes the entry for the request of a slot, with its sink. Nothing is held or asked yet, and the START has not come.
@@ -95,6 +132,9 @@ struct ReceiveTransfer {
 		dataTag = 0;
 		held.fill(0);
 		asked.fill(0);
+		if constexpr (withCrc) {
+			crc.Reset();
+		}
 	}
 
 
@@ -168,6 +208,73 @@ struct ReceiveTransfer {
 			base = std::min<uint32>(resumeBytes / partSize, parts);
 			resumeAskPending = true;
 		}
+	}
+
+
+	// Keeps the CRC of the START, and asks the sink whether it reads back: an empty read answers notSupported from a sink without ReadBack.
+	// Called when the START is accepted, after Begin.
+	void BeginCrc(bool hasStartCrc, uint32 startCrc) {
+		if constexpr (withCrc) {
+			crc.startKnown = hasStartCrc;
+			crc.startValue = startCrc;
+			crc.readBack = sink->ReadBack(0, std::span<uint8>()) != ResultStatus::notSupported;
+		} else {
+			(void)hasStartCrc;
+			(void)startCrc;
+		}
+	}
+
+
+	// True when the CRC of the data is whole: a transfer that reads back its CRC asks done only once every part is in it, so the sender's FINAL
+	// or END comes after the whole CRC is known. A transfer without read-back has nothing to wait for.
+	bool CrcComplete() const {
+		if constexpr (withCrc) {
+			return !crc.readBack || crc.cursor == parts;
+		} else {
+			return true;
+		}
+	}
+
+
+	// The CRC-32 that the sender gave with its FINAL or END, for the sink's Finish; notSupported when the sender gave none.
+	Result<uint32> FinalCrc() const {
+		if constexpr (withCrc) {
+			if (crc.endKnown) {
+				return Result<uint32>(crc.endValue);
+			}
+		}
+
+		return ResultStatus::notSupported;
+	}
+
+
+	// The parts below base that the packets did not add to the CRC are read back from the sink: the part at cursor, from readOffset on, in chunks
+	// of readBackChunk bytes, and at most one part's length per call. A busy sink is asked again at the next call. Returns ok, busy, or the
+	// sink's error, which ends the transfer. Called in a section.
+	ResultStatus ReadBackCrc() {
+		if constexpr (withCrc) {
+			std::size_t budget = partBytes;
+			while (crc.cursor < base && budget > 0) {
+				const std::size_t partLength = PartLength(crc.cursor);
+				const std::size_t length = std::min<std::size_t>(std::min<std::size_t>(readBackChunk, partLength - crc.readOffset), budget);
+				std::array<uint8, readBackChunk> chunk{};
+				const uint64 at = static_cast<uint64>(crc.cursor) * partBytes + crc.readOffset;
+				const ResultStatus status = sink->ReadBack(static_cast<uint32>(at), std::span<uint8>(chunk.data(), length));
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				crc.running.Add(std::span<const uint8>(chunk.data(), length));
+				crc.readOffset += length;
+				budget -= length;
+				if (crc.readOffset == partLength) {
+					crc.cursor++;
+					crc.readOffset = 0;
+				}
+			}
+		}
+
+		return ResultStatus::ok;
 	}
 
 

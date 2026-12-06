@@ -149,6 +149,7 @@ set(vubPlainTests
   TestVubTransferWire.cpp
   TestVubTransfer.cpp
   TestVubTransferDirection.cpp
+  TestVubTransferCrc.cpp
   TestVubDownload.cpp
   TestVubDownloadChain.cpp
   TestVubDownloadReceive.cpp
@@ -165,6 +166,7 @@ set(vubPlainTests
   TestVubUploadModelMixedInOrder.cpp
   TestVubUploadModelMixedReordering.cpp
   TestVubUploadModelSingle.cpp
+  TestVubUploadModelCrc.cpp
   TestVubUploadShape.cpp
   TestVubStack.cpp
   TestVubStackBulk.cpp

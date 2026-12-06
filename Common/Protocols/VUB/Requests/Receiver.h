@@ -25,7 +25,7 @@ namespace VUB {
 template<typename Commands, typename Plan, TransferDirection direction>
 class TransferReceiver {
 public:
-	using Entry = ReceiveTransfer<Plan::transferWindow>;
+	using Entry = ReceiveTransfer<Plan::transferWindow, Plan::transferCrc>;
 
 
 	// The entry that is free, or nullptr when every entry is claimed. Called in a section.
@@ -93,7 +93,41 @@ public:
 		}
 
 		entry.finished = true;
-		entry.sink->Finish(result, entry.size, Result<uint32>(ResultStatus::notSupported));
+		entry.sink->Finish(result, entry.size, entry.FinalCrc());
+	}
+
+
+	// Records the CRC-32 that came with the FINAL of a download or the END of an upload, and checks it. A START CRC must equal it, and so must the CRC
+	// read back. A packet without a CRC is a mismatch when the transfer expects one. Returns invalidData for a mismatch, and ok otherwise. Called in
+	// a section.
+	ResultStatus CheckEndCrc(std::size_t slotIndex, bool present, uint32 value) {
+		if constexpr (Plan::transferCrc) {
+			Entry* entry = For(slotIndex);
+			if (entry == nullptr) {
+				return ResultStatus::ok;
+			}
+
+			if (!present) {
+				return entry->crc.startKnown || entry->crc.readBack ? ResultStatus::invalidData : ResultStatus::ok;
+			}
+
+			entry->crc.endKnown = true;
+			entry->crc.endValue = value;
+			if (entry->crc.startKnown && entry->crc.startValue != value) {
+				return ResultStatus::invalidData;
+			}
+
+			if (entry->crc.readBack && entry->crc.running.Get() != value) {
+				return ResultStatus::invalidData;
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)slotIndex;
+			(void)present;
+			(void)value;
+			return ResultStatus::ok;
+		}
 	}
 
 
@@ -300,6 +334,14 @@ public:
 			return ResultStatus::ok;
 		}
 
+		if constexpr (Plan::transferCrc) {
+			// A part at the cursor is added from its packet; a part above a hole, or below a resumed base, is read back when the cursor reaches it.
+			if (entry->crc.readBack && part.index == entry->crc.cursor) {
+				entry->crc.running.Add(bytes);
+				entry->crc.cursor++;
+			}
+		}
+
 		entry->Hold(part.index);
 		entry->progress = true;
 		entry->arrived = true;
@@ -313,6 +355,10 @@ public:
 	template<typename Host>
 	void Serve(Host& host, uint32 nowUs, const typename Host::Outbox& outbox) {
 		for (Entry& entry : entries) {
+			if constexpr (Plan::transferCrc) {
+				ReadBackOf(entry);
+			}
+
 			ServeOne(host, entry, nowUs, outbox);
 		}
 	}
@@ -334,6 +380,10 @@ private:
 		}
 
 		entry.Begin(start.size, start.partBytes, start.width, start.dataTag);
+		if constexpr (Plan::transferCrc) {
+			entry.BeginCrc(start.hasCrc, start.crc);
+		}
+
 		return ResultStatus::ok;
 	}
 
@@ -353,6 +403,26 @@ private:
 		}
 
 		return entry;
+	}
+
+
+	// The read-back of the CRC of one transfer, from Serve: the parts that the packets did not add are read back from the sink. A sink error ends
+	// the transfer, as a sink error does in TakePart. Called before the transfer's work, in a section.
+	void ReadBackOf(Entry& entry) {
+		if constexpr (Plan::transferCrc) {
+			RequestSection<Plan::concurrent> section;
+			if (!entry.claimed || !entry.started || entry.finished || !entry.crc.readBack || entry.crc.cursor >= entry.base) {
+				return;
+			}
+
+			const ResultStatus status = entry.ReadBackCrc();
+			if (status != ResultStatus::ok && status != ResultStatus::busy) {
+				entry.cancelPending = true;
+				Finish(entry, status);
+			}
+		} else {
+			(void)entry;
+		}
 	}
 
 
@@ -420,7 +490,7 @@ private:
 				// A paused transfer asks for nothing, the ASK with the done flag included.
 				if (!entry.pauseRequested) {
 					if (entry.base == entry.parts) {
-						done = !entry.doneSent;
+						done = !entry.doneSent && entry.CrcComplete();
 					} else if (!pausedNow && entry.Outstanding() < Plan::transferWindow / 2) {
 						count = entry.Candidates(ranges);
 					}

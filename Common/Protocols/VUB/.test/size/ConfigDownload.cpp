@@ -1,5 +1,6 @@
 // Configuration of a download requester for the size table: one transfer, no CRC, over COBS on a stream link. The flag picks the role:
 //   SIZE_ROLE   0: no layer (the baseline, the same chain with no requests layer); 1: a download requester (Open(1), Transfers(1)).
+//   SIZE_CRC    1: the requester checks the transfer's CRC-32 (TransferCrc()); 0 (the default): no CRC.
 #include "SizeWire.h"
 #include <Protocols/VUB/Framing/Cobs.h>
 #include <Protocols/VUB/Requests.h>
@@ -13,6 +14,11 @@
 
 #ifndef SIZE_ROLE
 #define SIZE_ROLE 1
+#endif
+
+
+#ifndef SIZE_CRC
+#define SIZE_CRC 0
 #endif
 
 
@@ -78,7 +84,9 @@ void OnDownloadFinal(const VUB::Final<DownloadStatus, VUB::NoBody>& reply) {
 }
 
 
-#if SIZE_ROLE == 1
+#if SIZE_ROLE == 1 && SIZE_CRC == 1
+#define SIZE_UPPER .Layer<VUB::Requests<DownloadCommands, VUB::Handlers<>>>().Open(1).Transfers(1).TransferCrc()
+#elif SIZE_ROLE == 1
 #define SIZE_UPPER .Layer<VUB::Requests<DownloadCommands, VUB::Handlers<>>>().Open(1).Transfers(1)
 #else
 #define SIZE_UPPER

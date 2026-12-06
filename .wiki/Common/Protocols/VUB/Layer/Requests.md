@@ -863,6 +863,7 @@ A command that carries bytes past the payload limit is sent as a transfer. The l
 | `AskRanges(n)` | 4 | Ranges one ASK can ask for. |
 | `TransferWindow(n)` | 256 | Parts a receiver holds or asks at once. A multiple of 8, since the bitmaps are whole bytes; other values are refused at build time. |
 | `StallAsks(n)` | 8 | Asks in a row with no sign of the sender that end a download with `timeout`. Zero is refused at build time. |
+| `TransferCrc()` | off | The transfer carries a CRC-32 of its data (see CRC below). Needs `Transfers(n)` with n of at least 1. Off links no CRC code and adds no byte to any packet. |
 
 The transfer kinds are the wire kinds 0x06 START, 0x07 ASK, 0x08 PART and 0x09 END (see Wire). START carries the size and the part width. The width is the number of bytes that hold the highest part number, so 16 MiB in 50-byte parts uses 3 bytes. The device sends the START from the bulk lane when the link is free. A PART never waits for an acknowledgement. A download ends with END when the source is done, with `dataChanged` when the source tag changes, with `timeout` at the ticket deadline, or with `cancelled` when the command is cancelled. A read error from the source ends the transfer with `invalidData`.
 
@@ -1013,6 +1014,20 @@ The upload responder resumes with `Ticket::ReceiveFrom(sink, status, base)`, wit
 
 A restarted sender has lost the request, so its asks get no reply and the receiver ends the old transfer with `timeout` through `StallAsks`. The application then starts a new request with `ResumeAt`.
 
+### CRC
+
+`TransferCrc()` makes both ends of a transfer check the CRC-32 (IEEE, the one of `Checksum::Crc32IsoHdlc`) of its data. Without it the layer links no CRC code, and no packet or size row changes.
+
+- The sender knows the CRC in one of two ways. A source that answers `Crc32()` gives it in advance. Otherwise the sender reads the data in order while it sends the parts, and reads the rest of it in chunks after the last ask that says done. A download's FINAL waits for the whole CRC; an upload's END waits for it too.
+- The START of a transfer carries the CRC after its fields when the sender knows it at that point: 4 more bytes. A START without it is still valid, so the option does not require a source with `Crc32()`.
+- A download's FINAL of code ok carries the CRC after its status: `FinalHeader + 4` bytes. The requester checks it, and a FINAL without it is `invalidData` when the transfer expects one. The FINAL's body after the status is the user's alone: the CRC is not part of it.
+- An upload's END carries the CRC: the tail of the request grows to 15 bytes. The responder checks it, and a mismatch turns an ok END into an error of code `invalidData`.
+- The receiver checks what it holds against the CRC the sender gave. A sink that answers `ReadBack(offset, bytes)` lets the receiver read back the parts that the packets did not add in order: the parts above a hole, and the parts below a resumed base. A sink without `ReadBack` answers `notSupported`, and the receiver then checks only the START's CRC against the FINAL's or END's.
+
+The limit: a part that arrives in order is added to the CRC as the packet carries it and is not read back, so a sink that corrupts such a part on its way to the sink's storage is not seen by the CRC. Only the parts that are read back are checked against the sink.
+
+The option costs 4 bytes per packet that carries a CRC, the CRC state of each sender and receiver, and the read-back code. The size rows are in the Size section.
+
 ## Wire
 
 The layer's packets are the payloads of the block below. The kind is byte 0. Numbers and tags are as above. All multi-byte fields are
@@ -1131,6 +1146,21 @@ With no cancellable command in the set, the three chains keep the values of the 
 Cortex-M4 and Cortex-M0+. The text is larger on Cortex-M0+ in the CRC-16/MODBUS roles and in the COBS requester and both roles. In the COBS responder and the
 `ReliableOf` responder and both roles the text is smaller on Cortex-M0+ (1356 against 1344, 1584 against 1572, 2856 against 2848), and in the
 `ReliableOf` requester it is the same on both (1960).
+
+### Transfer CRC
+
+The option-off rows of the transfer sizes (T2, T3) do not move with `TransferCrc()`: the option links no code when it is off. The option-on
+rows are measured against the same baseline as T2 and T3.
+
+| Row | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---:|---:|---:|---:|
+| (T2) download requester, no CRC | 3876 | 596 | 4384 | 596 |
+| (T2 CRC) download requester, `TransferCrc()` | 4456 | 624 | 5148 | 624 |
+| (T3) upload responder, no CRC | 4508 | 904 | 4748 | 904 |
+| (T3 CRC) upload responder, `TransferCrc()` | 5036 | 932 | 5380 | 932 |
+
+The option costs 580 (M4) and 764 (M0+) bytes of text for the download requester, and 528 and 632 for the upload responder. Its RAM is 28
+bytes in each role.
 
 ### Cancel
 
