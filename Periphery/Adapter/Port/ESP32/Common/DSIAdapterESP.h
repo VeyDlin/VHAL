@@ -80,17 +80,46 @@ public:
 	DSIAdapterESP(int busId) : busId(busId) { }
 
 	~DSIAdapterESP() {
-		Deinit();
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 
 
 	ResultStatus SetParameters(Parameters val) override {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if (status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+	// Deletes the DPI panel, then the DBI IO, then the DSI bus, the order esp_lcd needs: the panel uses the bus through the IO and
+	// the bus is deleted last (components/esp_lcd/dsi, esp_lcd_mipi_dsi.h). A failing delete returns error with that handle and
+	// the ones after it kept, so a second call finishes the work.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
 	ResultStatus WriteCommandBytes(uint8 cmd, const uint8 *params, uint32 paramSize) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!io) {
 			return ResultStatus::error;
 		}
@@ -102,6 +131,9 @@ public:
 
 
 	ResultStatus ReadCommandBytes(uint8 cmd, uint8 *data, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!io) {
 			return ResultStatus::error;
 		}
@@ -113,6 +145,9 @@ public:
 
 
 	ResultStatus Start() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (parameters.mode != Mode::Video) {
 			return ResultStatus::ok;
 		}
@@ -134,6 +169,9 @@ public:
 
 
 	ResultStatus Stop() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (panel) {
 			esp_lcd_panel_del(panel);
 			panel = nullptr;
@@ -154,6 +192,9 @@ public:
 
 
 	ResultStatus DrawBitmap(int xStart, int yStart, int xEnd, int yEnd, const void *colorData) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -165,6 +206,9 @@ public:
 
 
 	ResultStatus Mirror(bool mirrorX, bool mirrorY) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -176,6 +220,9 @@ public:
 
 
 	ResultStatus SwapXY(bool swap) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -187,6 +234,9 @@ public:
 
 
 	ResultStatus SetGap(int xGap, int yGap) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -198,6 +248,9 @@ public:
 
 
 	ResultStatus InvertColor(bool invert) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -209,6 +262,9 @@ public:
 
 
 	ResultStatus DisplayOnOff(bool on) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -220,6 +276,9 @@ public:
 
 
 	ResultStatus DisplaySleep(bool sleep) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!panel) {
 			return ResultStatus::error;
 		}
@@ -240,8 +299,27 @@ protected:
 			return status;
 		}
 
-		Deinit();
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 
+		status = CreateHandles();
+		if (status == ResultStatus::ok) {
+			status = AfterInitialization();
+		}
+
+		// A failed configuration gives back the bus it created, so the adapter holds nothing once SetParameters() has failed.
+		if (status != ResultStatus::ok) {
+			ReleaseHandles();
+		}
+
+		return status;
+	}
+
+
+private:
+	ResultStatus CreateHandles() {
 		// DSI bus
 		esp_lcd_dsi_bus_config_t bus_cfg = {};
 		bus_cfg.bus_id = busId;
@@ -260,15 +338,13 @@ protected:
 		io_cfg.lcd_param_bits = 8;
 
 		if (esp_lcd_new_panel_io_dbi(bus, &io_cfg, &io) != ESP_OK) {
-			Deinit();
 			return ResultStatus::error;
 		}
 
-		return AfterInitialization();
+		return ResultStatus::ok;
 	}
 
 
-private:
 	lcd_color_rgb_pixel_format_t CastPixelFormat() const {
 		return static_cast<lcd_color_rgb_pixel_format_t>(parameters.colorFormat.Get());
 	}
@@ -333,35 +409,45 @@ private:
 	}
 
 
-	IRAM_ATTR static bool OnTransferDone(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata, void *user_ctx) {
+	IRAM_ATTR static bool OnTransferDone(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t *, void *user_ctx) {
 		auto *self = static_cast<DSIAdapterESP*>(user_ctx);
 		self->CallInterrupt(Irq::TransferDone);
 		return false;
 	}
 
 
-	IRAM_ATTR static bool OnRefreshDone(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *edata, void *user_ctx) {
+	IRAM_ATTR static bool OnRefreshDone(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_data_t *, void *user_ctx) {
 		auto *self = static_cast<DSIAdapterESP*>(user_ctx);
 		self->CallInterrupt(Irq::RefreshDone);
 		return false;
 	}
 
 
-	void Deinit() {
+	// Releases the panel, the IO and the bus that exist, in that order. Each handle is cleared only after its delete succeeds, so
+	// a failed call leaves the remaining handles recorded for the next call.
+	ResultStatus ReleaseHandles() {
 		if (panel) {
-			esp_lcd_panel_del(panel);
+			if (esp_lcd_panel_del(panel) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			panel = nullptr;
+			for (auto &fb : frameBuffers) {
+				fb = nullptr;
+			}
 		}
 		if (io) {
-			esp_lcd_panel_io_del(io);
+			if (esp_lcd_panel_io_del(io) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			io = nullptr;
 		}
 		if (bus) {
-			esp_lcd_del_dsi_bus(bus);
+			if (esp_lcd_del_dsi_bus(bus) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			bus = nullptr;
 		}
-		for (auto &fb : frameBuffers) {
-			fb = nullptr;
-		}
+
+		return ResultStatus::ok;
 	}
 };

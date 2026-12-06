@@ -19,17 +19,47 @@ public:
 	MCPWMAdapterESP(int groupId) : MCPWMAdapter(groupId) { }
 
 	~MCPWMAdapterESP() {
-		Deinit();
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 
 
 	ResultStatus SetParameters(Parameters val) override {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if (status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+	// Stops and disables the timer if it was started, then deletes the generators, the comparators, the operator and the timer, in
+	// the order the driver checks: mcpwm_timer_disable() needs the enabled state, mcpwm_del_operator() needs its comparators and
+	// generators gone, and mcpwm_del_timer() needs the init state (esp_driver_mcpwm/src/mcpwm_timer.c, mcpwm_oper.c). A failing call
+	// returns error with the handles it has not released kept, so a second call finishes the job.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
 	ResultStatus AddComparator(uint32 compareValue = 0) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (comparatorCount >= maxComparators || !operHandle) {
 			return ResultStatus::error;
 		}
@@ -51,6 +81,9 @@ public:
 
 
 	ResultStatus AddGenerator(GeneratorConfig config, uint8 comparatorIndex = 0) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (generatorCount >= maxGenerators || !operHandle) {
 			return ResultStatus::error;
 		}
@@ -81,6 +114,9 @@ public:
 
 
 	ResultStatus SetCompare(uint8 comparatorIndex, uint32 value) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (comparatorIndex >= comparatorCount) {
 			return ResultStatus::error;
 		}
@@ -90,6 +126,9 @@ public:
 
 
 	ResultStatus SetDeadTime(uint8 genA, uint8 genB, DeadTimeConfig config) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (genA >= generatorCount || genB >= generatorCount) {
 			return ResultStatus::error;
 		}
@@ -114,18 +153,25 @@ public:
 
 
 	ResultStatus Start() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!timerHandle) {
 			return ResultStatus::error;
 		}
 		if (mcpwm_timer_enable(timerHandle) != ESP_OK) {
 			return ResultStatus::error;
 		}
+		timerEnabled = true;
 		return (mcpwm_timer_start_stop(timerHandle, MCPWM_TIMER_START_NO_STOP) == ESP_OK)
 			? ResultStatus::ok : ResultStatus::error;
 	}
 
 
 	ResultStatus Stop() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!timerHandle) {
 			return ResultStatus::error;
 		}
@@ -144,6 +190,8 @@ protected:
 	mcpwm_gen_handle_t generators[maxGenerators] = {};
 	uint8 comparatorCount = 0;
 	uint8 generatorCount = 0;
+	// True after Start() has enabled the timer, so the release knows the timer must be stopped and disabled first.
+	bool timerEnabled = false;
 
 	ResultStatus Initialization() override {
 		auto status = BeforeInitialization();
@@ -151,8 +199,27 @@ protected:
 			return status;
 		}
 
-		Deinit();
+		status = ReleaseHandles();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 
+		status = CreateHandles();
+		if (status == ResultStatus::ok) {
+			status = AfterInitialization();
+		}
+
+		// A failed configuration gives back what it created, so the adapter holds nothing once SetParameters() has failed.
+		if (status != ResultStatus::ok) {
+			ReleaseHandles();
+		}
+
+		return status;
+	}
+
+
+private:
+	ResultStatus CreateHandles() {
 		mcpwm_timer_config_t timer_cfg = {};
 		timer_cfg.group_id = groupId;
 		timer_cfg.clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT;
@@ -175,37 +242,55 @@ protected:
 			return ResultStatus::error;
 		}
 
-		return AfterInitialization();
+		return ResultStatus::ok;
 	}
 
 
-private:
-	void Deinit() {
-		for (uint8 i = 0; i < generatorCount; i++) {
-			if (generators[i]) {
-				mcpwm_del_generator(generators[i]);
-				generators[i] = nullptr;
+	// Releases the handles this adapter holds, newest first. Each handle is cleared only after its delete succeeds, so a failed
+	// call leaves the rest recorded for the next call.
+	ResultStatus ReleaseHandles() {
+		if (timerEnabled) {
+			if (mcpwm_timer_start_stop(timerHandle, MCPWM_TIMER_STOP_FULL) != ESP_OK) {
+				return ResultStatus::error;
 			}
+			if (mcpwm_timer_disable(timerHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			timerEnabled = false;
 		}
-		generatorCount = 0;
 
-		for (uint8 i = 0; i < comparatorCount; i++) {
-			if (comparators[i]) {
-				mcpwm_del_comparator(comparators[i]);
-				comparators[i] = nullptr;
+		while (generatorCount > 0) {
+			uint8 index = static_cast<uint8>(generatorCount - 1);
+			if (mcpwm_del_generator(generators[index]) != ESP_OK) {
+				return ResultStatus::error;
 			}
+			generators[index] = nullptr;
+			generatorCount--;
 		}
-		comparatorCount = 0;
+
+		while (comparatorCount > 0) {
+			uint8 index = static_cast<uint8>(comparatorCount - 1);
+			if (mcpwm_del_comparator(comparators[index]) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			comparators[index] = nullptr;
+			comparatorCount--;
+		}
 
 		if (operHandle) {
-			mcpwm_del_operator(operHandle);
+			if (mcpwm_del_operator(operHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			operHandle = nullptr;
 		}
 
 		if (timerHandle) {
-			mcpwm_timer_disable(timerHandle);
-			mcpwm_del_timer(timerHandle);
+			if (mcpwm_del_timer(timerHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			timerHandle = nullptr;
 		}
+
+		return ResultStatus::ok;
 	}
 };

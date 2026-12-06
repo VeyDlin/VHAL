@@ -99,6 +99,12 @@ The driver's registration follows the channel's fade history. A channel that has
 
 The LEDC fade interrupt is not masked while flash memory is being written (NVS, OTA, file systems), and the handler is ordinary code in flash. Do not let a fade with `onFadeEnd` set complete during a flash write.
 
+## Deinitialization
+
+`Deinitialization()` ends the fades this adapter started with `ledc_fade_stop()`, clears its fade-end callbacks in the driver, and then stops its channels with `ledc_stop()` at idle level 0. Each step follows the driver's own order: the callback is cleared before the channel goes idle, so the fade interrupt cannot call into the adapter afterwards. `ledc_fade_stop()` exists only on targets whose `soc_caps.h` defines `SOC_LEDC_SUPPORT_FADE_STOP`; on other targets a running fade completes to its target duty with the output idle, and its callback is already cleared.
+
+The fade service is shared by every channel of the driver, so `ledc_fade_func_uninstall()` is never called. The LEDC timer that `Initialization()` configures is shared too, so it is left running. A failing step returns `error` with the state unchanged, and a second call finishes the work. Until the next successful `SetParameters()`, `AddChannel()`, `SetDuty()`, `SetFrequency()`, `FadeTo()` and `Stop()` return `noInit`. The destructor of an initialized adapter calls `Deinitialization()`; the destructor of a never-initialized adapter only clears its callbacks and stops the channels it added.
+
 ## Usage Example
 
 ```cpp
