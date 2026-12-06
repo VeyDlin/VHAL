@@ -20,7 +20,21 @@ void TestUploadModelInOrderLinks() {
 }
 
 
+// Two thousand seeds of each requester on a link that keeps order, with the responder's ticket paused at a random point for a random time. The
+// oracle is the same as without a pause: the requester ends, the sink ends when the responder took the request, and an ok transfer holds the data.
+void TestUploadModelPausesInOrderLinks() {
+	for (uint32 seed = 1; seed <= 2000; seed++) {
+		if (seed % 2 == 0) {
+			CheckPausedSeed<UploadRequester16>(seed, false);
+		} else {
+			CheckPausedSeed<UploadRequester32>(seed, false);
+		}
+	}
+}
+
+
 int main() {
 	TestUploadModelInOrderLinks();
+	TestUploadModelPausesInOrderLinks();
 	return SimFinish("TestVubUploadModelInOrder");
 }

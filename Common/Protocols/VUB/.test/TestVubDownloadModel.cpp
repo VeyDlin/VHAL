@@ -99,6 +99,9 @@ struct RunPlan {
 	uint32 maxDelayMs = 0;
 	uint32 busyPercent = 0;
 	uint32 session = 0;
+	// The pause of the requester: it starts at pauseAtMs and lasts pauseMs. A plan with pauseMs of 0 has no pause.
+	uint32 pauseAtMs = 0;
+	uint32 pauseMs = 0;
 };
 
 
@@ -111,6 +114,17 @@ RunPlan PlanOf(uint32 seed) {
 	plan.maxDelayMs = random.Below(6);
 	plan.busyPercent = random.Below(31);
 	plan.session = random.Below(1000);
+	return plan;
+}
+
+
+// The plan of a seed with a pause: the same knobs as PlanOf, and a pause that starts within the first 1.5 s and lasts up to 3 s. The pause
+// may outlast the sender's idle limit, and then the transfer ends with timeout, which the oracle accepts.
+RunPlan PausePlanOf(uint32 seed) {
+	RunPlan plan = PlanOf(seed);
+	VUB::Random random(seed * 40503u + 7u);
+	plan.pauseAtMs = 1 + random.Below(1500);
+	plan.pauseMs = 1 + random.Below(3000);
 	return plan;
 }
 
@@ -155,10 +169,20 @@ RunResult RunModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::siz
 		return result;
 	}
 
+	const RequestId requestId = sent.Value();
+
 	bool sentData = false;
 	std::array<uint8, 64> out{};
 	for (std::size_t step = 0; step < maxSteps && sink.finishes == 0; step++) {
 		const uint32 nowMs = static_cast<uint32>(step + 1);
+		if (plan.pauseMs > 0 && nowMs == plan.pauseAtMs) {
+			(void)handle.Pause(requestId);
+		}
+
+		if (plan.pauseMs > 0 && nowMs == plan.pauseAtMs + plan.pauseMs) {
+			(void)handle.Resume(requestId);
+		}
+
 		rxToDev.Deliver(nowMs, [&](std::span<const uint8> packet) {
 			(void)device.Take(Meta{}, packet);
 		});
@@ -245,6 +269,46 @@ void TestModelReorderingLinks() {
 }
 
 
+// Two thousand seeds of each receiver with a pause at a random point, on both kinds of link. The oracle is the same: the transfer ends, and an ok
+// transfer holds the source's data with each part written once. A pause that outlasts the sender's idle limit ends the transfer with timeout.
+void TestModelPausesInOrderLinks() {
+	for (uint32 seed = 1; seed <= 2000; seed++) {
+		RunPlan plan = PausePlanOf(seed);
+		RunResult result{};
+		if (seed % 2 == 0) {
+			result = RunModel<ModelReceiver16>(plan, false, 0, 120000, 50);
+		} else {
+			result = RunModel<ModelReceiver32>(plan, false, 0, 120000, 50);
+		}
+
+		SIM_EXPECT(result.ended);
+		SIM_EXPECT(result.writesOnce);
+		if (result.finalResult == ResultStatus::ok) {
+			SIM_EXPECT(result.allRight);
+		}
+	}
+}
+
+
+void TestModelPausesReorderingLinks() {
+	for (uint32 seed = 1; seed <= 2000; seed++) {
+		RunPlan plan = PausePlanOf(seed);
+		RunResult result{};
+		if (seed % 2 == 0) {
+			result = RunModel<ModelReceiver16Reorder>(plan, true, 0, 120000, 50);
+		} else {
+			result = RunModel<ModelReceiver32Reorder>(plan, true, 0, 120000, 50);
+		}
+
+		SIM_EXPECT(result.ended);
+		SIM_EXPECT(result.writesOnce);
+		if (result.finalResult == ResultStatus::ok) {
+			SIM_EXPECT(result.allRight);
+		}
+	}
+}
+
+
 // The sink is busy nine times in ten: the transfer still ends with the right data, and the asks stay under a derived bound. The line is
 // perfect, so every part comes once. Each part's arrival is written or made busy; a busy write sends the part back to the window's candidates.
 // Each ask takes at least one candidate, and the candidates made in all are one per part plus one per busy write. With nine busy writes
@@ -283,5 +347,7 @@ int main() {
 	TestModelReorderingLinks();
 	TestPacingWithBusySink();
 	TestOneMebibyteArrives();
+	TestModelPausesInOrderLinks();
+	TestModelPausesReorderingLinks();
 	return SimFinish("TestVubDownloadModel");
 }

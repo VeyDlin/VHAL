@@ -663,7 +663,77 @@ void TestUploadOverTheLoopbackCompletes() {
 }
 
 
+// The ticket's pause: a paused upload asks nothing, its ticket does not expire while it waits for parts, and the resume's ASK carries the
+// resume flag and asks the window's parts that are not held, as one range.
+void TestPausedUploadAsksNothingAndResumeCarriesTheFlag() {
+	ResetReceive();
+	SentLog log{};
+	Outbox outbox(&log, &RecordReceive, nullptr, nullptr);
+	ReceiveLayer layer{};
+	OpenUpload(layer, outbox, 7, 3);
+	SIM_EXPECT(writesSeen == 1 && receiveResult == ResultStatus::ok);
+	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 1);
+
+	SIM_EXPECT(heldWrite.Pause() == ResultStatus::ok);
+	SIM_EXPECT(heldWrite.Pause() == ResultStatus::ok);
+	layer.Process(10000u * 1000u, outbox);
+	layer.Process(20000u * 1000u, outbox);
+	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 1);
+	SIM_EXPECT(testSink.finishes == 0);
+
+	SIM_EXPECT(heldWrite.Resume() == ResultStatus::ok);
+	layer.Process(20000u * 1000u, outbox);
+	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 2);
+	const std::size_t ask = LastOfKind(log, RequestWire::KindUploadAsk);
+	SIM_EXPECT((log.packets[ask][4] & RequestWire::AskResumeFlag) != 0);
+	SIM_EXPECT(log.packets[ask][9] == 1);
+	SIM_EXPECT(log.packets[ask][10] == 0);
+	SIM_EXPECT(log.packets[ask][11] == 4);
+	SIM_EXPECT(log.packets[ask][12] == 0);
+	SIM_EXPECT(testSink.finishes == 0);
+}
+
+
+// notFound from a ticket with no transfer: a ticket that was never opened, a ticket whose handler refused the upload, and a ticket whose
+// upload has ended with its END.
+void TestPauseOnTicketWithoutTransferIsNotFound() {
+	ResetReceive();
+	WriteTicket never{};
+	SIM_EXPECT(never.Pause() == ResultStatus::notFound);
+	SIM_EXPECT(never.Resume() == ResultStatus::notFound);
+
+	SentLog refusedLog{};
+	Outbox refusedOutbox(&refusedLog, &RecordReceive, nullptr, nullptr);
+	ReceiveLayer refusedLayer{};
+	receiveMode = ReceiveMode::refuse;
+	OpenUpload(refusedLayer, refusedOutbox, 7, 3);
+	SIM_EXPECT(writesSeen == 1);
+	SIM_EXPECT(heldWrite.Pause() == ResultStatus::notFound);
+
+	ResetReceive();
+	SentLog log{};
+	Outbox outbox(&log, &RecordReceive, nullptr, nullptr);
+	ReceiveLayer layer{};
+	OpenUpload(layer, outbox, 8, 4);
+	SIM_EXPECT(writesSeen == 1 && receiveResult == ResultStatus::ok);
+	for (uint32 index = 0; index < 4; index++) {
+		PartBytes part = MakePart(8, 4, index, 1, 50);
+		SIM_EXPECT(TakeRaw(layer, std::span<const uint8>(part.bytes.data(), part.length)));
+	}
+
+	layer.Process(0, outbox);
+	std::array<uint8, RequestWire::EndSize> end = MakeEnd(8, 4, RequestWire::CodeOk);
+	SIM_EXPECT(TakeRaw(layer, std::span<const uint8>(end.data(), end.size())));
+	layer.Process(0, outbox);
+	SIM_EXPECT(testSink.finishes == 1);
+	SIM_EXPECT(heldWrite.Pause() == ResultStatus::notFound);
+	SIM_EXPECT(heldWrite.Resume() == ResultStatus::notFound);
+}
+
+
 int main() {
+	TestPausedUploadAsksNothingAndResumeCarriesTheFlag();
+	TestPauseOnTicketWithoutTransferIsNotFound();
 	TestTailIsStrippedBeforeTheBodyCheck();
 	TestBodyWithoutAValidTailIsRefused();
 	TestPartBytesTheBufferCannotHoldIsRefused();

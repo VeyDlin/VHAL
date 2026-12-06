@@ -614,6 +614,20 @@ public:
 		}
 
 
+		// Pauses the download of a request: no ASK goes out until Resume. The sender ends the transfer with timeout when the pause outlasts its
+		// idle limit. Returns ok (also for a second pause), or notFound when the request has no download that runs.
+		ResultStatus Pause(RequestId id) const requires (!IsAddressMeta<MetaType> && Value.transfers > 0) {
+			return layer->PauseRequest(id.number, true);
+		}
+
+
+		// Resumes a paused download: the parts of its window that are not held are asked again, and the first ASK carries the resume flag. Returns
+		// ok (also for a second resume), or notFound when the request has no download that runs.
+		ResultStatus Resume(RequestId id) const requires (!IsAddressMeta<MetaType> && Value.transfers > 0) {
+			return layer->PauseRequest(id.number, false);
+		}
+
+
 		// The cancel of every open request of a cancellable command. Each request gets its own CANCEL, sent or held as Cancel does.
 		ResultStatus CancelAll() const {
 			static_assert(Plan::cancellable, "CancelAll needs a command that is Cancellable(): add .Cancellable() after a Reply");
@@ -1160,6 +1174,12 @@ public:
 			(void)peer;
 			return requester.template Cancel<Id>(number, outbox);
 		}
+	}
+
+
+	// The pause or resume of the download of the request with the number: the requester does the work.
+	ResultStatus PauseRequest(uint16 number, bool paused) requires (!IsAddressMeta<MetaType>) {
+		return requester.SetDownloadPaused(number, paused);
 	}
 
 

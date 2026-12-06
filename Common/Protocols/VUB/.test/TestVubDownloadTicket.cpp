@@ -97,7 +97,7 @@ struct TwinResult {
 
 // Runs one download of size bytes with the sink busy nine times in ten, or silent: when silent, the receiver takes the device's packets but never
 // runs Process, so it sends no ask. The loop runs until the sink has its Finish, or the step limit. A step is 1 ms, as in the download model.
-TwinResult RunTwin(uint32 size, uint32 session, bool silent, std::size_t maxSteps) {
+TwinResult RunTwin(uint32 size, uint32 session, bool silent, std::size_t maxSteps, uint32 pauseAtStep = 0, uint32 pauseSteps = 0) {
 	TwinResult result{};
 	readHeld = false;
 	heldTicket = TwinTicket{};
@@ -131,6 +131,14 @@ TwinResult RunTwin(uint32 size, uint32 session, bool silent, std::size_t maxStep
 			(void)receiver.Take(Meta{}, packet);
 		});
 		device.Process(nowMs * 1000u, devOutbox);
+		if (pauseAtStep != 0 && step + 1 == pauseAtStep) {
+			(void)handle.Pause(sent.Value());
+		}
+
+		if (pauseAtStep != 0 && step + 1 == pauseAtStep + pauseSteps) {
+			(void)handle.Resume(sent.Value());
+		}
+
 		if (!silent) {
 			receiver.Process(nowMs * 1000u, rxOutbox);
 		}
@@ -199,8 +207,33 @@ void TestSilentReceiverEndsDownload() {
 }
 
 
+// A pause shorter than the sender's idle limit (two reply timeouts, 2000 ms here): the sender's ticket is re-armed by the ASKs it takes, and the
+// resumed receiver asks again within the limit, so the transfer ends ok with the right data.
+void TestPauseShorterThanSenderIdleLimitCompletes() {
+	TwinResult result = RunTwin(2000, 81, false, 120000, 20, 1500);
+	SIM_EXPECT(result.ended);
+	SIM_EXPECT(result.finalResult == ResultStatus::ok);
+	SIM_EXPECT(result.allRight);
+	SIM_EXPECT(result.writesOnce);
+}
+
+
+// A pause longer than the sender's idle limit: the receiver is paused twenty steps into a 20000-byte transfer and stays paused for 2500 steps.
+// No ASK comes in that time, so the sender's ticket expires two reply timeouts after its last ASK and sends the FINAL timeout, which the receiver
+// gets and ends with. The step of the end is at least the limit, and within a few steps of it.
+void TestPauseLongerThanSenderIdleLimitEndsWithTimeout() {
+	TwinResult result = RunTwin(20000, 79, false, 120000, 20, 2500);
+	SIM_EXPECT(result.ended);
+	SIM_EXPECT(result.finalResult == ResultStatus::timeout);
+	SIM_EXPECT(result.steps >= 2000);
+	SIM_EXPECT(result.steps <= 2040);
+}
+
+
 int main() {
 	TestTwinBusySinkEndsOk();
 	TestSilentReceiverEndsDownload();
+	TestPauseShorterThanSenderIdleLimitCompletes();
+	TestPauseLongerThanSenderIdleLimitEndsWithTimeout();
 	return SimFinish("TestVubDownloadTicket");
 }
