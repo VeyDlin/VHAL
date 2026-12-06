@@ -27,6 +27,10 @@ The class is a standalone adapter: it has its own copy of the code, and the F4 a
 - The clock is the one the constructor is given. The LSI varies (30 to 60 kHz, RM0008 section 7.2), so the timeout does too unless the LSI is calibrated.
 - The reset-cause flags are not read by this adapter. The window watchdog is a separate peripheral (WWDG) and has no adapter here.
 
+## Deinitialization
+
+`Deinitialization()` returns `notSupported`. The independent watchdog cannot be stopped once it is started, so the call calls no hook and leaves the state as it is. The watchdog keeps running, and `Reset()` and `SetParameters()` keep working.
+
 ## Errata
 
 The numbers are those of each sheet's table of contents: ES096 Rev 15 (medium density, the reference set), ES0340 Rev 17 (high density) and ES022 Rev 11 (connectivity line, saved as `es0119.txt`).
