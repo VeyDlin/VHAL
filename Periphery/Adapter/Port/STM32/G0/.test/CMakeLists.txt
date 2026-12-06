@@ -151,6 +151,22 @@ vhal_test(
   LIBS
     -pthread)
 
+# Host tests of the STM32 G0 RTC adapter. The register model of the calendar, the alarms, the wakeup timer and the TAMP backup registers is
+# shim/Stm32G0RtcSim.h.
+vhal_test(
+  GLOB TestRtc*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
+
 # Host tests of the STM32 G0 USART adapter. The register model of the two USART instances is shim/Stm32G0UsartSim.h.
 vhal_test(
   GLOB TestUart*.cpp

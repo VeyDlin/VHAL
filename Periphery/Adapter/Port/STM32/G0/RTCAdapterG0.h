@@ -108,6 +108,13 @@ public:
 	}
 
 
+	~RTCAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// INITS is set by the hardware once the calendar has been written, and stays set across resets while the backup
 	// domain keeps power.
 	virtual bool IsTimeSet() const override {
@@ -116,6 +123,10 @@ public:
 
 
 	virtual ResultStatus SetDateTime(const DateTime& dateTime) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = ValidateDateTime(dateTime);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -147,6 +158,10 @@ public:
 
 
 	virtual Result<DateTime> GetDateTime() const override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsTimeSet()) {
 			return ResultStatus::notReady;
 		}
@@ -186,6 +201,10 @@ public:
 
 	// The alarm registers can only be written while the alarm is disabled and the hardware has acknowledged that.
 	virtual ResultStatus SetAlarm(uint8 index, const Alarm& alarm) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= AlarmCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -245,6 +264,10 @@ public:
 
 
 	virtual ResultStatus DisableAlarm(uint8 index) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= AlarmCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -263,6 +286,10 @@ public:
 	// about 0.5 ms. Longer periods switch to ck_spre (1 Hz), which counts whole seconds up to 2^17 s, so above 32 s
 	// only periods that are a whole number of seconds are accepted.
 	virtual ResultStatus SetWakeupTimer(uint32 periodMs) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (periodMs == 0) {
 			return ResultStatus::invalidParameter;
 		}
@@ -321,6 +348,10 @@ public:
 
 
 	virtual ResultStatus DisableWakeupTimer() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsClockEnabled()) {
 			return ResultStatus::notReady;
 		}
@@ -349,6 +380,10 @@ public:
 
 
 	virtual ResultStatus WriteBackupRegister(uint8 index, uint32 value) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= GetBackupRegisterCount()) {
 			return ResultStatus::outOfRange;
 		}
@@ -370,6 +405,10 @@ public:
 
 
 	virtual Result<uint32> ReadBackupRegister(uint8 index) const override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= GetBackupRegisterCount()) {
 			return ResultStatus::outOfRange;
 		}
@@ -412,6 +451,40 @@ public:
 			LL_RTC_ClearFlag_WUT(rtcHandle);
 			CallWakeup();
 		}
+	}
+
+
+	// Stops the alarms, the wakeup timer and their interrupts. LL_RTC_DeInit is not called: it clears the calendar, the prescalers and
+	// the calibration. The calendar, the prescalers, the calibration and the backup registers stay as they are. A stopped RTC clock
+	// refuses with notReady before the before-hook runs, because the registers cannot be written then. A timeout on the wakeup timer
+	// leaves the alarms off and the state initialized, and calling the function again completes it.
+	virtual ResultStatus Deinitialization() override {
+		if (!IsClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableAlarm(0);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableAlarm(1);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableWakeupTimer();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
