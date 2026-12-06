@@ -42,6 +42,8 @@ endif()
 
 add_test(NAME vubcheckLoopbackEcho COMMAND vubcheckLoopbackTest echo 0 1 2 3)
 add_test(NAME vubcheckLoopbackRequests COMMAND vubcheckLoopbackTest requests 0 1 2 3)
+add_test(NAME vubcheckLoopbackDownload COMMAND vubcheckLoopbackTest download 0 1 2 3)
+add_test(NAME vubcheckLoopbackUpload COMMAND vubcheckLoopbackTest upload 0 1 2 3)
 
 # The system libraries of the build. A library that the linker does not find skips the build: the counterpart test reports the skip.
 if(WIN32)
