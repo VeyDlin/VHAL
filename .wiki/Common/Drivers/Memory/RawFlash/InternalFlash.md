@@ -58,7 +58,7 @@ struct DemoPortFlash {
 		uint32 endAddress;
 	};
 
-	static constexpr uint32 NoSector = 0xFFFFFFFFUL;
+	static constexpr uint32 NoSector = 0xFFFFFFFFU;
 	static constexpr uint32 ProgramUnitBytes = 4;
 	static constexpr bool ProgramOnce = false;
 
@@ -105,15 +105,15 @@ struct DemoPortFlash {
 	}
 
 	uint32 GetSectorNumber(uint32 address) {
-		if (address < 0x08000000UL || address >= 0x08010000UL) {
+		if (address < 0x08000000U || address >= 0x08010000U) {
 			return NoSector;
 		}
 
-		return (address - 0x08000000UL) / 1024;
+		return (address - 0x08000000U) / 1024;
 	}
 
 	uint32 GetSectorStart(uint32 sectorNumber) {
-		return 0x08000000UL + sectorNumber * 1024;
+		return 0x08000000U + sectorNumber * 1024;
 	}
 
 	uint32 GetSectorSize(uint32) {
@@ -130,6 +130,6 @@ InternalFlash<DemoPortFlash> demoFlash;
 
 // The region starts at 0x08008000, above the code that ends at 0x08008000, and covers 8 sectors of 1 KiB.
 ResultStatus OpenRegion() {
-	return demoFlash.Init(demoPort, { 0x08008000UL, 0x2000UL }, 0x08008000UL, 0x45670123UL, 0xCDEF89ABUL);
+	return demoFlash.Init(demoPort, { 0x08008000U, 0x2000U }, 0x08008000U, 0x45670123U, 0xCDEF89ABU);
 }
 ```

@@ -17,18 +17,18 @@ namespace DemoFlash {
 	namespace {
 		// The F411 sector map (RM0383 section 3.3, Table 4): sectors 0 to 3 are 16 KiB, sector 4 is 64 KiB,
 		// and sectors 5 to 7 are 128 KiB each. Sector 5 starts at 0x08020000, so the code image has to end below it.
-		constexpr uint32 CodeEnd = 0x08020000UL;
+		constexpr uint32 CodeEnd = 0x08020000U;
 		constexpr uint32 CheckedSector = 5;
-		constexpr uint32 RegionStart = 0x08020000UL;
-		constexpr uint32 RegionSize = 0x60000UL;
-		constexpr uint32 CodeRegionStart = 0x08010000UL;
+		constexpr uint32 RegionStart = 0x08020000U;
+		constexpr uint32 RegionSize = 0x60000U;
+		constexpr uint32 CodeRegionStart = 0x08010000U;
 		constexpr std::size_t PatternBytes = 4096;
 		constexpr uint32 PatternMultiplier = 37;
 		constexpr uint32 PatternIncrement = 11;
 
 		// The unlock keys of the flash control register (RM0383 section 3.5.1). They are protected in the adapter, so they are given here.
-		constexpr uint32 Key1 = 0x45670123UL;
-		constexpr uint32 Key2 = 0xCDEF89ABUL;
+		constexpr uint32 Key1 = 0x45670123U;
+		constexpr uint32 Key2 = 0xCDEF89ABU;
 
 		// The datasheet maximum of a 128 KiB sector erase at x32 is 2000 ms (STM32F411 datasheet DS10314, erase time table). The adapter
 		// caps the wait at the same bound, so this only sets how long the check is willing to wait.
