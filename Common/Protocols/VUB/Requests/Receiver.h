@@ -122,9 +122,10 @@ public:
 	}
 
 
-	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called.
-	static uint32 PartCountOf(uint64 size, uint32 partBytes) {
-		return static_cast<uint32>((size + partBytes - 1) / partBytes);
+	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called, since the decoders refuse a START
+	// with a part size of 0. The division is in 32 bits, which a 64-bit division would link as a runtime call.
+	static uint32 PartCountOf(uint32 size, uint32 partBytes) {
+		return size / partBytes + (size % partBytes != 0 ? 1U : 0U);
 	}
 
 

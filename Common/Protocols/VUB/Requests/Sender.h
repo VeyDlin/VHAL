@@ -241,9 +241,10 @@ struct TransferSender {
 	}
 
 
-	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called.
+	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called. The division is in 32 bits, which a
+	// 64-bit division would link as a runtime call.
 	static uint32 PartCount(uint32 size, uint32 partBytes) {
-		return static_cast<uint32>((static_cast<uint64>(size) + partBytes - 1) / partBytes);
+		return size / partBytes + (size % partBytes != 0 ? 1U : 0U);
 	}
 };
 
