@@ -137,6 +137,10 @@ if (voltage.IsOk()) {
 }
 ```
 
+### Deinitialization on ESP32
+
+`Deinitialization()` deletes the calibration handles first, then the oneshot unit with `adc_oneshot_del_unit()`. The driver frees the unit only when it is in use (`components/esp_adc/adc_oneshot.c`). A failed unit delete returns `error` and keeps the unit handle, so a second call finishes the work. After a successful call, `ReadVoltage()`, `RawToVoltage()`, `Calibration()` and the regular reads return `noInit` until the next successful `SetParameters()`. The channel table is cleared only once the unit is gone. The destructor calls `Deinitialization()` only for an initialized adapter.
+
 ## BSP Configuration Example
 
 ```cpp
