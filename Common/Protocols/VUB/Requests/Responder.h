@@ -428,6 +428,22 @@ public:
 	}
 
 
+	// The time that a ticket's deadline runs from its arming. A download that is sending gets the larger of TicketTimeoutMs and twice the command's
+	// ReplyTimeoutMs: its receiver asks at least once per loss timeout, which is one reply timeout, so a live transfer is not ended by the ticket.
+	// A ticket that only waits for its handler, or that carries no transfer, gets TicketTimeoutMs.
+	uint32 ArmUsOf(const Slot& slot) const {
+		const uint32 ticketUs = static_cast<uint32>(Commands::commandTable[slot.command].ticketTimeoutMs * Ticks::usPerMs);
+		if constexpr (Plan::downloads) {
+			if (slot.transfer.source != nullptr) {
+				const uint32 replyUs = static_cast<uint32>(2 * Commands::commandTable[slot.command].replyTimeoutMs * Ticks::usPerMs);
+				return ticketUs > replyUs ? ticketUs : replyUs;
+			}
+		}
+
+		return ticketUs;
+	}
+
+
 	// Arms the deadline of each ticket that was opened or given an interim since the last Process.
 	void RearmTickets(uint32 nowUs) {
 		if constexpr (ticketCount > 0) {
@@ -437,7 +453,7 @@ public:
 					// Without reply slots only an open ticket has a deadline to arm, as before.
 					if (slot.stage == TicketStage::open && slot.rearm) {
 						slot.rearm = false;
-						slot.deadlineUs = nowUs + Commands::commandTable[slot.command].ticketTimeoutMs * Ticks::usPerMs;
+						slot.deadlineUs = nowUs + ArmUsOf(slot);
 					}
 				} else {
 					if (slot.stage == TicketStage::free || !slot.rearm) {
@@ -445,7 +461,7 @@ public:
 					}
 
 					if (slot.stage == TicketStage::open) {
-						slot.deadlineUs = nowUs + Commands::commandTable[slot.command].ticketTimeoutMs * Ticks::usPerMs;
+						slot.deadlineUs = nowUs + ArmUsOf(slot);
 					}
 
 					slot.rearm = false;
@@ -1649,7 +1665,14 @@ private:
 		}
 
 
-		uint32 TimeoutUsOf(uint8 command) const {
+		// The loss timeout of an upload: one reply timeout of the command, which the requester's ask rate is bounded by.
+		uint32 LossTimeoutUsOf(uint8 command) const {
+			return static_cast<uint32>(Commands::commandTable[command].replyTimeoutMs * Ticks::usPerMs);
+		}
+
+
+		// The guard of the END after every part is held: the ticket's TicketTimeoutMs.
+		uint32 DoneTimeoutUsOf(uint8 command) const {
 			return static_cast<uint32>(Commands::commandTable[command].ticketTimeoutMs * Ticks::usPerMs);
 		}
 

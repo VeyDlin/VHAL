@@ -155,8 +155,15 @@ set(vubPlainTests
   TestVubDownloadModel.cpp
   TestVubDownloadStall.cpp
   TestVubDownloadBinding.cpp
+  TestVubDownloadTicket.cpp
   TestVubUploadSend.cpp
   TestVubUploadReceive.cpp
+  TestVubUploadModelInOrder.cpp
+  TestVubUploadModelReordering.cpp
+  TestVubUploadModelMixedInOrder.cpp
+  TestVubUploadModelMixedReordering.cpp
+  TestVubUploadModelSingle.cpp
+  TestVubUploadShape.cpp
   TestVubStack.cpp
   TestVubStackBulk.cpp
   TestVubStackCounters.cpp
