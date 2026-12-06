@@ -21,6 +21,16 @@ public:
 
 
 
+	virtual ~UARTAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+
+
 	virtual void AbortReceive() override {
 		LL_USART_DisableIT_RXNE(uartHandle);
 		LL_USART_DisableIT_PE(uartHandle);
@@ -60,6 +70,29 @@ public:
 
 
 
+
+
+
+
+
+	// Aborts the transfers in flight, then resets the instance: LPUART1 through LL_LPUART_DeInit(), any USART through
+	// LL_USART_DeInit(). Each call resets its own instance only. The state is deinitialized after a successful reset.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+
+		ErrorStatus resetStatus = uartHandle == LPUART1 ? LL_LPUART_DeInit(uartHandle) : LL_USART_DeInit(uartHandle);
+		if(resetStatus == ErrorStatus::ERROR) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
 
 
 
