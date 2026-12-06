@@ -296,6 +296,14 @@ void TestRefusals() {
 	FE_CHECK(eeprom.GetCapacity() == 0);
 	flash.OverrideGeometry(original);
 
+	// A part with no erase unit cannot hold a log, so Init refuses it before it writes anything.
+	RawFlashGeometry noErase = original;
+	noErase.eraseSize = 0;
+	flash.OverrideGeometry(noErase);
+	FE_STATUS(eeprom.Init(flash), ResultStatus::invalidParameter);
+	FE_CHECK(flash.BytesDone() == 0);
+	flash.OverrideGeometry(original);
+
 	FE_STATUS(eeprom.Init(flash), ResultStatus::ok);
 	FE_CHECK(eeprom.GetCapacity() == Capacity);
 
