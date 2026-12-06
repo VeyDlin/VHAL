@@ -42,6 +42,11 @@ struct DMA_TypeDef {
 
 inline DMA_TypeDef dmaModelDma1;
 #define DMA1 (&dmaModelDma1)
+
+// The channel reset that the DMA adapter header names. The ADC tests do not reset a channel, so it does nothing here.
+inline ErrorStatus LL_DMA_DeInit(DMA_TypeDef *, uint32) {
+	return SUCCESS;
+}
 #define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
 
 
