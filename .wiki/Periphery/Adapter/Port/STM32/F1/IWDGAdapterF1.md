@@ -10,7 +10,7 @@ The class is a standalone adapter: it has its own copy of the code, and the F4 a
 
 ## What the BSP must do
 
-- Nothing for the clock in the code: the IWDG runs from the LSI RC (RM0008, section 19). The LSI is about 40 kHz, between 30 and 60 kHz (RM0008, section 7.2). The manual text does not say that starting the watchdog switches the LSI on, and the adapter does not switch it on, so the BSP must keep the LSI running. Pass the measured frequency to the constructor if it matters for the deadline.
+- Nothing for the clock in the code: the IWDG runs from the LSI RC (RM0008, section 19). The LSI is about 40 kHz, between 30 and 60 kHz (RM0008, section 7.2). Starting the watchdog forces the LSI on, and it cannot be disabled after that (RM0008 section 7.2.9, "Watchdog clock"; section 8.2.9 on the connectivity line), so the adapter does not switch it on. Pass the measured frequency to the constructor if it matters for the deadline.
 - Call `SetParameters()` before `Start()`. It unlocks the registers with the write-access key and programs the prescaler and the reload value (RM0008, section 19.4.1 to 19.4.3).
 
 ## What works
