@@ -17,6 +17,8 @@
 // SimFsdevHostPids.
 class ScriptedF1Adapter : public ScriptedHostState<USBFsdev<SimFsdevF1Family>> {
 public:
+	// The F1 board's D+ pull-up is a fixed resistor, so Connect() and Disconnect() report notSupported (the shared helpers read this).
+	static constexpr bool fixedPullUp = true;
 	// The most tokens one scripted call sends. A transfer of the rules has a few packets, so the bound only stops a transfer that never ends.
 	static constexpr uint32 MaxTokensPerCall = 64;
 	static constexpr uint32 MaxPacketBytes = 64;

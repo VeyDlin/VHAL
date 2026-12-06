@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 // The helpers of the USBDeviceAdapter contract rules: the event log, the endpoint configurations and the bring-up of an adapter. The rules
 // themselves are in the topic headers (AdapterOpenRules.h and the others), and AdapterRules.h runs them. A fixture is a type with:
@@ -112,21 +113,43 @@ inline USBDeviceAdapter::EndpointConfig DoubleBulk(uint8 address, uint16 maxPack
 }
 
 
-// Connect() returns ok, or notSupported on a board whose pull-up is a fixed resistor (USBDeviceAdapter.h, Connect()). The bus is
-// attached in both cases, so the check after notSupported is that the adapter reports itself connected.
+// A Sim whose port has a fixed pull-up declares `static constexpr bool fixedPullUp = true;`. Every other Sim is false, so the
+// helpers below expect ok from it, exactly as the rules did before the fixed pull-up was known.
+template<typename Sim, typename = void>
+struct FixedPullUpTrait {
+	static constexpr bool value = false;
+};
+
+
+template<typename Sim>
+struct FixedPullUpTrait<Sim, std::void_t<decltype(Sim::fixedPullUp)>> {
+	static constexpr bool value = Sim::fixedPullUp;
+};
+
+
+// Connect() returns ok. A port with a fixed pull-up cannot attach the bus itself, so it returns notSupported, and the bus is attached
+// all the same: the check is that the adapter reports itself connected (F1 port, Connect()).
 template<typename Sim>
 void ExpectConnected(Sim& sim) {
-	ResultStatus status = sim.Connect();
-	SIM_EXPECT(status == ResultStatus::ok || (status == ResultStatus::notSupported && sim.IsConnected()));
+	if constexpr (FixedPullUpTrait<Sim>::value) {
+		SIM_EXPECT_EQ(sim.Connect(), ResultStatus::notSupported);
+		SIM_EXPECT(sim.IsConnected());
+	} else {
+		SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	}
 }
 
 
-// Disconnect() returns ok, or notSupported on a board whose pull-up is a fixed resistor: the port cannot remove it, so the adapter
-// reports itself detached instead (F1 port, Disconnect()).
+// Disconnect() returns ok. A port with a fixed pull-up cannot remove it, so it returns notSupported and reports itself detached instead
+// (F1 port, Disconnect()).
 template<typename Sim>
 void ExpectDisconnected(Sim& sim) {
-	ResultStatus status = sim.Disconnect();
-	SIM_EXPECT(status == ResultStatus::ok || (status == ResultStatus::notSupported && !sim.IsConnected()));
+	if constexpr (FixedPullUpTrait<Sim>::value) {
+		SIM_EXPECT_EQ(sim.Disconnect(), ResultStatus::notSupported);
+		SIM_EXPECT(!sim.IsConnected());
+	} else {
+		SIM_EXPECT_EQ(sim.Disconnect(), ResultStatus::ok);
+	}
 }
 
 
