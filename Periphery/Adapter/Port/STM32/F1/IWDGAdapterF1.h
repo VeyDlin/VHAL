@@ -52,6 +52,14 @@ public:
 
 
 
+	// The independent watchdog cannot be stopped once it is started, so this returns notSupported. It calls no hook and leaves the
+	// state as it is, and the watchdog keeps running.
+	virtual ResultStatus Deinitialization() override {
+		return ResultStatus::notSupported;
+	}
+
+
+
 
 
 protected:
