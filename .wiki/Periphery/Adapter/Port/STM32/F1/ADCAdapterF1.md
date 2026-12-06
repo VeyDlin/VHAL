@@ -40,7 +40,7 @@ The F1 has no resolution setting, so the adapter always converts 12 bits. `SetPa
 
 The blocking read starts one software conversion when the regular trigger is software, then waits for each end of conversion with the adapter timeout (`SetTimeout()`). Each result is 12 bits in two bytes, low byte first. A read of `size` bytes gets `size / 2` results.
 
-The sequence of the regular group converts once per start, so a read asks for at most as many results as the group has ranks. A read that asks for more ends with `timeout`. With an external trigger the adapter does not start the conversion; the read waits for the trigger and times out if none comes.
+The sequence of the regular group converts once per start, so a read asks for at most as many results as the group has ranks. A read that asks for more ends with `timeout`. With an external trigger the read arms it (see [External regular trigger](#external-regular-trigger)): the read waits for a trigger event and times out if none comes.
 
 The first use enables the ADC and waits for `tSTAB`. The blocking read returns `busy` while an asynchronous read runs, and `invalidParameter` when the size is less than one result.
 
@@ -55,6 +55,15 @@ The DMA path exists only with `#define VHAL_STM32_F1_DMA`. Without it the adapte
 With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` reads the regular data register into the buffer with the DMA, and the end-of-conversion interrupt stays off. The DMA is checked first. `ADC1` takes the request of DMA1 channel 1, and `ADC3` the request of DMA2 channel 5 (RM0008 13.3.7, Tables 78 and 79). `ADC2` has no DMA request (RM0008 11.8), so a DMA set on it returns `notSupported`. The DMA must move peripheral-to-memory with a fixed peripheral address, and its item is a halfword.
 
 The F1 has no DDS bit and no overrun flag (RM0008 11.12.1 and 11.12.3). The request is CR2.DMA, set at each start, and a normal DMA clears it at its transfer complete, so the next start begins clean; a circular DMA keeps it. A complete transfer calls `onInterrupt(Irq::Conversion, 0)` once. A DMA error calls `onError(Error::Overrun)`, because the data did not reach memory. `AbortRegular()` stops the DMA and clears CR2.DMA.
+
+### External regular trigger
+
+The external regular trigger is EXTTRIG in CR2 (RM0008 11.12.3, bit 20: "0: Conversion on external event disabled"). The F1 converts on the rising edge of the event only (RM0008 11.7), so the adapter arms EXTTRIG with no edge field. The software trigger is started by SWSTART and is not changed by the reads below.
+
+- Armed when a read starts: the blocking read, the asynchronous read by interrupt and the asynchronous read by DMA each set EXTTRIG before they wait for the event.
+- Disarmed when the read is over: the blocking read on return, with or without a result; the interrupt read at its last conversion in single mode; the DMA read at its transfer complete in normal mode, or at a DMA error.
+- Stays armed until `AbortRegular()`: a circular DMA and a continuous read keep EXTTRIG set after their transfer or conversions, so the next event converts into the buffer.
+- Cleared by `AbortRegular()` and by `Deinitialization()`.
 
 ### Injected group
 

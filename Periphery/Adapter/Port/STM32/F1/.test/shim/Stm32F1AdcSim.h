@@ -389,6 +389,27 @@ inline void LL_ADC_REG_StartConversionExtTrig(ADC_TypeDef *ADCx, uint32 External
 }
 
 
+// A trigger event on the external source of the regular group (EXTSEL). RM0008 11.12.3, EXTTRIG: "0: Conversion on external event
+// disabled", so the event converts only while EXTTRIG and ADON are both set, and it then ends the conversion as a software start
+// does: the end-of-conversion flag is set and the result is in DR. An event while EXTTRIG is clear changes nothing and returns false.
+inline bool SimRegularTriggerEvent(ADC_TypeDef *ADCx, uint16 value) {
+	uint32 cr2 = static_cast<uint32>(ADCx->CR2);
+	if ((cr2 & (ADC_CR2_ADON | ADC_CR2_EXTTRIG)) != (ADC_CR2_ADON | ADC_CR2_EXTTRIG)) {
+		return false;
+	}
+
+	ADCx->SR |= ADC_SR_STRT | ADC_SR_EOS;
+	ADCx->DR = value & 0xFFFU;
+	return true;
+}
+
+
+// A scripted external event for a blocking read, which waits in the flag reads and cannot be called by the test. The event fires on
+// the simExternalEventAfterFlagReads-th end-of-conversion flag read of the instance, and 0 disables it.
+inline uint32 simExternalEventAfterFlagReads = 0;
+inline uint16 simExternalEventValue = 0;
+
+
 // The address the DMA reads for the regular data: the ADC_DR register (RM0008 11.12.14).
 inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *ADCx, uint32) {
 	return static_cast<uint32>(reinterpret_cast<uintptr_t>(&ADCx->DR));
@@ -473,6 +494,9 @@ inline uint32 LL_ADC_IsEnabledIT_AWD1(ADC_TypeDef *ADCx) { return (ADCx->CR1 & A
 // A flag read advances the tick (SimTick.h), since a wait loop reads the flag on every pass, so a wait ends by its timeout.
 inline uint32 LL_ADC_IsActiveFlag_EOS(ADC_TypeDef *ADCx) {
 	SimStepTick();
+	if (simExternalEventAfterFlagReads != 0U && --simExternalEventAfterFlagReads == 0U) {
+		SimRegularTriggerEvent(ADCx, simExternalEventValue);
+	}
 	return (ADCx->SR & ADC_SR_EOS) != 0 ? 1U : 0U;
 }
 
