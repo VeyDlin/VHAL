@@ -43,6 +43,10 @@ struct Parameters {
 
 Replace a callback while its interrupt may run with its setter: `SetOnAlarm(handler)`. See [Changing a callback while its interrupt may run](../../../IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 
+## Deinitialization
+
+`Deinitialization()` stops the timer, disables it and deletes it, in that order, as `esp_driver_gptimer/src/gptimer.c` requires: `gptimer_stop()` (no-op on an enabled timer), `gptimer_disable()` (needs the enabled state) and `gptimer_del_timer()` (needs the init state). A failing call returns `error` and keeps the handle, so a second call can finish the job. The clock, the pins and the interrupt setup stay with the BSP's `afterPeripheryDeinitialization`. Until the next successful `SetParameters()` every method that returns a status returns `noInit`. The destructor turns an initialized timer off.
+
 ## Usage Example
 
 ```cpp
