@@ -26,9 +26,21 @@ The state is kept in `IAdapter`. `peripheryState` is `notInitialized` at first, 
 
 Every operation of a contract that returns a status and is written in the contract header checks the state first and returns `noInit` when it is `deinitialized`. Operations that return `void`, `bool` or a number, such as GPIO `Set()` and `Reset()`, do not check, because they are hot paths. `SetParameters()` never refuses: it is how the adapter comes back. Getters and cached setters such as `GetParameters()` and `SetTimeout()` do not check either. A port that overrides a checked operation carries the same check in its override.
 
-A destructor calls `Deinitialization()` only when the state is `initialized`. A never-initialized adapter may have no instance handle to turn off.
+A destructor calls `Deinitialization()` only when the state is `initialized`. A never-initialized adapter may have no instance handle to turn off. GPIO is the exception: its destructor does nothing. The `AlternateInit` helpers configure pins through temporary GPIO adapters, and a pin's mode belongs to the pin, not to the object, so a GPIO pin is turned back only by an explicit `Deinitialization()`.
 
 An adapter never touches a resource that other users share: a clock enable bit, a reset bit, or an interrupt line used by another peripheral. Only the BSP knows who else uses them, so it turns them off in `afterPeripheryDeinitialization`. The library keeps no user counts.
+
+Some adapters turn off less than the whole block, or nothing. Each adapter's page has a "Deinitialization" section per port, with the details:
+- **GPIO** returns only its own pin to analog, never the whole port.
+- **DAC** turns off only its own channel.
+- **ADC** keeps the registers it shares with the other ADCs, such as the prescaler, the temperature sensor and the dual mode.
+- **RTC** stops its alarms and its wakeup timer, and keeps the calendar and the backup registers.
+- **Power** turns off only the voltage monitor and the wakeup pins it enabled itself.
+- **FLASH** locks its control register, and never touches the wait states or the caches.
+- **CAN** keeps the filter banks and the FDCAN message RAM that the other instances share.
+- **A watchdog** cannot be stopped once it runs, so IWDG returns `notSupported` with no hook. On ESP32 it releases only the task it subscribed.
+- **ESP32** adapters delete the ESP-IDF driver objects they created, and never a shared one: the GPIO ISR service, the LEDC fade service and timers, a bus they did not create, the default event loop, lwIP or NVS.
+- **A locked block** (COMP or OPAMP with its lock bit set) returns `error`.
 
 ## Callbacks
 
