@@ -14,8 +14,34 @@
 #define TIM_CR1_ARPE         (1U << 7)
 #define TIM_CR1_CKD          (3U << 8)
 #define TIM_EGR_UG           (1U << 0)
-#define TIM_BDTR_MOE         (1U << 15)
 #define TIM_SMCR_MSM         (1U << 7)
+
+// BDTR bits, with the names and positions of the G0 device headers (RM0444 section 21.4.20 for TIM1, 25.5.16 and 25.6.14 for
+// TIM15 to TIM17). Bits 25:24 and 20:23 are break 2 and the break 2 filter, which only TIM1 has.
+#define TIM_BDTR_DTG_Pos     0U
+#define TIM_BDTR_DTG_Msk     (0xFFU << TIM_BDTR_DTG_Pos)
+#define TIM_BDTR_DTG         TIM_BDTR_DTG_Msk
+#define TIM_BDTR_LOCK_Pos    8U
+#define TIM_BDTR_LOCK_Msk    (3U << TIM_BDTR_LOCK_Pos)
+#define TIM_BDTR_LOCK        TIM_BDTR_LOCK_Msk
+#define TIM_BDTR_OSSI        (1U << 10)
+#define TIM_BDTR_OSSR        (1U << 11)
+#define TIM_BDTR_BKE         (1U << 12)
+#define TIM_BDTR_BKP         (1U << 13)
+#define TIM_BDTR_AOE         (1U << 14)
+#define TIM_BDTR_MOE         (1U << 15)
+#define TIM_BDTR_BKF_Pos     16U
+#define TIM_BDTR_BKF_Msk     (0xFU << TIM_BDTR_BKF_Pos)
+#define TIM_BDTR_BKF         TIM_BDTR_BKF_Msk
+#define TIM_BDTR_BK2F_Pos    20U
+#define TIM_BDTR_BK2F_Msk    (0xFU << TIM_BDTR_BK2F_Pos)
+#define TIM_BDTR_BK2F        TIM_BDTR_BK2F_Msk
+#define TIM_BDTR_BK2E        (1U << 24)
+#define TIM_BDTR_BK2P        (1U << 25)
+#define TIM_BDTR_BKDSRM      (1U << 26)
+#define TIM_BDTR_BK2DSRM     (1U << 27)
+#define TIM_BDTR_BKBID       (1U << 28)
+#define TIM_BDTR_BK2BID      (1U << 29)
 
 // DIER interrupt enables.
 #define TIM_DIER_UIE         (1U << 0)
@@ -219,9 +245,15 @@ inline TIM_TypeDef simTim17;
 #define TIM17 (&simTim17)
 
 #define LL_TIM_ReadReg(TIMx, REG) ((TIMx)->REG)
+#define LL_TIM_WriteReg(TIMx, REG, VALUE) SimTimWriteRegister((TIMx), &TIM_TypeDef::REG, (VALUE))
 #define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
 #define IS_TIM_CLOCK_DIVISION_INSTANCE(TIMx) ((TIMx) != nullptr)
 #define IS_TIM_TRGO2_INSTANCE(TIMx) ((TIMx) == TIM1)
+
+// The break instances follow the G071 and G0B1 device headers, where TIM15 has a break. The G031 header has no TIM15, so the
+// macro gives the same answer for the timers it does have. Break 2 is on TIM1 only.
+#define IS_TIM_BREAK_INSTANCE(TIMx) (((TIMx) == TIM1) || ((TIMx) == TIM15) || ((TIMx) == TIM16) || ((TIMx) == TIM17))
+#define IS_TIM_BKIN2_INSTANCE(TIMx) ((TIMx) == TIM1)
 
 
 // The channel index: 0 for channel 1 up to 3 for channel 4.
@@ -264,24 +296,91 @@ inline ErrorStatus LL_TIM_Init(TIM_TypeDef *tim, LL_TIM_InitTypeDef *init) {
 inline std::vector<const TIM_TypeDef *> simDeInitCalls;
 inline uint32 simDeInitDierAtReset = 0;
 inline uint32 simDeInitCr1AtReset = 0;
+inline uint32 simDeInitBdtrAtReset = 0;
 
 
 inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *tim) {
 	simDeInitCalls.push_back(tim);
 	simDeInitDierAtReset = tim->DIER;
 	simDeInitCr1AtReset = tim->CR1;
+	simDeInitBdtrAtReset = tim->BDTR;
 	*const_cast<TIM_TypeDef *>(tim) = TIM_TypeDef();
 	return SUCCESS;
 }
 
+
+// The instances whose BDTR has been written since the last MCU reset. A test clears it to model that reset. LL_TIM_DeInit() does not
+// clear it, because RM0444 section 21.4.20 says the LOCK bits can be written only once after an MCU reset.
+inline std::vector<const TIM_TypeDef *> simTimBdtrWrittenInstances;
+
+
+inline bool SimTimBdtrWritten(const TIM_TypeDef *TIMx) {
+	for(const TIM_TypeDef *written : simTimBdtrWrittenInstances) {
+		if(written == TIMx) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+// The BDTR bits that the LOCK level in the register freezes, as RM0444 section 21.4.20 (TIM1) and sections 25.5.16 and 25.6.14 (TIM15
+// to TIM17) list them. Level 1 freezes DTG, BKE, BKP, AOE, BK2E, BK2P, BKF and BK2F. Level 2 adds OSSI and OSSR. Level 3 adds no BDTR
+// bit. The LOCK bits are frozen once BDTR has been written, and MOE is not frozen at any level.
+inline uint32 SimTimBdtrFrozenBits(uint32 word, bool written) {
+	uint32 level = (word & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
+	uint32 frozen = 0U;
+
+	if(written || level != 0U) {
+		frozen |= TIM_BDTR_LOCK;
+	}
+
+	if(level >= 1U) {
+		frozen |= TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE | TIM_BDTR_BK2E | TIM_BDTR_BK2P | TIM_BDTR_BKF |
+			TIM_BDTR_BK2F;
+	}
+
+	if(level >= 2U) {
+		frozen |= TIM_BDTR_OSSI | TIM_BDTR_OSSR;
+	}
+
+	return frozen;
+}
+
+
+// One write of BDTR: the frozen bits keep the register's value, and the other bits take the written value.
+inline void SimTimWriteBdtr(TIM_TypeDef *TIMx, uint32 value) {
+	bool written = SimTimBdtrWritten(TIMx);
+	uint32 frozen = SimTimBdtrFrozenBits(TIMx->BDTR, written);
+	TIMx->BDTR = (value & ~frozen) | (TIMx->BDTR & frozen);
+
+	if(!written) {
+		simTimBdtrWrittenInstances.push_back(TIMx);
+	}
+}
+
+
+// LL_TIM_WriteReg() for every register. Only BDTR has the LOCK model.
+inline void SimTimWriteRegister(TIM_TypeDef *TIMx, uint32 TIM_TypeDef::*member, uint32 value) {
+	if(member == &TIM_TypeDef::BDTR) {
+		SimTimWriteBdtr(TIMx, value);
+		return;
+	}
+
+	TIMx->*member = value;
+}
+
+
 inline void LL_TIM_SetPrescaler(TIM_TypeDef *tim, uint32 prescaler) { tim->PSC = prescaler; }
 inline void LL_TIM_SetAutoReload(TIM_TypeDef *tim, uint32 period) { tim->ARR = period; }
 inline void LL_TIM_SetClockDivision(TIM_TypeDef *tim, uint32 division) { tim->CR1 = (tim->CR1 & ~TIM_CR1_CKD) | division; }
+inline uint32 LL_TIM_GetClockDivision(const TIM_TypeDef *tim) { return tim->CR1 & TIM_CR1_CKD; }
 inline void LL_TIM_EnableCounter(TIM_TypeDef *tim) { tim->CR1 |= TIM_CR1_CEN; }
 inline void LL_TIM_DisableCounter(TIM_TypeDef *tim) { tim->CR1 &= ~TIM_CR1_CEN; }
 inline void LL_TIM_DisableARRPreload(TIM_TypeDef *tim) { tim->CR1 &= ~TIM_CR1_ARPE; }
 inline void LL_TIM_GenerateEvent_UPDATE(TIM_TypeDef *tim) { tim->EGR |= TIM_EGR_UG; }
-inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *tim) { tim->BDTR |= TIM_BDTR_MOE; }
+inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *tim) { SimTimWriteBdtr(tim, tim->BDTR | TIM_BDTR_MOE); }
+inline void LL_TIM_DisableAllOutputs(TIM_TypeDef *tim) { SimTimWriteBdtr(tim, tim->BDTR & ~TIM_BDTR_MOE); }
 inline void LL_TIM_DisableMasterSlaveMode(TIM_TypeDef *tim) { tim->SMCR &= ~TIM_SMCR_MSM; }
 
 inline void LL_TIM_SetTriggerOutput(TIM_TypeDef *tim, uint32 trigger) {
