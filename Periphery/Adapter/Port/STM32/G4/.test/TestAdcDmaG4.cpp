@@ -43,6 +43,8 @@ void ResetCase() {
 	simDma1 = DMA_TypeDef();
 	simDma2 = DMA_TypeDef();
 	simConversionCompletes = true;
+	simStopCompletes = true;
+	simRegularStops = 0;
 }
 
 
@@ -210,7 +212,7 @@ void TestRegularDmaRequestModeFollowsCircularMode() {
 
 
 // After a normal DMA read has completed, the ADC's request is off for a synchronous read: DMAEN is clear when the conversion starts,
-// because the one-shot DMA froze ADC_DR (RM0440 section 21.4.26). The request is restored when the read returns.
+// because the one-shot DMA froze ADC_DR (RM0440 section 21.4.26). The read does not restore the request afterwards.
 void TestSynchronousReadAfterDmaRunsWithRequestOff() {
 	ResetCase();
 	DMAAdapterG4 dma(DMA1, 1);
@@ -230,7 +232,126 @@ void TestSynchronousReadAfterDmaRunsWithRequestOff() {
 	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::ok);
 	EXPECT(simDmaModeAtStart == 0U);
 	EXPECT(sample[0] == 0x0ABC);
+	EXPECT((simAdc1.CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) == 0U);
+}
+
+
+
+// A continuous ADC keeps ADSTART set after a one-shot DMA read. The synchronous read stops that conversion (ADSTP, RM0440 section
+// 21.4.17) before it clears the request, because the hardware ignores a write of DMAEN while ADSTART = 1 (RM0440 section 21.7.4).
+void TestSynchronousReadAfterContinuousDmaStopsFirst() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+	EXPECT(adapter.State() == ResultStatus::ready);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+
+	simAdc1.DR = 0x0ABC;
+	uint16 sample[1] = { 0 };
+	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::ok);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(simDmaModeAtStart == 0U);
+	EXPECT(sample[0] == 0x0ABC);
+}
+
+
+
+// The interrupt-driven read clears the request too, after a stop of the running conversion (RM0440 sections 21.4.17 and 21.7.4).
+void TestInterruptReadClearsRequestAfterDma() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+
+	adapter.SetDMA(nullptr);
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(simDmaModeAtStart == 0U);
+	EXPECT((simAdc1.CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) == 0U);
+	EXPECT((simAdc1.IER & ADC_IER_EOCIE) != 0U);
+}
+
+
+
+// A stop that does not complete within the timeout ends the read with timeout. The DMA request is not written in that case.
+void TestSynchronousReadStopTimesOutAndKeepsRequest() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+
+	simStopCompletes = false;
+	adapter.SetTimeout(20);
+	uint16 sample[1] = { 0 };
+	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::timeout);
+	EXPECT(adapter.State() == ResultStatus::ready);
 	EXPECT((simAdc1.CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) == ADC_CFGR_DMAEN);
+}
+
+
+
+// AbortRegular stops the running conversion before it clears the request, so the clear takes effect.
+void TestAbortRegularStopsRunningConversionBeforeClearing() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+
+	adapter.AbortRegular();
+	EXPECT(simRegularStops == 1U);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((simAdc1.CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) == 0U);
+}
+
+
+
+// A DMA read after a synchronous read, which left a conversion running, sets the request for the DMA: the stop comes first.
+void TestDmaReadAfterSynchronousReadSetsRequest() {
+	ResetCase();
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	EXPECT(ConfigureSoftwareGroup(adapter) == ResultStatus::ok);
+	uint16 sample[1] = { 0 };
+	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::ok);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDMA(&dma);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT(simDmaModeAtStart == ADC_CFGR_DMAEN);
+	EXPECT(simRegularStops == 1U);
 }
 
 
@@ -423,6 +544,11 @@ int main() {
 	TestRegularDmaSixBitStartsOneByteEachSample();
 	TestRegularDmaRequestModeFollowsCircularMode();
 	TestSynchronousReadAfterDmaRunsWithRequestOff();
+	TestSynchronousReadAfterContinuousDmaStopsFirst();
+	TestInterruptReadClearsRequestAfterDma();
+	TestSynchronousReadStopTimesOutAndKeepsRequest();
+	TestAbortRegularStopsRunningConversionBeforeClearing();
+	TestDmaReadAfterSynchronousReadSetsRequest();
 	TestRegularDmaRefusalsStartNothingAndStayReady();
 	TestRegularDmaRefusesAPointerThatIsNoInstance();
 	TestRegularDmaAcceptsEachInstanceWithItsRequest();

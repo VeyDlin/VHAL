@@ -78,6 +78,7 @@ inline ADC_TypeDef simAdc5;
 #define ADC_IER_AWD3IE   (1U << 9)
 #define ADC_CR_ADEN      (1U << 0)
 #define ADC_CR_ADSTART   (1U << 2)
+#define ADC_CR_ADSTP     (1U << 4)   // RM0440 section 21.7.3: stop of the regular conversion.
 #define ADC_CFGR_EXTEN_0   (1U << 10)
 #define ADC_CFGR_EXTEN_Msk (3U << 10)
 // The regular DMA request: DMAEN (bit 0) enables it, and DMACFG (bit 1) selects circular mode. RM0440 section 21.7.4.
@@ -316,11 +317,33 @@ inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
 }
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR & ADC_CFGR_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
 inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR = (adc->CFGR & ~ADC_CFGR_EXTEN_Msk) | edge; }
-inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *) { return 0; }
+// ADSTP (RM0440 section 21.4.17) stops the regular conversion, and the hardware clears ADSTP and ADSTART when that is done. A test
+// turns simStopCompletes off to keep the stop from finishing. Each stop command is counted.
+inline bool simStopCompletes = true;
+inline uint32 simRegularStops = 0;
+
+inline void LL_ADC_REG_StopConversion(ADC_TypeDef *adc) {
+	simRegularStops++;
+	adc->CR |= ADC_CR_ADSTP;
+	if (simStopCompletes) {
+		adc->CR &= ~(ADC_CR_ADSTART | ADC_CR_ADSTP);
+	}
+}
+
+// Polling ADSTART advances the simulated clock, so a bounded wait for the stop can time out, as the flag polls do.
+inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->CR & ADC_CR_ADSTART) != 0 ? 1U : 0U;
+}
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 
 // The DMA request mode, written to DMAEN and DMACFG (RM0440 section 21.7.4). NONE clears both.
+// The hardware ignores a write of DMACFG and DMAEN while ADSTART is set (RM0440 section 21.7.4), so the model drops it too.
 inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {
+	if ((adc->CR & ADC_CR_ADSTART) != 0U) {
+		return;
+	}
+
 	adc->CFGR = (adc->CFGR & ~(ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) | transfer;
 }
 inline uint32 LL_ADC_REG_GetDMATransfer(ADC_TypeDef *adc) { return adc->CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG); }
