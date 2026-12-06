@@ -52,7 +52,7 @@ struct Parameters {
 |--------|--------|-------------|
 | `Write(DataType data)` | `ResultStatus` | Write a single value (auto CS) |
 | `WriteArray(DataType* buffer, uint32 size)` | `ResultStatus` | Write an array (auto CS) |
-| `Read(uint32 size)` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
+| `Read()` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
 | `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array (auto CS; clocks 0xFF on MOSI) |
 | `WriteRead(DataType data)` | `Result<DataType>` | Full-duplex single value (auto CS) |
 | `WriteReadArray(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Full-duplex array (auto CS) |
@@ -69,6 +69,8 @@ A read clocks the bus with MOSI held high: every byte received is accompanied by
 | `ReadArrayAsync(DataType* buffer, uint32 size)` | `ResultStatus` | Non-blocking array read |
 | `WriteReadAsync(DataType* tx, DataType* rx)` | `ResultStatus` | Non-blocking full-duplex |
 | `WriteReadArrayAsync(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Non-blocking full-duplex array |
+
+The asynchronous array calls take at most `SPIAdapter<HandleType>::maxCountedTransferSize` bytes, which is 65535. The ports that run them on interrupts or DMA count the transfer in 16 bits, and the DMA counter is 16 bits too. A longer transfer returns `outOfRange` before anything is started: no chip select, no interrupt enable and no DMA start. The caller splits a longer transfer into several calls, one after another, each waiting for the previous one to finish. The synchronous calls (`WriteArray`, `ReadArray`, `WriteReadArray`) of the STM32 F1, F4 and ENS ports also refuse a longer transfer with `outOfRange`, before the chip select is asserted, and the caller splits it the same way. The ESP32, G0 and G4 synchronous calls take any size.
 
 ### Background Byte Write (generic)
 

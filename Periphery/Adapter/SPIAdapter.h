@@ -21,6 +21,12 @@ public:
 	enum class Error { None, Overrun, ModeFault, FrameFormat };
 
 
+	// The ports' 16-bit transfer counter and the 16-bit DMA counter (DMA_SxNDT_Msk, DMA_CNDTR_NDT_Msk) hold at most this
+	// many bytes, not items: a call compares its item count times sizeof(DataType) with it. The asynchronous calls refuse
+	// a longer transfer with outOfRange before anything starts. The caller splits it into several calls.
+	static constexpr uint32 maxCountedTransferSize = 0xFFFFU;
+
+
 	struct Parameters {
 		Mode mode = Mode::Master;
 		Direction direction = Direction::TxRx;
@@ -121,6 +127,11 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(sizeof(DataType)) * size);
+		if(sizeStatus != ResultStatus::ok) {
+			return sizeStatus;
+		}
+
 		ChipSelect(true);
 		auto status = WriteByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 		ChipSelect(false);
@@ -147,14 +158,14 @@ public:
 	// A read clocks the bus with MOSI held high: every byte received is accompanied by 0xFF on MOSI, because a master
 	// receives only while it clocks. A device that watches MOSI while it answers needs that level.
 	template <typename DataType>
-	inline Result<DataType> Read(uint32 size = 1) {
+	inline Result<DataType> Read() {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
 		DataType data;
 		ChipSelect(true);
-		auto status = ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType) * size);
+		auto status = ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 		ChipSelect(false);
 		return Result<DataType>::Capture(status, data);
 	}
@@ -168,6 +179,11 @@ public:
 	inline ResultStatus ReadArray(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(sizeof(DataType)) * size);
+		if(sizeStatus != ResultStatus::ok) {
+			return sizeStatus;
 		}
 
 		ChipSelect(true);
@@ -201,6 +217,11 @@ public:
 	inline ResultStatus WriteReadArray(DataType *txBuffer, DataType *rxBuffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(sizeof(DataType)) * size);
+		if(sizeStatus != ResultStatus::ok) {
+			return sizeStatus;
 		}
 
 		ChipSelect(true);
@@ -237,6 +258,10 @@ public:
 	inline ResultStatus WriteArrayAsync(DataType* buffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if(size > maxCountedTransferSize / sizeof(DataType)) {
+			return ResultStatus::outOfRange;
 		}
 
 		ChipSelect(true);
@@ -280,6 +305,10 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		if(size > maxCountedTransferSize / sizeof(DataType)) {
+			return ResultStatus::outOfRange;
+		}
+
 		ChipSelect(true);
 		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
@@ -306,6 +335,10 @@ public:
 	inline ResultStatus WriteReadArrayAsync(DataType *txBuffer, DataType *rxBuffer, uint32 size) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
+		}
+
+		if(size > maxCountedTransferSize / sizeof(DataType)) {
+			return ResultStatus::outOfRange;
 		}
 
 		ChipSelect(true);
@@ -527,6 +560,13 @@ protected:
 
 	virtual ResultStatus StopContinuousAsyncTxMode() {
 		return ResultStatus::notSupported;
+	}
+
+
+	// Checks a synchronous transfer, given in bytes, before its chip select is asserted. Returns outOfRange when the port cannot count that many
+	// bytes. The default accepts every size, as the ESP32 chunks its synchronous transfers.
+	virtual ResultStatus CheckSynchronousSize(uint64) {
+		return ResultStatus::ok;
 	}
 
 
