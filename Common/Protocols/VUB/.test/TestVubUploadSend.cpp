@@ -58,11 +58,13 @@ using UploadCommands = VUB::CommandSet<+[]() {
 
 inline std::size_t uploadFinalCalls = 0;
 inline ResultStatus uploadFinalResult = ResultStatus::notAvailable;
+inline bool uploadFinalDataChanged = false;
 
 
 void OnUploadFinal(const VUB::Final<UploadStatus, VUB::NoBody>& reply) {
 	uploadFinalCalls++;
 	uploadFinalResult = reply.result;
+	uploadFinalDataChanged = reply.DataChanged();
 }
 
 
@@ -410,6 +412,36 @@ void TestLostFinalEndsWithTimeout() {
 }
 
 
+// The source's tag changes after the first part went out: the next UPLOAD ASK carries the old tag, so the request ends with invalidData at once,
+// and its final says the data changed.
+void TestSourceTagChangeEndsWithDataChanged() {
+	UploadLog log{};
+	Outbox outbox(&log, &RecordUpload, nullptr, nullptr);
+	UploadLayer layer{};
+	UploadLayer::Handle handle(layer, outbox);
+	handle.SetSession(21);
+	UploadSource source{};
+	uploadFinalCalls = 0;
+	uploadFinalDataChanged = false;
+	SIM_EXPECT(SendUpload(handle, source, 7).IsOk());
+	const UploadSession session = UploadIdentity(log);
+
+	SIM_EXPECT(TakeUploadAsk(layer, session, 0, 0, 1, 1));
+	std::array<uint8, 64> out{};
+	std::size_t length = 0;
+	SIM_EXPECT(NextBulk(layer, out, length));
+	SIM_EXPECT(out[0] == RequestWire::KindUploadPart && out[4] == 0);
+
+	source.tag = 0x5B;
+	SIM_EXPECT(TakeUploadAsk(layer, session, 0, 1, 1, 1));
+	layer.Process(1000, outbox);
+
+	SIM_EXPECT(uploadFinalCalls == 1);
+	SIM_EXPECT(uploadFinalResult == ResultStatus::invalidData);
+	SIM_EXPECT(uploadFinalDataChanged);
+}
+
+
 // A layer with one transfer refuses a second upload while the first runs (busy), and a source larger than the largest transfer is refused
 // with invalidParameter, before any request is sent.
 void TestRefusals() {
@@ -479,6 +511,7 @@ int main() {
 	TestFinalFreesTheSource();
 	TestLostFinalEndsWithTimeout();
 	TestSourceErrorCancelsTheRequest();
+	TestSourceTagChangeEndsWithDataChanged();
 	TestRefusals();
 	return SimFinish("TestVubUploadSend");
 }
