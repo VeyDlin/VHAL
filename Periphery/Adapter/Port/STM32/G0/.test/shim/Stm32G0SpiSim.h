@@ -86,6 +86,8 @@ struct SPI_TypeDef {
 	uint32 CR2 = 0;
 	uint32 SR = 0;
 	uint32 DR = 0;
+	uint32 I2SCFG = 0;
+	uint32 I2SPR = 0;
 };
 
 
