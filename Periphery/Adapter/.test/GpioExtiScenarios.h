@@ -184,6 +184,26 @@ void OtherLinesOnSharedVectorAreUntouched() {
 
 
 template<typename Port>
+void PortBLineIsServed() {
+	// A pin of port B on line 1: the EXTI source of the line must select port B, and the edge pending on the line must reach
+	// the handler of that pin. Both are checked, because a port that maps B to another port's source is consistent with itself.
+	ResetModel();
+	ExtiProbe<Port> gpio(GPIOB, 1);
+	gpio.onInterrupt = [](bool) {
+		handlerCalls++;
+	};
+	ConfigureInterrupt(gpio);
+
+	GPIO_EXTI_CHECK(simExti.source[1] == static_cast<uint32>(GpioExtiVocabulary::Port::B));
+	simExti.rpr = 2;
+	int entries = RunVector(gpio, 2, 100);
+	GPIO_EXTI_CHECK(entries == 1);
+	GPIO_EXTI_CHECK(handlerCalls == 1);
+	GPIO_EXTI_CHECK(PendingBits() == 0);
+}
+
+
+template<typename Port>
 int RunGpioExtiScenarios(const char *name) {
 	currentPort = name;
 	failures = 0;
@@ -194,6 +214,7 @@ int RunGpioExtiScenarios(const char *name) {
 	EventModeKeepsPending<Port>();
 	UnmaskedPendingLeftByModeIsCleared<Port>();
 	OtherLinesOnSharedVectorAreUntouched<Port>();
+	PortBLineIsServed<Port>();
 
 	if (failures != 0) {
 		std::fprintf(stderr, "TestGpioExti%s: %d check(s) failed\n", name, failures);
