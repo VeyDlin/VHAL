@@ -1,6 +1,5 @@
 #include <VHAL.h>
 #include <Stm32F4AdcSim.h>
-#include <Stm32F4DmaSim.h>
 #include <Adapter/Port/STM32/F4/ADCAdapterF4.h>
 #include <cstdio>
 #include <span>

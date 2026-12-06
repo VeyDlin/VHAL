@@ -4,13 +4,19 @@
 #include <Utilities/Time/Ticks.h>
 #include <cstdint>
 #include <span>
-#include "DMAAdapterF4.h"
+#if defined(VHAL_STM32_F4_DMA)
+	#include "DMAAdapterF4.h"
+#endif
 
 
 using AADC = class ADCAdapterF4;
 
 
+#if defined(VHAL_STM32_F4_DMA)
 class ADCAdapterF4: public ADCAdapter<ADC_TypeDef, ADMA> {
+#else
+class ADCAdapterF4: public ADCAdapter<ADC_TypeDef> {
+#endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
@@ -54,6 +60,7 @@ public:
 	}
 
 
+#if defined(VHAL_STM32_F4_DMA)
 	// The DMA of the regular group. Its transfer-complete handler ends the read as the end of the sequence does in the interrupt
 	// path. A normal transfer is complete at its last request, and with DDS cleared no request follows it, which avoids an overrun
 	// (RM0090 13.8.1). The overrun interrupt is turned off there, as the interrupt path does at the end of a single read. A circular
@@ -75,6 +82,7 @@ public:
 			});
 		}
 	}
+#endif
 
 
 	virtual inline void IrqHandler() override {
@@ -86,10 +94,12 @@ public:
 
 
 	virtual void AbortRegular() override {
+#if defined(VHAL_STM32_F4_DMA)
 		if (dma != nullptr) {
 			dma->Stop();
 			adcHandle->CR2 &= ~ADC_CR2_DMA;
 		}
+#endif
 		LL_ADC_DisableIT_EOCS(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -580,7 +590,8 @@ protected:
 
 
 
-	// With a DMA set, the DMA reads the regular data register into the buffer, and the conversion ends with its last request.
+	// With VHAL_STM32_F4_DMA defined and a DMA set, the DMA reads the regular data register into the buffer, and the conversion ends
+	// with its last request.
 	// The DMA is checked before the ADC is enabled or any register is written, so a refusal starts nothing.
 	virtual ResultStatus ReadByteArrayAsync(uint8 *buffer, uint16 size) override {
 		// A size below one result would make dataNeed zero, and the first conversion would then write past the buffer.
@@ -592,12 +603,14 @@ protected:
 			return ResultStatus::busy;
 		}
 
+#if defined(VHAL_STM32_F4_DMA)
 		if (dma != nullptr) {
 			ResultStatus dmaStatus = CheckDma();
 			if (dmaStatus != ResultStatus::ok) {
 				return dmaStatus;
 			}
 		}
+#endif
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
@@ -618,6 +631,7 @@ protected:
 		LL_ADC_ClearFlag_EOCS(adcHandle);
 		LL_ADC_ClearFlag_OVR(adcHandle);
 
+#if defined(VHAL_STM32_F4_DMA)
 		if (dma != nullptr) {
 			// The count is in bytes. The stream divides it by its item width, which CheckDma() matched to the resolution, so a 6 or
 			// 8-bit result fills one byte.
@@ -650,6 +664,7 @@ protected:
 
 			return ResultStatus::ok;
 		}
+#endif
 
 		LL_ADC_EnableIT_EOCS(adcHandle);
 		LL_ADC_EnableIT_OVR(adcHandle);
@@ -728,6 +743,7 @@ private:
 
 
 
+#if defined(VHAL_STM32_F4_DMA)
 	// The request of this instance and the two DMA2 streams that carry it (RM0090 Table 44): ADC1 on channel 0 of streams 0 and 4,
 	// ADC2 on channel 1 of streams 2 and 3, ADC3 on channel 2 of streams 0 and 1. RM0383 Table 28 (F411) lists ADC1 alone, so the
 	// instances the device header does not define have no route.
@@ -788,6 +804,7 @@ private:
 		ADMA::DataWidth width = (GetResolutionByte() == 1) ? ADMA::DataWidth::B8 : ADMA::DataWidth::B16;
 		return dma->CheckPeripheral(request, ADMA::Direction::PeripheralToMemory, width);
 	}
+#endif
 
 
 

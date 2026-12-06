@@ -71,4 +71,4 @@ The BSP's `afterPeripheryDeinitialization` turns off the ADC clock and sets the 
 - Sampling event: `SetSamplingEvent()` returns `notSupported`. The F4 has no end-of-sampling flag or interrupt (RM0383 section 11.12.1 lists the ADC_SR bits, and Table 44 lists the interrupts). `AbortSampling()` does nothing.
 - Configuration-ready interrupt: `AbortConfigurationReady()` does nothing.
 
-The asynchronous read uses the DMA when one is set with `SetDMA()`, and is interrupt-driven otherwise. The DMA rules are in [ADCAdapter](../../../ADCAdapter.md).
+The asynchronous read uses the DMA when one is set with `SetDMA()`, and is interrupt-driven otherwise. The DMA path exists only with `#define VHAL_STM32_F4_DMA`; without it the adapter has no `SetDMA()` override and no DMA code. The DMA rules are in [ADCAdapter](../../../ADCAdapter.md).
