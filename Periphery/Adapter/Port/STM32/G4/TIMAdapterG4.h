@@ -850,9 +850,11 @@ protected:
 		LL_TIM_WriteReg(timHandle, BDTR, newWord);
 
 		// Any write of BDTR can set LOCK, including the MOE write of OutputCompareInitialization, and whether the register keeps a
-		// LOCK is known only after the write. So the register is read back, and every bit but MOE must match, because a break
-		// clears MOE on its own.
-		if(((LL_TIM_ReadReg(timHandle, BDTR) ^ newWord) & ~TIM_BDTR_MOE) != 0U) {
+		// LOCK is known only after the write. So the register is read back, and every bit must match but these: MOE, which a break
+		// clears on its own, and BKE, BKP, BK2E and BK2P, which take one APB clock cycle to become effective and may read back
+		// stale right after the write (RM0440 section 29.6.20, the notes on these bits).
+		constexpr uint32 uncheckedBits = TIM_BDTR_MOE | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_BK2E | TIM_BDTR_BK2P;
+		if(((LL_TIM_ReadReg(timHandle, BDTR) ^ newWord) & ~uncheckedBits) != 0U) {
 			return ResultStatus::error;
 		}
 
