@@ -474,9 +474,11 @@ protected:
 
 		LL_TIM_WriteReg(timHandle, BDTR, newWord);
 
-		// Every field this call wrote is read back, except MOE, which a break clears. A lock that an earlier write froze keeps its
-		// old value, so a lock asked for after an unlocked write reads back different and returns error.
-		uint32 writtenBits = TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE | TIM_BDTR_OSSI | TIM_BDTR_OSSR | TIM_BDTR_LOCK;
+		// Every field this call wrote is read back, except three. MOE is left out: a break clears it, and RM0090 section 17.3.12
+		// (RM0383 section 12.3.12) says MOE needs a delay before it reads back. BKE and BKP are left out: RM0090 section 17.4.18 and
+		// RM0383 section 12.4.18 say a write to each takes a delay of 1 APB clock cycle to become effective, so the old value can
+		// still be read. A lock that an earlier write froze keeps its old value, and the LOCK, DTG, AOE, OSSI and OSSR bits show it.
+		uint32 writtenBits = TIM_BDTR_DTG | TIM_BDTR_AOE | TIM_BDTR_OSSI | TIM_BDTR_OSSR | TIM_BDTR_LOCK;
 		if(((LL_TIM_ReadReg(timHandle, BDTR) ^ newWord) & writtenBits) != 0U) {
 			return ResultStatus::error;
 		}
