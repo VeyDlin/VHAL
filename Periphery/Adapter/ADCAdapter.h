@@ -130,12 +130,20 @@ public:
 
 	template <typename DataType>
 	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ReadByteArray(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
 	}
 
 
 	template <typename DataType>
 	inline Result<DataType> Read() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		DataType data;
 		return Result<DataType>::Capture(
 			ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType)), data
@@ -154,12 +162,20 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), static_cast<uint16>(sizeof(DataType) * size));
 	}
 
 
 	template <typename DataType>
 	inline ResultStatus ReadAsync(DataType &data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ReadByteArrayAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
@@ -170,12 +186,21 @@ public:
 public:
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
 
 	virtual ResultStatus ConfigRegularGroup(RegularParameters val, const std::initializer_list<RegularChannel>& regularGroup) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		regularParameters = val;
 		auto regular = RegularInitialization(static_cast<uint8>(regularGroup.size()));
 		if(regular != ResultStatus::ok) {
@@ -198,6 +223,10 @@ public:
 
 
 	virtual ResultStatus ConfigInjectedGroup(const std::initializer_list<InjecteChannel>& injectedGroup) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 rank = 1;
 		for(auto &channel : injectedGroup) {
 			auto status = SetInjectedChannel(channel, rank++);
@@ -211,6 +240,10 @@ public:
 
 
 	virtual ResultStatus ConfigInjectedGroup(InjectedParameters val, const std::initializer_list<InjecteChannel>& injectedGroup) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		injectedParameters = val;
 		return ConfigInjectedGroup(injectedGroup);
 	}
@@ -219,12 +252,20 @@ public:
 	// Starts the injected group. A software trigger starts a conversion now. An external trigger is armed, and the
 	// conversion starts on its event. The end-of-sequence interrupt is enabled and calls onInterrupt(Irq::Injected, 0).
 	virtual ResultStatus StartInjected() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Reads the result of injected rank 1 to 4. The rank is the position of the channel in the injected group.
 	virtual Result<uint16> ReadInjected(uint8) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return { ResultStatus::notSupported };
 	}
 
@@ -232,6 +273,10 @@ public:
 	// Starts the injected group, waits for its end within the timeout, then copies the result of each rank into out.
 	// out must hold at least as many results as the group has channels.
 	virtual ResultStatus ReadInjectedGroup(std::span<uint16>) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -239,18 +284,30 @@ public:
 	// Sets the thresholds and the channels of one analog watchdog, clears its flag, and enables it and its interrupt. The
 	// interrupt calls onInterrupt(Irq::Watchdog, number).
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Disables one analog watchdog and its interrupt.
 	virtual ResultStatus DisableWatchdog(uint8) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Enables or disables the end-of-sampling interrupt. The interrupt calls onInterrupt(Irq::Sampling, 0).
 	virtual ResultStatus SetSamplingEvent(bool) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 

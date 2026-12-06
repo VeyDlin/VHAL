@@ -22,6 +22,12 @@ When an adapter's `SetParameters()` is called, the following sequence runs:
 
 After a successful `Deinitialization()`, every operation of the adapter returns `noInit` until the next successful `SetParameters()`. The base class returns `notSupported`, so an adapter whose port has not done its part says so.
 
+The state is kept in `IAdapter`. `peripheryState` is `notInitialized` at first, `initialized` after a successful `SetParameters()`, and `deinitialized` after the port's part of `Deinitialization()` succeeds. The port sets `deinitialized` before `AfterDeinitialization()` runs, so a failing after-hook does not undo it. Only a deinitialized adapter refuses: before the first `SetParameters()` every operation behaves as before, so a user who never calls `Deinitialization()` sees no change.
+
+Every operation of a contract that returns a status and is written in the contract header checks the state first and returns `noInit` when it is `deinitialized`. Operations that return `void`, `bool` or a number, such as GPIO `Set()` and `Reset()`, do not check, because they are hot paths. `SetParameters()` never refuses: it is how the adapter comes back. Getters and cached setters such as `GetParameters()` and `SetTimeout()` do not check either. A port that overrides a checked operation carries the same check in its override.
+
+A destructor calls `Deinitialization()` only when the state is `initialized`. A never-initialized adapter may have no instance handle to turn off.
+
 An adapter never touches a resource that other users share: a clock enable bit, a reset bit, or an interrupt line used by another peripheral. Only the BSP knows who else uses them, so it turns them off in `afterPeripheryDeinitialization`. The library keeps no user counts.
 
 ## Callbacks

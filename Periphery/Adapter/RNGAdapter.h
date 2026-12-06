@@ -32,7 +32,12 @@ public:
 
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
@@ -52,6 +57,10 @@ public:
 	// Fills buffer with random bytes from Read(). Stops at the first error and returns it; the bytes written before it
 	// are random, the rest are unchanged.
 	ResultStatus Fill(std::span<uint8> buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		size_t offset = 0;
 
 		while (offset < buffer.size()) {

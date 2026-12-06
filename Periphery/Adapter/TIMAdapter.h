@@ -218,7 +218,12 @@ public:
 
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
@@ -259,6 +264,10 @@ public:
 
 	// Each entry is stored at the index of its channel, so the getters read it back by channel whatever the list order.
 	virtual ResultStatus ConfigOutputCompareParameters(const std::initializer_list<OutputCompareParameters>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		for(auto &channel : list) {
 			uint8 index = GetChannelIndex(channel.channel);
 			SystemAssert(index < maxChannels);
@@ -270,6 +279,10 @@ public:
 
 	// Each entry is stored at the index of its channel, so the getters read it back by channel whatever the list order.
 	virtual ResultStatus ConfigInputCaptureParameters(const std::initializer_list<InputCaptureParameters>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		for(auto &channel : list) {
 			uint8 index = GetChannelIndex(channel.channel);
 			SystemAssert(index < maxChannels);
@@ -280,6 +293,10 @@ public:
 
 
 	virtual ResultStatus ConfigBreakAndDeadTimeParameters(const std::initializer_list<BreakAndDeadTimeParameters>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 i = 0;
 		for(auto &channel : list) {
 			breakAndDeadTimeParameters[i++] = channel;
@@ -291,6 +308,10 @@ public:
 
 
 	virtual ResultStatus EnableInterrupt(const std::initializer_list<InterruptOption>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// TODO: [VHAL] [TIM] [ADAPTER] [ADD] Add save
 		for(auto &channel : list) {
 			auto status = SetInterrupt(channel, true);
@@ -304,6 +325,10 @@ public:
 
 
 	virtual ResultStatus DisableInterrupt(const std::initializer_list<InterruptOption>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// TODO: [VHAL] [TIM] [ADAPTER] [ADD] Add save
 		for(auto &channel : list) {
 			auto status = SetInterrupt(channel, false);
@@ -317,6 +342,10 @@ public:
 
 
 	virtual ResultStatus EnableDMARequest(const std::initializer_list<DMARequestOption>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		for(auto &request : list) {
 			auto status = SetDMARequest(request, true);
 			if(status != ResultStatus::ok) {
@@ -329,6 +358,10 @@ public:
 
 
 	virtual ResultStatus DisableDMARequest(const std::initializer_list<DMARequestOption>& list) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		for(auto &request : list) {
 			auto status = SetDMARequest(request, false);
 			if(status != ResultStatus::ok) {
