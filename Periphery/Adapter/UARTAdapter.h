@@ -88,23 +88,39 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus Write(DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
 
 	template <typename DataType>
 	inline ResultStatus WriteArray(DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
 
 	template <typename DataType>
 	inline ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(const_cast<uint8*>(reinterpret_cast<const uint8*>(buffer)), sizeof(DataType) * size);
 	}
 
 
 	ResultStatus WriteString(char *string) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		size_t size = 0;
 		while(string[size]) {
 			size++;
@@ -115,12 +131,20 @@ public:
 
 
 	inline ResultStatus WriteString(const char* string) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteString(const_cast<char*>(string));
 	}
 
 
 	template <typename DataType>
 	ResultStatus ReadArray(DataType* buffer, uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ReadByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
@@ -128,6 +152,10 @@ public:
 	// Reads one value of DataType. For several values use ReadArray().
 	template <typename DataType>
 	inline Result<DataType> Read() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		DataType data;
 		return Result<DataType>::Capture(
 			ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType)), data
@@ -146,6 +174,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteAsync(DataType &data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartWriteAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
@@ -155,6 +187,10 @@ public:
 
 	template <typename DataType>
 	ResultStatus WriteArrayAsync(DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartWriteAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
@@ -164,6 +200,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteArrayAsync(const DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartWriteAsync(const_cast<uint8*>(reinterpret_cast<const uint8*>(buffer)), sizeof(DataType) * size);
 	}
 
@@ -172,6 +212,10 @@ public:
 
 
 	inline ResultStatus WriteStringAsync(char *string) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		size_t size = 0;
 		while(string[size]) {
 			size++;
@@ -185,6 +229,10 @@ public:
 
 
 	inline ResultStatus WriteStringAsync(const char* string) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteStringAsync(const_cast<char*>(string));
 	}
 
@@ -194,6 +242,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartReadAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
@@ -204,6 +256,10 @@ public:
 	// Reads one value of DataType into data.
 	template <typename DataType>
 	inline ResultStatus ReadAsync(DataType &data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartReadAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
@@ -220,6 +276,11 @@ public:
 		if(status != ResultStatus::ok) {
 			parameters = previous;
 		}
+
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
 		return status;
 	}
 
@@ -235,6 +296,10 @@ public:
 
 
 	ResultStatus SetContinuousAsyncTxMode(bool mode) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		auto status = mode ? StartContinuousAsyncTxMode() : StopContinuousAsyncTxMode();
 		if(status == ResultStatus::ok) {
 			continuousAsyncTxMode = mode;
@@ -247,6 +312,10 @@ public:
 	// mode to choose between the callback and a read buffer. The mode is cleared after the port stops, so an interrupt that runs
 	// during the stop still takes the callback path. A start that fails clears the mode again.
 	ResultStatus SetContinuousAsyncRxMode(bool mode) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!mode) {
 			ResultStatus stopStatus = StopContinuousAsyncRxMode();
 			if(stopStatus == ResultStatus::ok) {
@@ -291,10 +360,18 @@ public:
 
 
 	virtual inline ResultStatus GetRxState() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return rxState;
 	}
 
 	virtual inline ResultStatus GetTxState() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return txState;
 	}
 

@@ -16,7 +16,7 @@ VHAL is not a code generator. It is a set of portable C++ abstractions — adapt
 - **Portable peripheral adapters** — a common API for UART, SPI, I2C, ADC, TIM, GPIO, DMA, DAC, and more. Switch MCU families without rewriting application code.
 - **RTOS abstraction** — threads, mutexes, events, signals, and critical sections via a clean C++ API. Works on top of FreeRTOS with chrono literals (`Sleep(500ms)`).
 - **Reusable utilities** — math, animation, data structures, encoding, serialization, drivers, and hardware helpers — all platform-independent and ready to use.
-- **Zero-cost BSP pattern** — adapters don't know about pins, clocks, or interrupts. Your BSP injects that knowledge through `beforePeripheryInit` callbacks, keeping application code portable.
+- **Zero-cost BSP pattern** — adapters don't know about pins, clocks, or interrupts. Your BSP injects that knowledge through `beforePeripheryInitialization` callbacks, keeping application code portable.
 
 ## Quick Example
 

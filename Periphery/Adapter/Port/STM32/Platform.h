@@ -63,6 +63,64 @@
 	#endif
 
 
+// ==================== STM32F1 ====================
+#elif defined(VHAL_STM32_F1)
+
+	#include "stm32f1xx_ll_rcc.h"
+	#include "stm32f1xx_ll_bus.h"
+	#include "stm32f1xx_ll_system.h"
+	#include "stm32f1xx_ll_cortex.h"
+	#include "stm32f1xx_ll_utils.h"
+	#include "stm32f1xx_ll_pwr.h"
+	#include "stm32f1xx_ll_gpio.h"
+	#include "stm32f1xx_ll_exti.h"
+	#include "cmsis_gcc.h"
+
+	#ifdef VHAL_STM32_F1_UART
+		#include "stm32f1xx_ll_usart.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_SPI
+		#include "stm32f1xx_ll_spi.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_I2C
+		#include "stm32f1xx_ll_i2c.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_TIM
+		#include "stm32f1xx_ll_tim.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_ADC
+		#include "stm32f1xx_ll_adc.h"
+	#endif
+
+	#if defined(VHAL_STM32_F1_DAC) && defined(DAC)
+		#include "stm32f1xx_ll_dac.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_DMA
+		#include "stm32f1xx_ll_dma.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_IWDG
+		#include "stm32f1xx_ll_iwdg.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_RTC
+		#include "stm32f1xx_ll_rtc.h"
+	#endif
+
+	#ifdef VHAL_STM32_F1_I2S
+		#include "stm32f1xx_ll_spi.h"
+	#endif
+
+	#if defined(VHAL_STM32_F1_CAN) && defined(CAN1)
+		#include "stm32f1xx.h"
+	#endif
+
+
 // ==================== STM32G0 ====================
 #elif defined(VHAL_STM32_G0)
 
@@ -191,7 +249,7 @@
 	#endif
 
 #else
-	#error "VHAL: Define VHAL_STM32_F4, VHAL_STM32_G0, or VHAL_STM32_G4"
+	#error "VHAL: Define VHAL_STM32_F1, VHAL_STM32_F4, VHAL_STM32_G0, or VHAL_STM32_G4"
 #endif
 
 

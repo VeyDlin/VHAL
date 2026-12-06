@@ -29,7 +29,11 @@ void UseLog(IRawFlash& part) {
 
 ## Template parameter
 
-`FlashLog<MaxPayload>` takes the largest payload in bytes, 1 to 65535. The payload is not stored in RAM beyond one record buffer on the stack, of `MaxPayload + 8 + 15` bytes, so the bound sets the stack use of a call. The compile-time check refuses `MaxPayload` 0 or above 65535.
+`FlashLog<MaxPayload>` takes the largest payload in bytes, 1 to 65535. The compile-time check refuses `MaxPayload` 0 or above 65535. The payload is not stored in RAM beyond one record buffer on the stack, of `MaxPayload + 8 + 15` bytes, so the bound sets the stack use of a call.
+
+## FlashGroupLog
+
+Writes of several records that are all visible or none after a power cut are in [`FlashGroupLog`](FlashGroupLog.md), a separate class with the same unit and record format plus one more record marker. A region belongs to one of the two classes: a plain `FlashLog` reads a group's member record as broken. `FlashEeprom` uses `FlashGroupLog`.
 
 ## Geometry
 
@@ -67,7 +71,7 @@ The CRC-16 is CRC-16/CCITT-FALSE from `Utilities/Checksum`.
 
 ## Recovery
 
-`Init` finds the unit with the highest valid sequence number. If that unit ends with its copy-complete record it is the active one. If not, its copy did not finish, so `Init` erases it and copies again from the newest complete unit. A record whose CRC fails is skipped. A header that is neither erased nor a record of this format ends the scan of its unit, and the next write compacts first.
+`Init` finds the unit with the highest valid sequence number. If that unit ends with its copy-complete record it is the active one. If not, its copy did not finish, so `Init` erases it and copies again from the newest complete unit. A record whose CRC fails is skipped, and the scan goes on after it. A header that is neither erased nor a record of this format ends the scan of its unit, and the next write compacts first.
 
 ## Costs
 
@@ -77,7 +81,7 @@ These are for a record of payload `n` bytes, on a write unit `w`:
 - **Erases per byte written:** one unit erase per compaction. A compaction runs when the active unit has no room for the next record. Between two compactions the log takes about `(unit - header - copy-complete) / record` records, so the erases per byte written are about `record / (unit - header - copy-complete)`. A remove or a rewrite of a hot key costs the same as any other record.
 - **Worst-case blocking time of a write that compacts:** one erase of an erase unit (on a single-bank part, every fetch from flash stalls for it), then one program and one read-back for each live record, and then the copy-complete record. A copy reads the header of each later record of the unit once for each live record, so its reads are quadratic in the record count of the unit. Each wait is bounded by the operation timeout of the log, 5 seconds per program or erase.
 - **RAM:** no RAM per key. `Read` and `ForEach` scan the active unit, and the compaction scans the unit it copies from. Each call uses one record buffer on the stack, `MaxPayload + 8 + 15` bytes.
-- **Code:** measured at -Os with the stub adapter of the size probe. `FlashLog<32>` over `InternalFlash` adds 3396 bytes of text on a Cortex-M4 and 3180 bytes on a Cortex-M0+, and no static RAM, on top of the `InternalFlash` probe itself.
+- **Code:** measured at -Os with the stub adapter of the size probe. `FlashLog<32>` over `InternalFlash` adds 3396 bytes of text on a Cortex-M4 and 3180 on a Cortex-M0+, and no static RAM, on top of the `InternalFlash` probe itself. The group log, [FlashGroupLog](FlashGroupLog.md#costs), adds more for its group writes.
 
 ## Single-bank flash
 

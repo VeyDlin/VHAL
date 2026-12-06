@@ -109,7 +109,7 @@ protected:
 
 
 		if(IsInterrupt()) {
-			SystemAssert(interruptPeripheryInit != nullptr);
+			SystemAssert(interruptPeripheryInitialization != nullptr);
 
 			if(!IsExtiLineAvailable()) {
 				return ResultStatus::notAvailable;
@@ -127,7 +127,7 @@ protected:
 
 
 		if(IsEvent()) {
-			SystemAssert(eventPeripheryInit != nullptr);
+			SystemAssert(eventPeripheryInitialization != nullptr);
 
 			if(!IsExtiLineAvailable()) {
 				return ResultStatus::notAvailable;
@@ -395,6 +395,7 @@ private:
 			break;
 
 			case Mode::Alternate:
+			case Mode::AlternateOpenDrain:
 				return LL_GPIO_MODE_ALTERNATE;
 			break;
 

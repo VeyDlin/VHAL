@@ -102,7 +102,7 @@ The run mode is latched when a transfer starts. A `SetParameters()` during a run
 | Priority above 3 | `invalidParameter` |
 | Channel not on the chip | `invalidParameter` |
 
-The port pages are [G0](Port/STM32/G0/DMAAdapterG0.md) and [G4](Port/STM32/G4/DMAAdapterG4.md).
+The port pages are [F1](Port/STM32/F1/DMAAdapterF1.md), [G0](Port/STM32/G0/DMAAdapterG0.md) and [G4](Port/STM32/G4/DMAAdapterG4.md).
 
 ## BSP Configuration Example
 
@@ -117,7 +117,7 @@ public:
 ADMA BSP::dma1ch1 = { DMA1, 1 }; // DMA1, channel 1
 
 void BSP::InitAdapterPeripheryEvents() {
-    dma1ch1.beforePeripheryInit = []() {
+    dma1ch1.beforePeripheryInitialization = []() {
         LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
 
         NVIC_SetPriority(DMA1_Channel1_IRQn, 0);

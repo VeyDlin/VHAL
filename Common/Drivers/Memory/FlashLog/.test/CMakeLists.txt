@@ -1,6 +1,7 @@
-# Host tests of the flash log over the power-cut model (PowerCutFlash.h): every power-cut point of a sequence of writes and removes, on
-# both rewrite rules, write units 1, 8 and 16, and two or three erase units, plus the recovery of damaged records, the refusals of the
-# configuration, the reserved keys, the payload bounds and the filled log. The header check compiles the log alone.
+# Host tests of the flash logs over the power-cut model (PowerCutFlash.h). FlashLogScenarios.h holds the single-record scenarios, which
+# TestFlashLog.cpp runs on FlashLog and TestFlashGroupLog.cpp runs on FlashGroupLog. Every power-cut point of a sequence of writes and
+# removes is swept, on both rewrite rules and write units 1, 8 and 16, with two or three erase units. TestFlashGroupLog.cpp adds the group
+# writes, and TestFlashLog.cpp checks that a plain log reads a group's member record as broken. The header check compiles each log alone.
 
 vhal_test(
   GLOB Test*.cpp
@@ -13,6 +14,7 @@ vhal_test(
 
 vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/FlashLog/FlashLog.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/FlashLog/FlashGroupLog.h"
   INCLUDES
     "${VHAL_ROOT}/.test/shim"
     "${VHAL_ROOT}/Periphery"

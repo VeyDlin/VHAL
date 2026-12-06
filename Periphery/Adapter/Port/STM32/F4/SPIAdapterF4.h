@@ -209,7 +209,7 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = buffer;
 		txDataCounter = 0;
 		uint32 tickStart = System::GetTick32();
@@ -274,7 +274,7 @@ protected:
 		}
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = buffer;
 		uint32 tickStart = System::GetTick32();
 
@@ -337,12 +337,12 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = txBuffer;
 		txDataCounter = 0;
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = rxBuffer;
 		rxDataCounter = 0;
 		uint32 tickStart = System::GetTick32();
@@ -408,7 +408,7 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = buffer;
 		txDataCounter = 0;
 
@@ -436,12 +436,12 @@ protected:
 		}
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataCounter = 0;
 		rxDataPointer = buffer;
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataCounter = 0;
 		txDataPointer = nullptr;
 
@@ -470,12 +470,12 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = txBuffer;
 		txDataCounter = 0;
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = rxBuffer;
 		rxDataCounter = 0;
 

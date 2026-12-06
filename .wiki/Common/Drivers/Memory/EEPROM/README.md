@@ -4,7 +4,8 @@ A serial EEPROM behind the random-access memory contract, on an I2C bus or on an
 (25xx and M95) family is on the [SPI EEPROM](SpiEeprom.md) page, beside it. The I2C code has three parts: the chip classes, which give
 the geometry and the device address of a chip; `I2cEeprom`, which moves bytes in and out of the device with the page split and the write
 cycle; and the helpers of [Random Access Memory](../RandomAccess/README.md), `BumpAllocator` and `Record<T>`, which place and read a
-typed record in the device. The same helpers serve `SpiEeprom`.
+typed record in the device. The same helpers serve `SpiEeprom`. A part with no EEPROM of its own, such as the internal flash of the F4,
+G0 and G4 families, gets one from the [Flash EEPROM](FlashEeprom.md) page, which emulates it over the flash log.
 
 Headers:
 

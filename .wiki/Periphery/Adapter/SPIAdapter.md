@@ -196,7 +196,7 @@ ASPI BSP::spi1 = { SPI1, SystemCoreClock };
 AGPIO BSP::spiCS = { GPIOA, 4 };
 
 void BSP::InitAdapterPeripheryEvents() {
-    spi1.beforePeripheryInit = []() {
+    spi1.beforePeripheryInitialization = []() {
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_SPI1);
 
         AGPIO::AlternateInit({ GPIOA, 5, 0, AGPIO::Pull::None, AGPIO::Speed::VeryHigh }); // SCK

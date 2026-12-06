@@ -107,7 +107,12 @@ public:
 	// is safe after a reset or a wakeup from standby.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 

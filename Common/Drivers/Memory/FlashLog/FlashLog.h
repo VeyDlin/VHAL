@@ -60,7 +60,7 @@ private:
 	static constexpr uint32 MaxWriteUnit = 16;
 	static constexpr uint32 MinimumHeader = 8;
 	static constexpr uint32 OperationTimeoutMs = 5000;
-	static constexpr uint32 NoUnit = 0xFFFFFFFFUL;
+	static constexpr uint32 NoUnit = 0xFFFFFFFFU;
 	static constexpr uint32 RecordBufferBytes = RecordHeaderBytes + MaxPayload + MaxWriteUnit - 1;
 
 	using RecordBuffer = std::array<uint8, RecordBufferBytes>;

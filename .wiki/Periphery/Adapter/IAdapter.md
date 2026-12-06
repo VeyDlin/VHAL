@@ -8,16 +8,36 @@ Header: `#include <Adapter/IAdapter.h>`
 
 When an adapter's `SetParameters()` is called, the following sequence runs:
 
-1. `BeforeInitialization()` — calls `beforePeripheryInit` callback if set
+1. `BeforeInitialization()` — calls `beforePeripheryInitialization` callback if set
 2. `Initialization()` — pure virtual, implemented by each platform adapter (register-level init)
-3. `AfterInitialization()` — calls `afterPeripheryInit` callback if set
+3. `AfterInitialization()` — calls `afterPeripheryInitialization` callback if set
+
+## Deinitialization Lifecycle
+
+`Deinitialization()` turns the peripheral off. Each port overrides it and runs, in this order:
+
+1. `BeforeDeinitialization()` — calls `beforePeripheryDeinitialization` callback if set. A non-`ok` status is returned and nothing else is done
+2. The port's own part — ends any transfer, turns off the peripheral's registers, interrupts and DMA that the adapter owns
+3. `AfterDeinitialization()` — calls `afterPeripheryDeinitialization` callback if set. Its status is returned
+
+After a successful `Deinitialization()`, every operation of the adapter returns `noInit` until the next successful `SetParameters()`. The base class returns `notSupported`, so an adapter whose port has not done its part says so.
+
+The state is kept in `IAdapter`. `peripheryState` is `notInitialized` at first, `initialized` after a successful `SetParameters()`, and `deinitialized` after the port's part of `Deinitialization()` succeeds. The port sets `deinitialized` before `AfterDeinitialization()` runs, so a failing after-hook does not undo it. Only a deinitialized adapter refuses: before the first `SetParameters()` every operation behaves as before, so a user who never calls `Deinitialization()` sees no change.
+
+Every operation of a contract that returns a status and is written in the contract header checks the state first and returns `noInit` when it is `deinitialized`. Operations that return `void`, `bool` or a number, such as GPIO `Set()` and `Reset()`, do not check, because they are hot paths. `SetParameters()` never refuses: it is how the adapter comes back. Getters and cached setters such as `GetParameters()` and `SetTimeout()` do not check either. A port that overrides a checked operation carries the same check in its override.
+
+A destructor calls `Deinitialization()` only when the state is `initialized`. A never-initialized adapter may have no instance handle to turn off.
+
+An adapter never touches a resource that other users share: a clock enable bit, a reset bit, or an interrupt line used by another peripheral. Only the BSP knows who else uses them, so it turns them off in `afterPeripheryDeinitialization`. The library keeps no user counts.
 
 ## Callbacks
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `beforePeripheryInit` | `std::function<ResultStatus()>` | Called before hardware registers are configured. Use this to enable clocks, configure GPIO alternate functions, and set up NVIC interrupts |
-| `afterPeripheryInit` | `std::function<ResultStatus()>` | Called after hardware initialization completes. Use this for post-init configuration |
+| `beforePeripheryInitialization` | `std::function<ResultStatus()>` | Called before hardware registers are configured. Use this to enable clocks, configure GPIO alternate functions, and set up NVIC interrupts |
+| `afterPeripheryInitialization` | `std::function<ResultStatus()>` | Called after hardware initialization completes. Use this for post-init configuration |
+| `beforePeripheryDeinitialization` | `std::function<ResultStatus()>` | Called before the port turns the peripheral off. A non-`ok` status stops the call |
+| `afterPeripheryDeinitialization` | `std::function<ResultStatus()>` | Called after the peripheral is off. Use it to turn off the clock, pins and NVIC lines the BSP enabled, as ST HAL's `HAL_xxx_MspDeInit` does |
 
 ## Changing a callback while its interrupt may run
 
@@ -34,16 +54,16 @@ Use the setter to replace a callback while its interrupt may run:
 - A setter may be called inside a critical section that is already open. The sections nest.
 - On ESP32 the section masks interrupts on the calling core only. A callback whose interrupt runs on the other core may be swapped only while that interrupt cannot fire, or from the core that installed the driver.
 
-Callbacks that run only in a thread have no setter. These are the `beforePeripheryInit` and `afterPeripheryInit` hooks, the `interruptPeripheryInit` and `eventPeripheryInit` hooks, and the I2C mutex hook.
+Callbacks that run only in a thread have no setter. These are the `beforePeripheryInitialization`, `afterPeripheryInitialization`, `beforePeripheryDeinitialization` and `afterPeripheryDeinitialization` hooks, the `interruptPeripheryInitialization` and `eventPeripheryInitialization` hooks, and the I2C mutex hook.
 
 ## BSP Configuration Example
 
-The `beforePeripheryInit` callback is the primary mechanism for BSP (Board Support Package) integration. It runs automatically when the adapter initializes, so you configure clocks, pins, and interrupts once:
+The `beforePeripheryInitialization` callback is the primary mechanism for BSP (Board Support Package) integration. It runs automatically when the adapter initializes, so you configure clocks, pins, and interrupts once:
 
 ```cpp
 // BSP.cpp
 void BSP::InitAdapterPeripheryEvents() {
-    consoleSerial.beforePeripheryInit = []() {
+    consoleSerial.beforePeripheryInitialization = []() {
         // 1. Enable peripheral clock
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 
@@ -54,6 +74,26 @@ void BSP::InitAdapterPeripheryEvents() {
         // 3. Enable interrupt
         NVIC_SetPriority(USART1_IRQn, 0);
         NVIC_EnableIRQ(USART1_IRQn);
+
+        return ResultStatus::ok;
+    };
+}
+```
+
+## BSP Deinitialization Example
+
+The BSP turns off what it attached to the peripheral: the interrupt line, the pins and the clock. The adapter has already turned off the peripheral itself when this hook runs:
+
+```cpp
+// BSP.cpp
+void BSP::InitAdapterPeripheryEvents() {
+    consoleSerial.afterPeripheryDeinitialization = []() {
+        // The peripheral is off. Turn off its interrupt line and give the pins back to GPIO
+        NVIC_DisableIRQ(USART1_IRQn);
+        AGPIO::AnalogInit({ GPIOA, 9 });  // TX
+        AGPIO::AnalogInit({ GPIOA, 10 }); // RX
+
+        // Turn off the bus clock of USART1 last, as the last user of it
 
         return ResultStatus::ok;
     };

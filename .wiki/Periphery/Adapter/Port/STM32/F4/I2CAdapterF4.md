@@ -10,7 +10,7 @@ Class: `I2CAdapterF4`. Alias: `AI2C`. The constructor takes the peripheral handl
 
 | Method | Notes |
 |--------|-------|
-| `SetParameters()` | Speed `Low`, `Standard`, `Fast`. `DutyCycle::D16_9` is applied. Returns `notSupported` for `FastPlus`, before the user's `beforePeripheryInit` runs. Returns `busy` while an asynchronous transfer runs, and keeps the settings it started with. |
+| `SetParameters()` | Speed `Low`, `Standard` (run at 88 kHz, ES0287 2.9.4), `Fast`. `DutyCycle::D16_9` is applied. Returns `notSupported` for `FastPlus`, before the user's `beforePeripheryInitialization` runs. Returns `busy` while an asynchronous transfer runs, and keeps the settings it started with. |
 | `CheckDevice(addr, repeat)` | Blocking. Retries `repeat` times. Address `0x00` to `0x7F`. |
 | `Scan(list, size)` | Blocking. Probes `0x08` to `0x77` only (the others are reserved by UM10204). Stops when `list` is full. |
 | `Write`, `WriteArray`, `WriteByteArray` | Blocking. Register address (1 or 2 bytes, high byte first), then data. |
@@ -49,12 +49,18 @@ The BSP does the following before the first `SetParameters()`:
 
 | Flag | Error | Effect |
 |------|-------|--------|
-| `BERR` | `MisplacedStartStop` | Flag cleared, STOP sent, transfer ends with `error` |
+| `BERR` | `MisplacedStartStop` | Only when another error flag is raised with it. A `BERR` alone, in master mode, is spurious (ES0287 2.9.1): the flag is cleared and the transfer goes on, with no error and no STOP. |
 | `ARLO` | `ArbitrationLost` | Flag cleared, transfer ends with `error`. No STOP: the bus is released by the hardware. |
 | `AF` | `AcknowledgeFailure` | Flag cleared, STOP sent, transfer ends with `error` |
 | `OVR` | `OverUnderRun` | Flag cleared, STOP sent, transfer ends with `error` |
 
 A STOP is sent only while a transfer runs, so the bus is not left held after an overrun during a read.
+
+Errata of the F4 (ES0287 Rev 6, section 2.9) that the adapter handles or that the application must handle:
+- 2.9.1 spurious bus error: handled as above.
+- 2.9.3 START after a misplaced STOP: call `ResetPeripheral()` after the `MisplacedStartStop` error. It pulses the software reset and reprograms the parameters, and returns `busy` during a transfer.
+- 2.9.4 Tsu;sta at 88 to 100 kHz in standard mode: handled by the 88 kHz limit.
+- 2.9.2 SMBus, 2.9.5 tVD;DAT with NOSTRETCH in target transmit, 2.9.6 rise time above VDD+0.3/0.7: duties of the application and the board (target mode and the bus voltage are not supported here).
 
 The blocking calls return `error` or `timeout` as before, and use the timeout set with `SetTimeout()`.
 

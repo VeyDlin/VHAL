@@ -74,7 +74,7 @@ public:
 ADAC BSP::dac1 = { DAC, 1 }; // DAC peripheral, channel 1
 
 void BSP::InitAdapterPeripheryEvents() {
-    dac1.beforePeripheryInit = []() {
+    dac1.beforePeripheryInitialization = []() {
         LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_DAC1);
         AGPIO::AnalogInit({ GPIOA, 4 }); // DAC output pin
 

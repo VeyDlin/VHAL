@@ -194,12 +194,12 @@ The copy constructor and copy assignment are deleted.
 
 `SetParameters()` runs the port initialization:
 
-1. `beforePeripheryInit` runs, if set. A non-`ok` result is returned.
+1. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned.
 2. The driver is initialized once: NVS is initialized, the network interface and default event loop are created, the Wi-Fi driver is initialized with RAM storage, and the Wi-Fi and IP event handlers are registered. Later calls skip this step.
 3. `parameters.hostname` is applied to the station interface, if set.
 4. If the state is `Stopped`, the station mode is set, the radio starts, and the state becomes `Idle`.
 5. `parameters.powerSave` is applied.
-6. `afterPeripheryInit` runs, if set.
+6. `afterPeripheryInitialization` runs, if set.
 
 On a running adapter `SetParameters()` does not restart the radio. It applies the host name and the power saving mode only.
 
