@@ -52,7 +52,7 @@ struct Parameters {
 |--------|--------|-------------|
 | `Write(DataType data)` | `ResultStatus` | Write a single value (auto CS) |
 | `WriteArray(DataType* buffer, uint32 size)` | `ResultStatus` | Write an array (auto CS) |
-| `Read(uint32 size)` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
+| `Read()` | `Result<DataType>` | Read a single value (auto CS; clocks 0xFF on MOSI) |
 | `ReadArray(DataType* buffer, uint32 size)` | `ResultStatus` | Read an array (auto CS; clocks 0xFF on MOSI) |
 | `WriteRead(DataType data)` | `Result<DataType>` | Full-duplex single value (auto CS) |
 | `WriteReadArray(DataType* tx, DataType* rx, uint32 size)` | `ResultStatus` | Full-duplex array (auto CS) |

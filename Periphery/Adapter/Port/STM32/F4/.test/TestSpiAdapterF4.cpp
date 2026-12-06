@@ -431,6 +431,14 @@ void TestBlockingRefusalLeavesChipSelectUntouched() {
 }
 
 
+// Read<T>() takes no count: it reads one item into its one-item result. A count argument does not compile, so an overflow of
+// that result cannot be written, and the check is made at compile time.
+template<typename Adapter>
+concept ReadTakesCount = requires(Adapter &adapter) { adapter.template Read<uint8>(3); };
+
+static_assert(!ReadTakesCount<SPIAdapterF4>, "SPIAdapter::Read<T>() takes no count");
+
+
 } // namespace
 
 

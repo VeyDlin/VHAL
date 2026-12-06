@@ -158,14 +158,14 @@ public:
 	// A read clocks the bus with MOSI held high: every byte received is accompanied by 0xFF on MOSI, because a master
 	// receives only while it clocks. A device that watches MOSI while it answers needs that level.
 	template <typename DataType>
-	inline Result<DataType> Read(uint32 size = 1) {
+	inline Result<DataType> Read() {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
 		DataType data;
 		ChipSelect(true);
-		auto status = ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType) * size);
+		auto status = ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 		ChipSelect(false);
 		return Result<DataType>::Capture(status, data);
 	}
