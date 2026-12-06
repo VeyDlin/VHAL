@@ -96,6 +96,56 @@ void TestPacketMemoryBudget() {
 }
 
 
+// The isochronous budget of the 512 bytes, derived from the limits header as TestPacketMemoryBudget does. The buffer table of the eight
+// numbers and endpoint 0 (two 64-byte buffers) leave 512 - 64 - 128 = 320 bytes. An isochronous IN endpoint takes two blocks of its even
+// packet size, so 160 bytes fill the pool exactly (at 192 and 352, ending at 512), and 162 does not: the second block would start at 356
+// and end at 518. An isochronous OUT endpoint takes two blocks of its size rounded to 32 bytes above 62, so 160 fits and 161 (a 192-byte
+// block) does not.
+void TestIsochronousBudget() {
+	constexpr uint16 tableBytes = static_cast<uint16>(USBFsdevF1Limits::HardwareEndpointCount * USBFsdevBuffer::EntrySize);
+	constexpr uint16 endpointZeroBytes = 2U * 64U;
+	constexpr uint16 freeBytes = static_cast<uint16>(USBFsdevF1Limits::PmaSize - tableBytes - endpointZeroBytes);
+	constexpr uint16 blockLimit = static_cast<uint16>(freeBytes / 2U);
+	static_assert(blockLimit == 160U);
+
+	ResetClocks();
+	{
+		ScriptedF1Adapter sim;
+		USBDeviceAdapter::Parameters parameters;
+		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
+		AdapterRules::ExpectConnected(sim);
+		sim.InjectBusReset();
+		SIM_EXPECT_EQ(sim.OpenEndpoint(AdapterRules::IsoEndpoint(0x81, blockLimit)), ResultStatus::ok);
+	}
+	{
+		ScriptedF1Adapter sim;
+		USBDeviceAdapter::Parameters parameters;
+		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
+		AdapterRules::ExpectConnected(sim);
+		sim.InjectBusReset();
+		SIM_EXPECT_EQ(sim.OpenEndpoint(AdapterRules::IsoEndpoint(0x81, static_cast<uint16>(blockLimit + 2U))), ResultStatus::outOfMemory);
+		SIM_EXPECT(sim.FindEndpoint(0x81) == nullptr);
+	}
+	{
+		ScriptedF1Adapter sim;
+		USBDeviceAdapter::Parameters parameters;
+		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
+		AdapterRules::ExpectConnected(sim);
+		sim.InjectBusReset();
+		SIM_EXPECT_EQ(sim.OpenEndpoint(AdapterRules::IsoEndpoint(0x02, blockLimit)), ResultStatus::ok);
+	}
+	{
+		ScriptedF1Adapter sim;
+		USBDeviceAdapter::Parameters parameters;
+		SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
+		AdapterRules::ExpectConnected(sim);
+		sim.InjectBusReset();
+		SIM_EXPECT_EQ(sim.OpenEndpoint(AdapterRules::IsoEndpoint(0x02, static_cast<uint16>(blockLimit + 1U))), ResultStatus::outOfMemory);
+		SIM_EXPECT(sim.FindEndpoint(0x02) == nullptr);
+	}
+}
+
+
 // The USB clock and the shared packet memory: Initialization() refuses while the clock is off (notReady), and while the CAN1 clock
 // is on (busy). It starts once both are off.
 void TestClockAndSharedMemoryRefusals() {
@@ -214,6 +264,7 @@ void TestHostResumeEndsSuspendMask() {
 int main() {
 	TestPacketMemoryWordStride();
 	TestPacketMemoryBudget();
+	TestIsochronousBudget();
 	TestClockAndSharedMemoryRefusals();
 	TestFixedPullUpConnection();
 	TestSuspendClearsPendingResume();

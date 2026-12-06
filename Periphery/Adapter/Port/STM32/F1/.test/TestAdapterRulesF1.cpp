@@ -11,11 +11,12 @@ struct F1Fixture {
 	// The fsdev ERR flag of ISTR is one bit for every bus error (RM0008 section 23.5.1, USB_ISTR), so the port cannot tell a CRC error
 	// from the rest and reports Unknown. The CRC rule is not run on this port.
 	static constexpr bool ScriptsBusErrors = false;
-	// The packet memory budget rules of AdapterMemoryRules.h are written for the 1024 bytes of the G4 packet memory, with byte counts
-	// that come from it. The F1 has 512 bytes, so those rules do not apply: the isochronous and double-buffer budget rules are skipped,
-	// and the 512-byte budget is checked in TestUsbF1Port.cpp (TestPacketMemoryBudget). The isochronous model of the F1 is the
-	// G4 port's code, so it is not tested here on its own budget.
-	static constexpr bool SupportsIsochronous = false;
+	// The F1 has isochronous endpoints, and their behaviour rules run here. The packet memory budget rules (AdapterMemoryRules.h) are
+	// written for the 1024 bytes of the G4 packet memory, with byte counts that come from that size, and the F1 has 512. So the
+	// isochronous budget rules and the double-buffer packet memory rule are skipped here, and the 512-byte bounds, derived from
+	// USBFsdevF1Limits.h, are checked in TestUsbF1Port.cpp (TestPacketMemoryBudget and TestIsochronousBudget).
+	static constexpr bool SupportsIsochronous = true;
+	static constexpr bool SupportsIsochronousBudget = false;
 	static constexpr bool SupportsDoubleBuffer = false;
 	static constexpr bool SharesNumberRegister = true;
 	static constexpr bool HasHighestEndpointTable = true;
