@@ -44,6 +44,13 @@ public:
 	ADCAdapterG0(ADC_TypeDef *adc):ADCAdapter(adc) { }
 
 
+	~ADCAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual void SetDMA(ADMA *dmaAdapter) override {
 		dma = dmaAdapter;
 		if (dma != nullptr) {
@@ -66,6 +73,10 @@ public:
 	// Every G0 watchdog compares the left-aligned 12-bit data (RM0444 Table 77 and section 15.7.2), so the thresholds are
 	// converted to 12 bits, and the register holds HT in bits 27:16 and LT in bits 11:0.
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (val.number < 1 || val.number > 3) {
 			return ResultStatus::invalidParameter;
 		}
@@ -115,6 +126,10 @@ public:
 
 
 	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (number < 1 || number > 3) {
 			return ResultStatus::invalidParameter;
 		}
@@ -159,6 +174,10 @@ public:
 
 
 	virtual ResultStatus SetSamplingEvent(bool enable) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (enable) {
 			LL_ADC_EnableIT_EOSMP(adcHandle);
 		} else {
@@ -185,6 +204,10 @@ public:
 
 
 	virtual ResultStatus Calibration() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -258,6 +281,32 @@ public:
 
 
 
+
+
+	// Turns the ADC off. Every transfer and interrupt is ended first through AbortAll(), then LL_ADC_DeInit() disables the instance
+	// and resets its own registers. It touches no other instance: the G0 has one ADC, and its RCC reset is not used. The common
+	// registers (the prescaler, the temperature sensor and VREFINT enables) and the clock stay as they are.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+
+		if(LL_ADC_DeInit(adcHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		dataNeed = 0;
+		dataCounter = 0;
+		dataPointer = nullptr;
+		dataPointerOriginal = nullptr;
+		lastData = 0;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
 
 
 protected:

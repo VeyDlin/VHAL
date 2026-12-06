@@ -70,3 +70,7 @@ The default `high` of `WatchdogParameters` is `FullScale`, the top of the range 
 ## Completion and Errors
 
 The DMA completion calls `onInterrupt(Irq::Conversion)`. A DMA error calls `onError` with `Error::Overrun`. The overrun interrupt is enabled in DMA mode too, so an overrun of the conversions calls `onError` with `Error::Overrun` as well.
+
+## Deinitialization
+
+`Deinitialization()` ends the transfers and the interrupts (`AbortAll()`, which also stops the DMA this adapter drives), then calls `LL_ADC_DeInit()`. The G0 ADC has one instance and that call touches only its own registers: it disables the ADC, waits for the stop, and resets the instance's interrupt enables, flags, configuration and calibration. The common registers (prescaler, temperature sensor and VREFINT enables) and the clock stay as they are. The `noInit` and destructor rules are the same as on the other ports.
