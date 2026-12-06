@@ -18,8 +18,26 @@
 #define TIM_CR1_CKD_1        (2U << 8)
 #define TIM_CR2_MMS          (7U << 4)
 #define TIM_EGR_UG           (1U << 0)
-#define TIM_BDTR_MOE         (1U << 15)
 #define TIM_SMCR_MSM         (1U << 7)
+
+// BDTR of the advanced timers, with the CMSIS bit positions of the F1 device header (RM0008 14.4.18). The part has no break
+// filter and no break 2, so the register ends at bit 15.
+#define TIM_BDTR_OSSI_Pos    10U
+#define TIM_BDTR_OSSI        (1U << TIM_BDTR_OSSI_Pos)
+#define TIM_BDTR_OSSR_Pos    11U
+#define TIM_BDTR_OSSR        (1U << TIM_BDTR_OSSR_Pos)
+#define TIM_BDTR_BKE_Pos     12U
+#define TIM_BDTR_BKE         (1U << TIM_BDTR_BKE_Pos)
+#define TIM_BDTR_BKP_Pos     13U
+#define TIM_BDTR_BKP         (1U << TIM_BDTR_BKP_Pos)
+#define TIM_BDTR_AOE_Pos     14U
+#define TIM_BDTR_AOE         (1U << TIM_BDTR_AOE_Pos)
+#define TIM_BDTR_MOE_Pos     15U
+#define TIM_BDTR_MOE         (1U << TIM_BDTR_MOE_Pos)
+#define TIM_BDTR_LOCK_Pos    8U
+#define TIM_BDTR_LOCK        (0x3U << TIM_BDTR_LOCK_Pos)
+#define TIM_BDTR_DTG_Pos     0U
+#define TIM_BDTR_DTG         (0xFFU << TIM_BDTR_DTG_Pos)
 
 // DIER interrupt enables. TIE and BIE and COMIE exist on the timers that have their events.
 #define TIM_DIER_UIE         (1U << 0)
@@ -143,6 +161,8 @@ struct TIM_TypeDef {
 	uint32 BDTR = 0;
 	uint32 DCR = 0;
 	uint32 DMAR = 0;
+	// Model only, not a register: set by the first write of BDTR after the reset. From then on the LOCK bits are frozen.
+	bool bdtrWritten = false;
 };
 
 
@@ -210,6 +230,26 @@ inline void SimTimClearFlags(TIM_TypeDef *tim, uint32 flags) {
 }
 
 
+// Writes BDTR as the part does (RM0008 14.4.18, bits 9:8). The first write after the reset may set the LOCK bits. After that
+// write the LOCK bits are frozen, and the fields the lock level in the register protects keep the value they have. The frozen
+// bits ignore the write, so the caller reads back a different value.
+inline void SimTimWriteBDTR(TIM_TypeDef *tim, uint32 value) {
+	uint32 frozen = 0;
+	if (tim->bdtrWritten) {
+		frozen = TIM_BDTR_LOCK;
+	}
+	uint32 level = (tim->BDTR & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
+	if (level >= 1) {
+		frozen |= TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE;
+	}
+	if (level >= 2) {
+		frozen |= TIM_BDTR_OSSI | TIM_BDTR_OSSR;
+	}
+	tim->BDTR = (value & ~frozen) | (tim->BDTR & frozen);
+	tim->bdtrWritten = true;
+}
+
+
 inline ErrorStatus LL_TIM_Init(TIM_TypeDef *tim, LL_TIM_InitTypeDef *init) {
 	tim->PSC = init->Prescaler;
 	tim->ARR = init->Autoreload;
@@ -225,7 +265,14 @@ inline void LL_TIM_EnableCounter(TIM_TypeDef *tim) { tim->CR1 |= TIM_CR1_CEN; }
 inline void LL_TIM_DisableCounter(TIM_TypeDef *tim) { tim->CR1 &= ~TIM_CR1_CEN; }
 inline void LL_TIM_DisableARRPreload(TIM_TypeDef *tim) { tim->CR1 &= ~TIM_CR1_ARPE; }
 inline void LL_TIM_GenerateEvent_UPDATE(TIM_TypeDef *tim) { tim->EGR |= TIM_EGR_UG; }
-inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *tim) { tim->BDTR |= TIM_BDTR_MOE; }
+inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *tim) { SimTimWriteBDTR(tim, tim->BDTR | TIM_BDTR_MOE); }
+inline void LL_TIM_DisableAllOutputs(TIM_TypeDef *tim) { SimTimWriteBDTR(tim, tim->BDTR & ~TIM_BDTR_MOE); }
+
+// Only BDTR has the write model. The adapter writes no other register through LL_TIM_WriteReg.
+#define LL_TIM_ReadReg(TIMx, REG) ((TIMx)->REG)
+#define LL_TIM_WriteReg(TIMx, REG, VALUE) SimTimWrite##REG((TIMx), (VALUE))
+
+inline uint32 LL_TIM_GetClockDivision(const TIM_TypeDef *tim) { return tim->CR1 & TIM_CR1_CKD; }
 inline void LL_TIM_DisableMasterSlaveMode(TIM_TypeDef *tim) { tim->SMCR &= ~TIM_SMCR_MSM; }
 
 inline void LL_TIM_SetTriggerOutput(TIM_TypeDef *tim, uint32 trigger) {
@@ -332,6 +379,7 @@ inline uint32 simTimDeInitCalls = 0;
 inline const TIM_TypeDef *simTimDeInitTimer = nullptr;
 inline bool simTimDeInitCounterRan = false;
 inline uint32 simTimDeInitInterrupts = 0;
+inline bool simTimDeInitMainOutputEnable = false;
 inline bool simTimDeInitFails = false;
 
 
@@ -340,22 +388,30 @@ inline void SimResetTimDeInit() {
 	simTimDeInitTimer = nullptr;
 	simTimDeInitCounterRan = false;
 	simTimDeInitInterrupts = 0;
+	simTimDeInitMainOutputEnable = false;
 	simTimDeInitFails = false;
 }
 
 
 // Resets one timer as the F1 LL source does: the timer's own RCC reset bit clears its registers and no other timer's. The function
-// returns SUCCESS for a timer of the model and ERROR for any other.
+// returns SUCCESS for a timer of the model and ERROR for any other. BDTR and its written flag are kept: the manual says the LOCK
+// bits last until the next reset (RM0008 14.4.18), and the model does not claim that this timer reset ends the lock.
 inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *TIMx) {
 	simTimDeInitCalls++;
 	simTimDeInitTimer = TIMx;
 	simTimDeInitCounterRan = (TIMx->CR1 & TIM_CR1_CEN) != 0;
 	simTimDeInitInterrupts = TIMx->DIER;
+	simTimDeInitMainOutputEnable = (TIMx->BDTR & TIM_BDTR_MOE) != 0;
 
 	if (simTimDeInitFails || (TIMx != TIM1 && TIMx != TIM2 && TIMx != TIM6 && TIMx != TIM8)) {
 		return ERROR;
 	}
 
-	*const_cast<TIM_TypeDef *>(TIMx) = TIM_TypeDef{};
+	TIM_TypeDef *timer = const_cast<TIM_TypeDef *>(TIMx);
+	uint32 keptBdtr = timer->BDTR;
+	bool keptWritten = timer->bdtrWritten;
+	*timer = TIM_TypeDef{};
+	timer->BDTR = keptBdtr;
+	timer->bdtrWritten = keptWritten;
 	return SUCCESS;
 }
