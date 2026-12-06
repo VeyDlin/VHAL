@@ -55,6 +55,28 @@
 #define TIM_SR_BIF           (1U << 7U)
 #define TIM_EGR_UG           (1U << 0U)
 #define TIM_BDTR_MOE         (1U << 15U)
+#define TIM_BDTR_AOE         (1U << 14U)
+#define TIM_BDTR_BKP         (1U << 13U)
+#define TIM_BDTR_BKE         (1U << 12U)
+#define TIM_BDTR_OSSR        (1U << 11U)
+#define TIM_BDTR_OSSI        (1U << 10U)
+#define TIM_BDTR_LOCK_Pos    8U
+#define TIM_BDTR_LOCK        (3U << TIM_BDTR_LOCK_Pos)
+#define TIM_BDTR_DTG         0xFFU
+#define TIM_BDTR_BKF_Pos     16U
+#define TIM_BDTR_BKF         (0xFU << TIM_BDTR_BKF_Pos)
+#define TIM_BDTR_BK2F_Pos    20U
+#define TIM_BDTR_BK2F        (0xFU << TIM_BDTR_BK2F_Pos)
+#define TIM_BDTR_BK2E        (1U << 24U)
+#define TIM_BDTR_BK2P        (1U << 25U)
+
+// Break inputs of the instances that have a break, and of those that have a second one, as the device header defines them for
+// the instances this shim models. The device header also lists TIM16 and TIM17 for the break, and they are not modelled here.
+#define IS_TIM_BREAK_INSTANCE(INSTANCE)    (((INSTANCE) == TIM1)    || \
+                                            ((INSTANCE) == TIM8)    || \
+                                            ((INSTANCE) == TIM15))
+#define IS_TIM_BKIN2_INSTANCE(INSTANCE)    (((INSTANCE) == TIM1)    || \
+                                            ((INSTANCE) == TIM8))
 
 // CCMR1 holds channels 1 and 2, CCMR2 holds channels 3 and 4. Channel 2 and channel 4 use the high byte.
 #define TIM_CCMR1_CC1S       (3U << 0U)
@@ -292,9 +314,11 @@
 #define TIM1 (&simTim1)
 #define TIM2 (&simTim2)
 #define TIM8 (&simTim8)
+#define TIM15 (&simTim15)
 #define IS_TIM_CLOCK_DIVISION_INSTANCE(INSTANCE) (((INSTANCE) == TIM1) || ((INSTANCE) == TIM2) || ((INSTANCE) == TIM8))
 #define IS_TIM_TRGO2_INSTANCE(INSTANCE) (((INSTANCE) == TIM1) || ((INSTANCE) == TIM8))
 #define LL_TIM_ReadReg(TIMx, REG) ((TIMx)->REG)
+#define LL_TIM_WriteReg(TIMx, REG, VALUE) ((TIMx)->REG = (VALUE))
 #define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
 
 
@@ -361,6 +385,7 @@ struct LL_TIM_OC_InitTypeDef {
 inline TIM_TypeDef simTim1;
 inline TIM_TypeDef simTim2;
 inline TIM_TypeDef simTim8;
+inline TIM_TypeDef simTim15;
 
 
 // One call of LL_TIM_DeInit(): the instance it was given, and the enable bits of that instance at the moment of the call. The
@@ -370,6 +395,7 @@ struct SimTimDeInitCall {
 	uint32 counterEnabled = 0;
 	uint32 requestEnables = 0;
 	uint32 channelEnables = 0;
+	uint32 mainOutputEnable = 0;
 };
 
 
@@ -425,9 +451,10 @@ inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *TIMx) {
 	call.counterEnabled = TIMx->CR1 & TIM_CR1_CEN;
 	call.requestEnables = TIMx->DIER;
 	call.channelEnables = TIMx->CCER;
+	call.mainOutputEnable = TIMx->BDTR & TIM_BDTR_MOE;
 	simTimDeInitCalls.push_back(call);
 
-	if (!simTimDeInitFails && (TIMx == TIM1 || TIMx == TIM2 || TIMx == TIM8)) {
+	if (!simTimDeInitFails && (TIMx == TIM1 || TIMx == TIM2 || TIMx == TIM8 || TIMx == TIM15)) {
 		SimTimResetInstance(const_cast<TIM_TypeDef *>(TIMx));
 		return SUCCESS;
 	}
@@ -477,6 +504,16 @@ inline void LL_TIM_GenerateEvent_UPDATE(TIM_TypeDef *TIMx) {
 
 inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *TIMx) {
 	TIMx->BDTR |= TIM_BDTR_MOE;
+}
+
+
+inline void LL_TIM_DisableAllOutputs(TIM_TypeDef *TIMx) {
+	TIMx->BDTR &= ~TIM_BDTR_MOE;
+}
+
+
+inline uint32 LL_TIM_GetClockDivision(const TIM_TypeDef *TIMx) {
+	return TIMx->CR1 & TIM_CR1_CKD;
 }
 
 
