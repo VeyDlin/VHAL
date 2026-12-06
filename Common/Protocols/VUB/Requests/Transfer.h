@@ -57,7 +57,8 @@ public:
 
 
 // The place an upload writes to. Write stores the bytes at an offset: busy means the part is not taken now, so it is dropped unmarked and the
-// receiver asks for it again, which paces the sender by this sink. Any other error ends the transfer. ReadBack copies stored bytes, for the
+// receiver asks for it again, which paces the sender by this sink. Any other error ends the transfer. The size of the transfer is the peer's
+// claim, so Write checks its own bounds and answers outOfRange past what it can take. ReadBack copies stored bytes, for the
 // CRC check; the default says it cannot. Finish is called once, with the result, the size of the data and the CRC-32 when it is known.
 class ISink {
 public:

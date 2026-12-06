@@ -1530,6 +1530,10 @@ private:
 			table.receive = &ReceiveOp;
 		}
 
+		if constexpr (requires (Table& value) { value.declared; }) {
+			table.declared = &DeclaredOp;
+		}
+
 		return table;
 	}
 
@@ -1679,6 +1683,40 @@ private:
 	static bool OpenOp(const void* layer, uint8 index, uint8 generation, uint16 number) {
 		const ResponderOf* self = static_cast<const ResponderOf*>(layer);
 		return self->TicketLive(index, generation, number);
+	}
+
+
+	// The declared size and part size of the upload of a live ticket, from the START tail the ticket kept. False for a ticket that is not live,
+	// and on a layer that receives no uploads.
+	bool DeclaredOf(uint8 index, uint8 generation, uint16 number, DeclaredUpload& result) const {
+		if constexpr (Plan::receivingUploads) {
+			RequestSection<Plan::concurrent> section;
+			if (!TicketLive(index, generation, number)) {
+				return false;
+			}
+
+			const Slot& slot = tickets[index];
+			RequestWire::StartFields start{};
+			if (!RequestWire::DecodeUploadTail(std::span<const uint8>(slot.upload.tail.data(), slot.upload.tailLength), start)) {
+				return false;
+			}
+
+			result.size = start.size;
+			result.partBytes = start.partBytes;
+			return true;
+		} else {
+			(void)index;
+			(void)generation;
+			(void)number;
+			(void)result;
+			return false;
+		}
+	}
+
+
+	static bool DeclaredOp(const void* layer, uint8 index, uint8 generation, uint16 number, DeclaredUpload& result) {
+		const ResponderOf* self = static_cast<const ResponderOf*>(layer);
+		return self->DeclaredOf(index, generation, number, result);
 	}
 
 

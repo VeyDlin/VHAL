@@ -77,7 +77,16 @@ struct TicketSendOps : TicketCancelInterimOps {
 };
 
 
-// The table of a set with an upload: the table of its other calls, and the receive call, which takes the sink of an upload.
+// The declared size and part size of an upload, as its request's START tail gave them. The size is the peer's claim: a sink checks its own
+// bounds. Both are 0 for a ticket that is not open.
+struct DeclaredUpload {
+	uint32 size = 0;
+	uint16 partBytes = 0;
+};
+
+
+// The table of a set with an upload: the table of its other calls, the receive call, which takes the sink of an upload, and the declared call,
+// which gives the size and part size of the upload.
 template<typename Base>
 struct TicketReceiveOps : Base {
 	ResultStatus (*receive)(
@@ -87,6 +96,12 @@ struct TicketReceiveOps : Base {
 		uint16 number,
 		ISink* sink,
 		uint8 status);
+	bool (*declared)(
+		const void* layer,
+		uint8 slotIndex,
+		uint8 generation,
+		uint16 number,
+		DeclaredUpload& result);
 };
 
 
@@ -263,6 +278,23 @@ public:
 
 		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
 		return setOps->receive(layer, index, generation, number, &sink, static_cast<uint8>(status));
+	}
+
+
+	// The declared size and part size of the upload of this request. The responder decoded its START tail before the handler runs, so the size
+	// is one the transfer can take; it is still the peer's claim, so a sink checks its own bounds. The command must be Upload(). A ticket that is
+	// not open has both at 0.
+	DeclaredUpload Declared() const {
+		static_assert(CommandInfoOf<Commands, Id>().transfer == CommandTransfer::upload,
+			"Ticket::Declared needs the command to be declared Upload(): add .Upload() after its Reply");
+		DeclaredUpload declared{};
+		if (ops == nullptr) {
+			return declared;
+		}
+
+		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
+		(void)setOps->declared(layer, index, generation, number, declared);
+		return declared;
 	}
 
 

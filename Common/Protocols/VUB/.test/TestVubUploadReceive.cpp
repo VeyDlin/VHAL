@@ -25,7 +25,8 @@ enum class ReceiveCommand : uint8 {
 
 enum class ReceiveStatus : uint8 {
 	done = 0,
-	refused = 1
+	refused = 1,
+	invalidParameter = 2
 };
 
 
@@ -96,10 +97,15 @@ inline ReceiveSink testSink{};
 // How the handler answers the upload: receive it into the sink, or refuse it with Finish.
 enum class ReceiveMode : uint8 {
 	receive,
-	refuse
+	refuse,
+	refuseAboveLimit
 };
 
 
+// The largest declared size the handler of refuseAboveLimit accepts, and the size and part size the handler saw in its last call.
+inline constexpr uint32 declaredSizeLimit = 128;
+inline uint32 declaredSizeSeen = 0;
+inline uint16 declaredPartBytesSeen = 0;
 inline ReceiveMode receiveMode = ReceiveMode::receive;
 inline std::size_t writesSeen = 0;
 inline uint8 whichSeen = 0;
@@ -111,6 +117,14 @@ void OnWrite(WriteTicket ticket, const ReceiveBody& body) {
 	writesSeen++;
 	whichSeen = body.which;
 	heldWrite = ticket;
+	const DeclaredUpload declared = ticket.Declared();
+	declaredSizeSeen = declared.size;
+	declaredPartBytesSeen = declared.partBytes;
+	if (receiveMode == ReceiveMode::refuseAboveLimit && declared.size > declaredSizeLimit) {
+		(void)ticket.Finish(ReceiveStatus::invalidParameter);
+		return;
+	}
+
 	if (receiveMode == ReceiveMode::refuse) {
 		(void)ticket.Finish(ReceiveStatus::refused);
 		return;
@@ -289,6 +303,8 @@ std::array<uint8, RequestWire::CancelSize> MakeCancel(uint16 number, uint8 tag) 
 // Resets the handler's state and the sink, before a test.
 void ResetReceive() {
 	receiveMode = ReceiveMode::receive;
+	declaredSizeSeen = 0;
+	declaredPartBytesSeen = 0;
 	writesSeen = 0;
 	whichSeen = 0;
 	receiveResult = ResultStatus::notAvailable;
@@ -328,6 +344,28 @@ void TestTailIsStrippedBeforeTheBodyCheck() {
 	SIM_EXPECT(receiveResult == ResultStatus::ok);
 	SIM_EXPECT(CountKind(log, RequestWire::KindFinal) == 0);
 	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 1);
+}
+
+
+// The handler reads the declared size before it accepts. A size above its limit is refused with Finish: no UPLOAD ASK goes out, and the
+// requester's final carries invalidParameter. The 200-byte upload comes in parts of 50 bytes, which the handler sees.
+void TestHandlerSeesTheDeclaredSizeBeforeItAccepts() {
+	ResetReceive();
+	receiveMode = ReceiveMode::refuseAboveLimit;
+	SentLog log{};
+	Outbox outbox(&log, &RecordReceive, nullptr, nullptr);
+	ReceiveLayer layer{};
+	OpenUpload(layer, outbox, 7, 3);
+	SIM_EXPECT(writesSeen == 1);
+	SIM_EXPECT(declaredSizeSeen == 200);
+	SIM_EXPECT(declaredPartBytesSeen == 50);
+	SIM_EXPECT(receiveResult == ResultStatus::notAvailable);
+	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 0);
+	SIM_EXPECT(testSink.finishes == 0);
+	const std::size_t final = LastOfKind(log, RequestWire::KindFinal);
+	SIM_EXPECT(final < log.count);
+	SIM_EXPECT(log.packets[final][4] == RequestWire::CodeOk);
+	SIM_EXPECT(log.packets[final][5] == static_cast<uint8>(ReceiveStatus::invalidParameter));
 }
 
 
@@ -630,6 +668,7 @@ int main() {
 	TestBodyWithoutAValidTailIsRefused();
 	TestPartBytesTheBufferCannotHoldIsRefused();
 	TestFinishRefusesTheUpload();
+	TestHandlerSeesTheDeclaredSizeBeforeItAccepts();
 	TestPartsAreWrittenAndAskedAndEnded();
 	TestStallAsksEndsASilentRequester();
 	TestLostEndEndsTheTicketWithTimeout();
