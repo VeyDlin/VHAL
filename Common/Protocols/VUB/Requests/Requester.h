@@ -1165,7 +1165,7 @@ private:
 				if constexpr (Plan::transferCrc && Plan::receiving) {
 					// A download's FINAL of code ok carries the sender's CRC-32 after its status when the sender has the option. The CRC is checked
 					// against the transfer, and the body is the user's alone. A mismatch ends the request with invalidData.
-					if (code == RequestWire::CodeOk && result == ResultStatus::ok && Commands::commandTable[slot->command].transfer == CommandTransfer::download) {
+					if (code == RequestWire::CodeOk && result == ResultStatus::ok && !IsBuiltIn(*slot) && Commands::commandTable[slot->command].transfer == CommandTransfer::download) {
 						const bool present = packet.size() == RequestWire::FinalCrcSize;
 						if (present) {
 							body = packet.subspan(RequestWire::FinalHeader, 0);
