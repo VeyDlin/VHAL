@@ -22,7 +22,7 @@ The methods are `SetParameters()`, the blocking and asynchronous writes, reads a
 - The TI frame format. The F1 SPI has no TI protocol setting and no frame-format error flag (RM0008, SPI chapter), so the F1 adapter neither sets a protocol nor reports `FrameFormat`.
 - Continuous transmit: `SetContinuousAsyncTxMode(true)` returns `notSupported`.
 - CRC. The CRC is not enabled, as on the F4.
-- I2S mode, which is a separate adapter (`I2SAdapterF1`, high density only).
+- I2S mode, which is a separate adapter (`I2SAdapterF1`, high density only). The two share the block: `SetParameters()` returns busy while I2SMOD is set, that is, while the I2S adapter has put the instance in I2S mode. A reset clears it. See `I2SAdapterF1.md`.
 
 ## Errata
 

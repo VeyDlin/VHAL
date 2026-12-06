@@ -22,10 +22,36 @@
 // SR status bits.
 #define SPI_SR_RXNE      (1U << 0)
 #define SPI_SR_TXE       (1U << 1)
+#define SPI_SR_CHSIDE    (1U << 2)
+#define SPI_SR_UDR       (1U << 3)
 #define SPI_SR_CRCERR    (1U << 4)
 #define SPI_SR_MODF      (1U << 5)
 #define SPI_SR_OVR       (1U << 6)
 #define SPI_SR_BSY       (1U << 7)
+
+// The high-density and connectivity parts define SPI_I2S_SUPPORT, so the I2S block is modelled with the SPI registers.
+#define SPI_I2S_SUPPORT
+
+// I2SCFGR bits, as the CMSIS header of the high-density part names them.
+#define SPI_I2SCFGR_CHLEN       (0x1U << 0)
+#define SPI_I2SCFGR_DATLEN      (0x3U << 1)
+#define SPI_I2SCFGR_DATLEN_0    (0x1U << 1)
+#define SPI_I2SCFGR_DATLEN_1    (0x2U << 1)
+#define SPI_I2SCFGR_CKPOL       (0x1U << 3)
+#define SPI_I2SCFGR_I2SSTD      (0x3U << 4)
+#define SPI_I2SCFGR_I2SSTD_0    (0x1U << 4)
+#define SPI_I2SCFGR_I2SSTD_1    (0x2U << 4)
+#define SPI_I2SCFGR_PCMSYNC     (0x1U << 7)
+#define SPI_I2SCFGR_I2SCFG      (0x3U << 8)
+#define SPI_I2SCFGR_I2SCFG_0    (0x1U << 8)
+#define SPI_I2SCFGR_I2SCFG_1    (0x2U << 8)
+#define SPI_I2SCFGR_I2SE        (0x1U << 10)
+#define SPI_I2SCFGR_I2SMOD      (0x1U << 11)
+
+// I2SPR bits.
+#define SPI_I2SPR_I2SDIV        (0xFFU << 0)
+#define SPI_I2SPR_ODD           (0x1U << 8)
+#define SPI_I2SPR_MCKOE         (0x1U << 9)
 
 
 // LL constants. The values are distinct codes; the model does not decode them.
@@ -64,7 +90,19 @@ struct SPI_TypeDef {
 	uint32 CR2 = 0;
 	uint32 SR = 0;
 	uint32 DR = 0;
+	uint32 I2SCFGR = 0;
+	uint32 I2SPR = 0;
 };
+
+
+// The SPI instances the I2S block lives on. The model gives each one object, so the adapter can tell them apart by address.
+inline SPI_TypeDef simSpi1;
+inline SPI_TypeDef simSpi2;
+inline SPI_TypeDef simSpi3;
+
+#define SPI1 (&simSpi1)
+#define SPI2 (&simSpi2)
+#define SPI3 (&simSpi3)
 
 
 struct LL_SPI_InitTypeDef {

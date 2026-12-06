@@ -51,6 +51,10 @@
 		#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
 	#endif
 
+	#if defined(VHAL_STM32_F1_I2S) && defined(SPI_I2S_SUPPORT)
+		#include <Adapter/Port/STM32/F1/I2SAdapterF1.h>
+	#endif
+
 
 // ==================== STM32F4 ====================
 #elif defined(VHAL_STM32_F4)
