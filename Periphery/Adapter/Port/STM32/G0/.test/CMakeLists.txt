@@ -135,3 +135,18 @@ vhal_test(
     -pthread
   LIBS
     -pthread)
+
+# Host tests of the STM32 G0 GPIO adapter. The register model of GPIOA and GPIOB and of the EXTI lines is shim/Stm32G0GpioSim.h.
+vhal_test(
+  GLOB TestGpio*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
