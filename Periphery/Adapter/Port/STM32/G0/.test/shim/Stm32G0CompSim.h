@@ -1,8 +1,9 @@
 #pragma once
 // Register model of the G0 comparators COMP1 and COMP2 and of their EXTI lines, for the host tests (RM0444, the COMP chapter).
 // It has the CMSIS names of the registers and bits that COMPAdapterG0.h reaches, the LL functions with their vendor signatures,
-// and nothing else. The CSR bit positions follow the device (COMP_CSR_WINMODE at 11, COMP_CSR_WINOUT at 14, COMP_CSR_VALUE at 30,
-// COMP_CSR_LOCK at 31). The fields written by the configuration calls sit in other bits, which are the model's own choice.
+// and nothing else. The CSR bit names are the vendor's, and their positions are the device's (COMP_CSR_WINMODE at 11, COMP_CSR_WINOUT
+// at 14, COMP_CSR_VALUE at 30, COMP_CSR_LOCK at 31). The LL constants that select an input or a mode are the model's own values,
+// distinct from one another and within their fields.
 // LL_COMP_DeInit is modelled as the vendor writes it: a locked comparator refuses, and an unlocked one has its whole CSR written
 // to 0. The call is recorded, so a test can see that the adapter never makes it.
 #include <System/System.h>
@@ -25,12 +26,12 @@ typedef enum {
 #define COMP_CSR_VALUE             (1U << 30)
 #define COMP_CSR_LOCK              (1U << 31)
 // Model fields: the configuration calls write these, so a test sees them change. They do not overlap the window bits.
-#define COMP_CSR_INMSEL_MASK       (0xFU << 4)
-#define COMP_CSR_HYST_MASK         (0x3U << 8)
-#define COMP_CSR_INPSEL_MASK       (0x1U << 12)
+#define COMP_CSR_INMSEL_Msk       (0xFU << 4)
+#define COMP_CSR_HYST_Msk         (0x3U << 16)
+#define COMP_CSR_INPSEL_Msk       (0x3U << 8)
 #define COMP_CSR_POLARITY          (1U << 15)
-#define COMP_CSR_PWRMODE_MASK      (0x3U << 18)
-#define COMP_CSR_BLANKING_MASK     (0x7U << 20)
+#define COMP_CSR_PWRMODE_Msk      (0x3U << 18)
+#define COMP_CSR_BLANKING_Msk     (0x1FU << 20)
 
 // Clock enable of the SYSCFG block, which holds the comparators.
 #define LL_APB2_GRP1_PERIPH_SYSCFG (1U << 0)
@@ -103,8 +104,8 @@ inline uint32 LL_COMP_IsLocked(const COMP_TypeDef *COMPx) { return (COMPx->CSR &
 #define LL_COMP_POWERMODE_HIGHSPEED         (0x00000000U)
 #define LL_COMP_POWERMODE_MEDIUMSPEED       (0x00040000U)
 #define LL_COMP_INPUT_PLUS_IO1              (0x00000000U)
-#define LL_COMP_INPUT_PLUS_IO2              (0x00001000U)
-#define LL_COMP_INPUT_PLUS_IO3              (0x00001000U)
+#define LL_COMP_INPUT_PLUS_IO2              (0x00000100U)
+#define LL_COMP_INPUT_PLUS_IO3              (0x00000200U)
 #define LL_COMP_INPUT_MINUS_1_4VREFINT      (0x00000010U)
 #define LL_COMP_INPUT_MINUS_1_2VREFINT      (0x00000020U)
 #define LL_COMP_INPUT_MINUS_3_4VREFINT      (0x00000030U)
@@ -115,33 +116,33 @@ inline uint32 LL_COMP_IsLocked(const COMP_TypeDef *COMPx) { return (COMPx->CSR &
 #define LL_COMP_INPUT_MINUS_IO2             (0x00000080U)
 #define LL_COMP_INPUT_MINUS_IO3             (0x00000090U)
 #define LL_COMP_HYSTERESIS_NONE             (0x00000000U)
-#define LL_COMP_HYSTERESIS_LOW              (0x00000100U)
-#define LL_COMP_HYSTERESIS_MEDIUM           (0x00000200U)
-#define LL_COMP_HYSTERESIS_HIGH             (0x00000300U)
+#define LL_COMP_HYSTERESIS_LOW              (0x00010000U)
+#define LL_COMP_HYSTERESIS_MEDIUM           (0x00020000U)
+#define LL_COMP_HYSTERESIS_HIGH             (0x00030000U)
 #define LL_COMP_OUTPUTPOL_NONINVERTED       (0x00000000U)
 #define LL_COMP_OUTPUTPOL_INVERTED          (COMP_CSR_POLARITY)
 #define LL_COMP_BLANKINGSRC_NONE            (0x00000000U)
 #define LL_COMP_BLANKINGSRC_TIM1_OC4        (0x00100000U)
 #define LL_COMP_BLANKINGSRC_TIM1_OC5        (0x00200000U)
-#define LL_COMP_BLANKINGSRC_TIM2_OC3        (0x00300000U)
-#define LL_COMP_BLANKINGSRC_TIM3_OC3        (0x00400000U)
-#define LL_COMP_BLANKINGSRC_TIM15_OC2       (0x00500000U)
+#define LL_COMP_BLANKINGSRC_TIM2_OC3        (0x00400000U)
+#define LL_COMP_BLANKINGSRC_TIM3_OC3        (0x00800000U)
+#define LL_COMP_BLANKINGSRC_TIM15_OC2       (0x01000000U)
 #define LL_COMP_DELAY_STARTUP_US            (80U)
 #define LL_COMP_DELAY_VOLTAGE_SCALER_STAB_US (200U)
 
 
 inline void LL_COMP_SetInputPlus(COMP_TypeDef *COMPx, uint32 InputPlus) {
-	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_INPSEL_MASK) | (InputPlus == LL_COMP_INPUT_PLUS_IO1 ? 0U : COMP_CSR_INPSEL_MASK);
+	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_INPSEL_Msk) | (InputPlus & COMP_CSR_INPSEL_Msk);
 }
 
 
 inline void LL_COMP_SetInputMinus(COMP_TypeDef *COMPx, uint32 InputMinus) {
-	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_INMSEL_MASK) | (InputMinus & COMP_CSR_INMSEL_MASK);
+	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_INMSEL_Msk) | (InputMinus & COMP_CSR_INMSEL_Msk);
 }
 
 
 inline void LL_COMP_SetInputHysteresis(COMP_TypeDef *COMPx, uint32 InputHysteresis) {
-	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_HYST_MASK) | (InputHysteresis & COMP_CSR_HYST_MASK);
+	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_HYST_Msk) | (InputHysteresis & COMP_CSR_HYST_Msk);
 }
 
 
@@ -151,7 +152,7 @@ inline void LL_COMP_SetOutputPolarity(COMP_TypeDef *COMPx, uint32 OutputPolarity
 
 
 inline void LL_COMP_SetOutputBlankingSource(COMP_TypeDef *COMPx, uint32 BlankingSource) {
-	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_BLANKING_MASK) | (BlankingSource & COMP_CSR_BLANKING_MASK);
+	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_BLANKING_Msk) | (BlankingSource & COMP_CSR_BLANKING_Msk);
 }
 
 
@@ -162,7 +163,7 @@ inline ErrorStatus LL_COMP_Init(COMP_TypeDef *COMPx, const LL_COMP_InitTypeDef *
 	LL_COMP_SetInputHysteresis(COMPx, COMP_InitStruct->InputHysteresis);
 	LL_COMP_SetOutputPolarity(COMPx, COMP_InitStruct->OutputPolarity);
 	LL_COMP_SetOutputBlankingSource(COMPx, COMP_InitStruct->OutputBlankingSource);
-	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_PWRMODE_MASK) | (COMP_InitStruct->PowerMode & COMP_CSR_PWRMODE_MASK);
+	COMPx->CSR = (COMPx->CSR & ~COMP_CSR_PWRMODE_Msk) | (COMP_InitStruct->PowerMode & COMP_CSR_PWRMODE_Msk);
 	return SUCCESS;
 }
 

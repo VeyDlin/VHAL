@@ -2,8 +2,8 @@
 // Register model of the G0 RTC, the backup registers of TAMP, and the EXTI line of the RTC alarms, for the host tests (RM0444, the RTC
 // and TAMP sections). It has the CMSIS names of the registers and bits that RTCAdapterG0.h reaches, the LL functions with their
 // vendor signatures, and nothing else. The calendar (TR and DR), the prescalers, the calibration, the alarm and wakeup registers and
-// the backup registers hold what the port writes, so a test can read them back. The bit positions are the model's own, except the
-// alarm and wakeup enables and the interrupt enables, which follow the device. LL_RTC_DeInit is modelled as the vendor writes it, and
+// the backup registers hold what the port writes, so a test can read them back. The register and bit names are the vendor's, and their
+// bit positions are the device's. The LL constants that select a mode are the model's own values. LL_RTC_DeInit is modelled as the vendor writes it, and
 // its calls are recorded, so a test can see that the adapter never makes it: that call clears the calendar.
 #include <System/System.h>
 #include <SimTick.h>
@@ -16,17 +16,19 @@ typedef enum {
 } ErrorStatus;
 
 
-// ISR bits: the init mode and its status, the writable flags, and the alarm and wakeup flags.
-#define RTC_ISR_ALRAWF      (1U << 0)
-#define RTC_ISR_ALRBWF      (1U << 1)
-#define RTC_ISR_WUTWF       (1U << 2)
-#define RTC_ISR_INITS       (1U << 4)
-#define RTC_ISR_RSF         (1U << 5)
-#define RTC_ISR_INITF       (1U << 6)
-#define RTC_ISR_ALRAF       (1U << 8)
-#define RTC_ISR_ALRBF       (1U << 9)
-#define RTC_ISR_WUTF        (1U << 10)
-#define RTC_ISR_RECALPF     (1U << 16)
+// ICSR bits: the init mode and its status, the writable flags, and the calibration flag.
+#define RTC_ICSR_ALRAWF      (1U << 0)
+#define RTC_ICSR_ALRBWF      (1U << 1)
+#define RTC_ICSR_WUTWF       (1U << 2)
+#define RTC_ICSR_INITS       (1U << 4)
+#define RTC_ICSR_RSF         (1U << 5)
+#define RTC_ICSR_INITF       (1U << 6)
+#define RTC_ICSR_RECALPF     (1U << 16)
+
+// SR bits: the alarm and wakeup flags.
+#define RTC_SR_ALRAF         (1U << 0)
+#define RTC_SR_ALRBF         (1U << 1)
+#define RTC_SR_WUTF          (1U << 2)
 
 // CR bits: the hour format, the alarm and wakeup enables and interrupt enables, and the wakeup clock select (bits 0 to 2).
 #define RTC_CR_FMT          (1U << 6)
@@ -36,16 +38,17 @@ typedef enum {
 #define RTC_CR_ALRAIE       (1U << 12)
 #define RTC_CR_ALRBIE       (1U << 13)
 #define RTC_CR_WUTIE        (1U << 14)
-#define RTC_CR_WUCKSEL_MASK (0x7U)
+#define RTC_CR_WUCKSEL_Msk (0x7U)
 
 // PRER: the asynchronous prescaler in bits 22:16 and the synchronous one in bits 14:0.
-#define RTC_PRER_PREDIV_A_MASK  (0x7FU << 16)
-#define RTC_PRER_PREDIV_S_MASK  (0x7FFFU)
+#define RTC_PRER_PREDIV_A_Msk  (0x7FU << 16)
+#define RTC_PRER_PREDIV_S_Msk  (0x7FFFU)
 
 // CALR: the minus count in bits 8:0, the pulse bit (CALP) and the calibration period bits (CALW8 and CALW16).
-#define RTC_CALR_CALM_MASK      (0x1FFU)
+#define RTC_CALR_CALM_Msk      (0x1FFU)
 #define RTC_CALR_CALP           (1U << 15)
-#define RTC_CALR_PERIOD_MASK    (0x3U << 18)
+#define RTC_CALR_CALW8          (1U << 14)
+#define RTC_CALR_CALW16         (1U << 13)
 
 // Alarm registers. A set MSK bit makes that field a don't-care.
 #define RTC_ALRMAR_MSK1         (1U << 7)
@@ -72,7 +75,8 @@ struct RTC_TypeDef {
 	uint32 TR = 0;
 	uint32 DR = 0;
 	uint32 SSR = 0;
-	uint32 ISR = RTC_ISR_ALRAWF | RTC_ISR_ALRBWF | RTC_ISR_WUTWF;
+	uint32 ICSR = RTC_ICSR_ALRAWF | RTC_ICSR_ALRBWF | RTC_ICSR_WUTWF;
+	uint32 SR = 0;
 	uint32 PRER = 0;
 	uint32 CR = 0;
 	uint32 ALRMAR = 0;
@@ -121,14 +125,14 @@ inline void LL_RTC_EnableWriteProtection(RTC_TypeDef *) { }
 
 
 // Init mode and the calendar. INITF follows the enter and exit calls. A calendar write sets INITS, which stays set.
-inline void LL_RTC_EnableInitMode(RTC_TypeDef *rtc) { rtc->ISR |= RTC_ISR_INITF; }
-inline void LL_RTC_DisableInitMode(RTC_TypeDef *rtc) { rtc->ISR &= ~RTC_ISR_INITF; }
+inline void LL_RTC_EnableInitMode(RTC_TypeDef *rtc) { rtc->ICSR |= RTC_ICSR_INITF; }
+inline void LL_RTC_DisableInitMode(RTC_TypeDef *rtc) { rtc->ICSR &= ~RTC_ICSR_INITF; }
 inline void LL_RTC_ExitInitMode(RTC_TypeDef *rtc) {
-	rtc->ISR &= ~RTC_ISR_INITF;
-	rtc->ISR |= RTC_ISR_RSF;
+	rtc->ICSR &= ~RTC_ICSR_INITF;
+	rtc->ICSR |= RTC_ICSR_RSF;
 }
-inline uint32 LL_RTC_IsActiveFlag_INIT(const RTC_TypeDef *rtc) { return (rtc->ISR & RTC_ISR_INITF) != 0 ? 1U : 0U; }
-inline uint32 LL_RTC_IsActiveFlag_INITS(const RTC_TypeDef *rtc) { return (rtc->ISR & RTC_ISR_INITS) != 0 ? 1U : 0U; }
+inline uint32 LL_RTC_IsActiveFlag_INIT(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_INITF) != 0 ? 1U : 0U; }
+inline uint32 LL_RTC_IsActiveFlag_INITS(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_INITS) != 0 ? 1U : 0U; }
 
 #define LL_RTC_TIME_FORMAT_AM_OR_24     (0x00000000U)
 #define LL_RTC_HOURFORMAT_24HOUR        (0x00000000U)
@@ -140,7 +144,7 @@ inline void LL_RTC_TIME_Config(RTC_TypeDef *rtc, uint32, uint32 hours, uint32 mi
 
 inline void LL_RTC_DATE_Config(RTC_TypeDef *rtc, uint32 weekday, uint32 day, uint32 month, uint32 year) {
 	rtc->DR = (year << 16) | (weekday << 13) | (month << 8) | day;
-	rtc->ISR |= RTC_ISR_INITS;
+	rtc->ICSR |= RTC_ICSR_INITS;
 }
 
 
@@ -160,16 +164,16 @@ inline uint32 LL_RTC_DATE_Get(const RTC_TypeDef *rtc) { return rtc->DR; }
 
 
 inline void LL_RTC_SetAsynchPrescaler(RTC_TypeDef *rtc, uint32 value) {
-	rtc->PRER = (rtc->PRER & ~RTC_PRER_PREDIV_A_MASK) | ((value << 16) & RTC_PRER_PREDIV_A_MASK);
+	rtc->PRER = (rtc->PRER & ~RTC_PRER_PREDIV_A_Msk) | ((value << 16) & RTC_PRER_PREDIV_A_Msk);
 }
 
 
 inline void LL_RTC_SetSynchPrescaler(RTC_TypeDef *rtc, uint32 value) {
-	rtc->PRER = (rtc->PRER & ~RTC_PRER_PREDIV_S_MASK) | (value & RTC_PRER_PREDIV_S_MASK);
+	rtc->PRER = (rtc->PRER & ~RTC_PRER_PREDIV_S_Msk) | (value & RTC_PRER_PREDIV_S_Msk);
 }
 
 
-inline uint32 LL_RTC_GetSynchPrescaler(const RTC_TypeDef *rtc) { return rtc->PRER & RTC_PRER_PREDIV_S_MASK; }
+inline uint32 LL_RTC_GetSynchPrescaler(const RTC_TypeDef *rtc) { return rtc->PRER & RTC_PRER_PREDIV_S_Msk; }
 
 
 inline void LL_RTC_SetHourFormat(RTC_TypeDef *rtc, uint32 format) {
@@ -183,7 +187,7 @@ inline void LL_RTC_SetHourFormat(RTC_TypeDef *rtc, uint32 format) {
 #define LL_RTC_CALIB_INSERTPULSE_SET    (RTC_CALR_CALP)
 
 inline void LL_RTC_CAL_SetPeriod(RTC_TypeDef *rtc, uint32 period) {
-	rtc->CALR = (rtc->CALR & ~RTC_CALR_PERIOD_MASK) | (period & RTC_CALR_PERIOD_MASK);
+	rtc->CALR = (rtc->CALR & ~(RTC_CALR_CALW8 | RTC_CALR_CALW16)) | (period & (RTC_CALR_CALW8 | RTC_CALR_CALW16));
 }
 
 
@@ -193,17 +197,17 @@ inline void LL_RTC_CAL_SetPulse(RTC_TypeDef *rtc, uint32 pulse) {
 
 
 inline void LL_RTC_CAL_SetMinus(RTC_TypeDef *rtc, uint32 count) {
-	rtc->CALR = (rtc->CALR & ~RTC_CALR_CALM_MASK) | (count & RTC_CALR_CALM_MASK);
+	rtc->CALR = (rtc->CALR & ~RTC_CALR_CALM_Msk) | (count & RTC_CALR_CALM_Msk);
 }
 
 
-inline uint32 LL_RTC_IsActiveFlag_RECALP(const RTC_TypeDef *rtc) { return (rtc->ISR & RTC_ISR_RECALPF) != 0 ? 1U : 0U; }
+inline uint32 LL_RTC_IsActiveFlag_RECALP(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_RECALPF) != 0 ? 1U : 0U; }
 
 
-// Alarms. The enables are CR bits; the writable flags are ISR bits, set at reset and cleared by the test when it wants a wait.
-inline uint32 LL_RTC_IsActiveFlag_ALRAW(const RTC_TypeDef *rtc) { return (rtc->ISR & RTC_ISR_ALRAWF) != 0 ? 1U : 0U; }
-inline uint32 LL_RTC_IsActiveFlag_ALRBW(const RTC_TypeDef *rtc) { return (rtc->ISR & RTC_ISR_ALRBWF) != 0 ? 1U : 0U; }
-inline uint32 LL_RTC_IsActiveFlag_WUTW(const RTC_TypeDef *rtc) { return (rtc->ISR & RTC_ISR_WUTWF) != 0 ? 1U : 0U; }
+// Alarms. The enables are CR bits; the writable flags are ICSR bits, set at reset and cleared by the test when it wants a wait.
+inline uint32 LL_RTC_IsActiveFlag_ALRAW(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_ALRAWF) != 0 ? 1U : 0U; }
+inline uint32 LL_RTC_IsActiveFlag_ALRBW(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_ALRBWF) != 0 ? 1U : 0U; }
+inline uint32 LL_RTC_IsActiveFlag_WUTW(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_WUTWF) != 0 ? 1U : 0U; }
 
 inline void LL_RTC_ALMA_Enable(RTC_TypeDef *rtc) { rtc->CR |= RTC_CR_ALRAE; }
 inline void LL_RTC_ALMA_Disable(RTC_TypeDef *rtc) { rtc->CR &= ~RTC_CR_ALRAE; }
@@ -215,18 +219,18 @@ inline void LL_RTC_DisableIT_ALRA(RTC_TypeDef *rtc) { rtc->CR &= ~RTC_CR_ALRAIE;
 inline void LL_RTC_EnableIT_ALRB(RTC_TypeDef *rtc) { rtc->CR |= RTC_CR_ALRBIE; }
 inline void LL_RTC_DisableIT_ALRB(RTC_TypeDef *rtc) { rtc->CR &= ~RTC_CR_ALRBIE; }
 
-inline void LL_RTC_ClearFlag_ALRA(RTC_TypeDef *rtc) { rtc->ISR &= ~RTC_ISR_ALRAF; }
-inline void LL_RTC_ClearFlag_ALRB(RTC_TypeDef *rtc) { rtc->ISR &= ~RTC_ISR_ALRBF; }
+inline void LL_RTC_ClearFlag_ALRA(RTC_TypeDef *rtc) { rtc->SR &= ~RTC_SR_ALRAF; }
+inline void LL_RTC_ClearFlag_ALRB(RTC_TypeDef *rtc) { rtc->SR &= ~RTC_SR_ALRBF; }
 
 // The masked flags report a flag only while its interrupt is enabled, as the port's IrqHandler reads them.
 inline uint32 LL_RTC_IsActiveFlag_ALRAM(const RTC_TypeDef *rtc) {
-	return ((rtc->ISR & RTC_ISR_ALRAF) != 0 && (rtc->CR & RTC_CR_ALRAIE) != 0) ? 1U : 0U;
+	return ((rtc->SR & RTC_SR_ALRAF) != 0 && (rtc->CR & RTC_CR_ALRAIE) != 0) ? 1U : 0U;
 }
 inline uint32 LL_RTC_IsActiveFlag_ALRBM(const RTC_TypeDef *rtc) {
-	return ((rtc->ISR & RTC_ISR_ALRBF) != 0 && (rtc->CR & RTC_CR_ALRBIE) != 0) ? 1U : 0U;
+	return ((rtc->SR & RTC_SR_ALRBF) != 0 && (rtc->CR & RTC_CR_ALRBIE) != 0) ? 1U : 0U;
 }
 inline uint32 LL_RTC_IsActiveFlag_WUTM(const RTC_TypeDef *rtc) {
-	return ((rtc->ISR & RTC_ISR_WUTF) != 0 && (rtc->CR & RTC_CR_WUTIE) != 0) ? 1U : 0U;
+	return ((rtc->SR & RTC_SR_WUTF) != 0 && (rtc->CR & RTC_CR_WUTIE) != 0) ? 1U : 0U;
 }
 
 
@@ -237,13 +241,13 @@ inline uint32 LL_RTC_IsActiveFlag_WUTM(const RTC_TypeDef *rtc) {
 
 inline void LL_RTC_WAKEUP_SetAutoReload(RTC_TypeDef *rtc, uint32 reload) { rtc->WUTR = reload & 0xFFFFU; }
 inline void LL_RTC_WAKEUP_SetClock(RTC_TypeDef *rtc, uint32 clock) {
-	rtc->CR = (rtc->CR & ~RTC_CR_WUCKSEL_MASK) | (clock & RTC_CR_WUCKSEL_MASK);
+	rtc->CR = (rtc->CR & ~RTC_CR_WUCKSEL_Msk) | (clock & RTC_CR_WUCKSEL_Msk);
 }
 inline void LL_RTC_WAKEUP_Enable(RTC_TypeDef *rtc) { rtc->CR |= RTC_CR_WUTE; }
 inline void LL_RTC_WAKEUP_Disable(RTC_TypeDef *rtc) { rtc->CR &= ~RTC_CR_WUTE; }
 inline void LL_RTC_EnableIT_WUT(RTC_TypeDef *rtc) { rtc->CR |= RTC_CR_WUTIE; }
 inline void LL_RTC_DisableIT_WUT(RTC_TypeDef *rtc) { rtc->CR &= ~RTC_CR_WUTIE; }
-inline void LL_RTC_ClearFlag_WUT(RTC_TypeDef *rtc) { rtc->ISR &= ~RTC_ISR_WUTF; }
+inline void LL_RTC_ClearFlag_WUT(RTC_TypeDef *rtc) { rtc->SR &= ~RTC_SR_WUTF; }
 
 
 // EXTI pending bit of the RTC line, cleared by the port's IrqHandler. The model keeps the rising pending bits in one word.
