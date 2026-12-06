@@ -71,11 +71,9 @@ public:
 
 
 
-	// SetParameters() returns no status, so the state is initialized every time it runs.
 	void SetParameters(Parameters val) override {
 		parameters = val;
 		Initialization();
-		peripheryState = PeripheryState::initialized;
 	}
 
 	void Enable() override {
@@ -100,6 +98,8 @@ protected:
 		ctrl |= (static_cast<uint32>(parameters.negativeInput.Get()) & 0x03) << 12;
 		anacHandle->PGA_CTRL = ctrl;
 
+		// The state is set once the registers hold the configuration, so a failing before-hook leaves it notInitialized.
+		peripheryState = PeripheryState::initialized;
 		return AfterInitialization();
 	}
 };

@@ -63,11 +63,9 @@ public:
 
 
 
-	// SetParameters() returns no status, so the state is initialized every time it runs.
 	void SetParameters(Parameters val) override {
 		parameters = val;
 		Initialization();
-		peripheryState = PeripheryState::initialized;
 	}
 
 	void Start() override {
@@ -163,6 +161,8 @@ protected:
 		waveGenHandle->WAVE_GEN_DRV_ISEL_REG = parameters.currentSelect;
 		waveGenHandle->WAVE_GEN_DRV_SW_CONFIG_REG = parameters.switchConfig;
 
+		// The state is set once the registers hold the configuration, so a failing before-hook leaves it notInitialized.
+		peripheryState = PeripheryState::initialized;
 		return AfterInitialization();
 	}
 };

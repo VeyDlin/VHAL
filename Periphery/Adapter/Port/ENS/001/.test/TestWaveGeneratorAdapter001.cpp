@@ -173,6 +173,29 @@ void TestDestructorLeavesNeverInitializedGenerator() {
 }
 
 
+// A before-hook that fails inside SetParameters() means nothing was configured: the registers keep their value, the state stays
+// notInitialized, and the destructor does not touch the block. A later SetParameters() that succeeds initializes the generator.
+void TestFailingBeforeHookInSetParametersLeavesNotInitialized() {
+	ResetRegisters();
+	{
+		WaveGenProbe wave(WAVE_GEN_DRVA_BLK0);
+		wave.beforePeripheryInitialization = []() -> ResultStatus {
+			return ResultStatus::error;
+		};
+		simWaveGen.WAVE_GEN_DRV_CTRL_REG = DriverEnableBit;
+		wave.SetParameters(ConfiguredParameters());
+		VHAL_CHECK(wave.State() == IAdapter::PeripheryState::notInitialized);
+		VHAL_CHECK_EQ(simWaveGen.WAVE_GEN_DRV_CTRL_REG, DriverEnableBit);
+
+		wave.beforePeripheryInitialization = nullptr;
+		wave.SetParameters(ConfiguredParameters());
+		VHAL_CHECK(wave.State() == IAdapter::PeripheryState::initialized);
+	}
+
+	VHAL_CHECK_EQ(simWaveGen.WAVE_GEN_DRV_CTRL_REG & DriverEnableBit, 0);
+}
+
+
 }
 
 
@@ -184,6 +207,7 @@ int main() {
 	TestHooksRunInOrder();
 	TestDestructorStopsInitializedGenerator();
 	TestDestructorLeavesNeverInitializedGenerator();
+	TestFailingBeforeHookInSetParametersLeavesNotInitialized();
 
 	return VhalCheck::Finish("TestWaveGeneratorAdapter001");
 }

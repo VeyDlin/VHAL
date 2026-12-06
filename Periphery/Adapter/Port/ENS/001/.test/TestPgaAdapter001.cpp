@@ -144,6 +144,29 @@ void TestDestructorLeavesNeverInitializedAmplifier() {
 }
 
 
+// A before-hook that fails inside SetParameters() means nothing was configured: the registers keep their value, the state stays
+// notInitialized, and the destructor does not touch the block. A later SetParameters() that succeeds initializes the amplifier.
+void TestFailingBeforeHookInSetParametersLeavesNotInitialized() {
+	ResetRegisters();
+	{
+		PGAProbe pga(&simAnac);
+		pga.beforePeripheryInitialization = []() -> ResultStatus {
+			return ResultStatus::error;
+		};
+		simAnac.PGA_CTRL = EnableMask;
+		pga.SetParameters(ConfiguredParameters());
+		VHAL_CHECK(pga.State() == IAdapter::PeripheryState::notInitialized);
+		VHAL_CHECK_EQ(simAnac.PGA_CTRL, EnableMask);
+
+		pga.beforePeripheryInitialization = nullptr;
+		pga.SetParameters(ConfiguredParameters());
+		VHAL_CHECK(pga.State() == IAdapter::PeripheryState::initialized);
+	}
+
+	VHAL_CHECK_EQ(simAnac.PGA_CTRL & EnableMask, 0);
+}
+
+
 }
 
 
@@ -154,6 +177,7 @@ int main() {
 	TestHooksRunInOrder();
 	TestDestructorDisablesInitializedAmplifier();
 	TestDestructorLeavesNeverInitializedAmplifier();
+	TestFailingBeforeHookInSetParametersLeavesNotInitialized();
 
 	return VhalCheck::Finish("TestPgaAdapter001");
 }
