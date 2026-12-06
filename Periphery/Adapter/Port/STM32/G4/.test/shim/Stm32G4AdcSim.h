@@ -303,8 +303,13 @@ inline void LL_ADC_Enable(ADC_TypeDef *adc) {
 // A software start ends the conversion at once unless a test turns this off, which leaves the end-of-conversion flag down.
 inline bool simConversionCompletes = true;
 
+// The DMA request bits (DMAEN and DMACFG) as they stood when the last regular conversion started. A test reads it to see the
+// request a conversion ran with.
+inline uint32 simDmaModeAtStart = 0;
+
 inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
 	adc->CR |= ADC_CR_ADSTART;
+	simDmaModeAtStart = adc->CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG);
 	if (simConversionCompletes) {
 		adc->ISR |= ADC_ISR_EOC;
 	}

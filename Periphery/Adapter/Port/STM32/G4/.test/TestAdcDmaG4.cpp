@@ -209,6 +209,32 @@ void TestRegularDmaRequestModeFollowsCircularMode() {
 
 
 
+// After a normal DMA read has completed, the ADC's request is off for a synchronous read: DMAEN is clear when the conversion starts,
+// because the one-shot DMA froze ADC_DR (RM0440 section 21.4.26). The request is restored when the read returns.
+void TestSynchronousReadAfterDmaRunsWithRequestOff() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+	EXPECT(adapter.State() == ResultStatus::ready);
+
+	simAdc1.DR = 0x0ABC;
+	uint16 sample[1] = { 0 };
+	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::ok);
+	EXPECT(simDmaModeAtStart == 0U);
+	EXPECT(sample[0] == 0x0ABC);
+	EXPECT((simAdc1.CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) == ADC_CFGR_DMAEN);
+}
+
+
+
 // Each refusal of CheckDma() returns invalidParameter before anything is written, and the adapter takes the next start once the
 // DMA is set right.
 void TestRegularDmaRefusalsStartNothingAndStayReady() {
@@ -396,6 +422,7 @@ int main() {
 	TestRegularDmaStartsFromDataRegisterIntoBuffer();
 	TestRegularDmaSixBitStartsOneByteEachSample();
 	TestRegularDmaRequestModeFollowsCircularMode();
+	TestSynchronousReadAfterDmaRunsWithRequestOff();
 	TestRegularDmaRefusalsStartNothingAndStayReady();
 	TestRegularDmaRefusesAPointerThatIsNoInstance();
 	TestRegularDmaAcceptsEachInstanceWithItsRequest();

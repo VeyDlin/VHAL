@@ -683,6 +683,12 @@ protected:
 	    dataNeed = size / GetResolutionByte();
 	    dataCounter = 0;
 	    dataPointer = buffer;
+
+	    // A one-shot DMA read freezes ADC_DR once its transfer completes (RM0440 section 21.4.26), so the polled read runs with the
+	    // ADC's request off. DMACFG and DMAEN are written only while ADSTART = 0 (RM0440 section 21.7.4), which holds here. The
+	    // request is restored when the read returns.
+	    uint32 backupDmaTransfer = LL_ADC_REG_GetDMATransfer(adcHandle);
+	    LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
 	    uint32 tickStart = System::GetTick32();
 
 	    LL_ADC_ClearFlag_EOC(adcHandle);
@@ -694,6 +700,7 @@ protected:
 	    for (dataCounter = 0; dataCounter < dataNeed; dataCounter++) {
 	        while (!LL_ADC_IsActiveFlag_EOC(adcHandle)) {
 	            if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+	                LL_ADC_REG_SetDMATransfer(adcHandle, backupDmaTransfer);
 	                state = ResultStatus::ready;
 	                return ResultStatus::timeout;
 	            }
@@ -720,6 +727,7 @@ protected:
 	    LL_ADC_ClearFlag_EOC(adcHandle);
 	    LL_ADC_ClearFlag_EOS(adcHandle);
 
+	    LL_ADC_REG_SetDMATransfer(adcHandle, backupDmaTransfer);
 	    state = ResultStatus::ready;
 	    return ResultStatus::ok;
 	}
