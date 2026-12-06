@@ -84,7 +84,12 @@ public:
 public:
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
@@ -112,6 +117,10 @@ public:
 	// Blocks until the station is Ready, the attempt fails or the timeout expires.
 	// The adapter does not reconnect on its own: on Event::Disconnected the application decides what to do.
 	virtual ResultStatus Connect(const StationConfig& config) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = ConnectAsync(config);
 		if (status != ResultStatus::ok) {
 			return status;

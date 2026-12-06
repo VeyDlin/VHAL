@@ -84,6 +84,10 @@ public:
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
 		ResultStatus initStatus = Initialization();
+		if(initStatus == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
 		ResultStatus enableStatus = Enable();
 		return (initStatus != ResultStatus::ok) ? initStatus : enableStatus;
 	}

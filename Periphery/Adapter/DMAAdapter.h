@@ -93,7 +93,12 @@ public:
 
 	ResultStatus SetParameters(const Parameters &params) {
 		parameters = params;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 	virtual void IrqHandler() = 0;
@@ -192,6 +197,10 @@ public:
 
 	template <typename T>
 	ResultStatus Start(const T* from, T* to, uint32 count) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartTransfer(
 			reinterpret_cast<const uint8*>(from),
 			reinterpret_cast<uint8*>(to),

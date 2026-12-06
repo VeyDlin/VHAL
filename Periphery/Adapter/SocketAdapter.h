@@ -35,7 +35,12 @@ public:
 	// Closes the current connection, if any.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
@@ -80,17 +85,29 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus Write(const DataType& data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(reinterpret_cast<const uint8*>(&data), sizeof(DataType));
 	}
 
 
 	template <typename DataType>
 	inline ResultStatus WriteArray(const DataType *buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(reinterpret_cast<const uint8*>(buffer), sizeof(DataType) * size);
 	}
 
 
 	inline ResultStatus WriteString(const char *string) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 size = 0;
 		while (string[size]) {
 			size++;
@@ -102,6 +119,10 @@ public:
 
 	// Blocks until the whole buffer is filled or an error occurs.
 	ResultStatus ReadExact(uint8 *buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 received = 0;
 		while (received < size) {
 			Result<uint32> result = ReadByteArray(buffer + received, size - received);
