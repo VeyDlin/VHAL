@@ -141,7 +141,18 @@ public:
 	}
 
 
+	~CANAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus Start() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -173,6 +184,10 @@ public:
 
 
 	virtual ResultStatus Stop() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -220,6 +235,10 @@ public:
 	// controller runs. A rewritten element is switched off before its new value is written, so no frame matches a mix of
 	// the old and the new filter.
 	virtual ResultStatus SetFilter(uint8 index, const Filter& filter) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -253,6 +272,10 @@ public:
 	// The call has no identifier type, so the index is cleared in both tables: the standard filter at index, and the
 	// extended filter at index when there is one. outOfRange only for an index beyond the standard table.
 	virtual ResultStatus ClearFilter(uint8 index) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -280,6 +303,10 @@ public:
 
 
 	virtual ResultStatus Send(const Frame& frame) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -325,6 +352,10 @@ public:
 
 
 	virtual Result<Frame> Receive() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -380,6 +411,10 @@ public:
 
 
 	virtual ResultStatus RecoverFromBusOff() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -411,6 +446,41 @@ public:
 	}
 
 
+	// Turns the controller off. Stop() leaves the bus and cancels the queued frames. INIT is then held, CCE is set so the
+	// configuration is locked, and the instance's interrupt enables and interrupt lines are cleared. The message RAM is not
+	// written: the filters and the element words stay as they are, so filterRamReady keeps describing them.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = CheckInstance();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = Stop();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = EnterInitMode();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		canHandle->CCCR |= FDCAN_CCCR_CCE;
+		canHandle->IE = 0;
+		canHandle->ILE = 0;
+
+		initialized = false;
+		lastBusState = BusState::Stopped;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 protected:
 	bool IsClockEnabled() const {
 		return LL_APB1_GRP1_IsEnabledClock(LL_APB1_GRP1_PERIPH_FDCAN) != 0U;
@@ -431,9 +501,13 @@ protected:
 
 		// Stopped before anything can be refused, so a rejected parameter set never leaves the controller on the bus with the
 		// old timing.
-		status = Stop();
-		if (status != ResultStatus::ok) {
-			return status;
+		// A controller that is running is stopped. A deinitialized one is stopped already, and Stop() would refuse it with noInit,
+		// so the call is skipped for it: Initialization() is what brings it back.
+		if (started) {
+			status = Stop();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
 		}
 
 		initialized = false;
