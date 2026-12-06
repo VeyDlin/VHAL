@@ -2,7 +2,9 @@
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
-#include "DMAAdapterF1.h"
+#if defined(VHAL_STM32_F1_DMA)
+	#include "DMAAdapterF1.h"
+#endif
 #include <cstdint>
 #include <span>
 
@@ -13,7 +15,11 @@
 using AADC = class ADCAdapterF1;
 
 
+#if defined(VHAL_STM32_F1_DMA)
 class ADCAdapterF1: public ADCAdapter<ADC_TypeDef, ADMA> {
+#else
+class ADCAdapterF1: public ADCAdapter<ADC_TypeDef> {
+#endif
 public:
 	struct TriggerSource {
 		static inline constexpr TriggerSourceOption Software         { LL_ADC_REG_TRIG_SOFTWARE };
@@ -139,6 +145,7 @@ public:
 	}
 
 
+#if defined(VHAL_STM32_F1_DMA)
 	// Hooks the DMA's transfer complete and error to this group, as ADCAdapterG4 does. The F1 has no DDS bit and no overrun flag
 	// (RM0008 11.12.1 and 11.12.3), so the ADC's DMA request (CR2.DMA) is not ended by the part. A normal DMA that completes clears
 	// it here, so the next start begins clean. A circular DMA never completes, so it keeps the request. A DMA error ends the run,
@@ -161,14 +168,17 @@ public:
 			});
 		}
 	}
+#endif
 
 
 	virtual void AbortRegular() override {
+#if defined(VHAL_STM32_F1_DMA)
 		// Stops the DMA and clears the ADC's request, as ADCAdapterG4 does.
 		if (dma != nullptr) {
 			dma->Stop();
 			SetDmaRequest(false);
 		}
+#endif
 		LL_ADC_DisableIT_EOS(adcHandle);
 		state = ResultStatus::ready;
 	}
@@ -548,8 +558,8 @@ protected:
 
 	// The end-of-conversion interrupt takes the results into the buffer. A size below one result is refused before the first
 	// conversion could write past the buffer.
-	// With a DMA set, the group is read by the DMA (RM0008 11.8): the DMA moves ADC_DR into the buffer, and the end-of-conversion
-	// interrupt stays off. The DMA is checked first, so a refused start touches nothing.
+	// With VHAL_STM32_F1_DMA defined and a DMA set, the group is read by the DMA (RM0008 11.8): the DMA moves ADC_DR into the
+	// buffer, and the end-of-conversion interrupt stays off. The DMA is checked first, so a refused start touches nothing.
 	virtual ResultStatus ReadByteArrayAsync(uint8 *buffer, uint16 size) override {
 		if (size / GetResolutionByte() == 0) {
 			return ResultStatus::invalidParameter;
@@ -559,12 +569,14 @@ protected:
 			return ResultStatus::busy;
 		}
 
+#if defined(VHAL_STM32_F1_DMA)
 		if (dma != nullptr) {
 			ResultStatus dmaCheck = CheckDma();
 			if (dmaCheck != ResultStatus::ok) {
 				return dmaCheck;
 			}
 		}
+#endif
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
@@ -583,6 +595,7 @@ protected:
 
 		LL_ADC_ClearFlag_EOS(adcHandle);
 
+#if defined(VHAL_STM32_F1_DMA)
 		if (dma != nullptr) {
 			// A continuous interrupt read leaves its end-of-conversion interrupt on, so it is turned off here: the DMA takes the data.
 			LL_ADC_DisableIT_EOS(adcHandle);
@@ -608,6 +621,7 @@ protected:
 
 			return ResultStatus::ok;
 		}
+#endif
 
 		LL_ADC_EnableIT_EOS(adcHandle);
 
@@ -664,6 +678,7 @@ private:
 	}
 
 
+#if defined(VHAL_STM32_F1_DMA)
 	// The DMA must serve this instance and move the regular data the way the ADC writes it: ADC1 takes the request of DMA1 channel 1,
 	// and ADC3 the request of DMA2 channel 5 (RM0008 13.3.7, Tables 78 and 79). ADC2 has no DMA request (RM0008 11.8), so a DMA on
 	// it is notSupported. The DMA moves peripheral to memory, with a fixed peripheral address, and its item is one 12-bit sample in
@@ -720,6 +735,7 @@ private:
 #endif
 		return ResultStatus::invalidParameter;
 	}
+#endif
 
 
 	// Starts the group and clears its end flag. The software start uses JSWSTART; an external trigger has its edge set, which arms it.

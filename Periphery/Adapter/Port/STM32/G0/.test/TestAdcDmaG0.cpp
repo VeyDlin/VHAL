@@ -1,3 +1,5 @@
+#define VHAL_STM32_G0_DMA
+
 #include <VHAL.h>
 #include <Stm32G0AdcSim.h>
 #include <Stm32G0DmaSim.h>

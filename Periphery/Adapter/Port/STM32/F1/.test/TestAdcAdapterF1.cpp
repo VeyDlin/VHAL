@@ -1,6 +1,5 @@
 #include <VHAL.h>
 #include <Stm32F1AdcSim.h>
-#include <Stm32F1DmaSim.h>
 #include <Adapter/Port/STM32/F1/ADCAdapterF1.h>
 #include <cstdio>
 

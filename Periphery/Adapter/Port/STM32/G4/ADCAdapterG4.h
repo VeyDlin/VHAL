@@ -1,7 +1,9 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Time/Ticks.h>
-#include "DMAAdapterG4.h"
+#if defined(VHAL_STM32_G4_DMA)
+	#include "DMAAdapterG4.h"
+#endif
 #include <cstdint>
 #include <span>
 
@@ -9,7 +11,11 @@
 using AADC = class ADCAdapterG4;
 
 
+#if defined(VHAL_STM32_G4_DMA)
 class ADCAdapterG4: public ADCAdapter<ADC_TypeDef, ADMA> {
+#else
+class ADCAdapterG4: public ADCAdapter<ADC_TypeDef> {
+#endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
@@ -166,6 +172,7 @@ public:
 
 
 
+#if defined(VHAL_STM32_G4_DMA)
 	// Hooks the DMA's transfer complete and error to this group, as ADCAdapterG0 does. A complete transfer ends the group and
 	// reports Irq::Conversion once. A DMA error is reported as an overrun, because the data did not reach memory.
 	virtual void SetDMA(ADMA *dmaAdapter) override {
@@ -181,6 +188,7 @@ public:
 			});
 		}
 	}
+#endif
 
 
 
@@ -272,12 +280,14 @@ public:
 
 
 	virtual void AbortRegular() override {
+#if defined(VHAL_STM32_G4_DMA)
 		// Stops the DMA and clears the ADC's request, as ADCAdapterG0 does.
 		if (dma != nullptr) {
 			dma->Stop();
 			// The status is ignored: this call returns nothing, and a stop that times out leaves the request as it was.
 			WriteDmaRequest(LL_ADC_REG_DMA_TRANSFER_NONE);
 		}
+#endif
         LL_ADC_DisableIT_EOC(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -743,6 +753,7 @@ protected:
 			return ResultStatus::busy;
 		}
 
+#if defined(VHAL_STM32_G4_DMA)
 		// A refused DMA is refused before the ADC is touched: nothing is enabled, started or written.
 		if (dma != nullptr) {
 			ResultStatus dmaCheck = CheckDma();
@@ -750,6 +761,7 @@ protected:
 				return dmaCheck;
 			}
 		}
+#endif
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
@@ -770,6 +782,7 @@ protected:
 		LL_ADC_ClearFlag_EOC(adcHandle);
 		LL_ADC_ClearFlag_OVR(adcHandle);
 
+#if defined(VHAL_STM32_G4_DMA)
 		if (dma != nullptr) {
 			// The DMA reads ADC_DR into the buffer. Its count is in bytes, and CheckDma() has matched its item to the resolution.
 			uint32 adcDataAddress = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
@@ -801,6 +814,7 @@ protected:
 
 			return ResultStatus::ok;
 		}
+#endif
 
 		// A read that is not a DMA read clears the request (RM0440 section 21.7.4). Nothing is restored: the read ends at its interrupt.
 		ResultStatus requestStatus = WriteDmaRequest(LL_ADC_REG_DMA_TRANSFER_NONE);
@@ -892,6 +906,7 @@ private:
 
 
 
+#if defined(VHAL_STM32_G4_DMA)
 	// The DMA must serve this instance and move the regular data the way the ADC reads it: its request is the instance's DMAMUX
 	// request, it moves peripheral to memory, its peripheral address is fixed (RM0440 section 21.4.26), and its item is one sample.
 	// That item is a byte at 6 and 8 bits and a halfword at 10 and 12 bits. A byte read of the left-aligned register would take
@@ -949,6 +964,7 @@ private:
 #endif
 		return ResultStatus::invalidParameter;
 	}
+#endif
 
 
 

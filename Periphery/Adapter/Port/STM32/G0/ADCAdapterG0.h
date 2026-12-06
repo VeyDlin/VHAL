@@ -1,13 +1,19 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Time/Ticks.h>
-#include "DMAAdapterG0.h"
+#if defined(VHAL_STM32_G0_DMA)
+	#include "DMAAdapterG0.h"
+#endif
 
 
 using AADC = class ADCAdapterG0;
 
 
+#if defined(VHAL_STM32_G0_DMA)
 class ADCAdapterG0: public ADCAdapter<ADC_TypeDef, ADMA> {
+#else
+class ADCAdapterG0: public ADCAdapter<ADC_TypeDef> {
+#endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
@@ -53,6 +59,7 @@ public:
 	}
 
 
+#if defined(VHAL_STM32_G0_DMA)
 	virtual void SetDMA(ADMA *dmaAdapter) override {
 		dma = dmaAdapter;
 		if (dma != nullptr) {
@@ -66,6 +73,7 @@ public:
 			});
 		}
 	}
+#endif
 
 
 	// The analog watchdogs 1 to 3 (RM0444 section 15.7). Watchdog 1 guards one channel (CFGR1 AWD1CH, with AWD1SGL set) or all
@@ -155,9 +163,11 @@ public:
 
 
 	virtual void AbortRegular() override {
+#if defined(VHAL_STM32_G0_DMA)
 		if (dma != nullptr) {
 			dma->Stop();
 		}
+#endif
 		// The request is cleared through WriteConfigurationRegisterBits, which stops a running group and disables the ADC while the
 		// request is set (RM0444 section 15.12.4). This is a void call, so a timeout of that wait is not reported.
 		static_cast<void>(WriteConfigurationRegisterBits(dmaRequestMask, LL_ADC_REG_DMA_TRANSFER_NONE));
@@ -611,6 +621,7 @@ protected:
 
 		// A refused DMA is refused before the ADC is touched: nothing is enabled, started or written.
 		uint32 request = LL_ADC_REG_DMA_TRANSFER_NONE;
+#if defined(VHAL_STM32_G0_DMA)
 		if (dma != nullptr) {
 			ResultStatus dmaCheck = CheckDma();
 			if (dmaCheck != ResultStatus::ok) {
@@ -619,6 +630,7 @@ protected:
 			// The request mode follows the DMA's circular mode, not the ADC's continuous mode (RM0444 section 15.5.5).
 			request = dma->GetParameters().circularMode ? LL_ADC_REG_DMA_TRANSFER_UNLIMITED : LL_ADC_REG_DMA_TRANSFER_LIMITED;
 		}
+#endif
 
 		// The request is set for a DMA read and cleared otherwise, through WriteConfigurationRegisterBits (RM0444 section 15.12.4).
 		ResultStatus requestStatus = WriteConfigurationRegisterBits(dmaRequestMask, request);
@@ -646,6 +658,7 @@ protected:
 		LL_ADC_ClearFlag_EOS(adcHandle);
 		LL_ADC_ClearFlag_OVR(adcHandle);
 
+#if defined(VHAL_STM32_G0_DMA)
 		// DMA path
 		if (dma != nullptr) {
 			// The count is in bytes. The DMA divides it by its item width, which CheckDma() has matched to the resolution,
@@ -665,6 +678,7 @@ protected:
 
 			return ResultStatus::ok;
 		}
+#endif
 
 		LL_ADC_EnableIT_EOC(adcHandle);
 		// LL_ADC_EnableIT_EOS(adcHandle); // // sequence conversions
@@ -804,6 +818,7 @@ private:
 
 
 
+#if defined(VHAL_STM32_G0_DMA)
 	// The DMA must serve this ADC and move the regular data the way the ADC reads it. The G0 has one ADC, whose DMAMUX request is
 	// ADC1 (RM0444 section 11.3, Table 55). The DMA moves peripheral to memory from the fixed data register address (section
 	// 15.5.5), so its address mode is FixedToIncrementing. Its item is one sample: a byte at 6 and 8 bits, a halfword at 10 and
@@ -830,6 +845,7 @@ private:
 			width
 		);
 	}
+#endif
 
 
 	constexpr uint32 CastResolution() const {

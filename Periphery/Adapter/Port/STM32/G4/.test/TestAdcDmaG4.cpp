@@ -1,3 +1,5 @@
+#define VHAL_STM32_G4_DMA
+
 #include <VHAL.h>
 #include <Stm32G4AdcSim.h>
 #include <Stm32G4DmaSim.h>
