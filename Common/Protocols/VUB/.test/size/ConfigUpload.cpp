@@ -1,6 +1,7 @@
 // Configuration of an upload responder for the size table: the bootloader's shape, one ticket and one transfer over a sessionless Reliable
 // chain with a window of 1, the CRC-8 and COBS over a stream link, and a MemorySink over a RAM window. The flag picks the role:
 //   SIZE_ROLE   0: no requests layer (the baseline, the same chain); 1: an upload responder (Tickets(1), Transfers(1)).
+//   SIZE_CRC    1: the responder checks the transfer's CRC-32 (TransferCrc()); 0 (the default): no CRC.
 // The chain is the bootloader's shape of TestVubUploadShape.cpp: ReliableOf<40, 1> with a window of 1, sessionless, 40-byte payloads.
 #include "SizeWire.h"
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
@@ -19,6 +20,11 @@
 
 #ifndef SIZE_ROLE
 #define SIZE_ROLE 1
+#endif
+
+
+#ifndef SIZE_CRC
+#define SIZE_CRC 0
 #endif
 
 
@@ -118,7 +124,11 @@ using UploadHandlers = VUB::Handlers<
 	VUB::On<UploadCommand::write, &OnUploadWrite>>;
 
 
+#if SIZE_CRC == 1
+#define SIZE_UPPER .Layer<VUB::Requests<UploadCommands, UploadHandlers>>().Tickets(1).Transfers(1).TransferCrc()
+#else
 #define SIZE_UPPER .Layer<VUB::Requests<UploadCommands, UploadHandlers>>().Tickets(1).Transfers(1)
+#endif
 #else
 #define SIZE_UPPER
 #endif
