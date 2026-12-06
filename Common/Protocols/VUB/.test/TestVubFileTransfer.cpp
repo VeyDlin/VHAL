@@ -363,6 +363,7 @@ void CheckUploadFile(uint32 session, bool crc) {
 	SIM_EXPECT(run.steps < FileMaxSteps);
 	if (crc) {
 		SIM_EXPECT(sink.FinalCrc().IsOk());
+		SIM_EXPECT(sink.FinalCrc().Value() == static_cast<uint32>(Checksum::Crc32IsoHdlc::Calculate(std::span<const uint8>(bytes))));
 	}
 
 	SIM_EXPECT(ReadBytes(sinkPath) == bytes);

@@ -15,7 +15,7 @@ if (source.Open() != ResultStatus::ok) {
 	// the file is missing, cannot be opened, or is over 4 GiB; source.Status() gives the same result
 }
 
-requester.Send<BootCommand::write>(ImageInfo{...}, source);    // an upload
+link.Send<BootCommand::write>(ImageInfo{...}, source);         // an upload
 ```
 
 - `Open()` opens the file and reads its size. The size of a file over 4 GiB (the largest size an offset holds) is `outOfRange`, a missing
@@ -41,7 +41,7 @@ if (sink.Open() != ResultStatus::ok) {
 	// the directory does not exist (notFound), or the file cannot be opened (ioError)
 }
 
-requester.Send<LogCommand::read>(LogRead{0}, sink);             // a download
+link.Send<LogCommand::read>(LogRead{0}, sink);                  // a download
 // later, when the transfer has ended:
 if (sink.FinalResult() == ResultStatus::ok) {
 	uint32 size = sink.FinalSize();
