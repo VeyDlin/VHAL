@@ -176,9 +176,10 @@ public:
 			return status;
 		}
 
-		// MOE is in no LOCK level (RM0090 section 17.4.18), so it is cleared whatever the break lock is. The lock itself is not
+		// MOE is in no LOCK level (RM0090 section 17.4.18), so it is cleared whatever the break lock is. The write is made only when MOE
+		// is set: a BDTR write freezes LOCK, and a timer whose MOE is already clear keeps LOCK unfrozen. The lock itself is not
 		// touched here: the LOCK bits can be written only once after an MCU reset (section 17.3.12).
-		if(IS_TIM_BREAK_INSTANCE(timHandle)) {
+		if(IS_TIM_BREAK_INSTANCE(timHandle) && (LL_TIM_ReadReg(timHandle, BDTR) & TIM_BDTR_MOE) != 0U) {
 			LL_TIM_DisableAllOutputs(timHandle);
 		}
 
@@ -448,6 +449,11 @@ protected:
 
 		if(value.breakFilter != 0 || value.break2Enable || value.break2Filter != 0) {
 			return ResultStatus::notSupported;
+		}
+
+		// Without the kernel clock the dead time cannot be converted, and a zero DTG would remove it.
+		if(inputBusClockHz == 0U && value.deadTimeNs != 0U) {
+			return ResultStatus::invalidParameter;
 		}
 
 		uint32 generatorValue = 0;

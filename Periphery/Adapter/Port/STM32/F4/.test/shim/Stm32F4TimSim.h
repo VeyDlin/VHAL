@@ -209,22 +209,22 @@ inline uint32 SimTimFrozenBdtrBits(const TIM_TypeDef *tim) {
 }
 
 
+// The number of writes to BDTR, through LL_TIM_WriteReg or the MOE functions. A test resets it before the call it counts.
+inline uint32 simTimBdtrWriteCount = 0;
+
+
 // A write to BDTR: the frozen bits keep their value, and the others take the written one.
 inline void SimTimWriteBdtr(TIM_TypeDef *tim, uint32 value) {
+	simTimBdtrWriteCount++;
 	uint32 frozen = SimTimFrozenBdtrBits(tim);
 	tim->BDTR = (value & ~frozen) | (tim->BDTR & frozen);
 	tim->bdtrWritten = true;
 }
 
 
-// The number of writes to BDTR made through LL_TIM_WriteReg. A test resets it before the call it counts.
-inline uint32 simTimBdtrWriteCount = 0;
-
-
-// Writes a register through LL_TIM_WriteReg, and counts the writes to BDTR.
+// Writes a register through LL_TIM_WriteReg. A write to BDTR takes the LOCK model of SimTimWriteBdtr.
 inline void SimTimWriteRegister(TIM_TypeDef *tim, uint32 *reg, uint32 value) {
 	if (reg == &tim->BDTR) {
-		simTimBdtrWriteCount++;
 		SimTimWriteBdtr(tim, value);
 		return;
 	}
