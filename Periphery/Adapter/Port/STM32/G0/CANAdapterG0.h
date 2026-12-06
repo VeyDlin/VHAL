@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 
 
 // FDCAN on STM32G0 with one instance (FDCAN1), on STM32G0B1 and G0C1. Classic CAN and CAN FD on the FDCAN register block.
@@ -608,7 +609,7 @@ private:
 	}
 
 
-	uint32 GetRamBase() const {
+	std::uintptr_t GetRamBase() const {
 		uint32 instance = 0;
 		#if defined(FDCAN2)
 			if (canHandle == FDCAN2) {
@@ -622,7 +623,7 @@ private:
 			}
 		#endif
 
-		return SRAMCAN_BASE + instance * MessageRamInstanceSize;
+		return static_cast<std::uintptr_t>(SRAMCAN_BASE) + static_cast<std::uintptr_t>(instance * MessageRamInstanceSize);
 	}
 
 
