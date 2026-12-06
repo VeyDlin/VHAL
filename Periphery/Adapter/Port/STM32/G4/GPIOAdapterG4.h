@@ -15,6 +15,13 @@ public:
 	GPIOAdapterG4(IO &io):GPIOAdapter(io) { }
 
 
+	virtual ~GPIOAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// Serves only the EXTI line of this pin. A line that the pin owns and that is unmasked (EXTI_IMR) raises the vector, so
 	// its pending bit is cleared here whatever the mode is; otherwise the vector would re-enter for ever. The callback
 	// runs only in an interrupt mode. A masked line or a line of another port keeps its pending bit, and the shared vector
@@ -49,6 +56,24 @@ public:
 
 	static inline ResultStatus AnalogInit(AnalogParameters val)  {
 		return GPIOAdapter<GPIO_TypeDef>::AnalogInitBase<AGPIO>(val);
+	}
+
+
+	// Returns the pin to the state of a fresh adapter: analog, with no pull. These are the reset values of the pin's fields in
+	// GPIOx_MODER and GPIOx_PUPDR (RM0440, the GPIO section). LL_GPIO_DeInit() is not called: it resets the whole port, and the
+	// other pins of the port belong to other adapters. The EXTI line is released only when this pin owns it.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		ReleaseExti();
+		LL_GPIO_SetPinPull(port, pin, LL_GPIO_PULL_NO);
+		LL_GPIO_SetPinMode(port, pin, LL_GPIO_MODE_ANALOG);
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
