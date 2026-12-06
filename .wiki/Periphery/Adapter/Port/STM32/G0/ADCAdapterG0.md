@@ -35,6 +35,10 @@ The G0 has one ADC, and its DMAMUX request is ADC1 (RM0444 section 11.3, Table 5
 
 On a mismatch the read returns `invalidParameter` and the ADC state goes back to `ready`. The check runs before the ADC is touched, so a refused start enables nothing and writes no request bit.
 
+6 and 8-bit resolution with left alignment is refused with `invalidParameter`: a byte read of the left-aligned register takes the wrong bits.
+
+The adapter does not set the DMAMUX request or the widths. The application configures the DMA with `SetParameters()`.
+
 ## Request Mode
 
 The DMA's circular mode sets the ADC's DMA request mode, not the ADC's continuous mode (RM0444 section 15.5.5):
@@ -60,12 +64,6 @@ The helper is used by:
 - the synchronous read and the interrupt read, which clear `DMAEN` and `DMACFG`;
 - `AbortRegular()`, which clears them (it returns nothing, so a timeout of that wait is not reported);
 - watchdog 1 in `SetWatchdog()` and `DisableWatchdog()`, which return the status.
-
-## Refused
-
-6 and 8-bit resolution with left alignment is refused with `invalidParameter`: a byte read of the left-aligned register takes the wrong bits.
-
-The adapter does not set the DMAMUX request or the widths. The application configures the DMA with `SetParameters()`.
 
 ## Refused
 

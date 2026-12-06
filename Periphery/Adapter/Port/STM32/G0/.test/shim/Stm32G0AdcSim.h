@@ -325,7 +325,7 @@ inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {
 }
 inline uint32 LL_ADC_REG_GetDMATransfer(ADC_TypeDef *adc) { return adc->CFGR1 & (ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG); }
 
-// The address the DMA reads the regular data from: the ADC data register (RM0444 section 15.12.12).
+// The address the DMA reads the regular data from: the ADC data register (ADC_DR).
 inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *adc, uint32) {
 	return static_cast<uint32>(reinterpret_cast<std::uintptr_t>(&adc->DR));
 }
