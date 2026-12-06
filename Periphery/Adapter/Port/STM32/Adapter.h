@@ -39,6 +39,10 @@
 		#include <Adapter/Port/STM32/F1/TIMAdapterF1.h>
 	#endif
 
+	#if defined(VHAL_STM32_F1_CAN) && defined(CAN1)
+		#include <Adapter/Port/STM32/F1/CANAdapterF1.h>
+	#endif
+
 
 // ==================== STM32F4 ====================
 #elif defined(VHAL_STM32_F4)
