@@ -853,7 +853,7 @@ link goes down, and the packet that is sent again is the one that is asked about
 
 ## Transfers
 
-A command that carries bytes past the payload limit is sent as a transfer. The layer needs `Transfers(n)` with n of at least 1 for it: a command with `.Download()` (the device sends the data) or `.Upload()` (the device takes the data) and a layer with no `Transfers` is refused at build time. The download sender and the download receiver are built; `.Upload()` is accepted and checked, but no upload behaviour runs yet, and a transfer on an address block is refused ("not built yet").
+A command that carries bytes past the payload limit is sent as a transfer. The layer needs `Transfers(n)` with n of at least 1 for it: a command with `.Download()` (the device sends the data) or `.Upload()` (the device takes the data) and a layer with no `Transfers` is refused at build time. Both directions are built: `.Download()` (the device sends the data, and the requester's sink takes it) and `.Upload()` (the requester sends the data, and the device's sink takes it). A transfer on an address block is refused at build time ("not built yet").
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -870,11 +870,128 @@ The receiver is the requester's side of a download: `Send<Command>(body, sink)` 
 
 `StallAsks(n)` ends a download whose sender went silent. Each ASK sent counts; a part that arrives, was asked and is not yet held resets the count, even when the sink answers `busy` and drops it, since the sender is alive. A duplicate of a held part does not reset it. The n-th ASK in a row with no such part ends the transfer with `timeout`, and its request is settled with it. A sink that stays busy forever keeps the transfer alive: the application cancels it.
 
-The size of a transfer is the peer's claim, so two rules follow. An `ISink::Write` checks its own bounds: every part lies inside `[0, size)`, but the sink may hold less than `size`, and a write past what it can take answers `outOfRange`. `MemorySink(memory, offset, capacity)` does that check for a window of a memory. The handler of an upload checks the declared size before it calls `Receive`: `Declared()` gives the `size` and `partBytes` of the request, and a handler that finishes with `invalidParameter` for a size its sink cannot hold sends no UPLOAD ASK, so no part is sent.
-
-The transfer kinds are the wire kinds 0x06 START, 0x07 ASK, 0x08 PART and 0x09 END (see Wire). START carries the size and the part width. The width is the number of bytes that hold the highest part number, so 16 MiB in 50-byte parts uses 3 bytes. The device sends the START from the bulk lane when the link is free. A PART never waits for an acknowledgement. A download ends with END when the source is done, with `dataChanged` when the source tag changes, with `timeout` at the ticket deadline, or with `cancelled` when the command is cancelled. A read error from the source ends the transfer with `invalidData`.
+The size of a transfer is the peer's claim, so two rules follow. An `ISink::Write` checks its own bounds: every part lies inside `[0, size)`, but the sink may hold less than `size`, and a write past what it can take answers `outOfRange`. `MemorySink(memory, offset, capacity)` does that check for a window of a memory. The handler of an upload checks the declared size before it calls `Receive`: `Declared()` gives the `size` and `partBytes` of the request, and a handler that finishes with its own status (such as `badSize`) for a size its sink cannot hold refuses the upload before any part is sent.
 
 Interims during a transfer are not refused. A ticket keeps one transfer slot at a time; the queue of ASK requests is bounded by AskRanges and a request beyond it is dropped.
+
+### Upload
+
+`Send<Command>(body, source)` starts an upload on the requester. The source (`ISource`) is read only for the parts the responder asks for, and it is never copied: a part that is asked again is read again. The request carries START's fields after the user body: the size, the part size, the part-number width and the data tag. The requester is the sender: it keeps the asked ranges in a queue of `AskRanges`, sends the parts on the bulk lane, and tries a `busy` source again at the next `Process`. A read error of the source, or a tag that changed, ends the request at once: the requester sends the request's Cancel, the responder frees its sink, and the requester's final handler sees `invalidData`.
+
+While parts are missing, each ASK re-arms the requester's deadline to two `ReplyTimeoutMs`, so a silent responder ends the request with `timeout` within two reply timeouts. Once the responder sends ASK `done`, the requester sends END, and the request's deadline guards the FINAL.
+
+```cpp
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
+#include <Protocols/VUB/Requests.h>
+#include <Protocols/VUB/Requests/Transfer.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cstddef>
+#include <span>
+
+
+enum class BootStatus : uint8 {
+	written = 0,
+	badSize = 1
+};
+
+
+enum class BootCommand : uint8 {
+	write = 0x30
+};
+
+
+struct ImageInfo {
+	uint8 slot = 0;
+};
+
+
+namespace VUB {
+
+template<>
+struct BodyOf<ImageInfo> {
+	static consteval auto Layout() {
+		return Fields<ImageInfo>()
+			.Field<&ImageInfo::slot>();
+	}
+};
+
+}
+
+
+using BootCommands = VUB::CommandSet<+[]() {
+	return VUB::Commands()
+		.Command<BootCommand::write>()
+			.Request<ImageInfo>()
+			.Reply<BootStatus>()
+			.Upload()
+			.ReplyTimeoutMs(1000)
+			.TicketTimeoutMs(5000);
+}>;
+
+
+using WriteTicket = VUB::Ticket<BootCommands, BootCommand::write>;
+
+
+// The flash of the image: a NOR driver in a product, a stub here.
+constexpr uint32 imageCapacity = 0x30000U;
+
+
+class ImageFlash : public IRandomAccessMemory {
+public:
+	uint32 GetCapacity() const override {
+		return imageCapacity;
+	}
+
+
+	ResultStatus Read(uint32, std::span<uint8>) override {
+		return ResultStatus::notSupported;
+	}
+
+
+	ResultStatus Write(uint32, std::span<const uint8>) override {
+		return ResultStatus::notSupported;
+	}
+};
+
+
+inline ImageFlash imageFlash{};
+inline VUB::MemorySink imageSink(imageFlash, 0U, imageCapacity);
+
+
+// The device's handler: it reads the declared size first, and refuses an upload its sink cannot hold before any part is sent.
+void OnWrite(WriteTicket ticket, const ImageInfo& info) {
+	const VUB::DeclaredUpload declared = ticket.Declared();
+	if (info.slot != 0 || declared.size > imageCapacity) {
+		(void)ticket.Finish(BootStatus::badSize);
+		return;
+	}
+
+	(void)ticket.Receive(imageSink, BootStatus::written);
+}
+
+
+using BootHandlers = VUB::Handlers<VUB::On<BootCommand::write, &OnWrite>>;
+
+
+// The PC's side: a source over the image, and the final handler of the request.
+inline VUB::MemorySource imageSource(imageFlash, 0U, imageCapacity, 0x1234U);
+
+
+void OnImageFinal(const VUB::Final<BootStatus, VUB::NoBody>& reply) {
+	(void)reply;
+}
+
+
+template<typename Handle>
+void SendImage(Handle& handle) {
+	(void)handle.template Send<BootCommand::write, &OnImageFinal>(ImageInfo{0}, imageSource);
+}
+```
+
+The handler of an `.Upload()` command calls `Declared()` first: it gives the size and part size the request declared, and the size is the peer's claim. The handler then either refuses with `Finish(status)`, which sends no part and sets the status the requester's final sees, or calls `Receive(sink, status)`, which makes the responder the receiver. `Receive` answers `busy` while the layer's `Transfers(n)` transfers run, and `notAvailable` on a ticket that has a transfer already. The sink's `Write` checks its own bounds, since the size is the peer's claim; `MemorySink` does that for a window of a memory.
+
+From `Receive` on, the responder's `StallAsks(n)` ends an upload whose requester went silent, with `timeout`. While parts are missing, the ticket's deadline does not run. Once the responder sends ASK `done`, the ticket's deadline guards the END: a lost END ends the ticket with `timeout`. Either way the sink is finished with that result and freed. A sink that stays `busy` keeps the upload alive, and the requester's Cancel ends it.
 
 The rows of the size table with `Transfers(0)` do not move. The compile-fail snippets for these checks are in `.test/BuilderErrors/requests_*.cpp`.
 
