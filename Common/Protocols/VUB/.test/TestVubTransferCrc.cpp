@@ -853,6 +853,112 @@ void TestUploadReadBackCorruptionIsInvalidData() {
 }
 
 
+// The ping and the health of the chain of the download with TransferCrc: the receiver has the two built-in slots, the transfer and the CRC.
+using PingCrcReceiver = VUB::RequestsOf<CrcCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .ping = true, .pingPadding = 16, .health = true,
+	.transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true}>;
+
+
+inline ResultStatus crcPingResult = ResultStatus::invalidData;
+inline ResultStatus crcHealthResult = ResultStatus::invalidData;
+
+
+void OnCrcPing(ResultStatus result, uint32 roundTripUs) {
+	(void)roundTripUs;
+	crcPingResult = result;
+}
+
+
+void OnCrcHealth(const VUB::HealthReport<VUB::NoBody>& report) {
+	crcHealthResult = report.result;
+}
+
+
+// The identity of the request the layer last sent: its number and its tag.
+CrcSession RequestSessionOf(const CrcWireLog& log) {
+	return CrcSession{static_cast<uint16>(GetLe16(LastPacket(log).data() + 2)), LastPacket(log)[4]};
+}
+
+
+// The largest FINAL of a built-in request: a health FINAL, with 28 counter bytes after its header. A ping FINAL is its first 10 bytes, the header
+// and the stamp.
+constexpr std::size_t builtInFinalBytes = 34;
+
+
+// Sends the FINAL of a ping or a health request of the session, with code ok and status 0. The bytes after the status are zero.
+template<typename LayerT>
+bool TakeBuiltInFinal(LayerT& layer, const CrcSession& session, std::size_t size) {
+	std::array<uint8, builtInFinalBytes> packet{};
+	packet[0] = RequestWire::KindFinal;
+	PutLe16(packet.data() + 1, session.number);
+	packet[3] = session.tag;
+	packet[4] = RequestWire::CodeOk;
+	packet[5] = 0;
+	return layer.Take(Meta{}, std::span<const uint8>(packet.data(), size)).IsOk();
+}
+
+
+// A download on the chain after a built-in request has been answered: it is sent, its START and its parts are taken, and its FINAL carries the
+// CRC of the data. The download ends ok, and so does its sink.
+void RunDownloadAfterBuiltIn(PingCrcReceiver& receiver, PingCrcReceiver::Handle& handle, const Outbox& outbox, CrcWireLog& log, CrcSink& sink) {
+	finalCalls = 0;
+	finalResult = ResultStatus::notAvailable;
+	Result<RequestId> sent = handle.Send<CrcCommand::read, &OnCrcFinal>(CrcRead{0}, sink);
+	SIM_EXPECT(sent.IsOk());
+	const CrcSession session = RequestSessionOf(log);
+	SIM_EXPECT(TakeDownloadStart(receiver, session, 200, false, 0));
+	for (uint32 index = 0; index < 4; index++) {
+		SIM_EXPECT(TakeDownloadPart(receiver, session, index, 200));
+	}
+
+	ProcessUntilDone(receiver, outbox, log);
+	SIM_EXPECT(LastPacket(log)[0] == RequestWire::KindAsk);
+	SIM_EXPECT(LastPacket(log)[4] == RequestWire::AskDoneFlag);
+	SIM_EXPECT(TakeDownloadFinal(receiver, session, WholeCrc(200)));
+	SIM_EXPECT(finalCalls == 1 && finalResult == ResultStatus::ok);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalSinkResult == ResultStatus::ok);
+}
+
+
+// A ping on the chain with TransferCrc: its FINAL is ok and its handler gets ok. A download with the CRC then runs on the same chain and ends ok.
+// The ping's slot is a built-in one, so its FINAL takes no CRC check.
+void TestPingThenCrcDownloadEndsOk() {
+	CrcWireLog log{};
+	Outbox outbox(&log, &RecordCrcWire, nullptr, nullptr);
+	PingCrcReceiver receiver{};
+	PingCrcReceiver::Handle handle(receiver, outbox);
+	handle.SetSession(1);
+	CrcSink sink{};
+	crcPingResult = ResultStatus::invalidData;
+	SIM_EXPECT(handle.Ping<&OnCrcPing>(0) == ResultStatus::ok);
+	receiver.Process(0u, outbox);
+	SIM_EXPECT(LastPacket(log)[0] == RequestWire::KindRequest);
+	SIM_EXPECT(TakeBuiltInFinal(receiver, RequestSessionOf(log), 10));
+	receiver.Process(500u, outbox);
+	SIM_EXPECT(crcPingResult == ResultStatus::ok);
+	RunDownloadAfterBuiltIn(receiver, handle, outbox, log, sink);
+}
+
+
+// A health request on the chain with TransferCrc: its FINAL is ok and its handler gets ok. A download with the CRC then runs on the same chain
+// and ends ok. The health's slot is a built-in one, so its FINAL takes no CRC check.
+void TestHealthThenCrcDownloadEndsOk() {
+	CrcWireLog log{};
+	Outbox outbox(&log, &RecordCrcWire, nullptr, nullptr);
+	PingCrcReceiver receiver{};
+	PingCrcReceiver::Handle handle(receiver, outbox);
+	handle.SetSession(1);
+	CrcSink sink{};
+	crcHealthResult = ResultStatus::invalidData;
+	SIM_EXPECT(handle.Health<&OnCrcHealth>() == ResultStatus::ok);
+	receiver.Process(0u, outbox);
+	SIM_EXPECT(LastPacket(log)[0] == RequestWire::KindRequest);
+	SIM_EXPECT(TakeBuiltInFinal(receiver, RequestSessionOf(log), builtInFinalBytes));
+	receiver.Process(500u, outbox);
+	SIM_EXPECT(crcHealthResult == ResultStatus::ok);
+	RunDownloadAfterBuiltIn(receiver, handle, outbox, log, sink);
+}
+
+
 int main() {
 	TestDownloadFinalCarriesTheCrcInHex();
 	TestOutOfOrderPartsCatchUpToTheWholeCrc();
@@ -866,5 +972,7 @@ int main() {
 	TestUploadEndCarriesTheCrcInHexAndMatchEndsOk();
 	TestUploadEndWithAWrongCrcIsInvalidData();
 	TestUploadReadBackCorruptionIsInvalidData();
+	TestPingThenCrcDownloadEndsOk();
+	TestHealthThenCrcDownloadEndsOk();
 	return SimFinish("TestVubTransferCrc");
 }
