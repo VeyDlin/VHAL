@@ -529,7 +529,7 @@ protected:
 
 
 
-	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& /*list*/) override {
+	virtual ResultStatus BreakAndDeadTimeInitialization(const BreakAndDeadTimeParameters& /*value*/) override {
 		return ResultStatus::notSupported;
 	}
 

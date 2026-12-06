@@ -689,9 +689,7 @@ public:
 			entry = InputCaptureParameters();
 		}
 
-		for(BreakAndDeadTimeParameters &entry : breakAndDeadTimeParameters) {
-			entry = BreakAndDeadTimeParameters();
-		}
+		breakAndDeadTimeParameters = BreakAndDeadTimeParameters();
 
 		peripheryState = PeripheryState::deinitialized;
 		return AfterDeinitialization();
@@ -796,7 +794,7 @@ protected:
 
 
 
-	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& /*list*/) override {
+	virtual ResultStatus BreakAndDeadTimeInitialization(const BreakAndDeadTimeParameters& /*value*/) override {
 		// TODO: [VHAL] [TIM] [G4] [ADD SUPPORT]
 		return ResultStatus::notSupported;
 	}

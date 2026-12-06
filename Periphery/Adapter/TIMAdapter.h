@@ -62,6 +62,8 @@ public:
 
 	enum class InputPolarity { Rising, Falling, RisingFalling };
 	enum class InputSelection { Direct, Indirect, TRC };
+	enum class BreakPolarity { Low, High };
+	enum class LockLevel { Off, Level1, Level2, Level3 };
 
 	struct Parameters {
 		ClockDivisionOption division;
@@ -108,8 +110,20 @@ public:
 		// TODO: [VHAL] [TIM] [ADAPTER] [ADD SUPPORT] HallSensorParameters
 	};
 
+	// Break and dead time belong to the timer, one BDTR register, so there is one set per timer and no channel.
 	struct BreakAndDeadTimeParameters {
-		// TODO: [VHAL] [TIM] [ADAPTER] [ADD SUPPORT] BreakAndDeadTimeParameters
+		uint32 deadTimeNs = 0;
+		bool breakEnable = false;
+		BreakPolarity breakPolarity = BreakPolarity::Low;
+		uint8 breakFilter = 0;          // 0 to 15; nonzero is notSupported where the timer has no break filter
+		bool break2Enable = false;      // notSupported where the timer has no break 2
+		BreakPolarity break2Polarity = BreakPolarity::Low;
+		uint8 break2Filter = 0;         // 0 to 15; nonzero is notSupported where the timer has no break 2
+		LockLevel lockLevel = LockLevel::Off;
+		bool automaticOutput = false;   // AOE
+		bool offStateIdle = false;      // OSSI
+		bool offStateRun = false;       // OSSR
+		bool mainOutput = false;        // MOE: set at the end of the call when true
 	};
 
 
@@ -124,7 +138,7 @@ protected:
 	Parameters parameters;
 	OutputCompareParameters outputCompareParameters[maxChannels];
 	InputCaptureParameters inputCaptureParameters[maxChannels];
-	BreakAndDeadTimeParameters breakAndDeadTimeParameters[maxChannels];
+	BreakAndDeadTimeParameters breakAndDeadTimeParameters;
 
 	uint32 inputBusClockHz = 0;
 	Bitness bitness = Bitness::B16;
@@ -245,8 +259,8 @@ public:
 	}
 
 
-	const BreakAndDeadTimeParameters& GetBreakAndDeadTimeParameters(const ChannelOption channel) {
-		return breakAndDeadTimeParameters[GetChannelIndex(channel)];
+	const BreakAndDeadTimeParameters& GetBreakAndDeadTimeParameters() {
+		return breakAndDeadTimeParameters;
 	}
 
 
@@ -292,17 +306,21 @@ public:
 	}
 
 
-	virtual ResultStatus ConfigBreakAndDeadTimeParameters(const std::initializer_list<BreakAndDeadTimeParameters>& list) {
+	virtual ResultStatus ConfigBreakAndDeadTimeParameters(const BreakAndDeadTimeParameters& value) {
 		if(peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
 
-		uint8 i = 0;
-		for(auto &channel : list) {
-			breakAndDeadTimeParameters[i++] = channel;
-			SystemAssert(i <= maxChannels);
+		if(value.breakFilter > 15 || value.break2Filter > 15) {
+			return ResultStatus::invalidParameter;
 		}
-	    return BreakAndDeadTimeInitialization(list);
+
+		if(static_cast<int>(value.lockLevel) > static_cast<int>(LockLevel::Level3)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		breakAndDeadTimeParameters = value;
+		return BreakAndDeadTimeInitialization(breakAndDeadTimeParameters);
 	}
 
 
@@ -397,11 +415,16 @@ protected:
 	virtual ResultStatus Initialization() = 0;
 	virtual ResultStatus OutputCompareInitialization(const std::initializer_list<OutputCompareParameters>& list) = 0;
 	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& list) = 0;
-	virtual ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>& list) = 0;
 	virtual ResultStatus SetInterrupt(InterruptOption interrupt, bool enable) = 0;
 
 	// Ports without timer DMA request support keep the default
 	virtual ResultStatus SetDMARequest(DMARequestOption, bool) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Ports without break and dead-time support keep the default
+	virtual ResultStatus BreakAndDeadTimeInitialization(const BreakAndDeadTimeParameters&) {
 		return ResultStatus::notSupported;
 	}
 

@@ -135,7 +135,7 @@ void TestRefusalsReturnNoInitUntilSetParameters() {
 	EXPECT(timer.SetPrescaler(10) == ResultStatus::noInit);
 	EXPECT(timer.ConfigOutputCompareParameters({ outputCompare }) == ResultStatus::noInit);
 	EXPECT(timer.ConfigInputCaptureParameters({ inputCapture }) == ResultStatus::noInit);
-	EXPECT(timer.ConfigBreakAndDeadTimeParameters({ TIMAdapterG4::BreakAndDeadTimeParameters() }) == ResultStatus::noInit);
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(TIMAdapterG4::BreakAndDeadTimeParameters()) == ResultStatus::noInit);
 	EXPECT(timer.EnableInterrupt({ TIMAdapterG4::Interrupt::Update }) == ResultStatus::noInit);
 	EXPECT(timer.DisableInterrupt({ TIMAdapterG4::Interrupt::Update }) == ResultStatus::noInit);
 	EXPECT(timer.EnableDMARequest({ TIMAdapterG4::DMARequest::Update }) == ResultStatus::noInit);

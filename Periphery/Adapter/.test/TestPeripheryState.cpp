@@ -432,7 +432,7 @@ protected:
 		return ResultStatus::ok;
 	}
 
-	ResultStatus BreakAndDeadTimeInitialization(const std::initializer_list<BreakAndDeadTimeParameters>&) override {
+	ResultStatus BreakAndDeadTimeInitialization(const BreakAndDeadTimeParameters&) override {
 		return ResultStatus::ok;
 	}
 
