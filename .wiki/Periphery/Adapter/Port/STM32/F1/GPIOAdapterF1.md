@@ -39,7 +39,7 @@ An input with `Pull::None` is floating (CNF 01). An input with `Pull::Up` or `Pu
 
 ### Interrupt and event modes
 
-The line is routed through `AFIO_EXTICR`. The port index of the pin goes into the four-bit field of its line (RM0008, section 9.4.3 and Figure 21). The edges come from the mode, and the interrupt mask (`EXTI_IMR`) or the event mask (`EXTI_EMR`) is set for the mode. A line that another port owns and that is in use is refused with `notAvailable`. Leaving an interrupt or event mode releases the line, and drops its edges and pending bits.
+The line is routed through `AFIO_EXTICR`. The port index of the pin goes into the four-bit field of its line (RM0008, section 9.4.3, and Figure 21 in section 10.2). The edges come from the mode, and the interrupt mask (`EXTI_IMR`) or the event mask (`EXTI_EMR`) is set for the mode. A line that another port owns and that is in use is refused with `notAvailable`. Leaving an interrupt or event mode releases the line, and drops its edges and pending bits.
 
 ## Not supported
 

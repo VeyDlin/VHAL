@@ -27,3 +27,5 @@ vhal_size(size/SizeCanF1.cmake)
 vhal_size(size/SizeDacF1.cmake)
 vhal_size(size/SizeI2sF1.cmake)
 vhal_size(size/SizeUsbF1.cmake)
+
+vhal_size(size/SizeFlashF1.cmake)

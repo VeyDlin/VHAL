@@ -107,7 +107,7 @@ Both edges are refused with `notSupported` on every channel of every F1 timer. T
 
 - RM0008 section 14.4.9 (TIM1 and TIM8, CCER) gives CCxNP the complementary output polarity meaning only. CCxP alone selects the rising or the falling edge of an input.
 - RM0008 section 15.4.9 (TIM2 to TIM5, CCER) reserves bits 3:2, 7:6, 11:10 and 15:14, where the CCxNP bits would sit, so TIM2 to TIM5 have no both-edge input.
-- RM0008 section 16.4.7 (TIM9 to TIM14, CCER) has a noninverted/both-edges setting. Those timers exist on the XL density parts only, and this adapter does not cover them.
+- RM0008 section 16.4.7 (TIM9 to TIM14, CCER) has only the CCxP and CCxE bits for each channel, with no CCxNP bits, so these timers have no both-edge input either. Those timers exist on the XL density parts only, and this adapter does not cover them.
 - The F1 LL header defines only `LL_TIM_IC_POLARITY_RISING` and `LL_TIM_IC_POLARITY_FALLING`. The HAL's `TIM_ICPOLARITY_BOTHEDGE` is a generic value that RM0008 does not back on these timers, so the adapter does not use it.
 
 A refused entry leaves every channel of the list unwritten.
