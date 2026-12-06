@@ -26,10 +26,11 @@ set(vhalSizeIncludes
   -I "${VHAL_ROOT}/Periphery")
 
 set(flashLogCpus cortex-m4 cortex-m0plus)
-set(flashLogProbes SizeBaseline SizeInternal SizeFlashLog)
+set(flashLogProbes SizeBaseline SizeInternal SizeFlashLog SizeFlashLogGroups)
 set(flashLogRows
   "SizeInternal|SizeBaseline|InternalFlash alone, over a 64 KB region"
-  "SizeFlashLog|SizeInternal|FlashLog<32> over InternalFlash, on top of the flash")
+  "SizeFlashLog|SizeInternal|FlashLog<32> over InternalFlash, on top of the flash"
+  "SizeFlashLogGroups|SizeInternal|FlashLog<32, true> over InternalFlash, on top of the flash")
 
 vhalSizeTable(
   "FlashLog"

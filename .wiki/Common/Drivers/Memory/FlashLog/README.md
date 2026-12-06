@@ -29,7 +29,7 @@ void UseLog(IRawFlash& part) {
 
 ## Template parameter
 
-`FlashLog<MaxPayload>` takes the largest payload in bytes, 1 to 65535. The payload is not stored in RAM beyond one record buffer on the stack, of `MaxPayload + 8 + 15` bytes, so the bound sets the stack use of a call. The compile-time check refuses `MaxPayload` 0 or above 65535.
+`FlashLog<MaxPayload, Groups = false>` takes the largest payload in bytes, 1 to 65535, and whether group writes are on. With `Groups` false, which is the default, the log writes and reads single records: `WriteGroup` is not offered, so a call to it fails to compile with `FlashLog: WriteGroup needs FlashLog<MaxPayload, true>`, and a record with the member marker reads as broken. With `Groups` true the log has `WriteGroup`, and it pays for the group code (see Costs). `FlashEeprom` uses `FlashLog<ChunkSize, true>`. The payload is not stored in RAM beyond one record buffer on the stack, of `MaxPayload + 8 + 15` bytes, so the bound sets the stack use of a call. The compile-time check refuses `MaxPayload` 0 or above 65535.
 
 ## Geometry
 
@@ -70,7 +70,7 @@ The CRC-16 is CRC-16/CCITT-FALSE from `Utilities/Checksum`.
 
 ## Groups
 
-`WriteGroup` writes several records so that a power cut leaves all of them or none. The records but the last carry the member marker, and the last carries the commit marker. A reader takes a group's records only when its last record holds and none of them is damaged. Then:
+`WriteGroup`, which only `FlashLog<MaxPayload, true>` offers, writes several records so that a power cut leaves all of them or none. The records but the last carry the member marker, and the last carries the commit marker. A reader takes a group's records only when its last record holds and none of them is damaged. Then:
 
 - a power cut inside the group leaves it uncommitted, and no record of it is visible;
 - a damaged record drops the whole group, including the records after its damaged one up to the commit;
@@ -91,7 +91,7 @@ These are for a record of payload `n` bytes, on a write unit `w`:
 - **Erases per byte written:** one unit erase per compaction. A compaction runs when the active unit has no room for the next record. Between two compactions the log takes about `(unit - header - copy-complete) / record` records, so the erases per byte written are about `record / (unit - header - copy-complete)`. A remove or a rewrite of a hot key costs the same as any other record.
 - **Worst-case blocking time of a write that compacts:** one erase of an erase unit (on a single-bank part, every fetch from flash stalls for it), then one program and one read-back for each live record, and then the copy-complete record. A copy reads the header of each later record of the unit once for each live record, so its reads are quadratic in the record count of the unit. Each wait is bounded by the operation timeout of the log, 5 seconds per program or erase.
 - **RAM:** no RAM per key. `Read` and `ForEach` scan the active unit, and the compaction scans the unit it copies from. Each call uses one record buffer on the stack, `MaxPayload + 8 + 15` bytes.
-- **Code:** measured at -Os with the stub adapter of the size probe. `FlashLog<32>` over `InternalFlash` adds 3952 bytes of text on a Cortex-M4 and 3700 bytes on a Cortex-M0+, and no static RAM, on top of the `InternalFlash` probe itself. Before the groups were added the same probe measured 3396 and 3180 bytes.
+- **Code:** measured at -Os with the stub adapter of the size probe. `FlashLog<32>` (groups off) over `InternalFlash` adds 3900 bytes of text on a Cortex-M4 and 3660 bytes on a Cortex-M0+, and `FlashLog<32, true>` adds 4168 and 3892, since its probe also calls `WriteGroup`. Both add no static RAM, on top of the `InternalFlash` probe itself. Before the groups were added the same probe measured 3396 and 3180 bytes. The groups-off log is still 504 and 480 bytes above that: the committed-group reader and the validate-then-write pass of the writer are shared by both settings, so the template option removes only the member branch and the marker choice.
 
 ## Single-bank flash
 

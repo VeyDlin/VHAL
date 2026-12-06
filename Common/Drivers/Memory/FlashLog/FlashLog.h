@@ -37,6 +37,9 @@ constexpr bool FlashLogPayloadChecked() {
 // commit marker. A group is committed when its last record holds and no record of it is damaged, so a power cut in the middle of a
 // group leaves none of its records visible. A single Write is a group of one, and its bytes are those of a commit record.
 //
+// The template parameter Groups turns group writes on. With Groups off, WriteGroup is not offered, a record with the member marker reads
+// as broken, and the log writes and reads single records only. The member marker and the group loop of the readers are compiled out.
+//
 // Compaction erases the next unit in turn, writes its header with the next sequence number, copies the latest committed record of each
 // live key, and writes the copy-complete record. The old unit stays complete until then. Init finds the valid unit with the highest
 // sequence. If that unit is complete it is the active one. If not, the copy did not finish, so Init erases it and copies again from the
@@ -48,7 +51,7 @@ constexpr bool FlashLogPayloadChecked() {
 //
 // Context: thread context only, like every IRawFlash. Every operation may block for the part's waits: a write that compacts erases one
 // unit, and then copies the live records, so its blocking time is the erase, plus the copies, plus the read-back of each record.
-template<uint32 MaxPayload>
+template<uint32 MaxPayload, bool Groups = false>
 class FlashLog {
 public:
 	// The keys from this one up are reserved for the log. Write, WriteGroup, Read and Remove refuse them.
@@ -282,6 +285,8 @@ public:
 	// nothing.
 	template<typename Source>
 	ResultStatus WriteGroup(uint32 count, Source&& source) {
+		static_assert(Groups, "FlashLog: WriteGroup needs FlashLog<MaxPayload, true>");
+
 		if (!ready) {
 			return ResultStatus::noInit;
 		}
@@ -639,8 +644,9 @@ private:
 		length = LoadUint16(buffer.data() + 2);
 		uint16 marker = LoadUint16(buffer.data() + 6);
 		bool commit = marker == RecordMarker;
+		bool member = Groups && marker == MemberMarker;
 
-		if ((!commit && marker != MemberMarker) || length > MaxPayload || offset + PaddedSize(RecordHeaderBytes + length) > unitSize) {
+		if ((!commit && !member) || length > MaxPayload || offset + PaddedSize(RecordHeaderBytes + length) > unitSize) {
 			kind = EntryKind::broken;
 			return ResultStatus::ok;
 		}
@@ -692,13 +698,15 @@ private:
 
 			position += PaddedSize(RecordHeaderBytes + length);
 
-			if (kind == EntryKind::member) {
-				continue;
-			}
+			if constexpr (Groups) {
+				if (kind == EntryKind::member) {
+					continue;
+				}
 
-			if (kind == EntryKind::damagedMember) {
-				damaged = true;
-				continue;
+				if (kind == EntryKind::damagedMember) {
+					damaged = true;
+					continue;
+				}
 			}
 
 			group.stop = kind;
@@ -895,7 +903,10 @@ private:
 				buffer[RecordHeaderBytes + at] = item.payload[at];
 			}
 
-			uint16 marker = index + 1 < count ? MemberMarker : RecordMarker;
+			uint16 marker = RecordMarker;
+			if constexpr (Groups) {
+				marker = index + 1 < count ? MemberMarker : RecordMarker;
+			}
 			ResultStatus status = CommitRecord(buffer, activeUnit, offset, item.key, length, marker);
 			if (status != ResultStatus::ok) {
 				closed = true;

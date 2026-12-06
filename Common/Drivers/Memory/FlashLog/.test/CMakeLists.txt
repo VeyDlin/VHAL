@@ -21,6 +21,14 @@ vhal_headers(
     -Wconversion)
 
 vhal_fail(
+  RefusedGroups
+  INCLUDES
+    "${VHAL_ROOT}/.test/shim"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -Wconversion)
+
+vhal_fail(
   RefusedPayload
   INCLUDES
     "${VHAL_ROOT}/.test/shim"

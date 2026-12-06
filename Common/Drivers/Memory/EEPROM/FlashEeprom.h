@@ -43,7 +43,7 @@ namespace EEPROM {
 		Require<"FlashEeprom: ChunkSize is outside 4 to 64 bytes">(ChunkSize >= 4 && ChunkSize <= 64);
 		Require<"FlashEeprom: Capacity is not a whole number of chunks">(ChunkSize == 0 || Capacity % ChunkSize == 0);
 		Require<"FlashEeprom: the chunk count is more than the keys the log takes">(
-			ChunkSize == 0 || Capacity / ChunkSize <= static_cast<uint32>(FlashLog<1>::FirstReservedKey));
+			ChunkSize == 0 || Capacity / ChunkSize <= static_cast<uint32>(FlashLog<1, true>::FirstReservedKey));
 		return true;
 	}
 
@@ -56,9 +56,9 @@ namespace EEPROM {
 		static constexpr uint32 mirrorBytes = lookup == Lookup::mirror ? Capacity : 0;
 		using Chunk = std::array<uint8, ChunkSize>;
 		using MirrorStorage = std::array<uint8, mirrorBytes>;
-		using GroupItem = typename FlashLog<ChunkSize>::GroupItem;
+		using GroupItem = typename FlashLog<ChunkSize, true>::GroupItem;
 
-		FlashLog<ChunkSize> log;
+		FlashLog<ChunkSize, true> log;
 		bool ready = false;
 		uint32 groupChunks = 0;
 		[[no_unique_address]] MirrorStorage mirror{};
@@ -203,8 +203,8 @@ namespace EEPROM {
 				return ResultStatus::invalidParameter;
 			}
 
-			uint32 room = FlashLog<ChunkSize>::UnitRoom(geometry);
-			uint32 record = FlashLog<ChunkSize>::RecordBytes(ChunkSize, geometry.writeUnit);
+			uint32 room = FlashLog<ChunkSize, true>::UnitRoom(geometry);
+			uint32 record = FlashLog<ChunkSize, true>::RecordBytes(ChunkSize, geometry.writeUnit);
 			uint32 records = room / record;
 
 			if (records < chunkCount + 1) {

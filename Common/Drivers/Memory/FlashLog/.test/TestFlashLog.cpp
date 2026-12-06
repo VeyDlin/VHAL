@@ -6,6 +6,13 @@
 #include <vector>
 
 
+// FLASHLOG_TEST_GROUPS picks the log under test: 0 is groups off, and TestFlashLogGroups.cpp builds this file with 1. Every test that is
+// not about groups runs on both settings. The group tests, and the member record test, are compiled only with groups on.
+#ifndef FLASHLOG_TEST_GROUPS
+#define FLASHLOG_TEST_GROUPS 0
+#endif
+
+
 // Host tests of FlashLog over the power-cut model. The sweep cuts the power at every byte of a sequence of writes and removes, on
 // both rewrite rules, three write units (1, 8 and 16) and two or three erase units. After each cut and reboot, every key reads its
 // old value or its new one, and the log still takes a write. The other tests cover the recovery of a damaged record, the refusals of
@@ -56,7 +63,8 @@ constexpr uint32 KeyCount = 6;
 constexpr uint32 SequenceLength = 60;
 constexpr uint32 MaxPayloadBytes = 24;
 
-using Log = FlashLog<MaxPayloadBytes>;
+constexpr bool GroupsOn = FLASHLOG_TEST_GROUPS != 0;
+using Log = FlashLog<MaxPayloadBytes, GroupsOn>;
 using Value = std::vector<uint8>;
 using Reference = std::array<Value, KeyCount + 1>;
 
@@ -119,7 +127,8 @@ ResultStatus ApplyOp(Log& log, const Op& op) {
 
 
 // Reads key into value. An absent key gives an empty value. Returns false when the read fails for any other reason.
-bool ReadKey(Log& log, uint16 key, Value& value) {
+template<typename LogType>
+bool ReadKey(LogType& log, uint16 key, Value& value) {
 	std::array<uint8, MaxPayloadBytes> buffer{};
 	uint32 length = 0;
 	ResultStatus status = log.Read(key, std::span<uint8>(buffer), length);
@@ -692,6 +701,9 @@ void TestForEachAndFormat() {
 }
 
 
+#if FLASHLOG_TEST_GROUPS
+
+
 // The payloads of a group. Record i takes key + i, and the bytes of each record differ from the bytes of the others.
 struct GroupSource {
 	uint16 key = 1;
@@ -1080,6 +1092,43 @@ void TestFailedGroupNeverSeen() {
 }
 
 
+// A log with groups on writes a group of two, so the first of its records has the member marker. A log with groups off reads that
+// record as broken: it closes the unit there, so the record before the group stays visible and the group does not.
+void TestMemberRecordBrokenWhenGroupsOff() {
+	PowerCutFlash flash(2, UnitBytes, 1, ProgramBytes, RewriteRule::clearBits, 11U);
+
+	{
+		FlashLog<MaxPayloadBytes, true> writer;
+		FL_STATUS(writer.Init(flash), ResultStatus::ok);
+		FL_STATUS(writer.Write(1, Bytes("AAAA")), ResultStatus::ok);
+
+		GroupSource group;
+		group.key = 2;
+		group.values.push_back(Bytes("XXXX"));
+		group.values.push_back(Bytes("YYYY"));
+		FL_STATUS(writer.WriteGroup(2, group), ResultStatus::ok);
+	}
+
+	flash.Reboot();
+
+	FlashLog<MaxPayloadBytes, false> reader;
+	FL_STATUS(reader.Init(flash), ResultStatus::ok);
+
+	Value value;
+	FL_CHECK(ReadKey(reader, 1, value) && value == Bytes("AAAA"));
+	FL_CHECK(ReadKey(reader, 2, value) && value.empty());
+	FL_CHECK(ReadKey(reader, 3, value) && value.empty());
+
+	FL_STATUS(reader.Write(4, Bytes("DDDD")), ResultStatus::ok);
+	FL_CHECK(ReadKey(reader, 4, value) && value == Bytes("DDDD"));
+	FL_CHECK(ReadKey(reader, 1, value) && value == Bytes("AAAA"));
+	FL_CHECK(ReadKey(reader, 2, value) && value.empty());
+}
+
+
+#endif
+
+
 // The layout helpers that FlashEeprom sizes its groups by: the padded record size, and the room of an erase unit after its header and
 // its copy-complete record.
 void TestLayoutHelpers() {
@@ -1113,12 +1162,15 @@ int main() {
 	TestNoInitBeforeInit();
 	TestFilledLog();
 	TestForEachAndFormat();
+#if FLASHLOG_TEST_GROUPS
 	TestGroupPowerCutSweep();
 	TestGroupOfOneIsWriteBytes();
 	TestGroupFitBound();
 	TestGroupRefusals();
 	TestDamagedGroupDropped();
 	TestFailedGroupNeverSeen();
+	TestMemberRecordBrokenWhenGroupsOff();
+#endif
 	TestLayoutHelpers();
 
 	if (failureCount != 0) {

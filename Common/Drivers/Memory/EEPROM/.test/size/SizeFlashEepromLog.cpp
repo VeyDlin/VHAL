@@ -18,7 +18,7 @@ uint64 SizeRun(const uint8* data, std::size_t length) {
 
 	uint64 sum = static_cast<uint64>(part.Init(adapter, region, 0x08000000UL, 0x45670123UL, 0xCDEF89ABUL)) + length;
 
-	FlashLog<8> log;
+	FlashLog<8, true> log;
 	sum += static_cast<uint64>(log.Init(part));
 
 	std::span<const uint8> payload(data, 8);

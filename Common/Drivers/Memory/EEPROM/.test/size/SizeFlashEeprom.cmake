@@ -27,7 +27,7 @@ set(vhalSizeIncludes
 set(flashEepromCpus cortex-m4 cortex-m0plus)
 set(flashEepromProbes SizeInternal SizeFlashEepromLog SizeFlashEepromScan SizeFlashEepromMirror)
 set(flashEepromRows
-  "SizeFlashEepromLog|SizeInternal|FlashLog<8> over InternalFlash, on top of the flash"
+  "SizeFlashEepromLog|SizeInternal|FlashLog<8, true> over InternalFlash, on top of the flash"
   "SizeFlashEepromScan|SizeFlashEepromLog|FlashEeprom scan, on top of the log"
   "SizeFlashEepromMirror|SizeFlashEepromLog|FlashEeprom mirror, on top of the log")
 
