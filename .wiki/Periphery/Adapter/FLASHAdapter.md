@@ -87,6 +87,10 @@ Erase bounds of the other families: G0 page erase 40 ms (DS12232 Table 44, tERAS
 | `SetReadProtectionLevel(FlashProtectionLevel)` | `ResultStatus` | Set protection level |
 | `DisableReadProtection()` | `ResultStatus` | Remove read protection (Level0) |
 
+## Deinitialization on F4
+
+`Deinitialization()` waits up to the longest erase for a running erase or program to end, then clears the interrupt enables (EOPIE, ERRIE) of the control register and locks it. The wait states and the caches in `ACR` stay as they are, because the code that runs from the flash depends on them. The parallelism is forgotten, as in a fresh adapter, and the next `SetParameters()` sets it again. The clock and the BSP's flash setup stay with the BSP's `afterPeripheryDeinitialization`. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## Code Location and Timing
 
 - On the STM32G4 adapter, erase and program are polled. The FLASH interrupt is not used, and each call returns when the operation is done or its timeout has passed.

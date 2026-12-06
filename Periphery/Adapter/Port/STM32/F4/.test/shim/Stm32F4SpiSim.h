@@ -6,6 +6,7 @@
 // call sees the flags the model has set.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <deque>
 #include <vector>
 
@@ -53,11 +54,6 @@
 #define LL_SPI_POLARITY_LOW               0x00000000U
 #define LL_SPI_PROTOCOL_MOTOROLA          0x00000000U
 
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 struct SPI_TypeDef {

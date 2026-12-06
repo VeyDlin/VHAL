@@ -5,6 +5,7 @@
 // Flags follow the device rule: a flag is cleared by writing 0 to it, so a clear keeps every other flag. LL_TIM_SetRemap
 // stores the value it is given; the remap fields of OR are not split here.
 #include <System/System.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <vector>
 
 
@@ -119,11 +120,6 @@
 #define LL_TIM_IC_POLARITY_FALLING             TIM_CCER_CC1P
 #define LL_TIM_IC_POLARITY_BOTHEDGE            (TIM_CCER_CC1P | TIM_CCER_CC1NP)
 
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 struct TIM_TypeDef {

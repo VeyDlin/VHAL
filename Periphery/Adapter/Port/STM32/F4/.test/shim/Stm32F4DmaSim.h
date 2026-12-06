@@ -4,6 +4,7 @@
 // positions of the control register, so a test can read the channel selection and the enable bit the adapter wrote. The model
 // does not move data: a test sets the enable bit and reads back what the adapter programmed.
 #include <System/System.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <vector>
 
 

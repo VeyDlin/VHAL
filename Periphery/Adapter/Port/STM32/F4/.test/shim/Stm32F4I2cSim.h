@@ -7,6 +7,7 @@
 // the device through ADDR or AF, so the blocking CheckDevice and Scan run unchanged.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <deque>
 #include <vector>
 
@@ -66,12 +67,6 @@ typedef enum {
 
 
 struct I2C_TypeDef;
-
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 // Model state. The test resets it before each case.

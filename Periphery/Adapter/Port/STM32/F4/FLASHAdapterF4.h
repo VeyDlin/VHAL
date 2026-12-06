@@ -79,6 +79,12 @@ public:
 	FLASHAdapterF4() : FLASHAdapter(FLASH) { }
 	FLASHAdapterF4(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
 
+	~FLASHAdapterF4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
 	// The program parallelism of a supply, from RM0383 section 3.5.2 Table 6 (without the external VPP): 2700 to 3600 mV is x32
 	// (PSIZE 10, 4-byte unit), 2100 to 2699 mV is x16 (PSIZE 01, 2-byte unit), 1700 to 2099 mV is x8 (PSIZE 00, 1-byte unit).
 	// False for a supply outside 1700 to 3600 mV. A pure function, so the ranges are tested without a part.
@@ -108,6 +114,10 @@ public:
 	}
 
 	virtual ResultStatus Unlock(uint32 key1 = FLASH_KEY1, uint32 key2 = FLASH_KEY2) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsLocked()) {
 			flashHandle->KEYR = key1;
 			flashHandle->KEYR = key2;
@@ -119,12 +129,20 @@ public:
 	}
 
 	virtual ResultStatus Lock() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		flashHandle->CR |= FLASH_CR_LOCK;
 		return ResultStatus::ok;
 	}
 
 	// Reads data.size() bytes. The range must lie inside the region of the parameters. The F4 flash has no ECC reporting here.
 	virtual ResultStatus Read(const uint8 *address, std::span<uint8> data) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsFlashArea(reinterpret_cast<uintptr_t>(address), data.size())) {
 			return ResultStatus::invalidParameter;
 		}
@@ -136,6 +154,10 @@ public:
 	// A halfword write sets PSIZE x16. It needs a unit of 2 bytes or more: at x8 (1700 to 2099 mV, RM0383 Table 6) the part allows no
 	// x16 program, so it is refused. The write is bounded by ProgramTimeoutMs.
 	virtual ResultStatus Write(uint16 *address, uint16 data) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!parallelismSet || programUnit < 2) {
 			return ResultStatus::invalidParameter;
 		}
@@ -170,6 +192,10 @@ public:
 	// Programs size bytes at address, one write unit (1, 2 or 4 bytes, by the PSIZE) at a time. A unit that is only partly in 'data'
 	// is padded with 0xFF (erased flash state), and the source is never read past 'size'.
 	virtual ResultStatus WriteData(uint32 *address, const void *data, size_t size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!parallelismSet) {
 			return ResultStatus::invalidParameter;
 		}
@@ -203,11 +229,19 @@ public:
 	}
 
 	virtual ResultStatus PageErase(uint8 *address) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return SectorErase(GetSectorNumber(static_cast<uint32>(reinterpret_cast<uintptr_t>(address))));
 	}
 
 	// Erases one sector and waits for it, bounded by the datasheet maximum of the sector.
 	virtual ResultStatus SectorErase(uint32 sectorNumber) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = StartSectorErase(sectorNumber);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -219,6 +253,10 @@ public:
 	// Sets the erase of one sector going and returns once the flash accepts it. invalidParameter for a sector the map does not
 	// hold. A previous operation that is still running is waited for, up to MaxEraseTimeoutMs.
 	virtual ResultStatus StartSectorErase(uint32 sectorNumber) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (sectorNumber >= SectorCount || !parallelismSet) {
 			return ResultStatus::invalidParameter;
 		}
@@ -242,6 +280,10 @@ public:
 
 	// Waits up to timeoutMs for the erase or program that StartSectorErase started. ok when it ends and the status is clean.
 	virtual ResultStatus WaitOperation(uint32 timeoutMs) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!WaitNotBusy(timeoutMs)) {
 			return ResultStatus::timeout;
 		}
@@ -323,6 +365,10 @@ public:
 	}
 
 	virtual ResultStatus MassErase() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsLocked() || !parallelismSet) {
 			return ResultStatus::error;
 		}
@@ -346,6 +392,10 @@ public:
 	}
 
 	virtual ResultStatus GetStatus() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 sr = READ_REG(flashHandle->SR);
 		if (sr & (FLASH_SR_WRPERR | FLASH_SR_PGAERR | FLASH_SR_PGPERR | FLASH_SR_PGSERR)) {
 			return ResultStatus::error;
@@ -354,17 +404,29 @@ public:
 	}
 
 	virtual ResultStatus ClearStatusFlags() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		SET_BIT(flashHandle->SR, FLASH_SR_EOP | FLASH_SR_WRPERR | FLASH_SR_PGAERR | FLASH_SR_PGPERR | FLASH_SR_PGSERR);
 		return ResultStatus::ok;
 	}
 
 	virtual Result<uint32> ReadOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Option Bytes can be read directly from OPTCR register
 		// Values are already available in FLASH->OPTCR
 		return static_cast<uint32>(flashHandle->OPTCR);
 	}
 
 	virtual ResultStatus WriteOptionBytes(uint32 optionBytes) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Unlock Option Bytes
 		ResultStatus status = UnlockOptionBytes();
 		if (status != ResultStatus::ok) {
@@ -416,6 +478,10 @@ public:
 	}
 
 	virtual ResultStatus SetReadProtectionLevel(FlashProtectionLevel level) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 rdpValue;
 
 		// Convert abstract level to STM32F4 specific values
@@ -462,6 +528,10 @@ public:
 	}
 
 	virtual ResultStatus DisableReadProtection() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Remove RDP (set Level 0)
 		return SetReadProtectionLevel(FlashProtectionLevel::Level0);
 	}
@@ -482,6 +552,10 @@ public:
 
 	// Option Bytes methods (public implementation)
 	virtual ResultStatus UnlockOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsOptionBytesLocked()) {
 			flashHandle->OPTKEYR = OPT_KEY1;
 			flashHandle->OPTKEYR = OPT_KEY2;
@@ -493,6 +567,10 @@ public:
 	}
 
 	virtual ResultStatus LockOptionBytes() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		flashHandle->OPTCR |= FLASH_OPTCR_OPTLOCK;
 		return ResultStatus::ok;
 	}
@@ -500,6 +578,35 @@ public:
 	virtual bool IsOptionBytesLocked() const override {
 		return (flashHandle->OPTCR & FLASH_OPTCR_OPTLOCK) != 0;
 	}
+
+	// Ends the erase or program that is running, clears the interrupt enables of the control register and locks it. The wait
+	// states and the caches in ACR are left as they are, because the code that runs from the flash depends on them. The
+	// parallelism is forgotten, as in a fresh adapter, so SetParameters() sets it again; the parameters stay. A busy flash that
+	// does not end within the longest erase returns timeout and changes nothing.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!WaitNotBusy(EraseMaxMs[parallelismRow][2])) {
+			return ResultStatus::timeout;
+		}
+
+		flashHandle->CR &= ~(FLASH_CR_EOPIE | FLASH_CR_ERRIE);
+		flashHandle->CR |= FLASH_CR_LOCK;
+
+		programSizeBits = 0;
+		programUnit = 0;
+		parallelismRow = 0;
+		parallelismSet = false;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
 
 protected:
 	virtual ResultStatus Initialization() override {

@@ -4,6 +4,7 @@
 // does. Reading the data register clears RXNE. The transmitter is always empty, so a write is accepted at once.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <cstdint>
 #include <vector>
 
@@ -51,12 +52,6 @@
 #define LL_USART_HWCONTROL_RTS_CTS   0x00000300U
 #define LL_USART_OVERSAMPLING_16     0x00000000U
 #define LL_USART_OVERSAMPLING_8      USART_CR1_OVER8
-
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 typedef struct {

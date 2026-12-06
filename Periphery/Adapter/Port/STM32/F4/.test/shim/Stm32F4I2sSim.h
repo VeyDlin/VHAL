@@ -5,6 +5,7 @@
 // always on in the model.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <Stm32F4SpiSim.h>
 
 

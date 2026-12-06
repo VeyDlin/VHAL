@@ -5,6 +5,7 @@
 // class compiles; those calls return 0 and do nothing, and no test relies on them. The flag readers are plain functions because
 // the adapter passes them as function pointers.
 #include <System/System.h>
+#include <Stm32F4ErrorStatusSim.h>
 
 
 // RTC_ISR bits.
@@ -52,8 +53,11 @@ inline void LL_PWR_DisableBkUpAccess() { }
 inline uint32 LL_PWR_IsEnabledBkUpAccess() { return 1; }
 
 #define LL_RCC_RTC_CLKSOURCE_NONE 0U
-inline uint32 LL_RCC_GetRTCClockSource() { return LL_RCC_RTC_CLKSOURCE_NONE; }
-inline uint32 LL_RCC_IsEnabledRTC() { return 0; }
+// The RTC clock is off until a test turns simRtcClockEnabled on, as the BSP does with RCC_BDCR.
+#define LL_RCC_RTC_CLKSOURCE_LSE 0x00000100U
+inline bool simRtcClockEnabled = false;
+inline uint32 LL_RCC_GetRTCClockSource() { return simRtcClockEnabled ? LL_RCC_RTC_CLKSOURCE_LSE : LL_RCC_RTC_CLKSOURCE_NONE; }
+inline uint32 LL_RCC_IsEnabledRTC() { return simRtcClockEnabled ? 1U : 0U; }
 
 
 // Flag readers and interrupt enables: these read the model.
@@ -71,7 +75,11 @@ inline uint32 LL_RTC_IsActiveFlag_RECALP(RTC_TypeDef *h) { return (h->ISR & RTC_
 inline void LL_RTC_ClearFlag_ALRA(RTC_TypeDef *h) { h->ISR &= ~RTC_ISR_ALRAF; }
 inline void LL_RTC_ClearFlag_ALRB(RTC_TypeDef *h) { h->ISR &= ~RTC_ISR_ALRBF; }
 inline void LL_RTC_ClearFlag_WUT(RTC_TypeDef *h) { h->ISR &= ~RTC_ISR_WUTF; }
-inline void LL_RTC_ClearFlag_RS(RTC_TypeDef *h) { h->ISR &= ~RTC_ISR_RSF; }
+// The shadow registers resynchronise at once in the model, so RSF is set again right after the clear.
+inline void LL_RTC_ClearFlag_RS(RTC_TypeDef *h) {
+	h->ISR &= ~RTC_ISR_RSF;
+	h->ISR |= RTC_ISR_RSF;
+}
 
 inline uint32 LL_RTC_IsEnabledIT_ALRA(RTC_TypeDef *h) { return (h->CR & RTC_CR_ALRAIE) != 0 ? 1u : 0u; }
 inline uint32 LL_RTC_IsEnabledIT_ALRB(RTC_TypeDef *h) { return (h->CR & RTC_CR_ALRBIE) != 0 ? 1u : 0u; }
@@ -83,6 +91,17 @@ inline void LL_RTC_EnableIT_WUT(RTC_TypeDef *h) { h->CR |= RTC_CR_WUTIE; }
 inline void LL_RTC_DisableIT_ALRA(RTC_TypeDef *h) { h->CR &= ~RTC_CR_ALRAIE; }
 inline void LL_RTC_DisableIT_ALRB(RTC_TypeDef *h) { h->CR &= ~RTC_CR_ALRBIE; }
 inline void LL_RTC_DisableIT_WUT(RTC_TypeDef *h) { h->CR &= ~RTC_CR_WUTIE; }
+
+// Init mode: INITF is set on entry and cleared on exit, as the hardware does.
+inline void LL_RTC_EnableInitMode(RTC_TypeDef *h) { h->ISR |= RTC_ISR_INITF; }
+inline void LL_RTC_DisableInitMode(RTC_TypeDef *h) { h->ISR &= ~RTC_ISR_INITF; }
+
+// Records each call of LL_RTC_DeInit. The adapter must never reach it: that call clears the calendar.
+inline uint32 simRtcDeInitCalls = 0;
+inline ErrorStatus LL_RTC_DeInit(RTC_TypeDef *) {
+	simRtcDeInitCalls++;
+	return SUCCESS;
+}
 
 
 // Calendar, alarm, wakeup and calibration calls. The IrqHandler path does not reach them; they are declared for the class.
@@ -113,9 +132,7 @@ LL_RTC_STUB(LL_RTC_DATE_GetDay)
 LL_RTC_STUB(LL_RTC_DATE_GetMonth)
 LL_RTC_STUB(LL_RTC_DATE_GetWeekDay)
 LL_RTC_STUB(LL_RTC_DATE_GetYear)
-LL_RTC_STUB(LL_RTC_DisableInitMode)
 LL_RTC_STUB(LL_RTC_DisableWriteProtection)
-LL_RTC_STUB(LL_RTC_EnableInitMode)
 LL_RTC_STUB(LL_RTC_EnableWriteProtection)
 LL_RTC_STUB(LL_RTC_GetSynchPrescaler)
 LL_RTC_STUB(LL_RTC_SetAsynchPrescaler)

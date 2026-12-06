@@ -6,12 +6,7 @@
 // which the test sets by hand.
 #include <System/System.h>
 #include <SimTick.h>
-
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
+#include <Stm32F4ErrorStatusSim.h>
 
 
 struct ADC_TypeDef {
