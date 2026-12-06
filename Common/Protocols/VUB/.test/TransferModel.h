@@ -73,6 +73,9 @@ public:
 	uint32 busyPercent = 0;
 	bool busyNinePerTen = false;
 	VUB::Random busyRandom{1};
+	// When armed, the first write at busyOnceOffset is busy, and the rest of the writes follow the rule above.
+	bool busyOnceArmed = false;
+	uint32 busyOnceOffset = 0;
 
 
 	// Clears the first size bytes of the data and the writes, and sets the busy rule of the run.
@@ -85,6 +88,7 @@ public:
 		finalSize = 0;
 		busyPercent = busyChance;
 		busyNinePerTen = ninePerTen;
+		busyOnceArmed = false;
 		busyRandom = VUB::Random(seed);
 	}
 
@@ -92,7 +96,12 @@ public:
 	ResultStatus Write(uint32 offset, std::span<const uint8> bytes) override {
 		const std::size_t call = calls;
 		calls++;
-		const bool busy = busyNinePerTen ? (call % 10 != 9) : busyRandom.Chance(busyPercent);
+		const bool onceBusy = busyOnceArmed && offset == busyOnceOffset;
+		if (onceBusy) {
+			busyOnceArmed = false;
+		}
+
+		const bool busy = onceBusy || (busyNinePerTen ? (call % 10 != 9) : busyRandom.Chance(busyPercent));
 		if (busy) {
 			return ResultStatus::busy;
 		}

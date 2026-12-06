@@ -320,8 +320,8 @@ void TestEndAfterDone() {
 }
 
 
-// Each ask re-arms the reply deadline of the request. The first ask comes 0.9 s after the send, so the request outlives the first deadline at
-// 1 s; the next deadline is 1.9 s, and the request times out there, and not before.
+// Each ask re-arms the deadline of the request, to twice the reply timeout while parts are missing (spec 4.2, step 3e). The first ask comes at
+// 0.9 s, so the deadline is 0.9 s + 2 s = 2.9 s: the request is open at 1.9 s, and it times out at 2.9 s, and not before.
 void TestEachAskRearmsTheDeadline() {
 	UploadLog log{};
 	Outbox outbox(&log, &RecordUpload, nullptr, nullptr);
@@ -337,9 +337,10 @@ void TestEachAskRearmsTheDeadline() {
 	SIM_EXPECT(TakeUploadAsk(layer, session, 0, 0, 1, 1));
 	layer.Process(900000, outbox);
 	layer.Process(1500000, outbox);
+	layer.Process(1900000, outbox);
 	SIM_EXPECT(uploadFinalCalls == 0);
 
-	layer.Process(1900000, outbox);
+	layer.Process(2900000, outbox);
 	SIM_EXPECT(uploadFinalCalls == 1);
 	SIM_EXPECT(uploadFinalResult == ResultStatus::timeout);
 }

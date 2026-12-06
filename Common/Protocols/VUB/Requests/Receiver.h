@@ -364,7 +364,9 @@ private:
 					cancel[3] = slot.tag;
 				}
 			} else if (entry.started && !entry.finished) {
-				const uint32 timeoutUs = host.TimeoutUsOf(slot.command);
+				// While parts are missing, the deadline is the loss timeout: one reply timeout of the command, on both hosts. Once every part is held,
+				// it guards the END (on an upload responder) or the FINAL (on a download requester), and the host gives that timeout.
+				const uint32 timeoutUs = entry.base == entry.parts ? host.DoneTimeoutUsOf(slot.command) : host.LossTimeoutUsOf(slot.command);
 				if (entry.rearm || entry.arrived) {
 					entry.rearm = false;
 					entry.arrived = false;

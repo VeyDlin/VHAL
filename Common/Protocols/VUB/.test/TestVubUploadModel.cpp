@@ -134,6 +134,7 @@ struct RunResult {
 	std::size_t steps = 0;
 	std::size_t asks = 0;
 	std::size_t parts = 0;
+	uint32 silentFromMs = 0;
 };
 
 
@@ -141,8 +142,10 @@ struct RunResult {
 // and receives into the shared sink. The loop runs until the sink has its Finish and the requester its final, or the step limit. A step is
 // 1 ms: both lines deliver what is due, both layers run Process, the responder receives on its held ticket, and the requester sends up to
 // four bulk packets (its PARTs), as a link that is free would.
+// With silentAfterReceive, the responder goes silent from the step after its Receive: it takes and sends nothing, so the requester's deadline is
+// all that ends the upload, and the run ends when the requester has its final.
 template<typename RequesterT, typename ResponderT>
-RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::size_t maxSteps, uint32 partBytes) {
+RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::size_t maxSteps, uint32 partBytes, bool silentAfterReceive = false) {
 	RunResult result{};
 	uploadHeld = false;
 	uploadFinals = 0;
@@ -161,6 +164,11 @@ RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, st
 	ModelSource source(plan.size, 0x5A);
 	const std::size_t parts = (static_cast<std::size_t>(plan.size) + partBytes - 1) / partBytes;
 	result.parts = parts;
+	if (busyMode == 3) {
+		// Mode 3: the last part's first write is busy. No later part follows it, so only the loss timeout asks for it again.
+		sink.busyOnceArmed = true;
+		sink.busyOnceOffset = static_cast<uint32>((parts - 1) * partBytes);
+	}
 
 	Result<RequestId> sent = handle.template Send<UploadCommand::write, &OnUploadFinal>(UploadRequest{0}, source);
 	if (sent.IsErr()) {
@@ -169,19 +177,33 @@ RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, st
 	}
 
 	bool received = false;
+	bool silent = false;
+	uint32 silentAtMs = 0;
 	std::array<uint8, 64> out{};
-	for (std::size_t step = 0; step < maxSteps && (uploadFinals == 0 || (uploadHeld && sink.finishes == 0)); step++) {
+	for (std::size_t step = 0; step < maxSteps && (uploadFinals == 0 || (uploadHeld && sink.finishes == 0 && !silent)); step++) {
 		const uint32 nowMs = static_cast<uint32>(step + 1);
+		// The responder's ASK of its Receive goes out at the next two Processes, so the silence begins after them.
+		if (received && silentAfterReceive && !silent && nowMs >= silentAtMs) {
+			silent = true;
+			result.silentFromMs = nowMs;
+		}
+
 		reqToResp.Deliver(nowMs, [&](std::span<const uint8> packet) {
-			(void)responder.Take(Meta{}, packet);
+			if (!silent) {
+				(void)responder.Take(Meta{}, packet);
+			}
 		});
 		respToReq.Deliver(nowMs, [&](std::span<const uint8> packet) {
 			(void)requester.Take(Meta{}, packet);
 		});
-		responder.Process(nowMs * 1000u, respOutbox);
+		if (!silent) {
+			responder.Process(nowMs * 1000u, respOutbox);
+		}
+
 		requester.Process(nowMs * 1000u, reqOutbox);
 		if (uploadHeld && !received) {
 			received = heldUpload.Receive(sink, UploadStatus::done) == ResultStatus::ok;
+			silentAtMs = nowMs + 2;
 		}
 
 		for (std::size_t pull = 0; pull < 4; pull++) {
@@ -286,6 +308,54 @@ void TestOneMebibyteUploadArrives() {
 	SIM_EXPECT(result.allRight);
 	SIM_EXPECT(result.writesOnce);
 	SIM_EXPECT(result.parts == 20972);
+}
+
+
+// A sink busy nine times in ten: 2000 bytes over a perfect line, for seeds 1 to 200 (seed 177 among them). The receiver drops each busy part and
+// asks again after its loss timeout, and the requester's deadline must not end a live upload: every upload ends ok with the source's data, and
+// each part is written once.
+void TestBusySinkUploadEndsOk() {
+	for (uint32 seed = 1; seed <= 200; seed++) {
+		RunPlan plan{};
+		plan.size = 2000;
+		plan.session = seed;
+		RunResult result = RunUploadModel<UploadRequester16, UploadResponder>(plan, false, 1, 120000, 50);
+		SIM_EXPECT(result.requesterEnded);
+		SIM_EXPECT(result.ended);
+		SIM_EXPECT(result.requesterResult == ResultStatus::ok);
+		SIM_EXPECT(result.finalResult == ResultStatus::ok);
+		SIM_EXPECT(result.allRight);
+		SIM_EXPECT(result.writesOnce);
+	}
+}
+
+
+// A responder that goes silent once it has asked: the requester sends no more and its deadline is all that ends the upload. The upload ends with
+// timeout within two reply timeouts of the responder's last ask (the requester's deadline is armed by that ask, plus a step to take it).
+void TestSilentResponderEndsUpload() {
+	RunPlan plan{};
+	plan.size = 2000;
+	plan.session = 77;
+	RunResult result = RunUploadModel<UploadRequester16, UploadResponder>(plan, false, 2, 120000, 50, true);
+	SIM_EXPECT(result.requesterEnded);
+	SIM_EXPECT(result.requesterResult == ResultStatus::timeout);
+	SIM_EXPECT(result.steps <= result.silentFromMs + 2 * 1000u + 4);
+}
+
+
+// The last part of a 2000-byte upload is busy once. No later part follows it, so the receiver's loss timeout must ask for it again after one
+// reply timeout (1000 ms), not after the responder's TicketTimeoutMs (10000 ms). The upload ends ok well before the ticket's timeout would pass.
+void TestLastPartBusyAsksAfterReplyTimeout() {
+	RunPlan plan{};
+	plan.size = 2000;
+	plan.session = 5;
+	RunResult result = RunUploadModel<UploadRequester16, UploadResponder>(plan, false, 3, 120000, 50);
+	SIM_EXPECT(result.ended);
+	SIM_EXPECT(result.requesterResult == ResultStatus::ok);
+	SIM_EXPECT(result.finalResult == ResultStatus::ok);
+	SIM_EXPECT(result.allRight);
+	SIM_EXPECT(result.writesOnce);
+	SIM_EXPECT(result.steps < 10000u);
 }
 
 
@@ -544,6 +614,9 @@ int main() {
 	TestUploadModelInOrderLinks();
 	TestUploadModelReorderingLinks();
 	TestOneMebibyteUploadArrives();
+	TestBusySinkUploadEndsOk();
+	TestSilentResponderEndsUpload();
+	TestLastPartBusyAsksAfterReplyTimeout();
 	TestMixedInOrderLinks();
 	TestMixedReorderingLinks();
 	return SimFinish("TestVubUploadModel");

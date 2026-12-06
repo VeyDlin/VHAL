@@ -229,7 +229,13 @@ private:
 		}
 
 
-		uint32 TimeoutUsOf(uint8 command) const {
+		uint32 LossTimeoutUsOf(uint8 command) const {
+			return requester.TimeoutUsOf(command);
+		}
+
+
+		// The guard of the FINAL after every part is held: the command's ReplyTimeoutMs, as for any request.
+		uint32 DoneTimeoutUsOf(uint8 command) const {
 			return requester.TimeoutUsOf(command);
 		}
 
@@ -624,7 +630,7 @@ public:
 			for (Slot& slot : slots) {
 				if (slot.stage == RequestStage::open && slot.armNeeded) {
 					slot.armNeeded = false;
-					slot.deadlineUs = nowUs + TimeoutUsOf(slot.command);
+					slot.deadlineUs = nowUs + ArmUsOf(slot);
 				}
 			}
 		} else {
@@ -1973,6 +1979,23 @@ private:
 
 	uint32 TimeoutUsOf(uint8 command) const {
 		return Commands::commandTable[command].replyTimeoutMs * Ticks::usPerMs;
+	}
+
+
+	// The time that a request's deadline runs from its arming. An upload that still sends its parts gets twice its reply timeout: the receiver
+	// asks at least once per loss timeout, which is one reply timeout, so a live receiver never trips the deadline. Once the ask that says done
+	// has come, the deadline is the reply timeout again, and it guards the END and the FINAL.
+	uint32 ArmUsOf(const Slot& slot) const {
+		if constexpr (Plan::uploading) {
+			const std::size_t slotIndex = static_cast<std::size_t>(&slot - slots.data());
+			for (const UploadEntry<Plan>& entry : uploads) {
+				if (entry.claimed && entry.slot == slotIndex && !entry.ending) {
+					return static_cast<uint32>(2 * TimeoutUsOf(slot.command));
+				}
+			}
+		}
+
+		return TimeoutUsOf(slot.command);
 	}
 
 
