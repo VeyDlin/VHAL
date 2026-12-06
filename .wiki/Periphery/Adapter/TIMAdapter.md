@@ -127,6 +127,8 @@ The STM32 G0 port's `Deinitialization()` stops the counter and disables the time
 
 The STM32 G4 port also clears MOE on a timer with break before the reset, so the outputs leave their on state. The reset clears BDTR too, so a break lock ends with `Deinitialization()`; see [Break and dead time](#break-and-dead-time).
 
+The STM32 F4 port clears MOE on a timer with break before the reset, so the outputs leave their on state even when the reset is refused. The break lock is not cleared by `Deinitialization()`; it lasts until an MCU reset (see [Break and dead time](#break-and-dead-time)).
+
 The output compare and input capture copies and the parameters are kept, so `SetParameters()` restores the base configuration only. Configure the channels again after it. Operations that return a status return `noInit` until the next successful `SetParameters()`. Operations that return `void` or a number do not check the state. The destructor calls `Deinitialization()` only for an initialized timer.
 
 ## Deinitialization on ENS 001
@@ -189,6 +191,10 @@ void ConfigureBreak(TIMAdapterG4 &timer) {
 ```
 
 **G4 notes.** The break and dead-time register of TIM1, TIM8 and TIM20 is RM0440 section 29.6.20. Break 2 (`BK2E`, `BK2P`, `BK2F`) is on TIM1 and TIM8, and on TIM20 where the device has it. TIM15, TIM16 and TIM17 have a break with its filter (section 31.7.16 and 31.8.14) and no break 2. The manual says that BRKIN2 must only be used with OSSR and OSSI both set to 1, and the adapter does not enforce that, so set both when a break 2 is enabled. The adapter writes the break input polarity and filter only. It does not select the break input sources.
+
+**F4 notes.** The break register of the STM32 F4 port is `TIMx_BDTR` of RM0090 section 17.4.18, on TIM1 and TIM8 (F405 and F407). It has MOE, AOE, BKP, BKE, OSSR, OSSI, LOCK[1:0] and DTG[7:0]. It has no break filter and no break 2, so a nonzero `breakFilter`, `break2Enable` or `break2Filter` returns `notSupported`, and nothing is written. The break timers are the ones the device header marks with `IS_TIM_BREAK_INSTANCE`: TIM1 and TIM8 on F405 and F407, and TIM1 alone on F401 and F411. The dead-time clock is the timer kernel clock divided by CKD (section 17.4.1), and the encoding is the one of section 17.4.18, with the same rounding up and the same `outOfRange` as the G4 port.
+
+The lock works as in the G4 port, with one F4 detail. The LOCK bits can be written only once after an MCU reset, and the first BDTR write freezes them (section 17.4.18, and section 17.3.12). So to use a lock, call `ConfigBreakAndDeadTimeParameters()` before `ConfigOutputCompareParameters()`. The output compare call on TIM1 and TIM8 sets MOE in BDTR, and that write freezes LOCK at 0, so a lock asked for afterwards returns `error`. The lock lasts until an MCU reset, and `Deinitialization()` does not clear it.
 
 ## Callbacks
 
