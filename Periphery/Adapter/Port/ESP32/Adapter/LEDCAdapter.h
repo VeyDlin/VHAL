@@ -50,7 +50,7 @@ public:
 
 	ResultStatus SetDutyPercent(ChannelOption channel, float percent) {
 		float clamped = std::clamp(percent, 0.0f, 100.0f);
-		uint32 duty = static_cast<uint32>((clamped / 100.0f) * GetMaxDuty());
+		uint32 duty = static_cast<uint32>((clamped / 100.0f) * static_cast<float>(GetMaxDuty()));
 		return SetDuty(channel, duty);
 	}
 

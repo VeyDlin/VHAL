@@ -43,7 +43,7 @@ public:
 
 	ResultStatus SetDutyPercent(uint8 comparatorIndex, float percent) {
 		float clamped = std::clamp(percent, 0.0f, 100.0f);
-		uint32 value = static_cast<uint32>((clamped / 100.0f) * parameters.periodTicks);
+		uint32 value = static_cast<uint32>((clamped / 100.0f) * static_cast<float>(parameters.periodTicks));
 		return SetCompare(comparatorIndex, value);
 	}
 
