@@ -72,6 +72,14 @@ The refusals are `invalidParameter` for a region, page or alignment that is wron
 
 DS5319 is the STM32F103x8/xB datasheet. The low, high, XL and connectivity sheets are not in the repository, so their erase bounds are not checked. The same 40 ms is used on every density, and it should be checked before a high-density board relies on it.
 
+## Deinitialization
+
+`Deinitialization()` locks the control register of every bank (LOCK), so no program or erase can start until `Unlock()` is called. An erase that this adapter started and that has ended, but was not waited for, has its PER bit cleared first. The adapter writes only those two bits of the control register.
+
+While an operation runs, the call returns `busy` with nothing changed. Wait for the operation with `WaitOperation()`, then call the method again. The wait states (ACR) and the prefetch and cache bits are not written. The port has no interrupt (it polls, and has no `IrqHandler()`), so there is no interrupt enable to clear, and the flash has no clock gate of its own to switch off.
+
+`Unlock()`, `Lock()`, `Read()`, `WriteData()`, `Write()`, `PageErase()`, `SectorErase()`, `StartSectorErase()`, `WaitOperation()`, `MassErase()`, `GetStatus()`, `ClearStatusFlags()`, `ReadOptionBytes()`, `WriteOptionBytes()`, `SetReadProtectionLevel()`, `DisableReadProtection()`, `UnlockOptionBytes()` and `LockOptionBytes()` return `noInit` until `SetParameters()` brings the adapter back. The destructor calls `Deinitialization()` only for an initialized adapter.
+
 ## Errata
 
 The numbers are those of the ES096 Rev 15 table of contents (medium density, the reference set). ES0340 (high density, Rev 17) and ES022 (connectivity line, Rev 11, saved as `es0119.txt`) are cited by their titles, because their table-of-contents numbers do not line up with the body text in the saved copies.
