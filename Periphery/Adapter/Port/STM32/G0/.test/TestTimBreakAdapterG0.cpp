@@ -544,6 +544,50 @@ void TestDeinitializationClearsMoeBeforeReset() {
 }
 
 
+// With no kernel clock the dead time cannot be converted, so a nonzero request is refused before anything is written, and the set
+// stored before it stays. A zero dead time needs no clock and is accepted.
+void TestZeroKernelClockRefusesNonzeroDeadTime() {
+	ResetSimulation();
+	TIMAdapterG0 timer(TIM1, 0U);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+
+	TIMAdapterG0::BreakAndDeadTimeParameters previous;
+	previous.breakEnable = true;
+	previous.deadTimeNs = 0U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(previous) == ResultStatus::ok);
+	uint32 before = simTim1.BDTR;
+
+	TIMAdapterG0::BreakAndDeadTimeParameters refused;
+	refused.breakEnable = false;
+	refused.deadTimeNs = 100U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(refused) == ResultStatus::invalidParameter);
+	EXPECT_EQ(simTim1.BDTR, before);
+	EXPECT(timer.GetBreakAndDeadTimeParameters().breakEnable == true);
+	EXPECT_EQ(timer.GetBreakAndDeadTimeParameters().deadTimeNs, 0U);
+
+	TIMAdapterG0::BreakAndDeadTimeParameters zero;
+	zero.breakEnable = true;
+	zero.deadTimeNs = 0U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(zero) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_DTG, 0U);
+}
+
+
+// With MOE clear, Deinitialization() makes no BDTR write, so the LOCK bits are not frozen by the call. The write is observed through
+// the shim's record of BDTR writes, which is cleared just before the call.
+void TestDeinitializationWithMoeClearDoesNotWriteBdtr() {
+	ResetSimulation();
+	TimBreakProbe timer(TIM1);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
+	EXPECT((simTim1.BDTR & TIM_BDTR_MOE) == 0U);
+
+	simTimBdtrWrittenInstances.clear();
+	EXPECT(timer.Deinitialization() == ResultStatus::ok);
+	EXPECT(simTimBdtrWrittenInstances.empty());
+}
+
+
 // After Deinitialization() the call returns noInit. A filter above 15, a break 2 filter above 15 and a lock level outside the enum
 // return invalidParameter, and none of them stores or writes anything.
 void TestRefusalsBeforeStoring() {
@@ -601,6 +645,8 @@ int main() {
 	TestMainOutputSetsMoeLast();
 	TestDeinitializationClearsMoeBeforeReset();
 	TestRefusalsBeforeStoring();
+	TestZeroKernelClockRefusesNonzeroDeadTime();
+	TestDeinitializationWithMoeClearDoesNotWriteBdtr();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTimBreakAdapterG0: %d check(s) failed\n", failureCount);
