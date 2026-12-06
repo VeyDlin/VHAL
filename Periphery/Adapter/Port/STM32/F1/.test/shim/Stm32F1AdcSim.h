@@ -98,25 +98,44 @@
 // are set: the first read sees them set, and the next one sees them clear. simCalibrationStalls keeps them set on every read.
 inline bool simCalibrationStalls = false;
 
+// The regular conversions the model starts by a CR2 write. RM0008 11.12.3, ADON: "Conversion starts when this bit holds a value of
+// 1 and a 1 is written to it", and "If any other bit apart from ADON is changed at the same time, then conversion is not
+// triggered". So a write that keeps ADON at 1 and changes no bit at all starts one, which is what a read-modify-write of CR2
+// with nothing to change does.
+inline uint32 simRegularStartsFromAdonWrite = 0;
+
 
 class SimCr2 {
 public:
 	SimCr2 &operator=(uint32 val) {
-		value = val;
+		WriteCr2(val);
 		return *this;
 	}
 
 
 	SimCr2 &operator|=(uint32 val) {
-		value |= val;
+		WriteCr2(value | val);
 		return *this;
 	}
 
 
 	SimCr2 &operator&=(uint32 val) {
-		value &= val;
+		WriteCr2(value & val);
 		return *this;
 	}
+
+
+private:
+	// Counts the start of RM0008 11.12.3 when ADON is on and the write changes nothing, then stores the value.
+	void WriteCr2(uint32 val) {
+		if ((value & ADC_CR2_ADON) != 0U && val == value) {
+			simRegularStartsFromAdonWrite++;
+		}
+		value = val;
+	}
+
+
+public:
 
 
 	operator uint32() const {

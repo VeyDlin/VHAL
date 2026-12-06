@@ -149,13 +149,13 @@ public:
 			ADMA *source = dma;
 			dma->SetOnTransferComplete([this, source]() {
 				if (!source->GetParameters().circularMode) {
-					adcHandle->CR2 &= ~ADC_CR2_DMA;
+					SetDmaRequest(false);
 				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
 			});
 			dma->SetOnError([this]() {
-				adcHandle->CR2 &= ~ADC_CR2_DMA;
+				SetDmaRequest(false);
 				state = ResultStatus::ready;
 				CallError(Error::Overrun);
 			});
@@ -167,7 +167,7 @@ public:
 		// Stops the DMA and clears the ADC's request, as ADCAdapterG4 does.
 		if (dma != nullptr) {
 			dma->Stop();
-			adcHandle->CR2 &= ~ADC_CR2_DMA;
+			SetDmaRequest(false);
 		}
 		LL_ADC_DisableIT_EOS(adcHandle);
 		state = ResultStatus::ready;
@@ -601,7 +601,7 @@ protected:
 
 			// The F1 has one request bit, CR2.DMA, and no DDS bit (RM0008 11.12.3), so the request is set for a normal and a circular DMA
 			// alike. The request is set after the DMA channel is enabled, and the conversion starts as the interrupt path does.
-			adcHandle->CR2 |= ADC_CR2_DMA;
+			SetDmaRequest(true);
 			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
 				LL_ADC_REG_StartConversionSWStart(adcHandle);
 			}
@@ -685,6 +685,23 @@ private:
 		}
 
 		return dma->CheckPeripheral(request, ADMA::Direction::PeripheralToMemory, ADMA::DataWidth::B16);
+	}
+
+
+	// Sets or clears CR2.DMA, and writes CR2 only when the bit changes. RM0008 11.12.3, ADON: "Conversion starts when this bit holds a
+	// value of 1 and a 1 is written to it", and a change of any other bit at the same time does not trigger it. So a write that
+	// keeps ADON at 1 and changes nothing, such as clearing a clear DMA bit, would start a regular conversion.
+	void SetDmaRequest(bool enable) {
+		bool isSet = (adcHandle->CR2 & ADC_CR2_DMA) != 0U;
+		if (isSet == enable) {
+			return;
+		}
+
+		if (enable) {
+			adcHandle->CR2 |= ADC_CR2_DMA;
+		} else {
+			adcHandle->CR2 &= ~ADC_CR2_DMA;
+		}
 	}
 
 

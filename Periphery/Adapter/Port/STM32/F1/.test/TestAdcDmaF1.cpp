@@ -41,6 +41,7 @@ void ResetCase() {
 	simAdc2 = ADC_TypeDef();
 	simAdc3 = ADC_TypeDef();
 	simCalibrationStalls = false;
+	simRegularStartsFromAdonWrite = 0;
 	SimResetDma(DMA1);
 	SimResetDma(DMA2);
 	simAhbEnabled = LL_AHB1_GRP1_PERIPH_DMA1 | LL_AHB1_GRP1_PERIPH_DMA2;
@@ -423,6 +424,51 @@ void TestRegularWithoutDmaKeepsInterruptPath() {
 
 
 
+// After a normal DMA read has completed, its transfer complete has cleared CR2.DMA. AbortRegular then has no DMA bit to clear, and
+// its write must not change nothing in CR2 while ADON is on: that write would start a conversion (RM0008 11.12.3, ADON).
+void TestAbortAfterCompletedNormalDmaStartsNoConversion() {
+	ResetCase();
+	DMAAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterF1 adapter(ADC1);
+	adapter.SetDMA(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	SimRaiseFlag(DMA1, 1, 1);
+	dma.IrqHandler();
+	EXPECT(!AdcDmaBitSet(ADC1));
+	EXPECT(AdcOn(ADC1));
+
+	uint32 startsBefore = simRegularStartsFromAdonWrite;
+	adapter.AbortRegular();
+	EXPECT(simRegularStartsFromAdonWrite == startsBefore);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
+
+// AbortRegular with a DMA set but never started, on an ADC that is on: the request is clear, so nothing changes in CR2 and no
+// conversion may start.
+void TestAbortWithDmaSetButNeverStartedStartsNoConversion() {
+	ResetCase();
+	DMAAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterF1 adapter(ADC1);
+	adapter.SetDMA(&dma);
+	EXPECT(ConfigureSoftwareGroup(adapter, ADCAdapterF1::ContinuousMode::Single) == ResultStatus::ok);
+	simAdc1.CR2 |= ADC_CR2_ADON;
+	EXPECT(!AdcDmaBitSet(ADC1));
+
+	uint32 startsBefore = simRegularStartsFromAdonWrite;
+	adapter.AbortRegular();
+	EXPECT(simRegularStartsFromAdonWrite == startsBefore);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
+
 // A continuous interrupt read keeps its end-of-conversion interrupt on after the group ends. A DMA start after it must turn that
 // interrupt off, or each conversion would be taken twice.
 void TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff() {
@@ -471,6 +517,8 @@ int main() {
 	TestRegularDmaAbortStopsDmaAndClearsRequest();
 	TestRegularWithoutDmaKeepsInterruptPath();
 	TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff();
+	TestAbortAfterCompletedNormalDmaStartsNoConversion();
+	TestAbortWithDmaSetButNeverStartedStartsNoConversion();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
