@@ -156,6 +156,13 @@ public:
 	ADCAdapterG4(ADC_TypeDef *adc):ADCAdapter(adc) { }
 
 
+	virtual ~ADCAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 	// The analog watchdogs 1 to 3 (RM0440 section 21.4.28). Watchdog 1 compares 12-bit data and guards one channel (CFGR AWD1CH,
 	// with AWD1SGL set) or all regular channels. Watchdogs 2 and 3 compare 8-bit data, and take a bit per channel in AWD2CR and
@@ -166,6 +173,10 @@ public:
 	// Thresholds are converted to those widths. TR1 holds HT in bits 27:16 and LT in bits 11:0. TR2 and TR3 hold HT in bits
 	// 23:16 and LT in bits 7:0, and all channels of watchdogs 2 and 3 are the 19-bit mask in AWD2CR and AWD3CR.
 	virtual ResultStatus SetWatchdog(const WatchdogParameters &val) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (val.number < 1 || val.number > 3) {
 			return ResultStatus::invalidParameter;
 		}
@@ -216,6 +227,10 @@ public:
 
 
 	virtual ResultStatus DisableWatchdog(uint8 number) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (number < 1 || number > 3) {
 			return ResultStatus::invalidParameter;
 		}
@@ -260,6 +275,10 @@ public:
 
 
 	virtual ResultStatus SetSamplingEvent(bool enable) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (enable) {
 			LL_ADC_EnableIT_EOSMP(adcHandle);
 		} else {
@@ -280,6 +299,10 @@ public:
 
 
 	virtual ResultStatus Calibration() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 	    if (LL_ADC_IsEnabled(adcHandle)) {
 	        return ResultStatus::notAvailable;
 	    }
@@ -301,6 +324,10 @@ public:
 	// The software trigger starts the group now. An external trigger is armed: its edge is set and the event starts the group.
 	// The end-of-sequence interrupt is enabled, so the group calls onInterrupt(Irq::Injected, 0) when it ends.
 	virtual ResultStatus StartInjected() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (injectedLength == 0) {
 			return ResultStatus::noInit;
 		}
@@ -313,6 +340,10 @@ public:
 
 
 	virtual Result<uint16> ReadInjected(uint8 rank) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (rank < 1 || rank > 4) {
 			return { ResultStatus::invalidParameter };
 		}
@@ -326,6 +357,10 @@ public:
 	// Blocking read of the whole group. The end-of-sequence interrupt stays off, so the handler does not clear the flag this
 	// read waits for.
 	virtual ResultStatus ReadInjectedGroup(std::span<uint16> out) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (injectedLength == 0) {
 			return ResultStatus::noInit;
 		}
@@ -362,6 +397,40 @@ public:
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+
+
+	// Stops the conversions and the interrupts of this ADC, then resets the instance with LL_ADC_DeInit(), which resets the registers
+	// of this instance and no other. The voltage regulator is turned off once the reset has disabled the ADC (RM0440 section
+	// 21.4.6). The common registers (prescaler, temperature sensor, VREFINT and multimode) are shared, so they stay as they are.
+	// A refused reset returns error and keeps the adapter initialized.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+		if(LL_ADC_DeInit(adcHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		LL_ADC_DisableInternalRegulator(adcHandle);
+
+		for(uint8 &channel : injectedChannels) {
+			channel = 0;
+		}
+
+		injectedLength = 0;
+		dataNeed = 0;
+		dataCounter = 0;
+		dataPointer = nullptr;
+		dataPointerOriginal = nullptr;
+		lastData = 0;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
