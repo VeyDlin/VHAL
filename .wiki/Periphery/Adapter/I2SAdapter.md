@@ -257,6 +257,10 @@ if (mic.Receive(samples, 256) == ResultStatus::ok) {
 - Transmit and receive, blocking, asynchronous and circular, work as the contract above describes. Async and circular sizes must cover whole frames in both halves (see the port header).
 - The BSP enables the bus clock of the instance and selects the I2S kernel clock. Master mode needs `busClockHz`.
 
+### Deinitialization on F4
+
+`Deinitialization()` ends a running transfer, clears the transfer state and resets its own SPI instance through `LL_I2S_DeInit()`, which pulses only that instance's RCC reset bit. Until the next `SetParameters()` the transfer operations return `noInit`. A port that was never configured returns `notReady` from `Deinitialization()`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`.
+
 ## BSP Configuration Example
 
 ```cpp
