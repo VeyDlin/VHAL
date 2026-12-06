@@ -91,6 +91,43 @@ struct CMSDK_TIMER_TypeDef {
 };
 
 
+struct CMSDK_GPIO_TypeDef {
+	volatile uint32 DATAIN;
+	volatile uint32 DATAOUT;
+	volatile uint32 BITSET;
+	volatile uint32 BITCLR;
+	volatile uint32 OE;
+	volatile uint32 IE;
+	volatile uint32 PU;
+	volatile uint32 PD;
+	volatile uint32 CS;
+	volatile uint32 SL;
+	volatile uint32 OPDRV0;
+	volatile uint32 OPDRV1;
+	volatile uint32 ODEN;
+	volatile uint32 ALTFL;
+	volatile uint32 ALTFH;
+	volatile uint32 ANAEN;
+};
+
+
+struct CMSDK_EXTI_TypeDef {
+	volatile uint32 RTSR;
+	volatile uint32 FTSR;
+	volatile uint32 SWIER;
+	union {
+		volatile uint32 RISE_PEND_STS;
+		volatile uint32 RISE_PEND_CLR;
+	};
+	union {
+		volatile uint32 FALL_PEND_STS;
+		volatile uint32 FALL_PEND_CLR;
+	};
+	volatile uint32 IMR;
+	volatile uint32 EMR;
+};
+
+
 struct CMSDK_WDT_TypeDef {
 	volatile uint32 LOAD;
 	volatile uint32 VALUE;
@@ -122,6 +159,12 @@ inline CMSDK_TIMER_TypeDef simTimer1;
 #define CMSDK_TIMER1 (&simTimer1)
 
 inline CMSDK_ADC_TypeDef simAdc;
+
+// The GPIO port and the external interrupt block, at the base addresses of the device header.
+inline CMSDK_GPIO_TypeDef simGpio;
+inline CMSDK_EXTI_TypeDef simExti;
+#define CMSDK_GPIO (&simGpio)
+#define CMSDK_EXTI (&simExti)
 
 // The watchdog block, at the base address of the device header.
 inline CMSDK_WDT_TypeDef simWdt;
