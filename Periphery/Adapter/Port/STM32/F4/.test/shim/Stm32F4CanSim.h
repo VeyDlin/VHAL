@@ -19,6 +19,7 @@
 
 // MSR bits.
 #define CAN_MSR_INAK         (1U << 0)
+#define CAN_MSR_SLAK         (1U << 1)
 #define CAN_MSR_ERRI         (1U << 2)
 
 // TSR bits: the request, success, arbitration, error and abort bits of the three mailboxes, and the empty flags.
@@ -118,7 +119,9 @@ struct CanSimMcr {
 	CanSimMcr &operator=(uint32 written) {
 		value = written;
 		if (msr != nullptr) {
-			*msr = (*msr & ~CAN_MSR_INAK) | ((written & CAN_MCR_INRQ) != 0 ? CAN_MSR_INAK : 0U);
+			// SLAK follows SLEEP once INRQ is clear, as the hardware acknowledges a sleep request.
+			uint32 sleepAck = ((written & CAN_MCR_SLEEP) != 0 && (written & CAN_MCR_INRQ) == 0) ? CAN_MSR_SLAK : 0U;
+			*msr = (*msr & ~(CAN_MSR_INAK | CAN_MSR_SLAK)) | ((written & CAN_MCR_INRQ) != 0 ? CAN_MSR_INAK : 0U) | sleepAck;
 		}
 		return *this;
 	}
@@ -249,10 +252,12 @@ struct RCC_TypeDef {
 
 
 inline CAN_TypeDef simCan1;
+inline CAN_TypeDef simCan2;
 inline RCC_TypeDef simRcc;
 inline uint32 simPrimask = 0;
 
 #define CAN1 (&simCan1)
+#define CAN2 (&simCan2)
 #define RCC (&simRcc)
 
 
