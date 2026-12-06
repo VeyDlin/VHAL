@@ -76,8 +76,8 @@ A plain assignment to the field does neither, so use `SetOnReceive()`.
 
 The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.
 
-- ES096 2.11.1 (bxCAN time-triggered communication mode not supported): the adapter has no time-triggered parameter, and it never writes TTCM in CAN_MCR, so the mode is off. Frame timestamps are the RDTR.TIME value, with no TTCM timestamping. There is no workaround, and the erratum is not reachable through the adapter.
-- ES096 2.3.1 (USART1_RTS and CAN_TX): with USART1 clocked, CAN not clocked and PA12 an alternate function output, PA12 is held at 1, so USART1_RTS cannot be used. The adapter cannot see USART1. The BSP workaround: when USART1_RTS is used, remap CAN with CAN_REMAP to 10 or 11 when CAN is used, or to the unused setting 01 when CAN is not used (see the pins above). The adapter does not write AFIO, so the BSP must do this.
+- ES096 2.11.1 (bxCAN time-triggered communication mode not supported; ES0340 2.14.1 and ES022 2.12.1 say the same, and TTCM must stay clear): the adapter has no time-triggered parameter, and it never writes TTCM in CAN_MCR, so the mode is off. Frame timestamps are the RDTR.TIME value, with no TTCM timestamping. There is no workaround, and the erratum is not reachable through the adapter.
+- ES096 2.3.1 (USART1_RTS and CAN_TX; ES0340 2.3.1 is the same item): with USART1 clocked, CAN not clocked and PA12 an alternate function output, PA12 is held at 1, so USART1_RTS cannot be used. The adapter cannot see USART1. The BSP workaround: when USART1_RTS is used, remap CAN with CAN_REMAP to 10 or 11 when CAN is used, or to the unused setting 01 when CAN is not used (see the pins above). The adapter does not write AFIO, so the BSP must do this.
 
 ## Not Supported
 

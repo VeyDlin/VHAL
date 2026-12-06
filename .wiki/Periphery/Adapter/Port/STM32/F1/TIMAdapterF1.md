@@ -118,7 +118,7 @@ The F1 timer remapping is in AFIO_MAPR (RM0008 section 9.4.2), not in the timer.
 
 ## Errata
 
-The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.
+The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here. The high-density sheet (ES0340 Rev 17) and the connectivity sheet (ES022 Rev 11, saved as `es0119.txt`) list the same timer items, one or two numbers apart: AOE is ES0340 2.7.1 and ES022 2.6.1; TRGO is ES0340 2.7.2 and ES022 2.6.2; consecutive compare is ES0340 2.7.3 and ES022 2.6.3; output compare clear is ES0340 2.7.4 and ES022 2.6.4; missing capture flag is ES0340 2.7.5 and ES022 2.6.5; overcapture is ES0340 2.7.6 and ES022 2.6.6; 100% PWM is ES0340 2.7.7 and ES022 2.6.7. The items below cite the ES096 number, and these numbers are the same erratum.
 
 Limits, with no adapter workaround:
 
@@ -131,6 +131,8 @@ Limits, with no adapter workaround:
 - ES096 2.6.7 (general-purpose timer regulation for 100% PWM): the adapter has no OCREF_CLR, so the erratum is not reached.
 - ES096 2.3.8 (I2C1 and TIM3_CH2 remapped): with I2C1 clocked and TIM3_CH2 remapped to PB5, TIM3 channel 2 can be used in input mode only. The adapter cannot see the AFIO remap, and it allows output compare on TIM3 channel 2 on every pin. The BSP must not use the remapped pin as an output.
 - ES096 2.3.10 (USART1_TX and TIM1_CH2 PWM): with USART1 TX on PA9 and TIM1 channel 2 in PWM without output, PA9 sends wrong characters. The BSP must remap TIM1_CH2 with the TIM1 remap bits of AFIO_MAPR. The adapter cannot see PA9.
+- ES0340 2.7.2 and ES022 2.6.2 (TRGO and TRGO2 trigger output failure, a documentation erratum): a trigger pulse sent to a slave peripheral whose clock is off can be lost, and a clock change on the fly can do the same. The BSP enables the clock of the slave timer or peripheral before the master timer's trigger starts, and does not change its prescaler while triggers arrive.
+- High-density pins (ES0340 2.3.6 to 2.3.11, STM32F103xE): TIM8_CH4 conflicts with SDIO_D1; TIM3_CH4 remapped to PC6 to PC9 conflicts with SDIO_D1; TIM4_CH2 conflicts with the FSMC NADV signal; TIM1_CH2, TIM1_CH3N, TIM1_CH3 and TIM1_CH4 remapped to PE11 to PE14 conflict with FSMC_D8 to FSMC_D11. The adapter does not see SDIO or FSMC, so the BSP does not use the conflicting outputs while those peripherals run.
 
 ## Not Supported
 

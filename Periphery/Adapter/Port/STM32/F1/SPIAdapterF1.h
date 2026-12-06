@@ -80,6 +80,13 @@ public:
 
 protected:
 	virtual ResultStatus Initialization() override {
+		// The I2S adapter owns this block while I2SMOD is set. An SPI setup then would change the mode under it, so it is busy.
+		#if defined(SPI_I2S_SUPPORT)
+			if((spiHandle->I2SCFGR & SPI_I2SCFGR_I2SMOD) != 0) {
+				return ResultStatus::busy;
+			}
+		#endif
+
 		ResultStatus status = BeforeInitialization();
 		if(status != ResultStatus::ok) {
 			return status;

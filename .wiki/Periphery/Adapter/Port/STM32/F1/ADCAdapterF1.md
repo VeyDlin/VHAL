@@ -103,7 +103,7 @@ The numbers are those of the summary table and the contents of ES096 Rev 15 (STM
 
 Limits, with no adapter workaround:
 
-- ES096 2.5.1 (voltage glitch on ADC input 0): a glitch of under 150 mV, about 10 ns, is generated on PA0 at the start and the end of an injected sequence, whatever the channels. The sheet gives no workaround. The glitch does not change the injected results in single ADC mode. A PA0 used as a digital input is not seen as a spurious transition when it is driven through less than 5 kOhm. The adapter cannot check that source impedance, so the BSP keeps it below 5 kOhm for a digital PA0 while injected conversions run. The sheet's advice for dual mode (channel 0 as an injected channel) does not apply, because the adapter does not configure dual mode.
+- ES096 2.5.1 (voltage glitch on ADC input 0; ES0340 2.6.1 and ES022 2.5.1 give the same item): a glitch of under 150 mV, about 10 ns, is generated on PA0 at the start and the end of an injected sequence, whatever the channels. The sheet gives no workaround. The glitch does not change the injected results in single ADC mode. A PA0 used as a digital input is not seen as a spurious transition when it is driven through less than 5 kOhm. The adapter cannot check that source impedance, so the BSP keeps it below 5 kOhm for a digital PA0 while injected conversions run. The sheet's advice for dual mode (channel 0 as an injected channel) does not apply, because the adapter does not configure dual mode.
 
 ## Size
 
