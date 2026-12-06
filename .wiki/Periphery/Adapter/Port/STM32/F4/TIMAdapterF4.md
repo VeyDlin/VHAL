@@ -59,6 +59,10 @@ The capture value is read with `GetCapture()`. A capture flag of a channel whose
 
 The adapter does not disable the channel before it writes the select, so stop a channel that runs with `SetChannelsState()` before you change its input settings.
 
+## Deinitialization
+
+`Deinitialization()` resets its own timer through `LL_TIM_DeInit()`, which pulses only this timer's RCC reset bit. The timer stops and its registers return to the reset state. Until the next `SetParameters()` the operations that configure the timer return `noInit`: the output compare, input capture, break and dead time, interrupt and DMA request switches, and `SetPrescaler()`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. The destructor turns an initialized port off.
+
 ## Not supported
 
 - Break and dead-time configuration (`BreakAndDeadTimeInitialization()` returns `notSupported`).

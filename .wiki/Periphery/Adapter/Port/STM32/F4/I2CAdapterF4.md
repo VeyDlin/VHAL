@@ -43,6 +43,10 @@ The BSP does the following before the first `SetParameters()`:
 
 `IrqHandler()` serves the error vector and the event vector alike. The event handler is called when no error flag is raised with its interrupt enabled.
 
+## Deinitialization
+
+`Deinitialization()` ends a running transfer first: when the bus is busy it generates a stop condition. It then resets its own I2C instance through `LL_I2C_DeInit()`, which touches only this instance's RCC reset bit, and it clears the software state while the parameters are kept. Until the next `SetParameters()` the operations that need the port return `noInit`: `StartSlaveListen()`, `StopSlaveListen()`, `CheckDevice()`, `CheckDeviceAsync()`, `Scan()`, `ScanAsync()` and `ResetPeripheral()`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. The destructor turns an initialized port off.
+
 ## Errors
 
 `onError` receives one `Error` per flag found in an error interrupt:

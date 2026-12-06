@@ -45,6 +45,13 @@ public:
 	I2CAdapterF4(I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
 
 
+	~I2CAdapterF4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 	virtual void IrqEventHandler() override {
 		if(parameters.mode ==  Mode::Master) {
@@ -137,23 +144,78 @@ public:
 		}
 
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+
+	// Ends the transfer that runs, if any, and resets its software state. Then resets this I2C instance through its own RCC
+	// reset bit (LL_I2C_DeInit). The clock, the pins and the NVIC lines are left to the BSP's afterPeripheryDeinitialization.
+	// A failed reset returns error and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		// A transfer in progress is ended with a STOP, as the error path does, so the bus is not left held.
+		if (state == ResultStatus::busy) {
+			LL_I2C_GenerateStopCondition(i2cHandle);
+		}
+
+		EndTransfer(ResultStatus::ready);
+		masterPhase = MasterPhase::WriteAddress;
+		isReadTransfer = false;
+		registerBytesSent = 0;
+		deviceAddress = 0;
+		registerAddress = 0;
+		registerAddressSize = 0;
+		rxDataNeed = 0;
+		rxDataCounter = 0;
+		rxDataPointer = nullptr;
+		txDataNeed = 0;
+		txDataCounter = 0;
+		txDataPointer = nullptr;
+
+		if(LL_I2C_DeInit(i2cHandle) != static_cast<uint32>(ErrorStatus::SUCCESS)) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
 
 	virtual ResultStatus StartSlaveListen() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	virtual ResultStatus StopSlaveListen() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 
 	virtual ResultStatus CheckDevice(uint8 device, uint16 repeat) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint16 repeatCount = 0;
 		uint64 tickStart = System::GetMs();
 
@@ -235,6 +297,10 @@ public:
 
 
 	virtual ResultStatus CheckDeviceAsync(uint8, uint16) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -243,6 +309,10 @@ public:
 	// Probes the addresses 0x08 to 0x77. The other addresses are reserved by the I2C specification (UM10204). The scan stops
 	// when the list is full.
 	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 count = 0;
 
 		for (uint8 address = 0x08; address <= 0x77 && count < size; address++) {
@@ -258,6 +328,10 @@ public:
 
 
 	virtual Result<uint8> ScanAsync(uint8 *, uint8) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return { ResultStatus::notSupported };
 	}
 
@@ -493,6 +567,10 @@ public:
 	// ES0287 2.9.3 and ES096 2.8.4: ResetPeripheral() pulses the software reset (CR1 SWRST) and programs the parameters again. It
 	// refuses while a transfer runs. The application calls it after a MisplacedStartStop error.
 	ResultStatus ResetPeripheral() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state == ResultStatus::busy) {
 			return ResultStatus::busy;
 		}

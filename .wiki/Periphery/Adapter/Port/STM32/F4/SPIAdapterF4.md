@@ -46,3 +46,7 @@ The BSP does the following before the first `SetParameters()`:
 
 - Enables the SPI bus clock and the GPIO alternate functions of SCK, MOSI and MISO.
 - Enables `SPIx_IRQn` in the NVIC and calls `IrqHandler()` from it.
+
+## Deinitialization
+
+`Deinitialization()` ends the frame stream in both directions and clears the chip-select window. It then resets its own SPI instance through `LL_SPI_DeInit()`, which pulses only this instance's RCC reset bit. The clock is reported as zero until the next `SetParameters()`. The chip-select pin, the clock and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. The destructor turns an initialized port off.
