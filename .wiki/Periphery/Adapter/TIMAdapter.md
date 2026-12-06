@@ -123,11 +123,11 @@ Timer DMA request support is port-specific. The base implementation returns `Res
 
 ## Deinitialization
 
-The STM32 G0 port's `Deinitialization()` stops the counter and disables the timer's interrupts, then resets the timer through its own RCC reset bit (`LL_TIM_DeInit`). The reset returns the timer's registers to their reset values, which also clears the DMA request enables. No other timer is touched. The clock, the pins and the NVIC line are left to the BSP's `afterPeripheryDeinitialization`. On a timer with a break (TIM1, TIM15, TIM16 and TIM17), it clears MOE before the reset, so the outputs leave their on state, and it clears the stored break and dead-time set. A break lock is not ended by this reset; see [Break and dead time](#break-and-dead-time).
+The STM32 G0 port's `Deinitialization()` stops the counter and disables the timer's interrupts, then resets the timer through its own RCC reset bit (`LL_TIM_DeInit`). The reset returns the timer's registers to their reset values, which also clears the DMA request enables. No other timer is touched. The clock, the pins and the NVIC line are left to the BSP's `afterPeripheryDeinitialization`. On a timer with a break (TIM1, TIM15, TIM16 and TIM17), it clears MOE before the reset when MOE is set, so the outputs leave their on state, and it clears the stored break and dead-time set. A break lock is not ended by this reset; see [Break and dead time](#break-and-dead-time).
 
 Each STM32 port with a break timer (G4, G0, F4 and F1) clears MOE on that timer before the reset when MOE is set, so the outputs leave their on state. When MOE is already clear, the port leaves BDTR unwritten, because a BDTR write freezes LOCK. The LOCK bits of the break are written only once after an MCU reset (RM0440 section 29.6.20), so a break lock lasts until an MCU reset, and `Deinitialization()` does not end it; see [Break and dead time](#break-and-dead-time).
 
-The STM32 F4 port clears MOE on a timer with break before the reset, so the outputs leave their on state even when the reset is refused. The break lock is not cleared by `Deinitialization()`; it lasts until an MCU reset (see [Break and dead time](#break-and-dead-time)).
+On the STM32 F4 port, MOE is cleared even when the reset is then refused.
 
 The output compare and input capture copies and the parameters are kept, so `SetParameters()` restores the base configuration only. Configure the channels again after it. Operations that return a status return `noInit` until the next successful `SetParameters()`. Operations that return `void` or a number do not check the state. The destructor calls `Deinitialization()` only for an initialized timer.
 
