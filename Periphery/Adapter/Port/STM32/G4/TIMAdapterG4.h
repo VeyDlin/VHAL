@@ -684,8 +684,9 @@ public:
 			LL_TIM_CHANNEL_CH3N | LL_TIM_CHANNEL_CH4 | LL_TIM_CHANNEL_CH4N | LL_TIM_CHANNEL_CH5 | LL_TIM_CHANNEL_CH6;
 		LL_TIM_CC_DisableChannel(timHandle, channelMask);
 
-		// RM0440 section 29.6.20 (TIMx_BDTR, MOE) puts no LOCK level on MOE, so a break timer's outputs are switched off here whatever
-		// the break lock is. The reset below clears BDTR, so the lock ends with it.
+		// RM0440 section 29.6.20 (TIMx_BDTR, MOE) puts MOE under no LOCK level, so a break timer's outputs are switched off here
+		// whatever the break lock is. The manual says the LOCK bits can be written only once after an MCU reset, and it does not say
+		// that the timer reset below clears them. This function makes no claim about them.
 		if(IS_TIM_BREAK_INSTANCE(timHandle)) {
 			LL_TIM_DisableAllOutputs(timHandle);
 		}
@@ -703,7 +704,6 @@ public:
 		}
 
 		breakAndDeadTimeParameters = BreakAndDeadTimeParameters();
-		breakAndDeadTimeWritten = false;
 
 		peripheryState = PeripheryState::deinitialized;
 		return AfterDeinitialization();
@@ -817,6 +817,11 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
+		// BRKIN2 must only be used with OSSR = OSSI = 1 (RM0440 section 29.3.18, and the BK2E note of section 29.6.20).
+		if(value.break2Enable && (!value.offStateIdle || !value.offStateRun)) {
+			return ResultStatus::invalidParameter;
+		}
+
 		uint32 generatorValue = 0;
 		if(!EncodeDeadTime(value.deadTimeNs, generatorValue)) {
 			return ResultStatus::outOfRange;
@@ -837,15 +842,19 @@ protected:
 			(value.offStateRun ? TIM_BDTR_OSSR : 0U) |
 			(static_cast<uint32>(value.lockLevel) << TIM_BDTR_LOCK_Pos);
 
-		// Once BDTR has been written, the LOCK bits are frozen until the next reset, and the fields that the lock level in the
-		// register protects cannot change. Before the first write after reset nothing is frozen.
-		uint32 frozenBits = breakAndDeadTimeWritten ? GetFrozenBits(oldWord) : 0U;
-		if(((oldWord ^ newWord) & frozenBits) != 0U) {
+		// The fields that the LOCK level in the register freezes cannot change, and a change to one returns error before the write.
+		if(((oldWord ^ newWord) & GetFrozenBits(oldWord)) != 0U) {
 			return ResultStatus::error;
 		}
 
 		LL_TIM_WriteReg(timHandle, BDTR, newWord);
-		breakAndDeadTimeWritten = true;
+
+		// Any write of BDTR can set LOCK, including the MOE write of OutputCompareInitialization, and whether the register keeps a
+		// LOCK is known only after the write. So the register is read back, and every bit but MOE must match, because a break
+		// clears MOE on its own.
+		if(((LL_TIM_ReadReg(timHandle, BDTR) ^ newWord) & ~TIM_BDTR_MOE) != 0U) {
+			return ResultStatus::error;
+		}
 
 		if(value.mainOutput) {
 			LL_TIM_EnableAllOutputs(timHandle);
@@ -963,9 +972,6 @@ protected:
 
 
 private:
-	bool breakAndDeadTimeWritten = false;
-
-
 	// Converts a dead time to the DTG[7:0] value of RM0440 section 29.6.20 (TIMx_BDTR), rounded up to the next value the generator
 	// can express. The clock tDTS is the timer kernel clock divided by CKD (section 29.6.1). A dead time above the largest value,
 	// DTG 255 at 1008 tDTS, returns false, and nothing is clamped. The four ranges of DTG[7:5] are: 0xx gives DTG x tDTS;
@@ -1027,15 +1033,16 @@ private:
 	}
 
 
-	// The BDTR bits that the lock level in the register protects. LOCK level 1 protects DTG, BKE, BKP, AOE, BK2E, BK2P, BKF and
-	// BK2F; level 2 adds OSSI and OSSR; level 3 adds no BDTR bit. MOE is not in any level. The LOCK bits themselves are frozen
-	// once BDTR has been written.
+	// The BDTR bits that the LOCK level in the register freezes, RM0440 section 29.6.20. LOCK level 1 freezes the LOCK bits, DTG,
+	// BKE, BKP, AOE, BK2E, BK2P, BKF and BK2F. Level 2 adds OSSI and OSSR. Level 3 adds no BDTR bit, and MOE is in no level. Level 0
+	// freezes nothing here: whether the LOCK bits can still be written is not visible in the register, so the read-back covers it.
 	uint32 GetFrozenBits(uint32 word) const {
 		uint32 level = (word & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
-		uint32 frozen = TIM_BDTR_LOCK;
+		uint32 frozen = 0U;
 
 		if(level >= 1U) {
-			frozen |= TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE | TIM_BDTR_BK2E | TIM_BDTR_BK2P | TIM_BDTR_BKF | TIM_BDTR_BK2F;
+			frozen |= TIM_BDTR_LOCK | TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE | TIM_BDTR_BK2E | TIM_BDTR_BK2P |
+				TIM_BDTR_BKF | TIM_BDTR_BK2F;
 		}
 
 		if(level >= 2U) {

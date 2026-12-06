@@ -53,6 +53,7 @@ void ResetSimulation() {
 	simTim15 = TIM_TypeDef{};
 	simTimDeInitCalls.clear();
 	simTimDeInitFails = false;
+	simTimBdtrWrittenInstances.clear();
 }
 
 
@@ -240,11 +241,30 @@ void TestLockLevelOneFreezesDeadTimeAndBreakFields() {
 	changed.break2Filter = 1;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR, before);
+}
 
-	changed = locked;
+
+// Without break 2, OSSI and OSSR are not frozen at level 1, so they can change. BRKIN2 needs both set, so break 2 is off here.
+void TestLockLevelOneLeavesOffStateBitsFreeWithoutBreak2() {
+	ResetSimulation();
+	TimBreakProbe timer(TIM1);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TIMAdapterG4::LockLevel::Level1;
+	locked.break2Enable = false;
+	locked.break2Filter = 0;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
+	uint32 before = simTim1.BDTR;
+
+	TIMAdapterG4::BreakAndDeadTimeParameters changed = locked;
 	changed.offStateIdle = false;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::ok);
 	EXPECT_EQ(simTim1.BDTR, before & ~TIM_BDTR_OSSI);
+
+	changed.offStateRun = false;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.BDTR, before & ~(TIM_BDTR_OSSI | TIM_BDTR_OSSR));
 }
 
 
@@ -256,6 +276,8 @@ void TestLockLevelsTwoAndThreeFreezeOffStateBits() {
 
 	TIMAdapterG4::BreakAndDeadTimeParameters locked = FullParameters();
 	locked.lockLevel = TIMAdapterG4::LockLevel::Level2;
+	locked.break2Enable = false;
+	locked.break2Filter = 0;
 	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
 	uint32 before = simTim1.BDTR;
 
@@ -307,6 +329,102 @@ void TestLockCannotChangeAfterFirstWrite() {
 	TIMAdapterG4::BreakAndDeadTimeParameters unlock = FullParameters();
 	EXPECT(locking.ConfigBreakAndDeadTimeParameters(unlock) == ResultStatus::error);
 	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 1U << TIM_BDTR_LOCK_Pos);
+}
+
+
+// The output compare call writes MOE to BDTR, and that write freezes LOCK at 0. A break set with a lock after it returns error, and the
+// register keeps LOCK at 0. The wrapper keeps the set it had before, which is none.
+void TestLockAfterPwmOutputIsRefused() {
+	ResetSimulation();
+	TimBreakProbe timer(TIM1);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+
+	TIMAdapterG4::OutputCompareParameters outputCompare;
+	outputCompare.channel = TIMAdapterG4::Channel::C1;
+	outputCompare.compare = 1234;
+	EXPECT(timer.ConfigOutputCompareParameters({ outputCompare }) == ResultStatus::ok);
+	EXPECT((simTim1.BDTR & TIM_BDTR_MOE) != 0U);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TIMAdapterG4::LockLevel::Level1;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::error);
+	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 0U);
+	EXPECT(timer.GetBreakAndDeadTimeParameters().lockLevel == TIMAdapterG4::LockLevel::Off);
+}
+
+
+// A lock that survived Deinitialization() is modelled as a register that already holds LOCK level 1 when the adapter is constructed.
+// A change to a frozen field returns error and writes nothing.
+void TestFrozenFieldOfALockedRegisterIsRefused() {
+	ResetSimulation();
+	uint32 lockedWord = fullWordWithoutLock | (1U << TIM_BDTR_LOCK_Pos);
+	simTim1.BDTR = lockedWord;
+
+	TimBreakProbe timer(TIM1);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters lockedValue = FullParameters();
+	lockedValue.lockLevel = TIMAdapterG4::LockLevel::Level1;
+
+	TIMAdapterG4::BreakAndDeadTimeParameters changed = lockedValue;
+	changed.deadTimeNs = 2000U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(changed) == ResultStatus::error);
+	EXPECT_EQ(simTim1.BDTR, lockedWord);
+}
+
+
+// A break with a lock, set before the output compare call, is kept by that call: MOE is set, and LOCK and the break fields stay.
+void TestBreakWithLockBeforePwmOutputWorks() {
+	ResetSimulation();
+	TimBreakProbe timer(TIM1);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters locked = FullParameters();
+	locked.lockLevel = TIMAdapterG4::LockLevel::Level1;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(locked) == ResultStatus::ok);
+
+	TIMAdapterG4::OutputCompareParameters outputCompare;
+	outputCompare.channel = TIMAdapterG4::Channel::C1;
+	outputCompare.compare = 1234;
+	EXPECT(timer.ConfigOutputCompareParameters({ outputCompare }) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.BDTR, fullWordWithoutLock | (1U << TIM_BDTR_LOCK_Pos) | TIM_BDTR_MOE);
+}
+
+
+// BRKIN2 must only be used with OSSR = OSSI = 1 (RM0440 section 29.3.18 and section 29.6.20). A break 2 with either bit clear returns
+// invalidParameter, and nothing is written or stored. With break 2 off, the two bits are not required.
+void TestBreak2NeedsOffStateIdleAndRun() {
+	ResetSimulation();
+	TimBreakProbe timer(TIM1);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(FullParameters()) == ResultStatus::ok);
+	uint32 before = simTim1.BDTR;
+
+	TIMAdapterG4::BreakAndDeadTimeParameters runOff = FullParameters();
+	runOff.deadTimeNs = 2000U;
+	runOff.offStateRun = false;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(runOff) == ResultStatus::invalidParameter);
+	EXPECT_EQ(simTim1.BDTR, before);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters idleOff = FullParameters();
+	idleOff.deadTimeNs = 2000U;
+	idleOff.offStateIdle = false;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(idleOff) == ResultStatus::invalidParameter);
+	EXPECT_EQ(simTim1.BDTR, before);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters bothOff = idleOff;
+	bothOff.offStateRun = false;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(bothOff) == ResultStatus::invalidParameter);
+	EXPECT_EQ(simTim1.BDTR, before);
+	EXPECT_EQ(timer.GetBreakAndDeadTimeParameters().deadTimeNs, 1000U);
+
+	TIMAdapterG4::BreakAndDeadTimeParameters noBreak2 = FullParameters();
+	noBreak2.break2Enable = false;
+	noBreak2.break2Filter = 0;
+	noBreak2.offStateIdle = false;
+	noBreak2.offStateRun = false;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(noBreak2) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_BK2E, 0U);
 }
 
 
@@ -389,8 +507,8 @@ void TestMainOutputSetsMoeLast() {
 }
 
 
-// The port clears MOE before the reset, so the outputs leave their on state. The reset also clears the lock, so a new lock can be set
-// after the timer is initialized again.
+// The port clears MOE before the reset, so the outputs leave their on state. The reset clears the register, but the LOCK bits are
+// written only once after an MCU reset, so a lock asked for after the reset is refused with error.
 void TestDeinitializationClearsMoeBeforeReset() {
 	ResetSimulation();
 	TimBreakProbe timer(TIM1);
@@ -410,7 +528,8 @@ void TestDeinitializationClearsMoeBeforeReset() {
 	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
 	TIMAdapterG4::BreakAndDeadTimeParameters relocked = FullParameters();
 	relocked.lockLevel = TIMAdapterG4::LockLevel::Level1;
-	EXPECT(timer.ConfigBreakAndDeadTimeParameters(relocked) == ResultStatus::ok);
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(relocked) == ResultStatus::error);
+	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_LOCK, 0U);
 }
 
 
@@ -461,6 +580,11 @@ int main() {
 	TestLockLevelOneFreezesDeadTimeAndBreakFields();
 	TestLockLevelsTwoAndThreeFreezeOffStateBits();
 	TestLockCannotChangeAfterFirstWrite();
+	TestLockLevelOneLeavesOffStateBitsFreeWithoutBreak2();
+	TestLockAfterPwmOutputIsRefused();
+	TestFrozenFieldOfALockedRegisterIsRefused();
+	TestBreakWithLockBeforePwmOutputWorks();
+	TestBreak2NeedsOffStateIdleAndRun();
 	TestTimerWithoutBreakIsNotSupported();
 	TestTimerWithoutBreak2RefusesBreak2();
 	TestMainOutputSetsMoeLast();
