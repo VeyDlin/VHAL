@@ -358,20 +358,13 @@ public:
 				return ResultStatus::busy;
 			}
 
-			Result<RequestId> sent = StartAt<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
-			RequestSection<Plan::concurrent> section;
+			// The entry is bound to the request's slot inside StartAt, before the REQUEST goes out.
+			Result<RequestId> sent = StartAt<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox, entry);
 			if (sent.IsErr()) {
+				RequestSection<Plan::concurrent> section;
 				entry->Release();
-				return sent;
 			}
 
-			Slot* slot = FindOpenOfCommand<Id>(NoPeer{}, sent.Value().number);
-			if (slot == nullptr) {
-				entry->Release();
-				return ResultStatus::notAvailable;
-			}
-
-			entry->slot = static_cast<uint8>(SlotIndexOf(*slot));
 			return sent;
 		} else {
 			(void)body;
@@ -862,7 +855,8 @@ private:
 	[[gnu::always_inline]] Result<RequestId> StartAt(
 		PeerArg peer,
 		const typename CommandOf<Commands, Id>::BodyType& body,
-		const OutboxOf<MetaType>& outbox)
+		const OutboxOf<MetaType>& outbox,
+		ReceiveEntry* transfer = nullptr)
 	{
 		using CommandType = CommandOf<Commands, Id>;
 		static_assert(Plan::openCount > 0, "Send needs requester slots: give the layer Open(n) with n of at least 1");
@@ -882,7 +876,7 @@ private:
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
 		std::size_t bodyLength = EncodeBody<Id>(body, packet);
-		return Launch<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, Ending<Id, OnFinal>(), InterimOf<Id, OnInterim>(), nullptr, outbox);
+		return Launch<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, Ending<Id, OnFinal>(), InterimOf<Id, OnInterim>(), nullptr, outbox, transfer);
 	}
 
 
@@ -1135,7 +1129,8 @@ private:
 		typename Slot::FinalFn finalFn,
 		RequestInterimFn interimFn,
 		AwaitWaiter* waiter,
-		const OutboxOf<MetaType>& outbox)
+		const OutboxOf<MetaType>& outbox,
+		ReceiveEntry* transfer = nullptr)
 	{
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
@@ -1156,11 +1151,8 @@ private:
 		uint16 number = FreeNumber();
 		uint8 tag = numbers.nextTag;
 		WriteHeader(Commands::commandTable[commandIndex].id, number, tag, packet);
-		ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
+		// The slot is open, and its transfer entry bound to it, before the REQUEST goes out: a packet that comes during the send (a START of
+		// this request by a loopback) finds both. A send that fails takes them back.
 		slot->SetPeer(peer);
 		slot->number = number;
 		slot->tag = tag;
@@ -1182,6 +1174,26 @@ private:
 			slot->await.waiter = waiter;
 		} else {
 			(void)waiter;
+		}
+
+		if constexpr (Plan::receiving) {
+			if (transfer != nullptr) {
+				transfer->Bind(static_cast<uint8>(SlotIndexOf(*slot)));
+			}
+		} else {
+			(void)transfer;
+		}
+
+		ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
+		if (status != ResultStatus::ok) {
+			slot->stage = RequestStage::free;
+			if constexpr (Plan::receiving) {
+				if (transfer != nullptr) {
+					transfer->Unbind();
+				}
+			}
+
+			return status;
 		}
 
 		Advance(number);
@@ -1744,7 +1756,7 @@ private:
 	ReceiveEntry* TransferOf(std::size_t slotIndex) {
 		if constexpr (Plan::receiving) {
 			for (ReceiveEntry& entry : transfers) {
-				if (entry.claimed && entry.slot == slotIndex) {
+				if (entry.claimed && entry.slot != ReceiveEntry::noSlot && entry.slot == slotIndex) {
 					return &entry;
 				}
 			}

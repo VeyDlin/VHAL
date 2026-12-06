@@ -21,8 +21,11 @@ template<std::size_t Window>
 struct ReceiveTransfer {
 	static constexpr std::size_t windowBytes = Window / 8;
 
+	// The slot the entry is bound to. An entry claimed but not bound yet holds noSlot, which no request slot has.
+	static constexpr uint8 noSlot = 0xFF;
+
 	ISink* sink = nullptr;
-	uint8 slot = 0;
+	uint8 slot = noSlot;
 	uint8 width = 0;
 	uint32 size = 0;
 	uint32 partBytes = 0;
@@ -52,6 +55,7 @@ struct ReceiveTransfer {
 	// Takes the entry for the request of a slot, with its sink. Nothing is held or asked yet, and the START has not come.
 	void Claim(ISink& target) {
 		claimed = true;
+		slot = noSlot;
 		sink = &target;
 		started = false;
 		finished = false;
@@ -76,7 +80,21 @@ struct ReceiveTransfer {
 	// Frees the entry: its request has closed, so the sink is not used any more.
 	void Release() {
 		claimed = false;
+		slot = noSlot;
 		sink = nullptr;
+	}
+
+
+	// Binds the entry to the requester slot of its request. The bind is made before the REQUEST goes out, so a packet that comes during the
+	// send finds the sink of the request.
+	void Bind(uint8 slotIndex) {
+		slot = slotIndex;
+	}
+
+
+	// Takes the binding away, when the REQUEST did not go out.
+	void Unbind() {
+		slot = noSlot;
 	}
 
 
