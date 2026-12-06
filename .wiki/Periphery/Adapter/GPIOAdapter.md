@@ -130,6 +130,8 @@ AGPIO(uint8 gpioPin, bool gpioInversion = false);
 - The three interrupt modes (`InterruptRising`, `InterruptFalling`, `InterruptRisingFalling`) register a handler through the shared ESP-IDF GPIO ISR service, which is installed on first use. `onInterrupt` runs in interrupt context.
 - `interruptPeripheryInitialization` is optional on ESP32. When it is not set, initialization succeeds without calling it.
 - A copied `AGPIO` does not take over the interrupt handler of the original. The copy starts without an attached interrupt; assignment detaches the interrupt of the target before copying.
+- `Deinitialization()` calls `gpio_reset_pin()` for this pin only, which the ESP-IDF header documents as the GPIO function with input and output disabled, the interrupt off and the pull-up on. So a pin released this way floats up, not down. The call also clears the system reservation of the pin (`esp_gpio_revoke()`), so release only a pin the application owns. It then detaches the pin's interrupt handler. The ISR service stays installed, because other pins may use it. A failed reset returns `error` and changes nothing.
+- The destructor detaches the interrupt handler only and leaves the pin configured, so a temporary `AGPIO` keeps its pin's mode. Call `Deinitialization()` to give the pin back.
 
 Button interrupt:
 
