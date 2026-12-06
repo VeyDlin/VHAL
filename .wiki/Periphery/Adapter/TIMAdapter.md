@@ -190,6 +190,12 @@ void ConfigureBreak(TIMAdapterG4 &timer) {
 
 **G4 notes.** The break and dead-time register of TIM1, TIM8 and TIM20 is RM0440 section 29.6.20. Break 2 (`BK2E`, `BK2P`, `BK2F`) is on TIM1 and TIM8, and on TIM20 where the device has it. TIM15, TIM16 and TIM17 have a break with its filter (section 31.7.16 and 31.8.14) and no break 2. The manual says that BRKIN2 must only be used with OSSR and OSSI both set to 1, and the adapter does not enforce that, so set both when a break 2 is enabled. The adapter writes the break input polarity and filter only. It does not select the break input sources.
 
+**F1 notes.** Only the timers that the device header lists with `IS_TIM_BREAK_INSTANCE` have `TIMx_BDTR`. On the high-density part that is TIM1 and TIM8, and on the medium-density part it is TIM1 alone; the other timers return `notSupported`. The register is the one of RM0008 section 14.4.18, and it ends at bit 15: the part has no break filter and no break 2 (`BK2E`, `BK2P`, `BK2F`, `BKF` are absent from the manual). So a nonzero `breakFilter` or `break2Filter`, or `break2Enable`, returns `notSupported`, and nothing is written or stored. The dead-time encoding is the one of section 14.3.11 and the DTG field of section 14.4.18, with tDTS from CKD in section 14.4.1.
+
+The LOCK bits can be written only once after an MCU reset, and once BDTR has been written their content is frozen until the next reset (section 14.4.18, bits 9:8). So the first BDTR write may set a lock, and a later one cannot. The lock lasts until an MCU reset, and `Deinitialization()` does not end it. A lock asked for after an earlier BDTR write, for example after a PWM configuration that has set MOE, returns `error`. To use a lock, call `ConfigBreakAndDeadTimeParameters()` before `ConfigOutputCompareParameters()`.
+
+After the write the adapter reads BDTR back and compares every field it wrote, except MOE, which a break clears, and except BKE and BKP. Section 14.4.18 (bits 13 and 12) says a write to BKP or BKE takes one APB clock to become effective, and section 14.3.12 says to wait one APB clock before reading them back, so their readback is not compared. `Deinitialization()` clears MOE before the reset only when MOE is set, so a timer whose MOE is already clear is not written.
+
 ## Callbacks
 
 | Callback | Type | Description |
