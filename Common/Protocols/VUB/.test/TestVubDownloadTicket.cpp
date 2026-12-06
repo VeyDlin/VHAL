@@ -101,8 +101,8 @@ TwinResult RunTwin(uint32 size, uint32 session, bool silent, std::size_t maxStep
 	TwinResult result{};
 	readHeld = false;
 	heldTicket = TwinTicket{};
-	PacketLine rxToDev(session + 1, 0, 0, 0, false);
-	PacketLine devToRx(session + 2, 0, 0, 0, false);
+	ModelLine rxToDev(session + 1, 0, 0, 0, false);
+	ModelLine devToRx(session + 2, 0, 0, 0, false);
 	TwinDevice device{};
 	TwinReceiver receiver{};
 	Outbox devOutbox(&devToRx, &SendIntoLine, nullptr, nullptr);

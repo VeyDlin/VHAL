@@ -135,8 +135,8 @@ RunResult RunModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::siz
 	RunResult result{};
 	readHeld = false;
 	heldTicket = ModelTicket{};
-	PacketLine rxToDev(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
-	PacketLine devToRx(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
+	ModelLine rxToDev(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
+	ModelLine devToRx(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
 	ModelDevice device{};
 	ReceiverT receiver{};
 	Outbox devOutbox(&devToRx, &SendIntoLine, nullptr, nullptr);

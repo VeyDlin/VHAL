@@ -163,6 +163,7 @@ set(vubPlainTests
   TestVubUploadModelMixedInOrder.cpp
   TestVubUploadModelMixedReordering.cpp
   TestVubUploadModelSingle.cpp
+  TestVubUploadShape.cpp
   TestVubStack.cpp
   TestVubStackBulk.cpp
   TestVubStackCounters.cpp

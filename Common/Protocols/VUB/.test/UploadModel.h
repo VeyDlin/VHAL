@@ -151,8 +151,8 @@ inline RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyM
 	uploadFinals = 0;
 	uploadFinalResult = ResultStatus::notAvailable;
 	heldUpload = UploadTicket{};
-	PacketLine reqToResp(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
-	PacketLine respToReq(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
+	ModelLine reqToResp(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
+	ModelLine respToReq(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
 	ResponderT responder{};
 	RequesterT requester{};
 	Outbox reqOutbox(&reqToResp, &SendIntoLine, nullptr, nullptr);

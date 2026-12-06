@@ -141,9 +141,9 @@ struct LinePacket {
 
 // One direction of the packet line. It drops by LinkFaults, duplicates by a chance, and delays each copy by up to maxDelayMs. On a line that
 // keeps order, a copy is never due before the one sent before it. The ASK packets it carries are counted, for the pacing bound.
-class PacketLine {
+class ModelLine {
 public:
-	PacketLine(uint32 seed, uint32 dropPercent, uint32 dupPercent, uint32 maxDelayMs, bool reorders) :
+	ModelLine(uint32 seed, uint32 dropPercent, uint32 dupPercent, uint32 maxDelayMs, bool reorders) :
 		faults(LinkFaultPlan{seed, dropPercent, 0, 0, 0}),
 		random(seed ^ 0x5BD1E995u),
 		dupPercent(dupPercent),
@@ -224,8 +224,8 @@ private:
 };
 
 
-// An outbox sends into its line: the owner is the PacketLine.
+// An outbox sends into its line: the owner is the ModelLine.
 inline ResultStatus SendIntoLine(void* owner, std::span<const uint8> packet, const VUB::Meta&) {
-	PacketLine* line = static_cast<PacketLine*>(owner);
+	ModelLine* line = static_cast<ModelLine*>(owner);
 	return line->Send(packet);
 }

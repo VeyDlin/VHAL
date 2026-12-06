@@ -130,8 +130,8 @@ inline bool RunMixedModel(const RunPlan& plan, std::size_t maxSteps) {
 	heldWrite = {};
 	mixedFinals = 0;
 	mixedErrorFinals = 0;
-	PacketLine aToB(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
-	PacketLine bToA(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
+	ModelLine aToB(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
+	ModelLine bToA(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
 	MixedNode<0, reorders> nodeA{};
 	MixedNode<1, reorders> nodeB{};
 	Outbox outboxA(&aToB, &SendIntoLine, nullptr, nullptr);
