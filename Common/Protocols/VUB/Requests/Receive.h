@@ -104,7 +104,8 @@ struct ReceiveTransfer {
 		partBytes = partSize;
 		width = partWidth;
 		dataTag = tag;
-		parts = static_cast<uint32>((static_cast<uint64>(sizeBytes) + partSize - 1) / partSize);
+		// The ceiling of the division in 32 bits: the quotient is at most sizeBytes, and partSize is not 0 (the START was refused otherwise).
+		parts = sizeBytes / partSize + (sizeBytes % partSize != 0 ? 1U : 0U);
 		started = true;
 		rearm = true;
 	}
