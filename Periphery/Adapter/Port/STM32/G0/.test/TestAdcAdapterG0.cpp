@@ -29,6 +29,8 @@ void Expect(bool condition, const char* expression, int line) {
 void ResetCase() {
 	regs = ADC_TypeDef();
 	simAdcDeInitCalls.clear();
+	simStopCompletes = true;
+	simDisableCompletes = true;
 }
 
 
@@ -395,6 +397,95 @@ void TestRegularSoftwareAsyncReadStartsNow() {
 }
 
 
+// CFGR1 is written only while the ADC is disabled (RM0444 section 15.12.4). Watchdog 1 on an enabled ADC with a running group stops
+// the group (ADSTP, section 15.3.14), disables the ADC (ADDIS, section 15.3.4), writes the bits and enables the ADC again. The stopped
+// group is not restarted.
+void TestWatchdogOneOnRunningGroupStopsAndEnablesAgain() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	regs.CR = ADC_CR_ADEN | ADC_CR_ADSTART;
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.channel = 3;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) != 0U);
+	EXPECT(((regs.CFGR1 >> 26) & 0x1FU) == 3U);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1SGL) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+}
+
+
+
+// When the bits already have the wanted value, nothing is written, so a running group is not stopped.
+void TestWatchdogOneWithMatchingBitsLeavesRunningGroup() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.channel = 3;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	regs.CR = ADC_CR_ADEN | ADC_CR_ADSTART;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+}
+
+
+
+// A stop that does not complete ends the wait with timeout, and the bits are not written.
+void TestWatchdogOneReturnsTimeoutWhenGroupDoesNotStop() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	regs.CR = ADC_CR_ADEN | ADC_CR_ADSTART;
+	simStopCompletes = false;
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::timeout);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+}
+
+
+
+// A disable that does not complete ends the wait with timeout, and the bits are not written.
+void TestWatchdogOneReturnsTimeoutWhenAdcDoesNotDisable() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	regs.CR = ADC_CR_ADEN;
+	simDisableCompletes = false;
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.high = 0xE00;
+
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::timeout);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+}
+
+
+
+// Disabling watchdog 1 on a running group clears its enable and its interrupt, and the group is stopped.
+void TestDisableWatchdogOneOnRunningGroupClearsEnable() {
+	ResetCase();
+	ADCAdapterG0 adapter(&regs);
+	ADCAdapterG0::WatchdogParameters parameters;
+	parameters.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
+
+	regs.CR = ADC_CR_ADEN | ADC_CR_ADSTART;
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::ok);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) == 0U);
+	EXPECT((regs.IER & ADC_IER_AWD1IE) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+}
+
+
+
 // A probe reads the state that the port keeps, which the public API does not show.
 class AdcProbe : public ADCAdapterG0 {
 public:
@@ -550,6 +641,11 @@ int main() {
 	TestAbortWatchDogLeavesOverrunInterrupt();
 	TestRegularExternalTriggerArmsAndAsyncReadStarts();
 	TestRegularSoftwareAsyncReadStartsNow();
+	TestWatchdogOneOnRunningGroupStopsAndEnablesAgain();
+	TestWatchdogOneWithMatchingBitsLeavesRunningGroup();
+	TestWatchdogOneReturnsTimeoutWhenGroupDoesNotStop();
+	TestWatchdogOneReturnsTimeoutWhenAdcDoesNotDisable();
+	TestDisableWatchdogOneOnRunningGroupClearsEnable();
 	TestDeinitializationResetsItsAdcOnce();
 	TestFailingBeforeHookChangesNothing();
 	TestHooksRunAroundTheReset();
