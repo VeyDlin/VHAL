@@ -213,7 +213,7 @@ void TestInternalConnectionIsRefused() {
 void TestEnableSkippedAfterFailedInitialization() {
 	ResetCase();
 	DACAdapterF1 adapter(&regs, 1);
-	adapter.beforePeripheryInit = []() {
+	adapter.beforePeripheryInitialization = []() {
 		return ResultStatus::error;
 	};
 	DACAdapterF1::Parameters params;

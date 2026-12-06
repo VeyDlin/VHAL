@@ -27,7 +27,7 @@ The port has seven channels, numbered 1 to 7, as on the G07x and G0Bx. A channel
 
 - `StartTransfer()` takes the byte size of the buffer and divides it by the item width, which is `dataWidth`. The peripheral width must equal `dataWidth`: a start with `periphDataWidth` set to another width is refused with `invalidParameter`. A size of zero, a size that is not a whole number of items, and a count above 65535 are refused with `invalidParameter`.
 - The half-transfer interrupt is enabled when `onHalfTransfer` is set when the transfer starts, and not otherwise. The transfer-error interrupt is always enabled.
-- A start writes the stored parameters to the channel without calling the hooks. `Initialization()`, which `SetParameters()` calls, runs `beforePeripheryInit` and `afterPeripheryInit`. A start does not run them again.
+- A start writes the stored parameters to the channel without calling the hooks. `Initialization()`, which `SetParameters()` calls, runs `beforePeripheryInitialization` and `afterPeripheryInitialization`. A start does not run them again.
 - `Stop()` disables the channel and its interrupts. A later `Start()` begins a new run.
 
 ## Status
@@ -70,7 +70,7 @@ A channel stopped with `Stop()` raises its flags while it drains. The adapter cl
 ```cpp
 ADMA dma1ch1 = { DMA1, 1 };
 
-dma1ch1.beforePeripheryInit = []() {
+dma1ch1.beforePeripheryInitialization = []() {
     LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
     NVIC_SetPriority(DMA1_Channel1_IRQn, 0);
     NVIC_EnableIRQ(DMA1_Channel1_IRQn);

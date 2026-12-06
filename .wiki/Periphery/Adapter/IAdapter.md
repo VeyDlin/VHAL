@@ -8,16 +8,16 @@ Header: `#include <Adapter/IAdapter.h>`
 
 When an adapter's `SetParameters()` is called, the following sequence runs:
 
-1. `BeforeInitialization()` — calls `beforePeripheryInit` callback if set
+1. `BeforeInitialization()` — calls `beforePeripheryInitialization` callback if set
 2. `Initialization()` — pure virtual, implemented by each platform adapter (register-level init)
-3. `AfterInitialization()` — calls `afterPeripheryInit` callback if set
+3. `AfterInitialization()` — calls `afterPeripheryInitialization` callback if set
 
 ## Callbacks
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `beforePeripheryInit` | `std::function<ResultStatus()>` | Called before hardware registers are configured. Use this to enable clocks, configure GPIO alternate functions, and set up NVIC interrupts |
-| `afterPeripheryInit` | `std::function<ResultStatus()>` | Called after hardware initialization completes. Use this for post-init configuration |
+| `beforePeripheryInitialization` | `std::function<ResultStatus()>` | Called before hardware registers are configured. Use this to enable clocks, configure GPIO alternate functions, and set up NVIC interrupts |
+| `afterPeripheryInitialization` | `std::function<ResultStatus()>` | Called after hardware initialization completes. Use this for post-init configuration |
 
 ## Changing a callback while its interrupt may run
 
@@ -34,16 +34,16 @@ Use the setter to replace a callback while its interrupt may run:
 - A setter may be called inside a critical section that is already open. The sections nest.
 - On ESP32 the section masks interrupts on the calling core only. A callback whose interrupt runs on the other core may be swapped only while that interrupt cannot fire, or from the core that installed the driver.
 
-Callbacks that run only in a thread have no setter. These are the `beforePeripheryInit` and `afterPeripheryInit` hooks, the `interruptPeripheryInit` and `eventPeripheryInit` hooks, and the I2C mutex hook.
+Callbacks that run only in a thread have no setter. These are the `beforePeripheryInitialization` and `afterPeripheryInitialization` hooks, the `interruptPeripheryInit` and `eventPeripheryInit` hooks, and the I2C mutex hook.
 
 ## BSP Configuration Example
 
-The `beforePeripheryInit` callback is the primary mechanism for BSP (Board Support Package) integration. It runs automatically when the adapter initializes, so you configure clocks, pins, and interrupts once:
+The `beforePeripheryInitialization` callback is the primary mechanism for BSP (Board Support Package) integration. It runs automatically when the adapter initializes, so you configure clocks, pins, and interrupts once:
 
 ```cpp
 // BSP.cpp
 void BSP::InitAdapterPeripheryEvents() {
-    consoleSerial.beforePeripheryInit = []() {
+    consoleSerial.beforePeripheryInitialization = []() {
         // 1. Enable peripheral clock
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 

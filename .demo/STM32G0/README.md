@@ -516,10 +516,10 @@ In this case, `USART1` is used; yours may differ.
    ```
    In this case, it is `PA9` and `PA10`, both using Alternate Mode 1 (`LL_GPIO_AF_1`).
 
-**Step 3: Add to BSP** — open `BSP/BSP.cpp` and in the `BSP::InitAdapterPeripheryEvents()` function, add `beforePeripheryInit` for your peripheral:
+**Step 3: Add to BSP** — open `BSP/BSP.cpp` and in the `BSP::InitAdapterPeripheryEvents()` function, add `beforePeripheryInitialization` for your peripheral:
 
 ```cpp
-consoleSerial.beforePeripheryInit = []() {
+consoleSerial.beforePeripheryInitialization = []() {
     // Enable clocking (from donor, step 2.1)
     LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 
@@ -555,7 +555,7 @@ void USART1_IRQHandler(void) {
 For any other peripheral (I2C, SPI, ADC, Timer), the process is identical:
 1. Declare the adapter in `BSP.h` / `BSP.cpp`
 2. Find the `MX_xxx_Init()` function in the donor and extract EnableClock, GPIO Alternate, NVIC
-3. Add `beforePeripheryInit` in `BSP::InitAdapterPeripheryEvents()`
+3. Add `beforePeripheryInitialization` in `BSP::InitAdapterPeripheryEvents()`
 4. Add the interrupt handler in `BSP/IRQ/DeviceIrq`
 
 
@@ -597,6 +597,6 @@ All repositories: [STMicroelectronics on GitHub](https://github.com/orgs/STMicro
 - [ ] Defines transferred from donor (`STM32XXXxx`, `USE_FULL_LL_DRIVER`, `HSE_VALUE`, ...)
 - [ ] `CMakeLists.txt` filled in (CPU flags, series, .ld name, startup name, defines)
 - [ ] `SysTick_Handler` contains `System::TickHandler()` and `OS::RTOS::HandleSysTickInterrupt()`
-- [ ] `beforePeripheryInit` filled in for each peripheral (EnableClock, GPIO, NVIC)
+- [ ] `beforePeripheryInitialization` filled in for each peripheral (EnableClock, GPIO, NVIC)
 - [ ] Interrupt handlers added in `BSP/IRQ/`
 - [ ] Project builds without errors

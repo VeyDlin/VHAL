@@ -54,7 +54,7 @@ void BSP::InitSystemTick(uint32 ms, uint32 tickPriority) {
 
 
 void BSP::InitAdapterPeripheryEvents() {
-	consoleSerial.beforePeripheryInit = []() {
+	consoleSerial.beforePeripheryInitialization = []() {
 		LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 
 		AGPIO::AlternateInit({ GPIOA, 9,  1, AGPIO::Pull::Up, AGPIO::Speed::VeryHigh }); // TX

@@ -47,7 +47,7 @@ The channel needs a hardware trigger for this, so the example selects TIM6. The 
 ```cpp
 ADMA dma1str5 = { DMA1, 5 };
 
-dma1str5.beforePeripheryInit = []() {
+dma1str5.beforePeripheryInitialization = []() {
     LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
     NVIC_EnableIRQ(DMA1_Stream5_IRQn);
     return ResultStatus::ok;

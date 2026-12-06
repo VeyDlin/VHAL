@@ -10,7 +10,7 @@ Class: `I2CAdapterF4`. Alias: `AI2C`. The constructor takes the peripheral handl
 
 | Method | Notes |
 |--------|-------|
-| `SetParameters()` | Speed `Low`, `Standard` (run at 88 kHz, ES0287 2.9.4), `Fast`. `DutyCycle::D16_9` is applied. Returns `notSupported` for `FastPlus`, before the user's `beforePeripheryInit` runs. Returns `busy` while an asynchronous transfer runs, and keeps the settings it started with. |
+| `SetParameters()` | Speed `Low`, `Standard` (run at 88 kHz, ES0287 2.9.4), `Fast`. `DutyCycle::D16_9` is applied. Returns `notSupported` for `FastPlus`, before the user's `beforePeripheryInitialization` runs. Returns `busy` while an asynchronous transfer runs, and keeps the settings it started with. |
 | `CheckDevice(addr, repeat)` | Blocking. Retries `repeat` times. Address `0x00` to `0x7F`. |
 | `Scan(list, size)` | Blocking. Probes `0x08` to `0x77` only (the others are reserved by UM10204). Stops when `list` is full. |
 | `Write`, `WriteArray`, `WriteByteArray` | Blocking. Register address (1 or 2 bytes, high byte first), then data. |

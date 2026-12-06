@@ -170,7 +170,7 @@ public:
 AI2C BSP::i2c1 = { I2C1, SystemCoreClock };
 
 void BSP::InitAdapterPeripheryEvents() {
-    i2c1.beforePeripheryInit = []() {
+    i2c1.beforePeripheryInitialization = []() {
         LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_I2C1);
 
         AGPIO::AlternateOpenDrainInit({ GPIOB, 6, 6, AGPIO::Pull::Up, AGPIO::Speed::VeryHigh }); // SCL

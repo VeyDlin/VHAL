@@ -45,7 +45,7 @@ void BSP::InitUsbClock() {
 Notes:
 
 - The reload value 47999 (`0xBB7F`) is 48 MHz / 1 kHz - 1, which is the 1 ms USB start-of-frame at 48 MHz. `LL_CRS_RELOADVALUE_DEFAULT` is the same value.
-- `Initialization()` checks `RCC->APB1ENR1` for the USB clock. Without it, `SetParameters()` returns `notReady`. The check runs before the adapter's `beforePeripheryInit` hook, so the hook cannot enable the clock in time. Enable it in the BSP before `SetParameters()`.
+- `Initialization()` checks `RCC->APB1ENR1` for the USB clock. Without it, `SetParameters()` returns `notReady`. The check runs before the adapter's `beforePeripheryInitialization` hook, so the hook cannot enable the clock in time. Enable it in the BSP before `SetParameters()`.
 - The vector function forwards to the adapter: `USB_LP_IRQHandler` calls `BSP::usbAdapter.IrqHandler()` (`BSP/IRQ/DeviceIrq.cpp` of the bench firmware).
 - The pins PA11 (USB D-) and PA12 (USB D+) must be set to the USB alternate function. The number is in the device datasheet's alternate function table. The repository's G4 headers do not define it, so take it from the datasheet. The bench firmware uses 10 for both (`BSP::InitIO()`).
 
@@ -67,13 +67,13 @@ Notes:
 
 1. Check the USB clock. `notReady` if off.
 2. Check `endpointCount`. `invalidParameter` if 0 or above 8.
-3. Call the `beforePeripheryInit` hook, if set.
+3. Call the `beforePeripheryInitialization` hook, if set.
 4. Reset the peripheral: `FRes` for about 10 µs, then clear the control and interrupt registers.
 5. Set the buffer table, clear every endpoint register. The table has the size that `SetHighestEndpointNumber()` gave, before endpoint 0 is placed.
 6. Give endpoint 0 a 64-byte transmit buffer and a 64-byte receive buffer in packet memory, above the table.
 7. Enable the interrupts: correct transfer, reset, suspend, wakeup, error and packet memory overrun. Start-of-frame too when `startOfFrameEvents` is set.
 8. Enable the function (`EF`). The pull-up stays off.
-9. Call the `afterPeripheryInit` hook, if set.
+9. Call the `afterPeripheryInitialization` hook, if set.
 
 The NVIC is not touched. The BSP enables the line.
 

@@ -8,8 +8,8 @@
 
 class IAdapter {
 public:
-	std::function<ResultStatus()> afterPeripheryInit;
-	std::function<ResultStatus()> beforePeripheryInit;
+	std::function<ResultStatus()> afterPeripheryInitialization;
+	std::function<ResultStatus()> beforePeripheryInitialization;
 
 public:
 	virtual ~IAdapter() = default;
@@ -19,8 +19,8 @@ protected:
 
 
 	inline virtual ResultStatus AfterInitialization() {
-		if(afterPeripheryInit != nullptr) {
-			return afterPeripheryInit();
+		if(afterPeripheryInitialization != nullptr) {
+			return afterPeripheryInitialization();
 		}
 
 		return ResultStatus::ok;
@@ -28,8 +28,8 @@ protected:
 
 
 	inline virtual ResultStatus BeforeInitialization() {
-		if(beforePeripheryInit != nullptr) {
-			return beforePeripheryInit();
+		if(beforePeripheryInitialization != nullptr) {
+			return beforePeripheryInitialization();
 		}
 
 		return ResultStatus::ok;
