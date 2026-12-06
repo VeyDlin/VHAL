@@ -6,6 +6,7 @@
 // build puts on its include path.
 #include <System/System.h>
 #include <SimTick.h>
+#include <vector>
 
 
 typedef enum {
@@ -62,6 +63,9 @@ struct ADC_Common_TypeDef {
 #define ADC_CFGR_EXTEN_0   (1U << 10)
 #define ADC_CFGR_EXTEN_Msk (3U << 10)
 #define ADC_CR_JADSTART  (1U << 3)
+#define ADC_CR_ADVREGEN  (1U << 28)
+#define ADC_CR_DEEPPWD   (1U << 29)
+#define ADC_CR_ADCALDIF  (1U << 30)
 #define ADC_CFGR_AWD1SGL (1U << 22)
 #define ADC_CFGR_AWD1EN  (1U << 23)
 #define ADC_CFGR_JAWD1EN (1U << 24)
@@ -236,6 +240,28 @@ inline void LL_ADC_SetGainCompensation(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_SetOverSamplingScope(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_DisableDeepPowerDown(ADC_TypeDef *) { }
 inline void LL_ADC_EnableInternalRegulator(ADC_TypeDef *) { }
+
+// LL_ADC_DeInit() resets the instance it is given and no other, and records each call. A test turns simAdcDeInitFails on to make
+// the reset refuse. The reset clears the registers of the instance, and its CR write is modelled as the real function makes it:
+// the voltage regulator and the differential calibration bit are cleared, and deep power-down is set.
+inline std::vector<ADC_TypeDef *> simAdcDeInitCalls;
+inline bool simAdcDeInitFails = false;
+
+inline ErrorStatus LL_ADC_DeInit(ADC_TypeDef *adc) {
+	simAdcDeInitCalls.push_back(adc);
+	if (simAdcDeInitFails) {
+		return ERROR;
+	}
+
+	*adc = ADC_TypeDef{};
+	adc->CR &= ~(ADC_CR_ADVREGEN | ADC_CR_ADCALDIF);
+	adc->CR |= ADC_CR_DEEPPWD;
+	return SUCCESS;
+}
+
+inline void LL_ADC_DisableInternalRegulator(ADC_TypeDef *adc) {
+	adc->CR &= ~ADC_CR_ADVREGEN;
+}
 #define LL_ADC_DELAY_INTERNAL_REGUL_STAB_US 10U
 
 inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
