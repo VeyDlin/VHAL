@@ -853,6 +853,8 @@ link goes down, and the packet that is sent again is the one that is asked about
 
 ## Transfers
 
+The reference for transfers, with the options, the data objects, the results, the wire tables and the size rows, is [Transfers](../Requests/Transfers).
+
 A command that carries bytes past the payload limit is sent as a transfer. The layer needs `Transfers(n)` with n of at least 1 for it: a command with `.Download()` (the device sends the data) or `.Upload()` (the device takes the data) and a layer with no `Transfers` is refused at build time. Both directions are built: `.Download()` (the device sends the data, and the requester's sink takes it) and `.Upload()` (the requester sends the data, and the device's sink takes it). A transfer on an address block is refused at build time ("not built yet").
 
 | Option | Default | Meaning |
@@ -865,7 +867,7 @@ A command that carries bytes past the payload limit is sent as a transfer. The l
 | `StallAsks(n)` | 8 | Asks in a row with no sign of the sender that end a download with `timeout`. Zero is refused at build time. |
 | `TransferCrc()` | off | The transfer carries a CRC-32 of its data (see CRC below). Needs `Transfers(n)` with n of at least 1. Off links no CRC code and adds no byte to any packet. |
 
-The transfer kinds are the wire kinds 0x06 START, 0x07 ASK, 0x08 PART and 0x09 END (see Wire). START carries the size and the part width. The width is the number of bytes that hold the highest part number, so 16 MiB in 50-byte parts uses 3 bytes. The device sends the START from the bulk lane when the link is free. A PART never waits for an acknowledgement. A download ends with END when the source is done, with `dataChanged` when the source tag changes, with `timeout` at the ticket deadline, or with `cancelled` when the command is cancelled. A read error from the source ends the transfer with `invalidData`.
+The transfer kinds are the wire kinds 0x06 START, 0x07 ASK, 0x08 PART and 0x09 END (see Wire). START carries the size and the part width. The width is the number of bytes that hold the highest part number, so 16 MiB in 50-byte parts uses 3 bytes. The device sends the START from the bulk lane when the link is free. A PART never waits for an acknowledgement. A download ends with FINAL when the source is done, with `dataChanged` when the source tag changes, with `timeout` at the ticket deadline, or with `cancelled` when the command is cancelled. A read error from the source ends the transfer with `invalidData`.
 
 The receiver is the requester's side of a download: `Send<Command>(body, sink)` starts it, and the sink (`ISink`) gets each part by `Write(offset, bytes)` and the end by `Finish(result, size, crc)`. The receiver keeps a window of `TransferWindow` parts: `held` (written) and `asked` (requested and not yet arrived) bitmaps indexed by part number modulo the window. The base moves up over the held parts. An ASK goes out when fewer than half the window's parts are outstanding, and it asks for the parts that are neither held nor asked. A part is lost when a later part arrives without it on a link that keeps order (the requester reads `Reorders()` from the link traits); on a link that reorders, a part is lost only when the reply timeout passes with no part, and then every asked part is asked again. A busy sink pauses the asks until the next turn. A part larger than the receive buffer is refused, and the buffer is the largest packet, so a receiver with large parts sets `PartBytes(n)`. Once every part is held, the request's reply deadline applies again, so a FINAL that never comes does not hold the slot.
 
@@ -1002,7 +1004,7 @@ A download is paused by its requester and an upload by its responder's ticket. `
 
 While paused, the receiver sends no ASK, so `StallAsks(n)` does not count and the transfer does not end because of the pause. On `Resume`, the receiver forgets which parts it asked for, and the first ASK carries the resume flag. The sender then drops the ranges it queued before. Each part of the window that is not held is asked again.
 
-A pause is the receiver not asking, so the sender's idle limit bounds it: the sender ends the transfer with `timeout` when no ASK comes for two reply timeouts (the ticket of a download responder, the deadline of an upload requester). A longer pause therefore ends the transfer, and the other side ends it at its own `StallAsks`, or with the sender's `timeout` final. Pause does not make a transfer last longer than its sender's limit.
+A pause is the receiver not asking, so the sender's idle limit bounds it: the sender ends the transfer with `timeout` when no ASK comes for its limit: the larger of `TicketTimeoutMs` and two `ReplyTimeoutMs` while a download responder sends, and two `ReplyTimeoutMs` for an upload requester. A longer pause therefore ends the transfer, and the other side ends it at its own `StallAsks`, or with the sender's `timeout` final. Pause does not make a transfer last longer than its sender's limit.
 
 ### Data change and resume after a restart
 
@@ -1021,7 +1023,7 @@ A restarted sender has lost the request, so its asks get no reply and the receiv
 - The sender knows the CRC in one of two ways. A source that answers `Crc32()` gives it in advance. Otherwise the sender reads the data in order while it sends the parts, and reads the rest of it in chunks after the last ask that says done. A download's FINAL waits for the whole CRC; an upload's END waits for it too.
 - The START of a transfer carries the CRC after its fields when the sender knows it at that point: 4 more bytes. A START without it is still valid, so the option does not require a source with `Crc32()`.
 - A download's FINAL of code ok carries the CRC after its status: `FinalHeader + 4` bytes. The requester checks it, and a FINAL without it is `invalidData` when the transfer expects one. The FINAL's body after the status is the user's alone: the CRC is not part of it.
-- An upload's END carries the CRC: the tail of the request grows to 15 bytes. The responder checks it, and a mismatch turns an ok END into an error of code `invalidData`.
+- An upload's START tail, the part of the request after its body, grows to 15 bytes when the source knows the CRC. An upload's END carries the requester's CRC-32 as its last 4 bytes (9 bytes in all). The responder checks it, and a mismatch turns an ok END into an error of code `invalidData`.
 - The receiver checks what it holds against the CRC the sender gave. A sink that answers `ReadBack(offset, bytes)` lets the receiver read back the parts that the packets did not add in order: the parts above a hole, and the parts below a resumed base. A sink without `ReadBack` answers `notSupported`, and the receiver then checks only the START's CRC against the FINAL's or END's.
 
 The limit: a part that arrives in order is added to the CRC as the packet carries it and is not read back, so a sink that corrupts such a part on its way to the sink's storage is not seen by the CRC. Only the parts that are read back are checked against the sink.
@@ -1157,7 +1159,7 @@ rows are measured against the same baseline as T2 and T3.
 | (T2) download requester, no CRC | 3876 | 596 | 4384 | 596 |
 | (T2 CRC) download requester, `TransferCrc()` | 4456 | 624 | 5148 | 624 |
 | (T3) upload responder, no CRC | 4508 | 904 | 4748 | 904 |
-| (T3 CRC) upload responder, `TransferCrc()` | 5036 | 932 | 5380 | 932 |
+| (T5) upload responder, `TransferCrc()`, sink with `ReadBack` | 5036 | 932 | 5380 | 932 |
 
 The option costs 580 (M4) and 764 (M0+) bytes of text for the download requester, and 528 and 632 for the upload responder. Its RAM is 28
 bytes in each role.
