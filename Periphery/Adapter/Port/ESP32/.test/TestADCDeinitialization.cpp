@@ -178,7 +178,8 @@ void TestHooksRunInOrder() {
 }
 
 
-// A failing before-hook returns its status with the driver untouched and the state initialized.
+// A failing before-hook returns its status with the driver untouched and the state initialized. Once the hook passes, a second call
+// releases the calibration and the unit, so the adapter's destructor has nothing left to leak.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
 	ADCProbe adc(ADC_UNIT_1);
@@ -193,6 +194,14 @@ void TestBeforeHookFailureChangesNothing() {
 	ADC_TRUE(adcStubRegistry.unitInUse[ADC_UNIT_1]);
 	ADC_TRUE(adcCaliLiveCount == 1);
 	ADC_TRUE(adc.State() == IAdapter::PeripheryState::initialized);
+
+	adc.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::ok;
+	};
+	ADC_TRUE(adc.Deinitialization() == ResultStatus::ok);
+	ADC_TRUE(!adcStubRegistry.unitInUse[ADC_UNIT_1]);
+	ADC_TRUE(adcCaliLiveCount == 0);
+	ADC_TRUE(adc.State() == IAdapter::PeripheryState::deinitialized);
 }
 
 

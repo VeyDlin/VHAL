@@ -151,7 +151,8 @@ void TestHooksRunInOrder() {
 }
 
 
-// A failing before-hook returns its status with the driver untouched and the state initialized.
+// A failing before-hook returns its status with the driver untouched and the state initialized. Once the hook passes, a second call
+// deletes the channel, so the adapter's destructor has nothing left to leak.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
 	DACProbe dac(DAC_CHAN_0);
@@ -165,6 +166,13 @@ void TestBeforeHookFailureChangesNothing() {
 	DAC_TRUE(dacStubRegistry.calls.empty());
 	DAC_TRUE(dacStubRegistry.channelInUse[DAC_CHAN_0]);
 	DAC_TRUE(dac.State() == IAdapter::PeripheryState::initialized);
+
+	dac.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::ok;
+	};
+	DAC_TRUE(dac.Deinitialization() == ResultStatus::ok);
+	DAC_TRUE(!dacStubRegistry.channelInUse[DAC_CHAN_0]);
+	DAC_TRUE(dac.State() == IAdapter::PeripheryState::deinitialized);
 }
 
 
