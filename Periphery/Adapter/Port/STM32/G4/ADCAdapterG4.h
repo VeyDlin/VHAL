@@ -275,7 +275,8 @@ public:
 		// Stops the DMA and clears the ADC's request, as ADCAdapterG0 does.
 		if (dma != nullptr) {
 			dma->Stop();
-			LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
+			// The status is ignored: this call returns nothing, and a stop that times out leaves the request as it was.
+			WriteDmaRequest(LL_ADC_REG_DMA_TRANSFER_NONE);
 		}
         LL_ADC_DisableIT_EOC(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
@@ -685,10 +686,12 @@ protected:
 	    dataPointer = buffer;
 
 	    // A one-shot DMA read freezes ADC_DR once its transfer completes (RM0440 section 21.4.26), so the polled read runs with the
-	    // ADC's request off. DMACFG and DMAEN are written only while ADSTART = 0 (RM0440 section 21.7.4), which holds here. The
-	    // request is restored when the read returns.
-	    uint32 backupDmaTransfer = LL_ADC_REG_GetDMATransfer(adcHandle);
-	    LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
+	    // ADC's request off. Nothing is restored: a read that is not a DMA read leaves the request clear.
+	    ResultStatus requestStatus = WriteDmaRequest(LL_ADC_REG_DMA_TRANSFER_NONE);
+	    if (requestStatus != ResultStatus::ok) {
+	        state = ResultStatus::ready;
+	        return requestStatus;
+	    }
 	    uint32 tickStart = System::GetTick32();
 
 	    LL_ADC_ClearFlag_EOC(adcHandle);
@@ -700,7 +703,6 @@ protected:
 	    for (dataCounter = 0; dataCounter < dataNeed; dataCounter++) {
 	        while (!LL_ADC_IsActiveFlag_EOC(adcHandle)) {
 	            if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
-	                LL_ADC_REG_SetDMATransfer(adcHandle, backupDmaTransfer);
 	                state = ResultStatus::ready;
 	                return ResultStatus::timeout;
 	            }
@@ -727,7 +729,6 @@ protected:
 	    LL_ADC_ClearFlag_EOC(adcHandle);
 	    LL_ADC_ClearFlag_EOS(adcHandle);
 
-	    LL_ADC_REG_SetDMATransfer(adcHandle, backupDmaTransfer);
 	    state = ResultStatus::ready;
 	    return ResultStatus::ok;
 	}
@@ -785,16 +786,27 @@ protected:
 			// The request mode follows the DMA's circular mode, not the ADC's continuous mode (RM0440 section 21.4.26). One shot
 			// (DMACFG = 0) suits a DMA with a fixed count, and circular (DMACFG = 1) a circular DMA. The bits are written here,
 			// before ADSTART, as RM0440 section 21.7.4 requires. An overrun is reported in DMA mode too.
-			LL_ADC_REG_SetDMATransfer(
-				adcHandle,
+			ResultStatus requestStatus = WriteDmaRequest(
 				dma->GetParameters().circularMode ? LL_ADC_REG_DMA_TRANSFER_UNLIMITED : LL_ADC_REG_DMA_TRANSFER_LIMITED
 			);
+			if (requestStatus != ResultStatus::ok) {
+				dma->Stop();
+				state = ResultStatus::ready;
+				return requestStatus;
+			}
 			LL_ADC_EnableIT_OVR(adcHandle);
 
 			// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0440 21.4.15).
 			LL_ADC_REG_StartConversion(adcHandle);
 
 			return ResultStatus::ok;
+		}
+
+		// A read that is not a DMA read clears the request (RM0440 section 21.7.4). Nothing is restored: the read ends at its interrupt.
+		ResultStatus requestStatus = WriteDmaRequest(LL_ADC_REG_DMA_TRANSFER_NONE);
+		if (requestStatus != ResultStatus::ok) {
+			state = ResultStatus::ready;
+			return requestStatus;
 		}
 
 		LL_ADC_EnableIT_EOC(adcHandle);
@@ -841,6 +853,45 @@ protected:
 
 
 private:
+	// Stops a running regular conversion and waits until ADSTART is clear. ADSTP stops it, and the hardware clears ADSTP and
+	// ADSTART when the stop is done (RM0440 section 21.4.17), so software polls ADSTART. The wait is bounded by the timeout.
+	ResultStatus StopRegularConversion() {
+		if (!LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::ok;
+		}
+
+		LL_ADC_REG_StopConversion(adcHandle);
+
+		uint32 tickStart = System::GetTick32();
+		while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				return ResultStatus::timeout;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+	// Writes DMACFG and DMAEN. RM0440 section 21.7.4 allows them to be written only while ADSTART = 0, so a running conversion is
+	// stopped first. A write that changes nothing is not made.
+	ResultStatus WriteDmaRequest(uint32 transfer) {
+		if (LL_ADC_REG_GetDMATransfer(adcHandle) == transfer) {
+			return ResultStatus::ok;
+		}
+
+		ResultStatus status = StopRegularConversion();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		LL_ADC_REG_SetDMATransfer(adcHandle, transfer);
+		return ResultStatus::ok;
+	}
+
+
+
 	// The DMA must serve this instance and move the regular data the way the ADC reads it: its request is the instance's DMAMUX
 	// request, it moves peripheral to memory, its peripheral address is fixed (RM0440 section 21.4.26), and its item is one sample.
 	// That item is a byte at 6 and 8 bits and a halfword at 10 and 12 bits. A byte read of the left-aligned register would take

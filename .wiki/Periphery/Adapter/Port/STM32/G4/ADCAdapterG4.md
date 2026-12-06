@@ -51,7 +51,7 @@ With an external regular trigger the adapter sets the rising edge in EXTEN when 
 | `SetWatchdog()` with a channel above 18 unless `allChannels` | `invalidParameter` |
 | `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
-With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` runs `CheckDma()` first and refuses a DMA that does not serve the instance, or does not match the direction, address mode or width, with `invalidParameter`. The DMA's circular mode sets the ADC's request mode (RM0440 section 21.4.26). A synchronous read clears the request while it runs (RM0440 section 21.7.4). See the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
+With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` runs `CheckDma()` first and refuses a DMA that does not serve the instance, or does not match the direction, address mode or width, with `invalidParameter`. The DMA's circular mode sets the ADC's request mode (RM0440 section 21.4.26). A synchronous read and an interrupt read clear the request first, stopping a running conversion if needed (RM0440 sections 21.4.17 and 21.7.4), and do not restore it afterwards. See the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
 
 ## Deinitialization
 
