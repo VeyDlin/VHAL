@@ -236,6 +236,7 @@ public:
 		transferComplete = false;
 		transferError = false;
 		lastTransferSize = count;
+		LatchRunMode();
 
 		running = true;
 		LL_DMA_EnableStream(dmaHandle, dmaChannel);
