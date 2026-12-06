@@ -12,7 +12,7 @@
 // and overrun. The master cases cover the blocking and the asynchronous transfers: the register address high byte first, the
 // repeated START of a read, RELOAD for transfers over 255 bytes, NACK, timeout, the argument rules, Scan and CheckDevice, and the
 // asynchronous completion, error and busy paths. The register model is in shim/Stm32G4I2cSim.h.
-// The G0 test runs the same core on the same model.
+// The G0 test runs its own copy of the core on its own copy of the model (G0/.test/shim).
 
 
 namespace {
@@ -769,7 +769,7 @@ void TestRmExampleMeetsBusLimits() {
 }
 
 
-// The loop form of the timing search, kept as the reference the closed form of Common/I2CV2Timing.h must match. It tries each
+// The loop form of the timing search, kept as the reference the closed form of G4/I2CTimingG4.h must match. It tries each
 // prescaler and rounds each step on its own.
 bool ReferenceCompute(std::uint32_t clockHz, std::uint32_t speedHz, bool analogFilter, std::uint32_t analogMinNs, std::uint32_t analogMaxNs, std::uint8_t digitalFilter, std::uint32_t &timing) {
 	const std::int64_t NsPerSecond = 1000000000;
@@ -836,7 +836,7 @@ void TestClosedFormEqualsLoopForm() {
 						std::uint32_t expected = 0;
 						std::uint32_t actual = 0;
 						bool wanted = ReferenceCompute(mhz * 1000000U, speedHz, analog != 0, 50, analogMaxValues[maxIndex], static_cast<std::uint8_t>(digital), expected);
-						bool got = I2CV2Timing::Compute(mhz * 1000000U, speedHz, analog != 0, 50, analogMaxValues[maxIndex], static_cast<std::uint8_t>(digital), actual);
+						bool got = I2CTimingG4::Compute(mhz * 1000000U, speedHz, analog != 0, 50, analogMaxValues[maxIndex], static_cast<std::uint8_t>(digital), actual);
 						compared++;
 						if(wanted != got || (wanted && expected != actual)) {
 							failureCount++;
