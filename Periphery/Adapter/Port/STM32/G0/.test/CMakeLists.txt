@@ -75,3 +75,18 @@ vhal_test(
     -pthread
   LIBS
     -pthread)
+
+# Host tests of the STM32 G0 DMA channel adapter. The register model of DMA1 and its DMAMUX requests is shim/Stm32G0DmaSim.h.
+vhal_test(
+  GLOB TestDma*.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/F4/.test/shim"
+    "${VHAL_ROOT}/Periphery/Adapter/Port/STM32/Common/.test/shim"
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  OPTIONS
+    -O2
+    -pthread
+  LIBS
+    -pthread)
