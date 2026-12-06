@@ -17,15 +17,17 @@
 //
 // The device is cut into chunks of ChunkSize bytes, and the key of a chunk is its index. A write that covers part of a chunk merges
 // it with the chunk's current content, so a chunk is always whole in the log. A chunk that was never written reads as 0xFF, as an
-// erased EEPROM does. A chunk is one log record, so a write that stays inside one chunk is atomic: after a power cut it reads its old
-// bytes or its new ones. A write that crosses a chunk edge writes one record per chunk, so a cut leaves the chunks before it new.
+// erased EEPROM does. A write is cut into groups of whole chunks, and each group is one FlashLog::WriteGroup. So after a power cut the
+// chunks of a group read all old or all new. A write of up to GetAtomicBytes() bytes is one group at any address, so it is atomic. A
+// longer write is cut into groups of g chunks, each of them atomic.
 //
 //   EEPROM::FlashEeprom<256, 8> eeprom;
 //   eeprom.Init(part);
 //   IRandomAccessMemory &memory = eeprom;
 //
 // Lookup: scan (the default) keeps no RAM, and a read scans the active unit of the log. mirror keeps the whole device in RAM, filled
-// at Init, so a read is a copy. A record whose length is not ChunkSize, which another layout wrote, reads as unwritten in both.
+// at Init, so a read is a copy. Init refuses a log that holds another layout, a record of another length or a key past the chunk count,
+// with invalidData and without writing anything. Format empties such a log, so the device can be used again.
 namespace EEPROM {
 	// How a read finds the bytes of a chunk. scan keeps no RAM, and a read scans the log. mirror keeps Capacity bytes of RAM.
 	enum class Lookup : uint8 {
@@ -52,20 +54,20 @@ namespace EEPROM {
 		static_assert(FlashEepromChecked<Capacity, ChunkSize>(), "FlashEeprom: ChunkSize, Capacity or the chunk count is out of range");
 		static constexpr uint32 chunkCount = ChunkSize == 0 ? 0 : Capacity / ChunkSize;
 		static constexpr uint32 mirrorBytes = lookup == Lookup::mirror ? Capacity : 0;
-		static constexpr uint32 recordHeaderBytes = 8;
-		static constexpr uint32 minimumHeaderBytes = 8;
 		using Chunk = std::array<uint8, ChunkSize>;
 		using MirrorStorage = std::array<uint8, mirrorBytes>;
+		using GroupItem = typename FlashLog<ChunkSize>::GroupItem;
 
 		FlashLog<ChunkSize> log;
 		bool ready = false;
+		uint32 groupChunks = 0;
 		[[no_unique_address]] MirrorStorage mirror{};
 
 
 	public:
 		// Attaches the emulation to a part and recovers its log. The log must fit the live chunks, the copy-complete record and one more
 		// record in one erase unit; otherwise Init returns outOfMemory and the part is not written. Returns invalidParameter for a
-		// geometry the log refuses, and noInit for a part of capacity 0.
+		// geometry the log refuses, noInit for a part of capacity 0, and invalidData for a log of another layout.
 		ResultStatus Init(IRawFlash& part) {
 			ready = false;
 
@@ -84,11 +86,9 @@ namespace EEPROM {
 				return status;
 			}
 
-			if constexpr (lookup == Lookup::mirror) {
-				status = FillMirror();
-				if (status != ResultStatus::ok) {
-					return status;
-				}
+			status = Recover();
+			if (status != ResultStatus::ok) {
+				return status;
 			}
 
 			ready = true;
@@ -99,6 +99,13 @@ namespace EEPROM {
 		// The capacity of the emulated device, or 0 before a successful Init.
 		uint32 GetCapacity() const override {
 			return ready ? Capacity : 0;
+		}
+
+
+		// The largest write that is atomic at any address: a write of this many bytes covers at most groupChunks chunks, so it is one
+		// group of the log. It is 0 before a successful Init.
+		uint32 GetAtomicBytes() const {
+			return ready ? (groupChunks - 1) * ChunkSize + 1 : 0;
 		}
 
 
@@ -137,8 +144,9 @@ namespace EEPROM {
 		}
 
 
-		// Writes data.size() bytes at address. Each chunk the range touches is written as one log record. A chunk that the range
-		// covers only in part is read first, so its other bytes keep their values. The first failure stops the write and is returned.
+		// Writes data.size() bytes at address. The range is cut into groups of at most GetAtomicBytes() bytes' worth of chunks, and each
+		// group is one atomic write of the log. A chunk that a group covers only in part is read first, so its other bytes keep their
+		// values. The first failure stops the write and is returned; the groups before it stay written.
 		ResultStatus Write(uint32 address, std::span<const uint8> data) override {
 			if (!ready) {
 				return ResultStatus::noInit;
@@ -152,30 +160,13 @@ namespace EEPROM {
 			std::size_t done = 0;
 			while (done < data.size()) {
 				uint32 at = address + static_cast<uint32>(done);
-				uint32 chunk = at / ChunkSize;
-				uint32 offset = at % ChunkSize;
-				std::size_t take = std::min(data.size() - done, static_cast<std::size_t>(ChunkSize - offset));
+				uint32 limit = std::min(chunkCount, at / ChunkSize + groupChunks);
+				uint64 groupEnd = static_cast<uint64>(limit) * ChunkSize;
+				std::size_t take = std::min(data.size() - done, static_cast<std::size_t>(groupEnd - at));
 
-				Chunk content{};
-				ResultStatus status = ResultStatus::ok;
-				if (take < ChunkSize) {
-					status = ReadChunk(chunk, content);
-					if (status != ResultStatus::ok) {
-						return status;
-					}
-				}
-
-				for (std::size_t index = 0; index < take; index++) {
-					content[offset + index] = data[done + index];
-				}
-
-				status = log.Write(static_cast<uint16>(chunk), std::span<const uint8>(content));
+				ResultStatus status = WriteGroupAt(at, data.subspan(done, take));
 				if (status != ResultStatus::ok) {
 					return status;
-				}
-
-				if constexpr (lookup == Lookup::mirror) {
-					std::copy_n(content.data(), ChunkSize, mirror.data() + static_cast<std::size_t>(chunk) * ChunkSize);
 				}
 
 				done += take;
@@ -185,30 +176,42 @@ namespace EEPROM {
 		}
 
 
-	private:
-		// The bytes of a record of payload bytes on a write unit: the record header, then the payload, padded to the write unit.
-		static uint64 RecordBytes(uint32 payload, uint32 writeUnit) {
-			uint64 bytes = static_cast<uint64>(recordHeaderBytes) + payload;
-			return (bytes + writeUnit - 1) / writeUnit * writeUnit;
+		// Empties the log, so that the device reads as erased. It also brings back a device that Init refused with invalidData. Returns
+		// noInit when the log was never configured, as for a device too small for a log.
+		ResultStatus Format() {
+			ready = false;
+
+			ResultStatus status = log.Format();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if constexpr (lookup == Lookup::mirror) {
+				mirror.fill(0xFF);
+			}
+
+			ready = true;
+			return ResultStatus::ok;
 		}
 
 
-		// The live chunks, the copy-complete record and one more chunk record must fit in one erase unit with the unit header. This
-		// follows the unit layout of FlashLog: a header of the write unit or of 8 bytes, whichever is larger.
-		ResultStatus CheckFit(const RawFlashGeometry& geometry) const {
+	private:
+		// Sizes the groups from the unit layout of FlashLog. The live chunks take chunkCount records of a unit, so a group has the records
+		// that are left. Init returns outOfMemory when not even one record is left.
+		ResultStatus CheckFit(const RawFlashGeometry& geometry) {
 			if (geometry.eraseSize == 0 || geometry.writeUnit == 0) {
 				return ResultStatus::invalidParameter;
 			}
 
-			uint64 header = geometry.writeUnit > minimumHeaderBytes ? geometry.writeUnit : minimumHeaderBytes;
-			uint64 record = RecordBytes(ChunkSize, geometry.writeUnit);
-			uint64 complete = RecordBytes(0, geometry.writeUnit);
-			uint64 needed = header + static_cast<uint64>(chunkCount) * record + complete + record;
+			uint32 room = FlashLog<ChunkSize>::UnitRoom(geometry);
+			uint32 record = FlashLog<ChunkSize>::RecordBytes(ChunkSize, geometry.writeUnit);
+			uint32 records = room / record;
 
-			if (needed > geometry.eraseSize) {
+			if (records < chunkCount + 1) {
 				return ResultStatus::outOfMemory;
 			}
 
+			groupChunks = records - chunkCount;
 			return ResultStatus::ok;
 		}
 
@@ -240,18 +243,119 @@ namespace EEPROM {
 		}
 
 
-		// Fills the mirror with 0xFF, then copies the live record of each chunk into it. A key past the chunk count, or a record of
-		// another length, is skipped, as ReadChunk skips it.
-		ResultStatus FillMirror() {
-			mirror.fill(0xFF);
+		// True when the chunk lies inside the size bytes from address.
+		static bool Covers(uint32 chunk, uint32 address, std::size_t size) {
+			uint64 start = static_cast<uint64>(chunk) * ChunkSize;
+			return start >= address && start + ChunkSize <= static_cast<uint64>(address) + static_cast<uint64>(size);
+		}
 
-			return log.ForEach([this](uint16 key, std::span<const uint8> payload) -> void {
+
+		// Reads a chunk, then lays the bytes of data that fall in that chunk over its content.
+		ResultStatus MergeChunk(uint32 chunk, uint32 address, std::span<const uint8> data, Chunk& content) {
+			ResultStatus status = ReadChunk(chunk, content);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			uint64 chunkStart = static_cast<uint64>(chunk) * ChunkSize;
+			uint64 dataStart = static_cast<uint64>(address);
+			uint64 dataEnd = dataStart + static_cast<uint64>(data.size());
+			uint64 from = std::max(chunkStart, dataStart);
+			uint64 to = std::min(chunkStart + ChunkSize, dataEnd);
+
+			for (uint64 at = from; at < to; at++) {
+				content[static_cast<std::size_t>(at - chunkStart)] = data[static_cast<std::size_t>(at - dataStart)];
+			}
+
+			return ResultStatus::ok;
+		}
+
+
+		// Writes data, which lies in the chunks of one group, as one group of the log. A chunk that data covers in full is written from
+		// data. The first and the last chunk are merged with their current content when data covers them in part. The mirror is updated
+		// once the group is committed.
+		ResultStatus WriteGroupAt(uint32 address, std::span<const uint8> data) {
+			uint32 firstChunk = address / ChunkSize;
+			uint32 lastChunk = (address + static_cast<uint32>(data.size()) - 1) / ChunkSize;
+			uint32 count = lastChunk - firstChunk + 1;
+
+			bool headMerged = !Covers(firstChunk, address, data.size());
+			bool tailMerged = count > 1 && !Covers(lastChunk, address, data.size());
+
+			Chunk head{};
+			Chunk tail{};
+
+			if (headMerged) {
+				ResultStatus status = MergeChunk(firstChunk, address, data, head);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+			}
+
+			if (tailMerged) {
+				ResultStatus status = MergeChunk(lastChunk, address, data, tail);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+			}
+
+			auto source = [&](uint32 index) -> GroupItem {
+				GroupItem item;
+				item.key = static_cast<uint16>(firstChunk + index);
+
+				if (index == 0 && headMerged) {
+					item.payload = std::span<const uint8>(head);
+				} else if (index + 1 == count && tailMerged) {
+					item.payload = std::span<const uint8>(tail);
+				} else {
+					uint32 chunkStart = (firstChunk + index) * ChunkSize;
+					item.payload = data.subspan(chunkStart - address, ChunkSize);
+				}
+
+				return item;
+			};
+
+			ResultStatus status = log.WriteGroup(count, source);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if constexpr (lookup == Lookup::mirror) {
+				for (uint32 index = 0; index < count; index++) {
+					GroupItem item = source(index);
+					std::copy_n(item.payload.data(), ChunkSize, mirror.data() + static_cast<std::size_t>(item.key) * ChunkSize);
+				}
+			}
+
+			return ResultStatus::ok;
+		}
+
+
+		// Walks the live records of the log once. A key past the chunk count, or a record whose length is not ChunkSize, is another layout:
+		// the device is then not ready, and Init returns invalidData. The mirror is filled in the same walk.
+		ResultStatus Recover() {
+			if constexpr (lookup == Lookup::mirror) {
+				mirror.fill(0xFF);
+			}
+
+			bool foreign = false;
+
+			ResultStatus status = log.ForEach([&](uint16 key, std::span<const uint8> payload) -> void {
 				if (payload.size() != ChunkSize || static_cast<uint32>(key) >= chunkCount) {
+					foreign = true;
 					return;
 				}
 
-				std::copy_n(payload.data(), ChunkSize, mirror.data() + static_cast<std::size_t>(key) * ChunkSize);
+				if constexpr (lookup == Lookup::mirror) {
+					std::copy_n(payload.data(), ChunkSize, mirror.data() + static_cast<std::size_t>(key) * ChunkSize);
+				}
 			});
+
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			return foreign ? ResultStatus::invalidData : ResultStatus::ok;
 		}
 	};
 }
