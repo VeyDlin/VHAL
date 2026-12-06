@@ -81,6 +81,24 @@ struct CMSDK_UART_TypeDef {
 };
 
 
+struct CMSDK_SPI_TypeDef {
+	union {
+		volatile uint32 RBR;
+		volatile uint32 THR;
+	};
+	volatile uint32 IER;
+	union {
+		volatile uint32 INTSTATUS;
+		volatile uint32 INTCLEAR;
+	};
+	volatile uint32 CTRL1;
+	volatile uint32 CTRL2;
+	volatile uint32 FCR;
+	volatile uint32 FSR;
+	volatile uint32 DBG;
+};
+
+
 struct CMSDK_MTPREG_TypeDef {
 	volatile uint32 MTP_CR;
 	union {
@@ -189,6 +207,12 @@ inline CMSDK_UART_TypeDef simUart0;
 inline CMSDK_UART_TypeDef simUart1;
 #define CMSDK_UART0 (&simUart0)
 #define CMSDK_UART1 (&simUart1)
+
+// The two SPI blocks, as the device header names them.
+inline CMSDK_SPI_TypeDef simSpi0;
+inline CMSDK_SPI_TypeDef simSpi1;
+#define CMSDK_SPI0 (&simSpi0)
+#define CMSDK_SPI1 (&simSpi1)
 
 // The GPIO port and the external interrupt block, at the base addresses of the device header.
 inline CMSDK_GPIO_TypeDef simGpio;
