@@ -119,6 +119,13 @@ Timer DMA request support is port-specific. The base implementation returns `Res
 | `GetBitness()` | `Bitness` | Get counter width (16/32 bit) |
 | `GetChannelIndex(ChannelOption)` | `uint8` | Get array index for channel |
 | `IrqHandler()` | `void` | Call from timer IRQ |
+| `Deinitialization()` | `ResultStatus` | Turn the timer off (STM32 G0, see below) |
+
+## Deinitialization
+
+The STM32 G0 port's `Deinitialization()` stops the counter and disables the timer's interrupts, then resets the timer through its own RCC reset bit (`LL_TIM_DeInit`). The reset returns the timer's registers to their reset values, which also clears the DMA request enables. No other timer is touched. The clock, the pins and the NVIC line are left to the BSP's `afterPeripheryDeinitialization`.
+
+The output compare and input capture copies and the parameters are kept, so `SetParameters()` restores the base configuration only. Configure the channels again after it. Operations that return a status return `noInit` until the next successful `SetParameters()`. Operations that return `void` or a number do not check the state. The destructor calls `Deinitialization()` only for an initialized timer.
 
 ## Callbacks
 
