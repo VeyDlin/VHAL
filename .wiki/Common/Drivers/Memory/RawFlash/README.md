@@ -19,8 +19,8 @@ NAND is not a byte array (bad blocks, a spare area, ECC), so a NAND driver does 
 | `programSize` | Bytes in one program unit. A program never crosses it |
 | `eraseSize` | Bytes in the one uniform erase unit |
 | `dieCount` | Equal dies in the part. 1 for a single-die part |
-| `writeUnit` | Bytes in the smallest program. An address and a size are multiples of it. 1 on NOR; 8 on G0 and G4 (a double word) |
-| `rewrite` | `RewriteRule::clearBits` (NOR, and the F4 flash) lets a program AND into old data. `RewriteRule::once` (G0 and G4 flash) allows one program per write unit after its erase, except all zeros |
+| `writeUnit` | Bytes in the smallest program. An address and a size are multiples of it. 1 on NOR; 2 on F1 (a half-word); 8 on G0 and G4 (a double word) |
+| `rewrite` | `RewriteRule::clearBits` (NOR, and the F4 flash) lets a program AND into old data. `RewriteRule::once` (F1, G0 and G4 flash) allows one program per write unit after its erase, except all zeros |
 
 Both new fields default to the NOR behaviour (`writeUnit` 1, `clearBits`), so an existing driver does not change.
 
