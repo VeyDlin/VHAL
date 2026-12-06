@@ -1,13 +1,16 @@
-// Configuration of a download requester for the size table: one transfer, no CRC, over COBS on a stream link. The flag picks the role:
-//   SIZE_ROLE   0: no layer (the baseline, the same chain with no requests layer); 1: a download requester (Open(1), Transfers(1)).
-//   SIZE_CRC    1: the requester checks the transfer's CRC-32 (TransferCrc()); 0 (the default): no CRC.
+// Configuration of a download for the size table: one transfer, over COBS on a stream link. The flag picks the role:
+//   SIZE_ROLE   0: no layer (the baseline, the same chain with no requests layer); 1: a download requester (Open(1), Transfers(1));
+//               2: a download responder (Tickets(1), Transfers(1)), which serves a MemorySource.
+//   SIZE_CRC    1: the transfer checks its CRC-32 (TransferCrc()); 0 (the default): no CRC.
 #include "SizeWire.h"
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Protocols/VUB/Framing/Cobs.h>
 #include <Protocols/VUB/Requests.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Stack.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <array>
 #include <cstddef>
 #include <span>
 
@@ -84,10 +87,58 @@ void OnDownloadFinal(const VUB::Final<DownloadStatus, VUB::NoBody>& reply) {
 }
 
 
+// The responder's source: a memory that the program keeps in RAM, read through a MemorySource. The responder role only links it.
+#if SIZE_ROLE == 2
+constexpr uint32 sizeMemoryBytes = 256;
+
+
+inline std::array<uint8, sizeMemoryBytes> sizeMemoryContents{};
+
+
+class SizeReadable : public IReadableMemory {
+public:
+	uint32 GetCapacity() const override {
+		return sizeMemoryBytes;
+	}
+
+
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
+		if (static_cast<std::size_t>(address) + data.size() > sizeMemoryBytes) {
+			return ResultStatus::outOfRange;
+		}
+
+		for (std::size_t index = 0; index < data.size(); index++) {
+			data[index] = sizeMemoryContents[address + index];
+		}
+
+		return ResultStatus::ok;
+	}
+};
+
+
+inline SizeReadable sizeReadable{};
+inline VUB::MemorySource sizeSource(sizeReadable, 0, sizeMemoryBytes, 1);
+
+
+void OnDownloadRead(VUB::Ticket<DownloadCommands, DownloadCommand::read> ticket, const DownloadBody& body) {
+	(void)body;
+	(void)ticket.Send(sizeSource, DownloadStatus::done);
+}
+
+
+using DownloadHandlers = VUB::Handlers<
+	VUB::On<DownloadCommand::read, &OnDownloadRead>>;
+#endif
+
+
 #if SIZE_ROLE == 1 && SIZE_CRC == 1
 #define SIZE_UPPER .Layer<VUB::Requests<DownloadCommands, VUB::Handlers<>>>().Open(1).Transfers(1).TransferCrc()
 #elif SIZE_ROLE == 1
 #define SIZE_UPPER .Layer<VUB::Requests<DownloadCommands, VUB::Handlers<>>>().Open(1).Transfers(1)
+#elif SIZE_ROLE == 2 && SIZE_CRC == 1
+#define SIZE_UPPER .Layer<VUB::Requests<DownloadCommands, DownloadHandlers>>().Tickets(1).Transfers(1).TransferCrc()
+#elif SIZE_ROLE == 2
+#define SIZE_UPPER .Layer<VUB::Requests<DownloadCommands, DownloadHandlers>>().Tickets(1).Transfers(1)
 #else
 #define SIZE_UPPER
 #endif
