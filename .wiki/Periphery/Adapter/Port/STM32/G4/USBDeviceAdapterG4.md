@@ -83,6 +83,10 @@ The NVIC is not touched. The BSP enables the line.
 - `Disconnect()` clears it. Transfers in flight are dropped without events. Endpoints stay open, so the core can keep its configuration across a detach.
 - Both return `notReady` before `SetParameters()` succeeded.
 
+## Deinitialization
+
+`Deinitialization()` disconnects first (`Disconnect()`, which clears `DPPU`), so the host sees the device detach, and abandons the transfers in flight. It then pulses the USB reset bit of `RCC_APB1RSTR1`, which resets this instance only. The cached state (the address, the endpoints and the setup stage) returns to that of a fresh adapter, and the parameters stay. Until the next `SetParameters()` the operations that return a status return `noInit`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. The destructor turns an initialized port off.
+
 ## Endpoints and Packet Memory
 
 - Endpoint 0 uses 128 bytes of packet memory: 64 transmit and 64 receive. Opened at initialization.
