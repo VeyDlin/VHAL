@@ -1,18 +1,26 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Time/Ticks.h>
-#include "DMAAdapterG0.h"
+#if defined(VHAL_STM32_G0_DMA)
+	#include "DMAAdapterG0.h"
+#endif
 
 
 using AADC = class ADCAdapterG0;
 
 
+#if defined(VHAL_STM32_G0_DMA)
 class ADCAdapterG0: public ADCAdapter<ADC_TypeDef, ADMA> {
+#else
+class ADCAdapterG0: public ADCAdapter<ADC_TypeDef> {
+#endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
 	constexpr static uint8 watchdogCompareBits = 12;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
+	constexpr static uint32 dmaRequestMask = ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG;
+	constexpr static uint32 watchdogOneMask = ADC_CFGR1_AWD1EN | ADC_CFGR1_AWD1SGL | ADC_CFGR1_AWD1CH;
 
 
 public:
@@ -51,6 +59,7 @@ public:
 	}
 
 
+#if defined(VHAL_STM32_G0_DMA)
 	virtual void SetDMA(ADMA *dmaAdapter) override {
 		dma = dmaAdapter;
 		if (dma != nullptr) {
@@ -64,6 +73,7 @@ public:
 			});
 		}
 	}
+#endif
 
 
 	// The analog watchdogs 1 to 3 (RM0444 section 15.7). Watchdog 1 guards one channel (CFGR1 AWD1CH, with AWD1SGL set) or all
@@ -96,12 +106,15 @@ public:
 		if (val.number == 1) {
 			adcHandle->AWD1TR = thresholds;
 
-			uint32 cfgr1 = adcHandle->CFGR1 & ~(ADC_CFGR1_AWD1EN | ADC_CFGR1_AWD1SGL | ADC_CFGR1_AWD1CH);
-			cfgr1 |= ADC_CFGR1_AWD1EN;
+			// Watchdog 1 is in CFGR1, which is written only while the ADC is disabled (RM0444 section 15.12.4).
+			uint32 watchdogBits = ADC_CFGR1_AWD1EN;
 			if (!val.allChannels) {
-				cfgr1 |= ADC_CFGR1_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR1_AWD1CH_Pos);
+				watchdogBits |= ADC_CFGR1_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR1_AWD1CH_Pos);
 			}
-			adcHandle->CFGR1 = cfgr1;
+			ResultStatus configurationStatus = WriteWatchdogOneBits(watchdogBits);
+			if (configurationStatus != ResultStatus::ok) {
+				return configurationStatus;
+			}
 
 			LL_ADC_ClearFlag_AWD1(adcHandle);
 			LL_ADC_EnableIT_AWD1(adcHandle);
@@ -134,8 +147,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		DisableWatchdogUnit(number);
-		return ResultStatus::ok;
+		return DisableWatchdogUnit(number);
 	}
 
 
@@ -151,10 +163,14 @@ public:
 
 
 	virtual void AbortRegular() override {
+#if defined(VHAL_STM32_G0_DMA)
 		if (dma != nullptr) {
 			dma->Stop();
-			LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
 		}
+#endif
+		// The request is cleared through WriteConfigurationRegisterBits, which stops a running group and disables the ADC while the
+		// request is set (RM0444 section 15.12.4). This is a void call, so a timeout of that wait is not reported.
+		static_cast<void>(WriteConfigurationRegisterBits(dmaRequestMask, LL_ADC_REG_DMA_TRANSFER_NONE));
 		LL_ADC_DisableIT_EOC(adcHandle);
 		LL_ADC_DisableIT_EOS(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
@@ -166,9 +182,9 @@ public:
 
 
 	virtual void AbortWatchDog() override {
-		DisableWatchdogUnit(1);
-		DisableWatchdogUnit(2);
-		DisableWatchdogUnit(3);
+		static_cast<void>(DisableWatchdogUnit(1));
+		static_cast<void>(DisableWatchdogUnit(2));
+		static_cast<void>(DisableWatchdogUnit(3));
 		state = ResultStatus::ready;
 	}
 
@@ -529,6 +545,13 @@ protected:
 			return ResultStatus::busy;
 		}
 
+		// A one-shot DMA request freezes ADC_DR once its transfer completes (RM0444 section 15.5.5), so a synchronous read clears the
+		// request first. The bits are cleared through WriteConfigurationRegisterBits (section 15.12.4), and the read does not restore them.
+		ResultStatus requestStatus = WriteConfigurationRegisterBits(dmaRequestMask, LL_ADC_REG_DMA_TRANSFER_NONE);
+		if (requestStatus != ResultStatus::ok) {
+			return requestStatus;
+		}
+
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
 			System::DelayUs(stabilizationTime);
@@ -596,6 +619,25 @@ protected:
 			return ResultStatus::busy;
 		}
 
+		// A refused DMA is refused before the ADC is touched: nothing is enabled, started or written.
+		uint32 request = LL_ADC_REG_DMA_TRANSFER_NONE;
+#if defined(VHAL_STM32_G0_DMA)
+		if (dma != nullptr) {
+			ResultStatus dmaCheck = CheckDma();
+			if (dmaCheck != ResultStatus::ok) {
+				return dmaCheck;
+			}
+			// The request mode follows the DMA's circular mode, not the ADC's continuous mode (RM0444 section 15.5.5).
+			request = dma->GetParameters().circularMode ? LL_ADC_REG_DMA_TRANSFER_UNLIMITED : LL_ADC_REG_DMA_TRANSFER_LIMITED;
+		}
+#endif
+
+		// The request is set for a DMA read and cleared otherwise, through WriteConfigurationRegisterBits (RM0444 section 15.12.4).
+		ResultStatus requestStatus = WriteConfigurationRegisterBits(dmaRequestMask, request);
+		if (requestStatus != ResultStatus::ok) {
+			return requestStatus;
+		}
+
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
 			System::DelayUs(stabilizationTime);
@@ -616,18 +658,13 @@ protected:
 		LL_ADC_ClearFlag_EOS(adcHandle);
 		LL_ADC_ClearFlag_OVR(adcHandle);
 
+#if defined(VHAL_STM32_G0_DMA)
 		// DMA path
 		if (dma != nullptr) {
-			ResultStatus dmaStatus = CheckDma();
-			if (dmaStatus != ResultStatus::ok) {
-				state = ResultStatus::ready;
-				return dmaStatus;
-			}
-
 			// The count is in bytes. The DMA divides it by its item width, which CheckDma() has matched to the resolution,
 			// so a 6 or 8-bit conversion fills one byte per sample.
 			uint32 adcDataAddr = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
-			dmaStatus = dma->Start(reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddr)), buffer, dataNeed * GetResolutionByte());
+			ResultStatus dmaStatus = dma->Start(reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddr)), buffer, dataNeed * GetResolutionByte());
 			if (dmaStatus != ResultStatus::ok) {
 				state = ResultStatus::ready;
 				return dmaStatus;
@@ -635,13 +672,13 @@ protected:
 
 			// An overrun is reported in DMA mode too, the same as in the interrupt mode below.
 			LL_ADC_EnableIT_OVR(adcHandle);
-			LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_UNLIMITED);
 
 			// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0444 15.3.12).
 			LL_ADC_REG_StartConversion(adcHandle);
 
 			return ResultStatus::ok;
 		}
+#endif
 
 		LL_ADC_EnableIT_EOC(adcHandle);
 		// LL_ADC_EnableIT_EOS(adcHandle); // // sequence conversions
@@ -680,10 +717,14 @@ protected:
 
 
 private:
-	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag.
-	void DisableWatchdogUnit(uint8 number) {
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. Watchdog 1 is cleared in CFGR1 through
+	// WriteWatchdogOneBits, so it can fail: then its interrupt stays on, because the watchdog is still enabled.
+	ResultStatus DisableWatchdogUnit(uint8 number) {
 		if (number == 1) {
-			adcHandle->CFGR1 &= ~ADC_CFGR1_AWD1EN;
+			ResultStatus configurationStatus = WriteWatchdogOneBits(0);
+			if (configurationStatus != ResultStatus::ok) {
+				return configurationStatus;
+			}
 			LL_ADC_DisableIT_AWD1(adcHandle);
 			LL_ADC_ClearFlag_AWD1(adcHandle);
 		} else if (number == 2) {
@@ -695,15 +736,104 @@ private:
 			LL_ADC_DisableIT_AWD3(adcHandle);
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 		}
+		return ResultStatus::ok;
 	}
 
 
 
-	// The DMA must carry the ADC1 request, move peripheral-to-memory, and use one item per sample: a byte at 6 and 8 bits,
-	// a halfword at 10 and 12 bits. A byte read of the left-aligned register would take the wrong bits, so 6 and 8 bits
-	// with left alignment are refused.
+	// Writes the bits of CFGR1 that the mask selects. The software may program CFGR1 only while ADEN is cleared (RM0444 section 15.12.4),
+	// so with the ADC enabled the write follows the RM0444 procedures: a running regular group is stopped (ADSTP, then ADSTART is
+	// cleared, section 15.3.14), the ADC is disabled (ADDIS, then ADEN is cleared, section 15.3.4), the bits are written, and the ADC is
+	// enabled again with the stabilization delay the port uses. groupStopped reports whether a running group was stopped, so the caller
+	// can start it again. The state is not changed here. Nothing is written when the bits already have the wanted value. Each wait is
+	// bounded and returns timeout.
+	ResultStatus WriteConfigurationRegisterBits(uint32 mask, uint32 bits, bool &groupStopped) {
+		groupStopped = false;
+		if ((adcHandle->CFGR1 & mask) == bits) {
+			return ResultStatus::ok;
+		}
+
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			adcHandle->CFGR1 = (adcHandle->CFGR1 & ~mask) | bits;
+			return ResultStatus::ok;
+		}
+
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			LL_ADC_REG_StopConversion(adcHandle);
+			uint32 stopStart = System::GetTick32();
+			while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+				if (Ticks::Exceeded(System::GetTick32(), stopStart, timeout)) {
+					return ResultStatus::timeout;
+				}
+			}
+			groupStopped = true;
+		}
+
+		LL_ADC_Disable(adcHandle);
+		uint32 disableStart = System::GetTick32();
+		while (LL_ADC_IsEnabled(adcHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), disableStart, timeout)) {
+				return ResultStatus::timeout;
+			}
+		}
+
+		adcHandle->CFGR1 = (adcHandle->CFGR1 & ~mask) | bits;
+
+		LL_ADC_Enable(adcHandle);
+		System::DelayUs(stabilizationTime);
+		if (!LL_ADC_IsEnabled(adcHandle)) {
+			return ResultStatus::notAvailable;
+		}
+		return ResultStatus::ok;
+	}
+
+
+
+	// The reads and AbortRegular write the request without resuming anything: a read starts its own conversion.
+	ResultStatus WriteConfigurationRegisterBits(uint32 mask, uint32 bits) {
+		bool groupStopped = false;
+		return WriteConfigurationRegisterBits(mask, bits, groupStopped);
+	}
+
+
+
+	// Writes the watchdog 1 bits of CFGR1. A regular group that the write stopped is started again, so the read keeps its state and
+	// its buffer position: the state and the counters are not reset here. The conversions during the gap are lost. If the write fails
+	// after the group was stopped, the group is not running any more, so the read is abandoned and the state becomes ready.
+	ResultStatus WriteWatchdogOneBits(uint32 bits) {
+		bool groupStopped = false;
+		ResultStatus writeStatus = WriteConfigurationRegisterBits(watchdogOneMask, bits, groupStopped);
+		if (writeStatus != ResultStatus::ok) {
+			if (groupStopped) {
+				state = ResultStatus::ready;
+			}
+			return writeStatus;
+		}
+
+		if (groupStopped) {
+			LL_ADC_REG_StartConversion(adcHandle);
+		}
+		return ResultStatus::ok;
+	}
+
+
+
+#if defined(VHAL_STM32_G0_DMA)
+	// The DMA must serve this ADC and move the regular data the way the ADC reads it. The G0 has one ADC, whose DMAMUX request is
+	// ADC1 (RM0444 section 11.3, Table 55). The DMA moves peripheral to memory from the fixed data register address (section
+	// 15.5.5), so its address mode is FixedToIncrementing. Its item is one sample: a byte at 6 and 8 bits, a halfword at 10 and
+	// 12 bits. A byte read of the left-aligned register would take the wrong bits, so 6 and 8 bits with left alignment are
+	// refused. Every refusal is invalidParameter.
 	ResultStatus CheckDma() {
+		if (adcHandle != ADC1) {
+			return ResultStatus::invalidParameter;
+		}
+
 		if (GetResolutionByte() == 1 && parameters.dataAlignment == DataAlignment::Left) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (dma->GetParameters().addressMode != ADMA::AddressMode::FixedToIncrementing) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -715,6 +845,7 @@ private:
 			width
 		);
 	}
+#endif
 
 
 	constexpr uint32 CastResolution() const {

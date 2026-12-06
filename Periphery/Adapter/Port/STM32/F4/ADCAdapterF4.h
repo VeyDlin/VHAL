@@ -2,13 +2,21 @@
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
+#include <cstdint>
 #include <span>
+#if defined(VHAL_STM32_F4_DMA)
+	#include "DMAAdapterF4.h"
+#endif
 
 
 using AADC = class ADCAdapterF4;
 
 
+#if defined(VHAL_STM32_F4_DMA)
+class ADCAdapterF4: public ADCAdapter<ADC_TypeDef, ADMA> {
+#else
 class ADCAdapterF4: public ADCAdapter<ADC_TypeDef> {
+#endif
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 tempSensorStabilizationTime = 3;
@@ -52,6 +60,31 @@ public:
 	}
 
 
+#if defined(VHAL_STM32_F4_DMA)
+	// The DMA of the regular group. Its transfer-complete handler ends the read as the end of the sequence does in the interrupt
+	// path. A normal transfer is complete at its last request, and with DDS cleared no request follows it, which avoids an overrun
+	// (RM0090 13.8.1). The overrun interrupt is turned off there, as the interrupt path does at the end of a single read. A circular
+	// transfer keeps the interrupt, since its buffer must be kept up with. A DMA error ends the read with Overrun: the data did not
+	// reach memory.
+	virtual void SetDMA(ADMA *dmaAdapter) override {
+		dma = dmaAdapter;
+		if (dma != nullptr) {
+			dma->SetOnTransferComplete([this]() {
+				if (!dma->GetParameters().circularMode) {
+					LL_ADC_DisableIT_OVR(adcHandle);
+				}
+				state = ResultStatus::ready;
+				CallInterrupt(Irq::Conversion);
+			});
+			dma->SetOnError([this]() {
+				state = ResultStatus::ready;
+				CallError(Error::Overrun);
+			});
+		}
+	}
+#endif
+
+
 	virtual inline void IrqHandler() override {
 		ConversionInterrupt();
 		InjectedInterrupt();
@@ -61,6 +94,12 @@ public:
 
 
 	virtual void AbortRegular() override {
+#if defined(VHAL_STM32_F4_DMA)
+		if (dma != nullptr) {
+			dma->Stop();
+			adcHandle->CR2 &= ~ADC_CR2_DMA;
+		}
+#endif
 		LL_ADC_DisableIT_EOCS(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -551,6 +590,9 @@ protected:
 
 
 
+	// With VHAL_STM32_F4_DMA defined and a DMA set, the DMA reads the regular data register into the buffer, and the conversion ends
+	// with its last request.
+	// The DMA is checked before the ADC is enabled or any register is written, so a refusal starts nothing.
 	virtual ResultStatus ReadByteArrayAsync(uint8 *buffer, uint16 size) override {
 		// A size below one result would make dataNeed zero, and the first conversion would then write past the buffer.
 		if (size / GetResolutionByte() == 0) {
@@ -560,6 +602,15 @@ protected:
 		if (state != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
+
+#if defined(VHAL_STM32_F4_DMA)
+		if (dma != nullptr) {
+			ResultStatus dmaStatus = CheckDma();
+			if (dmaStatus != ResultStatus::ok) {
+				return dmaStatus;
+			}
+		}
+#endif
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
@@ -579,6 +630,41 @@ protected:
 
 		LL_ADC_ClearFlag_EOCS(adcHandle);
 		LL_ADC_ClearFlag_OVR(adcHandle);
+
+#if defined(VHAL_STM32_F4_DMA)
+		if (dma != nullptr) {
+			// The count is in bytes. The stream divides it by its item width, which CheckDma() matched to the resolution, so a 6 or
+			// 8-bit result fills one byte.
+			uint32 adcDataAddr = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
+			uint32 dmaBytes = static_cast<uint32>(dataNeed) * GetResolutionByte();
+			ResultStatus dmaStatus = dma->Start(reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddr)), buffer, dmaBytes);
+			if (dmaStatus != ResultStatus::ok) {
+				state = ResultStatus::ready;
+				return dmaStatus;
+			}
+
+			// DDS follows the DMA's circular mode (RM0090 13.13.3, RM0383 11.12.3). The DMA bit is written 0 and then 1 at each
+			// start: with DDS cleared the hardware leaves it set after the last transfer, so a new transfer needs the write (RM0090
+			// 13.8.1, RM0383 11.8.1).
+			if (dma->GetParameters().circularMode) {
+				adcHandle->CR2 |= ADC_CR2_DDS;
+			} else {
+				adcHandle->CR2 &= ~ADC_CR2_DDS;
+			}
+			adcHandle->CR2 &= ~ADC_CR2_DMA;
+			adcHandle->CR2 |= ADC_CR2_DMA;
+
+			// The end-of-conversion interrupt stays off: the DMA takes the results. An overrun is reported in DMA mode too.
+			LL_ADC_DisableIT_EOCS(adcHandle);
+			LL_ADC_EnableIT_OVR(adcHandle);
+
+			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+				LL_ADC_REG_StartConversionSWStart(adcHandle);
+			}
+
+			return ResultStatus::ok;
+		}
+#endif
 
 		LL_ADC_EnableIT_EOCS(adcHandle);
 		LL_ADC_EnableIT_OVR(adcHandle);
@@ -654,6 +740,71 @@ private:
 
 		return ResultStatus::ok;
 	}
+
+
+
+#if defined(VHAL_STM32_F4_DMA)
+	// The request of this instance and the two DMA2 streams that carry it (RM0090 Table 44): ADC1 on channel 0 of streams 0 and 4,
+	// ADC2 on channel 1 of streams 2 and 3, ADC3 on channel 2 of streams 0 and 1. RM0383 Table 28 (F411) lists ADC1 alone, so the
+	// instances the device header does not define have no route.
+	bool DmaRouteOf(uint32 &request, uint32 &firstStream, uint32 &secondStream) const {
+		if (adcHandle == ADC1) {
+			request = ADMA::Peripheral::Channel0.Get();
+			firstStream = 0;
+			secondStream = 4;
+			return true;
+		}
+
+	#if defined(ADC2)
+		if (adcHandle == ADC2) {
+			request = ADMA::Peripheral::Channel1.Get();
+			firstStream = 2;
+			secondStream = 3;
+			return true;
+		}
+	#endif
+
+	#if defined(ADC3)
+		if (adcHandle == ADC3) {
+			request = ADMA::Peripheral::Channel2.Get();
+			firstStream = 0;
+			secondStream = 1;
+			return true;
+		}
+	#endif
+
+		return false;
+	}
+
+
+
+	// The DMA must be one of the streams of this instance, on its request, from the peripheral to memory, with the peripheral
+	// address fixed, and with one item per sample: a byte at 6 and 8 bits, a halfword at 10 and 12 bits. A byte read of the
+	// left-aligned register takes the wrong bits, so 6 and 8 bits with left alignment are refused.
+	ResultStatus CheckDma() {
+		uint32 request = 0;
+		uint32 firstStream = 0;
+		uint32 secondStream = 0;
+		if (!DmaRouteOf(request, firstStream, secondStream)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!dma->IsStream(DMA2, firstStream) && !dma->IsStream(DMA2, secondStream)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (GetResolutionByte() == 1 && parameters.dataAlignment == DataAlignment::Left) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (dma->GetParameters().addressMode != ADMA::AddressMode::FixedToIncrementing) {
+			return ResultStatus::invalidParameter;
+		}
+
+		ADMA::DataWidth width = (GetResolutionByte() == 1) ? ADMA::DataWidth::B8 : ADMA::DataWidth::B16;
+		return dma->CheckPeripheral(request, ADMA::Direction::PeripheralToMemory, width);
+	}
+#endif
 
 
 

@@ -48,6 +48,14 @@ The first use enables the ADC and waits for `tSTAB`. The blocking read returns `
 
 The asynchronous read has the same size rule: a size below one result returns `invalidParameter`, and the conversion is not started. A buffer of one byte is refused, since one result takes two bytes. The end-of-conversion interrupt takes each result into the buffer, and calls `onInterrupt(Irq::Conversion, 0)` when the buffer is full.
 
+### Regular group by DMA
+
+The DMA path exists only with `#define VHAL_STM32_F1_DMA`. Without it the adapter has no `SetDMA()` override and no DMA code, and the interrupt read is the only asynchronous read.
+
+With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` reads the regular data register into the buffer with the DMA, and the end-of-conversion interrupt stays off. The DMA is checked first. `ADC1` takes the request of DMA1 channel 1, and `ADC3` the request of DMA2 channel 5 (RM0008 13.3.7, Tables 78 and 79). `ADC2` has no DMA request (RM0008 11.8), so a DMA set on it returns `notSupported`. The DMA must move peripheral-to-memory with a fixed peripheral address, and its item is a halfword.
+
+The F1 has no DDS bit and no overrun flag (RM0008 11.12.1 and 11.12.3). The request is CR2.DMA, set at each start, and a normal DMA clears it at its transfer complete, so the next start begins clean; a circular DMA keeps it. A complete transfer calls `onInterrupt(Irq::Conversion, 0)` once. A DMA error calls `onError(Error::Overrun)`, because the data did not reach memory. `AbortRegular()` stops the DMA and clears CR2.DMA.
+
 ### Injected group
 
 `ConfigInjectedGroup(parameters, group)` sets the trigger and the continuous mode, then the channels. `ConfigInjectedGroup(list)` keeps the default parameters, which are a software trigger and a single conversion. A group takes up to 4 channels; a fifth is refused with `invalidParameter`.
@@ -90,9 +98,9 @@ The F1 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 ## Not supported
 
 - Dual ADC mode: the adapter never sets DUALMOD (RM0008 11.9), so `ADC1` and `ADC2` each work alone. The dual modes are not configured.
-- DMA: the asynchronous and blocking reads are interrupt-driven or polled, one result at a time. `SetDMA()` stores the handle, and nothing uses it. The ADC DMA request of RM0008 11.8 is not driven by the adapter.
+- DMA of the blocking read: `ReadArray<T>()` is polled, one result at a time. The DMA path is the asynchronous regular read only (see Regular group by DMA).
 - ADC3: its external trigger sources are RM0008 Table 69, which the adapter does not map. The constructor takes `ADC1` or `ADC2`.
-- Overrun: the F1 has no overrun flag, so the adapter never calls `onError(Error::Overrun)`.
+- Overrun: the F1 has no overrun flag, so the interrupt path never calls `onError(Error::Overrun)`. Only a DMA error reports it (see Regular group by DMA).
 - Sampling event: `SetSamplingEvent()` returns `notSupported`. The F1 has no end-of-sampling flag or interrupt (RM0008 11.11 and 11.12.1). `AbortSampling()` does nothing.
 - Configuration-ready interrupt: `AbortConfigurationReady()` does nothing.
 - Common sampling: `ConfigCommonSampling()` is not implemented (see the TODO in `ADCAdapter.h`).

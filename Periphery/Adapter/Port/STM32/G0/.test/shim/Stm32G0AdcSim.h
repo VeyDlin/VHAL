@@ -1,54 +1,15 @@
 #pragma once
-// Register model of the G0 ADC and DMA for the host tests. It has the LL names that ADCAdapterG0.h and DMAAdapterG0.h reach. The
-// analog watchdog and the end-of-sampling interrupt are modelled by their RM0444 bits (ISR, IER, CFGR1, AWDxTR, AWDxCR), which the
-// tests read and write. Every other LL name is a no-op or zero, because no test path under test reads it. The clock comes from the
-// F4 host shim, which the test build puts on its include path.
+// Register model of the G0 ADC for the host tests. It has the LL names that ADCAdapterG0.h reaches. The DMA model is Stm32G0DmaSim.h,
+// which this header includes, because ADCAdapterG0.h includes DMAAdapterG0.h. The analog watchdog, the end-of-sampling and overrun
+// interrupts, the regular DMA request (CFGR1 DMAEN and DMACFG, RM0444 section 15.12.4), the end-of-conversion interrupt (IER EOCIE,
+// section 15.12.2), the conversion commands (CR ADSTART, ADSTP, ADDIS and ADEN, sections 15.12.3 and 15.3.4) and the data register
+// are modelled by their RM0444 bits, which the tests read and write. Every other LL name is a no-op or zero, because no test path
+// under test reads it. The clock comes from the F4 host shim, which the test build puts on its include path.
 #include <System/System.h>
 #include <SimTick.h>
+#include <cstdint>
 #include <vector>
-
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
-
-
-// The register fields the adapter touches. The names follow the CMSIS G0 ADC structure.
-struct ADC_TypeDef {
-	uint32 ISR = 0;
-	uint32 IER = 0;
-	uint32 CR = 0;
-	uint32 CFGR1 = 0;
-	uint32 CFGR2 = 0;
-	uint32 AWD1TR = 0;
-	uint32 AWD2TR = 0;
-	uint32 AWD3TR = 0;
-	uint32 AWD2CR = 0;
-	uint32 AWD3CR = 0;
-	uint32 DR = 0;
-};
-
-
-struct ADC_Common_TypeDef {
-	uint32 CCR = 0;
-};
-
-
-struct DMA_TypeDef {
-	uint32 ISR = 0;
-	uint32 IFCR = 0;
-};
-
-
-inline DMA_TypeDef dmaModelDma1;
-#define DMA1 (&dmaModelDma1)
-
-// The channel reset that the DMA adapter header names. The ADC tests do not reset a channel, so it does nothing here.
-inline ErrorStatus LL_DMA_DeInit(DMA_TypeDef *, uint32) {
-	return SUCCESS;
-}
-#define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
+#include "Stm32G0DmaSim.h"
 
 
 // Register bits (RM0444 sections 15.12.x). The watchdog 1 channel selection is AWD1CH in CFGR1, and the watchdogs 2 and 3 take a
@@ -58,20 +19,129 @@ inline ErrorStatus LL_DMA_DeInit(DMA_TypeDef *, uint32) {
 #define ADC_ISR_AWD1     (1U << 7)
 #define ADC_ISR_AWD2     (1U << 8)
 #define ADC_ISR_AWD3     (1U << 9)
+#define ADC_IER_EOCIE    (1U << 2)
 #define ADC_IER_EOSMPIE  (1U << 1)
 #define ADC_IER_OVRIE    (1U << 4)
 #define ADC_IER_AWD1IE   (1U << 7)
 #define ADC_IER_AWD2IE   (1U << 8)
 #define ADC_IER_AWD3IE   (1U << 9)
+#define ADC_CFGR1_DMAEN   (1U << 0)
+#define ADC_CFGR1_DMACFG  (1U << 1)
 #define ADC_CFGR1_AWD1SGL (1U << 22)
 #define ADC_CFGR1_AWD1EN  (1U << 23)
 #define ADC_CFGR1_AWD1CH  (0x1FU << 26)
 #define ADC_CFGR1_AWD1CH_Pos 26U
+#define ADC_CFGR1_CONT    (1U << 13)
 #define ADC_CFGR1_EXTEN_0    (1U << 10)
 #define ADC_CFGR1_EXTEN_Msk  (3U << 10)
 #define LL_ADC_REG_TRIG_EXT_RISING (ADC_CFGR1_EXTEN_0)
 #define ADC_CR_ADEN          (1U << 0)
+#define ADC_CR_ADDIS         (1U << 1)
 #define ADC_CR_ADSTART       (1U << 2)
+#define ADC_CR_ADSTP         (1U << 4)
+
+
+// CFGR1 (RM0444 section 15.12.4): the software may program it only while ADEN is cleared, and the hardware ignores a write made while
+// ADEN is set. The register reads its enable from the CR of the same ADC_TypeDef, so a write through any path is dropped while the
+// ADC is enabled. Only the value is copied on a copy, and the owner links the enable again.
+struct Cfgr1Register {
+	uint32 value = 0;
+	const uint32 *control = nullptr;
+
+	Cfgr1Register() = default;
+
+	Cfgr1Register(const Cfgr1Register &other): value(other.value) { }
+
+	Cfgr1Register &operator=(const Cfgr1Register &other) {
+		value = other.value;
+		return *this;
+	}
+
+	Cfgr1Register &operator=(uint32 newValue) {
+		if (control == nullptr || (*control & ADC_CR_ADEN) == 0U) {
+			value = newValue;
+		}
+		return *this;
+	}
+
+	Cfgr1Register &operator&=(uint32 mask) {
+		return *this = (value & mask);
+	}
+
+	Cfgr1Register &operator|=(uint32 bits) {
+		return *this = (value | bits);
+	}
+
+	operator uint32() const {
+		return value;
+	}
+};
+
+
+// The register fields the adapter touches. The names follow the CMSIS G0 ADC structure.
+struct ADC_TypeDef {
+	uint32 ISR = 0;
+	uint32 IER = 0;
+	uint32 CR = 0;
+	Cfgr1Register CFGR1;
+	uint32 CFGR2 = 0;
+	uint32 AWD1TR = 0;
+	uint32 AWD2TR = 0;
+	uint32 AWD3TR = 0;
+	uint32 AWD2CR = 0;
+	uint32 AWD3CR = 0;
+	uint32 DR = 0;
+
+	ADC_TypeDef() {
+		Link();
+	}
+
+	ADC_TypeDef(const ADC_TypeDef &other) {
+		Assign(other);
+		Link();
+	}
+
+	ADC_TypeDef &operator=(const ADC_TypeDef &other) {
+		Assign(other);
+		return *this;
+	}
+
+private:
+	void Link() {
+		CFGR1.control = &CR;
+	}
+
+	void Assign(const ADC_TypeDef &other) {
+		ISR = other.ISR;
+		IER = other.IER;
+		CR = other.CR;
+		CFGR1 = other.CFGR1;
+		CFGR2 = other.CFGR2;
+		AWD1TR = other.AWD1TR;
+		AWD2TR = other.AWD2TR;
+		AWD3TR = other.AWD3TR;
+		AWD2CR = other.AWD2CR;
+		AWD3CR = other.AWD3CR;
+		DR = other.DR;
+	}
+};
+
+
+struct ADC_Common_TypeDef {
+	uint32 CCR = 0;
+};
+
+
+// The ADC of the device. The G0 has one ADC, and the DMA path refuses any other pointer.
+inline ADC_TypeDef simAdc1;
+#define ADC1 (&simAdc1)
+#define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
+
+
+// Whether a stop (ADSTP) and a disable (ADDIS) complete, as the hardware completes them. A test sets one to false to see the wait for
+// its end run out the timeout.
+inline bool simStopCompletes = true;
+inline bool simDisableCompletes = true;
 
 
 struct LL_ADC_InitTypeDef {
@@ -97,7 +167,9 @@ struct LL_ADC_REG_InitTypeDef {
 };
 
 
-// LL constants. The channel constants are the channel numbers; the others are zero, since no test path reads them.
+// LL constants. The channel constants are the channel numbers; the others are zero, since no test path reads them. The regular DMA
+// request modes are the CFGR1 bits (RM0444 section 15.12.4): one shot is DMAEN alone, circular is DMAEN with DMACFG. The continuous
+// mode is CONT, and the single mode is CONT cleared.
 #define LL_ADC_CHANNEL_0                               0U
 #define LL_ADC_CHANNEL_1                               1U
 #define LL_ADC_CHANNEL_2                               2U
@@ -126,10 +198,11 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_DMA_REG_REGULAR_DATA                    0U
 #define LL_ADC_LP_MODE_NONE                            0U
 #define LL_ADC_OVS_DISABLE                             0U
-#define LL_ADC_REG_CONV_CONTINUOUS                     0U
+#define LL_ADC_REG_CONV_CONTINUOUS                     ADC_CFGR1_CONT
 #define LL_ADC_REG_CONV_SINGLE                         0U
 #define LL_ADC_REG_DMA_TRANSFER_NONE                   0U
-#define LL_ADC_REG_DMA_TRANSFER_UNLIMITED              0U
+#define LL_ADC_REG_DMA_TRANSFER_LIMITED                ADC_CFGR1_DMAEN
+#define LL_ADC_REG_DMA_TRANSFER_UNLIMITED              (ADC_CFGR1_DMACFG | ADC_CFGR1_DMAEN)
 #define LL_ADC_REG_OVR_DATA_PRESERVED                  0U
 #define LL_ADC_REG_RANK_1                              0U
 #define LL_ADC_REG_RANK_2                              0U
@@ -171,103 +244,8 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_SAMPLINGTIME_7CYCLES_5                  0U
 #define LL_ADC_SAMPLINGTIME_COMMON_1                   0U
 #define LL_ADC_SAMPLINGTIME_COMMON_2                   0U
-#define LL_DMAMUX_REQ_ADC1                             0U
-#define LL_DMAMUX_REQ_AES_IN                           0U
-#define LL_DMAMUX_REQ_AES_OUT                          0U
-#define LL_DMAMUX_REQ_DAC1_CH1                         0U
-#define LL_DMAMUX_REQ_DAC1_CH2                         0U
-#define LL_DMAMUX_REQ_GENERATOR0                       0U
-#define LL_DMAMUX_REQ_GENERATOR1                       0U
-#define LL_DMAMUX_REQ_GENERATOR2                       0U
-#define LL_DMAMUX_REQ_GENERATOR3                       0U
-#define LL_DMAMUX_REQ_I2C1_RX                          0U
-#define LL_DMAMUX_REQ_I2C1_TX                          0U
-#define LL_DMAMUX_REQ_I2C2_RX                          0U
-#define LL_DMAMUX_REQ_I2C2_TX                          0U
-#define LL_DMAMUX_REQ_I2C3_RX                          0U
-#define LL_DMAMUX_REQ_I2C3_TX                          0U
-#define LL_DMAMUX_REQ_LPUART1_RX                       0U
-#define LL_DMAMUX_REQ_LPUART1_TX                       0U
-#define LL_DMAMUX_REQ_LPUART2_RX                       0U
-#define LL_DMAMUX_REQ_LPUART2_TX                       0U
-#define LL_DMAMUX_REQ_MEM2MEM                          0U
-#define LL_DMAMUX_REQ_SPI1_RX                          0U
-#define LL_DMAMUX_REQ_SPI1_TX                          0U
-#define LL_DMAMUX_REQ_SPI2_RX                          0U
-#define LL_DMAMUX_REQ_SPI2_TX                          0U
-#define LL_DMAMUX_REQ_SPI3_RX                          0U
-#define LL_DMAMUX_REQ_SPI3_TX                          0U
-#define LL_DMAMUX_REQ_TIM15_CH1                        0U
-#define LL_DMAMUX_REQ_TIM15_CH2                        0U
-#define LL_DMAMUX_REQ_TIM15_TRIG_COM                   0U
-#define LL_DMAMUX_REQ_TIM15_UP                         0U
-#define LL_DMAMUX_REQ_TIM16_CH1                        0U
-#define LL_DMAMUX_REQ_TIM16_COM                        0U
-#define LL_DMAMUX_REQ_TIM16_UP                         0U
-#define LL_DMAMUX_REQ_TIM17_CH1                        0U
-#define LL_DMAMUX_REQ_TIM17_COM                        0U
-#define LL_DMAMUX_REQ_TIM17_UP                         0U
-#define LL_DMAMUX_REQ_TIM1_CH1                         0U
-#define LL_DMAMUX_REQ_TIM1_CH2                         0U
-#define LL_DMAMUX_REQ_TIM1_CH3                         0U
-#define LL_DMAMUX_REQ_TIM1_CH4                         0U
-#define LL_DMAMUX_REQ_TIM1_TRIG_COM                    0U
-#define LL_DMAMUX_REQ_TIM1_UP                          0U
-#define LL_DMAMUX_REQ_TIM2_CH1                         0U
-#define LL_DMAMUX_REQ_TIM2_CH2                         0U
-#define LL_DMAMUX_REQ_TIM2_CH3                         0U
-#define LL_DMAMUX_REQ_TIM2_CH4                         0U
-#define LL_DMAMUX_REQ_TIM2_TRIG                        0U
-#define LL_DMAMUX_REQ_TIM2_UP                          0U
-#define LL_DMAMUX_REQ_TIM3_CH1                         0U
-#define LL_DMAMUX_REQ_TIM3_CH2                         0U
-#define LL_DMAMUX_REQ_TIM3_CH3                         0U
-#define LL_DMAMUX_REQ_TIM3_CH4                         0U
-#define LL_DMAMUX_REQ_TIM3_TRIG                        0U
-#define LL_DMAMUX_REQ_TIM3_UP                          0U
-#define LL_DMAMUX_REQ_TIM4_CH1                         0U
-#define LL_DMAMUX_REQ_TIM4_CH2                         0U
-#define LL_DMAMUX_REQ_TIM4_CH3                         0U
-#define LL_DMAMUX_REQ_TIM4_CH4                         0U
-#define LL_DMAMUX_REQ_TIM4_TRIG                        0U
-#define LL_DMAMUX_REQ_TIM4_UP                          0U
-#define LL_DMAMUX_REQ_TIM6_UP                          0U
-#define LL_DMAMUX_REQ_TIM7_UP                          0U
-#define LL_DMAMUX_REQ_UCPD1_RX                         0U
-#define LL_DMAMUX_REQ_UCPD1_TX                         0U
-#define LL_DMAMUX_REQ_UCPD2_RX                         0U
-#define LL_DMAMUX_REQ_UCPD2_TX                         0U
-#define LL_DMAMUX_REQ_USART1_RX                        0U
-#define LL_DMAMUX_REQ_USART1_TX                        0U
-#define LL_DMAMUX_REQ_USART2_RX                        0U
-#define LL_DMAMUX_REQ_USART2_TX                        0U
-#define LL_DMAMUX_REQ_USART3_RX                        0U
-#define LL_DMAMUX_REQ_USART3_TX                        0U
-#define LL_DMAMUX_REQ_USART4_RX                        0U
-#define LL_DMAMUX_REQ_USART4_TX                        0U
-#define LL_DMAMUX_REQ_USART5_RX                        0U
-#define LL_DMAMUX_REQ_USART5_TX                        0U
-#define LL_DMAMUX_REQ_USART6_RX                        0U
-#define LL_DMAMUX_REQ_USART6_TX                        0U
-#define LL_DMA_CHANNEL_1                               0U
-#define LL_DMA_DIRECTION_MEMORY_TO_MEMORY              0U
-#define LL_DMA_DIRECTION_MEMORY_TO_PERIPH              0U
-#define LL_DMA_DIRECTION_PERIPH_TO_MEMORY              0U
-#define LL_DMA_MDATAALIGN_BYTE                         0U
-#define LL_DMA_MDATAALIGN_HALFWORD                     0U
-#define LL_DMA_MDATAALIGN_WORD                         0U
-#define LL_DMA_MEMORY_INCREMENT                        0U
-#define LL_DMA_MODE_CIRCULAR                           0U
-#define LL_DMA_MODE_NORMAL                             0U
-#define LL_DMA_PDATAALIGN_BYTE                         0U
-#define LL_DMA_PDATAALIGN_HALFWORD                     0U
-#define LL_DMA_PDATAALIGN_WORD                         0U
-#define LL_DMA_PERIPH_INCREMENT                        0U
-#define LL_DMA_PERIPH_NOINCREMENT                      0U
-#define LL_DMA_PRIORITY_HIGH                           0U
-#define LL_DMA_PRIORITY_LOW                            0U
-#define LL_DMA_PRIORITY_MEDIUM                         0U
-#define LL_DMA_PRIORITY_VERYHIGH                       0U
+
+
 // LL functions. The analog watchdog and end-of-sampling functions below act on the registers; the others do nothing.
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
 
@@ -279,16 +257,78 @@ inline ErrorStatus LL_ADC_DeInit(ADC_TypeDef *adc) {
 	return SUCCESS;
 }
 inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
-inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *, LL_ADC_REG_InitTypeDef *) { return SUCCESS; }
-inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) { return (adc->CR & ADC_CR_ADEN) != 0; }
+
+// The continuous mode is written to CFGR1 with the DMA request, as the vendor does (the write is dropped while ADEN is set).
+inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *adc, LL_ADC_REG_InitTypeDef *init) {
+	adc->CFGR1 = (adc->CFGR1 & ~(ADC_CFGR1_CONT | ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG)) | init->ContinuousMode | init->DMATransfer;
+	return SUCCESS;
+}
+inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->CR & ADC_CR_ADEN) != 0 ? 1U : 0U;
+}
 inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADEN; }
-inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADSTART; }
+
+// ADDIS is ignored while a conversion runs (RM0444 section 15.3.4, step 1). It clears ADEN and itself once the disable completes.
+inline void LL_ADC_Disable(ADC_TypeDef *adc) {
+	if ((adc->CR & ADC_CR_ADSTART) != 0U) {
+		return;
+	}
+	adc->CR |= ADC_CR_ADDIS;
+	if (simDisableCompletes) {
+		adc->CR &= ~(ADC_CR_ADEN | ADC_CR_ADDIS);
+	}
+}
+
+// ADSTP stops a running group and the hardware clears ADSTART and ADSTP once it is done (RM0444 section 15.3.14).
+inline void LL_ADC_REG_StopConversion(ADC_TypeDef *adc) {
+	if ((adc->CR & ADC_CR_ADSTART) == 0U) {
+		return;
+	}
+	if (simStopCompletes) {
+		adc->CR &= ~(ADC_CR_ADSTART | ADC_CR_ADSTP);
+	} else {
+		adc->CR |= ADC_CR_ADSTP;
+	}
+}
+inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->CR & ADC_CR_ADSTART) != 0U ? 1U : 0U;
+}
+
+// The DMA request bits as they stood when the last regular conversion started. A test reads it to see the request of a read.
+inline uint32 simDmaModeAtStart = 0;
+inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
+	adc->CR |= ADC_CR_ADSTART;
+	simDmaModeAtStart = adc->CFGR1 & (ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG);
+}
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR1 & ADC_CFGR1_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
 inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_EXTEN_Msk) | edge; }
-inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
+
+// Reading the data ends a single group: the hardware clears ADSTART at the end of the sequence in single mode (RM0444 section 15.3.12).
+// The model ends the group at its first data read, which is right for the one-channel groups the tests use.
+inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) {
+	if ((adc->CFGR1 & ADC_CFGR1_CONT) == 0U) {
+		adc->CR &= ~ADC_CR_ADSTART;
+	}
+	return static_cast<uint16>(adc->DR);
+}
 inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *) { return 1U; }
-inline uint32 LL_ADC_IsEnabledIT_EOC(ADC_TypeDef *) { return 0; }
+inline uint32 LL_ADC_IsEnabledIT_EOC(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_EOCIE) != 0; }
+inline void LL_ADC_EnableIT_EOC(ADC_TypeDef *adc) { adc->IER |= ADC_IER_EOCIE; }
+inline void LL_ADC_DisableIT_EOC(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_EOCIE; }
 inline void LL_ADC_ClearFlag_EOC(ADC_TypeDef *) { }
+
+// The regular DMA request, written to DMAEN and DMACFG (RM0444 section 15.12.4). NONE clears both.
+inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {
+	adc->CFGR1 = (adc->CFGR1 & ~(ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG)) | transfer;
+}
+inline uint32 LL_ADC_REG_GetDMATransfer(ADC_TypeDef *adc) { return adc->CFGR1 & (ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG); }
+
+// The address the DMA reads the regular data from: the ADC data register (ADC_DR).
+inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *adc, uint32) {
+	return static_cast<uint32>(reinterpret_cast<std::uintptr_t>(&adc->DR));
+}
 
 // The watchdogs. The thresholds of watchdog 1 are AWD1TR, of watchdogs 2 and 3 AWD2TR and AWD3TR (12 bits each, HT in bits
 // 27:16 and LT in bits 11:0).
@@ -328,21 +368,13 @@ template <typename... Args>
 inline void LL_ADC_ClearFlag_EOS(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_ClearFlag_OVR(Args&&...) { }
-inline void LL_ADC_Disable(ADC_TypeDef *adc) { adc->CR &= ~ADC_CR_ADEN; }
-template <typename... Args>
-inline void LL_ADC_DisableIT_EOC(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_DisableIT_EOS(Args&&...) { }
-
-template <typename... Args>
-inline void LL_ADC_EnableIT_EOC(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_EnableIT_EOS(Args&&...) { }
 
 template <typename... Args>
 inline void LL_ADC_EnableInternalRegulator(Args&&...) { }
-template <typename... Args>
-inline void LL_ADC_REG_SetDMATransfer(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_REG_SetSequencerConfigurable(Args&&...) { }
 template <typename... Args>
@@ -361,140 +393,8 @@ template <typename... Args>
 inline void LL_ADC_SetTriggerFrequencyMode(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_StartCalibration(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT1(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT2(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT3(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT4(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT5(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT6(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_HT7(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC1(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC2(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC3(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC4(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC5(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC6(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TC7(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE1(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE2(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE3(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE4(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE5(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE6(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_ClearFlag_TE7(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_DisableChannel(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_DisableIT_HT(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_DisableIT_TC(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_DisableIT_TE(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_EnableChannel(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_EnableIT_HT(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_EnableIT_TC(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_EnableIT_TE(Args&&...) { }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT1(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT2(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT3(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT4(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT5(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT6(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_HT7(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC1(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC2(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC3(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC4(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC5(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC6(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TC7(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE1(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE2(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE3(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE4(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE5(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE6(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsActiveFlag_TE7(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsEnabledChannel(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsEnabledIT_HT(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsEnabledIT_TC(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_DMA_IsEnabledIT_TE(Args&&...) { return 0U; }
-template <typename... Args>
-inline void LL_DMA_SetChannelPriorityLevel(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetDataLength(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetDataTransferDirection(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetMemoryAddress(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetMemoryIncMode(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetMemorySize(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetMode(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetPeriphAddress(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetPeriphIncMode(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetPeriphRequest(Args&&...) { }
-template <typename... Args>
-inline void LL_DMA_SetPeriphSize(Args&&...) { }
 
 // Calls the headers make that no test path reads (the results default to zero).
-template <typename... Args>
-inline uint32 LL_ADC_DMA_GetRegAddr(Args&&...) { return 0U; }
 template <typename... Args>
 inline uint32 LL_ADC_GetCalibrationFactor(Args&&...) { return 0U; }
 template <typename... Args>
@@ -513,8 +413,3 @@ template <typename... Args>
 inline uint32 LL_ADC_IsEnabledIT_CCRDY(Args&&...) { return 0U; }
 template <typename... Args>
 inline uint32 LL_ADC_IsEnabledIT_EOS(Args&&...) { return 0U; }
-
-template <typename... Args>
-inline uint32 LL_ADC_REG_GetDMATransfer(Args&&...) { return 0U; }
-template <typename... Args>
-inline uint32 LL_ADC_REG_IsConversionOngoing(Args&&...) { return 0U; }
