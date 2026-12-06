@@ -72,7 +72,7 @@ A DAC DMA request is made only on an external trigger, and not on a software tri
 
 ## Errata
 
-The sheet in the reference set, ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"), covers the medium-density parts and has no DAC entry, so no DAC erratum is cited here. The errata of the high-density and connectivity-line parts are not in the reference set, so the adapter is not checked against them.
+No DAC erratum is cited here. The three errata sheets have no DAC entry: ES096 Rev 15 (medium density, STM32F101x8/B, F102x8/B, F103x8/B), ES0340 Rev 17 (high density, STM32F101xC/D/E and F103xC/D/E) and ES022 Rev 11 (connectivity line, STM32F105xx and F107xx, the sheet saved as `es0119.txt`). Their tables of contents were checked, and the DAC is not listed in any of them.
 
 ## Size
 

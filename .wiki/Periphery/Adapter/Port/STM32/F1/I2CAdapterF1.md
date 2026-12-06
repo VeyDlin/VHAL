@@ -26,6 +26,8 @@ The errata numbers are the ones of the summary table in ES096 Rev 15 (STM32F101x
 | 2.8.7 Analog filter holds a line low, BUSY stuck | Master mode cannot start after reset | `RecoverBus(scl, sda)` drives SCL and SDA by hand in the order of the erratum (steps 1 to 15), then pulses the software reset. Returns `error` if a line does not follow, and leaves the peripheral disabled. |
 | 2.8.4 Misplaced STOP | After a void message the peripheral cannot send a START | `ResetPeripheral()` pulses SWRST. The application calls it after its own timeout on the START, as the erratum asks. It refuses while a transfer runs. The adapter does not time out on its own. |
 
+The same items have the following numbers in the high-density sheet (ES0340 Rev 17, table of contents) and the connectivity sheet (ES022 Rev 11, saved as `es0119.txt`): 2.8.1 and 2.8.2 are ES0340 2.9.1 and 2.9.2 and ES022 2.8.1 and 2.8.2; 2.8.3 is ES0340 2.9.3 and ES022 2.8.3; 2.8.4 is ES0340 2.9.4 and ES022 2.8.4; 2.8.5 is ES0340 2.9.5 and ES022 2.8.5; 2.8.6 is ES0340 2.9.6 and ES022 2.8.6; 2.8.7 (analog filter) is ES0340 2.9.7 and ES022 2.8.7. The three sheets describe the same items, and the adapter applies the workarounds above to every part.
+
 ## BSP and application duties (not enforced by the adapter)
 
 - 2.8.1 (events handled late) and 2.8.2 (data N-1 read after STOP in master receive): the erratum asks for DMA, or for the I2C interrupts at the highest priority so that the events are served before the next byte. Give the I2C vectors the highest priority.

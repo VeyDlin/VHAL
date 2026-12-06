@@ -71,7 +71,10 @@ The count is set at build time. A build for the high density parts must define `
 
 ## Errata
 
-ES096 has no RTC erratum for the medium density parts (STM32F10xx8 and STM32F10xxB).
+ES096 has no RTC erratum for the medium density parts (STM32F10xx8 and STM32F10xxB). ES0340 Rev 17 and ES022 Rev 11 have no RTC entry either. Two BSP duties from their system sections apply to the clock the RTC runs on:
+
+- LSE startup in harsh environments (ES0340 2.2.6, ES022 2.2.5): the LSE may not start after the first backup-domain power-on in a humid PCB. The board should fit the extra feedback resistor of the erratum (16 to 22 MOhm).
+- LSI stabilization time (ES0340 2.2.12, ES022 2.2.9): LSIRDY can be set while the clock is still out of range, so wait 100 us after it before the LSI is used.
 
 ## Interrupts
 

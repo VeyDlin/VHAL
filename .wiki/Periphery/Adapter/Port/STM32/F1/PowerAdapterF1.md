@@ -57,6 +57,18 @@ PLS field of PWR_CR, RM0008 section 5.4.1:
 - A brown-out flag. A brown-out reset sets PORRSTF, so it reads as `PowerOn`.
 - Stop with a wakeup source on an EXTI line the BSP has not set up. The hardware does not wake on it.
 
+## Errata
+
+The numbers are those of the table of contents of each sheet. ES0340 Rev 17 is the high-density sheet (STM32F101xC/D/E, F103xC/D/E). ES022 Rev 11 is the connectivity-line sheet (STM32F105xx, F107xx), saved in the reference set as `es0119.txt`. Its footer names it ES022. The ES096 entries are listed in the BSP section above.
+
+- Flash read after WFI (ES0340 2.2.1, ES022 2.2.1): keep FLITFEN set in Sleep. The adapter leaves it at its reset value.
+- Debugging Stop with SysTick (ES0340 2.2.3, ES022 2.2.2): with DBG_STOP set, the SysTick interrupt wakes Stop. A debugger session in Stop must disable the SysTick interrupt. The adapter does not touch SysTick.
+- Debugging Stop with WFE entry (ES0340 2.2.4, ES022 2.2.3): not reached. The adapter enters Stop and Sleep with WFI only.
+- Standby with more than one wakeup source (ES0340 2.2.5, ES022 2.2.4): the adapter does the sequence of the erratum in `EnterLowPower(Standby)`.
+- PVD and USB wakeup as events (ES0340 2.2.8): the PVD and USB wakeup lines cannot exit Sleep or Stop when the core waits with WFE. The adapter wakes with WFI and the PVD interrupt, so the erratum does not apply. Do not wait with WFE for the PVD.
+- Watchdog flags in Stop (ES0340 2.8.3, ES022 2.7.5): the IWDG RVU and PVU flags are not cleared if Stop is entered at once after a write to the IWDG. The application waits for both flags to clear before it enters Stop. This adapter does not know the watchdog.
+- LSI stabilization (ES0340 2.2.12, ES022 2.2.9): 100 us after LSIRDY before the LSI is used, as for the RTC.
+
 ## Interrupts
 
 PVD (`PVD_IRQn`) calls `IrqHandler()`, which reports the level through `onVoltageChange`. The callback gets `true` while VDD is below the threshold and `false` when it rises above it.

@@ -26,3 +26,10 @@ The class is a standalone adapter: it has its own copy of the code, and the F4 a
 - The timeout is `4 x 2^PR x (RL + 1) / f` (RM0008, section 19.4 and Table 96). `GetDeadlineMs()` returns it rounded up to whole milliseconds, so it is never below the minimum. At 40 kHz, a 1000 ms minimum gives PR 2 and RL 2499, a 1 ms minimum gives PR 0 and RL 9.
 - The clock is the one the constructor is given. The LSI varies (30 to 60 kHz, RM0008 section 6), so the timeout does too unless the LSI is calibrated.
 - The reset-cause flags are not read by this adapter. The window watchdog is a separate peripheral (WWDG) and has no adapter here.
+
+## Errata
+
+The numbers are those of each sheet's table of contents: ES096 Rev 15 (medium density, the reference set), ES0340 Rev 17 (high density) and ES022 Rev 11 (connectivity line, saved as `es0119.txt`).
+
+- RVU and PVU not cleared at a low APB clock (ES096 2.7.1 and 2.7.2, ES0340 2.8.1 and 2.8.2, ES022 2.7.1 and 2.7.2): a write to the reload or prescaler register sets RVU or PVU, and the hardware clears the flag only when the APB clock is more than twice the IWDG clock. Below that, the flag stays set and the next write to the register never completes. `Start()` polls `LL_IWDG_IsReady()`, which reads the status register, without a bound, so at a low APB clock it does not return. The BSP must keep the APB clock above twice the IWDG clock (above 80 kHz for a 40 kHz LSI). The adapter is given the IWDG clock, not the APB clock, so it cannot check this.
+- RVU and PVU not cleared in Stop (ES096 2.7.3, ES0340 2.8.3, ES022 2.7.5): if Stop is entered right after a write to the watchdog, the flags stay set. The application waits until both flags are clear before it enters Stop (see `PowerAdapterF1.md`).

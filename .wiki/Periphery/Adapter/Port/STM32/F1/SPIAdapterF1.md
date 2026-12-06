@@ -23,3 +23,11 @@ The methods are `SetParameters()`, the blocking and asynchronous writes, reads a
 - Continuous transmit: `SetContinuousAsyncTxMode(true)` returns `notSupported`.
 - CRC. The CRC is not enabled, as on the F4.
 - I2S mode, which is a separate adapter (`I2SAdapterF1`, high density only).
+
+## Errata
+
+The numbers are those of each sheet's table of contents: ES096 Rev 15 (medium density, the reference set), ES0340 Rev 17 (high density, STM32F103xE) and ES022 Rev 11 (connectivity line, saved as `es0119.txt`).
+
+- CRC with the NSS line (ES096 2.10.1, ES0340 2.11.2, ES022 2.10.1) and CRC with a DMA channel shared by another peripheral (ES096 2.10.2, ES0340 2.11.4, ES022 2.10.2): not reached. The adapter never enables CRC (`CRCCalculation` is disabled in `Initialization()`).
+- SPI2 in slave mode, transmit or full duplex, on high-density parts (ES0340 2.11.3, STM32F103xE only): the TXE flag can go high twice before RXNE, so a byte is lost, and with CRC the same. The erratum's workaround is for the master to stop the clock for every transfer, and not to use DMA. The adapter cannot see the master's clock. A BSP on an F103xE that uses SPI2 as a slave for transmit must hold to that workaround. Slave receive without CRC is not affected.
+- SPI3 in I2S slave mode (ES0340 2.11.1): applies to I2S, not to SPI mode. See `I2SAdapterF1.md`.

@@ -37,8 +37,9 @@ The class is a standalone adapter with its own copy of the code. The F4 and G0 a
 
 ## Errata
 
-- ES096 section 2.4.1: clearing the global flag GIF of an active channel can make its automatic disable fail and omit the TEIF flag. The port never writes CGIF. It clears TCIF, HTIF and TEIF by their own bits, and disables the channel itself when a transfer error is seen.
-- ES096 section 2.4.2: the DMA registers must be accessed as aligned 32-bit words. The port uses the LL functions and 32-bit register writes only.
+- ES096 section 2.4.1, ES0340 2.4.1 and ES022 2.4.1: clearing the global flag GIF of an active channel can make its automatic disable fail and omit the TEIF flag. The port never writes CGIF. It clears TCIF, HTIF and TEIF by their own bits, and disables the channel itself when a transfer error is seen.
+- ES096 section 2.4.2, ES0340 2.4.2 and ES022 2.4.2: the DMA registers must be accessed as aligned 32-bit words. The port uses the LL functions and 32-bit register writes only.
+- ES0340 2.11.4 and ES022 2.10.2 (SPI CRC corrupted when another peripheral on the same DMA channel runs a transfer near its end): the adapter has no CRC, so the SPI case is not reached. The peripherals that share a channel are those of RM0008's request table, so a BSP that uses CRC on SPI with DMA must check that table for its channel.
 
 ## Interrupts
 
