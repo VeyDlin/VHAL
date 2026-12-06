@@ -535,10 +535,96 @@ void TestAbortWatchDogLeavesOverrunInterrupt() {
 }
 
 
+// The external regular trigger (RM0383 11.6, EXTEN bits 29:28): an asynchronous read with one arms the rising edge, which is the only
+// edge the adapter has, and the event then completes the read. The end of the group clears EXTEN, so no later event converts.
+void TestAsyncExternalTriggerReadArmsRisingEdgeAndEventCompletes() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	uint8 buffer[2] = { 0, 0 };
+	int conversionCalls = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq, uint8) {
+		conversionCalls++;
+	});
+
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == LL_ADC_REG_TRIG_EXT_RISING);
+	EXPECT(conversionCalls == 0);
+
+	EXPECT(SimRegularTriggerEvent(&regs, 0x456U));
+	adapter.IrqHandler();
+
+	EXPECT(conversionCalls == 1);
+	EXPECT(buffer[0] == 0x56);
+	EXPECT(buffer[1] == 0x04);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+	EXPECT(!SimRegularTriggerEvent(&regs, 0x789U));
+}
+
+
+// AbortRegular clears the EXTEN that the read armed, so an event after the abort converts nothing.
+void TestAbortRegularClearsExternalTrigger() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == LL_ADC_REG_TRIG_EXT_RISING);
+
+	adapter.AbortRegular();
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+	EXPECT(!SimRegularTriggerEvent(&regs, 0x456U));
+}
+
+
+// A blocking read with an external trigger is armed while it waits, a trigger event during the wait completes it, and EXTEN is clear
+// once the read returns.
+void TestBlockingExternalTriggerReadCompletesOnEventAndDisarms() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	simExternalEventAfterFlagReads = 3;
+	simExternalEventValue = 0x0ABCU;
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT(buffer[0] == 0xBC);
+	EXPECT(buffer[1] == 0x0A);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+}
+
+
+// A blocking read with an external trigger that gets no event ends by its timeout, and it still clears EXTEN.
+void TestBlockingExternalTriggerReadDisarmsAfterTimeout() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+	adapter.SetTimeout(2);
+
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::timeout);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestAsyncExternalTriggerReadArmsRisingEdgeAndEventCompletes();
+	TestAbortRegularClearsExternalTrigger();
+	TestBlockingExternalTriggerReadCompletesOnEventAndDisarms();
+	TestBlockingExternalTriggerReadDisarmsAfterTimeout();
 	TestBlockingReadRefusesSizeBelowOneResult();
 	TestAsyncReadRefusesSizeBelowOneResult();
 	TestBlockingReadTimesOutWhenConversionNeverEnds();
