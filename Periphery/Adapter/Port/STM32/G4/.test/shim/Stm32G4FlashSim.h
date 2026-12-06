@@ -54,6 +54,8 @@ inline uint32_t FakeFlashSizeRegister = 0;
 #define FLASH_ACR_DCEN (1UL << 10)
 #define FLASH_ACR_ICRST (1UL << 11)
 #define FLASH_ACR_DCRST (1UL << 12)
+#define FLASH_ACR_LATENCY (0xFU)
+#define FLASH_ACR_LATENCY_4WS (0x00000004U)
 
 #define FLASH_SR_EOP (1UL << 0)
 #define FLASH_SR_OPERR (1UL << 1)
@@ -69,6 +71,8 @@ inline uint32_t FakeFlashSizeRegister = 0;
 #define FLASH_SR_BSY (1UL << 16)
 
 #define FLASH_CR_PG (1UL << 0)
+#define FLASH_CR_EOPIE (1U << 24)
+#define FLASH_CR_ERRIE (1U << 25)
 #define FLASH_CR_PER (1UL << 1)
 #define FLASH_CR_MER1 (1UL << 2)
 #define FLASH_CR_PNB_Pos 3
