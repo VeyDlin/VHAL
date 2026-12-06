@@ -137,6 +137,10 @@ if (voltage.IsOk()) {
 }
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` stops a running conversion, clears the start bit (`ADC_CTRL` bit 8) and the enable bit (`ADC_CTRL` bit 0), clears the end-of-conversion and overrun interrupt enables (`ADC_IER`), and clears the pending flags. The device header names no reset bit for this block, so the other registers keep the values `Initialization()` wrote. The clock gate (`APB_CLKEN` bit 13) stays on, because the BSP owns the clock and does it in `afterPeripheryDeinitialization`. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## BSP Configuration Example
 
 ```cpp

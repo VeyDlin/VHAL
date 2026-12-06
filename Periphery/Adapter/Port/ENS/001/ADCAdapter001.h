@@ -30,6 +30,38 @@ public:
 	ADCAdapter001(CMSDK_ADC_TypeDef *adc, uint8 clkDiv = 0):ADCAdapter(adc), clockDivider(clkDiv) { }
 
 
+	virtual ~ADCAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Stops the converter: the conversion and the enable bits, and the interrupt enables that ReadByteArrayAsync sets. The
+	// device header names no reset bit for this block, so the other registers keep the values Initialization wrote. The clock
+	// gate (APB_CLKEN bit 13) stays on: the BSP owns the clock.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortRegular();
+		adcHandle->ADC_IER = 0;
+		adcHandle->ADC_CTRL &= ~(1 << 0); // ADC_EN = 0
+		adcHandle->ADC_INT_CLR = (1 << 0) | (1 << 1);
+
+		dataNeed = 0;
+		dataCounter = 0;
+		dataPointer = nullptr;
+		dataPointerOriginal = nullptr;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 	virtual inline void IrqHandler() override {
 		uint32 isr = adcHandle->ADC_ISR;
@@ -107,6 +139,10 @@ public:
 
 
 	virtual ResultStatus Calibration() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// ENS001 ADC has no calibration
 		return ResultStatus::ok;
 	}
