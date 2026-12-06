@@ -79,6 +79,15 @@ public:
 };
 
 
+// The resume of a download after a restart: the size and data tag the transfer had, and the bytes already written. The new START must carry
+// the same size and tag, or the transfer ends with invalidData and DataChanged. The transfer starts at base rounded down to a part.
+struct ResumeAt {
+	uint32 size = 0;
+	uint32 dataTag = 0;
+	uint32 base = 0;
+};
+
+
 // A source over a readable memory: the bytes from offset to offset + size of the memory, with the tag the application gives. A read that
 // leaves the source is outOfRange, and so is one past the memory's end.
 class MemorySource : public ISource {

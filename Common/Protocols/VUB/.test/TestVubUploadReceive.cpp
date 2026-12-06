@@ -98,14 +98,18 @@ inline ReceiveSink testSink{};
 enum class ReceiveMode : uint8 {
 	receive,
 	refuse,
-	refuseAboveLimit
+	refuseAboveLimit,
+	resumeFrom
 };
 
 
-// The largest declared size the handler of refuseAboveLimit accepts, and the size and part size the handler saw in its last call.
+// The largest declared size the handler of refuseAboveLimit accepts, and the size, part size and data tag the handler saw in its last call.
+// resumeBaseBytes is the base that the handler of resumeFrom gives ReceiveFrom.
 inline constexpr uint32 declaredSizeLimit = 128;
 inline uint32 declaredSizeSeen = 0;
 inline uint16 declaredPartBytesSeen = 0;
+inline uint32 declaredDataTagSeen = 0;
+inline uint32 resumeBaseBytes = 0;
 inline ReceiveMode receiveMode = ReceiveMode::receive;
 inline std::size_t writesSeen = 0;
 inline uint8 whichSeen = 0;
@@ -120,6 +124,7 @@ void OnWrite(WriteTicket ticket, const ReceiveBody& body) {
 	const DeclaredUpload declared = ticket.Declared();
 	declaredSizeSeen = declared.size;
 	declaredPartBytesSeen = declared.partBytes;
+	declaredDataTagSeen = declared.dataTag;
 	if (receiveMode == ReceiveMode::refuseAboveLimit && declared.size > declaredSizeLimit) {
 		(void)ticket.Finish(ReceiveStatus::invalidParameter);
 		return;
@@ -127,6 +132,11 @@ void OnWrite(WriteTicket ticket, const ReceiveBody& body) {
 
 	if (receiveMode == ReceiveMode::refuse) {
 		(void)ticket.Finish(ReceiveStatus::refused);
+		return;
+	}
+
+	if (receiveMode == ReceiveMode::resumeFrom) {
+		receiveResult = ticket.ReceiveFrom(testSink, ReceiveStatus::done, resumeBaseBytes);
 		return;
 	}
 
@@ -305,6 +315,8 @@ void ResetReceive() {
 	receiveMode = ReceiveMode::receive;
 	declaredSizeSeen = 0;
 	declaredPartBytesSeen = 0;
+	declaredDataTagSeen = 0;
+	resumeBaseBytes = 0;
 	writesSeen = 0;
 	whichSeen = 0;
 	receiveResult = ResultStatus::notAvailable;
@@ -731,7 +743,58 @@ void TestPauseOnTicketWithoutTransferIsNotFound() {
 }
 
 
+// The handler sees the data tag of the request's START tail in Declared, next to the size and the part size.
+void TestDeclaredCarriesTheDataTag() {
+	ResetReceive();
+	SentLog log{};
+	Outbox outbox(&log, &RecordReceive, nullptr, nullptr);
+	ReceiveLayer layer{};
+	OpenUpload(layer, outbox, 7, 3);
+	SIM_EXPECT(writesSeen == 1);
+	SIM_EXPECT(declaredDataTagSeen == 0x77);
+	SIM_EXPECT(declaredSizeSeen == 200 && declaredPartBytesSeen == 50);
+}
+
+
+// ReceiveFrom at base 120 starts at part 2, the part that holds byte 120 rounded down to byte 100. The first UPLOAD ASK carries the resume flag
+// and asks parts 2 and 3 only. The parts below base are never written, and the upload ends with its END.
+void TestReceiveFromResumesAtTheBase() {
+	ResetReceive();
+	receiveMode = ReceiveMode::resumeFrom;
+	resumeBaseBytes = 120;
+	SentLog log{};
+	Outbox outbox(&log, &RecordReceive, nullptr, nullptr);
+	ReceiveLayer layer{};
+	OpenUpload(layer, outbox, 7, 3);
+	SIM_EXPECT(writesSeen == 1 && receiveResult == ResultStatus::ok);
+	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 1);
+	const std::size_t ask = LastOfKind(log, RequestWire::KindUploadAsk);
+	SIM_EXPECT((log.packets[ask][4] & RequestWire::AskResumeFlag) != 0);
+	SIM_EXPECT(log.packets[ask][9] == 1);
+	SIM_EXPECT(log.packets[ask][10] == 2);
+	SIM_EXPECT(log.packets[ask][11] == 2);
+	SIM_EXPECT(log.packets[ask][12] == 0);
+
+	for (uint32 index = 2; index < 4; index++) {
+		PartBytes part = MakePart(7, 3, index, 1, 50);
+		SIM_EXPECT(TakeRaw(layer, std::span<const uint8>(part.bytes.data(), part.length)));
+	}
+
+	layer.Process(0, outbox);
+	SIM_EXPECT(CountKind(log, RequestWire::KindUploadAsk) == 2);
+	SIM_EXPECT((log.packets[LastOfKind(log, RequestWire::KindUploadAsk)][4] & RequestWire::AskDoneFlag) != 0);
+	std::array<uint8, RequestWire::EndSize> end = MakeEnd(7, 3, RequestWire::CodeOk);
+	SIM_EXPECT(TakeRaw(layer, std::span<const uint8>(end.data(), end.size())));
+	layer.Process(0, outbox);
+	SIM_EXPECT(testSink.finishes == 1 && testSink.finalSinkResult == ResultStatus::ok);
+	SIM_EXPECT(testSink.writesAt[0] == 0 && testSink.writesAt[50] == 0);
+	SIM_EXPECT(testSink.writesAt[100] == 1 && testSink.writesAt[150] == 1);
+}
+
+
 int main() {
+	TestDeclaredCarriesTheDataTag();
+	TestReceiveFromResumesAtTheBase();
 	TestPausedUploadAsksNothingAndResumeCarriesTheFlag();
 	TestPauseOnTicketWithoutTransferIsNotFound();
 	TestTailIsStrippedBeforeTheBodyCheck();

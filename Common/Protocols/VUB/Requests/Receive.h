@@ -48,6 +48,15 @@ struct ReceiveTransfer {
 	// resume flag, so the sender drops the ranges it queued before.
 	bool pauseRequested = false;
 	bool resumeAskPending = false;
+	// resumeRequested: the transfer starts at resumeBytes, rounded down to a part, when its START is taken. expectStart: a download resume, whose
+	// START must carry expectedSize and expectedTag. dataChangedPending: such a START did not match; its CANCEL goes out, then the request ends
+	// with the data-changed error.
+	bool resumeRequested = false;
+	bool expectStart = false;
+	bool dataChangedPending = false;
+	uint32 resumeBytes = 0;
+	uint32 expectedSize = 0;
+	uint32 expectedTag = 0;
 	// progress: a part set a new bit since the last ASK check. stalled: the ASKs sent in a row with no new part; StallAsks ends the transfer
 	// when it reaches the count of the layer.
 	bool progress = false;
@@ -70,6 +79,12 @@ struct ReceiveTransfer {
 		doneSent = false;
 		pauseRequested = false;
 		resumeAskPending = false;
+		resumeRequested = false;
+		expectStart = false;
+		dataChangedPending = false;
+		resumeBytes = 0;
+		expectedSize = 0;
+		expectedTag = 0;
 		progress = false;
 		stalled = 0;
 		size = 0;
@@ -123,6 +138,21 @@ struct ReceiveTransfer {
 	}
 
 
+	// Resumes from bytes: the transfer starts at that part, and its first ASK carries the resume flag. Called before the START is taken.
+	void ResumeFrom(uint32 bytes) {
+		resumeRequested = true;
+		resumeBytes = bytes;
+	}
+
+
+	// A download resume: the START must carry this size and data tag, or the transfer ends with the data-changed error. Called before the START.
+	void ExpectStart(uint32 sizeBytes, uint32 tag) {
+		expectStart = true;
+		expectedSize = sizeBytes;
+		expectedTag = tag;
+	}
+
+
 	// Starts the transfer with the fields of an accepted START. The first ASK goes out at the next Process.
 	void Begin(uint32 sizeBytes, uint32 partSize, uint8 partWidth, uint32 tag) {
 		size = sizeBytes;
@@ -133,6 +163,11 @@ struct ReceiveTransfer {
 		parts = sizeBytes / partSize + (sizeBytes % partSize != 0 ? 1U : 0U);
 		started = true;
 		rearm = true;
+		// A resume starts at the part that holds its bytes, rounded down, and asks again with the resume flag. A part past the data is not in it.
+		if (resumeRequested) {
+			base = std::min<uint32>(resumeBytes / partSize, parts);
+			resumeAskPending = true;
+		}
 	}
 
 

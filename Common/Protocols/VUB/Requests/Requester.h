@@ -70,6 +70,12 @@ struct RequestCancelSlot {
 };
 
 
+// The data-changed state of a requester slot: the request ends with the data-changed error. Only a chain with transfers keeps one.
+struct RequestDataChangedSlot {
+	bool dataChanged = false;
+};
+
+
 // One request on the requester side. The handlers are the call site's, so the slot holds the function of its Send. The interim part is a
 // member only when the set has interim commands, and the cancel part only when the requester can cancel. The await part is a member only when
 // the layer is awaitable. A ping and a health request are slots with the command indexes PingSlotCommand and HealthSlotCommand: their final
@@ -86,7 +92,7 @@ struct NoRequestPeer {
 };
 
 
-template<bool Interim, bool Cancel, bool Waits, bool Peered>
+template<bool Interim, bool Cancel, bool Waits, bool Peered, bool Changes>
 struct RequestSlot {
 	using FinalFn = std::conditional_t<Peered, PeeredRequestFinalFn, RequestFinalFn>;
 	FinalFn finalFn = nullptr;
@@ -94,6 +100,8 @@ struct RequestSlot {
 	[[no_unique_address]] std::conditional_t<Cancel, RequestCancelSlot, NoStorage> cancel{};
 	[[no_unique_address]] std::conditional_t<Waits, AwaitSlot, NoAwaitSlot> await{};
 	[[no_unique_address]] std::conditional_t<Peered, RequestPeer, NoRequestPeer> target{};
+	// dataChangedState: the request ends with the data-changed error, so its final carries CodeDataChanged. Set by Settle; cleared when it opens.
+	[[no_unique_address]] std::conditional_t<Changes, RequestDataChangedSlot, NoStorage> dataChangedState{};
 	uint32 deadlineUs = 0;
 	uint16 number = 0;
 	ResultStatus result = ResultStatus::ok;
@@ -123,10 +131,33 @@ struct RequestSlot {
 
 
 	// Ends a request that is waiting for its handler: the first result wins, and the handler is called once, in Process.
-	void Settle(ResultStatus status) {
+	void Settle(ResultStatus status, bool changed = false) {
 		if (stage == RequestStage::open) {
 			stage = RequestStage::ready;
 			result = status;
+			if constexpr (Changes) {
+				dataChangedState.dataChanged = changed;
+			} else {
+				(void)changed;
+			}
+		}
+	}
+
+
+	// True when the request ends with the data-changed error. A slot of a chain without transfers has no such state: always false.
+	bool DataChanged() const {
+		if constexpr (Changes) {
+			return dataChangedState.dataChanged;
+		} else {
+			return false;
+		}
+	}
+
+
+	// Clears the data-changed state as the slot opens a request. A slot of a chain without transfers has none.
+	void ClearDataChanged() {
+		if constexpr (Changes) {
+			dataChangedState.dataChanged = false;
 		}
 	}
 };
@@ -177,7 +208,7 @@ private:
 	// A requester of a chain with an address block (its meta is an AddressMeta) keeps the peer of each slot and sends each packet to it.
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
-	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
+	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed, Plan::receiving || Plan::uploading>;
 	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::receiving, TransferReceiver<Commands, Plan, TransferDirection::download>, NoTransferEntries> transfers{};
@@ -226,6 +257,12 @@ private:
 		// Ends the request in the slot with the status, as its own Settle does.
 		void Settle(std::size_t index, ResultStatus status) {
 			requester.slots[index].Settle(status);
+		}
+
+
+		// Ends the request in the slot with the data-changed error: its final reports DataChanged.
+		void SettleDataChanged(std::size_t index) {
+			requester.slots[index].Settle(ResultStatus::invalidData, true);
 		}
 
 
@@ -412,14 +449,15 @@ public:
 	// The download of a request with a sink: a free transfer entry takes the sink, and the request is sent as Start sends it. The entry is
 	// claimed before the send, so a request is not sent when no transfer is free; busy then. The START of the request comes later, into Take.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox) requires (!addressed) {
+	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox, const ResumeAt* resume) requires (!addressed) {
 		if constexpr (Plan::receiving) {
 			ReceiverHost host{*this};
-			return transfers.template Start<Id, OnFinal, OnInterim>(host, body, sink, outbox);
+			return transfers.template Start<Id, OnFinal, OnInterim>(host, body, sink, outbox, resume);
 		} else {
 			(void)body;
 			(void)sink;
 			(void)outbox;
+			(void)resume;
 			return ResultStatus::notSupported;
 		}
 	}
@@ -952,11 +990,23 @@ public:
 			AwaitWaiterOf<FinalType>& typed = static_cast<AwaitWaiterOf<FinalType>&>(waiter);
 			FinalType reply{};
 			reply.result = result;
-			reply.status = static_cast<typename CommandType::StatusType>(status);
-			if (result == ResultStatus::ok) {
-				ResultStatus decoded = Decode(body, reply.body);
-				if (decoded != ResultStatus::ok) {
-					reply.result = decoded;
+			if constexpr (Plan::receiving || Plan::uploading) {
+				if (result == ResultStatus::ok) {
+					reply.status = static_cast<typename CommandType::StatusType>(status);
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
+				} else {
+					reply.dataChangedFinal = status == RequestWire::CodeDataChanged;
+				}
+			} else {
+				reply.status = static_cast<typename CommandType::StatusType>(status);
+				if (result == ResultStatus::ok) {
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
 				}
 			}
 
@@ -1072,6 +1122,13 @@ private:
 				uint8 code = packet[4];
 				if (code != RequestWire::CodeOk) {
 					result = RequestWire::ResultOfCode(code);
+					// An error final has no status: the data-changed code rides in the status argument, for the final's DataChanged. A chain
+					// without transfers keeps no such code: it maps through ResultOfCode alone.
+					if constexpr (Plan::receiving || Plan::uploading) {
+						if (code == RequestWire::CodeDataChanged) {
+							status = code;
+						}
+					}
 				} else if (packet[5] >= RequestWire::StatusReservedFrom) {
 					result = ResultStatus::invalidData;
 				} else {
@@ -1321,6 +1378,7 @@ private:
 		slot->tag = tag;
 		slot->command = static_cast<uint8>(commandIndex);
 		slot->result = ResultStatus::ok;
+		slot->ClearDataChanged();
 		slot->stage = RequestStage::open;
 		slot->armNeeded = true;
 		slot->finalFn = finalFn;
@@ -1479,6 +1537,7 @@ private:
 		std::array<uint8, BuiltInWire::PingStamp> roundTrip;
 		std::span<const uint8> body;
 		uint8 from = 0;
+		uint8 status = 0;
 		{
 			RequestSection<Plan::concurrent> section;
 			if (slot.stage != RequestStage::ready) {
@@ -1486,6 +1545,11 @@ private:
 			}
 
 			result = slot.result;
+			if constexpr (Plan::receiving || Plan::uploading) {
+				if (slot.DataChanged()) {
+					status = RequestWire::CodeDataChanged;
+				}
+			}
 			if constexpr (Plan::sendsPing) {
 				if (IsPing(slot) && result == ResultStatus::ok) {
 					PutLe32(roundTrip.data(), nowUs - slot.deadlineUs);
@@ -1508,7 +1572,7 @@ private:
 				if (slot.await.waiter != nullptr) {
 					AwaitWaiter* waiter = slot.await.waiter;
 					slot.await.waiter = nullptr;
-					waiter->deliver(*waiter, result, 0, body);
+					waiter->deliver(*waiter, result, status, body);
 					return;
 				}
 			}
@@ -1519,18 +1583,18 @@ private:
 		if constexpr (addressed) {
 			if constexpr (Plan::concurrent) {
 				if (handler != nullptr) {
-					handler(result, 0, body, from);
+					handler(result, status, body, from);
 				}
 			} else {
-				handler(result, 0, body, from);
+				handler(result, status, body, from);
 			}
 		} else {
 			if constexpr (Plan::concurrent) {
 				if (handler != nullptr) {
-					handler(result, 0, body);
+					handler(result, status, body);
 				}
 			} else {
-				handler(result, 0, body);
+				handler(result, status, body);
 			}
 		}
 	}
@@ -1648,6 +1712,7 @@ private:
 
 		slot.number = number;
 		slot.tag = tag;
+		slot.ClearDataChanged();
 		slot.stage = RequestStage::open;
 		Advance(number);
 	}
@@ -1995,7 +2060,7 @@ private:
 
 		RequestSection<Plan::concurrent> section;
 		if (entry.claimed && UploadBoundOpen(entry)) {
-			slots[entry.slot].Settle(RequestWire::ResultOfCode(failure));
+			slots[entry.slot].Settle(RequestWire::ResultOfCode(failure), failure == RequestWire::CodeDataChanged);
 		}
 
 		return true;
@@ -2087,11 +2152,23 @@ private:
 				(void)from;
 			}
 
-			reply.status = static_cast<typename CommandType::StatusType>(status);
-			if (result == ResultStatus::ok) {
-				ResultStatus decoded = Decode(body, reply.body);
-				if (decoded != ResultStatus::ok) {
-					reply.result = decoded;
+			if constexpr (Plan::receiving || Plan::uploading) {
+				if (result == ResultStatus::ok) {
+					reply.status = static_cast<typename CommandType::StatusType>(status);
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
+				} else {
+					reply.dataChangedFinal = status == RequestWire::CodeDataChanged;
+				}
+			} else {
+				reply.status = static_cast<typename CommandType::StatusType>(status);
+				if (result == ResultStatus::ok) {
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
 				}
 			}
 
