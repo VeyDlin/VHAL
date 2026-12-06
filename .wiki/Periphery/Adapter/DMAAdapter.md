@@ -117,7 +117,7 @@ public:
 ADMA BSP::dma1ch1 = { DMA1, 1 }; // DMA1, channel 1
 
 void BSP::InitAdapterPeripheryEvents() {
-    dma1ch1.beforePeripheryInit = []() {
+    dma1ch1.beforePeripheryInitialization = []() {
         LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA1);
 
         NVIC_SetPriority(DMA1_Channel1_IRQn, 0);

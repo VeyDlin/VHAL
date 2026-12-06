@@ -116,7 +116,7 @@ void BSP::InitUsbClock() {
 
 
 void BSP::InitAdapterPeripheryEvents() {
-	consoleSerial.beforePeripheryInit = []() -> ResultStatus {
+	consoleSerial.beforePeripheryInitialization = []() -> ResultStatus {
 		LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_USART1);
 
 		AGPIO::AlternateInit({ GPIOA, 9,  7, AGPIO::Pull::Up, AGPIO::Speed::VeryHigh }); // TX

@@ -128,7 +128,7 @@ void TestNamedTimer2TriggerReachesRegister() {
 void TestEnableSkippedAfterFailedInitialization() {
 	ResetCase();
 	DACAdapterF4 adapter(&regs, 1);
-	adapter.beforePeripheryInit = []() {
+	adapter.beforePeripheryInitialization = []() {
 		return ResultStatus::error;
 	};
 	DACAdapterF4::Parameters params;

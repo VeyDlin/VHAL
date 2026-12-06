@@ -14,7 +14,7 @@ The whole class is guarded by the CMSIS define `COMP1`. The STM32G030, G031, G04
 
 ## SYSCFG Clock
 
-The comparator registers sit in the SYSCFG block. The BSP enables the SYSCFG clock (`LL_APB2_GRP1_PERIPH_SYSCFG`) before the first `Initialization()`. While the clock is off, `Initialization()` and `Enable()` return `notReady`. The clock is checked before the `beforePeripheryInit` hook runs.
+The comparator registers sit in the SYSCFG block. The BSP enables the SYSCFG clock (`LL_APB2_GRP1_PERIPH_SYSCFG`) before the first `Initialization()`. While the clock is off, `Initialization()` and `Enable()` return `notReady`. The clock is checked before the `beforePeripheryInitialization` hook runs.
 
 ## Interrupts
 

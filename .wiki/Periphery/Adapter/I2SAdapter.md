@@ -270,7 +270,7 @@ public:
 AI2S BSP::i2s2 = { SPI2, SystemCoreClock }; // I2S often shares SPI peripheral
 
 void BSP::InitAdapterPeripheryEvents() {
-    i2s2.beforePeripheryInit = []() {
+    i2s2.beforePeripheryInitialization = []() {
         LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_SPI2);
 
         AGPIO::AlternateInit({ GPIOB, 12, 0 }); // WS

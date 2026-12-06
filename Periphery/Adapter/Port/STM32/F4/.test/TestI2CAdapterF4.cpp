@@ -817,11 +817,11 @@ void TestFastPlusIsRefusedBeforeHooks() {
 	ResetCase();
 	I2CAdapterF4 adapter(&regs, 42000000);
 	int hookCalls = 0;
-	adapter.beforePeripheryInit = [&hookCalls]() {
+	adapter.beforePeripheryInitialization = [&hookCalls]() {
 		hookCalls++;
 		return ResultStatus::ok;
 	};
-	adapter.afterPeripheryInit = [&hookCalls]() {
+	adapter.afterPeripheryInitialization = [&hookCalls]() {
 		hookCalls++;
 		return ResultStatus::ok;
 	};
