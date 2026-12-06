@@ -255,6 +255,167 @@ void TestBlockingReadWithTwoByteRegisterRepeatsStart() {
 }
 
 
+// A probe reads the state that the port keeps, which the public API does not show.
+class I2cProbe : public I2CAdapterG0 {
+public:
+	I2cProbe(I2C_TypeDef *i2c, uint32 busClockHz): I2CAdapterG0(i2c, busClockHz) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+
+	ResultStatus TransferState() const {
+		return state;
+	}
+};
+
+
+// The interrupt enables of the master and of the slave listen, as the reset finds them.
+const uint32 TransferInterruptMask = I2C_CR1_TXIE | I2C_CR1_RXIE | I2C_CR1_ADDRIE | I2C_CR1_NACKIE | I2C_CR1_STOPIE | I2C_CR1_TCIE | I2C_CR1_ERRIE;
+
+
+// Deinitialization() ends the transfer in flight and the slave listen before the reset of its own instance, and the reset finds
+// every interrupt enable off. The instance is left at its reset values, and the transfer state is ready.
+void TestDeinitializationEndsTransfersBeforeItsReset() {
+	ResetCase();
+	simDeInitCalls.clear();
+	simMasterAuto = false;
+	simAckDevices = { 0x50 };
+	I2cProbe i2c(&regs, 16000000);
+	MasterAt(i2c);
+
+	EXPECT(i2c.SetSlaveLiisten(true) == ResultStatus::ok);
+	static uint8 data[2] = { 1, 2 };
+	EXPECT(i2c.WriteByteArrayAsync(0x50, 0x05, 1, data, 2) == ResultStatus::ok);
+	EXPECT(i2c.TransferState() == ResultStatus::busy);
+	EXPECT((regs.CR1 & TransferInterruptMask) != 0);
+
+	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simDeInitCalls.size(), 1);
+	EXPECT(simDeInitCalls.size() == 1 && simDeInitCalls[0] == &regs);
+	EXPECT_EQ(simDeInitCr1AtReset & TransferInterruptMask, 0);
+	EXPECT_EQ(regs.CR1, 0);
+	EXPECT(i2c.TransferState() == ResultStatus::ready);
+	EXPECT(i2c.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// A failing before-hook stops the call: the instance is not reset and the state stays initialized.
+void TestFailingBeforeHookLeavesInstanceAlone() {
+	ResetCase();
+	simDeInitCalls.clear();
+	I2cProbe i2c(&regs, 16000000);
+	MasterAt(i2c);
+	i2c.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::busy;
+	};
+
+	EXPECT(i2c.Deinitialization() == ResultStatus::busy);
+	EXPECT(simDeInitCalls.empty());
+	EXPECT(i2c.State() == IAdapter::PeripheryState::initialized);
+}
+
+
+// The hooks run in order: the before-hook while the instance is still configured, the after-hook once the reset is done.
+void TestHooksRunInOrder() {
+	ResetCase();
+	simDeInitCalls.clear();
+	I2cProbe i2c(&regs, 16000000);
+	MasterAt(i2c);
+	size_t resetsSeenByBeforeHook = 99;
+	size_t resetsSeenByAfterHook = 99;
+	i2c.beforePeripheryDeinitialization = [&]() -> ResultStatus {
+		resetsSeenByBeforeHook = simDeInitCalls.size();
+		return ResultStatus::ok;
+	};
+	i2c.afterPeripheryDeinitialization = [&]() -> ResultStatus {
+		resetsSeenByAfterHook = simDeInitCalls.size();
+		return ResultStatus::ok;
+	};
+
+	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(resetsSeenByBeforeHook, 0);
+	EXPECT_EQ(resetsSeenByAfterHook, 1);
+}
+
+
+// Every operation that returns a status returns noInit, and touches no register, after Deinitialization().
+void TestOperationsReturnNoInitAfterDeinitialization() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	I2cProbe i2c(&regs, 16000000);
+	MasterAt(i2c);
+	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
+	simCr2Writes.clear();
+
+	uint8 buffer[2] = { 0, 0 };
+	uint8 list[4] = { 0, 0, 0, 0 };
+	EXPECT(i2c.CheckDevice(0x50, 1) == ResultStatus::noInit);
+	EXPECT(i2c.CheckDeviceAsync(0x50, 1) == ResultStatus::noInit);
+	EXPECT(i2c.Scan(list, 4).Error() == ResultStatus::noInit);
+	EXPECT(i2c.ScanAsync(list, 4).Error() == ResultStatus::noInit);
+	EXPECT(i2c.WriteByteArray(0x50, 0x05, 1, buffer, 2) == ResultStatus::noInit);
+	EXPECT(i2c.ReadByteArray(0x50, 0x05, 1, buffer, 2) == ResultStatus::noInit);
+	EXPECT(i2c.WriteByteArrayAsync(0x50, 0x05, 1, buffer, 2) == ResultStatus::noInit);
+	EXPECT(i2c.ReadByteArrayAsync(0x50, 0x05, 1, buffer, 2) == ResultStatus::noInit);
+	EXPECT(i2c.Await() == ResultStatus::noInit);
+	EXPECT(simCr2Writes.empty());
+	EXPECT_EQ(regs.CR1, 0);
+}
+
+
+// A failing SetParameters() keeps the state deinitialized. A configuration that succeeds makes the operations work again.
+void TestSetParametersRestoresOperations() {
+	ResetCase();
+	simMasterAuto = true;
+	simAckDevices = { 0x50 };
+	I2cProbe i2c(&regs, 16000000);
+	MasterAt(i2c);
+	EXPECT(i2c.Deinitialization() == ResultStatus::ok);
+
+	I2CAdapterG0::Parameters refused;
+	refused.speed = I2CAdapterG0::Speed::FastPlus;
+	refused.mode = I2CAdapterG0::Mode::Master;
+	EXPECT(i2c.SetParameters(refused) == ResultStatus::notSupported);
+	EXPECT(i2c.State() == IAdapter::PeripheryState::deinitialized);
+
+	I2CAdapterG0::Parameters params;
+	params.speed = I2CAdapterG0::Speed::Standard;
+	params.mode = I2CAdapterG0::Mode::Master;
+	EXPECT(i2c.SetParameters(params) == ResultStatus::ok);
+	EXPECT(i2c.State() == IAdapter::PeripheryState::initialized);
+
+	static uint8 data[2] = { 7, 8 };
+	EXPECT(i2c.WriteByteArray(0x50, 0x05, 1, data, 2) == ResultStatus::ok);
+	EXPECT(simWritten.size() == 3);
+}
+
+
+// The destructor turns off only an instance that was initialized and is not deinitialized yet.
+void TestDestructorTurnsOffOnlyAnInitializedInstance() {
+	ResetCase();
+	simDeInitCalls.clear();
+	{
+		I2CAdapterG0 neverInitialized(&regs, 16000000);
+	}
+	EXPECT(simDeInitCalls.empty());
+
+	{
+		I2CAdapterG0 initialized(&regs, 16000000);
+		MasterAt(initialized);
+	}
+	EXPECT_EQ(simDeInitCalls.size(), 1);
+
+	{
+		I2CAdapterG0 deinitialized(&regs, 16000000);
+		MasterAt(deinitialized);
+		deinitialized.Deinitialization();
+	}
+	EXPECT_EQ(simDeInitCalls.size(), 2);
+}
+
+
 void TestWriteLongerThan255UsesReload() {
 	ResetCase();
 	simMasterAuto = true;
@@ -374,6 +535,12 @@ int main() {
 	TestAnalogFilterFollowsParameters();
 	TestBlockingReadWithTwoByteRegisterRepeatsStart();
 	TestWriteLongerThan255UsesReload();
+	TestDeinitializationEndsTransfersBeforeItsReset();
+	TestFailingBeforeHookLeavesInstanceAlone();
+	TestHooksRunInOrder();
+	TestOperationsReturnNoInitAfterDeinitialization();
+	TestSetParametersRestoresOperations();
+	TestDestructorTurnsOffOnlyAnInitializedInstance();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);
