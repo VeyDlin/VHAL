@@ -224,6 +224,10 @@ void SPI1_IRQHandler() {
 }
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` waits until the block is not busy (`FSR` bit 4), as `Initialization()` does before it disables the block. It then ends a running receive and a running transmit through `AbortReceive()` and `AbortTransmit()`, clears all five interrupt enables in `IER`, and clears the SPI enable (`CTRL1` bit 0). The other control bits, the FIFO setting and the stored parameters keep their values; the device header names no reset bit for the block. The clock gate (`APB_CLKEN` bits 2 and 3) stays on, because the BSP owns the clock. The chip-select pin is not changed: its GPIO adapter belongs to the BSP. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## Usage Example
 
 ```cpp

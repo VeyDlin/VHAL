@@ -67,6 +67,107 @@ void TestRankTwoIsRefused() {
 }
 
 
+// Deinitialization stops the converter: the enable and start bits and the interrupt enables are cleared. The clock gate of the
+// block stays on, because the BSP owns the clock.
+void TestDeinitializationTurnsConverterOff() {
+	ResetRegisters();
+	ADCAdapter001 adc(&simAdc, 0);
+	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
+	simAdc.ADC_CTRL = (1 << 0) | (1 << 8); // ADC_EN and ADC_START
+	simAdc.ADC_IER = 3;
+	simSyscon.APB_CLKEN = (1 << 13);
+
+	VHAL_CHECK(adc.Deinitialization() == ResultStatus::ok);
+	VHAL_CHECK_EQ(simAdc.ADC_CTRL & ((1 << 0) | (1 << 8)), 0);
+	VHAL_CHECK_EQ(simAdc.ADC_IER, 0);
+	VHAL_CHECK_EQ(simSyscon.APB_CLKEN & (1 << 13), 1 << 13);
+}
+
+
+// After Deinitialization every operation that returns a status refuses with noInit, and a following SetParameters works again.
+void TestDeinitializedRefusesAndRestores() {
+	ResetRegisters();
+	ADCAdapter001 adc(&simAdc, 0);
+	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
+	VHAL_CHECK(adc.Deinitialization() == ResultStatus::ok);
+
+	VHAL_CHECK(adc.Calibration() == ResultStatus::noInit);
+	VHAL_CHECK(adc.ConfigRegularGroup({}, { { 3, 5 } }) == ResultStatus::noInit);
+	simAdc.ADC_SR = 1; // EOC_FLAG, so that a converter which still runs does not poll until its timeout
+	Result<uint16> read = adc.Read<uint16>();
+	VHAL_CHECK(read.IsErr() && read.Error() == ResultStatus::noInit);
+
+	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
+	VHAL_CHECK(adc.Calibration() == ResultStatus::ok);
+	VHAL_CHECK(adc.ConfigRegularGroup({}, { { 3, 5 } }) == ResultStatus::ok);
+}
+
+
+// A before-hook that refuses stops Deinitialization with its status and changes nothing: the converter stays on and the state
+// stays initialized.
+void TestFailingBeforeHookChangesNothing() {
+	ResetRegisters();
+	ADCAdapter001 adc(&simAdc, 0);
+	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
+	simAdc.ADC_CTRL = (1 << 0);
+	adc.beforePeripheryDeinitialization = []() -> ResultStatus { return ResultStatus::busy; };
+
+	VHAL_CHECK(adc.Deinitialization() == ResultStatus::busy);
+	VHAL_CHECK_EQ(simAdc.ADC_CTRL & (1 << 0), 1 << 0);
+	VHAL_CHECK(adc.Calibration() == ResultStatus::ok);
+}
+
+
+// The hooks run in order: the before-hook, then the port's part (the converter is already off when the after-hook runs), then the
+// after-hook.
+void TestHooksRunInOrder() {
+	ResetRegisters();
+	ADCAdapter001 adc(&simAdc, 0);
+	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
+	simAdc.ADC_CTRL = (1 << 0);
+	int step = 0;
+	int beforeStep = 0;
+	int afterStep = 0;
+	uint32 controlAtAfter = 1;
+	adc.beforePeripheryDeinitialization = [&]() -> ResultStatus { beforeStep = ++step; return ResultStatus::ok; };
+	adc.afterPeripheryDeinitialization = [&]() -> ResultStatus {
+		afterStep = ++step;
+		controlAtAfter = simAdc.ADC_CTRL & (1 << 0);
+		return ResultStatus::ok;
+	};
+
+	VHAL_CHECK(adc.Deinitialization() == ResultStatus::ok);
+	VHAL_CHECK_EQ(beforeStep, 1);
+	VHAL_CHECK_EQ(afterStep, 2);
+	VHAL_CHECK_EQ(controlAtAfter, 0);
+}
+
+
+// An initialized adapter turns the converter off when it is destroyed.
+void TestDestructorTurnsInitializedConverterOff() {
+	ResetRegisters();
+	{
+		ADCAdapter001 adc(&simAdc, 0);
+		VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
+		simAdc.ADC_CTRL = (1 << 0);
+	}
+
+	VHAL_CHECK_EQ(simAdc.ADC_CTRL & (1 << 0), 0);
+}
+
+
+// An adapter that was never initialized leaves the converter as it finds it when it is destroyed.
+void TestDestructorLeavesNeverInitializedConverter() {
+	ResetRegisters();
+	{
+		ADCAdapter001 adc(&simAdc, 0);
+		simAdc.ADC_CTRL = (1 << 0);
+	}
+
+	VHAL_CHECK_EQ(simAdc.ADC_CTRL & (1 << 0), 1 << 0);
+}
+
+
 }
 
 
@@ -74,6 +175,12 @@ int main() {
 	TestSingleChannelGroupConfigures();
 	TestRankOneSelectsChannel();
 	TestRankTwoIsRefused();
+	TestDeinitializationTurnsConverterOff();
+	TestDeinitializedRefusesAndRestores();
+	TestFailingBeforeHookChangesNothing();
+	TestHooksRunInOrder();
+	TestDestructorTurnsInitializedConverterOff();
+	TestDestructorLeavesNeverInitializedConverter();
 
 	return VhalCheck::Finish("TestAdcAdapter001");
 }

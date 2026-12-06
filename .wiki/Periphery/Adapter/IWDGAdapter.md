@@ -41,6 +41,10 @@ The STM32 G0 port returns `notSupported` from `Deinitialization()`. It calls nei
 
 The STM32 F4 port returns `notSupported` from `Deinitialization()`. The watchdog cannot be stopped once started (the vendor's `stm32f4xx_hal_iwdg.c`: "Once the IWDG is started, the LSI is forced ON and both cannot be disabled"), so the call calls no hook and leaves the state as it is. The watchdog keeps running, and `SetParameters()` and `Reset()` keep working.
 
+## Deinitialization on ENS 001
+
+The ENS 001 port returns `notSupported` from `Deinitialization()`. The watchdog control register (`CMSDK_WDT`, `CTRL`) has only the reset enable (bit 1) and the interrupt enable (bit 0), and no bit stops the counter. The call calls no hook and keeps the state, so the watchdog keeps running, and `Reset()` and `SetParameters()` keep working. The adapter does not touch its clock gate (`APB_CLKEN` bit 6).
+
 ## ESP32 Port
 
 `AIWDG` is `IWDGAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/IWDGAdapterESP.h`). It is not a hardware IWDG: it uses the ESP-IDF task watchdog (TWDT). `HandleType` is `void`, so the BSP declares it as `static AIWDG mcuWatchDog;` and passes no peripheral.

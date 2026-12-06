@@ -12,6 +12,48 @@ public:
 	I2CAdapter001(CMSDK_I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
 
 
+	virtual ~I2CAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the peripheral off. The device header names no reset bit for this block, so the registers the adapter writes are put
+	// back instead: a running asynchronous transfer ends with a STOP, the event, error and buffer interrupts are disabled, and PE
+	// is cleared. The clock gate (APB_CLKEN bits 4 and 5) stays on, because the BSP owns the clock.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if(state == ResultStatus::busy) {
+			i2cHandle->I2C_CR1 |= (1 << 4); // STOP
+		}
+		i2cHandle->I2C_CR2 &= ~((1 << 7) | (1 << 6) | (1 << 8)); // EVT_INTEN, ERR_INTEN, BUF_INTEN
+		i2cHandle->I2C_CR1 &= ~(1 << 0); // PE
+
+		asyncDirection = AsyncDirection::Transmit;
+		asyncPhase = AsyncPhase::Start;
+		asyncRegAddrBytesSent = 0;
+		deviceAddress = 0;
+		registerAddress = 0;
+		registerAddressSize = 0;
+		rxDataNeed = 0;
+		rxDataCounter = 0;
+		rxDataPointer = nullptr;
+		txDataNeed = 0;
+		txDataCounter = 0;
+		txDataPointer = nullptr;
+		state = ResultStatus::ready;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 	// Slave mode is refused before anything is stored or configured: the slave events are not handled on this part yet.
 	virtual ResultStatus SetParameters(Parameters val) override {
@@ -92,21 +134,37 @@ public:
 
 public:
 	virtual ResultStatus CheckDevice(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	virtual ResultStatus CheckDeviceAsync(uint8 /*deviceAddress*/, uint16 /*repeat*/) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	virtual Result<uint8> Scan(uint8 * /*listBuffer*/, uint8 /*size*/) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	virtual Result<uint8> ScanAsync(uint8 * /*listBuffer*/, uint8 /*size*/) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -410,6 +468,10 @@ protected:
 
 public:
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Wait for bus not busy
 		if (WaitBusNotBusy() != ResultStatus::ok) {
 			return ResultStatus::busy;
@@ -487,6 +549,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// Wait for bus not busy
 		if (WaitBusNotBusy() != ResultStatus::ok) {
 			return ResultStatus::busy;
@@ -632,6 +698,10 @@ public:
 
 
 	virtual ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -661,6 +731,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (state != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}

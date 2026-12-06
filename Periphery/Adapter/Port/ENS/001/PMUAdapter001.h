@@ -22,6 +22,30 @@ public:
 	PMUAdapter001(CMSDK_ANAC_TypeDef *anac) : PMUAdapter(anac) {}
 
 
+	virtual ~PMUAdapter001() {
+		if(enabledControlMask != 0) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns off the LVD and the temperature protection that this adapter switched on. The bandgap buffer bit stays set even when
+	// this adapter switched it on, because the boost converter shares it; the wiki says so. The threshold field and the bits that
+	// other users set are left as they are. PMU has no peripheryState, and its operations are not refused after this call.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		anacHandle->PMU_CTRL &= ~(enabledControlMask & ~(1u << 4));
+		enabledControlMask = 0;
+		return AfterDeinitialization();
+	}
+
+
+
 	// LVD
 	void SetLvdThreshold(LvdThresholdOption threshold) override {
 		anacHandle->PMU_CTRL &= ~(0x07u << 1);
@@ -31,8 +55,10 @@ public:
 	void EnableLvd(bool enable) override {
 		if (enable) {
 			anacHandle->PMU_CTRL |= (1 << 0);
+			enabledControlMask |= (1u << 0);
 		} else {
 			anacHandle->PMU_CTRL &= ~(1u << 0);
+			enabledControlMask &= ~(1u << 0);
 		}
 	}
 
@@ -44,8 +70,10 @@ public:
 	void EnableTemperatureProtection(bool enable) override {
 		if (enable) {
 			anacHandle->PMU_CTRL |= (1 << 5);
+			enabledControlMask |= (1u << 5);
 		} else {
 			anacHandle->PMU_CTRL &= ~(1u << 5);
+			enabledControlMask &= ~(1u << 5);
 		}
 	}
 
@@ -58,8 +86,26 @@ public:
 	void EnableBandgap(bool enable) override {
 		if (enable) {
 			anacHandle->PMU_CTRL |= (1 << 4);
+			enabledControlMask |= (1u << 4);
 		} else {
 			anacHandle->PMU_CTRL &= ~(1u << 4);
+			enabledControlMask &= ~(1u << 4);
 		}
+	}
+
+
+protected:
+	// The PMU_CTRL bits this adapter switched on. Deinitialization() clears them, except the bandgap buffer bit.
+	uint32 enabledControlMask = 0;
+
+
+	// PMU has no parameters, so Initialization() configures nothing; it runs the two hooks around that.
+	ResultStatus Initialization() override {
+		ResultStatus status = BeforeInitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		return AfterInitialization();
 	}
 };

@@ -178,6 +178,12 @@ A pin in an event mode raises no interrupt, so its `IrqHandler()` is not needed.
 
 The adapter has no destructor that calls `Deinitialization()`. A pin's mode belongs to the pin, not to the object: `AlternateInit()`, `AlternateOpenDrainInit()` and `AnalogInit()` build a temporary adapter, configure the pin and let it go out of scope, and the pin must stay configured. Call `Deinitialization()` explicitly to turn a pin off.
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` makes the pin an input with no pull: it clears the output enable and the pulls and open-drain bit, and sets the input enable. It clears the pin's own EXTI line: the mask (`IMR`, `EMR`), the edge selections (`RTSR`, `FTSR`) and the pending flags. Only the bits of this pin change, so the other pins keep their bits in every register.
+
+It does not change the alternate function select (`ALTFL`, `ALTFH`) or the analog enable (`ANAEN`). The ENS sources do not document which ALTF value selects plain GPIO, so the call leaves the pin's function as it was. A pin that was analog or alternate keeps that function after the call. A later `SetParameters()` in a digital mode does not clear the analog enable or the alternate function either, which is a known limitation of the ENS 001 `Initialization()`. The adapter has no destructor that calls `Deinitialization()`: a temporary adapter from `AlternateInit()` or `AnalogInit()` leaves its pin configured.
+
 ## BSP Configuration Example
 
 ```cpp

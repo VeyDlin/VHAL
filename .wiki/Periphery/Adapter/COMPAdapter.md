@@ -99,6 +99,10 @@ void COMP_IRQHandler() {
 }
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` clears the enable bit and the input and VREF selections of the comparator's own `COMPx_CTRL` (bits 6 to 0). `COMP_REF_EN` (bit 7 of `COMP0_CTRL`) is shared by both comparators, so it keeps its value, and so does the read-only output level (bit 8). The device header names no reset bit for the block, and the clock gate stays on, because the BSP owns the clock. A failing before-hook changes nothing. After a successful call, every operation that returns a status returns `noInit` until the next `SetParameters()`, which enables the comparator again. The destructor turns an initialized comparator off.
+
 ## Usage Example
 
 ```cpp
