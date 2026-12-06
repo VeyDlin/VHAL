@@ -501,6 +501,123 @@ void TestDestructorDeinitializesOnlyAnInitializedAdapter() {
 }
 
 
+// Configures the regular group, sets the parameters and reads once, so the ADC is on (RM0008 11.3.1). The start counter is cleared
+// after the read, so a test counts only the writes it makes itself.
+void TurnOnRegularGroup(ADCAdapterF1 &adapter) {
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	simAdc1.DR = 0x0ABCU;
+
+	uint16 value = 0;
+	EXPECT(adapter.ReadArray<uint16>(&value, 1) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+	simRegularStartsFromAdonWrite = 0;
+}
+
+
+// RM0008 11.12.3, ADON: a write that keeps ADON at 1 and changes no other bit starts a regular conversion. Reconfiguring a running
+// ADC with the parameters it already has must not write CR2 in a way that changes nothing.
+void TestSameRegularGroupOnRunningAdcStartsNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	TurnOnRegularGroup(adapter);
+
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+}
+
+
+void TestSameParametersOnRunningAdcStartNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	TurnOnRegularGroup(adapter);
+
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+}
+
+
+// Changed parameters change CR2 bits other than ADON, so they start nothing, and the new values are held.
+void TestChangedParametersOnRunningAdcStartNothingAndHoldTheNewValues() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	TurnOnRegularGroup(adapter);
+
+	ADCAdapterF1::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	regular.continuousMode = ADCAdapterF1::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTSEL) == LL_ADC_REG_TRIG_EXT_TIM1_CH1);
+	EXPECT((simAdc1.CR2 & ADC_CR2_CONT) == ADC_CR2_CONT);
+
+	ADCAdapterF1::Parameters parameters;
+	parameters.dataAlignment = ADCAdapterF1::DataAlignment::Left;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ALIGN) == ADC_CR2_ALIGN);
+
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+}
+
+
+void TestSameInjectedGroupOnRunningAdcStartsNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::InjectedParameters injected;
+	injected.triggerSource = ADCAdapterF1::InjectedTriggerSource::Software;
+	EXPECT(adapter.ConfigInjectedGroup(injected, { { 2, 0 } }) == ResultStatus::ok);
+
+	uint16 value[1] = { 0 };
+	EXPECT(adapter.ReadInjectedGroup(value) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+
+	simRegularStartsFromAdonWrite = 0;
+	EXPECT(adapter.ConfigInjectedGroup(injected, { { 2, 0 } }) == ResultStatus::ok);
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_JEXTSEL) == LL_ADC_INJ_TRIG_SOFTWARE);
+}
+
+
+// The external injected trigger is armed by its edge bit. Arming it again writes that bit with no change, which on a running ADC
+// starts a conversion (RM0008 11.12.3, ADON).
+void TestRearmingArmedInjectedTriggerOnRunningAdcStartsNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	ADCAdapterF1::InjectedParameters injected;
+	injected.triggerSource = ADCAdapterF1::InjectedTriggerSource::Timer1Trigger;
+	EXPECT(adapter.ConfigInjectedGroup(injected, { { 2, 0 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_JEXTTRIG) != 0U);
+
+	simRegularStartsFromAdonWrite = 0;
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+}
+
+
+void TestCalibrationOnRunningAdcStartsNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	TurnOnRegularGroup(adapter);
+
+	EXPECT(adapter.Calibration() == ResultStatus::ok);
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+}
+
+
+// Stopping a running ADC sets the software triggers, which are already set here, and then clears ADON. No write may start a conversion.
+void TestDeinitializationOfRunningAdcStartsNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	TurnOnRegularGroup(adapter);
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) == 0U);
+}
 }
 
 
@@ -538,6 +655,13 @@ int main() {
 	TestHooksRunInOrderAndAFailingBeforeHookChangesNothing();
 	TestFailingAfterHookIsReportedAfterTheReset();
 	TestDestructorDeinitializesOnlyAnInitializedAdapter();
+	TestSameRegularGroupOnRunningAdcStartsNothing();
+	TestSameParametersOnRunningAdcStartNothing();
+	TestChangedParametersOnRunningAdcStartNothingAndHoldTheNewValues();
+	TestSameInjectedGroupOnRunningAdcStartsNothing();
+	TestRearmingArmedInjectedTriggerOnRunningAdcStartsNothing();
+	TestCalibrationOnRunningAdcStartsNothing();
+	TestDeinitializationOfRunningAdcStartsNothing();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestAdcAdapterF1: %d check(s) failed\n", failureCount);

@@ -88,9 +88,9 @@ public:
 		AbortAll();
 
 		if(LL_ADC_IsEnabled(adcHandle)) {
-			LL_ADC_REG_SetTriggerSource(adcHandle, LL_ADC_REG_TRIG_SOFTWARE);
-			LL_ADC_INJ_SetTriggerSource(adcHandle, LL_ADC_INJ_TRIG_SOFTWARE);
-			LL_ADC_Disable(adcHandle);
+			ModifyControlRegisterTwo(ADC_CR2_EXTSEL, LL_ADC_REG_TRIG_SOFTWARE);
+			ModifyControlRegisterTwo(ADC_CR2_JEXTSEL, LL_ADC_INJ_TRIG_SOFTWARE);
+			ModifyControlRegisterTwo(ADC_CR2_ADON, 0U);
 		}
 
 		adcHandle->SR &= ~(ADC_SR_STRT | ADC_SR_JSTRT | ADC_SR_EOS | ADC_SR_JEOS | ADC_SR_AWD);
@@ -100,8 +100,8 @@ public:
 			| ADC_CR1_AWDSGL | ADC_CR1_SCAN | ADC_CR1_JEOSIE | ADC_CR1_AWDIE | ADC_CR1_EOSIE | ADC_CR1_AWDCH);
 
 		// TSVREFE is not in this mask: it is shared with the temperature sensor and VREFINT.
-		adcHandle->CR2 &= ~(ADC_CR2_SWSTART | ADC_CR2_EXTTRIG | ADC_CR2_EXTSEL | ADC_CR2_JSWSTART | ADC_CR2_JEXTTRIG | ADC_CR2_JEXTSEL
-			| ADC_CR2_ALIGN | ADC_CR2_DMA | ADC_CR2_RSTCAL | ADC_CR2_CAL | ADC_CR2_CONT | ADC_CR2_ADON);
+		ModifyControlRegisterTwo(ADC_CR2_SWSTART | ADC_CR2_EXTTRIG | ADC_CR2_EXTSEL | ADC_CR2_JSWSTART | ADC_CR2_JEXTTRIG | ADC_CR2_JEXTSEL
+			| ADC_CR2_ALIGN | ADC_CR2_DMA | ADC_CR2_RSTCAL | ADC_CR2_CAL | ADC_CR2_CONT | ADC_CR2_ADON, 0U);
 
 		adcHandle->SMPR1 &= ~(ADC_SMPR1_SMP17 | ADC_SMPR1_SMP16 | ADC_SMPR1_SMP15 | ADC_SMPR1_SMP14 | ADC_SMPR1_SMP13
 			| ADC_SMPR1_SMP12 | ADC_SMPR1_SMP11 | ADC_SMPR1_SMP10);
@@ -228,7 +228,7 @@ public:
 			return ResultStatus::notAvailable;
 		}
 
-		adcHandle->CR2 |= ADC_CR2_RSTCAL;
+		ModifyControlRegisterTwo(0U, ADC_CR2_RSTCAL);
 		uint32 tickStart = System::GetTick32();
 		while ((adcHandle->CR2 & ADC_CR2_RSTCAL) != 0U) {
 			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
@@ -236,7 +236,7 @@ public:
 			}
 		}
 
-		LL_ADC_StartCalibration(adcHandle);
+		ModifyControlRegisterTwo(0U, ADC_CR2_CAL);
 		tickStart = System::GetTick32();
 		while (LL_ADC_IsCalibrationOnGoing(adcHandle) != 0U) {
 			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
@@ -453,7 +453,7 @@ protected:
 		}
 
 		LL_ADC_SetSequencersScanMode(adcHandle, CastSequencersScanMode());
-		LL_ADC_SetDataAlignment(adcHandle, CastDataAlignment());
+		ModifyControlRegisterTwo(ADC_CR2_ALIGN, CastDataAlignment());
 
 		return AfterInitialization();
 	}
@@ -466,10 +466,10 @@ protected:
 			return ResultStatus::invalidParameter;
 		}
 
-		LL_ADC_REG_SetTriggerSource(adcHandle, regularParameters.triggerSource.Get());
+		ModifyControlRegisterTwo(ADC_CR2_EXTSEL, regularParameters.triggerSource.Get());
 		LL_ADC_REG_SetSequencerLength(adcHandle, sequencerLengthArray[rankLength - 1]);
-		LL_ADC_REG_SetContinuousMode(adcHandle, CastContinuousMode(regularParameters.continuousMode));
-		LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
+		ModifyControlRegisterTwo(ADC_CR2_CONT, CastContinuousMode(regularParameters.continuousMode));
+		ModifyControlRegisterTwo(ADC_CR2_DMA, LL_ADC_REG_DMA_TRANSFER_NONE);
 
 		return ResultStatus::ok;
 	}
@@ -482,7 +482,7 @@ protected:
 			return ResultStatus::invalidParameter;
 		}
 
-		LL_ADC_INJ_SetTriggerSource(adcHandle, injectedParameters.triggerSource.Get());
+		ModifyControlRegisterTwo(ADC_CR2_JEXTSEL, injectedParameters.triggerSource.Get());
 		LL_ADC_INJ_SetSequencerLength(adcHandle, injectedLengthArray[rankLength - 1]);
 
 		for (uint8 i = 0; i < rankLength; i++) {
@@ -678,6 +678,22 @@ private:
 	}
 
 
+	// Every CR2 change goes through here, except the ADC enable (LL_ADC_Enable, ADON from 0 to 1, which only powers the ADC up, RM0008
+	// 11.3.1) and the software starts. The bits of clearMask are cleared, those of setMask are set, and CR2 is written only when the
+	// value changes. RM0008 11.12.3, ADON: "Conversion starts when this bit holds a value of 1 and a 1 is written to it", and a change
+	// of any other bit in the same write does not trigger it. So a write that keeps ADON at 1 and changes no other bit starts a
+	// regular conversion on a running ADC, and it is skipped here.
+	void ModifyControlRegisterTwo(uint32 clearMask, uint32 setMask) {
+		uint32 current = adcHandle->CR2;
+		uint32 value = (current & ~clearMask) | setMask;
+		if (value == current) {
+			return;
+		}
+
+		adcHandle->CR2 = value;
+	}
+
+
 #if defined(VHAL_STM32_F1_DMA)
 	// The DMA must serve this instance and move the regular data the way the ADC writes it: ADC1 takes the request of DMA1 channel 1,
 	// and ADC3 the request of DMA2 channel 5 (RM0008 13.3.7, Tables 78 and 79). ADC2 has no DMA request (RM0008 11.8), so a DMA on
@@ -703,19 +719,12 @@ private:
 	}
 
 
-	// Sets or clears CR2.DMA, and writes CR2 only when the bit changes. RM0008 11.12.3, ADON: "Conversion starts when this bit holds a
-	// value of 1 and a 1 is written to it", and a change of any other bit at the same time does not trigger it. So a write that
-	// keeps ADON at 1 and changes nothing, such as clearing a clear DMA bit, would start a regular conversion.
+	// Sets or clears CR2.DMA through ModifyControlRegisterTwo, so CR2 is not written when the bit does not change (RM0008 11.12.3).
 	void SetDmaRequest(bool enable) {
-		bool isSet = (adcHandle->CR2 & ADC_CR2_DMA) != 0U;
-		if (isSet == enable) {
-			return;
-		}
-
 		if (enable) {
-			adcHandle->CR2 |= ADC_CR2_DMA;
+			ModifyControlRegisterTwo(0U, ADC_CR2_DMA);
 		} else {
-			adcHandle->CR2 &= ~ADC_CR2_DMA;
+			ModifyControlRegisterTwo(ADC_CR2_DMA, 0U);
 		}
 	}
 
@@ -754,7 +763,7 @@ private:
 		if (injectedParameters.triggerSource.Get() == LL_ADC_INJ_TRIG_SOFTWARE) {
 			LL_ADC_INJ_StartConversionSWStart(adcHandle);
 		} else {
-			LL_ADC_INJ_StartConversionExtTrig(adcHandle, LL_ADC_INJ_TRIG_EXT_RISING);
+			ModifyControlRegisterTwo(0U, LL_ADC_INJ_TRIG_EXT_RISING);
 		}
 
 		return ResultStatus::ok;
