@@ -4,7 +4,9 @@
 // ones of the G4 device header. The model is simplified where a test does not observe the difference: the output compare
 // fields are modelled for channels 1 to 4 only, LL_TIM_OC_Init() writes the mode only, and the reset state of a register is zero.
 // LL_TIM_DeInit() resets the instance it is given and no other, and records each call in simTimDeInitCalls with the enable bits
-// of that instance at the moment of the call. The vendor refuses an unknown instance and returns ERROR for it.
+// of that instance at the moment of the call. The vendor refuses an unknown instance and returns ERROR for it. Every write of BDTR,
+// through LL_TIM_WriteReg() or the MOE functions, goes through the LOCK model: the LOCK bits are written only once after an MCU
+// reset, and the fields that the LOCK level freezes keep their value.
 #include <System/System.h>
 #include <vector>
 
@@ -55,6 +57,28 @@
 #define TIM_SR_BIF           (1U << 7U)
 #define TIM_EGR_UG           (1U << 0U)
 #define TIM_BDTR_MOE         (1U << 15U)
+#define TIM_BDTR_AOE         (1U << 14U)
+#define TIM_BDTR_BKP         (1U << 13U)
+#define TIM_BDTR_BKE         (1U << 12U)
+#define TIM_BDTR_OSSR        (1U << 11U)
+#define TIM_BDTR_OSSI        (1U << 10U)
+#define TIM_BDTR_LOCK_Pos    8U
+#define TIM_BDTR_LOCK        (3U << TIM_BDTR_LOCK_Pos)
+#define TIM_BDTR_DTG         0xFFU
+#define TIM_BDTR_BKF_Pos     16U
+#define TIM_BDTR_BKF         (0xFU << TIM_BDTR_BKF_Pos)
+#define TIM_BDTR_BK2F_Pos    20U
+#define TIM_BDTR_BK2F        (0xFU << TIM_BDTR_BK2F_Pos)
+#define TIM_BDTR_BK2E        (1U << 24U)
+#define TIM_BDTR_BK2P        (1U << 25U)
+
+// Break inputs of the instances that have a break, and of those that have a second one, as the device header defines them for
+// the instances this shim models. The device header also lists TIM16 and TIM17 for the break, and they are not modelled here.
+#define IS_TIM_BREAK_INSTANCE(INSTANCE)    (((INSTANCE) == TIM1)    || \
+                                            ((INSTANCE) == TIM8)    || \
+                                            ((INSTANCE) == TIM15))
+#define IS_TIM_BKIN2_INSTANCE(INSTANCE)    (((INSTANCE) == TIM1)    || \
+                                            ((INSTANCE) == TIM8))
 
 // CCMR1 holds channels 1 and 2, CCMR2 holds channels 3 and 4. Channel 2 and channel 4 use the high byte.
 #define TIM_CCMR1_CC1S       (3U << 0U)
@@ -292,9 +316,11 @@
 #define TIM1 (&simTim1)
 #define TIM2 (&simTim2)
 #define TIM8 (&simTim8)
+#define TIM15 (&simTim15)
 #define IS_TIM_CLOCK_DIVISION_INSTANCE(INSTANCE) (((INSTANCE) == TIM1) || ((INSTANCE) == TIM2) || ((INSTANCE) == TIM8))
 #define IS_TIM_TRGO2_INSTANCE(INSTANCE) (((INSTANCE) == TIM1) || ((INSTANCE) == TIM8))
 #define LL_TIM_ReadReg(TIMx, REG) ((TIMx)->REG)
+#define LL_TIM_WriteReg(TIMx, REG, VALUE) SimTimWriteRegister((TIMx), &TIM_TypeDef::REG, (VALUE))
 #define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
 
 
@@ -361,6 +387,7 @@ struct LL_TIM_OC_InitTypeDef {
 inline TIM_TypeDef simTim1;
 inline TIM_TypeDef simTim2;
 inline TIM_TypeDef simTim8;
+inline TIM_TypeDef simTim15;
 
 
 // One call of LL_TIM_DeInit(): the instance it was given, and the enable bits of that instance at the moment of the call. The
@@ -370,6 +397,7 @@ struct SimTimDeInitCall {
 	uint32 counterEnabled = 0;
 	uint32 requestEnables = 0;
 	uint32 channelEnables = 0;
+	uint32 mainOutputEnable = 0;
 };
 
 
@@ -378,6 +406,68 @@ inline std::vector<SimTimDeInitCall> simTimDeInitCalls;
 // A test turns this on to make LL_TIM_DeInit() refuse a known instance. The port cannot reach the refusal with TIM1, TIM2 or
 // TIM8, so the switch is the only way to test the port's error branch.
 inline bool simTimDeInitFails = false;
+
+
+// The instances whose BDTR has been written since the last MCU reset. A test clears it to model that reset. LL_TIM_DeInit() does not
+// clear it, because RM0440 section 29.6.20 says the LOCK bits can be written only once after an MCU reset.
+inline std::vector<const TIM_TypeDef *> simTimBdtrWrittenInstances;
+
+
+inline bool SimTimBdtrWritten(const TIM_TypeDef *TIMx) {
+	for(const TIM_TypeDef *written : simTimBdtrWrittenInstances) {
+		if(written == TIMx) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+// The BDTR bits that the LOCK level in the register freezes, as RM0440 section 29.6.20 lists them. Level 1 freezes DTG, BKE, BKP,
+// AOE, BK2E, BK2P, BKF and BK2F. Level 2 adds OSSI and OSSR. Level 3 adds no BDTR bit. The LOCK bits are frozen once BDTR has been
+// written, and MOE is not frozen at any level.
+inline uint32 SimTimBdtrFrozenBits(uint32 word, bool written) {
+	uint32 level = (word & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
+	uint32 frozen = 0U;
+
+	if(written || level != 0U) {
+		frozen |= TIM_BDTR_LOCK;
+	}
+
+	if(level >= 1U) {
+		frozen |= TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE | TIM_BDTR_BK2E | TIM_BDTR_BK2P | TIM_BDTR_BKF |
+			TIM_BDTR_BK2F;
+	}
+
+	if(level >= 2U) {
+		frozen |= TIM_BDTR_OSSI | TIM_BDTR_OSSR;
+	}
+
+	return frozen;
+}
+
+
+// One write of BDTR: the frozen bits keep the register's value, and the other bits take the written value.
+inline void SimTimWriteBdtr(TIM_TypeDef *TIMx, uint32 value) {
+	bool written = SimTimBdtrWritten(TIMx);
+	uint32 frozen = SimTimBdtrFrozenBits(TIMx->BDTR, written);
+	TIMx->BDTR = (value & ~frozen) | (TIMx->BDTR & frozen);
+
+	if(!written) {
+		simTimBdtrWrittenInstances.push_back(TIMx);
+	}
+}
+
+
+// LL_TIM_WriteReg() for every register. Only BDTR has the LOCK model.
+inline void SimTimWriteRegister(TIM_TypeDef *TIMx, uint32 TIM_TypeDef::*member, uint32 value) {
+	if(member == &TIM_TypeDef::BDTR) {
+		SimTimWriteBdtr(TIMx, value);
+		return;
+	}
+
+	TIMx->*member = value;
+}
 
 
 // Clears every register of one instance. The other instances are not touched.
@@ -425,9 +515,10 @@ inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *TIMx) {
 	call.counterEnabled = TIMx->CR1 & TIM_CR1_CEN;
 	call.requestEnables = TIMx->DIER;
 	call.channelEnables = TIMx->CCER;
+	call.mainOutputEnable = TIMx->BDTR & TIM_BDTR_MOE;
 	simTimDeInitCalls.push_back(call);
 
-	if (!simTimDeInitFails && (TIMx == TIM1 || TIMx == TIM2 || TIMx == TIM8)) {
+	if (!simTimDeInitFails && (TIMx == TIM1 || TIMx == TIM2 || TIMx == TIM8 || TIMx == TIM15)) {
 		SimTimResetInstance(const_cast<TIM_TypeDef *>(TIMx));
 		return SUCCESS;
 	}
@@ -476,7 +567,17 @@ inline void LL_TIM_GenerateEvent_UPDATE(TIM_TypeDef *TIMx) {
 
 
 inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *TIMx) {
-	TIMx->BDTR |= TIM_BDTR_MOE;
+	SimTimWriteBdtr(TIMx, TIMx->BDTR | TIM_BDTR_MOE);
+}
+
+
+inline void LL_TIM_DisableAllOutputs(TIM_TypeDef *TIMx) {
+	SimTimWriteBdtr(TIMx, TIMx->BDTR & ~TIM_BDTR_MOE);
+}
+
+
+inline uint32 LL_TIM_GetClockDivision(const TIM_TypeDef *TIMx) {
+	return TIMx->CR1 & TIM_CR1_CKD;
 }
 
 

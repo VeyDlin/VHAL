@@ -14,6 +14,15 @@
 #define TIM_CR1_ARPE         (1U << 7)
 #define TIM_CR1_CKD          (3U << 8)
 #define TIM_EGR_UG           (1U << 0)
+#define TIM_BDTR_DTG_Pos     (0U)
+#define TIM_BDTR_DTG         (0xFFU << TIM_BDTR_DTG_Pos)
+#define TIM_BDTR_LOCK_Pos    (8U)
+#define TIM_BDTR_LOCK        (3U << TIM_BDTR_LOCK_Pos)
+#define TIM_BDTR_OSSI        (1U << 10)
+#define TIM_BDTR_OSSR        (1U << 11)
+#define TIM_BDTR_BKE         (1U << 12)
+#define TIM_BDTR_BKP         (1U << 13)
+#define TIM_BDTR_AOE         (1U << 14)
 #define TIM_BDTR_MOE         (1U << 15)
 #define TIM_SMCR_MSM         (1U << 7)
 
@@ -144,6 +153,8 @@ struct TIM_TypeDef {
 	uint32 DCR = 0;
 	uint32 DMAR = 0;
 	uint32 OR = 0;
+	// Not a register: set by the first write to BDTR since the reset. The hardware then freezes the LOCK bits (section 17.4.18).
+	bool bdtrWritten = false;
 };
 
 
@@ -180,6 +191,48 @@ inline TIM_TypeDef simTim8;
 #define LL_TIM_ReadReg(TIMx, REG) ((TIMx)->REG)
 #define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
 #define IS_TIM_CLOCK_DIVISION_INSTANCE(TIMx) ((TIMx) != nullptr)
+#define IS_TIM_BREAK_INSTANCE(TIMx) (((TIMx) == TIM1) || ((TIMx) == TIM8))
+
+
+// The bits of BDTR that the hardware refuses to change now. LOCK is frozen by the first write since the reset, and a lock level
+// freezes the fields it names: level 1 freezes DTG, BKE, BKP and AOE, and level 2 and 3 add OSSI and OSSR (section 17.4.18).
+inline uint32 SimTimFrozenBdtrBits(const TIM_TypeDef *tim) {
+	uint32 frozen = tim->bdtrWritten ? TIM_BDTR_LOCK : 0U;
+	uint32 level = (tim->BDTR & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
+	if (level >= 1U) {
+		frozen |= TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE;
+	}
+	if (level >= 2U) {
+		frozen |= TIM_BDTR_OSSI | TIM_BDTR_OSSR;
+	}
+	return frozen;
+}
+
+
+// The number of writes to BDTR, through LL_TIM_WriteReg or the MOE functions. A test resets it before the call it counts.
+inline uint32 simTimBdtrWriteCount = 0;
+
+
+// A write to BDTR: the frozen bits keep their value, and the others take the written one.
+inline void SimTimWriteBdtr(TIM_TypeDef *tim, uint32 value) {
+	simTimBdtrWriteCount++;
+	uint32 frozen = SimTimFrozenBdtrBits(tim);
+	tim->BDTR = (value & ~frozen) | (tim->BDTR & frozen);
+	tim->bdtrWritten = true;
+}
+
+
+// Writes a register through LL_TIM_WriteReg. A write to BDTR takes the LOCK model of SimTimWriteBdtr.
+inline void SimTimWriteRegister(TIM_TypeDef *tim, uint32 *reg, uint32 value) {
+	if (reg == &tim->BDTR) {
+		SimTimWriteBdtr(tim, value);
+		return;
+	}
+	*reg = value;
+}
+
+
+#define LL_TIM_WriteReg(TIMx, REG, VALUE) SimTimWriteRegister((TIMx), &(TIMx)->REG, (VALUE))
 
 
 // The channel index: 0 for channel 1 up to 3 for channel 4.
@@ -241,7 +294,9 @@ inline void LL_TIM_EnableCounter(TIM_TypeDef *tim) { tim->CR1 |= TIM_CR1_CEN; }
 inline void LL_TIM_DisableCounter(TIM_TypeDef *tim) { tim->CR1 &= ~TIM_CR1_CEN; }
 inline void LL_TIM_DisableARRPreload(TIM_TypeDef *tim) { tim->CR1 &= ~TIM_CR1_ARPE; }
 inline void LL_TIM_GenerateEvent_UPDATE(TIM_TypeDef *tim) { tim->EGR |= TIM_EGR_UG; }
-inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *tim) { tim->BDTR |= TIM_BDTR_MOE; }
+inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *tim) { SimTimWriteBdtr(tim, tim->BDTR | TIM_BDTR_MOE); }
+inline void LL_TIM_DisableAllOutputs(TIM_TypeDef *tim) { SimTimWriteBdtr(tim, tim->BDTR & ~TIM_BDTR_MOE); }
+inline uint32 LL_TIM_GetClockDivision(const TIM_TypeDef *tim) { return tim->CR1 & TIM_CR1_CKD; }
 inline void LL_TIM_DisableMasterSlaveMode(TIM_TypeDef *tim) { tim->SMCR &= ~TIM_SMCR_MSM; }
 
 inline void LL_TIM_SetTriggerOutput(TIM_TypeDef *tim, uint32 trigger) {
