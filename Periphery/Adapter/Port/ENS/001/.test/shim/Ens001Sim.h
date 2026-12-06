@@ -110,6 +110,27 @@ struct CMSDK_ANAC_TypeDef {
 };
 
 
+struct CMSDK_WAVE_GEN_TypeDef {
+	volatile uint32 WAVE_GEN_DRV_CONFIG_REG;
+	volatile uint32 WAVE_GEN_DRV_CTRL_REG;
+	volatile uint32 WAVE_GEN_DRV_REST_T_REG;
+	volatile uint32 WAVE_GEN_DRV_SILENT_T_REG;
+	volatile uint32 WAVE_GEN_DRV_HLF_WAVE_PRD_REG;
+	volatile uint32 WAVE_GEN_DRV_NEG_HLF_WAVE_PRD_REG;
+	volatile uint32 WAVE_GEN_DRV_CLK_FREQ_REG;
+	volatile uint32 WAVE_GEN_DRV_IN_WAVE_ADDR_REG;
+	volatile uint32 WAVE_GEN_DRV_IN_WAVE_REG;
+	volatile uint32 WAVE_GEN_DRV_ALT_LIM_REG;
+	volatile uint32 WAVE_GEN_DRV_ALT_SILENT_LIM_REG;
+	volatile uint32 WAVE_GEN_DRV_DELAY_LIM_REG;
+	volatile uint32 WAVE_GEN_DRV_NEG_SCALE_REG;
+	volatile uint32 WAVE_GEN_DRV_NEG_OFFSET_REG;
+	volatile uint32 WAVE_GEN_DRV_INT_REG;
+	volatile uint32 WAVE_GEN_DRV_ISEL_REG;
+	volatile uint32 WAVE_GEN_DRV_SW_CONFIG_REG;
+};
+
+
 struct CMSDK_MTPREG_TypeDef {
 	volatile uint32 MTP_CR;
 	union {
@@ -224,6 +245,28 @@ inline CMSDK_SPI_TypeDef simSpi0;
 inline CMSDK_SPI_TypeDef simSpi1;
 #define CMSDK_SPI0 (&simSpi0)
 #define CMSDK_SPI1 (&simSpi1)
+
+// The wave generator block (driver A), with the interrupt field layout of the device header.
+inline CMSDK_WAVE_GEN_TypeDef simWaveGen;
+#define WAVE_GEN_DRVA_BLK0 (&simWaveGen)
+#define CMSDK_WAVE_GEN_DRV_INT_EN_Pos 0
+#define CMSDK_WAVE_GEN_DRV_INT_EN_Msk (0x01U << CMSDK_WAVE_GEN_DRV_INT_EN_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_CLR_Pos 1
+#define CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_CLR_Msk (0x01U << CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_CLR_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_CLR_Pos 2
+#define CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_CLR_Msk (0x01U << CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_CLR_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_STS_Pos 9
+#define CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_STS_Msk (0x01U << CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_STS_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_STS_Pos 10
+#define CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_STS_Msk (0x01U << CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_STS_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_FIRST_ADDR_Pos 8
+#define CMSDK_WAVE_GEN_DRV_INT_FIRST_ADDR_Msk (0xFFU << CMSDK_WAVE_GEN_DRV_INT_FIRST_ADDR_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_SECOND_ADDR_Pos 16
+#define CMSDK_WAVE_GEN_DRV_INT_SECOND_ADDR_Msk (0xFFU << CMSDK_WAVE_GEN_DRV_INT_SECOND_ADDR_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_READ_FIRST_ADDR_Pos 16
+#define CMSDK_WAVE_GEN_DRV_INT_READ_FIRST_ADDR_Msk (0xFFU << CMSDK_WAVE_GEN_DRV_INT_READ_FIRST_ADDR_Pos)
+#define CMSDK_WAVE_GEN_DRV_INT_READ_SECOND_ADDR_Pos 24
+#define CMSDK_WAVE_GEN_DRV_INT_READ_SECOND_ADDR_Msk (0xFFU << CMSDK_WAVE_GEN_DRV_INT_READ_SECOND_ADDR_Pos)
 
 // The analog block of the part: the comparators, the PGA, the charge and PMU controls, the boost and the BIST select. The device
 // header names no base macro for it, so a test passes the instance to the adapter.

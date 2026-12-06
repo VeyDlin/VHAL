@@ -31,9 +31,43 @@ public:
 	WaveGeneratorAdapter001() = default;
 	WaveGeneratorAdapter001(CMSDK_WAVE_GEN_TypeDef *waveGen) : WaveGeneratorAdapter(waveGen) {}
 
+
+	virtual ~WaveGeneratorAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the generator off: the driver is stopped (WAVE_GEN_DRV_CTRL_REG bit 0, as Stop() clears it), and the interrupt enable is
+	// cleared in the shadow and in the register. The two pending flags are written back as cleared, as IrqHandler() clears them, so
+	// no flag keeps the line raised. The configuration, the interrupt addresses and the waveform memory are kept. The device header
+	// names no reset bit for the block, and the clock gate stays on, because the BSP owns the clock.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		Stop();
+
+		intRegShadow &= ~CMSDK_WAVE_GEN_DRV_INT_EN_Msk;
+		waveGenHandle->WAVE_GEN_DRV_INT_REG = intRegShadow
+			| CMSDK_WAVE_GEN_DRV_INT_FIRSTADDR_CLR_Msk
+			| CMSDK_WAVE_GEN_DRV_INT_SECONDADDR_CLR_Msk;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
+	// SetParameters() returns no status, so the state is initialized every time it runs.
 	void SetParameters(Parameters val) override {
 		parameters = val;
 		Initialization();
+		peripheryState = PeripheryState::initialized;
 	}
 
 	void Start() override {

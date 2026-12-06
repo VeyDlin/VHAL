@@ -92,6 +92,10 @@ void WG_DRV_Handler() {
 }
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` stops the driver (`WAVE_GEN_DRV_CTRL_REG` bit 0, as `Stop()` does) and clears the interrupt enable in the adapter's shadow and in `WAVE_GEN_DRV_INT_REG`. The two pending flags are written back as cleared, as `IrqHandler()` clears them, so no flag keeps the line raised. The configuration, the interrupt addresses and the waveform memory are kept. The device header names no reset bit for the block, and the clock gate stays on, because the BSP owns the clock. A failing before-hook changes nothing. `SetParameters()` returns no status and initializes the state every time it runs, so a call after `Deinitialization()` configures the generator again. The destructor turns an initialized generator off.
+
 ## Usage Example
 
 ```cpp
