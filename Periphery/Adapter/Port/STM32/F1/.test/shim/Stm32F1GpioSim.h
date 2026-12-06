@@ -6,6 +6,7 @@
 // clock enable and each LL_GPIO_Init call, so a test can see what the port wrote and in which order. A test includes this header
 // before its port header.
 #include <VHAL.h>
+#include <GpioExtiVocabulary.h>
 
 
 struct GPIO_TypeDef {
@@ -71,23 +72,15 @@ struct LL_GPIO_InitTypeDef {
 #define LL_APB2_GRP1_PERIPH_GPIOG   (1u << 8)
 
 
-// The AFIO port selection of the EXTI lines. LL_GPIO_AF_EXTI_PORTx is the value of the four-bit field, and the port index of the
-// scenarios' LL_EXTI_CONFIG_PORTx names.
-#define LL_GPIO_AF_EXTI_PORTA       0U
-#define LL_GPIO_AF_EXTI_PORTB       1U
-#define LL_GPIO_AF_EXTI_PORTC       2U
-#define LL_GPIO_AF_EXTI_PORTD       3U
-#define LL_GPIO_AF_EXTI_PORTE       4U
-#define LL_GPIO_AF_EXTI_PORTF       5U
-#define LL_GPIO_AF_EXTI_PORTG       6U
-
-#define LL_EXTI_CONFIG_PORTA        LL_GPIO_AF_EXTI_PORTA
-#define LL_EXTI_CONFIG_PORTB        LL_GPIO_AF_EXTI_PORTB
-#define LL_EXTI_CONFIG_PORTC        LL_GPIO_AF_EXTI_PORTC
-#define LL_EXTI_CONFIG_PORTD        LL_GPIO_AF_EXTI_PORTD
-#define LL_EXTI_CONFIG_PORTE        LL_GPIO_AF_EXTI_PORTE
-#define LL_EXTI_CONFIG_PORTF        LL_GPIO_AF_EXTI_PORTF
-#define LL_EXTI_CONFIG_PORTG        LL_GPIO_AF_EXTI_PORTG
+// The AFIO port selection of the EXTI lines. LL_GPIO_AF_EXTI_PORTx is the value of the four-bit field, given as the neutral
+// port of the shared scenarios (GpioExtiVocabulary.h). The values are those of stm32f1xx_ll_gpio.h, from 0 for port A.
+#define LL_GPIO_AF_EXTI_PORTA       static_cast<uint32>(GpioExtiVocabulary::Port::A)
+#define LL_GPIO_AF_EXTI_PORTB       static_cast<uint32>(GpioExtiVocabulary::Port::B)
+#define LL_GPIO_AF_EXTI_PORTC       static_cast<uint32>(GpioExtiVocabulary::Port::C)
+#define LL_GPIO_AF_EXTI_PORTD       static_cast<uint32>(GpioExtiVocabulary::Port::D)
+#define LL_GPIO_AF_EXTI_PORTE       static_cast<uint32>(GpioExtiVocabulary::Port::E)
+#define LL_GPIO_AF_EXTI_PORTF       static_cast<uint32>(GpioExtiVocabulary::Port::F)
+#define LL_GPIO_AF_EXTI_PORTG       static_cast<uint32>(GpioExtiVocabulary::Port::G)
 
 // The line encodings: the low byte is the AFIO_EXTICR register, the high half is the mask of the four bits of the line.
 #define LL_GPIO_AF_EXTI_LINE0       (0x000FU << 16U | 0U)
@@ -212,22 +205,3 @@ inline void LL_EXTI_EnableRisingTrig_0_31(uint32 l) { simExti.rtsr |= l; }
 inline void LL_EXTI_DisableRisingTrig_0_31(uint32 l) { simExti.rtsr &= ~l; }
 inline void LL_EXTI_EnableFallingTrig_0_31(uint32 l) { simExti.ftsr |= l; }
 inline void LL_EXTI_DisableFallingTrig_0_31(uint32 l) { simExti.ftsr &= ~l; }
-
-
-// The line numbers of the scenarios, and the vector flags the EXTI model reads: the pending bits are rpr and fpr.
-#define LL_EXTI_CONFIG_LINE0 0u
-#define LL_EXTI_CONFIG_LINE1 1u
-#define LL_EXTI_CONFIG_LINE2 2u
-#define LL_EXTI_CONFIG_LINE3 3u
-#define LL_EXTI_CONFIG_LINE4 4u
-#define LL_EXTI_CONFIG_LINE5 5u
-#define LL_EXTI_CONFIG_LINE6 6u
-#define LL_EXTI_CONFIG_LINE7 7u
-#define LL_EXTI_CONFIG_LINE8 8u
-#define LL_EXTI_CONFIG_LINE9 9u
-#define LL_EXTI_CONFIG_LINE10 10u
-#define LL_EXTI_CONFIG_LINE11 11u
-#define LL_EXTI_CONFIG_LINE12 12u
-#define LL_EXTI_CONFIG_LINE13 13u
-#define LL_EXTI_CONFIG_LINE14 14u
-#define LL_EXTI_CONFIG_LINE15 15u
