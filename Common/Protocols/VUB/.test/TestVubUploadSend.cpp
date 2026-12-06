@@ -103,6 +103,7 @@ public:
 	uint32 tag = 0x5A;
 	std::size_t reads = 0;
 	std::size_t busyReads = 0;
+	bool broken = false;
 
 
 	uint32 Size() const override {
@@ -117,6 +118,10 @@ public:
 
 	ResultStatus Read(uint32 offset, std::span<uint8> bytes) override {
 		reads++;
+		if (broken) {
+			return ResultStatus::notAvailable;
+		}
+
 		if (busyReads > 0) {
 			busyReads--;
 			return ResultStatus::busy;
@@ -426,6 +431,41 @@ void TestRefusals() {
 }
 
 
+// A source that fails a read ends the request: the requester sends CANCEL to the responder for the request, once, and the request ends with the
+// error of its code, invalidData, at once. The source is freed by the end, so no read comes after it.
+void TestSourceErrorCancelsTheRequest() {
+	UploadLog log{};
+	Outbox outbox(&log, &RecordUpload, nullptr, nullptr);
+	UploadLayer layer{};
+	UploadLayer::Handle handle(layer, outbox);
+	handle.SetSession(21);
+	UploadSource source{};
+	uploadFinalCalls = 0;
+	SIM_EXPECT(SendUpload(handle, source, 7).IsOk());
+	const UploadSession session = UploadIdentity(log);
+
+	SIM_EXPECT(TakeUploadAsk(layer, session, 0, 0, 1, 1));
+	source.broken = true;
+	std::array<uint8, 64> out{};
+	std::size_t length = 0;
+	SIM_EXPECT(!NextBulk(layer, out, length));
+	const std::size_t sentBefore = log.count;
+	layer.Process(1000, outbox);
+
+	SIM_EXPECT(uploadFinalCalls == 1 && uploadFinalResult == ResultStatus::invalidData);
+	SIM_EXPECT(log.count == sentBefore + 1);
+	SIM_EXPECT(log.lengths[sentBefore] == RequestWire::CancelSize);
+	const std::array<uint8, 64>& cancel = log.packets[sentBefore];
+	SIM_EXPECT(cancel[0] == RequestWire::KindCancel);
+	SIM_EXPECT(cancel[1] == session.number0 && cancel[2] == session.number1);
+	SIM_EXPECT(cancel[3] == session.tag);
+
+	layer.Process(2000, outbox);
+	SIM_EXPECT(log.count == sentBefore + 1);
+	SIM_EXPECT(uploadFinalCalls == 1);
+}
+
+
 int main() {
 	TestRequestCarriesTheTailAfterTheBody();
 	TestAskedPartsAreSent();
@@ -434,6 +474,7 @@ int main() {
 	TestEachAskRearmsTheDeadline();
 	TestFinalFreesTheSource();
 	TestLostFinalEndsWithTimeout();
+	TestSourceErrorCancelsTheRequest();
 	TestRefusals();
 	return SimFinish("TestVubUploadSend");
 }

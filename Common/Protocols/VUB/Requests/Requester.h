@@ -557,11 +557,15 @@ public:
 	}
 
 
-	// The uploads' work, from Process: the END that goes out after the ask that says done, once, and the failure of a source, which ends its
-	// request with the error of its code. A busy stack keeps the END for the next Process. The deadline then guards the FINAL, from the next Process.
+	// The uploads' work, from Process: the END that goes out after the ask that says done, once, and the failure of a source, which cancels its
+	// request and ends it with the error of its code. A busy stack keeps the END for the next Process. The deadline then guards the FINAL, from the next Process.
 	void SendUploads(const OutboxOf<MetaType>& outbox) {
 		if constexpr (Plan::uploading) {
 			for (UploadEntry<Plan>& entry : uploads) {
+				if (SendSourceFailure(entry, outbox)) {
+					continue;
+				}
+
 				std::array<uint8, RequestWire::EndSize> end{};
 				std::size_t length = 0;
 				PeerArg peer{};
@@ -572,11 +576,6 @@ public:
 					}
 
 					Slot& slot = slots[entry.slot];
-					if (entry.sender.failure != 0) {
-						slot.Settle(RequestWire::ResultOfCode(entry.sender.failure));
-						continue;
-					}
-
 					if (!entry.ending || entry.endSent) {
 						continue;
 					}
@@ -1928,6 +1927,39 @@ private:
 		}
 
 		return nullptr;
+	}
+
+
+	// The source failure of an upload, from SendUploads: CANCEL goes to the peer of its request, and the request ends with the error of the failure
+	// once the CANCEL is sent. A CANCEL the stack refuses is kept for the next Process. True when the entry was handled here.
+	bool SendSourceFailure(UploadEntry<Plan>& entry, const OutboxOf<MetaType>& outbox) {
+		std::array<uint8, RequestWire::CancelSize> cancel{};
+		PeerArg peer{};
+		uint8 failure = 0;
+		{
+			RequestSection<Plan::concurrent> section;
+			if (!entry.claimed || !UploadBoundOpen(entry) || entry.sender.failure == 0) {
+				return false;
+			}
+
+			Slot& slot = slots[entry.slot];
+			failure = entry.sender.failure;
+			cancel[0] = RequestWire::KindCancel;
+			PutLe16(cancel.data() + 1, slot.number);
+			cancel[3] = slot.tag;
+			peer = slot.Peer();
+		}
+
+		if (Transmit(peer, std::span<const uint8>(cancel.data(), cancel.size()), 0, outbox) != ResultStatus::ok) {
+			return true;
+		}
+
+		RequestSection<Plan::concurrent> section;
+		if (entry.claimed && UploadBoundOpen(entry)) {
+			slots[entry.slot].Settle(RequestWire::ResultOfCode(failure));
+		}
+
+		return true;
 	}
 
 

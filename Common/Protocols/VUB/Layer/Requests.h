@@ -937,9 +937,9 @@ public:
 			responder.RunCancels();
 			responder.RearmTickets(nowUs);
 			responder.ExpireTickets(nowUs);
-		if constexpr (Plan::receivingUploads) {
-			responder.ReceiveUploads(nowUs, outbox);
-		}
+			if constexpr (Plan::receivingUploads) {
+				responder.ReceiveUploads(nowUs, outbox);
+			}
 			if constexpr (Plan::downloads) {
 				responder.EndFailedTransfers();
 			}
