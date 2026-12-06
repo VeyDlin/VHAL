@@ -5,6 +5,8 @@
 // Flags follow the device rule: a flag is cleared by writing 0 to it, so a clear keeps every other flag. LL_TIM_SetRemap
 // stores the value it is given; the remap fields of OR are not split here.
 #include <System/System.h>
+#include <Stm32F4ErrorStatusSim.h>
+#include <vector>
 
 
 // CR1, EGR, BDTR and SMCR bits.
@@ -119,11 +121,6 @@
 #define LL_TIM_IC_POLARITY_BOTHEDGE            (TIM_CCER_CC1P | TIM_CCER_CC1NP)
 
 
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
-
 
 struct TIM_TypeDef {
 	uint32 CR1 = 0;
@@ -208,6 +205,24 @@ inline void SimTimSetCcmr(TIM_TypeDef *tim, uint32 channel, uint32 fieldMask, ui
 // Clears the flags written as 0 and keeps the others, as the hardware does.
 inline void SimTimClearFlags(TIM_TypeDef *tim, uint32 flags) {
 	tim->SR &= ~flags;
+}
+
+
+// The timers that LL_TIM_DeInit reset, in call order. A test sets simTimDeInitFails to make the reset return ERROR.
+inline std::vector<const TIM_TypeDef*> simTimDeInitCalls;
+inline bool simTimDeInitFails = false;
+
+
+// Resets the registers of the timer to their reset values, which are zero in this model. The vendor call resets only this
+// timer's RCC bit.
+inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *tim) {
+	simTimDeInitCalls.push_back(tim);
+	if (simTimDeInitFails) {
+		return ERROR;
+	}
+
+	*const_cast<TIM_TypeDef*>(tim) = TIM_TypeDef{};
+	return SUCCESS;
 }
 
 

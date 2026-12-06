@@ -36,6 +36,26 @@ public:
 	}
 
 
+
+	// Gives this pin back to analog with no pull, the reset state of a pin. LL_GPIO_DeInit is not called, because it resets
+	// the whole port and would change the other pins. The EXTI line of this pin is switched off only when the EXTI port
+	// selection points at this port. The clock and the NVIC lines are left to the BSP's afterPeripheryDeinitialization.
+	// There is no destructor: AlternateInit() and AnalogInit() build a temporary adapter that must keep its pin.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		ReleaseExti();
+		LL_GPIO_SetPinPull(port, pin, LL_GPIO_PULL_NO);
+		LL_GPIO_SetPinMode(port, pin, LL_GPIO_MODE_ANALOG);
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	static inline ResultStatus AlternateInit(AlternateParameters val) {
 		return GPIOAdapter<GPIO_TypeDef>::AlternateInitBase<AGPIO>(val);
 	}

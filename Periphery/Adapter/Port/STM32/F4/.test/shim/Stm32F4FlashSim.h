@@ -9,7 +9,7 @@
 // Write-one-to-clear: a store clears the flags it holds, and a read gives them. The flags are EOP, OPERR, WRPERR, PGAERR, PGPERR and
 // PGSERR (bits 0, 1 and 4 to 7); BSY is read-only and is not cleared by a store. A helper of the model, not a vendor name.
 struct FlashStatusModel {
-	static constexpr uint32_t ClearableMask = 0xF3UL;
+	static constexpr uint32_t ClearableMask = 0xF3U;
 
 	uint32_t value = 0;
 
@@ -48,43 +48,47 @@ inline FLASH_TypeDef FakeFlashRegisters{};
 
 #define FLASH (&FakeFlashRegisters)
 
-#define FLASH_BASE 0x08000000UL
+#define FLASH_BASE 0x08000000U
 
-#define FLASH_SR_EOP_Msk (0x1UL << 0)
+#define FLASH_SR_EOP_Msk (0x1U << 0)
 #define FLASH_SR_EOP FLASH_SR_EOP_Msk
-#define FLASH_SR_OPERR_Msk (0x1UL << 1)
+#define FLASH_SR_OPERR_Msk (0x1U << 1)
 #define FLASH_SR_OPERR FLASH_SR_OPERR_Msk
-#define FLASH_SR_WRPERR_Msk (0x1UL << 4)
+#define FLASH_SR_WRPERR_Msk (0x1U << 4)
 #define FLASH_SR_WRPERR FLASH_SR_WRPERR_Msk
-#define FLASH_SR_PGAERR_Msk (0x1UL << 5)
+#define FLASH_SR_PGAERR_Msk (0x1U << 5)
 #define FLASH_SR_PGAERR FLASH_SR_PGAERR_Msk
-#define FLASH_SR_PGPERR_Msk (0x1UL << 6)
+#define FLASH_SR_PGPERR_Msk (0x1U << 6)
 #define FLASH_SR_PGPERR FLASH_SR_PGPERR_Msk
-#define FLASH_SR_PGSERR_Msk (0x1UL << 7)
+#define FLASH_SR_PGSERR_Msk (0x1U << 7)
 #define FLASH_SR_PGSERR FLASH_SR_PGSERR_Msk
-#define FLASH_SR_BSY_Msk (0x1UL << 16)
+#define FLASH_SR_BSY_Msk (0x1U << 16)
 #define FLASH_SR_BSY FLASH_SR_BSY_Msk
 
-#define FLASH_CR_PG_Msk (0x1UL << 0)
+#define FLASH_CR_PG_Msk (0x1U << 0)
 #define FLASH_CR_PG FLASH_CR_PG_Msk
-#define FLASH_CR_SER_Msk (0x1UL << 1)
+#define FLASH_CR_SER_Msk (0x1U << 1)
 #define FLASH_CR_SER FLASH_CR_SER_Msk
-#define FLASH_CR_MER_Msk (0x1UL << 2)
+#define FLASH_CR_MER_Msk (0x1U << 2)
 #define FLASH_CR_MER FLASH_CR_MER_Msk
 #define FLASH_CR_SNB_Pos (3U)
-#define FLASH_CR_SNB_Msk (0x1FUL << FLASH_CR_SNB_Pos)
+#define FLASH_CR_SNB_Msk (0x1FU << FLASH_CR_SNB_Pos)
 #define FLASH_CR_SNB FLASH_CR_SNB_Msk
 #define FLASH_CR_PSIZE_Pos (8U)
-#define FLASH_CR_PSIZE_Msk (0x3UL << FLASH_CR_PSIZE_Pos)
+#define FLASH_CR_PSIZE_Msk (0x3U << FLASH_CR_PSIZE_Pos)
 #define FLASH_CR_PSIZE FLASH_CR_PSIZE_Msk
-#define FLASH_CR_STRT_Msk (0x1UL << 16)
+#define FLASH_CR_STRT_Msk (0x1U << 16)
 #define FLASH_CR_STRT FLASH_CR_STRT_Msk
-#define FLASH_CR_LOCK_Msk (0x1UL << 31)
+#define FLASH_CR_LOCK_Msk (0x1U << 31)
 #define FLASH_CR_LOCK FLASH_CR_LOCK_Msk
+#define FLASH_CR_EOPIE_Pos (24U)
+#define FLASH_CR_EOPIE (0x1U << FLASH_CR_EOPIE_Pos)
+#define FLASH_CR_ERRIE_Pos (25U)
+#define FLASH_CR_ERRIE (0x1U << FLASH_CR_ERRIE_Pos)
 
-#define FLASH_OPTCR_OPTLOCK_Msk (0x1UL << 0)
+#define FLASH_OPTCR_OPTLOCK_Msk (0x1U << 0)
 #define FLASH_OPTCR_OPTLOCK FLASH_OPTCR_OPTLOCK_Msk
-#define FLASH_OPTCR_OPTSTRT_Msk (0x1UL << 1)
+#define FLASH_OPTCR_OPTSTRT_Msk (0x1U << 1)
 #define FLASH_OPTCR_OPTSTRT FLASH_OPTCR_OPTSTRT_Msk
 
 #define READ_REG(REG) ((REG))

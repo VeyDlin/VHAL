@@ -372,6 +372,13 @@ public:
 	TIMAdapterG4(TIM_TypeDef *timer, uint32 busClockHz, Bitness bit = Bitness::B16): TIMAdapter(timer, busClockHz, bit) { }
 
 
+	virtual ~TIMAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 
 
@@ -527,9 +534,13 @@ public:
 
 
 	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		SystemAssert(prescaler <= 0xFFFF);
 		LL_TIM_SetPrescaler(timHandle, prescaler);
-		parameters.prescaler = prescaler;
+		parameters.prescaler = static_cast<uint16>(prescaler);
 		return ResultStatus::ok;
 	}
 
@@ -629,6 +640,61 @@ public:
 
 		SystemAbort();
 		return 0;
+	}
+
+
+
+
+	// Stops the counter, the interrupts, the DMA requests and the channel outputs of this timer, then resets the timer with
+	// LL_TIM_DeInit(), which resets its own RCC reset bit only. A refused reset returns error and keeps the adapter initialized.
+	// The cached channel configuration is cleared, and the parameters are kept.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		LL_TIM_DisableCounter(timHandle);
+
+		LL_TIM_DisableIT_UPDATE(timHandle);
+		LL_TIM_DisableIT_CC1(timHandle);
+		LL_TIM_DisableIT_CC2(timHandle);
+		LL_TIM_DisableIT_CC3(timHandle);
+		LL_TIM_DisableIT_CC4(timHandle);
+		LL_TIM_DisableIT_COM(timHandle);
+		LL_TIM_DisableIT_TRIG(timHandle);
+		LL_TIM_DisableIT_BRK(timHandle);
+
+		LL_TIM_DisableDMAReq_UPDATE(timHandle);
+		LL_TIM_DisableDMAReq_CC1(timHandle);
+		LL_TIM_DisableDMAReq_CC2(timHandle);
+		LL_TIM_DisableDMAReq_CC3(timHandle);
+		LL_TIM_DisableDMAReq_CC4(timHandle);
+		LL_TIM_DisableDMAReq_COM(timHandle);
+		LL_TIM_DisableDMAReq_TRIG(timHandle);
+
+		uint32 channelMask = LL_TIM_CHANNEL_CH1 | LL_TIM_CHANNEL_CH1N | LL_TIM_CHANNEL_CH2 | LL_TIM_CHANNEL_CH2N | LL_TIM_CHANNEL_CH3 |
+			LL_TIM_CHANNEL_CH3N | LL_TIM_CHANNEL_CH4 | LL_TIM_CHANNEL_CH4N | LL_TIM_CHANNEL_CH5 | LL_TIM_CHANNEL_CH6;
+		LL_TIM_CC_DisableChannel(timHandle, channelMask);
+
+		if(LL_TIM_DeInit(timHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		for(OutputCompareParameters &entry : outputCompareParameters) {
+			entry = OutputCompareParameters();
+		}
+
+		for(InputCaptureParameters &entry : inputCaptureParameters) {
+			entry = InputCaptureParameters();
+		}
+
+		for(BreakAndDeadTimeParameters &entry : breakAndDeadTimeParameters) {
+			entry = BreakAndDeadTimeParameters();
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

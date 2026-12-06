@@ -262,7 +262,7 @@ private:
 
 
 	// Sets the pin as an input. The F1 reads an input with no pull as floating (CNF 01), and an input with a pull as CNF 10
-	// with the pull in ODR (RM0008, section 9.2.1). The pull is written only for an input that has one.
+	// with the pull in ODR (RM0008, section 9.1, Table 20). The pull is written only for an input that has one.
 	void ConfigureInputPin() {
 		if(parameters.pull != Pull::None) {
 			LL_GPIO_SetPinPull(port, pin, CastPull());

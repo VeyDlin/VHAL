@@ -23,7 +23,7 @@ void TestParameters() {
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
 	SIM_EXPECT_EQ(sim.GetParameters().endpointCount, Fixture::HardwareEndpointCount);
 
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	SIM_EXPECT(sim.IsConnected());
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::busy);
 }
@@ -37,7 +37,7 @@ void TestEndpointZeroAndBusReset() {
 	Attach(sim, log);
 	USBDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 
 	SIM_EXPECT(sim.FindEndpoint(0x80) == nullptr);
 	SIM_EXPECT_EQ(sim.StartInTransfer(0x80, std::span<const uint8>(), false), ResultStatus::notExist);
@@ -69,7 +69,7 @@ void TestOpenRules() {
 	USBDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x81, 64)), ResultStatus::notReady);
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x80, 64)), ResultStatus::invalidParameter);
@@ -126,7 +126,7 @@ void TestSharedNumberRules() {
 	Sim sim;
 	USBDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	// Both directions single-buffered: the pair opens. A double request for either one is refused as a capability, and the

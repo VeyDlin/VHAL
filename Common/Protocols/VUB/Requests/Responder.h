@@ -6,7 +6,9 @@
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/Concurrent.h>
 #include <Protocols/VUB/Requests/Handlers.h>
+#include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Ticket.h>
+#include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Buffer/RingBuffer.h>
@@ -145,7 +147,7 @@ struct TicketArrival {
 // member only when the set has interim commands, and the cancel part only when the responder answers cancels. The peer is NoPeer in a
 // chain without an address block; the no-acknowledgement mark exists only on an addressed chain, and the arrival time only when the layer
 // spreads its replies over slots.
-template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT, bool Addressed, bool Slotted>
+template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT, bool Addressed, bool Slotted, bool Downloads, typename Sender>
 struct TicketSlot {
 	std::array<uint8, Bytes> bytes{};
 	[[no_unique_address]] std::conditional_t<Interim, TicketInterim, NoStorage> interim{};
@@ -162,6 +164,9 @@ struct TicketSlot {
 	[[no_unique_address]] PeerT peer{};
 	[[no_unique_address]] std::conditional_t<Addressed, TicketNoAck, NoStorage> noAck{};
 	[[no_unique_address]] std::conditional_t<Slotted, TicketArrival, NoStorage> arrival{};
+	// The download of a ticket: a ticket whose source is set is sending, and it stays open, so its deadline, its cancel and its final work as
+	// they do for a request.
+	[[no_unique_address]] std::conditional_t<Downloads, Sender, NoStorage> transfer{};
 };
 
 
@@ -217,8 +222,7 @@ private:
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	static constexpr bool slotted = Plan::replySlots > 0;
-	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted>;
-	using RefusalOf = Refusal<PeerArg>;
+	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, TransferSender<Plan>>;	using RefusalOf = Refusal<PeerArg>;
 	std::array<Slot, ticketCount> tickets{};
 	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<RefusalOf, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
 	static constexpr bool builtIns = Plan::answerPing || Plan::answerHealth;
@@ -227,7 +231,10 @@ private:
 public:
 	// The table of the ticket calls of this layer: the layer's finish, open and, with interim commands, interim.
 	static const TicketOps* Operations() {
-		if constexpr (Plan::responderCancels && anyInterim) {
+		if constexpr (Commands::hasDownload) {
+			static constexpr TicketSendOps operations = {{{{&FinishOp, &OpenOp}, &InterimOp}, &CancelledOp}, &SendOp};
+			return &operations;
+		} else if constexpr (Plan::responderCancels && anyInterim) {
 			static constexpr TicketCancelInterimOps operations = {{{&FinishOp, &OpenOp}, &InterimOp}, &CancelledOp};
 			return &operations;
 		} else if constexpr (Plan::responderCancels) {
@@ -730,6 +737,7 @@ public:
 
 			RequestSection<Plan::concurrent> section;
 			slot.stage = TicketStage::free;
+			ReleaseTransfer(slot);
 			if constexpr (anyInterim) {
 				slot.interim.pending = false;
 			}
@@ -1198,6 +1206,7 @@ private:
 		slot.bytes[3] = slot.tag;
 		slot.bytes[4] = RequestWire::CodeOk;
 		slot.bytes[5] = status;
+		ReleaseTransfer(slot);
 		std::size_t length = std::min(body.size(), ticketBytes - RequestWire::FinalHeader);
 		for (std::size_t byte = 0; byte < length; byte++) {
 			slot.bytes[RequestWire::FinalHeader + byte] = body[byte];
@@ -1210,7 +1219,18 @@ private:
 
 
 	// Writes the final packet of an error code into the slot's bytes: the request's number and tag, the code, and no body.
+	// Ends the download of a ticket, if it has one: the source is released, so the sender holds nothing of it after its final.
+	static void ReleaseTransfer(Slot& slot) {
+		if constexpr (Plan::downloads) {
+			slot.transfer.Release();
+		} else {
+			(void)slot;
+		}
+	}
+
+
 	static void WriteFinalError(Slot& slot, uint8 code) {
+		ReleaseTransfer(slot);
 		slot.bytes[0] = RequestWire::KindFinal;
 		PutLe16(slot.bytes.data() + 1, slot.number);
 		slot.bytes[3] = slot.tag;
@@ -1242,6 +1262,146 @@ private:
 	{
 		ResponderOf* self = static_cast<ResponderOf*>(layer);
 		return self->QueueFinal(index, generation, number, status, body);
+	}
+
+
+public:
+	// Takes an ASK of a download, from the receiver. The ranges it asks for join the queue, in order. An ask the queue has no room for, one that
+	// names a part past the data, or one with a count above AskRanges is dropped with no reply; the receiver asks again. An ASK with the done
+	// flag ends the download: its final carries the status. A data tag that is not the source's ends it at the next Process with
+	// CodeDataChanged. An ASK of a ticket that is not sending is consumed with no reply.
+	ResultStatus TakeAsk(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::downloads) {
+			if (packet.size() < RequestWire::AskHeader) {
+				return ResultStatus::invalidData;
+			}
+
+			RequestSection<Plan::concurrent> section;
+			uint16 number = GetLe16(packet.data() + 1);
+			uint8 tag = packet[3];
+			Slot* slot = FindTicketByNumber(peer, number);
+			if (slot == nullptr || slot->tag != tag || slot->stage != TicketStage::open || slot->transfer.source == nullptr) {
+				return ResultStatus::ok;
+			}
+
+			typename TransferSender<Plan>::AskOutcome outcome = TransferSender<Plan>::AskOutcome::ignored;
+			ResultStatus status = slot->transfer.TakeAsk(packet, outcome);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (outcome == TransferSender<Plan>::AskOutcome::done) {
+				QueueFinal(static_cast<uint8>(slot - tickets.data()), slot->generation, slot->number, slot->transfer.status, std::span<const uint8>());
+			} else if (outcome == TransferSender<Plan>::AskOutcome::queued) {
+				slot->rearm = true;
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)peer;
+			(void)packet;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// The next bulk packet of the layer: the START of a download that has not sent it, else the first part of the first asked range, read from
+	// its source. A download whose source failed sends nothing here; its error final goes out at the next Process. Nothing to send, and a busy
+	// source, answer noDataAvailable: the stack asks again at the next Process.
+	Result<std::size_t> NextPart(Meta& meta, std::span<uint8> out) {
+		if constexpr (Plan::downloads) {
+			for (Slot& slot : tickets) {
+				RequestSection<Plan::concurrent> section;
+				if (slot.stage != TicketStage::open || slot.transfer.source == nullptr || slot.transfer.failure != 0) {
+					continue;
+				}
+
+				if (slot.transfer.startPending) {
+					return slot.transfer.StartPacket(slot.number, slot.tag, out);
+				}
+
+				if (slot.transfer.queued > 0) {
+					Result<std::size_t> part = slot.transfer.PartPacket(slot.number, slot.tag, out);
+					if (part.IsOk()) {
+						meta.flags = static_cast<uint8>(meta.flags | Meta::NoAcknowledgeFlag);
+					}
+
+					return part;
+				}
+			}
+
+			return ResultStatus::noDataAvailable;
+		} else {
+			(void)meta;
+			(void)out;
+			return ResultStatus::noDataAvailable;
+		}
+	}
+
+
+	// Ends the downloads whose source failed: each one sends its error final, which releases the source. Called from Process.
+	void EndFailedTransfers() {
+		if constexpr (Plan::downloads) {
+			for (Slot& slot : tickets) {
+				RequestSection<Plan::concurrent> section;
+				if (slot.stage == TicketStage::open && slot.transfer.source != nullptr && slot.transfer.failure != 0) {
+					WriteFinalError(slot, slot.transfer.failure);
+				}
+			}
+		}
+	}
+
+
+private:
+	// The start of a download on an open ticket. The START goes out with the next bulk packet, so a source's data is read only after it.
+	// Busy when the layer's transfers all run, and invalidParameter for a source larger than the largest transfer.
+	ResultStatus QueueTransfer(uint8 index, uint8 generation, uint16 number, ISource* source, uint8 finalStatus) {
+		if constexpr (Plan::downloads) {
+			RequestSection<Plan::concurrent> section;
+			if (!TicketLive(index, generation, number) || tickets[index].transfer.source != nullptr) {
+				return ResultStatus::notAvailable;
+			}
+
+			if (source == nullptr || source->Size() > Plan::maxTransferBytes) {
+				return ResultStatus::invalidParameter;
+			}
+
+			std::size_t active = 0;
+			for (const Slot& slot : tickets) {
+				if (slot.stage == TicketStage::open && slot.transfer.source != nullptr) {
+					active++;
+				}
+			}
+
+			if (active >= Plan::transferCount) {
+				return ResultStatus::busy;
+			}
+
+			Slot& slot = tickets[index];
+			slot.transfer.Begin(*source, finalStatus);
+			slot.rearm = true;
+			return ResultStatus::ok;
+		} else {
+			(void)index;
+			(void)generation;
+			(void)number;
+			(void)source;
+			(void)finalStatus;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	static ResultStatus SendOp(
+		void* layer,
+		uint8 index,
+		uint8 generation,
+		uint16 number,
+		ISource* source,
+		uint8 finalStatus)
+	{
+		ResponderOf* self = static_cast<ResponderOf*>(layer);
+		return self->QueueTransfer(index, generation, number, source, finalStatus);
 	}
 
 

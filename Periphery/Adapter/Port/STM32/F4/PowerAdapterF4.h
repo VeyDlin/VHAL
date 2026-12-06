@@ -83,7 +83,18 @@ public:
 	PowerAdapterF4(PWR_TypeDef *power): PowerAdapter(power) { }
 
 
+	~PowerAdapterF4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus EnterLowPower(ModeOption mode) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (mode == Mode::Sleep) {
 			// SLEEPDEEP is cleared so WFI idles the core only. The write must complete before WFI.
 			SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
@@ -125,6 +136,10 @@ public:
 
 
 	virtual ResultStatus EnableWakeupPin(WakeupPinOption pin, Edge edge) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 wakeupBit = CastWakeupPin(pin);
 		if (wakeupBit == 0) {
 			return ResultStatus::invalidParameter;
@@ -147,6 +162,10 @@ public:
 
 
 	virtual ResultStatus DisableWakeupPin(WakeupPinOption pin) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 wakeupBit = CastWakeupPin(pin);
 		if (wakeupBit == 0) {
 			return ResultStatus::invalidParameter;
@@ -218,6 +237,10 @@ public:
 
 
 	virtual Result<WakeupPinOption> GetWakeupPin() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStandbyFlagSet() || READ_BIT(powerHandle->CSR, PWR_CSR_WUF) == 0) {
 			return ResultStatus::notAvailable;
 		}
@@ -257,6 +280,10 @@ public:
 
 
 	virtual ResultStatus EnableVoltageMonitor(ThresholdOption threshold) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 level = threshold.Get();
 		if ((level & ~PWR_CR_PLS) != 0) {
 			return ResultStatus::invalidParameter;
@@ -284,6 +311,10 @@ public:
 
 
 	virtual ResultStatus DisableVoltageMonitor() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
 		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
 		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
@@ -315,6 +346,44 @@ public:
 		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
 		CallVoltageChange(IsVoltageLow());
 	}
+
+
+	// Turns off what this adapter switched on: the voltage monitor with its EXTI line, and the wakeup pins it armed. The clock
+	// tree, the voltage scaling and the backup-domain access are left as they are, because LL_PWR_DeInit would reset them and
+	// the clock tree depends on them. The BSP's afterPeripheryDeinitialization stays with the PWR clock and the NVIC line.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableVoltageMonitor();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableWakeupPin(WakeupPin::WKUP1);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+#if defined(PWR_CSR_EWUP2)
+		status = DisableWakeupPin(WakeupPin::WKUP2);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+#endif
+#if defined(PWR_CSR_EWUP3)
+		status = DisableWakeupPin(WakeupPin::WKUP3);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+#endif
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 
 protected:

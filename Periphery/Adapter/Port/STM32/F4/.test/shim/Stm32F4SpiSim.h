@@ -6,6 +6,7 @@
 // call sees the flags the model has set.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <deque>
 #include <vector>
 
@@ -53,11 +54,6 @@
 #define LL_SPI_POLARITY_LOW               0x00000000U
 #define LL_SPI_PROTOCOL_MOTOROLA          0x00000000U
 
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 struct SPI_TypeDef {
@@ -125,6 +121,23 @@ inline void LL_SPI_ClearFlag_MODF(SPI_TypeDef *spi) {
 
 inline void LL_SPI_Enable(SPI_TypeDef *spi) { spi->CR1 |= SPI_CR1_SPE; }
 inline void LL_SPI_Disable(SPI_TypeDef *spi) { spi->CR1 &= ~SPI_CR1_SPE; }
+
+
+// The instances that LL_SPI_DeInit reset, in call order. A test sets simSpiDeInitFails to make the reset return ERROR.
+inline std::vector<const SPI_TypeDef*> simSpiDeInitCalls;
+inline bool simSpiDeInitFails = false;
+
+
+// Resets the instance to its reset values, which are zero in this model. The vendor call resets only this instance's RCC bit.
+inline ErrorStatus LL_SPI_DeInit(const SPI_TypeDef *spi) {
+	simSpiDeInitCalls.push_back(spi);
+	if (simSpiDeInitFails) {
+		return ERROR;
+	}
+
+	*const_cast<SPI_TypeDef*>(spi) = SPI_TypeDef{};
+	return SUCCESS;
+}
 inline uint32 LL_SPI_IsEnabled(SPI_TypeDef *spi) { return (spi->CR1 & SPI_CR1_SPE) != 0; }
 
 inline void LL_SPI_EnableIT_ERR(SPI_TypeDef *spi) { spi->CR2 |= SPI_CR2_ERRIE; }

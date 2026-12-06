@@ -124,6 +124,13 @@ public:
 	DMAAdapterF4(DMA_TypeDef *dma, uint32 channel): DMAAdapter(dma, channel) { }
 
 
+	~DMAAdapterF4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus Initialization() override {
 		if (!IsStreamValid()) {
 			return ResultStatus::invalidParameter;
@@ -180,6 +187,10 @@ public:
 
 
 	virtual ResultStatus StartTransfer(const uint8* from, uint8* to, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStreamValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -247,6 +258,10 @@ public:
 	// The only call that aborts a run. The stream may keep EN set for a short time while it drains;
 	// the callbacks of that drain are suppressed by the running latch in IrqHandler().
 	virtual ResultStatus Stop() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStreamValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -258,6 +273,10 @@ public:
 
 
 	virtual ResultStatus GetStatus() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsStreamValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -286,6 +305,37 @@ public:
 
 		return ResultStatus::busy;
 	}
+
+
+	// Ends the run of this stream, then resets its own stream with LL_DMA_DeInit, which takes the stream index. That call disables
+	// the stream, writes its configuration registers back to their reset values and clears its own flags. The controller, the
+	// other streams, the clock and the NVIC lines are left alone, so the call is not the whole-controller reset. The clock and
+	// the NVIC lines are left to the BSP's afterPeripheryDeinitialization. A failed reset returns error and leaves the state
+	// and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		if (!IsStreamValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		running = false;
+		transferComplete = false;
+		transferError = false;
+		lastTransferSize = 0;
+		runCircular = false;
+
+		if(LL_DMA_DeInit(dmaHandle, dmaChannel) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
 
 
 	virtual inline void IrqHandler() override {

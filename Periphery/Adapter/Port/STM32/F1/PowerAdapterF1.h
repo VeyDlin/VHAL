@@ -6,7 +6,7 @@ using APower = class PowerAdapterF1;
 
 
 // STM32F1 power port: Sleep, Stop (main or low-power regulator), Standby, the WKUP pin, the reset cause from RCC_CSR and the PVD
-// on EXTI line 16 (RM0008 section 5, and section 7.3.15 for the reset flags). The F1 has one WKUP pin, on PA0.
+// on EXTI line 16 (RM0008 section 5, and section 7.3.10 for the reset flags). The F1 has one WKUP pin, on PA0.
 //
 // BSP must:
 //  - Enable the PWR peripheral clock (RCC_APB1ENR PWREN) before the adapter is used. The adapter does not enable it.
@@ -18,7 +18,7 @@ using APower = class PowerAdapterF1;
 //  - Enable PVD_IRQn in the NVIC and call IrqHandler() from PVD_IRQHandler(). The PVD is EXTI line 16.
 //  - Configure the WKUP pin, PA0, as an input before the pin is armed. The hardware then forces it to input pull-down.
 //  - For Stop, set up the EXTI line of each wakeup source (rising trigger, interrupt mode, and its NVIC line): the EXTI line of
-//    PA0 is EXTI0, and the RTC alarm is EXTI line 17 (RM0008 section 5.3.7). Standby needs no EXTI line for the WKUP pin or the
+//    PA0 is EXTI0, and the RTC alarm is EXTI line 17 (RM0008 section 10.2). Standby needs no EXTI line for the WKUP pin or the
 //    RTC alarm.
 //  - Keep the flash interface clock running in Sleep: the FLITFEN bit of RCC_AHBENR is left at its reset value (ES096 2.2.1).
 //
@@ -320,7 +320,7 @@ private:
 	}
 
 
-	// A pending EXTI line or a set RTC alarm flag makes the hardware ignore a Stop request (RM0008 Table 14).
+	// Stop is entered only when no EXTI line is pending and the RTC alarm flag is clear (RM0008 section 5.3.4, Table 14).
 	bool IsStopBlocked() const {
 		return EXTI->PR != 0 || IsRtcAlarmFlagSet();
 	}

@@ -91,6 +91,13 @@ public:
 	I2CAdapterG4(I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
 
 
+	virtual ~I2CAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 	virtual void IrqEventHandler() override {
 		if(parameters.mode == Mode::Master) {
@@ -151,7 +158,12 @@ public:
 		}
 
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
@@ -182,6 +194,10 @@ public:
 
 	// Probes the device with a START, the address and a STOP, and no data. The call is repeated up to repeat times, and at least once.
 	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(deviceAddress > MaxDeviceAddress) {
 			return ResultStatus::invalidParameter;
 		}
@@ -199,6 +215,10 @@ public:
 
 
 	virtual ResultStatus CheckDeviceAsync(uint8, uint16) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -207,6 +227,10 @@ public:
 	// Probes the addresses 0x08 to 0x77. The other addresses are reserved by the I2C specification (UM10204). The scan stops
 	// when the list is full.
 	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 count = 0;
 
 		for(uint8 address = 0x08; address <= 0x77 && count < size; address++) {
@@ -222,12 +246,20 @@ public:
 
 
 	virtual Result<uint8> ScanAsync(uint8 *, uint8) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return { ResultStatus::notSupported };
 	}
 
 
 
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, false)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -238,6 +270,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, true)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -248,6 +284,10 @@ public:
 
 
 	virtual ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, false)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -258,11 +298,45 @@ public:
 
 
 	virtual ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, true)) {
 			return ResultStatus::invalidParameter;
 		}
 
 		return StartMasterAsync(device, address, addressSize, readData, dataSize, true);
+	}
+
+
+
+	// Ends the transfer of this adapter, turns off the interrupts it enabled, and resets the instance with LL_I2C_DeInit(). The
+	// instance has its own APB1 reset bit, so no other peripheral is reset. The state is that of a fresh adapter. The reset does
+	// not send a STOP: a transfer that was running leaves the bus as the device left it.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		StopSlaveListen();
+		LL_I2C_DisableIT_TC(i2cHandle);
+
+		if(LL_I2C_DeInit(i2cHandle) != SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		state = ResultStatus::ready;
+		slaveTransferIsRead = false;
+		masterPhase = MasterPhase::Write;
+		masterIsRead = false;
+		nackPending = false;
+		registerBytesSent = 0;
+		masterBytesLeft = 0;
+		peripheryState = PeripheryState::deinitialized;
+
+		return AfterDeinitialization();
 	}
 
 

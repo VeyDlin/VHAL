@@ -106,6 +106,7 @@
 #define CAN_RDT0R_TIME       (0xFFFFU << CAN_RDT0R_TIME_Pos)
 
 // RCC clock bits. CAN2EN exists on the connectivity line only, and the adapter reads it only where CAN2 is defined.
+#define RCC_APB1ENR_USBEN    (1U << 23)
 #define RCC_APB1ENR_CAN1EN   (1U << 25)
 #define RCC_APB1ENR_CAN2EN   (1U << 26)
 
@@ -254,6 +255,10 @@ inline uint32 simPrimask = 0;
 
 #define CAN1 (&simCan1)
 #define RCC (&simRcc)
+// The USB peripheral, present on the part for the shared-SRAM check of SharedSramF1.h. Only its presence is used, so the pointer
+// is never dereferenced: the USB clock is the RCC bit above.
+inline int simUsbPresence = 0;
+#define USB (&simUsbPresence)
 
 
 // The interrupt mask register of the CMSIS core, as the adapter uses it around the status update.

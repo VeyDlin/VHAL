@@ -866,6 +866,172 @@ void TestSixteenMegahertzStandardAndFastAreSupported() {
 }
 
 
+// The state of the adapter, which only a derived class can read.
+class I2CStateProbe: public I2CAdapterG4 {
+public:
+	I2CStateProbe(I2C_TypeDef *i2c, uint32 busClockHz): I2CAdapterG4(i2c, busClockHz) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+};
+
+
+// Deinitialization() resets the one instance it was given, with LL_I2C_DeInit(), and nothing else: the call record names that
+// instance, and the registers of the instance go back to their reset values.
+void TestDeinitializationResetsOwnInstanceOnly() {
+	ResetCase();
+	I2CStateProbe adapter(&regs, 16000000);
+	MasterAt(adapter);
+	regs.CR1 |= I2C_CR1_TCIE;
+	simI2cDeInitCalls.clear();
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simI2cDeInitCalls.size(), 1);
+	EXPECT(simI2cDeInitCalls.size() == 1 && simI2cDeInitCalls[0].instance == &regs);
+	EXPECT_EQ(regs.CR1, 0);
+	EXPECT_EQ(regs.TIMINGR, 0);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// The interrupt enables of the adapter are off before the instance is reset: a slave listen enables ADDR, NACK, ERR and STOP.
+void TestDeinitializationEndsInterruptsBeforeReset() {
+	ResetCase();
+	I2CStateProbe adapter(&regs, 16000000);
+	ListenAt(adapter, 0x42);
+	EXPECT(regs.CR1 & I2C_CR1_ADDRIE);
+	simI2cDeInitCalls.clear();
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simI2cDeInitCalls.size(), 1);
+	EXPECT(simI2cDeInitCalls.size() == 1 && (simI2cDeInitCalls[0].cr1Before & (I2C_CR1_ADDRIE | I2C_CR1_NACKIE | I2C_CR1_ERRIE | I2C_CR1_STOPIE)) == 0);
+}
+
+
+// Every operation that returns a status refuses with noInit after Deinitialization().
+void TestOperationsRefuseAfterDeinitialization() {
+	ResetCase();
+	I2CStateProbe adapter(&regs, 16000000);
+	MasterAt(adapter);
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	uint8 buffer[4] = {};
+	uint8 data = 0;
+	EXPECT(adapter.CheckDevice(0x20, 1) == ResultStatus::noInit);
+	EXPECT(adapter.CheckDeviceAsync(0x20, 1) == ResultStatus::noInit);
+	EXPECT(adapter.Scan(buffer, 4).Error() == ResultStatus::noInit);
+	EXPECT(adapter.ScanAsync(buffer, 4).Error() == ResultStatus::noInit);
+	EXPECT(adapter.WriteByteArray(0x20, 0, 1, &data, 1) == ResultStatus::noInit);
+	EXPECT(adapter.ReadByteArray(0x20, 0, 1, &data, 1) == ResultStatus::noInit);
+	EXPECT(adapter.WriteByteArrayAsync(0x20, 0, 1, &data, 1) == ResultStatus::noInit);
+	EXPECT(adapter.ReadByteArrayAsync(0x20, 0, 1, &data, 1) == ResultStatus::noInit);
+	EXPECT(adapter.Write(0x20, static_cast<uint8>(0), static_cast<uint8>(1)) == ResultStatus::noInit);
+	EXPECT(adapter.Await() == ResultStatus::noInit);
+	EXPECT(adapter.SetSlaveLiisten(true) == ResultStatus::noInit);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// A refused SetParameters() leaves the adapter refused. A valid one brings it back, and a device answers again.
+void TestSetParametersAfterDeinitializationWorksAgain() {
+	ResetCase();
+	I2CStateProbe adapter(&regs, 16000000);
+	MasterAt(adapter);
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	I2CAdapterG4::Parameters bad;
+	bad.speed = I2CAdapterG4::Speed::Standard;
+	bad.mode = I2CAdapterG4::Mode::Master;
+	bad.digitalFilter = 16;
+	EXPECT(adapter.SetParameters(bad) == ResultStatus::invalidParameter);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::deinitialized);
+	EXPECT(adapter.CheckDevice(0x20, 1) == ResultStatus::noInit);
+
+	I2CAdapterG4::Parameters good;
+	good.speed = I2CAdapterG4::Speed::Standard;
+	good.mode = I2CAdapterG4::Mode::Master;
+	EXPECT(adapter.SetParameters(good) == ResultStatus::ok);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::initialized);
+
+	simMasterAuto = true;
+	simAckDevices = { 0x20 };
+	EXPECT(adapter.CheckDevice(0x20, 1) == ResultStatus::ok);
+}
+
+
+// A failing before-hook stops the call with its status, and the adapter is unchanged. The after-hook runs last, with the state
+// already deinitialized and the instance already reset.
+void TestHookOrderAndFailingBeforeHook() {
+	ResetCase();
+	I2CStateProbe adapter(&regs, 16000000);
+	MasterAt(adapter);
+	int afterCount = 0;
+	adapter.beforePeripheryDeinitialization = [] () -> ResultStatus { return ResultStatus::busy; };
+	adapter.afterPeripheryDeinitialization = [&afterCount] () -> ResultStatus {
+		afterCount++;
+		return ResultStatus::ok;
+	};
+	EXPECT(adapter.Deinitialization() == ResultStatus::busy);
+	EXPECT(simI2cDeInitCalls.empty());
+	EXPECT_EQ(afterCount, 0);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::initialized);
+
+	ResetCase();
+	I2CStateProbe ordered(&regs, 16000000);
+	MasterAt(ordered);
+	size_t resetsSeenByAfterHook = 0;
+	IAdapter::PeripheryState stateSeenByAfterHook = IAdapter::PeripheryState::notInitialized;
+	ordered.afterPeripheryDeinitialization = [&ordered, &resetsSeenByAfterHook, &stateSeenByAfterHook] () -> ResultStatus {
+		resetsSeenByAfterHook = simI2cDeInitCalls.size();
+		stateSeenByAfterHook = ordered.State();
+		return ResultStatus::ok;
+	};
+	simI2cDeInitCalls.clear();
+	EXPECT(ordered.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(resetsSeenByAfterHook, 1);
+	EXPECT(stateSeenByAfterHook == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// When LL_I2C_DeInit() returns ERROR, the call returns error, the state stays initialized and the after-hook does not run.
+void TestLlErrorKeepsStateAndSkipsAfterHook() {
+	ResetCase();
+	I2CStateProbe adapter(&regs, 16000000);
+	MasterAt(adapter);
+	int afterCount = 0;
+	adapter.afterPeripheryDeinitialization = [&afterCount] () -> ResultStatus {
+		afterCount++;
+		return ResultStatus::ok;
+	};
+	simI2cDeInitResult = ERROR;
+	simI2cDeInitCalls.clear();
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::error);
+	EXPECT_EQ(simI2cDeInitCalls.size(), 1);
+	EXPECT_EQ(afterCount, 0);
+	EXPECT(adapter.State() == IAdapter::PeripheryState::initialized);
+	simI2cDeInitResult = SUCCESS;
+}
+
+
+// The destructor of an initialized adapter resets its instance, and the destructor of a never-initialized one calls nothing.
+void TestDestructorResetsOnlyInitializedAdapter() {
+	ResetCase();
+	simI2cDeInitCalls.clear();
+	{
+		I2CAdapterG4 adapter(&regs, 16000000);
+		MasterAt(adapter);
+	}
+	EXPECT_EQ(simI2cDeInitCalls.size(), 1);
+
+	{
+		I2CAdapterG4 never(&regs, 16000000);
+	}
+	EXPECT_EQ(simI2cDeInitCalls.size(), 1);
+}
+
+
 }
 
 
@@ -896,6 +1062,14 @@ int main() {
 	TestClosedFormEqualsLoopForm();
 	TestNackThenGoodTransferInEveryMode();
 	TestAsyncNackThenGoodTransferCompletes();
+
+	TestDeinitializationResetsOwnInstanceOnly();
+	TestDeinitializationEndsInterruptsBeforeReset();
+	TestOperationsRefuseAfterDeinitialization();
+	TestSetParametersAfterDeinitializationWorksAgain();
+	TestHookOrderAndFailingBeforeHook();
+	TestLlErrorKeepsStateAndSkipsAfterHook();
+	TestDestructorResetsOnlyInitializedAdapter();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

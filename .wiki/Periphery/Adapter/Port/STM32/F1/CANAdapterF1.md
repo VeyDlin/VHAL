@@ -20,7 +20,7 @@ Reference: RM0008 section 24 (bxCAN), 24.4 (operating modes), 24.7 (functional d
 | `10` | PB8 | PB9 | not on the 36-pin package |
 | `11` | PD0 | PD1 | see the package of the part |
 
-  The RX pin is an input with pull-up. The TX pin is alternate function push-pull at 50 MHz (RM0008 section 9.1.11). The adapter writes neither AFIO nor GPIO.
+  The RX pin is an input with pull-up. The TX pin is alternate function push-pull (RM0008 section 9.1.11, Table 28), at 50 MHz as the BSP chooses. The adapter writes neither AFIO nor GPIO.
 - **NVIC.** Enable the four vectors of the controller and call `IrqHandler()` from each of them. The names depend on the part, because the F103 shares the CAN vectors with USB (RM0008 Table 63; the connectivity line is in Table 61):
 
 | Part | TX | RX0 | RX1 | SCE |
@@ -33,9 +33,9 @@ Reference: RM0008 section 24 (bxCAN), 24.4 (operating modes), 24.7 (functional d
 
 ## Shared SRAM With USB (STM32F103xB and xE)
 
-On the low, medium, high and XL density parts the USB device and the bxCAN share one 512-byte packet memory. RM0008 section 24.2 says it is accessed through CAN and USB exclusively, so the two cannot use it concurrently (section 23.5.4 has the memory). RM0008 says the shared SRAM is fully accessible only on those densities, not on the connectivity line, so this limit is stated for the F103 parts.
+On the low, medium, high and XL density parts the USB device and the bxCAN share one 512-byte packet memory. RM0008 section 24.2 says it is accessed through CAN and USB exclusively, so the two cannot use it concurrently (the memory is in section 23.2). RM0008 says the shared SRAM is fully accessible only on those densities, not on the connectivity line, so this limit is stated for the F103 parts.
 
-This adapter does not check the sharing. The refusal belongs to the USB device adapter, which is a later step. Until it exists, do not run a USB device and CAN together on an F103.
+`Initialization()` (and so `SetParameters()`) returns `busy` while the USB clock (`RCC_APB1ENR_USBEN`) is on, before it writes any register. The USB device adapter refuses the opposite way, while `CAN1EN` is on. Both checks read the clock bits through `SharedSramF1.h`, which compiles only where the `USB` and `CAN1` peripherals exist. With both clocks on, both sides refuse, so the BSP keeps one of the two clocks off.
 
 ## Filter Banks
 
@@ -85,4 +85,3 @@ The numbers are those of the summary table and the contents of ES096 Rev 15 (STM
 - Time-triggered communication (TTCM is off, ES096 2.11.1). The timestamp is the 16-bit RDTR.TIME value in bit times, and it wraps every 65536 bit times.
 - FIFO 1 reception. Nothing is routed to FIFO 1; its overrun flags are served by the RX1 vector.
 - CAN2 on the connectivity line is compiled, but it has no host test in this worktree. Check it on the F107 before you rely on it.
-- The refusal to run USB and CAN together (see above).

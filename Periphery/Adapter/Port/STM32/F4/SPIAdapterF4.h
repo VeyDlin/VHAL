@@ -38,6 +38,13 @@ public:
 	}
 
 
+	~SPIAdapterF4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 	virtual void AbortReceive() override {
 		AbortAllTransfers();
@@ -56,6 +63,31 @@ public:
 		ErrorInterrupt();
 		ReceiveInterrupt();
 		TransmitInterrupt();
+	}
+
+
+
+	// Ends the frame stream of this SPI in both directions, then resets its own instance through its own RCC reset bit
+	// (LL_SPI_DeInit). The chip select pin, the clock and the NVIC line are left to the BSP's afterPeripheryDeinitialization.
+	// A failed reset returns error and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+		continuousAsyncTxMode = false;
+		enableContinuous = false;
+		lastRxData = 0;
+
+		if(LL_SPI_DeInit(spiHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		clockHz = 0;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

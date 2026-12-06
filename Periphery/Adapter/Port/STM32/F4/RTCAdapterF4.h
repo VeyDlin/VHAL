@@ -58,12 +58,23 @@ public:
 	}
 
 
+	~RTCAdapterF4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual bool IsTimeSet() const override {
 		return LL_RTC_IsActiveFlag_INITS(rtcHandle) != 0;
 	}
 
 
 	virtual ResultStatus SetDateTime(const DateTime& dateTime) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsValidDateTime(dateTime)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -103,6 +114,10 @@ public:
 
 
 	virtual Result<DateTime> GetDateTime() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsTimeSet()) {
 			return ResultStatus::notReady;
 		}
@@ -148,6 +163,10 @@ public:
 
 
 	virtual ResultStatus SetAlarm(uint8 index, const Alarm& alarm) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= AlarmCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -169,6 +188,10 @@ public:
 
 
 	virtual ResultStatus DisableAlarm(uint8 index) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= AlarmCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -186,6 +209,10 @@ public:
 
 
 	virtual ResultStatus SetWakeupTimer(uint32 periodMs) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 clockSelect = 0;
 		uint32 reload = 0;
 		if (!CalculateWakeup(periodMs, clockSelect, reload)) {
@@ -218,6 +245,10 @@ public:
 
 
 	virtual ResultStatus DisableWakeupTimer() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsClockReady()) {
 			return ResultStatus::notReady;
 		}
@@ -241,6 +272,10 @@ public:
 
 
 	virtual ResultStatus WriteBackupRegister(uint8 index, uint32 value) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= BackupRegisterCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -264,6 +299,10 @@ public:
 
 
 	virtual Result<uint32> ReadBackupRegister(uint8 index) const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (index >= BackupRegisterCount) {
 			return ResultStatus::outOfRange;
 		}
@@ -309,6 +348,37 @@ public:
 			}
 		}
 	}
+
+
+	// Turns off the two alarms, the wakeup timer and their interrupts. The calendar and the backup registers stay: LL_RTC_DeInit
+	// is not called, because it clears the calendar. The EXTI lines 17 and 22 and the NVIC lines are left alone, because the
+	// BSP configures them and other users may share them. A step that fails returns its status and leaves the state alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableAlarm(0);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableAlarm(1);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = DisableWakeupTimer();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 
 protected:

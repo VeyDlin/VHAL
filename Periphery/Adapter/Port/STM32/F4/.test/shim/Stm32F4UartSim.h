@@ -4,7 +4,9 @@
 // does. Reading the data register clears RXNE. The transmitter is always empty, so a write is accepted at once.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4ErrorStatusSim.h>
 #include <cstdint>
+#include <vector>
 
 
 // SR status bits.
@@ -50,12 +52,6 @@
 #define LL_USART_HWCONTROL_RTS_CTS   0x00000300U
 #define LL_USART_OVERSAMPLING_16     0x00000000U
 #define LL_USART_OVERSAMPLING_8      USART_CR1_OVER8
-
-
-typedef enum {
-	SUCCESS = 0,
-	ERROR = 1
-} ErrorStatus;
 
 
 typedef struct {
@@ -111,6 +107,26 @@ inline void LL_USART_Enable(USART_TypeDef* usartx) {
 
 inline void LL_USART_Disable(USART_TypeDef* usartx) {
 	usartx->CR1 &= ~USART_CR1_UE;
+}
+
+
+// The instances that LL_USART_DeInit reset, in call order. A test sets simUsartDeInitFails to make the reset return ERROR.
+inline std::vector<const USART_TypeDef*> simUsartDeInitCalls;
+inline bool simUsartDeInitFails = false;
+
+
+// Resets the instance to its reset values: the transmitter is empty and complete (USART_SR is 0xC0), and the other registers
+// are zero. The vendor call resets only this instance's RCC bit.
+inline ErrorStatus LL_USART_DeInit(const USART_TypeDef* usartx) {
+	simUsartDeInitCalls.push_back(usartx);
+	if (simUsartDeInitFails) {
+		return ERROR;
+	}
+
+	USART_TypeDef reset{};
+	reset.SR = USART_SR_TXE | USART_SR_TC;
+	*const_cast<USART_TypeDef*>(usartx) = reset;
+	return SUCCESS;
 }
 
 

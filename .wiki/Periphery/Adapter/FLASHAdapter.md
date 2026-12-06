@@ -58,7 +58,7 @@ struct Parameters {
 
 `Parameters` has `supplyMv`, the VDD supply in millivolts. F4 reads it: 2700 to 3600 mV is x32 (4-byte unit), 2100 to 2699 mV x16, 1700 to 2099 mV x8 (RM0383 section 3.5.2, Table 6). A missing or out-of-range supply refuses `SetParameters` with `invalidParameter` and changes nothing, and an F4 erase, program or mass erase refuses until the supply is given. The erase bound of an F4 sector follows the PSIZE (DS10314 Table 45, tERASE): at x32 500, 1100 and 2000 ms for 16, 64 and 128 KB; at x16 600, 1400 and 2600 ms; at x8 2400, 4000 and 16000 ms.
 
-Erase bounds of the other families: G0 page erase 40 ms (DS12232 Table 44, tERASE 40.0 ms), G4 page erase 25 ms (DS12288 Table 47, tERASE 24.47 ms). The program bound is 2 ms on F4, G0 and G4, the datasheet maximum of one unit rounded up (F4 100 us at x16 and x32, 800 us at x8; G0 125 us; G4 83.35 us).
+Erase bounds of the other families: F1 page erase 40 ms on the medium density (DS5319 Table 28; the other densities are not checked, see the F1 page), F1 program 1 ms (tprog 70 us). G0 page erase 40 ms (DS12232 Table 44, tERASE 40.0 ms), G4 page erase 25 ms (DS12288 Table 47, tERASE 24.47 ms). The program bound is 2 ms on F4, G0 and G4, the datasheet maximum of one unit rounded up (F4 100 us at x16 and x32, 800 us at x8; G0 125 us; G4 83.35 us).
 
 ### Status
 
@@ -86,6 +86,10 @@ Erase bounds of the other families: G0 page erase 40 ms (DS12232 Table 44, tERAS
 | `GetProtectionLevel()` | `FlashProtectionLevel` | Get protection as enum |
 | `SetReadProtectionLevel(FlashProtectionLevel)` | `ResultStatus` | Set protection level |
 | `DisableReadProtection()` | `ResultStatus` | Remove read protection (Level0) |
+
+## Deinitialization on F4
+
+`Deinitialization()` waits up to the longest erase for a running erase or program to end, then clears the interrupt enables (EOPIE, ERRIE) of the control register and locks it. The wait states and the caches in `ACR` stay as they are, because the code that runs from the flash depends on them. The parallelism is forgotten, as in a fresh adapter, and the next `SetParameters()` sets it again. The clock and the BSP's flash setup stay with the BSP's `afterPeripheryDeinitialization`. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
 
 ## Code Location and Timing
 

@@ -258,6 +258,10 @@ if (mic.Receive(samples, 256) == ResultStatus::ok) {
 - The BSP enables the bus clock of the instance and selects the I2S kernel clock. Master mode needs `busClockHz`.
 - `Deinitialization()` on G0 resets the transfers with their interrupts disabled, waits for the shift register as `StopTransmit()` does, disables the block, and resets this SPI block alone through `LL_I2S_DeInit`. The other blocks and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. Every transfer and stop operation returns `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
 
+### Deinitialization on F4
+
+`Deinitialization()` ends a running transfer, clears the transfer state and resets its own SPI instance through `LL_I2S_DeInit()`, which pulses only that instance's RCC reset bit. Until the next `SetParameters()` the transfer operations return `noInit`. A port that was never configured returns `notReady` from `Deinitialization()`. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`.
+
 ## BSP Configuration Example
 
 ```cpp

@@ -199,6 +199,13 @@ public:
 		: DMAAdapter(dma, channel), running(false), transferComplete(false), transferError(false) { }
 
 
+	virtual ~DMAAdapterG4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 	// Applies the stored parameters and calls the hooks. A start applies them without the hooks, see StartTransfer().
 	virtual ResultStatus Initialization() override {
@@ -249,11 +256,11 @@ public:
 		ClearAllFlags();
 
 		if (parameters.direction == Direction::MemoryToPeripheral) {
-			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), (uint32)from);
-			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), (uint32)to);
+			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<uintptr_t>(from)));
+			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<uintptr_t>(to)));
 		} else {
-			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), (uint32)from);
-			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), (uint32)to);
+			LL_DMA_SetPeriphAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<uintptr_t>(from)));
+			LL_DMA_SetMemoryAddress(dmaHandle, LLChannel(), static_cast<uint32>(reinterpret_cast<uintptr_t>(to)));
 		}
 
 		LL_DMA_SetDataLength(dmaHandle, LLChannel(), count);
@@ -287,6 +294,10 @@ public:
 
 	// Stops the channel and its interrupts. The callbacks of a run stopped this way are not called.
 	virtual ResultStatus Stop() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsChannelValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -304,6 +315,10 @@ public:
 
 	// The completion and the error are latched by the interrupt, so the result stays right after the flags are cleared.
 	virtual ResultStatus GetStatus() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsChannelValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -314,6 +329,40 @@ public:
 			IsRunCircular(),
 			IsChannelEnabled()
 		);
+	}
+
+
+
+	// Ends the run, then resets the channel's own registers and its DMAMUX request with LL_DMA_DeInit(), which touches nothing
+	// else: the other channels, the DMA controller and the other DMA instance keep their state. The run mode, the transfer
+	// counter and the flags of the run are reset; the parameters and the callbacks are kept.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsChannelValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		status = Stop();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (static_cast<ErrorStatus>(LL_DMA_DeInit(dmaHandle, LLChannel())) == ErrorStatus::ERROR) {
+			return ResultStatus::error;
+		}
+
+		running = false;
+		transferComplete = false;
+		transferError = false;
+		lastTransferSize = 0;
+		runCircular = false;
+		peripheryState = PeripheryState::deinitialized;
+
+		return AfterDeinitialization();
 	}
 
 

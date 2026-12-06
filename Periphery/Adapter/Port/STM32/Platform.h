@@ -120,6 +120,10 @@
 		#include "stm32f1xx.h"
 	#endif
 
+	#if defined(VHAL_STM32_F1_USB) && defined(USB)
+		#include "stm32f1xx.h"
+	#endif
+
 
 // ==================== STM32G0 ====================
 #elif defined(VHAL_STM32_G0)
@@ -198,6 +202,7 @@
 
 	#ifdef VHAL_STM32_G4_UART
 		#include "stm32g4xx_ll_usart.h"
+		#include "stm32g4xx_ll_lpuart.h"
 	#endif
 
 	#ifdef VHAL_STM32_G4_TIM

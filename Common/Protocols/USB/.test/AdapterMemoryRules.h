@@ -12,7 +12,7 @@ void TestPacketMemory() {
 	USBDeviceAdapter::Parameters parameters;
 	parameters.endpointCount = Fixture::HardwareEndpointCount;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	// The buffer table (64 bytes) and endpoint 0 (two 64-byte buffers) take 192 of the 1024, which leaves 832 for the endpoints. Six
@@ -52,7 +52,7 @@ void TestIsochronousPacketMemoryLimit() {
 	USBDeviceAdapter::Parameters parameters;
 	parameters.endpointCount = Fixture::HardwareEndpointCount;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	USBDeviceAdapter::EndpointConfig largest;
@@ -83,7 +83,7 @@ void TestIsochronousBlockAlignmentLimit() {
 	USBDeviceAdapter::Parameters parameters;
 	parameters.endpointCount = Fixture::HardwareEndpointCount;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	for (uint8 number = 1; number <= 6; number++) {
@@ -141,7 +141,7 @@ void TestHighestEndpointCallRules() {
 	Sim detached;
 	StartSim<Fixture>(detached, false, 0);
 	SIM_EXPECT_EQ(detached.OpenEndpoint(Bulk(0x85, 64)), ResultStatus::ok);
-	SIM_EXPECT_EQ(detached.Disconnect(), ResultStatus::ok);
+	ExpectDisconnected(detached);
 	SIM_EXPECT_EQ(detached.SetHighestEndpointNumber(2), ResultStatus::busy);
 }
 

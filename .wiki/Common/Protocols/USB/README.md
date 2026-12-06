@@ -27,6 +27,8 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 
 Isochronous endpoints are in the adapter and the G4 port: one packet per frame, with no handshake and no halt. On fsdev the DTOG bit selects the packet buffer; it is not a USB data toggle. They are the base of USB Audio 1.0, see [Class/Audio](Class/Audio/README.md). The contract is in [USBDeviceAdapter](../../../Periphery/Adapter/USBDeviceAdapter.md#isochronous-endpoints).
 
+The STM32F103 `fsdev` port is in the tree too, see [USBDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/USBDeviceAdapterF1.md). It cannot run together with bxCAN, which shares its packet memory, and its D+ pull-up is external, so `Connect()` and `Disconnect()` report `notSupported`. The STM32F105 and F107 OTG FS are not ported yet.
+
 The STM32F411 OTG FS port (`dwc2`) is in the tree, see [USBDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.md). Also planned: the STM32G0 `fsdev` port (G0B1 and G0C1 only), which has no USB adapter yet.
 
 CDC-NCM, the network adapter, carries Ethernet frames and implements the [EthernetLink](../Network/EthernetLink.md) contract (see [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md)). VHAL has no TCP/IP stack for STM32 yet, so [SocketAdapter](../../../Periphery/Adapter/SocketAdapter.md) and [HttpClient](../Network/Http/README.md) do not run over it. The USBNetwork demo talks to the link through the contract and answers DHCP, ARP and ping with its own small responder, in the `Network` folder of `.demo/STM32G4/Application/DemoUSBNetwork`.
@@ -51,6 +53,7 @@ A device built with this stack is written to work with any standard host; only t
 | Controller interface | `Periphery/Adapter/USBDeviceAdapter.h` | [USBDeviceAdapter](../../../Periphery/Adapter/USBDeviceAdapter.md) |
 | Shared types (endpoint type, speed, setup bytes, endpoint addresses) | `Periphery/Adapter/Utilities/USBTypes.h` | [USBDeviceAdapter](../../../Periphery/Adapter/USBDeviceAdapter.md#shared-types) |
 | STM32G4 controller port (`fsdev`) | `Periphery/Adapter/Port/STM32/Common/USBFsdev.h`, `Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.h` | [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md) |
+| STM32F103 controller port (`fsdev`, its own copy of the G4 register code) | `Periphery/Adapter/Port/STM32/F1/USBFsdevF1.h`, `Periphery/Adapter/Port/STM32/F1/USBFsdevF1Limits.h`, `Periphery/Adapter/Port/STM32/F1/USBDeviceAdapterF1.h` | [USBDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/USBDeviceAdapterF1.md) |
 | STM32F411 controller port (OTG FS, `dwc2`) | `Periphery/Adapter/Port/STM32/Common/USBDwc2.h`, `Periphery/Adapter/Port/STM32/Common/PortBlockSearch.h`, `Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.h` | [USBDeviceAdapterF4](../../../Periphery/Adapter/Port/STM32/F4/USBDeviceAdapterF4.md) |
 | Chapter 9 values and setup packet | `Common/Protocols/USB/USBProtocol.h` | [Device](Device/README.md) |
 | Device core and function base | `Common/Protocols/USB/Device/USBDevice.h`, `Common/Protocols/USB/Device/USBFunction.h` | [Device](Device/README.md) |
@@ -334,6 +337,7 @@ The three host tools have a page each. Each tool folder has a short README that 
 
 - [USBDeviceAdapter](../../../Periphery/Adapter/USBDeviceAdapter.md): the controller contract
 - [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md): the STM32G4 port
+- [USBDeviceAdapterF1](../../../Periphery/Adapter/Port/STM32/F1/USBDeviceAdapterF1.md): the STM32F103 port (`fsdev`, 512 bytes shared with bxCAN, external pull-up)
 - [Device](Device/README.md): the device core, states, control stages and functions
 - [Descriptor](Descriptor/README.md): the descriptor builders, fluent (`Descriptor/Builder/`) and positional
 - [Descriptor/MsOs20](Descriptor/MsOs20/README.md): the Microsoft OS 2.0 component

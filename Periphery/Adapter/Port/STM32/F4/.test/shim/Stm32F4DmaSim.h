@@ -4,6 +4,8 @@
 // positions of the control register, so a test can read the channel selection and the enable bit the adapter wrote. The model
 // does not move data: a test sets the enable bit and reads back what the adapter programmed.
 #include <System/System.h>
+#include <Stm32F4ErrorStatusSim.h>
+#include <vector>
 
 
 // SxCR bits.
@@ -139,6 +141,34 @@ inline void LL_DMA_EnableStream(DMA_TypeDef *dma, uint32 stream) {
 
 inline void LL_DMA_DisableStream(DMA_TypeDef *dma, uint32 stream) {
 	dma->CR[stream] &= ~DMA_SxCR_EN;
+}
+
+
+// The streams that LL_DMA_DeInit reset, in call order, with their controller. A test sets simDmaDeInitFails to make the reset
+// return ERROR (1).
+struct SimDmaDeInitCall {
+	const DMA_TypeDef *dma;
+	uint32 stream;
+};
+
+inline std::vector<SimDmaDeInitCall> simDmaDeInitCalls;
+inline bool simDmaDeInitFails = false;
+
+
+// Resets the configuration registers of one stream to their reset values, as the vendor call does for a stream index. The
+// controller and the other streams are not touched. The vendor call returns SUCCESS (0) for a valid controller.
+inline uint32 LL_DMA_DeInit(DMA_TypeDef *dma, uint32 stream) {
+	simDmaDeInitCalls.push_back({ dma, stream });
+	if (simDmaDeInitFails) {
+		return 1U;
+	}
+
+	dma->CR[stream] = 0;
+	dma->NDTR[stream] = 0;
+	dma->PAR[stream] = 0;
+	dma->M0AR[stream] = 0;
+	dma->FCR[stream] = 0x00000021U;
+	return 0U;
 }
 
 

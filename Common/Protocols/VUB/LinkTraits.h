@@ -31,6 +31,7 @@ public:
 	bool framed = false;
 	bool reliable = false;
 	bool reportsState = false;
+	bool reorders = false;
 	Duplex duplex = Duplex::Unset;
 	Initiator starts = Initiator::Either;
 	std::size_t maxPacket = 0;
@@ -64,6 +65,15 @@ public:
 
 		LinkTraits next = *this;
 		next.maxPacket = bytes;
+		return next;
+	}
+
+
+	// The link may deliver a packet after a later one. Unset, the packets keep their order. A receiver of a transfer reads this: on a link that
+	// reorders, a part is lost only when its reply timeout passes with no part.
+	constexpr LinkTraits Reorders() const {
+		LinkTraits next = *this;
+		next.reorders = true;
 		return next;
 	}
 

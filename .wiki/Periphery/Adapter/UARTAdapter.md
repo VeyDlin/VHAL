@@ -143,6 +143,10 @@ AUART(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int ct
 - Continuous TX (`SetContinuousAsyncTxMode(true)`) returns `notSupported`. Continuous RX is supported.
 - Transfers above 64 KB are counted in full: the counters are `uint32`.
 
+### Deinitialization on F4
+
+`Deinitialization()` ends the transfers and the interrupts of the USART, then resets its own instance through `LL_USART_DeInit()`, which pulses only this USART's RCC reset bit. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. A failed reset returns `error`, and the port stays initialized. The destructor turns an initialized port off.
+
 ### Deinitialization on G0
 
 `Deinitialization()` aborts both transfers with their interrupts disabled, then resets this USART alone through its own RCC reset bit (`LL_USART_DeInit`). The other USARTs and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. The public transfer and receive operations return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.

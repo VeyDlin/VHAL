@@ -4,7 +4,7 @@ STM32F1 port of [PowerAdapter](../../../../PowerAdapter.md): Sleep, Stop with ei
 
 Header: `#include <Adapter/Port/STM32/F1/PowerAdapterF1.h>`, enabled by `VHAL_STM32_F1_POWER`.
 
-Reference: RM0008 section 5 (power control, PWR), section 5.3.7 (EXTI wakeup lines), section 7.3.15 (RCC_CSR reset flags). Errata: ES096 section 2.2.5 (Standby wakeup sequence).
+Reference: RM0008 section 5 (power control, PWR), section 10.2 (EXTI wakeup lines), section 7.3.10 (RCC_CSR reset flags). Errata: ES096 section 2.2.5 (Standby wakeup sequence).
 
 ## BSP Requirements
 
@@ -12,7 +12,7 @@ Reference: RM0008 section 5 (power control, PWR), section 5.3.7 (EXTI wakeup lin
 - Read `GetResetCause()` and `GetWakeupPin()` first after a start, then call `ClearResetCause()`. The standby flag (`SBF`) and wakeup flag (`WUF`) stay set until `CSBF` and `CWUF` are written.
 - Enable `PVD_IRQn` in the NVIC and call `IrqHandler()` from `PVD_IRQHandler()`. The PVD is EXTI line 16.
 - Configure PA0 as an input before the WKUP pin is armed.
-- For Stop, set up the EXTI line of each wakeup source: EXTI0 for PA0, and EXTI line 17 for the RTC alarm (RM0008 section 5.3.7). Standby needs no EXTI line.
+- For Stop, set up the EXTI line of each wakeup source: EXTI0 for PA0, and EXTI line 17 for the RTC alarm (RM0008 section 10.2). Standby needs no EXTI line.
 - Leave the flash interface clock at its reset value in Sleep (ES096 2.2.1).
 
 ## What Works
@@ -23,7 +23,7 @@ Reference: RM0008 section 5 (power control, PWR), section 5.3.7 (EXTI wakeup lin
 | `EnterLowPower(StopMainRegulator)` | Clears LPDS and PDDS, sets SLEEPDEEP, runs `__WFI()`, returns `ok` after the wakeup. Clears the mode bits afterwards |
 | `EnterLowPower(StopLowPowerRegulator)` | Sets LPDS, otherwise as Stop with the main regulator |
 | `EnterLowPower(Standby)` | Disarms the pin, sets CWUF, re-arms the pin if it was armed (ES096 2.2.5), sets PDDS, runs `__WFI()`. The chip resets on wakeup, so a return means WFI did not enter Standby and `busy` is returned |
-| `EnterLowPower` with an EXTI line pending or RTC alarm set | Returns `busy` and writes nothing. The hardware ignores a Stop request in that state (RM0008 Table 14) |
+| `EnterLowPower` with an EXTI line pending or RTC alarm set | Returns `busy` and writes nothing. Stop is entered only with these bits clear (RM0008 section 5.3.4, Table 14) |
 | `EnableWakeupPin(WKUP1, Rising)` | Sets EWUP. Only the rising edge exists on the F1 |
 | `EnableWakeupPin(_, Falling)` | `notSupported` |
 | `DisableWakeupPin(WKUP1)` | Clears EWUP |

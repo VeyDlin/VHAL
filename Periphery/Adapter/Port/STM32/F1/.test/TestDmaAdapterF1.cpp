@@ -183,7 +183,7 @@ void TestStartProgramsTheChannelAndEnablesIt() {
 }
 
 
-// A 16-bit channel has half-word items on both sides: PSIZE and MSIZE both take the half-word code (RM0008 13.4.1, CCR).
+// A 16-bit channel has half-word items on both sides: PSIZE and MSIZE both take the half-word code (RM0008 13.4.3, CCR).
 void TestSixteenBitItemsSetPeripheralAndMemorySizes() {
 	ResetWithClocks();
 

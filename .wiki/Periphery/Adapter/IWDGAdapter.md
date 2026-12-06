@@ -37,6 +37,10 @@ struct Parameters {
 
 The STM32 G0 port returns `notSupported` from `Deinitialization()`. It calls neither hook and keeps the state, so the watchdog keeps running and `Reset()` still refreshes it. The hardware cannot be stopped once it is started, so the adapter has no peripheral to turn off.
 
+## Deinitialization
+
+The STM32 F4 port returns `notSupported` from `Deinitialization()`. The watchdog cannot be stopped once started (RM0090 section 20.3), so the call calls no hook and leaves the state as it is. The watchdog keeps running, and `SetParameters()` and `Reset()` keep working.
+
 ## ESP32 Port
 
 `AIWDG` is `IWDGAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/IWDGAdapterESP.h`). It is not a hardware IWDG: it uses the ESP-IDF task watchdog (TWDT). `HandleType` is `void`, so the BSP declares it as `static AIWDG mcuWatchDog;` and passes no peripheral.
