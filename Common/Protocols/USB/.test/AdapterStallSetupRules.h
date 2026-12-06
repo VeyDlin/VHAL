@@ -15,7 +15,7 @@ void TestIsochronousHaltRules() {
 	Attach(sim, log);
 	USBDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	USBDeviceAdapter::EndpointConfig isochronous = Bulk(0x83, 64);

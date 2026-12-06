@@ -157,6 +157,13 @@ void GiveSession(Stack& stack, uint16 value = ReliableSession) {
 }
 
 
+// Gives the layer of type Layer of a stack its session value, for a stack whose Reliable is not ReliableLayer.
+template<typename Layer, typename Stack>
+void GiveSessionOf(Stack& stack, uint16 value = ReliableSession) {
+	stack.template Find<Layer>().SetSession(value);
+}
+
+
 // Packet chain, no transform, a line that does not report. Used for the wire bytes and the timing.
 using ReliableWire = VUB::Stack<+[] {
 	return VUB::Builder()
