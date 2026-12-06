@@ -125,7 +125,7 @@ Timer DMA request support is port-specific. The base implementation returns `Res
 
 The STM32 G0 port's `Deinitialization()` stops the counter and disables the timer's interrupts, then resets the timer through its own RCC reset bit (`LL_TIM_DeInit`). The reset returns the timer's registers to their reset values, which also clears the DMA request enables. No other timer is touched. The clock, the pins and the NVIC line are left to the BSP's `afterPeripheryDeinitialization`.
 
-The STM32 G4 port also clears MOE on a timer with break before the reset, so the outputs leave their on state. The reset clears BDTR too, so a break lock ends with `Deinitialization()`; see [Break and dead time](#break-and-dead-time).
+The STM32 G4 port also clears MOE on a timer with break before the reset, so the outputs leave their on state. The LOCK bits of the break are written only once after an MCU reset (RM0440 section 29.6.20), so a break lock lasts until an MCU reset, and `Deinitialization()` does not end it; see [Break and dead time](#break-and-dead-time).
 
 The STM32 F4 port clears MOE on a timer with break before the reset, so the outputs leave their on state even when the reset is refused. The break lock is not cleared by `Deinitialization()`; it lasts until an MCU reset (see [Break and dead time](#break-and-dead-time)).
 
@@ -159,15 +159,15 @@ struct BreakAndDeadTimeParameters {
 `ConfigBreakAndDeadTimeParameters()` returns:
 
 - `noInit` after `Deinitialization()`, until the next `SetParameters()`.
-- `invalidParameter` for a filter above 15 or a lock level outside `LockLevel`. Nothing is stored or written.
+- `invalidParameter` for a filter above 15, a lock level outside `LockLevel`, or a break 2 on a timer with break 2 unless `offStateIdle` and `offStateRun` are both true. Nothing is stored or written.
 - `notSupported` for a timer without break (`TIM2` on STM32 G4), for a break 2 on a timer without break 2, and for a break 2 filter on the same timer. The port decides which timers have which, with the device header's macros.
 - `outOfRange` when the dead time is above the largest value the generator can express. The value is never clamped.
-- `error` when the call would change a field that a lock keeps. BDTR is then unchanged.
+- `error` when the call would change a field that a lock keeps. BDTR is then unchanged. It is also `error` when BDTR reads back different from what was written, which is how a lock asked for after an earlier BDTR write is reported.
 - `ok` otherwise.
 
 **Dead time rounds up.** The dead-time generator counts steps of the dead-time clock tDTS, which is the timer kernel clock divided by CKD (STM32 G4: RM0440 section 29.6.1). The request is rounded up to the next value the generator can express, because a dead time is a safety minimum. At a kernel clock of 8 MHz, where tDTS is 125 ns, a request of 16001 ns is written as 16250 ns. `GetDeadTimeNs()` returns the dead time the timer keeps, decoded from the register and rounded up to whole nanoseconds, so the caller sees the rounding. The largest value is 1008 tDTS, and one step above it returns `outOfRange`.
 
-**Lock.** The lock level is written with the first BDTR write after reset, and it stays until the next reset. Level 1 keeps the dead time, the break enables, polarities, filters and AOE. Level 2 also keeps OSSI and OSSR. A second call that would change a kept field returns `error`. A lock cannot be set after an unlocked write, because the LOCK bits are frozen after that write. `Deinitialization()` resets the timer, which clears BDTR, so the lock ends with `Deinitialization()`.
+**Lock.** The LOCK bits can be written only once after an MCU reset, and they are frozen from that write until the next MCU reset (RM0440 section 29.6.20). So a lock lasts until an MCU reset, and `Deinitialization()` does not end it. Level 1 keeps the dead time, the break enables, polarities, filters, AOE, and the break 2 enable and polarity. Level 2 also keeps OSSI and OSSR. Level 3 adds no BDTR bit. A second call that would change a kept field returns `error`. To set a lock, call `ConfigBreakAndDeadTimeParameters()` before `ConfigOutputCompareParameters()`, because the output compare call writes MOE to BDTR, and that write freezes LOCK at 0. A lock asked for after that write returns `error`, and no lock is set.
 
 **MOE.** `mainOutput` sets MOE after the BDTR write. A call with `mainOutput` false keeps MOE as it is, so it does not switch off outputs that are on. The output compare call on an advanced timer also sets MOE, as described in its own section. `Deinitialization()` clears MOE on a timer with break before the reset, and the outputs then leave their on state.
 
@@ -190,7 +190,7 @@ void ConfigureBreak(TIMAdapterG4 &timer) {
 }
 ```
 
-**G4 notes.** The break and dead-time register of TIM1, TIM8 and TIM20 is RM0440 section 29.6.20. Break 2 (`BK2E`, `BK2P`, `BK2F`) is on TIM1 and TIM8, and on TIM20 where the device has it. TIM15, TIM16 and TIM17 have a break with its filter (section 31.7.16 and 31.8.14) and no break 2. The manual says that BRKIN2 must only be used with OSSR and OSSI both set to 1, and the adapter does not enforce that, so set both when a break 2 is enabled. The adapter writes the break input polarity and filter only. It does not select the break input sources.
+**G4 notes.** The break and dead-time register of TIM1, TIM8 and TIM20 is RM0440 section 29.6.20. Break 2 (`BK2E`, `BK2P`, `BK2F`) is on TIM1 and TIM8, and on TIM20 where the device has it. TIM15, TIM16 and TIM17 have a break with its filter (section 31.7.16 and 31.8.14) and no break 2. The manual says that BRKIN2 must only be used with OSSR and OSSI both set to 1 (RM0440 sections 29.3.18 and 29.6.20), so the adapter returns `invalidParameter` for a break 2 without both. The adapter writes the break input polarity and filter only. It does not select the break input sources.
 
 **F4 notes.** The break register of the STM32 F4 port is `TIMx_BDTR` of RM0090 section 17.4.18, on TIM1 and TIM8 (F405 and F407). It has MOE, AOE, BKP, BKE, OSSR, OSSI, LOCK[1:0] and DTG[7:0]. It has no break filter and no break 2, so a nonzero `breakFilter`, `break2Enable` or `break2Filter` returns `notSupported`, and nothing is written. The break timers are the ones the device header marks with `IS_TIM_BREAK_INSTANCE`: TIM1 and TIM8 on F405 and F407, and TIM1 alone on F401 and F411. The dead-time clock is the timer kernel clock divided by CKD (section 17.4.1), and the encoding is the one of section 17.4.18, with the same rounding up and the same `outOfRange` as the G4 port.
 

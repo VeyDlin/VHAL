@@ -4,7 +4,9 @@
 // ones of the G4 device header. The model is simplified where a test does not observe the difference: the output compare
 // fields are modelled for channels 1 to 4 only, LL_TIM_OC_Init() writes the mode only, and the reset state of a register is zero.
 // LL_TIM_DeInit() resets the instance it is given and no other, and records each call in simTimDeInitCalls with the enable bits
-// of that instance at the moment of the call. The vendor refuses an unknown instance and returns ERROR for it.
+// of that instance at the moment of the call. The vendor refuses an unknown instance and returns ERROR for it. Every write of BDTR,
+// through LL_TIM_WriteReg() or the MOE functions, goes through the LOCK model: the LOCK bits are written only once after an MCU
+// reset, and the fields that the LOCK level freezes keep their value.
 #include <System/System.h>
 #include <vector>
 
@@ -318,7 +320,7 @@
 #define IS_TIM_CLOCK_DIVISION_INSTANCE(INSTANCE) (((INSTANCE) == TIM1) || ((INSTANCE) == TIM2) || ((INSTANCE) == TIM8))
 #define IS_TIM_TRGO2_INSTANCE(INSTANCE) (((INSTANCE) == TIM1) || ((INSTANCE) == TIM8))
 #define LL_TIM_ReadReg(TIMx, REG) ((TIMx)->REG)
-#define LL_TIM_WriteReg(TIMx, REG, VALUE) ((TIMx)->REG = (VALUE))
+#define LL_TIM_WriteReg(TIMx, REG, VALUE) SimTimWriteRegister((TIMx), &TIM_TypeDef::REG, (VALUE))
 #define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
 
 
@@ -404,6 +406,68 @@ inline std::vector<SimTimDeInitCall> simTimDeInitCalls;
 // A test turns this on to make LL_TIM_DeInit() refuse a known instance. The port cannot reach the refusal with TIM1, TIM2 or
 // TIM8, so the switch is the only way to test the port's error branch.
 inline bool simTimDeInitFails = false;
+
+
+// The instances whose BDTR has been written since the last MCU reset. A test clears it to model that reset. LL_TIM_DeInit() does not
+// clear it, because RM0440 section 29.6.20 says the LOCK bits can be written only once after an MCU reset.
+inline std::vector<const TIM_TypeDef *> simTimBdtrWrittenInstances;
+
+
+inline bool SimTimBdtrWritten(const TIM_TypeDef *TIMx) {
+	for(const TIM_TypeDef *written : simTimBdtrWrittenInstances) {
+		if(written == TIMx) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+// The BDTR bits that the LOCK level in the register freezes, as RM0440 section 29.6.20 lists them. Level 1 freezes DTG, BKE, BKP,
+// AOE, BK2E, BK2P, BKF and BK2F. Level 2 adds OSSI and OSSR. Level 3 adds no BDTR bit. The LOCK bits are frozen once BDTR has been
+// written, and MOE is not frozen at any level.
+inline uint32 SimTimBdtrFrozenBits(uint32 word, bool written) {
+	uint32 level = (word & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
+	uint32 frozen = 0U;
+
+	if(written || level != 0U) {
+		frozen |= TIM_BDTR_LOCK;
+	}
+
+	if(level >= 1U) {
+		frozen |= TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE | TIM_BDTR_BK2E | TIM_BDTR_BK2P | TIM_BDTR_BKF |
+			TIM_BDTR_BK2F;
+	}
+
+	if(level >= 2U) {
+		frozen |= TIM_BDTR_OSSI | TIM_BDTR_OSSR;
+	}
+
+	return frozen;
+}
+
+
+// One write of BDTR: the frozen bits keep the register's value, and the other bits take the written value.
+inline void SimTimWriteBdtr(TIM_TypeDef *TIMx, uint32 value) {
+	bool written = SimTimBdtrWritten(TIMx);
+	uint32 frozen = SimTimBdtrFrozenBits(TIMx->BDTR, written);
+	TIMx->BDTR = (value & ~frozen) | (TIMx->BDTR & frozen);
+
+	if(!written) {
+		simTimBdtrWrittenInstances.push_back(TIMx);
+	}
+}
+
+
+// LL_TIM_WriteReg() for every register. Only BDTR has the LOCK model.
+inline void SimTimWriteRegister(TIM_TypeDef *TIMx, uint32 TIM_TypeDef::*member, uint32 value) {
+	if(member == &TIM_TypeDef::BDTR) {
+		SimTimWriteBdtr(TIMx, value);
+		return;
+	}
+
+	TIMx->*member = value;
+}
 
 
 // Clears every register of one instance. The other instances are not touched.
@@ -503,12 +567,12 @@ inline void LL_TIM_GenerateEvent_UPDATE(TIM_TypeDef *TIMx) {
 
 
 inline void LL_TIM_EnableAllOutputs(TIM_TypeDef *TIMx) {
-	TIMx->BDTR |= TIM_BDTR_MOE;
+	SimTimWriteBdtr(TIMx, TIMx->BDTR | TIM_BDTR_MOE);
 }
 
 
 inline void LL_TIM_DisableAllOutputs(TIM_TypeDef *TIMx) {
-	TIMx->BDTR &= ~TIM_BDTR_MOE;
+	SimTimWriteBdtr(TIMx, TIMx->BDTR & ~TIM_BDTR_MOE);
 }
 
 
