@@ -209,7 +209,7 @@ private:
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed, Plan::receiving || Plan::uploading>;
-	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow>;
+	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow, Plan::transferCrc>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::receiving, TransferReceiver<Commands, Plan, TransferDirection::download>, NoTransferEntries> transfers{};
 	[[no_unique_address]] std::conditional_t<Plan::uploading, std::array<UploadEntry<Plan>, Plan::transferCount>, NoTransferEntries> uploads{};
@@ -221,7 +221,7 @@ private:
 	// The peer of each queued packet, in step with outgoing: only an addressed concurrent layer has it.
 	[[no_unique_address]] std::conditional_t<(addressed && Plan::queued), PeerQueue<Plan::pendingCount>, NoPeerQueue> peerQueue{};
 	// The largest request: its header, its body, and the START tail of an upload when the set has an upload command.
-	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest + (Commands::hasUpload ? RequestWire::UploadTailSize : 0);
+	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest + (Commands::hasUpload ? (Plan::transferCrc ? RequestWire::UploadTailCrcSize : RequestWire::UploadTailSize) : 0);
 
 
 	// The calls the receiver makes on its requester: the request of a slot, the deadline's time, the sends, and the start of a request. The
@@ -610,7 +610,7 @@ public:
 					continue;
 				}
 
-				std::array<uint8, RequestWire::EndSize> end{};
+				std::array<uint8, Plan::transferCrc ? RequestWire::EndCrcSize : RequestWire::EndSize> end{};
 				std::size_t length = 0;
 				PeerArg peer{};
 				{
@@ -624,10 +624,22 @@ public:
 						continue;
 					}
 
+					if constexpr (Plan::transferCrc) {
+						// The END goes out with the whole CRC: after the catch-up, when the source is read to its end.
+						if (!entry.sender.CrcReady()) {
+							continue;
+						}
+					}
+
 					RequestWire::EndFields finish{};
 					finish.number = slot.number;
 					finish.tag = slot.tag;
 					finish.code = RequestWire::CodeOk;
+					if constexpr (Plan::transferCrc) {
+						finish.hasCrc = true;
+						finish.crc = entry.sender.CrcValue();
+					}
+
 					length = RequestWire::EncodeEnd(finish, end);
 					peer = slot.Peer();
 				}
@@ -644,6 +656,20 @@ public:
 			}
 		} else {
 			(void)outbox;
+		}
+	}
+
+
+	// The catch-up of the CRC of each upload whose ask said done: the source is read up to its end, a part's length per Process, and the END goes
+	// out with the whole CRC. Called from Process, before the uploads' END.
+	void CatchUpUploads() {
+		if constexpr (Plan::uploading && Plan::transferCrc) {
+			for (UploadEntry<Plan>& entry : uploads) {
+				RequestSection<Plan::concurrent> section;
+				if (entry.claimed && entry.ending && !entry.endSent && UploadBoundOpen(entry)) {
+					entry.sender.CatchUp();
+				}
+			}
 		}
 	}
 
@@ -1134,6 +1160,20 @@ private:
 				} else {
 					status = packet[5];
 					body = packet.subspan(RequestWire::FinalHeader);
+				}
+
+				if constexpr (Plan::transferCrc && Plan::receiving) {
+					// A download's FINAL of code ok carries the sender's CRC-32 after its status when the sender has the option. The CRC is checked
+					// against the transfer, and the body is the user's alone. A mismatch ends the request with invalidData.
+					if (code == RequestWire::CodeOk && result == ResultStatus::ok && Commands::commandTable[slot->command].transfer == CommandTransfer::download) {
+						const bool present = packet.size() == RequestWire::FinalCrcSize;
+						if (present) {
+							body = packet.subspan(RequestWire::FinalHeader, 0);
+						}
+
+						const uint32 crcValue = present ? GetLe32(packet.data() + RequestWire::FinalHeader) : 0;
+						result = transfers.CheckEndCrc(static_cast<std::size_t>(slot - slots.data()), present, crcValue);
+					}
 				}
 
 				if constexpr (Plan::sendsPing) {

@@ -78,6 +78,8 @@ struct RequestsOptions {
 	bool reorders = false;
 	// The asks in a row with no new part that end a transfer with timeout. The step StallAsks sets it and refuses zero.
 	uint32 stallAsks = 8;
+	// The CRC-32 of the whole data of each transfer (Checksum::Crc32IsoHdlc). With it off, no CRC code is linked and no packet carries a CRC.
+	bool transferCrc = false;
 };
 
 
@@ -213,6 +215,7 @@ struct RequestsPlan {
 	static constexpr std::size_t transferWindow = Value.transferWindow;
 	static constexpr bool reorders = Value.reorders;
 	static constexpr uint32 stallAsks = Value.stallAsks;
+	static constexpr bool transferCrc = Value.transferCrc;
 	static constexpr uint16 partBytes = Value.partBytes;
 	static constexpr uint32 maxTransferBytes = Value.maxTransferBytes;
 	static constexpr bool cancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
@@ -258,8 +261,8 @@ struct RequestsPlan {
 	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes, hasTtl);
 	// The largest packet of the layer: a queued packet of a concurrent layer is at most this long.
 	static constexpr std::size_t largestPacket = std::max({
-		RequestWire::RequestHeader + Commands::largestRequest + (Commands::hasUpload ? RequestWire::UploadTailSize : 0),
-		RequestWire::FinalHeader + Commands::largestReply,
+		RequestWire::RequestHeader + Commands::largestRequest + (Commands::hasUpload ? (Value.transferCrc ? RequestWire::UploadTailCrcSize : RequestWire::UploadTailSize) : 0),
+		RequestWire::FinalHeader + std::max<std::size_t>(Commands::largestReply, (Value.transferCrc && Commands::hasDownload) ? RequestWire::CrcBytes : 0),
 		RequestWire::InterimSize,
 		RequestWire::FinalErrorSize,
 		RequestWire::EventHeader + Commands::largestEvent,
@@ -502,6 +505,15 @@ public:
 				Require<"VUB: StallAsks is zero: a transfer would end at its first ask">(count > 0);
 				Options next = this->LastOptions();
 				next.stallAsks = count;
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The CRC-32 of the whole data of each transfer: the sender sends it in its START or upload tail and in its FINAL or END, and the
+			// receiver checks it. Off by default, and then no CRC code is linked. Needs Transfers(n).
+			constexpr Step TransferCrc() const {
+				Options next = this->LastOptions();
+				next.transferCrc = true;
 				return Step(this->WithLastOptions(next));
 			}
 
@@ -767,6 +779,8 @@ private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
 	static_assert(Value.transfers == 0 || !IsAddressMeta<MetaType>,
 		"VUB: Transfers on an address block are not built yet: a transfer needs a chain without an address block");
+	static_assert(!Value.transferCrc || Value.transfers > 0,
+		"VUB: TransferCrc needs Transfers(n) with n of at least 1: give the layer Transfers(n)");
 	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
 	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan, MetaType>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
@@ -950,6 +964,10 @@ public:
 				requester.ReceiveTransfers(nowUs, outbox);
 			}
 			if constexpr (Plan::uploading) {
+				if constexpr (Plan::transferCrc) {
+					requester.CatchUpUploads();
+				}
+
 				requester.SendUploads(outbox);
 			}
 		}
@@ -963,6 +981,10 @@ public:
 				responder.ReceiveUploads(nowUs, outbox);
 			}
 			if constexpr (Plan::downloads) {
+				if constexpr (Plan::transferCrc) {
+					responder.CatchUpDownloads();
+				}
+
 				responder.EndFailedTransfers();
 			}
 		}

@@ -90,6 +90,13 @@ using ModelReceiver16Reorder = VUB::RequestsOf<ModelCommands, VUB::Handlers<>, R
 using ModelReceiver32 = VUB::RequestsOf<ModelCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 32}>;
 using ModelReceiver32Reorder = VUB::RequestsOf<ModelCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 32, .reorders = true}>;
 
+// The device and the receivers with the CRC-32 of the transfer on: the device sends it in its FINAL, and the receivers check it with ReadBack.
+using ModelCrcDevice = VUB::RequestsOf<ModelCommands, ModelDeviceHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferCrc = true}>;
+
+using ModelCrcReceiver16 = VUB::RequestsOf<ModelCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true}>;
+
+using ModelCrcReceiver16Reorder = VUB::RequestsOf<ModelCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .reorders = true, .transferCrc = true}>;
+
 
 // A run's knobs, from its seed: the size of the data, the faults of the line, and the busy chance of the sink.
 struct RunPlan {
@@ -144,14 +151,14 @@ struct RunResult {
 // Runs one download of the plan through the receiver type ReceiverT. The device starts from the request; the loop runs until the sink has
 // its Finish, or the step limit. A step is 1 ms: both lines deliver what is due, both layers run Process, and the device sends up to four
 // bulk packets (its START and PARTs), as a link that is free would.
-template<typename ReceiverT>
+template<typename ReceiverT, typename DeviceT = ModelDevice>
 RunResult RunModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::size_t maxSteps, uint32 partBytes) {
 	RunResult result{};
 	readHeld = false;
 	heldTicket = ModelTicket{};
 	ModelLine rxToDev(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
 	ModelLine devToRx(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
-	ModelDevice device{};
+	DeviceT device{};
 	ReceiverT receiver{};
 	Outbox devOutbox(&devToRx, &SendIntoLine, nullptr, nullptr);
 	Outbox rxOutbox(&rxToDev, &SendIntoLine, nullptr, nullptr);
@@ -234,14 +241,44 @@ RunResult RunModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::siz
 
 // The oracle of a seed: the transfer ends; a transfer that gets ok holds the source's data with each part written once; any other result
 // is an error the sink was given.
-template<typename ReceiverT>
+template<typename ReceiverT, typename DeviceT = ModelDevice>
 void CheckSeed(uint32 seed, bool reorders) {
 	RunPlan plan = PlanOf(seed);
-	RunResult result = RunModel<ReceiverT>(plan, reorders, 0, 120000, 50);
+	RunResult result = RunModel<ReceiverT, DeviceT>(plan, reorders, 0, 120000, 50);
 	SIM_EXPECT(result.ended);
 	SIM_EXPECT(result.writesOnce);
 	if (result.finalResult == ResultStatus::ok) {
 		SIM_EXPECT(result.allRight);
+	}
+}
+
+
+// The oracle of a CRC run: the line never changes a byte, so a transfer whose CRC is on never ends with the data-changed or corrupt error that a
+// CRC mismatch gives. Any other end is one the line can cause, and the oracle of CheckSeed checks it.
+template<typename ReceiverT, typename DeviceT>
+void CheckCrcSeed(uint32 seed, bool reorders) {
+	RunPlan plan = PlanOf(seed);
+	RunResult result = RunModel<ReceiverT, DeviceT>(plan, reorders, 0, 120000, 50);
+	SIM_EXPECT(result.ended);
+	SIM_EXPECT(result.writesOnce);
+	SIM_EXPECT(result.finalResult != ResultStatus::invalidData);
+	if (result.finalResult == ResultStatus::ok) {
+		SIM_EXPECT(result.allRight);
+	}
+}
+
+
+// Two thousand seeds with the CRC on, on a link that keeps order, and two thousand on one that reorders.
+void TestModelCrcInOrderLinks() {
+	for (uint32 seed = 1; seed <= 2000; seed++) {
+		CheckCrcSeed<ModelCrcReceiver16, ModelCrcDevice>(seed, false);
+	}
+}
+
+
+void TestModelCrcReorderingLinks() {
+	for (uint32 seed = 1; seed <= 2000; seed++) {
+		CheckCrcSeed<ModelCrcReceiver16Reorder, ModelCrcDevice>(seed, true);
 	}
 }
 
@@ -349,5 +386,7 @@ int main() {
 	TestOneMebibyteArrives();
 	TestModelPausesInOrderLinks();
 	TestModelPausesReorderingLinks();
+	TestModelCrcInOrderLinks();
+	TestModelCrcReorderingLinks();
 	return SimFinish("TestVubDownloadModel");
 }

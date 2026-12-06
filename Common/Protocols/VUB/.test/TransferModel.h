@@ -115,6 +115,16 @@ public:
 	}
 
 
+	// The bytes stored at an offset, for the CRC check of a transfer with TransferCrc.
+	ResultStatus ReadBack(uint32 offset, std::span<uint8> bytes) override {
+		for (std::size_t index = 0; index < bytes.size(); index++) {
+			bytes[index] = data[offset + index];
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	void Finish(ResultStatus result, uint32 size, Result<uint32> crc) override {
 		(void)crc;
 		finishes++;

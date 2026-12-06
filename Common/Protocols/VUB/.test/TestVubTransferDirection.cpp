@@ -27,6 +27,7 @@ struct TestPlan {
 	static constexpr bool concurrent = false;
 	static constexpr bool reorders = true;
 	static constexpr uint32 stallAsks = 3;
+	static constexpr bool transferCrc = false;
 	static constexpr std::size_t largestPacket = 64;
 	static constexpr uint32 maxTransferBytes = 1024;
 	static constexpr uint16 partBytes = 0;

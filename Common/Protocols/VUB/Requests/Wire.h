@@ -44,6 +44,9 @@ namespace RequestWire {
 	// them when the source knows it.
 	inline constexpr std::size_t UploadTailSize = 11;
 	inline constexpr std::size_t UploadTailCrcSize = 15;
+	// The CRC-32 of a transfer is four bytes. A download's FINAL carries it after its status when the layer has TransferCrc, so the FINAL is ten.
+	inline constexpr std::size_t CrcBytes = 4;
+	inline constexpr std::size_t FinalCrcSize = FinalHeader + CrcBytes;
 	inline constexpr uint8 CodeOk = 0;
 	inline constexpr uint8 CodeCancelled = 1;
 	inline constexpr uint8 CodeNotSupported = 2;
