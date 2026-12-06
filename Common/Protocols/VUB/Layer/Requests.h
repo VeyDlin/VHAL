@@ -534,7 +534,15 @@ public:
 		// Finish gets the transfer's result. Busy when the layer's transfers all run. The layer needs Transfers(n) with n of at least 1.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
 		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink) const requires (!IsAddressMeta<MetaType> && Value.transfers > 0 && CommandInfoOf<Commands, Id>().transfer == CommandTransfer::download) {
-			return layer->template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox);
+			return layer->template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox, nullptr);
+		}
+
+
+		// The download of a command with Download(), resumed after a restart: the START must carry the resume's size and data tag, and the
+		// transfer starts at its base rounded down to a part. A START that differs ends it with invalidData and DataChanged, after a CANCEL.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const ResumeAt& resume) const requires (!IsAddressMeta<MetaType> && Value.transfers > 0 && CommandInfoOf<Commands, Id>().transfer == CommandTransfer::download) {
+			return layer->template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox, &resume);
 		}
 
 
@@ -1025,8 +1033,8 @@ public:
 
 	// The download of the handle's Send with a sink. The requester part takes the sink with the request.
 	template<auto Id, auto OnFinal, auto OnInterim>
-	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox) requires (!IsAddressMeta<MetaType>) {
-		return requester.template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox);
+	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox, const ResumeAt* resume) requires (!IsAddressMeta<MetaType>) {
+		return requester.template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox, resume);
 	}
 
 

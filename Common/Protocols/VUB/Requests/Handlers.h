@@ -30,11 +30,20 @@ struct Final {
 	StatusT status{};
 	BodyT body{};
 	uint8 from = 0;
+	// dataChangedFinal: the error final of the code CodeDataChanged, which says the data the transfer carries changed (see DataChanged).
+	bool dataChangedFinal = false;
 
 
 	// The peer that answered: see from.
 	uint8 From() const {
 		return from;
+	}
+
+
+	// True for the error final that a transfer ends with when its data changed: the source's tag, or the size and tag of a resumed START, do
+	// not match. The result is invalidData then. Every other final, an ok one included, is false.
+	bool DataChanged() const {
+		return dataChangedFinal;
 	}
 };
 

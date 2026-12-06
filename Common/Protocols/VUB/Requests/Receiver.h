@@ -150,13 +150,17 @@ public:
 	// The download of a request with a sink: a free entry takes the sink, and the request is sent as the host's StartAt sends it. The entry is
 	// claimed before the send, so a request is not sent when no entry is free; busy then. The START of the request comes later, into TakeStart.
 	template<auto Id, auto OnFinal, auto OnInterim, typename Host>
-	Result<RequestId> Start(Host& host, const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const typename Host::Outbox& outbox) {
+	Result<RequestId> Start(Host& host, const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const typename Host::Outbox& outbox, const ResumeAt* resume) {
 		Entry* entry = nullptr;
 		{
 			RequestSection<Plan::concurrent> section;
 			entry = Free();
 			if (entry != nullptr) {
 				entry->Claim(sink);
+				if (resume != nullptr) {
+					entry->ExpectStart(resume->size, resume->dataTag);
+					entry->ResumeFrom(resume->base);
+				}
 			}
 		}
 
@@ -187,6 +191,15 @@ public:
 		RequestSection<Plan::concurrent> section;
 		Entry* entry = EntryOfRequest(host, peer, start.number, start.tag);
 		if (entry == nullptr) {
+			return ResultStatus::ok;
+		}
+
+		// A resumed download whose START has another size or data tag: the sink gets invalidData with no size, and the CANCEL goes out, then the
+		// request ends with the data-changed error. No ASK goes out for the transfer.
+		if (entry->expectStart && (start.size != entry->expectedSize || start.dataTag != entry->expectedTag)) {
+			entry->cancelPending = true;
+			entry->dataChangedPending = true;
+			Finish(*entry, ResultStatus::invalidData);
 			return ResultStatus::ok;
 		}
 
@@ -444,6 +457,13 @@ private:
 		RequestSection<Plan::concurrent> section;
 		if (sendCancel) {
 			entry.cancelPending = false;
+			// The CANCEL of a resume that did not match is out: its request now ends with the data-changed error, as its final.
+			if constexpr (direction == TransferDirection::download) {
+				if (entry.dataChangedPending && entry.claimed && entry.slot == askSlot) {
+					entry.dataChangedPending = false;
+					host.SettleDataChanged(static_cast<std::size_t>(askSlot));
+				}
+			}
 		} else if (entry.claimed && entry.slot == askSlot && !entry.finished && host.IsOpen(askSlot) && host.SlotAt(askSlot).number == askNumber && host.SlotAt(askSlot).tag == askTag) {
 			// The request the ASK was sent for is still the one of this entry: the entry may have closed during the send, and its slot been taken
 			// by another request. Only then is the ASK recorded, and its stall counted.

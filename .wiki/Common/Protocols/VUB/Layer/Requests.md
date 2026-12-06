@@ -1003,6 +1003,16 @@ While paused, the receiver sends no ASK, so `StallAsks(n)` does not count and th
 
 A pause is the receiver not asking, so the sender's idle limit bounds it: the sender ends the transfer with `timeout` when no ASK comes for two reply timeouts (the ticket of a download responder, the deadline of an upload requester). A longer pause therefore ends the transfer, and the other side ends it at its own `StallAsks`, or with the sender's `timeout` final. Pause does not make a transfer last longer than its sender's limit.
 
+### Data change and resume after a restart
+
+A transfer whose data changed ends with the error final of code 7. The result is `invalidData`, and `Final::DataChanged()` is true for it and for no other final, an ok one included. The sink gets `Finish(invalidData, ...)` as for any failed transfer.
+
+`Handle::Send(body, sink, ResumeAt{size, dataTag, base})` starts a download again after the sender restarted. `base` is in bytes, and the transfer starts at the part that holds it, rounded down, so the parts below that part are not asked. The first ASK carries the resume flag. The START must carry the same size and data tag; a START that differs ends the transfer with `invalidData` and `DataChanged()`, after a CANCEL goes out, and no ASK is sent. The sink's `Finish` gets `invalidData` as well.
+
+The upload responder resumes with `Ticket::ReceiveFrom(sink, status, base)`, with the same rounding. `Ticket::Declared()` gives the `dataTag` of the request's START tail, so the handler compares the declared size and tag with its own record before it resumes. Neither form persists the window: the application keeps the record of what its sink wrote.
+
+A restarted sender has lost the request, so its asks get no reply and the receiver ends the old transfer with `timeout` through `StallAsks`. The application then starts a new request with `ResumeAt`.
+
 ## Wire
 
 The layer's packets are the payloads of the block below. The kind is byte 0. Numbers and tags are as above. All multi-byte fields are

@@ -1565,7 +1565,7 @@ private:
 	// The receipt of an upload of a ticket: the ticket's request takes the sink, and its START tail, which the ticket kept, starts the transfer.
 	// The final of the ticket carries the status. Busy when the layer's transfers all run, and notAvailable for a ticket that is not open or that
 	// has a transfer already.
-	ResultStatus QueueReceive(uint8 index, uint8 generation, uint16 number, ISink* sink, uint8 status) {
+	ResultStatus QueueReceive(uint8 index, uint8 generation, uint16 number, ISink* sink, uint8 status, bool resume, uint32 resumeBytes) {
 		if constexpr (Plan::receivingUploads) {
 			RequestSection<Plan::concurrent> section;
 			if (!TicketLive(index, generation, number) || sink == nullptr || receiver.For(index) != nullptr) {
@@ -1580,6 +1580,10 @@ private:
 			Slot& slot = tickets[index];
 			entry->Claim(*sink);
 			entry->Bind(index);
+			if (resume) {
+				entry->ResumeFrom(resumeBytes);
+			}
+
 			slot.upload.status = status;
 			ReceiverHost host{*this};
 			(void)receiver.TakeTail(host, slot.peer, slot.number, slot.tag, std::span<const uint8>(slot.upload.tail.data(), slot.upload.tailLength));
@@ -1591,14 +1595,16 @@ private:
 			(void)number;
 			(void)sink;
 			(void)status;
+			(void)resume;
+			(void)resumeBytes;
 			return ResultStatus::notSupported;
 		}
 	}
 
 
-	static ResultStatus ReceiveOp(void* layer, uint8 index, uint8 generation, uint16 number, ISink* sink, uint8 status) {
+	static ResultStatus ReceiveOp(void* layer, uint8 index, uint8 generation, uint16 number, ISink* sink, uint8 status, bool resume, uint32 resumeBytes) {
 		ResponderOf* self = static_cast<ResponderOf*>(layer);
-		return self->QueueReceive(index, generation, number, sink, status);
+		return self->QueueReceive(index, generation, number, sink, status, resume, resumeBytes);
 	}
 
 
@@ -1734,6 +1740,7 @@ private:
 
 			result.size = start.size;
 			result.partBytes = start.partBytes;
+			result.dataTag = start.dataTag;
 			return true;
 		} else {
 			(void)index;

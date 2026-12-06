@@ -82,6 +82,7 @@ struct TicketSendOps : TicketCancelInterimOps {
 struct DeclaredUpload {
 	uint32 size = 0;
 	uint16 partBytes = 0;
+	uint32 dataTag = 0;
 };
 
 
@@ -95,7 +96,9 @@ struct TicketReceiveOps : Base {
 		uint8 generation,
 		uint16 number,
 		ISink* sink,
-		uint8 status);
+		uint8 status,
+		bool resume,
+		uint32 resumeBytes);
 	bool (*declared)(
 		const void* layer,
 		uint8 slotIndex,
@@ -279,7 +282,25 @@ public:
 		}
 
 		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
-		return setOps->receive(layer, index, generation, number, &sink, static_cast<uint8>(status));
+		return setOps->receive(layer, index, generation, number, &sink, static_cast<uint8>(status), false, 0);
+	}
+
+
+	// The receipt of an upload of this request, resumed: as Receive, and the receiver starts at base rounded down to a part, the first ASK
+	// carrying the resume flag. The application compares Declared() with its own record before it resumes. The base is in bytes.
+	ResultStatus ReceiveFrom(ISink& sink, StatusType status, uint32 base) const {
+		static_assert(CommandInfoOf<Commands, Id>().transfer == CommandTransfer::upload,
+			"Ticket::ReceiveFrom needs the command to be declared Upload(): add .Upload() after its Reply");
+		if (static_cast<uint8>(status) >= RequestWire::StatusReservedFrom) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (ops == nullptr) {
+			return ResultStatus::notAvailable;
+		}
+
+		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
+		return setOps->receive(layer, index, generation, number, &sink, static_cast<uint8>(status), true, base);
 	}
 
 
