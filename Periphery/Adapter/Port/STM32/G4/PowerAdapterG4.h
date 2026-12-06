@@ -72,12 +72,28 @@ public:
 	};
 
 
+private:
+	// The wakeup pins this adapter enabled, as EWUP bits of PWR_CR3. Deinitialization() disables these pins and no others.
+	uint32 enabledWakeupMask = 0;
+
+
 public:
 	PowerAdapterG4() = default;
 	PowerAdapterG4(PWR_TypeDef *power):PowerAdapter(power) { }
 
 
+	~PowerAdapterG4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual ResultStatus EnterLowPower(ModeOption mode) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 powerMode = LL_PWR_MODE_STOP0;
 		bool deepSleep = true;
 
@@ -139,6 +155,10 @@ public:
 
 
 	virtual ResultStatus EnableWakeupPin(WakeupPinOption pin, Edge edge) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 mask = GetWakeupMask(pin);
 		if (mask == 0) {
 			return ResultStatus::invalidParameter;
@@ -157,12 +177,17 @@ public:
 		}
 
 		LL_PWR_EnableWakeUpPin(mask);
+		enabledWakeupMask |= mask;
 
 		return ResultStatus::ok;
 	}
 
 
 	virtual ResultStatus DisableWakeupPin(WakeupPinOption pin) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint32 mask = GetWakeupMask(pin);
 		if (mask == 0) {
 			return ResultStatus::invalidParameter;
@@ -173,6 +198,7 @@ public:
 		}
 
 		LL_PWR_DisableWakeUpPin(mask);
+		enabledWakeupMask &= ~mask;
 
 		return ResultStatus::ok;
 	}
@@ -233,6 +259,10 @@ public:
 
 	// Standby sets the standby flag; a wakeup from another source has no flag to report, so notAvailable.
 	virtual Result<WakeupPinOption> GetWakeupPin() const override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_PWR_IsActiveFlag_SB() == 0) {
 			return ResultStatus::notAvailable;
 		}
@@ -273,6 +303,10 @@ public:
 
 	// The PVD output is routed to EXTI line 16, so both edges raise the interrupt and IrqHandler() reads the level.
 	virtual ResultStatus EnableVoltageMonitor(ThresholdOption threshold) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsPowerClockEnabled()) {
 			return ResultStatus::notReady;
 		}
@@ -297,12 +331,11 @@ public:
 
 
 	virtual ResultStatus DisableVoltageMonitor() override {
-		LL_PWR_DisablePVD();
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 
-		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
+		StopVoltageMonitor();
 
 		return ResultStatus::ok;
 	}
@@ -328,6 +361,32 @@ public:
 	}
 
 
+	// Turns the adapter off. The voltage monitor is stopped, and so are the wakeup pins this adapter enabled; a pin the BSP
+	// enabled itself stays on. The voltage scaling, the backup-domain protection and the clock tree are not written.
+	// LL_PWR_DeInit() is not called, because it resets the whole PWR block through RCC, which would drop those settings.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// Without the PWR clock the register writes are lost, so the call must not report success.
+		if (!IsPowerClockEnabled()) {
+			return ResultStatus::notReady;
+		}
+
+		StopVoltageMonitor();
+
+		if (enabledWakeupMask != 0) {
+			LL_PWR_DisableWakeUpPin(enabledWakeupMask);
+			enabledWakeupMask = 0;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 protected:
 	virtual ResultStatus Initialization() override {
 		ResultStatus status = BeforeInitialization();
@@ -346,6 +405,17 @@ protected:
 private:
 	bool IsPowerClockEnabled() const {
 		return LL_APB1_GRP1_IsEnabledClock(LL_APB1_GRP1_PERIPH_PWR) != 0;
+	}
+
+
+	// Stops the PVD and its EXTI line 16, the only interrupt line of this adapter.
+	void StopVoltageMonitor() {
+		LL_PWR_DisablePVD();
+
+		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
 	}
 
 

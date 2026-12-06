@@ -25,6 +25,13 @@ struct USBFsdevFamilyG4 {
 	static bool IsClockEnabled() {
 		return (RCC->APB1ENR1 & RCC_APB1ENR1_USBEN) != 0;
 	}
+
+
+	// Pulses the USB reset bit of APB1RSTR1, which resets this instance only.
+	static void ResetPeripheral() {
+		RCC->APB1RSTR1 |= RCC_APB1RSTR1_USBRST;
+		RCC->APB1RSTR1 &= ~RCC_APB1RSTR1_USBRST;
+	}
 };
 
 
@@ -35,5 +42,12 @@ class USBDeviceAdapterG4 : public USBFsdev<USBFsdevFamilyG4> {
 public:
 	USBDeviceAdapterG4(USB_TypeDef* handle = USB)
 		: USBFsdev(reinterpret_cast<uintptr_t>(handle)) {
+	}
+
+
+	~USBDeviceAdapterG4() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 };

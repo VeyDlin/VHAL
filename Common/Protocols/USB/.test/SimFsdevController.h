@@ -31,6 +31,12 @@ struct SimFsdevFamily {
 	}
 
 
+	// Counts the peripheral resets the port makes, and records whether the pull-up was on at the last one.
+	static inline uint32 resetCount = 0;
+	static inline bool pullUpAtReset = false;
+
+
+	static void ResetPeripheral();
 	static uint16 ReadRegister(uintptr_t address);
 	static void WriteRegister(uintptr_t address, uint16 value);
 };
@@ -105,6 +111,19 @@ public:
 		afterEprWrite = nullptr;
 		ResetAccessCounts();
 		SimFsdevFamily::PmaBase = reinterpret_cast<uintptr_t>(packetMemory);
+	}
+
+
+	// What the peripheral reset clears: the registers, not the packet memory. Returns whether the pull-up was on before the reset.
+	bool ResetRegisters() {
+		bool pullUpWasOn = (bcdr & USBFsdevBcdr::DpPu) != 0;
+		std::memset(epr, 0, sizeof(epr));
+		istrFlags = 0;
+		cntr = 0;
+		daddr = 0;
+		btable = 0;
+		bcdr = 0;
+		return pullUpWasOn;
 	}
 
 
@@ -449,6 +468,12 @@ private:
 
 
 inline SimFsdevController simFsdev;
+
+
+inline void SimFsdevFamily::ResetPeripheral() {
+	resetCount++;
+	pullUpAtReset = simFsdev.ResetRegisters();
+}
 
 
 inline uint16 SimFsdevFamily::ReadRegister(uintptr_t address) {
