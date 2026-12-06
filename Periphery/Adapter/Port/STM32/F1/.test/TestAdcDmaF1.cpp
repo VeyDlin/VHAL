@@ -502,10 +502,86 @@ void TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff() {
 }
 
 
+
+// An external regular trigger is armed with the DMA request (RM0008 11.12.3, EXTTRIG). A normal DMA that completes clears the request
+// and EXTTRIG together, so no later event converts for a read that has ended.
+void TestRegularDmaExternalTriggerArmsAndNormalCompletionDisarms() {
+	ResetCase();
+	DMAAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterF1 adapter(ADC1);
+	adapter.SetDMA(&dma);
+	ADCAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT(AdcDmaBitSet(ADC1));
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == ADC_CR2_EXTTRIG);
+
+	SimRaiseFlag(DMA1, 1, 1);
+	dma.IrqHandler();
+
+	EXPECT(!AdcDmaBitSet(ADC1));
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
+// A circular DMA does not complete, so EXTTRIG stays armed with the request until AbortRegular.
+void TestRegularDmaExternalTriggerCircularCompletionKeepsArmed() {
+	ResetCase();
+	DMAAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaProbeAdapterF1 adapter(ADC1);
+	adapter.SetDMA(&dma);
+	ADCAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	SimRaiseFlag(DMA1, 1, 1);
+	dma.IrqHandler();
+
+	EXPECT(AdcDmaBitSet(ADC1));
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == ADC_CR2_EXTTRIG);
+
+	adapter.AbortRegular();
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+}
+
+
+// A normal transfer ends the read whatever the continuous mode, so it clears EXTTRIG in continuous mode too.
+void TestRegularDmaExternalTriggerNormalCompletionDisarmsInContinuousMode() {
+	ResetCase();
+	DMAAdapterF1 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterF1::Peripheral::Adc1, DMAAdapterF1::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterF1 adapter(ADC1);
+	adapter.SetDMA(&dma);
+	ADCAdapterF1::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	parameters.continuousMode = ADCAdapterF1::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == ADC_CR2_EXTTRIG);
+
+	SimRaiseFlag(DMA1, 1, 1);
+	dma.IrqHandler();
+
+	EXPECT(!AdcDmaBitSet(ADC1));
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestRegularDmaExternalTriggerNormalCompletionDisarmsInContinuousMode();
 	TestRegularDmaStartsFromDataRegisterIntoBuffer();
 	TestRegularDmaChannelModeFollowsCircularMode();
 	TestNormalDmaCompletionClearsAdcRequest();
@@ -521,6 +597,8 @@ int main() {
 	TestRegularDmaAfterContinuousInterruptReadStartsWithEndInterruptOff();
 	TestAbortAfterCompletedNormalDmaStartsNoConversion();
 	TestAbortWithDmaSetButNeverStartedStartsNoConversion();
+	TestRegularDmaExternalTriggerArmsAndNormalCompletionDisarms();
+	TestRegularDmaExternalTriggerCircularCompletionKeepsArmed();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

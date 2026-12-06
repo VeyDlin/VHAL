@@ -72,11 +72,13 @@ public:
 			dma->SetOnTransferComplete([this]() {
 				if (!dma->GetParameters().circularMode) {
 					LL_ADC_DisableIT_OVR(adcHandle);
+					DisarmExternalRegularTrigger();
 				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
 			});
 			dma->SetOnError([this]() {
+				DisarmExternalRegularTrigger();
 				state = ResultStatus::ready;
 				CallError(Error::Overrun);
 			});
@@ -100,6 +102,7 @@ public:
 			adcHandle->CR2 &= ~ADC_CR2_DMA;
 		}
 #endif
+		adcHandle->CR2 &= ~ADC_CR2_EXTEN;
 		LL_ADC_DisableIT_EOCS(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -374,6 +377,7 @@ protected:
 		if (regularParameters.continuousMode == ContinuousMode::Single) {
 			LL_ADC_DisableIT_EOCS(adcHandle);
 			LL_ADC_DisableIT_OVR(adcHandle);
+			DisarmExternalRegularTrigger();
 			dataNeed = 0;
 		}
 
@@ -555,9 +559,10 @@ protected:
 		LL_ADC_DisableIT_EOCS(adcHandle);
 		LL_ADC_ClearFlag_EOCS(adcHandle);
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+		if (IsRegularSoftwareTrigger()) {
 			LL_ADC_REG_StartConversionSWStart(adcHandle);
 		}
+		ArmExternalRegularTrigger();
 
 		ResultStatus status = ResultStatus::ok;
 
@@ -582,6 +587,7 @@ protected:
 			buffer += bytes;
 		}
 
+		DisarmExternalRegularTrigger();
 		state = ResultStatus::ready;
 		return status;
 	}
@@ -658,9 +664,10 @@ protected:
 			LL_ADC_DisableIT_EOCS(adcHandle);
 			LL_ADC_EnableIT_OVR(adcHandle);
 
-			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+			if (IsRegularSoftwareTrigger()) {
 				LL_ADC_REG_StartConversionSWStart(adcHandle);
 			}
+			ArmExternalRegularTrigger();
 
 			return ResultStatus::ok;
 		}
@@ -670,9 +677,10 @@ protected:
 		LL_ADC_EnableIT_OVR(adcHandle);
 
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+		if (IsRegularSoftwareTrigger()) {
 			LL_ADC_REG_StartConversionSWStart(adcHandle);
 		}
+		ArmExternalRegularTrigger();
 
 		return ResultStatus::ok;
 	}
@@ -717,6 +725,32 @@ private:
 		LL_ADC_ClearFlag_AWD1(adcHandle);
 	}
 
+
+
+	// The regular group runs on software when the configured source is the software code. EXTEN cannot tell the two apart: EXTEN 00
+	// is software and also a disabled external trigger (RM0090 13.6, Table 67; the header's LL_ADC_REG_IsTriggerSourceSWStart at
+	// stm32f4xx_ll_adc.h line 2222 reads EXTEN alone), so the source the port wrote decides.
+	bool IsRegularSoftwareTrigger() {
+		return regularParameters.triggerSource.Get() == LL_ADC_REG_TRIG_SOFTWARE;
+	}
+
+
+	// Arms the external regular trigger for a read: EXTEN takes the rising edge, the only edge the adapter has (RM0383 11.6, Table 41).
+	// The software source is started by SWSTART, so nothing is armed for it.
+	void ArmExternalRegularTrigger() {
+		if (!IsRegularSoftwareTrigger()) {
+			adcHandle->CR2 = (adcHandle->CR2 & ~ADC_CR2_EXTEN) | LL_ADC_REG_TRIG_EXT_RISING;
+		}
+	}
+
+
+	// Disarms the external regular trigger when a read ends: EXTEN is 00, the trigger detection disabled (RM0383 11.6). A software read
+	// is left as it is.
+	void DisarmExternalRegularTrigger() {
+		if (!IsRegularSoftwareTrigger()) {
+			adcHandle->CR2 &= ~ADC_CR2_EXTEN;
+		}
+	}
 
 
 	// Starts the group and clears its end flag. The software start uses JSWSTART; an external trigger has its edge set, which arms it.

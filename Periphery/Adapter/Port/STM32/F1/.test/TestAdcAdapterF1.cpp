@@ -30,6 +30,15 @@ void ResetCase() {
 	simAdc1 = ADC_TypeDef();
 	simAdc2 = ADC_TypeDef();
 	simCalibrationStalls = false;
+	simExternalEventAfterFlagReads = 0;
+}
+
+
+// A regular group on an external trigger (a timer edge in EXTSEL, RM0008 Table 67), so no software start is issued.
+ADCAdapterF1::RegularParameters ExternalRegular() {
+	ADCAdapterF1::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF1::TriggerSource::Timer1Channel1;
+	return regular;
 }
 
 
@@ -618,10 +627,118 @@ void TestDeinitializationOfRunningAdcStartsNothing() {
 	EXPECT(simRegularStartsFromAdonWrite == 0U);
 	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) == 0U);
 }
+
+
+// RM0008 11.12.3, EXTTRIG: an external regular trigger is armed when the read starts, so its event converts. The asynchronous read
+// is completed by the event, and the end of the group clears EXTTRIG, so no later event converts for nobody.
+void TestAsyncExternalTriggerReadArmsExtTrigAndEventCompletes() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+
+	uint16 buffer[1] = { 0 };
+	bool called = false;
+	ADCAdapterF1::Irq seenIrq = ADCAdapterF1::Irq::Watchdog;
+	adapter.onInterrupt = [&](ADCAdapterF1::Irq irqType, uint8) {
+		called = true;
+		seenIrq = irqType;
+	};
+
+	EXPECT(adapter.ReadArrayAsync<uint16>(buffer, 1) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == ADC_CR2_EXTTRIG);
+	EXPECT(!called);
+
+	EXPECT(SimRegularTriggerEvent(&simAdc1, 0x456U));
+	adapter.IrqHandler();
+
+	EXPECT(called);
+	EXPECT(seenIrq == ADCAdapterF1::Irq::Conversion);
+	EXPECT(buffer[0] == 0x456U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+	EXPECT(!SimRegularTriggerEvent(&simAdc1, 0x789U));
+}
+
+
+// AbortRegular clears EXTTRIG that the read armed, so an event after the abort converts nothing.
+void TestAbortRegularClearsExtTrig() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync<uint16>(buffer, 1) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == ADC_CR2_EXTTRIG);
+
+	adapter.AbortRegular();
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+	EXPECT(!SimRegularTriggerEvent(&simAdc1, 0x456U));
+}
+
+
+// A blocking read with an external trigger is armed while it waits. A trigger event that arrives during the wait completes it, and
+// EXTTRIG is clear once the read returns.
+void TestBlockingExternalTriggerReadCompletesOnEventAndDisarms() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+
+	simExternalEventAfterFlagReads = 3;
+	simExternalEventValue = 0x0ABCU;
+	uint16 value = 0;
+	EXPECT(adapter.ReadArray<uint16>(&value, 1) == ResultStatus::ok);
+	EXPECT(value == 0x0ABCU);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+}
+
+
+// A blocking read with an external trigger that gets no event ends by its timeout, and it still clears EXTTRIG.
+void TestBlockingExternalTriggerReadDisarmsAfterTimeout() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	adapter.SetTimeout(2);
+
+	uint16 value = 0;
+	EXPECT(adapter.ReadArray<uint16>(&value, 1) == ResultStatus::timeout);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+}
+
+
+// Arming EXTTRIG on a running ADC changes no bit but EXTTRIG, so it starts nothing (RM0008 11.12.3, ADON).
+void TestExternalTriggerReadOnRunningAdcStartsNothing() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.SetParameters(ADCAdapterF1::Parameters()) == ResultStatus::ok);
+	EXPECT(adapter.Calibration() == ResultStatus::ok);
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	simRegularStartsFromAdonWrite = 0;
+
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync<uint16>(buffer, 1) == ResultStatus::ok);
+	EXPECT(SimRegularTriggerEvent(&simAdc1, 0x456U));
+	adapter.IrqHandler();
+
+	EXPECT(simRegularStartsFromAdonWrite == 0U);
+	EXPECT((simAdc1.CR2 & ADC_CR2_ADON) != 0U);
+}
+}
+
+
+// Reconfiguring the regular group to an external source clears an EXTTRIG left set by an earlier read (RM0008 11.12.3). The leftover
+// here is set by hand on a software group, the way a software read would leave it.
+void TestReconfigureToExternalClearsLeftoverExternalTrigger() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	simAdc1.CR2 |= ADC_CR2_EXTTRIG;
+
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
 }
 
 
 int main() {
+	TestReconfigureToExternalClearsLeftoverExternalTrigger();
 	TestResolutionOtherThanTwelveIsRefused();
 	TestDefaultParametersSetScanAndRightAlignment();
 	TestLeftAlignmentSetsAlignBit();
@@ -662,6 +779,11 @@ int main() {
 	TestRearmingArmedInjectedTriggerOnRunningAdcStartsNothing();
 	TestCalibrationOnRunningAdcStartsNothing();
 	TestDeinitializationOfRunningAdcStartsNothing();
+	TestAsyncExternalTriggerReadArmsExtTrigAndEventCompletes();
+	TestAbortRegularClearsExtTrig();
+	TestBlockingExternalTriggerReadCompletesOnEventAndDisarms();
+	TestBlockingExternalTriggerReadDisarmsAfterTimeout();
+	TestExternalTriggerReadOnRunningAdcStartsNothing();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestAdcAdapterF1: %d check(s) failed\n", failureCount);

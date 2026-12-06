@@ -157,12 +157,14 @@ public:
 			dma->SetOnTransferComplete([this, source]() {
 				if (!source->GetParameters().circularMode) {
 					SetDmaRequest(false);
+					DisarmExternalRegularTrigger();
 				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
 			});
 			dma->SetOnError([this]() {
 				SetDmaRequest(false);
+				DisarmExternalRegularTrigger();
 				state = ResultStatus::ready;
 				CallError(Error::Overrun);
 			});
@@ -179,6 +181,7 @@ public:
 			SetDmaRequest(false);
 		}
 #endif
+		ModifyControlRegisterTwo(ADC_CR2_EXTTRIG, 0U);
 		LL_ADC_DisableIT_EOS(adcHandle);
 		state = ResultStatus::ready;
 	}
@@ -396,6 +399,7 @@ protected:
 
 		if (regularParameters.continuousMode == ContinuousMode::Single) {
 			LL_ADC_DisableIT_EOS(adcHandle);
+			DisarmExternalRegularTrigger();
 			dataNeed = 0;
 		}
 
@@ -467,6 +471,8 @@ protected:
 		}
 
 		ModifyControlRegisterTwo(ADC_CR2_EXTSEL, regularParameters.triggerSource.Get());
+		// The new source is in EXTSEL now, so the helper sees it. A leftover EXTTRIG from an earlier read goes, and a read arms it again.
+		DisarmExternalRegularTrigger();
 		LL_ADC_REG_SetSequencerLength(adcHandle, sequencerLengthArray[rankLength - 1]);
 		ModifyControlRegisterTwo(ADC_CR2_CONT, CastContinuousMode(regularParameters.continuousMode));
 		ModifyControlRegisterTwo(ADC_CR2_DMA, LL_ADC_REG_DMA_TRANSFER_NONE);
@@ -527,6 +533,7 @@ protected:
 		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
 			LL_ADC_REG_StartConversionSWStart(adcHandle);
 		}
+		ArmExternalRegularTrigger();
 
 		ResultStatus status = ResultStatus::ok;
 
@@ -551,6 +558,7 @@ protected:
 			buffer += bytes;
 		}
 
+		DisarmExternalRegularTrigger();
 		state = ResultStatus::ready;
 		return status;
 	}
@@ -618,6 +626,7 @@ protected:
 			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
 				LL_ADC_REG_StartConversionSWStart(adcHandle);
 			}
+			ArmExternalRegularTrigger();
 
 			return ResultStatus::ok;
 		}
@@ -628,6 +637,7 @@ protected:
 		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
 			LL_ADC_REG_StartConversionSWStart(adcHandle);
 		}
+		ArmExternalRegularTrigger();
 
 		return ResultStatus::ok;
 	}
@@ -691,6 +701,24 @@ private:
 		}
 
 		adcHandle->CR2 = value;
+	}
+
+
+	// Arms an external regular trigger for a read (RM0008 11.12.3, EXTTRIG). The part converts on the rising edge of the event
+	// (RM0008 11.7), the only edge the regular group has, so nothing selects it. The software source is started by SWSTART, so
+	// nothing is armed for it.
+	void ArmExternalRegularTrigger() {
+		if (!LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+			ModifyControlRegisterTwo(0U, LL_ADC_REG_TRIG_EXT_RISING);
+		}
+	}
+
+
+	// Disarms the external regular trigger when a read ends (RM0008 11.12.3, EXTTRIG). A software read is left as it is.
+	void DisarmExternalRegularTrigger() {
+		if (!LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+			ModifyControlRegisterTwo(ADC_CR2_EXTTRIG, 0U);
+		}
 	}
 
 

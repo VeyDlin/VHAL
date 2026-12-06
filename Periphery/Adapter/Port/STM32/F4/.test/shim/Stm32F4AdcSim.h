@@ -1,9 +1,9 @@
 #pragma once
 // Register model of the F4 ADC for the host tests. It has the LL functions and constants that ADCAdapterF4.h reaches, and
-// nothing else. The adapter's code paths are not decided by the constant values here (they are all zero, except where the
-// model reads a flag), so the constants are plain zeros. The model holds the enable bit and the status flags, which the
-// test sets by hand. A software start sets the end-of-conversion flag at once, and the result read is the DR register,
-// which the test sets by hand.
+// nothing else. Most constants are plain zeros, which the paths under test do not depend on. The regular trigger constants are
+// the exception: they are the real values from the ST LL header (lines 655 to 680), and the CR2 register holds EXTSEL and EXTEN as
+// the part does. The model holds the status flags, which the test sets by hand.
+// A software start sets the end-of-conversion flag at once, and the result read is the DR register, which the test sets by hand.
 #include <System/System.h>
 #include <SimTick.h>
 #include <Stm32F4ErrorStatusSim.h>
@@ -238,23 +238,36 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_REG_SEQ_SCAN_ENABLE_14RANKS     0U
 #define LL_ADC_REG_SEQ_SCAN_ENABLE_15RANKS     0U
 #define LL_ADC_REG_SEQ_SCAN_ENABLE_16RANKS     0U
-#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11        0U
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH1           0U
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH2           0U
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH3           0U
-#define LL_ADC_REG_TRIG_EXT_TIM2_CH2           0U
-#define LL_ADC_REG_TRIG_EXT_TIM2_CH3           0U
-#define LL_ADC_REG_TRIG_EXT_TIM2_CH4           0U
-#define LL_ADC_REG_TRIG_EXT_TIM2_TRGO          0U
-#define LL_ADC_REG_TRIG_EXT_TIM3_CH1           0U
-#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO          0U
-#define LL_ADC_REG_TRIG_EXT_TIM4_CH4           0U
-#define LL_ADC_REG_TRIG_EXT_TIM5_CH1           0U
-#define LL_ADC_REG_TRIG_EXT_TIM5_CH2           0U
-#define LL_ADC_REG_TRIG_EXT_TIM5_CH3           0U
-#define LL_ADC_REG_TRIG_EXT_TIM8_CH1           0U
-#define LL_ADC_REG_TRIG_EXT_TIM8_TRGO          0U
-#define LL_ADC_REG_TRIG_SOFTWARE               0U
+// The regular trigger codes, copied from the ST LL header Drivers/HAL/Inc/stm32f4xx_ll_adc.h. The software source is 0 (line 655).
+// Each external source is its EXTSEL code with the rising edge EXTEN_0, which is ADC_REG_TRIG_EXT_EDGE_DEFAULT (line 110). The
+// external constants are the header's own expressions, lines 656 to 671, and the edges are lines 679 and 680.
+#define ADC_CR2_EXTSEL_0 (0x1U << 24)  // device header stm32f401xe.h line 950
+#define ADC_CR2_EXTSEL_1 (0x2U << 24)
+#define ADC_CR2_EXTSEL_2 (0x4U << 24)
+#define ADC_CR2_EXTSEL_3 (0x8U << 24)
+#define ADC_CR2_EXTEN_0  (0x1U << 28)  // device header stm32f401xe.h line 957
+#define ADC_CR2_EXTEN_1  (0x2U << 28)
+#define ADC_REG_TRIG_EXT_EDGE_DEFAULT (ADC_CR2_EXTEN_0)  // header line 110
+
+#define LL_ADC_REG_TRIG_SOFTWARE               0x00000000U  // header line 655
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH1           (ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // header line 656
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH2           (ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 657
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH3           (ADC_CR2_EXTSEL_1 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 658
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH2           (ADC_CR2_EXTSEL_1 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 659
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH3           (ADC_CR2_EXTSEL_2 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 660
+#define LL_ADC_REG_TRIG_EXT_TIM2_CH4           (ADC_CR2_EXTSEL_2 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 661
+#define LL_ADC_REG_TRIG_EXT_TIM2_TRGO          (ADC_CR2_EXTSEL_2 | ADC_CR2_EXTSEL_1 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 662
+#define LL_ADC_REG_TRIG_EXT_TIM3_CH1           (ADC_CR2_EXTSEL_2 | ADC_CR2_EXTSEL_1 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 663
+#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO          (ADC_CR2_EXTSEL_3 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 664
+#define LL_ADC_REG_TRIG_EXT_TIM4_CH4           (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 665
+#define LL_ADC_REG_TRIG_EXT_TIM5_CH1           (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_1 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 666
+#define LL_ADC_REG_TRIG_EXT_TIM5_CH2           (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_1 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 667
+#define LL_ADC_REG_TRIG_EXT_TIM5_CH3           (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_2 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 668
+#define LL_ADC_REG_TRIG_EXT_TIM8_CH1           (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_2 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 669
+#define LL_ADC_REG_TRIG_EXT_TIM8_TRGO          (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_2 | ADC_CR2_EXTSEL_1 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 670
+#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11        (ADC_CR2_EXTSEL_3 | ADC_CR2_EXTSEL_2 | ADC_CR2_EXTSEL_1 | ADC_CR2_EXTSEL_0 | ADC_REG_TRIG_EXT_EDGE_DEFAULT)  // line 671
+#define LL_ADC_REG_TRIG_EXT_RISING             (ADC_CR2_EXTEN_0)  // line 679
+#define LL_ADC_REG_TRIG_EXT_FALLING            (ADC_CR2_EXTEN_1)  // line 680
 #define LL_ADC_RESOLUTION_6B                   0U
 #define LL_ADC_RESOLUTION_8B                   0U
 #define LL_ADC_RESOLUTION_10B                  0U
@@ -273,15 +286,21 @@ struct LL_ADC_REG_InitTypeDef {
 
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
 inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
-inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *, LL_ADC_REG_InitTypeDef *) { return SUCCESS; }
+// The real LL_ADC_REG_Init (stm32f4xx_ll_adc.c lines 680 to 761, CR2 MODIFY_REG at line 734) uses EXTSEL and EXTEN in the mask and writes the source's
+// EXTSEL bits, so EXTEN is cleared and the regular trigger is left off until an external start arms it.
+inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *adc, LL_ADC_REG_InitTypeDef *init) {
+	adc->CR2 = (adc->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTEN)) | (init->TriggerSource & ADC_CR2_EXTSEL);
+	return SUCCESS;
+}
 
 inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) { return (adc->CR2 & ADC_CR2_ADON) != 0; }
 inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR2 |= ADC_CR2_ADON; }
 
 inline void LL_ADC_REG_SetFlagEndOfConversion(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_Disable(ADC_TypeDef *adc) { adc->CR2 &= ~ADC_CR2_ADON; }
+// The real setter (stm32f4xx_ll_adc.h line 2156) MODIFY_REGs EXTSEL only and leaves EXTEN as it is.
 inline void LL_ADC_REG_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
-	adc->CR2 = (adc->CR2 & ~ADC_CR2_EXTSEL) | ((source & 0xFU) << 24);
+	adc->CR2 = (adc->CR2 & ~ADC_CR2_EXTSEL) | (source & ADC_CR2_EXTSEL);
 }
 inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *, uint32, uint32) { }
 inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
@@ -289,14 +308,41 @@ inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
 // A software start ends the conversion at once unless a test turns this off, which leaves the end-of-conversion flag down.
 inline bool simConversionCompletes = true;
 
+// The number of software starts (SWSTART writes) the port has made, so a test can tell a software read from an external one.
+inline uint32 simSoftwareStarts = 0;
+
 inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *adc) {
+	simSoftwareStarts++;
 	if (simConversionCompletes) {
 		adc->SR |= ADC_SR_EOC;
 	}
 }
-inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
+// The real query (stm32f4xx_ll_adc.h line 2222) is EXTEN == 0. A software start and an armed external trigger therefore differ by EXTEN,
+// not by EXTSEL, so the adapter must decide software versus external from its own configured source.
+inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(const ADC_TypeDef *adc) {
+	return (adc->CR2 & ADC_CR2_EXTEN) == (LL_ADC_REG_TRIG_SOFTWARE & ADC_CR2_EXTEN) ? 1U : 0U;
+}
 inline uint32 LL_ADC_REG_GetFlagEndOfConversion(ADC_TypeDef *) { return 0; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
+
+// A trigger event on the regular group (RM0383 11.6): with the ADC on and the trigger enabled (EXTEN nonzero, RM0383 bits 29:28), the
+// event converts once, which sets the end-of-conversion flag and leaves the result in DR. Without the enable the event changes nothing
+// and returns false, as the part ignores the event.
+inline bool SimRegularTriggerEvent(ADC_TypeDef *adc, uint16 value) {
+	if ((adc->CR2 & ADC_CR2_ADON) == 0U || (adc->CR2 & ADC_CR2_EXTEN) == 0U) {
+		return false;
+	}
+
+	adc->SR |= ADC_SR_EOC;
+	adc->DR = value & 0xFFFU;
+	return true;
+}
+
+
+// A scripted external event for a blocking read, which waits in the flag reads and cannot be called by the test. The event fires on
+// the simExternalEventAfterFlagReads-th end-of-conversion flag read of the instance, and 0 disables it.
+inline uint32 simExternalEventAfterFlagReads = 0;
+inline uint16 simExternalEventValue = 0;
 
 // The address the DMA reads for the regular data: the DR register of the instance, as the register takes it (the low 32 bits).
 #define LL_ADC_DMA_REG_REGULAR_DATA            0U
@@ -338,6 +384,9 @@ inline uint32 LL_ADC_INJ_GetTrigAuto(ADC_TypeDef *) { return 0; }
 inline uint32 LL_ADC_IsActiveFlag_AWD1(ADC_TypeDef *adc) { return (adc->SR & ADC_SR_AWD) != 0; }
 inline uint32 LL_ADC_IsActiveFlag_EOCS(ADC_TypeDef *adc) {
 	SimStepTick();
+	if (simExternalEventAfterFlagReads != 0U && --simExternalEventAfterFlagReads == 0U) {
+		SimRegularTriggerEvent(adc, simExternalEventValue);
+	}
 	return (adc->SR & ADC_SR_EOC) != 0;
 }
 inline uint32 LL_ADC_IsActiveFlag_JEOS(ADC_TypeDef *adc) {

@@ -29,7 +29,7 @@ The BSP does the following before the first `SetParameters()`:
 
 The blocking read starts one software conversion when the regular trigger is software, then waits for each end of conversion with the adapter timeout (`SetTimeout()`). Each result takes the byte count of the resolution, low byte first. A read of `size` bytes gets `size / bytes` results.
 
-The sequence of the regular group converts once per start, so a read asks for at most as many results as the group has ranks. A read that asks for more ends with `timeout`. With an external trigger the adapter does not start the conversion; the read waits for the trigger and times out if none comes.
+The sequence of the regular group converts once per start, so a read asks for at most as many results as the group has ranks. A read that asks for more ends with `timeout`. With an external trigger the read arms it (see [External regular trigger](#external-regular-trigger)): the read waits for a trigger event and times out if none comes.
 
 The first use enables the ADC and waits for the stabilisation delay. The blocking read returns `busy` while an asynchronous read runs, and `invalidParameter` when the size is less than one result.
 
@@ -58,6 +58,17 @@ The F4 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 - `allChannels` guards every regular channel (CR1 AWDSGL clear). Otherwise `channel` guards one regular channel (AWDCH), and a channel above 18 is `invalidParameter`.
 
 `SetWatchdog()` writes the thresholds, selects the channels, clears the flag and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, 1)`. `DisableWatchdog()` and `AbortWatchDog()` clear the enable, the interrupt and the flag. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
+
+### External regular trigger
+
+The external regular trigger is EXTEN in CR2 (RM0383 11.6, Table 41; bits 29:28 of CR2, RM0383 11.12.3: "00: Trigger detection disabled"). The regular `TriggerSource` carries no edge, so the adapter arms the rising edge (EXTEN 01, the header's `LL_ADC_REG_TRIG_EXT_RISING`, stm32f4xx_ll_adc.h line 679). The software trigger is started by SWSTART and is not changed by the reads below.
+
+The port decides software from the source it configured (`regularParameters.triggerSource`), not from EXTEN. EXTEN 00 is also the disabled external trigger (RM0090 13.6, Table 67; RM0383 11.6, Table 41), and the header's `LL_ADC_REG_IsTriggerSourceSWStart` reads EXTEN alone (stm32f4xx_ll_adc.h line 2222). A configured external source therefore never starts by SWSTART, and a configured software source is never armed.
+
+- Armed when a read starts: the blocking read, the asynchronous read by interrupt and the asynchronous read by DMA each set EXTEN before they wait for the event.
+- Disarmed when the read is over: the blocking read on return, with or without a result; the interrupt read at its last conversion in single mode; the DMA read at its transfer complete in normal mode, in either continuous mode, or at a DMA error.
+- Stays armed until `AbortRegular()`: a circular DMA and a continuous interrupt read keep EXTEN set after their transfer or conversions.
+- Cleared by `AbortRegular()` and by `Deinitialization()`.
 
 ## Deinitialization
 
