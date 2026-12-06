@@ -60,6 +60,7 @@ The adapter does not touch NVIC. It does not set priorities and does not enable 
 | `OutputCompareInitialization()` | Preload on, fast mode off. The main output is enabled on TIM1 and TIM8 only (MOE). Refused on TIM6 and TIM7. Toggle mode is accepted on every timer, with the ES096 2.6.3 limit below. |
 | `SetInterrupt()` | See the table of interrupts below. |
 | `IrqHandler()` | Capture/compare events on channels 1 to 4, update, break (advanced only), trigger, commutation (advanced only). |
+| `Deinitialization()` | See the section below. `SetPrescaler()` returns `noInit` until `SetParameters()` brings the timer back. |
 
 ### Interrupts
 
@@ -115,6 +116,12 @@ A refused entry leaves every channel of the list unwritten.
 ### Remapping
 
 The F1 timer remapping is in AFIO_MAPR (RM0008 section 9.4.2), not in the timer. The adapter has no field to write it, so a non-zero `remapping` returns `notSupported`, and nothing is written. The BSP selects the remapping with the `LL_GPIO_AF_*_TIMx` functions before the first `ConfigInputCaptureParameters()`.
+
+## Deinitialization
+
+`Deinitialization()` stops the counter and disables the timer's interrupts, then calls `LL_TIM_DeInit` (`stm32f1xx_ll_tim.c`). That function pulses the RCC reset bit of this timer alone, so the registers of the timer go to their reset values. The other timers and the clock tree are not touched. The output compare and input capture copies are kept, so `SetParameters()` and the configuration calls restore them. The destructor calls `Deinitialization()` only for an initialized timer. A failed reset returns `error` and leaves the state as it was.
+
+The clock of the timer, its pins and its NVIC line stay with the BSP, in `afterPeripheryDeinitialization`.
 
 ## Errata
 
