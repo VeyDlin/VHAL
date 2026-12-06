@@ -281,6 +281,18 @@ REQUIRES esp_wifi esp_netif esp_event nvs_flash
 
 `SetTxPower()` rounds down to a level the radio supports. The driver counts in units of 0.25 dBm. The call is valid only while the radio is started.
 
+## Deinitialization on ESP32
+
+`Deinitialization()` stops the radio if it runs, calls `esp_wifi_deinit()`, unregisters the two event handlers (`WIFI_EVENT` and `IP_EVENT`), and destroys the station and access-point netifs with `esp_netif_destroy_default_wifi()`. The order follows the ESP-IDF example that stops Wi-Fi (`examples/common_components/protocol_examples_common/wifi_connect.c`, `example_wifi_stop`: stop, deinit, then the netif). The example does not unregister handlers, because it registers none, so this adapter unregisters them before it destroys the netifs. Once the handlers are gone, no event reaches the adapter.
+
+- If `esp_wifi_stop()` or `esp_wifi_deinit()` fails, the call returns `error`. The handlers, the netifs and the driver are still held, so a second call finishes the work.
+- After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. `Stop()` returns `noInit` too.
+- `SetParameters()` after a deinitialization starts the Wi-Fi driver again: it creates the netifs, initializes the driver and registers the two handlers. A retry after a failed `SetParameters()` starts from the beginning, so no handler is registered twice.
+- The restart path follows the same ESP-IDF sequence. It is not yet verified on hardware.
+- Left running: the default event loop (`esp_event_loop_create_default()`), the lwIP TCP/IP stack and NVS (`nvs_flash_init()`). The adapter does not own them, and ESP-IDF cannot undo `esp_netif_init()`: `esp_netif_deinit()` returns `ESP_ERR_NOT_SUPPORTED` for lwIP (`components/esp_netif/lwip/esp_netif_lwip.c`).
+- A `SetParameters()` that fails after it created the driver rolls the start back: the driver is deinitialized, both handlers and both netifs are released, and the adapter stays not initialized. The call returns the error of the failed step, and no hook of the deinitialization runs. A retry then starts clean. A failing step of a `SetParameters()` on a driver that was already running keeps the driver on.
+- The destructor calls `Deinitialization()` for an initialized adapter and does nothing for one that is not initialized.
+
 ## BSP Configuration Example
 
 ```cpp
