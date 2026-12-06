@@ -106,7 +106,7 @@ void TestCalibrationStallTimesOut() {
 }
 
 
-// Three channels give a sequence length of three (SQR1.L = 2), and the ranks sit five bits apart in SQR3 (RM0008 11.12.9).
+// Three channels give a sequence length of three (SQR1.L = 2), and the ranks sit five bits apart in SQR3 (RM0008 11.12.9 and 11.12.11).
 void TestRegularGroupWritesLengthAndRanks() {
 	ResetCase();
 	ADCAdapterF1 adapter(&simAdc1);

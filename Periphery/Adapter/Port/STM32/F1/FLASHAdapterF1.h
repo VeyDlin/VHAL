@@ -108,7 +108,7 @@ public:
 	FLASHAdapterF1(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
 
 
-	// The defaults are the RM0008 keys. The bootloader calls Unlock() without arguments through the AFLASH alias.
+	// The defaults are the FLASH_KEY1 and FLASH_KEY2 macros of the device header. The bootloader calls Unlock() without arguments through the AFLASH alias.
 	virtual ResultStatus Unlock(uint32 key1 = FlashKey1, uint32 key2 = FlashKey2) override {
 		if (!IsLocked()) {
 			return ResultStatus::ok;

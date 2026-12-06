@@ -38,7 +38,7 @@ Bank 1 is the whole flash on every part but XL. The XL density has a second bank
 
 | Method | Notes |
 |--------|-------|
-| `Unlock()` | Writes the RM0008 keys to KEYR, and to KEYR2 on XL. `Unlock(key1, key2)` takes other keys. |
+| `Unlock()` | Writes the `FLASH_KEY1` and `FLASH_KEY2` macros of the device header to KEYR, and to KEYR2 on XL. `Unlock(key1, key2)` takes other keys. |
 | `Lock()` | Sets LOCK on each bank. |
 | `Read()` | Copies the bytes. The F1 flash has no ECC, so a read does not fail once the range is checked. |
 | `WriteData()` | Programs half-words. The address and the size must be multiples of 2. The status is checked after each half-word. |
@@ -49,7 +49,7 @@ Bank 1 is the whole flash on every part but XL. The XL density has a second bank
 | `ReadOptionBytes()` | Returns OBR (the option status the reset loaded). |
 | `SetReadProtectionLevel()`, `DisableReadProtection()` | Level 0 writes 0xA5 and level 1 writes 0x00 to the read-protection halfword, in the HAL's order: unlock the option bytes, erase them, program the halfword with OPTPG set, lock. |
 | `IsReadProtected()`, `GetProtectionLevel()`, `GetReadProtectionLevel()` | From OBR.RDPRT, as the HAL reads it. |
-| `UnlockOptionBytes()`, `LockOptionBytes()`, `IsOptionBytesLocked()` | OPTKEYR with the RM0008 keys sets OPTWRE. |
+| `UnlockOptionBytes()`, `LockOptionBytes()`, `IsOptionBytesLocked()` | OPTKEYR with the device header's option keys sets OPTWRE. |
 
 The refusals are `invalidParameter` for a region, page or alignment that is wrong, and `accessError` for a locked part. A call made while a locked part is written changes no register.
 

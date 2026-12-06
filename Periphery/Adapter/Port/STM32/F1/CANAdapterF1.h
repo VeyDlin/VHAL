@@ -16,13 +16,13 @@
 //     clock tree. Pass the APB1 clock in Hz to the constructor, the bit timing is computed from it.
 //   - Pins: select the CAN pins with AFIO_MAPR.CAN_REMAP (RM0008 section 9.4.2): 00 is PA11 (RX) and PA12 (TX), 10 is PB8 and
 //     PB9 (not on the 36-pin package), 11 is PD0 and PD1. Configure the RX pin as an input with pull-up, and the TX pin as
-//     alternate function push-pull, at 50 MHz (RM0008 section 9.1.11). The adapter does not write AFIO or GPIO.
+//     alternate function push-pull (RM0008 section 9.1.11, Table 28), at 50 MHz as the BSP chooses. The adapter does not write AFIO or GPIO.
 //   - NVIC: enable the four vectors of the controller and call CANAdapterF1::IrqHandler() from each of them. The names
 //     depend on the part, because the high density parts share the vectors with USB (RM0008 Table 63):
 //       STM32F103xB and STM32F103xE: USB_HP_CAN1_TX_IRQn (19), USB_LP_CAN1_RX0_IRQn (20), CAN1_RX1_IRQn (21), CAN1_SCE_IRQn (22)
 //       STM32F107xC (connectivity line, RM0008 Table 61): CAN1_TX_IRQn (19), CAN1_RX0_IRQn (20), CAN1_RX1_IRQn (21), CAN1_SCE_IRQn (22)
 //       CAN2 on STM32F107xC: CAN2_TX_IRQn (63), CAN2_RX0_IRQn (64), CAN2_RX1_IRQn (65), CAN2_SCE_IRQn (66)
-//   - Shared SRAM: on the F103 the CAN and the USB device share the 512-byte packet memory (RM0008 sections 23.5.4 and 24.2).
+//   - Shared SRAM: on the F103 the CAN and the USB device share the 512-byte packet memory (RM0008 sections 23.2 and 24.2).
 //     This adapter does not check it. The refusal to run USB and CAN together belongs to the USB device adapter, which is a
 //     later step; until it exists, the BSP must not run both.
 // Call Stop() before switching the controller's clock off. With the clock off, IrqHandler() cannot clear a flag.
