@@ -32,7 +32,7 @@ Each adapter serves only its own EXTI line and clears only that flag, so a share
 
 ## Deinitialization
 
-`Deinitialization()` resets this comparator with `LL_COMP_DeInit()`, which clears its control register (`CSR`, RM0440 section on the comparator). The vendor function refuses while the comparator is locked, so a locked comparator returns `error`: the state stays initialized, the after-hook does not run, and the register is unchanged. The lock is cleared only by a device reset, so the BSP must not expect a locked comparator to be turned off in software.
+`Deinitialization()` resets this comparator with `LL_COMP_DeInit()`, which clears its control register (`CSR`). The vendor function refuses while the comparator is locked, so a locked comparator returns `error`: the state stays initialized, the after-hook does not run, and the register is unchanged. The lock is cleared only by a device hardware reset (the vendor's `stm32g4xx_ll_comp.h`, at `LL_COMP_Lock`), so the BSP must not expect a locked comparator to be turned off in software.
 
 The reset disables the comparator. After it, the adapter masks the interrupt and the event of this comparator's EXTI line (lines 21, 22, 29 to 33, depending on the instance). Each comparator has a line of its own, so the other lines are untouched. The NVIC vector is shared between comparators and stays enabled, as the file's notes on the vectors say.
 

@@ -40,7 +40,7 @@ A DMA underrun calls `onError` with `Error::DmaUnderrun`. The adapter clears the
 
 ## Deinitialization
 
-`Deinitialization()` turns this channel off: its output enable, its trigger, its DMA request and its DMA underrun interrupt. The other channel keeps its bits. `LL_DAC_DeInit()` is not called, because it resets both channels (RM0440 section on the DAC control register, `CR`, gives the per-channel bits). The DMA stream is not stopped either: the DMA adapter owns it and stops it in its own `Deinitialization()`. The clock, the pin and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`.
+`Deinitialization()` turns this channel off: its output enable, its trigger, its DMA request and its DMA underrun interrupt. The other channel keeps its bits. `LL_DAC_DeInit()` is not called, because it resets both channels (it pulses the DAC instance's RCC reset bit; see its body in the vendor's `stm32g4xx_ll_dac.c`). The DMA stream is not stopped either: the DMA adapter owns it and stops it in its own `Deinitialization()`. The clock, the pin and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`.
 
 - `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
 - `afterPeripheryDeinitialization` runs last, after the channel is off and the state is `deinitialized`.
