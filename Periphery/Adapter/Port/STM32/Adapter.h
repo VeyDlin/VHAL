@@ -31,6 +31,10 @@
 		#include <Adapter/Port/STM32/F1/PowerAdapterF1.h>
 	#endif
 
+	#ifdef VHAL_STM32_F1_RTC
+		#include <Adapter/Port/STM32/F1/RTCAdapterF1.h>
+	#endif
+
 
 // ==================== STM32F4 ====================
 #elif defined(VHAL_STM32_F4)
