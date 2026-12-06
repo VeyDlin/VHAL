@@ -12,9 +12,9 @@ Reference: RM0008 section 14 (TIM1 and TIM8, 14.4.9 CCER), section 15 (TIM2 to T
 
 | Timer | Present on | Channels | Break and commutation | Both-edge capture |
 |-------|------------|----------|-----------------------|-------------------|
-| TIM1 | every F1 part | 1 to 4 | yes | channels 1 to 3 |
+| TIM1 | every F1 part | 1 to 4 | yes | no |
 | TIM2, TIM3, TIM4 | every F1 part | 1 to 4 | no | no |
-| TIM8 | high density (STM32F103xE) only | 1 to 4 | yes | channels 1 to 3 |
+| TIM8 | high density (STM32F103xE) only | 1 to 4 | yes | no |
 | TIM5 | high density and connectivity | 1 to 4 | no | no |
 | TIM6, TIM7 | high density and connectivity | none | no | no |
 
@@ -82,7 +82,7 @@ A value outside the interrupt table returns `notSupported`. The adapter checks t
 | `selection` | CCMR1 (channels 1 and 2) or CCMR2 (channels 3 and 4) | `Direct`, `Indirect` or `TRC` |
 | `prescaler` | the same register, the prescaler bits of the channel | `InputPrescaler::Div1`, `Div2`, `Div4` or `Div8` |
 | `filter` | the same register, the filter bits of the channel | a raw LL filter value, such as `LL_TIM_IC_FILTER_FDIV1` |
-| `polarity` | CCER, CCxP (and CCxNP for both edges) | `Rising`, `Falling` or `RisingFalling` (both edges), see below |
+| `polarity` | CCER, CCxP | `Rising` or `Falling`. `RisingFalling` (both edges) is refused, see below |
 | `remapping` | not written | must be zero; see below |
 
 ```cpp
@@ -103,17 +103,14 @@ The capture value is read with `GetCapture()`. A capture flag of a channel whose
 
 ### Both Edges
 
-Both edges are CCxP and CCxNP together, as RM0008 section 14.4.9 defines them. The LL polarity call writes CCxP only on the F1 (its mask covers CCxNP, but no LL value has both bits), so the adapter sets CCxNP after it. This is possible on:
+Both edges are refused with `notSupported` on every channel of every F1 timer. The adapter never writes CCxNP for an input:
 
-- TIM1 and TIM8, channels 1 to 3.
+- RM0008 section 14.4.9 (TIM1 and TIM8, CCER) gives CCxNP the complementary output polarity meaning only. CCxP alone selects the rising or the falling edge of an input.
+- RM0008 section 15.4.9 (TIM2 to TIM5, CCER) reserves bits 3:2, 7:6, 11:10 and 15:14, where the CCxNP bits would sit, so TIM2 to TIM5 have no both-edge input.
+- RM0008 section 16.4.7 (TIM9 to TIM14, CCER) has a noninverted/both-edges setting. Those timers exist on the XL density parts only, and this adapter does not cover them.
+- The F1 LL header defines only `LL_TIM_IC_POLARITY_RISING` and `LL_TIM_IC_POLARITY_FALLING`. The HAL's `TIM_ICPOLARITY_BOTHEDGE` is a generic value that RM0008 does not back on these timers, so the adapter does not use it.
 
-It is refused with `notSupported` on:
-
-- TIM2 to TIM5, which have no CCxNP bit in RM0008 section 15.4.9;
-- TIM6 and TIM7, which have no channels;
-- channel 4 of TIM1 and TIM8. RM0008 section 14.4.9 names CC4NP at bit 15, but the F1 device header has no name for it, and the adapter does not write a bit by its number.
-
-A refused both-edge entry leaves every channel of the list unwritten.
+A refused entry leaves every channel of the list unwritten.
 
 ### Remapping
 
@@ -127,7 +124,7 @@ ES096 was not available as a PDF in the worktree when this page was written (the
 
 - Break and dead-time configuration (`BreakAndDeadTimeInitialization()` returns `notSupported`).
 - Timer DMA requests (`SetDMARequest()` returns `notSupported`).
-- Both edges on channel 4, and both edges on the general and basic timers (see above).
+- Both edges on any channel of any timer (see above).
 - Timer remapping through the adapter (see above).
 - Output compare, input capture, and channel state on TIM6 and TIM7 (the basic timers have no channels).
 - The encoder and the hall sensor modes. The contract has no parameters for them yet.

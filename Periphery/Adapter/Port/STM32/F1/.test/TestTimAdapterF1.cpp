@@ -6,7 +6,7 @@
 
 
 // Host tests of the F1 timer adapter on the timer register model of shim/Stm32F1TimSim.h. They check the input capture
-// registers of each channel, the both-edge encoding that only the advanced timers have, the refusals that run before any
+// registers of each channel, the refusal of both-edge capture on every channel (RM0008 14.4.9 and 15.4.9), the refusals that run before any
 // write, the interrupt refusals of the general and basic timers, the main output enable, and the events of the flags.
 
 
@@ -191,26 +191,27 @@ void TestChannels3And4UseCcmr2() {
 
 
 
-// Both edges on an advanced timer set CCxP and CCxNP together, which RM0008 section 14.4.9 defines as both edges.
-void TestBothEdgeOnAdvancedTimerSetsCcxpAndCcxnp() {
+// The advanced timer has no both-edge input on F1: RM0008 section 14.4.9 gives CCxNP only the complementary output meaning, so
+// both edges on channel 1 are refused and no CCER bit is written.
+void TestBothEdgeRefusedOnAdvancedTimerChannel1() {
 	ResetCase();
-	TIMAdapterF1 adapter(TIM8, 72000000U);
+	TIMAdapterF1 adapter(TIM1, 72000000U);
 
 	EXPECT(adapter.ConfigInputCaptureParameters({ Capture(
-		TIMAdapterF1::Channel::C3,
+		TIMAdapterF1::Channel::C1,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
 		TIMAdapterF1::InputPolarity::RisingFalling,
 		TIMAdapterF1::InputSelection::Direct
-	) }) == ResultStatus::ok);
+	) }) == ResultStatus::notSupported);
 
-	EXPECT_EQ(simTim8.CCER & (TIM_CCER_CC3P | TIM_CCER_CC3NP), TIM_CCER_CC3P | TIM_CCER_CC3NP);
-	EXPECT_EQ(simTim8.CCER & (TIM_CCER_CC4P | TIM_CCER_CC2P | TIM_CCER_CC1P), 0);
+	EXPECT_EQ(simTim1.CCER, 0);
+	EXPECT_EQ(simTim1.CCMR1, 0);
 }
 
 
 
-// Channel 4 of the advanced timer has no CCxNP name in the device header, so both edges on it are refused and nothing is written.
+// Channel 4 of the advanced timer is refused the same way, so both edges are refused on every channel.
 void TestBothEdgeRefusedOnChannel4() {
 	ResetCase();
 	TIMAdapterF1 adapter(TIM8, 72000000U);
@@ -229,7 +230,8 @@ void TestBothEdgeRefusedOnChannel4() {
 
 
 
-// A general purpose timer has no CCxNP, so both edges are refused. The refusal leaves the register of the channel as it was.
+// A general purpose timer has no both-edge input either (RM0008 section 15.4.9 reserves the CCxNP bits). The refusal leaves the
+// register of the channel as it was.
 void TestBothEdgeRefusedOnGeneralTimer() {
 	ResetCase();
 	TIMAdapterF1 adapter(TIM2, 72000000U);
@@ -503,8 +505,9 @@ void TestParametersAreReadBackByChannel() {
 
 
 
-// The complementary bits of the advanced timer are kept by a later channel write, so each channel sets only its own pair.
-void TestBothEdgeOfOneChannelKeepsAnother() {
+// A single-edge capture on the advanced timer writes CCxP only. No input capture ever sets a CCxNP bit, so the complementary
+// bits stay clear across both channels.
+void TestSingleEdgeNeverSetsComplementaryBits() {
 	ResetCase();
 	TIMAdapterF1 adapter(TIM1, 72000000U);
 
@@ -512,7 +515,7 @@ void TestBothEdgeOfOneChannelKeepsAnother() {
 		TIMAdapterF1::Channel::C1,
 		LL_TIM_ICPSC_DIV1,
 		LL_TIM_IC_FILTER_FDIV1,
-		TIMAdapterF1::InputPolarity::RisingFalling,
+		TIMAdapterF1::InputPolarity::Falling,
 		TIMAdapterF1::InputSelection::Direct
 	) }) == ResultStatus::ok);
 	EXPECT(adapter.ConfigInputCaptureParameters({ Capture(
@@ -523,8 +526,9 @@ void TestBothEdgeOfOneChannelKeepsAnother() {
 		TIMAdapterF1::InputSelection::Direct
 	) }) == ResultStatus::ok);
 
-	EXPECT_EQ(simTim1.CCER & (TIM_CCER_CC1P | TIM_CCER_CC1NP), TIM_CCER_CC1P | TIM_CCER_CC1NP);
+	EXPECT_EQ(simTim1.CCER & (TIM_CCER_CC1P | TIM_CCER_CC1NP), TIM_CCER_CC1P);
 	EXPECT_EQ(simTim1.CCER & (TIM_CCER_CC2P | TIM_CCER_CC2NP), 0);
+	EXPECT_EQ(simTim1.CCER & (TIM_CCER_CC1NP | TIM_CCER_CC2NP | TIM_CCER_CC3NP), 0);
 }
 
 
@@ -537,7 +541,7 @@ int main() {
 	TestPolarityBitsPerChannel();
 	TestChannel2UsesHighByteOfCcmr1();
 	TestChannels3And4UseCcmr2();
-	TestBothEdgeOnAdvancedTimerSetsCcxpAndCcxnp();
+	TestBothEdgeRefusedOnAdvancedTimerChannel1();
 	TestBothEdgeRefusedOnChannel4();
 	TestBothEdgeRefusedOnGeneralTimer();
 	TestRefusedEntryWritesNothingOfTheList();
@@ -554,7 +558,7 @@ int main() {
 	TestInitializationWritesCounterRegisters();
 	TestGetCaptureReadsCaptureRegister();
 	TestParametersAreReadBackByChannel();
-	TestBothEdgeOfOneChannelKeepsAnother();
+	TestSingleEdgeNeverSetsComplementaryBits();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

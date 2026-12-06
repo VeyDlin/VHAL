@@ -406,9 +406,10 @@ protected:
 
 
 	// The whole list is checked before the first register write, so a refused entry leaves every channel as it was.
-	// A both-edge capture is CCxP and CCxNP together (RM0008 section 14.4.9). The LL polarity call writes CCxP only, so the
-	// adapter sets CCxNP after it. Only the advanced timers have CCxNP, so a general or basic timer refuses both edges. The
-	// device header has no name for CC4NP, so channel 4 refuses both edges too.
+	// F1 has no both-edge input on any timer. RM0008 section 14.4.9 gives CCxNP the complementary output meaning only, and
+	// CCxP alone picks the rising or the falling edge. Section 15.4.9 reserves the bits where CCxNP would sit on TIM2 to
+	// TIM5, and the both-edge setting of section 16.4.7 exists on TIM9 to TIM14 only, which this adapter does not cover. So both edges
+	// are refused on every channel, and the adapter never writes CCxNP for an input.
 	virtual ResultStatus InputCaptureInitialization(const std::initializer_list<InputCaptureParameters>& list) override {
 		if(!HasChannels()) {
 			return ResultStatus::notSupported;
@@ -418,7 +419,7 @@ protected:
 			if(channel.remapping.Get() != 0) {
 				return ResultStatus::notSupported;
 			}
-			if(channel.polarity == InputPolarity::RisingFalling && !HasComplementaryPolarity(channel.channel)) {
+			if(channel.polarity == InputPolarity::RisingFalling) {
 				return ResultStatus::notSupported;
 			}
 		}
@@ -429,13 +430,7 @@ protected:
 			LL_TIM_IC_SetActiveInput(timHandle, channelBit, CastInputSelection(channel.selection));
 			LL_TIM_IC_SetPrescaler(timHandle, channelBit, channel.prescaler.Get());
 			LL_TIM_IC_SetFilter(timHandle, channelBit, channel.filter.Get());
-
-			if(channel.polarity == InputPolarity::RisingFalling) {
-				LL_TIM_IC_SetPolarity(timHandle, channelBit, LL_TIM_IC_POLARITY_FALLING);
-				EnableComplementaryPolarity(GetChannelIndex(channel.channel));
-			} else {
-				LL_TIM_IC_SetPolarity(timHandle, channelBit, CastInputPolarity(channel.polarity));
-			}
+			LL_TIM_IC_SetPolarity(timHandle, channelBit, CastInputPolarity(channel.polarity));
 		}
 
 		return ResultStatus::ok;
@@ -514,8 +509,8 @@ private:
 	}
 
 
-	// The break and commutation events, the complementary outputs and CCxNP exist on the advanced timers only (RM0008
-	// section 14).
+	// The break and commutation events and the complementary outputs (CCxNP as output polarity) exist on the advanced
+	// timers only (RM0008 section 14).
 	bool IsAdvancedTimer() {
 		return IS_TIM_BREAK_INSTANCE(timHandle);
 	}
@@ -546,28 +541,14 @@ private:
 	}
 
 
+	// Both edges are refused in InputCaptureInitialization() before any write, so this function never sees RisingFalling.
 	uint32 CastInputPolarity(InputPolarity polarity) {
 		switch (polarity) {
 			case InputPolarity::Rising:  return LL_TIM_IC_POLARITY_RISING;
 			case InputPolarity::Falling: return LL_TIM_IC_POLARITY_FALLING;
-			case InputPolarity::RisingFalling: return LL_TIM_IC_POLARITY_FALLING;
+			case InputPolarity::RisingFalling: break;
 		}
 		SystemAbort();
 		return 0;
-	}
-
-
-	// Channel 1 to 3 of the advanced timers have CCxNP. Channel 4 does not, because the device header has no name for it.
-	bool HasComplementaryPolarity(ChannelOption channel) {
-		return IsAdvancedTimer() && (channel == Channel::C1 || channel == Channel::C2 || channel == Channel::C3);
-	}
-
-
-	// Sets CCxNP of one channel, the bit that makes the pair CCxP and CCxNP select both edges. The caller checks the channel
-	// with HasComplementaryPolarity() first.
-	void EnableComplementaryPolarity(uint8 index) {
-		static constexpr uint32 complementaryPolarityBits[3] = { TIM_CCER_CC1NP, TIM_CCER_CC2NP, TIM_CCER_CC3NP };
-		SystemAssert(index < 3);
-		timHandle->CCER |= complementaryPolarityBits[index];
 	}
 };

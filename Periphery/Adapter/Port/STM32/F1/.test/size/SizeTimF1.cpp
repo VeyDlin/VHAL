@@ -33,7 +33,7 @@ ResultStatus SizeTimF1Probe() {
 	capture.prescaler = TIMAdapterF1::InputPrescaler::Div1;
 	capture.filter = TIMAdapterF1::InputFilterOption(LL_TIM_IC_FILTER_FDIV1);
 	capture.remapping = TIMAdapterF1::InputRemappingOption(0);
-	capture.polarity = TIMAdapterF1::InputPolarity::RisingFalling;
+	capture.polarity = TIMAdapterF1::InputPolarity::Falling;
 	capture.selection = TIMAdapterF1::InputSelection::Direct;
 	status = generalTimer.ConfigInputCaptureParameters({ capture });
 
