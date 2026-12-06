@@ -160,6 +160,12 @@ struct NoLateReply {
 };
 
 
+// The empty stand-in of the transfer entries for a layer that receives no transfer. Its own type, so it takes no byte beside the other
+// empty members, which are of NoStorage.
+struct NoTransferEntries {
+};
+
+
 // The requester side of the requests layer: the open requests, their numbers and tags, and the link state of a FailWhileDown command. The
 // layer gives its plan (the counts and flags it was built with), so a part that is off has no member of its own and takes no storage.
 // A concurrent layer keeps the packets it sends in a queue that Process drains; the application's calls only add to the queue and to the slots.
@@ -172,7 +178,7 @@ private:
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
 	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
-	[[no_unique_address]] std::conditional_t<Plan::receiving, std::array<ReceiveEntry, Plan::transferCount>, NoStorage> transfers{};
+	[[no_unique_address]] std::conditional_t<Plan::receiving, std::array<ReceiveEntry, Plan::transferCount>, NoTransferEntries> transfers{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
 	[[no_unique_address]] std::conditional_t<Plan::usesLink, RequestLink, NoStorage> link{};
 	[[no_unique_address]] std::conditional_t<(Plan::sends && !Plan::ownerBelow), RequestSession, NoStorage> session{};
@@ -532,10 +538,9 @@ public:
 	void Expire(uint32 nowUs) {
 		RequestSection<Plan::concurrent> section;
 		if constexpr (Plan::openCount > 0) {
-			for (std::size_t index = 0; index < slots.size(); index++) {
-				Slot& slot = slots[index];
+			for (Slot& slot : slots) {
 				bool timed = TimedSlot(slot);
-				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs) && !ReceivingNow(index)) {
+				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs) && !ReceivingNow(slot)) {
 					slot.Settle(DeadlineResultOf(slot));
 				}
 			}
@@ -1151,8 +1156,16 @@ private:
 		uint16 number = FreeNumber();
 		uint8 tag = numbers.nextTag;
 		WriteHeader(Commands::commandTable[commandIndex].id, number, tag, packet);
-		// The slot is open, and its transfer entry bound to it, before the REQUEST goes out: a packet that comes during the send (a START of
-		// this request by a loopback) finds both. A send that fails takes them back.
+		if constexpr (!Plan::receiving) {
+			(void)transfer;
+			ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		// In a layer that receives, the slot is open, and its transfer entry bound to it, before the REQUEST goes out: a packet that comes during
+		// the send (a START of this request by a loopback) finds both. A send that fails takes them back.
 		slot->SetPeer(peer);
 		slot->number = number;
 		slot->tag = tag;
@@ -1180,20 +1193,16 @@ private:
 			if (transfer != nullptr) {
 				transfer->Bind(static_cast<uint8>(SlotIndexOf(*slot)));
 			}
-		} else {
-			(void)transfer;
-		}
 
-		ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
-		if (status != ResultStatus::ok) {
-			slot->stage = RequestStage::free;
-			if constexpr (Plan::receiving) {
+			ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
+			if (status != ResultStatus::ok) {
+				slot->stage = RequestStage::free;
 				if (transfer != nullptr) {
 					transfer->Unbind();
 				}
-			}
 
-			return status;
+				return status;
+			}
 		}
 
 		Advance(number);
@@ -1771,8 +1780,9 @@ private:
 	// True while the request in the slot waits for parts of a transfer that runs: its START came, no end was given to its sink, and not every
 	// part is held. Its deadline is then the loss rule's, not the request's; once every part is held, the request's deadline ends it again,
 	// so a FINAL that never comes does not hold the slot.
-	bool ReceivingNow(std::size_t slotIndex) const {
+	bool ReceivingNow(const Slot& slot) const {
 		if constexpr (Plan::receiving) {
+			const std::size_t slotIndex = SlotIndexOf(slot);
 			for (const ReceiveEntry& entry : transfers) {
 				// A part that came since the last Process has not re-armed the deadline yet: Expire runs before the transfer's work, so the guard stays
 				// up until that work has set the deadline from the arrival.
@@ -1781,7 +1791,7 @@ private:
 				}
 			}
 		} else {
-			(void)slotIndex;
+			(void)slot;
 		}
 
 		return false;
