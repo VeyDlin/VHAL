@@ -68,6 +68,24 @@ public:
 	}
 
 
+	// Pauses or resumes the transfer of the request in the slot. False when the request has no transfer that runs: no entry, or one that has
+	// finished. Called in a section.
+	bool SetPaused(std::size_t slotIndex, bool paused) {
+		Entry* entry = For(slotIndex);
+		if (entry == nullptr || entry->finished) {
+			return false;
+		}
+
+		if (paused) {
+			entry->Pause();
+		} else {
+			entry->Resume();
+		}
+
+		return true;
+	}
+
+
 	// Gives the sink the result of its transfer, once. A transfer that ended in another way than its data is complete reports that way.
 	static void Finish(Entry& entry, ResultStatus result) {
 		if (entry.finished) {
@@ -386,10 +404,13 @@ private:
 					slot.deadlineUs = nowUs + timeoutUs;
 				}
 
-				if (entry.base == entry.parts) {
-					done = !entry.doneSent;
-				} else if (!pausedNow && entry.Outstanding() < Plan::transferWindow / 2) {
-					count = entry.Candidates(ranges);
+				// A paused transfer asks for nothing, the ASK with the done flag included.
+				if (!entry.pauseRequested) {
+					if (entry.base == entry.parts) {
+						done = !entry.doneSent;
+					} else if (!pausedNow && entry.Outstanding() < Plan::transferWindow / 2) {
+						count = entry.Candidates(ranges);
+					}
 				}
 
 				if (done || count > 0) {
@@ -397,6 +418,10 @@ private:
 					ask.number = slot.number;
 					ask.tag = slot.tag;
 					ask.flags = static_cast<uint8>(done ? RequestWire::AskDoneFlag : 0);
+					if (entry.resumeAskPending) {
+						ask.flags = static_cast<uint8>(ask.flags | RequestWire::AskResumeFlag);
+					}
+
 					ask.dataTag = entry.dataTag;
 					length = RequestWire::EncodeAskOfKind(AskKindOf(direction), ask, std::span<const RequestWire::PartRange>(ranges.data(), count), entry.width, packet);
 				}
@@ -431,6 +456,9 @@ private:
 					}
 				}
 			}
+
+			// The resume flag went out with this ASK, so the next one does not carry it.
+			entry.resumeAskPending = false;
 
 			// StallAsks: the ASKs in a row with no new part. The k-th ends the transfer with timeout, and its request is settled with it.
 			entry.stalled++;

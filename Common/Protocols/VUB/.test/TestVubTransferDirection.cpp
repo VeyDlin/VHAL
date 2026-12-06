@@ -457,7 +457,57 @@ void TestUploadReceiverRefusesTail() {
 }
 
 
+// The engines of a download, named once, as the upload engines are.
+using DownloadSender = TransferSender<TestPlan, TransferDirection::download>;
+
+
+// An ASK with the resume flag drops the ranges that the sender queued before it. The download sender queues part 0 of its two parts; a resume
+// ASK then asks for part 1 only. The first part the sender sends is part 1, and nothing of the stale range is left in the queue.
+void TestDownloadSenderResumeDropsQueuedRanges() {
+	TestSource source;
+	DownloadSender sender{};
+	sender.Begin(source, 0);
+	std::array<uint8, 32> start{};
+	SIM_EXPECT(sender.StartPacket(7, 9, start).IsOk());
+	SIM_EXPECT(sender.partBytes == 24);
+	SIM_EXPECT(sender.width == 1);
+
+	std::array<PartRange, 1> ranges{};
+	ranges[0].first = 0;
+	ranges[0].length = 1;
+	RequestWire::AskFields ask{};
+	ask.number = 7;
+	ask.tag = 9;
+	ask.dataTag = 0xCAFE;
+	std::array<uint8, 32> packet{};
+	std::size_t askLength = RequestWire::EncodeAsk(ask, ranges, sender.width, packet);
+	DownloadSender::AskOutcome outcome = DownloadSender::AskOutcome::ignored;
+	SIM_EXPECT(sender.TakeAsk(std::span<const uint8>(packet.data(), askLength), outcome) == ResultStatus::ok);
+	SIM_EXPECT(outcome == DownloadSender::AskOutcome::queued);
+	SIM_EXPECT(sender.queued == 1);
+
+	ranges[0].first = 1;
+	ask.flags = RequestWire::AskResumeFlag;
+	askLength = RequestWire::EncodeAsk(ask, ranges, sender.width, packet);
+	SIM_EXPECT(sender.TakeAsk(std::span<const uint8>(packet.data(), askLength), outcome) == ResultStatus::ok);
+	SIM_EXPECT(outcome == DownloadSender::AskOutcome::queued);
+	SIM_EXPECT(sender.queued == 1);
+
+	std::array<uint8, 32> out{};
+	Result<std::size_t> part = sender.PartPacket(7, 9, out);
+	SIM_EXPECT(part.IsOk());
+	RequestWire::PartFields fields{};
+	std::span<const uint8> bytes;
+	SIM_EXPECT(RequestWire::DecodePart(std::span<const uint8>(out.data(), part.Value()), sender.width, fields, bytes));
+	SIM_EXPECT(fields.index == 1);
+	SIM_EXPECT(bytes.size() == 24);
+	SIM_EXPECT(bytes[0] == 0x30 + 24);
+	SIM_EXPECT(sender.queued == 0);
+}
+
+
 int main() {
+	TestDownloadSenderResumeDropsQueuedRanges();
 	TestUploadSenderFillsTail();
 	TestUploadTailNoRoom();
 	TestUploadSenderEmitsParts();

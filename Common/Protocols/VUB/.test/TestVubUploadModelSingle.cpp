@@ -73,10 +73,29 @@ void TestLastPartBusyAsksAfterReplyTimeout() {
 }
 
 
+// A pause of the responder that outlasts the requester's idle limit (two reply timeouts): the responder is paused 10 ms into a 200000-byte
+// upload, which takes far longer than that, for 5000 ms. The requester's deadline ends the upload with timeout, and the requester sends no more
+// parts. After the resume, the responder's asks get no answer, so its StallAsks ends the transfer with timeout.
+void TestUploadPauseLongerThanRequesterIdleLimitEndsWithStallAsks() {
+	RunPlan plan{};
+	plan.size = 200000;
+	plan.session = 78;
+	plan.pauseAtMs = 10;
+	plan.pauseMs = 5000;
+	RunResult result = RunUploadModel<UploadRequester16, UploadResponder>(plan, false, 0, 120000, 50);
+	SIM_EXPECT(result.requesterEnded);
+	SIM_EXPECT(result.requesterResult == ResultStatus::timeout);
+	SIM_EXPECT(result.ended);
+	SIM_EXPECT(result.finalResult == ResultStatus::timeout);
+	SIM_EXPECT(result.writesOnce);
+}
+
+
 int main() {
 	TestOneMebibyteUploadArrives();
 	TestBusySinkUploadEndsOk();
 	TestSilentResponderEndsUpload();
 	TestLastPartBusyAsksAfterReplyTimeout();
+	TestUploadPauseLongerThanRequesterIdleLimitEndsWithStallAsks();
 	return SimFinish("TestVubUploadModelSingle");
 }

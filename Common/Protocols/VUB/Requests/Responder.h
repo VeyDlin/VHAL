@@ -1550,6 +1550,14 @@ private:
 			table.declared = &DeclaredOp;
 		}
 
+		if constexpr (requires (Table& value) { value.pause; }) {
+			table.pause = &PauseOp;
+		}
+
+		if constexpr (requires (Table& value) { value.resume; }) {
+			table.resume = &ResumeOp;
+		}
+
 		return table;
 	}
 
@@ -1740,6 +1748,38 @@ private:
 	static bool DeclaredOp(const void* layer, uint8 index, uint8 generation, uint16 number, DeclaredUpload& result) {
 		const ResponderOf* self = static_cast<const ResponderOf*>(layer);
 		return self->DeclaredOf(index, generation, number, result);
+	}
+
+
+	// The pause or resume of the upload of a live ticket: its receiver asks for nothing while paused. notFound for a ticket with no running upload,
+	// and on a layer that receives no uploads.
+	ResultStatus SetUploadPaused(uint8 index, uint8 generation, uint16 number, bool paused) {
+		if constexpr (Plan::receivingUploads) {
+			RequestSection<Plan::concurrent> section;
+			if (!TicketLive(index, generation, number) || !receiver.SetPaused(index, paused)) {
+				return ResultStatus::notFound;
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)index;
+			(void)generation;
+			(void)number;
+			(void)paused;
+			return ResultStatus::notFound;
+		}
+	}
+
+
+	static ResultStatus PauseOp(void* layer, uint8 index, uint8 generation, uint16 number) {
+		ResponderOf* self = static_cast<ResponderOf*>(layer);
+		return self->SetUploadPaused(index, generation, number, true);
+	}
+
+
+	static ResultStatus ResumeOp(void* layer, uint8 index, uint8 generation, uint16 number) {
+		ResponderOf* self = static_cast<ResponderOf*>(layer);
+		return self->SetUploadPaused(index, generation, number, false);
 	}
 
 

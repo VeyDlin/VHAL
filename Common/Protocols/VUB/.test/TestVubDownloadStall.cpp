@@ -427,11 +427,229 @@ void TestRequestClosedDuringAskSendIsNotSettledByTheOldCount() {
 }
 
 
+// The index of the last packet of the log, which is the newest one. The log holds the packet's bytes up to 64, and its length.
+std::size_t LastPacket(const StallLog& log) {
+	return log.count - 1;
+}
+
+
+// Decodes the ASK at index of the log, with a part number of 3 bytes wide. Returns false when it is not an ASK that decodes.
+bool DecodeLoggedAsk(const StallLog& log, std::size_t index, RequestWire::AskFields& ask, std::array<RequestWire::PartRange, 4>& ranges) {
+	return RequestWire::DecodeAsk(std::span<const uint8>(log.packets[index].data(), log.lengths[index]), 3, ask, ranges);
+}
+
+
+// A download paused by its requester: no ASK goes out while it is paused, so the ten reply timeouts that pass make no ask and count no stall.
+// The first ASK asks the window, and a resume brings it again with the resume flag, so the window's parts are asked once more.
+void TestPausedDownloadSendsNoAskAndIgnoresStall() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(31);
+	StallSink sink{};
+	stallFinalCalls = 0;
+	Result<RequestId> sent = SendStall(handle, sink);
+	SIM_EXPECT(sent.IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 1);
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::ok);
+	for (uint32 step = 0; step < 10; step++) {
+		now += 1000000u;
+		layer.Process(now, outbox);
+	}
+
+	SIM_EXPECT(CountAsks(log) == 1);
+	SIM_EXPECT(sink.finishes == 0);
+	SIM_EXPECT(stallFinalCalls == 0);
+}
+
+
+// The first ASK after a resume carries the resume flag, and it asks every part of the window that is not held, as one range. The first ASK
+// before the pause carries no flag, and the ASKs after the resume's one carry none either.
+void TestResumeAskCarriesTheFlagAndAsksTheWindow() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(32);
+	StallSink sink{};
+	Result<RequestId> sent = SendStall(handle, sink);
+	SIM_EXPECT(sent.IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 1);
+	SIM_EXPECT((log.packets[0][4] & RequestWire::AskResumeFlag) == 0);
+
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::ok);
+	now += 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 1);
+
+	SIM_EXPECT(handle.Resume(sent.Value()) == ResultStatus::ok);
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 2);
+	const std::size_t resumed = LastPacket(log);
+	SIM_EXPECT(log.packets[resumed][0] == RequestWire::KindAsk);
+	SIM_EXPECT((log.packets[resumed][4] & RequestWire::AskResumeFlag) != 0);
+	SIM_EXPECT((log.packets[resumed][4] & RequestWire::AskDoneFlag) == 0);
+
+	RequestWire::AskFields ask{};
+	std::array<RequestWire::PartRange, 4> ranges{};
+	SIM_EXPECT(DecodeLoggedAsk(log, resumed, ask, ranges));
+	SIM_EXPECT(ask.count == 1);
+	SIM_EXPECT(ranges[0].first == 0);
+	SIM_EXPECT(ranges[0].length == 16);
+
+	now += 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 3);
+	SIM_EXPECT((log.packets[LastPacket(log)][4] & RequestWire::AskResumeFlag) == 0);
+}
+
+
+// A download paused for three reply timeouts, then resumed, arrives whole: the sender answers the resume's ASK with the parts, the receiver
+// asks done once every part is held, and the FINAL ends the transfer with ok and the right bytes.
+void TestPausedDownloadCompletesAfterResume() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(33);
+	StallSink sink{};
+	stallFinalCalls = 0;
+	Result<RequestId> sent = SendStall(handle, sink);
+	SIM_EXPECT(sent.IsOk());
+	StallSession session = StallIdentity(log);
+	const uint32 size = 400;
+	const uint32 parts = 8;
+	SIM_EXPECT(TakeStallStart(layer, session, size, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 1);
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::ok);
+	for (uint32 step = 0; step < 3; step++) {
+		now += 1000000u;
+		layer.Process(now, outbox);
+	}
+
+	SIM_EXPECT(handle.Resume(sent.Value()) == ResultStatus::ok);
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 2);
+	SIM_EXPECT((log.packets[LastPacket(log)][4] & RequestWire::AskResumeFlag) != 0);
+
+	for (uint32 index = 0; index < parts; index++) {
+		SIM_EXPECT(TakeStallPart(layer, session, index, size));
+	}
+
+	layer.Process(now, outbox);
+	SIM_EXPECT(LastAskDone(log));
+	SIM_EXPECT(sink.finishes == 0);
+	SIM_EXPECT(TakeStallFinal(layer, session, RequestWire::CodeOk, static_cast<uint8>(StallStatus::done)));
+	SIM_EXPECT(stallFinalCalls == 1 && stallFinalResult == ResultStatus::ok);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalResult == ResultStatus::ok);
+	for (uint32 offset = 0; offset < size; offset++) {
+		SIM_EXPECT(sink.data[offset] == StallByte(offset));
+	}
+
+	for (uint32 index = 0; index < parts; index++) {
+		SIM_EXPECT(sink.writesAt[index * 50] == 1);
+	}
+}
+
+
+// A pause that outlasts the sender's idle limit, and a sender that then stays silent: the resume's ASKs get no part, so the third stalled ask
+// ends the transfer with timeout, through StallAsks. The stall count is not reset by the pause.
+void TestResumedSilentSenderEndsWithStallAsks() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(34);
+	StallSink sink{};
+	stallFinalCalls = 0;
+	Result<RequestId> sent = SendStall(handle, sink);
+	SIM_EXPECT(sent.IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 1);
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::ok);
+	for (uint32 step = 0; step < 3; step++) {
+		now += 1000000u;
+		layer.Process(now, outbox);
+	}
+
+	SIM_EXPECT(CountAsks(log) == 1);
+	SIM_EXPECT(sink.finishes == 0);
+	SIM_EXPECT(handle.Resume(sent.Value()) == ResultStatus::ok);
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 2);
+	SIM_EXPECT(sink.finishes == 0);
+
+	now += 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 3);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalResult == ResultStatus::timeout);
+	SIM_EXPECT(stallFinalCalls == 1 && stallFinalResult == ResultStatus::timeout);
+}
+
+
+// The notFound of a pause and a resume: an unknown id, a request that sends and does not receive, and a transfer that has closed. A pause of
+// a paused transfer is ok and changes nothing, and so is a resume of a running one.
+void TestPauseAndResumeNotFoundCases() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(35);
+	SIM_EXPECT(handle.Pause(RequestId{0x1234}) == ResultStatus::notFound);
+	SIM_EXPECT(handle.Resume(RequestId{0x1234}) == ResultStatus::notFound);
+
+	stallFinalCalls = 0;
+	Result<RequestId> plain = handle.template Send<StallCommand::read, &OnStallFinal>(StallRead{0});
+	SIM_EXPECT(plain.IsOk());
+	SIM_EXPECT(handle.Pause(plain.Value()) == ResultStatus::notFound);
+	SIM_EXPECT(handle.Resume(plain.Value()) == ResultStatus::notFound);
+
+	StallSink sink{};
+	Result<RequestId> sent = SendStall(handle, sink);
+	SIM_EXPECT(sent.IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+	layer.Process(1000, outbox);
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::ok);
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::ok);
+	SIM_EXPECT(handle.Resume(sent.Value()) == ResultStatus::ok);
+	SIM_EXPECT(handle.Resume(sent.Value()) == ResultStatus::ok);
+
+	SIM_EXPECT(TakeStallFinal(layer, session, RequestWire::CodeTimeout, 0));
+	SIM_EXPECT(sink.finishes == 1);
+	SIM_EXPECT(handle.Pause(sent.Value()) == ResultStatus::notFound);
+	SIM_EXPECT(handle.Resume(sent.Value()) == ResultStatus::notFound);
+}
+
+
 int main() {
 	TestRequestClosedDuringAskSendIsNotSettledByTheOldCount();
 	TestSilentSenderEndsAfterKAsks();
 	TestAnswersEveryKMinusOneAskFinishes();
 	TestLostFinalAfterDoneEndsAtTheDeadline();
 	TestBusyPartsAreProgressForStallAsks();
+	TestPausedDownloadSendsNoAskAndIgnoresStall();
+	TestResumeAskCarriesTheFlagAndAsksTheWindow();
+	TestPausedDownloadCompletesAfterResume();
+	TestResumedSilentSenderEndsWithStallAsks();
+	TestPauseAndResumeNotFoundCases();
 	return SimFinish("TestVubDownloadStall");
 }

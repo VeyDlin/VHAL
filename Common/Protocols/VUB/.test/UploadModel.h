@@ -104,6 +104,10 @@ struct RunPlan {
 	uint32 maxDelayMs = 0;
 	uint32 busyPercent = 0;
 	uint32 session = 0;
+	// The pause of the responder's ticket: it starts at the first step from pauseAtMs on, once the ticket has its transfer, and lasts pauseMs.
+	// A plan with pauseMs of 0 has no pause.
+	uint32 pauseAtMs = 0;
+	uint32 pauseMs = 0;
 };
 
 
@@ -116,6 +120,16 @@ inline RunPlan PlanOf(uint32 seed) {
 	plan.maxDelayMs = random.Below(6);
 	plan.busyPercent = random.Below(31);
 	plan.session = random.Below(1000);
+	return plan;
+}
+
+
+// The plan of a seed with a pause: the knobs of PlanOf, and a pause that starts within the first 1.5 s and lasts up to 3 s.
+inline RunPlan PausePlanOf(uint32 seed) {
+	RunPlan plan = PlanOf(seed);
+	VUB::Random random(seed * 40503u + 7u);
+	plan.pauseAtMs = 1 + random.Below(1500);
+	plan.pauseMs = 1 + random.Below(3000);
 	return plan;
 }
 
@@ -179,9 +193,24 @@ inline RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyM
 	bool received = false;
 	bool silent = false;
 	uint32 silentAtMs = 0;
+	// The pause of the ticket: paused once the ticket has its transfer and the pause's time has come, and resumed when its length has passed.
+	bool paused = false;
+	bool resumed = false;
+	uint32 resumeAtMs = 0;
 	std::array<uint8, 64> out{};
 	for (std::size_t step = 0; step < maxSteps && (uploadFinals == 0 || (uploadHeld && sink.finishes == 0 && !silent)); step++) {
 		const uint32 nowMs = static_cast<uint32>(step + 1);
+		if (plan.pauseMs > 0 && received && !paused && nowMs >= plan.pauseAtMs) {
+			paused = true;
+			resumeAtMs = nowMs + plan.pauseMs;
+			(void)heldUpload.Pause();
+		}
+
+		if (paused && !resumed && nowMs >= resumeAtMs) {
+			resumed = true;
+			(void)heldUpload.Resume();
+		}
+
 		// The responder's ASK of its Receive goes out at the next two Processes, so the silence begins after them.
 		if (received && silentAfterReceive && !silent && nowMs >= silentAtMs) {
 			silent = true;
@@ -251,8 +280,7 @@ inline RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyM
 // source's data with each part written once; any other result is an error the sink was given. When the request was lost before the
 // responder took it, the sink is untouched and the requester ends with an error.
 template<typename RequesterT>
-inline void CheckSeed(uint32 seed, bool reorders) {
-	RunPlan plan = PlanOf(seed);
+inline void CheckPlan(const RunPlan& plan, bool reorders) {
 	RunResult result = RunUploadModel<RequesterT, UploadResponder>(plan, reorders, 0, 120000, 50);
 	SIM_EXPECT(result.requesterEnded);
 	if (result.reached) {
@@ -268,4 +296,17 @@ inline void CheckSeed(uint32 seed, bool reorders) {
 	if (result.finalResult == ResultStatus::ok) {
 		SIM_EXPECT(result.allRight);
 	}
+}
+
+
+template<typename RequesterT>
+inline void CheckSeed(uint32 seed, bool reorders) {
+	CheckPlan<RequesterT>(PlanOf(seed), reorders);
+}
+
+
+// The oracle of a seed with a pause on the responder's ticket: the same checks as CheckSeed, on the plan with the pause.
+template<typename RequesterT>
+inline void CheckPausedSeed(uint32 seed, bool reorders) {
+	CheckPlan<RequesterT>(PausePlanOf(seed), reorders);
 }

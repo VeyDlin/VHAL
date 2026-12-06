@@ -102,6 +102,8 @@ struct TicketReceiveOps : Base {
 		uint8 generation,
 		uint16 number,
 		DeclaredUpload& result);
+	ResultStatus (*pause)(void* layer, uint8 slotIndex, uint8 generation, uint16 number);
+	ResultStatus (*resume)(void* layer, uint8 slotIndex, uint8 generation, uint16 number);
 };
 
 
@@ -278,6 +280,34 @@ public:
 
 		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
 		return setOps->receive(layer, index, generation, number, &sink, static_cast<uint8>(status));
+	}
+
+
+	// Pauses the upload of this request: the receiver asks for nothing until Resume, and a pause that outlasts the requester's idle limit ends the
+	// upload at the requester. Returns ok (also for a second pause), or notFound for a ticket with no running upload. The command must be Upload().
+	ResultStatus Pause() const {
+		static_assert(CommandInfoOf<Commands, Id>().transfer == CommandTransfer::upload,
+			"Ticket::Pause needs the command to be declared Upload(): add .Upload() after its Reply");
+		if (ops == nullptr) {
+			return ResultStatus::notFound;
+		}
+
+		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
+		return setOps->pause(layer, index, generation, number);
+	}
+
+
+	// Resumes a paused upload of this request: the parts that are not held are asked again, and the first ASK carries the resume flag. Returns ok
+	// (also for a second resume), or notFound for a ticket with no running upload. The command must be Upload().
+	ResultStatus Resume() const {
+		static_assert(CommandInfoOf<Commands, Id>().transfer == CommandTransfer::upload,
+			"Ticket::Resume needs the command to be declared Upload(): add .Upload() after its Reply");
+		if (ops == nullptr) {
+			return ResultStatus::notFound;
+		}
+
+		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
+		return setOps->resume(layer, index, generation, number);
 	}
 
 

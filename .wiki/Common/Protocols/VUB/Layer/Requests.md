@@ -995,6 +995,14 @@ From `Receive` on, the responder's `StallAsks(n)` ends an upload whose requester
 
 The rows of the size table with `Transfers(0)` do not move. The compile-fail snippets for these checks are in `.test/BuilderErrors/requests_*.cpp`.
 
+### Pause and resume
+
+A download is paused by its requester and an upload by its responder's ticket. `Handle::Pause(id)` on the download requester, and `Ticket::Pause()` on the upload responder after `Receive`, stop the receiver's ASKs. Both return `ok`, and a second pause changes nothing. `Resume` undoes the pause; `Pause` and `Resume` return `notFound` for an id with no running transfer of this layer, for a request that sends and does not receive, and for a transfer that has closed.
+
+While paused, the receiver sends no ASK, so `StallAsks(n)` does not count and the transfer does not end because of the pause. On `Resume`, the receiver forgets which parts it asked for, and the first ASK carries the resume flag. The sender then drops the ranges it queued before. Each part of the window that is not held is asked again.
+
+A pause is the receiver not asking, so the sender's idle limit bounds it: the sender ends the transfer with `timeout` when no ASK comes for two reply timeouts (the ticket of a download responder, the deadline of an upload requester). A longer pause therefore ends the transfer, and the other side ends it at its own `StallAsks`, or with the sender's `timeout` final. Pause does not make a transfer last longer than its sender's limit.
+
 ## Wire
 
 The layer's packets are the payloads of the block below. The kind is byte 0. Numbers and tags are as above. All multi-byte fields are

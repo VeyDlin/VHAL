@@ -44,6 +44,10 @@ struct ReceiveTransfer {
 	bool arrived = false;
 	bool paused = false;
 	bool doneSent = false;
+	// pauseRequested: the application paused the transfer, so no ASK goes out until Resume. resumeAskPending: the next ASK sent carries the
+	// resume flag, so the sender drops the ranges it queued before.
+	bool pauseRequested = false;
+	bool resumeAskPending = false;
 	// progress: a part set a new bit since the last ASK check. stalled: the ASKs sent in a row with no new part; StallAsks ends the transfer
 	// when it reaches the count of the layer.
 	bool progress = false;
@@ -64,6 +68,8 @@ struct ReceiveTransfer {
 		arrived = false;
 		paused = false;
 		doneSent = false;
+		pauseRequested = false;
+		resumeAskPending = false;
 		progress = false;
 		stalled = 0;
 		size = 0;
@@ -95,6 +101,25 @@ struct ReceiveTransfer {
 	// Takes the binding away, when the REQUEST did not go out.
 	void Unbind() {
 		slot = noSlot;
+	}
+
+
+	// Pauses the transfer: no ASK goes out until Resume. A paused transfer is paused already, so the call changes nothing.
+	void Pause() {
+		pauseRequested = true;
+	}
+
+
+	// Resumes the transfer: the parts of the window that are not held are asked again, and the next ASK carries the resume flag. A transfer that
+	// is not paused changes nothing.
+	void Resume() {
+		if (!pauseRequested) {
+			return;
+		}
+
+		pauseRequested = false;
+		resumeAskPending = true;
+		LoseAll();
 	}
 
 

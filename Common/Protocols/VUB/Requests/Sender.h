@@ -95,6 +95,11 @@ struct TransferSender {
 			return ResultStatus::ok;
 		}
 
+		// A resume ASK drops the ranges queued before it: the receiver asks again for what it does not hold, so the old ranges are stale.
+		if ((ask.flags & RequestWire::AskResumeFlag) != 0) {
+			queued = 0;
+		}
+
 		if ((ask.flags & RequestWire::AskDoneFlag) != 0) {
 			outcome = AskOutcome::done;
 			return ResultStatus::ok;

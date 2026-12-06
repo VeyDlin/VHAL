@@ -623,6 +623,24 @@ public:
 	}
 
 
+	// Pauses or resumes the download of the request with the number. notFound when no open request with the number has a transfer that runs.
+	ResultStatus SetDownloadPaused(uint16 number, bool paused) {
+		RequestSection<Plan::concurrent> section;
+		if constexpr (Plan::receiving) {
+			Slot* slot = FindOpenByNumber(number);
+			if (slot == nullptr || !transfers.SetPaused(SlotIndexOf(*slot), paused)) {
+				return ResultStatus::notFound;
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)number;
+			(void)paused;
+			return ResultStatus::notFound;
+		}
+	}
+
+
 	// Arms the deadline of each request whose packet was sent since the last Process.
 	void Arm(uint32 nowUs) {
 		RequestSection<Plan::concurrent> section;
@@ -1817,6 +1835,21 @@ private:
 			(void)tag;
 		}
 
+		return nullptr;
+	}
+
+
+	// The open request with the number, or nullptr. A chain without an address block has no peer to match. Called in a section.
+	Slot* FindOpenByNumber(uint16 number) {
+		if constexpr (Plan::openCount > 0) {
+			for (Slot& slot : slots) {
+				if (slot.stage == RequestStage::open && slot.number == number) {
+					return &slot;
+				}
+			}
+		}
+
+		(void)number;
 		return nullptr;
 	}
 
