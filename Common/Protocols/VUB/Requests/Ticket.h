@@ -61,6 +61,21 @@ struct TicketCancelInterimOps : TicketInterimOps {
 };
 
 
+class ISource;
+
+
+// The table of a set with a download: the interim and cancel calls of a set with them, and the send call of a download.
+struct TicketSendOps : TicketCancelInterimOps {
+	ResultStatus (*send)(
+		void* layer,
+		uint8 slotIndex,
+		uint8 generation,
+		uint16 number,
+		ISource* source,
+		uint8 status);
+};
+
+
 // True when the command set has a cancellable command. A set without one has no cancel call.
 template<typename Commands>
 inline constexpr bool SetIsCancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
@@ -69,12 +84,15 @@ inline constexpr bool SetIsCancellable = AnyCommandFlag(Commands::commandTable, 
 // The table type of a set: it holds exactly the calls the set has, so a call a set does not have is not built.
 template<typename Commands>
 using TicketOpsOf = std::conditional_t<
-	Commands::hasInterim && SetIsCancellable<Commands>,
-	TicketCancelInterimOps,
+	Commands::hasDownload,
+	TicketSendOps,
 	std::conditional_t<
-		Commands::hasInterim,
-		TicketInterimOps,
-		std::conditional_t<SetIsCancellable<Commands>, TicketCancelOps, TicketOps>>>;
+		Commands::hasInterim && SetIsCancellable<Commands>,
+		TicketCancelInterimOps,
+		std::conditional_t<
+			Commands::hasInterim,
+			TicketInterimOps,
+			std::conditional_t<SetIsCancellable<Commands>, TicketCancelOps, TicketOps>>>>;
 
 
 // The responder's ticket of one request: a value the handler holds and finishes at any time. Its calls are the layer's, through its
@@ -174,6 +192,26 @@ public:
 
 		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
 		return setOps->cancelled(layer, index, generation, number);
+	}
+
+
+	// The start of a download of this request: the source's parts go to the receiver, and the final carries status when the receiver has
+	// every part (an ASK with the done flag). The ticket is open until the transfer ends, so Open() stays true. Busy when the layer's
+	// Transfers(n) transfers run already, invalidParameter for a status of 0xF0 or more or a source larger than MaxTransferBytes, and
+	// notAvailable for a ticket that is not open. The command must be Download().
+	ResultStatus Send(ISource& source, StatusType status) const {
+		static_assert(CommandInfoOf<Commands, Id>().transfer == CommandTransfer::download,
+			"Ticket::Send needs the command to be declared Download(): add .Download() after its Reply");
+		if (static_cast<uint8>(status) >= RequestWire::StatusReservedFrom) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (ops == nullptr) {
+			return ResultStatus::notAvailable;
+		}
+
+		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
+		return setOps->send(layer, index, generation, number, &source, static_cast<uint8>(status));
 	}
 
 

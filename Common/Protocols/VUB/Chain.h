@@ -68,6 +68,10 @@ constexpr typename std::tuple_element_t<Index, typename Chain::Tuple>::OptionsTy
 		value.concurrent = chain.settings.concurrent;
 	}
 
+	if constexpr (Entry::kind == BlockKind::layer && requires { value.reorders; }) {
+		value.reorders = Chain::ChainLinkTraits().reorders;
+	}
+
 	if constexpr (Entry::kind == BlockKind::layer && requires { value.hasTtl; value.ttlStart; }) {
 		value.hasTtl = Chain::AddressHasTtl();
 		value.ttlStart = Chain::AddressTtlStart();
@@ -149,6 +153,28 @@ struct ChainOf {
 	// block is stored as its Stored type and built from its options.
 	template<std::size_t Index>
 	using StoredAt = typename StoredOf<std::tuple_element_t<Index, Tuple>, OptionsAt<Index>>::type;
+
+
+	// Whether a stored block makes bulk packets. The builder's entry reads the block's own makesBulk, which a configured layer does not
+	// have (Transfers(n) sets it on the stored type), so the stack asks the stored type.
+	template<typename Stored>
+	static constexpr bool StoredMakesBulk() {
+		if constexpr (requires { Stored::makesBulk; }) {
+			return Stored::makesBulk;
+		} else {
+			return false;
+		}
+	}
+
+
+	template<std::size_t... Index>
+	static constexpr std::size_t CountBulk(std::index_sequence<Index...>) {
+		return (std::size_t{0} + ... + (StoredMakesBulk<StoredAt<Index>>() ? std::size_t{1} : std::size_t{0}));
+	}
+
+
+	// The number of layers of the chain that make bulk packets, counted on the stored types.
+	static constexpr std::size_t bulkCount = CountBulk(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
 
 
 	// The block stored for entry Index: a link is not stored, and a block that declares Configured is default-constructed, since its

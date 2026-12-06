@@ -9,7 +9,9 @@
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/Concurrent.h>
 #include <Protocols/VUB/Requests/Handlers.h>
+#include <Protocols/VUB/Requests/Receive.h>
 #include <Protocols/VUB/Requests/Ticket.h>
+#include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/DataTypes.h>
@@ -158,6 +160,12 @@ struct NoLateReply {
 };
 
 
+// The empty stand-in of the transfer entries for a layer that receives no transfer. Its own type, so it takes no byte beside the other
+// empty members, which are of NoStorage.
+struct NoTransferEntries {
+};
+
+
 // The requester side of the requests layer: the open requests, their numbers and tags, and the link state of a FailWhileDown command. The
 // layer gives its plan (the counts and flags it was built with), so a part that is off has no member of its own and takes no storage.
 // A concurrent layer keeps the packets it sends in a queue that Process drains; the application's calls only add to the queue and to the slots.
@@ -168,7 +176,9 @@ private:
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
+	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
+	[[no_unique_address]] std::conditional_t<Plan::receiving, std::array<ReceiveEntry, Plan::transferCount>, NoTransferEntries> transfers{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
 	[[no_unique_address]] std::conditional_t<Plan::usesLink, RequestLink, NoStorage> link{};
 	[[no_unique_address]] std::conditional_t<(Plan::sends && !Plan::ownerBelow), RequestSession, NoStorage> session{};
@@ -336,6 +346,160 @@ public:
 	}
 
 
+	// The download of a request with a sink: a free transfer entry takes the sink, and the request is sent as Start sends it. The entry is
+	// claimed before the send, so a request is not sent when no transfer is free; busy then. The START of the request comes later, into Take.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox) requires (!addressed) {
+		if constexpr (Plan::receiving) {
+			ReceiveEntry* entry = nullptr;
+			{
+				RequestSection<Plan::concurrent> section;
+				entry = FreeTransfer();
+				if (entry != nullptr) {
+					entry->Claim(sink);
+				}
+			}
+
+			if (entry == nullptr) {
+				return ResultStatus::busy;
+			}
+
+			// The entry is bound to the request's slot inside StartAt, before the REQUEST goes out.
+			Result<RequestId> sent = StartAt<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox, entry);
+			if (sent.IsErr()) {
+				RequestSection<Plan::concurrent> section;
+				entry->Release();
+			}
+
+			return sent;
+		} else {
+			(void)body;
+			(void)sink;
+			(void)outbox;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// Takes the START of a download, from the peer of the request it opens. A START that the receiver cannot take ends the transfer at once,
+	// with invalidParameter, and a CANCEL of the request goes out from the next Process. A START that opens no download of this layer is dropped.
+	ResultStatus TakeStart(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::receiving) {
+			RequestWire::StartFields start{};
+			if (!RequestWire::DecodeStart(packet, start)) {
+				return ResultStatus::invalidData;
+			}
+
+			RequestSection<Plan::concurrent> section;
+			Slot* slot = FindOpen(peer, start.number, start.tag);
+			if (slot == nullptr) {
+				return ResultStatus::ok;
+			}
+
+			ReceiveEntry* entry = TransferOf(SlotIndexOf(*slot));
+			if (entry == nullptr || entry->started || entry->finished || Commands::commandTable[slot->command].transfer != CommandTransfer::download) {
+				return ResultStatus::ok;
+			}
+
+			ResultStatus refusal = StartRefusal(start);
+			if (refusal != ResultStatus::ok) {
+				entry->cancelPending = true;
+				FinishTransfer(*entry, refusal);
+				return ResultStatus::ok;
+			}
+
+			entry->Begin(start.size, start.partBytes, start.width, start.dataTag);
+			return ResultStatus::ok;
+		} else {
+			(void)peer;
+			(void)packet;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// Takes a PART of a download. A part is written to the sink at its offset when it is in the window and not held; a busy sink drops it
+	// unmarked and pauses the next ask; any other error ends the transfer with a CANCEL. A part of a closed request, or a duplicate, is dropped.
+	ResultStatus TakePart(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::receiving) {
+			if (packet.size() < RequestWire::PartHeader) {
+				return ResultStatus::invalidData;
+			}
+
+			RequestSection<Plan::concurrent> section;
+			Slot* slot = FindOpen(peer, GetLe16(packet.data() + 1), packet[3]);
+			if (slot == nullptr) {
+				return ResultStatus::ok;
+			}
+
+			ReceiveEntry* entry = TransferOf(SlotIndexOf(*slot));
+			if (entry == nullptr || !entry->started || entry->finished) {
+				return ResultStatus::ok;
+			}
+
+			RequestWire::PartFields part{};
+			std::span<const uint8> bytes;
+			if (!RequestWire::DecodePart(packet, entry->width, part, bytes)) {
+				return ResultStatus::invalidData;
+			}
+
+			if (part.index >= entry->parts || !entry->InWindow(part.index) || entry->Held(part.index)) {
+				return ResultStatus::ok;
+			}
+
+			if (bytes.size() != entry->PartLength(part.index)) {
+				return ResultStatus::invalidData;
+			}
+
+			if constexpr (!Plan::reorders) {
+				entry->LoseBelow(part.index);
+			}
+
+			const uint64 offset = static_cast<uint64>(part.index) * entry->partBytes;
+			const ResultStatus status = entry->sink->Write(static_cast<uint32>(offset), bytes);
+			if (status == ResultStatus::busy) {
+				// The sender is alive, so the part counts for StallAsks as progress, even though the sink dropped it.
+				if (entry->Asked(part.index)) {
+					entry->progress = true;
+				}
+
+				entry->paused = true;
+				return ResultStatus::ok;
+			}
+
+			if (status != ResultStatus::ok) {
+				entry->cancelPending = true;
+				FinishTransfer(*entry, status);
+				return ResultStatus::ok;
+			}
+
+			entry->Hold(part.index);
+			entry->progress = true;
+			entry->arrived = true;
+			entry->Advance();
+			return ResultStatus::ok;
+		} else {
+			(void)peer;
+			(void)packet;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// The receiver's work of each transfer, from Process: its deadline, the CANCEL that waits, the ASK with the done flag, and the ASK of the
+	// parts that the window asks for. A send the stack refuses is kept for the next Process.
+	void ReceiveTransfers(uint32 nowUs, const OutboxOf<MetaType>& outbox) {
+		if constexpr (Plan::receiving) {
+			for (ReceiveEntry& entry : transfers) {
+				ServeTransfer(entry, nowUs, outbox);
+			}
+		} else {
+			(void)nowUs;
+			(void)outbox;
+		}
+	}
+
+
 	// Arms the deadline of each request whose packet was sent since the last Process.
 	void Arm(uint32 nowUs) {
 		RequestSection<Plan::concurrent> section;
@@ -376,7 +540,7 @@ public:
 		if constexpr (Plan::openCount > 0) {
 			for (Slot& slot : slots) {
 				bool timed = TimedSlot(slot);
-				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs)) {
+				if (slot.stage == RequestStage::open && timed && !slot.armNeeded && Ticks::Reached(nowUs, slot.deadlineUs) && !ReceivingNow(slot)) {
 					slot.Settle(DeadlineResultOf(slot));
 				}
 			}
@@ -696,7 +860,8 @@ private:
 	[[gnu::always_inline]] Result<RequestId> StartAt(
 		PeerArg peer,
 		const typename CommandOf<Commands, Id>::BodyType& body,
-		const OutboxOf<MetaType>& outbox)
+		const OutboxOf<MetaType>& outbox,
+		ReceiveEntry* transfer = nullptr)
 	{
 		using CommandType = CommandOf<Commands, Id>;
 		static_assert(Plan::openCount > 0, "Send needs requester slots: give the layer Open(n) with n of at least 1");
@@ -716,7 +881,7 @@ private:
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
 		std::size_t bodyLength = EncodeBody<Id>(body, packet);
-		return Launch<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, Ending<Id, OnFinal>(), InterimOf<Id, OnInterim>(), nullptr, outbox);
+		return Launch<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, Ending<Id, OnFinal>(), InterimOf<Id, OnInterim>(), nullptr, outbox, transfer);
 	}
 
 
@@ -792,6 +957,10 @@ private:
 
 				if (closes) {
 					slot->stage = RequestStage::free;
+					if constexpr (Plan::receiving) {
+						CloseTransfer(static_cast<std::size_t>(slot - slots.data()), result);
+					}
+
 					if constexpr (Plan::awaitable) {
 						if (slot->await.waiter != nullptr) {
 							AwaitWaiter* waiter = slot->await.waiter;
@@ -965,7 +1134,8 @@ private:
 		typename Slot::FinalFn finalFn,
 		RequestInterimFn interimFn,
 		AwaitWaiter* waiter,
-		const OutboxOf<MetaType>& outbox)
+		const OutboxOf<MetaType>& outbox,
+		ReceiveEntry* transfer = nullptr)
 	{
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
@@ -986,11 +1156,16 @@ private:
 		uint16 number = FreeNumber();
 		uint8 tag = numbers.nextTag;
 		WriteHeader(Commands::commandTable[commandIndex].id, number, tag, packet);
-		ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
-		if (status != ResultStatus::ok) {
-			return status;
+		if constexpr (!Plan::receiving) {
+			(void)transfer;
+			ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
 		}
 
+		// In a layer that receives, the slot is open, and its transfer entry bound to it, before the REQUEST goes out: a packet that comes during
+		// the send (a START of this request by a loopback) finds both. A send that fails takes them back.
 		slot->SetPeer(peer);
 		slot->number = number;
 		slot->tag = tag;
@@ -1012,6 +1187,22 @@ private:
 			slot->await.waiter = waiter;
 		} else {
 			(void)waiter;
+		}
+
+		if constexpr (Plan::receiving) {
+			if (transfer != nullptr) {
+				transfer->Bind(static_cast<uint8>(SlotIndexOf(*slot)));
+			}
+
+			ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
+			if (status != ResultStatus::ok) {
+				slot->stage = RequestStage::free;
+				if (transfer != nullptr) {
+					transfer->Unbind();
+				}
+
+				return status;
+			}
 		}
 
 		Advance(number);
@@ -1159,6 +1350,10 @@ private:
 			}
 
 			slot.stage = RequestStage::free;
+			if constexpr (Plan::receiving) {
+				CloseTransfer(static_cast<std::size_t>(&slot - slots.data()), result);
+			}
+
 			if constexpr (Plan::awaitable) {
 				if (slot.await.waiter != nullptr) {
 					AwaitWaiter* waiter = slot.await.waiter;
@@ -1544,6 +1739,237 @@ private:
 		} else {
 			(void)slot;
 			(void)outbox;
+		}
+	}
+
+
+	// The index of a slot in the table of the requester.
+	std::size_t SlotIndexOf(const Slot& slot) const {
+		return static_cast<std::size_t>(&slot - slots.data());
+	}
+
+
+	// A transfer entry that is free, or nullptr when every entry of the layer is claimed. Called in a section.
+	ReceiveEntry* FreeTransfer() {
+		for (ReceiveEntry& entry : transfers) {
+			if (!entry.claimed) {
+				return &entry;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// The claimed entry of the request in the slot with the index, or nullptr. Called in a section.
+	ReceiveEntry* TransferOf(std::size_t slotIndex) {
+		if constexpr (Plan::receiving) {
+			for (ReceiveEntry& entry : transfers) {
+				if (entry.claimed && entry.slot != ReceiveEntry::noSlot && entry.slot == slotIndex) {
+					return &entry;
+				}
+			}
+		} else {
+			(void)slotIndex;
+		}
+
+		return nullptr;
+	}
+
+
+	// True while the request in the slot waits for parts of a transfer that runs: its START came, no end was given to its sink, and not every
+	// part is held. Its deadline is then the loss rule's, not the request's; once every part is held, the request's deadline ends it again,
+	// so a FINAL that never comes does not hold the slot.
+	bool ReceivingNow(const Slot& slot) const {
+		if constexpr (Plan::receiving) {
+			const std::size_t slotIndex = SlotIndexOf(slot);
+			for (const ReceiveEntry& entry : transfers) {
+				// A part that came since the last Process has not re-armed the deadline yet: Expire runs before the transfer's work, so the guard stays
+				// up until that work has set the deadline from the arrival.
+				if (entry.claimed && entry.slot == slotIndex && entry.started && !entry.finished && (entry.base != entry.parts || entry.arrived)) {
+					return true;
+				}
+			}
+		} else {
+			(void)slot;
+		}
+
+		return false;
+	}
+
+
+	// Gives the sink the result of its transfer, once. A transfer that ended in another way than its data is complete reports that way.
+	static void FinishTransfer(ReceiveEntry& entry, ResultStatus result) {
+		if (entry.finished) {
+			return;
+		}
+
+		entry.finished = true;
+		entry.sink->Finish(result, entry.size, Result<uint32>(ResultStatus::notSupported));
+	}
+
+
+	// Ends the transfer of the request in the slot, when the request closes: its sink gets the result, unless it has one already, and the entry
+	// is freed. A final of ok with parts still missing is invalidData. Called in a section.
+	void CloseTransfer(std::size_t slotIndex, ResultStatus result) {
+		if constexpr (Plan::receiving) {
+			ReceiveEntry* entry = TransferOf(slotIndex);
+			if (entry == nullptr) {
+				return;
+			}
+
+			ResultStatus ended = result;
+			if (ended == ResultStatus::ok && entry->base != entry->parts) {
+				ended = ResultStatus::invalidData;
+			}
+
+			FinishTransfer(*entry, ended);
+			entry->Release();
+		} else {
+			(void)slotIndex;
+			(void)result;
+		}
+	}
+
+
+	// The first refusal of a START, or ok: a size over the largest transfer, a width that the largest transfer does not need or that the
+	// part number cannot hold, and a part that does not fit the receive buffer (the layer's largest packet).
+	static ResultStatus StartRefusal(const RequestWire::StartFields& start) {
+		if constexpr (Plan::receiving) {
+			if (start.size > Plan::maxTransferBytes) {
+				return ResultStatus::invalidParameter;
+			}
+
+			const uint32 parts = PartCountOf(start.size, start.partBytes);
+			const uint32 largestParts = PartCountOf(Plan::maxTransferBytes, start.partBytes);
+			if (start.width > RequestWire::PartWidthFor(largestParts - 1)) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (parts > 0 && parts - 1 > RequestWire::MaxPartIndex(start.width)) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (static_cast<std::size_t>(start.partBytes) + RequestWire::PartHeader + start.width > Plan::largestPacket) {
+				return ResultStatus::invalidParameter;
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)start;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called.
+	static uint32 PartCountOf(uint64 size, uint32 partBytes) {
+		return static_cast<uint32>((size + partBytes - 1) / partBytes);
+	}
+
+
+	// The receiver's work of one transfer, in Process: the state is read and written in sections, and the packet is sent outside them.
+	void ServeTransfer(ReceiveEntry& entry, uint32 nowUs, const OutboxOf<MetaType>& outbox) {
+		constexpr std::size_t askBytes = RequestWire::AskHeader + Plan::askCount * (static_cast<std::size_t>(RequestWire::MaxPartWidth) + 2);
+		std::array<uint8, askBytes> packet{};
+		std::array<RequestWire::PartRange, Plan::askCount> ranges{};
+		std::array<uint8, RequestWire::CancelSize> cancel{};
+		std::size_t count = 0;
+		std::size_t length = 0;
+		bool done = false;
+		bool sendCancel = false;
+		// The request the ASK is sent for: its slot, number and tag. The outcome is recorded only for that request, after the send.
+		uint8 askSlot = 0;
+		uint16 askNumber = 0;
+		uint8 askTag = 0;
+		PeerArg peer{};
+		{
+			RequestSection<Plan::concurrent> section;
+			if (!entry.claimed || entry.slot >= slots.size() || slots[entry.slot].stage != RequestStage::open) {
+				return;
+			}
+
+			Slot& slot = slots[entry.slot];
+			peer = slot.Peer();
+			askSlot = entry.slot;
+			askNumber = slot.number;
+			askTag = slot.tag;
+			if (entry.cancelPending) {
+				sendCancel = true;
+				cancel[0] = RequestWire::KindCancel;
+				PutLe16(cancel.data() + 1, slot.number);
+				cancel[3] = slot.tag;
+			} else if (entry.started && !entry.finished) {
+				const uint32 timeoutUs = TimeoutUsOf(slot.command);
+				if (entry.rearm || entry.arrived) {
+					entry.rearm = false;
+					entry.arrived = false;
+					slot.deadlineUs = nowUs + timeoutUs;
+				}
+
+				if (entry.progress) {
+					entry.progress = false;
+					entry.stalled = 0;
+				}
+
+				const bool pausedNow = entry.paused;
+				entry.paused = false;
+				if (Ticks::Reached(nowUs, slot.deadlineUs)) {
+					entry.LoseAll();
+					slot.deadlineUs = nowUs + timeoutUs;
+				}
+
+				if (entry.base == entry.parts) {
+					done = !entry.doneSent;
+				} else if (!pausedNow && entry.Outstanding() < Plan::transferWindow / 2) {
+					count = entry.Candidates(ranges);
+				}
+
+				if (done || count > 0) {
+					RequestWire::AskFields ask{};
+					ask.number = slot.number;
+					ask.tag = slot.tag;
+					ask.flags = static_cast<uint8>(done ? RequestWire::AskDoneFlag : 0);
+					ask.dataTag = entry.dataTag;
+					length = RequestWire::EncodeAsk(ask, std::span<const RequestWire::PartRange>(ranges.data(), count), entry.width, packet);
+				}
+			}
+		}
+
+		ResultStatus status = ResultStatus::ok;
+		if (sendCancel) {
+			status = Transmit(peer, std::span<const uint8>(cancel.data(), cancel.size()), 0, outbox);
+		} else if (length > 0) {
+			status = Transmit(peer, std::span<const uint8>(packet.data(), length), 0, outbox);
+		} else {
+			return;
+		}
+
+		if (status != ResultStatus::ok) {
+			return;
+		}
+
+		RequestSection<Plan::concurrent> section;
+		if (sendCancel) {
+			entry.cancelPending = false;
+		} else if (entry.claimed && entry.slot == askSlot && !entry.finished && slots[askSlot].stage == RequestStage::open && slots[askSlot].number == askNumber && slots[askSlot].tag == askTag) {
+			// The request the ASK was sent for is still the one of this entry: the entry may have closed during the send, and its slot been taken
+			// by another request. Only then is the ASK recorded, and its stall counted.
+			if (done) {
+				entry.doneSent = true;
+			} else {
+				for (std::size_t index = 0; index < count; index++) {
+					for (uint32 part = ranges[index].first; part < ranges[index].first + ranges[index].length; part++) {
+						entry.SetAsked(part, true);
+					}
+				}
+			}
+
+			// StallAsks: the ASKs in a row with no new part. The k-th ends the transfer with timeout, and its request is settled with it.
+			entry.stalled++;
+			if (entry.stalled >= Plan::stallAsks) {
+				slots[askSlot].Settle(ResultStatus::timeout);
+			}
 		}
 	}
 

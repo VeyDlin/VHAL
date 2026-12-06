@@ -1376,8 +1376,10 @@ using OwnedBoard = VUB::Stack<+[] {
 #### The largest packet: largestPacket
 
 A layer that sends packets of at most `N` bytes to the layer below declares `static constexpr std::size_t largestPacket = N`. Reliable
-exposes its capacity as `payloadCapacity`. When the layer directly above a Reliable declares `largestPacket`, the builder requires
-`largestPacket <= payloadCapacity`, and the message shows `largestPacket`: that is the `PayloadCapacity` to give `VUB::ReliableOf`.
+exposes its capacity as `payloadCapacity`. When a layer declares `largestPacket` and a Reliable lies below it, the builder requires
+`largestPacket <= payloadCapacity`, and the message shows `largestPacket`: that is the `PayloadCapacity` to give `VUB::ReliableOf`. Blocks
+between the layer and the Reliable count too: a CRC transform in between adds its growth, so the packet that reaches Reliable is the
+`largestPacket` plus that growth, and the message shows that packet.
 
 ```cpp
 // A layer whose packets are at most 40 bytes. Over Reliable it needs a payload capacity of 40, so the Reliable is ReliableOf<40, 4>.

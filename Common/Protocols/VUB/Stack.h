@@ -136,18 +136,117 @@ public:
 	using Storage = typename Chain::Storage;
 
 
-	// The largest packet a layer declares must fit the payload capacity of the block directly below it, when that block declares one (the
-	// Reliable layer does). Both are read from the types the stack stores, since an option can change either one. The message shows the
-	// largest packet, the value to set as the capacity.
+	// The packet the blocks from From up to To - 1 add to a packet: the layer headers and transform growths of those blocks. Framing and the
+	// link add nothing, since a packet is measured ahead of framing.
+	template<std::size_t From, std::size_t To>
+	static consteval std::size_t BoundBetween(std::size_t bound) {
+		if constexpr (From >= To) {
+			return bound;
+		} else {
+			using Entry = std::tuple_element_t<From, Tuple>;
+			return BoundBetween<From + 1, To>(Entry::PacketAdd(bound));
+		}
+	}
+
+
+	// The smallest payload capacity of the blocks below the layer at Index, or the largest size when none of them declares one.
+	template<std::size_t Index, std::size_t Below = Index + 1>
+	static consteval std::size_t SmallestCapacityBelow() {
+		if constexpr (Below >= count) {
+			return static_cast<std::size_t>(-1);
+		} else {
+			using BelowType = StoredAt<Below>;
+			constexpr std::size_t rest = SmallestCapacityBelow<Index, Below + 1>();
+			if constexpr (requires { BelowType::payloadCapacity; }) {
+				return std::min(rest, static_cast<std::size_t>(BelowType::payloadCapacity));
+			} else {
+				return rest;
+			}
+		}
+	}
+
+
+	// Whether a packet of size bound, handed to the block below the layer at Index, fits the payload capacity of every block below it that
+	// declares one. Each such block takes the packet the blocks between the layer and it build from bound: a CRC transform between the layer
+	// and Reliable grows the packet that Reliable takes. Packets only grow down the chain, so the test holds for every smaller bound too.
+	template<std::size_t Index, std::size_t Below = Index + 1>
+	static consteval bool FitsCapacitiesBelow(std::size_t bound) {
+		if constexpr (Below >= count) {
+			return true;
+		} else {
+			using BelowType = StoredAt<Below>;
+			bool fits = FitsCapacitiesBelow<Index, Below + 1>(bound);
+			if constexpr (requires { BelowType::payloadCapacity; }) {
+				fits = fits && BoundBetween<Index + 1, Below>(bound) <= static_cast<std::size_t>(BelowType::payloadCapacity);
+			}
+
+			return fits;
+		}
+	}
+
+
+	// The largest packet the layer at Index may hand to the block below it. It is the largest size for which every payload capacity below
+	// the layer holds (see FitsCapacitiesBelow), and the packet the blocks build from it still fits the link's MaxPacket. The link has no
+	// MaxPacket of 0, so a chain without a link limit is bounded by the capacities alone; a chain with neither gives the largest size.
 	template<std::size_t Index>
+	static consteval std::size_t RoomBelow() {
+		constexpr std::size_t link = linkTraits.maxPacket;
+		constexpr std::size_t linkLimit = link == 0 ? static_cast<std::size_t>(-1) : static_cast<std::size_t>(link);
+		constexpr std::size_t limit = std::min(linkLimit, SmallestCapacityBelow<Index>());
+		if constexpr (limit == static_cast<std::size_t>(-1)) {
+			return limit;
+		} else {
+			std::size_t low = 0;
+			std::size_t high = limit;
+			while (low < high) {
+				const std::size_t middle = low + (high - low + 1) / 2;
+				const bool linkFits = link == 0 || BoundBetween<Index + 1, count>(middle) <= link;
+				if (linkFits && FitsCapacitiesBelow<Index>(middle)) {
+					low = middle;
+				} else {
+					high = middle - 1;
+				}
+			}
+
+			return low;
+		}
+	}
+
+
+	// The largest packet of a layer's transfers (its START, ASK or PART) must fit the room below the layer. A layer with no transfers has
+	// nothing to check.
+	template<std::size_t Index>
+	static consteval void CheckTransferFit() {
+		using LayerType = StoredAt<Index>;
+		if constexpr (requires { LayerType::transferPacket; }) {
+			constexpr std::size_t need = LayerType::transferPacket;
+			constexpr std::size_t room = RoomBelow<Index>();
+			RequireValue<"VUB: a transfer's packet is larger than the room below the requests layer: PartBytes must leave the PART header room; the room is shown", room>(
+				need <= room);
+		}
+	}
+
+
+	// The largest packet of the layer at Index is checked against the payload capacity of each block below it that declares one. The packet
+	// that reaches a block is the one the blocks between the layer and it build from largestPacket, so a CRC transform above Reliable counts.
+	// The message shows that packet, the value to set as the capacity.
+	template<std::size_t Index, std::size_t Below = Index + 1>
 	static consteval void CheckPayloadFit() {
-		using AboveType = StoredAt<Index>;
-		using BelowType = StoredAt<Index + 1>;
-		if constexpr (requires { AboveType::largestPacket; } && requires { BelowType::payloadCapacity; }) {
-			constexpr std::size_t need = AboveType::largestPacket;
-			constexpr std::size_t capacity = BelowType::payloadCapacity;
-			RequireValue<"VUB: the largest requests packet does not fit Reliable's payload: raise PayloadCapacity to the value shown", need>(
-				need <= capacity);
+		if constexpr (Index + 1 == Below) {
+			CheckTransferFit<Index>();
+		}
+
+		if constexpr (Below < count) {
+			using AboveType = StoredAt<Index>;
+			using BelowType = StoredAt<Below>;
+			if constexpr (requires { AboveType::largestPacket; } && requires { BelowType::payloadCapacity; }) {
+				constexpr std::size_t need = BoundBetween<Index + 1, Below>(AboveType::largestPacket);
+				constexpr std::size_t capacity = BelowType::payloadCapacity;
+				RequireValue<"VUB: the largest requests packet does not fit Reliable's payload: raise PayloadCapacity to the value shown", need>(
+					need <= capacity);
+			}
+
+			CheckPayloadFit<Index, Below + 1>();
 		}
 	}
 
@@ -236,7 +335,7 @@ public:
 		&& Builder::AddressCount() > 0;
 	static constexpr std::size_t echoParity = Builder::LastStepParity();
 	static constexpr uint32 turnaroundUs = built.settings.turnaroundUs;
-	static constexpr bool hasBulk = Builder::BulkCount() > 0;
+	static constexpr bool hasBulk = Chain::bulkCount > 0;
 	// Whether the stack keeps its storage in Memory::Inside, which is always ready: its Ready() is constant true.
 	static constexpr bool inMemory = std::is_same_v<Policy, DefaultMemory> || std::is_same_v<Policy, Memory::Inside>;
 	static constexpr std::size_t receiveBytes = Chain::receiveBytes;
@@ -2915,8 +3014,7 @@ private:
 		if constexpr (Index >= count) {
 			return 0;
 		} else {
-			using Entry = std::tuple_element_t<Index, Tuple>;
-			if constexpr (Entry::kind == BlockKind::layer && Entry::MakesBulk()) {
+			if constexpr (Chain::template StoredMakesBulk<StoredAt<Index>>()) {
 				static_assert(Index + HeldState::pulledSlot <= 255, "the chain has too many layers for the bulk slot to keep a producer's index");
 				if (HopOf<Port>().heldState.Get().slot >= HeldState::pulledSlot) {
 					// The walk passes the layers below the producer of the waiting packet without asking them, and offers the packet at the producer.
@@ -2926,6 +3024,12 @@ private:
 				} else {
 					MetaType meta{};
 					std::span<uint8> out = HopOf<Port>().pulled.Span();
+					// A bulk layer's packet is cut to the room below it, so its packets (a download's START and PARTs) all fit what the blocks below take.
+					constexpr std::size_t bulkRoom = RoomBelow<Index>();
+					if (out.size() > bulkRoom) {
+						out = out.first(bulkRoom);
+					}
+
 					Result<std::size_t> produced = std::get<Index>(blocks).Next(meta, out);
 					if (produced.IsOk()) {
 						if (produced.Value() > out.size()) {

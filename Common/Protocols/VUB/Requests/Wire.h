@@ -1,7 +1,9 @@
 #pragma once
+#include <Protocols/VUB/Bytes.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
+#include <span>
 
 
 namespace VUB {
@@ -16,12 +18,24 @@ namespace RequestWire {
 	inline constexpr uint8 KindFinal = 0x03;
 	inline constexpr uint8 KindEvent = 0x04;
 	inline constexpr uint8 KindCancel = 0x05;
+	// The transfer kinds: START opens a transfer, ASK is the receiver's request for ranges of parts, PART carries one part of the data, and
+	// END is the upload's answer with the CRC-32. Each one is a packet of the requests layer, numbered and tagged like the others.
+	inline constexpr uint8 KindStart = 0x06;
+	inline constexpr uint8 KindAsk = 0x07;
+	inline constexpr uint8 KindPart = 0x08;
+	inline constexpr uint8 KindEnd = 0x09;
 	inline constexpr std::size_t RequestHeader = 5;
 	inline constexpr std::size_t InterimSize = 6;
 	inline constexpr std::size_t FinalHeader = 6;
 	inline constexpr std::size_t FinalErrorSize = 5;
 	inline constexpr std::size_t EventHeader = 2;
 	inline constexpr std::size_t CancelSize = 4;
+	inline constexpr std::size_t StartSize = 15;
+	inline constexpr std::size_t StartCrcSize = 19;
+	inline constexpr std::size_t AskHeader = 10;
+	inline constexpr std::size_t PartHeader = 4;
+	inline constexpr std::size_t EndSize = 5;
+	inline constexpr std::size_t EndCrcSize = 9;
 	inline constexpr uint8 CodeOk = 0;
 	inline constexpr uint8 CodeCancelled = 1;
 	inline constexpr uint8 CodeNotSupported = 2;
@@ -29,13 +43,20 @@ namespace RequestWire {
 	inline constexpr uint8 CodeBusy = 4;
 	inline constexpr uint8 CodeTimeout = 5;
 	inline constexpr uint8 CodeInvalidParameter = 6;
+	// The error code of a transfer whose data changed under it: the source's tag, or the data tag of a resumed START, does not match. Version 1
+	// reads it as invalidData, as ResultOfCode does for every code it does not name.
+	inline constexpr uint8 CodeDataChanged = 7;
 	inline constexpr uint8 StatusCancelRefused = 0xF8;
 	inline constexpr uint8 StatusReservedFrom = 0xF0;
 	// The index of an interim is one byte: 255 is the last index, and no interim takes an index after it.
 	inline constexpr uint8 LastInterimIndex = 255;
+	// The part number is 1 to 4 bytes wide on the wire, and an ASK holds one flags byte with these bits.
+	inline constexpr uint8 MaxPartWidth = 4;
+	inline constexpr uint8 AskDoneFlag = 0x01;
+	inline constexpr uint8 AskResumeFlag = 0x02;
 
 
-	// The result of a final code. Codes 7 to 255 are not used by version 1, and a requester refuses them as invalidData.
+	// The result of a final code. Codes 8 to 255 are not used by version 1, and a requester refuses them as invalidData.
 	inline ResultStatus ResultOfCode(uint8 code) {
 		if (code == CodeCancelled) {
 			return ResultStatus::operationCancelled;
@@ -58,6 +79,294 @@ namespace RequestWire {
 		}
 
 		return ResultStatus::invalidData;
+	}
+
+
+	// A range of parts that a receiver asks for: the first part, and the count of parts after it.
+	struct PartRange {
+		uint32 first = 0;
+		uint16 length = 0;
+	};
+
+
+	// The fields of a START. hasCrc selects the longer form, which carries the CRC-32 of the whole data after the data tag.
+	struct StartFields {
+		uint16 number = 0;
+		uint8 tag = 0;
+		uint32 size = 0;
+		uint16 partBytes = 0;
+		uint8 width = 0;
+		uint32 dataTag = 0;
+		bool hasCrc = false;
+		uint32 crc = 0;
+	};
+
+
+	// The fields of an ASK. count is set by DecodeAsk; EncodeAsk writes the size of the span of ranges it is given.
+	struct AskFields {
+		uint16 number = 0;
+		uint8 tag = 0;
+		uint8 flags = 0;
+		uint32 dataTag = 0;
+		uint8 count = 0;
+	};
+
+
+	// The fields of a PART. The bytes of the part follow the header, and are not a field.
+	struct PartFields {
+		uint16 number = 0;
+		uint8 tag = 0;
+		uint32 index = 0;
+	};
+
+
+	// The fields of an END. hasCrc selects the longer form, which carries the CRC-32 that the receiver computed.
+	struct EndFields {
+		uint16 number = 0;
+		uint8 tag = 0;
+		uint8 code = 0;
+		bool hasCrc = false;
+		uint32 crc = 0;
+	};
+
+
+	// True when a part number of width bytes is valid: 1 to 4 bytes.
+	inline bool ValidPartWidth(uint8 width) {
+		return width >= 1 && width <= MaxPartWidth;
+	}
+
+
+	// The largest part index a part number of width bytes holds.
+	inline uint32 MaxPartIndex(uint8 width) {
+		if (width >= MaxPartWidth) {
+			return 0xFFFFFFFFu;
+		}
+
+		return (1u << (8u * width)) - 1u;
+	}
+
+
+	// The smallest width, from 1 to 4 bytes, whose part numbers hold maxIndex. Every 32-bit index fits in 4 bytes.
+	inline uint8 PartWidthFor(uint32 maxIndex) {
+		uint8 width = 1;
+		while (width < MaxPartWidth && maxIndex > MaxPartIndex(width)) {
+			width++;
+		}
+
+		return width;
+	}
+
+
+	// Writes a START into out: kind, number, tag, size, partBytes, width, dataTag, and the CRC-32 when hasCrc. Returns its length, or 0 when
+	// out is too small, the width is not 1 to 4 bytes, or the part size is 0.
+	inline std::size_t EncodeStart(const StartFields& start, std::span<uint8> out) {
+		const std::size_t length = start.hasCrc ? StartCrcSize : StartSize;
+		if (out.size() < length || !ValidPartWidth(start.width) || start.partBytes == 0) {
+			return 0;
+		}
+
+		out[0] = KindStart;
+		PutLe16(out.data() + 1, start.number);
+		out[3] = start.tag;
+		PutLe32(out.data() + 4, start.size);
+		PutLe16(out.data() + 8, start.partBytes);
+		out[10] = start.width;
+		PutLe32(out.data() + 11, start.dataTag);
+		if (start.hasCrc) {
+			PutLe32(out.data() + 15, start.crc);
+		}
+
+		return length;
+	}
+
+
+	// Reads a START. The length of the packet selects the form: 15 bytes without a CRC, 19 with one. Returns false for another kind, another
+	// length, a width that is not 1 to 4 bytes, or a part size of 0.
+	inline bool DecodeStart(std::span<const uint8> packet, StartFields& start) {
+		if (packet.empty() || packet[0] != KindStart) {
+			return false;
+		}
+
+		if (packet.size() != StartSize && packet.size() != StartCrcSize) {
+			return false;
+		}
+
+		start.number = GetLe16(packet.data() + 1);
+		start.tag = packet[3];
+		start.size = GetLe32(packet.data() + 4);
+		start.partBytes = GetLe16(packet.data() + 8);
+		start.width = packet[10];
+		start.dataTag = GetLe32(packet.data() + 11);
+		start.hasCrc = packet.size() == StartCrcSize;
+		start.crc = start.hasCrc ? GetLe32(packet.data() + 15) : 0;
+		return ValidPartWidth(start.width) && start.partBytes != 0;
+	}
+
+
+	// Writes an ASK into out: kind, number, tag, flags, dataTag, the count of ranges, then each range as first (width bytes) and length (2
+	// bytes). The count is the size of ranges, which holds 255 at most, and every range has a length of at least 1 and a first part that the
+	// width holds. Returns the length, or 0 when a value does not fit or out is too small.
+	inline std::size_t EncodeAsk(const AskFields& ask, std::span<const PartRange> ranges, uint8 width, std::span<uint8> out) {
+		if (!ValidPartWidth(width) || ranges.size() > 255) {
+			return 0;
+		}
+
+		const std::size_t rangeBytes = static_cast<std::size_t>(width) + 2;
+		const std::size_t length = AskHeader + ranges.size() * rangeBytes;
+		if (out.size() < length) {
+			return 0;
+		}
+
+		out[0] = KindAsk;
+		PutLe16(out.data() + 1, ask.number);
+		out[3] = ask.tag;
+		out[4] = ask.flags;
+		PutLe32(out.data() + 5, ask.dataTag);
+		out[9] = static_cast<uint8>(ranges.size());
+		std::size_t at = AskHeader;
+		for (const PartRange& range : ranges) {
+			if (range.length == 0 || range.first > MaxPartIndex(width)) {
+				return 0;
+			}
+
+			for (uint8 byte = 0; byte < width; byte++) {
+				out[at + byte] = static_cast<uint8>(range.first >> (8u * byte));
+			}
+
+			PutLe16(out.data() + at + width, range.length);
+			at += rangeBytes;
+		}
+
+		return length;
+	}
+
+
+	// Reads an ASK into ask and ranges. The count byte must match the bytes that follow it, and the ranges must fit the span: a packet with
+	// more ranges than the span holds returns false, and so does a range of length 0. Returns false for another kind or a bad length.
+	inline bool DecodeAsk(std::span<const uint8> packet, uint8 width, AskFields& ask, std::span<PartRange> ranges) {
+		if (!ValidPartWidth(width) || packet.size() < AskHeader || packet[0] != KindAsk) {
+			return false;
+		}
+
+		const std::size_t rangeBytes = static_cast<std::size_t>(width) + 2;
+		const std::size_t count = (packet.size() - AskHeader) / rangeBytes;
+		if ((packet.size() - AskHeader) % rangeBytes != 0 || count != packet[9] || count > ranges.size()) {
+			return false;
+		}
+
+		ask.number = GetLe16(packet.data() + 1);
+		ask.tag = packet[3];
+		ask.flags = packet[4];
+		ask.dataTag = GetLe32(packet.data() + 5);
+		ask.count = static_cast<uint8>(count);
+		std::size_t at = AskHeader;
+		for (std::size_t index = 0; index < count; index++) {
+			uint32 first = 0;
+			for (uint8 byte = 0; byte < width; byte++) {
+				first |= static_cast<uint32>(packet[at + byte]) << (8u * byte);
+			}
+
+			PartRange& range = ranges[index];
+			range.first = first;
+			range.length = GetLe16(packet.data() + at + width);
+			if (range.length == 0) {
+				return false;
+			}
+
+			at += rangeBytes;
+		}
+
+		return true;
+	}
+
+
+	// Writes a PART into out: kind, number, tag, the index (width bytes), and the bytes of the part. Returns the length, or 0 when the index
+	// does not fit the width, the part is empty, or out is too small.
+	inline std::size_t EncodePart(const PartFields& part, std::span<const uint8> bytes, uint8 width, std::span<uint8> out) {
+		if (!ValidPartWidth(width) || part.index > MaxPartIndex(width) || bytes.empty()) {
+			return 0;
+		}
+
+		const std::size_t headerBytes = PartHeader + static_cast<std::size_t>(width);
+		const std::size_t length = headerBytes + bytes.size();
+		if (out.size() < length) {
+			return 0;
+		}
+
+		out[0] = KindPart;
+		PutLe16(out.data() + 1, part.number);
+		out[3] = part.tag;
+		for (uint8 byte = 0; byte < width; byte++) {
+			out[PartHeader + byte] = static_cast<uint8>(part.index >> (8u * byte));
+		}
+
+		for (std::size_t index = 0; index < bytes.size(); index++) {
+			out[headerBytes + index] = bytes[index];
+		}
+
+		return length;
+	}
+
+
+	// Reads a PART. bytes is set to the data after the index. Returns false for another kind, a width that is not 1 to 4 bytes, or a packet
+	// with no data after the index.
+	inline bool DecodePart(std::span<const uint8> packet, uint8 width, PartFields& part, std::span<const uint8>& bytes) {
+		if (!ValidPartWidth(width) || packet.empty() || packet[0] != KindPart) {
+			return false;
+		}
+
+		const std::size_t headerBytes = PartHeader + static_cast<std::size_t>(width);
+		if (packet.size() <= headerBytes) {
+			return false;
+		}
+
+		part.number = GetLe16(packet.data() + 1);
+		part.tag = packet[3];
+		part.index = 0;
+		for (uint8 byte = 0; byte < width; byte++) {
+			part.index |= static_cast<uint32>(packet[PartHeader + byte]) << (8u * byte);
+		}
+
+		bytes = packet.subspan(headerBytes);
+		return true;
+	}
+
+
+	// Writes an END into out: kind, number, tag, code, and the CRC-32 when hasCrc. Returns its length, or 0 when out is too small.
+	inline std::size_t EncodeEnd(const EndFields& end, std::span<uint8> out) {
+		const std::size_t length = end.hasCrc ? EndCrcSize : EndSize;
+		if (out.size() < length) {
+			return 0;
+		}
+
+		out[0] = KindEnd;
+		PutLe16(out.data() + 1, end.number);
+		out[3] = end.tag;
+		out[4] = end.code;
+		if (end.hasCrc) {
+			PutLe32(out.data() + 5, end.crc);
+		}
+
+		return length;
+	}
+
+
+	// Reads an END. The length selects the form: 5 bytes without a CRC, 9 with one. Returns false for another kind or length.
+	inline bool DecodeEnd(std::span<const uint8> packet, EndFields& end) {
+		if (packet.empty() || packet[0] != KindEnd) {
+			return false;
+		}
+
+		if (packet.size() != EndSize && packet.size() != EndCrcSize) {
+			return false;
+		}
+
+		end.number = GetLe16(packet.data() + 1);
+		end.tag = packet[3];
+		end.code = packet[4];
+		end.hasCrc = packet.size() == EndCrcSize;
+		end.crc = end.hasCrc ? GetLe32(packet.data() + 5) : 0;
+		return true;
 	}
 
 
