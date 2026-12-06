@@ -16,3 +16,8 @@
 // The ADC bit width limits of the RTC-controlled oneshot path, as in the ESP32-S3 soc_caps.h of ESP-IDF v5.5.2.
 #define SOC_ADC_RTC_MIN_BITWIDTH 12
 #define SOC_ADC_RTC_MAX_BITWIDTH 12
+
+// The DAC stand-in models the classic ESP32, which has a two-channel DAC (soc/esp32/include/soc/soc_caps.h, ESP-IDF v5.5.2).
+// The ESP32-S3 has no DAC, so these values are the only ones that differ from that chip.
+#define SOC_DAC_SUPPORTED 1
+#define SOC_DAC_CHAN_NUM 2
