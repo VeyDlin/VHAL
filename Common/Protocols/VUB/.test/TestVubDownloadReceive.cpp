@@ -1,4 +1,5 @@
 #include "SimCheck.h"
+#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Protocols/VUB/Outbox.h>
 #include <Protocols/VUB/Requests.h>
 #include <Protocols/VUB/Requests/Transfer.h>
@@ -583,6 +584,146 @@ void TestSecondDownloadIsBusyWhileOneRuns() {
 }
 
 
+// A random-access memory of 100 bytes: the window of the sink of the end-to-end test below.
+class SmallMemory : public IRandomAccessMemory {
+public:
+	std::array<uint8, 100> bytes{};
+
+
+	uint32 GetCapacity() const override {
+		return static_cast<uint32>(bytes.size());
+	}
+
+
+	ResultStatus Read(uint32 address, std::span<uint8> data) override {
+		ResultStatus status = CheckRange(GetCapacity(), address, data.size());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		for (std::size_t index = 0; index < data.size(); index++) {
+			data[index] = bytes[address + index];
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus Write(uint32 address, std::span<const uint8> data) override {
+		ResultStatus status = CheckRange(GetCapacity(), address, data.size());
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		for (std::size_t index = 0; index < data.size(); index++) {
+			bytes[address + index] = data[index];
+		}
+
+		return ResultStatus::ok;
+	}
+};
+
+
+// The responder's source: 200 bytes of DataByte, with tag 0x5A.
+class ServeSource : public ISource {
+public:
+	uint32 Size() const override {
+		return 200;
+	}
+
+
+	uint32 Tag() const override {
+		return 0x5A;
+	}
+
+
+	ResultStatus Read(uint32 offset, std::span<uint8> bytes) override {
+		for (std::size_t index = 0; index < bytes.size(); index++) {
+			bytes[index] = DataByte(offset + static_cast<uint32>(index));
+		}
+
+		return ResultStatus::ok;
+	}
+};
+
+
+inline ServeSource serveSource{};
+
+
+using ServeTicket = VUB::Ticket<FetchCommands, FetchCommand::read>;
+
+
+void OnServe(ServeTicket ticket, const FetchRead& body) {
+	(void)body;
+	(void)ticket.Send(serveSource, FetchStatus::done);
+}
+
+
+using ServeHandlers = VUB::Handlers<VUB::On<FetchCommand::read, &OnServe>>;
+
+using ServeRequester = VUB::RequestsOf<FetchCommands, VUB::Handlers<>, RequestsOptions{.open = 1, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16}>;
+
+using ServeResponder = VUB::RequestsOf<FetchCommands, ServeHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4}>;
+
+
+// A download of 200 bytes into a MemorySink over a 100-byte memory: the first two parts fit, and the third is past the window. The sink
+// refuses it with outOfRange, the transfer ends with that error, and the requester sends a CANCEL, which the responder takes.
+void TestDownloadIntoASmallMemorySinkEndsWithACancel() {
+	finalCalls = 0;
+	finalResult = ResultStatus::notAvailable;
+	WireLog toResponder{};
+	WireLog toRequester{};
+	Outbox requesterOutbox(&toResponder, &RecordWire, nullptr, nullptr);
+	Outbox responderOutbox(&toRequester, &RecordWire, nullptr, nullptr);
+	ServeRequester requester{};
+	ServeResponder responder{};
+	ServeRequester::Handle handle(requester, requesterOutbox);
+	handle.SetSession(31);
+	SmallMemory memory{};
+	MemorySink sink(memory, 0, 100);
+	SIM_EXPECT(SendFetch(handle, sink).IsOk());
+
+	bool cancelTaken = false;
+	for (uint32 now = 0; now < 50000u; now += 1000) {
+		requester.Process(now, requesterOutbox);
+		responder.Process(now, responderOutbox);
+
+		for (std::size_t index = 0; index < toResponder.count && index < toResponder.packets.size(); index++) {
+			if (toResponder.packets[index][0] == RequestWire::KindCancel) {
+				cancelTaken = true;
+			}
+
+			SIM_EXPECT(responder.Take(Meta{}, std::span<const uint8>(toResponder.packets[index].data(), toResponder.lengths[index])).IsOk());
+		}
+
+		toResponder.count = 0;
+		for (std::size_t index = 0; index < toRequester.count && index < toRequester.packets.size(); index++) {
+			SIM_EXPECT(requester.Take(Meta{}, std::span<const uint8>(toRequester.packets[index].data(), toRequester.lengths[index])).IsOk());
+		}
+
+		toRequester.count = 0;
+
+		std::array<uint8, 64> bulk{};
+		for (;;) {
+			Meta meta{};
+			Result<std::size_t> part = responder.Next(meta, std::span<uint8>(bulk));
+			if (part.IsErr()) {
+				break;
+			}
+
+			SIM_EXPECT(requester.Take(Meta{}, std::span<const uint8>(bulk.data(), part.Value())).IsOk());
+		}
+	}
+
+	SIM_EXPECT(sink.Finished());
+	SIM_EXPECT(sink.FinalResult() == ResultStatus::outOfRange);
+	SIM_EXPECT(cancelTaken);
+	for (uint32 offset = 0; offset < 100; offset++) {
+		SIM_EXPECT(memory.bytes[offset] == DataByte(offset));
+	}
+}
+
+
 int main() {
 	TestStartIsAnsweredWithAnAskInHex();
 	TestLostPartsGoFirstOnOrderedLink();
@@ -596,5 +737,6 @@ int main() {
 	TestEarlyFinalIsInvalidData();
 	TestPartOfAClosedRequestIsDropped();
 	TestSecondDownloadIsBusyWhileOneRuns();
+	TestDownloadIntoASmallMemorySinkEndsWithACancel();
 	return SimFinish("TestVubDownloadReceive");
 }

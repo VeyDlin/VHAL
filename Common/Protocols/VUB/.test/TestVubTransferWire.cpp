@@ -308,6 +308,154 @@ void TestEndWithCrcBytes() {
 }
 
 
+// The upload kinds follow the download kinds, one value each, and each one is the twin of its download kind.
+static_assert(RequestWire::KindEnd + 1 == RequestWire::KindUploadAsk);
+static_assert(RequestWire::KindUploadAsk == 0x0A);
+static_assert(RequestWire::KindUploadPart == 0x0B);
+
+
+// UPLOAD ASK with width 3: the same bytes as an ASK, with kind 0A.
+void TestUploadAskBytesWidthThree() {
+	RequestWire::AskFields ask;
+	ask.number = 0x0001;
+	ask.tag = 0x07;
+	ask.flags = RequestWire::AskDoneFlag | RequestWire::AskResumeFlag;
+	ask.dataTag = 0x11223344;
+	const std::array<PartRange, 2> ranges = {PartRange{0x000100, 16}, PartRange{5, 1}};
+
+	std::array<uint8, 32> out{};
+	std::size_t length = RequestWire::EncodeUploadAsk(ask, std::span<const PartRange>(ranges), 3, std::span<uint8>(out));
+	const std::array<uint8, 20> want = {
+		0x0A, 0x01, 0x00, 0x07, 0x03, 0x44, 0x33, 0x22, 0x11, 0x02, 0x00, 0x01, 0x00, 0x10, 0x00, 0x05, 0x00, 0x00, 0x01, 0x00};
+	SIM_EXPECT(length == 20);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(out.data(), length), want));
+
+	RequestWire::AskFields back;
+	std::array<PartRange, 4> got{};
+	SIM_EXPECT(RequestWire::DecodeUploadAsk(std::span<const uint8>(want.data(), want.size()), 3, back, std::span<PartRange>(got)));
+	SIM_EXPECT(back.number == 1 && back.tag == 7 && back.flags == 3 && back.dataTag == 0x11223344 && back.count == 2);
+	SIM_EXPECT(got[0].first == 0x000100 && got[0].length == 16);
+	SIM_EXPECT(got[1].first == 5 && got[1].length == 1);
+}
+
+
+// UPLOAD PART with a 3-byte index: 0B, number 0x0001, tag 07, index 0x000102 (02 01 00), then the data AA BB. That is 9 bytes.
+void TestUploadPartBytesThreeByteIndex() {
+	RequestWire::PartFields part;
+	part.number = 0x0001;
+	part.tag = 0x07;
+	part.index = 0x000102;
+	const std::array<uint8, 2> data = {0xAA, 0xBB};
+
+	std::array<uint8, 16> out{};
+	std::size_t length = RequestWire::EncodeUploadPart(part, std::span<const uint8>(data), 3, std::span<uint8>(out));
+	const std::array<uint8, 9> want = {0x0B, 0x01, 0x00, 0x07, 0x02, 0x01, 0x00, 0xAA, 0xBB};
+	SIM_EXPECT(length == 9);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(out.data(), length), want));
+
+	RequestWire::PartFields back;
+	std::span<const uint8> bytes;
+	SIM_EXPECT(RequestWire::DecodeUploadPart(std::span<const uint8>(want.data(), want.size()), 3, back, bytes));
+	SIM_EXPECT(back.number == 1 && back.tag == 7 && back.index == 0x000102);
+	SIM_EXPECT(bytes.size() == 2 && bytes[0] == 0xAA && bytes[1] == 0xBB);
+	SIM_EXPECT(RequestWire::EncodeUploadPart(part, std::span<const uint8>(), 3, std::span<uint8>(out)) == 0);
+}
+
+
+// Each upload kind refuses the packets of the download kind it twins, and the download kinds refuse the upload kinds: a layer that carries
+// both cannot take one packet for the other.
+void TestWrongKindsRefused() {
+	const std::array<uint8, 10> askDone = {0x07, 0x01, 0x00, 0x07, 0x01, 0x44, 0x33, 0x22, 0x11, 0x00};
+	const std::array<uint8, 10> uploadAskDone = {0x0A, 0x01, 0x00, 0x07, 0x01, 0x44, 0x33, 0x22, 0x11, 0x00};
+	const std::array<uint8, 9> part = {0x08, 0x01, 0x00, 0x07, 0x02, 0x01, 0x00, 0xAA, 0xBB};
+	const std::array<uint8, 9> uploadPart = {0x0B, 0x01, 0x00, 0x07, 0x02, 0x01, 0x00, 0xAA, 0xBB};
+	std::array<PartRange, 1> got{};
+	RequestWire::AskFields ask{};
+	RequestWire::PartFields partFields{};
+	std::span<const uint8> bytes;
+
+	SIM_EXPECT(RequestWire::DecodeUploadAsk(std::span<const uint8>(uploadAskDone.data(), uploadAskDone.size()), 1, ask, std::span<PartRange>(got)));
+	SIM_EXPECT(!RequestWire::DecodeUploadAsk(std::span<const uint8>(askDone.data(), askDone.size()), 1, ask, std::span<PartRange>(got)));
+	SIM_EXPECT(!RequestWire::DecodeAsk(std::span<const uint8>(uploadAskDone.data(), uploadAskDone.size()), 1, ask, std::span<PartRange>(got)));
+	SIM_EXPECT(RequestWire::DecodeAsk(std::span<const uint8>(askDone.data(), askDone.size()), 1, ask, std::span<PartRange>(got)));
+
+	SIM_EXPECT(RequestWire::DecodeUploadPart(std::span<const uint8>(uploadPart.data(), uploadPart.size()), 1, partFields, bytes));
+	SIM_EXPECT(!RequestWire::DecodeUploadPart(std::span<const uint8>(part.data(), part.size()), 1, partFields, bytes));
+	SIM_EXPECT(!RequestWire::DecodePart(std::span<const uint8>(uploadPart.data(), uploadPart.size()), 1, partFields, bytes));
+	SIM_EXPECT(RequestWire::DecodePart(std::span<const uint8>(part.data(), part.size()), 1, partFields, bytes));
+}
+
+
+// The START tail of an upload request: size(4) partBytes(2) width(1) dataTag(4), 11 bytes, and crc(4) after it when the source knows the CRC
+// (15 bytes). The number and tag are the request's own, so the tail carries none. Here the tail of 50-byte parts, width 3, size 0x01020304 and
+// dataTag 0x0A0B0C0D is 04 03 02 01 32 00 03 0D 0C 0B 0A.
+void TestUploadTailBytes() {
+	RequestWire::StartFields start;
+	start.size = 0x01020304;
+	start.partBytes = 50;
+	start.width = 3;
+	start.dataTag = 0x0A0B0C0D;
+
+	std::array<uint8, 32> out{};
+	std::size_t length = RequestWire::EncodeUploadTail(start, std::span<uint8>(out));
+	const std::array<uint8, 11> want = {0x04, 0x03, 0x02, 0x01, 0x32, 0x00, 0x03, 0x0D, 0x0C, 0x0B, 0x0A};
+	SIM_EXPECT(length == 11);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(out.data(), length), want));
+
+	RequestWire::StartFields back;
+	SIM_EXPECT(RequestWire::DecodeUploadTail(std::span<const uint8>(want.data(), want.size()), back));
+	SIM_EXPECT(back.size == 0x01020304 && back.partBytes == 50 && back.width == 3 && back.dataTag == 0x0A0B0C0D && !back.hasCrc);
+
+	start.hasCrc = true;
+	start.crc = 0xDEADBEEF;
+	length = RequestWire::EncodeUploadTail(start, std::span<uint8>(out));
+	const std::array<uint8, 15> wantCrc = {0x04, 0x03, 0x02, 0x01, 0x32, 0x00, 0x03, 0x0D, 0x0C, 0x0B, 0x0A, 0xEF, 0xBE, 0xAD, 0xDE};
+	SIM_EXPECT(length == 15);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(out.data(), length), wantCrc));
+	SIM_EXPECT(RequestWire::DecodeUploadTail(std::span<const uint8>(wantCrc.data(), wantCrc.size()), back));
+	SIM_EXPECT(back.hasCrc && back.crc == 0xDEADBEEF);
+	SIM_EXPECT(RequestWire::EncodeUploadTail(start, std::span<uint8>(out.data(), 14)) == 0);
+}
+
+
+// A request with an upload: the header 01 number tag, the user body of two bytes, then the tail. The tail is the 11 bytes after the body, and
+// it decodes to the START fields of the upload.
+void TestUploadRequestCarriesTailAfterBody() {
+	RequestWire::StartFields start;
+	start.size = 0x01020304;
+	start.partBytes = 50;
+	start.width = 3;
+	start.dataTag = 0x0A0B0C0D;
+	std::array<uint8, 5 + 2 + 11> packet = {0x01, 0x05, 0x00, 0x09, 0x00, 0xAB, 0xCD, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+	const std::size_t length = RequestWire::EncodeUploadTail(start, std::span<uint8>(packet.data() + 7, 11));
+	SIM_EXPECT(length == 11);
+
+	RequestWire::StartFields back;
+	SIM_EXPECT(RequestWire::DecodeUploadTail(std::span<const uint8>(packet.data() + 7, 11), back));
+	SIM_EXPECT(back.size == 0x01020304 && back.partBytes == 50 && back.width == 3 && back.dataTag == 0x0A0B0C0D);
+	SIM_EXPECT(packet[5] == 0xAB && packet[6] == 0xCD);
+}
+
+
+// A tail the decoder refuses: a length that is neither form, a width of 0 or 5, and a part size of 0.
+void TestUploadTailRejects() {
+	const std::array<uint8, 11> good = {0x04, 0x03, 0x02, 0x01, 0x32, 0x00, 0x03, 0x0D, 0x0C, 0x0B, 0x0A};
+	RequestWire::StartFields back;
+	SIM_EXPECT(!RequestWire::DecodeUploadTail(std::span<const uint8>(good.data(), 10), back));
+	SIM_EXPECT(!RequestWire::DecodeUploadTail(std::span<const uint8>(good.data(), 12), back));
+	std::array<uint8, 11> packet = good;
+	packet[6] = 0;
+	SIM_EXPECT(!RequestWire::DecodeUploadTail(std::span<const uint8>(packet.data(), packet.size()), back));
+	packet = good;
+	packet[6] = 5;
+	SIM_EXPECT(!RequestWire::DecodeUploadTail(std::span<const uint8>(packet.data(), packet.size()), back));
+	packet = good;
+	packet[4] = 0;
+	packet[5] = 0;
+	SIM_EXPECT(!RequestWire::DecodeUploadTail(std::span<const uint8>(packet.data(), packet.size()), back));
+}
+
+
 int main() {
 	TestDataChangedReadsAsInvalidData();
 	TestStartWithoutCrcBytes();
@@ -322,5 +470,11 @@ int main() {
 	TestPartWidthFor();
 	TestEndWithoutCrcBytes();
 	TestEndWithCrcBytes();
+	TestUploadAskBytesWidthThree();
+	TestUploadPartBytesThreeByteIndex();
+	TestWrongKindsRefused();
+	TestUploadTailBytes();
+	TestUploadRequestCarriesTailAfterBody();
+	TestUploadTailRejects();
 	return SimFinish("TestVubTransferWire");
 }

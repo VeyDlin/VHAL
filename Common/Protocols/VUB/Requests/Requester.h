@@ -11,6 +11,7 @@
 #include <Protocols/VUB/Requests/Handlers.h>
 #include <Protocols/VUB/Requests/Receive.h>
 #include <Protocols/VUB/Requests/Receiver.h>
+#include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Ticket.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
@@ -179,7 +180,8 @@ private:
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
 	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
-	[[no_unique_address]] std::conditional_t<Plan::receiving, TransferReceiver<Commands, Plan>, NoTransferEntries> transfers{};
+	[[no_unique_address]] std::conditional_t<Plan::receiving, TransferReceiver<Commands, Plan, TransferDirection::download>, NoTransferEntries> transfers{};
+	[[no_unique_address]] std::conditional_t<Plan::uploading, std::array<UploadEntry<Plan>, Plan::transferCount>, NoTransferEntries> uploads{};
 	[[no_unique_address]] std::conditional_t<Plan::sends, RequestNumbers, NoStorage> numbers{};
 	[[no_unique_address]] std::conditional_t<Plan::usesLink, RequestLink, NoStorage> link{};
 	[[no_unique_address]] std::conditional_t<(Plan::sends && !Plan::ownerBelow), RequestSession, NoStorage> session{};
@@ -187,7 +189,8 @@ private:
 	[[no_unique_address]] std::conditional_t<Plan::queued, OutgoingQueue<Plan::largestPacket, Plan::pendingCount>, NoOutgoing> outgoing{};
 	// The peer of each queued packet, in step with outgoing: only an addressed concurrent layer has it.
 	[[no_unique_address]] std::conditional_t<(addressed && Plan::queued), PeerQueue<Plan::pendingCount>, NoPeerQueue> peerQueue{};
-	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest;
+	// The largest request: its header, its body, and the START tail of an upload when the set has an upload command.
+	static constexpr std::size_t requestBytes = RequestWire::RequestHeader + Commands::largestRequest + (Commands::hasUpload ? RequestWire::UploadTailSize : 0);
 
 
 	// The calls the receiver makes on its requester: the request of a slot, the deadline's time, the sends, and the start of a request. The
@@ -217,6 +220,12 @@ private:
 
 		Slot& SlotAt(std::size_t index) {
 			return requester.slots[index];
+		}
+
+
+		// Ends the request in the slot with the status, as its own Settle does.
+		void Settle(std::size_t index, ResultStatus status) {
+			requester.slots[index].Settle(status);
 		}
 
 
@@ -434,6 +443,163 @@ public:
 			(void)peer;
 			(void)packet;
 			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// The upload of a request with a source: a free upload entry takes the source, and the request is sent with the START tail after its body.
+	// Busy when no entry is free, and invalidParameter for a source larger than the largest transfer; no request is sent then.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartUpload(const typename CommandOf<Commands, Id>::BodyType& body, ISource& source, const OutboxOf<MetaType>& outbox) requires (!addressed) {
+		if constexpr (Plan::uploading) {
+			UploadEntry<Plan>* entry = nullptr;
+			{
+				RequestSection<Plan::concurrent> section;
+				if (source.Size() > Plan::maxTransferBytes) {
+					return ResultStatus::invalidParameter;
+				}
+
+				entry = FreeUpload();
+				if (entry == nullptr) {
+					return ResultStatus::busy;
+				}
+
+				entry->Claim(source);
+				Result<std::size_t> length = entry->sender.TailPacket(entry->tail, Plan::largestPacket);
+				if (length.IsErr()) {
+					entry->Release();
+					return ResultStatus::invalidParameter;
+				}
+
+				entry->tailLength = length.Value();
+			}
+
+			Result<RequestId> sent = StartAt<Id, OnFinal, OnInterim, Reach::own, UploadEntry<Plan>>(NoPeer{}, body, outbox, entry);
+			if (sent.IsErr()) {
+				RequestSection<Plan::concurrent> section;
+				entry->Release();
+			}
+
+			return sent;
+		} else {
+			(void)body;
+			(void)source;
+			(void)outbox;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// Takes an UPLOAD ASK, from the responder. The ranges it asks for join the sender's queue, and the ask that says done ends the parts. An ask
+	// that matches an open request re-arms its deadline, from the next Process. An ask of a request that is not an upload of this layer is dropped.
+	ResultStatus TakeUploadAsk(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::uploading) {
+			if (packet.size() < RequestWire::AskHeader) {
+				return ResultStatus::invalidData;
+			}
+
+			RequestSection<Plan::concurrent> section;
+			Slot* slot = FindOpen(peer, GetLe16(packet.data() + 1), packet[3]);
+			if (slot == nullptr) {
+				return ResultStatus::ok;
+			}
+
+			UploadEntry<Plan>* entry = UploadOf(SlotIndexOf(*slot));
+			if (entry == nullptr || entry->ending) {
+				return ResultStatus::ok;
+			}
+
+			typename TransferSender<Plan, TransferDirection::upload>::AskOutcome outcome = TransferSender<Plan, TransferDirection::upload>::AskOutcome::ignored;
+			ResultStatus status = entry->sender.TakeAsk(packet, outcome);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			slot->armNeeded = true;
+			if (outcome == TransferSender<Plan, TransferDirection::upload>::AskOutcome::done) {
+				entry->ending = true;
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)peer;
+			(void)packet;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// The next bulk packet of the uploads: the first part of the first asked range of an upload whose request is open, read from its source. A
+	// busy source, or no range asked, answers noDataAvailable, and the stack asks again.
+	Result<std::size_t> NextUploadPart(MetaType& meta, std::span<uint8> out) {
+		if constexpr (Plan::uploading) {
+			for (UploadEntry<Plan>& entry : uploads) {
+				RequestSection<Plan::concurrent> section;
+				if (!entry.claimed || entry.ending || entry.sender.failure != 0 || entry.sender.queued == 0 || !UploadBoundOpen(entry)) {
+					continue;
+				}
+
+				const Slot& slot = slots[entry.slot];
+				Result<std::size_t> part = entry.sender.PartPacket(slot.number, slot.tag, out);
+				if (part.IsOk()) {
+					meta.flags = static_cast<uint8>(meta.flags | Meta::NoAcknowledgeFlag);
+				}
+
+				return part;
+			}
+
+			return ResultStatus::noDataAvailable;
+		} else {
+			(void)meta;
+			(void)out;
+			return ResultStatus::noDataAvailable;
+		}
+	}
+
+
+	// The uploads' work, from Process: the END that goes out after the ask that says done, once, and the failure of a source, which cancels its
+	// request and ends it with the error of its code. A busy stack keeps the END for the next Process. The deadline then guards the FINAL, from the next Process.
+	void SendUploads(const OutboxOf<MetaType>& outbox) {
+		if constexpr (Plan::uploading) {
+			for (UploadEntry<Plan>& entry : uploads) {
+				if (SendSourceFailure(entry, outbox)) {
+					continue;
+				}
+
+				std::array<uint8, RequestWire::EndSize> end{};
+				std::size_t length = 0;
+				PeerArg peer{};
+				{
+					RequestSection<Plan::concurrent> section;
+					if (!entry.claimed || !UploadBoundOpen(entry)) {
+						continue;
+					}
+
+					Slot& slot = slots[entry.slot];
+					if (!entry.ending || entry.endSent) {
+						continue;
+					}
+
+					RequestWire::EndFields finish{};
+					finish.number = slot.number;
+					finish.tag = slot.tag;
+					finish.code = RequestWire::CodeOk;
+					length = RequestWire::EncodeEnd(finish, end);
+					peer = slot.Peer();
+				}
+
+				if (length == 0 || Transmit(peer, std::span<const uint8>(end.data(), length), 0, outbox) != ResultStatus::ok) {
+					continue;
+				}
+
+				RequestSection<Plan::concurrent> section;
+				if (entry.claimed && UploadBoundOpen(entry)) {
+					entry.endSent = true;
+					slots[entry.slot].armNeeded = true;
+				}
+			}
+		} else {
+			(void)outbox;
 		}
 	}
 
@@ -807,12 +973,12 @@ public:
 private:
 	// The request of Start with the peer it goes to. An addressed chain passes its peer, and the others pass NoPeer, so the code is the same
 	// as before the peer existed.
-	template<auto Id, auto OnFinal, auto OnInterim, Reach PacketReach = Reach::own>
+	template<auto Id, auto OnFinal, auto OnInterim, Reach PacketReach = Reach::own, typename Binding = ReceiveEntry>
 	[[gnu::always_inline]] Result<RequestId> StartAt(
 		PeerArg peer,
 		const typename CommandOf<Commands, Id>::BodyType& body,
 		const OutboxOf<MetaType>& outbox,
-		ReceiveEntry* transfer = nullptr)
+		Binding* transfer = nullptr)
 	{
 		using CommandType = CommandOf<Commands, Id>;
 		static_assert(Plan::openCount > 0, "Send needs requester slots: give the layer Open(n) with n of at least 1");
@@ -832,6 +998,15 @@ private:
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
 		std::size_t bodyLength = EncodeBody<Id>(body, packet);
+		if constexpr (std::is_same_v<Binding, UploadEntry<Plan>>) {
+			// The START tail of an upload follows the user body, so the responder cuts it off before it checks the body.
+			for (std::size_t index = 0; index < transfer->tailLength; index++) {
+				packet[RequestWire::RequestHeader + bodyLength + index] = transfer->tail[index];
+			}
+
+			bodyLength += transfer->tailLength;
+		}
+
 		return Launch<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, Ending<Id, OnFinal>(), InterimOf<Id, OnInterim>(), nullptr, outbox, transfer);
 	}
 
@@ -908,7 +1083,7 @@ private:
 
 				if (closes) {
 					slot->stage = RequestStage::free;
-					if constexpr (Plan::receiving) {
+					if constexpr (Plan::receiving || Plan::uploading) {
 						CloseTransfer(static_cast<std::size_t>(slot - slots.data()), result);
 					}
 
@@ -1076,7 +1251,7 @@ private:
 	// The request of a command with a reply, from its encoded packet: the slot, the number and the packet are taken in one section. The packet
 	// goes out through Transmit: a plain layer sends it at once, and a concurrent layer queues it for Process, which arms the deadline. A
 	// refusal of the send returns at once with no slot taken and no number used.
-	template<bool FailWhileDown, Reach PacketReach = Reach::own>
+	template<bool FailWhileDown, Reach PacketReach = Reach::own, typename Binding = ReceiveEntry>
 	Result<RequestId> Launch(
 		PeerArg peer,
 		std::size_t commandIndex,
@@ -1086,7 +1261,7 @@ private:
 		RequestInterimFn interimFn,
 		AwaitWaiter* waiter,
 		const OutboxOf<MetaType>& outbox,
-		ReceiveEntry* transfer = nullptr)
+		Binding* transfer = nullptr)
 	{
 		RequestSection<Plan::concurrent> section;
 		if constexpr (!Plan::ownerBelow) {
@@ -1107,7 +1282,7 @@ private:
 		uint16 number = FreeNumber();
 		uint8 tag = numbers.nextTag;
 		WriteHeader(Commands::commandTable[commandIndex].id, number, tag, packet);
-		if constexpr (!Plan::receiving) {
+		if constexpr (!Plan::receiving && !Plan::uploading) {
 			(void)transfer;
 			ResultStatus status = Transmit<PacketReach>(peer, std::span<const uint8>(packet.data(), RequestWire::RequestHeader + bodyLength), 0, outbox);
 			if (status != ResultStatus::ok) {
@@ -1140,7 +1315,7 @@ private:
 			(void)waiter;
 		}
 
-		if constexpr (Plan::receiving) {
+		if constexpr (Plan::receiving || Plan::uploading) {
 			if (transfer != nullptr) {
 				transfer->Bind(static_cast<uint8>(SlotIndexOf(*slot)));
 			}
@@ -1301,7 +1476,7 @@ private:
 			}
 
 			slot.stage = RequestStage::free;
-			if constexpr (Plan::receiving) {
+			if constexpr (Plan::receiving || Plan::uploading) {
 				CloseTransfer(static_cast<std::size_t>(&slot - slots.data()), result);
 			}
 
@@ -1711,14 +1886,86 @@ private:
 	}
 
 
-	// Ends the transfer of the request in the slot, when the request closes. Called in a section.
+	// Ends the transfer of the request in the slot, when the request closes: a download's sink gets its result, and an upload's source is
+	// freed. Called in a section.
 	void CloseTransfer(std::size_t slotIndex, ResultStatus result) {
 		if constexpr (Plan::receiving) {
 			transfers.Close(slotIndex, result);
 		} else {
-			(void)slotIndex;
 			(void)result;
 		}
+
+		if constexpr (Plan::uploading) {
+			UploadEntry<Plan>* entry = UploadOf(slotIndex);
+			if (entry != nullptr) {
+				entry->Release();
+			}
+		} else {
+			(void)slotIndex;
+		}
+	}
+
+
+	// The upload entry bound to the slot with the index, or nullptr. Called in a section.
+	UploadEntry<Plan>* UploadOf(std::size_t slotIndex) {
+		for (UploadEntry<Plan>& entry : uploads) {
+			if (entry.claimed && entry.slot != UploadEntry<Plan>::noSlot && entry.slot == slotIndex) {
+				return &entry;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// The first upload entry that is not claimed, or nullptr. Called in a section.
+	UploadEntry<Plan>* FreeUpload() {
+		for (UploadEntry<Plan>& entry : uploads) {
+			if (!entry.claimed) {
+				return &entry;
+			}
+		}
+
+		return nullptr;
+	}
+
+
+	// The source failure of an upload, from SendUploads: CANCEL goes to the peer of its request, and the request ends with the error of the failure
+	// once the CANCEL is sent. A CANCEL the stack refuses is kept for the next Process. True when the entry was handled here.
+	bool SendSourceFailure(UploadEntry<Plan>& entry, const OutboxOf<MetaType>& outbox) {
+		std::array<uint8, RequestWire::CancelSize> cancel{};
+		PeerArg peer{};
+		uint8 failure = 0;
+		{
+			RequestSection<Plan::concurrent> section;
+			if (!entry.claimed || !UploadBoundOpen(entry) || entry.sender.failure == 0) {
+				return false;
+			}
+
+			Slot& slot = slots[entry.slot];
+			failure = entry.sender.failure;
+			cancel[0] = RequestWire::KindCancel;
+			PutLe16(cancel.data() + 1, slot.number);
+			cancel[3] = slot.tag;
+			peer = slot.Peer();
+		}
+
+		if (Transmit(peer, std::span<const uint8>(cancel.data(), cancel.size()), 0, outbox) != ResultStatus::ok) {
+			return true;
+		}
+
+		RequestSection<Plan::concurrent> section;
+		if (entry.claimed && UploadBoundOpen(entry)) {
+			slots[entry.slot].Settle(RequestWire::ResultOfCode(failure));
+		}
+
+		return true;
+	}
+
+
+	// True when the upload entry is bound to a slot whose request is open. Called in a section.
+	bool UploadBoundOpen(const UploadEntry<Plan>& entry) const {
+		return entry.slot != UploadEntry<Plan>::noSlot && entry.slot < slots.size() && slots[entry.slot].stage == RequestStage::open;
 	}
 
 

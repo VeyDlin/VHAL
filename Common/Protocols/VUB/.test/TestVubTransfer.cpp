@@ -104,7 +104,7 @@ void TestMemorySourceNoWrap() {
 // The sink writes each part at its offset, reads it back, and keeps what Finish gave it.
 void TestMemorySinkWritesAtOffset() {
 	RamMemory memory;
-	MemorySink sink(memory);
+	MemorySink sink(memory, 0, 64);
 	const std::array<uint8, 3> part = {0x10, 0x20, 0x30};
 	SIM_EXPECT(sink.Write(20, std::span<const uint8>(part)) == ResultStatus::ok);
 	SIM_EXPECT(memory.bytes[20] == 0x10 && memory.bytes[22] == 0x30);
@@ -117,6 +117,41 @@ void TestMemorySinkWritesAtOffset() {
 	SIM_EXPECT(sink.Finished());
 	SIM_EXPECT(sink.FinalResult() == ResultStatus::ok);
 	SIM_EXPECT(sink.FinalSize() == 3);
+}
+
+
+// The sink's window is the memory from offset 8 to offset 24. A part at o is written to 8 + o, so a part that ends at the window's
+// capacity passes, and one byte past it is outOfRange with the memory untouched. ReadBack keeps to the window too.
+void TestMemorySinkWindowEdgePasses() {
+	RamMemory memory;
+	MemorySink sink(memory, 8, 16);
+	const std::array<uint8, 3> part = {0x10, 0x20, 0x30};
+	SIM_EXPECT(sink.Write(13, std::span<const uint8>(part)) == ResultStatus::ok);
+	SIM_EXPECT(memory.bytes[21] == 0x10 && memory.bytes[23] == 0x30);
+	SIM_EXPECT(sink.Write(0, std::span<const uint8>(part)) == ResultStatus::ok);
+	SIM_EXPECT(memory.bytes[8] == 0x10 && memory.bytes[10] == 0x30);
+	std::array<uint8, 3> back{};
+	SIM_EXPECT(sink.ReadBack(13, std::span<uint8>(back)) == ResultStatus::ok);
+	SIM_EXPECT(back[2] == 0x30);
+}
+
+
+// A write one byte past the window's capacity is refused, and the memory is not written, not even the bytes that fit.
+void TestMemorySinkWindowRefusesOneBytePast() {
+	RamMemory memory;
+	for (std::size_t index = 0; index < memory.bytes.size(); index++) {
+		memory.bytes[index] = 0xAA;
+	}
+
+	const std::array<uint8, 64> before = memory.bytes;
+	MemorySink sink(memory, 8, 16);
+	const std::array<uint8, 3> part = {0x10, 0x20, 0x30};
+	SIM_EXPECT(sink.Write(14, std::span<const uint8>(part)) == ResultStatus::outOfRange);
+	SIM_EXPECT(memory.bytes == before);
+	std::array<uint8, 3> back{};
+	SIM_EXPECT(sink.ReadBack(14, std::span<uint8>(back)) == ResultStatus::outOfRange);
+	SIM_EXPECT(sink.Write(17, std::span<const uint8>()) == ResultStatus::outOfRange);
+	SIM_EXPECT(sink.Write(16, std::span<const uint8>()) == ResultStatus::ok);
 }
 
 
@@ -174,6 +209,8 @@ int main() {
 	TestMemorySourcePastMemoryEnd();
 	TestMemorySourceNoWrap();
 	TestMemorySinkWritesAtOffset();
+	TestMemorySinkWindowEdgePasses();
+	TestMemorySinkWindowRefusesOneBytePast();
 	TestDefaultsSayNotSupported();
 	return SimFinish("TestVubTransfer");
 }

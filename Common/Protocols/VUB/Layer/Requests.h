@@ -204,6 +204,12 @@ struct RequestsPlan {
 	// A receiver: the layer has transfers, a command sends data, and requests are open to take the transfer's START. Only then is the receiving
 	// code linked, and it keeps one entry per transfer of the layer.
 	static constexpr bool receiving = Value.transfers > 0 && Commands::hasDownload && Value.open > 0;
+	// An uploader: the layer has transfers, a command sends data, and requests are open to send it. Its requests carry the START tail, and it keeps
+	// one sender per transfer. Only then is the upload code linked.
+	static constexpr bool uploading = Value.transfers > 0 && Commands::hasUpload && Value.open > 0;
+	// A responder that receives an upload: the layer has transfers, a command takes an upload, and tickets serve it. Its tickets take the START
+	// tail of the request, and it keeps one receiver entry per transfer. Only then is the upload receiving code linked.
+	static constexpr bool receivingUploads = Value.transfers > 0 && Commands::hasUpload && ticketed;
 	static constexpr std::size_t transferWindow = Value.transferWindow;
 	static constexpr bool reorders = Value.reorders;
 	static constexpr uint32 stallAsks = Value.stallAsks;
@@ -252,7 +258,7 @@ struct RequestsPlan {
 	static constexpr std::size_t replyBytes = BuiltInReplyBytes(answerPing, answerPadding, answerHealth, answerHealthBytes, hasTtl);
 	// The largest packet of the layer: a queued packet of a concurrent layer is at most this long.
 	static constexpr std::size_t largestPacket = std::max({
-		RequestWire::RequestHeader + Commands::largestRequest,
+		RequestWire::RequestHeader + Commands::largestRequest + (Commands::hasUpload ? RequestWire::UploadTailSize : 0),
 		RequestWire::FinalHeader + Commands::largestReply,
 		RequestWire::InterimSize,
 		RequestWire::FinalErrorSize,
@@ -532,6 +538,14 @@ public:
 		}
 
 
+		// The upload of a command with Upload(): the request carries the START tail of the source, and the source's parts go out with the
+		// responder's asks. Busy when the layer's transfers all run. The layer needs Transfers(n) with n of at least 1.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body, ISource& source) const requires (!IsAddressMeta<MetaType> && Value.transfers > 0 && CommandInfoOf<Commands, Id>().transfer == CommandTransfer::upload) {
+			return layer->template StartUpload<Id, OnFinal, OnInterim>(body, source, outbox);
+		}
+
+
 		// The same request sent to a peer of the address block: its final is taken from that peer. Only a layer whose meta is an AddressMeta
 		// has this form; AddressedRequests calls it with the peer its target names.
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
@@ -711,7 +725,7 @@ public:
 	static constexpr std::size_t header = 0;
 	static constexpr uint32 fingerprint = 0x52455131;
 	static constexpr bool usesTime = true;
-	static constexpr bool makesBulk = Plan::downloads;
+	static constexpr bool makesBulk = Plan::downloads || Plan::uploading;
 	// The largest packet of the layer's transfers: the START, the ASK and the PART. The stack checks it against the room below the layer.
 	static constexpr std::size_t transferPacket = TransferPacketBytes(Value.transfers, Value.partBytes, Value.askRanges);
 	static constexpr bool requestsLayer = true;
@@ -849,6 +863,22 @@ public:
 			}
 		}
 
+		if constexpr (Plan::uploading) {
+			if (packet[0] == RequestWire::KindUploadAsk) {
+				return TakeUploadAsk(meta, packet);
+			}
+		}
+
+		if constexpr (Plan::receivingUploads) {
+			if (packet[0] == RequestWire::KindUploadPart) {
+				return TakeUploadPart(meta, packet);
+			}
+
+			if (packet[0] == RequestWire::KindEnd) {
+				return TakeEnd(meta, packet);
+			}
+		}
+
 		if constexpr (Plan::eventsReceived) {
 			if (packet[0] == RequestWire::KindEvent) {
 				return TakeEvent(packet);
@@ -861,8 +891,21 @@ public:
 
 	// The next bulk packet of a download: the START of a transfer that has not sent it, then the part of the first range the receiver asked for.
 	// Nothing to send, or a source that is busy, answers noDataAvailable. The layer has this function only when it makes bulk packets.
-	Result<std::size_t> Next(MetaType& meta, std::span<uint8> out) requires (Plan::downloads) {
-		return responder.NextPart(meta, out);
+	// The next bulk packet of an upload: the first part of the first asked range of a request that is open, read from its source. The
+	// requester's uploads come first; a download's part follows when the layer has downloads too.
+	Result<std::size_t> Next(MetaType& meta, std::span<uint8> out) requires (Plan::downloads || Plan::uploading) {
+		if constexpr (Plan::uploading) {
+			Result<std::size_t> part = requester.NextUploadPart(meta, out);
+			if (part.IsOk() || !Plan::downloads) {
+				return part;
+			}
+		}
+
+		if constexpr (Plan::downloads) {
+			return responder.NextPart(meta, out);
+		} else {
+			return ResultStatus::noDataAvailable;
+		}
 	}
 
 
@@ -884,6 +927,9 @@ public:
 			if constexpr (Plan::receiving) {
 				requester.ReceiveTransfers(nowUs, outbox);
 			}
+			if constexpr (Plan::uploading) {
+				requester.SendUploads(outbox);
+			}
 		}
 
 		if constexpr (Plan::answers) {
@@ -891,6 +937,9 @@ public:
 			responder.RunCancels();
 			responder.RearmTickets(nowUs);
 			responder.ExpireTickets(nowUs);
+			if constexpr (Plan::receivingUploads) {
+				responder.ReceiveUploads(nowUs, outbox);
+			}
 			if constexpr (Plan::downloads) {
 				responder.EndFailedTransfers();
 			}
@@ -964,6 +1013,46 @@ public:
 	template<auto Id, auto OnFinal, auto OnInterim>
 	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox) requires (!IsAddressMeta<MetaType>) {
 		return requester.template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox);
+	}
+
+
+	// The upload of the handle's Send with a source: the requester part takes the source with the request.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartUpload(const typename CommandOf<Commands, Id>::BodyType& body, ISource& source, const OutboxOf<MetaType>& outbox) requires (!IsAddressMeta<MetaType>) {
+		return requester.template StartUpload<Id, OnFinal, OnInterim>(body, source, outbox);
+	}
+
+
+	// The PART of an upload, from the requester: the responder's receiver takes it with its open ticket.
+	Result<Taken> TakeUploadPart(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = responder.TakeUploadPart(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
+	}
+
+
+	// The END of an upload, from the requester: the ticket of the upload ends with the handler's status.
+	Result<Taken> TakeEnd(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = responder.TakeEnd(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
+	}
+
+
+	// The UPLOAD ASK of an upload, from the responder: the requester part takes it with its open request.
+	Result<Taken> TakeUploadAsk(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = requester.TakeUploadAsk(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
 	}
 
 
