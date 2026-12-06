@@ -357,7 +357,7 @@ public:
 				return true;
 			}
 
-			offset += length + 1;
+			offset = static_cast<uint16>(offset + length + 1);
 		}
 
 		return false;
@@ -386,6 +386,10 @@ protected:
 public:
 	// Appends the service to the table. Adding one that is already registered does nothing.
 	virtual ResultStatus AddService(Service& service) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (started) {
 			return ResultStatus::busy;
 		}
@@ -407,7 +411,12 @@ public:
 
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 

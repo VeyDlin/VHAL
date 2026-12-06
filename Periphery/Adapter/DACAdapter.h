@@ -60,7 +60,10 @@ public:
 
 	virtual void SetParameters(Parameters val) {
 		parameters = val;
-		Initialization();
+		if(Initialization() == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
 		Enable();
 	}
 

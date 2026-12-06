@@ -169,7 +169,12 @@ public:
 	// where the hardware keeps them; set them again after SetParameters() to be sure.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 

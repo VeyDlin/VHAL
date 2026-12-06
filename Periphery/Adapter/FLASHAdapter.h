@@ -39,7 +39,12 @@ public:
 
 	virtual ResultStatus SetParameters(const Parameters &params) {
 		parameters = params;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 	// The parameters the port holds, so a caller can change one field and set them again.
@@ -65,11 +70,19 @@ public:
 	// or returns timeout after timeoutMs. A port that cannot split the erase keeps these defaults: the erase runs in
 	// StartSectorErase, and there is nothing to wait for.
 	virtual ResultStatus StartSectorErase(uint32 sectorNumber) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return SectorErase(sectorNumber);
 	}
 
 
 	virtual ResultStatus WaitOperation(uint32 timeoutMs) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		static_cast<void>(timeoutMs);
 		return ResultStatus::ok;
 	}

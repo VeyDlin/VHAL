@@ -153,7 +153,12 @@ public:
 
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 
@@ -165,6 +170,10 @@ public:
 	// Waits until the transfer ends, for at most the timeout set by SetTimeout. Returns timeout when it does not end in time. A timeout
 	// does not stop the transfer: the state stays busy until the interrupt completes it, and the next Await sees that completion.
 	virtual ResultStatus Await() {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// TODO: [VHAL] [I2C] [ADAPTER] [ADD] add slave listen
 		bool done = WaitFor(
 			[this]() -> bool {
@@ -185,6 +194,10 @@ public:
 
 
 	ResultStatus SetSlaveLiisten(bool mode) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		auto status = mode ? StartSlaveListen() : StopSlaveListen();
 		// TODO: [VHAL] [I2C] [ADAPTER] [WTF] add?
 		//if(status == ResultStatus::ok) {
@@ -214,18 +227,30 @@ public:
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus Write(uint8 device, AddressType address, DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus WriteArray(uint8 device, AddressType address, DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus WriteArray(uint8 device, AddressType address, const DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
@@ -233,12 +258,20 @@ public:
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus ReadArray(uint8 device, AddressType address, DataType* buffer, uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ReadByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
 
 	template <typename DataType, typename AddressType>
 	inline Result<DataType> Read(uint8 device, AddressType address) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		DataType data;
 		return Result<DataType>::Capture(
 			ReadByteArray(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType)), data
@@ -253,18 +286,30 @@ public:
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus WriteAsync(uint8 device, AddressType address, DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
 
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus WriteArrayAsync(uint8 device, AddressType address, DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus WriteArrayAsync(uint8 device, AddressType address, const DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
@@ -272,12 +317,20 @@ public:
 
 	template <typename DataType, typename AddressType>
 	inline ResultStatus ReadArrayAsync(uint8 device, AddressType address, DataType* buffer, uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ReadByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
 
 
 	template <typename DataType, typename AddressType>
 	inline Result<DataType> ReadAsync(uint8 device, AddressType address) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		DataType data;
 		return Result<DataType>::Capture(
 			ReadByteArrayAsync(device, address, sizeof(AddressType), reinterpret_cast<uint8*>(&data), sizeof(DataType)), data

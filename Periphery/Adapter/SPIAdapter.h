@@ -101,6 +101,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus Write(DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		auto status = WriteByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 		ChipSelect(false);
@@ -113,6 +117,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteArray(DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		auto status = WriteByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 		ChipSelect(false);
@@ -125,6 +133,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteArray<DataType>(const_cast<DataType*>(buffer), size);
 	}
 
@@ -136,6 +148,10 @@ public:
 	// receives only while it clocks. A device that watches MOSI while it answers needs that level.
 	template <typename DataType>
 	inline Result<DataType> Read(uint32 size = 1) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		DataType data;
 		ChipSelect(true);
 		auto status = ReadByteArray(reinterpret_cast<uint8*>(&data), sizeof(DataType) * size);
@@ -150,6 +166,10 @@ public:
 	// A read clocks 0xFF on MOSI for every received byte, as Read does.
 	template <typename DataType>
 	inline ResultStatus ReadArray(DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		auto status = ReadByteArray(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 		ChipSelect(false);
@@ -162,6 +182,10 @@ public:
 
 	template <typename DataType>
 	inline Result<DataType> WriteRead(DataType data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		DataType outData;
 		ChipSelect(true);
 		auto status = WriteReadByteArray(reinterpret_cast<uint8*>(&data), reinterpret_cast<uint8*>(&outData), sizeof(DataType));
@@ -175,6 +199,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteReadArray(DataType *txBuffer, DataType *rxBuffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		auto status = WriteReadByteArray(reinterpret_cast<uint8*>(txBuffer), reinterpret_cast<uint8*>(rxBuffer), sizeof(DataType) * size);
 		ChipSelect(false);
@@ -193,6 +221,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteAsync(DataType &data) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		return WriteByteArrayAsync(reinterpret_cast<uint8*>(&data), sizeof(DataType));
 	}
@@ -203,6 +235,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteArrayAsync(DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		return WriteByteArrayAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
@@ -213,6 +249,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteArrayAsync(const DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return WriteArrayAsync<DataType>(const_cast<DataType*>(buffer), size);
 	}
 
@@ -222,6 +262,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus ReadAsync(DataType* buffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType));
 	}
@@ -232,6 +276,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus ReadArrayAsync(DataType* buffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		return ReadByteArrayAsync(reinterpret_cast<uint8*>(buffer), sizeof(DataType) * size);
 	}
@@ -242,6 +290,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteReadAsync(DataType *txBuffer, DataType *rxBuffer) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		return WriteReadByteArrayAsync(reinterpret_cast<uint8*>(txBuffer), reinterpret_cast<uint8*>(rxBuffer), sizeof(DataType));
 	}
@@ -252,6 +304,10 @@ public:
 
 	template <typename DataType>
 	inline ResultStatus WriteReadArrayAsync(DataType *txBuffer, DataType *rxBuffer, uint32 size) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ChipSelect(true);
 		return WriteReadByteArrayAsync(reinterpret_cast<uint8*>(txBuffer), reinterpret_cast<uint8*>(rxBuffer), sizeof(DataType) * size);
 	}
@@ -273,6 +329,10 @@ public:
 	// transfers than the port can queue. The caller must keep the buffer unchanged until WaitWriteBytes reports ok.
 	// Ports without this capability return notSupported, and the caller falls back to the synchronous write.
 	virtual ResultStatus BeginWriteBytes(const uint8 *, uint32) {
+			if(peripheryState == PeripheryState::deinitialized) {
+				return ResultStatus::noInit;
+			}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -281,6 +341,10 @@ public:
 	// none was started), timeout when it is still running. A timeout of 0 only polls. Ports without asynchronous writes
 	// return notSupported.
 	virtual ResultStatus WaitWriteBytes(uint32) {
+			if(peripheryState == PeripheryState::deinitialized) {
+				return ResultStatus::noInit;
+			}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -288,6 +352,10 @@ public:
 	// Checks that a buffer can be used for transfers on this port (for example, that a DMA engine can read it). Returns
 	// ok when it can, and invalidParameter when it cannot. Ports without such a restriction accept every buffer.
 	virtual ResultStatus CheckDmaBuffer(const uint8 *, uint32) {
+			if(peripheryState == PeripheryState::deinitialized) {
+				return ResultStatus::noInit;
+			}
+
 		return ResultStatus::ok;
 	}
 
@@ -335,6 +403,8 @@ public:
 			return initStatus;
 		}
 
+		peripheryState = PeripheryState::initialized;
+
 		clockHz = prescaler;
 
 		if(parameters.chipSelectPin == nullptr) {
@@ -368,6 +438,10 @@ public:
 	// Sets the fastest clock the port reaches at or below maxSpeedHz, with the other parameters unchanged, and returns the clock it
 	// set. The port may set a clock above maxSpeedHz when it reaches no lower one; the caller compares the two.
 	virtual Result<uint32> SetClock(uint32 maxSpeedHz) {
+			if(peripheryState == PeripheryState::deinitialized) {
+				return ResultStatus::noInit;
+			}
+
 		Parameters next = parameters;
 		next.maxSpeedHz = maxSpeedHz;
 		return SetParameters(next);
@@ -380,6 +454,10 @@ public:
 
 
 	virtual ResultStatus SetContinuousAsyncTxMode(bool mode) {
+			if(peripheryState == PeripheryState::deinitialized) {
+				return ResultStatus::noInit;
+			}
+
 		auto status = mode ? StartContinuousAsyncTxMode() : StopContinuousAsyncTxMode();
 		if(status == ResultStatus::ok) {
 			continuousAsyncTxMode = mode;
@@ -389,6 +467,10 @@ public:
 
 
 	virtual ResultStatus SetContinuousAsyncRxMode(bool mode) {
+			if(peripheryState == PeripheryState::deinitialized) {
+				return ResultStatus::noInit;
+			}
+
 		auto status = mode ? StartContinuousAsyncRxMode() : StopContinuousAsyncRxMode();
 		if(status == ResultStatus::ok) {
 			continuousAsyncRxMode = mode;
