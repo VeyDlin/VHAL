@@ -342,7 +342,7 @@ The port is checked by compile only, with the call list in the harness check `Ch
 BLEAdapterESP();
 ```
 
-The copy constructor and copy assignment are deleted. The destructor clears the instance that the NimBLE callbacks use.
+The copy constructor and copy assignment are deleted. The destructor calls `Deinitialization()` for an initialized adapter, then clears the instance that the NimBLE callbacks use.
 
 ### SetParameters
 
@@ -357,6 +357,28 @@ The copy constructor and copy assignment are deleted. The destructor clears the 
 7. The NimBLE host task starts. The call waits up to 5000 ms for the host to sync with the controller, and returns `timeout` if it does not.
 8. The own address type is chosen with `ble_hs_id_infer_auto()`. Advertising, scanning and `GetAddress()` use it.
 9. The radio is marked as started, and `afterPeripheryInitialization` runs, if set.
+
+A step that fails after `nimble_port_init()` releases the stack again, with the same release as `Deinitialization()`. The call returns the error of the failed step, and no deinitialization hook runs. A retry then starts clean. See [Deinitialization](#deinitialization).
+
+### Deinitialization
+
+`Deinitialization()` turns the radio off. It is the way to stop the stack, because `Stop()` is not supported:
+
+1. `beforePeripheryDeinitialization` runs, if set. A non-`ok` result is returned and nothing else is done.
+2. If the radio was started, `nimble_port_stop()` stops the NimBLE host. A failure returns its error, and nothing else changes.
+3. The adapter waits for the host task to leave `nimble_port_run()`, for up to 1000 ms. The task sets a flag as it leaves. A task that does not leave in time makes the call return `timeout`, and nothing is deinitialized.
+4. `nimble_port_deinit()` deinitializes the NimBLE host and the controller. A failure returns `error`.
+5. The subscriptions, the scan callback and the host sync flag are cleared. The state becomes `deinitialized`, and `afterPeripheryDeinitialization` runs.
+
+After a successful call, every operation that returns a status returns `noInit` until the next successful `SetParameters()`. `AddService()` returns `noInit` as well. `Stop()` keeps returning `notSupported`.
+
+The stop and the wait come before the deinitialization, because `nimble_port_stop()` waits for the host task to service the stop event, and the controller must not go down under a host task that is still running. The ESP-IDF memory-release example calls `nimble_port_deinit()` right after `nimble_port_stop()` without waiting for the task. This port adds the wait.
+
+The adapter releases the stack when a start fails after `nimble_port_init()`. If the host task was created, it is stopped and waited for first. If the failure came before the task existed, only `nimble_port_deinit()` runs.
+
+Classic Bluetooth memory: on the original ESP32, `nimble_port_init()` releases the classic-Bluetooth controller memory on every call, and ignores the result. ESP-IDF documents that this release cannot be reversed. The memory therefore stays released for good from the first start, and no later restart gets it back.
+
+Restart: a `SetParameters()` after `Deinitialization()` follows the same ESP-IDF sequence as the first start. It is not yet checked on hardware (#121).
 
 ### ESP-IDF Components
 
@@ -390,6 +412,7 @@ The compile-only check's `sdkconfig.defaults` also sets the controller to BLE on
 | Scan window | Not `0`, and not above the interval | `StartScan()`, `invalidParameter` |
 | Device name in advertising | Not above 255 bytes | `StartAdvertising()`, `invalidParameter` |
 | Host sync | 5000 ms | `SetParameters()`, `timeout` |
+| Host task exit after stop | 1000 ms | `Deinitialization()`, `timeout` |
 | Subscriptions | `maxSubscriptions` `16`, one per connection and value handle | Not reported: a subscription beyond the table is not reached by `Notify()`, see [Behaviour](#behaviour) |
 | Notification value | `512` bytes, `BLE_ATT_ATTR_MAX_LEN` | `Notify()`, `outOfRange` |
 
@@ -457,11 +480,15 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 | | `error` | `esp_ble_tx_power_set()` failed |
 | `Stop()` | `notSupported` | Always |
 | `Process()` | None | Does nothing |
+| `Deinitialization()` | Hook status | `beforePeripheryDeinitialization` returns a non-`ok` status |
+| | `timeout` | The host task did not leave `nimble_port_run()` within 1000 ms. Nothing is deinitialized |
+| | `error` | `nimble_port_stop()` or `nimble_port_deinit()` failed |
+| | `ok` | The radio is off, or it was never started |
 
 ### Behaviour
 
-- `Stop()` is not supported. The host is not restarted, because that would also mean rebuilding the GATT table. The restart path has not been verified on this port.
-- After a failed start, the radio is left initialized and is not retried by the adapter.
+- `Stop()` is not supported. `Deinitialization()` stops the radio, see [Deinitialization](#deinitialization). The restart path follows the ESP-IDF sequence and is not yet checked on hardware (#121).
+- After a failed start, the stack is released, and `SetParameters()` can be called again.
 - The NimBLE tables point at the application's `Service` and `Characteristic` objects. They are built once, before the host starts, so those objects must outlive the radio.
 - All callbacks run in the NimBLE host task. `onEvent`, `onPasskeyDisplay`, the characteristic callbacks and the scan callback are called from there.
 - `SetParameters()` on a started radio returns `busy` and changes nothing: `GetParameters()` keeps reporting the parameters the radio uses, and `beforePeripheryInitialization` does not run.
@@ -484,7 +511,7 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 
 - No central role: the adapter does not connect to other devices.
 - No GATT client.
-- `Stop()` is not supported, so the GATT table cannot be changed after the first start.
+- `Stop()` is not supported. Use `Deinitialization()` to stop the radio. The GATT table cannot be changed while the radio runs.
 - Only the passkey display pairing action is handled.
 - The adapter does not restart advertising after a disconnect.
 - Only one scan at a time.
