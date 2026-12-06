@@ -157,6 +157,10 @@ void I2C1_IRQHandler() {
 }
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` ends a running asynchronous transfer with a STOP, disables the event, error and buffer interrupts (`I2C_CR2` bits 6 to 8), and clears the peripheral enable (`I2C_CR1` bit 0). The device header names no reset bit for the block, so no reset is written. The clock gate (`APB_CLKEN` bits 4 and 5) stays on, because the BSP owns the clock, and the speed field, the own address and the stored parameters are kept. A failing before-hook changes nothing. After a successful call, the operations that return a status, `CheckDevice()` and `Scan()` among them, return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## BSP Configuration Example
 
 ```cpp
