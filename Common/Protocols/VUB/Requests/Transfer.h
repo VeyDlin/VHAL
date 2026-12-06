@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
+#include <Protocols/VUB/Requests/Wire.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -8,6 +9,27 @@
 
 
 namespace VUB {
+
+
+// The direction of a transfer engine, a template parameter. A download is sent by the responder, and its engines use the download kinds
+// (START, ASK and PART). An upload is sent by the requester, and its engines use the upload kinds (the START tail of the request, UPLOAD ASK
+// and UPLOAD PART). An engine has one direction, so a layer pays only for the directions its Plan has.
+enum class TransferDirection : uint8 {
+	download,
+	upload
+};
+
+
+// The kind of the ASK of a direction: the download's ASK, or the UPLOAD ASK, which has the same layout.
+constexpr uint8 AskKindOf(TransferDirection direction) {
+	return direction == TransferDirection::download ? RequestWire::KindAsk : RequestWire::KindUploadAsk;
+}
+
+
+// The kind of the PART of a direction: the download's PART, or the UPLOAD PART, which has the same layout.
+constexpr uint8 PartKindOf(TransferDirection direction) {
+	return direction == TransferDirection::download ? RequestWire::KindPart : RequestWire::KindUploadPart;
+}
 
 
 // The data a download sends. Size is its length in bytes. Tag changes whenever the data changes, and a receiver that resumes compares it.

@@ -222,7 +222,7 @@ private:
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	static constexpr bool slotted = Plan::replySlots > 0;
-	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, TransferSender<Plan>>;	using RefusalOf = Refusal<PeerArg>;
+	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, TransferSender<Plan, TransferDirection::download>>;	using RefusalOf = Refusal<PeerArg>;
 	std::array<Slot, ticketCount> tickets{};
 	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<RefusalOf, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
 	static constexpr bool builtIns = Plan::answerPing || Plan::answerHealth;
@@ -1284,15 +1284,15 @@ public:
 				return ResultStatus::ok;
 			}
 
-			typename TransferSender<Plan>::AskOutcome outcome = TransferSender<Plan>::AskOutcome::ignored;
+			typename TransferSender<Plan, TransferDirection::download>::AskOutcome outcome = TransferSender<Plan, TransferDirection::download>::AskOutcome::ignored;
 			ResultStatus status = slot->transfer.TakeAsk(packet, outcome);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			if (outcome == TransferSender<Plan>::AskOutcome::done) {
+			if (outcome == TransferSender<Plan, TransferDirection::download>::AskOutcome::done) {
 				QueueFinal(static_cast<uint8>(slot - tickets.data()), slot->generation, slot->number, slot->transfer.status, std::span<const uint8>());
-			} else if (outcome == TransferSender<Plan>::AskOutcome::queued) {
+			} else if (outcome == TransferSender<Plan, TransferDirection::download>::AskOutcome::queued) {
 				slot->rearm = true;
 			}
 
