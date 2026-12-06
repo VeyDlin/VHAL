@@ -199,6 +199,11 @@ inline esp_err_t esp_wifi_deinit(void) {
 
 
 inline esp_err_t esp_wifi_start(void) {
+	EspStubLog("esp_wifi_start");
+	if (EspStubFails("esp_wifi_start")) {
+		return ESP_FAIL;
+	}
+
 	if (!wifiStubDriver.initialized) {
 		return ESP_ERR_WIFI_NOT_INIT;
 	}
@@ -300,6 +305,10 @@ inline esp_err_t esp_wifi_get_mac(wifi_interface_t ifx, uint8_t mac[6]) {
 
 inline esp_err_t esp_wifi_set_ps(wifi_ps_type_t type) {
 	(void)type;
+	if (EspStubFails("esp_wifi_set_ps")) {
+		return ESP_FAIL;
+	}
+
 	return ESP_OK;
 }
 

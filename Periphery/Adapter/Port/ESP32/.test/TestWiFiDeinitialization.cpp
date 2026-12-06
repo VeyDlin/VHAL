@@ -321,19 +321,19 @@ void TestBeforeHookFailureChangesNothing() {
 }
 
 
-// R7: the station handler is registered once. A retry after the access-point handler failed registers only the handler that is
-// missing, so no event runs twice.
-void TestRetryDoesNotRegisterAHandlerTwice() {
+// The failed start rolls its handler back, so the retry registers the station handler again and it is the only one: no event
+// runs twice.
+void TestRetryAfterRollbackRegistersEachHandlerOnce() {
 	ResetStub();
 	WiFiProbe wifi;
 	espStubFailCall = "esp_event_handler_instance_register:IP_EVENT";
 
 	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::error);
-	WIFI_TRUE(CountHandlers(WIFI_EVENT) == 1);
+	WIFI_TRUE(CountHandlers(WIFI_EVENT) == 0);
 	WIFI_TRUE(CountHandlers(IP_EVENT) == 0);
 
 	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::ok);
-	WIFI_TRUE(CountCalls("esp_event_handler_instance_register:WIFI_EVENT") == 1);
+	WIFI_TRUE(CountCalls("esp_event_handler_instance_register:WIFI_EVENT") == 2);
 	WIFI_TRUE(CountHandlers(WIFI_EVENT) == 1);
 	WIFI_TRUE(CountHandlers(IP_EVENT) == 1);
 
@@ -344,6 +344,103 @@ void TestRetryDoesNotRegisterAHandlerTwice() {
 	};
 	EspEventFire(WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, nullptr);
 	WIFI_TRUE(eventCount == 1);
+}
+
+
+// Hooks of a start that fails: the start's own after-hook and both deinitialization hooks must not run.
+void SetUpRollbackHooks(WiFiProbe& wifi) {
+	wifi.afterPeripheryInitialization = []() -> ResultStatus {
+		hookLog.push_back("init:after");
+		return ResultStatus::ok;
+	};
+	wifi.beforePeripheryDeinitialization = []() -> ResultStatus {
+		hookLog.push_back("deinit:before");
+		return ResultStatus::ok;
+	};
+	wifi.afterPeripheryDeinitialization = []() -> ResultStatus {
+		hookLog.push_back("deinit:after");
+		return ResultStatus::ok;
+	};
+}
+
+
+// A failed registration of the access-point handler rolls the start back: the driver is deinitialized, both netifs are destroyed,
+// the station handler is unregistered, and no hook of the start or of the deinitialization runs. A retry then starts clean.
+void TestFailedRegistrationRollsBack() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpRollbackHooks(wifi);
+	espStubFailCall = "esp_event_handler_instance_register:IP_EVENT";
+
+	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::error);
+	WIFI_TRUE(CallsAre({
+		"esp_event_handler_instance_register:WIFI_EVENT",
+		"esp_event_handler_instance_register:IP_EVENT",
+		"esp_wifi_deinit",
+		"esp_event_handler_instance_unregister:WIFI_EVENT",
+		"esp_netif_destroy_default_wifi:1",
+		"esp_netif_destroy_default_wifi:2",
+	}));
+	WIFI_TRUE(espEventHandlers.empty());
+	WIFI_TRUE(espNetifLiveCount == 0);
+	WIFI_TRUE(!wifiStubDriver.initialized);
+	WIFI_TRUE(!wifiStubDriver.started);
+	WIFI_TRUE(!wifi.DriverInitialized());
+	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::notInitialized);
+	WIFI_TRUE(hookLog.empty());
+
+	espStubCallLog.clear();
+	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::ok);
+	WIFI_TRUE(wifiStubDriver.started);
+	WIFI_TRUE(espEventHandlers.size() == 2);
+	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
+}
+
+
+// A failed esp_wifi_start rolls the start back the same way: the driver, both handlers and both netifs are released.
+void TestFailedStartRollsBack() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpRollbackHooks(wifi);
+	espStubFailCall = "esp_wifi_start";
+
+	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::error);
+	WIFI_TRUE(CallsAre({
+		"esp_event_handler_instance_register:WIFI_EVENT",
+		"esp_event_handler_instance_register:IP_EVENT",
+		"esp_wifi_start",
+		"esp_wifi_deinit",
+		"esp_event_handler_instance_unregister:WIFI_EVENT",
+		"esp_event_handler_instance_unregister:IP_EVENT",
+		"esp_netif_destroy_default_wifi:1",
+		"esp_netif_destroy_default_wifi:2",
+	}));
+	WIFI_TRUE(espEventHandlers.empty());
+	WIFI_TRUE(espNetifLiveCount == 0);
+	WIFI_TRUE(!wifiStubDriver.initialized);
+	WIFI_TRUE(hookLog.empty());
+
+	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::ok);
+	WIFI_TRUE(wifiStubDriver.started);
+	WIFI_TRUE(espEventHandlers.size() == 2);
+	WIFI_TRUE(espNetifLiveCount == 2);
+}
+
+
+// A failing step of a second SetParameters() on a running driver keeps the driver: this call did not create it.
+void TestFailedRestartKeepsARunningDriver() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpInitialized(wifi);
+	espStubFailCall = "esp_wifi_set_ps";
+
+	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::error);
+	WIFI_TRUE(wifiStubDriver.initialized);
+	WIFI_TRUE(wifiStubDriver.started);
+	WIFI_TRUE(espEventHandlers.size() == 2);
+	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
 }
 
 
@@ -396,7 +493,10 @@ int main() {
 	TestHandlersDoNotRunAfterDeinitialization();
 	TestHooksRunInOrder();
 	TestBeforeHookFailureChangesNothing();
-	TestRetryDoesNotRegisterAHandlerTwice();
+	TestRetryAfterRollbackRegistersEachHandlerOnce();
+	TestFailedRegistrationRollsBack();
+	TestFailedStartRollsBack();
+	TestFailedRestartKeepsARunningDriver();
 	TestDestructorTearsDownAnInitializedAdapter();
 
 	if (failureCount != 0) {

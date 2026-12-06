@@ -355,6 +355,49 @@ public:
 			return status;
 		}
 
+		status = ReleaseDriver();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		lastDisconnectReason = DisconnectReason::None;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		ResultStatus status = BeforeInitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// A call on a running driver keeps the driver on when it fails, because this call did not create it.
+		bool createdDriver = !driverInitialized;
+
+		status = InitDriver();
+		if (status == ResultStatus::ok) {
+			status = StartRadio();
+		}
+
+		if (status != ResultStatus::ok) {
+			if (createdDriver) {
+				RollBack();
+			}
+
+			return status;
+		}
+
+		return AfterInitialization();
+	}
+
+
+private:
+	// Stops the radio, deinitializes the driver, unregisters the two handlers and destroys the netifs this adapter created. The
+	// order is the one of the ESP-IDF example that stops Wi-Fi (examples/common_components/protocol_examples_common/wifi_connect.c,
+	// example_wifi_stop). A failing step returns its error with the handlers, the netifs and the driver still held.
+	ResultStatus ReleaseDriver() {
 		if (state != State::Stopped) {
 			if (esp_wifi_stop() != ESP_OK) {
 				return ResultStatus::error;
@@ -391,24 +434,18 @@ public:
 		}
 
 		driverInitialized = false;
-		lastDisconnectReason = DisconnectReason::None;
-		peripheryState = PeripheryState::deinitialized;
-		return AfterDeinitialization();
+		return ResultStatus::ok;
 	}
 
 
-protected:
-	ResultStatus Initialization() override {
-		ResultStatus status = BeforeInitialization();
-		if (status != ResultStatus::ok) {
-			return status;
-		}
+	// Undoes a failed start. Its caller returns the start's own status, so the status of the release is not reported.
+	void RollBack() {
+		ReleaseDriver();
+	}
 
-		status = InitDriver();
-		if (status != ResultStatus::ok) {
-			return status;
-		}
 
+	// Starts the radio on the driver that InitDriver() prepared.
+	ResultStatus StartRadio() {
 		if (parameters.hostname != nullptr && esp_netif_set_hostname(stationNetif, parameters.hostname) != ESP_OK) {
 			return ResultStatus::invalidParameter;
 		}
@@ -430,13 +467,13 @@ protected:
 			return ResultStatus::error;
 		}
 
-		return AfterInitialization();
+		return ResultStatus::ok;
 	}
 
 
-private:
 	// Runs once. Everything here is shared with other ESP-IDF users of the network stack, so "already done" is not
-	// an error.
+	// an error. The driver is marked as created as soon as esp_wifi_init() succeeds, so that ReleaseDriver() deinitializes it
+	// if a later step fails.
 	ResultStatus InitDriver() {
 		if (driverInitialized) {
 			return ResultStatus::ok;
@@ -474,6 +511,8 @@ private:
 			return ResultStatus::error;
 		}
 
+		driverInitialized = true;
+
 		if (esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK) {
 			return ResultStatus::error;
 		}
@@ -487,7 +526,6 @@ private:
 			return ResultStatus::error;
 		}
 
-		driverInitialized = true;
 		return ResultStatus::ok;
 	}
 
