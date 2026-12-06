@@ -24,6 +24,12 @@ The adapter does not enable the peripheral clock, select the kernel clock or set
 - `SetParameters()` returns `ResultStatus::notSupported` when no prescaler meets every condition.
 - The G0 host tests check the rule with the timing spec of their own folder (`G0/.test/shim/I2CV2TimingSpec.h`).
 
+## Deinitialization
+
+`Deinitialization()` ends every transfer and the slave listen first, with the transfer interrupts disabled. It then resets the peripheral through its own RCC reset bit (`LL_I2C_DeInit`), which returns the I2C registers to their reset values. The clock, the pins and the NVIC line are left to the BSP's `afterPeripheryDeinitialization`. No other I2C instance is touched.
+
+The timing and the parameters are kept, so `SetParameters()` restores the configuration. Its operations that return a status return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
+
 ## Not Supported
 
 - `CheckDeviceAsync` and `ScanAsync` return `ResultStatus::notSupported`. The blocking `CheckDevice` and `Scan` are supported.

@@ -57,12 +57,52 @@ void TestStartWritesStartKeyThenReload() {
 }
 
 
+// The state is readable by a derived class only: the test reads it through this probe.
+class IwdgStateProbe: public IWDGAdapterG4 {
+public:
+	IwdgStateProbe(IWDG_TypeDef *iwdg, uint32 busClockHz): IWDGAdapterG4(iwdg, busClockHz) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+};
+
+
+// The IWDG cannot be stopped once it runs, so Deinitialization() returns notSupported. It calls no hook, writes no register, and
+// leaves the state as SetParameters() set it.
+void TestDeinitializationIsNotSupportedAndChangesNothing() {
+	IWDG_TypeDef regs{};
+	IwdgStateProbe iwdg(&regs, 32000);
+	int hookCount = 0;
+	iwdg.beforePeripheryDeinitialization = [&hookCount]() -> ResultStatus {
+		hookCount++;
+		return ResultStatus::ok;
+	};
+	iwdg.afterPeripheryDeinitialization = [&hookCount]() -> ResultStatus {
+		hookCount++;
+		return ResultStatus::ok;
+	};
+	EXPECT(iwdg.SetParameters({}) == ResultStatus::ok);
+	simKeyWrites.clear();
+	uint32 prescalerBefore = regs.PR;
+	uint32 reloadBefore = regs.RLR;
+
+	EXPECT(iwdg.Deinitialization() == ResultStatus::notSupported);
+	EXPECT_EQ(hookCount, 0);
+	EXPECT(simKeyWrites.empty());
+	EXPECT_EQ(regs.PR, prescalerBefore);
+	EXPECT_EQ(regs.RLR, reloadBefore);
+	EXPECT(iwdg.State() == IAdapter::PeripheryState::initialized);
+}
+
+
 }
 
 
 int main() {
 	TestDefaultDeadlineIs512Ms();
 	TestStartWritesStartKeyThenReload();
+	TestDeinitializationIsNotSupportedAndChangesNothing();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestIwdgAdapterG4: %d check(s) failed\n", failureCount);

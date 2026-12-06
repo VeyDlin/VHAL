@@ -488,7 +488,7 @@ private:
 	}
 
 
-	// MSIZE takes the memory alignment code, which is a different field value from PSIZE's (RM0008 13.4.1, MSIZE at bit 10).
+	// MSIZE takes the memory alignment code, which is a different field value from PSIZE's (RM0008 13.4.3, MSIZE at bit 10).
 	uint32 CastMemoryDataWidth() const {
 		switch (parameters.dataWidth) {
 			case DataWidth::B8:  return LL_DMA_MDATAALIGN_BYTE;

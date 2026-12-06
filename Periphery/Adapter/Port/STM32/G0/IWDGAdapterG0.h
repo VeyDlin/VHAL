@@ -42,6 +42,13 @@ public:
 	}
 
 
+	// The G0 watchdog cannot be stopped once it is started: the hardware keeps counting until a reset. The call therefore
+	// returns notSupported, calls no hook and leaves the state as it was.
+	virtual ResultStatus Deinitialization() override {
+		return ResultStatus::notSupported;
+	}
+
+
 
 
 

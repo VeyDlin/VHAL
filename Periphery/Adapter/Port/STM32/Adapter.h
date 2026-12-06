@@ -59,6 +59,10 @@
 		#include <Adapter/Port/STM32/F1/USBDeviceAdapterF1.h>
 	#endif
 
+	#ifdef VHAL_STM32_F1_FLASH
+		#include <Adapter/Port/STM32/F1/FLASHAdapterF1.h>
+	#endif
+
 
 // ==================== STM32F4 ====================
 #elif defined(VHAL_STM32_F4)

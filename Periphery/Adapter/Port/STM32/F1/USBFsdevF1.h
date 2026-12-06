@@ -1026,7 +1026,7 @@ protected:
 
 
 	// The EPnR value the adapter works from. The DTOG and CTR bits are read as they are. The STAT bits of a double-buffered
-	// endpoint come from the software copies: RM0008 section 23.4 (double-buffered endpoints) masks the STAT read as NAK during a buffer conflict, and a conflict is
+	// endpoint come from the software copies: RM0008 section 23.4.3 (double-buffered endpoints) masks the STAT read as NAK during a buffer conflict, and a conflict is
 	// normal here (DTOG_TX equal to SW_BUF after every packet), so a read-back STAT is not the status the controller holds.
 	// A single-buffered endpoint has no such masking, and its STAT is read.
 	uint16 KnownEpr(uint8 number) const {

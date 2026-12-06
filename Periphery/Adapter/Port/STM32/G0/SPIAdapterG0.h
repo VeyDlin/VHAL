@@ -61,10 +61,20 @@ public:
 	SPIAdapterG0() = default;
 	SPIAdapterG0(SPI_TypeDef *spi, uint32 busClockHz = 0): SPIAdapter(spi, busClockHz) { }
 
+	~SPIAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
 
 	// Frame size of the next configuration. Parameters has no field for it, so the port carries it. When the adapter is
 	// already initialized the instance is reconfigured at once, which needs an idle bus.
 	ResultStatus SetDataWidth(DataWidthOption width) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(txState != ResultStatus::ready || rxState != ResultStatus::ready || continuousRx) {
 			return ResultStatus::busy;
 		}
@@ -83,6 +93,26 @@ public:
 		ErrorInterrupt();
 		ReceiveInterrupt();
 		TransmitInterrupt();
+	}
+
+
+	// Turns the SPI off. Its transfers are aborted first, then LL_SPI_DeInit resets this SPI alone through its own RCC reset bit.
+	// The other SPIs are not touched.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAllTransfers();
+
+		if(LL_SPI_DeInit(spiHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		isInitialized = false;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -274,6 +304,10 @@ protected:
 	// Continuous receive has no transmit side of its own, so the frames come from whoever clocks the bus. A master would
 	// have to clock the bus itself, which this port does not do, so it is refused instead of leaving the instance locked.
 	virtual ResultStatus StartContinuousAsyncRxMode() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!SupportsRx()) {
 			return ResultStatus::notSupported;
 		}
@@ -303,6 +337,10 @@ protected:
 
 
 	virtual ResultStatus StopContinuousAsyncRxMode() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!continuousRx) {
 			return ResultStatus::ok;
 		}

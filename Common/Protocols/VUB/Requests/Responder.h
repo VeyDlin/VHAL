@@ -6,6 +6,7 @@
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/Concurrent.h>
 #include <Protocols/VUB/Requests/Handlers.h>
+#include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Ticket.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
@@ -142,28 +143,11 @@ struct TicketArrival {
 };
 
 
-// The state of a download on a ticket. A ticket whose source is set is sending: it stays open, so its deadline, its cancel and its final work
-// as they do for a request. The part size and width are set when the START is sent, and until then no ASK is taken. Asks holds the ranges
-// the receiver asked for, queued in order, and queued counts them. A failure is the code of an error final that the next Process sends.
-template<std::size_t Asks>
-struct TransferSlot {
-	ISource* source = nullptr;
-	uint32 size = 0;
-	uint32 partBytes = 0;
-	uint8 width = 0;
-	uint8 status = 0;
-	uint8 failure = 0;
-	uint8 queued = 0;
-	bool startPending = false;
-	std::array<RequestWire::PartRange, Asks> asks{};
-};
-
-
 // One request on the responder side. The bytes hold the request body, or the final packet once the final is made. The interim part is a
 // member only when the set has interim commands, and the cancel part only when the responder answers cancels. The peer is NoPeer in a
 // chain without an address block; the no-acknowledgement mark exists only on an addressed chain, and the arrival time only when the layer
 // spreads its replies over slots.
-template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT, bool Addressed, bool Slotted, bool Downloads, std::size_t Asks>
+template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT, bool Addressed, bool Slotted, bool Downloads, typename Sender>
 struct TicketSlot {
 	std::array<uint8, Bytes> bytes{};
 	[[no_unique_address]] std::conditional_t<Interim, TicketInterim, NoStorage> interim{};
@@ -180,7 +164,9 @@ struct TicketSlot {
 	[[no_unique_address]] PeerT peer{};
 	[[no_unique_address]] std::conditional_t<Addressed, TicketNoAck, NoStorage> noAck{};
 	[[no_unique_address]] std::conditional_t<Slotted, TicketArrival, NoStorage> arrival{};
-	[[no_unique_address]] std::conditional_t<Downloads, TransferSlot<Asks>, NoStorage> transfer{};
+	// The download of a ticket: a ticket whose source is set is sending, and it stays open, so its deadline, its cancel and its final work as
+	// they do for a request.
+	[[no_unique_address]] std::conditional_t<Downloads, Sender, NoStorage> transfer{};
 };
 
 
@@ -236,8 +222,7 @@ private:
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	static constexpr bool slotted = Plan::replySlots > 0;
-	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, Plan::askCount>;
-	using RefusalOf = Refusal<PeerArg>;
+	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, TransferSender<Plan>>;	using RefusalOf = Refusal<PeerArg>;
 	std::array<Slot, ticketCount> tickets{};
 	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<RefusalOf, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
 	static constexpr bool builtIns = Plan::answerPing || Plan::answerHealth;
@@ -1237,8 +1222,7 @@ private:
 	// Ends the download of a ticket, if it has one: the source is released, so the sender holds nothing of it after its final.
 	static void ReleaseTransfer(Slot& slot) {
 		if constexpr (Plan::downloads) {
-			slot.transfer.source = nullptr;
-			slot.transfer.queued = 0;
+			slot.transfer.Release();
 		} else {
 			(void)slot;
 		}
@@ -1300,51 +1284,18 @@ public:
 				return ResultStatus::ok;
 			}
 
-			if (packet[9] > Plan::askCount) {
-				return ResultStatus::ok;
+			typename TransferSender<Plan>::AskOutcome outcome = TransferSender<Plan>::AskOutcome::ignored;
+			ResultStatus status = slot->transfer.TakeAsk(packet, outcome);
+			if (status != ResultStatus::ok) {
+				return status;
 			}
 
-			std::array<RequestWire::PartRange, Plan::askCount> ranges{};
-			RequestWire::AskFields ask{};
-			if (!RequestWire::DecodeAsk(packet, slot->transfer.width, ask, ranges)) {
-				return ResultStatus::invalidData;
-			}
-
-			if (slot->transfer.failure != 0) {
-				return ResultStatus::ok;
-			}
-
-			if (slot->transfer.source->Tag() != ask.dataTag) {
-				slot->transfer.failure = RequestWire::CodeDataChanged;
-				return ResultStatus::ok;
-			}
-
-			if ((ask.flags & RequestWire::AskDoneFlag) != 0) {
+			if (outcome == TransferSender<Plan>::AskOutcome::done) {
 				QueueFinal(static_cast<uint8>(slot - tickets.data()), slot->generation, slot->number, slot->transfer.status, std::span<const uint8>());
-				return ResultStatus::ok;
+			} else if (outcome == TransferSender<Plan>::AskOutcome::queued) {
+				slot->rearm = true;
 			}
 
-			if (slot->transfer.partBytes == 0) {
-				return ResultStatus::ok;
-			}
-
-			const uint32 parts = PartCount(slot->transfer.size, slot->transfer.partBytes);
-			for (std::size_t index = 0; index < ask.count; index++) {
-				if (ranges[index].first >= parts || ranges[index].length > parts - ranges[index].first) {
-					return ResultStatus::ok;
-				}
-			}
-
-			if (static_cast<std::size_t>(slot->transfer.queued) + ask.count > Plan::askCount) {
-				return ResultStatus::ok;
-			}
-
-			for (std::size_t index = 0; index < ask.count; index++) {
-				slot->transfer.asks[slot->transfer.queued] = ranges[index];
-				slot->transfer.queued++;
-			}
-
-			slot->rearm = true;
 			return ResultStatus::ok;
 		} else {
 			(void)peer;
@@ -1366,11 +1317,16 @@ public:
 				}
 
 				if (slot.transfer.startPending) {
-					return StartPacket(slot, out);
+					return slot.transfer.StartPacket(slot.number, slot.tag, out);
 				}
 
 				if (slot.transfer.queued > 0) {
-					return PartPacket(slot, meta, out);
+					Result<std::size_t> part = slot.transfer.PartPacket(slot.number, slot.tag, out);
+					if (part.IsOk()) {
+						meta.flags = static_cast<uint8>(meta.flags | Meta::NoAcknowledgeFlag);
+					}
+
+					return part;
 				}
 			}
 
@@ -1422,14 +1378,7 @@ private:
 			}
 
 			Slot& slot = tickets[index];
-			slot.transfer.source = source;
-			slot.transfer.size = source->Size();
-			slot.transfer.partBytes = 0;
-			slot.transfer.width = 0;
-			slot.transfer.status = finalStatus;
-			slot.transfer.failure = 0;
-			slot.transfer.queued = 0;
-			slot.transfer.startPending = true;
+			slot.transfer.Begin(*source, finalStatus);
 			slot.rearm = true;
 			return ResultStatus::ok;
 		} else {
@@ -1440,95 +1389,6 @@ private:
 			(void)finalStatus;
 			return ResultStatus::notSupported;
 		}
-	}
-
-
-	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called.
-	static uint32 PartCount(uint32 size, uint32 partBytes) {
-		return static_cast<uint32>((static_cast<uint64>(size) + partBytes - 1) / partBytes);
-	}
-
-
-	// The START of a download. Its part size is the configured one, or the room of the packet when none is configured. The width of the part
-	// number follows from the largest transfer and that part size. Returns the length of the packet; invalidParameter when out has no room.
-	Result<std::size_t> StartPacket(Slot& slot, std::span<uint8> out) {
-		constexpr std::size_t headerBytes = RequestWire::PartHeader + RequestWire::MaxPartWidth;
-		uint32 partBytes = Plan::partBytes;
-		if (partBytes == 0) {
-			if (out.size() <= headerBytes) {
-				return ResultStatus::invalidParameter;
-			}
-
-			partBytes = static_cast<uint32>(std::min<std::size_t>(out.size() - headerBytes, 0xFFFFu));
-		}
-
-		if (static_cast<std::size_t>(partBytes) + headerBytes > out.size()) {
-			return ResultStatus::invalidParameter;
-		}
-
-		const uint8 width = RequestWire::PartWidthFor(PartCount(Plan::maxTransferBytes, partBytes) - 1);
-		RequestWire::StartFields start{};
-		start.number = slot.number;
-		start.tag = slot.tag;
-		start.size = slot.transfer.size;
-		start.partBytes = static_cast<uint16>(partBytes);
-		start.width = width;
-		start.dataTag = slot.transfer.source->Tag();
-		std::size_t length = RequestWire::EncodeStart(start, out);
-		if (length == 0) {
-			return ResultStatus::invalidParameter;
-		}
-
-		slot.transfer.partBytes = partBytes;
-		slot.transfer.width = width;
-		slot.transfer.startPending = false;
-		return length;
-	}
-
-
-	// The part at the head of the queue, read from the source into the packet. A busy source keeps the range for the next call. Another read
-	// error ends the download at the next Process. The part is not acknowledged, so the packet carries NoAcknowledgeFlag.
-	Result<std::size_t> PartPacket(Slot& slot, Meta& meta, std::span<uint8> out) {
-		const std::size_t header = RequestWire::PartHeader + slot.transfer.width;
-		const uint32 first = slot.transfer.asks[0].first;
-		const uint64 offset = static_cast<uint64>(first) * slot.transfer.partBytes;
-		const uint32 bytes = static_cast<uint32>(std::min<uint64>(slot.transfer.partBytes, static_cast<uint64>(slot.transfer.size) - offset));
-		if (header + bytes > out.size()) {
-			return ResultStatus::invalidParameter;
-		}
-
-		ResultStatus read = slot.transfer.source->Read(static_cast<uint32>(offset), out.subspan(header, bytes));
-		if (read == ResultStatus::busy) {
-			return ResultStatus::noDataAvailable;
-		}
-
-		if (read != ResultStatus::ok) {
-			slot.transfer.failure = RequestWire::CodeInvalidData;
-			return ResultStatus::noDataAvailable;
-		}
-
-		RequestWire::PartFields part{};
-		part.number = slot.number;
-		part.tag = slot.tag;
-		part.index = first;
-		std::size_t length = RequestWire::EncodePart(part, out.subspan(header, bytes), slot.transfer.width, out);
-		if (length == 0) {
-			return ResultStatus::invalidParameter;
-		}
-
-		meta.flags = static_cast<uint8>(meta.flags | Meta::NoAcknowledgeFlag);
-		RequestWire::PartRange& head = slot.transfer.asks[0];
-		head.first++;
-		head.length--;
-		if (head.length == 0) {
-			for (std::size_t index = 1; index < slot.transfer.queued; index++) {
-				slot.transfer.asks[index - 1] = slot.transfer.asks[index];
-			}
-
-			slot.transfer.queued--;
-		}
-
-		return length;
 	}
 
 

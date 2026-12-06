@@ -58,7 +58,7 @@ Notes:
 | `IsClockEnabled()` | | The USB bus clock (`RCC->APB1ENR`, `USBEN`) is on |
 | `IsSharedSramInUse()` | | The bxCAN clock (`RCC->APB1ENR`, `CAN1EN`) is on. The packet memory is the same SRAM as the CAN mailboxes |
 
-The 512 bytes are read and written as 16-bit halfwords, but the CPU sees each halfword 4 bytes after the one before it (RM0008 section 23.2). The port writes the packet bytes through that stride, and the host register model of the tests does the same.
+The 512 bytes are read and written as 16-bit halfwords, but the CPU sees each halfword 4 bytes after the one before it. RM0008 section 23.3.1 gives the packet memory as 256 words of 16 bits, and the vendor's LL header gives the stride: `PMA_ACCESS` is 2 in `stm32f1xx_ll_usb.h`, so a packet-memory offset is doubled to get the CPU address. The port writes the packet bytes through that stride, and the host register model of the tests does the same.
 
 ## Initialization
 

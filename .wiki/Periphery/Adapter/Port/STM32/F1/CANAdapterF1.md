@@ -20,7 +20,7 @@ Reference: RM0008 section 24 (bxCAN), 24.4 (operating modes), 24.7 (functional d
 | `10` | PB8 | PB9 | not on the 36-pin package |
 | `11` | PD0 | PD1 | see the package of the part |
 
-  The RX pin is an input with pull-up. The TX pin is alternate function push-pull at 50 MHz (RM0008 section 9.1.11). The adapter writes neither AFIO nor GPIO.
+  The RX pin is an input with pull-up. The TX pin is alternate function push-pull (RM0008 section 9.1.11, Table 28), at 50 MHz as the BSP chooses. The adapter writes neither AFIO nor GPIO.
 - **NVIC.** Enable the four vectors of the controller and call `IrqHandler()` from each of them. The names depend on the part, because the F103 shares the CAN vectors with USB (RM0008 Table 63; the connectivity line is in Table 61):
 
 | Part | TX | RX0 | RX1 | SCE |

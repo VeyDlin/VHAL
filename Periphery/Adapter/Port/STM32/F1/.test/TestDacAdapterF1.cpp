@@ -146,7 +146,7 @@ void TestTriggerCodesMatchTable74() {
 
 
 // The F1 has no wave generation in the contract, so the adapter writes WAVE1 as off on every configuration, even when the
-// register held a noise or triangle wave before. RM0008 12.3.8 says TSEL may not change while the channel is enabled, so the
+// register held a noise or triangle wave before. RM0008 12.3.6 says TSEL may not change while the channel is enabled, so the
 // first configuration is the one that counts here.
 void TestWaveGenerationIsOff() {
 	ResetCase();

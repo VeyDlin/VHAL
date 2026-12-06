@@ -61,9 +61,20 @@ public:
 	SPIAdapterG4(SPI_TypeDef *spi, uint32 busClockHz = 0): SPIAdapter(spi, busClockHz) { }
 
 
+	virtual ~SPIAdapterG4() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	// Frame size of the next configuration. Parameters has no field for it, so the port carries it. When the adapter is
 	// already initialized the instance is reconfigured at once, which needs an idle bus.
 	ResultStatus SetDataWidth(DataWidthOption width) {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(txState != ResultStatus::ready || rxState != ResultStatus::ready || continuousRx) {
 			return ResultStatus::busy;
 		}
@@ -109,6 +120,29 @@ public:
 
 		return SPIAdapter::SetParameters(val);
 	}
+
+
+	// Aborts the transfers in flight, then resets the instance with LL_SPI_DeInit(), which resets its own clock domain only. The
+	// chip select pin is the caller's: the abort deasserts it, and the adapter leaves its mode as it was.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+
+		if(LL_SPI_DeInit(spiHandle) == ErrorStatus::ERROR) {
+			return ResultStatus::error;
+		}
+
+		isInitialized = false;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
 
 
 protected:

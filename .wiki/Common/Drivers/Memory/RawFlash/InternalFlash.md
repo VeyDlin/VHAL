@@ -1,6 +1,6 @@
 # InternalFlash
 
-`InternalFlash<AdapterType>` is the MCU's own flash as an `IRawFlash`, over one region of a port FLASH adapter (`FLASHAdapterF4`, `FLASHAdapterG0`, `FLASHAdapterG4`). A device with a file system or the DFU target reads and writes its program flash through the same contract as a NOR chip, without knowing the part.
+`InternalFlash<AdapterType>` is the MCU's own flash as an `IRawFlash`, over one region of a port FLASH adapter (`FLASHAdapterF1`, `FLASHAdapterF4`, `FLASHAdapterG0`, `FLASHAdapterG4`). A device with a file system or the DFU target reads and writes its program flash through the same contract as a NOR chip, without knowing the part.
 
 ## Region
 
@@ -22,8 +22,8 @@
 |-------|-------|
 | `capacity` | the region size |
 | `programSize`, `eraseSize` | the erase unit of the region (sector, or page on G0 and G4) |
-| `writeUnit` | `GetProgramUnitBytes()` of the adapter: on F4 it follows the supply (4 bytes at 2.7 to 3.6 V, 2 at 2.1 to 2.7 V, 1 at 1.7 to 2.1 V, RM0383 section 3.5.2 Table 6); 8 on G0 and G4 (one double word) |
-| `rewrite` | `clearBits` on F4 (a program ANDs into the old data); `once` on G0 and G4 (a unit that is not erased refuses a program, unless it is all zero) |
+| `writeUnit` | `GetProgramUnitBytes()` of the adapter: on F4 it follows the supply (4 bytes at 2.7 to 3.6 V, 2 at 2.1 to 2.7 V, 1 at 1.7 to 2.1 V, RM0383 section 3.5.2 Table 6); 2 on F1 (one half-word); 8 on G0 and G4 (one double word) |
+| `rewrite` | `clearBits` on F4 (a program ANDs into the old data); `once` on F1, G0 and G4 (a unit that is not erased refuses a program, unless it is all zero) |
 
 On F4 the supply is given in the adapter's parameters (`supplyMv`) before `Init`. `Init` keeps those parameters and changes only the region, so a missing or out-of-range supply makes `Init` return `invalidParameter`.
 
