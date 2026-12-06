@@ -55,7 +55,7 @@ A DMA is not attached on this port, so there is no DMA check to run.
 
 ## Deinitialization
 
-`Deinitialization()` stops the conversions, the injected group and the interrupts of this ADC through `AbortAll()`, then resets the instance with `LL_ADC_DeInit()`. That call resets this instance's registers only (RM0440 section 21.4.6 and the ADC register descriptions), and it disables the ADC first. The same call turns the instance's voltage regulator off and leaves the ADC in deep power-down, so the adapter does not call the regulator function itself.
+`Deinitialization()` stops the conversions, the injected group and the interrupts of this ADC through `AbortAll()`, then resets the instance with `LL_ADC_DeInit()`. That call resets this instance's registers only, and it disables the ADC first (see its body in the vendor's `stm32g4xx_ll_adc.c`). The same call turns the instance's voltage regulator off and leaves the ADC in deep power-down, so the adapter does not call the regulator function itself.
 
 - `beforePeripheryDeinitialization` runs first. A non-`ok` status is returned with nothing changed.
 - `LL_ADC_CommonDeInit()` is never called. The common registers (the prescaler, the temperature sensor and VREFINT enables, and the multimode settings) are shared with the other ADC instances, so they stay as the BSP or `Initialization()` left them.
