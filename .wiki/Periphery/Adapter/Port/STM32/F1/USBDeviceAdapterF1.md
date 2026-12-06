@@ -153,7 +153,7 @@ The F1 errata for suspend change the port's flow, so they are handled in the por
 
 ## Isochronous Endpoints
 
-The F1 port carries isochronous endpoints with the same register model as the G4 port (see [USBDeviceAdapterG4](../G4/USBDeviceAdapterG4.md#isochronous-endpoints)): `EP_TYPE` is `ISO`, `STAT` stays `VALID`, `SW_BUF` is never written, and each completion zeroes the count of the buffer it no longer selects. The packet memory is the 512-byte pool, so an isochronous endpoint of 196 bytes takes 392 or 448 bytes, and two of them do not fit beside the table. The shared budget rules of the host tests (`AdapterMemoryRules.h`) are written for the G4's 1024 bytes and are skipped on this port, so the F1 isochronous budget is not measured in the tests. This is a gap, not a result.
+The F1 port carries isochronous endpoints with the same register model as the G4 port (see [USBDeviceAdapterG4](../G4/USBDeviceAdapterG4.md#isochronous-endpoints)): `EP_TYPE` is `ISO`, `STAT` stays `VALID`, `SW_BUF` is never written, and each completion zeroes the count of the buffer it no longer selects. The packet memory is the 512-byte pool, so an isochronous endpoint of 196 bytes takes 392 or 448 bytes, and two of them do not fit beside the table. The isochronous behaviour rules of the host tests run on this port. The budget rules of `AdapterMemoryRules.h` are written for the G4's 1024 bytes, so a fixture declares `SupportsIsochronousBudget = false` to skip them, and the F1 checks the 512-byte bounds itself in `TestIsochronousBudget`, derived from `USBFsdevF1Limits.h`. An IN endpoint takes two blocks of its even size: 160 bytes fill the 320 bytes left after the table of eight numbers and endpoint 0, and 162 is refused (the second block would end at 518). An OUT endpoint takes two blocks rounded to 32 bytes above 62: 160 fits and 161 is refused.
 
 ## Limits
 
@@ -161,7 +161,7 @@ The F1 port carries isochronous endpoints with the same register model as the G4
 |------|-------|
 | Endpoint numbers | 1 to 7 can be opened (`endpointCount` up to 8, endpoint 0 included). A number above the highest one set by `SetHighestEndpointNumber()` is `invalidParameter` |
 | Default `endpointCount` | 4 |
-| Packet memory | 512 bytes, shared with bxCAN. The USB refuses to start while the CAN clock is on (`busy`) |
+| Packet memory | 512 bytes, shared with bxCAN. The USB refuses to start while the CAN clock is on (`busy`), and the CAN refuses while the USB clock is on (see [CANAdapterF1](CANAdapterF1.md#shared-sram-with-usb-stm32f103xb-and-xe)) |
 | Endpoint 0 packet memory | 128 bytes |
 | Buffer table | 8 bytes per endpoint number up to the highest one in use: 64 bytes by default, 24 bytes for numbers 0 to 2 |
 | Bulk packet size | 8, 16, 32, 64 |
@@ -173,8 +173,6 @@ The F1 port carries isochronous endpoints with the same register model as the G4
 ## Not Done
 
 - F105 and F107 OTG FS: a different block (`dwc2`), not this fsdev port. Needs an F1 DWC2 variant or its own copy of the `USBDwc2.h` code. The owner rule for this track keeps the shared `Common/USBDwc2.h` unchanged.
-- The CAN side does not refuse while USB runs. The bxCAN adapter is not changed in this port, so the refusal is one-way: USB refuses to start while CAN is on, but CAN does not refuse while USB is on.
-- The F1 isochronous budget is not covered by the shared host tests (see above).
 - No hardware run on an F103 yet.
 
 ## Tests
@@ -182,7 +180,8 @@ The F1 port carries isochronous endpoints with the same register model as the G4
 The host tests are in `Periphery/Adapter/Port/STM32/F1/.test`:
 
 - `TestAdapterRulesF1.cpp` and `TestStateRulesF1.cpp` run the shared rules of `Common/Protocols/USB/.test` against the F1 port, with the rules the F1 does not support switched off by a trait each.
-- `TestUsbF1Port.cpp` covers the F1 behaviour the shared rules do not: the 32-bit stride, the 512-byte budget, the clock and shared-memory refusals, the fixed pull-up, and the two ES096 workarounds.
+- `TestUsbF1Port.cpp` covers the F1 behaviour the shared rules do not: the 32-bit stride, the 512-byte double-buffer and isochronous budgets, the clock and shared-memory refusals, the fixed pull-up, and the two ES096 workarounds. The CAN side of the shared-SRAM refusal is in `TestCanAdapterF1.cpp`.
+- The connect helpers of `Common/Protocols/USB/.test/AdapterHelpers.h` expect `notSupported` only from a Sim that declares `fixedPullUp = true`. Only the F1 simulator declares it, so every other port still has to return `ok`.
 - `size/SizeUsbF1.cpp` measures the adapter's code and data size (`F1.size.SizeUsbF1`). The row is text 7222, data 0, bss 64, total 7286 bytes (the Arm GCC build of the `config-usb` configuration).
 
 The register model is `.test/shim/SimFsdevF1Controller.h`. It is the F1 model of the fsdev block, with the 512-byte packet memory, the 32-bit stride, the `FRES` reset and `SUSPM`.
