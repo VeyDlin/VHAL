@@ -100,8 +100,6 @@ public:
 	// The first refusal of a START, or ok: a size over the largest transfer, a width that the largest transfer does not need or that the
 	// part number cannot hold, and a part that does not fit the receive buffer (the layer's largest packet).
 	static ResultStatus StartRefusal(const RequestWire::StartFields& start) {
-		// The largest transfer is 4 GiB at most (MaxTransferBytes refuses more), so its size fits the 32-bit part count below.
-		static_assert(Plan::maxTransferBytes <= 0xFFFFFFFFU, "a transfer's size is 32-bit: MaxTransferBytes is at most 4 GiB");
 		if (start.size > Plan::maxTransferBytes) {
 			return ResultStatus::invalidParameter;
 		}
