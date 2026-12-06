@@ -143,6 +143,10 @@ AUART(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int ct
 - Continuous TX (`SetContinuousAsyncTxMode(true)`) returns `notSupported`. Continuous RX is supported.
 - Transfers above 64 KB are counted in full: the counters are `uint32`.
 
+### Deinitialization on F4
+
+`Deinitialization()` ends the transfers and the interrupts of the USART, then resets its own instance through `LL_USART_DeInit()`, which pulses only this USART's RCC reset bit. The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. A failed reset returns `error`, and the port stays initialized. The destructor turns an initialized port off.
+
 ### Shared vector on G0
 
 USART3, USART4 and LPUART1 share `USART3_4_LPUART1_IRQn`. The application's handler for that vector calls `IrqHandler()` of every UART adapter on it. Each adapter reads the flags and the interrupt enables of its own USART only, so the call that belongs to another USART does nothing. No adapter needs to know which USART fired.
