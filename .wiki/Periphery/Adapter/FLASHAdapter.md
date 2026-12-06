@@ -91,6 +91,10 @@ Erase bounds of the other families: F1 page erase 40 ms on the medium density (D
 
 `Deinitialization()` waits up to the longest erase for a running erase or program to end, then clears the interrupt enables (EOPIE, ERRIE) of the control register and locks it. The wait states and the caches in `ACR` stay as they are, because the code that runs from the flash depends on them. The parallelism is forgotten, as in a fresh adapter, and the next `SetParameters()` sets it again. The clock and the BSP's flash setup stay with the BSP's `afterPeripheryDeinitialization`. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
 
+## Deinitialization on G0
+
+`Deinitialization()` waits for a running page erase to end (up to the mass-erase bound, 1000 ms), which restores the caches the erase held off, and then locks the control register `FLASH_CR`. There is no `LL_FLASH_DeInit` on this family, and the adapter enables no flash interrupt, so nothing else is turned off. The wait states (`FLASH_ACR.LATENCY`) and the instruction cache enable stay as they were, because the BSP sets the wait states for its clock and the code that runs from flash depends on the cache. A timeout while the erase runs changes nothing. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## Code Location and Timing
 
 - On the STM32G4 adapter, erase and program are polled. The FLASH interrupt is not used, and each call returns when the operation is done or its timeout has passed.
