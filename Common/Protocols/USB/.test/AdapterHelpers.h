@@ -112,12 +112,30 @@ inline USBDeviceAdapter::EndpointConfig DoubleBulk(uint8 address, uint16 maxPack
 }
 
 
+// Connect() returns ok, or notSupported on a board whose pull-up is a fixed resistor (USBDeviceAdapter.h, Connect()). The bus is
+// attached in both cases, so the check after notSupported is that the adapter reports itself connected.
+template<typename Sim>
+void ExpectConnected(Sim& sim) {
+	ResultStatus status = sim.Connect();
+	SIM_EXPECT(status == ResultStatus::ok || (status == ResultStatus::notSupported && sim.IsConnected()));
+}
+
+
+// Disconnect() returns ok, or notSupported on a board whose pull-up is a fixed resistor: the port cannot remove it, so the adapter
+// reports itself detached instead (F1 port, Disconnect()).
+template<typename Sim>
+void ExpectDisconnected(Sim& sim) {
+	ResultStatus status = sim.Disconnect();
+	SIM_EXPECT(status == ResultStatus::ok || (status == ResultStatus::notSupported && !sim.IsConnected()));
+}
+
+
 // Brings the adapter to a connected, reset state with the two endpoints the tests use (0x81 IN and 0x01 OUT).
 template<typename Sim>
 void Prepare(Sim& sim) {
 	USBDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x81, 64)), ResultStatus::ok);
 	SIM_EXPECT_EQ(sim.OpenEndpoint(Bulk(0x01, 64)), ResultStatus::ok);
@@ -150,7 +168,7 @@ void StartSim(typename Fixture::Adapter& sim, bool useHighest, uint8 highest) {
 	USBDeviceAdapter::Parameters parameters;
 	parameters.endpointCount = Fixture::HardwareEndpointCount;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 }
 
