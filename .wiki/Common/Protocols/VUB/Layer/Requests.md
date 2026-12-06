@@ -858,7 +858,7 @@ A command that carries bytes past the payload limit is sent as a transfer. The l
 | Option | Default | Meaning |
 |---|---|---|
 | `Transfers(n)` | 0 | Transfers the layer runs at once. 0 links no transfer code. |
-| `PartBytes(n)` | 0 | Data bytes of one PART. 0 takes the link packet minus the PART header, which is known only when the chain is run. A value that does not fit the link's MaxPacket is refused at build time. |
+| `PartBytes(n)` | 0 | Data bytes of one PART. 0 takes the room below the layer (Reliable's payload capacity, or the link's MaxPacket less the blocks below) minus the PART header and the width, so START and every PART fit. A value that does not fit that room is refused at build time. |
 | `MaxTransferBytes(n)` | 16 MiB | Largest transfer. Must be under 4 GiB: sizes and offsets are 32-bit. |
 | `AskRanges(n)` | 4 | Ranges one ASK can ask for. |
 

@@ -671,7 +671,7 @@ public:
 	static constexpr uint32 fingerprint = 0x52455131;
 	static constexpr bool usesTime = true;
 	static constexpr bool makesBulk = Plan::downloads;
-	// The largest packet of the layer's transfers: the START, the ASK and the PART. The builder checks it against the link's MaxPacket.
+	// The largest packet of the layer's transfers: the START, the ASK and the PART. The stack checks it against the room below the layer.
 	static constexpr std::size_t transferPacket = TransferPacketBytes(Value.transfers, Value.partBytes, Value.askRanges);
 	static constexpr bool requestsLayer = true;
 	static constexpr bool wantsOwner = true;

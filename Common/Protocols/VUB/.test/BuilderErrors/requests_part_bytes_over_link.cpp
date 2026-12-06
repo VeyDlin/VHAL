@@ -1,4 +1,4 @@
-// expect: a transfer's packet is larger than the MaxPacket of the link
+// expect: a transfer's packet is larger than the room below the requests layer
 #include "SnippetSupport.h"
 #include <Protocols/VUB/Requests.h>
 
