@@ -181,6 +181,10 @@ The buffer that `BeginWriteBytes` reads must be in internal RAM. `CheckDmaBuffer
 
 On the classic ESP32, PSRAM cannot be read by the SPI DMA. The PSRAM DMA feature (`SPI_TRANS_DMA_USE_PSRAM`) is documented only for chips with `SOC_PSRAM_DMA_CAPABLE`, which the ESP32 does not have. A `static` array is placed in internal DRAM unless it is given a PSRAM attribute, so the check passes for the display buffers. The check exists so a misplaced buffer returns `invalidParameter` at initialisation instead of corrupting the screen.
 
+## Deinitialization on G0
+
+`Deinitialization()` aborts the transfers with their interrupts disabled, then resets this SPI alone through its own RCC reset bit (`LL_SPI_DeInit`). The other SPIs and the clock, pins and NVIC line are left to the BSP's `afterPeripheryDeinitialization`. The transfer operations and `SetDataWidth()` return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized instance.
+
 ## BSP Configuration Example
 
 ```cpp
