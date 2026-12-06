@@ -100,6 +100,8 @@ public:
 	// The first refusal of a START, or ok: a size over the largest transfer, a width that the largest transfer does not need or that the
 	// part number cannot hold, and a part that does not fit the receive buffer (the layer's largest packet).
 	static ResultStatus StartRefusal(const RequestWire::StartFields& start) {
+		// The largest transfer is 4 GiB at most (MaxTransferBytes refuses more), so its size fits the 32-bit part count below.
+		static_assert(Plan::maxTransferBytes <= 0xFFFFFFFFU, "a transfer's size is 32-bit: MaxTransferBytes is at most 4 GiB");
 		if (start.size > Plan::maxTransferBytes) {
 			return ResultStatus::invalidParameter;
 		}
@@ -122,9 +124,10 @@ public:
 	}
 
 
-	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called.
-	static uint32 PartCountOf(uint64 size, uint32 partBytes) {
-		return static_cast<uint32>((size + partBytes - 1) / partBytes);
+	// The number of parts of a size: the last one may be shorter. partBytes is not 0 where this is called, since the decoders refuse a START
+	// with a part size of 0. The division is in 32 bits, which a 64-bit division would link as a runtime call.
+	static uint32 PartCountOf(uint32 size, uint32 partBytes) {
+		return size / partBytes + (size % partBytes != 0 ? 1U : 0U);
 	}
 
 
