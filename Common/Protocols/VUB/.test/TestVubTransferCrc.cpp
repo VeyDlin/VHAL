@@ -807,6 +807,52 @@ void TestUploadEndWithAWrongCrcIsInvalidData() {
 }
 
 
+// Runs the responder's Process until its upload ASK with the done flag has gone out. The read-back of the parts above a hole takes a Process
+// per chunk, so one Process is not always enough.
+template<typename LayerT, typename OutboxT>
+void ProcessUntilUploadDone(LayerT& layer, const OutboxT& outbox, const CrcWireLog& log) {
+	for (uint32 step = 0; step < 16; step++) {
+		layer.Process(1000u + step, outbox);
+		std::span<const uint8> last = LastPacket(log);
+		if (last.size() >= RequestWire::AskHeader && last[0] == RequestWire::KindUploadAsk && (last[4] & RequestWire::AskDoneFlag) != 0) {
+			return;
+		}
+	}
+}
+
+
+// An upload whose sink corrupts a byte of a part that the responder reads back. Parts 1 to 3 come above a hole, so their CRC is read back
+// from the sink when the cursor reaches them. The byte at offset 100 is flipped on that read-back, so the running CRC is not the END's: the
+// responder ends the ticket with an error final of invalidData, and its sink gets invalidData. The read-back of the corrupted part is counted.
+void TestUploadReadBackCorruptionIsInvalidData() {
+	CrcWireLog log{};
+	Outbox outbox(&log, &RecordCrcWire, nullptr, nullptr);
+	CrcUploadReceiver responder{};
+	CrcSession session{0x010C, 0x14};
+	CrcSink sink{};
+	sink.corruptOffset = 100;
+	uploadSink = &sink;
+	finalCalls = 0;
+	finalResult = ResultStatus::notAvailable;
+	SIM_EXPECT(OpenWrite(responder, outbox, session, 200, 0x2A, false, 0));
+	SIM_EXPECT(uploadReceive == ResultStatus::ok);
+	for (uint32 index = 1; index < 4; index++) {
+		SIM_EXPECT(TakeUploadPart(responder, session, index, 200));
+	}
+
+	SIM_EXPECT(TakeUploadPart(responder, session, 0, 200));
+	ProcessUntilUploadDone(responder, outbox, log);
+	SIM_EXPECT(LastPacket(log)[0] == RequestWire::KindUploadAsk && LastPacket(log)[4] == RequestWire::AskDoneFlag);
+	SIM_EXPECT(sink.readBacksAt[100] == 1);
+	SIM_EXPECT(TakeEnd(responder, session, WholeCrc(200)));
+	responder.Process(1001u, outbox);
+	std::span<const uint8> finalPacket = LastPacket(log);
+	SIM_EXPECT(finalPacket.size() == RequestWire::FinalErrorSize);
+	SIM_EXPECT(finalPacket[0] == RequestWire::KindFinal && finalPacket[4] == RequestWire::CodeInvalidData);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalSinkResult == ResultStatus::invalidData);
+}
+
+
 int main() {
 	TestDownloadFinalCarriesTheCrcInHex();
 	TestOutOfOrderPartsCatchUpToTheWholeCrc();
@@ -819,5 +865,6 @@ int main() {
 	TestStartCrcMustMatchTheFinalCrc();
 	TestUploadEndCarriesTheCrcInHexAndMatchEndsOk();
 	TestUploadEndWithAWrongCrcIsInvalidData();
+	TestUploadReadBackCorruptionIsInvalidData();
 	return SimFinish("TestVubTransferCrc");
 }
