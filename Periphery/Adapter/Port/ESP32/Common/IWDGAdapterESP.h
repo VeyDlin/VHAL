@@ -26,7 +26,13 @@ public:
 	}
 
 
+	// A task that is not subscribed has nothing to feed: esp_task_wdt_reset() would return an error, and ESP_ERROR_CHECK would abort.
+	// That is the case before Start() and after Deinitialization().
 	void Reset() override {
+		if (subscribedTask == nullptr) {
+			return;
+		}
+
 		ESP_ERROR_CHECK(esp_task_wdt_reset());
 	}
 

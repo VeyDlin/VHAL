@@ -210,6 +210,26 @@ void TestSetParametersAfterDeinitializationWorks() {
 }
 
 
+// Reset() on a task that is not subscribed does not reach esp_task_wdt_reset(), whose error would abort through ESP_ERROR_CHECK:
+// before Start(), and after Deinitialization().
+void TestResetWithoutSubscriptionDoesNotFeed() {
+	ResetDriver();
+	IWDGProbe notStarted;
+	notStarted.SetParameters(IWDGAdapter<void>::Parameters());
+	ClearCalls();
+	notStarted.Reset();
+	IWDG_TRUE(taskWdtStubRegistry.calls.empty());
+
+	ResetDriver();
+	IWDGProbe released;
+	SetUpStarted(released);
+	IWDG_TRUE(released.Deinitialization() == ResultStatus::ok);
+	ClearCalls();
+	released.Reset();
+	IWDG_TRUE(taskWdtStubRegistry.calls.empty());
+}
+
+
 // The destructor releases a started adapter, and does nothing for one that was never initialized.
 void TestDestructorReleasesOnlyAnInitializedAdapter() {
 	ResetDriver();
@@ -239,6 +259,7 @@ int main() {
 	TestNotStartedReturnsNotSupported();
 	TestFailedReleaseKeepsTheSubscription();
 	TestSetParametersAfterDeinitializationWorks();
+	TestResetWithoutSubscriptionDoesNotFeed();
 	TestDestructorReleasesOnlyAnInitializedAdapter();
 
 	if (failureCount != 0) {
