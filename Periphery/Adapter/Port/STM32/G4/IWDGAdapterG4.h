@@ -35,6 +35,13 @@ public:
 	}
 
 
+	// The G4 watchdog cannot be stopped once Start() has run: the hardware keeps counting until a reset. So this port never
+	// turns it off, runs no hook and keeps the state.
+	virtual ResultStatus Deinitialization() override {
+		return ResultStatus::notSupported;
+	}
+
+
 	// The timeout is 4 x 2^PR x (RL + 1) / f. It is rounded up to whole milliseconds, so it is never below the time the counter runs.
 	virtual inline uint32 GetDeadlineMs() const override {
 		uint64 ticks = static_cast<uint64>(prescalerValue) * (reloadCounter + 1);
