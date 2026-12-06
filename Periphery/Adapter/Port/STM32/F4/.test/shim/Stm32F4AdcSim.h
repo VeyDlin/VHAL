@@ -286,7 +286,7 @@ struct LL_ADC_REG_InitTypeDef {
 
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
 inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
-// The real LL_ADC_REG_Init (stm32f4xx_ll_adc.c line 720) MODIFY_REGs CR2 with EXTSEL and EXTEN in the mask and writes the source's
+// The real LL_ADC_REG_Init (stm32f4xx_ll_adc.c lines 680 to 761, CR2 MODIFY_REG at line 734) uses EXTSEL and EXTEN in the mask and writes the source's
 // EXTSEL bits, so EXTEN is cleared and the regular trigger is left off until an external start arms it.
 inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *adc, LL_ADC_REG_InitTypeDef *init) {
 	adc->CR2 = (adc->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTEN)) | (init->TriggerSource & ADC_CR2_EXTSEL);
