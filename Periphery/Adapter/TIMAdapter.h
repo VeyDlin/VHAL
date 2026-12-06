@@ -319,8 +319,12 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		breakAndDeadTimeParameters = value;
-		return BreakAndDeadTimeInitialization(breakAndDeadTimeParameters);
+		// Stored only once the port accepts it, so the getter never shows a refused set.
+		ResultStatus status = BreakAndDeadTimeInitialization(value);
+		if(status == ResultStatus::ok) {
+			breakAndDeadTimeParameters = value;
+		}
+		return status;
 	}
 
 
