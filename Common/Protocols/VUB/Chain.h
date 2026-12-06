@@ -68,6 +68,10 @@ constexpr typename std::tuple_element_t<Index, typename Chain::Tuple>::OptionsTy
 		value.concurrent = chain.settings.concurrent;
 	}
 
+	if constexpr (Entry::kind == BlockKind::layer && requires { value.reorders; }) {
+		value.reorders = Chain::ChainLinkTraits().reorders;
+	}
+
 	if constexpr (Entry::kind == BlockKind::layer && requires { value.hasTtl; value.ttlStart; }) {
 		value.hasTtl = Chain::AddressHasTtl();
 		value.ttlStart = Chain::AddressTtlStart();

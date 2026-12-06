@@ -1,0 +1,218 @@
+#pragma once
+#include <Protocols/VUB/Requests/Transfer.h>
+#include <Protocols/VUB/Requests/Wire.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <span>
+
+
+namespace VUB {
+
+
+// The state of one download that a requester receives. Its window holds Window parts from base on: the parts below base are written to the
+// sink, and each part in the window has one bit of held (it came and was written) and one bit of asked (it is in an ASK that is not answered
+// yet). A part is in the window at the position of its index modulo Window, so the bits of a part that leaves the window are free for the part
+// Window above it. A held part is never asked; a part that is neither held nor asked is a candidate for the next ASK.
+template<std::size_t Window>
+struct ReceiveTransfer {
+	static constexpr std::size_t windowBytes = Window / 8;
+
+	ISink* sink = nullptr;
+	uint8 slot = 0;
+	uint8 width = 0;
+	uint32 size = 0;
+	uint32 partBytes = 0;
+	uint32 parts = 0;
+	uint32 base = 0;
+	uint32 dataTag = 0;
+	// claimed: the requester slot of the request owns this entry. started: the START was taken and accepted. finished: the sink's Finish was
+	// called, so no part is written any more. cancelPending: a CANCEL waits to be sent for the request.
+	bool claimed = false;
+	bool started = false;
+	bool finished = false;
+	bool cancelPending = false;
+	// rearm: the deadline of the request is set from this Process's clock. arrived: a new part came since the last Process. paused: the sink
+	// was busy since the last Process, so this Process asks for nothing. doneSent: the ASK with the done flag went out.
+	bool rearm = false;
+	bool arrived = false;
+	bool paused = false;
+	bool doneSent = false;
+	std::array<uint8, windowBytes> held{};
+	std::array<uint8, windowBytes> asked{};
+
+
+	// Takes the entry for the request of a slot, with its sink. Nothing is held or asked yet, and the START has not come.
+	void Claim(ISink& target) {
+		claimed = true;
+		sink = &target;
+		started = false;
+		finished = false;
+		cancelPending = false;
+		rearm = false;
+		arrived = false;
+		paused = false;
+		doneSent = false;
+		size = 0;
+		partBytes = 0;
+		parts = 0;
+		base = 0;
+		width = 0;
+		dataTag = 0;
+		held.fill(0);
+		asked.fill(0);
+	}
+
+
+	// Frees the entry: its request has closed, so the sink is not used any more.
+	void Release() {
+		claimed = false;
+		sink = nullptr;
+	}
+
+
+	// Starts the transfer with the fields of an accepted START. The first ASK goes out at the next Process.
+	void Begin(uint32 sizeBytes, uint32 partSize, uint8 partWidth, uint32 tag) {
+		size = sizeBytes;
+		partBytes = partSize;
+		width = partWidth;
+		dataTag = tag;
+		parts = static_cast<uint32>((static_cast<uint64>(sizeBytes) + partSize - 1) / partSize);
+		started = true;
+		rearm = true;
+	}
+
+
+	// True when the part is in the window: from base on, Window parts.
+	bool InWindow(uint32 index) const {
+		return index >= base && static_cast<uint64>(index) - base < Window;
+	}
+
+
+	bool Held(uint32 index) const {
+		return Bit(held, index);
+	}
+
+
+	bool Asked(uint32 index) const {
+		return Bit(asked, index);
+	}
+
+
+	// The part came and is written: it is held, and it is no longer asked.
+	void Hold(uint32 index) {
+		SetBit(held, index, true);
+		SetBit(asked, index, false);
+	}
+
+
+	void SetAsked(uint32 index, bool value) {
+		SetBit(asked, index, value);
+	}
+
+
+	// The end of the window: the first index above it, or the count of parts when that is nearer.
+	uint32 End() const {
+		const uint64 window = static_cast<uint64>(base) + Window;
+		return static_cast<uint32>(std::min<uint64>(window, parts));
+	}
+
+
+	// The parts of the window that are asked and not held.
+	std::size_t Outstanding() const {
+		std::size_t count = 0;
+		const uint32 end = End();
+		for (uint32 index = base; index < end; index++) {
+			if (Asked(index)) {
+				count++;
+			}
+		}
+
+		return count;
+	}
+
+
+	// A part that a link which keeps order has passed is lost: each asked part below index that is not held is no longer asked.
+	void LoseBelow(uint32 index) {
+		for (uint32 earlier = base; earlier < index; earlier++) {
+			if (Asked(earlier) && !Held(earlier)) {
+				SetBit(asked, earlier, false);
+			}
+		}
+	}
+
+
+	// The reply timeout passed with no part: every asked part that is not held counts as lost.
+	void LoseAll() {
+		const uint32 end = End();
+		for (uint32 index = base; index < end; index++) {
+			SetBit(asked, index, false);
+		}
+	}
+
+
+	// Moves base over the parts that are held, so the window moves up and its positions are free again.
+	void Advance() {
+		while (base < parts && Held(base)) {
+			SetBit(held, base, false);
+			base++;
+		}
+	}
+
+
+	// The bytes of a part: partBytes, and the rest of the data for the last part.
+	std::size_t PartLength(uint32 index) const {
+		const uint64 offset = static_cast<uint64>(index) * partBytes;
+		const uint64 left = static_cast<uint64>(size) - offset;
+		return static_cast<std::size_t>(std::min<uint64>(partBytes, left));
+	}
+
+
+	// The parts of the window that are neither held nor asked, as ranges in order, at most ranges.size() of them. Returns the count.
+	std::size_t Candidates(std::span<RequestWire::PartRange> ranges) const {
+		std::size_t count = 0;
+		const uint32 end = End();
+		uint32 index = base;
+		while (index < end && count < ranges.size()) {
+			if (Held(index) || Asked(index)) {
+				index++;
+				continue;
+			}
+
+			const uint32 first = index;
+			while (index < end && index - first < 0xFFFFu && !Held(index) && !Asked(index)) {
+				index++;
+			}
+
+			ranges[count].first = first;
+			ranges[count].length = static_cast<uint16>(index - first);
+			count++;
+		}
+
+		return count;
+	}
+
+
+private:
+	static bool Bit(const std::array<uint8, windowBytes>& bits, uint32 index) {
+		const std::size_t position = index % Window;
+		return ((bits[position / 8] >> (position % 8)) & 1u) != 0;
+	}
+
+
+	static void SetBit(std::array<uint8, windowBytes>& bits, uint32 index, bool value) {
+		const std::size_t position = index % Window;
+		const uint8 mask = static_cast<uint8>(1u << (position % 8));
+		if (value) {
+			bits[position / 8] = static_cast<uint8>(bits[position / 8] | mask);
+		} else {
+			bits[position / 8] = static_cast<uint8>(bits[position / 8] & ~mask);
+		}
+	}
+};
+
+
+}

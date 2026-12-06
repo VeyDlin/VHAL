@@ -16,6 +16,7 @@
 #include <Protocols/VUB/Requests/Requester.h>
 #include <Protocols/VUB/Requests/Responder.h>
 #include <Protocols/VUB/Requests/Ticket.h>
+#include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -70,6 +71,11 @@ struct RequestsOptions {
 	uint16 partBytes = 0;
 	uint32 maxTransferBytes = 16u * 1024u * 1024u;
 	uint8 askRanges = 4;
+	// The receiver's window: the parts a transfer holds at once, a multiple of 8, so a transfer keeps transferWindow / 8 bytes of bitmap for
+	// each of its two states. reorders is set by the builder from the link's traits: a link that reorders counts a part as lost only when the
+	// reply timeout passes with no part.
+	uint32 transferWindow = 256;
+	bool reorders = false;
 };
 
 
@@ -193,6 +199,11 @@ struct RequestsPlan {
 	static constexpr bool downloads = Value.transfers > 0 && Commands::hasDownload && ticketed;
 	static constexpr std::size_t transferCount = Value.transfers;
 	static constexpr std::size_t askCount = Value.askRanges;
+	// A receiver: the layer has transfers, a command sends data, and requests are open to take the transfer's START. Only then is the receiving
+	// code linked, and it keeps one entry per transfer of the layer.
+	static constexpr bool receiving = Value.transfers > 0 && Commands::hasDownload && Value.open > 0;
+	static constexpr std::size_t transferWindow = Value.transferWindow;
+	static constexpr bool reorders = Value.reorders;
 	static constexpr uint16 partBytes = Value.partBytes;
 	static constexpr uint32 maxTransferBytes = Value.maxTransferBytes;
 	static constexpr bool cancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
@@ -467,6 +478,15 @@ public:
 			}
 
 
+			// The receiver's window: the parts a transfer holds at once. It is a multiple of 8, so the bitmap is whole bytes.
+			constexpr Step TransferWindow(uint32 parts) const {
+				Require<"VUB: TransferWindow is zero or not a multiple of 8: a window holds whole bytes of parts">(parts > 0 && parts % 8 == 0);
+				Options next = this->LastOptions();
+				next.transferWindow = parts;
+				return Step(this->WithLastOptions(next));
+			}
+
+
 			// The waits of Await: the requests of this layer may be awaited by a task. Await needs a concurrent stack as well.
 		constexpr Step Awaitable() const {
 			Options next = this->LastOptions();
@@ -488,6 +508,14 @@ public:
 		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
 		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body) const requires (!IsAddressMeta<MetaType>) {
 			return layer->template StartRequest<Id, OnFinal, OnInterim>(NoPeer{}, body, outbox);
+		}
+
+
+		// The download of a command with Download(): the request takes the sink, which gets the data at the offsets of the transfer, and whose
+		// Finish gets the transfer's result. Busy when the layer's transfers all run. The layer needs Transfers(n) with n of at least 1.
+		template<auto Id, auto OnFinal, auto OnInterim = nullptr>
+		Result<RequestId> Send(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink) const requires (!IsAddressMeta<MetaType> && Value.transfers > 0 && CommandInfoOf<Commands, Id>().transfer == CommandTransfer::download) {
+			return layer->template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox);
 		}
 
 
@@ -798,6 +826,16 @@ public:
 			}
 		}
 
+		if constexpr (Plan::receiving) {
+			if (packet[0] == RequestWire::KindStart) {
+				return TakeStart(meta, packet);
+			}
+
+			if (packet[0] == RequestWire::KindPart) {
+				return TakePart(meta, packet);
+			}
+		}
+
 		if constexpr (Plan::eventsReceived) {
 			if (packet[0] == RequestWire::KindEvent) {
 				return TakeEvent(packet);
@@ -830,6 +868,9 @@ public:
 
 			requester.Expire(nowUs);
 			requester.SendHeldCancels(outbox);
+			if constexpr (Plan::receiving) {
+				requester.ReceiveTransfers(nowUs, outbox);
+			}
 		}
 
 		if constexpr (Plan::answers) {
@@ -903,6 +944,34 @@ public:
 			(void)peer;
 			return requester.template Fire<Id>(body, outbox);
 		}
+	}
+
+
+	// The download of the handle's Send with a sink. The requester part takes the sink with the request.
+	template<auto Id, auto OnFinal, auto OnInterim>
+	Result<RequestId> StartDownload(const typename CommandOf<Commands, Id>::BodyType& body, ISink& sink, const OutboxOf<MetaType>& outbox) requires (!IsAddressMeta<MetaType>) {
+		return requester.template StartDownload<Id, OnFinal, OnInterim>(body, sink, outbox);
+	}
+
+
+	// The START and the PARTs of a download, from the requester's side: the requester part takes them with its open request.
+	Result<Taken> TakeStart(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = requester.TakeStart(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
+	}
+
+
+	Result<Taken> TakePart(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = requester.TakePart(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
 	}
 
 

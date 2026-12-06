@@ -150,6 +150,8 @@ set(vubPlainTests
   TestVubTransfer.cpp
   TestVubDownload.cpp
   TestVubDownloadChain.cpp
+  TestVubDownloadReceive.cpp
+  TestVubDownloadModel.cpp
   TestVubStack.cpp
   TestVubStackBulk.cpp
   TestVubStackCounters.cpp
