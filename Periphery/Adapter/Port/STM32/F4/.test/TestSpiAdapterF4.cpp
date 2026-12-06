@@ -341,6 +341,96 @@ void TestUnknownBusClockIsZero() {
 }
 
 
+// Stands in for the chip-select pin. It records every drive of the pin, so a test can see whether a call touched it.
+class RecordingChipSelect : public GPIOAdapter<> {
+public:
+	bool state = true;
+	std::vector<bool> transitions;
+
+
+	RecordingChipSelect() : GPIOAdapter(static_cast<uint8>(7)) { }
+
+
+	ResultStatus Initialization() override {
+		return ResultStatus::ok;
+	}
+
+
+	bool GetPinState() override {
+		return state;
+	}
+
+
+	void SetPinState(bool value) override {
+		state = value;
+		transitions.push_back(value);
+	}
+
+
+	void TogglePinState() override {
+		SetPinState(!state);
+	}
+};
+
+
+
+// The counters hold 65535 bytes, which is 32767 items of two bytes. A count of 32768 items is 65536 bytes, so it is refused
+// by every call, blocking or asynchronous, and nothing reaches the port.
+void TestSixteenBitItemsAboveLimitAreRefused() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	std::vector<uint16> big(32768, 0);
+
+	EXPECT(adapter.WriteArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.ReadArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteReadArray<uint16>(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteArrayAsync<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.ReadArrayAsync<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteReadArrayAsync<uint16>(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT_EQ(simSpiWritten.size(), 0);
+}
+
+
+// 32767 items of two bytes are 65534 bytes, which the counters hold. Each call accepts that count.
+void TestSixteenBitItemsAtLimitAreAccepted() {
+	ResetCase();
+	std::vector<uint16> big(32767, 0);
+
+	SPIAdapterF4 writer(&regs);
+	EXPECT(writer.WriteArrayAsync<uint16>(big.data(), 32767) == ResultStatus::ok);
+
+	SPIAdapterF4 reader(&regs);
+	EXPECT(reader.ReadArrayAsync<uint16>(big.data(), 32767) == ResultStatus::ok);
+
+	SPIAdapterF4 duplex(&regs);
+	EXPECT(duplex.WriteReadArrayAsync<uint16>(big.data(), big.data(), 32767) == ResultStatus::ok);
+
+	ResetCase();
+	SPIAdapterF4 blocking(&regs);
+	EXPECT(blocking.WriteArray<uint16>(big.data(), 32767) == ResultStatus::ok);
+}
+
+
+// A refused blocking call returns before its chip select is asserted, so the pin keeps its state and is never driven.
+void TestBlockingRefusalLeavesChipSelectUntouched() {
+	ResetCase();
+	RecordingChipSelect chipSelect;
+	SPIAdapterF4 adapter(&regs);
+	SPIAdapterF4::Parameters parameters;
+	parameters.chipSelectPin = &chipSelect;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+	chipSelect.transitions.clear();
+	bool stateBefore = chipSelect.state;
+	std::vector<uint16> big(32768, 0);
+
+	EXPECT(adapter.WriteArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.ReadArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.WriteReadArray<uint16>(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(chipSelect.transitions.empty());
+	EXPECT(chipSelect.state == stateBefore);
+}
+
+
 } // namespace
 
 
@@ -349,6 +439,9 @@ int main() {
 	TestOverrunDuringReadIsReported();
 	TestSizesAboveSixteenBitsAreRefused();
 	TestSizeOf65535IsAccepted();
+	TestSixteenBitItemsAboveLimitAreRefused();
+	TestSixteenBitItemsAtLimitAreAccepted();
+	TestBlockingRefusalLeavesChipSelectUntouched();
 	TestBlockingMasterReadRunsClock();
 	TestSetParametersTwiceChangesTheClock();
 	TestWritePhaseByteIsDroppedBeforeRead();

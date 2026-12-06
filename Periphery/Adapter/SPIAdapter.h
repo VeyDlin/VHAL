@@ -22,8 +22,8 @@ public:
 
 
 	// The ports' 16-bit transfer counter and the 16-bit DMA counter (DMA_SxNDT_Msk, DMA_CNDTR_NDT_Msk) hold at most this
-	// many bytes. The asynchronous calls refuse a longer transfer with outOfRange before anything starts, and the caller
-	// splits it into several calls.
+	// many bytes, not items: a call compares its item count times sizeof(DataType) with it. The asynchronous calls refuse
+	// a longer transfer with outOfRange before anything starts. The caller splits it into several calls.
 	static constexpr uint32 maxCountedTransferSize = 0xFFFFU;
 
 
@@ -127,7 +127,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		ResultStatus sizeStatus = CheckSynchronousSize(size);
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(sizeof(DataType)) * size);
 		if(sizeStatus != ResultStatus::ok) {
 			return sizeStatus;
 		}
@@ -181,7 +181,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		ResultStatus sizeStatus = CheckSynchronousSize(size);
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(sizeof(DataType)) * size);
 		if(sizeStatus != ResultStatus::ok) {
 			return sizeStatus;
 		}
@@ -219,7 +219,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		ResultStatus sizeStatus = CheckSynchronousSize(size);
+		ResultStatus sizeStatus = CheckSynchronousSize(static_cast<uint64>(sizeof(DataType)) * size);
 		if(sizeStatus != ResultStatus::ok) {
 			return sizeStatus;
 		}
@@ -260,7 +260,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if(sizeof(DataType) * size > maxCountedTransferSize) {
+		if(size > maxCountedTransferSize / sizeof(DataType)) {
 			return ResultStatus::outOfRange;
 		}
 
@@ -305,7 +305,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if(sizeof(DataType) * size > maxCountedTransferSize) {
+		if(size > maxCountedTransferSize / sizeof(DataType)) {
 			return ResultStatus::outOfRange;
 		}
 
@@ -337,7 +337,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		if(sizeof(DataType) * size > maxCountedTransferSize) {
+		if(size > maxCountedTransferSize / sizeof(DataType)) {
 			return ResultStatus::outOfRange;
 		}
 
@@ -563,9 +563,9 @@ protected:
 	}
 
 
-	// Checks a synchronous transfer before its chip select is asserted. Returns outOfRange when the port cannot count that many
+	// Checks a synchronous transfer, given in bytes, before its chip select is asserted. Returns outOfRange when the port cannot count that many
 	// bytes. The default accepts every size, as the ESP32 chunks its synchronous transfers.
-	virtual ResultStatus CheckSynchronousSize(uint32) {
+	virtual ResultStatus CheckSynchronousSize(uint64) {
 		return ResultStatus::ok;
 	}
 

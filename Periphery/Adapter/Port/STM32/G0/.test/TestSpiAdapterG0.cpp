@@ -184,6 +184,27 @@ void TestAsyncSizeAboveSixteenBitsIsRefused() {
 }
 
 
+// The asynchronous count is in bytes, and the limit is divided by the item size. A 16-bit item is two bytes, so 32768 items are
+// refused and 32767 items are accepted. The blocking calls of this port are not limited.
+void TestAsyncSixteenBitItemCountIsCountedInBytes() {
+	ResetCase();
+	SpiProbe spi(SPI1);
+	EXPECT(spi.SetParameters(MasterParameters()).IsOk());
+	std::vector<uint16> big(32768, 0);
+	uint32 controlBefore = simSpi1.CR2;
+
+	EXPECT(spi.WriteArrayAsync(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(spi.ReadArrayAsync(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(spi.WriteReadArrayAsync(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT_EQ(simSpi1.CR2, controlBefore);
+
+	std::vector<uint16> limit(32767, 0);
+	SpiProbe accepted(SPI1);
+	EXPECT(accepted.SetParameters(MasterParameters()).IsOk());
+	EXPECT(accepted.WriteArrayAsync(limit.data(), 32767) == ResultStatus::ok);
+}
+
+
 // The destructor turns off only an instance that was initialized and is not deinitialized yet.
 void TestDestructorTurnsOffOnlyAnInitializedSpi() {
 	ResetCase();
@@ -216,6 +237,7 @@ int main() {
 	TestHooksRunAroundTheReset();
 	TestOperationsReturnNoInitUntilSetParameters();
 	TestAsyncSizeAboveSixteenBitsIsRefused();
+	TestAsyncSixteenBitItemCountIsCountedInBytes();
 	TestDestructorTurnsOffOnlyAnInitializedSpi();
 
 	if (failureCount != 0) {

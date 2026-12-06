@@ -189,6 +189,36 @@ void TestSizeAboveSixteenBitsIsRefused() {
 }
 
 
+// The count of a transfer is in bytes. A 16-bit item is two bytes, so 32768 items are 65536 bytes and are refused, blocking or
+// asynchronous, before anything starts. 32767 items are 65534 bytes, which the counters hold, and each call accepts them.
+void TestSixteenBitItemCountIsCountedInBytes() {
+	ResetRegisters();
+	SPIProbe spi(CMSDK_SPI0, 48000000);
+	VHAL_CHECK(spi.SetParameters({}).IsOk());
+	std::vector<uint16> big(32768, 0);
+	uint32 interruptsBefore = simSpi0.IER;
+
+	VHAL_CHECK(spi.WriteArray(big.data(), 32768) == ResultStatus::outOfRange);
+	VHAL_CHECK(spi.ReadArray(big.data(), 32768) == ResultStatus::outOfRange);
+	VHAL_CHECK(spi.WriteReadArray(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	VHAL_CHECK(spi.WriteArrayAsync(big.data(), 32768) == ResultStatus::outOfRange);
+	VHAL_CHECK(spi.ReadArrayAsync(big.data(), 32768) == ResultStatus::outOfRange);
+	VHAL_CHECK(spi.WriteReadArrayAsync(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	VHAL_CHECK(spi.RxState() == ResultStatus::ready);
+	VHAL_CHECK(spi.TxState() == ResultStatus::ready);
+	VHAL_CHECK_EQ(simSpi0.IER, interruptsBefore);
+
+	std::vector<uint16> limit(32767, 0);
+	SPIProbe accepted(CMSDK_SPI0, 48000000);
+	VHAL_CHECK(accepted.SetParameters({}).IsOk());
+	VHAL_CHECK(accepted.WriteArrayAsync(limit.data(), 32767) == ResultStatus::ok);
+
+	SPIProbe blocking(CMSDK_SPI0, 48000000);
+	VHAL_CHECK(blocking.SetParameters({}).IsOk());
+	VHAL_CHECK(blocking.WriteArray(limit.data(), 32767) == ResultStatus::ok);
+}
+
+
 }
 
 
@@ -198,6 +228,7 @@ int main() {
 	TestFailingBeforeHookChangesNothing();
 	TestHooksRunInOrder();
 	TestSizeAboveSixteenBitsIsRefused();
+	TestSixteenBitItemCountIsCountedInBytes();
 	TestDestructorStopsInitializedSpi();
 	TestDestructorLeavesNeverInitializedSpi();
 

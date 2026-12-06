@@ -23,8 +23,8 @@ using ASPI = class SPIAdapterF1;
 class SPIAdapterF1: public SPIAdapter<SPI_TypeDef> {
 private:
 	// The base class counts transfers in 16 bits. A longer transfer is refused, not cut to its low 16 bits.
-	virtual ResultStatus CheckSynchronousSize(uint32 size) override {
-		if (size > maxCountedTransferSize) {
+	virtual ResultStatus CheckSynchronousSize(uint64 bytes) override {
+		if (bytes > maxCountedTransferSize) {
 			return ResultStatus::outOfRange;
 		}
 

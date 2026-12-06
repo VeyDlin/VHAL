@@ -139,6 +139,102 @@ inline void TestSizeOf65535IsAccepted() {
 
 
 
+// Stands in for the chip-select pin. It records every drive of the pin, so a test can see whether a call touched it.
+class RecordingChipSelect : public GPIOAdapter<> {
+public:
+	bool state = true;
+	std::vector<bool> transitions;
+
+
+	RecordingChipSelect() : GPIOAdapter(static_cast<uint8>(7)) { }
+
+
+	ResultStatus Initialization() override {
+		return ResultStatus::ok;
+	}
+
+
+	bool GetPinState() override {
+		return state;
+	}
+
+
+	void SetPinState(bool value) override {
+		state = value;
+		transitions.push_back(value);
+	}
+
+
+	void TogglePinState() override {
+		SetPinState(!state);
+	}
+};
+
+
+
+// The counters hold 65535 bytes, which is 32767 items of two bytes. A count of 32768 items is 65536 bytes, so it is refused
+// by every call, blocking or asynchronous, and nothing reaches the port.
+template<typename Adapter>
+inline void TestSixteenBitItemsAboveLimitAreRefused() {
+	ResetCase();
+	Adapter adapter(&regs);
+	std::vector<uint16> big(32768, 0);
+
+	EXPECT(adapter.template WriteArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template ReadArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteReadArray<uint16>(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteArrayAsync<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template ReadArrayAsync<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteReadArrayAsync<uint16>(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT_EQ(simSpiWritten.size(), 0);
+}
+
+
+
+// 32767 items of two bytes are 65534 bytes, which the counters hold. Each call accepts that count.
+template<typename Adapter>
+inline void TestSixteenBitItemsAtLimitAreAccepted() {
+	ResetCase();
+	std::vector<uint16> big(32767, 0);
+
+	Adapter writer(&regs);
+	EXPECT(writer.template WriteArrayAsync<uint16>(big.data(), 32767) == ResultStatus::ok);
+
+	Adapter reader(&regs);
+	EXPECT(reader.template ReadArrayAsync<uint16>(big.data(), 32767) == ResultStatus::ok);
+
+	Adapter duplex(&regs);
+	EXPECT(duplex.template WriteReadArrayAsync<uint16>(big.data(), big.data(), 32767) == ResultStatus::ok);
+
+	ResetCase();
+	Adapter blocking(&regs);
+	EXPECT(blocking.template WriteArray<uint16>(big.data(), 32767) == ResultStatus::ok);
+}
+
+
+
+// A refused blocking call returns before its chip select is asserted, so the pin keeps its state and is never driven.
+template<typename Adapter>
+inline void TestBlockingRefusalLeavesChipSelectUntouched() {
+	ResetCase();
+	RecordingChipSelect chipSelect;
+	Adapter adapter(&regs);
+	typename Adapter::Parameters parameters;
+	parameters.chipSelectPin = &chipSelect;
+	EXPECT(adapter.SetParameters(parameters).IsOk());
+	chipSelect.transitions.clear();
+	bool stateBefore = chipSelect.state;
+	std::vector<uint16> big(32768, 0);
+
+	EXPECT(adapter.template WriteArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template ReadArray<uint16>(big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(adapter.template WriteReadArray<uint16>(big.data(), big.data(), 32768) == ResultStatus::outOfRange);
+	EXPECT(chipSelect.transitions.empty());
+	EXPECT(chipSelect.state == stateBefore);
+}
+
+
+
 // A master read has to run the clock: each byte is clocked out as 0xFF, and the received byte is taken after it.
 template<typename Adapter>
 inline void TestBlockingMasterReadRunsClock() {
@@ -369,6 +465,9 @@ int RunSpiScenarios(const char* name) {
 	TestOverrunDuringReadIsReported<Adapter>();
 	TestSizesAboveSixteenBitsAreRefused<Adapter>();
 	TestSizeOf65535IsAccepted<Adapter>();
+	TestSixteenBitItemsAboveLimitAreRefused<Adapter>();
+	TestSixteenBitItemsAtLimitAreAccepted<Adapter>();
+	TestBlockingRefusalLeavesChipSelectUntouched<Adapter>();
 	TestBlockingMasterReadRunsClock<Adapter>();
 	TestSetParametersTwiceChangesTheClock<Adapter>();
 	TestWritePhaseByteIsDroppedBeforeRead<Adapter>();
