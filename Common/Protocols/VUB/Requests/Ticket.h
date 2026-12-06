@@ -62,6 +62,7 @@ struct TicketCancelInterimOps : TicketInterimOps {
 
 
 class ISource;
+class ISink;
 
 
 // The table of a set with a download: the interim and cancel calls of a set with them, and the send call of a download.
@@ -76,14 +77,28 @@ struct TicketSendOps : TicketCancelInterimOps {
 };
 
 
+// The table of a set with an upload: the table of its other calls, and the receive call, which takes the sink of an upload.
+template<typename Base>
+struct TicketReceiveOps : Base {
+	ResultStatus (*receive)(
+		void* layer,
+		uint8 slotIndex,
+		uint8 generation,
+		uint16 number,
+		ISink* sink,
+		uint8 status);
+};
+
+
 // True when the command set has a cancellable command. A set without one has no cancel call.
 template<typename Commands>
 inline constexpr bool SetIsCancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
 
 
-// The table type of a set: it holds exactly the calls the set has, so a call a set does not have is not built.
+// The table of the calls of a set other than the receive call: the send call when the set has a download, and the interim and cancel calls
+// as the set has them.
 template<typename Commands>
-using TicketOpsOf = std::conditional_t<
+using TicketCallOpsOf = std::conditional_t<
 	Commands::hasDownload,
 	TicketSendOps,
 	std::conditional_t<
@@ -93,6 +108,12 @@ using TicketOpsOf = std::conditional_t<
 			Commands::hasInterim,
 			TicketInterimOps,
 			std::conditional_t<SetIsCancellable<Commands>, TicketCancelOps, TicketOps>>>>;
+
+
+// The table type of a set: it holds exactly the calls the set has, so a call a set does not have is not built. A set with an upload adds the
+// receive call.
+template<typename Commands>
+using TicketOpsOf = std::conditional_t<Commands::hasUpload, TicketReceiveOps<TicketCallOpsOf<Commands>>, TicketCallOpsOf<Commands>>;
 
 
 // The responder's ticket of one request: a value the handler holds and finishes at any time. Its calls are the layer's, through its
@@ -222,6 +243,26 @@ public:
 		}
 
 		return ops->open(layer, index, generation, number);
+	}
+
+
+	// The receipt of an upload of this request: the sink takes the parts of the request's START tail, and the final carries status when the
+	// requester's END comes after every part. The ticket stays open until the transfer ends, so Open() stays true. Busy when the layer's
+	// Transfers(n) transfers run already, invalidParameter for a status of 0xF0 or more, and notAvailable for a ticket that is not open or that
+	// has a transfer. The command must be Upload().
+	ResultStatus Receive(ISink& sink, StatusType status) const {
+		static_assert(CommandInfoOf<Commands, Id>().transfer == CommandTransfer::upload,
+			"Ticket::Receive needs the command to be declared Upload(): add .Upload() after its Reply");
+		if (static_cast<uint8>(status) >= RequestWire::StatusReservedFrom) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (ops == nullptr) {
+			return ResultStatus::notAvailable;
+		}
+
+		const TicketOpsOf<Commands>* setOps = static_cast<const TicketOpsOf<Commands>*>(ops);
+		return setOps->receive(layer, index, generation, number, &sink, static_cast<uint8>(status));
 	}
 
 

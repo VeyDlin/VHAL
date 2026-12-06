@@ -6,6 +6,7 @@
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/Concurrent.h>
 #include <Protocols/VUB/Requests/Handlers.h>
+#include <Protocols/VUB/Requests/Receiver.h>
 #include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Ticket.h>
 #include <Protocols/VUB/Requests/Transfer.h>
@@ -135,6 +136,25 @@ struct TicketNoAck {
 };
 
 
+// The upload of a ticket: the START tail of its request, as the request carried it, and the status its final carries, which the handler
+// gave with Receive. A ticket that takes no upload has none of it.
+struct TicketUpload {
+	std::array<uint8, RequestWire::UploadTailCrcSize> tail{};
+	std::size_t tailLength = 0;
+	uint8 status = 0;
+};
+
+
+// The empty stand-ins for the upload storage of a ticket and for the receiver of the uploads. Their own types, so that an empty member of these
+// takes no byte beside the other empty members, which are of NoStorage.
+struct NoTicketUpload {
+};
+
+
+struct NoUploadReceiver {
+};
+
+
 // The moment a ticket's request arrived, for the reply slot: the reply waits for its slot after it. started is set when the first
 // Process after the request opens the ticket sets the time.
 struct TicketArrival {
@@ -147,7 +167,7 @@ struct TicketArrival {
 // member only when the set has interim commands, and the cancel part only when the responder answers cancels. The peer is NoPeer in a
 // chain without an address block; the no-acknowledgement mark exists only on an addressed chain, and the arrival time only when the layer
 // spreads its replies over slots.
-template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT, bool Addressed, bool Slotted, bool Downloads, typename Sender>
+template<std::size_t Bytes, bool Interim, bool Cancel, typename PeerT, bool Addressed, bool Slotted, bool Downloads, bool Uploads, typename Sender>
 struct TicketSlot {
 	std::array<uint8, Bytes> bytes{};
 	[[no_unique_address]] std::conditional_t<Interim, TicketInterim, NoStorage> interim{};
@@ -167,6 +187,14 @@ struct TicketSlot {
 	// The download of a ticket: a ticket whose source is set is sending, and it stays open, so its deadline, its cancel and its final work as
 	// they do for a request.
 	[[no_unique_address]] std::conditional_t<Downloads, Sender, NoStorage> transfer{};
+	// The START tail and the final status of an upload: only a ticket of a layer that receives uploads has them.
+	[[no_unique_address]] std::conditional_t<Uploads, TicketUpload, NoTicketUpload> upload{};
+
+
+	// The peer the request came from, as the host of the transfers reads it.
+	PeerT Peer() const {
+		return peer;
+	}
 };
 
 
@@ -222,8 +250,11 @@ private:
 	static constexpr std::array<std::size_t, Commands::commandCount> cancelIndex = Plan::cancelIndex;
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	static constexpr bool slotted = Plan::replySlots > 0;
-	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, TransferSender<Plan, TransferDirection::download>>;	using RefusalOf = Refusal<PeerArg>;
+	using Slot = TicketSlot<ticketBytes, anyInterim, Plan::responderCancels, PeerArg, addressed, slotted, Plan::downloads, Plan::receivingUploads, TransferSender<Plan, TransferDirection::download>>;
+	using RefusalOf = Refusal<PeerArg>;
+	using UploadReceiver = TransferReceiver<Commands, Plan, TransferDirection::upload>;
 	std::array<Slot, ticketCount> tickets{};
+	[[no_unique_address]] std::conditional_t<Plan::receivingUploads, UploadReceiver, NoUploadReceiver> receiver{};
 	[[no_unique_address]] std::conditional_t<(refusalCount > 0), RingBuffer<RefusalOf, static_cast<uint16>(refusalCount), Memory::Inside, RingAccess::callerLocked>, NoStorage> refusals{};
 	static constexpr bool builtIns = Plan::answerPing || Plan::answerHealth;
 
@@ -231,22 +262,9 @@ private:
 public:
 	// The table of the ticket calls of this layer: the layer's finish, open and, with interim commands, interim.
 	static const TicketOps* Operations() {
-		if constexpr (Commands::hasDownload) {
-			static constexpr TicketSendOps operations = {{{{&FinishOp, &OpenOp}, &InterimOp}, &CancelledOp}, &SendOp};
-			return &operations;
-		} else if constexpr (Plan::responderCancels && anyInterim) {
-			static constexpr TicketCancelInterimOps operations = {{{&FinishOp, &OpenOp}, &InterimOp}, &CancelledOp};
-			return &operations;
-		} else if constexpr (Plan::responderCancels) {
-			static constexpr TicketCancelOps operations = {{&FinishOp, &OpenOp}, &CancelledOp};
-			return &operations;
-		} else if constexpr (anyInterim) {
-			static constexpr TicketInterimOps operations = {{&FinishOp, &OpenOp}, &InterimOp};
-			return &operations;
-		} else {
-			static constexpr TicketOps operations = {&FinishOp, &OpenOp};
-			return &operations;
-		}
+		using Table = TicketOpsOf<Commands>;
+		static constexpr Table operations = BuildOperations<Table>();
+		return &operations;
 	}
 
 
@@ -452,7 +470,7 @@ public:
 				bool due = false;
 				{
 					RequestSection<Plan::concurrent> section;
-					due = slot.stage == TicketStage::open && Ticks::Reached(nowUs, slot.deadlineUs);
+					due = slot.stage == TicketStage::open && Ticks::Reached(nowUs, slot.deadlineUs) && !UploadWaiting(static_cast<std::size_t>(&slot - tickets.data()));
 				}
 
 				if (due) {
@@ -483,6 +501,7 @@ public:
 		if constexpr (ticketCount > 0) {
 			for (Slot& slot : tickets) {
 				if (slot.stage != TicketStage::free && PeerMatches(slot.peer, peer)) {
+					EndUpload(static_cast<std::size_t>(&slot - tickets.data()), RequestWire::CodeCancelled);
 					slot.stage = TicketStage::free;
 				}
 			}
@@ -737,7 +756,7 @@ public:
 
 			RequestSection<Plan::concurrent> section;
 			slot.stage = TicketStage::free;
-			ReleaseTransfer(slot);
+			ReleaseTransfer(slot, RequestWire::CodeCancelled);
 			if constexpr (anyInterim) {
 				slot.interim.pending = false;
 			}
@@ -814,8 +833,34 @@ private:
 			using Entry = std::tuple_element_t<(handler < handlerCount ? handler : 0), typename HandlerSet::List>;
 			using Runner = OnRunner<Commands, Entry>;
 			using BodyType = typename Runner::BodyType;
+			// An upload's request carries the START tail after its body: the tail is cut off before the body is checked.
+			constexpr bool uploadCommand = Plan::receivingUploads && Commands::commandTable[Index].transfer == CommandTransfer::upload;
+			std::span<const uint8> tail{};
+			if constexpr (uploadCommand) {
+				constexpr std::size_t bodyBytes = BodyViewOf<BodyType>.maxSize;
+				if (body.size() != bodyBytes + RequestWire::UploadTailSize && body.size() != bodyBytes + RequestWire::UploadTailCrcSize) {
+					return RequestWire::CodeInvalidData;
+				}
+
+				tail = body.subspan(bodyBytes);
+				body = body.first(bodyBytes);
+			}
+
+			(void)tail;
 			if (Runner::Check(body) != ResultStatus::ok) {
 				return RequestWire::CodeInvalidData;
+			}
+
+			// A tail the receiver cannot take is refused before the handler runs: a tail that does not decode, or a start that the receiver refuses.
+			if constexpr (uploadCommand) {
+				RequestWire::StartFields start{};
+				if (!RequestWire::DecodeUploadTail(tail, start)) {
+					return RequestWire::CodeInvalidData;
+				}
+
+				if (UploadReceiver::StartRefusal(start) != ResultStatus::ok) {
+					return RequestWire::CodeInvalidParameter;
+				}
 			}
 
 			if constexpr (Runner::hasTicket) {
@@ -838,6 +883,12 @@ private:
 				}
 
 				slot->command = static_cast<uint8>(Index);
+				if constexpr (uploadCommand) {
+					slot->upload.tailLength = tail.size();
+					for (std::size_t byte = 0; byte < tail.size(); byte++) {
+						slot->upload.tail[byte] = tail[byte];
+					}
+				}
 				slot->length = static_cast<uint16>(length);
 				slot->generation++;
 				if constexpr (anyInterim) {
@@ -1206,7 +1257,7 @@ private:
 		slot.bytes[3] = slot.tag;
 		slot.bytes[4] = RequestWire::CodeOk;
 		slot.bytes[5] = status;
-		ReleaseTransfer(slot);
+		ReleaseTransfer(slot, RequestWire::CodeOk);
 		std::size_t length = std::min(body.size(), ticketBytes - RequestWire::FinalHeader);
 		for (std::size_t byte = 0; byte < length; byte++) {
 			slot.bytes[RequestWire::FinalHeader + byte] = body[byte];
@@ -1219,18 +1270,21 @@ private:
 
 
 	// Writes the final packet of an error code into the slot's bytes: the request's number and tag, the code, and no body.
-	// Ends the download of a ticket, if it has one: the source is released, so the sender holds nothing of it after its final.
-	static void ReleaseTransfer(Slot& slot) {
+	// Ends the transfer of a ticket, when the ticket goes final with the code: a download's source is released, so the sender holds nothing of it
+	// after its final, and an upload's sink is freed with the result of the code.
+	void ReleaseTransfer(Slot& slot, uint8 code) {
 		if constexpr (Plan::downloads) {
 			slot.transfer.Release();
 		} else {
 			(void)slot;
 		}
+
+		EndUpload(static_cast<std::size_t>(&slot - tickets.data()), code);
 	}
 
 
-	static void WriteFinalError(Slot& slot, uint8 code) {
-		ReleaseTransfer(slot);
+	void WriteFinalError(Slot& slot, uint8 code) {
+		ReleaseTransfer(slot, code);
 		slot.bytes[0] = RequestWire::KindFinal;
 		PutLe16(slot.bytes.data() + 1, slot.number);
 		slot.bytes[3] = slot.tag;
@@ -1266,6 +1320,68 @@ private:
 
 
 public:
+	// Takes a PART of an upload, from the requester: the receiver writes the part to the sink of its ticket. A packet of another kind is dropped.
+	ResultStatus TakeUploadPart(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::receivingUploads) {
+			ReceiverHost host{*this};
+			return receiver.TakePart(host, peer, packet);
+		} else {
+			(void)peer;
+			(void)packet;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// Takes the END of an upload, from the requester. An END that comes after the ask that says done ends the ticket with the handler's status,
+	// and an END with an error code ends it with that code. An END before that ask, or of a request with no open ticket, is dropped.
+	ResultStatus TakeEnd(PeerArg peer, std::span<const uint8> packet) {
+		if constexpr (Plan::receivingUploads) {
+			RequestWire::EndFields end{};
+			if (!RequestWire::DecodeEnd(packet, end)) {
+				return ResultStatus::invalidData;
+			}
+
+			RequestSection<Plan::concurrent> section;
+			Slot* slot = FindOpenTicket(peer, end.number, end.tag);
+			if (slot == nullptr) {
+				return ResultStatus::ok;
+			}
+
+			const std::size_t index = static_cast<std::size_t>(slot - tickets.data());
+			typename UploadReceiver::Entry* entry = receiver.For(index);
+			if (entry == nullptr || !entry->doneSent) {
+				return ResultStatus::ok;
+			}
+
+			if (end.code != RequestWire::CodeOk) {
+				WriteFinalError(*slot, end.code);
+			} else {
+				QueueFinal(static_cast<uint8>(index), slot->generation, slot->number, slot->upload.status, std::span<const uint8>());
+			}
+
+			return ResultStatus::ok;
+		} else {
+			(void)peer;
+			(void)packet;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	// The receiver's work of each upload, from Process: its deadline, the ASK with the done flag, and the ASK of the parts that the window asks
+	// for. Process runs it after the tickets' deadlines, so a ticket that waits for parts is not expired by its own deadline.
+	void ReceiveUploads(uint32 nowUs, const OutboxOf<MetaType>& outbox) {
+		if constexpr (Plan::receivingUploads) {
+			ReceiverHost host{*this};
+			receiver.Serve(host, nowUs, outbox);
+		} else {
+			(void)nowUs;
+			(void)outbox;
+		}
+	}
+
+
 	// Takes an ASK of a download, from the receiver. The ranges it asks for join the queue, in order. An ask the queue has no room for, one that
 	// names a part past the data, or one with a count above AskRanges is dropped with no reply; the receiver asks again. An ASK with the done
 	// flag ends the download: its final carries the status. A data tag that is not the source's ends it at the next Process with
@@ -1390,6 +1506,161 @@ private:
 			return ResultStatus::notSupported;
 		}
 	}
+
+
+	// The table of the calls of this layer for a set: the finish and open calls, and each call the table has, set to this layer's function.
+	template<typename Table>
+	static constexpr Table BuildOperations() {
+		Table table{};
+		table.finish = &FinishOp;
+		table.open = &OpenOp;
+		if constexpr (requires (Table& value) { value.interim; }) {
+			table.interim = &InterimOp;
+		}
+
+		if constexpr (requires (Table& value) { value.cancelled; }) {
+			table.cancelled = &CancelledOp;
+		}
+
+		if constexpr (requires (Table& value) { value.send; }) {
+			table.send = &SendOp;
+		}
+
+		if constexpr (requires (Table& value) { value.receive; }) {
+			table.receive = &ReceiveOp;
+		}
+
+		return table;
+	}
+
+
+	// The receipt of an upload of a ticket: the ticket's request takes the sink, and its START tail, which the ticket kept, starts the transfer.
+	// The final of the ticket carries the status. Busy when the layer's transfers all run, and notAvailable for a ticket that is not open or that
+	// has a transfer already.
+	ResultStatus QueueReceive(uint8 index, uint8 generation, uint16 number, ISink* sink, uint8 status) {
+		if constexpr (Plan::receivingUploads) {
+			RequestSection<Plan::concurrent> section;
+			if (!TicketLive(index, generation, number) || sink == nullptr || receiver.For(index) != nullptr) {
+				return ResultStatus::notAvailable;
+			}
+
+			typename UploadReceiver::Entry* entry = receiver.Free();
+			if (entry == nullptr) {
+				return ResultStatus::busy;
+			}
+
+			Slot& slot = tickets[index];
+			entry->Claim(*sink);
+			entry->Bind(index);
+			slot.upload.status = status;
+			ReceiverHost host{*this};
+			(void)receiver.TakeTail(host, slot.peer, slot.number, slot.tag, std::span<const uint8>(slot.upload.tail.data(), slot.upload.tailLength));
+			slot.rearm = true;
+			return ResultStatus::ok;
+		} else {
+			(void)index;
+			(void)generation;
+			(void)number;
+			(void)sink;
+			(void)status;
+			return ResultStatus::notSupported;
+		}
+	}
+
+
+	static ResultStatus ReceiveOp(void* layer, uint8 index, uint8 generation, uint16 number, ISink* sink, uint8 status) {
+		ResponderOf* self = static_cast<ResponderOf*>(layer);
+		return self->QueueReceive(index, generation, number, sink, status);
+	}
+
+
+	// The open ticket of a request by its number, its tag and its peer, or nullptr. Called in a section.
+	Slot* FindOpenTicket(PeerArg peer, uint16 number, uint8 tag) {
+		Slot* slot = FindTicketByNumber(peer, number);
+		if (slot == nullptr || slot->tag != tag || slot->stage != TicketStage::open) {
+			return nullptr;
+		}
+
+		return slot;
+	}
+
+
+	// True while the upload of a ticket waits for parts: its deadline is then the receiver's loss rule, not the ticket's. Called in a section.
+	bool UploadWaiting(std::size_t index) const {
+		if constexpr (Plan::receivingUploads) {
+			return receiver.Waiting(index);
+		} else {
+			(void)index;
+			return false;
+		}
+	}
+
+
+	// Ends the upload of a ticket with the result of the code: its sink gets the result, and its entry is freed. Called in a section.
+	void EndUpload(std::size_t index, uint8 code) {
+		if constexpr (Plan::receivingUploads) {
+			receiver.Close(index, code == RequestWire::CodeOk ? ResultStatus::ok : RequestWire::ResultOfCode(code));
+		} else {
+			(void)index;
+			(void)code;
+		}
+	}
+
+
+	// Ends an open ticket that its upload's receiver ended: the final is a timeout, or invalidData for any other error. Called in a section.
+	void FinishTicketOf(std::size_t index, ResultStatus status) {
+		if (tickets[index].stage == TicketStage::open) {
+			WriteFinalError(tickets[index], status == ResultStatus::timeout ? RequestWire::CodeTimeout : RequestWire::CodeInvalidData);
+		}
+	}
+
+
+	// The calls the receiver of the uploads makes on its responder: the open ticket of a request, the slot of a ticket, the deadline's time, the
+	// sends, and the end of a ticket. The receiver is templated on this host, so it keeps no pointer of its own to the responder.
+	struct ReceiverHost {
+		using Slot = typename ResponderOf::Slot;
+		using PeerArg = typename ResponderOf::PeerArg;
+		using Outbox = OutboxOf<MetaType>;
+
+		ResponderOf& responder;
+
+
+		Slot* FindOpen(PeerArg peer, uint16 number, uint8 tag) {
+			return responder.FindOpenTicket(peer, number, tag);
+		}
+
+
+		std::size_t SlotIndexOf(const Slot& slot) const {
+			return static_cast<std::size_t>(&slot - responder.tickets.data());
+		}
+
+
+		bool IsOpen(std::size_t index) const {
+			return index < ticketCount && responder.tickets[index].stage == TicketStage::open;
+		}
+
+
+		Slot& SlotAt(std::size_t index) {
+			return responder.tickets[index];
+		}
+
+
+		uint32 TimeoutUsOf(uint8 command) const {
+			return static_cast<uint32>(Commands::commandTable[command].ticketTimeoutMs * Ticks::usPerMs);
+		}
+
+
+		// The receiver's packets are sent as they are: the flags of the packet are not used on a chain without an address block.
+		ResultStatus Transmit(PeerArg peer, std::span<const uint8> packet, uint8 flags, const Outbox& outbox) {
+			(void)flags;
+			return SendTo(outbox, peer, false, packet);
+		}
+
+
+		void Settle(std::size_t index, ResultStatus status) {
+			responder.FinishTicketOf(index, status);
+		}
+	};
 
 
 	static ResultStatus SendOp(

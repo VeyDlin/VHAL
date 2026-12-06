@@ -194,6 +194,12 @@ public:
 	}
 
 
+	void Settle(std::size_t index, ResultStatus status) {
+		(void)index;
+		slot.Settle(status);
+	}
+
+
 	ResultStatus Transmit(PeerArg peer, std::span<const uint8> packet, uint8 flags, const Outbox& outbox) {
 		(void)peer;
 		(void)flags;

@@ -223,6 +223,12 @@ private:
 		}
 
 
+		// Ends the request in the slot with the status, as its own Settle does.
+		void Settle(std::size_t index, ResultStatus status) {
+			requester.slots[index].Settle(status);
+		}
+
+
 		uint32 TimeoutUsOf(uint8 command) const {
 			return requester.TimeoutUsOf(command);
 		}

@@ -207,6 +207,9 @@ struct RequestsPlan {
 	// An uploader: the layer has transfers, a command sends data, and requests are open to send it. Its requests carry the START tail, and it keeps
 	// one sender per transfer. Only then is the upload code linked.
 	static constexpr bool uploading = Value.transfers > 0 && Commands::hasUpload && Value.open > 0;
+	// A responder that receives an upload: the layer has transfers, a command takes an upload, and tickets serve it. Its tickets take the START
+	// tail of the request, and it keeps one receiver entry per transfer. Only then is the upload receiving code linked.
+	static constexpr bool receivingUploads = Value.transfers > 0 && Commands::hasUpload && ticketed;
 	static constexpr std::size_t transferWindow = Value.transferWindow;
 	static constexpr bool reorders = Value.reorders;
 	static constexpr uint32 stallAsks = Value.stallAsks;
@@ -866,6 +869,16 @@ public:
 			}
 		}
 
+		if constexpr (Plan::receivingUploads) {
+			if (packet[0] == RequestWire::KindUploadPart) {
+				return TakeUploadPart(meta, packet);
+			}
+
+			if (packet[0] == RequestWire::KindEnd) {
+				return TakeEnd(meta, packet);
+			}
+		}
+
 		if constexpr (Plan::eventsReceived) {
 			if (packet[0] == RequestWire::KindEvent) {
 				return TakeEvent(packet);
@@ -924,6 +937,9 @@ public:
 			responder.RunCancels();
 			responder.RearmTickets(nowUs);
 			responder.ExpireTickets(nowUs);
+		if constexpr (Plan::receivingUploads) {
+			responder.ReceiveUploads(nowUs, outbox);
+		}
 			if constexpr (Plan::downloads) {
 				responder.EndFailedTransfers();
 			}
@@ -1004,6 +1020,28 @@ public:
 	template<auto Id, auto OnFinal, auto OnInterim>
 	Result<RequestId> StartUpload(const typename CommandOf<Commands, Id>::BodyType& body, ISource& source, const OutboxOf<MetaType>& outbox) requires (!IsAddressMeta<MetaType>) {
 		return requester.template StartUpload<Id, OnFinal, OnInterim>(body, source, outbox);
+	}
+
+
+	// The PART of an upload, from the requester: the responder's receiver takes it with its open ticket.
+	Result<Taken> TakeUploadPart(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = responder.TakeUploadPart(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
+	}
+
+
+	// The END of an upload, from the requester: the ticket of the upload ends with the handler's status.
+	Result<Taken> TakeEnd(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = responder.TakeEnd(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
 	}
 
 

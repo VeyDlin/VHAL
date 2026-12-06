@@ -352,10 +352,17 @@ private:
 			askNumber = slot.number;
 			askTag = slot.tag;
 			if (entry.cancelPending) {
-				sendCancel = true;
-				cancel[0] = RequestWire::KindCancel;
-				PutLe16(cancel.data() + 1, slot.number);
-				cancel[3] = slot.tag;
+				if constexpr (direction == TransferDirection::upload) {
+					// The sink of an upload failed: its ticket ends with invalidData, and the requester learns the error from the final. No CANCEL goes out.
+					entry.cancelPending = false;
+					host.Settle(static_cast<std::size_t>(entry.slot), ResultStatus::invalidData);
+					return;
+				} else {
+					sendCancel = true;
+					cancel[0] = RequestWire::KindCancel;
+					PutLe16(cancel.data() + 1, slot.number);
+					cancel[3] = slot.tag;
+				}
 			} else if (entry.started && !entry.finished) {
 				const uint32 timeoutUs = host.TimeoutUsOf(slot.command);
 				if (entry.rearm || entry.arrived) {
@@ -425,7 +432,7 @@ private:
 			// StallAsks: the ASKs in a row with no new part. The k-th ends the transfer with timeout, and its request is settled with it.
 			entry.stalled++;
 			if (entry.stalled >= Plan::stallAsks) {
-				host.SlotAt(askSlot).Settle(ResultStatus::timeout);
+				host.Settle(askSlot, ResultStatus::timeout);
 			}
 		}
 	}
