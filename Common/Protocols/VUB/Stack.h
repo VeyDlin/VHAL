@@ -136,43 +136,72 @@ public:
 	using Storage = typename Chain::Storage;
 
 
-	// The largest packet a layer declares must fit the payload capacity of the block directly below it, when that block declares one (the
-	// Reliable layer does). Both are read from the types the stack stores, since an option can change either one. The message shows the
-	// largest packet, the value to set as the capacity.
-	// The packet a block below the layer at From - 1 adds to a packet: the layer headers and transform growths of the blocks from From down
-	// to the link. Framing adds nothing, since a packet is measured ahead of framing.
-	template<std::size_t From>
-	static consteval std::size_t BoundBelow(std::size_t bound) {
-		if constexpr (From >= count) {
+	// The packet the blocks from From up to To - 1 add to a packet: the layer headers and transform growths of those blocks. Framing and the
+	// link add nothing, since a packet is measured ahead of framing.
+	template<std::size_t From, std::size_t To>
+	static consteval std::size_t BoundBetween(std::size_t bound) {
+		if constexpr (From >= To) {
 			return bound;
 		} else {
-			using Entry = std::tuple_element_t<(From < count ? From : 0), Tuple>;
-			return BoundBelow<From + 1>(Entry::PacketAdd(bound));
+			using Entry = std::tuple_element_t<From, Tuple>;
+			return BoundBetween<From + 1, To>(Entry::PacketAdd(bound));
 		}
 	}
 
 
-	// The largest packet the layer at Index may hand to the block below it: the payload capacity of that block when it declares one (Reliable),
-	// otherwise the largest packet that the blocks below add to and that still fits the link's MaxPacket. The link has no MaxPacket of 0, so
-	// a chain without a link limit gives the largest size.
-	template<std::size_t Index>
-	static consteval std::size_t RoomBelow() {
-		if constexpr (Index + 1 < count) {
-			using BelowType = StoredAt<Index + 1>;
-			if constexpr (requires { BelowType::payloadCapacity; }) {
-				return BelowType::payloadCapacity;
-			}
-		}
-
-		constexpr std::size_t cap = linkTraits.maxPacket;
-		if constexpr (cap == 0) {
+	// The smallest payload capacity of the blocks below the layer at Index, or the largest size when none of them declares one.
+	template<std::size_t Index, std::size_t Below = Index + 1>
+	static consteval std::size_t SmallestCapacityBelow() {
+		if constexpr (Below >= count) {
 			return static_cast<std::size_t>(-1);
 		} else {
+			using BelowType = StoredAt<Below>;
+			constexpr std::size_t rest = SmallestCapacityBelow<Index, Below + 1>();
+			if constexpr (requires { BelowType::payloadCapacity; }) {
+				return std::min(rest, static_cast<std::size_t>(BelowType::payloadCapacity));
+			} else {
+				return rest;
+			}
+		}
+	}
+
+
+	// Whether a packet of size bound, handed to the block below the layer at Index, fits the payload capacity of every block below it that
+	// declares one. Each such block takes the packet the blocks between the layer and it build from bound: a CRC transform between the layer
+	// and Reliable grows the packet that Reliable takes. Packets only grow down the chain, so the test holds for every smaller bound too.
+	template<std::size_t Index, std::size_t Below = Index + 1>
+	static consteval bool FitsCapacitiesBelow(std::size_t bound) {
+		if constexpr (Below >= count) {
+			return true;
+		} else {
+			using BelowType = StoredAt<Below>;
+			bool fits = FitsCapacitiesBelow<Index, Below + 1>(bound);
+			if constexpr (requires { BelowType::payloadCapacity; }) {
+				fits = fits && BoundBetween<Index + 1, Below>(bound) <= static_cast<std::size_t>(BelowType::payloadCapacity);
+			}
+
+			return fits;
+		}
+	}
+
+
+	// The largest packet the layer at Index may hand to the block below it. It is the largest size for which every payload capacity below
+	// the layer holds (see FitsCapacitiesBelow), and the packet the blocks build from it still fits the link's MaxPacket. The link has no
+	// MaxPacket of 0, so a chain without a link limit is bounded by the capacities alone; a chain with neither gives the largest size.
+	template<std::size_t Index>
+	static consteval std::size_t RoomBelow() {
+		constexpr std::size_t link = linkTraits.maxPacket;
+		constexpr std::size_t linkLimit = link == 0 ? static_cast<std::size_t>(-1) : static_cast<std::size_t>(link);
+		constexpr std::size_t limit = std::min(linkLimit, SmallestCapacityBelow<Index>());
+		if constexpr (limit == static_cast<std::size_t>(-1)) {
+			return limit;
+		} else {
 			std::size_t low = 0;
-			std::size_t high = cap;
+			std::size_t high = limit;
 			while (low < high) {
 				const std::size_t middle = low + (high - low + 1) / 2;
-				if (BoundBelow<Index + 1>(middle) <= cap) {
+				const bool linkFits = link == 0 || BoundBetween<Index + 1, count>(middle) <= link;
+				if (linkFits && FitsCapacitiesBelow<Index>(middle)) {
 					low = middle;
 				} else {
 					high = middle - 1;
@@ -198,16 +227,26 @@ public:
 	}
 
 
-	template<std::size_t Index>
+	// The largest packet of the layer at Index is checked against the payload capacity of each block below it that declares one. The packet
+	// that reaches a block is the one the blocks between the layer and it build from largestPacket, so a CRC transform above Reliable counts.
+	// The message shows that packet, the value to set as the capacity.
+	template<std::size_t Index, std::size_t Below = Index + 1>
 	static consteval void CheckPayloadFit() {
-		CheckTransferFit<Index>();
-		using AboveType = StoredAt<Index>;
-		using BelowType = StoredAt<Index + 1>;
-		if constexpr (requires { AboveType::largestPacket; } && requires { BelowType::payloadCapacity; }) {
-			constexpr std::size_t need = AboveType::largestPacket;
-			constexpr std::size_t capacity = BelowType::payloadCapacity;
-			RequireValue<"VUB: the largest requests packet does not fit Reliable's payload: raise PayloadCapacity to the value shown", need>(
-				need <= capacity);
+		if constexpr (Index + 1 == Below) {
+			CheckTransferFit<Index>();
+		}
+
+		if constexpr (Below < count) {
+			using AboveType = StoredAt<Index>;
+			using BelowType = StoredAt<Below>;
+			if constexpr (requires { AboveType::largestPacket; } && requires { BelowType::payloadCapacity; }) {
+				constexpr std::size_t need = BoundBetween<Index + 1, Below>(AboveType::largestPacket);
+				constexpr std::size_t capacity = BelowType::payloadCapacity;
+				RequireValue<"VUB: the largest requests packet does not fit Reliable's payload: raise PayloadCapacity to the value shown", need>(
+					need <= capacity);
+			}
+
+			CheckPayloadFit<Index, Below + 1>();
 		}
 	}
 

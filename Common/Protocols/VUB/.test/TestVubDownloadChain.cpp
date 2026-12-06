@@ -156,6 +156,42 @@ using DeviceFixed = VUB::Stack<+[]() {
 }>;
 
 
+// The device with a CRC transform between the requests layer and Reliable, whose PayloadCapacity of 24 is the binding limit: the link's MaxPacket
+// of 64 would allow larger parts. The default part is cut to the room below the requests layer, which is 24 less the CRC growth. Two ask ranges
+// keep an ASK within that room (the builder checks it: an ASK of four ranges is 34 bytes).
+using DeviceUnderCrc = VUB::Stack<+[]() {
+	return VUB::Builder()
+		.CountDrops()
+		.SendQueue(4)
+		.Layer<VUB::Requests<ChainCommands, ChainHandlers>>().Tickets(1).Transfers(1).AskRanges(2)
+		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
+		.Layer<VUB::ReliableOf<24, 4>>().Retries(3).TimeoutMs(200).Window(4)
+		.Framing<VUB::Cobs>()
+		.Link<StreamEnd>()
+		.MaxPayload(24)
+		.ReceiveRing(1024)
+		.OnReceive<&TestReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
+// The peer of DeviceUnderCrc: the same order of blocks, CRC above Reliable, so the wire bytes match the device's. A chain may start with a
+// transform, so the packets the device sends come up through the CRC to TestReceive.
+using ReceiverUnderCrc = VUB::Stack<+[]() {
+	return VUB::Builder()
+		.CountDrops()
+		.SendQueue(4)
+		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
+		.Layer<VUB::ReliableOf<40, 4>>().Retries(3).TimeoutMs(200).Window(4)
+		.Framing<VUB::Cobs>()
+		.Link<StreamEnd>()
+		.MaxPayload(40)
+		.ReceiveRing(1024)
+		.OnReceive<&TestReceive>()
+		.Clock<&TestClock>();
+}>;
+
+
 // The receiver: a plain Reliable chain, so every payload the device sends comes up to TestReceive.
 using Receiver = VUB::Stack<+[]() {
 	return VUB::Builder()
@@ -235,8 +271,9 @@ private:
 };
 
 
+template<typename ReceiverT>
 struct ReceiverSink {
-	Receiver* receiver;
+	ReceiverT* receiver;
 	FrameCheck* check;
 
 
@@ -248,13 +285,13 @@ struct ReceiverSink {
 
 
 // One step of time: the clock moves, the bytes due reach their stacks, and both run Process.
-template<typename DeviceT>
-void Step(DeviceT& device, Receiver& receiver, StreamLine& line, uint32 nowUs, FrameCheck& check) {
+template<typename DeviceT, typename ReceiverT>
+void Step(DeviceT& device, ReceiverT& receiver, StreamLine& line, uint32 nowUs, FrameCheck& check) {
 	testNowUs = nowUs;
 	line.SetNow(nowUs);
 	DeviceSink<DeviceT> toDevice{&device};
 	line.DeliverToA(toDevice);
-	ReceiverSink toReceiver{&receiver, &check};
+	ReceiverSink<ReceiverT> toReceiver{&receiver, &check};
 	line.DeliverToB(toReceiver);
 	receiver.Process();
 	device.Process();
@@ -313,12 +350,13 @@ struct Outcome {
 	std::size_t largestFrame = 0;
 	std::size_t largestPayload = 0;
 	bool overflow = false;
+	uint32 deviceRefusals = 0;
 };
 
 
 // Runs one download of size bytes from the device: the request, the START, an ASK for every part, the PARTs and the END. The receiver checks
 // each part's bytes; the frames are measured on the line.
-template<typename DeviceT>
+template<typename DeviceT, typename DeviceLayer = ReliableLayer, typename ReceiverT = Receiver>
 Outcome RunDownload(uint32 size) {
 	Outcome outcome{};
 	ResetTestState();
@@ -326,8 +364,8 @@ Outcome RunDownload(uint32 size) {
 	heldRead = ChainTicket{};
 	StreamLine line(VUB::Faults{});
 	DeviceT device(line.a);
-	Receiver receiver(line.b);
-	GiveSession(device);
+	ReceiverT receiver(line.b);
+	GiveSessionOf<DeviceLayer>(device);
 	GiveSession(receiver);
 	FrameCheck check{};
 	uint32 now = 1000;
@@ -476,6 +514,12 @@ Outcome RunDownload(uint32 size) {
 		}
 	}
 
+	if constexpr (requires { device.Drops(); }) {
+		const VUB::DropCounters deviceDrops = device.Drops();
+		outcome.deviceRefusals = static_cast<uint32>(deviceDrops.sendError) + static_cast<uint32>(deviceDrops.layerError)
+			+ static_cast<uint32>(deviceDrops.transformError) + static_cast<uint32>(deviceDrops.framingError) + static_cast<uint32>(deviceDrops.tooLong);
+	}
+
 	SIM_EXPECT(receiver.Drops().layerError == 0);
 	SIM_EXPECT(receiver.Drops().transformError == 0);
 	SIM_EXPECT(receiver.Drops().framingError == 0);
@@ -519,8 +563,25 @@ void TestFixedPartAtTheLimit() {
 }
 
 
+// A CRC transform sits between the requests layer and Reliable, and Reliable's PayloadCapacity of 24 is the binding limit. The default part is
+// cut to the room that the CRC and Reliable leave, so every part fits Reliable: every byte arrives, the frames fit the link, and Reliable
+// refuses nothing on the device.
+void TestDefaultPartUnderCrcFitsReliable() {
+	Outcome outcome = RunDownload<DeviceUnderCrc, VUB::ReliableOf<24, 4>, ReceiverUnderCrc>(1000);
+	SIM_EXPECT(outcome.started);
+	SIM_EXPECT(outcome.ended);
+	SIM_EXPECT(outcome.partsReceived == outcome.parts);
+	SIM_EXPECT(outcome.allRight);
+	SIM_EXPECT(outcome.deviceRefusals == 0);
+	SIM_EXPECT(outcome.largestPayload <= 24);
+	SIM_EXPECT(!outcome.overflow);
+	SIM_EXPECT(outcome.largestFrame <= 64);
+}
+
+
 int main() {
 	TestDefaultPartFillsTheRoomBelow();
 	TestFixedPartAtTheLimit();
+	TestDefaultPartUnderCrcFitsReliable();
 	return SimFinish("TestVubDownloadChain");
 }
