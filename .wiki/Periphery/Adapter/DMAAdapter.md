@@ -104,6 +104,10 @@ The run mode is latched when a transfer starts. A `SetParameters()` during a run
 
 The port pages are [F1](Port/STM32/F1/DMAAdapterF1.md), [G0](Port/STM32/G0/DMAAdapterG0.md) and [G4](Port/STM32/G4/DMAAdapterG4.md).
 
+## Deinitialization
+
+`Deinitialization()` ends the run of its own stream, then resets that stream through `LL_DMA_DeInit()`. The call never resets the whole controller, so the other streams keep their state. Until the next `SetParameters()` the stream operations return `noInit`: `StartTransfer()`, `Stop()` and `GetStatus()`. `Initialization()` is not refused, because `SetParameters()` and `StartTransfer()` use it directly. The destructor turns an initialized stream off.
+
 ## BSP Configuration Example
 
 ```cpp
