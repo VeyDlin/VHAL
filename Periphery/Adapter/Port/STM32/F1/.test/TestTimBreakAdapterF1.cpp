@@ -485,6 +485,35 @@ void TestDeinitializationClearsMoeBeforeResetAndKeepsLock() {
 }
 
 
+// With no kernel clock the dead time cannot be converted, so a nonzero request is refused before anything is written, and the set
+// stored before it stays. A zero dead time needs no clock and is accepted.
+void TestZeroKernelClockRefusesNonzeroDeadTime() {
+	ResetSimulation();
+	TIMAdapterF1 timer(TIM1, 0U);
+	EXPECT(timer.SetParameters(ConfiguredParameters()) == ResultStatus::ok);
+
+	TIMAdapterF1::BreakAndDeadTimeParameters previous;
+	previous.breakEnable = true;
+	previous.deadTimeNs = 0U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(previous) == ResultStatus::ok);
+	uint32 before = simTim1.BDTR;
+
+	TIMAdapterF1::BreakAndDeadTimeParameters refused;
+	refused.breakEnable = false;
+	refused.deadTimeNs = 100U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(refused) == ResultStatus::invalidParameter);
+	EXPECT_EQ(simTim1.BDTR, before);
+	EXPECT(timer.GetBreakAndDeadTimeParameters().breakEnable == true);
+	EXPECT_EQ(timer.GetBreakAndDeadTimeParameters().deadTimeNs, 0U);
+
+	TIMAdapterF1::BreakAndDeadTimeParameters zero;
+	zero.breakEnable = true;
+	zero.deadTimeNs = 0U;
+	EXPECT(timer.ConfigBreakAndDeadTimeParameters(zero) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.BDTR & TIM_BDTR_DTG, 0U);
+}
+
+
 // After Deinitialization() the call returns noInit. A lock level outside the enum returns invalidParameter, and none of the refused
 // calls stores or writes anything.
 void TestRefusalsBeforeStoring() {
@@ -530,6 +559,7 @@ int main() {
 	TestMainOutputSetsMoeLast();
 	TestDeinitializationClearsMoeBeforeResetAndKeepsLock();
 	TestRefusalsBeforeStoring();
+	TestZeroKernelClockRefusesNonzeroDeadTime();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestTimBreakAdapterF1: %d check(s) failed\n", failureCount);

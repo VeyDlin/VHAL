@@ -506,6 +506,11 @@ protected:
 			return ResultStatus::notSupported;
 		}
 
+		// Without the kernel clock the dead time cannot be converted, and a zero DTG would remove it.
+		if(inputBusClockHz == 0U && value.deadTimeNs != 0U) {
+			return ResultStatus::invalidParameter;
+		}
+
 		uint32 generatorValue = 0;
 		if(!EncodeDeadTime(value.deadTimeNs, generatorValue)) {
 			return ResultStatus::outOfRange;
