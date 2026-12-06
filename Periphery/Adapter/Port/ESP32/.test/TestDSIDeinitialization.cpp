@@ -123,7 +123,8 @@ void TestSetParametersAfterDeinitializationWorks() {
 }
 
 
-// A failing before-hook returns its status and nothing is changed: no driver call, and the panel still draws.
+// A failing before-hook returns its status and nothing is changed: no driver call, and the panel still draws. Once the hook passes,
+// a second call releases every handle, so the adapter's destructor has nothing left to leak.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
 	DSIAdapterESP dsi;
@@ -135,6 +136,10 @@ void TestBeforeHookFailureChangesNothing() {
 	DSI_TRUE(dsi.Deinitialization() == ResultStatus::error);
 	DSI_TRUE(dsiStubRegistry.calls.empty());
 	DSI_TRUE(dsi.DrawBitmap(0, 0, 1, 1, nullptr) == ResultStatus::ok);
+
+	dsi.beforePeripheryDeinitialization = [] () -> ResultStatus { return ResultStatus::ok; };
+	DSI_TRUE(dsi.Deinitialization() == ResultStatus::ok);
+	DSI_TRUE(AllReleased());
 }
 
 

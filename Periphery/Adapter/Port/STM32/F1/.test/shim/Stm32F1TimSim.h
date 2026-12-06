@@ -324,3 +324,38 @@ inline void LL_TIM_ClearFlag_CC4(TIM_TypeDef *tim) { SimTimClearFlags(tim, TIM_S
 inline void LL_TIM_ClearFlag_COM(TIM_TypeDef *tim) { SimTimClearFlags(tim, TIM_SR_COMIF); }
 inline void LL_TIM_ClearFlag_TRIG(TIM_TypeDef *tim) { SimTimClearFlags(tim, TIM_SR_TIF); }
 inline void LL_TIM_ClearFlag_BRK(TIM_TypeDef *tim) { SimTimClearFlags(tim, TIM_SR_BIF); }
+
+
+// The LL_TIM_DeInit calls: how many, the timer of the last call, and the counter and interrupt enables at the moment the reset ran.
+// simTimDeInitFails makes the next calls return ERROR.
+inline uint32 simTimDeInitCalls = 0;
+inline const TIM_TypeDef *simTimDeInitTimer = nullptr;
+inline bool simTimDeInitCounterRan = false;
+inline uint32 simTimDeInitInterrupts = 0;
+inline bool simTimDeInitFails = false;
+
+
+inline void SimResetTimDeInit() {
+	simTimDeInitCalls = 0;
+	simTimDeInitTimer = nullptr;
+	simTimDeInitCounterRan = false;
+	simTimDeInitInterrupts = 0;
+	simTimDeInitFails = false;
+}
+
+
+// Resets one timer as the F1 LL source does: the timer's own RCC reset bit clears its registers and no other timer's. The function
+// returns SUCCESS for a timer of the model and ERROR for any other.
+inline ErrorStatus LL_TIM_DeInit(const TIM_TypeDef *TIMx) {
+	simTimDeInitCalls++;
+	simTimDeInitTimer = TIMx;
+	simTimDeInitCounterRan = (TIMx->CR1 & TIM_CR1_CEN) != 0;
+	simTimDeInitInterrupts = TIMx->DIER;
+
+	if (simTimDeInitFails || (TIMx != TIM1 && TIMx != TIM2 && TIMx != TIM6 && TIMx != TIM8)) {
+		return ERROR;
+	}
+
+	*const_cast<TIM_TypeDef *>(TIMx) = TIM_TypeDef{};
+	return SUCCESS;
+}

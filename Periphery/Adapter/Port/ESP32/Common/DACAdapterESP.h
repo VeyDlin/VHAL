@@ -18,8 +18,8 @@ public:
 		: channel(dacChannel) { }
 
 	~DACAdapterESP() {
-		if (dacHandle) {
-			dac_oneshot_del_channel(dacHandle);
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
 		}
 	}
 
@@ -27,7 +27,30 @@ public:
 	void IrqHandler() override { }
 
 
+	// Deletes the oneshot channel. The driver returns an error and keeps the handle when the delete fails, so a second call
+	// deletes it.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (dacHandle) {
+			if (dac_oneshot_del_channel(dacHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			dacHandle = nullptr;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	ResultStatus Write(uint16 val) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (!dacHandle) {
 			return ResultStatus::error;
 		}
@@ -39,6 +62,9 @@ public:
 
 
 	ResultStatus Enable() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (dacHandle) {
 			return ResultStatus::ok;
 		}
@@ -47,6 +73,9 @@ public:
 
 
 	ResultStatus Disable() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		if (dacHandle) {
 			dac_oneshot_del_channel(dacHandle);
 			dacHandle = nullptr;
@@ -61,11 +90,17 @@ public:
 	void DisableTrigger() override { }
 
 
-	ResultStatus WriteContinuous(uint16 *buffer, uint32 count) override {
+	ResultStatus WriteContinuous(uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus StopDMA() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
 		return ResultStatus::notSupported;
 	}
 
@@ -78,7 +113,9 @@ protected:
 		}
 
 		if (dacHandle) {
-			dac_oneshot_del_channel(dacHandle);
+			if (dac_oneshot_del_channel(dacHandle) != ESP_OK) {
+				return ResultStatus::error;
+			}
 			dacHandle = nullptr;
 		}
 

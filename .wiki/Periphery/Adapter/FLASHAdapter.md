@@ -99,6 +99,10 @@ Erase bounds of the other families: F1 page erase 40 ms on the medium density (D
 
 `Deinitialization()` waits for a running erase to end, within the page erase bound (25 ms). A wait that times out, or an erase that reports an error, is returned and leaves the state as it was. The interrupt enables EOPIE and ERRIE of `FLASH_CR` are cleared (`stm32g431xx.h`), and the register is locked. The wait states (`ACR.LATENCY`) and the caches (`ACR.ICEN` and `ACR.DCEN`) are left as they are: the BSP sets the wait states for its clock, and the caches belong to the core. Nothing is reset through RCC, because the flash interface has no clock or reset of its own. The stored parameters are kept. A failing before-hook changes nothing. After a successful call, the operations that return a status, `Read()` and `WriteData()` among them, return `noInit` until the next `SetParameters()`. The destructor turns an initialized adapter off.
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` clears the interrupt enables of the controller (`MTP_IER`) and locks the control register (`MTP_CR`) with the clock setting that `Initialization()` wrote, the same value `Lock()` writes. The device header names no reset of the controller, and its erases complete before the call returns, so nothing else is stopped. The sector lock register (`MTP_ACLR`) and the stored parameters stay as they were. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## Code Location and Timing
 
 - On the STM32G4 adapter, erase and program are polled. The FLASH interrupt is not used, and each call returns when the operation is done or its timeout has passed.

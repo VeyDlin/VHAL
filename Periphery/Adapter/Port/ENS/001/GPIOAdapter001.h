@@ -13,6 +13,38 @@ public:
 	GPIOAdapter001(CMSDK_GPIO_TypeDef *gpioPort, uint8 gpioPin, bool gpioInversion = false):GPIOAdapter(gpioPort, gpioPin, gpioInversion) { }
 
 
+	// Makes this pin an input with no pull, and clears its own EXTI line. The port is one register block, so only the bits of this
+	// pin change: the other pins keep their bits in every register. ALTF and ANAEN are left as they are: the ENS sources do not
+	// document which ALTF value selects plain GPIO, so the pin's function is not changed here. The adapter has no destructor that
+	// calls this: a pin's mode belongs to the pin, and a temporary adapter from AlternateInit() or AnalogInit() must leave the pin
+	// configured.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		// The EXTI block has one line per pin, at the bit of the pin, so the line is this pin's alone: its mask, its edges and
+		// its pending flags are cleared, and the other lines are not touched.
+		CMSDK_EXTI->IMR &= ~pin;
+		CMSDK_EXTI->EMR &= ~pin;
+		CMSDK_EXTI->RTSR &= ~pin;
+		CMSDK_EXTI->FTSR &= ~pin;
+		CMSDK_EXTI->RISE_PEND_CLR = pin;
+		CMSDK_EXTI->FALL_PEND_CLR = pin;
+
+		// Input: the output enable is cleared and the input enable set, as Initialization writes for Mode::Input.
+		port->OE &= ~pin;
+		port->IE |= pin;
+		port->ODEN &= ~pin;
+		port->PU &= ~pin;
+		port->PD &= ~pin;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	static inline ResultStatus AlternateInit(AlternateParameters val) {
 		return GPIOAdapter<CMSDK_GPIO_TypeDef>::AlternateInitBase<AGPIO>(val);
 	}

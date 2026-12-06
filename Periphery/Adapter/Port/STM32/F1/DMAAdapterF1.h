@@ -19,8 +19,9 @@
 //  - The half-transfer interrupt is enabled for a run only when onHalfTransfer is set at StartTransfer time.
 //  - Channel configuration is written only while EN is clear. If EN is still set, Initialization() and StartTransfer() return
 //    busy and leave the channel alone; Stop() is the only call that aborts a run.
-//  - Flags are cleared with the specific CTCIF, CHTIF and CTEIF bits. The CGIF bit is never written, because ES096 section 2.4.1
-//    says that clearing the global flag of an active channel can make its automatic disable fail and omit the TEIF flag.
+//  - Flags are cleared with the specific CTCIF, CHTIF and CTEIF bits. The CGIF bit is not written while a run is active, because
+//    ES096 section 2.4.1 says that clearing the global flag of an active channel can make its automatic disable fail and omit
+//    the TEIF flag. Deinitialization() writes it, after it has disabled the channel.
 //  - GetStatus() reports ok when a circular channel is enabled, because circular mode never completes. It reports stop when a
 //    normal-mode channel was stopped before it completed.
 //
@@ -117,7 +118,7 @@ public:
 
 private:
 	// Bit offset of each flag inside its group of four bits in ISR and IFCR (RM0008 sections 13.4.1 and 13.4.2). Each channel
-	// has its own group: GIF at 4 * (channel - 1), then TCIF, HTIF and TEIF. The GIF bit is not used by this port (ES096 2.4.1).
+	// has its own group: GIF at 4 * (channel - 1), then TCIF, HTIF and TEIF. The GIF bit is written only by Deinitialization(), after the channel is off (ES096 2.4.1).
 	enum class ChannelFlag : uint8 {
 		TransferComplete = 1,
 		HalfTransfer = 2,
@@ -136,6 +137,48 @@ private:
 public:
 	DMAAdapterF1(): DMAAdapter(nullptr, 1) { }
 	DMAAdapterF1(DMA_TypeDef *dma, uint32 channel): DMAAdapter(dma, channel) { }
+
+
+	~DMAAdapterF1() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Turns this channel off. The channel is disabled with its interrupts first, as Stop() does, and then LL_DMA_DeInit resets
+	// this channel alone: its CCR, CNDTR, CPAR and CMAR, and its flags, through the CGIF bit of the channel. The F1 LL source has no
+	// all-channels path, so the controller and the other channels are not reset. The channel is already disabled when CGIF is
+	// written, so the clear does not reach an active channel (ES096 section 2.4.1 is about active channels only).
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsChannelValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		LL_DMA_DisableChannel(dmaHandle, dmaChannel);
+		LL_DMA_DisableIT_TC(dmaHandle, dmaChannel);
+		LL_DMA_DisableIT_HT(dmaHandle, dmaChannel);
+		LL_DMA_DisableIT_TE(dmaHandle, dmaChannel);
+
+		// LL_DMA_DeInit returns 0 for SUCCESS and 1 for ERROR. A channel that passed IsChannelValid() is never an error.
+		if (LL_DMA_DeInit(dmaHandle, dmaChannel) != 0U) {
+			return ResultStatus::error;
+		}
+
+		running = false;
+		transferComplete = false;
+		transferError = false;
+		lastTransferSize = 0;
+		runCircular = false;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
 
 
 	virtual ResultStatus Initialization() override {
@@ -244,6 +287,10 @@ public:
 	// The only call that aborts a run. The channel is off when this returns; the interrupts of the run are suppressed by the
 	// running latch in IrqHandler().
 	virtual ResultStatus Stop() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsChannelValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -255,6 +302,10 @@ public:
 
 
 	virtual ResultStatus GetStatus() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!IsChannelValid()) {
 			return ResultStatus::invalidParameter;
 		}
@@ -416,7 +467,7 @@ private:
 	}
 
 
-	// Clears the TC, HT and TE flags of this channel by their own bits. The GIF bit is never written (ES096 section 2.4.1).
+	// Clears the TC, HT and TE flags of this channel by their own bits. The GIF bit is not written here (ES096 section 2.4.1).
 	void ClearChannelFlags() {
 		dmaHandle->IFCR = FlagMask(ChannelFlag::TransferComplete) | FlagMask(ChannelFlag::HalfTransfer) | FlagMask(ChannelFlag::TransferError);
 	}

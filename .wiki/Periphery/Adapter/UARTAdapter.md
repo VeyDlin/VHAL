@@ -134,6 +134,8 @@ AUART(uart_port_t uartPort, int tx, int rx, int rts = UART_PIN_NO_CHANGE, int ct
 - `WriteArrayAsync` and the other asynchronous writes copy the data into the driver TX buffer and call `onInterrupt(Irq::Tx)` from the calling context before returning.
 - `onError` reports `Error::Overrun` (FIFO overflow or buffer full), `Error::Frame` and `Error::Parity`. `Error::Noise` is not reported.
 - Synchronous `Read` returns `timeout` when fewer bytes than requested arrive within the timeout. Synchronous `Write` returns `timeout` when the TX buffer does not drain within the timeout.
+- `Deinitialization()` stops the `uart_rx` task and then calls `uart_driver_delete()` for the port the adapter installed (`esp_driver_uart/src/uart.c`). That call releases the pins the driver routed: it disables the TX output and disconnects the RX signal. The BSP's `afterPeripheryDeinitialization` clears the clock and the pin configuration it set. A failed delete returns `error` and keeps the driver; the receive task has already stopped, and a second call deletes the driver. Until the next successful `SetParameters()`, every transfer returns `noInit`. On `UART_NUM_0`, the console port, the release removes the driver this adapter installed, so the console loses the driver while the adapter is deinitialized.
+- The destructor calls `Deinitialization()` only for an initialized adapter.
 
 ## STM32 Ports
 
@@ -186,6 +188,10 @@ void USART1_IRQHandler() {
     BSP::consoleSerial.IrqHandler();
 }
 ```
+
+## Deinitialization on ENS 001
+
+`Deinitialization()` ends a running receive and a running transmit through `AbortReceive()` and `AbortTransmit()`, which clear the three interrupt enables in `IER` (RDAI_EN, THRE_EN and RLSI_EN). A continuous receive mode is cleared with them. The device header names no reset bit for the block, so the divisor, the line control and the FIFO setting keep the values `Initialization()` wrote. The clock gate (`APB_CLKEN` bits 0 and 1) stays on, because the BSP owns the clock. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
 
 ## Usage Example
 

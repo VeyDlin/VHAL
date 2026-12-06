@@ -11,14 +11,28 @@ class IWDGAdapterESP : public IWDGAdapter<void> {
 public:
 	IWDGAdapterESP() = default;
 
+	~IWDGAdapterESP() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
 
 	void Start() override {
-		ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
+		TaskHandle_t task = xTaskGetCurrentTaskHandle();
+		ESP_ERROR_CHECK(esp_task_wdt_add(task));
+		subscribedTask = task;
 		Reset();
 	}
 
 
+	// A task that is not subscribed has nothing to feed: esp_task_wdt_reset() would return an error, and ESP_ERROR_CHECK would abort.
+	// That is the case before Start() and after Deinitialization().
 	void Reset() override {
+		if (subscribedTask == nullptr) {
+			return;
+		}
+
 		ESP_ERROR_CHECK(esp_task_wdt_reset());
 	}
 
@@ -28,7 +42,33 @@ public:
 	}
 
 
+	// Releases the task that Start() subscribed. esp_task_wdt_delete() in esp_system/task_wdt/task_wdt.c removes that entry, and
+	// stops the timer when no entry is left. The watchdog itself keeps running, because Initialization() reconfigures it for every
+	// user of the TWDT. With no subscription the adapter has nothing to undo, so it returns notSupported with no hook.
+	ResultStatus Deinitialization() override {
+		if (subscribedTask == nullptr) {
+			return ResultStatus::notSupported;
+		}
+
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (esp_task_wdt_delete(subscribedTask) != ESP_OK) {
+			return ResultStatus::error;
+		}
+
+		subscribedTask = nullptr;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 protected:
+	// The task that Start() subscribed, so Deinitialization() can release it from any task.
+	TaskHandle_t subscribedTask = nullptr;
+
 	ResultStatus Initialization() override {
 		auto status = BeforeInitialization();
 		if (status != ResultStatus::ok) {

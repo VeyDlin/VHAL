@@ -40,6 +40,31 @@ public:
 		: COMPAdapter(anac), instance(inst) {}
 
 
+	virtual ~COMPAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the comparator off: the enable bit and the input and VREF selections of its own COMPx_CTRL are cleared (bits <6:0>).
+	// COMP_REF_EN (bit 7 of COMP0_CTRL) is shared by both comparators, and the output level (bit 8) is read-only, so both keep
+	// their values. The device header names no reset bit for the block. The clock gate stays on, because the BSP owns the clock.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		GetCtrlReg() &= ~0x7Fu;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
 	// The device header defines no interrupt-enable field for COMPx_CTRL, so a software flag gates the callback. The flag
 	// is set only for an accepted interrupt trigger mode (see SetTriggerMode). SetTriggerMode accepts only None, so the
 	// flag stays false and the callback does not run on this port.
@@ -58,16 +83,28 @@ public:
 	}
 
 	ResultStatus Enable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		GetCtrlReg() |= 0x01;
 		return ResultStatus::ok;
 	}
 
 	ResultStatus Disable() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		GetCtrlReg() &= ~0x01u;
 		return ResultStatus::ok;
 	}
 
 	ResultStatus SetInputPlus(InputPlusOption inputPlus) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		auto &ctrl = GetCtrlReg();
 		ctrl &= ~(0x01u << 1);
 		ctrl |= (inputPlus.Get() & 0x01) << 1;
@@ -76,6 +113,10 @@ public:
 	}
 
 	ResultStatus SetInputMinus(InputMinusOption inputMinus) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		auto &ctrl = GetCtrlReg();
 		ctrl &= ~(0x03u << 2);
 		ctrl |= (inputMinus.Get() & 0x03) << 2;
@@ -84,22 +125,38 @@ public:
 	}
 
 	ResultStatus SetInputHysteresis(InputHysteresisOption) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// ENS001 comparators do not support hysteresis
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus SetOutputPolarity(OutputPolarity polarity) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// ENS001 comparators do not support output polarity inversion
 		parameters.outputPolarity = polarity;
 		return (polarity == OutputPolarity::NotInverted) ? ResultStatus::ok : ResultStatus::notSupported;
 	}
 
 	ResultStatus SetOutputBlankingSource(OutputBlankingSourceOption) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// ENS001 comparators do not support blanking
 		return ResultStatus::notSupported;
 	}
 
 	ResultStatus SetTriggerMode(TriggerMode triggerMode) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// ENS001 comparators do not have EXTI trigger support, so only None is accepted. The interrupt flag follows the
 		// accepted mode: it is set only for an accepted interrupt mode, and cleared by None.
 		parameters.triggerMode = triggerMode;

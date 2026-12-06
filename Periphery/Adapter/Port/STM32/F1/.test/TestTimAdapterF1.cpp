@@ -45,6 +45,7 @@ void ResetCase() {
 	simTim2 = TIM_TypeDef();
 	simTim6 = TIM_TypeDef();
 	simTim8 = TIM_TypeDef();
+	SimResetTimDeInit();
 	inputEvents.clear();
 	outputEvents.clear();
 	updateEvents = 0;
@@ -561,6 +562,158 @@ void TestSingleEdgeNeverSetsComplementaryBits() {
 }
 
 
+// Deinitialization stops the counter and disables the interrupts before it resets the timer. Only that timer is reset: the other
+// timer keeps its registers.
+void TestDeinitializationStopsAndResetsOnlyItsTimer() {
+	ResetCase();
+	TIMAdapterF1 adapter(TIM1, 72000000U);
+	TIMAdapterF1 neighbour(TIM2, 36000000U);
+
+	TIMAdapterF1::Parameters parameters;
+	parameters.prescaler = 71;
+	parameters.period = 999;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT(neighbour.SetParameters(parameters) == ResultStatus::ok);
+	adapter.EnableCounter(true);
+	neighbour.EnableCounter(true);
+	EXPECT(adapter.EnableInterrupt({ TIMAdapterF1::Interrupt::Update, TIMAdapterF1::Interrupt::CaptureCompare1 }) == ResultStatus::ok);
+	EXPECT(neighbour.EnableInterrupt({ TIMAdapterF1::Interrupt::Update }) == ResultStatus::ok);
+	uint32 neighbourCr1 = simTim2.CR1;
+	uint32 neighbourDier = simTim2.DIER;
+	uint32 neighbourArr = simTim2.ARR;
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	EXPECT_EQ(simTimDeInitCalls, 1);
+	EXPECT(simTimDeInitTimer == TIM1);
+	EXPECT(simTimDeInitCounterRan == false);
+	EXPECT_EQ(simTimDeInitInterrupts, 0);
+	EXPECT_EQ(simTim1.CR1, 0);
+	EXPECT_EQ(simTim1.DIER, 0);
+	EXPECT_EQ(simTim1.PSC, 0);
+	EXPECT_EQ(simTim1.ARR, 0);
+
+	EXPECT_EQ(simTim2.CR1, neighbourCr1);
+	EXPECT_EQ(simTim2.DIER, neighbourDier);
+	EXPECT_EQ(simTim2.ARR, neighbourArr);
+	EXPECT((simTim2.CR1 & TIM_CR1_CEN) != 0);
+}
+
+
+void TestDeinitializedTimerRefusesConfigurationUntilSetParameters() {
+	ResetCase();
+	TIMAdapterF1 adapter(TIM1, 72000000U);
+
+	TIMAdapterF1::Parameters parameters;
+	parameters.prescaler = 71;
+	parameters.period = 999;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	TIMAdapterF1::OutputCompareParameters compare;
+	compare.channel = TIMAdapterF1::Channel::C1;
+	compare.mode = TIMAdapterF1::OutputCompare::Toggle;
+	compare.compare = 100;
+
+	uint32 pscBefore = simTim1.PSC;
+	EXPECT(adapter.SetPrescaler(5) == ResultStatus::noInit);
+	EXPECT(adapter.ConfigOutputCompareParameters({ compare }) == ResultStatus::noInit);
+	EXPECT(adapter.EnableInterrupt({ TIMAdapterF1::Interrupt::Update }) == ResultStatus::noInit);
+	EXPECT(adapter.DisableInterrupt({ TIMAdapterF1::Interrupt::Update }) == ResultStatus::noInit);
+	EXPECT_EQ(simTim1.PSC, pscBefore);
+
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT(adapter.SetPrescaler(5) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.PSC, 5);
+	EXPECT(adapter.ConfigOutputCompareParameters({ compare }) == ResultStatus::ok);
+	EXPECT_EQ(simTim1.CCMR1 & 0x70U, LL_TIM_OCMODE_TOGGLE);
+}
+
+
+// The hooks run in order: before, the port's part, then the after-hook, which sees the adapter already deinitialized. A failing
+// before-hook changes nothing.
+void TestHooksRunInOrderAndAFailingBeforeHookChangesNothing() {
+	ResetCase();
+	TIMAdapterF1 adapter(TIM1, 72000000U);
+
+	TIMAdapterF1::Parameters parameters;
+	parameters.prescaler = 71;
+	parameters.period = 999;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	adapter.EnableCounter(true);
+
+	adapter.beforePeripheryDeinitialization = []() { return ResultStatus::busy; };
+	EXPECT(adapter.Deinitialization() == ResultStatus::busy);
+	EXPECT_EQ(simTimDeInitCalls, 0);
+	EXPECT((simTim1.CR1 & TIM_CR1_CEN) != 0);
+	EXPECT(adapter.EnableInterrupt({ TIMAdapterF1::Interrupt::Update }) == ResultStatus::ok);
+
+	uint32 trace = 0;
+	adapter.beforePeripheryDeinitialization = [&trace]() {
+		trace = simTimDeInitCalls == 0 ? 1 : 9;
+		return ResultStatus::ok;
+	};
+	adapter.afterPeripheryDeinitialization = [&trace, &adapter]() {
+		trace = (simTimDeInitCalls == 1 && adapter.SetPrescaler(1) == ResultStatus::noInit) ? 2 : 8;
+		return ResultStatus::ok;
+	};
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(trace, 2);
+	EXPECT_EQ(simTimDeInitCalls, 1);
+}
+
+
+// When the vendor reset fails, the adapter keeps its state and does not run the after-hook.
+void TestResetErrorKeepsTheStateAndTheAfterHook() {
+	ResetCase();
+	TIMAdapterF1 adapter(TIM1, 72000000U);
+
+	TIMAdapterF1::Parameters parameters;
+	parameters.prescaler = 71;
+	parameters.period = 999;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	int afterCount = 0;
+	adapter.afterPeripheryDeinitialization = [&afterCount]() {
+		afterCount++;
+		return ResultStatus::ok;
+	};
+
+	simTimDeInitFails = true;
+	EXPECT(adapter.Deinitialization() == ResultStatus::error);
+	EXPECT_EQ(afterCount, 0);
+	EXPECT(adapter.SetPrescaler(3) == ResultStatus::ok);
+}
+
+
+// A never-initialized timer has nothing to turn off. An initialized one is turned off by its destructor, and a deinitialized one is
+// not turned off again.
+void TestDestructorDeinitializesOnlyAnInitializedTimer() {
+	ResetCase();
+
+	{
+		TIMAdapterF1 idle(TIM2, 36000000U);
+	}
+	EXPECT_EQ(simTimDeInitCalls, 0);
+
+	TIMAdapterF1::Parameters parameters;
+	parameters.prescaler = 71;
+	parameters.period = 999;
+	{
+		TIMAdapterF1 adapter(TIM2, 36000000U);
+		EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+	}
+	EXPECT_EQ(simTimDeInitCalls, 1);
+	EXPECT(simTimDeInitTimer == TIM2);
+
+	{
+		TIMAdapterF1 adapter(TIM2, 36000000U);
+		EXPECT(adapter.SetParameters(parameters) == ResultStatus::ok);
+		EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	}
+	EXPECT_EQ(simTimDeInitCalls, 2);
+}
+
+
 }
 
 
@@ -590,6 +743,11 @@ int main() {
 	TestToggleSetCompareModeIsWritten();
 	TestParametersAreReadBackByChannel();
 	TestSingleEdgeNeverSetsComplementaryBits();
+	TestDeinitializationStopsAndResetsOnlyItsTimer();
+	TestDeinitializedTimerRefusesConfigurationUntilSetParameters();
+	TestHooksRunInOrderAndAFailingBeforeHookChangesNothing();
+	TestResetErrorKeepsTheStateAndTheAfterHook();
+	TestDestructorDeinitializesOnlyAnInitializedTimer();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

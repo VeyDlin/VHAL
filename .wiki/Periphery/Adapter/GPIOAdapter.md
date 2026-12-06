@@ -130,6 +130,8 @@ AGPIO(uint8 gpioPin, bool gpioInversion = false);
 - The three interrupt modes (`InterruptRising`, `InterruptFalling`, `InterruptRisingFalling`) register a handler through the shared ESP-IDF GPIO ISR service, which is installed on first use. `onInterrupt` runs in interrupt context.
 - `interruptPeripheryInitialization` is optional on ESP32. When it is not set, initialization succeeds without calling it.
 - A copied `AGPIO` does not take over the interrupt handler of the original. The copy starts without an attached interrupt; assignment detaches the interrupt of the target before copying.
+- `Deinitialization()` calls `gpio_reset_pin()` for this pin only, which the ESP-IDF header documents as the GPIO function with input and output disabled, the interrupt off and the pull-up on. So a pin released this way floats up, not down. The call also clears the system reservation of the pin (`esp_gpio_revoke()`), so release only a pin the application owns. It then detaches the pin's interrupt handler. The ISR service stays installed, because other pins may use it. A failed reset returns `error` and changes nothing.
+- The destructor detaches the interrupt handler only and leaves the pin configured, so a temporary `AGPIO` keeps its pin's mode. Call `Deinitialization()` to give the pin back.
 
 Button interrupt:
 
@@ -175,6 +177,12 @@ A pin in an event mode raises no interrupt, so its `IrqHandler()` is not needed.
 `Deinitialization()` releases the EXTI line of the pin when this port owns it, then puts the pin back to analog input with no pull and push-pull output. It does not call `LL_GPIO_DeInit`, which would reset every pin of the port. The other pins of the port and the other ports are not touched.
 
 The adapter has no destructor that calls `Deinitialization()`. A pin's mode belongs to the pin, not to the object: `AlternateInit()`, `AlternateOpenDrainInit()` and `AnalogInit()` build a temporary adapter, configure the pin and let it go out of scope, and the pin must stay configured. Call `Deinitialization()` explicitly to turn a pin off.
+
+## Deinitialization on ENS 001
+
+`Deinitialization()` makes the pin an input with no pull: it clears the output enable and the pulls and open-drain bit, and sets the input enable. It clears the pin's own EXTI line: the mask (`IMR`, `EMR`), the edge selections (`RTSR`, `FTSR`) and the pending flags. Only the bits of this pin change, so the other pins keep their bits in every register.
+
+It does not change the alternate function select (`ALTFL`, `ALTFH`) or the analog enable (`ANAEN`). The ENS sources do not document which ALTF value selects plain GPIO, so the call leaves the pin's function as it was. A pin that was analog or alternate keeps that function after the call. A later `SetParameters()` in a digital mode does not clear the analog enable or the alternate function either, which is a known limitation of the ENS 001 `Initialization()`. The adapter has no destructor that calls `Deinitialization()`: a temporary adapter from `AlternateInit()` or `AnalogInit()` leaves its pin configured.
 
 ## BSP Configuration Example
 

@@ -34,6 +34,30 @@ public:
 	TIMAdapter001(CMSDK_TIMER_TypeDef *timer, uint32 busClockHz, Bitness bit = Bitness::B32): TIMAdapter(timer, busClockHz, bit) { }
 
 
+	virtual ~TIMAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Stops the counter and disables the update interrupt: EN and IRQEN of CTRL are cleared. The other CTRL bits are not set by
+	// this adapter, so they keep their values. The clock gate (APB_CLKEN bits 8 and 9) stays on, because the BSP owns the clock.
+	// The device header names no reset bit for this block.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		timHandle->CTRL &= ~((1 << 0) | (1 << 3)); // EN, IRQEN
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 	virtual inline void IrqHandler() override {
 		if (timHandle->INTSTATUS & 0x01) {
@@ -69,6 +93,10 @@ public:
 
 
 	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		// ENS001 simple timer has no prescaler register, so only zero is accepted
 		if (prescaler != 0) {
 			return ResultStatus::notSupported;

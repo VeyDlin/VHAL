@@ -167,7 +167,11 @@ The post-transaction callback is `SPIAdapterESP::PostTransactionCallback`, a sta
 - Several transfers are queued with `SPI_TRANS_CS_KEEP_ACTIVE` on all but the last, after `spi_device_acquire_bus()`. The bus is released by `WaitWriteBytes` once every transfer has been collected.
 - Completion is polled with `spi_device_get_trans_result()`. The transfers carry no user pointer, so the device's post-transaction callback does nothing for them, and no code runs in interrupt context on behalf of this path.
 - `WaitWriteBytes(timeoutMs)` gives each transfer that time. `timeoutMs = 0` polls.
-- A synchronous transfer on the port waits for a background write first, and so does teardown in `Deinitialize`.
+- A synchronous transfer on the port waits for a background write first, and so does the release in `Deinitialization()`.
+
+## Deinitialization on ESP32
+
+`Deinitialization()` waits for the transfers in flight, closes an open chip-select window, removes the device with `spi_bus_remove_device()`, and frees the bus with `spi_bus_free()` only when this adapter initialized it. `spi_bus_initialize()` returning `ESP_ERR_INVALID_STATE` means another owner holds the bus, and the adapter then leaves it allocated. The device goes before the bus, because the driver refuses to remove a device that holds the bus or has a transaction queued (`components/esp_driver_spi/src/gpspi/spi_master.c`), and `spi_bus_free()` needs the devices gone. A failed remove or free returns `error` and keeps the handle it did not release. The transfer operations, `BeginWriteBytes()`, `WaitWriteBytes()` and `CheckDmaBuffer()` return `noInit` until the next successful `SetParameters()`. The destructor calls `Deinitialization()` only for an initialized adapter.
 
 ESP-IDF documents the chip-select rule (`components/esp_driver_spi/include/driver/spi_master.h`, `spi_device_queue_trans`):
 
@@ -219,6 +223,10 @@ void SPI1_IRQHandler() {
     BSP::spi1.IrqHandler();
 }
 ```
+
+## Deinitialization on ENS 001
+
+`Deinitialization()` waits until the block is not busy (`FSR` bit 4), as `Initialization()` does before it disables the block. It then ends a running receive and a running transmit through `AbortReceive()` and `AbortTransmit()`, clears all five interrupt enables in `IER`, and clears the SPI enable (`CTRL1` bit 0). The other control bits, the FIFO setting and the stored parameters keep their values; the device header names no reset bit for the block. The clock gate (`APB_CLKEN` bits 2 and 3) stays on, because the BSP owns the clock. The chip-select pin is not changed: its GPIO adapter belongs to the BSP. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
 
 ## Usage Example
 

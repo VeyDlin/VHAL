@@ -17,6 +17,33 @@ public:
 	}
 
 
+	virtual ~UARTAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the port off. A running receive and a running transmit end through AbortReceive() and AbortTransmit(), which clear
+	// the three interrupt enables (RDAI_EN, THRE_EN and RLSI_EN in IER). The device header names no reset bit for this block, so
+	// the divisor, the line control and the FIFO setting keep the values Initialization wrote. The clock gate (APB_CLKEN bits 0
+	// and 1) stays on, because the BSP owns the clock.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortReceive();
+		AbortTransmit();
+		continuousAsyncTxMode = false;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 
 
 
@@ -167,7 +194,7 @@ protected:
 			}
 
 			uint8 mask = parameters.dataBits == DataBits::B7 ? 0x7F : 0xFF;
-			lastRxData = uartHandle->RBR & mask;
+			lastRxData = static_cast<uint8>(uartHandle->RBR & mask);
 			*rxDataPointer++ = lastRxData;
 		}
 
@@ -309,7 +336,7 @@ private:
 		}
 
 		uint8 mask = parameters.dataBits == DataBits::B7 ? 0x7F : 0xFF;
-		lastRxData = uartHandle->RBR & mask;
+		lastRxData = static_cast<uint8>(uartHandle->RBR & mask);
 
 		if(continuousAsyncRxMode) {
 			CallInterrupt(Irq::Rx);

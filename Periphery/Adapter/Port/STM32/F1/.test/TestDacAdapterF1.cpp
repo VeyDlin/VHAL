@@ -510,6 +510,121 @@ void TestStopDmaStopsChannelAndRequest() {
 }
 
 
+// Deinitialization ends the continuous output of its channel, and turns that channel off, with its trigger and DMA request. The
+// other channel of the same DAC keeps its enable.
+void TestDeinitializationTurnsOnlyItsChannelOff() {
+	ResetCase();
+	DACAdapterF1 adapter(&regs, 1);
+	DACAdapterF1 neighbour(&regs, 2);
+	SetTimer3Trigger(adapter);
+	SetTimer3Trigger(neighbour);
+	ADMA dma(DMA2, 3);
+	ConfigureDacDma(dma, ADMA::Peripheral::DacChannel1);
+	adapter.SetDMA(&dma);
+	uint16 samples[4] = { 1, 2, 3, 4 };
+	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::ok);
+	EXPECT((regs.CR & DAC_CR_EN1) != 0);
+	EXPECT((regs.CR & DAC_CR_EN2) != 0);
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	// The DMA belongs to its own adapter, so the DAC leaves its channel running.
+	EXPECT(LL_DMA_IsEnabledChannel(DMA2, 3) != 0);
+	EXPECT((regs.CR & DAC_CR_EN1) == 0);
+	EXPECT((regs.CR & DAC_CR_DMAEN1) == 0);
+	EXPECT((regs.CR & DAC_CR_TEN1) == 0);
+	EXPECT((regs.CR & DAC_CR_EN2) != 0);
+}
+
+
+// A deinitialized channel refuses its checked operations, with no write, until SetParameters() configures it again.
+void TestDeinitializedChannelRefusesOperationsUntilSetParameters() {
+	ResetCase();
+	DACAdapterF1 adapter(&regs, 1);
+	SetTimer3Trigger(adapter);
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+
+	uint32 crBefore = regs.CR;
+	uint16 samples[4] = { 1, 2, 3, 4 };
+	EXPECT(adapter.Write(0x123) == ResultStatus::noInit);
+	EXPECT(adapter.Enable() == ResultStatus::noInit);
+	EXPECT(adapter.Disable() == ResultStatus::noInit);
+	EXPECT(adapter.WriteContinuous(samples, 4) == ResultStatus::noInit);
+	EXPECT(adapter.StopDMA() == ResultStatus::noInit);
+	EXPECT(regs.CR == crBefore);
+	EXPECT(simDacLastData == 0);
+
+	SetTimer3Trigger(adapter);
+	EXPECT(adapter.Write(0x123) == ResultStatus::ok);
+	EXPECT(simDacLastData == 0x123);
+	EXPECT((regs.CR & DAC_CR_EN1) != 0);
+}
+
+
+// The hooks run in order: before, the port's part, then the after-hook, which sees the channel already deinitialized. A failing
+// before-hook changes nothing.
+void TestHooksRunInOrderAndAFailingBeforeHookChangesNothing() {
+	ResetCase();
+	DACAdapterF1 adapter(&regs, 1);
+	SetTimer3Trigger(adapter);
+
+	adapter.beforePeripheryDeinitialization = []() { return ResultStatus::busy; };
+	EXPECT(adapter.Deinitialization() == ResultStatus::busy);
+	EXPECT((regs.CR & DAC_CR_EN1) != 0);
+
+	uint32 trace = 0;
+	adapter.beforePeripheryDeinitialization = [&trace]() {
+		trace = (regs.CR & DAC_CR_EN1) != 0 ? 1 : 9;
+		return ResultStatus::ok;
+	};
+	adapter.afterPeripheryDeinitialization = [&trace, &adapter]() {
+		trace = (adapter.Write(0) == ResultStatus::noInit && (regs.CR & DAC_CR_EN1) == 0) ? 2 : 8;
+		return ResultStatus::ok;
+	};
+	EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(trace, 2);
+}
+
+
+// A failing after-hook is reported, but the channel is already off and the adapter is deinitialized.
+void TestFailingAfterHookIsReportedAfterTheReset() {
+	ResetCase();
+	DACAdapterF1 adapter(&regs, 1);
+	SetTimer3Trigger(adapter);
+	adapter.afterPeripheryDeinitialization = []() { return ResultStatus::error; };
+
+	EXPECT(adapter.Deinitialization() == ResultStatus::error);
+	EXPECT((regs.CR & DAC_CR_EN1) == 0);
+	EXPECT(adapter.Write(1) == ResultStatus::noInit);
+}
+
+
+// A never-initialized channel writes nothing when it is destroyed. An initialized one is turned off by its destructor, and a
+// deinitialized one is not turned off again.
+void TestDestructorDeinitializesOnlyAnInitializedChannel() {
+	ResetCase();
+
+	{
+		DACAdapterF1 idle(&regs, 1);
+	}
+	EXPECT(regs.CR == 0);
+
+	{
+		DACAdapterF1 adapter(&regs, 1);
+		SetTimer3Trigger(adapter);
+	}
+	EXPECT((regs.CR & DAC_CR_EN1) == 0);
+
+	{
+		DACAdapterF1 adapter(&regs, 1);
+		SetTimer3Trigger(adapter);
+		EXPECT(adapter.Deinitialization() == ResultStatus::ok);
+		regs.CR |= DAC_CR_EN1;
+	}
+	EXPECT((regs.CR & DAC_CR_EN1) != 0);
+}
+
+
 }
 
 
@@ -538,6 +653,11 @@ int main() {
 	TestContinuousRefusesNormalDma();
 	TestContinuousWhileRunningIsBusy();
 	TestStopDmaStopsChannelAndRequest();
+	TestDeinitializationTurnsOnlyItsChannelOff();
+	TestDeinitializedChannelRefusesOperationsUntilSetParameters();
+	TestHooksRunInOrderAndAFailingBeforeHookChangesNothing();
+	TestFailingAfterHookIsReportedAfterTheReset();
+	TestDestructorDeinitializesOnlyAnInitializedChannel();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestDacAdapterF1: %d check(s) failed\n", failureCount);

@@ -137,7 +137,8 @@ void TestSetParametersWithAlarmAfterDeinitializationWorks() {
 }
 
 
-// A failing before-hook returns its status, and nothing is changed: no driver call, the timer still runs.
+// A failing before-hook returns its status, and nothing is changed: no driver call, the timer still runs. Once the hook passes,
+// a second call deletes the timer, so the adapter's destructor has nothing left to leak.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
 	GPTimerAdapterESP timer;
@@ -149,6 +150,10 @@ void TestBeforeHookFailureChangesNothing() {
 	GPTIMER_TRUE(timer.Deinitialization() == ResultStatus::error);
 	GPTIMER_TRUE(gptimerStubRegistry.calls.empty());
 	GPTIMER_TRUE(timer.Stop() == ResultStatus::ok);
+
+	timer.beforePeripheryDeinitialization = [] () -> ResultStatus { return ResultStatus::ok; };
+	GPTIMER_TRUE(timer.Deinitialization() == ResultStatus::ok);
+	GPTIMER_TRUE(gptimerStubRegistry.handleCount == 0);
 }
 
 

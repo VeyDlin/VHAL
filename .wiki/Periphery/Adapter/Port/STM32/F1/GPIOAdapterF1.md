@@ -41,6 +41,12 @@ An input with `Pull::None` is floating (CNF 01). An input with `Pull::Up` or `Pu
 
 The line is routed through `AFIO_EXTICR`. The port index of the pin goes into the four-bit field of its line (RM0008, section 9.4.3, and Figure 21 in section 10.2). The edges come from the mode, and the interrupt mask (`EXTI_IMR`) or the event mask (`EXTI_EMR`) is set for the mode. A line that another port owns and that is in use is refused with `notAvailable`. Leaving an interrupt or event mode releases the line, and drops its edges and pending bits.
 
+## Deinitialization
+
+`Deinitialization()` releases the EXTI line of the pin only when this port owns it, then sets the pin's CNF and MODE bits in CRL or CRH to analog mode, the reset state of a pin. It does not call `LL_GPIO_DeInit()`, which resets the whole port's APB2 clock. The pull is not written: an analog pin has no pull, and the ODR bit of the pin keeps its value. The clock and the NVIC lines stay with the BSP's `afterPeripheryDeinitialization`.
+
+There is no destructor that calls `Deinitialization()`. A pin's mode belongs to the pin, not to the object: `AlternateInit()`, `AlternateOpenDrainInit()` and `AnalogInit()` build a temporary adapter that leaves its pin configured after the call.
+
 ## Not supported
 
 - Alternate-function numbers. The F1 has none: `alternate` other than zero returns `invalidParameter`, and nothing is written. Remap the peripheral's pins with its AFIO remap before using its pins here, as the peripheral's adapter does.

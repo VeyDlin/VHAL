@@ -63,7 +63,6 @@ typedef struct {
 
 
 typedef struct {
-	int reserved = 0;
 } esp_lcd_dpi_panel_event_data_t;
 
 

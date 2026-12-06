@@ -27,6 +27,13 @@ inline uint32 simAhbEnabled = 0;
 inline uint32 simProtectedWrites = 0;
 inline uint32 simGlobalFlagClears = 0;
 
+// The LL_DMA_DeInit calls: how many, and the controller and channel of the last one. simDeInitFails makes the next calls
+// return ERROR, which the real function does only for a channel it does not have.
+inline uint32 simDeInitCalls = 0;
+inline DMA_TypeDef *simDeInitController = nullptr;
+inline uint32 simDeInitChannel = 0;
+inline bool simDeInitFails = false;
+
 
 // The IFCR register: a write clears the ISR bits it names.
 struct SimDmaIfcr {
@@ -148,6 +155,10 @@ inline void SimResetDma(DMA_TypeDef *DMAx) {
 	simAhbEnabled = 0;
 	simProtectedWrites = 0;
 	simGlobalFlagClears = 0;
+	simDeInitCalls = 0;
+	simDeInitController = nullptr;
+	simDeInitChannel = 0;
+	simDeInitFails = false;
 }
 
 
@@ -297,4 +308,22 @@ inline uint32 LL_DMA_IsEnabledIT_HT(DMA_TypeDef *DMAx, uint32 Channel) {
 
 inline uint32 LL_DMA_IsEnabledIT_TE(DMA_TypeDef *DMAx, uint32 Channel) {
 	return (SimChannel(DMAx, Channel).CCR & DMA_CCR_TEIE) == DMA_CCR_TEIE ? 1U : 0U;
+}
+
+
+// Resets one channel as the F1 LL source does: CCR, CNDTR, CPAR and CMAR are written to zero, and the global flag of the channel
+// is cleared through IFCR, which clears the four flags of that channel (GIF, TCIF, HTIF and TEIF). The function has no
+// all-channels path. It returns 0 for SUCCESS and 1 for ERROR, as the vendor enum does.
+inline uint32 LL_DMA_DeInit(DMA_TypeDef *DMAx, uint32 Channel) {
+	simDeInitCalls++;
+	simDeInitController = DMAx;
+	simDeInitChannel = Channel;
+
+	if (simDeInitFails || Channel < LL_DMA_CHANNEL_1 || Channel > LL_DMA_CHANNEL_7) {
+		return 1U;
+	}
+
+	SimChannel(DMAx, Channel) = DMA_Channel_TypeDef{};
+	DMAx->IFCR = 0xFU << (4U * (Channel - 1U));
+	return 0U;
 }

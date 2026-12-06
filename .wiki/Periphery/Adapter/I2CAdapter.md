@@ -110,6 +110,7 @@ AI2C(i2c_port_num_t port, int sda, int scl);
 - Internal pull-ups: the bus is created with the internal pull-ups enabled when `analogFilter` is `false`, and with them disabled when `analogFilter` is `true`.
 - Bus recovery: `SetParameters()` releases a held bus before it creates the driver bus. It sends nine SCL pulses with SDA released, then a STOP, on the same pins (bit-banged through GPIO). The nine pulses are sent even when SDA is already high, because a slave reset in the middle of a byte can release SDA between two bits and still expect the clocks. If SDA or SCL is still low after the pulses, `SetParameters()` returns `ResultStatus::error` and no bus is created.
 - Recovery runs only when `SetParameters()` is called, so a sensor that hangs later in the session is not released until the next `SetParameters()`.
+- `Deinitialization()` removes the devices this adapter attached (`i2c_master_bus_rm_device()`), then deletes the bus with `i2c_del_master_bus()`. The bus is deleted only when this adapter created it. A bus that another owner created on the port makes `SetParameters()` fail, and the adapter leaves that bus alone. A failed call returns `error` and keeps the handles it has not released. Until the next successful `SetParameters()`, every operation returns `noInit`. The pins stay as the BSP left them, to the BSP's `afterPeripheryDeinitialization`.
 
 ## STM32 G4 Port
 
@@ -156,6 +157,10 @@ void I2C1_IRQHandler() {
     BSP::i2c1.IrqHandler();
 }
 ```
+
+## Deinitialization on ENS 001
+
+`Deinitialization()` ends a running asynchronous transfer with a STOP, disables the event, error and buffer interrupts (`I2C_CR2` bits 6 to 8), and clears the peripheral enable (`I2C_CR1` bit 0). The device header names no reset bit for the block, so no reset is written. The clock gate (`APB_CLKEN` bits 4 and 5) stays on, because the BSP owns the clock, and the speed field, the own address and the stored parameters are kept. A failing before-hook changes nothing. After a successful call, the operations that return a status, `CheckDevice()` and `Scan()` among them, return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
 
 ## BSP Configuration Example
 

@@ -146,7 +146,8 @@ void TestBlendAndSrmRegisterAgainAfterDeinitialization() {
 }
 
 
-// A failing before-hook returns its status and nothing is unregistered.
+// A failing before-hook returns its status and nothing is unregistered. Once the hook passes, a second call unregisters every
+// client, so the adapter's destructor has nothing left to leak.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
 	PPAAdapterESP ppa;
@@ -157,6 +158,10 @@ void TestBeforeHookFailureChangesNothing() {
 	PPA_TRUE(ppa.Deinitialization() == ResultStatus::error);
 	PPA_TRUE(ppaStubRegistry.calls.empty());
 	PPA_TRUE(ppaStubRegistry.liveClients.size() == 3);
+
+	ppa.beforePeripheryDeinitialization = [] () -> ResultStatus { return ResultStatus::ok; };
+	PPA_TRUE(ppa.Deinitialization() == ResultStatus::ok);
+	PPA_TRUE(ppaStubRegistry.liveClients.empty());
 }
 
 

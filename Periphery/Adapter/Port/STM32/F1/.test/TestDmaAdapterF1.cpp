@@ -484,6 +484,157 @@ void TestGlobalFlagIsNeverWrittenAcrossRuns() {
 }
 
 
+// Deinitialization resets only the adapter's channel. The neighbour channel of the same controller keeps its registers and its
+// flags, and the global flag clear is the one of this channel.
+void TestDeinitializationResetsOnlyItsChannel() {
+	ResetWithClocks();
+
+	DMAAdapterF1 dma(DMA1, 4);
+	DMAAdapterF1 neighbour(DMA1, 3);
+	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(neighbour.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Spi1Tx)) == ResultStatus::ok);
+	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
+	EXPECT(neighbour.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
+	SimRaiseFlag(DMA1, 4, 1);
+	SimRaiseFlag(DMA1, 3, 2);
+
+	uint32 neighbourCcr = DMA1->channels[2].CCR;
+	uint32 neighbourCndtr = DMA1->channels[2].CNDTR;
+	uint32 neighbourCpar = DMA1->channels[2].CPAR;
+	uint32 neighbourCmar = DMA1->channels[2].CMAR;
+
+	EXPECT(dma.Deinitialization() == ResultStatus::ok);
+
+	EXPECT(simDeInitCalls == 1);
+	EXPECT(simDeInitController == DMA1);
+	EXPECT(simDeInitChannel == 4);
+	EXPECT(DMA1->channels[3].CCR == 0);
+	EXPECT(DMA1->channels[3].CNDTR == 0);
+	EXPECT(DMA1->channels[3].CPAR == 0);
+	EXPECT(DMA1->channels[3].CMAR == 0);
+	EXPECT((DMA1->ISR & (0xFU << 12)) == 0);
+	EXPECT(simGlobalFlagClears == 1);
+
+	EXPECT(DMA1->channels[2].CCR == neighbourCcr);
+	EXPECT(DMA1->channels[2].CNDTR == neighbourCndtr);
+	EXPECT(DMA1->channels[2].CPAR == neighbourCpar);
+	EXPECT(DMA1->channels[2].CMAR == neighbourCmar);
+	EXPECT((DMA1->ISR & SimFlagBit(3, 2)) != 0);
+	EXPECT(DMA2->channels[0].CCR == 0);
+	EXPECT(simProtectedWrites == 0);
+}
+
+
+void TestDeinitializedAdapterRefusesUntilSetParameters() {
+	ResetWithClocks();
+
+	DMAAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.Deinitialization() == ResultStatus::ok);
+
+	uint32 writesBefore = simProtectedWrites;
+	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::noInit);
+	EXPECT(dma.Stop() == ResultStatus::noInit);
+	EXPECT(dma.GetStatus() == ResultStatus::noInit);
+	EXPECT(simProtectedWrites == writesBefore);
+	EXPECT(DMA1->channels[3].CCR == 0);
+
+	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
+	EXPECT((DMA1->channels[3].CCR & DMA_CCR_EN) != 0);
+	EXPECT(dma.GetStatus() == ResultStatus::busy);
+}
+
+
+// The hooks run in order: before, the port's part, then the after-hook, which sees the adapter already deinitialized.
+void TestHooksRunInOrderAndAFailingBeforeHookChangesNothing() {
+	ResetWithClocks();
+
+	DMAAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
+
+	dma.beforePeripheryDeinitialization = []() { return ResultStatus::busy; };
+	EXPECT(dma.Deinitialization() == ResultStatus::busy);
+	EXPECT(simDeInitCalls == 0);
+	EXPECT((DMA1->channels[3].CCR & DMA_CCR_EN) != 0);
+	EXPECT(dma.GetStatus() == ResultStatus::busy);
+
+	uint32 trace = 0;
+	dma.beforePeripheryDeinitialization = [&trace]() {
+		trace = simDeInitCalls == 0 ? 1 : 9;
+		return ResultStatus::ok;
+	};
+	dma.afterPeripheryDeinitialization = [&trace, &dma]() {
+		trace = (simDeInitCalls == 1 && dma.GetStatus() == ResultStatus::noInit) ? 2 : 8;
+		return ResultStatus::ok;
+	};
+	EXPECT(dma.Deinitialization() == ResultStatus::ok);
+	EXPECT(trace == 2);
+	EXPECT(simDeInitCalls == 1);
+}
+
+
+// A failing after-hook is reported, but the peripheral is already off and the adapter is deinitialized.
+void TestFailingAfterHookIsReportedAfterTheReset() {
+	ResetWithClocks();
+
+	DMAAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	dma.afterPeripheryDeinitialization = []() { return ResultStatus::error; };
+
+	EXPECT(dma.Deinitialization() == ResultStatus::error);
+	EXPECT(DMA1->channels[3].CCR == 0);
+	EXPECT(dma.GetStatus() == ResultStatus::noInit);
+}
+
+
+// When the vendor call fails, the adapter keeps its state and does not run the after-hook.
+void TestLlErrorKeepsTheStateAndTheAfterHook() {
+	ResetWithClocks();
+
+	DMAAdapterF1 dma(DMA1, 4);
+	EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+	int afterCount = 0;
+	dma.afterPeripheryDeinitialization = [&afterCount]() {
+		afterCount++;
+		return ResultStatus::ok;
+	};
+
+	simDeInitFails = true;
+	EXPECT(dma.Deinitialization() == ResultStatus::error);
+	EXPECT(afterCount == 0);
+	EXPECT(dma.GetStatus() != ResultStatus::noInit);
+}
+
+
+// A never-initialized adapter has nothing to turn off. An initialized one is reset by its destructor, and a deinitialized one is not
+// reset again.
+void TestDestructorDeinitializesOnlyAnInitializedChannel() {
+	ResetWithClocks();
+
+	{
+		DMAAdapterF1 idle(DMA1, 4);
+	}
+	EXPECT(simDeInitCalls == 0);
+
+	{
+		DMAAdapterF1 dma(DMA1, 4);
+		EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+		EXPECT(dma.Start(txBuffer, rxBuffer, 8) == ResultStatus::ok);
+	}
+	EXPECT(simDeInitCalls == 1);
+	EXPECT(DMA1->channels[3].CCR == 0);
+
+	{
+		DMAAdapterF1 dma(DMA1, 4);
+		EXPECT(dma.SetParameters(TxParameters(DMAAdapterF1::Peripheral::Usart1Tx)) == ResultStatus::ok);
+		EXPECT(dma.Deinitialization() == ResultStatus::ok);
+	}
+	EXPECT(simDeInitCalls == 2);
+}
+
+
 }
 
 
@@ -511,6 +662,12 @@ int main() {
 	TestStaleFlagsAreClearedAtStart();
 	TestDma2ChannelFiveUsesItsOwnClock();
 	TestGlobalFlagIsNeverWrittenAcrossRuns();
+	TestDeinitializationResetsOnlyItsChannel();
+	TestDeinitializedAdapterRefusesUntilSetParameters();
+	TestHooksRunInOrderAndAFailingBeforeHookChangesNothing();
+	TestFailingAfterHookIsReportedAfterTheReset();
+	TestLlErrorKeepsTheStateAndTheAfterHook();
+	TestDestructorDeinitializesOnlyAnInitializedChannel();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestDmaAdapterF1: %d check(s) failed\n", failureCount);

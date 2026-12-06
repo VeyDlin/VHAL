@@ -37,6 +37,10 @@ The same items have the following numbers in the high-density sheet (ES0340 Rev 
 - 2.3.7: I2C1 with SPI1 remapped in master mode conflicts on PB5. Do not use the remapped SPI1 in master mode with I2C1, and keep I2C1 clock off while SPI1 is remapped.
 - 2.3.8: I2C1 with TIM3_CH2 remapped conflicts on PB5. TIM3_CH2 is input only in that case.
 
+## Deinitialization
+
+`Deinitialization()` ends a running transfer first: when the bus is busy it generates a stop condition, and the interrupts of the transfer are disabled. It then clears the software state and resets its own I2C instance through `LL_I2C_DeInit()`, which pulses only this instance's RCC reset bit, and the parameters are kept. The SCL and SDA pins are not changed by the call. Until the next `SetParameters()` the operations that need the port return `noInit`: `StartSlaveListen()`, `StopSlaveListen()`, `CheckDevice()`, `CheckDeviceAsync()`, `Scan()`, `ScanAsync()`, `ResetPeripheral()`, `RecoverBus()` and the byte-array reads and writes, synchronous and asynchronous. The clock, the pins and the NVIC lines stay with the BSP's `afterPeripheryDeinitialization`. The destructor turns an initialized port off.
+
 ## Not supported
 
 - 10-bit addressing, slave mode, FastPlus (1 MHz; the F1 I2C v1 is limited to 400 kHz), asynchronous `CheckDevice()` and `ScanAsync()`, continuous reception (as the shared adapter).

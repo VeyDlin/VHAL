@@ -53,6 +53,14 @@ public:
 
 
 
+	// The watchdog cannot be stopped: the control register has only the interrupt and reset enables, and no bit turns the
+	// counter off. It calls no hook and keeps its state, so Reset() and SetParameters() keep working.
+	virtual ResultStatus Deinitialization() override {
+		return ResultStatus::notSupported;
+	}
+
+
+
 private:
 	inline void OnEnableClock() {
 		CMSDK_SYSCON->APB_CLKEN |= (1 << 6); // WDT_PCLK_EN

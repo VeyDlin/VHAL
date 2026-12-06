@@ -36,10 +36,8 @@ public:
 		: port(uartPort), txPin(tx), rxPin(rx), rtsPin(rts), ctsPin(cts), bufferSize(bufSize) { }
 
 	~UARTAdapterESP() {
-		StopRxTask();
-		if (driverInstalled) {
-			uart_driver_delete(port);
-			driverInstalled = false;
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
 		}
 	}
 
@@ -57,6 +55,43 @@ public:
 	void AbortTransmit() override {
 		uart_wait_tx_done(port, 0);
 		txState = ResultStatus::ready;
+	}
+
+
+	// Ends the receive task, then deletes the driver that Initialization() installed on this port. The task must end first: the
+	// driver deletes the event queue the task waits on. uart_driver_delete() releases the pins the driver routed, and returns
+	// ESP_OK when the port has no driver (esp_driver_uart/src/uart.c). A failed delete returns error with the driver and the state
+	// kept; the receive task has already ended, and a second call deletes the driver. The cached transfer state returns to that of
+	// a fresh adapter. The parameters stay.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		StopRxTask();
+		if (driverInstalled) {
+			if (uart_driver_delete(port) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			driverInstalled = false;
+		}
+
+		eventQueue = nullptr;
+		rxState = ResultStatus::ready;
+		rxDataPointer = nullptr;
+		rxDataNeed = 0;
+		rxDataCounter = 0;
+		continuousAsyncRxMode = false;
+		lastRxData = 0;
+		txState = ResultStatus::ready;
+		txDataPointer = nullptr;
+		txDataNeed = 0;
+		txDataCounter = 0;
+		continuousAsyncTxMode = false;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

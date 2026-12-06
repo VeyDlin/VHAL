@@ -73,3 +73,12 @@ if (BSP::pmu.GetLvdStatus()) {
 // Enable temperature protection
 BSP::pmu.EnableTemperatureProtection(true);
 ```
+
+## Deinitialization on ENS 001
+
+`Deinitialization()` turns off what this adapter switched on, and nothing else. The adapter remembers which `PMU_CTRL` enable bits its own calls set:
+- The LVD (bit 0) and the temperature protection (bit 5) are cleared when this adapter enabled them.
+- The bandgap buffer (bit 4) stays set even when this adapter enabled it, because the boost converter uses it too.
+- The LVD threshold field, and any bit another user set, stay as they are.
+
+PMU has no parameters and no `SetParameters()`, so it does not use the adapter state. Its operations still work after `Deinitialization()`, and an `Enable...` call switches the block on again. The hooks run around the clear: a failing before-hook changes nothing. The destructor calls `Deinitialization()` when this adapter switched anything on.

@@ -70,8 +70,35 @@ public:
 		parameters = val;
 
 		if (Initialization() == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
 			Enable();
 		}
+	}
+
+
+	virtual ~DACAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Turns this channel off: its trigger, its DMA request and the channel. The channel's other registers keep the values that
+	// Initialization() wrote. The DMA is not stopped here, because the DMA adapter owns it and stops it in its own
+	// Deinitialization(). LL_DAC_DeInit is not called: it resets the whole DAC through the DAC clock's reset bit, so the other
+	// channel would stop too.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		DisableDMARequest();
+		DisableTrigger();
+		Disable();
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -84,6 +111,10 @@ public:
 
 
 	virtual ResultStatus Write(uint16 val) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		LL_DAC_ConvertData12RightAligned(dacHandle, CastChannel(), val);
 		return ResultStatus::ok;
 	}
@@ -93,6 +124,10 @@ public:
 
 
 	virtual ResultStatus Enable() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_DAC_IsEnabled(dacHandle, CastChannel())) {
 			return ResultStatus::ok;
 		}
@@ -107,6 +142,10 @@ public:
 
 
 	virtual ResultStatus Disable() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (LL_DAC_IsEnabled(dacHandle, CastChannel())) {
 			LL_DAC_Disable(dacHandle, CastChannel());
 		}
@@ -151,6 +190,10 @@ public:
 
 	// count is in samples of 16 bits. The DMA moves 16-bit items, so the count is not doubled.
 	virtual ResultStatus WriteContinuous(uint16 *buffer, uint32 count) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (dma == nullptr) {
 			return ResultStatus::notAvailable;
 		}
@@ -180,6 +223,10 @@ public:
 
 
 	virtual ResultStatus StopDMA() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (dma == nullptr) {
 			return ResultStatus::notAvailable;
 		}

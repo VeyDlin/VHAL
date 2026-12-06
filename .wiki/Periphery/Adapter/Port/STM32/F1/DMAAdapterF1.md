@@ -22,8 +22,9 @@ The class is a standalone adapter with its own copy of the code. The F4 and G0 a
 |--------|-------|
 | `SetParameters()` | Returns `busy` while the channel is enabled. Otherwise installs the parameters and writes the direction, the mode, the priority, the increment modes and the widths. |
 | `StartTransfer()`, `Start()` | Programs the addresses and the count, clears the stale flags of the channel, enables the transfer error interrupt and the requested completion and half-transfer interrupts, and sets EN. The size is counted in items of the width. |
-| `Stop()` | Clears EN. The run is over; `GetStatus()` then reports `stop`. |
-| `GetStatus()` | `error` after a transfer error. Circular: `ok` while the channel is enabled, `stop` once it is stopped. Normal: `ok` after completion, `busy` while it runs, `stop` when it was stopped before completion. |
+| `Stop()` | Clears EN. The run is over; `GetStatus()` then reports `stop`. Returns `noInit` after `Deinitialization()`. |
+| `GetStatus()` | `error` after a transfer error. Circular: `ok` while the channel is enabled, `stop` once it is stopped. Normal: `ok` after completion, `busy` while it runs, `stop` when it was stopped before completion. Returns `noInit` after `Deinitialization()`. |
+| `Deinitialization()` | See below. |
 | `IrqHandler()` | A transfer error disables the channel and calls `onError`. A half-transfer and a completion call `onHalfTransfer` and `onTransferComplete`. A normal-mode run ends at completion. A stopped channel clears its flags and reports nothing. |
 | `IsRunCircular()` | Latched by `StartTransfer()`, so an interrupt reads the run mode the channel was started with. |
 
@@ -35,9 +36,15 @@ The class is a standalone adapter with its own copy of the code. The F4 and G0 a
 - A configuration change while a run is active. The channel is write-protected while EN is set, so `SetParameters()` and `StartTransfer()` return `busy`. Call `Stop()` first, then retry.
 - Memory-to-memory in circular mode (RM0008, section 13.3.3). It returns `notSupported`.
 
+## Deinitialization
+
+`Deinitialization()` disables the channel and its three interrupts, then calls `LL_DMA_DeInit` on this channel's number (`stm32f1xx_ll_dma.c`). That function resets this channel's CCR, CNDTR, CPAR and CMAR, and clears the channel's flags through its CGIF bit. It has no all-channels path on F1, so the controller and the other channels are not reset. The stored parameters are kept, and `SetParameters()` brings the channel back.
+
+`Stop()`, `GetStatus()` and `Start()` return `noInit` until then. The destructor calls `Deinitialization()` only for an initialized channel. An LL error returns `error` and leaves the state as it was. The clocks and the NVIC line stay with the BSP, in `afterPeripheryDeinitialization`.
+
 ## Errata
 
-- ES096 section 2.4.1, ES0340 2.4.1 and ES022 2.4.1: clearing the global flag GIF of an active channel can make its automatic disable fail and omit the TEIF flag. The port never writes CGIF. It clears TCIF, HTIF and TEIF by their own bits, and disables the channel itself when a transfer error is seen.
+- ES096 section 2.4.1, ES0340 2.4.1 and ES022 2.4.1: clearing the global flag GIF of an active channel can make its automatic disable fail and omit the TEIF flag. The port does not write CGIF while a run is active. It clears TCIF, HTIF and TEIF by their own bits, and disables the channel itself when a transfer error is seen. `Deinitialization()` writes CGIF only after it has disabled the channel.
 - ES096 section 2.4.2, ES0340 2.4.2 and ES022 2.4.2: the DMA registers must be accessed as aligned 32-bit words. The port uses the LL functions and 32-bit register writes only.
 - ES0340 2.11.4 and ES022 2.10.2 (SPI CRC corrupted when another peripheral on the same DMA channel runs a transfer near its end): the adapter has no CRC, so the SPI case is not reached. The peripherals that share a channel are those of RM0008's request table, so a BSP that uses CRC on SPI with DMA must check that table for its channel.
 

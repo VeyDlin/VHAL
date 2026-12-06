@@ -14,6 +14,41 @@ public:
 	}
 
 
+	virtual ~SPIAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the port off. As Initialization() does before it disables the block, Deinitialization() waits until the block is not
+	// busy (FSR bit 4). A running receive and a running transmit then end through AbortReceive() and AbortTransmit(), which clear
+	// their interrupt enables and reset their FIFOs. The SPI enable (CTRL1 bit 0) is cleared last. The device header names no
+	// reset bit for the block, so the other control bits keep the values Initialization() wrote. The clock gate (APB_CLKEN bits 2
+	// and 3) stays on, because the BSP owns the clock. The chip-select pin is not changed: its GPIO adapter belongs to the BSP.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		while(spiHandle->FSR & (1 << 4)) { }
+
+		AbortReceive();
+		AbortTransmit();
+		spiHandle->IER = 0; // All five enables of the block: RXNE, TXE, CMPL, OVERRUN and UNDERRUN.
+		continuousAsyncTxMode = false;
+		spiHandle->CTRL1 &= ~(1 << 0);
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
+
+
 	virtual void AbortReceive() override {
 		// Disable RX interrupts (IER)
 		spiHandle->IER &= ~(1 << 0);
@@ -87,7 +122,7 @@ private:
 			return;
 		}
 
-		lastRxData = spiHandle->RBR;
+		lastRxData = static_cast<uint8>(spiHandle->RBR);
 		spiHandle->INTCLEAR = (1 << 0);
 
 		if(continuousAsyncRxMode) {
@@ -314,7 +349,7 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = buffer;
 		txDataCounter = 0;
 		uint32 tickStart = System::GetTick32();
@@ -370,7 +405,7 @@ protected:
 		}
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = buffer;
 		uint32 tickStart = System::GetTick32();
 
@@ -393,7 +428,7 @@ protected:
 				}
 			}
 
-			lastRxData = spiHandle->RBR;
+			lastRxData = static_cast<uint8>(spiHandle->RBR);
 			*rxDataPointer++ = lastRxData;
 		}
 
@@ -413,12 +448,12 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = txBuffer;
 		txDataCounter = 0;
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = rxBuffer;
 		rxDataCounter = 0;
 		uint32 tickStart = System::GetTick32();
@@ -442,7 +477,7 @@ protected:
 
 			// RX: check RX FIFO not empty (RX_FIFO_LEN bits [20:16])
 			if (((spiHandle->FSR >> 16) & 0x1F) && rxDataCounter < rxDataNeed) {
-				lastRxData = spiHandle->RBR;
+				lastRxData = static_cast<uint8>(spiHandle->RBR);
 				*rxDataPointer++ = lastRxData;
 				rxDataCounter++;
 				isTxAllowed = true;
@@ -472,7 +507,7 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = buffer;
 		txDataCounter = 0;
 
@@ -492,7 +527,7 @@ protected:
 		}
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = buffer;
 		rxDataCounter = 0;
 
@@ -512,12 +547,12 @@ protected:
 		}
 
 		txState = ResultStatus::busy;
-		txDataNeed = size;
+		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = txBuffer;
 		txDataCounter = 0;
 
 		rxState = ResultStatus::busy;
-		rxDataNeed = size;
+		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = rxBuffer;
 		rxDataCounter = 0;
 

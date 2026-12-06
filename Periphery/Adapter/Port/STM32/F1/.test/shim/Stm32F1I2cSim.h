@@ -283,6 +283,48 @@ inline void LL_I2C_Disable(I2C_TypeDef *i2cx) {
 inline uint32 simResetCount = 0;
 
 
+// The status values of the vendor ErrorStatus, which the I2C LL reset returns as a uint32.
+typedef enum {
+	SUCCESS = 0,
+	ERROR = 1
+} ErrorStatus;
+
+
+// The calls of LL_I2C_DeInit, in order, with the instance and its CR1 and CR2 at the time of the call, so a test can see that the
+// transfer was ended and its interrupt enables were off before the reset. A test sets simI2cDeInitFails to make the reset fail.
+struct SimI2cDeInitCall {
+	const I2C_TypeDef *instance;
+	uint32 cr1AtCall;
+	uint32 cr2AtCall;
+};
+
+
+inline std::vector<SimI2cDeInitCall> simI2cDeInitCalls;
+inline bool simI2cDeInitFails = false;
+
+
+// Resets the instance to its reset values, and returns SUCCESS (0) or ERROR (1), as the vendor call does. The vendor call resets
+// only this instance's RCC bit.
+inline uint32 LL_I2C_DeInit(I2C_TypeDef *i2cx) {
+	simI2cDeInitCalls.push_back({ i2cx, i2cx->CR1, i2cx->CR2 });
+	if (simI2cDeInitFails) {
+		return static_cast<uint32>(ERROR);
+	}
+
+	i2cx->CR1 = 0;
+	i2cx->CR2 = 0;
+	i2cx->OAR1 = 0;
+	i2cx->OAR2 = 0;
+	i2cx->DR = 0;
+	i2cx->SR1 = 0;
+	i2cx->SR2 = 0;
+	i2cx->CCR = 0;
+	i2cx->TRISE = 0;
+	i2cx->FLTR = 0;
+	return static_cast<uint32>(SUCCESS);
+}
+
+
 inline void LL_I2C_EnableReset(I2C_TypeDef *i2cx) {
 	i2cx->CR1 |= I2C_CR1_SWRST;
 	simResetCount++;

@@ -62,6 +62,10 @@ struct Parameters {
 
 `Deinitialization()` turns this channel off with the same steps as on F4: the underrun interrupt, the DMA request and the trigger of the channel are disabled, then the channel is disabled (`LL_DAC_Disable`). `LL_DAC_DeInit()` is not called, because on G0 it resets the whole DAC, both channels. The DMA channel is left to its DMA adapter, and the clock, the pin and the NVIC line to the BSP's `afterPeripheryDeinitialization`. The `noInit` and destructor rules are the same as on F4.
 
+## Deinitialization on ESP32
+
+`Deinitialization()` deletes the oneshot channel with `dac_oneshot_del_channel()`. The driver keeps the handle when the delete fails (`components/esp_driver_dac/dac_oneshot.c` returns before it frees the handle), so the adapter keeps the handle too and returns `error`, and a second call finishes the work. After a successful call, `Write()`, `Enable()` and `Disable()` return `noInit` until the next `SetParameters()`. `Disable()` is not a deinitialization: it deletes the channel too, but the adapter stays initialized and `Enable()` creates the channel again. The destructor calls `Deinitialization()` only for an initialized adapter.
+
 ## Callbacks
 
 | Callback | Type | Description |
