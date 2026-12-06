@@ -139,20 +139,29 @@ inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *port, LL_GPIO_InitTypeDef *init) {
 }
 
 
-// The pin mode and pull of the last call, and the number of pull writes, which a test reads.
+// The pin mode and pull of the last call, the port and the pin mask they were written to, and the number of writes of each,
+// which a test reads.
 inline uint32 simLastPinMode = 0;
 inline uint32 simLastPinPull = 0;
 inline uint32 simPullWrites = 0;
+inline uint32 simModeWrites = 0;
+inline uint32 simLastModePinMask = 0;
+inline GPIO_TypeDef *simLastModePort = nullptr;
+inline uint32 simLastPullPinMask = 0;
 
 
-inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32, uint32 pull) {
+inline void LL_GPIO_SetPinPull(GPIO_TypeDef *, uint32 pinMask, uint32 pull) {
 	simLastPinPull = pull;
 	simPullWrites++;
+	simLastPullPinMask = pinMask;
 }
 
 
-inline void LL_GPIO_SetPinMode(GPIO_TypeDef *, uint32, uint32 mode) {
+inline void LL_GPIO_SetPinMode(GPIO_TypeDef *port, uint32 pinMask, uint32 mode) {
 	simLastPinMode = mode;
+	simModeWrites++;
+	simLastModePinMask = pinMask;
+	simLastModePort = port;
 }
 inline uint32 LL_GPIO_IsOutputPinSet(GPIO_TypeDef *, uint32) { return 0; }
 inline uint32 LL_GPIO_IsInputPinSet(GPIO_TypeDef *, uint32) { return 0; }

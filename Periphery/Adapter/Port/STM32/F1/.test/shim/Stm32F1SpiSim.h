@@ -161,6 +161,32 @@ inline void LL_SPI_ClearFlag_MODF(SPI_TypeDef *spi) {
 
 inline void LL_SPI_Enable(SPI_TypeDef *spi) { spi->CR1 |= SPI_CR1_SPE; }
 inline void LL_SPI_Disable(SPI_TypeDef *spi) { spi->CR1 &= ~SPI_CR1_SPE; }
+
+
+// The calls of LL_SPI_DeInit, in order, with the instance and its CR2 at the time of the call, so a test can see that the
+// interrupt enables were off before the reset. A test sets simSpiDeInitFails to make the reset return ERROR.
+struct SimSpiDeInitCall {
+	const SPI_TypeDef *instance;
+	uint32 cr2AtCall;
+};
+
+
+inline std::vector<SimSpiDeInitCall> simSpiDeInitCalls;
+inline bool simSpiDeInitFails = false;
+
+
+// Resets the instance to its reset values: every register is zero except the transmit buffer empty flag of SR. The vendor call
+// resets only this instance's RCC bit.
+inline ErrorStatus LL_SPI_DeInit(SPI_TypeDef *spi) {
+	simSpiDeInitCalls.push_back({ spi, spi->CR2 });
+	if (simSpiDeInitFails) {
+		return ERROR;
+	}
+
+	*spi = SPI_TypeDef{};
+	spi->SR = SPI_SR_TXE;
+	return SUCCESS;
+}
 inline uint32 LL_SPI_IsEnabled(SPI_TypeDef *spi) { return (spi->CR1 & SPI_CR1_SPE) != 0; }
 
 inline void LL_SPI_EnableIT_ERR(SPI_TypeDef *spi) { spi->CR2 |= SPI_CR2_ERRIE; }

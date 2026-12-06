@@ -21,6 +21,10 @@ The methods are those of the shared USART adapter: `SetParameters()`, the blocki
 - 7 data bits with parity give an 8-bit word, and the parity bit is masked off.
 - 7 data bits without parity has no word on the F1 and returns `notSupported`, with no register written.
 
+## Deinitialization
+
+`Deinitialization()` ends the transfers and the interrupts of the USART, then resets its own instance through `LL_USART_DeInit()`, which pulses only this USART's RCC reset bit (APB2 for USART1, APB1 for USART2 and USART3). The clock, the pins and the NVIC line stay with the BSP's `afterPeripheryDeinitialization`. A failed reset returns `error`, and the port stays initialized. The destructor turns an initialized port off.
+
 ## Not supported
 
 - 8x oversampling. The F1 USART has no OVER8 bit (RM0008, CR1 bit 15 is reserved). `SetParameters()` returns `notSupported` for `OverSampling::B8`, with no register written.

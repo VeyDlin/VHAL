@@ -6,6 +6,7 @@
 #include <System/System.h>
 #include <SimTick.h>
 #include <cstdint>
+#include <vector>
 
 
 // SR status bits.
@@ -110,6 +111,33 @@ inline void LL_USART_Enable(USART_TypeDef* usartx) {
 
 inline void LL_USART_Disable(USART_TypeDef* usartx) {
 	usartx->CR1 &= ~USART_CR1_UE;
+}
+
+
+// The calls of LL_USART_DeInit, in order, with the instance and its CR1 at the time of the call, so a test can see that the
+// interrupt enables were off before the reset. A test sets simUsartDeInitFails to make the reset return ERROR.
+struct SimUsartDeInitCall {
+	const USART_TypeDef *instance;
+	uint32 cr1AtCall;
+};
+
+
+inline std::vector<SimUsartDeInitCall> simUsartDeInitCalls;
+inline bool simUsartDeInitFails = false;
+
+
+// Resets the instance to its reset values: the transmitter is empty and complete (USART_SR is 0xC0), and the other registers
+// are zero. The vendor call resets only this instance's RCC bit.
+inline ErrorStatus LL_USART_DeInit(const USART_TypeDef *usartx) {
+	simUsartDeInitCalls.push_back({ usartx, usartx->CR1 });
+	if (simUsartDeInitFails) {
+		return ERROR;
+	}
+
+	USART_TypeDef reset{};
+	reset.SR = USART_SR_TXE | USART_SR_TC;
+	*const_cast<USART_TypeDef *>(usartx) = reset;
+	return SUCCESS;
 }
 
 

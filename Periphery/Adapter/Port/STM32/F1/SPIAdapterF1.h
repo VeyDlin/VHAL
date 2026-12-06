@@ -43,6 +43,14 @@ public:
 
 
 
+	~SPIAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
 	virtual void AbortReceive() override {
 		AbortAllTransfers();
 	}
@@ -60,6 +68,38 @@ public:
 		ErrorInterrupt();
 		ReceiveInterrupt();
 		TransmitInterrupt();
+	}
+
+
+
+	// Ends the frame stream of this SPI in both directions, then resets its own instance through its own RCC reset bit
+	// (LL_SPI_DeInit). The chip select pin, the clock and the NVIC line are left to the BSP's afterPeripheryDeinitialization.
+	// A block that the I2S adapter owns (I2SMOD set) is refused with busy, as Initialization() refuses it. A failed reset
+	// returns error and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		// The I2S adapter owns this block while I2SMOD is set, so it is left to that adapter's Deinitialization().
+		#if defined(SPI_I2S_SUPPORT)
+			if((spiHandle->I2SCFGR & SPI_I2SCFGR_I2SMOD) != 0) {
+				return ResultStatus::busy;
+			}
+		#endif
+
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAllTransfers();
+		continuousAsyncRxMode = false;
+		lastRxData = 0;
+
+		if(LL_SPI_DeInit(spiHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		clockHz = 0;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
