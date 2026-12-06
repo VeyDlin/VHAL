@@ -482,8 +482,9 @@ void TestGetCaptureReadsCaptureRegister() {
 
 
 
-// Toggle output compare is refused on F1 (ES096 2.6.3): the output toggles once per counter period, and the call writes nothing.
-void TestToggleOutputCompareIsRefused() {
+// Toggle output compare is configured on F1: channel 1 gets OC1M = 011 and the list is accepted. The ES096 2.6.3 limit (a
+// compare event missed in consecutive counter cycles) is not seen by the adapter, and the wiki page states it.
+void TestToggleOutputCompareIsConfigured() {
 	ResetCase();
 	TIMAdapterF1 adapter(TIM1, 72000000U);
 
@@ -491,22 +492,21 @@ void TestToggleOutputCompareIsRefused() {
 	compare.channel = TIMAdapterF1::Channel::C1;
 	compare.mode = TIMAdapterF1::OutputCompare::Toggle;
 	compare.compare = 100;
-	EXPECT(adapter.ConfigOutputCompareParameters({ compare }) == ResultStatus::notSupported);
+	EXPECT(adapter.ConfigOutputCompareParameters({ compare }) == ResultStatus::ok);
 
-	EXPECT_EQ(simTim1.CCMR1, 0);
-	EXPECT_EQ(simTim1.CCER, 0);
+	EXPECT_EQ(simTim1.CCMR1 & (7U << 4U), LL_TIM_OCMODE_TOGGLE);
 }
 
 
 
-// SetCompareMode() has no status, so the toggle mode is ignored there: the channel mode register is not written.
-void TestToggleSetCompareModeIsIgnored() {
+// SetCompareMode() writes the toggle mode to the channel mode register of channel 1 (OC1M = 011).
+void TestToggleSetCompareModeIsWritten() {
 	ResetCase();
 	TIMAdapterF1 adapter(TIM1, 72000000U);
 
 	adapter.SetCompareMode(TIMAdapterF1::Channel::C1, TIMAdapterF1::OutputCompare::Toggle);
 
-	EXPECT_EQ(simTim1.CCMR1, 0);
+	EXPECT_EQ(simTim1.CCMR1 & (7U << 4U), LL_TIM_OCMODE_TOGGLE);
 }
 
 
@@ -523,7 +523,7 @@ void TestParametersAreReadBackByChannel() {
 
 	TIMAdapterF1::OutputCompareParameters c1;
 	c1.channel = TIMAdapterF1::Channel::C1;
-	c1.mode = TIMAdapterF1::OutputCompare::Pwm2;
+	c1.mode = TIMAdapterF1::OutputCompare::Toggle;
 	c1.compare = 100;
 
 	EXPECT(adapter.ConfigOutputCompareParameters({ c3, c1 }) == ResultStatus::ok);
@@ -586,8 +586,8 @@ int main() {
 	TestDivisionIsWrittenOnlyWhereTheTimerHasIt();
 	TestInitializationWritesCounterRegisters();
 	TestGetCaptureReadsCaptureRegister();
-	TestToggleOutputCompareIsRefused();
-	TestToggleSetCompareModeIsIgnored();
+	TestToggleOutputCompareIsConfigured();
+	TestToggleSetCompareModeIsWritten();
 	TestParametersAreReadBackByChannel();
 	TestSingleEdgeNeverSetsComplementaryBits();
 

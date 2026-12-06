@@ -40,7 +40,7 @@ ResultStatus SizeTimF1Probe() {
 	advancedTimer.SetDivision(TIMAdapterF1::ClockDivision::D2);
 	advancedTimer.SetPeriod(1000);
 	advancedTimer.SetCompare(TIMAdapterF1::Channel::C1, 500);
-	advancedTimer.SetCompareMode(TIMAdapterF1::Channel::C1, TIMAdapterF1::OutputCompare::Pwm2);
+	advancedTimer.SetCompareMode(TIMAdapterF1::Channel::C1, TIMAdapterF1::OutputCompare::Toggle);
 	advancedTimer.SetChannelsState({ { TIMAdapterF1::Channel::C1, TIMAdapterF1::ChannelEnableSelect::EnableAll } });
 	advancedTimer.EnableCounter(true);
 	advancedTimer.GenerateUpdateEvent();
