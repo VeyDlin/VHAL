@@ -19,6 +19,13 @@ public:
 	}
 
 
+	~UARTAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 
 
 
@@ -57,6 +64,30 @@ public:
 		ReceiveInterrupt();
 		TransmitInterrupt();
 		EndTransmitInterrupt();
+	}
+
+
+
+	// Ends the transfers and the interrupts of this USART, then resets its own instance through its own RCC reset bit. The
+	// clock, the pins and the NVIC line are left to the BSP's afterPeripheryDeinitialization. A failed reset returns error and
+	// leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortTransmit();
+		AbortReceive();
+		continuousAsyncTxMode = false;
+		lastRxData = 0;
+
+		if(LL_USART_DeInit(uartHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
