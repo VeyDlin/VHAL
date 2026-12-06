@@ -188,7 +188,13 @@ public:
 	}
 
 
-	uint32 TimeoutUsOf(uint8 command) const {
+	uint32 LossTimeoutUsOf(uint8 command) const {
+		(void)command;
+		return 1000;
+	}
+
+
+	uint32 DoneTimeoutUsOf(uint8 command) const {
 		(void)command;
 		return 1000;
 	}
