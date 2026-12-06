@@ -157,9 +157,7 @@ public:
 			dma->SetOnTransferComplete([this, source]() {
 				if (!source->GetParameters().circularMode) {
 					SetDmaRequest(false);
-					if (regularParameters.continuousMode == ContinuousMode::Single) {
-						DisarmExternalRegularTrigger();
-					}
+					DisarmExternalRegularTrigger();
 				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
@@ -473,6 +471,8 @@ protected:
 		}
 
 		ModifyControlRegisterTwo(ADC_CR2_EXTSEL, regularParameters.triggerSource.Get());
+		// The new source is in EXTSEL now, so the helper sees it. A leftover EXTTRIG from an earlier read goes, and a read arms it again.
+		DisarmExternalRegularTrigger();
 		LL_ADC_REG_SetSequencerLength(adcHandle, sequencerLengthArray[rankLength - 1]);
 		ModifyControlRegisterTwo(ADC_CR2_CONT, CastContinuousMode(regularParameters.continuousMode));
 		ModifyControlRegisterTwo(ADC_CR2_DMA, LL_ADC_REG_DMA_TRANSFER_NONE);

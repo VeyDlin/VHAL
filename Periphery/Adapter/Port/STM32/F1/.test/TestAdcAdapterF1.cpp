@@ -724,7 +724,21 @@ void TestExternalTriggerReadOnRunningAdcStartsNothing() {
 }
 
 
+// Reconfiguring the regular group to an external source clears an EXTTRIG left set by an earlier read (RM0008 11.12.3). The leftover
+// here is set by hand on a software group, the way a software read would leave it.
+void TestReconfigureToExternalClearsLeftoverExternalTrigger() {
+	ResetCase();
+	ADCAdapterF1 adapter(&simAdc1);
+	EXPECT(adapter.ConfigRegularGroup(SoftwareRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	simAdc1.CR2 |= ADC_CR2_EXTTRIG;
+
+	EXPECT(adapter.ConfigRegularGroup(ExternalRegular(), { { 3, 0 } }) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTTRIG) == 0U);
+}
+
+
 int main() {
+	TestReconfigureToExternalClearsLeftoverExternalTrigger();
 	TestResolutionOtherThanTwelveIsRefused();
 	TestDefaultParametersSetScanAndRightAlignment();
 	TestLeftAlignmentSetsAlignBit();

@@ -61,8 +61,9 @@ The F1 has no DDS bit and no overrun flag (RM0008 11.12.1 and 11.12.3). The requ
 The external regular trigger is EXTTRIG in CR2 (RM0008 11.12.3, bit 20: "0: Conversion on external event disabled"). The F1 converts on the rising edge of the event only (RM0008 11.7), so the adapter arms EXTTRIG with no edge field. The software trigger is started by SWSTART and is not changed by the reads below.
 
 - Armed when a read starts: the blocking read, the asynchronous read by interrupt and the asynchronous read by DMA each set EXTTRIG before they wait for the event.
-- Disarmed when the read is over: the blocking read on return, with or without a result; the interrupt read at its last conversion in single mode; the DMA read at its transfer complete in normal mode, or at a DMA error.
-- Stays armed until `AbortRegular()`: a circular DMA and a continuous read keep EXTTRIG set after their transfer or conversions, so the next event converts into the buffer.
+- Disarmed when the read is over: the blocking read on return, with or without a result; the interrupt read at its last conversion in single mode; the DMA read at its transfer complete in normal mode, in either continuous mode, or at a DMA error.
+- Stays armed until `AbortRegular()`: a circular DMA and a continuous interrupt read keep EXTTRIG set after their transfer or conversions, so the next event converts into the buffer.
+- Cleared when the regular group is configured: `ConfigRegularGroup()` clears a leftover EXTTRIG after it writes the source, and a read arms it again.
 - Cleared by `AbortRegular()` and by `Deinitialization()`.
 
 ### Injected group
