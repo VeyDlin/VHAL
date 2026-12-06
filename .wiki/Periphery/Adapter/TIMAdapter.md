@@ -127,6 +127,10 @@ The STM32 G0 port's `Deinitialization()` stops the counter and disables the time
 
 The output compare and input capture copies and the parameters are kept, so `SetParameters()` restores the base configuration only. Configure the channels again after it. Operations that return a status return `noInit` until the next successful `SetParameters()`. Operations that return `void` or a number do not check the state. The destructor calls `Deinitialization()` only for an initialized timer.
 
+## Deinitialization on ENS 001
+
+The ENS 001 port's `Deinitialization()` clears the counter enable (`CTRL` bit 0) and the update interrupt enable (`CTRL` bit 3). The device header names no reset bit for the timer, so no reset is written. The other `CTRL` bits are not set by the adapter and keep their values. The clock gate (`APB_CLKEN` bits 8 and 9) stays on, because the BSP owns the clock. The reload value and the stored parameters are kept, and the next `SetParameters()` writes the reload value again. A pending update interrupt is cleared by that `SetParameters()` too. Operations that return a status return `noInit` until the next successful `SetParameters()`. The destructor turns an initialized timer off.
+
 ## Callbacks
 
 | Callback | Type | Description |
