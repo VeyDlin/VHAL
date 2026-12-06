@@ -120,22 +120,34 @@ private:
 };
 
 
-// A sink over a random-access memory: the part at offset is written to the same address of the memory. The result of Finish is kept, so the
-// application can read it after the transfer.
+// A sink over a window of a random-access memory: the window starts at offset and holds capacity bytes. The part at o is written to offset + o.
+// The size of a transfer is the peer's claim, so the sink checks its own bounds: a write that ends past capacity is outOfRange, and the memory
+// is not written. The result of Finish is kept, so the application can read it after the transfer.
 class MemorySink : public ISink {
 public:
-	explicit MemorySink(IRandomAccessMemory& memory) : memory(memory)
+	MemorySink(IRandomAccessMemory& memory, uint32 offset, uint32 capacity) :
+		memory(memory), offset(offset), capacity(capacity)
 	{
 	}
 
 
-	ResultStatus Write(uint32 offset, std::span<const uint8> bytes) override {
-		return memory.Write(offset, bytes);
+	ResultStatus Write(uint32 at, std::span<const uint8> bytes) override {
+		uint32 address = 0;
+		if (!MemoryAddress(at, bytes.size(), address)) {
+			return ResultStatus::outOfRange;
+		}
+
+		return memory.Write(address, bytes);
 	}
 
 
-	ResultStatus ReadBack(uint32 offset, std::span<uint8> bytes) override {
-		return memory.Read(offset, bytes);
+	ResultStatus ReadBack(uint32 at, std::span<uint8> bytes) override {
+		uint32 address = 0;
+		if (!MemoryAddress(at, bytes.size(), address)) {
+			return ResultStatus::outOfRange;
+		}
+
+		return memory.Read(address, bytes);
 	}
 
 
@@ -163,7 +175,25 @@ public:
 
 
 private:
+	// The memory address of a range at, when the range of length bytes lies inside the window; false when it leaves the window or the memory.
+	bool MemoryAddress(uint32 at, std::size_t length, uint32& address) const {
+		if (at > capacity || length > static_cast<std::size_t>(capacity - at)) {
+			return false;
+		}
+
+		const uint64 wide = static_cast<uint64>(offset) + at;
+		if (wide > 0xFFFFFFFFu) {
+			return false;
+		}
+
+		address = static_cast<uint32>(wide);
+		return true;
+	}
+
+
 	IRandomAccessMemory& memory;
+	uint32 offset;
+	uint32 capacity;
 	bool finished = false;
 	ResultStatus finalResult = ResultStatus::notAvailable;
 	uint32 finalSize = 0;
