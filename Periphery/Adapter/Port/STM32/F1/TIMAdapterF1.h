@@ -265,8 +265,13 @@ public:
 	}
 
 
+	// The toggle mode is refused (ES096 2.6.3), and this call has no status, so it does nothing for the toggle mode.
 	virtual inline void SetCompareMode(ChannelOption channel, OutputCompareOption mode) override {
 		if(!HasChannels()) {
+			return;
+		}
+
+		if(mode == OutputCompare::Toggle) {
 			return;
 		}
 
@@ -360,9 +365,18 @@ protected:
 	}
 
 
+	// The whole list is checked before the first write. The toggle mode is refused on every timer (ES096 2.6.3): in toggle
+	// mode the output toggles once per counter period, and a compare event is missed when the compare value changes between
+	// two counter cycles.
 	virtual ResultStatus OutputCompareInitialization(const std::initializer_list<OutputCompareParameters>& list) override {
 		if(!HasChannels()) {
 			return ResultStatus::notSupported;
+		}
+
+		for(auto &channel : list) {
+			if(channel.mode == OutputCompare::Toggle) {
+				return ResultStatus::notSupported;
+			}
 		}
 
 		for(auto &channel : list) {

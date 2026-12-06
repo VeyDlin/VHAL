@@ -74,12 +74,15 @@ A plain assignment to the field does neither, so use `SetOnReceive()`.
 
 ## Errata
 
-ES096 was not available as a PDF in the worktree when this page was written (the downloaded file is an HTML page), so no CAN erratum is claimed here. Check ES096 before relying on the CAN limits of a silicon revision.
+The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.
+
+- ES096 2.11.1 (bxCAN time-triggered communication mode not supported): the adapter has no time-triggered parameter, and it never writes TTCM in CAN_MCR, so the mode is off. Frame timestamps are the RDTR.TIME value, with no TTCM timestamping. There is no workaround, and the erratum is not reachable through the adapter.
+- ES096 2.3.1 (USART1_RTS and CAN_TX): with USART1 clocked, CAN not clocked and PA12 an alternate function output, PA12 is held at 1, so USART1_RTS cannot be used. The adapter cannot see USART1. The BSP workaround: when USART1_RTS is used, remap CAN with CAN_REMAP to 10 or 11 when CAN is used, or to the unused setting 01 when CAN is not used (see the pins above). The adapter does not write AFIO, so the BSP must do this.
 
 ## Not Supported
 
 - CAN FD. `SetParameters()` with a data bitrate returns `notSupported`, and `Send()` with an fd frame returns `invalidParameter`.
-- Time-triggered communication (TTCM is off). The timestamp is the 16-bit RDTR.TIME value in bit times, and it wraps every 65536 bit times.
+- Time-triggered communication (TTCM is off, ES096 2.11.1). The timestamp is the 16-bit RDTR.TIME value in bit times, and it wraps every 65536 bit times.
 - FIFO 1 reception. Nothing is routed to FIFO 1; its overrun flags are served by the RX1 vector.
 - CAN2 on the connectivity line is compiled, but it has no host test in this worktree. Check it on the F107 before you rely on it.
 - The refusal to run USB and CAN together (see above).

@@ -33,8 +33,8 @@
 // SetOnReceive() switches the interrupt on again, and the frame waiting in FIFO 0 raises it (RM0008 section 24.8). Clearing
 // the handler switches it off. A plain assignment to the field does neither.
 //
-// Timestamps: Frame::timestamp is the 16-bit RDTR.TIME value captured at the start of frame, in bit times. TTCM is off.
-// It wraps every 65536 bit times.
+// Timestamps: Frame::timestamp is the 16-bit RDTR.TIME value captured at the start of frame, in bit times. TTCM is off:
+// the time-triggered mode is not offered, because ES096 2.11.1 says it is not supported. It wraps every 65536 bit times.
 #if defined(CAN1)
 
 using ACAN = class CANAdapterF1;

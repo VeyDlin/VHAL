@@ -57,7 +57,7 @@ The adapter does not touch NVIC. It does not set priorities and does not enable 
 | `EnableCounter()`, `GenerateUpdateEvent()` | |
 | `SetChannelsState()` | Enables and disables the channels. Nothing is written on TIM6 and TIM7. |
 | `SetCompare()`, `SetCompareMode()`, `GetCapture()` | Output compare and capture on channels 1 to 4. Nothing is written on TIM6 and TIM7. |
-| `OutputCompareInitialization()` | Preload on, fast mode off. The main output is enabled on TIM1 and TIM8 only (MOE). Refused on TIM6 and TIM7. |
+| `OutputCompareInitialization()` | Preload on, fast mode off. The main output is enabled on TIM1 and TIM8 only (MOE). Refused on TIM6 and TIM7, and toggle mode is refused on every timer (ES096 2.6.3). |
 | `SetInterrupt()` | See the table of interrupts below. |
 | `IrqHandler()` | Capture/compare events on channels 1 to 4, update, break (advanced only), trigger, commutation (advanced only). |
 
@@ -118,13 +118,29 @@ The F1 timer remapping is in AFIO_MAPR (RM0008 section 9.4.2), not in the timer.
 
 ## Errata
 
-ES096 was not available as a PDF in the worktree when this page was written (the downloaded file is an HTML page), so no timer erratum is claimed here. Check ES096 section by section before relying on a timer limitation.
+The numbers are those of the summary table and the contents of ES096 Rev 15 (STM32F101x8/B, F102x8/B and F103x8/B, "Errata sheet"). The body text of the sheet repeats the headings one number off in places, so the contents numbers are used here.
+
+Applied by the adapter:
+
+- ES096 2.6.3 (consecutive compare event missed): toggle output compare is refused. `ConfigOutputCompareParameters()` returns `notSupported` for a list that contains `OutputCompare::Toggle`, before any register write, and `SetCompareMode()`, which has no status, ignores the toggle mode. The other compare modes are unaffected.
+
+Limits, with no adapter workaround:
+
+- ES096 2.6.1 (PWM re-enabled in automatic output enable mode despite a system break): the adapter never sets AOE, because break and dead-time configuration returns `notSupported`. The output stays disabled after a system break.
+- ES096 2.6.3, center-aligned counter modes: the adapter does not refuse them. A compare value changed to the next counter value at the crest or the valley (with TIMx_RCR at zero) can miss the compare interrupt. The application must not make that change.
+- ES096 2.6.4 (output compare clear not working with an external counter reset): the adapter configures no OCREF_CLR and no reset slave mode, so the erratum is not reached through it. A BSP that sets a reset slave mode with LL calls must follow the erratum's masking workaround.
+- ES096 2.6.5 (missing capture flag): a capture during the read of CCRx can clear CCxIF without CCxOF. The workaround is the BSP's: enable the EXTI line of the capture pin just before reading the capture register and disable it just after. The adapter writes no EXTI register, and `GetCapture()` reads CCRx as it is.
+- ES096 2.6.6 (overcapture detected too early): CCxOF can be set though no data are lost. There is no workaround, and the adapter does not clear or read CCxOF.
+- ES096 2.6.7 (general-purpose timer regulation for 100% PWM): the adapter has no OCREF_CLR, so the erratum is not reached.
+- ES096 2.3.8 (I2C1 and TIM3_CH2 remapped): with I2C1 clocked and TIM3_CH2 remapped to PB5, TIM3 channel 2 can be used in input mode only. The adapter cannot see the AFIO remap, and it allows output compare on TIM3 channel 2 on every pin. The BSP must not use the remapped pin as an output.
+- ES096 2.3.10 (USART1_TX and TIM1_CH2 PWM): with USART1 TX on PA9 and TIM1 channel 2 in PWM without output, PA9 sends wrong characters. The BSP must remap TIM1_CH2 with the TIM1 remap bits of AFIO_MAPR. The adapter cannot see PA9.
 
 ## Not Supported
 
 - Break and dead-time configuration (`BreakAndDeadTimeInitialization()` returns `notSupported`).
 - Timer DMA requests (`SetDMARequest()` returns `notSupported`).
 - Both edges on any channel of any timer (see above).
+- Toggle output compare, by `ConfigOutputCompareParameters()` (refused) and `SetCompareMode()` (ignored), ES096 2.6.3.
 - Timer remapping through the adapter (see above).
 - Output compare, input capture, and channel state on TIM6 and TIM7 (the basic timers have no channels).
 - The encoder and the hall sensor modes. The contract has no parameters for them yet.

@@ -482,6 +482,35 @@ void TestGetCaptureReadsCaptureRegister() {
 
 
 
+// Toggle output compare is refused on F1 (ES096 2.6.3): the output toggles once per counter period, and the call writes nothing.
+void TestToggleOutputCompareIsRefused() {
+	ResetCase();
+	TIMAdapterF1 adapter(TIM1, 72000000U);
+
+	TIMAdapterF1::OutputCompareParameters compare;
+	compare.channel = TIMAdapterF1::Channel::C1;
+	compare.mode = TIMAdapterF1::OutputCompare::Toggle;
+	compare.compare = 100;
+	EXPECT(adapter.ConfigOutputCompareParameters({ compare }) == ResultStatus::notSupported);
+
+	EXPECT_EQ(simTim1.CCMR1, 0);
+	EXPECT_EQ(simTim1.CCER, 0);
+}
+
+
+
+// SetCompareMode() has no status, so the toggle mode is ignored there: the channel mode register is not written.
+void TestToggleSetCompareModeIsIgnored() {
+	ResetCase();
+	TIMAdapterF1 adapter(TIM1, 72000000U);
+
+	adapter.SetCompareMode(TIMAdapterF1::Channel::C1, TIMAdapterF1::OutputCompare::Toggle);
+
+	EXPECT_EQ(simTim1.CCMR1, 0);
+}
+
+
+
 // The compare entries are stored at the index of their channel, whatever the order of the list.
 void TestParametersAreReadBackByChannel() {
 	ResetCase();
@@ -494,7 +523,7 @@ void TestParametersAreReadBackByChannel() {
 
 	TIMAdapterF1::OutputCompareParameters c1;
 	c1.channel = TIMAdapterF1::Channel::C1;
-	c1.mode = TIMAdapterF1::OutputCompare::Toggle;
+	c1.mode = TIMAdapterF1::OutputCompare::Pwm2;
 	c1.compare = 100;
 
 	EXPECT(adapter.ConfigOutputCompareParameters({ c3, c1 }) == ResultStatus::ok);
@@ -557,6 +586,8 @@ int main() {
 	TestDivisionIsWrittenOnlyWhereTheTimerHasIt();
 	TestInitializationWritesCounterRegisters();
 	TestGetCaptureReadsCaptureRegister();
+	TestToggleOutputCompareIsRefused();
+	TestToggleSetCompareModeIsIgnored();
 	TestParametersAreReadBackByChannel();
 	TestSingleEdgeNeverSetsComplementaryBits();
 
