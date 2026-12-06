@@ -14,6 +14,9 @@ not use, so a program that does not include a link pays nothing for it.
 Each type has a Windows implementation and a Linux implementation, chosen by the compiler (`_WIN32` or `__linux__`). Any other system
 stops the build with an `#error`.
 
+The PC's ends of a transfer are files, not links: [FileSource and FileSink](Files) read the data of an upload and write the data of a
+download. They use the C++ standard library, so they are for the PC only.
+
 ## The chain
 
 A PC link is the last block of a chain, as on the device. The stack takes the link object in its constructor and keeps a pointer to it,

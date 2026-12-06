@@ -24,13 +24,21 @@ enum class ActuatorStatus : uint8 {
 	step6,
 	step7,
 	step8,
-	cancelled = 10
+	cancelled = 10,
+	// A transfer the device cannot start now: its slot still runs a transfer of the same command.
+	busy = 11,
+	// A transfer the device cannot start: the size is refused by its source or sink.
+	refused = 12
 };
 
 
 // The largest number of steps of a sweep, and the largest time of a step in milliseconds.
 constexpr uint8 MaxSweepSteps = 8;
 constexpr uint16 MaxStepMs = 1000;
+
+// The part size of a transfer, in bytes. Both ends set it, so each one's largest packet holds the other's PART: a PART is the part size,
+// its 4-byte header and the index, which is 32 bytes at 24, the 32-byte payload of the stacks.
+constexpr uint16 TransferPartBytes = 24;
 
 
 struct SetBody {
@@ -63,6 +71,13 @@ struct SweepReport {
 
 struct TokenBody {
 	uint32 token = 0;
+};
+
+
+// The body of a transfer request: the size of the data in bytes. A download's device serves that many bytes of the pattern; an upload's
+// PC sends its pattern, and the device checks the size the transfer declares against its own bounds.
+struct SizeBody {
+	uint32 bytes = 0;
 };
 
 
@@ -144,6 +159,15 @@ struct BodyOf<Actuator::TokenBody> {
 
 
 template<>
+struct BodyOf<Actuator::SizeBody> {
+	static consteval auto Layout() {
+		return Fields<Actuator::SizeBody>()
+			.Field<&Actuator::SizeBody::bytes>();
+	}
+};
+
+
+template<>
 struct BodyOf<Actuator::NumberBody> {
 	static consteval auto Layout() {
 		return Fields<Actuator::NumberBody>()
@@ -179,6 +203,8 @@ enum class ActuatorCommand : uint8 {
 	nudge = 0x15,
 	hang = 0x16,
 	counters = 0x17,
+	download = 0x18,
+	upload = 0x19,
 	absent = 0x7F
 };
 
@@ -226,6 +252,18 @@ constexpr auto DescribeActuator() {
 			.Reply<ActuatorStatus, Counters>()
 			.ReplyTimeoutMs(3000)
 			.TicketTimeoutMs(1000)
+		.Command<ActuatorCommand::download>()
+			.Request<SizeBody>()
+			.Reply<ActuatorStatus>()
+			.Download()
+			.ReplyTimeoutMs(1000)
+			.TicketTimeoutMs(10000)
+		.Command<ActuatorCommand::upload>()
+			.Request<SizeBody>()
+			.Reply<ActuatorStatus>()
+			.Upload()
+			.ReplyTimeoutMs(1000)
+			.TicketTimeoutMs(10000)
 		.Command<ActuatorCommand::absent>()
 			.Reply<ActuatorStatus>()
 			.ReplyTimeoutMs(3000)

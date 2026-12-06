@@ -1,5 +1,6 @@
 #pragma once
 #include <Protocols/VUB/.tool/common/ActuatorCommands.h>
+#include <Protocols/VUB/.tool/common/TransferPattern.h>
 #include <Protocols/VUB/Framing/Cobs.h>
 #include <Protocols/VUB/Layer/Reliable.h>
 #include <Protocols/VUB/Stack.h>
@@ -27,6 +28,8 @@ using SetTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorComm
 using SweepTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::sweep>;
 using HangTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::hang>;
 using CountersTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::counters>;
+using DownloadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
+using UploadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
 
 // The sweeps the device runs at once. Each stack has four tickets, so a sweep that holds one of them is one of eight.
 constexpr std::size_t SweepSlots = 8;
@@ -36,6 +39,8 @@ constexpr std::size_t CdcStackIndex = 1;
 constexpr std::size_t ServingStacks = 2;
 // The time between two ticks, in milliseconds.
 constexpr uint32 TickMs = 500;
+// The ranges of an ASK of a transfer. Four ranges make an ASK of 34 bytes, which is over the 32-byte payload of the stacks; three make 28.
+constexpr uint8 TransferAskRanges = 3;
 
 
 // One sweep in progress: its ticket, the steps given so far, and the time of the next step or of the final. A finished sweep keeps its
@@ -70,12 +75,67 @@ struct ActuatorState {
 	uint32 sweepsActive = 0;
 	uint32 unclaimed = 0;
 	uint32 eventBusy = 0;
+	uint32 transferBusy = 0;
+	uint32 transferRefused = 0;
+	uint32 transferBytes = 0;
 };
 
 
 inline ActuatorState state;
 inline std::array<SweepJob, SweepSlots> sweeps{};
 inline std::array<TickState, ServingStacks> ticks{};
+
+
+// The sink of an upload on the device: it checks each part against the pattern and keeps none of the bytes. A part past the declared size,
+// or one that differs from the pattern, is refused, and the transfer ends with that error. The bytes it has checked are counted in the state.
+class PatternSink : public VUB::ISink {
+private:
+	uint32 size = 0;
+
+
+public:
+	PatternSink() = default;
+
+
+	explicit PatternSink(uint32 sizeBytes) :
+		size(sizeBytes)
+	{
+	}
+
+
+	ResultStatus Write(uint32 offset, std::span<const uint8> bytes) override {
+		if (offset > size || bytes.size() > static_cast<std::size_t>(size - offset)) {
+			return ResultStatus::outOfRange;
+		}
+
+		for (std::size_t index = 0; index < bytes.size(); index++) {
+			if (bytes[index] != Actuator::PatternByte(offset + static_cast<uint32>(index))) {
+				return ResultStatus::invalidData;
+			}
+		}
+
+		state.transferBytes += static_cast<uint32>(bytes.size());
+		return ResultStatus::ok;
+	}
+
+
+	// The PC gets the result in the final of the upload, so the sink has nothing to keep.
+	void Finish(ResultStatus, uint32, Result<uint32>) override {
+	}
+};
+
+
+// The transfers of a stack. A transfer holds its source or its sink until it ends, so each stack keeps one of each. A request that finds its
+// slot still in use is refused with busy.
+struct TransferSlot {
+	DownloadTicket download;
+	UploadTicket upload;
+	Actuator::PatternSource source;
+	PatternSink sink;
+};
+
+
+inline std::array<TransferSlot, ServingStacks> transfers{};
 
 
 uint32 ActuatorClockUs();
@@ -194,6 +254,47 @@ void OnNote(const Actuator::NumberBody& body) {
 }
 
 
+// A download of the request's size: the slot's source serves the pattern, and the ticket sends it. The final is the done status. A request
+// whose slot still runs a download is refused with busy, and one the layer cannot send is refused with refused.
+template<std::size_t Stack>
+void OnDownload(DownloadTicket ticket, const Actuator::SizeBody& body) {
+	TransferSlot& slot = transfers[Stack];
+	if (slot.download.Open()) {
+		state.transferBusy++;
+		static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::busy));
+		return;
+	}
+
+	slot.source = Actuator::PatternSource(body.bytes);
+	slot.download = ticket;
+	if (slot.download.Send(slot.source, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
+		state.transferRefused++;
+		static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
+	}
+}
+
+
+// An upload: the slot's sink takes the parts and checks them against the pattern, for the size the upload declares. The refusals are those
+// of OnDownload.
+template<std::size_t Stack>
+void OnUpload(UploadTicket ticket, const Actuator::SizeBody& body) {
+	(void)body;
+	TransferSlot& slot = transfers[Stack];
+	if (slot.upload.Open()) {
+		state.transferBusy++;
+		static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::busy));
+		return;
+	}
+
+	slot.sink = PatternSink(ticket.Declared().size);
+	slot.upload = ticket;
+	if (slot.upload.Receive(slot.sink, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
+		state.transferRefused++;
+		static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
+	}
+}
+
+
 // Gives the steps and the finals that are due. Step k goes out at (k - 1) steps' time, and the final at the time of the last step. A step the
 // ticket cannot take yet (an interim not sent) is given on a later call, so the time is kept. A final of a sweep that ran to its end waits
 // for ServeEvents to send its Delivered event.
@@ -306,6 +407,8 @@ using DeviceHandlersOf = VUB::Handlers<
 	VUB::On<Actuator::ActuatorCommand::nudge, &OnNudge>,
 	VUB::On<Actuator::ActuatorCommand::hang, &OnHang>,
 	VUB::On<Actuator::ActuatorCommand::counters, &OnCounters>,
+	VUB::On<Actuator::ActuatorCommand::download, &OnDownload<Stack>>,
+	VUB::On<Actuator::ActuatorCommand::upload, &OnUpload<Stack>>,
 	VUB::OnEvent<Actuator::ActuatorEvent::note, &OnNote>>;
 
 
@@ -315,7 +418,7 @@ template<typename LinkType>
 struct UartActuatorStack {
 	using Type = VUB::Stack<+[]() {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<UartStackIndex>>>().Tickets(4).AnswerPing(16)
+			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<UartStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
 			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 			.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 			.Framing<VUB::Cobs>()
@@ -333,7 +436,7 @@ template<typename LinkType>
 struct CdcActuatorStack {
 	using Type = VUB::Stack<+[]() {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<CdcStackIndex>>>().Tickets(4).AnswerPing(16)
+			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlersOf<CdcStackIndex>>>().Tickets(4).AnswerPing(16).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
 			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
 			.Framing<VUB::Cobs>()
 			.template Link<LinkType>()

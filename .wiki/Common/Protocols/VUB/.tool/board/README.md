@@ -73,6 +73,8 @@ The `hid` run opens the board's HID device on the PC. Run it only after the owne
 | `--inflight N` | 4 | payloads sent and not yet echoed at once, 1 to 4; with `--requests`, requests open at once, 1 to 8; a larger limit is refused, see Pacing |
 | `--timeout S` | 120 | seconds to wait for every echo and every outcome (every final with `--requests`), 1 to 86400 (one day) |
 | `--requests` | off | the requests check of the next section instead of the echo check; only `uart` and `cdc` have it |
+| `--download N` | off | the transfer of the next section: the device serves N bytes of its pattern and the PC checks them; 1 to 16777216 (16 MiB); only `uart` and `cdc` have it, and it cannot be combined with `--requests` |
+| `--upload N` | off | the transfer of the next section in the other direction: the PC sends N bytes of the pattern and the device checks them; 1 to 16777216; the same links and the same refusal as `--download` |
 
 Every number is decimal digits only. A sign, a space, other text or a value outside the range is a usage error: the program prints the
 usage and exits with 2, before it opens any port or device.
@@ -269,6 +271,27 @@ echo image's block is unchanged, 344 bytes; the requests image's block is 396 by
 | 380 | `requests.unclaimed`: payloads the requests layer did not take |
 | 384, 388, 392 | `requests.cancels`, `notes`, `eventBusy`: cancel handler runs, notes counted, events the device could not send yet |
 
+## The transfers
+
+`vubcheck --link uart --port COMn --download N` and `vubcheck --link cdc --port COMn --download N` run a download: the device serves N
+bytes of its pattern through the requests layer's transfer (`ActuatorCommand::download`, 0x18), and the PC writes them with `PatternSink`
+and checks each byte against the pattern. `--upload N` runs the other direction: the PC sends its pattern through
+`ActuatorCommand::upload` (0x19), and the device checks the bytes against the size the transfer declares. The board must be built with
+`VHAL_VUB_MODE=Requests` (the same image as the requests check), and both stacks of the demo carry one transfer at a time, with a part
+size of 24 bytes and three ranges in each ask.
+
+Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
+PC retries it; a size its source or sink refuses is answered `refused`. The summary has one line:
+
+```
+vubcheck link=<link> transfer=<download|upload> bytes=<n> seconds=<s> rate=<B/s> finals=<n> final=<result> status=<status> mismatched=<n> result=<PASS|FAIL>
+```
+
+`final` is the layer's result of the transfer's final and `status` the status the device's final carried; `mismatched` counts the bytes that
+did not match the pattern. A pass needs exactly one final, its result ok with status `done` (1), a sink that accepted the transfer, and no mismatched byte. Exit codes are the
+same as the requests check. The sizes are a usage error outside 1 to 16777216, and `--download` or `--upload` with `--requests`, or on
+`bulk` or `hid`, is refused before a port opens.
+
 ## Results
 
 The two images of the demo, from `arm-none-eabi-size` of the RelSpeed preset build. Flash is text plus data, RAM is data plus bss:
@@ -333,7 +356,7 @@ an in-memory UART line, with the device on a thread of its own. It is built with
 
 ```sh
 g++ -std=c++23 -Wall -Wextra -Werror -I Common -I .demo/STM32G4/Application -I Periphery -o loopback.exe Common/Protocols/VUB/.tool/board/test/TestVubBoardLoopback.cpp -lwinmm
-loopback.exe echo|requests LOSS SEED... [-trace]
+loopback.exe echo|requests|download|upload LOSS SEED... [-trace]
 ```
 
 Each run prints the summary line of `vubcheck`. `-trace` adds one line per frame the PC side wrote, the frames that were dropped, the
@@ -346,6 +369,10 @@ or requests each:
 | echo | 3 | 6 of 6 PASS, `retried` 57 to 79 |
 | requests | 0 | 12 of 12 PASS (seeds 1 to 12) |
 | requests | 3 | 12 of 12 PASS (seeds 1 to 12), `pingFailed=0` and no mismatch |
+| download | 0 | 3 of 3 PASS (seeds 1 to 3), 5000 bytes each, `mismatched=0` |
+| download | 3, 4 | 3 of 3 PASS each (seeds 1 to 3) |
+| upload | 0 | 3 of 3 PASS (seeds 1 to 3), 5000 bytes each, `mismatched=0` |
+| upload | 3, 4 | 3 of 3 PASS each (seeds 1 to 3) |
 
 `--loss` drops only the PC's outgoing frames, so the device's ticks are not dropped and `tickGaps` stays at zero in these runs. The round trips
 under loss reach about one second, which the 3000 ms ping deadline covers.

@@ -6,7 +6,7 @@
 //
 // Build with g++ (the board's include roots, and winmm for the timer period on Windows):
 //   g++ -std=c++23 -Wall -Wextra -Werror -I Common -I .demo/STM32G4/Application -I Periphery -o loopback.exe TestVubBoardLoopback.cpp -lwinmm
-// Run: loopback.exe echo|requests LOSS SEED...
+// Run: loopback.exe echo|requests|download|upload LOSS SEED...  (download and upload run one transfer of 5000 bytes each)
 // Each run prints the summary line of vubcheck; the last line is the total. The exit code is 0 when every run passes.
 #include "../src/Run.h"
 #include "../src/RequestChains.h"
@@ -320,6 +320,7 @@ namespace Loopback {
 		echoQueue = DemoVub::EchoQueue<32, 4>();
 		DemoVub::state = DemoVub::ActuatorState();
 		DemoVub::ticks = {};
+		DemoVub::transfers = {};
 		for (DemoVub::SweepJob& job : DemoVub::sweeps) {
 			job.active = false;
 			job.reportPending = false;
@@ -327,8 +328,13 @@ namespace Loopback {
 	}
 
 
-	// One run of vubcheck over the line: the device on its thread, the PC side's run in this one. Returns the run's exit code.
-	int RunOne(bool requests, std::size_t loss, uint32 seed) {
+	// The size of the loopback transfers: five parts of the stacks' 32-byte payload and more, so each transfer takes several asks.
+	constexpr std::uint64_t LoopbackTransferBytes = 5000;
+
+
+	// One run of vubcheck over the line: the device on its thread, the PC side's run in this one. Returns the run's exit code. A transfer
+	// runs over the requests layer, with the size of LoopbackTransferBytes.
+	int RunOne(bool requests, std::size_t loss, uint32 seed, VubBoard::TransferMode transfer) {
 		ResetRuns();
 		Line line;
 		HostEnd pcEnd(line, false);
@@ -341,6 +347,8 @@ namespace Loopback {
 		options.seed = seed;
 		options.seedGiven = true;
 		options.requests = requests;
+		options.transfer = transfer;
+		options.transferBytes = LoopbackTransferBytes;
 		std::atomic<bool> stop{false};
 		int code = 0;
 		std::random_device random;
@@ -389,14 +397,22 @@ namespace Loopback {
 
 int main(int argc, char** argv) {
 	if (argc < 4) {
-		std::fprintf(stderr, "usage: loopback echo|requests LOSS SEED...\n");
+		std::fprintf(stderr, "usage: loopback echo|requests|download|upload LOSS SEED...\n");
 		return 2;
 	}
 
 	std::string mode = argv[1];
-	if (mode != "echo" && mode != "requests") {
-		std::fprintf(stderr, "loopback: the mode is echo or requests\n");
+	if (mode != "echo" && mode != "requests" && mode != "download" && mode != "upload") {
+		std::fprintf(stderr, "loopback: the mode is echo, requests, download or upload\n");
 		return 2;
+	}
+
+	// The transfer modes run one download or one upload of LoopbackTransferBytes over the requests stack of the device.
+	VubBoard::TransferMode transfer = VubBoard::TransferMode::none;
+	if (mode == "download") {
+		transfer = VubBoard::TransferMode::download;
+	} else if (mode == "upload") {
+		transfer = VubBoard::TransferMode::upload;
 	}
 
 	std::size_t loss = static_cast<std::size_t>(std::strtoul(argv[2], nullptr, 10));
@@ -417,7 +433,8 @@ int main(int argc, char** argv) {
 		}
 
 		uint32 seed = static_cast<uint32>(std::strtoul(argv[index], nullptr, 10));
-		if (Loopback::RunOne(mode == "requests", loss, seed) != 0) {
+		bool requests = mode == "requests" || transfer != VubBoard::TransferMode::none;
+		if (Loopback::RunOne(requests, loss, seed, transfer) != 0) {
 			failed++;
 		}
 
