@@ -41,6 +41,10 @@ struct ReceiveTransfer {
 	bool arrived = false;
 	bool paused = false;
 	bool doneSent = false;
+	// progress: a part set a new bit since the last ASK check. stalled: the ASKs sent in a row with no new part; StallAsks ends the transfer
+	// when it reaches the count of the layer.
+	bool progress = false;
+	uint32 stalled = 0;
 	std::array<uint8, windowBytes> held{};
 	std::array<uint8, windowBytes> asked{};
 
@@ -56,6 +60,8 @@ struct ReceiveTransfer {
 		arrived = false;
 		paused = false;
 		doneSent = false;
+		progress = false;
+		stalled = 0;
 		size = 0;
 		partBytes = 0;
 		parts = 0;

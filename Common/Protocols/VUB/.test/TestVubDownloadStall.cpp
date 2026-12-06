@@ -1,0 +1,395 @@
+#include "SimCheck.h"
+#include <Protocols/VUB/Outbox.h>
+#include <Protocols/VUB/Requests.h>
+#include <Protocols/VUB/Requests/Transfer.h>
+#include <Protocols/VUB/Requests/Wire.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <limits>
+#include <span>
+
+using namespace VUB;
+
+// StallAsks: a receiver ends its download with timeout after k asks in a row with no new part. The test plays the sender through the wire's
+// encoders, and reads the packets the layer sends. Times are in microseconds: the reply timeout of the command is one second.
+
+
+enum class StallCommand : uint8 {
+	read = 0x32
+};
+
+
+enum class StallStatus : uint8 {
+	done = 0
+};
+
+
+struct StallRead {
+	uint8 which = 0;
+};
+
+
+namespace VUB {
+
+template<>
+struct BodyOf<StallRead> {
+	static consteval auto Layout() {
+		return Fields<StallRead>()
+			.Field<&StallRead::which>();
+	}
+};
+
+}
+
+
+using StallCommands = VUB::CommandSet<+[]() {
+	return VUB::Commands()
+		.Command<StallCommand::read>()
+			.Request<StallRead>()
+			.Reply<StallStatus>()
+			.Download()
+			.TicketTimeoutMs(10000)
+			.ReplyTimeoutMs(1000);
+}>;
+
+
+inline std::size_t stallFinalCalls = 0;
+inline ResultStatus stallFinalResult = ResultStatus::notAvailable;
+
+
+void OnStallFinal(const VUB::Final<StallStatus, VUB::NoBody>& reply) {
+	stallFinalCalls++;
+	stallFinalResult = reply.result;
+}
+
+
+// The packets the layer sent: up to 256 of them, each kept up to 64 bytes.
+struct StallLog {
+	std::array<std::array<uint8, 64>, 256> packets{};
+	std::array<std::size_t, 256> lengths{};
+	std::size_t count = 0;
+};
+
+
+ResultStatus RecordStall(void* owner, std::span<const uint8> packet, const Meta&) {
+	StallLog* log = static_cast<StallLog*>(owner);
+	if (log->count < log->packets.size()) {
+		std::size_t length = std::min<std::size_t>(packet.size(), 64);
+		for (std::size_t index = 0; index < length; index++) {
+			log->packets[log->count][index] = packet[index];
+		}
+
+		log->lengths[log->count] = packet.size();
+	}
+
+	log->count++;
+	return ResultStatus::ok;
+}
+
+
+// The number of ASK packets the log holds.
+std::size_t CountAsks(const StallLog& log) {
+	std::size_t asks = 0;
+	for (std::size_t index = 0; index < log.count && index < log.packets.size(); index++) {
+		if (log.packets[index][0] == RequestWire::KindAsk) {
+			asks++;
+		}
+	}
+
+	return asks;
+}
+
+
+// True when the last packet the log holds is an ASK with the done flag.
+bool LastAskDone(const StallLog& log) {
+	if (log.count == 0 || log.count > log.packets.size()) {
+		return false;
+	}
+
+	const std::size_t last = log.count - 1;
+	return log.packets[last][0] == RequestWire::KindAsk && (log.packets[last][4] & RequestWire::AskDoneFlag) != 0;
+}
+
+
+// The byte of the sender's data at an offset.
+uint8 StallByte(uint32 offset) {
+	return static_cast<uint8>((offset * 97u + (offset >> 6)) & 0xFFu);
+}
+
+
+// A sink that keeps the data at its offsets and counts the writes of each offset, and the Finish of the transfer.
+class StallSink : public VUB::ISink {
+public:
+	std::array<uint8, 1024> data{};
+	std::array<uint8, 1024> writesAt{};
+	std::size_t finishes = 0;
+	ResultStatus finalResult = ResultStatus::notAvailable;
+
+
+	bool busyAll = false;
+
+
+	ResultStatus Write(uint32 offset, std::span<const uint8> bytes) override {
+		if (busyAll) {
+			return ResultStatus::busy;
+		}
+
+		for (std::size_t index = 0; index < bytes.size(); index++) {
+			data[offset + index] = bytes[index];
+		}
+
+		writesAt[offset]++;
+		return ResultStatus::ok;
+	}
+
+
+	void Finish(ResultStatus result, uint32 size, Result<uint32> crc) override {
+		(void)size;
+		(void)crc;
+		finishes++;
+		finalResult = result;
+	}
+};
+
+
+// The receiver of the tests: one requester with two open requests and one transfer, a window of 16 parts of 50 bytes. The receivers of the
+// tests differ in stallAsks only.
+using StallReceiver = VUB::RequestsOf<StallCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .stallAsks = 3}>;
+
+
+struct StallSession {
+	uint8 number0 = 0;
+	uint8 number1 = 0;
+	uint8 tag = 0;
+};
+
+
+StallSession StallIdentity(const StallLog& log) {
+	StallSession session{};
+	if (log.count == 0) {
+		return session;
+	}
+
+	const std::size_t last = log.count - 1;
+	session.number0 = log.packets[last][2];
+	session.number1 = log.packets[last][3];
+	session.tag = log.packets[last][4];
+	return session;
+}
+
+
+template<typename HandleT>
+Result<RequestId> SendStall(HandleT& handle, ISink& sink) {
+	return handle.template Send<StallCommand::read, &OnStallFinal>(StallRead{0}, sink);
+}
+
+
+template<typename LayerT>
+bool TakeStallStart(LayerT& layer, const StallSession& session, uint32 size, uint8 width, uint32 dataTag) {
+	RequestWire::StartFields start{};
+	start.number = static_cast<uint16>(session.number0 | (session.number1 << 8));
+	start.tag = session.tag;
+	start.size = size;
+	start.partBytes = 50;
+	start.width = width;
+	start.dataTag = dataTag;
+	std::array<uint8, RequestWire::StartSize> packet{};
+	const std::size_t length = RequestWire::EncodeStart(start, std::span<uint8>(packet));
+	return layer.Take(Meta{}, std::span<const uint8>(packet.data(), length)).IsOk();
+}
+
+
+template<typename LayerT>
+bool TakeStallPart(LayerT& layer, const StallSession& session, uint32 index, uint32 size) {
+	const uint32 offset = index * 50u;
+	const uint32 bytes = std::min<uint32>(50u, size - offset);
+	std::array<uint8, 64> data{};
+	for (uint32 byte = 0; byte < bytes; byte++) {
+		data[byte] = StallByte(offset + byte);
+	}
+
+	RequestWire::PartFields part{};
+	part.number = static_cast<uint16>(session.number0 | (session.number1 << 8));
+	part.tag = session.tag;
+	part.index = index;
+	std::array<uint8, 64> packet{};
+	const std::size_t length = RequestWire::EncodePart(part, std::span<const uint8>(data.data(), bytes), 3, std::span<uint8>(packet));
+	return length > 0 && layer.Take(Meta{}, std::span<const uint8>(packet.data(), length)).IsOk();
+}
+
+
+template<typename LayerT>
+bool TakeStallFinal(LayerT& layer, const StallSession& session, uint8 code, uint8 status) {
+	std::array<uint8, RequestWire::FinalHeader> packet{};
+	packet[0] = RequestWire::KindFinal;
+	packet[1] = session.number0;
+	packet[2] = session.number1;
+	packet[3] = session.tag;
+	packet[4] = code;
+	packet[5] = status;
+	return layer.Take(Meta{}, std::span<const uint8>(packet.data(), packet.size())).IsOk();
+}
+
+
+// A sender that stops after its START: the asks go out at each reply timeout, and the k-th ask in a row with no part ends the transfer with
+// timeout. Each ask after the first is the reply timeout's re-ask, so the transfer ends at the third ask, and no ask goes out after it.
+void TestSilentSenderEndsAfterKAsks() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(21);
+	StallSink sink{};
+	stallFinalCalls = 0;
+	SIM_EXPECT(SendStall(handle, sink).IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 1);
+
+	now += 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 2);
+	SIM_EXPECT(sink.finishes == 0 && stallFinalCalls == 0);
+
+	now += 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 3);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalResult == ResultStatus::timeout);
+	SIM_EXPECT(stallFinalCalls == 1 && stallFinalResult == ResultStatus::timeout);
+
+	now += 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(CountAsks(log) == 3);
+	SIM_EXPECT(sink.finishes == 1 && stallFinalCalls == 1);
+}
+
+
+// A sender that answers only every (k-1)th ask: with k of 3, every second ask brings the next part. Two asks in a row with no part never make
+// three, so the transfer does not stall; it gets every part, and its FINAL ends it with ok. The counter resets at each new part.
+void TestAnswersEveryKMinusOneAskFinishes() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(22);
+	StallSink sink{};
+	stallFinalCalls = 0;
+	SIM_EXPECT(SendStall(handle, sink).IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	const uint32 parts = 20;
+	uint32 next = 0;
+	std::size_t seen = 0;
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	for (std::size_t round = 0; round < 400 && !LastAskDone(log); round++) {
+		now += 1000000u;
+		layer.Process(now, outbox);
+		const std::size_t asks = CountAsks(log);
+		while (seen < asks) {
+			seen++;
+			if (seen % 2 == 0 && next < parts) {
+				SIM_EXPECT(TakeStallPart(layer, session, next, 1000));
+				next++;
+			}
+		}
+	}
+
+	SIM_EXPECT(next == parts);
+	SIM_EXPECT(LastAskDone(log));
+	SIM_EXPECT(sink.finishes == 0);
+	SIM_EXPECT(stallFinalCalls == 0);
+	for (uint32 index = 0; index < parts; index++) {
+		SIM_EXPECT(sink.writesAt[index * 50] == 1);
+	}
+
+	SIM_EXPECT(TakeStallFinal(layer, session, RequestWire::CodeOk, static_cast<uint8>(StallStatus::done)));
+	SIM_EXPECT(stallFinalCalls == 1 && stallFinalResult == ResultStatus::ok);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalResult == ResultStatus::ok);
+}
+
+
+// The FINAL is lost after the done ask: every part is held and the done ask is sent, so the reply deadline guards the FINAL. The request ends
+// with timeout at the deadline, not before it.
+void TestLostFinalAfterDoneEndsAtTheDeadline() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(23);
+	StallSink sink{};
+	stallFinalCalls = 0;
+	SIM_EXPECT(SendStall(handle, sink).IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	for (uint32 index = 0; index < 20; index++) {
+		SIM_EXPECT(TakeStallPart(layer, session, index, 1000));
+	}
+
+	now = 2000;
+	layer.Process(now, outbox);
+	SIM_EXPECT(LastAskDone(log));
+	SIM_EXPECT(stallFinalCalls == 0);
+
+	now = 2000 + 999999u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(stallFinalCalls == 0 && sink.finishes == 0);
+
+	now = 2000 + 1000000u;
+	layer.Process(now, outbox);
+	SIM_EXPECT(stallFinalCalls == 1 && stallFinalResult == ResultStatus::timeout);
+	SIM_EXPECT(sink.finishes == 1 && sink.finalResult == ResultStatus::timeout);
+}
+
+
+// A sender that sends only parts the sink refuses as busy: each refused part was asked, so the sender is alive and the counter is reset by
+// each. More than k asks go out, and the transfer does not end with timeout; the application cancels it.
+void TestBusyPartsAreProgressForStallAsks() {
+	StallLog log{};
+	Outbox outbox(&log, &RecordStall, nullptr, nullptr);
+	StallReceiver layer{};
+	StallReceiver::Handle handle(layer, outbox);
+	handle.SetSession(24);
+	StallSink sink{};
+	sink.busyAll = true;
+	stallFinalCalls = 0;
+	SIM_EXPECT(SendStall(handle, sink).IsOk());
+	StallSession session = StallIdentity(log);
+	SIM_EXPECT(TakeStallStart(layer, session, 1000, 3, 0x5A));
+
+	uint32 now = 1000;
+	layer.Process(now, outbox);
+	// A refused part pauses the next Process, so the sender sends one in every other round: each ask is followed by a refused part, and the
+	// asks of the rounds in between are paused.
+	for (std::size_t round = 0; round < 10; round++) {
+		now += 1000000u;
+		layer.Process(now, outbox);
+		if (round % 2 == 0) {
+			SIM_EXPECT(TakeStallPart(layer, session, 0, 1000));
+		}
+	}
+
+	SIM_EXPECT(CountAsks(log) > 3);
+	SIM_EXPECT(sink.finishes == 0 && stallFinalCalls == 0);
+	SIM_EXPECT(sink.writesAt[0] == 0);
+}
+
+
+int main() {
+	TestSilentSenderEndsAfterKAsks();
+	TestAnswersEveryKMinusOneAskFinishes();
+	TestLostFinalAfterDoneEndsAtTheDeadline();
+	TestBusyPartsAreProgressForStallAsks();
+	return SimFinish("TestVubDownloadStall");
+}

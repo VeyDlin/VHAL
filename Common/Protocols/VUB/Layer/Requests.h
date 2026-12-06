@@ -76,6 +76,8 @@ struct RequestsOptions {
 	// reply timeout passes with no part.
 	uint32 transferWindow = 256;
 	bool reorders = false;
+	// The asks in a row with no new part that end a transfer with timeout. The step StallAsks sets it and refuses zero.
+	uint32 stallAsks = 8;
 };
 
 
@@ -204,6 +206,7 @@ struct RequestsPlan {
 	static constexpr bool receiving = Value.transfers > 0 && Commands::hasDownload && Value.open > 0;
 	static constexpr std::size_t transferWindow = Value.transferWindow;
 	static constexpr bool reorders = Value.reorders;
+	static constexpr uint32 stallAsks = Value.stallAsks;
 	static constexpr uint16 partBytes = Value.partBytes;
 	static constexpr uint32 maxTransferBytes = Value.maxTransferBytes;
 	static constexpr bool cancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
@@ -483,6 +486,16 @@ public:
 				Require<"VUB: TransferWindow is zero or not a multiple of 8: a window holds whole bytes of parts">(parts > 0 && parts % 8 == 0);
 				Options next = this->LastOptions();
 				next.transferWindow = parts;
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The asks in a row with no new part that end a transfer with timeout (see the receiver). Zero would end every transfer at its first
+			// ask, so it is refused.
+			constexpr Step StallAsks(uint32 count) const {
+				Require<"VUB: StallAsks is zero: a transfer would end at its first ask">(count > 0);
+				Options next = this->LastOptions();
+				next.stallAsks = count;
 				return Step(this->WithLastOptions(next));
 			}
 

@@ -459,6 +459,11 @@ public:
 			const uint64 offset = static_cast<uint64>(part.index) * entry->partBytes;
 			const ResultStatus status = entry->sink->Write(static_cast<uint32>(offset), bytes);
 			if (status == ResultStatus::busy) {
+				// The sender is alive, so the part counts for StallAsks as progress, even though the sink dropped it.
+				if (entry->Asked(part.index)) {
+					entry->progress = true;
+				}
+
 				entry->paused = true;
 				return ResultStatus::ok;
 			}
@@ -470,6 +475,7 @@ public:
 			}
 
 			entry->Hold(part.index);
+			entry->progress = true;
 			entry->arrived = true;
 			entry->Advance();
 			return ResultStatus::ok;
@@ -1756,7 +1762,9 @@ private:
 	bool ReceivingNow(std::size_t slotIndex) const {
 		if constexpr (Plan::receiving) {
 			for (const ReceiveEntry& entry : transfers) {
-				if (entry.claimed && entry.slot == slotIndex && entry.started && !entry.finished && entry.base != entry.parts) {
+				// A part that came since the last Process has not re-armed the deadline yet: Expire runs before the transfer's work, so the guard stays
+				// up until that work has set the deadline from the arrival.
+				if (entry.claimed && entry.slot == slotIndex && entry.started && !entry.finished && (entry.base != entry.parts || entry.arrived)) {
 					return true;
 				}
 			}
@@ -1870,6 +1878,11 @@ private:
 					slot.deadlineUs = nowUs + timeoutUs;
 				}
 
+				if (entry.progress) {
+					entry.progress = false;
+					entry.stalled = 0;
+				}
+
 				const bool pausedNow = entry.paused;
 				entry.paused = false;
 				if (Ticks::Reached(nowUs, slot.deadlineUs)) {
@@ -1910,13 +1923,21 @@ private:
 		RequestSection<Plan::concurrent> section;
 		if (sendCancel) {
 			entry.cancelPending = false;
-		} else if (done) {
-			entry.doneSent = true;
 		} else {
-			for (std::size_t index = 0; index < count; index++) {
-				for (uint32 part = ranges[index].first; part < ranges[index].first + ranges[index].length; part++) {
-					entry.SetAsked(part, true);
+			if (done) {
+				entry.doneSent = true;
+			} else {
+				for (std::size_t index = 0; index < count; index++) {
+					for (uint32 part = ranges[index].first; part < ranges[index].first + ranges[index].length; part++) {
+						entry.SetAsked(part, true);
+					}
 				}
+			}
+
+			// StallAsks: the ASKs in a row with no new part. The k-th ends the transfer with timeout, and its request is settled with it.
+			entry.stalled++;
+			if (entry.stalled >= Plan::stallAsks && entry.claimed && slots[entry.slot].stage == RequestStage::open) {
+				slots[entry.slot].Settle(ResultStatus::timeout);
 			}
 		}
 	}
