@@ -327,15 +327,15 @@ inline void LL_ADC_SetSequencersScanMode(ADC_TypeDef *ADCx, uint32 ScanMode) {
 }
 
 
+// The field setters are one MODIFY_REG each in the LL header (stm32f1xx_ll_adc.h, rmtoll CR2 ALIGN, EXTSEL and JEXTSEL), so the
+// model writes the register once, as the part is written: a clear and a set in two writes would be two writes to the part.
 inline void LL_ADC_SetDataAlignment(ADC_TypeDef *ADCx, uint32 DataAlignment) {
-	ADCx->CR2 &= ~ADC_CR2_ALIGN;
-	ADCx->CR2 |= DataAlignment;
+	ADCx->CR2 = (static_cast<uint32>(ADCx->CR2) & ~ADC_CR2_ALIGN) | DataAlignment;
 }
 
 
 inline void LL_ADC_REG_SetTriggerSource(ADC_TypeDef *ADCx, uint32 TriggerSource) {
-	ADCx->CR2 &= ~ADC_CR2_EXTSEL;
-	ADCx->CR2 |= TriggerSource & ADC_CR2_EXTSEL;
+	ADCx->CR2 = (static_cast<uint32>(ADCx->CR2) & ~ADC_CR2_EXTSEL) | (TriggerSource & ADC_CR2_EXTSEL);
 }
 
 
@@ -403,8 +403,7 @@ inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *ADCx) {
 
 
 inline void LL_ADC_INJ_SetTriggerSource(ADC_TypeDef *ADCx, uint32 TriggerSource) {
-	ADCx->CR2 &= ~ADC_CR2_JEXTSEL;
-	ADCx->CR2 |= TriggerSource & ADC_CR2_JEXTSEL;
+	ADCx->CR2 = (static_cast<uint32>(ADCx->CR2) & ~ADC_CR2_JEXTSEL) | (TriggerSource & ADC_CR2_JEXTSEL);
 }
 
 

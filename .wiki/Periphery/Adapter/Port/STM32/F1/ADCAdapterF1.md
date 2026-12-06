@@ -95,6 +95,10 @@ The F1 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 
 `SetWatchdog()` writes the thresholds, selects the channels, clears the flag and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, 1)`. `DisableWatchdog()` and `AbortWatchDog()` clear the enable, the interrupt and the flag.
 
+### Reconfiguring a running ADC
+
+Reconfiguring an enabled ADC starts no conversion. RM0008 11.12.3 says that a write which keeps ADON at 1 and changes no other bit starts a regular conversion. So every CR2 change goes through one private helper, `ModifyControlRegisterTwo()`, which writes CR2 only when the value changes. The ADC enable (ADON from 0 to 1) only powers the ADC up (RM0008 11.3.1), so it is not a start. The software starts (SWSTART and JSWSTART) are the only starts the adapter makes, in the blocking and asynchronous reads and in `StartInjected()`.
+
 ## Not supported
 
 - Dual ADC mode: the adapter never sets DUALMOD (RM0008 11.9), so `ADC1` and `ADC2` each work alone. The dual modes are not configured.
