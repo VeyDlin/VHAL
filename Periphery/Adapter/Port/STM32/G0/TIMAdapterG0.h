@@ -813,6 +813,9 @@ private:
 	// TIM15 to TIM17. Level 1 freezes LOCK, DTG, BKE, BKP, AOE, BK2E, BK2P, BKF and BK2F. Level 2 adds OSSI and OSSR. Level 3 adds no
 	// BDTR bit, and MOE is in no level. Level 0 freezes nothing here: whether the LOCK bits can still be written is not visible in the
 	// register, so the read-back covers it.
+	// RM0444 is not consistent on OSSI and OSSR: the LOCK field lists them under level 1, while their own bit notes and level 2 say
+	// level 2. This follows the bit notes. If a level 1 part does freeze them, the write leaves them as they were, and the read-back
+	// returns error.
 	uint32 GetFrozenBits(uint32 word) const {
 		uint32 level = (word & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
 		uint32 frozen = 0U;
