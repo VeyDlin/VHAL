@@ -72,9 +72,7 @@ public:
 			dma->SetOnTransferComplete([this]() {
 				if (!dma->GetParameters().circularMode) {
 					LL_ADC_DisableIT_OVR(adcHandle);
-					if (regularParameters.continuousMode == ContinuousMode::Single) {
-						DisarmExternalRegularTrigger();
-					}
+					DisarmExternalRegularTrigger();
 				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
@@ -561,7 +559,7 @@ protected:
 		LL_ADC_DisableIT_EOCS(adcHandle);
 		LL_ADC_ClearFlag_EOCS(adcHandle);
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+		if (IsRegularSoftwareTrigger()) {
 			LL_ADC_REG_StartConversionSWStart(adcHandle);
 		}
 		ArmExternalRegularTrigger();
@@ -666,7 +664,7 @@ protected:
 			LL_ADC_DisableIT_EOCS(adcHandle);
 			LL_ADC_EnableIT_OVR(adcHandle);
 
-			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+			if (IsRegularSoftwareTrigger()) {
 				LL_ADC_REG_StartConversionSWStart(adcHandle);
 			}
 			ArmExternalRegularTrigger();
@@ -679,7 +677,7 @@ protected:
 		LL_ADC_EnableIT_OVR(adcHandle);
 
 
-		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+		if (IsRegularSoftwareTrigger()) {
 			LL_ADC_REG_StartConversionSWStart(adcHandle);
 		}
 		ArmExternalRegularTrigger();
@@ -729,10 +727,18 @@ private:
 
 
 
+	// The regular group runs on software when the configured source is the software code. EXTEN cannot tell the two apart: EXTEN 00
+	// is software and also a disabled external trigger (RM0090 13.6, Table 67; the header's LL_ADC_REG_IsTriggerSourceSWStart at
+	// stm32f4xx_ll_adc.h line 2222 reads EXTEN alone), so the source the port wrote decides.
+	bool IsRegularSoftwareTrigger() {
+		return regularParameters.triggerSource.Get() == LL_ADC_REG_TRIG_SOFTWARE;
+	}
+
+
 	// Arms the external regular trigger for a read: EXTEN takes the rising edge, the only edge the adapter has (RM0383 11.6, Table 41).
 	// The software source is started by SWSTART, so nothing is armed for it.
 	void ArmExternalRegularTrigger() {
-		if (!LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+		if (!IsRegularSoftwareTrigger()) {
 			adcHandle->CR2 = (adcHandle->CR2 & ~ADC_CR2_EXTEN) | LL_ADC_REG_TRIG_EXT_RISING;
 		}
 	}
@@ -741,7 +747,7 @@ private:
 	// Disarms the external regular trigger when a read ends: EXTEN is 00, the trigger detection disabled (RM0383 11.6). A software read
 	// is left as it is.
 	void DisarmExternalRegularTrigger() {
-		if (!LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+		if (!IsRegularSoftwareTrigger()) {
 			adcHandle->CR2 &= ~ADC_CR2_EXTEN;
 		}
 	}

@@ -31,6 +31,7 @@ void Expect(bool condition, const char* expression, int line) {
 void ResetCase() {
 	regs = ADC_TypeDef();
 	simConversionCompletes = true;
+	simSoftwareStarts = 0;
 }
 
 
@@ -617,10 +618,88 @@ void TestBlockingExternalTriggerReadDisarmsAfterTimeout() {
 }
 
 
+// A group configured with an external source starts nothing by SWSTART: the read arms EXTEN, and the event does the conversion. The
+// setters take the source (LL_ADC_REG_Init and LL_ADC_REG_SetTriggerSource, stm32f4xx_ll_adc.h 2156), so this is what the part does.
+void TestExternalSourceReadArmsWithoutSoftwareStart() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == LL_ADC_REG_TRIG_EXT_RISING);
+	EXPECT(simSoftwareStarts == 0);
+}
+
+
+// A second read re-arms EXTEN after the first one ended with an event, and the second event converts again.
+void TestSecondExternalReadRearms() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT(SimRegularTriggerEvent(&regs, 0x111U));
+	adapter.IrqHandler();
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == LL_ADC_REG_TRIG_EXT_RISING);
+	EXPECT(SimRegularTriggerEvent(&regs, 0x222U));
+	adapter.IrqHandler();
+	EXPECT(buffer[0] == 0x22);
+	EXPECT(simSoftwareStarts == 0);
+}
+
+
+// A software group is started by SWSTART and never armed, so EXTEN stays 00 for the read.
+void TestSoftwareReadStartsBySwstart() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Software;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT(simSoftwareStarts == 1);
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+}
+
+
+// A continuous interrupt read never ends by itself, so EXTEN stays armed after an event until AbortRegular clears it.
+void TestContinuousInterruptReadStaysArmedUntilAbort() {
+	ResetCase();
+	ADCAdapterF4 adapter(&regs);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	regular.continuousMode = ADCAdapterF4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 3, 0 } }) == ResultStatus::ok);
+
+	uint8 buffer[2] = { 0, 0 };
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 2) == ResultStatus::ok);
+	EXPECT(SimRegularTriggerEvent(&regs, 0x333U));
+	adapter.IrqHandler();
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == LL_ADC_REG_TRIG_EXT_RISING);
+
+	adapter.AbortRegular();
+	EXPECT((regs.CR2 & ADC_CR2_EXTEN) == 0U);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestExternalSourceReadArmsWithoutSoftwareStart();
+	TestSecondExternalReadRearms();
+	TestSoftwareReadStartsBySwstart();
+	TestContinuousInterruptReadStaysArmedUntilAbort();
 	TestAsyncExternalTriggerReadArmsRisingEdgeAndEventCompletes();
 	TestAbortRegularClearsExternalTrigger();
 	TestBlockingExternalTriggerReadCompletesOnEventAndDisarms();

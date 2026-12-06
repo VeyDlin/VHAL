@@ -61,11 +61,13 @@ The F4 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 
 ### External regular trigger
 
-The external regular trigger is EXTEN in CR2 (RM0383 11.6, Table 41; bits 29:28 of CR2, RM0383 11.12.3: "00: Trigger detection disabled"). The regular `TriggerSource` carries no edge, so the adapter arms the rising edge (EXTEN 01). The software trigger is started by SWSTART and is not changed by the reads below.
+The external regular trigger is EXTEN in CR2 (RM0383 11.6, Table 41; bits 29:28 of CR2, RM0383 11.12.3: "00: Trigger detection disabled"). The regular `TriggerSource` carries no edge, so the adapter arms the rising edge (EXTEN 01, the header's `LL_ADC_REG_TRIG_EXT_RISING`, stm32f4xx_ll_adc.h line 679). The software trigger is started by SWSTART and is not changed by the reads below.
+
+The port decides software from the source it configured (`regularParameters.triggerSource`), not from EXTEN. EXTEN 00 is also the disabled external trigger (RM0090 13.6, Table 67; RM0383 11.6, Table 41), and the header's `LL_ADC_REG_IsTriggerSourceSWStart` reads EXTEN alone (stm32f4xx_ll_adc.h line 2222). A configured external source therefore never starts by SWSTART, and a configured software source is never armed.
 
 - Armed when a read starts: the blocking read, the asynchronous read by interrupt and the asynchronous read by DMA each set EXTEN before they wait for the event.
-- Disarmed when the read is over: the blocking read on return, with or without a result; the interrupt read at its last conversion in single mode; the DMA read at its transfer complete in normal mode, or at a DMA error.
-- Stays armed until `AbortRegular()` for a circular DMA and for a continuous read.
+- Disarmed when the read is over: the blocking read on return, with or without a result; the interrupt read at its last conversion in single mode; the DMA read at its transfer complete in normal mode, in either continuous mode, or at a DMA error.
+- Stays armed until `AbortRegular()`: a circular DMA and a continuous interrupt read keep EXTEN set after their transfer or conversions.
 - Cleared by `AbortRegular()` and by `Deinitialization()`.
 
 ## Deinitialization

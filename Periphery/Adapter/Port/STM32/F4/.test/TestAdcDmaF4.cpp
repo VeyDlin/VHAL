@@ -597,10 +597,35 @@ void TestExternalTriggerCircularCompletionKeepsEnableUntilAbort() {
 }
 
 
+// A normal transfer ends the read whatever the continuous mode, so it disarms EXTEN in continuous mode too.
+void TestNormalDmaCompletionDisarmsInContinuousMode() {
+	ResetCase();
+	CaseAdapter adapter(ADC1, AdcResolution::B12, AdcAlignment::Right);
+	ADMA dma(DMA2, 0);
+	EXPECT(dma.SetParameters(AdcParameters(ADMA::Peripheral::Channel0, ADMA::DataWidth::B16, false)) == ResultStatus::ok);
+	adapter.SetDMA(&dma);
+	ADCAdapterF4::RegularParameters regular;
+	regular.triggerSource = ADCAdapterF4::TriggerSource::Timer1Channel1;
+	regular.continuousMode = ADCAdapterF4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(regular, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint8 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync<uint8>(buffer, 4) == ResultStatus::ok);
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTEN) == LL_ADC_REG_TRIG_EXT_RISING);
+
+	simDma2.LISR |= 1U << 5;
+	simDma2.CR[0] &= ~DMA_SxCR_EN;
+	dma.IrqHandler();
+
+	EXPECT((simAdc1.CR2 & ADC_CR2_EXTEN) == 0U);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestNormalDmaCompletionDisarmsInContinuousMode();
 	TestExternalTriggerArmsWithDmaAndNormalCompletionDisarms();
 	TestExternalTriggerCircularCompletionKeepsEnableUntilAbort();
 	TestReadStartsDmaFromDataRegisterIntoBuffer();
