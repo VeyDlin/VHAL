@@ -46,9 +46,36 @@ public:
 	PGAAdapter001(CMSDK_ANAC_TypeDef *anac) : PGAAdapter(anac) {}
 
 
+	virtual ~PGAAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the amplifier off: the two enable bits of PGA_CTRL are cleared, as Disable() clears them. The gain and the input
+	// selections stay in the register, because they are the stored parameters. The device header names no reset bit for the
+	// block, and the clock gate stays on, because the BSP owns the clock. The other analog blocks in ANAC are not touched.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		anacHandle->PGA_CTRL &= ~0x03u;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
+	// SetParameters() returns no status, so the state is initialized every time it runs.
 	void SetParameters(Parameters val) override {
 		parameters = val;
 		Initialization();
+		peripheryState = PeripheryState::initialized;
 	}
 
 	void Enable() override {
