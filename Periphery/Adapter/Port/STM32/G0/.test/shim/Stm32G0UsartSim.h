@@ -104,9 +104,18 @@ inline USART_TypeDef simUsart2;
 #define USART2 (&simUsart2)
 
 
+// The LPUART1 instance of a part that has one. IS_LPUART_INSTANCE is the vendor macro of the device header.
+inline USART_TypeDef simLpuart1;
+#define LPUART1 (&simLpuart1)
+#define IS_LPUART_INSTANCE(INSTANCE) ((INSTANCE) == LPUART1)
+
+
 // Each reset LL_USART_DeInit ran, in call order, and the CR1 of the instance as the reset found it.
 inline std::vector<const USART_TypeDef *> simDeInitCalls;
 inline uint32 simDeInitCr1AtReset = 0;
+
+// Each reset LL_LPUART_DeInit ran, in call order.
+inline std::vector<const USART_TypeDef *> simLpuartDeInitCalls;
 
 
 inline USART_TypeDef *SimMutable(const USART_TypeDef *usart) {
@@ -121,11 +130,29 @@ inline void SimUsartReceive(USART_TypeDef *usart, uint8 data) {
 }
 
 
+// As the vendor, an instance that is not a USART is refused, with nothing reset: LPUART1 is not one of them.
 inline ErrorStatus LL_USART_DeInit(const USART_TypeDef *usart) {
+	if (usart != USART1 && usart != USART2) {
+		return ERROR;
+	}
+
 	simDeInitCalls.push_back(usart);
 	simDeInitCr1AtReset = usart->CR1;
 
 	*SimMutable(usart) = USART_TypeDef();
+	return SUCCESS;
+}
+
+
+// As the vendor, an instance that is not an LPUART is refused.
+inline ErrorStatus LL_LPUART_DeInit(const USART_TypeDef *lpuart) {
+	if (lpuart != LPUART1) {
+		return ERROR;
+	}
+
+	simLpuartDeInitCalls.push_back(lpuart);
+
+	*SimMutable(lpuart) = USART_TypeDef();
 	return SUCCESS;
 }
 
