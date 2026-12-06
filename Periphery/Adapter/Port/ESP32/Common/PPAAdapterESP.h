@@ -49,9 +49,9 @@ public:
 	PPAAdapterESP() = default;
 
 	~PPAAdapterESP() {
-		if (fillClient)  ppa_unregister_client(fillClient);
-		if (blendClient) ppa_unregister_client(blendClient);
-		if (srmClient)   ppa_unregister_client(srmClient);
+		if (fillClient || blendClient || srmClient) {
+			Deinitialization();
+		}
 	}
 
 
@@ -200,6 +200,24 @@ public:
 	}
 
 
+	// Unregisters the fill, blend and scale-rotate-mirror clients and clears their handles. PPA has no configuration and no
+	// initialized state: it is usable from construction, and the next operation registers its client again through EnsureClient().
+	// So this does not set peripheryState, and the operations are not refused after it.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseClients();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return AfterDeinitialization();
+	}
+
+
 protected:
 	ppa_client_handle_t fillClient = nullptr;
 	ppa_client_handle_t blendClient = nullptr;
@@ -232,6 +250,32 @@ private:
 
 		if (ppa_register_client(&cfg, &client) != ESP_OK) {
 			return ResultStatus::error;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Unregisters each client that is held and clears its handle. A failing unregister returns error and keeps that handle and the
+	// ones after it, so a second call finishes the work.
+	ResultStatus ReleaseClients() {
+		if (fillClient) {
+			if (ppa_unregister_client(fillClient) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			fillClient = nullptr;
+		}
+		if (blendClient) {
+			if (ppa_unregister_client(blendClient) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			blendClient = nullptr;
+		}
+		if (srmClient) {
+			if (ppa_unregister_client(srmClient) != ESP_OK) {
+				return ResultStatus::error;
+			}
+			srmClient = nullptr;
 		}
 
 		return ResultStatus::ok;

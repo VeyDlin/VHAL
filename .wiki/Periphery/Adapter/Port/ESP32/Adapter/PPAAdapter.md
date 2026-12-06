@@ -91,6 +91,10 @@ Hardware-accelerated scaling, rotation (0/90/180/270), and mirroring with option
 | `Blend(BlendConfig)` | `ResultStatus` | Blend two images |
 | `ScaleRotateMirror(SrmConfig)` | `ResultStatus` | Transform image |
 
+## Deinitialization
+
+`Deinitialization()` unregisters the fill, blend and scale-rotate-mirror clients it holds and clears their handles. A failing unregister returns `error` and keeps that client and the ones after it, so a second call finishes the work. PPA has no configuration and no initialized state: it is usable from construction, `SetParameters()` does not exist, and `peripheryState` is not used. Operations are not refused after `Deinitialization()`; the next `Fill()`, `Blend()` or `ScaleRotateMirror()` registers its client again. The destructor calls `Deinitialization()` when any client is registered.
+
 ## Usage Example
 
 ```cpp
