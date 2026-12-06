@@ -19,3 +19,4 @@ vhal_test(
     -pthread)
 
 vhal_size(size/SizeGpioUartF1.cmake)
+vhal_size(size/SizeDmaPowerRtcF1.cmake)
