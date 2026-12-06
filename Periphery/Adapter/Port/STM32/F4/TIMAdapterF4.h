@@ -168,11 +168,18 @@ public:
 	// Resets this timer through its own RCC reset bit (LL_TIM_DeInit). The reset stops the counter, and it clears the
 	// interrupt enables, the DMA requests and the outputs of this timer only, so no transfer or interrupt of it keeps running.
 	// The clock, the pins and the NVIC vectors are left to the BSP's afterPeripheryDeinitialization. A failed reset returns
-	// error and leaves the state and the after-hook alone.
+	// error and leaves the state and the after-hook alone. On a timer with break, MOE is cleared before the reset, so the
+	// outputs leave their on state even when the reset is refused.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if(status != ResultStatus::ok) {
 			return status;
+		}
+
+		// MOE is in no LOCK level (RM0090 section 17.4.18), so it is cleared whatever the break lock is. The lock itself is not
+		// touched here: the LOCK bits can be written only once after an MCU reset (section 17.3.12).
+		if(IS_TIM_BREAK_INSTANCE(timHandle)) {
+			LL_TIM_DisableAllOutputs(timHandle);
 		}
 
 		if(LL_TIM_DeInit(timHandle) != ErrorStatus::SUCCESS) {
@@ -317,6 +324,12 @@ public:
 	}
 
 
+	// The dead time that the timer keeps, as set by the last ConfigBreakAndDeadTimeParameters(), after rounding.
+	uint32 GetDeadTimeNs() const {
+		return DecodeDeadTimeNs(LL_TIM_ReadReg(timHandle, BDTR) & TIM_BDTR_DTG);
+	}
+
+
 	virtual uint8 GetChannelIndex(ChannelOption channel) override {
 		if(channel == Channel::C1) {
 			return 0;
@@ -425,8 +438,56 @@ protected:
 	}
 
 
-	virtual ResultStatus BreakAndDeadTimeInitialization(const BreakAndDeadTimeParameters&) override {
-		return ResultStatus::notSupported;
+	// The timers with a break are the ones that the device header marks with IS_TIM_BREAK_INSTANCE: TIM1 and TIM8 on F405 and F407,
+	// and TIM1 on F401 and F411. The F4 break register has no break filter and no break 2 (RM0090 section 17.4.18), so a nonzero
+	// filter or break 2 is notSupported.
+	virtual ResultStatus BreakAndDeadTimeInitialization(const BreakAndDeadTimeParameters& value) override {
+		if(!IS_TIM_BREAK_INSTANCE(timHandle)) {
+			return ResultStatus::notSupported;
+		}
+
+		if(value.breakFilter != 0 || value.break2Enable || value.break2Filter != 0) {
+			return ResultStatus::notSupported;
+		}
+
+		uint32 generatorValue = 0;
+		if(!EncodeDeadTime(value.deadTimeNs, generatorValue)) {
+			return ResultStatus::outOfRange;
+		}
+
+		// BDTR is composed here and written once. MOE is kept from the register, so a call without mainOutput does not switch off an
+		// output that is on, and mainOutput sets MOE after the write. Section 17.4.18 gives the bit positions.
+		uint32 oldWord = LL_TIM_ReadReg(timHandle, BDTR);
+		uint32 newWord = (oldWord & TIM_BDTR_MOE) | generatorValue |
+			(value.breakEnable ? TIM_BDTR_BKE : 0U) |
+			(value.breakPolarity == BreakPolarity::High ? TIM_BDTR_BKP : 0U) |
+			(value.automaticOutput ? TIM_BDTR_AOE : 0U) |
+			(value.offStateIdle ? TIM_BDTR_OSSI : 0U) |
+			(value.offStateRun ? TIM_BDTR_OSSR : 0U) |
+			(static_cast<uint32>(value.lockLevel) << TIM_BDTR_LOCK_Pos);
+
+		// The fields that the lock level in the register protects cannot change. The register is read before the write, so a lock
+		// that an earlier write set is seen here. At level 0 nothing is known to be frozen, and a lock asked for now is checked below.
+		if(((oldWord ^ newWord) & GetFrozenBits(oldWord)) != 0U) {
+			return ResultStatus::error;
+		}
+
+		LL_TIM_WriteReg(timHandle, BDTR, newWord);
+
+		// Every field this call wrote is read back, except three. MOE is left out: a break clears it, and RM0090 section 17.3.12
+		// (RM0383 section 12.3.12) says MOE needs a delay before it reads back. BKE and BKP are left out: RM0090 section 17.4.18 and
+		// RM0383 section 12.4.18 say a write to each takes a delay of 1 APB clock cycle to become effective, so the old value can
+		// still be read. A lock that an earlier write froze keeps its old value, and the LOCK, DTG, AOE, OSSI and OSSR bits show it.
+		uint32 writtenBits = TIM_BDTR_DTG | TIM_BDTR_AOE | TIM_BDTR_OSSI | TIM_BDTR_OSSR | TIM_BDTR_LOCK;
+		if(((LL_TIM_ReadReg(timHandle, BDTR) ^ newWord) & writtenBits) != 0U) {
+			return ResultStatus::error;
+		}
+
+		if(value.mainOutput) {
+			LL_TIM_EnableAllOutputs(timHandle);
+		}
+
+		return ResultStatus::ok;
 	}
 
 
@@ -488,6 +549,85 @@ protected:
 
 
 private:
+	// Converts a dead time to the DTG[7:0] value of RM0090 section 17.4.18 (TIMx_BDTR), rounded up to the next value the generator
+	// can express, because a dead time is a safety minimum. The clock tDTS is the timer kernel clock divided by CKD (section 17.4.1).
+	// A dead time above the largest value, DTG 255 at 1008 tDTS, returns false, and nothing is clamped. The four ranges of DTG[7:5]
+	// are: 0xx gives DTG x tDTS; 10x gives (64 + DTG[5:0]) x 2 tDTS; 110 gives (32 + DTG[4:0]) x 8 tDTS; 111 gives (32 + DTG[4:0]) x
+	// 16 tDTS.
+	bool EncodeDeadTime(uint32 deadTimeNs, uint32& generatorValue) const {
+		uint64 denominator = 1000000000ULL * GetDeadTimeClockDivider();
+		uint64 ticks = (static_cast<uint64>(deadTimeNs) * inputBusClockHz + denominator - 1U) / denominator;
+
+		if(ticks <= 127U) {
+			generatorValue = static_cast<uint32>(ticks);
+		} else if(ticks <= 254U) {
+			generatorValue = static_cast<uint32>((ticks + 1U) / 2U + 64U);
+		} else if(ticks <= 504U) {
+			generatorValue = static_cast<uint32>((ticks + 7U) / 8U + 160U);
+		} else if(ticks <= 1008U) {
+			generatorValue = static_cast<uint32>((ticks + 15U) / 16U + 192U);
+		} else {
+			return false;
+		}
+
+		return true;
+	}
+
+
+	// The dead time that the timer inserts, in whole nanoseconds rounded up, so it is never shorter than the set value.
+	uint32 DecodeDeadTimeNs(uint32 generatorValue) const {
+		uint64 ticks = 0;
+		if(generatorValue <= 127U) {
+			ticks = generatorValue;
+		} else if(generatorValue <= 191U) {
+			ticks = (64U + (generatorValue & 0x3FU)) * 2U;
+		} else if(generatorValue <= 223U) {
+			ticks = (32U + (generatorValue & 0x1FU)) * 8U;
+		} else {
+			ticks = (32U + (generatorValue & 0x1FU)) * 16U;
+		}
+
+		if(inputBusClockHz == 0U) {
+			return 0;
+		}
+
+		uint64 numerator = ticks * GetDeadTimeClockDivider() * 1000000000ULL;
+		return static_cast<uint32>((numerator + inputBusClockHz - 1U) / inputBusClockHz);
+	}
+
+
+	// CKD[1:0] of CR1 (section 17.4.1): 00 is tDTS = tCK_INT, 01 is 2 x, 10 is 4 x. The reserved value 11 is read as 1.
+	uint64 GetDeadTimeClockDivider() const {
+		uint32 division = LL_TIM_GetClockDivision(timHandle);
+		if(division == LL_TIM_CLOCKDIVISION_DIV2) {
+			return 2U;
+		}
+
+		if(division == LL_TIM_CLOCKDIVISION_DIV4) {
+			return 4U;
+		}
+
+		return 1U;
+	}
+
+
+	// The BDTR bits that the lock level in the register freezes (section 17.4.18). Level 0 freezes nothing that is known. Level 1
+	// freezes LOCK, DTG, BKE, BKP and AOE, and level 2 and level 3 add OSSI and OSSR. Level 3 adds no BDTR bit. MOE is in no level.
+	uint32 GetFrozenBits(uint32 word) const {
+		uint32 level = (word & TIM_BDTR_LOCK) >> TIM_BDTR_LOCK_Pos;
+		if(level == 0U) {
+			return 0U;
+		}
+
+		uint32 frozen = TIM_BDTR_LOCK | TIM_BDTR_DTG | TIM_BDTR_BKE | TIM_BDTR_BKP | TIM_BDTR_AOE;
+		if(level >= 2U) {
+			frozen |= TIM_BDTR_OSSI | TIM_BDTR_OSSR;
+		}
+
+		return frozen;
+	}
+
+
 	// The input select: direct, indirect or TRC, in the CCMR1 or CCMR2 byte of the channel.
 	template<typename Parameters>
 	static constexpr uint32 CastInputSelection(const Parameters& channel) {
