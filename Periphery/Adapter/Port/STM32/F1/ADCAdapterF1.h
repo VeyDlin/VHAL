@@ -2,6 +2,8 @@
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
+#include "DMAAdapterF1.h"
+#include <cstdint>
 #include <span>
 
 
@@ -11,7 +13,7 @@
 using AADC = class ADCAdapterF1;
 
 
-class ADCAdapterF1: public ADCAdapter<ADC_TypeDef> {
+class ADCAdapterF1: public ADCAdapter<ADC_TypeDef, ADMA> {
 public:
 	struct TriggerSource {
 		static inline constexpr TriggerSourceOption Software         { LL_ADC_REG_TRIG_SOFTWARE };
@@ -137,7 +139,36 @@ public:
 	}
 
 
+	// Hooks the DMA's transfer complete and error to this group, as ADCAdapterG4 does. The F1 has no DDS bit and no overrun flag
+	// (RM0008 11.12.1 and 11.12.3), so the ADC's DMA request (CR2.DMA) is not ended by the part. A normal DMA that completes clears
+	// it here, so the next start begins clean. A circular DMA never completes, so it keeps the request. A DMA error ends the run,
+	// so the request is cleared as well, and it is reported as an overrun, because the data did not reach memory.
+	virtual void SetDMA(ADMA *dmaAdapter) override {
+		dma = dmaAdapter;
+		if (dma != nullptr) {
+			ADMA *source = dma;
+			dma->SetOnTransferComplete([this, source]() {
+				if (!source->GetParameters().circularMode) {
+					adcHandle->CR2 &= ~ADC_CR2_DMA;
+				}
+				state = ResultStatus::ready;
+				CallInterrupt(Irq::Conversion);
+			});
+			dma->SetOnError([this]() {
+				adcHandle->CR2 &= ~ADC_CR2_DMA;
+				state = ResultStatus::ready;
+				CallError(Error::Overrun);
+			});
+		}
+	}
+
+
 	virtual void AbortRegular() override {
+		// Stops the DMA and clears the ADC's request, as ADCAdapterG4 does.
+		if (dma != nullptr) {
+			dma->Stop();
+			adcHandle->CR2 &= ~ADC_CR2_DMA;
+		}
 		LL_ADC_DisableIT_EOS(adcHandle);
 		state = ResultStatus::ready;
 	}
@@ -517,6 +548,8 @@ protected:
 
 	// The end-of-conversion interrupt takes the results into the buffer. A size below one result is refused before the first
 	// conversion could write past the buffer.
+	// With a DMA set, the group is read by the DMA (RM0008 11.8): the DMA moves ADC_DR into the buffer, and the end-of-conversion
+	// interrupt stays off. The DMA is checked first, so a refused start touches nothing.
 	virtual ResultStatus ReadByteArrayAsync(uint8 *buffer, uint16 size) override {
 		if (size / GetResolutionByte() == 0) {
 			return ResultStatus::invalidParameter;
@@ -524,6 +557,13 @@ protected:
 
 		if (state != ResultStatus::ready) {
 			return ResultStatus::busy;
+		}
+
+		if (dma != nullptr) {
+			ResultStatus dmaCheck = CheckDma();
+			if (dmaCheck != ResultStatus::ok) {
+				return dmaCheck;
+			}
 		}
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
@@ -542,6 +582,33 @@ protected:
 		dataPointerOriginal = buffer;
 
 		LL_ADC_ClearFlag_EOS(adcHandle);
+
+		if (dma != nullptr) {
+			// A continuous interrupt read leaves its end-of-conversion interrupt on, so it is turned off here: the DMA takes the data.
+			LL_ADC_DisableIT_EOS(adcHandle);
+
+			// The DMA reads ADC_DR into the buffer. Its count is in bytes, and CheckDma() has matched its item to the 12-bit halfword.
+			uint32 adcDataAddress = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
+			ResultStatus dmaStatus = dma->Start(
+				reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddress)),
+				buffer,
+				static_cast<uint32>(dataNeed) * static_cast<uint32>(GetResolutionByte())
+			);
+			if (dmaStatus != ResultStatus::ok) {
+				state = ResultStatus::ready;
+				return dmaStatus;
+			}
+
+			// The F1 has one request bit, CR2.DMA, and no DDS bit (RM0008 11.12.3), so the request is set for a normal and a circular DMA
+			// alike. The request is set after the DMA channel is enabled, and the conversion starts as the interrupt path does.
+			adcHandle->CR2 |= ADC_CR2_DMA;
+			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
+				LL_ADC_REG_StartConversionSWStart(adcHandle);
+			}
+
+			return ResultStatus::ok;
+		}
+
 		LL_ADC_EnableIT_EOS(adcHandle);
 
 		if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle)) {
@@ -594,6 +661,47 @@ private:
 		adcHandle->CR1 &= ~ADC_CR1_AWDEN;
 		LL_ADC_DisableIT_AWD1(adcHandle);
 		LL_ADC_ClearFlag_AWD1(adcHandle);
+	}
+
+
+	// The DMA must serve this instance and move the regular data the way the ADC writes it: ADC1 takes the request of DMA1 channel 1,
+	// and ADC3 the request of DMA2 channel 5 (RM0008 13.3.7, Tables 78 and 79). ADC2 has no DMA request (RM0008 11.8), so a DMA on
+	// it is notSupported. The DMA moves peripheral to memory, with a fixed peripheral address, and its item is one 12-bit sample in
+	// a halfword (RM0008 11.12.14). Every other refusal is invalidParameter.
+	ResultStatus CheckDma() {
+#if defined(ADC2)
+		if (adcHandle == ADC2) {
+			return ResultStatus::notSupported;
+		}
+#endif
+
+		uint32 request = 0;
+		if (InstanceDmaRequest(request) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (dma->GetParameters().addressMode != ADMA::AddressMode::FixedToIncrementing) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return dma->CheckPeripheral(request, ADMA::Direction::PeripheralToMemory, ADMA::DataWidth::B16);
+	}
+
+
+	// The DMA request of this instance: the request codes of DMA1 channel 1 for ADC1 and of DMA2 channel 5 for ADC3 (RM0008
+	// Tables 78 and 79). ADC3 exists on the high-density and XL-density parts only, so its branch is compiled where it is defined.
+	ResultStatus InstanceDmaRequest(uint32 &request) const {
+		if (adcHandle == ADC1) {
+			request = ADMA::Peripheral::Adc1.Get();
+			return ResultStatus::ok;
+		}
+#if defined(ADC3)
+		if (adcHandle == ADC3) {
+			request = ADMA::Peripheral::Adc3.Get();
+			return ResultStatus::ok;
+		}
+#endif
+		return ResultStatus::invalidParameter;
 	}
 
 

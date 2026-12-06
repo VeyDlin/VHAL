@@ -157,8 +157,11 @@ struct ADC_TypeDef {
 
 inline ADC_TypeDef simAdc1;
 inline ADC_TypeDef simAdc2;
+// ADC3 exists on the high-density and XL-density parts (RM0008 13.3.7, Table 79, footnote 1).
+inline ADC_TypeDef simAdc3;
 #define ADC1 (&simAdc1)
 #define ADC2 (&simAdc2)
+#define ADC3 (&simAdc3)
 
 
 // The trigger sources of the regular group (EXTSEL, RM0008 Table 67) and of the injected group (JEXTSEL, Table 68).
@@ -364,6 +367,12 @@ inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *ADCx) {
 // sets by hand.
 inline void LL_ADC_REG_StartConversionExtTrig(ADC_TypeDef *ADCx, uint32 ExternalTriggerEdge) {
 	ADCx->CR2 |= ExternalTriggerEdge;
+}
+
+
+// The address the DMA reads for the regular data: the ADC_DR register (RM0008 11.12.14).
+inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *ADCx, uint32) {
+	return static_cast<uint32>(reinterpret_cast<uintptr_t>(&ADCx->DR));
 }
 
 
