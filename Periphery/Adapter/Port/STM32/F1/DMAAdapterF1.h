@@ -108,6 +108,10 @@ public:
 		static inline constexpr DMAPeripheralOption Uart4Tx   { DmaF1RequestCode(2, 5, 54) };
 		static inline constexpr DMAPeripheralOption Sdio      { DmaF1RequestCode(2, 4, 55) };
 		static inline constexpr DMAPeripheralOption Adc3      { DmaF1RequestCode(2, 5, 56) };
+
+		// The DAC requests of Table 79: DAC_Channel1 on channel 3 and DAC_Channel2 on channel 4, both shared with TIM6_UP and TIM7_UP.
+		static inline constexpr DMAPeripheralOption DacChannel1 { DmaF1RequestCode(2, 3, 57) };
+		static inline constexpr DMAPeripheralOption DacChannel2 { DmaF1RequestCode(2, 4, 58) };
 	};
 
 
@@ -178,7 +182,7 @@ public:
 		LL_DMA_SetPeriphIncMode(dmaHandle, dmaChannel, CastPeriphIncMode());
 		LL_DMA_SetMemoryIncMode(dmaHandle, dmaChannel, CastMemoryIncMode());
 		LL_DMA_SetPeriphSize(dmaHandle, dmaChannel, CastDataWidth());
-		LL_DMA_SetMemorySize(dmaHandle, dmaChannel, CastDataWidth());
+		LL_DMA_SetMemorySize(dmaHandle, dmaChannel, CastMemoryDataWidth());
 
 		return AfterInitialization();
 	}
@@ -472,12 +476,24 @@ private:
 	}
 
 
-	// PSIZE and MSIZE are the same value: CheckWidths() has already refused a pair that differs.
+	// PSIZE takes the peripheral alignment code. The width is the same on both sides: CheckWidths() has already refused a pair that differs.
 	uint32 CastDataWidth() const {
 		switch (parameters.dataWidth) {
 			case DataWidth::B8:  return LL_DMA_PDATAALIGN_BYTE;
 			case DataWidth::B16: return LL_DMA_PDATAALIGN_HALFWORD;
 			case DataWidth::B32: return LL_DMA_PDATAALIGN_WORD;
+		}
+		SystemAbort();
+		return 0;
+	}
+
+
+	// MSIZE takes the memory alignment code, which is a different field value from PSIZE's (RM0008 13.4.1, MSIZE at bit 10).
+	uint32 CastMemoryDataWidth() const {
+		switch (parameters.dataWidth) {
+			case DataWidth::B8:  return LL_DMA_MDATAALIGN_BYTE;
+			case DataWidth::B16: return LL_DMA_MDATAALIGN_HALFWORD;
+			case DataWidth::B32: return LL_DMA_MDATAALIGN_WORD;
 		}
 		SystemAbort();
 		return 0;

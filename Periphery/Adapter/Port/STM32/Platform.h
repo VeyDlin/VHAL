@@ -96,7 +96,7 @@
 		#include "stm32f1xx_ll_adc.h"
 	#endif
 
-	#ifdef VHAL_STM32_F1_DAC
+	#if defined(VHAL_STM32_F1_DAC) && defined(DAC)
 		#include "stm32f1xx_ll_dac.h"
 	#endif
 
