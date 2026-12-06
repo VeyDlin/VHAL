@@ -187,6 +187,10 @@ void USART1_IRQHandler() {
 }
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` ends a running receive and a running transmit through `AbortReceive()` and `AbortTransmit()`, which clear the three interrupt enables in `IER` (RDAI_EN, THRE_EN and RLSI_EN). A continuous receive mode is cleared with them. The device header names no reset bit for the block, so the divisor, the line control and the FIFO setting keep the values `Initialization()` wrote. The clock gate (`APB_CLKEN` bits 0 and 1) stays on, because the BSP owns the clock. A failing before-hook changes nothing. After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. The destructor turns an initialized port off.
+
 ## Usage Example
 
 ```cpp

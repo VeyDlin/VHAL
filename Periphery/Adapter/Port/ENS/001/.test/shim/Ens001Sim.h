@@ -57,6 +57,30 @@ struct CMSDK_ADC_TypeDef {
 };
 
 
+struct CMSDK_UART_TypeDef {
+	union {
+		volatile uint32 RBR;
+		volatile uint32 THR;
+	};
+	volatile uint32 IER;
+	union {
+		volatile uint32 IIR;
+		volatile uint32 FCR;
+	};
+	volatile uint32 LCR;
+	volatile uint32 MCR;
+	volatile uint32 LSR;
+	volatile uint32 MSR;
+	volatile uint32 SCR;
+	volatile uint32 DLL;
+	volatile uint32 DLH;
+	volatile uint32 FSR;
+	volatile uint32 DBG;
+	volatile uint32 PMU;
+	volatile uint32 MDR;
+};
+
+
 struct CMSDK_MTPREG_TypeDef {
 	volatile uint32 MTP_CR;
 	union {
@@ -159,6 +183,12 @@ inline CMSDK_TIMER_TypeDef simTimer1;
 #define CMSDK_TIMER1 (&simTimer1)
 
 inline CMSDK_ADC_TypeDef simAdc;
+
+// The two UART blocks, as the device header names them.
+inline CMSDK_UART_TypeDef simUart0;
+inline CMSDK_UART_TypeDef simUart1;
+#define CMSDK_UART0 (&simUart0)
+#define CMSDK_UART1 (&simUart1)
 
 // The GPIO port and the external interrupt block, at the base addresses of the device header.
 inline CMSDK_GPIO_TypeDef simGpio;
