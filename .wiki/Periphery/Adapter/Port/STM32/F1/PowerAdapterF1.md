@@ -57,6 +57,14 @@ PLS field of PWR_CR, RM0008 section 5.4.1:
 - A brown-out flag. A brown-out reset sets PORRSTF, so it reads as `PowerOn`.
 - Stop with a wakeup source on an EXTI line the BSP has not set up. The hardware does not wake on it.
 
+## Deinitialization
+
+`Deinitialization()` stops what this adapter started and nothing else. The PVD is switched off (PVDE) and its EXTI line 16 is disabled and cleared, only when `EnableVoltageMonitor()` started it. The WKUP pin is disarmed (EWUP) only when `EnableWakeupPin()` armed it. A PVD or a pin the BSP enabled itself stays on. The voltage level (PLS), the backup-domain bit (DBP) and the clock tree are not written.
+
+`LL_PWR_DeInit()` (`stm32f1xx_ll_pwr.c`) is not called: it resets the whole PWR block through RCC, which would drop the settings above. The call returns `notReady` without the PWR clock, with nothing changed.
+
+`EnterLowPower()`, `EnableWakeupPin()`, `DisableWakeupPin()`, `GetWakeupPin()`, `EnableVoltageMonitor()` and `DisableVoltageMonitor()` return `noInit` until `SetParameters()` brings the adapter back. `GetResetCause()`, `ClearResetCause()` and `IsVoltageLow()` are not refused. The destructor calls `Deinitialization()` only for an initialized adapter. The clock and the PVD's NVIC line stay with the BSP, in `afterPeripheryDeinitialization`.
+
 ## Errata
 
 The numbers are those of the table of contents of each sheet. ES0340 Rev 17 is the high-density sheet (STM32F101xC/D/E, F103xC/D/E). ES022 Rev 11 is the connectivity-line sheet (STM32F105xx, F107xx), saved in the reference set as `es0119.txt`. Its footer names it ES022. The ES096 entries are listed in the BSP section above.

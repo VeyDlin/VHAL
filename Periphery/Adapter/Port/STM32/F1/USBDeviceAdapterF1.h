@@ -30,6 +30,13 @@ struct USBFsdevFamilyF1 {
 	}
 
 
+	// Pulses the USB reset bit of APB1RSTR, which clears the peripheral's registers. The clock bit is not touched.
+	static void ResetPeripheral() {
+		RCC->APB1RSTR |= RCC_APB1RSTR_USBRST;
+		RCC->APB1RSTR &= ~RCC_APB1RSTR_USBRST;
+	}
+
+
 	// The bxCAN uses the same packet memory and cannot run with the USB (RM0008 section 23.2). Its clock is the only signal the port
 	// has, and the CAN adapter's wiki says the BSP stops the controller before it switches the clock off.
 	static bool IsSharedSramInUse() {

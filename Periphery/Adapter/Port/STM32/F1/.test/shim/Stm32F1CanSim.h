@@ -19,6 +19,7 @@
 
 // MSR bits.
 #define CAN_MSR_INAK         (1U << 0)
+#define CAN_MSR_SLAK         (1U << 1)
 #define CAN_MSR_ERRI         (1U << 2)
 
 // TSR bits: the request, success, arbitration, error and abort bits of the three mailboxes, and the empty flags.
@@ -111,15 +112,45 @@
 #define RCC_APB1ENR_CAN2EN   (1U << 26)
 
 
-// A register that changes state when it is written. MCR drives the INAK bit of MSR.
+// When set, a request for sleep mode is never acknowledged, so SLAK stays clear and a wait on it times out.
+inline bool simSleepAcknowledgeStuck = false;
+
+
+// MSR is read by the wait loops, and each read is one step of the model clock, so a wait ends after its timeout in polls (see
+// SimTick.h). The bits are plain values otherwise.
+struct CanSimMsr {
+	uint32 value = 0;
+
+	CanSimMsr &operator=(uint32 written) {
+		value = written;
+		return *this;
+	}
+
+	CanSimMsr &operator|=(uint32 bits) {
+		value |= bits;
+		return *this;
+	}
+
+	operator uint32() const {
+		SimStepTick();
+		return value;
+	}
+};
+
+
+// A register that changes state when it is written. MCR drives the INAK bit of MSR, and a sleep request with INRQ clear drives
+// SLAK, which the hardware sets once the controller is asleep.
 struct CanSimMcr {
 	uint32 value = 0;
-	uint32 *msr = nullptr;
+	CanSimMsr *msr = nullptr;
 
 	CanSimMcr &operator=(uint32 written) {
 		value = written;
 		if (msr != nullptr) {
-			*msr = (*msr & ~CAN_MSR_INAK) | ((written & CAN_MCR_INRQ) != 0 ? CAN_MSR_INAK : 0U);
+			*msr = (*msr & ~(CAN_MSR_INAK | CAN_MSR_SLAK)) | ((written & CAN_MCR_INRQ) != 0 ? CAN_MSR_INAK : 0U);
+			if ((written & CAN_MCR_INRQ) == 0 && (written & CAN_MCR_SLEEP) != 0 && !simSleepAcknowledgeStuck) {
+				*msr |= CAN_MSR_SLAK;
+			}
 		}
 		return *this;
 	}
@@ -130,6 +161,21 @@ struct CanSimMcr {
 
 	CanSimMcr &operator|=(uint32 bits) {
 		return *this = (value | bits);
+	}
+
+	operator uint32() const {
+		return value;
+	}
+};
+
+
+// TSR: the empty flags TME0 to TME2 are read-only, so a write leaves them as they are. The other bits take the written value.
+struct CanSimTsr {
+	uint32 value = CAN_TSR_TME;
+
+	CanSimTsr &operator=(uint32 written) {
+		value = (value & CAN_TSR_TME) | (written & ~CAN_TSR_TME);
+		return *this;
 	}
 
 	operator uint32() const {
@@ -196,8 +242,8 @@ struct CAN_FilterRegister_TypeDef {
 
 struct CAN_TypeDef {
 	CanSimMcr MCR;
-	uint32 MSR = 0;
-	uint32 TSR = CAN_TSR_TME;
+	CanSimMsr MSR;
+	CanSimTsr TSR;
 	CanSimRf0r RF0R;
 	uint32 RF1R = 0;
 	uint32 IER = 0;
@@ -221,7 +267,7 @@ struct CAN_TypeDef {
 	void Reset() {
 		MCR.value = 0;
 		MSR = 0;
-		TSR = CAN_TSR_TME;
+		TSR.value = CAN_TSR_TME;
 		RF0R.value = 0;
 		RF1R = 0;
 		IER = 0;
