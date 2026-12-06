@@ -1,6 +1,6 @@
 # ADCAdapterG4
 
-The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. The adapter is `ADCAdapter<ADC_TypeDef>` with no DMA handle type, so this port has no DMA path. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts.
+The [ADC adapter](../../../ADCAdapter.md) on the STM32G4 ADC instances. The adapter is `ADCAdapter<ADC_TypeDef, DMAAdapterG4>`, so a DMA can serve the regular group. `ReadByteArrayAsync()` runs on the end-of-conversion and overrun interrupts, or on the DMA's transfer complete when a DMA is set. The DMA path is described in the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
 
 Header: `#include <Adapter/Port/STM32/G4/ADCAdapterG4.h>`
 
@@ -51,7 +51,7 @@ With an external regular trigger the adapter sets the rising edge in EXTEN when 
 | `SetWatchdog()` with a channel above 18 unless `allChannels` | `invalidParameter` |
 | `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
-A DMA is not attached on this port, so there is no DMA check to run.
+With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` runs `CheckDma()` first and refuses a DMA that does not serve the instance, or does not match the direction, address mode or width, with `invalidParameter`. The DMA's circular mode sets the ADC's request mode (RM0440 section 21.4.26). A synchronous read clears the request while it runs (RM0440 section 21.7.4). See the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
 
 ## Deinitialization
 
