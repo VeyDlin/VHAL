@@ -28,4 +28,4 @@ vhal_fail(
   OPTIONS
     -Wconversion)
 
-# The page of the log is compiled by the NOR folder's snippet check, which takes any folder of .wiki.
+vhal_size(size/Size.cmake)
