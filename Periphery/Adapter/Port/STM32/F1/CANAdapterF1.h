@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/CANAdapter.h>
+#include <Adapter/Port/STM32/F1/SharedSramF1.h>
 #include <Utilities/Time/Ticks.h>
 
 
@@ -378,6 +379,14 @@ protected:
 		if (status != ResultStatus::ok) {
 			return status;
 		}
+
+		// The USB and the bxCAN share the 512-byte SRAM (SharedSramF1.h). With the USB clock on, the USB owns it, so the CAN refuses
+		// before it writes any register.
+		#if defined(USB) && defined(CAN1)
+			if (SharedSramF1::UsbClockEnabled()) {
+				return ResultStatus::busy;
+			}
+		#endif
 
 		// Stopped before anything can be refused, so a rejected parameter set never leaves the controller on the bus with the
 		// old timing. Stop() only acts while initialized is set, so the flag is cleared after it.

@@ -36,7 +36,7 @@ void TestTransferRules() {
 	SIM_EXPECT(!sim.HasArmedTransfer(0x01));
 	SIM_EXPECT_EQ(log.completionCounts.count, 0);
 	SIM_EXPECT_EQ(sim.StartInTransfer(0x81, inPayload, false), ResultStatus::notReady);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	SIM_EXPECT_EQ(sim.StartInTransfer(0x81, inPayload, false), ResultStatus::ok);
 	SIM_EXPECT_EQ(sim.HostIn(0x81, host, hostCount), ResultStatus::ok);
 	SIM_EXPECT_EQ(hostCount, 64);

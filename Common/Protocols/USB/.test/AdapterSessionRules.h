@@ -48,7 +48,7 @@ void TestSuspendResumeAndFrames() {
 	Attach(sim, log);
 	USBDeviceAdapter::Parameters parameters;
 	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(sim.Connect(), ResultStatus::ok);
+	ExpectConnected(sim);
 	sim.InjectBusReset();
 
 	SIM_EXPECT_EQ(sim.RemoteWakeup(), ResultStatus::notReady);
@@ -77,7 +77,7 @@ void TestSuspendResumeAndFrames() {
 	Attach(framed, framedLog);
 	parameters.startOfFrameEvents = true;
 	SIM_EXPECT_EQ(framed.SetParameters(parameters), ResultStatus::ok);
-	SIM_EXPECT_EQ(framed.Connect(), ResultStatus::ok);
+	ExpectConnected(framed);
 	framed.InjectStartOfFrame(0x1805);
 	SIM_EXPECT_EQ(framedLog.frames, 1);
 	SIM_EXPECT_EQ(framedLog.lastFrame, 0x005);
