@@ -70,6 +70,14 @@ A DAC DMA request is made only on an external trigger, and not on a software tri
 - Sample-and-hold output mode and the internal output connection. The F1 has neither, so `SetParameters()` refuses them with `invalidParameter` and leaves the channel off.
 - DMA underrun. The F1 DAC has no status register and no underrun flag (RM0008 section 12), so `Error::DmaUnderrun` is never reported.
 
+## Deinitialization
+
+`Deinitialization()` turns this channel off: it disables the channel's trigger and DMA request, then the channel itself. The other channel of the DAC keeps running. The configuration written by `Initialization()` stays in the channel's bits, and `SetParameters()` writes it again.
+
+`LL_DAC_DeInit` is not called (`stm32f1xx_ll_dac.c`): it resets the whole DAC through the DAC clock's reset bit, which would stop both channels. The DMA of a continuous output is not stopped here either, because the DMA adapter owns it and stops it in its own `Deinitialization()`. The clock, the pin and the NVIC line stay with the BSP, in `afterPeripheryDeinitialization`.
+
+`Write()`, `Enable()`, `Disable()`, `WriteContinuous()` and `StopDMA()` return `noInit` until `SetParameters()` brings the channel back. The destructor calls `Deinitialization()` only for an initialized channel.
+
 ## Errata
 
 No DAC erratum is cited here. The three errata sheets have no DAC entry: ES096 Rev 15 (medium density, STM32F101x8/B, F102x8/B, F103x8/B), ES0340 Rev 17 (high density, STM32F101xC/D/E and F103xC/D/E) and ES022 Rev 11 (connectivity line, STM32F105xx and F107xx, the sheet saved as `es0119.txt`). Their tables of contents were checked, and the DAC is not listed in any of them.
