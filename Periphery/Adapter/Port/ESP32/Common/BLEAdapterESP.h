@@ -80,9 +80,7 @@ private:
 
 
 public:
-	BLEAdapterESP() {
-		instance = this;
-	}
+	BLEAdapterESP() = default;
 
 	BLEAdapterESP(const BLEAdapterESP&) = delete;
 	BLEAdapterESP& operator=(const BLEAdapterESP&) = delete;
@@ -454,7 +452,10 @@ protected:
 		// NVS only speeds up radio calibration at boot. It is never erased here, same as in the Wi-Fi port.
 		nvs_flash_init();
 
+		// The reset, sync and exit callbacks reach the adapter through instance, and they run only while the stack does.
+		instance = this;
 		if (nimble_port_init() != ESP_OK) {
+			instance = nullptr;
 			return ResultStatus::error;
 		}
 
@@ -564,6 +565,9 @@ private:
 		}
 
 		stackInitialized = false;
+		if (instance == this) {
+			instance = nullptr;
+		}
 		return ResultStatus::ok;
 	}
 
