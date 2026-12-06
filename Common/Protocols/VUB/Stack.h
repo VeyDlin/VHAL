@@ -139,8 +139,22 @@ public:
 	// The largest packet a layer declares must fit the payload capacity of the block directly below it, when that block declares one (the
 	// Reliable layer does). Both are read from the types the stack stores, since an option can change either one. The message shows the
 	// largest packet, the value to set as the capacity.
+	// The largest packet of a layer's transfers (its START, ASK or PART) with the headers of the chain must fit the link's MaxPacket. A chain
+	// with no link traits, or a layer with no transfers, has nothing to check.
+	template<std::size_t Index>
+	static consteval void CheckTransferFit() {
+		using LayerType = StoredAt<Index>;
+		if constexpr (requires { LayerType::transferPacket; }) {
+			constexpr std::size_t need = Builder::PacketBoundOf(LayerType::transferPacket);
+			RequireValue<"VUB: a transfer's packet is larger than the MaxPacket of the link: lower PartBytes, or raise MaxPacket, to the value shown",
+				need>(linkTraits.maxPacket == 0 || need <= linkTraits.maxPacket);
+		}
+	}
+
+
 	template<std::size_t Index>
 	static consteval void CheckPayloadFit() {
+		CheckTransferFit<Index>();
 		using AboveType = StoredAt<Index>;
 		using BelowType = StoredAt<Index + 1>;
 		if constexpr (requires { AboveType::largestPacket; } && requires { BelowType::payloadCapacity; }) {

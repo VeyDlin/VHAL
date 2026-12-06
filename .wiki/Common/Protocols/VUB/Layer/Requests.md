@@ -851,6 +851,23 @@ link goes down, and the packet that is sent again is the one that is asked about
 | The ticket's deadline of a cancellable command | `timeout` (code 5) | the cancel handler runs once, then the final is sent |
 | A peer restart with a cancellable ticket open | `reset` | the cancel handler runs once; the ticket's final is discarded |
 
+## Transfers
+
+A command that carries bytes past the payload limit is sent as a transfer. The layer needs `Transfers(n)` with n of at least 1 for it: a command with `.Download()` (the device sends the data) or `.Upload()` (the device takes the data) and a layer with no `Transfers` is refused at build time. Only the download sender is built so far: `.Upload()` is accepted and checked, but no upload behaviour runs yet, and a transfer on an address block is refused ("not built yet").
+
+| Option | Default | Meaning |
+|---|---|---|
+| `Transfers(n)` | 0 | Transfers the layer runs at once. 0 links no transfer code. |
+| `PartBytes(n)` | 0 | Data bytes of one PART. 0 takes the link packet minus the PART header, which is known only when the chain is run. A value that does not fit the link's MaxPacket is refused at build time. |
+| `MaxTransferBytes(n)` | 16 MiB | Largest transfer. Must be under 4 GiB: sizes and offsets are 32-bit. |
+| `AskRanges(n)` | 4 | Ranges one ASK can ask for. |
+
+The transfer kinds are the wire kinds 0x06 START, 0x07 ASK, 0x08 PART and 0x09 END (see Wire). START carries the size and the part width. The width is the number of bytes that hold the highest part number, so 16 MiB in 50-byte parts uses 3 bytes. The device sends the START from the bulk lane when the link is free. A PART never waits for an acknowledgement. A download ends with END when the source is done, with `dataChanged` when the source tag changes, with `timeout` at the ticket deadline, or with `cancelled` when the command is cancelled. A read error from the source ends the transfer with `invalidData`.
+
+Interims during a transfer are not refused. A ticket keeps one transfer slot at a time; the queue of ASK requests is bounded by AskRanges and a request beyond it is dropped.
+
+The rows of the size table with `Transfers(0)` do not move. The compile-fail snippets for these checks are in `.test/BuilderErrors/requests_*.cpp`.
+
 ## Wire
 
 The layer's packets are the payloads of the block below. The kind is byte 0. Numbers and tags are as above. All multi-byte fields are

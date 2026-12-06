@@ -100,6 +100,15 @@ struct IsIdEnum<T, true> : std::bool_constant<std::is_same_v<std::underlying_typ
 };
 
 
+// The data a command carries after its request: none, a download (the responder sends the data, and the requester asks for the parts it
+// needs), or an upload (the requester sends the data, and the responder asks for the parts it needs).
+enum class CommandTransfer : uint8 {
+	none,
+	download,
+	upload
+};
+
+
 // The options of a command. Each builder call sets one of them; a value that is not set keeps its default.
 struct CommandOptions {
 	bool interim = false;
@@ -109,6 +118,7 @@ struct CommandOptions {
 	bool gathered = false;
 	uint32 replyTimeoutMs = 0;
 	uint32 ticketTimeoutMs = 0;
+	CommandTransfer transfer = CommandTransfer::none;
 };
 
 
@@ -131,6 +141,7 @@ struct CommandInfo {
 	bool failWhileDown = false;
 	bool broadcastable = false;
 	bool gathered = false;
+	CommandTransfer transfer = CommandTransfer::none;
 };
 
 
@@ -173,7 +184,7 @@ struct CommandSpec {
 		info.id = id;
 		info.level = level;
 
-		if (level == 3 && (options.interim || options.cancellable)) {
+		if (level == 3 && (options.interim || options.cancellable || options.transfer != CommandTransfer::none)) {
 			info.level = 4;
 		}
 
@@ -182,10 +193,12 @@ struct CommandSpec {
 		info.replyTimeoutMs = options.replyTimeoutMs;
 		info.ticketTimeoutMs = options.ticketTimeoutMs;
 		info.interim = options.interim;
-		info.cancellable = options.cancellable;
+		// A command with a transfer is cancellable: its transfer ends with a cancel, as a request does.
+		info.cancellable = options.cancellable || options.transfer != CommandTransfer::none;
 		info.failWhileDown = options.failWhileDown;
 		info.broadcastable = options.broadcastable;
 		info.gathered = options.gathered;
+		info.transfer = options.transfer;
 		return info;
 	}
 };
@@ -379,6 +392,32 @@ struct OpenCommand {
 		static_assert(ReplyTraits<ReplyT>::level == 3, "Gathered() is for a command with a Reply<Status>()");
 		OpenCommand next = *this;
 		next.options.gathered = true;
+		return next;
+	}
+
+
+	// The responder sends the data of the request: the ticket's Send starts the transfer, and the final carries the status once the
+	// receiver has every part. The command is cancellable, and its reply has no body. The layer needs Transfers(n) with n of at least 1.
+	constexpr OpenCommand Download() const {
+		static_assert(ReplyTraits<ReplyT>::level == 3, "Download() is for a command with a Reply<Status>(): the transfer's final carries the status");
+		static_assert(std::is_same_v<typename ReplyTraits<ReplyT>::Body, NoBody>,
+			"Download() takes a Reply<Status>() with no body: the final of a transfer has no body");
+		Require<"VUB: a command has one transfer: Download() and Upload() do not go together">(options.transfer == CommandTransfer::none);
+		OpenCommand next = *this;
+		next.options.transfer = CommandTransfer::download;
+		return next;
+	}
+
+
+	// The requester sends the data of the request: the responder asks for the parts, and the requester answers with its END. The reply rules
+	// are those of Download(). The layer needs Transfers(n) with n of at least 1.
+	constexpr OpenCommand Upload() const {
+		static_assert(ReplyTraits<ReplyT>::level == 3, "Upload() is for a command with a Reply<Status>(): the transfer's final carries the status");
+		static_assert(std::is_same_v<typename ReplyTraits<ReplyT>::Body, NoBody>,
+			"Upload() takes a Reply<Status>() with no body: the final of a transfer has no body");
+		Require<"VUB: a command has one transfer: Download() and Upload() do not go together">(options.transfer == CommandTransfer::none);
+		OpenCommand next = *this;
+		next.options.transfer = CommandTransfer::upload;
 		return next;
 	}
 
@@ -604,6 +643,19 @@ constexpr bool AnyCommandFlag(const std::array<CommandInfo, Count>& table, bool 
 }
 
 
+// True when a command of the table carries the transfer kind.
+template<std::size_t Count>
+constexpr bool AnyCommandTransfer(const std::array<CommandInfo, Count>& table, CommandTransfer kind) {
+	for (const CommandInfo& info : table) {
+		if (info.transfer == kind) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
 // True when a command of the table has the level, or a higher one when atLeast is set.
 template<std::size_t Count>
 constexpr bool AnyCommandLevel(const std::array<CommandInfo, Count>& table, uint8 level, bool atLeast) {
@@ -667,6 +719,9 @@ public:
 	static constexpr bool hasInterim = AnyCommandFlag(commandTable, &CommandInfo::interim);
 	static constexpr bool hasFailWhileDown = AnyCommandFlag(commandTable, &CommandInfo::failWhileDown);
 	static constexpr bool hasFire = AnyCommandLevel(commandTable, 1, false);
+	static constexpr bool hasDownload = AnyCommandTransfer(commandTable, CommandTransfer::download);
+	static constexpr bool hasUpload = AnyCommandTransfer(commandTable, CommandTransfer::upload);
+	static constexpr bool hasTransfers = hasDownload || hasUpload;
 	static constexpr bool hasReplyCommand = AnyCommandLevel(commandTable, 3, true);
 
 	static_assert(commandCount <= 240, "more than 240 commands: the command ids are one byte and 0xF0 to 0xFF are reserved");

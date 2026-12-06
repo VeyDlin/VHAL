@@ -64,6 +64,12 @@ struct RequestsOptions {
 	// ones of a chain without the count.
 	bool hasTtl = false;
 	uint8 ttlStart = 0;
+	// The transfers of the layer: how many run at once, the part size (0 is the room of the link's packet, taken when the START is sent), the
+	// largest transfer in bytes (it sets the part number's width), and the sender's queue of asked ranges. With 0 transfers no code is linked.
+	uint8 transfers = 0;
+	uint16 partBytes = 0;
+	uint32 maxTransferBytes = 16u * 1024u * 1024u;
+	uint8 askRanges = 4;
 };
 
 
@@ -154,6 +160,19 @@ constexpr bool AnyCommandEntry(std::tuple<Entry...>) {
 }
 
 
+// The largest packet of the transfers of a layer: a START, an ASK of the most ranges the sender queues, or a PART of the given part size. A
+// layer with no transfers has none.
+constexpr std::size_t TransferPacketBytes(uint8 transfers, uint16 partBytes, uint8 askRanges) {
+	if (transfers == 0) {
+		return 0;
+	}
+
+	const std::size_t ask = RequestWire::AskHeader + static_cast<std::size_t>(askRanges) * (static_cast<std::size_t>(RequestWire::MaxPartWidth) + 2);
+	const std::size_t part = RequestWire::PartHeader + static_cast<std::size_t>(RequestWire::MaxPartWidth) + partBytes;
+	return std::max({RequestWire::StartCrcSize, ask, part});
+}
+
+
 // The shape of a layer with its options: which parts of the layer exist. Each flag is a constant, so a part that is off builds no code and
 // takes no storage. The layer and its parts read the same plan.
 template<typename Commands, typename HandlerSet, RequestsOptions Value>
@@ -170,6 +189,12 @@ struct RequestsPlan {
 	static constexpr bool answerHealth = Value.answerHealth;
 	static constexpr bool answers = served || answerPing || answerHealth;
 	static constexpr bool ticketed = HasTicketHandler<Commands>(onIndex, handlerCount);
+	// A download: the layer has transfers, a command sends data, and a ticket serves it. Only then is the transfer code linked.
+	static constexpr bool downloads = Value.transfers > 0 && Commands::hasDownload && ticketed;
+	static constexpr std::size_t transferCount = Value.transfers;
+	static constexpr std::size_t askCount = Value.askRanges;
+	static constexpr uint16 partBytes = Value.partBytes;
+	static constexpr uint32 maxTransferBytes = Value.maxTransferBytes;
 	static constexpr bool cancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
 	// Interim slots exist only for interim commands. A cancel-refused interim (0xF8) for a command without one has no handler and is dropped.
 	static constexpr bool anyInterim = Commands::hasInterim;
@@ -223,7 +248,8 @@ struct RequestsPlan {
 		PingRequestBytes(Value.ping, Value.pingPadding, Value.hasTtl),
 		HealthRequestBytes(Value.health || Value.answerHealth),
 		HealthReplyBytes(Value.health, Value.healthBytes),
-		HealthReplyBytes(Value.answerHealth, Value.answerHealthBytes)});
+		HealthReplyBytes(Value.answerHealth, Value.answerHealthBytes),
+			TransferPacketBytes(Value.transfers, Value.partBytes, Value.askRanges)});
 	static_assert(!sendsBuiltIn || (builtInTimeoutMs > 0 && builtInTimeoutMs <= BuiltInWire::MaxTimeoutMs),
 		"BuiltInTimeoutMs must be from 1 to 2147483 milliseconds");
 	static_assert(sendsBuiltIn || builtInTimeoutMs == BuiltInWire::DefaultTimeoutMs,
@@ -403,7 +429,45 @@ public:
 		}
 
 
-		// The waits of Await: the requests of this layer may be awaited by a task. Await needs a concurrent stack as well.
+		// The transfers the layer runs at once: each download or upload of a ticket holds one of them. 0 links no transfer code.
+			constexpr Step Transfers(uint8 count) const {
+				Require<"a command is Download() or Upload(): give the layer Transfers(n) with n of at least 1">(count > 0 || !Commands::hasTransfers);
+				Options next = this->LastOptions();
+				next.transfers = count;
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The part size of a transfer, in bytes. Without it a transfer's part is the room of the link's packet, taken when its START is sent.
+			constexpr Step PartBytes(uint16 bytes) const {
+				Require<"VUB: PartBytes is zero: give the part size in bytes, or leave it out for the room of the link's packet">(bytes > 0);
+				Options next = this->LastOptions();
+				next.partBytes = bytes;
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The largest transfer in bytes. It sets the width of the part number, from 1 to 4 bytes, together with the part size. A source larger
+			// than this is refused by Send.
+			constexpr Step MaxTransferBytes(uint64 bytes) const {
+				Require<"VUB: MaxTransferBytes is zero">(bytes > 0);
+				Require<"VUB: MaxTransferBytes is over 4 GiB: the sizes and the offsets of a transfer are 32-bit">(bytes <= 0xFFFFFFFFu);
+				Options next = this->LastOptions();
+				next.maxTransferBytes = static_cast<uint32>(bytes);
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The sender's queue of asked ranges, per transfer. It is also the most ranges one ASK may carry; an ASK that does not fit is dropped.
+			constexpr Step AskRanges(uint8 count) const {
+				Require<"VUB: AskRanges is zero: a sender keeps at least one asked range">(count > 0);
+				Options next = this->LastOptions();
+				next.askRanges = count;
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The waits of Await: the requests of this layer may be awaited by a task. Await needs a concurrent stack as well.
 		constexpr Step Awaitable() const {
 			Options next = this->LastOptions();
 			next.awaitable = true;
@@ -606,7 +670,9 @@ public:
 	static constexpr std::size_t header = 0;
 	static constexpr uint32 fingerprint = 0x52455131;
 	static constexpr bool usesTime = true;
-	static constexpr bool makesBulk = false;
+	static constexpr bool makesBulk = Plan::downloads;
+	// The largest packet of the layer's transfers: the START, the ASK and the PART. The builder checks it against the link's MaxPacket.
+	static constexpr std::size_t transferPacket = TransferPacketBytes(Value.transfers, Value.partBytes, Value.askRanges);
 	static constexpr bool requestsLayer = true;
 	static constexpr bool wantsOwner = true;
 	static constexpr bool ownerOptional = true;
@@ -622,6 +688,8 @@ public:
 
 private:
 	static_assert(CheckHandlers<Commands, HandlerSet>(), "the handler list does not match the command set");
+	static_assert(Value.transfers == 0 || !IsAddressMeta<MetaType>,
+		"VUB: Transfers on an address block are not built yet: a transfer needs a chain without an address block");
 	[[no_unique_address]] RequesterOf<Commands, Plan, MetaType> requester{};
 	[[no_unique_address]] std::conditional_t<Plan::answers, ResponderOf<Commands, HandlerSet, Plan, MetaType>, NoStorage> responder{};
 	[[no_unique_address]] std::conditional_t<Value.counted, RequestCounts, NoRequestCounts> counts{};
@@ -724,6 +792,12 @@ public:
 			}
 		}
 
+		if constexpr (Plan::downloads) {
+			if (packet[0] == RequestWire::KindAsk) {
+				return TakeAsk(meta, packet);
+			}
+		}
+
 		if constexpr (Plan::eventsReceived) {
 			if (packet[0] == RequestWire::KindEvent) {
 				return TakeEvent(packet);
@@ -731,6 +805,13 @@ public:
 		}
 
 		return ResultStatus::invalidData;
+	}
+
+
+	// The next bulk packet of a download: the START of a transfer that has not sent it, then the part of the first range the receiver asked for.
+	// Nothing to send, or a source that is busy, answers noDataAvailable. The layer has this function only when it makes bulk packets.
+	Result<std::size_t> Next(MetaType& meta, std::span<uint8> out) requires (Plan::downloads) {
+		return responder.NextPart(meta, out);
 	}
 
 
@@ -756,6 +837,9 @@ public:
 			responder.RunCancels();
 			responder.RearmTickets(nowUs);
 			responder.ExpireTickets(nowUs);
+			if constexpr (Plan::downloads) {
+				responder.EndFailedTransfers();
+			}
 		}
 
 		if constexpr (Plan::openCount > 0) {
@@ -1074,6 +1158,17 @@ private:
 
 			return Taken{0, false};
 		}
+	}
+
+
+	// Takes an ASK of a download: the ranges join the ticket's queue, or the ask ends the download. A layer with no downloads takes no ASK.
+	Result<Taken> TakeAsk(const MetaType& meta, std::span<const uint8> packet) {
+		ResultStatus status = responder.TakeAsk(PeerArgFrom(meta), packet);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return Taken{0, false};
 	}
 
 

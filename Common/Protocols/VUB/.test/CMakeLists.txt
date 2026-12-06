@@ -148,6 +148,7 @@ set(vubPlainTests
   TestVubRequestsWire.cpp
   TestVubTransferWire.cpp
   TestVubTransfer.cpp
+  TestVubDownload.cpp
   TestVubStack.cpp
   TestVubStackBulk.cpp
   TestVubStackCounters.cpp
