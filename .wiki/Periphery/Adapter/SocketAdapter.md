@@ -152,6 +152,14 @@ A failed handshake, including a failed verification, is returned as `noConnectio
 | | `timeout` | Nothing could be sent within the timeout (`EAGAIN`, or TLS wants read or write) |
 | | `writeError` | Any other error, or nothing was accepted |
 
+## Deinitialization on ESP32
+
+`Deinitialization()` closes the connection. For TCP and UDP that is the lwIP socket (`Close()`, which calls `lwip_close()`). For TLS it is the esp-tls connection: `esp_tls_conn_destroy()` in `components/esp-tls/esp_tls.c` closes the socket under it and frees the connection. The state then becomes deinitialized. `Open()`, `Resolve()`, `WriteByteArray()` and `ReadByteArray()` return `noInit` until the next `SetParameters()`. `Close()` still returns `ok` and does nothing once the connection is closed. A failing before-hook changes nothing. The destructor calls `Deinitialization()` for an initialized adapter and only `Close()` for one that was never set up.
+
+Call `Deinitialization()` from the task that uses the socket. A `Read()` or a `Write()` on another task has no lock, and it may still be inside lwIP when the socket closes.
+
+What is left running: the lwIP TCP/IP stack, the network interface, DNS and the link under it (Wi-Fi, Ethernet). The adapter does not create any of them, so it does not stop them.
+
 ## BSP Configuration Example
 
 ```cpp
