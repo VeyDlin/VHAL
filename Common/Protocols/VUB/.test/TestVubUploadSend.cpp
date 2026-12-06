@@ -340,6 +340,9 @@ void TestEachAskRearmsTheDeadline() {
 	layer.Process(1900000, outbox);
 	SIM_EXPECT(uploadFinalCalls == 0);
 
+	layer.Process(2800000, outbox);
+	SIM_EXPECT(uploadFinalCalls == 0);
+
 	layer.Process(2900000, outbox);
 	SIM_EXPECT(uploadFinalCalls == 1);
 	SIM_EXPECT(uploadFinalResult == ResultStatus::timeout);
