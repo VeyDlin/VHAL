@@ -15,8 +15,10 @@ using ABLE = class BLEAdapterESP;
 // The NimBLE tables point at the Service and Characteristic objects of the application, so those objects must outlive
 // the radio. The tables are built once, before the host starts.
 //
-// Stop() is not supported. The host is not restarted, which would also mean rebuilding the GATT table; that restart
-// path has not been verified on this port. After a failed start the radio is left initialised and is not retried.
+// Deinitialization() is the way to stop the radio. It stops the NimBLE host, waits for the host task to leave, and
+// deinitializes the host and the controller. Stop() is not supported. A restart after Deinitialization() follows the ESP-IDF
+// sequence and has not been verified on hardware. A failed start releases the stack again, so SetParameters() can be called
+// once more.
 class BLEAdapterESP : public BLEAdapter {
 public:
 	static constexpr uint8 maxServices = 8;
@@ -47,6 +49,10 @@ private:
 
 	static constexpr uint32 hostSyncTimeoutMs = 5000;
 
+	// The longest wait for the host task to leave nimble_port_run() after nimble_port_stop(). A task that stays longer
+	// makes Deinitialization() return timeout, and nothing is deinitialized.
+	static constexpr uint32 hostExitTimeoutMs = 1000;
+
 	// The longest value a notification can carry: the ATT attribute length limit.
 	static constexpr uint16 maxValueSize = BLE_ATT_ATTR_MAX_LEN;
 
@@ -55,6 +61,15 @@ private:
 
 	volatile bool hostSynced = false;
 	static inline BLEAdapterESP *instance = nullptr;
+
+	// Set by the host task as it leaves nimble_port_run(), before it deletes itself. The teardown waits for it.
+	volatile bool hostExited = false;
+
+	// True from the start of the host task until a teardown has seen it exit.
+	bool hostTaskCreated = false;
+
+	// True from a successful nimble_port_init() until nimble_port_deinit() has run.
+	bool stackInitialized = false;
 
 	// Written in the host task and read by Notify() in the application task. Every access is inside a critical section.
 	Subscription subscriptions[maxSubscriptions] = {};
@@ -72,7 +87,12 @@ public:
 	BLEAdapterESP(const BLEAdapterESP&) = delete;
 	BLEAdapterESP& operator=(const BLEAdapterESP&) = delete;
 
+	// The NimBLE callbacks hold this adapter, so an initialized one is torn down before the instance is cleared.
 	~BLEAdapterESP() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+
 		if (instance == this) {
 			instance = nullptr;
 		}
@@ -96,7 +116,7 @@ public:
 
 
 	ResultStatus StartAdvertising(const AdvertisingConfig& config) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -189,7 +209,7 @@ public:
 
 
 	ResultStatus StopAdvertising() override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -202,7 +222,7 @@ public:
 
 
 	ResultStatus Notify(Characteristic& characteristic) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -241,7 +261,7 @@ public:
 
 
 	ResultStatus Disconnect(ConnectionHandle connection) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -250,7 +270,7 @@ public:
 
 
 	Result<int8> GetRssi(ConnectionHandle connection) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -265,7 +285,7 @@ public:
 
 
 	Result<uint16> GetMtu(ConnectionHandle connection) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -279,7 +299,7 @@ public:
 
 
 	Result<Address> GetAddress() override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -299,7 +319,7 @@ public:
 
 
 	Result<Address> GetPeerAddress(ConnectionHandle connection) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -315,7 +335,7 @@ public:
 
 	// Scanning uses the own address type of the started radio. Only one scan runs at a time.
 	ResultStatus StartScan(const ScanConfig& config, const std::function<void(const ScanResult& result)>& onResult) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -349,7 +369,7 @@ public:
 
 
 	ResultStatus StopScan() override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -364,7 +384,7 @@ public:
 	// The controller takes eight levels, -12 to +9 dBm. The highest level not above the request is used, so a request
 	// above +9 dBm selects +9 dBm, and a request below -12 dBm is out of range.
 	ResultStatus SetTxPower(int8 dBm) override {
-		if (!started) {
+		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}
 
@@ -381,6 +401,36 @@ public:
 
 		esp_err_t result = esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, static_cast<esp_power_level_t>(selected));
 		return (result == ESP_OK) ? ResultStatus::ok : ResultStatus::error;
+	}
+
+
+	// Stops the radio. nimble_port_stop() stops the host, as the ESP-IDF memory_release sample does (nimble_port_stop() in
+	// nimble_port.c, and bt_stack_deinit() in test_app_main.c). The sample does not wait for the host task to leave
+	// nimble_port_run(), so this port waits for it before nimble_port_deinit() takes the controller down. The subscriptions,
+	// the scan callback and the sync flag are cleared, since no host task uses them any more. A failing step returns its
+	// status with nothing changed.
+	ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = ReleaseStack();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		started = false;
+		hostSynced = false;
+		scanCallback = nullptr;
+
+		System::CriticalSection(true);
+		subscriptionCount = 0;
+		refusedSubscriptions = 0;
+		System::CriticalSection(false);
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -408,6 +458,23 @@ protected:
 			return ResultStatus::error;
 		}
 
+		stackInitialized = true;
+		status = StartHost();
+		if (status != ResultStatus::ok) {
+			// The start's own status is returned. The release is not reported, because the caller needs the failed step.
+			ReleaseStack();
+			return status;
+		}
+
+		started = true;
+		return AfterInitialization();
+	}
+
+
+private:
+	// Configures the host, registers the GATT table, starts the host task and waits for the host to sync. Each failing step
+	// returns its status, and Initialization() releases the stack.
+	ResultStatus StartHost() {
 		ble_hs_cfg.reset_cb = OnReset;
 		ble_hs_cfg.sync_cb = OnSync;
 		ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
@@ -445,6 +512,10 @@ protected:
 			return MapError(rc);
 		}
 
+		// The flags are cleared before the task exists, so a start after a release does not see the last run's values.
+		hostSynced = false;
+		hostExited = false;
+		hostTaskCreated = true;
 		nimble_port_freertos_init(HostTask);
 
 		uint64 start = System::GetMs();
@@ -461,12 +532,58 @@ protected:
 			return MapError(rc);
 		}
 
-		started = true;
-		return AfterInitialization();
+		return ResultStatus::ok;
 	}
 
 
-private:
+	// Undoes what the start did after nimble_port_init(): the host is stopped and its task is waited for when the task was
+	// created, then the controller and the host are deinitialized. nimble_port_stop() waits for the host task to service the
+	// stop event (nimble_port_stop() in nimble_port.c), so it is not called when no task exists. A failing step returns its
+	// status, and a later call continues from that step.
+	ResultStatus ReleaseStack() {
+		if (!stackInitialized) {
+			return ResultStatus::ok;
+		}
+
+		if (hostTaskCreated) {
+			ResultStatus status = MapError(nimble_port_stop());
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = WaitForHostExit();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			hostTaskCreated = false;
+		}
+
+		if (nimble_port_deinit() != ESP_OK) {
+			return ResultStatus::error;
+		}
+
+		stackInitialized = false;
+		return ResultStatus::ok;
+	}
+
+
+	// The host task sets hostExited after nimble_port_run() returns, so the wait is bounded: a task that does not leave in time
+	// makes the caller return timeout, and nothing is deinitialized.
+	ResultStatus WaitForHostExit() {
+		uint64 start = System::GetMs();
+		while (!hostExited) {
+			if (Ticks::Elapsed(System::GetMs(), start, static_cast<uint64>(hostExitTimeoutMs))) {
+				return ResultStatus::timeout;
+			}
+
+			System::DelayMs(10);
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	// Fills the NimBLE tables from the registered services. Each service's characteristics end with a zero entry,
 	// which is the NimBLE terminator; the array sizes leave room for every terminator.
 	ResultStatus BuildGattTable() {
@@ -812,9 +929,14 @@ private:
 	}
 
 
+	// The flag is set before nimble_port_freertos_deinit() deletes this task, so the teardown's wait sees it.
 	static void HostTask(void *argument) {
 		(void)argument;
 		nimble_port_run();
+		if (instance != nullptr) {
+			instance->hostExited = true;
+		}
+
 		nimble_port_freertos_deinit();
 	}
 
