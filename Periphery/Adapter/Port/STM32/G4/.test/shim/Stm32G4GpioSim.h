@@ -91,6 +91,7 @@ struct SimPinCall {
 
 inline std::vector<SimPinCall> simPinCalls;
 inline int simInitCount = 0;
+inline uint32 simInitMode = 0;
 
 
 struct SimExti {
@@ -111,8 +112,9 @@ inline void LL_AHB2_GRP1_EnableClock(uint32) { }
 inline void LL_APB2_GRP1_EnableClock(uint32) { }
 
 
-inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *, LL_GPIO_InitTypeDef *) {
+inline ErrorStatus LL_GPIO_Init(GPIO_TypeDef *, LL_GPIO_InitTypeDef *init) {
 	simInitCount++;
+	simInitMode = init->Mode;
 	return SUCCESS;
 }
 

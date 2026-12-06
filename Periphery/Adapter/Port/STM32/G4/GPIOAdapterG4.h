@@ -15,13 +15,6 @@ public:
 	GPIOAdapterG4(IO &io):GPIOAdapter(io) { }
 
 
-	virtual ~GPIOAdapterG4() {
-		if(peripheryState == PeripheryState::initialized) {
-			Deinitialization();
-		}
-	}
-
-
 	// Serves only the EXTI line of this pin. A line that the pin owns and that is unmasked (EXTI_IMR) raises the vector, so
 	// its pending bit is cleared here whatever the mode is; otherwise the vector would re-enter for ever. The callback
 	// runs only in an interrupt mode. A masked line or a line of another port keeps its pending bit, and the shared vector

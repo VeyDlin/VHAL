@@ -157,19 +157,31 @@ void TestHookOrderAndFailingHooks() {
 }
 
 
-// The destructor of an initialized pin returns it to analog, and the destructor of a never-initialized pin writes nothing.
-void TestDestructorReturnsOnlyInitializedPin() {
+// The static helpers build a temporary adapter that goes out of scope at once. Its destructor must not reset the pin, so the pin
+// keeps the mode the helper gave it.
+void TestAlternateInitLeavesPinInAlternateMode() {
+	ResetSimulation();
+	EXPECT(GPIOAdapterG4::AlternateInit({ GPIOA, 5, 7, GPIOAdapterG4::Pull::None, GPIOAdapterG4::Speed::Low }) == ResultStatus::ok);
+	EXPECT_EQ(simInitMode, LL_GPIO_MODE_ALTERNATE);
+	EXPECT(simPinCalls.empty());
+}
+
+
+void TestAnalogInitLeavesPinAsConfigured() {
+	ResetSimulation();
+	EXPECT(GPIOAdapterG4::AnalogInit({ GPIOA, 5, GPIOAdapterG4::Pull::None }) == ResultStatus::ok);
+	EXPECT_EQ(simInitMode, LL_GPIO_MODE_ANALOG);
+	EXPECT(simPinCalls.empty());
+}
+
+
+// A local adapter that goes out of scope leaves its pin as it was configured: no reset is written.
+void TestLocalAdapterLeavesPinConfigured() {
 	ResetSimulation();
 	{
 		GPIOAdapterG4 pin(GPIOA, 5);
 		EXPECT(pin.SetParameters(OutputWithPullUp()) == ResultStatus::ok);
 		simPinCalls.clear();
-	}
-	EXPECT_EQ(simPinCalls.size(), 2);
-
-	simPinCalls.clear();
-	{
-		GPIOAdapterG4 never(GPIOB, 2);
 	}
 	EXPECT(simPinCalls.empty());
 }
@@ -184,7 +196,9 @@ int main() {
 	TestInterruptLineOfAnotherPortIsLeftAlone();
 	TestSetParametersWorksAgainAfterDeinitialization();
 	TestHookOrderAndFailingHooks();
-	TestDestructorReturnsOnlyInitializedPin();
+	TestAlternateInitLeavesPinInAlternateMode();
+	TestAnalogInitLeavesPinAsConfigured();
+	TestLocalAdapterLeavesPinConfigured();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestGpioAdapterG4: %d check(s) failed\n", failureCount);
