@@ -17,9 +17,41 @@ public:
 	BoostAdapter001() = default;
 	BoostAdapter001(CMSDK_ANAC_TypeDef *anac) : BoostAdapter(anac) {}
 
+
+	virtual ~BoostAdapter001() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the converter off: the enable bit of BOOST_CTRL is cleared, as Disable() clears it. The standby bit is the caller's
+	// setting and stays, and so do the voltage and external mode bits, which are the stored parameters. PMU_CTRL is shared with
+	// the PMU adapter, so it is not written. The analog clock gate (APB_CLKEN bit 14) is shared by the analog blocks and stays on.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		anacHandle->BOOST_CTRL &= ~(1 << 0); // BOOST_EN
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
+	// The state is initialized only when the configuration succeeds. A call after Deinitialization() configures the converter again.
 	ResultStatus SetParameters(Parameters val) override {
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
 	}
 
 	void Enable() override {

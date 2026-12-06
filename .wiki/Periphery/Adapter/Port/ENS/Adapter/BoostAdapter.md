@@ -56,6 +56,10 @@ public:
 ABoost BSP::boost = { CMSDK_ANAC };
 ```
 
+## Deinitialization on ENS 001
+
+`Deinitialization()` clears the enable bit of `BOOST_CTRL`, as `Disable()` does. The standby bit is the caller's setting and stays, and so do the voltage and external mode bits, which are the stored parameters. `PMU_CTRL` is shared with the PMU adapter and is not written. The analog clock gate (`APB_CLKEN` bit 14) is shared by the analog blocks and stays on. A failing before-hook changes nothing. `SetParameters()` initializes the state only when the configuration succeeds, so a call after `Deinitialization()` configures the converter again. The destructor turns an initialized converter off.
+
 ## Usage Example
 
 ```cpp
