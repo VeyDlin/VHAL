@@ -70,6 +70,12 @@ struct RequestCancelSlot {
 };
 
 
+// The data-changed state of a requester slot: the request ends with the data-changed error. Only a chain with transfers keeps one.
+struct RequestDataChangedSlot {
+	bool dataChanged = false;
+};
+
+
 // One request on the requester side. The handlers are the call site's, so the slot holds the function of its Send. The interim part is a
 // member only when the set has interim commands, and the cancel part only when the requester can cancel. The await part is a member only when
 // the layer is awaitable. A ping and a health request are slots with the command indexes PingSlotCommand and HealthSlotCommand: their final
@@ -86,7 +92,7 @@ struct NoRequestPeer {
 };
 
 
-template<bool Interim, bool Cancel, bool Waits, bool Peered>
+template<bool Interim, bool Cancel, bool Waits, bool Peered, bool Changes>
 struct RequestSlot {
 	using FinalFn = std::conditional_t<Peered, PeeredRequestFinalFn, RequestFinalFn>;
 	FinalFn finalFn = nullptr;
@@ -94,6 +100,8 @@ struct RequestSlot {
 	[[no_unique_address]] std::conditional_t<Cancel, RequestCancelSlot, NoStorage> cancel{};
 	[[no_unique_address]] std::conditional_t<Waits, AwaitSlot, NoAwaitSlot> await{};
 	[[no_unique_address]] std::conditional_t<Peered, RequestPeer, NoRequestPeer> target{};
+	// dataChangedState: the request ends with the data-changed error, so its final carries CodeDataChanged. Set by Settle; cleared when it opens.
+	[[no_unique_address]] std::conditional_t<Changes, RequestDataChangedSlot, NoStorage> dataChangedState{};
 	uint32 deadlineUs = 0;
 	uint16 number = 0;
 	ResultStatus result = ResultStatus::ok;
@@ -101,8 +109,6 @@ struct RequestSlot {
 	uint8 tag = 0;
 	uint8 command = 0;
 	bool armNeeded = false;
-	// dataChanged: the request ends with the data-changed error, so its final carries CodeDataChanged. Set by Settle; cleared when it opens.
-	bool dataChanged = false;
 
 
 	// The peer the request was sent to: NoPeer in a slot of a chain without an address block.
@@ -129,7 +135,29 @@ struct RequestSlot {
 		if (stage == RequestStage::open) {
 			stage = RequestStage::ready;
 			result = status;
-			dataChanged = changed;
+			if constexpr (Changes) {
+				dataChangedState.dataChanged = changed;
+			} else {
+				(void)changed;
+			}
+		}
+	}
+
+
+	// True when the request ends with the data-changed error. A slot of a chain without transfers has no such state: always false.
+	bool DataChanged() const {
+		if constexpr (Changes) {
+			return dataChangedState.dataChanged;
+		} else {
+			return false;
+		}
+	}
+
+
+	// Clears the data-changed state as the slot opens a request. A slot of a chain without transfers has none.
+	void ClearDataChanged() {
+		if constexpr (Changes) {
+			dataChangedState.dataChanged = false;
 		}
 	}
 };
@@ -180,7 +208,7 @@ private:
 	// A requester of a chain with an address block (its meta is an AddressMeta) keeps the peer of each slot and sends each packet to it.
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
-	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed>;
+	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed, Plan::receiving || Plan::uploading>;
 	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::receiving, TransferReceiver<Commands, Plan, TransferDirection::download>, NoTransferEntries> transfers{};
@@ -962,14 +990,24 @@ public:
 			AwaitWaiterOf<FinalType>& typed = static_cast<AwaitWaiterOf<FinalType>&>(waiter);
 			FinalType reply{};
 			reply.result = result;
-			if (result == ResultStatus::ok) {
-				reply.status = static_cast<typename CommandType::StatusType>(status);
-				ResultStatus decoded = Decode(body, reply.body);
-				if (decoded != ResultStatus::ok) {
-					reply.result = decoded;
+			if constexpr (Plan::receiving || Plan::uploading) {
+				if (result == ResultStatus::ok) {
+					reply.status = static_cast<typename CommandType::StatusType>(status);
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
+				} else {
+					reply.dataChangedFinal = status == RequestWire::CodeDataChanged;
 				}
 			} else {
-				reply.dataChangedFinal = status == RequestWire::CodeDataChanged;
+				reply.status = static_cast<typename CommandType::StatusType>(status);
+				if (result == ResultStatus::ok) {
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
+				}
 			}
 
 			typed.value = reply;
@@ -1084,9 +1122,12 @@ private:
 				uint8 code = packet[4];
 				if (code != RequestWire::CodeOk) {
 					result = RequestWire::ResultOfCode(code);
-					// An error final has no status: the data-changed code rides in the status argument, for the final's DataChanged.
-					if (code == RequestWire::CodeDataChanged) {
-						status = code;
+					// An error final has no status: the data-changed code rides in the status argument, for the final's DataChanged. A chain
+					// without transfers keeps no such code: it maps through ResultOfCode alone.
+					if constexpr (Plan::receiving || Plan::uploading) {
+						if (code == RequestWire::CodeDataChanged) {
+							status = code;
+						}
 					}
 				} else if (packet[5] >= RequestWire::StatusReservedFrom) {
 					result = ResultStatus::invalidData;
@@ -1337,7 +1378,7 @@ private:
 		slot->tag = tag;
 		slot->command = static_cast<uint8>(commandIndex);
 		slot->result = ResultStatus::ok;
-		slot->dataChanged = false;
+		slot->ClearDataChanged();
 		slot->stage = RequestStage::open;
 		slot->armNeeded = true;
 		slot->finalFn = finalFn;
@@ -1504,8 +1545,10 @@ private:
 			}
 
 			result = slot.result;
-			if (slot.dataChanged) {
-				status = RequestWire::CodeDataChanged;
+			if constexpr (Plan::receiving || Plan::uploading) {
+				if (slot.DataChanged()) {
+					status = RequestWire::CodeDataChanged;
+				}
 			}
 			if constexpr (Plan::sendsPing) {
 				if (IsPing(slot) && result == ResultStatus::ok) {
@@ -1669,7 +1712,7 @@ private:
 
 		slot.number = number;
 		slot.tag = tag;
-		slot.dataChanged = false;
+		slot.ClearDataChanged();
 		slot.stage = RequestStage::open;
 		Advance(number);
 	}
@@ -2109,14 +2152,24 @@ private:
 				(void)from;
 			}
 
-			if (result == ResultStatus::ok) {
-				reply.status = static_cast<typename CommandType::StatusType>(status);
-				ResultStatus decoded = Decode(body, reply.body);
-				if (decoded != ResultStatus::ok) {
-					reply.result = decoded;
+			if constexpr (Plan::receiving || Plan::uploading) {
+				if (result == ResultStatus::ok) {
+					reply.status = static_cast<typename CommandType::StatusType>(status);
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
+				} else {
+					reply.dataChangedFinal = status == RequestWire::CodeDataChanged;
 				}
 			} else {
-				reply.dataChangedFinal = status == RequestWire::CodeDataChanged;
+				reply.status = static_cast<typename CommandType::StatusType>(status);
+				if (result == ResultStatus::ok) {
+					ResultStatus decoded = Decode(body, reply.body);
+					if (decoded != ResultStatus::ok) {
+						reply.result = decoded;
+					}
+				}
 			}
 
 			OnFinal(reply);
