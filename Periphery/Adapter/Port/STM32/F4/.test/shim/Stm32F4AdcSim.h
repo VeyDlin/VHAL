@@ -7,6 +7,7 @@
 #include <System/System.h>
 #include <SimTick.h>
 #include <Stm32F4ErrorStatusSim.h>
+#include <cstdint>
 
 
 struct ADC_TypeDef {
@@ -28,6 +29,17 @@ struct ADC_TypeDef {
 	uint32 JDR[4] = { 0, 0, 0, 0 };
 	uint32 DR = 0;
 };
+
+
+// The three instances. The device header names them ADC1, ADC2 and ADC3; the port compares its handle with them to pick the DMA
+// stream of each (RM0090 Table 44). Each one has its own register model.
+inline ADC_TypeDef simAdc1;
+inline ADC_TypeDef simAdc2;
+inline ADC_TypeDef simAdc3;
+
+#define ADC1 (&simAdc1)
+#define ADC2 (&simAdc2)
+#define ADC3 (&simAdc3)
 
 
 struct ADC_Common_TypeDef {
@@ -285,6 +297,10 @@ inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *adc) {
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *) { return 1; }
 inline uint32 LL_ADC_REG_GetFlagEndOfConversion(ADC_TypeDef *) { return 0; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
+
+// The address the DMA reads for the regular data: the DR register of the instance, as the register takes it (the low 32 bits).
+#define LL_ADC_DMA_REG_REGULAR_DATA            0U
+inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *adc, uint32) { return static_cast<uint32>(reinterpret_cast<uintptr_t>(&adc->DR)); }
 
 inline uint32 LL_ADC_INJ_IsTriggerSourceSWStart(ADC_TypeDef *) { return 0; }
 

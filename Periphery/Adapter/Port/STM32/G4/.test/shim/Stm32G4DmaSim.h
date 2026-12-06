@@ -30,11 +30,15 @@ struct DMAMUX_Channel_TypeDef {
 };
 
 
-// The ErrorStatus of stm32g4xx.h: the LL functions return it as a value of 0 for SUCCESS and 1 for ERROR.
+// The ErrorStatus of stm32g4xx.h: the LL functions return it as a value of 0 for SUCCESS and 1 for ERROR. The ADC model
+// declares the same type, so the first of the two that is included declares it.
+#ifndef VHAL_G4_SIM_ERROR_STATUS
+#define VHAL_G4_SIM_ERROR_STATUS
 typedef enum {
   SUCCESS = 0,
   ERROR = !SUCCESS
 } ErrorStatus;
+#endif
 
 
 // One call of LL_DMA_DeInit(): the instance (1 for DMA1, 2 for DMA2) and the 0-based channel.

@@ -98,25 +98,44 @@
 // are set: the first read sees them set, and the next one sees them clear. simCalibrationStalls keeps them set on every read.
 inline bool simCalibrationStalls = false;
 
+// The regular conversions the model starts by a CR2 write. RM0008 11.12.3, ADON: "Conversion starts when this bit holds a value of
+// 1 and a 1 is written to it", and "If any other bit apart from ADON is changed at the same time, then conversion is not
+// triggered". So a write that keeps ADON at 1 and changes no bit at all starts one, which is what a read-modify-write of CR2
+// with nothing to change does.
+inline uint32 simRegularStartsFromAdonWrite = 0;
+
 
 class SimCr2 {
 public:
 	SimCr2 &operator=(uint32 val) {
-		value = val;
+		WriteCr2(val);
 		return *this;
 	}
 
 
 	SimCr2 &operator|=(uint32 val) {
-		value |= val;
+		WriteCr2(value | val);
 		return *this;
 	}
 
 
 	SimCr2 &operator&=(uint32 val) {
-		value &= val;
+		WriteCr2(value & val);
 		return *this;
 	}
+
+
+private:
+	// Counts the start of RM0008 11.12.3 when ADON is on and the write changes nothing, then stores the value.
+	void WriteCr2(uint32 val) {
+		if ((value & ADC_CR2_ADON) != 0U && val == value) {
+			simRegularStartsFromAdonWrite++;
+		}
+		value = val;
+	}
+
+
+public:
 
 
 	operator uint32() const {
@@ -157,8 +176,11 @@ struct ADC_TypeDef {
 
 inline ADC_TypeDef simAdc1;
 inline ADC_TypeDef simAdc2;
+// ADC3 exists on the high-density and XL-density parts (RM0008 13.3.7, Table 79, footnote 1).
+inline ADC_TypeDef simAdc3;
 #define ADC1 (&simAdc1)
 #define ADC2 (&simAdc2)
+#define ADC3 (&simAdc3)
 
 
 // The trigger sources of the regular group (EXTSEL, RM0008 Table 67) and of the injected group (JEXTSEL, Table 68).
@@ -364,6 +386,12 @@ inline void LL_ADC_REG_StartConversionSWStart(ADC_TypeDef *ADCx) {
 // sets by hand.
 inline void LL_ADC_REG_StartConversionExtTrig(ADC_TypeDef *ADCx, uint32 ExternalTriggerEdge) {
 	ADCx->CR2 |= ExternalTriggerEdge;
+}
+
+
+// The address the DMA reads for the regular data: the ADC_DR register (RM0008 11.12.14).
+inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *ADCx, uint32) {
+	return static_cast<uint32>(reinterpret_cast<uintptr_t>(&ADCx->DR));
 }
 
 

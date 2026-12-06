@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include <Stm32G4AdcSim.h>
+#include <Stm32G4DmaSim.h>
 #include <Adapter/Port/STM32/G4/ADCAdapterG4.h>
 #include <cstdio>
 #include <cstring>
