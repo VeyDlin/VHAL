@@ -151,7 +151,43 @@ public:
 		}
 
 		parameters = val;
-		return Initialization();
+		ResultStatus status = Initialization();
+		if(status == ResultStatus::ok) {
+			peripheryState = PeripheryState::initialized;
+		}
+
+		return status;
+	}
+
+
+
+	// Turns the instance off. The slave listen and the master transfer in flight end, and their interrupts are disabled, before
+	// LL_I2C_DeInit resets this instance alone through its own RCC reset bit. The SCL and SDA pins and the NVIC line are left to
+	// the BSP's afterPeripheryDeinitialization.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		StopSlaveListen();
+		EndTransfer(ResultStatus::ready);
+
+		if(LL_I2C_DeInit(i2cHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		ResetTransferState();
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
+
+	~I2CAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
 	}
 
 
@@ -182,6 +218,10 @@ public:
 
 	// Probes the device with a START, the address and a STOP, and no data. The call is repeated up to repeat times, and at least once.
 	virtual ResultStatus CheckDevice(uint8 deviceAddress, uint16 repeat) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(deviceAddress > MaxDeviceAddress) {
 			return ResultStatus::invalidParameter;
 		}
@@ -199,6 +239,10 @@ public:
 
 
 	virtual ResultStatus CheckDeviceAsync(uint8, uint16) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
@@ -207,6 +251,10 @@ public:
 	// Probes the addresses 0x08 to 0x77. The other addresses are reserved by the I2C specification (UM10204). The scan stops
 	// when the list is full.
 	virtual Result<uint8> Scan(uint8 *listBuffer, uint8 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		uint8 count = 0;
 
 		for(uint8 address = 0x08; address <= 0x77 && count < size; address++) {
@@ -222,12 +270,20 @@ public:
 
 
 	virtual Result<uint8> ScanAsync(uint8 *, uint8) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return { ResultStatus::notSupported };
 	}
 
 
 
 	virtual ResultStatus WriteByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, false)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -238,6 +294,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArray(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, true)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -248,6 +308,10 @@ public:
 
 
 	virtual ResultStatus WriteByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *writeData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, false)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -258,6 +322,10 @@ public:
 
 
 	virtual ResultStatus ReadByteArrayAsync(uint8 device, uint16 address, uint8 addressSize, uint8 *readData, uint32 dataSize) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!ValidTransfer(device, addressSize, dataSize, true)) {
 			return ResultStatus::invalidParameter;
 		}
@@ -901,5 +969,29 @@ private:
 		LL_I2C_DisableIT_ERR(i2cHandle);
 
 		state = endState;
+	}
+
+
+
+	// Sets the transfer fields back to the values of a fresh adapter. The parameters, the timeout and the callbacks are kept.
+	void ResetTransferState() {
+		deviceAddress = 0;
+		registerAddress = 0;
+		registerAddressSize = 0;
+
+		rxDataNeed = 0;
+		rxDataCounter = 0;
+		rxDataPointer = nullptr;
+
+		txDataNeed = 0;
+		txDataCounter = 0;
+		txDataPointer = nullptr;
+
+		slaveTransferIsRead = false;
+		masterPhase = MasterPhase::Write;
+		masterIsRead = false;
+		nackPending = false;
+		registerBytesSent = 0;
+		masterBytesLeft = 0;
 	}
 };

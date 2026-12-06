@@ -209,6 +209,136 @@ void TestGetCaptureReadsCaptureRegister() {
 }
 
 
+// A probe reads the state that the port keeps, which the public API does not show.
+class TimProbe : public TIMAdapterG0 {
+public:
+	TimProbe(TIM_TypeDef *timer, uint32 busClockHz): TIMAdapterG0(timer, busClockHz) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+};
+
+
+size_t resetsSeenByBeforeHook = 0;
+size_t resetsSeenByAfterHook = 0;
+
+
+// Deinitialization() stops the counter and the interrupts before it resets its own timer. A neighbour timer keeps its registers.
+void TestDeinitializationResetsOnlyItsOwnTimer() {
+	ResetCase();
+	TimProbe timer(TIM2, 64000000U);
+	timer.SetParameters({});
+	timer.EnableCounter(true);
+	timer.EnableInterrupt({ TIMAdapterG0::Interrupt::Update, TIMAdapterG0::Interrupt::CaptureCompare2 });
+	simTim14.CCER = 0x1;
+	simTim14.CR1 = TIM_CR1_CEN;
+	simDeInitCalls.clear();
+
+	EXPECT(timer.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(simDeInitCalls.size(), 1);
+	EXPECT(simDeInitCalls.size() == 1 && simDeInitCalls[0] == &simTim2);
+	EXPECT_EQ(simDeInitDierAtReset, 0);
+	EXPECT_EQ(simDeInitCr1AtReset & TIM_CR1_CEN, 0);
+	EXPECT_EQ(simTim2.CR1, 0);
+	EXPECT_EQ(simTim2.DIER, 0);
+	EXPECT_EQ(simTim14.CCER, 1);
+	EXPECT_EQ(simTim14.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+	EXPECT(timer.State() == IAdapter::PeripheryState::deinitialized);
+}
+
+
+// A failing before-hook stops the call with its status: the counter keeps running, and no reset runs.
+void TestFailingBeforeHookLeavesTimerRunning() {
+	ResetCase();
+	TimProbe timer(TIM2, 64000000U);
+	timer.SetParameters({});
+	timer.EnableCounter(true);
+	simDeInitCalls.clear();
+	timer.beforePeripheryDeinitialization = []() -> ResultStatus {
+		return ResultStatus::busy;
+	};
+
+	EXPECT(timer.Deinitialization() == ResultStatus::busy);
+	EXPECT(simDeInitCalls.empty());
+	EXPECT_EQ(simTim2.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+	EXPECT(timer.State() == IAdapter::PeripheryState::initialized);
+}
+
+
+// The before-hook runs while no reset has happened, and the after-hook runs once the reset is done.
+void TestHooksRunAroundTheReset() {
+	ResetCase();
+	TimProbe timer(TIM2, 64000000U);
+	timer.SetParameters({});
+	simDeInitCalls.clear();
+	resetsSeenByBeforeHook = 99;
+	resetsSeenByAfterHook = 99;
+	timer.beforePeripheryDeinitialization = []() -> ResultStatus {
+		resetsSeenByBeforeHook = simDeInitCalls.size();
+		return ResultStatus::ok;
+	};
+	timer.afterPeripheryDeinitialization = []() -> ResultStatus {
+		resetsSeenByAfterHook = simDeInitCalls.size();
+		return ResultStatus::ok;
+	};
+
+	EXPECT(timer.Deinitialization() == ResultStatus::ok);
+	EXPECT_EQ(resetsSeenByBeforeHook, 0);
+	EXPECT_EQ(resetsSeenByAfterHook, 1);
+}
+
+
+// After the call, the operations that return a status return noInit and leave the timer alone. SetParameters() makes them work again.
+void TestOperationsReturnNoInitUntilSetParameters() {
+	ResetCase();
+	TimProbe timer(TIM2, 64000000U);
+	timer.SetParameters({});
+	EXPECT(timer.Deinitialization() == ResultStatus::ok);
+
+	EXPECT(timer.SetPrescaler(5) == ResultStatus::noInit);
+	EXPECT_EQ(simTim2.PSC, 0);
+	EXPECT(timer.EnableInterrupt({ TIMAdapterG0::Interrupt::Update }) == ResultStatus::noInit);
+	EXPECT_EQ(simTim2.DIER, 0);
+	EXPECT(timer.ConfigInputCaptureParameters({ Capture(
+		TIMAdapterG0::Channel::C1,
+		LL_TIM_ICPSC_DIV1,
+		LL_TIM_IC_FILTER_FDIV1,
+		TIMAdapterG0::InputPolarity::Rising,
+		TIMAdapterG0::InputSelection::Direct
+	) }) == ResultStatus::noInit);
+	EXPECT_EQ(simTim2.CCMR1, 0);
+
+	EXPECT(timer.SetParameters({}) == ResultStatus::ok);
+	EXPECT(timer.SetPrescaler(5) == ResultStatus::ok);
+	EXPECT_EQ(simTim2.PSC, 5);
+}
+
+
+// The destructor turns off only a timer that was initialized and not yet deinitialized.
+void TestDestructorTurnsOffOnlyAnInitializedTimer() {
+	ResetCase();
+	simDeInitCalls.clear();
+	{
+		TIMAdapterG0 neverInitialized(TIM2, 64000000U);
+	}
+	EXPECT(simDeInitCalls.empty());
+
+	{
+		TIMAdapterG0 initialized(TIM2, 64000000U);
+		initialized.SetParameters({});
+	}
+	EXPECT_EQ(simDeInitCalls.size(), 1);
+
+	{
+		TIMAdapterG0 deinitialized(TIM2, 64000000U);
+		deinitialized.SetParameters({});
+		deinitialized.Deinitialization();
+	}
+	EXPECT_EQ(simDeInitCalls.size(), 2);
+}
+
+
 } // namespace
 
 
@@ -221,6 +351,11 @@ int main() {
 	TestTim15HasTwoChannels();
 	TestNonzeroRemappingIsRefused();
 	TestGetCaptureReadsCaptureRegister();
+	TestDeinitializationResetsOnlyItsOwnTimer();
+	TestFailingBeforeHookLeavesTimerRunning();
+	TestHooksRunAroundTheReset();
+	TestOperationsReturnNoInitUntilSetParameters();
+	TestDestructorTurnsOffOnlyAnInitializedTimer();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failureCount);

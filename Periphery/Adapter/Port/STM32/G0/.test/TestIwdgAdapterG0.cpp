@@ -57,12 +57,56 @@ void TestStartWritesStartKeyThenReload() {
 }
 
 
+// The watchdog cannot be stopped. Deinitialization() returns notSupported, runs neither hook, keeps the state, and the
+// counter still runs: a reload after the call writes the reload key as before.
+class IwdgProbe : public IWDGAdapterG0 {
+public:
+	IwdgProbe(IWDG_TypeDef *iwdg, uint32 busClockHz): IWDGAdapterG0(iwdg, busClockHz) { }
+
+	PeripheryState State() const {
+		return peripheryState;
+	}
+};
+
+
+int deinitHookCalls = 0;
+
+
+void TestDeinitializationIsNotSupportedAndKeepsRunning() {
+	IWDG_TypeDef regs{};
+	simKeyWrites.clear();
+	deinitHookCalls = 0;
+	IwdgProbe iwdg(&regs, 32000);
+	iwdg.beforePeripheryDeinitialization = []() -> ResultStatus {
+		deinitHookCalls++;
+		return ResultStatus::ok;
+	};
+	iwdg.afterPeripheryDeinitialization = []() -> ResultStatus {
+		deinitHookCalls++;
+		return ResultStatus::ok;
+	};
+	iwdg.SetParameters({});
+	iwdg.Start();
+	size_t writesBefore = simKeyWrites.size();
+	IAdapter::PeripheryState stateBefore = iwdg.State();
+
+	EXPECT_EQ(iwdg.Deinitialization(), ResultStatus::notSupported);
+	EXPECT_EQ(deinitHookCalls, 0);
+	EXPECT(iwdg.State() == stateBefore);
+
+	iwdg.Reset();
+	EXPECT_EQ(simKeyWrites.size(), writesBefore + 1);
+	EXPECT_EQ(simKeyWrites.back(), SimKeyReload);
+}
+
+
 }
 
 
 int main() {
 	TestDefaultDeadlineIs512Ms();
 	TestStartWritesStartKeyThenReload();
+	TestDeinitializationIsNotSupportedAndKeepsRunning();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestIwdgAdapterG0: %d check(s) failed\n", failureCount);

@@ -159,6 +159,10 @@ public:
 	// The table of the core has a fixed number of endpoints, so the call only validates. It refuses a change while connected or
 	// while an endpoint other than 0 is open.
 	virtual ResultStatus SetHighestEndpointNumber(uint8) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (IsConnected()) {
 			return ResultStatus::busy;
 		}
@@ -177,6 +181,10 @@ public:
 
 	// Clears the soft disconnect, so the host sees the device. Thread context.
 	virtual ResultStatus Connect() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -192,6 +200,10 @@ public:
 
 	// Sets the soft disconnect. Endpoints stay open; the core closes them.
 	virtual ResultStatus Disconnect() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -221,6 +233,10 @@ public:
 
 
 	virtual ResultStatus SetAddress(uint8 address) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (address > 127) {
 			return ResultStatus::invalidParameter;
 		}
@@ -237,6 +253,10 @@ public:
 	// Opens the endpoint. A reconfiguration of an open endpoint is refused with busy while the endpoint is armed or closing; an
 	// unarmed one is closed and opened again, and its block is kept for the search so a refused search changes nothing.
 	virtual ResultStatus OpenEndpoint(const EndpointConfig& config) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!initialized) {
 			return ResultStatus::notReady;
 		}
@@ -313,6 +333,10 @@ public:
 	// Closes an endpoint. Never busy: an unarmed endpoint is closed at the call, and an armed one is disabled and closed when the core
 	// completes the disable (see the class comment). Returns invalidParameter for endpoint 0 and notExist when the endpoint is not open.
 	virtual ResultStatus CloseEndpoint(uint8 address) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		const uint8 number = static_cast<uint8>(address & 0x0FU);
 		const bool input = (address & 0x80U) != 0;
 		if (number == 0) {
@@ -344,6 +368,10 @@ public:
 	// Starts an IN transfer. The data goes out one packet at a time: the next packet is armed when the previous one completes. An
 	// empty span is one zero-length packet, and sendZeroLengthPacket adds one after a whole number of packets.
 	virtual ResultStatus StartInTransfer(uint8 address, std::span<const uint8> data, bool sendZeroLengthPacket) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		const uint8 number = static_cast<uint8>(address & 0x0FU);
 		if ((address & 0x80U) == 0) {
 			return ResultStatus::invalidParameter;
@@ -382,6 +410,10 @@ public:
 
 	// Starts an OUT transfer. One packet is armed at a time, and a packet that does not fit the buffer is dropped with DataOverrun.
 	virtual ResultStatus StartOutTransfer(uint8 address, std::span<uint8> buffer) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		const uint8 number = static_cast<uint8>(address & 0x0FU);
 		if ((address & 0x80U) != 0) {
 			return ResultStatus::invalidParameter;
@@ -419,6 +451,10 @@ public:
 	// Halts an endpoint: the next token gets STALL. A transfer in flight is abandoned without an event. Endpoint 0 halts both directions
 	// at once. For another endpoint, an armed one is disabled first (see StallEndpoint()).
 	virtual ResultStatus Stall(uint8 address) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		const uint8 number = static_cast<uint8>(address & 0x0FU);
 		if (number != 0) {
 			return StallEndpoint((address & 0x80U) != 0, number);
@@ -437,6 +473,10 @@ public:
 
 	// Clears the halt and resets the data toggle to DATA0. A pending halt (an armed endpoint still being disabled) is left alone.
 	virtual ResultStatus ClearStall(uint8 address) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		const uint8 number = static_cast<uint8>(address & 0x0FU);
 		const bool input = (address & 0x80U) != 0;
 		if (number >= Family::EndpointCount || !StateOf(input, number).open) {
@@ -476,6 +516,10 @@ public:
 	// Starts resume signalling: RWUSIG is set, and TickHandler() ends it after DriveResumeMs. Returns notReady unless the bus is
 	// suspended. The caller waits 5 ms after the suspend before the call (see the contract).
 	virtual ResultStatus RemoteWakeup() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (!suspended) {
 			return ResultStatus::notReady;
 		}
@@ -568,6 +612,29 @@ public:
 		if (flags & USBDwc2Bit::GintstsIepint) {
 			ServeInputEndpoints();
 		}
+	}
+
+
+	// Soft-disconnects from the host first, so the host sees the device detach, then resets the instance through its own RCC reset
+	// bit (Family::ResetPeripheral). The transfers in flight are abandoned by the disconnect. The clock, the pins and the NVIC line
+	// are left to the BSP's afterPeripheryDeinitialization. A failed step returns its status and leaves the state and the after-hook alone.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (initialized) {
+			status = Disconnect();
+			if(status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		Family::ResetPeripheral();
+		ResetCachedState();
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -751,6 +818,26 @@ private:
 	// Index 0 is endpoint 0. The IN side of endpoint 0 holds the first TX block, and it is never released.
 	EndpointState inputs[Family::EndpointCount];
 	EndpointState outputs[Family::EndpointCount];
+
+
+	// Sets the cached state back to that of a fresh adapter: the core is gone, so no address, endpoint or setup stage survives it.
+	// The parameters stay.
+	void ResetCachedState() {
+		initialized = false;
+		connected = false;
+		pendingAddress = 0;
+		committedAddress = 0;
+		addressPending = false;
+		setupBytes = USBSetupBytes{};
+		suspended = false;
+		driving = false;
+		resumeStartTick = 0;
+		globalOutNakRequested = false;
+		for (uint8 number = 0; number < Family::EndpointCount; number++) {
+			inputs[number] = EndpointState{};
+			outputs[number] = EndpointState{};
+		}
+	}
 
 
 	uint32 ReadReg(uint32 offset) const {

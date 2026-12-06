@@ -59,6 +59,12 @@ The F4 has one analog watchdog, number 1. `SetWatchdog()` takes `WatchdogParamet
 
 `SetWatchdog()` writes the thresholds, selects the channels, clears the flag and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, 1)`. `DisableWatchdog()` and `AbortWatchDog()` clear the enable, the interrupt and the flag. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
 
+## Deinitialization
+
+`Deinitialization()` ends the regular and injected groups, disables this ADC instance, and writes the instance's registers back to their reset values (RM0383 section 11.12). The sequence follows `LL_ADC_DeInit` in the vendor's `stm32f4xx_ll_adc.c`, without its last step. That step clears CCR, which holds TSVREFE and ADCPRE for every ADC instance, so the adapter leaves CCR alone and the other instances keep their temperature sensor, VREFINT and prescaler settings. The cached state, including the injected length, returns to that of a fresh adapter, and the parameters stay.
+
+The BSP's `afterPeripheryDeinitialization` turns off the ADC clock and sets the pins back. The destructor calls `Deinitialization()` only after a successful `SetParameters()`. Every method that returns a status returns `noInit` until the next `SetParameters()`.
+
 ## Not supported
 
 - Calibration: `Calibration()` returns `notSupported`.
