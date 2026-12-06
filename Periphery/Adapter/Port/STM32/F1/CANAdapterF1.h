@@ -87,7 +87,55 @@ public:
 	}
 
 
+	virtual ~CANAdapterF1() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+	// Takes the controller off the bus. The pending transmit requests are aborted, the controller enters sleep mode (SLEEP,
+	// acknowledged by SLAK), and its interrupt enables are cleared. The filter banks, the bit timing and the APB1 clock are
+	// not written. The register sequence is the one Stop() uses, and no LL function exists for bxCAN on the F1. On a timeout
+	// the state stays initialized and the call may be repeated.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = CheckInstance();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		canHandle->TSR = CAN_TSR_ABRQ0 | CAN_TSR_ABRQ1 | CAN_TSR_ABRQ2;
+
+		status = EnterInitMode();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		canHandle->MCR = (canHandle->MCR & ~CAN_MCR_INRQ) | CAN_MCR_SLEEP;
+		if (!WaitForSleepAcknowledge()) {
+			return ResultStatus::timeout;
+		}
+
+		canHandle->IER = 0;
+
+		initialized = false;
+		lastBusState = BusState::Stopped;
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
+
 	virtual ResultStatus Start() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -120,29 +168,19 @@ public:
 
 
 	virtual ResultStatus Stop() override {
-		ResultStatus status = CheckInstance();
-		if (status != ResultStatus::ok) {
-			return status;
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
 		}
 
-		if (!IsStarted()) {
-			return ResultStatus::ok;
-		}
-
-		// A frame still waiting in a mailbox would go out as soon as the controller joins the bus again. Abort it now.
-		canHandle->TSR = CAN_TSR_ABRQ0 | CAN_TSR_ABRQ1 | CAN_TSR_ABRQ2;
-
-		status = EnterInitMode();
-		if (status != ResultStatus::ok) {
-			return status;
-		}
-
-		UpdateBusState();
-		return ResultStatus::ok;
+		return HaltController();
 	}
 
 
 	virtual ResultStatus SetFilter(uint8 index, const Filter& filter) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -190,6 +228,10 @@ public:
 
 
 	virtual ResultStatus ClearFilter(uint8 index) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -218,6 +260,10 @@ public:
 
 
 	virtual ResultStatus Send(const Frame& frame) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -261,6 +307,10 @@ public:
 
 
 	virtual Result<Frame> Receive() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -310,6 +360,10 @@ public:
 
 
 	virtual ResultStatus RecoverFromBusOff() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		ResultStatus status = CheckInstance();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -389,8 +443,8 @@ protected:
 		#endif
 
 		// Stopped before anything can be refused, so a rejected parameter set never leaves the controller on the bus with the
-		// old timing. Stop() only acts while initialized is set, so the flag is cleared after it.
-		status = Stop();
+		// old timing. HaltController() only acts while initialized is set, so the flag is cleared after it.
+		status = HaltController();
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -429,6 +483,30 @@ protected:
 
 
 private:
+	// The body of Stop(). Initialization() calls it directly, because SetParameters() must work after a deinitialization.
+	ResultStatus HaltController() {
+		ResultStatus status = CheckInstance();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (!IsStarted()) {
+			return ResultStatus::ok;
+		}
+
+		// A frame still waiting in a mailbox would go out as soon as the controller joins the bus again. Abort it now.
+		canHandle->TSR = CAN_TSR_ABRQ0 | CAN_TSR_ABRQ1 | CAN_TSR_ABRQ2;
+
+		status = EnterInitMode();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		UpdateBusState();
+		return ResultStatus::ok;
+	}
+
+
 	ResultStatus CheckInstance() const {
 		if (canHandle == nullptr) {
 			return ResultStatus::noInit;
@@ -476,6 +554,23 @@ private:
 	bool IsStarted() const {
 		// After reset bxCAN is in sleep mode with INAK clear, so the hardware alone cannot tell that no SetParameters() ran.
 		return initialized && CheckInstance() == ResultStatus::ok && !IsInitAcknowledged();
+	}
+
+
+	bool IsSleepAcknowledged() const {
+		return (canHandle->MSR & CAN_MSR_SLAK) != 0;
+	}
+
+
+	bool WaitForSleepAcknowledge() const {
+		uint32 start = System::GetTick32();
+		while (!IsSleepAcknowledged()) {
+			if (Ticks::Exceeded(System::GetTick32(), start, TimeoutMs)) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 
