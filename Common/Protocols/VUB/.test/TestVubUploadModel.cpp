@@ -87,6 +87,9 @@ using UploadResponderHandlers = VUB::Handlers<VUB::On<UploadCommand::write, &OnU
 
 using UploadResponder = VUB::RequestsOf<UploadCommands, UploadResponderHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4}>;
 
+// The responder of the one-mebibyte test, with a window of 256 parts.
+using UploadResponder256 = VUB::RequestsOf<UploadCommands, UploadResponderHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 256}>;
+
 // The requesters of the model: a window of 16 or 32 parts, on a link that keeps order or one that reorders.
 using UploadRequester16 = VUB::RequestsOf<UploadCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16}>;
 using UploadRequester16Reorder = VUB::RequestsOf<UploadCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .reorders = true}>;
@@ -138,7 +141,7 @@ struct RunResult {
 // and receives into the shared sink. The loop runs until the sink has its Finish and the requester its final, or the step limit. A step is
 // 1 ms: both lines deliver what is due, both layers run Process, the responder receives on its held ticket, and the requester sends up to
 // four bulk packets (its PARTs), as a link that is free would.
-template<typename RequesterT>
+template<typename RequesterT, typename ResponderT>
 RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, std::size_t maxSteps, uint32 partBytes) {
 	RunResult result{};
 	uploadHeld = false;
@@ -147,7 +150,7 @@ RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, st
 	heldUpload = UploadTicket{};
 	PacketLine reqToResp(plan.session + 1, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
 	PacketLine respToReq(plan.session + 2, plan.dropPercent, plan.dupPercent, plan.maxDelayMs, reorders);
-	UploadResponder responder{};
+	ResponderT responder{};
 	RequesterT requester{};
 	Outbox reqOutbox(&reqToResp, &SendIntoLine, nullptr, nullptr);
 	Outbox respOutbox(&respToReq, &SendIntoLine, nullptr, nullptr);
@@ -228,7 +231,7 @@ RunResult RunUploadModel(const RunPlan& plan, bool reorders, uint32 busyMode, st
 template<typename RequesterT>
 void CheckSeed(uint32 seed, bool reorders) {
 	RunPlan plan = PlanOf(seed);
-	RunResult result = RunUploadModel<RequesterT>(plan, reorders, 0, 120000, 50);
+	RunResult result = RunUploadModel<RequesterT, UploadResponder>(plan, reorders, 0, 120000, 50);
 	SIM_EXPECT(result.requesterEnded);
 	if (result.reached) {
 		SIM_EXPECT(result.ended);
@@ -266,6 +269,23 @@ void TestUploadModelReorderingLinks() {
 			CheckSeed<UploadRequester32Reorder>(seed, true);
 		}
 	}
+}
+
+
+// One mebibyte in 50-byte parts over a perfect line, with a responder window of 256 parts: the 20972 parts all come, each written once, and
+// the done ask ends the upload with ok on both sides.
+void TestOneMebibyteUploadArrives() {
+	RunPlan plan{};
+	plan.size = 1048576;
+	plan.session = 199;
+	RunResult result = RunUploadModel<UploadRequester16, UploadResponder256>(plan, false, 2, 200000, 50);
+	SIM_EXPECT(result.ended);
+	SIM_EXPECT(result.requesterEnded);
+	SIM_EXPECT(result.requesterResult == ResultStatus::ok);
+	SIM_EXPECT(result.finalResult == ResultStatus::ok);
+	SIM_EXPECT(result.allRight);
+	SIM_EXPECT(result.writesOnce);
+	SIM_EXPECT(result.parts == 20972);
 }
 
 
@@ -523,6 +543,7 @@ void TestMixedReorderingLinks() {
 int main() {
 	TestUploadModelInOrderLinks();
 	TestUploadModelReorderingLinks();
+	TestOneMebibyteUploadArrives();
 	TestMixedInOrderLinks();
 	TestMixedReorderingLinks();
 	return SimFinish("TestVubUploadModel");

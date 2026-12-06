@@ -155,7 +155,7 @@ public:
 			return ResultStatus::ok;
 		}
 
-		if (packet.size() > 0 && packet[0] == VUB::RequestWire::KindAsk) {
+		if (packet.size() > 0 && (packet[0] == VUB::RequestWire::KindAsk || packet[0] == VUB::RequestWire::KindUploadAsk)) {
 			asks++;
 		}
 
