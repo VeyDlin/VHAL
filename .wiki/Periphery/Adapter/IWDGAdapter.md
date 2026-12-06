@@ -31,6 +31,11 @@ struct Parameters {
 | `Start()` | `void` | Start the watchdog (cannot be stopped once started) |
 | `Reset()` | `void` | Refresh the watchdog counter (must be called before deadline) |
 | `GetDeadlineMs()` | `uint32` | Get the actual configured deadline (ms) |
+| `Deinitialization()` | `ResultStatus` | Not supported on the STM32 G0 port (see below) |
+
+## Deinitialization
+
+The STM32 G0 port returns `notSupported` from `Deinitialization()`. It calls neither hook and keeps the state, so the watchdog keeps running and `Reset()` still refreshes it. The hardware cannot be stopped once it is started, so the adapter has no peripheral to turn off.
 
 ## ESP32 Port
 
