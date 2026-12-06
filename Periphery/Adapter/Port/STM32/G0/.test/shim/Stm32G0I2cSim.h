@@ -398,6 +398,30 @@ inline ErrorStatus LL_I2C_Init(I2C_TypeDef *i2cx, const LL_I2C_InitTypeDef *init
 }
 
 
+// The instances that LL_I2C_DeInit reset, in call order. The interrupt enables and the peripheral enable are recorded as the reset
+// finds them, so a test sees whether the adapter ended its transfers before the reset. The reset returns the registers of the
+// instance to their reset values, and touches no other instance. TXE is the only ISR bit set at reset.
+inline std::vector<const I2C_TypeDef *> simDeInitCalls;
+inline uint32 simDeInitCr1AtReset = 0;
+
+
+inline ErrorStatus LL_I2C_DeInit(const I2C_TypeDef *i2cx) {
+	I2C_TypeDef *instance = const_cast<I2C_TypeDef *>(i2cx);
+	simDeInitCalls.push_back(i2cx);
+	simDeInitCr1AtReset = instance->CR1;
+
+	instance->CR1 = 0;
+	instance->CR2.value = 0;
+	instance->OAR1 = 0;
+	instance->OAR2 = 0;
+	instance->TIMINGR = 0;
+	instance->TIMEOUTR = 0;
+	instance->ISR = I2C_ISR_TXE;
+	instance->PECR = 0;
+	return SUCCESS;
+}
+
+
 // The own address is the 7-bit address in bits 7:1 of OAR1, and OA1EN enables it. The address is written as the caller gives it, so
 // a caller that passes the address unshifted puts it in the wrong bits; the host test reads OAR1 to see which bits were used.
 inline void LL_I2C_SetOwnAddress1(I2C_TypeDef *i2cx, uint32 ownAddress, uint32 addressSize) {

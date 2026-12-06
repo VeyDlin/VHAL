@@ -75,6 +75,12 @@ public:
 
 	I2SAdapterG0(SPI_TypeDef *i2s, uint32 busClockHz = 0): I2SAdapter(i2s, busClockHz) { }
 
+	virtual ~I2SAdapterG0() {
+		if (peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
 
 	// The base class stores the request before Initialization validates it. A rejected request must not stay in
 	// GetParameters() while the hardware keeps the previous configuration, so the previous set is restored. Once the
@@ -91,6 +97,10 @@ public:
 
 	// Sync
 	ResultStatus Transmit(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -121,6 +131,10 @@ public:
 
 
 	ResultStatus Receive(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -158,33 +172,57 @@ public:
 
 
 	ResultStatus TransmitReceive(uint16 *, uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Async (interrupt-driven)
 	ResultStatus TransmitAsync(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartTransmit(buffer, size, false);
 	}
 
 
 	ResultStatus ReceiveAsync(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartReceive(buffer, size, false);
 	}
 
 
 	ResultStatus TransmitReceiveAsync(uint16 *, uint16 *, uint32) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return ResultStatus::notSupported;
 	}
 
 
 	// Circular (continuous streaming, the ISR wraps the buffer until the matching Stop call)
 	ResultStatus TransmitCircular(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartTransmit(buffer, size, true);
 	}
 
 
 	ResultStatus ReceiveCircular(uint16 *buffer, uint32 size) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		return StartReceive(buffer, size, true);
 	}
 
@@ -193,6 +231,10 @@ public:
 	// Blocks until the shift register has drained, so it must not be called from onInterrupt or onError: the wait would
 	// spin inside the interrupt.
 	ResultStatus StopTransmit() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -210,6 +252,10 @@ public:
 
 
 	ResultStatus StopReceive() override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (i2sHandle == nullptr) {
 			return ResultStatus::notReady;
 		}
@@ -220,6 +266,36 @@ public:
 		ResetTransfers();
 		LL_I2S_Disable(i2sHandle);
 		return ResultStatus::ok;
+	}
+
+
+	// Turns the I2S off. The transfers are reset with their interrupts disabled, the wait for the shift register runs as StopTransmit
+	// does, the block is disabled, and LL_I2S_DeInit resets this SPI alone through its own RCC reset bit. The other SPI blocks are
+	// not touched.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (i2sHandle == nullptr) {
+			return ResultStatus::notReady;
+		}
+
+		ResetTransfers();
+		status = WaitTransmitIdle();
+		LL_I2S_Disable(i2sHandle);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		if (LL_I2S_DeInit(i2sHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		hardwareConfigured = false;
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 

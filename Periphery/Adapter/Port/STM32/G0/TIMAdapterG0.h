@@ -90,6 +90,41 @@ public:
 	TIMAdapterG0() { }
 	TIMAdapterG0(TIM_TypeDef *timer, uint32 busClockHz, Bitness bit = Bitness::B16): TIMAdapter(timer, busClockHz, bit) { }
 
+	~TIMAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
+
+	// Turns the timer off. The counter stops and every interrupt of the timer is disabled before the timer is reset, so no
+	// interrupt runs during the reset. LL_TIM_DeInit resets this timer only, through its own RCC reset bit, which also clears
+	// its DMA request enables. The output compare and input capture copies are kept, as the parameters are.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		LL_TIM_DisableCounter(timHandle);
+		SetInterrupt(Interrupt::CaptureCompare1, false);
+		SetInterrupt(Interrupt::CaptureCompare2, false);
+		SetInterrupt(Interrupt::CaptureCompare3, false);
+		SetInterrupt(Interrupt::CaptureCompare4, false);
+		SetInterrupt(Interrupt::Update, false);
+		SetInterrupt(Interrupt::Break, false);
+		SetInterrupt(Interrupt::Trigger, false);
+		SetInterrupt(Interrupt::Commutation, false);
+
+		if(LL_TIM_DeInit(timHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
+	}
+
 
 
 	virtual inline void IrqHandler() override {
@@ -251,6 +286,10 @@ public:
 
 
 	virtual inline ResultStatus SetPrescaler(uint32 prescaler) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		SystemAssert(prescaler <= 0xFFFF);
 		LL_TIM_SetPrescaler(timHandle, prescaler);
 		parameters.prescaler = static_cast<uint16>(prescaler);

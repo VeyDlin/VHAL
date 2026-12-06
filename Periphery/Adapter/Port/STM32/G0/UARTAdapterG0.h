@@ -20,6 +20,13 @@ public:
 	}
 
 
+	~UARTAdapterG0() {
+		if(peripheryState == PeripheryState::initialized) {
+			Deinitialization();
+		}
+	}
+
+
 	virtual void AbortReceive() override {
 		LL_USART_DisableIT_RXNE(uartHandle);
 		LL_USART_DisableIT_PE(uartHandle);
@@ -49,6 +56,25 @@ public:
 		ReceiveInterrupt();
 		TransmitInterrupt();
 		EndTransmitInterrupt();
+	}
+
+
+	// Turns the USART off. Both transfers are aborted first, with their interrupts disabled, then LL_USART_DeInit resets this USART
+	// alone through its own RCC reset bit. The other USARTs are not touched.
+	virtual ResultStatus Deinitialization() override {
+		ResultStatus status = BeforeDeinitialization();
+		if(status != ResultStatus::ok) {
+			return status;
+		}
+
+		AbortAll();
+
+		if(LL_USART_DeInit(uartHandle) != ErrorStatus::SUCCESS) {
+			return ResultStatus::error;
+		}
+
+		peripheryState = PeripheryState::deinitialized;
+		return AfterDeinitialization();
 	}
 
 
@@ -103,6 +129,10 @@ protected:
 
 
 	virtual inline ResultStatus WriteByteArray(uint8* buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (txState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -139,6 +169,10 @@ protected:
 
 
 	virtual inline ResultStatus ReadByteArray(uint8 *buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (rxState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -170,6 +204,10 @@ protected:
 
 
 	virtual inline ResultStatus WriteByteArrayAsync(uint8* buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (txState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -189,6 +227,10 @@ protected:
 
 
 	virtual inline ResultStatus ReadByteArrayAsync(uint8* buffer, uint32 size) override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (rxState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -223,6 +265,10 @@ protected:
 
 	// The base class sets continuousAsyncRxMode before this call, so the receive interrupt sees it as soon as it is enabled.
 	virtual ResultStatus StartContinuousAsyncRxMode() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if (rxState != ResultStatus::ready) {
 			return ResultStatus::busy;
 		}
@@ -241,6 +287,10 @@ protected:
 
 
 	virtual ResultStatus StopContinuousAsyncRxMode() override {
+		if(peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
 		if(!continuousAsyncRxMode) {
 			return ResultStatus::notAvailable;
 		}

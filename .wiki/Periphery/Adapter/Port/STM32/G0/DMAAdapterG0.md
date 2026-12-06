@@ -64,6 +64,14 @@ A channel stopped with `Stop()` raises its flags while it drains. The adapter cl
 | Priority above 3 | `invalidParameter` | Not rounded |
 | Channel not on the chip | `invalidParameter` | No register access |
 | Size zero, a partial item, or a count above 65535 | `invalidParameter` | The transfer counter is 16 bits |
+| `StartTransfer()`, `Stop()` or `GetStatus()` after `Deinitialization()` | `noInit` | The channel was reset. `SetParameters()` restores the operations |
+
+## Deinitialization
+
+`Deinitialization()` stops the channel with its interrupts disabled, as `Stop()` does. It then resets this channel alone with `LL_DMA_DeInit` on the channel number: its control, counter and address registers, its DMAMUX request and its flags. The other channels and the DMA controller are not touched, because `LL_DMA_CHANNEL_ALL` would reset them too, so the port never uses it.
+
+The stored parameters are kept, so `SetParameters()` brings the channel back. The destructor calls `Deinitialization()` only for an initialized channel. A channel number that is not on the chip returns `invalidParameter`, and nothing is reset.
+
 
 ## Usage
 
