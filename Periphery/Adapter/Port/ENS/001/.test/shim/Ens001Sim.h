@@ -91,6 +91,21 @@ struct CMSDK_TIMER_TypeDef {
 };
 
 
+struct CMSDK_WDT_TypeDef {
+	volatile uint32 LOAD;
+	volatile uint32 VALUE;
+	volatile uint32 CTRL;
+	volatile uint32 INTCLR;
+	volatile uint32 RAWINTSTAT;
+	volatile uint32 MASKINTSTAT;
+	volatile uint32 RESERVED0[762];
+	volatile uint32 LOCK;
+	volatile uint32 RESERVED1[191];
+	volatile uint32 ITCR;
+	volatile uint32 ITOP;
+};
+
+
 // The clock register of the part. The adapters set the bit of their block before they configure it.
 inline CMSDK_SYSCON_TypeDef simSyscon;
 #define CMSDK_SYSCON (&simSyscon)
@@ -107,6 +122,10 @@ inline CMSDK_TIMER_TypeDef simTimer1;
 #define CMSDK_TIMER1 (&simTimer1)
 
 inline CMSDK_ADC_TypeDef simAdc;
+
+// The watchdog block, at the base address of the device header.
+inline CMSDK_WDT_TypeDef simWdt;
+#define CMSDK_WATCHDOG (&simWdt)
 
 // The memory-mapped flash controller, at the base address of the device header.
 inline CMSDK_MTPREG_TypeDef simMtp;
