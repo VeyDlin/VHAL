@@ -1,13 +1,15 @@
 #pragma once
 #include <Adapter/ADCAdapter.h>
 #include <Utilities/Time/Ticks.h>
+#include "DMAAdapterG4.h"
+#include <cstdint>
 #include <span>
 
 
 using AADC = class ADCAdapterG4;
 
 
-class ADCAdapterG4: public ADCAdapter<ADC_TypeDef> {
+class ADCAdapterG4: public ADCAdapter<ADC_TypeDef, ADMA> {
 protected:
 	constexpr static uint32 stabilizationTime = 3;
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
@@ -164,6 +166,24 @@ public:
 
 
 
+	// Hooks the DMA's transfer complete and error to this group, as ADCAdapterG0 does. A complete transfer ends the group and
+	// reports Irq::Conversion once. A DMA error is reported as an overrun, because the data did not reach memory.
+	virtual void SetDMA(ADMA *dmaAdapter) override {
+		dma = dmaAdapter;
+		if (dma != nullptr) {
+			dma->SetOnTransferComplete([this]() {
+				state = ResultStatus::ready;
+				CallInterrupt(Irq::Conversion);
+			});
+			dma->SetOnError([this]() {
+				state = ResultStatus::ready;
+				CallError(Error::Overrun);
+			});
+		}
+	}
+
+
+
 	// The analog watchdogs 1 to 3 (RM0440 section 21.4.28). Watchdog 1 compares 12-bit data and guards one channel (CFGR AWD1CH,
 	// with AWD1SGL set) or all regular channels. Watchdogs 2 and 3 compare 8-bit data, and take a bit per channel in AWD2CR and
 	// AWD3CR, so all channels is the mask of the 19 channels. Thresholds are written as HT in bits 27:16 and LT in bits 11:0 of
@@ -252,6 +272,11 @@ public:
 
 
 	virtual void AbortRegular() override {
+		// Stops the DMA and clears the ADC's request, as ADCAdapterG0 does.
+		if (dma != nullptr) {
+			dma->Stop();
+			LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
+		}
         LL_ADC_DisableIT_EOC(adcHandle);
 		LL_ADC_DisableIT_OVR(adcHandle);
 		state = ResultStatus::ready;
@@ -709,6 +734,14 @@ protected:
 			return ResultStatus::busy;
 		}
 
+		// A refused DMA is refused before the ADC is touched: nothing is enabled, started or written.
+		if (dma != nullptr) {
+			ResultStatus dmaCheck = CheckDma();
+			if (dmaCheck != ResultStatus::ok) {
+				return dmaCheck;
+			}
+		}
+
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			LL_ADC_Enable(adcHandle);
 			System::DelayUs(stabilizationTime);
@@ -727,6 +760,34 @@ protected:
 
 		LL_ADC_ClearFlag_EOC(adcHandle);
 		LL_ADC_ClearFlag_OVR(adcHandle);
+
+		if (dma != nullptr) {
+			// The DMA reads ADC_DR into the buffer. Its count is in bytes, and CheckDma() has matched its item to the resolution.
+			uint32 adcDataAddress = LL_ADC_DMA_GetRegAddr(adcHandle, LL_ADC_DMA_REG_REGULAR_DATA);
+			ResultStatus dmaStatus = dma->Start(
+				reinterpret_cast<const uint8*>(static_cast<std::uintptr_t>(adcDataAddress)),
+				buffer,
+				static_cast<uint32>(dataNeed) * static_cast<uint32>(GetResolutionByte())
+			);
+			if (dmaStatus != ResultStatus::ok) {
+				state = ResultStatus::ready;
+				return dmaStatus;
+			}
+
+			// The request mode follows the DMA's circular mode, not the ADC's continuous mode (RM0440 section 21.4.26). One shot
+			// (DMACFG = 0) suits a DMA with a fixed count, and circular (DMACFG = 1) a circular DMA. The bits are written here,
+			// before ADSTART, as RM0440 section 21.7.4 requires. An overrun is reported in DMA mode too.
+			LL_ADC_REG_SetDMATransfer(
+				adcHandle,
+				dma->GetParameters().circularMode ? LL_ADC_REG_DMA_TRANSFER_UNLIMITED : LL_ADC_REG_DMA_TRANSFER_LIMITED
+			);
+			LL_ADC_EnableIT_OVR(adcHandle);
+
+			// ADSTART is set for both sources: an external trigger is armed by it and starts the conversion at its edge (RM0440 21.4.15).
+			LL_ADC_REG_StartConversion(adcHandle);
+
+			return ResultStatus::ok;
+		}
 
 		LL_ADC_EnableIT_EOC(adcHandle);
 		LL_ADC_EnableIT_OVR(adcHandle);
@@ -772,6 +833,66 @@ protected:
 
 
 private:
+	// The DMA must serve this instance and move the regular data the way the ADC reads it: its request is the instance's DMAMUX
+	// request, it moves peripheral to memory, its peripheral address is fixed (RM0440 section 21.4.26), and its item is one sample.
+	// That item is a byte at 6 and 8 bits and a halfword at 10 and 12 bits. A byte read of the left-aligned register would take
+	// the wrong bits, so 6 and 8 bits with left alignment are refused. Every refusal is invalidParameter.
+	ResultStatus CheckDma() {
+		if (GetResolutionByte() == 1 && parameters.dataAlignment == DataAlignment::Left) {
+			return ResultStatus::invalidParameter;
+		}
+
+		uint32 request = 0;
+		if (InstanceDmaRequest(request) != ResultStatus::ok) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (dma->GetParameters().addressMode != ADMA::AddressMode::FixedToIncrementing) {
+			return ResultStatus::invalidParameter;
+		}
+
+		ADMA::DataWidth width = (GetResolutionByte() == 1) ? ADMA::DataWidth::B8 : ADMA::DataWidth::B16;
+		return dma->CheckPeripheral(request, ADMA::Direction::PeripheralToMemory, width);
+	}
+
+
+
+	// The DMAMUX request of this instance (RM0440 section 13.3.2, Table 93): ADC1 is request 5, and ADC2 to ADC5 are requests 36 to
+	// 39. An instance that the device does not define has no request.
+	ResultStatus InstanceDmaRequest(uint32 &request) const {
+		if (adcHandle == ADC1) {
+			request = ADMA::Peripheral::Adc1.Get();
+			return ResultStatus::ok;
+		}
+#if defined(ADC2)
+		if (adcHandle == ADC2) {
+			request = ADMA::Peripheral::Adc2.Get();
+			return ResultStatus::ok;
+		}
+#endif
+#if defined(ADC3)
+		if (adcHandle == ADC3) {
+			request = ADMA::Peripheral::Adc3.Get();
+			return ResultStatus::ok;
+		}
+#endif
+#if defined(ADC4)
+		if (adcHandle == ADC4) {
+			request = ADMA::Peripheral::Adc4.Get();
+			return ResultStatus::ok;
+		}
+#endif
+#if defined(ADC5)
+		if (adcHandle == ADC5) {
+			request = ADMA::Peripheral::Adc5.Get();
+			return ResultStatus::ok;
+		}
+#endif
+		return ResultStatus::invalidParameter;
+	}
+
+
+
 	constexpr uint32 CastResolution() const {
 		switch (parameters.resolution) {
 			case Resolution::B12: return LL_ADC_RESOLUTION_12B;

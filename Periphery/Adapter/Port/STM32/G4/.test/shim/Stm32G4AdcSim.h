@@ -6,13 +6,18 @@
 // build puts on its include path.
 #include <System/System.h>
 #include <SimTick.h>
+#include <cstdint>
 #include <vector>
 
 
+// The DMA model declares the same type under the same guard, so the first of the two that is included declares it.
+#ifndef VHAL_G4_SIM_ERROR_STATUS
+#define VHAL_G4_SIM_ERROR_STATUS
 typedef enum {
 	SUCCESS = 0,
 	ERROR = 1
 } ErrorStatus;
+#endif
 
 
 struct ADC_TypeDef {
@@ -38,6 +43,19 @@ struct ADC_Common_TypeDef {
 
 #define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
 
+// The five instances of the G4 (RM0440 section 21). Each is a model register block, so an adapter built on ADCn is told apart from
+// another instance by its pointer, as on the part.
+inline ADC_TypeDef simAdc1;
+inline ADC_TypeDef simAdc2;
+inline ADC_TypeDef simAdc3;
+inline ADC_TypeDef simAdc4;
+inline ADC_TypeDef simAdc5;
+#define ADC1 (&simAdc1)
+#define ADC2 (&simAdc2)
+#define ADC3 (&simAdc3)
+#define ADC4 (&simAdc4)
+#define ADC5 (&simAdc5)
+
 
 // Register bits the model reads or writes (RM0440 sections 21.7.1 to 21.7.18).
 #define ADC_ISR_ADRDY    (1U << 0)
@@ -62,6 +80,9 @@ struct ADC_Common_TypeDef {
 #define ADC_CR_ADSTART   (1U << 2)
 #define ADC_CFGR_EXTEN_0   (1U << 10)
 #define ADC_CFGR_EXTEN_Msk (3U << 10)
+// The regular DMA request: DMAEN (bit 0) enables it, and DMACFG (bit 1) selects circular mode. RM0440 section 21.7.4.
+#define ADC_CFGR_DMAEN   (1U << 0)
+#define ADC_CFGR_DMACFG  (1U << 1)
 #define ADC_CR_JADSTART  (1U << 3)
 #define ADC_CR_ADVREGEN  (1U << 28)
 #define ADC_CR_DEEPPWD   (1U << 29)
@@ -199,6 +220,9 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_REG_CONV_CONTINUOUS               0U
 #define LL_ADC_REG_CONV_SINGLE                   0U
 #define LL_ADC_REG_DMA_TRANSFER_NONE             0U
+#define LL_ADC_REG_DMA_TRANSFER_LIMITED          ADC_CFGR_DMAEN
+#define LL_ADC_REG_DMA_TRANSFER_UNLIMITED        (ADC_CFGR_DMACFG | ADC_CFGR_DMAEN)
+#define LL_ADC_DMA_REG_REGULAR_DATA              0U
 #define LL_ADC_REG_OVR_DATA_PRESERVED            0U
 #define LL_ADC_REG_SEQ_DISCONT_DISABLE           0U
 #define LL_ADC_RESOLUTION_6B                     0U
@@ -289,6 +313,17 @@ inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc-
 inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR = (adc->CFGR & ~ADC_CFGR_EXTEN_Msk) | edge; }
 inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *) { return 0; }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
+
+// The DMA request mode, written to DMAEN and DMACFG (RM0440 section 21.7.4). NONE clears both.
+inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {
+	adc->CFGR = (adc->CFGR & ~(ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)) | transfer;
+}
+inline uint32 LL_ADC_REG_GetDMATransfer(ADC_TypeDef *adc) { return adc->CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG); }
+
+// The address the DMA reads the regular data from: the ADC_DR register (RM0440 section 21.7.15).
+inline uint32 LL_ADC_DMA_GetRegAddr(ADC_TypeDef *adc, uint32) {
+	return static_cast<uint32>(reinterpret_cast<std::uintptr_t>(&adc->DR));
+}
 
 // The injected group. A software start sets JADSTART and, as a completed group, the end-of-sequence flag.
 inline void LL_ADC_INJ_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
