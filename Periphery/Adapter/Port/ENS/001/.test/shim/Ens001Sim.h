@@ -99,6 +99,17 @@ struct CMSDK_SPI_TypeDef {
 };
 
 
+struct CMSDK_ANAC_TypeDef {
+	volatile uint32 COMP0_CTRL;
+	volatile uint32 COMP1_CTRL;
+	volatile uint32 PGA_CTRL;
+	volatile uint32 CHARGE_CTRL;
+	volatile uint32 PMU_CTRL;
+	volatile uint32 BOOST_CTRL;
+	volatile uint32 ANA_BIST;
+};
+
+
 struct CMSDK_MTPREG_TypeDef {
 	volatile uint32 MTP_CR;
 	union {
@@ -213,6 +224,10 @@ inline CMSDK_SPI_TypeDef simSpi0;
 inline CMSDK_SPI_TypeDef simSpi1;
 #define CMSDK_SPI0 (&simSpi0)
 #define CMSDK_SPI1 (&simSpi1)
+
+// The analog block of the part: the comparators, the PGA, the charge and PMU controls, the boost and the BIST select. The device
+// header names no base macro for it, so a test passes the instance to the adapter.
+inline CMSDK_ANAC_TypeDef simAnac;
 
 // The GPIO port and the external interrupt block, at the base addresses of the device header.
 inline CMSDK_GPIO_TypeDef simGpio;
