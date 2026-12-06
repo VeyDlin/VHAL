@@ -685,9 +685,10 @@ public:
 		LL_TIM_CC_DisableChannel(timHandle, channelMask);
 
 		// RM0440 section 29.6.20 (TIMx_BDTR, MOE) puts MOE under no LOCK level, so a break timer's outputs are switched off here
-		// whatever the break lock is. The manual says the LOCK bits can be written only once after an MCU reset, and it does not say
-		// that the timer reset below clears them. This function makes no claim about them.
-		if(IS_TIM_BREAK_INSTANCE(timHandle)) {
+		// whatever the break lock is. The write is made only when MOE is set: a BDTR write freezes LOCK, and a timer whose MOE is
+		// already clear keeps LOCK unfrozen. The manual says the LOCK bits can be written only once after an MCU reset, and it does
+		// not say that the timer reset below clears them. This function makes no claim about them.
+		if(IS_TIM_BREAK_INSTANCE(timHandle) && (LL_TIM_ReadReg(timHandle, BDTR) & TIM_BDTR_MOE) != 0U) {
 			LL_TIM_DisableAllOutputs(timHandle);
 		}
 
@@ -819,6 +820,11 @@ protected:
 
 		// BRKIN2 must only be used with OSSR = OSSI = 1 (RM0440 section 29.3.18, and the BK2E note of section 29.6.20).
 		if(value.break2Enable && (!value.offStateIdle || !value.offStateRun)) {
+			return ResultStatus::invalidParameter;
+		}
+
+		// Without the kernel clock the dead time cannot be converted, and a zero DTG would remove it.
+		if(inputBusClockHz == 0U && value.deadTimeNs != 0U) {
 			return ResultStatus::invalidParameter;
 		}
 
