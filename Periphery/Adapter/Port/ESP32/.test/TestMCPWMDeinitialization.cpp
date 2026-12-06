@@ -133,7 +133,8 @@ void TestSetParametersAfterDeinitializationWorks() {
 }
 
 
-// A failing before-hook returns its status and nothing is changed: no driver call, the timer still runs.
+// A failing before-hook returns its status and nothing is changed: no driver call, the timer still runs. Once the hook passes,
+// a second call releases every handle, so the adapter's destructor has nothing left to leak.
 void TestBeforeHookFailureChangesNothing() {
 	ResetDriver();
 	MCPWMAdapterESP mcpwm;
@@ -145,6 +146,10 @@ void TestBeforeHookFailureChangesNothing() {
 	MCPWM_TRUE(mcpwm.Deinitialization() == ResultStatus::error);
 	MCPWM_TRUE(mcpwmStubRegistry.calls.empty());
 	MCPWM_TRUE(mcpwm.Stop() == ResultStatus::ok);
+
+	mcpwm.beforePeripheryDeinitialization = [] () -> ResultStatus { return ResultStatus::ok; };
+	MCPWM_TRUE(mcpwm.Deinitialization() == ResultStatus::ok);
+	MCPWM_TRUE(AllReleased());
 }
 
 
