@@ -1495,7 +1495,7 @@ private:
 		}
 
 		std::size_t slash = rest.rfind('/');
-		leaf = slash == std::string_view::npos ? rest : rest.substr(slash + 1);
+		leaf = slash == std::string_view::npos ? rest : std::string_view(rest.data() + slash + 1, rest.size() - slash - 1);
 		if (leaf.empty() || leaf == "." || leaf == "..") {
 			return ResultStatus::invalidParameter;
 		}
@@ -1505,7 +1505,7 @@ private:
 			return ResultStatus::ok;
 		}
 
-		std::string_view parentPath = rest.substr(0, slash);
+		std::string_view parentPath(rest.data(), slash);
 		while (!parentPath.empty() && parentPath.back() == '/') {
 			parentPath.remove_suffix(1);
 		}
@@ -1602,8 +1602,8 @@ private:
 	// True when name is a uniform-case 8.3 name that the short entry can hold as it is.
 	bool MakeShortName(std::string_view name, std::array<uint8, 11>& shortName, uint8& caseFlags) {
 		std::size_t dot = name.rfind('.');
-		std::string_view base = dot == std::string_view::npos ? name : name.substr(0, dot);
-		std::string_view extension = dot == std::string_view::npos ? std::string_view() : name.substr(dot + 1);
+		std::string_view base = dot == std::string_view::npos ? name : std::string_view(name.data(), dot);
+		std::string_view extension = dot == std::string_view::npos ? std::string_view() : std::string_view(name.data() + dot + 1, name.size() - dot - 1);
 		if (dot != std::string_view::npos && name.find('.') != dot) {
 			return false;
 		}
@@ -1664,8 +1664,8 @@ private:
 	// the directory does not use wins.
 	bool MakeAlias(std::string_view name, DirRef directory, std::array<uint8, 11>& shortName) {
 		std::size_t dot = name.rfind('.');
-		std::string_view base = dot == std::string_view::npos ? name : name.substr(0, dot);
-		std::string_view extension = dot == std::string_view::npos ? std::string_view() : name.substr(dot + 1);
+		std::string_view base = dot == std::string_view::npos ? name : std::string_view(name.data(), dot);
+		std::string_view extension = dot == std::string_view::npos ? std::string_view() : std::string_view(name.data() + dot + 1, name.size() - dot - 1);
 
 		std::array<char, 6> cleanBase{};
 		uint32 baseLength = 0;
@@ -2384,7 +2384,7 @@ private:
 		while (true) {
 			std::size_t slash = rest.find('/');
 			bool last = slash == std::string_view::npos;
-			std::string_view component = last ? rest : rest.substr(0, slash);
+			std::string_view component = last ? rest : std::string_view(rest.data(), slash);
 			if (component.empty()) {
 				if (last) {
 					break;

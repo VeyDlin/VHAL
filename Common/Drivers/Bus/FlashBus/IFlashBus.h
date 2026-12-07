@@ -40,9 +40,6 @@ struct FlashTransaction {
 // returns invalidParameter. An address that does not fit the address bytes returns invalidParameter.
 class IFlashBus {
 public:
-	virtual ~IFlashBus() = default;
-
-
 	// Maximum line width and double data rate the bus can run. The chip driver checks a transaction against them.
 	virtual FlashLines MaxLines() const = 0;
 	virtual bool SupportsDtr() const = 0;
@@ -67,4 +64,10 @@ public:
 
 	// Sends a command and reads data.size() bytes.
 	virtual ResultStatus Read(const FlashTransaction& transaction, std::span<uint8> data) = 0;
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a flash bus through its base.
+	~IFlashBus() = default;
 };

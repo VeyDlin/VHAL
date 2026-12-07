@@ -19,9 +19,6 @@
 // path must outlive the call. Read and Write take the caller's span; the module never returns a pointer into its own state.
 class IFileSystem {
 public:
-	virtual ~IFileSystem() = default;
-
-
 	// Mounts the volume. ok, notRecognized when the volume is not this module's file system, readOnly when the medium is
 	// protected and the module cannot mount it even read-only, or the device's error. Every other call is valid after ok.
 	virtual ResultStatus Mount(IBlockDevice& volume, MountOptions options) = 0;
@@ -96,4 +93,10 @@ public:
 
 	// Removes an empty directory. A directory with entries is directoryNotEmpty.
 	virtual ResultStatus RemoveDirectory(std::string_view path) = 0;
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a file system through its base.
+	~IFileSystem() = default;
 };

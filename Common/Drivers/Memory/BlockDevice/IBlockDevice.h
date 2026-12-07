@@ -21,9 +21,6 @@
 // range must lie inside the device (outOfRange). A call on a medium that is not present returns notExist.
 class IBlockDevice {
 public:
-	virtual ~IBlockDevice() = default;
-
-
 	// Bytes per block, the same for every block.
 	virtual uint32 GetBlockSize() const = 0;
 
@@ -53,6 +50,11 @@ public:
 
 
 protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a block device through its base.
+	~IBlockDevice() = default;
+
+
 	// The argument check of Read and Write, shared by the implementations: a whole number of blocks, and a range that lies
 	// inside the device. Returns ok, invalidParameter or outOfRange.
 	static ResultStatus CheckRange(uint32 blockSize, uint32 blockCount, uint32 firstBlock, std::size_t byteCount) {
