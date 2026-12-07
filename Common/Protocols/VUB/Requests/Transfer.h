@@ -38,9 +38,6 @@ constexpr uint8 PartKindOf(TransferDirection direction) {
 // the default says it does not.
 class ISource {
 public:
-	virtual ~ISource() = default;
-
-
 	virtual uint32 Size() const = 0;
 
 
@@ -53,6 +50,12 @@ public:
 	virtual Result<uint32> Crc32() const {
 		return ResultStatus::notSupported;
 	}
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a source.
+	~ISource() = default;
 };
 
 
@@ -62,9 +65,6 @@ public:
 // CRC check; the default says it cannot. Finish is called once, with the result, the size of the data and the CRC-32 when it is known.
 class ISink {
 public:
-	virtual ~ISink() = default;
-
-
 	virtual ResultStatus Write(uint32 offset, std::span<const uint8> bytes) = 0;
 
 
@@ -76,6 +76,12 @@ public:
 
 
 	virtual void Finish(ResultStatus result, uint32 size, Result<uint32> crc) = 0;
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a sink.
+	~ISink() = default;
 };
 
 
