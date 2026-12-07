@@ -46,7 +46,7 @@ void System::CriticalSection(bool isEnable) {
 
 // The tick and the RTOS delay handle (Await waits on them). The tick moves only where a test moves it.
 inline volatile uint32 System::tickLow = 0;
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
 // The 64-bit clock reads the same tick, widened. The tick never passes 2^32 in these tests, so no wrap is tested here.

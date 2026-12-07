@@ -56,7 +56,7 @@ void System::CriticalSection(bool isEnable) {
 
 
 volatile uint32 System::tickLow = 0;
-std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
 // The 64-bit clock reads the probe tick, and the delay yields only through the RTOS hook, as WaitFor expects.

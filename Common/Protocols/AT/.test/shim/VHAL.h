@@ -12,7 +12,7 @@
 
 inline volatile uint32 System::tickLow = 0;
 
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
 // The 64-bit clock reads the same fake tick, widened to 64 bits. The AT tests never move the tick past 2^32, so no wrap is tested here.

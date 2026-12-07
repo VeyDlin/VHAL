@@ -71,7 +71,7 @@ void System::CriticalSection(bool isEnable) {
 // The tick and the RTOS delay handle of the program's System. Await waits with WaitFor, which reads the tick and calls the handle when one is
 // set. The tick is moved only by the main thread (the abandoned-wait test moves it), and no RTOS handle is set, so the wait polls.
 inline volatile uint32 System::tickLow = 0;
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
 // The 64-bit clock reads the same tick, widened. The tick never passes 2^32 in these tests, so no wrap is tested here.

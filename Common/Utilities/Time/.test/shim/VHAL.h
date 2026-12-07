@@ -29,4 +29,4 @@ inline void System::DelayMs(uint32 delay) {
 }
 
 
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
