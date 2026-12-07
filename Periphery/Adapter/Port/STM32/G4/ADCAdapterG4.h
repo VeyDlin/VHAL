@@ -1044,9 +1044,15 @@ private:
 	}
 
 
-	// Busy when the injected group runs: JSQR needs JADSTART = 0 (RM0440 section 21.7.16). Called before the configuration stores or writes anything.
+	// Busy when the injected group runs: JSQR needs JADSTART = 0 (RM0440 section 21.7.16). Also busy while the regular group runs, because the
+	// injected sampling times are written to SMPR, which needs ADSTART = 0 (section 21.7.6). A stop already pending is waited for by
+	// CheckRegularIdle. Called before the configuration stores or writes anything.
 	ResultStatus CheckInjectedGroup() {
 		if (LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::busy;
+		}
+
+		if (CheckRegularIdle() != ResultStatus::ok) {
 			return ResultStatus::busy;
 		}
 
