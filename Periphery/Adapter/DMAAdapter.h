@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_DMA_ADAPTER
 
@@ -49,9 +50,9 @@ protected:
 	uint32 lastTransferSize = 0;
 
 public:
-	std::function<void()> onTransferComplete;
-	std::function<void()> onHalfTransfer;
-	std::function<void()> onError;
+	Callback::Function<void()> onTransferComplete;
+	Callback::Function<void()> onHalfTransfer;
+	Callback::Function<void()> onError;
 
 public:
 	DMAAdapter()
@@ -62,31 +63,25 @@ public:
 
 
 	// Replaces onTransferComplete while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnTransferComplete(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnTransferComplete(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onTransferComplete);
-		onTransferComplete = std::move(handler);
+		onTransferComplete = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onHalfTransfer while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnHalfTransfer(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnHalfTransfer(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onHalfTransfer);
-		onHalfTransfer = std::move(handler);
+		onHalfTransfer = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onError while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnError(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnError(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onError);
-		onError = std::move(handler);
+		onError = handler;
 		System::CriticalSection(false);
 	}
 

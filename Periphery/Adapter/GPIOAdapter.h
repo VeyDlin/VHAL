@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 #include <type_traits>
 
 #define VHAL_GPIO_ADAPTER
@@ -62,9 +63,9 @@ protected:
 
 
 public:
-	std::function<void(bool state)> onInterrupt;
-	std::function<ResultStatus()> interruptPeripheryInitialization;
-	std::function<ResultStatus()> eventPeripheryInitialization;
+	Callback::Function<void(bool state)> onInterrupt;
+	Callback::Function<ResultStatus()> interruptPeripheryInitialization;
+	Callback::Function<ResultStatus()> eventPeripheryInitialization;
 
 
 
@@ -82,11 +83,9 @@ public:
 
 
 	// Replaces onInterrupt while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnInterrupt(std::function<void(bool state)> handler) {
-		std::function<void(bool state)> old;
+	void SetOnInterrupt(Callback::Function<void(bool state)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onInterrupt);
-		onInterrupt = std::move(handler);
+		onInterrupt = handler;
 		System::CriticalSection(false);
 	}
 

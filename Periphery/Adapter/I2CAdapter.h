@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Time/WaitFor.h>
 
 #define VHAL_I2C_ADAPTER
@@ -65,13 +66,13 @@ protected:
 
 
 public:
-	std::function<void(uint8 data)> onSlaveRead;
-	std::function<uint8()> onSlaveWrite;
-	std::function<void()> onSlaveEndTransfer;
-	std::function<void(Error errorType)> onError;
-	std::function<void()> onComplete;
-	std::function<void(bool isRead)> onSlaveAddressMatch;
-	std::function<void(bool wasRead)> onSlaveStop;
+	Callback::Function<void(uint8 data)> onSlaveRead;
+	Callback::Function<uint8()> onSlaveWrite;
+	Callback::Function<void()> onSlaveEndTransfer;
+	Callback::Function<void(Error errorType)> onError;
+	Callback::Function<void()> onComplete;
+	Callback::Function<void(bool isRead)> onSlaveAddressMatch;
+	Callback::Function<void(bool wasRead)> onSlaveStop;
 	// TODO: [VHAL] [I2C] [ADAPTER] [ADD] Add CheckDevice and ScanAsync
 
 
@@ -82,71 +83,57 @@ public:
 
 
 	// Replaces onSlaveRead while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnSlaveRead(std::function<void(uint8 data)> handler) {
-		std::function<void(uint8 data)> old;
+	void SetOnSlaveRead(Callback::Function<void(uint8 data)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onSlaveRead);
-		onSlaveRead = std::move(handler);
+		onSlaveRead = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onSlaveWrite while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnSlaveWrite(std::function<uint8()> handler) {
-		std::function<uint8()> old;
+	void SetOnSlaveWrite(Callback::Function<uint8()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onSlaveWrite);
-		onSlaveWrite = std::move(handler);
+		onSlaveWrite = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onSlaveEndTransfer while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnSlaveEndTransfer(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnSlaveEndTransfer(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onSlaveEndTransfer);
-		onSlaveEndTransfer = std::move(handler);
+		onSlaveEndTransfer = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onError while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnError(std::function<void(Error errorType)> handler) {
-		std::function<void(Error errorType)> old;
+	void SetOnError(Callback::Function<void(Error errorType)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onError);
-		onError = std::move(handler);
+		onError = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onComplete while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnComplete(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnComplete(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onComplete);
-		onComplete = std::move(handler);
+		onComplete = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onSlaveAddressMatch while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnSlaveAddressMatch(std::function<void(bool isRead)> handler) {
-		std::function<void(bool isRead)> old;
+	void SetOnSlaveAddressMatch(Callback::Function<void(bool isRead)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onSlaveAddressMatch);
-		onSlaveAddressMatch = std::move(handler);
+		onSlaveAddressMatch = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onSlaveStop while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnSlaveStop(std::function<void(bool wasRead)> handler) {
-		std::function<void(bool wasRead)> old;
+	void SetOnSlaveStop(Callback::Function<void(bool wasRead)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onSlaveStop);
-		onSlaveStop = std::move(handler);
+		onSlaveStop = handler;
 		System::CriticalSection(false);
 	}
 

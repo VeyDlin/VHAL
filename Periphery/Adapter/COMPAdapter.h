@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_COMP_ADAPTER
 
@@ -59,7 +60,7 @@ protected:
 
 
 public:
-	std::function<void(bool outputLevel)> onInterrupt;
+	Callback::Function<void(bool outputLevel)> onInterrupt;
 
 
 public:
@@ -68,11 +69,9 @@ public:
 
 
 	// Replaces onInterrupt while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnInterrupt(std::function<void(bool outputLevel)> handler) {
-		std::function<void(bool outputLevel)> old;
+	void SetOnInterrupt(Callback::Function<void(bool outputLevel)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onInterrupt);
-		onInterrupt = std::move(handler);
+		onInterrupt = handler;
 		System::CriticalSection(false);
 	}
 

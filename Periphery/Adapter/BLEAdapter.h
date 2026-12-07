@@ -1,6 +1,7 @@
 #pragma once
 #include "IAdapter.h"
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <cstring>
 #include <type_traits>
@@ -154,12 +155,12 @@ public:
 		Security writeSecurity = Security::Open;
 
 		// Runs before the value is sent, so the application can refresh the value with Set().
-		std::function<void(ConnectionHandle connection)> onRead;
+		Callback::Function<void(ConnectionHandle connection)> onRead;
 
 		// Runs after the new value is stored.
-		std::function<void(ConnectionHandle connection)> onWrite;
+		Callback::Function<void(ConnectionHandle connection)> onWrite;
 
-		std::function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
+		Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
 
 
 		// For ports: the handle the stack assigned to the value, and the next characteristic of the service.
@@ -371,10 +372,10 @@ public:
 
 public:
 	// Runs in the BLE host task. Do not block in it.
-	std::function<void(Event event, ConnectionHandle connection)> onEvent;
+	Callback::Function<void(Event event, ConnectionHandle connection)> onEvent;
 
 	// Called when the stack generated a passkey that the device must show to the peer.
-	std::function<void(ConnectionHandle connection, uint32 passkey)> onPasskeyDisplay;
+	Callback::Function<void(ConnectionHandle connection, uint32 passkey)> onPasskeyDisplay;
 
 
 protected:
@@ -447,7 +448,7 @@ public:
 	virtual Result<Address> GetPeerAddress(ConnectionHandle connection) = 0;
 
 	// Calls onResult for every advertising report until the scan stops.
-	virtual ResultStatus StartScan(const ScanConfig& config, const std::function<void(const ScanResult& result)>& onResult) = 0;
+	virtual ResultStatus StartScan(const ScanConfig& config, Callback::Function<void(const ScanResult& result)> onResult) = 0;
 	virtual ResultStatus StopScan() = 0;
 
 	virtual ResultStatus SetTxPower(int8 dBm) = 0;

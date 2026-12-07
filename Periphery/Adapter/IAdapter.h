@@ -1,8 +1,8 @@
 #pragma once
 #include <System/System.h>
 #include <Adapter/Utilities/IOption.h>
+#include <Utilities/Callback/Function.h>
 #include <initializer_list>
-#include <functional>
 #include <cassert>
 
 
@@ -12,10 +12,10 @@ public:
 	// Deinitialization(), until the next successful SetParameters().
 	enum class PeripheryState : uint8 { notInitialized, initialized, deinitialized };
 
-	std::function<ResultStatus()> afterPeripheryInitialization;
-	std::function<ResultStatus()> beforePeripheryInitialization;
-	std::function<ResultStatus()> afterPeripheryDeinitialization;
-	std::function<ResultStatus()> beforePeripheryDeinitialization;
+	Callback::Function<ResultStatus()> afterPeripheryInitialization;
+	Callback::Function<ResultStatus()> beforePeripheryInitialization;
+	Callback::Function<ResultStatus()> afterPeripheryDeinitialization;
+	Callback::Function<ResultStatus()> beforePeripheryDeinitialization;
 
 public:
 	// Turns the peripheral off. A port's override follows this contract:
