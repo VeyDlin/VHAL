@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 #include <array>
 
 #define VHAL_CAN_ADAPTER
@@ -103,11 +104,11 @@ public:
 	};
 
 	// Interrupt context. The frame is valid only during the call.
-	std::function<void(const Frame& frame)> onReceive;
+	Callback::Function<void(const Frame& frame)> onReceive;
 	// A frame placed by Send() has been sent (acknowledged by another node).
-	std::function<void()> onTransmitComplete;
-	std::function<void(BusState state)> onBusStateChanged;
-	std::function<void(Error error)> onError;
+	Callback::Function<void()> onTransmitComplete;
+	Callback::Function<void(BusState state)> onBusStateChanged;
+	Callback::Function<void(Error error)> onError;
 
 
 protected:
@@ -125,42 +126,34 @@ public:
 
 
 	// Replaces onReceive while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnReceive(std::function<void(const Frame& frame)> handler) {
-		std::function<void(const Frame& frame)> old;
+	void SetOnReceive(Callback::Function<void(const Frame& frame)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onReceive);
-		onReceive = std::move(handler);
+		onReceive = handler;
 		OnReceiveChanged();
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onTransmitComplete while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnTransmitComplete(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnTransmitComplete(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onTransmitComplete);
-		onTransmitComplete = std::move(handler);
+		onTransmitComplete = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onBusStateChanged while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnBusStateChanged(std::function<void(BusState state)> handler) {
-		std::function<void(BusState state)> old;
+	void SetOnBusStateChanged(Callback::Function<void(BusState state)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onBusStateChanged);
-		onBusStateChanged = std::move(handler);
+		onBusStateChanged = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onError while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnError(std::function<void(Error error)> handler) {
-		std::function<void(Error error)> old;
+	void SetOnError(Callback::Function<void(Error error)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onError);
-		onError = std::move(handler);
+		onError = handler;
 		System::CriticalSection(false);
 	}
 

@@ -68,7 +68,7 @@ struct InterruptEvent {
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInterrupt` | `std::function<void(InterruptEvent)>` | Address watchpoint triggered |
+| `onInterrupt` | `Callback::Function<void(InterruptEvent)>` | Address watchpoint triggered |
 
 Replace the handler with `SetOnInterrupt(handler)` while the interrupt may run. See [Changing a callback while its interrupt may run](../../../IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

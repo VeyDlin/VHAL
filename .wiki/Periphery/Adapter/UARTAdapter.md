@@ -107,8 +107,8 @@ Every asynchronous call returns `invalidParameter` for a size of 0 (a `WriteStri
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInterrupt` | `std::function<void(Irq irqType)>` | Called when TX/RX completes asynchronously |
-| `onError` | `std::function<void(Error errorType)>` | Called on communication error |
+| `onInterrupt` | `Callback::Function<void(Irq irqType)>` | Called when TX/RX completes asynchronously |
+| `onError` | `Callback::Function<void(Error errorType)>` | Called on communication error |
 
 Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(handler)` and `SetOnError(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

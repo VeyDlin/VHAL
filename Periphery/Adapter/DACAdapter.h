@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_DAC_ADAPTER
 
@@ -34,7 +35,7 @@ protected:
 
 
 public:
-	std::function<void(Error errorType)> onError;
+	Callback::Function<void(Error errorType)> onError;
 
 
 public:
@@ -43,11 +44,9 @@ public:
 
 
 	// Replaces onError while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnError(std::function<void(Error errorType)> handler) {
-		std::function<void(Error errorType)> old;
+	void SetOnError(Callback::Function<void(Error errorType)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onError);
-		onError = std::move(handler);
+		onError = handler;
 		System::CriticalSection(false);
 	}
 

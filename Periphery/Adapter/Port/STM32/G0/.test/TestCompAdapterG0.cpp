@@ -144,15 +144,21 @@ void TestHooksRunAroundTheComparatorOff() {
 	CompProbe comp(COMP1);
 	StartComparator(comp);
 	bool enabledSeenByBeforeHook = false;
-	bool enabledSeenByAfterHook = true;
-	bool deinitializedSeenByAfterHook = false;
+	// The after hook writes two flags into one struct, and its lambda captures that struct and the adapter: two pointers, which a Callback::Function holds.
+	struct AfterHookFlags {
+		bool enabled = true;
+		bool deinitialized = false;
+	};
+	AfterHookFlags afterFlags;
+	bool& enabledSeenByAfterHook = afterFlags.enabled;
+	bool& deinitializedSeenByAfterHook = afterFlags.deinitialized;
 	comp.beforePeripheryDeinitialization = [&]() -> ResultStatus {
 		enabledSeenByBeforeHook = LL_COMP_IsEnabled(COMP1) != 0;
 		return ResultStatus::ok;
 	};
-	comp.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		enabledSeenByAfterHook = LL_COMP_IsEnabled(COMP1) != 0;
-		deinitializedSeenByAfterHook = comp.State() == IAdapter::PeripheryState::deinitialized;
+	comp.afterPeripheryDeinitialization = [&afterFlags, &comp]() -> ResultStatus {
+		afterFlags.enabled = LL_COMP_IsEnabled(COMP1) != 0;
+		afterFlags.deinitialized = comp.State() == IAdapter::PeripheryState::deinitialized;
 		return ResultStatus::ok;
 	};
 

@@ -110,14 +110,21 @@ void TestHooksRunInOrder() {
 	FLASHAdapter001 flash(&simMtp, 48000000);
 	VHAL_CHECK(flash.SetParameters({}) == ResultStatus::ok);
 	simMtp.MTP_IER = 3;
-	int step = 0;
-	int beforeStep = 0;
-	int afterStep = 0;
-	uint32 interruptsAtAfter = 3;
-	flash.beforePeripheryDeinitialization = [&]() -> ResultStatus { beforeStep = ++step; return ResultStatus::ok; };
-	flash.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		afterStep = ++step;
-		interruptsAtAfter = simMtp.MTP_IER;
+	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
+	struct HookTrail {
+		int step = 0;
+		int beforeStep = 0;
+		int afterStep = 0;
+		uint32 interruptsAtAfter = 3;
+	};
+	HookTrail trail;
+	int& beforeStep = trail.beforeStep;
+	int& afterStep = trail.afterStep;
+	uint32& interruptsAtAfter = trail.interruptsAtAfter;
+	flash.beforePeripheryDeinitialization = [&trail]() -> ResultStatus { trail.beforeStep = ++trail.step; return ResultStatus::ok; };
+	flash.afterPeripheryDeinitialization = [&trail]() -> ResultStatus {
+		trail.afterStep = ++trail.step;
+		trail.interruptsAtAfter = simMtp.MTP_IER;
 		return ResultStatus::ok;
 	};
 

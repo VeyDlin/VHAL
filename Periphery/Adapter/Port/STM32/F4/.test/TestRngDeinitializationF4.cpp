@@ -96,13 +96,19 @@ void TestHooksRunAroundThePortPart() {
 	EXPECT(rng.SetParameters(RNGAdapterF4::Parameters{}) == ResultStatus::ok);
 
 	std::vector<int> order;
-	std::size_t callsAtBefore = 99;
+	// The before hook writes two values into one struct, which its lambda captures with the vector: two pointers, which a Callback::Function holds.
+	struct BeforeHookValues {
+		std::size_t callsAtBefore = 99;
+		bool enabledAtBefore = false;
+	};
+	BeforeHookValues values;
+	std::size_t& callsAtBefore = values.callsAtBefore;
 	std::size_t callsAtAfter = 99;
-	bool enabledAtBefore = false;
-	rng.beforePeripheryDeinitialization = [&order, &callsAtBefore, &enabledAtBefore]() -> ResultStatus {
+	bool& enabledAtBefore = values.enabledAtBefore;
+	rng.beforePeripheryDeinitialization = [&order, &values]() -> ResultStatus {
 		order.push_back(1);
-		callsAtBefore = simRngDeInitCalls.size();
-		enabledAtBefore = (simRng.CR & RNG_CR_RNGEN) != 0;
+		values.callsAtBefore = simRngDeInitCalls.size();
+		values.enabledAtBefore = (simRng.CR & RNG_CR_RNGEN) != 0;
 		return ResultStatus::ok;
 	};
 	rng.afterPeripheryDeinitialization = [&order, &callsAtAfter]() -> ResultStatus {

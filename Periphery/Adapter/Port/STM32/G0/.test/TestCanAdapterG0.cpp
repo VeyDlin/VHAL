@@ -132,15 +132,21 @@ void TestHooksRunAroundTheController() {
 	StartCan(can);
 	EXPECT(can.Start() == ResultStatus::ok);
 	bool enabledSeenByBeforeHook = false;
-	bool disabledSeenByAfterHook = false;
-	bool deinitializedSeenByAfterHook = false;
+	// The after hook writes two flags into one struct, and its lambda captures that struct and the adapter: two pointers, which a Callback::Function holds.
+	struct AfterHookFlags {
+		bool disabled = false;
+		bool deinitialized = false;
+	};
+	AfterHookFlags afterFlags;
+	bool& disabledSeenByAfterHook = afterFlags.disabled;
+	bool& deinitializedSeenByAfterHook = afterFlags.deinitialized;
 	can.beforePeripheryDeinitialization = [&]() -> ResultStatus {
 		enabledSeenByBeforeHook = simFdcan1.IE != 0;
 		return ResultStatus::ok;
 	};
-	can.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		disabledSeenByAfterHook = simFdcan1.IE == 0;
-		deinitializedSeenByAfterHook = can.State() == IAdapter::PeripheryState::deinitialized;
+	can.afterPeripheryDeinitialization = [&afterFlags, &can]() -> ResultStatus {
+		afterFlags.disabled = simFdcan1.IE == 0;
+		afterFlags.deinitialized = can.State() == IAdapter::PeripheryState::deinitialized;
 		return ResultStatus::ok;
 	};
 

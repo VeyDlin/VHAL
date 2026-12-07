@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <Adapter/IAdapter.h>
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_LEDC_ADAPTER
 
@@ -27,7 +28,7 @@ public:
 
 
 public:
-	std::function<void(ChannelOption channel)> onFadeEnd;
+	Callback::Function<void(ChannelOption channel)> onFadeEnd;
 
 
 public:
@@ -57,11 +58,9 @@ public:
 
 	// Replaces onFadeEnd. See "Changing a callback while its interrupt may run" in the wiki for when this is safe on ESP32.
 	// The port then runs FadeEndHandlerChanged() outside the section, so the driver learns about the new handler.
-	void SetOnFadeEnd(std::function<void(ChannelOption channel)> handler) {
-		std::function<void(ChannelOption channel)> old;
+	void SetOnFadeEnd(Callback::Function<void(ChannelOption channel)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onFadeEnd);
-		onFadeEnd = std::move(handler);
+		onFadeEnd = handler;
 		System::CriticalSection(false);
 		FadeEndHandlerChanged();
 	}

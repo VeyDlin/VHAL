@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 #include <span>
 
 #define VHAL_ADC_ADAPTER
@@ -100,8 +101,8 @@ protected:
 
 
 public:
-	std::function<void(Irq irqType, uint8 channel)> onInterrupt;
-	std::function<void(Error errorType)> onError;
+	Callback::Function<void(Irq irqType, uint8 channel)> onInterrupt;
+	Callback::Function<void(Error errorType)> onError;
 
 
 
@@ -111,21 +112,17 @@ public:
 
 
 	// Replaces onInterrupt while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnInterrupt(std::function<void(Irq irqType, uint8 channel)> handler) {
-		std::function<void(Irq irqType, uint8 channel)> old;
+	void SetOnInterrupt(Callback::Function<void(Irq irqType, uint8 channel)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onInterrupt);
-		onInterrupt = std::move(handler);
+		onInterrupt = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onError while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnError(std::function<void(Error errorType)> handler) {
-		std::function<void(Error errorType)> old;
+	void SetOnError(Callback::Function<void(Error errorType)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onError);
-		onError = std::move(handler);
+		onError = handler;
 		System::CriticalSection(false);
 	}
 

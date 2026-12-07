@@ -1,6 +1,8 @@
 #pragma once
 #include "IAdapter.h"
 #include <Adapter/Utilities/NetworkTypes.h>
+#include <Utilities/Callback/Function.h>
+#include <Utilities/Callback/Ref.h>
 #include <Utilities/Time/Ticks.h>
 
 #define VHAL_WIFI_ADAPTER
@@ -78,7 +80,7 @@ protected:
 public:
 	// Runs in the context of the radio stack (its own task or Process()), not in the caller's context.
 	// Do not block in it and do not call Connect() or Scan() from it; signal a thread instead.
-	std::function<void(Event event)> onEvent;
+	Callback::Function<void(Event event)> onEvent;
 
 
 public:
@@ -150,7 +152,7 @@ public:
 	virtual ResultStatus Disconnect() = 0;
 
 	// Blocking. Calls onResult once per access point found and returns their number.
-	virtual Result<uint16> Scan(const std::function<void(const AccessPointInfo& info)>& onResult) = 0;
+	virtual Result<uint16> Scan(Callback::Ref<void(const AccessPointInfo& info)> onResult) = 0;
 
 	virtual ResultStatus StartAccessPoint(const AccessPointConfig& config) = 0;
 	virtual ResultStatus StopAccessPoint() = 0;

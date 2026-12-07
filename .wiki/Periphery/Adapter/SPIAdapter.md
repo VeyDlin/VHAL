@@ -114,8 +114,8 @@ Rules for a caller:
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInterrupt` | `std::function<void(Irq)>` | Called on async TX/RX completion |
-| `onError` | `std::function<void(Error)>` | Called on SPI error |
+| `onInterrupt` | `Callback::Function<void(Irq)>` | Called on async TX/RX completion |
+| `onError` | `Callback::Function<void(Error)>` | Called on SPI error |
 
 Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(handler)` and `SetOnError(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 
@@ -151,7 +151,7 @@ ASPI(spi_host_device_t spiHost, int mosi, int miso, int sclk, int cs = -1, uint3
 
 The post-transaction callback is `SPIAdapterESP::PostTransactionCallback`, a static member without `IRAM_ATTR`. The ESP-IDF documentation says the callback "should be in IRAM for best performance" and may crash during flash operation "when the driver is initialized with ESP_INTR_FLAG_IRAM" (`spi_master.h`, `post_cb`). The port does not set that flag, and it leaves `spi_bus_config_t::intr_flags` at 0, so the ISR is disabled during flash operations and the callback never runs with the flash cache off. The ESP-IDF guide says the same in its "Transferring Speed" section: "the ISR is disabled during flash operation by default. To keep sending transactions during flash operations, enable CONFIG_SPI_MASTER_ISR_IN_IRAM and set ESP_INTR_FLAG_IRAM in the member spi_bus_config_t::intr_flags" (`docs/en/api-reference/peripherals/spi_master.rst`).
 
-`IRAM_ATTR` was removed because an in-class IRAM function fails to link at `-O2` with `dangerous relocation: l32r: literal placed after use`. If a future change sets `ESP_INTR_FLAG_IRAM`, the callback and everything it calls (including `CallInterrupt` and the `std::function`) must be placed in IRAM again.
+`IRAM_ATTR` was removed because an in-class IRAM function fails to link at `-O2` with `dangerous relocation: l32r: literal placed after use`. If a future change sets `ESP_INTR_FLAG_IRAM`, the callback and everything it calls (including `CallInterrupt` and the `Callback::Function`) must be placed in IRAM again.
 
 ### Performance Notes
 

@@ -525,7 +525,7 @@ public:
 		return Address();
 	}
 
-	ResultStatus StartScan(const ScanConfig&, const std::function<void(const ScanResult& result)>&) override {
+	ResultStatus StartScan(const ScanConfig&, Callback::Function<void(const ScanResult& result)>) override {
 		return ResultStatus::ok;
 	}
 
@@ -555,7 +555,7 @@ public:
 		return ResultStatus::ok;
 	}
 
-	Result<uint16> Scan(const std::function<void(const AccessPointInfo& info)>&) override {
+	Result<uint16> Scan(Callback::Ref<void(const AccessPointInfo& info)>) override {
 		return static_cast<uint16>(0);
 	}
 

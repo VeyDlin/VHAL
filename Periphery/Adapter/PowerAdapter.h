@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_POWER_ADAPTER
 
@@ -58,7 +59,7 @@ public:
 	};
 
 	// Interrupt context. low is true when the supply fell below the threshold, false when it rose above it again.
-	std::function<void(bool low)> onVoltageChange;
+	Callback::Function<void(bool low)> onVoltageChange;
 
 
 protected:
@@ -75,11 +76,9 @@ public:
 
 
 	// Replaces onVoltageChange while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnVoltageChange(std::function<void(bool low)> handler) {
-		std::function<void(bool low)> old;
+	void SetOnVoltageChange(Callback::Function<void(bool low)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onVoltageChange);
-		onVoltageChange = std::move(handler);
+		onVoltageChange = handler;
 		System::CriticalSection(false);
 	}
 

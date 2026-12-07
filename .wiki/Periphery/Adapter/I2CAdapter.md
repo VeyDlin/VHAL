@@ -80,13 +80,13 @@ struct Parameters {
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onSlaveRead` | `std::function<void(uint8 data)>` | Master wrote a byte (slave mode) |
-| `onSlaveWrite` | `std::function<uint8()>` | Master requests a byte (slave mode) |
-| `onSlaveEndTransfer` | `std::function<void()>` | Transfer ended (slave mode) |
-| `onSlaveAddressMatch` | `std::function<void(bool isRead)>` | Own address matched, before the first data byte (slave mode) |
-| `onSlaveStop` | `std::function<void(bool wasRead)>` | STOP condition received (slave mode) |
-| `onError` | `std::function<void(Error)>` | Communication error |
-| `onComplete` | `std::function<void()>` | Async operation completed |
+| `onSlaveRead` | `Callback::Function<void(uint8 data)>` | Master wrote a byte (slave mode) |
+| `onSlaveWrite` | `Callback::Function<uint8()>` | Master requests a byte (slave mode) |
+| `onSlaveEndTransfer` | `Callback::Function<void()>` | Transfer ended (slave mode) |
+| `onSlaveAddressMatch` | `Callback::Function<void(bool isRead)>` | Own address matched, before the first data byte (slave mode) |
+| `onSlaveStop` | `Callback::Function<void(bool wasRead)>` | STOP condition received (slave mode) |
+| `onError` | `Callback::Function<void(Error)>` | Communication error |
+| `onComplete` | `Callback::Function<void()>` | Async operation completed |
 
 Replace a callback while its interrupt may run with its setter: `SetOnSlaveRead(handler)`, `SetOnSlaveWrite(handler)`, `SetOnSlaveEndTransfer(handler)`, `SetOnSlaveAddressMatch(handler)`, `SetOnSlaveStop(handler)`, `SetOnError(handler)` and `SetOnComplete(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

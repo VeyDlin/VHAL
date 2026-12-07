@@ -980,11 +980,17 @@ void TestHookOrderAndFailingBeforeHook() {
 	ResetCase();
 	I2CStateProbe ordered(&regs, 16000000);
 	MasterAt(ordered);
-	size_t resetsSeenByAfterHook = 0;
-	IAdapter::PeripheryState stateSeenByAfterHook = IAdapter::PeripheryState::notInitialized;
-	ordered.afterPeripheryDeinitialization = [&ordered, &resetsSeenByAfterHook, &stateSeenByAfterHook] () -> ResultStatus {
-		resetsSeenByAfterHook = simI2cDeInitCalls.size();
-		stateSeenByAfterHook = ordered.State();
+	// The after hook writes two values into one struct, which its lambda captures with the adapter: two pointers, which a Callback::Function holds.
+	struct AfterHookValues {
+		size_t resets = 0;
+		IAdapter::PeripheryState state = IAdapter::PeripheryState::notInitialized;
+	};
+	AfterHookValues values;
+	size_t& resetsSeenByAfterHook = values.resets;
+	IAdapter::PeripheryState& stateSeenByAfterHook = values.state;
+	ordered.afterPeripheryDeinitialization = [&values, &ordered] () -> ResultStatus {
+		values.resets = simI2cDeInitCalls.size();
+		values.state = ordered.State();
 		return ResultStatus::ok;
 	};
 	simI2cDeInitCalls.clear();

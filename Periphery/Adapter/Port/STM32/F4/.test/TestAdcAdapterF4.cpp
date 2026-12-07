@@ -268,15 +268,23 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 	regs.DR = 0xDEAD;
 	regs.JDR[0] = 0x0123;
-	int calls = 0;
-	uint16 seen = 0;
-	uint8 seenChannel = 0xFF;
-	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
-	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8 channel) {
-		calls++;
-		seenIrq = irqType;
-		seenChannel = channel;
-		seen = adapter.ReadInjected(1).Value();
+	// The callback writes into one trail, and captures it with the adapter by reference: a Callback::Function holds two pointers' worth of state.
+	struct InterruptTrail {
+		int calls = 0;
+		uint16 seen = 0;
+		uint8 seenChannel = 0xFF;
+		ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+	};
+	InterruptTrail trail;
+	int& calls = trail.calls;
+	uint16& seen = trail.seen;
+	uint8& seenChannel = trail.seenChannel;
+	ADCAdapterF4::Irq& seenIrq = trail.seenIrq;
+	adapter.SetOnInterrupt([&trail, &adapter](ADCAdapterF4::Irq irqType, uint8 channel) {
+		trail.calls++;
+		trail.seenIrq = irqType;
+		trail.seenChannel = channel;
+		trail.seen = adapter.ReadInjected(1).Value();
 	});
 
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
@@ -404,13 +412,20 @@ void TestWatchdogInterruptReportsNumber() {
 	parameters.allChannels = true;
 	parameters.high = 0xFFF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
-	int calls = 0;
-	uint8 seenChannel = 0xFF;
-	ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
-	adapter.SetOnInterrupt([&](ADCAdapterF4::Irq irqType, uint8 channel) {
-		calls++;
-		seenIrq = irqType;
-		seenChannel = channel;
+	// The callback writes into one trail, which it captures by reference: a Callback::Function holds two pointers' worth of state.
+	struct InterruptTrail {
+		int calls = 0;
+		uint8 seenChannel = 0xFF;
+		ADCAdapterF4::Irq seenIrq = ADCAdapterF4::Irq::Conversion;
+	};
+	InterruptTrail trail;
+	int& calls = trail.calls;
+	uint8& seenChannel = trail.seenChannel;
+	ADCAdapterF4::Irq& seenIrq = trail.seenIrq;
+	adapter.SetOnInterrupt([&trail](ADCAdapterF4::Irq irqType, uint8 channel) {
+		trail.calls++;
+		trail.seenIrq = irqType;
+		trail.seenChannel = channel;
 	});
 
 	regs.SR |= ADC_SR_AWD;

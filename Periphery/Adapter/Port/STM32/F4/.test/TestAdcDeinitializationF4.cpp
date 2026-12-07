@@ -188,20 +188,28 @@ void TestHooksRunInOrderAroundThePortPart() {
 	EXPECT(adapter.SetParameters(ADCAdapterF4::Parameters{}) == ResultStatus::ok);
 	SetRunningState(regs);
 
-	std::vector<int> order;
-	bool enabledAtBefore = false;
-	uint32 cr2AtAfter = 1;
-	ResultStatus probeAtAfter = ResultStatus::ok;
+	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
+	struct HookTrail {
+		std::vector<int> order;
+		bool enabledAtBefore = false;
+		uint32 cr2AtAfter = 1;
+		ResultStatus probeAtAfter = ResultStatus::ok;
+	};
+	HookTrail trail;
+	std::vector<int>& order = trail.order;
+	bool& enabledAtBefore = trail.enabledAtBefore;
+	uint32& cr2AtAfter = trail.cr2AtAfter;
+	ResultStatus& probeAtAfter = trail.probeAtAfter;
 
-	adapter.beforePeripheryDeinitialization = [&order, &enabledAtBefore]() -> ResultStatus {
-		order.push_back(1);
-		enabledAtBefore = (regs.CR2 & ADC_CR2_ADON) != 0;
+	adapter.beforePeripheryDeinitialization = [&trail]() -> ResultStatus {
+		trail.order.push_back(1);
+		trail.enabledAtBefore = (regs.CR2 & ADC_CR2_ADON) != 0;
 		return ResultStatus::ok;
 	};
-	adapter.afterPeripheryDeinitialization = [&order, &cr2AtAfter, &probeAtAfter, &adapter]() -> ResultStatus {
-		order.push_back(3);
-		cr2AtAfter = regs.CR2;
-		probeAtAfter = adapter.Calibration();
+	adapter.afterPeripheryDeinitialization = [&trail, &adapter]() -> ResultStatus {
+		trail.order.push_back(3);
+		trail.cr2AtAfter = regs.CR2;
+		trail.probeAtAfter = adapter.Calibration();
 		return ResultStatus::ok;
 	};
 

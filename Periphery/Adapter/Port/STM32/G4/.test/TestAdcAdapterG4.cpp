@@ -178,15 +178,23 @@ void TestInjectedInterruptReportsEndAndLeavesRegularDataAlone() {
 	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 	regs.DR = 0xDEAD;
 	regs.JDR[0] = 0x0123;
-	int calls = 0;
-	uint16 seen = 0;
-	uint8 seenChannel = 0xFF;
-	ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
-	adapter.SetOnInterrupt([&](ADCAdapterG4::Irq irqType, uint8 channel) {
-		calls++;
-		seenIrq = irqType;
-		seenChannel = channel;
-		seen = adapter.ReadInjected(1).Value();
+	// The callback writes into one trail, and captures it with the adapter by reference: a Callback::Function holds two pointers' worth of state.
+	struct InterruptTrail {
+		int calls = 0;
+		uint16 seen = 0;
+		uint8 seenChannel = 0xFF;
+		ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
+	};
+	InterruptTrail trail;
+	int& calls = trail.calls;
+	uint16& seen = trail.seen;
+	uint8& seenChannel = trail.seenChannel;
+	ADCAdapterG4::Irq& seenIrq = trail.seenIrq;
+	adapter.SetOnInterrupt([&trail, &adapter](ADCAdapterG4::Irq irqType, uint8 channel) {
+		trail.calls++;
+		trail.seenIrq = irqType;
+		trail.seenChannel = channel;
+		trail.seen = adapter.ReadInjected(1).Value();
 	});
 
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
@@ -428,13 +436,20 @@ void TestWatchdogInterruptReportsNumber() {
 	parameters.high = 0xFF;
 	EXPECT(adapter.SetWatchdog(parameters) == ResultStatus::ok);
 
-	int calls = 0;
-	uint8 seenChannel = 0xFF;
-	ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
-	adapter.SetOnInterrupt([&](ADCAdapterG4::Irq irqType, uint8 channel) {
-		calls++;
-		seenIrq = irqType;
-		seenChannel = channel;
+	// The callback writes into one trail, which it captures by reference: a Callback::Function holds two pointers' worth of state.
+	struct InterruptTrail {
+		int calls = 0;
+		uint8 seenChannel = 0xFF;
+		ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
+	};
+	InterruptTrail trail;
+	int& calls = trail.calls;
+	uint8& seenChannel = trail.seenChannel;
+	ADCAdapterG4::Irq& seenIrq = trail.seenIrq;
+	adapter.SetOnInterrupt([&trail](ADCAdapterG4::Irq irqType, uint8 channel) {
+		trail.calls++;
+		trail.seenIrq = irqType;
+		trail.seenChannel = channel;
 	});
 
 	regs.ISR |= ADC_ISR_AWD3;
@@ -514,13 +529,20 @@ void TestSamplingInterruptReportsSampling() {
 	ResetCase();
 	ADCAdapterG4 adapter(&regs);
 	EXPECT(adapter.SetSamplingEvent(true) == ResultStatus::ok);
-	int calls = 0;
-	ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
-	uint8 seenChannel = 0xFF;
-	adapter.SetOnInterrupt([&](ADCAdapterG4::Irq irqType, uint8 channel) {
-		calls++;
-		seenIrq = irqType;
-		seenChannel = channel;
+	// The callback writes into one trail, which it captures by reference: a Callback::Function holds two pointers' worth of state.
+	struct InterruptTrail {
+		int calls = 0;
+		ADCAdapterG4::Irq seenIrq = ADCAdapterG4::Irq::Conversion;
+		uint8 seenChannel = 0xFF;
+	};
+	InterruptTrail trail;
+	int& calls = trail.calls;
+	ADCAdapterG4::Irq& seenIrq = trail.seenIrq;
+	uint8& seenChannel = trail.seenChannel;
+	adapter.SetOnInterrupt([&trail](ADCAdapterG4::Irq irqType, uint8 channel) {
+		trail.calls++;
+		trail.seenIrq = irqType;
+		trail.seenChannel = channel;
 	});
 
 	regs.ISR |= ADC_ISR_EOSMP;

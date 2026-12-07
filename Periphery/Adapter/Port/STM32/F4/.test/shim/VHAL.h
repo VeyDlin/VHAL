@@ -7,4 +7,4 @@
 #include <functional>
 
 
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;

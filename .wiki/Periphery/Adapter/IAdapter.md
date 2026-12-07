@@ -46,10 +46,12 @@ Some adapters turn off less than the whole block, or nothing. Each adapter's pag
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `beforePeripheryInitialization` | `std::function<ResultStatus()>` | Called before hardware registers are configured. Use this to enable clocks, configure GPIO alternate functions, and set up NVIC interrupts |
-| `afterPeripheryInitialization` | `std::function<ResultStatus()>` | Called after hardware initialization completes. Use this for post-init configuration |
-| `beforePeripheryDeinitialization` | `std::function<ResultStatus()>` | Called before the port turns the peripheral off. A non-`ok` status stops the call |
-| `afterPeripheryDeinitialization` | `std::function<ResultStatus()>` | Called after the peripheral is off. Use it to turn off the clock, pins and NVIC lines the BSP enabled, as ST HAL's `HAL_xxx_MspDeInit` does |
+| `beforePeripheryInitialization` | `Callback::Function<ResultStatus()>` | Called before hardware registers are configured. Use this to enable clocks, configure GPIO alternate functions, and set up NVIC interrupts |
+| `afterPeripheryInitialization` | `Callback::Function<ResultStatus()>` | Called after hardware initialization completes. Use this for post-init configuration |
+| `beforePeripheryDeinitialization` | `Callback::Function<ResultStatus()>` | Called before the port turns the peripheral off. A non-`ok` status stops the call |
+| `afterPeripheryDeinitialization` | `Callback::Function<ResultStatus()>` | Called after the peripheral is off. Use it to turn off the clock, pins and NVIC lines the BSP enabled, as ST HAL's `HAL_xxx_MspDeInit` does |
+
+Every callback in the adapters is a `Callback::Function`, with the default capacity. A stored lambda holds at most two pointers' worth of trivially copyable state: a captureless lambda, `this`, or up to two pointers or references. A larger capture, or one that owns a resource (a `std::string`, a `std::vector`, a `std::shared_ptr`), is refused at compile time; capture a pointer to the object instead. An empty callback is `nullptr`, and calling an empty `Callback::Function` traps, so the adapter checks a callback before it calls it.
 
 ## Changing a callback while its interrupt may run
 
@@ -57,12 +59,11 @@ A callback that an interrupt can call has a setter named `Set` plus the field na
 
 Use the setter to replace a callback while its interrupt may run:
 
-- The setter holds interrupts off for one move of the new callable into the field. The field is written only inside that section.
-- The replaced callable is destroyed after the section is left, so its destructor does not run with interrupts off.
+- The setter holds interrupts off for one copy of the new `Callback::Function` into the field, a plain copy of a few words. The field is written only inside that section.
+- Nothing is destroyed. A `Callback::Function` is trivially destructible, so the replaced callback is only overwritten, and no destructor runs inside the section or after it.
 - A plain assignment to the field is safe only while the interrupt cannot fire, for example before the interrupt is enabled.
-- Do not replace a callback from an interrupt of higher priority than the one that calls it. The replaced callable may be running in the lower-priority handler, and destroying it there is not safe.
-- Call a setter from thread context, not from an interrupt. The replaced callable is destroyed in the caller's context, after the section is left, so a heap-backed callable is freed there.
-- A callback must not replace itself. A handler that calls its own setter, for example `SetOnTransferComplete(nullptr)` to disarm itself, destroys the closure it is still running in. Set a flag in the handler instead, and clear the callback from thread context.
+- Do not replace a callback from an interrupt of higher priority than the one that calls it. The new copy overwrites the bytes of the callable that the lower-priority handler may be running, and that handler reads its captures from those bytes.
+- A callback must not replace itself with another callable. A handler that calls its own setter with a new callable overwrites the closure it is still running in. Set a flag in the handler instead, and change the callback from a context where the handler cannot run.
 - A setter may be called inside a critical section that is already open. The sections nest.
 - On ESP32 the section masks interrupts on the calling core only. A callback whose interrupt runs on the other core may be swapped only while that interrupt cannot fire, or from the core that installed the driver.
 

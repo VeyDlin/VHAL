@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/BLEAdapter.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstring>
@@ -34,7 +35,7 @@ protected:
 	ble_gatt_chr_def characteristicDefs[maxCharacteristics + maxServices] = {};
 	ble_uuid_any_t uuids[maxServices + maxCharacteristics] = {};
 	uint8 ownAddressType = BLE_OWN_ADDR_PUBLIC;
-	std::function<void(const ScanResult& result)> scanCallback;
+	Callback::Function<void(const ScanResult& result)> scanCallback;
 
 
 private:
@@ -332,7 +333,7 @@ public:
 
 
 	// Scanning uses the own address type of the started radio. Only one scan runs at a time.
-	ResultStatus StartScan(const ScanConfig& config, const std::function<void(const ScanResult& result)>& onResult) override {
+	ResultStatus StartScan(const ScanConfig& config, Callback::Function<void(const ScanResult& result)> onResult) override {
 		if (peripheryState == PeripheryState::deinitialized || !started) {
 			return ResultStatus::noInit;
 		}

@@ -125,14 +125,21 @@ void TestHooksRunInOrder() {
 	ResetRegisters();
 	GPIOAdapter001 gpio(CMSDK_GPIO, 3);
 	VHAL_CHECK(gpio.SetParameters({ GPIOAdapter001::Mode::Output }) == ResultStatus::ok);
-	int step = 0;
-	int beforeStep = 0;
-	int afterStep = 0;
-	uint32 outputAtAfter = testedPin;
-	gpio.beforePeripheryDeinitialization = [&]() -> ResultStatus { beforeStep = ++step; return ResultStatus::ok; };
-	gpio.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		afterStep = ++step;
-		outputAtAfter = simGpio.OE & testedPin;
+	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
+	struct HookTrail {
+		int step = 0;
+		int beforeStep = 0;
+		int afterStep = 0;
+		uint32 outputAtAfter = testedPin;
+	};
+	HookTrail trail;
+	int& beforeStep = trail.beforeStep;
+	int& afterStep = trail.afterStep;
+	uint32& outputAtAfter = trail.outputAtAfter;
+	gpio.beforePeripheryDeinitialization = [&trail]() -> ResultStatus { trail.beforeStep = ++trail.step; return ResultStatus::ok; };
+	gpio.afterPeripheryDeinitialization = [&trail]() -> ResultStatus {
+		trail.afterStep = ++trail.step;
+		trail.outputAtAfter = simGpio.OE & testedPin;
 		return ResultStatus::ok;
 	};
 

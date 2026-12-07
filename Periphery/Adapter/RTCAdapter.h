@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_RTC_ADAPTER
 
@@ -65,8 +66,8 @@ public:
 		int32 calibrationPpb = 0;
 	};
 
-	std::function<void(uint8 alarmIndex)> onAlarm;
-	std::function<void()> onWakeup;
+	Callback::Function<void(uint8 alarmIndex)> onAlarm;
+	Callback::Function<void()> onWakeup;
 
 
 protected:
@@ -84,21 +85,17 @@ public:
 
 
 	// Replaces onAlarm while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnAlarm(std::function<void(uint8 alarmIndex)> handler) {
-		std::function<void(uint8 alarmIndex)> old;
+	void SetOnAlarm(Callback::Function<void(uint8 alarmIndex)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onAlarm);
-		onAlarm = std::move(handler);
+		onAlarm = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onWakeup while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnWakeup(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnWakeup(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onWakeup);
-		onWakeup = std::move(handler);
+		onWakeup = handler;
 		System::CriticalSection(false);
 	}
 

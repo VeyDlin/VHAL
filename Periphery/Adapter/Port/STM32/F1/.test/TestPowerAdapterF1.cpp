@@ -242,15 +242,22 @@ void TestVoltageInterruptReportsFallAndRise() {
 	ResetWithClock();
 
 	PowerAdapterF1 power(PWR);
-	int lowCount = 0;
-	int highCount = 0;
-	bool lastLow = false;
-	power.onVoltageChange = [&lowCount, &highCount, &lastLow](bool low) {
-		lastLow = low;
+	// The three counters are one object, so the callback captures one pointer: a Callback::Function holds two.
+	struct VoltageLog {
+		int lowCount = 0;
+		int highCount = 0;
+		bool lastLow = false;
+	};
+	VoltageLog log;
+	int& lowCount = log.lowCount;
+	int& highCount = log.highCount;
+	bool& lastLow = log.lastLow;
+	power.onVoltageChange = [&log](bool low) {
+		log.lastLow = low;
 		if (low) {
-			lowCount++;
+			log.lowCount++;
 		} else {
-			highCount++;
+			log.highCount++;
 		}
 	};
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/I2CAdapter.h>
+#include <Utilities/Callback/Function.h>
 
 
 template<
@@ -7,7 +8,7 @@ template<
 >
 class I2CMutexAdapter: public AdapterClass {
 public:
-	std::function<void(bool lock)> onMutex;
+	Callback::Function<void(bool lock)> onMutex;
 
 public:
 	I2CMutexAdapter() { }

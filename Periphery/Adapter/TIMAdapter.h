@@ -1,5 +1,6 @@
 #pragma once
 #include "IAdapter.h"
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_TIM_ADAPTER
 
@@ -145,13 +146,13 @@ protected:
 
 
 public:
-	std::function<void(uint8 channel)> onInputCaptureEvent;
-	std::function<void(uint8 channel)> onOutputCompareEvent;
-	std::function<void()> onUpdateEvent;
-	std::function<void()> onBreakInputEvent;
-	std::function<void()> onBreak2InputEvent;
-	std::function<void()> onTriggerDetectionEvent;
-	std::function<void()> onCommutationEvent;
+	Callback::Function<void(uint8 channel)> onInputCaptureEvent;
+	Callback::Function<void(uint8 channel)> onOutputCompareEvent;
+	Callback::Function<void()> onUpdateEvent;
+	Callback::Function<void()> onBreakInputEvent;
+	Callback::Function<void()> onBreak2InputEvent;
+	Callback::Function<void()> onTriggerDetectionEvent;
+	Callback::Function<void()> onCommutationEvent;
 
 
 public:
@@ -160,71 +161,57 @@ public:
 
 
 	// Replaces onInputCaptureEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnInputCaptureEvent(std::function<void(uint8 channel)> handler) {
-		std::function<void(uint8 channel)> old;
+	void SetOnInputCaptureEvent(Callback::Function<void(uint8 channel)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onInputCaptureEvent);
-		onInputCaptureEvent = std::move(handler);
+		onInputCaptureEvent = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onOutputCompareEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnOutputCompareEvent(std::function<void(uint8 channel)> handler) {
-		std::function<void(uint8 channel)> old;
+	void SetOnOutputCompareEvent(Callback::Function<void(uint8 channel)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onOutputCompareEvent);
-		onOutputCompareEvent = std::move(handler);
+		onOutputCompareEvent = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onUpdateEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnUpdateEvent(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnUpdateEvent(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onUpdateEvent);
-		onUpdateEvent = std::move(handler);
+		onUpdateEvent = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onBreakInputEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnBreakInputEvent(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnBreakInputEvent(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onBreakInputEvent);
-		onBreakInputEvent = std::move(handler);
+		onBreakInputEvent = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onBreak2InputEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnBreak2InputEvent(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnBreak2InputEvent(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onBreak2InputEvent);
-		onBreak2InputEvent = std::move(handler);
+		onBreak2InputEvent = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onTriggerDetectionEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnTriggerDetectionEvent(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnTriggerDetectionEvent(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onTriggerDetectionEvent);
-		onTriggerDetectionEvent = std::move(handler);
+		onTriggerDetectionEvent = handler;
 		System::CriticalSection(false);
 	}
 
 
 	// Replaces onCommutationEvent while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnCommutationEvent(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnCommutationEvent(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onCommutationEvent);
-		onCommutationEvent = std::move(handler);
+		onCommutationEvent = handler;
 		System::CriticalSection(false);
 	}
 

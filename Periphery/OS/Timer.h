@@ -1,7 +1,7 @@
 #pragma once
 #include "Thread.h"
 #include "RTOS.h"
-#include <functional>
+#include <Utilities/Callback/Function.h>
 #include <chrono>
 
 
@@ -94,7 +94,7 @@ namespace OS {
 	template<class baseClass>
 	class ITimerHandle: public baseClass {
 	public:
-		std::function<void()> onTick;
+		Callback::Function<void()> onTick;
 
 		virtual void Execute() override {
 			if(onTick) {
