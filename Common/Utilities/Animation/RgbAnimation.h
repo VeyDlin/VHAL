@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Data/Colors/Colors.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include "Animation.h"
@@ -8,9 +9,9 @@
 template<RealType T = float, typename AnimationType = Animation<T>>
 class RgbAnimation {
 public:
-	std::function<void(Colors::FRgb)> onUpdateValue;
-	std::function<void(Colors::FRgb)> onStart;
-	std::function<void(Colors::FRgb)> onStop;
+	Callback::Function<void(Colors::FRgb)> onUpdateValue;
+	Callback::Function<void(Colors::FRgb)> onStart;
+	Callback::Function<void(Colors::FRgb)> onStop;
 
 
 private:
@@ -85,7 +86,7 @@ public:
 		progress.SetEasing(type);
 	}
 
-	void SetEasing(std::function<T(T)> fn) {
+	void SetEasing(Callback::Function<T(T)> fn) {
 		progress.SetEasing(fn);
 	}
 
