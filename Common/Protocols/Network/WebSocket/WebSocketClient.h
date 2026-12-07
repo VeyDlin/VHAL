@@ -492,7 +492,7 @@ private:
 			last--;
 		}
 
-		return text.substr(first, last - first);
+		return std::string_view(text.data() + first, last - first);
 	}
 
 
@@ -500,7 +500,7 @@ private:
 	static bool ContainsToken(std::string_view list, std::string_view token) {
 		while (true) {
 			size_t comma = list.find(',');
-			std::string_view item = Trim(list.substr(0, comma));
+			std::string_view item = Trim(std::string_view(list.data(), std::min(comma, list.size())));
 			if (EqualsIgnoreCase(item, token)) {
 				return true;
 			}
@@ -569,12 +569,14 @@ private:
 			return false;
 		}
 
-		std::string_view line = block.substr(0, lineEnd);
+		std::string_view line(block.data(), lineEnd);
 		block.remove_prefix(lineEnd + 2);
 
+		// A line without a colon gives the whole line as both name and value, as substr did
 		size_t colon = line.find(':');
-		name = Trim(line.substr(0, colon));
-		value = Trim(line.substr(colon + 1));
+		size_t valueStart = std::min(colon + 1, line.size());
+		name = Trim(std::string_view(line.data(), std::min(colon, line.size())));
+		value = Trim(std::string_view(line.data() + valueStart, line.size() - valueStart));
 		return true;
 	}
 
@@ -588,7 +590,7 @@ private:
 				return false;
 			}
 
-			std::string_view line = rest.substr(0, lineEnd);
+			std::string_view line(rest.data(), lineEnd);
 			if (line.empty() || line.find(':') == std::string_view::npos || line[0] == ' ' || line[0] == '\t') {
 				return false;
 			}
@@ -657,10 +659,10 @@ private:
 		}
 
 		std::string_view text(url);
-		if (text.size() >= 6 && EqualsIgnoreCase(text.substr(0, 6), "wss://")) {
+		if (text.size() >= 6 && EqualsIgnoreCase(std::string_view(text.data(), 6), "wss://")) {
 			secure = true;
 			text.remove_prefix(6);
-		} else if (text.size() >= 5 && EqualsIgnoreCase(text.substr(0, 5), "ws://")) {
+		} else if (text.size() >= 5 && EqualsIgnoreCase(std::string_view(text.data(), 5), "ws://")) {
 			secure = false;
 			text.remove_prefix(5);
 		} else {
@@ -673,8 +675,8 @@ private:
 		}
 
 		size_t pathStart = text.find_first_of("/?");
-		std::string_view authority = (pathStart == std::string_view::npos) ? text : text.substr(0, pathStart);
-		std::string_view remainder = (pathStart == std::string_view::npos) ? std::string_view() : text.substr(pathStart);
+		std::string_view authority = (pathStart == std::string_view::npos) ? text : std::string_view(text.data(), pathStart);
+		std::string_view remainder = (pathStart == std::string_view::npos) ? std::string_view() : std::string_view(text.data() + pathStart, text.size() - pathStart);
 
 		if (authority.empty()) {
 			return ResultStatus::invalidParameter;
@@ -692,9 +694,9 @@ private:
 		std::string_view hostPart = authority;
 		size_t colon = authority.find(':');
 		if (colon != std::string_view::npos) {
-			hostPart = authority.substr(0, colon);
+			hostPart = std::string_view(authority.data(), colon);
 			uint64 parsed = 0;
-			if (!ParseDecimal(authority.substr(colon + 1), parsed) || parsed == 0 || parsed > 65535) {
+			if (!ParseDecimal(std::string_view(authority.data() + colon + 1, authority.size() - colon - 1), parsed) || parsed == 0 || parsed > 65535) {
 				return ResultStatus::invalidParameter;
 			}
 
@@ -783,20 +785,25 @@ private:
 
 		std::string_view response(reinterpret_cast<const char*>(rxBuffer.data()), headerEnd + 4);
 		size_t statusLineEnd = response.find("\r\n");
-		std::string_view statusLine = response.substr(0, statusLineEnd);
-		if (statusLine.size() < 12 || statusLine.substr(0, 9) != "HTTP/1.1 ") {
+		// The head ends with CRLF CRLF at headerEnd, so the first CRLF is at or before it; anything else is a bad response
+		if (statusLineEnd == std::string_view::npos || statusLineEnd > headerEnd) {
+			return ResultStatus::invalidData;
+		}
+
+		std::string_view statusLine(response.data(), statusLineEnd);
+		if (statusLine.size() < 12 || !statusLine.starts_with("HTTP/1.1 ")) {
 			return ResultStatus::invalidData;
 		}
 
 		uint64 code = 0;
 		bool codeEndsWell = statusLine.size() == 12 || statusLine[12] == ' ';
-		if (!ParseDecimal(statusLine.substr(9, 3), code) || !codeEndsWell) {
+		if (!ParseDecimal(std::string_view(statusLine.data() + 9, 3), code) || !codeEndsWell) {
 			return ResultStatus::invalidData;
 		}
 
 		handshakeStatus = static_cast<uint16>(code);
 
-		std::string_view headerBlock = response.substr(statusLineEnd + 2, headerEnd + 2 - (statusLineEnd + 2));
+		std::string_view headerBlock(response.data() + statusLineEnd + 2, headerEnd + 2 - (statusLineEnd + 2));
 		if (!HeaderBlockWellFormed(headerBlock)) {
 			return ResultStatus::invalidData;
 		}

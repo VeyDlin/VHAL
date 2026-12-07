@@ -1384,13 +1384,13 @@ private:
 
 		uint16 number = 0;
 
-		if (!ParseDecimal(text.substr(0, split), 3, number) || (number != 3 && number != 4)) {
+		if (!ParseDecimal(std::string_view(text.data(), split), 3, number) || (number != 3 && number != 4)) {
 			Fail();
 			return;
 		}
 
 		uint8& slot = number == 3 ? registerS3 : registerS4;
-		std::string_view rest = text.substr(split);
+		std::string_view rest(text.data() + split, text.size() - split);
 
 		if (rest == "?") {
 			WriteBreak();
@@ -1402,7 +1402,7 @@ private:
 
 		uint16 value = 0;
 
-		if (rest.size() < 2 || rest[0] != '=' || !ParseDecimal(rest.substr(1), 3, value) || value > 127) {
+		if (rest.size() < 2 || rest[0] != '=' || !ParseDecimal(std::string_view(rest.data() + 1, rest.size() - 1), 3, value) || value > 127) {
 			Fail();
 			return;
 		}
@@ -1429,7 +1429,7 @@ private:
 
 		uint16 value = 0;
 
-		if (text.size() >= 2 && text[0] == '=' && ParseDecimal(text.substr(1), 1, value) && value <= 2) {
+		if (text.size() >= 2 && text[0] == '=' && ParseDecimal(std::string_view(text.data() + 1, text.size() - 1), 1, value) && value <= 2) {
 			cmeMode = static_cast<AtCmeMode>(value);
 			return;
 		}

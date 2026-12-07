@@ -1711,7 +1711,7 @@ private:
 		std::size_t prefix = 0;
 
 		if (MatchUrc(text, urc, prefix)) {
-			HandleUrc(urc, text.substr(prefix), overflow);
+			HandleUrc(urc, std::string_view(text.data() + prefix, text.size() - prefix), overflow);
 			return;
 		}
 
@@ -1936,7 +1936,8 @@ private:
 			return false;
 		}
 
-		std::string_view value = text.substr(InfoValueStart(head.command, text, prefix));
+		std::size_t valueStart = InfoValueStart(head.command, text, prefix);
+		std::string_view value(text.data() + valueStart, text.size() - valueStart);
 
 		switch (head.kind) {
 			case ReplyKind::single:
@@ -2006,7 +2007,7 @@ private:
 		}
 
 		if (text.starts_with("+CME ERROR:")) {
-			status = CmeStatus(text.substr(11));
+			status = CmeStatus(std::string_view(text.data() + 11, text.size() - 11));
 			return true;
 		}
 
@@ -2116,7 +2117,7 @@ private:
 				return;
 			}
 
-			std::string_view fields = rest.empty() ? std::string_view{} : rest.substr(1);
+			std::string_view fields = rest.empty() ? std::string_view{} : std::string_view(rest.data() + 1, rest.size() - 1);
 			std::array<std::string_view, count> parts{};
 
 			if (SplitFields(fields, parts) > count) {
@@ -2172,7 +2173,7 @@ private:
 			}
 
 			if (found < Count) {
-				parts[found] = text.substr(start, position - start);
+				parts[found] = std::string_view(text.data() + start, position - start);
 			}
 
 			found++;
@@ -2276,7 +2277,7 @@ private:
 		}
 
 		if (text.starts_with("+CME ERROR:")) {
-			status = CmeStatus(text.substr(11));
+			status = CmeStatus(std::string_view(text.data() + 11, text.size() - 11));
 			return true;
 		}
 
@@ -2403,7 +2404,7 @@ private:
 		uint32 length = 0;
 
 		VisitIndexed<Set::UrcCount>(urc, [&]<std::size_t U>(std::integral_constant<std::size_t, U>) {
-			started = BeginData<U>(text.substr(prefix), length);
+			started = BeginData<U>(std::string_view(text.data() + prefix, text.size() - prefix), length);
 		});
 
 		if (!started) {
@@ -2462,7 +2463,7 @@ private:
 
 		std::array<std::string_view, count> parts{};
 
-		if (SplitFields(rest.substr(1), parts) != count) {
+		if (SplitFields(std::string_view(rest.data() + 1, rest.size() - 1), parts) != count) {
 			return false;
 		}
 
@@ -2524,7 +2525,12 @@ private:
 			typename AtStoredOf<Arguments>::Type values{};
 			std::string_view header(line.data(), lineLength);
 
-			if (!ReadUrcValues<U>(header.substr(Set::urcNames[U].size()), values)) {
+			// The header starts with the URC name, which StartData matched; a shorter header is not a header of this URC
+			if (header.size() < Set::urcNames[U].size()) {
+				return;
+			}
+
+			if (!ReadUrcValues<U>(std::string_view(header.data() + Set::urcNames[U].size(), header.size() - Set::urcNames[U].size()), values)) {
 				return;
 			}
 

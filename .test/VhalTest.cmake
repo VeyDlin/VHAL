@@ -19,9 +19,10 @@
 #     the stem: the header is the only include of a translation unit, which must pass -fsyntax-only with -std=c++23 -Wall -Wextra
 #     -Werror and the OPTIONS flags. The header is included by its path under the first include root that holds it, and by quoted
 #     absolute path when no root holds it. The headers are paths relative to the module folder or absolute.
-# vhal_size(<script.cmake>)
+# vhal_size(<script.cmake> [FORBID symbols...])
 #     runs a size measurement with the ARM compiler (VHAL_ARM_CXX). The test is skipped when that compiler is absent or older
-#     than GCC 14, or the size tool is absent.
+#     than GCC 14, or the size tool is absent. FORBID lists the symbols that no linked image of the script may hold (exact names,
+#     or a text followed by * for every symbol that contains it); the test fails when an image holds one.
 # vhal_check(<script.cmake> [ARGS args])
 #     runs a scripted check with cmake -P. The arguments follow the -- on the command line, and the script reads them from
 #     CMAKE_ARGV, the last one being the last argument. The script gets the nm tool of the ARM objects as VHAL_ARM_NM.
@@ -207,8 +208,12 @@ endfunction()
 
 
 # One size measurement. The script is run with the ARM compiler, the size tool, the repository root and a work folder; it prints
-# its table, and it prints the VHAL_SKIP marker instead when the toolchain is absent.
+# its table, and it prints the VHAL_SKIP marker instead when the toolchain is absent. FORBID names the symbols that no image of the
+# script may link: an exact demangled name, or a text followed by * that any symbol containing the text matches (for example abort
+# and __throw_*). The test fails when an image links one of them.
 function(vhal_size script)
+  cmake_parse_arguments(PARSE_ARGV 1 vhalArg "" "" "FORBID")
+
   cmake_path(ABSOLUTE_PATH script BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE scriptPath)
   get_filename_component(stem "${scriptPath}" NAME_WE)
   set(testName "${VHAL_MODULE_LABEL}.size.${stem}")
@@ -218,8 +223,10 @@ function(vhal_size script)
     COMMAND "${CMAKE_COMMAND}"
       "-DVHAL_ARM_CXX=${VHAL_ARM_CXX}"
       "-DVHAL_ARM_SIZE=${VHAL_ARM_SIZE}"
+      "-DVHAL_ARM_NM=${VHAL_ARM_NM}"
       "-DVHAL_ROOT=${VHAL_ROOT}"
       "-DVHAL_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/size-${stem}"
+      "-DVHAL_SIZE_FORBID=${vhalArg_FORBID}"
       -P "${scriptPath}")
   set_tests_properties("${testName}" PROPERTIES LABELS "${VHAL_MODULE_LABEL};size" SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
 endfunction()

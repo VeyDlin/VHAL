@@ -261,7 +261,7 @@ private:
     template <typename T>
     static size_t IntegerStopPosition(std::string_view text, IntegerOptions<T> options, size_t acceptedEnd) {
         for (size_t length = acceptedEnd; length > 0; --length) {
-            if (ParseInteger<T>(text.substr(0, length), options).IsOk()) {
+            if (ParseInteger<T>(std::string_view(text.data(), std::min(length, text.size())), options).IsOk()) {
                 return length;
             }
         }
@@ -287,7 +287,7 @@ private:
             return ok ? acceptedEnd : bodyStart;
         }
 
-        if (!ok || text.substr(0, acceptedEnd).find_first_of("eE") != std::string_view::npos) {
+        if (!ok || std::string_view(text.data(), std::min(acceptedEnd, text.size())).find_first_of("eE") != std::string_view::npos) {
             return acceptedEnd;
         }
 

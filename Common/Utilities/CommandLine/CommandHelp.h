@@ -47,6 +47,10 @@
 
 // The next word of text from position, or an empty view when the text has no more words.
 inline std::string_view CommandHelpWord(std::string_view text, std::size_t& position) {
+	if (position > text.size()) {
+		return std::string_view();
+	}
+
 	while (position < text.size() && text[position] == ' ') {
 		position++;
 	}
@@ -57,7 +61,7 @@ inline std::string_view CommandHelpWord(std::string_view text, std::size_t& posi
 		position++;
 	}
 
-	return text.substr(start, position - start);
+	return std::string_view(text.data() + start, position - start);
 }
 
 
