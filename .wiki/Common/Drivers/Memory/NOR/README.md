@@ -148,8 +148,8 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 | `SpiNor<Address3>` on the plain bus | 3284 | 0 | 3488 | 0 |
 | `SpiNor<Address3>` with the 512 B block adapter | 4168 | 4212 | 4480 | 4212 |
 | `SpiNor<Address3>` with the 4096 B block adapter | 4176 | 4212 | 4488 | 4212 |
-| `MscFunction<512>` over the 512 B block adapter | 4416 | 1136 | 4688 | 1136 |
-| `MscFunction<4096>` over the 4096 B block adapter | 4408 | 4720 | 4688 | 4720 |
+| `MscFunction<512>` over the 512 B block adapter | 4176 | 736 | 4444 | 736 |
+| `MscFunction<4096>` over the 4096 B block adapter | 4184 | 4320 | 4444 | 4320 |
 | `SpiNor<Address3>` and `SpiNor<Address4>` | 5056 | 0 | 5168 | 0 |
 | One read through `SpiFlashBus`, over the same read with the adapter's calls | 372 | 0 | 380 | 0 |
 
