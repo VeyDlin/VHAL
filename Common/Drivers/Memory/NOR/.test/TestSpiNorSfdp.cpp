@@ -73,7 +73,9 @@ void TestDiscoverBuildsPart() {
 	SFDP_EQ(part.jedecId[0], 0x01);
 	SFDP_EQ(part.jedecId[1], 0x60);
 	SFDP_EQ(part.jedecId[2], 0x18);
-	SFDP_EQ(part.alternateJedecId == std::array<uint8, 3>{}, 1);
+	SFDP_EQ(part.alternateJedecId[0], 0);
+	SFDP_EQ(part.alternateJedecId[1], 0);
+	SFDP_EQ(part.alternateJedecId[2], 0);
 	SFDP_EQ(part.capacity, 16u * 1024u * 1024u);
 	SFDP_EQ(part.dieCount, 1);
 	SFDP_EQ(part.pageBytes, 256);
@@ -170,11 +172,11 @@ void TestNoBfptHeaderRefused() {
 }
 
 
-// The density is DWORD 2 (bytes 04h to 07h, page 142). Byte 07h is 07h for 128 Mb. It is changed to 0Fh, the source's own 256 Mb value
-// (0FFFFFFFh, page 142): 32 MiB, above the 3-byte policy's 16 MiB. notSupported.
+// The density is DWORD 2 of the basic table (bytes 04h to 07h, page 142), at 0304h to 0307h. Byte 07h (0307h) is 07h for 128 Mb. It is
+// changed to 0Fh, the source's own 256 Mb value (0FFFFFFFh, page 142): 32 MiB, above the 3-byte policy's 16 MiB. notSupported.
 void TestAboveSixteenMbRefused() {
 	std::vector<uint8> space = S25Fl128lSfdpSpace();
-	space[0x07] = 0x0F;
+	space[0x307] = 0x0F;
 
 	SpiNorChip part;
 	SFDP_EQ(DiscoverSpace(space, part), ResultStatus::notSupported);
@@ -182,11 +184,11 @@ void TestAboveSixteenMbRefused() {
 }
 
 
-// Byte 07h is changed from 07h to 80h, so DWORD 2 bit 31 is set. The source prints the density as zero-based bits in DWORD 2 and no
-// encoding that uses bit 31 (page 142), so the driver cannot read the density and refuses the table: notSupported.
+// The table's byte 07h (0307h) is changed from 07h to 80h, so DWORD 2 bit 31 is set. The source prints the density as zero-based bits in
+// DWORD 2 and no encoding that uses bit 31 (page 142), so the driver cannot read the density and refuses the table: notSupported.
 void TestDensityBitThirtyOneRefused() {
 	std::vector<uint8> space = S25Fl128lSfdpSpace();
-	space[0x07] = 0x80;
+	space[0x307] = 0x80;
 
 	SpiNorChip part;
 	SFDP_EQ(DiscoverSpace(space, part), ResultStatus::notSupported);
@@ -194,11 +196,11 @@ void TestDensityBitThirtyOneRefused() {
 }
 
 
-// The 4 KB erase instruction is byte 01h (bits 15:8 of DWORD 1, page 142), 20h. It is changed to 52h, so the uniform 4 KB erase has no
-// opcode 20h and the driver's erase would not match the table: notSupported.
+// The 4 KB erase instruction is the table's byte 01h (0301h, bits 15:8 of DWORD 1, page 142), 20h. It is changed to 52h, so the
+// uniform 4 KB erase has no opcode 20h and the driver's erase would not match the table: notSupported.
 void TestNoUniform4KbEraseRefused() {
 	std::vector<uint8> space = S25Fl128lSfdpSpace();
-	space[0x01] = 0x52;
+	space[0x301] = 0x52;
 
 	SpiNorChip part;
 	SFDP_EQ(DiscoverSpace(space, part), ResultStatus::notSupported);
@@ -206,12 +208,12 @@ void TestNoUniform4KbEraseRefused() {
 }
 
 
-// The address bytes are DWORD 1 bits 18:17 (Table 51, page 142), printed as 01b (3 or 4). Byte 02h (bits 23:16) is changed from FBh to
-// FDh, which sets bit 18 and clears bit 17, so the field reads 10b. The driver decodes 01b only: notSupported. (The flash design's
-// bits 23:22 are not this field.)
+// The address bytes are DWORD 1 bits 18:17 (Table 51, page 142), printed as 01b (3 or 4). The table's byte 02h (0302h, bits 23:16) is
+// changed from FBh to FDh, which sets bit 18 and clears bit 17, so the field reads 10b. The driver decodes 01b only: notSupported.
+// (The flash design's bits 23:22 are not this field.)
 void TestAddressBytesRefused() {
 	std::vector<uint8> space = S25Fl128lSfdpSpace();
-	space[0x02] = 0xFD;
+	space[0x302] = 0xFD;
 
 	SpiNorChip part;
 	SFDP_EQ(DiscoverSpace(space, part), ResultStatus::notSupported);
