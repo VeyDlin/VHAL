@@ -277,7 +277,7 @@ public:
 			if (!ScanNumber(json, end)) {
 				return false;
 			}
-			if (!ParseIntegerToken(json.substr(position, end - position), value)) {
+			if (!ParseIntegerToken(std::string_view(json.data() + position, end - position), value)) {
 				return false;
 			}
 			position = end;
@@ -291,7 +291,7 @@ public:
 			if (!ScanNumber(json, end)) {
 				return false;
 			}
-			if (!ParseIntegerToken(json.substr(position, end - position), value)) {
+			if (!ParseIntegerToken(std::string_view(json.data() + position, end - position), value)) {
 				return false;
 			}
 			position = end;
@@ -305,7 +305,7 @@ public:
 			if (!ScanNumber(json, end)) {
 				return false;
 			}
-			if (!ParseFloatToken(json.substr(position, end - position), value)) {
+			if (!ParseFloatToken(std::string_view(json.data() + position, end - position), value)) {
 				return false;
 			}
 			position = end;
@@ -315,12 +315,12 @@ public:
 
 		bool ParseBoolean(bool& value) {
 			SkipWhitespace();
-			if (json.substr(position, 4) == "true") {
+			if (Rest().starts_with("true")) {
 				value = true;
 				position += 4;
 				return true;
 			}
-			if (json.substr(position, 5) == "false") {
+			if (Rest().starts_with("false")) {
 				value = false;
 				position += 5;
 				return true;
@@ -331,7 +331,7 @@ public:
 
 		bool ParseNull() {
 			SkipWhitespace();
-			if (json.substr(position, 4) == "null") {
+			if (Rest().starts_with("null")) {
 				position += 4;
 				return true;
 			}
@@ -358,7 +358,7 @@ public:
 				return std::string_view(valueBuffer.data(), length);
 			}
 
-			return json.substr(valueStart, valueEnd - valueStart);
+			return std::string_view(json.data() + valueStart, valueEnd - valueStart);
 		}
 
 
@@ -405,6 +405,16 @@ public:
 		}
 
 
+		// The text from position to the end, or nothing when position is at or past the end
+		std::string_view Rest() const {
+			if (position >= json.size()) {
+				return std::string_view();
+			}
+
+			return std::string_view(json.data() + position, json.size() - position);
+		}
+
+
 		char PeekChar() {
 			SkipWhitespace();
 			return position < json.size() ? json[position] : '\0';
@@ -437,7 +447,7 @@ public:
 		if (!LocateKeyValue(json, key, valueStart, valueEnd)) {
 			return false;
 		}
-		return ParseIntegerToken(json.substr(valueStart, valueEnd - valueStart), value);
+		return ParseIntegerToken(std::string_view(json.data() + valueStart, valueEnd - valueStart), value);
 	}
 
 
@@ -447,7 +457,7 @@ public:
 		if (!LocateKeyValue(json, key, valueStart, valueEnd)) {
 			return false;
 		}
-		return ParseIntegerToken(json.substr(valueStart, valueEnd - valueStart), value);
+		return ParseIntegerToken(std::string_view(json.data() + valueStart, valueEnd - valueStart), value);
 	}
 
 
@@ -457,7 +467,7 @@ public:
 		if (!LocateKeyValue(json, key, valueStart, valueEnd)) {
 			return false;
 		}
-		return ParseFloatToken(json.substr(valueStart, valueEnd - valueStart), value);
+		return ParseFloatToken(std::string_view(json.data() + valueStart, valueEnd - valueStart), value);
 	}
 
 
@@ -468,7 +478,7 @@ public:
 			return false;
 		}
 
-		std::string_view token = json.substr(valueStart, valueEnd - valueStart);
+		std::string_view token = std::string_view(json.data() + valueStart, valueEnd - valueStart);
 		if (token == "true") {
 			value = true;
 			return true;
@@ -489,7 +499,7 @@ public:
 		if (!LocateKeyValue(json, key, valueStart, valueEnd)) {
 			return std::string_view{};
 		}
-		return json.substr(valueStart, valueEnd - valueStart);
+		return std::string_view(json.data() + valueStart, valueEnd - valueStart);
 	}
 
 
@@ -520,7 +530,7 @@ public:
 				return std::string_view{};
 			}
 			if (current == index) {
-				return array.substr(elementStart, pos - elementStart);
+				return std::string_view(array.data() + elementStart, pos - elementStart);
 			}
 			++current;
 
@@ -878,11 +888,11 @@ private:
 			if (!ScanNumber(text, pos)) {
 				return false;
 			}
-		} else if (text.substr(pos, 4) == "true") {
+		} else if (std::string_view(text.data() + pos, text.size() - pos).starts_with("true")) {
 			pos += 4;
-		} else if (text.substr(pos, 5) == "false") {
+		} else if (std::string_view(text.data() + pos, text.size() - pos).starts_with("false")) {
 			pos += 5;
-		} else if (text.substr(pos, 4) == "null") {
+		} else if (std::string_view(text.data() + pos, text.size() - pos).starts_with("null")) {
 			pos += 4;
 		} else {
 			return false;

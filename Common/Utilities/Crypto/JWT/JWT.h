@@ -391,9 +391,10 @@ public:
         size_t secondDot = token.find('.', firstDot + 1);
         if (secondDot == std::string_view::npos) return false;
 
-        std::string_view encodedHeader = token.substr(0, firstDot);
-        std::string_view encodedClaims = token.substr(firstDot + 1, secondDot - firstDot - 1);
-        std::string_view encodedSignature = token.substr(secondDot + 1);
+        // Both positions come from find on this token, so each slice is inside it
+        std::string_view encodedHeader(token.data(), firstDot);
+        std::string_view encodedClaims(token.data() + firstDot + 1, secondDot - firstDot - 1);
+        std::string_view encodedSignature(token.data() + secondDot + 1, token.size() - secondDot - 1);
 
         // Decode header and claims
         size_t headerLen, claimsLen;
@@ -429,7 +430,7 @@ public:
         }
 
         // Verify signature
-        std::string_view payload = token.substr(0, secondDot);
+        std::string_view payload(token.data(), secondDot);
         std::array<uint8, 32> expectedSignature{};
 
         if (header.alg == Algorithm::HS256) {
