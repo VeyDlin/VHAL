@@ -44,31 +44,70 @@
 // CFGR1 (RM0444 section 15.12.4): the software may program it only while ADEN is cleared, and the hardware ignores a write made while
 // ADEN is set. The register reads its enable from the CR of the same ADC_TypeDef, so a write through any path is dropped while the
 // ADC is enabled. Only the value is copied on a copy, and the owner links the enable again.
-struct Cfgr1Register {
+struct EnableGuardedRegister {
 	uint32 value = 0;
 	const uint32 *control = nullptr;
 
-	Cfgr1Register() = default;
+	EnableGuardedRegister() = default;
 
-	Cfgr1Register(const Cfgr1Register &other): value(other.value) { }
+	EnableGuardedRegister(const EnableGuardedRegister &other): value(other.value) { }
 
-	Cfgr1Register &operator=(const Cfgr1Register &other) {
+	EnableGuardedRegister &operator=(const EnableGuardedRegister &other) {
 		value = other.value;
 		return *this;
 	}
 
-	Cfgr1Register &operator=(uint32 newValue) {
+	EnableGuardedRegister &operator=(uint32 newValue) {
 		if (control == nullptr || (*control & ADC_CR_ADEN) == 0U) {
 			value = newValue;
 		}
 		return *this;
 	}
 
-	Cfgr1Register &operator&=(uint32 mask) {
+	EnableGuardedRegister &operator&=(uint32 mask) {
 		return *this = (value & mask);
 	}
 
-	Cfgr1Register &operator|=(uint32 bits) {
+	EnableGuardedRegister &operator|=(uint32 bits) {
+		return *this = (value | bits);
+	}
+
+	operator uint32() const {
+		return value;
+	}
+};
+
+
+// A register whose bits in guardedBits are written only while ADSTART is cleared (RM0444 section 15.12.2, the watchdog enables of IER).
+// A write to one of those bits is dropped while a regular group runs, as the hardware drops it. Other bits are written as usual.
+template<uint32 guardedBits>
+struct RunningGuardedRegister {
+	uint32 value = 0;
+	const uint32 *control = nullptr;
+
+	RunningGuardedRegister() = default;
+
+	RunningGuardedRegister(const RunningGuardedRegister &other): value(other.value) { }
+
+	RunningGuardedRegister &operator=(const RunningGuardedRegister &other) {
+		value = other.value;
+		return *this;
+	}
+
+	RunningGuardedRegister &operator=(uint32 newValue) {
+		uint32 blocked = 0U;
+		if (control != nullptr && (*control & ADC_CR_ADSTART) != 0U) {
+			blocked = guardedBits;
+		}
+		value = (newValue & ~blocked) | (value & blocked);
+		return *this;
+	}
+
+	RunningGuardedRegister &operator&=(uint32 mask) {
+		return *this = (value & mask);
+	}
+
+	RunningGuardedRegister &operator|=(uint32 bits) {
 		return *this = (value | bits);
 	}
 
@@ -81,15 +120,15 @@ struct Cfgr1Register {
 // The register fields the adapter touches. The names follow the CMSIS G0 ADC structure.
 struct ADC_TypeDef {
 	uint32 ISR = 0;
-	uint32 IER = 0;
+	RunningGuardedRegister<ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE> IER;
 	uint32 CR = 0;
-	Cfgr1Register CFGR1;
+	EnableGuardedRegister CFGR1;
 	uint32 CFGR2 = 0;
 	uint32 AWD1TR = 0;
 	uint32 AWD2TR = 0;
 	uint32 AWD3TR = 0;
-	uint32 AWD2CR = 0;
-	uint32 AWD3CR = 0;
+	EnableGuardedRegister AWD2CR;
+	EnableGuardedRegister AWD3CR;
 	uint32 DR = 0;
 
 	ADC_TypeDef() {
@@ -108,7 +147,10 @@ struct ADC_TypeDef {
 
 private:
 	void Link() {
+		IER.control = &CR;
 		CFGR1.control = &CR;
+		AWD2CR.control = &CR;
+		AWD3CR.control = &CR;
 	}
 
 	void Assign(const ADC_TypeDef &other) {
@@ -142,6 +184,11 @@ inline ADC_TypeDef simAdc1;
 // its end run out the timeout.
 inline bool simStopCompletes = true;
 inline bool simDisableCompletes = true;
+
+// Each stop, start and disable command is counted, so a test sees how many stop windows a call opened (RM0444 section 15.3.14).
+inline uint32 simRegularStops = 0;
+inline uint32 simRegularStarts = 0;
+inline uint32 simDisables = 0;
 
 
 struct LL_ADC_InitTypeDef {
@@ -271,6 +318,7 @@ inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADEN; }
 
 // ADDIS is ignored while a conversion runs (RM0444 section 15.3.4, step 1). It clears ADEN and itself once the disable completes.
 inline void LL_ADC_Disable(ADC_TypeDef *adc) {
+	simDisables++;
 	if ((adc->CR & ADC_CR_ADSTART) != 0U) {
 		return;
 	}
@@ -282,6 +330,7 @@ inline void LL_ADC_Disable(ADC_TypeDef *adc) {
 
 // ADSTP stops a running group and the hardware clears ADSTART and ADSTP once it is done (RM0444 section 15.3.14).
 inline void LL_ADC_REG_StopConversion(ADC_TypeDef *adc) {
+	simRegularStops++;
 	if ((adc->CR & ADC_CR_ADSTART) == 0U) {
 		return;
 	}
@@ -299,6 +348,7 @@ inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
 // The DMA request bits as they stood when the last regular conversion started. A test reads it to see the request of a read.
 inline uint32 simDmaModeAtStart = 0;
 inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
+	simRegularStarts++;
 	adc->CR |= ADC_CR_ADSTART;
 	simDmaModeAtStart = adc->CFGR1 & (ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG);
 }

@@ -20,42 +20,12 @@ typedef enum {
 #endif
 
 
-struct ADC_TypeDef {
-	uint32 ISR = 0;
-	uint32 IER = 0;
-	uint32 CR = 0;
-	uint32 CFGR = 0;
-	uint32 TR1 = 0;
-	uint32 TR2 = 0;
-	uint32 TR3 = 0;
-	uint32 AWD2CR = 0;
-	uint32 AWD3CR = 0;
-	uint32 JSQR = 0;
-	uint32 DR = 0;
-	uint32 JDR[4] = { 0, 0, 0, 0 };
-};
-
-
 struct ADC_Common_TypeDef {
 	uint32 CCR = 0;
 };
 
 
 #define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
-
-// The five instances of the G4 (RM0440 section 21). Each is a model register block, so an adapter built on ADCn is told apart from
-// another instance by its pointer, as on the part.
-inline ADC_TypeDef simAdc1;
-inline ADC_TypeDef simAdc2;
-inline ADC_TypeDef simAdc3;
-inline ADC_TypeDef simAdc4;
-inline ADC_TypeDef simAdc5;
-#define ADC1 (&simAdc1)
-#define ADC2 (&simAdc2)
-#define ADC3 (&simAdc3)
-#define ADC4 (&simAdc4)
-#define ADC5 (&simAdc5)
-
 
 // Register bits the model reads or writes (RM0440 sections 21.7.1 to 21.7.18).
 #define ADC_ISR_ADRDY    (1U << 0)
@@ -85,6 +55,7 @@ inline ADC_TypeDef simAdc5;
 #define ADC_CFGR_DMAEN   (1U << 0)
 #define ADC_CFGR_DMACFG  (1U << 1)
 #define ADC_CR_JADSTART  (1U << 3)
+#define ADC_CR_JADSTP    (1U << 5)   // RM0440 section 21.7.3: stop of the injected conversion.
 #define ADC_CR_ADVREGEN  (1U << 28)
 #define ADC_CR_DEEPPWD   (1U << 29)
 #define ADC_CR_ADCALDIF  (1U << 30)
@@ -97,6 +68,142 @@ inline ADC_TypeDef simAdc5;
 #define ADC_JSQR_JEXTSEL_Msk (0x1FU << 2)
 #define ADC_JSQR_JEXTEN_Msk (3U << 7)
 #define ADC_JSQR_JSQ1_Pos 9U
+
+
+// A register whose bits in regularBits are written only while ADSTART = 0, and whose bits in injectedBits are written only while
+// JADSTART = 0 (the field notes of sections 21.7.2, 21.7.4, 21.7.19 and 21.7.20).
+// A write to a restricted bit is dropped while the guard it names is set, as the hardware drops it. A bit that needs both is in both
+// masks, so it is dropped while either group runs. Only the value is copied on a copy, and the owner links the guard again.
+// The guard is found through controlOffset, the distance in bytes to CR of the owner. That distance is the same in every ADC_TypeDef, so two
+// copies of the registers hold the same bytes, and a memcmp of them compares the values only.
+template<uint32 regularBits, uint32 injectedBits>
+struct GuardedRegister {
+	uint32 value = 0;
+	int32 controlOffset = 0;
+
+	GuardedRegister() = default;
+
+	GuardedRegister(const GuardedRegister &other): value(other.value) { }
+
+	GuardedRegister &operator=(const GuardedRegister &other) {
+		value = other.value;
+		return *this;
+	}
+
+	void LinkControl(const uint32 &control) {
+		controlOffset = static_cast<int32>(reinterpret_cast<const uint8 *>(&control) - reinterpret_cast<const uint8 *>(this));
+	}
+
+	GuardedRegister &operator=(uint32 newValue) {
+		uint32 blocked = 0U;
+		if (controlOffset != 0) {
+			uint32 controlValue = *reinterpret_cast<const uint32 *>(reinterpret_cast<const uint8 *>(this) + controlOffset);
+			if ((controlValue & ADC_CR_ADSTART) != 0U) {
+				blocked |= regularBits;
+			}
+			if ((controlValue & ADC_CR_JADSTART) != 0U) {
+				blocked |= injectedBits;
+			}
+		}
+		value = (newValue & ~blocked) | (value & blocked);
+		return *this;
+	}
+
+	GuardedRegister &operator&=(uint32 mask) {
+		return *this = (value & mask);
+	}
+
+	GuardedRegister &operator|=(uint32 bits) {
+		return *this = (value | bits);
+	}
+
+	operator uint32() const {
+		return value;
+	}
+};
+
+
+// The restricted bits of each register the watchdog writes. CFGR: AWD1EN needs ADSTART = 0 (RM0440 section 21.7.4); AWD1SGL and
+// AWD1CH need ADSTART = 0 and JADSTART = 0; JAWD1EN needs JADSTART = 0. The other CFGR bits are not modelled here.
+// IER: AWD1IE to AWD3IE need ADSTART = 0 and JADSTART = 0 (section 21.7.2). The other IER bits are not modelled here.
+// AWD2CR and AWD3CR hold the 19 channel bits 18:0, which need both groups stopped (sections 21.7.19 and 21.7.20).
+// The thresholds TR1 to TR3 are not guarded: section 21.4.10 allows ADC_TRy to change during a conversion, and the note of section
+// 21.4.28 applies the new values from the next conversion. The field notes of sections 21.7.8 to 21.7.10 say ADSTART = 0 instead; the
+// model follows 21.4.10 and 21.4.28.
+#define VHAL_G4_SIM_CFGR_WATCHDOG_ONE_MASK (ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk)
+#define VHAL_G4_SIM_CFGR_WATCHDOG_ONE_INJECTED_MASK (ADC_CFGR_JAWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk)
+#define VHAL_G4_SIM_IER_WATCHDOG_MASK (ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE)
+#define VHAL_G4_SIM_AWDCR_MASK 0x0007FFFFU
+
+
+struct ADC_TypeDef {
+	uint32 ISR = 0;
+	GuardedRegister<VHAL_G4_SIM_IER_WATCHDOG_MASK, VHAL_G4_SIM_IER_WATCHDOG_MASK> IER;
+	uint32 CR = 0;
+	GuardedRegister<VHAL_G4_SIM_CFGR_WATCHDOG_ONE_MASK, VHAL_G4_SIM_CFGR_WATCHDOG_ONE_INJECTED_MASK> CFGR;
+	uint32 TR1 = 0;
+	uint32 TR2 = 0;
+	uint32 TR3 = 0;
+	GuardedRegister<VHAL_G4_SIM_AWDCR_MASK, VHAL_G4_SIM_AWDCR_MASK> AWD2CR;
+	GuardedRegister<VHAL_G4_SIM_AWDCR_MASK, VHAL_G4_SIM_AWDCR_MASK> AWD3CR;
+	uint32 JSQR = 0;
+	uint32 DR = 0;
+	uint32 JDR[4] = { 0, 0, 0, 0 };
+
+	ADC_TypeDef() {
+		Link();
+	}
+
+	ADC_TypeDef(const ADC_TypeDef &other):
+		ISR(other.ISR), IER(other.IER), CR(other.CR), CFGR(other.CFGR), TR1(other.TR1), TR2(other.TR2), TR3(other.TR3),
+		AWD2CR(other.AWD2CR), AWD3CR(other.AWD3CR), JSQR(other.JSQR), DR(other.DR) {
+		for (uint8 i = 0; i < 4; i++) {
+			JDR[i] = other.JDR[i];
+		}
+		Link();
+	}
+
+	// A copy of the registers keeps the guards of this instance, which the reset and the test copies rely on.
+	ADC_TypeDef &operator=(const ADC_TypeDef &other) {
+		ISR = other.ISR;
+		IER = other.IER;
+		CR = other.CR;
+		CFGR = other.CFGR;
+		TR1 = other.TR1;
+		TR2 = other.TR2;
+		TR3 = other.TR3;
+		AWD2CR = other.AWD2CR;
+		AWD3CR = other.AWD3CR;
+		JSQR = other.JSQR;
+		DR = other.DR;
+		for (uint8 i = 0; i < 4; i++) {
+			JDR[i] = other.JDR[i];
+		}
+		return *this;
+	}
+
+private:
+	void Link() {
+		IER.LinkControl(CR);
+		CFGR.LinkControl(CR);
+		AWD2CR.LinkControl(CR);
+		AWD3CR.LinkControl(CR);
+	}
+};
+
+
+// The five instances of the G4 (RM0440 section 21). Each is a model register block, so an adapter built on ADCn is told apart from
+// another instance by its pointer, as on the part.
+inline ADC_TypeDef simAdc1;
+inline ADC_TypeDef simAdc2;
+inline ADC_TypeDef simAdc3;
+inline ADC_TypeDef simAdc4;
+inline ADC_TypeDef simAdc5;
+#define ADC1 (&simAdc1)
+#define ADC2 (&simAdc2)
+#define ADC3 (&simAdc3)
+#define ADC4 (&simAdc4)
+#define ADC5 (&simAdc5)
 
 
 struct LL_ADC_InitTypeDef {
@@ -308,7 +415,11 @@ inline bool simConversionCompletes = true;
 // request a conversion ran with.
 inline uint32 simDmaModeAtStart = 0;
 
+// Each start command of the regular group is counted, so a test sees how often a stop window started it again.
+inline uint32 simRegularStarts = 0;
+
 inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
+	simRegularStarts++;
 	adc->CR |= ADC_CR_ADSTART;
 	simDmaModeAtStart = adc->CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG);
 	if (simConversionCompletes) {
@@ -338,9 +449,9 @@ inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 
 // The DMA request mode, written to DMAEN and DMACFG (RM0440 section 21.7.4). NONE clears both.
-// The hardware ignores a write of DMACFG and DMAEN while ADSTART is set (RM0440 section 21.7.4), so the model drops it too.
+// The hardware ignores a write of DMACFG and DMAEN while ADSTART or JADSTART is set (RM0440 section 21.7.4), so the model drops it too.
 inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {
-	if ((adc->CR & ADC_CR_ADSTART) != 0U) {
+	if ((adc->CR & (ADC_CR_ADSTART | ADC_CR_JADSTART)) != 0U) {
 		return;
 	}
 
@@ -371,11 +482,33 @@ inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 c
 	adc->JSQR = (adc->JSQR & ~(0x1FU << shift)) | ((channel & 0x1FU) << shift);
 }
 
+inline uint32 simInjectedStarts = 0;
+
 inline void LL_ADC_INJ_StartConversion(ADC_TypeDef *adc) {
+	simInjectedStarts++;
 	adc->CR |= ADC_CR_JADSTART;
 	if (simConversionCompletes) {
 		adc->ISR |= ADC_ISR_JEOS | ADC_ISR_JEOC;
 	}
+}
+
+// JADSTP stops the injected conversion, and the hardware clears JADSTP and JADSTART when that is done (RM0440 section 21.4.17). A test
+// turns simInjectedStopCompletes off to keep the stop from finishing. Each stop command is counted.
+inline bool simInjectedStopCompletes = true;
+inline uint32 simInjectedStops = 0;
+
+inline void LL_ADC_INJ_StopConversion(ADC_TypeDef *adc) {
+	simInjectedStops++;
+	adc->CR |= ADC_CR_JADSTP;
+	if (simInjectedStopCompletes) {
+		adc->CR &= ~(ADC_CR_JADSTART | ADC_CR_JADSTP);
+	}
+}
+
+// Polling JADSTART advances the simulated clock, so a bounded wait for the injected stop can time out.
+inline uint32 LL_ADC_INJ_IsConversionOngoing(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->CR & ADC_CR_JADSTART) != 0 ? 1U : 0U;
 }
 
 inline uint16 LL_ADC_INJ_ReadConversionData12(ADC_TypeDef *adc, uint32 rank) { return static_cast<uint16>(adc->JDR[rank]); }

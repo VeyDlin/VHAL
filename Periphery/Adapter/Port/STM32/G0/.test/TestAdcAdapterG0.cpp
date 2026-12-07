@@ -31,6 +31,9 @@ void ResetCase() {
 	simAdcDeInitCalls.clear();
 	simStopCompletes = true;
 	simDisableCompletes = true;
+	simRegularStops = 0;
+	simRegularStarts = 0;
+	simDisables = 0;
 }
 
 
@@ -593,6 +596,277 @@ void TestDisableWatchdogOneKeepsContinuousInterruptReadRunning() {
 
 
 
+// Watchdog 1 on a continuous interrupt read: CFGR1 is written with the ADC disabled, and the interrupt enable of watchdog 1 is written
+// only while ADSTART = 0 (RM0444 section 15.12.2). The enable is written after the group is started again, so it is kept.
+void TestWatchdogOneOnContinuousReadEnablesInterrupt() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	FeedContinuousSample(adapter, regs, 0x111);
+
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT((regs.IER & ADC_IER_AWD1IE) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
+
+// Watchdog 2 on a continuous interrupt read: AWD2CR is written only while ADEN = 0 (RM0444 section 15.12.13), so the group is stopped,
+// the ADC is disabled, the mask is written, the ADC is enabled, and the group is started again. The read keeps its state.
+void TestWatchdogTwoOnContinuousReadStopsAndStartsAgain() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG0::Irq::Conversion) {
+			conversions++;
+		}
+	});
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	FeedContinuousSample(adapter, regs, 0x111);
+	FeedContinuousSample(adapter, regs, 0x222);
+	FeedContinuousSample(adapter, regs, 0x333);
+
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.number = 2;
+	watchdog.channel = 3;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT(regs.AWD2CR == (1U << 3));
+	EXPECT((regs.IER & ADC_IER_AWD2IE) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+
+	FeedContinuousSample(adapter, regs, 0x444);
+	EXPECT(conversions == 1);
+	EXPECT(buffer[0] == 0x111);
+	EXPECT(buffer[1] == 0x222);
+	EXPECT(buffer[2] == 0x333);
+	EXPECT(buffer[3] == 0x444);
+}
+
+
+
+// Watchdog 2 disabled on a continuous interrupt read: the channel mask and the interrupt enable are cleared with the group restarted.
+void TestDisableWatchdogTwoOnContinuousReadKeepsReadRunning() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.number = 2;
+	watchdog.channel = 3;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG0::Irq::Conversion) {
+			conversions++;
+		}
+	});
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	FeedContinuousSample(adapter, regs, 0x111);
+	FeedContinuousSample(adapter, regs, 0x222);
+	FeedContinuousSample(adapter, regs, 0x333);
+
+	EXPECT(adapter.DisableWatchdog(2) == ResultStatus::ok);
+	EXPECT(regs.AWD2CR == 0U);
+	EXPECT((regs.IER & ADC_IER_AWD2IE) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+
+	FeedContinuousSample(adapter, regs, 0x444);
+	EXPECT(conversions == 1);
+	EXPECT(buffer[3] == 0x444);
+}
+
+
+
+// A stop that does not complete ends a watchdog 2 write with timeout: the mask is not written, the ADC stays enabled, and the read is
+// abandoned (state ready) because its group was stopped by the write.
+void TestWatchdogTwoReturnsTimeoutAndAbandonsReadWhenStopHangs() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	simStopCompletes = false;
+	adapter.SetTimeout(20);
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.number = 2;
+	watchdog.channel = 3;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::timeout);
+	EXPECT(regs.AWD2CR == 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+}
+
+
+
+// Watchdog 1 on a continuous read of two ranks: CFGR1 needs ADEN = 0, so the ADC would be disabled and the regular group stopped. A stop
+// resets the scan sequence (RM0444 section 15.3.14), so the write is refused with busy, and nothing is written, the threshold included.
+void TestWatchdogOneBusyOnTwoRankReadWritesNothing() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	uint32 cfgr1Before = regs.CFGR1;
+	uint32 ierBefore = regs.IER;
+	uint32 awd1TrBefore = regs.AWD1TR;
+	uint32 disablesBefore = simDisables;
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::busy);
+	EXPECT(regs.CFGR1 == cfgr1Before);
+	EXPECT(regs.IER == ierBefore);
+	EXPECT(regs.AWD1TR == awd1TrBefore);
+	EXPECT(simDisables == disablesBefore);
+	EXPECT(simRegularStops == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
+
+// Watchdogs 2 and 3 on a continuous read of two ranks: AWD2CR and AWD3CR need ADEN = 0 (sections 15.12.13 and 15.12.14), so the write is
+// refused with busy, and its threshold is not written either.
+void TestWatchdogTwoAndThreeBusyOnTwoRankReadWriteNothing() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.number = 2;
+	watchdog.channel = 3;
+	watchdog.high = 0xE0;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::busy);
+	EXPECT(regs.AWD2CR == 0U);
+	EXPECT(regs.AWD2TR == 0U);
+
+	watchdog.number = 3;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::busy);
+	EXPECT(regs.AWD3CR == 0U);
+	EXPECT(regs.AWD3TR == 0U);
+	EXPECT(simRegularStops == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+}
+
+
+
+// The interrupt enable of a watchdog on a continuous read of two ranks: IER needs ADSTART = 0 (section 15.12.2), and a stop resets the scan
+// sequence. Clearing AWD2IE with AWD2CR already clear is refused with busy, and the enable stays set.
+void TestDisableWatchdogTwoInterruptOnlyBusyOnTwoRankReadWritesNothing() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	regs.IER |= ADC_IER_AWD2IE;
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	EXPECT(adapter.DisableWatchdog(2) == ResultStatus::busy);
+	EXPECT((regs.IER & ADC_IER_AWD2IE) != 0U);
+	EXPECT(simRegularStops == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+}
+
+
+
+// The thresholds have no write condition (RM0444 section 15.7.4): on a continuous read of two ranks, a new threshold of an enabled watchdog
+// is written with no stop, and the read keeps running.
+void TestWatchdogOneThresholdsOnTwoRankReadStopNothing() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 }, { 2, 1000 } }) == ResultStatus::ok);
+
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	watchdog.high = 0xD00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT(((regs.AWD1TR >> 16) & 0xFFFU) == 0xD00U);
+	EXPECT(simRegularStops == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
+
+// One window per call on a continuous read of one rank: watchdog 1 stops the group once, disables the ADC once (section 15.3.4), enables it,
+// and starts the group once. The read keeps running.
+void TestWatchdogOneOpensOneWindowOnContinuousReadOfOneRank() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	uint32 disablesBefore = simDisables;
+	uint32 stopsBefore = simRegularStops;
+	uint32 startsBefore = simRegularStarts;
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT(simDisables - disablesBefore == 1U);
+	EXPECT(simRegularStops - stopsBefore == 1U);
+	EXPECT(simRegularStarts - startsBefore == 1U);
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
+
 // A running ADC: the default parameters, which SetParameters() applies.
 void StartAdc(ADCAdapterG0 &adapter) {
 	ADCAdapterG0::Parameters parameters;
@@ -744,6 +1018,15 @@ int main() {
 	TestDisableWatchdogOneOnRunningGroupClearsEnable();
 	TestWatchdogOneKeepsContinuousInterruptReadRunning();
 	TestDisableWatchdogOneKeepsContinuousInterruptReadRunning();
+	TestWatchdogOneOnContinuousReadEnablesInterrupt();
+	TestWatchdogTwoOnContinuousReadStopsAndStartsAgain();
+	TestDisableWatchdogTwoOnContinuousReadKeepsReadRunning();
+	TestWatchdogTwoReturnsTimeoutAndAbandonsReadWhenStopHangs();
+	TestWatchdogOneBusyOnTwoRankReadWritesNothing();
+	TestWatchdogTwoAndThreeBusyOnTwoRankReadWriteNothing();
+	TestDisableWatchdogTwoInterruptOnlyBusyOnTwoRankReadWritesNothing();
+	TestWatchdogOneThresholdsOnTwoRankReadStopNothing();
+	TestWatchdogOneOpensOneWindowOnContinuousReadOfOneRank();
 	TestDeinitializationResetsItsAdcOnce();
 	TestFailingBeforeHookChangesNothing();
 	TestHooksRunAroundTheReset();
