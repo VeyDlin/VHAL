@@ -754,11 +754,34 @@ A command whose response is lost can be sent again. Whether that is safe depends
 
 The bootloader's commands also run over VUB Requests (`Protocols/VUB`). The device side is three headers in `Utilities/Bootloader/Vub/`:
 
-- `Commands.h`: the command ids (the wire codes of the packet protocol), the request and reply bodies, and the command set `BootloaderCommands`.
+- `Commands.h`: the command ids (the wire codes of the packet protocol), the request and reply bodies, `BootloaderOptions` and the command set `BootloaderCommandsOf<options>`.
 - `ImageSink.h`: `ImageSink<Core>`, the sink of an upload. Each part goes to the core's write stream.
-- `Device.h`: `Device<Core, core, interimMs>`, the handlers of the commands, and `FlashSource<Core>`, the source of a download. The core is bound by a reference template argument (`core` is a static object of the loader), and `Device::ResetState()` runs before the stack is destroyed.
+- `Device.h`: `Device<Core, core, options, interimMs>`, the handlers of the commands, and `FlashSource<Core>`, the source of a download. The core is bound by a reference template argument (`core` is a static object of the loader), and `Device::ResetState()` runs before the stack is destroyed. `DeviceHandlersOf<Core, core, options, interimMs>` is the handler table for the same options.
 
 The core has no wire protocol here: the handlers call its gates (`WriteGate`, `ReadGate`, `FinalizeGate`, and the `Unchecked` calls behind them), so the same image rules apply as on the old packet protocol.
+
+### Options
+
+`BootloaderOptions` (in `Commands.h`) says which optional commands the device has. An optional command that is off is not in the command set, so a request for it is refused by the layer as not supported (the requester's final carries `ResultStatus::notSupported`). Its handler, its body code and its download path are not compiled into the image.
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `read` | `false` | the Read command and its download (`FlashSource`, the transfer sender) |
+| `unlockDevice` | `false` | the UnlockDevice command |
+| `userData` | `false` | the UserData command |
+| `tickets` | `1` | the requests the device holds at once: the stack's `Tickets(options.tickets)` |
+
+- **Why the defaults are off.** The tool's flash flow (GetInfo, Erase, Upload, Finalize, Verify, Start) uses none of the three optional commands. Read is refused under AES in any case. A board that needs UnlockDevice (read-out protection on STM32) or UserData turns it on, and pays for it only then. The size rows below show the cost.
+- **Two sets.** `DefaultOptions` is the defaults. `AllOptions` is every option on, with four tickets: the command set the unit tests and the all-commands size row use.
+- **Stack.** The application builds the stack with the same options: `VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options>>`, and `.Tickets(options.tickets)`.
+- **One ticket.** An erase holds its ticket for the whole erase. A request that arrives during the erase is refused by the layer with `ResultStatus::busy`: the requester's final carries that result, and no `BootloaderStatus`. So with the defaults a GetStatus during an erase is refused busy. The host waits for the erase's final instead; the interims keep the erase's request alive. With four tickets GetStatus works during an erase, as it did before the options.
+- **Upload.** The upload holds the only ticket too, so with one ticket a request during an upload (GetStatus included) is refused busy by the layer.
+
+### getInfo's bit field
+
+The last byte of the GetInfo reply, `InfoReply::commands`, has one bit for each optional command the device has: `OptionalCommandBits::read` (0x01), `unlockDevice` (0x02) and `userData` (0x04). The defaults give 0, and `AllOptions` gives 0x07. A host reads the bits in the GetInfo it sends anyway.
+
+The other choice was a probe: a request for each optional command, and the notSupported answer as the signal. That is a round trip per command, and a busy device can answer with busy, which a host may read as a missing command. The byte is in a reply that exists already, and it answers in one exchange. The reply grows from 19 to 20 bytes.
 
 ### Command table
 
@@ -766,30 +789,30 @@ Every reply carries a `BootloaderStatus` (the values of the packet protocol). Ti
 
 | Id | Command | Request body | Reply body | Mode | Reply / ticket timeout |
 |----|---------|--------------|------------|------|------------------------|
-| 0x02 | GetInfo | none | `InfoReply` | Final | 1000 / 1000 |
+| 0x02 | GetInfo | none | `InfoReply` (with the optional-command bits) | Final | 1000 / 1000 |
 | 0x10 | Erase | none | none | Interim (Busy, no body) | 3000 / 3000 |
 | 0x11 | Upload | none (the parts are the transfer) | none | Upload | 1000 / 60000 |
-| 0x12 | Read | `ReadRequest` (offset, size) | none (the parts are the transfer) | Download | 1000 / 60000 |
+| 0x12 | Read (option `read`) | `ReadRequest` (offset, size) | none (the parts are the transfer) | Download | 1000 / 60000 |
 | 0x13 | Verify | none | none | Final | 3000 / 3000 |
 | 0x14 | Finalize | `FinalizeRequest` (CRC-32, size) | none | Final | 3000 / 3000 |
 | 0x18 | SetInitializationVector | `InitializationVectorRequest` (16 bytes) | none | Final | 1000 / 1000 |
 | 0x20 | Start | none | none | Final | 1000 / 1000 |
 | 0x21 | Reset | none | none | Final | 1000 / 1000 |
 | 0x30 | GetStatus | none | `StatusReply` (state, bytes received) | Final | 1000 / 1000 |
-| 0x40 | UnlockDevice | `UnlockRequest` (password tail, up to 48 bytes) | none | Final | 60000 / 60000 |
-| 0x50 | UserData | `UserDataRequest` (operation, data type, data tail, up to 48 bytes) | `UserDataReply` (data tail) | Final | 3000 / 3000 |
+| 0x40 | UnlockDevice (option `unlockDevice`) | `UnlockRequest` (password tail, up to 48 bytes) | none | Final | 60000 / 60000 |
+| 0x50 | UserData (option `userData`) | `UserDataRequest` (operation, data type, data tail, up to 48 bytes) | `UserDataReply` (data tail) | Final | 3000 / 3000 |
 
 Ping is the built-in ping of VUB, not a command here.
 
 ### Behavior
 
 - **Erase.** The erase runs step by step in `Process`. While it runs, the device sends an interim (Busy, no body) every `EraseInterimMs` (1000 ms); the deadlines are `EraseDeadlineMs` (three periods), so one interim lost in a retry chain does not end the request. The final is the erase's status.
-- **Busy during an erase.** Upload, Reset, UnlockDevice and UserData are refused with Busy. GetStatus works during an erase.
+- **Busy during an erase.** Upload, Reset, UnlockDevice and UserData are refused with Busy. GetStatus works during an erase when the device has more than one ticket. With the default one ticket the layer refuses it busy first (see Options).
 - **Busy during an upload.** Erase, SetInitializationVector and UnlockDevice are refused with Busy while an upload is open, so the image does not change under the parts that come next. Reset is not refused: it ends everything. The old packet protocol allowed the three (its erase and vector restart the write stream); the VUB device refuses them.
 - **Upload.** A transfer of parts of `TransferPartBytes` (48 bytes, a multiple of the 16-byte AES block). `ImageSink` takes only the next offset: a part past the next offset is Busy (the receiver drops it and asks again), a part below it is invalidData, a part past the declared size or the region is outOfRange. Every part runs the core's write gate before it is written. A core write error, or a refused gate, ends the transfer and fails the core's write stream: the requester's final carries invalidData, and Finalize answers the stored error (a refused Busy is stored as Error, so Finalize does not ask for a retry forever). An upload whose part size is not a multiple of 16 is refused with InvalidParameters.
 - **Finalize.** Checks the CRC-32 and the size of the image in flash against the host's values, end to end. A failed write therefore fails Finalize too.
-- **Read.** A download of the written bytes from an offset. Past the written bytes the reply is EndOfData. Read is refused under AES (the read gate).
-- **Tails.** UnlockDevice and UserData carry their bytes in a tail of at most `TailMaxBytes` (48) bytes. The stack's payload has to hold a whole body with its tail, and `Device.h` checks that at compile time.
+- **Read.** A download of the written bytes from an offset, when the `read` option is on. Past the written bytes the reply is EndOfData. Read is refused under AES (the read gate). With the option off the layer refuses it as not supported.
+- **Tails.** UnlockDevice and UserData (when their options are on) carry their bytes in a tail of at most `TailMaxBytes` (48) bytes. The stack's payload has to hold a whole body with its tail, and `Device.h` checks that at compile time.
 
 ### Not carried over
 
@@ -847,9 +870,13 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 | AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11496 | 3956 | 12100 | 3956 |
 | FLASHBootloader over a raw link (USB shape) | raw link | 5792 | 2056 | 6456 | 2056 |
 | CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
-| FLASHBootloader over VUB (COBS, CRC-16, sessionless Reliable, Requests) | VUB transport | 14556 | 1772 | 15188 | 1772 |
+| FLASHBootloader over VUB, default options | VUB transport | 10880 | 972 | 11372 | 972 |
+| FLASHBootloader over VUB, all commands | VUB transport | 14588 | 1772 | 15216 | 1772 |
+| FLASHBootloader over VUB, default options, whole image | raw link | 12972 | 2980 | 13972 | 2980 |
 
-The VUB row's baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable, CRC-16 and COBS, with no Requests layer and no bootloader. Its 14556 bytes of M4 text are the device's Requests layer, the upload sink (its write gate is an out-of-line call, `WriteGate`, of 40 bytes), the handlers and the flash source, over the same transport.
+The two VUB rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable, CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10880 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3708 bytes of M4 text and 800 bytes of RAM more, and 3844 bytes more of M0+ text.
+
+The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. Set it beside the BLE row (8432 bytes of M4 text), which is the old protocol over the same kind of link. The BLE row subtracts the packet link instead of the raw one, so the two are not the same subtraction, and the whole-image row is the figure for the whole VUB image.
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 

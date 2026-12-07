@@ -11,9 +11,10 @@
 #include <cstddef>
 
 
-// FLASHBootloader over VUB: the device's commands on Requests, over the stub stream link with COBS, CRC-16 and a sessionless Reliable. The
-// objects are static, as a device of a firmware is, so the RAM of the row holds the bootloader's buffers. The VUB row subtracts the
-// transport of SizeBaselineVub, which has the same link, Reliable, CRC and COBS with nothing above them.
+// FLASHBootloader over VUB with the default options: Read, UnlockDevice and UserData are off, and the device has one ticket. This is the
+// image a board gets when it does not ask for an optional command. The objects are static, as a device of a firmware is, so the RAM of the
+// row holds the bootloader's buffers. The VUB rows subtract the transport of SizeBaselineVub (the same link, Reliable, CRC and COBS with
+// nothing above them), and the whole-image row subtracts the raw link of SizeBaselineRaw, so the transport counts there.
 using namespace VubBootloader;
 
 
@@ -34,12 +35,12 @@ inline void SizeVubReceive(const VUB::Meta&, std::span<const uint8>) {
 
 AFLASH sizeFlash;
 SizeDevice<FLASHBootloader<>> sizeFlashCore(sizeFlash, SizeMemoryStart, SizeMemorySize);
-using SizeVubDevice = VubBootloader::Device<SizeDevice<FLASHBootloader<>>, sizeFlashCore>;
+using SizeVubDevice = VubBootloader::Device<SizeDevice<FLASHBootloader<>>, sizeFlashCore, DefaultOptions>;
 SizeStreamLink sizeStreamLink;
 using SizeVubStack = VUB::Stack<+[]() {
 	return VUB::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommands, DeviceHandlersOf<SizeDevice<FLASHBootloader<>>, sizeFlashCore>>>().Tickets(4).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<VUB::Requests<BootloaderCommandsOf<DefaultOptions>, DeviceHandlersOf<SizeDevice<FLASHBootloader<>>, sizeFlashCore, DefaultOptions>>>().Tickets(DefaultOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
 		.Layer<VUB::ReliableOf<SizeVubPayloadBytes, 4>>().Retries(3).TimeoutMs(200).Window(4)
 		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 		.Framing<VUB::Cobs>()
