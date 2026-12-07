@@ -269,7 +269,7 @@ bool AtSplitRow(
 					quoted = true;
 				} else if (character == ',') {
 					break;
-				} else if (!close.empty() && text.substr(end).starts_with(close)) {
+				} else if (!close.empty() && std::string_view(text.data() + end, text.size() - end).starts_with(close)) {
 					break;
 				}
 
@@ -278,7 +278,7 @@ bool AtSplitRow(
 		}
 
 		if (field < Count) {
-			parts[field] = text.substr(position, end - position);
+			parts[field] = std::string_view(text.data() + position, end - position);
 		}
 
 		position = end;
@@ -379,7 +379,7 @@ bool AtReadRow(
 		return false;
 	}
 
-	bool closed = close.empty() || text.substr(finish).starts_with(close);
+	bool closed = close.empty() || (finish <= text.size() && std::string_view(text.data() + finish, text.size() - finish).starts_with(close));
 
 	if (!closed && !overflow) {
 		return false;

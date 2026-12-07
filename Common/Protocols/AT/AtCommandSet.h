@@ -72,7 +72,7 @@ constexpr void AtCheckCommandName() {
 		Require<"AT: a command name has a space">(text.find(' ') == std::string_view::npos);
 		Require<"AT: a command name has no letters after +">(text.size() > 1);
 
-		for (char character : text.substr(1)) {
+		for (char character : std::string_view(text.data() + 1, text.size() - 1)) {
 			Require<"AT: a command name has a character that is not A-Z or 0-9">((character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9'));
 		}
 	}
