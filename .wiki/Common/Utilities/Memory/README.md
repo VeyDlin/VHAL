@@ -206,11 +206,11 @@ Text of the linked image, the `text` column of `arm-none-eabi-size`, which inclu
 | Program | M0+ text | M0+ RAM | M4F text | M4F RAM |
 |---|---|---|---|---|
 | `Memory::Vector<int, 8>`, 32 `PushBack`, read each element | 96 | 36 | 104 | 36 |
-| `Memory::Vector<int, 8, Memory::FromHeap<>>`, 32 `PushBack`, read each element | 1732 | 952 | 1656 | 952 |
+| `Memory::Vector<int, 8, Memory::FromHeap<>>`, 32 `PushBack`, read each element | 1704 | 952 | 1628 | 952 |
 | `Memory::Vector<int, 8, Memory::FromHeap<Memory::Heap<>>>`, 32 `PushBack`, read each element | 1640 | 944 | 1560 | 944 |
 | `Memory::Vector<int, 8, Memory::External>`, 32 `PushBack`, read each element | 124 | 48 | 136 | 48 |
 | `Memory::String<8>`, `"hello"`, `Append(" world")`, read each character | 345 | 16 | 353 | 16 |
-| `Memory::String<8, Memory::FromHeap<>>`, the same calls | 2056 | 952 | 2020 | 952 |
+| `Memory::String<8, Memory::FromHeap<>>`, the same calls | 2004 | 952 | 1972 | 952 |
 | `Memory::String<8, Memory::FromHeap<Memory::Heap<>>>`, the same calls | 1937 | 944 | 1893 | 944 |
 | `Memory::String<8, Memory::External>`, the same calls | 413 | 28 | 413 | 28 |
 

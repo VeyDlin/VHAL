@@ -15,9 +15,6 @@
 //     call made inside the function's own section is safe, and the section stays short.
 class USBDeviceContext {
 public:
-	virtual ~USBDeviceContext() = default;
-
-
 	// Endpoint and transfer calls, forwarded to the adapter. They return the adapter's status (see USBDeviceAdapter). A
 	// successful Stall() or ClearStall() on a non-control endpoint also runs OnEndpointHaltChanged() of its owner.
 	virtual ResultStatus OpenEndpoint(const USBDeviceAdapter::EndpointConfig& config) = 0;
@@ -53,6 +50,12 @@ public:
 	// next SETUP, whichever comes first. Returns invalidParameter when wLength is 0 or the request is not an OUT request,
 	// and busy when the stage was already started for this request.
 	virtual ResultStatus ControlReceiveData(std::span<uint8> buffer) = 0;
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a device context through its base. A device core's destructor is public.
+	~USBDeviceContext() = default;
 };
 
 
@@ -99,9 +102,6 @@ public:
 		: interfaceNumbers(layout.interfaces),
 		  endpointAddresses(layout.endpoints) {
 	}
-
-
-	virtual ~USBFunction() = default;
 
 
 	std::span<const uint8> GetInterfaces() const {
@@ -216,4 +216,10 @@ public:
 	// Deferred work, run from the application's main loop or thread, never from an interrupt. Default: nothing.
 	virtual void Process(USBDeviceContext&) {
 	}
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a function through its base. A function's destructor is public.
+	~USBFunction() = default;
 };

@@ -130,7 +130,7 @@ Cortex-M0+ and Cortex-M4F, `-Os`, text and RAM of a linked program minus the sam
 | Program | M0+ text | M0+ RAM | M4F text | M4F RAM |
 |---|---|---|---|---|
 | `Vector<int, 8>`, 32 pushes, read each element | 96 | 36 | 104 | 36 |
-| `Vector<int, 8, FromHeap<>>`, the same calls | 1732 | 952 | 1656 | 952 |
+| `Vector<int, 8, FromHeap<>>`, the same calls | 1704 | 952 | 1628 | 952 |
 | `Vector<int, 8, FromHeap<Heap<>>>`, the same calls | 1640 | 944 | 1560 | 944 |
 | `Vector<int, 8, External>`, the same calls | 124 | 48 | 136 | 48 |
 

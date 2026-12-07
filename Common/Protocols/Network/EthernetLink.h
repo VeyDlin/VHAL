@@ -36,9 +36,6 @@ public:
 	using LinkStateDelegate = Callback::Delegate<void(bool)>;
 
 
-	virtual ~EthernetLink() = default;
-
-
 	// The address the link sends from. A link that has none reports a zero address.
 	virtual MacAddress GetMacAddress() const = 0;
 
@@ -62,4 +59,10 @@ public:
 	// Gives a view from PeekFrame() back and removes the frame. Thread context. ok when frame is the outstanding view; notFound
 	// when no frame waits, or the link discarded it since PeekFrame(); invalidParameter when frame is not the outstanding view.
 	virtual ResultStatus ReleaseFrame(std::span<const uint8> frame) = 0;
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a link through its base. A link's destructor is public.
+	~EthernetLink() = default;
 };

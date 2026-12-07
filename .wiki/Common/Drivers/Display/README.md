@@ -72,7 +72,6 @@ class IDisplay {
 public:
     enum class PixelFormat : uint8 { Rgb565BigEndian };
 
-    virtual ~IDisplay() = default;
     virtual uint16 GetWidth() const = 0;
     virtual uint16 GetHeight() const = 0;
     virtual PixelFormat GetPixelFormat() const = 0;
