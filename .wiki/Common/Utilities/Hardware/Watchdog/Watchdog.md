@@ -66,7 +66,7 @@ This makes it a **one-shot** watchdog: once it fires, it stops. You must explici
 
 | Member       | Type                    | Description                                          |
 |--------------|-------------------------|------------------------------------------------------|
-| `onEnd`      | `std::function<void()>` | Callback invoked when the watchdog timer expires      |
+| `onEnd`      | `Callback::Function<void()>` | Callback invoked when the watchdog timer expires. A stored lambda captures at most two pointers' worth of trivially copyable state |
 | `interval`   | `std::chrono::milliseconds` | Timeout period (inherited from `ITimer`, default `1s`) |
 | `autoReload` | `bool`                  | Auto-repeat flag (inherited; set to `false` on expiry) |
 

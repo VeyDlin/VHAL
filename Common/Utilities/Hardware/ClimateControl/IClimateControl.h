@@ -2,7 +2,7 @@
 #define VHAL_RTOS
 #include <VHAL.h>
 #include <chrono>
-#include <functional>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Math/IQMath/IQ.h>
 
 
@@ -28,8 +28,8 @@ protected:
 
 
 public:
-	std::function<Type(Type dirty)> onUpdateState;
-	std::function<void()> onHold;
+	Callback::Function<Type(Type dirty)> onUpdateState;
+	Callback::Function<void()> onHold;
 
 
 public:

@@ -1,13 +1,13 @@
 #pragma once
 #include <VHAL.h>
 #include <Utilities/Buffer/RingBuffer.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Checksum/CRC/Crc.h>
 #include <Utilities/Time/Ticks.h>
 #include <span>
 #include <array>
 #include <cstring>
 #include <algorithm>
-#include <functional>
 
 
 template<size_t MaxPacketSize = 20, size_t MaxPacketCount = 4>
@@ -76,10 +76,10 @@ public:
         uint8 reserved; // No stream ID needed
     };
 
-    using TransmitCallback = std::function<bool(std::span<const uint8> data)>;
-    using DataReceivedCallback = std::function<bool(uint8 fragmentIndex, std::span<const uint8> data)>;
-    using StreamCompleteCallback = std::function<void(StreamResult result)>;
-    using ReceiveResetCallback = std::function<void()>;
+    using TransmitCallback = Callback::Function<bool(std::span<const uint8> data)>;
+    using DataReceivedCallback = Callback::Function<bool(uint8 fragmentIndex, std::span<const uint8> data)>;
+    using StreamCompleteCallback = Callback::Function<void(StreamResult result)>;
+    using ReceiveResetCallback = Callback::Function<void()>;
 
 private:
     TransmitCallback transmitCallback;

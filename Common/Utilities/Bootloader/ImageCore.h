@@ -1,5 +1,6 @@
 #pragma once
 #include <VHAL.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Time/Ticks.h>
 #include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
@@ -7,7 +8,6 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
-#include <functional>
 #include <optional>
 #include <span>
 
@@ -46,7 +46,7 @@ public:
     // User data handler function type
     // Parameters: operation (0=read, 1=write), dataType, data
     // Returns: for read - data to send back, for write - success status
-    using UserDataHandler = std::function<std::span<const uint8>(uint8 operation, uint8 dataType, std::span<const uint8> data)>;
+    using UserDataHandler = Callback::Function<std::span<const uint8>(uint8 operation, uint8 dataType, std::span<const uint8> data)>;
 
     // Values are sent to the host in GetStatus, do not renumber
     // Receiving and Error are not used by the state machine any more, kept for wire compatibility

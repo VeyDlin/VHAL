@@ -1,8 +1,8 @@
 #pragma once
-#include <functional>
 #include <chrono>
 #include <cmath>
 #include <type_traits>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Math/IQMath/IQ.h>
 #include <Utilities/Math/NumberRange.h>
 #include "Easing.h"
@@ -13,9 +13,9 @@ class Animation {
 public:
 	enum class Mode { None, Tween, Spring };
 
-	std::function<void(T)> onUpdateValue;
-	std::function<void(T)> onStart;
-	std::function<void(T)> onStop;
+	Callback::Function<void(T)> onUpdateValue;
+	Callback::Function<void(T)> onStart;
+	Callback::Function<void(T)> onStop;
 
 
 private:
@@ -31,7 +31,7 @@ private:
 	uint64 durationMs = 0;
 
 	typename Easing<T>::Curve easingType = Easing<T>::Curve::Linear;
-	std::function<T(T)> easingFunction;
+	Callback::Function<T(T)> easingFunction;
 
 	T springStiffness = T(200);
 	T springDamping = T(20);
@@ -103,7 +103,7 @@ public:
 		easingFunction = nullptr;
 	}
 
-	void SetEasing(std::function<T(T)> fn) {
+	void SetEasing(Callback::Function<T(T)> fn) {
 		easingFunction = fn;
 	}
 

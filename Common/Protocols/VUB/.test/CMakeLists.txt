@@ -247,6 +247,6 @@ vhal_headers(
     "${VHAL_ROOT}/Periphery/Adapter/.test/shim"
     "${VHAL_ROOT}/Periphery")
 
-vhal_size(size/Size.cmake)
+vhal_size(size/Size.cmake FORBID abort "__throw_*")
 
 vhal_tool_test(../.tool/board)

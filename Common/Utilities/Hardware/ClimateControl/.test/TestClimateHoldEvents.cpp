@@ -33,6 +33,15 @@ void RunClimateTicks(ClimateType& climate, uint32 ticks, const std::function<voi
 }
 
 
+// The scripted temperatures, the next index and the value last returned. The onUpdateState lambda captures this struct by pointer, so it
+// stays within the Function's capacity.
+struct TemperatureScript {
+	std::vector<float> temps;
+	size_t index = 0;
+	float current = 0.0f;
+};
+
+
 void CheckSwitchNewTargetFiresAgain() {
 	SwitchClimateControl<float> climate;
 	climate.SetControlMode(IClimateControl<float>::ControlMode::Heating);
@@ -246,27 +255,27 @@ void CheckPidHoldFiresOnce() {
 	climate.SetWorkMode(IClimateControl<float>::WorkMode::Auto);
 	climate.SetStabilizationDetection(0.5f, 5000);
 
-	std::vector<float> temps = { 50.0f, 55.0f, 59.8f };
+	TemperatureScript script;
+	script.temps = { 50.0f, 55.0f, 59.8f };
 	for (int i = 0; i < 20; ++i) {
-		temps.push_back(59.8f);
+		script.temps.push_back(59.8f);
 	}
-	size_t index = 0;
-	float current = temps[0];
+	script.current = script.temps[0];
 	int holdCount = 0;
 
 	IClimateControl<float>& base = climate;
-	base.onUpdateState = [&](float dirty) {
+	base.onUpdateState = [&script](float dirty) {
 		if (dirty == 0.0f) {
-			current = temps[index < temps.size() ? index : temps.size() - 1];
-			++index;
+			script.current = script.temps[script.index < script.temps.size() ? script.index : script.temps.size() - 1];
+			++script.index;
 		}
-		return current;
+		return script.current;
 	};
 	base.onHold = [&]() {
 		++holdCount;
 	};
 
-	ClimateShim::tickBudget = static_cast<uint32>(temps.size());
+	ClimateShim::tickBudget = static_cast<uint32>(script.temps.size());
 	try {
 		climate.Execute();
 	} catch (ClimateTickStop&) {
@@ -282,24 +291,24 @@ void CheckPidHoldFiresOnceWithoutStabilization() {
 	climate.SetHoldTemperature(60.0f);
 	climate.SetWorkMode(IClimateControl<float>::WorkMode::Auto);
 
-	const std::vector<float> temps = { 50.0f, 55.0f, 59.8f, 59.8f, 59.8f, 59.8f, 59.8f };
-	size_t index = 0;
-	float current = temps[0];
+	TemperatureScript script;
+	script.temps = { 50.0f, 55.0f, 59.8f, 59.8f, 59.8f, 59.8f, 59.8f };
+	script.current = script.temps[0];
 	int holdCount = 0;
 
 	IClimateControl<float>& base = climate;
-	base.onUpdateState = [&](float dirty) {
+	base.onUpdateState = [&script](float dirty) {
 		if (dirty == 0.0f) {
-			current = temps[index < temps.size() ? index : temps.size() - 1];
-			++index;
+			script.current = script.temps[script.index < script.temps.size() ? script.index : script.temps.size() - 1];
+			++script.index;
 		}
-		return current;
+		return script.current;
 	};
 	base.onHold = [&]() {
 		++holdCount;
 	};
 
-	ClimateShim::tickBudget = static_cast<uint32>(temps.size());
+	ClimateShim::tickBudget = static_cast<uint32>(script.temps.size());
 	try {
 		climate.Execute();
 	} catch (ClimateTickStop&) {

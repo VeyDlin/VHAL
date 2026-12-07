@@ -5,7 +5,7 @@
 #include "Manipulator/NumberManipulator.h"
 #include "Manipulator/SeparatorManipulator.h"
 #include "Manipulator/TimestampManipulator.h"
-#include <functional>
+#include <Utilities/Callback/Function.h>
 #include <string_view>
 #include <span>
 #include <cstddef>
@@ -27,8 +27,8 @@ public:
 
 
 private:
-    std::function<void(const char* string, size_t size)> writeHandle;
-    std::function<int()> readHandle;
+    Callback::Function<void(const char* string, size_t size)> writeHandle;
+    Callback::Function<int()> readHandle;
     Format consoleFormat = Format::Dec;
 
 
@@ -41,12 +41,12 @@ protected:
 
 
 public:
-    inline void SetWriteHandler(std::function<void(const char* string, size_t size)> handler) {
+    inline void SetWriteHandler(Callback::Function<void(const char* string, size_t size)> handler) {
         writeHandle = handler;
     }
 
 
-    inline void SetReadHandler(std::function<int()> handler) {
+    inline void SetReadHandler(Callback::Function<int()> handler) {
         readHandle = handler;
     }
 

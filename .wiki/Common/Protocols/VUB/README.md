@@ -601,7 +601,7 @@ the wire that has not been fed. Every fragment and every acknowledgement goes th
   rows here have none of it.
 - The probe stubs the System port functions the protocol reaches: `GetMs` returns the probe tick, and `CriticalSection` and `Abort`
   are empty. The bootloader's own implementations are not counted.
-- The protocol's callbacks are `std::function` members, and the row includes their code.
+- The protocol's callbacks are `Callback::Function` members, which store the callable inline and never allocate, and the row includes their code.
 - Configuration (i) is over a byte-stream link with COBS, and the protocol's row is over a packet link, as on BLE. Both baselines have
   the same size, so the difference between the rows is the protocol and the stack, not the baseline.
 - Configuration (i) uses the default ring of 256 bytes. The protocol's ring is 80 bytes. A bootloader that sets `ReceiveRing` smaller

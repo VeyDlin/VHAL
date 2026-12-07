@@ -1,6 +1,7 @@
 #pragma once
 #include <VHAL.h>
 #include <Adapter/SocketAdapter.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Crypto/SHA/SHA1.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Encoding/Base/Base64.h>
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <functional>
 #include <span>
 #include <string_view>
 
@@ -31,9 +31,9 @@ public:
 		// Offered in Sec-WebSocket-Protocol, most preferred first. The server must pick one of them, or none.
 		std::span<const std::string_view> subprotocols{};
 		// Required. Returns 32 random bits per call. The handshake key and every frame mask come from it.
-		std::function<uint32()> randomSource;
+		Callback::Function<uint32()> randomSource;
 		// Required. Milliseconds from a monotonic clock, for example esp_timer_get_time() / 1000.
-		std::function<uint32()> clockMs;
+		Callback::Function<uint32()> clockMs;
 		// Limit for the TCP connect and the TLS handshake, passed to the SocketAdapter's connect timeout. Must be above 0.
 		uint32 connectTimeoutMs = 10000;
 		// Limit for the whole handshake, from the request to the end of a rejected body. Reads and the request write
@@ -51,9 +51,9 @@ public:
 
 
 	// The views passed to these callbacks are valid only while the callback runs.
-	std::function<void(std::string_view text)> onText;
-	std::function<void(std::span<const uint8> data)> onBinary;
-	std::function<void(uint16 code, std::string_view reason)> onClose;
+	Callback::Function<void(std::string_view text)> onText;
+	Callback::Function<void(std::span<const uint8> data)> onBinary;
+	Callback::Function<void(uint16 code, std::string_view reason)> onClose;
 
 
 private:
@@ -138,8 +138,8 @@ private:
 	SocketAdapter& adapter;
 	Memory::IAllocator& memory;
 
-	std::function<uint32()> randomSource;
-	std::function<uint32()> clockMs;
+	Callback::Function<uint32()> randomSource;
+	Callback::Function<uint32()> clockMs;
 	uint32 handshakeTimeoutMs = 10000;
 	uint32 closeTimeoutMs = 5000;
 	uint32 maxMessageSize = 65536;
