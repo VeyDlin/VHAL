@@ -82,6 +82,7 @@ An overrun calls `onError(Error::Overrun)` and does not end the read: the conver
 | `ConfigRegularGroup()` while the injected group runs (JADSTART set): SMPR and the sampling time need JADSTART = 0 (section 21.7.6) | `busy`, nothing written |
 | `ConfigRegularGroup()` on a channel that is differential now, with the ADC enabled (ADEN set): DIFSEL needs ADEN = 0 (section 21.7.21) | `busy`, nothing written. A single-ended channel is not written to DIFSEL at all |
 | `ConfigInjectedGroup()` while the injected group runs (JADSTART set): JSQR needs JADSTART = 0 (section 21.7.16) | `busy`, nothing written |
+| `ConfigInjectedGroup()` while the regular group runs (ADSTART set), after a wait for a stop that a read left pending: SMPR needs ADSTART = 0 and JADSTART = 0 (section 21.7.6) | `busy`, nothing written. The read keeps running; `AbortRegular()` stops it first |
 | `SetInjectedChannel()` with a rank outside 1 to 4 | `invalidParameter` |
 | `SetWatchdog()` with a number outside 1 to 3, or a `low` above `high` | `invalidParameter` |
 | `SetWatchdog()` with a `high` above the top of the range at the resolution | `invalidParameter` |
@@ -89,7 +90,7 @@ An overrun calls `onError(Error::Overrun)` and does not end the read: the conver
 | `SetWatchdog()` with a channel above 18 unless `allChannels` | `invalidParameter` |
 | `DisableWatchdog()` with a number outside 1 to 3 | `invalidParameter` |
 
-The configuration calls check the whole group before they store or write anything, so a `busy` leaves every register and the stored parameters as they were. Not yet refused: `ConfigInjectedGroup()` while a regular group runs still writes SMPR for its channels, which the hardware forbids while ADSTART is set (section 21.7.6). The shim drops that write; the port does not yet return `busy` for it.
+The configuration calls check the whole group before they store or write anything, so a `busy` leaves every register and the stored parameters as they were, the trigger passed to `ConfigInjectedGroup(parameters, group)` included.
 
 With a DMA set by `SetDMA()`, `ReadByteArrayAsync()` runs `CheckDma()` first and refuses a DMA that does not serve the instance, or does not match the direction, address mode or width, with `invalidParameter`. The DMA's circular mode sets the ADC's request mode (RM0440 section 21.4.26). A synchronous read and an interrupt read clear the request first, stopping a running conversion if needed (RM0440 sections 21.4.17 and 21.7.4), and do not restore it afterwards. See the [G4 paragraph of the ADC adapter page](../../../ADCAdapter.md).
 

@@ -940,9 +940,9 @@ void TestWatchdogTwoInjectedStopTimeoutAfterRegularStopWritesNothing() {
 	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
 	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
 	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
-	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
 	EXPECT(adapter.StartInjected() == ResultStatus::ok);
 
 	simInjectedStopCompletes = false;
@@ -1290,6 +1290,75 @@ void TestConfigInjectedGroupRefusedWhileInjectedConversionRuns() {
 
 
 
+// A configuration of the injected group while a continuous regular read runs is refused with busy, and nothing is written. ADSTART = 1
+// is a read in progress, and the sampling times (SMPR) need ADSTART = 0 and JADSTART = 0 (RM0440 section 21.7.6). After AbortRegular the
+// same call is accepted.
+void TestConfigInjectedGroupRefusedWhileContinuousReadRuns() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+
+	ADC_TypeDef before = regs;
+	EXPECT(adapter.ConfigInjectedGroup({ { 7, 10000 } }) == ResultStatus::busy);
+	EXPECT(regs.JSQR == before.JSQR);
+	EXPECT(regs.SMPR1 == before.SMPR1);
+	EXPECT(regs.SMPR2 == before.SMPR2);
+	EXPECT(regs.CR == before.CR);
+
+	adapter.AbortRegular();
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT(adapter.ConfigInjectedGroup({ { 7, 10000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 9) & 0x1FU) == 7U);
+	EXPECT(regs.SMPR1 != before.SMPR1);
+}
+
+
+
+// The two-argument configuration of the injected group is refused the same way while a continuous regular read runs: the trigger is not
+// stored, and the sampling times and JSQR are not written. The trigger stored before the read is still the one used after AbortRegular.
+void TestConfigInjectedGroupWithTriggerRefusedWhileContinuousReadRuns() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::InjectedParameters stored;
+	stored.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigInjectedGroup(stored, { { 1, 1000 } }) == ResultStatus::ok);
+
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+
+	ADCAdapterG4::InjectedParameters refused;
+	refused.triggerSource = ADCAdapterG4::TriggerSourceOption { 5U };
+	ADC_TypeDef before = regs;
+	EXPECT(adapter.ConfigInjectedGroup(refused, { { 7, 10000 } }) == ResultStatus::busy);
+	EXPECT(regs.JSQR == before.JSQR);
+	EXPECT(regs.SMPR1 == before.SMPR1);
+	EXPECT(regs.SMPR2 == before.SMPR2);
+	EXPECT(regs.CR == before.CR);
+
+	adapter.AbortRegular();
+	EXPECT(adapter.ConfigInjectedGroup({ { 7, 10000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 2) & 0x1FU) == 3U);
+
+	EXPECT(adapter.ConfigInjectedGroup(refused, { { 7, 10000 } }) == ResultStatus::ok);
+	EXPECT(((regs.JSQR >> 2) & 0x1FU) == 5U);
+	EXPECT(regs.SMPR1 != before.SMPR1);
+}
+
+
+
 // DIFSEL is written only when a channel changes mode. A channel already single-ended is not written, even with the ADC enabled, which
 // a finished read leaves (RM0440 section 21.7.21).
 void TestRegularReconfigureWithEnabledAdcWritesNoDifsel() {
@@ -1336,6 +1405,8 @@ int main() {
 	TestConfigRegularGroupRefusedWhileContinuousReadRuns();
 	TestConfigRegularGroupRefusedWhileInjectedConversionRuns();
 	TestConfigInjectedGroupRefusedWhileInjectedConversionRuns();
+	TestConfigInjectedGroupRefusedWhileContinuousReadRuns();
+	TestConfigInjectedGroupWithTriggerRefusedWhileContinuousReadRuns();
 	TestRegularReconfigureWithEnabledAdcWritesNoDifsel();
 	TestRegularChannelNeedingDifselChangeRefusedWhileAdcEnabled();
 	TestReconfigureAfterFinishedReadTakesEffect();
