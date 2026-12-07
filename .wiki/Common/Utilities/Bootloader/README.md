@@ -843,10 +843,13 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8412 | 3164 | 9196 | 3164 |
-| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11472 | 3956 | 12100 | 3956 |
-| FLASHBootloader over a raw link (USB shape) | raw link | 5788 | 2056 | 6468 | 2056 |
+| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8432 | 3164 | 9192 | 3164 |
+| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11496 | 3956 | 12100 | 3956 |
+| FLASHBootloader over a raw link (USB shape) | raw link | 5792 | 2056 | 6456 | 2056 |
 | CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
+| FLASHBootloader over VUB (COBS, CRC-16, sessionless Reliable, Requests) | VUB transport | 14556 | 1772 | 15188 | 1772 |
+
+The VUB row's baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable, CRC-16 and COBS, with no Requests layer and no bootloader. Its 14556 bytes of M4 text are the device's Requests layer, the upload sink (its write gate is an out-of-line call, `WriteGate`, of 40 bytes), the handlers and the flash source, over the same transport.
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 
