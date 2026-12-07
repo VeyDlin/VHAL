@@ -5,9 +5,9 @@
 #include <vector>
 
 
-// Host tests of the F4 power port's Deinitialization(). It turns off the voltage monitor with its EXTI line and the wakeup pin
-// that the port armed, and leaves the voltage scaling, the backup-domain access and the other EXTI lines alone. The register
-// model is in shim/Stm32F4PowerSim.h.
+// Host tests of the F4 power port's Deinitialization(). It turns off the PVD with its EXTI line only when EnableVoltageMonitor()
+// started it, and the wakeup pin that the port armed, and leaves the voltage scaling, the backup-domain access and the other
+// EXTI lines alone. A PVD the BSP started stays on. The register model is in shim/Stm32F4PowerSim.h.
 
 
 namespace {
@@ -224,6 +224,41 @@ void TestPinEnabledAndDisabledThroughAdapterIsLeftAlone() {
 }
 
 
+// A PVD the BSP started, with its EXTI line 16 set up by the BSP, is still on with that line after the port is initialized and
+// deinitialized.
+void TestDeinitializationKeepsPvdTheBspStarted() {
+	ResetCase();
+	regs.CR |= PWR_CR_PVDE;
+	simExtiImr |= LL_EXTI_LINE_16;
+	simExtiRtsr |= LL_EXTI_LINE_16;
+	simExtiFtsr |= LL_EXTI_LINE_16;
+	PowerAdapterF4 power(&regs);
+
+	EXPECT(power.SetParameters(PowerAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(power.Deinitialization() == ResultStatus::ok);
+
+	EXPECT((regs.CR & PWR_CR_PVDE) != 0);
+	EXPECT((simExtiImr & LL_EXTI_LINE_16) != 0);
+	EXPECT((simExtiRtsr & LL_EXTI_LINE_16) != 0);
+	EXPECT((simExtiFtsr & LL_EXTI_LINE_16) != 0);
+}
+
+
+// A PVD that EnableVoltageMonitor() started is stopped by Deinitialization(), together with its EXTI line 16.
+void TestDeinitializationStopsPvdTheAdapterStarted() {
+	ResetCase();
+	PowerAdapterF4 power(&regs);
+
+	EXPECT(power.SetParameters(PowerAdapterF4::Parameters{}) == ResultStatus::ok);
+	EXPECT(power.EnableVoltageMonitor(PowerAdapterF4::Threshold::V2_7) == ResultStatus::ok);
+	EXPECT((regs.CR & PWR_CR_PVDE) != 0);
+	EXPECT(power.Deinitialization() == ResultStatus::ok);
+
+	EXPECT((regs.CR & PWR_CR_PVDE) == 0);
+	EXPECT((simExtiImr & LL_EXTI_LINE_16) == 0);
+}
+
+
 }
 
 
@@ -238,6 +273,8 @@ int main() {
 	TestInitializedDestructorTurnsWakeupOff();
 	TestPinEnabledOutsideAdapterStaysEnabled();
 	TestPinEnabledAndDisabledThroughAdapterIsLeftAlone();
+	TestDeinitializationKeepsPvdTheBspStarted();
+	TestDeinitializationStopsPvdTheAdapterStarted();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestPowerDeinitializationF4: %d check(s) failed\n", failureCount);
