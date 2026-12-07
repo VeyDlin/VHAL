@@ -1156,10 +1156,10 @@ rows are measured against the same baseline as T2 and T3.
 
 | Row | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---:|---:|---:|---:|
-| (T2) download requester, no CRC | 3648 | 196 | 4140 | 196 |
-| (T2 CRC) download requester, `TransferCrc()` | 4228 | 224 | 4904 | 224 |
-| (T3) upload responder, no CRC | 4240 | 500 | 4468 | 500 |
-| (T5) upload responder, `TransferCrc()`, sink with `ReadBack` | 4768 | 528 | 5100 | 528 |
+| (T2) download requester, no CRC | 3520 | 196 | 3984 | 196 |
+| (T2 CRC) download requester, `TransferCrc()` | 4100 | 224 | 4748 | 224 |
+| (T3) upload responder, no CRC | 4188 | 500 | 4376 | 500 |
+| (T5) upload responder, `TransferCrc()`, sink with `ReadBack` | 4716 | 528 | 5008 | 528 |
 
 The option costs 580 (M4) and 764 (M0+) bytes of text for the download requester, and 528 and 632 for the upload responder. Its RAM is 28
 bytes in each role.

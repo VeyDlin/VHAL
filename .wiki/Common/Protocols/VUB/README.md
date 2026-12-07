@@ -548,7 +548,7 @@ time and a smaller table than the built-in block. The rows are `ConfigZ.cpp` wit
 | (Z4) width 12, Address<12,1> | 124 | 108 | 120 | 108 |
 | (Z5) two ports, Forward(), Ttl(), Routes(4), Learn() | 2696 | 924 | 3092 | 924 |
 | (Z6) block A of design 2.4 | 88 | -8 | 72 | -8 |
-| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1492 | 48 | 1784 | 48 |
+| (Z7) gathered replies (Broadcastable, Gathered, ReplySlotUs) | 1364 | 48 | 1652 | 48 |
 
 On Cortex-M0+, the text of rows (g), (i) and (k) can move by 4 bytes with the link order of two functions. The functions themselves keep
 their sizes: the padding between two of them depends on the order the linker places them in.
