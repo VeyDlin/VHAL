@@ -5,6 +5,7 @@
 #include <Utilities/Memory/IAllocator.h>
 #include <Utilities/Callback/Ref.h>
 #include "HttpByteBuffer.h"
+#include <algorithm>
 #include <cstddef>
 #include <span>
 #include <string_view>
@@ -145,11 +146,11 @@ public:
 		if (StartsWithIgnoreCase(url, "http://")) {
 			parts.scheme = Scheme::Http;
 			parts.port = 80;
-			rest = url.substr(7);
+			rest = std::string_view(url.data() + 7, url.size() - 7);
 		} else if (StartsWithIgnoreCase(url, "https://")) {
 			parts.scheme = Scheme::Https;
 			parts.port = 443;
-			rest = url.substr(8);
+			rest = std::string_view(url.data() + 8, url.size() - 8);
 		} else if (url.find("://") != std::string_view::npos) {
 			return ResultStatus::notSupported;
 		} else {
@@ -157,10 +158,10 @@ public:
 		}
 
 		std::size_t authorityEnd = rest.find_first_of("/?#");
-		std::string_view authority = rest.substr(0, authorityEnd);
+		std::string_view authority(rest.data(), std::min(authorityEnd, rest.size()));
 		std::string_view remainder;
 		if (authorityEnd != std::string_view::npos) {
-			remainder = rest.substr(authorityEnd);
+			remainder = std::string_view(rest.data() + authorityEnd, rest.size() - authorityEnd);
 		}
 
 		if (authority.find('@') != std::string_view::npos) {
@@ -175,9 +176,9 @@ public:
 		std::string_view hostPart = authority;
 		std::size_t colon = authority.rfind(':');
 		if (colon != std::string_view::npos) {
-			hostPart = authority.substr(0, colon);
+			hostPart = std::string_view(authority.data(), colon);
 			uint32 port = 0;
-			if (!ParseUnsigned(authority.substr(colon + 1), 65535, port) || port == 0) {
+			if (!ParseUnsigned(std::string_view(authority.data() + colon + 1, authority.size() - colon - 1), 65535, port) || port == 0) {
 				return ResultStatus::invalidParameter;
 			}
 
@@ -200,7 +201,7 @@ public:
 
 		std::size_t fragment = remainder.find('#');
 		if (fragment != std::string_view::npos) {
-			remainder = remainder.substr(0, fragment);
+			remainder = std::string_view(remainder.data(), fragment);
 		}
 
 		parts.host = hostPart;
@@ -339,8 +340,8 @@ public:
 				continue;
 			}
 
-			if (EqualsIgnoreCase(line.substr(0, colon), name)) {
-				value = Trim(line.substr(colon + 1));
+			if (EqualsIgnoreCase(std::string_view(line.data(), colon), name)) {
+				value = Trim(std::string_view(line.data() + colon + 1, line.size() - colon - 1));
 				return true;
 			}
 		}
@@ -360,7 +361,7 @@ private:
 			return false;
 		}
 
-		return EqualsIgnoreCase(text.substr(0, prefix.size()), prefix);
+		return EqualsIgnoreCase(std::string_view(text.data(), prefix.size()), prefix);
 	}
 
 
@@ -532,8 +533,8 @@ private:
 		}
 
 		std::size_t end = rest.find('\n');
-		std::string_view raw = (end == std::string_view::npos) ? rest : rest.substr(0, end);
-		rest = (end == std::string_view::npos) ? std::string_view() : rest.substr(end + 1);
+		std::string_view raw = (end == std::string_view::npos) ? rest : std::string_view(rest.data(), end);
+		rest = (end == std::string_view::npos) ? std::string_view() : std::string_view(rest.data() + end + 1, rest.size() - end - 1);
 		if (!raw.empty() && raw.back() == '\r') {
 			raw.remove_suffix(1);
 		}
@@ -553,7 +554,7 @@ private:
 	static bool ListContains(std::string_view list, std::string_view token) {
 		while (true) {
 			std::size_t comma = list.find(',');
-			if (EqualsIgnoreCase(Trim(list.substr(0, comma)), token)) {
+			if (EqualsIgnoreCase(Trim(std::string_view(list.data(), std::min(comma, list.size()))), token)) {
 				return true;
 			}
 
@@ -561,7 +562,7 @@ private:
 				return false;
 			}
 
-			list = list.substr(comma + 1);
+			list.remove_prefix(comma + 1);
 		}
 	}
 
@@ -571,7 +572,7 @@ private:
 		std::string_view last;
 		while (true) {
 			std::size_t comma = list.find(',');
-			std::string_view item = Trim(list.substr(0, comma));
+			std::string_view item = Trim(std::string_view(list.data(), std::min(comma, list.size())));
 			if (!item.empty()) {
 				last = item;
 			}
@@ -580,7 +581,7 @@ private:
 				return last;
 			}
 
-			list = list.substr(comma + 1);
+			list.remove_prefix(comma + 1);
 		}
 	}
 
@@ -590,7 +591,7 @@ private:
 		bool found = false;
 		while (true) {
 			std::size_t comma = list.find(',');
-			std::string_view item = Trim(list.substr(0, comma));
+			std::string_view item = Trim(std::string_view(list.data(), std::min(comma, list.size())));
 			if (!item.empty()) {
 				uint64 number = 0;
 				if (!ParseUnsigned(item, MaxUint64, number)) {
@@ -610,7 +611,7 @@ private:
 				break;
 			}
 
-			list = list.substr(comma + 1);
+			list.remove_prefix(comma + 1);
 		}
 
 		return found ? ResultStatus::ok : ResultStatus::invalidData;
@@ -928,7 +929,7 @@ private:
 		std::string_view rest = block;
 		std::string_view line;
 		NextLine(rest, line);
-		if (line.size() < 12 || line.substr(0, 5) != "HTTP/" || line[6] != '.') {
+		if (line.size() < 12 || !line.starts_with("HTTP/") || line[6] != '.') {
 			return ResultStatus::invalidData;
 		}
 
@@ -980,8 +981,8 @@ private:
 				return ResultStatus::invalidData;
 			}
 
-			std::string_view name = line.substr(0, colon);
-			std::string_view value = Trim(line.substr(colon + 1));
+			std::string_view name(line.data(), colon);
+			std::string_view value = Trim(std::string_view(line.data() + colon + 1, line.size() - colon - 1));
 			if (!IsToken(name) || !IsFieldValue(value)) {
 				return ResultStatus::invalidData;
 			}
