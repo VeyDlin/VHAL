@@ -16,12 +16,16 @@ typedef enum {
 } ErrorStatus;
 
 
-// The RTC block. The field names are the vendor's; the calendar and the alarm registers are plain storage in the model.
+// The RTC block. The field names are the vendor's; the calendar, the prescalers, the calibration and the alarm registers are plain
+// storage in the model. SSR is the subsecond counter: it restarts when init mode is left, as the hardware reloads it.
 struct RTC_TypeDef {
 	uint32 TR = 0;
 	uint32 DR = 0;
+	uint32 SSR = 0;
 	uint32 ICSR = 0;
+	uint32 PRER = 0;
 	uint32 CR = 0;
+	uint32 CALR = 0;
 	uint32 ALRMAR = 0;
 	uint32 ALRMASSR = 0;
 	uint32 ALRMBR = 0;
@@ -59,6 +63,20 @@ inline constexpr uint32 SimCrAlraie = 1U << 12;
 inline constexpr uint32 SimCrAlrbie = 1U << 13;
 inline constexpr uint32 SimCrWutie = 1U << 14;
 
+
+// The bit masks of the prescaler, the calibration and the hour format registers, in the vendor's positions.
+#define RTC_PRER_PREDIV_A_Msk   (0x7FU << 16)
+#define RTC_PRER_PREDIV_S_Msk   (0x7FFFU)
+#define RTC_CALR_CALM_Msk       (0x1FFU)
+#define RTC_CALR_CALP           (1U << 15)
+#define RTC_CR_FMT              (1U << 6)
+
+// Each entry into init mode is counted. The calendar is paused for the length of an init-mode session, so a test counts the entries
+// to see whether a call paused it. The model does not count the calendar itself.
+inline uint32 simRtcInitModeEntries = 0;
+
+// Leaving init mode restarts the subsecond phase at the top of the second, as the hardware reloads the counter.
+inline void SimRestartSubSecondPhase(RTC_TypeDef *rtc) { rtc->SSR = rtc->PRER & RTC_PRER_PREDIV_S_Msk; }
 
 // The calls that LL_RTC_DeInit() makes are recorded, so a test sees whether the adapter reached it.
 inline uint32 simRtcDeInitCalls = 0;
@@ -123,10 +141,19 @@ inline void LL_RTC_ALMB_Disable(RTC_TypeDef *rtc) { rtc->CR &= ~SimCrAlrbe; }
 inline void LL_RTC_WAKEUP_Enable(RTC_TypeDef *rtc) { rtc->CR |= SimCrWute; }
 inline void LL_RTC_WAKEUP_Disable(RTC_TypeDef *rtc) { rtc->CR &= ~SimCrWute; }
 
-// Init mode: the flag is set on entry and cleared on exit, as the hardware does.
-inline void LL_RTC_EnableInitMode(RTC_TypeDef *rtc) { rtc->ICSR |= SimIcsrInitf; }
-inline void LL_RTC_DisableInitMode(RTC_TypeDef *rtc) { rtc->ICSR &= ~SimIcsrInitf; }
-inline void LL_RTC_ExitInitMode(RTC_TypeDef *rtc) { rtc->ICSR &= ~SimIcsrInitf; }
+// Init mode: the flag is set on entry and cleared on exit, as the hardware does. Each entry is counted, and leaving restarts the phase.
+inline void LL_RTC_EnableInitMode(RTC_TypeDef *rtc) {
+	simRtcInitModeEntries++;
+	rtc->ICSR |= SimIcsrInitf;
+}
+inline void LL_RTC_DisableInitMode(RTC_TypeDef *rtc) {
+	if ((rtc->ICSR & SimIcsrInitf) != 0) {
+		SimRestartSubSecondPhase(rtc);
+	}
+
+	rtc->ICSR &= ~SimIcsrInitf;
+}
+inline void LL_RTC_ExitInitMode(RTC_TypeDef *rtc) { LL_RTC_DisableInitMode(rtc); }
 
 // The RTC alarm and wakeup register fields, in the vendor's positions.
 #define RTC_ALRMAR_SU_Pos       (0U)
@@ -157,7 +184,7 @@ inline void LL_EXTI_ClearFlag_0_31(uint32 line) { simExtiPending &= ~line; }
 
 
 // Constants of the calls the adapter passes to the stubs below. Each has its own value.
-#define LL_RTC_HOURFORMAT_24HOUR            0x0001U
+#define LL_RTC_HOURFORMAT_24HOUR            0x0000U
 #define LL_RTC_TIME_FORMAT_AM_OR_24         0x0002U
 #define LL_RTC_CALIB_INSERTPULSE_NONE       0x0003U
 #define LL_RTC_CALIB_INSERTPULSE_SET        0x0004U
@@ -177,17 +204,34 @@ LL_RTC_STUB(LL_RTC_DATE_Config)
 LL_RTC_STUB(LL_RTC_DATE_Get)
 LL_RTC_STUB(LL_RTC_TIME_Config)
 LL_RTC_STUB(LL_RTC_TIME_Get)
-LL_RTC_STUB(LL_RTC_TIME_GetSubSecond)
-LL_RTC_STUB(LL_RTC_GetSynchPrescaler)
-LL_RTC_STUB(LL_RTC_SetAsynchPrescaler)
-LL_RTC_STUB(LL_RTC_SetSynchPrescaler)
-LL_RTC_STUB(LL_RTC_SetHourFormat)
 LL_RTC_STUB(LL_RTC_DisableWriteProtection)
 LL_RTC_STUB(LL_RTC_EnableWriteProtection)
 LL_RTC_STUB(LL_RTC_WAKEUP_SetAutoReload)
 LL_RTC_STUB(LL_RTC_WAKEUP_SetClock)
-LL_RTC_STUB(LL_RTC_CAL_SetMinus)
 LL_RTC_STUB(LL_RTC_CAL_SetPeriod)
-LL_RTC_STUB(LL_RTC_CAL_SetPulse)
 
 #undef LL_RTC_STUB
+
+// The subsecond counter, the prescalers, the hour format and the calibration: the model keeps what the port writes, so a test reads it
+// back. The vendor names and the vendor bit positions are used.
+inline uint32 LL_RTC_TIME_GetSubSecond(const RTC_TypeDef *rtc) { return rtc->SSR; }
+inline uint32 LL_RTC_GetSynchPrescaler(const RTC_TypeDef *rtc) { return rtc->PRER & RTC_PRER_PREDIV_S_Msk; }
+inline uint32 LL_RTC_GetAsynchPrescaler(const RTC_TypeDef *rtc) { return (rtc->PRER & RTC_PRER_PREDIV_A_Msk) >> 16; }
+inline void LL_RTC_SetAsynchPrescaler(RTC_TypeDef *rtc, uint32 value) {
+	rtc->PRER = (rtc->PRER & ~RTC_PRER_PREDIV_A_Msk) | ((value << 16) & RTC_PRER_PREDIV_A_Msk);
+}
+inline void LL_RTC_SetSynchPrescaler(RTC_TypeDef *rtc, uint32 value) {
+	rtc->PRER = (rtc->PRER & ~RTC_PRER_PREDIV_S_Msk) | (value & RTC_PRER_PREDIV_S_Msk);
+}
+// The hour format as the vendor reads it: the FMT bit, which is 0 for 24 hours and RTC_CR_FMT for AM/PM.
+#define LL_RTC_HOURFORMAT_AMPM          (RTC_CR_FMT)
+inline uint32 LL_RTC_GetHourFormat(const RTC_TypeDef *rtc) { return rtc->CR & RTC_CR_FMT; }
+inline void LL_RTC_SetHourFormat(RTC_TypeDef *rtc, uint32 format) {
+	rtc->CR = (rtc->CR & ~RTC_CR_FMT) | (format & RTC_CR_FMT);
+}
+inline void LL_RTC_CAL_SetMinus(RTC_TypeDef *rtc, uint32 count) {
+	rtc->CALR = (rtc->CALR & ~RTC_CALR_CALM_Msk) | (count & RTC_CALR_CALM_Msk);
+}
+inline void LL_RTC_CAL_SetPulse(RTC_TypeDef *rtc, uint32 pulse) {
+	rtc->CALR = (pulse == LL_RTC_CALIB_INSERTPULSE_SET) ? (rtc->CALR | RTC_CALR_CALP) : (rtc->CALR & ~RTC_CALR_CALP);
+}

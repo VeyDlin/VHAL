@@ -61,15 +61,35 @@ struct SimCounterLow {
 };
 
 
+// The write-only registers (RM0008 18.4.3 for PRLH and PRLL, 18.4.6 for ALRH and ALRL). A write stores the value. A read does not return
+// the written value, the manual does not say what it returns, so the model returns 0 and counts the read as a violation. A port that
+// reads one of them is therefore caught by the tests.
+inline uint32 simWriteOnlyReadViolations = 0;
+
+struct SimWriteOnlyRegister {
+	uint32 stored = 0;
+
+	SimWriteOnlyRegister& operator=(uint32 value) {
+		stored = value;
+		return *this;
+	}
+
+	operator uint32() const {
+		simWriteOnlyReadViolations++;
+		return 0;
+	}
+};
+
+
 struct RTC_TypeDef {
 	uint32 CRH = 0;
 	uint32 CRL = RTC_CRL_RTOFF;
-	uint32 PRLH = 0;
-	uint32 PRLL = 0;
+	SimWriteOnlyRegister PRLH;
+	SimWriteOnlyRegister PRLL;
 	SimCounterHigh CNTH;
 	SimCounterLow CNTL;
-	uint32 ALRH = 0;
-	uint32 ALRL = 0;
+	SimWriteOnlyRegister ALRH;
+	SimWriteOnlyRegister ALRL;
 };
 
 
@@ -117,6 +137,9 @@ inline uint32 simConfigViolations = 0;
 inline uint32 simBackupViolations = 0;
 inline uint32 simRtcWrites = 0;
 inline uint32 simBackupWrites = 0;
+// Each entry into configuration mode, which DisableWriteProtection makes. A call that writes nothing may still enter it, so a test
+// counts the entries as well as the writes.
+inline uint32 simRtcConfigEntries = 0;
 
 
 inline uint32 LL_APB1_GRP1_IsEnabledClock(uint32 Periphs) {
@@ -159,6 +182,7 @@ inline void SimCheckConfigWrite(const RTC_TypeDef* RTCx) {
 
 // CNF is set by DisableWriteProtection and cleared by EnableWriteProtection, as the F1 LL names have it.
 inline void LL_RTC_DisableWriteProtection(RTC_TypeDef* RTCx) {
+	simRtcConfigEntries++;
 	RTCx->CRL |= RTC_CRL_CNF;
 }
 

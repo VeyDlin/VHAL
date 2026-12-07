@@ -56,7 +56,7 @@ struct Parameters {
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `SetParameters(Parameters val)` | `ResultStatus` | Sets the prescalers for the clock source and the calibration. The calendar is not reset. On G0 and G4 the calendar pauses while the prescalers are written, and the phase of the 1 Hz tick moves, so the port comment says to call it once at boot |
+| `SetParameters(Parameters val)` | `ResultStatus` | Sets the prescalers for the clock source and the calibration. The calendar is not reset. A call pauses the calendar only when a prescaler (on G0 and G4 also the hour format) differs from the value the port holds: a first call whose clock does not fit the reset values, or a call with a clock of another frequency. The pause moves the phase of the 1 Hz tick. A repeated call with the same clock does not pause the calendar, and a new calibration alone does not either. On F1 every call writes the prescaler in configuration mode, because PRL is write only; the counter (RTC_CNT) is not written, and a change of the prescaler reloads the divider (RM0008 18.4.4) |
 | `GetParameters()` | `const Parameters&` | The stored parameters |
 | `IsTimeSet()` | `bool` | `true` when the calendar has been set since the backup domain lost power |
 | `SetDateTime(const DateTime& dateTime)` | `ResultStatus` | Sets the calendar. The weekday is derived from the date |
@@ -167,7 +167,7 @@ The adapter opens the backup domain (the PWR `DBP` bit) and lifts the RTC write 
 
 ## Deinitialization
 
-`Deinitialization()` turns off the alarms, the wakeup timer and their interrupts. It keeps the calendar, the prescalers, the calibration and the backup registers. `LL_RTC_DeInit()` is not called on any port, because it clears the calendar. The clock source and the EXTI and NVIC lines stay with the BSP, in `afterPeripheryDeinitialization`. The destructor calls `Deinitialization()` only for an initialized adapter.
+`Deinitialization()` turns off the alarms, the wakeup timer and their interrupts. It keeps the calendar, the prescalers, the calibration and the backup registers. `LL_RTC_DeInit()` is not called on any port, because it clears the calendar. The clock source and the EXTI and NVIC lines stay with the BSP, in `afterPeripheryDeinitialization`. The destructor calls `Deinitialization()` only for an initialized adapter. Every port runs `BeforeDeinitialization()` first and then its own checks, as the `IAdapter` contract says.
 
 ### F4
 
@@ -175,7 +175,7 @@ The before-hook runs first, and a non-`ok` status is returned with nothing chang
 
 ### G0
 
-The clock check comes first, before the before-hook. A stopped RTC clock returns `notReady` before the before-hook runs. The port then calls `DisableAlarm(0)`, `DisableAlarm(1)` and `DisableWakeupTimer()`. The alarm calls do not wait. The wakeup call waits for the counter, and a timeout there leaves the alarms off and the state initialized. A second call completes the work.
+The before-hook runs first, as on the other ports. A stopped RTC clock then returns `notReady` before any write. The port then calls `DisableAlarm(0)`, `DisableAlarm(1)` and `DisableWakeupTimer()`. The alarm calls do not wait. The wakeup call waits for the counter, and a timeout there leaves the alarms off and the state initialized. A second call completes the work.
 
 ### G4
 

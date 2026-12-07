@@ -110,6 +110,9 @@ inline bool simRtcClock = true;
 inline bool simBackupAccess = false;
 // The RTC registers reached by a LL_RTC_DeInit call, in call order. The adapter must never make it.
 inline uint32 simRtcDeInitCalls = 0;
+// Each entry into init mode. The calendar is paused for the length of an init-mode session, so a test counts the entries to see
+// whether a call paused it. The model does not count the calendar itself.
+inline uint32 simRtcInitModeEntries = 0;
 
 
 inline uint32 LL_APB1_GRP1_IsEnabledClock(uint32 periphs) { return simApb1Clock & periphs; }
@@ -124,11 +127,22 @@ inline void LL_RTC_DisableWriteProtection(RTC_TypeDef *) { }
 inline void LL_RTC_EnableWriteProtection(RTC_TypeDef *) { }
 
 
-// Init mode and the calendar. INITF follows the enter and exit calls. A calendar write sets INITS, which stays set.
-inline void LL_RTC_EnableInitMode(RTC_TypeDef *rtc) { rtc->ICSR |= RTC_ICSR_INITF; }
-inline void LL_RTC_DisableInitMode(RTC_TypeDef *rtc) { rtc->ICSR &= ~RTC_ICSR_INITF; }
-inline void LL_RTC_ExitInitMode(RTC_TypeDef *rtc) {
+// Init mode and the calendar. INITF follows the enter and exit calls. A calendar write sets INITS, which stays set. Leaving init mode
+// restarts the subsecond phase at the top of the second, as the hardware does when it reloads the counter.
+inline void SimRestartSubSecondPhase(RTC_TypeDef *rtc) { rtc->SSR = rtc->PRER & RTC_PRER_PREDIV_S_Msk; }
+inline void LL_RTC_EnableInitMode(RTC_TypeDef *rtc) {
+	simRtcInitModeEntries++;
+	rtc->ICSR |= RTC_ICSR_INITF;
+}
+inline void LL_RTC_DisableInitMode(RTC_TypeDef *rtc) {
+	if ((rtc->ICSR & RTC_ICSR_INITF) != 0) {
+		SimRestartSubSecondPhase(rtc);
+	}
+
 	rtc->ICSR &= ~RTC_ICSR_INITF;
+}
+inline void LL_RTC_ExitInitMode(RTC_TypeDef *rtc) {
+	LL_RTC_DisableInitMode(rtc);
 	rtc->ICSR |= RTC_ICSR_RSF;
 }
 inline uint32 LL_RTC_IsActiveFlag_INIT(const RTC_TypeDef *rtc) { return (rtc->ICSR & RTC_ICSR_INITF) != 0 ? 1U : 0U; }
@@ -174,8 +188,12 @@ inline void LL_RTC_SetSynchPrescaler(RTC_TypeDef *rtc, uint32 value) {
 
 
 inline uint32 LL_RTC_GetSynchPrescaler(const RTC_TypeDef *rtc) { return rtc->PRER & RTC_PRER_PREDIV_S_Msk; }
+inline uint32 LL_RTC_GetAsynchPrescaler(const RTC_TypeDef *rtc) { return (rtc->PRER & RTC_PRER_PREDIV_A_Msk) >> 16; }
 
 
+// The hour format as the vendor reads it: the FMT bit, which is 0 for 24 hours and RTC_CR_FMT for AM/PM.
+#define LL_RTC_HOURFORMAT_AMPM          (RTC_CR_FMT)
+inline uint32 LL_RTC_GetHourFormat(const RTC_TypeDef *rtc) { return rtc->CR & RTC_CR_FMT; }
 inline void LL_RTC_SetHourFormat(RTC_TypeDef *rtc, uint32 format) {
 	rtc->CR = (rtc->CR & ~RTC_CR_FMT) | (format & RTC_CR_FMT);
 }

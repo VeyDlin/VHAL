@@ -14,8 +14,10 @@
 //   3. Enable the RTC vectors listed in the notes below in the NVIC and call IrqHandler() from each of them.
 //   4. Configure the EXTI lines listed in the notes below as interrupt lines with a rising-edge trigger. IrqHandler()
 //      clears their pending bits, because a pending bit left set keeps the vector firing.
-//   5. Call SetParameters() once at boot, before the calendar is set. It pauses the calendar for the length of its
-//      init-mode session and moves the phase of the 1 Hz tick, so it is not meant to run while the calendar is in use.
+//   5. Call SetParameters() before the calendar is set. It pauses the calendar, and moves the phase of the 1 Hz tick, only when
+//      the prescalers or the hour format change: a first call whose clock does not fit the reset values, or a clock of another
+//      frequency. A repeated call
+//      with the same clock, or a new calibration alone, leaves the calendar running (see RTCAdapter.h).
 //
 // The adapter opens the backup domain (PWR DBP) and lifts the RTC write protection around each write, then restores
 // the state it found. The application does not need to unlock anything.
@@ -492,9 +494,10 @@ public:
 
 
 protected:
-	// The prescalers can only be written in init mode, so they are written in one init-mode session, which freezes the
-	// calendar for its length; the calendar restarts when the session ends. Writing the prescalers also moves the phase
-	// of the 1 Hz tick, which is why the BSP calls SetParameters() once at boot.
+	// The prescalers and the hour format can only be written in init mode, which freezes the calendar for its length; the calendar
+	// restarts when the session ends, and writing the prescalers moves the phase of the 1 Hz tick. A call whose prescalers and hour
+	// format already hold the values it would write does not enter init mode, so a repeated call does not pause the calendar. The
+	// calibration (CALR) takes effect on the fly and is always written outside init mode.
 	virtual ResultStatus Initialization() override {
 		if (!IsClockEnabled()) {
 			return ResultStatus::notReady;
@@ -521,18 +524,20 @@ protected:
 
 		{
 			RTCWriteAccessG4 access(rtcHandle);
-			if (!EnterInitMode()) {
-				return ResultStatus::timeout;
+			if (!PrescalersAndFormatMatch(asyncPrescaler, syncPrescaler)) {
+				if (!EnterInitMode()) {
+					return ResultStatus::timeout;
+				}
+
+				LL_RTC_SetAsynchPrescaler(rtcHandle, asyncPrescaler);
+				LL_RTC_SetSynchPrescaler(rtcHandle, syncPrescaler);
+				LL_RTC_SetHourFormat(rtcHandle, LL_RTC_HOURFORMAT_24HOUR);
+				LL_RTC_ExitInitMode(rtcHandle);
 			}
 
-			LL_RTC_SetAsynchPrescaler(rtcHandle, asyncPrescaler);
-			LL_RTC_SetSynchPrescaler(rtcHandle, syncPrescaler);
-			LL_RTC_SetHourFormat(rtcHandle, LL_RTC_HOURFORMAT_24HOUR);
-			LL_RTC_ExitInitMode(rtcHandle);
-
 			// A CALR write made just before is still taking effect until RECALP clears; a write in that window is lost,
-			// so the calibration is written only once RECALP is clear. On timeout nothing of the calibration is written
-			// and the caller can repeat SetParameters(), which rewrites the prescalers as well.
+			// so the calibration is written only once RECALP is clear. On timeout nothing of the calibration is written.
+			// The prescalers are then already in place, so a repeated SetParameters() writes only the calibration.
 			if (!WaitForCalibrationReady()) {
 				return ResultStatus::timeout;
 			}
@@ -698,6 +703,15 @@ private:
 		}
 
 		return LL_RTC_IsActiveFlag_RECALP(rtcHandle) == 0;
+	}
+
+
+	// The prescalers and the hour format are what init mode is entered for. When they already hold the values this call would write,
+	// the call leaves init mode alone.
+	bool PrescalersAndFormatMatch(uint32 asyncPrescaler, uint32 syncPrescaler) const {
+		return LL_RTC_GetAsynchPrescaler(rtcHandle) == asyncPrescaler
+			&& LL_RTC_GetSynchPrescaler(rtcHandle) == syncPrescaler
+			&& LL_RTC_GetHourFormat(rtcHandle) == LL_RTC_HOURFORMAT_24HOUR;
 	}
 
 

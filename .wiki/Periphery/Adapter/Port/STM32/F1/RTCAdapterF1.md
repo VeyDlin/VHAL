@@ -17,7 +17,7 @@ The F1 RTC is a 32-bit counter of seconds with a 20-bit prescaler. It has no cal
 | 2136-02-07 06:28:15 | The counter's 32-bit ceiling (counter 4294967295). The counter wraps after it |
 | Year outside 2000 to 2099 in `SetDateTime()` or `SetAlarm()` | `invalidParameter` |
 
-The weekday is derived from the date by `CalculateWeekday()`. The sub-second part comes from the divider register (RTC_DIV), which counts down from the prescaler to zero during each second, so the fraction has a resolution of one prescaler tick.
+The weekday is derived from the date by `CalculateWeekday()`. The sub-second part comes from the divider register (RTC_DIV), which counts down from the prescaler to zero during each second, so the fraction has a resolution of one prescaler tick. RTC_DIV is reloaded by hardware after any change in RTC_PRL or RTC_CNT (RM0008 18.4.4). PRL is write only (RM0008 18.4.3), so the port takes the prescaler from the value it wrote, `inputClockHz - 1`, and never reads it.
 
 ## BSP Requirements
 
@@ -37,7 +37,7 @@ The weekday is derived from the date by `CalculateWeekday()`. The sub-second par
 | `SetAlarm(0, alarm)` | Writes the alarm counter and sets ALRIE. The alarm fires on an exact match of the counter |
 | `DisableAlarm(0)` | Clears ALRIE and the alarm flag |
 | `IrqHandler()` | Clears EXTI line 17 and the alarm flag, and calls `onAlarm(0)` only when ALRIE is set |
-| `SetParameters()` | Sets the prescaler to the input frequency minus one. Calibration must be 0 |
+| `SetParameters()` | Sets the prescaler to the input frequency minus one. Every call enters configuration mode and writes PRL, because PRL is write only (RM0008 18.4.3) and the port cannot read it back to compare. Calibration must be 0 |
 | `WriteBackupRegister()` / `ReadBackupRegister()` | 32-bit user registers, see Backup Registers |
 
 ## Alarm

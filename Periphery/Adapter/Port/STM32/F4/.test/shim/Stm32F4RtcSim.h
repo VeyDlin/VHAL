@@ -26,11 +26,26 @@
 #define RTC_CR_WUTIE        (1U << 14)
 
 
+// PRER holds the asynchronous prescaler in bits 22:16 and the synchronous one in bits 14:0. SSR is the subsecond counter, which
+// restarts when init mode is left, as the hardware reloads it.
 struct RTC_TypeDef {
 	volatile uint32 ISR = 0;
 	volatile uint32 CR = 0;
+	volatile uint32 PRER = 0;
+	volatile uint32 SSR = 0;
 	volatile uint32 CALR = 0;
 };
+
+
+// The prescaler and calibration bit masks, in the vendor's positions.
+#define RTC_PRER_PREDIV_A_Msk   (0x7FU << 16)
+#define RTC_PRER_PREDIV_S_Msk   (0x7FFFU)
+#define RTC_CALR_CALM_Msk       (0x1FFU)
+#define RTC_CALR_CALP           (1U << 15)
+
+// Each entry into init mode is counted. The calendar is paused for the length of an init-mode session, so a test counts the entries
+// to see whether a call paused it. The model does not count the calendar itself.
+inline uint32 simRtcInitModeEntries = 0;
 
 
 #define WRITE_REG(REG, VAL) ((REG) = (VAL))
@@ -92,9 +107,28 @@ inline void LL_RTC_DisableIT_ALRA(RTC_TypeDef *h) { h->CR &= ~RTC_CR_ALRAIE; }
 inline void LL_RTC_DisableIT_ALRB(RTC_TypeDef *h) { h->CR &= ~RTC_CR_ALRBIE; }
 inline void LL_RTC_DisableIT_WUT(RTC_TypeDef *h) { h->CR &= ~RTC_CR_WUTIE; }
 
-// Init mode: INITF is set on entry and cleared on exit, as the hardware does.
-inline void LL_RTC_EnableInitMode(RTC_TypeDef *h) { h->ISR |= RTC_ISR_INITF; }
-inline void LL_RTC_DisableInitMode(RTC_TypeDef *h) { h->ISR &= ~RTC_ISR_INITF; }
+// Init mode: INITF is set on entry and cleared on exit, as the hardware does. Each entry is counted, and leaving restarts the phase.
+inline void LL_RTC_EnableInitMode(RTC_TypeDef *h) {
+	simRtcInitModeEntries++;
+	h->ISR |= RTC_ISR_INITF;
+}
+inline void LL_RTC_DisableInitMode(RTC_TypeDef *h) {
+	if ((h->ISR & RTC_ISR_INITF) != 0) {
+		h->SSR = h->PRER & RTC_PRER_PREDIV_S_Msk;
+	}
+
+	h->ISR &= ~RTC_ISR_INITF;
+}
+
+// The prescalers, as the vendor reads and writes them.
+inline uint32 LL_RTC_GetAsynchPrescaler(RTC_TypeDef *h) { return (h->PRER & RTC_PRER_PREDIV_A_Msk) >> 16; }
+inline uint32 LL_RTC_GetSynchPrescaler(RTC_TypeDef *h) { return h->PRER & RTC_PRER_PREDIV_S_Msk; }
+inline void LL_RTC_SetAsynchPrescaler(RTC_TypeDef *h, uint32 value) {
+	h->PRER = (h->PRER & ~RTC_PRER_PREDIV_A_Msk) | ((value << 16) & RTC_PRER_PREDIV_A_Msk);
+}
+inline void LL_RTC_SetSynchPrescaler(RTC_TypeDef *h, uint32 value) {
+	h->PRER = (h->PRER & ~RTC_PRER_PREDIV_S_Msk) | (value & RTC_PRER_PREDIV_S_Msk);
+}
 
 // Records each call of LL_RTC_DeInit. The adapter must never reach it: that call clears the calendar.
 inline uint32 simRtcDeInitCalls = 0;
@@ -134,9 +168,6 @@ LL_RTC_STUB(LL_RTC_DATE_GetWeekDay)
 LL_RTC_STUB(LL_RTC_DATE_GetYear)
 LL_RTC_STUB(LL_RTC_DisableWriteProtection)
 LL_RTC_STUB(LL_RTC_EnableWriteProtection)
-LL_RTC_STUB(LL_RTC_GetSynchPrescaler)
-LL_RTC_STUB(LL_RTC_SetAsynchPrescaler)
-LL_RTC_STUB(LL_RTC_SetSynchPrescaler)
 LL_RTC_STUB(LL_RTC_TIME_Config)
 LL_RTC_STUB(LL_RTC_TIME_GetHour)
 LL_RTC_STUB(LL_RTC_TIME_GetMinute)
@@ -157,9 +188,10 @@ LL_RTC_STUB(LL_RTC_WAKEUP_SetClock)
 #define LL_RTC_ALMA_MASK_MINUTES        0x0103U
 #define LL_RTC_ALMA_MASK_SECONDS        0x0104U
 #define LL_RTC_ALMA_TIME_FORMAT_AM      0x0105U
-#define LL_RTC_CALIB_INSERTPULSE_NONE   0x0106U
-#define LL_RTC_CALIB_INSERTPULSE_SET    0x0107U
-#define LL_RTC_CALIB_PERIOD_32SEC       0x0108U
+// The calibration constants are the vendor's: CALR is written as one word, so the pulse bit and the period bits are the device's.
+#define LL_RTC_CALIB_INSERTPULSE_NONE   0x00000000U
+#define LL_RTC_CALIB_INSERTPULSE_SET    RTC_CALR_CALP
+#define LL_RTC_CALIB_PERIOD_32SEC       0x00000000U
 #define LL_RTC_HOURFORMAT_24HOUR        0x0109U
 #define LL_RTC_WAKEUPCLOCK_CKSPRE       0x010AU
 #define LL_RTC_WAKEUPCLOCK_CKSPRE_WUT   0x010BU

@@ -24,6 +24,8 @@
 //    past never fires, because the counter only matches a value once.
 //  - No wakeup timer: SetWakeupTimer returns notSupported, DisableWakeupTimer returns ok (nothing is armed).
 //  - Calibration is 0 only (RTC_CRL has no smooth calibration on F1); any other value is invalidParameter.
+//  - PRL is write only (RM0008 18.4.3), so SetParameters() writes it on every call and the port never reads it back. RTC_DIV is
+//    reloaded by hardware after any change in RTC_PRL or RTC_CNT (RM0008 18.4.4).
 //  - The sub-second part comes from the divider (RTC_DIV), with a resolution of one prescaler tick.
 //  - Backup registers: DR1 holds the time marker that IsTimeSet() reads, so it is not a user register. A user register is
 //    32 bits and takes two 16-bit BKP_DR entries, starting at DR2: 4 registers on medium density (DR2 to DR9) and 20 on
@@ -346,6 +348,8 @@ protected:
 			return ResultStatus::invalidParameter;
 		}
 
+		// PRL is write only (RM0008 18.4.3), so the port cannot compare it with the new value. Every call writes it, in
+		// configuration mode (RM0008 18.3.4).
 		bool wasEnabled = EnableBackupAccess();
 		bool written = WritePrescaler(inputClockHz - 1);
 		RestoreBackupAccess(wasEnabled);
@@ -438,23 +442,16 @@ private:
 
 
 	// The divider counts down from the prescaler to zero during each second (RM0008 section 18.4.4), so the elapsed part of
-	// the second is (prescaler - divider) / (prescaler + 1).
+	// the second is (prescaler - divider) / (prescaler + 1). The prescaler is the one SetParameters() wrote, inputClockHz - 1. PRL is
+	// write only (RM0008 18.4.3), so it is never read back.
 	uint32 SubSecond(uint32 divider) const {
-		uint64 prescaler = ReadPrescaler();
+		uint64 prescaler = inputClockHz - 1;
 		if (divider > prescaler) {
 			return 0;
 		}
 
 		uint64 elapsed = prescaler - divider;
 		return static_cast<uint32>((elapsed * MicrosecondsPerSecond) / (prescaler + 1));
-	}
-
-
-	uint32 ReadPrescaler() const {
-		uint32 high = rtcHandle->PRLH & 0xFu;
-		uint32 low = rtcHandle->PRLL & 0xFFFFu;
-
-		return ((high << 16) | low) & PrescalerMask;
 	}
 
 

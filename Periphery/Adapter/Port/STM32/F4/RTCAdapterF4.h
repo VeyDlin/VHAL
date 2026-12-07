@@ -408,15 +408,19 @@ protected:
 		UnlockRegisters();
 
 		// The prescalers are only writable in init mode. Init mode stops the calendar but keeps its value, so the time
-		// set earlier survives the change.
-		if (!EnterInitMode()) {
-			LockRegisters();
-			return ResultStatus::timeout;
-		}
+		// set earlier survives the change. A call whose prescalers already hold the values it would write does not enter
+		// init mode, so a repeated call does not pause the calendar.
+		bool synced = true;
+		if (!PrescalersMatch(asyncPrediv, syncPrediv)) {
+			if (!EnterInitMode()) {
+				LockRegisters();
+				return ResultStatus::timeout;
+			}
 
-		LL_RTC_SetAsynchPrescaler(rtcHandle, asyncPrediv);
-		LL_RTC_SetSynchPrescaler(rtcHandle, syncPrediv);
-		bool synced = LeaveInitMode();
+			LL_RTC_SetAsynchPrescaler(rtcHandle, asyncPrediv);
+			LL_RTC_SetSynchPrescaler(rtcHandle, syncPrediv);
+			synced = LeaveInitMode();
+		}
 
 		// A new CALR is only accepted once the previous recalibration has been applied (RECALPF clear).
 		bool calibrated = synced && WaitForFlag(LL_RTC_IsActiveFlag_RECALP, 0);
@@ -476,6 +480,13 @@ private:
 		}
 
 		return false;
+	}
+
+
+	// The prescalers are what init mode is entered for. When they already hold the values this call would write, init mode is not entered.
+	bool PrescalersMatch(uint32 asyncPrediv, uint32 syncPrediv) const {
+		return LL_RTC_GetAsynchPrescaler(rtcHandle) == asyncPrediv
+			&& LL_RTC_GetSynchPrescaler(rtcHandle) == syncPrediv;
 	}
 
 
