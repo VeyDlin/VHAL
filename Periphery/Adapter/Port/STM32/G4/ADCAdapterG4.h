@@ -21,26 +21,50 @@ protected:
 	constexpr static uint32 allChannelsMask = 0x7FFFF;
 	constexpr static uint8 watchdogOneCompareBits = 12;
 	constexpr static uint8 watchdogTwoThreeCompareBits = 8;
+	constexpr static uint32 watchdogOneThresholdMask = 0x0FFF0FFFU;
+	constexpr static uint32 watchdogTwoThreeThresholdMask = 0x00FF00FFU;
+	constexpr static uint32 watchdogOneConfigurationMask = ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk;
 
 	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
 	uint8 injectedLength = 0;
 
 private:
-	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag.
-	void DisableWatchdogUnit(uint8 number) {
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. The restricted bits go through
+	// WriteStoppedRegisterBits: CFGR AWD1EN needs ADSTART = 0, and the channel masks and the interrupt enables need ADSTART = 0 and
+	// JADSTART = 0 (RM0440 sections 21.7.2, 21.7.4, 21.7.19 and 21.7.20). A refused write returns its status, and the flag is not cleared.
+	ResultStatus DisableWatchdogUnit(uint8 number) {
 		if (number == 1) {
-			adcHandle->CFGR &= ~ADC_CFGR_AWD1EN;
-			LL_ADC_DisableIT_AWD1(adcHandle);
+			ResultStatus enableStatus = WriteStoppedRegisterBits(adcHandle->CFGR, ADC_CFGR_AWD1EN, 0, true, false);
+			if (enableStatus != ResultStatus::ok) {
+				return enableStatus;
+			}
+			ResultStatus interruptStatus = WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, 0, true, true);
+			if (interruptStatus != ResultStatus::ok) {
+				return interruptStatus;
+			}
 			LL_ADC_ClearFlag_AWD1(adcHandle);
 		} else if (number == 2) {
-			adcHandle->AWD2CR = 0;
-			LL_ADC_DisableIT_AWD2(adcHandle);
+			ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD2CR, allChannelsMask, 0, true, true);
+			if (channelStatus != ResultStatus::ok) {
+				return channelStatus;
+			}
+			ResultStatus interruptStatus = WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, 0, true, true);
+			if (interruptStatus != ResultStatus::ok) {
+				return interruptStatus;
+			}
 			LL_ADC_ClearFlag_AWD2(adcHandle);
 		} else {
-			adcHandle->AWD3CR = 0;
-			LL_ADC_DisableIT_AWD3(adcHandle);
+			ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD3CR, allChannelsMask, 0, true, true);
+			if (channelStatus != ResultStatus::ok) {
+				return channelStatus;
+			}
+			ResultStatus interruptStatus = WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, 0, true, true);
+			if (interruptStatus != ResultStatus::ok) {
+				return interruptStatus;
+			}
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 		}
+		return ResultStatus::ok;
 	}
 
 
@@ -222,33 +246,53 @@ public:
 
 		uint32 thresholds = (static_cast<uint32>(high) << 16) | static_cast<uint32>(low);
 
+		// Every restricted write goes through WriteStoppedRegisterBits, so a running group is stopped and started again around it, and a
+		// refused stop returns timeout before the bits of that write are changed. The interrupt is enabled last, after the flag is cleared.
 		if (val.number == 1) {
-			adcHandle->TR1 = thresholds;
-
-			uint32 cfgr = adcHandle->CFGR & ~(ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk);
-			cfgr |= ADC_CFGR_AWD1EN;
-			if (!val.allChannels) {
-				cfgr |= ADC_CFGR_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR_AWD1CH_Pos);
+			ResultStatus thresholdStatus = WriteStoppedRegisterBits(adcHandle->TR1, watchdogOneThresholdMask, thresholds, true, true);
+			if (thresholdStatus != ResultStatus::ok) {
+				return thresholdStatus;
 			}
-			adcHandle->CFGR = cfgr;
+
+			uint32 configurationBits = ADC_CFGR_AWD1EN;
+			if (!val.allChannels) {
+				configurationBits |= ADC_CFGR_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR_AWD1CH_Pos);
+			}
+			ResultStatus configurationStatus = WriteStoppedRegisterBits(adcHandle->CFGR, watchdogOneConfigurationMask, configurationBits, true, true);
+			if (configurationStatus != ResultStatus::ok) {
+				return configurationStatus;
+			}
 
 			LL_ADC_ClearFlag_AWD1(adcHandle);
-			LL_ADC_EnableIT_AWD1(adcHandle);
-		} else if (val.number == 2) {
-			adcHandle->TR2 = thresholds;
-			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
-
-			LL_ADC_ClearFlag_AWD2(adcHandle);
-			LL_ADC_EnableIT_AWD2(adcHandle);
-		} else {
-			adcHandle->TR3 = thresholds;
-			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
-
-			LL_ADC_ClearFlag_AWD3(adcHandle);
-			LL_ADC_EnableIT_AWD3(adcHandle);
+			return WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, ADC_IER_AWD1IE, true, true);
 		}
 
-		return ResultStatus::ok;
+		uint32 channelMask = val.allChannels ? allChannelsMask : (1U << val.channel);
+		if (val.number == 2) {
+			ResultStatus thresholdStatus = WriteStoppedRegisterBits(adcHandle->TR2, watchdogTwoThreeThresholdMask, thresholds, true, true);
+			if (thresholdStatus != ResultStatus::ok) {
+				return thresholdStatus;
+			}
+			ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD2CR, allChannelsMask, channelMask, true, true);
+			if (channelStatus != ResultStatus::ok) {
+				return channelStatus;
+			}
+
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			return WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, ADC_IER_AWD2IE, true, true);
+		}
+
+		ResultStatus thresholdStatus = WriteStoppedRegisterBits(adcHandle->TR3, watchdogTwoThreeThresholdMask, thresholds, true, true);
+		if (thresholdStatus != ResultStatus::ok) {
+			return thresholdStatus;
+		}
+		ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD3CR, allChannelsMask, channelMask, true, true);
+		if (channelStatus != ResultStatus::ok) {
+			return channelStatus;
+		}
+
+		LL_ADC_ClearFlag_AWD3(adcHandle);
+		return WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, ADC_IER_AWD3IE, true, true);
 	}
 
 
@@ -263,8 +307,7 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		DisableWatchdogUnit(number);
-		return ResultStatus::ok;
+		return DisableWatchdogUnit(number);
 	}
 
 
@@ -302,10 +345,11 @@ public:
 	}
 
 
+	// This call returns nothing, so the status of each disable is ignored: a stop that times out leaves that watchdog enabled.
 	virtual void AbortWatchDog() override {
-		DisableWatchdogUnit(1);
-		DisableWatchdogUnit(2);
-		DisableWatchdogUnit(3);
+		static_cast<void>(DisableWatchdogUnit(1));
+		static_cast<void>(DisableWatchdogUnit(2));
+		static_cast<void>(DisableWatchdogUnit(3));
 		state = ResultStatus::ready;
 	}
 
@@ -883,6 +927,69 @@ private:
 			}
 		}
 
+		return ResultStatus::ok;
+	}
+
+
+
+	// Stops a running injected conversion and waits until JADSTART is clear. JADSTP stops it, and the hardware clears JADSTP and
+	// JADSTART when the stop is done (RM0440 section 21.4.17). The wait is bounded by the timeout.
+	ResultStatus StopInjectedConversion() {
+		LL_ADC_INJ_StopConversion(adcHandle);
+
+		uint32 tickStart = System::GetTick32();
+		while (LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				return ResultStatus::timeout;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+	// Writes the bits of one register that the mask selects. RM0440 allows some of them only while a group is stopped: needsRegularStopped
+	// for ADSTART = 0 (section 21.4.15), needsInjectedStopped for JADSTART = 0. A group that runs is stopped (ADSTP or JADSTP, section
+	// 21.4.17), the bits are written, and the group is started again with ADSTART or JADSTART. The read keeps its state and its counters.
+	// Nothing is written when the bits already hold the wanted value. When a stop does not finish, the write returns timeout and
+	// nothing is written; a regular read is abandoned then, because its group was stopped by this call. The conversions during the
+	// gap are lost.
+	template<typename Register>
+	ResultStatus WriteStoppedRegisterBits(Register &reg, uint32 mask, uint32 bits, bool needsRegularStopped, bool needsInjectedStopped) {
+		if ((reg & mask) == (bits & mask)) {
+			return ResultStatus::ok;
+		}
+
+		bool regularStopped = false;
+		bool injectedStopped = false;
+
+		if (needsRegularStopped && LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			regularStopped = true;
+			if (StopRegularConversion() != ResultStatus::ok) {
+				state = ResultStatus::ready;
+				return ResultStatus::timeout;
+			}
+		}
+
+		if (needsInjectedStopped && LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
+			injectedStopped = true;
+			if (StopInjectedConversion() != ResultStatus::ok) {
+				if (regularStopped) {
+					state = ResultStatus::ready;
+				}
+				return ResultStatus::timeout;
+			}
+		}
+
+		reg = (reg & ~mask) | (bits & mask);
+
+		if (injectedStopped) {
+			LL_ADC_INJ_StartConversion(adcHandle);
+		}
+		if (regularStopped) {
+			LL_ADC_REG_StartConversion(adcHandle);
+		}
 		return ResultStatus::ok;
 	}
 

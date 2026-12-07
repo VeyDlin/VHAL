@@ -30,6 +30,10 @@ void Expect(bool condition, const char* expression, int line) {
 void ResetCase() {
 	regs = ADC_TypeDef();
 	simConversionCompletes = true;
+	simStopCompletes = true;
+	simInjectedStopCompletes = true;
+	simRegularStops = 0;
+	simInjectedStops = 0;
 }
 
 
@@ -584,6 +588,220 @@ void TestAbortWatchDogLeavesOverrunInterrupt() {
 }
 
 
+// The probe reads the operation state that the port keeps, which the public API does not show.
+class WatchdogProbeG4 : public ADCAdapterG4 {
+public:
+	WatchdogProbeG4(ADC_TypeDef *adc): ADCAdapterG4(adc) { }
+
+	ResultStatus OperationState() const {
+		return state;
+	}
+};
+
+
+
+// One conversion of a continuous read: the end-of-conversion flag is set, the data register holds the sample, and the handler reads it.
+void FeedContinuousSampleG4(ADCAdapterG4 &adapter, ADC_TypeDef &adc, uint32 sample) {
+	adc.ISR |= ADC_ISR_EOC;
+	adc.DR = sample;
+	adapter.IrqHandler();
+}
+
+
+
+// Watchdog 1 set on a continuous interrupt read. CFGR AWD1EN is written only while ADSTART = 0 (RM0440 section 21.7.4), so the
+// group is stopped (ADSTP, section 21.4.17), the bits are written, and the group is started again (section 21.4.15). The read
+// keeps its state and its buffer position; the conversions during the gap are lost.
+void TestWatchdogOneKeepsContinuousRegularReadRunning() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG4::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG4::Irq::Conversion) {
+			conversions++;
+		}
+	});
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	FeedContinuousSampleG4(adapter, regs, 0x111);
+	FeedContinuousSampleG4(adapter, regs, 0x222);
+	FeedContinuousSampleG4(adapter, regs, 0x333);
+	EXPECT(conversions == 0);
+
+	ADCAdapterG4::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT((regs.CFGR & ADC_CFGR_AWD1EN) != 0U);
+	EXPECT((regs.CFGR & ADC_CFGR_AWD1SGL) != 0U);
+	EXPECT(((regs.CFGR >> ADC_CFGR_AWD1CH_Pos) & 0x1FU) == 3U);
+	EXPECT((regs.IER & ADC_IER_AWD1IE) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+	// One stop for each restricted register that changes: TR1, CFGR and the interrupt enable.
+	EXPECT(simRegularStops == 3U);
+
+	FeedContinuousSampleG4(adapter, regs, 0x444);
+	EXPECT(conversions == 1);
+	EXPECT(buffer[0] == 0x111);
+	EXPECT(buffer[1] == 0x222);
+	EXPECT(buffer[2] == 0x333);
+	EXPECT(buffer[3] == 0x444);
+}
+
+
+
+// Watchdog 2 on a continuous read: AWD2CR takes the channel bit only while ADSTART = 0 and JADSTART = 0 (RM0440 section 21.7.19),
+// so the group is stopped and started again around the write, and the interrupt enable (section 21.7.2) follows the same way.
+void TestWatchdogTwoOnContinuousRegularReadWritesMaskAndRestarts() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	FeedContinuousSampleG4(adapter, regs, 0x111);
+
+	ADCAdapterG4::WatchdogParameters watchdog;
+	watchdog.number = 2;
+	watchdog.channel = 3;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT(regs.AWD2CR == (1U << 3));
+	EXPECT((regs.IER & ADC_IER_AWD2IE) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+	// One stop for each restricted register that changes: TR2, AWD2CR and the interrupt enable.
+	EXPECT(simRegularStops == 3U);
+}
+
+
+
+// Watchdog 1 disabled on a continuous read: CFGR AWD1EN and the interrupt enable are cleared with the group stopped and started again.
+void TestDisableWatchdogOneOnContinuousRegularReadKeepsReadRunning() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	ADCAdapterG4::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG4::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG4::Irq::Conversion) {
+			conversions++;
+		}
+	});
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	FeedContinuousSampleG4(adapter, regs, 0x111);
+	FeedContinuousSampleG4(adapter, regs, 0x222);
+	FeedContinuousSampleG4(adapter, regs, 0x333);
+
+	EXPECT(adapter.DisableWatchdog(1) == ResultStatus::ok);
+	EXPECT((regs.CFGR & ADC_CFGR_AWD1EN) == 0U);
+	EXPECT((regs.IER & ADC_IER_AWD1IE) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+
+	FeedContinuousSampleG4(adapter, regs, 0x444);
+	EXPECT(conversions == 1);
+	EXPECT(buffer[0] == 0x111);
+	EXPECT(buffer[1] == 0x222);
+	EXPECT(buffer[2] == 0x333);
+	EXPECT(buffer[3] == 0x444);
+}
+
+
+
+// A stop that does not complete ends the write with timeout: the bits are not written, the read is abandoned (state ready), and the
+// hardware keeps ADSTART = 1 after ADSTP (RM0440 section 21.4.17).
+void TestWatchdogOneReturnsTimeoutAndAbandonsReadWhenStopHangs() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	simStopCompletes = false;
+	adapter.SetTimeout(20);
+	ADCAdapterG4::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::timeout);
+	EXPECT((regs.CFGR & ADC_CFGR_AWD1EN) == 0U);
+	EXPECT(regs.TR1 == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+}
+
+
+
+// A watchdog write on a running injected group: AWD2CR needs ADSTART = 0 and JADSTART = 0 (RM0440 section 21.7.19), so the injected
+// group is stopped (JADSTP, section 21.4.17) and started again with JADSTART (section 21.4.15). The regular group is not touched.
+void TestWatchdogTwoOnRunningInjectedGroupStopsAndStartsAgain() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 1, 1000 } }) == ResultStatus::ok);
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_JADSTART) != 0U);
+
+	ADCAdapterG4::WatchdogParameters watchdog;
+	watchdog.number = 2;
+	watchdog.channel = 3;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT(regs.AWD2CR == (1U << 3));
+	EXPECT((regs.CR & ADC_CR_JADSTART) != 0U);
+	EXPECT((regs.CR & ADC_CR_JADSTP) == 0U);
+	// One stop for each restricted register that changes (TR2, AWD2CR and the interrupt enable), and no regular group runs.
+	EXPECT(simInjectedStops == 3U);
+	EXPECT(simRegularStops == 0U);
+}
+
+
+
+// A write whose bits already hold the wanted value writes nothing, so a running group is not stopped.
+void TestWatchdogOneWithMatchingBitsLeavesContinuousReadAlone() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	ADCAdapterG4::WatchdogParameters watchdog;
+	watchdog.channel = 3;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
+
 // A regular group with an external trigger takes the rising edge in CFGR EXTEN, and the async read sets ADSTART, so the
 // hardware trigger is honoured (RM0440 section 21.4.15).
 void TestRegularExternalTriggerArmsAndAsyncReadStarts() {
@@ -649,6 +867,12 @@ int main() {
 	TestWatchdogTwoSixBitRoundTrip();
 	TestWatchdogDefaultParametersAreAccepted();
 	TestAbortWatchDogLeavesOverrunInterrupt();
+	TestWatchdogOneKeepsContinuousRegularReadRunning();
+	TestWatchdogTwoOnContinuousRegularReadWritesMaskAndRestarts();
+	TestDisableWatchdogOneOnContinuousRegularReadKeepsReadRunning();
+	TestWatchdogOneReturnsTimeoutAndAbandonsReadWhenStopHangs();
+	TestWatchdogTwoOnRunningInjectedGroupStopsAndStartsAgain();
+	TestWatchdogOneWithMatchingBitsLeavesContinuousReadAlone();
 	TestRegularExternalTriggerArmsAndAsyncReadStarts();
 	TestRegularSoftwareAsyncReadStartsNow();
 	TestSetSamplingEventEnablesAndDisablesInterrupt();

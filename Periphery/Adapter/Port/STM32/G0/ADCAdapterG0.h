@@ -117,22 +117,31 @@ public:
 			}
 
 			LL_ADC_ClearFlag_AWD1(adcHandle);
-			LL_ADC_EnableIT_AWD1(adcHandle);
-		} else if (val.number == 2) {
-			adcHandle->AWD2TR = thresholds;
-			adcHandle->AWD2CR = val.allChannels ? allChannelsMask : (1U << val.channel);
-
-			LL_ADC_ClearFlag_AWD2(adcHandle);
-			LL_ADC_EnableIT_AWD2(adcHandle);
-		} else {
-			adcHandle->AWD3TR = thresholds;
-			adcHandle->AWD3CR = val.allChannels ? allChannelsMask : (1U << val.channel);
-
-			LL_ADC_ClearFlag_AWD3(adcHandle);
-			LL_ADC_EnableIT_AWD3(adcHandle);
+			return WriteRunningStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, ADC_IER_AWD1IE);
 		}
 
-		return ResultStatus::ok;
+		// Watchdogs 2 and 3 write their channel mask to AWD2CR and AWD3CR while ADEN = 0 (RM0444 sections 15.12.13 and 15.12.14), and
+		// their interrupt enable while ADSTART = 0 (section 15.12.2). The thresholds have no write condition (section 15.7.4).
+		uint32 channelMask = val.allChannels ? allChannelsMask : (1U << val.channel);
+		if (val.number == 2) {
+			adcHandle->AWD2TR = thresholds;
+			ResultStatus channelStatus = WriteWatchdogBitsWhileDisabled(adcHandle->AWD2CR, allChannelsMask, channelMask);
+			if (channelStatus != ResultStatus::ok) {
+				return channelStatus;
+			}
+
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			return WriteRunningStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, ADC_IER_AWD2IE);
+		}
+
+		adcHandle->AWD3TR = thresholds;
+		ResultStatus channelStatus = WriteWatchdogBitsWhileDisabled(adcHandle->AWD3CR, allChannelsMask, channelMask);
+		if (channelStatus != ResultStatus::ok) {
+			return channelStatus;
+		}
+
+		LL_ADC_ClearFlag_AWD3(adcHandle);
+		return WriteRunningStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, ADC_IER_AWD3IE);
 	}
 
 
@@ -717,23 +726,39 @@ protected:
 
 
 private:
-	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. Watchdog 1 is cleared in CFGR1 through
-	// WriteWatchdogOneBits, so it can fail: then its interrupt stays on, because the watchdog is still enabled.
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. The channel selection is written while ADEN = 0
+	// (CFGR1 for watchdog 1, AWD2CR and AWD3CR), and the interrupt enable while ADSTART = 0 (RM0444 sections 15.12.2, 15.12.4, 15.12.13 and
+	// 15.12.14). A write that fails returns its status, and then the interrupt and the flag are left as they are.
 	ResultStatus DisableWatchdogUnit(uint8 number) {
 		if (number == 1) {
 			ResultStatus configurationStatus = WriteWatchdogOneBits(0);
 			if (configurationStatus != ResultStatus::ok) {
 				return configurationStatus;
 			}
-			LL_ADC_DisableIT_AWD1(adcHandle);
+			ResultStatus interruptStatus = WriteRunningStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, 0);
+			if (interruptStatus != ResultStatus::ok) {
+				return interruptStatus;
+			}
 			LL_ADC_ClearFlag_AWD1(adcHandle);
 		} else if (number == 2) {
-			adcHandle->AWD2CR = 0;
-			LL_ADC_DisableIT_AWD2(adcHandle);
+			ResultStatus channelStatus = WriteWatchdogBitsWhileDisabled(adcHandle->AWD2CR, allChannelsMask, 0);
+			if (channelStatus != ResultStatus::ok) {
+				return channelStatus;
+			}
+			ResultStatus interruptStatus = WriteRunningStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, 0);
+			if (interruptStatus != ResultStatus::ok) {
+				return interruptStatus;
+			}
 			LL_ADC_ClearFlag_AWD2(adcHandle);
 		} else {
-			adcHandle->AWD3CR = 0;
-			LL_ADC_DisableIT_AWD3(adcHandle);
+			ResultStatus channelStatus = WriteWatchdogBitsWhileDisabled(adcHandle->AWD3CR, allChannelsMask, 0);
+			if (channelStatus != ResultStatus::ok) {
+				return channelStatus;
+			}
+			ResultStatus interruptStatus = WriteRunningStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, 0);
+			if (interruptStatus != ResultStatus::ok) {
+				return interruptStatus;
+			}
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 		}
 		return ResultStatus::ok;
@@ -748,25 +773,35 @@ private:
 	// can start it again. The state is not changed here. Nothing is written when the bits already have the wanted value. Each wait is
 	// bounded and returns timeout.
 	ResultStatus WriteConfigurationRegisterBits(uint32 mask, uint32 bits, bool &groupStopped) {
+		return WriteDisabledRegisterBits(adcHandle->CFGR1, mask, bits, groupStopped);
+	}
+
+
+
+	// The same write for any register that RM0444 allows only while ADEN = 0: CFGR1 (section 15.12.4), AWD2CR and AWD3CR (sections
+	// 15.12.13 and 15.12.14). groupStopped is set as soon as the stop of a running group is issued, so a stop that does not finish
+	// still reports that the group was stopped.
+	template<typename Register>
+	ResultStatus WriteDisabledRegisterBits(Register &reg, uint32 mask, uint32 bits, bool &groupStopped) {
 		groupStopped = false;
-		if ((adcHandle->CFGR1 & mask) == bits) {
+		if ((reg & mask) == bits) {
 			return ResultStatus::ok;
 		}
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
-			adcHandle->CFGR1 = (adcHandle->CFGR1 & ~mask) | bits;
+			reg = (reg & ~mask) | bits;
 			return ResultStatus::ok;
 		}
 
 		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 			LL_ADC_REG_StopConversion(adcHandle);
+			groupStopped = true;
 			uint32 stopStart = System::GetTick32();
 			while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 				if (Ticks::Exceeded(System::GetTick32(), stopStart, timeout)) {
 					return ResultStatus::timeout;
 				}
 			}
-			groupStopped = true;
 		}
 
 		LL_ADC_Disable(adcHandle);
@@ -777,12 +812,45 @@ private:
 			}
 		}
 
-		adcHandle->CFGR1 = (adcHandle->CFGR1 & ~mask) | bits;
+		reg = (reg & ~mask) | bits;
 
 		LL_ADC_Enable(adcHandle);
 		System::DelayUs(stabilizationTime);
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			return ResultStatus::notAvailable;
+		}
+		return ResultStatus::ok;
+	}
+
+
+
+	// Writes the bits of a register that RM0444 allows only while ADSTART = 0 (the watchdog enables of IER, section 15.12.2). A running
+	// group is stopped (ADSTP, section 15.3.14) and started again with ADSTART after the write, without a disable of the ADC, so the read
+	// keeps its state and its counters. Nothing is written when the bits already hold the wanted value. A stop that does not finish ends
+	// with timeout and abandons the read (state ready), and the bits are not written. The conversions during the gap are lost.
+	template<typename Register>
+	ResultStatus WriteRunningStoppedRegisterBits(Register &reg, uint32 mask, uint32 bits) {
+		if ((reg & mask) == bits) {
+			return ResultStatus::ok;
+		}
+
+		bool groupStopped = false;
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			LL_ADC_REG_StopConversion(adcHandle);
+			groupStopped = true;
+			uint32 stopStart = System::GetTick32();
+			while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+				if (Ticks::Exceeded(System::GetTick32(), stopStart, timeout)) {
+					state = ResultStatus::ready;
+					return ResultStatus::timeout;
+				}
+			}
+		}
+
+		reg = (reg & ~mask) | bits;
+
+		if (groupStopped) {
+			LL_ADC_REG_StartConversion(adcHandle);
 		}
 		return ResultStatus::ok;
 	}
@@ -801,8 +869,17 @@ private:
 	// its buffer position: the state and the counters are not reset here. The conversions during the gap are lost. If the write fails
 	// after the group was stopped, the group is not running any more, so the read is abandoned and the state becomes ready.
 	ResultStatus WriteWatchdogOneBits(uint32 bits) {
+		return WriteWatchdogBitsWhileDisabled(adcHandle->CFGR1, watchdogOneMask, bits);
+	}
+
+
+
+	// Writes the watchdog bits of a register that is written only while ADEN = 0 (CFGR1 for watchdog 1, AWD2CR and AWD3CR for watchdogs
+	// 2 and 3). The group is started again after the write, as WriteWatchdogOneBits does, and the state is kept.
+	template<typename Register>
+	ResultStatus WriteWatchdogBitsWhileDisabled(Register &reg, uint32 mask, uint32 bits) {
 		bool groupStopped = false;
-		ResultStatus writeStatus = WriteConfigurationRegisterBits(watchdogOneMask, bits, groupStopped);
+		ResultStatus writeStatus = WriteDisabledRegisterBits(reg, mask, bits, groupStopped);
 		if (writeStatus != ResultStatus::ok) {
 			if (groupStopped) {
 				state = ResultStatus::ready;

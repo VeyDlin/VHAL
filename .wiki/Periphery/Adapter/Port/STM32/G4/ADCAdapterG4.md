@@ -30,6 +30,10 @@ The external trigger uses the injected JEXTSEL codes of RM0440 Table 167 (ADC1/2
 
 `SetWatchdog()` writes the thresholds and the channel selection, clears the watchdog's flag, and enables the watchdog and its interrupt. The interrupt calls `onInterrupt(Irq::Watchdog, number)`. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
 
+RM0440 allows some watchdog fields to be written only while the conversions they guard are stopped: `AWD1EN` needs `ADSTART` cleared (section 21.7.4), and `AWD1SGL`, `AWD1CH`, the thresholds `TR1` to `TR3`, `AWD2CR`, `AWD3CR` and the watchdog interrupt enables need `ADSTART` and `JADSTART` cleared (sections 21.7.2, 21.7.8 to 21.7.10, 21.7.19 and 21.7.20). A watchdog write during a running conversion therefore stops the group (`ADSTP` for the regular group, `JADSTP` for the injected one), waits for it to stop, writes the bits, and starts the group again. A continuous read keeps its state and its buffer position. The conversions in the gap are lost. A stop that does not finish returns `timeout`, writes nothing, and abandons a regular read (state `ready`). `DisableWatchdog()` follows the same rule. `AbortWatchDog()` returns nothing, so a stop that times out there leaves that watchdog enabled.
+
+The field notes of sections 21.7.8 to 21.7.10 require the stop for the thresholds, but section 21.4.28 says they may change during a conversion. The adapter follows the field notes.
+
 The default `high` of `WatchdogParameters` is `FullScale`, the top of the range at the current resolution, so the default parameters are accepted on every watchdog.
 
 ## Sampling Interrupt

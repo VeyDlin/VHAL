@@ -44,31 +44,70 @@
 // CFGR1 (RM0444 section 15.12.4): the software may program it only while ADEN is cleared, and the hardware ignores a write made while
 // ADEN is set. The register reads its enable from the CR of the same ADC_TypeDef, so a write through any path is dropped while the
 // ADC is enabled. Only the value is copied on a copy, and the owner links the enable again.
-struct Cfgr1Register {
+struct EnableGuardedRegister {
 	uint32 value = 0;
 	const uint32 *control = nullptr;
 
-	Cfgr1Register() = default;
+	EnableGuardedRegister() = default;
 
-	Cfgr1Register(const Cfgr1Register &other): value(other.value) { }
+	EnableGuardedRegister(const EnableGuardedRegister &other): value(other.value) { }
 
-	Cfgr1Register &operator=(const Cfgr1Register &other) {
+	EnableGuardedRegister &operator=(const EnableGuardedRegister &other) {
 		value = other.value;
 		return *this;
 	}
 
-	Cfgr1Register &operator=(uint32 newValue) {
+	EnableGuardedRegister &operator=(uint32 newValue) {
 		if (control == nullptr || (*control & ADC_CR_ADEN) == 0U) {
 			value = newValue;
 		}
 		return *this;
 	}
 
-	Cfgr1Register &operator&=(uint32 mask) {
+	EnableGuardedRegister &operator&=(uint32 mask) {
 		return *this = (value & mask);
 	}
 
-	Cfgr1Register &operator|=(uint32 bits) {
+	EnableGuardedRegister &operator|=(uint32 bits) {
+		return *this = (value | bits);
+	}
+
+	operator uint32() const {
+		return value;
+	}
+};
+
+
+// A register whose bits in guardedBits are written only while ADSTART is cleared (RM0444 section 15.12.2, the watchdog enables of IER).
+// A write to one of those bits is dropped while a regular group runs, as the hardware drops it. Other bits are written as usual.
+template<uint32 guardedBits>
+struct RunningGuardedRegister {
+	uint32 value = 0;
+	const uint32 *control = nullptr;
+
+	RunningGuardedRegister() = default;
+
+	RunningGuardedRegister(const RunningGuardedRegister &other): value(other.value) { }
+
+	RunningGuardedRegister &operator=(const RunningGuardedRegister &other) {
+		value = other.value;
+		return *this;
+	}
+
+	RunningGuardedRegister &operator=(uint32 newValue) {
+		uint32 blocked = 0U;
+		if (control != nullptr && (*control & ADC_CR_ADSTART) != 0U) {
+			blocked = guardedBits;
+		}
+		value = (newValue & ~blocked) | (value & blocked);
+		return *this;
+	}
+
+	RunningGuardedRegister &operator&=(uint32 mask) {
+		return *this = (value & mask);
+	}
+
+	RunningGuardedRegister &operator|=(uint32 bits) {
 		return *this = (value | bits);
 	}
 
@@ -81,15 +120,15 @@ struct Cfgr1Register {
 // The register fields the adapter touches. The names follow the CMSIS G0 ADC structure.
 struct ADC_TypeDef {
 	uint32 ISR = 0;
-	uint32 IER = 0;
+	RunningGuardedRegister<ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE> IER;
 	uint32 CR = 0;
-	Cfgr1Register CFGR1;
+	EnableGuardedRegister CFGR1;
 	uint32 CFGR2 = 0;
 	uint32 AWD1TR = 0;
 	uint32 AWD2TR = 0;
 	uint32 AWD3TR = 0;
-	uint32 AWD2CR = 0;
-	uint32 AWD3CR = 0;
+	EnableGuardedRegister AWD2CR;
+	EnableGuardedRegister AWD3CR;
 	uint32 DR = 0;
 
 	ADC_TypeDef() {
@@ -108,7 +147,10 @@ struct ADC_TypeDef {
 
 private:
 	void Link() {
+		IER.control = &CR;
 		CFGR1.control = &CR;
+		AWD2CR.control = &CR;
+		AWD3CR.control = &CR;
 	}
 
 	void Assign(const ADC_TypeDef &other) {
