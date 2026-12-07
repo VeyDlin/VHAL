@@ -7,8 +7,8 @@
 
 // Host tests of the G0 RTC adapter's SetParameters() and Deinitialization(). The register model of the RTC, of the TAMP backup
 // registers and of the clock checks is in shim/Stm32G0RtcSim.h. The checks are: the alarms, the wakeup timer and their interrupts are
-// off, and the calendar, the prescalers, the calibration and the backup registers keep their values; LL_RTC_DeInit is never called; a
-// stopped clock refuses with notReady and changes nothing; a failing before-hook changes nothing; the hooks run around the call; the
+// off, and the calendar, the prescalers, the calibration and the backup registers keep their values; LL_RTC_DeInit is never called; the
+// before-hook runs first, then a stopped clock refuses with notReady and changes nothing; a failing before-hook changes nothing; the hooks run around the call; the
 // operations return noInit until SetParameters(), which keeps the calendar; the destructor turns off only an initialized adapter; a
 // repeated SetParameters() with the same values, or with only a new calibration, does not enter init mode (the calendar keeps running
 // and its subsecond phase is kept); and a clock that needs other prescalers enters init mode once.
@@ -153,8 +153,8 @@ void TestDeinitializationStopsAlarmsAndWakeupOnly() {
 }
 
 
-// A stopped clock refuses the call with notReady, before the before-hook runs, and nothing changes.
-void TestStoppedClockRefusesWithNothingChanged() {
+// The before-hook runs first, as it does on every other RTC port. A stopped clock then refuses the call with notReady, and nothing changes.
+void TestStoppedClockRunsBeforeHookThenRefusesWithNothingChanged() {
 	ResetCase();
 	RtcProbe rtc(RTC, 32768);
 	StartRtc(rtc);
@@ -168,7 +168,7 @@ void TestStoppedClockRefusesWithNothingChanged() {
 	simRtcClock = false;
 
 	EXPECT(rtc.Deinitialization() == ResultStatus::notReady);
-	EXPECT_EQ(beforeHookCalls, 0);
+	EXPECT_EQ(beforeHookCalls, 1);
 	EXPECT_EQ(simRtc.CR, crBefore);
 	ExpectSameCalendarAndBackup(before);
 	EXPECT(rtc.State() == IAdapter::PeripheryState::initialized);
@@ -358,7 +358,7 @@ void TestDestructorTurnsOffOnlyAnInitializedRtc() {
 
 int main() {
 	TestDeinitializationStopsAlarmsAndWakeupOnly();
-	TestStoppedClockRefusesWithNothingChanged();
+	TestStoppedClockRunsBeforeHookThenRefusesWithNothingChanged();
 	TestFailingBeforeHookChangesNothing();
 	TestHooksRunAroundTheCall();
 	TestOperationsReturnNoInitAndKeepTheCalendarUntilSetParameters();
