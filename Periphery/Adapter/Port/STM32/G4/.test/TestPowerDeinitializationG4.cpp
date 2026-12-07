@@ -6,7 +6,8 @@
 
 
 // Host tests of the G4 power adapter's Deinitialization(). The adapter stops the PVD and its EXTI line 16 only when
-// EnableVoltageMonitor() started them, and it stops the wakeup pins it enabled. A PVD the BSP started stays on. LL_PWR_DeInit() is not called, because it resets the whole PWR block; the voltage scaling and the backup-domain protection
+// EnableVoltageMonitor() started them, and it stops the wakeup pins it enabled. A PVD the BSP started stays on.
+// LL_PWR_DeInit() is not called, because it resets the whole PWR block; the voltage scaling and the backup-domain protection
 // in PWR_CR1 must come out as they went in. The register model is in shim/Stm32G4PowerSim.h.
 
 

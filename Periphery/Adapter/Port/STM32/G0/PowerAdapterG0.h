@@ -84,6 +84,8 @@ public:
 private:
 	// The wakeup pins this adapter enabled, as EWUP bits of PWR_CR3. Deinitialization() disables these pins and no others.
 	uint32 enabledWakeupMask = 0;
+	// True while the PVD runs because this adapter started it. Deinitialization() stops the PVD only then.
+	bool voltageMonitorEnabled = false;
 
 
 	#if defined(PWR_CR2_PVDE)
@@ -359,6 +361,7 @@ public:
 			LL_EXTI_EnableIT_0_31(LL_EXTI_LINE_16);
 
 			LL_PWR_EnablePVD();
+			voltageMonitorEnabled = true;
 
 			return ResultStatus::ok;
 		#else
@@ -373,13 +376,7 @@ public:
 		}
 
 		#if defined(PWR_CR2_PVDE)
-			LL_PWR_DisablePVD();
-
-			LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
-			LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
-			LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
-			LL_EXTI_ClearRisingFlag_0_31(LL_EXTI_LINE_16);
-			LL_EXTI_ClearFallingFlag_0_31(LL_EXTI_LINE_16);
+			StopVoltageMonitor();
 
 			return ResultStatus::ok;
 		#else
@@ -418,10 +415,11 @@ public:
 
 
 	// Stops the power port. The PWR clock must be on, because the wakeup pins are written through it: the call returns notReady
-	// and changes nothing while it is off. The voltage monitor is switched off with its EXTI line. The wakeup pins this adapter
-	// enabled are disabled, and a pin the BSP enabled in PWR_CR3 stays on. LL_PWR_DeInit is not called: it resets PWR through
-	// RCC, which would clear the voltage scaling (PWR_CR1.VOS) and the backup-domain access the clock tree needs. The low-power
-	// mode (PWR_CR1.LPMS) and the voltage scaling stay as they are.
+	// and changes nothing while it is off. The PVD is switched off with its EXTI line only when EnableVoltageMonitor() started
+	// it, so a PVD the BSP started stays on. The wakeup pins this adapter enabled are disabled, and a pin the BSP enabled in
+	// PWR_CR3 stays on. LL_PWR_DeInit is not called: it resets PWR through RCC, which would clear the voltage scaling
+	// (PWR_CR1.VOS) and the backup-domain access the clock tree needs. The low-power mode (PWR_CR1.LPMS) and the voltage
+	// scaling stay as they are.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if (status != ResultStatus::ok) {
@@ -433,9 +431,8 @@ public:
 		}
 
 		#if defined(PWR_CR2_PVDE)
-			status = DisableVoltageMonitor();
-			if (status != ResultStatus::ok) {
-				return status;
+			if (voltageMonitorEnabled) {
+				StopVoltageMonitor();
 			}
 		#endif
 
@@ -469,6 +466,22 @@ private:
 	bool IsPowerClockEnabled() const {
 		return LL_APB1_GRP1_IsEnabledClock(LL_APB1_GRP1_PERIPH_PWR) != 0;
 	}
+
+
+	#if defined(PWR_CR2_PVDE)
+	// Switches the PVD off and clears its EXTI line 16, the PVD output, so no edge is left pending for the next start.
+	void StopVoltageMonitor() {
+		LL_PWR_DisablePVD();
+
+		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_ClearRisingFlag_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_ClearFallingFlag_0_31(LL_EXTI_LINE_16);
+
+		voltageMonitorEnabled = false;
+	}
+	#endif
 
 
 	// Returns 0 for a pin the chip does not have, which the callers turn into invalidParameter.

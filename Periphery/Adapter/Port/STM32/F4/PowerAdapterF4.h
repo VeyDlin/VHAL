@@ -79,6 +79,8 @@ public:
 private:
 	// The wakeup pins this port armed, as EWUP bits of PWR_CSR. Deinitialization() disables these pins and no others.
 	uint32 enabledWakeupMask = 0;
+	// True while the PVD runs because this adapter started it. Deinitialization() stops the PVD only then.
+	bool voltageMonitorEnabled = false;
 
 
 public:
@@ -312,6 +314,7 @@ public:
 		LL_EXTI_EnableIT_0_31(LL_EXTI_LINE_16);
 
 		SET_BIT(powerHandle->CR, PWR_CR_PVDE);
+		voltageMonitorEnabled = true;
 
 		return ResultStatus::ok;
 	}
@@ -322,12 +325,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
-		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
-
-		CLEAR_BIT(powerHandle->CR, PWR_CR_PVDE);
+		StopVoltageMonitor();
 
 		return ResultStatus::ok;
 	}
@@ -355,9 +353,10 @@ public:
 	}
 
 
-	// Turns off what this adapter switched on: the voltage monitor with its EXTI line, and the wakeup pins it armed. A pin the BSP set stays on. The clock
-	// tree, the voltage scaling and the backup-domain access are left as they are, because LL_PWR_DeInit would reset them and
-	// the clock tree depends on them. The BSP's afterPeripheryDeinitialization stays with the PWR clock and the NVIC line.
+	// Turns off what this adapter switched on: the PVD with its EXTI line, only when EnableVoltageMonitor() started it, and the
+	// wakeup pins it armed. A PVD or a pin the BSP set stays on. The clock tree, the voltage scaling and the backup-domain access
+	// are left as they are, because LL_PWR_DeInit would reset them and the clock tree depends on them. The BSP's
+	// afterPeripheryDeinitialization stays with the PWR clock and the NVIC line.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if (status != ResultStatus::ok) {
@@ -369,9 +368,8 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		status = DisableVoltageMonitor();
-		if (status != ResultStatus::ok) {
-			return status;
+		if (voltageMonitorEnabled) {
+			StopVoltageMonitor();
 		}
 
 		if (enabledWakeupMask != 0) {
@@ -404,6 +402,18 @@ protected:
 private:
 	bool IsPwrClockEnabled() const {
 		return LL_APB1_GRP1_IsEnabledClock(LL_APB1_GRP1_PERIPH_PWR) != 0;
+	}
+
+
+	// Switches the PVD off and clears its EXTI line 16, the PVD output, so no edge is left pending for the next start.
+	void StopVoltageMonitor() {
+		LL_EXTI_DisableIT_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
+		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
+
+		CLEAR_BIT(powerHandle->CR, PWR_CR_PVDE);
+		voltageMonitorEnabled = false;
 	}
 
 
