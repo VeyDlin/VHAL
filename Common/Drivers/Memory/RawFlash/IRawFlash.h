@@ -61,9 +61,6 @@ public:
 	using IReadableMemory::Read;
 
 
-	virtual ~IRawFlash() = default;
-
-
 	virtual RawFlashGeometry GetGeometry() const = 0;
 
 
@@ -134,6 +131,11 @@ public:
 
 
 protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a raw flash through its base.
+	~IRawFlash() = default;
+
+
 	// Address and range checks shared by the drivers. The block adapter uses IBlockDevice::CheckRange for block ranges.
 	static ResultStatus CheckRange(const RawFlashGeometry& geometry, RawFlashAddress address, uint64 size) {
 		if (address.offset >= geometry.addressUnit) {

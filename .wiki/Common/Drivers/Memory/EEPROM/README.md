@@ -251,9 +251,9 @@ form (the driver with `EEPROM::Data<T>`) before this rework:
 |---------|--------:|-------:|---------:|--------:|
 | `Eeprom` alone, before | 588 | 400 | 612 | 400 |
 | `Eeprom` with `Data<T>`, before | 896 | 400 | 1176 | 400 |
-| `I2cEeprom` alone, through the contract | 788 | 400 | 840 | 400 |
-| `I2cEeprom` with `Record<T>` | 1016 | 400 | 1056 | 400 |
-| `Record<T>` over a stub memory | 664 | 400 | 656 | 400 |
+| `I2cEeprom` alone, through the contract | 764 | 400 | 816 | 400 |
+| `I2cEeprom` with `Record<T>` | 992 | 400 | 1032 | 400 |
+| `Record<T>` over a stub memory | 436 | 0 | 412 | 0 |
 
 The object layout, from the compiler: `AT24C256C` 28 bytes (was 36) and `Record<uint32>` 12 bytes (the same as the old `Data`) on
 both CPUs.
