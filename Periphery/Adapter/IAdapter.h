@@ -18,9 +18,6 @@ public:
 	std::function<ResultStatus()> beforePeripheryDeinitialization;
 
 public:
-	virtual ~IAdapter() = default;
-
-
 	// Turns the peripheral off. A port's override follows this contract:
 	// 1. it calls BeforeDeinitialization() first, and returns its status when that is not ok;
 	// 2. it turns off what the adapter alone owns, never a clock, reset or interrupt line that other users share;
@@ -36,6 +33,11 @@ public:
 
 protected:
 	PeripheryState peripheryState = PeripheryState::notInitialized;
+
+
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes an adapter through its base. A port's destructor is public.
+	~IAdapter() = default;
 
 
 	virtual ResultStatus Initialization() = 0;

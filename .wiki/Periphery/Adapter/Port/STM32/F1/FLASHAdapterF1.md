@@ -96,4 +96,4 @@ The host tests are in `Periphery/Adapter/Port/STM32/F1/.test` (label `F1`): `Tes
 
 A program stores into the device address, and the host has no memory there, so the tests check the half-word refusals and not the store. The store is checked on a board.
 
-The size row is `SizeFlashF1`, the medium-density part: text 2302, data 4, bss 96 bytes.
+The size row is `SizeFlashF1`, the medium-density part: text 2408, data 4, bss 96 bytes.

@@ -95,7 +95,7 @@ public:
 	OPAMPAdapterG4(OPAMP_TypeDef *opamp): OPAMPAdapter(opamp) { }
 
 
-	virtual ~OPAMPAdapterG4() {
+	~OPAMPAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

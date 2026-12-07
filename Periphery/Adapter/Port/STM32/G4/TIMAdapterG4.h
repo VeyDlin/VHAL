@@ -372,7 +372,7 @@ public:
 	TIMAdapterG4(TIM_TypeDef *timer, uint32 busClockHz, Bitness bit = Bitness::B16): TIMAdapter(timer, busClockHz, bit) { }
 
 
-	virtual ~TIMAdapterG4() {
+	~TIMAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

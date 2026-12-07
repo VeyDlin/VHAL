@@ -76,7 +76,7 @@ public:
 	}
 
 
-	virtual ~DACAdapterF1() {
+	~DACAdapterF1() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

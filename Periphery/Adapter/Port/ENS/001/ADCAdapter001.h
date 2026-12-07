@@ -30,7 +30,7 @@ public:
 	ADCAdapter001(CMSDK_ADC_TypeDef *adc, uint8 clkDiv = 0):ADCAdapter(adc), clockDivider(clkDiv) { }
 
 
-	virtual ~ADCAdapter001() {
+	~ADCAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

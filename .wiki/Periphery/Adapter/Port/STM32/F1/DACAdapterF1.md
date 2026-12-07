@@ -88,6 +88,6 @@ The size probe is `size/SizeDacF1.cpp`, built for the Cortex-M3 of the F103 high
 
 | Object | text | data | bss |
 |--------|------|------|-----|
-| `SizeDacF1.o` | 3633 | 4 | 284 |
+| `SizeDacF1.o` | 3951 | 4 | 392 |
 
 The connectivity-line branch (`Timer3Trigger`) is compiled against the `STM32F107xC` headers in a separate check, not in this probe.

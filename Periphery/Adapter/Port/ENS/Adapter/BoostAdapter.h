@@ -21,11 +21,14 @@ protected:
 	HandleType *anacHandle = nullptr;
 	Parameters parameters;
 
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a boost adapter through its base.
+	~BoostAdapter() = default;
+
 
 public:
 	BoostAdapter() = default;
 	BoostAdapter(HandleType *anac) : anacHandle(anac) {}
-	virtual ~BoostAdapter() = default;
 
 	virtual ResultStatus SetParameters(Parameters val) = 0;
 	virtual void Enable() = 0;

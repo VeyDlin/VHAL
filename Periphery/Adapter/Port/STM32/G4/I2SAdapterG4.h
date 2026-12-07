@@ -75,7 +75,7 @@ public:
 	I2SAdapterG4(SPI_TypeDef *i2s, uint32 busClockHz = 0): I2SAdapter(i2s, busClockHz) { }
 
 
-	virtual ~I2SAdapterG4() {
+	~I2SAdapterG4() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

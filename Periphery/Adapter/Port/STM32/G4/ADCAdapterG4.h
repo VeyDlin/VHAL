@@ -188,7 +188,7 @@ public:
 	ADCAdapterG4(ADC_TypeDef *adc):ADCAdapter(adc) { }
 
 
-	virtual ~ADCAdapterG4() {
+	~ADCAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

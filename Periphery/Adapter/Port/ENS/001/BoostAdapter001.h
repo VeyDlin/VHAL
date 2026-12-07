@@ -18,7 +18,7 @@ public:
 	BoostAdapter001(CMSDK_ANAC_TypeDef *anac) : BoostAdapter(anac) {}
 
 
-	virtual ~BoostAdapter001() {
+	~BoostAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

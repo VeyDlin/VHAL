@@ -15,11 +15,14 @@ public:
 protected:
 	HandleType *anacHandle = nullptr;
 
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a PMU adapter through its base.
+	~PMUAdapter() = default;
+
 
 public:
 	PMUAdapter() = default;
 	PMUAdapter(HandleType *anac) : anacHandle(anac) {}
-	virtual ~PMUAdapter() = default;
 
 	// LVD
 	virtual void SetLvdThreshold(LvdThresholdOption threshold) = 0;

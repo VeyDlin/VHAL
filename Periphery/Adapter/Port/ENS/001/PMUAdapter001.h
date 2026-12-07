@@ -22,7 +22,7 @@ public:
 	PMUAdapter001(CMSDK_ANAC_TypeDef *anac) : PMUAdapter(anac) {}
 
 
-	virtual ~PMUAdapter001() {
+	~PMUAdapter001() {
 		if(enabledControlMask != 0) {
 			Deinitialization();
 		}

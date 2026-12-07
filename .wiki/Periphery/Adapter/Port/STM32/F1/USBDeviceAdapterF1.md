@@ -194,6 +194,6 @@ The host tests are in `Periphery/Adapter/Port/STM32/F1/.test`:
 - `TestAdapterRulesF1.cpp` and `TestStateRulesF1.cpp` run the shared rules of `Common/Protocols/USB/.test` against the F1 port, with the rules the F1 does not support switched off by a trait each.
 - `TestUsbF1Port.cpp` covers the F1 behaviour the shared rules do not: the 32-bit stride, the 512-byte double-buffer and isochronous budgets, the clock and shared-memory refusals, the fixed pull-up, and the two ES096 workarounds. The CAN side of the shared-SRAM refusal is in `TestCanAdapterF1.cpp`.
 - The connect helpers of `Common/Protocols/USB/.test/AdapterHelpers.h` expect `notSupported` only from a Sim that declares `fixedPullUp = true`. Only the F1 simulator declares it, so every other port still has to return `ok`.
-- `size/SizeUsbF1.cpp` measures the adapter's code and data size (`F1.size.SizeUsbF1`). The row is text 7222, data 0, bss 64, total 7286 bytes (the Arm GCC build of the `config-usb` configuration).
+- `size/SizeUsbF1.cpp` measures the adapter's code and data size (`F1.size.SizeUsbF1`). The row is text 7370, data 0, bss 64, total 7434 bytes (the Arm GCC build of the `config-usb` configuration).
 
 The register model is `.test/shim/SimFsdevF1Controller.h`. It is the F1 model of the fsdev block, with the 512-byte packet memory, the 32-bit stride, the `FRES` reset and `SUSPM`.

@@ -34,7 +34,7 @@ public:
 		return *this;
 	}
 
-	~GPIOAdapterESP() override {
+	~GPIOAdapterESP() {
 		DetachInterrupt();
 	}
 

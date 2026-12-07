@@ -93,6 +93,10 @@ protected:
 	volatile uint16 lastData = 0;
 	DMAHandleType *dma = nullptr;
 
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes an ADC adapter through its base.
+	~ADCAdapter() = default;
+
 
 
 public:
@@ -104,7 +108,6 @@ public:
 public:
 	ADCAdapter() = default;
 	ADCAdapter(HandleType *adc):adcHandle(adc) { }
-	virtual ~ADCAdapter() = default;
 
 
 	// Replaces onInterrupt while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.

@@ -87,7 +87,7 @@ public:
 	}
 
 
-	virtual ~CANAdapterF1() {
+	~CANAdapterF1() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}
