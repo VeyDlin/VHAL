@@ -909,6 +909,69 @@ TEST_CASE(VubImageSinkOffsets) {
 }
 
 
+// (n) The image changes refused while an upload is open: erase, SetInitializationVector and unlockDevice answer Busy, and the upload then
+// completes with the image it was given, which Finalize checks.
+TEST_CASE(VubImageChangesRefusedMidUpload) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainRig rig;
+	CHECK(EraseRegion(rig, 1000));
+
+	// A long image: the device holds the upload open for many steps, so the refusals arrive while it is open.
+	std::vector<uint8> image = MakeImage(16000, 0xB0);
+	ImageSource source(image);
+	CHECK(SendUpload<2>(rig, source));
+	const uint32 writesBefore = plainFlash.writeCalls;
+	for (uint32 steps = 0; steps < 3000 && plainFlash.writeCalls < writesBefore + 3; steps++) {
+		rig.Step(20);
+	}
+	CHECK(!outcomes[2].done);
+
+	CHECK(SendErase<0>(rig));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].status == BootloaderStatus::Busy);
+
+	CHECK(SendInitializationVector<1>(rig, TestIv()));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].status == BootloaderStatus::Busy);
+
+	std::vector<uint8> password(16, 0x5A);
+	CHECK(SendUnlock<3>(rig, password));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Busy);
+
+	CHECK(Await<2>(rig, 60000, 20));
+	CHECK(outcomes[2].result == ResultStatus::ok);
+	CHECK(outcomes[2].status == BootloaderStatus::Success);
+
+	CHECK(SendFinalize<2>(rig, Crc32(image), static_cast<uint32>(image.size())));
+	CHECK(Await<2>(rig, 3000, 20));
+	CHECK(outcomes[2].status == BootloaderStatus::Success);
+}
+
+
+// (o) The sink's write gate: a part the gate refuses (an erase is running on the core) ends the transfer with an error, and the core's
+// stream is failed, so Finalize answers the stored error and not a success. The stored error of a Busy gate is Error.
+TEST_CASE(VubSinkRefusedByGate) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	std::vector<uint8> image = MakeImage(96, 0xC0);
+
+	ImageSink<PlainBootloader> sink(plainLoader);
+	sink.Start(96, kFlashSize - 8);
+	CHECK(plainLoader.BeginErase() == BootloaderStatus::Success);
+	CHECK(sink.Write(0, std::span<const uint8>(image.data(), 48)) == ResultStatus::error);
+
+	while (plainLoader.IsBusy()) {
+		static_cast<void>(plainLoader.EraseStep());
+	}
+
+	CHECK(plainLoader.FinalizeGate() == BootloaderStatus::Error);
+	CHECK(sink.Write(0, std::span<const uint8>(image.data(), 48)) == ResultStatus::error);
+	CHECK(plainLoader.WrittenBytes() == 0);
+}
+
+
 int main() {
 	TestRunner::RunAll();
 	return VhalCheck::Finish("BootloaderVub");

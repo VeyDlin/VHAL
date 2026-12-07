@@ -151,8 +151,14 @@ public:
 	}
 
 
-	// Erase: the ticket is held for the whole erase. Process sends the interims and the final.
+	// Erase: the ticket is held for the whole erase. Process sends the interims and the final. Busy while an upload is open, since the
+	// erase would change the flash under the parts that come next.
 	static void OnErase(EraseTicket ticket) {
+		if (uploadTicket.Open()) {
+			static_cast<void>(ticket.Finish(BootloaderStatus::Busy));
+			return;
+		}
+
 		BootloaderStatus status = core.BeginErase();
 		if (status != BootloaderStatus::Success) {
 			static_cast<void>(ticket.Finish(status));
@@ -268,8 +274,14 @@ public:
 	}
 
 
-	// SetInitializationVector: the core checks Busy, the access level and the mode, as it did for the packet protocol.
+	// SetInitializationVector: Busy while an upload is open, since a new vector would change the chain under the parts that come next. The
+	// core checks Busy, the access level and the mode, as it did for the packet protocol.
 	static void OnSetInitializationVector(InitializationVectorTicket ticket, const InitializationVectorRequest& body) {
+		if (uploadTicket.Open()) {
+			static_cast<void>(ticket.Finish(BootloaderStatus::Busy));
+			return;
+		}
+
 		static_cast<void>(ticket.Finish(core.SetInitializationVector(body.initializationVector)));
 	}
 
@@ -308,8 +320,9 @@ public:
 	}
 
 
+	// UnlockDevice: Busy during an erase, and while an upload is open, since an unlock may mass-erase the flash under the parts.
 	static void OnUnlockDevice(UnlockTicket ticket, const UnlockRequest& body) {
-		if (core.IsBusy()) {
+		if (core.IsBusy() || uploadTicket.Open()) {
 			static_cast<void>(ticket.Finish(BootloaderStatus::Busy));
 			return;
 		}

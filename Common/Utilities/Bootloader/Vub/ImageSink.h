@@ -12,7 +12,8 @@
 //
 // A part past the declared size, or past the region without its header, is outOfRange. A part beyond the next offset is busy: the receiver
 // drops it unmarked and asks for it again, which paces the sender. A part below the next offset cannot come from a receiver that holds a
-// part only after it was taken, so it is invalidData. A core write error ends the transfer; the core keeps the error for Finalize.
+// part only after it was taken, so it is invalidData. A core write error, or a part the write gate refuses, ends the transfer; the core
+// keeps the error for Finalize.
 //
 // Finish is not used: the core keeps no tail. A plain loader pads an unaligned last write with 0xFF inside its own write, and an AES
 // loader in ECB or CBC needs whole blocks, which the host pads as it does today. Finalize checks the result end to end.
@@ -59,6 +60,14 @@ public:
 
 		if (offset < nextOffset) {
 			return ResultStatus::invalidData;
+		}
+
+		// The gate runs on every part: an erase, a new vector or an unlock may have changed the image since the upload began. A refusal
+		// fails the core's stream and ends the transfer. Busy is stored as Error, so that Finalize does not ask for a retry forever.
+		BootloaderStatus gate = core.WriteGate(bytes.size());
+		if (gate != BootloaderStatus::Success) {
+			core.FailWriteStream(gate == BootloaderStatus::Busy ? BootloaderStatus::Error : gate);
+			return ResultStatus::error;
 		}
 
 		BootloaderStatus status = core.WriteUnchecked(bytes);

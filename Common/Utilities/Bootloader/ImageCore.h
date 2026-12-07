@@ -489,6 +489,15 @@ public:
     }
 
 
+    // Fails the write stream with status, as a failed write does: every later write answers it, and Finalize answers it too. A caller
+    // whose write the gate refused uses it, so that the image is not finished from the parts it did take.
+    void FailWriteStream(BootloaderStatus status) {
+        writeStreamFailed = true;
+        accumulatedSize = 0;
+        writeStreamError = status;
+    }
+
+
     ImageInfo Info() {
         ImageInfo info;
         info.bootloaderVersion = bootloaderVersionValue;
