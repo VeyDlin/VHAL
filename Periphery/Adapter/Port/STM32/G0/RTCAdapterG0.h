@@ -15,7 +15,8 @@
 //   4. Configure the EXTI lines listed in the notes below as interrupt lines with a rising-edge trigger. IrqHandler()
 //      clears their pending bits, because a pending bit left set keeps the vector firing.
 //   5. Call SetParameters() before the calendar is set. It pauses the calendar, and moves the phase of the 1 Hz tick, only when
-//      the prescalers or the hour format change: the first call after power-up, or a clock of another frequency. A repeated call
+//      the prescalers or the hour format change: a first call whose clock does not fit the reset values, or a clock of another
+//      frequency. A repeated call
 //      with the same clock, or a new calibration alone, leaves the calendar running (see RTCAdapter.h).
 //
 // The adapter opens the backup domain (PWR DBP) and lifts the RTC write protection around each write, then restores
