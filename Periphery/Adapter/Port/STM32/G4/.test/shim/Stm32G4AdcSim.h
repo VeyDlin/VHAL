@@ -98,7 +98,8 @@ inline ADC_Common_TypeDef simAdcCommon;
 // masks, so it is dropped while either group runs. Only the value is copied on a copy, and the owner links the guard again.
 // The guard is found through controlOffset, the distance in bytes to CR of the owner. That distance is the same in every ADC_TypeDef, so two
 // copies of the registers hold the same bytes, and a memcmp of them compares the values only.
-template<uint32 regularBits, uint32 injectedBits>
+// enabledBits are written only while ADEN = 0 (RM0440 section 21.4.10), for the DIFSEL bits (section 21.7.21).
+template<uint32 regularBits, uint32 injectedBits, uint32 enabledBits = 0>
 struct GuardedRegister {
 	uint32 value = 0;
 	int32 controlOffset = 0;
@@ -126,6 +127,9 @@ struct GuardedRegister {
 			if ((controlValue & ADC_CR_JADSTART) != 0U) {
 				blocked |= injectedBits;
 			}
+			if ((controlValue & ADC_CR_ADEN) != 0U) {
+				blocked |= enabledBits;
+			}
 		}
 		value = (newValue & ~blocked) | (value & blocked);
 		return *this;
@@ -152,8 +156,17 @@ struct GuardedRegister {
 // The thresholds TR1 to TR3 are not guarded: section 21.4.10 allows ADC_TRy to change during a conversion, and the note of section
 // 21.4.28 applies the new values from the next conversion. The field notes of sections 21.7.8 to 21.7.10 say ADSTART = 0 instead; the
 // model follows 21.4.10 and 21.4.28.
-#define VHAL_G4_SIM_CFGR_WATCHDOG_ONE_MASK (ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk)
-#define VHAL_G4_SIM_CFGR_WATCHDOG_ONE_INJECTED_MASK (ADC_CFGR_JAWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk)
+// CFGR (RM0440 section 21.7.4). The regular fields are written only while ADSTART = 0: AWD1EN, DISCNUM, DISCEN, CONT, OVRMOD, EXTEN and
+// EXTSEL. The bits that need ADSTART = 0 and JADSTART = 0 are in both masks: AWD1SGL, AWD1CH, ALIGN, RES, DMAEN and DMACFG. JAWD1EN needs
+// JADSTART = 0.
+#define VHAL_G4_SIM_CFGR_REGULAR_MASK (ADC_CFGR_AWD1EN | ADC_CFGR_DISCNUM_Msk | ADC_CFGR_DISCEN | ADC_CFGR_CONT | ADC_CFGR_OVRMOD | ADC_CFGR_EXTEN_Msk | ADC_CFGR_EXTSEL_Msk | VHAL_G4_SIM_CFGR_BOTH_MASK)
+#define VHAL_G4_SIM_CFGR_BOTH_MASK (ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk | ADC_CFGR_ALIGN | ADC_CFGR_RES_Msk | ADC_CFGR_DMAEN | ADC_CFGR_DMACFG)
+#define VHAL_G4_SIM_CFGR_INJECTED_MASK (ADC_CFGR_JAWD1EN | VHAL_G4_SIM_CFGR_BOTH_MASK)
+// DIFSEL[18:0] (RM0440 section 21.7.21): written only while ADEN = 0.
+#define VHAL_G4_SIM_DIFSEL_MASK 0x0007FFFFU
+// SMPR1 and SMPR2 (RM0440 sections 21.7.6 and 21.7.7): written only while ADSTART = 0 and JADSTART = 0.
+// SQR1 to SQR4 (sections 21.7.11 to 21.7.14): written only while ADSTART = 0.
+// JSQR (section 21.7.16): written only while JADSTART = 0.
 #define VHAL_G4_SIM_IER_WATCHDOG_MASK (ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE)
 #define VHAL_G4_SIM_AWDCR_MASK 0x0007FFFFU
 
@@ -162,14 +175,20 @@ struct ADC_TypeDef {
 	uint32 ISR = 0;
 	GuardedRegister<VHAL_G4_SIM_IER_WATCHDOG_MASK, VHAL_G4_SIM_IER_WATCHDOG_MASK> IER;
 	uint32 CR = 0;
-	GuardedRegister<VHAL_G4_SIM_CFGR_WATCHDOG_ONE_MASK, VHAL_G4_SIM_CFGR_WATCHDOG_ONE_INJECTED_MASK> CFGR;
+	GuardedRegister<VHAL_G4_SIM_CFGR_REGULAR_MASK, VHAL_G4_SIM_CFGR_INJECTED_MASK> CFGR;
 	uint32 TR1 = 0;
 	uint32 TR2 = 0;
 	uint32 TR3 = 0;
 	GuardedRegister<VHAL_G4_SIM_AWDCR_MASK, VHAL_G4_SIM_AWDCR_MASK> AWD2CR;
 	GuardedRegister<VHAL_G4_SIM_AWDCR_MASK, VHAL_G4_SIM_AWDCR_MASK> AWD3CR;
-	uint32 SQR1 = 0;
-	uint32 JSQR = 0;
+	GuardedRegister<0xFFFFFFFFU, 0U> SQR1;
+	GuardedRegister<0xFFFFFFFFU, 0U> SQR2;
+	GuardedRegister<0xFFFFFFFFU, 0U> SQR3;
+	GuardedRegister<0xFFFFFFFFU, 0U> SQR4;
+	GuardedRegister<0xFFFFFFFFU, 0xFFFFFFFFU> SMPR1;
+	GuardedRegister<0xFFFFFFFFU, 0xFFFFFFFFU> SMPR2;
+	GuardedRegister<0U, 0xFFFFFFFFU, VHAL_G4_SIM_DIFSEL_MASK> DIFSEL;
+	GuardedRegister<0U, 0xFFFFFFFFU> JSQR;
 	uint32 DR = 0;
 	uint32 JDR[4] = { 0, 0, 0, 0 };
 
@@ -179,7 +198,8 @@ struct ADC_TypeDef {
 
 	ADC_TypeDef(const ADC_TypeDef &other):
 		ISR(other.ISR), IER(other.IER), CR(other.CR), CFGR(other.CFGR), TR1(other.TR1), TR2(other.TR2), TR3(other.TR3),
-		AWD2CR(other.AWD2CR), AWD3CR(other.AWD3CR), SQR1(other.SQR1), JSQR(other.JSQR), DR(other.DR) {
+		AWD2CR(other.AWD2CR), AWD3CR(other.AWD3CR), SQR1(other.SQR1), SQR2(other.SQR2), SQR3(other.SQR3), SQR4(other.SQR4),
+		SMPR1(other.SMPR1), SMPR2(other.SMPR2), DIFSEL(other.DIFSEL), JSQR(other.JSQR), DR(other.DR) {
 		for (uint8 i = 0; i < 4; i++) {
 			JDR[i] = other.JDR[i];
 		}
@@ -198,6 +218,12 @@ struct ADC_TypeDef {
 		AWD2CR = other.AWD2CR;
 		AWD3CR = other.AWD3CR;
 		SQR1 = other.SQR1;
+		SQR2 = other.SQR2;
+		SQR3 = other.SQR3;
+		SQR4 = other.SQR4;
+		SMPR1 = other.SMPR1;
+		SMPR2 = other.SMPR2;
+		DIFSEL = other.DIFSEL;
 		JSQR = other.JSQR;
 		DR = other.DR;
 		for (uint8 i = 0; i < 4; i++) {
@@ -212,6 +238,14 @@ private:
 		CFGR.LinkControl(CR);
 		AWD2CR.LinkControl(CR);
 		AWD3CR.LinkControl(CR);
+		SQR1.LinkControl(CR);
+		SQR2.LinkControl(CR);
+		SQR3.LinkControl(CR);
+		SQR4.LinkControl(CR);
+		SMPR1.LinkControl(CR);
+		SMPR2.LinkControl(CR);
+		DIFSEL.LinkControl(CR);
+		JSQR.LinkControl(CR);
 	}
 };
 
@@ -315,22 +349,23 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_REG_TRIG_EXT_EXTI_LINE11          (ADC_CFGR_EXTSEL_2 | ADC_CFGR_EXTSEL_1 | ADC_CFGR_EXTEN_0)
 #define LL_ADC_REG_TRIG_EXT_EXTI_LINE2           (ADC_CFGR_EXTSEL_2 | ADC_CFGR_EXTSEL_0 | ADC_CFGR_EXTEN_0)
 #define LL_ADC_REG_TRIG_EXT_LPTIM_OUT            (ADC_CFGR_EXTSEL_4 | ADC_CFGR_EXTSEL_3 | ADC_CFGR_EXTEN_0)
+// The rank constants are the rank index, rank minus one. LL_ADC_REG_SetSequencerRanks decodes the register and the bit of the rank.
 #define LL_ADC_REG_RANK_1                        0U
-#define LL_ADC_REG_RANK_2                        0U
-#define LL_ADC_REG_RANK_3                        0U
-#define LL_ADC_REG_RANK_4                        0U
-#define LL_ADC_REG_RANK_5                        0U
-#define LL_ADC_REG_RANK_6                        0U
-#define LL_ADC_REG_RANK_7                        0U
-#define LL_ADC_REG_RANK_8                        0U
-#define LL_ADC_REG_RANK_9                        0U
-#define LL_ADC_REG_RANK_10                       0U
-#define LL_ADC_REG_RANK_11                       0U
-#define LL_ADC_REG_RANK_12                       0U
-#define LL_ADC_REG_RANK_13                       0U
-#define LL_ADC_REG_RANK_14                       0U
-#define LL_ADC_REG_RANK_15                       0U
-#define LL_ADC_REG_RANK_16                       0U
+#define LL_ADC_REG_RANK_2                        1U
+#define LL_ADC_REG_RANK_3                        2U
+#define LL_ADC_REG_RANK_4                        3U
+#define LL_ADC_REG_RANK_5                        4U
+#define LL_ADC_REG_RANK_6                        5U
+#define LL_ADC_REG_RANK_7                        6U
+#define LL_ADC_REG_RANK_8                        7U
+#define LL_ADC_REG_RANK_9                        8U
+#define LL_ADC_REG_RANK_10                       9U
+#define LL_ADC_REG_RANK_11                       10U
+#define LL_ADC_REG_RANK_12                       11U
+#define LL_ADC_REG_RANK_13                       12U
+#define LL_ADC_REG_RANK_14                       13U
+#define LL_ADC_REG_RANK_15                       14U
+#define LL_ADC_REG_RANK_16                       15U
 #define LL_ADC_REG_SEQ_SCAN_DISABLE              0U
 #define LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS        1U   // The sequence length L holds the ranks minus one (RM0440 section 21.7.11).
 #define LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS        2U
@@ -365,15 +400,18 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_RESOLUTION_12B                    0U
 #define LL_ADC_LP_MODE_NONE                      0U
 #define LL_ADC_OVS_DISABLE                       0U
+// The channel mode is one DIFSEL bit: 0 is single-ended, 1 differential (the model's codes; the vendor's are the CALFACT masks).
 #define LL_ADC_SINGLE_ENDED                      0U
+#define LL_ADC_DIFFERENTIAL_ENDED                1U
+// The sampling time codes of SMPx (RM0440 section 21.7.6): 2.5, 6.5, 12.5, 24.5, 47.5, 92.5, 247.5 and 640.5 ADC clock cycles.
 #define LL_ADC_SAMPLINGTIME_2CYCLES_5            0U
-#define LL_ADC_SAMPLINGTIME_6CYCLES_5            0U
-#define LL_ADC_SAMPLINGTIME_12CYCLES_5           0U
-#define LL_ADC_SAMPLINGTIME_24CYCLES_5           0U
-#define LL_ADC_SAMPLINGTIME_47CYCLES_5           0U
-#define LL_ADC_SAMPLINGTIME_92CYCLES_5           0U
-#define LL_ADC_SAMPLINGTIME_247CYCLES_5          0U
-#define LL_ADC_SAMPLINGTIME_640CYCLES_5          0U
+#define LL_ADC_SAMPLINGTIME_6CYCLES_5            1U
+#define LL_ADC_SAMPLINGTIME_12CYCLES_5           2U
+#define LL_ADC_SAMPLINGTIME_24CYCLES_5           3U
+#define LL_ADC_SAMPLINGTIME_47CYCLES_5           4U
+#define LL_ADC_SAMPLINGTIME_92CYCLES_5           5U
+#define LL_ADC_SAMPLINGTIME_247CYCLES_5          6U
+#define LL_ADC_SAMPLINGTIME_640CYCLES_5          7U
 // The injected sequence: the length is JL (bits 1:0), the trigger source JEXTSEL (bits 6:2), the edge JEXTEN (bits 8:7), and
 // the channel of rank r is JSQr, 6 bits apart from bit 9. The rank constants are the rank index.
 #define LL_ADC_INJ_TRIG_SOFTWARE                 0U
@@ -478,9 +516,51 @@ inline void LL_ADC_DisableInternalRegulator(ADC_TypeDef *adc) {
 }
 #define LL_ADC_DELAY_INTERNAL_REGUL_STAB_US 10U
 
-inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *, uint32, uint32) { }
-inline void LL_ADC_SetChannelSingleDiff(ADC_TypeDef *, uint32, uint32) { }
-inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *, uint32, uint32) { }
+// The sampling time of a channel: channels 0 to 9 are in SMPR1 and channels 10 to 18 in SMPR2, 3 bits each (RM0440 sections 21.7.6 and
+// 21.7.7). The write is dropped while ADSTART or JADSTART is set (the guard of the register).
+inline void LL_ADC_SetChannelSamplingTime(ADC_TypeDef *adc, uint32 channel, uint32 samplingTime) {
+	if (channel < 10U) {
+		uint32 shift = 3U * channel;
+		adc->SMPR1 = (adc->SMPR1 & ~(7U << shift)) | (samplingTime << shift);
+	} else {
+		uint32 shift = 3U * (channel - 10U);
+		adc->SMPR2 = (adc->SMPR2 & ~(7U << shift)) | (samplingTime << shift);
+	}
+}
+
+// The number of DIFSEL writes the port issues, whether or not the model drops them. A test reads it to see that a write was not issued.
+inline uint32 simDifselWrites = 0;
+
+// The channel mode, one DIFSEL bit (RM0440 section 21.7.21). The write is dropped while ADEN is set, as the hardware drops it.
+inline void LL_ADC_SetChannelSingleDiff(ADC_TypeDef *adc, uint32 channel, uint32 mode) {
+	simDifselWrites++;
+	adc->DIFSEL = (adc->DIFSEL & ~(1U << channel)) | (mode != LL_ADC_SINGLE_ENDED ? (1U << channel) : 0U);
+}
+
+// Returns the DIFSEL bit of the channel: nonzero for a differential channel, as the vendor function returns the masked bit.
+inline uint32 LL_ADC_GetChannelSingleDiff(const ADC_TypeDef *adc, uint32 channel) {
+	return adc->DIFSEL & (1U << channel);
+}
+
+// The regular rank: the channel is written to the 5-bit SQ field of its rank (RM0440 sections 21.7.11 to 21.7.14). Ranks 1 to 4 are in SQR1
+// (SQ1 at bit 6, SQ2 at 12, SQ3 at 18, SQ4 at 24), ranks 5 to 9 in SQR2, 10 to 14 in SQR3, and 15 and 16 in SQR4, each 6 bits apart from bit 0.
+// The write is dropped while ADSTART is set (the guard of the register).
+inline void LL_ADC_REG_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 channel) {
+	uint32 number = rank + 1U;
+	if (number <= 4U) {
+		uint32 shift = 6U * number;
+		adc->SQR1 = (adc->SQR1 & ~(0x1FU << shift)) | (channel << shift);
+	} else if (number <= 9U) {
+		uint32 shift = 6U * (number - 5U);
+		adc->SQR2 = (adc->SQR2 & ~(0x1FU << shift)) | (channel << shift);
+	} else if (number <= 14U) {
+		uint32 shift = 6U * (number - 10U);
+		adc->SQR3 = (adc->SQR3 & ~(0x1FU << shift)) | (channel << shift);
+	} else {
+		uint32 shift = 6U * (number - 15U);
+		adc->SQR4 = (adc->SQR4 & ~(0x1FU << shift)) | (channel << shift);
+	}
+}
 inline void LL_ADC_StartCalibration(ADC_TypeDef *, uint32) { }
 inline uint32 LL_ADC_IsCalibrationOnGoing(ADC_TypeDef *) { return 0; }
 
