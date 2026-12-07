@@ -460,16 +460,17 @@ private:
 	}
 
 
-	// A command with no address.
-	static FlashTransaction Opcode(uint8 opcode) {
+	// A command with no address, on the chip select of Config::chipIndex.
+	FlashTransaction Opcode(uint8 opcode) const {
 		FlashTransaction transaction;
 		transaction.opcode = opcode;
+		transaction.chip = config.chipIndex;
 		return transaction;
 	}
 
 
 	// A command with the policy's address bytes, the address being inside the die.
-	static FlashTransaction Addressed(uint8 opcode, uint32 localAddress) {
+	FlashTransaction Addressed(uint8 opcode, uint32 localAddress) const {
 		FlashTransaction transaction = Opcode(opcode);
 		transaction.address = localAddress;
 		transaction.addressBytes = AddressPolicy::addressBytes;
