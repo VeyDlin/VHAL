@@ -37,7 +37,7 @@ The weekday is derived from the date by `CalculateWeekday()`. The sub-second par
 | `SetAlarm(0, alarm)` | Writes the alarm counter and sets ALRIE. The alarm fires on an exact match of the counter |
 | `DisableAlarm(0)` | Clears ALRIE and the alarm flag |
 | `IrqHandler()` | Clears EXTI line 17 and the alarm flag, and calls `onAlarm(0)` only when ALRIE is set |
-| `SetParameters()` | Sets the prescaler to the input frequency minus one. Calibration must be 0 |
+| `SetParameters()` | Sets the prescaler to the input frequency minus one, in configuration mode, only when it differs from the prescaler in place. A repeated call with the same clock writes nothing. Calibration must be 0 |
 | `WriteBackupRegister()` / `ReadBackupRegister()` | 32-bit user registers, see Backup Registers |
 
 ## Alarm

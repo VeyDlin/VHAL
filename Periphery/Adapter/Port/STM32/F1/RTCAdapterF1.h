@@ -346,9 +346,14 @@ protected:
 			return ResultStatus::invalidParameter;
 		}
 
-		bool wasEnabled = EnableBackupAccess();
-		bool written = WritePrescaler(inputClockHz - 1);
-		RestoreBackupAccess(wasEnabled);
+		// The prescaler is written only when it differs from the one this call would write. The write enters configuration mode,
+		// and a write of the same value changes nothing, so a repeated call leaves the RTC alone.
+		bool written = true;
+		if (ReadPrescaler() != inputClockHz - 1) {
+			bool wasEnabled = EnableBackupAccess();
+			written = WritePrescaler(inputClockHz - 1);
+			RestoreBackupAccess(wasEnabled);
+		}
 
 		if (!written) {
 			return ResultStatus::timeout;
