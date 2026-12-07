@@ -44,7 +44,7 @@ vhal_test(
 
 vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp unit/TestBootloaderVub.cpp)
 
-vhal_size(size/Size.cmake)
+vhal_size(size/Size.cmake FORBID abort "__throw_*")
 
 vhal_tool_test(../.tool)
 

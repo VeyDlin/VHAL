@@ -8,7 +8,7 @@ Namespace `Callback`, in `Common/Utilities/Callback/`. Three types hold a callab
 | `Callback::Ref<R(Args...)>` | a reference to any callable, or a function pointer by value | 2 words | a callback given to a function that calls it before it returns |
 | `Callback::Function<R(Args...)>` | the callable itself, inline, and an invoker | 3 words | a callback stored in an object and called later, with a small capture |
 
-`std::function` is used in some adapters and utilities. See the last section.
+The library itself no longer uses `std::function`. See the last section.
 
 ## Delegate
 
@@ -114,4 +114,6 @@ Size, against `std::function`. On a 32-bit MCU a Function is 12 B: 8 B of storag
 
 ## std::function
 
-`std::function` stays in the adapters and utilities that already use it. A callable whose capture is larger than the implementation's small buffer allocates through `operator new`. On the device, `operator new` is `malloc`. Code that must not allocate uses a Delegate or a Ref.
+The adapters, `System` and the utilities hold their callbacks in `Callback::Function` (issue #129). Assigning a lambda, a function or `nullptr` to them works as it did with `std::function`. A lambda with a capture larger than two pointers, or with an owning capture, does not compile any more: capture a pointer to a struct instead.
+
+An application can still use `std::function` in its own code. A callable whose capture is larger than the implementation's small buffer allocates through `operator new`, which is `malloc` on the device. A `std::function` object cannot be assigned to a library callback, because it is not trivially copyable. Assign the lambda itself.

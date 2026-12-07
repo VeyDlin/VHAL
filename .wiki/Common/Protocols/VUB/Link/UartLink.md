@@ -27,8 +27,8 @@ The link uses these members of the port, all from the `UARTAdapter` base:
 
 | Member | Used by | Context |
 |---|---|---|
-| `SetOnInterrupt(std::function<void(Irq)>)` | `SetReceiver`, `Write` | main, inside a critical section |
-| `SetOnError(std::function<void(Error)>)` | `SetReceiver`, `Write` | main, inside a critical section |
+| `SetOnInterrupt(Callback::Function<void(Irq)>)` | `SetReceiver`, `Write` | main, inside a critical section |
+| `SetOnError(Callback::Function<void(Error)>)` | `SetReceiver`, `Write` | main, inside a critical section |
 | `SetContinuousAsyncRxMode(bool)` | `SetReceiver` | main |
 | `WriteArrayAsync(uint8*, uint32)` | `Write` | main (`Process`) |
 | `GetLastRxData()` | the `Irq::Rx` callback | interrupt |

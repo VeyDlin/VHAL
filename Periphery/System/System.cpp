@@ -23,26 +23,16 @@ Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 #endif
 
 
-// The console keeps its handlers in Common/, as a standard function wrapper. An empty Function is passed as nullptr, so the
-// console keeps no handler; a non-empty one is wrapped, and the wrapper calls it.
 void System::SetWriteHandler(Callback::Function<void(const char* string, size_t size)> handler) {
 #ifdef VHAL_SYSTEM_CONSOLE
-	if (handler) {
-		console.SetWriteHandler(handler);
-	} else {
-		console.SetWriteHandler(nullptr);
-	}
+	console.SetWriteHandler(handler);
 #endif
 }
 
 
 void System::SetReadHandler(Callback::Function<int()> handler) {
 #ifdef VHAL_SYSTEM_CONSOLE
-	if (handler) {
-		console.SetReadHandler(handler);
-	} else {
-		console.SetReadHandler(nullptr);
-	}
+	console.SetReadHandler(handler);
 #endif
 }
 
