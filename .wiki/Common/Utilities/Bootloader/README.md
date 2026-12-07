@@ -795,9 +795,9 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8320 | 3164 | 9104 | 3164 |
-| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11380 | 3956 | 12008 | 3956 |
-| FLASHBootloader over a raw link (USB shape) | raw link | 5696 | 2056 | 6376 | 2056 |
+| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8412 | 3164 | 9196 | 3164 |
+| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11472 | 3956 | 12100 | 3956 |
+| FLASHBootloader over a raw link (USB shape) | raw link | 5788 | 2056 | 6468 | 2056 |
 | CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
