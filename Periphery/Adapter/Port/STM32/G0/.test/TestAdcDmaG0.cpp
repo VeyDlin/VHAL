@@ -43,6 +43,7 @@ void ResetCase() {
 	simStopCompletes = true;
 	simStopPollsToFinish = 0;
 	simStopPollsLeft = 0;
+	simRegularStops = 0;
 	simDisableCompletes = true;
 }
 
@@ -276,7 +277,8 @@ void TestRegularWithoutDmaClearsRequestOfEnabledAdc() {
 	DMA1->ISR |= SimFlagBit(1, 1);
 	dma.IrqHandler();
 	EXPECT(LL_ADC_REG_GetDMATransfer(ADC1) == LL_ADC_REG_DMA_TRANSFER_LIMITED);
-	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+	// The transfer complete of a normal DMA ends the group (RM0444 section 15.3.14): ADSTART is clear for the interrupt read that follows.
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
 
 	adapter.SetDMA(nullptr);
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
