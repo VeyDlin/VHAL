@@ -1,7 +1,7 @@
 #pragma once
 #include <Utilities/DataTypes.h>
+#include <Utilities/Callback/Function.h>
 #include <Utilities/Result/Result.h>
-#include <functional>
 #include <limits>
 #include <string_view>
 
@@ -33,8 +33,8 @@ public:
 #ifdef VHAL_SYSTEM_CONSOLE
 	static Console &console;
 #endif
-	static std::function<void(const char *message, const char *file, uint32 line)> criticalErrorHandle;
-	static std::function<bool(uint32 delay)> rtosDelayMsHandle;
+	static Callback::Function<void(const char *message, const char *file, uint32 line)> criticalErrorHandle;
+	static Callback::Function<bool(uint32 delay)> rtosDelayMsHandle;
 	// The low 32 bits of the tick. Only TickHandler writes it. Read it through GetTick32().
 	static volatile uint32 tickLow;
 
@@ -62,8 +62,8 @@ public:
     static void Init();
     static void InitPlatform();
     static void TickHandler();
-    static void SetWriteHandler(std::function<void(const char* string, size_t size)> handler);
-    static void SetReadHandler(std::function<int()> handler);
+    static void SetWriteHandler(Callback::Function<void(const char* string, size_t size)> handler);
+    static void SetReadHandler(Callback::Function<int()> handler);
     static uint64 GetTick();
     // The low 32 bits of the tick, in one aligned read with no critical section. The value wraps about every 49.7 days, so
     // compare two readings with unsigned subtraction: (now - start) >= timeout stays right across the wrap.
