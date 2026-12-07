@@ -93,9 +93,6 @@ public:
 	BulkEndpointEngine& operator=(BulkEndpointEngine&&) = delete;
 
 
-	virtual ~BulkEndpointEngine() = default;
-
-
 	// Opens the pair and starts a session: the endpoints are opened (IN and OUT single-buffered, then upgraded), the transfer state
 	// is cleared, the data is reset and OUT is armed. The caller has checked its own rules (interface count, endpoint layout). The
 	// addresses must be a bulk IN and a bulk OUT with a number other than 0. Any failure leaves no endpoint of this pair open.
@@ -259,6 +256,11 @@ public:
 
 
 protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes an engine through its base. A class that owns an engine has a public destructor.
+	~BulkEndpointEngine() = default;
+
+
 	// Gives the engine its transfer buffers. Called once by the owner, before the device starts.
 	void SetStages(const std::array<std::span<uint8>, InStageCount>& inBuffers, std::span<uint8> outBuffer) {
 		inStages = inBuffers;

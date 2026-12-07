@@ -19,9 +19,6 @@
 // function moves to dfuERROR with that code.
 class IDfuTarget {
 public:
-	virtual ~IDfuTarget() = default;
-
-
 	// Starts a transfer on the alternate setting the host selected with SET_INTERFACE: the memory region (0 when it selected none,
 	// and always 0 for a device with one region). errTARGET when the alternate is not one this target serves.
 	virtual DfuStatus Begin(uint8 alternate) = 0;
@@ -50,4 +47,10 @@ public:
 	virtual bool IsComplete() const {
 		return true;
 	}
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a target through its base. A target's destructor is public.
+	~IDfuTarget() = default;
 };
