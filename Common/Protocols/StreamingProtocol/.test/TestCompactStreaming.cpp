@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using Protocol = CompactStreamingProtocol<>;
@@ -82,17 +83,23 @@ struct ProtocolRecorder {
 
 
 	Protocol Create() {
+		return CreateWithTransmit([this](std::span<const uint8> data) -> bool {
+			transmitted.emplace_back(data.begin(), data.end());
+
+			if (refuseTransmits > 0) {
+				refuseTransmits--;
+				return false;
+			}
+
+			return true;
+		});
+	}
+
+
+	// The same protocol and callbacks with the given transmit callback, which may be empty (nullptr).
+	Protocol CreateWithTransmit(Protocol::TransmitCallback transmit) {
 		return Protocol(
-			[this](std::span<const uint8> data) -> bool {
-				transmitted.emplace_back(data.begin(), data.end());
-
-				if (refuseTransmits > 0) {
-					refuseTransmits--;
-					return false;
-				}
-
-				return true;
-			},
+			std::move(transmit),
 			[this](uint8 fragmentIndex, std::span<const uint8> data) -> bool {
 				(void)fragmentIndex;
 				delivered.emplace_back(data.begin(), data.end());
@@ -478,6 +485,42 @@ TEST_CASE(T39_CspAbandonReported) {
 
 	CHECK_EQ(recorder.streamCompleteCount, 1);
 	CHECK_EQ(recorder.transmitted.size(), 4u);
+}
+
+
+// A protocol whose transmit callback is empty (nullptr) counts every transmit as refused: the sender keeps the fragment, the timer
+// retries it, and the stream is abandoned with Timeout after MAX_RETRIES. Nothing throws.
+TEST_CASE(T40_CspEmptyTransmitCountsAsFailed) {
+	ResetSystem();
+	ProtocolRecorder recorder;
+	Protocol protocol = recorder.CreateWithTransmit(nullptr);
+
+	std::vector<uint8> message = AsBytes("LOST");
+	CHECK(protocol.Send(message).status == Protocol::SendStatus::Success);
+	CHECK(protocol.IsTransmitting());
+
+	for (uint32 step = 0; step < 4; step++) {
+		VhalSim::AdvanceMs(5001);
+		protocol.Process();
+	}
+
+	CHECK_EQ(recorder.streamCompleteCount, 1);
+	CHECK(recorder.streamResults[0] == Protocol::StreamResult::Timeout);
+	CHECK(!protocol.IsTransmitting());
+}
+
+
+// A protocol whose transmit callback is empty (nullptr) still answers a fragment: the ACK is sent to nothing, and the fragment is
+// delivered as usual.
+TEST_CASE(T41_CspEmptyTransmitAnswersFragment) {
+	ProtocolRecorder recorder;
+	Protocol protocol = recorder.CreateWithTransmit(nullptr);
+
+	protocol.DataReceived(BuildFragment(CspDataFlags(1, true), 0x00, AsBytes("AB")));
+
+	CHECK_EQ(recorder.delivered.size(), 1u);
+	CHECK(recorder.delivered[0] == AsBytes("AB"));
+	CHECK_EQ(recorder.transmitted.size(), 0u);
 }
 
 

@@ -330,7 +330,10 @@ private:
         
         size_t totalSize = dataSize + CRC_SIZE;
         
-        transmitCallback(std::span<const uint8>(packet, totalSize));
+        // An empty transmit callback sends nothing
+        if (transmitCallback) {
+            transmitCallback(std::span<const uint8>(packet, totalSize));
+        }
     }
     
     bool StartFragmentedTransmission(std::span<const uint8> data) {
@@ -379,7 +382,8 @@ private:
         
         size_t totalSize = dataSize + CRC_SIZE;
 
-        if (!transmitCallback(std::span<const uint8>(packet, totalSize))) {
+        // An empty transmit callback counts as a refused transmit
+        if (!transmitCallback || !transmitCallback(std::span<const uint8>(packet, totalSize))) {
             // Don't abort transmission - let timeout/retry mechanism handle this
             txFragmentSentTime = System::GetMs();
             txTimerArmed = true; // Still set timeout for retry
@@ -417,7 +421,8 @@ private:
         
         size_t totalSize = dataSize + CRC_SIZE;
 
-        if (!transmitCallback(std::span<const uint8>(packet, totalSize))) {
+        // An empty transmit callback counts as a refused transmit
+        if (!transmitCallback || !transmitCallback(std::span<const uint8>(packet, totalSize))) {
             // Don't abort transmission - let timeout/retry mechanism handle this
             txFragmentSentTime = System::GetMs();
             txTimerArmed = true; // Still set timeout for retry
