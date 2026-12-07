@@ -55,6 +55,21 @@ public:
 	ADCAdapterG0(ADC_TypeDef *adc):ADCAdapter(adc) { }
 
 
+
+	// A refused call returns busy before the base stores the parameters or writes a register (see CheckRegularGroup).
+	ResultStatus ConfigRegularGroup(RegularParameters val, const std::initializer_list<RegularChannel> &regularGroup) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (CheckRegularGroup() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		return ADCAdapter::ConfigRegularGroup(val, regularGroup);
+	}
+
+
 	~ADCAdapterG0() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
@@ -561,7 +576,15 @@ protected:
 
 
 
+	// CFGR1 is programmed only while ADEN = 0 (RM0444 section 15.12.4), so the write sits in a window: a running ADC is disabled for it and
+	// enabled again after it. The calibration is kept when the ADC is disabled (section 15.3.3). A running group is refused earlier.
 	virtual ResultStatus RegularInitialization(uint8 rankLength) override {
+		RestrictedWindow window;
+		ResultStatus windowStatus = BeginRestrictedWindow(true, false, window);
+		if (windowStatus != ResultStatus::ok) {
+			return windowStatus;
+		}
+
 		LL_ADC_REG_InitTypeDef init = {
 			.TriggerSource = regularParameters.triggerSource.Get(),
 			.SequencerLength = CastSequencerLength(rankLength), // rankLength
@@ -570,18 +593,26 @@ protected:
 			.DMATransfer = LL_ADC_REG_DMA_TRANSFER_NONE,
 			.Overrun = LL_ADC_REG_OVR_DATA_PRESERVED
 		};
+		ResultStatus status = ResultStatus::ok;
 		if(LL_ADC_REG_Init(adcHandle, &init) != ErrorStatus::SUCCESS) {
-			return ResultStatus::error;
+			status = ResultStatus::error;
+		}
+
+		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
+		if (status == ResultStatus::ok && regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
+			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
+		}
+
+		ResultStatus endStatus = EndRestrictedWindow(window);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+		if (endStatus != ResultStatus::ok) {
+			return endStatus;
 		}
 
 		// The rank count decides whether a stop of the regular group is allowed while a watchdog is written (BeginRestrictedWindow).
 		regularRankLength = rankLength;
-
-		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
-		if (regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
-			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
-		}
-
 		return ResultStatus::ok;
 	}
 
@@ -795,6 +826,21 @@ protected:
 
 
 private:
+	// Busy while a regular conversion runs: CHSELR and SMPR need ADSTART = 0 (RM0444 sections 15.12.10 and 15.12.6). A read that ended with a
+	// stop pending is waited for first. A running group is not stopped here, so nothing is written when busy is returned.
+	ResultStatus CheckRegularGroup() {
+		if (AwaitPendingStop() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::busy;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. The bits go in one window (BeginRestrictedWindow),
 	// which is opened only when one of them changes. A refused window returns its status and writes nothing.
 	ResultStatus DisableWatchdogUnit(uint8 number) {

@@ -188,6 +188,51 @@ public:
 	ADCAdapterG4(ADC_TypeDef *adc):ADCAdapter(adc) { }
 
 
+
+	// A refused call returns busy before the base stores the parameters or writes a register (see CheckRegularGroup).
+	ResultStatus ConfigRegularGroup(RegularParameters val, const std::initializer_list<RegularChannel> &regularGroup) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (CheckRegularGroup(regularGroup) != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		return ADCAdapter::ConfigRegularGroup(val, regularGroup);
+	}
+
+
+
+	ResultStatus ConfigInjectedGroup(const std::initializer_list<InjecteChannel> &injectedGroup) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (CheckInjectedGroup() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		return ADCAdapter::ConfigInjectedGroup(injectedGroup);
+	}
+
+
+
+	// Both overloads are overridden, so neither name is hidden. The check runs before the parameters are stored. The base two-argument
+	// call then reaches the one-argument override, which checks again: nothing is written by the first check, so the second is harmless.
+	ResultStatus ConfigInjectedGroup(InjectedParameters val, const std::initializer_list<InjecteChannel> &injectedGroup) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (CheckInjectedGroup() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		return ADCAdapter::ConfigInjectedGroup(val, injectedGroup);
+	}
+
+
 	~ADCAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
@@ -707,18 +752,15 @@ protected:
 
 
 
+	// The regular fields are written with the individual setters. They need only ADSTART = 0 (RM0440 section 21.4.10), so they work with
+	// the ADC enabled, as a finished read leaves it (section 21.4.15). LL_ADC_REG_Init needs ADEN = 0 and would refuse.
 	virtual ResultStatus RegularInitialization(uint8 rankLength) override {
-		LL_ADC_REG_InitTypeDef init = {
-			.TriggerSource = regularParameters.triggerSource.Get(),
-			.SequencerLength = CastSequencerLength(rankLength),
-			.SequencerDiscont = LL_ADC_REG_SEQ_DISCONT_DISABLE,
-			.ContinuousMode = CastContinuousMode(regularParameters.continuousMode),
-			.DMATransfer = LL_ADC_REG_DMA_TRANSFER_NONE,
-			.Overrun = LL_ADC_REG_OVR_DATA_PRESERVED
-		};
-		if(LL_ADC_REG_Init(adcHandle, &init) != ErrorStatus::SUCCESS) {
-			return ResultStatus::error;
-		}
+		LL_ADC_REG_SetTriggerSource(adcHandle, regularParameters.triggerSource.Get());
+		LL_ADC_REG_SetSequencerLength(adcHandle, CastSequencerLength(rankLength));
+		LL_ADC_REG_SetSequencerDiscont(adcHandle, LL_ADC_REG_SEQ_DISCONT_DISABLE);
+		LL_ADC_REG_SetContinuousMode(adcHandle, CastContinuousMode(regularParameters.continuousMode));
+		LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
+		LL_ADC_REG_SetOverrun(adcHandle, LL_ADC_REG_OVR_DATA_PRESERVED);
 
 		// The rank count decides whether a stop of the regular group is allowed while a watchdog is written (BeginRestrictedWindow).
 		regularRankLength = rankLength;
@@ -964,7 +1006,11 @@ protected:
 
 		LL_ADC_REG_SetSequencerRanks(adcHandle, CastRank(rank), CastChannel(channel.channel));
 		LL_ADC_SetChannelSamplingTime(adcHandle, CastChannel(channel.channel), samplingTime);
-		LL_ADC_SetChannelSingleDiff(adcHandle, CastChannel(channel.channel), LL_ADC_SINGLE_ENDED);
+		// DIFSEL is written only for a channel that is differential now: a single-ended channel is left alone, so an enabled ADC
+		// (which a finished read leaves) is not asked for a write it forbids (RM0440 section 21.7.21).
+		if (LL_ADC_GetChannelSingleDiff(adcHandle, CastChannel(channel.channel)) != 0U) {
+			LL_ADC_SetChannelSingleDiff(adcHandle, CastChannel(channel.channel), LL_ADC_SINGLE_ENDED);
+		}
 
 		return Ok<uint32>(outSamplingTimeNs);
 	}
@@ -972,6 +1018,42 @@ protected:
 
 
 private:
+	// Busy when the hardware forbids a regular write now (RM0440). SMPR needs ADSTART = 0 and JADSTART = 0 (section 21.7.6), SQR needs
+	// ADSTART = 0 (sections 21.7.11 to 21.7.14), and DIFSEL needs ADEN = 0 (section 21.7.21) for a channel that is differential now.
+	// Called before the configuration stores or writes anything.
+	ResultStatus CheckRegularGroup(const std::initializer_list<RegularChannel> &regularGroup) {
+		if (CheckRegularIdle() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		if (LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::busy;
+		}
+
+		if (LL_ADC_IsEnabled(adcHandle) == 0U) {
+			return ResultStatus::ok;
+		}
+
+		for (auto &channel : regularGroup) {
+			if (LL_ADC_GetChannelSingleDiff(adcHandle, CastChannel(channel.channel)) != 0U) {
+				return ResultStatus::busy;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Busy when the injected group runs: JSQR needs JADSTART = 0 (RM0440 section 21.7.16). Called before the configuration stores or writes anything.
+	ResultStatus CheckInjectedGroup() {
+		if (LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::busy;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	// Sets ADSTP on a regular conversion that runs and has no stop pending. ADSTP is effective only while ADSTART = 1, and a pending
 	// ADSTP is not set again (RM0440 section 21.4.10). It does not wait, so the interrupt may call it.
 	void RequestRegularStop() {
@@ -1002,6 +1084,21 @@ private:
 		}
 
 		return AwaitRegularIdle();
+	}
+
+
+	// Busy unless the regular group is idle. A read that ended with a stop pending is waited for (the stop is not issued again). A group
+	// that still runs with no stop pending is busy: it is not stopped here, so the read keeps its state (the caller stops it with AbortRegular).
+	ResultStatus CheckRegularIdle() {
+		if (!LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::ok;
+		}
+
+		if (LL_ADC_REG_IsStopConversionOngoing(adcHandle) && AwaitPendingStop() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		return LL_ADC_REG_IsConversionOngoing(adcHandle) ? ResultStatus::busy : ResultStatus::ok;
 	}
 
 

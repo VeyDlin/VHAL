@@ -39,6 +39,7 @@ void ResetCase() {
 	simStopPollsLeft = 0;
 	simInjectedStops = 0;
 	simInjectedStarts = 0;
+	simDifselWrites = 0;
 }
 
 
@@ -1175,7 +1176,147 @@ void TestAbortWatchDogKeepsOneRankContinuousReadBusy() {
 } // namespace
 
 
+// A regular group reconfigured after a finished read takes effect. The read enables the ADC and leaves it enabled, so the
+// configuration must write its fields with the setters, which need only ADSTART = 0 (RM0440 section 21.4.10), not LL_ADC_REG_Init,
+// which needs ADEN = 0.
+void TestReconfigureAfterFinishedReadTakesEffect() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Single;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 sample = 0;
+	EXPECT(adapter.ReadArray(&sample, 1) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 2, 1000 } }) == ResultStatus::ok);
+	EXPECT((regs.CFGR & ADC_CFGR_CONT) != 0U);
+}
+
+
+
+// A regular configuration during a continuous read is refused with busy and writes nothing. ADSTART = 1 is a read in progress, so the
+// group is not reconfigured under it (RM0440 section 21.4.10). After AbortRegular the same configuration is accepted.
+void TestConfigRegularGroupRefusedWhileContinuousReadRuns() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+
+	ADC_TypeDef before = regs;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 2, 5000 } }) == ResultStatus::busy);
+	EXPECT(regs.SQR1 == before.SQR1);
+	EXPECT(regs.SMPR1 == before.SMPR1);
+	EXPECT(regs.SMPR2 == before.SMPR2);
+	EXPECT(regs.DIFSEL == before.DIFSEL);
+	EXPECT(regs.CFGR == before.CFGR);
+	EXPECT(regs.CR == before.CR);
+
+	adapter.AbortRegular();
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 2, 5000 } }) == ResultStatus::ok);
+	EXPECT(((regs.SQR1 >> 6) & 0x1FU) == 2U);
+}
+
+
+
+// A regular configuration while an injected conversion runs is refused with busy: the sampling times (SMPR) need JADSTART = 0 (RM0440
+// section 21.7.6), and so does the injected sequence (JSQR, section 21.7.16). The regular fields and the DIFSEL bits are not written.
+void TestConfigRegularGroupRefusedWhileInjectedConversionRuns() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 3, 1000 } }) == ResultStatus::ok);
+	simConversionCompletes = false;
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_JADSTART) != 0U);
+
+	ADC_TypeDef before = regs;
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 5000 } }) == ResultStatus::busy);
+	EXPECT(regs.SMPR1 == before.SMPR1);
+	EXPECT(regs.SQR1 == before.SQR1);
+	EXPECT(regs.CFGR == before.CFGR);
+}
+
+
+
+// A configuration of the injected group while an injected conversion runs is refused with busy, and nothing is written.
+void TestConfigInjectedGroupRefusedWhileInjectedConversionRuns() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	EXPECT(adapter.ConfigInjectedGroup({ { 3, 1000 } }) == ResultStatus::ok);
+	simConversionCompletes = false;
+	EXPECT(adapter.StartInjected() == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_JADSTART) != 0U);
+
+	ADC_TypeDef before = regs;
+	EXPECT(adapter.ConfigInjectedGroup({ { 7, 1000 } }) == ResultStatus::busy);
+	EXPECT(regs.JSQR == before.JSQR);
+	EXPECT(regs.SMPR1 == before.SMPR1);
+}
+
+
+
+// DIFSEL is written only when a channel changes mode. A channel already single-ended is not written, even with the ADC enabled, which
+// a finished read leaves (RM0440 section 21.7.21).
+void TestRegularReconfigureWithEnabledAdcWritesNoDifsel() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 sample = 0;
+	EXPECT(adapter.ReadArray(&sample, 1) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+
+	simDifselWrites = 0;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 2, 1000 } }) == ResultStatus::ok);
+	EXPECT(simDifselWrites == 0U);
+}
+
+
+
+// A channel that is differential must change to single-ended, and that needs ADEN = 0 (RM0440 section 21.7.21). With the ADC enabled the
+// configuration is refused with busy, and DIFSEL is left as it is. The ADC is not disabled.
+void TestRegularChannelNeedingDifselChangeRefusedWhileAdcEnabled() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	regs.DIFSEL = (1U << 2);
+	uint16 sample = 0;
+	EXPECT(adapter.ReadArray(&sample, 1) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+
+	ADC_TypeDef before = regs;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 2, 1000 } }) == ResultStatus::busy);
+	EXPECT(regs.DIFSEL == before.DIFSEL);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+}
+
+
+
 int main() {
+	TestConfigRegularGroupRefusedWhileContinuousReadRuns();
+	TestConfigRegularGroupRefusedWhileInjectedConversionRuns();
+	TestConfigInjectedGroupRefusedWhileInjectedConversionRuns();
+	TestRegularReconfigureWithEnabledAdcWritesNoDifsel();
+	TestRegularChannelNeedingDifselChangeRefusedWhileAdcEnabled();
+	TestReconfigureAfterFinishedReadTakesEffect();
 	TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing();
 	TestHardwareTriggeredSynchronousReadLeavesGroupStopped();
 	TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup();
