@@ -48,8 +48,8 @@ WebSocketClient(SocketAdapter& adapter, Memory::IAllocator& memory);
 |-------|------|---------|-------------|
 | `headers` | `std::span<const Header>` | empty | Extra request headers, for example `{ "Authorization", "Bearer ..." }`. `Host`, `Upgrade`, `Connection`, `Sec-WebSocket-Version`, `Sec-WebSocket-Key`, `Sec-WebSocket-Protocol`, `Sec-WebSocket-Extensions` and `Sec-WebSocket-Accept` are rejected. Values may not contain CR, LF or control characters |
 | `subprotocols` | `std::span<const std::string_view>` | empty | Offered in `Sec-WebSocket-Protocol`, most preferred first. The server must pick one of them, or none |
-| `randomSource` | `std::function<uint32()>` | empty | **Required.** Returns 32 random bits per call. Used for the handshake key (4 calls) and for every frame's mask (1 call). See [Random source](#random-source) |
-| `clockMs` | `std::function<uint32()>` | empty | **Required.** Milliseconds from a monotonic clock, for example `System::GetMs()`. Used for the handshake deadline, the close deadline and `Poll` |
+| `randomSource` | `Callback::Function<uint32()>` | empty | **Required.** Returns 32 random bits per call. Used for the handshake key (4 calls) and for every frame's mask (1 call). See [Random source](#random-source) |
+| `clockMs` | `Callback::Function<uint32()>` | empty | **Required.** Milliseconds from a monotonic clock, for example `System::GetMs()`. Used for the handshake deadline, the close deadline and `Poll` |
 | `connectTimeoutMs` | `uint32` | `10000` | Limit for the TCP connect and the TLS handshake. Passed to the socket as its connect timeout (`SocketAdapter::Parameters::connectTimeoutMs`). Must be above `0`, otherwise `invalidParameter` |
 | `handshakeTimeoutMs` | `uint32` | `10000` | Limit for the whole handshake, from the request to the end of a rejected body. Each socket read in the handshake waits for the time left of it |
 | `closeTimeoutMs` | `uint32` | `5000` | How long `Close()` waits for the peer's close frame |
@@ -86,13 +86,13 @@ options.randomSource = []() {
 | `GetRejectBody()` | `std::string_view` | Up to `maxRejectBodyBytes` of the body of a non-101 answer, de-chunked. Valid until the next `Connect()` |
 | `GetSubprotocol()` | `std::string_view` | The subprotocol the server chose, empty if none |
 
-Callbacks are public fields:
+Callbacks are public fields. Each is a `Callback::Function` with the default capacity: a stored lambda captures at most two pointers' worth of trivially copyable state (pointers, references, plain values that fit), and a lambda with a larger or non-trivial capture does not compile.
 
 | Field | Signature | Called when |
 |-------|-----------|-------------|
-| `onText` | `std::function<void(std::string_view text)>` | A complete text message arrived |
-| `onBinary` | `std::function<void(std::span<const uint8> data)>` | A complete binary message arrived |
-| `onClose` | `std::function<void(uint16 code, std::string_view reason)>` | The connection ended, once per connection: after a close handshake, a protocol error, or a lost socket |
+| `onText` | `Callback::Function<void(std::string_view text)>` | A complete text message arrived |
+| `onBinary` | `Callback::Function<void(std::span<const uint8> data)>` | A complete binary message arrived |
+| `onClose` | `Callback::Function<void(uint16 code, std::string_view reason)>` | The connection ended, once per connection: after a close handshake, a protocol error, or a lost socket |
 
 ### Poll
 
@@ -178,7 +178,7 @@ Rules for the application:
 
 - Call `Defragment()` between `Poll()` calls, never from inside `onText`, `onBinary` or `onClose`. A callback's view points into a block that a defragmentation step can move.
 - A message that is still being reassembled survives a `Defragment()` between `Poll()` calls: the client holds the handle, not the address.
-- `Connect()` copies the `randomSource` and `clockMs` functions into the client. A callable whose captures do not fit the `std::function` small buffer allocates when it is copied, so give it small captures, or none.
+- `Connect()` copies the `randomSource` and `clockMs` functions into the client. A `Callback::Function` stores its callable inline and never allocates, so a callable that captures more than two pointers' worth of state, or a non-trivially-copyable object such as a `std::string`, does not compile: capture a pointer to a struct instead.
 - The allocator must have room for `maxMessageSize` when a large message arrives. A `Heap` that is too small returns `outOfMemory` and the connection closes with 1011.
 
 ```cpp
