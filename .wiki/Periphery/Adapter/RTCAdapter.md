@@ -167,7 +167,7 @@ The adapter opens the backup domain (the PWR `DBP` bit) and lifts the RTC write 
 
 ## Deinitialization
 
-`Deinitialization()` turns off the alarms, the wakeup timer and their interrupts. It keeps the calendar, the prescalers, the calibration and the backup registers. `LL_RTC_DeInit()` is not called on any port, because it clears the calendar. The clock source and the EXTI and NVIC lines stay with the BSP, in `afterPeripheryDeinitialization`. The destructor calls `Deinitialization()` only for an initialized adapter.
+`Deinitialization()` turns off the alarms, the wakeup timer and their interrupts. It keeps the calendar, the prescalers, the calibration and the backup registers. `LL_RTC_DeInit()` is not called on any port, because it clears the calendar. The clock source and the EXTI and NVIC lines stay with the BSP, in `afterPeripheryDeinitialization`. The destructor calls `Deinitialization()` only for an initialized adapter. Every port runs `BeforeDeinitialization()` first and then its own checks, as the `IAdapter` contract says.
 
 ### F4
 
@@ -175,7 +175,7 @@ The before-hook runs first, and a non-`ok` status is returned with nothing chang
 
 ### G0
 
-The clock check comes first, before the before-hook. A stopped RTC clock returns `notReady` before the before-hook runs. The port then calls `DisableAlarm(0)`, `DisableAlarm(1)` and `DisableWakeupTimer()`. The alarm calls do not wait. The wakeup call waits for the counter, and a timeout there leaves the alarms off and the state initialized. A second call completes the work.
+The before-hook runs first, as on the other ports. A stopped RTC clock then returns `notReady` before any write. The port then calls `DisableAlarm(0)`, `DisableAlarm(1)` and `DisableWakeupTimer()`. The alarm calls do not wait. The wakeup call waits for the counter, and a timeout there leaves the alarms off and the state initialized. A second call completes the work.
 
 ### G4
 

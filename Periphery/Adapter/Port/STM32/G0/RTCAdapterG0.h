@@ -456,17 +456,17 @@ public:
 
 
 	// Stops the alarms, the wakeup timer and their interrupts. LL_RTC_DeInit is not called: it clears the calendar, the prescalers and
-	// the calibration. The calendar, the prescalers, the calibration and the backup registers stay as they are. A stopped RTC clock
-	// refuses with notReady before the before-hook runs, because the registers cannot be written then. A timeout on the wakeup timer
+	// the calibration. The calendar, the prescalers, the calibration and the backup registers stay as they are. The before-hook runs
+	// first, as on every RTC port; a stopped RTC clock then refuses with notReady before any write. A timeout on the wakeup timer
 	// leaves the alarms off and the state initialized, and calling the function again completes it.
 	virtual ResultStatus Deinitialization() override {
-		if (!IsClockEnabled()) {
-			return ResultStatus::notReady;
-		}
-
 		ResultStatus status = BeforeDeinitialization();
 		if (status != ResultStatus::ok) {
 			return status;
+		}
+
+		if (!IsClockEnabled()) {
+			return ResultStatus::notReady;
 		}
 
 		status = DisableAlarm(0);
