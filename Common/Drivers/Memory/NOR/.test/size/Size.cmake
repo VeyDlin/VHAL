@@ -123,6 +123,7 @@ foreach(opt IN LISTS norSizeOptimisations)
       "msc512|MscFunction<512> over the 512 B block adapter|${vhalSizeDir}/SizeMsc512.cpp|spiNor3Block"
       "msc4096|MscFunction<4096> over the 4096 B block adapter|${vhalSizeDir}/SizeMsc4096.cpp|spiNor3Block4096"
       "spiNor34|SpiNor<Address3> and SpiNor<Address4>|${vhalSizeDir}/SizeSpiNor34.cpp"
+      "discover|SpiNorSfdp::Discover, then SpiNor<Address3> on the built part|${vhalSizeDir}/SizeDiscover.cpp"
       "directRead|one read through the adapter's calls|${vhalSizeDir}/SizeDirect.cpp"
       "busRead|one read through SpiFlashBus|${vhalSizeDir}/SizeBus.cpp")
 
