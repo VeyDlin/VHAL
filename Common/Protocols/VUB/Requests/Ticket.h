@@ -219,8 +219,18 @@ public:
 		}
 
 		std::array<uint8, replySize> bytes{};
-		(void)Encode(body, std::span<uint8>(bytes.data(), bytes.size()));
-		return ops->finish(layer, index, generation, number, static_cast<uint8>(status), std::span<const uint8>(bytes.data(), bytes.size()));
+		if constexpr (BodyHasTail<ReplyType>) {
+			// A reply with a Tail is sent in the bytes it holds, and a Tail too long for its array is refused
+			Result<std::size_t> encoded = Encode(body, std::span<uint8>(bytes.data(), bytes.size()));
+			if (!encoded.IsOk()) {
+				return encoded.Error();
+			}
+
+			return ops->finish(layer, index, generation, number, static_cast<uint8>(status), std::span<const uint8>(bytes.data(), encoded.Value()));
+		} else {
+			(void)Encode(body, std::span<uint8>(bytes.data(), bytes.size()));
+			return ops->finish(layer, index, generation, number, static_cast<uint8>(status), std::span<const uint8>(bytes.data(), bytes.size()));
+		}
 	}
 
 

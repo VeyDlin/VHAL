@@ -231,6 +231,49 @@ inline constexpr bool IsFixedWidthInteger = std::is_same_v<ElementT, int8> || st
 	std::is_same_v<ElementT, uint64>;
 
 
+// The Tail of a body with none. The builder's type carries the Tail, so a body without one has the same fields and tables as before.
+struct NoTail {
+	static constexpr bool present = false;
+};
+
+
+// The Tail of a body of type T, named by Tail<&T::data, &T::size>(): the byte array Data, and the unsigned member Size that holds the number of
+// bytes the tail carries. The checks run where the Tail is named. A Tail is not a field: it has no entry in the fields of its body, and the
+// body's sizes count it at the array's length.
+template<typename T, auto Data, auto Size>
+struct TailSpec {
+	using DataType = typename MemberTraits<decltype(Data)>::MemberType;
+	using SizeType = typename MemberTraits<decltype(Size)>::MemberType;
+	using ElementType = typename ElementTraits<DataType>::Element;
+
+	static_assert(
+		std::is_same_v<typename MemberTraits<decltype(Data)>::ClassType, T> && std::is_same_v<typename MemberTraits<decltype(Size)>::ClassType, T>,
+		"a Tail is not a member of the body type (an inherited member is not allowed)");
+	static_assert(!std::is_same_v<DataType, ElementType>, "a Tail's data is a std::array<uint8, N>: N is the most bytes the tail can hold");
+	static_assert(std::is_same_v<ElementType, uint8>, "a Tail's data is a std::array<uint8, N>: its element is uint8");
+	static_assert(IsFixedWidthInteger<SizeType> && std::is_unsigned_v<SizeType>, "a Tail's size is an unsigned fixed-width integer");
+	static_assert(ElementTraits<DataType>::count <= std::numeric_limits<SizeType>::max(), "a Tail's size member is too narrow for the length of its data");
+
+	static constexpr bool present = true;
+	static constexpr auto data = Data;
+	static constexpr auto size = Size;
+	static constexpr std::size_t capacity = ElementTraits<DataType>::count;
+};
+
+
+template<typename T, std::size_t Count, typename TailT = NoTail>
+struct FieldsBuilder;
+
+
+template<typename Builder>
+struct TailTypeOfBuilder;
+
+
+// The Tail type of the body T: a TailSpec when T has a Tail, NoTail otherwise.
+template<typename T>
+using TailOf = typename TailTypeOfBuilder<std::remove_cv_t<decltype(BodyOf<T>::Layout())>>::Type;
+
+
 // Fills in how one element of type ElementT is written. Each allowed type is named here, and the rest are compile errors. An integer field
 // is one of the fixed-width types, so its wire width is the same on every target; an enum field has such an underlying type.
 template<typename ElementT>
@@ -258,6 +301,7 @@ consteval void DescribeElement(FieldDescriptor& field) {
 		static_assert(AlwaysFalse<ElementT>, "a double field is not in version 1: use a scaled integer");
 	} else if constexpr (HasBodyOf<ElementT>) {
 		static_assert(!NestedViewOf<ElementT>()->hasOptional, "a nested body has an Optional field: a nested body has only required fields in version 1");
+		static_assert(!TailOf<ElementT>::present, "a nested body has a Tail: a Tail ends a top-level body only");
 		field.kind = FieldKind::nested;
 		field.nested = NestedViewOf<ElementT>();
 	} else {
@@ -292,30 +336,44 @@ consteval FieldDescriptor MakeField() {
 }
 
 
-// The fields of a body T so far, in order. Field adds a required field, Optional an optional one. Optional fields come last.
-template<typename T, std::size_t Count>
+// The fields of a body T so far, in order. Field adds a required field, Optional an optional one. Optional fields come last. Tail names the
+// byte tail, the last part of the body: it is carried in TailT, not in the fields, so the fields of a body with a Tail are the fixed ones.
+template<typename T, std::size_t Count, typename TailT>
 struct FieldsBuilder {
 	std::array<FieldDescriptor, Count> fields{};
 	bool hasOptional = false;
+	static constexpr bool hasTail = TailT::present;
 
 
 	template<auto Member>
-	constexpr FieldsBuilder<T, Count + 1> Field() const {
+	constexpr FieldsBuilder<T, Count + 1, TailT> Field() const {
 		Require<"VUB: a required field follows an Optional field: Optional fields come last">(!hasOptional);
+		Require<"VUB: a field follows the Tail: a Tail is the last field of its body">(!hasTail);
 		return Append<Member, false>();
 	}
 
 
 	template<auto Member>
-	constexpr FieldsBuilder<T, Count + 1> Optional() const {
+	constexpr FieldsBuilder<T, Count + 1, TailT> Optional() const {
+		Require<"VUB: a field follows the Tail: a Tail is the last field of its body">(!hasTail);
 		return Append<Member, true>();
+	}
+
+
+	// The byte tail: the remaining bytes of the body, at most the length of Data, with Size holding their number. A body has at most one, and
+	// it has no Optional field.
+	template<auto Data, auto Size>
+	constexpr FieldsBuilder<T, Count, TailSpec<T, Data, Size>> Tail() const {
+		Require<"VUB: a body has at most one Tail">(!hasTail);
+		Require<"VUB: a body with a Tail has no Optional field: the Tail is the last field">(!hasOptional);
+		return FieldsBuilder<T, Count, TailSpec<T, Data, Size>>{ .fields = fields, .hasOptional = false };
 	}
 
 
 private:
 	template<auto Member, bool IsOptional>
-	constexpr FieldsBuilder<T, Count + 1> Append() const {
-		FieldsBuilder<T, Count + 1> next{};
+	constexpr FieldsBuilder<T, Count + 1, TailT> Append() const {
+		FieldsBuilder<T, Count + 1, TailT> next{};
 
 		for (std::size_t index = 0; index < Count; index++) {
 			next.fields[index] = fields[index];
@@ -328,6 +386,12 @@ private:
 };
 
 
+template<typename T, std::size_t Count, typename TailT>
+struct TailTypeOfBuilder<FieldsBuilder<T, Count, TailT>> {
+	using Type = TailT;
+};
+
+
 // The start of a body's layout: no fields yet. Used by BodyOf<T>::Layout().
 template<typename T>
 consteval FieldsBuilder<T, 0> Fields() {
@@ -336,8 +400,8 @@ consteval FieldsBuilder<T, 0> Fields() {
 
 
 // The view of a built layout. The builder must be a named object with static storage, so that the view's pointers are constants.
-template<typename T, std::size_t Count>
-consteval BodyView ViewOf(const FieldsBuilder<T, Count>& builder) {
+template<typename T, std::size_t Count, typename TailT>
+consteval BodyView ViewOf(const FieldsBuilder<T, Count, TailT>& builder) {
 	BodyView view;
 	view.fields = builder.fields.data();
 	view.count = Count;
@@ -352,6 +416,11 @@ consteval BodyView ViewOf(const FieldsBuilder<T, Count>& builder) {
 		}
 	}
 
+	// The Tail is not a field: its largest form counts in maxSize, and its bytes are not in minSize
+	if constexpr (TailT::present) {
+		view.maxSize += TailT::capacity;
+	}
+
 	return view;
 }
 
@@ -363,6 +432,11 @@ inline constexpr auto BodyLayoutOf = BodyOf<T>::Layout();
 
 template<typename T>
 inline constexpr BodyView BodyViewOf = ViewOf(BodyLayoutOf<T>);
+
+
+// True when the body T ends in a Tail (see Tail in FieldsBuilder).
+template<typename T>
+inline constexpr bool BodyHasTail = TailOf<T>::present;
 
 
 template<typename T>
@@ -381,6 +455,56 @@ struct BodyOf<NoBody> {
 
 // Writes body value into bytes: all of its fields, in order. Returns the number of bytes written, or messageTooLong when bytes is too
 // short for the body's largest form.
+// Encodes a body with a Tail: its fixed fields, then the tail's bytes. The caller has checked the span against maxSize. A size above the
+// array's length is invalidData, and nothing is written then.
+template<typename T>
+Result<std::size_t> EncodeTailed(const T& value, std::span<uint8> bytes) {
+	using Tail = TailOf<T>;
+	const BodyView& view = BodyViewOf<T>;
+	const std::size_t count = static_cast<std::size_t>(value.*Tail::size);
+
+	if (count > Tail::capacity) {
+		return ResultStatus::invalidData;
+	}
+
+	// A body with a Tail has no Optional field, so its fixed fields are its minSize
+	EncodeBody(view, &value, bytes.data());
+	if (count != 0) {
+		std::memcpy(bytes.data() + view.minSize, (value.*Tail::data).data(), count);
+	}
+
+	return view.minSize + count;
+}
+
+
+// Reads a body with a Tail: the fixed fields, then every byte left goes to the tail. More than the array's length is invalidData.
+template<typename T>
+ResultStatus DecodeTailed(std::span<const uint8> bytes, T& value) {
+	using Tail = TailOf<T>;
+	const BodyView& view = BodyViewOf<T>;
+	ResultStatus status = DecodeBody(view, bytes.data(), bytes.size(), &value);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	// DecodeBody has read the fixed fields, so the bytes left are those after minSize
+	const std::size_t remaining = bytes.size() - view.minSize;
+	if (remaining > Tail::capacity) {
+		return ResultStatus::invalidData;
+	}
+
+	if (remaining != 0) {
+		std::memcpy((value.*Tail::data).data(), bytes.data() + view.minSize, remaining);
+	}
+
+	value.*Tail::size = static_cast<typename Tail::SizeType>(remaining);
+	return ResultStatus::ok;
+}
+
+
+// Writes body value into bytes: all of its fields, in order. Returns the number of bytes written: the body's largest form, or for a body
+// with a Tail the fixed fields and the tail's size. messageTooLong when bytes is too short for the largest form, and invalidData when a
+// Tail's size is above its array's length (nothing is written then).
 template<typename T>
 Result<std::size_t> Encode(const T& value, std::span<uint8> bytes) {
 	static_assert(HasBodyOf<T>, "Encode needs a body type: give the type a BodyOf specialization with Layout()");
@@ -390,18 +514,39 @@ Result<std::size_t> Encode(const T& value, std::span<uint8> bytes) {
 		return ResultStatus::messageTooLong;
 	}
 
-	EncodeBody(view, &value, bytes.data());
-	return view.maxSize;
+	if constexpr (BodyHasTail<T>) {
+		return EncodeTailed<T>(value, bytes);
+	} else {
+		EncodeBody(view, &value, bytes.data());
+		return view.maxSize;
+	}
 }
 
 
 // Reads the body from bytes into value. A value of the body is reset to its defaults first, so an Optional field that the bytes do not
-// reach keeps its default. Returns invalidData for a missing required field, a bool other than 0 or 1, or a field cut in the middle.
+// reach keeps its default. Returns invalidData for a missing required field, a bool other than 0 or 1, or a field cut in the middle, and for a
+// Tail longer than its array.
 template<typename T>
 ResultStatus Decode(std::span<const uint8> bytes, T& value) {
 	static_assert(HasBodyOf<T>, "Decode needs a body type: give the type a BodyOf specialization with Layout()");
 	value = T{};
-	return DecodeBody(BodyViewOf<T>, bytes.data(), bytes.size(), &value);
+	if constexpr (BodyHasTail<T>) {
+		return DecodeTailed<T>(bytes, value);
+	} else {
+		return DecodeBody(BodyViewOf<T>, bytes.data(), bytes.size(), &value);
+	}
+}
+
+
+// The number of bytes of the body value on the wire: its largest form, or for a body with a Tail the fixed fields and the tail's size.
+// The size is checked by Encode first, so a Tail above its array's length is not counted here.
+template<typename T>
+std::size_t EncodedSizeOf(const T& value) {
+	if constexpr (BodyHasTail<T>) {
+		return BodyViewOf<T>.minSize + static_cast<std::size_t>(value.*TailOf<T>::size);
+	} else {
+		return BodyViewOf<T>.maxSize;
+	}
 }
 
 

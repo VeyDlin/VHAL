@@ -65,13 +65,23 @@ public:
 		std::array<uint8, RequestWire::EventHeader + bodyLength> packet{};
 		packet[0] = RequestWire::KindEvent;
 		packet[1] = info.id;
-		(void)Encode(body, std::span<uint8>(packet.data() + RequestWire::EventHeader, bodyLength));
+		if constexpr (BodyHasTail<BodyType>) {
+			// An event with a Tail is sent in the bytes its tail holds, and a Tail too long for its array is refused
+			Result<std::size_t> encoded = Encode(body, std::span<uint8>(packet.data() + RequestWire::EventHeader, bodyLength));
+			if (!encoded.IsOk()) {
+				return encoded.Error();
+			}
+		} else {
+			(void)Encode(body, std::span<uint8>(packet.data() + RequestWire::EventHeader, bodyLength));
+		}
+
+		const std::size_t length = EncodedSizeOf(body);
 		Meta meta{};
 		if constexpr (!info.delivered) {
 			meta.flags = Meta::NoAcknowledgeFlag;
 		}
 
-		return sink(std::span<const uint8>(packet.data(), RequestWire::EventHeader + bodyLength), meta);
+		return sink(std::span<const uint8>(packet.data(), RequestWire::EventHeader + length), meta);
 	}
 
 

@@ -483,6 +483,135 @@ void TestOnlyFixedWidthIntegersAreAccepted() {
 }
 
 
+namespace Tailed {
+
+// A body with fixed fields and a Tail: the Tail holds the first size bytes of data, and the body is 3 bytes plus size.
+struct Frame {
+	uint8 kind = 0;
+	uint16 code = 0;
+	std::array<uint8, 4> data{};
+	uint8 size = 0;
+};
+
+
+// A body that is only a Tail of up to three bytes, with a 16-bit size member.
+struct Bare {
+	std::array<uint8, 3> data{};
+	uint16 size = 0;
+};
+
+}
+
+
+namespace VUB {
+
+template<>
+struct BodyOf<Tailed::Frame> {
+	static consteval auto Layout() {
+		return Fields<Tailed::Frame>()
+			.Field<&Tailed::Frame::kind>()
+			.Field<&Tailed::Frame::code>()
+			.Tail<&Tailed::Frame::data, &Tailed::Frame::size>();
+	}
+};
+
+
+template<>
+struct BodyOf<Tailed::Bare> {
+	static consteval auto Layout() {
+		return Fields<Tailed::Bare>()
+			.Tail<&Tailed::Bare::data, &Tailed::Bare::size>();
+	}
+};
+
+}
+
+
+// A tail of 0, 1 and N bytes is written as its size, and read back with the same size.
+void TestTailRoundTripsZeroOneAndFullBytes() {
+	Tailed::Bare empty{};
+	SIM_EXPECT(EncodesTo(empty, std::array<uint8, 0>{}));
+
+	Tailed::Bare one{};
+	one.data = {0x5A, 0x00, 0x00};
+	one.size = 1;
+	SIM_EXPECT(EncodesTo(one, std::array<uint8, 1>{0x5A}));
+
+	Tailed::Bare full{};
+	full.data = {0x11, 0x22, 0x33};
+	full.size = 3;
+	SIM_EXPECT(EncodesTo(full, std::array<uint8, 3>{0x11, 0x22, 0x33}));
+
+	Tailed::Bare back{};
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 0>{}, back) == ResultStatus::ok);
+	SIM_EXPECT(back.size == 0);
+
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 1>{0x5A}, back) == ResultStatus::ok);
+	SIM_EXPECT(back.size == 1);
+	SIM_EXPECT(back.data[0] == 0x5A);
+
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 3>{0x11, 0x22, 0x33}, back) == ResultStatus::ok);
+	SIM_EXPECT(back.size == 3);
+	SIM_EXPECT(back.data[0] == 0x11);
+	SIM_EXPECT(back.data[1] == 0x22);
+	SIM_EXPECT(back.data[2] == 0x33);
+}
+
+
+// A tail above its array's length is refused on both sides: Encode answers invalidData and writes nothing, and Decode of N+1 bytes too.
+void TestTailLongerThanItsArrayIsRefused() {
+	Tailed::Bare bad{};
+	bad.size = 4;
+	std::array<uint8, 32> bytes{};
+	Result<std::size_t> written = VUB::Encode(bad, std::span<uint8>(bytes));
+	SIM_EXPECT(!written.IsOk());
+	SIM_EXPECT(written.Error() == ResultStatus::invalidData);
+	SIM_EXPECT(bytes[0] == 0);
+
+	Tailed::Frame frame{};
+	frame.size = 5;
+	SIM_EXPECT(!VUB::Encode(frame, std::span<uint8>(bytes)).IsOk());
+
+	Tailed::Bare back{};
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 4>{1, 2, 3, 4}, back) == ResultStatus::invalidData);
+}
+
+
+// Fixed fields and a tail: the bytes are the fixed fields and then the tail's size bytes, with no length prefix. A body whose fixed part is cut
+// is invalidData, and an empty tail is valid.
+void TestFixedFieldsThenTailEncodeAndDecode() {
+	SIM_EXPECT(VUB::BodyViewOf<Tailed::Frame>.minSize == 3);
+	SIM_EXPECT(VUB::BodyViewOf<Tailed::Frame>.maxSize == 7);
+	SIM_EXPECT(VUB::BodyHasTail<Tailed::Frame>);
+	SIM_EXPECT(!VUB::BodyHasTail<Motor::MotorStart>);
+	SIM_EXPECT(VUB::BodyViewOf<Tailed::Bare>.minSize == 0);
+	SIM_EXPECT(VUB::BodyViewOf<Tailed::Bare>.maxSize == 3);
+
+	Tailed::Frame frame{};
+	frame.kind = 0x01;
+	frame.code = 0x0302;
+	frame.data = {0x09, 0x08, 0x07, 0x06};
+	frame.size = 2;
+	SIM_EXPECT(EncodesTo(frame, std::array<uint8, 5>{0x01, 0x02, 0x03, 0x09, 0x08}));
+
+	frame.size = 0;
+	SIM_EXPECT(EncodesTo(frame, std::array<uint8, 3>{0x01, 0x02, 0x03}));
+
+	Tailed::Frame back{};
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 5>{0x01, 0x02, 0x03, 0x09, 0x08}, back) == ResultStatus::ok);
+	SIM_EXPECT(back.kind == 0x01);
+	SIM_EXPECT(back.code == 0x0302);
+	SIM_EXPECT(back.size == 2);
+	SIM_EXPECT(back.data[0] == 0x09);
+	SIM_EXPECT(back.data[1] == 0x08);
+
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 3>{0x01, 0x02, 0x03}, back) == ResultStatus::ok);
+	SIM_EXPECT(back.size == 0);
+
+	SIM_EXPECT(DecodesFrom(std::array<uint8, 2>{0x01, 0x02}, back) == ResultStatus::invalidData);
+}
+
+
 int main() {
 	TestMotorStartEncodesToTheDesignBytes();
 	TestMotorReportEncodesToTheDesignBytes();
@@ -502,5 +631,8 @@ int main() {
 	TestShortBufferIsMessageTooLong();
 	TestNoBodyTakesNoBytes();
 	TestOnlyFixedWidthIntegersAreAccepted();
+	TestTailRoundTripsZeroOneAndFullBytes();
+	TestTailLongerThanItsArrayIsRefused();
+	TestFixedFieldsThenTailEncodeAndDecode();
 	return SimFinish("TestVubRequestsBody");
 }

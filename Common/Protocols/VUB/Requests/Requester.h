@@ -363,7 +363,12 @@ public:
 		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
-		std::size_t bodyLength = EncodeBody<Id>(body, packet);
+		std::size_t bodyLength = 0;
+		ResultStatus encodeStatus = EncodeBody<Id>(body, packet, bodyLength);
+		if (encodeStatus != ResultStatus::ok) {
+			return encodeStatus;
+		}
+
 		return Launch<info.failWhileDown>(NoPeer{}, commandIndex, packet, bodyLength, nullptr, InterimOf<Id, OnInterim>(), waiter, outbox);
 	}
 
@@ -1097,7 +1102,12 @@ private:
 		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
-		std::size_t bodyLength = EncodeBody<Id>(body, packet);
+		std::size_t bodyLength = 0;
+		ResultStatus encodeStatus = EncodeBody<Id>(body, packet, bodyLength);
+		if (encodeStatus != ResultStatus::ok) {
+			return encodeStatus;
+		}
+
 		if constexpr (std::is_same_v<Binding, UploadEntry<Plan>>) {
 			// The START tail of an upload follows the user body, so the responder cuts it off before it checks the body.
 			for (std::size_t index = 0; index < transfer->tailLength; index++) {
@@ -1123,7 +1133,12 @@ private:
 		constexpr std::size_t commandIndex = CommandIndexOf<Id>();
 		constexpr CommandInfo info = Commands::commandTable[commandIndex];
 		std::array<uint8, requestBytes> packet{};
-		std::size_t bodyLength = EncodeBody<Id>(body, packet);
+		std::size_t bodyLength = 0;
+		ResultStatus encodeStatus = EncodeBody<Id>(body, packet, bodyLength);
+		if (encodeStatus != ResultStatus::ok) {
+			return encodeStatus;
+		}
+
 		return LaunchFire<info.failWhileDown, PacketReach>(peer, commandIndex, packet, bodyLength, outbox);
 	}
 
@@ -1343,12 +1358,28 @@ private:
 	}
 
 
-	// Encodes the body of a request of the command with the id Id, after the header of the packet, and returns the length of the body.
+	// Encodes the body of a request of the command with the id Id, after the header of the packet, and sets bodyLength to the length of the
+	// body on the wire: its largest form, or for a body with a Tail the bytes the tail holds. A Tail too long for its array is refused, and
+	// nothing is sent.
 	template<auto Id>
-	static std::size_t EncodeBody(const typename CommandOf<Commands, Id>::BodyType& body, std::array<uint8, requestBytes>& packet) {
-		constexpr std::size_t bodyLength = BodyViewOf<typename CommandOf<Commands, Id>::BodyType>.maxSize;
-		(void)Encode(body, std::span<uint8>(packet.data() + RequestWire::RequestHeader, bodyLength));
-		return bodyLength;
+	static ResultStatus EncodeBody(
+		const typename CommandOf<Commands, Id>::BodyType& body,
+		std::array<uint8, requestBytes>& packet,
+		std::size_t& bodyLength)
+	{
+		using BodyType = typename CommandOf<Commands, Id>::BodyType;
+		constexpr std::size_t maxLength = BodyViewOf<BodyType>.maxSize;
+		if constexpr (BodyHasTail<BodyType>) {
+			Result<std::size_t> encoded = Encode(body, std::span<uint8>(packet.data() + RequestWire::RequestHeader, maxLength));
+			if (!encoded.IsOk()) {
+				return encoded.Error();
+			}
+		} else {
+			(void)Encode(body, std::span<uint8>(packet.data() + RequestWire::RequestHeader, maxLength));
+		}
+
+		bodyLength = EncodedSizeOf(body);
+		return ResultStatus::ok;
 	}
 
 
