@@ -56,7 +56,7 @@ public:
 			return ResultStatus::noInit;
 		}
 
-		ResultStatus result = std::visit([](auto& module) -> ResultStatus { return module.Unmount(); }, storage);
+		ResultStatus result = Current<Modules...>()->Unmount();
 		mounted = false;
 		return result;
 	}
@@ -64,12 +64,12 @@ public:
 
 	// The mounted module. Only valid after Mount returned ok.
 	IFileSystem& Interface() {
-		return std::visit([](auto& module) -> IFileSystem& { return module; }, storage);
+		return *Current<Modules...>();
 	}
 
 
 	const IFileSystem& Interface() const {
-		return std::visit([](const auto& module) -> const IFileSystem& { return module; }, storage);
+		return *Current<Modules...>();
 	}
 
 
@@ -81,8 +81,8 @@ public:
 private:
 	template<typename First, typename... Rest>
 	void TryMount(IBlockDevice& volume, MountOptions options, ResultStatus& result) {
-		storage.template emplace<First>();
-		result = std::get<First>(storage).Mount(volume, options);
+		First& module = storage.template emplace<First>();
+		result = module.Mount(volume, options);
 		if (result != ResultStatus::notRecognized) {
 			return;
 		}
@@ -90,6 +90,36 @@ private:
 		if constexpr (sizeof...(Rest) > 0) {
 			TryMount<Rest...>(volume, options, result);
 		}
+	}
+
+
+	// The alternative that holds the module. The variant always holds one (it is never valueless without exceptions), so the search
+	// finds it; std::get_if does not throw, where std::get and std::visit would call abort on a failed access.
+	template<typename First, typename... Rest>
+	IFileSystem* Current() {
+		if (First* module = std::get_if<First>(&storage)) {
+			return module;
+		}
+
+		if constexpr (sizeof...(Rest) > 0) {
+			return Current<Rest...>();
+		}
+
+		return nullptr;
+	}
+
+
+	template<typename First, typename... Rest>
+	const IFileSystem* Current() const {
+		if (const First* module = std::get_if<First>(&storage)) {
+			return module;
+		}
+
+		if constexpr (sizeof...(Rest) > 0) {
+			return Current<Rest...>();
+		}
+
+		return nullptr;
 	}
 
 

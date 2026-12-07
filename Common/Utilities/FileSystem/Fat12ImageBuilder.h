@@ -109,8 +109,8 @@ constexpr std::array<char, 11> Fat12FileName(std::string_view name) {
 		Require<"Fat12: a file name has at most one dot">(name.find('.', dot + 1) == std::string_view::npos);
 	}
 
-	std::string_view base = dot == std::string_view::npos ? name : name.substr(0, dot);
-	std::string_view extension = dot == std::string_view::npos ? std::string_view() : name.substr(dot + 1);
+	std::string_view base = dot == std::string_view::npos ? name : std::string_view(name.data(), dot);
+	std::string_view extension = dot == std::string_view::npos ? std::string_view() : std::string_view(name.data() + dot + 1, name.size() - dot - 1);
 	Require<"Fat12: a short name base has 1 to 8 characters">(base.size() >= 1 && base.size() <= 8);
 	Require<"Fat12: a short name extension has at most 3 characters">(extension.size() <= 3);
 
