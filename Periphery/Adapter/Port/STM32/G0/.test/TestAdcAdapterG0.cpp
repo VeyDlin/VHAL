@@ -30,9 +30,13 @@ void ResetCase() {
 	regs = ADC_TypeDef();
 	simAdcDeInitCalls.clear();
 	simStopCompletes = true;
+	simConversionCompletes = true;
 	simDisableCompletes = true;
 	simRegularStops = 0;
 	simRegularStarts = 0;
+	simRegularStatusPolls = 0;
+	simStopPollsToFinish = 0;
+	simStopPollsLeft = 0;
 	simDisables = 0;
 }
 
@@ -509,6 +513,7 @@ public:
 // the conversions after the write fill the buffer from where they stopped. The conversions during the gap are lost on hardware.
 void FeedContinuousSample(ADCAdapterG0 &adapter, ADC_TypeDef &adc, uint32 sample) {
 	adc.DR = sample;
+	adc.ISR |= ADC_ISR_EOC;
 	adapter.IrqHandler();
 }
 
@@ -986,10 +991,214 @@ void TestDestructorTurnsOffOnlyAnInitializedAdc() {
 }
 
 
+// A continuous interrupt read on a hardware trigger keeps ADSTART set (RM0444 section 15.3.12). AbortRegular stops it, so ADSTART and
+// ADSTP are clear and the next trigger edge converts nothing.
+void TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG0::Irq::Conversion) {
+			conversions++;
+		}
+	});
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT(SimHardwareTriggerEvent(&regs));
+	FeedContinuousSample(adapter, regs, 0x111);
+	EXPECT(conversions == 0);
+
+	adapter.AbortRegular();
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+
+	bool converted = SimHardwareTriggerEvent(&regs);
+	EXPECT(!converted);
+	EXPECT(conversions == 0);
+}
+
+
+
+// A synchronous read on a hardware trigger stops its group after the last conversion, in thread context, with the bounded wait. When it
+// returns, ADSTART and ADSTP are clear (RM0444 sections 15.3.12 and 15.3.14).
+void TestHardwareTriggeredSynchronousReadLeavesGroupStopped() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	regs.DR = 0x321;
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArray(buffer, 1) == ResultStatus::ok);
+	EXPECT(buffer[0] == 0x321);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+}
+
+
+
+// A synchronous read on a hardware trigger whose trigger never comes runs out the timeout. The group is armed (ADSTART is set), so the read
+// stops it before it returns timeout (RM0444 sections 15.3.12 and 15.3.14). A trigger that comes later converts nothing.
+void TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	adapter.SetTimeout(20);
+
+	simConversionCompletes = false;
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArray(buffer, 1) == ResultStatus::timeout);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+
+	EXPECT(!SimHardwareTriggerEvent(&regs));
+	EXPECT((regs.ISR & ADC_ISR_EOC) == 0U);
+}
+
+
+
+// A single interrupt read on a hardware trigger: the last conversion sets ADSTP and does not wait. The interrupt only reads the status, so
+// the stop is still pending after it (ADSTP = 1) and it made at most two status reads. The stop completes two polls later. The next read
+// start waits for it, then starts, without stopping the group again.
+void TestSingleInterruptReadOnHardwareTriggerSetsStopWithoutWaiting() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG0::Irq::Conversion) {
+			conversions++;
+		}
+	});
+
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::ok);
+	simStopPollsToFinish = 2;
+	EXPECT(SimHardwareTriggerEvent(&regs));
+
+	uint32 pollsBeforeInterrupt = simRegularStatusPolls;
+	FeedContinuousSample(adapter, regs, 0x456);
+	EXPECT(conversions == 1);
+	EXPECT(buffer[0] == 0x456);
+	EXPECT(simRegularStatusPolls - pollsBeforeInterrupt <= 2U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+
+	uint32 startsBeforeRead = simRegularStarts;
+	uint32 pollsBeforeRead = simRegularStatusPolls;
+	uint16 nextBuffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(nextBuffer, 1) == ResultStatus::ok);
+	EXPECT(simRegularStatusPolls > pollsBeforeRead);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(simRegularStarts - startsBeforeRead == 1U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
+
+// A software-triggered single interrupt read: the group ends at its one conversion with ADSTART cleared, so the last conversion issues no
+// ADSTP.
+void TestSoftwareSingleInterruptReadIssuesNoStop() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint32 conversions = 0;
+	adapter.SetOnInterrupt([&](ADCAdapterG0::Irq irqType, uint8) {
+		if (irqType == ADCAdapterG0::Irq::Conversion) {
+			conversions++;
+		}
+	});
+
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 1) == ResultStatus::ok);
+	FeedContinuousSample(adapter, regs, 0x789);
+	EXPECT(conversions == 1);
+	EXPECT(buffer[0] == 0x789);
+	EXPECT(simRegularStops == 0U);
+	EXPECT((regs.CR & (ADC_CR_ADSTART | ADC_CR_ADSTP)) == 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+}
+
+
+
+// AbortRegular returns nothing: a stop that never finishes is ignored, and the abort still disables the end and overrun interrupts
+// and leaves the read ready.
+void TestAbortRegularIgnoresStopThatNeverFinishes() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simStopCompletes = false;
+	adapter.AbortRegular();
+	EXPECT((regs.IER & ADC_IER_EOCIE) == 0U);
+	EXPECT((regs.IER & ADC_IER_OVRIE) == 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+}
+
+
+
+// AbortWatchDog leaves the state of the regular read alone. A one-rank continuous read stays busy while its group runs on.
+void TestAbortWatchDogKeepsOneRankContinuousReadBusy() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG0::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	ADCAdapterG0::WatchdogParameters watchdog;
+	watchdog.high = 0xE00;
+	EXPECT(adapter.SetWatchdog(watchdog) == ResultStatus::ok);
+
+	adapter.AbortWatchDog();
+	EXPECT((regs.CFGR1 & ADC_CFGR1_AWD1EN) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(adapter.OperationState() == ResultStatus::busy);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing();
+	TestHardwareTriggeredSynchronousReadLeavesGroupStopped();
+	TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup();
+	TestSingleInterruptReadOnHardwareTriggerSetsStopWithoutWaiting();
+	TestSoftwareSingleInterruptReadIssuesNoStop();
+	TestAbortRegularIgnoresStopThatNeverFinishes();
+	TestAbortWatchDogKeepsOneRankContinuousReadBusy();
 	TestWatchdogRefusesNumberOutsideThree();
 	TestWatchdogRefusesLowAboveHigh();
 	TestWatchdogRefusesThresholdAboveTwelveBits();

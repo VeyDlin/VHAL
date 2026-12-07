@@ -203,6 +203,10 @@ public:
 		dma = dmaAdapter;
 		if (dma != nullptr) {
 			dma->SetOnTransferComplete([this]() {
+				// Interrupt context: a normal DMA has ended the group, so ADSTP is set without a wait. A circular DMA keeps it running.
+				if (!dma->GetParameters().circularMode) {
+					RequestRegularStop();
+				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
 			});
@@ -336,7 +340,10 @@ public:
 	}
 
 
+	// Stops a running regular group first (ADSTP, then ADSTART is cleared, RM0440 section 21.4.17), then the DMA and the request. The stop is
+	// waited for within the timeout. This call returns nothing, so a stop that does not finish is ignored, as the DMA path ignores it.
 	virtual void AbortRegular() override {
+		static_cast<void>(StopRegularConversion());
 #if defined(VHAL_STM32_G4_DMA)
 		// Stops the DMA and clears the ADC's request, as ADCAdapterG0 does.
 		if (dma != nullptr) {
@@ -377,7 +384,6 @@ public:
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 			RestartStoppedGroups(stopped);
 		}
-		state = ResultStatus::ready;
 	}
 
 
@@ -564,6 +570,9 @@ protected:
 			LL_ADC_DisableIT_EOC(adcHandle);
 			LL_ADC_DisableIT_OVR(adcHandle);
 			dataNeed = 0;
+			// The read is over. With a hardware trigger ADSTART stays set after the last conversion (RM0440 section 21.4.15), so ADSTP is set
+			// here. A software-triggered group has ADSTART clear already, and nothing is set. This is interrupt context: the stop is not waited for.
+			RequestRegularStop();
 		}
 
 		dataCounter = 0;
@@ -755,6 +764,12 @@ protected:
 	        return ResultStatus::busy;
 	    }
 
+	    // A group left running is stopped and waited for before a new one starts: ADSTART and ADSTP are clear first (RM0440 sections 21.4.10
+	    // and 21.4.15). A stop the last read left pending is waited for and not issued again.
+	    if (StopRegularConversion() != ResultStatus::ok) {
+	        return ResultStatus::timeout;
+	    }
+
 	    if (!LL_ADC_IsEnabled(adcHandle)) {
 	        LL_ADC_Enable(adcHandle);
 	        System::DelayUs(stabilizationTime);
@@ -787,6 +802,9 @@ protected:
 	    for (dataCounter = 0; dataCounter < dataNeed; dataCounter++) {
 	        while (!LL_ADC_IsActiveFlag_EOC(adcHandle)) {
 	            if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+	                // The read fails with timeout, but a hardware trigger that never came leaves the group armed (ADSTART set). It is stopped
+	                // here, in thread context, so a later trigger converts nothing. The stop result is ignored: the read already failed.
+	                static_cast<void>(StopRegularConversion());
 	                state = ResultStatus::ready;
 	                return ResultStatus::timeout;
 	            }
@@ -812,6 +830,13 @@ protected:
 
 	    LL_ADC_ClearFlag_EOC(adcHandle);
 	    LL_ADC_ClearFlag_EOS(adcHandle);
+
+	    // The read is over. With a hardware trigger, or in continuous mode, ADSTART stays set after the last conversion (RM0440 section 21.4.15),
+	    // so the group is stopped here, in thread context, and the stop is waited for. A stop that does not finish ends the read with timeout.
+	    if (StopRegularConversion() != ResultStatus::ok) {
+	        state = ResultStatus::ready;
+	        return ResultStatus::timeout;
+	    }
 
 	    state = ResultStatus::ready;
 	    return ResultStatus::ok;
@@ -844,6 +869,12 @@ protected:
 
 		if (!LL_ADC_IsEnabled(adcHandle)) {
 			return ResultStatus::notAvailable;
+		}
+
+		// A group left running is stopped and waited for before a new one starts: ADSTART and ADSTP are clear first (RM0440 sections 21.4.10
+		// and 21.4.15). A stop the last read left pending is waited for and not issued again.
+		if (StopRegularConversion() != ResultStatus::ok) {
+			return ResultStatus::timeout;
 		}
 
 		state = ResultStatus::busy;
@@ -941,23 +972,44 @@ protected:
 
 
 private:
-	// Stops a running regular conversion and waits until ADSTART is clear. ADSTP stops it, and the hardware clears ADSTP and
-	// ADSTART when the stop is done (RM0440 section 21.4.17), so software polls ADSTART. The wait is bounded by the timeout.
-	ResultStatus StopRegularConversion() {
-		if (!LL_ADC_REG_IsConversionOngoing(adcHandle)) {
-			return ResultStatus::ok;
+	// Sets ADSTP on a regular conversion that runs and has no stop pending. ADSTP is effective only while ADSTART = 1, and a pending
+	// ADSTP is not set again (RM0440 section 21.4.10). It does not wait, so the interrupt may call it.
+	void RequestRegularStop() {
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle) && !LL_ADC_REG_IsStopConversionOngoing(adcHandle)) {
+			LL_ADC_REG_StopConversion(adcHandle);
 		}
+	}
 
-		LL_ADC_REG_StopConversion(adcHandle);
 
+	// Waits, within the timeout, until ADSTART and ADSTP are both clear: the hardware clears them when a stop is done (RM0440 sections 21.4.15
+	// and 21.4.17). It waits for nothing else, so a group that runs with no stop pending must be stopped by the caller first. Thread context only.
+	ResultStatus AwaitRegularIdle() {
 		uint32 tickStart = System::GetTick32();
-		while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+		while (LL_ADC_REG_IsConversionOngoing(adcHandle) || LL_ADC_REG_IsStopConversionOngoing(adcHandle)) {
 			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
 				return ResultStatus::timeout;
 			}
 		}
 
 		return ResultStatus::ok;
+	}
+
+
+	// Waits for a stop that a read end left pending, and does not issue it again or restart the group: the read has already ended.
+	ResultStatus AwaitPendingStop() {
+		if (!LL_ADC_REG_IsStopConversionOngoing(adcHandle)) {
+			return ResultStatus::ok;
+		}
+
+		return AwaitRegularIdle();
+	}
+
+
+	// Stops a running regular conversion and waits within the timeout until it is idle. A stop already pending is waited for, not issued again.
+	// Thread context only: the wait reads the millisecond tick.
+	ResultStatus StopRegularConversion() {
+		RequestRegularStop();
+		return AwaitRegularIdle();
 	}
 
 
@@ -1015,6 +1067,10 @@ private:
 			return ResultStatus::ok;
 		}
 
+		if (AwaitPendingStop() != ResultStatus::ok) {
+			return ResultStatus::timeout;
+		}
+
 		if (regularRankLength > 1 && LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 			return ResultStatus::busy;
 		}
@@ -1028,6 +1084,12 @@ private:
 	// injected stop that does not finish starts again the regular group that this call stopped, so the read keeps running, and returns
 	// timeout. A stop is bounded by the timeout; ADSTP and JADSTP are cleared by the hardware when the stop is done (section 21.4.17).
 	ResultStatus StopRunningGroups(StoppedGroups &stopped) {
+		// A stop that a read end left pending is waited for, and the group is not stopped or restarted again: the read has already ended.
+		if (AwaitPendingStop() != ResultStatus::ok) {
+			state = ResultStatus::ready;
+			return ResultStatus::timeout;
+		}
+
 		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 			if (StopRegularConversion() != ResultStatus::ok) {
 				state = ResultStatus::ready;

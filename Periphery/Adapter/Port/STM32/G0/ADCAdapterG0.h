@@ -67,6 +67,10 @@ public:
 		dma = dmaAdapter;
 		if (dma != nullptr) {
 			dma->SetOnTransferComplete([this]() {
+				// Interrupt context: a normal DMA has ended the group, so ADSTP is set without a wait. A circular DMA keeps it running.
+				if (!dma->GetParameters().circularMode) {
+					RequestRegularStop();
+				}
 				state = ResultStatus::ready;
 				CallInterrupt(Irq::Conversion);
 			});
@@ -191,7 +195,10 @@ public:
 	}
 
 
+	// A running regular group is stopped first (ADSTP, RM0444 section 15.3.14), and the stop is waited for within the timeout. This call returns
+	// nothing, so a stop that does not finish is ignored.
 	virtual void AbortRegular() override {
+		static_cast<void>(StopRegularConversion());
 #if defined(VHAL_STM32_G0_DMA)
 		if (dma != nullptr) {
 			dma->Stop();
@@ -228,7 +235,6 @@ public:
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 			static_cast<void>(EndRestrictedWindow(window));
 		}
-		state = ResultStatus::ready;
 	}
 
 
@@ -407,7 +413,9 @@ protected:
 		}
 
 		if (regularParameters.continuousMode == ContinuousMode::Single) {
-			if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			// With a software trigger the hardware has cleared ADSTART at the end of the sequence, so a group still running is a fault. With a
+			// hardware trigger ADSTART stays set (RM0444 section 15.3.12), which is not a fault.
+			if (LL_ADC_REG_IsTriggerSourceSWStart(adcHandle) && LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 				CallError(Error::AdcConfig);
 			}
 
@@ -415,6 +423,10 @@ protected:
 			LL_ADC_DisableIT_EOS(adcHandle);
 			LL_ADC_DisableIT_OVR(adcHandle);
 			dataNeed = 0;
+
+			// The read is over. A hardware trigger left ADSTART set, so the group is stopped here (ADSTP). This is interrupt context: the stop
+			// is not waited for.
+			RequestRegularStop();
 		}
 
 		dataCounter = 0;
@@ -591,6 +603,11 @@ protected:
 			return ResultStatus::busy;
 		}
 
+		// A group left running is stopped and waited for before a new one starts: ADSTART and ADSTP are clear first (RM0444 section 15.3.14).
+		if (StopRegularConversion() != ResultStatus::ok) {
+			return ResultStatus::timeout;
+		}
+
 		// A one-shot DMA request freezes ADC_DR once its transfer completes (RM0444 section 15.5.5), so a synchronous read clears the
 		// request first. The bits are cleared through WriteConfigurationRegisterBits (section 15.12.4), and the read does not restore them.
 		ResultStatus requestStatus = WriteConfigurationRegisterBits(dmaRequestMask, LL_ADC_REG_DMA_TRANSFER_NONE);
@@ -624,6 +641,9 @@ protected:
 		for (dataCounter = 0; dataCounter < dataNeed; dataCounter++) {
 			while (!LL_ADC_IsActiveFlag_EOC(adcHandle)) {
 				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+					// The read fails with timeout, but a hardware trigger that never came leaves the group armed (ADSTART set). It is stopped
+					// here, in thread context, so a later trigger converts nothing. The stop result is ignored: the read already failed.
+					static_cast<void>(StopRegularConversion());
 					state = ResultStatus::ready;
 					return ResultStatus::timeout;
 				}
@@ -652,6 +672,13 @@ protected:
 		LL_ADC_ClearFlag_EOC(adcHandle);
 		LL_ADC_ClearFlag_EOS(adcHandle);
 
+		// The read is over. With a hardware trigger, or in continuous mode, ADSTART stays set after the last conversion (RM0444 section 15.3.12),
+		// so the group is stopped here, in thread context, and the stop is waited for. A stop that does not finish ends the read with timeout.
+		if (StopRegularConversion() != ResultStatus::ok) {
+			state = ResultStatus::ready;
+			return ResultStatus::timeout;
+		}
+
 		state = ResultStatus::ready;
 		return ResultStatus::ok;
 	}
@@ -677,6 +704,11 @@ protected:
 			request = dma->GetParameters().circularMode ? LL_ADC_REG_DMA_TRANSFER_UNLIMITED : LL_ADC_REG_DMA_TRANSFER_LIMITED;
 		}
 #endif
+
+		// A group left running is stopped and waited for before a new one starts: ADSTART and ADSTP are clear first (RM0444 section 15.3.14).
+		if (StopRegularConversion() != ResultStatus::ok) {
+			return ResultStatus::timeout;
+		}
 
 		// The request is set for a DMA read and cleared otherwise, through WriteConfigurationRegisterBits (RM0444 section 15.12.4).
 		ResultStatus requestStatus = WriteConfigurationRegisterBits(dmaRequestMask, request);
@@ -830,14 +862,15 @@ private:
 			return ResultStatus::ok;
 		}
 
+		// A stop that a read end left pending is waited for and not issued again: the read has already ended.
+		if (AwaitPendingStop() != ResultStatus::ok) {
+			return ResultStatus::timeout;
+		}
+
 		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
-			LL_ADC_REG_StopConversion(adcHandle);
 			groupStopped = true;
-			uint32 stopStart = System::GetTick32();
-			while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
-				if (Ticks::Exceeded(System::GetTick32(), stopStart, timeout)) {
-					return ResultStatus::timeout;
-				}
+			if (StopRegularConversion() != ResultStatus::ok) {
+				return ResultStatus::timeout;
 			}
 		}
 
@@ -887,6 +920,47 @@ private:
 
 
 
+	// Sets ADSTP on a regular conversion that runs and has no stop pending. ADSTP is effective only while ADSTART = 1 (RM0444 section 15.12.4),
+	// and a pending ADSTP is not set again. It does not wait, so the interrupt may call it.
+	void RequestRegularStop() {
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle) && !LL_ADC_REG_IsStopConversionOngoing(adcHandle)) {
+			LL_ADC_REG_StopConversion(adcHandle);
+		}
+	}
+
+
+	// Waits, within the timeout, until ADSTART and ADSTP are both clear: the hardware clears them when a stop is done (RM0444 section 15.3.14).
+	// It waits for nothing else, so a group that runs with no stop pending must be stopped by the caller first. Thread context only.
+	ResultStatus AwaitRegularIdle() {
+		uint32 tickStart = System::GetTick32();
+		while (LL_ADC_REG_IsConversionOngoing(adcHandle) || LL_ADC_REG_IsStopConversionOngoing(adcHandle)) {
+			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+				return ResultStatus::timeout;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Waits for a stop that a read end left pending. It does not issue the stop again, and it restarts nothing: the read has already ended.
+	ResultStatus AwaitPendingStop() {
+		if (!LL_ADC_REG_IsStopConversionOngoing(adcHandle)) {
+			return ResultStatus::ok;
+		}
+
+		return AwaitRegularIdle();
+	}
+
+
+	// Stops a running regular conversion and waits within the timeout until it is idle. A stop already pending is waited for, not issued again.
+	// Thread context only: the wait reads the millisecond tick.
+	ResultStatus StopRegularConversion() {
+		RequestRegularStop();
+		return AwaitRegularIdle();
+	}
+
+
 	// Opens the window of the restricted watchdog writes. When the ADC is disabled, nothing runs and nothing is stopped. A regular conversion
 	// of more than one rank is refused with busy, and nothing is written: a stop resets the scan sequence (RM0444 section 15.3.14), so the
 	// data would be misaligned after the restart. A regular conversion of one rank is stopped (ADSTP, section 15.3.14), and its one
@@ -903,19 +977,20 @@ private:
 			return ResultStatus::ok;
 		}
 
+		// A stop that a read end left pending is waited for first. The group is then idle, so only a group this window stops is restarted.
+		if (AwaitPendingStop() != ResultStatus::ok) {
+			return ResultStatus::timeout;
+		}
+
 		if (regularRankLength > 1 && LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 			return ResultStatus::busy;
 		}
 
 		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
-			LL_ADC_REG_StopConversion(adcHandle);
 			window.regularStopped = true;
-			uint32 stopStart = System::GetTick32();
-			while (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
-				if (Ticks::Exceeded(System::GetTick32(), stopStart, timeout)) {
-					state = ResultStatus::ready;
-					return ResultStatus::timeout;
-				}
+			if (StopRegularConversion() != ResultStatus::ok) {
+				state = ResultStatus::ready;
+				return ResultStatus::timeout;
 			}
 		}
 

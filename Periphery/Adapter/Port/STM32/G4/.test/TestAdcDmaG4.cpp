@@ -46,6 +46,8 @@ void ResetCase() {
 	simDma2 = DMA_TypeDef();
 	simConversionCompletes = true;
 	simStopCompletes = true;
+	simStopPollsToFinish = 0;
+	simStopPollsLeft = 0;
 	simRegularStops = 0;
 }
 
@@ -239,12 +241,13 @@ void TestSynchronousReadAfterDmaRunsWithRequestOff() {
 
 
 
-// A continuous ADC keeps ADSTART set after a one-shot DMA read. The synchronous read stops that conversion (ADSTP, RM0440 section
-// 21.4.17) before it clears the request, because the hardware ignores a write of DMAEN while ADSTART = 1 (RM0440 section 21.7.4).
+// A continuous ADC keeps ADSTART set after a circular DMA read, since the circular DMA does not end the group (RM0440 section 21.4.26).
+// The synchronous read stops that conversion (ADSTP, RM0440 section 21.4.17) before it clears the request, because the hardware ignores a
+// write of DMAEN while ADSTART = 1 (RM0440 section 21.7.4). A one-shot transfer complete stops the group itself: see the test of that name.
 void TestSynchronousReadAfterContinuousDmaStopsFirst() {
 	ResetCase();
 	DMAAdapterG4 dma(DMA1, 1);
-	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, true)) == ResultStatus::ok);
 	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
 	adapter.SetDMA(&dma);
 	ADCAdapterG4::RegularParameters parameters;
@@ -262,7 +265,8 @@ void TestSynchronousReadAfterContinuousDmaStopsFirst() {
 	simAdc1.DR = 0x0ABC;
 	uint16 sample[1] = { 0 };
 	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::ok);
-	EXPECT(simRegularStops == 1U);
+	// One stop for the circular group the read found running, and one at the end of the read, which stops the group it started.
+	EXPECT(simRegularStops == 2U);
 	EXPECT(simDmaModeAtStart == 0U);
 	EXPECT(sample[0] == 0x0ABC);
 }
@@ -293,7 +297,8 @@ void TestInterruptReadClearsRequestAfterDma() {
 
 
 
-// A stop that does not complete within the timeout ends the read with timeout. The DMA request is not written in that case.
+// A stop that does not complete within the timeout ends the read with timeout. The DMA request is not written in that case. The stop is
+// the one the transfer complete issues (a one-shot transfer ends the group), and it hangs, so the synchronous read finds it pending.
 void TestSynchronousReadStopTimesOutAndKeepsRequest() {
 	ResetCase();
 	DMAAdapterG4 dma(DMA1, 1);
@@ -304,10 +309,11 @@ void TestSynchronousReadStopTimesOutAndKeepsRequest() {
 
 	uint16 buffer[4] = { 0, 0, 0, 0 };
 	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simStopCompletes = false;
 	simDma1.ISR |= SimFlag(0, 1);
 	dma.IrqHandler();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTP) != 0U);
 
-	simStopCompletes = false;
 	adapter.SetTimeout(20);
 	uint16 sample[1] = { 0 };
 	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::timeout);
@@ -338,14 +344,15 @@ void TestAbortRegularStopsRunningConversionBeforeClearing() {
 
 
 
-// A DMA read after a synchronous read, which left a conversion running, sets the request for the DMA: the stop comes first.
+// A synchronous read stops its group at its end, so the DMA read that follows starts with no group running: the request is set, and the
+// only stop is the one the synchronous read made.
 void TestDmaReadAfterSynchronousReadSetsRequest() {
 	ResetCase();
 	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
 	EXPECT(ConfigureSoftwareGroup(adapter) == ResultStatus::ok);
 	uint16 sample[1] = { 0 };
 	EXPECT(adapter.ReadArray(sample, 1) == ResultStatus::ok);
-	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
 
 	DMAAdapterG4 dma(DMA1, 1);
 	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
@@ -538,10 +545,63 @@ void TestRegularWithoutDmaKeepsInterruptPath() {
 }
 
 
+// A normal DMA read on a hardware trigger: its transfer complete stops the group (ADSTP, RM0440 section 21.4.17), so ADSTART is clear when
+// the transfer is over. The stop is issued from the interrupt and does not wait.
+void TestRegularDmaTransferCompleteStopsHardwareTriggeredGroup() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
+
+// A circular DMA read on a hardware trigger keeps its group running after the transfer complete, until AbortRegular (the circular
+// DMA never ends, so the group is not stopped there).
+void TestRegularCircularDmaTransferCompleteKeepsGroupRunning() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(simRegularStops == 0U);
+
+	adapter.AbortRegular();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestRegularDmaTransferCompleteStopsHardwareTriggeredGroup();
+	TestRegularCircularDmaTransferCompleteKeepsGroupRunning();
 	TestRegularDmaStartsFromDataRegisterIntoBuffer();
 	TestRegularDmaSixBitStartsOneByteEachSample();
 	TestRegularDmaRequestModeFollowsCircularMode();
