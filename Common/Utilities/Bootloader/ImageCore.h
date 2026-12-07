@@ -483,6 +483,12 @@ public:
     }
 
 
+    // Bytes of the image in flash, after decryption: what Read may return, and what Finalize's size and CRC cover
+    uint32 WrittenBytes() const {
+        return bytesWritten;
+    }
+
+
     ImageInfo Info() {
         ImageInfo info;
         info.bootloaderVersion = bootloaderVersionValue;

@@ -22,6 +22,7 @@ Extensible firmware bootloader framework with command protocol, Flash memory sup
 - [Host Tool (vboot)](#host-tool-vboot)
 - [BLECommunication -- BLE Transport](#blecommunication----ble-transport)
 - [USBCommunication -- USB Transport](#usbcommunication----usb-transport)
+- [On VUB](#on-vub)
 - [Firmware Update Workflow](#firmware-update-workflow)
   - [Retrying after a lost response](#retrying-after-a-lost-response)
 - [Host Tests](#host-tests)
@@ -748,6 +749,52 @@ A command whose response is lost can be sent again. Whether that is safe depends
 | `Erase` | Yes, but it restarts the upload | A repeated `Erase` restarts the write stream. Poll `GetStatus` until `Idle`, then send the whole image again |
 | `Ping`, `GetInfo`, `GetStatus`, `GetHash`, `Verify` | Yes | Idempotent. Send again |
 | `ResetWritePos`, `ResetReadPos` | Yes | Idempotent as long as no `Write` was accepted in between. A repeated `ResetWritePos` after a `Write` discards that data |
+
+## On VUB
+
+The bootloader's commands also run over VUB Requests (`Protocols/VUB`). The device side is three headers in `Utilities/Bootloader/Vub/`:
+
+- `Commands.h`: the command ids (the wire codes of the packet protocol), the request and reply bodies, and the command set `BootloaderCommands`.
+- `ImageSink.h`: `ImageSink<Core>`, the sink of an upload. Each part goes to the core's write stream.
+- `Device.h`: `Device<Core, core, interimMs>`, the handlers of the commands, and `FlashSource<Core>`, the source of a download. The core is bound by a reference template argument (`core` is a static object of the loader), and `Device::ResetState()` runs before the stack is destroyed.
+
+The core has no wire protocol here: the handlers call its gates (`WriteGate`, `ReadGate`, `FinalizeGate`, and the `Unchecked` calls behind them), so the same image rules apply as on the old packet protocol.
+
+### Command table
+
+Every reply carries a `BootloaderStatus` (the values of the packet protocol). Timeouts are in milliseconds: the reply deadline is what the requester waits for the final, the ticket deadline is what the device keeps the ticket for.
+
+| Id | Command | Request body | Reply body | Mode | Reply / ticket timeout |
+|----|---------|--------------|------------|------|------------------------|
+| 0x02 | GetInfo | none | `InfoReply` | Final | 1000 / 1000 |
+| 0x10 | Erase | none | none | Interim (Busy, no body) | 3000 / 3000 |
+| 0x11 | Upload | none (the parts are the transfer) | none | Upload | 1000 / 60000 |
+| 0x12 | Read | `ReadRequest` (offset, size) | none (the parts are the transfer) | Download | 1000 / 60000 |
+| 0x13 | Verify | none | none | Final | 3000 / 3000 |
+| 0x14 | Finalize | `FinalizeRequest` (CRC-32, size) | none | Final | 3000 / 3000 |
+| 0x18 | SetInitializationVector | `InitializationVectorRequest` (16 bytes) | none | Final | 1000 / 1000 |
+| 0x20 | Start | none | none | Final | 1000 / 1000 |
+| 0x21 | Reset | none | none | Final | 1000 / 1000 |
+| 0x30 | GetStatus | none | `StatusReply` (state, bytes received) | Final | 1000 / 1000 |
+| 0x40 | UnlockDevice | `UnlockRequest` (password tail, up to 48 bytes) | none | Final | 60000 / 60000 |
+| 0x50 | UserData | `UserDataRequest` (operation, data type, data tail, up to 48 bytes) | `UserDataReply` (data tail) | Final | 3000 / 3000 |
+
+Ping is the built-in ping of VUB, not a command here.
+
+### Behavior
+
+- **Erase.** The erase runs step by step in `Process`. While it runs, the device sends an interim (Busy, no body) every `EraseInterimMs` (1000 ms); the deadlines are `EraseDeadlineMs` (three periods), so one interim lost in a retry chain does not end the request. The final is the erase's status.
+- **Busy during an erase.** Upload, Reset, UnlockDevice and UserData are refused with Busy. GetStatus works during an erase.
+- **Upload.** A transfer of parts of `TransferPartBytes` (48 bytes, a multiple of the 16-byte AES block). `ImageSink` takes only the next offset: a part past the next offset is Busy (the receiver drops it and asks again), a part below it is invalidData, a part past the declared size or the region is outOfRange. A core write error ends the transfer, and the requester's final carries invalidData. An upload whose part size is not a multiple of 16 is refused with InvalidParameters.
+- **Finalize.** Checks the CRC-32 and the size of the image in flash against the host's values, end to end. A failed write therefore fails Finalize too.
+- **Read.** A download of the written bytes from an offset. Past the written bytes the reply is EndOfData. Read is refused under AES (the read gate).
+- **Tails.** UnlockDevice and UserData carry their bytes in a tail of at most `TailMaxBytes` (48) bytes. The stack's payload has to hold a whole body with its tail, and `Device.h` checks that at compile time.
+
+### Not carried over
+
+- No transfer CRC: the frame CRC-16 of the stack checks each packet, and Finalize checks the image.
+- No GetHash, ResetWritePos or ResetReadPos commands: the host does not use them over VUB.
+- The sink's Finish is a no-op. A plain FLASH loader pads an unaligned last write itself; an AES loader in ECB or CBC needs whole blocks, which the host pads as it does today.
 
 ## Host Tests
 
