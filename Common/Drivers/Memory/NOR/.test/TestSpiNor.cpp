@@ -54,6 +54,17 @@ SimNorFixture W25M512Fixture(SimNorTiming timing) {
 }
 
 
+// The W25Q16JV: the 9Fh bytes and the ABh device ID of the part.
+SimNorFixture W25Q16Fixture(SimNorTiming timing) {
+	SimNorFixture fixture;
+	fixture.capacity = static_cast<uint32>(SpiNorIC::W25Q16JV.capacity);
+	fixture.jedecId = SpiNorIC::W25Q16JV.jedecId;
+	fixture.deviceId = 0x14;
+	fixture.timing = timing;
+	return fixture;
+}
+
+
 RawFlashAddress At(uint32 unit) {
 	RawFlashAddress address;
 	address.unit = unit;
@@ -79,6 +90,126 @@ void ExpectNoBreach(const SimNorCounters& counters, int line) {
 
 
 #define NOR_NO_BREACH(chip) ExpectNoBreach((chip).Counters(), __LINE__)
+
+
+// A bus with two chips. transaction.chip picks the chip, and each chip is a plain SPI bus of its own, which sees its one chip as chip 0.
+class TwoChipFlashBus : public IFlashBus {
+private:
+	static constexpr uint32 chipCount = 2;
+
+	SpiFlashBus<SimSpiNor> first;
+	SpiFlashBus<SimSpiNor> second;
+
+
+public:
+	TwoChipFlashBus(SimSpiNor& chipZero, SimSpiNor& chipOne) : first(chipZero), second(chipOne) {
+	}
+
+
+	FlashLines MaxLines() const override {
+		return FlashLines::single;
+	}
+
+
+	bool SupportsDtr() const override {
+		return false;
+	}
+
+
+	uint32 ChipCount() const override {
+		return chipCount;
+	}
+
+
+	bool CanLimitClock() const override {
+		return first.CanLimitClock();
+	}
+
+
+	ResultStatus Command(const FlashTransaction& transaction) override {
+		FlashTransaction local = transaction;
+		SpiFlashBus<SimSpiNor>* bus = Select(local);
+		if (bus == nullptr) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return bus->Command(local);
+	}
+
+
+	ResultStatus Write(const FlashTransaction& transaction, std::span<const uint8> data) override {
+		FlashTransaction local = transaction;
+		SpiFlashBus<SimSpiNor>* bus = Select(local);
+		if (bus == nullptr) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return bus->Write(local, data);
+	}
+
+
+	ResultStatus Read(const FlashTransaction& transaction, std::span<uint8> data) override {
+		FlashTransaction local = transaction;
+		SpiFlashBus<SimSpiNor>* bus = Select(local);
+		if (bus == nullptr) {
+			return ResultStatus::invalidParameter;
+		}
+
+		return bus->Read(local, data);
+	}
+
+
+private:
+	// The bus of the chip the transaction selects. The transaction then goes to that bus as its chip 0.
+	SpiFlashBus<SimSpiNor>* Select(FlashTransaction& transaction) {
+		if (transaction.chip >= chipCount) {
+			return nullptr;
+		}
+
+		SpiFlashBus<SimSpiNor>* bus = &second;
+		if (transaction.chip == 0) {
+			bus = &first;
+		}
+
+		transaction.chip = 0;
+		return bus;
+	}
+};
+
+
+// Chip 0 is a W25Q16JV and chip 1 a W25Q128JV, each a model of its own, behind one two-chip bus.
+struct TwoChipRig {
+	SimSpiNor first;
+	SimSpiNor second;
+	TwoChipFlashBus bus;
+
+	TwoChipRig() : first(W25Q16Fixture(SimNorTiming::Typical())), second(W25Q128Fixture(SimNorTiming::Typical())), bus(first, second) {
+	}
+};
+
+
+// A page of 256 bytes with a pattern of the seed.
+std::vector<uint8> Page(uint8 seed) {
+	std::vector<uint8> page(256, 0);
+	for (uint32 index = 0; index < page.size(); index++) {
+		page[index] = static_cast<uint8>(index ^ seed);
+	}
+	return page;
+}
+
+
+// Erases and programs one page of a chip through a driver on a bus of that chip alone, so the setup does not use the chip index under test.
+void FillPage(SimSpiNor& chip, const SpiNorChip& part, uint32 address, const std::vector<uint8>& page) {
+	SpiFlashBus<SimSpiNor> bus(chip);
+	SpiNor<Address3>::Config config;
+	config.part = &part;
+	SpiNor<Address3> flash(bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	NOR_EQ(flash.Erase(At(address)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	NOR_EQ(flash.Program(At(address), page), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+}
 
 
 // Init on the named part reads its ID and sets the geometry: 16 MiB, 256-byte program units, 4 KB erase units, one die.
@@ -989,6 +1120,107 @@ void TestStackedProtectionNotDecoded() {
 }
 
 
+// Init with chipIndex 1 reads chip 1's ID and finds the named part there. Chip 0 gets no command.
+void TestChipIndexInitReadsChosenChip() {
+	TwoChipRig rig;
+	NOR_EQ(rig.bus.ChipCount(), 2);
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	config.chipIndex = 1;
+	SpiNor<Address3> flash(rig.bus, config);
+
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	NOR_EQ(flash.GetGeometry().capacity, 16u * 1024u * 1024u);
+
+	RawFlashIdentity identity;
+	NOR_EQ(flash.Identify(identity), ResultStatus::ok);
+	NOR_EQ(identity.manufacturer, 0xEF);
+	NOR_EQ(identity.memoryType, 0x70);
+	NOR_EQ(identity.capacityCode, 0x18);
+	NOR_EQ(rig.first.Counters().commands, 0);
+	NOR_NO_BREACH(rig.second);
+}
+
+
+// A read with chipIndex 1 returns chip 1's bytes, not the bytes chip 0 holds at the same address.
+void TestChipIndexReadReturnsChosenChipData() {
+	TwoChipRig rig;
+	FillPage(rig.first, SpiNorIC::W25Q16JV, 0x1000, Page(0x33));
+	FillPage(rig.second, SpiNorIC::W25Q128JV, 0x1000, Page(0xA5));
+
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	config.chipIndex = 1;
+	SpiNor<Address3> flash(rig.bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	std::vector<uint8> readBack(256, 0);
+	NOR_EQ(flash.Read(At(0x1000), readBack), ResultStatus::ok);
+	NOR_EQ(readBack == Page(0xA5), 1);
+	NOR_EQ(readBack == Page(0x33), 0);
+	NOR_NO_BREACH(rig.second);
+	NOR_NO_BREACH(rig.first);
+}
+
+
+// An erase and a program with chipIndex 1 change chip 1 only: chip 0's array holds the same bytes after them, and chip 0 gets no command.
+void TestChipIndexProgramAndEraseTouchChipOne() {
+	TwoChipRig rig;
+	FillPage(rig.first, SpiNorIC::W25Q16JV, 0x1000, Page(0x33));
+	FillPage(rig.second, SpiNorIC::W25Q128JV, 0x1000, Page(0xA5));
+	std::vector<uint8> firstBefore(rig.first.Array().begin(), rig.first.Array().end());
+	uint32 firstCommands = rig.first.Counters().commands;
+
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	config.chipIndex = 1;
+	SpiNor<Address3> flash(rig.bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	std::vector<uint8> erased(256, 0);
+	NOR_EQ(flash.Read(At(0x1000), erased), ResultStatus::ok);
+	NOR_EQ(erased == std::vector<uint8>(256, 0xFF), 1);
+
+	NOR_EQ(flash.Program(At(0x2000), Page(0x5A)), ResultStatus::ok);
+	NOR_EQ(flash.WaitReady(3), ResultStatus::ok);
+	std::vector<uint8> programmed(256, 0);
+	NOR_EQ(flash.Read(At(0x2000), programmed), ResultStatus::ok);
+	NOR_EQ(programmed == Page(0x5A), 1);
+
+	std::vector<uint8> firstAfter(rig.first.Array().begin(), rig.first.Array().end());
+	NOR_EQ(firstAfter == firstBefore, 1);
+	NOR_EQ(rig.first.Counters().commands, firstCommands);
+	NOR_NO_BREACH(rig.second);
+}
+
+
+// The busy wait of an erase with chipIndex 1 polls chip 1: chip 1 is busy and chip 0 is not, the wait lasts the erase, and chip 0
+// gets no status read.
+void TestChipIndexBusyWaitPollsChipOne() {
+	TwoChipRig rig;
+	SpiNor<Address3>::Config config;
+	config.part = &SpiNorIC::W25Q128JV;
+	config.chipIndex = 1;
+	SpiNor<Address3> flash(rig.bus, config);
+	NOR_EQ(flash.Init(), ResultStatus::ok);
+	uint32 firstCommands = rig.first.Counters().commands;
+
+	NOR_EQ(flash.Erase(At(0x1000)), ResultStatus::ok);
+	NOR_EQ(flash.IsBusy(), true);
+	NOR_EQ(rig.second.IsBusy(), true);
+	NOR_EQ(rig.first.IsBusy(), false);
+
+	uint64 before = System::GetMs();
+	NOR_EQ(flash.WaitReady(400), ResultStatus::ok);
+	NOR_EQ(System::GetMs() - before, 45);
+	NOR_EQ(rig.second.IsBusy(), false);
+	NOR_EQ(rig.first.Counters().commands, firstCommands);
+	NOR_NO_BREACH(rig.second);
+}
+
+
 } // namespace
 
 
@@ -1033,6 +1265,10 @@ int main() {
 	TestBusyPartFromBeforeResetWaits();
 	TestPowerDownWaitsForPending();
 	TestBusNeverBeginsAsyncWrite();
+	TestChipIndexInitReadsChosenChip();
+	TestChipIndexReadReturnsChosenChipData();
+	TestChipIndexProgramAndEraseTouchChipOne();
+	TestChipIndexBusyWaitPollsChipOne();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSpiNor: %d check(s) failed\n", failureCount);
