@@ -28,12 +28,13 @@ set(vhalSizeIncludes
   -I "${VHAL_ROOT}/Periphery")
 
 set(bootloaderCpus cortex-m4 cortex-m0plus)
-set(bootloaderProbes SizeBaselinePacket SizeBaselineRaw SizeCsp SizeFlashCsp SizeAesCsp SizeFlashRaw)
+set(bootloaderProbes SizeBaselinePacket SizeBaselineRaw SizeBaselineVub SizeCsp SizeFlashCsp SizeAesCsp SizeFlashRaw SizeFlashVub)
 set(bootloaderRows
   "SizeFlashCsp|SizeBaselinePacket|FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape, baseline: packet link)"
   "SizeAesCsp|SizeBaselinePacket|AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> (baseline: packet link)"
   "SizeFlashRaw|SizeBaselineRaw|FLASHBootloader over a raw link (USB shape, baseline: raw link)"
-  "SizeCsp|SizeBaselinePacket|CompactStreamingProtocol<20, 4> alone on the packet link (baseline: packet link)")
+  "SizeCsp|SizeBaselinePacket|CompactStreamingProtocol<20, 4> alone on the packet link (baseline: packet link)"
+  "SizeFlashVub|SizeBaselineVub|FLASHBootloader over VUB (COBS, CRC-16, sessionless Reliable, Requests) (baseline: the VUB transport)")
 
 vhalSizeTable(
   "Bootloader"

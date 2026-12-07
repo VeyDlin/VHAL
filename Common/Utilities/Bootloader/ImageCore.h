@@ -3,7 +3,6 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Time/Ticks.h>
 #include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
-#include <Utilities/Crypto/SHA/SHA256.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,8 +13,8 @@
 
 
 // The image work of the bootloader, with no wire format: the region and its addresses, the protection rules, the state, the stepped
-// erase, the write stream (decryption, aligned flash writes, the SHA-256 of the raw bytes), Finalize and the CRC check, Read at an
-// offset, the fields of GetInfo and GetStatus, Unlock, the user data handler, the version, and the scheduled Start and Reset.
+// erase, the write stream (decryption, aligned flash writes), Finalize and the CRC check, Read at an offset, the fields of GetInfo
+// and GetStatus, Unlock, the user data handler, the version, and the scheduled Start and Reset.
 // Every operation returns what the host is to be told, and a transport maps it to its replies. PacketProtocol is the packet one.
 template<size_t AccumBufferSize = 512>
 class ImageCore {
@@ -153,11 +152,6 @@ protected:
 
     // Bootloader version
     uint64 bootloaderVersionValue = 0x00010000;
-
-    // SHA256 hasher for raw data integrity check
-    // Accumulates SHA256 of all raw data sent to Write (before decryption). Reset when the write stream restarts
-    SHA256 dataHasher;
-
 
     // Not deleted through this base: the loaders are concrete classes, and nothing owns a core through a pointer to it
     ~ImageCore() = default;
@@ -310,6 +304,13 @@ public:
     }
 
 
+    // True when WriteUnchecked() takes data of 'size' bytes into the stream: it is not failed, and the accumulator has room. A caller
+    // that keeps the raw bytes beside the core (the packet protocol's hash) asks it before the write
+    bool AcceptsWrite(size_t size) const {
+        return !writeStreamFailed && accumulatedSize + size <= accumulationBuffer.size();
+    }
+
+
     // Write after WriteGate(): the caller has run the gate for this data. PacketProtocol runs the gate itself, so that its own
     // checks (the retry of a sequence) come between the gate and the write, as they do on the wire
     BootloaderStatus WriteUnchecked(std::span<const uint8> data) {
@@ -327,8 +328,6 @@ public:
         std::copy(data.begin(), data.end(), accumulationBuffer.begin() + accumulatedSize);
         accumulatedSize += data.size();
 
-        // Update SHA256 hash with raw data (before decryption)
-        dataHasher.Update(data);
         bytesReceived += static_cast<uint32>(data.size());
 
         // Process accumulated data
@@ -484,11 +483,18 @@ public:
     }
 
 
-    // SHA-256 of the raw bytes accepted by Write since the write stream last restarted
-    std::array<uint8, 32> Hash() const {
-        // Copy current state, so the running hash is not finalized
-        SHA256 hasherCopy = dataHasher;
-        return hasherCopy.Finalize();
+    // Bytes of the image in flash, after decryption: what Read may return, and what Finalize's size and CRC cover
+    uint32 WrittenBytes() const {
+        return bytesWritten;
+    }
+
+
+    // Fails the write stream with status, as a failed write does: every later write answers it, and Finalize answers it too. A caller
+    // whose write the gate refused uses it, so that the image is not finished from the parts it did take.
+    void FailWriteStream(BootloaderStatus status) {
+        writeStreamFailed = true;
+        accumulatedSize = 0;
+        writeStreamError = status;
     }
 
 
@@ -616,13 +622,12 @@ public:
     }
 
 
-    // Restarts the write stream: the position, the counters, the accumulator and the hash. The loader restores its decryption state
+    // Restarts the write stream: the position, the counters, the accumulator. The loader restores its decryption state
     void ResetWriteStream() {
         writePosition = 0;
         bytesWritten = 0;
         bytesReceived = 0;
         accumulatedSize = 0;
-        dataHasher.Reset();
         writeStreamFailed = false;
         writeStreamError = BootloaderStatus::Error;
         OnStreamReset();

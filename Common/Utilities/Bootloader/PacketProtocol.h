@@ -2,6 +2,7 @@
 #include <VHAL.h>
 #include "ICommunication.h"
 #include <Utilities/Buffer/RingBuffer.h>
+#include <Utilities/Crypto/SHA/SHA256.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Time/Ticks.h>
 #include <algorithm>
@@ -97,6 +98,10 @@ private:
     bool hasLastWriteSequence = false;
     uint8 lastWriteSequence = 0;
     BootloaderStatus lastWriteStatus = BootloaderStatus::Success;
+
+    // SHA-256 of the raw Write payloads the core accepted since the write stream last restarted (before decryption). GetHash answers
+    // from it. The stream restarts where the core's does: Erase, ResetWritePos and SetInitializationVector
+    SHA256 dataHasher;
 
 
 public:
@@ -389,11 +394,12 @@ private:
             return;
         }
 
-        // The reply comes from RunEraseStep() when the erase ends. A new image starts: the read position and the write
-        // retry are reset
+        // The reply comes from RunEraseStep() when the erase ends. A new image starts: the read position, the write
+        // retry and the hash are reset
         eraseSequence = currentSequence;
         readPosition = 0;
         hasLastWriteSequence = false;
+        dataHasher.Reset();
     }
 
 
@@ -413,7 +419,12 @@ private:
             return;
         }
 
+        // The hash takes the payload of a Write the core accepts, asked before the write moves the accumulator
+        bool accepted = core.AcceptsWrite(dataSize);
         BootloaderStatus answer = core.WriteUnchecked(std::span<const uint8>(packet.data.data(), dataSize));
+        if (accepted) {
+            dataHasher.Update(std::span<const uint8>(packet.data.data(), dataSize));
+        }
 
         // Remember the answer so a retry of this sequence gets the same one
         hasLastWriteSequence = true;
@@ -505,6 +516,7 @@ private:
     void HandleResetWritePos() {
         core.ResetWriteStream();
         hasLastWriteSequence = false;
+        dataHasher.Reset();
         SendResponse(BootloaderStatus::Success);
     }
 
@@ -516,7 +528,9 @@ private:
 
 
     void HandleGetHash() {
-        std::array<uint8, 32> hash = core.Hash();
+        // Copy the running hash, so that it is not finalized
+        SHA256 hasherCopy = dataHasher;
+        std::array<uint8, 32> hash = hasherCopy.Finalize();
         SendResponse(BootloaderStatus::Success, std::span<const uint8>(hash.data(), hash.size()));
     }
 
@@ -527,6 +541,7 @@ private:
         // A new vector restarts the write stream, as an Erase does
         if (status == BootloaderStatus::Success) {
             hasLastWriteSequence = false;
+            dataHasher.Reset();
         }
 
         SendResponse(status);

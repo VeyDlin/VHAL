@@ -55,6 +55,7 @@ the body of a command with no body, and it has an empty layout.
 | `float` | 4 bytes | the IEEE 754 binary32 bit pattern (a `static_assert` checks `std::numeric_limits<float>::is_iec559`) |
 | a nested struct with its own `BodyOf` | the nested layout, inline | every field of the nested body is required |
 | `std::array<T, N>` of the types above | `N` times the element | `N` is a compile-time constant; the elements are in order |
+| a byte tail, `.Tail<&T::data, &T::size>()` | the bytes `size` says, with no length prefix | the last field of a top-level body, at most one; see [The Tail](#the-tail) |
 
 A body names the fixed-width types only. Every other integer type is a compile error: `char`, `wchar_t`, `char8_t`, `char16_t` and
 `char32_t` are refused, and so are `long`, `long long`, `size_t` and the rest, because their width differs between targets (a 32-bit
@@ -63,15 +64,67 @@ its name: where `long` or `size_t` is the same type as one of the fixed-width ty
 wire is the same there. A body should still name the fixed-width type. The message of the error names the fixed-width types.
 
 A `double` field is a compile error: it is not in version 1, and a scaled integer is the replacement. Pointers, `std::string` and
-variable-length data are not field types. A nested body with an `Optional` field is a compile error, because the bytes after it would
-be read as its missing part.
+variable-length data are not field types, except the one tail of a body (see [The Tail](#the-tail)). A nested body with an `Optional` field
+is a compile error, because the bytes after it would be read as its missing part.
+
+## The Tail
+
+A body can end in a byte tail: its remaining bytes, with no length prefix. The packet's length gives the tail, so the body needs no count
+on the wire.
+
+```cpp
+// A frame: a kind, a code, and up to 16 bytes of data. The wire is kind, code, then size bytes of data.
+namespace Frames {
+
+struct Frame {
+	uint8 kind = 0;
+	uint16 code = 0;
+	std::array<uint8, 16> data{};
+	uint8 size = 0;
+};
+
+}
+
+
+namespace VUB {
+
+template<>
+struct BodyOf<Frames::Frame> {
+	static consteval auto Layout() {
+		return Fields<Frames::Frame>()
+			.Field<&Frames::Frame::kind>()
+			.Field<&Frames::Frame::code>()
+			.Tail<&Frames::Frame::data, &Frames::Frame::size>();
+	}
+};
+
+}
+```
+
+`Tail<&T::data, &T::size>()` takes two members: `data`, a `std::array<uint8, N>`, and `size`, an unsigned fixed-width integer that holds
+the number of bytes the tail carries. `N` is the most the tail can hold, and `size` must be able to hold `N`.
+
+- The Tail is the last field. A body has at most one, and a body with a Tail has no `Optional` field. A `Field` or `Optional` after it is a
+  compile error. A nested body has no Tail.
+- `Encode` writes the first `size` bytes of `data`. A `size` above `N` is `invalidData`, and nothing is written. The result is the number of
+  bytes written, which is the fixed fields plus `size`.
+- `Decode` takes every byte that is left, sets `size` to their number, and copies them into `data`. More than `N` bytes is `invalidData`.
+  An empty tail is valid: `size` is 0.
+- `minSize` does not count the Tail, and `maxSize` counts it at `N`. A body without a Tail is encoded as it was before the Tail existed.
+
+With `size` 2, `Frame{kind 1, code 0x0302, data {9, 8, 7, 6}, size 2}` encodes to `01 02 03 09 08`, 5 bytes. With `size` 0 the same body
+encodes to `01 02 03`. The bytes `01 02` are `invalidData`: the fixed field `code` is cut.
+
+Where the length is sent, the requests layer sends the body's real length: a request, a reply and an event with a Tail carry the bytes its
+Tail holds, not the largest form. A reply whose `Encode` fails is answered with the codec's status, and nothing is sent.
 
 ## Sizes
 
 Each layout has two sizes, in bytes, given at compile time by `VUB::BodyViewOf<T>`:
 
 - `minSize`: the required fields only. A body of this size is the oldest form a peer can send.
-- `maxSize`: every field. `Encode` writes a body of this size, and the layer sizes its largest packet from it.
+- `maxSize`: every field. `Encode` writes a body of this size, and the layer sizes its largest packet from it. A body with a Tail counts
+  its tail at its `N`.
 
 For `MotorStart`, `minSize` is 3 and `maxSize` is 5. `VUB::NoBody` has both sizes at 0.
 
@@ -136,8 +189,8 @@ The rules for changing a body, so that two versions of a peer link:
 ## Errors
 
 `Decode` returns `invalidData` when a required field is missing or cut in the middle, when a `bool` is not 0 or 1, and when a nested
-field is cut. Trailing bytes are not an error. `Encode` returns `messageTooLong` when the span is shorter than `maxSize`, and writes
-nothing.
+field is cut. Trailing bytes are not an error, unless the body has a Tail: the Tail takes them. `Encode` returns `messageTooLong` when the
+span is shorter than `maxSize`, and writes nothing; it returns `invalidData` when a Tail's `size` is above its `N`, and writes nothing.
 
 Compile errors, each with its message:
 
@@ -149,6 +202,11 @@ Compile errors, each with its message:
 | an enum wider than 4 bytes | `an enum field is at most 4 bytes` |
 | a type that is not allowed | `a body field has a type that is not allowed` |
 | a nested body with an `Optional` | `a nested body has an Optional field` |
+| a second Tail, or an `Optional` before a Tail | `a body has at most one Tail`, `a body with a Tail has no Optional field` |
+| a field after a Tail | `a field follows the Tail: a Tail is the last field of its body` |
+| a Tail in a nested body | `a nested body has a Tail` |
+| a Tail whose data is not `std::array<uint8, N>` | `a Tail's data is a std::array<uint8, N>` |
+| a Tail whose size is not an unsigned fixed-width integer, or too narrow for `N` | `a Tail's size is an unsigned fixed-width integer`, `a Tail's size member is too narrow` |
 | a float on a non-IEEE platform | `a float field needs IEEE 754 binary32 floats` |
 | a type used as a body with no `BodyOf` | `a request body type has no BodyOf` (from the command) |
 
@@ -173,7 +231,7 @@ not used adds nothing: its tables are not emitted.
 
 ## Not in version 1
 
-- `double`, variable-length data, and pointers (see Field types).
+- `double`, variable-length data other than the one Tail, and pointers (see Field types).
 - An optional field in a nested body.
 - A fingerprint of the layout. The fingerprint of the protocol would count the required fields and the ids; an optional field would
   not change it.

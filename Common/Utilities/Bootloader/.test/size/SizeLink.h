@@ -1,5 +1,7 @@
 #pragma once
 #include <Protocols/StreamingProtocol/CompactStreamingProtocol.h>
+#include <Protocols/VUB/LinkTraits.h>
+#include <Utilities/Result/Result.h>
 #include <Utilities/Bootloader/ICommunication.h>
 #include <Utilities/DataTypes.h>
 #include <array>
@@ -256,4 +258,24 @@ public:
 
 private:
 	DataReceivedCallback dataCallback;
+};
+
+
+// The stream end of the VUB stack: a byte-stream link of 128-byte packets (the size of the unit test's link, which holds the 96-byte
+// payload and its headers) with no state report. Write keeps the bytes in the output buffer and takes all of them, as a link with room
+// does. Nothing is received through it: the programs only measure the code.
+class SizeStreamLink {
+public:
+	static constexpr VUB::LinkTraits traits = VUB::LinkTraits().MaxPacket(128).HalfDuplex().Starts(VUB::Initiator::Either);
+
+
+	Result<std::size_t> Write(std::span<const uint8> bytes) {
+		std::size_t accepted = bytes.size() < SizeBufferSize ? bytes.size() : SizeBufferSize;
+		for (std::size_t index = 0; index < accepted; index++) {
+			sizeOutput[index] = bytes[index];
+		}
+
+		sizeOutputLength = accepted;
+		return accepted;
+	}
 };

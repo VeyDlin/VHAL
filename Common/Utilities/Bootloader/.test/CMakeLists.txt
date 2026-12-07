@@ -33,7 +33,16 @@ vhal_test(
   SOURCES
     ../../Crypto/AES/AES.cpp)
 
-vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp)
+vhal_test(
+  unit/TestBootloaderVub.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  SOURCES
+    ../../Crypto/AES/AES.cpp)
+
+vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp unit/TestBootloaderVub.cpp)
 
 vhal_size(size/Size.cmake)
 
