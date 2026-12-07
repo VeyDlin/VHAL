@@ -75,6 +75,8 @@ public:
 private:
 	// The wakeup pins this adapter enabled, as EWUP bits of PWR_CR3. Deinitialization() disables these pins and no others.
 	uint32 enabledWakeupMask = 0;
+	// True while the PVD runs because this adapter started it. Deinitialization() stops the PVD only then.
+	bool voltageMonitorEnabled = false;
 
 
 public:
@@ -325,6 +327,7 @@ public:
 		// Enabling the PVD can change its output, so the flag set by that change is cleared before the interrupt is unmasked.
 		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
 		LL_EXTI_EnableIT_0_31(LL_EXTI_LINE_16);
+		voltageMonitorEnabled = true;
 
 		return ResultStatus::ok;
 	}
@@ -361,9 +364,9 @@ public:
 	}
 
 
-	// Turns the adapter off. The voltage monitor is stopped, and so are the wakeup pins this adapter enabled; a pin the BSP
-	// enabled itself stays on. The voltage scaling, the backup-domain protection and the clock tree are not written.
-	// LL_PWR_DeInit() is not called, because it resets the whole PWR block through RCC, which would drop those settings.
+	// Turns the adapter off. The PVD and its EXTI line are stopped only when EnableVoltageMonitor() started them, and so are the
+	// wakeup pins this adapter enabled; a PVD or a pin the BSP set stays on. The voltage scaling, the backup-domain protection
+	// and the clock tree are not written. LL_PWR_DeInit() is not called, because it resets the whole PWR block through RCC, which would drop those settings.
 	virtual ResultStatus Deinitialization() override {
 		ResultStatus status = BeforeDeinitialization();
 		if (status != ResultStatus::ok) {
@@ -375,7 +378,9 @@ public:
 			return ResultStatus::notReady;
 		}
 
-		StopVoltageMonitor();
+		if (voltageMonitorEnabled) {
+			StopVoltageMonitor();
+		}
 
 		if (enabledWakeupMask != 0) {
 			LL_PWR_DisableWakeUpPin(enabledWakeupMask);
@@ -416,6 +421,8 @@ private:
 		LL_EXTI_DisableRisingTrig_0_31(LL_EXTI_LINE_16);
 		LL_EXTI_DisableFallingTrig_0_31(LL_EXTI_LINE_16);
 		LL_EXTI_ClearFlag_0_31(LL_EXTI_LINE_16);
+
+		voltageMonitorEnabled = false;
 	}
 
 

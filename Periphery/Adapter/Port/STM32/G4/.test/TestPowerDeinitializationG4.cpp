@@ -5,8 +5,9 @@
 #include <vector>
 
 
-// Host tests of the G4 power adapter's Deinitialization(). The adapter stops the PVD and its EXTI line 16, and the wakeup pins it
-// enabled. LL_PWR_DeInit() is not called, because it resets the whole PWR block; the voltage scaling and the backup-domain protection
+// Host tests of the G4 power adapter's Deinitialization(). The adapter stops the PVD and its EXTI line 16 only when
+// EnableVoltageMonitor() started them, and it stops the wakeup pins it enabled. A PVD the BSP started stays on.
+// LL_PWR_DeInit() is not called, because it resets the whole PWR block; the voltage scaling and the backup-domain protection
 // in PWR_CR1 must come out as they went in. The register model is in shim/Stm32G4PowerSim.h.
 
 
@@ -234,6 +235,41 @@ void TestDestructorDeinitializesInitializedAdapterOnly() {
 }
 
 
+// A PVD the BSP started, with its EXTI line 16 set up by the BSP, is still on with that line after the adapter is initialized and
+// deinitialized.
+void TestDeinitializationKeepsPvdTheBspStarted() {
+	ResetCase();
+	simPwr.CR2 |= PWR_CR2_PVDE;
+	simExtiImr |= LL_EXTI_LINE_16;
+	simExtiRtsr |= LL_EXTI_LINE_16;
+	simExtiFtsr |= LL_EXTI_LINE_16;
+	PowerStateProbe power;
+	Bind(power);
+
+	EXPECT(power.Deinitialization() == ResultStatus::ok);
+
+	EXPECT((simPwr.CR2 & PWR_CR2_PVDE) != 0);
+	EXPECT((simExtiImr & LL_EXTI_LINE_16) != 0);
+	EXPECT((simExtiRtsr & LL_EXTI_LINE_16) != 0);
+	EXPECT((simExtiFtsr & LL_EXTI_LINE_16) != 0);
+}
+
+
+// A PVD that EnableVoltageMonitor() started is stopped by Deinitialization(), together with its EXTI line 16.
+void TestDeinitializationStopsPvdTheAdapterStarted() {
+	ResetCase();
+	PowerStateProbe power;
+	Bind(power);
+	EXPECT(power.EnableVoltageMonitor(PowerAdapterG4::Threshold::Level2V8) == ResultStatus::ok);
+	EXPECT((simPwr.CR2 & PWR_CR2_PVDE) != 0);
+
+	EXPECT(power.Deinitialization() == ResultStatus::ok);
+
+	EXPECT((simPwr.CR2 & PWR_CR2_PVDE) == 0);
+	EXPECT((simExtiImr & LL_EXTI_LINE_16) == 0);
+}
+
+
 }
 
 
@@ -245,6 +281,8 @@ int main() {
 	TestRefusedWithoutPwrClock();
 	TestHooksRunInOrderAndFailingBeforeHookChangesNothing();
 	TestDestructorDeinitializesInitializedAdapterOnly();
+	TestDeinitializationKeepsPvdTheBspStarted();
+	TestDeinitializationStopsPvdTheAdapterStarted();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestPowerDeinitializationG4: %d check(s) failed\n", failureCount);

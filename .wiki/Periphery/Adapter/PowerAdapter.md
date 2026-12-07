@@ -153,15 +153,15 @@ The clock and the NVIC lines stay with the BSP, in `afterPeripheryDeinitializati
 
 ### F4
 
-`Deinitialization()` stops the voltage monitor with its EXTI line 16. It calls `DisableVoltageMonitor()`, which runs whether or not this adapter started the PVD. The header comment says that the adapter turns off only what it switched on, but the code stops the PVD in every case. The adapter then clears the wakeup pins it armed, as tracked in its own mask. A pin that the BSP armed stays on.
+`Deinitialization()` stops the PVD and its EXTI line 16 only when `EnableVoltageMonitor()` started them. A PVD that the BSP started stays on. The adapter then clears the wakeup pins it armed, as tracked in its own mask. A pin that the BSP armed stays on.
 
 ### G4
 
-`Deinitialization()` stops the voltage monitor with its EXTI line 16, with its interrupt, its rising and falling triggers and its flag. As on F4, it does this whether or not this adapter started the PVD. It then disables the wakeup pins that this adapter enabled, and a pin that the BSP enabled stays on.
+`Deinitialization()` stops the PVD and its EXTI line 16, with its interrupt, its rising and falling triggers and its flag, only when `EnableVoltageMonitor()` started them. A PVD that the BSP started stays on. It then disables the wakeup pins that this adapter enabled, and a pin that the BSP enabled stays on.
 
 ### G0
 
-`Deinitialization()` calls `DisableVoltageMonitor()` on chips with a PVD. That stops the PVD and its EXTI line 16, whether or not this adapter started them. It then disables the wakeup pins that this adapter enabled.
+On chips with a PVD, `Deinitialization()` stops the PVD and its EXTI line 16 only when `EnableVoltageMonitor()` started them. A PVD that the BSP started stays on. It then disables the wakeup pins that this adapter enabled.
 
 ### F1
 

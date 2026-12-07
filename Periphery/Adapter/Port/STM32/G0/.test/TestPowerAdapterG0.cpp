@@ -6,8 +6,9 @@
 #include <functional>
 
 
-// Register-level cases of the G0 power adapter on the model of Stm32G0PwrSim.h: the stop of the voltage monitor and of the
-// wakeup pins in Deinitialization() (RM0444 sections on PWR_CR2, PWR_CR3 and the PVD EXTI line 16), the refusals with noInit,
+// Register-level cases of the G0 power adapter on the model of Stm32G0PwrSim.h: the stop of the PVD and of the wakeup pins in
+// Deinitialization() (RM0444 sections on PWR_CR2, PWR_CR3 and the PVD EXTI line 16). The PVD is stopped only when
+// EnableVoltageMonitor() started it, so a PVD the BSP started stays on. The refusals with noInit,
 // the untouched voltage scaling (PWR_CR1.VOS), the hooks and the destructor.
 
 
@@ -209,6 +210,39 @@ void TestPinEnabledAndDisabledThroughAdapterIsLeftAlone() {
 }
 
 
+// A PVD the BSP started, with its EXTI line 16 set up by the BSP, is still on with that line after the adapter is initialized and
+// deinitialized.
+void TestDeinitializationKeepsBspStartedPvd() {
+	ResetModel(true);
+	FakePwrRegisters.CR2 = PWR_CR2_PVDE;
+	FakeExtiRegisters.IMR1 = LL_EXTI_LINE_16;
+	FakeExtiRegisters.RTSR1 = LL_EXTI_LINE_16;
+	FakeExtiRegisters.FTSR1 = LL_EXTI_LINE_16;
+	PowerAdapterG0 adapter(PWR);
+	G0_EQ(adapter.SetParameters(PowerAdapterG0::Parameters{}), ResultStatus::ok);
+
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+	G0_EQ(FakePwrRegisters.CR2 & PWR_CR2_PVDE, PWR_CR2_PVDE);
+	G0_EQ(FakeExtiRegisters.IMR1 & LL_EXTI_LINE_16, LL_EXTI_LINE_16);
+	G0_EQ(FakeExtiRegisters.RTSR1 & LL_EXTI_LINE_16, LL_EXTI_LINE_16);
+	G0_EQ(FakeExtiRegisters.FTSR1 & LL_EXTI_LINE_16, LL_EXTI_LINE_16);
+}
+
+
+// A PVD that EnableVoltageMonitor() started is stopped by Deinitialization(), together with its EXTI line 16.
+void TestDeinitializationStopsPvdTheAdapterStarted() {
+	ResetModel(true);
+	PowerAdapterG0 adapter(PWR);
+	G0_EQ(adapter.SetParameters(PowerAdapterG0::Parameters{}), ResultStatus::ok);
+	G0_EQ(adapter.EnableVoltageMonitor(PowerAdapterG0::Threshold::V2_20), ResultStatus::ok);
+	G0_EQ(FakePwrRegisters.CR2 & PWR_CR2_PVDE, PWR_CR2_PVDE);
+
+	G0_EQ(adapter.Deinitialization(), ResultStatus::ok);
+	G0_EQ(FakePwrRegisters.CR2 & PWR_CR2_PVDE, 0);
+	G0_EQ(FakeExtiRegisters.IMR1 & LL_EXTI_LINE_16, 0);
+}
+
+
 } // namespace
 
 
@@ -222,6 +256,8 @@ int main() {
 	TestDestructorDeinitializesOnlyAnInitializedAdapter();
 	TestPinEnabledOutsideAdapterStaysEnabled();
 	TestPinEnabledAndDisabledThroughAdapterIsLeftAlone();
+	TestDeinitializationKeepsBspStartedPvd();
+	TestDeinitializationStopsPvdTheAdapterStarted();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestPowerAdapterG0: %d check(s) failed\n", failureCount);
