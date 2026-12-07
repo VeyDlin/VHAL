@@ -486,7 +486,7 @@ public:
 private:
 	static constexpr bool IsPrefix(std::string_view typed) {
 		for (const CommandBoolWord& candidate : CommandBoolWords) {
-			if (candidate.word.size() >= typed.size() && candidate.word.substr(0, typed.size()) == typed) {
+			if (candidate.word.size() >= typed.size() && std::string_view(candidate.word.data(), typed.size()) == typed) {
 				return true;
 			}
 		}

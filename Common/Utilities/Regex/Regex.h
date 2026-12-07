@@ -103,7 +103,11 @@ public:
 
 			std::size_t start = slots[2 * index];
 			std::size_t end = slots[2 * index + 1];
-			return input.substr(start, end - start);
+			if (start > end || end > input.size()) {
+				return std::string_view();
+			}
+
+			return std::string_view(input.data() + start, end - start);
 		}
 	};
 

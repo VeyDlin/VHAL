@@ -30,11 +30,11 @@ constexpr std::size_t USBWebUsbMaxUrlBytes = 252;
 // are recognised. An upper-case prefix gets the no-prefix code and is sent whole, which is valid because URL schemes are
 // case-insensitive.
 constexpr uint8 USBWebUsbSchemeOf(std::string_view url) {
-	if (url.substr(0, 8) == "https://") {
+	if (url.starts_with("https://")) {
 		return USBWebUsbSchemeHttps;
 	}
 
-	if (url.substr(0, 7) == "http://") {
+	if (url.starts_with("http://")) {
 		return USBWebUsbSchemeHttp;
 	}
 
@@ -46,11 +46,13 @@ constexpr uint8 USBWebUsbSchemeOf(std::string_view url) {
 constexpr std::string_view USBWebUsbRestOf(std::string_view url) {
 	uint8 scheme = USBWebUsbSchemeOf(url);
 	if (scheme == USBWebUsbSchemeHttps) {
-		return url.substr(8);
+		url.remove_prefix(8);
+		return url;
 	}
 
 	if (scheme == USBWebUsbSchemeHttp) {
-		return url.substr(7);
+		url.remove_prefix(7);
+		return url;
 	}
 
 	return url;

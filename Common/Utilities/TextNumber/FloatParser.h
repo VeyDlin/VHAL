@@ -965,7 +965,7 @@ constexpr NumberResult<T> ParseFloat(std::string_view text, FloatOptions options
 
 	// Digits were dropped only when the text has more than 19 significant digits. Then the whole accepted text decides.
 	if (result.IsOk() && droppedDigits) {
-		std::string_view accepted = text.substr(start, result.endPosition - start);
+		std::string_view accepted(text.data() + start, std::min(result.endPosition - start, text.size() - start));
 		T magnitude = NumberDetail::RoundDecimalMagnitude<T>(accepted, mantissa, decimalExponent);
 		bool isNegative = !accepted.empty() && accepted.front() == '-';
 		result.value = isNegative ? -magnitude : magnitude;
