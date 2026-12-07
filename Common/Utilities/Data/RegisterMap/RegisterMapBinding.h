@@ -125,6 +125,8 @@ constexpr typename RegisterMapMergedAt<I, Shape, Sources>::Merged RegisterMapMer
 		const Record& record = FlatNth<Info::sourceIndex, typename Sources::ListType>::Of(sources.list);
 		merged.source = record.source;
 		Require<"RegisterMap: a source's value type differs from the entry's type">(std::is_same_v<typename Record::Value, typename Desc::Value>);
+		Require<"RegisterMap: an Atomic() value cannot have a fallible source: its read would run in a critical section">(
+			!(Info::AtomicStep::isAtomic && RegisterMapReadCanFail<typename Record::Source>()));
 		Require<"RegisterMap: a writable value needs a source with a set function">(desc.access == RegisterAccess::Read || Record::Source::kWritable);
 		Require<"RegisterMap: input registers and discrete inputs cannot take a set function">(
 			!(desc.modbus.hasModbus && (desc.modbus.table == RegisterTable::Input || desc.modbus.table == RegisterTable::Discrete) && Record::Source::kWritesThroughFunction));
@@ -198,6 +200,22 @@ struct RegisterMapBinding {
 	template<auto Id>
 	static TypeOf<Id> Get() {
 		return RegisterMapReadValue(bound.template Find<Id>());
+	}
+
+
+	// The value with the id, with the status of its read. A fallible source reports a failed read as its status, and any other source gives
+	// ok with its value. Get is the read of a value that cannot fail; a fallible value is a compile error there.
+	template<auto Id>
+	static Result<TypeOf<Id>> TryGet() {
+		const auto& entry = bound.template Find<Id>();
+		TypeOf<Id> value{};
+		ResultStatus status = RegisterMapAtomically(entry, [&entry, &value] {
+			return RegisterMapSourceRead(entry.source, value);
+		});
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+		return value;
 	}
 
 

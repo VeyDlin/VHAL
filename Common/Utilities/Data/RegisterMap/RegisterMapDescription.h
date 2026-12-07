@@ -5,6 +5,7 @@
 #include <Utilities/CompileTime/TypeList.h>
 #include <Utilities/Data/RegisterMap/RegisterBus.h>
 #include <Utilities/Data/RegisterMap/RegisterMapShape.h>
+#include <Utilities/Data/RegisterMap/RegisterMapSources.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <concepts>
@@ -419,9 +420,11 @@ struct RegisterMapChain {
 	}
 
 
-	// The VUB rule: the value is copied in a critical section.
+	// The VUB rule: the value is copied in a critical section. A fallible source cannot be copied there, since its read is a bus read.
 	constexpr auto Atomic() const {
 		return Replace([](const auto& entry) {
+			Require<"RegisterMap: an Atomic() value cannot have a fallible source: its read would run in a critical section">(
+				!RegisterMapReadCanFail<typename std::remove_cvref_t<decltype(entry)>::Source>());
 			return RegisterMapRetype(entry, entry.range, entry.modbus, RegisterMapAtomic{});
 		});
 	}

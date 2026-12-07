@@ -89,6 +89,40 @@ compile error.
 master may not read a write-only value or write a read-only one. Firmware is not governed by it, and must read a value a master
 wrote, such as a write-only key. `Set` returns `accessError` only when the value has no writable source.
 
+## Fallible sources
+
+A `Variable` or a `Computed` read cannot fail: a read that fails (a bus error, for one) has to return some value. A `Fallible` source
+has a getter that returns a `Result<T>`, so the failure reaches the caller as a status:
+
+```cpp
+Result<uint16> ReadSensor() {
+	if (!bus.Read(sensorAddress, value)) {
+		return ResultStatus::busError;
+	}
+	return value;
+}
+
+using Sensor = RegisterMap<+[] {
+	return RegisterMapBuilder()
+		.Entry<Value::sensor>(Fallible(&ReadSensor)).Modbus(RegisterTable::Input, 0x0030);
+}>;
+
+Result<uint16> read = Sensor::TryGet<Value::sensor>();   // read.IsErr() and read.Error() == busError when the bus read fails
+```
+
+`Fallible(&get)` is read-only; `Fallible(&get, &set)` and `Fallible(&get, &set, &check)` take a write, as `Computed` does. The failure path:
+
+- `TryGet<Id>()` returns the `Result`: the getter's error, or ok with the value. `Get<Id>()` is the read of a value that cannot fail,
+  so on a fallible value it is a compile error.
+- `ReadBytes` and the Modbus view return the getter's status. A Modbus request that reads a failed value gets an exception reply: a bus
+  error gets exception 04 (ServerFailure), since `ExceptionOf` in `ModbusServer.h` maps every status but badAddress, accessError and
+  invalidData to 04. The registers of the request are not sent, so a multi-register read never carries a stale value.
+- A partial write of a fallible array reads its current value in the check pass. A failed read returns its status and calls no set. A
+  failed live read in the write pass fails that pass with `error`, as a failing set does.
+
+`Atomic()` on a fallible value is a compile error. An Atomic() value is copied in a critical section, and a bus read must not run with
+interrupts off. Maps without a fallible source compile to the same code as before this source existed.
+
 ## Run-time access by id
 
 A protocol reads and writes by id at run time. These take a byte order and an id, and a byte offset into the value.
@@ -146,6 +180,8 @@ is stored as it is.
 | Two sources for one id | `RegisterMap: two sources are bound to one id` |
 | A writable value whose source has no set function | `RegisterMap: a writable value needs a source with a set function` |
 | A view of a description | `RegisterMap: the view needs a bound map` (the start of the message in `ModbusView`) |
+| `Get` on a fallible value | `RegisterMap: a fallible value is read with TryGet, which reports a failed read` |
+| An `Atomic()` value with a fallible source | `RegisterMap: an Atomic() value cannot have a fallible source: its read would run in a critical section` |
 
 See [RegisterView](RegisterView) for the Modbus shorthand, and [ModbusView](../../../Protocols/Modbus/ModbusView) for the
 address API that serves a map.

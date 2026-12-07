@@ -50,9 +50,16 @@ takes one register per element. A `uint8` is not a register value: use a `uint16
 | `Computed(&get)` | `get()` | none |
 | `Computed(&get, &set)` | `get()` | `set(value)`, which returns a `ResultStatus` |
 | `Computed(&get, &set, &check)` | `get()` | `set(value)` if `check(value)` is true |
+| `Fallible(&get)` | `get()`, which returns a `Result<T>` | none |
+| `Fallible(&get, &set)` | `get()`, which returns a `Result<T>` | `set(value)`, which returns a `ResultStatus` |
+| `Fallible(&get, &set, &check)` | `get()`, which returns a `Result<T>` | `set(value)` if `check(value)` is true |
 
 `check` and `set` take the value's type. Only holding and coil entries are written; an input or discrete entry is read only,
 and a `Computed` with a set function there is a compile error.
+
+A `Fallible` read that fails (a bus error, for one) is not a value: the Modbus request gets an exception reply, `ServerFailure` (04)
+for a bus error, and the registers of the request are not sent. A `Fallible` entry cannot be `Atomic()`, because its read is not
+made in a critical section, and `Get` on one is a compile error: read it with `TryGet`. See [RegisterMap](RegisterMap).
 
 ## Rules, checked at compile time
 

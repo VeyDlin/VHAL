@@ -252,7 +252,7 @@ private:
 
 
 	// Reads holding or input registers (03 or 04). The words are read in one call, so each entry is read once and its words come from
-	// one snapshot. A read failure gives exception 02.
+	// one snapshot. A read failure gives the exception ExceptionOf maps its status to: 02 for a range or access error, 04 for a bus error.
 	template<RegisterTable Table, std::size_t Limit>
 	std::size_t ReadWordsRequest(std::span<const uint8> pdu, std::span<uint8> reply) {
 		uint8 code = pdu[0];

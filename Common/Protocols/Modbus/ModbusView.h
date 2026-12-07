@@ -360,7 +360,13 @@ private:
 		if (!RegisterMapCanRead(entry)) {
 			return ResultStatus::accessError;
 		}
-		Value value = RegisterMapReadValue(entry);
+		Value value{};
+		ResultStatus read = RegisterMapAtomically(entry, [&entry, &value] {
+			return RegisterMapSourceRead(entry.source, value);
+		});
+		if (read != ResultStatus::ok) {
+			return read;
+		}
 		for (std::size_t position = first; position < last; position++) {
 			set(position, ModbusViewBitOf(value, position - entry.modbus.address));
 		}
@@ -390,7 +396,10 @@ private:
 				}
 			}
 			if (part) {
-				merged = entry.source.Get();
+				ResultStatus read = RegisterMapSourceRead(entry.source, merged);
+				if (read != ResultStatus::ok) {
+					return read;
+				}
 			}
 		}
 		for (std::size_t position = first; position < last; position++) {

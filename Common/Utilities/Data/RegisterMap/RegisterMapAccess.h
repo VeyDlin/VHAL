@@ -3,6 +3,8 @@
 #include <Utilities/DataTypes.h>
 #include <Utilities/Data/RegisterMap/RegisterMapCodec.h>
 #include <Utilities/Data/RegisterMap/RegisterMapShape.h>
+#include <Utilities/Data/RegisterMap/RegisterMapSources.h>
+#include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <array>
 #include <cstddef>
@@ -94,16 +96,36 @@ auto RegisterMapAtomically(const Entry&, Action action) {
 }
 
 
-// The value of an entry's source. An Atomic() entry copies its value in a critical section, so the copy is never torn by an interrupt.
+// The value of a source, with the status of its read. A source whose read can fail gives the status of its getter, and value is set only
+// when the read is ok. Any other source gives ok and its value.
+template<typename Value, typename Source>
+ResultStatus RegisterMapSourceRead(const Source& source, Value& value) {
+	if constexpr (RegisterMapReadCanFail<Source>()) {
+		Result<Value> read = source.Get();
+		if (read.IsErr()) {
+			return read.Error();
+		}
+		value = read.Value();
+	} else {
+		value = source.Get();
+	}
+	return ResultStatus::ok;
+}
+
+
+// The value of an entry's source. An Atomic() entry copies its value in a critical section, so the copy is never torn by an interrupt. A
+// fallible source has no such entry (the description rejects it), so this read is never fallible.
 template<typename Entry>
 typename Entry::Value RegisterMapReadValue(const Entry& entry) {
+	static_assert(!RegisterMapReadCanFail<typename Entry::Source>(), "RegisterMap: a fallible value is read with TryGet, which reports a failed read");
 	return RegisterMapAtomically(entry, [&entry] {
 		return entry.source.Get();
 	});
 }
 
 
-// Reads the bytes of an entry from byteOffset into out. The entry is read once.
+// Reads the bytes of an entry from byteOffset into out. The entry is read once, in its critical section when it is Atomic(). A failed read
+// of a fallible source gives its status, and out is not written past it.
 template<ByteOrder order, typename Entry>
 ResultStatus RegisterMapReadEntry(const Entry& entry, std::size_t byteOffset, std::span<uint8> out) {
 	using Value = typename Entry::Value;
@@ -113,7 +135,14 @@ ResultStatus RegisterMapReadEntry(const Entry& entry, std::size_t byteOffset, st
 	if (byteOffset > sizeof(Value) || out.size() > sizeof(Value) - byteOffset) {
 		return ResultStatus::badAddress;
 	}
-	std::array<uint8, sizeof(Value)> bytes = ToBytes<order>(RegisterMapReadValue(entry));
+	Value value{};
+	ResultStatus read = RegisterMapAtomically(entry, [&entry, &value] {
+		return RegisterMapSourceRead(entry.source, value);
+	});
+	if (read != ResultStatus::ok) {
+		return read;
+	}
+	std::array<uint8, sizeof(Value)> bytes = ToBytes<order>(value);
 	for (std::size_t index = 0; index < out.size(); index++) {
 		out[index] = bytes[byteOffset + index];
 	}
@@ -153,7 +182,12 @@ ResultStatus RegisterMapCheckWrite(const Entry& entry, const Source& source, std
 		if (byteOffset == 0 && bytes.size() == sizeof(Value)) {
 			merged = FromBytes<order, Value>(bytes);
 		} else {
-			std::array<uint8, sizeof(Value)> current = ToBytes<order>(source.Get());
+			Value live{};
+			ResultStatus read = RegisterMapSourceRead(source, live);
+			if (read != ResultStatus::ok) {
+				return read;
+			}
+			std::array<uint8, sizeof(Value)> current = ToBytes<order>(live);
 			ResultStatus merge = RegisterMapMergeBytes(current.data(), current.size(), byteOffset, bytes);
 			if (merge != ResultStatus::ok) {
 				return merge;
@@ -207,11 +241,16 @@ ResultStatus RegisterMapStoreWhole(const Source& source, std::span<const uint8> 
 
 // The write pass of a part of an array: reads the live value, merges the bytes into it and stores the result. The bounds were checked in
 // the check pass. The elements the request does not cover keep their live value, which this pass does not check: the check pass checked
-// only the snapshot merge.
+// only the snapshot merge. A failed live read of a fallible source fails the pass, as a failing set does.
 template<ByteOrder order, typename Entry>
 ResultStatus RegisterMapStorePart(const Entry& entry, std::size_t byteOffset, std::span<const uint8> bytes) {
 	using Value = typename Entry::Value;
-	std::array<uint8, sizeof(Value)> current = ToBytes<order>(entry.source.Get());
+	Value live{};
+	ResultStatus read = RegisterMapSourceRead(entry.source, live);
+	if (read != ResultStatus::ok) {
+		return RegisterMapWritePassStatus(read);
+	}
+	std::array<uint8, sizeof(Value)> current = ToBytes<order>(live);
 	RegisterMapMergeBytes(current.data(), current.size(), byteOffset, bytes);
 	return RegisterMapWritePassStatus(entry.source.Set(FromBytes<order, Value>(current)));
 }
