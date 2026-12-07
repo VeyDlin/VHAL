@@ -2,10 +2,10 @@
 #include "../ICommunication.h"
 #include <Adapter/BLEAdapter.h>
 #include <Protocols/StreamingProtocol/CompactStreamingProtocol.h>
+#include <Utilities/Callback/Function.h>
 #include <array>
 #include <atomic>
 #include <cstring>
-#include <functional>
 #include <span>
 
 
@@ -29,7 +29,7 @@ public:
 	static constexpr size_t packetSize = 20;
 
 	// Runs in the BLE host task after this class has handled the event. Do not block in it.
-	std::function<void(BLEAdapter::Event event, BLEAdapter::ConnectionHandle connection)> onEvent;
+	Callback::Function<void(BLEAdapter::Event event, BLEAdapter::ConnectionHandle connection)> onEvent;
 
 
 private:

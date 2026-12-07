@@ -1,13 +1,13 @@
 #pragma once
 #include <VHAL.h>
-#include <functional>
+#include <Utilities/Callback/Function.h>
 #include <span>
 
 
 // Abstract interface for asynchronous communication (UART, BLE, USB, SPI, etc)
 class ICommunication {
 public:
-    using DataReceivedCallback = std::function<void(std::span<const uint8>)>;
+    using DataReceivedCallback = Callback::Function<void(std::span<const uint8>)>;
     
     virtual ~ICommunication() = default;
     

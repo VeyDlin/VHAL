@@ -130,7 +130,7 @@ Abstract interface for plugging in any transport layer (UART, BLE, USB, SPI).
 ```cpp
 class ICommunication {
 public:
-    using DataReceivedCallback = std::function<void(std::span<const uint8>)>;
+    using DataReceivedCallback = Callback::Function<void(std::span<const uint8>)>;
 
     virtual ResultStatus Initialize() = 0;
     virtual ResultStatus SendData(std::span<const uint8> data) = 0;
@@ -717,7 +717,7 @@ The application builds and starts the USB device; the transport does not. Give t
 ### Limits and notes
 
 - `MaxPacketSize` is 64, the bulk packet size. `GetMaxPacketSize()` returns it, and the bootloader reports it to the host.
-- The callback is the `std::function` of `ICommunication`, and it runs from `Process()`, not from the interrupt.
+- The callback is the `Callback::Function` of `ICommunication`, a stored lambda that captures at most two pointers' worth of trivially copyable state. It runs from `Process()`, not from the interrupt.
 - The transport adds no buffering of its own: the rings of the function are the buffers.
 - Tested in the host simulator only (`TestUsbCommunication.cpp`), over both functions. No hardware run is recorded for the USB transport yet.
 
