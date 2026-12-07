@@ -145,17 +145,17 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
-| `SpiNor<Address3>` on the plain bus | 3512 | 400 | 3732 | 400 |
-| `SpiNor<Address3>` with the 512 B block adapter | 4420 | 4612 | 4756 | 4612 |
-| `SpiNor<Address3>` with the 4096 B block adapter | 4428 | 4612 | 4764 | 4612 |
-| `MscFunction<512>` over the 512 B block adapter | 4200 | 736 | 4472 | 736 |
-| `MscFunction<4096>` over the 4096 B block adapter | 4212 | 4320 | 4472 | 4320 |
-| `SpiNor<Address3>` and `SpiNor<Address4>` | 5284 | 400 | 5412 | 400 |
-| One read through `SpiFlashBus`, over the same read with the adapter's calls | 600 | 400 | 624 | 400 |
+| `SpiNor<Address3>` on the plain bus | 3284 | 0 | 3488 | 0 |
+| `SpiNor<Address3>` with the 512 B block adapter | 4168 | 4212 | 4480 | 4212 |
+| `SpiNor<Address3>` with the 4096 B block adapter | 4176 | 4212 | 4488 | 4212 |
+| `MscFunction<512>` over the 512 B block adapter | 4416 | 1136 | 4688 | 1136 |
+| `MscFunction<4096>` over the 4096 B block adapter | 4408 | 4720 | 4688 | 4720 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 5056 | 0 | 5168 | 0 |
+| One read through `SpiFlashBus`, over the same read with the adapter's calls | 372 | 0 | 380 | 0 |
 
 The shared read of `IReadableMemory` (`GetCapacity` and `Read(uint32, span)`, in `IRawFlash`) adds 96 bytes of text on Cortex-M0+ and 104 on Cortex-M4 to each `SpiNor<Address3>` program, and 104 and 112 to the `SpiNor<Address4>` row. The cause is the two methods and the 32-bit capacity clamp, which the driver's vtable now references. The RAM columns do not move. The raw contract row does not move either: its probe object is called through a known type, so the compiler most likely devirtualises the calls and the vtable is not linked into that image (not checked in the map file). The plain-bus row was 3648 (M0+) and 3416 (M4) before this change; the table above replaces the earlier figures, which were not re-measured on this branch.
 
-The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1788 bytes on Cortex-M4 and 1692 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
+The 4-byte policy costs its own instance: the text difference from the `SpiNor<Address3>` row is 1772 bytes on Cortex-M4 and 1680 bytes on Cortex-M0+. The block adapter's RAM is its 4 KB buffer, and the text is its own code. The bus row is the transaction's framing (the checks and the command bytes), which a read written with the adapter's calls does without. A mass storage row is the code and the buffer the function adds to the adapter: its 512-byte or 4 KB data buffer and its state.
 
 The `sizeof` of each RAM object is the same on both CPUs, read at compile time by the probe's `Show<sizeof(T)>` declaration:
 
@@ -165,4 +165,4 @@ The `sizeof` of each RAM object is the same on both CPUs, read at compile time b
 | `MscFunction<512>` | 736 |
 | `MscFunction<4096>` | 4320 |
 
-The RAM of the driver rows (400 bytes) is the C runtime's exit path (the stdio table and the heap release), which the virtual destructor of a bus or a driver pulls in once an object of the class is created. The raw contract alone has no such object and no RAM.
+The driver rows have no RAM: the C runtime's exit path (the stdio table and the heap release) was pulled in by the virtual destructors of the block device and bus interfaces, and those are protected and non-virtual now. The `MscFunction` rows keep it through the USB function's virtual destructor, so their RAM is the 400 bytes of that exit path over the adapter row. The raw contract alone has no such object and no RAM.
