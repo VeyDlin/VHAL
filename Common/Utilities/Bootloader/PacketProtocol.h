@@ -546,7 +546,22 @@ private:
     }
 
 
+    // Answers Busy and returns true while an erase runs: Reset, UnlockDevice and UserData do not run during an erase
+    bool RefuseWhileBusy() {
+        if (!core.IsBusy()) {
+            return false;
+        }
+
+        SendResponse(BootloaderStatus::Busy);
+        return true;
+    }
+
+
     void HandleReset() {
+        if (RefuseWhileBusy()) {
+            return;
+        }
+
         SendResponse(BootloaderStatus::Success);
         core.ScheduleReset();
     }
@@ -574,12 +589,20 @@ private:
 
 
     void HandleUnlockDevice(const CommandPacket& packet) {
+        if (RefuseWhileBusy()) {
+            return;
+        }
+
         std::span<const uint8> password(packet.data.data(), packet.length);
         SendResponse(core.Unlock(password));
     }
 
 
     void HandleUserData(const CommandPacket& packet) {
+        if (RefuseWhileBusy()) {
+            return;
+        }
+
         typename Core::UserDataResult result = core.UserData(std::span<const uint8>(packet.data.data(), packet.length));
         if (result.status != BootloaderStatus::Success) {
             SendResponse(result.status);

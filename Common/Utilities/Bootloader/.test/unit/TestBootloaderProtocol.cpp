@@ -482,6 +482,85 @@ TEST_CASE(T45_FinalizeBusyDuringErase) {
 }
 
 
+// Reset answers Busy while an erase runs, and no reset is scheduled: the device does not restart under an erase.
+TEST_CASE(T46_ResetBusyDuringErase) {
+	ResetSystem();
+	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
+	CHECK(rig.Init() == ResultStatus::ok);
+	FillFlash(rig.flash, 0x00);
+
+	rig.client.Send(0x02, kCmdErase, std::span<const uint8>());
+	CHECK(rig.bootloader.eraseIterations < 4);
+
+	Reply busy = rig.client.CallWithSequence(0x03, kCmdReset);
+	CHECK(busy.valid);
+	CHECK_EQ(busy.sequence, 0x03);
+	CHECK_EQ(busy.status, kStatusBusy);
+
+	Reply erased = rig.client.WaitReply();
+	CHECK(erased.valid);
+	CHECK_EQ(erased.sequence, 0x02);
+	CHECK_EQ(erased.status, kStatusSuccess);
+
+	VhalSim::AdvanceMs(1000);
+	rig.protocol.Process();
+	CHECK(!VhalSim::resetCalled);
+}
+
+
+// UnlockDevice answers Busy while an erase runs. The device is not read-out protected here, so an unlock that ran would answer Success.
+TEST_CASE(T47_UnlockDeviceBusyDuringErase) {
+	ResetSystem();
+	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
+	CHECK(rig.Init() == ResultStatus::ok);
+	FillFlash(rig.flash, 0x00);
+
+	rig.client.Send(0x02, kCmdErase, std::span<const uint8>());
+	CHECK(rig.bootloader.eraseIterations < 4);
+
+	std::vector<uint8> password(16, 0x5A);
+	Reply busy = rig.client.CallWithSequence(0x03, kCmdUnlockDevice, password);
+	CHECK(busy.valid);
+	CHECK_EQ(busy.sequence, 0x03);
+	CHECK_EQ(busy.status, kStatusBusy);
+
+	Reply erased = rig.client.WaitReply();
+	CHECK(erased.valid);
+	CHECK_EQ(erased.sequence, 0x02);
+	CHECK_EQ(erased.status, kStatusSuccess);
+}
+
+
+// UserData answers Busy while an erase runs, and the user data handler is not called.
+TEST_CASE(T48_UserDataBusyDuringErase) {
+	ResetSystem();
+	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
+	CHECK(rig.Init() == ResultStatus::ok);
+	FillFlash(rig.flash, 0x00);
+
+	uint32 handlerCalls = 0;
+	rig.bootloader.SetUserDataHandler([&handlerCalls](uint8, uint8, std::span<const uint8>) -> std::span<const uint8> {
+		handlerCalls++;
+		return {};
+	});
+
+	rig.client.Send(0x02, kCmdErase, std::span<const uint8>());
+	CHECK(rig.bootloader.eraseIterations < 4);
+
+	std::vector<uint8> request{ 0x00, 0x01 };
+	Reply busy = rig.client.CallWithSequence(0x03, kCmdUserData, request);
+	CHECK(busy.valid);
+	CHECK_EQ(busy.sequence, 0x03);
+	CHECK_EQ(busy.status, kStatusBusy);
+	CHECK_EQ(handlerCalls, 0u);
+
+	Reply erased = rig.client.WaitReply();
+	CHECK(erased.valid);
+	CHECK_EQ(erased.sequence, 0x02);
+	CHECK_EQ(erased.status, kStatusSuccess);
+}
+
+
 // Read at an offset (retry-safe): a 4-byte little-endian offset reads from that position and does not move the streaming position.
 // An offset at or past the end answers EndOfData; a payload of any other length is refused.
 TEST_CASE(T40_ReadAtOffset) {

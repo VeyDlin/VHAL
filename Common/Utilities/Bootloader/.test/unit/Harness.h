@@ -33,6 +33,9 @@ constexpr uint8 kCmdFinalize = 0x14;
 constexpr uint8 kCmdResetWritePos = 0x15;
 constexpr uint8 kCmdStart = 0x20;
 constexpr uint8 kCmdGetStatus = 0x30;
+constexpr uint8 kCmdReset = 0x21;
+constexpr uint8 kCmdUnlockDevice = 0x40;
+constexpr uint8 kCmdUserData = 0x50;
 constexpr uint8 kCmdSetIv = 0x18;
 
 constexpr uint8 kStatusSuccess = 0x00;
