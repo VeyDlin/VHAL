@@ -248,11 +248,12 @@ The client objects at -Os for Cortex-M4 (from `.test/size/EspAt.cmake`). Each ho
 
 | Object | text | data | bss |
 |---|---|---|---|
-| client with `AtEcho` and `AtRows<8>` | 11238 | 4 | 32 |
-| the same with `AtAwait` | 12980 | 4 | 32 |
-| client with neither module | 9552 | 4 | 32 |
+| client with `AtEcho` and `AtRows<8>` | 10305 | 4 | 32 |
+| the same with `AtAwait` | 11965 | 4 | 32 |
+| client with neither module | 8973 | 4 | 32 |
 
-- `AtRows<8>` and `AtEcho` add 1686 bytes of text to the plain client.
-- `AtAwait` adds 1742 bytes of text to the client with rows.
-- The `AT+CWJAP` failure code line adds 179 bytes of text to the plain client: the line parser, a prefix table with one entry, and the status step that keeps the code. Without that line the plain client is 9372 bytes.
+- Linked into an image with a minimal `main`, the three clients are 11744, 13408 and 10411 bytes of text, with 76, 80 and 76 bytes of RAM. The size test fails if one of these images links `abort` or a `__throw_` function (#129).
+- `AtRows<8>` and `AtEcho` add 1332 bytes of text to the plain client.
+- `AtAwait` adds 1660 bytes of text to the client with rows.
+- The `AT+CWJAP` failure code line added 179 bytes of text to the plain client when it was measured: the line parser, a prefix table with one entry, and the status step that keeps the code.
 - The client object itself, on the stack or in the application's storage, is 1160 bytes for the plain client, 1752 bytes with `AtEcho` and `AtRows<8>`, and 2792 bytes with `AtAwait` as well. The difference is the queue, whose entries hold the whole row storage with `AtAwait`.

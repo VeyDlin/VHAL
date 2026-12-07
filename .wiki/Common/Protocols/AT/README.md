@@ -191,9 +191,9 @@ The argument declaration (`CommandArgument.h`), the name tree (`CommandNameTree.
 - A set that lists no module, dialect item or URC handler has no code for them. A server with no dialect options has no echo, verbose, quiet, CME or register code. See [AtDialect](AtDialect.md) for the measured sizes.
 - A set that declares no record and no row has no row code, and no reply separator code unless one of its reply prefixes does not end in a colon.
 - Each reply type costs its own code, since the handlers are template arguments.
-- The ranges of a set's arguments are a table in flash, one entry for each argument. A five-command set with one URC (`SizeSet.h`), at -Os for Cortex-M4, has a server text of 6145 bytes and a client text of 4268 bytes.
+- The ranges of a set's arguments are a table in flash, one entry for each argument. A five-command set with one URC (`SizeSet.h`), at -Os for Cortex-M4, has a server text of 5951 bytes and a client text of 3923 bytes.
 - `AtStatus` is 4 bytes: the status, the failure code (one byte) and the CME code. Every server and client returns it, in one register. A set without `.FailureCode()` has no code for the code line and no table of prefixes. A set with `.FailureCode()` keeps one table entry for each command that declares it.
-- The ESP-AT client, at -Os for Cortex-M4 (text, data, bss; bss is 32 bytes in each): 11238 bytes with `AtEcho` and `AtRows<8>`, 12980 with `AtAwait` as well, and 9552 with neither module. The client object is 1160 bytes plain, 1752 with echo and rows, and 2792 with await. The sizes and the calls behind them are on the [EspAt](Descriptions/EspAt.md#sizes) page.
+- The ESP-AT client, at -Os for Cortex-M4 (text, data, bss; bss is 32 bytes in each): 10305 bytes with `AtEcho` and `AtRows<8>`, 11965 with `AtAwait` as well, and 8973 with neither module. The client object is 1160 bytes plain, 1752 with echo and rows, and 2792 with await. The sizes and the calls behind them are on the [EspAt](Descriptions/EspAt.md#sizes) page.
 - RAM, server: a 64-byte input ring, the largest command's values, and the URC queue (4 entries by default).
 - RAM, client: a 64-byte input ring, a line buffer as long as the longest line of the set, and per queued request its text and its reply value (a record counts its size). A client with `AtRows<N>` holds N rows.
 
@@ -225,6 +225,8 @@ The change at each step, with the commit it is attributed to:
 From before the server migration to HEAD: DialectNone and DialectAll +16, Rows -92, Await -85, Plain -90, SizeServer 0, SizeClient +4. The fixes and ring changes row is not split between its commits.
 
 The text column includes the source path of each probe (the path is in the object's strings), so the points are compared at one path length. The same commits built in a checkout with a path 56 characters shorter read 56 bytes lower in every probe.
+
+Since #129 the size shim's `System::Abort` traps instead of printing its file and line, so the object text no longer holds the path, and every probe reads lower than in the table: with the new shim alone, DialectNone 2970, DialectAll 4763, SizeServer 5951 and SizeClient 4070. The non-throwing slices of #129 then took DialectAll down by 135, SizeClient by 147, Rows and Await by 649 and Plain by 293. The probes are also linked into images, and the size test fails if one links `abort` or a `__throw_` function.
 
 ---
 
