@@ -117,6 +117,9 @@ inline uint32 simConfigViolations = 0;
 inline uint32 simBackupViolations = 0;
 inline uint32 simRtcWrites = 0;
 inline uint32 simBackupWrites = 0;
+// Each entry into configuration mode, which DisableWriteProtection makes. A call that writes nothing may still enter it, so a test
+// counts the entries as well as the writes.
+inline uint32 simRtcConfigEntries = 0;
 
 
 inline uint32 LL_APB1_GRP1_IsEnabledClock(uint32 Periphs) {
@@ -159,6 +162,7 @@ inline void SimCheckConfigWrite(const RTC_TypeDef* RTCx) {
 
 // CNF is set by DisableWriteProtection and cleared by EnableWriteProtection, as the F1 LL names have it.
 inline void LL_RTC_DisableWriteProtection(RTC_TypeDef* RTCx) {
+	simRtcConfigEntries++;
 	RTCx->CRL |= RTC_CRL_CNF;
 }
 

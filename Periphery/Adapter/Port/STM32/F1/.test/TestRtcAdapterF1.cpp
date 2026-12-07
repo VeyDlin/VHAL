@@ -43,6 +43,7 @@ void ResetWithClock() {
 	simConfigViolations = 0;
 	simBackupViolations = 0;
 	simRtcWrites = 0;
+	simRtcConfigEntries = 0;
 	simBackupWrites = 0;
 
 	for (uint32& entry : simDr) {
@@ -124,6 +125,39 @@ void TestInitializationSetsPrescalerInConfigurationMode() {
 
 	Rtc tooFast(RTC, 1048577);
 	EXPECT(tooFast.SetParameters(parameters) == ResultStatus::invalidParameter);
+}
+
+
+// SetParameters() with the prescaler already in place writes no prescaler and enters no configuration mode.
+void TestSetParametersWithSamePrescalerWritesNothing() {
+	ResetWithClock();
+	Rtc rtc(RTC, 32768);
+	Rtc::Parameters parameters;
+	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
+	uint32 writesBefore = simRtcWrites;
+	uint32 entriesBefore = simRtcConfigEntries;
+
+	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT(simRtcWrites == writesBefore);
+	EXPECT(simRtcConfigEntries == entriesBefore);
+	EXPECT(simRtc.PRLL == 32767);
+	EXPECT(simConfigViolations == 0);
+}
+
+
+// A clock with another input frequency needs its prescaler written, so configuration mode is entered once for it.
+void TestChangedClockFrequencyWritesPrescalerOnce() {
+	ResetWithClock();
+	Rtc rtc(RTC, 32768);
+	Rtc::Parameters parameters;
+	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
+	uint32 entriesBefore = simRtcConfigEntries;
+
+	Rtc other(RTC, 32000);
+	EXPECT(other.SetParameters(parameters) == ResultStatus::ok);
+	EXPECT(simRtcConfigEntries == entriesBefore + 1);
+	EXPECT(simRtc.PRLL == 31999);
+	EXPECT(simConfigViolations == 0);
 }
 
 
@@ -402,6 +436,8 @@ int main() {
 	TestBackupRegistersTakeTwoEntriesEach();
 	TestBackupWriteNeedsThePwrClock();
 	TestBackupAccessIsRestored();
+	TestSetParametersWithSamePrescalerWritesNothing();
+	TestChangedClockFrequencyWritesPrescalerOnce();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRtcAdapterF1: %d check(s) failed\n", failureCount);
