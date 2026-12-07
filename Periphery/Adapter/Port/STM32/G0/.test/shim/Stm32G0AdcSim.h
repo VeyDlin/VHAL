@@ -147,7 +147,9 @@ struct ADC_TypeDef {
 	uint32 CR = 0;
 	EnableGuardedRegister CFGR1;
 	uint32 CFGR2 = 0;
-	uint32 CHSELR = 0;
+	// CHSELR is written only while ADSTART is cleared (RM0444 section 15.12.10), and SMPR likewise (section 15.12.6).
+	RunningGuardedRegister<0xFFFFFFFFU> CHSELR;
+	RunningGuardedRegister<0xFFFFFFFFU> SMPR;
 	uint32 AWD1TR = 0;
 	uint32 AWD2TR = 0;
 	uint32 AWD3TR = 0;
@@ -172,6 +174,8 @@ struct ADC_TypeDef {
 private:
 	void Link() {
 		IER.control = &CR;
+		CHSELR.control = &CR;
+		SMPR.control = &CR;
 		CFGR1.control = &CR;
 		AWD2CR.control = &CR;
 		AWD3CR.control = &CR;
@@ -184,6 +188,7 @@ private:
 		CFGR1 = other.CFGR1;
 		CFGR2 = other.CFGR2;
 		CHSELR = other.CHSELR;
+		SMPR = other.SMPR;
 		AWD1TR = other.AWD1TR;
 		AWD2TR = other.AWD2TR;
 		AWD3TR = other.AWD3TR;
@@ -561,8 +566,10 @@ template <typename... Args>
 inline void LL_ADC_SetLowPowerMode(Args&&...) { }
 template <typename... Args>
 inline void LL_ADC_SetOverSamplingScope(Args&&...) { }
-template <typename... Args>
-inline void LL_ADC_SetSamplingTimeCommonChannels(Args&&...) { }
+// The sampling time code is the SMP field of SMPR, bits 2:0 (RM0444 section 15.12.6). The write is dropped while ADSTART is set.
+inline void LL_ADC_SetSamplingTimeCommonChannels(ADC_TypeDef *adc, uint32, uint32 samplingTime) {
+	adc->SMPR = samplingTime & 0x7U;
+}
 template <typename... Args>
 inline void LL_ADC_SetTriggerFrequencyMode(Args&&...) { }
 template <typename... Args>
