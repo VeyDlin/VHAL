@@ -24,6 +24,8 @@
 //    past never fires, because the counter only matches a value once.
 //  - No wakeup timer: SetWakeupTimer returns notSupported, DisableWakeupTimer returns ok (nothing is armed).
 //  - Calibration is 0 only (RTC_CRL has no smooth calibration on F1); any other value is invalidParameter.
+//  - PRL is write only (RM0008 18.4.3), so SetParameters() writes it on every call and the port never reads it back. RTC_DIV is
+//    reloaded by hardware after any change in RTC_PRL or RTC_CNT (RM0008 18.4.4).
 //  - The sub-second part comes from the divider (RTC_DIV), with a resolution of one prescaler tick.
 //  - Backup registers: DR1 holds the time marker that IsTimeSet() reads, so it is not a user register. A user register is
 //    32 bits and takes two 16-bit BKP_DR entries, starting at DR2: 4 registers on medium density (DR2 to DR9) and 20 on
@@ -346,14 +348,11 @@ protected:
 			return ResultStatus::invalidParameter;
 		}
 
-		// The prescaler is written only when it differs from the one this call would write. The write enters configuration mode,
-		// and a write of the same value changes nothing, so a repeated call leaves the RTC alone.
-		bool written = true;
-		if (ReadPrescaler() != inputClockHz - 1) {
-			bool wasEnabled = EnableBackupAccess();
-			written = WritePrescaler(inputClockHz - 1);
-			RestoreBackupAccess(wasEnabled);
-		}
+		// PRL is write only (RM0008 18.4.3), so the port cannot compare it with the new value. Every call writes it, in
+		// configuration mode (RM0008 18.3.4).
+		bool wasEnabled = EnableBackupAccess();
+		bool written = WritePrescaler(inputClockHz - 1);
+		RestoreBackupAccess(wasEnabled);
 
 		if (!written) {
 			return ResultStatus::timeout;

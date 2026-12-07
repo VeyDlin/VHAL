@@ -100,12 +100,13 @@ public:
 	}
 
 
-	// Sets the prescalers for the clock source and the calibration. The calendar is not reset. A call pauses the calendar
-	// only when it writes a prescaler (on G0 and G4 also the hour format) that differs from the value the port holds: a
-	// first call whose clock does not fit the reset values, or a call with a clock of another frequency. The pause is the
-	// port's init mode (F1: configuration mode), and it moves the phase of the 1 Hz tick. A call whose prescalers already
-	// match leaves the calendar running, with its subsecond phase kept, and a new calibration alone never pauses it. Safe
-	// after a reset or a wakeup from standby.
+	// Sets the prescalers for the clock source and the calibration. The calendar is not reset. On G0, G4 and F4 a call
+	// pauses the calendar only when it writes a prescaler (G0 and G4 also the hour format) that differs from the value the
+	// port holds: a first call whose clock does not fit the reset values, or a call with a clock of another frequency. The
+	// pause is the port's init mode, and it moves the phase of the 1 Hz tick. A call whose prescalers already match leaves
+	// the calendar running, with its subsecond phase kept, and a new calibration alone never pauses it. On F1 every call
+	// enters configuration mode and writes the prescaler, because PRL is write only and cannot be compared; the counter
+	// keeps its value. Safe after a reset or a wakeup from standby.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
 		ResultStatus status = Initialization();

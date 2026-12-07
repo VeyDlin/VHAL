@@ -128,23 +128,6 @@ void TestInitializationSetsPrescalerInConfigurationMode() {
 }
 
 
-// SetParameters() with the prescaler already in place writes no prescaler and enters no configuration mode.
-void TestSetParametersWithSamePrescalerWritesNothing() {
-	ResetWithClock();
-	Rtc rtc(RTC, 32768);
-	Rtc::Parameters parameters;
-	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
-	uint32 writesBefore = simRtcWrites;
-	uint32 entriesBefore = simRtcConfigEntries;
-
-	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
-	EXPECT(simRtcWrites == writesBefore);
-	EXPECT(simRtcConfigEntries == entriesBefore);
-	EXPECT(simRtc.PRLL == 32767);
-	EXPECT(simConfigViolations == 0);
-}
-
-
 // A clock with another input frequency needs its prescaler written, so configuration mode is entered once for it.
 void TestChangedClockFrequencyWritesPrescalerOnce() {
 	ResetWithClock();
@@ -436,7 +419,6 @@ int main() {
 	TestBackupRegistersTakeTwoEntriesEach();
 	TestBackupWriteNeedsThePwrClock();
 	TestBackupAccessIsRestored();
-	TestSetParametersWithSamePrescalerWritesNothing();
 	TestChangedClockFrequencyWritesPrescalerOnce();
 
 	if (failureCount != 0) {

@@ -56,7 +56,7 @@ struct Parameters {
 
 | Method | Return | Description |
 |--------|--------|-------------|
-| `SetParameters(Parameters val)` | `ResultStatus` | Sets the prescalers for the clock source and the calibration. The calendar is not reset. A call pauses the calendar only when a prescaler (on G0 and G4 also the hour format) differs from the value the port holds: a first call whose clock does not fit the reset values, or a call with a clock of another frequency. The pause moves the phase of the 1 Hz tick. A repeated call with the same clock does not pause the calendar, and a new calibration alone does not either |
+| `SetParameters(Parameters val)` | `ResultStatus` | Sets the prescalers for the clock source and the calibration. The calendar is not reset. A call pauses the calendar only when a prescaler (on G0 and G4 also the hour format) differs from the value the port holds: a first call whose clock does not fit the reset values, or a call with a clock of another frequency. The pause moves the phase of the 1 Hz tick. A repeated call with the same clock does not pause the calendar, and a new calibration alone does not either. On F1 every call writes the prescaler in configuration mode, because PRL is write only; the counter keeps its value |
 | `GetParameters()` | `const Parameters&` | The stored parameters |
 | `IsTimeSet()` | `bool` | `true` when the calendar has been set since the backup domain lost power |
 | `SetDateTime(const DateTime& dateTime)` | `ResultStatus` | Sets the calendar. The weekday is derived from the date |
