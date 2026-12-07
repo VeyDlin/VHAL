@@ -75,7 +75,7 @@ Cortex-M0+ and Cortex-M4F, `-Os`, text and RAM of a linked program minus the sam
 | Program | M0+ text | M0+ RAM | M4F text | M4F RAM |
 |---|---|---|---|---|
 | `String<8>`, `"hello"`, `Append(" world")`, read each character | 345 | 16 | 353 | 16 |
-| `String<8, FromHeap<>>`, the same calls | 2056 | 952 | 2020 | 952 |
+| `String<8, FromHeap<>>`, the same calls | 2004 | 952 | 1972 | 952 |
 | `String<8, FromHeap<Heap<>>>`, the same calls | 1937 | 944 | 1893 | 944 |
 | `String<8, External>`, the same calls | 413 | 28 | 413 | 28 |
 

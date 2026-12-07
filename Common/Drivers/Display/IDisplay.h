@@ -14,8 +14,6 @@ public:
 	};
 
 
-	virtual ~IDisplay() = default;
-
 	// Logical size in the current orientation.
 	virtual uint16 GetWidth() const = 0;
 
@@ -40,4 +38,10 @@ public:
 
 	// ok when the bus can read the buffer (for example internal RAM only on the ESP32), invalidParameter otherwise.
 	virtual ResultStatus CheckDmaBuffer(const uint8* buffer, uint32 size) = 0;
+
+
+protected:
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a display through its base. A driver's destructor is public.
+	~IDisplay() = default;
 };

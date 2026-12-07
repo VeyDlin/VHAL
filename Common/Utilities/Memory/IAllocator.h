@@ -8,10 +8,14 @@ namespace Memory {
 // through its template type; only code that needs this interface pays for the virtual calls.
 class IAllocator {
 public:
-    virtual ~IAllocator() = default;
     virtual Handle Allocate(std::size_t size) = 0;
     virtual void Deallocate(Handle& handle) = 0;
     virtual Handle Reallocate(Handle& handle, std::size_t newSize) = 0;
+
+protected:
+    // Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+    // into a program that never deletes an allocator through its base. An allocator's destructor is public.
+    ~IAllocator() = default;
 };
 
 

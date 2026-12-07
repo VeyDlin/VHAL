@@ -16,8 +16,6 @@ class Print {
 public:
     enum class Format { Hex = 16, Dec = 10, Oct = 8, Bin = 2 };
 
-    virtual ~Print() = default;
-
     virtual void WriteRaw(const char* data, size_t size) = 0;
 
     size_t Line(const char* newline = "\r\n") {
@@ -221,6 +219,12 @@ public:
 
         return parsed.IsOk();
     }
+
+
+protected:
+    // Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+    // into a program that never deletes a print through its base. A class that derives from Print has a public destructor.
+    ~Print() = default;
 
 
 private:
