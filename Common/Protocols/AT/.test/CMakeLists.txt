@@ -22,6 +22,6 @@ vhal_fail(
 vhal_check(CheckHost.cmake)
 vhal_check(CheckTarget.cmake)
 
-vhal_size(size/Dialect.cmake)
-vhal_size(size/EspAt.cmake)
-vhal_size(size/ServerClient.cmake)
+vhal_size(size/Dialect.cmake FORBID abort "__throw_*")
+vhal_size(size/EspAt.cmake FORBID abort "__throw_*")
+vhal_size(size/ServerClient.cmake FORBID abort "__throw_*")

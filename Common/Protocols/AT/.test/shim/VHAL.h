@@ -52,6 +52,14 @@ inline void System::CriticalSection(bool isEnable) {
 
 
 inline void System::Abort(const char* message, const char* file, uint32 line) {
+#ifdef VHAL_SIZE_IMAGE
+	// A size image links no C library abort or stdio: a misuse traps instead, so the image's symbols are the library's own
+	static_cast<void>(message);
+	static_cast<void>(file);
+	static_cast<void>(line);
+	__builtin_trap();
+#else
 	std::fprintf(stderr, "sim abort: %s (%s:%u)\n", message != nullptr ? message : "no message", file != nullptr ? file : "?", static_cast<unsigned int>(line));
 	std::abort();
+#endif
 }

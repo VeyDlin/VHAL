@@ -102,9 +102,129 @@ function(vhalSizeProgram resultVar opt cpu name source)
 endfunction()
 
 
+# Fails the script when a linked image holds a forbidden symbol. VHAL_SIZE_FORBID is the list the test names with FORBID, for example
+# abort and __throw_*: an item ending in * matches any symbol whose demangled name contains the text before the *, and any other item
+# must be the whole demangled name. nm reads the image, and the failure names the image and the symbol. Does nothing when the list is empty.
+function(vhalSizeCheckForbidden image)
+  if(NOT DEFINED VHAL_SIZE_FORBID OR VHAL_SIZE_FORBID STREQUAL "")
+    return()
+  endif()
+
+  execute_process(
+    COMMAND "${VHAL_ARM_NM}" -C "${image}"
+    RESULT_VARIABLE nmResult
+    OUTPUT_VARIABLE nmOut
+    ERROR_QUIET)
+  if(NOT nmResult EQUAL 0)
+    message(FATAL_ERROR "${VHAL_ARM_NM} could not read ${image}")
+  endif()
+
+  string(REPLACE "\r" "" nmOut "${nmOut}")
+  string(REPLACE "\n" ";" nmLines "${nmOut}")
+  get_filename_component(imageName "${image}" NAME)
+
+  foreach(nmLine IN LISTS nmLines)
+    if(NOT nmLine MATCHES "^[0-9a-fA-F]+ [A-Za-z] (.+)$")
+      continue()
+    endif()
+    set(symbol "${CMAKE_MATCH_1}")
+
+    foreach(item IN LISTS VHAL_SIZE_FORBID)
+      if(item MATCHES "\\*$")
+        string(REGEX REPLACE "\\*$" "" needle "${item}")
+        string(FIND "${symbol}" "${needle}" needleAt)
+        if(needleAt GREATER -1)
+          message(FATAL_ERROR "SIZE FORBIDDEN: ${imageName} links ${symbol} (forbidden: ${item})")
+        endif()
+      elseif(symbol STREQUAL item)
+        message(FATAL_ERROR "SIZE FORBIDDEN: ${imageName} links ${symbol} (forbidden: ${item})")
+      endif()
+    endforeach()
+  endforeach()
+endfunction()
+
+
+# Sets resultVar to the linker name of an entry of an object: the defined symbol whose demangled name is entry, or entry followed by its
+# parameter list. The raw and the demangled listings are read unsorted, so line i of one is line i of the other. Fails the script when
+# the object defines no such symbol.
+function(vhalSizeEntrySymbol resultVar object entry)
+  execute_process(
+    COMMAND "${VHAL_ARM_NM}" --no-sort --defined-only "${object}"
+    RESULT_VARIABLE rawResult
+    OUTPUT_VARIABLE rawOut
+    ERROR_QUIET)
+  execute_process(
+    COMMAND "${VHAL_ARM_NM}" --no-sort --defined-only -C "${object}"
+    RESULT_VARIABLE demResult
+    OUTPUT_VARIABLE demOut
+    ERROR_QUIET)
+  if(NOT rawResult EQUAL 0 OR NOT demResult EQUAL 0)
+    message(FATAL_ERROR "${VHAL_ARM_NM} could not read ${object}")
+  endif()
+
+  string(REPLACE "\r" "" rawOut "${rawOut}")
+  string(REPLACE "\r" "" demOut "${demOut}")
+  string(REPLACE "\n" ";" rawLines "${rawOut}")
+  string(REPLACE "\n" ";" demLines "${demOut}")
+  list(LENGTH rawLines count)
+  list(LENGTH demLines demCount)
+  if(NOT count EQUAL demCount)
+    message(FATAL_ERROR "the nm listings of ${object} differ in length")
+  endif()
+
+  math(EXPR last "${count} - 1")
+  if(count GREATER 0)
+    foreach(index RANGE 0 ${last})
+      list(GET demLines ${index} demLine)
+      if(NOT demLine MATCHES "^[0-9a-fA-F]+ [A-Za-z] (.+)$")
+        continue()
+      endif()
+      set(demName "${CMAKE_MATCH_1}")
+      if(demName STREQUAL entry OR demName MATCHES "^${entry}\\(")
+        list(GET rawLines ${index} rawLine)
+        if(rawLine MATCHES "^[0-9a-fA-F]+ [A-Za-z] (.+)$")
+          set(${resultVar} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+          return()
+        endif()
+      endif()
+    endforeach()
+  endif()
+
+  message(FATAL_ERROR "${object} defines no entry ${entry}")
+endfunction()
+
+
+# Links objects into one image with the roots kept: each root is an entry symbol that the linker keeps (-u), so the code it reaches
+# stays in the image. The objects are the arguments after the roots; flags are the compile flags of the CPU and the optimisation. Sets
+# resultVar to "text ram" of the image, or fails the script when the link fails.
+function(vhalSizeLinkRoots resultVar name flags roots)
+  set(image "${VHAL_WORK_DIR}/${name}.elf")
+
+  set(rootFlags "")
+  foreach(root IN LISTS roots)
+    list(APPEND rootFlags "-Wl,-u,${root}")
+  endforeach()
+
+  execute_process(
+    COMMAND "${VHAL_ARM_CXX}" ${flags} ${rootFlags} ${ARGN} -o "${image}" ${vhalSizeLinkFlags}
+    RESULT_VARIABLE linkResult
+    ERROR_VARIABLE linkErr
+    OUTPUT_QUIET)
+  if(NOT linkResult EQUAL 0)
+    message("${linkErr}")
+    message(FATAL_ERROR "LINK FAILED: ${name}")
+  endif()
+
+  vhalSizeImage(measured "${image}")
+  set(${resultVar} "${measured}" PARENT_SCOPE)
+endfunction()
+
+
 # Reads the text and the RAM (data plus bss) of a linked image with the size tool. Sets resultVar to "text ram". A failure of the size
-# tool stops the script, because a missing reading would make the table wrong.
+# tool stops the script, because a missing reading would make the table wrong. The forbidden symbols of the test are checked first.
 function(vhalSizeImage resultVar image)
+  vhalSizeCheckForbidden("${image}")
+
   execute_process(
     COMMAND "${VHAL_ARM_SIZE}" --format=berkeley "${image}"
     RESULT_VARIABLE sizeResult

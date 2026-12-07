@@ -26,7 +26,7 @@ endif()
 file(MAKE_DIRECTORY "${VHAL_WORK_DIR}")
 
 vhalSizeFloatFlags(atFloatFlags cortex-m4)
-set(atTargetFlags -std=gnu++23 -fno-rtti -fno-exceptions -Os -mcpu=cortex-m4 -mthumb ${atFloatFlags} -Wall -Wextra -Werror)
+set(atTargetFlags -std=gnu++23 -fno-rtti -fno-exceptions -Os -mcpu=cortex-m4 -mthumb ${atFloatFlags} -Wall -Wextra -Werror -DVHAL_SIZE_IMAGE)
 set(atFailures 0)
 
 foreach(name IN ITEMS SizeServer SizeClient)
@@ -52,3 +52,20 @@ if(NOT sizeResult EQUAL 0)
   message(FATAL_ERROR "SIZE FAILED: ${VHAL_ARM_SIZE}")
 endif()
 message("${sizeOut}")
+
+# The images: each object is linked with its entry point kept, so the code the entry reaches is in the image. The test's forbidden
+# symbols are checked on each image.
+atCompileObject(mainResult "${VHAL_ARM_CXX}" "${vhalSizeDir}/SizeMain.cpp" "${VHAL_WORK_DIR}/SizeMain.o" ${atTargetFlags} ${atIncludeFlags})
+if(NOT mainResult STREQUAL "ok")
+  message(FATAL_ERROR "SIZE MAIN FAILED")
+endif()
+
+set(atLinkFlags -Os -mcpu=cortex-m4 -mthumb ${atFloatFlags})
+foreach(pair IN ITEMS "SizeServer|SizeServerSession" "SizeClient|SizeClientSession")
+  string(REPLACE "|" ";" pairParts "${pair}")
+  list(GET pairParts 0 name)
+  list(GET pairParts 1 entry)
+  vhalSizeEntrySymbol(entrySymbol "${VHAL_WORK_DIR}/${name}.o" "${entry}")
+  vhalSizeLinkRoots(imageSize "${name}" "${atLinkFlags}" "${entrySymbol}" "${VHAL_WORK_DIR}/SizeMain.o" "${VHAL_WORK_DIR}/${name}.o")
+  message("image ${name}: text and RAM ${imageSize}")
+endforeach()
