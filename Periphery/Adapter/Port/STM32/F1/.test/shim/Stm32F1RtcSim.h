@@ -61,15 +61,35 @@ struct SimCounterLow {
 };
 
 
+// The write-only registers (RM0008 18.4.3 for PRLH and PRLL, 18.4.6 for ALRH and ALRL). A write stores the value. A read does not return
+// the written value, the manual does not say what it returns, so the model returns 0 and counts the read as a violation. A port that
+// reads one of them is therefore caught by the tests.
+inline uint32 simWriteOnlyReadViolations = 0;
+
+struct SimWriteOnlyRegister {
+	uint32 stored = 0;
+
+	SimWriteOnlyRegister& operator=(uint32 value) {
+		stored = value;
+		return *this;
+	}
+
+	operator uint32() const {
+		simWriteOnlyReadViolations++;
+		return 0;
+	}
+};
+
+
 struct RTC_TypeDef {
 	uint32 CRH = 0;
 	uint32 CRL = RTC_CRL_RTOFF;
-	uint32 PRLH = 0;
-	uint32 PRLL = 0;
+	SimWriteOnlyRegister PRLH;
+	SimWriteOnlyRegister PRLL;
 	SimCounterHigh CNTH;
 	SimCounterLow CNTL;
-	uint32 ALRH = 0;
-	uint32 ALRL = 0;
+	SimWriteOnlyRegister ALRH;
+	SimWriteOnlyRegister ALRL;
 };
 
 

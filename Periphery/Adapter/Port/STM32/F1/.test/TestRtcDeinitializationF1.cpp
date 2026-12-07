@@ -107,10 +107,10 @@ void TestDeinitializationDisarmsAlarmOnly() {
 	ArmAdapter(rtc);
 
 	uint32 counterBefore = simCounter;
-	uint32 prescalerHighBefore = simRtc.PRLH;
-	uint32 prescalerLowBefore = simRtc.PRLL;
-	uint32 alarmHighBefore = simRtc.ALRH;
-	uint32 alarmLowBefore = simRtc.ALRL;
+	uint32 prescalerHighBefore = simRtc.PRLH.stored;
+	uint32 prescalerLowBefore = simRtc.PRLL.stored;
+	uint32 alarmHighBefore = simRtc.ALRH.stored;
+	uint32 alarmLowBefore = simRtc.ALRL.stored;
 	uint32 backupBefore[43] = {};
 	for (uint8 entry = 0; entry < 43; ++entry) {
 		backupBefore[entry] = simDr[entry];
@@ -122,10 +122,10 @@ void TestDeinitializationDisarmsAlarmOnly() {
 	EXPECT((simRtc.CRH & RTC_CRH_ALRIE) == 0);
 	EXPECT((simRtc.CRL & RTC_CRL_ALRF) == 0);
 	EXPECT_EQ(simCounter, counterBefore);
-	EXPECT_EQ(simRtc.PRLH, prescalerHighBefore);
-	EXPECT_EQ(simRtc.PRLL, prescalerLowBefore);
-	EXPECT_EQ(simRtc.ALRH, alarmHighBefore);
-	EXPECT_EQ(simRtc.ALRL, alarmLowBefore);
+	EXPECT_EQ(simRtc.PRLH.stored, prescalerHighBefore);
+	EXPECT_EQ(simRtc.PRLL.stored, prescalerLowBefore);
+	EXPECT_EQ(simRtc.ALRH.stored, alarmHighBefore);
+	EXPECT_EQ(simRtc.ALRL.stored, alarmLowBefore);
 	EXPECT(simRcc.BDCR == clockBefore);
 	for (uint8 entry = 0; entry < 43; ++entry) {
 		EXPECT_EQ(simDr[entry], backupBefore[entry]);
@@ -256,7 +256,7 @@ void TestSetParametersRestoresOperations() {
 	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
 
 	EXPECT(rtc.SetParameters(Rtc::Parameters{}) == ResultStatus::ok);
-	EXPECT_EQ(simRtc.PRLL, 32767);
+	EXPECT_EQ(simRtc.PRLL.stored, 32767);
 	EXPECT(rtc.SetDateTime(MakeDate(2024, 5, 17, 10, 20, 30)) == ResultStatus::ok);
 	EXPECT(rtc.SetAlarm(0, MakeAlarm(MakeDate(2024, 5, 17, 10, 21, 0))) == ResultStatus::ok);
 	EXPECT(rtc.WriteBackupRegister(0, 7U) == ResultStatus::ok);

@@ -44,6 +44,7 @@ void ResetWithClock() {
 	simBackupViolations = 0;
 	simRtcWrites = 0;
 	simRtcConfigEntries = 0;
+	simWriteOnlyReadViolations = 0;
 	simBackupWrites = 0;
 
 	for (uint32& entry : simDr) {
@@ -108,8 +109,8 @@ void TestInitializationSetsPrescalerInConfigurationMode() {
 
 	Rtc::Parameters parameters;
 	EXPECT(rtc.SetParameters(parameters) == ResultStatus::ok);
-	EXPECT(simRtc.PRLH == 0);
-	EXPECT(simRtc.PRLL == 32767);
+	EXPECT(simRtc.PRLH.stored == 0);
+	EXPECT(simRtc.PRLL.stored == 32767);
 	EXPECT(simConfigViolations == 0);
 	EXPECT(simBackupViolations == 0);
 	EXPECT((simRtc.CRL & RTC_CRL_CNF) == 0);
@@ -128,6 +129,47 @@ void TestInitializationSetsPrescalerInConfigurationMode() {
 }
 
 
+// No path reads the write-only prescaler or alarm registers: the calls that touch them are all made, and none of them reads one.
+void TestNoPathReadsWriteOnlyPrescalerOrAlarmRegisters() {
+	ResetWithClock();
+	Rtc rtc(RTC, 32768);
+	EXPECT(rtc.SetParameters(Rtc::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetDateTime(MakeDate(2024, 3, 15, 10, 20, 30)) == ResultStatus::ok);
+	simDivider = 16383;
+	EXPECT(rtc.GetDateTime().IsOk());
+
+	Alarm alarm;
+	alarm.time = MakeDate(2024, 3, 15, 10, 20, 30);
+	EXPECT(rtc.SetAlarm(0, alarm) == ResultStatus::ok);
+	EXPECT(rtc.DisableAlarm(0) == ResultStatus::ok);
+	EXPECT(rtc.SetAlarm(0, alarm) == ResultStatus::ok);
+	EXPECT(rtc.Deinitialization() == ResultStatus::ok);
+	EXPECT(rtc.SetParameters(Rtc::Parameters{}) == ResultStatus::ok);
+	EXPECT(simWriteOnlyReadViolations == 0);
+}
+
+
+// The subsecond part is the divider measured against the prescaler the port wrote. With a 32000 Hz clock the prescaler is 31999, so
+// a divider of 16000 is 15999 ticks into the second: 15999 * 1000000 / 32000 = 499968 microseconds.
+void TestSubSecondComesFromThePrescalerWritten() {
+	ResetWithClock();
+	Rtc rtc(RTC, 32768);
+	EXPECT(rtc.SetParameters(Rtc::Parameters{}) == ResultStatus::ok);
+	EXPECT(rtc.SetDateTime(MakeDate(2024, 3, 15, 10, 20, 30)) == ResultStatus::ok);
+
+	Rtc other(RTC, 32000);
+	EXPECT(other.SetParameters(Rtc::Parameters{}) == ResultStatus::ok);
+	simDivider = 16000;
+	Result<DateTime> read = other.GetDateTime();
+	EXPECT(read.IsOk());
+	if (read.IsOk()) {
+		EXPECT(read.Value().microseconds == 499968U);
+	}
+
+	EXPECT(simWriteOnlyReadViolations == 0);
+}
+
+
 // A clock with another input frequency needs its prescaler written, so configuration mode is entered once for it.
 void TestChangedClockFrequencyWritesPrescalerOnce() {
 	ResetWithClock();
@@ -139,7 +181,7 @@ void TestChangedClockFrequencyWritesPrescalerOnce() {
 	Rtc other(RTC, 32000);
 	EXPECT(other.SetParameters(parameters) == ResultStatus::ok);
 	EXPECT(simRtcConfigEntries == entriesBefore + 1);
-	EXPECT(simRtc.PRLL == 31999);
+	EXPECT(simRtc.PRLL.stored == 31999);
 	EXPECT(simConfigViolations == 0);
 }
 
@@ -282,7 +324,7 @@ void TestAlarmExactMatchFiresOnce() {
 	EXPECT(rtc.SetAlarm(0, alarm) == ResultStatus::ok);
 
 	// 763813230 seconds, the same counter as 2024-03-15 10:20:30.
-	EXPECT(((simRtc.ALRH << 16) | simRtc.ALRL) == 763813230U);
+	EXPECT(((simRtc.ALRH.stored << 16) | simRtc.ALRL.stored) == 763813230U);
 	EXPECT((simRtc.CRH & RTC_CRH_ALRIE) != 0);
 
 	EXPECT(rtc.SetAlarm(1, alarm) == ResultStatus::outOfRange);
@@ -420,6 +462,8 @@ int main() {
 	TestBackupWriteNeedsThePwrClock();
 	TestBackupAccessIsRestored();
 	TestChangedClockFrequencyWritesPrescalerOnce();
+	TestNoPathReadsWriteOnlyPrescalerOrAlarmRegisters();
+	TestSubSecondComesFromThePrescalerWritten();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestRtcAdapterF1: %d check(s) failed\n", failureCount);
