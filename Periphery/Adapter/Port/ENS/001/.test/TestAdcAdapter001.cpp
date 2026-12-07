@@ -125,14 +125,21 @@ void TestHooksRunInOrder() {
 	ADCAdapter001 adc(&simAdc, 0);
 	VHAL_CHECK(adc.SetParameters({}) == ResultStatus::ok);
 	simAdc.ADC_CTRL = (1 << 0);
-	int step = 0;
-	int beforeStep = 0;
-	int afterStep = 0;
-	uint32 controlAtAfter = 1;
-	adc.beforePeripheryDeinitialization = [&]() -> ResultStatus { beforeStep = ++step; return ResultStatus::ok; };
-	adc.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		afterStep = ++step;
-		controlAtAfter = simAdc.ADC_CTRL & (1 << 0);
+	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
+	struct HookTrail {
+		int step = 0;
+		int beforeStep = 0;
+		int afterStep = 0;
+		uint32 controlAtAfter = 1;
+	};
+	HookTrail trail;
+	int& beforeStep = trail.beforeStep;
+	int& afterStep = trail.afterStep;
+	uint32& controlAtAfter = trail.controlAtAfter;
+	adc.beforePeripheryDeinitialization = [&trail]() -> ResultStatus { trail.beforeStep = ++trail.step; return ResultStatus::ok; };
+	adc.afterPeripheryDeinitialization = [&trail]() -> ResultStatus {
+		trail.afterStep = ++trail.step;
+		trail.controlAtAfter = simAdc.ADC_CTRL & (1 << 0);
 		return ResultStatus::ok;
 	};
 

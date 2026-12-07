@@ -180,11 +180,17 @@ void TestHookOrderAndFailingHooks() {
 		resetCallsAtBefore = simTimDeInitCalls.size();
 		return ResultStatus::ok;
 	};
-	std::size_t resetCallsAtAfter = 99;
-	IAdapter::PeripheryState stateAtAfter = IAdapter::PeripheryState::notInitialized;
-	timer.afterPeripheryDeinitialization = [&resetCallsAtAfter, &stateAtAfter, &timer] () -> ResultStatus {
-		resetCallsAtAfter = simTimDeInitCalls.size();
-		stateAtAfter = timer.State();
+	// The after hook writes two values into one struct, which its lambda captures with the timer: two pointers, which a Callback::Function holds.
+	struct AfterHookValues {
+		std::size_t resetCalls = 99;
+		IAdapter::PeripheryState state = IAdapter::PeripheryState::notInitialized;
+	};
+	AfterHookValues values;
+	std::size_t& resetCallsAtAfter = values.resetCalls;
+	IAdapter::PeripheryState& stateAtAfter = values.state;
+	timer.afterPeripheryDeinitialization = [&values, &timer] () -> ResultStatus {
+		values.resetCalls = simTimDeInitCalls.size();
+		values.state = timer.State();
 		return ResultStatus::ok;
 	};
 	EXPECT(timer.Deinitialization() == ResultStatus::ok);

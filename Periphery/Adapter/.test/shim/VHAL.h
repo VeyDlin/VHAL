@@ -14,7 +14,7 @@
 
 inline volatile uint32 System::tickLow = 0;
 
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
 // The 64-bit clock reads the same fake tick. The millisecond clock of a port is the tick times one, so the shim does the same.

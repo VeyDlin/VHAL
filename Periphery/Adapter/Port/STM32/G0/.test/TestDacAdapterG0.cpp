@@ -115,15 +115,21 @@ void TestHooksRunAroundTheChannelOff() {
 	DacProbe channel(1);
 	StartChannel(channel);
 	bool enabledSeenByBeforeHook = false;
-	bool enabledSeenByAfterHook = true;
-	bool deinitializedSeenByAfterHook = false;
+	// The after hook writes two flags into one struct, and its lambda captures that struct and the channel: two pointers, which a Callback::Function holds.
+	struct AfterHookFlags {
+		bool enabled = true;
+		bool deinitialized = false;
+	};
+	AfterHookFlags afterFlags;
+	bool& enabledSeenByAfterHook = afterFlags.enabled;
+	bool& deinitializedSeenByAfterHook = afterFlags.deinitialized;
 	channel.beforePeripheryDeinitialization = [&]() -> ResultStatus {
 		enabledSeenByBeforeHook = (simDac1.CR & DAC_CR_EN1) != 0;
 		return ResultStatus::ok;
 	};
-	channel.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		enabledSeenByAfterHook = (simDac1.CR & DAC_CR_EN1) != 0;
-		deinitializedSeenByAfterHook = channel.State() == IAdapter::PeripheryState::deinitialized;
+	channel.afterPeripheryDeinitialization = [&afterFlags, &channel]() -> ResultStatus {
+		afterFlags.enabled = (simDac1.CR & DAC_CR_EN1) != 0;
+		afterFlags.deinitialized = channel.State() == IAdapter::PeripheryState::deinitialized;
 		return ResultStatus::ok;
 	};
 

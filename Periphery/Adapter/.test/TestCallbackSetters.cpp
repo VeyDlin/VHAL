@@ -17,11 +17,13 @@
 #include <Adapter/Port/ESP32/Adapter/GPTimerAdapter.h>
 #include <Adapter/Port/ESP32/Adapter/LEDCAdapter.h>
 #include <cstdio>
+#include <type_traits>
+#include <utility>
 
 // Host tests for the Set-setters of the callback fields. A section is counted by the shim: simCriticalDepth is the number of
-// open sections, and simCriticalHook runs at each enter and leave. The tests check three rules: the field is written inside
-// the section, the old callable is destroyed after the section is left, and a setter nests inside a section that is already
-// open. A delegate setter is plain assignment inside the section.
+// open sections, and simCriticalHook runs at each enter and leave. The tests check two rules: the field is written inside the
+// section, and a setter nests inside a section that is already open. A delegate setter is plain assignment inside the section.
+// A callback field is a Callback::Function, which is trivially destructible, so no old callable is destroyed in a section.
 
 
 namespace {
@@ -300,39 +302,78 @@ void TestFieldChangesInsideSection() {
 }
 
 
-// The old callable is destroyed once, after the section is left, so its destructor sees depth 0.
-void TestOldCallableDestroyedAfterLeave() {
-	int destroyCount = 0;
-	int depthAtDestroy = -1;
-	FakeDMA dma;
+// The runtime destruction check is gone: a Callback::Function is trivially destructible, so a setter replaces the field with one
+// plain copy inside the section and destroys nothing. A callable with a destructor is refused at compile time by the Function
+// (its Store static_asserts), so a DestroyProbe can no longer be stored. The checks below pin the field types the setters use.
+static_assert(!std::is_trivially_destructible_v<DestroyProbe>, "DestroyProbe has a destructor, so a Callback::Function refuses it");
 
-	dma.SetOnTransferComplete(DestroyProbe(&destroyCount, &depthAtDestroy));
-	SETTER_EQ(destroyCount, 0);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<ADCAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<ADCAdapter<int>&>().onError)>);
 
-	int lastId = 0;
-	dma.SetOnTransferComplete(Recorder{ 4, &lastId });
-	SETTER_EQ(destroyCount, 1);
-	SETTER_EQ(depthAtDestroy, 0);
-}
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onReceive)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onTransmitComplete)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onBusStateChanged)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<CANAdapter<int>&>().onError)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<COMPAdapter<int>&>().onInterrupt)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DACAdapter<int>&>().onError)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DMAAdapter<int>&>().onTransferComplete)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DMAAdapter<int>&>().onHalfTransfer)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<DMAAdapter<int>&>().onError)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<GPIOAdapter<>&>().onInterrupt)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveRead)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveWrite)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveEndTransfer)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onError)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onComplete)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveAddressMatch)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2CAdapter<int>&>().onSlaveStop)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2SAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<I2SAdapter<int>&>().onError)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<PowerAdapter<int>&>().onVoltageChange)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<RTCAdapter<int>&>().onAlarm)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<RTCAdapter<int>&>().onWakeup)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<SPIAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<SPIAdapter<int>&>().onError)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onInputCaptureEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onOutputCompareEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onUpdateEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onBreakInputEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onBreak2InputEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onTriggerDetectionEvent)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<TIMAdapter<int>&>().onCommutationEvent)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<UARTAdapter<int>&>().onInterrupt)>);
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<UARTAdapter<int>&>().onError)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<WaveGeneratorAdapter<int>&>().onInterrupt)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<GPTimerAdapter&>().onAlarm)>);
+
+static_assert(std::is_trivially_destructible_v<decltype(std::declval<LEDCAdapter&>().onFadeEnd)>);
 
 
-// A setter called while the caller's section is open nests: the depth comes back to the caller's level, and the old callable
-// is destroyed at that level, because the outer section is still open.
+// A setter called while the caller's section is open nests: the depth comes back to the caller's level.
 void TestNestedInsideOpenSection() {
-	int destroyCount = 0;
-	int depthAtDestroy = -1;
-	FakeDMA dma;
-	dma.SetOnTransferComplete(DestroyProbe(&destroyCount, &depthAtDestroy));
-
 	int lastId = 0;
+	FakeDMA dma;
+	dma.SetOnTransferComplete(Recorder{ 3, &lastId });
+
 	uint32 entersBefore = simCriticalEnters;
 	System::CriticalSection(true);
 	dma.SetOnTransferComplete(Recorder{ 5, &lastId });
 
 	SETTER_EQ(simCriticalDepth, 1);
 	SETTER_EQ(simCriticalEnters - entersBefore, 2);
-	SETTER_EQ(destroyCount, 1);
-	SETTER_EQ(depthAtDestroy, 1);
 
 	dma.onTransferComplete();
 	SETTER_EQ(lastId, 5);
@@ -342,17 +383,14 @@ void TestNestedInsideOpenSection() {
 }
 
 
-// A setter with a null callable clears the field. The old callable is still destroyed after the section.
+// A setter with a null callable clears the field.
 void TestSetterWithEmptyCallable() {
-	int destroyCount = 0;
-	int depthAtDestroy = -1;
+	int lastId = 0;
 	FakeDMA dma;
-	dma.SetOnError(std::function<void()>(DestroyProbe(&destroyCount, &depthAtDestroy)));
+	dma.SetOnError(Recorder{ 6, &lastId });
 
 	dma.SetOnError(nullptr);
 	SETTER_TRUE(!dma.onError);
-	SETTER_EQ(destroyCount, 1);
-	SETTER_EQ(depthAtDestroy, 0);
 }
 
 
@@ -405,7 +443,6 @@ void TestDelegateSetter() {
 int main() {
 	InstantiateEverySetter();
 	TestFieldChangesInsideSection();
-	TestOldCallableDestroyedAfterLeave();
 	TestNestedInsideOpenSection();
 	TestSetterWithEmptyCallable();
 	TestDelegateSetter();

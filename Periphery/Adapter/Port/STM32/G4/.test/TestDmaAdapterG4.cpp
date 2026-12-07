@@ -163,19 +163,26 @@ void TestHookOrderAndFailingAfterHookKeepsState() {
 	ResetSimulation();
 	DmaStateProbe dma(DMA1, 3);
 	StartRun(dma);
-	int hookSteps = 0;
-	size_t resetCallsBeforeAfterHook = 0;
-	IAdapter::PeripheryState stateInAfterHook = IAdapter::PeripheryState::notInitialized;
-	dma.beforePeripheryDeinitialization = [&hookSteps] () -> ResultStatus {
-		EXPECT_EQ(hookSteps, 0);
-		hookSteps = 1;
+	// The hooks write into one trail, which the lambdas capture by reference: a Callback::Function holds two pointers' worth of state.
+	struct HookTrail {
+		int hookSteps = 0;
+		size_t resetCallsBeforeAfterHook = 0;
+		IAdapter::PeripheryState stateInAfterHook = IAdapter::PeripheryState::notInitialized;
+	};
+	HookTrail trail;
+	int& hookSteps = trail.hookSteps;
+	size_t& resetCallsBeforeAfterHook = trail.resetCallsBeforeAfterHook;
+	IAdapter::PeripheryState& stateInAfterHook = trail.stateInAfterHook;
+	dma.beforePeripheryDeinitialization = [&trail] () -> ResultStatus {
+		EXPECT_EQ(trail.hookSteps, 0);
+		trail.hookSteps = 1;
 		return ResultStatus::ok;
 	};
-	dma.afterPeripheryDeinitialization = [&hookSteps, &resetCallsBeforeAfterHook, &stateInAfterHook, &dma] () -> ResultStatus {
-		EXPECT_EQ(hookSteps, 1);
-		hookSteps = 2;
-		resetCallsBeforeAfterHook = simDeInitCalls.size();
-		stateInAfterHook = dma.State();
+	dma.afterPeripheryDeinitialization = [&trail, &dma] () -> ResultStatus {
+		EXPECT_EQ(trail.hookSteps, 1);
+		trail.hookSteps = 2;
+		trail.resetCallsBeforeAfterHook = simDeInitCalls.size();
+		trail.stateInAfterHook = dma.State();
 		return ResultStatus::error;
 	};
 

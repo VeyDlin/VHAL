@@ -191,15 +191,21 @@ void TestHooksRunAroundTheCall() {
 	RtcProbe rtc(RTC, 32768);
 	StartRtc(rtc);
 	bool alarmSeenByBeforeHook = false;
-	bool alarmSeenByAfterHook = true;
-	bool deinitializedSeenByAfterHook = false;
+	// The after hook writes two flags into one struct, and its lambda captures that struct and the adapter: two pointers, which a Callback::Function holds.
+	struct AfterHookFlags {
+		bool alarm = true;
+		bool deinitialized = false;
+	};
+	AfterHookFlags afterFlags;
+	bool& alarmSeenByAfterHook = afterFlags.alarm;
+	bool& deinitializedSeenByAfterHook = afterFlags.deinitialized;
 	rtc.beforePeripheryDeinitialization = [&]() -> ResultStatus {
 		alarmSeenByBeforeHook = (simRtc.CR & RTC_CR_ALRAE) != 0;
 		return ResultStatus::ok;
 	};
-	rtc.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		alarmSeenByAfterHook = (simRtc.CR & RTC_CR_ALRAE) != 0;
-		deinitializedSeenByAfterHook = rtc.State() == IAdapter::PeripheryState::deinitialized;
+	rtc.afterPeripheryDeinitialization = [&afterFlags, &rtc]() -> ResultStatus {
+		afterFlags.alarm = (simRtc.CR & RTC_CR_ALRAE) != 0;
+		afterFlags.deinitialized = rtc.State() == IAdapter::PeripheryState::deinitialized;
 		return ResultStatus::ok;
 	};
 

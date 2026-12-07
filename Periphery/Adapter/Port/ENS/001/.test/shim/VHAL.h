@@ -16,7 +16,7 @@ inline uint64 simTickCounter = 0;
 
 inline volatile uint32 System::tickLow = 0;
 
-inline std::function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
+inline Callback::Function<bool(uint32 delay)> System::rtosDelayMsHandle = nullptr;
 
 
 inline uint64 System::GetTick() {

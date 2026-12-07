@@ -137,15 +137,21 @@ void TestHooksRunAroundTheCall() {
 	RngProbe rng(RNG);
 	StartGenerator(rng);
 	bool runningSeenByBeforeHook = false;
-	bool runningSeenByAfterHook = true;
-	bool deinitializedSeenByAfterHook = false;
+	// The after hook writes two flags into one struct, and its lambda captures that struct and the generator: two pointers, which a Callback::Function holds.
+	struct AfterHookFlags {
+		bool running = true;
+		bool deinitialized = false;
+	};
+	AfterHookFlags afterFlags;
+	bool& runningSeenByAfterHook = afterFlags.running;
+	bool& deinitializedSeenByAfterHook = afterFlags.deinitialized;
 	rng.beforePeripheryDeinitialization = [&]() -> ResultStatus {
 		runningSeenByBeforeHook = (simRng.CR & RNG_CR_RNGEN) != 0;
 		return ResultStatus::ok;
 	};
-	rng.afterPeripheryDeinitialization = [&]() -> ResultStatus {
-		runningSeenByAfterHook = (simRng.CR & RNG_CR_RNGEN) != 0;
-		deinitializedSeenByAfterHook = rng.State() == IAdapter::PeripheryState::deinitialized;
+	rng.afterPeripheryDeinitialization = [&afterFlags, &rng]() -> ResultStatus {
+		afterFlags.running = (simRng.CR & RNG_CR_RNGEN) != 0;
+		afterFlags.deinitialized = rng.State() == IAdapter::PeripheryState::deinitialized;
 		return ResultStatus::ok;
 	};
 
