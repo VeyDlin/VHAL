@@ -1,3 +1,4 @@
+#include "SfdpFixtures.h"
 #include "SimSpiNor.h"
 #include <cstdio>
 #include <vector>
@@ -602,6 +603,47 @@ void TestSectorProtectBottomAndChipErase() {
 }
 
 
+// Rule 9: 5Ah takes a 3-byte address and one dummy byte (eight clocks), then gives the SFDP bytes from the address, FFh past their end.
+// The dummy byte is not data: a read that omits it gets FFh from the first byte, so the read checks the clocks as well. A part with
+// no SFDP answers FFh to every byte. The bytes are the S25FL128L's (SfdpFixtures.h).
+void TestSfdpReadBytes() {
+	SimSpiNor chip(S25Fl128lFixture(S25Fl128lSfdpSpace()));
+
+	std::vector<uint8> header = ReadWindow(chip, std::vector<uint8>{ 0x5A, 0x00, 0x00, 0x00, 0xFF }, 8);
+	SIM_EQ(header[0], 0x53);
+	SIM_EQ(header[1], 0x46);
+	SIM_EQ(header[2], 0x44);
+	SIM_EQ(header[3], 0x50);
+	SIM_EQ(header[4], 0x06);
+	SIM_EQ(header[5], 0x01);
+	SIM_EQ(header[6], 0x01);
+	SIM_EQ(header[7], 0xFF);
+
+	std::vector<uint8> basic = ReadWindow(chip, std::vector<uint8>{ 0x5A, 0x00, 0x03, 0x00, 0xFF }, 4);
+	SIM_EQ(basic[0], 0xE5);
+	SIM_EQ(basic[1], 0x20);
+	SIM_EQ(basic[2], 0xFB);
+	SIM_EQ(basic[3], 0xFF);
+
+	std::vector<uint8> end = ReadWindow(chip, std::vector<uint8>{ 0x5A, 0x00, 0x03, 0x3C, 0xFF }, 6);
+	SIM_EQ(end[0], 0xE8);
+	SIM_EQ(end[1], 0x50);
+	SIM_EQ(end[2], 0xF8);
+	SIM_EQ(end[3], 0xA1);
+	SIM_EQ(end[4], 0xFF);
+	SIM_EQ(end[5], 0xFF);
+
+	std::vector<uint8> noDummy = ReadWindow(chip, std::vector<uint8>{ 0x5A, 0x00, 0x00, 0x00 }, 1);
+	SIM_EQ(noDummy[0], 0xFF);
+
+	SIM_EQ(chip.Counters().sfdpReads, 4);
+	SIM_EQ(chip.Counters().unknownCommands, 0);
+
+	SimSpiNor blank(Chip(1024 * 1024, SimNorTiming::Typical()));
+	std::vector<uint8> none = ReadWindow(blank, std::vector<uint8>{ 0x5A, 0x00, 0x00, 0x00, 0xFF }, 2);
+	SIM_EQ(none[0], 0xFF);
+	SIM_EQ(none[1], 0xFF);
+}
 } // namespace
 
 
@@ -633,6 +675,7 @@ int main() {
 	TestChipEraseOneDie();
 	TestBlockProtectTop();
 	TestSectorProtectBottomAndChipErase();
+	TestSfdpReadBytes();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestSimSpiNor: %d check(s) failed\n", failureCount);

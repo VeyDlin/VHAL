@@ -169,6 +169,7 @@ public:
 		}
 
 		if (config.part != nullptr && IdMatches(*config.part, id)) {
+			identity.sfdpPresent = config.part->sfdp;
 			return ResultStatus::ok;
 		}
 

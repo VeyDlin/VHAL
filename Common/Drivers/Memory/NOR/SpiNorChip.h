@@ -9,6 +9,7 @@
 struct SpiNorChip {
 	std::array<uint8, 3> jedecId{};     // Manufacturer, memory type and capacity code (9Fh).
 	std::array<uint8, 3> alternateJedecId{}; // The second 9Fh answer of the same part, for its other ordering option. Zeros when there is none.
+	bool sfdp = false;                  // True when SpiNorSfdp::Discover built the chip from the part's SFDP table. Identify reports it.
 	uint64 capacity = 0;                // Bytes in the array.
 	uint32 dieCount = 1;                // Equal dies in the array. A stacked part selects its die with C2h.
 	uint32 pageBytes = 256;             // Program unit: a program never crosses it.

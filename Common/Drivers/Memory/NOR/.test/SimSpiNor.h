@@ -10,8 +10,8 @@
 // A host model of a serial NOR chip, on the window interface of the SPI fake: Continuous(true) opens a chip-select window,
 // WriteArray and ReadArray move bytes in it, and Continuous(false) closes it. The model parses the bytes as the chip does, and it
 // enforces the rules of the design (section 8.1). A breach is counted and has no effect on the array, so a test asserts that the
-// driver caused none. Busy times run on the simulated clock (VhalSim). The JEDEC ID is a fixture; the SFDP register is not
-// modeled, because its bytes are not yet sourced (rule 9).
+// driver caused none. Busy times run on the simulated clock (VhalSim). The JEDEC ID is a fixture. The SFDP space (5Ah, rule 9) is
+// the fixture's sfdp bytes: a 3-byte address, one dummy byte (eight clocks), then the bytes from the address, FFh past their end.
 //
 // A stacked part (dieCount above 1) has equal dies. The active die is the one the last C2h selected (die 0 after power-up and
 // after a reset); a command's address is inside the active die, and the array holds each die in order. A breach of the die
@@ -55,7 +55,8 @@ struct SimNorTiming {
 };
 
 
-// What a fixture is: the capacity, the number of dies, the JEDEC ID bytes (9Fh), the device ID (ABh), and the timing.
+// What a fixture is: the capacity, the number of dies, the JEDEC ID bytes (9Fh), the device ID (ABh), the timing, and the SFDP space
+// (5Ah) from address 0. An empty sfdp is a part with no SFDP: every byte reads FFh.
 struct SimNorFixture {
 	uint32 capacity = 0;
 	uint32 dieCount = 1;
@@ -64,6 +65,7 @@ struct SimNorFixture {
 	std::array<uint8, 3> jedecId{};
 	uint8 deviceId = 0;
 	SimNorTiming timing{};
+	std::vector<uint8> sfdp;
 };
 
 
@@ -94,6 +96,7 @@ struct SimNorCounters {
 	uint32 writeStatusWrites = 0;
 	uint32 beginWriteBytes = 0;
 	uint32 waitWriteBytes = 0;
+	uint32 sfdpReads = 0;
 };
 
 
@@ -112,7 +115,8 @@ private:
 		SectorErase,
 		Block32Erase,
 		Block64Erase,
-		ChipErase
+		ChipErase,
+		Sfdp
 	};
 
 	static constexpr uint32 sixteenMb = 16u * 1024u * 1024u;
@@ -440,6 +444,10 @@ private:
 				counters.modeCommands++;
 				break;
 
+			case 0x5A:
+				StartSfdp();
+				break;
+
 			case 0x03:
 				StartAddressed(Kind::Read, 0, 3);
 				break;
@@ -548,6 +556,16 @@ private:
 	}
 
 
+	// RSFDP (5Ah): a 3-byte address, then one dummy byte (eight clocks, sent as FFh by the bus). The SFDP space is not a die, so the
+	// command takes no C2h and is not an access of the die rule.
+	void StartSfdp() {
+		kind = Kind::Sfdp;
+		addressBytesLeft = 3;
+		commandAddressBytes = 3;
+		dummyBytesLeft = 1;
+	}
+
+
 	static bool IsWriteKind(Kind commandKind) {
 		return commandKind == Kind::Program || commandKind == Kind::SectorErase || commandKind == Kind::Block32Erase ||
 			commandKind == Kind::Block64Erase || commandKind == Kind::ChipErase;
@@ -603,6 +621,12 @@ private:
 	// The address is complete. C2h selects the die. An access takes an address inside the active die: a 3-byte address reaches only
 	// the first 16 MB of a part above that size, and an address past the die is refused and counted.
 	void AddressComplete() {
+		if (kind == Kind::Sfdp) {
+			readColumn = addressValue;
+			counters.sfdpReads++;
+			return;
+		}
+
 		if (kind == Kind::DieSelect) {
 			if (addressValue < fixture.dieCount) {
 				activeDie = addressValue;
@@ -668,6 +692,15 @@ private:
 
 			case Kind::ReleaseId:
 				return fixture.deviceId;
+
+			case Kind::Sfdp: {
+				if (addressBytesLeft > 0 || dummyBytesLeft > 0) {
+					return 0xFF;
+				}
+				uint8 value = readColumn < fixture.sfdp.size() ? fixture.sfdp[readColumn] : static_cast<uint8>(0xFF);
+				readColumn++;
+				return value;
+			}
 
 			case Kind::Read: {
 				if (addressBytesLeft > 0 || dummyBytesLeft > 0) {

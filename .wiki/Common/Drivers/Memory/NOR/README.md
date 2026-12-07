@@ -6,6 +6,7 @@ Headers:
 
 - `#include <Drivers/Memory/NOR/SpiNor.h>`: the driver and its address policies
 - `#include <Drivers/Memory/NOR/SpiNorChip.h>`: the description of a part
+- `#include <Drivers/Memory/NOR/SpiNorSfdp.h>`: `SpiNorSfdp::Discover`, which builds a part from its SFDP table
 - `#include <Drivers/Memory/NOR/IC/W25Q16JV.h>`, `IC/W25Q64JV.h`, `IC/W25Q128JV.h` and `IC/W25M512JW.h`: the parts of this build
 
 ## Naming the part
@@ -45,6 +46,48 @@ A part is a `SpiNorChip`: its ID bytes, its capacity, its die count, and the max
 | `notRecognized` | A part answers, and its ID is not the named part's |
 | `notSupported` | The part is outside the address policy's capacity range |
 | `invalidParameter` | No part is named, or the chip index is not on the bus |
+
+## Discovering a part
+
+A part with an SFDP table (JESD216B) can be built from that table, when its entry is not in the build. `SpiNorSfdp::Discover` reads the 9Fh ID and the table (RSFDP, 5Ah), and fills a `SpiNorChip`: the ID, the capacity, the page size, a 4 KB sector, one die, and `sfdp` set to true. The user names that chip in `Config::part`, as in the section above, and `Identify` then reports `sfdpPresent` as true.
+
+A discovered part has no operation maxima, because the table's erase and program times are not read. Its chip's maxima are 0, so the user sets `Config::busyTimeoutMs`, which bounds each wait. `Discover` does not wait for a busy part: 9Fh is ignored while a program or erase runs, so call it after power-up or once the part is idle.
+
+`Discover` returns:
+
+| Result | Meaning |
+|--------|---------|
+| `ok` | The table is one the driver decodes. The chip is filled |
+| `notExist` | No part answers 9Fh (the ID is all `FF` or all `00`) |
+| `notRecognized` | The table has no SFDP signature, its major revision is not 01h, or it has no basic parameter header |
+| `notSupported` | The table is one the driver does not decode: no uniform 4 KB erase with opcode 20h, a capacity above 16 MiB, DWORD 2 bit 31 set, address bytes other than 01b, or a basic table shorter than 11 DWORDs |
+| `invalidParameter` | The chip index is not on the bus |
+
+A refused table does not touch the chip. The fields come from the Infineon S25FL128L datasheet's table (section 10.1, Table 50 and Table 51), and the 4-byte instruction table and the other encodings are not decoded (issue #135).
+
+```cpp
+#include <Drivers/Bus/FlashBus/SpiFlashBus.h>
+#include <Drivers/Memory/NOR/SpiNor.h>
+#include <Drivers/Memory/NOR/SpiNorChip.h>
+#include <Drivers/Memory/NOR/SpiNorSfdp.h>
+
+// Adapter is the port's SPI adapter, or any class with Continuous, WriteArray and ReadArray. The part is built from its table at
+// power-up, then named and initialized. The chip must outlive the driver, because the driver keeps its address.
+template<typename Adapter>
+ResultStatus StartDiscovered(Adapter& spi, SpiNorChip& chip) {
+	SpiFlashBus<Adapter> bus(spi);
+	ResultStatus status = SpiNorSfdp::Discover(bus, 0, chip);
+	if (status != ResultStatus::ok) {
+		return status;
+	}
+
+	SpiNor<Address3>::Config config;
+	config.part = &chip;
+	config.busyTimeoutMs = 100;
+	SpiNor<Address3> flash(bus, config);
+	return flash.Init();
+}
+```
 
 ## Address policies
 
@@ -133,7 +176,7 @@ ResultStatus ReadSecondDie(SpiNor<Address4>& flash, std::span<uint8> data) {
 ## Limits
 
 - The block protect bits (SEC, TB and BP2 to BP0) are read before each program, erase and chip erase. A program or erase that lies in the protected region returns `accessError` and nothing is sent; a chip erase is refused while any block protect bit is set. The region is the datasheet's table for the default CMP = 0 (the W25Q128JV's table, 7.1.15). `SetProtection` writes status register 1 for a caller that sets the bits; the block adapter does not call it. On a stacked part a set protection bit is `notSupported`, since its protection is per die and is not decoded, and `SetProtection` there is `notSupported` too. A part whose CMP bit is set (`Init` reads status register 2) protects the complement of that table, which the driver does not decode, so its writes are `notSupported` and its reads still work.
-- The driver reads the JEDEC ID (9Fh) only. SFDP (5Ah) is not read, so `Identify` reports `sfdpPresent` as false and `Init` accepts only a named part. An unknown part whose SFDP table would describe it is `notRecognized` until the SFDP register bytes are sourced and read.
+- `Init` accepts only a named part. The SFDP table (5Ah) is read by `SpiNorSfdp::Discover` alone, so `Identify` reports `sfdpPresent` as true only for a chip that `Discover` built, and a part that is not in the build is either named from its table or `notRecognized`.
 - The Winbond JV parts above 16 MiB other than the W25M512JW are not in the table. Each is added with its ID, capacity, die count and maxima read from its datasheet.
 - A serial NOR part above 4 GiB is refused by `Init` (`notSupported`).
 - Every transaction carries `maxClockHz` zero, so each runs at the bus clock. The part table holds no slow-command maximum (the 9Fh, 05h, 35h and 03h limits are not in it), so the driver sets none: a limit is added only once the table names one, with its datasheet citation. The fast read (0Bh) and the writes run at the bus clock.
@@ -144,13 +187,14 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
-| Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
-| `SpiNor<Address3>` on the plain bus | 3284 | 0 | 3488 | 0 |
-| `SpiNor<Address3>` with the 512 B block adapter | 4168 | 4212 | 4480 | 4212 |
-| `SpiNor<Address3>` with the 4096 B block adapter | 4176 | 4212 | 4488 | 4212 |
-| `MscFunction<512>` over the 512 B block adapter | 4176 | 736 | 4444 | 736 |
-| `MscFunction<4096>` over the 4096 B block adapter | 4184 | 4320 | 4444 | 4320 |
-| `SpiNor<Address3>` and `SpiNor<Address4>` | 5056 | 0 | 5168 | 0 |
+| Raw contract only (`IRawFlash`) | 200 | 0 | 292 | 0 |
+| `SpiNor<Address3>` on the plain bus | 3284 | 0 | 3492 | 0 |
+| `SpiNor<Address3>` with the 512 B block adapter | 4176 | 4212 | 4496 | 4212 |
+| `SpiNor<Address3>` with the 4096 B block adapter | 4184 | 4212 | 4504 | 4212 |
+| `MscFunction<512>` over the 512 B block adapter | 4184 | 736 | 4444 | 736 |
+| `MscFunction<4096>` over the 4096 B block adapter | 4192 | 4320 | 4444 | 4320 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 5056 | 0 | 5176 | 0 |
+| `SpiNorSfdp::Discover`, then `SpiNor<Address3>` on the built part | 3940 | 0 | 4116 | 0 |
 | One read through `SpiFlashBus`, over the same read with the adapter's calls | 372 | 0 | 380 | 0 |
 
 The shared read of `IReadableMemory` (`GetCapacity` and `Read(uint32, span)`, in `IRawFlash`) adds 96 bytes of text on Cortex-M0+ and 104 on Cortex-M4 to each `SpiNor<Address3>` program, and 104 and 112 to the `SpiNor<Address4>` row. The cause is the two methods and the 32-bit capacity clamp, which the driver's vtable now references. The RAM columns do not move. The raw contract row does not move either: its probe object is called through a known type, so the compiler most likely devirtualises the calls and the vtable is not linked into that image (not checked in the map file). The plain-bus row was 3648 (M0+) and 3416 (M4) before this change; the table above replaces the earlier figures, which were not re-measured on this branch.
