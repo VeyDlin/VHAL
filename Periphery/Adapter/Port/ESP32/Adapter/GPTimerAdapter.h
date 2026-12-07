@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/IAdapter.h>
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_GPTIMER_ADAPTER
 
@@ -17,7 +18,7 @@ public:
 
 
 public:
-	std::function<void()> onAlarm;
+	Callback::Function<void()> onAlarm;
 
 
 public:
@@ -25,11 +26,9 @@ public:
 
 
 	// Replaces onAlarm while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnAlarm(std::function<void()> handler) {
-		std::function<void()> old;
+	void SetOnAlarm(Callback::Function<void()> handler) {
 		System::CriticalSection(true);
-		old = std::move(onAlarm);
-		onAlarm = std::move(handler);
+		onAlarm = handler;
 		System::CriticalSection(false);
 	}
 

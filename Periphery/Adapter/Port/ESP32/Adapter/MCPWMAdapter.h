@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <Adapter/IAdapter.h>
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_MCPWM_ADAPTER
 
@@ -26,7 +27,7 @@ public:
 
 
 public:
-	std::function<void()> onBrake;
+	Callback::Function<void()> onBrake;
 
 
 public:

@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/WiFiAdapter.h>
+#include <Utilities/Callback/Ref.h>
 #include <cstring>
 
 
@@ -110,7 +111,7 @@ public:
 	}
 
 
-	Result<uint16> Scan(const std::function<void(const AccessPointInfo& info)>& onResult) override {
+	Result<uint16> Scan(Callback::Ref<void(const AccessPointInfo& info)> onResult) override {
 		if (peripheryState == PeripheryState::deinitialized) {
 			return ResultStatus::noInit;
 		}
@@ -134,7 +135,7 @@ public:
 		while (esp_wifi_scan_get_ap_record(&record) == ESP_OK) {
 			count++;
 
-			if (onResult != nullptr) {
+			if (onResult) {
 				AccessPointInfo info = {};
 				std::memcpy(info.ssid, record.ssid, maxSsidLength);
 				std::memcpy(info.bssid.bytes, record.bssid, MacAddress::size);
