@@ -1,5 +1,6 @@
 #pragma once
 #include <Adapter/IAdapter.h>
+#include <Utilities/Callback/Function.h>
 
 #define VHAL_WAVEGENERATOR_ADAPTER
 
@@ -53,18 +54,16 @@ protected:
 
 
 public:
-	std::function<void(InterruptEvent)> onInterrupt;
+	Callback::Function<void(InterruptEvent)> onInterrupt;
 
 	WaveGeneratorAdapter() = default;
 	WaveGeneratorAdapter(HandleType *waveGen) : waveGenHandle(waveGen) {}
 
 
 	// Replaces onInterrupt while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.
-	void SetOnInterrupt(std::function<void(InterruptEvent)> handler) {
-		std::function<void(InterruptEvent)> old;
+	void SetOnInterrupt(Callback::Function<void(InterruptEvent)> handler) {
 		System::CriticalSection(true);
-		old = std::move(onInterrupt);
-		onInterrupt = std::move(handler);
+		onInterrupt = handler;
 		System::CriticalSection(false);
 	}
 
