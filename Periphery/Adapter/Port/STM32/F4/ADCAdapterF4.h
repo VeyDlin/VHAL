@@ -117,9 +117,9 @@ public:
 	}
 
 
+	// The state belongs to the regular read, so a watchdog abort leaves it alone (AbortAll ends the read through AbortRegular).
 	virtual void AbortWatchDog() override {
 		DisableWatchdogUnit();
-		state = ResultStatus::ready;
 	}
 
 
