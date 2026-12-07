@@ -56,8 +56,9 @@ void RunLoop(Control& control, uint32 count) {
 // and the hold event fires once, at the iteration where the temperature reaches 20.
 template<RealType Type>
 void SwitchHeating(const char* name) {
-	const double temps[5] = { 18.0, 19.0, 19.9, 20.0, 20.5 };
-	const double expectedArgs[5] = { 0.0, 1.0, 1.0, 1.0, 0.0 };
+	// Static, so the onUpdateState lambda captures only index and stays within the Function's capacity.
+	static constexpr double temps[5] = { 18.0, 19.0, 19.9, 20.0, 20.5 };
+	static constexpr double expectedArgs[5] = { 0.0, 1.0, 1.0, 1.0, 0.0 };
 
 	SwitchClimateControl<Type> control;
 	control.SetWorkMode(WorkModeOf<Type>::Auto);
@@ -88,8 +89,9 @@ void SwitchHeating(const char* name) {
 // Cooling, hold 20. Temperatures 22, 21, 20.4, 20, 19.6. The switch commands -1 (cool) above the hold and 0 at or below it.
 template<RealType Type>
 void SwitchCooling(const char* name) {
-	const double temps[5] = { 22.0, 21.0, 20.4, 20.0, 19.6 };
-	const double expectedArgs[5] = { 0.0, -1.0, -1.0, -1.0, 0.0 };
+	// Static, so the onUpdateState lambda captures only index and stays within the Function's capacity.
+	static constexpr double temps[5] = { 22.0, 21.0, 20.4, 20.0, 19.6 };
+	static constexpr double expectedArgs[5] = { 0.0, -1.0, -1.0, -1.0, 0.0 };
 
 	SwitchClimateControl<Type> control;
 	control.SetWorkMode(WorkModeOf<Type>::Auto);
