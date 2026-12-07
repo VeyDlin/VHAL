@@ -664,6 +664,120 @@ void TestFallibleRangeReadSendsNoStaleValues() {
 }
 
 
+std::array<bool, 3> coilTriple{ false, false, false };
+int coilTripleSets = 0;
+
+
+// A coil and a discrete input whose reads can fail, and an array of three coils that is read and set through fallible functions.
+Result<bool> ReadFallibleCoil() {
+	if (busDown) {
+		return ResultStatus::busError;
+	}
+	return true;
+}
+
+
+Result<bool> ReadFallibleInput() {
+	if (busDown) {
+		return ResultStatus::busError;
+	}
+	return true;
+}
+
+
+Result<std::array<bool, 3>> ReadCoilTriple() {
+	if (busDown) {
+		return ResultStatus::busError;
+	}
+	return coilTriple;
+}
+
+
+ResultStatus SetCoilTriple(std::array<bool, 3> value) {
+	coilTripleSets++;
+	coilTriple = value;
+	return ResultStatus::ok;
+}
+
+
+using FallibleBitView = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.Coils(0x0000, Fallible(&ReadFallibleCoil))
+		.Coils(0x0010, Fallible(&ReadCoilTriple, &SetCoilTriple))
+		.DiscreteInputs(0x0000, Fallible(&ReadFallibleInput));
+}>;
+
+
+using FallibleBitServer = ModbusServer<Link, RtuFramer, FallibleBitView, +[] {
+	return ServerBuilder()
+		.SlaveAddress(1);
+}>;
+
+
+// Check 12: a failed read of a coil (FC01) gives exception 04; the healthy read gives the bit.
+void TestFallibleCoilReadGivesException04() {
+	ResetState();
+	busDown = true;
+	FakeLine line;
+	SetLine(line);
+	Link link(line);
+	SIM_EXPECT(link.Begin() == ResultStatus::ok);
+	FallibleBitServer server(link);
+
+	Served failed = Serve(line, server, ScriptedSeal({0x01, 0x01, 0x00, 0x00, 0x00, 0x01}));
+	SIM_EXPECT((failed.reply == ScriptedSeal({0x01, 0x81, 0x04})));
+
+	busDown = false;
+	Served healthy = Serve(line, server, ScriptedSeal({0x01, 0x01, 0x00, 0x00, 0x00, 0x01}));
+	SIM_EXPECT((healthy.reply == ScriptedSeal({0x01, 0x01, 0x01, 0x01})));
+}
+
+
+// Check 13: a failed read of a discrete input (FC02) gives exception 04; the healthy read gives the bit.
+void TestFallibleDiscreteReadGivesException04() {
+	ResetState();
+	busDown = true;
+	FakeLine line;
+	SetLine(line);
+	Link link(line);
+	SIM_EXPECT(link.Begin() == ResultStatus::ok);
+	FallibleBitServer server(link);
+
+	Served failed = Serve(line, server, ScriptedSeal({0x01, 0x02, 0x00, 0x00, 0x00, 0x01}));
+	SIM_EXPECT((failed.reply == ScriptedSeal({0x01, 0x82, 0x04})));
+
+	busDown = false;
+	Served healthy = Serve(line, server, ScriptedSeal({0x01, 0x02, 0x00, 0x00, 0x00, 0x01}));
+	SIM_EXPECT((healthy.reply == ScriptedSeal({0x01, 0x02, 0x01, 0x01})));
+}
+
+
+// Check 14: a write of one coil of a fallible array (FC05) needs the live value, the part merge. With the read failing it gives exception
+// 04 and no set runs. The healthy write merges the bit and calls set once.
+void TestFallibleCoilPartWriteGivesException04() {
+	ResetState();
+	coilTriple = std::array<bool, 3>{ false, false, false };
+	coilTripleSets = 0;
+	busDown = true;
+	FakeLine line;
+	SetLine(line);
+	Link link(line);
+	SIM_EXPECT(link.Begin() == ResultStatus::ok);
+	FallibleBitServer server(link);
+
+	Served failed = Serve(line, server, ScriptedSeal({0x01, 0x05, 0x00, 0x11, 0xFF, 0x00}));
+	SIM_EXPECT((failed.reply == ScriptedSeal({0x01, 0x85, 0x04})));
+	SIM_EXPECT(coilTripleSets == 0);
+	SIM_EXPECT((coilTriple == std::array<bool, 3>{ false, false, false }));
+
+	busDown = false;
+	Served healthy = Serve(line, server, ScriptedSeal({0x01, 0x05, 0x00, 0x11, 0xFF, 0x00}));
+	SIM_EXPECT((healthy.reply == ScriptedSeal({0x01, 0x05, 0x00, 0x11, 0xFF, 0x00})));
+	SIM_EXPECT(coilTripleSets == 1);
+	SIM_EXPECT((coilTriple == std::array<bool, 3>{ false, true, false }));
+}
+
+
 int main() {
 	TestFourRegistersAndSixteenCoilsOnTheWire();
 	TestWriteSingleCoilOfABlock();
@@ -686,5 +800,8 @@ int main() {
 	TestSetFailureGivesException04();
 	TestFallibleReadGivesException04();
 	TestFallibleRangeReadSendsNoStaleValues();
+	TestFallibleCoilReadGivesException04();
+	TestFallibleDiscreteReadGivesException04();
+	TestFallibleCoilPartWriteGivesException04();
 	return SimFinish("TestModbusServer");
 }
