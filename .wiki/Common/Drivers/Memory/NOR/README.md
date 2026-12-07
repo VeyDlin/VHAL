@@ -145,12 +145,12 @@ Measured at `-Os` by the probe in `Common/Drivers/Memory/NOR/.test/size`. Each r
 | Program | Cortex-M4 text | Cortex-M4 RAM | Cortex-M0+ text | Cortex-M0+ RAM |
 |---------|---------------:|--------------:|----------------:|---------------:|
 | Raw contract only (`IRawFlash`) | 192 | 0 | 284 | 0 |
-| `SpiNor<Address3>` on the plain bus | 3528 | 400 | 3748 | 400 |
-| `SpiNor<Address3>` with the 512 B block adapter | 4440 | 4604 | 4768 | 4604 |
-| `SpiNor<Address3>` with the 4096 B block adapter | 4444 | 4604 | 4776 | 4604 |
+| `SpiNor<Address3>` on the plain bus | 3512 | 400 | 3732 | 400 |
+| `SpiNor<Address3>` with the 512 B block adapter | 4420 | 4612 | 4756 | 4612 |
+| `SpiNor<Address3>` with the 4096 B block adapter | 4428 | 4612 | 4764 | 4612 |
 | `MscFunction<512>` over the 512 B block adapter | 4200 | 736 | 4472 | 736 |
 | `MscFunction<4096>` over the 4096 B block adapter | 4212 | 4320 | 4472 | 4320 |
-| `SpiNor<Address3>` and `SpiNor<Address4>` | 5316 | 400 | 5440 | 400 |
+| `SpiNor<Address3>` and `SpiNor<Address4>` | 5284 | 400 | 5412 | 400 |
 | One read through `SpiFlashBus`, over the same read with the adapter's calls | 600 | 400 | 624 | 400 |
 
 The shared read of `IReadableMemory` (`GetCapacity` and `Read(uint32, span)`, in `IRawFlash`) adds 96 bytes of text on Cortex-M0+ and 104 on Cortex-M4 to each `SpiNor<Address3>` program, and 104 and 112 to the `SpiNor<Address4>` row. The cause is the two methods and the 32-bit capacity clamp, which the driver's vtable now references. The RAM columns do not move. The raw contract row does not move either: its probe object is called through a known type, so the compiler most likely devirtualises the calls and the vtable is not linked into that image (not checked in the map file). The plain-bus row was 3648 (M0+) and 3416 (M4) before this change; the table above replaces the earlier figures, which were not re-measured on this branch.

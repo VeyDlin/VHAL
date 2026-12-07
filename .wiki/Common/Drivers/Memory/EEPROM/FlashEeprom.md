@@ -86,7 +86,7 @@ On a G0 or G4 with write unit 8, a 4-byte chunk is padded to a 16-byte record, s
 
 A write that compacts blocks for one erase of the unit, then for one program and one read-back for each live record, and the copy-complete record. The reads of the copy grow with the square of the record count of the unit, as the [flash group log](../FlashLog/FlashGroupLog.md#costs) page explains. On a single-bank part the erase stalls every fetch from flash, so keep writes out of interrupt context.
 
-The code size, measured at -Os on top of the flash group log over the internal flash with the stub adapter of the size probe, is 1336 bytes of text on a Cortex-M4 and 1360 on a Cortex-M0+ for `scan`, and 1280 and 1380 for `mirror`. `scan` keeps no RAM. `mirror` keeps `Capacity` bytes of RAM, in the object.
+The code size, measured at -Os on top of the flash group log over the internal flash with the stub adapter of the size probe, is 1312 bytes of text on a Cortex-M4 and 1336 on a Cortex-M0+ for `scan`, and 1256 and 1356 for `mirror`. `scan` keeps no RAM. `mirror` keeps `Capacity` bytes of RAM, in the object.
 
 About 390 bytes of the `scan` text on a Cortex-M4 is the layout walk of `Init`, which refuses a foreign log. The walk is kept, because the refusal is part of `Init`. Merging the first and last chunk on every write would save about 100 bytes more, but it would make a full-chunk overwrite read the old chunk, so a damaged old record would fail a write that does not need it; that was rejected. The rows are differences of two probes that call different log operations, so they are approximate.
 

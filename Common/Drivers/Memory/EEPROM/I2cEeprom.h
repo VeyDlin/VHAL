@@ -37,7 +37,7 @@ namespace EEPROM {
 
 	class I2cEeprom: public IRandomAccessMemory {
 	public:
-		virtual ~I2cEeprom() = default;
+		~I2cEeprom() = default;
 
 
 		// Two copies would hand out the same bytes, so an I2cEeprom is not copied.
