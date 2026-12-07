@@ -138,7 +138,7 @@ There is no automatic reconnect. After `Disconnected`, the application decides w
 | `Connect(const StationConfig& config)` | `ResultStatus` | Join and block until `Ready`, failure or timeout |
 | `ConnectAsync(const StationConfig& config)` | `ResultStatus` | Start a join and return. The outcome arrives through `onEvent` and `GetState()` |
 | `Disconnect()` | `ResultStatus` | Leave the joined access point |
-| `Scan(onResult)` | `Result<uint16>` | Blocking scan. Calls `onResult` once per access point and returns their number |
+| `Scan(onResult)` | `Result<uint16>` | Blocking scan. Calls `onResult` once per access point and returns their number. `onResult` is a `Callback::Ref`, valid only for the call: the adapter does not keep it |
 | `StartAccessPoint(const AccessPointConfig& config)` | `ResultStatus` | Start an access point next to the station |
 | `StopAccessPoint()` | `ResultStatus` | Stop the access point. The station stays enabled |
 | `Stop()` | `ResultStatus` | Turn the radio off. `SetParameters()` turns it on again |
@@ -155,7 +155,7 @@ There is no automatic reconnect. After `Disconnected`, the application decides w
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onEvent` | `std::function<void(Event event)>` | Link event |
+| `onEvent` | `Callback::Function<void(Event event)>` | Link event |
 
 Context rules for `onEvent`:
 

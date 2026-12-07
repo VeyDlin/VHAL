@@ -69,9 +69,9 @@ The STM32 F4, G0 and G4 DMA ports honour this field. Other ports may ignore it.
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onTransferComplete` | `std::function<void()>` | Full transfer completed |
-| `onHalfTransfer` | `std::function<void()>` | Half transfer reached |
-| `onError` | `std::function<void()>` | Transfer error |
+| `onTransferComplete` | `Callback::Function<void()>` | Full transfer completed |
+| `onHalfTransfer` | `Callback::Function<void()>` | Half transfer reached |
+| `onError` | `Callback::Function<void()>` | Transfer error |
 
 Replace a callback while its interrupt may run with its setter: `SetOnTransferComplete(handler)`, `SetOnHalfTransfer(handler)` and `SetOnError(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

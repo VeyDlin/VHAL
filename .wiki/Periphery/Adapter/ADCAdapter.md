@@ -103,8 +103,8 @@ On STM32 F1, `ReadByteArrayAsync()` with a DMA set reads the regular data regist
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInterrupt` | `std::function<void(Irq, uint8 channel)>` | Conversion complete (with channel number) |
-| `onError` | `std::function<void(Error)>` | Conversion error |
+| `onInterrupt` | `Callback::Function<void(Irq, uint8 channel)>` | Conversion complete (with channel number) |
+| `onError` | `Callback::Function<void(Error)>` | Conversion error |
 
 Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(handler)` and `SetOnError(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

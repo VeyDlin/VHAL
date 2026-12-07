@@ -42,7 +42,7 @@ Same parameters as the underlying `AdapterClass` constructor.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `onMutex` | `std::function<void(bool lock)>` | Called with `true` before an operation, `false` after. If not set, operations proceed without locking |
+| `onMutex` | `Callback::Function<void(bool lock)>` | Called with `true` before an operation, `false` after. If not set, operations proceed without locking |
 
 ## Wrapped Methods
 

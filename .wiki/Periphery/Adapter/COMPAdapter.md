@@ -62,7 +62,7 @@ struct Parameters {
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInterrupt` | `std::function<void(bool outputLevel)>` | Called on trigger event with current output level |
+| `onInterrupt` | `Callback::Function<void(bool outputLevel)>` | Called on trigger event with current output level |
 
 Replace a callback while its interrupt may run with its setter: `SetOnInterrupt(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

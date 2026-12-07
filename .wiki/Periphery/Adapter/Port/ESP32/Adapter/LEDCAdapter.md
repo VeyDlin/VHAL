@@ -90,7 +90,7 @@ The destructor stops all bound channels with idle level `0`.
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onFadeEnd` | `std::function<void(ChannelOption channel)>` | Hardware fade started by `FadeTo()` completed. Called in interrupt context |
+| `onFadeEnd` | `Callback::Function<void(ChannelOption channel)>` | Hardware fade started by `FadeTo()` completed. Called in interrupt context |
 | `SetOnFadeEnd(handler)` | setter | Replaces `onFadeEnd`. See below and [Changing a callback while its interrupt may run](../../../IAdapter.md#changing-a-callback-while-its-interrupt-may-run) |
 
 On ESP32 the section masks interrupts on the calling core only. A callback whose interrupt runs on the other core may be swapped only while that interrupt cannot fire, or from the core that installed the driver. For LEDC the first case means no fade runs on that channel. See [Changing a callback while its interrupt may run](../../../IAdapter.md#changing-a-callback-while-its-interrupt-may-run).

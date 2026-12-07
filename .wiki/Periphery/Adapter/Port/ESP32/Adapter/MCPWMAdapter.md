@@ -65,7 +65,7 @@ MCPWMAdapter(int groupId);
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onBrake` | `std::function<void()>` | Brake event triggered |
+| `onBrake` | `Callback::Function<void()>` | Brake event triggered |
 
 ## Deinitialization
 

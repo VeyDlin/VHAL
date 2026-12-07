@@ -208,13 +208,13 @@ After the write the adapter reads BDTR back and compares every field it wrote, e
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInputCaptureEvent` | `std::function<void(uint8 channel)>` | Input capture triggered |
-| `onOutputCompareEvent` | `std::function<void(uint8 channel)>` | Output compare match |
-| `onUpdateEvent` | `std::function<void()>` | Timer overflow/underflow |
-| `onBreakInputEvent` | `std::function<void()>` | Break input detected |
-| `onBreak2InputEvent` | `std::function<void()>` | Break 2 input detected |
-| `onTriggerDetectionEvent` | `std::function<void()>` | Trigger signal detected |
-| `onCommutationEvent` | `std::function<void()>` | Commutation event |
+| `onInputCaptureEvent` | `Callback::Function<void(uint8 channel)>` | Input capture triggered |
+| `onOutputCompareEvent` | `Callback::Function<void(uint8 channel)>` | Output compare match |
+| `onUpdateEvent` | `Callback::Function<void()>` | Timer overflow/underflow |
+| `onBreakInputEvent` | `Callback::Function<void()>` | Break input detected |
+| `onBreak2InputEvent` | `Callback::Function<void()>` | Break 2 input detected |
+| `onTriggerDetectionEvent` | `Callback::Function<void()>` | Trigger signal detected |
+| `onCommutationEvent` | `Callback::Function<void()>` | Commutation event |
 
 Replace a callback while its interrupt may run with its setter: `SetOnInputCaptureEvent(handler)`, `SetOnOutputCompareEvent(handler)`, `SetOnUpdateEvent(handler)`, `SetOnBreakInputEvent(handler)`, `SetOnBreak2InputEvent(handler)`, `SetOnTriggerDetectionEvent(handler)` and `SetOnCommutationEvent(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

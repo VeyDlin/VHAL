@@ -111,9 +111,9 @@ AGPIO::AnalogInit({ GPIOA, 0 });
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onInterrupt` | `std::function<void(bool state)>` | Called on pin interrupt (passes current state) |
-| `interruptPeripheryInitialization` | `std::function<ResultStatus()>` | Custom interrupt initialization |
-| `eventPeripheryInitialization` | `std::function<ResultStatus()>` | Custom event initialization |
+| `onInterrupt` | `Callback::Function<void(bool state)>` | Called on pin interrupt (passes current state) |
+| `interruptPeripheryInitialization` | `Callback::Function<ResultStatus()>` | Custom interrupt initialization |
+| `eventPeripheryInitialization` | `Callback::Function<ResultStatus()>` | Custom event initialization |
 
 Replace `onInterrupt` while its interrupt may run with its setter: `SetOnInterrupt(handler)`. See [Changing a callback while its interrupt may run](IAdapter.md#changing-a-callback-while-its-interrupt-may-run).
 

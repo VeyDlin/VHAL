@@ -109,9 +109,9 @@ public:
     Properties properties;
     Security readSecurity = Security::Open;
     Security writeSecurity = Security::Open;
-    std::function<void(ConnectionHandle connection)> onRead;
-    std::function<void(ConnectionHandle connection)> onWrite;
-    std::function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
+    Callback::Function<void(ConnectionHandle connection)> onRead;
+    Callback::Function<void(ConnectionHandle connection)> onWrite;
+    Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
 
     Characteristic(Uuid uuid, Properties properties, uint8 *buffer, uint16 capacity);
 };
@@ -321,10 +321,10 @@ The adapter does not restart advertising after a disconnect. The application cal
 
 | Callback | Type | Description |
 |----------|------|-------------|
-| `onEvent` | `std::function<void(Event event, ConnectionHandle connection)>` | Event, see [Events](#events) |
-| `onPasskeyDisplay` | `std::function<void(ConnectionHandle connection, uint32 passkey)>` | A passkey the device must show to the peer during pairing |
+| `onEvent` | `Callback::Function<void(Event event, ConnectionHandle connection)>` | Event, see [Events](#events) |
+| `onPasskeyDisplay` | `Callback::Function<void(ConnectionHandle connection, uint32 passkey)>` | A passkey the device must show to the peer during pairing |
 | `Characteristic::onRead`, `onWrite`, `onSubscribe` | See [Characteristic](#characteristic) | Access and subscription events of one characteristic |
-| `StartScan()` `onResult` | `std::function<void(const ScanResult& result)>` | One advertising report |
+| `StartScan()` `onResult` | `Callback::Function<void(const ScanResult& result)>` | One advertising report |
 
 Context rules: the callbacks run in the context of the BLE host task, not the caller's. Do not block in them. The value of a characteristic is not locked, so the application must not call `SetValue()` or `Set()` while a remote write to the same characteristic can be in progress, unless it synchronises the two itself.
 
