@@ -148,6 +148,14 @@ void Record(Trace& trace, std::span<const uint8> data) {
 }
 
 
+// What a reset-inside-the-callback test's callback reaches, behind one pointer.
+struct ResetContext {
+	CdcFixture* fixture;
+	Trace* trace;
+	bool* resetDone;
+};
+
+
 // The host sends one byte in the current session, then the zero-length packet that ends the transfer.
 void HostSendsOneByte(CdcFixture& fixture, uint8 value) {
 	std::array<uint8, 1> byte = { value };
@@ -168,16 +176,18 @@ void TestResetInsideCallbackOrdersEmptySpan() {
 
 	Trace trace;
 	bool resetDone = false;
-	transport.SetDataReceivedCallback([&fixture, &trace, &resetDone](std::span<const uint8> data) {
-		Record(trace, data);
-		if (resetDone) {
+	// The callback is a Callback::Function, which holds two pointers' worth of capture, so the three references go in one struct.
+	ResetContext context{ &fixture, &trace, &resetDone };
+	transport.SetDataReceivedCallback([&context](std::span<const uint8> data) {
+		Record(*context.trace, data);
+		if (*context.resetDone) {
 			return;
 		}
 
-		resetDone = true;
-		fixture.Enumerate();
-		SIM_EXPECT_EQ(fixture.SetControlLines(USBCdcControlDtr), ResultStatus::ok);
-		HostSendsOneByte(fixture, 0x32);
+		*context.resetDone = true;
+		context.fixture->Enumerate();
+		SIM_EXPECT_EQ(context.fixture->SetControlLines(USBCdcControlDtr), ResultStatus::ok);
+		HostSendsOneByte(*context.fixture, 0x32);
 	});
 
 	HostSendsOneByte(fixture, 0x31);
@@ -204,14 +214,15 @@ void TestResetInsideCallbackGivesOneEmptySpan() {
 
 	Trace trace;
 	bool resetDone = false;
-	transport.SetDataReceivedCallback([&fixture, &trace, &resetDone](std::span<const uint8> data) {
-		Record(trace, data);
-		if (resetDone) {
+	ResetContext context{ &fixture, &trace, &resetDone };
+	transport.SetDataReceivedCallback([&context](std::span<const uint8> data) {
+		Record(*context.trace, data);
+		if (*context.resetDone) {
 			return;
 		}
 
-		resetDone = true;
-		fixture.sim.InjectBusReset();
+		*context.resetDone = true;
+		context.fixture->sim.InjectBusReset();
 	});
 
 	HostSendsOneByte(fixture, 0x31);
