@@ -38,7 +38,7 @@ struct RawFlashIdentity {
 	uint8 manufacturer = 0;
 	uint8 memoryType = 0;
 	uint8 capacityCode = 0;
-	bool sfdpPresent = false;   // The part's entry was built from its SFDP table (SpiNorChip::sfdp), so the table is the source of the entry.
+	bool sfdpPresent = false;   // The driver's description of the part came from the part's SFDP table, not from a datasheet entry.
 };
 
 
@@ -97,7 +97,7 @@ public:
 
 
 	// Reads the identity from the part. The part must be named, and its ID must be the named part's: notRecognized when the part answers
-	// but its ID is not the named part's, and notExist when no part answers on the bus. sfdpPresent is true for a named part built by
+	// but its ID is not the named part's, and notExist when no part answers on the bus. sfdpPresent is true for a part described from
 	// its SFDP table, and false for a part named from a datasheet entry (Identify does not read the SFDP table).
 	virtual ResultStatus Identify(RawFlashIdentity& identity) = 0;
 

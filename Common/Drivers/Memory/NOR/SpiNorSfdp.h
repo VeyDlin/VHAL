@@ -100,7 +100,8 @@ public:
 			if (parameter[0] == basicParameterIdLsb && parameter[7] == basicParameterIdMsb) {
 				found = true;
 				basicDwords = parameter[3];
-				basicAddress = static_cast<uint32>(parameter[4]) | (static_cast<uint32>(parameter[5]) << 8) | (static_cast<uint32>(parameter[6]) << 16);
+				basicAddress = static_cast<uint32>(parameter[4]) | (static_cast<uint32>(parameter[5]) << 8) |
+					(static_cast<uint32>(parameter[6]) << 16);
 				if (parameter[2] != majorRevision) {
 					return ResultStatus::notRecognized;
 				}
@@ -128,16 +129,16 @@ public:
 
 		std::span<const uint8> table(basic.data(), basicBytes.size());
 		uint32 dwordOne = ReadDword(table, 0);
-		if ((dwordOne & 0x3) != 0x1 || ((dwordOne >> 8) & 0xFF) != uniformEraseInstruction) {
+		if ((dwordOne & 0x3U) != 0x1U || ((dwordOne >> 8) & 0xFFU) != uniformEraseInstruction) {
 			return ResultStatus::notSupported;
 		}
 
-		if (((dwordOne >> 17) & 0x3) != 0x1) {
+		if (((dwordOne >> 17) & 0x3U) != 0x1U) {
 			return ResultStatus::notSupported;
 		}
 
 		uint32 dwordTwo = ReadDword(table, 4);
-		if ((dwordTwo & 0x80000000u) != 0) {
+		if ((dwordTwo & 0x80000000U) != 0) {
 			return ResultStatus::notSupported;
 		}
 
@@ -147,7 +148,7 @@ public:
 		}
 
 		uint32 dwordEleven = ReadDword(table, 40);
-		uint32 pageBytes = 1u << ((dwordEleven >> 4) & 0x0F);
+		uint32 pageBytes = 1U << ((dwordEleven >> 4) & 0x0FU);
 
 		chip = SpiNorChip{};
 		chip.jedecId = identifier;
@@ -184,8 +185,8 @@ private:
 
 	// A little-endian DWORD at byte offset of the table.
 	static uint32 ReadDword(std::span<const uint8> table, std::size_t offset) {
-		return static_cast<uint32>(table[offset]) | (static_cast<uint32>(table[offset + 1]) << 8) | (static_cast<uint32>(table[offset + 2]) << 16) |
-			(static_cast<uint32>(table[offset + 3]) << 24);
+		return static_cast<uint32>(table[offset]) | (static_cast<uint32>(table[offset + 1]) << 8) |
+			(static_cast<uint32>(table[offset + 2]) << 16) | (static_cast<uint32>(table[offset + 3]) << 24);
 	}
 
 
