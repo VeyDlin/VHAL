@@ -24,46 +24,46 @@ protected:
 	constexpr static uint32 watchdogOneThresholdMask = 0x0FFF0FFFU;
 	constexpr static uint32 watchdogTwoThreeThresholdMask = 0x00FF00FFU;
 	constexpr static uint32 watchdogOneConfigurationMask = ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk;
+	constexpr static uint32 watchdogInterruptMask = ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE;
 
 	uint8 injectedChannels[4] = { 0, 0, 0, 0 };
 	uint8 injectedLength = 0;
+	uint8 regularRankLength = 1;
 
 private:
-	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. The restricted bits go through
-	// WriteStoppedRegisterBits: CFGR AWD1EN needs ADSTART = 0, and the channel masks and the interrupt enables need ADSTART = 0 and
-	// JADSTART = 0 (RM0440 sections 21.7.2, 21.7.4, 21.7.19 and 21.7.20). A refused write returns its status, and the flag is not cleared.
+	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. The restricted bits go in one stop window,
+	// which is opened only when one of them changes (BeginRestrictedWindow). A refused window returns its status and writes nothing.
 	ResultStatus DisableWatchdogUnit(uint8 number) {
+		bool restrictedChanges = false;
 		if (number == 1) {
-			ResultStatus enableStatus = WriteStoppedRegisterBits(adcHandle->CFGR, ADC_CFGR_AWD1EN, 0, true, false);
-			if (enableStatus != ResultStatus::ok) {
-				return enableStatus;
-			}
-			ResultStatus interruptStatus = WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, 0, true, true);
-			if (interruptStatus != ResultStatus::ok) {
-				return interruptStatus;
-			}
+			restrictedChanges = BitsDiffer(adcHandle->CFGR, ADC_CFGR_AWD1EN, 0U) || BitsDiffer(adcHandle->IER, ADC_IER_AWD1IE, 0U);
+		} else if (number == 2) {
+			restrictedChanges = BitsDiffer(adcHandle->AWD2CR, allChannelsMask, 0U) || BitsDiffer(adcHandle->IER, ADC_IER_AWD2IE, 0U);
+		} else {
+			restrictedChanges = BitsDiffer(adcHandle->AWD3CR, allChannelsMask, 0U) || BitsDiffer(adcHandle->IER, ADC_IER_AWD3IE, 0U);
+		}
+
+		StoppedGroups stopped;
+		ResultStatus windowStatus = BeginRestrictedWindow(restrictedChanges, stopped);
+		if (windowStatus != ResultStatus::ok) {
+			return windowStatus;
+		}
+
+		if (number == 1) {
+			WriteRegisterBits(adcHandle->CFGR, ADC_CFGR_AWD1EN, 0U);
+			WriteRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, 0U);
 			LL_ADC_ClearFlag_AWD1(adcHandle);
 		} else if (number == 2) {
-			ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD2CR, allChannelsMask, 0, true, true);
-			if (channelStatus != ResultStatus::ok) {
-				return channelStatus;
-			}
-			ResultStatus interruptStatus = WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, 0, true, true);
-			if (interruptStatus != ResultStatus::ok) {
-				return interruptStatus;
-			}
+			WriteRegisterBits(adcHandle->AWD2CR, allChannelsMask, 0U);
+			WriteRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, 0U);
 			LL_ADC_ClearFlag_AWD2(adcHandle);
 		} else {
-			ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD3CR, allChannelsMask, 0, true, true);
-			if (channelStatus != ResultStatus::ok) {
-				return channelStatus;
-			}
-			ResultStatus interruptStatus = WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, 0, true, true);
-			if (interruptStatus != ResultStatus::ok) {
-				return interruptStatus;
-			}
+			WriteRegisterBits(adcHandle->AWD3CR, allChannelsMask, 0U);
+			WriteRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, 0U);
 			LL_ADC_ClearFlag_AWD3(adcHandle);
 		}
+
+		RestartStoppedGroups(stopped);
 		return ResultStatus::ok;
 	}
 
@@ -246,53 +246,67 @@ public:
 
 		uint32 thresholds = (static_cast<uint32>(high) << 16) | static_cast<uint32>(low);
 
-		// Every restricted write goes through WriteStoppedRegisterBits, so a running group is stopped and started again around it, and a
-		// refused stop returns timeout before the bits of that write are changed. The interrupt is enabled last, after the flag is cleared.
+		// The thresholds are written without a stop: RM0440 section 21.4.10 allows ADC_TRy to change during a conversion, and the note of
+		// section 21.4.28 applies the new values from the next conversion. The field notes of sections 21.7.8 to 21.7.10 say ADSTART = 0,
+		// which conflicts with those; this port follows 21.4.10 and 21.4.28. The enables, the channel masks and the interrupt enables are
+		// the restricted bits. They go in one stop window, opened only when one of them changes, and a refused window writes nothing.
+		// The interrupt is enabled last, after the flag is cleared.
 		if (val.number == 1) {
-			ResultStatus thresholdStatus = WriteStoppedRegisterBits(adcHandle->TR1, watchdogOneThresholdMask, thresholds, true, true);
-			if (thresholdStatus != ResultStatus::ok) {
-				return thresholdStatus;
-			}
-
 			uint32 configurationBits = ADC_CFGR_AWD1EN;
 			if (!val.allChannels) {
 				configurationBits |= ADC_CFGR_AWD1SGL | (static_cast<uint32>(val.channel) << ADC_CFGR_AWD1CH_Pos);
 			}
-			ResultStatus configurationStatus = WriteStoppedRegisterBits(adcHandle->CFGR, watchdogOneConfigurationMask, configurationBits, true, true);
-			if (configurationStatus != ResultStatus::ok) {
-				return configurationStatus;
+			bool restrictedChanges = BitsDiffer(adcHandle->CFGR, watchdogOneConfigurationMask, configurationBits)
+				|| BitsDiffer(adcHandle->IER, ADC_IER_AWD1IE, ADC_IER_AWD1IE);
+
+			StoppedGroups stopped;
+			ResultStatus windowStatus = BeginRestrictedWindow(restrictedChanges, stopped);
+			if (windowStatus != ResultStatus::ok) {
+				return windowStatus;
 			}
 
+			WriteRegisterBits(adcHandle->TR1, watchdogOneThresholdMask, thresholds);
+			WriteRegisterBits(adcHandle->CFGR, watchdogOneConfigurationMask, configurationBits);
 			LL_ADC_ClearFlag_AWD1(adcHandle);
-			return WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, ADC_IER_AWD1IE, true, true);
+			WriteRegisterBits(adcHandle->IER, ADC_IER_AWD1IE, ADC_IER_AWD1IE);
+			RestartStoppedGroups(stopped);
+			return ResultStatus::ok;
 		}
 
 		uint32 channelMask = val.allChannels ? allChannelsMask : (1U << val.channel);
 		if (val.number == 2) {
-			ResultStatus thresholdStatus = WriteStoppedRegisterBits(adcHandle->TR2, watchdogTwoThreeThresholdMask, thresholds, true, true);
-			if (thresholdStatus != ResultStatus::ok) {
-				return thresholdStatus;
-			}
-			ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD2CR, allChannelsMask, channelMask, true, true);
-			if (channelStatus != ResultStatus::ok) {
-				return channelStatus;
+			bool restrictedChanges = BitsDiffer(adcHandle->AWD2CR, allChannelsMask, channelMask)
+				|| BitsDiffer(adcHandle->IER, ADC_IER_AWD2IE, ADC_IER_AWD2IE);
+
+			StoppedGroups stopped;
+			ResultStatus windowStatus = BeginRestrictedWindow(restrictedChanges, stopped);
+			if (windowStatus != ResultStatus::ok) {
+				return windowStatus;
 			}
 
+			WriteRegisterBits(adcHandle->TR2, watchdogTwoThreeThresholdMask, thresholds);
+			WriteRegisterBits(adcHandle->AWD2CR, allChannelsMask, channelMask);
 			LL_ADC_ClearFlag_AWD2(adcHandle);
-			return WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, ADC_IER_AWD2IE, true, true);
+			WriteRegisterBits(adcHandle->IER, ADC_IER_AWD2IE, ADC_IER_AWD2IE);
+			RestartStoppedGroups(stopped);
+			return ResultStatus::ok;
 		}
 
-		ResultStatus thresholdStatus = WriteStoppedRegisterBits(adcHandle->TR3, watchdogTwoThreeThresholdMask, thresholds, true, true);
-		if (thresholdStatus != ResultStatus::ok) {
-			return thresholdStatus;
-		}
-		ResultStatus channelStatus = WriteStoppedRegisterBits(adcHandle->AWD3CR, allChannelsMask, channelMask, true, true);
-		if (channelStatus != ResultStatus::ok) {
-			return channelStatus;
+		bool restrictedChanges = BitsDiffer(adcHandle->AWD3CR, allChannelsMask, channelMask)
+			|| BitsDiffer(adcHandle->IER, ADC_IER_AWD3IE, ADC_IER_AWD3IE);
+
+		StoppedGroups stopped;
+		ResultStatus windowStatus = BeginRestrictedWindow(restrictedChanges, stopped);
+		if (windowStatus != ResultStatus::ok) {
+			return windowStatus;
 		}
 
+		WriteRegisterBits(adcHandle->TR3, watchdogTwoThreeThresholdMask, thresholds);
+		WriteRegisterBits(adcHandle->AWD3CR, allChannelsMask, channelMask);
 		LL_ADC_ClearFlag_AWD3(adcHandle);
-		return WriteStoppedRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, ADC_IER_AWD3IE, true, true);
+		WriteRegisterBits(adcHandle->IER, ADC_IER_AWD3IE, ADC_IER_AWD3IE);
+		RestartStoppedGroups(stopped);
+		return ResultStatus::ok;
 	}
 
 
@@ -345,11 +359,24 @@ public:
 	}
 
 
-	// This call returns nothing, so the status of each disable is ignored: a stop that times out leaves that watchdog enabled.
+	// All three watchdogs go in one stop window. This call returns nothing, so a refused or timed-out window leaves the watchdogs enabled.
 	virtual void AbortWatchDog() override {
-		static_cast<void>(DisableWatchdogUnit(1));
-		static_cast<void>(DisableWatchdogUnit(2));
-		static_cast<void>(DisableWatchdogUnit(3));
+		bool restrictedChanges = BitsDiffer(adcHandle->CFGR, ADC_CFGR_AWD1EN, 0U)
+			|| BitsDiffer(adcHandle->AWD2CR, allChannelsMask, 0U)
+			|| BitsDiffer(adcHandle->AWD3CR, allChannelsMask, 0U)
+			|| BitsDiffer(adcHandle->IER, watchdogInterruptMask, 0U);
+
+		StoppedGroups stopped;
+		if (BeginRestrictedWindow(restrictedChanges, stopped) == ResultStatus::ok) {
+			WriteRegisterBits(adcHandle->CFGR, ADC_CFGR_AWD1EN, 0U);
+			WriteRegisterBits(adcHandle->AWD2CR, allChannelsMask, 0U);
+			WriteRegisterBits(adcHandle->AWD3CR, allChannelsMask, 0U);
+			WriteRegisterBits(adcHandle->IER, watchdogInterruptMask, 0U);
+			LL_ADC_ClearFlag_AWD1(adcHandle);
+			LL_ADC_ClearFlag_AWD2(adcHandle);
+			LL_ADC_ClearFlag_AWD3(adcHandle);
+			RestartStoppedGroups(stopped);
+		}
 		state = ResultStatus::ready;
 	}
 
@@ -684,6 +711,9 @@ protected:
 			return ResultStatus::error;
 		}
 
+		// The rank count decides whether a stop of the regular group is allowed while a watchdog is written (BeginRestrictedWindow).
+		regularRankLength = rankLength;
+
 		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
 		if (regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
 			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
@@ -949,65 +979,107 @@ private:
 
 
 
-	// Writes the bits of one register that the mask selects. RM0440 allows some of them only while a group is stopped: needsRegularStopped
-	// for ADSTART = 0 (section 21.4.15), needsInjectedStopped for JADSTART = 0. A group that runs is stopped (ADSTP or JADSTP, section
-	// 21.4.17), the bits are written, and the group is started again with ADSTART or JADSTART. The read keeps its state and its counters.
-	// Nothing is written when the bits already hold the wanted value. When a stop does not finish, the write returns timeout and
-	// nothing is written; a regular read is abandoned then, because its group was stopped by this call. The conversions during the
-	// gap are lost.
+	// The groups that a stop window stopped. A group that was idle is not in it, so it is not started again.
+	struct StoppedGroups {
+		bool regular = false;
+		bool injected = false;
+	};
+
+
+
+	// True when the bits that the mask selects differ from the wanted bits.
 	template<typename Register>
-	ResultStatus WriteStoppedRegisterBits(Register &reg, uint32 mask, uint32 bits, bool needsRegularStopped, bool needsInjectedStopped) {
-		if ((reg & mask) == (bits & mask)) {
+	static bool BitsDiffer(const Register &reg, uint32 mask, uint32 bits) {
+		return (reg & mask) != (bits & mask);
+	}
+
+
+
+	// Writes the bits that the mask selects and keeps the others. It is used inside a stop window, or for a register that needs no window
+	// (the thresholds, RM0440 section 21.4.10).
+	template<typename Register>
+	static void WriteRegisterBits(Register &reg, uint32 mask, uint32 bits) {
+		reg = (reg & ~mask) | (bits & mask);
+	}
+
+
+
+	// Opens the window for the restricted watchdog writes (RM0440 sections 21.7.2, 21.7.4, 21.7.19 and 21.7.20). Nothing is stopped when no
+	// restricted bit changes. A regular conversion of more than one rank is refused with busy and nothing is written: a stop resets the
+	// scan sequence (section 21.4.17), so the data would be misaligned. A regular conversion of one rank is stopped, and its one conversion
+	// in the gap is lost. A stop that does not finish returns timeout, and nothing is written.
+	ResultStatus BeginRestrictedWindow(bool restrictedChanges, StoppedGroups &stopped) {
+		stopped.regular = false;
+		stopped.injected = false;
+		if (!restrictedChanges) {
 			return ResultStatus::ok;
 		}
 
-		bool regularStopped = false;
-		bool injectedStopped = false;
+		if (regularRankLength > 1 && LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::busy;
+		}
 
-		if (needsRegularStopped && LL_ADC_REG_IsConversionOngoing(adcHandle)) {
-			regularStopped = true;
+		return StopRunningGroups(stopped);
+	}
+
+
+
+	// Stops each group that runs, once, and records which ones. A regular stop that does not finish abandons the read (state ready). An
+	// injected stop that does not finish starts again the regular group that this call stopped, so the read keeps running, and returns
+	// timeout. A stop is bounded by the timeout; ADSTP and JADSTP are cleared by the hardware when the stop is done (section 21.4.17).
+	ResultStatus StopRunningGroups(StoppedGroups &stopped) {
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
 			if (StopRegularConversion() != ResultStatus::ok) {
 				state = ResultStatus::ready;
 				return ResultStatus::timeout;
 			}
+			stopped.regular = true;
 		}
 
-		if (needsInjectedStopped && LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
-			injectedStopped = true;
+		if (LL_ADC_INJ_IsConversionOngoing(adcHandle)) {
 			if (StopInjectedConversion() != ResultStatus::ok) {
-				if (regularStopped) {
-					state = ResultStatus::ready;
-				}
+				RestartStoppedGroups(stopped);
 				return ResultStatus::timeout;
 			}
+			stopped.injected = true;
 		}
 
-		reg = (reg & ~mask) | (bits & mask);
-
-		if (injectedStopped) {
-			LL_ADC_INJ_StartConversion(adcHandle);
-		}
-		if (regularStopped) {
-			LL_ADC_REG_StartConversion(adcHandle);
-		}
 		return ResultStatus::ok;
 	}
 
 
 
-	// Writes DMACFG and DMAEN. RM0440 section 21.7.4 allows them to be written only while ADSTART = 0, so a running conversion is
-	// stopped first. A write that changes nothing is not made.
+	// Starts again the groups that a stop window stopped, with ADSTART or JADSTART (section 21.4.15). The read keeps its state and its
+	// counters; the conversions during the gap are lost.
+	void RestartStoppedGroups(const StoppedGroups &stopped) {
+		if (stopped.injected) {
+			LL_ADC_INJ_StartConversion(adcHandle);
+		}
+		if (stopped.regular) {
+			LL_ADC_REG_StartConversion(adcHandle);
+		}
+	}
+
+
+
+	// Writes DMACFG and DMAEN. RM0440 section 21.7.4 allows them to be written only while ADSTART = 0 and JADSTART = 0, so a running
+	// regular group and a running injected group are stopped first. The regular group is not started again: the read that asked for the
+	// request starts its own conversion. The injected group is started again. A write that changes nothing is not made.
 	ResultStatus WriteDmaRequest(uint32 transfer) {
 		if (LL_ADC_REG_GetDMATransfer(adcHandle) == transfer) {
 			return ResultStatus::ok;
 		}
 
-		ResultStatus status = StopRegularConversion();
+		StoppedGroups stopped;
+		ResultStatus status = StopRunningGroups(stopped);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
 		LL_ADC_REG_SetDMATransfer(adcHandle, transfer);
+		if (stopped.injected) {
+			LL_ADC_INJ_StartConversion(adcHandle);
+		}
 		return ResultStatus::ok;
 	}
 

@@ -71,7 +71,7 @@ struct ADC_Common_TypeDef {
 
 
 // A register whose bits in regularBits are written only while ADSTART = 0, and whose bits in injectedBits are written only while
-// JADSTART = 0 (RM0440 section 21.4.9 and the field notes of sections 21.7.2, 21.7.4, 21.7.8 to 21.7.10, 21.7.19 and 21.7.20).
+// JADSTART = 0 (the field notes of sections 21.7.2, 21.7.4, 21.7.19 and 21.7.20).
 // A write to a restricted bit is dropped while the guard it names is set, as the hardware drops it. A bit that needs both is in both
 // masks, so it is dropped while either group runs. Only the value is copied on a copy, and the owner links the guard again.
 // The guard is found through controlOffset, the distance in bytes to CR of the owner. That distance is the same in every ADC_TypeDef, so two
@@ -126,13 +126,13 @@ struct GuardedRegister {
 // The restricted bits of each register the watchdog writes. CFGR: AWD1EN needs ADSTART = 0 (RM0440 section 21.7.4); AWD1SGL and
 // AWD1CH need ADSTART = 0 and JADSTART = 0; JAWD1EN needs JADSTART = 0. The other CFGR bits are not modelled here.
 // IER: AWD1IE to AWD3IE need ADSTART = 0 and JADSTART = 0 (section 21.7.2). The other IER bits are not modelled here.
-// TR1 HT and LT are bits 27:16 and 11:0, TR2 and TR3 are bits 23:16 and 7:0, and each needs both groups stopped (sections 21.7.8 to
-// 21.7.10). AWD2CR and AWD3CR hold the 19 channel bits 18:0, which need both groups stopped (sections 21.7.19 and 21.7.20).
+// AWD2CR and AWD3CR hold the 19 channel bits 18:0, which need both groups stopped (sections 21.7.19 and 21.7.20).
+// The thresholds TR1 to TR3 are not guarded: section 21.4.10 allows ADC_TRy to change during a conversion, and the note of section
+// 21.4.28 applies the new values from the next conversion. The field notes of sections 21.7.8 to 21.7.10 say ADSTART = 0 instead; the
+// model follows 21.4.10 and 21.4.28.
 #define VHAL_G4_SIM_CFGR_WATCHDOG_ONE_MASK (ADC_CFGR_AWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk)
 #define VHAL_G4_SIM_CFGR_WATCHDOG_ONE_INJECTED_MASK (ADC_CFGR_JAWD1EN | ADC_CFGR_AWD1SGL | ADC_CFGR_AWD1CH_Msk)
 #define VHAL_G4_SIM_IER_WATCHDOG_MASK (ADC_IER_AWD1IE | ADC_IER_AWD2IE | ADC_IER_AWD3IE)
-#define VHAL_G4_SIM_TR1_MASK 0x0FFF0FFFU
-#define VHAL_G4_SIM_TR23_MASK 0x00FF00FFU
 #define VHAL_G4_SIM_AWDCR_MASK 0x0007FFFFU
 
 
@@ -141,9 +141,9 @@ struct ADC_TypeDef {
 	GuardedRegister<VHAL_G4_SIM_IER_WATCHDOG_MASK, VHAL_G4_SIM_IER_WATCHDOG_MASK> IER;
 	uint32 CR = 0;
 	GuardedRegister<VHAL_G4_SIM_CFGR_WATCHDOG_ONE_MASK, VHAL_G4_SIM_CFGR_WATCHDOG_ONE_INJECTED_MASK> CFGR;
-	GuardedRegister<VHAL_G4_SIM_TR1_MASK, VHAL_G4_SIM_TR1_MASK> TR1;
-	GuardedRegister<VHAL_G4_SIM_TR23_MASK, VHAL_G4_SIM_TR23_MASK> TR2;
-	GuardedRegister<VHAL_G4_SIM_TR23_MASK, VHAL_G4_SIM_TR23_MASK> TR3;
+	uint32 TR1 = 0;
+	uint32 TR2 = 0;
+	uint32 TR3 = 0;
 	GuardedRegister<VHAL_G4_SIM_AWDCR_MASK, VHAL_G4_SIM_AWDCR_MASK> AWD2CR;
 	GuardedRegister<VHAL_G4_SIM_AWDCR_MASK, VHAL_G4_SIM_AWDCR_MASK> AWD3CR;
 	uint32 JSQR = 0;
@@ -186,9 +186,6 @@ private:
 	void Link() {
 		IER.LinkControl(CR);
 		CFGR.LinkControl(CR);
-		TR1.LinkControl(CR);
-		TR2.LinkControl(CR);
-		TR3.LinkControl(CR);
 		AWD2CR.LinkControl(CR);
 		AWD3CR.LinkControl(CR);
 	}
@@ -418,7 +415,11 @@ inline bool simConversionCompletes = true;
 // request a conversion ran with.
 inline uint32 simDmaModeAtStart = 0;
 
+// Each start command of the regular group is counted, so a test sees how often a stop window started it again.
+inline uint32 simRegularStarts = 0;
+
 inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
+	simRegularStarts++;
 	adc->CR |= ADC_CR_ADSTART;
 	simDmaModeAtStart = adc->CFGR & (ADC_CFGR_DMAEN | ADC_CFGR_DMACFG);
 	if (simConversionCompletes) {
@@ -448,9 +449,9 @@ inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 
 // The DMA request mode, written to DMAEN and DMACFG (RM0440 section 21.7.4). NONE clears both.
-// The hardware ignores a write of DMACFG and DMAEN while ADSTART is set (RM0440 section 21.7.4), so the model drops it too.
+// The hardware ignores a write of DMACFG and DMAEN while ADSTART or JADSTART is set (RM0440 section 21.7.4), so the model drops it too.
 inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {
-	if ((adc->CR & ADC_CR_ADSTART) != 0U) {
+	if ((adc->CR & (ADC_CR_ADSTART | ADC_CR_JADSTART)) != 0U) {
 		return;
 	}
 
@@ -481,7 +482,10 @@ inline void LL_ADC_INJ_SetSequencerRanks(ADC_TypeDef *adc, uint32 rank, uint32 c
 	adc->JSQR = (adc->JSQR & ~(0x1FU << shift)) | ((channel & 0x1FU) << shift);
 }
 
+inline uint32 simInjectedStarts = 0;
+
 inline void LL_ADC_INJ_StartConversion(ADC_TypeDef *adc) {
+	simInjectedStarts++;
 	adc->CR |= ADC_CR_JADSTART;
 	if (simConversionCompletes) {
 		adc->ISR |= ADC_ISR_JEOS | ADC_ISR_JEOC;

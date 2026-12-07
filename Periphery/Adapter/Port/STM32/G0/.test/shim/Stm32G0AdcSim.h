@@ -185,6 +185,11 @@ inline ADC_TypeDef simAdc1;
 inline bool simStopCompletes = true;
 inline bool simDisableCompletes = true;
 
+// Each stop, start and disable command is counted, so a test sees how many stop windows a call opened (RM0444 section 15.3.14).
+inline uint32 simRegularStops = 0;
+inline uint32 simRegularStarts = 0;
+inline uint32 simDisables = 0;
+
 
 struct LL_ADC_InitTypeDef {
 	uint32 Clock = 0;
@@ -313,6 +318,7 @@ inline void LL_ADC_Enable(ADC_TypeDef *adc) { adc->CR |= ADC_CR_ADEN; }
 
 // ADDIS is ignored while a conversion runs (RM0444 section 15.3.4, step 1). It clears ADEN and itself once the disable completes.
 inline void LL_ADC_Disable(ADC_TypeDef *adc) {
+	simDisables++;
 	if ((adc->CR & ADC_CR_ADSTART) != 0U) {
 		return;
 	}
@@ -324,6 +330,7 @@ inline void LL_ADC_Disable(ADC_TypeDef *adc) {
 
 // ADSTP stops a running group and the hardware clears ADSTART and ADSTP once it is done (RM0444 section 15.3.14).
 inline void LL_ADC_REG_StopConversion(ADC_TypeDef *adc) {
+	simRegularStops++;
 	if ((adc->CR & ADC_CR_ADSTART) == 0U) {
 		return;
 	}
@@ -341,6 +348,7 @@ inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
 // The DMA request bits as they stood when the last regular conversion started. A test reads it to see the request of a read.
 inline uint32 simDmaModeAtStart = 0;
 inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
+	simRegularStarts++;
 	adc->CR |= ADC_CR_ADSTART;
 	simDmaModeAtStart = adc->CFGR1 & (ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG);
 }
