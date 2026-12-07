@@ -459,8 +459,8 @@ Constructors cannot return a value, so an overflow in a constructor is recorded 
 |--------|-------------|
 | `Click(Button& btn)` | Single button |
 | `Click(initializer_list<ref<Button>>)` | Multi-button combination |
-| `SetOnPushHandle(function<void()>)` | Callback on press |
-| `SetOnPullHandle(function<void()>)` | Callback on release |
+| `SetOnPushHandle(Callback::Function<void()>)` | Callback on press. A stored lambda captures at most two pointers' worth of trivially copyable state |
+| `SetOnPullHandle(Callback::Function<void()>)` | Callback on release. Same capture rule |
 | `Update(ms currentTime)` | Update combination state |
 | `IsPressed() -> bool` | All buttons held (false for an empty combination) |
 | `WasJustPressed() -> bool` | Rising edge |
@@ -496,8 +496,8 @@ Constructors cannot return a value, so an overflow in a constructor is recorded 
 | `IsComplete() -> bool` | False when a constructor dropped steps or an invalid step |
 | `WhileHolding(Button&) -> bool` | Add global hold condition; false when 4 are used |
 | `WhileHolding(initializer_list<ref<Button>>) -> bool` | Add several global holds; all or nothing |
-| `SetOnDoneHandle(function<void()>)` | Callback on sequence completion |
-| `SetOnFailedHandle(function<void()>)` | Callback on sequence failure |
+| `SetOnDoneHandle(Callback::Function<void()>)` | Callback on sequence completion. A stored lambda captures at most two pointers' worth of trivially copyable state |
+| `SetOnFailedHandle(Callback::Function<void()>)` | Callback on sequence failure. Same capture rule |
 | `SetTimeout(ms)` | Max idle time between sequence steps |
 | `SetTimeThresholds(ms short, ms long)` | Click type boundaries |
 | `SetMultiClickGap(ms)` | Max gap for multi-clicks |

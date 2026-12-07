@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Button.h"
+#include <Utilities/Callback/Function.h>
 #include <array>
 #include <chrono>
 #include <functional>
@@ -14,8 +15,8 @@ private:
 	std::array<Button*, MaxButtons> buttons;
 	size_t buttonCount = 0;
 	bool allButtonsAccepted = true;
-	std::function<void()> onPushHandle = nullptr;
-	std::function<void()> onPullHandle = nullptr;
+	Callback::Function<void()> onPushHandle = nullptr;
+	Callback::Function<void()> onPullHandle = nullptr;
 	std::chrono::milliseconds pressStartTime{0};
 	std::chrono::milliseconds pressDuration{0};
 	bool isPressed = false;
@@ -48,9 +49,9 @@ public:
 	// False when a constructor was given more buttons than MaxButtons; the extra ones were not added.
 	bool IsComplete() const { return allButtonsAccepted; }
 
-	void SetOnPushHandle(std::function<void()> handler) { onPushHandle = handler; }
+	void SetOnPushHandle(Callback::Function<void()> handler) { onPushHandle = handler; }
 
-	void SetOnPullHandle(std::function<void()> handler) { onPullHandle = handler; }
+	void SetOnPullHandle(Callback::Function<void()> handler) { onPullHandle = handler; }
 
 	void Update(std::chrono::milliseconds currentTime) {
 		// An empty combination has no buttons to hold, so it must never count as pressed.

@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Action.h"
 #include "Click.h"
+#include <Utilities/Callback/Function.h>
 #include <array>
 #include <chrono>
 #include <functional>
@@ -76,8 +77,8 @@ private:
 	std::array<ClickAction<>, MaxSequences> clickActions;
 	size_t sequenceCount = 0;
 	bool allStepsAccepted = true;
-	std::function<void()> onDoneHandle = nullptr;
-	std::function<void()> onFailedHandle = nullptr;
+	Callback::Function<void()> onDoneHandle = nullptr;
+	Callback::Function<void()> onFailedHandle = nullptr;
 
 	State currentState = State::Idle;
 	bool enabled = false;
@@ -169,9 +170,9 @@ public:
 
 	void SetMultiClickGap(std::chrono::milliseconds gap) { multiClickGap = gap; }
 
-	void SetOnDoneHandle(std::function<void()> handler) { onDoneHandle = handler; }
+	void SetOnDoneHandle(Callback::Function<void()> handler) { onDoneHandle = handler; }
 
-	void SetOnFailedHandle(std::function<void()> handler) { onFailedHandle = handler; }
+	void SetOnFailedHandle(Callback::Function<void()> handler) { onFailedHandle = handler; }
 
 	void SetTimeout(std::chrono::milliseconds time) { timeout = time; }
 
