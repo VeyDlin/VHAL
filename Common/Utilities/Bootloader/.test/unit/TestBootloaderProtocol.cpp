@@ -14,13 +14,13 @@ TEST_CASE(T01_PacketLengthOverrun) {
 	std::vector<uint8> oversized = OversizedPacket(0x42);
 
 	{
-		Rig<ProbeBootloader> probe(kFlashBase, kFlashSize);
+		Rig<PlainBootloader, ProbeProtocol<PlainBootloader>> probe(kFlashBase, kFlashSize);
 		CHECK(probe.Init() == ResultStatus::ok);
 		probe.comm.Feed(oversized);
 
 		GuardedPacket guarded{};
 		guarded.guard.fill(0xCC);
-		probe.bootloader.ReadPacketProbe(guarded.packet);
+		probe.protocol.ReadPacketProbe(guarded.packet);
 
 		for (size_t i = 0; i < guarded.guard.size(); i++) {
 			CHECK_EQ(guarded.guard[i], 0xCC);
@@ -52,21 +52,21 @@ TEST_CASE(T02_PartialPacketTimeout) {
 	ResetSystem();
 	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
 	CHECK(rig.Init() == ResultStatus::ok);
-	CHECK_EQ(rig.bootloader.packetTimeoutMs, 10000u);
-	rig.bootloader.packetTimeoutMs = 2000;
+	CHECK_EQ(rig.protocol.packetTimeoutMs, 10000u);
+	rig.protocol.packetTimeoutMs = 2000;
 
 	// Write header announcing 16 data bytes; the data never arrives. The header reaches the front at t = 1000.
 	std::vector<uint8> partial = { 0xAA, 0x05, kCmdWrite, 0x10 };
 	rig.comm.Feed(partial);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 	CHECK(!rig.comm.HasUnread());
 
 	VhalSim::SetMs(2000);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 	CHECK(!rig.comm.HasUnread());
 
 	VhalSim::SetMs(3500);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 	CHECK(!rig.comm.HasUnread());
 
 	Reply pong = rig.client.CallWithSequence(0x06, kCmdPing);
@@ -313,11 +313,11 @@ TEST_CASE(T14_StartDelayed) {
 	CHECK_EQ(rig.bootloader.startCount, 0u);
 
 	VhalSim::AdvanceMs(100);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 	CHECK_EQ(rig.bootloader.startCount, 0u);
 
 	VhalSim::AdvanceMs(1000);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 	CHECK_EQ(rig.bootloader.startCount, 1u);
 }
 
@@ -328,12 +328,12 @@ TEST_CASE(T27_StaleHeaderWithSteadyTraffic) {
 	ResetSystem();
 	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
 	CHECK(rig.Init() == ResultStatus::ok);
-	rig.bootloader.packetTimeoutMs = 2000;
+	rig.protocol.packetTimeoutMs = 2000;
 
 	// Header claims 240 data bytes (0xF0); the data never arrives. It reaches the front at t = 1000.
 	std::vector<uint8> stale = { 0xAA, 0x05, kCmdWrite, 0xF0 };
 	rig.comm.Feed(stale);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 
 	Reply firstReply;
 	uint64 firstReplyMs = 0;
@@ -341,7 +341,7 @@ TEST_CASE(T27_StaleHeaderWithSteadyTraffic) {
 	for (uint32 step = 1; step <= 10 && !firstReply.valid; step++) {
 		VhalSim::SetMs(1000 + 500 * static_cast<uint64>(step));
 		rig.comm.Feed(BuildCommand(static_cast<uint8>(0x10 + step), kCmdPing));
-		rig.bootloader.Process();
+		rig.protocol.Process();
 
 		if (VhalSim::clockMs <= 3000) {
 			CHECK(!rig.comm.HasUnread());
@@ -378,7 +378,7 @@ TEST_CASE(T28_SlowPacketNotDropped) {
 	while (offset < packet.size()) {
 		size_t part = std::min<size_t>(16, packet.size() - offset);
 		rig.comm.Feed(std::span<const uint8>(packet.data() + offset, part));
-		rig.bootloader.Process();
+		rig.protocol.Process();
 		offset += part;
 		VhalSim::AdvanceMs(400);
 	}
@@ -449,7 +449,7 @@ TEST_CASE(T30_StartBusyDuringErase) {
 	CHECK_EQ(started.status, kStatusSuccess);
 
 	VhalSim::AdvanceMs(1000);
-	rig.bootloader.Process();
+	rig.protocol.Process();
 	CHECK_EQ(rig.bootloader.startCount, 1u);
 }
 
@@ -479,6 +479,85 @@ TEST_CASE(T45_FinalizeBusyDuringErase) {
 	std::vector<uint8> header = FlashRead(rig.flash, kHeaderAddress, 8);
 	std::vector<uint8> erasedHeader(8, 0xFF);
 	CHECK(header == erasedHeader);
+}
+
+
+// Reset answers Busy while an erase runs, and no reset is scheduled: the device does not restart under an erase.
+TEST_CASE(T46_ResetBusyDuringErase) {
+	ResetSystem();
+	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
+	CHECK(rig.Init() == ResultStatus::ok);
+	FillFlash(rig.flash, 0x00);
+
+	rig.client.Send(0x02, kCmdErase, std::span<const uint8>());
+	CHECK(rig.bootloader.eraseIterations < 4);
+
+	Reply busy = rig.client.CallWithSequence(0x03, kCmdReset);
+	CHECK(busy.valid);
+	CHECK_EQ(busy.sequence, 0x03);
+	CHECK_EQ(busy.status, kStatusBusy);
+
+	Reply erased = rig.client.WaitReply();
+	CHECK(erased.valid);
+	CHECK_EQ(erased.sequence, 0x02);
+	CHECK_EQ(erased.status, kStatusSuccess);
+
+	VhalSim::AdvanceMs(1000);
+	rig.protocol.Process();
+	CHECK(!VhalSim::resetCalled);
+}
+
+
+// UnlockDevice answers Busy while an erase runs. The device is not read-out protected here, so an unlock that ran would answer Success.
+TEST_CASE(T47_UnlockDeviceBusyDuringErase) {
+	ResetSystem();
+	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
+	CHECK(rig.Init() == ResultStatus::ok);
+	FillFlash(rig.flash, 0x00);
+
+	rig.client.Send(0x02, kCmdErase, std::span<const uint8>());
+	CHECK(rig.bootloader.eraseIterations < 4);
+
+	std::vector<uint8> password(16, 0x5A);
+	Reply busy = rig.client.CallWithSequence(0x03, kCmdUnlockDevice, password);
+	CHECK(busy.valid);
+	CHECK_EQ(busy.sequence, 0x03);
+	CHECK_EQ(busy.status, kStatusBusy);
+
+	Reply erased = rig.client.WaitReply();
+	CHECK(erased.valid);
+	CHECK_EQ(erased.sequence, 0x02);
+	CHECK_EQ(erased.status, kStatusSuccess);
+}
+
+
+// UserData answers Busy while an erase runs, and the user data handler is not called.
+TEST_CASE(T48_UserDataBusyDuringErase) {
+	ResetSystem();
+	Rig<PlainBootloader> rig(kFlashBase, kFlashSize);
+	CHECK(rig.Init() == ResultStatus::ok);
+	FillFlash(rig.flash, 0x00);
+
+	uint32 handlerCalls = 0;
+	rig.bootloader.SetUserDataHandler([&handlerCalls](uint8, uint8, std::span<const uint8>) -> std::span<const uint8> {
+		handlerCalls++;
+		return {};
+	});
+
+	rig.client.Send(0x02, kCmdErase, std::span<const uint8>());
+	CHECK(rig.bootloader.eraseIterations < 4);
+
+	std::vector<uint8> request{ 0x00, 0x01 };
+	Reply busy = rig.client.CallWithSequence(0x03, kCmdUserData, request);
+	CHECK(busy.valid);
+	CHECK_EQ(busy.sequence, 0x03);
+	CHECK_EQ(busy.status, kStatusBusy);
+	CHECK_EQ(handlerCalls, 0u);
+
+	Reply erased = rig.client.WaitReply();
+	CHECK(erased.valid);
+	CHECK_EQ(erased.sequence, 0x02);
+	CHECK_EQ(erased.status, kStatusSuccess);
 }
 
 

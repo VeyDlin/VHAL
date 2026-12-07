@@ -1,10 +1,10 @@
 #pragma once
-#include "../IBootloader.h"
+#include "../ImageCore.h"
 
 
 // Abstract bootloader class for working with Flash memory
-template<size_t RxBufferSize = 1024, size_t AccumBufferSize = 512, size_t PacketDataMaxSize = 240>
-class FLASHBootloader : public IBootloader<RxBufferSize, AccumBufferSize, PacketDataMaxSize> {
+template<size_t AccumBufferSize = 512>
+class FLASHBootloader : public ImageCore<AccumBufferSize> {
 public:
     // Largest write alignment (in bytes) the flash write path supports. The 8-byte firmware header at the end of the
     // region is written as one piece, so the alignment can not be larger than the header.
@@ -12,9 +12,8 @@ public:
 
 
 protected:
-    using Base = IBootloader<RxBufferSize, AccumBufferSize, PacketDataMaxSize>;
-    using FirmwareHeader = typename Base::FirmwareHeader;
-    static_assert(sizeof(FirmwareHeader) % maxWriteAlignment == 0, "the firmware header must be writable in whole units");
+    using Base = ImageCore<AccumBufferSize>;
+    static_assert(sizeof(typename Base::FirmwareHeader) % maxWriteAlignment == 0, "the firmware header must be writable in whole units");
 
     AFLASH& flashAdapter;
     
@@ -25,21 +24,20 @@ protected:
 
 public:
     FLASHBootloader(
-        ICommunication& comm,
         AFLASH& flash,
         uint32 startAddr,
         uint32 size,
         uint32 alignment = 4
-    ) : Base(comm),
+    ) :
         flashAdapter(flash),
         memoryStartAddress(startAddr),
         memorySize(size),
         writeAlignment(alignment == 0 ? 1 : alignment)
     {
     }
-    
 
-    virtual ~FLASHBootloader() = default;
+
+    ~FLASHBootloader() = default;
 
 
 protected:

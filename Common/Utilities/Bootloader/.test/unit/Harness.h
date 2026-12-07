@@ -3,6 +3,7 @@
 #include <TestHelpers.h>
 #include <VHAL.h>
 #include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
+#include <Utilities/Bootloader/PacketProtocol.h>
 #include <Utilities/Crypto/AES/AES.h>
 #include <algorithm>
 #include <array>
@@ -32,6 +33,9 @@ constexpr uint8 kCmdFinalize = 0x14;
 constexpr uint8 kCmdResetWritePos = 0x15;
 constexpr uint8 kCmdStart = 0x20;
 constexpr uint8 kCmdGetStatus = 0x30;
+constexpr uint8 kCmdReset = 0x21;
+constexpr uint8 kCmdUnlockDevice = 0x40;
+constexpr uint8 kCmdUserData = 0x50;
 constexpr uint8 kCmdSetIv = 0x18;
 
 constexpr uint8 kStatusSuccess = 0x00;
@@ -240,16 +244,16 @@ private:
 
 
 // Drives a bootloader like a host: sends commands, pumps Process() until the reply arrives.
-template<typename Bootloader>
+template<typename Protocol>
 class Client {
 public:
-	Client(Bootloader& bootloaderRef, MockCommunication& commRef) : bootloader(bootloaderRef), comm(commRef) { }
+	Client(Protocol& protocolRef, MockCommunication& commRef) : protocol(protocolRef), comm(commRef) { }
 
 
 	void Send(uint8 sequence, uint8 command, std::span<const uint8> data) {
 		std::vector<uint8> packet = BuildCommand(sequence, command, data);
 		comm.Feed(packet);
-		bootloader.Process();
+		protocol.Process();
 	}
 
 
@@ -271,7 +275,7 @@ public:
 				return comm.TakeReply();
 			}
 
-			bootloader.Process();
+			protocol.Process();
 		}
 
 		return Reply{};
@@ -333,7 +337,7 @@ public:
 
 
 private:
-	Bootloader& bootloader;
+	Protocol& protocol;
 	MockCommunication& comm;
 	uint8 sequenceCounter = 1;
 
@@ -397,15 +401,19 @@ using PlainBootloader = TestBootloader<FLASHBootloader<>>;
 using AesBootloader = TestBootloader<AESFLASHBootloader<AESKeySize::AES128>>;
 
 
+using PlainProtocol = PacketProtocol<PlainBootloader>;
+
+
 // Exposes ReadPacket() so a test can check that it never writes past the CommandPacket object.
-class ProbeBootloader : public PlainBootloader {
+template<typename Core>
+class ProbeProtocol : public PacketProtocol<Core> {
 public:
 	template<typename... Args>
-	explicit ProbeBootloader(Args&&... args) : PlainBootloader(std::forward<Args>(args)...) { }
+	explicit ProbeProtocol(Args&&... args) : PacketProtocol<Core>(std::forward<Args>(args)...) { }
 
 
-	bool ReadPacketProbe(CommandPacket& packet) {
-		return ReadPacket(packet);
+	bool ReadPacketProbe(typename PacketProtocol<Core>::CommandPacket& packet) {
+		return this->ReadPacket(packet);
 	}
 };
 
@@ -426,31 +434,33 @@ protected:
 
 
 struct GuardedPacket {
-	PlainBootloader::CommandPacket packet;
+	PlainProtocol::CommandPacket packet;
 	std::array<uint8, 64> guard;
 };
 
 
-// Flash, transport and bootloader wired together; constructor arguments after the flash go to the bootloader.
-template<typename Bootloader>
+// Flash, transport, bootloader and protocol wired together; constructor arguments after the flash go to the bootloader.
+template<typename Bootloader, typename Protocol = PacketProtocol<Bootloader>>
 struct Rig {
 	FakeFlash flash;
 	MockCommunication comm;
 	Bootloader bootloader;
-	Client<Bootloader> client;
+	Protocol protocol;
+	Client<Protocol> client;
 
 
 	template<typename... Args>
 	explicit Rig(Args&&... args)
 		: flash(kFlashBase, kFlashSize)
 		, comm()
-		, bootloader(comm, flash, std::forward<Args>(args)...)
-		, client(bootloader, comm) {
+		, bootloader(flash, std::forward<Args>(args)...)
+		, protocol(comm, bootloader)
+		, client(protocol, comm) {
 	}
 
 
 	ResultStatus Init() {
-		return bootloader.Initialize();
+		return protocol.Initialize();
 	}
 };
 

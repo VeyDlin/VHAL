@@ -7,7 +7,8 @@ Extensible firmware bootloader framework with command protocol, Flash memory sup
 - [Architecture](#architecture)
 - [Quick Start](#quick-start)
 - [ICommunication -- Communication Interface](#icommunication----communication-interface)
-- [IBootloader -- Core Protocol Engine](#ibootloader----core-protocol-engine)
+- [ImageCore -- Image Work](#imagecore----image-work)
+- [PacketProtocol -- Wire Protocol](#packetprotocol----wire-protocol)
   - [Commands](#commands)
   - [Packet Format](#packet-format)
   - [Firmware Header](#firmware-header)
@@ -35,22 +36,27 @@ The library follows a layered design:
 +--------------------------+
 |   Your Concrete Class    |  <-- Implements platform-specific logic
 +--------------------------+
+|   Your Concrete Class    |  <-- Implements platform-specific logic
++--------------------------+
 | AESFLASHBootloader (opt) |  <-- Adds AES encryption layer
 +--------------------------+
-|    FLASHBootloader        |  <-- Flash read/write/erase via AFLASH adapter
+|    FLASHBootloader       |  <-- Flash read/write/erase via AFLASH adapter
 +--------------------------+
-|      IBootloader          |  <-- Protocol engine, command parsing, state machine
+|       ImageCore          |  <-- Image work: write stream, erase, hash, header. No wire format
 +--------------------------+
-|    ICommunication         |  <-- Pluggable transport (UART, BLE, USB, etc.)
+|     PacketProtocol       |  <-- Wire protocol: packets, sequence dedupe, replies, state
++--------------------------+
+|    ICommunication        |  <-- Pluggable transport (UART, BLE, USB, etc.)
 +--------------------------+
 ```
 
-`IBootloader` manages the full protocol -- command parsing, state transitions, data buffering, async erase, SHA256 hashing, and encryption hooks. Inheritors only implement platform-specific operations.
+`ImageCore` is the image work. `PacketProtocol` drives an `ImageCore` over an `ICommunication`, so one loader can be carried over any transport. Inheritors of the loaders only implement platform-specific operations, and the application builds the protocol over the loader and the transport.
 
 ## Quick Start
 
 ```cpp
 #include <Utilities/Bootloader/Loader/FLASHBootloader.h>
+#include <Utilities/Bootloader/PacketProtocol.h>
 
 // 1. Implement a communication transport
 class UARTCommunication : public ICommunication {
@@ -69,11 +75,11 @@ public:
     size_t GetMaxPacketSize() const override { return 240; }
 };
 
-// 2. Implement a concrete bootloader
+// 2. Implement a concrete loader. It has no transport: the flash and the region only
 class MyBootloader : public FLASHBootloader<> {
 public:
-    MyBootloader(ICommunication& comm, AFLASH& flash)
-        : FLASHBootloader(comm, flash, 0x08020000, 0x60000) {}
+    MyBootloader(AFLASH& flash)
+        : FLASHBootloader(flash, 0x08020000, 0x60000) {}
 
 protected:
     bool OnCheckBootloaderRequest() const override {
@@ -103,14 +109,15 @@ protected:
     }
 };
 
-// 3. Wire everything together
+// 3. Wire everything together: the loader, then the protocol over the loader and the transport
 UARTCommunication uart(uartAdapter);
-MyBootloader bootloader(uart, flashAdapter);
+MyBootloader bootloader(flashAdapter);
+PacketProtocol<MyBootloader> protocol(uart, bootloader);
 
 int main() {
-    bootloader.Initialize();
+    protocol.Initialize();
     while (true) {
-        bootloader.Process();
+        protocol.Process();
     }
 }
 ```
@@ -141,20 +148,22 @@ Key contract:
 - `SendData()` returns `ResultStatus::ok` when the data was sent, `ResultStatus::busy` when the transport cannot take it yet (the bootloader keeps the response and retries once `IsReadyToSend()` is true), `ResultStatus::notReady` when not connected, and any other status when the data was dropped.
 - `GetMaxPacketSize()` returns payload size without protocol overhead.
 
-## IBootloader -- Core Protocol Engine
+## PacketProtocol -- Wire Protocol
 
-Template class that implements the full bootloader protocol.
+Template class that carries the bootloader protocol over an `ICommunication`. It parses the packets, answers retries from the sequence, keeps the pending reply, and drives an `ImageCore` (the loader) for the work. The application builds it over the loader and the transport.
 
 ```cpp
-template<size_t RxBufferSize = 1024, size_t AccumBufferSize = 512, size_t PacketDataMaxSize = 240>
-class IBootloader;
+template<typename Core, size_t RxBufferSize = 1024, size_t PacketDataMaxSize = 240>
+class PacketProtocol;
 ```
 
 | Template Parameter | Default | Description |
 |-|-|-|
+| `Core` | (none) | The loader or `ImageCore<AccumBufferSize>` the protocol drives |
 | `RxBufferSize` | 1024 | Receive ring buffer size |
-| `AccumBufferSize` | 512 | Write data accumulation buffer |
 | `PacketDataMaxSize` | 240 | Maximum data payload per packet |
+
+The write accumulation buffer (`AccumBufferSize`, default 512) belongs to the loader, see [ImageCore](#imagecore----image-work).
 
 ### Commands
 
@@ -266,6 +275,21 @@ A host can therefore download the image in `240`-byte steps with offsets `0`, `2
 - **Start and Reset delay.** `Start` and `Reset` answer `Success` first. The bootloader then waits `150 ms` (an internal constant, `responseFlushDelayMs`) and performs the jump or reset from `Process()`, after the response has been flushed.
 - **Empty-span callback.** An empty span from the transport means the transport lost framing (for example a reconnect, or an abandoned message). It clears partial input and drops the pending response, including a queued erase completion. It does not change the erase or the write stream, so an erase started before a reconnect still completes on the device. After a reconnect the host should re-query with `GetStatus` to learn the state of an erase.
 
+## ImageCore -- Image Work
+
+Template class that holds the image work: the write stream, the read, the erase, the hash, the firmware header, the scheduled start and reset. It has no wire format and no transport, so its public operations are the same for any protocol. `FLASHBootloader` and `AESFLASHBootloader` derive from it and implement its hooks.
+
+```cpp
+template<size_t AccumBufferSize = 512>
+class ImageCore;
+```
+
+| Template Parameter | Default | Description |
+|-|-|-|
+| `AccumBufferSize` | 512 | Write data accumulation buffer |
+
+The destructor is protected: the core is not deleted through a base pointer.
+
 ### Virtual Methods to Implement
 
 **Required (pure virtual):**
@@ -287,13 +311,12 @@ A host can therefore download the image in `240`-byte steps with offsets `0`, `2
 | `OnBeforeInitialize()` | No-op | Early init (e.g., Flash setup). Return an error to make `Initialize()` fail (for example a wrong AES key size) |
 | `OnCheckAccessLevel()` | Allow | Whether flash changes are allowed at all. When it returns an error, `Initialize()` returns that error before the transport starts (FLASHBootloader: RDP Level 2) |
 | `OnInitialize()` | No-op | Post-check initialization |
-| `OnProcess()` | Runs async ops | Main loop hook |
 | `GetProtectionLevel()` | `nullopt` | Return RDP level for `GetInfo` |
 | `IsMemoryProtected()` | `false` | Read-out protection. Refuses `Read` and, unless `allowUpdatesWhenReadProtected` is set, `Erase`, `Write` and `Finalize`; `UnlockDevice` is needed only while it returns `true` |
 | `IsReadBackAllowed()` | `true` | Return `false` to refuse `Read` with `Protected` (used by AES mode) |
 | `GetWriteAlignment()` | `1` | Required alignment of write addresses and of all chunks except the last one (see [Write Stream](#write-stream)) |
 | `OnStreamReset()` | No-op | Called when the write stream restarts (`Erase`, `ResetWritePos`). Restore per-image state such as a decryption chain |
-| `OnCommand(packet)` | Returns `false` | Hook for custom command codes, such as `SetIV` in the AES bootloaders. Return `true` when the command was handled (the handler answers the host itself, for example with `SendResponse`). Returning `false` makes the base class answer `InvalidCommand`. Unknown command codes also reach this hook |
+| `OnSetInitializationVector(iv)` | `InvalidCommand` | Stores the IV of the next image for the `SetIV` command. `AESFLASHBootloader` overrides it. Returns `Success` when the write stream restarted |
 | `GetCipherId()` | `0` | Cipher reported in the `cipher` byte of `GetInfo`: `0` none/unknown, `1` AES-ECB, `2` AES-CBC, `3` AES-CTR. AESFLASHBootloader overrides it |
 | `OnEncryptData(data)` | Passthrough | Encrypt data for Read responses |
 | `OnDecryptData(data)` | Passthrough | Decrypt data from Write commands. Return an empty span on failure |
@@ -304,24 +327,32 @@ A host can therefore download the image in `240`-byte steps with offsets `0`, `2
 
 ### Public API
 
+`PacketProtocol` (what the application calls):
+
 ```cpp
-// Initialize bootloader (checks boot request, starts communication)
+// Initializes the loader, then the transport, then the loader again. A status other than ok stops the bootloader
 ResultStatus Initialize();
 
-// Main loop -- call repeatedly
+// Main loop -- call repeatedly. It also runs the transport's Process()
 void Process();
+```
 
-// Attempt to start the application
-bool StartApplication();
+`ImageCore` (on the loader, for the application's own setup and checks):
 
+```cpp
 // Register a handler for UserData commands
 void SetUserDataHandler(UserDataHandler handler);
 
 // Set bootloader version reported by GetInfo
 void SetBootloaderVersion(uint64 version);
+
+// True while an erase runs
+bool IsBusy() const;
 ```
 
 #### Public Knobs
+
+The loader's knobs are `checkFirmware`, `requireFinalizeChecksum` and `allowUpdatesWhenReadProtected`. `packetTimeoutMs` is on the protocol.
 
 | Member | Default | Description |
 |-|-|-|
@@ -349,18 +380,17 @@ bootloader.SetUserDataHandler(
 
 ## FLASHBootloader -- Flash Memory Bootloader
 
-Extends `IBootloader` with `AFLASH` adapter integration. Provides concrete implementations of `OnWriteMemory`, `OnReadMemory`, `OnCheckAccessLevel`, `GetWriteAlignment`, and memory parameter methods. `OnUnlockDevice` has no default; an inheritor implements it, usually with `UnlockWithPassword`.
+Extends `ImageCore` with `AFLASH` adapter integration. Provides concrete implementations of `OnWriteMemory`, `OnReadMemory`, `OnCheckAccessLevel`, `GetWriteAlignment`, and memory parameter methods. `OnUnlockDevice` has no default; an inheritor implements it, usually with `UnlockWithPassword`. The loader has no transport: build a `PacketProtocol` over it (see Quick Start).
 
 ```cpp
-template<size_t RxBufferSize = 1024, size_t AccumBufferSize = 512, size_t PacketDataMaxSize = 240>
-class FLASHBootloader : public IBootloader<RxBufferSize, AccumBufferSize, PacketDataMaxSize>;
+template<size_t AccumBufferSize = 512>
+class FLASHBootloader : public ImageCore<AccumBufferSize>;
 ```
 
 Constructor:
 
 ```cpp
 FLASHBootloader(
-    ICommunication& comm,
     AFLASH& flash,
     uint32 startAddr,
     uint32 size,
@@ -412,9 +442,8 @@ On STM32, removing read-out protection (RDP level 1 to 0) mass-erases the flash.
 Adds transparent AES encryption/decryption to `FLASHBootloader`. Supports AES-128, AES-192, and AES-256 with ECB, CBC, and CTR modes.
 
 ```cpp
-template<AESKeySize KeySize, size_t RxBufferSize = 1024,
-         size_t AccumBufferSize = 512, size_t PacketDataMaxSize = 240>
-class AESFLASHBootloader : public FLASHBootloader<RxBufferSize, AccumBufferSize, PacketDataMaxSize>;
+template<AESKeySize KeySize, size_t AccumBufferSize = 512>
+class AESFLASHBootloader : public FLASHBootloader<AccumBufferSize>;
 ```
 
 ### Usage
@@ -425,8 +454,8 @@ AES<AESKeySize::AES256>::IV iv = { /* initialization vector */ };
 
 class MyEncryptedBootloader : public AESFLASHBootloader<AESKeySize::AES256> {
 public:
-    MyEncryptedBootloader(ICommunication& comm, AFLASH& flash)
-        : AESFLASHBootloader(comm, flash, AESMode::CBC, key,
+    MyEncryptedBootloader(AFLASH& flash)
+        : AESFLASHBootloader(flash, AESMode::CBC, key,
                              0x08020000, 0x60000, iv) {}
 
     // ... implement OnCheckBootloaderRequest, OnStartApplication, OnEraseIteration
@@ -456,9 +485,9 @@ using AES128FLASHBootloader = AESFLASHBootloader<AESKeySize::AES128>;
 using AES192FLASHBootloader = AESFLASHBootloader<AESKeySize::AES192>;
 using AES256FLASHBootloader = AESFLASHBootloader<AESKeySize::AES256>;
 
-// With custom buffer sizes
-template<size_t RxSize, size_t AccumSize>
-using AES128FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES128, RxSize, AccumSize>;
+// With a custom write accumulation buffer
+template<size_t AccumSize>
+using AES128FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES128, AccumSize>;
 ```
 
 ### IV Management
@@ -669,7 +698,7 @@ AppSerial serial(Usb::Function(0));
 USBCommunication<AppSerial> communication(serial);
 ```
 
-The application builds and starts the USB device; the transport does not. Give the transport to the bootloader where an `ICommunication` is expected, as it is for the other transports.
+The application builds and starts the USB device; the transport does not. Give the transport to the `PacketProtocol` where an `ICommunication` is expected, as it is for the other transports.
 
 ### Connection
 
@@ -726,14 +755,14 @@ The PC tests of the bootloader are in `.test/unit`. They compile the real `FLASH
 `CompactStreamingProtocol` classes with g++ and replace only `VHAL.h`, with a simulated clock and an in-memory NOR flash. Run them
 with `./test.cmd Bootloader`. The same label runs the end-to-end suite of the `.tool` folder, which drives the device simulator.
 
-Thirty-eight test cases in three programs cover the protocol. The streaming protocol's thirteen cases are in its own module.
+Forty-one test cases in three programs cover the protocol. The streaming protocol's thirteen cases are in its own module.
 
 - Packet parsing: a length byte above the packet data size is rejected without writing past the packet object. A partial packet
   is dropped once `packetTimeoutMs` has passed since it reached the front of the buffer. A stale header behind steady traffic is
   dropped, while a packet whose bytes arrive slowly, within the timeout per packet, is processed. A transport reset during an
   erase keeps the erase running.
 - Responses: a response refused by a busy transport is kept and sent later, and no response is lost or skipped. A queued Read
-  survives a transport reset without skipping data. Start answers Busy while an erase runs. An erase step that returns an
+  survives a transport reset without skipping data. Start, Finalize and SetIV answer Busy while an erase runs, and so do Reset, UnlockDevice and UserData. An erase step that returns an
   unexpected status answers Error and returns to Idle.
 - Read at an offset: the offset form does not move the streaming position. An offset at or past the end answers EndOfData, and a
   payload of any other length is refused.
@@ -766,16 +795,16 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8228 | 3172 | 9132 | 3172 |
-| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11416 | 3964 | 12152 | 3964 |
-| FLASHBootloader over a raw link (USB shape) | raw link | 5608 | 2064 | 6404 | 2064 |
+| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8412 | 3164 | 9196 | 3164 |
+| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11472 | 3956 | 12100 | 3956 |
+| FLASHBootloader over a raw link (USB shape) | raw link | 5788 | 2056 | 6468 | 2056 |
 | CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 
 ## API Reference
 
-### IBootloader Enums
+### Enums
 
 **Command** -- `uint8` command codes (see [Commands](#commands) table).
 
@@ -785,7 +814,7 @@ The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` sh
 
 **ResultStatus** -- general result type of the virtual methods and of `ICommunication` (for example `ok`, `inProgress`, `busy`, `error`, `invalidParameter`, `accessError`, `notSupported`).
 
-### IBootloader Structs
+### Structs
 
 | Struct | Fields | Description |
 |-|-|-|
