@@ -8,10 +8,10 @@
 
 // Bootloader with AES encryption support (AES-128/192/256, ECB/CBC/CTR).
 // Incoming image data is decrypted before it is written to flash.
-template<AESKeySize KeySize, size_t RxBufferSize = 1024, size_t AccumBufferSize = 512, size_t PacketDataMaxSize = 240>
-class AESFLASHBootloader : public FLASHBootloader<RxBufferSize, AccumBufferSize, PacketDataMaxSize> {
+template<AESKeySize KeySize, size_t AccumBufferSize = 512>
+class AESFLASHBootloader : public FLASHBootloader<AccumBufferSize> {
 protected:
-    using Base = FLASHBootloader<RxBufferSize, AccumBufferSize, PacketDataMaxSize>;
+    using Base = FLASHBootloader<AccumBufferSize>;
 
     AESMode aesMode;
     AES<KeySize> aes;
@@ -27,7 +27,6 @@ protected:
 public:
     template<typename KeyRange>
     AESFLASHBootloader(
-        ICommunication& comm,
         AFLASH& flash,
         AESMode mode,
         const KeyRange& key,
@@ -35,7 +34,7 @@ public:
         uint32 size,
         const typename AES<KeySize>::IV& initVector = {}
     ) :
-        Base(comm, flash, startAddr, size),
+        Base(flash, startAddr, size),
         aesMode(mode),
         aes(MakeKey(key)),
         iv(initVector),
@@ -51,7 +50,7 @@ public:
 
 
 
-    virtual ~AESFLASHBootloader() {
+    ~AESFLASHBootloader() {
         // Clear the IV state and the decrypted data buffer.
         // AES does not wipe its round keys.
         std::fill(iv.begin(), iv.end(), 0);
@@ -198,41 +197,33 @@ protected:
 
 
 
-    // Handles SetIV: the host sends the IV of the next image before Erase (or ResetWritePos).
-    // Refused while an erase runs, while read-out protection or the access level forbids image changes, and in ECB
-    // mode, which has no IV
-    virtual bool OnCommand(const typename Base::CommandPacket& packet) override {
-        if (packet.command != Base::Command::SetIV) {
-            return false;
+    // Handles the IV of the next image, sent before Erase (or ResetWritePos). Refused while an erase runs, while read-out
+    // protection or the access level forbids image changes, and in ECB mode, which has no IV
+    virtual typename Base::BootloaderStatus OnSetInitializationVector(std::span<const uint8> initializationVector) override {
+        if (this->IsBusy()) {
+            return Base::BootloaderStatus::Busy;
         }
 
-        if (this->state == Base::State::Processing) {
-            this->SendError(this->currentSequence, Base::BootloaderStatus::Busy);
-            return true;
-        }
-
-        if (this->RefuseImageChange()) {
-            return true;
+        typename Base::BootloaderStatus refusal = this->ImageChangeGate();
+        if (refusal != Base::BootloaderStatus::Success) {
+            return refusal;
         }
 
         if (aesMode == AESMode::ECB) {
-            this->SendError(this->currentSequence, Base::BootloaderStatus::InvalidCommand);
-            return true;
+            return Base::BootloaderStatus::InvalidCommand;
         }
 
-        if (static_cast<size_t>(packet.length) != AES<KeySize>::BLOCK_SIZE) {
-            this->SendError(this->currentSequence, Base::BootloaderStatus::InvalidParameters);
-            return true;
+        if (initializationVector.size() != AES<KeySize>::BLOCK_SIZE) {
+            return Base::BootloaderStatus::InvalidParameters;
         }
 
         typename AES<KeySize>::IV newIV{};
-        std::copy_n(packet.data.begin(), AES<KeySize>::BLOCK_SIZE, newIV.begin());
+        std::copy_n(initializationVector.begin(), AES<KeySize>::BLOCK_SIZE, newIV.begin());
         SetIV(newIV);
 
         // A new IV starts a new image, the same as Erase does
         this->ResetWriteStream();
-        this->SendResponse(Base::BootloaderStatus::Success);
-        return true;
+        return Base::BootloaderStatus::Success;
     }
 
 
@@ -352,11 +343,11 @@ using AES192FLASHBootloader = AESFLASHBootloader<AESKeySize::AES192>;
 using AES256FLASHBootloader = AESFLASHBootloader<AESKeySize::AES256>;
 
 // Aliases with configurable buffers
-template<size_t RxSize, size_t AccumSize>
-using AES128FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES128, RxSize, AccumSize>;
+template<size_t AccumSize>
+using AES128FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES128, AccumSize>;
 
-template<size_t RxSize, size_t AccumSize>
-using AES192FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES192, RxSize, AccumSize>;
+template<size_t AccumSize>
+using AES192FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES192, AccumSize>;
 
-template<size_t RxSize, size_t AccumSize>
-using AES256FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES256, RxSize, AccumSize>;
+template<size_t AccumSize>
+using AES256FLASHBootloaderCustom = AESFLASHBootloader<AESKeySize::AES256, AccumSize>;

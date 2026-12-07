@@ -295,7 +295,7 @@ private:
 
 
 	// The empty span means "the transport lost framing": the bootloader drops its partial input and any pending
-	// response. It does not abort an erase or change the write stream (see IBootloader.h, A3).
+	// response. It does not abort an erase or change the write stream (see PacketProtocol.h, A3).
 	void NotifyBootloaderFramingLost() {
 		if (dataCallback != nullptr) {
 			dataCallback(std::span<const uint8>());

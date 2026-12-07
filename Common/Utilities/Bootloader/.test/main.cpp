@@ -1,5 +1,6 @@
 #include <VHAL.h>
 #include <Utilities/Bootloader/Loader/AESFLASHBootloader.h>
+#include <Utilities/Bootloader/PacketProtocol.h>
 #include "StdioCommunication.h"
 
 #include <algorithm>
@@ -385,14 +386,16 @@ static uint64 ElapsedMs() {
 
 template<typename Bootloader>
 static int RunBootloader(Bootloader& bootloader, StdioCommunication& comm) {
-    if (bootloader.Initialize() != ResultStatus::ok) {
+    PacketProtocol<Bootloader> protocol(comm, bootloader);
+
+    if (protocol.Initialize() != ResultStatus::ok) {
         std::fprintf(stderr, "vboot-sim: error: the bootloader did not start (RDP level 2 or invalid configuration)\n");
         return 1;
     }
 
     while (true) {
         VhalSim::SetMs(ElapsedMs());
-        bootloader.Process();
+        protocol.Process();
 
         if (VhalSim::resetCalled) {
             ExitSimulator("RESET");
@@ -410,7 +413,7 @@ static int RunBootloader(Bootloader& bootloader, StdioCommunication& comm) {
 static int RunPlainBootloader(StdioCommunication& comm, SimFlash& flash, const SimOptions& options) {
     using Device = SimBootloader<FLASHBootloader<>>;
 
-    Device bootloader(comm, flash, options.regionStart, options.regionSize, options.alignment);
+    Device bootloader(flash, options.regionStart, options.regionSize, options.alignment);
     ConfigureBootloader(bootloader, options);
     return RunBootloader(bootloader, comm);
 }
@@ -420,7 +423,7 @@ template<AESKeySize KeySize>
 static int RunAesBootloader(StdioCommunication& comm, SimFlash& flash, const SimOptions& options) {
     using Device = SimBootloader<AESFLASHBootloader<KeySize>>;
 
-    Device bootloader(comm, flash, options.aesMode, options.key, options.regionStart, options.regionSize, options.iv);
+    Device bootloader(flash, options.aesMode, options.key, options.regionStart, options.regionSize, options.iv);
     ConfigureBootloader(bootloader, options);
     return RunBootloader(bootloader, comm);
 }
