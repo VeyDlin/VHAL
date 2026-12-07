@@ -299,7 +299,7 @@ private:
         // Add blockIndex to the big-endian counter, propagating the carry from the last byte
         uint16 carry = 0;
         for (size_t i = AES<KeySize>::BLOCK_SIZE; i > 0; i--) {
-            uint16 sum = static_cast<uint16>(counter[i - 1]) + static_cast<uint16>(blockIndex & 0xFF) + carry;
+            uint16 sum = static_cast<uint16>(static_cast<uint16>(counter[i - 1]) + static_cast<uint16>(blockIndex & 0xFF) + carry);
             counter[i - 1] = static_cast<uint8>(sum & 0xFF);
             carry = static_cast<uint16>(sum >> 8);
             blockIndex >>= 8;
