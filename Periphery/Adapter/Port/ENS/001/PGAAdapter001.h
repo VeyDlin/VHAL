@@ -46,7 +46,7 @@ public:
 	PGAAdapter001(CMSDK_ANAC_TypeDef *anac) : PGAAdapter(anac) {}
 
 
-	virtual ~PGAAdapter001() {
+	~PGAAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

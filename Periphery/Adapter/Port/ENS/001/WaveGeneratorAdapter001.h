@@ -32,7 +32,7 @@ public:
 	WaveGeneratorAdapter001(CMSDK_WAVE_GEN_TypeDef *waveGen) : WaveGeneratorAdapter(waveGen) {}
 
 
-	virtual ~WaveGeneratorAdapter001() {
+	~WaveGeneratorAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

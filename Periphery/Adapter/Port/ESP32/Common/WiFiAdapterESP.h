@@ -29,7 +29,7 @@ public:
 
 
 	// The handlers hold this adapter, so an initialized one is torn down here. A never-initialized adapter has nothing to release.
-	~WiFiAdapterESP() override {
+	~WiFiAdapterESP() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

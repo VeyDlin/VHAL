@@ -60,7 +60,7 @@ public:
 	SPIAdapterG4(SPI_TypeDef *spi, uint32 busClockHz = 0): SPIAdapter(spi, busClockHz) { }
 
 
-	virtual ~SPIAdapterG4() {
+	~SPIAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

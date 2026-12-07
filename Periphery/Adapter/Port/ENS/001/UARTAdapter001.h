@@ -17,7 +17,7 @@ public:
 	}
 
 
-	virtual ~UARTAdapter001() {
+	~UARTAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

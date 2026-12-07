@@ -108,7 +108,7 @@ public:
 	FLASHAdapterF1(FLASH_TypeDef *flash) : FLASHAdapter(flash) { }
 
 
-	virtual ~FLASHAdapterF1() {
+	~FLASHAdapterF1() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

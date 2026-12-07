@@ -39,6 +39,10 @@ protected:
 	Parameters parameters;
 	uint32 intRegShadow = 0; // Shadow for INT_REG (asymmetric read/write register)
 
+	// Not deleted through the base: the destructor is protected and non-virtual, so no deleting destructor (and no heap free) is linked
+	// into a program that never deletes a wave generator adapter through its base.
+	~WaveGeneratorAdapter() = default;
+
 
 	struct InterruptEvent {
 		bool firstAddress;       // First address interrupt triggered
@@ -53,7 +57,6 @@ public:
 
 	WaveGeneratorAdapter() = default;
 	WaveGeneratorAdapter(HandleType *waveGen) : waveGenHandle(waveGen) {}
-	virtual ~WaveGeneratorAdapter() = default;
 
 
 	// Replaces onInterrupt while its interrupt may run. See "Changing a callback while its interrupt may run" in the wiki.

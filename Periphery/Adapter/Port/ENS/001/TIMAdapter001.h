@@ -34,7 +34,7 @@ public:
 	TIMAdapter001(CMSDK_TIMER_TypeDef *timer, uint32 busClockHz, Bitness bit = Bitness::B32): TIMAdapter(timer, busClockHz, bit) { }
 
 
-	virtual ~TIMAdapter001() {
+	~TIMAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

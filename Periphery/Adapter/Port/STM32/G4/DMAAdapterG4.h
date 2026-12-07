@@ -199,7 +199,7 @@ public:
 		: DMAAdapter(dma, channel), running(false), transferComplete(false), transferError(false) { }
 
 
-	virtual ~DMAAdapterG4() {
+	~DMAAdapterG4() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

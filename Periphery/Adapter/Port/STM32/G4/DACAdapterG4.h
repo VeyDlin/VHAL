@@ -30,7 +30,7 @@ public:
 	}
 
 
-	virtual ~DACAdapterG4() {
+	~DACAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

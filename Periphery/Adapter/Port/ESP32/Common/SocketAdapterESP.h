@@ -29,7 +29,7 @@ public:
 	SocketAdapterESP& operator=(const SocketAdapterESP&) = delete;
 
 	// A connection that was never set up through SetParameters() can still be open, so it is closed here too.
-	~SocketAdapterESP() override {
+	~SocketAdapterESP() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		} else {

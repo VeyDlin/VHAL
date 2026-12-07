@@ -18,7 +18,7 @@ public:
 	FLASHAdapter001() = default;
 	FLASHAdapter001(CMSDK_MTPREG_TypeDef *mtp, uint32 busClockHz) : FLASHAdapter(mtp), inputBusClockHz(busClockHz) {}
 
-	virtual ~FLASHAdapter001() {
+	~FLASHAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

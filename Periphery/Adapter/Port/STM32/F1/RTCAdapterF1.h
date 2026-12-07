@@ -74,7 +74,7 @@ public:
 	}
 
 
-	virtual ~RTCAdapterF1() {
+	~RTCAdapterF1() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

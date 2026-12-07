@@ -236,7 +236,7 @@ public:
 	}
 
 
-	virtual ~USBFsdev() {
+	~USBFsdev() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

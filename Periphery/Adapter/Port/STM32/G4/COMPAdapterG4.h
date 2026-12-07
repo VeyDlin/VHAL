@@ -117,7 +117,7 @@ public:
 	COMPAdapterG4(COMP_TypeDef *comp):COMPAdapter(comp) { }
 
 
-	virtual ~COMPAdapterG4() {
+	~COMPAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

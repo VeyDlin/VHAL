@@ -141,4 +141,4 @@ The size probe is `size/SizeAdcF1.cpp`, built for the Cortex-M3 of the F103 at `
 
 | Object | text | data | bss |
 |--------|------|------|-----|
-| `SizeAdcF1.o` | 3626 | 4 | 136 |
+| `SizeAdcF1.o` | 4266 | 4 | 172 |

@@ -24,7 +24,7 @@ public:
 	I2CAdapterESP(i2c_port_num_t i2cPort, int sda, int scl)
 		: port(i2cPort), sdaPin(sda), sclPin(scl) { }
 
-	~I2CAdapterESP() override {
+	~I2CAdapterESP() {
 		if (peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

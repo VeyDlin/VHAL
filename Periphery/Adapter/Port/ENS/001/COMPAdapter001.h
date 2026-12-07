@@ -40,7 +40,7 @@ public:
 		: COMPAdapter(anac), instance(inst) {}
 
 
-	virtual ~COMPAdapter001() {
+	~COMPAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

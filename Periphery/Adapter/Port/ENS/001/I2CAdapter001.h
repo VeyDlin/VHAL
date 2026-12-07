@@ -12,7 +12,7 @@ public:
 	I2CAdapter001(CMSDK_I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
 
 
-	virtual ~I2CAdapter001() {
+	~I2CAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

@@ -53,7 +53,7 @@ public:
 public:
 	ADCAdapterF4() = default;
 	ADCAdapterF4(ADC_TypeDef *adc):ADCAdapter(adc) { }
-	virtual ~ADCAdapterF4() {
+	~ADCAdapterF4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

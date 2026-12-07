@@ -67,7 +67,7 @@ protected:
 public:
 	ADCAdapterF1() = default;
 	ADCAdapterF1(ADC_TypeDef *adc):ADCAdapter(adc) { }
-	virtual ~ADCAdapterF1() {
+	~ADCAdapterF1() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

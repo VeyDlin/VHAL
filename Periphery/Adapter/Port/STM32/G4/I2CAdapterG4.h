@@ -91,7 +91,7 @@ public:
 	I2CAdapterG4(I2C_TypeDef *i2c, uint32 busClockHz):I2CAdapter(i2c, busClockHz) { }
 
 
-	virtual ~I2CAdapterG4() {
+	~I2CAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

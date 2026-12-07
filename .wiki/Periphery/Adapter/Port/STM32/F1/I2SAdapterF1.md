@@ -81,4 +81,4 @@ The size probe is `size/SizeI2sF1.cpp`, built for the Cortex-M3 of the F103 high
 
 | Object | text | data | bss |
 |--------|------|------|-----|
-| `SizeI2sF1.o` | 3054 | 4 | 304 |
+| `SizeI2sF1.o` | 3350 | 4 | 376 |

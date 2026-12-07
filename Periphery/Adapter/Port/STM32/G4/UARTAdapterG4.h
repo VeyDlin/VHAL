@@ -21,7 +21,7 @@ public:
 
 
 
-	virtual ~UARTAdapterG4() {
+	~UARTAdapterG4() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

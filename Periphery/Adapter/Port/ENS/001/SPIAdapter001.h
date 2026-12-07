@@ -14,7 +14,7 @@ public:
 	}
 
 
-	virtual ~SPIAdapter001() {
+	~SPIAdapter001() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}

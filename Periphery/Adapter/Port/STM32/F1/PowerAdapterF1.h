@@ -75,7 +75,7 @@ public:
 	PowerAdapterF1(PWR_TypeDef *power): PowerAdapter(power) { }
 
 
-	virtual ~PowerAdapterF1() {
+	~PowerAdapterF1() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
 		}
