@@ -598,6 +598,72 @@ void TestFourRegistersAndSixteenCoilsOnTheWire() {
 }
 
 
+bool busDown = false;
+
+
+// A read of a bus that can fail. With busDown set it gives busError, which the server answers with exception 04: ExceptionOf maps any
+// status other than badAddress, accessError and invalidData to ServerFailure (ModbusServer.h).
+Result<uint16> ReadBus() {
+	if (busDown) {
+		return ResultStatus::busError;
+	}
+	return uint16{ 0x0304 };
+}
+
+
+using BusView = RegisterView<+[] {
+	return RegisterViewBuilder()
+		.HoldingRegisters(0x0000, Fallible(&ReadBus))
+		.HoldingRegisters(0x0001, Computed(&ReadOnlyValue));
+}>;
+
+
+using BusServer = ModbusServer<Link, RtuFramer, BusView, +[] {
+	return ServerBuilder()
+		.SlaveAddress(1);
+}>;
+
+
+// Check 10: a failed bus read of a holding register gives exception 04, and the healthy read after it gives the value.
+void TestFallibleReadGivesException04() {
+	ResetState();
+	busDown = true;
+	FakeLine line;
+	SetLine(line);
+	Link link(line);
+	SIM_EXPECT(link.Begin() == ResultStatus::ok);
+	BusServer server(link);
+
+	Served failed = Serve(line, server, ScriptedSeal({0x01, 0x03, 0x00, 0x00, 0x00, 0x01}));
+	SIM_EXPECT((failed.reply == ScriptedSeal({0x01, 0x83, 0x04})));
+
+	busDown = false;
+	Served healthy = Serve(line, server, ScriptedSeal({0x01, 0x03, 0x00, 0x00, 0x00, 0x01}));
+	SIM_EXPECT((healthy.reply == ScriptedSeal({0x01, 0x03, 0x02, 0x03, 0x04})));
+}
+
+
+// Check 11: a range read that runs into a failed entry gives the exception alone. The view stops at the failed entry and returns its status,
+// so the server sends no data bytes and no register of the request is answered with a stale value. The computed register after it is not
+// read into the reply.
+void TestFallibleRangeReadSendsNoStaleValues() {
+	ResetState();
+	busDown = true;
+	FakeLine line;
+	SetLine(line);
+	Link link(line);
+	SIM_EXPECT(link.Begin() == ResultStatus::ok);
+	BusServer server(link);
+
+	Served range = Serve(line, server, ScriptedSeal({0x01, 0x03, 0x00, 0x00, 0x00, 0x02}));
+	SIM_EXPECT((range.reply == ScriptedSeal({0x01, 0x83, 0x04})));
+
+	std::array<uint8, 4> out{};
+	SIM_EXPECT(BusView::ReadBytes(RegisterTable::Holding, 0x0000, 4, out) == ResultStatus::busError);
+	busDown = false;
+}
+
+
 int main() {
 	TestFourRegistersAndSixteenCoilsOnTheWire();
 	TestWriteSingleCoilOfABlock();
@@ -618,5 +684,7 @@ int main() {
 	TestBadCrcAndOtherSlaveGetNoReply();
 	TestBroadcastWritesRunWithoutReply();
 	TestSetFailureGivesException04();
+	TestFallibleReadGivesException04();
+	TestFallibleRangeReadSendsNoStaleValues();
 	return SimFinish("TestModbusServer");
 }
