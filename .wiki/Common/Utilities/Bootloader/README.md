@@ -24,6 +24,7 @@ Extensible firmware bootloader framework with command protocol, Flash memory sup
 - [Firmware Update Workflow](#firmware-update-workflow)
   - [Retrying after a lost response](#retrying-after-a-lost-response)
 - [Host Tests](#host-tests)
+- [Size](#size)
 - [API Reference](#api-reference)
 
 ## Architecture
@@ -754,6 +755,23 @@ Thirty-eight test cases in three programs cover the protocol. The streaming prot
 
 These tests prove the protocol on the PC only. Flash timing, the word programming of a real flash, the read-out protection of a
 real device, interrupts and the transports on hardware are not covered by them.
+
+## Size
+
+`Bootloader.size.Size` (`.test/size/Size.cmake`) measures the bootloader image at -Os on a Cortex-M4 and a Cortex-M0+, with the
+ARM compiler, in bytes of text and RAM (data plus bss). Each row is a probe minus its baseline. The baselines are the loop over the
+same kind of link with nothing on it: `SizeBaselinePacket` for the packet link (the BLE rows and the protocol alone) and `SizeBaselineRaw`
+for the raw link (the USB row). So the stub link's own code cancels, and a row is the protocol and the bootloader. The probes link the
+loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootloader\.size\.Size"`.
+
+| Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
+|---|---|---:|---:|---:|---:|
+| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8228 | 3172 | 9132 | 3172 |
+| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11416 | 3964 | 12152 | 3964 |
+| FLASHBootloader over a raw link (USB shape) | raw link | 5608 | 2064 | 6404 | 2064 |
+| CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
+
+The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 
 ## API Reference
 

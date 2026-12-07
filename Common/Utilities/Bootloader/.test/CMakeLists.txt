@@ -35,6 +35,8 @@ vhal_test(
 
 vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp)
 
+vhal_size(size/Size.cmake)
+
 vhal_tool_test(../.tool)
 
 vhal_tool_test(../.tool NAME e2e SCRIPT test:e2e PREPARE sim:build)
