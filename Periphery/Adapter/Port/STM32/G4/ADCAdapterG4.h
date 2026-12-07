@@ -714,7 +714,7 @@ protected:
 		// The rank count decides whether a stop of the regular group is allowed while a watchdog is written (BeginRestrictedWindow).
 		regularRankLength = rankLength;
 
-		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0444 15.3.12).
+		// An external trigger needs its edge in EXTEN. The conversion then starts with ADSTART at that edge (RM0440 section 21.4.18).
 		if (regularParameters.triggerSource.Get() != LL_ADC_REG_TRIG_SOFTWARE) {
 			LL_ADC_REG_SetTriggerEdge(adcHandle, LL_ADC_REG_TRIG_EXT_RISING);
 		}
