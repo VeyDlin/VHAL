@@ -1175,7 +1175,31 @@ void TestAbortWatchDogKeepsOneRankContinuousReadBusy() {
 } // namespace
 
 
+// A regular group reconfigured after a finished read takes effect. The read enables the ADC and leaves it enabled, so the
+// configuration must write its fields with the setters, which need only ADSTART = 0 (RM0440 section 21.4.10), not LL_ADC_REG_Init,
+// which needs ADEN = 0.
+void TestReconfigureAfterFinishedReadTakesEffect() {
+	ResetCase();
+	ADCAdapterG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { LL_ADC_REG_TRIG_SOFTWARE };
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Single;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 sample = 0;
+	EXPECT(adapter.ReadArray(&sample, 1) == ResultStatus::ok);
+	EXPECT((regs.CR & ADC_CR_ADEN) != 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+
+	parameters.continuousMode = ADCAdapterG4::ContinuousMode::Continuous;
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 2, 1000 } }) == ResultStatus::ok);
+	EXPECT((regs.CFGR & ADC_CFGR_CONT) != 0U);
+}
+
+
+
 int main() {
+	TestReconfigureAfterFinishedReadTakesEffect();
 	TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing();
 	TestHardwareTriggeredSynchronousReadLeavesGroupStopped();
 	TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup();

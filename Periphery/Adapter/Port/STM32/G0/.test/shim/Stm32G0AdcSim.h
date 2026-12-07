@@ -34,6 +34,29 @@
 #define ADC_CFGR1_CONT    (1U << 13)
 #define ADC_CFGR1_EXTEN_0    (1U << 10)
 #define ADC_CFGR1_EXTEN_Msk  (3U << 10)
+#define ADC_CFGR1_EXTSEL_0   (1U << 6)    // RM0444 section 15.12.4: EXTSEL[2:0] at bits 8:6.
+#define ADC_CFGR1_EXTSEL_1   (1U << 7)
+#define ADC_CFGR1_EXTSEL_2   (1U << 8)
+#define ADC_CFGR1_EXTSEL_Msk (7U << 6)
+#define ADC_CFGR1_OVRMOD     (1U << 12)
+#define ADC_CFGR1_DISCEN     (1U << 16)
+#define ADC_CFGR1_WAIT       (1U << 14)
+#define ADC_CFGR1_AUTOFF     (1U << 15)
+#define ADC_CFGR1_ALIGN      (1U << 5)
+#define ADC_CFGR1_RES_Msk    (3U << 3)    // RM0444 section 15.12.4: RES[1:0] at bits 4:3.
+#define ADC_CFGR1_RES_0      (1U << 3)
+#define ADC_CFGR1_RES_1      (1U << 4)
+#define ADC_CFGR1_CHSELRMOD  (1U << 21)
+// The sequence of CHSELR in the alternate mode (RM0444 section 15.12.10): SQn is a 4-bit field at 4(n-1), and 0xF ends the sequence.
+#define ADC_CHSELR_SQ1       (0xFU << 0)
+#define ADC_CHSELR_SQ2       (0xFU << 4)
+#define ADC_CHSELR_SQ3       (0xFU << 8)
+#define ADC_CHSELR_SQ4       (0xFU << 12)
+#define ADC_CHSELR_SQ5       (0xFU << 16)
+#define ADC_CHSELR_SQ6       (0xFU << 20)
+#define ADC_CHSELR_SQ7       (0xFU << 24)
+#define ADC_CHSELR_SQ8       (0xFU << 28)
+#define ADC_CCR_PRESC_Msk    (0xFU << 18)  // The common clock of the G0 is the prescaler (RM0444 section 15.12.16).
 #define LL_ADC_REG_TRIG_EXT_RISING (ADC_CFGR1_EXTEN_0)
 #define ADC_CR_ADEN          (1U << 0)
 #define ADC_CR_ADDIS         (1U << 1)
@@ -124,6 +147,7 @@ struct ADC_TypeDef {
 	uint32 CR = 0;
 	EnableGuardedRegister CFGR1;
 	uint32 CFGR2 = 0;
+	uint32 CHSELR = 0;
 	uint32 AWD1TR = 0;
 	uint32 AWD2TR = 0;
 	uint32 AWD3TR = 0;
@@ -159,6 +183,7 @@ private:
 		CR = other.CR;
 		CFGR1 = other.CFGR1;
 		CFGR2 = other.CFGR2;
+		CHSELR = other.CHSELR;
 		AWD1TR = other.AWD1TR;
 		AWD2TR = other.AWD2TR;
 		AWD3TR = other.AWD3TR;
@@ -177,7 +202,9 @@ struct ADC_Common_TypeDef {
 // The ADC of the device. The G0 has one ADC, and the DMA path refuses any other pointer.
 inline ADC_TypeDef simAdc1;
 #define ADC1 (&simAdc1)
-#define __LL_ADC_COMMON_INSTANCE(adc)  (static_cast<ADC_Common_TypeDef *>(nullptr))
+// The common registers (CCR) of the one ADC of the G0.
+inline ADC_Common_TypeDef simAdcCommon;
+#define __LL_ADC_COMMON_INSTANCE(adc)  (&simAdcCommon)
 
 
 // Whether a stop (ADSTP) and a disable (ADDIS) complete, as the hardware completes them. A test sets one to false to see the wait for
@@ -261,27 +288,28 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_REG_RANK_8                              0U
 #define LL_ADC_REG_SEQ_CONFIGURABLE                    0U
 #define LL_ADC_REG_SEQ_DISCONT_DISABLE                 0U
-#define LL_ADC_REG_SEQ_SCAN_DISABLE                    0U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS              0U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS              0U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_4RANKS              0U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_5RANKS              0U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_6RANKS              0U
-#define LL_ADC_REG_SEQ_SCAN_ENABLE_7RANKS              0U
+// The sequence length is the end marker of the CHSELR sequence: the field after the last rank is set to 0xF (RM0444 section 15.12.10).
+#define LL_ADC_REG_SEQ_SCAN_DISABLE                    ADC_CHSELR_SQ2
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_2RANKS              ADC_CHSELR_SQ3
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_3RANKS              ADC_CHSELR_SQ4
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_4RANKS              ADC_CHSELR_SQ5
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_5RANKS              ADC_CHSELR_SQ6
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_6RANKS              ADC_CHSELR_SQ7
+#define LL_ADC_REG_SEQ_SCAN_ENABLE_7RANKS              ADC_CHSELR_SQ8
 #define LL_ADC_REG_SEQ_SCAN_ENABLE_8RANKS              0U
-#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11                0U
-#define LL_ADC_REG_TRIG_EXT_TIM15_TRGO                 0U
-#define LL_ADC_REG_TRIG_EXT_TIM1_CH4                   0U
-#define LL_ADC_REG_TRIG_EXT_TIM1_TRGO2                 0U
-#define LL_ADC_REG_TRIG_EXT_TIM2_TRGO                  0U
-#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO                  0U
-#define LL_ADC_REG_TRIG_EXT_TIM4_TRGO                  0U
-#define LL_ADC_REG_TRIG_EXT_TIM6_TRGO                  0U
+#define LL_ADC_REG_TRIG_EXT_EXTI_LINE11                (ADC_CFGR1_EXTSEL_2 | ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM15_TRGO                 (ADC_CFGR1_EXTSEL_2 | ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM1_CH4                   (ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM1_TRGO2                 (ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM2_TRGO                  (ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM3_TRGO                  (ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM4_TRGO                  (ADC_CFGR1_EXTSEL_2 | ADC_CFGR1_EXTSEL_1 | ADC_CFGR1_EXTEN_0)
+#define LL_ADC_REG_TRIG_EXT_TIM6_TRGO                  (ADC_CFGR1_EXTSEL_2 | ADC_CFGR1_EXTSEL_0 | ADC_CFGR1_EXTEN_0)
 #define LL_ADC_REG_TRIG_SOFTWARE                       0U
-#define LL_ADC_RESOLUTION_10B                          0U
+#define LL_ADC_RESOLUTION_10B                          ADC_CFGR1_RES_0
 #define LL_ADC_RESOLUTION_12B                          0U
-#define LL_ADC_RESOLUTION_6B                           0U
-#define LL_ADC_RESOLUTION_8B                           0U
+#define LL_ADC_RESOLUTION_6B                           (ADC_CFGR1_RES_1 | ADC_CFGR1_RES_0)
+#define LL_ADC_RESOLUTION_8B                           ADC_CFGR1_RES_1
 #define LL_ADC_SAMPLINGTIME_160CYCLES_5                0U
 #define LL_ADC_SAMPLINGTIME_19CYCLES_5                 0U
 #define LL_ADC_SAMPLINGTIME_1CYCLE_5                   0U
@@ -294,7 +322,15 @@ struct LL_ADC_REG_InitTypeDef {
 
 
 // LL functions. The analog watchdog and end-of-sampling functions below act on the registers; the others do nothing.
-inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
+// LL_ADC_Init refuses while the ADC is enabled, and writes RES, ALIGN, WAIT and AUTOFF in CFGR1 (RM0444 section 15.12.4).
+inline ErrorStatus LL_ADC_Init(ADC_TypeDef *adc, LL_ADC_InitTypeDef *init) {
+	if ((adc->CR & ADC_CR_ADEN) != 0U) {
+		return ERROR;
+	}
+
+	adc->CFGR1 = (adc->CFGR1 & ~(ADC_CFGR1_RES_Msk | ADC_CFGR1_ALIGN | ADC_CFGR1_WAIT | ADC_CFGR1_AUTOFF)) | init->Resolution | init->DataAlignment | init->LowPowerMode;
+	return SUCCESS;
+}
 
 // Each reset LL_ADC_DeInit ran, in call order. The reset clears the instance registers, as the vendor does for the instance alone.
 inline std::vector<const ADC_TypeDef *> simAdcDeInitCalls;
@@ -303,11 +339,52 @@ inline ErrorStatus LL_ADC_DeInit(ADC_TypeDef *adc) {
 	*adc = ADC_TypeDef();
 	return SUCCESS;
 }
-inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
+// LL_ADC_CommonInit refuses while the ADC of the common group is enabled (the G0 has one ADC), and writes the common clock.
+inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *common, LL_ADC_CommonInitTypeDef *init) {
+	if ((simAdc1.CR & ADC_CR_ADEN) != 0U) {
+		return ERROR;
+	}
 
-// The continuous mode is written to CFGR1 with the DMA request, as the vendor does (the write is dropped while ADEN is set).
+	common->CCR = (common->CCR & ~ADC_CCR_PRESC_Msk) | init->CommonClock;
+	return SUCCESS;
+}
+
+// The regular-group setters of CFGR1 and CHSELR (RM0444 sections 15.12.4 and 15.12.10). CFGR1 is dropped while ADEN is set, as the hardware
+// drops it, so the caller disables the ADC first.
+inline void LL_ADC_REG_SetTriggerSource(ADC_TypeDef *adc, uint32 source) {
+	adc->CFGR1 = (adc->CFGR1 & ~(ADC_CFGR1_EXTEN_Msk | ADC_CFGR1_EXTSEL_Msk)) | source;
+}
+
+inline void LL_ADC_REG_SetSequencerLength(ADC_TypeDef *adc, uint32 length) {
+	adc->CHSELR |= length;
+}
+
+inline void LL_ADC_REG_SetSequencerDiscont(ADC_TypeDef *adc, uint32 discont) {
+	adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_DISCEN) | discont;
+}
+
+inline void LL_ADC_REG_SetContinuousMode(ADC_TypeDef *adc, uint32 mode) {
+	adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_CONT) | mode;
+}
+
+inline void LL_ADC_REG_SetOverrun(ADC_TypeDef *adc, uint32 overrun) {
+	adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_OVRMOD) | overrun;
+}
+
+// LL_ADC_REG_Init refuses while the ADC is enabled (RM0444 section 15.12.4). Otherwise it writes the trigger source, the discontinuous
+// mode, the continuous mode, the DMA request and the overrun behaviour in CFGR1, and the sequence length in CHSELR. The trigger edge is then
+// set by LL_ADC_REG_SetTriggerEdge, which the port calls after this function.
 inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *adc, LL_ADC_REG_InitTypeDef *init) {
-	adc->CFGR1 = (adc->CFGR1 & ~(ADC_CFGR1_CONT | ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG)) | init->ContinuousMode | init->DMATransfer;
+	if ((adc->CR & ADC_CR_ADEN) != 0U) {
+		return ERROR;
+	}
+
+	LL_ADC_REG_SetTriggerSource(adc, init->TriggerSource);
+	LL_ADC_REG_SetSequencerDiscont(adc, init->SequencerDiscont);
+	LL_ADC_REG_SetContinuousMode(adc, init->ContinuousMode);
+	LL_ADC_REG_SetOverrun(adc, init->Overrun);
+	adc->CFGR1 = (adc->CFGR1 & ~(ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG)) | init->DMATransfer;
+	LL_ADC_REG_SetSequencerLength(adc, init->SequencerLength);
 	return SUCCESS;
 }
 inline uint32 LL_ADC_IsEnabled(ADC_TypeDef *adc) {
