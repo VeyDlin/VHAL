@@ -130,6 +130,7 @@ set(vubPlainTests
   TestVubReliableWire.cpp
   TestVubReliableWindowOne.cpp
   TestVubRequestsBody.cpp
+  TestVubBodyWidths.cpp
   TestVubRequestsCancel.cpp
   TestVubRequestsCommands.cpp
   TestVubRequestsEvents.cpp
