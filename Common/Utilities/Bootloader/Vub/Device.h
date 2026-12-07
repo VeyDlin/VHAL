@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <type_traits>
 
 
@@ -21,6 +22,10 @@
 // are plain functions that reach the core through that reference, so the handler table is a constant, and no pointer is stored and no
 // runtime binding is made. A board has one loader object, so it has one device; a test with another loader has another device type. The
 // device keeps its tickets and its sink in static members, so one device runs one erase, one upload and one read at a time.
+//
+// Options: the optional commands (Read, UnlockDevice, UserData) are in the device only when their option is on (see Commands.h). An off
+// command has no handler in the table, so its handler, its body code and its download path are not instantiated. The static members of an
+// off command hold no ticket, and the handler functions of an off command are never named.
 //
 // Process(nowMs) is called by the application's loop. It steps the erase, sends its interims and runs the scheduled Start and Reset. The
 // packet protocol held a scheduled Start or Reset back while a reply waited to be sent; a VUB reply leaves from the stack, which the device
@@ -77,22 +82,28 @@ private:
 };
 
 
-template<typename Core, Core& core, uint32 interimMs = EraseInterimMs>
+// The state of an optional command that is off: the device holds no ticket or source for it.
+struct NoOptionalState {
+};
+
+
+template<typename Core, Core& core, BootloaderOptions options = DefaultOptions, uint32 interimMs = EraseInterimMs>
 class Device {
 public:
 	using BootloaderStatus = typename Core::BootloaderStatus;
-	using EraseTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::erase>;
-	using UploadTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::upload>;
-	using ReadTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::read>;
-	using InfoTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::getInfo>;
-	using VerifyTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::verify>;
-	using FinalizeTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::finalize>;
-	using InitializationVectorTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::setInitializationVector>;
-	using StartTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::start>;
-	using ResetTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::reset>;
-	using StatusTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::getStatus>;
-	using UnlockTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::unlockDevice>;
-	using UserDataTicket = VUB::Ticket<BootloaderCommands, BootloaderCommand::userData>;
+	using CommandSet = BootloaderCommandsOf<options>;
+	using EraseTicket = VUB::Ticket<CommandSet, BootloaderCommand::erase>;
+	using UploadTicket = VUB::Ticket<CommandSet, BootloaderCommand::upload>;
+	using ReadTicket = VUB::Ticket<CommandSet, BootloaderCommand::read>;
+	using InfoTicket = VUB::Ticket<CommandSet, BootloaderCommand::getInfo>;
+	using VerifyTicket = VUB::Ticket<CommandSet, BootloaderCommand::verify>;
+	using FinalizeTicket = VUB::Ticket<CommandSet, BootloaderCommand::finalize>;
+	using InitializationVectorTicket = VUB::Ticket<CommandSet, BootloaderCommand::setInitializationVector>;
+	using StartTicket = VUB::Ticket<CommandSet, BootloaderCommand::start>;
+	using ResetTicket = VUB::Ticket<CommandSet, BootloaderCommand::reset>;
+	using StatusTicket = VUB::Ticket<CommandSet, BootloaderCommand::getStatus>;
+	using UnlockTicket = VUB::Ticket<CommandSet, BootloaderCommand::unlockDevice>;
+	using UserDataTicket = VUB::Ticket<CommandSet, BootloaderCommand::userData>;
 
 
 	static_assert(std::is_same_v<BootloaderStatus, VubBootloader::BootloaderStatus>,
@@ -100,9 +111,11 @@ public:
 
 
 private:
+	using ReadTicketState = std::conditional_t<options.read, ReadTicket, NoOptionalState>;
+
 	static inline EraseTicket eraseTicket{};
 	static inline UploadTicket uploadTicket{};
-	static inline ReadTicket readTicket{};
+	static inline ReadTicketState readTicket{};
 	static inline FlashSource<Core> flashSource{core};
 	static inline ImageSink<Core> imageSink{core};
 	static inline bool interimDue = false;
@@ -114,7 +127,10 @@ public:
 	static void ResetState() {
 		eraseTicket = EraseTicket{};
 		uploadTicket = UploadTicket{};
-		readTicket = ReadTicket{};
+		if constexpr (options.read) {
+			readTicket = ReadTicket{};
+		}
+
 		interimDue = false;
 		nextInterimMs = 0;
 	}
@@ -136,7 +152,7 @@ public:
 	}
 
 
-	// GetInfo: the fields of the core's ImageInfo.
+	// GetInfo: the fields of the core's ImageInfo, and the optional commands of the options.
 	static void OnGetInfo(InfoTicket ticket) {
 		typename Core::ImageInfo info = core.Info();
 
@@ -147,6 +163,7 @@ public:
 		reply.protectionLevel = info.protectionLevel;
 		reply.accessDenied = info.accessDenied;
 		reply.cipher = info.cipher;
+		reply.commands = OptionalCommandsOf(options);
 		static_cast<void>(ticket.Finish(BootloaderStatus::Success, reply));
 	}
 
@@ -216,7 +233,7 @@ public:
 
 
 	// Read: a download of the image from the offset, for as many bytes as are written. Refused under AES or read-out protection (the read
-	// gate), Busy while an erase runs, and EndOfData at or past the written bytes.
+	// gate), Busy while an erase runs, and EndOfData at or past the written bytes. Only in the device when the read option is on.
 	static void OnRead(ReadTicket ticket, const ReadRequest& body) {
 		BootloaderStatus gate = core.ReadGate();
 		if (gate != BootloaderStatus::Success) {
@@ -320,7 +337,8 @@ public:
 	}
 
 
-	// UnlockDevice: Busy during an erase, and while an upload is open, since an unlock may mass-erase the flash under the parts.
+	// UnlockDevice: Busy during an erase, and while an upload is open, since an unlock may mass-erase the flash under the parts. Only in the
+	// device when the unlockDevice option is on.
 	static void OnUnlockDevice(UnlockTicket ticket, const UnlockRequest& body) {
 		if (core.IsBusy() || uploadTicket.Open()) {
 			static_cast<void>(ticket.Finish(BootloaderStatus::Busy));
@@ -332,6 +350,7 @@ public:
 
 
 	// UserData: the core's handler gets the operation, the type and the data, as one payload. The reply carries what the handler returned.
+	// Only in the device when the userData option is on.
 	static void OnUserData(UserDataTicket ticket, const UserDataRequest& body) {
 		if (core.IsBusy()) {
 			static_cast<void>(ticket.Finish(BootloaderStatus::Busy, UserDataReply{}));
@@ -362,21 +381,71 @@ public:
 };
 
 
-// The handlers of the device, for the Requests layer of its stack.
-template<typename Core, Core& core, uint32 interimMs = EraseInterimMs>
-using DeviceHandlersOf = VUB::Handlers<
-	VUB::On<BootloaderCommand::getInfo, &Device<Core, core, interimMs>::OnGetInfo>,
-	VUB::On<BootloaderCommand::erase, &Device<Core, core, interimMs>::OnErase>,
-	VUB::On<BootloaderCommand::upload, &Device<Core, core, interimMs>::OnUpload>,
-	VUB::On<BootloaderCommand::read, &Device<Core, core, interimMs>::OnRead>,
-	VUB::On<BootloaderCommand::verify, &Device<Core, core, interimMs>::OnVerify>,
-	VUB::On<BootloaderCommand::finalize, &Device<Core, core, interimMs>::OnFinalize>,
-	VUB::On<BootloaderCommand::setInitializationVector, &Device<Core, core, interimMs>::OnSetInitializationVector>,
-	VUB::On<BootloaderCommand::start, &Device<Core, core, interimMs>::OnStart>,
-	VUB::On<BootloaderCommand::reset, &Device<Core, core, interimMs>::OnReset>,
-	VUB::On<BootloaderCommand::getStatus, &Device<Core, core, interimMs>::OnGetStatus>,
-	VUB::On<BootloaderCommand::unlockDevice, &Device<Core, core, interimMs>::OnUnlockDevice>,
-	VUB::On<BootloaderCommand::userData, &Device<Core, core, interimMs>::OnUserData>>;
+// The handler entries of the required commands, of the device type DeviceT.
+template<typename DeviceT>
+constexpr auto RequiredEntries() {
+	return std::tuple<
+		VUB::On<BootloaderCommand::getInfo, &DeviceT::OnGetInfo>,
+		VUB::On<BootloaderCommand::erase, &DeviceT::OnErase>,
+		VUB::On<BootloaderCommand::upload, &DeviceT::OnUpload>,
+		VUB::On<BootloaderCommand::verify, &DeviceT::OnVerify>,
+		VUB::On<BootloaderCommand::finalize, &DeviceT::OnFinalize>,
+		VUB::On<BootloaderCommand::setInitializationVector, &DeviceT::OnSetInitializationVector>,
+		VUB::On<BootloaderCommand::start, &DeviceT::OnStart>,
+		VUB::On<BootloaderCommand::reset, &DeviceT::OnReset>,
+		VUB::On<BootloaderCommand::getStatus, &DeviceT::OnGetStatus>>{};
+}
+
+
+// The handler entry of Read: none when the read option is off, so OnRead is never named then.
+template<typename DeviceT, BootloaderOptions options>
+constexpr auto ReadEntries() {
+	if constexpr (options.read) {
+		return std::tuple<VUB::On<BootloaderCommand::read, &DeviceT::OnRead>>{};
+	} else {
+		return std::tuple<>{};
+	}
+}
+
+
+template<typename DeviceT, BootloaderOptions options>
+constexpr auto UnlockDeviceEntries() {
+	if constexpr (options.unlockDevice) {
+		return std::tuple<VUB::On<BootloaderCommand::unlockDevice, &DeviceT::OnUnlockDevice>>{};
+	} else {
+		return std::tuple<>{};
+	}
+}
+
+
+template<typename DeviceT, BootloaderOptions options>
+constexpr auto UserDataEntries() {
+	if constexpr (options.userData) {
+		return std::tuple<VUB::On<BootloaderCommand::userData, &DeviceT::OnUserData>>{};
+	} else {
+		return std::tuple<>{};
+	}
+}
+
+
+// The handler list of a tuple of entries, as the Requests layer takes it.
+template<typename EntryTuple>
+struct HandlersOfEntries;
+
+
+template<typename... Entry>
+struct HandlersOfEntries<std::tuple<Entry...>> {
+	using Type = VUB::Handlers<Entry...>;
+};
+
+
+// The handlers of the device with the options, for the Requests layer of its stack. The entries of the commands that are off are not in it.
+template<typename Core, Core& core, BootloaderOptions options = DefaultOptions, uint32 interimMs = EraseInterimMs>
+using DeviceHandlersOf = typename HandlersOfEntries<decltype(std::tuple_cat(
+	RequiredEntries<Device<Core, core, options, interimMs>>(),
+	ReadEntries<Device<Core, core, options, interimMs>, options>(),
+	UnlockDeviceEntries<Device<Core, core, options, interimMs>, options>(),
+	UserDataEntries<Device<Core, core, options, interimMs>, options>()))>::Type;
 
 
 }

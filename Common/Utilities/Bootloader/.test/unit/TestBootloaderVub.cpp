@@ -45,7 +45,7 @@ inline void VubReceive(const VUB::Meta&, std::span<const uint8>) {
 using RequesterStack = VUB::Stack<+[]() {
 	return VUB::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommands, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
 		.Layer<VUB::ReliableOf<PayloadBytes, 4>>().Retries(3).TimeoutMs(200).Window(4)
 		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 		.Framing<VUB::Cobs>()
@@ -57,12 +57,12 @@ using RequesterStack = VUB::Stack<+[]() {
 }>;
 
 
-template<typename Core, Core& core, uint32 interimMs>
+template<typename Core, Core& core, BootloaderOptions options, uint32 interimMs>
 struct DeviceStackFor {
 	using Type = VUB::Stack<+[]() {
 	return VUB::Builder()
 		.SendQueue(4)
-		.Layer<VUB::Requests<BootloaderCommands, DeviceHandlersOf<Core, core, interimMs>>>().Tickets(4).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
+		.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
 		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Retries(3).TimeoutMs(200).Window(4)
 		.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 		.template Framing<VUB::Cobs>()
@@ -269,11 +269,11 @@ private:
 
 
 // One requester and one device over a line, with the device's bootloader on the loader Core and the handlers of interimMs.
-template<typename Core, Core& core, uint32 interimMs = EraseInterimMs>
+template<typename Core, Core& core, BootloaderOptions deviceOptions, uint32 interimMs = EraseInterimMs>
 class VubRig {
 public:
-	using DeviceBootloader = Device<Core, core, interimMs>;
-	using DeviceStack = typename DeviceStackFor<Core, core, interimMs>::Type;
+	using DeviceBootloader = Device<Core, core, deviceOptions, interimMs>;
+	using DeviceStack = typename DeviceStackFor<Core, core, deviceOptions, interimMs>::Type;
 
 
 	// Both ends get the session value, as the requests chains do. The first send of an end is busy until its sync is acknowledged, so the
@@ -322,8 +322,9 @@ public:
 };
 
 
-using PlainRig = VubRig<PlainBootloader, plainLoader>;
-using AesRig = VubRig<AesBootloader, aesLoader>;
+using PlainRig = VubRig<PlainBootloader, plainLoader, AllOptions>;
+using PlainDefaultRig = VubRig<PlainBootloader, plainLoader, DefaultOptions>;
+using AesRig = VubRig<AesBootloader, aesLoader, AllOptions>;
 
 
 // Steps the rig until the slot's final is in, for at most maxMs.
@@ -795,7 +796,7 @@ TEST_CASE(VubEraseLongerThanReplyDeadline) {
 TEST_CASE(VubEraseWithoutInterimsTimesOut) {
 	ResetSystem();
 	PrepareLoader(plainFlash, plainLoader);
-	VubRig<PlainBootloader, plainLoader, 1000000> rig;
+	VubRig<PlainBootloader, plainLoader, AllOptions, 1000000> rig;
 
 	plainLoader.eraseStatusOverride = ResultStatus::inProgress;
 	CHECK(SendErase<0>(rig));
@@ -969,6 +970,120 @@ TEST_CASE(VubSinkRefusedByGate) {
 	CHECK(plainLoader.FinalizeGate() == BootloaderStatus::Error);
 	CHECK(sink.Write(0, std::span<const uint8>(image.data(), 48)) == ResultStatus::error);
 	CHECK(plainLoader.WrittenBytes() == 0);
+}
+
+
+// (p) The defaults: Read, UnlockDevice and UserData are not in the device's command set, so the layer refuses a request for each as not
+// supported, and the image is not changed.
+TEST_CASE(VubDefaultOptionsRefuseOptionalCommands) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainDefaultRig rig;
+
+	CollectSink sink(16);
+	CHECK(SendRead<1>(rig, 0, 16, sink));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].result == ResultStatus::notSupported);
+
+	std::vector<uint8> password(16, 0x5A);
+	CHECK(SendUnlock<2>(rig, password));
+	CHECK(Await<2>(rig, 3000, 20));
+	CHECK(outcomes[2].result == ResultStatus::notSupported);
+
+	std::vector<uint8> payload{0x01, 0x02};
+	CHECK(SendUserData<3>(rig, 1, 0x07, payload));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].result == ResultStatus::notSupported);
+
+	CHECK(plainLoader.WrittenBytes() == 0);
+}
+
+
+// (q) The full flash flow with the defaults: GetInfo, Erase with interims, one upload, Finalize, Verify, and Start (scheduled).
+TEST_CASE(VubDefaultOptionsFullFlow) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainDefaultRig rig;
+	const uint32 startsBefore = plainLoader.startCount;
+
+	CHECK(SendGetInfo<0>(rig));
+	CHECK(Await<0>(rig, 3000, 20));
+	CHECK(outcomes[0].result == ResultStatus::ok);
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+	CHECK(outcomes[0].info.memoryStart == kFlashBase);
+	CHECK(outcomes[0].info.memorySize == kFlashSize);
+
+	CHECK(SendErase<0>(rig));
+	CHECK(Await<0>(rig, 60000, 500));
+	CHECK(outcomes[0].result == ResultStatus::ok);
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+	CHECK(outcomes[0].interims >= 1);
+
+	std::vector<uint8> image = MakeImage(1000, 0x51);
+	CHECK(UploadAndFinalize(rig, image, image));
+
+	CHECK(SendVerify<3>(rig));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Success);
+
+	CHECK(SendStart<3>(rig));
+	CHECK(Await<3>(rig, 3000, 20));
+	CHECK(outcomes[3].status == BootloaderStatus::Success);
+	for (uint32 elapsed = 0; elapsed < 400; elapsed += 20) {
+		rig.Step(20);
+	}
+
+	CHECK(plainLoader.startCount == startsBefore + 1);
+	CHECK(FlashRead(plainFlash, kFlashBase, image.size()) == image);
+}
+
+
+// (r) With one ticket, the erase holds it: a GetStatus during the erase is refused by the layer as busy (the requester's final carries the
+// result busy, and no reply), and GetStatus answers once the erase's final is in.
+TEST_CASE(VubDefaultOptionsGetStatusDuringErase) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+	PlainDefaultRig rig;
+
+	plainLoader.eraseStatusOverride = ResultStatus::inProgress;
+	CHECK(SendErase<0>(rig));
+	rig.Step(20);
+	CHECK(SendGetStatus<1>(rig));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].result == ResultStatus::busy);
+
+	plainLoader.eraseStatusOverride.reset();
+	CHECK(Await<0>(rig, 60000, 500));
+	CHECK(outcomes[0].result == ResultStatus::ok);
+	CHECK(outcomes[0].status == BootloaderStatus::Success);
+
+	CHECK(SendGetStatus<1>(rig));
+	CHECK(Await<1>(rig, 3000, 20));
+	CHECK(outcomes[1].result == ResultStatus::ok);
+	CHECK(outcomes[1].status == BootloaderStatus::Success);
+}
+
+
+// (s) GetInfo's bit field of the optional commands: none with the defaults, and all three with every option on.
+TEST_CASE(VubInfoReportsOptionalCommands) {
+	ResetSystem();
+	PrepareLoader(plainFlash, plainLoader);
+
+	{
+		PlainDefaultRig rig;
+		CHECK(SendGetInfo<0>(rig));
+		CHECK(Await<0>(rig, 3000, 20));
+		CHECK(outcomes[0].status == BootloaderStatus::Success);
+		CHECK(outcomes[0].info.commands == 0);
+	}
+
+	{
+		PlainRig rig;
+		CHECK(SendGetInfo<0>(rig));
+		CHECK(Await<0>(rig, 3000, 20));
+		CHECK(outcomes[0].status == BootloaderStatus::Success);
+		CHECK(outcomes[0].info.commands == (OptionalCommandBits::read | OptionalCommandBits::unlockDevice | OptionalCommandBits::userData));
+	}
 }
 
 
