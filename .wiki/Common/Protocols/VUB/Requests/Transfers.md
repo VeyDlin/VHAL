@@ -314,12 +314,12 @@ nosys specs; RAM is data plus bss). Each row's cost is its configuration minus i
 
 | Row | Role | Options | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---|---:|---:|---:|---:|
-| (T1) | download responder | one transfer, `MemorySource`, no CRC | 3384 | 912 | 3840 | 912 |
-| (T2) | download requester | one transfer, no CRC | 3876 | 596 | 4384 | 596 |
-| (T3) | upload responder | sessionless Reliable window 1, `MemorySink`, no CRC | 4508 | 904 | 4748 | 904 |
-| (T2 CRC) | download requester | `TransferCrc()` | 4456 | 624 | 5148 | 624 |
-| (T4) | download responder | `TransferCrc()` | 3944 | 936 | 4468 | 936 |
-| (T5) | upload responder | `TransferCrc()`, sink with `ReadBack` | 5036 | 932 | 5380 | 932 |
+| (T1) | download responder | one transfer, `MemorySource`, no CRC | 3360 | 912 | 3816 | 912 |
+| (T2) | download requester | one transfer, no CRC | 3648 | 196 | 4140 | 196 |
+| (T3) | upload responder | sessionless Reliable window 1, `MemorySink`, no CRC | 4484 | 904 | 4724 | 904 |
+| (T2 CRC) | download requester | `TransferCrc()` | 4228 | 224 | 4904 | 224 |
+| (T4) | download responder | `TransferCrc()` | 3920 | 936 | 4444 | 936 |
+| (T5) | upload responder | `TransferCrc()`, sink with `ReadBack` | 5012 | 932 | 5356 | 932 |
 
 - **(T1)** a download responder, one transfer, no CRC.
 - **(T2)** a download requester, one transfer, no CRC.
