@@ -2,13 +2,13 @@
 #define VHAL_RTOS
 #define VHAL_RTOS_TIMER
 #include <VHAL.h>
-#include <functional>
+#include <Utilities/Callback/Function.h>
 
 
 template<std::size_t stackSize>
 class Watchdog: public Timer<stackSize> {
 public:
-	std::function<void()> onEnd;
+	Callback::Function<void()> onEnd;
 
 public:
 	Watchdog() {
