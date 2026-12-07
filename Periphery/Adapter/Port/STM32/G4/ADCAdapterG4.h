@@ -707,18 +707,15 @@ protected:
 
 
 
+	// The regular fields are written with the individual setters. They need only ADSTART = 0 (RM0440 section 21.4.10), so they work with
+	// the ADC enabled, as a finished read leaves it (section 21.4.15). LL_ADC_REG_Init needs ADEN = 0 and would refuse.
 	virtual ResultStatus RegularInitialization(uint8 rankLength) override {
-		LL_ADC_REG_InitTypeDef init = {
-			.TriggerSource = regularParameters.triggerSource.Get(),
-			.SequencerLength = CastSequencerLength(rankLength),
-			.SequencerDiscont = LL_ADC_REG_SEQ_DISCONT_DISABLE,
-			.ContinuousMode = CastContinuousMode(regularParameters.continuousMode),
-			.DMATransfer = LL_ADC_REG_DMA_TRANSFER_NONE,
-			.Overrun = LL_ADC_REG_OVR_DATA_PRESERVED
-		};
-		if(LL_ADC_REG_Init(adcHandle, &init) != ErrorStatus::SUCCESS) {
-			return ResultStatus::error;
-		}
+		LL_ADC_REG_SetTriggerSource(adcHandle, regularParameters.triggerSource.Get());
+		LL_ADC_REG_SetSequencerLength(adcHandle, CastSequencerLength(rankLength));
+		LL_ADC_REG_SetSequencerDiscont(adcHandle, LL_ADC_REG_SEQ_DISCONT_DISABLE);
+		LL_ADC_REG_SetContinuousMode(adcHandle, CastContinuousMode(regularParameters.continuousMode));
+		LL_ADC_REG_SetDMATransfer(adcHandle, LL_ADC_REG_DMA_TRANSFER_NONE);
+		LL_ADC_REG_SetOverrun(adcHandle, LL_ADC_REG_OVR_DATA_PRESERVED);
 
 		// The rank count decides whether a stop of the regular group is allowed while a watchdog is written (BeginRestrictedWindow).
 		regularRankLength = rankLength;
