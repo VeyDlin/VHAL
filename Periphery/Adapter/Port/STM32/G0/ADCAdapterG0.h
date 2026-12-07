@@ -55,6 +55,21 @@ public:
 	ADCAdapterG0(ADC_TypeDef *adc):ADCAdapter(adc) { }
 
 
+
+	// A refused call returns busy before the base stores the parameters or writes a register (see CheckRegularGroup).
+	ResultStatus ConfigRegularGroup(RegularParameters val, const std::initializer_list<RegularChannel> &regularGroup) override {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (CheckRegularGroup() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		return ADCAdapter::ConfigRegularGroup(val, regularGroup);
+	}
+
+
 	~ADCAdapterG0() {
 		if(peripheryState == PeripheryState::initialized) {
 			Deinitialization();
@@ -811,6 +826,21 @@ protected:
 
 
 private:
+	// Busy while a regular conversion runs: CHSELR and SMPR need ADSTART = 0 (RM0444 sections 15.12.10 and 15.12.6). A read that ended with a
+	// stop pending is waited for first. A running group is not stopped here, so nothing is written when busy is returned.
+	ResultStatus CheckRegularGroup() {
+		if (AwaitPendingStop() != ResultStatus::ok) {
+			return ResultStatus::busy;
+		}
+
+		if (LL_ADC_REG_IsConversionOngoing(adcHandle)) {
+			return ResultStatus::busy;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
 	// Clears the enable of one watchdog, its channel selection, its interrupt and its flag. The bits go in one window (BeginRestrictedWindow),
 	// which is opened only when one of them changes. A refused window returns its status and writes nothing.
 	ResultStatus DisableWatchdogUnit(uint8 number) {

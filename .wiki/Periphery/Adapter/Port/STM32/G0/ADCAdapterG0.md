@@ -101,6 +101,7 @@ A DMA that was running is not stopped by the helper, and `AbortRegular()` is the
 | A `CFGR1` wait (stop, disable) that runs out, from a DMA start, a read, `SetWatchdog()` or `DisableWatchdog()` | `timeout`, with the bits unchanged |
 | `SetWatchdog()` or `DisableWatchdog()` that changes a restricted bit while a regular group of more than one rank runs | `busy`, nothing written |
 | `ReadByteArrayAsync()` while a read runs | `busy` |
+| `ConfigRegularGroup()` while a regular conversion runs (ADSTART set), after a wait for a stop that a read left pending | `busy`, nothing written, the stored parameters unchanged, and the group is not stopped. `AbortRegular()` stops it first: CHSELR and SMPR need ADSTART = 0 (RM0444 sections 15.12.10 and 15.12.6) |
 | `InjectedInitialization()`, `SetInjectedChannel()` | `notSupported` |
 | `SetWatchdog()` with a number outside 1 to 3, or a channel above 18 unless `allChannels` | `invalidParameter` |
 | `SetWatchdog()` with `low` above `high`, or a `high` above the top of the range at the resolution | `invalidParameter` |
