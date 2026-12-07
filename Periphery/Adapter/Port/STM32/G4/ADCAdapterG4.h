@@ -802,6 +802,9 @@ protected:
 	    for (dataCounter = 0; dataCounter < dataNeed; dataCounter++) {
 	        while (!LL_ADC_IsActiveFlag_EOC(adcHandle)) {
 	            if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
+	                // The read fails with timeout, but a hardware trigger that never came leaves the group armed (ADSTART set). It is stopped
+	                // here, in thread context, so a later trigger converts nothing. The stop result is ignored: the read already failed.
+	                static_cast<void>(StopRegularConversion());
 	                state = ResultStatus::ready;
 	                return ResultStatus::timeout;
 	            }

@@ -379,15 +379,21 @@ inline bool SimHardwareTriggerEvent(ADC_TypeDef *adc) {
 	if ((adc->CR & (ADC_CR_ADSTART | ADC_CR_ADSTP)) != ADC_CR_ADSTART || (adc->CFGR1 & ADC_CFGR1_EXTEN_Msk) == 0U) {
 		return false;
 	}
+	adc->ISR |= ADC_ISR_EOC;
 	return true;
 }
 
 // The DMA request bits as they stood when the last regular conversion started. A test reads it to see the request of a read.
 inline uint32 simDmaModeAtStart = 0;
+// A test turns this off to keep a started conversion from ending on its own, so a hardware trigger that never comes is modelled.
+inline bool simConversionCompletes = true;
 inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
 	simRegularStarts++;
 	adc->CR |= ADC_CR_ADSTART;
 	simDmaModeAtStart = adc->CFGR1 & (ADC_CFGR1_DMAEN | ADC_CFGR1_DMACFG);
+	if (simConversionCompletes) {
+		adc->ISR |= ADC_ISR_EOC;
+	}
 }
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR1 & ADC_CFGR1_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
 inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR1 = (adc->CFGR1 & ~ADC_CFGR1_EXTEN_Msk) | edge; }
@@ -401,11 +407,14 @@ inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) {
 	}
 	return static_cast<uint16>(adc->DR);
 }
-inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *) { return 1U; }
+inline uint32 LL_ADC_IsActiveFlag_EOC(ADC_TypeDef *adc) {
+	SimStepTick();
+	return (adc->ISR & ADC_ISR_EOC) != 0;
+}
 inline uint32 LL_ADC_IsEnabledIT_EOC(ADC_TypeDef *adc) { return (adc->IER & ADC_IER_EOCIE) != 0; }
 inline void LL_ADC_EnableIT_EOC(ADC_TypeDef *adc) { adc->IER |= ADC_IER_EOCIE; }
 inline void LL_ADC_DisableIT_EOC(ADC_TypeDef *adc) { adc->IER &= ~ADC_IER_EOCIE; }
-inline void LL_ADC_ClearFlag_EOC(ADC_TypeDef *) { }
+inline void LL_ADC_ClearFlag_EOC(ADC_TypeDef *adc) { adc->ISR &= ~ADC_ISR_EOC; }
 
 // The regular DMA request, written to DMAEN and DMACFG (RM0444 section 15.12.4). NONE clears both.
 inline void LL_ADC_REG_SetDMATransfer(ADC_TypeDef *adc, uint32 transfer) {

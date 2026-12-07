@@ -61,6 +61,7 @@ A regular group runs while ADSTART is set. In single mode with a software trigge
 | Read end or abort | Stop | Wait |
 |-------------------|------|------|
 | Synchronous read, after its last conversion | ADSTP, if ADSTART is still set | bounded by the timeout; a stop that does not finish returns `timeout` |
+| Synchronous read, a conversion that does not come in time (for example a hardware trigger that never came) | ADSTP, if ADSTART is still set | bounded by the timeout; the read returns `timeout` either way, and the group is not left armed |
 | Interrupt read, its last conversion (single mode) | ADSTP, if ADSTART is still set | none: the interrupt only sets ADSTP |
 | Normal (one-shot) DMA, transfer complete | ADSTP, if ADSTART is still set | none |
 | Circular DMA, transfer complete | none: the group keeps running | none |

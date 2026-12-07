@@ -30,6 +30,7 @@ void ResetCase() {
 	regs = ADC_TypeDef();
 	simAdcDeInitCalls.clear();
 	simStopCompletes = true;
+	simConversionCompletes = true;
 	simDisableCompletes = true;
 	simRegularStops = 0;
 	simRegularStarts = 0;
@@ -512,6 +513,7 @@ public:
 // the conversions after the write fill the buffer from where they stopped. The conversions during the gap are lost on hardware.
 void FeedContinuousSample(ADCAdapterG0 &adapter, ADC_TypeDef &adc, uint32 sample) {
 	adc.DR = sample;
+	adc.ISR |= ADC_ISR_EOC;
 	adapter.IrqHandler();
 }
 
@@ -1045,6 +1047,30 @@ void TestHardwareTriggeredSynchronousReadLeavesGroupStopped() {
 
 
 
+// A synchronous read on a hardware trigger whose trigger never comes runs out the timeout. The group is armed (ADSTART is set), so the read
+// stops it before it returns timeout (RM0444 sections 15.3.12 and 15.3.14). A trigger that comes later converts nothing.
+void TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup() {
+	ResetCase();
+	AdcProbe adapter(&regs);
+	ADCAdapterG0::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG0::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	adapter.SetTimeout(20);
+
+	simConversionCompletes = false;
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArray(buffer, 1) == ResultStatus::timeout);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+
+	EXPECT(!SimHardwareTriggerEvent(&regs));
+	EXPECT((regs.ISR & ADC_ISR_EOC) == 0U);
+}
+
+
+
 // A single interrupt read on a hardware trigger: the last conversion sets ADSTP and does not wait. The interrupt only reads the status, so
 // the stop is still pending after it (ADSTP = 1) and it made at most two status reads. The stop completes two polls later. The next read
 // start waits for it, then starts, without stopping the group again.
@@ -1168,6 +1194,7 @@ void TestAbortWatchDogKeepsOneRankContinuousReadBusy() {
 int main() {
 	TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing();
 	TestHardwareTriggeredSynchronousReadLeavesGroupStopped();
+	TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup();
 	TestSingleInterruptReadOnHardwareTriggerSetsStopWithoutWaiting();
 	TestSoftwareSingleInterruptReadIssuesNoStop();
 	TestAbortRegularIgnoresStopThatNeverFinishes();

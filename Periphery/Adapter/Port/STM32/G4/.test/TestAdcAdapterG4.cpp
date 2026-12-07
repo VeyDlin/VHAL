@@ -1030,6 +1030,30 @@ void TestHardwareTriggeredSynchronousReadLeavesGroupStopped() {
 
 
 
+// A synchronous read on a hardware trigger whose trigger never comes runs out the timeout. The group is armed (ADSTART is set), so the read
+// stops it before it returns timeout (RM0440 sections 21.4.15 and 21.4.17). A trigger that comes later converts nothing.
+void TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup() {
+	ResetCase();
+	WatchdogProbeG4 adapter(&regs);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+	adapter.SetTimeout(20);
+
+	simConversionCompletes = false;
+	uint16 buffer[1] = { 0 };
+	EXPECT(adapter.ReadArray(buffer, 1) == ResultStatus::timeout);
+	EXPECT((regs.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((regs.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.OperationState() == ResultStatus::ready);
+
+	EXPECT(!SimHardwareTriggerEvent(&regs));
+	EXPECT((regs.ISR & ADC_ISR_EOC) == 0U);
+}
+
+
+
 // A single interrupt read on a hardware trigger: the last conversion sets ADSTP and does not wait, since the millisecond tick may not
 // advance in an interrupt. The interrupt only reads the status, so the stop is still pending after it (ADSTP = 1) and it made at most two
 // status reads. The stop completes two polls later. The next read start waits for it, then starts, without stopping the group again.
@@ -1154,6 +1178,7 @@ void TestAbortWatchDogKeepsOneRankContinuousReadBusy() {
 int main() {
 	TestAbortRegularStopsHardwareContinuousReadSoNextTriggerConvertsNothing();
 	TestHardwareTriggeredSynchronousReadLeavesGroupStopped();
+	TestSynchronousReadTimeoutOnHardwareTriggerStopsGroup();
 	TestSingleInterruptReadOnHardwareTriggerSetsStopWithoutWaiting();
 	TestSoftwareSingleInterruptReadIssuesNoStop();
 	TestAbortRegularIgnoresStopThatNeverFinishes();
