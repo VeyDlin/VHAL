@@ -27,7 +27,7 @@ public:
 	PosixSocketAdapter() = default;
 
 
-	~PosixSocketAdapter() override {
+	~PosixSocketAdapter() {
 		Close();
 	}
 
