@@ -51,6 +51,7 @@ struct ADC_Common_TypeDef {
 #define ADC_CR_ADSTP     (1U << 4)   // RM0440 section 21.7.3: stop of the regular conversion.
 #define ADC_CFGR_EXTEN_0   (1U << 10)
 #define ADC_CFGR_EXTEN_Msk (3U << 10)
+#define ADC_CFGR_CONT      (1U << 13)   // RM0440 section 21.7.4: single (0) or continuous (1) regular conversions.
 // The regular DMA request: DMAEN (bit 0) enables it, and DMACFG (bit 1) selects circular mode. RM0440 section 21.7.4.
 #define ADC_CFGR_DMAEN   (1U << 0)
 #define ADC_CFGR_DMACFG  (1U << 1)
@@ -325,7 +326,7 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_DATA_ALIGN_LEFT                   0U
 #define LL_ADC_DATA_ALIGN_RIGHT                  0U
 #define LL_ADC_INJ_SEQ_DISCONT_DISABLE           0U
-#define LL_ADC_REG_CONV_CONTINUOUS               0U
+#define LL_ADC_REG_CONV_CONTINUOUS               (ADC_CFGR_CONT)
 #define LL_ADC_REG_CONV_SINGLE                   0U
 #define LL_ADC_REG_DMA_TRANSFER_NONE             0U
 #define LL_ADC_REG_DMA_TRANSFER_LIMITED          ADC_CFGR_DMAEN
@@ -367,7 +368,12 @@ struct LL_ADC_REG_InitTypeDef {
 #define LL_ADC_AWD3                              3U
 inline ErrorStatus LL_ADC_Init(ADC_TypeDef *, LL_ADC_InitTypeDef *) { return SUCCESS; }
 inline ErrorStatus LL_ADC_CommonInit(ADC_Common_TypeDef *, LL_ADC_CommonInitTypeDef *) { return SUCCESS; }
-inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *, LL_ADC_REG_InitTypeDef *) { return SUCCESS; }
+// The continuous mode is written to CFGR CONT (RM0440 section 21.7.4). The trigger source is not modelled: the edge is set by
+// LL_ADC_REG_SetTriggerEdge, which is what decides whether the group waits for a hardware trigger.
+inline ErrorStatus LL_ADC_REG_Init(ADC_TypeDef *adc, LL_ADC_REG_InitTypeDef *init) {
+	adc->CFGR = (adc->CFGR & ~ADC_CFGR_CONT) | init->ContinuousMode;
+	return SUCCESS;
+}
 inline void LL_ADC_SetGainCompensation(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_SetOverSamplingScope(ADC_TypeDef *, uint32) { }
 inline void LL_ADC_DisableDeepPowerDown(ADC_TypeDef *) { }
@@ -428,23 +434,74 @@ inline void LL_ADC_REG_StartConversion(ADC_TypeDef *adc) {
 }
 inline uint32 LL_ADC_REG_IsTriggerSourceSWStart(ADC_TypeDef *adc) { return (adc->CFGR & ADC_CFGR_EXTEN_Msk) == LL_ADC_REG_TRIG_SOFTWARE; }
 inline void LL_ADC_REG_SetTriggerEdge(ADC_TypeDef *adc, uint32 edge) { adc->CFGR = (adc->CFGR & ~ADC_CFGR_EXTEN_Msk) | edge; }
-// ADSTP (RM0440 section 21.4.17) stops the regular conversion, and the hardware clears ADSTP and ADSTART when that is done. A test
-// turns simStopCompletes off to keep the stop from finishing. Each stop command is counted.
+// ADSTP (RM0440 section 21.4.17) stops the regular conversion, and the hardware clears ADSTP and ADSTART when that is done. The command
+// is effective only while ADSTART is set (RM0440 section 21.7.3), so it is ignored otherwise. A test turns simStopCompletes off to keep the
+// stop from finishing. simStopPollsToFinish is how many polls of ADSTART or ADSTP still see the stop running: 0 finishes it at the command,
+// and a test sets a number to have the stop complete later, while the software polls it. Each stop command is counted.
 inline bool simStopCompletes = true;
+inline uint32 simStopPollsToFinish = 0;
+inline uint32 simStopPollsLeft = 0;
 inline uint32 simRegularStops = 0;
+inline uint32 simRegularStatusPolls = 0;
+
+inline void SimFinishRegularStop(ADC_TypeDef *adc) {
+	adc->CR &= ~(ADC_CR_ADSTART | ADC_CR_ADSTP);
+}
 
 inline void LL_ADC_REG_StopConversion(ADC_TypeDef *adc) {
 	simRegularStops++;
-	adc->CR |= ADC_CR_ADSTP;
-	if (simStopCompletes) {
-		adc->CR &= ~(ADC_CR_ADSTART | ADC_CR_ADSTP);
+	if ((adc->CR & ADC_CR_ADSTART) == 0U) {
+		return;
 	}
+	adc->CR |= ADC_CR_ADSTP;
+	simStopPollsLeft = simStopPollsToFinish;
+	if (simStopCompletes && simStopPollsLeft == 0U) {
+		SimFinishRegularStop(adc);
+	}
+}
+
+// A poll of the regular status advances a pending stop: the first simStopPollsToFinish polls see it running, and the next one finds it done.
+inline void SimPollRegularStatus(ADC_TypeDef *adc) {
+	SimStepTick();
+	simRegularStatusPolls++;
+	if ((adc->CR & ADC_CR_ADSTP) == 0U || !simStopCompletes) {
+		return;
+	}
+	if (simStopPollsLeft > 0U) {
+		simStopPollsLeft--;
+		return;
+	}
+	SimFinishRegularStop(adc);
 }
 
 // Polling ADSTART advances the simulated clock, so a bounded wait for the stop can time out, as the flag polls do.
 inline uint32 LL_ADC_REG_IsConversionOngoing(ADC_TypeDef *adc) {
-	SimStepTick();
+	SimPollRegularStatus(adc);
 	return (adc->CR & ADC_CR_ADSTART) != 0 ? 1U : 0U;
+}
+
+inline uint32 LL_ADC_REG_IsStopConversionOngoing(ADC_TypeDef *adc) {
+	SimPollRegularStatus(adc);
+	return (adc->CR & ADC_CR_ADSTP) != 0 ? 1U : 0U;
+}
+
+// The end of a regular sequence (RM0440 section 21.4.15). In single mode with a software trigger the hardware clears ADSTART here. A test calls
+// it for the last conversion of such a group. A hardware trigger, or continuous mode, leaves ADSTART set.
+inline void SimEndRegularSequence(ADC_TypeDef *adc) {
+	adc->ISR |= ADC_ISR_EOS;
+	if ((adc->CFGR & ADC_CFGR_CONT) == 0U && (adc->CFGR & ADC_CFGR_EXTEN_Msk) == 0U) {
+		adc->CR &= ~ADC_CR_ADSTART;
+	}
+}
+
+// A hardware trigger edge (RM0440 section 21.4.18). It starts a conversion only while ADSTART is set and no stop is pending, and returns
+// whether it did, so a test sees that a trigger after an abort converts nothing.
+inline bool SimHardwareTriggerEvent(ADC_TypeDef *adc) {
+	if ((adc->CR & (ADC_CR_ADSTART | ADC_CR_ADSTP)) != ADC_CR_ADSTART || (adc->CFGR & ADC_CFGR_EXTEN_Msk) == 0U) {
+		return false;
+	}
+	adc->ISR |= ADC_ISR_EOC;
+	return true;
 }
 inline uint16 LL_ADC_REG_ReadConversionData12(ADC_TypeDef *adc) { return static_cast<uint16>(adc->DR); }
 

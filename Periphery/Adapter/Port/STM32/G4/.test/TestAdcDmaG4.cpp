@@ -46,6 +46,8 @@ void ResetCase() {
 	simDma2 = DMA_TypeDef();
 	simConversionCompletes = true;
 	simStopCompletes = true;
+	simStopPollsToFinish = 0;
+	simStopPollsLeft = 0;
 	simRegularStops = 0;
 }
 
@@ -538,10 +540,63 @@ void TestRegularWithoutDmaKeepsInterruptPath() {
 }
 
 
+// A normal DMA read on a hardware trigger: its transfer complete stops the group (ADSTP, RM0440 section 21.4.17), so ADSTART is clear when
+// the transfer is over. The stop is issued from the interrupt and does not wait.
+void TestRegularDmaTransferCompleteStopsHardwareTriggeredGroup() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, false)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT((simAdc1.CR & ADC_CR_ADSTP) == 0U);
+	EXPECT(simRegularStops == 1U);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
+
+// A circular DMA read on a hardware trigger keeps its group running after the transfer complete, until AbortRegular (the circular
+// DMA never ends, so the group is not stopped there).
+void TestRegularCircularDmaTransferCompleteKeepsGroupRunning() {
+	ResetCase();
+	DMAAdapterG4 dma(DMA1, 1);
+	EXPECT(dma.SetParameters(RegularDataParameters(DMAAdapterG4::DataWidth::B16, true)) == ResultStatus::ok);
+	DmaProbeAdapterG4 adapter(ADC1, ADCAdapterG4::Resolution::B12, ADCAdapterG4::DataAlignment::Right);
+	adapter.SetDMA(&dma);
+	ADCAdapterG4::RegularParameters parameters;
+	parameters.triggerSource = ADCAdapterG4::TriggerSourceOption { 3U };
+	EXPECT(adapter.ConfigRegularGroup(parameters, { { 1, 1000 } }) == ResultStatus::ok);
+
+	uint16 buffer[4] = { 0, 0, 0, 0 };
+	EXPECT(adapter.ReadArrayAsync(buffer, 4) == ResultStatus::ok);
+	simDma1.ISR |= SimFlag(0, 1);
+	dma.IrqHandler();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) != 0U);
+	EXPECT(simRegularStops == 0U);
+
+	adapter.AbortRegular();
+	EXPECT((simAdc1.CR & ADC_CR_ADSTART) == 0U);
+	EXPECT(adapter.State() == ResultStatus::ready);
+}
+
+
 } // namespace
 
 
 int main() {
+	TestRegularDmaTransferCompleteStopsHardwareTriggeredGroup();
+	TestRegularCircularDmaTransferCompleteKeepsGroupRunning();
 	TestRegularDmaStartsFromDataRegisterIntoBuffer();
 	TestRegularDmaSixBitStartsOneByteEachSample();
 	TestRegularDmaRequestModeFollowsCircularMode();
