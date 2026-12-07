@@ -442,23 +442,16 @@ private:
 
 
 	// The divider counts down from the prescaler to zero during each second (RM0008 section 18.4.4), so the elapsed part of
-	// the second is (prescaler - divider) / (prescaler + 1).
+	// the second is (prescaler - divider) / (prescaler + 1). The prescaler is the one SetParameters() wrote, inputClockHz - 1. PRL is
+	// write only (RM0008 18.4.3), so it is never read back.
 	uint32 SubSecond(uint32 divider) const {
-		uint64 prescaler = ReadPrescaler();
+		uint64 prescaler = inputClockHz - 1;
 		if (divider > prescaler) {
 			return 0;
 		}
 
 		uint64 elapsed = prescaler - divider;
 		return static_cast<uint32>((elapsed * MicrosecondsPerSecond) / (prescaler + 1));
-	}
-
-
-	uint32 ReadPrescaler() const {
-		uint32 high = rtcHandle->PRLH & 0xFu;
-		uint32 low = rtcHandle->PRLL & 0xFFFFu;
-
-		return ((high << 16) | low) & PrescalerMask;
 	}
 
 

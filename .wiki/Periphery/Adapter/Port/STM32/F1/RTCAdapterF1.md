@@ -17,7 +17,7 @@ The F1 RTC is a 32-bit counter of seconds with a 20-bit prescaler. It has no cal
 | 2136-02-07 06:28:15 | The counter's 32-bit ceiling (counter 4294967295). The counter wraps after it |
 | Year outside 2000 to 2099 in `SetDateTime()` or `SetAlarm()` | `invalidParameter` |
 
-The weekday is derived from the date by `CalculateWeekday()`. The sub-second part comes from the divider register (RTC_DIV), which counts down from the prescaler to zero during each second, so the fraction has a resolution of one prescaler tick. RTC_DIV is reloaded by hardware after any change in RTC_PRL or RTC_CNT (RM0008 18.4.4).
+The weekday is derived from the date by `CalculateWeekday()`. The sub-second part comes from the divider register (RTC_DIV), which counts down from the prescaler to zero during each second, so the fraction has a resolution of one prescaler tick. RTC_DIV is reloaded by hardware after any change in RTC_PRL or RTC_CNT (RM0008 18.4.4). PRL is write only (RM0008 18.4.3), so the port takes the prescaler from the value it wrote, `inputClockHz - 1`, and never reads it.
 
 ## BSP Requirements
 
