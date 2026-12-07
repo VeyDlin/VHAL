@@ -249,8 +249,8 @@ void AES<KeySize>::EncryptCBC(std::span<uint8> data) noexcept {
         return; // CBC requires IV and data must be padded
     }
 
-    Block ivCopy = iv.value();
-    
+    Block ivCopy = *iv;
+
     for (size_t i = 0; i < data.size(); i += BLOCK_SIZE) {
         // XOR with IV or previous ciphertext
         for (size_t j = 0; j < BLOCK_SIZE; ++j) {
@@ -271,7 +271,7 @@ void AES<KeySize>::DecryptCBC(std::span<uint8> data) noexcept {
         return; // CBC requires IV and data must be padded
     }
 
-    Block ivCopy = iv.value();
+    Block ivCopy = *iv;
     Block nextIv;
     
     for (size_t i = 0; i < data.size(); i += BLOCK_SIZE) {
@@ -296,7 +296,7 @@ void AES<KeySize>::EncryptCTR(std::span<uint8> data) noexcept {
         return; // CTR requires IV
     }
 
-    Block counter = iv.value();
+    Block counter = *iv;
     Block keystream;
     
     for (size_t i = 0; i < data.size(); i += BLOCK_SIZE) {
