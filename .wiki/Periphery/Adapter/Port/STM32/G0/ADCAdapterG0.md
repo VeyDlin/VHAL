@@ -12,6 +12,27 @@ Enabled by `#define VHAL_STM32_G0_ADC`, which `Periphery/Adapter/Port/STM32/Adap
 
 With an external regular trigger the adapter sets the rising edge in EXTEN when the group is configured. The read then sets ADSTART, which arms the trigger, and the conversion starts at the next edge (RM0444 section 15.3.12). A software trigger sets no edge and the read starts the conversion at once.
 
+## Ending a Read
+
+A regular group runs while ADSTART is set. In single mode with a software trigger the hardware clears ADSTART at the end of the sequence. With a hardware trigger, or in continuous mode, ADSTART stays set, so the group goes on converting until ADSTP stops it (RM0444 sections 15.3.12 and 15.3.14).
+
+| Read end or abort | Stop | Wait |
+|-------------------|------|------|
+| Synchronous read, after its last conversion | ADSTP, if ADSTART is still set | bounded by the timeout; a stop that does not finish returns `timeout` |
+| Interrupt read, its last conversion (single mode) | ADSTP, if ADSTART is still set | none: the interrupt only sets ADSTP |
+| Normal (one-shot) DMA, transfer complete | ADSTP, if ADSTART is still set | none |
+| Circular DMA, transfer complete | none: the group keeps running | none |
+| Continuous interrupt read, each buffer filled | none: the group keeps running | none |
+| `AbortRegular()`, and `AbortAll()` through it | ADSTP, if a group runs | bounded by the timeout; ignored when it expires, as the call returns nothing |
+
+A read that starts first waits, bounded by the timeout, until ADSTART and ADSTP are both clear. A stop that a read end left pending is waited for and not issued again. A group that is still running is stopped and waited for before the new read sets ADSTART (RM0444 section 15.3.14). The same wait stands before a restricted write, such as `WriteConfigurationRegisterBits()` or a watchdog window. The interrupts never wait, because the millisecond tick may not advance in an interrupt.
+
+With a software trigger, an interrupt read that finds its group still running after its last conversion calls `onError(Error::AdcConfig)`. With a hardware trigger that is expected, since ADSTART stays set, and no error is reported.
+
+An overrun calls `onError(Error::Overrun)` and does not end the read: the conversion goes on, and the read stays busy until `AbortRegular()`.
+
+`AbortWatchDog()` does not change the state of the regular read. A one-rank read stays `busy` while its group runs on.
+
 ## Asynchronous Read by DMA
 
 `ReadByteArrayAsync(uint8* buffer, uint16 size)` with a DMA attached moves the conversions by DMA. The buffer holds one item per sample:
@@ -62,7 +83,7 @@ The helper is used by:
 
 - the DMA start, with the request mode above;
 - the synchronous read and the interrupt read, which clear `DMAEN` and `DMACFG`. A read starts its own conversion, so it resumes nothing;
-- `AbortRegular()`, which clears them (it returns nothing, so a timeout of that wait is not reported). `AbortRegular()` ends the read and sets the state to `ready`;
+- `AbortRegular()`, which clears them (it returns nothing, so a timeout of that wait is not reported). `AbortRegular()` stops a running group first (see [Ending a Read](#ending-a-read)), then ends the read and sets the state to `ready`;
 - watchdog 1 in `SetWatchdog()` and `DisableWatchdog(1)`, which return the status. These resume a group that the write stopped: the ADC is enabled, then ADSTART is set again, the state stays `busy`, and the counters and the buffer position are not reset. The conversions during the gap are lost. The write costs a stop, a disable and an enable while the ADC is on. If the write fails after the group was stopped, the group is not running, so the state becomes `ready` and the read is abandoned.
 - watchdogs 2 and 3 in `SetWatchdog()` and `DisableWatchdog()`, for the channel masks `AWD2CR` and `AWD3CR`. RM0444 sections 15.12.13 and 15.12.14 allow those registers to be written only while `ADEN` is cleared, so they go through the same stop, disable, write and enable, and a running group is started again in the same way.
 The watchdog writes of `SetWatchdog()`, `DisableWatchdog()` and `AbortWatchDog()` (`CFGR1`, `AWD2CR`, `AWD3CR` and the interrupt enables in `IER`) do not use this helper. They use one stop window, described in [Analog Watchdog](#analog-watchdog).
@@ -102,7 +123,7 @@ The G0 ADC has no injected group in hardware: RM0444 Rev 6, section 15, lists on
 - A regular group of more than one rank is running: the call returns `busy` and writes nothing, the threshold included. A stop resets the scan sequence, so restarting the ADC would begin a new sequence (section 15.3.14), and the data would be misaligned after the restart.
 - A stop or a disable that runs out returns `timeout`, and nothing is written. If the regular group was stopped, the state becomes `ready`.
 
-Each call opens at most one window, so `SetWatchdog()` and `DisableWatchdog()` cost at most one stop and one restart of the regular group. `DisableWatchdog(n)` uses the same window. `AbortWatchDog()` uses one window for all three watchdogs, and returns nothing: a refused or timed-out window leaves the watchdogs enabled, and the state is set to `ready` as before. The interrupt calls `onInterrupt(Irq::Watchdog, number)`, so the callback knows which watchdog fired. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
+Each call opens at most one window, so `SetWatchdog()` and `DisableWatchdog()` cost at most one stop and one restart of the regular group. `DisableWatchdog(n)` uses the same window. `AbortWatchDog()` uses one window for all three watchdogs, and returns nothing: a refused or timed-out window leaves the watchdogs enabled, and it does not change the state, which belongs to the regular read. The interrupt calls `onInterrupt(Irq::Watchdog, number)`, so the callback knows which watchdog fired. `AbortWatchDog()` turns the watchdogs and their interrupts off, and leaves the overrun interrupt as it is.
 
 The default `high` of `WatchdogParameters` is `FullScale`, the top of the range at the current resolution, so the default parameters are accepted on each watchdog.
 

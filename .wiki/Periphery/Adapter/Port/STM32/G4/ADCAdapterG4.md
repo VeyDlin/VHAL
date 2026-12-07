@@ -38,7 +38,7 @@ The other watchdog fields are restricted. `AWD1EN` needs `ADSTART` cleared (sect
 - A regular group of one rank is stopped, and its one conversion in the gap is lost.
 - A stop that does not finish returns `timeout`, and nothing is written. A regular stop that does not finish abandons the read (state `ready`). An injected stop that does not finish, after the regular group was stopped by the same call, starts the regular group again, so the read goes on.
 
-`SetWatchdog()` and `DisableWatchdog()` cost at most one stop and one start of each group. `AbortWatchDog()` uses one window for all three watchdogs. It returns nothing, so a refused or timed-out window leaves the watchdogs enabled, and it still sets the state to `ready` as before.
+`SetWatchdog()` and `DisableWatchdog()` cost at most one stop and one start of each group. `AbortWatchDog()` uses one window for all three watchdogs. It returns nothing, so a refused or timed-out window leaves the watchdogs enabled. It does not change the state: that belongs to the regular read.
 
 The DMA request bits `DMACFG` and `DMAEN` need `ADSTART` and `JADSTART` cleared (section 21.7.4). A request change stops a running injected group and starts it again, and stops a running regular group without starting it again, because the read that asked for the request starts its own conversion.
 
@@ -53,6 +53,25 @@ The default `high` of `WatchdogParameters` is `FullScale`, the top of the range 
 ## Regular trigger
 
 With an external regular trigger the adapter sets the rising edge in EXTEN when the group is configured. The read then sets ADSTART, which arms the trigger, and the conversion starts at the next edge (RM0440 section 21.4.15). A software trigger sets no edge and the read starts the conversion at once.
+
+## Ending a read
+
+A regular group runs while ADSTART is set. In single mode with a software trigger the hardware clears ADSTART at the end of the sequence. With a hardware trigger, or in continuous mode, ADSTART stays set, so the group goes on converting until ADSTP stops it (RM0440 sections 21.4.15 and 21.4.17).
+
+| Read end or abort | Stop | Wait |
+|-------------------|------|------|
+| Synchronous read, after its last conversion | ADSTP, if ADSTART is still set | bounded by the timeout; a stop that does not finish returns `timeout` |
+| Interrupt read, its last conversion (single mode) | ADSTP, if ADSTART is still set | none: the interrupt only sets ADSTP |
+| Normal (one-shot) DMA, transfer complete | ADSTP, if ADSTART is still set | none |
+| Circular DMA, transfer complete | none: the group keeps running | none |
+| Continuous interrupt read, each buffer filled | none: the group keeps running | none |
+| `AbortRegular()`, and `AbortAll()` through it | ADSTP, if a group runs | bounded by the timeout; ignored when it expires, as the call returns nothing |
+
+A read that starts first waits, bounded by the timeout, until ADSTART and ADSTP are both clear. A stop that a read end left pending is waited for and not issued again. A group that is still running is stopped and waited for before the new read sets ADSTART (RM0440 sections 21.4.10 and 21.4.15). The same wait stands before a restricted write, such as `WriteDmaRequest()` or a watchdog window. The interrupts never wait, because the millisecond tick may not advance in an interrupt.
+
+An overrun calls `onError(Error::Overrun)` and does not end the read: the conversion goes on, and the read stays busy until `AbortRegular()`.
+
+`AbortWatchDog()` does not change the state of the regular read. A one-rank read stays `busy` while its group runs on.
 
 ## Refused
 
