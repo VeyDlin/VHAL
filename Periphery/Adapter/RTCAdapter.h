@@ -105,8 +105,9 @@ public:
 	// port holds: a first call whose clock does not fit the reset values, or a call with a clock of another frequency. The
 	// pause is the port's init mode, and it moves the phase of the 1 Hz tick. A call whose prescalers already match leaves
 	// the calendar running, with its subsecond phase kept, and a new calibration alone never pauses it. On F1 every call
-	// enters configuration mode and writes the prescaler, because PRL is write only and cannot be compared; the counter
-	// keeps its value. Safe after a reset or a wakeup from standby.
+	// enters configuration mode and writes the prescaler, because PRL is write only and cannot be compared. The counter
+	// (RTC_CNT) is not written, and a change of the prescaler reloads the divider (RM0008 18.4.4). Safe after a reset or a
+	// wakeup from standby.
 	virtual ResultStatus SetParameters(Parameters val) {
 		parameters = val;
 		ResultStatus status = Initialization();
