@@ -294,12 +294,16 @@ public:
 			return ResultStatus::stop;
 		}
 
+		// The enable bit is read before the flag. RM0383 20.3.9 sets TCIF in DMA_ISR when the DMA has written all the data. A run that
+		// ends during this read is then found complete by the flag read after it. Reading the flag first would see the run still going,
+		// and a cleared enable bit read after it would report stop.
+		bool enabled = LL_DMA_IsEnabledStream(dmaHandle, dmaChannel);
 		if (transferComplete || IsStreamFlagActive(StreamFlag::TransferComplete)) {
 			return ResultStatus::ok;
 		}
 
 		// Stopped before completion: the run is over and will not complete.
-		if (!LL_DMA_IsEnabledStream(dmaHandle, dmaChannel)) {
+		if (!enabled) {
 			return ResultStatus::stop;
 		}
 
