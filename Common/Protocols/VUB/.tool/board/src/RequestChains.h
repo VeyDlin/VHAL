@@ -89,6 +89,7 @@ namespace VubBoard {
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
+			.ReceiveRing(Actuator::BulkReceiveRingBytes)
 			.OnReceive<&OnRequestPayload>()
 			.Clock<&ClockUs>();
 	}>;
