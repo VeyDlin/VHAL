@@ -71,9 +71,14 @@ inline bool USBIsOtherSpeedConfigurationValid(std::span<const uint8> configurati
 }
 
 
-// The forms of a set with high-speed forms: a high-speed configuration of its own (type 2, same highest endpoint number), the two
-// other-speed forms when given, and a device qualifier of 10 bytes when given. The qualifier is optional, and so is each other-speed form.
+// The forms of a set with high-speed forms: the answer function, a high-speed configuration of its own (type 2, same highest endpoint
+// number), the two other-speed forms when given, and a device qualifier of 10 bytes when given. The qualifier is optional, and so is each
+// other-speed form. The core calls the answer without a check of its own, so a missing one fails here.
 inline bool USBCheckHighSpeedForms(const USBHighSpeedDescriptors& forms, std::span<const uint8> fullSpeedConfiguration) {
+	if (forms.answer == nullptr) {
+		return false;
+	}
+
 	uint8 highest = USBHighestEndpointNumber(fullSpeedConfiguration);
 	if (!USBIsConfigurationShaped(forms.configuration, USBDescriptorType::Configuration)
 		|| USBHighestEndpointNumber(forms.configuration) != highest) {

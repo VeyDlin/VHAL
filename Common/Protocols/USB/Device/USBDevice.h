@@ -144,7 +144,8 @@ public:
 			return status;
 		}
 
-		highSpeedCapable = adapter.MaxSpeed() == USBSpeed::High && descriptorSet.highSpeed != nullptr;
+		// The port took the parameters, so highSpeed is its MaxSpeed(), and a set without forms was refused above.
+		highSpeedCapable = parameters.highSpeed;
 		ResetState();
 		errorCount = 0;
 		if (!eventsSubscribed) {
@@ -1319,10 +1320,10 @@ private:
 			}
 		}
 
-		// A set with high-speed forms is valid only when its check and answer exist and the check accepts the forms. The set names both,
-		// so a full-speed set links neither.
+		// A set with high-speed forms is valid only when its check exists and accepts the forms, which includes their answer. The set names
+		// both, so a full-speed set links neither.
 		if (set.highSpeed != nullptr) {
-			return set.highSpeed->check != nullptr && set.highSpeed->answer != nullptr && set.highSpeed->check(*set.highSpeed, set.configuration);
+			return set.highSpeed->check != nullptr && set.highSpeed->check(*set.highSpeed, set.configuration);
 		}
 
 		return true;
