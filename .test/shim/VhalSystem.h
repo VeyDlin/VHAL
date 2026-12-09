@@ -118,9 +118,3 @@ inline void System::Abort(const char* message, const char* file, uint32 line) {
 inline void System::CriticalError(const char* message, const char* file, uint32 line) {
 	System::Abort(message, file, line);
 }
-
-
-// The core clock the simulated port reports, in hertz. The F4 adapters budget their polled waits from it (timeout times the clock in kHz).
-inline uint32 System::GetCoreClock() {
-	return 96'000'000;
-}

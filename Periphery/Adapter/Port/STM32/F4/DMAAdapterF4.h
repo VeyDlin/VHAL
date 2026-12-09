@@ -118,6 +118,15 @@ private:
 	// drop events of a stopped stream: Stop() leaves EN set while the stream drains, and the interrupts stay enabled.
 	bool running = false;
 
+	// Cached by PrepareConfiguredTransfer, so the lean start and the window's waits reach the flag registers without a lookup: the flag
+	// register and the value that clears all of the stream's flags, the status register with the transfer-complete and error bits, and
+	// the item width of the peripheral.
+	volatile uint32 *configuredFlagRegister = nullptr;
+	uint32 configuredFlagValue = 0;
+	const volatile uint32 *configuredStatusRegister = nullptr;
+	uint32 configuredCompleteMask = 0;
+	uint32 configuredErrorMask = 0;
+	uint32 configuredItemBytes = 1;
 
 public:
 	DMAAdapterF4(): DMAAdapter(nullptr, 8) { }
@@ -211,14 +220,7 @@ public:
 		// Stale flags from the previous run would fire as soon as the stream is enabled.
 		ClearAllStreamFlags();
 
-		if (parameters.direction == Direction::MemoryToPeripheral) {
-			LL_DMA_SetMemoryAddress(dmaHandle, dmaChannel, AddressValue(from));
-			LL_DMA_SetPeriphAddress(dmaHandle, dmaChannel, AddressValue(to));
-		} else {
-			LL_DMA_SetPeriphAddress(dmaHandle, dmaChannel, AddressValue(from));
-			LL_DMA_SetMemoryAddress(dmaHandle, dmaChannel, AddressValue(to));
-		}
-
+		WriteStreamAddresses(from, to);
 		LL_DMA_SetDataLength(dmaHandle, dmaChannel, count);
 
 		// Transfer and direct-mode errors are always on: they stop the stream in hardware.
@@ -252,6 +254,94 @@ public:
 		running = true;
 		LL_DMA_EnableStream(dmaHandle, dmaChannel);
 		return ResultStatus::ok;
+	}
+
+
+	// The lean start of a stream that Initialization() has configured and that is stopped. It clears the flags, writes the addresses
+	// (PAR only when it changed) and the count, and sets EN last. Its configuration is not written again, so the call is a few register
+	// writes, which a caller can make while the chip select of a device is low. Its interrupt enables are the ones StartTransfer set.
+	// A stream that was never configured is invalidParameter, and a stream still enabled is busy.
+	ResultStatus StartConfiguredTransfer(const uint8* from, uint8* to, uint32 size) {
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		if (peripheryState != PeripheryState::initialized || !IsStreamValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (LL_DMA_IsEnabledStream(dmaHandle, dmaChannel)) {
+			return ResultStatus::busy;
+		}
+
+		uint32 itemBytes = PeripheralDataWidthBytes();
+		if (size == 0 || size % itemBytes != 0 || size / itemBytes > 0xFFFFu) {
+			return ResultStatus::invalidParameter;
+		}
+		uint32 count = size / itemBytes;
+
+		ClearAllStreamFlags();
+		WriteStreamAddresses(from, to);
+		LL_DMA_SetDataLength(dmaHandle, dmaChannel, count);
+
+		transferComplete = false;
+		transferError = false;
+		lastTransferSize = count;
+		LatchRunMode();
+
+		running = true;
+		LL_DMA_EnableStream(dmaHandle, dmaChannel);
+		return ResultStatus::ok;
+	}
+
+
+	// Validates the stream once for the lean start, and writes the peripheral address it keeps: PAR is the data register, which does not
+	// change. Runs after SetParameters, and again after any later SetParameters, outside any chip-select window. A stream that is enabled
+	// is busy, and one that was not configured is invalidParameter.
+	ResultStatus PrepareConfiguredTransfer(const uint8* peripheral) {
+		if (peripheryState != PeripheryState::initialized || !IsStreamValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (LL_DMA_IsEnabledStream(dmaHandle, dmaChannel)) {
+			return ResultStatus::busy;
+		}
+
+		LL_DMA_SetPeriphAddress(dmaHandle, dmaChannel, AddressValue(peripheral));
+		configuredItemBytes = PeripheralDataWidthBytes();
+		configuredFlagRegister = (dmaChannel < 4) ? &dmaHandle->LIFCR : &dmaHandle->HIFCR;
+		configuredFlagValue = StreamFlagsAll();
+		configuredStatusRegister = (dmaChannel < 4) ? &dmaHandle->LISR : &dmaHandle->HISR;
+		configuredCompleteMask = StreamFlagMask(StreamFlag::TransferComplete);
+		configuredErrorMask = StreamFlagMask(StreamFlag::TransferError) | StreamFlagMask(StreamFlag::DirectModeError) | StreamFlagMask(StreamFlag::FifoError);
+		return ResultStatus::ok;
+	}
+
+
+	// The lean start of a prepared stream: one write clears its flags, then the memory address, the count and the run latches, and EN last.
+	// It runs no checks, so the caller has prepared the stream and knows it is stopped. A window start calls it with chip select high.
+	void StartPreparedTransfer(const uint8* memory, uint32 size) {
+		*configuredFlagRegister = configuredFlagValue;
+		LL_DMA_SetMemoryAddress(dmaHandle, dmaChannel, AddressValue(memory));
+		uint32 count = size / configuredItemBytes;
+		LL_DMA_SetDataLength(dmaHandle, dmaChannel, count);
+		transferComplete = false;
+		transferError = false;
+		lastTransferSize = count;
+		LatchRunMode();
+		running = true;
+		LL_DMA_EnableStream(dmaHandle, dmaChannel);
+	}
+
+
+	// The window's waits read the prepared stream's flags directly, not through GetStatus: the transfer-complete flag, and the error flags.
+	bool IsTransferCompletePolled() const {
+		return (*configuredStatusRegister & configuredCompleteMask) != 0;
+	}
+
+
+	bool HasErrorPolled() const {
+		return (*configuredStatusRegister & configuredErrorMask) != 0;
 	}
 
 
@@ -294,9 +384,6 @@ public:
 			return ResultStatus::stop;
 		}
 
-		// The enable bit is read before the flag. RM0383 20.3.9 sets TCIF in DMA_ISR when the DMA has written all the data. A run that
-		// ends during this read is then found complete by the flag read after it. Reading the flag first would see the run still going,
-		// and a cleared enable bit read after it would report stop.
 		bool enabled = LL_DMA_IsEnabledStream(dmaHandle, dmaChannel);
 		if (transferComplete || IsStreamFlagActive(StreamFlag::TransferComplete)) {
 			return ResultStatus::ok;
@@ -441,6 +528,26 @@ private:
 	}
 
 
+	// The memory and peripheral addresses of a run: the peripheral is the source for peripheral-to-memory and the destination for
+	// memory-to-peripheral. PAR is written only when its value differs from the one the stream holds, which is read from the register.
+	void WriteStreamAddresses(const uint8* from, uint8* to) {
+		uint32 peripheralAddress = 0;
+		uint32 memoryAddress = 0;
+		if (parameters.direction == Direction::MemoryToPeripheral) {
+			memoryAddress = AddressValue(from);
+			peripheralAddress = AddressValue(to);
+		} else {
+			peripheralAddress = AddressValue(from);
+			memoryAddress = AddressValue(to);
+		}
+
+		if (peripheralAddress != LL_DMA_GetPeriphAddress(dmaHandle, dmaChannel)) {
+			LL_DMA_SetPeriphAddress(dmaHandle, dmaChannel, peripheralAddress);
+		}
+		LL_DMA_SetMemoryAddress(dmaHandle, dmaChannel, memoryAddress);
+	}
+
+
 	bool IsStreamValid() const {
 		return dmaHandle != nullptr && dmaChannel < 8;
 	}
@@ -522,12 +629,18 @@ private:
 	}
 
 
-	void ClearAllStreamFlags() {
-		uint32 mask = StreamFlagMask(StreamFlag::FifoError)
+	// The flags of the stream in one mask: the four error and event flags the adapter clears together.
+	uint32 StreamFlagsAll() const {
+		return StreamFlagMask(StreamFlag::FifoError)
 			| StreamFlagMask(StreamFlag::DirectModeError)
 			| StreamFlagMask(StreamFlag::TransferError)
 			| StreamFlagMask(StreamFlag::HalfTransfer)
 			| StreamFlagMask(StreamFlag::TransferComplete);
+	}
+
+
+	void ClearAllStreamFlags() {
+		uint32 mask = StreamFlagsAll();
 
 		if (dmaChannel < 4) {
 			dmaHandle->LIFCR = mask;

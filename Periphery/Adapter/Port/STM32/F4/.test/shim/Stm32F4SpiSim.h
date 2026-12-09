@@ -226,6 +226,12 @@ inline uint32 SimDmaAddress(const void *address) {
 }
 
 
+// The address of the data register, as the LL call of the device gives it.
+inline uint32 LL_SPI_DMA_GetRegAddr(const SPI_TypeDef *spi) {
+	return SimDmaAddress(&spi->DR);
+}
+
+
 inline void SimDmaRegisterBuffer(const void *buffer) {
 	simDmaBuffers.push_back(const_cast<uint8*>(static_cast<const uint8*>(buffer)));
 }
