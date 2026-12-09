@@ -187,6 +187,9 @@ public:
 
 	static_assert(USBDeviceClassMatchesConfiguration(Device, Configuration), "the device class does not match the configuration's interface associations");
 	static_assert(USBDeviceBosMatches(Device, Bos), "a device with a BOS announces bcdUSB 0x0201 or later");
+	// The static members above are built on first use, so the high-speed rules (an isochronous endpoint is refused) are checked here, in the
+	// class, for any chain that calls HighSpeed(). The other-speed form mirrors the high-speed one, so its size is checked as well.
+	static_assert(OtherSpeedConfigurationAtFullSpeed.size() == HighSpeedConfiguration.size(), "USB: the high-speed configuration is built");
 
 
 	// The function's layout: its interface numbers, its endpoint addresses in the order its class requested them, and its slice
