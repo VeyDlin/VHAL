@@ -18,6 +18,7 @@
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <optional>
 #include <span>
@@ -312,10 +313,9 @@ namespace DemoVubSd {
 			usbDevice.Process();
 			bulkStack.Process();
 			ReportTransferEnds();
-			// The task sleeps 1 ms each pass through System::DelayMs(), which the BSP routes to OS::RTOS::Sleep() (VHAL_RTOS_FREERTOS in
-			// BSP/VHALConfig.h), so the idle task runs and the task watchdog is fed. This version polls at that rate; an interrupt-driven wait
-			// is a later change.
-			System::DelayMs(1);
+			// The demo always runs under the RTOS, so the task sleeps 1 ms each pass with the RTOS sleep, and the idle task runs and the task
+			// watchdog is fed. This version polls at that rate; an interrupt-driven wait is a later change.
+			OS::RTOS::Sleep(std::chrono::milliseconds(1));
 		}
 	}
 }

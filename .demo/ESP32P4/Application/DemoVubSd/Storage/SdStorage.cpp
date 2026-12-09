@@ -4,6 +4,8 @@
 #include <sd_pwr_ctrl_by_on_chip_ldo.h>
 #include <soc/sdmmc_pins.h>
 #include <esp_err.h>
+#include <VHAL.h>
+#include <chrono>
 
 
 namespace DemoVubSd {
@@ -44,7 +46,7 @@ namespace DemoVubSd {
 				return initializationStatus;
 			}
 
-			System::DelayMs(CardPowerOffMs);
+			OS::RTOS::Sleep(std::chrono::milliseconds(CardPowerOffMs));
 			if (sd_pwr_ctrl_new_on_chip_ldo(&ldoConfig, &cardPower) != ESP_OK) {
 				cardPower = nullptr;
 				initializationStatus = ResultStatus::notReady;
