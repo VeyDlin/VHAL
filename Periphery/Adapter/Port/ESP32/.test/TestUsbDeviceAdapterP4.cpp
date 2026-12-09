@@ -659,6 +659,26 @@ void TestBulkOut512BytesIsStoredWhole() {
 }
 
 
+// A port with highSpeed set that enumerates at full speed (a full-speed host or hub) reports Full and takes the full-speed bulk sizes:
+// 64 is accepted and 512 is refused.
+void TestHighSpeedPortEnumeratedAtFullSpeedUsesFullSpeedLimits() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(1);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(busResetCount, 1);
+	EXPECT(lastBusResetSpeed == USBSpeed::Full);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 512)) == ResultStatus::invalidParameter);
+	EXPECT_EQ(errorCount, 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = VhalCheck::failCount;
 	testCase();
@@ -705,5 +725,6 @@ int main() {
 	RunCase(TestTwoBulk512InEndpointsFit, "TestTwoBulk512InEndpointsFit");
 	RunCase(TestDefaultFifoLayoutIsUnchanged, "TestDefaultFifoLayoutIsUnchanged");
 	RunCase(TestBulkOut512BytesIsStoredWhole, "TestBulkOut512BytesIsStoredWhole");
+	RunCase(TestHighSpeedPortEnumeratedAtFullSpeedUsesFullSpeedLimits, "TestHighSpeedPortEnumeratedAtFullSpeedUsesFullSpeedLimits");
 	return VhalCheck::Finish("TestUsbDeviceAdapterP4");
 }
