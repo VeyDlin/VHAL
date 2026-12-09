@@ -60,7 +60,7 @@ A device built with this stack is written to work with any standard host; only t
 | Descriptor builders: fluent (`Descriptor/Builder/`) and positional (`Descriptor/*.h`) | `Common/Protocols/USB/Descriptor/` | [Descriptor](Descriptor/README.md) |
 | Microsoft OS 2.0 (optional) | `Common/Protocols/USB/Descriptor/MsOs20/*.h` | [Descriptor/MsOs20](Descriptor/MsOs20/README.md) |
 | Vendor bulk function | `Common/Protocols/USB/Class/Vendor/*.h` | [Class/Vendor](Class/Vendor/README.md) |
-| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/USB/Class/Common/*.h` | [Class/CDC](Class/CDC/README.md) and [Class/Vendor](Class/Vendor/README.md). No page of its own |
+| Bulk engine and buffered channel, shared by vendor bulk and CDC-ACM | `Common/Protocols/USB/Class/Common/*.h` | [Class/Common](Class/Common/README.md) (packet size per speed), with [Class/CDC](Class/CDC/README.md) and [Class/Vendor](Class/Vendor/README.md) |
 | CDC-ACM serial port | `Common/Protocols/USB/Class/CDC/*.h` | [Class/CDC](Class/CDC/README.md) |
 | CDC-NCM network adapter and NTB-16 codec | `Common/Protocols/USB/Class/CDC/NcmFunction.h`, `NcmNtb16.h`, `USBCdcNcmBuilder.h` | [Class/CDC/NcmFunction](Class/CDC/NcmFunction.md) |
 | HID: report descriptors, keyboard, mouse, raw reports | `Common/Protocols/USB/Class/HID/*.h` | [Class/HID](Class/HID/README.md) |
@@ -229,7 +229,7 @@ System::CriticalSection(false);
 | Configurations | One. `bNumConfigurations` must be 1 |
 | Endpoint numbers | `Parameters::endpointCount` (default 4). At most 8 on the G4 port, endpoint 0 included |
 | Packet memory (G4) | 1024 bytes, shared by all endpoints. Endpoint 0 takes 128 bytes, and the buffer table 8 bytes for each endpoint number up to the highest in the descriptors (64 bytes when none is set) |
-| Bulk packet size | 8, 16, 32 or 64 bytes. The vendor function uses 64 |
+| Bulk packet size | 8, 16, 32 or 64 bytes at full speed, 512 at high speed. The vendor function follows the speed; the stream and CDC-ACM functions run at full speed only |
 | Interrupt packet size | 1 to 64 bytes |
 | Isochronous packet size | 1 to 1023 bytes, one packet per frame, `bInterval` 1. On the G4 two packet buffers of the rounded size per endpoint (see the [G4 port](../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md#packet-memory-cost)), so only a small one fits beside the others |
 | Control packet size | 64 bytes (`bMaxPacketSize0`) |

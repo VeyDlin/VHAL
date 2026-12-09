@@ -12,10 +12,13 @@
 // session check). Each owner answers EndsIdleRunsWithZeroLengthPacket() with true: the host of a ring channel reads until a short packet.
 //
 // TxBufferSize and RxBufferSize are the ring sizes in bytes. RxBufferSize must hold one whole OUT transfer, because an OUT transfer is
-// armed only when its whole buffer fits. PacketsPerTransfer is the length of each IN transfer buffer in packets. IN has InStageCount
-// such buffers, so the RAM for IN is InStageCount * PacketsPerTransfer * 64 bytes.
+// armed only when its whole buffer fits. PacketsPerTransfer is the length of each IN transfer buffer in units of 64 bytes, not in
+// packets: the buffer is PacketsPerTransfer * 64 bytes, so the RAM for IN is InStageCount * PacketsPerTransfer * 64 bytes. At full
+// speed a transfer is PacketsPerTransfer packets of 64 bytes. At high speed a transfer is PacketsPerTransfer / 8 packets of 512 bytes,
+// so the buffer must be a multiple of 8 units for the session to open (the engine refuses it otherwise).
 //
-// OutPacketsPerTransfer is the length of the OUT transfer buffer in packets, and it defaults to one. An OUT transfer completes on a
+// OutPacketsPerTransfer is the length of the OUT transfer buffer in units of 64 bytes, and it defaults to one. At high speed one
+// 512-byte packet is eight units, so the OUT buffer is a whole packet when it is a multiple of eight. An OUT transfer completes on a
 // short packet or when its buffer is full, so a buffer of several packets holds a host write that is a whole number of packets and
 // has no zero-length packet after it: the bytes stay in the buffer and never reach Read(). A channel with more than one packet per OUT
 // transfer therefore needs its host to end every write with a short packet or a zero-length packet. A one-packet buffer delivers every
@@ -31,8 +34,12 @@ class BufferedBulkChannel {
 
 
 public:
-	static constexpr size_t TransferSize = static_cast<size_t>(PacketsPerTransfer) * BulkEndpointEngine::PacketSize;
-	static constexpr size_t OutTransferSize = static_cast<size_t>(OutPacketsPerTransfer) * BulkEndpointEngine::PacketSize;
+	// The size of one ring call's copy. It is the full-speed packet on purpose at both speeds: a longer copy inside a critical section
+	// would hold the interrupts masked for longer, and the copy is about the section's length, not about the bus packet.
+	static constexpr size_t RingCopyChunkSize = BulkEndpointEngine::FullSpeedPacketSize;
+	// The buffer sizes in bytes. They are fixed by the template units, so the RAM is the same at both speeds.
+	static constexpr size_t TransferSize = static_cast<size_t>(PacketsPerTransfer) * BulkEndpointEngine::FullSpeedPacketSize;
+	static constexpr size_t OutTransferSize = static_cast<size_t>(OutPacketsPerTransfer) * BulkEndpointEngine::FullSpeedPacketSize;
 	static_assert(RxBufferSize >= OutTransferSize, "The RX ring must hold one whole OUT transfer");
 
 
@@ -65,7 +72,7 @@ public:
 		// One ring call per packet: each call is one section, and the copy inside it stays a packet long.
 		size_t written = 0;
 		while (written < data.size()) {
-			size_t chunk = std::min(static_cast<size_t>(BulkEndpointEngine::PacketSize), data.size() - written);
+			size_t chunk = std::min(RingCopyChunkSize, data.size() - written);
 			size_t pushed = txRing.Push(data.subspan(written, chunk));
 			written += pushed;
 			if (pushed < chunk) {
@@ -83,7 +90,7 @@ public:
 		// the next chunk then holds only bytes of the new session, which is what the host sent after the reset.
 		size_t total = 0;
 		while (total < data.size()) {
-			size_t chunk = std::min(static_cast<size_t>(BulkEndpointEngine::PacketSize), data.size() - total);
+			size_t chunk = std::min(RingCopyChunkSize, data.size() - total);
 			size_t popped = rxRing.Pop(data.subspan(total, chunk));
 			total += popped;
 			if (popped < chunk) {
@@ -127,7 +134,7 @@ public:
 		// marks are made once, after the copy, so the stage is either marked whole or not at all.
 		size_t count = 0;
 		while (count < wanted) {
-			size_t chunk = std::min(static_cast<size_t>(BulkEndpointEngine::PacketSize), wanted - count);
+			size_t chunk = std::min(RingCopyChunkSize, wanted - count);
 			uint16 peeked = txRing.PeekMultiple(packets.data() + count, static_cast<uint16>(chunk), static_cast<uint16>(outstanding + count));
 			count += peeked;
 			if (peeked < chunk) {
@@ -180,8 +187,8 @@ public:
 
 	// CanAcceptOut() held, so the room for the whole transfer is there. The copy goes in packet-sized ring calls, as in Write().
 	void StoreOut(std::span<const uint8> data) {
-		for (size_t position = 0; position < data.size(); position += BulkEndpointEngine::PacketSize) {
-			size_t chunk = std::min(static_cast<size_t>(BulkEndpointEngine::PacketSize), data.size() - position);
+		for (size_t position = 0; position < data.size(); position += RingCopyChunkSize) {
+			size_t chunk = std::min(RingCopyChunkSize, data.size() - position);
 			rxRing.Push(data.subspan(position, chunk));
 		}
 	}

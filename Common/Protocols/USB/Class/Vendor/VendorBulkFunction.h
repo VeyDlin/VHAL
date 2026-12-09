@@ -19,7 +19,8 @@
 // with a short packet or a zero-length packet, or its bytes wait in the transfer.
 //
 // TxBufferSize and RxBufferSize are the ring sizes in bytes (see BufferedBulkChannel). PacketsPerTransfer is the length of each
-// IN transfer buffer in packets. OutPacketsPerTransfer is the length of the OUT transfer buffer in packets.
+// IN transfer buffer in units of 64 bytes, and OutPacketsPerTransfer is the length of the OUT transfer buffer in the same units. At
+// full speed these are packets; at high speed a transfer is the units divided by eight, in 512-byte packets (see BufferedBulkChannel).
 template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8, uint8 OutPacketsPerTransfer = 1>
 class VendorBulkFunction : public VendorBulkFunctionBase {
 public:
