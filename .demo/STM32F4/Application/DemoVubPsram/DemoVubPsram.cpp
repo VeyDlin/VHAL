@@ -10,7 +10,6 @@
 #include <Protocols/USB/Device/USBDevice.h>
 #include <Protocols/VUB/.tool/common/ActuatorCommands.h>
 #include <Protocols/VUB/Framing/LengthPrefix.h>
-#include <Protocols/VUB/Layer/Reliable.h>
 #include <Protocols/VUB/Link/BulkLink.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Stack.h>
@@ -31,13 +30,11 @@ namespace DemoVubPsram {
 	constexpr uint8 TransferAskRanges = 3;
 
 
-	// The vendor bulk channel: a 512-byte transmit ring and a 512-byte receive ring, with transfers of four packets, as the other demos have it.
-	using VendorChannel = VendorBulkFunction<512, 512, 4>;
-	// The link's largest packet holds the largest frame: the payload, the delivery layer's header and the two-byte length prefix. It is the
-	// size of the vendor function's buffers.
-	using BulkLinkType = VUB::BulkLink<VendorChannel, 512>;
-	// The delivery layer of the bulk chain, with room for its larger payload (the same as vubcheck's).
-	using BulkReliable = VUB::ReliableOf<Actuator::BulkPayloadBytes, 4>;
+	// The vendor bulk channel: 4 KB transmit and receive rings, with IN transfers of 16 packets (1024 bytes at the 64-byte packets of the engine).
+	using VendorChannel = VendorBulkFunction<4096, 4096, 16>;
+	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
+	// stack checks the payload against.
+	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
 	using DownloadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
 	using UploadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
 
@@ -98,7 +95,7 @@ namespace DemoVubPsram {
 
 	// The session of the delivery layer. The STM32F411 has no RNG, so the session is the unique ID folded to 32 bits and mixed with the cycle
 	// counter. Two boots of one board can give the same value, so the session does not change on every boot. A run of vubcheck picks its own
-	// random session, so each run starts with a fresh one on the PC side.
+	// session from the clock, so each run starts with a value different from the last one on the PC side.
 	static uint16 MakeSession() {
 		std::array<uint8, BSP::UniqueIdSize> uniqueId{};
 		BSP::ReadUniqueId(uniqueId);
@@ -185,12 +182,11 @@ namespace DemoVubPsram {
 	>;
 
 
-	// The chain of the vendor bulk interface: the transfers over the requests layer, over Reliable, with a two-byte length prefix. The options
-	// are those of the PC's bulk chain (vubcheck --link bulk --target f411), so the two ends agree on the part size and the window.
+	// The chain of the vendor bulk interface: the transfers over the requests layer, with no delivery layer, and a two-byte length prefix. The
+	// options are those of the PC's bulk chain (vubcheck --link bulk --target f411), so the two ends agree on the part size and the CRC engine.
 	using BulkStack = VUB::Stack<+[] {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::BulkTransferPartBytes)
-			.Layer<BulkReliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(Actuator::BulkPayloadBytes)
+			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
@@ -322,7 +318,7 @@ namespace DemoVubPsram {
 
 		static BulkLinkType bulkLink(vendorChannel);
 		static BulkStack bulkStack(bulkLink);
-		bulkStack.Find<BulkReliable>().SetSession(MakeSession());
+		bulkStack.Requests().SetSession(MakeSession());
 
 		ResultStatus status = SetUniqueSerialNumber();
 		if (status == ResultStatus::ok) {

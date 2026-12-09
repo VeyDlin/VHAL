@@ -133,18 +133,31 @@ namespace VubBoard {
 
 
 	// The requests check of the options, with the seed the echo check uses: the given one, or one from the random device. A transfer given in
-	// the options runs instead of the check (--download or --upload), over the same requests layer.
-	// ReliableType is the chain's delivery layer: VUB::Reliable, or the larger one of the bulk transfer chain.
-	template<typename ReliableType = VUB::Reliable, typename StackType, typename LinkType>
+	// the options runs instead of the check (--download or --upload), over the same requests layer. The chain has VUB::Reliable below (uart
+	// and cdc); the bulk chain has no delivery layer and takes RunBulkTransfer.
+	template<typename StackType, typename LinkType>
 	int RunRequestsOf(StackType& stack, LinkType& link, const Options& options) {
 		std::random_device device;
 		uint32 seed = options.seedGiven ? options.seed : device();
 		uint16 session = static_cast<uint16>(device());
-		stack.template Find<ReliableType>().SetSession(session);
+		stack.template Find<VUB::Reliable>().SetSession(session);
 		if (options.transfer != TransferMode::none) {
 			return RunTransfer(stack, link, options.link.c_str(), options.transfer, options.transferBytes, options.loss, options.timeoutSeconds);
 		}
 
 		return RunRequests(stack, link, options.link.c_str(), options.count, options.inflight, options.loss, options.timeoutSeconds, seed);
+	}
+
+
+	// A transfer of the options over the bulk chain, which has no delivery layer, so the session is the requests layer's own. The session comes
+	// from the clock: the low 16 bits of the microseconds since the epoch, so a run gets a value other than the run before it unless the two
+	// start exactly 65536 microseconds apart. Only the transfer runs here: the requests check sends a kick and takes Delivered events, which
+	// need Reliable below, so RunRequests is not built for this chain.
+	template<typename StackType, typename LinkType>
+	int RunBulkTransfer(StackType& stack, LinkType& link, const Options& options) {
+		const std::chrono::microseconds sinceEpoch = std::chrono::duration_cast<std::chrono::microseconds>(
+			std::chrono::system_clock::now().time_since_epoch());
+		stack.Requests().SetSession(static_cast<uint16>(sinceEpoch.count()));
+		return RunTransfer(stack, link, options.link.c_str(), options.transfer, options.transferBytes, options.loss, options.timeoutSeconds);
 	}
 }

@@ -5,7 +5,8 @@ the bytes the PC sends into the card from byte 0. `Download` reads the same rang
 bytes of it are overwritten by an upload of N bytes.
 
 The demo is a sibling of `.demo/STM32F4` (`VubPsramF411`, the same transfers over a PSRAM) and uses the same VUB stack, with the
-requests layer, `Reliable` and a two-byte length prefix.
+requests layer directly over a two-byte length prefix, with no delivery layer. The parts are 2048 bytes (payloads of 2056), so the card
+reads whole sectors, and the vendor function has 4 KB rings, as the F411 demo has.
 
 Reference: `.demo/ESP32/` for the project layout, and `.demo/STM32F4/Application/DemoVubPsram/` for the transfers.
 

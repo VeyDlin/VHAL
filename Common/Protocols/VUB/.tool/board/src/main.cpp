@@ -63,7 +63,8 @@ namespace VubBoard {
 			"  --port     the COM port: COM3 for uart, the COM port of the USB serial port for cdc. Not used for bulk or hid\n"
 			"  --count    payloads to send (or requests with --requests), 1 to 65536, default 200\n"
 			"  --seed     seed of the payload sizes and content, 0 to 4294967295, default from the random device (it is printed)\n"
-			"  --loss     drop every K-th outgoing frame or packet on this side, to exercise the resends; 0 (none, the default) or more\n"
+			"  --loss     drop every K-th outgoing frame or packet on this side, to exercise the resends; 0 (none, the default) or more.\n"
+			"             Not with --download or --upload on --link bulk: that chain has no delivery layer, so nothing resends a dropped packet\n"
 			"  --inflight payloads sent and not yet echoed at once, 1 to 4, default 4 (the delivery layer's window). Above 4 the\n"
 			"             board's echo queue, which has four slots, overflows and drops echoes. With --requests, requests open at\n"
 			"             once, 1 to 8\n"
@@ -148,6 +149,11 @@ namespace VubBoard {
 		// The transfers on bulk are the F411 and P4 demos': the G431 demo's bulk link is the echo chain, with no requests layer.
 		bool transfersTarget = options.target == "f411" || options.target == "p4";
 		if (options.transfer != TransferMode::none && options.link == "bulk" && !transfersTarget) {
+			return false;
+		}
+
+		// The bulk transfer chain has no delivery layer, so nothing resends a REQUEST or a FINAL that --loss drops. Loss is refused with it.
+		if (options.transfer != TransferMode::none && options.link == "bulk" && options.loss > 0) {
 			return false;
 		}
 
@@ -238,11 +244,11 @@ int main(int argc, char** argv) {
 		}
 
 		BulkLinkType link(bulk);
-		// A transfer runs over the requests layer as the requests check does, so it takes the requests chain. The P4 demo runs the same chain
-		// as the F411 demo: the same part size, window and length prefix.
+		// A transfer runs over the requests layer, with no delivery layer below it. The P4 demo runs the same chain as the F411 demo: the same
+		// part size and length prefix.
 		if (options.transfer != TransferMode::none) {
 			BulkRequestsChain stack(link);
-			return RunRequestsOf<BulkReliable>(stack, link, options);
+			return RunBulkTransfer(stack, link, options);
 		}
 
 		BulkChain stack(link);

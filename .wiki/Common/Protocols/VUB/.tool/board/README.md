@@ -69,7 +69,7 @@ The `hid` run opens the board's HID device on the PC. Run it only after the owne
 | `--port COMn` | required for `uart` and `cdc` | the serial port |
 | `--count N` | 200 | payloads to send (requests with `--requests`), 1 to 65536 |
 | `--seed N` | from the random device | seed of the payload sizes and contents, 0 to 4294967295; printed in the summary, so a run can be repeated |
-| `--loss K` | 0 | on the PC side, drop every K-th outgoing frame (serial and bulk) or packet (HID), except a frame that would be the fourth loss of its packet or acknowledgement (see The loss pattern); a dropped frame is not sent, so the board's delivery layer must resend it. K is 0 or more |
+| `--loss K` | 0 | on the PC side, drop every K-th outgoing frame (serial and bulk) or packet (HID), except a frame that would be the fourth loss of its packet or acknowledgement (see The loss pattern); a dropped frame is not sent, so the board's delivery layer must resend it. K is 0 or more. A K above 0 is refused (exit 2, before a port opens) with `--download` or `--upload` on `bulk`, whose chain has no delivery layer |
 | `--inflight N` | 4 | payloads sent and not yet echoed at once, 1 to 4; with `--requests`, requests open at once, 1 to 8; a larger limit is refused, see Pacing |
 | `--timeout S` | 120 | seconds to wait for every echo and every outcome (every final with `--requests`), 1 to 86400 (one day) |
 | `--requests` | off | the requests check of the next section instead of the echo check; only `uart` and `cdc` have it |
@@ -288,13 +288,21 @@ size of 24 bytes and three ranges in each ask.
 
 The P4 demo (`--link bulk --target p4`, VubSdP4, `.demo/ESP32P4`) has the same transfers over its vendor bulk interface, with a microSD card
 behind them. Its `--upload N` writes the N bytes into the card from byte 0 and does not check them, and its `--download N` reads the same
-range back for the PC to check. The card's first N bytes are overwritten, so use a test card.
+range back for the PC to check. The card's first N bytes are overwritten, so use a test card. Its chain is the F411's: the requests layer
+over `LengthPrefix<2>`, with no delivery layer below it, a table CRC, 2048-byte parts and 2056-byte payloads, and 4 KB device rings (see the
+F411 paragraph).
 
 The F411 demo (`--link bulk --target f411`, VubPsramF411) has the same transfers over its vendor bulk interface, with a PSRAM behind them.
 Its `--upload N` writes the N bytes into the PSRAM from offset 0 and does not check them, and its `--download N` reads the PSRAM back and
 the PC checks it against the pattern. So the round trip is an upload of N bytes followed by a download of N bytes: the download is the
-check of both. Its chain carries 240-byte payloads with 224-byte parts (`BulkPayloadBytes` and `BulkTransferPartBytes` in
-`.tool/common/ActuatorCommands.h`), with the delivery layer `ReliableOf<240, 4>` on both ends.
+check of both. Its chain is `Requests` directly over `LengthPrefix<2>`, with no `Reliable` layer: USB bulk is reliable, and the requests
+layer's transfers have their own credit, gap asks and CRC. The session of the requests layer is set on each end (the F411 from its unique ID
+and cycle counter, the P4 from its random generator, the PC from the clock), so a run never takes a request of an earlier run. The sizes are `BulkTransferPartBytes`
+2048, a multiple of 512 so an SD card reads whole sectors, and `BulkPayloadBytes` 2056, the 2048-byte part with the 4-byte PART header and
+the 4-byte index width, which the requests layer's largest packet is (`.tool/common/ActuatorCommands.h`, with `static_assert`s that tie the
+two). The device rings are 4096 bytes each, with IN transfers of 16 packets (1024 bytes at the 64-byte packets of the engine). The PC link's
+`MaxPacket` is 2056 and the device link's bound is 2056. Because nothing below the requests layer resends a packet,
+`--loss` is refused with `--download` or `--upload` on `bulk`, before a port opens.
 
 Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
 PC retries it; a size its source or sink refuses is answered `refused`. The summary has one line:
