@@ -49,4 +49,14 @@ struct USBDescriptorSet {
 	// The string indexes the set reserves for run-time strings, in the order the class builders asked for them. Each names a
 	// placeholder in the strings table; USBDevice::SetRuntimeString() supplies its descriptor before Start(). Empty when none is reserved.
 	std::span<const uint8> runtimeStringIndexes = {};
+	// High-speed configuration, with the same bytes as the configuration except the endpoint descriptors (USB 2.0 section 9.2.6.6). The core
+	// answers it when the device enumerated at high speed. Empty: the device has no high-speed form, and a port at high speed answers as at full speed.
+	std::span<const uint8> highSpeedConfiguration = {};
+	// The high-speed configuration with bDescriptorType 7 (USB 2.0 section 9.6.4). The core answers it while the device runs at full speed.
+	// Empty: the other-speed request stalls.
+	std::span<const uint8> otherSpeedConfigurationAtFullSpeed = {};
+	// The full-speed configuration with bDescriptorType 7. The core answers it while the device runs at high speed. Empty: the request stalls.
+	std::span<const uint8> otherSpeedConfigurationAtHighSpeed = {};
+	// Device qualifier, 10 bytes (USB 2.0 section 9.6.2). Empty: the request stalls. The core answers it only for a device that is high-speed capable.
+	std::span<const uint8> deviceQualifier = {};
 };

@@ -109,6 +109,17 @@ constexpr std::array<uint8, Count> USBCopyRuntimeStringIndexes(const std::array<
 }
 
 
+// The bytes when Enabled, and an array of zero size otherwise. The device qualifier is built only for a device with HighSpeed().
+template<bool Enabled, std::size_t Size>
+constexpr std::array<uint8, Enabled ? Size : 0> USBCopyIf(const std::array<uint8, Size>& source) {
+	if constexpr (Enabled) {
+		return source;
+	} else {
+		return {};
+	}
+}
+
+
 // Interface numbers 0 to Count-1, in order. The configuration numbers its interfaces this way.
 template<std::size_t Count>
 constexpr std::array<uint8, Count> USBSequentialInterfaces() {
@@ -150,6 +161,15 @@ public:
 		USBCopyEndpointAddresses<USBBuiltParts<Make>.endpointAddressCount>(USBBuiltParts<Make>.endpointAddresses);
 	static constexpr std::array<uint8, USBBuiltParts<Make>.runtimeStringIndexCount> RuntimeStringIndexes =
 		USBCopyRuntimeStringIndexes<USBBuiltParts<Make>.runtimeStringIndexCount>(USBBuiltParts<Make>.runtimeStringIndexes);
+	// The high-speed forms exist only when the chain calls HighSpeed(); otherwise each is an array of zero size.
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> HighSpeedConfiguration =
+		USBHighSpeedIf<USBBuiltParts<Make>.highSpeed>(Configuration);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> OtherSpeedConfigurationAtFullSpeed =
+		USBOtherSpeedIf<USBBuiltParts<Make>.highSpeed>(HighSpeedConfiguration);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> OtherSpeedConfigurationAtHighSpeed =
+		USBOtherSpeedIf<USBBuiltParts<Make>.highSpeed>(Configuration);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? 10 : 0> DeviceQualifier =
+		USBCopyIf<USBBuiltParts<Make>.highSpeed>(USBBuiltParts<Make>.deviceQualifier);
 	static constexpr USBDescriptorSet Set = {
 		Device,
 		Configuration,
@@ -157,7 +177,11 @@ public:
 		Bos,
 		VendorRequests,
 		USBBuiltParts<Make>.serialNumberAtRuntime,
-		RuntimeStringIndexes
+		RuntimeStringIndexes,
+		HighSpeedConfiguration,
+		OtherSpeedConfigurationAtFullSpeed,
+		OtherSpeedConfigurationAtHighSpeed,
+		DeviceQualifier
 	};
 
 
