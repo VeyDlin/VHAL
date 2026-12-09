@@ -124,6 +124,10 @@ using FileRequesterCrc = VUB::RequestsOf<FileCommands, VUB::Handlers<>, Requests
 using FileResponderCrcTable = VUB::RequestsOf<FileCommands, FileResponderHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferCrc = true, .transferCrcEngine = CrcEngine::table}>;
 using FileRequesterCrcTable = VUB::RequestsOf<FileCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true, .transferCrcEngine = CrcEngine::table}>;
 
+// The same two with the slicing engine: eight bytes per step, the other engine of the wire-compatible set.
+using FileResponderCrcSlicing = VUB::RequestsOf<FileCommands, FileResponderHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferCrc = true, .transferCrcEngine = CrcEngine::slicing}>;
+using FileRequesterCrcSlicing = VUB::RequestsOf<FileCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true, .transferCrcEngine = CrcEngine::slicing}>;
+
 
 // The result of one run: the requester's final and its result, the send's error when the request was refused, and the steps taken.
 struct FileRun {
@@ -429,6 +433,37 @@ void TestTableOnBothEnds() {
 }
 
 
+// The download with the slicing engine on the responder and the table engine on the requester.
+void TestDownloadSlicingResponderTableRequester() {
+	CheckDownloadFile<FileRequesterCrcTable, FileResponderCrcSlicing>(21, true);
+}
+
+
+// The upload with the slicing engine on the requester and the table engine on the responder.
+void TestUploadSlicingRequesterTableResponder() {
+	CheckUploadFile<FileRequesterCrcSlicing, FileResponderCrcTable>(22, true);
+}
+
+
+// The download with bitwise on the responder and the slicing engine on the requester: the requester's ReadBack and FINAL check the sender's CRC.
+void TestDownloadBitwiseResponderSlicingRequester() {
+	CheckDownloadFile<FileRequesterCrcSlicing, FileResponderCrc>(23, true);
+}
+
+
+// The upload with the slicing engine on the requester and bitwise on the responder: the responder checks the CRC-32 that slicing computed.
+void TestUploadSlicingRequesterBitwiseResponder() {
+	CheckUploadFile<FileRequesterCrcSlicing, FileResponderCrc>(24, true);
+}
+
+
+// The download and the upload with the slicing engine on both ends.
+void TestSlicingOnBothEnds() {
+	CheckDownloadFile<FileRequesterCrcSlicing, FileResponderCrcSlicing>(25, true);
+	CheckUploadFile<FileRequesterCrcSlicing, FileResponderCrcSlicing>(26, true);
+}
+
+
 // A FileSink that holds bytes from an earlier attempt keeps them when it is opened again: a resume starts with what is on the disk.
 void TestSinkOpenKeepsBytes() {
 	TestFiles files;
@@ -561,6 +596,11 @@ int main() {
 	TestUploadTableRequesterBitwiseResponder();
 	TestUploadBitwiseRequesterTableResponder();
 	TestTableOnBothEnds();
+	TestDownloadSlicingResponderTableRequester();
+	TestUploadSlicingRequesterTableResponder();
+	TestDownloadBitwiseResponderSlicingRequester();
+	TestUploadSlicingRequesterBitwiseResponder();
+	TestSlicingOnBothEnds();
 	TestSinkOpenKeepsBytes();
 	TestSinkOkTruncatesToSize();
 	TestTagChangesAfterRewrite();
