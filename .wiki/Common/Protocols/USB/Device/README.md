@@ -187,13 +187,13 @@ The core answers these itself:
 
 GET_DESCRIPTOR answers are cut to `wLength`. A device with the high-speed set (the chain calls `HighSpeed()`) on a port with `Parameters::highSpeed` is high-speed capable, and then:
 
-- The configuration (index 0) is `highSpeedConfiguration` after a High reset, and `configuration` otherwise.
-- The device qualifier (type 6) is answered with `deviceQualifier`.
-- The other-speed configuration (type 7, index 0) is `otherSpeedConfigurationAtHighSpeed` after a High reset (the full-speed configuration), and `otherSpeedConfigurationAtFullSpeed` otherwise (the high-speed configuration).
+- The configuration (index 0) is `highSpeed->configuration` after a High reset, and `configuration` otherwise.
+- The device qualifier (type 6) is answered with `highSpeed->deviceQualifier`.
+- The other-speed configuration (type 7, index 0) is `highSpeed->otherSpeedConfigurationAtHighSpeed` after a High reset (the full-speed configuration), and `highSpeed->otherSpeedConfigurationAtFullSpeed` otherwise (the high-speed configuration).
 
 Any other device has one speed: the qualifier and the other-speed configuration are stalled, as they always were, and the configuration is unchanged.
 
-`Speed()` is the speed of the last bus reset. It is Full before the first reset. A function reads it in `OnConfigured()` to choose its packet sizes (USB 2.0 section 5.8.3). `Start()` refuses `highSpeed` with `invalidParameter` when the set has no high-speed configuration, before it touches the adapter.
+`Speed()` is the speed of the last bus reset. It is Full before the first reset. A function reads it in `OnConfigured()` to choose its packet sizes (USB 2.0 section 5.8.3). `Start()` refuses `highSpeed` with `invalidParameter` when the set has no high-speed forms (`highSpeed` is nullptr), before it touches the adapter. A set whose forms have no `check`, or whose check returns false, is invalid (`IsDescriptorSetValid()`).
 
 Requests whose direction is wrong for the standard request are stalled. Requests to an interface or to an endpoint other than 0 are stalled unless the device is configured. A suspended device counts by the state it was in before the suspend.
 
