@@ -133,7 +133,8 @@ constexpr USBHighSpeedDescriptors SimHighSpeedForms = {
 	SimOtherSpeedAtFullSpeed,
 	SimOtherSpeedAtHighSpeed,
 	SimQualifier,
-	&USBCheckHighSpeedForms
+	&USBCheckHighSpeedForms,
+	&USBAnswerHighSpeedDescriptor
 };
 
 
@@ -256,6 +257,7 @@ void TestBuilderOtherSpeedAndQualifierBytes() {
 	SIM_EXPECT(SimHost::SameBytes(HsVendorUsb::HighSpeed.deviceQualifier, std::span<const uint8>(VendorQualifier)));
 	SIM_EXPECT(SimHost::SameBytes(HsVendorUsb::HighSpeed.configuration, std::span<const uint8>(VendorBytesHighSpeed)));
 	SIM_EXPECT(HsVendorUsb::HighSpeed.check == &USBCheckHighSpeedForms);
+	SIM_EXPECT(HsVendorUsb::HighSpeed.answer == &USBAnswerHighSpeedDescriptor);
 }
 
 

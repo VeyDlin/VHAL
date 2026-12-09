@@ -177,7 +177,8 @@ public:
 		OtherSpeedConfigurationAtFullSpeed,
 		OtherSpeedConfigurationAtHighSpeed,
 		DeviceQualifier,
-		USBBuiltParts<Make>.highSpeed ? &USBCheckHighSpeedForms : nullptr
+		USBBuiltParts<Make>.highSpeed ? &USBCheckHighSpeedForms : nullptr,
+		USBBuiltParts<Make>.highSpeed ? &USBAnswerHighSpeedDescriptor : nullptr
 	};
 	static constexpr const USBHighSpeedDescriptors* HighSpeedForms = USBBuiltParts<Make>.highSpeed ? &HighSpeed : nullptr;
 	static constexpr USBDescriptorSet Set = {

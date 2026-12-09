@@ -51,6 +51,10 @@ struct USBHighSpeedDescriptors {
 	// Validates the forms against the full-speed configuration of the set. The core calls it while the set is checked, and a set whose
 	// check is nullptr or returns false is invalid.
 	bool (*check)(const USBHighSpeedDescriptors& forms, std::span<const uint8> fullSpeedConfiguration) = nullptr;
+	// Answers the requests the forms own: the configuration (index 0) at high speed, the device qualifier, and the other-speed configuration
+	// (index 0). Returns an empty span for every other request, which the core then answers as it does for any device. Like check, it is
+	// named by the set, so only a set with forms links it.
+	std::span<const uint8> (*answer)(const USBHighSpeedDescriptors& forms, uint8 descriptorType, uint8 descriptorIndex, bool atHighSpeed) = nullptr;
 };
 
 

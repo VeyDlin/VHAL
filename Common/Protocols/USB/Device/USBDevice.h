@@ -715,26 +715,18 @@ private:
 			return;
 		}
 
-		// The high-speed forms are read only while highSpeedCapable, which Start() sets only for a set that has them.
-		if (descriptorType == static_cast<uint8>(USBDescriptorType::Configuration) && descriptorIndex == 0) {
-			AnswerIn(AtHighSpeed() ? descriptorSet.highSpeed->configuration : descriptorSet.configuration);
-			return;
-		}
-
-		if (descriptorType == static_cast<uint8>(USBDescriptorType::DeviceQualifier) && highSpeedCapable && !descriptorSet.highSpeed->deviceQualifier.empty()) {
-			AnswerIn(descriptorSet.highSpeed->deviceQualifier);
-			return;
-		}
-
-		// The other-speed configuration is the one of the speed the device is not running at. A port that is not high-speed capable has no second speed.
-		if (descriptorType == static_cast<uint8>(USBDescriptorType::OtherSpeedConfiguration) && descriptorIndex == 0 && highSpeedCapable) {
-			std::span<const uint8> otherSpeed = AtHighSpeed()
-				? descriptorSet.highSpeed->otherSpeedConfigurationAtHighSpeed
-				: descriptorSet.highSpeed->otherSpeedConfigurationAtFullSpeed;
-			if (!otherSpeed.empty()) {
-				AnswerIn(otherSpeed);
+		// The high-speed forms answer their own requests while the port is high-speed capable. An empty span leaves the request to the code below.
+		if (highSpeedCapable) {
+			std::span<const uint8> formAnswer = descriptorSet.highSpeed->answer(*descriptorSet.highSpeed, descriptorType, descriptorIndex, AtHighSpeed());
+			if (!formAnswer.empty()) {
+				AnswerIn(formAnswer);
 				return;
 			}
+		}
+
+		if (descriptorType == static_cast<uint8>(USBDescriptorType::Configuration) && descriptorIndex == 0) {
+			AnswerIn(descriptorSet.configuration);
+			return;
 		}
 
 		// Index 0 is the language list whatever the device descriptor says, so the serial number is never answered there.
@@ -1327,10 +1319,10 @@ private:
 			}
 		}
 
-		// A set with high-speed forms is valid only when its check exists and accepts them. The check is named by the set, so a
-		// full-speed set links none of it.
+		// A set with high-speed forms is valid only when its check and answer exist and the check accepts the forms. The set names both,
+		// so a full-speed set links neither.
 		if (set.highSpeed != nullptr) {
-			return set.highSpeed->check != nullptr && set.highSpeed->check(*set.highSpeed, set.configuration);
+			return set.highSpeed->check != nullptr && set.highSpeed->answer != nullptr && set.highSpeed->check(*set.highSpeed, set.configuration);
 		}
 
 		return true;

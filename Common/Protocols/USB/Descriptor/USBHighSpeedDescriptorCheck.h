@@ -92,3 +92,23 @@ inline bool USBCheckHighSpeedForms(const USBHighSpeedDescriptors& forms, std::sp
 	return forms.deviceQualifier.size() == USBDeviceQualifierBytes && forms.deviceQualifier[0] == USBDeviceQualifierBytes
 		&& forms.deviceQualifier[1] == static_cast<uint8>(USBDescriptorType::DeviceQualifier);
 }
+
+
+// The bytes that answer a request the high-speed forms own, or an empty span for any other request. The configuration at index 0 is
+// answered only at high speed: at full speed the core answers the full-speed configuration itself.
+inline std::span<const uint8> USBAnswerHighSpeedDescriptor(const USBHighSpeedDescriptors& forms, uint8 descriptorType, uint8 descriptorIndex, bool atHighSpeed) {
+	if (descriptorType == static_cast<uint8>(USBDescriptorType::Configuration) && descriptorIndex == 0 && atHighSpeed) {
+		return forms.configuration;
+	}
+
+	if (descriptorType == static_cast<uint8>(USBDescriptorType::DeviceQualifier)) {
+		return forms.deviceQualifier;
+	}
+
+	// The other-speed configuration is the one of the speed the device is not running at.
+	if (descriptorType == static_cast<uint8>(USBDescriptorType::OtherSpeedConfiguration) && descriptorIndex == 0) {
+		return atHighSpeed ? forms.otherSpeedConfigurationAtHighSpeed : forms.otherSpeedConfigurationAtFullSpeed;
+	}
+
+	return {};
+}
