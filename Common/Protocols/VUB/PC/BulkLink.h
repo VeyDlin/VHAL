@@ -49,6 +49,11 @@ namespace VUB::PC {
 // and closes the device without waiting: the transfers in flight are cancelled, and Poll releases the device once they have completed. Open
 // again to come back. The link is reliable.
 //
+// Every write ends with a short packet, so the device's OUT transfer of several packets completes at the end of each write. A write
+// that is a whole number of packets gets a zero-length packet after it: on Windows the SHORT_PACKET_TERMINATE policy of the OUT pipe
+// is set after WinUsb_Initialize (a failure fails the open), and on Linux LIBUSB_TRANSFER_ADD_ZERO_PACKET is set on each OUT transfer
+// (libusb supports it on Linux only). A write that is not a whole number of packets ends with its short packet either way.
+//
 // Close waits up to 200 ms for the transfers in flight; one still in flight after that is released by Poll. The destructor waits until
 // every transfer has completed. Open returns busy while an earlier release is still waiting for its transfers.
 class BulkLink {
@@ -256,6 +261,15 @@ public:
 
 		if (!WinUsb_Initialize(device, &usb)) {
 			usb = nullptr;
+			Shut(ReleaseWait::None);
+			return ResultStatus::ioError;
+		}
+
+		// Every write ends with a short packet: a write that is a whole number of packets is closed by a zero-length packet, so the
+		// device's OUT transfer of several packets completes with it. The policy value is ValueLength bytes at Value (winusb.h).
+		UCHAR shortPacketTerminate = TRUE;
+		if (!WinUsb_SetPipePolicy(usb, outPipe, SHORT_PACKET_TERMINATE, sizeof(shortPacketTerminate), &shortPacketTerminate)) {
+			// usb is valid here, so Shut frees it with the device, as it frees the events below.
 			Shut(ReleaseWait::None);
 			return ResultStatus::ioError;
 		}
@@ -978,6 +992,9 @@ private:
 	bool StartWrite(std::size_t slot, std::size_t count) {
 		AsyncTransfer& async = writeAsync[slot];
 		libusb_fill_bulk_transfer(async.transfer, handle, outPipe, writeBuffers.data() + slot * writeBytes, static_cast<int>(count), &OnTransferDone, &async, 0);
+		// A write of a whole number of packets is closed by a zero-length packet, as the Windows path's short-packet policy does. The fill
+		// helper leaves flags alone, so the flag is set here. libusb supports it on Linux only, the only platform this branch builds for.
+		async.transfer->flags = static_cast<uint8_t>(LIBUSB_TRANSFER_ADD_ZERO_PACKET);
 		async.inFlight = true;
 		async.arrived = false;
 		if (libusb_submit_transfer(async.transfer) != 0) {

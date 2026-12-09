@@ -1,7 +1,8 @@
 # VUB::PC::BulkLink
 
 A vendor bulk interface of a USB device as a reliable byte stream. The device side is `VendorBulkFunction` in buffered mode: two rings, and
-each OUT transfer carries one packet, but the transfer boundaries are not kept, so the link is a stream with a framing above it.
+its OUT transfer is one packet by default, or `OutPacketsPerTransfer` packets. The transfer boundaries are not kept, so the link is a stream
+with a framing above it. The link ends every write with a short packet (see Transfers), which completes a multi-packet OUT transfer.
 Header: `Common/Protocols/VUB/PC/BulkLink.h`. Namespace `VUB::PC`. See the [PC page](README) for the chain and the reopening rules.
 
 ## Traits
@@ -29,8 +30,10 @@ satisfies `VUB::StreamLink`, `VUB::PollingLink` and `VUB::ReportingLink`.
    the fixed part of the detail structure (`DetailSizeUsable`); otherwise the interface is skipped.
 2. The serial is read from the parent of the interface's device node: `CM_Get_Parent`, then `CM_Get_Device_IDW`, and the text after the last
    backslash. An empty serial in the settings matches any device.
-3. `CreateFileW` opens the path with `FILE_FLAG_OVERLAPPED`, and `WinUsb_Initialize` gives the interface handle. The two events are made with
-   `CreateEventW`; when one fails, `Open` frees the device and the events and returns `ioError`.
+3. `CreateFileW` opens the path with `FILE_FLAG_OVERLAPPED`, and `WinUsb_Initialize` gives the interface handle. Then
+   `WinUsb_SetPipePolicy` sets `SHORT_PACKET_TERMINATE` to TRUE on the OUT pipe, so a write that is a whole number of packets is ended by a
+   zero-length packet. A failure of that call fails the open: `Open` frees the device and returns `ioError`, as it does when the events fail.
+   The two events are made with `CreateEventW`; when one fails, `Open` frees the device and the events and returns `ioError`.
 4. Four overlapped `WinUsb_ReadPipe` of 16384 bytes are always pending, each into its own part of the link's read buffers. `Poll` takes the
    head read, the oldest, with `WinUsb_GetOverlappedResult`, and feeds its bytes to the receiver while the receiver has room. WinUSB
    completes the reads of a pipe in the order they were submitted, so the head is the only read that `Poll` checks. A read whose bytes are
@@ -45,8 +48,9 @@ satisfies `VUB::StreamLink`, `VUB::PollingLink` and `VUB::ReportingLink`.
    when a serial is given.
 2. `libusb_open` and `libusb_claim_interface` for the interface number.
 3. Asynchronous bulk transfers with the link's buffers, in the same ring as Windows: four IN transfers of 16384 bytes are always in flight,
-   and up to two OUT transfers of 16384 bytes, from a filling buffer. Each transfer's callback leaves its result for `Poll` or `Write` to
-   take, in ring order. `Poll` and `Write` run `libusb_handle_events_timeout_completed` with a zero timeout, so they never wait. A failed
+   and up to two OUT transfers of 16384 bytes, from a filling buffer. Each OUT transfer carries `LIBUSB_TRANSFER_ADD_ZERO_PACKET`, so a write
+   that is a whole number of packets is ended by a zero-length packet (libusb supports this flag on Linux only, and this branch is Linux
+   only). Each transfer's callback leaves its result for `Poll` or `Write` to take, in ring order. `Poll` and `Write` run `libusb_handle_events_timeout_completed` with a zero timeout, so they never wait. A failed
    transfer reports down and cancels the transfers in flight; `Poll` frees the transfers, releases the interface and closes the handle once
    the cancelled transfers have completed.
 
@@ -54,6 +58,10 @@ satisfies `VUB::StreamLink`, `VUB::PollingLink` and `VUB::ReportingLink`.
 
 - Reads: four of 16384 bytes, always in flight. A read ends at a short packet or a zero-length packet, which the device sends at the end
   of a run, so a read may be shorter than 16384 bytes. No timeout is set per read.
+- Every write ends with a short packet: Windows sets `SHORT_PACKET_TERMINATE` on the OUT pipe, Linux sets `LIBUSB_TRANSFER_ADD_ZERO_PACKET`
+  on each OUT transfer. A write whose length is not a whole number of packets already ends with its short packet. A write that is a whole
+  number of packets gets a zero-length packet after it, which the device needs when its OUT transfer is several packets long
+  (`VendorBulkFunction`'s fourth template parameter). The device's default one-packet OUT transfer does not need it.
 - Writes: up to two of 16384 bytes in flight, from a ring of three buffers: two in flight and one filling buffer. `Write` copies as much
   as fits into the filling buffer, so several frames can share one transfer. The filling buffer is submitted at once when a transfer slot
   is free; otherwise `Poll` or the next `Write` submits it after a slot frees. `Write` returns zero only when nothing fits.
