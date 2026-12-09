@@ -84,12 +84,18 @@ inline std::deque<uint8> simSpiRxQueue;
 inline uint8 simSpiRxData = 0;
 inline uint32 simPrimask = 0;
 
+// Stuck flags: a set knob holds the flag clear, as a periphery that never sets it does. The timeout tests set them.
+inline bool simSpiRxneStuck = false;
+inline bool simSpiTxeStuck = false;
+
 
 inline void SimSpiResetModel() {
 	simSpiWritten.clear();
 	simSpiRxQueue.clear();
 	simSpiRxData = 0;
 	simPrimask = 0;
+	simSpiRxneStuck = false;
+	simSpiTxeStuck = false;
 }
 
 
@@ -156,9 +162,9 @@ inline uint32 LL_SPI_IsActiveFlag_CRCERR(SPI_TypeDef *spi) { SimStepTick(); retu
 inline uint32 LL_SPI_IsActiveFlag_FRE(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_FRE) != 0; }
 inline uint32 LL_SPI_IsActiveFlag_MODF(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_MODF) != 0; }
 inline uint32 LL_SPI_IsActiveFlag_OVR(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_OVR) != 0; }
-inline uint32 LL_SPI_IsActiveFlag_RXNE(SPI_TypeDef *spi) { SimStepTick(); return (spi->SR & SPI_SR_RXNE) != 0; }
-// The transmitter is always empty in the model: each write is accepted at once.
-inline uint32 LL_SPI_IsActiveFlag_TXE(SPI_TypeDef *) { SimStepTick(); return 1; }
+inline uint32 LL_SPI_IsActiveFlag_RXNE(SPI_TypeDef *spi) { SimStepTick(); return !simSpiRxneStuck && (spi->SR & SPI_SR_RXNE) != 0; }
+// The transmitter is always empty in the model unless it is stuck: each write is accepted at once.
+inline uint32 LL_SPI_IsActiveFlag_TXE(SPI_TypeDef *) { SimStepTick(); return !simSpiTxeStuck; }
 
 // The real LL_SPI_Init accepts only a disabled instance; an enabled one returns ERROR without changing the configuration.
 inline ErrorStatus LL_SPI_Init(SPI_TypeDef *spi, LL_SPI_InitTypeDef *) {
