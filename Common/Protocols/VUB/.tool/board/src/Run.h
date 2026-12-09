@@ -25,6 +25,8 @@ namespace VubBoard {
 	struct Options {
 		std::string link;
 		std::string port;
+		// The demo the bulk link talks to: g431 (DemoVub in .demo/STM32G4, the default) or f411 (DemoVubPsram in .demo/STM32F4).
+		std::string target = "g431";
 		std::size_t count = 200;
 		uint32 seed = 0;
 		bool seedGiven = false;

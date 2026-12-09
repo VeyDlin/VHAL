@@ -2,7 +2,7 @@
 #include <cstdint>
 
 
-// The identities of the demos on the STM32G431 board (.demo/STM32G4), shared with the PC tools that drive them. Both sides include this
+// The identities of the demos on the STM32G431 (.demo/STM32G4) and the STM32F411 (.demo/STM32F4), shared with the PC tools that drive them. Both sides include this
 // header, so it uses only <cstdint> and builds for the MCU and for the PC.
 //
 // The IDs are pid.codes test values (VID 0x1209, PIDs 0x0001 to 0x0010 are test PIDs). They are for these tools only: never ship a
@@ -70,6 +70,17 @@ struct DemoProducts {
 	static constexpr std::uint8_t VubVendorBulkInAddress = 0x84;
 	static constexpr std::uint8_t VubVendorBulkOutAddress = 0x05;
 	static constexpr std::uint16_t VubHidUsagePage = 0xFF00;
+
+	// The VUB demo on the STM32F411 (DemoVubPsram in .demo/STM32F4): the CDC-ACM console of the same numbers and a vendor bulk interface,
+	// without HID. The F411 has three endpoint numbers beside endpoint 0, so the bulk endpoints reuse numbers the CDC endpoints use in
+	// the other direction: IN 0x83 beside the CDC IN 0x82, and OUT 0x02 beside the CDC OUT 0x03. Its own product ID and interface GUID
+	// keep Windows from mixing its descriptors with the STM32G431 demo's. VubPsramF411Descriptors.h asserts these values.
+	static constexpr std::uint16_t VubPsramF411ProductId = 0x0009;
+	static constexpr std::uint8_t VubPsramF411VendorBulkInterface = 2;
+	static constexpr std::uint8_t VubPsramF411VendorBulkInAddress = 0x83;
+	static constexpr std::uint8_t VubPsramF411VendorBulkOutAddress = 0x02;
+	static constexpr std::uint8_t VubPsramF411MsOs20VendorCode = 0x24;
+	static constexpr const char* VubPsramF411InterfaceGuid = "{6A08C766-B72A-4904-A92B-92E9400AA574}";
 
 
 	// The network demo (DemoUSBNetwork): a CDC-NCM Ethernet link with a minimal IPv4 responder (ARP, ICMP echo and DHCP). The board

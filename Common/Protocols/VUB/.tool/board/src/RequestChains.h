@@ -70,4 +70,25 @@ namespace VubBoard {
 			.OnReceive<&OnRequestPayload>()
 			.Clock<&ClockUs>();
 	}>;
+
+
+	// The chain of the vendor bulk interface: a two-byte length prefix. The F411 demo (VubPsramF411) runs its transfers over it.
+	using BulkRequestsChain = VUB::Stack<+[] {
+		return VUB::Builder()
+			.Layer<VUB::Requests<Actuator::ActuatorCommands, RequestsCheck::PcHandlers>>()
+				.Open(8)
+				.Ping(RequestsCheck::PingPadding)
+				.BuiltInTimeoutMs(RequestsCheck::PingTimeoutMs)
+				.Counted()
+				.Transfers(1)
+				.TransferCrc()
+				.AskRanges(3)
+				.PartBytes(Actuator::TransferPartBytes)
+			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Framing<VUB::LengthPrefix<2>>()
+			.Link<BulkLinkType>()
+			.MaxPayload(32)
+			.OnReceive<&OnRequestPayload>()
+			.Clock<&ClockUs>();
+	}>;
 }

@@ -73,8 +73,9 @@ The `hid` run opens the board's HID device on the PC. Run it only after the owne
 | `--inflight N` | 4 | payloads sent and not yet echoed at once, 1 to 4; with `--requests`, requests open at once, 1 to 8; a larger limit is refused, see Pacing |
 | `--timeout S` | 120 | seconds to wait for every echo and every outcome (every final with `--requests`), 1 to 86400 (one day) |
 | `--requests` | off | the requests check of the next section instead of the echo check; only `uart` and `cdc` have it |
-| `--download N` | off | the transfer of the next section: the device serves N bytes of its pattern and the PC checks them; 1 to 16777216 (16 MiB); only `uart` and `cdc` have it, and it cannot be combined with `--requests` |
-| `--upload N` | off | the transfer of the next section in the other direction: the PC sends N bytes of the pattern and the device checks them; 1 to 16777216; the same links and the same refusal as `--download` |
+| `--download N` | off | the transfer of the next section: the device serves N bytes of its pattern and the PC checks them; 1 to 16777216 (16 MiB); `uart`, `cdc` and `bulk` (with `--target f411`) have it, and it cannot be combined with `--requests` |
+| `--upload N` | off | the transfer of the next section in the other direction: the PC sends N bytes of the pattern, which the device checks (`g431`) or writes into its PSRAM (`f411`); 1 to 16777216; the same links and the same refusal as `--download` |
+| `--target g431\|f411` | `g431` | the demo the `bulk` link talks to: `g431` is DemoVub in `.demo/STM32G4`, `f411` is DemoVubPsram in `.demo/STM32F4`. Only with `--link bulk`; the transfers on `bulk` need `f411` |
 
 Every number is decimal digits only. A sign, a space, other text or a value outside the range is a usage error: the program prints the
 usage and exits with 2, before it opens any port or device.
@@ -280,6 +281,11 @@ and checks each byte against the pattern. `--upload N` runs the other direction:
 `VHAL_VUB_MODE=Requests` (the same image as the requests check), and both stacks of the demo carry one transfer at a time, with a part
 size of 24 bytes and three ranges in each ask.
 
+The F411 demo (`--link bulk --target f411`, VubPsramF411) has the same transfers over its vendor bulk interface, with a PSRAM behind them.
+Its `--upload N` writes the N bytes into the PSRAM from offset 0 and does not check them, and its `--download N` reads the PSRAM back and
+the PC checks it against the pattern. So the round trip is an upload of N bytes followed by a download of N bytes: the download is the
+check of both.
+
 Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
 PC retries it; a size its source or sink refuses is answered `refused`. The summary has one line:
 
@@ -290,7 +296,7 @@ vubcheck link=<link> transfer=<download|upload> bytes=<n> seconds=<s> rate=<B/s>
 `final` is the layer's result of the transfer's final and `status` the status the device's final carried; `mismatched` counts the bytes that
 did not match the pattern. A pass needs exactly one final, its result ok with status `done` (1), a sink that accepted the transfer, and no mismatched byte. Exit codes are the
 same as the requests check. The sizes are a usage error outside 1 to 16777216, and `--download` or `--upload` with `--requests`, or on
-`bulk` or `hid`, is refused before a port opens.
+`hid`, or `bulk` without `--target f411`, is refused before a port opens.
 
 ## Results
 
