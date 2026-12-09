@@ -825,12 +825,14 @@ protected:
 	}
 
 
-	// The enumeration is done (ENUMDNE). The speed field of DSTS gives the speed the core runs at: 0 is high speed and 1 is full speed on the
-	// HS PHY, and the port reports that speed with the bus reset event. Another value is an error of the port, as on the F4 core, and no event
-	// is raised for it.
+	// The enumeration is done (ENUMDNE). The speed field of DSTS gives the speed the core runs at, and the port reports that speed with the
+	// bus reset event. 1 is full speed on the HS PHY, which a port with highSpeed set can still enumerate at on a full-speed host or hub. 0 is
+	// high speed, which only a port with highSpeed set can see. Another value, or 0 without highSpeed, is an error of the port (as on the
+	// F4 core), and no event is raised for it.
 	void EnumerationDone() {
 		const uint32 speed = (ReadReg(USBDwc2ESPRegister::Dsts) >> USBDwc2ESPBit::DstsEnumspdShift) & USBDwc2ESPBit::DstsEnumspdMask;
-		if (speed == USBDwc2ESPBit::DstsEnumspdHighSpeed) {
+		// High speed is reported only when the parameters ask for it: without highSpeed the DSPD field is 1, so an ENUMSPD 0 is an error.
+		if (speed == USBDwc2ESPBit::DstsEnumspdHighSpeed && parameters.highSpeed) {
 			enumeratedSpeed = USBSpeed::High;
 		}
 		else if (speed == USBDwc2ESPBit::DstsEnumspdFullSpeed) {
