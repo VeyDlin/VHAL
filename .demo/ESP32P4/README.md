@@ -5,8 +5,14 @@ the bytes the PC sends into the card from byte 0. `Download` reads the same rang
 bytes of it are overwritten by an upload of N bytes.
 
 The demo is a sibling of `.demo/STM32F4` (`VubPsramF411`, the same transfers over a PSRAM) and uses the same VUB stack, with the
-requests layer directly over a two-byte length prefix, with no delivery layer. The parts are 2048 bytes (payloads of 2056), so the card
-reads whole sectors, and the vendor function has 4 KB rings, as the F411 demo has.
+requests layer directly over a two-byte length prefix, with no delivery layer. The parts are 2048 bytes (payloads of 2056), and the vendor
+function has 4 KB rings, as the F411 demo has.
+
+The card is not read or written one part at a time. A download's source is a `VUB::ReadAheadSource` over the card, and a file `get` reads
+through one too; an upload's sink is a `VUB::WriteBehindSink` over the card. Each one stages the parts in a 64 KB buffer of internal memory,
+aligned to the 64-byte cache line (`TransferStageBytes`, `CacheLineBytes` in `Application/DemoVubSd/DemoVubSd.cpp`). The SDMMC adapter
+moves a buffer that is DMA-capable and aligned without its one-block bounce buffer, so the card sees one read or write of up to 64 KB where
+the parts were 2 KB. The layer runs one read and one write at a time, so there are two buffers, `readStage` and `writeStage`.
 
 Reference: `.demo/ESP32/` for the project layout, and `.demo/STM32F4/Application/DemoVubPsram/` for the transfers.
 
@@ -56,7 +62,7 @@ The board has no USB-UART bridge, so the FS Type-C is the only console and the o
 |------|-------|
 | Slot | slot 0, 4-bit |
 | Pins | the slot's IOMUX pins: CLK 43, CMD 44, D0 39, D1 40, D2 41, D3 42 |
-| Clock | 20 MHz |
+| Clock | 40 MHz (`CardFrequencyKhz` in `Storage/SdStorage.cpp`) |
 | Supply | on-chip LDO channel 4, at 3300 mV, through ESP-IDF's `sd_pwr_ctrl_new_on_chip_ldo()` |
 
 Before the card is probed, its supply is switched off for one second (`CardPowerOffMs` in `Storage/SdStorage.cpp`). On the board this
