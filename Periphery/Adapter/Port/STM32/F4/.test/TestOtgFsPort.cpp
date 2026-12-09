@@ -924,6 +924,32 @@ void TestBulkOutArmsOnePacketPerBufferPacket() {
 }
 
 
+// A one-packet OUT transfer takes every length from 1 to 64 whole, and its buffer holds the bytes the host sent. The receive FIFO is read
+// by 32-bit words, so the lengths that are not a multiple of 4 end on a partial word, and the bytes past the length must not reach the buffer.
+void TestBulkOutPacketsOfEveryLength() {
+	SimOtgFsController& sim = SimOtgFsController::Current();
+	for (uint32 length = 1; length <= 64; length++) {
+		SimOtgFsAdapter adapter;
+		StartDevice(adapter, sim);
+		OpenEndpointOf(adapter, OutAddress(1), USBEndpointType::Bulk, 64);
+		std::array<uint8, 64> buffer = {};
+		EXPECT(adapter.StartOutTransfer(OutAddress(1), buffer) == ResultStatus::ok);
+		const std::vector<uint8> packet = PatternOf(length);
+		EXPECT(sim.HostOut(1, packet) == SimOtgHandshake::Ack);
+		ServeInterrupts(adapter);
+		EXPECT(events.size() == 1 && events[0].kind == 1 && events[0].address == 1 && events[0].value == length);
+		for (uint32 index = 0; index < length; index++) {
+			EXPECT(buffer[index] == packet[index]);
+		}
+		for (uint32 index = length; index < buffer.size(); index++) {
+			EXPECT(buffer[index] == 0);
+		}
+		EXPECT_EQ(errorCount, 0);
+		EXPECT_EQ(sim.errorCount, 0);
+	}
+}
+
+
 void TestBulkOutOverflowOfANonMultipleBuffer() {
 	SimOtgFsController& sim = SimOtgFsController::Current();
 	SimOtgFsAdapter adapter;
@@ -1647,6 +1673,7 @@ int main() {
 	RunCase(TestFourthBackToBackSetupIsB2bstup, "TestFourthBackToBackSetupIsB2bstup");
 	RunCase(TestEp0StallAbandonsTheTransfer, "TestEp0StallAbandonsTheTransfer");
 	RunCase(TestBulkOutArmsOnePacketPerBufferPacket, "TestBulkOutArmsOnePacketPerBufferPacket");
+	RunCase(TestBulkOutPacketsOfEveryLength, "TestBulkOutPacketsOfEveryLength");
 	RunCase(TestBulkOutOverflowOfANonMultipleBuffer, "TestBulkOutOverflowOfANonMultipleBuffer");
 	RunCase(TestBulkOutEmptyBufferAcceptsOnlyAZeroLengthPacket, "TestBulkOutEmptyBufferAcceptsOnlyAZeroLengthPacket");
 	RunCase(TestBulkInTransferLargerThanTheFifoIsFedFromTxfe, "TestBulkInTransferLargerThanTheFifoIsFedFromTxfe");

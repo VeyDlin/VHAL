@@ -2,7 +2,9 @@
 #include <Adapter/USBDeviceAdapter.h>
 #include <Adapter/Port/STM32/Common/PortBlockSearch.h>
 #include <System/System.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Time/Ticks.h>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -1351,10 +1353,21 @@ private:
 
 
 	// Reads the bytes of the current receive FIFO entry.
+	// The FIFO is read by 32-bit words. A whole word is stored as it is, which puts its first byte first on a little-endian core (the
+	// F4 is one); the last word of a length that is not a multiple of 4 gives its bytes one by one, and the bytes past the length stay
+	// unwritten.
 	void ReadRxBytes(std::span<uint8> bytes) {
-		for (std::size_t offset = 0; offset < bytes.size(); offset += 4) {
+		static_assert(std::endian::native == std::endian::little, "The FIFO words are stored whole, so the core must be little-endian");
+
+		std::size_t offset = 0;
+		for (; bytes.size() - offset >= 4; offset += 4) {
 			const uint32 word = Family::ReadFifo(base + USBDwc2Register::FifoBase);
-			for (std::size_t i = 0; i < 4 && offset + i < bytes.size(); i++) {
+			__builtin_memcpy(bytes.data() + offset, &word, 4);
+		}
+
+		if (offset < bytes.size()) {
+			const uint32 word = Family::ReadFifo(base + USBDwc2Register::FifoBase);
+			for (std::size_t i = 0; offset + i < bytes.size(); i++) {
 				bytes[offset + i] = static_cast<uint8>(word >> (8 * i));
 			}
 		}
@@ -1370,7 +1383,8 @@ private:
 			const uint32 count = (status >> USBDwc2Bit::GrxstspBcntShift) & USBDwc2Bit::GrxstspBcntMask;
 			const uint32 pktsts = (status >> USBDwc2Bit::GrxstspPktstsShift) & USBDwc2Bit::GrxstspPktstsMask;
 			if (pktsts == USBDwc2Bit::PktstsOutData) {
-				uint8 packet[ControlMaxPacketSize] = {};
+				// Not zeroed: ReadRxBytes writes the length, and OutPacket reads that length only.
+				uint8 packet[ControlMaxPacketSize];
 				const uint32 length = count < sizeof(packet) ? count : static_cast<uint32>(sizeof(packet));
 				ReadRxBytes(std::span<uint8>(packet, length));
 				OutPacket(number, std::span<const uint8>(packet, length));
@@ -1401,10 +1415,7 @@ private:
 			return;
 		}
 
-		for (std::size_t i = 0; i < bytes.size(); i++) {
-			state.outBuffer[state.stored + i] = bytes[i];
-		}
-
+		CopyBytes(state.outBuffer.data() + state.stored, bytes.data(), bytes.size());
 		state.stored += static_cast<uint32>(bytes.size());
 	}
 
