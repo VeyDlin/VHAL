@@ -2,6 +2,7 @@
 #include <Drivers/Bus/FlashBus/IFlashBus.h>
 #include <Utilities/Result/Result.h>
 #include <array>
+#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <span>
@@ -87,8 +88,9 @@ public:
 			return status;
 		}
 
-		return WithClock(transaction, [this, &transaction, data]() -> ResultStatus {
-			std::array<uint8, maxHeaderBytes> header{};
+		return WithClock(transaction, [this, &transaction, &data]() -> ResultStatus {
+			// Not value-initialized: BuildHeader writes the first count bytes, and only those are sent.
+			std::array<uint8, maxHeaderBytes> header;
 			uint32 count = BuildHeader(transaction, header);
 
 			adapter.Continuous(true);
@@ -109,8 +111,9 @@ private:
 			return status;
 		}
 
-		return WithClock(transaction, [this, &transaction, data]() -> ResultStatus {
-			std::array<uint8, maxHeaderBytes> header{};
+		return WithClock(transaction, [this, &transaction, &data]() -> ResultStatus {
+			// Not value-initialized: BuildHeader writes the first count bytes, and only those are sent.
+			std::array<uint8, maxHeaderBytes> header;
 			uint32 count = BuildHeader(transaction, header);
 
 			adapter.Continuous(true);
@@ -127,7 +130,7 @@ private:
 	// Runs one chip-select window at the transaction's clock. The bus clock is set to the limit before the window and restored after
 	// it, whatever the window returns. Without a limit the window runs at the bus clock.
 	template<typename Window>
-	ResultStatus WithClock(const FlashTransaction& transaction, Window window) {
+	ResultStatus WithClock(const FlashTransaction& transaction, const Window& window) {
 		if (transaction.maxClockHz == 0) {
 			return window();
 		}
@@ -251,6 +254,9 @@ private:
 		for (uint32 index = 0; index < dummyBytes; index++) {
 			header[count] = 0xFF;
 			count++;
+
+			// A compiler fence only: without it the compiler turns this fill into a memset call, which costs more than the bytes it writes.
+			std::atomic_signal_fence(std::memory_order_seq_cst);
 		}
 
 		return count;

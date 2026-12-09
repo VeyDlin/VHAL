@@ -36,6 +36,15 @@ private:
 
 
 
+	// The timeout of one blocking transfer. Its tick is read by the first wait that finds its flag clear, so a transfer whose flags are
+	// set at once reads no tick.
+	struct BlockingTimeout {
+		uint32 tickStart = 0;
+		bool started = false;
+	};
+
+
+
 public:
 	SPIAdapterF4() { }
 
@@ -246,7 +255,7 @@ protected:
 		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = buffer;
 		txDataCounter = 0;
-		uint32 tickStart = System::GetTick32();
+		BlockingTimeout blocking;
 
 
 		// SPI is already enabled during initialization
@@ -259,12 +268,10 @@ protected:
 
 
 		for (; txDataCounter < txDataNeed; txDataCounter++) {
-			while(!LL_SPI_IsActiveFlag_TXE(spiHandle)) {
-				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
-					// Keep SPI enabled even on timeout
-					txState = ResultStatus::ready;
-					return ResultStatus::timeout;
-				}
+			if (!WaitFor([this]() -> bool { return LL_SPI_IsActiveFlag_TXE(spiHandle); }, blocking)) {
+				// Keep SPI enabled even on timeout
+				txState = ResultStatus::ready;
+				return ResultStatus::timeout;
 			}
 
 			LL_SPI_TransmitData8(spiHandle, *txDataPointer++);
@@ -273,12 +280,10 @@ protected:
 
 		// The last byte is still in the shift register when the loop ends. Wait for the bus to go idle, then discard the byte the
 		// write phase received, so a following read starts with its own first byte and the chip select rises after the last clock.
-		while (LL_SPI_IsActiveFlag_BSY(spiHandle)) {
-			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
-				// Keep SPI enabled even on timeout
-				txState = ResultStatus::ready;
-				return ResultStatus::timeout;
-			}
+		if (!WaitFor([this]() -> bool { return !LL_SPI_IsActiveFlag_BSY(spiHandle); }, blocking)) {
+			// Keep SPI enabled even on timeout
+			txState = ResultStatus::ready;
+			return ResultStatus::timeout;
 		}
 
 		if (parameters.direction == Direction::TxRx) {
@@ -306,31 +311,30 @@ protected:
 		rxState = ResultStatus::busy;
 		rxDataNeed = static_cast<uint16>(size);
 		rxDataPointer = buffer;
-		uint32 tickStart = System::GetTick32();
+		BlockingTimeout blocking;
 
 
 		// SPI is already enabled during initialization
 
 
 		for (rxDataCounter = 0; rxDataCounter < rxDataNeed; rxDataCounter++) {
-			// A master receives only while it clocks the bus, so each byte is sent as 0xFF before its reply is read.
+			// A master receives only while it clocks the bus, so each byte is sent as 0xFF before its reply is read. Exactly one byte is in
+			// flight: the next 0xFF goes out only after the reply to the last one has been read. With a second byte in flight, a preemption
+			// longer than one byte time (167 ns at 48 MHz) would overrun the receive register and lose a byte. The transmit register is empty
+			// once the reply to the previous 0xFF has arrived, so only the first byte waits for TXE.
 			if (parameters.mode == Mode::Master) {
-				while(!LL_SPI_IsActiveFlag_TXE(spiHandle)) {
-					if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
-						rxState = ResultStatus::ready;
-						return ResultStatus::timeout;
-					}
+				if (rxDataCounter == 0 && !WaitFor([this]() -> bool { return LL_SPI_IsActiveFlag_TXE(spiHandle); }, blocking)) {
+					rxState = ResultStatus::ready;
+					return ResultStatus::timeout;
 				}
 
 				LL_SPI_TransmitData8(spiHandle, 0xFF);
 			}
 
-			while(!LL_SPI_IsActiveFlag_RXNE(spiHandle)) {
-				if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
-					// Keep SPI enabled even on timeout
-					rxState = ResultStatus::ready;
-					return ResultStatus::timeout;
-				}
+			if (!WaitFor([this]() -> bool { return LL_SPI_IsActiveFlag_RXNE(spiHandle); }, blocking)) {
+				// Keep SPI enabled even on timeout
+				rxState = ResultStatus::ready;
+				return ResultStatus::timeout;
 			}
 
 			lastRxData = LL_SPI_ReceiveData8(spiHandle);
@@ -339,12 +343,10 @@ protected:
 
 
 		// The last byte may still be on the wire; wait for the bus to go idle before the caller raises the chip select.
-		while (LL_SPI_IsActiveFlag_BSY(spiHandle)) {
-			if (Ticks::Exceeded(System::GetTick32(), tickStart, timeout)) {
-				// Keep SPI enabled even on timeout
-				rxState = ResultStatus::ready;
-				return ResultStatus::timeout;
-			}
+		if (!WaitFor([this]() -> bool { return !LL_SPI_IsActiveFlag_BSY(spiHandle); }, blocking)) {
+			// Keep SPI enabled even on timeout
+			rxState = ResultStatus::ready;
+			return ResultStatus::timeout;
 		}
 
 		// Keep SPI enabled between transfers
@@ -521,6 +523,31 @@ protected:
 
 
 private:
+	// Waits until the condition holds, or until the timeout of the transfer runs out. The first check runs without a tick read; the tick
+	// is read only when it finds the condition false. blocking is shared by the waits of one transfer, so they all count from the same
+	// tick. Returns false on timeout.
+	template<typename Condition>
+	inline bool WaitFor(Condition condition, BlockingTimeout& blocking) {
+		if (condition()) {
+			return true;
+		}
+
+		if (!blocking.started) {
+			blocking.tickStart = System::GetTick32();
+			blocking.started = true;
+		}
+
+		while (!condition()) {
+			if (Ticks::Exceeded(System::GetTick32(), blocking.tickStart, timeout)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+
+
 	// Reads and clears the error flags. Each flag is reported when its error interrupt is enabled. The flags are cleared
 	// either way, so a flag left set cannot block the receive handler.
 	inline void ErrorInterrupt() {
