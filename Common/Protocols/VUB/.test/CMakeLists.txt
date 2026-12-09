@@ -157,6 +157,7 @@ set(vubPlainTests
   TestVubDirectorySource.cpp
   TestVubFileDownload.cpp
   TestVubFileSystemSource.cpp
+  TestVubFileService.cpp
   TestVubDownload.cpp
   TestVubDownloadChain.cpp
   TestVubDownloadReceive.cpp
