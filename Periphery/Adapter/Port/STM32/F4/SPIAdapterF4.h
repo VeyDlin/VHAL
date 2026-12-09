@@ -64,6 +64,9 @@ private:
 
 	// The polls a DMA wait may take, computed at arm time so the window does not read the core clock. Set by ArmWriteRead.
 	uint32 dmaPollBudget = 0;
+
+	// The chip select of the window, driven by WriteReadWindow: low right before the requests are enabled, high right after BSY.
+	GPIOAdapter<GPIO_TypeDef> *windowChipSelect = nullptr;
 #endif
 
 
@@ -243,6 +246,27 @@ public:
 		windowArmed = true;
 		dmaPollBudget = PollBudget();
 		return ResultStatus::ok;
+	}
+
+
+
+	// The pin that the window drives as its chip select. The bus does not drive it on the window path.
+	void SetWindowChipSelect(GPIOAdapter<GPIO_TypeDef> *pin) {
+		windowChipSelect = pin;
+	}
+
+
+	// Runs an armed window with its chip select: low right before the requests are enabled, high right after BSY, on every path. Without a
+	// pin the window is notSupported and no byte moves.
+	ResultStatus WriteReadWindow(uint8 *transmitBuffer, uint8 *receiveBuffer, uint32 size) {
+		if (windowChipSelect == nullptr) {
+			return ResultStatus::notSupported;
+		}
+
+		windowChipSelect->SetState(false);
+		ResultStatus status = WriteReadDma(transmitBuffer, receiveBuffer, size);
+		windowChipSelect->SetState(true);
+		return status;
 	}
 
 
