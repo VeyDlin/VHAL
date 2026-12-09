@@ -58,6 +58,10 @@
 	#include <Adapter/Port/ESP32/Common/LDOAdapterESP.h>
 #endif
 
+#ifdef VHAL_ESP32_SDMMC
+	#include <Adapter/Port/ESP32/Common/SDMMCAdapterESP.h>
+#endif
+
 #ifdef VHAL_ESP32_WIFI
 	#include <Adapter/Port/ESP32/Common/WiFiAdapterESP.h>
 #endif
