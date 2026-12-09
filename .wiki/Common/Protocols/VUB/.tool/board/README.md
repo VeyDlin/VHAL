@@ -401,6 +401,37 @@ The F411 runs at 4 MB were made with the default 256-part window, the others wit
 - **F411 upload.** About 415000 to 435000 B/s with either sink, RAM or PSRAM, so the device's receive path sets it.
 - **P4 upload.** It follows the card's writes.
 
+### After the stages, the receive ring and multi-packet OUT
+
+Measured on 2026-12-09 on the same boards, with these changes:
+- **The P4 demo stages transfers.** It reads ahead and writes behind through 64 KB stages, and runs the card at 40 MHz.
+- **Both demos take more per OUT transfer and per Process.** Their bulk chains take a receive ring of two frames (`Actuator::BulkReceiveRingBytes`), and their vendor functions take 16-packet OUT transfers.
+- **The PC link ends every write with a short packet.**
+- **The F411 copies bytes faster.** It copies by words and ring runs, and the PSRAM window path has no per-byte work.
+- **The FAT module reads whole sectors as runs.** Whole sectors go straight to the caller in one device read per contiguous run.
+
+Rates in Mbit/s are the B/s rate times 8 / 1e6. Each line is one run, with 0 dropped frames and final 0.
+
+| Board | Run | Bytes | Seconds | Rate | Mbit/s | Result |
+|---|---|---:|---:|---:|---:|---|
+| P4, microSD | `--upload-file` of the volume's first 1 MB, twice | 1048576 | 1.12 to 1.13 | 929876 to 934060 B/s | 7.4 to 7.5 | PASS |
+| P4, microSD | `--download 1048576` | 1048576 | 1.03 | 1018208 B/s | 8.1 | the card holds the volume, not the pattern |
+| P4, microSD | `--get /BIG.BIN`, twice | 8388608 | 9.16 to 9.17 | 914668 to 916238 B/s | 7.3 | PASS, identical |
+| F411, PSRAM | `--upload 1048576`, twice | 1048576 | 1.35 to 1.36 | 769380 to 774895 B/s | 6.2 | PASS |
+| F411, PSRAM | `--download 1048576`, twice | 1048576 | 2.04 to 2.05 | 510259 to 512789 B/s | 4.1 | PASS, 0 mismatched |
+
+Before these changes the same runs gave:
+- P4 upload 2.0 Mbit/s;
+- P4 get 4.3 to 5.7 Mbit/s;
+- F411 upload 3.5 Mbit/s;
+- F411 download 3.1 Mbit/s.
+
+**What limited them.**
+- **P4 upload: the receive ring.** The demo's loop runs `Process` once per millisecond, and a `Process` takes at most the receive ring's free bytes from the link. The default ring of 256 bytes held the upload to 256 bytes per millisecond, a part every 8 ms.
+- **P4 upload: one packet per OUT transfer.** A one-packet OUT transfer is armed again only after its completion, and the host retries after the NAK in between. That held the rate to about 8 packets per millisecond. With the ring alone a part arrived every 4 ms; with both changes, every 2 ms.
+- **P4 get: 512-byte reads.** The FAT module read the file one 512-byte sector at a time, and a card read of 512 bytes runs at about 11 Mbit/s.
+- **F411 download, still: the PSRAM.** The F411 download still follows the PSRAM, which the CPU reads at about 6.5 Mbit/s: a 12-byte chip-select window takes about 16 us.
+
 ### The file commands on the P4
 
 Measured on 2026-12-09 on the P4 of the section below, with the volume a 16 MB FAT16 image made with `mkfs.fat` and a loop mount, and
