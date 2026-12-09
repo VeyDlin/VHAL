@@ -34,7 +34,7 @@ struct USBDwc2FamilyP4 {
 	// The core's base. DR_REG_USB2_BASE is DR_REG_HPPERIPH0_BASE + 0 = 0x50000000 (IDF components/soc/esp32p4/register/hw_ver1/soc/reg_base.h:9,
 	// :39), and USB_DWC_HS is the same address in esp32p4.peripherals.ld:117. The address is used here, because reg_base.h is not
 	// included by the device adapter's headers.
-	static constexpr uintptr_t RegisterBase = 0x50000000;
+	static constexpr uintptr_t RegisterBase = 0x50000000U;
 	// The PHY that the adapter holds. It is the family's, so IsClockEnabled() reads the same state as the adapter does.
 	static inline usb_phy_handle_t phyHandle = nullptr;
 
