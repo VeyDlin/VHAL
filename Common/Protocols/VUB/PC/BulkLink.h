@@ -66,7 +66,9 @@ public:
 	};
 
 
-	static constexpr LinkTraits traits = LinkTraits().Reliable().FullDuplex().ReportsState().MaxPacket(256);
+	// The largest packet is the payload of the bulk chain with transfers (BulkPayloadBytes in .tool/common/ActuatorCommands.h): a PART of
+	// 2048 bytes with its 8-byte header. The chains check their payload against this bound.
+	static constexpr LinkTraits traits = LinkTraits().Reliable().FullDuplex().ReportsState().MaxPacket(2056);
 
 
 private:

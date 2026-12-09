@@ -119,11 +119,13 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpee
 
 A third target, `VubPsramF411`, runs the VUB requests over a vendor bulk interface with the PSRAM behind the transfers. The device is a
 composite: the CDC-ACM console (with `led`, `key`, `uptime`, `id`, and `psram`, which prints the PSRAM's init status and capacity) and a
-vendor bulk interface with WinUSB (MS OS 2.0 descriptor). The bulk interface runs one VUB stack: the requests layer, `Reliable`, then a
-two-byte length prefix. Its Upload writes the received parts into the PSRAM from offset 0, up to the part's capacity, and its Download
-reads the same range back. The other commands of the set have no handler, so the layer refuses them. The stack carries 240-byte payloads
-with 224-byte parts (`BulkPayloadBytes` and `BulkTransferPartBytes` in `Common/Protocols/VUB/.tool/common/ActuatorCommands.h`): a frame
-spans several 64-byte USB packets, and the PC's bulk link takes frames up to 256 bytes.
+vendor bulk interface with WinUSB (MS OS 2.0 descriptor). The bulk interface runs one VUB stack: the requests layer directly over a
+two-byte length prefix, with no delivery layer, since USB bulk is reliable and the requests layer's transfers have their own credit, gap
+asks and CRC. Its Upload writes the received parts into the PSRAM from offset 0, up to the part's capacity, and its Download reads the same
+range back. The other commands of the set have no handler, so the layer refuses them. The stack carries 2056-byte payloads with 2048-byte
+parts (`BulkPayloadBytes` and `BulkTransferPartBytes` in `Common/Protocols/VUB/.tool/common/ActuatorCommands.h`): a frame spans many
+64-byte USB packets, the vendor function has 4 KB transmit and receive rings with 16-packet IN transfers, and the PC's bulk link takes
+frames up to 2056 bytes.
 
 The PSRAM pins are the same as in the PSRAM test build. The bulk interface uses the OTG FS pins of the demo above.
 
@@ -139,8 +141,8 @@ The STM32F411 has three endpoint numbers beside endpoint 0. The CDC endpoints ta
 numbers 2 and 3 in the direction the CDC endpoints do not use. The device's product ID is `1209:0009` (a test value for this demo
 only), and its interface GUID is the one `Common/Protocols/USB/.tool/common/DemoProducts.h` names for it.
 
-The device has no RNG, so the delivery layer's session comes from the unique ID and the cycle counter. The PC picks a new random session
-on every vubcheck run, so each run starts with a fresh one.
+The device has no RNG, so the requests layer's session comes from the unique ID and the cycle counter. The PC picks its session from the
+clock on every vubcheck run, so each run starts with a value different from the last.
 
 Build (the same preset as the demo above):
 

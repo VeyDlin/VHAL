@@ -40,12 +40,24 @@ constexpr uint16 MaxStepMs = 1000;
 // its 4-byte header and the index, which is 32 bytes at 24, the 32-byte payload of the stacks.
 constexpr uint16 TransferPartBytes = 24;
 
-// The payload and the part size of the vendor bulk chains with transfers (the F411 demo and vubcheck --target f411). A bulk frame may span
-// several USB packets, so the payload is not held to one packet. The PC's bulk link takes packets up to 256 bytes (PC/BulkLink.h), and a
-// packet is the payload, the delivery layer's 11-byte header with sessions and the 2-byte length prefix, so the payload is 240. The
-// requests layer has 9 bytes of PART header in it, which leaves 231, and the part is 224.
-constexpr uint16 BulkPayloadBytes = 240;
-constexpr uint16 BulkTransferPartBytes = 224;
+// The part size of the vendor bulk chains with transfers (the F411 and P4 demos, and vubcheck --target f411 or p4). It is a multiple of
+// 512, so an SD card reads whole sectors. The chain has no delivery layer: USB bulk is reliable, and the requests layer's transfers have
+// their own credit, gap asks and CRC.
+constexpr uint16 BulkTransferPartBytes = 2048;
+
+// The payload of the bulk chains: the largest packet of their requests layer, which is a PART. A PART is its 4-byte header, the index of
+// up to MaxPartWidth bytes, and the part, so the payload is 2056. The stack's MaxPayload and the links' bounds take it. The static_asserts
+// tie it to the layer's own largest packet, so a change of the part size cannot leave the payload short of a PART.
+constexpr uint16 BulkPayloadBytes = static_cast<uint16>(VUB::RequestWire::PartHeader + VUB::RequestWire::MaxPartWidth + BulkTransferPartBytes);
+static_assert(BulkTransferPartBytes % 512 == 0, "the bulk part is a multiple of 512, so an SD card reads whole sectors");
+// The largest packet of a layer with one transfer and the demos' three ASK ranges is the PART, which the payload holds exactly.
+static_assert(BulkPayloadBytes == VUB::TransferPacketBytes(1, BulkTransferPartBytes, 3),
+	"the bulk payload is the largest packet of the requests layer: a PART of the bulk part size");
+
+// The transfer window of the bulk chains, in parts: 32 parts of 2 KB, so 64 KB in flight. The receiver asks again when half the window is
+// held, so a sink that writes 128 KB/s still asks every 256 ms, well inside the sender's deadline. The default window of 256 parts would wait
+// for 256 KB, two seconds at that rate, and the sender's deadline ends the upload first.
+constexpr uint32 BulkTransferWindow = 32;
 
 
 struct SetBody {
