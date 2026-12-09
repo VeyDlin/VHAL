@@ -32,6 +32,11 @@ add_executable(vubcheckDecimalArgumentTest test/TestDecimalArgument.cpp)
 target_compile_options(vubcheckDecimalArgumentTest PRIVATE -Wall -Wextra)
 add_test(NAME vubcheckDecimalArgument COMMAND vubcheckDecimalArgumentTest)
 
+add_executable(vubcheckListingTest test/TestListing.cpp)
+target_include_directories(vubcheckListingTest PRIVATE ${VUBCHECK_COMMON_DIR})
+target_compile_options(vubcheckListingTest PRIVATE -Wall -Wextra)
+add_test(NAME vubcheckListing COMMAND vubcheckListingTest)
+
 add_executable(vubcheckLoopbackTest test/TestVubBoardLoopback.cpp)
 target_include_directories(vubcheckLoopbackTest PRIVATE ${VUBCHECK_SHIM_DIR} ${VUBCHECK_COMMON_DIR} ${VUBCHECK_PERIPHERY_DIR} "${VUBCHECK_DEMO_DIR}")
 target_compile_options(vubcheckLoopbackTest PRIVATE -Wall -Wextra)
