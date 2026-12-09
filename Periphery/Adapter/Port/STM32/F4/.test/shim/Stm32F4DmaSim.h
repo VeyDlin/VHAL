@@ -130,7 +130,20 @@ inline uint32 LL_AHB1_GRP1_IsEnabledClock(uint32) {
 }
 
 
+inline void SimDmaRaiseTransferComplete(DMA_TypeDef *dma, uint32 stream);
+
+
+// A test sets simDmaEndBeforeEnableRead to end the run just before the next enable read: the transfer-complete flag is set and the
+// stream is disabled, as a normal transfer ends, so the read sees the run as finished.
+inline bool simDmaEndBeforeEnableRead = false;
+
+
 inline uint32 LL_DMA_IsEnabledStream(DMA_TypeDef *dma, uint32 stream) {
+	if (simDmaEndBeforeEnableRead) {
+		simDmaEndBeforeEnableRead = false;
+		SimDmaRaiseTransferComplete(dma, stream);
+		dma->CR[stream] &= ~DMA_SxCR_EN;
+	}
 	return SimDmaStreamEnabled(dma, stream) ? 1U : 0U;
 }
 
@@ -269,6 +282,11 @@ inline void LL_DMA_SetMemoryAddress(DMA_TypeDef *dma, uint32 stream, uint32 addr
 
 inline void LL_DMA_SetPeriphAddress(DMA_TypeDef *dma, uint32 stream, uint32 address) {
 	dma->PAR[stream] = address;
+}
+
+
+inline uint32 LL_DMA_GetPeriphAddress(DMA_TypeDef *dma, uint32 stream) {
+	return dma->PAR[stream];
 }
 
 
