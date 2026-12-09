@@ -62,7 +62,9 @@ protected:
 // The place an upload writes to. Write stores the bytes at an offset: busy means the part is not taken now, so it is dropped unmarked and the
 // receiver asks for it again, which paces the sender by this sink. Any other error ends the transfer. The size of the transfer is the peer's
 // claim, so Write checks its own bounds and answers outOfRange past what it can take. ReadBack copies stored bytes, for the
-// CRC check; the default says it cannot. Finish is called once, with the result, the size of the data and the CRC-32 when it is known.
+// CRC check; the default says it cannot. Commit is called once, when every byte of the transfer is written and before the transfer is reported as
+// complete: busy asks again at the next Process, and any other error ends the transfer with it. A sink that has nothing to flush keeps the
+// default, which is ok. Finish is called once, with the result, the size of the data and the CRC-32 when it is known.
 class ISink {
 public:
 	virtual ResultStatus Write(uint32 offset, std::span<const uint8> bytes) = 0;
@@ -72,6 +74,11 @@ public:
 		(void)offset;
 		(void)bytes;
 		return ResultStatus::notSupported;
+	}
+
+
+	virtual ResultStatus Commit() {
+		return ResultStatus::ok;
 	}
 
 

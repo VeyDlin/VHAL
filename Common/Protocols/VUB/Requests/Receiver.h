@@ -490,7 +490,19 @@ private:
 				// A paused transfer asks for nothing, the ASK with the done flag included.
 				if (!entry.pauseRequested) {
 					if (entry.base == entry.parts) {
-						done = !entry.doneSent && entry.CrcComplete();
+						// Every part is held, so the sink commits them once, before the done flag reports the transfer complete: a busy commit
+						// asks again at the next Process, and any other error ends the transfer as a Write error does.
+						if (!entry.committed && entry.CrcComplete()) {
+							const ResultStatus commit = entry.sink->Commit();
+							if (commit == ResultStatus::ok) {
+								entry.committed = true;
+							} else if (commit != ResultStatus::busy) {
+								entry.cancelPending = true;
+								Finish(entry, commit);
+							}
+						}
+
+						done = entry.committed && !entry.doneSent;
 					} else if (!pausedNow && entry.Outstanding() < Plan::transferWindow / 2) {
 						count = entry.Candidates(ranges);
 					}

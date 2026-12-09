@@ -76,10 +76,12 @@ struct ReceiveTransfer {
 	bool finished = false;
 	bool cancelPending = false;
 	// rearm: the deadline of the request is set from this Process's clock. arrived: a new part came since the last Process. paused: the sink
-	// was busy since the last Process, so this Process asks for nothing. doneSent: the ASK with the done flag went out.
+	// was busy since the last Process, so this Process asks for nothing. committed: the sink's Commit was ok, once every part is held. doneSent: the
+	// ASK with the done flag went out, which comes after the Commit, so the sender's FINAL or END comes after the commit too.
 	bool rearm = false;
 	bool arrived = false;
 	bool paused = false;
+	bool committed = false;
 	bool doneSent = false;
 	// pauseRequested: the application paused the transfer, so no ASK goes out until Resume. resumeAskPending: the next ASK sent carries the
 	// resume flag, so the sender drops the ranges it queued before.
@@ -114,6 +116,7 @@ struct ReceiveTransfer {
 		rearm = false;
 		arrived = false;
 		paused = false;
+		committed = false;
 		doneSent = false;
 		pauseRequested = false;
 		resumeAskPending = false;
