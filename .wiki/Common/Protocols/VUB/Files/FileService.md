@@ -65,6 +65,11 @@ The product gives the handlers to its requests layer, and sets the volume once i
 fileService.SetFileSystem(&fat);   // nullptr when there is no volume
 ```
 
+The service takes an optional stage for the get's reads: `FileService<...> fileService(readStage);`, where `readStage` is a `std::span<uint8>`
+the product owns (see [ReadAheadSource](../Requests/ReadAheadSource)). The get then reads its file through a `ReadAheadSource` over the
+stage, so the transfer's parts cost one file read per stage. Without a stage the get reads the file directly. The stage is used by one get at
+a time, like the source, so a product with one get running at once needs one stage.
+
 The ids are the product's: the service takes the two commands as template arguments and does not fix their values. A device that does not
 serve a command leaves it out of its handler list, and the layer refuses the command as not supported.
 
@@ -135,6 +140,7 @@ and the open transfer goes on. A list and a get are separate, so one of each can
 - The module that was set before must still exist when the volume changes, because the sources close on it. A product that unmounts a
   volume calls `SetFileSystem(nullptr)` first, then unmounts.
 - A source of a finished transfer is closed when the next request of its command opens a new one.
+- A change of the volume also empties the get's stage, so no read after the change is served from the old file's bytes.
 
 ## Limits
 
