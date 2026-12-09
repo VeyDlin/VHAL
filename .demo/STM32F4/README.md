@@ -115,6 +115,59 @@ it with the same ST-Link command, naming that file:
 openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpeed/USBCdcPsramF411.elf verify reset exit"
 ```
 
+## VUB PSRAM build
+
+A third target, `VubPsramF411`, runs the VUB requests over a vendor bulk interface with the PSRAM behind the transfers. The device is a
+composite: the CDC-ACM console (with `led`, `key`, `uptime`, `id`, and `psram`, which prints the PSRAM's init status and capacity) and a
+vendor bulk interface with WinUSB (MS OS 2.0 descriptor). The bulk interface runs one VUB stack: the requests layer, `Reliable`, then a
+two-byte length prefix. Its Upload writes the received parts into the PSRAM from offset 0, up to the part's capacity, and its Download
+reads the same range back. The other commands of the set have no handler, so the layer refuses them.
+
+The PSRAM pins are the same as in the PSRAM test build. The bulk interface uses the OTG FS pins of the demo above.
+
+| Endpoint | Address | Notes |
+|----------|---------|-------|
+| CDC notification IN | 0x81 | The console's notification |
+| CDC bulk IN | 0x82 | The console's data in |
+| CDC bulk OUT | 0x03 | The console's data out |
+| Vendor bulk IN | 0x83 | The transfers' data in, 64-byte packets |
+| Vendor bulk OUT | 0x02 | The transfers' data out, 64-byte packets |
+
+The STM32F411 has three endpoint numbers beside endpoint 0. The CDC endpoints take numbers 1 to 3, and the vendor endpoints reuse
+numbers 2 and 3 in the direction the CDC endpoints do not use. The device's product ID is `1209:0009` (a test value for this demo
+only), and its interface GUID is the one `Common/Protocols/USB/.tool/common/DemoProducts.h` names for it.
+
+The device has no RNG, so the delivery layer's session comes from the unique ID and the cycle counter. The PC picks a new random session
+on every vubcheck run, so each run starts with a fresh one.
+
+Build (the same preset as the demo above):
+
+```sh
+cmake --preset RelSpeed -B build/RelSpeed
+cmake --build build/RelSpeed --target VubPsramF411 -j 2
+```
+
+The output is `build/RelSpeed/VubPsramF411.elf`, with the `.bin` and `.hex` beside it. The RelSpeed image has 108,708 bytes of text, 52
+bytes of data and 7,176 bytes of bss, and it ends at 0x0801A8D8, which is below 0x08020000 (sectors 0 to 4). Sectors 5 to 7 stay unused.
+
+Flash it with the same ST-Link command, naming that file:
+
+```sh
+openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpeed/VubPsramF411.elf verify reset exit"
+```
+
+Run the round trip from the PC, with vubcheck built as its README says. Upload first, then download the same size. Each run checks its
+own result, and the download compares every byte with the pattern, so a byte the PSRAM lost or mixed up fails the run. The PSRAM keeps
+its data while the board is powered, so the two runs can be separate runs on one powered board:
+
+```sh
+vubcheck --link bulk --target f411 --upload 65536 --timeout 600
+vubcheck --link bulk --target f411 --download 65536 --timeout 600
+```
+
+Each run prints one line with the bytes, the seconds, the rate in bytes per second for its direction, and the result (PASS or FAIL).
+Add `--loss 3` to either run to drop every third outgoing packet on the PC side, so the resends are exercised too.
+
 ## Build
 
 Both presets build with `arm-none-eabi-g++`. Run from this folder:
@@ -145,3 +198,6 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/RelSpee
 - `Application/DemoUSBCdc/`: the console. `Descriptors/CdcDescriptors.h` has the device and configuration descriptors and
   their compile-time checks. `Console/CdcPrint.h` is the print over the port, with the TX ring size and its reason.
 - `Application/DemoPsram/`: the `psram` command and its SPI1 setup, built only into `USBCdcPsramF411`.
+- `Application/DemoVubPsram/`: the composite console and vendor bulk device, the VUB stack and the PSRAM storage, built only into
+  `VubPsramF411`. `Descriptors/VubPsramF411Descriptors.h` has the descriptors and their compile-time checks, `Storage/PsramStorage.cpp`
+  the SPI1 and PSRAM setup, and `Clock/WrappingClock.h` the microsecond clock of the stack.
