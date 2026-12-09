@@ -173,7 +173,7 @@ namespace DemoVubSd {
 	// options are those of the PC's bulk chain (vubcheck --link bulk --target p4), so the two ends agree on the part size and the CRC engine.
 	using BulkStack = VUB::Stack<+[] {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).PartBytes(Actuator::BulkTransferPartBytes)
+			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)

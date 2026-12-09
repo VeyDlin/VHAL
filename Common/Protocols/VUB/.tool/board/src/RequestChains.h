@@ -84,6 +84,7 @@ namespace VubBoard {
 				.Transfers(1)
 				.TransferCrc().TransferCrcEngine(VUB::CrcEngine::table)
 				.AskRanges(3)
+				.TransferWindow(Actuator::BulkTransferWindow)
 				.PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()

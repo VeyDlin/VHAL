@@ -301,7 +301,9 @@ and cycle counter, the P4 from its random generator, the PC from the clock), so 
 2048, a multiple of 512 so an SD card reads whole sectors, and `BulkPayloadBytes` 2056, the 2048-byte part with the 4-byte PART header and
 the 4-byte index width, which the requests layer's largest packet is (`.tool/common/ActuatorCommands.h`, with `static_assert`s that tie the
 two). The device rings are 4096 bytes each, with IN transfers of 16 packets (1024 bytes at the 64-byte packets of the engine). The PC link's
-`MaxPacket` is 2056 and the device link's bound is 2056. Because nothing below the requests layer resends a packet,
+`MaxPacket` is 2056 and the device link's bound is 2056. The transfer window is `BulkTransferWindow`, 32 parts (64 KB): the receiver asks
+again when half the window is held, so a sink that writes 128 KB/s still asks every 256 ms. With the default window of 256 parts the next
+ask waits for 256 KB, two seconds on the P4's card, and every upload there ended on the sender's deadline. Because nothing below the requests layer resends a packet,
 `--loss` is refused with `--download` or `--upload` on `bulk`, before a port opens.
 
 Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
@@ -353,7 +355,33 @@ link also checks a restart of the PC side. After the runs without `--loss 3` the
 With `--loss 5` one frame in five of the PC side is dropped, acknowledgements included, and every payload still arrives once. The rate is
 limited by the PC loop and the window of 4 payloads in flight.
 
+### Transfers over the bulk chain without Reliable (#148)
+
+Measured on 2026-12-09 with the chain described above (no `Reliable`, 2048-byte parts, a 32-part window, the table CRC, 4 KB device rings)
+and the PC bulk link with 16 KB transfers that waits on the link's events. The boards are those of the two sections below. Each line is
+one run; every run had 0 dropped frames, final 0 and status 1 (`done`).
+
+| Board | Run | Bytes | Seconds | Rate | Mismatched | Result |
+|---|---|---:|---:|---:|---:|---|
+| F411, PSRAM | `--upload 1048576` | 1048576 | 2.41 | 435630 B/s | - | PASS |
+| F411, PSRAM | `--download 1048576` | 1048576 | 2.70 | 387943 B/s | 0 | PASS |
+| F411, PSRAM | `--upload 4194304` | 4194304 | 10.08 | 416113 B/s | - | PASS |
+| F411, PSRAM | `--download 4194304` | 4194304 | 10.78 | 389182 B/s | 0 | PASS |
+| P4, microSD | `--upload 1048576`, three times | 1048576 | 7.89 to 8.20 | 127833 to 132844 B/s | - | PASS |
+| P4, microSD | `--download 1048576`, three times | 1048576 | 0.99 to 1.00 | 1050545 to 1055512 B/s | 0 | PASS |
+
+The F411 runs at 4 MB were made with the default 256-part window, the others with the 32-part window.
+
+**What limits each rate.**
+- **P4 download.** About 1.05 MB/s from the card, against about 1.15 MB/s for full-speed bulk IN (`Common/Protocols/USB` wiki, Measured Results).
+- **F411 download.** It reads the PSRAM. A build of the same image whose source was 4 KB of RAM, its addresses wrapping, downloaded 1 MB at about 870000 B/s.
+- **F411 upload.** About 415000 to 435000 B/s with either sink, RAM or PSRAM, so the device's receive path sets it.
+- **P4 upload.** It follows the card's writes.
+
 ### Transfers on the F411 with its PSRAM
+
+These runs, and those of the P4 below, used the earlier chain: `ReliableOf<240, 4>`, 224-byte parts, 512-byte device rings, and a PC link
+of 64-byte transfers whose loop slept 1 ms a round.
 
 Measured on 2026-12-09 on an STM32F411CEU6 with an 8 MB APS6404L PSRAM on SPI1 at 48 MHz. The image was
 `VubPsramF411` at RelSpeed: 108536 bytes of text, 52 of data and 9256 of bss. vubcheck was built with MinGW g++ on Windows 11 and talked to

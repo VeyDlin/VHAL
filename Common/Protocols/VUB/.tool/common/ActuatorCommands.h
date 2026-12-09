@@ -54,6 +54,11 @@ static_assert(BulkTransferPartBytes % 512 == 0, "the bulk part is a multiple of 
 static_assert(BulkPayloadBytes == VUB::TransferPacketBytes(1, BulkTransferPartBytes, 3),
 	"the bulk payload is the largest packet of the requests layer: a PART of the bulk part size");
 
+// The transfer window of the bulk chains, in parts: 32 parts of 2 KB, so 64 KB in flight. The receiver asks again when half the window is
+// held, so a sink that writes 128 KB/s still asks every 256 ms, well inside the sender's deadline. The default window of 256 parts would wait
+// for 256 KB, two seconds at that rate, and the sender's deadline ends the upload first.
+constexpr uint32 BulkTransferWindow = 32;
+
 
 struct SetBody {
 	uint32 token = 0;
