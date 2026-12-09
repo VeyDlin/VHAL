@@ -43,7 +43,7 @@ At high speed, a stage of 512 bytes or 1024 bytes with nothing behind it is foll
 
 ## Copy Chunks
 
-`BufferedBulkChannel` copies its rings in chunks of `BufferedBulkChannel::RingCopyChunkSize`, which is 64 bytes at both speeds. The chunk bounds the length of one ring call's critical section, which masks the interrupts. A 512-byte copy in one section would hold them for longer. This is about the section's length, not about the bus packet.
+`BufferedBulkChannel` copies its rings in chunks of `RingCopyBytes`, its last template parameter. It defaults to `BulkEndpointEngine::FullSpeedPacketSize`, which is 64 bytes, at both speeds. Each chunk is one ring call and one critical section, and the chunk bounds the length of that section, which masks the interrupts. The default keeps the sections short on a full-speed part. A high-speed device may raise it to 512 bytes or to its stage size: a 4 KB stage then takes eight sections instead of sixty-four, each masking the interrupts for a longer copy. `RingCopyBytes` must be at least 1 and at most the TX and RX ring sizes. `VendorBulkFunction` and `CdcAcmFunction` take it as their last template parameter and forward it. This is about the section's length, not about the bus packet.
 
 ## Limits
 

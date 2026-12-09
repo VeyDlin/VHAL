@@ -45,9 +45,9 @@ namespace DemoVubSd {
 
 
 	// The vendor bulk channel at high speed. The stages are 64 units of 64 bytes, which is 4 KB, or 8 packets of 512 bytes: the high-speed engine
-	// refuses a stage that is not a whole number of packets. The rings are four stages, so a transfer's packets are buffered while the previous
+	// refuses a stage that is not a whole number of packets. The ring is copied 512 bytes per critical section. The rings are four stages, so a transfer's packets are buffered while the previous
 	// one drains. OUT transfers are whole stages too, which needs the host to end each write with a short or zero-length packet (the PC link does).
-	using VendorChannel = VendorBulkFunction<16384, 16384, 64, 64>;
+	using VendorChannel = VendorBulkFunction<16384, 16384, 64, 64, 512>;
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
 	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
