@@ -155,20 +155,23 @@ the checks of `.wiki/Common/Protocols/VUB/.tool/board/README.md`.
 
 The mode of the VUB demo is the cache variable `VHAL_VUB_MODE`: `Echo` (the default) is the link check above, and `Requests` is the
 requests demo, a simulated actuator on USART1 and the CDC serial port, checked with `vubcheck --requests`. The mode is a compile
-definition, so each image holds only its own code. A second build folder keeps the two images apart:
+definition, so each image holds only its own code. A second build folder keeps the two images apart. The requests image is built with
+the `Release` preset, which optimizes for size: at `RelSpeed` it is 131228 bytes and does not fit the 128 KB of the G431, so any
+change to the stack can push it over.
 
 ```sh
-cmake --preset RelSpeed -B build/RelSpeed-VubRequests -DVHAL_DEMO=Vub -DVHAL_VUB_MODE=Requests
-cmake --build build/RelSpeed-VubRequests
+cmake --preset Release -B build/Release-VubRequests -DVHAL_DEMO=Vub -DVHAL_VUB_MODE=Requests
+cmake --build build/Release-VubRequests
 ```
 
-Its output is `build/RelSpeed-VubRequests/VubG431.elf` and `.bin`. The requests mode's status words come after the echo words of
+Its output is `build/Release-VubRequests/VubG431.elf` and `.bin`. The requests mode's status words come after the echo words of
 `vubStatus` (see the board README); the echo words keep their offsets.
 
 The requests mode serves a sweep that can be cancelled: its cancel handler stops the sweep and finishes it with the cancelled status. A
 finished sweep sends the Delivered event `sweepDone`, a tick event with a running number goes out every 500 ms while the requester is
-connected, the PC's note event is counted in the counters, and the layer answers the pings of the PC with up to 16 bytes of padding. The
-image is 87.8 % of the flash of the G431 (115044 bytes); the echo image is 86.7 %.
+connected, the PC's note event is counted in the counters, and the layer answers the pings of the PC with up to 16 bytes of padding. On
+2026-12-09 the requests image at `Release` was 58848 bytes of text and 96 of data, 45 % of the flash of the G431. The echo image at
+`RelSpeed` was 108236 bytes of text and 96 of data, 83 %.
 
 Only the chosen demo folder is compiled and linked (`Application/Application.cpp` and `Application/Application.h` are always
 compiled). An unknown `VHAL_DEMO` stops the configure step with the list of demos. The list is the list of
