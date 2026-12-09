@@ -353,6 +353,19 @@ public:
 			uint32 inCluster = static_cast<uint32>(file->position & (layout.ClusterBytes() - 1));
 			uint32 sectorInCluster = inCluster >> sectorShift;
 			uint32 inSector = inCluster & (layout.bytesPerSector - 1);
+			if (inSector == 0 && total - done >= layout.bytesPerSector) {
+				std::size_t run = 0;
+				status = ReadRun(*file, data.subspan(done, total - done), run);
+				if (status != ResultStatus::ok) {
+					bytesRead = done;
+					return status;
+				}
+
+				file->position += run;
+				done += run;
+				continue;
+			}
+
 			std::size_t chunk = std::min<std::size_t>(total - done, layout.bytesPerSector - inSector);
 			status = ReadSector(layout.DataSector(file->cluster, sectorInCluster));
 			if (status != ResultStatus::ok) {
@@ -2112,6 +2125,46 @@ private:
 			}
 		}
 
+		return ResultStatus::ok;
+	}
+
+
+	// Reads the whole sectors at the start of out, from the file's position, which is a sector boundary in file.cluster. The
+	// sectors go to out itself, one device read for each run that is contiguous on the medium: a run goes on into the next
+	// cluster only when the FAT chain gives cluster + 1. The sector buffer is not used, so it keeps no bytes of the run. On
+	// success the file's cluster and cluster index move to the last cluster the run reached, and runBytes is the bytes read.
+	ResultStatus ReadRun(FileSlot& file, std::span<uint8> out, std::size_t& runBytes) {
+		runBytes = 0;
+		uint32 wanted = static_cast<uint32>(out.size() >> sectorShift);
+		uint32 sectorInCluster = static_cast<uint32>(file.position & (layout.ClusterBytes() - 1)) >> sectorShift;
+		uint32 firstSector = layout.DataSector(file.cluster, sectorInCluster);
+		uint32 cluster = file.cluster;
+		uint32 sectors = 0;
+		while (true) {
+			uint32 here = std::min<uint32>(wanted - sectors, layout.sectorsPerCluster - sectorInCluster);
+			sectors += here;
+			if (sectors == wanted) {
+				break;
+			}
+
+			uint32 next = 0;
+			if (FatNext(cluster, next) != ResultStatus::ok || next != cluster + 1) {
+				break;
+			}
+
+			cluster = next;
+			sectorInCluster = 0;
+		}
+
+		runBytes = static_cast<std::size_t>(sectors) << sectorShift;
+		ResultStatus status = device->Read(firstSector << blockShift, out.first(runBytes));
+		if (status != ResultStatus::ok) {
+			runBytes = 0;
+			return status;
+		}
+
+		file.cluster = cluster;
+		file.clusterIndex = static_cast<uint32>((file.position + runBytes - 1) >> clusterShift);
 		return ResultStatus::ok;
 	}
 
