@@ -35,7 +35,7 @@ struct Parameters {
 | `pins` | The clock, command and data pins. A pin left at `0` is not set. When every pin is unset the driver uses the slot's IOMUX pins |
 | `powerControl` | The card's supply handle from `sd_pwr_ctrl_new_on_chip_ldo()`. The adapter passes it to the host and never frees it. `nullptr` when the supply needs no control |
 
-Slot 0 of the ESP32-P4 has IOMUX pins only: `SDMMC_LL_SLOT_SUPPORT_GPIO_MATRIX(0)` is `0` (`components/hal/esp32p4/include/hal/sdmmc_ll.h:89`). Slot 1 routes through the GPIO matrix. The driver does not refuse other pins on slot 0. When a pin differs from its IOMUX pin, `sdmmc_host_init_slot()` switches the slot to GPIO-matrix routing and returns `ok` (`esp_driver_sdmmc/src/sdmmc_host.c:673-692`), so the caller must give the IOMUX pins for slot 0.
+Slot 0 of the ESP32-P4 has no GPIO matrix: `SDMMC_LL_SLOT_SUPPORT_GPIO_MATRIX(0)` is `0` (`components/hal/esp32p4/include/hal/sdmmc_ll.h:89`). The driver does not refuse other pins on slot 0. When a pin differs from its IOMUX pin, `sdmmc_host_init_slot()` switches the slot to GPIO-matrix routing and returns `ok` (`esp_driver_sdmmc/src/sdmmc_host.c:673-692`). The adapter therefore refuses such a set with `invalidParameter` before it calls IDF, using the same macro, so the check follows each target: the ESP32 has no matrix on slot 0 too (`hal/esp32/include/hal/sdmmc_ll.h:86`), and the ESP32-S3 has one (`hal/esp32s3/include/hal/sdmmc_ll.h:86`). A slot-0 set is accepted when every pin is unset (the IOMUX pins are used), or when the lines the bus width uses all name their IOMUX pins. Slot 1 accepts any pin.
 
 ## Interface
 
@@ -70,20 +70,28 @@ The board has no card-detect line, so the card is present from a successful `Set
 
 ## Buffers
 
-The driver needs a DMA-capable buffer that is 4-byte aligned (`esp_driver_sdmmc/include/driver/sdmmc_host.h`, `sdmmc_host_do_transaction()`). The adapter applies this rule to each span:
+A span goes to the driver whole, in one transfer, when both hold:
 
-- A span in internal memory, whose first and last bytes are DMA capable, that starts at a 4-byte address and whose size is a multiple of 4, goes to the driver whole, in one transfer.
-- Any other span (in PSRAM, or not 4-byte aligned) is moved one block at a time through the adapter's own one-block buffer. That buffer is internal and aligned. The adapter does not refuse the span.
+- its first and last bytes lie in internal DMA-capable memory (`esp_ptr_dma_capable`);
+- IDF's own check accepts it: `host.check_buffer_alignment` (`esp_driver_sdmmc/src/sdmmc_host.c:1287-1316`). The check requires the address and the size to be multiples of the internal-memory data-cache line that `esp_cache_get_alignment()` reports (`esp_mm/esp_cache_msync.c:269-284`), or of 4 when that line is 0.
 
-The P4 driver can also DMA PSRAM when the buffer is cache-aligned (`components/soc/esp32p4/include/soc/soc_caps.h`, `SOC_SDMMC_PSRAM_DMA_CAPABLE`). The adapter does not use that path.
+The internal line, per target (`CACHE_LL_LEVEL_INT_MEM` is 1 in every `cache_ll.h`; `SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE` decides whether the line is read at all, `hal/cache_hal.c:321-327`):
 
-The one-block buffer is a member, so the adapter object must lie in internal memory, as a global or static in the BSP does.
+| Target | Internal-memory data-cache line | Source |
+|--------|--------------------------------|--------|
+| ESP32-P4 | 64 | `hal/esp32p4/include/hal/cache_ll.h:931-936` (`cache_ll_l1_dcache_get_line_size`), `soc/esp32p4/include/soc/soc_caps.h:171` |
+| ESP32 | none, check falls back to 4 | `hal/esp32/cache_hal_esp32.c:61-72` (returns 0 for internal memory) |
+| ESP32-S3 | none, check falls back to 4 | `soc/esp32s3/include/soc/soc_caps.h` has no `SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE`; `hal/cache_hal.c:324-326` returns 0 for internal memory |
 
-The IDF driver has its own fallback for this case (`sdmmc_read_sectors()`, `sdmmc_cmd.c:593-623`): it allocates a DMA heap block for each call and returns `ESP_ERR_NO_MEM` when the heap is short. The adapter's one-block buffer avoids that allocation.
+The other targets have no SDMMC host (`SOC_SDMMC_HOST_SUPPORTED` is not set in their `soc_caps.h`). Their `cache_ll.h` line functions read the instruction, data or flash cache line through ROM calls (`Cache_Get_ICache_Line_Size`, `Cache_Get_DCache_Line_Size`, `Cache_Get_Line_Size`), and the values are not constants in the tree. Without `SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE` those functions are not asked about internal memory.
+
+Any other span (in PSRAM, not in DMA-capable memory, or failing the check) is moved one block at a time through the adapter's own one-block buffer. That buffer is `alignas(64)`, the largest line of the targets, so it passes the check on every target, and the driver never allocates a DMA bounce block for it. The one-block buffer is a member, so the adapter object must lie in internal memory, as a global or static in the BSP does. The P4 driver can also DMA PSRAM when the buffer is cache-aligned (`SOC_SDMMC_PSRAM_DMA_CAPABLE`); the adapter does not use that path.
+
+IDF has its own fallback for a failing buffer (`sdmmc_read_sectors()`, `sdmmc_cmd.c:593-623`): it allocates a DMA heap block for each call and returns `ESP_ERR_NO_MEM` when the heap is short. The adapter avoids that path.
 
 ## Power
 
-The IDF power control for the card's IO supply is `sd_pwr_ctrl_new_on_chip_ldo()`, which takes an on-chip LDO channel (`components/sdmmc/include/sd_pwr_ctrl_by_on_chip_ldo.h`). That driver acquires its channel as an adjustable channel. An adjustable channel takes one reference, so a channel that `LDOAdapter` or another user already holds makes the acquisition fail, and the reverse also holds. The BSP should give the channel to the power control driver and not to `LDOAdapter`.
+The IDF power control for the card's IO supply is `sd_pwr_ctrl_new_on_chip_ldo()`, which takes an on-chip LDO channel (`components/sdmmc/include/sd_pwr_ctrl_by_on_chip_ldo.h`, line 22). The BSP passes the handle to the adapter's `powerControl`. The BSP must not also take that LDO channel through `LDOAdapter`. The power driver acquires its channel as adjustable (`components/sdmmc/sd_pwr_ctrl/sd_pwr_ctrl_by_on_chip_ldo.c:42`, acquired at line 45). An adjustable channel admits one reference: `esp_hw_support/ldo/esp_ldo_regulator.c:59-69` refuses an adjustable acquisition while the channel has a reference, and lines 74-76 refuse a non-adjustable user of an adjustable channel. So an `LDOAdapter` on the same channel, acquired first or second, makes one of the two acquisitions fail.
 
 ## Deinitialization
 

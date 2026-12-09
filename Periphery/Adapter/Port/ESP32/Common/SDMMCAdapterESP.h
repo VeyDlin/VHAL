@@ -4,8 +4,10 @@
 #include <driver/sdmmc_default_configs.h>
 #include <driver/sdmmc_host.h>
 #include <esp_memory_utils.h>
+#include <hal/sdmmc_ll.h>
 #include <sd_pwr_ctrl.h>
 #include <sdmmc_cmd.h>
+#include <soc/sdmmc_pins.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -25,13 +27,14 @@ using ASDMMC = class SDMMCAdapterESP;
 // A card that does not answer its probe returns notExist from SetParameters(). A card removed later shows as an error from the
 // next transfer, not as notExist.
 //
-// Buffers: the adapter hands the driver only a span in internal DMA-capable memory (esp_ptr_dma_capable), starting at a 4-byte
-// aligned address, whose size is a multiple of 4 (sdmmc_host.h, sdmmc_host_do_transaction). A span that meets the rule goes to the
-// driver whole, in one transfer. The P4 driver can also DMA PSRAM when it is cache-aligned (SOC_SDMMC_PSRAM_DMA_CAPABLE), and this
-// adapter does not use that path. A span that does not meet the rule (in PSRAM, or at an address that is not a multiple of 4) is
-// moved one block at a time through the adapter's own one-block buffer, which is internal and aligned. The adapter does not refuse
-// such a span. The one-block buffer is a member, so the adapter object must lie in internal memory, as a global or static in the BSP
-// does.
+// Buffers: a span goes to the driver whole, in one transfer, when it lies in internal DMA-capable memory (esp_ptr_dma_capable) and
+// IDF's own check accepts it: host.check_buffer_alignment (sdmmc_host.c:1287-1316) requires the address and the size to be multiples
+// of the internal-memory data-cache line that esp_cache_get_alignment() reports (esp_mm/esp_cache_msync.c:269-284), or of 4 when that
+// line is 0. The ESP32-P4 reports 64 (hal/esp32p4/include/hal/cache_ll.h:931-936). The P4 driver can also DMA PSRAM when it is
+// cache-aligned (SOC_SDMMC_PSRAM_DMA_CAPABLE), and this adapter does not use that path. A span that does not meet the rule is moved
+// one block at a time through the adapter's own one-block buffer, aligned to maxCacheLineBytes, so the driver never receives a buffer
+// that fails the check and never allocates a DMA bounce block of its own (sdmmc_cmd.c:593-623). The adapter does not refuse such a
+// span. The one-block buffer is a member, so the adapter object must lie in internal memory, as a global or static in the BSP does.
 class SDMMCAdapterESP : public IAdapter, public IBlockDevice {
 public:
 	// The data and clock pins. A pin left at 0 is not set, and when every pin is unset the driver uses the slot's IOMUX pins. Slot 0
@@ -62,7 +65,12 @@ public:
 
 protected:
 	static constexpr uint32 maxBlockBytes = 512U;
-	static constexpr uint32 dmaAlignment = 4U;
+
+	// The largest internal-memory data-cache line of the SDMMC targets. The ESP32-P4 reports 64 (hal/esp32p4/include/hal/cache_ll.h:931-936,
+	// SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE in soc/esp32p4/include/soc/soc_caps.h:171). The ESP32 and the ESP32-S3 report no internal line
+	// (hal/esp32/cache_hal_esp32.c:61-72, hal/cache_hal.c:321-327), so IDF's check falls back to 4 there, and 64 satisfies that too.
+	static constexpr uint32 maxCacheLineBytes = 64U;
+	static_assert(maxBlockBytes % maxCacheLineBytes == 0, "a block is a whole number of cache lines");
 
 	Parameters parameters;
 
@@ -75,8 +83,8 @@ private:
 	bool slotHeld = false;
 	bool cardReady = false;
 
-	// The one-block buffer of the unaligned path. It is aligned and internal, as the DMA needs.
-	alignas(dmaAlignment) uint8 bounceBuffer[maxBlockBytes] = {};
+	// The one-block buffer of the bounce path. It is internal and aligned to the largest line, so IDF's check accepts it on every target.
+	alignas(maxCacheLineBytes) uint8 bounceBuffer[maxBlockBytes] = {};
 
 
 public:
@@ -150,7 +158,7 @@ public:
 			return ResultStatus::ok;
 		}
 
-		if (IsDmaBuffer(data.data(), data.size())) {
+		if (IsWholeSpan(data.data(), data.size())) {
 			return ToResult(sdmmc_read_sectors(&card, data.data(), firstBlock, count), ResultStatus::readError);
 		}
 
@@ -187,7 +195,7 @@ public:
 			return ResultStatus::ok;
 		}
 
-		if (IsDmaBuffer(data.data(), data.size())) {
+		if (IsWholeSpan(data.data(), data.size())) {
 			return ToResult(sdmmc_write_sectors(&card, data.data(), firstBlock, count), ResultStatus::writeError);
 		}
 
@@ -238,6 +246,10 @@ protected:
 		}
 
 		if (parameters.busWidth != 1 && parameters.busWidth != 4) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (!PinsFitSlot()) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -329,14 +341,45 @@ private:
 	}
 
 
-	// A span meets the DMA rule when it lies in internal memory from its first byte to its last, starts at a 4-byte boundary, and
-	// is a whole number of 4-byte words.
-	static bool IsDmaBuffer(const void *buffer, std::size_t size) {
+	// A span goes to the driver whole when it lies in internal memory from its first byte to its last, and IDF's own check for the
+	// card's host accepts it. The check is the one sdmmc_read_sectors() makes (sdmmc_cmd.c:593), so the driver never bounces the span.
+	bool IsWholeSpan(const void *buffer, std::size_t size) const {
 		const uint8 *first = static_cast<const uint8 *>(buffer);
 		const uint8 *last = first + size - 1;
 		return esp_ptr_dma_capable(first) && esp_ptr_dma_capable(last)
-			&& reinterpret_cast<std::uintptr_t>(first) % dmaAlignment == 0
-			&& size % dmaAlignment == 0;
+			&& card.host.check_buffer_alignment(card.host.slot, first, size);
+	}
+
+
+	// Slot 0 has no GPIO matrix on the P4 (sdmmc_ll.h:89), so the driver routes only its IOMUX pins there. An unset pin means the IOMUX
+	// pin. When any pin is set, the lines the bus width uses must all name their IOMUX pins: the driver switches to the matrix on any
+	// other pin (sdmmc_host.c:673-692), and that route does not exist on slot 0. Slot 1, and a target whose slot 0 has a matrix, accept
+	// any pin.
+	bool PinsFitSlot() const {
+#if !SDMMC_LL_SLOT_SUPPORT_GPIO_MATRIX(0)
+		if (parameters.slot != SDMMC_HOST_SLOT_0) {
+			return true;
+		}
+
+		bool anySet = parameters.pins.clk != 0 || parameters.pins.cmd != 0 || parameters.pins.d0 != 0
+			|| parameters.pins.d1 != 0 || parameters.pins.d2 != 0 || parameters.pins.d3 != 0;
+		if (!anySet) {
+			return true;
+		}
+
+		bool fits = parameters.pins.clk == SDMMC_SLOT0_IOMUX_PIN_NUM_CLK
+			&& parameters.pins.cmd == SDMMC_SLOT0_IOMUX_PIN_NUM_CMD
+			&& parameters.pins.d0 == SDMMC_SLOT0_IOMUX_PIN_NUM_D0;
+		if (parameters.busWidth == 4) {
+			fits = fits && parameters.pins.d1 == SDMMC_SLOT0_IOMUX_PIN_NUM_D1
+				&& parameters.pins.d2 == SDMMC_SLOT0_IOMUX_PIN_NUM_D2
+				&& parameters.pins.d3 == SDMMC_SLOT0_IOMUX_PIN_NUM_D3;
+		}
+
+		return fits;
+#else
+		return true;
+#endif
 	}
 
 
