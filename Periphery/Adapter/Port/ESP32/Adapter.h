@@ -62,6 +62,10 @@
 	#include <Adapter/Port/ESP32/Common/SDMMCAdapterESP.h>
 #endif
 
+#ifdef VHAL_ESP32_USB_DEVICE
+	#include <Adapter/Port/ESP32/Common/USBDeviceAdapterESP.h>
+#endif
+
 #ifdef VHAL_ESP32_WIFI
 	#include <Adapter/Port/ESP32/Common/WiFiAdapterESP.h>
 #endif
