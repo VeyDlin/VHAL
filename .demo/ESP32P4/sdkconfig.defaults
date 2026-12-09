@@ -1,0 +1,7 @@
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_CXX_EXCEPTIONS=n
+CONFIG_COMPILER_CXX_RTTI=n
+# The board has no USB-UART bridge. The console and flashing are on the FS Type-C connector, which is the chip's USB Serial/JTAG.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y

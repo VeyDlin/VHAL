@@ -82,6 +82,16 @@ struct DemoProducts {
 	static constexpr std::uint8_t VubPsramF411MsOs20VendorCode = 0x24;
 	static constexpr const char* VubPsramF411InterfaceGuid = "{6A08C766-B72A-4904-A92B-92E9400AA574}";
 
+	// The VUB demo on the ESP32-P4 (DemoVubSd in .demo/ESP32P4): a vendor bulk interface with WinUSB only, and no CDC-ACM console, because
+	// the console is the chip's USB Serial/JTAG on the other Type-C connector. Its Upload and Download run over a microSD card. The
+	// interface is number 0, and the bulk endpoints are IN 0x81 and OUT 0x01. VubSdP4Descriptors.h asserts these values.
+	static constexpr std::uint16_t P4StorageProductId = 0x000A;
+	static constexpr std::uint8_t P4StorageVendorBulkInterface = 0;
+	static constexpr std::uint8_t P4StorageVendorBulkInAddress = 0x81;
+	static constexpr std::uint8_t P4StorageVendorBulkOutAddress = 0x01;
+	static constexpr std::uint8_t P4StorageMsOs20VendorCode = 0x25;
+	static constexpr const char* P4StorageInterfaceGuid = "{AEFEB9A2-CB91-431F-8803-0EA1A0338E83}";
+
 
 	// The network demo (DemoUSBNetwork): a CDC-NCM Ethernet link with a minimal IPv4 responder (ARP, ICMP echo and DHCP). The board
 	// answers on NetworkDeviceAddress, and its DHCP server leases NetworkLeasedAddress to the host. The addresses are IPv4 as 32-bit

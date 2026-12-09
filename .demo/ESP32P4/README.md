@@ -1,0 +1,130 @@
+# VUB over vendor bulk with a microSD card (ESP32-P4)
+
+This demo runs the VUB transfers over the vendor bulk interface of an ESP32-P4 (WinUSB), with a microSD card behind them. `Upload` writes
+the bytes the PC sends into the card from byte 0. `Download` reads the same range back to the PC. The card is a test card: the first N
+bytes of it are overwritten by an upload of N bytes.
+
+The demo is a sibling of `.demo/STM32F4` (`VubPsramF411`, the same transfers over a PSRAM) and uses the same VUB stack, with the
+requests layer, `Reliable` and a two-byte length prefix.
+
+Reference: `.demo/ESP32/` for the project layout, and `.demo/STM32F4/Application/DemoVubPsram/` for the transfers.
+
+
+## Requirements
+
+| Tool | Purpose |
+|---|---|
+| **ESP-IDF** 5.5 | Toolchain, build system, FreeRTOS |
+
+
+## Build
+
+```sh
+cd .demo/ESP32P4
+idf.py build
+```
+
+The target comes from `sdkconfig.defaults` (`CONFIG_IDF_TARGET="esp32p4"`). `sdkconfig.defaults` also selects the USB Serial/JTAG console, a
+1000 Hz FreeRTOS tick, no exceptions and no RTTI, and a 16 MB flash.
+
+Inside the VHAL repository the demo uses the enclosing checkout. Elsewhere, pass the checkout: `idf.py -D VHAL_DIR=/path/to/VHAL build`.
+
+
+## Flash
+
+```sh
+idf.py -p PORT flash
+```
+
+`PORT` is the COM port of the USB Serial/JTAG console, which is the FS Type-C connector (see below).
+
+
+## The two cables
+
+| Connector | Speed | What it carries |
+|-----------|-------|-----------------|
+| FS Type-C | full speed | The console (ESP-IDF's USB Serial/JTAG) and flashing. The demo prints its status here with `printf` |
+| HS Type-C | full speed | The vendor bulk interface that carries the VUB transfers. The OTG HS core runs at full speed; high speed is a later change |
+
+The board has no USB-UART bridge, so the FS Type-C is the only console and the only way to flash.
+
+
+## The microSD card
+
+| Item | Value |
+|------|-------|
+| Slot | slot 0, 4-bit |
+| Pins | the slot's IOMUX pins: CLK 43, CMD 44, D0 39, D1 40, D2 41, D3 42 |
+| Clock | 20 MHz |
+| Supply | on-chip LDO channel 4, at 3300 mV, through ESP-IDF's `sd_pwr_ctrl_new_on_chip_ldo()` |
+
+Before the card is probed, its supply is switched off for one second (`CardPowerOffMs` in `Storage/SdStorage.cpp`). On the board this
+demo was run on, the card's VDD is the LDO channel's output with no other switch, and a reset of the chip does not take it away. A card left
+in SPI mode by an earlier program (a CMD0 with DAT3 low) answers no SD-mode command until its supply goes off; without the power cycle it
+timed out on its first ACMD41 after every reset.
+
+The card is probed once at start. The console prints the init status, the card's capacity in blocks, and the USB start status. A card that
+does not answer shows as a non-zero status, and the transfers are refused until a restart.
+
+The console is the chip's USB Serial/JTAG, and what the chip prints while no program on the PC has the port open is lost. To see the start
+lines, open the port first and reset the chip from it, as `idf.py -p <port> monitor` does.
+
+
+## The USB device
+
+| Item | Value |
+|------|-------|
+| Vendor ID | `1209` (pid.codes test value) |
+| Product ID | `000A` |
+| Interface | 0, vendor bulk with WinUSB (MS OS 2.0 descriptor) |
+| Endpoints | bulk IN `0x81`, bulk OUT `0x01`, 64-byte packets at full speed |
+| Interface GUID | `{AEFEB9A2-CB91-431F-8803-0EA1A0338E83}` |
+| Serial number | the chip's base MAC address, as hex text |
+
+The values are in `Common/Protocols/USB/.tool/common/DemoProducts.h`, which vubcheck also reads.
+
+
+## Round trip with vubcheck
+
+Build vubcheck as its own README says, then run an upload and a download of the same size:
+
+```sh
+vubcheck --link bulk --target p4 --upload 65536 --timeout 600
+vubcheck --link bulk --target p4 --download 65536 --timeout 600
+```
+
+The upload writes the N bytes from offset 0 of the card. The download reads the same N bytes back, and the PC compares every byte with the
+pattern, so the download is the check of both. Each run prints one summary line with the result (PASS or FAIL). Add `--loss 3` to either
+run to drop every third outgoing frame on the PC side, so the resends are exercised too.
+
+The card's first N bytes are overwritten by the upload. Use a card whose data may be lost.
+
+The card is written in the loop that serves the link. While the card is busy with a write, the loop waits, and nothing on the link is
+answered. The longest such wait measured was 95 ms in a 4 MB upload. Some uploads end with `final=12` (a timeout) after all their parts
+were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled yet (#147). The measured runs are in the board-check wiki
+(`.wiki/Common/Protocols/VUB/.tool/board/README.md`, Results).
+
+
+## Layout
+
+```
+.demo/ESP32P4/
+├── CMakeLists.txt                 ← ESP-IDF project
+├── sdkconfig.defaults
+├── main.cpp                       ← entry point (app_main)
+├── main/
+│   └── CMakeLists.txt             ← ESP-IDF component: sources and include paths
+├── BSP/
+│   ├── BSP.h / BSP.cpp            ← the USB adapter and the system tick
+│   └── VHALConfig.h               ← VHAL configuration (no VHAL console)
+└── Application/
+    ├── Application.h / .cpp
+    ├── AppThreads/MainTask.h      ← the task that runs the demo
+    └── DemoVubSd/
+        ├── DemoVubSd.h / .cpp     ← the USB device, the VUB stack and the transfers
+        ├── Descriptors/VubSdP4Descriptors.h
+        └── Storage/SdStorage.h / .cpp   ← the card, its power and its byte view
+```
+
+The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then yields with `vTaskDelay(1)`. At
+`CONFIG_FREERTOS_HZ=1000` that is 1 ms, so the idle task runs and the task watchdog is fed.
