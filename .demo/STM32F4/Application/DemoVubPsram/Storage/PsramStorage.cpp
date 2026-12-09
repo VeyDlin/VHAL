@@ -25,7 +25,9 @@ namespace DemoVubPsram {
 		// The part's CE# low maximum is the default 3 us: it fits both grades of the part and the 48 MHz window.
 		constexpr SpiPsram::Config PsramConfig{
 			.part = &SpiPsramIC::APS6404L,
-			.clockHz = SpiMaxHz
+			.clockHz = SpiMaxHz,
+			// The window's time outside its bits on this board, in nanoseconds (chip-select steps and the window tail). Set from the board.
+			.windowOverheadNs = 1100
 		};
 
 
@@ -46,6 +48,7 @@ namespace DemoVubPsram {
 
 		public:
 			PsramSpiAdapter(SPIAdapterF4& adapter, AGPIO& pin) : spi(adapter), chipSelect(pin) {
+				spi.SetWindowChipSelect(&chipSelect);
 			}
 
 
@@ -61,10 +64,9 @@ namespace DemoVubPsram {
 			}
 
 
-			// The chip select of the full-duplex window only. The window is one armed DMA transfer, which keeps no continuous state, and the
-			// SPI has no chip-select pin of its own, so the virtual Continuous of the SPI is not called on this path.
-			void WindowSelect(bool enable) {
-				chipSelect.SetState(!enable);
+			// The window's transfer. The SPI drives the chip select of the window itself, on the pin given at construction.
+			ResultStatus WriteReadWindow(uint8* transmit, uint8* receive, uint32 size) {
+				return spi.WriteReadWindow(transmit, receive, size);
 			}
 
 
