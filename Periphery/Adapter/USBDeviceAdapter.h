@@ -116,8 +116,10 @@ public:
 	struct EndpointConfig {
 		uint8 address = 0;
 		USBEndpointType type = USBEndpointType::Bulk;
-		// Full speed limits: 8, 16, 32 or 64 for bulk, up to 64 for interrupt, 1 to 1023 for isochronous. A port may refuse an isochronous size its
-		// packet memory cannot hold (outOfMemory). Endpoint 0 is not opened here.
+		// Full speed limits: 8, 16, 32 or 64 for bulk, up to 64 for interrupt, 1 to 1023 for isochronous. High speed (a port with
+		// parameters.highSpeed that enumerated at High, USB 2.0 sections 5.6.4, 5.7.3 and 5.8.3): bulk 512 only, interrupt and isochronous
+		// up to 1024. The bulk size is 512 at High and the core does not check it, so the function opens 512 when Speed() is High. A port
+		// may refuse an isochronous size its packet memory cannot hold (outOfMemory). Endpoint 0 is not opened here.
 		uint16 maxPacketSize = 64;
 		// Bulk only: two packet buffers, so the hardware keeps one busy while the other is handled. A port that cannot
 		// provide it returns notSupported. Any other type with this set returns invalidParameter. An isochronous endpoint always
@@ -134,6 +136,10 @@ public:
 	// or allocate. A delegate is a function pointer with a context, made with Callback::Delegate::Bind() on a member function; a
 	// lambda with captures does not fit. An empty delegate is skipped. To replace one while its interrupt may run, use the
 	// SetOn... setter of that event.
+	// A bus reset. The speed is the one the connection enumerated at: Full, or High on a port with parameters.highSpeed when the host
+	// accepted it (see MaxSpeed()). Some ports learn the speed only after the reset: a DWC2 port does so at the enumeration-done
+	// interrupt (ENUMDNE). Such a port passes the speed it knows when it raises this event. The device core stores the speed for
+	// Speed() before any function hears the reset.
 	Callback::Delegate<void(USBSpeed speed)> onBusReset;
 
 

@@ -185,7 +185,15 @@ The core answers these itself:
 | GET_INTERFACE | Interface | In `Configured`, owned interfaces, from `GetInterface()` |
 | SET_INTERFACE | Interface | In `Configured`, owned interfaces, calls `OnSetInterface()` |
 
-GET_DESCRIPTOR answers are cut to `wLength`. The device qualifier (type 6) and the other-speed configuration (type 7) are stalled, because the device has one speed.
+GET_DESCRIPTOR answers are cut to `wLength`. A device with the high-speed set (the chain calls `HighSpeed()`) on a port with `Parameters::highSpeed` is high-speed capable, and then:
+
+- The configuration (index 0) is `highSpeedConfiguration` after a High reset, and `configuration` otherwise.
+- The device qualifier (type 6) is answered with `deviceQualifier`.
+- The other-speed configuration (type 7, index 0) is `otherSpeedConfigurationAtHighSpeed` after a High reset (the full-speed configuration), and `otherSpeedConfigurationAtFullSpeed` otherwise (the high-speed configuration).
+
+Any other device has one speed: the qualifier and the other-speed configuration are stalled, as they always were, and the configuration is unchanged.
+
+`Speed()` is the speed of the last bus reset. It is Full before the first reset. A function reads it in `OnConfigured()` to choose its packet sizes (USB 2.0 section 5.8.3). `Start()` refuses `highSpeed` with `invalidParameter` when the set has no high-speed configuration, before it touches the adapter.
 
 Requests whose direction is wrong for the standard request are stalled. Requests to an interface or to an endpoint other than 0 are stalled unless the device is configured. A suspended device counts by the state it was in before the suspend.
 
@@ -285,7 +293,7 @@ From an interrupt callback, these calls need no critical section. From `Process(
 
 ## Limits
 
-- One configuration, one speed.
+- One configuration. One speed at a time: Full, or High on a high-speed capable port (see GET_DESCRIPTOR above).
 - Four run-time strings in one configuration (`USBMaxRuntimeStrings`), each given before `Start()` in static storage.
 - Critical sections nest, so a caller may wrap a call in its own section, even inside another one. The core opens no section of its own.
 - No allocation. The core stores what it needs in its own members.

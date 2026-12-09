@@ -18,7 +18,8 @@ Status: the core, the descriptor builders, WebUSB, the built-in classes (vendor 
 | In | Out |
 |----|-----|
 | Full-speed device on the STM32G4 `fsdev` controller, see [USBDeviceAdapterG4](../../../Periphery/Adapter/Port/STM32/G4/USBDeviceAdapterG4.md) | Host role |
-| Control pipe, standard requests, SET_ADDRESS, one configuration with interface alternate settings | High speed. All current ports are full speed, with no external PHY |
+| Control pipe, standard requests, SET_ADDRESS, one configuration with interface alternate settings | - |
+| High-speed descriptors: the high-speed configuration, the other-speed configurations and the device qualifier, with `HighSpeed()` and a port with a high-speed PHY | Isochronous endpoints at high speed (refused by the builder for now) |
 | Class and vendor requests, routed to the function that owns the interface or endpoint | USB Audio 2.0, and a speaker with a feedback endpoint (the USB Audio 1.0 speaker is adaptive, see [Class/Audio](Class/Audio/README.md)) |
 | USB Audio 1.0: a microphone and a speaker on isochronous endpoints, with mute, volume and sampling rates, see [Class/Audio](Class/Audio/README.md) | - |
 | Descriptor builders that run at compile time and check their input | USB Power Delivery, Link Power Management, battery charging detection |
@@ -225,7 +226,7 @@ System::CriticalSection(false);
 
 | Item | Limit |
 |------|-------|
-| Speed | Full speed only |
+| Speed | Full speed. High speed only on a port with a high-speed PHY, with `Parameters::highSpeed` and a chain that calls `HighSpeed()`, and with no isochronous endpoint |
 | Configurations | One. `bNumConfigurations` must be 1 |
 | Endpoint numbers | `Parameters::endpointCount` (default 4). At most 8 on the G4 port, endpoint 0 included |
 | Packet memory (G4) | 1024 bytes, shared by all endpoints. Endpoint 0 takes 128 bytes, and the buffer table 8 bytes for each endpoint number up to the highest in the descriptors (64 bytes when none is set) |
