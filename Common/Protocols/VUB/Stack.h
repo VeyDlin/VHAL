@@ -2292,11 +2292,28 @@ private:
 				FrameStatus state = std::get<HopTypeOf<Port>::framingIndex>(hop.blocks).Poll(now, hop.rx.Span(), length);
 				HandleFrame<Port>(state, length);
 			} else {
-				uint8 value = 0;
-				while (hop.ring.TryPop(value)) {
-					std::size_t length = 0;
-					FrameStatus state = std::get<HopTypeOf<Port>::framingIndex>(hop.blocks).Push(value, hop.rx.Span(), length);
-					HandleFrame<Port>(state, length);
+				using FramingType = std::remove_reference_t<decltype(std::get<HopTypeOf<Port>::framingIndex>(hop.blocks))>;
+				if constexpr (requires(FramingType& framing, std::span<const uint8> bytes, std::span<uint8> out, std::size_t& length, FrameStatus& state) {
+					framing.Push(bytes, out, length, state);
+				}) {
+					// The framing takes a run of the ring in place. Each run is dropped from the ring before its packet is handled, so the
+					// ring holds what it holds at the packet in the byte form.
+					std::span<const uint8> run = hop.ring.ContiguousRun();
+					while (!run.empty()) {
+						std::size_t length = 0;
+						FrameStatus state = FrameStatus::pending;
+						std::size_t taken = std::get<HopTypeOf<Port>::framingIndex>(hop.blocks).Push(run, hop.rx.Span(), length, state);
+						hop.ring.Drop(static_cast<uint16>(taken));
+						HandleFrame<Port>(state, length);
+						run = hop.ring.ContiguousRun();
+					}
+				} else {
+					uint8 value = 0;
+					while (hop.ring.TryPop(value)) {
+						std::size_t length = 0;
+						FrameStatus state = std::get<HopTypeOf<Port>::framingIndex>(hop.blocks).Push(value, hop.rx.Span(), length);
+						HandleFrame<Port>(state, length);
+					}
 				}
 			}
 		}
@@ -2638,12 +2655,39 @@ private:
 	}
 
 
-	// Feeds the bytes of a byte-stream link through Feed, one by one.
+	// Feeds the bytes of a byte-stream link. A link with a receive ring and no timed framing gives the run to the ring in one copy; a timed
+	// framing keeps the time of each byte, so its bytes go through Feed one by one.
 	template<std::size_t Port = 0>
 	static void ReceiveBytesThunk(void* owner, std::span<const uint8> bytes) {
 		Stack* self = static_cast<Stack*>(owner);
-		for (uint8 value : bytes) {
-			self->template Feed<Port>(value);
+		if constexpr (HopTypeOf<Port>::framingTimed) {
+			for (uint8 value : bytes) {
+				self->template Feed<Port>(value);
+			}
+		} else {
+			self->template FeedRun<Port>(bytes);
+		}
+	}
+
+
+	// Takes a run of received bytes into the receive ring of a byte-stream link without timed framing. The ring takes the bytes it has room
+	// for in one copy. The bytes it has no room for are counted as Feed counts them, one per byte, so the drop counts are those of Feed.
+	template<std::size_t Port>
+	void FeedRun(std::span<const uint8> bytes) {
+		if constexpr (!inMemory) {
+			if (!Ready()) {
+				return;
+			}
+		}
+
+		auto& hop = HopOf<Port>();
+		std::size_t stored = hop.ring.Push(bytes);
+		if (stored > 0) {
+			NoteReceiveFill();
+		}
+
+		for (std::size_t index = stored; index < bytes.size(); index++) {
+			DropIsr(&DropState::ringFullIsr);
 		}
 	}
 

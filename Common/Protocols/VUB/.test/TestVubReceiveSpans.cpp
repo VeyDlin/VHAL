@@ -144,7 +144,8 @@ Outcome Collect(SpanStack& stack) {
 Outcome RunByteWise(const std::vector<uint8>& wire, const std::vector<std::size_t>& chunks) {
 	testReceivedCount = 0;
 	testNowUs = 0;
-	SpanStack stack;
+	SpanStreamLink link;
+	SpanStack stack(link);
 	std::size_t position = 0;
 	for (std::size_t chunk : chunks) {
 		for (std::size_t index = 0; index < chunk; index++) {
@@ -163,7 +164,8 @@ Outcome RunByteWise(const std::vector<uint8>& wire, const std::vector<std::size_
 Outcome RunSpans(const std::vector<uint8>& wire, const std::vector<std::size_t>& chunks) {
 	testReceivedCount = 0;
 	testNowUs = 0;
-	SpanStack stack;
+	SpanStreamLink link;
+	SpanStack stack(link);
 	SIM_EXPECT(spanReceiver.Attached());
 	std::size_t position = 0;
 	for (std::size_t chunk : chunks) {

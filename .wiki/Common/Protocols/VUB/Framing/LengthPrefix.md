@@ -54,6 +54,10 @@ is good, the payload is as many bytes as the header's length says, and they foll
   one byte at a time until it finds a good header.
 - Bytes that are not a header are dropped without a count. They are noise, not packets, and the framing has no status for them.
 
+The stack hands the framing a run of the receive ring through `Push(span, out, length, state)`, when the framing has that form. Header
+bytes go through the byte form, so the check and the refusals are the same. A payload run is copied in one block, up to the end of the
+payload. The call stops after a packet or a refused header, so the packet is handled before the rest of the run is taken.
+
 ## Lost bytes
 
 The payload has no check, so the framing does not notice a lost payload byte. Its integrity is the job of a transform above it, a CRC.
