@@ -1641,7 +1641,8 @@ The transfers of the requests layer (`Download()` and `Upload()` commands, pause
 [Requests/Transfers](Requests/Transfers).
 
 The file sources of a download are on a device: [FileSystemSource](Files/FileSystemSource) sends a file of an `IFileSystem`, and
-[DirectorySource](Files/DirectorySource) sends the listing of a directory in a fixed entry format.
+[DirectorySource](Files/DirectorySource) sends the listing of a directory in a fixed entry format. [FileService](Files/FileService) is the
+device helper that serves a list and a get of a path by name, with the two commands a product declares.
 
 Not built: the ping byte that carries the hop count on a chain with `Ttl()`, large data, encryption, values and subscriptions, and
 the SPI links. KeepAlive and events remain for a chain without an address. The CRC engines are the shared library's (see the

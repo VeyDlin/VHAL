@@ -26,6 +26,9 @@ using namespace VUB;
 // The file service over a loopback of the requests layer: a requester lists and gets paths of a FAT image, and the responder serves them with
 // a FileService. The bytes the requester's sinks hold must equal the listing or the file. The finals are kept in order, so a test checks the
 // status of each request.
+//
+// A refused request has no transfer, but the requester still gives its sink the final: the sink is finished with size 0. So a refusal is
+// checked by its size of 0, not by an unfinished sink.
 
 
 enum class FileTestCommand : uint8 {
@@ -347,7 +350,7 @@ void TestGetMissingFileIsNotFound() {
 	SIM_EXPECT(rig.RunUntilFinals(1));
 	SIM_EXPECT(fileFinals[0].result == ResultStatus::ok);
 	SIM_EXPECT(fileFinals[0].status == FileStatus::notFound);
-	SIM_EXPECT(!sink.Finished());
+	SIM_EXPECT(sink.FinalSize() == 0u);
 }
 
 
@@ -364,7 +367,7 @@ void TestGetDirectoryIsIsDirectory() {
 	SIM_EXPECT(rig.SendGet("/SUB", sink));
 	SIM_EXPECT(rig.RunUntilFinals(1));
 	SIM_EXPECT(fileFinals[0].status == FileStatus::isDirectory);
-	SIM_EXPECT(!sink.Finished());
+	SIM_EXPECT(sink.FinalSize() == 0u);
 }
 
 
@@ -381,7 +384,7 @@ void TestListFileIsNotDirectory() {
 	SIM_EXPECT(rig.SendList("/BETA.TXT", sink));
 	SIM_EXPECT(rig.RunUntilFinals(1));
 	SIM_EXPECT(fileFinals[0].status == FileStatus::notDirectory);
-	SIM_EXPECT(!sink.Finished());
+	SIM_EXPECT(sink.FinalSize() == 0u);
 }
 
 
@@ -413,7 +416,7 @@ void TestEmptyPathIsBadPath() {
 	SIM_EXPECT(rig.SendGet("", sink));
 	SIM_EXPECT(rig.RunUntilFinals(1));
 	SIM_EXPECT(fileFinals[0].status == FileStatus::badPath);
-	SIM_EXPECT(!sink.Finished());
+	SIM_EXPECT(sink.FinalSize() == 0u);
 }
 
 
@@ -434,7 +437,7 @@ void TestSecondGetWhileRunningIsBusy() {
 	SIM_EXPECT(rig.RunUntilFinals(2));
 	SIM_EXPECT(fileFinals[0].status == FileStatus::busy);
 	SIM_EXPECT(fileFinals[1].status == FileStatus::done);
-	SIM_EXPECT(!secondSink.Finished());
+	SIM_EXPECT(secondSink.FinalSize() == 0u);
 	SIM_EXPECT(MemoryBytes(firstMemory, 1234) == FilePattern(1234));
 }
 
