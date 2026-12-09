@@ -1,7 +1,6 @@
 #pragma once
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
-#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -14,11 +13,13 @@
 namespace VUB {
 
 
-// The CRC-32 state of a transfer's receiver, kept only when the layer has TransferCrc. running is the CRC of the parts below cursor, and
-// readOffset counts the bytes of the part at cursor that were read back. readBack: the sink answers ReadBack, so the receiver computes the CRC.
-// startKnown and startValue: the START carried a CRC. endKnown and endValue: the FINAL or the END carried one.
+// The CRC-32 state of a transfer's receiver, kept only when the layer has TransferCrc. CrcType is the layer's CRC-32 type (its engine). running
+// is the CRC of the parts below cursor, and readOffset counts the bytes of the part at cursor that were read back. readBack: the sink answers
+// ReadBack, so the receiver computes the CRC. startKnown and startValue: the START carried a CRC. endKnown and endValue: the FINAL or the END
+// carried one.
+template<typename CrcType>
 struct ReceiveCrc {
-	Checksum::Crc32IsoHdlc running{};
+	CrcType running{};
 	uint32 cursor = 0;
 	std::size_t readOffset = 0;
 	bool readBack = false;
@@ -50,7 +51,7 @@ struct NoReceiveCrc {
 // sink, and each part in the window has one bit of held (it came and was written) and one bit of asked (it is in an ASK that is not answered
 // yet). A part is in the window at the position of its index modulo Window, so the bits of a part that leaves the window are free for the part
 // Window above it. A held part is never asked; a part that is neither held nor asked is a candidate for the next ASK.
-template<std::size_t Window, bool withCrc = false>
+template<std::size_t Window, bool withCrc, typename CrcType>
 struct ReceiveTransfer {
 	static constexpr std::size_t windowBytes = Window / 8;
 
@@ -99,7 +100,7 @@ struct ReceiveTransfer {
 	uint32 stalled = 0;
 	std::array<uint8, windowBytes> held{};
 	std::array<uint8, windowBytes> asked{};
-	[[no_unique_address]] std::conditional_t<withCrc, ReceiveCrc, NoReceiveCrc> crc{};
+	[[no_unique_address]] std::conditional_t<withCrc, ReceiveCrc<CrcType>, NoReceiveCrc> crc{};
 
 
 	// Takes the entry for the request of a slot, with its sink. Nothing is held or asked yet, and the START has not come.

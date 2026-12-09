@@ -68,6 +68,7 @@ Each option is a step of the layer's builder. Defaults are those of `RequestsOpt
 | `AskRanges(n)` | 4 | Ranges one ASK asks for, and the sender's queue of asked ranges per transfer. |
 | `StallAsks(n)` | 8 | Asks in a row with no new part that end a transfer with `timeout`. Zero is refused. |
 | `TransferCrc()` | off | The CRC-32 of the whole data (`Checksum::Crc32IsoHdlc`). Off links no CRC code. |
+| `TransferCrcEngine(engine)` | `CrcEngine::bitwise` | The engine of that CRC: `CrcEngine::bitwise`, `CrcEngine::nibble` or `CrcEngine::table`. Needs `TransferCrc()` before it in the chain, and is refused without it. |
 
 Per command: `.Download()` or `.Upload()`, and the usual `.ReplyTimeoutMs(n)` and `.TicketTimeoutMs(n)`. A download's requester sends with
 `Send(body, sink)`, or `Send(body, sink, ResumeAt{...})`, and an upload's requester with `Send(body, source)`.
@@ -155,6 +156,16 @@ The wiki for `FileSource` and `FileSink` is on the PC pages.
   Only the parts that are read back are checked against the sink.
 - **The cost.** The option adds 4 bytes to each packet that carries a CRC, and the CRC state and the read-back code of each side. The size rows
   are in the section below.
+- **The engine.** `TransferCrcEngine(VUB::CrcEngine::table)` computes the CRC with `Checksum::Crc32IsoHdlc::With<Checksum::CrcTable>`. The
+  default, `CrcEngine::bitwise`, is `Checksum::Crc32IsoHdlc` as before, so a layer that does not name an engine builds the same code. The
+  engines cost, for the CRC-32 (`Checksum/CRC/Crc.md`, Engines):
+  - `bitwise`: no table, eight steps of about five instructions per byte on a Cortex-M4;
+  - `nibble` (`CrcEngine::nibble`): a 16-entry table of 32 bits, 64 bytes of flash, two lookups per byte;
+  - `table` (`CrcEngine::table`): a 256-entry table of 32 bits, 1024 bytes of flash, one lookup per byte.
+  Every engine has RAM of 0 for its table, which is in flash. The size rows of the section below measure the default; the table's cost is
+  the flash above.
+- **The wire does not change.** Every engine gives the same CRC, so the two ends of a transfer may use different engines: a sender with the
+  table engine and a receiver with the bitwise one, or the reverse, complete and check the same CRC-32. The engine is local to each side.
 
 ## Results
 

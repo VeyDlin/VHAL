@@ -1,5 +1,6 @@
 #pragma once
 #include <Protocols/VUB/Requests/Transfer.h>
+#include <Utilities/Checksum/CRC/Engine/CrcTable.h>
 #include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -26,7 +27,7 @@ namespace VUB::PC {
 // Tag folds the file's current size and last-write time into 32 bits: the size, XOR the low 32 bits of the time, XOR the high 32 bits. A
 // rewritten file changes its time, so it gets a new tag, and a resumed download compares the tag it had with this one.
 //
-// Crc32 is the CRC-32 (Checksum::Crc32IsoHdlc) of the whole file. It is computed from the file the first time it is asked, and kept, so
+// Crc32 is the CRC-32 (Checksum::Crc32IsoHdlc, with the table engine) of the whole file. It is computed from the file the first time it is asked, and kept, so
 // a later change to the file is not seen by the same source.
 class FileSource : public ISource {
 public:
@@ -143,7 +144,7 @@ private:
 			return ResultStatus::ioError;
 		}
 
-		Checksum::Crc32IsoHdlc running;
+		Checksum::Crc32IsoHdlc::With<Checksum::CrcTable> running;
 		std::array<uint8, 4096> chunk{};
 		uint32 left = size;
 		while (left > 0) {

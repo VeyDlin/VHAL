@@ -25,7 +25,7 @@ namespace VUB {
 template<typename Commands, typename Plan, TransferDirection direction>
 class TransferReceiver {
 public:
-	using Entry = ReceiveTransfer<Plan::transferWindow, Plan::transferCrc>;
+	using Entry = ReceiveTransfer<Plan::transferWindow, Plan::transferCrc, typename Plan::TransferCrcType>;
 
 
 	// The entry that is free, or nullptr when every entry is claimed. Called in a section.

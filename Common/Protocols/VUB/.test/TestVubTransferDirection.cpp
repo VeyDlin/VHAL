@@ -1,5 +1,6 @@
 #include "SimCheck.h"
 #include <Protocols/VUB/Requests/Commands.h>
+#include <Protocols/VUB/Requests/CrcEngine.h>
 #include <Protocols/VUB/Requests/Receiver.h>
 #include <Protocols/VUB/Requests/Sender.h>
 #include <Protocols/VUB/Requests/Transfer.h>
@@ -28,6 +29,7 @@ struct TestPlan {
 	static constexpr bool reorders = true;
 	static constexpr uint32 stallAsks = 3;
 	static constexpr bool transferCrc = false;
+	using TransferCrcType = TransferCrcOf<CrcEngine::bitwise>;
 	static constexpr std::size_t largestPacket = 64;
 	static constexpr uint32 maxTransferBytes = 1024;
 	static constexpr uint16 partBytes = 0;
