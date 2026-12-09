@@ -24,6 +24,7 @@ static_assert(VUB::ReportingLink<Bulk>, "the bulk link reports its state");
 static_assert(!VUB::ReceivingLink<Bulk>, "the bulk link does not receive in an interrupt");
 static_assert(Bulk::traits.reliable, "the bulk link is reliable");
 static_assert(Bulk::traits.reportsState, "the bulk link reports its state");
+static_assert(requires(Bulk& link) { link.WaitForActivity(1U); }, "the bulk link waits for its activity");
 
 
 inline void CheckSerialMatch() {
@@ -58,6 +59,9 @@ inline void CheckClosedLink() {
 	const std::array<uint8, 4> bytes = {1, 2, 3, 4};
 	SIM_EXPECT(link.Write(bytes).Value() == 0);
 	link.Poll(VUB::Receiver());
+	SIM_EXPECT(!link.IsOpen());
+	// With nothing in flight the wait sleeps for its time and returns.
+	link.WaitForActivity(1U);
 	SIM_EXPECT(!link.IsOpen());
 }
 

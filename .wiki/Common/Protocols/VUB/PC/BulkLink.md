@@ -8,7 +8,8 @@ Header: `Common/Protocols/VUB/PC/BulkLink.h`. Namespace `VUB::PC`. See the [PC p
 
 `LinkTraits().Reliable().FullDuplex().ReportsState().MaxPacket(256)`. A stream link, reliable. The link is up while the device is open.
 
-Members: `Open(Settings)`, `Close()`, `IsOpen()`, `Write(span)` (a `Result<std::size_t>`), `Poll(Receiver)`, `SetStateSink(StateSink)`. It
+Members: `Open(Settings)`, `Close()`, `IsOpen()`, `Write(span)` (a `Result<std::size_t>`), `Poll(Receiver)`, `SetStateSink(StateSink)`,
+and `WaitForActivity(milliseconds)` (see Transfers). It
 satisfies `VUB::StreamLink`, `VUB::PollingLink` and `VUB::ReportingLink`.
 
 ## Settings
@@ -30,20 +31,43 @@ satisfies `VUB::StreamLink`, `VUB::PollingLink` and `VUB::ReportingLink`.
    backslash. An empty serial in the settings matches any device.
 3. `CreateFileW` opens the path with `FILE_FLAG_OVERLAPPED`, and `WinUsb_Initialize` gives the interface handle. The two events are made with
    `CreateEventW`; when one fails, `Open` frees the device and the events and returns `ioError`.
-4. One overlapped `WinUsb_ReadPipe` of 64 bytes is always pending, into the link's buffer. `Poll` takes the completed read with
-   `WinUsb_GetOverlappedResult` and feeds up to the receiver's room; the next read starts once every byte is fed.
-5. `Write` copies up to 64 bytes into the link's buffer and starts an overlapped `WinUsb_WritePipe`. It returns zero while the previous write
-   is pending. A failed read or write reports down and cancels the transfers in flight; `Poll` releases the device once they have completed.
+4. Four overlapped `WinUsb_ReadPipe` of 16384 bytes are always pending, each into its own part of the link's read buffers. `Poll` takes the
+   head read, the oldest, with `WinUsb_GetOverlappedResult`, and feeds its bytes to the receiver while the receiver has room. WinUSB
+   completes the reads of a pipe in the order they were submitted, so the head is the only read that `Poll` checks. A read whose bytes are
+   all fed is submitted again, and the next read becomes the head.
+5. `Write` copies as much as fits into the filling buffer, and submits that buffer as an overlapped `WinUsb_WritePipe` of up to 16384 bytes
+   when a transfer slot is free (see Transfers). A failed read or write reports down and cancels the transfers in flight with
+   `WinUsb_AbortPipe` on both pipes; `Poll` releases the device once they have completed.
 
 ## Linux: libusb
 
 1. `libusb_init` and `libusb_get_device_list`; the device is matched by `idVendor` and `idProduct`, and its serial string descriptor is read
    when a serial is given.
 2. `libusb_open` and `libusb_claim_interface` for the interface number.
-3. Asynchronous bulk transfers with the link's buffers: one IN transfer is always in flight, and an OUT transfer is in flight while a write
-   is pending. `Poll` and `Write` run `libusb_handle_events_timeout_completed` with a zero timeout, so they never wait. A failed transfer
-   reports down and cancels the transfers in flight; `Poll` frees the transfers, releases the interface and closes the handle once the
-   cancelled transfers have completed.
+3. Asynchronous bulk transfers with the link's buffers, in the same ring as Windows: four IN transfers of 16384 bytes are always in flight,
+   and up to two OUT transfers of 16384 bytes, from a filling buffer. Each transfer's callback leaves its result for `Poll` or `Write` to
+   take, in ring order. `Poll` and `Write` run `libusb_handle_events_timeout_completed` with a zero timeout, so they never wait. A failed
+   transfer reports down and cancels the transfers in flight; `Poll` frees the transfers, releases the interface and closes the handle once
+   the cancelled transfers have completed.
+
+## Transfers
+
+- Reads: four of 16384 bytes, always in flight. A read ends at a short packet or a zero-length packet, which the device sends at the end
+  of a run, so a read may be shorter than 16384 bytes. No timeout is set per read.
+- Writes: up to two of 16384 bytes in flight, from a ring of three buffers: two in flight and one filling buffer. `Write` copies as much
+  as fits into the filling buffer, so several frames can share one transfer. The filling buffer is submitted at once when a transfer slot
+  is free; otherwise `Poll` or the next `Write` submits it after a slot frees. `Write` returns zero only when nothing fits.
+- The trait stays `MaxPacket(256)`. The link's buffers take 112 KiB: the four reads and the three write buffers.
+
+## Waiting
+
+`WaitForActivity(milliseconds)` waits until a transfer completes, or until the time is over. It returns at once when the head read has
+completed and its bytes are not fed yet. When no transfer is in flight it sleeps for the time. On Windows it waits with
+`WaitForMultipleObjects` over the events of the transfers in flight, with `bWaitAll` FALSE. On Linux it runs
+`libusb_handle_events_timeout_completed` with the time. The caller polls the link after it returns. vubcheck's run loops use it in place of
+a 1 ms sleep, when the link has it (see the board README, Timing).
+
+## Closing
 
 ## Closing
 
@@ -101,5 +125,6 @@ void RunBulk() {
 ## Test
 
 `TestVubPcBulk.cpp` checks that the link satisfies the stream, polling and reporting concepts, that the serial match is a plain function,
-that a GUID is read from its text on Windows, and that a link which is not open takes no bytes. No test opens an interface: the device is
+that a GUID is read from its text on Windows, that a link which is not open takes no bytes, and that its `WaitForActivity` returns. No test
+opens an interface: the device is
 found and opened only on hardware. The host tests compile the Windows and the Linux code paths of the device search and the transfers.

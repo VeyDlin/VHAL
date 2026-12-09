@@ -1,4 +1,5 @@
 #pragma once
+#include "Pacing.h"
 #include <Protocols/VUB/.tool/common/ActuatorCommands.h>
 #include <Protocols/VUB/.tool/common/TransferPattern.h>
 #include <Protocols/VUB/PC/FileSink.h>
@@ -53,9 +54,9 @@ namespace VubBoard {
 
 
 		// Sends the download with the sink, and retries it while the layer is busy, until the deadline. The stack is processed between the
-		// tries, so the layer can free the slot or the transfer that made it busy.
-		template<typename HandleType, typename StackType>
-		ResultStatus SendDownload(HandleType& handle, StackType& stack, VUB::ISink& sink, uint32 bytes, std::chrono::steady_clock::time_point deadline) {
+		// tries, and the link waits between them, so the layer can free the slot or the transfer that made it busy.
+		template<typename HandleType, typename StackType, typename LinkType>
+		ResultStatus SendDownload(HandleType& handle, StackType& stack, LinkType& link, VUB::ISink& sink, uint32 bytes, std::chrono::steady_clock::time_point deadline) {
 			while (true) {
 				Result<VUB::RequestId> sent = handle.template Send<Actuator::ActuatorCommand::download, &OnTransferFinal>(Actuator::SizeBody{bytes}, sink);
 				if (sent.IsOk()) {
@@ -67,14 +68,15 @@ namespace VubBoard {
 				}
 
 				stack.Process();
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				WaitRound(link);
 			}
 		}
 
 
-		// Sends the upload with the source, and retries it while the layer is busy, until the deadline. The stack is processed between the tries.
-		template<typename HandleType, typename StackType>
-		ResultStatus SendUpload(HandleType& handle, StackType& stack, VUB::ISource& source, uint32 bytes, std::chrono::steady_clock::time_point deadline) {
+		// Sends the upload with the source, and retries it while the layer is busy, until the deadline. The stack is processed between the tries,
+		// and the link waits between them.
+		template<typename HandleType, typename StackType, typename LinkType>
+		ResultStatus SendUpload(HandleType& handle, StackType& stack, LinkType& link, VUB::ISource& source, uint32 bytes, std::chrono::steady_clock::time_point deadline) {
 			while (true) {
 				Result<VUB::RequestId> sent = handle.template Send<Actuator::ActuatorCommand::upload, &OnTransferFinal>(Actuator::SizeBody{bytes}, source);
 				if (sent.IsOk()) {
@@ -86,7 +88,7 @@ namespace VubBoard {
 				}
 
 				stack.Process();
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				WaitRound(link);
 			}
 		}
 
@@ -148,7 +150,7 @@ namespace VubBoard {
 			return 2;
 		}
 
-		ResultStatus sendError = download ? SendDownload(handle, stack, sink, size, deadline) : SendUpload(handle, stack, source, size, deadline);
+		ResultStatus sendError = download ? SendDownload(handle, stack, link, sink, size, deadline) : SendUpload(handle, stack, link, source, size, deadline);
 		// The run ends with the final of the request. A download's sink finishes with the transfer, so it is awaited only when the final says
 		// the transfer ran to its end: a request that the device refused gets a final, and no Finish.
 		if (sendError == ResultStatus::ok) {
@@ -159,7 +161,7 @@ namespace VubBoard {
 				}
 
 				stack.Process();
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				WaitRound(link);
 			}
 		}
 

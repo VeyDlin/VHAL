@@ -92,7 +92,7 @@ namespace VubBoard {
 				break;
 			}
 
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			WaitRound(link);
 		}
 
 		double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -103,7 +103,7 @@ namespace VubBoard {
 		std::chrono::steady_clock::time_point finish = std::chrono::steady_clock::now();
 		while (std::chrono::steady_clock::now() - finish < std::chrono::milliseconds(300)) {
 			stack.Process();
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			WaitRound(link);
 		}
 
 		received.clear();
