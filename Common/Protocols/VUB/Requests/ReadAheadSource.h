@@ -74,6 +74,13 @@ public:
 	}
 
 
+	// Drops the staged range, so the next read asks the inner source again. A caller whose inner data changed calls it, for example a file
+	// service when its volume changes, so that no read is served from the old data.
+	void Invalidate() {
+		filled = 0;
+	}
+
+
 private:
 	// True when the range of length bytes at the offset lies inside the staged range.
 	bool Staged(uint32 at, std::size_t length) const {
