@@ -120,6 +120,10 @@ using FileResponderCrc = VUB::RequestsOf<FileCommands, FileResponderHandlers, Re
 using FileRequester = VUB::RequestsOf<FileCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16}>;
 using FileRequesterCrc = VUB::RequestsOf<FileCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true}>;
 
+// The same two with the table engine of the transfer CRC (RequestsOptions::transferCrcEngine). The wire is the same, so each end may use its own engine.
+using FileResponderCrcTable = VUB::RequestsOf<FileCommands, FileResponderHandlers, RequestsOptions{.tickets = 1, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferCrc = true, .transferCrcEngine = CrcEngine::table}>;
+using FileRequesterCrcTable = VUB::RequestsOf<FileCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true, .transferCrcEngine = CrcEngine::table}>;
+
 
 // The result of one run: the requester's final and its result, the send's error when the request was refused, and the steps taken.
 struct FileRun {
@@ -394,6 +398,37 @@ void TestUploadFileWithCrc() {
 }
 
 
+// The download with the table engine on the responder and bitwise on the requester: the sink gets the CRC-32 of the file, which the table engine sent.
+void TestDownloadTableResponderBitwiseRequester() {
+	CheckDownloadFile<FileRequesterCrc, FileResponderCrcTable>(15, true);
+}
+
+
+// The download with bitwise on the responder and the table engine on the requester: the requester's ReadBack and its FINAL check agree with the sender's CRC.
+void TestDownloadBitwiseResponderTableRequester() {
+	CheckDownloadFile<FileRequesterCrcTable, FileResponderCrc>(16, true);
+}
+
+
+// The upload with the table engine on the requester and bitwise on the responder: the responder checks the CRC-32 that the table engine computed.
+void TestUploadTableRequesterBitwiseResponder() {
+	CheckUploadFile<FileRequesterCrcTable, FileResponderCrc>(17, true);
+}
+
+
+// The upload with bitwise on the requester and the table engine on the responder.
+void TestUploadBitwiseRequesterTableResponder() {
+	CheckUploadFile<FileRequesterCrc, FileResponderCrcTable>(18, true);
+}
+
+
+// The download and the upload with the table engine on both ends.
+void TestTableOnBothEnds() {
+	CheckDownloadFile<FileRequesterCrcTable, FileResponderCrcTable>(19, true);
+	CheckUploadFile<FileRequesterCrcTable, FileResponderCrcTable>(20, true);
+}
+
+
 // A FileSink that holds bytes from an earlier attempt keeps them when it is opened again: a resume starts with what is on the disk.
 void TestSinkOpenKeepsBytes() {
 	TestFiles files;
@@ -521,6 +556,11 @@ int main() {
 	TestDownloadFileWithCrc();
 	TestUploadFileFromFile();
 	TestUploadFileWithCrc();
+	TestDownloadTableResponderBitwiseRequester();
+	TestDownloadBitwiseResponderTableRequester();
+	TestUploadTableRequesterBitwiseResponder();
+	TestUploadBitwiseRequesterTableResponder();
+	TestTableOnBothEnds();
 	TestSinkOpenKeepsBytes();
 	TestSinkOkTruncatesToSize();
 	TestTagChangesAfterRewrite();
