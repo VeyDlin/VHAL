@@ -1,5 +1,8 @@
 #include <BSP.h>
 #include <DemoUSBCdc/DemoUSBCdc.h>
+#ifdef VHAL_DEMO_VUB_PSRAM
+#include <DemoVubPsram/DemoVubPsram.h>
+#endif
 
 
 int main(void) {
@@ -9,6 +12,10 @@ int main(void) {
 		while (true) {}
 	}
 
+#ifdef VHAL_DEMO_VUB_PSRAM
+	DemoVubPsram::Run();
+#else
 	DemoUSBCdc::Run();
+#endif
 	return 0;
 }

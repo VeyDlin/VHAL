@@ -73,9 +73,12 @@ namespace VubBoard {
 			"             events and pings checked, and the device's counters compared at the end.\n"
 			"             Only uart and cdc have the requests on the board (VHAL_VUB_MODE=Requests)\n"
 			"  --download N  downloads N bytes (1 to 16777216) of the device's pattern into a file in the temporary folder, and checks\n"
-			"             every byte of the file. The file is removed. Not with --requests, and only uart and cdc\n"
-			"  --upload N    uploads N bytes of the pattern, which the device checks. Not with --requests, and only uart and cdc\n"
-			"             --download and --upload are one transfer each, and print the bytes, the time, the rate and the result\n");
+			"             every byte of the file. The file is removed. Not with --requests, and only uart, cdc and bulk\n"
+			"  --upload N    uploads N bytes of the pattern to the device. The device checks them (DemoVub) or keeps them in its\n"
+			"             PSRAM (DemoVubPsram, --target f411), where a --download of the same size reads them back. Not with\n"
+			"             --requests, and only uart, cdc and bulk\n"
+			"             --download and --upload are one transfer each, and print the bytes, the time, the rate and the result\n"
+			"  --target      the demo of the bulk link: g431 (DemoVub, the default) or f411 (DemoVubPsram). Only with --link bulk\n");
 	}
 
 
@@ -110,6 +113,8 @@ namespace VubBoard {
 				if (!ParseDecimalInto(argv[++index], MaxTimeoutSeconds, options.timeoutSeconds)) {
 					return false;
 				}
+			} else if (argument == "--target" && hasValue) {
+				options.target = argv[++index];
 			} else if (argument == "--requests") {
 				options.requests = true;
 			} else if ((argument == "--download" || argument == "--upload") && hasValue && options.transfer == TransferMode::none) {
@@ -127,8 +132,19 @@ namespace VubBoard {
 			return false;
 		}
 
-		// A transfer is a requests-mode run of its own: it is not the requests check, and only uart and cdc have the requests on the board.
-		if (options.transfer != TransferMode::none && (options.requests || options.link == "bulk" || options.link == "hid")) {
+		// A transfer is a requests-mode run of its own: it is not the requests check, and only uart, cdc and bulk have the transfers on the board.
+		if (options.transfer != TransferMode::none && (options.requests || options.link == "hid")) {
+			return false;
+		}
+
+		// The target picks the demo the bulk link talks to. Only the bulk link has more than one.
+		bool knownTarget = options.target == "g431" || options.target == "f411";
+		if (!knownTarget || (options.target != "g431" && options.link != "bulk")) {
+			return false;
+		}
+
+		// The transfers on bulk are the F411 demo's: the G431 demo's bulk link is the echo chain, with no requests layer.
+		if (options.transfer != TransferMode::none && options.link == "bulk" && options.target != "f411") {
 			return false;
 		}
 
@@ -190,20 +206,27 @@ int main(int argc, char** argv) {
 	}
 
 	if (options.link == "bulk") {
+		const bool f411 = options.target == "f411";
 		VUB::PC::BulkLink bulk;
 		VUB::PC::BulkLink::Settings settings;
-		settings.interfaceGuid = DemoProducts::VubInterfaceGuid;
+		settings.interfaceGuid = f411 ? DemoProducts::VubPsramF411InterfaceGuid : DemoProducts::VubInterfaceGuid;
 		settings.vendorId = DemoProducts::VendorId;
-		settings.productId = DemoProducts::VubProductId;
-		settings.interfaceNumber = DemoProducts::VubVendorBulkInterface;
-		settings.inEndpoint = DemoProducts::VubVendorBulkInAddress;
-		settings.outEndpoint = DemoProducts::VubVendorBulkOutAddress;
+		settings.productId = f411 ? DemoProducts::VubPsramF411ProductId : DemoProducts::VubProductId;
+		settings.interfaceNumber = f411 ? DemoProducts::VubPsramF411VendorBulkInterface : DemoProducts::VubVendorBulkInterface;
+		settings.inEndpoint = f411 ? DemoProducts::VubPsramF411VendorBulkInAddress : DemoProducts::VubVendorBulkInAddress;
+		settings.outEndpoint = f411 ? DemoProducts::VubPsramF411VendorBulkOutAddress : DemoProducts::VubVendorBulkOutAddress;
 		if (bulk.Open(settings) != ResultStatus::ok) {
-			std::fprintf(stderr, "vubcheck: cannot open the vendor bulk interface of %s\n", DemoProducts::VubInterfaceGuid);
+			std::fprintf(stderr, "vubcheck: cannot open the vendor bulk interface of %s\n", settings.interfaceGuid.c_str());
 			return 2;
 		}
 
 		BulkLinkType link(bulk);
+		// A transfer runs over the requests layer as the requests check does, so it takes the requests chain.
+		if (options.transfer != TransferMode::none) {
+			BulkRequestsChain stack(link);
+			return RunRequestsOf<BulkReliable>(stack, link, options);
+		}
+
 		BulkChain stack(link);
 		return RunStack(stack, link, options);
 	}

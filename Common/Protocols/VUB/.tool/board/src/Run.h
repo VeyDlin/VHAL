@@ -25,6 +25,8 @@ namespace VubBoard {
 	struct Options {
 		std::string link;
 		std::string port;
+		// The demo the bulk link talks to: g431 (DemoVub in .demo/STM32G4, the default) or f411 (DemoVubPsram in .demo/STM32F4).
+		std::string target = "g431";
 		std::size_t count = 200;
 		uint32 seed = 0;
 		bool seedGiven = false;
@@ -131,12 +133,13 @@ namespace VubBoard {
 
 	// The requests check of the options, with the seed the echo check uses: the given one, or one from the random device. A transfer given in
 	// the options runs instead of the check (--download or --upload), over the same requests layer.
-	template<typename StackType, typename LinkType>
+	// ReliableType is the chain's delivery layer: VUB::Reliable, or the larger one of the bulk transfer chain.
+	template<typename ReliableType = VUB::Reliable, typename StackType, typename LinkType>
 	int RunRequestsOf(StackType& stack, LinkType& link, const Options& options) {
 		std::random_device device;
 		uint32 seed = options.seedGiven ? options.seed : device();
 		uint16 session = static_cast<uint16>(device());
-		stack.template Find<VUB::Reliable>().SetSession(session);
+		stack.template Find<ReliableType>().SetSession(session);
 		if (options.transfer != TransferMode::none) {
 			return RunTransfer(stack, link, options.link.c_str(), options.transfer, options.transferBytes, options.loss, options.timeoutSeconds);
 		}
