@@ -171,11 +171,11 @@ struct SimDwc2P4RxEntry {
 class SimDwc2P4Controller {
 public:
 	static constexpr uintptr_t RegisterBase = 0x50000000;
-	// The IN endpoints of the core, EP0 included: ineps = 7 in GHWCFG4 (hardware notes, TRM 44.3.2). One TX FIFO each.
+	// The IN endpoints of the core, EP0 included: GHWCFG4.ineps = 7 counts from 0, and TRM 44.3.2 gives 8 IN endpoints active. One TX FIFO each.
 	static constexpr uint32 FifoCount = 8;
 	// The endpoint numbers the port may open, as the adapter counts them (one count for both directions, as on the F4).
 	static constexpr uint32 EndpointCount = 8;
-	// GHWCFG3.dfifodepth = 896 words, read on the chip (hardware notes). GDFIFOCFG.epinfobaseaddr = 896 agrees.
+	// GHWCFG3.dfifodepth = 896 words, read on the chip. GDFIFOCFG.epinfobaseaddr = 896 agrees.
 	static constexpr uint32 DedicatedFifoWords = 896;
 	static constexpr uint32 DeviceModeDelayMs = 25;
 	static constexpr uint32 ResetPolls = 2;

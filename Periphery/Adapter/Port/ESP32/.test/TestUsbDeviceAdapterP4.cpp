@@ -431,7 +431,7 @@ void TestPacketSizesOnFullSpeedLimits() {
 	SimDwc2P4Adapter adapter;
 	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
 	EXPECT(adapter.Connect() == ResultStatus::ok);
-	for (uint16 size : { 8, 16, 32, 64 }) {
+	for (uint16 size = 8; size <= 64; size = static_cast<uint16>(size * 2)) {
 		EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), size)) == ResultStatus::ok);
 		EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
 	}
