@@ -11,6 +11,7 @@
 #include <Protocols/VUB/Requests/BuiltIn.h>
 #include <Protocols/VUB/Requests/Commands.h>
 #include <Protocols/VUB/Requests/Concurrent.h>
+#include <Protocols/VUB/Requests/CrcEngine.h>
 #include <Protocols/VUB/Requests/Events.h>
 #include <Protocols/VUB/Requests/Handlers.h>
 #include <Protocols/VUB/Requests/Requester.h>
@@ -80,6 +81,8 @@ struct RequestsOptions {
 	uint32 stallAsks = 8;
 	// The CRC-32 of the whole data of each transfer (Checksum::Crc32IsoHdlc). With it off, no CRC code is linked and no packet carries a CRC.
 	bool transferCrc = false;
+	// The engine of that CRC: bitwise (the default), nibble or table. It is set by the step TransferCrcEngine, which needs TransferCrc before it.
+	CrcEngine transferCrcEngine = CrcEngine::bitwise;
 };
 
 
@@ -216,6 +219,8 @@ struct RequestsPlan {
 	static constexpr bool reorders = Value.reorders;
 	static constexpr uint32 stallAsks = Value.stallAsks;
 	static constexpr bool transferCrc = Value.transferCrc;
+	// The CRC-32 type of the transfers: the Crc32IsoHdlc preset with the engine of the layer (bitwise unless TransferCrcEngine names another).
+	using TransferCrcType = TransferCrcOf<Value.transferCrcEngine>;
 	static constexpr uint16 partBytes = Value.partBytes;
 	static constexpr uint32 maxTransferBytes = Value.maxTransferBytes;
 	static constexpr bool cancellable = AnyCommandFlag(Commands::commandTable, &CommandInfo::cancellable);
@@ -514,6 +519,16 @@ public:
 			constexpr Step TransferCrc() const {
 				Options next = this->LastOptions();
 				next.transferCrc = true;
+				return Step(this->WithLastOptions(next));
+			}
+
+
+			// The engine of the transfer CRC-32: bitwise (the default), nibble or table. The engine chooses how the CRC is computed, not whether
+			// it is, so the step needs TransferCrc() before it in the chain: without it the step is refused. The wire is the same for every engine.
+			constexpr Step TransferCrcEngine(CrcEngine engine) const {
+				Require<"VUB: TransferCrcEngine needs TransferCrc before it in the chain: the CRC of the transfers is off">(this->LastOptions().transferCrc);
+				Options next = this->LastOptions();
+				next.transferCrcEngine = engine;
 				return Step(this->WithLastOptions(next));
 			}
 

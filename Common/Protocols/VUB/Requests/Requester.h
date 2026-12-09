@@ -209,7 +209,7 @@ private:
 	static constexpr bool addressed = !std::is_same_v<MetaType, Meta>;
 	using PeerArg = PeerArgOf<MetaType>;
 	using Slot = RequestSlot<Plan::anyInterim, Plan::requesterCancels, Plan::awaitable, addressed, Plan::receiving || Plan::uploading>;
-	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow, Plan::transferCrc>;
+	using ReceiveEntry = ReceiveTransfer<Plan::transferWindow, Plan::transferCrc, typename Plan::TransferCrcType>;
 	[[no_unique_address]] std::conditional_t<(Plan::openCount > 0), std::array<Slot, Plan::openCount>, NoStorage> slots{};
 	[[no_unique_address]] std::conditional_t<Plan::receiving, TransferReceiver<Commands, Plan, TransferDirection::download>, NoTransferEntries> transfers{};
 	[[no_unique_address]] std::conditional_t<Plan::uploading, std::array<UploadEntry<Plan>, Plan::transferCount>, NoTransferEntries> uploads{};

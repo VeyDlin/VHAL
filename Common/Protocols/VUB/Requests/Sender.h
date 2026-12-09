@@ -1,7 +1,6 @@
 #pragma once
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
-#include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -14,11 +13,12 @@
 namespace VUB {
 
 
-// The CRC-32 state of a sender, kept only when the layer has TransferCrc. known: the source gave its CRC in advance, and knownValue is it. Otherwise
-// running is the CRC of the bytes below cursor, which the sender has read in order, and the catch-up reads the rest after the ask that says done.
-// finishing: a download's ask said done, so its FINAL waits until the CRC is whole.
+// The CRC-32 state of a sender, kept only when the layer has TransferCrc. CrcType is the layer's CRC-32 type (its engine). known: the source gave
+// its CRC in advance, and knownValue is it. Otherwise running is the CRC of the bytes below cursor, which the sender has read in order, and the
+// catch-up reads the rest after the ask that says done. finishing: a download's ask said done, so its FINAL waits until the CRC is whole.
+template<typename CrcType>
 struct SenderCrc {
-	Checksum::Crc32IsoHdlc running{};
+	CrcType running{};
 	uint32 cursor = 0;
 	bool known = false;
 	uint32 knownValue = 0;
@@ -69,7 +69,7 @@ struct TransferSender {
 	uint8 queued = 0;
 	bool startPending = false;
 	std::array<RequestWire::PartRange, Plan::askCount> asks{};
-	[[no_unique_address]] std::conditional_t<Plan::transferCrc, SenderCrc, NoSenderCrc> crc{};
+	[[no_unique_address]] std::conditional_t<Plan::transferCrc, SenderCrc<typename Plan::TransferCrcType>, NoSenderCrc> crc{};
 
 
 	// Takes the source, with the status of its final. A download's START goes out with the next packet, so no part is read before it. An upload
