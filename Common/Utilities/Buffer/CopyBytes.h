@@ -24,7 +24,15 @@ inline void CopyBytesWord(unsigned char* to, const unsigned char* from) {
 }
 
 
+// The copy itself is CopyBytes, which is out of line: the compiler emits it once per image, and every CopyBytes site is one call.
+// The loop must not be turned back into a memcpy call, or CopyBytes would call itself, so GCC keeps its loops as loops.
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline, gnu::optimize("no-tree-loop-distribute-patterns")]]
+#else
+[[gnu::noinline]]
+#endif
 inline void CopyBytes(void* to, const void* from, std::size_t count) {
+	// A zero count copies nothing, and a null pointer with a zero count is allowed, so nothing is touched before this test.
 	if (count == 0) {
 		return;
 	}
