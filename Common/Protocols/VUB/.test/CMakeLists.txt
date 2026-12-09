@@ -154,6 +154,9 @@ set(vubPlainTests
   TestVubTransferDirection.cpp
   TestVubTransferCrc.cpp
   TestVubFileTransfer.cpp
+  TestVubDirectorySource.cpp
+  TestVubFileDownload.cpp
+  TestVubFileSystemSource.cpp
   TestVubDownload.cpp
   TestVubDownloadChain.cpp
   TestVubDownloadReceive.cpp
@@ -236,7 +239,7 @@ vhal_fail(
 
 set(vubHeaderDir "${VHAL_ROOT}/Common/Protocols/VUB")
 file(GLOB vubHeaders "${vubHeaderDir}/*.h")
-foreach(vubFolder IN ITEMS Address TestKit Link Framing Transform Engine Layer PC Requests)
+foreach(vubFolder IN ITEMS Address TestKit Link Framing Transform Engine Layer PC Requests Files)
   file(GLOB vubFolderHeaders "${vubHeaderDir}/${vubFolder}/*.h")
   list(APPEND vubHeaders ${vubFolderHeaders})
 endforeach()
