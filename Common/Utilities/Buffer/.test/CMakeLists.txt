@@ -32,6 +32,13 @@ vhal_test(
     "${VHAL_ROOT}/Common")
 
 vhal_test(
+  TestRingBufferSpans.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common")
+
+vhal_test(
   TestRingModes.cpp
   INCLUDES
     shim
@@ -147,6 +154,7 @@ vhal_declared(
   TestRingBufferStorage.cpp
   TestRingBufferModel.cpp
   TestRingBufferReadme.cpp
+  TestRingBufferSpans.cpp
   TestRingModes.cpp
   TestRingAccessModel.cpp
   TestRingSingleWriterThreads.cpp

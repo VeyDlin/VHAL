@@ -100,6 +100,7 @@ set(vubPlainTests
   TestVubHidReport.cpp
   TestVubKeepAlive.cpp
   TestVubLengthPrefix.cpp
+  TestVubLengthPrefixSpans.cpp
   TestVubLinkLoss.cpp
   TestVubLinkState.cpp
   TestVubLoopback.cpp
@@ -112,6 +113,7 @@ set(vubPlainTests
   TestVubPcSerial.cpp
   TestVubPeerDown.cpp
   TestVubReceiver.cpp
+  TestVubReceiveSpans.cpp
   TestVubReliableAddressed.cpp
   TestVubReliableBoot.cpp
   TestVubReliableClock.cpp

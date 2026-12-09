@@ -159,7 +159,8 @@ packet waits in it. So a program that opens a link runs `Process` once before it
 9. sends.
 
 `Feed(byte)` (byte-stream link) and `FeedPacket(packet)` (packet link) are called from the receive interrupt. They store the data;
-everything else runs in `Process`. `Send` runs the chain at once, so it is called from the task that calls `Process`. On a chain built
+everything else runs in `Process`. A byte-stream link's receiver takes a run of bytes into the ring in one copy, and `Process` gives the
+framing the runs of the ring (see [LengthPrefix](Framing/LengthPrefix)); a timed framing still takes each byte with its time. `Send` runs the chain at once, so it is called from the task that calls `Process`. On a chain built
 with `Concurrent()` and `StageQueue(n)`, `Send` from another task stages the payload, and `Process` runs the chain. A concurrent chain
 without `StageQueue(n)` has no staging ring, and its `Send` does not compile: the message says so.
 

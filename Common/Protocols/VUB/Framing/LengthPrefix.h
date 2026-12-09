@@ -2,6 +2,7 @@
 #include <Protocols/VUB/Blocks.h>
 #include <Protocols/VUB/Meta.h>
 #include <Utilities/CompileTime/Require.h>
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -72,9 +73,7 @@ struct LengthPrefix {
 		}
 
 		out[HeaderBytes - 1] = static_cast<uint8>(0 - sum);
-		for (std::size_t index = 0; index < in.size(); index++) {
-			out[HeaderBytes + index] = in[index];
-		}
+		CopyBytes(out.data() + HeaderBytes, in.data(), in.size());
 
 		return HeaderBytes + in.size();
 	}
@@ -102,6 +101,46 @@ struct LengthPrefix {
 		window[have] = byte;
 		have++;
 		return Scan(out.size()) ? FrameStatus::tooLong : FrameStatus::pending;
+	}
+
+
+	// Takes received bytes from the front of bytes, in order, and returns how many it took. A byte outside a payload goes through the byte
+	// form, so a header is read and checked as it is. Inside a payload the run up to the end of the payload is copied in one block. The
+	// call stops after the byte that ends a packet or that refuses a header, and state is its status (packet or tooLong); when every byte
+	// is taken, state is pending. The packet is in out until the next call, so the caller gives it on before it passes the rest.
+	std::size_t Push(std::span<const uint8> bytes, std::span<uint8> out, std::size_t& length, FrameStatus& state) {
+		std::size_t taken = 0;
+		state = FrameStatus::pending;
+		while (taken < bytes.size()) {
+			if (!inPayload) {
+				state = Push(bytes[taken], out, length);
+				taken++;
+				if (state != FrameStatus::pending) {
+					return taken;
+				}
+			} else {
+				std::size_t remaining = expected - count;
+				std::size_t available = bytes.size() - taken;
+				std::size_t run = available < remaining ? available : remaining;
+				std::size_t stored = 0;
+				if (count < out.size()) {
+					std::size_t room = out.size() - count;
+					stored = room < run ? room : run;
+				}
+
+				CopyBytes(out.data() + count, bytes.data() + taken, stored);
+				count += run;
+				taken += run;
+				if (count == expected) {
+					inPayload = false;
+					length = expected;
+					state = FrameStatus::packet;
+					return taken;
+				}
+			}
+		}
+
+		return taken;
 	}
 
 

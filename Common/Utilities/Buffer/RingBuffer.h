@@ -357,6 +357,25 @@ public:
 	}
 
 
+	// Consumer, singleWriter only: the oldest contiguous run of held elements, in place. The run goes from the read slot up to the end of
+	// the storage or to the newest held element, whichever comes first, so a run that wraps is two calls. The producer writes only the free
+	// slots, so the run holds until Drop removes it.
+	std::span<const ElementType> ContiguousRun() const requires(Access == RingAccess::singleWriter) {
+		if (!storage.Ready()) {
+			return std::span<const ElementType>();
+		}
+
+		uint16 readSlot = 0;
+		uint32 held = cursor.Available(BufferSize, readSlot);
+		uint32 toEnd = static_cast<uint32>(slotCount) - readSlot;
+		if (held > toEnd) {
+			held = toEnd;
+		}
+
+		return std::span<const ElementType>(storage.Data() + readSlot, held);
+	}
+
+
 	// Consumer: the oldest element, in place, or nullptr when the ring is empty. Marked elements are included.
 	const ElementType* Front() const requires(!isOverwrite) {
 		EnterSection();
