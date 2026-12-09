@@ -231,6 +231,24 @@ void TestPartBytesThreeByteIndex() {
 }
 
 
+// The sender reads the part into the packet at the place the part takes, then encodes it there. The same PART as above, with the data
+// already at offset 5 of out, must encode to the same bytes as when the data comes from another buffer.
+void TestPartEncodedInPlace() {
+	RequestWire::PartFields part;
+	part.number = 0x0001;
+	part.tag = 0x07;
+	part.index = 0x000102;
+	const std::array<uint8, 9> want = {0x08, 0x01, 0x00, 0x07, 0x02, 0x01, 0x00, 0xAA, 0xBB};
+
+	std::array<uint8, 16> out{};
+	out[7] = 0xAA;
+	out[8] = 0xBB;
+	std::size_t length = RequestWire::EncodePart(part, std::span<const uint8>(out.data() + 7, 2), 3, std::span<uint8>(out));
+	SIM_EXPECT(length == 9);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(out.data(), length), want));
+}
+
+
 // PART refusals: an index that the width does not hold, an empty part, a width of 0, an output that is too short, and a packet with no data
 // after its index.
 void TestPartRefusedAndMalformed() {
@@ -466,6 +484,7 @@ int main() {
 	TestAskDoneWithoutRanges();
 	TestAskRejects();
 	TestPartBytesThreeByteIndex();
+	TestPartEncodedInPlace();
 	TestPartRefusedAndMalformed();
 	TestPartWidthFor();
 	TestEndWithoutCrcBytes();
