@@ -227,6 +227,20 @@ void TestReadPastEndIsOutOfRange() {
 }
 
 
+// Invalidate drops the staged range, so a read of it asks the inner source again: a caller whose inner data changed uses it.
+void TestInvalidateDropsTheStage() {
+	CountingSource source(ReadAheadStageBytes);
+	std::array<uint8, ReadAheadStageBytes> stage{};
+	ReadAheadSource readAhead(source, stage);
+	std::array<uint8, PartBytes> part{};
+	SIM_EXPECT(readAhead.Read(0, part) == ResultStatus::ok);
+	readAhead.Invalidate();
+	SIM_EXPECT(readAhead.Read(0, part) == ResultStatus::ok);
+	SIM_EXPECT(SameAsPattern(part, 0));
+	SIM_EXPECT(source.readLengths.size() == 2U);
+}
+
+
 int main() {
 	TestSequentialPartsFillTheStageOnce();
 	TestReadLongerThanStageGoesDirect();
@@ -236,5 +250,6 @@ int main() {
 	TestCatchUpReadsAreOneFill();
 	TestMetadataIsForwarded();
 	TestReadPastEndIsOutOfRange();
+	TestInvalidateDropsTheStage();
 	return SimFinish("TestVubReadAheadSource");
 }
