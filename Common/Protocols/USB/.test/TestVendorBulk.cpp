@@ -999,6 +999,129 @@ void TestWholePacketWritesWithFourPacketInTransfers() {
 }
 
 
+// A function whose OUT transfer is 16 packets (1024 bytes). Its RX ring holds 2048 bytes, so two transfers fit in it.
+using MultiOutFunction = VendorBulkFunction<100, 2048, 2, 16>;
+using MultiOutFixture = FixtureOf<MultiOutFunction>;
+
+
+// A short write (the last packet is not full) completes the 16-packet transfer at once, so its bytes reach Read() without a
+// zero-length packet, and the endpoint is armed again.
+void TestMultiPacketOutShortWriteDeliveredAtOnce() {
+	MultiOutFixture fixture;
+	fixture.Configure();
+
+	std::array<uint8, 1024> data = {};
+	FillPattern(data);
+	std::array<uint8, 1024> read = {};
+	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x01));
+
+	// One full packet and a 36-byte packet: the short packet completes the transfer.
+	Result<uint32> stored = fixture.sim.HostOut(0x01, std::span<const uint8>(data).first(100));
+	SIM_EXPECT(stored.IsOk());
+	SIM_EXPECT_EQ(stored.Value(), 100);
+	SIM_EXPECT_EQ(fixture.function.GetReadableCount(), 100);
+	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x01));
+	SIM_EXPECT_EQ(fixture.function.Read(read), 100);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(read).first(100), std::span<const uint8>(data).first(100)));
+	SIM_EXPECT_EQ(fixture.device.GetErrorCount(), 0);
+}
+
+
+// A write of whole packets does not complete a 16-packet transfer: its bytes wait until the zero-length packet after them. A write that
+// fills the transfer exactly completes it without one.
+void TestMultiPacketOutWholeWriteWaitsForZeroLengthPacket() {
+	MultiOutFixture fixture;
+	fixture.Configure();
+
+	std::array<uint8, 1024> data = {};
+	FillPattern(data);
+	std::array<uint8, 1024> read = {};
+
+	// Two full packets. The transfer is not complete, so nothing is readable and the endpoint is still armed.
+	Result<uint32> stored = fixture.sim.HostOut(0x01, std::span<const uint8>(data).first(128));
+	SIM_EXPECT(stored.IsOk());
+	SIM_EXPECT_EQ(stored.Value(), 128);
+	SIM_EXPECT_EQ(fixture.function.GetReadableCount(), 0);
+	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x01));
+
+	// The zero-length packet completes the transfer with the 128 bytes.
+	stored = fixture.sim.HostOut(0x01, std::span<const uint8>());
+	SIM_EXPECT(stored.IsOk());
+	SIM_EXPECT_EQ(stored.Value(), 128);
+	SIM_EXPECT_EQ(fixture.function.GetReadableCount(), 128);
+	SIM_EXPECT_EQ(fixture.function.Read(read), 128);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(read).first(128), std::span<const uint8>(data).first(128)));
+
+	// Sixteen full packets fill the transfer, which completes without a zero-length packet.
+	stored = fixture.sim.HostOut(0x01, std::span<const uint8>(data));
+	SIM_EXPECT(stored.IsOk());
+	SIM_EXPECT_EQ(stored.Value(), 1024);
+	SIM_EXPECT_EQ(fixture.function.GetReadableCount(), 1024);
+	SIM_EXPECT_EQ(fixture.function.Read(read), 1024);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(read), std::span<const uint8>(data)));
+	SIM_EXPECT_EQ(fixture.device.GetErrorCount(), 0);
+}
+
+
+// Several writes in a row, short and whole-packet ones mixed. Each one reaches Read() whole and in order.
+void TestMultiPacketOutWritesInARow() {
+	MultiOutFixture fixture;
+	fixture.Configure();
+
+	std::array<uint8, 1024> data = {};
+	FillPattern(data);
+	std::array<uint8, 1024> read = {};
+
+	// 200 bytes, short.
+	Result<uint32> stored = fixture.sim.HostOut(0x01, std::span<const uint8>(data).first(200));
+	SIM_EXPECT_EQ(stored.Value(), 200);
+	// 128 bytes, whole packets, then the zero-length packet.
+	stored = fixture.sim.HostOut(0x01, std::span<const uint8>(data).subspan(200, 128));
+	SIM_EXPECT_EQ(stored.Value(), 128);
+	stored = fixture.sim.HostOut(0x01, std::span<const uint8>());
+	SIM_EXPECT_EQ(stored.Value(), 128);
+	// 300 bytes, short.
+	stored = fixture.sim.HostOut(0x01, std::span<const uint8>(data).subspan(328, 300));
+	SIM_EXPECT_EQ(stored.Value(), 300);
+
+	SIM_EXPECT_EQ(fixture.function.GetReadableCount(), 628);
+	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x01));
+	SIM_EXPECT_EQ(fixture.function.Read(read), 628);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(read).first(628), std::span<const uint8>(data).first(628)));
+	SIM_EXPECT_EQ(fixture.device.GetErrorCount(), 0);
+}
+
+
+// The ring room rule: a 16-packet transfer is armed only when 1024 bytes are free. Here the RX ring is exactly one transfer, so after a
+// 900-byte write, which the ring holds, the endpoint NAKs until Read() frees the room.
+void TestMultiPacketOutArmsOnlyWithRoomForTransfer() {
+	using OneTransferFixture = FixtureOf<VendorBulkFunction<100, 1024, 2, 16>>;
+	OneTransferFixture fixture;
+	fixture.Configure();
+
+	std::array<uint8, 900> data = {};
+	FillPattern(data);
+	std::array<uint8, 900> read = {};
+	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x01));
+
+	Result<uint32> stored = fixture.sim.HostOut(0x01, data);
+	SIM_EXPECT(stored.IsOk());
+	SIM_EXPECT_EQ(stored.Value(), 900);
+	SIM_EXPECT_EQ(fixture.function.GetReadableCount(), 900);
+
+	// 124 bytes are free, which is less than a transfer: the endpoint is not armed, and the host's next write is NAKed.
+	SIM_EXPECT(!fixture.sim.HasArmedTransfer(0x01));
+	SIM_EXPECT_EQ(fixture.sim.HostOut(0x01, data).Error(), ResultStatus::notReady);
+
+	// Reading frees the ring, and the next Process() arms the endpoint again.
+	SIM_EXPECT_EQ(fixture.function.Read(read), 900);
+	SIM_EXPECT(SameBytes(std::span<const uint8>(read), std::span<const uint8>(data)));
+	fixture.device.Process();
+	SIM_EXPECT(fixture.sim.HasArmedTransfer(0x01));
+	SIM_EXPECT_EQ(fixture.device.GetErrorCount(), 0);
+}
+
+
 // A halt of the bulk OUT endpoint NAKs the host's data; after the clear, the host's packets are taken. The same case as the CDC-ACM
 // data interface's, on the vendor pair's OUT 0x01.
 void TestOutHaltNaksThenAccepts() {
@@ -1320,6 +1443,10 @@ int main() {
 	TestStreamOutDeliversEveryPacket();
 	TestWholePacketWritesWithFourPacketInTransfers();
 	TestWholePacketWritesReachRead();
+	TestMultiPacketOutShortWriteDeliveredAtOnce();
+	TestMultiPacketOutWholeWriteWaitsForZeroLengthPacket();
+	TestMultiPacketOutWritesInARow();
+	TestMultiPacketOutArmsOnlyWithRoomForTransfer();
 	TestOutHeldPacketDeliveredFromProcess();
 	TestInFifoEmptyNaks();
 	TestInFifoFullAndWrap();
