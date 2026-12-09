@@ -9,6 +9,7 @@
 #include <Protocols/USB/Descriptor/USBConfigurationDescriptor.h>
 #include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 #include <Protocols/USB/Descriptor/USBDescriptorSet.h>
+#include <Protocols/USB/Descriptor/USBHighSpeedDescriptorCheck.h>
 #include <Protocols/USB/Descriptor/WebUsb/USBWebUsbPlatformCapability.h>
 #include <Protocols/USB/Device/USBFunction.h>
 
@@ -168,8 +169,17 @@ public:
 		USBOtherSpeedIf<USBBuiltParts<Make>.highSpeed>(HighSpeedConfiguration);
 	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> OtherSpeedConfigurationAtHighSpeed =
 		USBOtherSpeedIf<USBBuiltParts<Make>.highSpeed>(Configuration);
-	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? 10 : 0> DeviceQualifier =
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBDeviceQualifierBytes : 0> DeviceQualifier =
 		USBCopyIf<USBBuiltParts<Make>.highSpeed>(USBBuiltParts<Make>.deviceQualifier);
+	// The check is named only for a chain with the forms, so a full-speed chain does not link it.
+	static constexpr USBHighSpeedDescriptors HighSpeed = {
+		HighSpeedConfiguration,
+		OtherSpeedConfigurationAtFullSpeed,
+		OtherSpeedConfigurationAtHighSpeed,
+		DeviceQualifier,
+		USBBuiltParts<Make>.highSpeed ? &USBCheckHighSpeedForms : nullptr
+	};
+	static constexpr const USBHighSpeedDescriptors* HighSpeedForms = USBBuiltParts<Make>.highSpeed ? &HighSpeed : nullptr;
 	static constexpr USBDescriptorSet Set = {
 		Device,
 		Configuration,
@@ -178,18 +188,15 @@ public:
 		VendorRequests,
 		USBBuiltParts<Make>.serialNumberAtRuntime,
 		RuntimeStringIndexes,
-		HighSpeedConfiguration,
-		OtherSpeedConfigurationAtFullSpeed,
-		OtherSpeedConfigurationAtHighSpeed,
-		DeviceQualifier
+		HighSpeedForms
 	};
 
 
 	static_assert(USBDeviceClassMatchesConfiguration(Device, Configuration), "the device class does not match the configuration's interface associations");
 	static_assert(USBDeviceBosMatches(Device, Bos), "a device with a BOS announces bcdUSB 0x0201 or later");
 	// The static members above are built on first use, so the high-speed rules (an isochronous endpoint is refused) are checked here, in the
-	// class, for any chain that calls HighSpeed(). The other-speed form mirrors the high-speed one, so its size is checked as well.
-	static_assert(OtherSpeedConfigurationAtFullSpeed.size() == HighSpeedConfiguration.size(), "USB: the high-speed configuration is built");
+	// class, for any chain that calls HighSpeed(): the forms are built only then.
+	static_assert(USBBuiltParts<Make>.highSpeed ? HighSpeed.configuration.size() != 0 : HighSpeed.configuration.size() == 0, "USB: the high-speed configuration is built");
 
 
 	// The function's layout: its interface numbers, its endpoint addresses in the order its class requested them, and its slice

@@ -8,6 +8,7 @@
 #include <Protocols/USB/Descriptor/Builder/USBDescriptors.h>
 #include <Protocols/USB/Descriptor/USBConfigurationDescriptor.h>
 #include <Protocols/USB/Descriptor/USBDescriptorSet.h>
+#include <Protocols/USB/Descriptor/USBHighSpeedDescriptorCheck.h>
 #include <Protocols/USB/Device/USBDevice.h>
 #include <array>
 #include <cstddef>
@@ -126,6 +127,16 @@ constexpr uint8 SimQualifier[] = {
 };
 
 
+// The high-speed forms of the sim set, checked by the function the builder names for its own sets.
+constexpr USBHighSpeedDescriptors SimHighSpeedForms = {
+	SimHighSpeedConfiguration,
+	SimOtherSpeedAtFullSpeed,
+	SimOtherSpeedAtHighSpeed,
+	SimQualifier,
+	&USBCheckHighSpeedForms
+};
+
+
 // The sim descriptor set with the high-speed forms added after its existing fields.
 constexpr USBDescriptorSet HighSpeedSet = {
 	SimDescriptors::DeviceDescriptor,
@@ -135,10 +146,7 @@ constexpr USBDescriptorSet HighSpeedSet = {
 	SimDescriptors::VendorRequests,
 	false,
 	{},
-	SimHighSpeedConfiguration,
-	SimOtherSpeedAtFullSpeed,
-	SimOtherSpeedAtHighSpeed,
-	SimQualifier
+	&SimHighSpeedForms
 };
 
 
@@ -244,8 +252,10 @@ void TestBuilderOtherSpeedAndQualifierBytes() {
 	SIM_EXPECT_EQ(HsVendorUsb::OtherSpeedConfigurationAtFullSpeed.size(), 32);
 	SIM_EXPECT_EQ(HsVendorUsb::OtherSpeedConfigurationAtHighSpeed.size(), 32);
 	SIM_EXPECT(SimHost::SameBytes(std::span<const uint8>(HsVendorUsb::DeviceQualifier), std::span<const uint8>(VendorQualifier)));
-	SIM_EXPECT(SimHost::SameBytes(HsVendorUsb::Set.deviceQualifier, std::span<const uint8>(VendorQualifier)));
-	SIM_EXPECT(SimHost::SameBytes(HsVendorUsb::Set.highSpeedConfiguration, std::span<const uint8>(VendorBytesHighSpeed)));
+	SIM_EXPECT(HsVendorUsb::Set.highSpeed != nullptr);
+	SIM_EXPECT(SimHost::SameBytes(HsVendorUsb::HighSpeed.deviceQualifier, std::span<const uint8>(VendorQualifier)));
+	SIM_EXPECT(SimHost::SameBytes(HsVendorUsb::HighSpeed.configuration, std::span<const uint8>(VendorBytesHighSpeed)));
+	SIM_EXPECT(HsVendorUsb::HighSpeed.check == &USBCheckHighSpeedForms);
 }
 
 
@@ -255,8 +265,7 @@ void TestWithoutHighSpeedHasNoForms() {
 	SIM_EXPECT_EQ(FullSpeedOnlyUsb::OtherSpeedConfigurationAtFullSpeed.size(), 0);
 	SIM_EXPECT_EQ(FullSpeedOnlyUsb::OtherSpeedConfigurationAtHighSpeed.size(), 0);
 	SIM_EXPECT_EQ(FullSpeedOnlyUsb::DeviceQualifier.size(), 0);
-	SIM_EXPECT(FullSpeedOnlyUsb::Set.highSpeedConfiguration.empty());
-	SIM_EXPECT(FullSpeedOnlyUsb::Set.deviceQualifier.empty());
+	SIM_EXPECT(FullSpeedOnlyUsb::Set.highSpeed == nullptr);
 	SIM_EXPECT(SimHost::SameBytes(std::span<const uint8>(FullSpeedOnlyUsb::Configuration), std::span<const uint8>(VendorBytesFullSpeed)));
 }
 
@@ -370,7 +379,7 @@ void TestFunctionSeesResetSpeed() {
 }
 
 
-// Start() with highSpeed set on a set with no high-speed configuration is invalidParameter, and the adapter is not touched.
+// Start() with highSpeed set on a set with no high-speed forms is invalidParameter, and the adapter is not touched.
 void TestHighSpeedParameterNeedsHighSpeedSet() {
 	DeviceFixture fixture;
 	USBDeviceAdapter::Parameters parameters;
@@ -389,8 +398,10 @@ void TestHighSpeedSetChecksOtherSpeed() {
 		0x07, 0x05, 0x81, 0x02, 0x00, 0x02, 0x00,
 		0x07, 0x05, 0x01, 0x02, 0x00, 0x02, 0x00
 	};
+	USBHighSpeedDescriptors badTypeForms = SimHighSpeedForms;
+	badTypeForms.otherSpeedConfigurationAtFullSpeed = wrongType;
 	USBDescriptorSet badType = HighSpeedSet;
-	badType.otherSpeedConfigurationAtFullSpeed = wrongType;
+	badType.highSpeed = &badTypeForms;
 	HighSpeedFixture typed(badType);
 	SIM_EXPECT_EQ(typed.Start(true), ResultStatus::invalidParameter);
 
@@ -399,8 +410,10 @@ void TestHighSpeedSetChecksOtherSpeed() {
 		0x09, 0x04, 0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x00,
 		0x07, 0x05, 0x81, 0x02, 0x40, 0x00, 0x00
 	};
+	USBHighSpeedDescriptors badLengthForms = SimHighSpeedForms;
+	badLengthForms.otherSpeedConfigurationAtHighSpeed = shortLength;
 	USBDescriptorSet badLength = HighSpeedSet;
-	badLength.otherSpeedConfigurationAtHighSpeed = shortLength;
+	badLength.highSpeed = &badLengthForms;
 	HighSpeedFixture sized(badLength);
 	SIM_EXPECT_EQ(sized.Start(true), ResultStatus::invalidParameter);
 }

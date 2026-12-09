@@ -65,7 +65,7 @@ private:
 	bool remoteWakeupEnabled = false;
 	// The speed of the last bus reset, which is the speed the device enumerated at (USB 2.0 section 9.2.6.6). Full until the first reset.
 	USBSpeed currentSpeed = USBSpeed::Full;
-	// True when the port may enumerate at high speed (adapter MaxSpeed() is High) and the set has a high-speed configuration. Set by Start().
+	// True when the port may enumerate at high speed (adapter MaxSpeed() is High) and the set has high-speed forms. Set by Start().
 	bool highSpeedCapable = false;
 	bool started = false;
 	// The six adapter events are subscribed once, on the first Start(), and stay subscribed (see SubscribeEvents()).
@@ -116,7 +116,7 @@ public:
 	// Validates the descriptor set and the functions, gives the adapter the highest endpoint number of the configuration, applies the
 	// parameters, subscribes to the adapter events and connects. A board with a fixed pull-up reports notSupported from Connect(), which is
 	// success here. invalidParameter also comes back when the adapter refuses that highest number, as a port with a buffer table sized from
-	// it does for a number it does not have (8 to 15). parameters.highSpeed without a high-speed configuration in the set is invalidParameter,
+	// it does for a number it does not have (8 to 15). parameters.highSpeed without high-speed forms in the set is invalidParameter,
 	// and the adapter is not touched.
 	ResultStatus Start(const USBDeviceAdapter::Parameters& parameters) {
 		if (started) {
@@ -128,7 +128,7 @@ public:
 		}
 
 		// A port at high speed with full-speed bulk sizes breaks USB 2.0 section 5.8.3, so a high-speed port needs the high-speed set.
-		if (parameters.highSpeed && descriptorSet.highSpeedConfiguration.empty()) {
+		if (parameters.highSpeed && descriptorSet.highSpeed == nullptr) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -144,7 +144,7 @@ public:
 			return status;
 		}
 
-		highSpeedCapable = adapter.MaxSpeed() == USBSpeed::High && !descriptorSet.highSpeedConfiguration.empty();
+		highSpeedCapable = adapter.MaxSpeed() == USBSpeed::High && descriptorSet.highSpeed != nullptr;
 		ResetState();
 		errorCount = 0;
 		if (!eventsSubscribed) {
@@ -715,21 +715,22 @@ private:
 			return;
 		}
 
+		// The high-speed forms are read only while highSpeedCapable, which Start() sets only for a set that has them.
 		if (descriptorType == static_cast<uint8>(USBDescriptorType::Configuration) && descriptorIndex == 0) {
-			AnswerIn(AtHighSpeed() ? descriptorSet.highSpeedConfiguration : descriptorSet.configuration);
+			AnswerIn(AtHighSpeed() ? descriptorSet.highSpeed->configuration : descriptorSet.configuration);
 			return;
 		}
 
-		if (descriptorType == static_cast<uint8>(USBDescriptorType::DeviceQualifier) && highSpeedCapable && !descriptorSet.deviceQualifier.empty()) {
-			AnswerIn(descriptorSet.deviceQualifier);
+		if (descriptorType == static_cast<uint8>(USBDescriptorType::DeviceQualifier) && highSpeedCapable && !descriptorSet.highSpeed->deviceQualifier.empty()) {
+			AnswerIn(descriptorSet.highSpeed->deviceQualifier);
 			return;
 		}
 
 		// The other-speed configuration is the one of the speed the device is not running at. A port that is not high-speed capable has no second speed.
 		if (descriptorType == static_cast<uint8>(USBDescriptorType::OtherSpeedConfiguration) && descriptorIndex == 0 && highSpeedCapable) {
 			std::span<const uint8> otherSpeed = AtHighSpeed()
-				? descriptorSet.otherSpeedConfigurationAtHighSpeed
-				: descriptorSet.otherSpeedConfigurationAtFullSpeed;
+				? descriptorSet.highSpeed->otherSpeedConfigurationAtHighSpeed
+				: descriptorSet.highSpeed->otherSpeedConfigurationAtFullSpeed;
 			if (!otherSpeed.empty()) {
 				AnswerIn(otherSpeed);
 				return;
@@ -1326,47 +1327,13 @@ private:
 			}
 		}
 
-		return AreHighSpeedDescriptorsValid(set);
-	}
-
-
-	// Each high-speed span is checked when the set gives one. Every configuration of the set names the highest endpoint number that the
-	// full-speed configuration names, because the port takes that number once (SetHighestEndpointNumber()).
-	static bool AreHighSpeedDescriptorsValid(const USBDescriptorSet& set) {
-		uint8 highest = HighestEndpointNumber(set.configuration);
-		if (!set.highSpeedConfiguration.empty()
-			&& (!IsConfigurationDescriptorValid(set.highSpeedConfiguration) || HighestEndpointNumber(set.highSpeedConfiguration) != highest)) {
-			return false;
-		}
-
-		if (!IsOtherSpeedConfigurationValid(set.otherSpeedConfigurationAtFullSpeed, highest)
-			|| !IsOtherSpeedConfigurationValid(set.otherSpeedConfigurationAtHighSpeed, highest)) {
-			return false;
-		}
-
-		// The qualifier is 10 bytes: bLength 10, bDescriptorType 6 (USB 2.0 section 9.6.2).
-		if (!set.deviceQualifier.empty()) {
-			return set.deviceQualifier.size() == 10 && set.deviceQualifier[0] == 10
-				&& set.deviceQualifier[1] == static_cast<uint8>(USBDescriptorType::DeviceQualifier);
+		// A set with high-speed forms is valid only when its check exists and accepts them. The check is named by the set, so a
+		// full-speed set links none of it.
+		if (set.highSpeed != nullptr) {
+			return set.highSpeed->check != nullptr && set.highSpeed->check(*set.highSpeed, set.configuration);
 		}
 
 		return true;
-	}
-
-
-	// An other-speed configuration: type 7, wTotalLength equal to its size, a configuration value, and the highest endpoint number of the set.
-	static bool IsOtherSpeedConfigurationValid(std::span<const uint8> configuration, uint8 highest) {
-		if (configuration.empty()) {
-			return true;
-		}
-
-		if (configuration.size() < ConfigurationHeaderSize || configuration[1] != static_cast<uint8>(USBDescriptorType::OtherSpeedConfiguration)) {
-			return false;
-		}
-
-		return ReadUInt16(configuration, 2) == configuration.size()
-			&& configuration[ConfigurationValueIndex] != 0
-			&& HighestEndpointNumber(configuration) == highest;
 	}
 
 
