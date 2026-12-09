@@ -309,24 +309,6 @@ again when half the window is held, so a sink that writes 128 KB/s still asks ev
 ask waits for 256 KB, two seconds on the P4's card, and every upload there ended on the sender's deadline. Because nothing below the requests layer resends a packet,
 `--loss` is refused with `--download` or `--upload` on `bulk`, before a port opens.
 
-## The file commands
-
-`--list PATH`, `--get PATH --out FILE` and `--upload-file FILE` run over the bulk link's requests layer, with no delivery layer below it,
-as the transfers do. The P4 demo serves a read-only FAT volume on its microSD card through `FileService` (see the P4 README). The F411
-demo serves no file commands, so `--list` and `--get` are refused for `--target f411` before a port opens. `--upload-file` sends the local
-file's bytes through the upload request: the P4 demo releases the volume first, and the F411 demo keeps the bytes in its PSRAM.
-
-`--list PATH` prints one line per entry: `d` or `-` for the kind, the size in ten columns, the time as `YYYY-MM-DD hh:mm:ss` (a dash when
-the entry has none), and the name, with a `~` after a name the device cut. Then the summary line.
-
-`--get PATH --out FILE` writes the file into FILE. When FILE already holds the start of the file (fewer bytes than the file), the get resumes
-from its size: the size and tag come from a listing of the parent directory, because the get's reply carries neither. A file the listing
-does not show, or one that FILE is not smaller than, is got from the start. The summary's `bytes` is the file's size and `resumed` the bytes
-FILE already had.
-
-Each file command is one run with one summary line. A refused request prints its status and `result=FAIL`. The file commands are refused
-with `--loss`, `--requests`, `--download` or `--upload`, before a port opens.
-
 Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
 PC retries it; a size its source or sink refuses is answered `refused`. The summary has one line:
 
@@ -338,6 +320,26 @@ vubcheck link=<link> transfer=<download|upload> bytes=<n> seconds=<s> rate=<B/s>
 did not match the pattern; `dropped` counts the frames the PC side dropped for `--loss`. A pass needs exactly one final, its result ok with status `done` (1), a sink that accepted the transfer, and no mismatched byte. Exit codes are the
 same as the requests check. The sizes are a usage error outside 1 to 16777216, and `--download` or `--upload` with `--requests`, or on
 `hid`, or `bulk` without `--target f411` or `p4`, is refused before a port opens.
+
+## The file commands
+
+`--list PATH`, `--get PATH --out FILE` and `--upload-file FILE` run over the bulk link's requests layer, with no delivery layer below it,
+as the transfers do. The P4 demo serves a read-only FAT volume on its microSD card through `FileService` (see the P4 README). The F411
+demo serves no file commands, so `--list` and `--get` are refused for `--target f411` before a port opens. `--upload-file` sends the local
+file's bytes through the upload request: the P4 demo releases the volume first, and the F411 demo keeps the bytes in its PSRAM. A file
+of up to 16777216 bytes is sent; an upload of a large file can take longer than the default `--timeout` of 120 seconds, so give it one.
+
+`--list PATH` prints one line per entry: `d` or `-` for the kind, the size in ten columns, the time as `YYYY-MM-DD hh:mm:ss` (a dash when
+the entry has none), and the name, with a `~` after a name the device cut. Then the summary line.
+
+`--get PATH --out FILE` writes the file into FILE. When FILE already holds the start of the file (fewer bytes than the file), the get resumes
+from its size: the size and tag come from a listing of the parent directory, because the get's reply carries neither. A file the listing
+does not show, or one that FILE is not smaller than, is got from the start. The summary's `bytes` is the file's size and `resumed` the bytes
+FILE already had. A resumed get of a file does not pass yet (#149): the bytes land, and the final then times out.
+
+Each file command is one run with one summary line. A refused request prints its status and `result=FAIL`. The file commands are refused
+with `--loss`, `--requests`, `--download` or `--upload`, before a port opens. In Git Bash, set `MSYS_NO_PATHCONV=1`, or a path such as `/`
+reaches vubcheck as a Windows path.
 
 ## Results
 
@@ -398,6 +400,30 @@ The F411 runs at 4 MB were made with the default 256-part window, the others wit
 - **F411 download.** It reads the PSRAM. A build of the same image whose source was 4 KB of RAM, its addresses wrapping, downloaded 1 MB at about 870000 B/s.
 - **F411 upload.** About 415000 to 435000 B/s with either sink, RAM or PSRAM, so the device's receive path sets it.
 - **P4 upload.** It follows the card's writes.
+
+### The file commands on the P4
+
+Measured on 2026-12-09 on the P4 of the section below, with the volume a 16 MB FAT16 image made with `mkfs.fat` and a loop mount, and
+written with `--upload-file` (16777216 bytes in 128.04 s, 131029 B/s, PASS). The volume holds an 8 MB file of random bytes, a 31-byte text
+file, and a directory with files of 1, 511, 513, 4097 and 1048576 bytes and one with a long name. Each got file was compared with its
+source with `cmp`.
+
+| Run | Bytes | Seconds | Rate | Final | Status | Result |
+|---|---:|---:|---:|---:|---:|---|
+| `--list /` | 54 | 0.01 | - | 0 | 0 | PASS, 3 entries |
+| `--list /Data` | 158 | 0.04 | - | 0 | 0 | PASS, 6 entries, the long name whole |
+| `--get /BIG.BIN`, three times | 8388608 | 11.79 to 11.86 | 707365 to 711690 B/s | 0 | 0 | PASS, identical |
+| `--get` of each file in `/Data` and of `/README.TXT` | 1 to 1048576 | 0.02 to 1.78 | - | 0 | 0 | PASS, identical |
+| `--get /NOPE.BIN` | - | - | - | 0 | 1 (`notFound`) | FAIL, as it must |
+| `--get /Data` | - | - | - | 0 | 3 (`isDirectory`) | FAIL, as it must |
+| `--list /README.TXT` | - | - | - | 0 | 2 (`notDirectory`) | FAIL, as it must |
+| `--get /BIG.BIN` resumed from 300000 or 3000000 bytes | 8388608 | 8.36 to 11.53 | - | 12 | 0 | FAIL (#149), the file identical |
+
+**The rate of a get** follows the card. After the image was written, a raw `--download 1048576` of the same card ran at 727000 to 736000
+B/s, with both this image and the one before the file commands. Before the image, the same download ran at about 1050000 B/s. So the get of
+the 8 MB file runs at about 97 % of the card's raw rate for those blocks, and the FAT module costs little.
+
+**Before the image**, `--list /` answered status 6 (`noVolume`): the card held the raw pattern.
 
 ### Transfers on the F411 with its PSRAM
 
