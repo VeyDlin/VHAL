@@ -166,10 +166,13 @@ public:
 			return status;
 		}
 
+		// The transaction is built once for the range: each window changes only its address.
+		FlashTransaction transaction = Addressed(opcodeRead, address, readDummyClocks);
 		uint32 position = address;
 		while (!data.empty()) {
 			std::size_t chunk = ChunkBytes(position, data.size(), readHeaderBytes);
-			status = bus.Read(Addressed(opcodeRead, position, readDummyClocks), data.first(chunk));
+			transaction.address = position;
+			status = bus.Read(transaction, data.first(chunk));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -193,10 +196,13 @@ public:
 			return status;
 		}
 
+		// The transaction is built once for the range: each window changes only its address.
+		FlashTransaction transaction = Addressed(opcodeWrite, address, 0);
 		uint32 position = address;
 		while (!data.empty()) {
 			std::size_t chunk = ChunkBytes(position, data.size(), writeHeaderBytes);
-			status = bus.Write(Addressed(opcodeWrite, position, 0), data.first(chunk));
+			transaction.address = position;
+			status = bus.Write(transaction, data.first(chunk));
 			if (status != ResultStatus::ok) {
 				return status;
 			}
