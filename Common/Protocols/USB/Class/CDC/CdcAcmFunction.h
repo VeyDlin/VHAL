@@ -30,7 +30,11 @@
 // context, when the host's request arrives, so they must be short. They are set before the device starts, as the stream bench does.
 //
 // TxBufferSize and RxBufferSize are the ring sizes in bytes (see BufferedBulkChannel). PacketsPerTransfer is the length of each
-// bulk IN transfer buffer in packets. Each bulk OUT transfer is one packet, so a host write of any length reaches Read() whole.
+// bulk IN transfer buffer in units of 64 bytes. Each bulk OUT transfer is one full-speed packet (64 bytes), so a host write of any
+// length reaches Read() whole.
+//
+// At high speed the session is refused with notSupported. The OUT buffer is 64 bytes, and it cannot take a 512-byte packet. The
+// function keeps its RAM rather than grow the OUT buffer to 512 bytes, so a CDC-ACM port runs at full speed only.
 template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8>
 class CdcAcmFunction : public USBFunction, private BulkEndpointEngine {
 public:

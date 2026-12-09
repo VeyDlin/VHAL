@@ -8,8 +8,8 @@
 #include <span>
 
 
-// Shared part of the vendor bulk functions: one bulk IN and one bulk OUT endpoint, 64-byte packets, double-buffered when the port
-// allows it. The transfer logic is in BulkEndpointEngine (Class/Common), which this class owns privately; this class checks the
+// Shared part of the vendor bulk functions: one bulk IN and one bulk OUT endpoint, double-buffered when the port allows it. The
+// packets are 64 bytes at full speed and 512 bytes at high speed; the session follows the speed the device enumerated at. The transfer logic is in BulkEndpointEngine (Class/Common), which this class owns privately; this class checks the
 // vendor interface and its endpoints, and forwards the USBFunction callbacks to the engine. The data path is in the two derived
 // templates: VendorBulkFunction (buffered) and VendorBulkStreamFunction (streaming).
 //
@@ -18,7 +18,8 @@
 //   - one interface descriptor: bInterfaceNumber as passed in the interfaces span (exactly one interface),
 //     bInterfaceClass 0xFF (Vendor), bNumEndpoints 2; bInterfaceSubClass and bInterfaceProtocol are the application's;
 //   - one bulk IN and one bulk OUT endpoint descriptor, with the two addresses passed in the endpoints span (in either
-//     order), wMaxPacketSize 64, bInterval 0. Use 0x81 and 0x02: they are two endpoint numbers, so a port that supports
+//     order), wMaxPacketSize 64 for full speed or 512 for high speed, bInterval 0. The size must be the one the session opens
+//     (BulkEndpointEngine::FullSpeedPacketSize or HighSpeedPacketSize). Use 0x81 and 0x02: they are two endpoint numbers, so a port that supports
 //     double buffering gives both directions of the pair double buffering. See USBDeviceAdapter::OpenEndpoint() for ports
 //     that share one register between the two directions of a number.
 //
@@ -26,8 +27,9 @@
 // session handling. Callbacks run in interrupt context, and Process() runs from the application's loop or thread.
 class VendorBulkFunctionBase : public USBFunction, private BulkEndpointEngine {
 public:
-	// Full-speed bulk packet size of both endpoints. A transfer of N packets is N * PacketSize bytes.
-	static constexpr uint16 PacketSize = BulkEndpointEngine::PacketSize;
+	// Bulk packet size of each speed. A session uses the one for the speed the device enumerated at.
+	static constexpr uint16 FullSpeedPacketSize = BulkEndpointEngine::FullSpeedPacketSize;
+	static constexpr uint16 HighSpeedPacketSize = BulkEndpointEngine::HighSpeedPacketSize;
 	// Number of IN stages. The derived template supplies this many transfer buffers.
 	static constexpr uint8 InStageCount = BulkEndpointEngine::InStageCount;
 
