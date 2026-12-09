@@ -345,7 +345,8 @@ limited by the PC loop and the window of 4 payloads in flight.
 Measured on 2026-12-09 on an STM32F411CEU6 with an 8 MB APS6404L PSRAM on SPI1 at 48 MHz. The image was
 `VubPsramF411` at RelSpeed: 108536 bytes of text, 52 of data and 9256 of bss. vubcheck was built with MinGW g++ on Windows 11 and talked to
 the vendor bulk interface through WinUSB, at full speed. Each line is one run. The upload writes the pattern into the PSRAM from offset 0,
-and the download of the same size reads it back and compares every byte, so a download that passes checks the upload before it.
+and the download of the same size reads it back and compares every byte, so a download that passes checks the upload before it, as long
+as the range did not hold the pattern already: every upload writes the same pattern (#147).
 
 | Run | Bytes | Seconds | Rate | Dropped | Mismatched | Result |
 |---|---:|---:|---:|---:|---:|---|
@@ -364,6 +365,41 @@ acknowledgements, so `--loss` drops few frames there.
 With 24-byte parts and 32-byte payloads (the chain of the UART check) the same 64 KB ran at 8229 B/s up and 12969 B/s down. Parts nine
 times larger raised the rate about twice, so the part size is not the limit. The rate is that of this run through vubcheck's loop
 (see Timing), not the capacity of the link: full-speed bulk carries far more.
+
+### Transfers on the ESP32-P4 with a microSD card
+
+Measured on 2026-12-09 on an ESP32-P4 (chip revision v1.3) with a 16 GB microSD card on SDMMC slot 0, 4-bit at 20 MHz. The card has
+31116288 blocks. The image was `.demo/ESP32P4` built with ESP-IDF 5.5.2, 281584 bytes. The vendor bulk interface ran on the OTG HS core at
+full speed, and vubcheck was the build of the F411 runs. The upload writes the pattern into the card from byte 0. The runs are in order.
+
+| Run | Bytes | Seconds | Rate | Dropped | Final | Mismatched | Result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `--upload 65536`, the first after the card's power-up | 65536 | 3.65 | 17955 B/s | 0 | 12 | - | FAIL |
+| `--download 65536` | 65536 | 5.04 | 12998 B/s | 0 | 0 | 1351 | FAIL |
+| `--upload 1048576` | 1048576 | 51.66 | 20299 B/s | 0 | 12 | - | FAIL |
+| `--download 1048576` | 1048576 | 65.29 | 16060 B/s | 0 | 0 | 1412 | FAIL |
+| `--upload 65536` and `--download 65536`, three times | 65536 | 2.46 to 3.71 | 17661 to 26607 B/s | 0 | 0 | 0 | PASS |
+| `--upload 65536` | 65536 | 2.52 | 26004 B/s | 0 | 0 | - | PASS |
+| `--download 65536` | 65536 | 3.53 | 18547 B/s | 0 | 0 | 0 | PASS |
+| `--upload 4194304` | 4194304 | 219.63 | 19097 B/s | 0 | 0 | - | PASS |
+| `--download 4194304` | 4194304 | 255.22 | 16434 B/s | 0 | 0 | 0 | PASS |
+| `--upload 65536 --loss 3` | 65536 | 7.22 | 9073 B/s | 181 | 0 | - | PASS |
+| `--download 65536 --loss 3` | 65536 | 3.51 | 18658 B/s | 3 | 0 | 0 | PASS |
+| `--upload 65536 --loss 5` | 65536 | 4.98 | 13170 B/s | 83 | 0 | - | PASS |
+| `--download 65536 --loss 5` | 65536 | 3.30 | 19877 B/s | 1 | 0 | 0 | PASS |
+| `--upload 1048576`, after a reboot | 1048576 | 54.73 | 19160 B/s | 0 | 12 | - | FAIL |
+| `--download 1048576` | 1048576 | 63.56 | 16499 B/s | 0 | 0 | 0 | PASS, but the range held the pattern already |
+
+**Final 12 is `ResultStatus::timeout`.** Three uploads of ten ended with it. Each ran its full length at the usual rate, and the timeout
+came after the last part.
+
+**Where the loop stalled.** The longest pass of the device loop was 95 ms in the 4 MB upload and 8.5 ms in a 64 KB one. In those
+passes the card was busy with a write. The F411 with its PSRAM never ended an upload this way, so the slow sink is the difference. #147
+holds the investigation.
+
+**The card's supply.** Before any of these runs, the card did not answer at all: it timed out on its first ACMD41 after every reset of
+the chip. An earlier program had left it in SPI mode, and on this board the card's VDD is the P4's LDO channel 4 with no other switch.
+The demo now switches that supply off for a second before it probes the card (`.demo/ESP32P4/README.md`, The microSD card).
 
 ### The loss pattern
 

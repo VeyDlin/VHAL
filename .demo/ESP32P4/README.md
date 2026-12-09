@@ -58,8 +58,16 @@ The board has no USB-UART bridge, so the FS Type-C is the only console and the o
 | Clock | 20 MHz |
 | Supply | on-chip LDO channel 4, at 3300 mV, through ESP-IDF's `sd_pwr_ctrl_new_on_chip_ldo()` |
 
+Before the card is probed, its supply is switched off for one second (`CardPowerOffMs` in `Storage/SdStorage.cpp`). On the board this
+demo was run on, the card's VDD is the LDO channel's output with no other switch, and a reset of the chip does not take it away. A card left
+in SPI mode by an earlier program (a CMD0 with DAT3 low) answers no SD-mode command until its supply goes off; without the power cycle it
+timed out on its first ACMD41 after every reset.
+
 The card is probed once at start. The console prints the init status, the card's capacity in blocks, and the USB start status. A card that
 does not answer shows as a non-zero status, and the transfers are refused until a restart.
+
+The console is the chip's USB Serial/JTAG, and what the chip prints while no program on the PC has the port open is lost. To see the start
+lines, open the port first and reset the chip from it, as `idf.py -p <port> monitor` does.
 
 
 ## The USB device
@@ -90,6 +98,11 @@ pattern, so the download is the check of both. Each run prints one summary line 
 run to drop every third outgoing frame on the PC side, so the resends are exercised too.
 
 The card's first N bytes are overwritten by the upload. Use a card whose data may be lost.
+
+The card is written in the loop that serves the link. While the card is busy with a write, the loop waits, and nothing on the link is
+answered. The longest such wait measured was 95 ms in a 4 MB upload. Some uploads end with `final=12` (a timeout) after all their parts
+were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled yet (#147). The measured runs are in the board-check wiki
+(`.wiki/Common/Protocols/VUB/.tool/board/README.md`, Results).
 
 
 ## Layout
