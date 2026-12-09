@@ -1,6 +1,6 @@
 # USBDeviceAdapter (ESP32-P4)
 
-The USB device adapter on the ESP32-P4 OTG HS core (Synopsys DWC2 4.00a), running at full speed through the UTMI PHY. The shared USB device stack ([Common/Protocols/USB](../../../../../Common/Protocols/USB/README.md)) runs on it unchanged.
+The USB device adapter on the ESP32-P4 OTG HS core (Synopsys DWC2 4.00a), through the UTMI PHY. It runs at high speed when `parameters.highSpeed` is set, and at full speed otherwise. The shared USB device stack ([Common/Protocols/USB](../../../../../Common/Protocols/USB/README.md)) runs on it unchanged.
 
 Header: `#include <Adapter/Port/ESP32/Common/USBDeviceAdapterESP.h>`, included by the port when `VHAL_ESP32_USB_DEVICE` is defined. The ESP-IDF component `usb` is in the `REQUIRES` list of `main/CMakeLists.txt`, because the adapter calls `usb_new_phy()` and `usb_del_phy()`. The header stops the build on any ESP32 target other than the P4 (`CONFIG_IDF_TARGET_ESP32P4`).
 
@@ -8,9 +8,13 @@ Class: `USBDeviceAdapterESP<Family>`. The P4 family is `USBDwc2FamilyP4`. Alias:
 
 ## Speed
 
-Full speed only. The USB device stack is full speed only, and the packet limits and the FIFO layout are sized for it. The PHY is opened at high speed, because IDF's UTMI path accepts only that speed (`components/usb/usb_phy.c:197`). The core runs at full speed through `DCFG.DSPD = 1`, which is full speed on the HS PHY (ST HAL `stm32f4xx_ll_usb.h:270`, `USB_OTG_SPEED_HIGH_IN_FULL`). High speed is #145 and is not built.
+`parameters.highSpeed` selects the speed the core asks for at the enumeration. Set, `DCFG.DSPD` is 0, which is high speed (ST HAL `stm32f4xx_ll_usb.h:269`, `USB_OTG_SPEED_HIGH`). Clear, `DCFG.DSPD` is 1, which is full speed on the HS PHY (`stm32f4xx_ll_usb.h:270`, `USB_OTG_SPEED_HIGH_IN_FULL`). Both run through the same PHY, which is opened at high speed, because IDF's UTMI path accepts only that speed (`components/usb/usb_phy.c:197`).
 
-The enumerated speed is checked after the bus reset. `DSTS.ENUMSPD = 1` is accepted as full speed (ST HAL `stm32f4xx_ll_usb.h:313`). Any other value is an error of the port, as on the F4 core.
+The speed of the connection is read from `DSTS.ENUMSPD` when the enumeration is done (ENUMDNE). 0 is high speed (`stm32f4xx_ll_usb.h:312`, `DSTS_ENUMSPD_HS_PHY_30MHZ_OR_60MHZ`), and 1 is full speed on a 30/60 MHz PHY (`stm32f4xx_ll_usb.h:313`). The bus reset event (`onBusReset`) is raised there, with that speed. USBRST still does the reset work: it clears the address, flushes the TX FIFOs, closes the endpoints other than 0, and opens endpoint 0 again with 64 bytes. Any other value of `ENUMSPD` is an error of the port (`Error::Unknown`), and no event is raised.
+
+Until the first enumeration, and after each USBRST, the endpoint limits are the full-speed ones. The port's `SetParameters()` accepts `highSpeed` and stores it; the device stack's `MaxSpeed()` then reports High.
+
+The turnaround time (`GUSBCFG.TRDT`) is not changed for high speed. The sources read give no high-speed value for it. IDF's host path sets only the timeout calibration and the UTMI interface at high speed (`usb_dwc_hal.c:117-119`), so the reset value of the chip is kept.
 
 ## What the Adapter Owns
 
@@ -50,8 +54,14 @@ Until the next successful `SetParameters()`, every operation returns `noInit`. T
 |-------|-------|-----------|
 | IN and OUT endpoints, endpoint 0 included | 8 | `GHWCFG4.ineps = 7`, read on the chip. The field counts from 0 |
 | Dedicated FIFO RAM | 896 words | `GHWCFG3.dfifodepth = 896`, read on the chip. `GDFIFOCFG.epinfobaseaddr = 896` agrees |
-| Receive FIFO | 256 words, written to `GRXFSIZ` (0x024) | The adapter's choice, not a chip value. The minimum is 130 words for one 512-byte packet (IDF `usb_dwc_hal.c:243`) |
-| Packet size | 64 bytes on an endpoint, bulk 8, 16, 32 or 64 | As the F4 adapter, for full speed |
+| Receive FIFO | 256 words, written to `GRXFSIZ` (0x024), at both speeds | The adapter's choice, not a chip value. The minimum is 130 words for one 512-byte packet (IDF `usb_dwc_hal.c:243`, "Two lines are reserved for status quadlets"). Two 512-byte packets with their status words need 258 words, so the second waits until the first is popped. The core NAKs a packet that does not fit (TRM 44.4.6.2, the device OUT transaction) |
+| TX FIFO of a bulk IN endpoint | Two packets: 256 words at high speed (2 x 128), 32 at full speed (2 x 16) | `ApplyOpen()` and `OpenEndpoint()` in `USBDwc2ESP.h`. The TX blocks are placed first-fit above the receive FIFO and EP0. Two 512-byte bulk IN endpoints take words 272 to 784, and a third does not fit in the 896 |
+| Packet size, endpoint 0 | 64 bytes at both speeds | USB 2.0 section 5.5.3 |
+| Packet size, bulk | 8, 16, 32 or 64 at full speed; 512 at high speed only | USB 2.0 section 5.8.3 |
+| Packet size, interrupt | Up to 64 at full speed; up to 1024 at high speed | USB 2.0 section 5.7.3 |
+| Packet size, isochronous | Up to 1023 at full speed; up to 1024 at high speed. A size in range returns `notSupported`, because the port has no isochronous endpoints yet | USB 2.0 section 5.6.3 |
+
+The FIFO layout is the same at both speeds, so the full-speed layout does not change when `highSpeed` is clear. A packet size out of its range is `invalidParameter`.
 
 Only endpoints 0 to 7 are used. OUT endpoints 8 to 15 are not opened. No DMA is used: the core runs in slave mode, `GAHBCFG.DMAEN = 0`.
 
@@ -94,6 +104,6 @@ The descriptors, the functions and the serial number are the same as for any dev
 
 ## Tests
 
-The host tests are `Periphery/Adapter/Port/ESP32/.test/TestUsbDeviceAdapterP4.cpp` and `TestUsbDeinitializationP4.cpp`. They run the real adapter class on a register model of the core (`.test/shim/SimDwc2P4Controller.h`), with IDF stubs for the PHY and the interrupt. They check the order of the calls, the failure rules above, the limits and the B-session override. Run them with `./test.cmd ESP32`.
+The host tests are `Periphery/Adapter/Port/ESP32/.test/TestUsbDeviceAdapterP4.cpp` and `TestUsbDeinitializationP4.cpp`. They run the real adapter class on a register model of the core (`.test/shim/SimDwc2P4Controller.h`), with IDF stubs for the PHY and the interrupt. They check the order of the calls, the failure rules above, the limits and the B-session override. The high-speed cases check DCFG.DSPD, the speed of the enumeration event, the bulk 512 limit at each speed, the FIFO layout with two 512-byte bulk IN endpoints, the default layout, and a 512-byte bulk OUT packet stored whole. The model's `HostBusReset()` runs the enumeration after USBRST, at full speed unless it is given 0. Run them with `./test.cmd ESP32`.
 
 The host tests do not run the device. The board confirms the register readings above, the enumerated speed, and the FIFO push and pop base, which is not settled from the sources.

@@ -14,15 +14,15 @@
 #endif
 
 
-// USB device adapter on the ESP32-P4 OTG HS core (DWC2 4.00a), running at full speed through the UTMI PHY. The register code is in
-// Common/USBDwc2ESP.h; this file gives the family constants, the register accesses at the core's base, and the two things the adapter
-// owns: the PHY (IDF's usb_new_phy(), which also enables the bus clock and the PHY clock and resets the core and the PHY) and the
-// interrupt line (esp_intr_alloc() of ETS_USB_OTG_INTR_SOURCE). The shared USB stack (Common/Protocols/USB) runs on this adapter
-// unchanged.
+// USB device adapter on the ESP32-P4 OTG HS core (DWC2 4.00a), through the UTMI PHY, at high speed when the parameters set highSpeed and at
+// full speed otherwise. The register code is in Common/USBDwc2ESP.h; this file gives the family constants, the register accesses at the
+// core's base, and the two things the adapter owns: the PHY (IDF's usb_new_phy(), which also enables the bus clock and the PHY clock and
+// resets the core and the PHY) and the interrupt line (esp_intr_alloc() of ETS_USB_OTG_INTR_SOURCE). The shared USB stack
+// (Common/Protocols/USB) runs on this adapter unchanged.
 //
 // The interrupt has no ESP_INTR_FLAG_IRAM in this version: the core's handler calls the user's callbacks (the device stack's events),
-// which are in flash, so an IRAM handler would need every callee in IRAM as well. The packet sizes, the FIFO layout and the speed are
-// full speed here, as the contract says; high speed is a later issue.
+// which are in flash, so an IRAM handler would need every callee in IRAM as well. The packet sizes follow the enumerated speed, and the
+// FIFO layout is the same at both speeds.
 
 
 // The family of the OTG HS core on the P4: the constants of USBDwc2P4Limits.h, the register and FIFO accesses at the core's address,
@@ -141,7 +141,7 @@ protected:
 
 private:
 	// The PHY of the core: UTMI, device mode, and the HS PHY speed, which is the only speed UTMI accepts (IDF components/usb/usb_phy.c:197).
-	// The core runs at full speed by its DCFG.DSPD, not by this speed.
+	// The core's speed is its DCFG.DSPD (high speed when the parameters set highSpeed), not this speed.
 	ResultStatus AcquirePhy() {
 		if (Family::phyHandle != nullptr) {
 			return ResultStatus::ok;
