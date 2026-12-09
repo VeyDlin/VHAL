@@ -32,12 +32,12 @@ std::vector<FatTest::EntrySpec> RootEntries() {
 }
 
 
-// The listing of the root of RootEntries: three entries, the directory SUB with a size of 0.
+// The listing of the root of RootEntries: three entries, each with the image's time, and the directory SUB with a size of 0.
 std::vector<uint8> RootListing() {
 	std::vector<uint8> listing;
-	AppendListingEntry(listing, 0, 3, 0, "ALPHA.BIN");
-	AppendListingEntry(listing, 0, 1000, 0, "BETA.TXT");
-	AppendListingEntry(listing, ListingFlagDirectory, 0, 0, "SUB");
+	AppendListingEntry(listing, ListingFlagHasTime, 3, PackedTimeFatImage, "ALPHA.BIN");
+	AppendListingEntry(listing, ListingFlagHasTime, 1000, PackedTimeFatImage, "BETA.TXT");
+	AppendListingEntry(listing, static_cast<uint8>(ListingFlagDirectory | ListingFlagHasTime), 0, PackedTimeFatImage, "SUB");
 	return listing;
 }
 
@@ -81,8 +81,8 @@ void TestRootListingHasTheExactBytes() {
 	DirectorySource<256> source(fat);
 	SIM_EXPECT(source.Open("/") == ResultStatus::ok);
 	const std::vector<uint8> expected = RootListing();
-	SIM_EXPECT(expected.size() == 54u);
-	SIM_EXPECT(source.Size() == 54u);
+	SIM_EXPECT(expected.size() == 53u);
+	SIM_EXPECT(source.Size() == 53u);
 	const uint32 crc = static_cast<uint32>(Checksum::Crc32IsoHdlc::Calculate(std::span<const uint8>(expected)));
 	SIM_EXPECT(source.Crc32().IsOk());
 	SIM_EXPECT(source.Crc32().Value() == crc);
@@ -99,7 +99,7 @@ void TestSubdirectoryListingSkipsDots() {
 	DirectorySource<256> source(fat);
 	SIM_EXPECT(source.Open("/SUB") == ResultStatus::ok);
 	std::vector<uint8> expected;
-	AppendListingEntry(expected, 0, 5, 0, "GAMMA.BIN");
+	AppendListingEntry(expected, ListingFlagHasTime, 5, PackedTimeFatImage, "GAMMA.BIN");
 	SIM_EXPECT(source.Size() == static_cast<uint32>(expected.size()));
 	CheckListingReads(source, expected);
 }
@@ -116,7 +116,7 @@ void TestLongNameIsCutAndFlagged() {
 	DirectorySource<8> source(fat);
 	SIM_EXPECT(source.Open("/") == ResultStatus::ok);
 	std::vector<uint8> expected;
-	AppendListingEntry(expected, ListingFlagTruncated, 10, 0, "Reporting");
+	AppendListingEntry(expected, static_cast<uint8>(ListingFlagTruncated | ListingFlagHasTime), 10, PackedTimeFatImage, "Reportin");
 	SIM_EXPECT(source.Size() == static_cast<uint32>(expected.size()));
 	CheckListingReads(source, expected);
 }

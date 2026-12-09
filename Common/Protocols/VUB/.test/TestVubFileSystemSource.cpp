@@ -104,14 +104,26 @@ void TestBackwardReadSeeksAndReadsTheBytes() {
 }
 
 
-// The size is the file's size, and with no modified time the tag is the size.
-void TestSizeAndTagWithoutModifiedTime() {
+// The size is the file's size. The FAT image gives the file its date, so the tag folds that time in; a file with no modified time has the
+// tag of its size alone.
+void TestSizeAndTagWithFatTime() {
 	FatTest::Fixture fixture(FileSystemType::fat16, 5000, ImageEntries());
 	Fat fat;
 	SIM_EXPECT(fat.Mount(fixture.disk) == ResultStatus::ok);
 	FileSystemSource source(fat);
 	SIM_EXPECT(source.Open("/BIG.BIN") == ResultStatus::ok);
 	SIM_EXPECT(source.Size() == 5000u);
+	SIM_EXPECT(source.Tag() == (5000u ^ PackedTimeFatImage));
+}
+
+
+// A file with no modified time has the tag of its size.
+void TestTagIsTheSizeWithoutModifiedTime() {
+	ScriptedFileSystem scripted;
+	scripted.stat.size = 5000;
+	scripted.stat.hasModifiedTime = false;
+	FileSystemSource source(scripted);
+	SIM_EXPECT(source.Open("/BIG.BIN") == ResultStatus::ok);
 	SIM_EXPECT(source.Tag() == 5000u);
 }
 
@@ -237,7 +249,8 @@ int main() {
 	TestPartsInOrderNeverSeek();
 	TestRandomOffsetsReadTheSameBytes();
 	TestBackwardReadSeeksAndReadsTheBytes();
-	TestSizeAndTagWithoutModifiedTime();
+	TestSizeAndTagWithFatTime();
+	TestTagIsTheSizeWithoutModifiedTime();
 	TestShortReadIsOutOfRange();
 	TestMissingFileIsPassedOn();
 	TestDirectoryPathIsRefused();

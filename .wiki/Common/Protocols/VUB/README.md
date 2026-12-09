@@ -1640,6 +1640,9 @@ table Z0 to Z7, the links on a microcontroller and on a PC, and the board check 
 The transfers of the requests layer (`Download()` and `Upload()` commands, pause and resume, the data tag, the CRC-32) are described in
 [Requests/Transfers](Requests/Transfers).
 
+The file sources of a download are on a device: [FileSystemSource](Files/FileSystemSource) sends a file of an `IFileSystem`, and
+[DirectorySource](Files/DirectorySource) sends the listing of a directory in a fixed entry format.
+
 Not built: the ping byte that carries the hop count on a chain with `Ttl()`, large data, encryption, values and subscriptions, and
 the SPI links. KeepAlive and events remain for a chain without an address. The CRC engines are the shared library's (see the
 [CRC](../../Utilities/Checksum/CRC/Crc) page).

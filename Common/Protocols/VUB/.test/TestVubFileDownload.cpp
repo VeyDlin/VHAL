@@ -1,5 +1,6 @@
 #include "FileSystemDoubles.h"
 #include "SimCheck.h"
+#include "TransferModel.h"
 #include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>
 #include <Protocols/VUB/Files/DirectorySource.h>
 #include <Protocols/VUB/Files/FileSystemSource.h>
@@ -146,7 +147,7 @@ struct StreamRun {
 constexpr std::size_t StreamMaxSteps = 120000;
 
 
-StreamRun RunStreamDownload(ISource& source, ISink& sink, uint32 session) {
+StreamRun RunStreamDownload(ISource& source, MemorySink& sink, uint32 session) {
 	StreamRun run{};
 	readHeld = false;
 	heldRead = StreamTicket{};
@@ -245,9 +246,9 @@ void TestDirectorySourceDownloadsTheListing() {
 	DirectorySource<256> source(fat);
 	SIM_EXPECT(source.Open("/") == ResultStatus::ok);
 	std::vector<uint8> expected;
-	AppendListingEntry(expected, 0, 3, 0, "ALPHA.BIN");
-	AppendListingEntry(expected, 0, 1000, 0, "BETA.TXT");
-	AppendListingEntry(expected, ListingFlagDirectory, 0, 0, "SUB");
+	AppendListingEntry(expected, ListingFlagHasTime, 3, PackedTimeFatImage, "ALPHA.BIN");
+	AppendListingEntry(expected, ListingFlagHasTime, 1000, PackedTimeFatImage, "BETA.TXT");
+	AppendListingEntry(expected, static_cast<uint8>(ListingFlagDirectory | ListingFlagHasTime), 0, PackedTimeFatImage, "SUB");
 	StreamMemory memory;
 	MemorySink sink(memory, 0, 8192);
 	StreamRun run = RunStreamDownload(source, sink, 41);

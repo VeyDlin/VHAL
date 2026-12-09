@@ -29,6 +29,11 @@ inline constexpr uint8 ListingFlagHasTime = 0x04;
 inline constexpr uint32 PackedTime20261209 = 1569287599u;
 
 
+// The packed modified time of the FAT test images: every entry they write has the date 0x5021 (2020-01-01) and the time 0, so the module
+// reports that time for each file and directory. The value is (40 << 25) | (1 << 21) | (1 << 16).
+inline constexpr uint32 PackedTimeFatImage = 1344339968u;
+
+
 class ForwardingFileSystem : public IFileSystem {
 public:
 	uint32 seekCount = 0;
