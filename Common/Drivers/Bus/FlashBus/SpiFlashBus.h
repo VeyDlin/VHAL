@@ -20,13 +20,12 @@ concept SpiClockAdapter = requires(Adapter& spi, uint32 hz) {
 
 
 // An adapter that can run a chip-select window as one full-duplex transfer: ArmWriteRead starts the transfer's DMA before chip select
-// falls, WriteReadArray runs it inside the window, and DisarmWriteRead ends it after chip select rises.
+// falls, WriteReadWindow runs it with its chip select, and DisarmWriteRead ends it after chip select rises.
 template<typename Adapter>
 concept WindowDmaAdapter = requires(Adapter& spi, uint8* transmit, uint8* receive, uint32 size) {
 	{ spi.ArmWriteRead(transmit, receive, size) } -> std::convertible_to<ResultStatus>;
-	{ spi.WriteReadArray(transmit, receive, size) } -> std::convertible_to<ResultStatus>;
+	{ spi.WriteReadWindow(transmit, receive, size) } -> std::convertible_to<ResultStatus>;
 	{ spi.DisarmWriteRead() } -> std::convertible_to<ResultStatus>;
-	spi.WindowSelect(true);
 };
 
 
@@ -57,7 +56,7 @@ private:
 	Adapter& adapter;
 	bool fullDuplexWindow = false;
 	std::array<uint8, windowScratchBytes> windowTransmit{};
-	std::array<uint8, windowScratchBytes> windowReceive{};
+	alignas(4) std::array<uint8, windowScratchBytes> windowReceive{};
 	std::size_t windowHeaderWritten = 0;
 
 
@@ -120,7 +119,7 @@ public:
 		return WithClock(transaction, [this, &transaction, &data]() -> ResultStatus {
 			// Not value-initialized: BuildHeader writes the first count bytes, and only those are sent.
 			std::array<uint8, maxHeaderBytes> header;
-			uint32 count = BuildHeader(transaction, header);
+			uint32 count = BuildHeader(transaction, header.data());
 
 			adapter.Continuous(true);
 			ResultStatus windowStatus = adapter.WriteArray(header.data(), count);
@@ -143,7 +142,7 @@ private:
 		return WithClock(transaction, [this, &transaction, &data]() -> ResultStatus {
 			// Not value-initialized: BuildHeader writes the first count bytes, and only those are sent.
 			std::array<uint8, maxHeaderBytes> header;
-			uint32 count = BuildHeader(transaction, header);
+			uint32 count = BuildHeader(transaction, header.data());
 
 			adapter.Continuous(true);
 			ResultStatus windowStatus = adapter.WriteArray(header.data(), count);
@@ -158,7 +157,8 @@ private:
 
 	// Whether the header and the data of a read fit the window scratch: the opcode, the address, the mode bytes and the dummy bytes, then the data.
 	static bool WindowFits(const FlashTransaction& transaction, std::size_t dataBytes) {
-		return WindowHeaderBytes(transaction) + dataBytes <= windowScratchBytes;
+		// Up to three more bytes come before the header, so the data can start where the caller's buffer does modulo four (ReceiveOffset).
+		return WindowHeaderBytes(transaction) + dataBytes + 3u <= windowScratchBytes;
 	}
 
 
@@ -166,11 +166,11 @@ private:
 	// the header bytes are written here, and the bytes that a longer earlier header covered are set back to 0xFF. Returns the header's
 	// byte count. It runs before the window is armed, so it is outside chip select.
 	uint32 BuildWindowTransmit(const FlashTransaction& transaction) {
-		// Not value-initialized: BuildHeader writes the first count bytes, and only those are read.
-		std::array<uint8, maxHeaderBytes> header;
-		uint32 count = BuildHeader(transaction, header);
-		CopyBytes(windowTransmit.data(), header.data(), count);
-		FillClocks(windowTransmit.data(), count, windowHeaderWritten);
+		uint32 count = BuildHeader(transaction, windowTransmit.data());
+		if (count < windowHeaderWritten) {
+			FillClocks(windowTransmit.data(), count, windowHeaderWritten);
+		}
+
 		windowHeaderWritten = count;
 		return count;
 	}
@@ -190,8 +190,16 @@ private:
 	}
 
 
+	// The offset into the receive scratch where the window's header starts. The data then starts at the same offset modulo four as the
+	// caller's buffer, so the copy-out moves whole words whatever the alignment of the caller's buffer.
+	static std::size_t ReceiveOffset(const uint8* dataBuffer, std::size_t headerBytes) {
+		std::size_t misalignment = static_cast<std::size_t>(reinterpret_cast<std::uintptr_t>(dataBuffer) & 3u);
+		return (misalignment + 4u - (headerBytes & 3u)) & 3u;
+	}
+
+
 	// One chip-select window as one full-duplex transfer. The adapter is armed before chip select falls, so the stream start is not inside the
-	// window. The window's WriteReadArray moves the header and the 0xFF clocks, and the data is copied out after the header. The disarm follows
+	// window. The window's WriteReadWindow moves the header and the 0xFF clocks, and the data is copied out after the header. The disarm follows
 	// the release of chip select. The status of the first failed step is returned, and chip select is released in every case after it rose.
 	ResultStatus ReadWindow(const FlashTransaction& transaction, std::span<uint8> data) {
 		std::size_t headerBytes = WindowHeaderBytes(transaction);
@@ -199,14 +207,13 @@ private:
 			std::size_t windowBytes = headerBytes + data.size();
 			BuildWindowTransmit(transaction);
 			uint32 bytes = static_cast<uint32>(windowBytes);
-			ResultStatus status = adapter.ArmWriteRead(windowTransmit.data(), windowReceive.data(), bytes);
+			uint8* receive = windowReceive.data() + ReceiveOffset(data.data(), headerBytes);
+			ResultStatus status = adapter.ArmWriteRead(windowTransmit.data(), receive, bytes);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			adapter.WindowSelect(true);
-			status = adapter.WriteReadArray(windowTransmit.data(), windowReceive.data(), bytes);
-			adapter.WindowSelect(false);
+			status = adapter.WriteReadWindow(windowTransmit.data(), receive, bytes);
 
 			ResultStatus disarmStatus = adapter.DisarmWriteRead();
 			if (status != ResultStatus::ok) {
@@ -217,7 +224,7 @@ private:
 				return disarmStatus;
 			}
 
-			CopyBytes(data.data(), windowReceive.data() + headerBytes, data.size());
+			CopyBytes(data.data(), windowReceive.data() + ReceiveOffset(data.data(), headerBytes) + headerBytes, data.size());
 
 			return ResultStatus::ok;
 		});
@@ -335,7 +342,8 @@ private:
 
 
 	// Fills the command bytes of a transaction that Check accepted, and returns how many there are.
-	static uint32 BuildHeader(const FlashTransaction& transaction, std::array<uint8, maxHeaderBytes>& header) {
+	// The header is written at header, which holds maxHeaderBytes. The window writes it straight into its transmit scratch.
+	static uint32 BuildHeader(const FlashTransaction& transaction, uint8* header) {
 		uint32 count = 0;
 
 		header[count] = transaction.opcode;

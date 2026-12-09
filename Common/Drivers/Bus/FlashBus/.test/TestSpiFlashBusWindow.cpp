@@ -62,9 +62,13 @@ struct WindowSpi : FakeSpiAdapter {
 	}
 
 
-	// The window's chip select is the same call the fake logs for Continuous, so the order checks see one select and one release.
-	void WindowSelect(bool enable) {
-		Continuous(enable);
+	// The window's chip select is the same call the fake logs for Continuous, so the order checks see one select and one release around the
+	// transfer.
+	ResultStatus WriteReadWindow(uint8* transmit, uint8* receive, uint32 size) {
+		Continuous(true);
+		ResultStatus status = WriteReadArray(transmit, receive, size);
+		Continuous(false);
+		return status;
 	}
 
 
