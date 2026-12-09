@@ -66,7 +66,9 @@ private:
 	uint32 dmaPollBudget = 0;
 
 	// The chip select of the window, driven by WriteReadWindow: low right before the requests are enabled, high right after BSY.
-	GPIOAdapter<GPIO_TypeDef> *windowChipSelect = nullptr;
+	// The pin is held untyped, with the function that sets it, so the header needs no GPIO type: SetWindowChipSelect fills both.
+	void *windowChipSelect = nullptr;
+	void (*windowChipSelectSet)(void *pin, bool high) = nullptr;
 #endif
 
 
@@ -250,9 +252,13 @@ public:
 
 
 
-	// The pin that the window drives as its chip select. The bus does not drive it on the window path.
-	void SetWindowChipSelect(GPIOAdapter<GPIO_TypeDef> *pin) {
+	// The pin that the window drives as its chip select, any type with SetState(bool). The bus does not drive it on the window path.
+	template<typename Pin>
+	void SetWindowChipSelect(Pin *pin) {
 		windowChipSelect = pin;
+		windowChipSelectSet = [](void *target, bool high) {
+			static_cast<Pin*>(target)->SetState(high);
+		};
 	}
 
 
@@ -263,9 +269,9 @@ public:
 			return ResultStatus::notSupported;
 		}
 
-		windowChipSelect->SetState(false);
+		windowChipSelectSet(windowChipSelect, false);
 		ResultStatus status = WriteReadDma(transmitBuffer, receiveBuffer, size);
-		windowChipSelect->SetState(true);
+		windowChipSelectSet(windowChipSelect, true);
 		return status;
 	}
 
