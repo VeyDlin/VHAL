@@ -96,9 +96,16 @@ bool IsAligned4(const void* pointer) {
 }
 
 
-// A card with the given sector count, and an adapter set up on the board's pins.
-ResultStatus SetUpBoard(SDMMCAdapterESP& adapter, std::size_t sectors = 128) {
+bool IsAligned(const void* pointer, std::size_t alignment) {
+	return reinterpret_cast<std::uintptr_t>(pointer) % alignment == 0U;
+}
+
+
+// A card with the given sector count and the given internal-memory cache line (64 is the P4, 0 falls back to 4), and an adapter
+// set up on the board's pins.
+ResultStatus SetUpBoard(SDMMCAdapterESP& adapter, std::size_t sectors = 128, std::size_t cacheLine = 64) {
 	ResetSdmmcModel(512, sectors);
+	sdmmcModel.cacheLineBytes = cacheLine;
 	return adapter.SetParameters(BoardParameters());
 }
 
@@ -201,13 +208,13 @@ void TestReadAndWriteManyBlocks() {
 	SDMMC_TRUE(SetUpBoard(adapter) == ResultStatus::ok);
 	ClearCalls();
 
-	alignas(4) uint8 written[4 * sectorBytes];
+	alignas(64) uint8 written[4 * sectorBytes];
 	FillPattern(written, sizeof(written), 0x52);
 	SDMMC_TRUE(adapter.Write(10, std::span<const uint8>(written, sizeof(written))) == ResultStatus::ok);
 	SDMMC_TRUE(sdmmcModel.transfers.size() == 1);
 	SDMMC_TRUE(sdmmcModel.transfers[0].sectorCount == 4);
 
-	alignas(4) uint8 read[4 * sectorBytes] = {};
+	alignas(64) uint8 read[4 * sectorBytes] = {};
 	SDMMC_TRUE(adapter.Read(10, std::span<uint8>(read, sizeof(read))) == ResultStatus::ok);
 	SDMMC_TRUE(sdmmcModel.transfers.size() == 2);
 	SDMMC_TRUE(sdmmcModel.transfers[1].sectorCount == 4);
@@ -382,12 +389,117 @@ void TestAlignedBufferIsPassedDirect() {
 	SDMMC_TRUE(SetUpBoard(adapter) == ResultStatus::ok);
 	ClearCalls();
 
-	alignas(4) uint8 buffer[2 * sectorBytes];
+	alignas(64) uint8 buffer[2 * sectorBytes];
 	FillPattern(buffer, sizeof(buffer), 0x17);
 	SDMMC_TRUE(adapter.Write(5, std::span<const uint8>(buffer, sizeof(buffer))) == ResultStatus::ok);
 	SDMMC_TRUE(sdmmcModel.transfers.size() == 1);
 	SDMMC_TRUE(sdmmcModel.transfers[0].sectorCount == 2);
 	SDMMC_TRUE(sdmmcModel.transfers[0].buffer == static_cast<const void*>(buffer));
+	SDMMC_TRUE(sdmmcModel.unalignedDriverCalls == 0);
+}
+
+
+// With the P4 line of 64, a span at 4 bytes past a 64-byte boundary is 4-aligned but not line-aligned, so IDF's check fails for it.
+// The adapter moves each block through its own buffer, which is line-aligned, and the driver never sees the failing span.
+void TestLine64FourAlignedSpanTakesBounce() {
+	SDMMCAdapterESP adapter;
+	SDMMC_TRUE(SetUpBoard(adapter, 128, 64) == ResultStatus::ok);
+	ClearCalls();
+
+	alignas(64) uint8 raw[2 * sectorBytes + 64];
+	uint8* span = raw + 4;
+	SDMMC_TRUE(IsAligned(span, 4));
+	SDMMC_TRUE(!IsAligned(span, 64));
+	FillPattern(span, 2 * sectorBytes, 0x3C);
+
+	SDMMC_TRUE(adapter.Write(30, std::span<const uint8>(span, 2 * sectorBytes)) == ResultStatus::ok);
+	SDMMC_TRUE(sdmmcModel.transfers.size() == 2);
+	for (const SdmmcModelTransfer& transfer : sdmmcModel.transfers) {
+		SDMMC_TRUE(transfer.sectorCount == 1);
+		SDMMC_TRUE(IsAligned(transfer.buffer, 64));
+	}
+	SDMMC_TRUE(sdmmcModel.unalignedDriverCalls == 0);
+
+	ClearCalls();
+	alignas(64) uint8 readRaw[2 * sectorBytes + 64] = {};
+	uint8* readSpan = readRaw + 4;
+	SDMMC_TRUE(adapter.Read(30, std::span<uint8>(readSpan, 2 * sectorBytes)) == ResultStatus::ok);
+	SDMMC_TRUE(sdmmcModel.transfers.size() == 2);
+	SDMMC_TRUE(sdmmcModel.unalignedDriverCalls == 0);
+	SDMMC_TRUE(SpanIsPattern(std::span<const uint8>(readSpan, 2 * sectorBytes), 0x3C));
+}
+
+
+// A line-aligned span of several blocks goes to the driver whole, in one call that IDF's check accepts.
+void TestLine64AlignedSpanGoesWhole() {
+	SDMMCAdapterESP adapter;
+	SDMMC_TRUE(SetUpBoard(adapter, 128, 64) == ResultStatus::ok);
+	ClearCalls();
+
+	alignas(64) uint8 buffer[2 * sectorBytes] = {};
+	SDMMC_TRUE(adapter.Read(40, std::span<uint8>(buffer, sizeof(buffer))) == ResultStatus::ok);
+	SDMMC_TRUE(sdmmcModel.transfers.size() == 1);
+	SDMMC_TRUE(sdmmcModel.transfers[0].sectorCount == 2);
+	SDMMC_TRUE(sdmmcModel.transfers[0].buffer == static_cast<const void*>(buffer));
+	SDMMC_TRUE(sdmmcModel.unalignedDriverCalls == 0);
+}
+
+
+// With a line of 0 IDF's check falls back to 4 bytes, so a 4-aligned span goes whole in one call.
+void TestLine0FourAlignedSpanGoesWhole() {
+	SDMMCAdapterESP adapter;
+	SDMMC_TRUE(SetUpBoard(adapter, 128, 0) == ResultStatus::ok);
+	ClearCalls();
+
+	alignas(64) uint8 raw[2 * sectorBytes + 64] = {};
+	uint8* span = raw + 4;
+	SDMMC_TRUE(IsAligned(span, 4));
+	SDMMC_TRUE(adapter.Read(40, std::span<uint8>(span, 2 * sectorBytes)) == ResultStatus::ok);
+	SDMMC_TRUE(sdmmcModel.transfers.size() == 1);
+	SDMMC_TRUE(sdmmcModel.transfers[0].sectorCount == 2);
+	SDMMC_TRUE(sdmmcModel.transfers[0].buffer == static_cast<const void*>(span));
+	SDMMC_TRUE(sdmmcModel.unalignedDriverCalls == 0);
+}
+
+
+// The P4 refuses a pin of slot 0 that is not its IOMUX pin, before the IDF host is called: the driver would route it through the GPIO
+// matrix, which slot 0 lacks (sdmmc_ll.h:89). The refusal is invalidParameter and no IDF call is made.
+void TestSlotZeroRefusesNonIomuxPin() {
+	ResetSdmmcModel(512, 128);
+	SDMMCAdapterESP::Parameters params = BoardParameters();
+	params.pins.clk = 42;
+	SDMMCAdapterESP adapter;
+	SDMMC_TRUE(adapter.SetParameters(params) == ResultStatus::invalidParameter);
+	SDMMC_TRUE(sdmmcModel.calls.empty());
+	SDMMC_TRUE(adapter.IsPresent() == ResultStatus::noInit);
+}
+
+
+// A partly set set of IOMUX pins is refused as well: the driver would take the unset data line for a matrix route.
+void TestSlotZeroRefusesPartlySetPins() {
+	ResetSdmmcModel(512, 128);
+	SDMMCAdapterESP::Parameters params = BoardParameters();
+	params.pins.d3 = 0;
+	SDMMCAdapterESP adapter;
+	SDMMC_TRUE(adapter.SetParameters(params) == ResultStatus::invalidParameter);
+	SDMMC_TRUE(sdmmcModel.calls.empty());
+}
+
+
+// Unset pins mean the slot's IOMUX pins, which the driver uses, and slot 1 may route through the GPIO matrix.
+void TestSlotZeroAcceptsUnsetPinsAndSlotOneMatrixPins() {
+	ResetSdmmcModel(512, 128);
+	SDMMCAdapterESP::Parameters unset = BoardParameters();
+	unset.pins = {};
+	SDMMCAdapterESP first;
+	SDMMC_TRUE(first.SetParameters(unset) == ResultStatus::ok);
+	SDMMC_TRUE(first.Deinitialization() == ResultStatus::ok);
+
+	SDMMCAdapterESP::Parameters matrix = BoardParameters();
+	matrix.slot = SDMMC_HOST_SLOT_1;
+	matrix.pins.clk = 42;
+	SDMMCAdapterESP second;
+	SDMMC_TRUE(second.SetParameters(matrix) == ResultStatus::ok);
 }
 
 
@@ -433,6 +545,12 @@ int main() {
 	TestDestructorFollowsState();
 	TestUnalignedBufferUsesOneBlockBounce();
 	TestAlignedBufferIsPassedDirect();
+	TestLine64FourAlignedSpanTakesBounce();
+	TestLine64AlignedSpanGoesWhole();
+	TestLine0FourAlignedSpanGoesWhole();
+	TestSlotZeroRefusesNonIomuxPin();
+	TestSlotZeroRefusesPartlySetPins();
+	TestSlotZeroAcceptsUnsetPinsAndSlotOneMatrixPins();
 	TestPowerHandleBelongsToBsp();
 
 	if (failureCount != 0) {

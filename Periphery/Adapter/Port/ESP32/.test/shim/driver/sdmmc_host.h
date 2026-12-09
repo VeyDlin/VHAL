@@ -70,6 +70,15 @@ struct SdmmcModel {
 	std::size_t sectorCount = 128;
 	std::vector<uint8_t> blocks;
 
+	// The internal-memory data-cache line the check uses. 64 is the ESP32-P4 (cache_ll.h:931-936, SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+	// in soc_caps.h:171). 0 is a target whose internal memory has no cache line in esp_cache_get_alignment(), where the check falls
+	// back to 4 bytes (esp_driver_sdmmc/src/sdmmc_host.c:1305-1312).
+	std::size_t cacheLineBytes = 64;
+
+	// Driver calls whose buffer fails the check. IDF would allocate a DMA heap block for each one (sdmmc_cmd.c:593-623), so the
+	// adapter must keep this at zero.
+	std::size_t unalignedDriverCalls = 0;
+
 	std::vector<SdmmcModelTransfer> transfers;
 };
 
@@ -83,6 +92,20 @@ inline void ResetSdmmcModel(int sectorSize = 512, std::size_t sectorCount = 128)
 	sdmmcModel.sectorSize = sectorSize;
 	sdmmcModel.sectorCount = sectorCount;
 	sdmmcModel.blocks.assign(static_cast<std::size_t>(sectorSize) * sectorCount, 0);
+}
+
+
+// IDF's check (sdmmc_host.c:1287-1316): the buffer and the size are multiples of the line, or of 4 when the line is 0. The
+// real function returns ESP_FAIL for a null buffer or an empty span, which converts to true; the model returns false there, and the
+// adapter never calls it with an empty span.
+inline bool sdmmc_host_check_buffer_alignment(int slot, const void *buf, std::size_t size) {
+	(void)slot;
+	if (buf == nullptr || size == 0) {
+		return false;
+	}
+
+	std::size_t alignment = (sdmmcModel.cacheLineBytes != 0) ? sdmmcModel.cacheLineBytes : 4;
+	return reinterpret_cast<std::uintptr_t>(buf) % alignment == 0 && size % alignment == 0;
 }
 
 

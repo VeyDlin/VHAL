@@ -4,6 +4,7 @@
 // keep the relative order of the IDF structs, which SDMMC_HOST_DEFAULT() relies on for its designated initialisers.
 
 
+#include <cstddef>
 #include <cstdint>
 #include <sd_pwr_ctrl.h>
 
@@ -31,6 +32,7 @@ typedef struct {
 	int max_freq_khz;
 	float io_voltage;
 	sd_pwr_ctrl_handle_t pwr_ctrl_handle;
+	bool (*check_buffer_alignment)(int slot, const void *buf, std::size_t size);
 } sdmmc_host_t;
 
 

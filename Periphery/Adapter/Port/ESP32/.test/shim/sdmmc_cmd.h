@@ -57,6 +57,10 @@ inline esp_err_t sdmmc_read_sectors(sdmmc_card_t *card, void *dst, std::size_t s
 	}
 
 	std::size_t sectorBytes = static_cast<std::size_t>(sdmmcModel.sectorSize);
+	if (!sdmmc_host_check_buffer_alignment(card->host.slot, dst, sectorCount * sectorBytes)) {
+		sdmmcModel.unalignedDriverCalls++;
+	}
+
 	std::memcpy(dst, sdmmcModel.blocks.data() + startSector * sectorBytes, sectorCount * sectorBytes);
 	return ESP_OK;
 }
@@ -81,6 +85,10 @@ inline esp_err_t sdmmc_write_sectors(sdmmc_card_t *card, const void *src, std::s
 	}
 
 	std::size_t sectorBytes = static_cast<std::size_t>(sdmmcModel.sectorSize);
+	if (!sdmmc_host_check_buffer_alignment(card->host.slot, src, sectorCount * sectorBytes)) {
+		sdmmcModel.unalignedDriverCalls++;
+	}
+
 	std::memcpy(sdmmcModel.blocks.data() + startSector * sectorBytes, src, sectorCount * sectorBytes);
 	return ESP_OK;
 }

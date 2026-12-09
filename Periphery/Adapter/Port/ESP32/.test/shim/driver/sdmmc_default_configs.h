@@ -22,4 +22,5 @@
     .max_freq_khz = SDMMC_FREQ_DEFAULT, \
     .io_voltage = 3.3f, \
     .pwr_ctrl_handle = nullptr, \
+    .check_buffer_alignment = &sdmmc_host_check_buffer_alignment, \
 }
