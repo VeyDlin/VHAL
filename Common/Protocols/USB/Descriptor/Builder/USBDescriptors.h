@@ -9,6 +9,7 @@
 #include <Protocols/USB/Descriptor/USBConfigurationDescriptor.h>
 #include <Protocols/USB/Descriptor/USBDescriptorComposition.h>
 #include <Protocols/USB/Descriptor/USBDescriptorSet.h>
+#include <Protocols/USB/Descriptor/USBHighSpeedDescriptorCheck.h>
 #include <Protocols/USB/Descriptor/WebUsb/USBWebUsbPlatformCapability.h>
 #include <Protocols/USB/Device/USBFunction.h>
 
@@ -109,6 +110,17 @@ constexpr std::array<uint8, Count> USBCopyRuntimeStringIndexes(const std::array<
 }
 
 
+// The bytes when Enabled, and an array of zero size otherwise. The device qualifier is built only for a device with HighSpeed().
+template<bool Enabled, std::size_t Size>
+constexpr std::array<uint8, Enabled ? Size : 0> USBCopyIf(const std::array<uint8, Size>& source) {
+	if constexpr (Enabled) {
+		return source;
+	} else {
+		return {};
+	}
+}
+
+
 // Interface numbers 0 to Count-1, in order. The configuration numbers its interfaces this way.
 template<std::size_t Count>
 constexpr std::array<uint8, Count> USBSequentialInterfaces() {
@@ -150,6 +162,25 @@ public:
 		USBCopyEndpointAddresses<USBBuiltParts<Make>.endpointAddressCount>(USBBuiltParts<Make>.endpointAddresses);
 	static constexpr std::array<uint8, USBBuiltParts<Make>.runtimeStringIndexCount> RuntimeStringIndexes =
 		USBCopyRuntimeStringIndexes<USBBuiltParts<Make>.runtimeStringIndexCount>(USBBuiltParts<Make>.runtimeStringIndexes);
+	// The high-speed forms exist only when the chain calls HighSpeed(); otherwise each is an array of zero size.
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> HighSpeedConfiguration =
+		USBHighSpeedIf<USBBuiltParts<Make>.highSpeed>(Configuration);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> OtherSpeedConfigurationAtFullSpeed =
+		USBOtherSpeedIf<USBBuiltParts<Make>.highSpeed>(HighSpeedConfiguration);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBBuiltParts<Make>.configuration.size : 0> OtherSpeedConfigurationAtHighSpeed =
+		USBOtherSpeedIf<USBBuiltParts<Make>.highSpeed>(Configuration);
+	static constexpr std::array<uint8, USBBuiltParts<Make>.highSpeed ? USBDeviceQualifierBytes : 0> DeviceQualifier =
+		USBCopyIf<USBBuiltParts<Make>.highSpeed>(USBBuiltParts<Make>.deviceQualifier);
+	// The check is named only for a chain with the forms, so a full-speed chain does not link it.
+	static constexpr USBHighSpeedDescriptors HighSpeed = {
+		HighSpeedConfiguration,
+		OtherSpeedConfigurationAtFullSpeed,
+		OtherSpeedConfigurationAtHighSpeed,
+		DeviceQualifier,
+		USBBuiltParts<Make>.highSpeed ? &USBCheckHighSpeedForms : nullptr,
+		USBBuiltParts<Make>.highSpeed ? &USBAnswerHighSpeedDescriptor : nullptr
+	};
+	static constexpr const USBHighSpeedDescriptors* HighSpeedForms = USBBuiltParts<Make>.highSpeed ? &HighSpeed : nullptr;
 	static constexpr USBDescriptorSet Set = {
 		Device,
 		Configuration,
@@ -157,12 +188,16 @@ public:
 		Bos,
 		VendorRequests,
 		USBBuiltParts<Make>.serialNumberAtRuntime,
-		RuntimeStringIndexes
+		RuntimeStringIndexes,
+		HighSpeedForms
 	};
 
 
 	static_assert(USBDeviceClassMatchesConfiguration(Device, Configuration), "the device class does not match the configuration's interface associations");
 	static_assert(USBDeviceBosMatches(Device, Bos), "a device with a BOS announces bcdUSB 0x0201 or later");
+	// The static members above are built on first use, so the high-speed rules (an isochronous endpoint is refused) are checked here, in the
+	// class, for any chain that calls HighSpeed(): the forms are built only then.
+	static_assert(USBBuiltParts<Make>.highSpeed ? HighSpeed.configuration.size() != 0 : HighSpeed.configuration.size() == 0, "USB: the high-speed configuration is built");
 
 
 	// The function's layout: its interface numbers, its endpoint addresses in the order its class requested them, and its slice

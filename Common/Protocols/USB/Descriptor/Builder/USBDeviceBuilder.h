@@ -21,6 +21,10 @@
 // array of its exact size; the sizes come from these buffers, so no part is sized by hand.
 struct USBDescriptorParts {
 	std::array<uint8, 18> device{};
+	// True when the chain calls HighSpeed(). The high-speed forms are derived from the configuration in USBDescriptors, and deviceQualifier
+	// is built here only then, so a full-speed device has no qualifier bytes.
+	bool highSpeed = false;
+	std::array<uint8, 10> deviceQualifier{};
 	USBBuildBuffer configuration;
 	USBBuildBuffer strings;
 	// Start of each string descriptor in strings; entry n answers string index n, and the entry after the last one is the end.
@@ -110,6 +114,7 @@ private:
 	bool usbVersionSet = false;
 	uint16 usbVersion = 0;
 	bool usb2Extension = false;
+	bool highSpeed = false;
 	bool vendorCodeSet = false;
 	uint8 vendorCode = 0;
 	bool webUsbSet = false;
@@ -153,6 +158,17 @@ public:
 	// Adds the USB 2.0 extension capability to the BOS. It is off by default, so a device that asks for no BOS has none.
 	constexpr USBDeviceBuilder& Usb2Extension() {
 		usb2Extension = true;
+		return *this;
+	}
+
+
+	// Adds the high-speed form: the high-speed configuration, the two other-speed configurations and the device qualifier (USB 2.0
+	// sections 9.2.6.6 and 9.6.2). The core answers them only on a port that can enumerate at high speed. Off by default, so a device
+	// without it has none of these bytes. It needs bcdUSB 0x0200 or later (checked in Build()), and an isochronous endpoint in the
+	// configuration is refused.
+	constexpr USBDeviceBuilder& HighSpeed() {
+		Require<"USB: HighSpeed is given once">(!highSpeed);
+		highSpeed = true;
 		return *this;
 	}
 
@@ -289,14 +305,20 @@ public:
 
 		Require<"USB: WebUsb needs bcdUSB 0x0210 or later">(!webUsbSet || bcdUSB >= 0x0210);
 		Require<"USB: a device with a BOS has bcdUSB 0x0201 or later">(!bos || bcdUSB >= 0x0201);
+		Require<"USB: HighSpeed needs bcdUSB 0x0200 or later">(!highSpeed || bcdUSB >= 0x0200);
 
+		// A configuration with interface associations makes the device the miscellaneous class (0xEF, 0x02, 0x01).
 		bool associated = configuration.associated;
+		uint8 deviceClass = associated ? static_cast<uint8>(USBClassCode::Miscellaneous) : 0x00;
+		uint8 deviceSubClass = associated ? 0x02 : 0x00;
+		uint8 deviceProtocol = associated ? 0x01 : 0x00;
 		USBDescriptorParts parts;
+		parts.highSpeed = highSpeed;
 		parts.device = MakeUSBDeviceDescriptor(
 			bcdUSB,
-			associated ? static_cast<uint8>(USBClassCode::Miscellaneous) : 0x00,
-			associated ? 0x02 : 0x00,
-			associated ? 0x01 : 0x00,
+			deviceClass,
+			deviceSubClass,
+			deviceProtocol,
 			static_cast<uint8>(USBDeviceAdapter::ControlMaxPacketSize),
 			vendorId,
 			productId,
@@ -306,6 +328,10 @@ public:
 			static_cast<uint8>(serialIndex),
 			1
 		);
+		if (highSpeed) {
+			parts.deviceQualifier = MakeUSBDeviceQualifierDescriptor(bcdUSB, deviceClass, deviceSubClass, deviceProtocol);
+		}
+
 		BuildConfiguration(parts);
 		BuildStrings(parts);
 		parts.serialNumberAtRuntime = serialRuntime;

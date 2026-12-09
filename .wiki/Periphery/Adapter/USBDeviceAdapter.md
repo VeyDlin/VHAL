@@ -15,7 +15,7 @@ The adapter and the core share the types in `Adapter/Utilities/USBTypes.h`. They
 | Type | Values or members | Description |
 |------|-------------------|-------------|
 | `USBEndpointType` | `Control`, `Isochronous`, `Bulk`, `Interrupt` | Transfer type. Isochronous endpoints are described in [Isochronous Endpoints](#isochronous-endpoints) |
-| `USBSpeed` | `Low`, `Full`, `High` | Full speed is the only speed of the current ports. High is reserved for a port with an external PHY |
+| `USBSpeed` | `Low`, `Full`, `High` | Full speed (12 Mbit/s) is the speed of every port. High (480 Mbit/s) needs a port with a high-speed PHY, such as ULPI, which enables it with `Parameters::highSpeed` |
 | `USBSetupBytes` | `bytes[8]` | The 8-byte SETUP packet as received. `USBSetupPacket::Parse()` decodes it |
 | `USBEndpoint` | `Number()`, `IsIn()`, `IsControl()`, `IsValid()`, `MakeIn()`, `MakeOut()`, `ControlOut` (`0x00`), `ControlIn` (`0x80`) | Address helpers. Bit 7 is the direction. Bits 3 to 0 are the number. Bits 6 to 4 must be 0 |
 
@@ -27,6 +27,7 @@ The adapter and the core share the types in `Adapter/Utilities/USBTypes.h`. They
 struct Parameters {
     uint8 endpointCount = 4;
     bool startOfFrameEvents = false;
+    bool highSpeed = false;
 };
 ```
 
@@ -34,6 +35,9 @@ struct Parameters {
 |-------|---------|-------------|
 | `endpointCount` | 4 | Endpoint numbers in use, endpoint 0 included. Numbers 0 to `endpointCount - 1` may be opened. `SetParameters()` returns `invalidParameter` for 0 or for more than the hardware has (8 on the G4) |
 | `startOfFrameEvents` | `false` | Raises `onStartOfFrame` every 1 ms, in interrupt context, before the completions of that frame's interrupt. Off by default, because the interrupt costs time on every frame |
+| `highSpeed` | `false` | Lets the port enumerate at high speed when the host can (USB 2.0 section 9.2.6.6). A port without a high-speed PHY returns `notSupported` from `SetParameters()`. The device core refuses `Start()` with `invalidParameter` when this is set and the descriptor set has no high-speed configuration, because a high-speed port with full-speed bulk sizes breaks USB 2.0 section 5.8.3 |
+
+`MaxSpeed()` returns the fastest speed the port may enumerate at: `High` when `highSpeed` is set, `Full` otherwise. The speed of the current connection comes with `onBusReset`.
 
 ## EndpointConfig
 
@@ -50,7 +54,7 @@ struct EndpointConfig {
 |-------|-------------|
 | `address` | Endpoint address. Endpoint 0 is refused |
 | `type` | `Bulk`, `Interrupt` or `Isochronous`. Control is refused |
-| `maxPacketSize` | Full speed: 8, 16, 32 or 64 for bulk, 1 to 64 for interrupt, 1 to 1023 for isochronous. A port may refuse an isochronous size it cannot place (`outOfMemory`) |
+| `maxPacketSize` | Full speed: 8, 16, 32 or 64 for bulk, 1 to 64 for interrupt, 1 to 1023 for isochronous. High speed (`Parameters::highSpeed`, enumerated at `High`): 512 for bulk, 1 to 1024 for interrupt and isochronous. The core does not check the bulk size at High, so the function opens 512 then. A port may refuse an isochronous size it cannot place (`outOfMemory`) |
 | `doubleBuffer` | Bulk only. Two packet buffers, so the hardware keeps one busy while the other is handled. A port that cannot give it returns `notSupported`, for example fsdev with the other direction of the number open. Any other type with this set returns `invalidParameter`. An isochronous endpoint always has its two buffers in the port, so it must leave this `false` |
 
 ## Error
@@ -69,7 +73,7 @@ Assign them before `Connect()`. They run in interrupt context, so a handler must
 
 | Event | Arguments | When |
 |-------|-----------|------|
-| `onBusReset` | `USBSpeed` | After the adapter has opened endpoint 0 again and set the address to 0 |
+| `onBusReset` | `USBSpeed` | After the adapter has opened endpoint 0 again and set the address to 0. The speed is the one the connection enumerated at. A DWC2 port learns it only at the enumeration-done interrupt (ENUMDNE), which comes after the reset, so the speed the event carries is not the enumerated one until then. The core stores it for `Speed()` before any function hears the reset |
 | `onSetup` | `const USBSetupBytes&` | For each SETUP packet on endpoint 0 |
 | `onTransferComplete` | `uint8 address`, `uint32 byteCount` | When a transfer has finished. `byteCount` is the bytes sent (IN), stored (OUT) or 0 for a zero-length packet |
 | `onSuspend`, `onResume` | none | Suspend, and the end of resume signalling |

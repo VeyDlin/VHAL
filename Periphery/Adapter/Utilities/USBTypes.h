@@ -14,7 +14,8 @@ enum class USBEndpointType : uint8 {
 };
 
 
-// Full speed is the only speed of the current ports (no external PHY). High is reserved for a port with a ULPI PHY.
+// Full speed (12 Mbit/s) is the speed of every port. High (480 Mbit/s) needs a port with a high-speed PHY, such as ULPI, and the port
+// enables it with USBDeviceAdapter::Parameters::highSpeed. The speed of a connection comes with the bus reset that enumerated it.
 enum class USBSpeed : uint8 {
 	Low,
 	Full,

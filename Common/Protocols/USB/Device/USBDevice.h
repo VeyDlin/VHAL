@@ -63,6 +63,10 @@ private:
 	bool addressPending = false;
 	uint8 configurationValue = 0;
 	bool remoteWakeupEnabled = false;
+	// The speed of the last bus reset, which is the speed the device enumerated at (USB 2.0 section 9.2.6.6). Full until the first reset.
+	USBSpeed currentSpeed = USBSpeed::Full;
+	// True when the port may enumerate at high speed (adapter MaxSpeed() is High) and the set has high-speed forms. Set by Start().
+	bool highSpeedCapable = false;
 	bool started = false;
 	// The six adapter events are subscribed once, on the first Start(), and stay subscribed (see SubscribeEvents()).
 	bool eventsSubscribed = false;
@@ -112,13 +116,19 @@ public:
 	// Validates the descriptor set and the functions, gives the adapter the highest endpoint number of the configuration, applies the
 	// parameters, subscribes to the adapter events and connects. A board with a fixed pull-up reports notSupported from Connect(), which is
 	// success here. invalidParameter also comes back when the adapter refuses that highest number, as a port with a buffer table sized from
-	// it does for a number it does not have (8 to 15).
+	// it does for a number it does not have (8 to 15). parameters.highSpeed without high-speed forms in the set is invalidParameter,
+	// and the adapter is not touched.
 	ResultStatus Start(const USBDeviceAdapter::Parameters& parameters) {
 		if (started) {
 			return ResultStatus::busy;
 		}
 
 		if (!IsDescriptorSetValid(descriptorSet) || !AreFunctionsValid() || !IsSerialNumberValid() || !AreRuntimeStringsValid()) {
+			return ResultStatus::invalidParameter;
+		}
+
+		// A port at high speed with full-speed bulk sizes breaks USB 2.0 section 5.8.3, so a high-speed port needs the high-speed set.
+		if (parameters.highSpeed && descriptorSet.highSpeed == nullptr) {
 			return ResultStatus::invalidParameter;
 		}
 
@@ -134,6 +144,8 @@ public:
 			return status;
 		}
 
+		// The port took the parameters, so highSpeed is its MaxSpeed(), and a set without forms was refused above.
+		highSpeedCapable = parameters.highSpeed;
 		ResetState();
 		errorCount = 0;
 		if (!eventsSubscribed) {
@@ -376,12 +388,19 @@ private:
 	}
 
 
-	// The speed comes with the event. The core does not use it, so the handler leaves it unnamed.
-	void HandleBusReset(USBSpeed) {
+	// The speed the device enumerated at. It is stored before the functions hear of the reset, so OnBusReset() and the OnConfigured() of the
+	// next SET_CONFIGURATION see the speed of this reset through Speed().
+	USBSpeed Speed() const override {
+		return currentSpeed;
+	}
+
+
+	void HandleBusReset(USBSpeed speed) {
 		if (!started) {
 			return;
 		}
 
+		currentSpeed = speed;
 		adapter.CloseAllEndpoints();
 		for (std::size_t index = 0; index < functionList.size(); ++index) {
 			functionList[index]->OnBusReset();
@@ -697,6 +716,15 @@ private:
 			return;
 		}
 
+		// The high-speed forms answer their own requests while the port is high-speed capable. An empty span leaves the request to the code below.
+		if (highSpeedCapable) {
+			std::span<const uint8> formAnswer = descriptorSet.highSpeed->answer(*descriptorSet.highSpeed, descriptorType, descriptorIndex, AtHighSpeed());
+			if (!formAnswer.empty()) {
+				AnswerIn(formAnswer);
+				return;
+			}
+		}
+
 		if (descriptorType == static_cast<uint8>(USBDescriptorType::Configuration) && descriptorIndex == 0) {
 			AnswerIn(descriptorSet.configuration);
 			return;
@@ -728,8 +756,15 @@ private:
 			return;
 		}
 
-		// Device qualifier and other-speed configuration describe a second speed, which this full-speed device does not have.
+		// A device qualifier or an other-speed configuration is stalled here when the port cannot enumerate at high speed, or when the set
+		// has no such form. The other descriptors this function does not answer are stalled too.
 		StallControl();
+	}
+
+
+	// True while the device runs at high speed: the last reset was High, on a port that can do it.
+	bool AtHighSpeed() const {
+		return highSpeedCapable && currentSpeed == USBSpeed::High;
 	}
 
 
@@ -1063,6 +1098,7 @@ private:
 	// The state of a device that is not attached. The endpoint state is left to the caller.
 	void ResetState() {
 		state = USBDeviceState::Detached;
+		currentSpeed = USBSpeed::Full;
 		address = 0;
 		configurationValue = 0;
 		remoteWakeupEnabled = false;
@@ -1282,6 +1318,12 @@ private:
 			if (!IsStringDescriptorValid(descriptor)) {
 				return false;
 			}
+		}
+
+		// A set with high-speed forms is valid only when its check exists and accepts the forms, which includes their answer. The set names
+		// both, so a full-speed set links neither.
+		if (set.highSpeed != nullptr) {
+			return set.highSpeed->check != nullptr && set.highSpeed->check(*set.highSpeed, set.configuration);
 		}
 
 		return true;

@@ -31,6 +31,33 @@ struct USBVendorDescriptor {
 constexpr std::size_t USBMaxRuntimeStrings = 4;
 
 
+struct USBHighSpeedDescriptors;
+
+
+// The forms a device with a high-speed configuration answers (USB 2.0 sections 9.2.6.6, 9.6.2 and 9.6.4). A set that gives none of them
+// points to no USBHighSpeedDescriptors, so a full-speed device carries no high-speed data and links none of its checks. The check
+// is a function pointer for the same reason: only a set that points to it links the code that validates the forms.
+struct USBHighSpeedDescriptors {
+	// High-speed configuration, with the same bytes as the full-speed configuration except the endpoint descriptors. The core answers it
+	// when the device enumerated at high speed.
+	std::span<const uint8> configuration = {};
+	// The high-speed configuration with bDescriptorType 7 (USB 2.0 section 9.6.4). The core answers it while the device runs at full speed.
+	// Empty: the other-speed request stalls.
+	std::span<const uint8> otherSpeedConfigurationAtFullSpeed = {};
+	// The full-speed configuration with bDescriptorType 7. The core answers it while the device runs at high speed. Empty: the request stalls.
+	std::span<const uint8> otherSpeedConfigurationAtHighSpeed = {};
+	// Device qualifier, 10 bytes (USB 2.0 section 9.6.2). Empty: the request stalls.
+	std::span<const uint8> deviceQualifier = {};
+	// Validates the forms against the full-speed configuration of the set. The core calls it while the set is checked, and a set whose
+	// check is nullptr or returns false is invalid.
+	bool (*check)(const USBHighSpeedDescriptors& forms, std::span<const uint8> fullSpeedConfiguration) = nullptr;
+	// Answers the requests the forms own: the configuration (index 0) at high speed, the device qualifier, and the other-speed configuration
+	// (index 0). Returns an empty span for every other request, which the core then answers as it does for any device. Like check, it is
+	// named by the set, so only a set with forms links it.
+	std::span<const uint8> (*answer)(const USBHighSpeedDescriptors& forms, uint8 descriptorType, uint8 descriptorIndex, bool atHighSpeed) = nullptr;
+};
+
+
 struct USBDescriptorSet {
 	// Device descriptor, 18 bytes. bMaxPacketSize0 (byte 7) must be 64.
 	std::span<const uint8> device;
@@ -49,4 +76,6 @@ struct USBDescriptorSet {
 	// The string indexes the set reserves for run-time strings, in the order the class builders asked for them. Each names a
 	// placeholder in the strings table; USBDevice::SetRuntimeString() supplies its descriptor before Start(). Empty when none is reserved.
 	std::span<const uint8> runtimeStringIndexes = {};
+	// The high-speed forms (USBHighSpeedDescriptors). nullptr: the device has no high-speed form, and a port at high speed answers as at full speed.
+	const USBHighSpeedDescriptors* highSpeed = nullptr;
 };
