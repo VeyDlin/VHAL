@@ -93,4 +93,9 @@ namespace DemoVubSd {
 	BlockDeviceMemory<512>& GetStorage() {
 		return storage;
 	}
+
+
+	IBlockDevice& GetBlockDevice() {
+		return card;
+	}
 }

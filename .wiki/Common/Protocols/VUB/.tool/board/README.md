@@ -75,6 +75,9 @@ The `hid` run opens the board's HID device on the PC. Run it only after the owne
 | `--requests` | off | the requests check of the next section instead of the echo check; only `uart` and `cdc` have it |
 | `--download N` | off | the transfer of the next section: the device serves N bytes of its pattern and the PC checks them; 1 to 16777216 (16 MiB); `uart`, `cdc` and `bulk` (with `--target f411` or `p4`) have it, and it cannot be combined with `--requests` |
 | `--upload N` | off | the transfer of the next section in the other direction: the PC sends N bytes of the pattern, which the device checks (`g431`), writes into its PSRAM (`f411`) or writes into its microSD card (`p4`); 1 to 16777216; the same links and the same refusal as `--download` |
+| `--list PATH` | off | lists the directory PATH of the P4 demo's volume: one line per entry, then the summary; `--link bulk --target p4` only, see The file commands |
+| `--get PATH --out FILE` | off | gets the file PATH of the P4 demo's volume into FILE, resumed when FILE already holds its start; `--link bulk --target p4` only |
+| `--upload-file FILE` | off | uploads the bytes of the local file FILE to the device, as `--upload` sends the pattern; `--link bulk` with `--target f411` or `p4` |
 | `--target g431\|f411\|p4` | `g431` | the demo the `bulk` link talks to: `g431` is DemoVub in `.demo/STM32G4`, `f411` is DemoVubPsram in `.demo/STM32F4`, `p4` is DemoVubSd in `.demo/ESP32P4`. Only with `--link bulk`; the transfers on `bulk` need `f411` or `p4` |
 
 Every number is decimal digits only. A sign, a space, other text or a value outside the range is a usage error: the program prints the
@@ -305,6 +308,24 @@ two). The device rings are 4096 bytes each, with IN transfers of 16 packets (102
 again when half the window is held, so a sink that writes 128 KB/s still asks every 256 ms. With the default window of 256 parts the next
 ask waits for 256 KB, two seconds on the P4's card, and every upload there ended on the sender's deadline. Because nothing below the requests layer resends a packet,
 `--loss` is refused with `--download` or `--upload` on `bulk`, before a port opens.
+
+## The file commands
+
+`--list PATH`, `--get PATH --out FILE` and `--upload-file FILE` run over the bulk link's requests layer, with no delivery layer below it,
+as the transfers do. The P4 demo serves a read-only FAT volume on its microSD card through `FileService` (see the P4 README). The F411
+demo serves no file commands, so `--list` and `--get` are refused for `--target f411` before a port opens. `--upload-file` sends the local
+file's bytes through the upload request: the P4 demo releases the volume first, and the F411 demo keeps the bytes in its PSRAM.
+
+`--list PATH` prints one line per entry: `d` or `-` for the kind, the size in ten columns, the time as `YYYY-MM-DD hh:mm:ss` (a dash when
+the entry has none), and the name, with a `~` after a name the device cut. Then the summary line.
+
+`--get PATH --out FILE` writes the file into FILE. When FILE already holds the start of the file (fewer bytes than the file), the get resumes
+from its size: the size and tag come from a listing of the parent directory, because the get's reply carries neither. A file the listing
+does not show, or one that FILE is not smaller than, is got from the start. The summary's `bytes` is the file's size and `resumed` the bytes
+FILE already had.
+
+Each file command is one run with one summary line. A refused request prints its status and `result=FAIL`. The file commands are refused
+with `--loss`, `--requests`, `--download` or `--upload`, before a port opens.
 
 Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
 PC retries it; a size its source or sink refuses is answered `refused`. The summary has one line:

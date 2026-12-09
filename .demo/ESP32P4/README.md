@@ -71,6 +71,53 @@ The console is the chip's USB Serial/JTAG, and what the chip prints while no pro
 lines, open the port first and reset the chip from it, as `idf.py -p <port> monitor` does.
 
 
+## The file service
+
+The card's volume is served by a file service (`VUB::FileService`, see `.wiki/Common/Protocols/VUB/Files/FileService.md`) with two
+commands of the vendor bulk interface:
+
+| Command | Request | Reply |
+|---------|---------|-------|
+| `list` (0x1A) | a path of the volume, for example `/` or `/SUB` | the listing of the directory, as a download |
+| `get` (0x1B) | a path of a file, for example `/SUB/GAMMA.BIN` | the bytes of the file, as a download |
+
+The volume is mounted by the first `list` or `get`: a FAT module, read-only (`Writable` is false in the build), on the whole card. The card
+has no partition table, so the FAT boot sector is at byte 0 (a superfloppy image). A mount that fails answers `noVolume`, and the next
+command tries the mount again.
+
+A raw `upload` writes the card from byte 0, so it destroys the volume. The demo therefore releases the volume before it starts an upload
+(the file service closes its sources, and the module unmounts), and the next `list` or `get` mounts it again. While an upload runs, a
+`list` or `get` is answered `busy`. A raw `download` reads the card and does not touch the mount.
+
+The statuses of the replies are those of `VUB::FileStatus` (`notFound`, `isDirectory`, `busy`, `noVolume` and the others). The
+`list` and `get` commands share the chain's one transfer with the raw transfers: a file transfer that runs makes a raw transfer `busy`,
+and the other way round.
+
+The file commands are used by vubcheck: `--list PATH` and `--get PATH --out FILE` (see `.wiki/Common/Protocols/VUB/.tool/board/README.md`).
+
+
+## Putting a volume on the card
+
+The volume is a FAT12, FAT16 or FAT32 image with no partition table, written at byte 0 of the card. On Linux, for example:
+
+```sh
+truncate -s 64M volume.img
+mkfs.fat -F 16 volume.img
+sudo mount -o loop volume.img /mnt/volume
+sudo cp some-file.bin /mnt/volume/
+sudo umount /mnt/volume
+```
+
+Then write the image to the card with vubcheck (the upload writes the image from byte 0 and keeps the rest of the card):
+
+```sh
+vubcheck --link bulk --target p4 --upload-file volume.img
+```
+
+The image must not be larger than the card. The upload takes the volume away from the file service, so a `list` or `get` issued during
+the upload answers `busy`, and the next one mounts the new image.
+
+
 ## The USB device
 
 | Item | Value |

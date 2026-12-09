@@ -1,4 +1,5 @@
 #pragma once
+#include <Protocols/VUB/Files/FileCommands.h>
 #include <Protocols/VUB/Requests.h>
 #include <Utilities/DataTypes.h>
 
@@ -224,6 +225,9 @@ enum class ActuatorCommand : uint8 {
 	counters = 0x17,
 	download = 0x18,
 	upload = 0x19,
+	// The file commands: the listing of a directory and the bytes of a file, by the path in the request (VUB::FileService).
+	list = 0x1A,
+	get = 0x1B,
 	absent = 0x7F
 };
 
@@ -236,14 +240,19 @@ enum class ActuatorEvent : uint8 {
 };
 
 
-// The commands. absent has no handler on the device, so the device refuses it as not supported; the PC uses it for that refusal. The
-// description is a named function, not a lambda: a field of a type built on a lambda has internal linkage, and the ticket fields of the
-// device's sweep jobs would warn about it.
+// The commands without their events. absent has no handler on the device, so the device refuses it as not supported; the PC uses it for that
+// refusal. WithFiles adds the file commands after absent. A file command's request is a path of FilePathBytes, so the largest packet of the
+// requests layer grows with it: a Reliable chain has a 32-byte payload and cannot carry the path. The Reliable chains (the G431 demo, and the
+// uart and cdc links) therefore use the set without the file commands, and the bulk chains, which have no Reliable, use the set with them.
 //
 // The reply deadlines leave room for the loss check: with Retries(3) and TimeoutMs(200) a request can arrive 600 ms late, and its final can
 // wait as long for a free place in the device's window.
-constexpr auto DescribeActuator() {
-	return VUB::Commands()
+//
+// The commands are built by named functions, not lambdas: a field of a type built on a lambda has internal linkage, and the ticket fields of
+// the device's sweep jobs would warn about it.
+template<bool WithFiles>
+constexpr auto ActuatorCommandsOf() {
+	auto commands = VUB::Commands()
 		.Command<ActuatorCommand::set>()
 			.Request<SetBody>()
 			.Reply<ActuatorStatus, SetReport>()
@@ -285,16 +294,54 @@ constexpr auto DescribeActuator() {
 			.TicketTimeoutMs(10000)
 		.Command<ActuatorCommand::absent>()
 			.Reply<ActuatorStatus>()
-			.ReplyTimeoutMs(3000)
-		.Event<ActuatorEvent::sweepDone>()
-			.Body<SweepReport>()
-			.Delivered()
-		.Event<ActuatorEvent::tick>()
-			.Body<NumberBody>()
-		.Event<ActuatorEvent::note>()
-			.Body<NumberBody>();
+			.ReplyTimeoutMs(3000);
+	if constexpr (WithFiles) {
+		return commands
+			.Command<ActuatorCommand::list>()
+				.Request<VUB::FilePathBody>()
+				.Reply<VUB::FileStatus>()
+				.Download()
+				.ReplyTimeoutMs(1000)
+				.TicketTimeoutMs(10000)
+			.Command<ActuatorCommand::get>()
+				.Request<VUB::FilePathBody>()
+				.Reply<VUB::FileStatus>()
+				.Download()
+				.ReplyTimeoutMs(1000)
+				.TicketTimeoutMs(10000);
+	} else {
+		return commands;
+	}
 }
 
+
+// The commands and the events of the set with the file commands or without them.
+template<bool WithFiles>
+constexpr auto DescribeActuatorOf() {
+	return ActuatorCommandsOf<WithFiles>()
+		.template Event<ActuatorEvent::sweepDone>()
+			.template Body<SweepReport>()
+			.Delivered()
+		.template Event<ActuatorEvent::tick>()
+			.template Body<NumberBody>()
+		.template Event<ActuatorEvent::note>()
+			.template Body<NumberBody>();
+}
+
+
+// The set without the file commands: the G431 demo, the uart and cdc links, and the F411 demo, which serve no file.
+constexpr auto DescribeActuator() {
+	return DescribeActuatorOf<false>();
+}
+
+
+// The set with the file commands: the bulk chains of the P4 demo and of vubcheck.
+constexpr auto DescribeActuatorFiles() {
+	return DescribeActuatorOf<true>();
+}
+
+
 using ActuatorCommands = VUB::CommandSet<&DescribeActuator>;
+using ActuatorFileCommands = VUB::CommandSet<&DescribeActuatorFiles>;
 
 }

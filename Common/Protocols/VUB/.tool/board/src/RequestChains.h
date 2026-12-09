@@ -76,7 +76,7 @@ namespace VubBoard {
 	// (VubPsramF411) and the P4 demo (VubSdP4) run their transfers over it.
 	using BulkRequestsChain = VUB::Stack<+[] {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, RequestsCheck::PcHandlers>>()
+			.Layer<VUB::Requests<Actuator::ActuatorFileCommands, RequestsCheck::PcHandlers>>()
 				.Open(8)
 				.Ping(RequestsCheck::PingPadding)
 				.BuiltInTimeoutMs(RequestsCheck::PingTimeoutMs)
