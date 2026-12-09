@@ -101,12 +101,17 @@ so a run with `--loss` checks the delivery layer's resends. The program refuses 
 
 ## Timing
 
-The run loop sleeps 1 ms between rounds, and each round sends at most one payload. On Windows a sleep lasts the system timer period, 15.6 ms
-unless a process asks for a finer one, which would hold the loop to about 64 rounds a second. The run asks for a 1 ms period with
-`timeBeginPeriod(1)` when it starts and gives it back with `timeEndPeriod(1)` when it ends (the program links `winmm`).
+Between rounds the run loop waits up to 1 ms, and each round sends at most one payload. The echo run and the transfer run (`--download`,
+`--upload`) wait in one of two ways. A link with `WaitForActivity` (the PC bulk link, `PC::BulkLink`) waits until a transfer completes, or
+until the millisecond is over, so its rounds follow the transfers and are not held to a sleep. Any other link (serial, HID, TCP) sleeps
+1 ms. The requests check still sleeps 1 ms between its rounds for every link.
+
+A sleep on Windows lasts the system timer period, 15.6 ms unless a process asks for a finer one, which would hold a sleeping loop to about
+64 rounds a second. The run asks for a 1 ms period with `timeBeginPeriod(1)` when it starts and gives it back with `timeEndPeriod(1)` when
+it ends (the program links `winmm`). The wait of the bulk link uses the same period.
 
 The `rate` of the summary is the echoes per second over the whole run, from the start of the loop to its end. It is measured on the PC, so it
-includes the loop's pace: with the 1 ms period the loop sends at most about 1000 payloads a second, and the rate is at most that. The rate
+includes the loop's pace: on a link that sleeps, the loop sends at most about 1000 payloads a second, and the rate is at most that. The rate
 shows the speed of this run through this loop and this link. It does not show the capacity of the link.
 
 ## The summary

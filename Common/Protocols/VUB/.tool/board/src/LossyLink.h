@@ -120,6 +120,13 @@ namespace VubBoard {
 	};
 
 
+	// Whether a link has the wait for activity that the run loops use in place of a sleep (WaitForActivity).
+	template<typename Link>
+	concept HasActivityWait = requires(Link& link) {
+		link.WaitForActivity(1U);
+	};
+
+
 	// A stream link that drops every k-th outgoing frame on the PC side, to exercise the resends of the delivery layer. The stack writes its
 	// bytes into this link, which keeps them until they are whole frames. A frame that is not dropped goes to the inner link as the inner link
 	// takes it, so the framing on the wire stays intact. Frames are counted from the first frame of the run, and dropped frames are counted.
@@ -169,6 +176,12 @@ namespace VubBoard {
 		void Poll(VUB::Receiver receiver) {
 			Advance();
 			inner->Poll(receiver);
+		}
+
+
+		// The inner link's wait for activity. Only a link with the wait has it (the PC bulk link), so the loops that wait see it for that link.
+		void WaitForActivity(uint32 milliseconds) requires HasActivityWait<Inner> {
+			inner->WaitForActivity(milliseconds);
 		}
 
 
