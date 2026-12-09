@@ -133,12 +133,13 @@ namespace VubBoard {
 
 	// The requests check of the options, with the seed the echo check uses: the given one, or one from the random device. A transfer given in
 	// the options runs instead of the check (--download or --upload), over the same requests layer.
-	template<typename StackType, typename LinkType>
+	// ReliableType is the chain's delivery layer: VUB::Reliable, or the larger one of the bulk transfer chain.
+	template<typename ReliableType = VUB::Reliable, typename StackType, typename LinkType>
 	int RunRequestsOf(StackType& stack, LinkType& link, const Options& options) {
 		std::random_device device;
 		uint32 seed = options.seedGiven ? options.seed : device();
 		uint16 session = static_cast<uint16>(device());
-		stack.template Find<VUB::Reliable>().SetSession(session);
+		stack.template Find<ReliableType>().SetSession(session);
 		if (options.transfer != TransferMode::none) {
 			return RunTransfer(stack, link, options.link.c_str(), options.transfer, options.transferBytes, options.loss, options.timeoutSeconds);
 		}

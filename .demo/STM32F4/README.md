@@ -121,7 +121,9 @@ A third target, `VubPsramF411`, runs the VUB requests over a vendor bulk interfa
 composite: the CDC-ACM console (with `led`, `key`, `uptime`, `id`, and `psram`, which prints the PSRAM's init status and capacity) and a
 vendor bulk interface with WinUSB (MS OS 2.0 descriptor). The bulk interface runs one VUB stack: the requests layer, `Reliable`, then a
 two-byte length prefix. Its Upload writes the received parts into the PSRAM from offset 0, up to the part's capacity, and its Download
-reads the same range back. The other commands of the set have no handler, so the layer refuses them.
+reads the same range back. The other commands of the set have no handler, so the layer refuses them. The stack carries 240-byte payloads
+with 224-byte parts (`BulkPayloadBytes` and `BulkTransferPartBytes` in `Common/Protocols/VUB/.tool/common/ActuatorCommands.h`): a frame
+spans several 64-byte USB packets, and the PC's bulk link takes frames up to 256 bytes.
 
 The PSRAM pins are the same as in the PSRAM test build. The bulk interface uses the OTG FS pins of the demo above.
 
@@ -147,8 +149,8 @@ cmake --preset RelSpeed -B build/RelSpeed
 cmake --build build/RelSpeed --target VubPsramF411 -j 2
 ```
 
-The output is `build/RelSpeed/VubPsramF411.elf`, with the `.bin` and `.hex` beside it. The RelSpeed image has 108,708 bytes of text, 52
-bytes of data and 7,176 bytes of bss, and it ends at 0x0801A8D8, which is below 0x08020000 (sectors 0 to 4). Sectors 5 to 7 stay unused.
+The output is `build/RelSpeed/VubPsramF411.elf`, with the `.bin` and `.hex` beside it. The RelSpeed image has 108,536 bytes of text, 52
+bytes of data and 9,256 bytes of bss, and it ends at 0x0801A82C, which is below 0x08020000 (sectors 0 to 4). Sectors 5 to 7 stay unused.
 
 Flash it with the same ST-Link command, naming that file:
 
@@ -165,8 +167,9 @@ vubcheck --link bulk --target f411 --upload 65536 --timeout 600
 vubcheck --link bulk --target f411 --download 65536 --timeout 600
 ```
 
-Each run prints one line with the bytes, the seconds, the rate in bytes per second for its direction, and the result (PASS or FAIL).
-Add `--loss 3` to either run to drop every third outgoing packet on the PC side, so the resends are exercised too.
+Each run prints one line with the bytes, the seconds, the rate in bytes per second for its direction, the frames the PC dropped, and the
+result (PASS or FAIL). Add `--loss 3` to either run to drop every third outgoing frame on the PC side, so the resends are exercised too.
+The measured runs are in the board check's wiki page (`.wiki/Common/Protocols/VUB/.tool/board/README.md`, Results).
 
 ## Build
 

@@ -224,7 +224,7 @@ int main(int argc, char** argv) {
 		// A transfer runs over the requests layer as the requests check does, so it takes the requests chain.
 		if (options.transfer != TransferMode::none) {
 			BulkRequestsChain stack(link);
-			return RunRequestsOf(stack, link, options);
+			return RunRequestsOf<BulkReliable>(stack, link, options);
 		}
 
 		BulkChain stack(link);

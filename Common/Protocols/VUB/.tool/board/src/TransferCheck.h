@@ -181,9 +181,10 @@ namespace VubBoard {
 		bool pass = sendError == ResultStatus::ok && finals == 1 && finalResult == ResultStatus::ok && finalStatus == Status::done && sinkOk &&
 			mismatches == 0;
 		std::printf(
-			"vubcheck link=%s transfer=%s bytes=%llu seconds=%.2f rate=%.0f B/s finals=%zu final=%d status=%d mismatched=%llu result=%s\n",
+			"vubcheck link=%s transfer=%s bytes=%llu seconds=%.2f rate=%.0f B/s finals=%zu final=%d status=%d mismatched=%llu dropped=%zu result=%s\n",
 			linkName, download ? "download" : "upload", static_cast<unsigned long long>(bytes), seconds, rate, finals,
-			static_cast<int>(finalResult), static_cast<int>(finalStatus), static_cast<unsigned long long>(mismatches), pass ? "PASS" : "FAIL");
+			static_cast<int>(finalResult), static_cast<int>(finalStatus), static_cast<unsigned long long>(mismatches), link.Dropped(),
+			pass ? "PASS" : "FAIL");
 		return pass ? 0 : 1;
 	}
 }

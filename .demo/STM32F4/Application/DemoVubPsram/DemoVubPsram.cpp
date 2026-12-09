@@ -33,7 +33,11 @@ namespace DemoVubPsram {
 
 	// The vendor bulk channel: a 512-byte transmit ring and a 512-byte receive ring, with transfers of four packets, as the other demos have it.
 	using VendorChannel = VendorBulkFunction<512, 512, 4>;
-	using BulkLinkType = VUB::BulkLink<VendorChannel>;
+	// The link's largest packet holds the largest frame: the payload, the delivery layer's header and the two-byte length prefix. It is the
+	// size of the vendor function's buffers.
+	using BulkLinkType = VUB::BulkLink<VendorChannel, 512>;
+	// The delivery layer of the bulk chain, with room for its larger payload (the same as vubcheck's).
+	using BulkReliable = VUB::ReliableOf<Actuator::BulkPayloadBytes, 4>;
 	using DownloadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
 	using UploadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
 
@@ -185,11 +189,11 @@ namespace DemoVubPsram {
 	// are those of the PC's bulk chain (vubcheck --link bulk --target f411), so the two ends agree on the part size and the window.
 	using BulkStack = VUB::Stack<+[] {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::TransferPartBytes)
-			.Layer<VUB::Reliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(32)
+			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().AskRanges(TransferAskRanges).PartBytes(Actuator::BulkTransferPartBytes)
+			.Layer<BulkReliable>().Retries(3).TimeoutMs(200).Window(4).PayloadBytes(Actuator::BulkPayloadBytes)
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
-			.MaxPayload(32)
+			.MaxPayload(Actuator::BulkPayloadBytes)
 			.OnReceive<&OnPayload>()
 			.Clock<&MicrosecondClock>();
 	}>;
@@ -318,7 +322,7 @@ namespace DemoVubPsram {
 
 		static BulkLinkType bulkLink(vendorChannel);
 		static BulkStack bulkStack(bulkLink);
-		bulkStack.Find<VUB::Reliable>().SetSession(MakeSession());
+		bulkStack.Find<BulkReliable>().SetSession(MakeSession());
 
 		ResultStatus status = SetUniqueSerialNumber();
 		if (status == ResultStatus::ok) {

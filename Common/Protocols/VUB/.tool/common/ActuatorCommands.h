@@ -40,6 +40,13 @@ constexpr uint16 MaxStepMs = 1000;
 // its 4-byte header and the index, which is 32 bytes at 24, the 32-byte payload of the stacks.
 constexpr uint16 TransferPartBytes = 24;
 
+// The payload and the part size of the vendor bulk chains with transfers (the F411 demo and vubcheck --target f411). A bulk frame may span
+// several USB packets, so the payload is not held to one packet. The PC's bulk link takes packets up to 256 bytes (PC/BulkLink.h), and a
+// packet is the payload, the delivery layer's 11-byte header with sessions and the 2-byte length prefix, so the payload is 240. The
+// requests layer has 9 bytes of PART header in it, which leaves 231, and the part is 224.
+constexpr uint16 BulkPayloadBytes = 240;
+constexpr uint16 BulkTransferPartBytes = 224;
+
 
 struct SetBody {
 	uint32 token = 0;

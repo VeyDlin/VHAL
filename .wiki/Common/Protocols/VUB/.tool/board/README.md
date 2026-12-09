@@ -284,17 +284,18 @@ size of 24 bytes and three ranges in each ask.
 The F411 demo (`--link bulk --target f411`, VubPsramF411) has the same transfers over its vendor bulk interface, with a PSRAM behind them.
 Its `--upload N` writes the N bytes into the PSRAM from offset 0 and does not check them, and its `--download N` reads the PSRAM back and
 the PC checks it against the pattern. So the round trip is an upload of N bytes followed by a download of N bytes: the download is the
-check of both.
+check of both. Its chain carries 240-byte payloads with 224-byte parts (`BulkPayloadBytes` and `BulkTransferPartBytes` in
+`.tool/common/ActuatorCommands.h`), with the delivery layer `ReliableOf<240, 4>` on both ends.
 
 Each run is one transfer. The device answers a request for a slot that still runs a transfer of the same command with `busy` and the
 PC retries it; a size its source or sink refuses is answered `refused`. The summary has one line:
 
 ```
-vubcheck link=<link> transfer=<download|upload> bytes=<n> seconds=<s> rate=<B/s> finals=<n> final=<result> status=<status> mismatched=<n> result=<PASS|FAIL>
+vubcheck link=<link> transfer=<download|upload> bytes=<n> seconds=<s> rate=<B/s> finals=<n> final=<result> status=<status> mismatched=<n> dropped=<n> result=<PASS|FAIL>
 ```
 
 `final` is the layer's result of the transfer's final and `status` the status the device's final carried; `mismatched` counts the bytes that
-did not match the pattern. A pass needs exactly one final, its result ok with status `done` (1), a sink that accepted the transfer, and no mismatched byte. Exit codes are the
+did not match the pattern; `dropped` counts the frames the PC side dropped for `--loss`. A pass needs exactly one final, its result ok with status `done` (1), a sink that accepted the transfer, and no mismatched byte. Exit codes are the
 same as the requests check. The sizes are a usage error outside 1 to 16777216, and `--download` or `--upload` with `--requests`, or on
 `hid`, or `bulk` without `--target f411`, is refused before a port opens.
 
@@ -335,6 +336,31 @@ link also checks a restart of the PC side. After the runs without `--loss 3` the
 With `--loss 5` one frame in five of the PC side is dropped, acknowledgements included, and every payload still arrives once. The rate is
 limited by the PC loop and the window of 4 payloads in flight.
 
+### Transfers on the F411 with its PSRAM
+
+Measured on 2026-12-09 on an STM32F411CEU6 with an 8 MB APS6404L PSRAM on SPI1 at 48 MHz. The image was
+`VubPsramF411` at RelSpeed: 108536 bytes of text, 52 of data and 9256 of bss. vubcheck was built with MinGW g++ on Windows 11 and talked to
+the vendor bulk interface through WinUSB, at full speed. Each line is one run. The upload writes the pattern into the PSRAM from offset 0,
+and the download of the same size reads it back and compares every byte, so a download that passes checks the upload before it.
+
+| Run | Bytes | Seconds | Rate | Dropped | Mismatched | Result |
+|---|---:|---:|---:|---:|---:|---|
+| `--upload 65536` | 65536 | 2.62 | 25041 B/s | 0 | - | PASS |
+| `--download 65536` | 65536 | 3.49 | 18783 B/s | 0 | 0 | PASS |
+| `--upload 1048576` | 1048576 | 53.95 | 19437 B/s | 0 | - | PASS |
+| `--download 1048576` | 1048576 | 61.22 | 17128 B/s | 0 | 0 | PASS |
+| `--upload 65536 --loss 3` | 65536 | 6.92 | 9477 B/s | 182 | - | PASS |
+| `--download 65536 --loss 3` | 65536 | 3.36 | 19480 B/s | 3 | 0 | PASS |
+| `--upload 65536 --loss 5` | 65536 | 3.54 | 18528 B/s | 82 | - | PASS |
+| `--download 65536 --loss 5` | 65536 | 3.71 | 17653 B/s | 1 | 0 | PASS |
+
+The upload has no mismatched count on the PC; the download after it is its check. In a download the PC sends only the asks and the
+acknowledgements, so `--loss` drops few frames there.
+
+With 24-byte parts and 32-byte payloads (the chain of the UART check) the same 64 KB ran at 8229 B/s up and 12969 B/s down. Parts nine
+times larger raised the rate about twice, so the part size is not the limit. The rate is that of this run through vubcheck's loop
+(see Timing), not the capacity of the link: full-speed bulk carries far more.
+
 ### The loss pattern
 
 `--loss K` drops every K-th frame of the PC side, and the drop is periodic. A resend comes at a spacing of whole frames, and that
@@ -358,11 +384,14 @@ device's window, which the lost acknowledgements of the PC hold. With a deadline
 ### Host loopback
 
 `test/TestVubBoardLoopback.cpp` runs the PC side of this check (the chains and the runs of `src/`) against the demo's device stacks over
-an in-memory UART line, with the device on a thread of its own. It is built with g++ and no board:
+an in-memory UART line, with the device on a thread of its own. It needs no board. The vubcheck build above builds it as
+`vubcheckLoopbackTest`, with the include folders it needs (the shim folder gives its `VHALConfig.h`), and `ctest` in the build folder runs
+it in each mode with loss 0 and seeds 1 to 3. A run by hand:
 
 ```sh
-g++ -std=c++23 -Wall -Wextra -Werror -I Common -I .demo/STM32G4/Application -I Periphery -o loopback.exe Common/Protocols/VUB/.tool/board/test/TestVubBoardLoopback.cpp -lwinmm
-loopback.exe echo|requests|download|upload LOSS SEED... [-trace]
+cmake --build build/vubcheck
+ctest --test-dir build/vubcheck
+build/vubcheck/vubcheckLoopbackTest echo|requests|download|upload LOSS SEED... [-trace]
 ```
 
 Each run prints the summary line of `vubcheck`. `-trace` adds one line per frame the PC side wrote, the frames that were dropped, the
