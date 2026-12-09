@@ -6,10 +6,12 @@
 #include <Protocols/USB/Descriptor/USBSerialNumber.h>
 #include <Protocols/USB/Device/USBDevice.h>
 #include <Protocols/VUB/.tool/common/ActuatorCommands.h>
+#include <Protocols/VUB/Files/FileService.h>
 #include <Protocols/VUB/Framing/LengthPrefix.h>
 #include <Protocols/VUB/Link/BulkLink.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Stack.h>
+#include <Utilities/FileSystem/Fat/FatFileSystem.h>
 #include <esp_mac.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -33,8 +35,14 @@ namespace DemoVubSd {
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
 	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
-	using DownloadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::download>;
-	using UploadTicket = VUB::Ticket<Actuator::ActuatorCommands, Actuator::ActuatorCommand::upload>;
+	using DownloadTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::download>;
+	using UploadTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::upload>;
+	using ListTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list>;
+	using GetTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::get>;
+	using FileServiceType = VUB::FileService<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list, Actuator::ActuatorCommand::get>;
+	// The card's volume: a FAT module that only reads, so the file service can list and get, and a raw write to the card can never leave it
+	// mounted over the new bytes.
+	using VolumeFileSystem = FatFileSystem<512, 4, 2, 128, 256, false>;
 
 
 	// The transfer in progress of each direction. A transfer holds its source or its sink until it ends, so each one keeps the object it reads
@@ -60,6 +68,11 @@ namespace DemoVubSd {
 	// Whether each transfer was open at the last pass of the loop, so the loop prints the end of a transfer once.
 	static bool downloadWasOpen = false;
 	static bool uploadWasOpen = false;
+	// The card's volume and the file service that serves it. The volume is mounted by the first list or get, and is released before a raw
+	// upload writes the card, so the next list or get mounts it again.
+	static VolumeFileSystem volume;
+	static bool volumeMounted = false;
+	static FileServiceType fileService;
 
 
 	// The microsecond clock of the stack: the low 32 bits of the ESP timer, which counts from boot. The stack takes wrap-safe differences of it.
@@ -110,6 +123,73 @@ namespace DemoVubSd {
 	}
 
 
+	// Mounts the card's volume read-only when it is not mounted. A mount that fails is answered by the command, and the next command tries it
+	// again. Returns whether the volume is mounted.
+	static bool EnsureVolume() {
+		if (volumeMounted) {
+			return true;
+		}
+
+		ResultStatus status = volume.Mount(GetBlockDevice(), MountOptions{.readOnly = true});
+		if (status != ResultStatus::ok) {
+			printf("volume mount status %lu\n", static_cast<unsigned long>(static_cast<uint32>(status)));
+			return false;
+		}
+
+		volumeMounted = true;
+		fileService.SetFileSystem(&volume);
+		printf("volume mounted\n");
+		return true;
+	}
+
+
+	// Takes the volume away before a raw upload writes the card. The service closes its sources first, so a transfer that reads the volume
+	// ends with its read error, and then the module unmounts.
+	static void ReleaseVolume() {
+		if (!volumeMounted) {
+			return;
+		}
+
+		fileService.SetFileSystem(nullptr);
+		static_cast<void>(volume.Unmount());
+		volumeMounted = false;
+		printf("volume released\n");
+	}
+
+
+	// A list of a directory of the volume. While an upload writes the card the volume is not read, so the request is busy. The rest is the
+	// file service's (VUB::FileService), after the volume is mounted.
+	static void OnFileList(ListTicket ticket, const VUB::FilePathBody& body) {
+		if (transfers.upload.Open()) {
+			static_cast<void>(ticket.Finish(VUB::FileStatus::busy));
+			return;
+		}
+
+		if (!EnsureVolume()) {
+			static_cast<void>(ticket.Finish(VUB::FileStatus::noVolume));
+			return;
+		}
+
+		fileService.OnList(ticket, body);
+	}
+
+
+	// A get of a file of the volume, with the refusals of OnFileList.
+	static void OnFileGet(GetTicket ticket, const VUB::FilePathBody& body) {
+		if (transfers.upload.Open()) {
+			static_cast<void>(ticket.Finish(VUB::FileStatus::busy));
+			return;
+		}
+
+		if (!EnsureVolume()) {
+			static_cast<void>(ticket.Finish(VUB::FileStatus::noVolume));
+			return;
+		}
+
+		fileService.OnGet(ticket, body);
+	}
+
+
 	// An upload of the size the ticket declares, written from offset 0 of the card. The refusals are those of OnDownload, and the size must fit
 	// the card.
 	static void OnUpload(UploadTicket ticket, const Actuator::SizeBody& body) {
@@ -126,6 +206,7 @@ namespace DemoVubSd {
 			return;
 		}
 
+		ReleaseVolume();
 		dataTag++;
 		transfers.sink.emplace(GetStorage(), 0, declared);
 		transfers.upload = ticket;
@@ -162,10 +243,13 @@ namespace DemoVubSd {
 	}
 
 
-	// The handlers of the stack: the two transfers. The other commands of the set have no handler, so the layer refuses them.
+	// The handlers of the stack: the two raw transfers and the file service's list and get. The other commands of the set have no handler, so
+	// the layer refuses them.
 	using DeviceHandlers = VUB::Handlers<
 		VUB::On<Actuator::ActuatorCommand::download, &OnDownload>,
-		VUB::On<Actuator::ActuatorCommand::upload, &OnUpload>
+		VUB::On<Actuator::ActuatorCommand::upload, &OnUpload>,
+		VUB::On<Actuator::ActuatorCommand::list, &OnFileList>,
+		VUB::On<Actuator::ActuatorCommand::get, &OnFileGet>
 	>;
 
 
@@ -173,7 +257,7 @@ namespace DemoVubSd {
 	// options are those of the PC's bulk chain (vubcheck --link bulk --target p4), so the two ends agree on the part size and the CRC engine.
 	using BulkStack = VUB::Stack<+[] {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
+			.Layer<VUB::Requests<Actuator::ActuatorFileCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)

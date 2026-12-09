@@ -1,5 +1,6 @@
 #pragma once
 #include <Drivers/Memory/BlockDevice/BlockDeviceMemory.h>
+#include <Drivers/Memory/BlockDevice/IBlockDevice.h>
 #include <Utilities/Result/ResultStatus.h>
 
 
@@ -16,4 +17,8 @@ namespace DemoVubSd {
 
 	// The byte view of the card, for the transfers. Its capacity is 0 until InitializeStorage() has returned ok.
 	BlockDeviceMemory<512>& GetStorage();
+
+	// The card as the block device of a file system, with 512-byte blocks: the device GetStorage() views. A file system mounts it, and a
+	// raw write to the card must come after the file system has been unmounted.
+	IBlockDevice& GetBlockDevice();
 }
