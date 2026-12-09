@@ -32,6 +32,10 @@ namespace DemoVubPsram {
 		AGPIO chipSelect(GPIOA, ChipSelectPin);
 		SPIAdapterF4 spi(SPI1, BusClockHz);
 
+		// The two DMA2 streams of SPI1 (RM0383 Table 28, channel 3): stream 0 receives, stream 3 transmits.
+		ADMA receiveStream(DMA2, 0);
+		ADMA transmitStream(DMA2, 3);
+
 
 		// The flash bus adapter: the SPI adapter holds its chip-select window, and this wrapper drives the PSRAM's chip select on PA4.
 		class PsramSpiAdapter {
@@ -57,6 +61,13 @@ namespace DemoVubPsram {
 			}
 
 
+			// The chip select of the full-duplex window only. The window is one armed DMA transfer, which keeps no continuous state, and the
+			// SPI has no chip-select pin of its own, so the virtual Continuous of the SPI is not called on this path.
+			void WindowSelect(bool enable) {
+				chipSelect.SetState(!enable);
+			}
+
+
 			template<typename DataType>
 			ResultStatus WriteArray(const DataType* buffer, uint32 size) {
 				return spi.WriteArray(buffer, size);
@@ -78,11 +89,28 @@ namespace DemoVubPsram {
 			Result<uint32> SetClock(uint32 maxSpeedHz) {
 				return spi.SetClock(maxSpeedHz);
 			}
+
+
+			// The window calls of the bus: the streams are armed before chip select falls, the window runs inside it, and the requests are
+			// cleared after it rises (SpiFlashBus, WindowDmaAdapter).
+			ResultStatus ArmWriteRead(uint8* transmit, uint8* receive, uint32 size) {
+				return spi.ArmWriteRead(transmit, receive, size);
+			}
+
+
+			ResultStatus WriteReadArray(uint8* transmit, uint8* receive, uint32 size) {
+				return spi.WriteReadArray(transmit, receive, size);
+			}
+
+
+			ResultStatus DisarmWriteRead() {
+				return spi.DisarmWriteRead();
+			}
 		};
 
 
 		PsramSpiAdapter spiAdapter(spi, chipSelect);
-		SpiFlashBus<PsramSpiAdapter> bus(spiAdapter);
+		SpiFlashBus<PsramSpiAdapter> bus(spiAdapter, true);
 		SpiPsram psram(bus, PsramConfig);
 		ResultStatus initializationStatus = ResultStatus::notReady;
 
@@ -135,7 +163,12 @@ namespace DemoVubPsram {
 				return result.Error();
 			}
 
-			return result.Value() == SpiMaxHz ? ResultStatus::ok : ResultStatus::notReady;
+			if (result.Value() != SpiMaxHz) {
+				return ResultStatus::notReady;
+			}
+
+			// The streams are configured here, after the DMA clock the BSP enabled.
+			return spi.SetDMA(&transmitStream, &receiveStream, ADMA::Peripheral::Channel3);
 		}
 	}
 
