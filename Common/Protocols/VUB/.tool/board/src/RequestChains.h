@@ -76,7 +76,7 @@ namespace VubBoard {
 	using BulkReliable = VUB::ReliableOf<Actuator::BulkPayloadBytes, 4>;
 
 
-	// The chain of the vendor bulk interface: a two-byte length prefix. The F411 demo (VubPsramF411) runs its transfers over it.
+	// The chain of the vendor bulk interface: a two-byte length prefix. The F411 demo (VubPsramF411) and the P4 demo (VubSdP4) run their transfers over it.
 	using BulkRequestsChain = VUB::Stack<+[] {
 		return VUB::Builder()
 			.Layer<VUB::Requests<Actuator::ActuatorCommands, RequestsCheck::PcHandlers>>()

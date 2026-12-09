@@ -75,10 +75,12 @@ namespace VubBoard {
 			"  --download N  downloads N bytes (1 to 16777216) of the device's pattern into a file in the temporary folder, and checks\n"
 			"             every byte of the file. The file is removed. Not with --requests, and only uart, cdc and bulk\n"
 			"  --upload N    uploads N bytes of the pattern to the device. The device checks them (DemoVub) or keeps them in its\n"
-			"             PSRAM (DemoVubPsram, --target f411), where a --download of the same size reads them back. Not with\n"
+			"             PSRAM (DemoVubPsram, --target f411), or on its microSD card (DemoVubSd, --target p4), where a --download of the\n"
+			"             same size reads them back. Not with\n"
 			"             --requests, and only uart, cdc and bulk\n"
 			"             --download and --upload are one transfer each, and print the bytes, the time, the rate and the result\n"
-			"  --target      the demo of the bulk link: g431 (DemoVub, the default) or f411 (DemoVubPsram). Only with --link bulk\n");
+			"  --target      the demo of the bulk link: g431 (DemoVub, the default), f411 (DemoVubPsram) or p4 (DemoVubSd).\n"
+			"             Only with --link bulk\n");
 	}
 
 
@@ -138,13 +140,14 @@ namespace VubBoard {
 		}
 
 		// The target picks the demo the bulk link talks to. Only the bulk link has more than one.
-		bool knownTarget = options.target == "g431" || options.target == "f411";
+		bool knownTarget = options.target == "g431" || options.target == "f411" || options.target == "p4";
 		if (!knownTarget || (options.target != "g431" && options.link != "bulk")) {
 			return false;
 		}
 
-		// The transfers on bulk are the F411 demo's: the G431 demo's bulk link is the echo chain, with no requests layer.
-		if (options.transfer != TransferMode::none && options.link == "bulk" && options.target != "f411") {
+		// The transfers on bulk are the F411 and P4 demos': the G431 demo's bulk link is the echo chain, with no requests layer.
+		bool transfersTarget = options.target == "f411" || options.target == "p4";
+		if (options.transfer != TransferMode::none && options.link == "bulk" && !transfersTarget) {
 			return false;
 		}
 
@@ -206,22 +209,37 @@ int main(int argc, char** argv) {
 	}
 
 	if (options.link == "bulk") {
-		const bool f411 = options.target == "f411";
 		VUB::PC::BulkLink bulk;
 		VUB::PC::BulkLink::Settings settings;
-		settings.interfaceGuid = f411 ? DemoProducts::VubPsramF411InterfaceGuid : DemoProducts::VubInterfaceGuid;
 		settings.vendorId = DemoProducts::VendorId;
-		settings.productId = f411 ? DemoProducts::VubPsramF411ProductId : DemoProducts::VubProductId;
-		settings.interfaceNumber = f411 ? DemoProducts::VubPsramF411VendorBulkInterface : DemoProducts::VubVendorBulkInterface;
-		settings.inEndpoint = f411 ? DemoProducts::VubPsramF411VendorBulkInAddress : DemoProducts::VubVendorBulkInAddress;
-		settings.outEndpoint = f411 ? DemoProducts::VubPsramF411VendorBulkOutAddress : DemoProducts::VubVendorBulkOutAddress;
+		if (options.target == "p4") {
+			settings.interfaceGuid = DemoProducts::P4StorageInterfaceGuid;
+			settings.productId = DemoProducts::P4StorageProductId;
+			settings.interfaceNumber = DemoProducts::P4StorageVendorBulkInterface;
+			settings.inEndpoint = DemoProducts::P4StorageVendorBulkInAddress;
+			settings.outEndpoint = DemoProducts::P4StorageVendorBulkOutAddress;
+		} else if (options.target == "f411") {
+			settings.interfaceGuid = DemoProducts::VubPsramF411InterfaceGuid;
+			settings.productId = DemoProducts::VubPsramF411ProductId;
+			settings.interfaceNumber = DemoProducts::VubPsramF411VendorBulkInterface;
+			settings.inEndpoint = DemoProducts::VubPsramF411VendorBulkInAddress;
+			settings.outEndpoint = DemoProducts::VubPsramF411VendorBulkOutAddress;
+		} else {
+			settings.interfaceGuid = DemoProducts::VubInterfaceGuid;
+			settings.productId = DemoProducts::VubProductId;
+			settings.interfaceNumber = DemoProducts::VubVendorBulkInterface;
+			settings.inEndpoint = DemoProducts::VubVendorBulkInAddress;
+			settings.outEndpoint = DemoProducts::VubVendorBulkOutAddress;
+		}
+
 		if (bulk.Open(settings) != ResultStatus::ok) {
 			std::fprintf(stderr, "vubcheck: cannot open the vendor bulk interface of %s\n", settings.interfaceGuid.c_str());
 			return 2;
 		}
 
 		BulkLinkType link(bulk);
-		// A transfer runs over the requests layer as the requests check does, so it takes the requests chain.
+		// A transfer runs over the requests layer as the requests check does, so it takes the requests chain. The P4 demo runs the same chain
+		// as the F411 demo: the same part size, window and length prefix.
 		if (options.transfer != TransferMode::none) {
 			BulkRequestsChain stack(link);
 			return RunRequestsOf<BulkReliable>(stack, link, options);
