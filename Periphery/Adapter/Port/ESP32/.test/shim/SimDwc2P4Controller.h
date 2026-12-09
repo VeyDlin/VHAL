@@ -405,13 +405,16 @@ public:
 	}
 
 
-	void HostBusReset() {
+	// A bus reset of the host: USBRST, then the enumeration at the speed the host negotiates (ENUMDNE with DSTS.ENUMSPD). Both flags are
+	// set at once, so an interrupt that serves them reports the speed to the port, as the bus does. The default is full speed on the HS PHY.
+	void HostBusReset(uint32 enumeratedSpeed = 1) {
 		matchedAddress = 0;
 		hostAddress = 0;
 		registers[SimDwc2P4Register::Dcfg / 4] &= ~SimDwc2P4Bit::DcfgDad;
 		registers[SimDwc2P4Register::Gintsts / 4] |= SimDwc2P4Bit::GintstsUsbrst;
 		suspended = false;
 		rwusigActive = false;
+		HostEnumerationDone(enumeratedSpeed);
 	}
 
 

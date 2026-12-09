@@ -8,10 +8,11 @@
 #include <span>
 
 
-// Register-level driver of the Synopsys DesignWare USB 2.0 OTG core of the ESP32-P4 (DWC2 4.00a, the OTG HS block with its UTMI PHY,
-// used at full speed). A copy of the F4 core (Port/STM32/Common/USBDwc2.h), changed for the P4 only: no GCCFG, the UTMI GUSBCFG bits,
-// DCFG.DSPD 1, the GOTGCTL B-session override, and a release hook for the PHY and the interrupt (ReleasePeripheral()). The code lives
-// here once for the P4. A family supplies the Family policy:
+// Register-level driver of the Synopsys DesignWare USB 2.0 OTG core of the ESP32-P4 (DWC2 4.00a, the OTG HS block with its UTMI PHY).
+// The core runs at high speed when the parameters set highSpeed (DCFG.DSPD 0), and at full speed on the HS PHY otherwise (DCFG.DSPD 1).
+// A copy of the F4 core (Port/STM32/Common/USBDwc2.h), changed for the P4 only: no GCCFG, the UTMI GUSBCFG bits, the DCFG.DSPD choice
+// between high and full speed, the GOTGCTL B-session override, and a release hook for the PHY and the interrupt (ReleasePeripheral()).
+// The code lives here once for the P4. A family supplies the Family policy:
 //   EndpointCount        IN and OUT endpoints of the core, endpoint 0 included (8 on the P4, USBDwc2P4Limits.h)
 //   FifoWords            32-bit words of dedicated FIFO RAM (896 on the P4)
 //   RxFifoWords          words of the shared receive FIFO, at the start of the FIFO RAM (256 on the P4)
@@ -102,8 +103,9 @@ struct USBDwc2ESPBit {
 	static constexpr uint32 GintstsWkupint = 1U << 31;
 	static constexpr uint32 GintstsIepint = 1U << 18;
 	static constexpr uint32 GintstsOepint = 1U << 19;
-	// DCFG.DSPD 1 is full speed on the HS PHY (ST HAL stm32f4xx_ll_usb.h:270, USB_OTG_SPEED_HIGH_IN_FULL). The P4 core runs at full speed,
-	// because the shared USB stack is full speed only; high speed is a later issue.
+	// DCFG.DSPD 0 is high speed, and DCFG.DSPD 1 is full speed on the HS PHY (ST HAL stm32f4xx_ll_usb.h:269, USB_OTG_SPEED_HIGH, and
+	// :270, USB_OTG_SPEED_HIGH_IN_FULL). The port writes 0 when the parameters set highSpeed, and 1 otherwise.
+	static constexpr uint32 DcfgDspdHighSpeed = 0x0U;
 	static constexpr uint32 DcfgDspdFullSpeedOnHsPhy = 0x1U;
 	static constexpr uint32 DcfgDadShift = 4;
 	static constexpr uint32 DcfgDadMask = 0x7FU << DcfgDadShift;
@@ -113,8 +115,9 @@ struct USBDwc2ESPBit {
 	static constexpr uint32 DctlCgonak = 1U << 10;
 	static constexpr uint32 DstsEnumspdShift = 1;
 	static constexpr uint32 DstsEnumspdMask = 0x3U;
-	// DSTS.ENUMSPD 1 is full speed on a 30/60 MHz PHY (ST HAL stm32f4xx_ll_usb.h:313, DSTS_ENUMSPD_FS_PHY_30MHZ_OR_60MHZ). It is the
-	// answer the adapter accepts for full speed on the HS PHY. The enumerated value is the one thing the board must confirm.
+	// DSTS.ENUMSPD 0 is high speed on the HS PHY, and 1 is full speed on a 30/60 MHz PHY (ST HAL stm32f4xx_ll_usb.h:312 and :313,
+	// DSTS_ENUMSPD_HS_PHY_30MHZ_OR_60MHZ and DSTS_ENUMSPD_FS_PHY_30MHZ_OR_60MHZ). The enumerated value is the one thing the board must confirm.
+	static constexpr uint32 DstsEnumspdHighSpeed = 0x0U;
 	static constexpr uint32 DstsEnumspdFullSpeed = 0x1U;
 	static constexpr uint32 DstsFnsofShift = 8;
 	static constexpr uint32 DstsFnsofMask = 0x7FFU;
@@ -172,6 +175,17 @@ struct USBDwc2ESPTiming {
 	static constexpr uint32 FifoFlushTimeoutMs = 10;
 	// The remote wake-up signalling: the tick ends it when more than this many milliseconds have passed (RM0383 section 22.5.3, 1 to 15 ms).
 	static constexpr uint32 DriveResumeMs = 10;
+};
+
+
+// The data payload limits of the endpoint types that depend on the speed, in bytes (USB 2.0 sections 5.6.3 isochronous, 5.7.3 interrupt,
+// 5.8.3 bulk). The control maximum is 64 at both speeds (section 5.5.3), so endpoint 0 keeps ControlMaxPacketSize.
+struct USBDwc2ESPPacketSize {
+	static constexpr uint16 BulkHighSpeed = 512;
+	static constexpr uint16 InterruptFullSpeed = 64;
+	static constexpr uint16 InterruptHighSpeed = 1024;
+	static constexpr uint16 IsochronousFullSpeed = 1023;
+	static constexpr uint16 IsochronousHighSpeed = 1024;
 };
 
 
@@ -296,16 +310,23 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		// The size limits follow the enumerated speed (USB 2.0 sections 5.6.3, 5.7.3 and 5.8.3). An isochronous endpoint is not implemented on
+		// this port, so a size in range is notSupported.
+		const bool highSpeed = enumeratedSpeed == USBSpeed::High;
 		if (config.type == USBEndpointType::Isochronous) {
+			const uint16 isochronousMax = highSpeed ? USBDwc2ESPPacketSize::IsochronousHighSpeed : USBDwc2ESPPacketSize::IsochronousFullSpeed;
+			if (config.maxPacketSize == 0 || config.maxPacketSize > isochronousMax) {
+				return ResultStatus::invalidParameter;
+			}
+
 			return config.doubleBuffer ? ResultStatus::invalidParameter : ResultStatus::notSupported;
 		}
 
-		if (config.maxPacketSize == 0 || config.maxPacketSize > 64) {
-			return ResultStatus::invalidParameter;
-		}
-
 		if (config.type == USBEndpointType::Bulk) {
-			if (config.maxPacketSize != 8 && config.maxPacketSize != 16 && config.maxPacketSize != 32 && config.maxPacketSize != 64) {
+			// Full speed allows 8, 16, 32 and 64 bytes. High speed allows 512 bytes only, so a 64-byte bulk endpoint is refused there.
+			const bool sizeFits = highSpeed ? config.maxPacketSize == USBDwc2ESPPacketSize::BulkHighSpeed
+				: (config.maxPacketSize == 8 || config.maxPacketSize == 16 || config.maxPacketSize == 32 || config.maxPacketSize == 64);
+			if (!sizeFits) {
 				return ResultStatus::invalidParameter;
 			}
 
@@ -313,8 +334,15 @@ public:
 				return ResultStatus::notSupported;
 			}
 		}
-		else if (config.doubleBuffer) {
-			return ResultStatus::invalidParameter;
+		else {
+			const uint16 interruptMax = highSpeed ? USBDwc2ESPPacketSize::InterruptHighSpeed : USBDwc2ESPPacketSize::InterruptFullSpeed;
+			if (config.maxPacketSize == 0 || config.maxPacketSize > interruptMax) {
+				return ResultStatus::invalidParameter;
+			}
+
+			if (config.doubleBuffer) {
+				return ResultStatus::invalidParameter;
+			}
 		}
 
 		EndpointState& state = StateOf(input, number);
@@ -327,6 +355,9 @@ public:
 		uint16 blockStart = 0;
 		uint16 blockWords = 0;
 		if (input) {
+			// The TX block holds the packet in words. A bulk block holds two packets, so the next one is written while the host takes the first: 256
+			// words at high speed (2 x 128 for 512 bytes) and 32 at full speed (2 x 16 for 64 bytes). The P4 FIFO RAM is 896 words
+			// (USBDwc2P4Limits.h), and the TX blocks sit above the receive FIFO and EP0.
 			blockWords = static_cast<uint16>((config.maxPacketSize + 3) / 4);
 			if (config.type == USBEndpointType::Bulk) {
 				blockWords = static_cast<uint16>(blockWords * 2);
@@ -730,7 +761,8 @@ protected:
 		// stm32f4xx_ll_usb.c:318-351). There is no GCCFG on the P4: its offset is reserved, and the port never writes it.
 		WriteReg(USBDwc2ESPRegister::Gotgctl, ReadReg(USBDwc2ESPRegister::Gotgctl) | USBDwc2ESPBit::GotgctlBvalOvEn | USBDwc2ESPBit::GotgctlBvalOvVal);
 		WriteReg(USBDwc2ESPRegister::Pcgcctl, 0);
-		WriteReg(USBDwc2ESPRegister::Dcfg, USBDwc2ESPBit::DcfgDspdFullSpeedOnHsPhy);
+		// The speed the core asks for at the enumeration: high speed when the parameters set it, full speed on the HS PHY otherwise.
+		WriteReg(USBDwc2ESPRegister::Dcfg, parameters.highSpeed ? USBDwc2ESPBit::DcfgDspdHighSpeed : USBDwc2ESPBit::DcfgDspdFullSpeedOnHsPhy);
 		WriteReg(USBDwc2ESPRegister::Dctl, USBDwc2ESPBit::DctlSdis);
 		WriteReg(USBDwc2ESPRegister::Diepmsk, USBDwc2ESPBit::IntXfrc | USBDwc2ESPBit::IntEpdisd);
 		WriteReg(USBDwc2ESPRegister::Doepmsk, USBDwc2ESPBit::IntXfrc | USBDwc2ESPBit::IntEpdisd | USBDwc2ESPBit::IntB2bstup);
@@ -757,7 +789,8 @@ protected:
 
 
 	// The bus reset: the address is cleared, the TX FIFOs are flushed and every endpoint except 0 is closed. Endpoint 0 is opened
-	// again with its 64-byte buffers, and the port's event follows.
+	// again with its 64-byte buffers. The speed is not known until the enumeration is done, so the event waits for EnumerationDone(),
+	// and until then the endpoints are limited to full speed.
 	void BusReset() {
 		WriteReg(USBDwc2ESPRegister::Dcfg, ReadReg(USBDwc2ESPRegister::Dcfg) & ~USBDwc2ESPBit::DcfgDadMask);
 		pendingAddress = 0;
@@ -788,17 +821,27 @@ protected:
 		inputs[0].maxPacketSize = ControlMaxPacketSize;
 		outputs[0].maxPacketSize = ControlMaxPacketSize;
 		ArmSetupReception();
-		CallBusReset(USBSpeed::Full);
+		enumeratedSpeed = USBSpeed::Full;
 	}
 
 
-	// The enumeration is done at full speed when the speed field reads 0b01 (the P4 answer on the HS PHY). Another speed is an error of
-	// the port, as on the F4 core.
+	// The enumeration is done (ENUMDNE). The speed field of DSTS gives the speed the core runs at: 0 is high speed and 1 is full speed on the
+	// HS PHY, and the port reports that speed with the bus reset event. Another value is an error of the port, as on the F4 core, and no event
+	// is raised for it.
 	void EnumerationDone() {
 		const uint32 speed = (ReadReg(USBDwc2ESPRegister::Dsts) >> USBDwc2ESPBit::DstsEnumspdShift) & USBDwc2ESPBit::DstsEnumspdMask;
-		if (speed != USBDwc2ESPBit::DstsEnumspdFullSpeed) {
-			CallError(Error::Unknown);
+		if (speed == USBDwc2ESPBit::DstsEnumspdHighSpeed) {
+			enumeratedSpeed = USBSpeed::High;
 		}
+		else if (speed == USBDwc2ESPBit::DstsEnumspdFullSpeed) {
+			enumeratedSpeed = USBSpeed::Full;
+		}
+		else {
+			CallError(Error::Unknown);
+			return;
+		}
+
+		CallBusReset(enumeratedSpeed);
 	}
 
 
@@ -852,6 +895,8 @@ private:
 	// The address the core answers at: the last SET_ADDRESS whose status stage completed, or 0 after a bus reset.
 	uint8 committedAddress = 0;
 	bool addressPending = false;
+	// The speed of the current connection, from the last enumeration. Full until the first one, and again after each bus reset.
+	USBSpeed enumeratedSpeed = USBSpeed::Full;
 	USBSetupBytes setupBytes;
 	bool suspended = false;
 	// A driven resume is running: RWUSIG is set, and the tick clears it after DriveResumeMs.
@@ -872,6 +917,7 @@ private:
 		pendingAddress = 0;
 		committedAddress = 0;
 		addressPending = false;
+		enumeratedSpeed = USBSpeed::Full;
 		setupBytes = USBSetupBytes{};
 		suspended = false;
 		driving = false;
@@ -1405,6 +1451,14 @@ private:
 	}
 
 
+	// Pops the words of the current receive FIFO entry without keeping them, so the entry is taken off the FIFO whole.
+	void DiscardRxBytes(uint32 count) {
+		for (uint32 offset = 0; offset < count; offset += 4) {
+			Family::ReadFifo(base + USBDwc2ESPRegister::FifoBase);
+		}
+	}
+
+
 	// Drains the receive FIFO. An OUT packet goes to its transfer, a SETUP packet to the setup buffer, and a SETUP completion starts the
 	// control request. The entries of the global OUT NAK and of an OUT completion carry nothing the port needs.
 	void ServeReceiveFifo() {
@@ -1414,10 +1468,7 @@ private:
 			const uint32 count = (status >> USBDwc2ESPBit::GrxstspBcntShift) & USBDwc2ESPBit::GrxstspBcntMask;
 			const uint32 pktsts = (status >> USBDwc2ESPBit::GrxstspPktstsShift) & USBDwc2ESPBit::GrxstspPktstsMask;
 			if (pktsts == USBDwc2ESPBit::PktstsOutData) {
-				uint8 packet[ControlMaxPacketSize] = {};
-				const uint32 length = count < sizeof(packet) ? count : static_cast<uint32>(sizeof(packet));
-				ReadRxBytes(std::span<uint8>(packet, length));
-				OutPacket(number, std::span<const uint8>(packet, length));
+				OutPacket(number, count);
 			}
 			else if (pktsts == USBDwc2ESPBit::PktstsSetupData) {
 				ReadRxBytes(std::span<uint8>(setupBytes.bytes));
@@ -1430,26 +1481,26 @@ private:
 
 
 	// An OUT packet of a transfer: stored when it fits the room left, otherwise dropped with DataOverrun. A packet on an endpoint with no
-	// transfer in flight is dropped without an event.
-	void OutPacket(uint8 number, std::span<const uint8> bytes) {
+	// transfer in flight is dropped without an event. The bytes go from the FIFO straight into the buffer, so the port keeps no copy whose
+	// size would bound the packet: a bulk packet at high speed is 512 bytes (USB 2.0 section 5.8.3).
+	void OutPacket(uint8 number, uint32 count) {
 		EndpointState& state = outputs[number];
 		if (!state.transferActive) {
+			DiscardRxBytes(count);
 			return;
 		}
 
-		state.lastLength = static_cast<uint32>(bytes.size());
+		state.lastLength = count;
 		const uint32 room = static_cast<uint32>(state.outBuffer.size()) - state.stored;
-		if (bytes.size() > room) {
+		if (count > room) {
 			state.overflowed = true;
+			DiscardRxBytes(count);
 			CallError(Error::DataOverrun);
 			return;
 		}
 
-		for (std::size_t i = 0; i < bytes.size(); i++) {
-			state.outBuffer[state.stored + i] = bytes[i];
-		}
-
-		state.stored += static_cast<uint32>(bytes.size());
+		ReadRxBytes(state.outBuffer.subspan(state.stored, count));
+		state.stored += count;
 	}
 
 

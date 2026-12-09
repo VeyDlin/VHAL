@@ -469,6 +469,196 @@ void TestOperationsRefusedUntilSetParameters() {
 }
 
 
+uint32 transferCompleteCount = 0;
+uint8 lastTransferAddress = 0;
+uint32 lastTransferBytes = 0;
+
+
+void OnTransferCompleteFree(uint8 address, uint32 byteCount) {
+	transferCompleteCount++;
+	lastTransferAddress = address;
+	lastTransferBytes = byteCount;
+}
+
+
+USBDeviceAdapter::Parameters HighSpeedParameters() {
+	USBDeviceAdapter::Parameters parameters;
+	parameters.highSpeed = true;
+	return parameters;
+}
+
+
+// The high-speed parameter sets DCFG.DSPD 0 (high speed). The default keeps DSPD 1 (TestDcfgIsFullSpeedOnTheHsPhy).
+void TestDcfgIsHighSpeedWhenRequested() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimDwc2P4Register::Dcfg) & SimDwc2P4Bit::DcfgDspdMask, 0U);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// DSTS.ENUMSPD 0 is high speed: the bus reset event of the enumeration reports High.
+void TestEnumerationReportsHighSpeed() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(0);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(busResetCount, 1);
+	EXPECT(lastBusResetSpeed == USBSpeed::High);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// A host that enumerates at full speed on the HS PHY gives the full-speed event even when highSpeed is set.
+void TestEnumerationReportsFullSpeedWhenTheHostAsksForIt() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(1);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(busResetCount, 1);
+	EXPECT(lastBusResetSpeed == USBSpeed::Full);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// High speed: bulk 512 only (USB 2.0 section 5.8.3), interrupt up to 1024 (section 5.7.3), and isochronous up to 1024 (section 5.6.3).
+void TestPacketSizesOnHighSpeedLimits() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(0);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 512)) == ResultStatus::ok);
+	EXPECT(adapter.CloseEndpoint(InAddress(1)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 256)) == ResultStatus::invalidParameter);
+	USBDeviceAdapter::EndpointConfig interrupt;
+	interrupt.address = InAddress(2);
+	interrupt.type = USBEndpointType::Interrupt;
+	interrupt.maxPacketSize = 1024;
+	EXPECT(adapter.OpenEndpoint(interrupt) == ResultStatus::ok);
+	interrupt.maxPacketSize = 1025;
+	EXPECT(adapter.OpenEndpoint(interrupt) == ResultStatus::invalidParameter);
+	USBDeviceAdapter::EndpointConfig isochronous;
+	isochronous.address = InAddress(3);
+	isochronous.type = USBEndpointType::Isochronous;
+	isochronous.maxPacketSize = 1024;
+	EXPECT(adapter.OpenEndpoint(isochronous) == ResultStatus::notSupported);
+	isochronous.maxPacketSize = 1025;
+	EXPECT(adapter.OpenEndpoint(isochronous) == ResultStatus::invalidParameter);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// Full speed: bulk 512 is refused and 64 is accepted, and the isochronous limit is 1023 (USB 2.0 section 5.6.3).
+void TestPacketSizesRefusedAtFullSpeed() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(1);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 512)) == ResultStatus::invalidParameter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	USBDeviceAdapter::EndpointConfig isochronous;
+	isochronous.address = InAddress(3);
+	isochronous.type = USBEndpointType::Isochronous;
+	isochronous.maxPacketSize = 1023;
+	EXPECT(adapter.OpenEndpoint(isochronous) == ResultStatus::notSupported);
+	isochronous.maxPacketSize = 1024;
+	EXPECT(adapter.OpenEndpoint(isochronous) == ResultStatus::invalidParameter);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// Two 512-byte bulk IN endpoints take 256 words each after the receive FIFO and EP0 (272 words), so 784 of the 896 words. A third does not fit.
+void TestTwoBulk512InEndpointsFit() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(0);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 512)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 512)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimDwc2P4Register::Dieptxf1), (256U << 16) | 272U);
+	EXPECT_EQ(sim.Peek(SimDwc2P4Register::Dieptxf1 + 4), (256U << 16) | 528U);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(3), 512)) == ResultStatus::outOfMemory);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// The full-speed layout does not move: two 64-byte bulk IN endpoints take 32 words each, after the receive FIFO and EP0.
+void TestDefaultFifoLayoutIsUnchanged() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(1), 64)) == ResultStatus::ok);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(InAddress(2), 64)) == ResultStatus::ok);
+	EXPECT_EQ(sim.Peek(SimDwc2P4Register::Dieptxf1), (32U << 16) | 272U);
+	EXPECT_EQ(sim.Peek(SimDwc2P4Register::Dieptxf1 + 4), (32U << 16) | 304U);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
+// A 512-byte bulk OUT packet at high speed is stored whole, with no copy limited to 64 bytes.
+void TestBulkOut512BytesIsStoredWhole() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4Adapter adapter;
+	BindEvents(adapter);
+	adapter.onTransferComplete = Callback::Delegate<void(uint8 address, uint32 byteCount)>::Bind<&OnTransferCompleteFree>();
+	transferCompleteCount = 0;
+	lastTransferAddress = 0;
+	lastTransferBytes = 0;
+	EXPECT(adapter.SetParameters(HighSpeedParameters()) == ResultStatus::ok);
+	EXPECT(adapter.Connect() == ResultStatus::ok);
+	sim.HostBusReset(0);
+	ServeInterrupts(adapter);
+	EXPECT(adapter.OpenEndpoint(BulkConfig(0x01, 512)) == ResultStatus::ok);
+	uint8 packet[512] = {};
+	uint8 buffer[512] = {};
+	for (uint32 i = 0; i < 512; i++) {
+		packet[i] = static_cast<uint8>(i * 7 + 3);
+	}
+
+	EXPECT(adapter.StartOutTransfer(0x01, std::span<uint8>(buffer)) == ResultStatus::ok);
+	EXPECT(sim.HostOut(1, std::span<const uint8>(packet)) == SimDwc2P4Handshake::Ack);
+	ServeInterrupts(adapter);
+	EXPECT_EQ(transferCompleteCount, 1);
+	EXPECT_EQ(lastTransferAddress, 0x01);
+	EXPECT_EQ(lastTransferBytes, 512);
+	bool same = true;
+	for (uint32 i = 0; i < 512; i++) {
+		same = same && buffer[i] == packet[i];
+	}
+
+	EXPECT(same);
+	EXPECT_EQ(errorCount, 0);
+	EXPECT_EQ(sim.errorCount, 0);
+}
+
+
 void RunCase(void (*testCase)(), const char* name) {
 	const int before = VhalCheck::failCount;
 	testCase();
@@ -507,5 +697,13 @@ int main() {
 	RunCase(TestFifoOutOfMemoryChangesNothing, "TestFifoOutOfMemoryChangesNothing");
 	RunCase(TestPacketSizesOnFullSpeedLimits, "TestPacketSizesOnFullSpeedLimits");
 	RunCase(TestOperationsRefusedUntilSetParameters, "TestOperationsRefusedUntilSetParameters");
+	RunCase(TestDcfgIsHighSpeedWhenRequested, "TestDcfgIsHighSpeedWhenRequested");
+	RunCase(TestEnumerationReportsHighSpeed, "TestEnumerationReportsHighSpeed");
+	RunCase(TestEnumerationReportsFullSpeedWhenTheHostAsksForIt, "TestEnumerationReportsFullSpeedWhenTheHostAsksForIt");
+	RunCase(TestPacketSizesOnHighSpeedLimits, "TestPacketSizesOnHighSpeedLimits");
+	RunCase(TestPacketSizesRefusedAtFullSpeed, "TestPacketSizesRefusedAtFullSpeed");
+	RunCase(TestTwoBulk512InEndpointsFit, "TestTwoBulk512InEndpointsFit");
+	RunCase(TestDefaultFifoLayoutIsUnchanged, "TestDefaultFifoLayoutIsUnchanged");
+	RunCase(TestBulkOut512BytesIsStoredWhole, "TestBulkOut512BytesIsStoredWhole");
 	return VhalCheck::Finish("TestUsbDeviceAdapterP4");
 }
