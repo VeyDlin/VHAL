@@ -31,7 +31,8 @@ namespace DemoVubPsram {
 
 
 	// The vendor bulk channel: 4 KB transmit and receive rings, with IN transfers of 16 packets (1024 bytes at the 64-byte packets of the engine).
-	using VendorChannel = VendorBulkFunction<4096, 4096, 16>;
+	// OUT transfers are 16 packets too, which needs the host to end each write with a short or zero-length packet (the PC link does).
+	using VendorChannel = VendorBulkFunction<4096, 4096, 16, 16>;
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
 	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
@@ -190,6 +191,7 @@ namespace DemoVubPsram {
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
+			.ReceiveRing(Actuator::BulkReceiveRingBytes)
 			.OnReceive<&OnPayload>()
 			.Clock<&MicrosecondClock>();
 	}>;

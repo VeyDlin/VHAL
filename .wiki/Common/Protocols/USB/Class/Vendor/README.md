@@ -46,16 +46,17 @@ The span constructor, `VendorBulkFunction(interfaces, endpoints)`, is the form f
 
 - A packet is 64 bytes: `VendorBulkFunctionBase::PacketSize`.
 - An IN transfer is `PacketsPerTransfer` packets. The default is 8, which is 512 bytes. The template takes the value.
-- An OUT transfer is one packet, 64 bytes, whatever `PacketsPerTransfer` is. Each packet the host sends completes its own transfer, and the endpoint is armed again for the next one. A short packet completes a transfer as well, so a host write of any length reaches `Read()` whole, with or without a zero-length packet after it. See the rule below.
+- An OUT transfer is `OutPacketsPerTransfer` packets of 64 bytes, and the default is one. With the default, each packet the host sends completes its own transfer, and the endpoint is armed again for the next one. A short packet completes a transfer as well, so a host write of any length reaches `Read()` whole, with or without a zero-length packet after it. With more than one packet, the host must end each write with a short packet or a zero-length packet, or the bytes wait in the transfer. See the rule below.
 - One OUT transfer is in flight at a time. Double buffering in the port keeps the bus busy while one buffer is handled.
 - IN uses two stages (`VendorBulkFunctionBase::InStageCount`, which is 2). One stage is in flight while the thread (`Process()`) fills the other, so the interrupt that completes a transfer only starts a stage that is already filled. The stage size is the template's `PacketsPerTransfer` * 64 bytes, so the RAM for IN is twice that: `2 * PacketsPerTransfer * 64` bytes. OUT keeps one 64-byte buffer.
 - How an IN run ends. A count that is not a multiple of 64 ends in a short packet. A whole number of packets ends in a zero-length packet only when nothing waits behind it: the stage behind it is not filled, and the TX ring holds no bytes past the stage. The rule is the same for a stage of any size, a short one or a full one. Then the host's read, which can be larger than one buffer, ends there. When data follows at once, no packet is added and the next buffer starts at the completion. A stage's zero-length packet is decided when the stage starts, so a stage that starts with nothing behind it keeps its zero-length packet, even if more bytes are written before it completes. A zero-length packet sent when it was not needed costs one packet on the bus. A missing one leaves the host waiting.
-- An OUT endpoint with no room for one packet NAKs. The host keeps its data until the application frees room.
-- Why OUT is one packet: an OUT transfer completes only on a short packet or when its buffer is full. A host write that is a whole number of packets, with no zero-length packet after it, therefore stayed in a multi-packet OUT buffer and never reached `Read()`. On the first hardware run (Windows 11, `VendorBulkFunction<512, 512, 4>`) a 64-byte write hung, and the device's looped counter stayed at 64. Windows (usbser.sys and WinUSB) sends no zero-length packet by default, so a one-packet buffer is the one that delivers every write whole. The CDC-ACM data interface uses the same channel and the same rule.
+- An OUT endpoint with no room for one whole OUT transfer NAKs. The host keeps its data until the application frees room.
+- Why OUT defaults to one packet: an OUT transfer completes only on a short packet or when its buffer is full. A host write that is a whole number of packets, with no zero-length packet after it, therefore stayed in a multi-packet OUT buffer and never reached `Read()`. On the first hardware run (Windows 11, `VendorBulkFunction<512, 512, 4>`) a 64-byte write hung, and the device's looped counter stayed at 64. Windows (usbser.sys and WinUSB) sends no zero-length packet by default, so a one-packet buffer is the one that delivers every write whole without the host's help. The CDC-ACM data interface uses the same channel and the same rule.
+- A larger OUT transfer (`OutPacketsPerTransfer` above one) takes the host's writes in fewer transfers, so a host that ends each write with a short packet or a zero-length packet must be used with it. The PC link of the VUB bulk transport does that (see the [PC bulk link](../../../VUB/PC/BulkLink.md)). Its OUT transfer is `OutPacketsPerTransfer * 64` bytes, and `CanAcceptOut` needs that much free in the RX ring.
 
 ## Buffered Mode
 
-`VendorBulkFunction<TxBufferSize, RxBufferSize, PacketsPerTransfer = 8>` keeps two ISR-safe rings. The application writes into the TX ring and reads from the RX ring. The function moves the bytes between the rings and the bus.
+`VendorBulkFunction<TxBufferSize, RxBufferSize, PacketsPerTransfer = 8, OutPacketsPerTransfer = 1>` keeps two ISR-safe rings. The application writes into the TX ring and reads from the RX ring. The function moves the bytes between the rings and the bus.
 
 ```cpp
 VendorBulkFunction<4096, 4096> vendor(AppUsb::Function(0));
@@ -72,8 +73,8 @@ Rules:
 
 - `Write()` does not start a transfer. `Process()` fills the free IN stage and starts a transfer when the IN endpoint is idle. Each IN completion starts the next stage that `Process()` has already filled. Call `device.Process()` from the main loop, so that a short write is sent, and so that the next stage is ready before the host's next token.
 - When no stage is filled at a completion, the interrupt produces the next stage itself. A function that calls `Process()` only once still keeps sending, but it does the fill work in the interrupt.
-- `Read()` frees room in the RX ring. `Process()` arms the OUT endpoint again once one packet fits.
-- `RxBufferSize` must hold one OUT packet (64 bytes). The template checks this with `static_assert`, and `PacketsPerTransfer` must be at least 1.
+- `Read()` frees room in the RX ring. `Process()` arms the OUT endpoint again once one whole OUT transfer fits.
+- `RxBufferSize` must hold one whole OUT transfer (`OutPacketsPerTransfer` * 64 bytes). The template checks this with `static_assert`, and `PacketsPerTransfer` and `OutPacketsPerTransfer` must be at least 1.
 - The rings are cleared on bus reset and on configuration.
 
 ```cpp
@@ -175,8 +176,8 @@ The benchmark firmware (`.demo/STM32G4`) uses this function. Its protocol, endpo
 |------|-------|
 | Packet size | 64 bytes, both directions |
 | IN transfer size | `PacketsPerTransfer` * 64 bytes. Default 512 |
-| OUT transfer size | 64 bytes, one packet |
-| IN stages | 2. IN RAM is `2 * PacketsPerTransfer * 64` bytes, OUT RAM is 64 bytes |
+| OUT transfer size | `OutPacketsPerTransfer` * 64 bytes. Default 64, one packet |
+| IN stages | 2. IN RAM is `2 * PacketsPerTransfer * 64` bytes, OUT RAM is `OutPacketsPerTransfer` * 64 bytes |
 | TX and RX ring sizes | Template parameters. RX holds at least one OUT packet (64 bytes) |
 | Interfaces | 1 |
 | Endpoints | 1 IN and 1 OUT |

@@ -105,7 +105,7 @@ Each call adds one feature. The table gives what it adds, its default, and the R
 | `.Routes(n)` | the route table of a chain with two or more ports: for each address, the port its packets arrive on (see [ports, routes and forwarding](#ports-routes-and-forwarding)) | none | `n` entries, each the address width plus 6 bytes, rounded up |
 | `.RouteIdleMs(ms)` | the idle time of a route; 0 never expires one | 0 | none |
 | `MaxPayload(bytes)` | the largest application payload | required | every packet buffer is sized from it, with the headers and growths of the blocks |
-| `ReceiveRing(bytes)` | the receive ring of a byte-stream link | 256 bytes | the ring's bytes; a packet link has none |
+| `ReceiveRing(bytes)` | the receive ring of a byte-stream link. A `Process` takes at most the ring's free bytes from the link, so the ring bounds the receive rate per `Process` call. The bulk chains use two whole frames (`BulkReceiveRingBytes`) | 256 bytes | the ring's bytes; a packet link has none |
 | `ReceiveQueue(packets)` | the receive queue of a packet link | 4 packets | packets times the link's `MaxPacket`; a byte-stream link has none |
 | `MaxReceive(bytes)` | the largest payload the stack receives; a byte-stream link's receive buffer holds one packet of this size | `MaxPayload` | the receive buffer of a byte-stream link |
 | `SendQueue(packets)` | packets held for the link while it is busy (see [Send and receive](#send-and-receive)) | 0 where a stream link, or a packet link with `Ready()` and no bulk layer, allows it; otherwise 1 | the packets, each as large as the largest packet; none when 0 |

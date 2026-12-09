@@ -60,8 +60,15 @@ void ExpectType(FileSystemType actual, FileSystemType expected, int line) {
 using Fat = FatFileSystem<512, 4, 2, 128, 256, true>;
 
 
+// One read of the medium: the first block and the byte count.
+struct ReadRecord {
+	uint32 firstBlock;
+	std::size_t bytes;
+};
+
+
 // An in-memory medium with a removable card and a write cut for the power-loss tests. A read or write of a removed medium is
-// notExist, as IBlockDevice says.
+// notExist, as IBlockDevice says. Every read is logged, so a test can count the device reads of the data area.
 class TestDisk : public IBlockDevice {
 private:
 	uint32 blockSize;
@@ -72,6 +79,7 @@ private:
 	uint32 writeCount = 0;
 	uint32 cutAfter = 0;
 	bool cut = false;
+	std::vector<ReadRecord> readLog;
 
 
 public:
@@ -99,6 +107,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
+		readLog.push_back({firstBlock, data.size()});
 		std::size_t offset = static_cast<std::size_t>(firstBlock) * blockSize;
 		std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(offset), data.size(), data.begin());
 		return ResultStatus::ok;
@@ -170,6 +179,36 @@ public:
 
 	bool WasCut() const {
 		return cut;
+	}
+
+
+	void ClearReadLog() {
+		readLog.clear();
+	}
+
+
+	// The reads that start at or after firstDataBlock: the file data, since the FAT and the root directory lie before it.
+	uint32 DataReadCount(uint32 firstDataBlock) const {
+		uint32 count = 0;
+		for (const ReadRecord& record : readLog) {
+			if (record.firstBlock >= firstDataBlock) {
+				count++;
+			}
+		}
+
+		return count;
+	}
+
+
+	std::size_t LargestDataRead(uint32 firstDataBlock) const {
+		std::size_t largest = 0;
+		for (const ReadRecord& record : readLog) {
+			if (record.firstBlock >= firstDataBlock && record.bytes > largest) {
+				largest = record.bytes;
+			}
+		}
+
+		return largest;
 	}
 };
 
@@ -536,6 +575,182 @@ void TestBadFormat() {
 	FAT_STATUS(fileSystem.Mount(disk), ResultStatus::notRecognized);
 	FAT_STATUS(fileSystem.Unmount(), ResultStatus::noInit);
 }
+
+
+// Rewires a FAT16 file: logical cluster k of the file holds the bytes content[k * clusterBytes ...] in physical cluster clusters[k],
+// and the chain follows the list. The first physical cluster is the directory entry's first cluster, so the entry stays as built.
+void RelocateFat16(std::vector<uint8>& bytes, const FatTest::Layout& layout, const std::vector<uint32>& clusters, const std::vector<uint8>& content) {
+	uint32 clusterBytes = layout.ClusterBytes();
+	for (std::size_t index = 0; index < clusters.size(); index++) {
+		uint32 cluster = clusters[index];
+		uint32 value = index + 1 == clusters.size() ? 0xFFFFU : clusters[index + 1];
+		for (uint32 copy = 0; copy < layout.fatCount; copy++) {
+			std::size_t base = static_cast<std::size_t>(layout.FatOffset()) + static_cast<std::size_t>(copy) * layout.fatSectors * layout.bytesPerSector;
+			std::size_t offset = base + static_cast<std::size_t>(cluster) * 2;
+			bytes[offset] = static_cast<uint8>(value & 0xFFU);
+			bytes[offset + 1] = static_cast<uint8>(value >> 8);
+		}
+
+		std::size_t from = index * clusterBytes;
+		std::size_t count = std::min<std::size_t>(clusterBytes, content.size() - from);
+		std::size_t at = static_cast<std::size_t>(layout.DataSector(cluster, 0)) * layout.bytesPerSector;
+		std::copy_n(content.begin() + static_cast<std::ptrdiff_t>(from), count, bytes.begin() + static_cast<std::ptrdiff_t>(at));
+	}
+}
+
+
+// Opens path with a fresh handle, seeks to offset and reads out.size() bytes. Returns the count read.
+template<typename Module>
+std::size_t ReadAt(Module& fileSystem, std::string_view path, uint64 offset, std::vector<uint8>& out) {
+	FileHandle handle;
+	FAT_STATUS(fileSystem.Open(path, OpenMode::read, handle), ResultStatus::ok);
+
+	uint64 position = 0;
+	FAT_STATUS(fileSystem.Seek(handle, static_cast<int64>(offset), SeekOrigin::begin, position), ResultStatus::ok);
+	std::size_t count = 0;
+	FAT_STATUS(fileSystem.Read(handle, out, count), ResultStatus::ok);
+	FAT_STATUS(fileSystem.Close(handle), ResultStatus::ok);
+	return count;
+}
+
+
+// Every offset that starts or ends mid-sector, or at a cluster's last byte, against every length of the matrix. The file is
+// content, and each read must return the file's bytes from that offset, clipped at the end of the file.
+template<typename Module>
+void CheckReadMatrix(Module& fileSystem, std::string_view path, const std::vector<uint8>& content, uint32 clusterBytes) {
+	const uint32 offsets[5] = {0, 1, 511, 512, clusterBytes - 1};
+	const std::size_t lengths[6] = {1, 511, 512, 513, 4097, 1048576};
+	for (uint32 offset : offsets) {
+		for (std::size_t length : lengths) {
+			std::vector<uint8> out(length);
+			std::size_t count = ReadAt(fileSystem, path, offset, out);
+			std::size_t expected = std::min<std::size_t>(length, content.size() - offset);
+			FAT_EQ(count, expected);
+			FAT_EQ(std::equal(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(count), content.begin() + offset), 1);
+		}
+	}
+}
+
+
+// FAT16 with 2048-byte clusters: an eight-cluster file is one run on the medium, so a read of all of it in one call is one
+// device read of the data area, and the FAT walk and the root directory are the reads before the data.
+void TestContiguousFileIsOneRead() {
+	std::vector<uint8> content = Pattern(8 * 2048, 3);
+	FatTest::Layout layout{};
+	std::vector<uint8> image = BuildImage(layout, FileSystemType::fat16, 512, 4, 5000, {{"RUN.BIN", "", content, false, false, false, {}}});
+	TestDisk disk(512, image);
+
+	Fat fileSystem;
+	FAT_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+
+	FileHandle handle;
+	FAT_STATUS(fileSystem.Open("/run.bin", OpenMode::read, handle), ResultStatus::ok);
+	disk.ClearReadLog();
+	std::vector<uint8> read(content.size());
+	std::size_t count = 0;
+	FAT_STATUS(fileSystem.Read(handle, read, count), ResultStatus::ok);
+	FAT_EQ(count, content.size());
+	FAT_EQ(std::equal(read.begin(), read.end(), content.begin()), 1);
+	FAT_EQ(disk.DataReadCount(layout.firstDataSector), 1);
+	FAT_EQ(disk.LargestDataRead(layout.firstDataSector), content.size());
+	FAT_STATUS(fileSystem.Close(handle), ResultStatus::ok);
+}
+
+
+// Six 1024-byte clusters in three runs of two: (2, 3), (12, 13) and (22, 23). One device read of the data area per run.
+void TestFragmentedFileIsOneReadPerFragment() {
+	std::vector<uint8> content = Pattern(6 * 1024, 9);
+	FatTest::Layout layout{};
+	std::vector<uint8> image = BuildImage(layout, FileSystemType::fat16, 512, 2, 5000, {{"FRAG.BIN", "", content, false, false, false, {}}});
+	RelocateFat16(image, layout, {2, 3, 12, 13, 22, 23}, content);
+	TestDisk disk(512, image);
+
+	Fat fileSystem;
+	FAT_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+
+	FileHandle handle;
+	FAT_STATUS(fileSystem.Open("/frag.bin", OpenMode::read, handle), ResultStatus::ok);
+	disk.ClearReadLog();
+	std::vector<uint8> read(content.size());
+	std::size_t count = 0;
+	FAT_STATUS(fileSystem.Read(handle, read, count), ResultStatus::ok);
+	FAT_EQ(count, content.size());
+	FAT_EQ(std::equal(read.begin(), read.end(), content.begin()), 1);
+	FAT_EQ(disk.DataReadCount(layout.firstDataSector), 3);
+	FAT_EQ(disk.LargestDataRead(layout.firstDataSector), 2048);
+	FAT_STATUS(fileSystem.Close(handle), ResultStatus::ok);
+}
+
+
+// A contiguous file and the same file with every cluster in its own run, 1 MB plus 5000 bytes, on a FAT16 volume with 2048-byte
+// clusters. Both are read at every offset and length of the matrix, the contiguous one through the writable and the read-only build.
+void TestReadMatrixOnContiguousAndFragmentedFile() {
+	const std::size_t size = 1048576 + 5000;
+	std::vector<uint8> content = Pattern(size, 5);
+	FatTest::Layout layout{};
+	std::vector<uint8> image = BuildImage(layout, FileSystemType::fat16, 512, 4, 5000, {{"BIG.BIN", "", content, false, false, false, {}}});
+
+	{
+		TestDisk disk(512, image);
+		Fat fileSystem;
+		FAT_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+		CheckReadMatrix(fileSystem, "/big.bin", content, 2048);
+	}
+
+	{
+		TestDisk disk(512, image);
+		FatFileSystem<512, 4, 2, 128, 256, false> fileSystem;
+		FAT_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+		CheckReadMatrix(fileSystem, "/big.bin", content, 2048);
+	}
+
+	std::vector<uint32> clusters;
+	for (uint32 index = 0; index < static_cast<uint32>((size + 2047) / 2048); index++) {
+		clusters.push_back(2 + 2 * index);
+	}
+
+	RelocateFat16(image, layout, clusters, content);
+	TestDisk disk(512, image);
+	Fat fileSystem;
+	FAT_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+	CheckReadMatrix(fileSystem, "/big.bin", content, 2048);
+}
+
+
+// A write into a file, a whole-sector write and a write that starts mid-sector, then a read of the whole file: the read returns
+// the written bytes. The sector buffer holds no data between calls, so the read goes to the medium and sees the writes.
+void TestWriteThenReadBack() {
+	std::vector<uint8> content = Pattern(4 * 2048, 11);
+	FatTest::Layout layout{};
+	std::vector<uint8> image = BuildImage(layout, FileSystemType::fat16, 512, 4, 5000, {{"WRITE.BIN", "", content, false, false, false, {}}});
+	TestDisk disk(512, image);
+
+	Fat fileSystem;
+	FAT_STATUS(fileSystem.Mount(disk), ResultStatus::ok);
+
+	std::vector<uint8> first = Pattern(1024, 77);
+	std::vector<uint8> second = Pattern(100, 151);
+	FileHandle handle;
+	FAT_STATUS(fileSystem.Open("/write.bin", OpenMode::read | OpenMode::write, handle), ResultStatus::ok);
+
+	uint64 position = 0;
+	std::size_t written = 0;
+	FAT_STATUS(fileSystem.Seek(handle, 512, SeekOrigin::begin, position), ResultStatus::ok);
+	FAT_STATUS(fileSystem.Write(handle, first, written), ResultStatus::ok);
+	FAT_EQ(written, first.size());
+
+	FAT_STATUS(fileSystem.Seek(handle, 3000, SeekOrigin::begin, position), ResultStatus::ok);
+	FAT_STATUS(fileSystem.Write(handle, second, written), ResultStatus::ok);
+	FAT_EQ(written, second.size());
+	FAT_STATUS(fileSystem.Close(handle), ResultStatus::ok);
+
+	std::copy(first.begin(), first.end(), content.begin() + 512);
+	std::copy(second.begin(), second.end(), content.begin() + 3000);
+	std::vector<uint8> read;
+	ReadWhole(fileSystem, "/write.bin", read);
+	FAT_EQ(read.size(), content.size());
+	FAT_EQ(std::equal(read.begin(), read.end(), content.begin()), 1);
+}
 }
 
 
@@ -551,6 +766,10 @@ int main() {
 	TestSeek();
 	TestRemovedMedium();
 	TestBadFormat();
+	TestContiguousFileIsOneRead();
+	TestFragmentedFileIsOneReadPerFragment();
+	TestReadMatrixOnContiguousAndFragmentedFile();
+	TestWriteThenReadBack();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "%d FAT test(s) failed\n", failureCount);

@@ -13,21 +13,22 @@
 // every IN completion starts the next filled stage, so the application must call Process() from its loop (or a thread) to
 // send data that is not followed by a completion. Process() also fills the second IN stage while the first one is in
 // flight, so the interrupt does not have to read the TX ring at a transfer's end.
-// Read() frees room, and Process() arms the OUT endpoint again once one packet fits. While it does not fit, the endpoint NAKs
-// and the host keeps its data. Each OUT transfer is one packet, so a host write of any length reaches Read() whole, with or
-// without a zero-length packet after it (see BufferedBulkChannel).
+// Read() frees room, and Process() arms the OUT endpoint again once a whole OUT transfer fits. While it does not fit, the endpoint NAKs
+// and the host keeps its data. With the default one-packet OUT transfer, a host write of any length reaches Read() whole, with or
+// without a zero-length packet after it (see BufferedBulkChannel). With more packets per OUT transfer, the host must end each write
+// with a short packet or a zero-length packet, or its bytes wait in the transfer.
 //
 // TxBufferSize and RxBufferSize are the ring sizes in bytes (see BufferedBulkChannel). PacketsPerTransfer is the length of each
-// IN transfer buffer in packets. OUT does not use it.
-template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8>
+// IN transfer buffer in packets. OutPacketsPerTransfer is the length of the OUT transfer buffer in packets.
+template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8, uint8 OutPacketsPerTransfer = 1>
 class VendorBulkFunction : public VendorBulkFunctionBase {
 public:
-	// The IN transfer size. An OUT transfer is one packet, whatever the template says (see BufferedBulkChannel).
-	static constexpr size_t TransferSize = BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer>::TransferSize;
+	// The IN transfer size. An OUT transfer is OutPacketsPerTransfer packets (see BufferedBulkChannel).
+	static constexpr size_t TransferSize = BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, OutPacketsPerTransfer>::TransferSize;
 
 
 private:
-	BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer> channel;
+	BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, OutPacketsPerTransfer> channel;
 
 
 public:

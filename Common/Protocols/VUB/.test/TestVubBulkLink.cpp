@@ -1,6 +1,7 @@
 #include "SimCheck.h"
 #include "LinkKit.h"
 #include "UsbDoubles.h"
+#include <Protocols/VUB/.tool/common/ActuatorCommands.h>
 #include <Protocols/VUB/Blocks.h>
 #include <Protocols/VUB/Builder.h>
 #include <Protocols/VUB/Framing/Cobs.h>
@@ -37,6 +38,12 @@ static_assert(BulkLinkType::traits.reportsState);
 static_assert(!BulkLinkType::traits.framed);
 static_assert(BulkLinkType::traits.duplex == VUB::Duplex::Full);
 static_assert(BulkLinkType::traits.maxPacket == 64);
+
+
+// The receive ring of the bulk chains holds two whole frames. A frame is the bulk payload and its two-byte length prefix, so a Process
+// takes a whole frame while the next one is on its way (ActuatorCommands.h).
+static_assert(Actuator::BulkReceiveRingBytes >= 2 * (Actuator::BulkPayloadBytes + Actuator::BulkLengthPrefixBytes),
+	"the bulk receive ring holds two frames of the bulk payload with their length prefix");
 
 
 struct StateRecord {

@@ -11,33 +11,36 @@
 // below (HasMoreIn() goes to HasQueuedIn()), and its public Write(), Read() and the counts to the ring methods (after its own
 // session check). Each owner answers EndsIdleRunsWithZeroLengthPacket() with true: the host of a ring channel reads until a short packet.
 //
-// TxBufferSize and RxBufferSize are the ring sizes in bytes. RxBufferSize must hold one OUT packet, because an OUT transfer is
-// armed only when a whole packet fits. PacketsPerTransfer is the length of each IN transfer buffer in packets. IN has InStageCount
+// TxBufferSize and RxBufferSize are the ring sizes in bytes. RxBufferSize must hold one whole OUT transfer, because an OUT transfer is
+// armed only when its whole buffer fits. PacketsPerTransfer is the length of each IN transfer buffer in packets. IN has InStageCount
 // such buffers, so the RAM for IN is InStageCount * PacketsPerTransfer * 64 bytes.
 //
-// OUT is one packet per transfer, whatever PacketsPerTransfer is. An OUT transfer completes on a short packet or when its buffer is
-// full, so a buffer of several packets holds a host write that is a whole number of packets and has no zero-length packet after
-// it: the bytes stay in the buffer and never reach Read(). Windows' usbser.sys and WinUSB send no zero-length packet by default, so
-// a one-packet buffer is the one that delivers every write whole (measured: a 64-byte write hung on the four-packet OUT buffer of
-// the vendor raw channel, and its looped counter stayed at 64).
+// OutPacketsPerTransfer is the length of the OUT transfer buffer in packets, and it defaults to one. An OUT transfer completes on a
+// short packet or when its buffer is full, so a buffer of several packets holds a host write that is a whole number of packets and
+// has no zero-length packet after it: the bytes stay in the buffer and never reach Read(). A channel with more than one packet per OUT
+// transfer therefore needs its host to end every write with a short packet or a zero-length packet. A one-packet buffer delivers every
+// write whole, with or without one: Windows' usbser.sys and WinUSB send no zero-length packet by default (measured: a 64-byte write hung
+// on the four-packet OUT buffer of the vendor raw channel, and its looped counter stayed at 64).
 //
 // Each ring call is one critical section, and the copy inside it stays one packet long where the caller can split it: the masked
 // interrupts stay short. Critical sections nest, so the ring calls may also run inside the application's own section.
-template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8>
+template<uint16 TxBufferSize, uint16 RxBufferSize, uint8 PacketsPerTransfer = 8, uint8 OutPacketsPerTransfer = 1>
 class BufferedBulkChannel {
 	static_assert(PacketsPerTransfer > 0, "A transfer buffer holds at least one packet");
-	static_assert(RxBufferSize >= BulkEndpointEngine::PacketSize, "The RX ring must hold one whole OUT packet");
+	static_assert(OutPacketsPerTransfer > 0, "An OUT transfer buffer holds at least one packet");
 
 
 public:
 	static constexpr size_t TransferSize = static_cast<size_t>(PacketsPerTransfer) * BulkEndpointEngine::PacketSize;
+	static constexpr size_t OutTransferSize = static_cast<size_t>(OutPacketsPerTransfer) * BulkEndpointEngine::PacketSize;
+	static_assert(RxBufferSize >= OutTransferSize, "The RX ring must hold one whole OUT transfer");
 
 
 private:
 	RingBuffer<uint8, TxBufferSize, Memory::Inside, RingAccess::locked, RingMarks::transactional> txRing;
 	RingBuffer<uint8, RxBufferSize> rxRing;
 	std::array<std::array<uint8, TransferSize>, BulkEndpointEngine::InStageCount> inBuffers{};
-	std::array<uint8, BulkEndpointEngine::PacketSize> outBuffer{};
+	std::array<uint8, OutTransferSize> outBuffer{};
 
 
 public:
@@ -169,13 +172,13 @@ public:
 	}
 
 
-	// The OUT transfer is one packet, so it is armed when one packet fits in the RX ring.
+	// The OUT transfer is armed when its whole buffer fits in the RX ring, so a transfer that is stored in full always has its room.
 	bool CanAcceptOut() const {
-		return rxRing.GetFreeSpace() >= BulkEndpointEngine::PacketSize;
+		return rxRing.GetFreeSpace() >= OutTransferSize;
 	}
 
 
-	// CanAcceptOut() held, so the room for the whole packet is there. The copy goes in packet-sized ring calls, as in Write().
+	// CanAcceptOut() held, so the room for the whole transfer is there. The copy goes in packet-sized ring calls, as in Write().
 	void StoreOut(std::span<const uint8> data) {
 		for (size_t position = 0; position < data.size(); position += BulkEndpointEngine::PacketSize) {
 			size_t chunk = std::min(static_cast<size_t>(BulkEndpointEngine::PacketSize), data.size() - position);

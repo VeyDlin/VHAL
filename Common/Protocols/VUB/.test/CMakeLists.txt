@@ -158,6 +158,9 @@ set(vubPlainTests
   TestVubFileDownload.cpp
   TestVubFileSystemSource.cpp
   TestVubFileService.cpp
+  TestVubReadAheadSource.cpp
+  TestVubWriteBehindSink.cpp
+  TestVubTransferCommit.cpp
   TestVubDownload.cpp
   TestVubDownloadChain.cpp
   TestVubDownloadReceive.cpp

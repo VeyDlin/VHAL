@@ -97,6 +97,11 @@ The place an upload writes to, or a download's requester writes to.
   other error ends the transfer. The size of a transfer is the peer's claim, so `Write` checks its own bounds and answers `outOfRange` past
   what it can take.
 - `ReadBack(offset, bytes)`: copies stored bytes back, for the CRC check. The default answers `notSupported`.
+- `Commit()`: called once, when every byte of the transfer is written, and before the transfer is reported complete. The receiver calls it
+  once every part is held and the CRC is whole, before it asks with the done flag, so the sender's FINAL (or END) comes after it, and before
+  the whole-transfer CRC is compared. `busy` asks again at the next `Process`, and the done flag waits for it. Any other error ends the
+  transfer with that error, as a `Write` error does, and `Finish` gets it. The default answers `ok`, so a sink that has nothing to flush
+  costs one virtual call per transfer. A sink that stages its writes (`WriteBehindSink`) flushes them here.
 - `Finish(result, size, crc)`: called once, with the result, the size and the CRC-32 when it is known.
 
 ### MemorySource and MemorySink
@@ -107,6 +112,12 @@ The place an upload writes to, or a download's requester writes to.
   `FinalSize()`).
 
 The wiki for `FileSource` and `FileSink` is on the PC pages.
+
+### ReadAheadSource and WriteBehindSink
+
+Two decorators stage the parts of a transfer in a buffer that the caller owns, so the device's storage is read and written in large
+blocks. They are described on their own pages: [ReadAheadSource](ReadAheadSource) wraps an `ISource`, and
+[WriteBehindSink](WriteBehindSink) wraps an `ISink`.
 
 ## Pause, resume, cancel
 
@@ -185,6 +196,8 @@ result (the receiver's sink, which the transfer's receiver gives once).
 | A source read error on an upload (the requester sends its Cancel) | `invalidData` | Cancel, then the responder ends the ticket | `invalidData` |
 | A sink error other than `busy` (a download's sink, say `outOfRange`) | the sink's error | the requester gets the responder's final after its CANCEL | the sink's error |
 | A sink error on an upload's responder | `invalidData` | 3 | `invalidData` |
+| A sink's `Commit` error other than `busy`, on an upload's responder | `invalidData` | 3 | the commit's error |
+| A sink's `Commit` error other than `busy`, on a download's requester | the commit's error | the responder's final after its CANCEL | the commit's error |
 | An upload refused by the handler, or by the START checks | the refusal status | the status final, no part sent | the refusal |
 
 The FINAL codes are those of the table of [Requests Wire](../Layer/Requests#wire). A `busy` sink is not a result: the part is dropped and asked

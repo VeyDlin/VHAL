@@ -514,6 +514,7 @@ public:
 
 	// Peek at multiple elements without removing them
 	// Returns actual number of elements peeked (may be less than requested)
+	// The copy is at most two runs, up to the end of the storage and from its start, so a peek that wraps is two copies.
 	uint16 PeekMultiple(ElementType* outBuffer, uint16 count, uint16 offset = 0) const requires(!isOverwrite) {
 		EnterSection();
 
@@ -528,9 +529,15 @@ public:
 		uint16 available = size - offset;
 		uint16 toPeek = (count < available) ? count : available;
 
-		for (uint16 i = 0; i < toPeek; i++) {
-			outBuffer[i] = storage.Data()[Cursor::Advance(readSlot, static_cast<uint32>(offset) + i, slotCount)];
+		uint16 startSlot = Cursor::Advance(readSlot, offset, slotCount);
+		uint32 firstSegment = static_cast<uint32>(slotCount) - startSlot;
+		if (firstSegment > toPeek) {
+			firstSegment = toPeek;
 		}
+
+		const ElementType* items = storage.Data();
+		CopyElements(&items[startSlot], firstSegment, outBuffer);
+		CopyElements(items, static_cast<uint32>(toPeek) - firstSegment, outBuffer + firstSegment);
 
 		LeaveSection();
 		return toPeek;

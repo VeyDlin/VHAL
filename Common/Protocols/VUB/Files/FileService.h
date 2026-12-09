@@ -2,12 +2,14 @@
 #include <Protocols/VUB/Files/DirectorySource.h>
 #include <Protocols/VUB/Files/FileCommands.h>
 #include <Protocols/VUB/Files/FileSystemSource.h>
+#include <Protocols/VUB/Requests/ReadAheadSource.h>
 #include <Protocols/VUB/Requests/Ticket.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string_view>
 
 
@@ -38,12 +40,20 @@ private:
 	// stays where it is built while its transfer runs, so a source is closed on a volume change, and never destroyed under a transfer.
 	std::optional<ListingSource> listing;
 	std::optional<FileSystemSource> file;
+	// The stage of the get's reads, and the read-ahead source over the file that a get builds over it. The read-ahead source is built with
+	// each get, while no get runs, so a get starts with an empty stage.
+	std::span<uint8> fileStage;
+	std::optional<ReadAheadSource> readAhead;
 	ListTicket activeList;
 	GetTicket activeGet;
 
 
 public:
-	explicit FileService() {
+	// The stage is the buffer that the file's reads are staged in, the caller's to place (for example in DMA-capable memory). An empty stage reads
+	// the file directly.
+	explicit FileService(std::span<uint8> readStage = std::span<uint8>()) :
+		fileStage(readStage)
+	{
 	}
 
 
@@ -61,6 +71,11 @@ public:
 
 		if (file.has_value()) {
 			file->Close();
+		}
+
+		// The stage holds the bytes of the file that is closed, so it is dropped: a read after the change asks the closed file, and fails.
+		if (readAhead.has_value()) {
+			readAhead->Invalidate();
 		}
 
 		fileSystem = fileSystemToServe;
@@ -126,8 +141,14 @@ public:
 			return;
 		}
 
+		ISource* source = &*file;
+		if (!fileStage.empty()) {
+			readAhead.emplace(*file, fileStage);
+			source = &*readAhead;
+		}
+
 		activeGet = ticket;
-		ResultStatus sent = ticket.Send(*file, FileStatus::done);
+		ResultStatus sent = ticket.Send(*source, FileStatus::done);
 		if (sent != ResultStatus::ok) {
 			activeGet = GetTicket{};
 			static_cast<void>(ticket.Finish(MapSendStatus(sent)));

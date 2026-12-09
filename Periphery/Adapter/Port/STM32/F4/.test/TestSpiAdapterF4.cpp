@@ -411,6 +411,51 @@ void TestSixteenBitItemsAtLimitAreAccepted() {
 }
 
 
+// A receive register that never fills is a stuck RXNE. The master's read sends its first 0xFF, then gives up at the timeout, and
+// the adapter is ready for the next read.
+void TestStuckRxneTimesOut() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	adapter.SetTimeout(20);
+	simSpiRxneStuck = true;
+	uint8 buffer[2] = { 0, 0 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+	EXPECT(simSpiWritten == std::vector<uint8>({ 0xFF }));
+
+	simSpiRxneStuck = false;
+	regs.SR = 0;
+	simSpiRxQueue = { 0x41 };
+	uint8 next[1] = { 0 };
+	EXPECT(adapter.ReadArray<uint8>(next, 1) == ResultStatus::ok);
+	EXPECT_EQ(next[0], 0x41);
+}
+
+
+
+// A transmit register that never empties is a stuck TXE. A blocking write and a blocking read both give up at the timeout before
+// they send their first byte.
+void TestStuckTxeTimesOut() {
+	ResetCase();
+	SPIAdapterF4 adapter(&regs);
+	adapter.SetTimeout(20);
+	simSpiTxeStuck = true;
+	uint8 data[3] = { 0x41, 0x42, 0x43 };
+	uint8 buffer[2] = { 0, 0 };
+
+	uint64 begin = System::GetTick();
+	EXPECT(adapter.WriteArray<uint8>(data, 3) == ResultStatus::timeout);
+	EXPECT(System::GetTick() - begin >= 20);
+	EXPECT(simSpiWritten.empty());
+
+	EXPECT(adapter.ReadArray<uint8>(buffer, 2) == ResultStatus::timeout);
+	EXPECT(simSpiWritten.empty());
+}
+
+
+
 // A refused blocking call returns before its chip select is asserted, so the pin keeps its state and is never driven.
 void TestBlockingRefusalLeavesChipSelectUntouched() {
 	ResetCase();
@@ -450,6 +495,8 @@ int main() {
 	TestSixteenBitItemsAboveLimitAreRefused();
 	TestSixteenBitItemsAtLimitAreAccepted();
 	TestBlockingRefusalLeavesChipSelectUntouched();
+	TestStuckRxneTimesOut();
+	TestStuckTxeTimesOut();
 	TestBlockingMasterReadRunsClock();
 	TestSetParametersTwiceChangesTheClock();
 	TestWritePhaseByteIsDroppedBeforeRead();

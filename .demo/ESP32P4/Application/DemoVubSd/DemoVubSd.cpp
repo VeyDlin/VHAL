@@ -9,7 +9,9 @@
 #include <Protocols/VUB/Files/FileService.h>
 #include <Protocols/VUB/Framing/LengthPrefix.h>
 #include <Protocols/VUB/Link/BulkLink.h>
+#include <Protocols/VUB/Requests/ReadAheadSource.h>
 #include <Protocols/VUB/Requests/Transfer.h>
+#include <Protocols/VUB/Requests/WriteBehindSink.h>
 #include <Protocols/VUB/Stack.h>
 #include <Utilities/FileSystem/Fat/FatFileSystem.h>
 #include <esp_mac.h>
@@ -28,10 +30,20 @@ namespace DemoVubSd {
 	constexpr uint8 TransferAskRanges = 3;
 	// The MAC address is 6 bytes (MAC-48). esp_efuse_mac_get_default() writes it.
 	constexpr uint8 MacBytes = 6;
+	// The stages of the transfers' reads and writes, 64 KB each. A transfer's parts are staged in one, so the card is read and written in large
+	// blocks, not one 2 KB part at a time. The layer runs one send and one receive at once: its Transfers(1) gives one entry to the sends, which
+	// the responder counts against that limit (Requests/Responder.h:1545-1557), and one to the receives, a second array of the same size
+	// (Requests/Responder.h:1618-1626). So a read stage serves the one download or file get that runs, and a write stage the one upload.
+	constexpr std::size_t TransferStageBytes = 65536;
+	// The cache line of the P4's internal memory, which a DMA buffer is aligned to: the SDMMC adapter takes a span only when its start and its
+	// length are multiples of it (Periphery/Adapter/Port/ESP32/Common/SDMMCAdapterESP.h:346-351, and the IDF check at sdmmc_host.c:1287-1316).
+	// The P4 reads its internal memory through the L1 cache, so the line is the L1 data cache line of 64 bytes (cache_ll.h:931-939).
+	constexpr std::size_t CacheLineBytes = 64;
 
 
 	// The vendor bulk channel: 4 KB transmit and receive rings, with IN transfers of 16 packets (1024 bytes at the 64-byte packets of the engine).
-	using VendorChannel = VendorBulkFunction<4096, 4096, 16>;
+	// OUT transfers are 16 packets too, which needs the host to end each write with a short or zero-length packet (the PC link does).
+	using VendorChannel = VendorBulkFunction<4096, 4096, 16, 16>;
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
 	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
@@ -52,6 +64,8 @@ namespace DemoVubSd {
 		UploadTicket upload;
 		std::optional<VUB::MemorySource> source;
 		std::optional<VUB::MemorySink> sink;
+		std::optional<VUB::ReadAheadSource> readAhead;
+		std::optional<VUB::WriteBehindSink> writeBehind;
 	};
 
 
@@ -63,6 +77,10 @@ namespace DemoVubSd {
 	// The result of starting the USB device, readable in a debugger.
 	static volatile ResultStatus usbStartStatus = ResultStatus::notReady;
 	static TransferSlots transfers;
+	// The stages, in internal memory and aligned to the cache line, so the SDMMC adapter moves them without a bounce buffer. The read stage is
+	// the file service's too, as its get reads through it.
+	alignas(CacheLineBytes) static std::array<uint8, TransferStageBytes> readStage{};
+	alignas(CacheLineBytes) static std::array<uint8, TransferStageBytes> writeStage{};
 	// The tag of the card's data. It changes with each upload, so a download that resumes after one sees the change.
 	static uint32 dataTag = 0;
 	// Whether each transfer was open at the last pass of the loop, so the loop prints the end of a transfer once.
@@ -72,7 +90,7 @@ namespace DemoVubSd {
 	// upload writes the card, so the next list or get mounts it again.
 	static VolumeFileSystem volume;
 	static bool volumeMounted = false;
-	static FileServiceType fileService;
+	static FileServiceType fileService(readStage);
 
 
 	// The microsecond clock of the stack: the low 32 bits of the ESP timer, which counts from boot. The stack takes wrap-safe differences of it.
@@ -113,8 +131,9 @@ namespace DemoVubSd {
 		}
 
 		transfers.source.emplace(GetStorage(), 0, body.bytes, dataTag);
+		transfers.readAhead.emplace(*transfers.source, readStage);
 		transfers.download = ticket;
-		if (transfers.download.Send(*transfers.source, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
+		if (transfers.download.Send(*transfers.readAhead, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
 			return;
 		}
@@ -209,8 +228,9 @@ namespace DemoVubSd {
 		ReleaseVolume();
 		dataTag++;
 		transfers.sink.emplace(GetStorage(), 0, declared);
+		transfers.writeBehind.emplace(*transfers.sink, writeStage);
 		transfers.upload = ticket;
-		if (transfers.upload.Receive(*transfers.sink, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
+		if (transfers.upload.Receive(*transfers.writeBehind, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
 			return;
 		}
@@ -261,6 +281,7 @@ namespace DemoVubSd {
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
+			.ReceiveRing(Actuator::BulkReceiveRingBytes)
 			.OnReceive<&OnPayload>()
 			.Clock<&MicrosecondClock>();
 	}>;

@@ -1,4 +1,5 @@
 #pragma once
+#include <Utilities/Buffer/CopyBytes.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
@@ -494,7 +495,7 @@ ResultStatus DecodeTailed(std::span<const uint8> bytes, T& value) {
 	}
 
 	if (remaining != 0) {
-		std::memcpy((value.*Tail::data).data(), bytes.data() + view.minSize, remaining);
+		CopyBytes((value.*Tail::data).data(), bytes.data() + view.minSize, remaining);
 	}
 
 	value.*Tail::size = static_cast<typename Tail::SizeType>(remaining);
