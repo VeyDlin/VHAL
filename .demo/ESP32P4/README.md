@@ -180,5 +180,6 @@ were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled ye
         └── Storage/SdStorage.h / .cpp   ← the card, its power and its byte view
 ```
 
-The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then yields with `vTaskDelay(1)`. At
-`CONFIG_FREERTOS_HZ=1000` that is 1 ms, so the idle task runs and the task watchdog is fed.
+The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then sleeps with `System::DelayMs(1)`.
+The BSP routes that call to `OS::RTOS::Sleep()` (`VHAL_RTOS_FREERTOS` in `BSP/VHALConfig.h`), so the idle task runs and the task
+watchdog is fed.

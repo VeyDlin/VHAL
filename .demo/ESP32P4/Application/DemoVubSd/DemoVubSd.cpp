@@ -17,8 +17,6 @@
 #include <esp_mac.h>
 #include <esp_random.h>
 #include <esp_timer.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 #include <array>
 #include <cstdio>
 #include <optional>
@@ -314,9 +312,10 @@ namespace DemoVubSd {
 			usbDevice.Process();
 			bulkStack.Process();
 			ReportTransferEnds();
-			// vTaskDelay(1) yields each pass. It is 1 ms at CONFIG_FREERTOS_HZ=1000 (sdkconfig.defaults), so the idle task runs and the task
-			// watchdog is fed. This version polls at that rate; an interrupt-driven wait is a later change.
-			vTaskDelay(1);
+			// The task sleeps 1 ms each pass through System::DelayMs(), which the BSP routes to OS::RTOS::Sleep() (VHAL_RTOS_FREERTOS in
+			// BSP/VHALConfig.h), so the idle task runs and the task watchdog is fed. This version polls at that rate; an interrupt-driven wait
+			// is a later change.
+			System::DelayMs(1);
 		}
 	}
 }
