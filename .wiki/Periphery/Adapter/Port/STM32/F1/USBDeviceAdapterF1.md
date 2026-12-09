@@ -64,7 +64,7 @@ The 512 bytes are read and written as 16-bit halfwords, but the CPU sees each ha
 
 `SetHighestEndpointNumber()` sets the size of the buffer table, as on the G4 port. The table is 8 bytes for each endpoint number it covers. It returns `busy` while connected or while an endpoint other than 0 is open, and `invalidParameter` for a number above 7.
 
-`SetParameters()` stores the parameters and calls `Initialization()`:
+`SetParameters()` returns `notSupported` for `highSpeed`, before it stores or applies anything. The F1 fsdev has no high-speed PHY, so the port is full speed only. Otherwise it stores the parameters and calls `Initialization()`:
 
 1. Check the USB clock. `notReady` if off.
 2. Check the bxCAN clock. `busy` if on, because the packet memory is shared with the CAN mailboxes and both cannot run in the same 512 bytes. The port refuses and changes nothing.

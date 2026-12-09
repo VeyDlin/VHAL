@@ -63,7 +63,7 @@ Notes:
 
 `SetHighestEndpointNumber()` sets the size of the buffer table. The device core calls it in `Start()`, before `SetParameters()`, with the highest endpoint number its configuration descriptor names. The table takes that number at the next `SetParameters()`, which places endpoint 0 above it, so a later call does not move the buffers already placed. It returns `busy` while connected or while an endpoint other than 0 is open, and `invalidParameter` for a number above 7. Without the call the table covers all eight numbers (64 bytes). The table is 8 bytes for each number it covers, so a table of numbers 0 to 2 is 24 bytes.
 
-`SetParameters()` stores the parameters and calls `Initialization()`:
+`SetParameters()` returns `notSupported` for `highSpeed`, before it stores or applies anything. The G4 fsdev has no high-speed PHY, so the port is full speed only (see "Not Supported on the G4 Port"). Otherwise it stores the parameters and calls `Initialization()`:
 
 1. Check the USB clock. `notReady` if off.
 2. Check `endpointCount`. `invalidParameter` if 0 or above 8.
@@ -206,7 +206,7 @@ An isochronous endpoint and the other direction of its number share one register
 
 ## Not Supported on the G4 Port
 
-- High speed. The G4 fsdev is full speed only.
+- High speed. The G4 fsdev is full speed only, so `SetParameters()` returns `notSupported` for `highSpeed`, before it stores anything.
 - VBUS sensing. The G4 fsdev has no VBUS detector, so the adapter has no option for it. A GPIO detector can be added later through the BSP.
 - Link power management and battery charging detection.
 
