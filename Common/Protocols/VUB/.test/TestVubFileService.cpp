@@ -336,6 +336,27 @@ void TestGetMatchesFileBytes() {
 }
 
 
+// The same file through a service that stages its reads in a buffer of 256 bytes, which the 1234 bytes cross several times: the bytes are the
+// file's, as without the stage.
+void TestGetThroughStageMatchesFileBytes() {
+	FatTest::Fixture fixture = MakeFixture();
+	Fat fat;
+	SIM_EXPECT(fat.Mount(fixture.disk) == ResultStatus::ok);
+	std::array<uint8, 256> stage{};
+	FileTestService service(stage);
+	service.SetFileSystem(&fat);
+	FileRig rig(service, 33);
+	FileMemory memory;
+	MemorySink sink(memory, 0, 8192);
+	SIM_EXPECT(rig.SendGet("/BIG.BIN", sink));
+	SIM_EXPECT(rig.RunUntilFinals(1));
+	SIM_EXPECT(fileFinals[0].result == ResultStatus::ok);
+	SIM_EXPECT(fileFinals[0].status == FileStatus::done);
+	SIM_EXPECT(sink.FinalSize() == 1234u);
+	SIM_EXPECT(MemoryBytes(memory, 1234) == FilePattern(1234));
+}
+
+
 // A get of a missing file is notFound, and no transfer starts.
 void TestGetMissingFileIsNotFound() {
 	FatTest::Fixture fixture = MakeFixture();
@@ -448,6 +469,7 @@ int main() {
 	TestListRootOfVolume();
 	TestListSubdirectory();
 	TestGetMatchesFileBytes();
+	TestGetThroughStageMatchesFileBytes();
 	TestGetMissingFileIsNotFound();
 	TestGetDirectoryIsIsDirectory();
 	TestListFileIsNotDirectory();
