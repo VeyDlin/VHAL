@@ -1,6 +1,7 @@
 #include <Utilities/Checksum/CRC/Crc.h>
 #include <Utilities/Checksum/CRC/Engine/CrcBitwise.h>
 #include <Utilities/Checksum/CRC/Engine/CrcNibble.h>
+#include <Utilities/Checksum/CRC/Engine/CrcSlicing.h>
 #include <Utilities/Checksum/CRC/Engine/CrcTable.h>
 #include <Utilities/Checksum/CRC/Preset/Crc4Itu.h>
 #include <Utilities/Checksum/CRC/Preset/Crc5Epc.h>
@@ -69,6 +70,7 @@ namespace {
 using Checksum::CrcBitwise;
 using Checksum::CrcNibble;
 using Checksum::CrcParameters;
+using Checksum::CrcSlicing;
 using Checksum::CrcTable;
 
 
@@ -202,6 +204,7 @@ void CheckPreset(const char* presetName) {
 	CheckEngine<Preset, CrcBitwise>(presetName, "CrcBitwise");
 	CheckEngine<Preset, CrcNibble>(presetName, "CrcNibble");
 	CheckEngine<Preset, CrcTable>(presetName, "CrcTable");
+	CheckEngine<Preset, CrcSlicing>(presetName, "CrcSlicing");
 }
 
 
