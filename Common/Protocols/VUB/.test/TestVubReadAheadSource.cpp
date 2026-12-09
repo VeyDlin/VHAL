@@ -149,33 +149,35 @@ void TestBusyIsForwardedThenSucceeds() {
 
 // An error of the inner source is returned as it is, and it invalidates the stage: a read inside the old range asks the inner source again.
 void TestErrorInvalidatesStage() {
-	CountingSource source(ReadAheadStageBytes);
+	CountingSource source(2U * ReadAheadStageBytes);
 	std::array<uint8, ReadAheadStageBytes> stage{};
 	ReadAheadSource readAhead(source, stage);
 	std::array<uint8, PartBytes> part{};
 	SIM_EXPECT(readAhead.Read(0, part) == ResultStatus::ok);
 	SIM_EXPECT(source.readLengths.size() == 1U);
+	// The read at 0 is a hit, so the failing read is a miss, past the staged range: its refill fails and the old range is gone.
 	source.failNext = ResultStatus::readError;
-	SIM_EXPECT(readAhead.Read(0, part) == ResultStatus::readError);
+	SIM_EXPECT(readAhead.Read(ReadAheadStageBytes, part) == ResultStatus::readError);
+	SIM_EXPECT(source.readLengths.size() == 2U);
 	SIM_EXPECT(readAhead.Read(0, part) == ResultStatus::ok);
 	SIM_EXPECT(SameAsPattern(part, 0));
 	SIM_EXPECT(source.readLengths.size() == 3U);
 }
 
 
-// Random reads refill the stage at their own offset, so a read far from the last one is a miss.
+// Random reads refill the stage at their own offset, so a read outside the staged range is a miss, wherever the stage was last filled.
 void TestRandomAccessRefills() {
 	CountingSource source(4U * ReadAheadStageBytes);
 	std::array<uint8, ReadAheadStageBytes> stage{};
 	ReadAheadSource readAhead(source, stage);
 	std::array<uint8, PartBytes> part{};
 	SIM_EXPECT(readAhead.Read(0, part) == ResultStatus::ok);
-	SIM_EXPECT(readAhead.Read(40000U, part) == ResultStatus::ok);
-	SIM_EXPECT(SameAsPattern(part, 40000U));
+	SIM_EXPECT(readAhead.Read(100000U, part) == ResultStatus::ok);
+	SIM_EXPECT(SameAsPattern(part, 100000U));
 	SIM_EXPECT(readAhead.Read(2048U, part) == ResultStatus::ok);
 	SIM_EXPECT(SameAsPattern(part, 2048U));
 	SIM_EXPECT(source.readOffsets.size() == 3U);
-	SIM_EXPECT(source.readOffsets[1] == 40000U);
+	SIM_EXPECT(source.readOffsets[1] == 100000U);
 	SIM_EXPECT(source.readOffsets[2] == 2048U);
 }
 
