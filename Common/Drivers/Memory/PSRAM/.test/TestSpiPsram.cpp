@@ -906,6 +906,12 @@ public:
 	}
 
 
+	// The window's chip select goes through the same counted path as Continuous, so the section check covers the window too.
+	void WindowSelect(bool enable) {
+		Continuous(enable);
+	}
+
+
 	template<typename DataType>
 	ResultStatus WriteArray(const DataType* buffer, uint32 size) {
 		return chip.WriteArray(buffer, size);

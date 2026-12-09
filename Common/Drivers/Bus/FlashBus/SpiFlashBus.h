@@ -6,6 +6,7 @@
 #include <concepts>
 #include <cstddef>
 #include <span>
+#include <Utilities/Buffer/CopyBytes.h>
 
 
 // An adapter that can set its clock: ClockHz reports the clock it runs at (zero when unknown), and SetClock sets the fastest clock at
@@ -15,6 +16,17 @@ concept SpiClockAdapter = requires(Adapter& spi, uint32 hz) {
 	{ spi.ClockHz() } -> std::convertible_to<uint32>;
 	{ spi.SetClock(hz).IsOk() } -> std::convertible_to<bool>;
 	{ spi.SetClock(hz).Value() } -> std::convertible_to<uint32>;
+};
+
+
+// An adapter that can run a chip-select window as one full-duplex transfer: ArmWriteRead starts the transfer's DMA before chip select
+// falls, WriteReadArray runs it inside the window, and DisarmWriteRead ends it after chip select rises.
+template<typename Adapter>
+concept WindowDmaAdapter = requires(Adapter& spi, uint8* transmit, uint8* receive, uint32 size) {
+	{ spi.ArmWriteRead(transmit, receive, size) } -> std::convertible_to<ResultStatus>;
+	{ spi.WriteReadArray(transmit, receive, size) } -> std::convertible_to<ResultStatus>;
+	{ spi.DisarmWriteRead() } -> std::convertible_to<ResultStatus>;
+	spi.WindowSelect(true);
 };
 
 
@@ -38,11 +50,22 @@ private:
 	static constexpr uint32 chipCount = 1;
 	static constexpr std::size_t maxHeaderBytes = 40;   // Opcode, 4 address bytes, 4 mode bytes, and up to 31 dummy bytes.
 
+	// The scratch of a full-duplex window: the header and the 0xFF clocks it sends, and the bytes it receives. A window whose header and
+	// data do not fit here goes out as the separate header and data transfers.
+	static constexpr std::size_t windowScratchBytes = 64;
+
 	Adapter& adapter;
+	bool fullDuplexWindow = false;
+	std::array<uint8, windowScratchBytes> windowTransmit{};
+	std::array<uint8, windowScratchBytes> windowReceive{};
+	std::size_t windowHeaderWritten = 0;
 
 
 public:
-	explicit SpiFlashBus(Adapter& spi) : adapter(spi) {
+	// With fullDuplex set, and an adapter that has the window calls, a read that fits the scratch is one full-duplex window. Without it the
+	// bus keeps the separate header and data transfers, so a bus shared with a device that needs them (the NOR flash) is unchanged.
+	explicit SpiFlashBus(Adapter& spi, bool fullDuplex = false) : adapter(spi), fullDuplexWindow(fullDuplex) {
+		windowTransmit.fill(0xFF);
 	}
 
 
@@ -88,6 +111,12 @@ public:
 			return status;
 		}
 
+		if constexpr (WindowDmaAdapter<Adapter>) {
+			if (fullDuplexWindow && WindowFits(transaction, data.size())) {
+				return ReadWindow(transaction, data);
+			}
+		}
+
 		return WithClock(transaction, [this, &transaction, &data]() -> ResultStatus {
 			// Not value-initialized: BuildHeader writes the first count bytes, and only those are sent.
 			std::array<uint8, maxHeaderBytes> header;
@@ -124,6 +153,80 @@ private:
 			adapter.Continuous(false);
 			return windowStatus;
 		});
+	}
+
+
+	// Whether the header and the data of a read fit the window scratch: the opcode, the address, the mode bytes and the dummy bytes, then the data.
+	static bool WindowFits(const FlashTransaction& transaction, std::size_t dataBytes) {
+		return WindowHeaderBytes(transaction) + dataBytes <= windowScratchBytes;
+	}
+
+
+	// Writes the header of the transaction into the transmit scratch. The 0xFF clocks after it are set once, in the constructor, so only
+	// the header bytes are written here, and the bytes that a longer earlier header covered are set back to 0xFF. Returns the header's
+	// byte count. It runs before the window is armed, so it is outside chip select.
+	uint32 BuildWindowTransmit(const FlashTransaction& transaction) {
+		// Not value-initialized: BuildHeader writes the first count bytes, and only those are read.
+		std::array<uint8, maxHeaderBytes> header;
+		uint32 count = BuildHeader(transaction, header);
+		CopyBytes(windowTransmit.data(), header.data(), count);
+		FillClocks(windowTransmit.data(), count, windowHeaderWritten);
+		windowHeaderWritten = count;
+		return count;
+	}
+
+
+	// Sets the bytes from first up to last to 0xFF, the clocks of the window. A loop of its own, which GCC keeps out of a memset call on the
+	// window path (the same attribute as CopyBytes).
+#if defined(__GNUC__) && !defined(__clang__)
+	[[gnu::noinline, gnu::optimize("no-tree-loop-distribute-patterns")]]
+#else
+	[[gnu::noinline]]
+#endif
+	static void FillClocks(uint8* bytes, std::size_t first, std::size_t last) {
+		for (std::size_t index = first; index < last; index++) {
+			bytes[index] = 0xFF;
+		}
+	}
+
+
+	// One chip-select window as one full-duplex transfer. The adapter is armed before chip select falls, so the stream start is not inside the
+	// window. The window's WriteReadArray moves the header and the 0xFF clocks, and the data is copied out after the header. The disarm follows
+	// the release of chip select. The status of the first failed step is returned, and chip select is released in every case after it rose.
+	ResultStatus ReadWindow(const FlashTransaction& transaction, std::span<uint8> data) {
+		std::size_t headerBytes = WindowHeaderBytes(transaction);
+		return WithClock(transaction, [this, &transaction, &data, headerBytes]() -> ResultStatus {
+			std::size_t windowBytes = headerBytes + data.size();
+			BuildWindowTransmit(transaction);
+			uint32 bytes = static_cast<uint32>(windowBytes);
+			ResultStatus status = adapter.ArmWriteRead(windowTransmit.data(), windowReceive.data(), bytes);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			adapter.WindowSelect(true);
+			status = adapter.WriteReadArray(windowTransmit.data(), windowReceive.data(), bytes);
+			adapter.WindowSelect(false);
+
+			ResultStatus disarmStatus = adapter.DisarmWriteRead();
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			if (disarmStatus != ResultStatus::ok) {
+				return disarmStatus;
+			}
+
+			CopyBytes(data.data(), windowReceive.data() + headerBytes, data.size());
+
+			return ResultStatus::ok;
+		});
+	}
+
+
+	static std::size_t WindowHeaderBytes(const FlashTransaction& transaction) {
+		return 1u + static_cast<std::size_t>(transaction.addressBytes) + static_cast<std::size_t>(transaction.alternateBytes) +
+			static_cast<std::size_t>(transaction.dummyCycles) / 8u;
 	}
 
 

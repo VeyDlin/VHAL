@@ -62,6 +62,12 @@ struct WindowSpi : FakeSpiAdapter {
 	}
 
 
+	// The window's chip select is the same call the fake logs for Continuous, so the order checks see one select and one release.
+	void WindowSelect(bool enable) {
+		Continuous(enable);
+	}
+
+
 	ResultStatus WriteReadArray(uint8* transmit, uint8* receive, uint32 size) {
 		calls.push_back("window");
 		transmitted.assign(transmit, transmit + size);
