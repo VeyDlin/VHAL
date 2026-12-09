@@ -57,7 +57,7 @@ The span constructor, `VendorBulkFunction(interfaces, endpoints)`, is the form f
 
 ## Buffered Mode
 
-`VendorBulkFunction<TxBufferSize, RxBufferSize, PacketsPerTransfer = 8, OutPacketsPerTransfer = 1>` keeps two ISR-safe rings. The application writes into the TX ring and reads from the RX ring. The function moves the bytes between the rings and the bus.
+`VendorBulkFunction<TxBufferSize, RxBufferSize, PacketsPerTransfer = 8, OutPacketsPerTransfer = 1, RingCopyBytes = 64>` keeps two ISR-safe rings. The application writes into the TX ring and reads from the RX ring. The function moves the bytes between the rings and the bus. `RingCopyBytes` is the copy size of one ring call, and so the length of one critical section: 64 bytes (a full-speed packet) by default. A high-speed device may set it to 512 or to its stage size, for fewer, longer sections (see [Copy Chunks](../Common/README.md#copy-chunks)).
 
 ```cpp
 VendorBulkFunction<4096, 4096> vendor(AppUsb::Function(0));
