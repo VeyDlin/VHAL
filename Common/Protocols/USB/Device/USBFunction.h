@@ -35,6 +35,12 @@ public:
 
 	virtual ResultStatus RemoteWakeup() = 0;
 
+	// The speed the device enumerated at, from the last bus reset. A function reads it when it opens its endpoints, because the
+	// packet sizes depend on it (USB 2.0 section 5.8.3). The default is Full, the speed of a context that has no high-speed port.
+	virtual USBSpeed Speed() const {
+		return USBSpeed::Full;
+	}
+
 	// Answers to the control request that OnControlRequest() is handling. Valid only while OnControlRequest() runs; at any
 	// other time they return notReady.
 	//

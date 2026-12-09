@@ -107,6 +107,9 @@ public:
 		// interrupt context at the start of the frame, before the transfer completions of that frame's interrupt (see "Isochronous
 		// endpoints" below for how an isochronous function is paced).
 		bool startOfFrameEvents = false;
+		// Lets the port enumerate at high speed when the host can (USB 2.0 section 9.2.6.6). Off by default, so the port runs at full
+		// speed. A port without a high-speed PHY returns notSupported from SetParameters() when it is set.
+		bool highSpeed = false;
 	};
 
 
@@ -234,6 +237,13 @@ public:
 
 	const Parameters& GetParameters() const {
 		return parameters;
+	}
+
+
+	// The fastest speed the port may enumerate at: High when the parameters set highSpeed, which only a port with a high-speed PHY
+	// accepts, and Full otherwise. The speed of the current connection comes with onBusReset.
+	USBSpeed MaxSpeed() const {
+		return parameters.highSpeed ? USBSpeed::High : USBSpeed::Full;
 	}
 
 
