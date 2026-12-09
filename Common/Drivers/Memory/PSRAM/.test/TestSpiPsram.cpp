@@ -656,6 +656,44 @@ void TestReadWriteAcrossPage() {
 }
 
 
+// The time of a window outside its bits comes out of the bound. At 48 MHz and 3 us, 940 ns of overhead leaves 2060 ns of bits, which is
+// 12 bytes (floor of 12.36), so the windows carry 12 bytes and a 100-byte transfer still reads back exactly.
+void TestWindowOverheadShrinksWindow() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(48'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram::Config config = Config(48'000'000, 3);
+	config.windowOverheadNs = 940;
+	SpiPsram psram(bus, config);
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	std::vector<uint8> pattern = Pattern(100);
+	PSRAM_EQ(psram.Write(0x100, pattern), ResultStatus::ok);
+	std::vector<uint8> read(100, 0);
+	PSRAM_EQ(psram.Read(0x100, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// An overhead at or above tCEM leaves no bits in a window, so Init refuses the configuration before a byte is sent.
+void TestWindowOverheadAboveCeRefused() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(48'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram::Config config = Config(48'000'000, 3);
+	config.windowOverheadNs = 3000;
+	SpiPsram psram(bus, config);
+	PSRAM_EQ(psram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
 // A 1000-byte write and read stay inside the page and the 24-byte window: 50 write windows and 53 read windows at 25 MHz and 8 us.
 void TestLongTransfer() {
 	VhalSim::SetMs(0);
@@ -907,8 +945,11 @@ public:
 
 
 	// The window's chip select goes through the same counted path as Continuous, so the section check covers the window too.
-	void WindowSelect(bool enable) {
-		Continuous(enable);
+	ResultStatus WriteReadWindow(uint8* transmit, uint8* receive, uint32 size) {
+		Continuous(true);
+		ResultStatus status = WriteReadArray(transmit, receive, size);
+		Continuous(false);
+		return status;
 	}
 
 
@@ -1070,6 +1111,8 @@ int main() {
 	TestInitNoPart();
 	TestReadWriteAcrossPage();
 	TestLongTransfer();
+	TestWindowOverheadShrinksWindow();
+	TestWindowOverheadAboveCeRefused();
 	TestTopOfPart();
 	TestRanges();
 	TestIdentify();
