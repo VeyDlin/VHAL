@@ -1,6 +1,7 @@
 #pragma once
 #include "Chains.h"
 #include "EchoCheck.h"
+#include "FileCheck.h"
 #include "Pacing.h"
 #include "RequestCheck.h"
 #include "TransferCheck.h"
@@ -37,6 +38,10 @@ namespace VubBoard {
 		bool requests = false;
 		TransferMode transfer = TransferMode::none;
 		std::uint64_t transferBytes = 0;
+		// The file operation (--list, --get or --upload-file), its path on the device or the local file, and the local file of a get (--out).
+		FileMode fileMode = FileMode::none;
+		std::string filePath;
+		std::string outPath;
 	};
 
 
@@ -158,6 +163,18 @@ namespace VubBoard {
 		const std::chrono::microseconds sinceEpoch = std::chrono::duration_cast<std::chrono::microseconds>(
 			std::chrono::system_clock::now().time_since_epoch());
 		stack.Requests().SetSession(static_cast<uint16>(sinceEpoch.count()));
+		if (options.fileMode == FileMode::list) {
+			return FileCheck::RunList(stack, link, options.link.c_str(), options.filePath, options.loss, options.timeoutSeconds);
+		}
+
+		if (options.fileMode == FileMode::get) {
+			return FileCheck::RunGet(stack, link, options.link.c_str(), options.filePath, options.outPath, options.loss, options.timeoutSeconds);
+		}
+
+		if (options.fileMode == FileMode::uploadFile) {
+			return FileCheck::RunFileUpload(stack, link, options.link.c_str(), options.filePath, options.loss, options.timeoutSeconds);
+		}
+
 		return RunTransfer(stack, link, options.link.c_str(), options.transfer, options.transferBytes, options.loss, options.timeoutSeconds);
 	}
 }

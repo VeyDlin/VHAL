@@ -56,6 +56,8 @@ namespace VubBoard {
 		std::fprintf(stderr,
 			"usage: vubcheck --link uart|cdc|bulk|hid [--port COMn] [--count N] [--seed N] [--loss K] [--inflight N] [--timeout S] [--requests]\n"
 			"       vubcheck --link uart|cdc [--port COMn] [--loss K] [--timeout S] --download N | --upload N\n"
+			"       vubcheck --link bulk --target p4 [--timeout S] --list PATH | --get PATH --out FILE\n"
+			"       vubcheck --link bulk --target p4|f411 [--timeout S] --upload-file FILE\n"
 			"  Every number is decimal digits only: no sign, no space, no other text.\n"
 			"  --link     the link of the board: uart (USART1 on COM3, COBS and CRC-16/MODBUS), cdc (the USB serial port, COBS),\n"
 			"             bulk (the vendor bulk interface, by its interface GUID, LengthPrefix<2>), hid (the vendor HID interface, by\n"
@@ -81,7 +83,15 @@ namespace VubBoard {
 			"             --requests, and only uart, cdc and bulk\n"
 			"             --download and --upload are one transfer each, and print the bytes, the time, the rate and the result\n"
 			"  --target      the demo of the bulk link: g431 (DemoVub, the default), f411 (DemoVubPsram) or p4 (DemoVubSd).\n"
-			"             Only with --link bulk\n");
+			"             Only with --link bulk\n"
+			"  --list PATH   lists the directory PATH of the P4 demo's volume (the microSD card): one line per entry, the kind (d for a\n"
+			"             directory, - for a file), the size, the time and the name, and a tilde after a name the device cut. Only the P4 demo\n"
+			"  --get PATH --out FILE  gets the file PATH of the volume into FILE. When FILE holds the start of the file, the get resumes from\n"
+			"             its size. Only the P4 demo\n"
+			"  --upload-file FILE  uploads the bytes of the local file FILE to the device (DemoVubPsram or DemoVubSd), as --upload sends the\n"
+			"             pattern. Only the F411 and P4 demos\n"
+			"             --list, --get and --upload-file are one run each, on --link bulk only, with no --loss, --requests, --download or\n"
+			"             --upload. Each prints one summary line, and a get prints the bytes it moved and the bytes it resumed from\n");
 	}
 
 
@@ -118,6 +128,17 @@ namespace VubBoard {
 				}
 			} else if (argument == "--target" && hasValue) {
 				options.target = argv[++index];
+			} else if (argument == "--list" && hasValue && options.fileMode == FileMode::none) {
+				options.fileMode = FileMode::list;
+				options.filePath = argv[++index];
+			} else if (argument == "--get" && hasValue && options.fileMode == FileMode::none) {
+				options.fileMode = FileMode::get;
+				options.filePath = argv[++index];
+			} else if (argument == "--upload-file" && hasValue && options.fileMode == FileMode::none) {
+				options.fileMode = FileMode::uploadFile;
+				options.filePath = argv[++index];
+			} else if (argument == "--out" && hasValue) {
+				options.outPath = argv[++index];
 			} else if (argument == "--requests") {
 				options.requests = true;
 			} else if ((argument == "--download" || argument == "--upload") && hasValue && options.transfer == TransferMode::none) {
@@ -138,6 +159,30 @@ namespace VubBoard {
 		// A transfer is a requests-mode run of its own: it is not the requests check, and only uart, cdc and bulk have the transfers on the board.
 		if (options.transfer != TransferMode::none && (options.requests || options.link == "hid")) {
 			return false;
+		}
+
+		// A file operation is a run of its own: it is not the requests check, a transfer or a loss run, and it runs on the bulk link only.
+		if (options.fileMode != FileMode::none) {
+			if (options.requests || options.transfer != TransferMode::none || options.link != "bulk" || options.loss > 0) {
+				return false;
+			}
+
+			if (options.filePath.empty() || options.filePath.size() > VUB::FilePathBytes) {
+				return false;
+			}
+
+			// Only the P4 demo serves the file commands (list and get). The F411 demo takes uploads, as it takes --upload.
+			const bool uploadTarget = options.target == "p4" || options.target == "f411";
+			const bool listTarget = options.target == "p4";
+			if (options.fileMode == FileMode::uploadFile ? !uploadTarget : !listTarget) {
+				return false;
+			}
+
+			// Only a get takes --out: the local file it writes.
+			const bool isGet = options.fileMode == FileMode::get;
+			if ((isGet && options.outPath.empty()) || (!isGet && !options.outPath.empty())) {
+				return false;
+			}
 		}
 
 		// The target picks the demo the bulk link talks to. Only the bulk link has more than one.
@@ -246,7 +291,7 @@ int main(int argc, char** argv) {
 		BulkLinkType link(bulk);
 		// A transfer runs over the requests layer, with no delivery layer below it. The P4 demo runs the same chain as the F411 demo: the same
 		// part size and length prefix.
-		if (options.transfer != TransferMode::none) {
+		if (options.transfer != TransferMode::none || options.fileMode != FileMode::none) {
 			BulkRequestsChain stack(link);
 			return RunBulkTransfer(stack, link, options);
 		}
