@@ -13,8 +13,10 @@ struct USBDwc2P4Limits {
 	// Words of dedicated FIFO RAM: GHWCFG3.dfifodepth = 896, read on the chip. GDFIFOCFG.epinfobaseaddr = 896 agrees, and the 128
 	// words above it hold the endpoint information (GDFIFOCFG.gdfifocfg = 1024).
 	static constexpr uint16 FifoWords = 896;
-	// Words of the shared receive FIFO, set at initialization. This value is the adapter's choice, not a register reading: 256 words
-	// (1 KB) hold two 512-byte packets with their status words, so the layout is the same when high speed comes. One 512-byte packet
-	// needs 512 / 4 + 2 = 130 words at least (IDF components/hal/usb_dwc_hal.c:243, the two status words).
+	// Words of the shared receive FIFO, set at initialization. This value is the adapter's choice, not a register reading, and it is the
+	// same at both speeds, so the full-speed layout does not move. One 512-byte packet needs 512 / 4 + 2 = 130 words at least (IDF
+	// components/hal/usb_dwc_hal.c:243, "Two lines are reserved for status quadlets"), and 256 words hold one of them with room to spare. Two
+	// 512-byte packets with their status words need 258 words, so the second one waits in the endpoint until the first is popped. The core
+	// NAKs a packet that does not fit (TRM 44.4.6.2, the device OUT transaction), so it is sent again and no data is lost.
 	static constexpr uint16 RxFifoWords = 256;
 };

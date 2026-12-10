@@ -226,6 +226,16 @@ public:
 	}
 
 
+	// This port has no high-speed PHY, so highSpeed is refused with notSupported. The check runs before the base stores or applies anything.
+	virtual ResultStatus SetParameters(Parameters val) override {
+		if (val.highSpeed) {
+			return ResultStatus::notSupported;
+		}
+
+		return USBDeviceAdapter::SetParameters(val);
+	}
+
+
 	// Sets the highest endpoint number the buffer table covers, eight bytes for each number from 0 up, so the endpoints above it take no table
 	// space. The table is sized by the next SetParameters(), which places endpoint 0 above it, so the call does not move buffers already placed.
 	// busy while connected, or while an endpoint other than 0 is open, and invalidParameter for a number the hardware does not have. The device core

@@ -290,6 +290,80 @@ constexpr uint8 USBFinalizeConfiguration(std::array<uint8, Size>& bytes) {
 }
 
 
+// The bInterval of an interrupt endpoint at high speed (USB 2.0 section 9.6.6, Table 9-13). The field is an exponent: the endpoint is
+// polled every 2^(bInterval-1) microframes, and the full-speed bInterval counts frames of 8 microframes. The result is the exponent of
+// the largest power of two not above 8 times the frames, so the high-speed endpoint is never polled less often than the full-speed one.
+// The field holds 1 to 16, so the result stops at 16.
+constexpr uint8 USBHighSpeedInterval(uint8 fullSpeedFrames) {
+	Require<"USB: an interrupt endpoint needs bInterval 1 to 255">(fullSpeedFrames >= 1);
+	uint32 microframes = 8U * fullSpeedFrames;
+	uint8 exponent = 1;
+	while (exponent < 16 && (1U << exponent) <= microframes) {
+		exponent++;
+	}
+
+	return exponent;
+}
+
+
+// The high-speed form of a full-speed configuration (USB 2.0 section 9.2.6.6): the same bytes, except in each endpoint descriptor. A
+// bulk endpoint's wMaxPacketSize becomes 512, the only high-speed bulk size (section 5.8.3). An interrupt endpoint keeps its packet size
+// and takes the high-speed bInterval. An isochronous endpoint has no high-speed form here yet, so the builder refuses it. The
+// configuration must already be checked by USBFinalizeConfiguration(), so the walk trusts the lengths.
+template<std::size_t Size>
+constexpr std::array<uint8, Size> USBHighSpeedConfiguration(const std::array<uint8, Size>& fullSpeed) {
+	std::array<uint8, Size> bytes = fullSpeed;
+	std::size_t offset = 9;
+	while (offset < Size) {
+		std::size_t length = bytes[offset];
+		if (bytes[offset + 1] == static_cast<uint8>(USBDescriptorType::Endpoint)) {
+			uint8 transferType = bytes[offset + 3] & 0x03;
+			Require<"USB: isochronous endpoints have no high-speed form yet">(transferType != 0x01);
+			if (transferType == 0x02) {
+				USBDescriptorPut16(bytes, offset + 4, 512);
+			} else {
+				bytes[offset + 6] = USBHighSpeedInterval(bytes[offset + 6]);
+			}
+		}
+
+		offset += length;
+	}
+
+	return bytes;
+}
+
+
+// The other-speed configuration (USB 2.0 section 9.6.4, Table 9-11): the same layout as the configuration it stands for, with type 7.
+template<std::size_t Size>
+constexpr std::array<uint8, Size> USBOtherSpeedConfiguration(const std::array<uint8, Size>& configuration) {
+	std::array<uint8, Size> bytes = configuration;
+	bytes[1] = static_cast<uint8>(USBDescriptorType::OtherSpeedConfiguration);
+	return bytes;
+}
+
+
+// The high-speed configuration when Enabled, and an array of zero size otherwise, so a device without HighSpeed() has no bytes for it.
+template<bool Enabled, std::size_t Size>
+constexpr std::array<uint8, Enabled ? Size : 0> USBHighSpeedIf(const std::array<uint8, Size>& fullSpeed) {
+	if constexpr (Enabled) {
+		return USBHighSpeedConfiguration(fullSpeed);
+	} else {
+		return {};
+	}
+}
+
+
+// The other-speed configuration when Enabled, and an array of zero size otherwise.
+template<bool Enabled, std::size_t Size>
+constexpr std::array<uint8, Enabled ? Size : 0> USBOtherSpeedIf(const std::array<uint8, Size>& configuration) {
+	if constexpr (Enabled) {
+		return USBOtherSpeedConfiguration(configuration);
+	} else {
+		return {};
+	}
+}
+
+
 // The configuration descriptor (USB 2.0 section 9.6.3) and the pieces in the order given. Each endpoint must follow the
 // interface it belongs to. maxPower is in units of 2 mA, as the wire field, and at most 250 (500 mA).
 template<typename... Pieces>

@@ -34,7 +34,7 @@ The CDC tests check the bytes the hosts read and the requests they send. They do
 | Interface | Descriptors, in order |
 |-----------|-----------------------|
 | 0, communication (class 0x02, subclass 0x02, protocol 0x00) | Header (bcdCDC 0x0110), Call Management (bmCapabilities 0, data interface 1), Abstract Control Management (bmCapabilities 0x02), Union (control 0, subordinate 1), then the notification endpoint |
-| 1, data (class 0x0A, subclass 0, protocol 0) | Bulk IN and bulk OUT, 64 bytes each, with no alternate setting |
+| 1, data (class 0x0A, subclass 0, protocol 0) | Bulk IN and bulk OUT, 64 bytes each at full speed, with no alternate setting |
 
 The endpoint order is the one `CdcAcmFunction` reads, and the one `Function(i).endpoints` gives: notification IN (interrupt), bulk IN, bulk OUT.
 
@@ -57,9 +57,9 @@ Rules. A violated rule is a compile error with its message:
 
 ## Function
 
-`CdcAcmFunction<TxSize, RxSize, PacketsPerTransfer = 8>` is a `USBFunction`. Its data interface is the bulk engine (`Class/Common/BulkEndpointEngine.h`) in buffered mode, so the data path is the same as the vendor bulk function's: the same two IN stages, the same claim and the same halt and reset rules.
+`CdcAcmFunction<TxSize, RxSize, PacketsPerTransfer = 8, RingCopyBytes = 64>` is a `USBFunction`. `RingCopyBytes` is the copy size of one ring call, as in the [vendor bulk function](../Vendor/README.md#buffered-mode). Its data interface is the bulk engine (`Class/Common/BulkEndpointEngine.h`) in buffered mode, so the data path is the same as the vendor bulk function's: the same two IN stages, the same claim and the same halt and reset rules.
 
-The bulk OUT transfer is one packet (64 bytes), and `PacketsPerTransfer` sizes the bulk IN transfers only. An OUT transfer completes on a short packet or when its buffer is full, so a buffer of several packets held a host write that was a whole number of packets, with no zero-length packet after it, and such a write never reached `Read()`. Windows' usbser.sys sends no zero-length packet by default, so the one-packet transfer is what delivers every write whole. The write of 64 bytes that hung on the vendor raw channel on the first hardware run has the same cause. `TestCdcAcmData.cpp` checks a 64-byte and a 128-byte write with no zero-length packet.
+The bulk OUT transfer is one full-speed packet (64 bytes), and `PacketsPerTransfer` sizes the bulk IN transfers only, in units of 64 bytes. At high speed the session is refused with `notSupported`: the OUT buffer cannot take a 512-byte packet, and the function keeps its RAM rather than grow it, so it runs at full speed only. The notification endpoint opened first is closed again. The rule is in the [bulk engine page](../Common/README.md#the-high-speed-stage-rule). An OUT transfer completes on a short packet or when its buffer is full, so a buffer of several packets held a host write that was a whole number of packets, with no zero-length packet after it, and such a write never reached `Read()`. Windows' usbser.sys sends no zero-length packet by default, so the one-packet transfer is what delivers every write whole. The write of 64 bytes that hung on the vendor raw channel on the first hardware run has the same cause. `TestCdcAcmData.cpp` checks a 64-byte and a 128-byte write with no zero-length packet.
 
 The bulk IN side ends its runs as the vendor bulk function does (see the [Vendor page](../Vendor/README.md#packets-and-transfers), its rule on how an IN run ends). A whole-packet run ends with a zero-length packet only when nothing is queued behind it, for a stage of any size. A write of exactly one stage (`PacketsPerTransfer` * 64 bytes) with nothing behind it ends with a zero-length packet, so a host read larger than the stage returns. Two stages written at once have no zero-length packet between them, and one after the last. A write of 64 bytes keeps its zero-length packet, which is decided when its stage starts.
 

@@ -63,6 +63,8 @@ USBDevice device(BSP::usbAdapter, AppUsb::Set, functions);
 | `RuntimeStringIndexes` | `std::array<uint8, N>` | The string indexes of the run-time strings, in the order the classes reserved them. See [Run-Time Strings](#run-time-strings) |
 | `Device` | `std::array<uint8, 18>` | The device descriptor |
 | `Configuration` | `std::array<uint8, N>` | The configuration descriptor with all its interfaces and endpoints |
+| `HighSpeedConfiguration`, `OtherSpeedConfigurationAtFullSpeed`, `OtherSpeedConfigurationAtHighSpeed` | `std::array<uint8, N>` | The high-speed forms, present only with `HighSpeed()`; otherwise of size 0. The set points to them through `HighSpeedForms`, a `USBHighSpeedDescriptors` holding `configuration`, `otherSpeedConfigurationAtFullSpeed`, `otherSpeedConfigurationAtHighSpeed`, `deviceQualifier`, the `check` function (`USBCheckHighSpeedForms`) and the `answer` function (`USBAnswerHighSpeedDescriptor`), both in `USBHighSpeedDescriptorCheck.h`. `answer` returns the bytes for the high-speed configuration, the device qualifier and the other-speed configuration, and an empty span for any other request. A set without `HighSpeed()` points to nothing and links none of it |
+| `DeviceQualifier` | `std::array<uint8, 10>` | The device qualifier, present only with `HighSpeed()`; otherwise of size 0 |
 | `StringTable` | `std::array<std::span<const uint8>, N>` | The string descriptors, index 0 is the language list |
 | `Bos` | `std::array<uint8, N>` | The BOS. Empty size 0 when the chain has no MS OS 2.0 part |
 | `MsOs20Set` | `std::array<uint8, N>` | The MS OS 2.0 descriptor set. Empty when the chain has none |
@@ -80,6 +82,7 @@ The members are public, so an application can `static_assert` on them. The bench
 | `DeviceRelease(uint16)` | Yes | bcdDevice |
 | `UsbVersion(uint16)` | No | bcdUSB. Without it the builder picks 0x0210 when it writes a BOS, else 0x0200. A BOS needs 0x0201 or later, and the rule is checked against any value given here |
 | `Usb2Extension()` | No | Adds the USB 2.0 extension capability to the BOS, and so builds a BOS. Off by default |
+| `HighSpeed()` | No | Also builds the high-speed forms: the high-speed configuration, the two other-speed configurations (type 7) and the device qualifier. Needs bcdUSB 0x0200 or later. Off by default, so a device without it has none of these bytes. An isochronous endpoint in the chain is a compile error (`USB: isochronous endpoints have no high-speed form yet`) |
 | `Language(uint16)` | No | Language ID of the string descriptors. Default 0x0409 |
 | `EndpointNumberLimit(uint8)` | No | Highest endpoint number the device uses, 1 to 15. Default 15. Use the controller's limit: 7 for STM32 `fsdev` |
 | `Manufacturer(text)` | Yes | iManufacturer. There is no default |

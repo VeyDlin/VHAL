@@ -139,10 +139,25 @@ void TestFailingBeforeHookChangesNothing() {
 }
 
 
+// The G4 port has no high-speed PHY: highSpeed is refused with notSupported before anything is stored or applied, so the parameters keep
+// their default and the port is not connected, and the default parameters still initialize it.
+void TestHighSpeedIsNotSupported() {
+	ResetCase();
+	ScriptedFsdevAdapter adapter;
+	USBDeviceAdapter::Parameters parameters;
+	parameters.highSpeed = true;
+	EXPECT(adapter.SetParameters(parameters) == ResultStatus::notSupported);
+	EXPECT(!adapter.GetParameters().highSpeed);
+	EXPECT(!adapter.IsConnected());
+	EXPECT(adapter.SetParameters(USBDeviceAdapter::Parameters{}) == ResultStatus::ok);
+}
+
+
 }
 
 
 int main() {
+	TestHighSpeedIsNotSupported();
 	TestDeinitializationDisconnectsThenResets();
 	TestOperationsRefusedUntilSetParameters();
 	TestHooksRunAroundThePortPart();

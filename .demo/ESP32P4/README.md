@@ -51,7 +51,7 @@ idf.py -p PORT flash
 | Connector | Speed | What it carries |
 |-----------|-------|-----------------|
 | FS Type-C | full speed | The console (ESP-IDF's USB Serial/JTAG) and flashing. The demo prints its status here with `printf` |
-| HS Type-C | full speed | The vendor bulk interface that carries the VUB transfers. The OTG HS core runs at full speed; high speed is a later change |
+| HS Type-C | high speed (480 Mbit/s) on a high-speed host, full speed (12 Mbit/s) on a full-speed host or hub | The vendor bulk interface that carries the VUB transfers. The device enumerates at the fastest speed the host and the hub allow |
 
 The board has no USB-UART bridge, so the FS Type-C is the only console and the only way to flash.
 
@@ -131,7 +131,7 @@ the upload answers `busy`, and the next one mounts the new image.
 | Vendor ID | `1209` (pid.codes test value) |
 | Product ID | `000A` |
 | Interface | 0, vendor bulk with WinUSB (MS OS 2.0 descriptor) |
-| Endpoints | bulk IN `0x81`, bulk OUT `0x01`, 64-byte packets at full speed |
+| Endpoints | bulk IN `0x81`, bulk OUT `0x01`, 512-byte packets at high speed, 64-byte packets at full speed |
 | Interface GUID | `{AEFEB9A2-CB91-431F-8803-0EA1A0338E83}` |
 | Serial number | the chip's base MAC address, as hex text |
 
@@ -180,5 +180,11 @@ were sent: 3 of 10 on 2026-12-09, all 64 KB to 1 MB. The cause is not settled ye
         └── Storage/SdStorage.h / .cpp   ← the card, its power and its byte view
 ```
 
-The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then yields with `vTaskDelay(1)`. At
-`CONFIG_FREERTOS_HZ=1000` that is 1 ms, so the idle task runs and the task watchdog is fed.
+The loop of `DemoVubSd::Run()` calls the USB device's `Process()` and the stack's `Process()`, then sleeps 1 ms with `OS::RTOS::Sleep()`.
+The demo always runs under the RTOS (`VHAL_RTOS_FREERTOS` in `BSP/VHALConfig.h`), so it uses the RTOS sleep, and the idle task
+runs and the task watchdog is fed.
+
+The sleep is skipped while the demo is busy, so a high-speed transfer is not capped at one pass per millisecond. The demo is busy while a
+download or an upload is open, or while a file get runs. While busy, the loop runs its passes back to back and still sleeps 1 ms at least
+every 100 ms (`BusySleepIntervalMilliseconds`, timed with `System::GetMs()`), so the idle task runs and the watchdog is fed. When the demo
+is not busy, it sleeps 1 ms on every pass.

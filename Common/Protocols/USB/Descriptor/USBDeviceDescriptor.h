@@ -45,3 +45,28 @@ constexpr std::array<uint8, 18> MakeUSBDeviceDescriptor(
 	bytes[17] = numConfigurations;
 	return bytes;
 }
+
+
+// Device qualifier, 10 bytes (USB 2.0 section 9.6.2, Table 9-9): the device descriptor as it reads at the other speed. It takes the
+// class triple, bcdUSB and bMaxPacketSize0 of the device, always one configuration, and bReserved 0. The class triple and bcdUSB are
+// the device descriptor's, so the caller passes the same values it gives MakeUSBDeviceDescriptor().
+constexpr std::array<uint8, 10> MakeUSBDeviceQualifierDescriptor(
+	uint16 bcdUSB,
+	uint8 deviceClass,
+	uint8 deviceSubClass,
+	uint8 deviceProtocol)
+{
+	Require<"USB: bcdUSB is USB 2.0 or later">(bcdUSB >= 0x0200);
+
+	std::array<uint8, 10> bytes{};
+	bytes[0] = 10;
+	bytes[1] = static_cast<uint8>(USBDescriptorType::DeviceQualifier);
+	USBDescriptorPut16(bytes, 2, bcdUSB);
+	bytes[4] = deviceClass;
+	bytes[5] = deviceSubClass;
+	bytes[6] = deviceProtocol;
+	bytes[7] = static_cast<uint8>(USBDeviceAdapter::ControlMaxPacketSize);
+	bytes[8] = 1;
+	bytes[9] = 0;
+	return bytes;
+}

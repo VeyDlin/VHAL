@@ -3,6 +3,7 @@
 #include <Protocols/VUB/Requests.h>
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/Wire.h>
+#include <Utilities/Checksum/CRC/Engine/CrcSlicing.h>
 #include <Utilities/Checksum/CRC/Engine/CrcTable.h>
 #include <Utilities/Checksum/CRC/Preset/Crc32IsoHdlc.h>
 #include <Utilities/DataTypes.h>
@@ -112,6 +113,7 @@ using CrcUploadReceiver = VUB::RequestsOf<CrcCommands, CrcDeviceHandlers, Reques
 // the option. With the table engine the plan names the table engine's CRC type of the same parameters.
 static_assert(std::is_same_v<RequestsPlan<CrcCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true}>::TransferCrcType, Checksum::Crc32IsoHdlc>);
 static_assert(std::is_same_v<RequestsPlan<CrcCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true, .transferCrcEngine = CrcEngine::table}>::TransferCrcType, Checksum::Crc32IsoHdlc::With<Checksum::CrcTable>>);
+static_assert(std::is_same_v<RequestsPlan<CrcCommands, VUB::Handlers<>, RequestsOptions{.open = 2, .transfers = 1, .partBytes = 50, .askRanges = 4, .transferWindow = 16, .transferCrc = true, .transferCrcEngine = CrcEngine::slicing}>::TransferCrcType, Checksum::Crc32IsoHdlc::With<Checksum::CrcSlicing>>);
 
 
 // The final handler of the requests of the tests: the calls and the last result it was given.

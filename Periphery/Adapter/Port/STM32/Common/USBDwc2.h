@@ -158,6 +158,16 @@ public:
 	USBDwc2(uintptr_t registerBase) : base(registerBase) { }
 
 
+	// This OTG FS core has no high-speed PHY, so highSpeed is refused with notSupported. The check runs before the base stores or applies anything.
+	virtual ResultStatus SetParameters(Parameters val) override {
+		if (val.highSpeed) {
+			return ResultStatus::notSupported;
+		}
+
+		return USBDeviceAdapter::SetParameters(val);
+	}
+
+
 	// The table of the core has a fixed number of endpoints, so the call only validates. It refuses a change while connected or
 	// while an endpoint other than 0 is open.
 	virtual ResultStatus SetHighestEndpointNumber(uint8) override {

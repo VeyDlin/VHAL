@@ -43,6 +43,10 @@ macOS. The `CXX` variable selects another compiler. Build output goes to `.test-
 - `SimFsdevHostPids.h`: the DATA PID rule of the fsdev host, shared by `SimFsdevHost` in `TestFsdevPort.cpp` and by
   `ScriptedFsdevAdapter.h`.
 - `TestEnumeration.cpp`: the Windows, Linux and macOS enumeration orders, strings, BOS and the MS OS 2.0 request.
+- `TestHighSpeed.cpp`: the high-speed forms of the descriptors (bulk 512, the interrupt bInterval exponent, the qualifier and the
+  type-7 configurations), and the core's answers at each speed: a full-speed device stalls the second speed, a high-speed device
+  answers it by its reset speed, `Speed()` seen in `OnConfigured()`, and `Start()` refusing `highSpeed` without a high-speed set.
+  The `BuilderErrors` snippets `hs_*` refuse an isochronous endpoint and a bcdUSB below 0x0200 with `HighSpeed()`.
 - `TestControlStages.cpp`: a SETUP that interrupts an IN or OUT data stage, SET_ADDRESS abandoned, and the zero-length
   packet rule.
 - `TestStallAndHalt.cpp`: unanswered requests stall, the next SETUP clears the stall, endpoint halts and their clear.

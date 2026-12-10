@@ -258,10 +258,25 @@ void TestHostResumeEndsSuspendMask() {
 }
 
 
+// The F1 has no high-speed PHY: highSpeed is refused with notSupported before anything is stored or applied, so the parameters keep
+// their default and the port is not connected, and the default parameters still initialize it.
+void TestHighSpeedIsNotSupported() {
+	ResetClocks();
+	ScriptedF1Adapter sim;
+	USBDeviceAdapter::Parameters parameters;
+	parameters.highSpeed = true;
+	SIM_EXPECT_EQ(sim.SetParameters(parameters), ResultStatus::notSupported);
+	SIM_EXPECT(!sim.GetParameters().highSpeed);
+	SIM_EXPECT(!sim.IsConnected());
+	SIM_EXPECT_EQ(sim.SetParameters(USBDeviceAdapter::Parameters{}), ResultStatus::ok);
+}
+
+
 }
 
 
 int main() {
+	TestHighSpeedIsNotSupported();
 	TestPacketMemoryWordStride();
 	TestPacketMemoryBudget();
 	TestIsochronousBudget();

@@ -7,7 +7,8 @@
 #include <span>
 
 
-// The bulk transfer engine: one bulk IN and one bulk OUT endpoint, 64-byte packets, double-buffered when the port allows it. It
+// The bulk transfer engine: one bulk IN and one bulk OUT endpoint, double-buffered when the port allows it. The packets are 64 bytes
+// at full speed and 512 bytes at high speed (USB 2.0 section 5.8.3), and the session takes its size from the speed it enumerated at. It
 // is the part of a function that moves a byte stream, and it does not know which interface or descriptor the endpoints belong
 // to. The vendor bulk functions and the CDC-ACM data interface both use it. The owner gives it the two addresses at each session
 // (BeginSession()), the two IN and OUT transfer buffers at construction (SetStages()), and implements the eight hooks that move the
@@ -32,8 +33,11 @@
 // rolled back by LeaveClaim(). A mark made after it fails, because RingBuffer::MarkRead() checks the size.
 class BulkEndpointEngine {
 public:
-	// Full-speed bulk packet size of both endpoints. A transfer of N packets is N * PacketSize bytes.
-	static constexpr uint16 PacketSize = 64;
+	// Bulk packet sizes of the two speeds (USB 2.0 section 5.8.3). Full speed allows 8, 16, 32 or 64 bytes, and high speed allows 512
+	// only. A session's packet size is set by BeginSession() from the speed the device enumerated at, and a transfer of N packets
+	// is N times that size.
+	static constexpr uint16 FullSpeedPacketSize = 64;
+	static constexpr uint16 HighSpeedPacketSize = 512;
 	// Number of IN stages. The owner supplies this many transfer buffers.
 	static constexpr uint8 InStageCount = 2;
 	static_assert(InStageCount == 2, "The IN queue toggles between two stages");
@@ -49,6 +53,8 @@ protected:
 private:
 	uint8 inAddress = 0;
 	uint8 outAddress = 0;
+	// The packet size of the session, set by BeginSession() from the speed. It is read by OpenBulk() and by the zero-length-packet rule.
+	uint16 packetSize = FullSpeedPacketSize;
 	bool configured = false;
 	// The IN queue. inHead is the oldest stage: the one in flight, or the next one to start. inFilled counts the filled
 	// stages from the head on, so the next fill goes to inHead ^ inFilled. Only one side changes the queue at a time: the
@@ -96,6 +102,9 @@ public:
 	// Opens the pair and starts a session: the endpoints are opened (IN and OUT single-buffered, then upgraded), the transfer state
 	// is cleared, the data is reset and OUT is armed. The caller has checked its own rules (interface count, endpoint layout). The
 	// addresses must be a bulk IN and a bulk OUT with a number other than 0. Any failure leaves no endpoint of this pair open.
+	// The packet size comes from context.Speed(). At high speed every stage must hold whole 512-byte packets, and a session whose
+	// stages do not returns notSupported before it opens anything. The rule is the full-speed one on the stage sizes: the templates
+	// make every stage a whole number of 64-byte packets, so the full-speed path never checks it.
 	ResultStatus BeginSession(USBDeviceContext& context, uint8 newInAddress, uint8 newOutAddress) {
 		if (!USBEndpoint::IsValid(newInAddress) || !USBEndpoint::IsIn(newInAddress) || USBEndpoint::Number(newInAddress) == 0) {
 			return ResultStatus::invalidParameter;
@@ -105,8 +114,18 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
+		uint16 newPacketSize = FullSpeedPacketSize;
+		if (context.Speed() == USBSpeed::High) {
+			if (!StagesHoldWholePackets(HighSpeedPacketSize)) {
+				return ResultStatus::notSupported;
+			}
+
+			newPacketSize = HighSpeedPacketSize;
+		}
+
 		configured = false;
 		ResetIn();
+		packetSize = newPacketSize;
 		ResultStatus status = OpenPair(context, newInAddress, newOutAddress);
 		if (status != ResultStatus::ok) {
 			return status;
@@ -311,11 +330,29 @@ protected:
 
 
 private:
+	// True when every IN stage and the OUT stage hold a non-zero whole number of packets of the given size. An OUT stage that is
+	// smaller than one packet, or not a multiple of it, cannot receive a full packet.
+	bool StagesHoldWholePackets(uint16 size) const {
+		for (const std::span<uint8>& stage : inStages) {
+			if (!HoldsWholePackets(stage.size(), size)) {
+				return false;
+			}
+		}
+
+		return HoldsWholePackets(outStage.size(), size);
+	}
+
+
+	static bool HoldsWholePackets(size_t length, uint16 size) {
+		return length > 0 && length % size == 0;
+	}
+
+
 	ResultStatus OpenBulk(USBDeviceContext& context, uint8 address, bool doubleBuffer) {
 		USBDeviceAdapter::EndpointConfig config;
 		config.address = address;
 		config.type = USBEndpointType::Bulk;
-		config.maxPacketSize = PacketSize;
+		config.maxPacketSize = packetSize;
 		config.doubleBuffer = doubleBuffer;
 		return context.OpenEndpoint(config);
 	}
@@ -370,7 +407,7 @@ private:
 	// are sent in the next transfer anyway. A zero-length packet sent too early costs one packet; a missing one holds the host.
 	// A stage starts only when no other stage is filled behind it, so HasMoreIn() is the only thing that can be queued behind it.
 	bool NeedsZeroLengthPacket(size_t count) const {
-		if (count % PacketSize != 0 || !EndsIdleRunsWithZeroLengthPacket()) {
+		if (count % packetSize != 0 || !EndsIdleRunsWithZeroLengthPacket()) {
 			return false;
 		}
 
