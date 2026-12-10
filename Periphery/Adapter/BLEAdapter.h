@@ -168,6 +168,12 @@ public:
 		Characteristic *next = nullptr;
 
 
+	protected:
+		uint8 *buffer;
+		uint16 capacity;
+		uint16 length = 0;
+
+
 	public:
 		// The value lives in the caller's buffer, which must outlive the characteristic.
 		// Reads and writes of the value are not locked: the application must not call SetValue() or Set() while a
@@ -239,12 +245,6 @@ public:
 		void SetLength(uint16 val) {
 			length = val;
 		}
-
-
-	protected:
-		uint8 *buffer;
-		uint16 capacity;
-		uint16 length = 0;
 	};
 
 
@@ -336,6 +336,24 @@ public:
 	};
 
 
+	static constexpr uint8 fieldCompleteName = 0x09;
+	static constexpr uint8 fieldShortName = 0x08;
+	static constexpr uint8 fieldManufacturerData = 0xFF;
+
+	// Runs in the BLE host task. Do not block in it.
+	Callback::Function<void(Event event, ConnectionHandle connection)> onEvent;
+
+	// Called when the stack generated a passkey that the device must show to the peer.
+	Callback::Function<void(ConnectionHandle connection, uint32 passkey)> onPasskeyDisplay;
+
+
+protected:
+	Parameters parameters;
+	Service *services = nullptr;
+	bool started = false;
+
+
+public:
 	// Walks the length, type and value structures of advertising data and returns the first field of the given type.
 	// Portable, so an application can read the device name on any port.
 	static bool FindAdvertisingField(const uint8 *data, uint8 dataSize, uint8 type, const uint8 *&field, uint8 &fieldSize) {
@@ -365,26 +383,6 @@ public:
 	}
 
 
-	static constexpr uint8 fieldCompleteName = 0x09;
-	static constexpr uint8 fieldShortName = 0x08;
-	static constexpr uint8 fieldManufacturerData = 0xFF;
-
-
-public:
-	// Runs in the BLE host task. Do not block in it.
-	Callback::Function<void(Event event, ConnectionHandle connection)> onEvent;
-
-	// Called when the stack generated a passkey that the device must show to the peer.
-	Callback::Function<void(ConnectionHandle connection, uint32 passkey)> onPasskeyDisplay;
-
-
-protected:
-	Parameters parameters;
-	Service *services = nullptr;
-	bool started = false;
-
-
-public:
 	// Appends the service to the table. Adding one that is already registered does nothing.
 	virtual ResultStatus AddService(Service& service) {
 		if(peripheryState == PeripheryState::deinitialized) {
