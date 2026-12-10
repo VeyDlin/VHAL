@@ -41,6 +41,8 @@ struct FrequencyInfo {
 | `TuneHalfCompare(uint32)` | `ResultStatus` | Shortcut: `TunePrescaler(2 * freq)` + `SetHalfCompare()`. For an `IQ` `Type` the `2 * freq` target is not saturated to the type's range first |
 | `EnableCounter(bool)` | `TIMOutputCompareHelper&` | Enable/disable the timer counter |
 
+The prescaler divisor is rounded to nearest, `round(ticks / frequency)` and at least 1, not truncated.
+
 `SetHalfCompare` and `EnableCounter` return `*this` for chaining. The setters that write a prescaler return the status of the adapter, so they start a statement rather than a chain.
 
 ## Usage
