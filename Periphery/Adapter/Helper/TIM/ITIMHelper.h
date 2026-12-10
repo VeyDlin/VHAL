@@ -102,23 +102,30 @@ public:
 
 
 protected:
-	// Period register value for counts timer ticks per cycle, for a float target: counts - 1, kept in [1, maxPeriod].
-	// A period of 0 is never used, so fewer than two ticks per cycle give period 1.
+	// Period register value for counts timer ticks per cycle, for a float target: round(counts) - 1, kept in [1, maxPeriod].
+	// Truncating counts - 0.5 gives round(counts) - 1, so the divisor is rounded to nearest. A period of 0 is never used, so
+	// fewer than two ticks per cycle give period 1.
 	static uint32 PeriodFromCounts(FrequencyArithmetic<Type> counts, uint32 maxPeriod) {
 		using Wide = FrequencyArithmetic<Type>;
 
-		Wide period = counts - Wide(1);
-
-		if (!(period >= Wide(1))) {
+		// Below 1.5 the divisor is 1 or 0, and the period is 1. The comparison is in Wide, and a NaN fails it.
+		if (!(counts >= Wide(1.5))) {
 			return 1;
 		}
 
-		// The comparison is in Wide: for a float the maximum 0xFFFFFFFF rounds up to 2^32, and a cast of that would overflow.
-		if (period >= static_cast<Wide>(maxPeriod)) {
+		// The period is round(counts) - 1, so it reaches maxPeriod when counts is at least maxPeriod + 0.5. The comparison is in
+		// Wide: for a float the maximum 0xFFFFFFFF rounds up to 2^32, and a cast of that would overflow.
+		if (counts >= static_cast<Wide>(maxPeriod) + Wide(0.5)) {
 			return maxPeriod;
 		}
 
-		return static_cast<uint32>(period);
+		// Below that bound the cast is in range. The fraction of a float is exact, so the rounding is exact too, unlike a
+		// subtraction of 0.5 from a float above 2^23, which would round the half away.
+		uint32 whole = static_cast<uint32>(counts);
+		Wide fraction = counts - static_cast<Wide>(whole);
+		uint32 divisor = fraction >= Wide(0.5) ? whole + 1u : whole;
+
+		return divisor - 1u;
 	}
 
 
@@ -138,14 +145,16 @@ protected:
 	}
 
 
-	// Timer ticks per cycle for an IQ target: floor(clock * 2^q / (division * divisor * raw)), where raw is the target in
-	// units of 2^-q Hz. Two integer divisions give the same floor as one division by the product, and keep every
-	// intermediate small. Overflow: clock << q < 2^62, because clock < 2^32 and q <= 30. division * divisor < 2^34, because
-	// division <= 4 and divisor <= 2^32. The raw divisor is not multiplied by anything, so it can be any uint64 that is not 0.
+	// Timer ticks per cycle for an IQ target, rounded to nearest: round(clock * 2^q / (division * divisor * raw)), where raw is
+	// the target in units of 2^-q Hz. The ticks are floored first, then the rounding is (2 * ticks + raw) / (2 * raw), so the
+	// whole step stays in 64 bits. Overflow: clock << q < 2^62, because clock < 2^32 and q <= 30. division * divisor < 2^34,
+	// because division <= 4 and divisor <= 2^32. 2 * ticks < 2^63, and raw < 2^63 for every caller, so the sum does not wrap.
+	// raw must not be 0.
 	static uint64 IQCounts(uint32 clockHz, uint32 division, uint64 divisor, uint64 raw, int q) {
 		uint64 scaled = static_cast<uint64>(clockHz) << q;
+		uint64 ticks = scaled / (static_cast<uint64>(division) * divisor);
 
-		return scaled / (static_cast<uint64>(division) * divisor) / raw;
+		return (2 * ticks + raw) / (2 * raw);
 	}
 
 
@@ -172,9 +181,9 @@ protected:
 
 	// The raw value is the target in units of 2^-q Hz. A zero raw value gives the slowest output, which is what the float
 	// path gives for a zero target. A negative one gives the fastest output (prescaler 0, period 1), as the float path does.
-	// 16-bit: counts(p) = clock * 2^q / (division * (p + 1) * raw) is below 65537 exactly when p + 1 > X / (raw * 65537),
-	// where X = floor(clock * 2^q / division). The smallest such p is floor(X / (raw * 65537)), so no search runs.
-	// Overflow: raw < 2^31, so raw * 65537 < 2^48.
+	// 16-bit: the period fits when the rounded counts are at most 65536, which is counts < 65536.5. Every such p has
+	// p >= floor(X / (raw * 65537)), where X = floor(clock * 2^q / division), so the search starts there and steps up a few
+	// times. Overflow: raw < 2^31, so raw * 65537 < 2^48.
 	static std::pair<uint16, uint32> CalculateFrequencyRaw(ATIM *timAdapter, int32 raw) {
 		uint32 clockHz = timAdapter->GetBusClockHz();
 		uint32 division = static_cast<uint32>(static_cast<int>(timAdapter->GetClockDivision()));
@@ -200,13 +209,15 @@ protected:
 
 		uint64 candidate = ((static_cast<uint64>(clockHz) << Type::q) / division) / (target * 65537u);
 
-		if (candidate > 0xFFFF) {
-			return { 0xFFFF, 0xFFFFu };
+		for (; candidate <= 0xFFFF; ++candidate) {
+			uint64 counts = IQCounts(clockHz, division, candidate + 1, target, Type::q);
+
+			if (counts <= 65536) {
+				return { static_cast<uint16>(candidate), PeriodFromRawCounts(counts, 0xFFFFu) };
+			}
 		}
 
-		uint64 counts = IQCounts(clockHz, division, candidate + 1, target, Type::q);
-
-		return { static_cast<uint16>(candidate), PeriodFromRawCounts(counts, 0xFFFFu) };
+		return { 0xFFFF, 0xFFFFu };
 	}
 
 
@@ -224,9 +235,9 @@ protected:
 		if (timAdapter->GetBitness() == ATIM::Bitness::B32) {
 			period = PeriodFromCounts(clockHz / (division * targetHz), 0xFFFFFFFFu);
 		} else {
-			// The counts at prescaler p are clockHz / (division * (p + 1) * targetHz). The period is counts - 1, so it fits
-			// in 16 bits when counts < 65537. The smallest p that fits is at least floor(clockHz / (division * targetHz * 65537)),
-			// so the search starts there and needs only a few steps.
+			// The counts at prescaler p are clockHz / (division * (p + 1) * targetHz), rounded. The divisor is the rounded count,
+			// so the period fits in 16 bits when counts < 65536.5. The smallest p that fits is at least
+			// floor(clockHz / (division * targetHz * 65537)), so the search starts there and needs only a few steps.
 			Wide fitDivisor = clockHz / (division * targetHz) / Wide(65537);
 			uint32 candidate = 0;
 
@@ -241,7 +252,7 @@ protected:
 			for (; candidate <= 0xFFFF; ++candidate) {
 				Wide counts = clockHz / (division * (static_cast<Wide>(candidate) + Wide(1)) * targetHz);
 
-				if (counts < Wide(65537)) {
+				if (counts < Wide(65536.5)) {
 					prescaler = static_cast<uint16>(candidate);
 					period = PeriodFromCounts(counts, 0xFFFF);
 					found = true;

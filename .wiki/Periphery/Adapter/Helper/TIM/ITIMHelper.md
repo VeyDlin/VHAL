@@ -63,7 +63,7 @@ The bus clock is in Hz (as `GetBusClockHz()` reports it). A `float` `Type` searc
 
 For 16-bit timers, it searches for the smallest prescaler that brings the period into the 16-bit range. For 32-bit timers, it uses prescaler 0 and a large period directly.
 
-The period is the number of timer ticks per cycle minus one, and it is never 0: a target that needs fewer than two ticks per cycle gives period 1. A 32-bit period is clamped to `0xFFFFFFFF`. A 16-bit timer that cannot fit the period at any prescaler (a target at or below `clock / (division * 65536 * 65537)`) gets prescaler `0xFFFF` and period `0xFFFF`, the slowest output.
+The period is the number of timer ticks per cycle minus one, and it is never 0: a target that needs fewer than two ticks per cycle gives period 1. A 32-bit period is clamped to `0xFFFFFFFF`. A 16-bit timer that cannot fit the period at any prescaler (a target at or below `clock / (division * 65536 * 65536.5)`) gets prescaler `0xFFFF` and period `0xFFFF`, the slowest output.
 
 The update is performed inside a critical section to avoid glitches.
 
