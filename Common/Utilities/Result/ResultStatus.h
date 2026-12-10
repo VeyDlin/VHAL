@@ -164,10 +164,13 @@ enum class ResultStatus : uint8 {
     clockSyncError,                             // Clock synchronization error
     low,                                        // Low
     high,                                       // High
-    singular                                    // Matrix is singular, or not positive definite where that is required
+    singular,                                   // Matrix is singular, or not positive definite where that is required
+    transactionTooLarge,                        // Transaction too large: its commit does not fit one storage segment
+    duplicateKey,                               // Key already exists in the table
+    tooManyTransactions                         // Too many transactions are open at once, or a transaction is already open
 };
 
 // The last enumerator. A table indexed by status is sized from it, so a status added after it must move this constant too.
-inline constexpr ResultStatus lastResultStatus = ResultStatus::singular;
+inline constexpr ResultStatus lastResultStatus = ResultStatus::tooManyTransactions;
 
 #define StatusAssert(__e) if((__e) != ResultStatus::ok) return (__e)
