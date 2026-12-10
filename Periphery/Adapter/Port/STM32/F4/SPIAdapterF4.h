@@ -1,6 +1,10 @@
 #pragma once
 #include <Adapter/SPIAdapter.h>
 #include <Utilities/Time/Ticks.h>
+#if defined(VHAL_STM32_F4_DMA)
+	#include "DMAAdapterF4.h"
+	#include <cstdint>
+#endif
 
 
 
@@ -42,6 +46,30 @@ private:
 		uint32 tickStart = 0;
 		bool started = false;
 	};
+
+
+
+#if defined(VHAL_STM32_F4_DMA)
+	// The two DMA2 streams of a full-duplex window and the state of the window armed before chip select falls. The receive stream
+	// reads the data register into the receive buffer, and the transmit stream writes the transmit buffer into it.
+	ADMA *txDma = nullptr;
+	ADMA *rxDma = nullptr;
+	bool windowArmed = false;
+	uint8 *armedTransmit = nullptr;
+	uint8 *armedReceive = nullptr;
+	uint32 armedSize = 0;
+
+	// The priority of both streams (0 low .. 3 very high). High keeps the window from waiting behind the other streams.
+	static constexpr uint32 dmaPriority = 2;
+
+	// The polls a DMA wait may take, computed at arm time so the window does not read the core clock. Set by ArmWriteRead.
+	uint32 dmaPollBudget = 0;
+
+	// The chip select of the window, driven by WriteReadWindow: low right before the requests are enabled, high right after BSY.
+	// The pin is held untyped, with the function that sets it, so the header needs no GPIO type: SetWindowChipSelect fills both.
+	void *windowChipSelect = nullptr;
+	void (*windowChipSelectSet)(void *pin, bool high) = nullptr;
+#endif
 
 
 
@@ -116,6 +144,147 @@ public:
 
 		return SPIAdapter::SetParameters(val);
 	}
+
+
+
+
+#if defined(VHAL_STM32_F4_DMA)
+	// Gives the adapter its two streams for a full-duplex window: the receive stream and the transmit stream, both on the request of this
+	// SPI (request, for SPI1 on the F411 channel 3, RM0383 Table 28). Each stream is configured here once, through its SetParameters():
+	// peripheral to memory and memory to peripheral, 8-bit items, the data register fixed and the buffer incrementing. A null stream leaves
+	// the adapter on the CPU path. busy while a window is armed.
+	ResultStatus SetDMA(ADMA *transmitStream, ADMA *receiveStream, ADMA::DMAPeripheralOption request) {
+		if (windowArmed) {
+			return ResultStatus::busy;
+		}
+
+		if (transmitStream == nullptr || receiveStream == nullptr) {
+			txDma = nullptr;
+			rxDma = nullptr;
+			return ResultStatus::ok;
+		}
+
+		ADMA::Parameters receive;
+		receive.peripheral = request;
+		receive.direction = ADMA::Direction::PeripheralToMemory;
+		receive.addressMode = ADMA::AddressMode::FixedToIncrementing;
+		receive.dataWidth = ADMA::DataWidth::B8;
+		receive.priority = dmaPriority;
+		receive.enableTransferCompleteIT = false;
+
+		ADMA::Parameters transmit;
+		transmit.peripheral = request;
+		transmit.direction = ADMA::Direction::MemoryToPeripheral;
+		transmit.addressMode = ADMA::AddressMode::IncrementingToFixed;
+		transmit.dataWidth = ADMA::DataWidth::B8;
+		transmit.priority = dmaPriority;
+		transmit.enableTransferCompleteIT = false;
+
+		ResultStatus status = receiveStream->SetParameters(receive);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = transmitStream->SetParameters(transmit);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		// The data register is the peripheral address of both streams, and it does not change, so each stream keeps it from here on.
+		uint8 *dataRegister = reinterpret_cast<uint8*>(static_cast<std::uintptr_t>(LL_SPI_DMA_GetRegAddr(spiHandle)));
+		status = receiveStream->PrepareConfiguredTransfer(dataRegister);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		status = transmitStream->PrepareConfiguredTransfer(dataRegister);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		rxDma = receiveStream;
+		txDma = transmitStream;
+		return ResultStatus::ok;
+	}
+
+
+
+	// Arms the window before chip select falls. The streams take the buffers and the count and are enabled, but no SPI request is set, so
+	// no byte moves until WriteReadArray sets the requests (RM0383 20.3.9: a DMA request is issued only while its SPI enable is set). The
+	// receive stream is armed first. Chip select is not touched. Returns busy while a stream of an earlier window still runs, and
+	// notSupported when the adapter has no streams.
+	ResultStatus ArmWriteRead(uint8 *transmitBuffer, uint8 *receiveBuffer, uint32 size) {
+		if (txDma == nullptr || rxDma == nullptr) {
+			return ResultStatus::notSupported;
+		}
+
+		if (peripheryState == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		// The streams were prepared by SetDMA, so the window start runs no stream checks. The count is 16 bits, one byte per item.
+		if (size == 0) {
+			return ResultStatus::invalidParameter;
+		}
+
+		if (size > 0xFFFFu) {
+			return ResultStatus::outOfRange;
+		}
+
+		if (windowArmed || txState != ResultStatus::ready || rxState != ResultStatus::ready) {
+			return ResultStatus::busy;
+		}
+
+		// The requests are cleared first, so a window never starts with a request left from the last one.
+		LL_SPI_DisableDMAReq_TX(spiHandle);
+		LL_SPI_DisableDMAReq_RX(spiHandle);
+
+		rxDma->StartPreparedTransfer(receiveBuffer, size);
+		txDma->StartPreparedTransfer(transmitBuffer, size);
+
+		armedTransmit = transmitBuffer;
+		armedReceive = receiveBuffer;
+		armedSize = size;
+		windowArmed = true;
+		dmaPollBudget = PollBudget();
+		return ResultStatus::ok;
+	}
+
+
+
+	// The pin that the window drives as its chip select, any type with SetState(bool). The bus does not drive it on the window path.
+	template<typename Pin>
+	void SetWindowChipSelect(Pin *pin) {
+		windowChipSelect = pin;
+		windowChipSelectSet = [](void *target, bool high) {
+			static_cast<Pin*>(target)->SetState(high);
+		};
+	}
+
+
+	// Runs an armed window with its chip select: low right before the requests are enabled, high right after BSY, on every path. Without a
+	// pin the window is notSupported and no byte moves.
+	ResultStatus WriteReadWindow(uint8 *transmitBuffer, uint8 *receiveBuffer, uint32 size) {
+		if (windowChipSelect == nullptr) {
+			return ResultStatus::notSupported;
+		}
+
+		windowChipSelectSet(windowChipSelect, false);
+		ResultStatus status = WriteReadDma(transmitBuffer, receiveBuffer, size);
+		windowChipSelectSet(windowChipSelect, true);
+		return status;
+	}
+
+
+
+	// Clears both SPI request enables, after chip select has risen. The transmit request goes first, then the receive request.
+	ResultStatus DisarmWriteRead() {
+		LL_SPI_DisableDMAReq_TX(spiHandle);
+		LL_SPI_DisableDMAReq_RX(spiHandle);
+		windowArmed = false;
+		return ResultStatus::ok;
+	}
+#endif
 
 
 
@@ -364,6 +533,13 @@ protected:
 			return ResultStatus::busy;
 		}
 
+#if defined(VHAL_STM32_F4_DMA)
+		// A master full-duplex transfer with both streams runs on the DMA. Without the streams it runs on the CPU, as before.
+		if (txDma != nullptr && rxDma != nullptr && parameters.mode == Mode::Master && parameters.direction == Direction::TxRx) {
+			return WriteReadDma(txBuffer, rxBuffer, size);
+		}
+#endif
+
 		txState = ResultStatus::busy;
 		txDataNeed = static_cast<uint16>(size);
 		txDataPointer = txBuffer;
@@ -545,6 +721,88 @@ private:
 
 		return true;
 	}
+
+
+
+#if defined(VHAL_STM32_F4_DMA)
+	// The full-duplex window of the DMA. An armed window starts here: the receive request is set, then the transmit request (RM0383
+	// 20.3.9, Figures 205 and 206). The waits run by poll budget, not by the tick, because a window runs with interrupts masked and the
+	// tick does not advance then. The window ends with the receive stream's transfer-complete flag, then TXE, then BSY (20.3.9). A window
+	// that was not armed is armed here first, which is correct but puts the stream start inside chip select.
+	ResultStatus WriteReadDma(uint8 *txBuffer, uint8 *rxBuffer, uint32 size) {
+		if (!windowArmed || armedTransmit != txBuffer || armedReceive != rxBuffer || armedSize != size) {
+			ResultStatus armStatus = ArmWriteRead(txBuffer, rxBuffer, size);
+			if (armStatus != ResultStatus::ok) {
+				return armStatus;
+			}
+		}
+
+		windowArmed = false;
+		uint32 budget = dmaPollBudget;
+
+		// The receive request goes first, so the receive stream is ready before the first byte it takes.
+		LL_SPI_EnableDMAReq_RX(spiHandle);
+		LL_SPI_EnableDMAReq_TX(spiHandle);
+
+		// The wait ends at the receive stream's transfer-complete flag or at one of its error flags. The error flags are read in the loop
+		// too, so an error that stops the stream before its last byte ends the window at once rather than at the poll budget.
+		bool received = WaitPolled([this]() -> bool { return rxDma->IsTransferCompletePolled() || rxDma->HasErrorPolled(); }, budget);
+		if (rxDma->HasErrorPolled()) {
+			AbortDma();
+			return ResultStatus::error;
+		}
+
+		if (!received) {
+			AbortDma();
+			return ResultStatus::timeout;
+		}
+
+		if (!WaitPolled([this]() -> bool { return LL_SPI_IsActiveFlag_TXE(spiHandle); }, budget)) {
+			AbortDma();
+			return ResultStatus::timeout;
+		}
+
+		if (!WaitPolled([this]() -> bool { return !LL_SPI_IsActiveFlag_BSY(spiHandle); }, budget)) {
+			AbortDma();
+			return ResultStatus::timeout;
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+
+	// Ends a failed window: both requests are cleared and both streams are stopped. Chip select is released by the caller.
+	void AbortDma() {
+		LL_SPI_DisableDMAReq_TX(spiHandle);
+		LL_SPI_DisableDMAReq_RX(spiHandle);
+		(void)txDma->Stop();
+		(void)rxDma->Stop();
+	}
+
+
+
+	// The polls a DMA wait may take: the timeout in milliseconds times the core clock in kHz. Each poll takes at least one core cycle, so
+	// the budget spans at least the timeout.
+	uint32 PollBudget() const {
+		uint64 polls = static_cast<uint64>(timeout) * (System::GetCoreClock() / 1000u);
+		return polls > 0xFFFFFFFFu ? 0xFFFFFFFFu : static_cast<uint32>(polls);
+	}
+
+
+
+	// Waits for the condition for at most budget polls, with no tick read. The condition is checked once more at the end.
+	template<typename Condition>
+	inline bool WaitPolled(Condition condition, uint32 budget) {
+		for (uint32 polls = 0; polls < budget; polls++) {
+			if (condition()) {
+				return true;
+			}
+		}
+
+		return condition();
+	}
+#endif
 
 
 

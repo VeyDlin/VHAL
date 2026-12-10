@@ -103,5 +103,5 @@ vhal_target(VubPsramF411
         ${TOOL_COMMON_DIR}
 )
 
-target_compile_definitions(VubPsramF411 PRIVATE VHAL_DEMO_VUB_PSRAM VHAL_STM32_F4_SPI)
+target_compile_definitions(VubPsramF411 PRIVATE VHAL_DEMO_VUB_PSRAM VHAL_STM32_F4_SPI VHAL_STM32_F4_DMA)
 target_link_options(VubPsramF411 PRIVATE -Wl,--no-warn-rwx-segments)

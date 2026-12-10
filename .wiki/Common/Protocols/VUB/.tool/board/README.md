@@ -432,6 +432,23 @@ Before these changes the same runs gave:
 - **P4 get: 512-byte reads.** The FAT module read the file one 512-byte sector at a time, and a card read of 512 bytes runs at about 11 Mbit/s.
 - **F411 download, still: the PSRAM.** The F411 download still follows the PSRAM, which the CPU reads at about 6.5 Mbit/s: a 12-byte chip-select window takes about 16 us.
 
+### The F411 PSRAM through DMA windows (#150)
+
+Measured on 2026-12-10 on the F411 above. Its PSRAM is marked ESP-PSRAM64H, whose CE# low maximum is 8 us (Espressif ESP-PSRAM64/64H
+datasheet, 10.5 Table 10-5). The PSRAM windows now run on DMA2 with the SPI driving the chip select, and the driver sizes each window to
+that 8 us bound at 48 MHz, less 1100 ns of measured per-window overhead (`ceMaxUs = 8`, `windowOverheadNs = 1100`). The image was
+`VubPsramF411` at RelSpeed: 113028 bytes of text, 52 of data and 30880 of bss. Each line is one run, with 0 dropped frames and final 0.
+
+| Board | Run | Bytes | Seconds | Rate | Mbit/s | Result |
+|---|---|---:|---:|---:|---:|---|
+| F411, PSRAM | `--upload 1048576` | 1048576 | 1.36 | 769464 B/s | 6.2 | PASS |
+| F411, PSRAM | `--download 1048576` | 1048576 | 1.22 | 862323 B/s | 6.9 | PASS, 0 mismatched |
+| F411, PSRAM | `--upload 4194304` | 4194304 | 5.42 | 774152 B/s | 6.2 | PASS |
+| F411, PSRAM | `--download 4194304` | 4194304 | 4.83 | 869057 B/s | 7.0 | PASS, 0 mismatched |
+
+The download rose from 4.1 to 7.0 Mbit/s, the rate the same image reached from RAM, so the PSRAM no longer limits it. The upload stays at
+6.2 Mbit/s: the device's receive path sets it, as before.
+
 ### The file commands on the P4
 
 Measured on 2026-12-09 on the P4 of the section below, with the volume a 16 MB FAT16 image made with `mkfs.fat` and a loop mount, and

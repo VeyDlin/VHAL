@@ -656,6 +656,44 @@ void TestReadWriteAcrossPage() {
 }
 
 
+// The time of a window outside its bits comes out of the bound. At 48 MHz and 3 us, 940 ns of overhead leaves 2060 ns of bits, which is
+// 12 bytes (floor of 12.36), so the windows carry 12 bytes and a 100-byte transfer still reads back exactly.
+void TestWindowOverheadShrinksWindow() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(48'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram::Config config = Config(48'000'000, 3);
+	config.windowOverheadNs = 940;
+	SpiPsram psram(bus, config);
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+
+	std::vector<uint8> pattern = Pattern(100);
+	PSRAM_EQ(psram.Write(0x100, pattern), ResultStatus::ok);
+	std::vector<uint8> read(100, 0);
+	PSRAM_EQ(psram.Read(0x100, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+
+	PSRAM_EQ(chip.Counters().maxBytesInWindow, 12);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// An overhead at or above tCEM leaves no bits in a window, so Init refuses the configuration before a byte is sent.
+void TestWindowOverheadAboveCeRefused() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(48'000'000, 3));
+	SpiFlashBus<SimSpiPsram> bus(chip);
+	SpiPsram::Config config = Config(48'000'000, 3);
+	config.windowOverheadNs = 3000;
+	SpiPsram psram(bus, config);
+	PSRAM_EQ(psram.Init(), ResultStatus::invalidParameter);
+	PSRAM_EQ(chip.Counters().commands, 0);
+}
+
+
 // A 1000-byte write and read stay inside the page and the 24-byte window: 50 write windows and 53 read windows at 25 MHz and 8 us.
 void TestLongTransfer() {
 	VhalSim::SetMs(0);
@@ -876,10 +914,187 @@ void TestCommandSet() {
 }
 
 
+// The chip model on the window interface of the full-duplex bus. The bus arms, opens the window, moves the header and the data in one
+// WriteReadArray, and closes the window. The model takes the header as writes and reads the data out as the chip does. The bytes after
+// the header are the data clocks, and they must be 0xFF. A Read ID window has a four-byte header and a read has a five-byte one. Each
+// window and each select records whether the critical section was open, so a test can check the window's mask.
+class WindowChip {
+private:
+	SimSpiPsram& chip;
+
+
+public:
+	uint32 armCalls = 0;
+	uint32 windowCalls = 0;
+	uint32 selectsOutsideSection = 0;
+	uint32 windowsOutsideSection = 0;
+	uint32 dummyViolations = 0;
+
+
+	explicit WindowChip(SimSpiPsram& model) : chip(model) {
+	}
+
+
+	void Continuous(bool enable) {
+		if (enable && VhalSim::CriticalDepth() == 0) {
+			selectsOutsideSection++;
+		}
+
+		chip.Continuous(enable);
+	}
+
+
+	// The window's chip select goes through the same counted path as Continuous, so the section check covers the window too.
+	ResultStatus WriteReadWindow(uint8* transmit, uint8* receive, uint32 size) {
+		Continuous(true);
+		ResultStatus status = WriteReadArray(transmit, receive, size);
+		Continuous(false);
+		return status;
+	}
+
+
+	template<typename DataType>
+	ResultStatus WriteArray(const DataType* buffer, uint32 size) {
+		return chip.WriteArray(buffer, size);
+	}
+
+
+	template<typename DataType>
+	ResultStatus ReadArray(DataType* buffer, uint32 size) {
+		return chip.ReadArray(buffer, size);
+	}
+
+
+	Result<uint32> SetClock(uint32 hz) {
+		return chip.SetClock(hz);
+	}
+
+
+	uint32 ClockHz() const {
+		return chip.ClockHz();
+	}
+
+
+	ResultStatus ArmWriteRead(uint8* transmit, uint8* receive, uint32 size) {
+		(void)transmit;
+		(void)receive;
+		(void)size;
+		armCalls++;
+		return ResultStatus::ok;
+	}
+
+
+	ResultStatus WriteReadArray(uint8* transmit, uint8* receive, uint32 size) {
+		windowCalls++;
+		if (VhalSim::CriticalDepth() == 0) {
+			windowsOutsideSection++;
+		}
+
+		uint32 headerBytes = transmit[0] == 0x0B ? 5u : 4u;
+		for (uint32 index = headerBytes; index < size; index++) {
+			if (transmit[index] != 0xFF) {
+				dummyViolations++;
+			}
+		}
+
+		ResultStatus status = chip.WriteArray(transmit, headerBytes);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return chip.ReadArray(receive + headerBytes, size - headerBytes);
+	}
+
+
+	ResultStatus DisarmWriteRead() {
+		return ResultStatus::ok;
+	}
+};
+
+
+// A read is one full-duplex window per chip-select window, each inside a critical section, and the bytes are the model's.
+void TestWindowIsOneFullDuplexTransfer() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(48'000'000, 3));
+	WindowChip window(chip);
+	SpiFlashBus<WindowChip> bus(window, true);
+	SpiPsram psram(bus, Config(48'000'000, 3));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	chip.ClearCounters();
+	window.windowCalls = 0;
+	window.armCalls = 0;
+
+	std::vector<uint8> pattern = Pattern(12);
+	PSRAM_EQ(psram.Write(0x100, pattern), ResultStatus::ok);
+	std::vector<uint8> read(12, 0);
+	PSRAM_EQ(psram.Read(0x100, read), ResultStatus::ok);
+	for (std::size_t index = 0; index < pattern.size(); index++) {
+		PSRAM_EQ(read[index], pattern[index]);
+	}
+
+	PSRAM_EQ(window.windowCalls, chip.Counters().reads);
+	PSRAM_EQ(window.armCalls, window.windowCalls);
+	PSRAM_EQ(window.dummyViolations, 0);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// Every read window is opened inside a critical section, and the section is closed when the read returns.
+void TestWindowsRunInCriticalSection() {
+	VhalSim::SetMs(0);
+	SimSpiPsram chip(Fixture(48'000'000, 3));
+	WindowChip window(chip);
+	SpiFlashBus<WindowChip> bus(window, true);
+	SpiPsram psram(bus, Config(48'000'000, 3));
+	PSRAM_EQ(psram.Init(), ResultStatus::ok);
+	window.selectsOutsideSection = 0;
+	window.windowsOutsideSection = 0;
+
+	std::vector<uint8> read(100, 0);
+	PSRAM_EQ(psram.Read(0x200, read), ResultStatus::ok);
+	PSRAM_EQ(window.selectsOutsideSection, 0);
+	PSRAM_EQ(window.windowsOutsideSection, 0);
+	PSRAM_EQ(VhalSim::CriticalDepth(), 0);
+	PSRAM_NO_BREACH(chip);
+}
+
+
+// Reads of 1, 11, 12, 13, 100 and 2048 bytes return the bytes the model holds, at an address inside a page, at a page edge and at
+// the top of the part.
+void TestReadsMatchModelAcrossSizes() {
+	VhalSim::SetMs(0);
+	const uint32 sizes[6] = { 1, 11, 12, 13, 100, 2048 };
+	const uint32 addresses[3] = { 0x000, 0x3FF, 0x7FF000 };
+	for (uint32 size : sizes) {
+		for (uint32 address : addresses) {
+			SimSpiPsram chip(Fixture(48'000'000, 3));
+			WindowChip window(chip);
+			SpiFlashBus<WindowChip> bus(window, true);
+			SpiPsram psram(bus, Config(48'000'000, 3));
+			PSRAM_EQ(psram.Init(), ResultStatus::ok);
+
+			std::vector<uint8> pattern = Pattern(size);
+			PSRAM_EQ(psram.Write(address, pattern), ResultStatus::ok);
+			std::vector<uint8> read(size, 0);
+			PSRAM_EQ(psram.Read(address, read), ResultStatus::ok);
+			for (std::size_t index = 0; index < pattern.size(); index++) {
+				PSRAM_EQ(read[index], pattern[index]);
+			}
+
+			PSRAM_EQ(window.dummyViolations, 0);
+			PSRAM_NO_BREACH(chip);
+		}
+	}
+}
+
+
 } // namespace
 
 
 int main() {
+	TestWindowIsOneFullDuplexTransfer();
+	TestWindowsRunInCriticalSection();
+	TestReadsMatchModelAcrossSizes();
 	TestInit();
 	TestInitDefaultCeAt33();
 	TestInitDefaultAt25();
@@ -896,6 +1111,8 @@ int main() {
 	TestInitNoPart();
 	TestReadWriteAcrossPage();
 	TestLongTransfer();
+	TestWindowOverheadShrinksWindow();
+	TestWindowOverheadAboveCeRefused();
 	TestTopOfPart();
 	TestRanges();
 	TestIdentify();

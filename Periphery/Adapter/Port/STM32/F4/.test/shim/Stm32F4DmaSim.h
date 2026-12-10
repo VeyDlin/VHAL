@@ -5,6 +5,7 @@
 // does not move data: a test sets the enable bit and reads back what the adapter programmed.
 #include <System/System.h>
 #include <Stm32F4ErrorStatusSim.h>
+#include <string>
 #include <vector>
 
 
@@ -129,13 +130,45 @@ inline uint32 LL_AHB1_GRP1_IsEnabledClock(uint32) {
 }
 
 
+inline void SimDmaRaiseTransferComplete(DMA_TypeDef *dma, uint32 stream);
+
+
+// A test sets simDmaEndBeforeEnableRead to end the run just before the next enable read: the transfer-complete flag is set and the
+// stream is disabled, as a normal transfer ends, so the read sees the run as finished.
+inline bool simDmaEndBeforeEnableRead = false;
+
+
 inline uint32 LL_DMA_IsEnabledStream(DMA_TypeDef *dma, uint32 stream) {
+	if (simDmaEndBeforeEnableRead) {
+		simDmaEndBeforeEnableRead = false;
+		SimDmaRaiseTransferComplete(dma, stream);
+		dma->CR[stream] &= ~DMA_SxCR_EN;
+	}
 	return SimDmaStreamEnabled(dma, stream) ? 1U : 0U;
 }
 
 
+// The order of the events the models report, one entry each: a stream enable, with the direction the stream was programmed to,
+// and the SPI request enables of the SPI model. A test reads the order the adapter used.
+inline std::vector<std::string> simDmaOrderLog;
+
+
 inline void LL_DMA_EnableStream(DMA_TypeDef *dma, uint32 stream) {
 	dma->CR[stream] |= DMA_SxCR_EN;
+	bool peripheralToMemory = (dma->CR[stream] & DMA_SxCR_DIR) == LL_DMA_DIRECTION_PERIPH_TO_MEMORY;
+	simDmaOrderLog.push_back(peripheralToMemory ? "stream periph-to-mem" : "stream mem-to-periph");
+}
+
+
+// Sets the transfer-complete flag of a stream in LISR or HISR, as the hardware does at the end of a normal transfer.
+inline void SimDmaRaiseTransferComplete(DMA_TypeDef *dma, uint32 stream) {
+	static constexpr uint32 groupOffsets[4] = { 0, 6, 16, 22 };
+	uint32 bit = 1U << (groupOffsets[stream % 4] + 5);
+	if (stream < 4) {
+		dma->LISR |= bit;
+	} else {
+		dma->HISR |= bit;
+	}
 }
 
 
@@ -249,6 +282,11 @@ inline void LL_DMA_SetMemoryAddress(DMA_TypeDef *dma, uint32 stream, uint32 addr
 
 inline void LL_DMA_SetPeriphAddress(DMA_TypeDef *dma, uint32 stream, uint32 address) {
 	dma->PAR[stream] = address;
+}
+
+
+inline uint32 LL_DMA_GetPeriphAddress(DMA_TypeDef *dma, uint32 stream) {
+	return dma->PAR[stream];
 }
 
 

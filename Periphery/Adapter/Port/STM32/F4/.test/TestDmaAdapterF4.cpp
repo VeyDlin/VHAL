@@ -124,6 +124,24 @@ void TestNormalCompletionEndsRun() {
 }
 
 
+// GetStatus must read the stream's enable bit before its transfer-complete flag. A normal transfer sets TCIF and clears EN at its end,
+// so a run that ends during the status read reports ok when the enable bit is read first: the flag is set by the time it is read. The
+// model ends the run at the enable read. Code that reads the flag first sees the run still going, then the enable bit as cleared, and
+// reports stop.
+void TestRunEndingBetweenStatusReadsReportsOk() {
+	ResetCase();
+
+	ADMA dma(DMA1, 5);
+	ConfigureDma(dma, false);
+	EXPECT(dma.Start(source, &peripheralRegister, 4) == ResultStatus::ok);
+
+	simDmaEndBeforeEnableRead = true;
+	EXPECT(dma.GetStatus() == ResultStatus::ok);
+	EXPECT(!SimDmaStreamEnabled(DMA1, 5));
+	simDmaEndBeforeEnableRead = false;
+}
+
+
 // A circular run never ends at its transfer-complete interrupt: every completion calls back, the interrupt stays on and the stream keeps running.
 void TestCircularCompletionKeepsRunning() {
 	ResetCase();
@@ -155,6 +173,7 @@ int main() {
 	TestNormalStartLatchesNormalRun();
 	TestRunModeFollowsLastStart();
 	TestNormalCompletionEndsRun();
+	TestRunEndingBetweenStatusReadsReportsOk();
 	TestCircularCompletionKeepsRunning();
 
 	if (failureCount != 0) {

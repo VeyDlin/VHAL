@@ -22,15 +22,23 @@ namespace DemoVubPsram {
 		constexpr uint8 MosiPin = 7;
 
 
-		// The part's CE# low maximum is the default 3 us: it fits both grades of the part and the 48 MHz window.
+		// The board's part is marked ESP-PSRAM64H, whose CE# low maximum is 8 us (Espressif ESP-PSRAM64/64H datasheet, 10.5
+		// Table 10-5). A board with the 105 C grade of the APS6404L (3 us) keeps the driver's default instead.
 		constexpr SpiPsram::Config PsramConfig{
 			.part = &SpiPsramIC::APS6404L,
-			.clockHz = SpiMaxHz
+			.clockHz = SpiMaxHz,
+			.ceMaxUs = 8,
+			// The window's time outside its bits on this board, in nanoseconds (chip-select steps and the window tail). Set from the board.
+			.windowOverheadNs = 1100
 		};
 
 
 		AGPIO chipSelect(GPIOA, ChipSelectPin);
 		SPIAdapterF4 spi(SPI1, BusClockHz);
+
+		// The two DMA2 streams of SPI1 (RM0383 Table 28, channel 3): stream 0 receives, stream 3 transmits.
+		ADMA receiveStream(DMA2, 0);
+		ADMA transmitStream(DMA2, 3);
 
 
 		// The flash bus adapter: the SPI adapter holds its chip-select window, and this wrapper drives the PSRAM's chip select on PA4.
@@ -42,6 +50,7 @@ namespace DemoVubPsram {
 
 		public:
 			PsramSpiAdapter(SPIAdapterF4& adapter, AGPIO& pin) : spi(adapter), chipSelect(pin) {
+				spi.SetWindowChipSelect(&chipSelect);
 			}
 
 
@@ -54,6 +63,12 @@ namespace DemoVubPsram {
 
 				chipSelect.SetState(true);
 				spi.Continuous(false);
+			}
+
+
+			// The window's transfer. The SPI drives the chip select of the window itself, on the pin given at construction.
+			ResultStatus WriteReadWindow(uint8* transmit, uint8* receive, uint32 size) {
+				return spi.WriteReadWindow(transmit, receive, size);
 			}
 
 
@@ -78,11 +93,28 @@ namespace DemoVubPsram {
 			Result<uint32> SetClock(uint32 maxSpeedHz) {
 				return spi.SetClock(maxSpeedHz);
 			}
+
+
+			// The window calls of the bus: the streams are armed before chip select falls, the window runs inside it, and the requests are
+			// cleared after it rises (SpiFlashBus, WindowDmaAdapter).
+			ResultStatus ArmWriteRead(uint8* transmit, uint8* receive, uint32 size) {
+				return spi.ArmWriteRead(transmit, receive, size);
+			}
+
+
+			ResultStatus WriteReadArray(uint8* transmit, uint8* receive, uint32 size) {
+				return spi.WriteReadArray(transmit, receive, size);
+			}
+
+
+			ResultStatus DisarmWriteRead() {
+				return spi.DisarmWriteRead();
+			}
 		};
 
 
 		PsramSpiAdapter spiAdapter(spi, chipSelect);
-		SpiFlashBus<PsramSpiAdapter> bus(spiAdapter);
+		SpiFlashBus<PsramSpiAdapter> bus(spiAdapter, true);
 		SpiPsram psram(bus, PsramConfig);
 		ResultStatus initializationStatus = ResultStatus::notReady;
 
@@ -135,7 +167,12 @@ namespace DemoVubPsram {
 				return result.Error();
 			}
 
-			return result.Value() == SpiMaxHz ? ResultStatus::ok : ResultStatus::notReady;
+			if (result.Value() != SpiMaxHz) {
+				return ResultStatus::notReady;
+			}
+
+			// The streams are configured here, after the DMA clock the BSP enabled.
+			return spi.SetDMA(&transmitStream, &receiveStream, ADMA::Peripheral::Channel3);
 		}
 	}
 

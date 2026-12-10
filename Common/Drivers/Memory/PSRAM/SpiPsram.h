@@ -49,6 +49,8 @@ public:
 		uint32 ceMaxUs = 3;          // The CE# low maximum (tCEM). 3 fits both grades and lets Init read its three ID bytes at 25 MHz;
 		                             // 8 is the standard grade and lets Identify read the full eight-byte EID at 25 MHz.
 		uint8 chipIndex = 0;         // The chip select on the bus. Init refuses an index at or above ChipCount().
+		uint64 windowOverheadNs = 0; // The in-window time that is not a bit of the window, in nanoseconds: the chip-select steps and the
+		                             // window tail of the bus. The bound takes it out of tCEM, so a window carries fewer bytes. Zero counts none.
 	};
 
 
@@ -172,7 +174,7 @@ public:
 		while (!data.empty()) {
 			std::size_t chunk = ChunkBytes(position, data.size(), readHeaderBytes);
 			transaction.address = position;
-			status = bus.Read(transaction, data.first(chunk));
+			status = MaskedWindow([this, &transaction, &data, chunk]() -> ResultStatus { return bus.Read(transaction, data.first(chunk)); });
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -202,7 +204,7 @@ public:
 		while (!data.empty()) {
 			std::size_t chunk = ChunkBytes(position, data.size(), writeHeaderBytes);
 			transaction.address = position;
-			status = bus.Write(transaction, data.first(chunk));
+			status = MaskedWindow([this, &transaction, &data, chunk]() -> ResultStatus { return bus.Write(transaction, data.first(chunk)); });
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -222,18 +224,30 @@ public:
 			return ResultStatus::invalidParameter;
 		}
 
-		ResultStatus status = bus.Command(Opcode(opcodeResetEnable));
+		ResultStatus status = MaskedWindow([this]() -> ResultStatus { return bus.Command(Opcode(opcodeResetEnable)); });
 		if (status != ResultStatus::ok) {
 			return status;
 		}
 
-		status = bus.Command(Opcode(opcodeReset));
+		status = MaskedWindow([this]() -> ResultStatus { return bus.Command(Opcode(opcodeReset)); });
 		System::DelayUs(config.part->resetUs);
 		return status;
 	}
 
 
 private:
+	// Runs one chip-select window with interrupts masked. tCEM is a maximum, and an interrupt inside a window would stretch CE# low. The
+	// window bound (windowBytes) is the time of its bytes back to back, so the mask lasts at most ceMaxUs as long as the bytes go back to
+	// back to back. Sections nest, so a window inside a caller's section is fine.
+	template<typename Window>
+	ResultStatus MaskedWindow(Window window) {
+		System::CriticalSection(true);
+		ResultStatus status = window();
+		System::CriticalSection(false);
+		return status;
+	}
+
+
 	// The configuration check and the window bound. Every refusal is invalidParameter.
 	ResultStatus CheckConfig() {
 		if (config.part == nullptr || config.chipIndex >= bus.ChipCount()) {
@@ -278,6 +292,20 @@ private:
 			return ResultStatus::invalidParameter;
 		}
 		windowBytes = raw - 1u;
+
+		// The time the driver spends inside the window before and after the bytes (Config::windowOverheadNs) comes out of the bound as well:
+		// the bytes of a window must fit tCEM less that time, at the bus clock. The smaller of the two bounds is the window.
+		uint64 availableNs = static_cast<uint64>(config.ceMaxUs) * 1000u;
+		if (availableNs <= config.windowOverheadNs) {
+			return ResultStatus::invalidParameter;
+		}
+		uint64 timeBytes = (availableNs - config.windowOverheadNs) * config.clockHz / 8'000'000'000u;
+		if (timeBytes < windowBytes) {
+			windowBytes = static_cast<uint32>(timeBytes);
+		}
+		if (windowBytes <= readHeaderBytes) {
+			return ResultStatus::invalidParameter;
+		}
 		return ResultStatus::ok;
 	}
 
@@ -345,7 +373,7 @@ private:
 		transaction.address = 0;
 		transaction.maxClockHz = Limit(IdClockHz());
 		std::array<uint8, identityBytes> id{};
-		ResultStatus status = bus.Read(transaction, std::span<uint8>(id.data(), count));
+		ResultStatus status = MaskedWindow([this, &transaction, &id, count]() -> ResultStatus { return bus.Read(transaction, std::span<uint8>(id.data(), count)); });
 		if (status != ResultStatus::ok) {
 			return status;
 		}

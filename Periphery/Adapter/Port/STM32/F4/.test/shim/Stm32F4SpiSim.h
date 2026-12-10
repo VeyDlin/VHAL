@@ -6,7 +6,9 @@
 // call sees the flags the model has set.
 #include <System/System.h>
 #include <SimTick.h>
+#include <Stm32F4DmaSim.h>
 #include <Stm32F4ErrorStatusSim.h>
+#include <cstdint>
 #include <deque>
 #include <vector>
 
@@ -18,6 +20,10 @@
 #define SPI_CR2_ERRIE    (1U << 5)
 #define SPI_CR2_RXNEIE   (1U << 6)
 #define SPI_CR2_TXEIE    (1U << 7)
+
+// CR2 DMA request enables. A stream of the SPI is served only while its enable is set.
+#define SPI_CR2_RXDMAEN  (1U << 0)
+#define SPI_CR2_TXDMAEN  (1U << 1)
 
 // SR status bits.
 #define SPI_SR_RXNE      (1U << 0)
@@ -88,6 +94,12 @@ inline uint32 simPrimask = 0;
 inline bool simSpiRxneStuck = false;
 inline bool simSpiTxeStuck = false;
 
+// A stuck DMA: a set knob keeps the transfer from running, so its streams never complete.
+inline bool simSpiDmaStuck = false;
+
+// The buffers the DMA may move bytes from or to. A stream holds only the low 32 bits of an address, so a test registers each buffer.
+inline std::vector<uint8*> simDmaBuffers;
+
 
 inline void SimSpiResetModel() {
 	simSpiWritten.clear();
@@ -96,6 +108,9 @@ inline void SimSpiResetModel() {
 	simPrimask = 0;
 	simSpiRxneStuck = false;
 	simSpiTxeStuck = false;
+	simSpiDmaStuck = false;
+	simDmaBuffers.clear();
+	simDmaOrderLog.clear();
 }
 
 
@@ -202,3 +217,122 @@ inline uint8 LL_SPI_ReceiveData8(SPI_TypeDef *spi) {
 	spi->SR &= ~SPI_SR_RXNE;
 	return simSpiRxData;
 }
+
+
+
+// The address a stream holds for a buffer or register: its low 32 bits, as the adapter writes it.
+inline uint32 SimDmaAddress(const void *address) {
+	return static_cast<uint32>(reinterpret_cast<uintptr_t>(address));
+}
+
+
+// The address of the data register, as the LL call of the device gives it.
+inline uint32 LL_SPI_DMA_GetRegAddr(const SPI_TypeDef *spi) {
+	return SimDmaAddress(&spi->DR);
+}
+
+
+inline void SimDmaRegisterBuffer(const void *buffer) {
+	simDmaBuffers.push_back(const_cast<uint8*>(static_cast<const uint8*>(buffer)));
+}
+
+
+inline uint8 *SimDmaBufferAt(uint32 address) {
+	for (uint8 *buffer : simDmaBuffers) {
+		if (SimDmaAddress(buffer) == address) {
+			return buffer;
+		}
+	}
+
+	return nullptr;
+}
+
+
+// The enabled stream of a controller whose data register is the address and whose direction is the given one.
+inline bool SimFindEnabledStream(uint32 direction, uint32 address, DMA_TypeDef *&controller, uint32 &stream) {
+	DMA_TypeDef *controllers[2] = { &simDma1, &simDma2 };
+	for (DMA_TypeDef *candidate : controllers) {
+		for (uint32 index = 0; index < 8; index++) {
+			if (!SimDmaStreamEnabled(candidate, index) || candidate->PAR[index] != address) {
+				continue;
+			}
+
+			if ((candidate->CR[index] & DMA_SxCR_DIR) != direction) {
+				continue;
+			}
+
+			controller = candidate;
+			stream = index;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
+// Runs a full-duplex transfer once both SPI request enables are set and a receive and a transmit stream are enabled on the data
+// register. Each byte is clocked out of the transmit buffer and the byte it receives is written to the receive buffer, then both
+// streams stop with their transfer-complete flags set. A stuck knob leaves the transfer undone.
+inline void SimSpiDmaRunIfArmed(SPI_TypeDef *spi) {
+	if ((spi->CR2 & (SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN)) != (SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN) || simSpiDmaStuck) {
+		return;
+	}
+
+	uint32 dataAddress = SimDmaAddress(&spi->DR);
+	DMA_TypeDef *receiveController = nullptr;
+	DMA_TypeDef *transmitController = nullptr;
+	uint32 receiveStream = 0;
+	uint32 transmitStream = 0;
+	if (!SimFindEnabledStream(LL_DMA_DIRECTION_PERIPH_TO_MEMORY, dataAddress, receiveController, receiveStream)) {
+		return;
+	}
+
+	if (!SimFindEnabledStream(LL_DMA_DIRECTION_MEMORY_TO_PERIPH, dataAddress, transmitController, transmitStream)) {
+		return;
+	}
+
+	uint32 count = receiveController->NDTR[receiveStream];
+	if (transmitController->NDTR[transmitStream] != count) {
+		System::Abort("the DMA streams of an SPI transfer count different items", __FILE__, __LINE__);
+	}
+
+	uint8 *source = SimDmaBufferAt(transmitController->M0AR[transmitStream]);
+	uint8 *destination = SimDmaBufferAt(receiveController->M0AR[receiveStream]);
+	if (source == nullptr || destination == nullptr) {
+		System::Abort("the DMA of an SPI transfer uses a buffer that the test did not register", __FILE__, __LINE__);
+	}
+
+	for (uint32 index = 0; index < count; index++) {
+		LL_SPI_TransmitData8(spi, source[index]);
+		destination[index] = LL_SPI_ReceiveData8(spi);
+	}
+
+	receiveController->NDTR[receiveStream] = 0;
+	transmitController->NDTR[transmitStream] = 0;
+	receiveController->CR[receiveStream] &= ~DMA_SxCR_EN;
+	transmitController->CR[transmitStream] &= ~DMA_SxCR_EN;
+	SimDmaRaiseTransferComplete(receiveController, receiveStream);
+	SimDmaRaiseTransferComplete(transmitController, transmitStream);
+}
+
+
+// The request enables of the DMA. Each one is logged in order, and setting one runs a transfer if the other one and both streams are ready.
+inline void LL_SPI_EnableDMAReq_RX(SPI_TypeDef *spi) {
+	spi->CR2 |= SPI_CR2_RXDMAEN;
+	simDmaOrderLog.push_back("SPI RX DMA request");
+	SimSpiDmaRunIfArmed(spi);
+}
+
+
+inline void LL_SPI_EnableDMAReq_TX(SPI_TypeDef *spi) {
+	spi->CR2 |= SPI_CR2_TXDMAEN;
+	simDmaOrderLog.push_back("SPI TX DMA request");
+	SimSpiDmaRunIfArmed(spi);
+}
+
+
+inline void LL_SPI_DisableDMAReq_RX(SPI_TypeDef *spi) { spi->CR2 &= ~SPI_CR2_RXDMAEN; }
+inline void LL_SPI_DisableDMAReq_TX(SPI_TypeDef *spi) { spi->CR2 &= ~SPI_CR2_TXDMAEN; }
+inline uint32 LL_SPI_IsEnabledDMAReq_RX(SPI_TypeDef *spi) { return (spi->CR2 & SPI_CR2_RXDMAEN) != 0; }
+inline uint32 LL_SPI_IsEnabledDMAReq_TX(SPI_TypeDef *spi) { return (spi->CR2 & SPI_CR2_TXDMAEN) != 0; }
