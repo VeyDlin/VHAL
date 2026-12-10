@@ -1,11 +1,13 @@
 #pragma once
 #include <VHAL.h>
+#include <Adapter/Port/ESP32/Common/USBDeviceAdapterBufferDmaESP.h>
 
 
 class BSP {
 public:
-	// The USB device's adapter: the OTG HS core at full speed. The device stack drives it, and the core's interrupt is the adapter's own.
-	static AUSB usbAdapter;
+	// The USB device's adapter: the OTG HS core in buffer DMA mode, so the core moves the packets and the CPU does not write the FIFOs.
+	// The device stack drives it, and the core's interrupt is the adapter's own.
+	static AUSBBufferDma usbAdapter;
 
 
 public:

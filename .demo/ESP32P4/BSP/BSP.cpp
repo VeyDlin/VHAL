@@ -2,7 +2,7 @@
 #include <esp_timer.h>
 
 
-AUSB BSP::usbAdapter;
+AUSBBufferDma BSP::usbAdapter;
 
 
 void BSP::InitSystemTick(uint32 ms) {

@@ -36,6 +36,14 @@ The target comes from `sdkconfig.defaults` (`CONFIG_IDF_TARGET="esp32p4"`). `sdk
 1000 Hz FreeRTOS tick, no exceptions and no RTTI, and a 16 MB flash. It also turns the PSRAM on (`CONFIG_SPIRAM`) and keeps `malloc` in
 internal memory (`CONFIG_SPIRAM_USE_CAPS_ALLOC`).
 
+ESP-IDF reads `sdkconfig.defaults` only when it creates `sdkconfig`. A build tree made before a change to the defaults keeps its old
+`sdkconfig`, so delete that file (it is generated and not in git) after pulling a change to `sdkconfig.defaults`. Without that, an old tree
+builds without the PSRAM, and the console does not print the `raw psram buffer` line at start.
+
+The USB adapter is `AUSBBufferDma` (`BSP/BSP.h`): the OTG core moves the packets by buffer DMA, and the CPU does not copy them through the
+FIFOs. That family needs the ESP-IDF component `esp_mm` in `REQUIRES` (`main/CMakeLists.txt`). The bulk channel's stages are aligned to the
+64-byte cache line, so the adapter hands them to the core without copying them.
+
 Inside the VHAL repository the demo uses the enclosing checkout. Elsewhere, pass the checkout: `idf.py -D VHAL_DIR=/path/to/VHAL build`.
 
 
