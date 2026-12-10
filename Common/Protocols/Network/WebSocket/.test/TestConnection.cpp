@@ -136,6 +136,13 @@ struct Harness {
 	void Feed(const Bytes& bytes) {
 		socket.Queue(bytes);
 	}
+
+
+	// The peer ends its side of the stream. After a failure the connection waits for this, then closes.
+	void EndStream() {
+		socket.script.push_back(ScriptedSocket::Step{ Bytes(), ResultStatus::connectionClosed });
+		connection.Process();
+	}
 };
 
 
@@ -318,6 +325,8 @@ static void RefusesAnUnmaskedClientFrame() {
 	h.Feed(Frame(true, 0x1, Text("hi"), false));
 	h.Drain();
 	VHAL_CHECK(h.socket.written == ServerFrame(true, 0x8, CodeBytes(1002)));
+	VHAL_CHECK(h.closes.empty());
+	h.EndStream();
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1002);
 	VHAL_CHECK(h.pieces.empty());
 	VHAL_CHECK_EQ(h.socket.closeCount, 1);
@@ -329,11 +338,13 @@ static void RefusesAControlFrameOver125BytesAndAFragmentedOne() {
 	Harness<ScriptedSocket> over;
 	over.Feed(ClientFrame(true, 0x9, Bytes(126, 0x41)));
 	over.Drain();
+	over.EndStream();
 	VHAL_CHECK(over.closes.size() == 1 && over.closes[0] == 1002);
 
 	Harness<ScriptedSocket> fragmented;
 	fragmented.Feed(ClientFrame(false, 0x9, Text("ab")));
 	fragmented.Drain();
+	fragmented.EndStream();
 	VHAL_CHECK(fragmented.closes.size() == 1 && fragmented.closes[0] == 1002);
 }
 
@@ -343,6 +354,7 @@ static void RefusesInvalidUtf8WithoutDeliveringIt() {
 	Harness<ScriptedSocket> h;
 	h.Feed(ClientFrame(true, 0x1, Bytes{ 'a', 0xFF }));
 	h.Drain();
+	h.EndStream();
 	VHAL_CHECK(h.socket.written == ServerFrame(true, 0x8, CodeBytes(1007)));
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1007);
 	VHAL_CHECK(h.pieces.empty());
@@ -365,6 +377,7 @@ static void RefusesUtf8ThatBreaksAcrossFragments() {
 	h.Feed(ClientFrame(false, 0x1, Bytes{ 0xE2, 0x82 }));
 	h.Feed(ClientFrame(true, 0x0, Bytes{ 0x41 }));
 	h.Drain();
+	h.EndStream();
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1007);
 }
 
@@ -374,6 +387,7 @@ static void RefusesATextMessageThatEndsInsideACharacter() {
 	Harness<ScriptedSocket> h;
 	h.Feed(ClientFrame(true, 0x1, Bytes{ 0xE2, 0x82 }));
 	h.Drain();
+	h.EndStream();
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1007);
 }
 
@@ -383,6 +397,7 @@ static void RefusesASingleFrameOverTheBoundWith1009() {
 	Harness<ScriptedSocket> h;
 	h.Feed(ClientFrame(true, 0x2, Bytes(65, 0x00)));
 	h.Drain();
+	h.EndStream();
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1009);
 	VHAL_CHECK(h.pieces.empty());
 }
@@ -394,6 +409,7 @@ static void RefusesFragmentsThatAddUpOverTheBoundWith1009() {
 	h.Feed(ClientFrame(false, 0x2, Bytes(40, 0x00)));
 	h.Feed(ClientFrame(true, 0x0, Bytes(30, 0x00)));
 	h.Drain();
+	h.EndStream();
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1009);
 	VHAL_CHECK_EQ(h.pieces.size(), 1);
 }
@@ -404,6 +420,7 @@ static void RefusesAContinuationWithNoMessageOpen() {
 	Harness<ScriptedSocket> h;
 	h.Feed(ClientFrame(true, 0x0, Text("x")));
 	h.Drain();
+	h.EndStream();
 	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1002);
 }
 
@@ -496,6 +513,19 @@ static void AnEndedSocketIsReportedAs1006() {
 }
 
 
+// After a failure the peer may never end the stream: the close times out and ends with the failure's code.
+static void FailureTimesOutWithItsCode() {
+	Harness<ScriptedSocket> h;
+	h.Feed(Frame(true, 0x1, Text("hi"), false));
+	h.Drain();
+	VHAL_CHECK(h.closes.empty());
+	h.socket.nowMs += 5000;
+	VHAL_CHECK(h.connection.Process() == ResultStatus::timeout);
+	VHAL_CHECK(h.closes.size() == 1 && h.closes[0] == 1002);
+	VHAL_CHECK_EQ(h.socket.closeCount, 1);
+}
+
+
 static void ProcessWithNothingToReadReturnsTimeout() {
 	Harness<ScriptedSocket> h;
 	VHAL_CHECK(h.connection.Process() == ResultStatus::timeout);
@@ -537,6 +567,7 @@ int main() {
 	ReportsBusyWhenTheSocketCannotTakeTheFrame();
 	AFailedWriteEndsTheConnectionWith1006();
 	AnEndedSocketIsReportedAs1006();
+	FailureTimesOutWithItsCode();
 	ProcessWithNothingToReadReturnsTimeout();
 	return VhalCheck::Finish("TestConnection");
 }

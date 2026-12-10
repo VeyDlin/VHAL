@@ -36,9 +36,13 @@ private:
 	};
 
 
+	// discard: after a protocol failure, the bytes are read and dropped until the peer's end of the stream or the close timeout.
+	// The unread bytes must not be left in the socket when it closes, or the kernel resets the connection and the peer loses
+	// the close frame (RFC 6455 7.1.1).
 	enum class Stage : uint8 {
 		header,
-		payload
+		payload,
+		discard
 	};
 
 
@@ -54,6 +58,8 @@ private:
 	Stage stage = Stage::header;
 	uint16 closeCode = 0;
 	uint32 closeStartMs = 0;
+	// The code of a protocol failure, reported when the close ends without the peer's code. 0 when there is none.
+	uint16 pendingCode = 0;
 	WebSocketFrame::Reader reader{ true };
 	uint64 frameRemaining = 0;
 	std::array<uint8, kMaxControlPayload> controlPayload{};
@@ -104,7 +110,7 @@ public:
 		}
 
 		if (state == State::closing && Ticks::Elapsed(clockMs(), closeStartMs, closeTimeoutMs)) {
-			Finish(1006);
+			Finish(AbandonCode());
 			return ResultStatus::timeout;
 		}
 
@@ -115,7 +121,7 @@ public:
 				return ResultStatus::timeout;
 			}
 
-			Finish(1006);
+			Finish(AbandonCode());
 			return ResultStatus::connectionClosed;
 		}
 
@@ -202,15 +208,14 @@ private:
 	// Handles the bytes Process() read. Stops when the bytes run out or the connection ends.
 	void Consume() {
 		while (rxPos < rxLength && state != State::closed) {
-			if (stage == Stage::header) {
+			if (stage == Stage::discard) {
+				rxPos = rxLength;
+			} else if (stage == Stage::header) {
 				WebSocketFrame::Reader::Status status = WebSocketFrame::Reader::Status::incomplete;
 				rxPos += reader.Feed(std::span<const uint8>(rxBuffer.data() + rxPos, rxLength - rxPos), status);
 				if (status == WebSocketFrame::Reader::Status::protocolError) {
 					Fail(1002);
-					return;
-				}
-
-				if (status == WebSocketFrame::Reader::Status::complete) {
+				} else if (status == WebSocketFrame::Reader::Status::complete) {
 					BeginFrame();
 				}
 			} else {
@@ -270,7 +275,7 @@ private:
 			controlLength += count;
 		} else {
 			DeliverPiece(std::span<const uint8>(data, count), lastOfFrame);
-			if (state == State::closed) {
+			if (stage != Stage::payload) {
 				return;
 			}
 		}
@@ -283,6 +288,11 @@ private:
 
 	// Hands one piece of a data message to onMessage. Text is checked first, so invalid bytes are never delivered (1007).
 	void DeliverPiece(std::span<const uint8> piece, bool lastOfFrame) {
+		// Once the close has started, a message is not handed on.
+		if (state != State::open) {
+			return;
+		}
+
 		bool text = messageOpcode == WebSocketFrame::Opcode::text;
 		bool lastOfMessage = lastOfFrame && reader.GetHeader().fin;
 		if (text) {
@@ -319,8 +329,10 @@ private:
 	void HandleControl() {
 		WebSocketFrame::Opcode opcode = reader.GetHeader().opcode;
 		if (opcode == WebSocketFrame::Opcode::ping) {
-			// The pong carries the ping's payload unchanged (RFC 6455 5.5.3).
-			SendFrame(WebSocketFrame::Opcode::pong, true, controlPayload.data(), controlLength);
+			// The pong carries the ping's payload unchanged (RFC 6455 5.5.3). No pong is sent once the close has started.
+			if (state == State::open) {
+				SendFrame(WebSocketFrame::Opcode::pong, true, controlPayload.data(), controlLength);
+			}
 		} else if (opcode == WebSocketFrame::Opcode::close) {
 			HandleClose();
 		}
@@ -332,20 +344,20 @@ private:
 	void HandleClose() {
 		uint16 code = 1005;
 		if (controlLength == 1) {
-			Fail(1002);
+			FailClose(1002);
 			return;
 		}
 
 		if (controlLength >= 2) {
 			code = ByteConverter::Get<uint16, ByteOrder::big>(controlPayload, 0);
 			if (!WebSocketFrame::IsSendableCloseCode(code)) {
-				Fail(1002);
+				FailClose(1002);
 				return;
 			}
 
 			std::string_view reason(reinterpret_cast<const char*>(controlPayload.data() + 2), controlLength - 2);
 			if (!WebSocketFrame::IsValidUtf8(reason)) {
-				Fail(1007);
+				FailClose(1007);
 				return;
 			}
 		}
@@ -361,8 +373,43 @@ private:
 	}
 
 
-	// A protocol error: the close code is sent, then the connection ends without waiting for the peer (RFC 6455 7.1.7).
+	// The code that ends a close which the peer does not complete: the failure's code, or 1006 (RFC 6455 7.1.5).
+	uint16 AbandonCode() const {
+		return (pendingCode != 0) ? pendingCode : 1006;
+	}
+
+
+	// A protocol failure (RFC 6455 7.1.7): the close frame with code is sent, then the bytes are discarded until the peer ends
+	// the stream or the close times out. The connection ends with code.
 	void Fail(uint16 code) {
+		if (state == State::closed) {
+			return;
+		}
+
+		if (state == State::open) {
+			std::array<uint8, 2> payload{};
+			ByteConverter::Put<uint16, ByteOrder::big>(payload, 0, code);
+			ResultStatus status = SendFrame(WebSocketFrame::Opcode::close, true, payload.data(), payload.size());
+			if (status != ResultStatus::ok) {
+				Finish(code);
+				return;
+			}
+
+			state = State::closing;
+			closeStartMs = clockMs();
+		}
+
+		if (pendingCode == 0) {
+			pendingCode = code;
+		}
+
+		stage = Stage::discard;
+	}
+
+
+	// A failure found in the peer's close frame: the close is answered with code, and the connection ends at once, because the
+	// peer has already closed its side of the handshake.
+	void FailClose(uint16 code) {
 		if (state == State::open) {
 			std::array<uint8, 2> payload{};
 			ByteConverter::Put<uint16, ByteOrder::big>(payload, 0, code);
