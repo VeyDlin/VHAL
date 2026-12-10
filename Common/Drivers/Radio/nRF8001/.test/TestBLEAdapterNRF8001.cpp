@@ -6,6 +6,8 @@
 #include <vector>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // Host tests of the adapter over the simulated chip: the start and its timeout, the advertising commands and their bytes, the
 // link events and addresses, subscription and notification with the data credits, writes from the link, the value pushed for a
 // read, the bond saved at a disconnect and written back at the next start, the transmit power levels, and the refusals.

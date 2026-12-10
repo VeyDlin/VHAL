@@ -4,6 +4,8 @@
 #include <array>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // Consumer control over HID over GATT: one 16-bit usage of the Consumer page (0x0C), as a media key sends it. The report is the usage, little-endian,
 // as the old nRF8001 driver's multimedia report carries it (BLEMultimedia.h, a 2-byte report). Usages 0x0001 to 0x03FF are the ones the report
 // range takes; 0 is the released state, and Press() refuses it.

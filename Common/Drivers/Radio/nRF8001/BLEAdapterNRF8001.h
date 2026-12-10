@@ -7,6 +7,8 @@
 #include <cstring>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // The nRF8001 as a BLEAdapter: the peripheral role over the ACI protocol, one link at a time. The chip is driven from Process():
 // each call moves the events the chip has to the adapter, so the application calls Process() in its loop. The GATT table is
 // sent to the chip at Initialization(), from the services registered with AddService(), in the order the old driver writes it

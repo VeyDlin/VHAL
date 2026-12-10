@@ -4,6 +4,8 @@
 #include <cstring>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // Turns the GATT table of the adapter into the setup messages the nRF8001 reads at start. The format is the one the old driver
 // writes at run time (nRF8001.h:254 to :798), with the same block types, the same field offsets and the same counts. Each
 // message is passed to the sink in order, so no buffer holds the whole setup. The table is not changed.
