@@ -69,6 +69,9 @@ private:
 	uint8 dataCreditTotal = 0;
 	uint8 dataCredit = 0;
 
+	// Write pipes whose write response could not be queued, one bit per pipe number. Process() sends them.
+	uint64 acknowledgePendingPipes = 0;
+
 	// The last event of the started chip and the last command response, for the waits.
 	bool startedEventSeen = false;
 	uint8 startedMode = 0;
@@ -345,6 +348,8 @@ public:
 		if (!started) {
 			return;
 		}
+
+		SendPendingAcknowledgements();
 
 		AciFrame event;
 		for (uint8 count = 0; count < eventsPerProcess && transport.Poll(event); count++) {
@@ -624,6 +629,8 @@ private:
 		for (uint8 index = 0; index < AciProtocol::pipeStatusBitmapSize; index++) {
 			pipeBitmap[index] = 0;
 		}
+
+		acknowledgePendingPipes = 0;
 	}
 
 
@@ -641,6 +648,12 @@ private:
 				continue;
 			}
 
+			// A write request waits for the chip to acknowledge its pipe; without that the peer's write times out and the link
+			// drops. The old driver acknowledged every write of the pipe (nRF8001.h:1098, lib_aci.cpp:523 at d693b65).
+			if (pipe == binding.writePipe) {
+				AcknowledgeWrite(pipe);
+			}
+
 			Characteristic *characteristic = binding.characteristic;
 			uint8 *storage = characteristic->GetStorage();
 			if (storage == nullptr || length > characteristic->GetCapacity()) {
@@ -653,6 +666,36 @@ private:
 				characteristic->onWrite(linkHandle);
 			}
 			return;
+		}
+	}
+
+
+	// Queues the write response of a write pipe. The acknowledgement spends no data credit, as in the old driver. A full queue
+	// keeps the pipe for Process().
+	void AcknowledgeWrite(uint8 pipe) {
+		AciFrame command;
+		command.bytes[0] = AciProtocol::lengthAck;
+		command.bytes[1] = AciProtocol::cmdSendDataAck;
+		command.bytes[2] = pipe;
+		if (transport.Enqueue(command) != ResultStatus::ok) {
+			acknowledgePendingPipes |= uint64(1) << pipe;
+		}
+	}
+
+
+	// Queues the write responses that found the queue full, lowest pipe first, until the queue is full again.
+	void SendPendingAcknowledgements() {
+		for (uint8 pipe = 1; pipe < 64 && acknowledgePendingPipes != 0; pipe++) {
+			uint64 bit = uint64(1) << pipe;
+			if ((acknowledgePendingPipes & bit) == 0) {
+				continue;
+			}
+
+			acknowledgePendingPipes &= ~bit;
+			AcknowledgeWrite(pipe);
+			if ((acknowledgePendingPipes & bit) != 0) {
+				return;
+			}
 		}
 	}
 
