@@ -552,6 +552,33 @@ void TestPipeErrorReturnsTheCredit() {
 }
 
 
+// A credit is spent only when its command is queued. With the queue full, Notify() returns busy and the credits are all still there:
+// the old driver spent the credit before the send, so a full queue lost one (nRF8001.h:1198 to :1200 at d693b65).
+void TestFullQueueSpendsNoCredit() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	// Each Notify() of the read characteristic queues one set-local-data command and spends no credit. Nothing runs the queue
+	// between the calls, so the queue fills.
+	for (uint8 index = 0; index < AciTransport::queueDepth; index++) {
+		ADAPTER_EQ(adapter.Notify(table.read), ResultStatus::ok);
+	}
+
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+
+	// Once the queue has run, every credit is still there: the three sends are ok, and the fourth is busy.
+	Pump(adapter, 64);
+	SpendAllCredits(adapter, table);
+	Pump(adapter, 16);
+	ADAPTER_EQ(chip.sentPackets.size(), FakeNrf8001::totalCredit);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
 // With the credits spent and no credit event, Notify() returns busy and sends nothing, however long the adapter runs.
 void TestSpentCreditSendsNothing() {
 	FakeNrf8001 chip;
@@ -628,6 +655,7 @@ int main() {
 	TestAdvertisingWithoutUuidSendsNoSetup();
 	TestAdvertisingUuidRefusalsKeepTheChip();
 	TestPipeErrorReturnsTheCredit();
+	TestFullQueueSpendsNoCredit();
 	TestSpentCreditSendsNothing();
 	TestPeerAttErrorKeepsTheCredit();
 	TestPeerAttErrorAsksForBondWithStorage();
