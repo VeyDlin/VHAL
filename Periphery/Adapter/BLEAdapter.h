@@ -11,8 +11,9 @@
 #define VHAL_BLE_ADAPTER
 
 
-// Bluetooth Low Energy: the peripheral role (advertising and a GATT server) and the observer role (scanning).
-// Central connections and a GATT client are not part of this version.
+// Bluetooth Low Energy: the peripheral role (advertising and a GATT server), the observer role (scanning), the central role
+// (connecting to a peer) and a GATT client over a central connection. The central role and the client are optional: a port
+// that does not have them returns notSupported from their methods, which are virtual with that default.
 //
 // The class is not a template: a chip's built-in radio and an external BLE driver both implement it, and portable
 // code takes a BLEAdapter& without knowing which one it got. All BLE types are nested here, so they do not clash
@@ -363,7 +364,36 @@ public:
 	};
 
 
-	enum class Event { Connected, Disconnected, AdvertisingStopped, ScanStopped, MtuChanged, SecurityChanged };
+	enum class Event { Connected, Disconnected, AdvertisingStopped, ScanStopped, MtuChanged, SecurityChanged, ConnectFailed, ConnectCancelled };
+
+
+	// A node that the caller owns and links into the adapter with AddEventListener(). A listener receives every event after
+	// onEvent has run, so a service and a client can both see the same events. The node is intrusive: no heap is used.
+	// The node must stay alive while it is linked. Destroy it only when IsLinked() is false.
+	class EventListener {
+	public:
+		Callback::Function<void(Event event, ConnectionHandle connection)> onEvent;
+
+
+		EventListener() = default;
+
+		EventListener(const EventListener&) = delete;
+		EventListener& operator=(const EventListener&) = delete;
+
+
+		// True from AddEventListener() until the node is unlinked. A removal that is still waiting for the running event counts as linked.
+		bool IsLinked() const {
+			return linked;
+		}
+
+
+	protected:
+		EventListener *next = nullptr;
+		bool linked = false;
+		bool removeRequested = false;
+
+		friend class BLEAdapter;
+	};
 
 
 	enum class IoCapability { None, DisplayOnly, KeyboardOnly, DisplayYesNo, KeyboardDisplay };
@@ -420,6 +450,57 @@ public:
 	};
 
 
+	// The central role. The timeout bounds the connection attempt: when it ends without a connection, ConnectFailed is raised.
+	struct ConnectConfig {
+		uint32 timeoutMs = 10000U;
+	};
+
+
+	// The longest timeout that ConnectConfig accepts.
+	static constexpr uint32 maxConnectTimeoutMs = 60000U;
+
+
+	// A service of a remote peer, as discovery finds it. The handles are the peer's, and the operations take them as they are.
+	struct RemoteService {
+		Uuid uuid;
+		uint16 startHandle = 0;
+		uint16 endHandle = 0;
+	};
+
+
+	// A characteristic of a remote peer. Discovery fills uuid, properties and the handles. The caller sets onNotify, which runs in
+	// the BLE host task for each notification and indication while the characteristic is subscribed. value is valid only during
+	// the call. The object must stay alive while it is subscribed.
+	struct RemoteCharacteristic {
+		Uuid uuid;
+		Properties properties;
+		uint16 declarationHandle = 0;
+		uint16 valueHandle = 0;
+		uint16 endHandle = 0;
+
+		// The Client Characteristic Configuration (0x2902). DiscoverDescriptors() fills it; 0 when the peer has none.
+		uint16 clientConfigurationHandle = 0;
+
+		Callback::Function<void(ConnectionHandle connection, std::span<const uint8> value, bool indication)> onNotify;
+	};
+
+
+	// A descriptor of a remote peer's characteristic. Discovery fills uuid and handle.
+	struct RemoteDescriptor {
+		Uuid uuid;
+		uint16 handle = 0;
+	};
+
+
+	// Runs in the BLE host task when an operation completes, with ok or the reason it failed.
+	using CompletionCallback = Callback::Function<void(ResultStatus status)>;
+
+	// Runs in the BLE host task when a discovery or a read completes. count is the number of entries the discovery stored in its
+	// span, or the number of bytes a read stored in its buffer. bufferOverflow means the peer had more than the span or the buffer holds:
+	// count is then the full span, or the full buffer.
+	using CountCallback = Callback::Function<void(ResultStatus status, uint16 count)>;
+
+
 	static constexpr uint8 fieldCompleteName = 0x09;
 	static constexpr uint8 fieldShortName = 0x08;
 	static constexpr uint8 fieldManufacturerData = 0xFF;
@@ -435,6 +516,13 @@ protected:
 	Parameters parameters;
 	Service *services = nullptr;
 	bool started = false;
+
+
+private:
+	// The listeners in the order they were added. A listener removed while an event runs stays linked, with removeRequested set,
+	// until that event ends. eventDispatchDepth counts the events that are running, in any task.
+	EventListener *eventListeners = nullptr;
+	uint8 eventDispatchDepth = 0;
 
 
 public:
@@ -532,6 +620,131 @@ public:
 
 	virtual ResultStatus SetTxPower(int8 dBm) = 0;
 
+
+	// Adds the listener to the end of the list. A listener that is already linked is left where it is, and a removal of it that
+	// is still waiting is cancelled. A listener added while an event is raised receives that event only if the event has not yet
+	// reached the end of the list. Returns ok.
+	//
+	// Rule for changes during dispatch: AddEventListener() and RemoveEventListener() may be called from any task while events
+	// are raised. A removal that happens while an event is raised takes effect when that event ends: until then the listener is
+	// skipped, and it stays linked, so IsLinked() stays true. Outside an event the removal is immediate. A listener may remove
+	// itself, or another listener, from its own callback. Destroy a listener only when IsLinked() is false.
+	ResultStatus AddEventListener(EventListener& listener) {
+		System::CriticalSection(true);
+		if (listener.linked) {
+			listener.removeRequested = false;
+		} else {
+			listener.next = nullptr;
+			EventListener **link = &eventListeners;
+			while (*link != nullptr) {
+				link = &(*link)->next;
+			}
+
+			*link = &listener;
+			listener.linked = true;
+		}
+
+		System::CriticalSection(false);
+		return ResultStatus::ok;
+	}
+
+
+	// Removes the listener. Returns notExist when it is not linked. See AddEventListener() for the rule during dispatch.
+	ResultStatus RemoveEventListener(EventListener& listener) {
+		ResultStatus status = ResultStatus::notExist;
+		System::CriticalSection(true);
+		if (listener.linked) {
+			status = ResultStatus::ok;
+			listener.removeRequested = true;
+			if (eventDispatchDepth == 0) {
+				UnlinkRequestedListeners();
+			}
+		}
+
+		System::CriticalSection(false);
+		return status;
+	}
+
+
+	// Central role. Connect() starts a connection attempt to the peer and returns at once. The attempt ends with Connected, with
+	// ConnectFailed on a timeout or an error, or with ConnectCancelled after CancelConnect(). Returns invalidParameter for a
+	// timeout of 0 or above maxConnectTimeoutMs.
+	virtual ResultStatus Connect(const Address& /*peer*/, const ConnectConfig& /*config*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Ends a connection attempt that is running. Returns ok when none is running. The attempt then ends with ConnectCancelled.
+	virtual ResultStatus CancelConnect() {
+		return ResultStatus::notSupported;
+	}
+
+
+	// GATT client. Every operation below starts and returns at once, and completes through its callback in the BLE host task.
+	// One operation runs per connection: a second one on the same connection returns busy until the first has completed. The
+	// operations that complete with a callback do not run the callback before they return, so the caller may start the next
+	// operation from it. Each span or buffer must stay valid until its callback has run.
+	//
+	// A discovery that finds more entries than its span holds completes with bufferOverflow, and count is the full span. The
+	// operation still runs to the end of the peer's table.
+	virtual ResultStatus DiscoverServices(ConnectionHandle /*connection*/, std::span<RemoteService> /*services*/, CountCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Discovers the services with the UUID. Otherwise as DiscoverServices().
+	virtual ResultStatus DiscoverService(ConnectionHandle /*connection*/, const Uuid& /*uuid*/, std::span<RemoteService> /*services*/, CountCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Discovers the characteristics of the service, and sets each one's endHandle to the last handle before the next characteristic.
+	virtual ResultStatus DiscoverCharacteristics(ConnectionHandle /*connection*/, const RemoteService& /*service*/, std::span<RemoteCharacteristic> /*characteristics*/, CountCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Discovers the descriptors of the characteristic. The characteristic must come from DiscoverCharacteristics(), which sets its endHandle.
+	// It also sets clientConfigurationHandle when the peer has a Client Characteristic Configuration. A characteristic whose value is the
+	// last handle of its range has no descriptors to discover, and the call returns notExist without a callback.
+	virtual ResultStatus DiscoverDescriptors(ConnectionHandle /*connection*/, RemoteCharacteristic& /*characteristic*/, std::span<RemoteDescriptor> /*descriptors*/, CountCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Reads the value into buffer, and count is the number of bytes stored. Returns notSupported when the characteristic is not readable.
+	virtual ResultStatus ReadCharacteristic(ConnectionHandle /*connection*/, const RemoteCharacteristic& /*characteristic*/, std::span<uint8> /*buffer*/, CountCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Writes the value with a response. Returns notSupported when the characteristic is not writable.
+	virtual ResultStatus WriteCharacteristic(ConnectionHandle /*connection*/, const RemoteCharacteristic& /*characteristic*/, std::span<const uint8> /*value*/, CompletionCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Writes the value without a response. The peer does not reply, so there is no callback and the call does not take the operation
+	// slot of the connection. The call returns when the stack has queued the write.
+	virtual ResultStatus WriteCharacteristicWithoutResponse(ConnectionHandle /*connection*/, const RemoteCharacteristic& /*characteristic*/, std::span<const uint8> /*value*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Writes the Client Characteristic Configuration to start notifications, or indications when indicate is set. Returns notExist
+	// when DiscoverDescriptors() has not found the configuration, and notSupported when the characteristic lacks the property.
+	// Returns busy when the characteristic is already subscribed or being subscribed on the connection. Notifications reach
+	// characteristic.onNotify from then on.
+	virtual ResultStatus Subscribe(ConnectionHandle /*connection*/, RemoteCharacteristic& /*characteristic*/, bool /*indicate*/, CompletionCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
+
+	// Clears the Client Characteristic Configuration. The subscription ends when the call completes, whatever its status.
+	virtual ResultStatus Unsubscribe(ConnectionHandle /*connection*/, RemoteCharacteristic& /*characteristic*/, CompletionCallback /*onComplete*/) {
+		return ResultStatus::notSupported;
+	}
+
 	// Drives radios that have no task of their own (external chips polled by the application).
 	// Ports with their own task leave it empty; calling it is always safe.
 	virtual void Process() { }
@@ -541,9 +754,61 @@ protected:
 	virtual ResultStatus Initialization() = 0;
 
 
-	inline void CallEvent(Event event, ConnectionHandle connection) {
+	// Raises an event for the ports. onEvent runs first, then every listener in the order they were added. Runs in the BLE host task.
+	inline void RaiseEvent(Event event, ConnectionHandle connection) {
 		if (onEvent != nullptr) {
 			onEvent(event, connection);
+		}
+
+		DispatchToListeners(event, connection);
+	}
+
+
+private:
+	// Calls each listener that is not marked for removal. The next node is read under the lock before the call, and a node is
+	// unlinked only when no dispatch runs, so the walk stays on linked nodes while a listener changes the list.
+	void DispatchToListeners(Event event, ConnectionHandle connection) {
+		System::CriticalSection(true);
+		eventDispatchDepth++;
+		EventListener *current = eventListeners;
+		System::CriticalSection(false);
+
+		while (current != nullptr) {
+			System::CriticalSection(true);
+			bool callable = !current->removeRequested;
+			EventListener *following = current->next;
+			System::CriticalSection(false);
+
+			if (callable && current->onEvent != nullptr) {
+				current->onEvent(event, connection);
+			}
+
+			current = following;
+		}
+
+		System::CriticalSection(true);
+		eventDispatchDepth--;
+		if (eventDispatchDepth == 0) {
+			UnlinkRequestedListeners();
+		}
+
+		System::CriticalSection(false);
+	}
+
+
+	// The caller holds the critical section, and no dispatch runs.
+	void UnlinkRequestedListeners() {
+		EventListener **link = &eventListeners;
+		while (*link != nullptr) {
+			EventListener *current = *link;
+			if (current->removeRequested) {
+				*link = current->next;
+				current->next = nullptr;
+				current->linked = false;
+				current->removeRequested = false;
+			} else {
+				link = &current->next;
+			}
 		}
 	}
 };
