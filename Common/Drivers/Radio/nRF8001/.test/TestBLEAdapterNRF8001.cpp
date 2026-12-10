@@ -692,6 +692,172 @@ void TestPeerAttErrorAsksForBondWithStorage() {
 }
 
 
+// The write responses the chip has received: the SendDataAck commands (opcode 16h), each one with its length byte first.
+std::vector<std::vector<uint8>> Acknowledgements(const FakeNrf8001 &chip) {
+	std::vector<std::vector<uint8>> acknowledgements;
+	for (const std::vector<uint8> &command : chip.commandFrames) {
+		if (command.size() > 1 && command[1] == AciProtocol::cmdSendDataAck) {
+			acknowledgements.push_back(command);
+		}
+	}
+
+	return acknowledgements;
+}
+
+
+// A write on a write pipe is acknowledged once, with SendDataAck on that pipe (pipe 5 of the table), and the value reaches onWrite.
+void TestWriteIsAcknowledgedOnWritePipe() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	int writes = 0;
+	table.write.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x12, 0x34 });
+	Pump(adapter, 8);
+
+	ADAPTER_EQ(writes, 1);
+	ADAPTER_EQ(table.write.GetStorage()[0], 0x12);
+	std::vector<std::vector<uint8>> acknowledgements = Acknowledgements(chip);
+	ADAPTER_EQ(acknowledgements.size(), 1);
+	if (acknowledgements.size() == 1) {
+		ADAPTER_FRAME(acknowledgements[0], (std::vector<uint8>{ 0x02, 0x16, 0x05 }));
+	}
+}
+
+
+// Two writes on the write pipe give two acknowledgements, one for each write.
+void TestEachWriteIsAcknowledged() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	int writes = 0;
+	table.write.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x12, 0x34 });
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x56 });
+	Pump(adapter, 16);
+
+	ADAPTER_EQ(writes, 2);
+	ADAPTER_EQ(table.write.GetLength(), 1);
+	ADAPTER_EQ(table.write.GetStorage()[0], 0x56);
+	std::vector<std::vector<uint8>> acknowledgements = Acknowledgements(chip);
+	ADAPTER_EQ(acknowledgements.size(), 2);
+	if (acknowledgements.size() == 2) {
+		ADAPTER_FRAME(acknowledgements[0], (std::vector<uint8>{ 0x02, 0x16, 0x05 }));
+		ADAPTER_FRAME(acknowledgements[1], (std::vector<uint8>{ 0x02, 0x16, 0x05 }));
+	}
+}
+
+
+// A write without response has its own pipe (pipe 4, the only piped characteristic of this service). It gets no SendDataAck, and
+// the value still reaches onWrite.
+void TestWriteWithoutResponseIsNotAcknowledged() {
+	FakeNrf8001 chip;
+	uint8 value[20] = {};
+	BLEAdapter::Properties properties;
+	properties.writeWithoutResponse = true;
+	BLEAdapter::Characteristic characteristic(BLEAdapter::Uuid(0x2A3E), properties, value, 20);
+	BLEAdapter::Service service(BLEAdapter::Uuid(0x180F));
+	service.AddCharacteristic(characteristic);
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	int writes = 0;
+	characteristic.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.ReceiveWrite(4, std::vector<uint8>{ 0x12, 0x34 });
+	Pump(adapter, 8);
+
+	ADAPTER_EQ(writes, 1);
+	ADAPTER_EQ(Acknowledgements(chip).size(), 0);
+}
+
+
+// A write longer than the characteristic holds (20 bytes) is still acknowledged on its write pipe, and onWrite does not run.
+void TestOversizedWriteIsAcknowledged() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	int writes = 0;
+	table.write.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	std::vector<uint8> oversized(21, 0xABU);
+	chip.ReceiveWrite(5, oversized);
+	Pump(adapter, 8);
+
+	ADAPTER_EQ(writes, 0);
+	std::vector<std::vector<uint8>> acknowledgements = Acknowledgements(chip);
+	ADAPTER_EQ(acknowledgements.size(), 1);
+	if (acknowledgements.size() == 1) {
+		ADAPTER_FRAME(acknowledgements[0], (std::vector<uint8>{ 0x02, 0x16, 0x05 }));
+	}
+}
+
+
+// The command queue is full when the write arrives. The acknowledgement is still sent, once, by the Process() calls that follow.
+void TestAcknowledgementSurvivesFullQueue() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	int writes = 0;
+	table.write.onWrite = [&writes](BLEAdapter::ConnectionHandle connection) {
+		(void)connection;
+		writes++;
+	};
+
+	// Each Notify() of the read characteristic queues one command, and nothing runs the queue between the calls.
+	for (uint8 index = 0; index < AciTransport::queueDepth; index++) {
+		ADAPTER_EQ(adapter.Notify(table.read), ResultStatus::ok);
+	}
+
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x12, 0x34 });
+	Pump(adapter, 64);
+
+	ADAPTER_EQ(writes, 1);
+	std::vector<std::vector<uint8>> acknowledgements = Acknowledgements(chip);
+	ADAPTER_EQ(acknowledgements.size(), 1);
+	if (acknowledgements.size() == 1) {
+		ADAPTER_FRAME(acknowledgements[0], (std::vector<uint8>{ 0x02, 0x16, 0x05 }));
+	}
+}
+
+
 } // namespace
 
 
@@ -719,6 +885,11 @@ int main() {
 	TestSpentCreditSendsNothing();
 	TestPeerAttErrorKeepsTheCredit();
 	TestPeerAttErrorAsksForBondWithStorage();
+	TestWriteIsAcknowledgedOnWritePipe();
+	TestEachWriteIsAcknowledged();
+	TestWriteWithoutResponseIsNotAcknowledged();
+	TestOversizedWriteIsAcknowledged();
+	TestAcknowledgementSurvivesFullQueue();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);

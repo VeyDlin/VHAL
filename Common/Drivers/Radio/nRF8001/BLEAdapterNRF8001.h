@@ -641,6 +641,12 @@ private:
 				continue;
 			}
 
+			// A write request waits for the chip to acknowledge its pipe; without that the peer's write times out and the link
+			// drops. The old driver acknowledged every write of the pipe (nRF8001.h:1098, lib_aci.cpp:523 at d693b65).
+			if (pipe == binding.writePipe) {
+				AcknowledgeWrite(pipe);
+			}
+
 			Characteristic *characteristic = binding.characteristic;
 			uint8 *storage = characteristic->GetStorage();
 			if (storage == nullptr || length > characteristic->GetCapacity()) {
@@ -654,6 +660,17 @@ private:
 			}
 			return;
 		}
+	}
+
+
+	// Queues the write response of a write pipe. The acknowledgement spends no data credit, as in the old driver. The queue has
+	// room: the write arrives as an event, and AciTransport::Poll() takes one queued command out before it gives an event.
+	void AcknowledgeWrite(uint8 pipe) {
+		AciFrame command;
+		command.bytes[0] = AciProtocol::lengthAck;
+		command.bytes[1] = AciProtocol::cmdSendDataAck;
+		command.bytes[2] = pipe;
+		(void)transport.Enqueue(command);
 	}
 
 
