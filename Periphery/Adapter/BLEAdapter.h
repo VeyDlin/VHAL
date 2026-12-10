@@ -3,6 +3,7 @@
 #include <Adapter/Utilities/NetworkTypes.h>
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
+#include <Utilities/TextNumber/Digits.h>
 #include <cstring>
 #include <span>
 #include <type_traits>
@@ -64,7 +65,7 @@ public:
 					continue;
 				}
 
-				int8 value = HexValue(text[i]);
+				int value = DigitValue(text[i], 16);
 				if (value < 0 || digits == maxSize * 2) {
 					return Uuid();
 				}
@@ -109,24 +110,6 @@ public:
 
 		constexpr bool operator!=(const Uuid& other) const noexcept {
 			return !(*this == other);
-		}
-
-
-	private:
-		static constexpr int8 HexValue(char digit) {
-			if (digit >= '0' && digit <= '9') {
-				return static_cast<int8>(digit - '0');
-			}
-
-			if (digit >= 'a' && digit <= 'f') {
-				return static_cast<int8>(digit - 'a' + 10);
-			}
-
-			if (digit >= 'A' && digit <= 'F') {
-				return static_cast<int8>(digit - 'A' + 10);
-			}
-
-			return -1;
 		}
 	};
 
