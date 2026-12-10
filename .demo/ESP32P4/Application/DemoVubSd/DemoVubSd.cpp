@@ -57,8 +57,8 @@ namespace DemoVubSd {
 	using GetTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::get>;
 	using FileServiceType = VUB::FileService<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list, Actuator::ActuatorCommand::get>;
 	// The card's volume: a FAT module that only reads, so the file service can list and get, and a raw write to the card can never leave it
-	// mounted over the new bytes.
-	using VolumeFileSystem = FatFileSystem<512, 4, 2, 128, 256, false>;
+	// mounted over the new bytes. The FAT sector cache is on because a file get walks the cluster chain: one card read per 128 clusters.
+	using VolumeFileSystem = FatFileSystem<512, 4, 2, 128, 256, false, true>;
 
 
 	// The transfer in progress of each direction. A transfer holds its source or its sink until it ends, so each one keeps the object it reads
