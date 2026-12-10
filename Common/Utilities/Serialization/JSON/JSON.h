@@ -24,11 +24,6 @@ public:
 	// Writes into a fixed buffer. Commas are not inserted automatically: call Comma() between members.
 	class Writer {
 	private:
-		static constexpr std::array<char, 16> hexDigits = {
-			'0', '1', '2', '3', '4', '5', '6', '7',
-			'8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
-		};
-
 		std::span<char> buffer;
 		size_t position = 0;
 		bool hasError = false;
@@ -204,8 +199,8 @@ public:
 
 		void WriteUnicodeEscape(unsigned char c) {
 			WriteString("\\u00");
-			WriteChar(hexDigits[(c >> 4) & 0x0F]);
-			WriteChar(hexDigits[c & 0x0F]);
+			WriteChar(DigitCharacter(static_cast<uint8_t>((c >> 4) & 0x0F), false));
+			WriteChar(DigitCharacter(static_cast<uint8_t>(c & 0x0F), false));
 		}
 
 
@@ -572,18 +567,12 @@ private:
 
 		value = 0;
 		for (size_t i = 0; i < 4; ++i) {
-			char c = text[pos + i];
-			uint32 digit = 0;
-			if (c >= '0' && c <= '9') {
-				digit = static_cast<uint32>(c - '0');
-			} else if (c >= 'a' && c <= 'f') {
-				digit = static_cast<uint32>(c - 'a' + 10);
-			} else if (c >= 'A' && c <= 'F') {
-				digit = static_cast<uint32>(c - 'A' + 10);
-			} else {
+			int digit = DigitValue(text[pos + i], 16);
+			if (digit < 0) {
 				return false;
 			}
-			value = (value << 4) | digit;
+
+			value = (value << 4) | static_cast<uint32>(digit);
 		}
 		return true;
 	}

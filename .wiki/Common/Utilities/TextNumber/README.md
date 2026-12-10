@@ -8,6 +8,7 @@ Reads and writes numbers as text for embedded systems (VHAL), with no heap and n
 
 - [Quick Start](#quick-start)
 - [Headers](#headers)
+- [Digits](#digits)
 - [Parsing Integers](#parsing-integers)
 - [Parsing Floats](#parsing-floats)
 - [Errors](#errors)
@@ -58,7 +59,25 @@ Parsing and formatting need only the standard library. Include `TextNumber.h` fo
 | `IntegerFormat.h` | `NumberBase`, `FormatInteger<T>` | [IntegerFormat](IntegerFormat.md) |
 | `FloatFormat.h` | `FormatFloat<T>` (the Print rules) | [FloatFormat](FloatFormat.md) |
 | `FixedFormat.h` | `FormatFixedPoint` (the JSON rules) | [FixedFormat](FixedFormat.md) |
+| `Digits.h` | `DigitValue`, `DigitCharacter` | [Digits](#digits) |
 | `TextNumber.h` | all of the above | |
+
+---
+
+## Digits
+
+`Common/Utilities/TextNumber/Digits.h` has the digit rules for every base up to 16. Other modules use these instead of their own hex code, so a digit means the same everywhere (the parsers and formatters here, HTTP chunk sizes, WebSocket chunk sizes, JSON escapes, USB hex strings, CRC diagnostics, regular expression `\x` escapes, and the GUID reader of the VUB PC link).
+
+- `constexpr int DigitValue(char character, uint8_t base)`: the value of `character` as a digit of `base`, or -1 when it is not one. The digits are `0` to `9`, then `A` to `F` or `a` to `f` in either case. A character counts only when its value is below `base`, so `DigitValue('a', 10)` is -1 and `DigitValue('a', 16)` is 10.
+- `constexpr char DigitCharacter(uint8_t value, bool uppercase)`: the digit for `value`, `0` to `9` and then `A` to `F` when `uppercase` is true, or `a` to `f` when it is false. A value above 15 has no digit, and the result is `'\0'`, so a caller that can pass such a value checks it first.
+
+```cpp
+static_assert(DigitValue('f', 16) == 15);
+static_assert(DigitValue('g', 16) == -1);
+static_assert(DigitCharacter(11, true) == 'B');
+```
+
+Both are `constexpr`, use no table and no heap. `IntegerParser` reads digits with `DigitValue` and `IntegerFormat` writes them with `DigitCharacter` (uppercase), so the integer text and the digit rules cannot disagree. `TextNumber.h` includes this header.
 
 ---
 
@@ -160,5 +179,6 @@ Host tests in `Common/Utilities/TextNumber/.test`, run with `./test.cmd TextNumb
 
 - `TestIntegerParser.cpp`: the limits of every integer type, bases and prefixes, sign rules, ranges, each error, `Pop` at every position, rejected characters, a cross-check against `strtoll` and `strtoull`.
 - `TestFloatParser.cpp`: a table and random texts against `strtod` and `strtof`, inf and nan, exponents, many digits, halfway points (exact decimals of midpoints between neighbouring floats, with and without a non-zero digit far out), random texts of 1 to 800 digits, `Pop` at every position, compile-time cases.
+- `TestDigits.cpp`: every base from 2 to 16 against every one of the 256 characters, both cases of `DigitCharacter`, values above 15, and the round trip.
 - `TestFormat.cpp`: the golden cases (`GoldenBody.inc`), round trips, buffers that are too small, compile-time text.
 - `TestPrintJsonGolden.cpp`: the same golden cases through `Print` and `JSON`, so any change in their output shows here.

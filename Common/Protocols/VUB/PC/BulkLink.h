@@ -5,6 +5,7 @@
 #include <Protocols/VUB/Receiver.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/TextNumber/Digits.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
 #include <Utilities/Time/Ticks.h>
@@ -192,7 +193,7 @@ public:
 				continue;
 			}
 
-			int value = HexValue(symbol);
+			int value = DigitValue(symbol, 16);
 			if (value < 0 || count >= 32) {
 				return false;
 			}
@@ -724,23 +725,6 @@ private:
 
 
 #if defined(_WIN32)
-	static int HexValue(char symbol) {
-		if (symbol >= '0' && symbol <= '9') {
-			return symbol - '0';
-		}
-
-		if (symbol >= 'a' && symbol <= 'f') {
-			return symbol - 'a' + 10;
-		}
-
-		if (symbol >= 'A' && symbol <= 'F') {
-			return symbol - 'A' + 10;
-		}
-
-		return -1;
-	}
-
-
 	// Finds the path of the first interface with the GUID whose USB device has the wanted serial.
 	static ResultStatus FindPath(const GUID& interfaceId, const std::string& serial, std::wstring& path) {
 		HDEVINFO set = SetupDiGetClassDevsW(&interfaceId, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
