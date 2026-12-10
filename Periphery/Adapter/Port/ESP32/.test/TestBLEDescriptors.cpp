@@ -19,6 +19,7 @@
 #include <Adapter/Port/ESP32/Common/BLEAdapterESP.h>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <vector>
 
 
@@ -349,10 +350,107 @@ void TestServiceAddedAfterDeinitializationIsServed() {
 }
 
 
+// The storage of the tests. A deque keeps each element at a fixed address while the table holds it, and it needs no move.
+using CharacteristicStorage = std::deque<BLEAdapter::CharacteristicStatic<1>>;
+using DescriptorStorage = std::deque<BLEAdapter::Descriptor>;
+
+
+// Adds count characteristics to the service, with UUIDs from firstUuid on.
+void AddCharacteristics(BLEAdapter::Service& service, CharacteristicStorage& storage, uint8 count, uint16 firstUuid) {
+	for (uint8 index = 0; index < count; index++) {
+		storage.emplace_back(BLEAdapter::Uuid(static_cast<uint16>(firstUuid + index)), BLEAdapter::Properties{ .read = true });
+		service.AddCharacteristic(storage.back());
+	}
+}
+
+
+// Adds count read-only descriptors to the characteristic, with UUIDs from firstUuid on. The UUID range must not reach 0x2902.
+void AddDescriptors(BLEAdapter::Characteristic& characteristic, DescriptorStorage& storage, uint8 count, uint16 firstUuid) {
+	for (uint8 index = 0; index < count; index++) {
+		storage.emplace_back(BLEAdapter::Uuid(static_cast<uint16>(firstUuid + index)), BLEAdapter::Descriptor::Permissions{ .read = true }, flashSerial, sizeof(flashSerial));
+		characteristic.AddDescriptor(storage.back());
+	}
+}
+
+
+// Characteristics past maxCharacteristics across two services are refused by the table build. The service terminator of the first
+// service must not make the second one's characteristics pass the limit.
+void TestCharacteristicsOverLimitAcrossServicesAreRefused() {
+	ResetStub();
+	InstallExitOnWait();
+	BLEAdapterESP ble;
+	BLEAdapter::Service first(BLEAdapter::Uuid(0x180A));
+	BLEAdapter::Service second(BLEAdapter::Uuid(0x180F));
+	CharacteristicStorage characteristics;
+	AddCharacteristics(first, characteristics, BLEAdapterESP::maxCharacteristics, 0x2A00);
+	AddCharacteristics(second, characteristics, 1, 0x2B00);
+	BLE_TRUE(ble.AddService(first) == ResultStatus::ok);
+	BLE_TRUE(ble.AddService(second) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::outOfRange);
+}
+
+
+// Exactly maxCharacteristics characteristics across two services build, and the radio starts.
+void TestCharacteristicsAtLimitAcrossServicesBuild() {
+	ResetStub();
+	InstallExitOnWait();
+	BLEAdapterESP ble;
+	BLEAdapter::Service first(BLEAdapter::Uuid(0x180A));
+	BLEAdapter::Service second(BLEAdapter::Uuid(0x180F));
+	CharacteristicStorage characteristics;
+	AddCharacteristics(first, characteristics, BLEAdapterESP::maxCharacteristics / 2, 0x2A00);
+	AddCharacteristics(second, characteristics, BLEAdapterESP::maxCharacteristics / 2, 0x2B00);
+	BLE_TRUE(ble.AddService(first) == ResultStatus::ok);
+	BLE_TRUE(ble.AddService(second) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::ok);
+	BLE_TRUE(ble.Deinitialization() == ResultStatus::ok);
+}
+
+
+// Descriptors past maxDescriptors across characteristics are refused. The list terminator of the first characteristic must not
+// make the second one's descriptors pass the limit.
+void TestDescriptorsOverLimitAcrossCharacteristicsAreRefused() {
+	ResetStub();
+	InstallExitOnWait();
+	BLEAdapterESP ble;
+	BLEAdapter::Service service(BLEAdapter::Uuid(0x180A));
+	CharacteristicStorage characteristics;
+	DescriptorStorage descriptors;
+	AddCharacteristics(service, characteristics, 2, 0x2A00);
+	AddDescriptors(characteristics[0], descriptors, BLEAdapterESP::maxDescriptors, 0x2910);
+	AddDescriptors(characteristics[1], descriptors, 1, 0x2B00);
+	BLE_TRUE(ble.AddService(service) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::outOfRange);
+}
+
+
+// Exactly maxDescriptors descriptors across four characteristics build, and the radio starts.
+void TestDescriptorsAtLimitAcrossCharacteristicsBuild() {
+	ResetStub();
+	InstallExitOnWait();
+	BLEAdapterESP ble;
+	BLEAdapter::Service service(BLEAdapter::Uuid(0x180A));
+	CharacteristicStorage characteristics;
+	DescriptorStorage descriptors;
+	constexpr uint8 perCharacteristic = BLEAdapterESP::maxDescriptors / 4;
+	AddCharacteristics(service, characteristics, 4, 0x2A00);
+	for (uint8 index = 0; index < 4; index++) {
+		AddDescriptors(characteristics[index], descriptors, perCharacteristic, static_cast<uint16>(0x2910 + index * perCharacteristic));
+	}
+	BLE_TRUE(ble.AddService(service) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::ok);
+	BLE_TRUE(ble.Deinitialization() == ResultStatus::ok);
+}
+
+
 }
 
 
 int main() {
+	TestCharacteristicsOverLimitAcrossServicesAreRefused();
+	TestCharacteristicsAtLimitAcrossServicesBuild();
+	TestDescriptorsOverLimitAcrossCharacteristicsAreRefused();
+	TestDescriptorsAtLimitAcrossCharacteristicsBuild();
 	TestServiceAddedAfterDeinitializationIsServed();
 	TestUserDescriptionIsRegisteredAndServed();
 	TestClientCharacteristicConfigurationIsRefused();
