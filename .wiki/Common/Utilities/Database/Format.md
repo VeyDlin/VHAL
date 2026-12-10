@@ -133,7 +133,7 @@ writing with truncation, written, and synced. The other anchor is untouched unti
 
 1. Check the request: root payload at most 64 bytes, page payloads within capacity, no commit-record pages.
 2. If the pages plus the record slots do not fit the rest of the current segment, sync and close it and start the next segment
-   (`txnTooLarge` if the commit does not fit an empty segment).
+   (`transactionTooLarge` if the commit does not fit an empty segment).
 3. Append each page slot. Append the record, its padding, then sync.
 4. Any failure poisons the store: later commits return `ioError` until it is reopened. Commit sequence numbers are never reused, so a
    torn commit cannot later collide with a new one.

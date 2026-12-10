@@ -170,14 +170,9 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(lastResul
 	"low",
 	"high",
 	"singular",
-	"txnTooLarge",
+	"transactionTooLarge",
 	"duplicateKey",
-	"tooManyTransactions",
-	"invalidKey",
-	"preempted",
-	"conflict",
-	"schemaMismatch",
-	"unsupportedQuery"
+	"tooManyTransactions"
 }};
 
 

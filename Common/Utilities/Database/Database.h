@@ -128,7 +128,7 @@ public:
 
 	inline bool InBatch() const;
 
-	// Publishes the batch in one commit record. Fails with txnTooLarge, leaving the batch open, when the batch cannot be committed in one
+	// Publishes the batch in one commit record. Fails with transactionTooLarge, leaving the batch open, when the batch cannot be committed in one
 	// segment; the caller then aborts it.
 	inline Result<CommitReceipt> Commit();
 

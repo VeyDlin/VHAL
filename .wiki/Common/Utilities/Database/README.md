@@ -53,8 +53,8 @@ ResultStatus Store(IFileSystem& fileSystem, std::span<uint8> arena) {
 	if (!orders.IsOk()) {
 		return orders.Error();
 	}
-	const std::vector<uint8> key = {'o', '1'};
-	const std::vector<uint8> value = {'p', 'a', 'i', 'd'};
+	const std::array<uint8, 2> key = {'o', '1'};
+	const std::array<uint8, 4> value = {'p', 'a', 'i', 'd'};
 	const ResultStatus inserted = database->Insert(*orders, key, value);
 	if (inserted != ResultStatus::ok) {
 		return inserted;
@@ -110,7 +110,7 @@ Writes happen in one batch at a time.
 | `Insert(tree, key, value)` | `duplicateKey` when the key exists. |
 | `Update(tree, key, value)` | Sets the value, adding the row when the key is absent. |
 | `Delete(tree, key)` | `Result<bool>`: whether the row existed. |
-| `Commit()` | Publishes every change of the batch in one commit record. `txnTooLarge` when the batch cannot fit one segment; the batch then stays open and the caller aborts it. |
+| `Commit()` | Publishes every change of the batch in one commit record. `transactionTooLarge` when the batch cannot fit one segment; the batch then stays open and the caller aborts it. |
 | `Abort()` | Discards the batch. |
 
 Reads inside a batch see the batch's own changes. Writes outside a batch fail with `invalidArgument`. A batch that cannot hold its dirty
@@ -170,7 +170,7 @@ The crash sweep in `.test/TestBTreeCrashHarness.cpp` cuts power at every I/O ste
 |---|---|
 | `invalidArgument` | Bad configuration, key or value or name length, a write outside a batch, a commit record passed as a page, a misaligned arena. |
 | `outOfMemory` | The arena is too small, or the cache cannot hold the batch's dirty pages. |
-| `txnTooLarge` | A commit does not fit in one segment. |
+| `transactionTooLarge` | A commit does not fit in one segment. |
 | `ioError` | A short write, a store poisoned by a failed commit, or a database that is closed or unusable. Other file-system failures are passed through as the file system reports them. |
 | `dataCorrupted` | A page, a node, a record, an anchor or a segment header fails its checks. |
 | `notFound` | A key or a tree is absent. |

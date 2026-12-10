@@ -34,8 +34,8 @@ std::string FailedLine(ResultStatus status) {
 
 
 void CheckLastStatusName() {
-	CommandExpect(FailedLine(lastResultStatus) == "fail: unsupportedQuery\r\n");
-	CommandExpect(CommandStatusName(lastResultStatus) == "unsupportedQuery");
+	CommandExpect(FailedLine(lastResultStatus) == "fail: tooManyTransactions\r\n");
+	CommandExpect(CommandStatusName(lastResultStatus) == "tooManyTransactions");
 }
 
 

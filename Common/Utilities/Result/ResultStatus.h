@@ -165,17 +165,12 @@ enum class ResultStatus : uint8 {
     low,                                        // Low
     high,                                       // High
     singular,                                   // Matrix is singular, or not positive definite where that is required
-    txnTooLarge,                                // Transaction too large: its commit does not fit one storage segment, or its write set is over the limit
+    transactionTooLarge,                        // Transaction too large: its commit does not fit one storage segment
     duplicateKey,                               // Key already exists in the table
-    tooManyTransactions,                        // Too many transactions are open at once, or a transaction is already open
-    invalidKey,                                 // Key is not valid for its type, for example NaN in a key column
-    preempted,                                  // Transaction was preempted by a higher-priority writer and gave up
-    conflict,                                   // Write conflicts with a change committed after the transaction's snapshot
-    schemaMismatch,                             // Stored schema does not match the declared one, and no migration applies
-    unsupportedQuery                            // Query form is not supported by the planner
+    tooManyTransactions                         // Too many transactions are open at once, or a transaction is already open
 };
 
 // The last enumerator. A table indexed by status is sized from it, so a status added after it must move this constant too.
-inline constexpr ResultStatus lastResultStatus = ResultStatus::unsupportedQuery;
+inline constexpr ResultStatus lastResultStatus = ResultStatus::tooManyTransactions;
 
 #define StatusAssert(__e) if((__e) != ResultStatus::ok) return (__e)

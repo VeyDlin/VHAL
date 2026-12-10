@@ -83,7 +83,7 @@ public:
 
 	// Appends the pages, then a commit record, then syncs. Returns when the record is durable. A commit never spans two segments: when
 	// it does not fit the rest of the current one, that segment is closed and the commit starts the next. A commit that could not fit
-	// an empty segment fails with txnTooLarge.
+	// an empty segment fails with transactionTooLarge.
 	inline Result<CommitReceipt> Commit(std::span<const PageInput> pages, std::span<const uint8> rootPayload);
 
 	// Address the first page of a commit with this many pages and root payload would get if it were made now.
@@ -347,7 +347,7 @@ inline Result<CommitReceipt> SegmentStore::Commit(std::span<const PageInput> pag
 	const std::size_t recordSlots = Storage::CeilingDivide(recordLength, config.pageSize);
 	const std::size_t requiredSlots = pages.size() + recordSlots;
 	if (requiredSlots > SlotsPerSegment()) {
-		return ResultStatus::txnTooLarge;
+		return ResultStatus::transactionTooLarge;
 	}
 
 	if (static_cast<std::size_t>(nextFreeSlot) + requiredSlots > SlotsPerSegment()) {
@@ -389,7 +389,7 @@ inline Result<PageAddress> SegmentStore::PredictFirstPageAddress(std::size_t pag
 	const std::size_t recordSlots = Storage::CeilingDivide(Storage::CommitRecordLength(pageCount, rootPayloadBytes), config.pageSize);
 	const std::size_t requiredSlots = pageCount + recordSlots;
 	if (requiredSlots > SlotsPerSegment()) {
-		return ResultStatus::txnTooLarge;
+		return ResultStatus::transactionTooLarge;
 	}
 
 	PageAddress address;

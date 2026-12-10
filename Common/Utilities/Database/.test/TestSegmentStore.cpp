@@ -264,7 +264,7 @@ EBDB_TEST(StoreCommitLargerThanASegmentIsTxnTooLarge) {
 
 	const std::vector<std::vector<uint8>> onePage = {ToBytes("too big for one slot")};
 	Result<EBDB::CommitReceipt> refused = CommitPages(*created, onePage, "r");
-	EBDB_CHECK(!refused.IsOk() && refused.Error() == ResultStatus::txnTooLarge);
+	EBDB_CHECK(!refused.IsOk() && refused.Error() == ResultStatus::transactionTooLarge);
 
 	// The refusal comes before any write, so the store is still usable.
 	Result<EBDB::CommitReceipt> accepted = CommitPages(*created, {}, "empty pages are fine");
