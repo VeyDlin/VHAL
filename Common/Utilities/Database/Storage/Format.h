@@ -21,7 +21,10 @@ namespace EBDB::Storage {
 // The CRC of the blocks: CRC-32C, with the table engine, which is faster than the bitwise one and costs one table of flash.
 using BlockCrc = Checksum::Crc32C::With<Checksum::CrcTable>;
 
+// The format of segments and anchors. The database is unreleased, so version 1 is the only one. A block with the right magic and another
+// version is refused with notSupported.
 inline constexpr uint16 FormatVersion = 1U;
+inline constexpr std::size_t FormatVersionOffset = 4;
 
 inline constexpr std::size_t SegmentHeaderBytes = 36;
 inline constexpr std::size_t SegmentHeaderChecksumOffset = 32;
@@ -160,6 +163,13 @@ inline void CopyBytes(std::span<uint8> target, std::size_t offset, std::span<con
 
 inline bool MagicMatches(std::span<const uint8> source, std::span<const uint8> magic) {
 	return std::ranges::equal(source.first(magic.size()), magic);
+}
+
+
+// True when a block of at least FormatVersionOffset + 2 bytes carries the magic but another format version. Such a block is refused as
+// notSupported, not treated as damaged.
+inline bool HasOtherFormatVersion(std::span<const uint8> block, std::span<const uint8> magic) {
+	return MagicMatches(block, magic) && ByteConverter::Get<uint16, ByteOrder::little>(block, FormatVersionOffset) != FormatVersion;
 }
 
 

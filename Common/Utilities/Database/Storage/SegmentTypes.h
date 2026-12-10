@@ -15,6 +15,10 @@ namespace EBDB {
 enum class PageType : uint8 {
 	data = 1,
 	commitRecord = 2,
+	// One link of the chain that holds a value too large for a leaf.
+	overflow = 3,
+	// The segment usage table: live pages per segment, published by every commit.
+	usage = 4,
 };
 
 

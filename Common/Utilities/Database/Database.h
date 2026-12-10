@@ -1,6 +1,7 @@
 #pragma once
 #include <Utilities/Database/BTree/Tree.h>
 #include <Utilities/Database/Config.h>
+#include <Utilities/Database/DatabaseCommit.h>
 #include <Utilities/Database/DatabaseCore.h>
 #include <Utilities/Database/DatabaseOperations.h>
 #include <Utilities/Database/Storage/SegmentStore.h>
@@ -68,14 +69,27 @@ public:
 
 
 // A read-only view of the database as the last commit left it. It keeps reading the same rows after later commits, because a commit never
-// rewrites a page that an earlier commit wrote. Its lookups do not wait for a batch.
+// rewrites a page that an earlier commit wrote. Its lookups do not wait for a batch. An open snapshot keeps only the segments it reaches, so
+// the pages it reads stay in the store while other segments are reclaimed. A snapshot is move-only and closes when it is destroyed.
 class Snapshot {
 private:
 	DatabaseCore* core = nullptr;
-	PageAddress catalogRoot {};
+	PageReference catalogRoot {};
+	std::size_t markIndex = 0;
+
+
+	inline Snapshot(DatabaseCore* coreObject, std::size_t index, const PageReference& root);
+
+	inline void Close();
 
 
 public:
+	inline Snapshot(const Snapshot& other) = delete;
+	inline Snapshot& operator=(const Snapshot& other) = delete;
+	inline Snapshot(Snapshot&& other) noexcept;
+	inline Snapshot& operator=(Snapshot&& other) noexcept;
+	inline ~Snapshot();
+
 	inline Result<TreeId> FindTree(std::string_view name);
 
 	// Copies the value of a key into valueOut and returns its length. notFound when the key is absent.
@@ -211,6 +225,7 @@ inline Result<Database> Database::Create(
 
 	// The first commit publishes the empty catalog, so that every open finds a catalog root.
 	core->batchOpen = true;
+	Detail::BeginLedger(*core);
 	Result<PageReference> catalogRoot = BTree::CreateEmptyTree(Detail::ContextFor(*core, Detail::CatalogObjectId));
 	if (!catalogRoot) {
 		return catalogRoot.Error();
@@ -254,12 +269,18 @@ inline Result<Database> Database::Open(
 		return ResultStatus::dataCorrupted;
 	}
 	const PageReference catalogRoot = BTree::ReadReference(rootPayload.first(ReferenceBytes));
+	const PageReference usageRoot = BTree::ReadReference(rootPayload.subspan(Detail::RootUsageRootOffset, ReferenceBytes));
 	const TreeId nextTreeId = ByteConverter::Get<uint32, ByteOrder::little>(rootPayload, Detail::RootNextTreeIdOffset);
 	if (catalogRoot.pending || nextTreeId == 0) {
 		return ResultStatus::dataCorrupted;
 	}
 
 	DatabaseCore* core = Detail::PlaceCore(arena, *layout, config, std::move(*store));
+	// The usage table is read from the store before anything else is changed, so a damaged table fails the open.
+	ResultStatus restored = Detail::RestoreUsage(*core, usageRoot);
+	if (restored != ResultStatus::ok) {
+		return restored;
+	}
 	core->committedCatalogRoot = catalogRoot;
 	core->catalogRoot = catalogRoot;
 	core->committedNextTreeId = nextTreeId;
@@ -281,6 +302,7 @@ inline ResultStatus Database::Begin() {
 		return ResultStatus::tooManyTransactions;
 	}
 	core->batchOpen = true;
+	Detail::BeginLedger(*core);
 	return ResultStatus::ok;
 }
 
@@ -353,14 +375,64 @@ inline Result<std::size_t> Database::Find(TreeId tree, std::span<const uint8> ke
 }
 
 
+// A snapshot reads the last committed catalog. It is opened at that commit, while the commit's segment is the current one, and that pair
+// bounds what it reaches (see SnapshotMark). Fails with tooManyTransactions when every mark is taken.
 inline Result<Snapshot> Database::OpenSnapshot() {
 	if (!core->usable) {
 		return ResultStatus::ioError;
 	}
-	Snapshot snapshot;
-	snapshot.core = core;
-	snapshot.catalogRoot = core->committedCatalogRoot.address;
-	return snapshot;
+	for (std::size_t index = 0; index < core->snapshotMarks.size(); index++) {
+		SnapshotMark& mark = core->snapshotMarks[index];
+		if (!mark.open) {
+			mark.open = true;
+			mark.commitSequence = core->store.LastCommitSequence();
+			mark.segmentSequence = core->store.CurrentSegmentSequence();
+			return Snapshot(core, index, core->committedCatalogRoot);
+		}
+	}
+	return ResultStatus::tooManyTransactions;
+}
+
+
+inline Snapshot::Snapshot(DatabaseCore* coreObject, std::size_t index, const PageReference& root) :
+	core(coreObject),
+	catalogRoot(root),
+	markIndex(index)
+{
+}
+
+
+inline Snapshot::Snapshot(Snapshot&& other) noexcept :
+	core(other.core),
+	catalogRoot(other.catalogRoot),
+	markIndex(other.markIndex)
+{
+	other.core = nullptr;
+}
+
+
+inline Snapshot& Snapshot::operator=(Snapshot&& other) noexcept {
+	if (this != &other) {
+		Close();
+		core = other.core;
+		catalogRoot = other.catalogRoot;
+		markIndex = other.markIndex;
+		other.core = nullptr;
+	}
+	return *this;
+}
+
+
+inline Snapshot::~Snapshot() {
+	Close();
+}
+
+
+inline void Snapshot::Close() {
+	if (core != nullptr) {
+		core->snapshotMarks[markIndex].open = false;
+		core = nullptr;
+	}
 }
 
 
@@ -368,8 +440,7 @@ inline Result<TreeId> Snapshot::FindTree(std::string_view name) {
 	if (core == nullptr || !core->usable) {
 		return ResultStatus::ioError;
 	}
-	const PageReference root = PageReference {false, 0, catalogRoot};
-	Result<std::optional<TreeId>> found = Detail::FindTreeByNameAt(*core, root, name);
+	Result<std::optional<TreeId>> found = Detail::FindTreeByNameAt(*core, catalogRoot, name);
 	if (!found) {
 		return found.Error();
 	}
@@ -387,8 +458,7 @@ inline Result<std::size_t> Snapshot::Find(TreeId tree, std::span<const uint8> ke
 	if (key.size() > core->config.maximumKeyBytes) {
 		return ResultStatus::invalidArgument;
 	}
-	const PageReference root = PageReference {false, 0, catalogRoot};
-	return Detail::FindValueAt(*core, root, tree, key, valueOut);
+	return Detail::FindValueAt(*core, catalogRoot, tree, key, valueOut);
 }
 
 

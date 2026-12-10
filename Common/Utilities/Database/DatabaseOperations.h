@@ -1,13 +1,16 @@
 #pragma once
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Database/BTree/Node.h>
+#include <Utilities/Database/BTree/Overflow.h>
 #include <Utilities/Database/BTree/PageCache.h>
+#include <Utilities/Database/BTree/ReleaseLedger.h>
 #include <Utilities/Database/BTree/Tree.h>
 #include <Utilities/Database/Config.h>
 #include <Utilities/Database/DatabaseCore.h>
 #include <Utilities/Database/Storage/Format.h>
 #include <Utilities/Database/Storage/SegmentStore.h>
 #include <Utilities/Database/Storage/SegmentTypes.h>
+#include <Utilities/Database/Storage/SegmentUsage.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -21,8 +24,8 @@
 #include <string_view>
 
 
-// The operations of the database on its core: layout of the arena, the catalog, the write and read paths of a batch, and the commit.
-// Database.h is the public face; this file is the engine behind it.
+// The operations of the database on its core: layout of the arena, the catalog, the write and read paths of a batch. The commit, the usage
+// table and the cleaner are in DatabaseCommit.h and DatabaseCleaning.h. Database.h is the public face.
 
 
 namespace EBDB::Detail {
@@ -46,9 +49,13 @@ inline constexpr std::size_t CatalogValueHeaderBytes = 2;
 inline constexpr std::size_t MaximumTreeNameBytes = 64;
 inline constexpr uint32 CatalogObjectId = 0U;
 
-// The root payload of every commit: the catalog root (12 bytes), the usage-table root that step 3 adds (12 bytes, zero until then), the
-// next tree id (4 bytes) and four reserved bytes.
+// Largest value a configuration may allow, so that a value length fits the overflow descriptor and the segment accounting.
+inline constexpr std::size_t MaximumValueLimitBytes = std::size_t {1U} << 20U;
+
+// The root payload of every commit: the catalog root (12 bytes), the usage root (12 bytes), the next tree id (4 bytes) and four reserved
+// bytes.
 inline constexpr std::size_t RootPayloadBytes = 32;
+inline constexpr std::size_t RootUsageRootOffset = 12;
 inline constexpr std::size_t RootNextTreeIdOffset = 24;
 
 
@@ -65,6 +72,17 @@ struct Layout {
 	std::size_t lookupOffset = 0;
 	std::size_t entryOffset = 0;
 	std::size_t pageInputOffset = 0;
+	std::size_t overflowEntryOffset = 0;
+	std::size_t overflowWorkspaceOffset = 0;
+	std::size_t chainIndexOffset = 0;
+	std::size_t usageEntryOffset = 0;
+	std::size_t usageNextOffset = 0;
+	std::size_t releaseOffset = 0;
+	std::size_t usagePayloadOffset = 0;
+	std::size_t valueBufferOffset = 0;
+	std::size_t cleaningKeyOffset = 0;
+	std::size_t nameOffset = 0;
+	std::size_t snapshotOffset = 0;
 	std::size_t totalBytes = 0;
 };
 
@@ -90,6 +108,19 @@ inline std::size_t Reserve(std::size_t& cursor, std::size_t bytes) {
 }
 
 
+// Overflow chunk bytes one page holds for a row whose key has keyLength bytes. Zero when the page cannot hold the header.
+inline std::size_t ChunkCapacity(const Config& config, std::size_t keyLength) {
+	return BTree::OverflowChunkCapacity(config.segmentStore.pageSize - Storage::PageHeaderBytes, keyLength);
+}
+
+
+// Pages a value of valueLength bytes needs, for a row whose key has keyLength bytes.
+inline std::size_t ChainPagesFor(const Config& config, std::size_t keyLength, std::size_t valueLength) {
+	const std::size_t capacity = ChunkCapacity(config, keyLength);
+	return capacity == 0 ? 0 : (valueLength + capacity - 1) / capacity;
+}
+
+
 inline std::optional<Layout> LayoutFor(const Config& config) {
 	const std::size_t storeBytes = SegmentStore::RequiredArenaBytes(config.segmentStore);
 	if (storeBytes == 0) {
@@ -100,6 +131,9 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 	const std::size_t frames = config.frameCount;
 	const std::size_t keyBytes = config.maximumKeyBytes;
 	const std::size_t valueBytes = config.maximumInlineValueBytes;
+	const std::size_t largeValueBytes = config.maximumValueBytes;
+	const std::size_t overflowPages = config.maximumOverflowPagesPerBatch;
+	const std::size_t segments = config.maximumSegments;
 
 	if (frames < MinimumFrameCount || keyBytes < CatalogKeyBytes) {
 		return std::nullopt;
@@ -107,18 +141,37 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 	if (valueBytes < CatalogValueHeaderBytes + MaximumTreeNameBytes + ReferenceBytes) {
 		return std::nullopt;
 	}
+	if (largeValueBytes < valueBytes || largeValueBytes > MaximumValueLimitBytes) {
+		return std::nullopt;
+	}
 	// Two of the largest entries must fit one node, so that every split and every merge has a valid cut.
-	const std::size_t largestEntry = BTree::EntryHeaderBytes + keyBytes + std::max(valueBytes, ReferenceBytes);
+	const std::size_t largestEntry = BTree::EntryHeaderBytes + keyBytes + std::max(valueBytes, BTree::OverflowDescriptorBytes);
 	if (payloadBytes < BTree::NodeHeaderBytes + 2 * largestEntry) {
 		return std::nullopt;
 	}
-	// A batch may hold every frame dirty, and its commit must then fit one segment together with its record.
+	// An overflow page holds its header and at least one byte of chunk.
+	if (overflowPages > 0 && BTree::OverflowChunkCapacity(payloadBytes, keyBytes) == 0) {
+		return std::nullopt;
+	}
+	// The segment usage table is one page, and it holds an entry for every segment the store keeps.
+	if (segments < config.reservedSegments + 2U || segments > Storage::UsageCapacity(payloadBytes)) {
+		return std::nullopt;
+	}
+	if (config.reservedSegments + 2U > segments || config.cleanThreshold > segments || config.cleanPagesPerCommit == 0) {
+		return std::nullopt;
+	}
+	if (config.maximumSnapshots == 0) {
+		return std::nullopt;
+	}
+	// A batch may hold every frame dirty, and its commit must then fit one segment together with its overflow pages, its usage page and its
+	// record.
 	const std::size_t slots = config.segmentStore.segmentSize / pageBytes - 1;
+	const std::size_t commitPages = frames + overflowPages + 1;
 	const std::size_t recordBytes = Storage::CommitRecordHeaderBytes
-		+ Storage::CommitRecordChecksumEntryBytes * frames
+		+ Storage::CommitRecordChecksumEntryBytes * commitPages
 		+ RootPayloadBytes;
 	const std::size_t recordSlots = (recordBytes + pageBytes - 1) / pageBytes;
-	if (slots < frames + recordSlots) {
+	if (slots < commitPages + recordSlots) {
 		return std::nullopt;
 	}
 
@@ -136,45 +189,113 @@ inline std::optional<Layout> LayoutFor(const Config& config) {
 	layout.separatorOffset = Reserve(cursor, keyBytes);
 	layout.lookupOffset = Reserve(cursor, valueBytes);
 	layout.entryOffset = Reserve(cursor, valueBytes);
-	layout.pageInputOffset = Reserve(cursor, frames * sizeof(PageInput));
+	layout.pageInputOffset = Reserve(cursor, commitPages * sizeof(PageInput));
+	layout.overflowEntryOffset = Reserve(cursor, overflowPages * sizeof(BTree::OverflowEntry));
+	layout.overflowWorkspaceOffset = Reserve(cursor, overflowPages * payloadBytes);
+	layout.chainIndexOffset = Reserve(cursor, overflowPages * sizeof(BTree::OverflowIndex));
+	layout.usageEntryOffset = Reserve(cursor, segments * sizeof(Storage::UsageEntry));
+	layout.usageNextOffset = Reserve(cursor, (segments + 1) * sizeof(Storage::UsageEntry));
+	layout.releaseOffset = Reserve(cursor, segments * sizeof(uint32));
+	layout.usagePayloadOffset = Reserve(cursor, payloadBytes);
+	layout.valueBufferOffset = Reserve(cursor, largeValueBytes);
+	layout.cleaningKeyOffset = Reserve(cursor, keyBytes);
+	layout.nameOffset = Reserve(cursor, MaximumTreeNameBytes);
+	layout.snapshotOffset = Reserve(cursor, config.maximumSnapshots * sizeof(SnapshotMark));
 	layout.totalBytes = AlignUp(cursor);
 	return layout;
 }
 
 
-inline bool CatalogRowIsCommitted(std::span<const uint8> key, std::span<const uint8> value);
-
-
-// Places the state of a database in the arena: the frame bookkeeping, the page inputs and the core itself.
+// Places the state of a database in the arena: the frame bookkeeping, the page inputs, the overflow table, the usage table and the core.
 inline DatabaseCore* PlaceCore(std::span<uint8> arena, const Layout& layout, const Config& config, SegmentStore&& store) {
 	const std::size_t frames = config.frameCount;
+	const std::size_t overflowPages = config.maximumOverflowPagesPerBatch;
+	const std::size_t payloadBytes = layout.framePayloadBytes;
+	const std::size_t segments = config.maximumSegments;
+
 	std::span<FrameState> frameStates(
 		reinterpret_cast<FrameState*>(arena.data() + layout.frameStateOffset),
 		frames);
 	for (FrameState& state : frameStates) {
 		std::construct_at(std::addressof(state));
 	}
-	std::span<PageInput> pageInputs(reinterpret_cast<PageInput*>(arena.data() + layout.pageInputOffset), frames);
+	std::span<PageInput> pageInputs(
+		reinterpret_cast<PageInput*>(arena.data() + layout.pageInputOffset),
+		frames + overflowPages + 1);
 	for (PageInput& input : pageInputs) {
 		std::construct_at(std::addressof(input));
+	}
+	std::span<BTree::OverflowEntry> overflowEntries(
+		reinterpret_cast<BTree::OverflowEntry*>(arena.data() + layout.overflowEntryOffset),
+		overflowPages);
+	for (BTree::OverflowEntry& entry : overflowEntries) {
+		std::construct_at(std::addressof(entry));
+	}
+	std::span<Storage::UsageEntry> usageEntries(
+		reinterpret_cast<Storage::UsageEntry*>(arena.data() + layout.usageEntryOffset),
+		segments);
+	// The next table holds one entry more than the segments: a commit builds it before retirement drops the entries it no longer needs.
+	std::span<Storage::UsageEntry> usageNext(
+		reinterpret_cast<Storage::UsageEntry*>(arena.data() + layout.usageNextOffset),
+		segments + 1);
+	for (std::size_t index = 0; index < segments; index++) {
+		std::construct_at(std::addressof(usageEntries[index]));
+	}
+	for (std::size_t index = 0; index < segments + 1; index++) {
+		std::construct_at(std::addressof(usageNext[index]));
+	}
+
+	std::span<SnapshotMark> snapshotMarks(
+		reinterpret_cast<SnapshotMark*>(arena.data() + layout.snapshotOffset),
+		config.maximumSnapshots);
+	for (SnapshotMark& mark : snapshotMarks) {
+		std::construct_at(std::addressof(mark));
 	}
 
 	BTree::PageCache cache(
 		frameStates,
-		arena.subspan(layout.payloadOffset, frames * layout.framePayloadBytes),
-		layout.framePayloadBytes);
+		arena.subspan(layout.payloadOffset, frames * payloadBytes),
+		payloadBytes);
+	BTree::OverflowBatch overflows(
+		overflowEntries,
+		arena.subspan(layout.overflowWorkspaceOffset, overflowPages * payloadBytes),
+		payloadBytes);
+	BTree::ReleaseLedger ledger(std::span<uint32>(
+		reinterpret_cast<uint32*>(arena.data() + layout.releaseOffset),
+		segments));
 	return std::construct_at(
 		reinterpret_cast<DatabaseCore*>(arena.data() + layout.coreOffset),
 		DatabaseCore {
 			.config = config,
 			.store = std::move(store),
 			.cache = std::move(cache),
+			.overflows = std::move(overflows),
+			.ledger = std::move(ledger),
 			.staging = arena.subspan(layout.stagingOffset, layout.stagingBytes),
 			.separator = arena.subspan(layout.separatorOffset, config.maximumKeyBytes),
 			.lookupValue = arena.subspan(layout.lookupOffset, config.maximumInlineValueBytes),
+			.nameBuffer = arena.subspan(layout.nameOffset, MaximumTreeNameBytes),
 			.entryValue = arena.subspan(layout.entryOffset, config.maximumInlineValueBytes),
 			.pageInputs = pageInputs,
+			.chainIndexes = std::span<BTree::OverflowIndex>(
+				reinterpret_cast<BTree::OverflowIndex*>(arena.data() + layout.chainIndexOffset),
+				overflowPages),
+			.usageEntries = usageEntries,
+			.usageNext = usageNext,
+			.usagePayload = arena.subspan(layout.usagePayloadOffset, payloadBytes),
+			.valueBuffer = arena.subspan(layout.valueBufferOffset, config.maximumValueBytes),
+			.cleaningKey = arena.subspan(layout.cleaningKeyOffset, config.maximumKeyBytes),
+			.snapshotMarks = snapshotMarks,
 		});
+}
+
+
+inline bool CatalogRowIsCommitted(std::span<const uint8> key, std::span<const uint8> value);
+
+
+// Starts the release ledger of a batch over the entries of the committed usage table.
+inline void BeginLedger(DatabaseCore& core) {
+	core.ledger.Begin(core.usageEntries.first(core.usageCount));
 }
 
 
@@ -182,12 +303,16 @@ inline BTree::TreeContext ContextFor(DatabaseCore& core, uint32 objectId) {
 	return BTree::TreeContext {
 		.store = core.store,
 		.cache = core.cache,
+		.overflows = core.overflows,
+		.ledger = core.ledger,
 		.staging = core.staging,
 		.separator = core.separator,
 		.objectId = objectId,
 		.nodeCapacity = core.config.segmentStore.pageSize - Storage::PageHeaderBytes,
 		.maximumKeyBytes = core.config.maximumKeyBytes,
 		.maximumInlineValueBytes = core.config.maximumInlineValueBytes,
+		.maximumValueBytes = core.config.maximumValueBytes,
+		.allowOverflow = objectId != CatalogObjectId,
 		.leafValueIsValid = objectId == CatalogObjectId ? &CatalogRowIsCommitted : nullptr,
 	};
 }
@@ -248,33 +373,39 @@ inline std::optional<CatalogEntry> DecodeCatalogEntry(std::span<const uint8> val
 }
 
 
-// Address a reference of the batch takes once the commit assigns addresses. Pending references are dirty frames: the frame's batch
-// position gives its page slot after the first slot of the commit. A pending reference that names a frame which is not a dirty frame of
-// this batch is corrupted, not a frame to index.
-inline Result<PageReference> Resolved(std::span<const FrameState> frames, PageAddress first, const PageReference& reference) {
+// Address a pending reference of the batch takes once the commit assigns addresses. A reference below the frame count names a dirty frame,
+// whose batch position gives its page slot after the first slot of the commit. A reference past it names an overflow entry, which has a
+// position only while it is live. Anything else is corrupted, not an index to follow.
+inline Result<PageReference> Resolved(DatabaseCore& core, PageAddress first, const PageReference& reference) {
 	if (!reference.pending) {
 		return reference;
 	}
-	if (reference.frame >= frames.size() || !frames[reference.frame].dirty) {
+	const std::span<FrameState> frames = core.cache.Frames();
+	PageReference resolved;
+	if (reference.frame < frames.size()) {
+		if (!frames[reference.frame].dirty) {
+			return ResultStatus::dataCorrupted;
+		}
+		resolved.address = PageAddress {first.segmentSequence, first.slot + frames[reference.frame].batchPosition};
+		return resolved;
+	}
+	const std::size_t index = reference.frame - frames.size();
+	if (index >= core.overflows.Capacity() || !core.overflows.Entry(static_cast<BTree::OverflowIndex>(index)).live) {
 		return ResultStatus::dataCorrupted;
 	}
-	PageReference resolved;
-	resolved.address = PageAddress {first.segmentSequence, first.slot + frames[reference.frame].batchPosition};
+	const BTree::OverflowEntry& entry = core.overflows.Entry(static_cast<BTree::OverflowIndex>(index));
+	resolved.address = PageAddress {first.segmentSequence, first.slot + entry.batchPosition};
 	return resolved;
 }
 
 
 // Replaces the pending reference stored at offset with the address it resolves to.
-inline ResultStatus RewriteReference(
-	std::span<uint8> payload,
-	std::size_t offset,
-	std::span<const FrameState> frames,
-	PageAddress first)
+inline ResultStatus RewriteReference(std::span<uint8> payload, std::size_t offset, DatabaseCore& core, PageAddress first)
 {
 	const std::span<uint8> value = payload.subspan(offset, ReferenceBytes);
 	const PageReference reference = BTree::ReadReference(value);
 	if (reference.pending) {
-		Result<PageReference> resolved = Resolved(frames, first, reference);
+		Result<PageReference> resolved = Resolved(core, first, reference);
 		if (!resolved) {
 			return resolved.Error();
 		}
@@ -284,13 +415,13 @@ inline ResultStatus RewriteReference(
 }
 
 
-// Rewrites the pending references of a dirty page before it is written. Internal nodes hold child references in their values. Catalog
-// leaves hold the root of each tree in the value, after the name. Each catalog value must decode first: its name length is what locates
-// the root.
+// Rewrites the pending references of a dirty page before it is written. Internal nodes hold child references in their values. A leaf of a
+// tree that allows overflow holds the first page of each overflow chain in its descriptors. Catalog leaves hold the root of each tree in the
+// value, after the name. Each catalog value must decode first: its name length is what locates the root.
 inline ResultStatus ResolveNodeReferences(
 	std::span<uint8> payload,
 	const FrameState& state,
-	std::span<const FrameState> frames,
+	DatabaseCore& core,
 	PageAddress first)
 {
 	const std::span<const uint8> view = payload;
@@ -300,7 +431,12 @@ inline ResultStatus ResolveNodeReferences(
 		const BTree::EntryView entry = BTree::ReadEntry(view, offset);
 		const std::size_t valueOffset = entry.offset + BTree::EntryHeaderBytes + entry.key.size();
 		if (state.level > 0) {
-			ResultStatus rewritten = RewriteReference(payload, valueOffset, frames, first);
+			ResultStatus rewritten = RewriteReference(payload, valueOffset, core, first);
+			if (rewritten != ResultStatus::ok) {
+				return rewritten;
+			}
+		} else if (entry.overflow) {
+			ResultStatus rewritten = RewriteReference(payload, valueOffset, core, first);
 			if (rewritten != ResultStatus::ok) {
 				return rewritten;
 			}
@@ -312,7 +448,7 @@ inline ResultStatus ResolveNodeReferences(
 			ResultStatus rewritten = RewriteReference(
 				payload,
 				valueOffset + CatalogValueHeaderBytes + nameLength,
-				frames,
+				core,
 				first);
 			if (rewritten != ResultStatus::ok) {
 				return rewritten;
@@ -372,11 +508,15 @@ inline Result<CatalogEntry> LookUpEntryAt(DatabaseCore& core, const PageReferenc
 	if (!length) {
 		return length.Error();
 	}
-	const std::optional<CatalogEntry> entry = DecodeCatalogEntry(core.lookupValue.first(*length));
-	if (!entry) {
+	const std::optional<CatalogEntry> decoded = DecodeCatalogEntry(core.lookupValue.first(*length));
+	if (!decoded) {
 		return ResultStatus::dataCorrupted;
 	}
-	return *entry;
+	// The name is copied out of lookupValue: the next read into lookupValue overwrites it, and the caller may still store the entry.
+	CatalogEntry entry = *decoded;
+	std::ranges::copy(decoded->name, core.nameBuffer.begin());
+	entry.name = core.nameBuffer.first(decoded->name.size());
+	return entry;
 }
 
 
@@ -451,7 +591,35 @@ inline Result<std::optional<TreeId>> FindTreeByName(DatabaseCore& core, std::str
 }
 
 
-// Adds (or, when replaceExisting, sets) a row, and points the catalog at the tree's new root when the root changed.
+// Copies the bytes of an overflow value into the chain's pages of the batch, which the chain's entries already name. Each page holds its owner
+// key, a placeholder next reference that the commit writes, its chunk length and the chunk. The entries are linked in chain order.
+inline void WriteChain(
+	DatabaseCore& core,
+	TreeId tree,
+	std::span<const uint8> key,
+	std::span<const uint8> value,
+	std::span<const BTree::OverflowIndex> chain)
+{
+	const std::size_t capacity = ChunkCapacity(core.config, key.size());
+	std::size_t offset = 0;
+	for (const BTree::OverflowIndex index : chain) {
+		std::span<uint8> payload = core.overflows.Payload(index);
+		BTree::OverflowEntry& entry = core.overflows.Entry(index);
+		const std::size_t chunk = std::min(capacity, value.size() - offset);
+		entry.objectId = tree;
+		entry.chunkLength = static_cast<uint32>(chunk);
+		ByteConverter::Put<uint16, ByteOrder::little>(payload, 0, static_cast<uint16>(key.size()));
+		std::ranges::copy(key, payload.subspan(BTree::OverflowKeyLengthBytes).begin());
+		std::ranges::fill(payload.subspan(BTree::OverflowNextOffset(key.size()), ReferenceBytes), uint8 {0});
+		ByteConverter::Put<uint32, ByteOrder::little>(payload, BTree::OverflowChunkLengthOffset(key.size()), static_cast<uint32>(chunk));
+		std::ranges::copy(value.subspan(offset, chunk), payload.subspan(BTree::OverflowChunkOffset(key.size())).begin());
+		offset += chunk;
+	}
+}
+
+
+// Adds (or, when replaceExisting, sets) a row, and points the catalog at the tree's new root when the root changed. A value above the inline
+// limit is written to a chain of overflow pages first, and the leaf holds its descriptor.
 inline ResultStatus WriteRow(
 	DatabaseCore& core,
 	TreeId tree,
@@ -463,7 +631,16 @@ inline ResultStatus WriteRow(
 	if (writable != ResultStatus::ok) {
 		return writable;
 	}
-	if (key.size() > core.config.maximumKeyBytes || value.size() > core.config.maximumInlineValueBytes) {
+	if (key.size() > core.config.maximumKeyBytes || value.size() > core.config.maximumValueBytes) {
+		return ResultStatus::invalidArgument;
+	}
+	const bool overflow = value.size() > core.config.maximumInlineValueBytes;
+	const std::size_t chainPages = overflow ? ChainPagesFor(core.config, key.size(), value.size()) : 0;
+	if (overflow && chainPages == 0) {
+		return ResultStatus::invalidArgument;
+	}
+	if (chainPages > core.overflows.Capacity()) {
+		// No batch can hold a value that needs more overflow pages than the table has.
 		return ResultStatus::invalidArgument;
 	}
 	Result<CatalogEntry> entry = LookUpEntry(core, tree);
@@ -483,7 +660,48 @@ inline ResultStatus WriteRow(
 		return admitted;
 	}
 
-	Result<PageReference> newRoot = BTree::Insert(ContextFor(core, tree), entry->root, key, value, replaceExisting);
+	std::array<uint8, BTree::OverflowDescriptorBytes> stored {};
+	Result<std::optional<BTree::StoredValue>> old = BTree::LookupStored(
+		ContextFor(core, tree),
+		entry->root,
+		key,
+		core.lookupValue,
+		stored);
+	if (!old) {
+		return old.Error();
+	}
+	if (old->has_value() && !replaceExisting) {
+		return ResultStatus::duplicateKey;
+	}
+
+	std::array<uint8, BTree::OverflowDescriptorBytes> descriptor {};
+	if (overflow) {
+		if (!core.overflows.Allocate(chainPages, core.chainIndexes.first(chainPages))) {
+			return ResultStatus::outOfMemory;
+		}
+		WriteChain(core, tree, key, value, core.chainIndexes.first(chainPages));
+		BTree::WriteOverflowDescriptor(
+			descriptor,
+			BTree::Detail::PendingOverflow(ContextFor(core, tree), core.chainIndexes[0]),
+			value.size());
+	}
+	if (old->has_value() && old->value().overflow) {
+		ResultStatus released = BTree::ReleaseOverflowChain(ContextFor(core, tree), stored, key);
+		if (released != ResultStatus::ok) {
+			return released;
+		}
+	}
+
+	const std::span<const uint8> newValue = overflow
+		? std::span<const uint8>(descriptor)
+		: value;
+	Result<PageReference> newRoot = BTree::Insert(
+		ContextFor(core, tree),
+		entry->root,
+		key,
+		newValue,
+		replaceExisting,
+		overflow);
 	if (!newRoot) {
 		return newRoot.Error();
 	}
@@ -494,6 +712,7 @@ inline ResultStatus WriteRow(
 }
 
 
+// Removes a row and reports whether it existed. The chain of an overflow value is released first.
 inline Result<bool> RemoveRow(DatabaseCore& core, TreeId tree, std::span<const uint8> key) {
 	ResultStatus writable = CheckWritable(core);
 	if (writable != ResultStatus::ok) {
@@ -517,6 +736,26 @@ inline Result<bool> RemoveRow(DatabaseCore& core, TreeId tree, std::span<const u
 	ResultStatus admitted = AdmitMutation(core, *treeLevels, *catalogLevels);
 	if (admitted != ResultStatus::ok) {
 		return admitted;
+	}
+
+	std::array<uint8, BTree::OverflowDescriptorBytes> stored {};
+	Result<std::optional<BTree::StoredValue>> old = BTree::LookupStored(
+		ContextFor(core, tree),
+		entry->root,
+		key,
+		core.lookupValue,
+		stored);
+	if (!old) {
+		return old.Error();
+	}
+	if (!old->has_value()) {
+		return false;
+	}
+	if (old->value().overflow) {
+		ResultStatus released = BTree::ReleaseOverflowChain(ContextFor(core, tree), stored, key);
+		if (released != ResultStatus::ok) {
+			return released;
+		}
 	}
 
 	Result<BTree::RemoveOutcome> outcome = BTree::Remove(ContextFor(core, tree), entry->root, key);
@@ -592,111 +831,20 @@ inline Result<std::size_t> FindValueAt(
 }
 
 
-// Discards every dirty frame and returns the catalog and the tree-id counter to the committed state.
+// Discards every dirty frame and returns the catalog, the tree-id counter and the overflow table to the committed state. The releases the
+// batch counted are dropped with it.
 inline void AbortBatch(DatabaseCore& core) {
 	std::span<FrameState> frames = core.cache.Frames();
 	for (std::size_t index = 0; index < frames.size(); index++) {
 		if (frames[index].dirty) {
-			core.cache.Discard(static_cast<FrameIndex>(index));
+			core.cache.Discard(static_cast<BTree::FrameIndex>(index));
 		}
 	}
+	core.overflows.Clear();
 	core.catalogRoot = core.committedCatalogRoot;
 	core.nextTreeId = core.committedNextTreeId;
 	core.batchOpen = false;
-}
-
-
-// Publishes the batch: its dirty pages and the root payload go into one commit record. The pages reference each other by address, so
-// their addresses are fixed first (from the first slot the store will use) and the pending references are rewritten to them before anything
-// is written.
-inline Result<CommitReceipt> CommitBatch(DatabaseCore& core) {
-	if (!core.usable) {
-		return ResultStatus::ioError;
-	}
-	const uint32 dirtyCount = core.cache.DirtyCount();
-	if (dirtyCount == 0) {
-		core.batchOpen = false;
-		CommitReceipt receipt;
-		receipt.sequence = core.store.LastCommitSequence();
-		return receipt;
-	}
-
-	// Asked before any change, so a batch too large for one segment leaves the batch open and nothing written.
-	Result<PageAddress> first = core.store.PredictFirstPageAddress(dirtyCount, RootPayloadBytes);
-	if (!first) {
-		return first.Error();
-	}
-
-	std::span<FrameState> frames = core.cache.Frames();
-	uint32 position = 0;
-	for (FrameState& state : frames) {
-		if (state.dirty) {
-			state.batchPosition = position;
-			position += 1;
-		}
-	}
-	const std::span<const FrameState> frameView = frames;
-	// Fails before anything is written, so a corrupted page leaves the batch open for Abort.
-	for (std::size_t index = 0; index < frames.size(); index++) {
-		if (frames[index].dirty) {
-			ResultStatus resolved = ResolveNodeReferences(
-				core.cache.Payload(static_cast<FrameIndex>(index)),
-				frames[index],
-				frameView,
-				*first);
-			if (resolved != ResultStatus::ok) {
-				return resolved;
-			}
-		}
-	}
-
-	Result<PageReference> catalogAddress = Resolved(frameView, *first, core.catalogRoot);
-	if (!catalogAddress) {
-		return catalogAddress.Error();
-	}
-	std::array<uint8, RootPayloadBytes> rootPayload {};
-	BTree::WriteReference(std::span<uint8>(rootPayload).first(ReferenceBytes), *catalogAddress);
-	ByteConverter::Put<uint32, ByteOrder::little>(rootPayload, RootNextTreeIdOffset, core.nextTreeId);
-
-	for (std::size_t index = 0; index < frames.size(); index++) {
-		if (!frames[index].dirty) {
-			continue;
-		}
-		const std::span<const uint8> payload = core.cache.Payload(static_cast<FrameIndex>(index));
-		PageInput input;
-		input.type = PageType::data;
-		input.level = frames[index].level;
-		input.objectId = frames[index].objectId;
-		input.payload = payload.first(BTree::NodeUsedBytes(payload));
-		core.pageInputs[frames[index].batchPosition] = input;
-	}
-
-	Result<CommitReceipt> receipt = core.store.Commit(core.pageInputs.first(dirtyCount), rootPayload);
-	if (!receipt) {
-		core.usable = false;
-		return receipt.Error();
-	}
-	if (receipt->segmentSequence != first->segmentSequence || receipt->firstSlot != first->slot) {
-		core.usable = false;
-		return ResultStatus::dataCorrupted;
-	}
-
-	for (std::size_t index = 0; index < frames.size(); index++) {
-		if (frames[index].dirty) {
-			const uint32 slot = first->slot + frames[index].batchPosition;
-			const FrameIndex frame = static_cast<FrameIndex>(index);
-			core.cache.MarkCommitted(
-				frame,
-				PageAddress {first->segmentSequence, slot},
-				receipt->sequence,
-				BTree::NodeUsedBytes(core.cache.Payload(frame)));
-		}
-	}
-	core.committedCatalogRoot = *catalogAddress;
-	core.catalogRoot = *catalogAddress;
-	core.committedNextTreeId = core.nextTreeId;
-	core.batchOpen = false;
-	return *receipt;
+	BeginLedger(core);
 }
 
 
