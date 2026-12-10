@@ -10,6 +10,8 @@
 #include <vector>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // Host tests of the HID over GATT service. The expected values are the ones of the references: the UUIDs and the HID Information bytes of
 // ESP-IDF's ble_hidd.c and esp_gatt_defs.h, the Report Reference bytes of the nRF8001 driver's BLEHIDReportReferenceDescriptor.h, and the
 // report map of the USB builder with the report ID added. Nothing is computed by the code under test.

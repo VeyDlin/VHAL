@@ -16,7 +16,7 @@ double AsDouble(Number value) {
 
 
 // Host tests for ITIMHelper::CalculateFrequency and SetBaseFrequency. The clock is in Hz, as TIMAdapter reports it.
-// Each expected pair is worked out by hand from period = clock / (division * (prescaler + 1) * target) - 1: the 16-bit
+// Each expected pair is worked out by hand from period = round(clock / (division * (prescaler + 1) * target)) - 1: the 16-bit
 // timer takes the smallest prescaler whose period fits in 16 bits, and the 32-bit timer always takes prescaler 0.
 
 
@@ -166,10 +166,10 @@ void Q24Cases() {
 	ATIM divide2(32000000u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div2);
 	ExpectPair<Type>(divide2, 2.5, 97, 65305, __LINE__);
 
-	// 0.5 Hz: counts = 64000000 / (p + 1). For p = 975 they are 64000000 / 976 = 65573.8, too big. For p = 976 they are
-	// 64000000 / 977 = 65506.6, so the prescaler is 976 and the period is 65505.
+	// 0.5 Hz: counts = 64000000 / (p + 1). For p = 975 they are 64000000 / 976 = 65573.8, rounding to 65574, too big. For p = 976
+	// they are 64000000 / 977 = 65506.6, rounding to 65507, so the prescaler is 976 and the period is 65506.
 	ATIM half(32000000u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
-	ExpectPair<Type>(half, 0.5, 976, 65505, __LINE__);
+	ExpectPair<Type>(half, 0.5, 976, 65506, __LINE__);
 
 	// 1/256 Hz: no prescaler brings the 16-bit period into range, so the output is the slowest one.
 	ATIM tooSlow(32000000u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
@@ -206,23 +206,23 @@ void OverflowCases() {
 	ATIM wide(4294967295u, ATIM::Bitness::B32, ATIM::ClockDivisionOption::Div1);
 	ExpectPair<Type>(wide, 1.5, 0, 2863311529u, __LINE__);
 
-	// 32 bits, division 4, 1.5 Hz: counts = (2^32 - 1) / 6 = 715827882.5, floor 715827882, so the period is 715827881.
+	// 32 bits, division 4, 1.5 Hz: counts = (2^32 - 1) / 6 = 715827882.5, which rounds to 715827883, so the period is 715827882.
 	ATIM wideDivide4(4294967295u, ATIM::Bitness::B32, ATIM::ClockDivisionOption::Div4);
-	ExpectPair<Type>(wideDivide4, 1.5, 0, 715827881u, __LINE__);
+	ExpectPair<Type>(wideDivide4, 1.5, 0, 715827882u, __LINE__);
 
 	// 32 bits, 2^-30 Hz, the smallest non-zero raw value: the counts are about 2^62, far above 2^32, so the period is clamped.
 	ATIM wideSlow(4294967295u, ATIM::Bitness::B32, ATIM::ClockDivisionOption::Div1);
 	ExpectPair<Type>(wideSlow, 1.0 / 1073741824.0, 0, 0xFFFFFFFFu, __LINE__);
 
-	// 16 bits, division 1, 1 Hz: counts at prescaler p are (2^32 - 1) / (p + 1). For p = 65534 they are 65537 exactly, which is
-	// not below 65537, so the prescaler is 65535: counts = 65535.99998, floor 65535, so the period is 65534.
+	// 16 bits, division 1, 1 Hz: counts at prescaler p are (2^32 - 1) / (p + 1). For p = 65534 they are 65537 exactly, which
+	// rounds above 65536, so the prescaler is 65535: counts = 65535.99998, rounding to 65536, so the period is 65535.
 	ATIM narrow(4294967295u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
-	ExpectPair<Type>(narrow, 1.0, 65535, 65534, __LINE__);
+	ExpectPair<Type>(narrow, 1.0, 65535, 65535, __LINE__);
 
 	// 16 bits, division 4, 1 Hz: counts = (2^32 - 1) / (4 * (p + 1)). For p = 16382 they are 65553.9, too big. For p = 16383
-	// they are 65535.99998, so the prescaler is 16383 and the period is 65534.
+	// they are 65535.99998, rounding to 65536, so the prescaler is 16383 and the period is 65535.
 	ATIM narrowDivide4(4294967295u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div4);
-	ExpectPair<Type>(narrowDivide4, 1.0, 16383, 65534, __LINE__);
+	ExpectPair<Type>(narrowDivide4, 1.0, 16383, 65535, __LINE__);
 
 	// 16 bits, division 1, 0.5 Hz: even the largest prescaler gives (2^32 - 1) / (0.5 * 65536) = 131071.99, above 65537,
 	// so the output is the slowest one.

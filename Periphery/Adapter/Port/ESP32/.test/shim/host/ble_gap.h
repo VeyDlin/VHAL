@@ -1,12 +1,14 @@
 #pragma once
 // Desktop stand-in for ESP-IDF's bt/host/nimble/nimble/nimble/host/include/host/ble_gap.h (v5.5.2): the GAP event records, the
 // advertising, scanning and connection calls that the BLE adapter makes, and their constants. Each call is logged in
-// espStubCallLog. The advertising and scanning calls succeed, and report nothing active.
+// espStubCallLog. The advertising and scanning calls succeed, and report nothing active. A connect call keeps its callback, so a
+// test plays the peer by calling bleStubGapCallback with an event, as NimBLE does.
 #include "esp_stub.h"
 #include "host/ble_hs.h"
 #include "host/ble_uuid.h"
 #include "nimble/ble.h"
 #include "nimble/hci_common.h"
+#include "os/os_mbuf.h"
 #include <cstdint>
 #include <vector>
 
@@ -18,6 +20,7 @@
 #define BLE_GAP_EVENT_ADV_COMPLETE 9
 #define BLE_GAP_EVENT_ENC_CHANGE 10
 #define BLE_GAP_EVENT_PASSKEY_ACTION 11
+#define BLE_GAP_EVENT_NOTIFY_RX 12
 #define BLE_GAP_EVENT_SUBSCRIBE 14
 #define BLE_GAP_EVENT_MTU 15
 #define BLE_GAP_EVENT_REPEAT_PAIRING 17
@@ -31,6 +34,7 @@
 
 struct ble_hs_adv_fields;
 struct ble_gap_event;
+struct ble_gap_conn_params;
 
 
 struct ble_gap_conn_desc {
@@ -109,12 +113,29 @@ struct ble_gap_event {
 			uint8_t prev_indicate : 1;
 			uint8_t cur_indicate : 1;
 		} subscribe;
+		struct {
+			struct os_mbuf *om;
+			uint16_t attr_handle;
+			uint16_t conn_handle;
+			uint8_t indication : 1;
+		} notify_rx;
 		struct ble_gap_repeat_pairing repeat_pairing;
 	};
 };
 
 
 typedef int ble_gap_event_fn(struct ble_gap_event *event, void *arg);
+
+
+// The callback and argument of the last ble_gap_connect(), which the connection inherits. A test delivers the peer's events to it.
+inline ble_gap_event_fn *bleStubGapCallback = nullptr;
+inline void *bleStubGapArgument = nullptr;
+
+// True from a connect call until a test ends it by clearing the flag, as the stack does when the attempt ends.
+inline bool bleStubConnectActive = false;
+inline ble_addr_t bleStubConnectPeer = {};
+inline int32_t bleStubConnectDurationMs = 0;
+inline uint8_t bleStubConnectOwnAddressType = 0;
 
 
 inline int ble_gap_adv_set_fields(const struct ble_hs_adv_fields *rsp_fields) {
@@ -224,4 +245,47 @@ inline int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc *out_desc
 	(void)handle;
 	(void)out_desc;
 	return BLE_HS_ENOTCONN;
+}
+
+
+// Starts a connection attempt. The stand-in holds one attempt, so a second one returns EALREADY, as NimBLE does. The attempt
+// reports through cb, which is kept for the test to call.
+//
+// Not inlined, like the library function it stands for: inlined, GCC 16 sees the test's local adapter (cb_arg) kept in a
+// global and refuses the build with -Werror=dangling-pointer.
+[[gnu::noinline]] inline int ble_gap_connect(uint8_t own_addr_type, const ble_addr_t *peer_addr, int32_t duration_ms, const struct ble_gap_conn_params *params, ble_gap_event_fn *cb, void *cb_arg) {
+	(void)params;
+	EspStubLog("ble_gap_connect");
+	if (EspStubFails("ble_gap_connect")) {
+		return BLE_HS_EINVAL;
+	}
+
+	if (peer_addr == nullptr || cb == nullptr) {
+		return BLE_HS_EINVAL;
+	}
+
+	if (bleStubConnectActive) {
+		return BLE_HS_EALREADY;
+	}
+
+	bleStubConnectActive = true;
+	bleStubConnectPeer = *peer_addr;
+	bleStubConnectDurationMs = duration_ms;
+	bleStubConnectOwnAddressType = own_addr_type;
+	bleStubGapCallback = cb;
+	bleStubGapArgument = cb_arg;
+	return 0;
+}
+
+
+// Asks the attempt to end. The attempt ends with a BLE_GAP_EVENT_CONNECT that carries BLE_HS_EAPP, which a test delivers.
+inline int ble_gap_conn_cancel(void) {
+	EspStubLog("ble_gap_conn_cancel");
+	return bleStubConnectActive ? 0 : BLE_HS_EALREADY;
+}
+
+
+// 1 while a connect procedure is in progress, 0 otherwise.
+inline int ble_gap_conn_active(void) {
+	return bleStubConnectActive ? 1 : 0;
 }

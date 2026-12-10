@@ -360,7 +360,7 @@ has taken another request answers `notAvailable` from every call, and `Open()` i
 repeats every 256 requests. The request number tells apart the requests that use the same slot.
 
 A final made in a handler goes out in the same `Process`, after the handler's interims. A final made outside a handler goes at the next
-`Process`. A final that Reliable refuses as busy is kept in the ticket and sent again. A ticket that is never finished ends at its
+`Process`, and always after an interim that was queued before it, also when another thread queues both while a `Process` runs. A final that Reliable refuses as busy is kept in the ticket and sent again. A ticket that is never finished ends at its
 `TicketTimeoutMs` with a final of code 5 (`timeout`), and an interim re-arms that deadline.
 
 A request whose number is open on the responder is handled by its tag. The same tag is a duplicate and is ignored. Another tag is refused

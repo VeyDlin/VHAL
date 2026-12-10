@@ -41,16 +41,17 @@ public:
 			Wide period = static_cast<Wide>(timAdapter->GetParameters().period) + Wide(1);
 			Wide clockHz = static_cast<Wide>(timAdapter->GetBusClockHz());
 
-			// Ticks per second at prescaler 0. The register holds the divisor minus one, so the value is kept in [0, 0xFFFF]:
-			// a negative target gives 0, a zero target gives 0xFFFF, and a target below the reach of 16 bits gives 0xFFFF.
+			// Ticks per second at prescaler 0. The divisor is round(ticks / frequency), at least 1. The register holds the divisor
+			// minus one, so the value is kept in [0, 0xFFFF]: a negative target gives 0, a zero target gives 0xFFFF, and a target
+			// below the reach of 16 bits gives 0xFFFF. Adding half before the truncation rounds the divisor to nearest.
 			Wide ticksPerSecond = clockHz / division / period;
-			Wide prescaler = ticksPerSecond / static_cast<Wide>(frequencyHz) - Wide(1);
+			Wide divisor = ticksPerSecond / static_cast<Wide>(frequencyHz) + Wide(0.5);
 
 			uint16 value = 0;
-			if (prescaler >= Wide(0xFFFF)) {
+			if (divisor >= Wide(0x10000)) {
 				value = 0xFFFF;
-			} else if (prescaler > Wide(0)) {
-				value = static_cast<uint16>(prescaler);
+			} else if (divisor >= Wide(1)) {
+				value = static_cast<uint16>(static_cast<uint32>(divisor) - 1u);
 			}
 
 			return SetPrescaler(value);
@@ -229,9 +230,9 @@ protected:
 
 
 	// The prescaler register for an IQ target in units of 2^-q Hz. The raw target may be above the range of the Type, so it
-	// arrives as a 64-bit value. The counts at prescaler 0 are clock * 2^q / (division * period * raw), and the register is
-	// that count minus one, kept in [0, 0xFFFF]. A zero target has an infinite count in the float path, so it gives 0xFFFF.
-	// Overflow: division * period < 2^34, because period + 1 <= 2^32. The raw value is only a divisor, so no product is formed.
+	// arrives as a 64-bit value. The counts at prescaler 0 are round(clock * 2^q / (division * period * raw)), rounded to
+	// nearest, and the register is that count minus one, kept in [0, 0xFFFF]. A zero target has an infinite count in the float
+	// path, so it gives 0xFFFF. Overflow: division * period < 2^34, because period + 1 <= 2^32; see IQCounts for the rounding.
 	uint16 PrescalerForRaw(uint64 raw) {
 		if (raw == 0) {
 			return 0xFFFF;

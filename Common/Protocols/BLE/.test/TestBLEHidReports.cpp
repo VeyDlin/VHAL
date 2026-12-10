@@ -11,6 +11,8 @@
 #include <vector>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // Host tests of the report bytes of the BLE HID devices. The expected bytes are written out here from the references: the letter key codes
 // are the KEYCODE_* defines of the nRF8001 driver's BLEKeyboard.h, the modifiers are the usages 0xE0 to 0xE7 of its descriptor, and the mouse
 // and consumer layouts are the USB boot descriptors they follow. The code under test computes none of them.
