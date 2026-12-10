@@ -36,7 +36,7 @@ ResultStatus ReadFirstBytes(IBlockDevice& disk) {
 ## Template parameters
 
 ```text
-FatFileSystem<SectorBytes, MaxOpenFiles, MaxOpenDirectories, MaxPathBytes, MaxNameBytes, Writable>
+FatFileSystem<SectorBytes, MaxOpenFiles, MaxOpenDirectories, MaxPathBytes, MaxNameBytes, Writable, CacheFatSector>
 ```
 
 | Parameter | Default | Meaning |
@@ -47,6 +47,9 @@ FatFileSystem<SectorBytes, MaxOpenFiles, MaxOpenDirectories, MaxPathBytes, MaxNa
 | `MaxPathBytes` | 128 | The longest accepted path in UTF-8 bytes |
 | `MaxNameBytes` | 256 | The UTF-8 name buffer of a directory entry |
 | `Writable` | true | A false build answers every write call with `readOnly` and has none of the write code |
+| `CacheFatSector` | false | Keeps one FAT sector of the first FAT copy in its own buffer, so a walk of a cluster chain reads the medium once per 128 FAT32 clusters (256 FAT16) instead of once per cluster |
+
+With `CacheFatSector` on, the module adds one `SectorBytes` buffer and a sector index. Every write of the cached sector updates the copy or drops it; mount and unmount drop it. The second FAT copy is never served from the cache. With it off, the module has none of that code and no extra RAM.
 
 The module's RAM is one `SectorBytes` buffer, the two tables, a 260-unit long-name buffer and the name buffer. The `Volume` that names it is as large as the largest module of its list, and `sizeof` reports it. The folder's size table gives the cost of the read-only build, the read-write build and the Volume over one FAT module on a Cortex-M4 and a Cortex-M0+.
 
