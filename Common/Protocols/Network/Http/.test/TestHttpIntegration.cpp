@@ -1,5 +1,6 @@
 // Integration tests: HttpClient and ServerSentEvents against http_server.py on loopback TCP. The test starts the server itself
-// and ends it when it finishes. It prints VHAL_SKIP: and exits 0 when Python 3 or the POSIX socket headers are missing.
+// and ends it when it finishes. It prints VHAL_SKIP: and exits 0 when Python 3 is missing. The socket is the host port,
+// which runs on Winsock2 and on the POSIX sockets.
 #include <LoopbackServer.h>
 #include <VHAL.h>
 #include <Utilities/Memory/IAllocator.h>
@@ -17,13 +18,8 @@
 #include <vector>
 
 
-#if __has_include(<sys/socket.h>) && __has_include(<netdb.h>)
-#define VHAL_TEST_POSIX_SOCKETS 1
-#include "PosixSocketAdapter.h"
-#endif
+#include <Adapter/Port/Host/SocketAdapterHost.h>
 
-
-#if defined(VHAL_TEST_POSIX_SOCKETS)
 
 using Method = HttpClient::Method;
 
@@ -51,7 +47,7 @@ std::string Collect(HttpClient& client, ResultStatus& status) {
 
 // Sends one GET on a fresh client and reads the whole body.
 std::string Get(const char *path, ResultStatus& sendStatus, ResultStatus& bodyStatus, uint16& code) {
-	PosixSocketAdapter socket;
+	SocketAdapterHost socket;
 	Memory::Heap<> heap(65536);
 	Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 	HttpClient client(socket, memory);
@@ -139,7 +135,7 @@ void CheckStream(const StreamResult& result, ResultStatus bodyStatus) {
 // POSTs the chat request to path and streams the answer. With defragment, the heap is defragmented before every socket
 // read, so the head and the event buffers move while they are being assembled.
 void PostStream(const char *path, bool defragment) {
-	PosixSocketAdapter socket;
+	SocketAdapterHost socket;
 	Memory::Heap<Memory::IncrementalDefrag<8>> heap(65536);
 	Memory::AllocatorOf<Memory::Heap<Memory::IncrementalDefrag<8>>> memory(heap);
 	Memory::Handle gap = heap.Allocate(8);
@@ -254,7 +250,7 @@ int main() {
 		} },
 
 		{ "integ-keepalive-reuses-one-socket", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -285,7 +281,7 @@ int main() {
 		} },
 
 		{ "integ-connection-close-reconnects", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -319,7 +315,7 @@ int main() {
 		} },
 
 		{ "integ-redirect-is-returned-not-followed", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -335,7 +331,7 @@ int main() {
 		} },
 
 		{ "integ-head-has-no-body", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -358,7 +354,7 @@ int main() {
 		} },
 
 		{ "integ-post-echoes-body-and-headers", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -388,7 +384,7 @@ int main() {
 		} },
 
 		{ "integ-readbodyto-fits", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -406,7 +402,7 @@ int main() {
 		} },
 
 		{ "integ-readbodyto-too-small", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -426,7 +422,7 @@ int main() {
 		} },
 
 		{ "integ-sse-chunk-stream-crlf", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -445,7 +441,7 @@ int main() {
 		} },
 
 		{ "integ-stall-times-out", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -457,7 +453,7 @@ int main() {
 		} },
 
 		{ "integ-https-without-tls-is-not-supported", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -467,7 +463,7 @@ int main() {
 		} },
 
 		{ "integ-unread-body-then-next-request", []() -> void {
-			PosixSocketAdapter socket;
+			SocketAdapterHost socket;
 			Memory::Heap<> heap(65536);
 			Memory::AllocatorOf<Memory::Heap<>> memory(heap);
 			HttpClient client(socket, memory);
@@ -496,13 +492,3 @@ int main() {
 }
 
 
-#else
-
-
-int main() {
-	std::printf("VHAL_SKIP: the POSIX socket headers are not available on this platform\n");
-	return 0;
-}
-
-
-#endif

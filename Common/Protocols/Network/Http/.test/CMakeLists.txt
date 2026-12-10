@@ -1,6 +1,6 @@
 # Host tests of HttpClient and ServerSentEvents. TestHttpUnit and TestSse run against scripted sockets and run everywhere.
 # TestHttpIntegration runs the client over TCP against http_server.py, which the test starts itself; it prints VHAL_SKIP: when
-# Python 3 or the POSIX socket headers are missing.
+# Python 3 is missing. Its socket is the host port, which needs ws2_32 on Windows.
 
 vhal_declared(Test*.cpp TestHttpUnit.cpp TestSse.cpp TestHttpIntegration.cpp)
 
@@ -20,6 +20,7 @@ vhal_test(TestHttpIntegration.cpp
   INCLUDES
     "${VHAL_ROOT}/Common"
     "${VHAL_TEST_DIR}/shim"
-    "${VHAL_ROOT}/Periphery")
+    "${VHAL_ROOT}/Periphery"
+  LIBS "$<$<PLATFORM_ID:Windows>:ws2_32>")
 
 set_tests_properties("${VHAL_MODULE_LABEL}.TestHttpIntegration" PROPERTIES SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
