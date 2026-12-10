@@ -119,9 +119,10 @@ void TestStartSendsSetupAndReachesStandby() {
 	ADAPTER_EQ(adapter.IsStarted(), true);
 	ADAPTER_EQ(chip.IsSetupMode(), false);
 
-	// Seven base messages, the service, the characteristic declaration, its value declaration and value, the notification
-	// configuration, the terminator, three local pipes (one per characteristic), and the CRC: 23 messages.
-	ADAPTER_EQ(chip.setupMessages.size(), 23);
+	// Seven base messages, the stack's twelve attribute messages (AciSetup.h), the service, the characteristic declaration, its
+	// value declaration and value, the notification configuration, the terminator, six local pipes (three of the stack and one
+	// per characteristic of the table), and the CRC: 38 messages.
+	ADAPTER_EQ(chip.setupMessages.size(), 38);
 }
 
 
@@ -248,7 +249,7 @@ void TestSubscriptionAndNotify() {
 
 	chip.Connect(wireAddress);
 	Pump(adapter, 4);
-	chip.SetPipeOpen(1, true);
+	chip.SetPipeOpen(4, true);
 	Pump(adapter, 4);
 	ADAPTER_EQ(subscribedNotify, true);
 
@@ -256,7 +257,7 @@ void TestSubscriptionAndNotify() {
 	table.notify.SetValue(value, 3);
 	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
 	Pump(adapter, 4);
-	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 1, 1, 2, 3 }));
+	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 4, 1, 2, 3 }));
 }
 
 
@@ -269,7 +270,7 @@ void TestDataCreditRunsOut() {
 
 	chip.Connect(wireAddress);
 	Pump(adapter, 4);
-	chip.SetPipeOpen(1, true);
+	chip.SetPipeOpen(4, true);
 	Pump(adapter, 4);
 
 	// The device started with three credits (FakeNrf8001::totalCredit): the fourth send is refused until a credit comes back.
@@ -299,7 +300,7 @@ void TestWriteFromLink() {
 
 	chip.Connect(wireAddress);
 	Pump(adapter, 4);
-	chip.ReceiveWrite(2, std::vector<uint8>{ 0x12, 0x34 });
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x12, 0x34 });
 	Pump(adapter, 4);
 
 	ADAPTER_EQ(writes, 1);
@@ -320,8 +321,8 @@ void TestReadValuePushedAtAdvertising() {
 	adapter.StartAdvertising(config);
 	Pump(adapter, 8);
 
-	// Set local data of the read pipe (3): pipe then value.
-	ADAPTER_FRAME(chip.setLocalData.back(), (std::vector<uint8>{ 3, 0x5A }));
+	// Set local data of the read pipe (6): pipe then value.
+	ADAPTER_FRAME(chip.setLocalData.back(), (std::vector<uint8>{ 6, 0x5A }));
 }
 
 
@@ -516,6 +517,122 @@ void TestAdvertisingUuidRefusalsKeepTheChip() {
 }
 
 
+// Connects the peer and subscribes it to notifications on pipe 4, the notify pipe of the table's first characteristic.
+void ConnectWithNotifyOpen(FakeNrf8001 &chip, BLEAdapterNRF8001 &adapter) {
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.SetPipeOpen(4, true);
+	Pump(adapter, 4);
+}
+
+
+// Sends until the chip's credits are spent: each send is ok.
+void SpendAllCredits(BLEAdapterNRF8001 &adapter, Table &table) {
+	for (int index = 0; index < FakeNrf8001::totalCredit; index++) {
+		ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	}
+}
+
+
+// A pipe error with another code gives its credit back: the send after the spent credits waits for the error, then goes.
+void TestPipeErrorReturnsTheCredit() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+
+	chip.PipeError(4, AciProtocol::statusErrorCreditNotAvailable);
+	Pump(adapter, 4);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+}
+
+
+// A credit is spent only when its command is queued. With the queue full, Notify() returns busy and the credits are all still there:
+// the old driver spent the credit before the send, so a full queue lost one (nRF8001.h:1198 to :1200 at d693b65).
+void TestFullQueueSpendsNoCredit() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	// Each Notify() of the read characteristic queues one set-local-data command and spends no credit. Nothing runs the queue
+	// between the calls, so the queue fills.
+	for (uint8 index = 0; index < AciTransport::queueDepth; index++) {
+		ADAPTER_EQ(adapter.Notify(table.read), ResultStatus::ok);
+	}
+
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+
+	// Once the queue has run, every credit is still there: the three sends are ok, and the fourth is busy.
+	Pump(adapter, 64);
+	SpendAllCredits(adapter, table);
+	Pump(adapter, 16);
+	ADAPTER_EQ(chip.sentPackets.size(), FakeNrf8001::totalCredit);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
+// With the credits spent and no credit event, Notify() returns busy and sends nothing, however long the adapter runs.
+void TestSpentCreditSendsNothing() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	Pump(adapter, 16);
+	size_t sentBefore = chip.sentPackets.size();
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+	Pump(adapter, 16);
+	ADAPTER_EQ(chip.sentPackets.size(), sentBefore);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
+// The peer's attribute error is the peer's answer, not a lost packet: it gives no credit back.
+void TestPeerAttErrorKeepsTheCredit() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	chip.PipeError(4, AciProtocol::statusErrorPeerAttError);
+	Pump(adapter, 4);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
+// With bond storage the same error asks for a bond security request, the command 1Dh with no parameters (nRF8001.h:1140 to :1141).
+// It gives no credit back, as in the test above.
+void TestPeerAttErrorAsksForBondWithStorage() {
+	FakeNrf8001 chip;
+	Table table;
+	MemoryBondStorage storage;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin, &storage);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	chip.PipeError(4, AciProtocol::statusErrorPeerAttError);
+	Pump(adapter, 8);
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x01, 0x1D }));
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
 } // namespace
 
 
@@ -537,6 +654,11 @@ int main() {
 	TestAdvertisingUuidRestartsChipOnce();
 	TestAdvertisingWithoutUuidSendsNoSetup();
 	TestAdvertisingUuidRefusalsKeepTheChip();
+	TestPipeErrorReturnsTheCredit();
+	TestFullQueueSpendsNoCredit();
+	TestSpentCreditSendsNothing();
+	TestPeerAttErrorKeepsTheCredit();
+	TestPeerAttErrorAsksForBondWithStorage();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);

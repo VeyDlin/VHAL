@@ -180,6 +180,12 @@ public:
 	}
 
 
+	// A send on the pipe that the chip could not complete, with its error code (aci_evts.h:98, aci_protocol_defines.h:165 to :166).
+	void PipeError(uint8 pipe, uint8 errorCode) {
+		Push({ 0x8D, pipe, errorCode });
+	}
+
+
 	void ReportBond(uint8 statusCode) {
 		Push({ 0x87, statusCode });
 	}

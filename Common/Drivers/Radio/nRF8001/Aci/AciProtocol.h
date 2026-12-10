@@ -44,6 +44,7 @@ public:
 	static constexpr uint8 cmdSendDataAck = 0x16;            // aci_cmds.h:131
 	static constexpr uint8 cmdSendDataNack = 0x18;           // aci_cmds.h:139
 	static constexpr uint8 cmdBroadcast = 0x1C;              // aci_cmds.h:155
+	static constexpr uint8 cmdBondSecurityRequest = 0x1D;    // aci_cmds.h:159 (ACI_CMD_BOND_SECURITY_REQUEST)
 
 
 	// Event opcodes, aci_evts.h:48 to aci_evts.h:106.
@@ -103,6 +104,7 @@ public:
 	static constexpr uint8 lengthAck = 2;                    // acilib.h:56 (MSG_ACK_LEN)
 	static constexpr uint8 lengthNack = 3;                   // acilib.h:57 (MSG_NACK_LEN)
 	static constexpr uint8 lengthBroadcast = 5;              // acilib.h:58 (MSG_BROADCAST_LEN)
+	static constexpr uint8 lengthBondSecurityRequest = 1;    // acilib.cpp:224 (the opcode alone)
 	static constexpr uint8 lengthReadDynamicData = 1;        // acilib.cpp:150 (the length the encoder writes)
 	static constexpr uint8 lengthWriteDynamicDataBase = 2;   // acilib.h:46 (MSG_WRITE_DYNAMIC_DATA_BASE_LEN)
 

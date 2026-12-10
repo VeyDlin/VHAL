@@ -375,6 +375,7 @@ protected:
 		options.name = parameters.deviceName;
 		options.nameLength = NameLength(parameters.deviceName);
 		options.bonding = parameters.bonding;
+		options.appearance = parameters.appearance;
 		options.advertisingServiceUuid = chipAdvertisingUuid;
 
 		status = AciSetup::Validate(services, options, bindingCapacity);
@@ -579,6 +580,11 @@ private:
 				break;
 			}
 
+			case AciProtocol::evtPipeError: {
+				HandlePipeError(event.bytes[AciProtocol::pipeErrorCodeOffset]);
+				break;
+			}
+
 			default: {
 				break;
 			}
@@ -647,6 +653,23 @@ private:
 				characteristic->onWrite(linkHandle);
 			}
 			return;
+		}
+	}
+
+
+	// A pipe error ends a send the chip did not complete, so the data credit that send spent comes back (nRF8001.h:1135 to :1138 at
+	// d693b65). The peer's attribute error is the peer's answer, not a lost packet, so it gives no credit. With bond storage the old
+	// driver asks for a bond security request on that error instead (nRF8001.h:1140 to :1141; utility/acilib.cpp:222 to :226).
+	void HandlePipeError(uint8 errorCode) {
+		if (errorCode != AciProtocol::statusErrorPeerAttError) {
+			if (dataCredit < dataCreditTotal) {
+				dataCredit++;
+			}
+		} else if (bondStorage != nullptr) {
+			AciFrame command;
+			command.bytes[0] = AciProtocol::lengthBondSecurityRequest;
+			command.bytes[1] = AciProtocol::cmdBondSecurityRequest;
+			transport.Enqueue(command);
 		}
 	}
 

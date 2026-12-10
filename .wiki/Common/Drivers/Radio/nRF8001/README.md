@@ -71,11 +71,45 @@ The setup carries the element's type, its length and the UUID in the block of ba
 in base messages 2 and 3. The bytes follow the old driver's `begin()` (`nRF8001.h:280` to `:305` at d693b65). Refused with
 `notSupported`: two or more UUIDs, a UUID together with manufacturer data, and a UUID that is not a service of the table.
 
+## GAP and GATT services
+
+Before the application's table, the setup carries the five attributes that the old `BLEPeripheral` sent first
+(`BLEPeripheral.h:55` to `:59` and `:457` to `:462` at d693b65). The application does not declare them.
+
+| Handles | Attribute | Properties | Value |
+|---|---|---|---|
+| 1 | Generic Access service, 1800h | | |
+| 2, 3 | Device Name, 2A00h | read | `Parameters::deviceName`, cut to 19 bytes and zero-filled to 19 |
+| 4, 5 | Appearance, 2A01h | read | `Parameters::appearance`, 2 bytes, least significant byte first |
+| 6 | Generic Attribute service, 1801h | | |
+| 7, 8, 9 | Service Changed, 2A05h | indicate | 4 bytes, empty |
+
+The table's handles start at 10. The local pipes are 1 for the device name, 2 for the appearance and 3 for Service Changed; the
+table's pipes start at 4.
+
+## Data credits
+
+The chip gives the link a number of data credits at start, and each `evtDataCredit` event gives some back. A send on a pipe spends one.
+
+- `Notify()` returns `busy` when there is no credit or the command queue has no room. Nothing is sent and no credit is spent.
+- The application keeps the value and calls `Notify()` again after `Process()` has handled the chip's events. No fixed sleep is
+  needed: the credit comes back with an event, and `Process()` is where the events are read.
+- A pipe error gives its credit back, except the peer's attribute error, which is the peer's answer and gives none. With bond
+  storage, that attribute error also asks the chip for a bond security request (`nRF8001.h:1135` to `:1143` at d693b65).
+
+The old driver lost a credit each time a send failed on a full command queue: it spent the credit before the send, and the send
+failed (`nRF8001.h:1199` to `:1200`). A lost credit stayed lost for the connection, so `Notify()` ended up returning `busy` for
+good. The adapter spends a credit only once its command is queued.
+
 ## Bonding
 
 Pass a `INrf8001BondStorage` to the constructor to keep bonds across resets. The adapter saves the bond when the chip reports a
 successful bond, at the next disconnect, and writes the stored bond back at the next start. Without a storage, pairing works for
 the current power cycle only. The bytes are opaque: the application stores what `Read` and `Write` pass through.
+
+The value declaration of a table characteristic takes the bond bit (`0x08`) only when the characteristic has an encrypted or
+authenticated requirement. The old driver set it on every table characteristic when bonding (`nRF8001.h:439` to `:444`), except
+the three GAP attributes, which it never set.
 
 ## Hardware check
 
@@ -89,7 +123,8 @@ The check covers:
 - A phone scanner shows the service UUID in the advertising data, not only the name.
 - The status codes of the command responses match the continue, complete and error values the setup expects.
 - A connection, a subscription, a notification, and a write from a phone each arrive at the right characteristic.
-- The data credits: whether a data credit event adds the given number of credits back, as the adapter assumes.
+- The data credits: whether a data credit event adds the given number of credits back, as the adapter assumes, and whether a
+  pipe error comes back for each send the chip does not complete.
 - The peer address type values: the adapter maps 0 to public and anything else to random.
 - The bits set for security (`0x08` in the value declaration), for bonding (base messages 1 and 4) and for the scan response name
   (base message 3) are the ones the chip needs. They follow the old driver and are not checked against the datasheet.
