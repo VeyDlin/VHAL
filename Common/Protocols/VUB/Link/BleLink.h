@@ -42,7 +42,7 @@ class BleLink {
 	static_assert(MaxPacketBytes > 0, "the largest packet of a BLE link is at least one byte");
 
 public:
-	static constexpr LinkTraits traits = LinkTraits().MaxPacket(MaxPacketBytes).FullDuplex().ReportsState().Starts(Initiator::Either);
+	static constexpr LinkTraits traits = LinkTraits().MaxPacket(MaxPacketBytes).FullDuplex().ReportsState().ConnectionIsPeer().Starts(Initiator::Either);
 
 
 private:

@@ -712,6 +712,17 @@ public:
 	}
 
 
+	// The link's connection is a new peer (LinkTraits::ConnectionIsPeer), so the session of the old one is gone, as after a detected restart.
+	// The receive base is dropped, and the next first packet sets it. The sending side resets its packets as ResetSending does, and the
+	// restart is reported, so the layer above gets its restart at the next Process. A chain with an address block has one record per peer,
+	// and the stack refuses the trait there: this call is not part of it.
+	void PeerLost() requires (!IsAddressMeta<MetaType>) {
+		Peer& peer = Record(NoPeer{});
+		peer.open = false;
+		ResetSending(peer);
+	}
+
+
 	// The connection changed. Down: nothing is sent until up. Up: every packet still waiting is due at once, so it is resent in this call.
 	void OnLink(bool up, uint32 nowUs) {
 		lastNowUs = nowUs;
