@@ -2,6 +2,7 @@
 #include <Utilities/Checksum/CRC/CrcParameters.h>
 #include <Utilities/Checksum/CRC/Engine/CrcBitwise.h>
 #include <Utilities/DataTypes.h>
+#include <Utilities/TextNumber/Digits.h>
 #include <Utilities/CompileTime/Require.h>
 #include <Utilities/CompileTime/TextLiteral.h>
 #include <array>
@@ -15,7 +16,7 @@ namespace Checksum {
 // The hexadecimal digit of value at position, counted from the least significant digit: '0' to '9', then 'A' to 'F'.
 constexpr char CrcHexDigit(uint64 value, std::size_t position) {
 	const uint64 nibble = (value >> (4 * position)) & 0xF;
-	return nibble < 10 ? static_cast<char>('0' + nibble) : static_cast<char>('A' + nibble - 10);
+	return DigitCharacter(static_cast<uint8>(nibble), true);
 }
 
 

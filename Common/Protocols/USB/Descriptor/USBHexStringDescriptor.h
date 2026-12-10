@@ -1,6 +1,7 @@
 #pragma once
 #include <Protocols/USB/USBProtocol.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <Utilities/TextNumber/Digits.h>
 #include <cstddef>
 #include <span>
 
@@ -16,7 +17,6 @@
 // device with an empty value would then report the same empty string), and when that size would exceed the 255 bytes bLength can
 // describe.
 constexpr ResultStatus MakeUSBHexStringDescriptor(std::span<const uint8> bytes, std::span<uint8> descriptor) {
-	constexpr char HexDigits[] = "0123456789ABCDEF";
 	constexpr std::size_t MaxDescriptorSize = 255;
 	std::size_t size = 2 + 4 * bytes.size();
 	if (bytes.empty() || size > MaxDescriptorSize || descriptor.size() < size) {
@@ -27,9 +27,9 @@ constexpr ResultStatus MakeUSBHexStringDescriptor(std::span<const uint8> bytes, 
 	descriptor[1] = static_cast<uint8>(USBDescriptorType::String);
 	std::size_t offset = 2;
 	for (uint8 value : bytes) {
-		descriptor[offset] = static_cast<uint8>(HexDigits[value >> 4]);
+		descriptor[offset] = static_cast<uint8>(DigitCharacter(static_cast<uint8>(value >> 4), true));
 		descriptor[offset + 1] = 0;
-		descriptor[offset + 2] = static_cast<uint8>(HexDigits[value & 0x0F]);
+		descriptor[offset + 2] = static_cast<uint8>(DigitCharacter(static_cast<uint8>(value & 0x0F), true));
 		descriptor[offset + 3] = 0;
 		offset += 4;
 	}
