@@ -11,7 +11,7 @@ idf_component_register(
         "../BSP" "../Application"
         "${VHAL_DIR}/Periphery" "${VHAL_DIR}/Common"
         "${VHAL_DIR}/Common/Protocols/USB/.tool/common"
-    REQUIRES driver esp_timer esp_system esp_hw_support freertos usb esp_driver_sdmmc sdmmc
+    REQUIRES driver esp_timer esp_system esp_hw_support esp_mm freertos usb esp_driver_sdmmc sdmmc
 )
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_23)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-register -Wno-unused-parameter)
