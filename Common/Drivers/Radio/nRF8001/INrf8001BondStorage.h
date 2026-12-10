@@ -3,6 +3,8 @@
 #include <span>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // The place where the application keeps the bond of the nRF8001. The chip keeps the bond in its dynamic data and forgets it at
 // a reset, so the adapter saves it when a peer finishes pairing (the chip's bond status event, then its disconnect), and writes
 // it back at the next start. The bytes are opaque to the application: they are the chunks the chip reads, each one preceded by
