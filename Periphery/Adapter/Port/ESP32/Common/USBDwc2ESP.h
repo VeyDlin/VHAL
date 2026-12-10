@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 
 // Register-level driver of the Synopsys DesignWare USB 2.0 OTG core of the ESP32-P4 (DWC2 4.00a, the OTG HS block with its UTMI PHY).
@@ -31,6 +32,14 @@
 // The TX FIFO of each IN endpoint is a block of the FIFO RAM above the receive FIFO. It is placed first-fit when the endpoint opens and
 // released when the endpoint closes. An armed endpoint is disabled by the core first (the transfer-stop sequence, RM0383 section 22.17),
 // so its block is released at the disable completion. A closing OUT endpoint uses the global OUT NAK for that.
+//
+// Buffer DMA (Family::BufferDma, the family's choice): the core's AHB master moves the packets between the FIFOs and memory, so the CPU
+// does no FIFO access (the slave FIFO cost about 80 CPU cycles per word on the P4). The receive FIFO interrupt is masked, as ST does
+// (stm32f4xx_ll_usb.c:441). Endpoint 0 always goes through its bounce packets, one at a time (the setup area and the EP0 packets). Another
+// endpoint goes zero-copy when its span is word-aligned (IN) or cache-line aligned (OUT) and reachable by the DMA, and otherwise through
+// its 512-byte bounce packet. The bounce store is the cost of the mode: 192 + 7 x 2 x 512 = 7360 bytes on the P4, in DMA-capable RAM.
+// The cache is synced with the family's CacheWriteBack() before the core reads a buffer and CacheInvalidate() after it wrote one
+// (IDF components/usb/hcd_dwc.c:300-320).
 
 
 // Offsets from the peripheral base, in bytes: the DWC2 layout as IDF's register struct usb_dwc_struct.h gives it for the P4. The F4
@@ -64,6 +73,8 @@ struct USBDwc2ESPRegister {
 	static constexpr uint32 EpInt = 0x08;
 	static constexpr uint32 EpTsiz = 0x10;
 	static constexpr uint32 EpTxfsts = 0x18;
+	// The DMA address of the endpoint: DIEPDMA or DOEPDMA at 0x14 of the block (ST HAL stm32f4xx_ll_usb.h, DIEPDMA and DOEPDMA of USB_OTG_INEndpointTypeDef).
+	static constexpr uint32 EpDma = 0x14;
 	// The push/pop base and stride of the F4 core, kept for the P4. TRM 44.4.2.2 gives 4 KB of push/pop space per endpoint, and the
 	// offsets are in a register figure that is an image in the TRM text. To be checked on the board.
 	static constexpr uint32 FifoBase = 0x1000;
@@ -74,6 +85,10 @@ struct USBDwc2ESPRegister {
 // Bit positions of the registers the port reads or writes.
 struct USBDwc2ESPBit {
 	static constexpr uint32 GahbcfgGint = 1U << 0;
+	// GAHBCFG.DMAEN, and HBSTLEN 0 (SINGLE) on the P4, as IDF sets them (components/hal/usb_dwc_hal.c:90 and :111, the default burst of
+	// set_defaults(); usb_dwc_ll.h has the field positions). The bursts are the board's to try, so the value is named here and nowhere else.
+	static constexpr uint32 GahbcfgDmaen = 1U << 5;
+	static constexpr uint32 GahbcfgHbstlenSingle = 0x0U << 1;
 	static constexpr uint32 GrstctlCsrst = 1U << 0;
 	static constexpr uint32 GrstctlRxfflsh = 1U << 4;
 	static constexpr uint32 GrstctlTxfflsh = 1U << 5;
@@ -153,7 +168,12 @@ struct USBDwc2ESPBit {
 	// The packet count in the transfer size register (PKTCNT starts at bit 19), and the count of one packet.
 	static constexpr uint32 TsizPktcntShift = 19;
 	static constexpr uint32 TsizPktcntOne = 1U << TsizPktcntShift;
+	// XFRSIZ is the low 19 bits of DIEPTSIZ and DOEPTSIZ, and PKTCNT is 10 bits above it (ST's USB_OTG_DIEPTSIZ_XFRSIZ and _PKTCNT, stm32f4xx.h).
+	static constexpr uint32 TsizXfrsizMask = 0x7FFFFU;
+	static constexpr uint32 DmaPktcntMask = 0x3FFU;
 	static constexpr uint32 IntTxfe = 1U << 7;
+	// DOEPINT.OTEPSPR: the status phase of a control transfer was received (ST's USB_OTG_DOEPINT_OTEPSPR, stm32f4xx.h bit 5).
+	static constexpr uint32 IntOtepspr = 1U << 5;
 	// The SETUP transfer size and the STUPCNT of three back-to-back SETUP packets (RM0383 section 22.16.4, DOEPTSIZ0).
 	static constexpr uint32 SetupXfrsiz = 24;
 	static constexpr uint32 SetupStupcntThree = 3U << 29;
@@ -186,6 +206,38 @@ struct USBDwc2ESPPacketSize {
 	static constexpr uint16 InterruptHighSpeed = 1024;
 	static constexpr uint16 IsochronousFullSpeed = 1023;
 	static constexpr uint16 IsochronousHighSpeed = 1024;
+};
+
+
+// The bounce store of buffer DMA, in packets of the core's DMA addresses. The setup area holds the 8-byte SETUP packets the core writes
+// (three back-to-back SETUP packets fit, XFRSIZ 24, as ST's USB_EP0_OutStart counts them, stm32f4xx_ll_usb.c:1391-1412). Each endpoint
+// has an IN slot and an OUT slot of 512 bytes, the high-speed bulk size; endpoint 0 has 64-byte slots, the control size (USB 2.0 5.5.3).
+// Every slot starts on a cache line, so the cache is synced on whole slots.
+struct USBDwc2ESPBounce {
+	static constexpr uint32 SetupBytes = 64;
+	static constexpr uint32 ControlBytes = 64;
+	static constexpr uint32 EndpointBytes = USBDwc2ESPPacketSize::BulkHighSpeed;
+	static constexpr uint32 Ep0InOffset = SetupBytes;
+	static constexpr uint32 Ep0OutOffset = SetupBytes + ControlBytes;
+	static constexpr uint32 FirstEndpointOffset = SetupBytes + 2 * ControlBytes;
+	static constexpr uint32 EndpointPairBytes = 2 * EndpointBytes;
+
+	// The bytes of the store for an endpoint count: the setup area, the EP0 slots, and one IN and one OUT slot for each endpoint above 0.
+	static constexpr uint32 Bytes(uint32 endpointCount) {
+		return FirstEndpointOffset + (endpointCount - 1) * EndpointPairBytes;
+	}
+};
+
+
+// The store of a buffer DMA family: a cache-line aligned byte array, the core's DMA memory.
+template<uint32 Bytes>
+struct USBDwc2ESPBounceStore {
+	alignas(64) uint8 bytes[Bytes];
+};
+
+
+// The store of a slave family: no bytes, so a slave build holds no DMA buffers.
+struct USBDwc2ESPBounceNone {
 };
 
 
@@ -342,6 +394,14 @@ public:
 
 			if (config.doubleBuffer) {
 				return ResultStatus::invalidParameter;
+			}
+		}
+
+		// With buffer DMA a packet of an endpoint other than 0 is moved through its 512-byte bounce slot when its span does not qualify, so a
+		// larger packet has no slot (USBDwc2ESPBounce). Endpoint 0 is 64 bytes, and never larger than that.
+		if constexpr (Family::BufferDma) {
+			if (number != 0 && config.maxPacketSize > USBDwc2ESPBounce::EndpointBytes) {
+				return ResultStatus::notSupported;
 			}
 		}
 
@@ -718,6 +778,14 @@ protected:
 			return ResultStatus::invalidParameter;
 		}
 
+		// The core's AHB master writes the setup area and reads the IN slots, so the store must be DMA-capable RAM (IDF
+		// esp_ptr_dma_capable(), checked on the first and the last byte by the family).
+		if constexpr (Family::BufferDma) {
+			if (!Family::IsDmaReachable(dma.bytes, sizeof(dma.bytes))) {
+				return ResultStatus::notReady;
+			}
+		}
+
 		ResultStatus status = BeforeInitialization();
 		if (status != ResultStatus::ok) {
 			return status;
@@ -765,16 +833,32 @@ protected:
 		WriteReg(USBDwc2ESPRegister::Dcfg, parameters.highSpeed ? USBDwc2ESPBit::DcfgDspdHighSpeed : USBDwc2ESPBit::DcfgDspdFullSpeedOnHsPhy);
 		WriteReg(USBDwc2ESPRegister::Dctl, USBDwc2ESPBit::DctlSdis);
 		WriteReg(USBDwc2ESPRegister::Diepmsk, USBDwc2ESPBit::IntXfrc | USBDwc2ESPBit::IntEpdisd);
-		WriteReg(USBDwc2ESPRegister::Doepmsk, USBDwc2ESPBit::IntXfrc | USBDwc2ESPBit::IntEpdisd | USBDwc2ESPBit::IntB2bstup);
+		uint32 doepmsk = USBDwc2ESPBit::IntXfrc | USBDwc2ESPBit::IntEpdisd | USBDwc2ESPBit::IntB2bstup;
+		// With DMA the SETUP packet is announced by its interrupt (STUP), so the setup-phase mask is set, as ST sets STUPM on endpoint 0 OUT when it
+		// starts the device (stm32f4xx_hal_pcd.c:1382). Without DMA the FIFO entry announces it, and the mask is left as it was.
+		if constexpr (Family::BufferDma) {
+			doepmsk |= USBDwc2ESPBit::IntStup;
+		}
+
+		WriteReg(USBDwc2ESPRegister::Doepmsk, doepmsk);
 		WriteReg(USBDwc2ESPRegister::Daintmsk, (1U << 0) | (1U << USBDwc2ESPBit::DaintOutShift));
 		WriteReg(USBDwc2ESPRegister::Gintsts, 0xFFFFFFFFU);
-		uint32 mask = USBDwc2ESPBit::GintstsUsbrst | USBDwc2ESPBit::GintstsEnumdne | USBDwc2ESPBit::GintstsUsbsusp | USBDwc2ESPBit::GintstsWkupint | USBDwc2ESPBit::GintstsRxflvl | USBDwc2ESPBit::GintstsIepint | USBDwc2ESPBit::GintstsOepint;
+		uint32 mask = USBDwc2ESPBit::GintstsUsbrst | USBDwc2ESPBit::GintstsEnumdne | USBDwc2ESPBit::GintstsUsbsusp | USBDwc2ESPBit::GintstsWkupint | USBDwc2ESPBit::GintstsIepint | USBDwc2ESPBit::GintstsOepint;
 		if (parameters.startOfFrameEvents) {
 			mask |= USBDwc2ESPBit::GintstsSof;
 		}
 
+		// The receive FIFO is read by the CPU only in slave mode, so its interrupt is masked with DMA (stm32f4xx_ll_usb.c:441).
+		uint32 ahbcfg = USBDwc2ESPBit::GahbcfgGint;
+		if constexpr (Family::BufferDma) {
+			ahbcfg |= USBDwc2ESPBit::GahbcfgDmaen | USBDwc2ESPBit::GahbcfgHbstlenSingle;
+		}
+		else {
+			mask |= USBDwc2ESPBit::GintstsRxflvl;
+		}
+
 		WriteReg(USBDwc2ESPRegister::Gintmsk, mask);
-		WriteReg(USBDwc2ESPRegister::Gahbcfg, USBDwc2ESPBit::GahbcfgGint);
+		WriteReg(USBDwc2ESPRegister::Gahbcfg, ahbcfg);
 		initialized = true;
 		return AfterInitialization();
 	}
@@ -864,6 +948,11 @@ private:
 		bool zlpArmed = false;
 		bool zeroLength = false;
 		bool overflowed = false;
+		// Buffer DMA: the armed transfer moves the caller's span itself (zero-copy), so no bounce packet holds its data.
+		bool dmaSpan = false;
+		// Buffer DMA, endpoint 0 OUT: the status packet of a control read lands on the SETUP arm that is already enabled, so its transfer
+		// size is not written, and it completes with no data (ST's USB_EPStartXfer with a null buffer, stm32f4xx_ll_usb.c:903-909).
+		bool setupStatus = false;
 		// The halt of the endpoint: stalled is set from the call, and stallPending marks a halt that the disable (closing) sets at its end.
 		bool stalled = false;
 		bool stallPending = false;
@@ -909,6 +998,9 @@ private:
 	// Index 0 is endpoint 0. The IN side of endpoint 0 holds the first TX block, and it is never released.
 	EndpointState inputs[Family::EndpointCount];
 	EndpointState outputs[Family::EndpointCount];
+	// The DMA bounce store (USBDwc2ESPBounce). A slave family has the empty store, so its build holds no DMA buffers.
+	using DmaBounce = std::conditional_t<Family::BufferDma, USBDwc2ESPBounceStore<USBDwc2ESPBounce::Bytes(Family::EndpointCount)>, USBDwc2ESPBounceNone>;
+	[[no_unique_address]] DmaBounce dma;
 
 
 	// Sets the cached state back to that of a fresh adapter: the core is gone, so no address, endpoint or setup stage survives it.
@@ -989,6 +1081,7 @@ private:
 				FlushTxFifo(number);
 			}
 
+			ParkDmaAddress(input, number);
 			const uint32 control = ControlOffset(input, number);
 			WriteReg(control, ReadReg(control) | USBDwc2ESPBit::EpStall);
 			return ResultStatus::ok;
@@ -1066,6 +1159,7 @@ private:
 
 			FlushTxFifo(number);
 			ReleaseTxBlock(number);
+			ParkDmaAddress(true, number);
 			WriteReg(control, 0);
 			DisableEndpointInterrupt(true, number);
 			return;
@@ -1077,6 +1171,7 @@ private:
 			return;
 		}
 
+		ParkDmaAddress(false, number);
 		WriteReg(control, USBDwc2ESPBit::EpSnak);
 		DisableEndpointInterrupt(false, number);
 	}
@@ -1121,6 +1216,7 @@ private:
 	// cleared with the last closing endpoint.
 	void FinishOutDisable(uint8 number) {
 		outputs[number].closing = false;
+		ParkDmaAddress(false, number);
 		const uint32 control = ControlOffset(false, number);
 		if (outputs[number].stallPending) {
 			outputs[number].stallPending = false;
@@ -1156,6 +1252,23 @@ private:
 		for (uint8 number = 0; number < Family::EndpointCount; number++) {
 			const uint32 interruptOffset = USBDwc2ESPRegister::OutBase + number * USBDwc2ESPRegister::EndpointStride + USBDwc2ESPRegister::EpInt;
 			const uint32 flags = ReadReg(interruptOffset);
+			// The status phase marker is cleared when it is seen (ST's PCD_EP_OutXfrComplete_int, stm32f4xx_hal_pcd.c:2261-2263); the status
+			// transfer itself completes through XFRC below.
+			if constexpr (Family::BufferDma) {
+				if ((flags & USBDwc2ESPBit::IntOtepspr) != 0) {
+					WriteReg(interruptOffset, USBDwc2ESPBit::IntOtepspr);
+				}
+			}
+
+			// With buffer DMA the SETUP packet is announced by the STUP interrupt, since the receive FIFO is not read (ST's
+			// PCD_EP_OutSetupPacket_int, stm32f4xx_hal_pcd.c:2354-2375, serves the setup stage from the interrupt).
+			if constexpr (Family::BufferDma) {
+				if (number == 0 && (flags & USBDwc2ESPBit::IntStup) != 0) {
+					HandleSetup();
+					continue;
+				}
+			}
+
 			if ((flags & USBDwc2ESPBit::IntXfrc) != 0) {
 				WriteReg(interruptOffset, USBDwc2ESPBit::IntXfrc);
 				OutSegmentDone(number);
@@ -1198,6 +1311,7 @@ private:
 			if (inputs[number].closing) {
 				inputs[number].closing = false;
 				FlushTxFifo(number);
+				ParkDmaAddress(true, number);
 				if (inputs[number].stallPending) {
 					inputs[number].stallPending = false;
 					const uint32 control = ControlOffset(true, number);
@@ -1251,6 +1365,14 @@ private:
 	// endpoint stays open. An endpoint that is not armed has its IN FIFO flushed at once.
 	void AbandonTransfer(bool input, uint8 number) {
 		EndpointState& state = StateOf(input, number);
+		// With DMA, endpoint 0 OUT is armed with EPENA for the SETUP packets while no transfer is in flight (ST's USB_EP0_OutStart). That arm is
+		// not a transfer, and the core cannot disable control OUT endpoint 0, so it is left armed.
+		if constexpr (Family::BufferDma) {
+			if (!input && number == 0 && !state.transferActive) {
+				return;
+			}
+		}
+
 		state.transferActive = false;
 		state.zlpArmed = false;
 		state.startPending = false;
@@ -1260,6 +1382,7 @@ private:
 				FlushTxFifo(number);
 			}
 
+			ParkDmaAddress(input, number);
 			return;
 		}
 
@@ -1280,6 +1403,18 @@ private:
 
 	// Starts a transfer that was deferred to a disable, as StartInTransfer() or StartOutTransfer() starts one.
 	void BeginIn(uint8 number) {
+		if constexpr (Family::BufferDma) {
+			const EndpointState& state = inputs[number];
+			if (number != 0 && SpanQualifiesIn(state.inData, state.maxPacketSize)) {
+				StartBulkInDma(number);
+			}
+			else {
+				ArmNextInBounce(number);
+			}
+
+			return;
+		}
+
 		if (number == 0 || inputs[number].inData.empty()) {
 			ArmNextIn(number);
 		}
@@ -1290,6 +1425,30 @@ private:
 
 
 	void BeginOut(uint8 number) {
+		if constexpr (Family::BufferDma) {
+			EndpointState& state = outputs[number];
+			state.setupStatus = false;
+			// The status packet of a control read (an empty OUT on endpoint 0) lands on the SETUP arm when that arm is still enabled, as it does in
+			// ST after an IN data stage. The arm is not rewritten (TSIZ and DOEPDMA stay), and NAK is cleared so the packet is accepted (CNAK, as
+			// ST's USB_EPStartXfer sets with EPENA, stm32f4xx_ll_usb.c:923).
+			if (number == 0 && state.outBuffer.empty() && IsArmed(false, 0)) {
+				state.setupStatus = true;
+				state.dmaSpan = false;
+				const uint32 control = ControlOffset(false, 0);
+				WriteReg(control, ReadReg(control) | USBDwc2ESPBit::EpCnak);
+				return;
+			}
+
+			if (number != 0 && SpanQualifiesOut(state.outBuffer, state.maxPacketSize)) {
+				ArmOutSpanDma(number);
+			}
+			else {
+				ArmOutBounce(number);
+			}
+
+			return;
+		}
+
 		ArmOut(number, number == 0 ? 1 : OutPacketCount(outputs[number]));
 	}
 
@@ -1303,6 +1462,11 @@ private:
 
 	// Arms the next packet of an IN transfer: the data that is not fed yet, or the zero-length packet once the data is all sent.
 	void ArmNextIn(uint8 number) {
+		if constexpr (Family::BufferDma) {
+			ArmNextInBounce(number);
+			return;
+		}
+
 		EndpointState& state = inputs[number];
 		const uint32 size = static_cast<uint32>(state.inData.size());
 		if (state.fed < size) {
@@ -1424,7 +1588,179 @@ private:
 		}
 
 		WriteReg(USBDwc2ESPRegister::OutBase + USBDwc2ESPRegister::EpTsiz, USBDwc2ESPBit::SetupXfrsiz | USBDwc2ESPBit::TsizPktcntOne | USBDwc2ESPBit::SetupStupcntThree);
+		if constexpr (Family::BufferDma) {
+			// With DMA the core writes the SETUP packets to the setup area, and EPENA is set with the address (ST's USB_EP0_OutStart with
+			// dma == 1: DOEPDMA is the setup buffer, then DOEPCTL EPENA and USBAEP, stm32f4xx_ll_usb.c:1391-1412).
+			WriteReg(USBDwc2ESPRegister::OutBase + USBDwc2ESPRegister::EpDma, Family::ToDmaAddress(dma.bytes));
+			WriteReg(control, ReadReg(control) | USBDwc2ESPBit::EpUsbaep | USBDwc2ESPBit::EpEpena);
+			return;
+		}
+
 		WriteReg(control, ReadReg(control) | USBDwc2ESPBit::EpUsbaep);
+	}
+
+
+	// ---- Buffer DMA (Family::BufferDma). Every function below is empty in a slave build, where no caller reaches it. ----
+
+	// The DMA address register of an endpoint: DIEPDMA or DOEPDMA (the block's offset 0x14).
+	static uint32 DmaRegisterOffset(bool input, uint8 number) {
+		return (input ? USBDwc2ESPRegister::InBase : USBDwc2ESPRegister::OutBase) + number * USBDwc2ESPRegister::EndpointStride + USBDwc2ESPRegister::EpDma;
+	}
+
+
+	// The bounce slot of an endpoint's direction: the control slots of endpoint 0, and a 512-byte slot otherwise.
+	uint8* BounceOf(bool input, uint8 number) {
+		if (number == 0) {
+			return dma.bytes + (input ? USBDwc2ESPBounce::Ep0InOffset : USBDwc2ESPBounce::Ep0OutOffset);
+		}
+
+		return dma.bytes + USBDwc2ESPBounce::FirstEndpointOffset + (number - 1) * USBDwc2ESPBounce::EndpointPairBytes + (input ? 0 : USBDwc2ESPBounce::EndpointBytes);
+	}
+
+
+	// The bytes of an endpoint's slot: 64 for endpoint 0, 512 otherwise. Both are whole cache lines, so the sync covers the slot.
+	static uint32 SlotBytes(uint8 number) {
+		return number == 0 ? USBDwc2ESPBounce::ControlBytes : USBDwc2ESPBounce::EndpointBytes;
+	}
+
+
+	// Points the endpoint's DMA address at its bounce slot and drops the span, once the endpoint is disabled. A disabled endpoint holds no
+	// caller memory after this, so the caller may reuse its span after the completion, the close or the stall.
+	void ParkDmaAddress(bool input, uint8 number) {
+		if constexpr (Family::BufferDma) {
+			StateOf(input, number).dmaSpan = false;
+			WriteReg(DmaRegisterOffset(input, number), Family::ToDmaAddress(BounceOf(input, number)));
+		}
+	}
+
+
+	// The DMA transfer size limits: the transfer size of a DMA arm has 19 bits (XFRSIZ), and its packet count 10 (PKTCNT). A span that needs
+	// more packets than that is moved through the bounce.
+	static bool DmaTransferFits(std::size_t size, uint16 maxPacketSize) {
+		const std::size_t packets = (size + maxPacketSize - 1) / maxPacketSize;
+		return size <= USBDwc2ESPBit::TsizXfrsizMask && packets <= USBDwc2ESPBit::DmaPktcntMask;
+	}
+
+
+	// An IN span qualifies for zero-copy when the core can read it from memory: four-byte aligned (the DMA address of the P4 core is a word
+	// address), reachable by the DMA, and within the transfer size limits.
+	bool SpanQualifiesIn(std::span<const uint8> data, uint16 maxPacketSize) const {
+		if constexpr (Family::BufferDma) {
+			const uintptr_t address = reinterpret_cast<uintptr_t>(data.data());
+			return !data.empty() && (address % 4) == 0 && DmaTransferFits(data.size(), maxPacketSize) && Family::IsDmaReachable(data.data(), data.size());
+		}
+		else {
+			return false;
+		}
+	}
+
+
+	// An OUT span qualifies when its start and its size are cache-line multiples (the invalidation after the receive covers the span whole,
+	// and no other data shares its lines), its size is whole packets, and it is reachable by the DMA within the transfer size limits.
+	bool SpanQualifiesOut(std::span<uint8> buffer, uint16 maxPacketSize) const {
+		if constexpr (Family::BufferDma) {
+			const uintptr_t address = reinterpret_cast<uintptr_t>(buffer.data());
+			const std::size_t size = buffer.size();
+			return size > 0 && (address % Family::CacheLineBytes) == 0 && (size % Family::CacheLineBytes) == 0 && (size % maxPacketSize) == 0 && DmaTransferFits(size, maxPacketSize) && Family::IsDmaReachable(buffer.data(), size);
+		}
+		else {
+			return false;
+		}
+	}
+
+
+	// Arms an IN span: the span is written back from the cache, the core is given its address, and the whole transfer is armed at once, as
+	// StartBulkIn() arms it. The core reads the span itself, so no TX FIFO is fed and no empty interrupt is enabled (stm32f4xx_ll_usb.c:814-835).
+	void StartBulkInDma(uint8 number) {
+		EndpointState& state = inputs[number];
+		Family::CacheWriteBack(state.inData.data(), state.inData.size());
+		WriteReg(DmaRegisterOffset(true, number), Family::ToDmaAddress(state.inData.data()));
+		state.dmaSpan = true;
+		state.fed = static_cast<uint32>(state.inData.size());
+		ArmIn(number, state.fed, InPacketCount(state));
+	}
+
+
+	// Arms the next IN packet through the endpoint's bounce slot: the packet's bytes are copied in, written back from the cache, the core is
+	// given the slot, and the packet is armed. A zero-length packet is armed with the slot as its address, as the core needs an address then.
+	void ArmNextInBounce(uint8 number) {
+		EndpointState& state = inputs[number];
+		const uint32 size = static_cast<uint32>(state.inData.size());
+		uint8* slot = BounceOf(true, number);
+		state.dmaSpan = false;
+		if (state.fed < size) {
+			const uint32 remaining = size - state.fed;
+			const uint32 length = remaining < state.maxPacketSize ? remaining : state.maxPacketSize;
+			for (uint32 i = 0; i < length; i++) {
+				slot[i] = state.inData[state.fed + i];
+			}
+
+			Family::CacheWriteBack(slot, length);
+			WriteReg(DmaRegisterOffset(true, number), Family::ToDmaAddress(slot));
+			ArmIn(number, length, 1);
+			state.fed += length;
+			return;
+		}
+
+		state.zlpArmed = true;
+		WriteReg(DmaRegisterOffset(true, number), Family::ToDmaAddress(slot));
+		ArmIn(number, 0, 1);
+	}
+
+
+	// Arms one OUT packet through the endpoint's bounce slot. The slot is written back first, so no dirty line of it can be evicted over the
+	// DMA data (the family's rule for OUT buffers).
+	void ArmOutBounce(uint8 number) {
+		uint8* slot = BounceOf(false, number);
+		Family::CacheWriteBack(slot, SlotBytes(number));
+		WriteReg(DmaRegisterOffset(false, number), Family::ToDmaAddress(slot));
+		outputs[number].dmaSpan = false;
+		ArmOut(number, 1);
+	}
+
+
+	// Arms an OUT span: its lines are written back, the core is given the span, and every packet of it is armed at once.
+	void ArmOutSpanDma(uint8 number) {
+		EndpointState& state = outputs[number];
+		Family::CacheWriteBack(state.outBuffer.data(), state.outBuffer.size());
+		WriteReg(DmaRegisterOffset(false, number), Family::ToDmaAddress(state.outBuffer.data()));
+		state.dmaSpan = true;
+		ArmOut(number, static_cast<uint32>(state.outBuffer.size()) / state.maxPacketSize);
+	}
+
+
+	// The packet the core wrote to the bounce slot goes into the buffer. The slot is invalidated first, so the CPU reads what the DMA wrote. The
+	// count is the armed size less the XFRSIZ the core left (the count the span path reads). A packet that does not fit is dropped with DataOverrun.
+	void StoreBouncePacket(uint8 number) {
+		EndpointState& state = outputs[number];
+		const uint32 remaining = ReadReg(USBDwc2ESPRegister::OutBase + number * USBDwc2ESPRegister::EndpointStride + USBDwc2ESPRegister::EpTsiz) & USBDwc2ESPBit::TsizXfrsizMask;
+		const uint32 count = state.maxPacketSize - remaining;
+		uint8* slot = BounceOf(false, number);
+		Family::CacheInvalidate(slot, SlotBytes(number));
+		state.lastLength = count;
+		const uint32 room = static_cast<uint32>(state.outBuffer.size()) - state.stored;
+		if (count > room) {
+			state.overflowed = true;
+			CallError(Error::DataOverrun);
+			return;
+		}
+
+		for (uint32 i = 0; i < count; i++) {
+			state.outBuffer[state.stored + i] = slot[i];
+		}
+
+		state.stored += count;
+	}
+
+
+	// Copies the SETUP packet the core wrote to the setup area into setupBytes. The area is invalidated first. A SETUP packet is written at the
+	// start of the area, and the last of back-to-back packets is the one read (ST passes one setup buffer, psetup, to USB_EP0_OutStart,
+	// stm32f4xx_ll_usb.c:1378-1412).
+	void ReadSetupBounce() {
+		Family::CacheInvalidate(dma.bytes, USBDwc2ESPBounce::SetupBytes);
+		for (uint32 i = 0; i < sizeof(setupBytes.bytes); i++) {
+			setupBytes.bytes[i] = dma.bytes[i];
+		}
 	}
 
 
@@ -1514,6 +1850,39 @@ private:
 			return;
 		}
 
+		if constexpr (Family::BufferDma) {
+			// The status packet on the SETUP arm carries no data, and the arm's transfer size is not the packet's (see BeginOut()).
+			if (state.setupStatus) {
+				state.setupStatus = false;
+				state.stored = 0;
+				FinishOut(number);
+				return;
+			}
+
+			if (state.dmaSpan) {
+				// The core stored the packets into the span. The received count is the armed size less the XFRSIZ it left, and the span is
+				// invalidated (aligned by SpanQualifiesOut()) before the CPU reads it (ST's PCD_EP_OutXfrComplete_int, stm32f4xx_hal_pcd.c:2278,
+				// xfer_count = xfer_size - DOEPTSIZ.XFRSIZ).
+				const uint32 armed = static_cast<uint32>(state.outBuffer.size());
+				const uint32 remaining = ReadReg(USBDwc2ESPRegister::OutBase + number * USBDwc2ESPRegister::EndpointStride + USBDwc2ESPRegister::EpTsiz) & USBDwc2ESPBit::TsizXfrsizMask;
+				Family::CacheInvalidate(state.outBuffer.data(), armed);
+				state.stored = armed - remaining;
+				FinishOut(number);
+				return;
+			}
+
+			// A bounce packet: its count goes into the buffer, and the next packet is armed until the transfer is done (any endpoint, as
+			// endpoint 0 does in slave mode).
+			StoreBouncePacket(number);
+			if (!OutDone(state)) {
+				ArmOutBounce(number);
+				return;
+			}
+
+			FinishOut(number);
+			return;
+		}
+
 		if (number == 0 && !OutDone(state)) {
 			ArmOut(number, 1);
 			return;
@@ -1527,6 +1896,8 @@ private:
 	void FinishOut(uint8 number) {
 		EndpointState& state = outputs[number];
 		state.transferActive = false;
+		// The core has cleared EPENA at the completion, so the DMA address can be parked before the callback can start another transfer.
+		ParkDmaAddress(false, number);
 		if (number == 0) {
 			ArmSetupReception();
 		}
@@ -1562,11 +1933,20 @@ private:
 	void FinishIn(uint8 number) {
 		EndpointState& state = inputs[number];
 		state.transferActive = false;
+		ParkDmaAddress(true, number);
 		SetEmptyInterrupt(number, false);
 		const uint32 size = static_cast<uint32>(state.inData.size());
 		if (number == 0 && size == 0 && addressPending) {
 			committedAddress = pendingAddress;
 			addressPending = false;
+		}
+
+		// With DMA, a zero-length IN on endpoint 0 is a status stage, and the SETUP arm is prepared again before the completion, as ST does
+		// (stm32f4xx_hal_pcd.c:1223-1231). The guard in ArmSetupReception() skips it when the arm is still enabled.
+		if constexpr (Family::BufferDma) {
+			if (number == 0 && size == 0) {
+				ArmSetupReception();
+			}
 		}
 
 		CallTransferComplete(static_cast<uint8>(0x80U | number), size);
@@ -1577,8 +1957,21 @@ private:
 	// are dropped, the halt of endpoint 0 is cleared, a pending SET_ADDRESS is discarded, endpoint 0 OUT is armed for the next SETUP, and
 	// only then the request is delivered.
 	void HandleSetup() {
+		// With DMA the setup packet is in the setup area, and the receive FIFO did not carry it (the bytes are read here, not in the FIFO path).
+		if constexpr (Family::BufferDma) {
+			ReadSetupBounce();
+		}
+
 		const uint32 inInterrupt = ReadReg(USBDwc2ESPRegister::InBase + USBDwc2ESPRegister::EpInt);
 		const uint32 outInterrupt = ReadReg(USBDwc2ESPRegister::OutBase + USBDwc2ESPRegister::EpInt);
+		// A data packet of endpoint 0 that completed before the SETUP is stored from its bounce slot first, as the FIFO path stores it
+		// (the slave FIFO stores it at its RXFLVL entry).
+		if constexpr (Family::BufferDma) {
+			if ((outInterrupt & USBDwc2ESPBit::IntXfrc) != 0 && outputs[0].transferActive) {
+				StoreBouncePacket(0);
+			}
+		}
+
 		// The control transfers that are complete are reported first. The ones that are not are stopped before any callback runs, so a
 		// request that a completion's callback starts is not stopped by this SETUP.
 		const bool inDone = (inInterrupt & USBDwc2ESPBit::IntXfrc) != 0 && inputs[0].transferActive && !InRemains(inputs[0]);
@@ -1612,6 +2005,14 @@ private:
 		if (addressPending) {
 			WriteReg(USBDwc2ESPRegister::Dcfg, (ReadReg(USBDwc2ESPRegister::Dcfg) & ~USBDwc2ESPBit::DcfgDadMask) | (static_cast<uint32>(committedAddress) << USBDwc2ESPBit::DcfgDadShift));
 			addressPending = false;
+		}
+
+		// With DMA the setup handler runs first, as in ST's PCD_EP_OutSetupPacket_int (stm32f4xx_hal_pcd.c:2361-2375): it may arm an OUT data
+		// stage, and the SETUP arm follows. The guard in ArmSetupReception() skips the arm while EPENA is set, so the data stage is not overwritten.
+		if constexpr (Family::BufferDma) {
+			CallSetup(setupBytes);
+			ArmSetupReception();
+			return;
 		}
 
 		ArmSetupReception();
