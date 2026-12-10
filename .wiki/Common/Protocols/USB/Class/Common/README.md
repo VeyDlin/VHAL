@@ -43,7 +43,11 @@ At high speed, a stage of 512 bytes or 1024 bytes with nothing behind it is foll
 
 ## Copy Chunks
 
-`BufferedBulkChannel` copies its rings in chunks of `RingCopyBytes`, its last template parameter. It defaults to `BulkEndpointEngine::FullSpeedPacketSize`, which is 64 bytes, at both speeds. Each chunk is one ring call and one critical section, and the chunk bounds the length of that section, which masks the interrupts. The default keeps the sections short on a full-speed part. A high-speed device may raise it to 512 bytes or to its stage size: a 4 KB stage then takes eight sections instead of sixty-four, each masking the interrupts for a longer copy. `RingCopyBytes` must be at least 1 and at most the TX and RX ring sizes. `VendorBulkFunction` and `CdcAcmFunction` take it as their last template parameter and forward it. This is about the section's length, not about the bus packet.
+`BufferedBulkChannel` copies its rings in chunks of `RingCopyBytes`, one of its template parameters. It defaults to `BulkEndpointEngine::FullSpeedPacketSize`, which is 64 bytes, at both speeds. Each chunk is one ring call and one critical section, and the chunk bounds the length of that section, which masks the interrupts. The default keeps the sections short on a full-speed part. A high-speed device may raise it to 512 bytes or to its stage size: a 4 KB stage then takes eight sections instead of sixty-four, each masking the interrupts for a longer copy. `RingCopyBytes` must be at least 1 and at most the TX and RX ring sizes. `VendorBulkFunction` and `CdcAcmFunction` take it and forward it. This is about the section's length, not about the bus packet.
+
+## Stage Alignment
+
+`BufferedBulkChannel`'s last template parameter, `StageAlignment`, is the alignment in bytes of its stage buffers: the IN buffers and the OUT buffer. It defaults to 1, the alignment the buffers have on their own, so nothing changes. It must be a power of two. A DMA port moves an aligned stage without a copy and copies packet by packet otherwise, which is slower. The ESP32-P4 buffer DMA family wants 64, its cache line: an OUT stage must start and end on one, and an IN stage must start on a 4-byte boundary, which 64 also gives. The cost is up to `StageAlignment - 1` bytes of padding before each aligned member, plus the object's alignment. `VendorBulkFunction` and `CdcAcmFunction` take it after `RingCopyBytes` and forward it.
 
 ## Limits
 
