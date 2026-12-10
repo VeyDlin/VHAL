@@ -55,4 +55,7 @@ vhal_test(TestLive.cpp
 
 set_tests_properties("${VHAL_MODULE_LABEL}.TestLive" PROPERTIES SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
 
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/WebSocket/WebSocketFrame.md)
+vhal_check(../../../../Drivers/Memory/NOR/.test/CheckWikiSnippets.cmake ARGS Common/Protocols/Network/WebSocket/WebSocketServer.md)
+
 vhal_size(size/size.cmake)
