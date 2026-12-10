@@ -4,10 +4,14 @@
 #include <Utilities/FileSystem/Contract/IFileSystem.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdio>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "DatabaseSupport.h"
@@ -464,7 +468,7 @@ EBDB_TEST(RefusedArgumentsLeaveTheTreeAlone) {
 	const std::string longKey(config.maximumKeyBytes + 1, 'k');
 	const ResultStatus tooLongKey = created->Insert(tree, Bytes(longKey), Bytes("v"));
 	EBDB_CHECK(tooLongKey == ResultStatus::invalidArgument);
-	const std::string longValue(config.maximumInlineValueBytes + 1, 'v');
+	const std::string longValue(config.maximumValueBytes + 1, 'v');
 	const ResultStatus tooLongValue = created->Insert(tree, Bytes("k"), Bytes(longValue));
 	EBDB_CHECK(tooLongValue == ResultStatus::invalidArgument);
 	Result<bool> absent = created->Delete(tree, Bytes("nothing"));
@@ -474,6 +478,20 @@ EBDB_TEST(RefusedArgumentsLeaveTheTreeAlone) {
 	Result<RowMap> rows = ReadAllRows(*created, tree, config);
 	EBDB_CHECK(rows.IsOk() && rows->empty());
 
+	// A value one byte past the inline limit is not refused. It is kept in overflow pages and reads back equal.
+	const std::string overflowValue(config.maximumInlineValueBytes + 1, 'o');
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(tree, Bytes("overflow"), Bytes(overflowValue)) == ResultStatus::ok);
+	EBDB_CHECK(created->Commit().IsOk());
+	Result<EBDB::Snapshot> view = created->OpenSnapshot();
+	EBDB_CHECK(view.IsOk());
+	if (!view.IsOk()) {
+		return;
+	}
+	std::vector<uint8> readBack(config.maximumValueBytes);
+	Result<std::size_t> readLength = view->Find(tree, Bytes("overflow"), readBack);
+	EBDB_CHECK(readLength.IsOk() && EBDB::Test::Text(std::span<const uint8>(readBack).first(*readLength)) == overflowValue);
+
 	EBDB_CHECK(created->Begin() == ResultStatus::ok);
 	const std::string tooLongName(65, 'n');
 	Result<TreeId> badName = created->CreateTree(tooLongName, TreeKind::ordered);
@@ -481,6 +499,256 @@ EBDB_TEST(RefusedArgumentsLeaveTheTreeAlone) {
 	Result<TreeId> emptyName = created->CreateTree("", TreeKind::ordered);
 	EBDB_CHECK(!emptyName.IsOk() && emptyName.Error() == ResultStatus::invalidArgument);
 	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+}
+
+
+// Commits the open batch. A commit that fails before its record is written leaves the batch open, so it is aborted here and its status is
+// returned.
+ResultStatus CommitOrAbort(Database& database) {
+	Result<EBDB::CommitReceipt> receipt = database.Commit();
+	if (receipt.IsOk()) {
+		return ResultStatus::ok;
+	}
+	const ResultStatus status = receipt.Error();
+	EBDB_CHECK(database.Abort() == ResultStatus::ok);
+	return status;
+}
+
+
+// The segment files the store holds, counted from the directory listing. Retirement leaves gaps in the sequence numbers, so the count cannot
+// assume a run of consecutive names.
+std::size_t SegmentFileCount(IFileSystem& fileSystem) {
+	DirectoryHandle handle {};
+	if (fileSystem.OpenDirectory("", handle) != ResultStatus::ok) {
+		return 0;
+	}
+	std::size_t count = 0;
+	std::array<char, 64> nameBuffer {};
+	DirectoryEntry entry {};
+	while (fileSystem.ReadDirectory(handle, entry, nameBuffer) == ResultStatus::ok) {
+		const std::size_t length = std::min<std::size_t>(entry.nameLength, nameBuffer.size() - 1);
+		const std::string_view name(nameBuffer.data(), length);
+		if (EBDB::Storage::ParseSegmentFileName(name).has_value()) {
+			count += 1;
+		}
+	}
+	fileSystem.CloseDirectory(handle);
+	return count;
+}
+
+
+// Fills a store of eight segments, two of them kept free, and runs four steps without retries. Fill until the first filled commit. Delete
+// about 70% of the rows, one per commit, spread over the key range. Update existing rows for 500 commits. Insert until filled again. Each
+// commit of the delete and update steps must return ok; the store never holds more segment files than maximumSegments.
+EBDB_TEST(FilledStoreCleansItselfWithoutWedging) {
+	FaultInjectingFileSystem fileSystem(12);
+	Config config = SmallDatabaseConfig();
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("wedge", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string value(config.maximumInlineValueBytes, 'w');
+	const std::string updated(config.maximumInlineValueBytes, 'u');
+	RowMap model;
+	std::size_t peakSegments = 0;
+	std::size_t otherStatuses = 0;
+	ResultStatus status = ResultStatus::ok;
+
+	// 1. Fill until the first filled commit.
+	std::size_t next = 0;
+	while (next < 4000) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		peakSegments = std::max(peakSegments, SegmentFileCount(fileSystem));
+		if (status != ResultStatus::ok) {
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	const bool filledFirst = status == ResultStatus::filled;
+	const std::size_t filledRows = model.size();
+
+	// 2. Delete about 70% of the rows, one per commit. Every delete must be ok.
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : model) {
+		keys.push_back(key);
+	}
+	std::size_t deleted = 0;
+	std::size_t deleteRefused = 0;
+	for (std::size_t index = 0; index < keys.size(); index++) {
+		if (index % 10 >= 7) {
+			continue;
+		}
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(keys[index])).IsOk());
+		status = CommitOrAbort(*created);
+		peakSegments = std::max(peakSegments, SegmentFileCount(fileSystem));
+		if (status == ResultStatus::ok) {
+			model.erase(keys[index]);
+			deleted += 1;
+		} else {
+			deleteRefused += 1;
+			otherStatuses += status == ResultStatus::filled ? 0 : 1;
+		}
+	}
+
+	// 3. Update existing rows, one per commit, for 500 commits. Every update must be ok.
+	std::vector<std::string> remaining;
+	for (const auto& [key, ignored] : model) {
+		remaining.push_back(key);
+	}
+	std::size_t updates = 0;
+	std::size_t updateRefused = 0;
+	for (std::size_t step = 0; step < 500; step++) {
+		const std::string key = remaining[step % remaining.size()];
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Update(tree, Bytes(key), Bytes(updated)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		peakSegments = std::max(peakSegments, SegmentFileCount(fileSystem));
+		if (status == ResultStatus::ok) {
+			model[key] = updated;
+			updates += 1;
+		} else {
+			updateRefused += 1;
+			otherStatuses += status == ResultStatus::filled ? 0 : 1;
+		}
+	}
+
+	// 4. Insert until a commit is filled. Inserts must succeed again after the deletes.
+	std::size_t inserted = 0;
+	bool insertFilled = false;
+	for (std::size_t step = 0; step < 4000 && !insertFilled; step++) {
+		const std::string key = Padded(10000 + step, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		peakSegments = std::max(peakSegments, SegmentFileCount(fileSystem));
+		if (status == ResultStatus::ok) {
+			model[key] = value;
+			inserted += 1;
+		} else {
+			insertFilled = true;
+			otherStatuses += status == ResultStatus::filled ? 0 : 1;
+		}
+	}
+
+	std::fprintf(stderr, "WEDGE filledFirst=%d filledRows=%zu deleted=%zu deleteRefused=%zu updates=%zu updateRefused=%zu inserted=%zu peak=%zu other=%zu\n",
+		filledFirst ? 1 : 0, filledRows, deleted, deleteRefused, updates, updateRefused, inserted, peakSegments, otherStatuses);
+	EBDB_CHECK(filledFirst);
+	EBDB_CHECK(deleteRefused == 0);
+	EBDB_CHECK(updates == 500);
+	EBDB_CHECK(inserted > 0);
+	EBDB_CHECK(insertFilled);
+	EBDB_CHECK(otherStatuses == 0);
+	EBDB_CHECK(peakSegments <= config.maximumSegments);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+// Values longer than the inline limit live in overflow pages. They are written, deleted and replaced like rows, cleaning moves their pages,
+// and they read back equal after a reopen. The store is small, so the fill reaches filled and the later steps clean under pressure.
+EBDB_TEST(OverflowValuesSurviveReplacementCleaningAndReopen) {
+	FaultInjectingFileSystem fileSystem(21);
+	Config config = SmallDatabaseConfig();
+	config.maximumSegments = 8U;
+	config.reservedSegments = 2U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("overflow", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	const std::string large(config.maximumValueBytes, 'L');
+	RowMap model;
+
+	// 1. Fill with alternating large and inline values until a commit is filled.
+	ResultStatus status = ResultStatus::ok;
+	std::size_t next = 0;
+	while (next < 2000) {
+		const std::string key = Padded(next, config.maximumKeyBytes);
+		const std::string value = next % 2 == 0 ? large : std::string(config.maximumInlineValueBytes, 'i');
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		status = CommitOrAbort(*created);
+		if (status != ResultStatus::ok) {
+			break;
+		}
+		model[key] = value;
+		next += 1;
+	}
+	EBDB_CHECK(status == ResultStatus::filled);
+	EBDB_CHECK(model.size() > 20);
+
+	// 2. Delete 40% of the rows, one per commit. Every delete must be ok.
+	std::vector<std::string> keys;
+	for (const auto& [key, ignored] : model) {
+		keys.push_back(key);
+	}
+	for (std::size_t index = 0; index < keys.size(); index++) {
+		if (index % 5 >= 2) {
+			continue;
+		}
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Delete(tree, Bytes(keys[index])).IsOk());
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		model.erase(keys[index]);
+	}
+
+	// 3. Replace the remaining values for 300 commits. A replacement never takes more pages than the row it replaces, so every one is ok:
+	// a large value becomes large or inline, an inline value stays inline.
+	std::vector<std::string> remaining;
+	for (const auto& [key, ignored] : model) {
+		remaining.push_back(key);
+	}
+	for (std::size_t step = 0; step < 300; step++) {
+		const std::string key = remaining[step % remaining.size()];
+		const bool wasLarge = model[key].size() > config.maximumInlineValueBytes;
+		const bool becomesLarge = wasLarge && step % 2 == 0;
+		const std::string value = becomesLarge
+			? std::string(config.maximumValueBytes, static_cast<char>('a' + step % 26))
+			: std::string(config.maximumInlineValueBytes, static_cast<char>('a' + step % 26));
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Update(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		EBDB_CHECK(CommitOrAbort(*created) == ResultStatus::ok);
+		model[key] = value;
+	}
+
+	// 4. Every row reads back equal, then again after a close and a reopen.
+	std::size_t largeRows = 0;
+	for (const auto& [key, value] : model) {
+		largeRows += value.size() > config.maximumInlineValueBytes ? 1 : 0;
+	}
+	EBDB_CHECK(largeRows > 0);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+	EBDB_CHECK(created->Close() == ResultStatus::ok);
+
+	std::vector<uint8> reopenedArena;
+	Result<Database> reopened = OpenIn(fileSystem, config, reopenedArena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	Result<TreeId> found = reopened->FindTree("overflow");
+	EBDB_CHECK(found.IsOk() && *found == tree);
+	Result<RowMap> afterReopen = ReadAllRows(*reopened, tree, config);
+	EBDB_CHECK(afterReopen.IsOk() && *afterReopen == model);
 }
 
 

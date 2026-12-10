@@ -27,7 +27,8 @@ using RowMap = std::map<std::string, std::string, std::less<>>;
 
 
 // Small geometry: 512-byte pages, 63 slots per segment, 32 frames, 16-byte keys. The inline value limit is 80 bytes,
-// the least the catalog needs (2-byte header, 64-byte name, 12-byte root).
+// the least the catalog needs (2-byte header, 64-byte name, 12-byte root). A usage page of 512-byte pages holds 23 segment
+// entries, so the segment budget is 16.
 inline Config SmallDatabaseConfig() {
 	Config config;
 	config.segmentStore.pageSize = 512U;
@@ -35,6 +36,9 @@ inline Config SmallDatabaseConfig() {
 	config.frameCount = 32U;
 	config.maximumKeyBytes = 16U;
 	config.maximumInlineValueBytes = 80U;
+	// Three overflow pages at most: a batch of the model and power-cut tests may hold a few such values.
+	config.maximumValueBytes = 1200U;
+	config.maximumSegments = 16U;
 	return config;
 }
 
@@ -112,7 +116,7 @@ inline std::string ExistingKey(Random& random, const RowMap& rows) {
 inline Result<RowMap> ReadAllRows(Database& database, TreeId tree, const Config& config) {
 	std::vector<uint8> workspace(database.CursorWorkspaceBytes());
 	std::vector<uint8> keyBuffer(config.maximumKeyBytes);
-	std::vector<uint8> valueBuffer(config.maximumInlineValueBytes);
+	std::vector<uint8> valueBuffer(config.maximumValueBytes);
 	Result<Cursor> cursor = database.OpenCursor(tree, {}, std::nullopt, workspace);
 	if (!cursor.IsOk()) {
 		return cursor.Error();

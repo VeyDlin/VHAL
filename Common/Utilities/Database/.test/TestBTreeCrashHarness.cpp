@@ -49,6 +49,8 @@ constexpr std::size_t FrameCount = 24U;
 constexpr std::size_t PhaseOneBatches = 12U;
 constexpr std::size_t PhaseTwoBatches = 6U;
 constexpr std::size_t MaximumOperationsPerBatch = 4U;
+// Two overflow pages at the small geometry (about 460 chunk bytes each). Four such values fill the batch's overflow pages exactly.
+constexpr std::size_t OverflowValueBytes = 900U;
 constexpr std::size_t AbortOneIn = 6U;
 
 
@@ -90,12 +92,14 @@ struct RunResult {
 };
 
 
-// Page size 512 or 1024, with 26 slots per segment so that 24 frames of dirty pages plus a commit record always fit.
+// Page size 512 or 1024, with 40 slots per segment so that 24 frames of dirty pages, up to 8 overflow pages, the usage page and a commit
+// record always fit. The segment budget is 8, so the store cleans and retires segments within a few commits.
 Config ConfigFor(uint64 seed) {
 	Config config = SmallDatabaseConfig();
 	config.segmentStore.pageSize = 512U << static_cast<unsigned>(seed % 2);
-	config.segmentStore.segmentSize = config.segmentStore.pageSize * 27U;
+	config.segmentStore.segmentSize = config.segmentStore.pageSize * 41U;
 	config.frameCount = static_cast<uint32>(FrameCount);
+	config.maximumSegments = 8U;
 	return config;
 }
 
@@ -116,7 +120,8 @@ Batch PlanBatch(Random& random, const TreeRows& base, const Config& config) {
 			operation.erase = true;
 			rows.erase(operation.key);
 		} else {
-			operation.value = RandomValue(random, config.maximumInlineValueBytes);
+			const std::size_t valueLimit = random.Below(4) == 0 ? OverflowValueBytes : config.maximumInlineValueBytes;
+			operation.value = RandomValue(random, valueLimit);
 			operation.insertNew = !rows.contains(operation.key);
 			rows[operation.key] = operation.value;
 		}

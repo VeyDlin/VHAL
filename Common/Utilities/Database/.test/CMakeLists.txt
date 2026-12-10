@@ -12,10 +12,14 @@ vhal_test(
 vhal_headers(
   ../Config.h
   ../Database.h
+  ../DatabaseCleaning.h
+  ../DatabaseCommit.h
   ../DatabaseCore.h
   ../DatabaseOperations.h
   ../BTree/Node.h
+  ../BTree/Overflow.h
   ../BTree/PageCache.h
+  ../BTree/ReleaseLedger.h
   ../BTree/Tree.h
   ../Storage/FileAccess.h
   ../Storage/FileNames.h
@@ -23,6 +27,7 @@ vhal_headers(
   ../Storage/SegmentScan.h
   ../Storage/SegmentStore.h
   ../Storage/SegmentTypes.h
+  ../Storage/SegmentUsage.h
   INCLUDES
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
