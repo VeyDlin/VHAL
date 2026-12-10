@@ -2,7 +2,8 @@
 
 The contracts of a byte-addressable memory: a readable memory (`IReadableMemory`) and a memory that is also writable with no erase
 and no busy (`IRandomAccessMemory`). A serial PSRAM and an I2C EEPROM implement the second. The same folder holds the two helpers
-that every implementation shares: the bump allocator that places a record in a usable range, and the typed record itself. The raw
+that every implementation shares: the bump allocator that places a record in a usable range, and the typed record itself. A memory
+the CPU addresses directly, such as a RAM span or a PSRAM mapped through the cache, is a view with [MappedMemory](MappedMemory.md). The raw
 flash contract (`IRawFlash`) derives from `IReadableMemory`, so its read half is this contract, and its program, erase and busy
 rules stay its own.
 
@@ -11,6 +12,7 @@ Headers:
 - `#include <Drivers/Memory/RandomAccess/IRandomAccessMemory.h>`: both contracts and `MemoryRange`
 - `#include <Drivers/Memory/RandomAccess/BumpAllocator.h>`: the placement, `BumpAllocator`
 - `#include <Drivers/Memory/RandomAccess/Record.h>`: a typed record, `Record<T>`
+- `#include <Drivers/Memory/RandomAccess/MappedMemory.h>`: a view over a caller's span, `MappedMemory` (see [MappedMemory](MappedMemory.md))
 
 ## The contracts
 

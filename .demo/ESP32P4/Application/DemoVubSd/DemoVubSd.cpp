@@ -2,6 +2,7 @@
 #include <BSP.h>
 #include <DemoVubSd/Descriptors/VubSdP4Descriptors.h>
 #include <DemoVubSd/Storage/SdStorage.h>
+#include <Drivers/Memory/RandomAccess/MappedMemory.h>
 #include <Protocols/USB/Class/Vendor/VendorBulkFunction.h>
 #include <Protocols/USB/Descriptor/USBSerialNumber.h>
 #include <Protocols/USB/Device/USBDevice.h>
@@ -15,9 +16,11 @@
 #include <Protocols/VUB/Stack.h>
 #include <System/System.h>
 #include <Utilities/FileSystem/Fat/FatFileSystem.h>
+#include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_random.h>
 #include <esp_timer.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -42,6 +45,10 @@ namespace DemoVubSd {
 	// The longest the loop runs its passes back to back while a transfer is open. The task sleeps 1 ms at least this often, so the idle task
 	// runs and the task watchdog is fed during a long transfer.
 	constexpr uint64 BusySleepIntervalMilliseconds = 100;
+#ifdef CONFIG_VHAL_DEMO_RAW_PSRAM
+	// The PSRAM buffer of the raw transfers: 16 MiB, the largest transfer the PC tool sends. A smaller free PSRAM block is taken instead.
+	constexpr std::size_t RawPsramBytes = 16U * 1024U * 1024U;
+#endif
 
 
 	// The vendor bulk channel at high speed. The stages are 64 units of 64 bytes, which is 4 KB, or 8 packets of 512 bytes: the high-speed engine
@@ -86,7 +93,13 @@ namespace DemoVubSd {
 	// The stages, in internal memory and aligned to the cache line, so the SDMMC adapter moves them without a bounce buffer. The read stage is
 	// the file service's too, as its get reads through it.
 	alignas(CacheLineBytes) static std::array<uint8, TransferStageBytes> readStage{};
+#ifndef CONFIG_VHAL_DEMO_RAW_PSRAM
 	alignas(CacheLineBytes) static std::array<uint8, TransferStageBytes> writeStage{};
+#endif
+#ifdef CONFIG_VHAL_DEMO_RAW_PSRAM
+	// The view of the PSRAM buffer that the raw transfers read and write. It is empty when the allocation failed, and the raw transfers are refused.
+	static std::optional<MappedMemory> rawMemory;
+#endif
 	// The tag of the card's data. It changes with each upload, so a download that resumes after one sees the change.
 	static uint32 dataTag = 0;
 	// Whether each transfer was open at the last pass of the loop, so the loop prints the end of a transfer once.
@@ -130,6 +143,20 @@ namespace DemoVubSd {
 			return;
 		}
 
+#ifdef CONFIG_VHAL_DEMO_RAW_PSRAM
+		if (!rawMemory.has_value() || body.bytes > rawMemory->GetCapacity()) {
+			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
+			return;
+		}
+
+		// The layer reads the PSRAM directly. A read of mapped memory needs no staging, so there is no read-ahead wrapper.
+		transfers.source.emplace(*rawMemory, 0, body.bytes, dataTag);
+		transfers.download = ticket;
+		if (transfers.download.Send(*transfers.source, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
+			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
+			return;
+		}
+#else
 		uint32 capacity = GetStorage().GetCapacity();
 		if (capacity == 0 || body.bytes > capacity) {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
@@ -143,6 +170,7 @@ namespace DemoVubSd {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
 			return;
 		}
+#endif
 
 		printf("download started, %lu bytes\n", static_cast<unsigned long>(body.bytes));
 	}
@@ -168,6 +196,7 @@ namespace DemoVubSd {
 	}
 
 
+#ifndef CONFIG_VHAL_DEMO_RAW_PSRAM
 	// Takes the volume away before a raw upload writes the card. The service closes its sources first, so a transfer that reads the volume
 	// ends with its read error, and then the module unmounts.
 	static void ReleaseVolume() {
@@ -180,6 +209,7 @@ namespace DemoVubSd {
 		volumeMounted = false;
 		printf("volume released\n");
 	}
+#endif
 
 
 	// A list of a directory of the volume. While an upload writes the card the volume is not read, so the request is busy. The rest is the
@@ -227,6 +257,21 @@ namespace DemoVubSd {
 		}
 
 		uint32 declared = ticket.Declared().size;
+#ifdef CONFIG_VHAL_DEMO_RAW_PSRAM
+		if (!rawMemory.has_value() || declared > rawMemory->GetCapacity()) {
+			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
+			return;
+		}
+
+		// The layer writes the PSRAM directly, with no write-behind wrapper. The card is not written, so the volume stays mounted.
+		dataTag++;
+		transfers.sink.emplace(*rawMemory, 0, declared);
+		transfers.upload = ticket;
+		if (transfers.upload.Receive(*transfers.sink, Actuator::ActuatorStatus::done) != ResultStatus::ok) {
+			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
+			return;
+		}
+#else
 		uint32 capacity = GetStorage().GetCapacity();
 		if (capacity == 0 || declared > capacity) {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
@@ -242,6 +287,7 @@ namespace DemoVubSd {
 			static_cast<void>(ticket.Finish(Actuator::ActuatorStatus::refused));
 			return;
 		}
+#endif
 
 		printf("upload started, %lu bytes\n", static_cast<unsigned long>(declared));
 	}
@@ -303,6 +349,17 @@ namespace DemoVubSd {
 
 
 	void Run() {
+#ifdef CONFIG_VHAL_DEMO_RAW_PSRAM
+		// A failed allocation leaves rawMemory empty, and the raw transfers are then refused, as they are while the card is not ready.
+		std::size_t rawBytes = std::min(RawPsramBytes, heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+		uint8* rawBlock = static_cast<uint8*>(heap_caps_malloc(rawBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+		if (rawBlock == nullptr) {
+			printf("raw psram buffer not allocated\n");
+		} else {
+			rawMemory.emplace(std::span<uint8>(rawBlock, rawBytes));
+			printf("raw psram buffer %lu bytes\n", static_cast<unsigned long>(rawBytes));
+		}
+#endif
 		// A failed initialization is kept, and the transfers are refused until the card is ready.
 		ResultStatus storageStatus = InitializeStorage();
 		printf("sd init status %lu (0 is ok)\n", static_cast<unsigned long>(static_cast<uint32>(storageStatus)));
