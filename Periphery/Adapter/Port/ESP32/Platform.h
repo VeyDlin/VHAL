@@ -107,6 +107,9 @@
 	#include "esp_bt.h"
 	#include "esp_random.h"
 	#include "nvs_flash.h"
+
+	// NimBLE's bond store. ESP-IDF declares it in no header; its examples declare it themselves (bleprph/main/main.c:53).
+	extern "C" void ble_store_config_init(void);
 #endif
 
 #ifdef VHAL_ESP32_SOCKET
