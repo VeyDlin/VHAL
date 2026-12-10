@@ -166,7 +166,7 @@ public:
 			command = BuildTimedCommand(AciProtocol::cmdConnect, SecondsFrom(config.durationMs), intervalUnits);
 		}
 
-		status = transport.Enqueue(command);
+		status = EnqueueDraining(command);
 		if (status == ResultStatus::ok) {
 			advertising = true;
 		}
@@ -776,7 +776,8 @@ private:
 	}
 
 
-	// Pushes the value of every read characteristic to its pipe, so the first read has a value.
+	// Pushes the value of every read characteristic to its pipe, so the first read has a value. A table can have more read
+	// characteristics than the command queue holds, so a full queue is drained before the next value is queued.
 	ResultStatus PushReadValues() {
 		for (uint8 index = 0; index < bindingCount; index++) {
 			AciSetup::Binding &binding = bindings[index];
@@ -784,7 +785,13 @@ private:
 				continue;
 			}
 
-			ResultStatus status = SetLocalData(binding.readPipe, binding.characteristic->GetValue(), binding.characteristic->GetLength());
+			AciFrame command;
+			ResultStatus status = BuildSetLocalData(binding.readPipe, binding.characteristic->GetValue(), binding.characteristic->GetLength(), command);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			status = EnqueueDraining(command);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
@@ -795,18 +802,53 @@ private:
 
 
 	ResultStatus SetLocalData(uint8 pipe, const uint8 *value, uint16 length) {
+		AciFrame command;
+		ResultStatus status = BuildSetLocalData(pipe, value, length, command);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
+
+		return transport.Enqueue(command);
+	}
+
+
+	ResultStatus BuildSetLocalData(uint8 pipe, const uint8 *value, uint16 length, AciFrame &command) {
 		if (length > AciProtocol::maxPipeTxData) {
 			return ResultStatus::outOfRange;
 		}
 
-		AciFrame command;
+		command = AciFrame{};
 		command.bytes[0] = static_cast<uint8>(AciProtocol::lengthSetLocalDataBase + length);
 		command.bytes[1] = AciProtocol::cmdSetLocalData;
 		command.bytes[2] = pipe;
 		if (length > 0) {
 			std::memcpy(&command.bytes[3], value, length);
 		}
-		return transport.Enqueue(command);
+		return ResultStatus::ok;
+	}
+
+
+	// Queues a command. While the queue is full, the chip's events are moved, which sends the queued commands, until a slot is
+	// free. timeout when the chip takes no command for responseTimeoutMs.
+	ResultStatus EnqueueDraining(const AciFrame &command) {
+		uint64 deadline = System::GetMs() + responseTimeoutMs;
+		while (true) {
+			ResultStatus status = transport.Enqueue(command);
+			if (status != ResultStatus::busy) {
+				return status;
+			}
+
+			if (System::GetMs() >= deadline) {
+				return ResultStatus::timeout;
+			}
+
+			AciFrame event;
+			if (transport.Poll(event)) {
+				HandleEvent(event);
+			} else {
+				System::DelayMs(1);
+			}
+		}
 	}
 
 
