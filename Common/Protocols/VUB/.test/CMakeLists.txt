@@ -81,6 +81,7 @@ set(vubPlainTests
   TestVubStagedPeer.cpp
   TestVubBuilder.cpp
   TestVubBuiltInsPeers.cpp
+  TestVubBleLink.cpp
   TestVubBulkLink.cpp
   TestVubCdcLink.cpp
   TestVubCobs.cpp
