@@ -31,7 +31,7 @@ On the ESP32 port, `Stop()` is not supported, so the table cannot be changed for
 |------|--------|-------------|
 | `AddressType` | `Public`, `Random` | Kind of a device address |
 | `Security` | `Open`, `Encrypted`, `Authenticated` | Access requirement of a characteristic, see [Security](#security) |
-| `Event` | `Connected`, `Disconnected`, `AdvertisingStopped`, `ScanStopped`, `MtuChanged`, `SecurityChanged` | Link and radio events, see [Events](#events) |
+| `Event` | `Connected`, `Disconnected`, `AdvertisingStopped`, `ScanStopped`, `MtuChanged`, `SecurityChanged`, `ConnectFailed`, `ConnectCancelled` | Link and radio events, see [Events](#events) |
 | `IoCapability` | `None`, `DisplayOnly`, `KeyboardOnly`, `DisplayYesNo`, `KeyboardDisplay` | Input and output capability used for pairing, see [Parameters](#parameters) |
 
 ## Types
@@ -346,12 +346,27 @@ Walks the length, type and value structures of advertising data and returns the 
 |-------|--------------------------|
 | `Connected` | A connection was established |
 | `Disconnected` | A connection ended |
-| `AdvertisingStopped` | NimBLE reports that advertising ended, or a connection attempt failed. Connection is `invalidConnection` |
+| `AdvertisingStopped` | NimBLE reports that advertising ended. Connection is `invalidConnection` |
 | `ScanStopped` | The scan completed. Connection is `invalidConnection` |
 | `MtuChanged` | The ATT MTU of a connection changed |
 | `SecurityChanged` | The encryption state of a connection changed |
+| `ConnectFailed` | A `Connect()` attempt ended without a connection: the timeout ran out, or the stack refused it. Connection is `invalidConnection` |
+| `ConnectCancelled` | A `Connect()` attempt was ended by `CancelConnect()`. Connection is `invalidConnection` |
+
+A connection the central opens raises `Connected` with its handle, the same as a connection a peer opens. A central connection that ends raises `Disconnected`.
 
 The adapter does not restart advertising after a disconnect. The application calls `StartAdvertising()` again when it wants the device to be visible.
+
+### Listeners
+
+`onEvent` is one callback, set by the application. `AddEventListener()` links further listeners into the adapter: the application owns each `EventListener` node, and the adapter links it, without allocating. Every event runs `onEvent` first, then each linked listener in the order it was added.
+
+| Method | Return | Description | Statuses |
+|--------|--------|-------------|----------|
+| `AddEventListener(EventListener& listener)` | `ResultStatus` | Link the listener at the end of the list. Adding one already linked does nothing. A removal of it that is still pending is cancelled | `ok` |
+| `RemoveEventListener(EventListener& listener)` | `ResultStatus` | Unlink the listener | `ok`, `notExist` when it is not linked |
+
+Rules during dispatch: a listener removed from a callback during an event is not called for that event, and its node stays linked, so `IsLinked()` reports `true`, until that event ends. A listener added during an event joins the end of the list; the event already running has passed the end, so the new listener is first called for the next event. Listener changes are safe from any task, and they are guarded by a critical section.
 
 ## API
 
@@ -374,6 +389,26 @@ The adapter does not restart advertising after a disconnect. The application cal
 | `StopScan()` | `ResultStatus` | Stop the scan. `ok` when no scan is running | `noInit`, `error`, and the NimBLE mapping |
 | `SetTxPower(int8 dBm)` | `ResultStatus` | Set the default transmit power, see [Value Ranges](#value-ranges) | `noInit`, `outOfRange`, `error` |
 | `Process()` | `void` | Poll a radio that has no task of its own. Empty on ESP32 | None |
+
+### Central and GATT Client
+
+These methods are virtual with a `notSupported` default. The ESP32 port implements all of them.
+
+| Method | Return | Description | Statuses |
+|--------|--------|-------------|----------|
+| `Connect(const Address& peer, const ConnectConfig& config)` | `ResultStatus` | Start a connection attempt and return at once. `config.timeoutMs` (default `10000`, at most `maxConnectTimeoutMs` `60000`) bounds the attempt. Ends with `Connected`, `ConnectFailed` or `ConnectCancelled` | `ok`, `busy` while an attempt runs, `invalidParameter` for a timeout of `0` or above the maximum, `error` |
+| `CancelConnect()` | `ResultStatus` | End the running attempt. `ok` when none runs | `ok`, `error` |
+| `DiscoverServices(ConnectionHandle, std::span<RemoteService>, CountCallback)` | `ResultStatus` | Store the services of the peer in the span. The callback gets the count | `ok`, `busy`, `bufferOverflow` when the span is too small (it holds what fits), `timeout`, `noConnection` |
+| `DiscoverService(ConnectionHandle, const Uuid&, std::span<RemoteService>, CountCallback)` | `ResultStatus` | As `DiscoverServices()`, for the services with the UUID | As `DiscoverServices()` |
+| `DiscoverCharacteristics(ConnectionHandle, const RemoteService&, std::span<RemoteCharacteristic>, CountCallback)` | `ResultStatus` | Store the characteristics of a service. Each one's `endHandle` is set | As `DiscoverServices()` |
+| `DiscoverDescriptors(ConnectionHandle, RemoteCharacteristic&, std::span<RemoteDescriptor>, CountCallback)` | `ResultStatus` | Store the descriptors after the value handle, and set `clientConfigurationHandle` when the 0x2902 descriptor is found | As `DiscoverServices()`, and `notExist` at once when the characteristic has no handles after its value |
+| `ReadCharacteristic(ConnectionHandle, const RemoteCharacteristic&, std::span<uint8>, CountCallback)` | `ResultStatus` | Copy the value into the buffer. The callback gets the bytes copied | `ok`, `busy`, `bufferOverflow` when the value does not fit (the buffer holds the start), `notSupported` without the read property, and the statuses above |
+| `WriteCharacteristic(ConnectionHandle, const RemoteCharacteristic&, std::span<const uint8>, CompletionCallback)` | `ResultStatus` | Write with a response. The callback gets the peer's answer | `ok`, `busy`, `notSupported` without the write property, and the statuses above |
+| `WriteCharacteristicWithoutResponse(ConnectionHandle, const RemoteCharacteristic&, std::span<const uint8>)` | `ResultStatus` | Queue a write without a response. Has no callback and takes no operation slot | `ok`, `notSupported` without the write-without-response property, and the NimBLE mapping in [Status Mapping](#status-mapping) |
+| `Subscribe(ConnectionHandle, RemoteCharacteristic&, bool indicate, CompletionCallback)` | `ResultStatus` | Write the Client Characteristic Configuration: notifications, or indications when `indicate` is set. Notifications for the characteristic reach its `onNotify` | `ok`, `busy`, `notExist` when discovery found no configuration, `notSupported` without the property |
+| `Unsubscribe(ConnectionHandle, RemoteCharacteristic&, CompletionCallback)` | `ResultStatus` | Clear the configuration, and stop the notifications when the write completes | `ok`, `busy`, `notExist` when discovery found no configuration |
+
+The `Remote*` types hold only what discovery found. `RemoteCharacteristic` has no value storage: a read copies into the caller's buffer, and a notification is valid only during its `onNotify` call.
 
 `Process()` is always safe to call. The ESP32 port runs NimBLE on its own task, so `Process()` does nothing there.
 
@@ -579,8 +614,11 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 
 ### Limitations
 
-- No central role: the adapter does not connect to other devices.
-- No GATT client.
+- The central role connects to one peer at a time: a second `Connect()` returns `busy` until the attempt ends.
+- The GATT client runs one operation per connection. A second operation on the same connection returns `busy` until the first completes. `WriteCharacteristicWithoutResponse()` takes no slot, and it has no callback.
+- Discovery stores what fits in the span and completes with `bufferOverflow`. Pass a span as large as the peer's table to avoid it.
+- `Deinitialization()` drops an operation that is in flight without calling its callback.
+- `DiscoverDescriptors()` completes at once with `notExist` for a characteristic whose value is its last handle, so no callback runs for that call.
 - `Stop()` is not supported. Use `Deinitialization()` to stop the radio. The GATT table cannot be changed while the radio runs.
 - Only the passkey display pairing action is handled.
 - The adapter does not restart advertising after a disconnect.
@@ -658,6 +696,84 @@ public:
 ```
 
 Create the task in the application's `Init()`, with the task object as a global, as in the Wi-Fi example: `RTOS::CreateThread(peripheralTask, ThreadPriority::normal, "ble");`. `SetParameters()` can block for up to 5 seconds while the host syncs, so it is called from the task, not from `Init()`.
+
+### Central
+
+Connect to a peer, find its Battery service (`0x180F`), read the level (`0x2A19`), and subscribe to its notifications. The callbacks run in the BLE host task, so each one only records its result and starts the next step.
+
+```cpp
+// BatteryClient.h
+#pragma once
+#include <Application.h>
+
+
+class BatteryClient {
+public:
+    static void Start(const BLEAdapter::Address& peer);
+    static void OnEvent(BLEAdapter::Event event, BLEAdapter::ConnectionHandle connection);
+    static void OnLevel(BLEAdapter::ConnectionHandle connection, std::span<const uint8> value, bool indication);
+
+private:
+    static inline BLEAdapter::ConnectionHandle link = BLEAdapter::invalidConnection;
+    static inline BLEAdapter::RemoteService service;
+    static inline BLEAdapter::RemoteCharacteristic level;
+    static inline uint8 levelBytes[1] = {};
+};
+```
+
+```cpp
+// BatteryClient.cpp
+#include "BatteryClient.h"
+#include <cstdio>
+
+
+void BatteryClient::Start(const BLEAdapter::Address& peer) {
+    // The radio must be started, see the Peripheral example.
+    BLEAdapter::ConnectConfig config;
+    config.timeoutMs = 5000;
+    BSP::ble.onEvent = OnEvent;
+    BSP::ble.Connect(peer, config);
+}
+
+
+void BatteryClient::OnEvent(BLEAdapter::Event event, BLEAdapter::ConnectionHandle connection) {
+    if (event != BLEAdapter::Event::Connected) {
+        return;
+    }
+
+    link = connection;
+    BSP::ble.DiscoverService(link, BLEAdapter::Uuid(0x180F), std::span(&service, 1), [](ResultStatus status, uint16 count) {
+        if (status != ResultStatus::ok || count != 1) {
+            return;
+        }
+
+        // The Battery service has one Battery Level characteristic. Discover them, then read the first.
+        BSP::ble.DiscoverCharacteristics(link, service, std::span(&level, 1), [](ResultStatus discovered, uint16 found) {
+            if (discovered != ResultStatus::ok || found != 1) {
+                return;
+            }
+
+            BSP::ble.ReadCharacteristic(link, level, levelBytes, [](ResultStatus read, uint16 size) {
+                if (read == ResultStatus::ok) {
+                    printf("Battery %d%%\n", levelBytes[0]);
+                }
+
+                level.onNotify = OnLevel;
+                BSP::ble.Subscribe(link, level, false, [](ResultStatus subscribed) {
+                    // A notification reaches OnLevel while the peer keeps the subscription.
+                });
+            });
+        });
+    });
+}
+
+
+void BatteryClient::OnLevel(BLEAdapter::ConnectionHandle /*connection*/, std::span<const uint8> value, bool /*indication*/) {
+    printf("Battery %d%%\n", value[0]);
+}
+```
+
+`Connect()` returns at once. The example's callbacks chain the steps one after another, since each operation takes the connection's one slot until it completes. A `ReadCharacteristic()` buffer and a `RemoteCharacteristic` must outlive the operation, so they are static here. A notification is valid only inside `OnLevel()`, so copy the bytes out if they are needed later.
 
 ### Observer
 
