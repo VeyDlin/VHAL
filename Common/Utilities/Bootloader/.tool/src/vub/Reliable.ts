@@ -125,8 +125,27 @@ export class SessionlessReliable {
     }
 
 
+    // Sends one payload with no sequence number: it is not kept, so it has no delivery and is never resent. The PARTs of a transfer are sent
+    // this way (Requester.h:594, Responder.h:1482). An acknowledgement owed to the peer rides on it as 02 number(2), as the C++ header does
+    // for a packet with no sequence (Layer/Reliable.h, Add with the no-acknowledgement flag).
+    public sendUnsequenced(payload: Uint8Array): void {
+        if (payload.length > this.settings.payloadBytes) {
+            throw new VbootError(`messageTooLong: a payload of ${payload.length} bytes is over ${this.settings.payloadBytes}`);
+        }
+
+        const owedNumber: number | undefined = this.owed.shift();
+
+        if (owedNumber === undefined) {
+            this.transmit(withHead([0x00], payload));
+            return;
+        }
+
+        this.transmit(withHead([acknowledgesFlag, owedNumber & 0xFF, (owedNumber >>> 8) & 0xFF], payload));
+    }
+
+
     // Takes one packet of the layer below. An acknowledgement settles the packet of its number; a sequenced packet is passed up once, and
-    // its acknowledgement is owed.
+    // its acknowledgement is owed. A packet with no sequence is passed up at once, and owes nothing (Reliable.h, TakeSessionless).
     public receive(packet: Uint8Array): void {
         const flags: number | undefined = packet[0];
 
@@ -173,6 +192,7 @@ export class SessionlessReliable {
         }
 
         if (!sequenced) {
+            this.deliver(packet.subarray(at));
             return;
         }
 
@@ -358,4 +378,12 @@ function readSequence(packet: Uint8Array, at: number): number {
 
 function acknowledgementPacket(sequence: number): Uint8Array {
     return Uint8Array.from([acknowledgementOnlyFlags, sequence & 0xFF, (sequence >>> 8) & 0xFF]);
+}
+
+
+function withHead(head: number[], payload: Uint8Array): Uint8Array {
+    const packet: Uint8Array = new Uint8Array(head.length + payload.length);
+    packet.set(head, 0);
+    packet.set(payload, head.length);
+    return packet;
 }
