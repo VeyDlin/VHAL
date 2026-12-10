@@ -5,7 +5,9 @@
 #include <Adapter/FLASHAdapter.h>
 #include <Adapter/I2CAdapter.h>
 #include <Adapter/RNGAdapter.h>
+#include <Adapter/DatagramAdapter.h>
 #include <Adapter/SocketAdapter.h>
+#include <Adapter/SocketListenerAdapter.h>
 #include <Adapter/SPIAdapter.h>
 #include <Adapter/TIMAdapter.h>
 #include <Adapter/UARTAdapter.h>
@@ -170,6 +172,92 @@ protected:
 
 	Result<uint32> ReadByteArray(uint8*, uint32 size) override {
 		return size;
+	}
+};
+
+
+// The contract's operations are virtual, so the wrapper checks the state itself, as a port does.
+class FakeListener : public PortLike<SocketListenerAdapter> {
+public:
+	Result<SocketAdapter *> Accept() override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::timeout;
+	}
+
+	Result<uint16> GetLocalPort() override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return static_cast<uint16>(7);
+	}
+
+	ResultStatus Close() override {
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return gFailInitialization ? ResultStatus::busy : ResultStatus::ok;
+	}
+};
+
+
+// The contract's operations are virtual, so the wrapper checks the state itself, as a port does.
+class FakeDatagram : public PortLike<DatagramAdapter> {
+public:
+	ResultStatus SendTo(const Endpoint&, std::span<const uint8>) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	Result<Datagram> ReceiveFrom(std::span<uint8>) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::timeout;
+	}
+
+	ResultStatus JoinMulticast(Ipv4Address) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	ResultStatus LeaveMulticast(Ipv4Address) override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return ResultStatus::ok;
+	}
+
+	Result<uint16> GetLocalPort() override {
+		if (State() == PeripheryState::deinitialized) {
+			return ResultStatus::noInit;
+		}
+
+		return static_cast<uint16>(7);
+	}
+
+	ResultStatus Close() override {
+		return ResultStatus::ok;
+	}
+
+
+protected:
+	ResultStatus Initialization() override {
+		return gFailInitialization ? ResultStatus::busy : ResultStatus::ok;
 	}
 };
 
@@ -623,6 +711,27 @@ void TestSocketLifecycle() {
 }
 
 
+void TestListenerLifecycle() {
+	FakeListener adapter;
+	FakeListener::Parameters parameters;
+	CheckLifecycle("SocketListenerAdapter", adapter, ResultStatus::ok,
+		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
+		[&]() -> ResultStatus { return StatusOf(adapter.GetLocalPort()); }
+	);
+}
+
+
+void TestDatagramLifecycle() {
+	FakeDatagram adapter;
+	FakeDatagram::Parameters parameters;
+	Endpoint destination;
+	CheckLifecycle("DatagramAdapter", adapter, ResultStatus::ok,
+		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
+		[&]() -> ResultStatus { return adapter.SendTo(destination, std::span<const uint8>()); }
+	);
+}
+
+
 void TestRngLifecycle() {
 	FakeRng adapter;
 	FakeRng::Parameters parameters;
@@ -730,6 +839,8 @@ void TestWifiLifecycle() {
 int main() {
 	TestUartLifecycle();
 	TestSocketLifecycle();
+	TestListenerLifecycle();
+	TestDatagramLifecycle();
 	TestRngLifecycle();
 	TestDmaLifecycle();
 	TestI2cLifecycle();
