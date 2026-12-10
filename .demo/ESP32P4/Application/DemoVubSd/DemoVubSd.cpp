@@ -13,6 +13,7 @@
 #include <Protocols/VUB/Requests/Transfer.h>
 #include <Protocols/VUB/Requests/WriteBehindSink.h>
 #include <Protocols/VUB/Stack.h>
+#include <System/System.h>
 #include <Utilities/FileSystem/Fat/FatFileSystem.h>
 #include <esp_mac.h>
 #include <esp_random.h>
@@ -38,11 +39,15 @@ namespace DemoVubSd {
 	// length are multiples of it (Periphery/Adapter/Port/ESP32/Common/SDMMCAdapterESP.h:346-351, and the IDF check at sdmmc_host.c:1287-1316).
 	// The P4 reads its internal memory through the L1 cache, so the line is the L1 data cache line of 64 bytes (cache_ll.h:931-939).
 	constexpr std::size_t CacheLineBytes = 64;
+	// The longest the loop runs its passes back to back while a transfer is open. The task sleeps 1 ms at least this often, so the idle task
+	// runs and the task watchdog is fed during a long transfer.
+	constexpr uint64 BusySleepIntervalMilliseconds = 100;
 
 
-	// The vendor bulk channel: 4 KB transmit and receive rings, with IN transfers of 16 packets (1024 bytes at the 64-byte packets of the engine).
-	// OUT transfers are 16 packets too, which needs the host to end each write with a short or zero-length packet (the PC link does).
-	using VendorChannel = VendorBulkFunction<4096, 4096, 16, 16>;
+	// The vendor bulk channel at high speed. The stages are 64 units of 64 bytes, which is 4 KB, or 8 packets of 512 bytes: the high-speed engine
+	// refuses a stage that is not a whole number of packets. The ring is copied 512 bytes per critical section. The rings are four stages, so a transfer's packets are buffered while the previous
+	// one drains. OUT transfers are whole stages too, which needs the host to end each write with a short or zero-length packet (the PC link does).
+	using VendorChannel = VendorBulkFunction<16384, 16384, 64, 64, 512>;
 	// The link's largest packet is the chain's payload, a PART of the bulk part size with its header (2056 bytes). It is also the bound the
 	// stack checks the payload against.
 	using BulkLinkType = VUB::BulkLink<VendorChannel, Actuator::BulkPayloadBytes>;
@@ -52,8 +57,8 @@ namespace DemoVubSd {
 	using GetTicket = VUB::Ticket<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::get>;
 	using FileServiceType = VUB::FileService<Actuator::ActuatorFileCommands, Actuator::ActuatorCommand::list, Actuator::ActuatorCommand::get>;
 	// The card's volume: a FAT module that only reads, so the file service can list and get, and a raw write to the card can never leave it
-	// mounted over the new bytes.
-	using VolumeFileSystem = FatFileSystem<512, 4, 2, 128, 256, false>;
+	// mounted over the new bytes. The FAT sector cache is on because a file get walks the cluster chain: one card read per 128 clusters.
+	using VolumeFileSystem = FatFileSystem<512, 4, 2, 128, 256, false, true>;
 
 
 	// The transfer in progress of each direction. A transfer holds its source or its sink until it ends, so each one keeps the object it reads
@@ -61,6 +66,8 @@ namespace DemoVubSd {
 	struct TransferSlots {
 		DownloadTicket download;
 		UploadTicket upload;
+		// The get of the file service, kept here as well: the service keeps its ticket private, and the loop needs to know whether a get runs.
+		GetTicket get;
 		std::optional<VUB::MemorySource> source;
 		std::optional<VUB::MemorySink> sink;
 		std::optional<VUB::ReadAheadSource> readAhead;
@@ -194,7 +201,7 @@ namespace DemoVubSd {
 
 	// A get of a file of the volume, with the refusals of OnFileList.
 	static void OnFileGet(GetTicket ticket, const VUB::FilePathBody& body) {
-		if (transfers.upload.Open()) {
+		if (transfers.upload.Open() || transfers.get.Open()) {
 			static_cast<void>(ticket.Finish(VUB::FileStatus::busy));
 			return;
 		}
@@ -205,6 +212,8 @@ namespace DemoVubSd {
 		}
 
 		fileService.OnGet(ticket, body);
+		// The service accepted the get, or answered it and finished the ticket, so the copy is open only while the get runs.
+		transfers.get = ticket;
 	}
 
 
@@ -262,6 +271,12 @@ namespace DemoVubSd {
 	}
 
 
+	// Whether a transfer is open in either direction, or a file get runs. While one does, the loop runs its passes back to back.
+	static bool TransferOpen() {
+		return transfers.download.Open() || transfers.upload.Open() || transfers.get.Open();
+	}
+
+
 	// The handlers of the stack: the two raw transfers and the file service's list and get. The other commands of the set have no handler, so
 	// the layer refuses them.
 	using DeviceHandlers = VUB::Handlers<
@@ -273,10 +288,11 @@ namespace DemoVubSd {
 
 
 	// The chain of the vendor bulk interface: the transfers over the requests layer, with no delivery layer, and a two-byte length prefix. The
-	// options are those of the PC's bulk chain (vubcheck --link bulk --target p4), so the two ends agree on the part size and the CRC engine.
+	// options are those of the PC's bulk chain (vubcheck --link bulk --target p4), so the two ends agree on the part size. The CRC engine is the
+	// one choice that may differ: every engine gives the same CRC.
 	using BulkStack = VUB::Stack<+[] {
 		return VUB::Builder()
-			.Layer<VUB::Requests<Actuator::ActuatorFileCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::table).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
+			.Layer<VUB::Requests<Actuator::ActuatorFileCommands, DeviceHandlers>>().Tickets(4).Transfers(1).TransferCrc().TransferCrcEngine(VUB::CrcEngine::slicing).AskRanges(TransferAskRanges).TransferWindow(Actuator::BulkTransferWindow).PartBytes(Actuator::BulkTransferPartBytes)
 			.Framing<VUB::LengthPrefix<2>>()
 			.Link<BulkLinkType>()
 			.MaxPayload(Actuator::BulkPayloadBytes)
@@ -302,20 +318,29 @@ namespace DemoVubSd {
 
 		ResultStatus status = SetMacSerialNumber();
 		if (status == ResultStatus::ok) {
+			// The HS Type-C enumerates at high speed. A full-speed host or hub gives a full-speed enumeration, which the same descriptor set answers.
 			USBDeviceAdapter::Parameters parameters;
+			parameters.highSpeed = true;
 			status = usbDevice.Start(parameters);
 		}
 
 		usbStartStatus = status;
 		printf("usb start status %lu (0 is ok)\n", static_cast<unsigned long>(static_cast<uint32>(status)));
 
+		// The time of the last 1 ms sleep, in the System clock, so the busy loop knows when it must sleep again.
+		uint64 lastSleepMilliseconds = System::GetMs();
 		while (true) {
 			usbDevice.Process();
 			bulkStack.Process();
 			ReportTransferEnds();
-			// The demo always runs under the RTOS, so the task sleeps 1 ms each pass with the RTOS sleep, and the idle task runs and the task
-			// watchdog is fed. This version polls at that rate; an interrupt-driven wait is a later change.
-			OS::RTOS::Sleep(std::chrono::milliseconds(1));
+			// A 1 ms sleep per pass caps a high-speed transfer far below the bus, so the passes run back to back while a transfer is open. The
+			// task still sleeps at least once every 100 ms, so the idle task runs and the task watchdog is fed. The demo always runs under the
+			// RTOS, so the sleep is the RTOS one. An interrupt-driven wait is a later change.
+			uint64 nowMilliseconds = System::GetMs();
+			if (!TransferOpen() || nowMilliseconds - lastSleepMilliseconds >= BusySleepIntervalMilliseconds) {
+				OS::RTOS::Sleep(std::chrono::milliseconds(1));
+				lastSleepMilliseconds = System::GetMs();
+			}
 		}
 	}
 }

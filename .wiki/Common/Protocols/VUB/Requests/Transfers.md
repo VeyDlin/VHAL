@@ -68,7 +68,7 @@ Each option is a step of the layer's builder. Defaults are those of `RequestsOpt
 | `AskRanges(n)` | 4 | Ranges one ASK asks for, and the sender's queue of asked ranges per transfer. |
 | `StallAsks(n)` | 8 | Asks in a row with no new part that end a transfer with `timeout`. Zero is refused. |
 | `TransferCrc()` | off | The CRC-32 of the whole data (`Checksum::Crc32IsoHdlc`). Off links no CRC code. |
-| `TransferCrcEngine(engine)` | `CrcEngine::bitwise` | The engine of that CRC: `CrcEngine::bitwise`, `CrcEngine::nibble` or `CrcEngine::table`. Needs `TransferCrc()` before it in the chain, and is refused without it. |
+| `TransferCrcEngine(engine)` | `CrcEngine::bitwise` | The engine of that CRC: `CrcEngine::bitwise`, `CrcEngine::nibble`, `CrcEngine::table` or `CrcEngine::slicing`. Needs `TransferCrc()` before it in the chain, and is refused without it. |
 
 Per command: `.Download()` or `.Upload()`, and the usual `.ReplyTimeoutMs(n)` and `.TicketTimeoutMs(n)`. A download's requester sends with
 `Send(body, sink)`, or `Send(body, sink, ResumeAt{...})`, and an upload's requester with `Send(body, source)`.
@@ -172,7 +172,8 @@ blocks. They are described on their own pages: [ReadAheadSource](ReadAheadSource
   engines cost, for the CRC-32 (`Checksum/CRC/Crc.md`, Engines):
   - `bitwise`: no table, eight steps of about five instructions per byte on a Cortex-M4;
   - `nibble` (`CrcEngine::nibble`): a 16-entry table of 32 bits, 64 bytes of flash, two lookups per byte;
-  - `table` (`CrcEngine::table`): a 256-entry table of 32 bits, 1024 bytes of flash, one lookup per byte.
+  - `table` (`CrcEngine::table`): a 256-entry table of 32 bits, 1024 bytes of flash, one lookup per byte;
+  - `slicing` (`CrcEngine::slicing`): eight 256-entry tables of 32 bits, 8 KB of flash, eight bytes per step (`Checksum::CrcSlicing`).
   Every engine has RAM of 0 for its table, which is in flash. The size rows of the section below measure the default; the table's cost is
   the flash above.
 - **The wire does not change.** Every engine gives the same CRC, so the two ends of a transfer may use different engines: a sender with the

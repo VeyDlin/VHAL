@@ -3,10 +3,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
+#include <vector>
 
-// CopyBytes against a byte-by-byte reference, for every length from 0 to 70 and every offset of the source and the destination from 0
-// to 3, so that both the same-alignment and the different-alignment paths run at every head and tail length. The guard bytes around
-// the destination must stay as they were. A random run of lengths and offsets follows, with a fixed seed.
+// CopyBytes against a byte-by-byte reference, for every length from 0 to 80 and every offset of the source and the destination from 0
+// to 7, so that the same-alignment path and every mismatched-alignment shift run at every head and tail length. A few long lengths
+// follow, then a random run of lengths and offsets with a fixed seed. The guard bytes around the destination must stay as they were.
+// The source is a heap block that ends exactly at the last byte the copy may read, so a read past the range is a heap overflow that
+// a sanitizer reports.
 
 
 namespace {
@@ -26,41 +29,42 @@ void ExpectEqual(long long actual, long long expected, const char* expression, i
 #define CB_EQ(actual, expected) ExpectEqual(static_cast<long long>(actual), static_cast<long long>(expected), #actual, __LINE__)
 
 
-constexpr std::size_t bufferSize = 128;
+// Long enough for the longest length with the offsets and both guards, so every check fits in the destination array.
+constexpr std::size_t bufferSize = 1100;
 constexpr std::size_t guardSize = 8;
 constexpr uint8 guardValue = 0xA5U;
 
 
-// Fills a source with a pattern that differs at every index, so a copy from a wrong offset cannot match by chance.
-void FillPattern(std::array<uint8, bufferSize>& source, std::size_t seed) {
-	for (std::size_t index = 0; index < source.size(); index++) {
-		source[index] = static_cast<uint8>((index * 37U + seed * 11U + 5U) & 0xFFU);
-	}
+// The source value at index for a seed. The values differ at every index, so a copy from a wrong offset cannot match by chance.
+uint8 PatternAt(std::size_t index, std::size_t seed) {
+	return static_cast<uint8>((index * 37U + seed * 11U + 5U) & 0xFFU);
 }
 
 
 // Copies the same bytes with a loop, so the reference does not depend on the function under test.
-void ReferenceCopy(std::array<uint8, bufferSize>& to, std::size_t toOffset, const std::array<uint8, bufferSize>& from, std::size_t fromOffset, std::size_t count) {
+void ReferenceCopy(uint8* to, const uint8* from, std::size_t count) {
 	for (std::size_t index = 0; index < count; index++) {
-		to[toOffset + index] = from[fromOffset + index];
+		to[index] = from[index];
 	}
 }
 
 
 void CheckCopy(std::size_t toOffset, std::size_t fromOffset, std::size_t count, std::size_t seed) {
-	alignas(4) std::array<uint8, bufferSize> source{};
+	std::vector<uint8> sourceBlock(fromOffset + count);
+	for (std::size_t index = 0; index < sourceBlock.size(); index++) {
+		sourceBlock[index] = PatternAt(index, seed);
+	}
+	const uint8* from = sourceBlock.data() + fromOffset;
+
 	alignas(4) std::array<uint8, bufferSize> destination{};
 	alignas(4) std::array<uint8, bufferSize> expected{};
-
-	FillPattern(source, seed);
 	destination.fill(guardValue);
 	expected.fill(guardValue);
 
 	const std::size_t destinationStart = guardSize + toOffset;
-	const std::size_t sourceStart = guardSize + fromOffset;
 
-	CopyBytes(destination.data() + destinationStart, source.data() + sourceStart, count);
-	ReferenceCopy(expected, destinationStart, source, sourceStart, count);
+	CopyBytes(destination.data() + destinationStart, from, count);
+	ReferenceCopy(expected.data() + destinationStart, from, count);
 
 	for (std::size_t index = 0; index < destination.size(); index++) {
 		if (destination[index] != expected[index]) {
@@ -72,10 +76,22 @@ void CheckCopy(std::size_t toOffset, std::size_t fromOffset, std::size_t count, 
 
 
 void TestEveryLengthAndOffset() {
-	for (std::size_t length = 0; length <= 70; length++) {
-		for (std::size_t toOffset = 0; toOffset < 4; toOffset++) {
-			for (std::size_t fromOffset = 0; fromOffset < 4; fromOffset++) {
+	for (std::size_t length = 0; length <= 80; length++) {
+		for (std::size_t toOffset = 0; toOffset < 8; toOffset++) {
+			for (std::size_t fromOffset = 0; fromOffset < 8; fromOffset++) {
 				CheckCopy(toOffset, fromOffset, length, length + toOffset + fromOffset);
+			}
+		}
+	}
+}
+
+
+void TestLongLengths() {
+	const std::array<std::size_t, 4> lengths{255, 256, 257, 1000};
+	for (std::size_t length : lengths) {
+		for (std::size_t toOffset = 0; toOffset < 8; toOffset++) {
+			for (std::size_t fromOffset = 0; fromOffset < 8; fromOffset++) {
+				CheckCopy(toOffset, fromOffset, length, toOffset * 8U + fromOffset);
 			}
 		}
 	}
@@ -101,9 +117,9 @@ void TestRandomLengthsAndOffsets() {
 		state = state * 1103515245U + 12345U;
 		const std::size_t length = (state >> 8) % 100U;
 		state = state * 1103515245U + 12345U;
-		const std::size_t toOffset = (state >> 8) % 4U;
+		const std::size_t toOffset = (state >> 8) % 8U;
 		state = state * 1103515245U + 12345U;
-		const std::size_t fromOffset = (state >> 8) % 4U;
+		const std::size_t fromOffset = (state >> 8) % 8U;
 		CheckCopy(toOffset, fromOffset, length, round);
 	}
 }
@@ -114,6 +130,7 @@ void TestRandomLengthsAndOffsets() {
 
 int main() {
 	TestEveryLengthAndOffset();
+	TestLongLengths();
 	TestZeroCountCopiesNothing();
 	TestRandomLengthsAndOffsets();
 

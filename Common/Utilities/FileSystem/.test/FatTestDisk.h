@@ -16,6 +16,19 @@
 namespace FatTest {
 
 
+// The entries of a log whose first block lies in [firstBlock, endBlock).
+inline uint32 CountIn(const std::vector<uint32>& blocks, uint32 firstBlock, uint32 endBlock) {
+	uint32 count = 0;
+	for (uint32 block : blocks) {
+		if (block >= firstBlock && block < endBlock) {
+			count++;
+		}
+	}
+
+	return count;
+}
+
+
 class Disk : public IBlockDevice {
 private:
 	uint32 blockSize;
@@ -26,6 +39,8 @@ private:
 	uint32 writeCount = 0;
 	uint32 cutAfter = 0;
 	bool cut = false;
+	std::vector<uint32> readBlocks;
+	std::vector<uint32> writeBlocks;
 
 
 public:
@@ -53,6 +68,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
+		readBlocks.push_back(firstBlock);
 		std::size_t offset = static_cast<std::size_t>(firstBlock) * blockSize;
 		std::copy_n(bytes.begin() + static_cast<std::ptrdiff_t>(offset), data.size(), data.begin());
 		return ResultStatus::ok;
@@ -69,6 +85,7 @@ public:
 			return ResultStatus::notExist;
 		}
 
+		writeBlocks.push_back(firstBlock);
 		if (readOnly) {
 			return ResultStatus::readOnly;
 		}
@@ -124,6 +141,31 @@ public:
 
 	bool WasCut() const {
 		return cut;
+	}
+
+
+	// Forgets the logged reads and writes, so a count starts from a known point.
+	void ClearLogs() {
+		readBlocks.clear();
+		writeBlocks.clear();
+	}
+
+
+	// The successful reads whose first block lies in [firstBlock, endBlock).
+	uint32 ReadsIn(uint32 firstBlock, uint32 endBlock) const {
+		return CountIn(readBlocks, firstBlock, endBlock);
+	}
+
+
+	// The writes whose first block lies in [firstBlock, endBlock), counting the writes that failed too.
+	uint32 WritesIn(uint32 firstBlock, uint32 endBlock) const {
+		return CountIn(writeBlocks, firstBlock, endBlock);
+	}
+
+
+	// The first block of the last write attempt, or zero when there was none.
+	uint32 LastWriteBlock() const {
+		return writeBlocks.empty() ? 0 : writeBlocks.back();
 	}
 
 

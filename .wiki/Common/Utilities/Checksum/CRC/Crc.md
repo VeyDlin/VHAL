@@ -105,13 +105,20 @@ bytes of text added to a program that makes the same calls with no CRC. RAM is 0
 | `CrcBitwise` (default) | none | 1 to 64 | 24 / 24 | 112 / 116 |
 | `CrcNibble` | 16 entries of the value type | 4 to 64 | 68 / 64 | 260 / 264 |
 | `CrcTable` | 256 entries of the value type | 8 to 64 | 528 / 528 | 1876 / 1876 |
+| `CrcSlicing` | 8 tables of 256 entries of 32 bits, 8 KB | 1 to 32, reflected only | not measured | not measured |
 
 The value type is the result type of the width: `uint8` up to 8 bits, `uint16` up to 16, `uint32` up to 32, `uint64` above. A table
 engine stores 256 entries of the value type per algorithm: 256, 512, 1024 or 2048 bytes of flash. A bitwise engine stores no table and
 pays only its loop.
 
+`CrcSlicing` (slicing-by-8) stores eight tables of 256 entries of 32 bits per algorithm, 8 KB of flash. It takes eight bytes per step:
+the first four bytes are XORed into the register, and each of the eight bytes is looked up in its own table. The head and the tail of
+the input go one byte at a time, so any length and any alignment of the span work. It takes reflected CRCs only (refin and refout both
+set); a normal CRC is refused with the message "CRC: the engine cannot compute this CRC". Its widths are 1 to 32, so the 32-bit
+register keeps the bits above the width at zero.
+
 On a Cortex-M4 the bitwise engine takes eight steps of about five instructions per byte, the nibble engine two table lookups per byte,
-and the table engine one.
+the table engine one, and the slicing engine eight lookups per step of eight bytes.
 
 At `-O2`, `CrcBitwise` costs 36 / 24 for one algorithm and 124 / 120 for three. `.test/size/Size.cmake` fails when a cost grows above its
 limit, and it also measures `CrcBitwise` at `-O3`, where the compiler's CRC optimisation would otherwise replace the loop by a table.
