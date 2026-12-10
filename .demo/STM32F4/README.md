@@ -151,8 +151,11 @@ cmake --preset RelSpeed -B build/RelSpeed
 cmake --build build/RelSpeed --target VubPsramF411 -j 2
 ```
 
-The output is `build/RelSpeed/VubPsramF411.elf`, with the `.bin` and `.hex` beside it. The RelSpeed image has 108,536 bytes of text, 52
-bytes of data and 9,256 bytes of bss, and it ends at 0x0801A82C, which is below 0x08020000 (sectors 0 to 4). Sectors 5 to 7 stay unused.
+The output is `build/RelSpeed/VubPsramF411.elf`, with the `.bin` and `.hex` beside it. The RelSpeed image has 113,028 bytes of text, 52
+bytes of data and 30,880 bytes of bss, and it ends at 0x0801B9B8, which is below 0x08020000 (sectors 0 to 4). Sectors 5 to 7 stay unused.
+
+The PSRAM storage sets the CE# low maximum to 8 us, the bound of the ESP-PSRAM64H this board carries. A board whose part is the 105 C
+grade of the APS6404L (3 us) must drop that line and keep the driver's default.
 
 Flash it with the same ST-Link command, naming that file:
 

@@ -22,10 +22,12 @@ namespace DemoVubPsram {
 		constexpr uint8 MosiPin = 7;
 
 
-		// The part's CE# low maximum is the default 3 us: it fits both grades of the part and the 48 MHz window.
+		// The board's part is marked ESP-PSRAM64H, whose CE# low maximum is 8 us (Espressif ESP-PSRAM64/64H datasheet, 10.5
+		// Table 10-5). A board with the 105 C grade of the APS6404L (3 us) keeps the driver's default instead.
 		constexpr SpiPsram::Config PsramConfig{
 			.part = &SpiPsramIC::APS6404L,
 			.clockHz = SpiMaxHz,
+			.ceMaxUs = 8,
 			// The window's time outside its bits on this board, in nanoseconds (chip-select steps and the window tail). Set from the board.
 			.windowOverheadNs = 1100
 		};
