@@ -1,0 +1,532 @@
+#include <Utilities/Database/Database.h>
+#include <Utilities/Database/Config.h>
+#include <Utilities/DataTypes.h>
+#include <Utilities/FileSystem/Contract/IFileSystem.h>
+#include <Utilities/Result/Result.h>
+#include <Utilities/Result/ResultStatus.h>
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "DatabaseSupport.h"
+#include "DatabaseTest.h"
+#include "FaultInjectingFileSystem.h"
+
+
+// B-tree and database checks against a fault-free file system: named trees and their survival across reopen, row operations, splits and
+// merges with the first and last keys, a range scan across leaves, a drain of every row, a snapshot that outlives later commits, a
+// frame shortage inside a batch, refused arguments, and batches that commit several trees together or not at all.
+
+
+namespace {
+
+
+using EBDB::Config;
+using EBDB::Database;
+using EBDB::TreeId;
+using EBDB::TreeKind;
+using EBDB::Test::Bytes;
+using EBDB::Test::FaultInjectingFileSystem;
+using EBDB::Test::ReadAllRows;
+using EBDB::Test::RowMap;
+using EBDB::Test::SmallDatabaseConfig;
+
+
+constexpr uint64 TestIdentity = 0xDB0000000001ULL;
+
+
+// A key of exactly the configured key length, so that all keys have equal length.
+std::string Padded(std::size_t value, std::size_t width) {
+	std::string digits = std::to_string(value);
+	return std::string(width - digits.size(), '0') + digits;
+}
+
+
+// Creates a database in an arena that the caller keeps alive for as long as the database is used.
+Result<Database> CreateIn(IFileSystem& fileSystem, const Config& config, std::vector<uint8>& arena) {
+	arena.assign(Database::RequiredArenaBytes(config), uint8 {0});
+	return Database::Create(fileSystem, "", config, TestIdentity, arena);
+}
+
+
+Result<Database> OpenIn(IFileSystem& fileSystem, const Config& config, std::vector<uint8>& arena) {
+	arena.assign(Database::RequiredArenaBytes(config), uint8 {0});
+	return Database::Open(fileSystem, "", config, arena);
+}
+
+
+// The id of a tree that was just created, or zero when the creation failed; the checks around it then fail.
+TreeId TreeOrZero(Result<TreeId> created) {
+	return created.IsOk() ? created.Value() : 0U;
+}
+
+
+// Writes rows [from, to) one commit each, with the value "v" followed by the index.
+void InsertRowsCommitEach(Database& database, std::size_t from, std::size_t to, TreeId tree, std::size_t width, RowMap& model) {
+	for (std::size_t index = from; index < to; index++) {
+		const std::string key = Padded(index, width);
+		const std::string value = "v" + std::to_string(index);
+		EBDB_CHECK(database.Begin() == ResultStatus::ok);
+		EBDB_CHECK(database.Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		EBDB_CHECK(database.Commit().IsOk());
+		model[key] = value;
+	}
+}
+
+
+}  // namespace
+
+
+EBDB_TEST(DatabaseCreatesNamedTreesThatSurviveReopen) {
+	FaultInjectingFileSystem fileSystem(3);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	Result<TreeId> orders = created->CreateTree("orders", TreeKind::ordered);
+	Result<TreeId> users = created->CreateTree("users", TreeKind::ordered);
+	EBDB_CHECK(orders.IsOk() && users.IsOk());
+	if (!orders.IsOk() || !users.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Insert(*orders, Bytes("a"), Bytes("1")) == ResultStatus::ok);
+	EBDB_CHECK(created->Commit().IsOk());
+	EBDB_CHECK(created->Close() == ResultStatus::ok);
+
+	std::vector<uint8> reopenedArena;
+	Result<Database> reopened = OpenIn(fileSystem, config, reopenedArena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	Result<TreeId> foundOrders = reopened->FindTree("orders");
+	EBDB_CHECK(foundOrders.IsOk() && *foundOrders == *orders);
+	Result<TreeId> foundUsers = reopened->FindTree("users");
+	EBDB_CHECK(foundUsers.IsOk() && *foundUsers == *users);
+	Result<TreeId> missing = reopened->FindTree("missing");
+	EBDB_CHECK(!missing.IsOk() && missing.Error() == ResultStatus::notFound);
+
+	std::vector<uint8> value(8);
+	Result<std::size_t> length = reopened->Find(*orders, Bytes("a"), value);
+	EBDB_CHECK(length.IsOk() && *length == 1 && value[0] == uint8 {'1'});
+
+	// A name is unique, and a new tree gets an id that was never used.
+	EBDB_CHECK(reopened->Begin() == ResultStatus::ok);
+	Result<TreeId> duplicate = reopened->CreateTree("orders", TreeKind::ordered);
+	EBDB_CHECK(!duplicate.IsOk() && duplicate.Error() == ResultStatus::nameNotUnique);
+	Result<TreeId> fresh = reopened->CreateTree("carts", TreeKind::ordered);
+	EBDB_CHECK(fresh.IsOk() && *fresh > *users);
+	EBDB_CHECK(reopened->Commit().IsOk());
+}
+
+
+EBDB_TEST(InsertFindUpdateAndDeleteOneRow) {
+	FaultInjectingFileSystem fileSystem(4);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("t", TreeKind::ordered));
+	EBDB_CHECK(tree != 0);
+	EBDB_CHECK(created->Commit().IsOk());
+
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(tree, Bytes("k1"), Bytes("v1")) == ResultStatus::ok);
+	const ResultStatus duplicate = created->Insert(tree, Bytes("k1"), Bytes("again"));
+	EBDB_CHECK(duplicate == ResultStatus::duplicateKey);
+
+	std::vector<uint8> value(32);
+	EBDB_CHECK(created->Update(tree, Bytes("k1"), Bytes("v2")) == ResultStatus::ok);
+	Result<std::size_t> length = created->Find(tree, Bytes("k1"), value);
+	EBDB_CHECK(length.IsOk() && *length == 2 && value[1] == uint8 {'2'});
+
+	Result<bool> removed = created->Delete(tree, Bytes("k1"));
+	EBDB_CHECK(removed.IsOk() && *removed);
+	Result<bool> removedAgain = created->Delete(tree, Bytes("k1"));
+	EBDB_CHECK(removedAgain.IsOk() && !*removedAgain);
+	Result<std::size_t> gone = created->Find(tree, Bytes("k1"), value);
+	EBDB_CHECK(!gone.IsOk() && gone.Error() == ResultStatus::notFound);
+	EBDB_CHECK(created->Commit().IsOk());
+}
+
+
+EBDB_TEST(SplitsKeepTheFirstAndLastKeysReachable) {
+	FaultInjectingFileSystem fileSystem(5);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("edges", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	// The empty key sorts first and the all-0xFF key of the maximum length sorts last; both sit at the leaf edges.
+	const std::string smallest;
+	const std::string largest(config.maximumKeyBytes, static_cast<char>(0xFF));
+	RowMap model;
+	InsertRowsCommitEach(*created, 0, 150, tree, config.maximumKeyBytes, model);
+	for (const std::string& key : {smallest, largest}) {
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes("edge")) == ResultStatus::ok);
+		EBDB_CHECK(created->Commit().IsOk());
+		model[key] = "edge";
+	}
+
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+	EBDB_CHECK(rows.IsOk() && rows->begin()->first == smallest);
+	EBDB_CHECK(rows.IsOk() && rows->rbegin()->first == largest);
+
+	std::vector<uint8> value(config.maximumInlineValueBytes);
+	Result<std::size_t> first = created->Find(tree, Bytes(smallest), value);
+	EBDB_CHECK(first.IsOk() && *first == 4);
+	Result<std::size_t> last = created->Find(tree, Bytes(largest), value);
+	EBDB_CHECK(last.IsOk() && *last == 4);
+}
+
+
+EBDB_TEST(EqualLengthKeysSplitIntoManyLeaves) {
+	FaultInjectingFileSystem fileSystem(6);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("many", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	// Inserted in descending order, so that every split happens at the left edge of a leaf.
+	RowMap model;
+	for (std::size_t index = 400; index > 0; index--) {
+		const std::string key = Padded(index * 7, config.maximumKeyBytes);
+		const std::string value = "v" + std::to_string(index);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Insert(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		EBDB_CHECK(created->Commit().IsOk());
+		model[key] = value;
+	}
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+
+	// Every key is found, and an absent key between two present ones is not.
+	std::vector<uint8> value(config.maximumInlineValueBytes);
+	for (std::size_t index = 1; index <= 400; index += 37) {
+		Result<std::size_t> length = created->Find(tree, Bytes(Padded(index * 7, config.maximumKeyBytes)), value);
+		EBDB_CHECK(length.IsOk());
+	}
+	Result<std::size_t> absent = created->Find(tree, Bytes(Padded(8, config.maximumKeyBytes)), value);
+	EBDB_CHECK(!absent.IsOk() && absent.Error() == ResultStatus::notFound);
+}
+
+
+EBDB_TEST(RangeScanCrossesLeaves) {
+	FaultInjectingFileSystem fileSystem(7);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("range", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+	RowMap model;
+	InsertRowsCommitEach(*created, 0, 300, tree, config.maximumKeyBytes, model);
+
+	// A bounded scan starting between keys: 50 (inclusive) up to 250 (exclusive).
+	const std::string start = Padded(50, config.maximumKeyBytes);
+	const std::string end = Padded(250, config.maximumKeyBytes);
+	std::vector<uint8> workspace(created->CursorWorkspaceBytes());
+	std::vector<uint8> keyBuffer(config.maximumKeyBytes);
+	std::vector<uint8> valueBuffer(config.maximumInlineValueBytes);
+	const std::vector<uint8> startBytes = Bytes(start);
+	const std::vector<uint8> endBytes = Bytes(end);
+	Result<EBDB::Cursor> cursor = created->OpenCursor(tree, startBytes, endBytes, workspace);
+	EBDB_CHECK(cursor.IsOk());
+	if (!cursor.IsOk()) {
+		return;
+	}
+	std::size_t seen = 0;
+	std::string previous;
+	while (true) {
+		Result<std::optional<EBDB::CursorRow>> row = cursor->Next(keyBuffer, valueBuffer);
+		EBDB_CHECK(row.IsOk());
+		if (!row.IsOk() || !row->has_value()) {
+			break;
+		}
+		const std::string key = EBDB::Test::Text(std::span<const uint8>(keyBuffer).first((*row)->keyLength));
+		EBDB_CHECK(key >= start && key < end);
+		EBDB_CHECK(previous.empty() || previous < key);
+		previous = key;
+		seen += 1;
+	}
+	EBDB_CHECK(seen == 200);
+
+	// Without an end key the scan runs to the last row.
+	const std::vector<uint8> tailStart = Bytes(Padded(290, config.maximumKeyBytes));
+	Result<EBDB::Cursor> tail = created->OpenCursor(tree, tailStart, std::nullopt, workspace);
+	EBDB_CHECK(tail.IsOk());
+	if (tail.IsOk()) {
+		std::size_t tailSeen = 0;
+		while (true) {
+			Result<std::optional<EBDB::CursorRow>> row = tail->Next(keyBuffer, valueBuffer);
+			EBDB_CHECK(row.IsOk());
+			if (!row.IsOk() || !row->has_value()) {
+				break;
+			}
+			tailSeen += 1;
+		}
+		EBDB_CHECK(tailSeen == 10);
+	}
+}
+
+
+EBDB_TEST(DeletingEveryRowLeavesAnEmptyTreeThatAcceptsNewRows) {
+	FaultInjectingFileSystem fileSystem(8);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("drain", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+	RowMap model;
+	InsertRowsCommitEach(*created, 0, 300, tree, config.maximumKeyBytes, model);
+
+	// Even rows first, then odd ones: the leaves thin out and merge or redistribute as they go.
+	std::vector<std::size_t> order;
+	for (std::size_t index = 0; index < 300; index += 2) {
+		order.push_back(index);
+	}
+	for (std::size_t index = 1; index < 300; index += 2) {
+		order.push_back(index);
+	}
+	std::size_t removed = 0;
+	for (const std::size_t index : order) {
+		const std::string key = Padded(index, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		Result<bool> wasPresent = created->Delete(tree, Bytes(key));
+		EBDB_CHECK(wasPresent.IsOk() && *wasPresent);
+		EBDB_CHECK(created->Commit().IsOk());
+		model.erase(key);
+		removed += 1;
+		if (removed % 60 == 0) {
+			Result<RowMap> rows = ReadAllRows(*created, tree, config);
+			EBDB_CHECK(rows.IsOk() && *rows == model);
+		}
+	}
+
+	Result<RowMap> empty = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(empty.IsOk() && empty->empty());
+	std::vector<uint8> value(config.maximumInlineValueBytes);
+	Result<std::size_t> gone = created->Find(tree, Bytes(Padded(5, config.maximumKeyBytes)), value);
+	EBDB_CHECK(!gone.IsOk() && gone.Error() == ResultStatus::notFound);
+
+	InsertRowsCommitEach(*created, 1000, 1005, tree, config.maximumKeyBytes, model);
+	Result<RowMap> again = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(again.IsOk() && *again == model && again->size() == 5);
+}
+
+
+EBDB_TEST(OldSnapshotKeepsItsRowsAfterLaterCommits) {
+	FaultInjectingFileSystem fileSystem(9);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("history", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+	RowMap model;
+	InsertRowsCommitEach(*created, 0, 100, tree, config.maximumKeyBytes, model);
+
+	Result<EBDB::Snapshot> snapshot = created->OpenSnapshot();
+	EBDB_CHECK(snapshot.IsOk());
+	if (!snapshot.IsOk()) {
+		return;
+	}
+	const RowMap before = model;
+
+	// Later commits rewrite every leaf path and remove or change half of the rows.
+	for (std::size_t index = 0; index < 100; index++) {
+		const std::string key = Padded(index, config.maximumKeyBytes);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		if (index % 2 == 1) {
+			EBDB_CHECK(created->Delete(tree, Bytes(key)).IsOk());
+			model.erase(key);
+		} else {
+			EBDB_CHECK(created->Update(tree, Bytes(key), Bytes("new")) == ResultStatus::ok);
+			model[key] = "new";
+		}
+		EBDB_CHECK(created->Commit().IsOk());
+	}
+	InsertRowsCommitEach(*created, 100, 140, tree, config.maximumKeyBytes, model);
+
+	std::vector<uint8> value(config.maximumInlineValueBytes);
+	for (const auto& [key, expected] : before) {
+		Result<std::size_t> length = snapshot->Find(tree, Bytes(key), value);
+		EBDB_CHECK(length.IsOk() && EBDB::Test::Text(std::span<const uint8>(value).first(*length)) == expected);
+	}
+	Result<std::size_t> newRow = snapshot->Find(tree, Bytes(Padded(120, config.maximumKeyBytes)), value);
+	EBDB_CHECK(!newRow.IsOk() && newRow.Error() == ResultStatus::notFound);
+	Result<RowMap> current = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(current.IsOk() && *current == model);
+}
+
+
+EBDB_TEST(FrameShortageGivesNoMemoryAndAbortKeepsCommittedRows) {
+	FaultInjectingFileSystem fileSystem(10);
+	Config config = SmallDatabaseConfig();
+	config.frameCount = 16U;
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("small", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+	RowMap model;
+	InsertRowsCommitEach(*created, 0, 20, tree, config.maximumKeyBytes, model);
+
+	// One batch that never commits: the cache runs out of room for dirty pages, which is an error and not a fault.
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	std::size_t inserted = 0;
+	ResultStatus failure = ResultStatus::ok;
+	for (std::size_t index = 100; index < 200; index++) {
+		failure = created->Insert(tree, Bytes(Padded(index, config.maximumKeyBytes)), Bytes("batch"));
+		if (failure != ResultStatus::ok) {
+			break;
+		}
+		inserted += 1;
+	}
+	EBDB_CHECK(failure == ResultStatus::outOfMemory);
+	EBDB_CHECK(inserted > 0);
+	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+
+	// The database still works after the abort.
+	InsertRowsCommitEach(*created, 300, 305, tree, config.maximumKeyBytes, model);
+	rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+}
+
+
+EBDB_TEST(RefusedArgumentsLeaveTheTreeAlone) {
+	FaultInjectingFileSystem fileSystem(11);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+
+	// Writes need a batch, and a batch takes one open at a time.
+	const ResultStatus outside = created->Insert(1U, Bytes("a"), Bytes("b"));
+	EBDB_CHECK(outside == ResultStatus::invalidArgument);
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const ResultStatus twice = created->Begin();
+	EBDB_CHECK(twice == ResultStatus::tooManyTransactions);
+
+	const TreeId tree = TreeOrZero(created->CreateTree("guarded", TreeKind::ordered));
+	EBDB_CHECK(tree != 0);
+	EBDB_CHECK(created->Commit().IsOk());
+
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const std::string longKey(config.maximumKeyBytes + 1, 'k');
+	const ResultStatus tooLongKey = created->Insert(tree, Bytes(longKey), Bytes("v"));
+	EBDB_CHECK(tooLongKey == ResultStatus::invalidArgument);
+	const std::string longValue(config.maximumInlineValueBytes + 1, 'v');
+	const ResultStatus tooLongValue = created->Insert(tree, Bytes("k"), Bytes(longValue));
+	EBDB_CHECK(tooLongValue == ResultStatus::invalidArgument);
+	Result<bool> absent = created->Delete(tree, Bytes("nothing"));
+	EBDB_CHECK(absent.IsOk() && !*absent);
+	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && rows->empty());
+
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const std::string tooLongName(65, 'n');
+	Result<TreeId> badName = created->CreateTree(tooLongName, TreeKind::ordered);
+	EBDB_CHECK(!badName.IsOk() && badName.Error() == ResultStatus::invalidArgument);
+	Result<TreeId> emptyName = created->CreateTree("", TreeKind::ordered);
+	EBDB_CHECK(!emptyName.IsOk() && emptyName.Error() == ResultStatus::invalidArgument);
+	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+}
+
+
+EBDB_TEST(BatchesCommitSeveralTreesTogetherOrNotAtAll) {
+	FaultInjectingFileSystem fileSystem(12);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId first = TreeOrZero(created->CreateTree("first", TreeKind::ordered));
+	const TreeId second = TreeOrZero(created->CreateTree("second", TreeKind::ordered));
+	EBDB_CHECK(created->Insert(first, Bytes("a"), Bytes("1")) == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(second, Bytes("b"), Bytes("2")) == ResultStatus::ok);
+	EBDB_CHECK(created->Commit().IsOk());
+
+	// An aborted batch changes both trees, and neither change survives.
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Update(first, Bytes("a"), Bytes("x")) == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(second, Bytes("c"), Bytes("3")) == ResultStatus::ok);
+	EBDB_CHECK(created->Abort() == ResultStatus::ok);
+	Result<RowMap> firstRows = ReadAllRows(*created, first, config);
+	EBDB_CHECK(firstRows.IsOk() && *firstRows == (RowMap {{"a", "1"}}));
+
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	EBDB_CHECK(created->Update(first, Bytes("a"), Bytes("x")) == ResultStatus::ok);
+	EBDB_CHECK(created->Insert(second, Bytes("c"), Bytes("3")) == ResultStatus::ok);
+	EBDB_CHECK(created->Commit().IsOk());
+	EBDB_CHECK(created->Close() == ResultStatus::ok);
+
+	std::vector<uint8> reopenedArena;
+	Result<Database> reopened = OpenIn(fileSystem, config, reopenedArena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	Result<RowMap> afterFirst = ReadAllRows(*reopened, first, config);
+	EBDB_CHECK(afterFirst.IsOk() && *afterFirst == (RowMap {{"a", "x"}}));
+	Result<RowMap> afterSecond = ReadAllRows(*reopened, second, config);
+	EBDB_CHECK(afterSecond.IsOk() && *afterSecond == (RowMap {{"b", "2"}, {"c", "3"}}));
+}
+
+
+int main(int argc, char** argv) {
+	return EBDB::Test::RunAllTests(argc, argv);
+}
