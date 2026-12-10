@@ -484,12 +484,9 @@ public:
 	}
 
 
-	// Appends the service to the table. Adding one that is already registered does nothing.
+	// Appends the service to the table. Adding one that is already registered does nothing. Only the started radio refuses:
+	// the table is memory only, so a service can be added after Deinitialization() and is served by the next start.
 	virtual ResultStatus AddService(Service& service) {
-		if(peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
-		}
-
 		if (started) {
 			return ResultStatus::busy;
 		}

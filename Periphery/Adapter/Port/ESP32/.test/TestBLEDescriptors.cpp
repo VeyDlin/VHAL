@@ -319,10 +319,41 @@ void TestConstantDescriptorIsServedFromFlash() {
 }
 
 
+// A service added after Deinitialization() is served by the next start, next to the service of the first start. AddService() does
+// not touch the radio, so only a started radio refuses it.
+void TestServiceAddedAfterDeinitializationIsServed() {
+	ResetStub();
+	InstallExitOnWait();
+	BLEAdapterESP ble;
+
+	BLEAdapter::Service first(BLEAdapter::Uuid(0x180A));
+	BLEAdapter::CharacteristicStatic<1> firstLevel(BLEAdapter::Uuid(0x2A29), { .read = true });
+	first.AddCharacteristic(firstLevel);
+	BLE_TRUE(ble.AddService(first) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::ok);
+	BLE_TRUE(ble.Deinitialization() == ResultStatus::ok);
+
+	BLEAdapter::Service second(BLEAdapter::Uuid(0x180F));
+	BLEAdapter::CharacteristicStatic<1> secondLevel(BLEAdapter::Uuid(0x2A19), { .read = true });
+	second.AddCharacteristic(secondLevel);
+	BLE_TRUE(ble.AddService(second) == ResultStatus::ok);
+	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::ok);
+
+	BLE_TRUE(bleStubCharacteristics.size() == 2);
+	if (bleStubCharacteristics.size() == 2) {
+		BLE_TRUE(ShortUuid(bleStubCharacteristics[0].uuid) == 0x2A29);
+		BLE_TRUE(ShortUuid(bleStubCharacteristics[1].uuid) == 0x2A19);
+	}
+
+	BLE_TRUE(ble.Deinitialization() == ResultStatus::ok);
+}
+
+
 }
 
 
 int main() {
+	TestServiceAddedAfterDeinitializationIsServed();
 	TestUserDescriptionIsRegisteredAndServed();
 	TestClientCharacteristicConfigurationIsRefused();
 	TestConstantCharacteristicReadsFlashBytes();
