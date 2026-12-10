@@ -685,11 +685,16 @@ public:
 		const uint32 length = static_cast<uint32>(data.size());
 		xfrsiz = xfrsiz > length ? xfrsiz - length : 0;
 		packets--;
-		tsiz = xfrsiz | (packets << SimDwc2P4Bit::TsizPktcntShift);
+		// The SETUP count (STUPCNT) of a control OUT 0 arm stays with the arm, as the board showed: this packet rewrites the transfer size and
+		// the packet count only.
+		const uint32 stupBits = tsiz & (SimDwc2P4Bit::TsizStupcntMask << SimDwc2P4Bit::TsizStupcntShift);
+		tsiz = stupBits | xfrsiz | (packets << SimDwc2P4Bit::TsizPktcntShift);
 		outToggle[endpoint] ^= 1;
 		if (packets == 0 || length < maxPacket) {
 			// Buffer DMA: an empty packet on control OUT 0 is the status phase of a control transfer, and the core marks it OTEPSPR (the port
-			// clears it). The enabled SETUP arm takes it, and its transfer size is not rewritten (the TSIZ rule above).
+			// clears it). The status packet of a control read lands on the enabled SETUP arm (STUPCNT is still set), and the core leaves that
+			// arm enabled: the board showed EPENA still set after the status packet (DOEPCTL0 0x80028000 with XFRC set).
+			const bool statusOnSetupArm = endpoint == 0 && length == 0 && DmaEnabled() && stupBits != 0;
 			if (endpoint == 0 && length == 0 && DmaEnabled()) {
 				registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Int) / 4] |= SimDwc2P4Bit::IntOtepspr;
 			}
@@ -700,7 +705,9 @@ public:
 				done.endpoint = endpoint;
 				PushRx(done);
 			}
-			control &= ~SimDwc2P4Bit::EpEpena;
+			if (!statusOnSetupArm) {
+				control &= ~SimDwc2P4Bit::EpEpena;
+			}
 			registers[(SimDwc2P4Register::OutBase + endpoint * SimDwc2P4Register::EndpointStride + SimDwc2P4Register::Int) / 4] |= SimDwc2P4Bit::IntXfrc;
 		}
 		return SimDwc2P4Handshake::Ack;
@@ -804,13 +811,17 @@ public:
 	}
 
 
-	// Buffer DMA, a SETUP packet: the core writes the eight bytes at the endpoint 0 OUT DMA address. A back-to-back packet is written at the
-	// same address (the one setup buffer), so the address does not move.
+	// Buffer DMA, a SETUP packet: the core writes the eight bytes at the endpoint 0 OUT DMA address, the current one, and advances the address
+	// by 8, so a back-to-back packet goes to the next slot (the board showed this on the P4: the DOEPDMA0 of the second SETUP was 8 past
+	// the first, and it moved when the port parked the register).
 	void WriteDmaSetup(std::span<const uint8, 8> setup) {
-		uint8* host = CheckedHost(registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Dma) / 4]);
+		uint32& dma = registers[(SimDwc2P4Register::OutBase + SimDwc2P4Register::Dma) / 4];
+		uint8* host = CheckedHost(dma);
 		if (host != nullptr) {
 			std::memcpy(host, setup.data(), setup.size());
 		}
+
+		dma += setup.size();
 	}
 
 

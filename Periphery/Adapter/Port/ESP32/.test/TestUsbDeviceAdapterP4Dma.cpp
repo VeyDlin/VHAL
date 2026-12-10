@@ -223,6 +223,7 @@ void RunEnumeration(bool highSpeed) {
 
 	// SET_ADDRESS: the port keeps answering at 0 until the status stage, which is an IN packet of no data.
 	HostSetupAndServe(adapter, setAddressSeven);
+	EXPECT(lastSetup[1] == 0x05);
 	EXPECT(adapter.SetAddress(7) == ResultStatus::ok);
 	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>(), false) == ResultStatus::ok);
 	EXPECT_EQ(DrainIn(adapter, 0, 4), 1);
@@ -291,6 +292,37 @@ void TestDmaControlOutDataStage() {
 	EXPECT_EQ(DrainIn(adapter, 0, 4), 1);
 	EXPECT_EQ(dmaErrorCount, 0);
 	EXPECT_EQ(SimDwc2P4Controller::Current().errorCount, 0);
+}
+
+
+// GET_DESCRIPTOR, its IN data, the zero-length status OUT that lands on the still-enabled SETUP arm, and then SET_ADDRESS. The board showed
+// that the status packet leaves EPENA set on the setup arm, so the next SETUP must still go to the setup area and be decoded, and
+// SET_ADDRESS must write DCFG.DAD. A port that parks the EP0 OUT address at its bounce slot decodes a stale SETUP here.
+void TestDmaStatusStageThenSetAddress() {
+	ResetCase();
+	SimDwc2P4Controller& sim = SimDwc2P4Controller::Current();
+	SimDwc2P4BufferDmaAdapter adapter;
+	BindDmaEvents(adapter);
+	Attach(adapter, false);
+
+	HostSetupAndServe(adapter, getDeviceDescriptor);
+	EXPECT_EQ(setupCount, 1);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>(deviceDescriptor), false) == ResultStatus::ok);
+	EXPECT_EQ(DrainIn(adapter, 0, 4), 1);
+	EXPECT(adapter.StartOutTransfer(0x00, std::span<uint8>()) == ResultStatus::ok);
+	EXPECT_EQ(DrainOut(adapter, 0, std::span<const uint8>(), 64), 1);
+	EXPECT_EQ(completeCount, 2);
+
+	HostSetupAndServe(adapter, setAddressSeven);
+	EXPECT_EQ(setupCount, 2);
+	EXPECT(lastSetup[1] == 0x05);
+	EXPECT(adapter.SetAddress(7) == ResultStatus::ok);
+	EXPECT_EQ((sim.Peek(SimDwc2P4Register::Dcfg) & SimDwc2P4Bit::DcfgDad) >> 4, 7);
+	EXPECT(adapter.StartInTransfer(0x80, std::span<const uint8>(), false) == ResultStatus::ok);
+	EXPECT_EQ(DrainIn(adapter, 0, 4), 1);
+	EXPECT_EQ(sim.MatchedAddress(), 7);
+	EXPECT_EQ(dmaErrorCount, 0);
+	EXPECT_EQ(sim.errorCount, 0);
 }
 
 
@@ -610,6 +642,7 @@ int main() {
 	RunCase(TestDmaEnumerationFullSpeed, "TestDmaEnumerationFullSpeed");
 	RunCase(TestDmaEnumerationHighSpeed, "TestDmaEnumerationHighSpeed");
 	RunCase(TestDmaControlOutDataStage, "TestDmaControlOutDataStage");
+	RunCase(TestDmaStatusStageThenSetAddress, "TestDmaStatusStageThenSetAddress");
 	RunCase(TestDmaBackToBackSetup, "TestDmaBackToBackSetup");
 	RunCase(TestDmaBulkInZeroCopyFullSpeed, "TestDmaBulkInZeroCopyFullSpeed");
 	RunCase(TestDmaBulkInZeroCopyHighSpeed, "TestDmaBulkInZeroCopyHighSpeed");

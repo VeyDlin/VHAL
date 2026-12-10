@@ -160,6 +160,8 @@ struct USBDwc2ESPBit {
 	static constexpr uint32 EpTypeBulk = 0x2U;
 	static constexpr uint32 EpTypeInterrupt = 0x3U;
 	static constexpr uint32 IntXfrc = 1U << 0;
+	// The setup packet received flag of the OUT endpoint (DOEPINT bit 15): ST clears it before the setup callback (stm32f4xx_hal_pcd.c:2361-2365).
+	static constexpr uint32 IntStpktrx = 1U << 15;
 	static constexpr uint32 IntEpdisd = 1U << 1;
 	static constexpr uint32 IntStup = 1U << 3;
 	static constexpr uint32 IntB2bstup = 1U << 6;
@@ -1629,7 +1631,11 @@ private:
 	void ParkDmaAddress(bool input, uint8 number) {
 		if constexpr (Family::BufferDma) {
 			StateOf(input, number).dmaSpan = false;
-			WriteReg(DmaRegisterOffset(input, number), Family::ToDmaAddress(BounceOf(input, number)));
+			// The EP0 OUT address parks at the setup area, not at its bounce slot. The SETUP arm stays enabled after a status packet, and the
+			// core writes the next SETUP at this address, so a parked slot would take that SETUP. ST never moves EP0 OUT off hpcd->Setup
+			// (stm32f4xx_hal_pcd.c:2285, USB_EP0_OutStart with the setup buffer).
+			uint8* target = (!input && number == 0) ? dma.bytes : BounceOf(input, number);
+			WriteReg(DmaRegisterOffset(input, number), Family::ToDmaAddress(target));
 		}
 	}
 
@@ -1756,11 +1762,25 @@ private:
 	// Copies the SETUP packet the core wrote to the setup area into setupBytes. The area is invalidated first. A SETUP packet is written at the
 	// start of the area, and the last of back-to-back packets is the one read (ST passes one setup buffer, psetup, to USB_EP0_OutStart,
 	// stm32f4xx_ll_usb.c:1378-1412).
-	void ReadSetupBounce() {
+	// The core advances DOEPDMA0 by 8 past each SETUP it writes, so the packet last written is at DOEPDMA0 - 8 (the board showed the second
+	// SETUP at the parked address plus 8, with DOEPDMA0 advanced by the write). The slot is taken only when it lies in the three setup slots
+	// of the area, and the area is invalidated before the read. A register outside them is refused, and nothing is read.
+	bool ReadSetupBounce() {
+		constexpr uint32 slotBytes = 8;
+		constexpr uint32 setupSlots = 3;
+		const uint32 setupArea = Family::ToDmaAddress(dma.bytes);
+		const uint32 next = ReadReg(USBDwc2ESPRegister::OutBase + USBDwc2ESPRegister::EpDma);
+		if (next < setupArea + slotBytes || next - setupArea > setupSlots * slotBytes) {
+			return false;
+		}
+
+		const uint32 slot = next - slotBytes - setupArea;
 		Family::CacheInvalidate(dma.bytes, USBDwc2ESPBounce::SetupBytes);
 		for (uint32 i = 0; i < sizeof(setupBytes.bytes); i++) {
-			setupBytes.bytes[i] = dma.bytes[i];
+			setupBytes.bytes[i] = dma.bytes[slot + i];
 		}
+
+		return true;
 	}
 
 
@@ -1959,7 +1979,12 @@ private:
 	void HandleSetup() {
 		// With DMA the setup packet is in the setup area, and the receive FIFO did not carry it (the bytes are read here, not in the FIFO path).
 		if constexpr (Family::BufferDma) {
-			ReadSetupBounce();
+			if (!ReadSetupBounce()) {
+				// The DMA address is outside the setup slots, so no packet is read. The error is reported and the SETUP arm is set up again.
+				CallError(Error::Unknown);
+				ArmSetupReception();
+				return;
+			}
 		}
 
 		const uint32 inInterrupt = ReadReg(USBDwc2ESPRegister::InBase + USBDwc2ESPRegister::EpInt);
@@ -2005,6 +2030,10 @@ private:
 		if (addressPending) {
 			WriteReg(USBDwc2ESPRegister::Dcfg, (ReadReg(USBDwc2ESPRegister::Dcfg) & ~USBDwc2ESPBit::DcfgDadMask) | (static_cast<uint32>(committedAddress) << USBDwc2ESPBit::DcfgDadShift));
 			addressPending = false;
+		}
+
+		if constexpr (Family::BufferDma) {
+			WriteReg(USBDwc2ESPRegister::OutBase + USBDwc2ESPRegister::EpInt, USBDwc2ESPBit::IntStpktrx);
 		}
 
 		// With DMA the setup handler runs first, as in ST's PCD_EP_OutSetupPacket_int (stm32f4xx_hal_pcd.c:2361-2375): it may arm an OUT data
