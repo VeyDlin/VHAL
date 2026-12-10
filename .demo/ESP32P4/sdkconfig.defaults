@@ -7,3 +7,7 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # The board has no USB-UART bridge. The console and flashing are on the FS Type-C connector, which is the chip's USB Serial/JTAG.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# The PSRAM is mapped into the address space through the cache, so a raw transfer can use a buffer in it. The P4 defaults keep its mode and speed.
+CONFIG_SPIRAM=y
+# malloc stays in internal memory: only an explicit MALLOC_CAP_SPIRAM request takes the PSRAM, so the stacks and the USB buffers stay internal.
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
