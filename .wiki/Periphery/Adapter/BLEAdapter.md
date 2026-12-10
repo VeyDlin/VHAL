@@ -388,6 +388,10 @@ The adapter does not restart advertising after a disconnect. The application cal
 
 Context rules: the callbacks run in the context of the BLE host task, not the caller's. Do not block in them. The value of a characteristic is not locked, so the application must not call `SetValue()` or `Set()` while a remote write to the same characteristic can be in progress, unless it synchronises the two itself.
 
+## Helpers
+
+The helpers over this contract are in `Common/Protocols/BLE/`: a typed characteristic, the user description and presentation format descriptors, an advertising data builder, iBeacon and Eddystone frames, the Device Information and Battery services, and a byte stream on the UART service. They are headers, so an application pays only for the ones it includes. See [BLE helpers](../../Common/Protocols/BLE/README).
+
 ## ESP32 Port
 
 `ABLE` is `BLEAdapterESP` (`Periphery/Adapter/Port/ESP32/Common/BLEAdapterESP.h`), built on the NimBLE host over the ESP32 Bluetooth controller. The radio is one, so the application holds one instance. Enabled by `#define VHAL_ESP32_BLE`.
