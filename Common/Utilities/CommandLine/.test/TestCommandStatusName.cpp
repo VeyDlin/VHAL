@@ -34,8 +34,8 @@ std::string FailedLine(ResultStatus status) {
 
 
 void CheckLastStatusName() {
-	CommandExpect(FailedLine(lastResultStatus) == "fail: singular\r\n");
-	CommandExpect(CommandStatusName(lastResultStatus) == "singular");
+	CommandExpect(FailedLine(lastResultStatus) == "fail: unsupportedQuery\r\n");
+	CommandExpect(CommandStatusName(lastResultStatus) == "unsupportedQuery");
 }
 
 

@@ -169,7 +169,15 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(lastResul
 	"clockSyncError",
 	"low",
 	"high",
-	"singular"
+	"singular",
+	"txnTooLarge",
+	"duplicateKey",
+	"tooManyTransactions",
+	"invalidKey",
+	"preempted",
+	"conflict",
+	"schemaMismatch",
+	"unsupportedQuery"
 }};
 
 
