@@ -12,6 +12,7 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/IRandomAccessMemory.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/BumpAllocator.h"
   "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/Record.h"
+  "${VHAL_ROOT}/Common/Drivers/Memory/RandomAccess/MappedMemory.h"
   INCLUDES
     "${VHAL_ROOT}/Common"
   OPTIONS
