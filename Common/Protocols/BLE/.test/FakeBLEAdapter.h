@@ -41,6 +41,12 @@ public:
 	}
 
 
+	// Raises an event the way a port does, so a test can check onEvent and the listener list.
+	void Raise(Event event, ConnectionHandle connection) {
+		RaiseEvent(event, connection);
+	}
+
+
 	// The service with the UUID, or nullptr when no service of the table has it.
 	Service *FindService(const Uuid& uuid) {
 		for (Service *service = services; service != nullptr; service = service->next) {

@@ -15,7 +15,17 @@
 #define BLE_HS_EMSGSIZE 4
 #define BLE_HS_ENOMEM 6
 #define BLE_HS_ENOTCONN 7
+#define BLE_HS_EAPP 9
+#define BLE_HS_ETIMEOUT 13
+#define BLE_HS_EDONE 14
 #define BLE_HS_EBUSY 15
+
+// A connection without a handle, as the connect event carries it when the attempt failed.
+#define BLE_HS_CONN_HANDLE_NONE 0xFFFF
+
+// An ATT error code is reported as the host error base plus the code.
+#define BLE_HS_ERR_ATT_BASE 0x100
+#define BLE_HS_ATT_ERR(x) ((x) ? BLE_HS_ERR_ATT_BASE + (x) : 0)
 
 
 typedef void ble_hs_reset_fn(int reason);

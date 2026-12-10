@@ -29,6 +29,12 @@
 
 #define BLE_GATT_SVC_TYPE_PRIMARY 1
 
+#define BLE_GATT_CHR_PROP_READ 0x02
+#define BLE_GATT_CHR_PROP_WRITE_NO_RSP 0x04
+#define BLE_GATT_CHR_PROP_WRITE 0x08
+#define BLE_GATT_CHR_PROP_NOTIFY 0x10
+#define BLE_GATT_CHR_PROP_INDICATE 0x20
+
 
 struct ble_gatt_svc_def;
 struct ble_gatt_chr_def;
@@ -46,6 +52,67 @@ struct ble_gatt_access_ctxt {
 
 
 typedef int ble_gatt_access_fn(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg);
+
+
+// The GATT client records of the NimBLE client calls, with the same fields as ble_gatt.h.
+struct ble_gatt_error {
+	uint16_t status;
+	uint16_t att_handle;
+};
+
+
+struct ble_gatt_svc {
+	uint16_t start_handle;
+	uint16_t end_handle;
+	ble_uuid_any_t uuid;
+};
+
+
+struct ble_gatt_attr {
+	uint16_t handle;
+	uint16_t offset;
+	struct os_mbuf *om;
+};
+
+
+struct ble_gatt_chr {
+	uint16_t def_handle;
+	uint16_t val_handle;
+	uint8_t properties;
+	ble_uuid_any_t uuid;
+};
+
+
+struct ble_gatt_dsc {
+	uint16_t handle;
+	ble_uuid_any_t uuid;
+};
+
+
+typedef int ble_gatt_disc_svc_fn(uint16_t conn_handle, const struct ble_gatt_error *error, const struct ble_gatt_svc *service, void *arg);
+typedef int ble_gatt_chr_fn(uint16_t conn_handle, const struct ble_gatt_error *error, const struct ble_gatt_chr *chr, void *arg);
+typedef int ble_gatt_dsc_fn(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg);
+typedef int ble_gatt_attr_fn(uint16_t conn_handle, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg);
+
+
+// The last GATT client procedure that the adapter started: its name, connection, the handle or range it names, the UUID of a
+// service search, the value of a write, and the callback with its argument. A test plays the peer by calling the callback.
+struct BleStubProcedure {
+	const char *name = nullptr;
+	uint16_t connection = 0;
+	uint16_t startHandle = 0;
+	uint16_t endHandle = 0;
+	ble_uuid_any_t uuid = {};
+	std::vector<uint8_t> value;
+	ble_gatt_disc_svc_fn *discoverServiceCallback = nullptr;
+	ble_gatt_chr_fn *discoverCharacteristicCallback = nullptr;
+	ble_gatt_dsc_fn *discoverDescriptorCallback = nullptr;
+	ble_gatt_attr_fn *attributeCallback = nullptr;
+	void *callbackArgument = nullptr;
+};
+
+
+inline BleStubProcedure bleStubProcedure;
 
 
 struct ble_gatt_svc_def {
@@ -155,4 +222,93 @@ inline int ble_gatts_indicate_custom(uint16_t conn_handle, uint16_t chr_val_hand
 	EspStubLog("ble_gatts_indicate_custom");
 	delete om;
 	return 0;
+}
+
+
+// The GATT client calls. Each one records the procedure in bleStubProcedure and logs its name. A failure named in espStubFailCall
+// returns ENOMEM, as the stack does when it cannot start the procedure. The write calls copy the value, as the flat calls do.
+inline int ble_gattc_disc_all_svcs(uint16_t conn_handle, ble_gatt_disc_svc_fn *cb, void *cb_arg) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_disc_all_svcs";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.discoverServiceCallback = cb;
+	bleStubProcedure.callbackArgument = cb_arg;
+	EspStubLog("ble_gattc_disc_all_svcs");
+	return EspStubFails("ble_gattc_disc_all_svcs") ? BLE_HS_ENOMEM : 0;
+}
+
+
+inline int ble_gattc_disc_svc_by_uuid(uint16_t conn_handle, const ble_uuid_t *uuid, ble_gatt_disc_svc_fn *cb, void *cb_arg) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_disc_svc_by_uuid";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.uuid = *reinterpret_cast<const ble_uuid_any_t *>(uuid);
+	bleStubProcedure.discoverServiceCallback = cb;
+	bleStubProcedure.callbackArgument = cb_arg;
+	EspStubLog("ble_gattc_disc_svc_by_uuid");
+	return EspStubFails("ble_gattc_disc_svc_by_uuid") ? BLE_HS_ENOMEM : 0;
+}
+
+
+inline int ble_gattc_disc_all_chrs(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle, ble_gatt_chr_fn *cb, void *cb_arg) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_disc_all_chrs";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.startHandle = start_handle;
+	bleStubProcedure.endHandle = end_handle;
+	bleStubProcedure.discoverCharacteristicCallback = cb;
+	bleStubProcedure.callbackArgument = cb_arg;
+	EspStubLog("ble_gattc_disc_all_chrs");
+	return EspStubFails("ble_gattc_disc_all_chrs") ? BLE_HS_ENOMEM : 0;
+}
+
+
+inline int ble_gattc_disc_all_dscs(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle, ble_gatt_dsc_fn *cb, void *cb_arg) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_disc_all_dscs";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.startHandle = start_handle;
+	bleStubProcedure.endHandle = end_handle;
+	bleStubProcedure.discoverDescriptorCallback = cb;
+	bleStubProcedure.callbackArgument = cb_arg;
+	EspStubLog("ble_gattc_disc_all_dscs");
+	return EspStubFails("ble_gattc_disc_all_dscs") ? BLE_HS_ENOMEM : 0;
+}
+
+
+inline int ble_gattc_read(uint16_t conn_handle, uint16_t attr_handle, ble_gatt_attr_fn *cb, void *cb_arg) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_read";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.startHandle = attr_handle;
+	bleStubProcedure.attributeCallback = cb;
+	bleStubProcedure.callbackArgument = cb_arg;
+	EspStubLog("ble_gattc_read");
+	return EspStubFails("ble_gattc_read") ? BLE_HS_ENOMEM : 0;
+}
+
+
+inline int ble_gattc_write_flat(uint16_t conn_handle, uint16_t attr_handle, const void *data, uint16_t data_len, ble_gatt_attr_fn *cb, void *cb_arg) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_write_flat";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.startHandle = attr_handle;
+	const uint8_t *bytes = static_cast<const uint8_t *>(data);
+	bleStubProcedure.value.assign(bytes, bytes + data_len);
+	bleStubProcedure.attributeCallback = cb;
+	bleStubProcedure.callbackArgument = cb_arg;
+	EspStubLog("ble_gattc_write_flat");
+	return EspStubFails("ble_gattc_write_flat") ? BLE_HS_ENOMEM : 0;
+}
+
+
+inline int ble_gattc_write_no_rsp_flat(uint16_t conn_handle, uint16_t attr_handle, const void *data, uint16_t data_len) {
+	bleStubProcedure = BleStubProcedure();
+	bleStubProcedure.name = "ble_gattc_write_no_rsp_flat";
+	bleStubProcedure.connection = conn_handle;
+	bleStubProcedure.startHandle = attr_handle;
+	const uint8_t *bytes = static_cast<const uint8_t *>(data);
+	bleStubProcedure.value.assign(bytes, bytes + data_len);
+	EspStubLog("ble_gattc_write_no_rsp_flat");
+	return EspStubFails("ble_gattc_write_no_rsp_flat") ? BLE_HS_ENOMEM : 0;
 }
