@@ -1,102 +1,11 @@
 #pragma once
 #include <Protocols/USB/Class/HID/HidFunction.h>
+#include <Protocols/USB/Class/HID/USBHidKeyState.h>
+#include <Protocols/USB/Class/HID/USBHidKeystroke.h>
 #include <Utilities/Callback/Delegate.h>
 #include <array>
 #include <cstddef>
 #include <span>
-
-
-// A key of the US layout: its key code (HID Usage Tables, Keyboard page) and whether Shift has to be held for it.
-struct USBHidKeyStroke {
-	uint8 keyCode = 0;
-	bool shift = false;
-};
-
-
-// Characters that are not a letter or a digit, with their key code and Shift state. Letters and digits are computed.
-struct USBHidAsciiEntry {
-	char character;
-	uint8 keyCode;
-	bool shift;
-};
-
-
-inline constexpr USBHidAsciiEntry USBHidAsciiTable[] = {
-	{ '\n', 0x28, false },
-	{ '\t', 0x2B, false },
-	{ ' ', 0x2C, false },
-	{ '-', 0x2D, false },
-	{ '=', 0x2E, false },
-	{ '[', 0x2F, false },
-	{ ']', 0x30, false },
-	{ '\\', 0x31, false },
-	{ ';', 0x33, false },
-	{ '\'', 0x34, false },
-	{ '`', 0x35, false },
-	{ ',', 0x36, false },
-	{ '.', 0x37, false },
-	{ '/', 0x38, false },
-	{ '!', 0x1E, true },
-	{ '@', 0x1F, true },
-	{ '#', 0x20, true },
-	{ '$', 0x21, true },
-	{ '%', 0x22, true },
-	{ '^', 0x23, true },
-	{ '&', 0x24, true },
-	{ '*', 0x25, true },
-	{ '(', 0x26, true },
-	{ ')', 0x27, true },
-	{ '_', 0x2D, true },
-	{ '+', 0x2E, true },
-	{ '{', 0x2F, true },
-	{ '}', 0x30, true },
-	{ '|', 0x31, true },
-	{ ':', 0x33, true },
-	{ '"', 0x34, true },
-	{ '~', 0x35, true },
-	{ '<', 0x36, true },
-	{ '>', 0x37, true },
-	{ '?', 0x38, true },
-};
-
-
-// The key that types a character on the US layout. Returns false for a character with no key here (any byte outside printable ASCII
-// and Tab and Enter), and then stroke is not changed.
-constexpr bool USBHidAsciiToKey(char character, USBHidKeyStroke& stroke) {
-	if (character >= 'a' && character <= 'z') {
-		stroke.keyCode = static_cast<uint8>(0x04 + (character - 'a'));
-		stroke.shift = false;
-		return true;
-	}
-
-	if (character >= 'A' && character <= 'Z') {
-		stroke.keyCode = static_cast<uint8>(0x04 + (character - 'A'));
-		stroke.shift = true;
-		return true;
-	}
-
-	if (character >= '1' && character <= '9') {
-		stroke.keyCode = static_cast<uint8>(0x1E + (character - '1'));
-		stroke.shift = false;
-		return true;
-	}
-
-	if (character == '0') {
-		stroke.keyCode = 0x27;
-		stroke.shift = false;
-		return true;
-	}
-
-	for (const USBHidAsciiEntry& entry : USBHidAsciiTable) {
-		if (entry.character == character) {
-			stroke.keyCode = entry.keyCode;
-			stroke.shift = entry.shift;
-			return true;
-		}
-	}
-
-	return false;
-}
 
 
 // Keyboard on a boot keyboard interface (USBHidReportBuilder::BootKeyboard()). It keeps the modifiers and the held keys and sends a
@@ -132,26 +41,13 @@ public:
 
 
 private:
-	static constexpr std::size_t BootReportLength = 8;
+	using Keys = USBHidKeyState<MaxHeldKeys>;
+
 	static constexpr uint8 LedMask = 0x1F;
-	// The keyboard page's key usages: 0x04 (a) up to 0xDD. 0x01 to 0x03 are the error codes of the report and 0xDE and 0xDF are
-	// reserved, so the range is not the whole byte; the modifiers are the usages above it, and they go through the modifier byte.
-	static constexpr uint8 FirstKeyCode = 0x04;
-	static constexpr uint8 LastKeyCode = 0xDD;
-
-
-	// The state a change starts from, so a change that the queue refuses can be undone.
-	struct KeyState {
-		uint8 modifiers = 0;
-		std::array<uint8, MaxHeldKeys> held{};
-		std::size_t heldCount = 0;
-	};
 
 
 	HidFunction<QueueDepth>& hid;
-	uint8 modifiers = 0;
-	std::array<uint8, MaxHeldKeys> held{};
-	std::size_t heldCount = 0;
+	Keys keys;
 	uint8 leds = 0;
 	LedDelegate ledDelegate;
 
@@ -165,79 +61,79 @@ public:
 
 	// Presses a key or a modifier and sends the report. Pressing a key that is held is a no-op.
 	ResultStatus Press(uint8 keyCode) {
-		if (IsModifierKey(keyCode)) {
-			uint8 bit = ModifierBit(keyCode);
-			if ((modifiers & bit) != 0) {
+		if (Keys::IsModifierKey(keyCode)) {
+			uint8 bit = Keys::ModifierBit(keyCode);
+			if ((keys.Modifiers() & bit) != 0) {
 				return ResultStatus::ok;
 			}
 
-			KeyState previous = Save();
-			modifiers = static_cast<uint8>(modifiers | bit);
+			typename Keys::Snapshot previous = keys.Save();
+			keys.SetModifiers(static_cast<uint8>(keys.Modifiers() | bit));
 			return Commit(previous);
 		}
 
-		if (!IsKeyCode(keyCode)) {
+		if (!Keys::IsKeyCode(keyCode)) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (IsHeld(keyCode)) {
+		if (keys.IsHeld(keyCode)) {
 			return ResultStatus::ok;
 		}
 
-		if (heldCount == MaxHeldKeys) {
+		if (keys.IsFull()) {
 			return ResultStatus::outOfMemory;
 		}
 
-		KeyState previous = Save();
-		AddHeld(keyCode);
+		typename Keys::Snapshot previous = keys.Save();
+		keys.AddHeld(keyCode);
 		return Commit(previous);
 	}
 
 
 	// Releases a key or a modifier and sends the report. Releasing a key that is not held is a no-op.
 	ResultStatus Release(uint8 keyCode) {
-		if (IsModifierKey(keyCode)) {
-			uint8 bit = ModifierBit(keyCode);
-			if ((modifiers & bit) == 0) {
+		if (Keys::IsModifierKey(keyCode)) {
+			uint8 bit = Keys::ModifierBit(keyCode);
+			if ((keys.Modifiers() & bit) == 0) {
 				return ResultStatus::ok;
 			}
 
-			KeyState previous = Save();
-			modifiers = static_cast<uint8>(modifiers & ~bit);
+			typename Keys::Snapshot previous = keys.Save();
+			keys.SetModifiers(static_cast<uint8>(keys.Modifiers() & ~bit));
 			return Commit(previous);
 		}
 
-		if (!IsHeld(keyCode)) {
+		if (!keys.IsHeld(keyCode)) {
 			return ResultStatus::ok;
 		}
 
-		KeyState previous = Save();
-		RemoveHeld(keyCode);
+		typename Keys::Snapshot previous = keys.Save();
+		keys.RemoveHeld(keyCode);
 		return Commit(previous);
 	}
 
 
 	// Releases every key and every modifier with one report.
 	ResultStatus ReleaseAll() {
-		if (modifiers == 0 && heldCount == 0) {
+		if (keys.Modifiers() == 0 && keys.HeldCount() == 0) {
 			return ResultStatus::ok;
 		}
 
-		KeyState previous = Save();
-		modifiers = 0;
-		heldCount = 0;
+		typename Keys::Snapshot previous = keys.Save();
+		keys.SetModifiers(0);
+		keys.ClearHeld();
 		return Commit(previous);
 	}
 
 
 	// Sets the modifier byte (LeftControl, LeftShift, ... as the bits of the report) and sends the report.
 	ResultStatus SetModifiers(uint8 mask) {
-		if (mask == modifiers) {
+		if (mask == keys.Modifiers()) {
 			return ResultStatus::ok;
 		}
 
-		KeyState previous = Save();
-		modifiers = mask;
+		typename Keys::Snapshot previous = keys.Save();
+		keys.SetModifiers(mask);
 		return Commit(previous);
 	}
 
@@ -246,7 +142,7 @@ public:
 	// the keyboard holds plus tapModifiers; the release report carries the modifiers the keyboard had before. A key that is held already
 	// is refused.
 	ResultStatus Tap(uint8 keyCode, uint8 tapModifiers) {
-		return TapWith(keyCode, static_cast<uint8>(modifiers | tapModifiers));
+		return TapWith(keyCode, static_cast<uint8>(keys.Modifiers() | tapModifiers));
 	}
 
 
@@ -280,7 +176,7 @@ public:
 
 
 	uint8 Modifiers() const {
-		return modifiers;
+		return keys.Modifiers();
 	}
 
 
@@ -297,24 +193,13 @@ public:
 
 
 private:
-	static bool IsModifierKey(uint8 keyCode) {
-		return keyCode >= ModifierFirstKey && keyCode <= ModifierLastKey;
-	}
-
-
-	// A key of the report's key array: a usage of the keyboard page. The error codes below 0x04 and the modifiers above the page are refused.
-	static bool IsKeyCode(uint8 keyCode) {
-		return keyCode >= FirstKeyCode && keyCode <= LastKeyCode;
-	}
-
-
 	// The press report carries pressModifiers, and the release report carries the modifiers the keyboard had before the tap.
 	ResultStatus TapWith(uint8 keyCode, uint8 pressModifiers) {
-		if (!IsKeyCode(keyCode) || IsHeld(keyCode)) {
+		if (!Keys::IsKeyCode(keyCode) || keys.IsHeld(keyCode)) {
 			return ResultStatus::invalidParameter;
 		}
 
-		if (heldCount == MaxHeldKeys) {
+		if (keys.IsFull()) {
 			return ResultStatus::outOfMemory;
 		}
 
@@ -322,80 +207,26 @@ private:
 			return ResultStatus::busy;
 		}
 
-		KeyState previous = Save();
-		modifiers = pressModifiers;
-		AddHeld(keyCode);
+		typename Keys::Snapshot previous = keys.Save();
+		keys.SetModifiers(pressModifiers);
+		keys.AddHeld(keyCode);
 		ResultStatus status = Send();
 		if (status != ResultStatus::ok) {
-			Restore(previous);
+			keys.Restore(previous);
 			return status;
 		}
 
-		modifiers = previous.modifiers;
-		RemoveHeld(keyCode);
+		keys.SetModifiers(previous.modifiers);
+		keys.RemoveHeld(keyCode);
 		return Send();
 	}
 
 
-	static uint8 ModifierBit(uint8 keyCode) {
-		return static_cast<uint8>(1u << (keyCode - ModifierFirstKey));
-	}
-
-
-	bool IsHeld(uint8 keyCode) const {
-		for (std::size_t index = 0; index < heldCount; index++) {
-			if (held[index] == keyCode) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-
-	// The caller checked that there is room.
-	void AddHeld(uint8 keyCode) {
-		held[heldCount] = keyCode;
-		heldCount++;
-	}
-
-
-	// Removes the key and keeps the order of the others, so the report's key slots keep the order of the presses.
-	void RemoveHeld(uint8 keyCode) {
-		for (std::size_t index = 0; index < heldCount; index++) {
-			if (held[index] == keyCode) {
-				for (std::size_t move = index; move + 1 < heldCount; move++) {
-					held[move] = held[move + 1];
-				}
-
-				heldCount--;
-				return;
-			}
-		}
-	}
-
-
-	KeyState Save() const {
-		KeyState state;
-		state.modifiers = modifiers;
-		state.held = held;
-		state.heldCount = heldCount;
-		return state;
-	}
-
-
-	void Restore(const KeyState& state) {
-		modifiers = state.modifiers;
-		held = state.held;
-		heldCount = state.heldCount;
-	}
-
-
 	// Sends the current state. A refused report restores the state the change started from.
-	ResultStatus Commit(const KeyState& previous) {
+	ResultStatus Commit(const typename Keys::Snapshot& previous) {
 		ResultStatus status = Send();
 		if (status != ResultStatus::ok) {
-			Restore(previous);
+			keys.Restore(previous);
 		}
 
 		return status;
@@ -403,18 +234,7 @@ private:
 
 
 	ResultStatus Send() {
-		std::array<uint8, BootReportLength> report{};
-		report[0] = modifiers;
-		if (heldCount > KeySlots) {
-			for (std::size_t index = 0; index < KeySlots; index++) {
-				report[2 + index] = ErrorRollOver;
-			}
-		} else {
-			for (std::size_t index = 0; index < heldCount; index++) {
-				report[2 + index] = held[index];
-			}
-		}
-
+		std::array<uint8, Keys::BootReportLength> report = keys.Report();
 		return hid.SendReport(report);
 	}
 

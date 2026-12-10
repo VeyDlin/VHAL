@@ -17,9 +17,10 @@ Header folder: `Common/Protocols/BLE/`. Tests: `Common/Protocols/BLE/.test/`, wi
 | `IBeacon` | `IBeacon.h` | The iBeacon frame, built with the builder |
 | `EddystoneFrame` | `EddystoneFrame.h` | The Eddystone UID, URL and TLM frames on service 0xFEAA, built with the builder |
 | `ConstantTextCharacteristic` | `ConstantTextCharacteristic.h` | A read-only characteristic whose value is a text in flash |
-| `DeviceInformationService` | `DeviceInformationService.h` | The Device Information Service (0x180A) with six optional strings |
+| `DeviceInformationService` | `DeviceInformationService.h` | The Device Information Service (0x180A) with six optional strings and an optional PnP ID |
 | `BatteryService` | `BatteryService.h` | The Battery Service (0x180F) with a level that clamps to 0 to 100 and notifies on a change |
 | `ByteStreamService<ReceiveCapacity, MaxValueSize>` | `ByteStreamService.h` | A byte stream on the de facto UART service (6E400001), with a receive ring and chunked writes |
+| `HidService<Keyboard, Mouse, ConsumerControl>`, `BleKeyboard`, `BleMouse`, `BleConsumerControl` | `HID/` | HID over GATT (0x1812): the report map from `USBHidReportBuilder`, the reports with their IDs, and the three devices. See [HID](HID) |
 
 ## Typed Characteristic
 
