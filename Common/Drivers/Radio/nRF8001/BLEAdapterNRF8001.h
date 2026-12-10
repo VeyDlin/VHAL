@@ -69,9 +69,6 @@ private:
 	uint8 dataCreditTotal = 0;
 	uint8 dataCredit = 0;
 
-	// Write pipes whose write response could not be queued, one bit per pipe number. Process() sends them.
-	uint64 acknowledgePendingPipes = 0;
-
 	// The last event of the started chip and the last command response, for the waits.
 	bool startedEventSeen = false;
 	uint8 startedMode = 0;
@@ -348,8 +345,6 @@ public:
 		if (!started) {
 			return;
 		}
-
-		SendPendingAcknowledgements();
 
 		AciFrame event;
 		for (uint8 count = 0; count < eventsPerProcess && transport.Poll(event); count++) {
@@ -629,8 +624,6 @@ private:
 		for (uint8 index = 0; index < AciProtocol::pipeStatusBitmapSize; index++) {
 			pipeBitmap[index] = 0;
 		}
-
-		acknowledgePendingPipes = 0;
 	}
 
 
@@ -670,33 +663,14 @@ private:
 	}
 
 
-	// Queues the write response of a write pipe. The acknowledgement spends no data credit, as in the old driver. A full queue
-	// keeps the pipe for Process().
+	// Queues the write response of a write pipe. The acknowledgement spends no data credit, as in the old driver. The queue has
+	// room: the write arrives as an event, and AciTransport::Poll() takes one queued command out before it gives an event.
 	void AcknowledgeWrite(uint8 pipe) {
 		AciFrame command;
 		command.bytes[0] = AciProtocol::lengthAck;
 		command.bytes[1] = AciProtocol::cmdSendDataAck;
 		command.bytes[2] = pipe;
-		if (transport.Enqueue(command) != ResultStatus::ok) {
-			acknowledgePendingPipes |= uint64(1) << pipe;
-		}
-	}
-
-
-	// Queues the write responses that found the queue full, lowest pipe first, until the queue is full again.
-	void SendPendingAcknowledgements() {
-		for (uint8 pipe = 1; pipe < 64 && acknowledgePendingPipes != 0; pipe++) {
-			uint64 bit = uint64(1) << pipe;
-			if ((acknowledgePendingPipes & bit) == 0) {
-				continue;
-			}
-
-			acknowledgePendingPipes &= ~bit;
-			AcknowledgeWrite(pipe);
-			if ((acknowledgePendingPipes & bit) != 0) {
-				return;
-			}
-		}
+		(void)transport.Enqueue(command);
 	}
 
 
