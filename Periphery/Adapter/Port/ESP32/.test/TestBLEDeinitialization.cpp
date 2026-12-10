@@ -372,6 +372,7 @@ void TestFailedGattRegistrationRollsBack() {
 	BLE_TRUE(ble.SetParameters(BLEAdapter::Parameters()) == ResultStatus::outOfMemory);
 	BLE_TRUE(CallsAre({
 		"nimble_port_init",
+		"ble_store_config_init",
 		"ble_svc_gap_init",
 		"ble_svc_gatt_init",
 		"ble_gatts_count_cfg",

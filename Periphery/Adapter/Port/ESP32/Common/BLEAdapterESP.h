@@ -536,10 +536,19 @@ private:
 		ble_hs_cfg.sm_mitm = parameters.mitm;
 		ble_hs_cfg.sm_sc = parameters.secureConnections;
 
-		if (parameters.bonding) {
-			ble_hs_cfg.sm_our_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC;
-			ble_hs_cfg.sm_their_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC;
-		}
+		// With bonding, both sides give their encryption and identity keys, as ESP-IDF's HID device example does
+		// (esp_hid_device/main/esp_hid_gap.c:800-801). The identity key lets a peer with a private address be recognised when it
+		// reconnects. The values are assigned, so a restart without bonding does not keep the last run's keys.
+		const uint8_t keyDistribution = parameters.bonding
+			? static_cast<uint8_t>(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID)
+			: static_cast<uint8_t>(0);
+		ble_hs_cfg.sm_our_key_dist = keyDistribution;
+		ble_hs_cfg.sm_their_key_dist = keyDistribution;
+
+		// The pairing checks the store's room for a new bond first (ble_sm_chk_store_overflow() in ble_sm.c), and with no store the
+		// read fails (ble_store_read() in ble_store.c), so every pairing was refused with "unspecified reason". The bleprph example
+		// installs the store at this point too (bleprph/main/main.c:614).
+		ble_store_config_init();
 
 		ble_svc_gap_init();
 		ble_svc_gatt_init();

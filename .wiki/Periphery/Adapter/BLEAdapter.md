@@ -416,7 +416,7 @@ The copy constructor and copy assignment are deleted. The destructor calls `Dein
 2. If the radio is already started, `busy` is returned.
 3. The GATT table is built from the registered services. This only touches memory, so a table that is too large is refused before the radio is initialized.
 4. `nvs_flash_init()` and `nimble_port_init()` run. The NVS result is not checked.
-5. The host is configured: reset and sync callbacks, IO capability, bonding, MITM protection and Secure Connections. With `bonding`, the encryption keys are distributed in both directions.
+5. The host is configured: reset and sync callbacks, IO capability, bonding, MITM protection and Secure Connections. The bond store is installed with `ble_store_config_init()`, so pairing is accepted. With `bonding`, the encryption and identity keys are distributed in both directions.
 6. The GATT services are registered. The device name is set, unless it is `nullptr`, and then the appearance is set.
 7. The NimBLE host task starts. The call waits up to 5000 ms for the host to sync with the controller, and returns `timeout` if it does not.
 8. The own address type is chosen with `ble_hs_id_infer_auto()`. Advertising, scanning and `GetAddress()` use it.
@@ -574,7 +574,8 @@ Every subscribed peer is tried, even after a failure. The status returned is the
 - Passkey: only the display action is handled. The port generates a random number below 1000000, injects it into the pairing, and reports it through `onPasskeyDisplay`. Numeric comparison, keyboard entry and out-of-band data are not handled, so a pairing that needs them waits until the stack times out.
 - A peer that pairs again replaces its old bond. This is the NimBLE example policy. It gives up the protection of the old bond, so that a peer which lost its keys can reconnect.
 - Only one scan runs at a time. `StartScan()` returns `busy` while one runs. The scan callback is cleared when the scan completes.
-- NVS is initialized to speed up radio calibration at boot. It is never erased. Saving the bonds is the application's job.
+- NVS is initialized to speed up radio calibration at boot. It is never erased.
+- Bonds: the port installs NimBLE's bond store (`ble_store_config_init()`), so pairing works. The bonds live in RAM and are lost at reset, unless the application's sdkconfig sets `CONFIG_BT_NIMBLE_NVS_PERSIST=y`. Then NimBLE keeps the bonds in NVS, and restores them when the store is installed at start. The port does not set this option.
 
 ### Limitations
 
