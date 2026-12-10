@@ -58,6 +58,9 @@ private:
 	bool bondSaveRequested = false;
 	bool saveBondPending = false;
 
+	// Called on each falling edge of the ready line when it is set (SetReadyInterrupt); empty leaves the line a plain input.
+	Callback::Function<void()> readyInterruptHandler;
+
 	bool connected = false;
 	bool advertising = false;
 
@@ -102,6 +105,17 @@ public:
 	ResultStatus SetParameters(Parameters val) override {
 		chipAdvertisingUuid = BLEAdapter::Uuid();
 		return BLEAdapter::SetParameters(val);
+	}
+
+
+	// Sets the handler that the ready line (RDYN) calls on each falling edge, which comes when the chip has an event or is ready
+	// for a command. Call it before SetParameters(): the line is set up when the chip starts, and a restart of the chip keeps the
+	// handler. A null handler keeps the line a plain input that Process() polls, as before. The handler runs in the interrupt of
+	// the pin, so it must only wake a task, and that task calls Process(). The board's interruptPeripheryInitialization enables
+	// the vector, and the vector calls the pin's IrqHandler(). Process() calls the handler again while the line is still low at
+	// its end, because an event that is already there has no edge.
+	void SetReadyInterrupt(Callback::Function<void()> handler) {
+		readyInterruptHandler = handler;
 	}
 
 
@@ -355,6 +369,12 @@ public:
 			saveBondPending = false;
 			SaveBond();
 		}
+
+		// An edge comes only when RDYN falls. A line that is still low after eventsPerProcess events has no edge left to come,
+		// so the handler is called here to wake the task for the rest.
+		if (readyInterruptHandler != nullptr && transport.IsReadyAsserted()) {
+			readyInterruptHandler();
+		}
 	}
 
 
@@ -383,7 +403,9 @@ protected:
 			return status;
 		}
 
-		status = transport.Configure();
+		status = transport.Configure(readyInterruptHandler != nullptr, [this](bool) {
+			readyInterruptHandler();
+		});
 		if (status != ResultStatus::ok) {
 			return status;
 		}

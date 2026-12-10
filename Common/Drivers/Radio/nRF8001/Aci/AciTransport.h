@@ -1,5 +1,6 @@
 #pragma once
 #include "AciProtocol.h"
+#include <Utilities/Callback/Function.h>
 #include <VHAL.h>
 
 
@@ -54,8 +55,10 @@ public:
 		reset(resetPin) { }
 
 
-	// REQN and RESET are outputs, held high and idle. RDYN is an input with a pull-up (hal_aci_tl.cpp:327, :330, :333).
-	ResultStatus Configure() {
+	// REQN and RESET are outputs, held high and idle. RDYN is an input with a pull-up (hal_aci_tl.cpp:327, :330, :333). With
+	// readyInterrupt, RDYN is an interrupt on its falling edge instead, and onReady is set as its callback before the edge is
+	// enabled, so no edge is missed. Poll() reads the level as before.
+	ResultStatus Configure(bool readyInterrupt, Callback::Function<void(bool state)> onReady) {
 		ResultStatus status = reset.SetParameters({ AGPIO::Mode::Output });
 		if (status != ResultStatus::ok) {
 			return status;
@@ -68,6 +71,11 @@ public:
 		}
 
 		reqn.Set();
+		if (readyInterrupt) {
+			rdyn.SetOnInterrupt(onReady);
+			return rdyn.SetParameters({ AGPIO::Mode::InterruptFalling, AGPIO::Pull::Up });
+		}
+
 		return rdyn.SetParameters({ AGPIO::Mode::Input, AGPIO::Pull::Up });
 	}
 
@@ -127,6 +135,13 @@ public:
 		}
 
 		return received;
+	}
+
+
+	// True while RDYN is low: the chip has an event or is ready for a command. With no edge left to wait for, the caller
+	// asks this to see whether Process() has more to move.
+	bool IsReadyAsserted() {
+		return !rdyn.GetState();
 	}
 
 

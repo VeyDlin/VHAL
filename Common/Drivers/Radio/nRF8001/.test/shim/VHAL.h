@@ -3,6 +3,7 @@
 // declares the SPI bus and the pins the transport takes by reference, with the members the transport and the adapter use. The
 // tests subclass them to model the chip.
 #include "../../../../../../.test/shim/VHAL.h"
+#include <Utilities/Callback/Function.h>
 #include <Utilities/DataTypes.h>
 #include <Utilities/Result/Result.h>
 #include <Utilities/Result/ResultStatus.h>
@@ -13,7 +14,8 @@ class AGPIO {
 public:
 	enum class Mode : uint8 {
 		Input,
-		Output
+		Output,
+		InterruptFalling
 	};
 
 	enum class Pull : uint8 {
@@ -27,7 +29,15 @@ public:
 		Pull pull = Pull::None;
 	};
 
+	// The same member and setter as GPIOAdapter's, so the transport sets the callback as on the target.
+	Callback::Function<void(bool state)> onInterrupt;
+
+
 	virtual ~AGPIO() = default;
+
+	void SetOnInterrupt(Callback::Function<void(bool state)> handler) {
+		onInterrupt = handler;
+	}
 
 	virtual ResultStatus SetParameters(Parameters parameters) = 0;
 	virtual void Set() = 0;
