@@ -42,7 +42,16 @@ vhal_test(
   SOURCES
     ../../Crypto/AES/AES.cpp)
 
-vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp unit/TestBootloaderVub.cpp)
+vhal_test(
+  unit/TestSimulatorVub.cpp
+  INCLUDES
+    shim
+    "${VHAL_ROOT}/Periphery"
+    "${VHAL_ROOT}/Common"
+  SOURCES
+    ../../Crypto/AES/AES.cpp)
+
+vhal_declared(unit/Test*.cpp unit/TestAesBootloader.cpp unit/TestBootloaderFlash.cpp unit/TestBootloaderProtocol.cpp unit/TestBootloaderVub.cpp unit/TestSimulatorVub.cpp)
 
 vhal_size(size/Size.cmake FORBID abort "__throw_*")
 
