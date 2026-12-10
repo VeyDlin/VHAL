@@ -119,9 +119,10 @@ void TestStartSendsSetupAndReachesStandby() {
 	ADAPTER_EQ(adapter.IsStarted(), true);
 	ADAPTER_EQ(chip.IsSetupMode(), false);
 
-	// Seven base messages, the service, the characteristic declaration, its value declaration and value, the notification
-	// configuration, the terminator, three local pipes (one per characteristic), and the CRC: 23 messages.
-	ADAPTER_EQ(chip.setupMessages.size(), 23);
+	// Seven base messages, the stack's twelve attribute messages (AciSetup.h), the service, the characteristic declaration, its
+	// value declaration and value, the notification configuration, the terminator, six local pipes (three of the stack and one
+	// per characteristic of the table), and the CRC: 38 messages.
+	ADAPTER_EQ(chip.setupMessages.size(), 38);
 }
 
 
@@ -248,7 +249,7 @@ void TestSubscriptionAndNotify() {
 
 	chip.Connect(wireAddress);
 	Pump(adapter, 4);
-	chip.SetPipeOpen(1, true);
+	chip.SetPipeOpen(4, true);
 	Pump(adapter, 4);
 	ADAPTER_EQ(subscribedNotify, true);
 
@@ -256,7 +257,7 @@ void TestSubscriptionAndNotify() {
 	table.notify.SetValue(value, 3);
 	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
 	Pump(adapter, 4);
-	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 1, 1, 2, 3 }));
+	ADAPTER_FRAME(chip.sentPackets.back(), (std::vector<uint8>{ 4, 1, 2, 3 }));
 }
 
 
@@ -269,7 +270,7 @@ void TestDataCreditRunsOut() {
 
 	chip.Connect(wireAddress);
 	Pump(adapter, 4);
-	chip.SetPipeOpen(1, true);
+	chip.SetPipeOpen(4, true);
 	Pump(adapter, 4);
 
 	// The device started with three credits (FakeNrf8001::totalCredit): the fourth send is refused until a credit comes back.
@@ -299,7 +300,7 @@ void TestWriteFromLink() {
 
 	chip.Connect(wireAddress);
 	Pump(adapter, 4);
-	chip.ReceiveWrite(2, std::vector<uint8>{ 0x12, 0x34 });
+	chip.ReceiveWrite(5, std::vector<uint8>{ 0x12, 0x34 });
 	Pump(adapter, 4);
 
 	ADAPTER_EQ(writes, 1);
@@ -320,8 +321,8 @@ void TestReadValuePushedAtAdvertising() {
 	adapter.StartAdvertising(config);
 	Pump(adapter, 8);
 
-	// Set local data of the read pipe (3): pipe then value.
-	ADAPTER_FRAME(chip.setLocalData.back(), (std::vector<uint8>{ 3, 0x5A }));
+	// Set local data of the read pipe (6): pipe then value.
+	ADAPTER_FRAME(chip.setLocalData.back(), (std::vector<uint8>{ 6, 0x5A }));
 }
 
 

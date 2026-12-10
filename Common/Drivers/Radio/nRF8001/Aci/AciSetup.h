@@ -10,11 +10,14 @@
 // writes at run time (nRF8001.h:254 to :798), with the same block types, the same field offsets and the same counts. Each
 // message is passed to the sink in order, so no buffer holds the whole setup. The table is not changed.
 //
-// The message order is the old driver's: the base messages (nRF8001.h:262 to :313), the attributes in table order (service,
-// characteristic, its value, its notification configuration, its descriptors; nRF8001.h:322 to :569), a terminator, the local
-// pipes (nRF8001.h:665 to :715), and the CRC of every message before it (nRF8001.h:794 to :798). The local pipe of each
-// characteristic is numbered in the order broadcast, notify, indicate, write without response, write, read (nRF8001.h:363
-// to :396).
+// The message order is the old driver's: the base messages (nRF8001.h:262 to :313), the attributes, a terminator, the local
+// pipes (nRF8001.h:665 to :715), and the CRC of every message before it (nRF8001.h:794 to :798). The attributes come in two parts.
+// First the five the old BLEPeripheral puts before the application's table (BLEPeripheral.h:55 to :59 and :457 to :462 at
+// d693b65): the Generic Access service with the device name and the appearance, and the Generic Attribute service with Service
+// Changed. Then the application's services, in table order (service, characteristic, its value, its notification configuration,
+// its descriptors; nRF8001.h:322 to :569). Handles count from 1 through both parts, so the first handle of the table is 10. The
+// local pipe of each piped characteristic is numbered in the order broadcast, notify, indicate, write without response, write,
+// read (nRF8001.h:363 to :396): the stack's pipes come first, 1 to 3, and the table's follow from 4.
 //
 // Not written, because the contract cannot express it: the remote blocks (the chip is a peripheral only) and the custom 128-bit
 // UUID blocks (the local 128-bit UUIDs are written inline, as the old driver does). The advertising data is not sent as a
@@ -39,6 +42,7 @@ public:
 		const char *name = nullptr;        // The device name for the scan response; the name is truncated to 20 bytes.
 		uint8 nameLength = 0;
 		bool bonding = false;              // Encrypted access needs it.
+		uint16 appearance = 0;             // The value of the Appearance characteristic (2A01h), sent little-endian.
 
 		// The service UUID of the advertising element, or empty for none. The UUID must be a service of the table; the caller
 		// checks that. The element is the one the old driver writes when it has advertisement data (nRF8001.h:280 to :305).
@@ -77,6 +81,24 @@ private:
 	static constexpr uint16 typeCharacteristic = 0x2803;
 	static constexpr uint16 typeClientCharacteristicConfiguration = 0x2902;
 
+	// The attributes of the stack, BLEPeripheral.h:82 to :89 at d693b65.
+	static constexpr uint16 typeGenericAccessService = 0x1800;
+	static constexpr uint16 typeGenericAttributeService = 0x1801;
+	static constexpr uint16 typeDeviceName = 0x2A00;
+	static constexpr uint16 typeAppearance = 0x2A01;
+	static constexpr uint16 typeServicesChanged = 0x2A05;
+
+	// The capacities of the stack's values: the device name holds 19 bytes (BLEPeripheral.h:83), the appearance 2 (:84), and
+	// Service Changed 4 (:86). The name is cut to the capacity.
+	static constexpr uint8 deviceNameCapacity = 19;
+	static constexpr uint8 appearanceCapacity = 2;
+	static constexpr uint8 servicesChangedCapacity = 4;
+
+	// The stack has three characteristics, and each one is piped: the device name and the appearance read, Service Changed indicates.
+	static constexpr uint8 stackCharacteristicCount = 3;
+	static constexpr uint8 stackPipedCharacteristics = 3;
+	static constexpr uint8 stackPipeCount = 3;
+
 	// The base messages of the setup, nRF8001.h:32 to :74, copied as the old driver writes them. Each row is one message: the
 	// length byte, the opcode 06h, the block type with the offset, then the data. The rows are padded with zeros to 32 bytes.
 	static constexpr uint8 baseMessages[7][AciProtocol::maxFrameSize] = {
@@ -100,7 +122,7 @@ public:
 	// Returns notSupported for what the chip cannot do, and invalidParameter for a table the stack refuses.
 	static ResultStatus Validate(BLEAdapter::Service *services, const Options &options, uint8 bindingCapacity) {
 		uint8 pipedCharacteristics = 0;
-		uint16 pipeCount = 0;
+		uint16 pipeCount = stackPipeCount;
 
 		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
 			if (!service->uuid.IsValid()) {
@@ -161,6 +183,7 @@ public:
 			return ResultStatus::outOfRange;
 		}
 
+		// The stack's pipes count against the chip's limit too.
 		if (pipeCount > aciMaxPipes) {
 			return ResultStatus::outOfRange;
 		}
@@ -170,13 +193,14 @@ public:
 
 
 	// Sends every message of the setup to sink, in order. sink is called as sink(const AciFrame&) and returns a ResultStatus; the
-	// first status that is not ok stops the build and is returned. bindings receives one entry per piped characteristic, in
-	// table order, and count is the number of entries. The caller checks Validate() first.
+	// first status that is not ok stops the build and is returned. bindings receives one entry per piped characteristic of the
+	// table, in table order, and count is the number of entries. The stack's characteristics have no entries. The caller checks
+	// Validate() first.
 	template <typename Sink>
 	static ResultStatus Build(BLEAdapter::Service *services, const Options &options, Binding *bindings, uint8 bindingCapacity, uint8 &count, Sink &&sink) {
 		count = 0;
-		uint8 pipedCharacteristics = 0;
-		uint8 pipeCount = 0;
+		uint8 pipedCharacteristics = stackPipedCharacteristics;
+		uint8 pipeCount = stackPipeCount;
 		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
 			for (BLEAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
 				uint8 pipes = PipeCount(characteristic->properties);
@@ -194,33 +218,21 @@ public:
 			return status;
 		}
 
+		// The stack's attributes first, then the table. Handles, pipes and offsets run on from one part to the next.
+		StackAttributes stackAttributes(options);
+		uint8 stackCount = 0;
 		uint16 offset = 0;
 		uint16 handle = 1;
 		uint8 pipe = 1;
 
-		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
-			status = EmitService(emitter, *service, handle, offset);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
+		status = EmitServices(emitter, &stackAttributes.genericAccessService, stackAttributes.bindings, stackCharacteristicCount, stackCount, pipe, handle, offset);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 
-			for (BLEAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
-				if (count >= bindingCapacity) {
-					return ResultStatus::outOfRange;
-				}
-
-				Binding &binding = bindings[count];
-				binding = Binding{};
-				binding.characteristic = characteristic;
-				AssignPipes(binding, pipe);
-
-				status = EmitCharacteristic(emitter, *characteristic, binding, handle, offset);
-				if (status != ResultStatus::ok) {
-					return status;
-				}
-
-				count++;
-			}
+		status = EmitServices(emitter, services, bindings, bindingCapacity, count, pipe, handle, offset);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		// The closing entry of the attribute block.
@@ -232,29 +244,16 @@ public:
 			return status;
 		}
 
-		// The local pipes, one per piped characteristic, in the same order.
+		// The local pipes: the stack's, then the table's, in the same order as the attributes.
 		uint16 pipeOffset = 0;
-		for (uint8 index = 0; index < count; index++) {
-			const Binding &binding = bindings[index];
-			if (PipeCount(binding.characteristic->properties) == 0) {
-				continue;
-			}
+		status = EmitPipeBlock(emitter, stackAttributes.bindings, stackCount, pipeOffset);
+		if (status != ResultStatus::ok) {
+			return status;
+		}
 
-			AciFrame pipeFrame;
-			pipeFrame.bytes[0] = 13;
-			uint8 *data = &pipeFrame.bytes[AciProtocol::setupMessageHeaderSize];
-			data[2] = 0x01;
-			data[5] = 0x04;
-			data[6] = HighByte(binding.valueHandle);
-			data[7] = LowByte(binding.valueHandle);
-			data[8] = HighByte(binding.configHandle);
-			data[9] = LowByte(binding.configHandle);
-			data[4] = PipeFlags(binding);
-
-			status = EmitBlockMessage(emitter, pipeFrame, AciProtocol::setupBlockPipe, pipeOffset);
-			if (status != ResultStatus::ok) {
-				return status;
-			}
+		status = EmitPipeBlock(emitter, bindings, count, pipeOffset);
+		if (status != ResultStatus::ok) {
+			return status;
 		}
 
 		// The CRC covers every message before it, and the five header bytes of this one, which are set before it is taken.
@@ -297,6 +296,45 @@ public:
 
 
 private:
+	// The five attributes of the stack as one table: the Generic Access service with the device name and the appearance, and the
+	// Generic Attribute service with Service Changed. The values are copied in, and they live with the table for the build. Their
+	// bindings hold the pipes of the stack's three characteristics.
+	struct StackAttributes {
+		uint8 nameStorage[deviceNameCapacity] = {};
+		uint8 appearanceStorage[appearanceCapacity] = {};
+		uint8 servicesChangedStorage[servicesChangedCapacity] = {};
+
+		BLEAdapter::Characteristic deviceName;
+		BLEAdapter::Characteristic appearance;
+		BLEAdapter::Characteristic servicesChanged;
+		BLEAdapter::Service genericAccessService;
+		BLEAdapter::Service genericAttributeService;
+		Binding bindings[stackCharacteristicCount];
+
+		explicit StackAttributes(const Options &options)
+			: deviceName(BLEAdapter::Uuid(typeDeviceName), ReadOnly(), nameStorage, deviceNameCapacity),
+			appearance(BLEAdapter::Uuid(typeAppearance), ReadOnly(), appearanceStorage, appearanceCapacity),
+			servicesChanged(BLEAdapter::Uuid(typeServicesChanged), IndicateOnly(), servicesChangedStorage, servicesChangedCapacity),
+			genericAccessService(BLEAdapter::Uuid(typeGenericAccessService)),
+			genericAttributeService(BLEAdapter::Uuid(typeGenericAttributeService)) {
+			uint8 length = options.nameLength > deviceNameCapacity ? deviceNameCapacity : options.nameLength;
+			if (length > 0) {
+				std::memcpy(nameStorage, options.name, length);
+			}
+			deviceName.SetLength(length);
+
+			appearanceStorage[0] = LowByte(options.appearance);
+			appearanceStorage[1] = HighByte(options.appearance);
+			appearance.SetLength(appearanceCapacity);
+
+			genericAccessService.AddCharacteristic(deviceName);
+			genericAccessService.AddCharacteristic(appearance);
+			genericAccessService.next = &genericAttributeService;
+			genericAttributeService.AddCharacteristic(servicesChanged);
+		}
+	};
+
+
 	static uint8 HighByte(uint16 value) {
 		return static_cast<uint8>(value >> 8);
 	}
@@ -326,6 +364,22 @@ private:
 			destination[0] = 0;
 			destination[1] = 0;
 		}
+	}
+
+
+	// The properties of a value the peer reads and the application does not write from the link.
+	static BLEAdapter::Properties ReadOnly() {
+		BLEAdapter::Properties properties;
+		properties.read = true;
+		return properties;
+	}
+
+
+	// The properties of Service Changed, which only indicates.
+	static BLEAdapter::Properties IndicateOnly() {
+		BLEAdapter::Properties properties;
+		properties.indicate = true;
+		return properties;
 	}
 
 
@@ -460,6 +514,39 @@ private:
 			ResultStatus status = Send(emitter, frames[row], offset);
 			if (status != ResultStatus::ok) {
 				return status;
+			}
+		}
+
+		return ResultStatus::ok;
+	}
+
+
+	// Emits the services of a chain in order, each with its characteristics. Every characteristic gets a binding in bindings, which
+	// keeps its handles and pipes for the pipe block; count is the number of bindings written.
+	template <typename Sink>
+	static ResultStatus EmitServices(Emitter<Sink> &emitter, BLEAdapter::Service *services, Binding *bindings, uint8 bindingCapacity, uint8 &count, uint8 &pipe, uint16 &handle, uint16 &offset) {
+		for (BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
+			ResultStatus status = EmitService(emitter, *service, handle, offset);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+
+			for (BLEAdapter::Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
+				if (count >= bindingCapacity) {
+					return ResultStatus::outOfRange;
+				}
+
+				Binding &binding = bindings[count];
+				binding = Binding{};
+				binding.characteristic = characteristic;
+				AssignPipes(binding, pipe);
+
+				status = EmitCharacteristic(emitter, *characteristic, binding, handle, offset);
+				if (status != ResultStatus::ok) {
+					return status;
+				}
+
+				count++;
 			}
 		}
 
@@ -669,5 +756,36 @@ private:
 		}
 
 		return EmitValue(emitter, descriptor.GetValue(), descriptor.GetLength(), descriptor.GetLength(), offset);
+	}
+
+
+	// The local pipes of the bindings, one message for each piped characteristic (nRF8001.h:665 to :715). The offset carries on
+	// from one call to the next, so the stack's pipes and the table's share one block.
+	template <typename Sink>
+	static ResultStatus EmitPipeBlock(Emitter<Sink> &emitter, const Binding *bindings, uint8 count, uint16 &pipeOffset) {
+		for (uint8 index = 0; index < count; index++) {
+			const Binding &binding = bindings[index];
+			if (PipeCount(binding.characteristic->properties) == 0) {
+				continue;
+			}
+
+			AciFrame pipeFrame;
+			pipeFrame.bytes[0] = 13;
+			uint8 *data = &pipeFrame.bytes[AciProtocol::setupMessageHeaderSize];
+			data[2] = 0x01;
+			data[5] = 0x04;
+			data[6] = HighByte(binding.valueHandle);
+			data[7] = LowByte(binding.valueHandle);
+			data[8] = HighByte(binding.configHandle);
+			data[9] = LowByte(binding.configHandle);
+			data[4] = PipeFlags(binding);
+
+			ResultStatus status = EmitBlockMessage(emitter, pipeFrame, AciProtocol::setupBlockPipe, pipeOffset);
+			if (status != ResultStatus::ok) {
+				return status;
+			}
+		}
+
+		return ResultStatus::ok;
 	}
 };

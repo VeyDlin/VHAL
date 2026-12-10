@@ -375,6 +375,7 @@ protected:
 		options.name = parameters.deviceName;
 		options.nameLength = NameLength(parameters.deviceName);
 		options.bonding = parameters.bonding;
+		options.appearance = parameters.appearance;
 		options.advertisingServiceUuid = chipAdvertisingUuid;
 
 		status = AciSetup::Validate(services, options, bindingCapacity);
