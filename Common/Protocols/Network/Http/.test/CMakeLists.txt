@@ -49,3 +49,8 @@ vhal_test(TestHttpServer.cpp
   LIBS "$<$<PLATFORM_ID:Windows>:ws2_32>")
 
 set_tests_properties("${VHAL_MODULE_LABEL}.TestHttpIntegration" PROPERTIES SKIP_REGULAR_EXPRESSION "VHAL_SKIP:")
+
+vhal_fail(
+  BuilderErrors
+  INCLUDES
+    "${VHAL_ROOT}/Common")
