@@ -18,7 +18,8 @@
 // Host tests of the deinitialized state of the contracts that have wrappers. Each contract's fake is a PortLike: its
 // Deinitialization() runs the hooks and sets the state the way a port does, and its Initialization() fails while
 // gFailInitialization is set. CheckLifecycle() runs the same steps for every contract: a fresh adapter behaves as before,
-// a failing SetParameters() keeps the state, Deinitialization() makes every wrapper return noInit, and a successful
+// a failing SetParameters() keeps the state, Deinitialization() makes the probe return its deinitialized status (noInit,
+// or ok for the BLE AddService(), which only changes the table in memory), and a successful
 // SetParameters() brings the wrappers back.
 
 
@@ -75,9 +76,10 @@ public:
 };
 
 
-// Runs the lifecycle for one contract. probeStatus is what the probe returns while the port works.
+// Runs the lifecycle for one contract. probeStatus is what the probe returns while the port works, and deinitializedStatus is
+// what it returns after Deinitialization(). A contract that is configured in memory after Deinitialization() passes ok there.
 template<typename AdapterType, typename SetParametersFunction, typename ProbeFunction>
-void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus probeStatus, SetParametersFunction setParameters, ProbeFunction probe) {
+void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus probeStatus, SetParametersFunction setParameters, ProbeFunction probe, ResultStatus deinitializedStatus = ResultStatus::noInit) {
 	// A fresh adapter behaves as before: no refusal, and the state stays notInitialized.
 	ExpectState(contract, adapter.State(), PeripheryState::notInitialized, __LINE__);
 	ExpectStatus(contract, probe(), probeStatus, __LINE__);
@@ -93,17 +95,17 @@ void CheckLifecycle(const char* contract, AdapterType& adapter, ResultStatus pro
 	ExpectState(contract, adapter.State(), PeripheryState::initialized, __LINE__);
 	ExpectStatus(contract, probe(), probeStatus, __LINE__);
 
-	// Deinitialization() runs the port's part and sets the state; every wrapper then returns noInit.
+	// Deinitialization() runs the port's part and sets the state; the probe then returns deinitializedStatus.
 	ExpectStatus(contract, adapter.Deinitialization(), ResultStatus::ok, __LINE__);
 	ExpectState(contract, adapter.State(), PeripheryState::deinitialized, __LINE__);
-	ExpectStatus(contract, probe(), ResultStatus::noInit, __LINE__);
+	ExpectStatus(contract, probe(), deinitializedStatus, __LINE__);
 
-	// A failing SetParameters() on a deinitialized adapter keeps the refusal.
+	// A failing SetParameters() on a deinitialized adapter keeps the state.
 	gFailInitialization = true;
 	ExpectStatus(contract, setParameters(), ResultStatus::busy, __LINE__);
 	gFailInitialization = false;
 	ExpectState(contract, adapter.State(), PeripheryState::deinitialized, __LINE__);
-	ExpectStatus(contract, probe(), ResultStatus::noInit, __LINE__);
+	ExpectStatus(contract, probe(), deinitializedStatus, __LINE__);
 
 	// SetParameters() brings the wrappers back.
 	ExpectStatus(contract, setParameters(), ResultStatus::ok, __LINE__);
@@ -687,10 +689,6 @@ protected:
 };
 
 
-// The service is kept by the adapter after AddService(), so it must outlive every call.
-BLEAdapter::Service gBleService{ BLEAdapter::Uuid() };
-
-
 void TestUartLifecycle() {
 	FakeUart adapter;
 	FakeUart::Parameters parameters;
@@ -812,12 +810,17 @@ void TestAdcLifecycle() {
 }
 
 
+// The service is kept by the adapter after AddService(), so it must outlive every call.
+BLEAdapter::Service gBleService{ BLEAdapter::Uuid() };
+
+
 void TestBleLifecycle() {
 	FakeBle adapter;
 	FakeBle::Parameters parameters;
 	CheckLifecycle("BLEAdapter", adapter, ResultStatus::ok,
 		[&]() -> ResultStatus { return adapter.SetParameters(parameters); },
-		[&]() -> ResultStatus { return adapter.AddService(gBleService); }
+		[&]() -> ResultStatus { return adapter.AddService(gBleService); },
+		ResultStatus::ok
 	);
 }
 

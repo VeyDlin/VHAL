@@ -4,6 +4,7 @@
 #include <Utilities/Callback/Function.h>
 #include <Utilities/Data/ByteConverter.h>
 #include <cstring>
+#include <span>
 #include <type_traits>
 
 #define VHAL_BLE_ADAPTER
@@ -25,6 +26,13 @@ class BLEAdapter : public IAdapter {
 public:
 	using ConnectionHandle = uint16;
 	static constexpr ConnectionHandle invalidConnection = 0xFFFF;
+
+	// The legacy advertising PDU carries at most 31 bytes of advertising data and 31 bytes of scan response data.
+	static constexpr uint8 maxLegacyDataSize = 31;
+
+	// Client Characteristic Configuration (0x2902). The stack owns it: notify and indicate add it to a characteristic, so a
+	// table that holds it is refused.
+	static constexpr uint16 clientCharacteristicConfigurationUuid = 0x2902;
 
 
 	// bytes holds the UUID in the order it is written: bytes[0] is the most significant byte.
@@ -147,36 +155,23 @@ public:
 	enum class Security { Open, Encrypted, Authenticated };
 
 
-	class Characteristic {
-	public:
-		Uuid uuid;
-		Properties properties;
-		Security readSecurity = Security::Open;
-		Security writeSecurity = Security::Open;
-
-		// Runs before the value is sent, so the application can refresh the value with Set().
-		Callback::Function<void(ConnectionHandle connection)> onRead;
-
-		// Runs after the new value is stored.
-		Callback::Function<void(ConnectionHandle connection)> onWrite;
-
-		Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
-
-
-		// For ports: the handle the stack assigned to the value, and the next characteristic of the service.
-		uint16 valueHandle = 0;
-		Characteristic *next = nullptr;
+	// The bytes of a characteristic or a descriptor. They are either the caller's buffer, which the application and remote
+	// writes change, or a read-only value in flash, which nothing changes.
+	class AttributeValue {
+	protected:
+		const uint8 *valueBytes = nullptr;		// what a read sends: the buffer, or the flash value
+		uint8 *buffer = nullptr;				// nullptr for a constant value, which has no storage
+		uint16 capacity = 0;
+		uint16 length = 0;
+		bool constant = false;
 
 
 	public:
-		// The value lives in the caller's buffer, which must outlive the characteristic.
-		// Reads and writes of the value are not locked: the application must not call SetValue() or Set() while a
-		// remote write to the same characteristic can be in progress, unless it synchronises the two itself.
-		Characteristic(Uuid uuid, Properties properties, uint8 *buffer, uint16 capacity)
-			: uuid(uuid), properties(properties), buffer(buffer), capacity(capacity) { }
-
-
 		ResultStatus SetValue(const uint8 *data, uint16 size) {
+			if (constant) {
+				return ResultStatus::notSupported;
+			}
+
 			if (size > capacity) {
 				return ResultStatus::outOfRange;
 			}
@@ -202,7 +197,7 @@ public:
 
 
 		const uint8 *GetValue() const {
-			return buffer;
+			return valueBytes;
 		}
 
 
@@ -225,12 +220,13 @@ public:
 			}
 
 			T value = {};
-			std::memcpy(&value, buffer, sizeof(T));
+			std::memcpy(&value, valueBytes, sizeof(T));
 			return value;
 		}
 
 
 		// For ports: the GATT access callback writes a remote write straight into the storage, then records its length.
+		// nullptr for a constant value.
 		uint8 *GetStorage() {
 			return buffer;
 		}
@@ -241,10 +237,107 @@ public:
 		}
 
 
+		bool IsConstant() const {
+			return constant;
+		}
+
+
 	protected:
-		uint8 *buffer;
-		uint16 capacity;
-		uint16 length = 0;
+		// The value lives in the caller's buffer, which must outlive the object.
+		AttributeValue(uint8 *buffer, uint16 capacity) : valueBytes(buffer), buffer(buffer), capacity(capacity) { }
+
+
+		// A read-only value in flash, which must outlive the object. Its length is its size from the start.
+		AttributeValue(const uint8 *bytes, uint16 size) : valueBytes(bytes), capacity(size), length(size), constant(true) { }
+	};
+
+
+	// A descriptor of a characteristic, such as the user description (0x2901). The stack owns the Client Characteristic
+	// Configuration descriptor (0x2902), so a table that holds one is refused.
+	class Descriptor : public AttributeValue {
+	public:
+		struct Permissions {
+			bool read = false;
+			bool write = false;
+		};
+
+
+		Uuid uuid;
+		Permissions permissions;
+		Security readSecurity = Security::Open;
+		Security writeSecurity = Security::Open;
+
+		// Runs before the value is sent, like Characteristic::onRead.
+		Callback::Function<void(ConnectionHandle connection)> onRead;
+
+		// Runs after the new value is stored, like Characteristic::onWrite.
+		Callback::Function<void(ConnectionHandle connection)> onWrite;
+
+		// For ports: the next descriptor of the same characteristic.
+		Descriptor *next = nullptr;
+
+
+		// The value lives in the caller's buffer, which must outlive the descriptor.
+		Descriptor(Uuid uuid, Permissions permissions, uint8 *buffer, uint16 capacity)
+			: AttributeValue(buffer, capacity), uuid(uuid), permissions(permissions) { }
+
+
+		// A read-only value in flash. A permission to write it is refused by the port.
+		Descriptor(Uuid uuid, Permissions permissions, const uint8 *bytes, uint16 size)
+			: AttributeValue(bytes, size), uuid(uuid), permissions(permissions) { }
+	};
+
+
+	class Characteristic : public AttributeValue {
+	public:
+		Uuid uuid;
+		Properties properties;
+		Security readSecurity = Security::Open;
+		Security writeSecurity = Security::Open;
+
+		// Runs before the value is sent, so the application can refresh the value with Set().
+		Callback::Function<void(ConnectionHandle connection)> onRead;
+
+		// Runs after the new value is stored.
+		Callback::Function<void(ConnectionHandle connection)> onWrite;
+
+		Callback::Function<void(ConnectionHandle connection, bool notify, bool indicate)> onSubscribe;
+
+
+		// For ports: the handle the stack assigned to the value, the next characteristic of the service, and the first
+		// descriptor of this characteristic.
+		uint16 valueHandle = 0;
+		Characteristic *next = nullptr;
+		Descriptor *descriptors = nullptr;
+
+
+		// The value lives in the caller's buffer, which must outlive the characteristic.
+		// Reads and writes of the value are not locked: the application must not call SetValue() or Set() while a
+		// remote write to the same characteristic can be in progress, unless it synchronises the two itself.
+		Characteristic(Uuid uuid, Properties properties, uint8 *buffer, uint16 capacity)
+			: AttributeValue(buffer, capacity), uuid(uuid), properties(properties) { }
+
+
+		// A read-only value in flash, such as a const array. It has no writable storage: a port refuses the write and
+		// writeWithoutResponse properties for it, and SetValue() and Set() return notSupported.
+		Characteristic(Uuid uuid, Properties properties, const uint8 *value, uint16 size)
+			: AttributeValue(value, size), uuid(uuid), properties(properties) { }
+
+
+		// A characteristic can hold several descriptors. Adding one that is already in the list does nothing.
+		void AddDescriptor(Descriptor& descriptor) {
+			Descriptor **link = &descriptors;
+			while (*link != nullptr) {
+				if (*link == &descriptor) {
+					return;
+				}
+
+				link = &(*link)->next;
+			}
+
+			descriptor.next = nullptr;
+			*link = &descriptor;
+		}
 	};
 
 
@@ -313,6 +406,14 @@ public:
 		uint8 serviceUuidCount = 0;
 		const uint8 *manufacturerData = nullptr;
 		uint8 manufacturerDataSize = 0;
+
+		// Raw advertising data, sent as given. It holds at most maxLegacyDataSize bytes. When it is not empty, includeName,
+		// serviceUuids and manufacturerData are ignored, because the caller has built the whole structure.
+		std::span<const uint8> advertisingData;
+
+		// Raw scan response data, sent as given, at most maxLegacyDataSize bytes. Empty sends no scan response. When it is not
+		// empty, it replaces the response the port builds from the name.
+		std::span<const uint8> scanResponseData;
 	};
 
 
@@ -336,6 +437,24 @@ public:
 	};
 
 
+	static constexpr uint8 fieldCompleteName = 0x09;
+	static constexpr uint8 fieldShortName = 0x08;
+	static constexpr uint8 fieldManufacturerData = 0xFF;
+
+	// Runs in the BLE host task. Do not block in it.
+	Callback::Function<void(Event event, ConnectionHandle connection)> onEvent;
+
+	// Called when the stack generated a passkey that the device must show to the peer.
+	Callback::Function<void(ConnectionHandle connection, uint32 passkey)> onPasskeyDisplay;
+
+
+protected:
+	Parameters parameters;
+	Service *services = nullptr;
+	bool started = false;
+
+
+public:
 	// Walks the length, type and value structures of advertising data and returns the first field of the given type.
 	// Portable, so an application can read the device name on any port.
 	static bool FindAdvertisingField(const uint8 *data, uint8 dataSize, uint8 type, const uint8 *&field, uint8 &fieldSize) {
@@ -365,32 +484,9 @@ public:
 	}
 
 
-	static constexpr uint8 fieldCompleteName = 0x09;
-	static constexpr uint8 fieldShortName = 0x08;
-	static constexpr uint8 fieldManufacturerData = 0xFF;
-
-
-public:
-	// Runs in the BLE host task. Do not block in it.
-	Callback::Function<void(Event event, ConnectionHandle connection)> onEvent;
-
-	// Called when the stack generated a passkey that the device must show to the peer.
-	Callback::Function<void(ConnectionHandle connection, uint32 passkey)> onPasskeyDisplay;
-
-
-protected:
-	Parameters parameters;
-	Service *services = nullptr;
-	bool started = false;
-
-
-public:
-	// Appends the service to the table. Adding one that is already registered does nothing.
+	// Appends the service to the table. Adding one that is already registered does nothing. Only the started radio refuses:
+	// the table is memory only, so a service can be added after Deinitialization() and is served by the next start.
 	virtual ResultStatus AddService(Service& service) {
-		if(peripheryState == PeripheryState::deinitialized) {
-			return ResultStatus::noInit;
-		}
-
 		if (started) {
 			return ResultStatus::busy;
 		}
