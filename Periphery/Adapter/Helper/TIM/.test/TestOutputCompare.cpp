@@ -247,12 +247,12 @@ void TunePrescalerCases() {
 	ExpectEqual(wide.GetParameters().prescaler, 0, "prescaler at period 0xFFFFFFFF, division 4, 1 Hz", __LINE__);
 
 	// 16 bits, division 1, clock 2^32 - 1 Hz, period 0xFFFF, target 1 Hz. The ticks per second at prescaler 0 are
-	// (2^32 - 1) / 65536 = 65535.99998, so the register is 65534.
+	// (2^32 - 1) / 65536 = 65535.99998, which rounds to a divisor of 65536, so the register is 65535.
 	ATIM narrow(4294967295u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
 	narrow.SetPeriod(0xFFFF);
 	TIMOutputCompareHelper<IQ<30>> narrowHelper(narrow, ATIM::ChannelOption::Ch1);
 	narrowHelper.TunePrescaler(IQ<30>::FromRaw(1 << 30));
-	ExpectEqual(narrow.GetParameters().prescaler, 65534, "prescaler at period 0xFFFF, 1 Hz", __LINE__);
+	ExpectEqual(narrow.GetParameters().prescaler, 65535, "prescaler at period 0xFFFF, 1 Hz", __LINE__);
 }
 
 
@@ -319,6 +319,80 @@ void SameRegisterCases() {
 }
 
 
+// The divisor among the neighbours of tickRateHz / targetHz that gives the frequency closest to the target, found by brute force.
+uint64 BestDivisor(double tickRateHz, double targetHz) {
+	uint64 nearest = static_cast<uint64>(tickRateHz / targetHz);
+	uint64 low = nearest > 2 ? nearest - 2 : 1;
+	uint64 best = low;
+	double bestError = -1.0;
+
+	for (uint64 divisor = low; divisor <= nearest + 2; ++divisor) {
+		double error = tickRateHz / static_cast<double>(divisor) - targetHz;
+		if (error < 0.0) {
+			error = -error;
+		}
+
+		if (bestError < 0.0 || error < bestError) {
+			bestError = error;
+			best = divisor;
+		}
+	}
+
+	return best;
+}
+
+
+// The register written for a target must give a frequency no further from the target than the best integer divisor does.
+void ExpectNearestDivisor(const char* name, uint32 prescaler, double tickRateHz, double targetHz, int line) {
+	double produced = tickRateHz / static_cast<double>(prescaler + 1u) - targetHz;
+	if (produced < 0.0) {
+		produced = -produced;
+	}
+
+	double bestDivisor = static_cast<double>(BestDivisor(tickRateHz, targetHz));
+	double best = tickRateHz / bestDivisor - targetHz;
+	if (best < 0.0) {
+		best = -best;
+	}
+
+	if (produced > best + 1e-9) {
+		failureCount++;
+		std::fprintf(stderr, "TestOutputCompare.cpp:%d: %s register %u gives %.6f Hz for %.6f Hz, the best divisor gives %.6f Hz\n",
+			line, name, static_cast<unsigned>(prescaler), tickRateHz / static_cast<double>(prescaler + 1u), targetHz,
+			tickRateHz / bestDivisor);
+	}
+}
+
+
+// The tick rate is 100000 per second at prescaler 0: 100 MHz with period 999. The targets are 262, 440, 1047 and 2093 Hz, and the
+// half-compare targets are their doubles. Truncating the divisor gives 381, 227, 95 and 47 here, where rounding gives 382, 227,
+// 96 and 48. The rounding is checked against the best integer divisor, not against a fixed value.
+template <RealType Type>
+void NearestDivisorCases() {
+	const double tickRateHz = 100000.0;
+	const double targets[] = { 262.0, 440.0, 1047.0, 2093.0 };
+
+	for (double targetHz : targets) {
+		ATIM adapter(100000000u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
+		adapter.SetPeriod(999);
+		TIMOutputCompareHelper<Type> helper(adapter, ATIM::ChannelOption::Ch1);
+
+		helper.TunePrescaler(RealFrom<Type>(static_cast<float>(targetHz)));
+		ExpectNearestDivisor("TunePrescaler", adapter.GetParameters().prescaler, tickRateHz, targetHz, __LINE__);
+	}
+
+	for (double targetHz : targets) {
+		ATIM adapter(100000000u, ATIM::Bitness::B16, ATIM::ClockDivisionOption::Div1);
+		adapter.SetPeriod(999);
+		TIMOutputCompareHelper<Type> helper(adapter, ATIM::ChannelOption::Ch1);
+
+		// TuneHalfCompare takes the frequency and searches for twice of it.
+		helper.TuneHalfCompare(static_cast<uint32>(targetHz));
+		ExpectNearestDivisor("TuneHalfCompare", adapter.GetParameters().prescaler, tickRateHz, 2.0 * targetHz, __LINE__);
+	}
+}
+
+
 // A timer that refuses a non-zero prescaler: the helpers return the refusal, and the period, the compare and the update event
 // are not written. A 1 Hz target needs a non-zero prescaler on this clock.
 void RefusedPrescalerCases() {
@@ -355,6 +429,8 @@ int main() {
 	WrapCases();
 	TunePrescalerCases();
 	SameRegisterCases();
+	NearestDivisorCases<float>();
+	NearestDivisorCases<IQ<16>>();
 	RefusedPrescalerCases();
 
 	if (failureCount != 0) {
