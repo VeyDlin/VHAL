@@ -119,7 +119,7 @@ The first `ReadByteArray()` may return fewer bytes than the request. The example
 
 ## ESP32 Port
 
-`SocketListenerAdapterESP<MaxConnections>` (`Periphery/Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h`) is built on the lwIP sockets, the same as [SocketAdapterESP](SocketAdapter.md#esp32-port). It needs the same ESP-IDF components (`REQUIRES lwip esp-tls mbedtls`) and the TCP/IP stack started by the Wi-Fi adapter. Until then `SetParameters()` returns `noInit` and calls no lwIP function.
+`SocketListenerAdapterESP<MaxConnections>` (`Periphery/Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h`) is built on the lwIP sockets, the same as [SocketAdapterESP](SocketAdapter.md#esp32-port). It needs the same ESP-IDF components (`REQUIRES lwip esp_netif esp-tls mbedtls`) and the TCP/IP stack started by the Wi-Fi adapter. Until then `SetParameters()` returns `noInit` and calls no lwIP function.
 
 - `Accept()` waits for a pending connection with `lwip_select()`, for at most the accept timeout, then takes it with `lwip_accept()`, which does not wait.
 - The listener socket is non-blocking. An accepted connection is switched to blocking, because lwIP can pass the non-blocking flag on.

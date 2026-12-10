@@ -100,10 +100,10 @@ Until the stack is started, `Open()` and `Resolve()` return `noInit` and do not 
 
 ### ESP-IDF Components
 
-Add these to `REQUIRES` in the component `CMakeLists.txt`:
+Add these to `REQUIRES` in the component `CMakeLists.txt`. `esp_netif` is there because the port's platform header includes `esp_netif.h`:
 
 ```cmake
-REQUIRES lwip esp-tls mbedtls
+REQUIRES lwip esp_netif esp-tls mbedtls
 ```
 
 ### Behaviour
