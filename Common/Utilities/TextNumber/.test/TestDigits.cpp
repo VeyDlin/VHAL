@@ -61,6 +61,12 @@ static_assert(DigitValue('A', 16) == 10);
 static_assert(DigitValue('f', 16) == 15);
 static_assert(DigitValue('F', 16) == 15);
 static_assert(DigitValue('g', 16) == -1);
+static_assert(DigitValue('G', 36) == 16);
+static_assert(DigitValue('z', 36) == 35);
+static_assert(DigitValue('Z', 35) == -1);
+static_assert(DigitCharacter(16, true, 36) == 'G');
+static_assert(DigitCharacter(35, false, 36) == 'z');
+static_assert(DigitCharacter(36, true, 36) == '\0');
 static_assert(DigitValue(' ', 16) == -1);
 static_assert(DigitCharacter(0, true) == '0');
 static_assert(DigitCharacter(10, true) == 'A');
@@ -122,7 +128,56 @@ void TestInvalidCharacters() {
 }
 
 
+// The digits of base 36 in order, upper case. The lower case of each is the same letter in the other case.
+const char kBase36Digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+
+// Every base from 17 to 36: a character is a digit of the base exactly when its value, from the table, is below the base.
+void TestEveryBase36Character() {
+	for (int base = 17; base <= 36; base++) {
+		for (int code = 0; code < 256; code++) {
+			char character = static_cast<char>(code);
+			int referenceValue = -1;
+			for (int index = 0; index < 36; index++) {
+				if (kBase36Digits[index] == character || (index >= 10 && kBase36Digits[index] + 32 == character)) {
+					referenceValue = index;
+					break;
+				}
+			}
+
+			int expected = (referenceValue >= 0 && referenceValue < base) ? referenceValue : -1;
+			ExpectInt(DigitValue(character, static_cast<uint8_t>(base)), expected, "DigitValue(character, base 36)", __LINE__);
+		}
+	}
+}
+
+
+void TestCharacterOfEveryBase36Value() {
+	for (int value = 0; value < 36; value++) {
+		DIGIT_CHAR(DigitCharacter(static_cast<uint8_t>(value), true, 36), kBase36Digits[value]);
+		if (value >= 10) {
+			DIGIT_CHAR(DigitCharacter(static_cast<uint8_t>(value), false, 36), static_cast<char>(kBase36Digits[value] + 32));
+		}
+	}
+
+	for (int value = 36; value < 256; value++) {
+		DIGIT_CHAR(DigitCharacter(static_cast<uint8_t>(value), true, 36), '\0');
+	}
+}
+
+
+// The default base of DigitCharacter stays 16, so a value of 16 to 35 has no digit in the two-argument form.
+void TestBaseSixteenIsTheDefault() {
+	for (int value = 0; value < 256; value++) {
+		DIGIT_CHAR(DigitCharacter(static_cast<uint8_t>(value), true), DigitCharacter(static_cast<uint8_t>(value), true, 16));
+	}
+}
+
+
 int main() {
+	TestEveryBase36Character();
+	TestCharacterOfEveryBase36Value();
+	TestBaseSixteenIsTheDefault();
 	TestEveryBaseAndCharacter();
 	TestCharacterOfEveryValue();
 	TestNoDigitAboveFifteen();
