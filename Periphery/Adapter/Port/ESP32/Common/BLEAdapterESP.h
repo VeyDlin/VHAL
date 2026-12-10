@@ -4,6 +4,7 @@
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstring>
+#include <iterator>
 
 
 using ABLE = class BLEAdapterESP;
@@ -32,6 +33,9 @@ public:
 
 
 protected:
+	// Each array holds its real entries and the NimBLE terminators. A service ends its characteristics with one zero entry, and a
+	// characteristic ends its descriptors with one, so the characteristic terminators are at most maxServices and the descriptor
+	// terminators at most maxCharacteristics. The uuids hold one entry per real service, characteristic and descriptor.
 	ble_gatt_svc_def serviceDefs[maxServices + 1] = {};
 	ble_gatt_chr_def characteristicDefs[maxCharacteristics + maxServices] = {};
 	ble_gatt_dsc_def descriptorDefs[maxDescriptors + maxCharacteristics] = {};
@@ -41,6 +45,18 @@ protected:
 
 
 private:
+	// The fill position of the GATT tables. The real counts are what the limits are checked against. The slots are the array
+	// positions, which move on past the terminators too.
+	struct TableCounts {
+		uint8 services = 0;
+		uint8 characteristics = 0;
+		uint8 characteristicSlots = 0;
+		uint8 descriptors = 0;
+		uint8 descriptorSlots = 0;
+		uint8 uuids = 0;
+	};
+
+
 	// One peer's subscription to one value handle. Only subscriptions with notify or indicate set are kept.
 	struct Subscription {
 		ConnectionHandle connection;
@@ -625,32 +641,46 @@ private:
 
 
 	// Fills the NimBLE tables from the registered services. Each service's characteristics end with a zero entry, and so does each
-	// characteristic's descriptor list; those are the NimBLE terminators, and the array sizes leave room for every terminator.
+	// characteristic's descriptor list; those are the NimBLE terminators.
+	//
+	// The limits are checked against the real counts, never against the slots, because a terminator moves a slot without adding an
+	// entry. Every array is large enough, terminators included, by this argument:
+	//   - real services are below maxServices, so serviceDefs (maxServices + 1) holds them and the terminator of the table;
+	//   - real characteristics are below maxCharacteristics, and one terminator follows each service, so the characteristic slots
+	//     stay below maxCharacteristics + maxServices, the size of characteristicDefs;
+	//   - real descriptors are below maxDescriptors, and one terminator follows each characteristic that has descriptors, so there
+	//     are at most maxCharacteristics of them, and the descriptor slots stay below maxDescriptors + maxCharacteristics;
+	//   - the uuids take one entry per real service, characteristic and descriptor, below maxServices + maxCharacteristics +
+	//     maxDescriptors.
+	// Each write comes after its check, so no write reaches past its array.
 	ResultStatus BuildGattTable() {
-		uint8 serviceCount = 0;
-		uint8 characteristicCount = 0;
-		uint8 descriptorCount = 0;
-		uint8 uuidCount = 0;
+		// The sizes the argument above relies on. The class is complete here, so the arrays can be measured.
+		static_assert(std::size(serviceDefs) >= maxServices + 1, "serviceDefs holds the services and the terminator");
+		static_assert(std::size(characteristicDefs) >= maxCharacteristics + maxServices, "characteristicDefs holds the characteristics and their terminators");
+		static_assert(std::size(descriptorDefs) >= maxDescriptors + maxCharacteristics, "descriptorDefs holds the descriptors and their terminators");
+		static_assert(std::size(uuids) >= maxServices + maxCharacteristics + maxDescriptors, "uuids holds one entry per real service, characteristic and descriptor");
+
+		TableCounts counts;
 
 		for (Service *service = services; service != nullptr; service = service->next) {
-			if (serviceCount == maxServices) {
+			if (counts.services >= maxServices) {
 				return ResultStatus::outOfRange;
 			}
 
-			ResultStatus status = StoreUuid(service->uuid, uuids[uuidCount]);
+			ResultStatus status = StoreUuid(service->uuid, uuids[counts.uuids]);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			ble_gatt_svc_def& definition = serviceDefs[serviceCount];
+			ble_gatt_svc_def& definition = serviceDefs[counts.services];
 			definition.type = BLE_GATT_SVC_TYPE_PRIMARY;
-			definition.uuid = &uuids[uuidCount].u;
+			definition.uuid = &uuids[counts.uuids].u;
 			definition.includes = nullptr;
-			definition.characteristics = &characteristicDefs[characteristicCount];
-			uuidCount++;
+			definition.characteristics = &characteristicDefs[counts.characteristicSlots];
+			counts.uuids++;
 
 			for (Characteristic *characteristic = service->characteristics; characteristic != nullptr; characteristic = characteristic->next) {
-				if (characteristicCount == maxCharacteristics) {
+				if (counts.characteristics >= maxCharacteristics) {
 					return ResultStatus::outOfRange;
 				}
 
@@ -660,13 +690,13 @@ private:
 					return ResultStatus::invalidParameter;
 				}
 
-				status = StoreUuid(characteristic->uuid, uuids[uuidCount]);
+				status = StoreUuid(characteristic->uuid, uuids[counts.uuids]);
 				if (status != ResultStatus::ok) {
 					return status;
 				}
 
-				ble_gatt_chr_def& chr = characteristicDefs[characteristicCount];
-				chr.uuid = &uuids[uuidCount].u;
+				ble_gatt_chr_def& chr = characteristicDefs[counts.characteristicSlots];
+				chr.uuid = &uuids[counts.uuids].u;
 				chr.access_cb = OnGattAccess;
 				chr.arg = characteristic;
 				chr.flags = CastFlags(*characteristic);
@@ -674,22 +704,23 @@ private:
 				chr.val_handle = &characteristic->valueHandle;
 				chr.descriptors = nullptr;
 				chr.cpfd = nullptr;
-				uuidCount++;
+				counts.uuids++;
 
-				status = BuildDescriptors(*characteristic, chr, descriptorCount, uuidCount);
+				status = BuildDescriptors(*characteristic, chr, counts);
 				if (status != ResultStatus::ok) {
 					return status;
 				}
 
-				characteristicCount++;
+				counts.characteristics++;
+				counts.characteristicSlots++;
 			}
 
-			characteristicDefs[characteristicCount] = ble_gatt_chr_def{};
-			characteristicCount++;
-			serviceCount++;
+			characteristicDefs[counts.characteristicSlots] = ble_gatt_chr_def{};
+			counts.characteristicSlots++;
+			counts.services++;
 		}
 
-		serviceDefs[serviceCount] = ble_gatt_svc_def{};
+		serviceDefs[counts.services] = ble_gatt_svc_def{};
 		return ResultStatus::ok;
 	}
 
@@ -697,14 +728,14 @@ private:
 	// Fills the descriptor list of one characteristic, which ends with a zero entry (ble_gatts.c:1241 walks it up to that entry).
 	// A characteristic without descriptors keeps the NULL pointer. The stack owns 0x2902: notify and indicate add it themselves, so
 	// a second one is refused here, and the access callback is required for each entry (ble_gatts.c:741-754).
-	ResultStatus BuildDescriptors(Characteristic& characteristic, ble_gatt_chr_def& chr, uint8& descriptorCount, uint8& uuidCount) {
+	ResultStatus BuildDescriptors(Characteristic& characteristic, ble_gatt_chr_def& chr, TableCounts& counts) {
 		if (characteristic.descriptors == nullptr) {
 			return ResultStatus::ok;
 		}
 
-		chr.descriptors = &descriptorDefs[descriptorCount];
+		chr.descriptors = &descriptorDefs[counts.descriptorSlots];
 		for (Descriptor *descriptor = characteristic.descriptors; descriptor != nullptr; descriptor = descriptor->next) {
-			if (descriptorCount == maxDescriptors) {
+			if (counts.descriptors >= maxDescriptors) {
 				return ResultStatus::outOfRange;
 			}
 
@@ -717,24 +748,26 @@ private:
 				return ResultStatus::invalidParameter;
 			}
 
-			ResultStatus status = StoreUuid(descriptor->uuid, uuids[uuidCount]);
+			ResultStatus status = StoreUuid(descriptor->uuid, uuids[counts.uuids]);
 			if (status != ResultStatus::ok) {
 				return status;
 			}
 
-			ble_gatt_dsc_def& definition = descriptorDefs[descriptorCount];
-			definition.uuid = &uuids[uuidCount].u;
+			ble_gatt_dsc_def& definition = descriptorDefs[counts.descriptorSlots];
+			definition.uuid = &uuids[counts.uuids].u;
 			definition.att_flags = CastAttFlags(*descriptor);
 			definition.min_key_size = 0;
 			definition.access_cb = OnGattAccess;
 			definition.arg = descriptor;
-			uuidCount++;
-			descriptorCount++;
+			counts.uuids++;
+			counts.descriptors++;
+			counts.descriptorSlots++;
 		}
 
-		// The zero entry ends the list. There is room for it: each characteristic that has descriptors adds one to the count.
-		descriptorDefs[descriptorCount] = ble_gatt_dsc_def{};
-		descriptorCount++;
+		// The zero entry ends the list. Its slot is below maxDescriptors + maxCharacteristics: at most maxCharacteristics characteristics
+		// have a list, and the slots hold the real descriptors plus one terminator per list before this one.
+		descriptorDefs[counts.descriptorSlots] = ble_gatt_dsc_def{};
+		counts.descriptorSlots++;
 		return ResultStatus::ok;
 	}
 
