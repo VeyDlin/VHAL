@@ -22,5 +22,4 @@ SOFTWARE.
 
 Third-party code included in this repository keeps its own license: the
 FreeRTOS kernel and the STM32 drivers and device headers (git submodules, with
-their license files), and the Nordic nRF8001 ACI library (notices in its source
-files).
+their license files).

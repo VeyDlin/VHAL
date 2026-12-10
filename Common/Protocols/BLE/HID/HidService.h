@@ -6,6 +6,8 @@
 #include <type_traits>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // A report that the service does not have. It takes the constructor arguments of a report and holds nothing, so a device that is not chosen
 // costs no storage.
 struct HidNothing {

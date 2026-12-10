@@ -2,6 +2,8 @@
 
 Extensible firmware bootloader framework with command protocol, Flash memory support, optional AES encryption, and pluggable communication transports.
 
+Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) and of `NRF8001Communication.h` refer to them as they were at commit d693b65, before they were removed.
+
 ## Table of Contents
 
 - [Architecture](#architecture)
@@ -18,7 +20,6 @@ Extensible firmware bootloader framework with command protocol, Flash memory sup
   - [Virtual Methods to Implement](#virtual-methods-to-implement)
 - [FLASHBootloader -- Flash Memory Bootloader](#flashbootloader----flash-memory-bootloader)
 - [AESFLASHBootloader -- Encrypted Bootloader](#aesflashbootloader----encrypted-bootloader)
-- [NRF8001Communication -- BLE Transport](#nrf8001communication----ble-transport)
 - [Host Tool (vboot)](#host-tool-vboot)
 - [BLECommunication -- BLE Transport](#blecommunication----ble-transport)
 - [USBCommunication -- USB Transport](#usbcommunication----usb-transport)
@@ -145,7 +146,7 @@ public:
 Key contract:
 - `Process()` must be non-blocking (< 10 ms).
 - `DataReceivedCallback` should only be called with valid, CRC-checked data, from the same context as `Process()`.
-- An empty span passed to the callback means "the transport lost framing (reconnect, or a message it could not complete)". The bootloader then drops its partial input and the pending response. It does not abort an erase or change the write stream, so a transport may call it on every disconnect and whenever it gives up on a message (see [NRF8001Communication](#nrf8001communication----ble-transport)).
+- An empty span passed to the callback means "the transport lost framing (reconnect, or a message it could not complete)". The bootloader then drops its partial input and the pending response. It does not abort an erase or change the write stream, so a transport may call it on every disconnect and whenever it gives up on a message (see [Framing and transport rules](#framing-and-transport-rules)).
 - `SendData()` returns `ResultStatus::ok` when the data was sent, `ResultStatus::busy` when the transport cannot take it yet (the bootloader keeps the response and retries once `IsReadyToSend()` is true), `ResultStatus::notReady` when not connected, and any other status when the data was dropped.
 - `GetMaxPacketSize()` returns payload size without protocol overhead.
 
@@ -526,40 +527,108 @@ The IV is not secret: it is sent in the clear and stored in the device. Its purp
 - ECB/CBC modes require data aligned to 16-byte blocks; CTR works with any size.
 - For CBC, the IV chains across consecutive decrypt calls and restarts on `Erase` and `ResetWritePos`.
 
-## NRF8001Communication -- BLE Transport
+## Host Tool (vboot)
 
-`ICommunication` implementation for the Nordic NRF8001 BLE chip, using `CompactStreamingProtocol` for packet fragmentation over 20-byte BLE characteristics.
+`.tool` in this folder holds `vboot`, a Node.js command-line tool for the host side: AES key files, firmware packages (`.vbp`, plain or encrypted, with a random IV per image), flashing over BLE, image conversion and factory images. It also has a device simulator built from these sources. Full documentation: [vboot -- Bootloader Host Tool](/docs/Common/Utilities/Bootloader/.tool).
+
+```
+cd VHAL/Common/Utilities/Bootloader/.tool && npm install
+node src/cli.ts key generate -o app.key
+node src/cli.ts pack app.elf -o app.vbp --key app.key
+node src/cli.ts flash app.vbp --start
+```
+
+`vboot flash` runs the workflow below, including the retry rules.
+
+## BLECommunication -- BLE Transport
+
+`ICommunication` implementation over the generic `BLEAdapter` (`Periphery/Adapter/BLEAdapter.h`). It works with any port of that adapter, such as `ABLE` on ESP32, and does not depend on a particular chip. It also serves the nRF8001 through `BLEAdapterNRF8001` (see [Usage with the nRF8001](#usage-with-the-nrf8001)), and it keeps the wire format of the removed `NRF8001Communication`: the same clients talk to either one.
 
 ```cpp
-template<size_t MaxPacketCount = 4, size_t BufferSize = 512>
-class NRF8001Communication : public ICommunication;
+template<size_t MaxPacketCount = 4, size_t RxQueuePackets = 16>
+class BLECommunication : public ICommunication;
 ```
+
+Header: `#include <Utilities/Bootloader/Communication/BLECommunication.h>`
 
 ### Usage
 
 ```cpp
-NRF8001Communication<> bleCom(spiAdapter, reqnPin, rdynPin, resetPin, "MyDevice");
+static ABLE bleAdapter;
+static BLECommunication<> bleCom(bleAdapter);
 
-bleCom.Initialize();
-// In main loop:
-bleCom.Process();  // Polls BLE stack, handles connections, processes data
+bleCom.RegisterService();                       // 1. GATT table, before the radio starts
+bleAdapter.SetParameters({ .deviceName = "MyDevice" });   // 2. radio starts
+BLEAdapter::AdvertisingConfig advertising;
+bleCom.StartAdvertising(advertising);           // 3. advertises the bootloader service UUID
+
+// In the main loop
+bleCom.Process();
 ```
+
+`Initialize()` does the same as `RegisterService()` and is safe to call again.
+
+### Setup order
+
+| Step | Call | Notes |
+|-|-|-|
+| 1 | `RegisterService()` | Must run before the radio starts. Returns `busy` once `SetParameters()` has started it |
+| 2 | `ble.SetParameters()` | Builds the GATT table and starts the radio |
+| 3 | `StartAdvertising()` | Advertises the bootloader UUID unless the config gives `serviceUuids`. Keep the manufacturer data alive while advertising |
+| 4 | `Process()` | Call it regularly. It handles connection changes, drains received packets and runs the protocol timeouts |
+
+### Usage with the nRF8001
+
+`BLEAdapterNRF8001` is the nRF8001 as a `BLEAdapter`, so `BLECommunication` runs on the chip with it. Headers: `#include <Drivers/Radio/nRF8001/BLEAdapterNRF8001.h>` and `#include <Utilities/Bootloader/Communication/BLECommunication.h>`.
+
+```cpp
+BLEAdapterNRF8001 adapter(spi, requestPin, readyPin, resetPin, &bondStorage);   // bondStorage is optional (nullptr keeps no bonds)
+BLECommunication<> bleCom(adapter);
+
+bleCom.RegisterService();                       // 1. GATT table, before the radio starts
+BLEAdapter::Parameters parameters;
+parameters.deviceName = "MyDevice";
+adapter.SetParameters(parameters);              // 2. the chip starts
+BLEAdapter::AdvertisingConfig advertising;
+bleCom.StartAdvertising(advertising);           // 3. advertises the bootloader service UUID
+
+// In the main loop. The nRF8001 is driven from adapter.Process(), so the application calls it as well
+adapter.Process();
+bleCom.Process();
+```
+
+`spi`, `requestPin`, `readyPin` and `resetPin` are the `ASPI` and `AGPIO` objects of the port. The adapter, the bond storage and the communication object must outlive the radio.
 
 ### BLE Service Layout
 
 | UUID | Role |
 |-|-|
 | `00004242-...` | Bootloader service |
-| `00004243-...` | RX characteristic (BLEWrite) |
-| `00004244-...` | TX characteristic (BLENotify) |
+| `00004243-...` | RX characteristic (write with and without response) |
+| `00004244-...` | TX characteristic (notify) |
 
-The transport handles BLE connection/disconnection events, protocol state reset on reconnection, and asynchronous multi-packet transmission via `CompactStreamingProtocol`.
+### Wire compatibility with the earlier nRF8001 transport
+
+The nRF8001 transport that this class replaces (`NRF8001Communication`, removed) used the same wire format, so the same clients talk to either one. Same: service and characteristic UUIDs, `CompactStreamingProtocol<20, MaxPacketCount>` framing, 20-byte packets, and the protocol's 512-byte send limit. A larger `SendData()` returns `error` in both. The protocol is reset on connect and on disconnect, and the bootloader receives the empty-span reset signal at those same two points. The fragment format v2 (message ids, last-fragment flag), its duplicate filter and its receive reset come from the shared protocol. `IsReadyToSend()` is `true` only while connected and not transmitting, in both.
+
+Framing loss is reported the same way in both. An outgoing message abandoned after its retries, and a receive reset (a new message started while the previous incoming one was incomplete), both give the bootloader an empty span. See [Fragment Format (v2)](#fragment-format-v2) and the abandoned-message rules in the [Framing and transport rules](#framing-and-transport-rules) section.
+
+Different, and why:
+
+- No `0x2901` descriptors. The adapter has no descriptor API, so the user descriptions "Bootloader", "RX" and "TX" are not published.
+- The RX characteristic also accepts writes without response. The nRF8001 side accepted only writes with response. Clients that write with response still work.
+- Advertising is restarted after each disconnect. The old nRF8001 driver did this itself, and the ESP32 port does not, so this class does it.
+- The receive queue holds whole writes, not bytes. The earlier nRF8001 transport staged received bytes in a ring buffer of `BufferSize` bytes. This class holds `RxQueuePackets` writes, because the host task cannot wait for the application task. A write that does not fit, or a write longer than 20 bytes, is dropped and counted by `GetDroppedPackets()`. The dropped fragment is not acknowledged, so the client retransmits it.
+
+### Framing and transport rules
+
+The transport handles BLE connection and disconnection events, resets the protocol on reconnection, and sends multi-packet messages asynchronously via `CompactStreamingProtocol`.
 
 Receive path:
-- Each BLE write is copied in the BLE event handler into a staging ring buffer. `Process()` then drains the staging buffer into the protocol. The protocol is never called from inside the BLE driver's event processing, so an ACK is never sent re-entrantly.
+- Each BLE write is copied in the BLE host task into the receive queue. `Process()` then moves the queued writes into the protocol. The protocol is never called from inside the BLE stack's event processing, so an ACK is never sent re-entrantly.
 - Several writes in one `Process()` pass are all kept.
 - Empty data is ignored.
-- On connect and disconnect the protocol is reset, the staging buffer is cleared, and the bootloader receives an empty span (drop partial input, see [Timing and Transport](#timing-and-transport)).
+- On connect and disconnect the protocol is reset, the receive queue is cleared, and the bootloader receives an empty span (drop partial input, see [Timing and Transport](#timing-and-transport)).
 
 Transmit path:
 - `IsReadyToSend()` is `true` only while connected and no fragment transfer is in progress. The bootloader holds its response until then.
@@ -600,77 +669,6 @@ Receiver rules, for each data fragment with a valid CRC, in this order:
 
 The ACK is sent before the payload is delivered. Empty fragments follow the same sequencing but deliver nothing.
 
-## Host Tool (vboot)
-
-`.tool` in this folder holds `vboot`, a Node.js command-line tool for the host side: AES key files, firmware packages (`.vbp`, plain or encrypted, with a random IV per image), flashing over BLE, image conversion and factory images. It also has a device simulator built from these sources. Full documentation: [vboot -- Bootloader Host Tool](/docs/Common/Utilities/Bootloader/.tool).
-
-```
-cd VHAL/Common/Utilities/Bootloader/.tool && npm install
-node src/cli.ts key generate -o app.key
-node src/cli.ts pack app.elf -o app.vbp --key app.key
-node src/cli.ts flash app.vbp --start
-```
-
-`vboot flash` runs the workflow below, including the retry rules.
-
-## BLECommunication -- BLE Transport
-
-`ICommunication` implementation over the generic `BLEAdapter` (`Periphery/Adapter/BLEAdapter.h`). It works with any port of that adapter, such as `ABLE` on ESP32, and does not depend on a particular chip. It is wire-compatible with `NRF8001Communication`: the same clients talk to either one.
-
-```cpp
-template<size_t MaxPacketCount = 4, size_t RxQueuePackets = 16>
-class BLECommunication : public ICommunication;
-```
-
-Header: `#include <Utilities/Bootloader/Communication/BLECommunication.h>`
-
-### Usage
-
-```cpp
-static ABLE bleAdapter;
-static BLECommunication<> bleCom(bleAdapter);
-
-bleCom.RegisterService();                       // 1. GATT table, before the radio starts
-bleAdapter.SetParameters({ .deviceName = "MyDevice" });   // 2. radio starts
-BLEAdapter::AdvertisingConfig advertising;
-bleCom.StartAdvertising(advertising);           // 3. advertises the bootloader service UUID
-
-// In the main loop
-bleCom.Process();
-```
-
-`Initialize()` does the same as `RegisterService()` and is safe to call again.
-
-### Setup order
-
-| Step | Call | Notes |
-|-|-|-|
-| 1 | `RegisterService()` | Must run before the radio starts. Returns `busy` once `SetParameters()` has started it |
-| 2 | `ble.SetParameters()` | Builds the GATT table and starts the radio |
-| 3 | `StartAdvertising()` | Advertises the bootloader UUID unless the config gives `serviceUuids`. Keep the manufacturer data alive while advertising |
-| 4 | `Process()` | Call it regularly. It handles connection changes, drains received packets and runs the protocol timeouts |
-
-### BLE Service Layout
-
-| UUID | Role |
-|-|-|
-| `00004242-...` | Bootloader service |
-| `00004243-...` | RX characteristic (write with and without response) |
-| `00004244-...` | TX characteristic (notify) |
-
-### Wire compatibility with NRF8001Communication
-
-Same: service and characteristic UUIDs, `CompactStreamingProtocol<20, MaxPacketCount>` framing, 20-byte packets, and the protocol's 512-byte send limit. A larger `SendData()` returns `error` in both. The protocol is reset on connect and on disconnect, and the bootloader receives the empty-span reset signal at those same two points. The fragment format v2 (message ids, last-fragment flag), its duplicate filter and its receive reset come from the shared protocol. `IsReadyToSend()` is `true` only while connected and not transmitting, in both.
-
-Framing loss is reported the same way in both. An outgoing message abandoned after its retries, and a receive reset (a new message started while the previous incoming one was incomplete), both give the bootloader an empty span. See [Fragment Format (v2)](#fragment-format-v2) and the abandoned-message rules in the NRF8001Communication section.
-
-Different, and why:
-
-- No `0x2901` descriptors. The adapter has no descriptor API, so the user descriptions "Bootloader", "RX" and "TX" are not published.
-- The RX characteristic also accepts writes without response. The nRF8001 side accepted only writes with response. Clients that write with response still work.
-- Advertising is restarted after each disconnect. The NRF8001 driver does this itself, and the ESP32 port does not, so this class does it.
-- The receive queue holds whole writes, not bytes. NRF8001Communication stages received bytes in a ring buffer of `BufferSize` bytes. This class holds `RxQueuePackets` writes, because the host task cannot wait for the application task. A write that does not fit, or a write longer than 20 bytes, is dropped and counted by `GetDroppedPackets()`. The dropped fragment is not acknowledged, so the client retransmits it.
-
 ### Threading model
 
 - `onWrite` (RX) and `onEvent` run in the BLE host task. `onWrite` copies a value into a fixed queue of `RxQueuePackets` packets. `onEvent` empties that queue and sets a flag on connect and disconnect, so a packet from an old link never reaches the next one. The critical sections cover only the queue updates.
@@ -686,7 +684,7 @@ The constructor sets `ble.onEvent`, because the adapter has one event slot. An a
 - Call `RegisterService()` before `SetParameters()`. After that the GATT table is fixed.
 - The object owns the GATT objects that the adapter points to. It must outlive the radio, and it is not copyable or movable.
 - Only `Connected` and `Disconnected` are used. Other events are forwarded to `onEvent`.
-- A disconnect and a reconnect that both happen between two `Process()` calls look like one unbroken link, so the protocol is not reset. `NRF8001Communication` has the same limit.
+- A disconnect and a reconnect that both happen between two `Process()` calls look like one unbroken link, so the protocol is not reset.
 - The echo test ran on hardware before the refactor. The refactored version has been compiled (the ESP32 harness check `CheckBleCommunication.cpp`) but not yet run on hardware. The hardware re-run is still to do.
 
 ## USBCommunication -- USB Transport

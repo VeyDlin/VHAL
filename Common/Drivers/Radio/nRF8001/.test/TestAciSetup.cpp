@@ -5,6 +5,8 @@
 #include <vector>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // Host tests of the setup builder: the CRC against the check value of CRC-16/CCITT-FALSE, the blocks of one service and one
 // characteristic against the bytes the old driver writes (nRF8001.h:322 to :798, base messages :34 to :73), and the refusals of
 // Validate. The expected bytes are written out here; the offsets follow the old rule: each block advances the offset of its block

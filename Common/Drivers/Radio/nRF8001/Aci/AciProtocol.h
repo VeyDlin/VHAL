@@ -2,6 +2,8 @@
 #include <VHAL.h>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // The protocol of the nRF8001 Application Controller Interface (ACI): the opcodes, the status codes and the field offsets of
 // the frames. Every value is a fact of the Nordic headers that the old driver ships beside this folder, in utility/. The
 // citations name the file and the line: "aci_cmds.h:67" is line 67 of utility/aci_cmds.h.

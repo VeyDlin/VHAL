@@ -5,6 +5,8 @@ control, in any combination, on one HID service (0x1812). The report maps are th
 [USBHidReportBuilder](../USB/Class/HID/USBHidReportBuilder), so a device has the same reports on USB and on BLE. The helpers are headers
 and cost nothing until they are used. See the [BLE helpers](README).
 
+Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+
 | Header | What it gives |
 |--------|---------------|
 | `HidService.h` | `HidService<Keyboard, Mouse, ConsumerControl>`: the service, with only the reports that are chosen |

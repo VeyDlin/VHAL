@@ -3,6 +3,8 @@
 #include <VHAL.h>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // The SPI transport of the nRF8001: the REQN, RDYN and RESET lines and the frame exchange. The application configures the SPI
 // (see the README of the folder): mode 0, least significant bit first, the clock the old transport used. The frame of the chip
 // is one exchange in two parts, as the old driver does it (hal_aci_tl.cpp:176 to :209):

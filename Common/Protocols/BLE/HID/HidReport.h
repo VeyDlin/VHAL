@@ -5,6 +5,8 @@
 #include <array>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+//
 // One Report characteristic (0x2A4D) of an HID over GATT device, with its Report Reference descriptor (0x2908). The descriptor's value is
 // the report ID and then the report type (1 input, 2 output, 3 feature), as the old nRF8001 driver writes it (BLEHIDReportReferenceDescriptor.h)
 // and ESP-IDF's ble_hidd.c adds it (report_id, then report_type). The value of the characteristic is the report without its ID byte,

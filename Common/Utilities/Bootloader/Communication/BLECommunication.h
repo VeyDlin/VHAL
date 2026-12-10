@@ -9,6 +9,9 @@
 #include <span>
 
 
+// Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) and of NRF8001Communication.h refer to them as they were at
+// commit d693b65, before they were removed.
+//
 // Bootloader transport over the generic BLE adapter. Wire-compatible with NRF8001Communication: the same service and
 // characteristics, CompactStreamingProtocol framing with 20-byte packets, and the same reset signals to the bootloader.
 //

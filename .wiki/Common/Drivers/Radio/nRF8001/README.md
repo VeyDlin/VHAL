@@ -3,6 +3,8 @@
 `BLEAdapterNRF8001` is the nRF8001 behind the `BLEAdapter` contract (`Periphery/Adapter/BLEAdapter.h`). The application uses it
 the same way it uses any BLE port: register services, set the parameters, advertise, and call `Process()` in its loop.
 
+Citations of the old nRF8001 driver (`nRF8001.h`, `BLE*.h`, `utility/...`) refer to it as it was at commit d693b65, before it was removed.
+
 ```cpp
 BLEAdapterNRF8001 adapter(spi, requestPin, readyPin, resetPin, &bondStorage);
 BatteryService battery(adapter);
@@ -64,11 +66,11 @@ Pass a `INrf8001BondStorage` to the constructor to keep bonds across resets. The
 successful bond, at the next disconnect, and writes the stored bond back at the next start. Without a storage, pairing works for
 the current power cycle only. The bytes are opaque: the application stores what `Read` and `Write` pass through.
 
-## Hardware check before the old driver is removed
+## Hardware check
 
-The old files in `Common/Drivers/Radio/nRF8001/` (`nRF8001.h`, `BLEPeripheral.h`, `utility/`, and the other `BLE*.h` files) are
-still in the tree. They stay until the hardware check below passes on a board: the new driver has not run on a chip yet, and the
-host tests run against a model of the chip written from the headers.
+The old driver (`nRF8001.h`, `BLE*.h`, `utility/`) was removed; its last state is at commit d693b65. The hardware check of the
+new driver is still due: the new driver has not run on a chip yet, and the host tests run against a model of the chip written
+from the headers.
 
 The check covers:
 

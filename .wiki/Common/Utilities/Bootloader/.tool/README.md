@@ -193,7 +193,7 @@ Errors are printed as `error: <message>` and the exit code is 1.
 
 | Transport | Options | Notes |
 |-|-|-|
-| `ble` | `--ble-device <name or address>`, `--ble-scan-timeout <ms>` (5000), `--ble-connect-timeout <ms>` (10000) | Bluetooth LE to the [NRF8001Communication](/docs/Common/Utilities/Bootloader) service: service `4242`, RX `4243` (write), TX `4244` (notify). Without `--ble-device` the only device that advertises the service is used. A name that several boards share is an error; an address always selects one board. The connect timeout applies to the connection, the service discovery and the subscription, each |
+| `ble` | `--ble-device <name or address>`, `--ble-scan-timeout <ms>` (5000), `--ble-connect-timeout <ms>` (10000) | Bluetooth LE to the [BLECommunication](/docs/Common/Utilities/Bootloader) service: service `4242`, RX `4243` (write), TX `4244` (notify). Without `--ble-device` the only device that advertises the service is used. A name that several boards share is an error; an address always selects one board. The connect timeout applies to the connection, the service discovery and the subscription, each |
 | `sim` | `--sim-exe <path>`, `--sim-args <text>` | The [simulator](#simulator) |
 
 Both carry the bootloader packets in the `CompactStreamingProtocol` fragment format v2 (see [Fragment Format (v2)](/docs/Common/Utilities/Bootloader#fragment-format-v2)).
