@@ -63,7 +63,7 @@ Until the next successful `SetParameters()`, every operation returns `noInit`. T
 
 The FIFO layout is the same at both speeds, so the full-speed layout does not change when `highSpeed` is clear. A packet size out of its range is `invalidParameter`.
 
-Only endpoints 0 to 7 are used. OUT endpoints 8 to 15 are not opened. No DMA is used: the core runs in slave mode, `GAHBCFG.DMAEN = 0`.
+Only endpoints 0 to 7 are used. OUT endpoints 8 to 15 are not opened. The slave family (`USBDwc2FamilyP4`, `AUSB`) uses no DMA: the core runs with `GAHBCFG.DMAEN = 0`. The buffer DMA family is described below.
 
 The GUSBCFG reset value on the chip is `0x00001408`. Its turnaround field `TRDT` is 5, which is the value for the 16-bit UTMI PHY the adapter uses. The adapter sets `PHYIF` (bit 3), clears `ULPI_UTMI_SEL` (bit 4) and `PHYSEL` (bit 6), and sets `TOUTCAL` to 5 (IDF `usb_dwc_hal.c:118`, the host path).
 
@@ -72,6 +72,33 @@ The GUSBCFG reset value on the chip is `0x00001408`. Its turnaround field `TRDT`
 The adapter sets `GOTGCTL.BVALOEN` (bit 6) and `GOTGCTL.BVALOVAL` (bit 7) before the soft connect. The ST HAL sets the same two bits before it connects (`stm32f4xx_ll_usb.c:318-320`; bit positions in `stm32f412cx.h:11640-11643`).
 
 The reason is the board: B-session valid reads 0 with the cable attached, so the core would not see a session and would not enumerate. The override makes the core treat the session as valid.
+
+## Buffer DMA Family
+
+`AUSBBufferDma` (`USBDeviceAdapterESP<USBDwc2FamilyP4BufferDma>`) is the same core in buffer DMA mode. The core's AHB master moves the packets between the FIFOs and memory, so the CPU does no FIFO access. The slave FIFO cost about 80 CPU cycles per word on the P4. `GAHBCFG.DMAEN` is set with the single AHB burst (`HBSTLEN` 0, as IDF sets it, `usb_dwc_hal.c:90`), and the receive FIFO interrupt is masked, as ST does (`stm32f4xx_ll_usb.c:441`). The class and the rest of the adapter are unchanged. The slave family stays the default.
+
+The DMA family and its alias are in their own header, `#include <Adapter/Port/ESP32/Common/USBDeviceAdapterBufferDmaESP.h>`, which includes IDF's `esp_cache.h`. That header is in the IDF component `esp_mm`, so a build that uses `AUSBBufferDma` adds `esp_mm` to the `REQUIRES` list of its component. A slave-mode build does not include that header and does not need `esp_mm`.
+
+What the mode does:
+
+- Endpoint 0 always goes through its own bounce slots, one packet at a time. The SETUP packets are written to a setup area, which the port reads after the SETUP interrupt.
+- Another endpoint goes zero-copy when its span qualifies (below). The core reads or writes the span directly. Otherwise each packet goes through the endpoint's 512-byte bounce slot.
+- A closed, stalled or abandoned endpoint is pointed back at its bounce slot, so no caller span stays armed.
+
+Alignment rules for zero-copy:
+
+| Direction | The span qualifies when |
+|-----------|-------------------------|
+| IN | The start is 4-byte aligned, the span is reachable by the DMA, and its packets fit the transfer size (19 bits) and the packet count (10 bits). The span is written back from the cache, and the whole transfer is armed at once. |
+| OUT | The start and the size are multiples of 64 bytes, the size is a whole number of packets, the span is reachable, and the packets fit the same limits. The span is written back before the arm, and invalidated after the completion. The received length is the armed size less the transfer size the core left. |
+
+A span that does not qualify goes packet by packet through the bounce slot, and a packet that does not fit the caller's room is dropped with `DataOverrun`, as in slave mode.
+
+The RAM cost is the bounce store: 192 + 7 x 2 x 512 = 7360 bytes on the P4 (the setup area and endpoint 0 slots of 64 bytes each, and one 512-byte IN and one 512-byte OUT slot for each of endpoints 1 to 7). The store is cache-line aligned, and it must be in internal RAM. `Initialization()` returns `notReady` when the store is not reachable by the DMA. The 512-byte slot is the limit: `OpenEndpoint()` of an endpoint other than 0 with a packet above 512 bytes returns `notSupported` (for example an interrupt endpoint of 1024 bytes at high speed).
+
+Cache sync (IDF `components/usb/hcd_dwc.c:300-320`): the family writes back the memory the core reads (`esp_cache_msync` with `ESP_CACHE_MSYNC_FLAG_DIR_C2M` and `UNALIGNED`), and invalidates the memory the core wrote (`DIR_M2C`, always on cache-line aligned ranges, since M2C refuses `UNALIGNED`). `esp_cache_msync` takes no blocking lock in interrupt context: its mutex is taken only from a task that can yield (`components/esp_mm/esp_cache_msync.c:44-79`), and the port calls it from `IrqHandler()`.
+
+Control transfers in this mode follow ST's DMA path. The SETUP arm is enabled with EPENA, as `USB_EP0_OutStart` does (`stm32f4xx_ll_usb.c:1378-1412`). The setup handler runs before the arm is prepared again (`stm32f4xx_hal_pcd.c:2354-2375`). A data stage on endpoint 0 OUT must therefore be started from the setup callback. A data stage started later finds the SETUP arm enabled, and the port cannot rewrite its transfer size. The status packet of a control read lands on that enabled arm and completes with no data.
 
 ## Usage Example
 
@@ -105,5 +132,7 @@ The descriptors, the functions and the serial number are the same as for any dev
 ## Tests
 
 The host tests are `Periphery/Adapter/Port/ESP32/.test/TestUsbDeviceAdapterP4.cpp` and `TestUsbDeinitializationP4.cpp`. They run the real adapter class on a register model of the core (`.test/shim/SimDwc2P4Controller.h`), with IDF stubs for the PHY and the interrupt. They check the order of the calls, the failure rules above, the limits and the B-session override. The high-speed cases check DCFG.DSPD, the speed of the enumeration event, the bulk 512 limit at each speed, the FIFO layout with two 512-byte bulk IN endpoints, the default layout, and a 512-byte bulk OUT packet stored whole. The model's `HostBusReset()` runs the enumeration after USBRST, at full speed unless it is given 0. Run them with `./test.cmd ESP32`.
+
+The buffer DMA tests are `TestUsbDeviceAdapterP4Dma.cpp`. They cover enumeration, a control OUT data stage, back-to-back SETUP, zero-copy IN and OUT (full and short packets, with and without a zero-length packet), the bounce path, overrun, stall, closing and bus reset while armed, and the 1024-byte refusal, at both speeds.
 
 The host tests do not run the device. The board confirms the register readings above, the enumerated speed, and the FIFO push and pop base, which is not settled from the sources.

@@ -13,6 +13,7 @@ struct SimDwc2P4Family {
 	static constexpr uint8 EndpointCount = USBDwc2P4Limits::EndpointCount;
 	static constexpr uint16 FifoWords = USBDwc2P4Limits::FifoWords;
 	static constexpr uint16 RxFifoWords = USBDwc2P4Limits::RxFifoWords;
+	static constexpr bool BufferDma = false;
 	static constexpr uintptr_t RegisterBase = SimDwc2P4Controller::RegisterBase;
 	static inline usb_phy_handle_t phyHandle = nullptr;
 
@@ -61,3 +62,38 @@ struct SimDwc2P4SmallFifoFamily : SimDwc2P4Family {
 
 
 using SimDwc2P4SmallFifoAdapter = USBDeviceAdapterESP<SimDwc2P4SmallFifoFamily>;
+
+
+// The same model in buffer DMA mode (USBDwc2FamilyP4BufferDma's rules). The core's DMA addresses are the handles of the model (HandleOf()),
+// and the cache calls are recorded in the model instead of IDF's esp_cache_msync(), so a test reads the order of the syncs and the arms.
+// The handle of a buffer is not a pointer, so the tests that check the data read the caller's own buffers, which the model writes through.
+struct SimDwc2P4BufferDmaFamily : SimDwc2P4Family {
+	static constexpr bool BufferDma = true;
+	static constexpr uint16 CacheLineBytes = 64;
+
+
+	static uint32 ToDmaAddress(const void* pointer) {
+		return SimDwc2P4Controller::Current().HandleOf(pointer);
+	}
+
+
+	// The model's memory is all DMA-capable (see esp_memory_utils.h).
+	static bool IsDmaReachable(const void* pointer, std::size_t size) {
+		(void)pointer;
+		(void)size;
+		return true;
+	}
+
+
+	static void CacheWriteBack(const void* pointer, std::size_t size) {
+		SimDwc2P4Controller::Current().RecordCacheEvent(SimDwc2P4CacheEventKind::WriteBack, pointer, size);
+	}
+
+
+	static void CacheInvalidate(void* pointer, std::size_t size) {
+		SimDwc2P4Controller::Current().RecordCacheEvent(SimDwc2P4CacheEventKind::Invalidate, pointer, size);
+	}
+};
+
+
+using SimDwc2P4BufferDmaAdapter = USBDeviceAdapterESP<SimDwc2P4BufferDmaFamily>;

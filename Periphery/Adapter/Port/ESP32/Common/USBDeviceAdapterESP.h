@@ -31,6 +31,8 @@ struct USBDwc2FamilyP4 {
 	static constexpr uint8 EndpointCount = USBDwc2P4Limits::EndpointCount;
 	static constexpr uint16 FifoWords = USBDwc2P4Limits::FifoWords;
 	static constexpr uint16 RxFifoWords = USBDwc2P4Limits::RxFifoWords;
+	// Slave mode: the CPU moves every packet through the FIFO (USBDwc2ESP.h). The buffer DMA family (USBDeviceAdapterBufferDmaESP.h) changes this.
+	static constexpr bool BufferDma = false;
 	// The core's base. DR_REG_USB2_BASE is DR_REG_HPPERIPH0_BASE + 0 = 0x50000000 (IDF components/soc/esp32p4/register/hw_ver1/soc/reg_base.h:9,
 	// :39), and USB_DWC_HS is the same address in esp32p4.peripherals.ld:117. The address is used here, because reg_base.h is not
 	// included by the device adapter's headers.
