@@ -36,7 +36,7 @@ chip at start, and it stays fixed while the radio runs. Keep the services and ch
 |---|---|---|
 | SPI | host is master | Mode 0, least significant bit first, clock polarity low, clock phase edge 1 (`utility/hal_aci_tl.cpp:305` to `:312`). The old driver set `maxSpeedHz = 2000` there; the chip's real limit is in Nordic's nRF8001 product specification, which is not in this repository, so the clock is the application's choice and is to be confirmed on the module. |
 | REQN | host to chip | Output, idle high. Low asks the chip for an exchange. |
-| RDYN | chip to host | Input with pull-up. Low means the chip has an event or is ready. |
+| RDYN | chip to host | Input with pull-up, or an interrupt on its falling edge with `SetReadyInterrupt()`. Low means the chip has an event or is ready. |
 | RESET | host to chip | Output, idle high. Held low for 100 ms at start (`utility/hal_aci_tl.cpp:221` to `:227`). |
 
 The SPI adapter's chip select is not used by the transport unless the port wires one: the transport holds the bus window with
@@ -101,6 +101,43 @@ The chip gives the link a number of data credits at start, and each `evtDataCred
 The old driver lost a credit each time a send failed on a full command queue: it spent the credit before the send, and the send
 failed (`nRF8001.h:1199` to `:1200`). A lost credit stayed lost for the connection, so `Notify()` ended up returning `busy` for
 good. The adapter spends a credit only once its command is queued.
+
+## Ready interrupt
+
+By default the application calls `Process()` on a timer. `SetReadyInterrupt()` lets a task sleep until the chip needs it: RDYN
+becomes an interrupt on its falling edge, and the handler runs on each edge.
+
+- Call `SetReadyInterrupt()` before `SetParameters()`. The start sets RDYN up as `InterruptFalling` with a pull-up, and a restart of
+  the chip (the advertising UUID restart) keeps the mode. A null handler keeps RDYN a plain input that `Process()` polls.
+- The board supplies the pin's `interruptPeripheryInitialization`, which enables the vector. The vector calls the pin's `IrqHandler()`,
+  and that calls the callback the adapter set.
+- The handler runs in the interrupt, so it must only wake a task: signal an event and return. Do not call `Process()` from it.
+- `Process()` reads the line level as before. If the line is still low at its end (the chip has more events than one call moves),
+  `Process()` calls the handler again, because an event that is already there has no edge.
+- A command that `Notify()` or `StartAdvertising()` queues is sent by the next `Process()`, and no edge wakes the task for it. The
+  task calls `Process()` on its fallback timeout as well as on the wake-up.
+
+```cpp
+OS::Event readyEvent(1000ms, OS::Event::defaultMask);
+
+// Runs in the interrupt of the ready pin: it only wakes the task.
+void OnReady() {
+	readyEvent.Signal();
+}
+
+void StartBle() {
+	adapter.SetReadyInterrupt(OnReady);
+	adapter.SetParameters(parameters);
+}
+
+// The task: it runs Process() when the chip wakes it, and at the fallback timeout of one second.
+void BleTask() {
+	while (true) {
+		readyEvent.Wait();
+		adapter.Process();
+	}
+}
+```
 
 ## Bonding
 
