@@ -527,6 +527,15 @@ void ExchangeReceiveBodyDroppedWithoutReceiver() {
 }
 
 
+void ExchangeResponseStartedTracksBegin() {
+	FakeSocket socket;
+	HttpExchange exchange = MakeGet(socket);
+	VHAL_CHECK(!exchange.ResponseStarted());
+	VHAL_CHECK(exchange.Begin(200U) == ResultStatus::ok);
+	VHAL_CHECK(exchange.ResponseStarted());
+}
+
+
 int main() {
 	const struct TestCase {
 		const char *name;
@@ -557,6 +566,7 @@ int main() {
 		{ "http-exchange-request-accessors", ExchangeRequestAccessors },
 		{ "http-exchange-receive-body-pieces", ExchangeReceiveBodyPieces },
 		{ "http-exchange-receive-body-without-receiver", ExchangeReceiveBodyDroppedWithoutReceiver },
+		{ "http-exchange-response-started", ExchangeResponseStartedTracksBegin },
 	};
 
 	for (const TestCase &testCase : cases) {

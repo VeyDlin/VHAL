@@ -208,6 +208,12 @@ public:
 	}
 
 
+	// True once a header block has been started by Begin(). The server answers 500 or 400 only while this is false.
+	bool ResponseStarted() const {
+		return state != WriterState::idle;
+	}
+
+
 	// Keeps receiver for the body pieces. Without a receiver the body is discarded.
 	void ReceiveBody(Callback::Function<void(std::span<const uint8>)> receiver) {
 		bodyReceiver = receiver;
