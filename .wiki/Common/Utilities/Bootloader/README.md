@@ -864,17 +864,17 @@ loaders with a stub flash and stub transports. Run it with `./test.cmd -R "Bootl
 
 | Case | Baseline | M4 text | M4 RAM | M0+ text | M0+ RAM |
 |---|---|---:|---:|---:|---:|
-| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 8432 | 3164 | 9192 | 3164 |
-| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 11496 | 3956 | 12100 | 3956 |
-| FLASHBootloader over a raw link (USB shape) | raw link | 5792 | 2056 | 6456 | 2056 |
-| CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 2080 | 1084 | 2144 | 1084 |
-| FLASHBootloader over VUB, default options | VUB transport | 10880 | 972 | 11372 | 972 |
-| FLASHBootloader over VUB, all commands | VUB transport | 14588 | 1772 | 15216 | 1772 |
-| FLASHBootloader over VUB, default options, whole image | raw link | 12972 | 2980 | 13972 | 2980 |
+| FLASHBootloader over CompactStreamingProtocol<20, 4> (BLE shape) | packet link | 7724 | 3148 | 8436 | 3148 |
+| AESFLASHBootloader<AES128, CTR> over CompactStreamingProtocol<20, 4> | packet link | 10720 | 3944 | 11292 | 3944 |
+| FLASHBootloader over a raw link (USB shape) | raw link | 5588 | 2052 | 6240 | 2052 |
+| CompactStreamingProtocol<20, 4> alone on the packet link | packet link | 1764 | 684 | 1804 | 684 |
+| FLASHBootloader over VUB, default options | VUB transport | 10632 | 968 | 11256 | 968 |
+| FLASHBootloader over VUB, all commands | VUB transport | 14316 | 1768 | 15044 | 1768 |
+| FLASHBootloader over VUB, default options, whole image | raw link | 12044 | 2952 | 13092 | 2952 |
 
-The two VUB rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable, CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10880 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3708 bytes of M4 text and 800 bytes of RAM more, and 3844 bytes more of M0+ text.
+The two VUB rows' baseline is `SizeBaselineVub`: the same stub stream link, the sessionless Reliable (`Sessionless()`, so no sync, boot value or tag), CRC-16 and COBS, with no Requests layer and no bootloader. The default row (10632 bytes of M4 text) is the device's Requests layer with the required commands, the upload sink, and the core, over the same transport. The all-commands row adds Read (the download and its flash source), UnlockDevice and UserData: 3684 bytes of M4 text and 800 bytes of RAM more, and 3788 bytes more of M0+ text.
 
-The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. Set it beside the BLE row (8432 bytes of M4 text), which is the old protocol over the same kind of link. The BLE row subtracts the packet link instead of the raw one, so the two are not the same subtraction, and the whole-image row is the figure for the whole VUB image.
+The whole-image row is the default image against `SizeBaselineRaw`, the raw link with nothing on it, so the transport counts: the COBS, CRC-16 and Reliable code, with the Requests layer and the bootloader. Set it beside the BLE row (7724 bytes of M4 text), which is the old protocol over the same kind of link. The BLE row subtracts the packet link instead of the raw one, so the two are not the same subtraction, and the whole-image row is the figure for the whole VUB image.
 
 The BLE rows keep the stub's CSP adapter (`SizeCspLink`, the `ICommunication` shape of `BLECommunication`), which is not in the baseline.
 

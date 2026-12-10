@@ -40,7 +40,7 @@ using SizeVubStack = VUB::Stack<+[]() {
 	return VUB::Builder()
 		.SendQueue(4)
 		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, DeviceHandlersOf<SizeDevice<FLASHBootloader<>>, sizeFlashCore, AllOptions>>>().Tickets(AllOptions.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<SizeVubPayloadBytes, 4>>().Retries(3).TimeoutMs(200).Window(4)
+		.Layer<VUB::ReliableOf<SizeVubPayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
 		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 		.Framing<VUB::Cobs>()
 		.Link<SizeStreamLink>()

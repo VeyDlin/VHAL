@@ -46,7 +46,7 @@ using RequesterStack = VUB::Stack<+[]() {
 	return VUB::Builder()
 		.SendQueue(4)
 		.Layer<VUB::Requests<BootloaderCommandsOf<AllOptions>, VUB::Handlers<>>>().Open(4).Transfers(1).PartBytes(TransferPartBytes)
-		.Layer<VUB::ReliableOf<PayloadBytes, 4>>().Retries(3).TimeoutMs(200).Window(4)
+		.Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
 		.Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 		.Framing<VUB::Cobs>()
 		.Link<VubStreamEnd>()
@@ -63,7 +63,7 @@ struct DeviceStackFor {
 	return VUB::Builder()
 		.SendQueue(4)
 		.Layer<VUB::Requests<BootloaderCommandsOf<options>, DeviceHandlersOf<Core, core, options, interimMs>>>().Tickets(options.tickets).AnswerPing(16).Transfers(1).PartBytes(TransferPartBytes)
-		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Retries(3).TimeoutMs(200).Window(4)
+		.template Layer<VUB::ReliableOf<PayloadBytes, 4>>().Sessionless().Retries(3).TimeoutMs(200).Window(4)
 		.template Transform<VUB::Crc<Checksum::Crc16Modbus>>()
 		.template Framing<VUB::Cobs>()
 		.template Link<VubStreamEnd>()
@@ -284,8 +284,7 @@ public:
 		toDevice(device),
 		toRequester(requester)
 	{
-		device.template Find<VUB::ReliableOf<PayloadBytes, 4>>().SetSession(uint16{0x1234});
-		requester.template Find<VUB::ReliableOf<PayloadBytes, 4>>().SetSession(uint16{0x1234});
+		requester.template Find<VUB::ReliableOf<PayloadBytes, 4>>().SetStart(uint16{0x1234});
 		auto probe = requester.Requests();
 		static_cast<void>(probe.template Send<BootloaderCommand::getInfo, &RecordInfo<0>>(VUB::NoBody{}));
 		for (uint32 round = 0; round < 50; round++) {
