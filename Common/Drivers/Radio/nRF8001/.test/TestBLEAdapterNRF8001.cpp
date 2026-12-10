@@ -517,6 +517,95 @@ void TestAdvertisingUuidRefusalsKeepTheChip() {
 }
 
 
+// Connects the peer and subscribes it to notifications on pipe 4, the notify pipe of the table's first characteristic.
+void ConnectWithNotifyOpen(FakeNrf8001 &chip, BLEAdapterNRF8001 &adapter) {
+	chip.Connect(wireAddress);
+	Pump(adapter, 4);
+	chip.SetPipeOpen(4, true);
+	Pump(adapter, 4);
+}
+
+
+// Sends until the chip's credits are spent: each send is ok.
+void SpendAllCredits(BLEAdapterNRF8001 &adapter, Table &table) {
+	for (int index = 0; index < FakeNrf8001::totalCredit; index++) {
+		ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+	}
+}
+
+
+// A pipe error with another code gives its credit back: the send after the spent credits waits for the error, then goes.
+void TestPipeErrorReturnsTheCredit() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+
+	chip.PipeError(4, AciProtocol::statusErrorCreditNotAvailable);
+	Pump(adapter, 4);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::ok);
+}
+
+
+// With the credits spent and no credit event, Notify() returns busy and sends nothing, however long the adapter runs.
+void TestSpentCreditSendsNothing() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	Pump(adapter, 16);
+	size_t sentBefore = chip.sentPackets.size();
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+	Pump(adapter, 16);
+	ADAPTER_EQ(chip.sentPackets.size(), sentBefore);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
+// The peer's attribute error is the peer's answer, not a lost packet: it gives no credit back.
+void TestPeerAttErrorKeepsTheCredit() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	chip.PipeError(4, AciProtocol::statusErrorPeerAttError);
+	Pump(adapter, 4);
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
+// With bond storage the same error asks for a bond security request, the command 1Dh with no parameters (nRF8001.h:1140 to :1141).
+// It gives no credit back, as in the test above.
+void TestPeerAttErrorAsksForBondWithStorage() {
+	FakeNrf8001 chip;
+	Table table;
+	MemoryBondStorage storage;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin, &storage);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	ConnectWithNotifyOpen(chip, adapter);
+
+	SpendAllCredits(adapter, table);
+	chip.PipeError(4, AciProtocol::statusErrorPeerAttError);
+	Pump(adapter, 8);
+	ADAPTER_FRAME(chip.commandFrames.back(), (std::vector<uint8>{ 0x01, 0x1D }));
+	ADAPTER_EQ(adapter.Notify(table.notify), ResultStatus::busy);
+}
+
+
 } // namespace
 
 
@@ -538,6 +627,10 @@ int main() {
 	TestAdvertisingUuidRestartsChipOnce();
 	TestAdvertisingWithoutUuidSendsNoSetup();
 	TestAdvertisingUuidRefusalsKeepTheChip();
+	TestPipeErrorReturnsTheCredit();
+	TestSpentCreditSendsNothing();
+	TestPeerAttErrorKeepsTheCredit();
+	TestPeerAttErrorAsksForBondWithStorage();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);
