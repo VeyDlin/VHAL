@@ -12,7 +12,8 @@
 // the one the ESP-IDF examples use (protocol_examples_common/wifi_connect.c, example_wifi_stop): stop the driver if it runs, deinit
 // it, then release the netifs. The adapter also unregisters its two event handlers, which the examples do not do, so that no handler
 // runs with the adapter after it is gone. The default event loop, lwIP and NVS stay up. A failed deinit keeps the handlers and the
-// driver, so a second call finishes the job.
+// driver, so a second call finishes the job. The access point netif exists only after a StartAccessPoint(), so a station-only run
+// destroys only the station netif.
 
 
 namespace {
@@ -41,6 +42,7 @@ void ResetStub() {
 	espEventHandlers.clear();
 	espNetifLiveCount = 0;
 	espNetifLastId = 0;
+	espNetifApCreateCount = 0;
 	socketStubRegistry = {};
 	hookLog.clear();
 	eventCount = 0;
@@ -105,7 +107,7 @@ public:
 };
 
 
-// Brings the adapter up: the netifs (station 1, access point 2), the driver, and the two handlers.
+// Brings the adapter up: the station netif (1), the driver, and the two handlers. No access point netif is created.
 void SetUpInitialized(WiFiProbe& wifi) {
 	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::ok);
 	wifi.onEvent = [](WiFiAdapter::Event event) {
@@ -114,13 +116,14 @@ void SetUpInitialized(WiFiProbe& wifi) {
 	};
 	WIFI_TRUE(wifiStubDriver.initialized);
 	WIFI_TRUE(wifiStubDriver.started);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(CountHandlers(WIFI_EVENT) == 1);
 	WIFI_TRUE(CountHandlers(IP_EVENT) == 1);
 }
 
 
-// The teardown order: stop, deinit, unregister the two handlers, then destroy the station and access-point netifs.
+// The teardown order: stop, deinit, unregister the two handlers, then destroy the station netif. No access point ran, so no access
+// point netif exists to destroy.
 void TestDeinitializationStopsDeinitsUnregistersAndDestroysNetifs() {
 	ResetStub();
 	WiFiProbe wifi;
@@ -134,7 +137,6 @@ void TestDeinitializationStopsDeinitsUnregistersAndDestroysNetifs() {
 		"esp_event_handler_instance_unregister:WIFI_EVENT",
 		"esp_event_handler_instance_unregister:IP_EVENT",
 		"esp_netif_destroy_default_wifi:1",
-		"esp_netif_destroy_default_wifi:2",
 	}));
 	WIFI_TRUE(!wifiStubDriver.initialized);
 	WIFI_TRUE(!wifiStubDriver.started);
@@ -160,12 +162,11 @@ void TestStoppedDriverIsNotStoppedAgain() {
 		"esp_event_handler_instance_unregister:WIFI_EVENT",
 		"esp_event_handler_instance_unregister:IP_EVENT",
 		"esp_netif_destroy_default_wifi:1",
-		"esp_netif_destroy_default_wifi:2",
 	}));
 }
 
 
-// A failing esp_wifi_deinit returns its error with the two handlers, the netifs and the driver kept. A second call finishes.
+// A failing esp_wifi_deinit returns its error with the two handlers, the station netif and the driver kept. A second call finishes.
 void TestFailedDeinitKeepsHandlersAndDriver() {
 	ResetStub();
 	WiFiProbe wifi;
@@ -175,7 +176,7 @@ void TestFailedDeinitKeepsHandlersAndDriver() {
 	WIFI_TRUE(wifi.Deinitialization() == ResultStatus::error);
 	WIFI_TRUE(wifiStubDriver.initialized);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(wifi.DriverInitialized());
 	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
 
@@ -186,7 +187,6 @@ void TestFailedDeinitKeepsHandlersAndDriver() {
 		"esp_event_handler_instance_unregister:WIFI_EVENT",
 		"esp_event_handler_instance_unregister:IP_EVENT",
 		"esp_netif_destroy_default_wifi:1",
-		"esp_netif_destroy_default_wifi:2",
 	}));
 	WIFI_TRUE(!wifiStubDriver.initialized);
 	WIFI_TRUE(espEventHandlers.empty());
@@ -205,7 +205,7 @@ void TestFailedStopChangesNothing() {
 	WIFI_TRUE(wifiStubDriver.initialized);
 	WIFI_TRUE(wifiStubDriver.started);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(wifi.State() == WiFiAdapter::State::Idle);
 	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
 }
@@ -240,8 +240,8 @@ void TestOperationsRefuseAfterDeinitialization() {
 }
 
 
-// SetParameters() brings the adapter back: the driver runs again, the handlers and netifs are registered again, and an event
-// reaches the adapter.
+// SetParameters() brings the adapter back: the driver runs again, the handlers and the station netif are registered again, and an
+// event reaches the adapter.
 void TestSetParametersWorksAgain() {
 	ResetStub();
 	WiFiProbe wifi;
@@ -253,7 +253,7 @@ void TestSetParametersWorksAgain() {
 	WIFI_TRUE(wifi.State() == WiFiAdapter::State::Idle);
 	WIFI_TRUE(wifiStubDriver.started);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(wifi.GetMacAddress().IsErr() == false);
 
 	eventCount = 0;
@@ -302,7 +302,7 @@ void TestHooksRunInOrder() {
 }
 
 
-// A failing before-hook returns its status with the driver, the handlers and the netifs unchanged.
+// A failing before-hook returns its status with the driver, the handlers and the station netif unchanged.
 void TestBeforeHookFailureChangesNothing() {
 	ResetStub();
 	WiFiProbe wifi;
@@ -316,7 +316,7 @@ void TestBeforeHookFailureChangesNothing() {
 	WIFI_TRUE(espStubCallLog.empty());
 	WIFI_TRUE(wifiStubDriver.initialized);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
 
 	// Once the hook passes, a second call releases everything, so the adapter leaves nothing behind.
@@ -372,7 +372,7 @@ void SetUpRollbackHooks(WiFiProbe& wifi) {
 }
 
 
-// A failed registration of the access-point handler rolls the start back: the driver is deinitialized, both netifs are destroyed,
+// A failed registration of the access-point handler rolls the start back: the driver is deinitialized, the station netif is destroyed,
 // the station handler is unregistered, and no hook of the start or of the deinitialization runs. A retry then starts clean.
 void TestFailedRegistrationRollsBack() {
 	ResetStub();
@@ -387,7 +387,6 @@ void TestFailedRegistrationRollsBack() {
 		"esp_wifi_deinit",
 		"esp_event_handler_instance_unregister:WIFI_EVENT",
 		"esp_netif_destroy_default_wifi:1",
-		"esp_netif_destroy_default_wifi:2",
 	}));
 	WIFI_TRUE(espEventHandlers.empty());
 	WIFI_TRUE(espNetifLiveCount == 0);
@@ -401,12 +400,12 @@ void TestFailedRegistrationRollsBack() {
 	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::ok);
 	WIFI_TRUE(wifiStubDriver.started);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
 }
 
 
-// A failed esp_wifi_start rolls the start back the same way: the driver, both handlers and both netifs are released.
+// A failed esp_wifi_start rolls the start back the same way: the driver, both handlers and the station netif are released.
 void TestFailedStartRollsBack() {
 	ResetStub();
 	WiFiProbe wifi;
@@ -422,7 +421,6 @@ void TestFailedStartRollsBack() {
 		"esp_event_handler_instance_unregister:WIFI_EVENT",
 		"esp_event_handler_instance_unregister:IP_EVENT",
 		"esp_netif_destroy_default_wifi:1",
-		"esp_netif_destroy_default_wifi:2",
 	}));
 	WIFI_TRUE(espEventHandlers.empty());
 	WIFI_TRUE(espNetifLiveCount == 0);
@@ -432,7 +430,7 @@ void TestFailedStartRollsBack() {
 	WIFI_TRUE(wifi.SetParameters(WiFiAdapterESP::Parameters()) == ResultStatus::ok);
 	WIFI_TRUE(wifiStubDriver.started);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 }
 
 
@@ -447,7 +445,7 @@ void TestFailedRestartKeepsARunningDriver() {
 	WIFI_TRUE(wifiStubDriver.initialized);
 	WIFI_TRUE(wifiStubDriver.started);
 	WIFI_TRUE(espEventHandlers.size() == 2);
-	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(espNetifLiveCount == 1);
 	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
 }
 
@@ -472,7 +470,6 @@ void TestDestructorTearsDownAnInitializedAdapter() {
 		"esp_event_handler_instance_unregister:WIFI_EVENT",
 		"esp_event_handler_instance_unregister:IP_EVENT",
 		"esp_netif_destroy_default_wifi:1",
-		"esp_netif_destroy_default_wifi:2",
 	}));
 	WIFI_TRUE(espEventHandlers.empty());
 	WIFI_TRUE(espNetifLiveCount == 0);
@@ -485,6 +482,111 @@ void TestDestructorTearsDownAnInitializedAdapter() {
 		espStubCallLog.clear();
 	}
 	WIFI_TRUE(espStubCallLog.empty());
+}
+
+
+// A station-only run never creates the access point netif, and Deinitialization() destroys only the station netif.
+void TestStationOnlyStartNeverCreatesApNetif() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpInitialized(wifi);
+	WIFI_TRUE(espNetifApCreateCount == 0);
+	WIFI_TRUE(espNetifLiveCount == 1);
+
+	WIFI_TRUE(wifi.Deinitialization() == ResultStatus::ok);
+	WIFI_TRUE(espNetifApCreateCount == 0);
+	WIFI_TRUE(CountCalls("esp_netif_destroy_default_wifi:1") == 1);
+	WIFI_TRUE(CountCalls("esp_netif_destroy_default_wifi:2") == 0);
+	WIFI_TRUE(espNetifLiveCount == 0);
+}
+
+
+// The first StartAccessPoint() creates the access point netif, StopAccessPoint() keeps it, and the next start reuses it.
+void TestStartAccessPointCreatesNetifOnceAndReusesIt() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpInitialized(wifi);
+	WiFiAdapter::AccessPointConfig accessPoint = {};
+	accessPoint.ssid = "vhal-ap";
+	accessPoint.password = "correct-horse";
+
+	WIFI_TRUE(wifi.StartAccessPoint(accessPoint) == ResultStatus::ok);
+	WIFI_TRUE(espNetifApCreateCount == 1);
+	WIFI_TRUE(espNetifLiveCount == 2);
+
+	WIFI_TRUE(wifi.StopAccessPoint() == ResultStatus::ok);
+	WIFI_TRUE(espNetifLiveCount == 2);
+
+	WIFI_TRUE(wifi.StartAccessPoint(accessPoint) == ResultStatus::ok);
+	WIFI_TRUE(espNetifApCreateCount == 1);
+	WIFI_TRUE(espNetifLiveCount == 2);
+	WIFI_TRUE(CountCalls("esp_netif_destroy_default_wifi:2") == 0);
+}
+
+
+// After an access point ran, Deinitialization() destroys both netifs, the station netif first.
+void TestDeinitializationDestroysBothNetifsAfterAccessPoint() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpInitialized(wifi);
+	WiFiAdapter::AccessPointConfig accessPoint = {};
+	accessPoint.ssid = "vhal-ap";
+	WIFI_TRUE(wifi.StartAccessPoint(accessPoint) == ResultStatus::ok);
+	espStubCallLog.clear();
+
+	WIFI_TRUE(wifi.Deinitialization() == ResultStatus::ok);
+	WIFI_TRUE(CallsAre({
+		"esp_wifi_stop",
+		"esp_wifi_deinit",
+		"esp_event_handler_instance_unregister:WIFI_EVENT",
+		"esp_event_handler_instance_unregister:IP_EVENT",
+		"esp_netif_destroy_default_wifi:1",
+		"esp_netif_destroy_default_wifi:2",
+	}));
+	WIFI_TRUE(espNetifLiveCount == 0);
+}
+
+
+// A failed access point netif creation returns outOfMemory and leaves the station usable. A retry creates the netif.
+void TestFailedApNetifCreationLeavesStationUsable() {
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpInitialized(wifi);
+	espStubFailCall = "esp_netif_create_default_wifi_ap";
+	WiFiAdapter::AccessPointConfig accessPoint = {};
+	accessPoint.ssid = "vhal-ap";
+
+	WIFI_TRUE(wifi.StartAccessPoint(accessPoint) == ResultStatus::outOfMemory);
+	WIFI_TRUE(espNetifApCreateCount == 0);
+	WIFI_TRUE(espNetifLiveCount == 1);
+	WIFI_TRUE(wifi.State() == WiFiAdapter::State::Idle);
+	WIFI_TRUE(wifi.Periphery() == IAdapter::PeripheryState::initialized);
+	WIFI_TRUE(wifi.GetIpInfo().IsErr() == false);
+	WIFI_TRUE(wifi.GetMacAddress().IsErr() == false);
+	WIFI_TRUE(wifi.Disconnect() == ResultStatus::ok);
+
+	WIFI_TRUE(wifi.StartAccessPoint(accessPoint) == ResultStatus::ok);
+	WIFI_TRUE(espNetifApCreateCount == 1);
+	WIFI_TRUE(espNetifLiveCount == 2);
+}
+
+
+// Before the first StartAccessPoint() the access point IP query returns noInit without touching a null netif. The access point MAC
+// query still reads the driver. A never-initialized adapter returns noInit for the access point IP as well.
+void TestAccessPointQueriesBeforeAnAccessPointStarted() {
+	ResetStub();
+	WiFiProbe fresh;
+	WIFI_TRUE(fresh.GetIpInfo(WiFiAdapter::Interface::AccessPoint).IsErr());
+	WIFI_TRUE(fresh.GetIpInfo(WiFiAdapter::Interface::AccessPoint).Error() == ResultStatus::noInit);
+
+	ResetStub();
+	WiFiProbe wifi;
+	SetUpInitialized(wifi);
+	WIFI_TRUE(wifi.GetIpInfo(WiFiAdapter::Interface::AccessPoint).IsErr());
+	WIFI_TRUE(wifi.GetIpInfo(WiFiAdapter::Interface::AccessPoint).Error() == ResultStatus::noInit);
+	WIFI_TRUE(wifi.GetMacAddress(WiFiAdapter::Interface::AccessPoint).IsErr() == false);
+	WIFI_TRUE(wifi.GetIpInfo(WiFiAdapter::Interface::Station).IsErr() == false);
+	WIFI_TRUE(espNetifApCreateCount == 0);
 }
 
 
@@ -506,6 +608,11 @@ int main() {
 	TestFailedStartRollsBack();
 	TestFailedRestartKeepsARunningDriver();
 	TestDestructorTearsDownAnInitializedAdapter();
+	TestStationOnlyStartNeverCreatesApNetif();
+	TestStartAccessPointCreatesNetifOnceAndReusesIt();
+	TestDeinitializationDestroysBothNetifsAfterAccessPoint();
+	TestFailedApNetifCreationLeavesStationUsable();
+	TestAccessPointQueriesBeforeAnAccessPointStarted();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestWiFiDeinitialization: %d check(s) failed\n", failureCount);

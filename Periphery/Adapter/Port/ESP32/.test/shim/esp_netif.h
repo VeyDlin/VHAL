@@ -43,6 +43,7 @@ inline esp_event_base_t IP_EVENT = "IP_EVENT";
 
 inline int espNetifLiveCount = 0;
 inline int espNetifLastId = 0;
+inline int espNetifApCreateCount = 0;
 
 
 inline esp_err_t esp_netif_init(void) {
