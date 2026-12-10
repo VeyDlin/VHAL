@@ -189,6 +189,15 @@ public:
 			wifiConfig.ap.authmode = WIFI_AUTH_OPEN;
 		}
 
+		// The access point netif is created on the first start only, and then kept until Deinitialization(). A failed
+		// creation leaves the station untouched, because the mode has not been changed yet.
+		if (accessPointNetif == nullptr) {
+			accessPointNetif = esp_netif_create_default_wifi_ap();
+			if (accessPointNetif == nullptr) {
+				return ResultStatus::outOfMemory;
+			}
+		}
+
 		if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK) {
 			return ResultStatus::error;
 		}
@@ -271,6 +280,8 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		// The MAC comes from the driver, not from the netif, so the access point MAC is readable before the first
+		// StartAccessPoint(). An application can build the access point SSID from it before it starts the access point.
 		MacAddress address;
 		if (esp_wifi_get_mac(CastInterface(interface), address.bytes) != ESP_OK) {
 			return ResultStatus::error;
@@ -285,6 +296,8 @@ public:
 			return ResultStatus::noInit;
 		}
 
+		// The access point netif exists only after the first StartAccessPoint(). Until then the address is not there to read, so
+		// the call returns noInit, the same as the station before its netif is created.
 		esp_netif_t *netif = (interface == Interface::Station) ? stationNetif : accessPointNetif;
 		if (netif == nullptr) {
 			return ResultStatus::noInit;
@@ -344,7 +357,8 @@ public:
 	}
 
 
-	// Releases what this adapter started: the radio, the driver, the two event handlers and the two netifs. The order is the one
+	// Releases what this adapter started: the radio, the driver, the two event handlers and the netifs it created. The access point
+	// netif exists only after a StartAccessPoint(), so it is released only when it was created. The order is the one
 	// of the ESP-IDF example that stops Wi-Fi (examples/common_components/protocol_examples_common/wifi_connect.c,
 	// example_wifi_stop): esp_wifi_stop(), then esp_wifi_deinit(), then the netif. The handlers are unregistered before the netifs
 	// are destroyed, so no event reaches this adapter after the call. The default event loop, lwIP and NVS are not created by
@@ -429,6 +443,7 @@ private:
 			stationNetif = nullptr;
 		}
 
+		// Destroyed only here, not in StopAccessPoint(), so that a later StartAccessPoint() reuses it.
 		if (accessPointNetif != nullptr) {
 			esp_netif_destroy_default_wifi(accessPointNetif);
 			accessPointNetif = nullptr;
@@ -494,15 +509,13 @@ private:
 			return ResultStatus::error;
 		}
 
+		// Only the station netif is created here. The access point netif is created by StartAccessPoint() on first use: it takes
+		// about 580 bytes of heap (ESP-IDF 5.5.2 on an ESP32, board measurement, #121), which a station-only application never uses.
 		if (stationNetif == nullptr) {
 			stationNetif = esp_netif_create_default_wifi_sta();
 		}
 
-		if (accessPointNetif == nullptr) {
-			accessPointNetif = esp_netif_create_default_wifi_ap();
-		}
-
-		if (stationNetif == nullptr || accessPointNetif == nullptr) {
+		if (stationNetif == nullptr) {
 			return ResultStatus::outOfMemory;
 		}
 
