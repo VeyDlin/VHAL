@@ -26,6 +26,8 @@ vhal_headers(
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Volume/VolumeProbe.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatInternal.h"
   "${VHAL_ROOT}/Common/Utilities/FileSystem/Fat/FatFileSystem.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/ExFat/ExFatInternal.h"
+  "${VHAL_ROOT}/Common/Utilities/FileSystem/ExFat/ExFatFileSystem.h"
   INCLUDES
     "${VHAL_ROOT}/Periphery"
     "${VHAL_ROOT}/Common"
