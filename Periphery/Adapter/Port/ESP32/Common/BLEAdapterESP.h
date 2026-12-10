@@ -4,7 +4,7 @@
 #include <Utilities/Data/ByteConverter.h>
 #include <Utilities/Time/Ticks.h>
 #include <cstring>
-#include <iterator>
+#include <type_traits>
 
 
 using ABLE = class BLEAdapterESP;
@@ -654,11 +654,12 @@ private:
 	//     maxDescriptors.
 	// Each write comes after its check, so no write reaches past its array.
 	ResultStatus BuildGattTable() {
-		// The sizes the argument above relies on. The class is complete here, so the arrays can be measured.
-		static_assert(std::size(serviceDefs) >= maxServices + 1, "serviceDefs holds the services and the terminator");
-		static_assert(std::size(characteristicDefs) >= maxCharacteristics + maxServices, "characteristicDefs holds the characteristics and their terminators");
-		static_assert(std::size(descriptorDefs) >= maxDescriptors + maxCharacteristics, "descriptorDefs holds the descriptors and their terminators");
-		static_assert(std::size(uuids) >= maxServices + maxCharacteristics + maxDescriptors, "uuids holds one entry per real service, characteristic and descriptor");
+		// The sizes the argument above relies on, measured from the declared types. std::size(member) would read this, which GCC 14
+		// (the ESP-IDF 5.5 toolchain) refuses in a constant expression.
+		static_assert(std::extent_v<decltype(serviceDefs)> >= maxServices + 1, "serviceDefs holds the services and the terminator");
+		static_assert(std::extent_v<decltype(characteristicDefs)> >= maxCharacteristics + maxServices, "characteristicDefs holds the characteristics and their terminators");
+		static_assert(std::extent_v<decltype(descriptorDefs)> >= maxDescriptors + maxCharacteristics, "descriptorDefs holds the descriptors and their terminators");
+		static_assert(std::extent_v<decltype(uuids)> >= maxServices + maxCharacteristics + maxDescriptors, "uuids holds one entry per real service, characteristic and descriptor");
 
 		TableCounts counts;
 
