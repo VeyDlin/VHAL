@@ -129,6 +129,60 @@ void TestRegisterTwiceAddsOnce() {
 }
 
 
+// The PnP ID is 7 bytes: the source (0x02, as ESP-IDF's ble_hidd.c writes it), then the vendor ID, the product ID and the version, each
+// little-endian. Given, it is the first
+// characteristic of the table and a constant, read-only value.
+void TestPnpIdIsSevenLittleEndianBytesFirst() {
+	FakeBLEAdapter ble;
+	const DeviceInformationService::Strings strings = {
+		.manufacturerName = "Acme",
+	};
+	const DeviceInformationService::PnpId pnp = DeviceInformationService::PnpId::Make(0x02, 0x1234, 0xABCD, 0x0100);
+	DeviceInformationService information(strings, &pnp);
+
+	VHAL_CHECK(information.Register(ble) == ResultStatus::ok);
+	BLEAdapter::Service *service = ble.FindService(BLEAdapter::Uuid(0x180A));
+	VHAL_CHECK(service != nullptr);
+	if (service != nullptr) {
+		std::size_t count = CountCharacteristics(service);
+		VHAL_CHECK(count == 2);
+		VHAL_CHECK(service->characteristics != nullptr);
+		if (service->characteristics != nullptr) {
+			VHAL_CHECK(service->characteristics->uuid == BLEAdapter::Uuid(0x2A50));
+		}
+	}
+
+	BLEAdapter::Characteristic *pnpCharacteristic = ble.FindCharacteristic(BLEAdapter::Uuid(0x2A50));
+	VHAL_CHECK(pnpCharacteristic != nullptr);
+	if (pnpCharacteristic != nullptr) {
+		const std::array<uint8, 7> expected = { 0x02, 0x34, 0x12, 0xCD, 0xAB, 0x00, 0x01 };
+		VHAL_CHECK(SameBytes(ValueOf(*pnpCharacteristic), expected));
+		VHAL_CHECK(pnpCharacteristic->IsConstant());
+		VHAL_CHECK(pnpCharacteristic->properties.read);
+		VHAL_CHECK(!pnpCharacteristic->properties.write);
+	}
+}
+
+
+// Without a PnP ID there is no characteristic for it, and the service is what the strings give.
+void TestNoPnpIdMeansNoCharacteristic() {
+	FakeBLEAdapter ble;
+	const DeviceInformationService::Strings strings = {
+		.manufacturerName = "Acme",
+	};
+	DeviceInformationService information(strings);
+
+	VHAL_CHECK(information.Register(ble) == ResultStatus::ok);
+	BLEAdapter::Service *service = ble.FindService(BLEAdapter::Uuid(0x180A));
+	VHAL_CHECK(service != nullptr);
+	if (service != nullptr) {
+		VHAL_CHECK(CountCharacteristics(service) == 1);
+	}
+
+	VHAL_CHECK(ble.FindCharacteristic(BLEAdapter::Uuid(0x2A50)) == nullptr);
+}
+
+
 }
 
 
@@ -137,6 +191,8 @@ int main() {
 	TestMissingStringsAreNotInTable();
 	TestNoStringsIsEmptyService();
 	TestRegisterTwiceAddsOnce();
+	TestPnpIdIsSevenLittleEndianBytesFirst();
+	TestNoPnpIdMeansNoCharacteristic();
 
 	return VhalCheck::Finish("TestBLEDeviceInformation");
 }
