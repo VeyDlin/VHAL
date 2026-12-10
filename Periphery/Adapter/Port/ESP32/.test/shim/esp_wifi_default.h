@@ -15,11 +15,18 @@ inline esp_netif_t *esp_netif_create_default_wifi_sta(void) {
 }
 
 
+// Returns nullptr once when espStubFailCall names "esp_netif_create_default_wifi_ap". Each successful create is counted in
+// espNetifApCreateCount.
 inline esp_netif_t *esp_netif_create_default_wifi_ap(void) {
+	if (EspStubFails("esp_netif_create_default_wifi_ap")) {
+		return nullptr;
+	}
+
 	esp_netif_t *netif = new esp_netif_t();
 	espNetifLastId++;
 	netif->id = espNetifLastId;
 	espNetifLiveCount++;
+	espNetifApCreateCount++;
 	return netif;
 }
 

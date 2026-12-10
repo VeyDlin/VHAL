@@ -195,7 +195,7 @@ The copy constructor and copy assignment are deleted.
 `SetParameters()` runs the port initialization:
 
 1. `beforePeripheryInitialization` runs, if set. A non-`ok` result is returned.
-2. The driver is initialized once: NVS is initialized, the network interface and default event loop are created, the Wi-Fi driver is initialized with RAM storage, and the Wi-Fi and IP event handlers are registered. Later calls skip this step.
+2. The driver is initialized once: NVS is initialized, the default event loop and the station network interface are created, the Wi-Fi driver is initialized with RAM storage, and the Wi-Fi and IP event handlers are registered. Later calls skip this step. The access point network interface is not created here, see [Access Point Netif](#access-point-netif).
 3. `parameters.hostname` is applied to the station interface, if set.
 4. If the state is `Stopped`, the station mode is set, the radio starts, and the state becomes `Idle`.
 5. `parameters.powerSave` is applied.
@@ -254,19 +254,20 @@ REQUIRES esp_wifi esp_netif esp_event nvs_flash
 | | `error` | The driver scan failed |
 | `StartAccessPoint()` | `noInit` | State is `Stopped` |
 | | `invalidParameter` | SSID, password (empty or 8 to 63 bytes), `channel` `0` or `maxClients` `0`, or the driver rejects the configuration |
+| | `outOfMemory` | The access point network interface could not be created. The station is untouched |
 | | `error` | Changing the Wi-Fi mode failed |
 | `StopAccessPoint()` | `ok` | No access point is running |
 | | `noInit` | State is `Stopped` |
 | `Stop()` | `ok` | State is already `Stopped` |
 | `Disconnect()` | `noInit` | State is `Stopped` |
 | `GetRssi()` | `noConnection` | State is not `Linked` or `Ready`, or no access point information |
-| `GetMacAddress()` | `noInit` | Driver not initialized, before the first `SetParameters()` |
-| `GetIpInfo()` | `noInit` | Network interface not created |
+| `GetMacAddress()` | `noInit` | Driver not initialized, before the first `SetParameters()`. The access point MAC is readable as soon as the driver runs, before any access point started |
+| `GetIpInfo()` | `noInit` | Network interface not created: the station before `SetParameters()`, the access point before its first `StartAccessPoint()` |
 | `SetPowerSave()` | `noInit` | Driver not initialized |
 | `SetTxPower()` | `noInit` | State is `Stopped` |
 | | `outOfRange` | Outside 2 to 20 dBm |
 | `SetParameters()` | `invalidParameter` | The host name could not be set |
-| | `outOfMemory` | The network interfaces could not be created |
+| | `outOfMemory` | The station network interface could not be created |
 
 ### Value Ranges
 
@@ -283,15 +284,26 @@ REQUIRES esp_wifi esp_netif esp_event nvs_flash
 
 ## Deinitialization on ESP32
 
-`Deinitialization()` stops the radio if it runs, calls `esp_wifi_deinit()`, unregisters the two event handlers (`WIFI_EVENT` and `IP_EVENT`), and destroys the station and access-point netifs with `esp_netif_destroy_default_wifi()`. The order follows the ESP-IDF example that stops Wi-Fi (`examples/common_components/protocol_examples_common/wifi_connect.c`, `example_wifi_stop`: stop, deinit, then the netif). The example does not unregister handlers, because it registers none, so this adapter unregisters them before it destroys the netifs. Once the handlers are gone, no event reaches the adapter.
+`Deinitialization()` stops the radio if it runs, calls `esp_wifi_deinit()`, unregisters the two event handlers (`WIFI_EVENT` and `IP_EVENT`), and destroys the station netif and the access point netif, if one was created, with `esp_netif_destroy_default_wifi()`. The order follows the ESP-IDF example that stops Wi-Fi (`examples/common_components/protocol_examples_common/wifi_connect.c`, `example_wifi_stop`: stop, deinit, then the netif). The example does not unregister handlers, because it registers none, so this adapter unregisters them before it destroys the netifs. Once the handlers are gone, no event reaches the adapter.
 
 - If `esp_wifi_stop()` or `esp_wifi_deinit()` fails, the call returns `error`. The handlers, the netifs and the driver are still held, so a second call finishes the work.
 - After a successful call, the operations that return a status return `noInit` until the next `SetParameters()`. `Stop()` returns `noInit` too.
-- `SetParameters()` after a deinitialization starts the Wi-Fi driver again: it creates the netifs, initializes the driver and registers the two handlers. A retry after a failed `SetParameters()` starts from the beginning, so no handler is registered twice.
+- `SetParameters()` after a deinitialization starts the Wi-Fi driver again: it creates the station netif, initializes the driver and registers the two handlers. The access point netif is created again by the next `StartAccessPoint()`. A retry after a failed `SetParameters()` starts from the beginning, so no handler is registered twice.
 - The restart path follows the same ESP-IDF sequence. It is not yet verified on hardware.
 - Left running: the default event loop (`esp_event_loop_create_default()`), the lwIP TCP/IP stack and NVS (`nvs_flash_init()`). The adapter does not own them, and ESP-IDF cannot undo `esp_netif_init()`: `esp_netif_deinit()` returns `ESP_ERR_NOT_SUPPORTED` for lwIP (`components/esp_netif/lwip/esp_netif_lwip.c`).
-- A `SetParameters()` that fails after it created the driver rolls the start back: the driver is deinitialized, both handlers and both netifs are released, and the adapter stays not initialized. The call returns the error of the failed step, and no hook of the deinitialization runs. A retry then starts clean. A failing step of a `SetParameters()` on a driver that was already running keeps the driver on.
+- A `SetParameters()` that fails after it created the driver rolls the start back: the driver is deinitialized, both handlers and the station netif are released, and the adapter stays not initialized. The call returns the error of the failed step, and no hook of the deinitialization runs. A retry then starts clean. A failing step of a `SetParameters()` on a driver that was already running keeps the driver on.
 - The destructor calls `Deinitialization()` for an initialized adapter and does nothing for one that is not initialized.
+
+### Access Point Netif
+
+The access point network interface is created by the first `StartAccessPoint()`, not by `SetParameters()`. A station-only application never creates it, and saves the about 580 bytes of heap the netif takes (ESP-IDF 5.5.2 on an ESP32, board measurement, #121).
+
+ESP-IDF itself allocates one 20-byte block on each of the first 40 or so station connects, then stops: on the board, 200 connect cycles ended at the same heap as cycle 40. A heap check right after the first start therefore sees a fall that is not a leak. Compare after a few dozen cycles.
+
+- `StartAccessPoint()` creates the netif if none exists, before it changes the Wi-Fi mode. If the creation fails, it returns `outOfMemory` and the station is untouched.
+- `StopAccessPoint()` keeps the netif. A later `StartAccessPoint()` reuses it.
+- The netif is destroyed by `Deinitialization()`, and only if it was created.
+- Before the first `StartAccessPoint()`, `GetIpInfo(AccessPoint)` returns `noInit`. `GetMacAddress(AccessPoint)` returns the driver's MAC, because it does not depend on the netif.
 
 ## BSP Configuration Example
 
