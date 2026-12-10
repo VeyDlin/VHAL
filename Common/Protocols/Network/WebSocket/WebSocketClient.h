@@ -8,6 +8,7 @@
 #include <Utilities/Memory/IAllocator.h>
 #include <Utilities/TextNumber/Digits.h>
 #include <Utilities/Time/Ticks.h>
+#include <Protocols/Network/WebSocket/WebSocketFrame.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -67,62 +68,7 @@ private:
 
 	enum class FrameStage : uint8 {
 		header,
-		extendedLength,
 		payload
-	};
-
-
-	// Incremental UTF-8 check (RFC 3629 ranges), so invalid text is caught early and across fragments.
-	struct Utf8Checker {
-		uint8 needed = 0;
-		uint8 lowest = 0x80;
-		uint8 highest = 0xBF;
-
-		bool Feed(uint8 byte) {
-			if (needed == 0) {
-				if (byte < 0x80) {
-					return true;
-				}
-
-				if (byte >= 0xC2 && byte <= 0xDF) {
-					needed = 1;
-				} else if (byte == 0xE0) {
-					needed = 2;
-					lowest = 0xA0;
-				} else if ((byte >= 0xE1 && byte <= 0xEC) || byte == 0xEE || byte == 0xEF) {
-					needed = 2;
-				} else if (byte == 0xED) {
-					needed = 2;
-					highest = 0x9F;
-				} else if (byte == 0xF0) {
-					needed = 3;
-					lowest = 0x90;
-				} else if (byte >= 0xF1 && byte <= 0xF3) {
-					needed = 3;
-				} else if (byte == 0xF4) {
-					needed = 3;
-					highest = 0x8F;
-				} else {
-					return false;
-				}
-
-				return true;
-			}
-
-			if (byte < lowest || byte > highest) {
-				return false;
-			}
-
-			needed--;
-			lowest = 0x80;
-			highest = 0xBF;
-			return true;
-		}
-
-
-		bool Complete() const {
-			return needed == 0;
-		}
 	};
 
 
@@ -132,7 +78,6 @@ private:
 	static constexpr size_t kMaxPathLength = 255;
 	static constexpr size_t kMaxSubprotocolLength = 64;
 	static constexpr size_t kMaxRejectBody = 512;
-	static constexpr size_t kMaxControlPayload = 125;
 	static constexpr size_t kMaxCloseReason = 123;
 	static constexpr std::string_view kGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -175,20 +120,14 @@ private:
 	ResultStatus txStatus = ResultStatus::ok;
 
 	FrameStage frameStage = FrameStage::header;
-	std::array<uint8, 10> frameHead{};
-	size_t frameHeadFill = 0;
-	size_t frameHeadNeeded = 2;
-	bool frameFin = false;
-	uint8 frameOpcode = 0;
-	uint64 frameLength = 0;
+	WebSocketFrame::Reader frameReader{ false };
 	uint64 frameOffset = 0;
-	std::array<uint8, kMaxControlPayload> controlPayload{};
+	std::array<uint8, WebSocketFrame::kMaxControlPayload> controlPayload{};
 
-	bool messageInProgress = false;
-	uint8 messageOpcode = 0;
+	WebSocketFrame::Opcode messageOpcode = WebSocketFrame::Opcode::continuation;
 	Memory::Handle messageHandle;
 	size_t messageLength = 0;
-	Utf8Checker utf8;
+	WebSocketFrame::Utf8Checker utf8;
 
 
 public:
@@ -277,8 +216,7 @@ public:
 
 		state = State::open;
 		frameStage = FrameStage::header;
-		frameHeadFill = 0;
-		frameHeadNeeded = 2;
+		frameReader = WebSocketFrame::Reader(false);
 		return ResultStatus::ok;
 	}
 
@@ -289,11 +227,11 @@ public:
 			return ResultStatus::noConnection;
 		}
 
-		if (!IsValidUtf8(text)) {
+		if (!WebSocketFrame::IsValidUtf8(text)) {
 			return ResultStatus::invalidParameter;
 		}
 
-		return SendMessage(0x1, reinterpret_cast<const uint8*>(text.data()), text.size());
+		return SendMessage(WebSocketFrame::Opcode::text, reinterpret_cast<const uint8*>(text.data()), text.size());
 	}
 
 
@@ -302,7 +240,7 @@ public:
 			return ResultStatus::noConnection;
 		}
 
-		return SendMessage(0x2, data.data(), data.size());
+		return SendMessage(WebSocketFrame::Opcode::binary, data.data(), data.size());
 	}
 
 
@@ -312,11 +250,11 @@ public:
 			return ResultStatus::noConnection;
 		}
 
-		if (payload.size() > kMaxControlPayload) {
+		if (payload.size() > WebSocketFrame::kMaxControlPayload) {
 			return ResultStatus::invalidParameter;
 		}
 
-		return SendFrame(0x9, true, payload.data(), payload.size());
+		return SendFrame(WebSocketFrame::Opcode::ping, true, payload.data(), payload.size());
 	}
 
 
@@ -330,14 +268,14 @@ public:
 		}
 
 		if (code != 0) {
-			if (!IsSendableCloseCode(code) || reason.size() > kMaxCloseReason || !IsValidUtf8(reason)) {
+			if (!WebSocketFrame::IsSendableCloseCode(code) || reason.size() > kMaxCloseReason || !WebSocketFrame::IsValidUtf8(reason)) {
 				return ResultStatus::invalidParameter;
 			}
 		} else if (!reason.empty()) {
 			return ResultStatus::invalidParameter;
 		}
 
-		std::array<uint8, kMaxControlPayload> payload{};
+		std::array<uint8, WebSocketFrame::kMaxControlPayload> payload{};
 		size_t payloadLength = 0;
 		if (code != 0) {
 			ByteConverter::Put<uint16, ByteOrder::big>(payload, 0, code);
@@ -348,7 +286,7 @@ public:
 			payloadLength = 2 + reason.size();
 		}
 
-		ResultStatus status = SendFrame(0x8, true, payload.data(), payloadLength);
+		ResultStatus status = SendFrame(WebSocketFrame::Opcode::close, true, payload.data(), payloadLength);
 		if (status != ResultStatus::ok) {
 			return status;
 		}
@@ -435,33 +373,6 @@ public:
 
 
 private:
-	static bool IsSendableCloseCode(uint16 code) {
-		return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999);
-	}
-
-
-	static bool IsKnownOpcode(uint8 opcode) {
-		return opcode == 0x0 || opcode == 0x1 || opcode == 0x2 || opcode == 0x8 || opcode == 0x9 || opcode == 0xA;
-	}
-
-
-	static bool IsControlOpcode(uint8 opcode) {
-		return opcode >= 0x8;
-	}
-
-
-	static bool IsValidUtf8(std::string_view text) {
-		Utf8Checker checker;
-		for (char c : text) {
-			if (!checker.Feed(static_cast<uint8>(c))) {
-				return false;
-			}
-		}
-
-		return checker.Complete();
-	}
-
-
 	static char LowerAscii(char c) {
 		return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
 	}
@@ -1157,7 +1068,7 @@ private:
 
 	// Data messages larger than fragmentSize are split. A write error drops the connection, because a
 	// partly written frame leaves the stream unusable.
-	ResultStatus SendMessage(uint8 opcode, const uint8* data, size_t length) {
+	ResultStatus SendMessage(WebSocketFrame::Opcode opcode, const uint8* data, size_t length) {
 		if (fragmentSize == 0 || length <= fragmentSize) {
 			return SendFrame(opcode, true, data, length);
 		}
@@ -1167,7 +1078,7 @@ private:
 		while (offset < length) {
 			size_t count = std::min(static_cast<size_t>(fragmentSize), length - offset);
 			bool fin = offset + count == length;
-			uint8 frameOpcodeValue = first ? opcode : 0x0;
+			WebSocketFrame::Opcode frameOpcodeValue = first ? opcode : WebSocketFrame::Opcode::continuation;
 			ResultStatus status = SendFrame(frameOpcodeValue, fin, data + offset, count);
 			if (status != ResultStatus::ok) {
 				return status;
@@ -1182,43 +1093,22 @@ private:
 
 
 	// Client frames are masked with a fresh 4-byte key (RFC 6455 5.3).
-	ResultStatus SendFrame(uint8 opcode, bool fin, const uint8* payload, size_t length) {
+	ResultStatus SendFrame(WebSocketFrame::Opcode opcode, bool fin, const uint8* payload, size_t length) {
 		if (state == State::closed) {
 			return ResultStatus::noConnection;
 		}
 
-		std::array<uint8, 14> header{};
-		size_t headerLength = 0;
-		header[0] = static_cast<uint8>((fin ? 0x80 : 0x00) | opcode);
-
-		uint64 wideLength = length;
-		if (wideLength < 126) {
-			header[1] = static_cast<uint8>(0x80 | wideLength);
-			headerLength = 2;
-		} else if (wideLength <= 0xFFFF) {
-			header[1] = static_cast<uint8>(0x80 | 126);
-			ByteConverter::Put<uint16, ByteOrder::big>(header, 2, static_cast<uint16>(wideLength));
-			headerLength = 4;
-		} else {
-			header[1] = static_cast<uint8>(0x80 | 127);
-			ByteConverter::Put<uint64, ByteOrder::big>(header, 2, wideLength);
-			headerLength = 10;
-		}
+		WebSocketFrame::Header header;
+		header.fin = fin;
+		header.opcode = opcode;
+		header.masked = true;
+		header.payloadLength = length;
 
 		uint32 keyBits = randomSource();
-		std::array<uint8, 4> mask{};
-		ByteConverter::Put<uint32, ByteOrder::big>(mask, 0, keyBits);
+		ByteConverter::Put<uint32, ByteOrder::big>(header.mask, 0, keyBits);
 
-		for (size_t i = 0; i < mask.size(); i++) {
-			header[headerLength + i] = mask[i];
-		}
-		headerLength += mask.size();
-
-		txLength = 0;
+		txLength = WebSocketFrame::EncodeHeader(std::span<uint8>(txBuffer), header);
 		txStatus = ResultStatus::ok;
-		for (size_t i = 0; i < headerLength; i++) {
-			txBuffer[txLength++] = header[i];
-		}
 
 		for (size_t i = 0; i < length; i++) {
 			if (txLength == txBuffer.size()) {
@@ -1228,7 +1118,7 @@ private:
 				}
 			}
 
-			txBuffer[txLength++] = payload[i] ^ mask[i & 3];
+			txBuffer[txLength++] = payload[i] ^ header.mask[i & 3];
 		}
 
 		return FlushTx();
@@ -1280,87 +1170,18 @@ private:
 	}
 
 
+	// The reader takes the header bytes, and checks them as RFC 6455 5.2 requires. Its protocol errors are close 1002.
 	ResultStatus ParseHeaderBytes() {
-		while (frameHeadFill < frameHeadNeeded && rxPos < rxLen) {
-			frameHead[frameHeadFill++] = rxBuffer[rxPos++];
+		WebSocketFrame::Reader::Status readerStatus = WebSocketFrame::Reader::Status::incomplete;
+		size_t used = frameReader.Feed(std::span<const uint8>(rxBuffer.data() + rxPos, rxLen - rxPos), readerStatus);
+		rxPos += used;
+
+		if (readerStatus == WebSocketFrame::Reader::Status::protocolError) {
+			return Fail(1002, ResultStatus::protocolError);
 		}
 
-		if (frameHeadFill < frameHeadNeeded) {
+		if (readerStatus == WebSocketFrame::Reader::Status::incomplete) {
 			return ResultStatus::ok;
-		}
-
-		if (frameStage == FrameStage::header) {
-			return StartFrame();
-		}
-
-		return FinishLengthField();
-	}
-
-
-	ResultStatus StartFrame() {
-		uint8 first = frameHead[0];
-		uint8 second = frameHead[1];
-		uint8 opcode = first & 0x0F;
-
-		if ((first & 0x70) != 0) {
-			return Fail(1002, ResultStatus::protocolError);
-		}
-
-		// Server frames are never masked (RFC 6455 5.1).
-		if ((second & 0x80) != 0) {
-			return Fail(1002, ResultStatus::protocolError);
-		}
-
-		if (!IsKnownOpcode(opcode)) {
-			return Fail(1002, ResultStatus::protocolError);
-		}
-
-		uint8 lengthField = second & 0x7F;
-		if (IsControlOpcode(opcode)) {
-			if ((first & 0x80) == 0 || lengthField > kMaxControlPayload) {
-				return Fail(1002, ResultStatus::protocolError);
-			}
-		} else if (opcode == 0x0) {
-			if (!messageInProgress) {
-				return Fail(1002, ResultStatus::protocolError);
-			}
-		} else if (messageInProgress) {
-			// A new data message cannot start before the fragmented one ends.
-			return Fail(1002, ResultStatus::protocolError);
-		}
-
-		frameFin = (first & 0x80) != 0;
-		frameOpcode = opcode;
-		frameOffset = 0;
-
-		if (lengthField < 126) {
-			frameLength = lengthField;
-			return BeginPayload();
-		}
-
-		frameStage = FrameStage::extendedLength;
-		frameHeadNeeded = (lengthField == 126) ? 4 : 10;
-		return ResultStatus::ok;
-	}
-
-
-	// RFC 6455 5.2: the length must use the minimal encoding and the 64-bit MSB must be 0.
-	ResultStatus FinishLengthField() {
-		if (frameHeadNeeded == 4) {
-			frameLength = ByteConverter::Get<uint16, ByteOrder::big>(frameHead, 2);
-			if (frameLength < 126) {
-				return Fail(1002, ResultStatus::protocolError);
-			}
-		} else {
-			if ((frameHead[2] & 0x80) != 0) {
-				return Fail(1002, ResultStatus::protocolError);
-			}
-
-			frameLength = ByteConverter::Get<uint64, ByteOrder::big>(frameHead, 2);
-
-			if (frameLength <= 0xFFFF) {
-				return Fail(1002, ResultStatus::protocolError);
-			}
 		}
 
 		return BeginPayload();
@@ -1368,20 +1189,18 @@ private:
 
 
 	ResultStatus BeginPayload() {
+		const WebSocketFrame::Header& frame = frameReader.GetHeader();
 		frameStage = FrameStage::payload;
 		frameOffset = 0;
-		frameHeadFill = 0;
-		frameHeadNeeded = 2;
 
-		if (!IsControlOpcode(frameOpcode)) {
-			if (frameOpcode != 0x0) {
-				messageInProgress = true;
-				messageOpcode = frameOpcode;
+		if (!WebSocketFrame::IsControl(frame.opcode)) {
+			if (frame.opcode != WebSocketFrame::Opcode::continuation) {
+				messageOpcode = frame.opcode;
 				messageLength = 0;
-				utf8 = Utf8Checker();
+				utf8 = WebSocketFrame::Utf8Checker();
 			}
 
-			uint64 total = static_cast<uint64>(messageLength) + frameLength;
+			uint64 total = static_cast<uint64>(messageLength) + frame.payloadLength;
 			if (total > maxMessageSize) {
 				return Fail(1009, ResultStatus::messageTooLong);
 			}
@@ -1392,7 +1211,7 @@ private:
 			}
 		}
 
-		if (frameLength == 0) {
+		if (frame.payloadLength == 0) {
 			return FinishFrame();
 		}
 
@@ -1401,13 +1220,14 @@ private:
 
 
 	ResultStatus ParsePayloadBytes() {
-		uint64 remaining = frameLength - frameOffset;
+		const WebSocketFrame::Header& frame = frameReader.GetHeader();
+		uint64 remaining = frame.payloadLength - frameOffset;
 		size_t available = rxLen - rxPos;
 		size_t count = (remaining < available) ? static_cast<size_t>(remaining) : available;
 		const uint8* data = rxBuffer.data() + rxPos;
 
 		ResultStatus status = ResultStatus::ok;
-		if (IsControlOpcode(frameOpcode)) {
+		if (WebSocketFrame::IsControl(frame.opcode)) {
 			std::memcpy(controlPayload.data() + frameOffset, data, count);
 		} else {
 			status = AppendMessageBytes(data, count);
@@ -1419,7 +1239,7 @@ private:
 			return status;
 		}
 
-		if (frameOffset == frameLength) {
+		if (frameOffset == frame.payloadLength) {
 			return FinishFrame();
 		}
 
@@ -1428,7 +1248,7 @@ private:
 
 
 	ResultStatus AppendMessageBytes(const uint8* data, size_t count) {
-		if (messageOpcode == 0x1) {
+		if (messageOpcode == WebSocketFrame::Opcode::text) {
 			for (size_t i = 0; i < count; i++) {
 				if (!utf8.Feed(data[i])) {
 					return Fail(1007, ResultStatus::invalidData);
@@ -1478,26 +1298,24 @@ private:
 
 
 	ResultStatus FinishFrame() {
+		const WebSocketFrame::Header& frame = frameReader.GetHeader();
 		frameStage = FrameStage::header;
-		frameHeadFill = 0;
-		frameHeadNeeded = 2;
 
-		if (IsControlOpcode(frameOpcode)) {
+		if (WebSocketFrame::IsControl(frame.opcode)) {
 			return HandleControl();
 		}
 
-		if (!frameFin) {
+		if (!frame.fin) {
 			return ResultStatus::ok;
 		}
 
-		if (messageOpcode == 0x1 && !utf8.Complete()) {
+		if (messageOpcode == WebSocketFrame::Opcode::text && !utf8.Complete()) {
 			return Fail(1007, ResultStatus::invalidData);
 		}
 
-		uint8 opcode = messageOpcode;
+		WebSocketFrame::Opcode opcode = messageOpcode;
 		size_t length = messageLength;
-		messageInProgress = false;
-		messageOpcode = 0;
+		messageOpcode = WebSocketFrame::Opcode::continuation;
 		messageLength = 0;
 
 		const uint8* data = static_cast<const uint8*>(messageHandle.Data());
@@ -1516,8 +1334,8 @@ private:
 	}
 
 
-	void Deliver(uint8 opcode, const uint8* data, size_t length) {
-		if (opcode == 0x1) {
+	void Deliver(WebSocketFrame::Opcode opcode, const uint8* data, size_t length) {
+		if (opcode == WebSocketFrame::Opcode::text) {
 			if (onText) {
 				onText(length == 0 ? std::string_view() : std::string_view(reinterpret_cast<const char*>(data), length));
 			}
@@ -1528,14 +1346,15 @@ private:
 
 
 	ResultStatus HandleControl() {
-		size_t length = static_cast<size_t>(frameLength);
+		const WebSocketFrame::Header& frame = frameReader.GetHeader();
+		size_t length = static_cast<size_t>(frame.payloadLength);
 
-		if (frameOpcode == 0x9) {
+		if (frame.opcode == WebSocketFrame::Opcode::ping) {
 			// The pong carries the ping's payload unchanged (RFC 6455 5.5.3).
-			return SendFrame(0xA, true, controlPayload.data(), length);
+			return SendFrame(WebSocketFrame::Opcode::pong, true, controlPayload.data(), length);
 		}
 
-		if (frameOpcode == 0xA) {
+		if (frame.opcode == WebSocketFrame::Opcode::pong) {
 			return ResultStatus::ok;
 		}
 
@@ -1552,12 +1371,12 @@ private:
 		std::string_view reason;
 		if (length >= 2) {
 			code = ByteConverter::Get<uint16, ByteOrder::big>(controlPayload, 0);
-			if (!IsSendableCloseCode(code)) {
+			if (!WebSocketFrame::IsSendableCloseCode(code)) {
 				return Fail(1002, ResultStatus::protocolError);
 			}
 
 			reason = std::string_view(reinterpret_cast<const char*>(controlPayload.data() + 2), length - 2);
-			if (!IsValidUtf8(reason)) {
+			if (!WebSocketFrame::IsValidUtf8(reason)) {
 				return Fail(1007, ResultStatus::invalidData);
 			}
 		}
@@ -1569,7 +1388,7 @@ private:
 			std::array<uint8, 2> echo{};
 			ByteConverter::Put<uint16, ByteOrder::big>(echo, 0, code);
 			size_t echoLength = (code == 1005) ? 0 : 2;
-			ResultStatus status = SendFrame(0x8, true, echo.data(), echoLength);
+			ResultStatus status = SendFrame(WebSocketFrame::Opcode::close, true, echo.data(), echoLength);
 			if (state == State::closed) {
 				return lastStatus;
 			}
@@ -1590,7 +1409,7 @@ private:
 		if (state == State::open) {
 			std::array<uint8, 2> payload{};
 			ByteConverter::Put<uint16, ByteOrder::big>(payload, 0, code);
-			SendFrame(0x8, true, payload.data(), payload.size());
+			SendFrame(WebSocketFrame::Opcode::close, true, payload.data(), payload.size());
 		}
 
 		Finish(code, std::string_view(), status);
@@ -1611,16 +1430,13 @@ private:
 			std::memcpy(closeReason.data(), reason.data(), closeReasonLength);
 		}
 
-		messageInProgress = false;
-		messageOpcode = 0;
+		messageOpcode = WebSocketFrame::Opcode::continuation;
 		messageLength = 0;
 		if (messageHandle.IsValid()) {
 			memory.Deallocate(messageHandle);
 		}
 
 		frameStage = FrameStage::header;
-		frameHeadFill = 0;
-		frameHeadNeeded = 2;
 		txLength = 0;
 
 		adapter.Close();
