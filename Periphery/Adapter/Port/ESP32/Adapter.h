@@ -76,4 +76,6 @@
 
 #ifdef VHAL_ESP32_SOCKET
 	#include <Adapter/Port/ESP32/Common/SocketAdapterESP.h>
+	#include <Adapter/Port/ESP32/Common/SocketListenerAdapterESP.h>
+	#include <Adapter/Port/ESP32/Common/DatagramAdapterESP.h>
 #endif
