@@ -29,18 +29,26 @@
 // so the masked interrupts stay short on a full-speed part. A high-speed device may raise it to 512 bytes or to its stage size: fewer
 // sections, each masking the interrupts for a longer copy. Critical sections nest, so the ring calls may also run inside the
 // application's own section.
+//
+// StageAlignment is the alignment in bytes of the stage buffers, the IN buffers and the OUT buffer, and it is a power of two. It is
+// 1 by default, which is the byte alignment the buffers have on their own, so nothing changes. A DMA port moves an aligned stage
+// without a copy, and a port that copies otherwise runs slower. The ESP32-P4 buffer DMA family wants 64, its cache line: an OUT stage
+// must start and end on one, and an IN stage must start on a 4-byte boundary, which 64 also gives. The cost is up to
+// StageAlignment - 1 bytes of padding before each aligned member, plus the object's alignment.
 template<
 	uint16 TxBufferSize,
 	uint16 RxBufferSize,
 	uint8 PacketsPerTransfer = 8,
 	uint8 OutPacketsPerTransfer = 1,
-	uint16 RingCopyBytes = BulkEndpointEngine::FullSpeedPacketSize>
+	uint16 RingCopyBytes = BulkEndpointEngine::FullSpeedPacketSize,
+	uint16 StageAlignment = 1>
 class BufferedBulkChannel {
 	static_assert(PacketsPerTransfer > 0, "A transfer buffer holds at least one packet");
 	static_assert(OutPacketsPerTransfer > 0, "An OUT transfer buffer holds at least one packet");
 	static_assert(RingCopyBytes >= 1, "RingCopyBytes is at least 1");
 	static_assert(RingCopyBytes <= TxBufferSize, "RingCopyBytes is at most the TX ring size");
 	static_assert(RingCopyBytes <= RxBufferSize, "RingCopyBytes is at most the RX ring size");
+	static_assert(StageAlignment != 0 && (StageAlignment & (StageAlignment - 1)) == 0, "StageAlignment is a power of two");
 
 
 public:
@@ -53,8 +61,8 @@ public:
 private:
 	RingBuffer<uint8, TxBufferSize, Memory::Inside, RingAccess::locked, RingMarks::transactional> txRing;
 	RingBuffer<uint8, RxBufferSize> rxRing;
-	std::array<std::array<uint8, TransferSize>, BulkEndpointEngine::InStageCount> inBuffers{};
-	std::array<uint8, OutTransferSize> outBuffer{};
+	alignas(StageAlignment) std::array<std::array<uint8, TransferSize>, BulkEndpointEngine::InStageCount> inBuffers{};
+	alignas(StageAlignment) std::array<uint8, OutTransferSize> outBuffer{};
 
 
 public:
