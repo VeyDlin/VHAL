@@ -399,6 +399,123 @@ void TestUnsupportedFeaturesAreRefused() {
 }
 
 
+// Message 5 of the setup with no advertising element: the block of the old table, all zeros after its header (nRF8001.h:62 to :67).
+void TestSetupWithoutElementHasNoUuid() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	ADAPTER_FRAME(chip.setupMessages[5], (std::vector<uint8>{
+		0x19, 0x06, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00 }));
+}
+
+
+// The first StartAdvertising() with a UUID restarts the chip once, and the setup then carries the element (message 5 with the
+// 128-bit UUID, nRF8001.h:302 to :305 at d693b65). The same UUID again sends no setup. A different UUID sends the setup again
+// with its own element.
+void TestAdvertisingUuidRestartsChipOnce() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapter::Service custom(BLEAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.AddService(custom);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+
+	BLEAdapter::Uuid customUuid = custom.uuid;
+	BLEAdapter::AdvertisingConfig config;
+	config.serviceUuids = &customUuid;
+	config.serviceUuidCount = 1;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	Pump(adapter, 8);
+
+	ADAPTER_FRAME(chip.setupMessages[5], (std::vector<uint8>{
+		0x19, 0x06, 0x70, 0x00, 0x06, 0x10, 0x9E, 0xCA,
+		0xDC, 0x24, 0x0E, 0xEB, 0xA9, 0xE0, 0x93, 0xF3,
+		0xA3, 0xB5, 0x01, 0x00, 0x40, 0x6E, 0x00, 0x00,
+		0x00, 0x00 }));
+
+	chip.EndAdvertising(0x0F);
+	Pump(adapter, 8);
+	chip.setupMessages.clear();
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	ADAPTER_EQ(chip.setupMessages.size(), 0);
+
+	chip.EndAdvertising(0x0F);
+	Pump(adapter, 8);
+	BLEAdapter::Uuid shortUuid = table.service.uuid;
+	BLEAdapter::AdvertisingConfig shortConfig;
+	shortConfig.serviceUuids = &shortUuid;
+	shortConfig.serviceUuidCount = 1;
+	ADAPTER_EQ(adapter.StartAdvertising(shortConfig), ResultStatus::ok);
+	Pump(adapter, 8);
+
+	ADAPTER_FRAME(chip.setupMessages[5], (std::vector<uint8>{
+		0x19, 0x06, 0x70, 0x00, 0x02, 0x02, 0x0F, 0x18,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00 }));
+}
+
+
+void TestAdvertisingWithoutUuidSendsNoSetup() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	chip.setupMessages.clear();
+
+	BLEAdapter::AdvertisingConfig config;
+	ADAPTER_EQ(adapter.StartAdvertising(config), ResultStatus::ok);
+	ADAPTER_EQ(chip.setupMessages.size(), 0);
+}
+
+
+// Refused advertising leaves the chip as it is: no restart, and the adapter stays started.
+void TestAdvertisingUuidRefusalsKeepTheChip() {
+	FakeNrf8001 chip;
+	Table table;
+	BLEAdapter::Service custom(BLEAdapter::Uuid::FromString("6E400001-B5A3-F393-E0A9-EB0E24DCCA9E"));
+	BLEAdapterNRF8001 adapter(chip, chip.requestPin, chip.readyPin, chip.resetPin);
+	adapter.AddService(table.service);
+	adapter.AddService(custom);
+	adapter.SetParameters(BLEAdapter::Parameters{});
+	chip.setupMessages.clear();
+
+	BLEAdapter::Uuid pair[2] = { table.service.uuid, custom.uuid };
+	BLEAdapter::AdvertisingConfig twoUuids;
+	twoUuids.serviceUuids = pair;
+	twoUuids.serviceUuidCount = 2;
+	ADAPTER_EQ(adapter.StartAdvertising(twoUuids), ResultStatus::notSupported);
+
+	uint8 manufacturer[2] = { 0x59, 0x00 };
+	BLEAdapter::AdvertisingConfig withManufacturer;
+	withManufacturer.manufacturerData = manufacturer;
+	withManufacturer.manufacturerDataSize = 2;
+	ADAPTER_EQ(adapter.StartAdvertising(withManufacturer), ResultStatus::notSupported);
+
+	BLEAdapter::Uuid notInTable(0x180D);
+	BLEAdapter::AdvertisingConfig outsideTable;
+	outsideTable.serviceUuids = &notInTable;
+	outsideTable.serviceUuidCount = 1;
+	ADAPTER_EQ(adapter.StartAdvertising(outsideTable), ResultStatus::notSupported);
+
+	uint8 raw[1] = { 0x02 };
+	BLEAdapter::AdvertisingConfig rawData;
+	rawData.advertisingData = std::span<const uint8>(raw, 1);
+	ADAPTER_EQ(adapter.StartAdvertising(rawData), ResultStatus::notSupported);
+
+	ADAPTER_EQ(chip.setupMessages.size(), 0);
+	ADAPTER_EQ(adapter.IsStarted(), true);
+}
+
+
 } // namespace
 
 
@@ -416,6 +533,10 @@ int main() {
 	TestBondSavedAtDisconnectAndRestoredAtStart();
 	TestTxPowerLevels();
 	TestUnsupportedFeaturesAreRefused();
+	TestSetupWithoutElementHasNoUuid();
+	TestAdvertisingUuidRestartsChipOnce();
+	TestAdvertisingWithoutUuidSendsNoSetup();
+	TestAdvertisingUuidRefusalsKeepTheChip();
 
 	if (failureCount != 0) {
 		std::fprintf(stderr, "TestBLEAdapterNRF8001: %d failure(s)\n", failureCount);

@@ -60,6 +60,9 @@ private:
 
 	bool connected = false;
 	bool advertising = false;
+
+	// The service UUID of the advertising element in the setup on the chip; empty when the setup has none (AciSetup.h).
+	BLEAdapter::Uuid chipAdvertisingUuid;
 	uint8 peerAddressType = 0;
 	uint8 peerAddressBytes[AciProtocol::connectedAddressSize] = {};
 	uint8 pipeBitmap[AciProtocol::pipeStatusBitmapSize] = {};
@@ -94,6 +97,14 @@ public:
 	}
 
 
+	// The setup of SetParameters() carries no advertising element. The first StartAdvertising() that asks for a service UUID
+	// adds it (see StartAdvertising).
+	ResultStatus SetParameters(Parameters val) override {
+		chipAdvertisingUuid = BLEAdapter::Uuid();
+		return BLEAdapter::SetParameters(val);
+	}
+
+
 	// Resets the chip. The table stays registered; the next SetParameters() starts the chip again.
 	ResultStatus Stop() override {
 		if (!started) {
@@ -105,9 +116,11 @@ public:
 	}
 
 
-	// Advertises with the name in the scan response, which the setup sends (AciSetup.h). Raw advertising data, service UUIDs,
-	// manufacturer data and a scan response of the caller's own are refused: the chip builds them from its setup only. The
-	// interval is the minimum of the two; the chip has one interval.
+	// Advertises with the name in the scan response, which the setup sends (AciSetup.h). One service UUID of the table is
+	// advertised as the advertising element of the setup: the first call that asks for it restarts the chip once (reset,
+	// setup, the same path as SetParameters(), then the bond), and later calls with the same UUID do not restart it. Raw
+	// advertising data, more than one UUID, manufacturer data and a scan response of the caller's own are refused, and so is
+	// a UUID that is not a service of the table. The interval is the minimum of the two; the chip has one interval.
 	ResultStatus StartAdvertising(const AdvertisingConfig &config) override {
 		if (!started) {
 			return ResultStatus::noInit;
@@ -117,9 +130,25 @@ public:
 			return ResultStatus::busy;
 		}
 
-		if (!config.advertisingData.empty() || !config.scanResponseData.empty() || config.serviceUuidCount > 0
+		if (!config.advertisingData.empty() || !config.scanResponseData.empty() || config.serviceUuidCount > 1
 			|| config.manufacturerDataSize > 0 || !config.includeName) {
 			return ResultStatus::notSupported;
+		}
+
+		BLEAdapter::Uuid requested;
+		if (config.serviceUuidCount == 1) {
+			if (config.serviceUuids == nullptr || !IsTableService(config.serviceUuids[0])) {
+				return ResultStatus::notSupported;
+			}
+
+			requested = config.serviceUuids[0];
+		}
+
+		if (requested.size != 0 && !(requested == chipAdvertisingUuid)) {
+			ResultStatus restart = RestartWithAdvertisingUuid(requested);
+			if (restart != ResultStatus::ok) {
+				return restart;
+			}
 		}
 
 		ResultStatus status = PushReadValues();
@@ -346,6 +375,7 @@ protected:
 		options.name = parameters.deviceName;
 		options.nameLength = NameLength(parameters.deviceName);
 		options.bonding = parameters.bonding;
+		options.advertisingServiceUuid = chipAdvertisingUuid;
 
 		status = AciSetup::Validate(services, options, bindingCapacity);
 		if (status != ResultStatus::ok) {
@@ -860,6 +890,26 @@ private:
 			}
 		}
 		return nullptr;
+	}
+
+
+	// True when uuid is the UUID of a service of the table.
+	bool IsTableService(const BLEAdapter::Uuid &uuid) const {
+		for (const BLEAdapter::Service *service = services; service != nullptr; service = service->next) {
+			if (service->uuid == uuid) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+
+	// Restarts the chip with uuid as the advertising element: the chip is released, and Initialization() runs as SetParameters()
+	// does. If it fails, the chip is not started, and StartAdvertising() gives noInit until SetParameters() is called.
+	ResultStatus RestartWithAdvertisingUuid(const BLEAdapter::Uuid &uuid) {
+		ReleaseChip();
+		chipAdvertisingUuid = uuid;
+		return Initialization();
 	}
 
 

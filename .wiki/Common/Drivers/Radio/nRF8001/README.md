@@ -48,8 +48,8 @@ The SPI adapter's chip select is not used by the transport unless the port wires
 - A value of a piped characteristic is at most 20 bytes (`utility/aci.h:68`). A longer characteristic is refused at start with
   `outOfRange`.
 - `GetMtu()` reports 23, the Bluetooth default. The headers do not state an MTU; 23 is 20 bytes of data plus the 3-byte ATT header.
-- Advertising data, service UUIDs, manufacturer data and a caller's scan response are refused with `notSupported`. The chip builds
-  the advertising data from its setup, and the setup carries the device name in the scan response.
+- Raw advertising data, more than one service UUID, manufacturer data and a caller's scan response are refused with `notSupported`.
+  The chip builds the advertising data from its setup, and the setup carries the device name in the scan response.
 - `StartAdvertising()` with `includeName` false is refused. The advertising interval is the minimum of the two given; the chip has
   one interval.
 - `StopAdvertising()` returns `notSupported` while advertising: the headers have no command that stops advertising. Advertising
@@ -59,6 +59,17 @@ The SPI adapter's chip select is not used by the transport unless the port wires
   Below -18 dBm is `outOfRange`.
 - `onRead` is not called. The chip has no read-request event in the headers, so a read characteristic's value is pushed to the chip
   at `StartAdvertising()` and at each `Notify()`.
+
+## Advertising a service UUID
+
+`StartAdvertising()` can advertise one service UUID: the UUID of one primary service of the table, 16-bit or 128-bit. The chip takes
+the element from its setup, so the first `StartAdvertising()` with a UUID restarts the chip once: reset, setup and the stored bond,
+as at a normal start. A later call with the same UUID does not restart it. A call with a different UUID restarts it again, and
+`SetParameters()` clears the element. A call without a UUID after one was set advertises with the element still in the setup.
+
+The setup carries the element's type, its length and the UUID in the block of base message 5, and the flags of the advertising data
+in base messages 2 and 3. The bytes follow the old driver's `begin()` (`nRF8001.h:280` to `:305` at d693b65). Refused with
+`notSupported`: two or more UUIDs, a UUID together with manufacturer data, and a UUID that is not a service of the table.
 
 ## Bonding
 
@@ -75,6 +86,7 @@ from the headers.
 The check covers:
 
 - The setup is accepted: `SetParameters()` returns `ok`, and the device advertises under the given name.
+- A phone scanner shows the service UUID in the advertising data, not only the name.
 - The status codes of the command responses match the continue, complete and error values the setup expects.
 - A connection, a subscription, a notification, and a write from a phone each arrive at the right characteristic.
 - The data credits: whether a data credit event adds the given number of credits back, as the adapter assumes.

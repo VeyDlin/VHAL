@@ -16,9 +16,10 @@
 // characteristic is numbered in the order broadcast, notify, indicate, write without response, write, read (nRF8001.h:363
 // to :396).
 //
-// Not written, because the contract cannot express it: the remote blocks (the chip is a peripheral only), the custom 128-bit
-// UUID blocks (the local 128-bit UUIDs are written inline, as the old driver does), and the advertising data blocks (the
-// contract passes advertising data after the setup, so the setup holds the name only, in the scan response).
+// Not written, because the contract cannot express it: the remote blocks (the chip is a peripheral only) and the custom 128-bit
+// UUID blocks (the local 128-bit UUIDs are written inline, as the old driver does). The advertising data is not sent as a
+// whole: the contract passes raw advertising data after the setup, so the setup holds the name in the scan response and at
+// most one service UUID as the advertising element (nRF8001.h:280 to :305 at d693b65, see Options).
 class AciSetup {
 public:
 	// The pipes and the handles of one piped characteristic. A pipe of 0 is not present; the pipes start at 1.
@@ -38,6 +39,10 @@ public:
 		const char *name = nullptr;        // The device name for the scan response; the name is truncated to 20 bytes.
 		uint8 nameLength = 0;
 		bool bonding = false;              // Encrypted access needs it.
+
+		// The service UUID of the advertising element, or empty for none. The UUID must be a service of the table; the caller
+		// checks that. The element is the one the old driver writes when it has advertisement data (nRF8001.h:280 to :305).
+		BLEAdapter::Uuid advertisingServiceUuid;
 	};
 
 
@@ -431,6 +436,23 @@ private:
 			frames[6].bytes[4] = options.nameLength > maxNameRecord ? 0x08 : 0x09;
 			frames[6].bytes[5] = length;
 			std::memcpy(&frames[6].bytes[6], options.name, length);
+		}
+
+		// The advertising element of a service UUID, as the old driver's begin() writes it (nRF8001.h:280 to :305 at d693b65).
+		// Base message 2 gets the flags of the advertising data (data[18] and data[22], which are bytes 22 and 26 of the message)
+		// and data[26], the count of custom UUIDs, which counts the remote attributes only (nRF8001.h:199 to :208), so it is zero.
+		// Base message 3 gets its flag (data[16], byte 20). Base message 5 gets the type and the length of the element in data[0]
+		// and data[1], and the UUID, least significant byte first, after them. Its length byte, 25, covers the element.
+		if (options.advertisingServiceUuid.size != 0) {
+			frames[2].bytes[22] = static_cast<uint8>(frames[2].bytes[22] | 0x40);
+			frames[2].bytes[26] = static_cast<uint8>(frames[2].bytes[26] | 0x40);
+			frames[2].bytes[30] = 0;
+
+			frames[3].bytes[20] = static_cast<uint8>(frames[3].bytes[20] | 0x40);
+
+			frames[5].bytes[4] = options.advertisingServiceUuid.size == 2 ? 0x02 : 0x06;
+			frames[5].bytes[5] = options.advertisingServiceUuid.size;
+			WriteUuidLittleEndian(options.advertisingServiceUuid, &frames[5].bytes[6]);
 		}
 
 		uint16 offset = 0;
