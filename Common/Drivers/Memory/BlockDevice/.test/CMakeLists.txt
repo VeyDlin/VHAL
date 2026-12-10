@@ -28,3 +28,5 @@ vhal_headers(
 vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/RawFlash.md)
 
 vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/BlockDeviceMemory.md)
+
+vhal_check(../../NOR/.test/CheckWikiSnippets.cmake ARGS Common/Drivers/Memory/BlockDevice/PrefetchBlockDevice.md)
