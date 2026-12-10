@@ -73,6 +73,11 @@ timed out on its first ACMD41 after every reset.
 The card is probed once at start. The console prints the init status, the card's capacity in blocks, and the USB start status. A card that
 does not answer shows as a non-zero status, and the transfers are refused until a restart.
 
+The card is read through a read-ahead wrapper, `PrefetchBlockDevice` from `Common/Drivers/Memory/BlockDevice`. After a read of at least 32 KB,
+the wrapper asks a prefetch thread to read the next range of the same length, up to a 64 KB window, while the transfer sends the data it
+has. The window is a 64-byte aligned array in `Storage/SdStorage.cpp`, and both the raw byte view and the FAT volume read through it. A write
+that overlaps the window drops it, so the next read sees the new bytes.
+
 The console is the chip's USB Serial/JTAG, and what the chip prints while no program on the PC has the port open is lost. To see the start
 lines, open the port first and reset the chip from it, as `idf.py -p <port> monitor` does.
 
