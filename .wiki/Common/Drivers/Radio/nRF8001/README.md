@@ -58,7 +58,8 @@ The SPI adapter's chip select is not used by the transport unless the port wires
 - `SetTxPower()` uses the greatest of the four levels (-18, -12, -6, 0 dBm, `utility/aci.h:146` to `:149`) at or below the request.
   Below -18 dBm is `outOfRange`.
 - `onRead` is not called. The chip has no read-request event in the headers, so a read characteristic's value is pushed to the chip
-  at `StartAdvertising()` and at each `Notify()`.
+  at `StartAdvertising()` and at each `Notify()`. A table with more read characteristics than the command queue holds is handled by
+  draining the queue while the values are pushed.
 
 ## Advertising a service UUID
 
