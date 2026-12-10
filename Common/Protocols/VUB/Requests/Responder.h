@@ -680,6 +680,13 @@ public:
 		{
 			RequestSection<Plan::concurrent> section;
 			isFinal = slot.stage == TicketStage::final;
+			if constexpr (anyInterim) {
+				// Another thread can queue an interim and then the final after the interim was checked above. The final waits for the next
+				// Process, so the interim goes first and is not lost with the slot.
+				if (slot.interim.pending) {
+					isFinal = false;
+				}
+			}
 		}
 
 		if (isFinal) {
