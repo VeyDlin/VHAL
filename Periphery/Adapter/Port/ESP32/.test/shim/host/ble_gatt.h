@@ -227,7 +227,10 @@ inline int ble_gatts_indicate_custom(uint16_t conn_handle, uint16_t chr_val_hand
 
 // The GATT client calls. Each one records the procedure in bleStubProcedure and logs its name. A failure named in espStubFailCall
 // returns ENOMEM, as the stack does when it cannot start the procedure. The write calls copy the value, as the flat calls do.
-inline int ble_gattc_disc_all_svcs(uint16_t conn_handle, ble_gatt_disc_svc_fn *cb, void *cb_arg) {
+//
+// The calls that keep cb_arg are not inlined, like the library functions they stand for: inlined, GCC 16 sees the test's local
+// adapter kept in a global and refuses the build with -Werror=dangling-pointer.
+[[gnu::noinline]] inline int ble_gattc_disc_all_svcs(uint16_t conn_handle, ble_gatt_disc_svc_fn *cb, void *cb_arg) {
 	bleStubProcedure = BleStubProcedure();
 	bleStubProcedure.name = "ble_gattc_disc_all_svcs";
 	bleStubProcedure.connection = conn_handle;
@@ -238,7 +241,7 @@ inline int ble_gattc_disc_all_svcs(uint16_t conn_handle, ble_gatt_disc_svc_fn *c
 }
 
 
-inline int ble_gattc_disc_svc_by_uuid(uint16_t conn_handle, const ble_uuid_t *uuid, ble_gatt_disc_svc_fn *cb, void *cb_arg) {
+[[gnu::noinline]] inline int ble_gattc_disc_svc_by_uuid(uint16_t conn_handle, const ble_uuid_t *uuid, ble_gatt_disc_svc_fn *cb, void *cb_arg) {
 	bleStubProcedure = BleStubProcedure();
 	bleStubProcedure.name = "ble_gattc_disc_svc_by_uuid";
 	bleStubProcedure.connection = conn_handle;
@@ -250,7 +253,7 @@ inline int ble_gattc_disc_svc_by_uuid(uint16_t conn_handle, const ble_uuid_t *uu
 }
 
 
-inline int ble_gattc_disc_all_chrs(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle, ble_gatt_chr_fn *cb, void *cb_arg) {
+[[gnu::noinline]] inline int ble_gattc_disc_all_chrs(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle, ble_gatt_chr_fn *cb, void *cb_arg) {
 	bleStubProcedure = BleStubProcedure();
 	bleStubProcedure.name = "ble_gattc_disc_all_chrs";
 	bleStubProcedure.connection = conn_handle;
@@ -263,7 +266,7 @@ inline int ble_gattc_disc_all_chrs(uint16_t conn_handle, uint16_t start_handle, 
 }
 
 
-inline int ble_gattc_disc_all_dscs(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle, ble_gatt_dsc_fn *cb, void *cb_arg) {
+[[gnu::noinline]] inline int ble_gattc_disc_all_dscs(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle, ble_gatt_dsc_fn *cb, void *cb_arg) {
 	bleStubProcedure = BleStubProcedure();
 	bleStubProcedure.name = "ble_gattc_disc_all_dscs";
 	bleStubProcedure.connection = conn_handle;
@@ -276,7 +279,7 @@ inline int ble_gattc_disc_all_dscs(uint16_t conn_handle, uint16_t start_handle, 
 }
 
 
-inline int ble_gattc_read(uint16_t conn_handle, uint16_t attr_handle, ble_gatt_attr_fn *cb, void *cb_arg) {
+[[gnu::noinline]] inline int ble_gattc_read(uint16_t conn_handle, uint16_t attr_handle, ble_gatt_attr_fn *cb, void *cb_arg) {
 	bleStubProcedure = BleStubProcedure();
 	bleStubProcedure.name = "ble_gattc_read";
 	bleStubProcedure.connection = conn_handle;
@@ -288,7 +291,7 @@ inline int ble_gattc_read(uint16_t conn_handle, uint16_t attr_handle, ble_gatt_a
 }
 
 
-inline int ble_gattc_write_flat(uint16_t conn_handle, uint16_t attr_handle, const void *data, uint16_t data_len, ble_gatt_attr_fn *cb, void *cb_arg) {
+[[gnu::noinline]] inline int ble_gattc_write_flat(uint16_t conn_handle, uint16_t attr_handle, const void *data, uint16_t data_len, ble_gatt_attr_fn *cb, void *cb_arg) {
 	bleStubProcedure = BleStubProcedure();
 	bleStubProcedure.name = "ble_gattc_write_flat";
 	bleStubProcedure.connection = conn_handle;

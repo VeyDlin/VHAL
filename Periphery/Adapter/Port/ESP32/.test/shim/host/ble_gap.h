@@ -250,7 +250,10 @@ inline int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc *out_desc
 
 // Starts a connection attempt. The stand-in holds one attempt, so a second one returns EALREADY, as NimBLE does. The attempt
 // reports through cb, which is kept for the test to call.
-inline int ble_gap_connect(uint8_t own_addr_type, const ble_addr_t *peer_addr, int32_t duration_ms, const struct ble_gap_conn_params *params, ble_gap_event_fn *cb, void *cb_arg) {
+//
+// Not inlined, like the library function it stands for: inlined, GCC 16 sees the test's local adapter (cb_arg) kept in a
+// global and refuses the build with -Werror=dangling-pointer.
+[[gnu::noinline]] inline int ble_gap_connect(uint8_t own_addr_type, const ble_addr_t *peer_addr, int32_t duration_ms, const struct ble_gap_conn_params *params, ble_gap_event_fn *cb, void *cb_arg) {
 	(void)params;
 	EspStubLog("ble_gap_connect");
 	if (EspStubFails("ble_gap_connect")) {
