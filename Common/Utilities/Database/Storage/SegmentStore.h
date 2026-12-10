@@ -139,7 +139,11 @@ public:
 	// The segment where recovery starts, as the newest valid anchor records it.
 	inline uint64 NewestAnchorStartSequence() const;
 
-	// Records the oldest segment the store keeps. The next anchor carries it.
+	// The oldest segment file that may still exist, as the newest valid anchor records it. Recovery removes the files that are not
+	// in the usage table from this segment on.
+	inline uint64 OldestSegmentSequence() const;
+
+	// Records the oldest segment file that may exist before the next checkpoint's retirement. The next anchor carries it.
 	inline void SetOldestSegmentSequence(uint64 segmentSequence);
 
 	// Root payload of the last commit, valid until the next commit.
@@ -371,6 +375,13 @@ inline Result<SegmentStore> SegmentStore::Open(
 	ResultStatus started = store.StartSegment(segmentSequence);
 	if (started != ResultStatus::ok) {
 		return started;
+	}
+	// The anchor starts recovery at the open segment, so the segments before it, the torn tail among them, are never scanned again.
+	// Retirement after this point never deletes a segment that recovery scans, and the sweep of the database may remove the others.
+	ResultStatus anchored = store.Checkpoint();
+	if (anchored != ResultStatus::ok) {
+		store.Close();
+		return anchored;
 	}
 	return store;
 }
@@ -649,6 +660,11 @@ inline uint64 SegmentStore::CurrentSegmentSequence() const {
 
 inline uint64 SegmentStore::NewestAnchorStartSequence() const {
 	return newestAnchorStart;
+}
+
+
+inline uint64 SegmentStore::OldestSegmentSequence() const {
+	return oldestSegmentSequence;
 }
 
 

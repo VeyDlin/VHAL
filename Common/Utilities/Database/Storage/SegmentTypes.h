@@ -64,12 +64,14 @@ struct SegmentStoreConfig {
 };
 
 
-// What a successful commit wrote. Page i of the commit is at (segmentSequence, firstSlot + i).
+// What a successful commit wrote. Page i of the commit is at (segmentSequence, firstSlot + i). retirementFailed is set when the commit
+// is durable but a segment file it retired could not be removed: that file is removed when the database is next opened.
 struct CommitReceipt {
 	uint64 sequence = 0;
 	uint64 segmentSequence = 0;
 	uint32 firstSlot = 0;
 	uint32 pageCount = 0;
+	bool retirementFailed = false;
 };
 
 

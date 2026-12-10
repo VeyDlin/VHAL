@@ -103,8 +103,8 @@ inline Result<std::size_t> BuildUsageTable(
 
 
 // Deletes the segment files that the committed table holds and the commit's table drops. Runs after the commit is durable and the anchor that
-// makes those segments retirable is written. A segment that is missing already is not an error; any other failure leaves the store unusable
-// until it is reopened.
+// makes those segments retirable is written. A segment that is missing already is not an error. Any other failure is returned, and the
+// file stays until the next open removes it (see SweepSegments): the commit is durable, so the store stays usable.
 inline ResultStatus RetireSegments(DatabaseCore& core, std::span<const Storage::UsageEntry> nextTable) {
 	for (std::size_t index = 0; index < core.usageCount; index++) {
 		const uint64 sequence = core.usageEntries[index].segmentSequence;
@@ -119,7 +119,30 @@ inline ResultStatus RetireSegments(DatabaseCore& core, std::span<const Storage::
 		}
 		ResultStatus removed = core.store.RemoveSegment(sequence);
 		if (removed != ResultStatus::ok && removed != ResultStatus::notFound && removed != ResultStatus::noSuchFileOrDirectory) {
-			core.usable = false;
+			return removed;
+		}
+	}
+	return ResultStatus::ok;
+}
+
+
+// The oldest segment file there is once the table is committed: the first entry of the table, or the open segment when the table is empty.
+inline uint64 OldestFileOf(std::span<const Storage::UsageEntry> table, uint64 openSegment) {
+	return table.empty() ? openSegment : table.front().segmentSequence;
+}
+
+
+// Deletes the segment files below the segment where recovery starts that the committed table does not list. Those are the files that
+// retirement could not remove before a cut or a failed removal. Runs at open, after the usage table is adopted. A removal that fails is
+// returned to the caller. Files from the start on are left alone: a hole there would stop the next recovery's scan.
+inline ResultStatus SweepSegments(DatabaseCore& core) {
+	const uint64 recoveryStart = core.store.NewestAnchorStartSequence();
+	for (uint64 sequence = core.store.OldestSegmentSequence(); sequence < recoveryStart; sequence++) {
+		if (TableHolds(core, sequence)) {
+			continue;
+		}
+		ResultStatus removed = core.store.RemoveSegment(sequence);
+		if (removed != ResultStatus::ok && removed != ResultStatus::notFound && removed != ResultStatus::noSuchFileOrDirectory) {
 			return removed;
 		}
 	}
@@ -331,9 +354,10 @@ inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core) {
 	core.committedNextTreeId = core.nextTreeId;
 	core.batchOpen = false;
 
-	// The checkpoint comes first: the anchor it writes is what makes the segments before the new start retirable. Then the files are deleted,
-	// and the table the commit published becomes the committed one.
+	// The checkpoint comes first: the anchor it writes is what makes the segments before the new start retirable, and it records the oldest
+	// file that may still exist. Then the files are deleted, and the table the commit published becomes the committed one.
 	if (checkpoints) {
+		core.store.SetOldestSegmentSequence(core.oldestFile);
 		ResultStatus checkpointed = core.store.Checkpoint();
 		if (checkpointed != ResultStatus::ok) {
 			core.usable = false;
@@ -341,13 +365,17 @@ inline Result<CommitReceipt> CommitBatchPass(DatabaseCore& core) {
 		}
 	}
 	ResultStatus retired = RetireSegments(core, core.usageNext.first(tableCount));
-	if (retired != ResultStatus::ok) {
-		return *receipt;
-	}
 	std::ranges::copy(core.usageNext.first(tableCount), core.usageEntries.begin());
 	core.usageCount = tableCount;
 	BeginLedger(core);
-	return *receipt;
+	if (retired != ResultStatus::ok) {
+		core.removalFailed = true;
+	} else if (!core.removalFailed) {
+		core.oldestFile = OldestFileOf(core.usageEntries.first(core.usageCount), core.store.CurrentSegmentSequence());
+	}
+	CommitReceipt result = *receipt;
+	result.retirementFailed = retired != ResultStatus::ok;
+	return result;
 }
 
 

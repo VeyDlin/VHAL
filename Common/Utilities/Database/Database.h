@@ -179,6 +179,8 @@ public:
 	inline ResultStatus Close();
 
 	friend class Cursor;
+	// Test access to the core: the usage table, the cleaner and the store of an open database. Defined by the database tests only.
+	friend struct DatabaseTestAccess;
 };
 
 
@@ -281,6 +283,12 @@ inline Result<Database> Database::Open(
 	if (restored != ResultStatus::ok) {
 		return restored;
 	}
+	// The files a cut left behind are removed before the database is used. A removal that fails fails the open.
+	ResultStatus swept = Detail::SweepSegments(*core);
+	if (swept != ResultStatus::ok) {
+		return swept;
+	}
+	core->oldestFile = Detail::OldestFileOf(core->usageEntries.first(core->usageCount), core->store.CurrentSegmentSequence());
 	core->committedCatalogRoot = catalogRoot;
 	core->catalogRoot = catalogRoot;
 	core->committedNextTreeId = nextTreeId;

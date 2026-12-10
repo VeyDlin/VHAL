@@ -51,6 +51,10 @@ struct DatabaseCore {
 	std::span<Storage::UsageEntry> usageEntries {};
 	std::span<Storage::UsageEntry> usageNext {};
 	std::size_t usageCount = 0;
+	// No segment file below this one is left: the anchor records it, and recovery sweeps from it. It is advanced only while no removal has
+	// failed, since a file whose removal failed stays until the next open, below any later segment.
+	uint64 oldestFile = 0;
+	bool removalFailed = false;
 	// Usage page the last commit published, and the buffer its payload is encoded in. The flag is false until the first commit.
 	PageAddress committedUsageRoot {};
 	bool hasCommittedUsage = false;

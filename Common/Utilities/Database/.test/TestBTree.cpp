@@ -752,6 +752,55 @@ EBDB_TEST(OverflowValuesSurviveReplacementCleaningAndReopen) {
 }
 
 
+// The commit that retires segments is durable before the files go, so a removal the medium refuses leaves the commit successful: its receipt
+// says the retirement failed, and the store stays usable. The file stays until the next open sweeps it, and the rows read back as committed.
+EBDB_TEST(RefusedRemovalIsReportedAndSweptAtNextOpen) {
+	FaultInjectingFileSystem fileSystem(31);
+	const Config config = SmallDatabaseConfig();
+	std::vector<uint8> arena;
+	Result<Database> created = CreateIn(fileSystem, config, arena);
+	EBDB_CHECK(created.IsOk());
+	if (!created.IsOk()) {
+		return;
+	}
+	EBDB_CHECK(created->Begin() == ResultStatus::ok);
+	const TreeId tree = TreeOrZero(created->CreateTree("retire", TreeKind::ordered));
+	EBDB_CHECK(created->Commit().IsOk());
+
+	// Sixteen keys updated again and again: the segments they leave behind die, and each roll checkpoints them for retirement.
+	RowMap model;
+	fileSystem.refuseRemovals = true;
+	std::size_t reported = 0;
+	for (std::size_t step = 0; step < 300; step++) {
+		const std::string key = Padded(step % 16, config.maximumKeyBytes);
+		const std::string value = "r" + std::to_string(step);
+		EBDB_CHECK(created->Begin() == ResultStatus::ok);
+		EBDB_CHECK(created->Update(tree, Bytes(key), Bytes(value)) == ResultStatus::ok);
+		Result<EBDB::CommitReceipt> receipt = created->Commit();
+		EBDB_CHECK(receipt.IsOk());
+		if (receipt.IsOk() && receipt->retirementFailed) {
+			reported += 1;
+		}
+		model[key] = value;
+	}
+	fileSystem.refuseRemovals = false;
+	EBDB_CHECK(reported > 0);
+	Result<RowMap> rows = ReadAllRows(*created, tree, config);
+	EBDB_CHECK(rows.IsOk() && *rows == model);
+	EBDB_CHECK(created->Close() == ResultStatus::ok);
+
+	std::vector<uint8> reopenArena;
+	Result<Database> reopened = OpenIn(fileSystem, config, reopenArena);
+	EBDB_CHECK(reopened.IsOk());
+	if (!reopened.IsOk()) {
+		return;
+	}
+	EBDB::Test::VerifyStorage(*reopened, fileSystem);
+	Result<RowMap> reopenedRows = ReadAllRows(*reopened, tree, config);
+	EBDB_CHECK(reopenedRows.IsOk() && *reopenedRows == model);
+}
+
+
 EBDB_TEST(BatchesCommitSeveralTreesTogetherOrNotAtAll) {
 	FaultInjectingFileSystem fileSystem(12);
 	const Config config = SmallDatabaseConfig();

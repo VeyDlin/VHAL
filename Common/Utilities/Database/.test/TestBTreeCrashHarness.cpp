@@ -46,8 +46,8 @@ constexpr uint64 SeedCount = 4U;
 constexpr uint64 IdentityBase = 0xDB0000000003ULL;
 constexpr std::size_t TreeCount = 2U;
 constexpr std::size_t FrameCount = 24U;
-constexpr std::size_t PhaseOneBatches = 12U;
-constexpr std::size_t PhaseTwoBatches = 6U;
+constexpr std::size_t PhaseOneBatches = 40U;
+constexpr std::size_t PhaseTwoBatches = 12U;
 constexpr std::size_t MaximumOperationsPerBatch = 4U;
 // Two overflow pages at the small geometry (about 460 chunk bytes each). Four such values fill the batch's overflow pages exactly.
 constexpr std::size_t OverflowValueBytes = 900U;
@@ -255,6 +255,7 @@ Result<Database> RecoverAndVerify(FaultInjectingFileSystem& fileSystem, Scenario
 	const uint64 pendingCut = fileSystem.StepsUntilArmedCut();
 	fileSystem.DisarmPowerCut();
 	VerifyRecovered(*opened, scenario);
+	EBDB::Test::VerifyStorage(*opened, fileSystem);
 	if (pendingCut > 0) {
 		fileSystem.ArmPowerCutAfter(pendingCut);
 	}
