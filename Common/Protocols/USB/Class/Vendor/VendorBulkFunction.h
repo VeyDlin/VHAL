@@ -21,21 +21,23 @@
 // TxBufferSize and RxBufferSize are the ring sizes in bytes (see BufferedBulkChannel). PacketsPerTransfer is the length of each
 // IN transfer buffer in units of 64 bytes, and OutPacketsPerTransfer is the length of the OUT transfer buffer in the same units. At
 // full speed these are packets; at high speed a transfer is the units divided by eight, in 512-byte packets (see BufferedBulkChannel).
-// RingCopyBytes is the copy size of one ring call, a full-speed packet by default (see BufferedBulkChannel).
+// RingCopyBytes is the copy size of one ring call, a full-speed packet by default (see BufferedBulkChannel). StageAlignment is the
+// alignment of the stage buffers, 1 by default (see BufferedBulkChannel).
 template<
 	uint16 TxBufferSize,
 	uint16 RxBufferSize,
 	uint8 PacketsPerTransfer = 8,
 	uint8 OutPacketsPerTransfer = 1,
-	uint16 RingCopyBytes = BulkEndpointEngine::FullSpeedPacketSize>
+	uint16 RingCopyBytes = BulkEndpointEngine::FullSpeedPacketSize,
+	uint16 StageAlignment = 1>
 class VendorBulkFunction : public VendorBulkFunctionBase {
 public:
 	// The IN transfer size. An OUT transfer is OutPacketsPerTransfer packets (see BufferedBulkChannel).
-	static constexpr size_t TransferSize = BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, OutPacketsPerTransfer, RingCopyBytes>::TransferSize;
+	static constexpr size_t TransferSize = BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, OutPacketsPerTransfer, RingCopyBytes, StageAlignment>::TransferSize;
 
 
 private:
-	BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, OutPacketsPerTransfer, RingCopyBytes> channel;
+	BufferedBulkChannel<TxBufferSize, RxBufferSize, PacketsPerTransfer, OutPacketsPerTransfer, RingCopyBytes, StageAlignment> channel;
 
 
 public:
