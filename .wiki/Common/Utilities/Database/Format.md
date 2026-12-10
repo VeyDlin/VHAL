@@ -100,7 +100,7 @@ other's records.
 | 8 | 8 | anchor sequence |
 | 16 | 8 | store identity |
 | 24 | 8 | start segment: recovery scans from this segment |
-| 32 | 8 | oldest live segment (0: nothing is deleted yet) |
+| 32 | 8 | reserved, zero (recovery starts at the start segment, so no oldest segment is recorded) |
 | 40 | 8 | last commit sequence at the checkpoint |
 | 48 | 4 | last commit record checksum at the checkpoint |
 | 52 | 4 | page size |
@@ -115,8 +115,9 @@ writing with truncation, written, and synced. The other anchor is untouched unti
 ## Recovery
 
 1. Read both anchors. An anchor is valid when its magic, version and checksum match. Take the valid one with the higher anchor
-   sequence. If neither is valid, the store is `dataCorrupted`. A page size or segment size that differs from the caller's
-   configuration is `invalidArgument`.
+   sequence. If neither is valid, the store is `dataCorrupted`. An anchor of another format version is `notSupported`. A page size or
+   segment size that differs from the caller's configuration is `invalidArgument`. When the newer anchor is damaged, the older one is
+   used only if its start segment file exists; otherwise the store is `dataCorrupted`.
 2. Scan segment files from the anchor's start segment, in sequence order, until the first file that does not exist. Per segment:
    - the segment header must be valid and match the page size, segment size, sequence and identity, or the segment is skipped;
    - slots are read in order. A data page is skipped when its checksum and segment sequence are valid. A commit record is checked: its
@@ -203,7 +204,7 @@ The commit record carries this root payload, so each commit publishes the catalo
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 12 | root reference of the catalog tree |
-| 12 | 12 | usage table root: reserved, zero until cleaning exists |
+| 12 | 12 | root reference of the segment usage page (see Segment Usage) |
 | 24 | 4 | next tree id (little-endian) |
 | 28 | 4 | reserved, zero |
 
@@ -231,10 +232,62 @@ The commit record carries this root payload, so each commit publishes the catalo
 
 - Keys: from 0 bytes up to `maximumKeyBytes`. Longer keys fail with `invalidArgument`. `maximumKeyBytes` itself must be at least 4, the
   size of a catalog key.
-- Values: at most `maximumInlineValueBytes`, and at least 78 so that a catalog entry with a 64-byte name fits. Larger values fail with
-  `invalidArgument`. There are no overflow pages.
+- Values: at most `maximumValueBytes`. A value longer than `maximumInlineValueBytes` is stored in overflow pages (see Overflow Pages). The
+  inline limit must be at least 78 so that a catalog entry with a 64-byte name fits. Longer values fail with `invalidArgument`. A batch
+  may write at most `maximumOverflowPagesPerBatch` overflow pages.
+- Snapshots: at most `maximumSnapshots` are open at once, 8 by default. Opening another fails with `tooManyTransactions`.
 - Names: 1 to 64 bytes. Other lengths fail with `invalidArgument`. A name that exists fails with `nameNotUnique`.
 - Two rows with one key fail with `duplicateKey`. A batch that is already open fails `Begin` with `tooManyTransactions`.
+
+## Overflow Pages
+
+A value longer than `maximumInlineValueBytes` is written as a chain of overflow pages, and the leaf row keeps a descriptor: the reference of
+the first page (12 bytes) and the total length (4 bytes, little-endian).
+
+Overflow page payload:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | length of the owner key |
+| 2 | `n` | owner key (`n` = that length) |
+| 2 + `n` | 12 | next reference; the pending marker on the last page |
+| 14 + `n` | 4 | chunk length |
+| 18 + `n` | chunk length | chunk bytes |
+
+The owner key lets the cleaner check whether a page is still named by its row. A read refuses a chunk whose length is zero, larger than the
+rest of the value, or not equal to the payload size of the page, with `dataCorrupted`.
+
+## Segment Usage
+
+Each commit writes a usage page, which the root payload names (offset 12). It lists every segment the store still keeps, oldest first:
+
+- payload: a 4-byte entry count, then 20-byte entries: segment sequence (8 bytes), live pages after the commit (4 bytes), and the commit
+  sequence that emptied the segment (8 bytes, zero while the segment has live pages).
+- sequences strictly increase; gaps are normal, because retirement removes segments that hold no live page.
+- every live count is at most the segment's slot count. A segment with live pages has zero in its emptied-at field. An empty segment was
+  emptied by a commit that is not later than the last commit.
+
+The usage page is decoded at open, so a damaged table fails the open with `dataCorrupted`.
+
+## Retirement and Admission
+
+- A segment is retired after a durable commit when all of these hold: its live count is zero in the committed table; it lies before the
+  newest valid anchor's start segment; it is not the segment the store writes into; and no open snapshot reaches it.
+- A snapshot reaches a segment that was at or before its segment when it opened, when the segment still holds live pages or was emptied
+  by a commit after the snapshot opened.
+- A checkpoint writes an anchor whose start segment is the current one. It runs after a commit that empties a segment, or leaves fewer than
+  `reservedSegments` free, so that retirement can proceed.
+- Cleaning moves live pages out of a victim segment, the one that costs least. Outside pressure the victim has the best cost-benefit score
+  and a commit relocates up to `cleanPagesPerCommit` pages. Under pressure, when at most `reservedSegments + 1` segments are free, the
+  victim is the segment with the fewest live pages and the commit relocates as many of its pages as the batch has room for. A relocation
+  that finds no room stops the pass; the cleaner keeps its place for the next commit.
+- Admission: a commit that grows the live pages must leave `reservedSegments` free after the segments it retires are counted. Otherwise it
+  fails with `filled` before anything is written. A commit that does not grow (a delete, or an update in place) may use the reserve. A
+  commit that would take more than `maximumSegments` segments fails with `filled` too.
+- Bound: with the defaults (`maximumSegments` 32, `reservedSegments` 2, 63 pages per 64 KiB segment), growing commits stop once 30 segments
+  hold data, so the store stays writable while its live pages fit in about 30 × 63 = 1890 pages. Below that, cleaning keeps up with
+  deletes and updates. The test geometry (8 segments, 2 reserved) passes a fill to `filled`, a delete of 70% of the rows, 500 updates and
+  new inserts, with every delete and update returning `ok`.
 
 ## Cursor
 
@@ -251,7 +304,8 @@ end key when one is given. A snapshot reads the rows of the last commit as it wa
 - The catalog reuses the tree node format and the same code path, so it survives reopen without a special reader.
 - Catalog and tree roots are stored in the commit record's root payload, not in a separate file, so one commit moves everything together.
 - Keys and values are opaque bytes. The tree compares keys as unsigned bytes, lexicographically, shorter first.
-- Copy-on-write is kept: nothing is freed, so old roots stay readable.
+- Copy-on-write is kept: a commit never rewrites a page, and a segment is deleted only when it is retired (see Retirement and Admission),
+  so old roots stay readable for as long as a snapshot reaches them.
 - Sequence numbers are 64-bit in headers. Segment names only use the seven base-36 digits, which caps the segment sequence at 36^7 - 1.
 - The record is a sequence of whole slots after its pages, not folded into the last page. It is found by the same slot scan as pages,
   which keeps the scan to one kind of step.
